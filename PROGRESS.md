@@ -1473,7 +1473,24 @@
     differential DIFF-PASS (633 dump lines — the 9-scenario corpus);
     cargo test slub 105 pass; clippy clean. M-B.13f.2 COMPLETE (the
     kmem_cache_create path — mirror + oracle differential).
-    NEXT: M-B.13f.3 (the consumers — vfs_caches_init) — design §3.16.
+    **M-B.13f.3 open item (i) RESOLVED 2026-12-17 — the reference-
+    defconfig consumer struct sizes**: the standalone probe compile
+    against the reference build headers, WITH the kernel's layout-
+    critical `-fms-extensions` flag (the MS anonymous-struct extension
+    the kernel relies on for the `struct __filename_head;` embedding in
+    `struct filename`; WITHOUT it the probe mis-parses — caught by the
+    fs.h:2465 `sizeof(struct filename) % 64` static_assert failing). The
+    probe sizes cross-checked against the reference vmlinux disassembly
+    (the create-call size immediates) — ALL AGREE: filename=192
+    (names_cache), dentry=192 (disasm 0xc0), inode=544, file=176
+    (disasm 0xb0), backing_file=200 (disasm 0xc8), dquot=200, mount=376
+    (disasm 0x178), bdev_inode=1496 (disasm 0x5d8; block_device=952).
+    files_struct=704 is fork_init (NOT vfs_caches_init — out of f.3
+    scope). The vfs_caches_init consumer set (dcache.c:3561):
+    filename/dcache/inode/files/files_maxfiles/dquot/mnt/bdev/chrdev
+    (chrdev creates NO cache). Recorded in design §3.16 open item (i).
+    NEXT: M-B.13f.3 (the consumers — the vfs_caches_init cache geometry
+    + merge oracle differential) — design §3.16.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

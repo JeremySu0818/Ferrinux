@@ -3106,9 +3106,27 @@ object flow), the bulk-free paths. The frozen fragments (slab_common.c
 + slub.c + the fs/ cache creations) + the harness + the hand-derivations
 + the mirror byte-identical.
 
-**The open items (resolve per subunit)**: (i) the reference-defconfig
-struct sizes (struct dentry/inode/files/... — the consumer cache object
-sizes; the reference binary disassembly / the config-derived sizes);
+**The open items (resolve per subunit)**: (i) RESOLVED 2026-12-17 — the
+reference-defconfig consumer struct sizes (x86-64; the standalone probe
+compile against the reference build headers with the kernel's layout-
+critical `-fms-extensions` flag — the MS anonymous-struct extension the
+kernel relies on for `struct __filename_head;` embedding in
+`struct filename`; WITHOUT it the probe mis-parses the layout, caught by
+the fs.h:2465 `sizeof(struct filename) % 64` static_assert). Probe sizes
+cross-checked against the reference vmlinux disassembly (the create-call
+size immediates) — ALL AGREE: filename=192 (names_cache,
+kmem_cache_create_usercopy namei.c:139), dentry=192 (dentry_cache,
+KMEM_CACHE_USERCOPY dcache.c:3525 — disasm 0xc0), inode=544
+(inode_cache, inode.c:2677), file=176 (filp, file_table.c:640 — disasm
+0xb0), backing_file=200 (bfilp, file_table.c:646 — disasm 0xc8),
+dquot=200 (dquot_cache_init, quota/dquot.c:2953), mount=376 (mnt_cache,
+namespace.c:6509 — disasm 0x178), bdev_inode=1496 (bdev_cache,
+block/bdev.c:491 — disasm 0x5d8; block_device=952). NOTE: files_struct
+=704 is created in fork_init (fork.c:3186), NOT vfs_caches_init — out of
+the f.3 consumer scope (a fork_init unit). The vfs_caches_init consumer
+set (dcache.c:3561): filename_init/dcache_init/inode_init/files_init/
+files_maxfiles_init/dquot_cache_init/mnt_init/bdev_cache_init/
+chrdev_init (chrdev_init creates NO cache — cdev registration).
 (ii) the slab merging's observability (the merged-cache list state —
 the N-record counterpart); (iii) the bulk-free family's corpus (the
 d.2 bulk scenarios — deferred at d.2, open item ix — land with f.4);
