@@ -8,3 +8,10 @@ publish = false
 [[bin]]
 name = "xtask"
 path = "src/main.rs"
+
+[dependencies]
+# M-B.6b: image-level round-trip verification of the compressed piggy
+# (extract the blob from the assembled image, gunzip, compare vs
+# payload.bin). Host-side use of the no_std crate (same as its host
+# tests, M-B.4).
+decompress-gz = { path = "../decompress-gz" }

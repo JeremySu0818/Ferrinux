@@ -1,5 +1,10 @@
 [workspace]
 members = ["xtask", "kernel-x86-64", "decompress-gz", "e820", "bootparam", "memblock"]
+# decompress-boot (M-B.6b) is STANDALONE (like boot-x86_64): its src/
+# piggy_gen.rs is xtask-generated per build (absolute blob path +
+# lengths), so workspace-wide cargo invocations must not try to compile
+# it. xtask builds it in its own directory with its own RUSTFLAGS.
+exclude = ["decompress-boot"]
 resolver = "2"
 
 # Ferrinux Rust workspace.
@@ -20,6 +25,9 @@ resolver = "2"
 #   memblock/        in-tree Rust memblock subset (M-B.5c; no_std lib,
 #                    host-tested; region-list model + e820__memblock_setup
 #                    ingestion bridge)
+#   decompress-boot/ M-B.6b decompressor boot stub (compressed-layout
+#                    image payload; STANDALONE — excluded above; built
+#                    by xtask with a generated src/piggy_gen.rs)
 #
 # Build: cargo xtask build   (from rust/)
 [profile.release]

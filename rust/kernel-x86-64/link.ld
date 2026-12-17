@@ -1,5 +1,5 @@
 /*
- * link.ld — Ferrinux x86_64 payload (bzImage payload at 0x100000).
+ * link.ld — Ferrinux x86_64 payload (bzImage payload image).
  *
  * ABI constraints (verified against baseline v7.3.9):
  *   - payload offset 0 = 32-bit entry ("32bit entry is 0 and it is ABI so
@@ -7,28 +7,40 @@
  *   - payload offset 0x200 = 64-bit entry (64-bit boot protocol: "start
  *     address of loaded 64-bit kernel plus 0x200" — boot.rst:1387-1389;
  *     head_64.S `.org 0x200` before startup_64, head_64.S:281)
- *   - M-B.1: non-relocatable, canonical load address 0x100000
- *     (tracked deviation; baseline is relocatable with CONFIG_PHYSICAL_START
- *     = 0x1000000).
+ *   - PAYLOAD_BASE: supplied by xtask via `-C link-arg=--defsym` on
+ *     EVERY real build (layout-dependent: uncompressed = 0x100000,
+ *     compressed = 0x1000000 — design x86-compressed-boot.md D2/D3;
+ *     probe-verified 2026-12-17 with rustc's linker). This script is
+ *     consumed only through xtask's RUSTFLAGS -T (see
+ *     kernel-x86-64/.cargo/config.toml note), so the symbol is always
+ *     defined for any build that reads this script; cargo builds
+ *     without -T never do. The M-B.1 fixed-0x100000 tracked deviation
+ *     is RESOLVED for the compressed layout (pref_address =
+ *     PAYLOAD_BASE = the baseline's LOAD_PHYSICAL_ADDR shape,
+ *     head_64.S:322 / misc.c:508-511).
  */
 ENTRY(entry32)
 
 SECTIONS
 {
-	. = 0x100000;
+	. = PAYLOAD_BASE;
 	/* M-B.5c payload-image geometry symbols (address assignments;
 	 * they do NOT alter the layout -- the ABI anchors .entry32 at
-	 * 0x100000 and .entry64 at 0x100200 are untouched). Consumed by
-	 * the Rust payload for the "Memory:" line section figures and the
-	 * kernel-image reservation (design note 3.4/4 M-B.5c). */
+	 * PAYLOAD_BASE and .entry64 at PAYLOAD_BASE+0x200 are untouched).
+	 * Consumed by the Rust payload for the "Memory:" line section figures
+	 * and the kernel-image reservation (design note 3.4/4 M-B.5c). */
 	ferrinux_text_start = .;
 
 	.entry32 : {
 		*(.entry32)
 	}
 
-	/* 64-bit entry at payload offset 0x200 (ABI) */
-	. = 0x100200;
+	/* 64-bit entry at payload offset 0x200 (ABI) — BASE-RELATIVE:
+	 * PAYLOAD_BASE + 0x200. (The M-B.1 absolute `. = 0x100200` moves the
+	 * location counter BACKWARD for any base > 0x100200 -- lld then
+	 * fails with "output file too large"; caught on the first
+	 * compressed-layout build, 2026-12-17.) */
+	. = PAYLOAD_BASE + 0x200;
 	.entry64 : {
 		*(.entry64)
 		. = ALIGN(16);
