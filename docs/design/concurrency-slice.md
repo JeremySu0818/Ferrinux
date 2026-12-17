@@ -220,9 +220,16 @@ trigger (the slice does NOT complete vmalloc_init alone).
   XAS_RESTART + 7 host tests (the single-entry/empty/two-level/sibling
   trees + the helpers) + clippy 0. The node derefs are the unsafe (the
   caller's invariant).
+- **The xarray READ-PATH API (x.3) LANDED 2026-12-17** (rust/xarray):
+  xa_load xarray.c:1617-1630 + xas_find :1396-1444 + xas_move_index/
+  xas_next_offset :156-167 + xa_parent xarray.h:1240-1245 + xas_not_node
+  :1488-1491 + the rcu_read_lock/unlock no-ops (rcupdate.h:110-120 —
+  the early-boot no-scheduler reduction, recorded) + 5 host tests +
+  clippy 0. The mutation (xas_store/xas_create/node cache) is DEFERRED
+  to x.4 (blocked on the RCU call_rcu node-free + the slub node cache).
 - Later sub-units: mutex/rwlock/semaphore; RCU; the data-structure
-  primitives (rbtree ✓ / xarray foundation ✓ + traversal ✓) +
-  kmalloc_objs (the vmalloc_init unlock).
+  primitives (rbtree ✓ / xarray foundation ✓ + traversal ✓ + read-path
+  ✓) + kmalloc_objs (the vmalloc_init unlock).
 
 ## 8. Open items
 

@@ -321,3 +321,85 @@ fn traversal_free_functions() {
     assert!(!xa_is_retry(0));
     assert!(!xa_is_retry(xa_mk_value(5)));
 }
+
+// ---------------------------------------------------------------------------
+// x.3 — the read-path API tests (xa_load + xas_find). HAND-DERIVED
+// from the frozen baseline (lib/xarray.c:1396-1444/:1617-1630 +
+// include/linux/xarray.h:1240-1245/:1488-1491).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn xa_load_wrapper() {
+    // xarray.c:1617-1630 — xa_load (the read-path wrapper).
+    let xa = XArray::new();
+    xa.xa_head.store(xa_mk_value(42), Ordering::Relaxed);
+    // index 0 → the head entry.
+    assert_eq!(unsafe { xa_load(&xa, 0) }, xa_mk_value(42));
+    // index != 0 with a non-node head → bounds → NULL.
+    assert_eq!(unsafe { xa_load(&xa, 5) }, 0);
+    // empty → NULL.
+    let xa2 = XArray::new();
+    assert_eq!(unsafe { xa_load(&xa2, 0) }, 0);
+}
+
+#[test]
+fn xas_find_first() {
+    // xarray.c:1396-1444 — xas_find scans for the first present entry.
+    // root (shift 6, slot 0 → leaf), leaf (shift 0, slot 3 → value 50).
+    let mut root = XaNode::new();
+    let mut leaf = XaNode::new();
+    let root_addr = &root as *const XaNode as u64;
+    let leaf_addr = &leaf as *const XaNode as u64;
+    root.shift = 6;
+    root.slots[0].store(xa_mk_node(leaf_addr), Ordering::Relaxed);
+    leaf.shift = 0;
+    leaf.slots[3].store(xa_mk_value(50), Ordering::Relaxed);
+    let xa = XArray::new();
+    xa.xa_head.store(xa_mk_node(root_addr), Ordering::Relaxed);
+    // find from index 0 → the first present (leaf slot 3 = value 50).
+    let mut xas = XaState::new(&xa, 0);
+    assert_eq!(unsafe { xas.find(u64::MAX) }, xa_mk_value(50));
+}
+
+#[test]
+fn xas_find_empty() {
+    // xarray.c:1396-1444 — an empty xarray (head NULL): the XAS_RESTART
+    // branch loads NULL, xas_not_node(0) → return NULL (xa_node stays 0).
+    let xa = XArray::new();
+    let mut xas = XaState::new(&xa, 0);
+    assert_eq!(unsafe { xas.find(u64::MAX) }, 0);
+    assert_eq!(xas.xa_node, 0);
+}
+
+#[test]
+fn xas_find_bounds() {
+    // xarray.c:1402-1403 — xa_index > max → set_bounds (NULL).
+    let xa = XArray::new();
+    xa.xa_head.store(xa_mk_value(42), Ordering::Relaxed);
+    let mut xas = XaState::new(&xa, 5); // index 5.
+    assert_eq!(unsafe { xas.find(0) }, 0); // 5 > 0 → bounds.
+    assert_eq!(xas.xa_node, XAS_BOUNDS);
+    // The error state → NULL (xarray.c:1400-1401).
+    let mut xas = XaState::new(&xa, 0);
+    xas.set_err(-12);
+    assert_eq!(unsafe { xas.find(u64::MAX) }, 0);
+}
+
+#[test]
+fn xas_find_helpers() {
+    // xarray.h:1240-1245 (xa_parent) + :1488-1491 (xas_not_node).
+    let node = XaNode::new();
+    let parent = XaNode::new();
+    let node_addr = &node as *const XaNode as u64;
+    let parent_addr = &parent as *const XaNode as u64;
+    node.parent.store(parent_addr, Ordering::Relaxed); // raw node ptr.
+    assert_eq!(unsafe { xa_parent(node_addr) }, parent_addr);
+    // xas_not_node: a special tag or NULL → true; a real node → false.
+    assert!(xas_not_node(0));
+    assert!(xas_not_node(XAS_BOUNDS));
+    assert!(xas_not_node(XAS_RESTART));
+    assert!(!xas_not_node(node_addr)); // 8-aligned → &3 == 0.
+    // rcu_read_lock/unlock are no-ops (the early-boot reduction).
+    rcu_read_lock();
+    rcu_read_unlock();
+}

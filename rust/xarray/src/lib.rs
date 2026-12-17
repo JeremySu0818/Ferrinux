@@ -613,6 +613,85 @@ impl<'a> XaState<'a> {
         }
         entry
     }
+
+    /// `xas_move_index` (xarray.c:156-161): move the index to `offset`
+    /// within the current node (clear the chunk bits, add offset <<
+    /// shift).
+    ///
+    /// # Safety
+    ///
+    /// xa_node must be a valid node pointer.
+    unsafe fn move_index(&mut self, offset: u64) {
+        let node_ptr = self.xa_node as *const XaNode;
+        let shift = (*node_ptr).shift as u32;
+        self.xa_index &= !(XA_CHUNK_MASK << shift);
+        self.xa_index += offset << shift;
+    }
+
+    /// `xas_next_offset` (xarray.c:163-167): `xa_offset++;
+    /// xas_move_index(xa_offset)`.
+    ///
+    /// # Safety
+    ///
+    /// xa_node must be a valid node pointer.
+    unsafe fn next_offset(&mut self) {
+        self.xa_offset = self.xa_offset.wrapping_add(1);
+        self.move_index(self.xa_offset as u64);
+    }
+
+    /// `xas_find` (xarray.c:1396-1444): find the next present entry at
+    /// or after the current index (up to `max`).
+    ///
+    /// # Safety
+    ///
+    /// The node pointers reached must be valid.
+    pub unsafe fn find(&mut self, max: u64) -> u64 {
+        if self.error() != 0 || self.xa_node == XAS_BOUNDS {
+            return 0;
+        }
+        if self.xa_index > max {
+            return self.set_bounds();
+        }
+        if self.xa_node == 0 {
+            self.xa_index = 1;
+            return self.set_bounds();
+        } else if self.xa_node == XAS_RESTART {
+            let entry = self.load();
+            if entry != 0 || xas_not_node(self.xa_node) {
+                return entry;
+            }
+        } else if self.xa_offset as u64 != get_offset(self.xa_index, self.xa_node) {
+            let node_ptr = self.xa_node as *const XaNode;
+            if (*node_ptr).shift == 0 {
+                self.xa_offset = (((self.xa_index - 1) & XA_CHUNK_MASK) + 1) as u8;
+            } else {
+                self.xa_offset = get_offset(self.xa_index, self.xa_node) as u8;
+            }
+        }
+        self.next_offset();
+        while self.xa_node != 0 && self.xa_index <= max {
+            if self.xa_offset as u64 == XA_CHUNK_SIZE {
+                let node_ptr = self.xa_node as *const XaNode;
+                self.xa_offset = ((*node_ptr).offset as u64 + 1) as u8;
+                self.xa_node = xa_parent(self.xa_node);
+                continue;
+            }
+            let entry = xa_entry_at(self.xa_node, self.xa_offset as u64);
+            if xa_is_node(entry) {
+                self.xa_node = xa_to_node(entry);
+                self.xa_offset = 0;
+                continue;
+            }
+            if entry != 0 && !xa_is_sibling(entry) {
+                return entry;
+            }
+            self.next_offset();
+        }
+        if self.xa_node == 0 {
+            self.xa_node = XAS_BOUNDS;
+        }
+        0
+    }
 }
 
 /// `get_offset` (xarray.c:145-148): `(index >> node->shift) &
@@ -656,4 +735,63 @@ pub const fn xa_zero_to_null(entry: u64) -> u64 {
     } else {
         entry
     }
+}
+
+/// `xa_parent` (xarray.h:1240-1245): `rcu_dereference_check(node->
+/// parent, ...)`. (The `xa` lockdep argument is a no-op in the model.)
+///
+/// # Safety
+///
+/// `node` must be a valid node pointer.
+#[inline]
+pub unsafe fn xa_parent(node: u64) -> u64 {
+    let node_ptr = node as *const XaNode;
+    rcu_dereference(&(*node_ptr).parent)
+}
+
+/// `xas_not_node` (xarray.h:1488-1491): `((node & 3) != 0) || !node`
+/// — the xa_state is not on a real node (a special tag or NULL).
+#[inline]
+pub const fn xas_not_node(node: u64) -> bool {
+    (node & 3) != 0 || node == 0
+}
+
+// ---------------------------------------------------------------------------
+// x.3 — the read-path API + the RCU read-side (include/linux/rcupdate.h
+// :844-883 + lib/xarray.c:1617-1630).
+//
+// rcu_read_lock/unlock = preempt_disable/enable (__rcu_read_lock
+// rcupdate.h:110-120 — the non-PREEMPT_RCU path). The early-boot
+// payload has no scheduler/preemption → the no-op model (the recorded
+// reduction: the observable behavior is identical — no preemption).
+// ---------------------------------------------------------------------------
+
+/// `rcu_read_lock` (rcupdate.h:844-852): `__rcu_read_lock()` =
+/// `preempt_disable()` (rcupdate.h:110-113) + the lockdep annotations
+/// (no-op at runtime). The early-boot no-scheduler model: the no-op.
+#[inline]
+pub fn rcu_read_lock() {}
+
+/// `rcu_read_unlock` (rcupdate.h:875-883): `__rcu_read_unlock()` =
+/// `preempt_enable()` (rcupdate.h:115-120) + the lockdep annotations.
+/// The early-boot no-scheduler model: the no-op.
+#[inline]
+pub fn rcu_read_unlock() {}
+
+/// `xa_load` (xarray.c:1617-1630): load the entry at `index` (the
+/// read-path wrapper — XA_STATE + the rcu_read_lock + the xas_load/
+/// xa_zero_to_null/xas_retry loop).
+///
+/// # Safety
+///
+/// The node pointers reached must be valid.
+pub unsafe fn xa_load(xa: &XArray, index: u64) -> u64 {
+    let mut xas = XaState::new(xa, index);
+    rcu_read_lock();
+    let mut entry = xa_zero_to_null(xas.load());
+    while xas.retry(entry) {
+        entry = xa_zero_to_null(xas.load());
+    }
+    rcu_read_unlock();
+    entry
 }

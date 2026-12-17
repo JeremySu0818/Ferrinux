@@ -2499,9 +2499,19 @@
     xarray.c:145-148 + xa_entry/xa_is_retry/xa_zero_to_null) + XAS_BOUNDS/
     XAS_RESTART + 7 host tests (xarray_tests.rs — the single-entry/
     empty/two-level/sibling trees + the helpers) + clippy 0. The node
-    derefs are the unsafe (the caller's invariant). NEXT: **x.3 the
-    xas mutation** (xas_store xarray.c:783-854 + xas_create/xas_alloc/
-    update_node/xas_free_nodes/xas_expand + the node cache).
+    derefs are the unsafe (the caller's invariant).
+    **The xarray READ-PATH API (x.3) LANDED 2026-12-17** (rust/xarray):
+    xa_load xarray.c:1617-1630 (the read-path wrapper) + xas_find
+    :1396-1444 (the find scan) + xas_move_index/xas_next_offset :156-
+    167 + xa_parent xarray.h:1240-1245 + xas_not_node :1488-1491 + the
+    rcu_read_lock/unlock no-ops (rcupdate.h:110-120/__rcu_read_lock —
+    the early-boot no-scheduler reduction, recorded) + 5 host tests
+    (xarray_tests.rs — the load wrapper/find first/empty/bounds/
+    helpers) + clippy 0. The mutation (xas_store/xas_create/node
+    cache) is DEFERRED to x.4 (blocked on the RCU call_rcu node-free +
+    the slub node cache). NEXT: **the RCU callback infrastructure**
+    (call_rcu + the callback list — unblocks x.4) OR the qspinlock 2d
+    oracle (the slowpath C differential).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
