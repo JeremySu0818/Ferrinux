@@ -1894,13 +1894,43 @@
     in the crate, design percpu-slice.md open item (i)); the consumers
     further need the concurrency primitives (spinlock/xarray/workqueue)
     + smp_processor_id.
+    **M-B.19a (the kmalloc_objs primitive — the vmalloc_init unlock,
+    first piece) LANDED 2026-12-17**: rust/slub src/sheaf.rs —
+    `size_mul` (overflow.h:330-338 — the saturating product; the
+    crate's u32 sizes saturate at u32::MAX, observably equivalent:
+    SIZE_MAX and u32::MAX both exceed KMALLOC_MAX_CACHE_SIZE → the
+    kmalloc fails on both sides — recorded at the function) +
+    `kmalloc_objs` (slab.h:1136-1137 → __alloc_objs slab.h:1078-1092 —
+    the PRODUCT through size_mul THEN kmalloc; the plain-kmalloc
+    NUMA_NO_NODE default slub.c:5520; the consumer vmap_init_nodes
+    mm/vmalloc.c:5472 — kmalloc_objs(*vn, n, GFP_NOWAIT)) delegating
+    to kmalloc_charge. **Citation correction pre-landing**: __alloc_objs
+    is slab.h:1078-1092 (the WIP doc had overflow.h:1087-1092 — wrong
+    file; line-verified against the frozen tree). Pins: KM1 (size_mul —
+    plain 8×8=64 / zero / exact-max 1×u32::MAX / 2^32 saturation /
+    const context) + KM2 (kmalloc_objs — the zero boundary / the
+    overflow → TooLarge(u32::MAX) / **the PRODUCT drives the decode**
+    (128×4 = 512 → idx 9 — not idx 7 (128) nor idx 1 (size 4); the
+    pin discriminates) / the success = the SH3 charging derivation
+    (B bootstrap → replace gate → slow path → new_slab @300 → object 0;
+    inuse 1 / on_partial / vmstat 4096) / the second call = the partial
+    take (object 1 — no new slab, vmstat flat)). Battery: cargo test -p
+    slub **110** (108 + KM1/KM2 — first-run pass, the SH3 derivation
+    held); clippy slub **0** (the kmalloc_objs 8-arg allow matches the
+    refill_objects sheaf.rs:1692 precedent); no_std x86_64-unknown-none
+    compiles; fmt: the touched regions clean (the repo is hand-styled —
+    pre-existing fmt noise out of scope); the oracle dump test green
+    within the 110. Payload unchanged → boot matrix N/A (additive
+    library surface). The vmalloc_init unlock continues: the next
+    piece = the vmap_init_nodes payload integration (the struct
+    vmap_node model — busy/lazy rb roots + list + spinlock per node).
     NEXT: the next dependency-ready unit — assessed against the
-    dependency web: the vmalloc_init unlock's other pieces (kmalloc_objs
-    / rbtree / xarray — the data-structure/SLUB primitives) or the
-    concurrency primitives; the qspinlock slowpath (M-B.17b increment 2)
-    needs the runtime per-cpu (smp_processor_id + node allocation) + the
-    MCS queuing. The percpu boot WINDOW remains deferred (design §3.18 —
-    image-specific).
+    dependency web: the vmalloc_init unlock's remaining pieces
+    (vmap_init_nodes integration / rbtree / xarray — the
+    data-structure primitives) or the concurrency primitives; the
+    qspinlock slowpath (M-B.17b increment 2) needs the runtime per-cpu
+    (smp_processor_id + node allocation) + the MCS queuing. The percpu
+    boot WINDOW remains deferred (design §3.18 — image-specific).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

@@ -2452,3 +2452,40 @@ pub fn kmalloc_charge<const CAP: usize>(
     };
     slab_alloc_node(state, model, zonelist, cache_id, gfp, node, ac)
 }
+
+/// `size_mul(a, b)` — saturating multiplication (overflow.h:330-338 —
+/// saturates to SIZE_MAX on overflow). The crate's u32 kmalloc sizes
+/// saturate to u32::MAX: an overflowed size exceeds
+/// KMALLOC_MAX_CACHE_SIZE, so kmalloc_charge rejects it (the allocation
+/// fails) — faithful to the baseline (where SIZE_MAX also fails the
+/// kmalloc).
+pub const fn size_mul(a: u32, b: u32) -> u32 {
+    match a.checked_mul(b) {
+        Some(p) => p,
+        None => u32::MAX,
+    }
+}
+
+/// `kmalloc_objs(obj_size, count, gfp)` — allocate an array of COUNT
+/// objects of obj_size bytes (slab.h:1136-1137 — kmalloc_objs →
+/// __alloc_objs(kmalloc, gfp, type, COUNT) → kmalloc(size_mul(sizeof,
+/// COUNT), gfp); __alloc_objs is slab.h:1078-1092 — the product goes
+/// through `size_mul` (overflow.h:330-338), THEN kmalloc). Plain
+/// kmalloc passes NUMA_NO_NODE (slub.c:5520 — the `node` parameter
+/// keeps that default at the call site). Used by vmap_init_nodes
+/// (mm/vmalloc.c:5472 — kmalloc_objs(*vn, n, GFP_NOWAIT)). Delegates
+/// to [`kmalloc_charge`] with the multiplied size.
+#[allow(clippy::too_many_arguments)]
+pub fn kmalloc_objs<const CAP: usize>(
+    state: &mut SlubState,
+    model: &mut BuddyAllocModel<CAP>,
+    zonelist: &[usize],
+    obj_size: u32,
+    count: u32,
+    gfp: u32,
+    alloc_flags: u32,
+    node: i32,
+) -> Result<Option<u64>, SlabError> {
+    let size = size_mul(obj_size, count);
+    kmalloc_charge(state, model, zonelist, size, gfp, alloc_flags, node)
+}

@@ -26,7 +26,8 @@ use slub::gfp;
 use slub::kmalloc::KmallocCacheType;
 use slub::sheaf::{
     init_percpu_sheaves, kmalloc_charge, kmalloc_index_decode,
-    kmalloc_type_decode, __alloc_empty_sheaf, __kmem_cache_free_bulk,
+    kmalloc_objs, kmalloc_type_decode, size_mul, __alloc_empty_sheaf,
+    __kmem_cache_free_bulk,
     __pcs_replace_empty_main, __slab_free, __slab_try_return_freelist,
     alloc_from_pcs, build_detached_freelist, free_empty_sheaf,
     get_from_partial, get_from_partial_node, kmem_cache_alloc, new_slab,
@@ -1513,4 +1514,136 @@ fn sh12_replace_unit_flows() {
     assert_eq!(state.barns[a as usize].nr_full(), 0);
     assert_eq!(state.barns[a as usize].nr_empty(), 1);
     assert_eq!(state.barns[a as usize].get_empty_sheaf(), Some(main_now));
+}
+
+// ===========================================================================
+// KM1/KM2: the kmalloc_objs primitive (the vmalloc_init unlock — first
+// piece; design §3.19 M-B.16c deferred list). Hand-derived from the
+// frozen baseline: size_mul (overflow.h:330-338 — saturates SIZE_MAX on
+// overflow), __alloc_objs (slab.h:1078-1092 — the PRODUCT through
+// size_mul, then kmalloc), kmalloc_objs (slab.h:1136-1137), the
+// kmalloc entry's NUMA_NO_NODE default (slub.c:5520), the consumer
+// vmap_init_nodes (mm/vmalloc.c:5472 — kmalloc_objs(*vn, n,
+// GFP_NOWAIT)). The success derivation = the SH3 charging derivation
+// (B bootstrap → replace gate → slow path → new_slab @300 → object 0).
+// ===========================================================================
+
+#[test]
+fn km1_size_mul_saturation() {
+    // The plain product (overflow.h:334-336 — check_mul_overflow ok).
+    assert_eq!(size_mul(8, 8), 64);
+    assert_eq!(size_mul(0, 123), 0);
+    // The exact boundary (u32::MAX * 1 — no overflow, returns exact).
+    assert_eq!(size_mul(1, u32::MAX), u32::MAX);
+    // The saturation (2^32 > u32::MAX → SIZE_MAX-equivalent; the
+    // baseline saturates at SIZE_MAX — both exceed
+    // KMALLOC_MAX_CACHE_SIZE, so the kmalloc outcome is equivalent).
+    assert_eq!(size_mul(1 << 16, 1 << 16), u32::MAX);
+    assert_eq!(size_mul(u32::MAX, 2), u32::MAX);
+    // The const context (the baseline is __always_inline const-foldable;
+    // the crate's size_mul is const).
+    const C: u32 = size_mul(8, 8);
+    assert_eq!(C, 64);
+}
+
+#[test]
+fn km2_kmalloc_objs_product_decode() {
+    let mut state = SlubState::new();
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 300, 2);
+    let (_a, b) = setup_ab(&mut state);
+    let zonelist = [ZONE_NORMAL];
+
+    // The obj_size 0 boundary (the product 0 → the charging zero gate).
+    assert_eq!(
+        kmalloc_objs(
+            &mut state,
+            &mut model,
+            &zonelist,
+            0,
+            8,
+            GFP_KERNEL,
+            SLAB_ALLOC_DEFAULT,
+            NUMA_NO_NODE
+        ),
+        Err(SlabError::KmallocChargeZero)
+    );
+
+    // The product overflow (2^32 → saturates → TooLarge(u32::MAX) —
+    // the baseline kmalloc(SIZE_MAX) also fails the kmalloc; the
+    // saturation equivalence is recorded at size_mul).
+    assert_eq!(
+        kmalloc_objs(
+            &mut state,
+            &mut model,
+            &zonelist,
+            1 << 20,
+            1 << 12,
+            GFP_KERNEL,
+            SLAB_ALLOC_DEFAULT,
+            NUMA_NO_NODE
+        ),
+        Err(SlabError::KmallocChargeTooLarge(u32::MAX))
+    );
+
+    // The PRODUCT drives the decode (not either factor): 128*4 = 512
+    // → idx 9 (kmalloc-512) — not populated (the map has only
+    // Normal[6]); the factors alone would decode idx 7 (128) / idx 1
+    // (size 4) — the pin discriminates.
+    assert_eq!(
+        kmalloc_objs(
+            &mut state,
+            &mut model,
+            &zonelist,
+            128,
+            4,
+            GFP_KERNEL,
+            SLAB_ALLOC_DEFAULT,
+            NUMA_NO_NODE
+        ),
+        Err(SlabError::KmallocCacheMissing(0, 9)),
+        "the product 512 → Normal[9] not populated"
+    );
+
+    // The success (the SH3 derivation): 8*8 = 64 → B (kmalloc-64,
+    // bootstrap main) → replace gate → slow path → new_slab → the o0
+    // slab @300 → object 0.
+    init_percpu_sheaves(&mut state, &mut model, &zonelist, b).unwrap();
+    let obj = kmalloc_objs(
+        &mut state,
+        &mut model,
+        &zonelist,
+        8,
+        8,
+        GFP_KERNEL,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("the alloc succeeds");
+    assert_eq!(obj, object_address(300, 64, 0), "the new_slab object 0");
+    let b_idx = state.table.find_by_pfn(300).unwrap();
+    let e = state.table.entry(b_idx).unwrap();
+    assert_eq!(e.cache_id, b);
+    assert_eq!(e.inuse, 1);
+    assert!(e.on_partial);
+    assert_eq!(state.vmstat.unreclaimable_b, 4096);
+
+    // The second call: B's partial has the slab → the partial take
+    // (object 1) — no new buddy block, no vmstat growth.
+    let obj2 = kmalloc_objs(
+        &mut state,
+        &mut model,
+        &zonelist,
+        8,
+        8,
+        GFP_KERNEL,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("the alloc succeeds");
+    assert_eq!(obj2, object_address(300, 64, 1), "the partial take");
+    assert_eq!(state.table.entry(b_idx).unwrap().inuse, 2);
+    assert_eq!(state.vmstat.unreclaimable_b, 4096, "no new slab");
 }
