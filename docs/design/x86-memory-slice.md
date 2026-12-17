@@ -2373,6 +2373,20 @@ per-subunit implementation does the detailed chain reconstruction
    - The decomposition REFINES per subunit (the M-B.11d-d pattern —
      the sub-unit boundaries adjust to the source reality).
 
+    - **Refinement (2026-12-17, M-B.13b landing)**: M-B.13b's
+      DERIVABLE surface is complete — the geometry core, the cache
+      descriptor, `calculate_sizes`/`calculate_sheaf_capacity` + the
+      kmalloc bucket tables, the "SLUB:" banner + tunables, and the
+      boot-cache + kmalloc-cache creation geometry (all pins; the
+      boot-cache inputs are reference-binary disassembly facts —
+      `docs/evidence/mb13b-boot-cache-geometry-20261217/`). The
+      remaining init-chain fragments (`bootstrap`, the
+      `create_kmalloc_caches` wiring, `bootstrap_kmalloc_sheaves`,
+      the `kmem_cache_init` sequence assembly) all depend on the
+      allocation machinery (`kmem_cache_zalloc` → `allocate_slab` →
+      `alloc_slab_page` → buddy) → they are sequenced into M-B.13c
+      per the refinement clause above.
+
 6. **The open items (to resolve by source analysis per subunit —
    recorded, NOT user questions)**: (1) the sheaf refill/flush/RCU
    machinery's full chain (the v7.3.9 novelty — the deepest

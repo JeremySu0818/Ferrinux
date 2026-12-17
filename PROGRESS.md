@@ -859,9 +859,40 @@
     CPUs=4, Nodes=1"). The pins I1-I3 (the cache-line/tunables + the
     reference banner + the formatting generality); 35/35 slub tests;
     no_std build + clippy 0; buddy 118 unaffected. NEXT within
-    M-B.13b: the init chain's cache-creation geometry
-    (calculate_alignment + create_boot_cache) — the cache creation's
-    sheaf/per-CPU parts are M-B.13c.
+    M-B.13b boot-cache creation geometry LANDED 2026-12-17
+    (src/boot.rs): calculate_alignment (slab_common.c:128-150 — the
+    HWCACHE_ALIGN ralign halving loop + the arch minalign floor 8 +
+    the word-align) + the arch constants (ARCH_SLAB_MINALIGN 8 /
+    ARCH_KMALLOC_MINALIGN 8 / arch_slab_minalign 8 — x86 no overrides,
+    verified) + create_boot_cache (slab_common.c:711-740 — the
+    SLAB_KMALLOC align floor 1<<(ffs-1) + the do_kmem_cache_create
+    geometry path + the -EINVAL panic). The boot-cache inputs are the
+    REFERENCE-BINARY disassembly facts (evidence
+    mb13b-boot-cache-geometry-20261217): kmem_cache_node size 64 /
+    flags 0x20010; kmem_cache size nr_node_ids*16+184 = 200 / 0x20010
+    (offsetof per_node 0xb8 + per_node_ptrs 16 — cross-checked:
+    kmem_cache_node = qspinlock+pad+nr_partial+partial+[SLUB_DEBUG
+    fields] = 64). The pins A1-A5 + B1-B3 (the B3 panic via
+    catch_unwind).
+    M-B.13b kmalloc cache creation geometry LANDED 2026-12-17
+    (src/kmalloc.rs): the type enumeration (NORMAL 0 / RECLAIM 1 /
+    DMA 2 / NR 3 — NO DMA32 enumerator in this tree) + the name table
+    ("kmalloc-" / "kmalloc-rcl-" / "dma-kmalloc-" × the short sizes
+    96/192/8/.../8k) + the per-type flags (0 / RECLAIM_ACCOUNT /
+    CACHE_DMA, | KMALLOC → 0x8/0x4008/0x28) + __kmalloc_minalign 8
+    (dma_get_cache_alignment 1 → no bucket re-alignment, aligned_idx
+    == idx) + the index sequence [1, 2, 3..13] ×3 types = 39 caches +
+    create_kmalloc_cache_geometry (the order progression: 8-192 → 0,
+    512 → 1, 1k → 2, 2k-8k → 3). The pins K4-K9; 49/49 slub tests;
+    no_std + clippy 0; buddy 118 + oracle 260/558 unaffected.
+    M-B.13b's DERIVABLE surface is COMPLETE (geometry core +
+    descriptor + calculate_sizes/sheaf + banner/tunables + boot/kmalloc
+    creation geometry); the init chain's bootstrap/sequence fragments
+    need the allocation machinery (kmem_cache_zalloc → allocate_slab →
+    buddy) → sequenced into M-B.13c per the §3.12 refinement clause.
+    NEXT: M-B.13c sub-step 1 — the slab allocation core
+    (allocate_slab → alloc_slab_page → buddy + the freelist init +
+    the pfn-level slab side table).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -3499,6 +3530,90 @@ of size/config, hand-derivation-pinnable):
    pins I1-I3 (the cache-line/tunables + the reference banner + the
    formatting generality); 35/35 slub tests (the hand-derivations
    passed first-run); no_std build + clippy 0; buddy 118 unaffected.
+- **The boot-cache creation geometry (src/boot.rs — M-B.13b
+   continued)**: `calculate_alignment` (slab_common.c:128-150 — the
+   HWCACHE_ALIGN ralign halving loop `while (size <= ralign/2) ralign
+   /= 2` + "the hardware cache alignment cannot override the specified
+   alignment" + the `arch_slab_minalign()` floor + `ALIGN(align,
+   sizeof(void*)=8)`) + the arch constants (`ARCH_SLAB_MINALIGN` 8 —
+   slab.h:633-634 generic default, x86 no override verified;
+   `arch_slab_minalign()` slab.h:643-646; `ARCH_KMALLOC_MINALIGN` 8 —
+   slab.h:610-627, x86 defines neither ARCH_HAS_DMA_MINALIGN nor
+   ARCH_DMA_MINALIGN) + `create_boot_cache` (slab_common.c:711-740 —
+   the `ARCH_KMALLOC_MINALIGN` floor + the `SLAB_KMALLOC` guarantee
+   `max(align, 1U << (ffs(size)-1))` = the largest power-of-two
+   divisor + `kmem_args.align = calculate_alignment(...)` + the
+   `do_kmem_cache_create` GEOMETRY path (slub.c:8815-8864: name/
+   size/object_size/flags — `kmem_cache_flags` is the IDENTITY for the
+   reference config: slub_debug 0 (SLUB_DEBUG_ON unset, slub.c:1016-
+   1020) + slub_debug_string NULL + align/ctor + `calculate_sizes`;
+   the -EINVAL panic on order failure; the HARDENED_USERCOPY params
+   inert — config unset; the per-CPU sheaves/node-init/sysfs parts are
+   M-B.13c; `s->refcount = -1` out of slice). The boot-cache inputs
+   are REFERENCE-BINARY disassembly facts (evidence
+   mb13b-boot-cache-geometry-20261217 — vmlinux.unstripped carries no
+   BTF/DWARF, so the sizes/flags are the compiled immediates at the
+   kmem_cache_init call sites): kmem_cache_node — size 64 + flags
+   0x20010 (HWCACHE_ALIGN|NO_SHEAVES; NO_OBJ_EXT = __SLAB_FLAG_UNUSED
+   — SLAB_OBJ_EXT unset); kmem_cache — size `nr_node_ids*16 + 184` =
+   200 (offsetof per_node 0xb8 + per_node_ptrs 16 = two pointers
+   barn+node, slab.h:232-235) + flags 0x20010; `slab_state = PARTIAL`
+   (1) between the two creates. Cross-checks: sizeof(kmem_cache_node)
+   = qspinlock 4 + pad 4 + nr_partial 8 + partial 16 + [SLUB_DEBUG:
+   nr_slabs 8 + total_objects 8 + full 16] = 64 ✓; the names
+   (.rodata "kmem_cache_node"/"kmem_cache") ✓. The pins A1-A5 (the
+   arch constants + the no-HWCACHE max/floor + the ralign loop + the
+   override protection + the KMALLOC align floor end-to-end) + B1-B3
+   (the two real boot caches' full geometry — kmem_cache_node: align
+   64/size 64/offset 32/oo (0,64); kmem_cache: align 64/size 256/
+   inuse 200/offset 96/oo (0,16) — + the 5 MiB order-failure panic
+   via catch_unwind: "Creation of kmalloc slab huge size=5242880
+   failed. Reason -22"). A5 caught one hand-derivation arithmetic
+   slip (size 24: 24 <= 16 is FALSE → ralign stops at 32, not 16) —
+   the mirror was right, the pin corrected. 43/43 slub tests; no_std
+   + clippy 0; buddy 118 + oracle 260/558 unaffected.
+- **The kmalloc cache creation geometry (src/kmalloc.rs — M-B.13b
+   continued)**: the `enum kmalloc_cache_type` reference-config
+   resolution (slab.h:711-739 — ZONE_DMA=y → KMALLOC_DMA distinct = 2
+   after RECLAIM; MEMCG/SLAB_OBJ_EXT unset → CGROUP/NO_OBJ_EXT alias
+   NORMAL; SLUB_TINY unset → RECLAIM distinct = 1; PARTITION_CACHES
+   unset → NR 0; **NO KMALLOC_DMA32 enumerator in this tree** — DMA32
+   is not a separate cache type) + NR_KMALLOC_TYPES 3 + the name table
+   (the INIT_KMALLOC_INFO macro slab_common.c:872-882 — "kmalloc-" /
+   "kmalloc-rcl-" (SLUB_TINY unset) / **"dma-kmalloc-"** (ZONE_DMA=y —
+   NOT "kmalloc-dma-") × the short sizes 96/192/8/16/32/64/128/256/
+   512/1k/2k/4k/8k; idx 0 = the never-created zero-size sentinel) +
+   the per-type flags (`new_kmalloc_cache` slab_common.c:975-999 —
+   NORMAL 0 / RECLAIM SLAB_RECLAIM_ACCOUNT (the distinct-enumerator
+   branch) / DMA SLAB_CACHE_DMA; the MEMCG/OBJ_EXT/PARTITION branches
+   compiled out; the `!mem_cgroup_kmem_disabled()` block skipped —
+   the stub returns true with MEMCG unset, memcontrol.h:1827-1830;
+   `create_kmalloc_cache` ORs SLAB_KMALLOC → 0x8/0x4008/0x28) +
+   `__kmalloc_minalign()` (slab_common.c:959-968 — max(dma_get_cache_
+   alignment()=1 (dma-mapping.h:729-735 — x86 no ARCH_HAS_DMA_MINALIGN),
+   arch_slab_minalign()=8) = 8; the DMA_BOUNCE branch compiled out —
+   config unset; 8 > ARCH_KMALLOC_MINALIGN FALSE → no bucket
+   re-alignment, aligned_idx == idx, the MIPS-only path dead) + the
+   creation index sequence (`create_kmalloc_caches` slab_common.c:
+   1043-1049 — idx 1 (MIN_SIZE 8 <= 32), idx 2 (8 <= 64), then
+   SHIFT_LOW 3..=SHIFT_HIGH 13; type-major loop → 3 × 13 = 39 caches;
+   the `!kmalloc_caches[type][aligned_idx]` guard always passes) +
+   `create_kmalloc_cache_geometry` (the per-cache geometry via
+   `create_boot_cache`; the kmem_cache_zalloc/list_add/refcount=1
+   parts are M-B.13c/out of slice). The ORDER PROGRESSION (the
+   init-chain buddy-consumption facts): min_objects 16 clamped by
+   max_objects → 8-192 order 0 (42/21/512/256/128/64 objects), 512
+   order 1 (16), 1k order 2 (16), 2k/4k/8k order 3 (16/8/4); the min
+   oo = oo_make(get_order(size), size). `setup_kmalloc_cache_index_
+   table` (slab_common.c:924-957) is a NO-OP for the reference config
+   (MIN_SIZE 8: all three branches empty/false — the static table
+   stands). The pins K4-K9 (the type enum + the name tables + the
+   flags/minalign + the index sequence + the geometry progression +
+   the no-op table); 49/49 slub tests; no_std + clippy 0 (the
+   assertions_on_constants lint → const-block form); buddy 118 +
+   oracle 260/558 unaffected. M-B.13b's derivable surface COMPLETE —
+   the init chain's bootstrap/sequence fragments need the allocation
+   machinery → M-B.13c (the §3.12 refinement clause).
 
 ## Blockers / risks
 
