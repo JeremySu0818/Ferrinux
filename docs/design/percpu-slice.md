@@ -198,6 +198,26 @@ the CPU→node span; QEMU -smp 4 single node → FALSE) → **EMBED**
   runtime allocation addresses are payload-context (the boot-level
   verification: the per-cpu access from a payload consumer — the
   empirical test).
+  **REFINEMENT (landed 2026-12-17 — the f.3 evidence)**: the CHUNK
+  MACHINERY (pcpu_alloc_first_chunk :1351-1430 + the slot/list/
+  bitmap/md bookkeeping :2685-2741 — pcpu_chunk_lists, the bitmap
+  fill/set, pcpu_chunk_relocate, pcpu_nr_populated) is DEFERRED to
+  f.3b: the payload's consumers are STATIC per-cpu variables (the
+  qspinlock qnodes qspinlock.c:80 DEFINE_PER_CPU_ALIGNED; the
+  vbq/vfree vmalloc.c:2634/:93 DEFINE_PER_CPU) — no dynamic pcpu_alloc
+  consumer yet; the deferred trigger = the first dynamic per-cpu
+  allocation (the module per-cpu / the pcpu_create_chunk unit). f.3
+  = the embed flow + the setup finalization (the sanity checks
+  :2598-2613 + the layout + pcpu_base_addr :2741 + the delta).
+  **The allocation bound**: the baseline's current_limit =
+  get_max_mapped() = max_pfn << PAGE_SHIFT (setup.c:1158 — the direct
+  map's extent, init_mem_mapping :1138); the payload has NO direct map
+  — its early-boot PD covers [0, 4GB) (entry32 — 2048 × 2MB) → the
+  bound = min(highest_region_end, 4GB) (the clamp inert for ≤ 2GB
+  configs — the free ranges bound the alloc below the faithful bound;
+  effective at -m 4096 — the high RAM excluded; recorded).
+- **f.3b**: the chunk machinery (the dynamic allocator's bookkeeping —
+  deferred above; trigger = the first dynamic per-cpu allocation).
 - **f.4+**: the consumers — the qspinlock MCS slowpath qnodes
   (M-B.17b inc 2 — unblocked by f.3) + the vbq loop body (with
   llist/workqueue/xarray).

@@ -2393,6 +2393,32 @@
     The vbq loop BODY (:5542-5552) stays blocked on llist/workqueue/
     xarray (f.4+ — recorded). NEXT: **M-B.18f.3** (the embed
     first-chunk flow).
+    **M-B.18f.3 (the embed first-chunk flow) LANDED 2026-12-17**
+    (evidence docs/evidence/mb18f3-percpu-embed-20261217/): the crate's
+    embed arithmetic (embed_areas_size/base/highest_group/max_distance/
+    base_offsets + the unit_tail_end identity + setup_sanity_ok +
+    embed_delta — percpu.c:3025-3133/:2597-2679/:2741 +
+    setup_percpu.c:163) + the payload runtime flow (mb18f3_percpu_setup
+    — the sizing build_alloc_info(80, 8192, 28672, 2MiB, [4], 4) →
+    upa 4 / nr_units 4 / unit_size 524288 / size_sum 40960; the memblock
+    allocs (the areas 4KB + the group 2MB @ goal 16MB); the unit copies
+    (the 80-byte template → each unit) + the tail frees; the sanity
+    checks + the layout + pcpu_base_addr + the delta; the empirical
+    access-arithmetic check). **Boot matrix ×8 ALL DIFF-PASS** (image
+    93d1d1f7…15de, record mb18f3): reg ×4 strict + flag ×4
+    meminfo/zonemap; 0 panic markers; the empirical check PASSED on all
+    4 flag configs (the alloc < 4GB — mapped). **The bound decision**:
+    the baseline's current_limit = get_max_mapped() = max_pfn <<
+    PAGE_SHIFT (setup.c:1158 — the direct map's extent); the payload
+    has NO direct map (the early-boot PD covers [0, 4GB)) → the bound =
+    min(highest_region_end, 4GB) (the clamp inert ≤ 2GB; effective at
+    -m 4096 — the high RAM excluded). **The chunk machinery DEFERRED**
+    (f.3b — pcpu_alloc_first_chunk :1351-1430 + the slot/list/bitmap/md
+    bookkeeping :2685-2741; the consumers are STATIC per-cpu variables
+    qspinlock.c:80 / vmalloc.c:2634/:93 — no dynamic pcpu_alloc yet;
+    the design §7.3 refinement). The host pins: percpu_embed_tests
+    10/10 + the layout 11/11. NEXT: **M-B.18f.4** (the consumers — the
+    qspinlock qnodes slowpath / the vbq loop body).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

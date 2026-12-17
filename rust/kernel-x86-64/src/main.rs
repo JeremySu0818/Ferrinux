@@ -601,6 +601,29 @@ static MB18F_VMAP_BLOCK_QUEUE: vmalloc::VmapBlockQueue =
 static MB18F_VFREE_DEFERRED: vmalloc::VfreeDeferred =
     vmalloc::VfreeDeferred::new();
 
+/// M-B.18f.3: the runtime per-cpu state (the globals publication
+/// analogue — percpu.c:2670-2679; the delta producer
+/// setup_percpu.c:163-165). The f.4 consumers (the qspinlock qnodes /
+/// the vbq loop) access it via per_cpu_ptr (the layout + delta).
+struct Mb18fPercpuState {
+    /// The layout (the M-B.18b compute — unit_off/unit_map/nr_units/
+    /// unit_size — percpu.c:2649-2661).
+    layout: percpu::PerCpuLayout,
+    /// delta = pcpu_base_addr - __per_cpu_start (setup_percpu.c:163).
+    delta: u64,
+    /// pcpu_base_addr (the group allocation base — percpu.c:2741).
+    base_addr: u64,
+    /// size_sum (percpu.c:3042 — the used region per unit).
+    size_sum: u64,
+}
+
+static mut MB18F_PERCPU_STATE: Mb18fPercpuState = Mb18fPercpuState {
+    layout: percpu::PerCpuLayout::new(),
+    delta: 0,
+    base_addr: 0,
+    size_sum: 0,
+};
+
 // The static_size bounds (percpu.c:2822 — __per_cpu_end -
 // __per_cpu_start; the M-B.18f.3 embed flow consumes them; page-aligned
 // start — percpu.c:2601).
@@ -2298,6 +2321,17 @@ fn panic_model_percpu_section() -> ! {
     halt_forever()
 }
 
+/// M-B.18f.3: the per-cpu embed-flow fail-loud sentinel (the model-
+/// violation path — the memblock allocation failure (the C's -ENOMEM
+/// :3046-3048/:3064-3066), a sanity-check violation (percpu.c:2598-
+/// 2613), or the empirical access-arithmetic violation).
+fn panic_model_percpu_setup() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: percpu setup failed\n");
+    });
+    halt_forever()
+}
+
 /// M-B.18f.2: the per-cpu section sanity check — the static_size
 /// precondition precursor (percpu.c:2600 `PCPU_SETUP_BUG_ON(!ai->
 /// static_size)` under CONFIG_SMP + :2601 offset_in_page
@@ -2330,6 +2364,162 @@ fn mb18f_percpu_section_check() {
         || d & 7 != 0
     {
         panic_model_percpu_section();
+    }
+}
+
+/// M-B.18f.3: the embed first-chunk flow (design percpu-slice.md
+/// §7.3 f.3 — pcpu_embed_first_chunk mm/percpu.c:3025-3133 + the
+/// pcpu_setup_first_chunk finalization :2597-2679/:2741; the CHUNK
+/// MACHINERY (pcpu_alloc_first_chunk :1351-1430 + the slot/list/
+/// bitmap/md bookkeeping :2685-2741) DEFERRED — the payload's
+/// consumers are STATIC per-cpu variables (the qspinlock qnodes
+/// qspinlock.c:80 DEFINE_PER_CPU_ALIGNED; the vbq/vfree vmalloc.c:
+/// 2634/:93 DEFINE_PER_CPU), no dynamic pcpu_alloc consumer yet; the
+/// deferred trigger = the first dynamic per-cpu allocation).
+///
+/// The sizing inputs (setup_percpu.c:148-151 + the defconfig
+/// constants): reserved = PERCPU_FIRST_CHUNK_RESERVE 8192 (:43 —
+/// CONFIG_MODULES); dyn = MODULE_RESERVE + DYNAMIC_RESERVE -
+/// FIRST_CHUNK_RESERVE = 28672 (:132-133); atom = PMD_SIZE 2MiB (:144).
+/// The static_size = the f.2 section (80 — __per_cpu_end -
+/// __per_cpu_start, percpu.c:2822).
+///
+/// The allocation bound: the baseline's current_limit =
+/// get_max_mapped() = max_pfn << PAGE_SHIFT (setup.c:1158 — the direct
+/// map's extent, init_mem_mapping :1138); the payload has NO direct
+/// map — its early-boot PD covers [0, 4GB) (entry32 :180-192 — 2048 ×
+/// 2MB) → the bound = min(highest_region_end, 4GB) (the clamp inert
+/// for ≤ 2GB configs — the free ranges bound the alloc below the
+/// faithful bound; effective at -m 4096 — the high RAM excluded).
+///
+/// SILENT (the M-B.15 "Embedded ..." window deferred — image-specific,
+/// open item (iv)); flag-gated (the mb5c path); the empirical check =
+/// the access arithmetic against the runtime allocation.
+fn mb18f3_percpu_setup(memory: &memblock::RegionList, reserved: &mut memblock::RegionList) {
+    // The sizing inputs (the constants above).
+    let per_cpu_start = core::ptr::addr_of!(__per_cpu_start) as u64;
+    let per_cpu_end = core::ptr::addr_of!(__per_cpu_end) as u64;
+    let static_size = per_cpu_end.wrapping_sub(per_cpu_start); // 80 (:2822)
+    let reserved_size: u64 = 8192; // PERCPU_FIRST_CHUNK_RESERVE (:43)
+    let dyn_size: u64 = 28672; // MODULE_RESERVE + DYNAMIC_RESERVE - FIRST_CHUNK_RESERVE (:132-133)
+    let atom_size: u64 = 2_097_152; // PMD_SIZE (:144)
+    let group_cnt = [4u32]; // the single group (M-B.15 §3.18)
+    let num_possible = 4u32;
+
+    let ai = percpu::build_alloc_info(
+        static_size,
+        reserved_size,
+        dyn_size,
+        atom_size,
+        &group_cnt,
+        num_possible,
+    );
+    let size_sum = ai.size_sum; // :3042
+    let areas_size = percpu::embed_areas_size(ai.nr_groups); // :3043
+
+    // The bound (the rationale above): min(highest_region_end, 4GB).
+    let bound = memblock::alloc::highest_region_end(memory).min(0x1_0000_0000);
+
+    // areas = memblock_alloc(areas_size, SMP_CACHE_BYTES) (:3045 —
+    // SMP_CACHE_BYTES = 64).
+    let areas = memblock::alloc::alloc_range(memory, reserved, areas_size, 64, 0, bound);
+    if areas == 0 {
+        panic_model_percpu_setup(); // the -ENOMEM path (:3046-3048)
+    }
+
+    // The group loop (:3053-3075): the single group — cpu 0, the whole
+    // group span = nr_units * unit_size (:3063).
+    let group_span = ai.nr_units as u64 * ai.unit_size; // 2097152
+    let goal = 0x100_0000; // __pa(MAX_DMA_ADDRESS) = 16MB (dma.h:74/:84 + page_64.h __phys_addr_nodebug)
+    let ptr = memblock::alloc::alloc_range(
+        memory,
+        reserved,
+        group_span,
+        atom_size,
+        goal,
+        bound,
+    );
+    if ptr == 0 {
+        panic_model_percpu_setup(); // the -ENOMEM path (:3064-3066)
+    }
+    let areas_arr = [ptr]; // the single group
+    let base = percpu::embed_base(&areas_arr); // = ptr (single group)
+    let highest_group = percpu::embed_highest_group(&areas_arr); // 0 (:3052-3074)
+    let _max_distance = percpu::embed_max_distance(
+        &areas_arr,
+        highest_group,
+        ai.unit_size,
+        ai.nr_units,
+    ); // :3076-3077 — the VMALLOC_TOTAL warning (:3080) inert (recorded).
+
+    // The unit loop (:3095-3108): copy the static template + free the
+    // unused tail.
+    for i in 0..ai.nr_units {
+        let unit = ptr.wrapping_add(i as u64 * ai.unit_size);
+        // memcpy(ptr, __per_cpu_start, static_size) (:3106).
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                per_cpu_start as *const u8,
+                unit as *mut u8,
+                static_size as usize,
+            );
+        }
+        // pcpu_fc_free(ptr + size_sum, unit_size - size_sum) (:3107).
+        memblock::alloc::phys_free(
+            reserved,
+            unit.wrapping_add(size_sum),
+            ai.unit_size - size_sum,
+        );
+    }
+
+    // base_offset (:3111-3114) — single group = 0 (the M-B.18b
+    // compute's assumption).
+    let _base_offsets = percpu::embed_base_offsets(&areas_arr, base);
+
+    // pcpu_setup_first_chunk(ai, base) (:3120 → :2573-2742).
+    // The sanity checks (:2598-2613) — fail-loud.
+    if !percpu::setup_sanity_ok(
+        &ai,
+        static_size,
+        reserved_size,
+        per_cpu_start,
+        base,
+    ) {
+        panic_model_percpu_setup();
+    }
+    // The layout (the M-B.18b compute — :2628-2660; base_offset = 0
+    // single group → unit_off[cpu] = cpu * unit_size).
+    let group_map = [0u32; 4];
+    let layout =
+        percpu::PerCpuLayout::compute(&group_map, num_possible, ai.upa, ai.unit_size);
+    // pcpu_base_addr = base (:2741); delta = base - __per_cpu_start
+    // (setup_percpu.c:163).
+    let delta = percpu::embed_delta(base, per_cpu_start);
+
+    // The empirical check: the access arithmetic against the runtime
+    // allocation — per_cpu_ptr(&template, cpu) == base + template_off +
+    // cpu * unit_size (the M-B.18c per_cpu_ptr; the unit instance).
+    let template_off = core::ptr::addr_of!(MB18F_VFREE_DEFERRED) as u64 - per_cpu_start;
+    for cpu in 0..num_possible {
+        let p = unsafe {
+            layout.per_cpu_ptr(
+                core::ptr::addr_of!(MB18F_VFREE_DEFERRED),
+                delta,
+                cpu,
+            )
+        } as u64;
+        if p != base.wrapping_add(template_off).wrapping_add(cpu as u64 * ai.unit_size) {
+            panic_model_percpu_setup();
+        }
+    }
+
+    // The globals publication (:2670-2679) — the runtime state.
+    unsafe {
+        let state = &mut *core::ptr::addr_of_mut!(MB18F_PERCPU_STATE);
+        state.layout = layout;
+        state.delta = delta;
+        state.base_addr = base;
+        state.size_sum = size_sum;
     }
 }
 
@@ -3083,6 +3273,14 @@ fn mb5c_memory_accounting(zp: usize) {
         mb9_numa_fallback_prints(max_pfn);
         let zone_model = mb9_zone_model(memory, max_low_pfn);
         mb9_zone_cluster(memory, &zone_model);
+
+        // --- M-B.18f.3: the per-cpu embed first-chunk flow (design
+        // percpu-slice.md §7.3 f.3). Baseline position: setup_per_cpu_
+        // areas (init/main.c:1031) — after mm_core_init_early (:1023 —
+        // the zone cluster) + before vfs_caches_init_early (:1059) /
+        // mm_core_init (:1062 — the zonelist + Memory:). SILENT (the
+        // M-B.15 "Embedded ..." window deferred — image-specific).
+        mb18f3_percpu_setup(memory, reserved);
 
         // --- M-B.14: the vfs-caches-early window (design §3.17): the
         // Dentry/Inode hash prints (vfs_caches_init_early — main.c:1059,

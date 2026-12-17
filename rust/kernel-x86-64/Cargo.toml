@@ -31,5 +31,10 @@ slub = { path = "../slub" }
 # M-B.19b.3: the vmalloc node layer (mm/vmalloc.c mirror; rust/vmalloc
 # — design §3.19 M-B.19): vmap_init_nodes over the large-kmalloc path.
 vmalloc = { path = "../vmalloc" }
+# M-B.18f.3: the per-cpu allocator arithmetic (mm/percpu.c mirror;
+# rust/percpu — design percpu-slice.md §7.3 f.3): the sizing/layout/
+# embed-flow pipeline + the delta producer (the f.4 consumers: the
+# qspinlock qnodes / the vbq loop).
+percpu = { path = "../percpu" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.

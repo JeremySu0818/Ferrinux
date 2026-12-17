@@ -62,6 +62,19 @@ pub struct PerCpuLayout {
 }
 
 impl PerCpuLayout {
+    /// The zero state (the M-B.18f.3 runtime-state template — the
+    /// payload's MB18F_PERCPU_STATE const init; the C's globals are
+    /// zero-initialized until pcpu_setup_first_chunk publishes them,
+    /// percpu.c:2670-2679).
+    pub const fn new() -> Self {
+        Self {
+            unit_off: [0u64; MAX_CPUS],
+            unit_map: [0u32; MAX_CPUS],
+            nr_units: 0,
+            nr_groups: 0,
+            unit_size: 0,
+        }
+    }
     /// Compute the per-cpu layout from the group structure.
     ///
     /// - `group_map[cpu]` — the cpu's group (the cpu→group assignment;
@@ -200,6 +213,12 @@ impl PerCpuLayout {
     }
 }
 
+impl Default for PerCpuLayout {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // M-B.18d: the allocator SIZING (pcpu_build_alloc_info :2836-2933) — the
 // producer of the upa/unit_size/nr_units that PerCpuLayout::compute
@@ -238,6 +257,7 @@ pub const fn div_round_up(a: u32, b: u32) -> u32 {
 
 /// The sizing result (the `ai->*` fields — pcpu_build_alloc_info
 /// :2928-2933 — + the intermediate sizing figures).
+#[derive(Clone, Copy)]
 pub struct AllocInfo {
     /// `size_sum` (percpu.c:2837).
     pub size_sum: u64,
@@ -352,4 +372,144 @@ pub fn build_alloc_info(
         unit_size,
         nr_groups: group_cnt.len() as u32,
     }
+}
+
+// ---------------------------------------------------------------------------
+// M-B.18f.3: the embed first-chunk flow arithmetic (pcpu_embed_first_
+// chunk mm/percpu.c:3025-3133 + the pcpu_setup_first_chunk finalization
+// :2597-2679/:2741). The CHUNK MACHINERY (pcpu_alloc_first_chunk
+// :1351-1430 + the slot/list/bitmap/md bookkeeping :2685-2741) is
+// DEFERRED — the design §7.3 refinement: the payload's consumers are
+// STATIC per-cpu variables (the qspinlock qnodes qspinlock.c:80
+// DEFINE_PER_CPU_ALIGNED; the vbq/vfree vmalloc.c:2634/:93
+// DEFINE_PER_CPU) — no dynamic pcpu_alloc consumer yet; the deferred
+// trigger = the first dynamic per-cpu allocation (the module per-cpu /
+// the pcpu_create_chunk unit).
+//
+// The payload case: single group (group_cnt = [4]), the sizing
+// build_alloc_info(80, 8192, 28672, 2MiB, [4], 4) → upa 4 / nr_units 4
+// / unit_size 524288 / size_sum 40960 (the M-B.18d pipeline — the
+// static_size 80 = the f.2 section).
+// ---------------------------------------------------------------------------
+
+/// The group-count bound (the payload: 1; the C's ai->nr_groups ≤
+/// NR_CPUS groups — the proximity grouping can't exceed the cpu count).
+pub const MAX_GROUPS: usize = 8;
+
+/// `areas_size = PFN_ALIGN(nr_groups * sizeof(void *))` (percpu.c:3043
+/// — sizeof(void *) = 8 on x86_64).
+pub const fn embed_areas_size(nr_groups: u32) -> u64 {
+    pfn_align(nr_groups as u64 * 8)
+}
+
+/// `base = min(ptr, base)` with base starting ULONG_MAX (percpu.c:3030
+/// — the sentinel; :3072 — the min over the group allocations). Empty
+/// areas → ULONG_MAX (the C's initial base — unreachable for a
+/// successful flow: nr_groups ≥ 1).
+pub fn embed_base(areas: &[u64]) -> u64 {
+    let mut base = u64::MAX;
+    for &a in areas {
+        if a < base {
+            base = a;
+        }
+    }
+    base
+}
+
+/// `highest_group` — the strict-`>` argmax (percpu.c:3052-3074 —
+/// `if (ptr > areas[highest_group]) highest_group = group;` — the
+/// FIRST max wins ties). Empty areas → 0 (the C's initializer).
+pub fn embed_highest_group(areas: &[u64]) -> u32 {
+    let mut highest_group = 0u32;
+    for (group, &a) in areas.iter().enumerate() {
+        if a > areas[highest_group as usize] {
+            highest_group = group as u32;
+        }
+    }
+    highest_group
+}
+
+/// `max_distance = areas[highest_group] - base + unit_size *
+/// groups[highest_group].nr_units` (percpu.c:3076-3077). The
+/// VMALLOC_TOTAL warning (:3080 — 75% of the vmalloc space) is inert
+/// for the payload (the max_distance ≪ VMALLOC_TOTAL); the check is
+/// recorded in the payload flow.
+pub fn embed_max_distance(
+    areas: &[u64],
+    highest_group: u32,
+    unit_size: u64,
+    nr_units_highest: u32,
+) -> u64 {
+    areas[highest_group as usize]
+        .wrapping_sub(embed_base(areas))
+        .wrapping_add(unit_size * u64::from(nr_units_highest))
+}
+
+/// `base_offset[group] = areas[group] - base` (percpu.c:3111-3114 —
+/// "base address is now known, determine group base offsets"). The
+/// M-B.18b compute's `base_offset` assumption (group_start_unit *
+/// unit_size) is the SPECIAL CASE base_offset = 0 (single group) —
+/// the runtime values here feed the same formula.
+pub fn embed_base_offsets(areas: &[u64], base: u64) -> [u64; MAX_GROUPS] {
+    let mut out = [0u64; MAX_GROUPS];
+    for (g, &a) in areas.iter().enumerate() {
+        out[g] = a.wrapping_sub(base);
+    }
+    out
+}
+
+/// The unit tail-free bound identity: `(ptr + size_sum) +
+/// (unit_size - size_sum) == ptr + unit_size` (percpu.c:3107 —
+/// `pcpu_fc_free(ptr + size_sum, ai->unit_size - size_sum)` — the
+/// unused tail after the used region [static, reserved, dyn) =
+/// size_sum). The arithmetic pin (the host test asserts it for the
+/// payload figures).
+pub const fn unit_tail_end(ptr: u64, size_sum: u64, unit_size: u64) -> u64 {
+    ptr.wrapping_add(size_sum).wrapping_add(unit_size - size_sum)
+}
+
+/// The setup sanity checks (percpu.c:2598-2613 — the PCPU_SETUP_BUG_ON
+/// predicates; the #13 `pcpu_verify_alloc_info` = "no extra
+/// restriction" percpu-vm.c:397-401 — always true). Returns true when
+/// ALL pass (the payload's fail-loud path panics on a violation).
+///
+/// - `ai.nr_groups` > 0 (:2598).
+/// - `static_size` != 0 (:2600 — CONFIG_SMP).
+/// - offset_in_page(`per_cpu_start`) == 0 (:2601 — CONFIG_SMP).
+/// - `base_addr` != 0 (:2603).
+/// - offset_in_page(`base_addr`) == 0 (:2604).
+/// - `ai.unit_size` >= `ai.size_sum` (:2605).
+/// - offset_in_page(`ai.unit_size`) == 0 (:2606).
+/// - `ai.unit_size` >= PCPU_MIN_UNIT_SIZE (:2607).
+/// - IS_ALIGNED(`ai.unit_size`, PCPU_BITMAP_BLOCK_SIZE = PAGE_SIZE)
+///   (:2608).
+/// - `ai.dyn_size` >= PERCPU_DYNAMIC_EARLY_SIZE (:2609).
+/// - IS_ALIGNED(`reserved_size`, PCPU_MIN_ALLOC_SIZE) (:2610).
+/// - the bitmap-block/page alignment disjunction (:2611-2612 —
+///   4096 % 4096 == 0 — always true).
+pub fn setup_sanity_ok(
+    ai: &AllocInfo,
+    static_size: u64,
+    reserved_size: u64,
+    per_cpu_start: u64,
+    base_addr: u64,
+) -> bool {
+    ai.nr_groups > 0
+        && static_size != 0
+        && offset_in_page(per_cpu_start) == 0
+        && base_addr != 0
+        && offset_in_page(base_addr) == 0
+        && ai.unit_size >= ai.size_sum
+        && offset_in_page(ai.unit_size) == 0
+        && ai.unit_size >= PCPU_MIN_UNIT_SIZE
+        && ai.unit_size.is_multiple_of(PAGE_SIZE)
+        && ai.dyn_size >= PERCPU_DYNAMIC_EARLY_SIZE
+        && reserved_size.is_multiple_of(4) // PCPU_MIN_ALLOC_SIZE (:2610)
+}
+
+/// `delta = pcpu_base_addr - __per_cpu_start` (setup_percpu.c:163 —
+/// the delta producer; per_cpu_offset(cpu) = delta + unit_off[cpu]
+/// :165 — the M-B.18c access).
+pub const fn embed_delta(base: u64, per_cpu_start: u64) -> u64 {
+    base.wrapping_sub(per_cpu_start)
 }
