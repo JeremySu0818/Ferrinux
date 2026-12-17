@@ -3707,6 +3707,34 @@ chosen — consistency with mb13e/mb12 + the regression gate);
 (M-B.16c — the vmap_init_free_space over the MB11 model).
 
 
+**M-B.16b/c LANDED 2026-12-17** (the post-Memory: cache windows;
+evidence docs/evidence/mb16-pgtable-head-20261217/ + docs/evidence/
+mb16c-vmalloc-area-cache-20261217/):
+- **M-B.16b** (commit 6b94c1f): `mb16_pgtable_head_window` — ptlock_
+  cache_init (mm/memory.c:7803 — kmem_cache_create "page->ptl",
+  object_size = sizeof(spinlock_t) = 4 on x86_64 defconfig:
+  !DEBUG_SPINLOCK/!DEBUG_LOCK_ALLOC → raw_spinlock = arch_spinlock_t
+  qspinlock union 4 bytes) + pgtable_cache_init (x86 weak no-op) +
+  debug_objects_mem_init (no-op) records. Boot matrix ×8 green
+  (reg ×4 compare_boot strict + flag ×4 check_meminfo/check_zonemap;
+  0 panic; silent).
+- **M-B.16c**: `mb16c_vmalloc_init` — the vmalloc_init head (mm/vmalloc.
+  c:5540 — KMEM_CACHE "vmap_area"), object_size = sizeof(struct
+  vmap_area) = **72** (va_start 8 + va_end 8 + rb_node 24 + list 16 +
+  union 8 + flags 8; vmalloc.h:71-89), align = __alignof__ = **8**
+  (the KMEM_CACHE .align — distinct from ptlock align 0). Boot matrix
+  ×8 green (0 panic; silent).
+- **THE SLICE MODELABLE CONTENT IS EXHAUSTED**: the rest of vmalloc_init
+  (vmap_init_nodes kmalloc_objs, vmap_init_free_space rbtree, per-cpu
+  vbq/vfree spinlock/workqueue/xarray, the shrinker) is BLOCKED on the
+  Phase 3.2 concurrency/data-structure primitives; pti_init/init_espfix_
+  bsp are no-ops under QEMU (no X86_FEATURE_PTI); mm_cache_init (task
+  model, Phase 3.3+) + execmem_init (modules) deferred. The dependency
+  analysis (PLAN item 1 → item 2) → NEXT: the Phase 3.2 concurrency-
+  primitives slice (spinlock/rbtree/workqueue/xarray/kmalloc_objs — the
+  vmalloc_init unlock).
+
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)

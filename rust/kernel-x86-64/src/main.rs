@@ -2345,6 +2345,76 @@ fn mb16_pgtable_head_window(zone_model: &Mb9ZoneModel) {
     }
 }
 
+/// M-B.16c: the vmalloc_init head — the vmap_area cache (design
+/// §3.19; mm/vmalloc.c:5540 — `vmap_area_cachep = KMEM_CACHE(vmap_area,
+/// SLAB_PANIC)`). object_size = sizeof(struct vmap_area) = **72** on
+/// x86_64 defconfig: va_start 8 + va_end 8 + rb_node 24 + list 16 +
+/// union 8 + flags 8 (include/linux/vmalloc.h:71-89 — rb_node 24 =
+/// __rb_parent_color 8 + rb_right 8 + rb_left 8; list 16 = next 8 +
+/// prev 8; the union = max(unsigned long, pointer) = 8). align =
+/// __alignof__ = 8 (the KMEM_CACHE `.align` field — distinct from the
+/// ptlock align 0). THE REST OF vmalloc_init IS DEFERRED (design §3.19
+/// decomposition): vmap_init_nodes (kmalloc_objs — not in the crate),
+/// vmap_init_free_space (rbtree), the per-cpu vmap_block_queue/
+/// vfree_deferred (spinlock/workqueue/xarray), the vmap-node shrinker —
+/// all blocked on the concurrency/data-structure primitives (Phase 3.2
+/// item 2). SILENT — no new output; the fail-loud panic on a SLAB_PANIC
+/// violation is the empirical test.
+fn mb16c_vmalloc_init(zone_model: &Mb9ZoneModel) {
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (the MB11/MB13E static invariants — the mb13e handoff).
+    unsafe {
+        let model = &mut *core::ptr::addr_of_mut!(MB11_ALLOC_MODEL);
+        let state = &mut *core::ptr::addr_of_mut!(MB13E_SLUB_STATE);
+
+        // The zonelist: the populated zones DESCENDING (the mb13e/mb12/
+        // mb16b construction — the build_zonerefs_node product).
+        let mut zl = [0usize; MB9_MAX_NR_ZONES];
+        let mut nzl = 0;
+        for i in (0..MB9_MAX_NR_ZONES).rev() {
+            if zone_model.zone_present[i] > 0 {
+                zl[nzl] = i;
+                nzl += 1;
+            }
+        }
+        let zonelist = &zl[..nzl];
+
+        let order_cfg = slub::geometry::OrderConfig {
+            min_order: slub::init::SLUB_MIN_ORDER,
+            max_order: slub::init::SLUB_MAX_ORDER,
+            min_objects: slub::init::SLUB_MIN_OBJECTS,
+            nr_present_cpus: slub::init_chain::NR_CPU_IDS,
+            nr_cpu_ids: slub::init_chain::NR_CPU_IDS,
+        };
+
+        // The vmap_area cache (KMEM_CACHE — align 8, the struct
+        // alignment; object_size 72; SLAB_PANIC → fail-loud).
+        let args = slub::cache::KmemCacheArgs {
+            align: 8,
+            ..slub::cache::KmemCacheArgs::new()
+        };
+        match slub::create::kmem_cache_create(
+            state,
+            model,
+            zonelist,
+            &order_cfg,
+            "vmap_area",
+            72,
+            &args,
+            slub::cache::SLAB_PANIC,
+        ) {
+            Ok(_cache_id) => {
+                // registered — silent (no output; the golden emits
+                // nothing here).
+            }
+            Err(err) => panic_model_slub_init_fail(err),
+        }
+        // vmap_init_nodes / vmap_init_free_space / per-cpu vbq+vfree /
+        // the shrinker: DEFERRED (design §3.19 — blocked on the Phase 3.2
+        // concurrency/data-structure primitives; triggers recorded).
+    }
+}
+
 fn mb11_buddy_free_path(
     memory: &memblock::RegionList,
     reserved: &memblock::RegionList,
@@ -2903,6 +2973,13 @@ fn mb5c_memory_accounting(zp: usize) {
         // early-returns without ferrinux.meminfo — the reg ×4 strict-
         // protocol gate holds). Silent — no new output.
         mb16_pgtable_head_window(&zone_model);
+
+        // --- M-B.16c: the vmalloc_init head — the vmap_area cache
+        // (design §3.19; mm/vmalloc.c:5540 — KMEM_CACHE). AFTER mb16b
+        // (the :2680 vmalloc_init follows the :2677 ptlock). The rest
+        // of vmalloc_init deferred (Phase 3.2 primitives). Flag-gated +
+        // silent.
+        mb16c_vmalloc_init(&zone_model);
     }
 }
 

@@ -1737,11 +1737,38 @@
     image growth (§3.4 class; the ptlock cache allocates from buddy, not
     memblock); the identity available+reserved == total holds. Image
     sha256 991fd452…ebab2d.
-    NEXT: M-B.16c — vmalloc_init (mm/vmalloc.c:5529 — THE VM CORE:
-    vmap_area cache KMEM_CACHE + per-cpu vmap_block_queue/vfree_deferred
-    + vmap_init_nodes + vmap_init_free_space + the vmap-node shrinker)
-    at the mb5c tail (after mb16b). The percpu window remains tracked
-    (design §3.18 open items (i)-(iii)).
+    **M-B.16c (the vmalloc_init head — the vmap_area cache) LANDED
+    2026-12-17 (design §3.19; evidence docs/evidence/mb16c-vmalloc-area-
+    cache-20261217/)**: `mb16c_vmalloc_init` at the mb5c tail (after
+    mb16b — the :2680 vmalloc_init follows the :2677 ptlock), flag-
+    gated, silent. vmap_area cache (KMEM_CACHE "vmap_area"): object_
+    size = sizeof(struct vmap_area) = **72** (va_start 8 + va_end 8 +
+    rb_node 24 + list 16 + union 8 + flags 8; vmalloc.h:71-89), align =
+    __alignof__ = **8** (the KMEM_CACHE .align — distinct from ptlock
+    align 0); SLAB_PANIC → fail-loud. THE REST OF vmalloc_init DEFERRED
+    (blocked on the Phase 3.2 primitives): vmap_init_nodes (kmalloc_objs
+    — not in the crate), vmap_init_free_space (rbtree), per-cpu vbq/
+    vfree (spinlock/workqueue/xarray), the shrinker. Boot matrix ×8:
+    reg ×4 compare_boot strict DIFF-PASS + flag ×4 check_meminfo/
+    check_zonemap DIFF-PASS; 8/8 RAN-TO-END; 0 panic markers; clippy 8
+    pre-existing (none new). The Memory: figures STABLE vs M-B.16b
+    (2091372K/5256K — the code fit within the K granularity); the
+    identity holds. Image sha256 639c73c9…bb682.
+    **THE PAGE-TABLES/VM SLICE MODELABLE CONTENT IS EXHAUSTED**: the
+    post-Memory: chain's modelable pieces with current primitives are
+    the ptlock cache (M-B.16b) + the vmap_area cache (M-B.16c); the
+    rest of vmalloc_init (nodes/free-space/per-cpu/shrinker) is blocked
+    on the concurrency/data-structure primitives, pti_init/init_espfix_
+    bsp are no-ops under QEMU (no X86_FEATURE_PTI), mm_cache_init
+    (task model) + execmem_init (modules) are deferred to later phases.
+    The dependency analysis (PLAN item 1 → item 2) says the next unit
+    is Phase 3.2 (interrupts/timers → concurrency primitives — atomics,
+    locking, RCU semantics), which UNLOCKS the rest of vmalloc_init +
+    the bulk of the kernel's mechanisms.
+    NEXT: Phase 3.2 design analysis (the concurrency-primitives slice —
+    spinlock/rbtree/workqueue/xarray/kmalloc_objs, the vmalloc_init
+    unlock). The percpu window remains tracked (design §3.18 open
+    items (i)-(iii)).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
