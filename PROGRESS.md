@@ -164,7 +164,12 @@
   config windows reproduce the M-B.10b boot evidence EXACTLY at
   oracle level. Corpus-comment corrections: S11/S12 G derivations
   ("G 1 2" → "G 0 2" — ZONE_DMA = 0) + the S1 typo (0x7eddf →
-  0x7efdf). NEXT (Phase 3.2): M-B.5d IDT bridge or the backlog.
+  0x7efdf). NEXT: **M-B.11a buddy design analysis (design §3.10)** —
+  PLAN §4 item 1 remainder (boot/memory-map → buddy → page tables/VM);
+  the boot free path is mapped with line-verified citations in
+  `docs/design/buddy-skeleton-notes.md` (working notes — re-verify +
+  complete the allocation side before implementation; the M-B.5d IDT
+  bridge stays deferred to the first exception-safe unit).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
