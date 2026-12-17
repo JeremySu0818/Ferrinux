@@ -1130,3 +1130,51 @@ fn gfp_zone_invalid_panics() {
     // the model fails loud (the baseline's VM_BUG_ON gfp.h:141).
     m.gfp_zone(__GFP_DMA | __GFP_HIGHMEM);
 }
+
+// ===========================================================================
+// Piece (5d-ii) — prepare_alloc_pages ac construction (page_alloc.c:
+// 5161-5207): gfp → AllocContext {migratetype, highest_zoneidx}.
+// ===========================================================================
+
+#[test]
+fn prepare_alloc_context_gfp_kernel_like() {
+    let m = BuddyAllocModel::new();
+    // A GFP_KERNEL-like gfp (no __GFP_MOVABLE/__GFP_RECLAIMABLE, no
+    // zone bits — only bits >= 5) → UNMOVABLE + ZONE_NORMAL.
+    let ac = m.prepare_alloc_context(0x140);
+    assert_eq!(ac.migratetype, MIGRATE_UNMOVABLE);
+    assert_eq!(ac.highest_zoneidx, ZONE_NORMAL);
+}
+
+#[test]
+fn prepare_alloc_context_decodes() {
+    let m = BuddyAllocModel::new();
+    // __GFP_MOVABLE (0x8) → MOVABLE + ZONE_NORMAL (zone bit 8).
+    let ac = m.prepare_alloc_context(__GFP_MOVABLE);
+    assert_eq!(ac.migratetype, MIGRATE_MOVABLE);
+    assert_eq!(ac.highest_zoneidx, ZONE_NORMAL);
+    // __GFP_DMA (0x1) → UNMOVABLE + ZONE_DMA (zone bit 1).
+    let ac = m.prepare_alloc_context(__GFP_DMA);
+    assert_eq!(ac.migratetype, MIGRATE_UNMOVABLE);
+    assert_eq!(ac.highest_zoneidx, ZONE_DMA);
+    // __GFP_MOVABLE|__GFP_DMA32 (0xC) → MOVABLE (migratetype bit 3) +
+    // ZONE_DMA32 (zone bit 12 = MOVABLE|DMA32 → OPT_ZONE_DMA32).
+    let ac = m.prepare_alloc_context(__GFP_MOVABLE | __GFP_DMA32);
+    assert_eq!(ac.migratetype, MIGRATE_MOVABLE);
+    assert_eq!(ac.highest_zoneidx, ZONE_DMA32);
+    // __GFP_RECLAIMABLE (0x10) → RECLAIMABLE + ZONE_NORMAL.
+    let ac = m.prepare_alloc_context(__GFP_RECLAIMABLE);
+    assert_eq!(ac.migratetype, MIGRATE_RECLAIMABLE);
+    assert_eq!(ac.highest_zoneidx, ZONE_NORMAL);
+}
+
+#[test]
+fn prepare_alloc_context_mobility_disabled() {
+    let mut m = BuddyAllocModel::new();
+    m.set_mobility_disabled(true);
+    // page_group_by_mobility_disabled → gfp_migratetype UNMOVABLE
+    // regardless of gfp (the highest_zoneidx still decodes from gfp).
+    let ac = m.prepare_alloc_context(__GFP_MOVABLE);
+    assert_eq!(ac.migratetype, MIGRATE_UNMOVABLE);
+    assert_eq!(ac.highest_zoneidx, ZONE_NORMAL);
+}

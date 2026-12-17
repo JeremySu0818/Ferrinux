@@ -504,9 +504,32 @@
     5 unit pins (buddy_alloc_tests 67): migratetype no-bits /
     movables / both / mobility_disabled / gfp_zone 8 valid combos /
     invalid → panic. no_std compiles; clippy + check --all-targets
-    warning-free. Pieces (5d-ii)-(5d-iii) + M-B.11c-c pending. NEXT:
-    piece (5d-ii) — the AllocContext + ac construction
-    (prepare_alloc_pages reductions).
+    warning-free. Piece (5d-ii) DONE 2026-12-17 — the AllocContext + ac
+    construction: the AllocContext struct (page_alloc.h:79-100 — the
+    boot fast-path fields migratetype + highest_zoneidx; zonelist /
+    preferred_zoneref / nodemask BRIDGE-PROVIDED (the M-B.10 zonelist
+    order — single node → node 0); spread_dirty_pages vmstat unmodeled;
+    reclaim_compact_order slowpath D20; alloc_flags a SEPARATE walk
+    parameter — prepare_alloc_pages leaves it unchanged at boot:
+    alloc_flags_cma=0 CMA-unset, cpusets disabled-at-boot) +
+    prepare_alloc_context (:5161-5207 — gfp → migratetype
+    (gfp_migratetype) + highest_zoneidx (gfp_zone); reductions
+    recorded: node_zonelist :5167 bridge-provided, nodemask :5168
+    single-node none, cpusets_enabled :5171-5181 disabled-at-boot
+    (CPUSETS_V1 unset — design :1355) skip, might_alloc :5183 debug,
+    should_fail_alloc_page :5189-5191 fault-injection unset,
+    alloc_flags_cma :5193 CMA-unset→0, spread_dirty_pages :5196 vmstat,
+    preferred_zoneref=first_zones_zonelist :5203-5204 bridge-provided).
+    3 unit pins (buddy_alloc_tests 70): gfp-kernel-like→UNMOVABLE+
+    NORMAL / decode (__GFP_MOVABLE→MOVABLE+NORMAL, __GFP_DMA→
+    UNMOVABLE+DMA, MOVABLE|DMA32→MOVABLE+DMA32, __GFP_RECLAIMABLE→
+    RECLAIMABLE+NORMAL) / mobility_disabled→UNMOVABLE. no_std
+    compiles; clippy + check --all-targets warning-free. Piece
+    (5d-iii) + M-B.11c-c pending. NEXT: piece (5d-iii) —
+    get_page_from_freelist (:3829-4015 — the zonelist walk consumes the
+    bridge-provided ordered zone list; watermarks 0 → the FIRST zone
+    with a non-NULL rmqueue; node_reclaim / cpuset-fallback /
+    zonelist_iter-cookie D20-recorded).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

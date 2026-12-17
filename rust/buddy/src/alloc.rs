@@ -162,6 +162,26 @@ pub enum RmqueueMode {
     Steal,
 }
 
+/// The `alloc_context` (page_alloc.h:79-100) — the allocation request
+/// context. The fields the BOOT FAST PATH consumes: `migratetype`
+/// (gfp_migratetype) + `highest_zoneidx` (gfp_zone). Boot reductions
+/// (recorded): `zonelist` + `preferred_zoneref` + `nodemask` are
+/// BRIDGE-PROVIDED (the M-B.10 zonelist order — the get_page_from_freelist
+/// walk (piece 5d-iii) consumes the ordered, highest_zoneidx-filtered
+/// zone list; single node → nodemask none); `spread_dirty_pages`
+/// (:96, vmstat/balance — not modeled); `reclaim_compact_order` (:100,
+/// the slowpath — D20). `alloc_flags` is a SEPARATE walk parameter
+/// (get_page_from_freelist's signature) — prepare_alloc_pages leaves it
+/// unchanged at boot (alloc_flags_cma = 0, CONFIG_CMA unset; cpusets
+/// disabled-at-boot).
+#[derive(Clone, Copy, Debug)]
+pub struct AllocContext {
+    /// The migratetype decoded from gfp (gfp_migratetype).
+    pub migratetype: u8,
+    /// The highest usable zone index decoded from gfp (gfp_zone).
+    pub highest_zoneidx: usize,
+}
+
 // ---------------------------------------------------------------------------
 // The model.
 // ---------------------------------------------------------------------------
@@ -1313,6 +1333,35 @@ impl BuddyAllocModel {
             // GFP_ZONE_BAD (bits 3,5,6,7,11,13,14,15) — the baseline's
             // VM_BUG_ON (:141); the corpus produces none → fail-loud.
             _ => panic!("gfp_zone: invalid zone-bit combination (GFP_ZONE_BAD)"),
+        }
+    }
+
+    /// `prepare_alloc_pages` (page_alloc.c:5161-5207) — construct the
+    /// [`AllocContext`] (the boot fast-path fields), decoding gfp via
+    /// gfp_migratetype/gfp_zone (piece 5d-i). Reductions (recorded;
+    /// the design §3.10 config facts :1353-1366):
+    /// - `ac->zonelist = node_zonelist(preferred_nid, gfp)` (:5167) —
+    ///   single node → node 0's zonelist; BRIDGE-PROVIDED (the M-B.10
+    ///   zonelist order), not held here.
+    /// - `ac->nodemask` (:5168) — single node → none.
+    /// - the `cpusets_enabled()` block (:5171-5181) — cpusets key
+    ///   disabled at boot (CPUSETS_V1 unset — design :1355) → skip.
+    /// - `might_alloc(gfp_mask)` (:5183) — a debug might-sleep check.
+    /// - `should_fail_alloc_page` (:5189-5191) — fault injection
+    ///   (FAIL_PAGE_ALLOC/FAILSLAB) unset at boot → false → skip.
+    /// - `*alloc_flags |= alloc_flags_cma(gfp_mask)` (:5193) —
+    ///   CONFIG_CMA unset → alloc_flags_cma returns 0 → unchanged.
+    /// - `ac->spread_dirty_pages = (gfp & __GFP_WRITE)` (:5196) —
+    ///   vmstat/balance, not modeled.
+    /// - `ac->preferred_zoneref = first_zones_zonelist(zonelist,
+    ///   highest_zoneidx, nodemask)` (:5203-5204) — the first zone at
+    ///   or below highest_zoneidx (the zonelist-iterator start point);
+    ///   BRIDGE-PROVIDED with the ordered zonelist (the piece 5d-iii
+    ///   walk consumes it).
+    pub fn prepare_alloc_context(&self, gfp: u32) -> AllocContext {
+        AllocContext {
+            migratetype: self.gfp_migratetype(gfp),
+            highest_zoneidx: self.gfp_zone(gfp),
         }
     }
 }
