@@ -1921,6 +1921,110 @@ FIRST, pins after):
    the boot code path unchanged — the W entry is not boot-called;
    the full boot matrix is M-B.12d's).
 
+#### 3.11.2 M-B.12c design — the W-record oracle corpus (THE AUTHORITY differential)
+
+The runtime free path's differential verification (the M-B.11c-c
+pattern: hand-derivations FIRST, the oracle authority, the mirror
+byte-identical). The design decisions:
+
+1. **The grammar**: `W <pfn> <order>` — the runtime free record (W
+   unused in the input set S/R/B/L/I/X/Q AND the dump set A/Z/F/Q/R/T
+   — M-B.12a resolution 1). The order explicit (the baseline frees at
+   the given order — __free_pages :5655; the freeing-more-than-
+   allocated leak note :5644-5647 is corpus discipline; non-compound
+   only). **Stream order**: the W records interleave with the Q
+   records (the unified record stream — the Q loop becomes a record
+   loop; the Q-only scenarios' dump output is byte-identical — the
+   176-line evidence maintained). The new dump record `P <count>
+   <lens_sum> <free_count> <flags> <alloc_factor>` (decimal) after
+   EVERY W — the pcp pass-through structural check (count == 0 +
+   lens_sum == 0 — the drain-1 bound) + the state-only fields
+   (free_count/flags/alloc_factor — the evolution pinned for
+   structural fidelity — M-B.12b resolution 3).
+
+2. **The refcount design (THE linchpin)**:
+   - The harness's Q-success: `set_page_refcounted(page)` — the
+     harness line mirroring the frozen __alloc_pages_noprof
+     :5563-5564 (`if (page) set_page_refcounted(page)` — the harness
+     bypasses __alloc_pages_noprof; the fragment set_page_refcounted
+     (mm/internal.h:691-696 — set_page_count(page, 1) + the
+     VM_BUG_ON family no-op precedent) imported).
+   - The harness's W application: the frozen `___free_pages` fragment
+     (page_alloc.c:5610-5636) — `put_page_testzero` (mm.h:1848-1852 —
+     the VM_BUG_ON(count==0) no-op precedent; page_ref_dec_and_test —
+     the harness PLAIN-COUNT model: count--; return count == 0 — the
+     atomic/tracepoint machinery recorded (the single-threaded
+     plain-op precedent — the zone->flags bitops pattern)) →
+     `__free_frozen_pages` (the full chain verbatim).
+   - The refcount state trajectory: init_page_count = 1 (the frozen
+     __init_single_page — harness-existing); the boot free path sets
+     freed pages to 0 (the frozen __free_pages_core EARLY :1642-1645
+     — set_page_count(p, 0) — verbatim in the harness); Q-success → 1
+     (set_page_refcounted); W → 0 (put). The synthetic-family list
+     pages: init 1 (corpus fiat — the free-page count inconsistency
+     RECORDED — unobservable: only put_page_testzero reads count).
+   - The conservation backstop: Σ listed + Σ allocated == pre_total
+     after EVERY W (allocated -= 2^order — the unconditional
+     decrement; a put-false dirty-corpus case breaks the conservation
+     → loud abort — the backstop). The W loud checks (harness): the
+     pfn within the modeled space + NOT Reserved + NOT PageBuddy (the
+     double-free discipline — the model's FreeOnFreePage analogue).
+
+3. **The fragment list (the generator extension)**:
+   - page_alloc.c: `___free_pages` :5610, `__free_frozen_pages`
+     :2976, `free_frozen_page_commit` :2880, `free_pcppages_bulk`
+     :1486, `nr_pcp_high` :3352, `nr_pcp_free` :3384,
+     `pindex_to_order` :667.
+   - mm.h: `put_page_testzero` :1848. mmzone.h: `is_migrate_isolate`.
+     mm/internal.h: `set_page_refcounted` :691.
+   - Harness models (recorded): `PageHead` (always false — no
+     compound pages in the slice — THP unset), page_ref_dec_and_test
+     (the plain count), pgalloc_tag_get/pgalloc_tag_sub_pages stubs
+     (the PAGE_ALLOC_TRACKING family — the prepare-copy precedent),
+     the tracepoint stubs.
+   - The pcp state: harness_boot_pageset (D19 — harness_pcp_init:
+     high_min=high_max=0 / batch=1) — the free side shares it (the
+     kernel's shared pageset — the commit/drain fragments run against
+     the SAME pageset the alloc side's D19 pass-through uses).
+
+4. **The X-attachment semantics (unchanged)**: the X run attaches to
+   the NEXT Q (the existing M-B.11d-c stream order); W records do NOT
+   receive X attachment. The W5 (LRU) scenario flow: Q1 (allocates P
+   — the known head) → X <P> (attaches to Q2 — applied immediately
+   before it — P allocated: not PageBuddy ✓) → Q2 (the attach
+   target) → W <P> (the mark set at prepare time — the harness
+   clears PG_lru; the model's lru_marked=true → unmark). The
+   "Q1, X <P>, W <P>" flow (X trailing) is CAUGHT (the trailing X
+   applies after W → the X check "not PageBuddy" fatal — the freed
+   page). Recorded.
+
+5. **The mirror (buddy_alloc_oracle_dump.rs)**: the unified record
+   stream (Record::Q | Record::W); the marked-set tracking (the X
+   runs insert; W consumes — `lru_marked = marked.remove(&pfn)` —
+   the model's unmark fail-loud backstops a divergence); the P dump
+   (from model.pcp()); the W conservation (allocated -= 2^order); the
+   Q-only scenarios byte-identical (the restructure is
+   output-neutral).
+
+6. **The scenario families (the hand-derivations — FIRST)**:
+   - W1: layout-back D21 loop (R layout → Q o0 → W → Q re-alloc →
+     W — the runtime-owner loop over the boot-free state).
+   - W2: synthetic merge (I records → Q adjacent → W — the buddy
+     merge + the list-order observables).
+   - W3: buddy_merge_likely head vs tail (the two branches — the F
+     record's list order).
+   - W4: the direct path (Q order 4 → W order 4 — split_large_buddy
+     + the merge).
+   - W5: the LRU mark → Q → W (the prepare-clear + the model-unmark
+     balance — the point-4 flow).
+   - W6: the high-order pcp (Q order 2/3 → W — the free_high state +
+     the drain-1 bound — the resolution-3 observable).
+
+7. **The decomposition**: d-c-1 (this design record) / d-c-2 (the
+   generator + harness + scenarios + the oracle self-verification —
+   the conservation + the loud checks) / d-c-3 (the mirror + the
+   differential + the evidence + the close).
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)
