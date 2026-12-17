@@ -47,4 +47,4 @@ pub use free::{
     ZONE_DMA32, ZONE_MOVABLE, ZONE_NORMAL,
 };
 
-pub use alloc::{AllocError, BuddyAllocModel, ALLOC_LIST_CAP};
+pub use alloc::{AllocError, BuddyAllocModel, FallbackResult, ALLOC_LIST_CAP};

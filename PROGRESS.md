@@ -308,9 +308,22 @@
    exact-order / smallest-fit / list-order / mt-isolation / exhaustion
    / overflow / expand-head-insert pins). no_std target compiles
    (x86_64-unknown-none); workspace suite 18 ok targets, 0 failures.
-   Pieces (2)-(5) + M-B.11c-c (the C-oracle leg) pending. NEXT: piece
-   (2) — the fallbacks table + should_try_claim_block +
-   find_suitable_fallback + __rmqueue_steal.
+   Piece (2) DONE 2026-12-17 — the fallbacks table (FALLBACKS
+   [U]={R,M},[M]={R,U},[R]={U,M} — page_alloc.c:1953-1957) +
+   should_try_claim_block (:2244-2284 — order >= 9 OR >= 4 OR
+   start_mt R/U OR mobility_disabled) + find_suitable_fallback
+   (:2292-2315 — NoClaim/Empty/Found + the fallback_mt; nr_free = the
+   order-level block count Σ over mts, free_area_empty = per-mt list
+   emptiness — page_alloc.h:301-304) + __rmqueue_steal (:2454-2479 —
+   scan order UP, claimable=false, the fallback_mt HEAD +
+   page_del_and_expand with the fallback_mt) + the mobility_disabled
+   field (the bridge sets it from the free-path result) + 6 unit pins
+   (steal from fallback / skip-empty+expand-to-fallback-mt / no-
+   fallback→None / the fallback ORDER R-before-U / UNMOVABLE-start /
+   smallest-order scan-up). buddy_alloc_tests 17 pins; no_std compiles.
+   Pieces (3)-(5) + M-B.11c-c pending. NEXT: piece (3) — FULL claim
+   (current_order >= pageblock_order 9: del + change_pageblock_range +
+   expand — block-lists + the pageblock mt map).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

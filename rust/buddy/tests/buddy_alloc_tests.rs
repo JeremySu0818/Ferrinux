@@ -15,13 +15,14 @@
 //! HEADS (list_add — page_alloc.c:1754/820).
 
 use buddy::{
-    AllocError, BuddyAllocModel, MIGRATE_MOVABLE, MIGRATE_UNMOVABLE,
-    ZONE_DMA32, ALLOC_LIST_CAP,
+    AllocError, BuddyAllocModel, MIGRATE_MOVABLE, MIGRATE_RECLAIMABLE,
+    MIGRATE_UNMOVABLE, ZONE_DMA32, ALLOC_LIST_CAP,
 };
 
 const Z: usize = ZONE_DMA32;
 const MT_M: usize = MIGRATE_MOVABLE as usize;
 const MT_U: usize = MIGRATE_UNMOVABLE as usize;
+const MT_R: usize = MIGRATE_RECLAIMABLE as usize;
 
 // ---------------------------------------------------------------------------
 // 1. The o2 → o0 expand cascade (the canonical split).
@@ -263,4 +264,94 @@ fn expand_adds_to_head() {
     // The o0 list = [65] (the expand's upper half, at the head of the
     // now-empty o0 list).
     assert_eq!(m2.list(Z, 0, MT_M), &[65]);
+}
+
+// ===========================================================================
+// Piece (2) — the fallbacks / steal branches (__rmqueue_steal
+// page_alloc.c:2454-2479; find_suitable_fallback :2292-2315 claimable=
+// false; the fallbacks table :1953-1957).
+// ===========================================================================
+
+#[test]
+fn steal_from_fallback_reclaimable() {
+    let mut m = BuddyAllocModel::new();
+    // o0 MOVABLE EMPTY; o0 RECLAIMABLE = [300].
+    m.push_tail(Z, 0, MT_R, 300).unwrap();
+    // Steal o0 MOVABLE: the MOVABLE list is empty; fallbacks[MOVABLE]
+    // = {RECLAIMABLE, UNMOVABLE} — RECLAIMABLE (checked first) is
+    // non-empty → FOUND → steal the RECLAIMABLE head 300.
+    let page = m.rmqueue_steal(Z, 0, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(page, Some(300));
+    assert_eq!(m.len(Z, 0, MT_R), 0);
+}
+
+#[test]
+fn steal_skips_empty_orders_and_expands() {
+    let mut m = BuddyAllocModel::new();
+    // o0 EMPTY; o1 RECLAIMABLE = [301].
+    m.push_tail(Z, 1, MT_R, 301).unwrap();
+    // Steal o0 MOVABLE: order 0 empty (nr_free 0) → continue; order 1
+    // RECLAIMABLE → FOUND → steal 301, expand(301, 0, 1) adds 302 (o0)
+    // to the FALLBACK mt's list (RECLAIMABLE — the block leaves its mt,
+    // the split halves stay on it).
+    let page = m.rmqueue_steal(Z, 0, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(page, Some(301));
+    assert_eq!(m.list(Z, 0, MT_R), &[302]);
+    assert_eq!(m.len(Z, 1, MT_R), 0);
+}
+
+#[test]
+fn steal_no_fallback_returns_none() {
+    let mut m = BuddyAllocModel::new();
+    // o0 MOVABLE = [400] (only the START mt; no fallback blocks).
+    m.push_tail(Z, 0, MT_M, 400).unwrap();
+    // Steal o0 MOVABLE: nr_free > 0 but fallbacks {RECLAIMABLE,
+    // UNMOVABLE} both empty → EMPTY → continue; all higher orders empty
+    // → None. (The start_mt's own block is NOT stolen by steal —
+    // smallest-fit serves it; steal is for the FALLBACK types.)
+    let page = m.rmqueue_steal(Z, 0, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(page, None);
+    assert_eq!(m.list(Z, 0, MT_M), &[400]);
+}
+
+#[test]
+fn steal_fallback_order_reclaimable_before_unmovable() {
+    let mut m = BuddyAllocModel::new();
+    // o0 RECLAIMABLE = [300], o0 UNMOVABLE = [301].
+    m.push_tail(Z, 0, MT_R, 300).unwrap();
+    m.push_tail(Z, 0, MT_U, 301).unwrap();
+    // Steal o0 MOVABLE: fallbacks[MOVABLE] = {RECLAIMABLE, UNMOVABLE};
+    // RECLAIMABLE checked FIRST → steal 300 (the fallback ORDER).
+    let page = m.rmqueue_steal(Z, 0, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(page, Some(300));
+    assert_eq!(m.list(Z, 0, MT_U), &[301]); // UNMOVABLE untouched
+}
+
+#[test]
+fn steal_unmovable_start_fallback_order() {
+    let mut m = BuddyAllocModel::new();
+    // o0 UNMOVABLE = [500], o0 RECLAIMABLE = [501].
+    m.push_tail(Z, 0, MT_U, 500).unwrap();
+    m.push_tail(Z, 0, MT_R, 501).unwrap();
+    // Steal o0 UNMOVABLE: fallbacks[UNMOVABLE] = {RECLAIMABLE, MOVABLE};
+    // RECLAIMABLE first → steal 501 (the start_mt UNMOVABLE untouched).
+    let page = m.rmqueue_steal(Z, 0, MIGRATE_UNMOVABLE).unwrap();
+    assert_eq!(page, Some(501));
+    assert_eq!(m.list(Z, 0, MT_U), &[500]);
+    assert_eq!(m.list(Z, 0, MT_R), &[] as &[u64]);
+}
+
+#[test]
+fn steal_smallest_fallback_order_scan_up() {
+    let mut m = BuddyAllocModel::new();
+    // o0/o1 EMPTY; o2 UNMOVABLE = [600]. Steal o0 RECLAIMABLE:
+    // fallbacks[RECLAIMABLE] = {UNMOVABLE, MOVABLE}; scan order 0 (empty)
+    // → 1 (empty) → 2 UNMOVABLE → FOUND → steal 600, expand(600, 0, 2)
+    // adds 602 (o1) + 601 (o0) to the UNMOVABLE lists.
+    m.push_tail(Z, 2, MT_U, 600).unwrap();
+    let page = m.rmqueue_steal(Z, 0, MIGRATE_RECLAIMABLE).unwrap();
+    assert_eq!(page, Some(600));
+    assert_eq!(m.list(Z, 1, MT_U), &[602]);
+    assert_eq!(m.list(Z, 0, MT_U), &[601]);
+    assert_eq!(m.len(Z, 2, MT_U), 0);
 }

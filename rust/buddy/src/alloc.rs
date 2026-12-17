@@ -41,7 +41,10 @@
 //! dispatch + the ac construction). NO stubs — each piece lands
 //! complete + unit-pinned before the next.
 
-use crate::free::{MAX_NR_ZONES, MIGRATE_TYPES, NR_PAGE_ORDERS};
+use crate::free::{
+    MAX_NR_ZONES, MIGRATE_MOVABLE, MIGRATE_PCPTYPES, MIGRATE_RECLAIMABLE,
+    MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS, PAGEBLOCK_ORDER,
+};
 
 // ---------------------------------------------------------------------------
 // Constants.
@@ -67,6 +70,37 @@ pub enum AllocError {
     EmptyList,
 }
 
+/// The fallbacks table (page_alloc.c:1953-1957): when the requested
+/// migratetype's lists are depleted, the fallback order —
+/// `[MIGRATE_UNMOVABLE] = { MIGRATE_RECLAIMABLE, MIGRATE_MOVABLE }`,
+/// `[MIGRATE_MOVABLE] = { MIGRATE_RECLAIMABLE, MIGRATE_UNMOVABLE }`,
+/// `[MIGRATE_RECLAIMABLE] = { MIGRATE_UNMOVABLE, MIGRATE_MOVABLE }`.
+/// Indexed [start_mt][0..MIGRATE_PCPTYPES-1] (the PCPTYPES-1 = 2
+/// fallbacks per PCP type).
+const FALLBACKS: [[u8; MIGRATE_PCPTYPES as usize - 1]; MIGRATE_PCPTYPES as usize] = [
+    // UNMOVABLE -> { RECLAIMABLE, MOVABLE }
+    [MIGRATE_RECLAIMABLE, MIGRATE_MOVABLE],
+    // MOVABLE -> { RECLAIMABLE, UNMOVABLE }
+    [MIGRATE_RECLAIMABLE, MIGRATE_UNMOVABLE],
+    // RECLAIMABLE -> { UNMOVABLE, MOVABLE }
+    [MIGRATE_UNMOVABLE, MIGRATE_MOVABLE],
+];
+
+/// The `find_suitable_fallback` result (page_alloc.c:2292-2315; the
+/// enum fallback_result — FALLBACK_FOUND/EMPTY/NOCCLAIM).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FallbackResult {
+    /// A fallback migratetype has a free block (the mt_out is set).
+    Found,
+    /// No fallback block (the order is empty OR no fallback mt is
+    /// non-empty).
+    Empty,
+    /// claimable && !should_try_claim_block — the claim is not
+    /// worthwhile for this order/mt (the steal path passes
+    /// claimable=false → never NoClaim).
+    NoClaim,
+}
+
 // ---------------------------------------------------------------------------
 // The model.
 // ---------------------------------------------------------------------------
@@ -81,6 +115,11 @@ pub struct BuddyAllocModel {
     lists: [[[[u64; ALLOC_LIST_CAP]; MIGRATE_TYPES]; NR_PAGE_ORDERS]; MAX_NR_ZONES],
     /// lens[zone][order][mt] — the list length.
     lens: [[[usize; MIGRATE_TYPES]; NR_PAGE_ORDERS]; MAX_NR_ZONES],
+    /// `page_group_by_mobility_disabled` (the build_all_zonelists
+    /// gate product — page_alloc.c:6196-6199; the free-path model's
+    /// BuddyFreeResult carries it). should_try_claim_block reads it
+    /// (:2273-2274); the bridge sets it from the free-path result.
+    mobility_disabled: bool,
 }
 
 impl BuddyAllocModel {
@@ -90,7 +129,14 @@ impl BuddyAllocModel {
         BuddyAllocModel {
             lists: [[[[0u64; ALLOC_LIST_CAP]; MIGRATE_TYPES]; NR_PAGE_ORDERS]; MAX_NR_ZONES],
             lens: [[[0usize; MIGRATE_TYPES]; NR_PAGE_ORDERS]; MAX_NR_ZONES],
+            mobility_disabled: false,
         }
+    }
+
+    /// Set the `page_group_by_mobility_disabled` flag (the bridge sets
+    /// it from the free-path BuddyFreeResult — page_alloc.c:6196-6199).
+    pub fn set_mobility_disabled(&mut self, disabled: bool) {
+        self.mobility_disabled = disabled;
     }
 
     /// The list length at (zone, order, mt).
@@ -240,6 +286,108 @@ impl BuddyAllocModel {
                 continue;
             }
             let page = self.page_del_and_expand(zone, order, current_order, mt)?;
+            return Ok(Some(page));
+        }
+        Ok(None)
+    }
+
+    // --- Piece (2): the fallbacks / steal branches. ---
+
+    /// `nr_free` — the order-level block count (struct free_area.nr_free,
+    /// mmzone.h:195-198 — balanced by __add_to_free_list ++ /
+    /// __del_page_from_free_list --; Σ over the mt lists).
+    fn nr_free(&self, zone: usize, order: usize) -> usize {
+        let mut sum = 0usize;
+        for mt in 0..MIGRATE_TYPES {
+            sum += self.lens[zone][order][mt];
+        }
+        sum
+    }
+
+    /// `free_area_empty` (page_alloc.h:301-304 — list_empty for the mt).
+    fn free_area_empty(&self, zone: usize, order: usize, mt: usize) -> bool {
+        self.lens[zone][order][mt] == 0
+    }
+
+    /// `should_try_claim_block` (page_alloc.c:2244-2284) — the claim
+    /// heuristic: order >= pageblock_order (9) OR order >=
+    /// pageblock_order/2 (4) OR start_mt RECLAIMABLE/UNMOVABLE OR
+    /// mobility_disabled → true (claim the whole block); else false.
+    fn should_try_claim_block(&self, order: usize, start_mt: usize) -> bool {
+        if order >= PAGEBLOCK_ORDER as usize {
+            return true;
+        }
+        if order >= (PAGEBLOCK_ORDER / 2) as usize {
+            return true;
+        }
+        if start_mt == MIGRATE_RECLAIMABLE as usize
+            || start_mt == MIGRATE_UNMOVABLE as usize
+        {
+            return true;
+        }
+        if self.mobility_disabled {
+            return true;
+        }
+        false
+    }
+
+    /// `find_suitable_fallback` (page_alloc.c:2292-2315) — the
+    /// (result, fallback_mt) pair. claimable && !should_try_claim_block
+    /// → NoClaim; the order empty (nr_free == 0) → Empty; else the
+    /// first fallback mt (FALLBACKS[start_mt][0..PCPTYPES-1]) with a
+    /// non-empty list → Found (the mt); else Empty.
+    fn find_suitable_fallback(
+        &self,
+        zone: usize,
+        order: usize,
+        start_mt: usize,
+        claimable: bool,
+    ) -> (FallbackResult, Option<usize>) {
+        debug_assert!(start_mt < MIGRATE_PCPTYPES as usize);
+        if claimable && !self.should_try_claim_block(order, start_mt) {
+            return (FallbackResult::NoClaim, None);
+        }
+        if self.nr_free(zone, order) == 0 {
+            return (FallbackResult::Empty, None);
+        }
+        // FALLBACKS[start_mt] has exactly MIGRATE_PCPTYPES-1 entries
+        // (the baseline's `for (i = 0; i < MIGRATE_PCPTYPES - 1; i++)`).
+        for fallback_u8 in FALLBACKS[start_mt] {
+            let fallback_mt = fallback_u8 as usize;
+            if !self.free_area_empty(zone, order, fallback_mt) {
+                return (FallbackResult::Found, Some(fallback_mt));
+            }
+        }
+        (FallbackResult::Empty, None)
+    }
+
+    /// `__rmqueue_steal` (page_alloc.c:2454-2479) — steal a single
+    /// block from a fallback migratetype: scan current_order = order UP
+    /// (the SMALLEST fallback block); find_suitable_fallback
+    /// (claimable=false → never NoClaim); Empty → continue; Found →
+    /// get the fallback_mt HEAD + page_del_and_expand(order,
+    /// current_order, fallback_mt) — the block leaves the fallback mt,
+    /// the split halves go to the fallback_mt lists. None if no
+    /// fallback block.
+    pub fn rmqueue_steal(
+        &mut self,
+        zone: usize,
+        order: u32,
+        start_mt: u8,
+    ) -> Result<Option<u64>, AllocError> {
+        let order = order as usize;
+        let start_mt = start_mt as usize;
+        for current_order in order..NR_PAGE_ORDERS {
+            let (result, fallback_mt) =
+                self.find_suitable_fallback(zone, current_order, start_mt, false);
+            if result == FallbackResult::Empty {
+                continue;
+            }
+            // claimable=false → result is Found (never NoClaim).
+            let fallback_mt =
+                fallback_mt.expect("Found implies a fallback migratetype");
+            let page =
+                self.page_del_and_expand(zone, order, current_order, fallback_mt)?;
             return Ok(Some(page));
         }
         Ok(None)
