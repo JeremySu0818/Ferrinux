@@ -37,6 +37,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 /* ------------------------------------------------------------------ */
 /* Macro stubs (kernel environment — the fragments' compile surface).   */
@@ -86,7 +87,8 @@
 #define VM_WARN_ON(x)              do { } while (0)
 #define VM_WARN_ONCE(c, ...)       do { } while (0)
 #define VM_WARN_ON_ONCE(x)         do { } while (0)
-#define WARN_ON(x)                 do { } while (0)
+/* Expression form — pcs_destroy uses `if (!WARN_ON(cond))` (slub.c:3127). */
+#define WARN_ON(x)                 ({ int __ret_warn = !!(x); __ret_warn; })
 #define WARN_ON_ONCE(x)            do { } while (0)
 #define lockdep_assert_held(x)     do { } while (0)
 #define slab_lockdep_assert_held(x) do { } while (0)
@@ -284,6 +286,12 @@ typedef unsigned int __bitwise slab_flags_t;
 #define SLAB_RECLAIM_ACCOUNT	  __SLAB_FLAG_BIT(_SLAB_RECLAIM_ACCOUNT)
 #define __OBJECT_POISON	  __SLAB_FLAG_BIT(_SLAB_OBJECT_POISON) /* slub.c:315 */
 #define SLAB_NO_SHEAVES	  __SLAB_FLAG_BIT(_SLAB_NO_SHEAVES)
+/* slab.h:207-211/250-252 — the config-off UNUSED forms (MEMCG/OBJ_EXT
+ * off): the fragments reference them under runtime-dead IS_ENABLED
+ * branches; UNUSED (0) is the compile-equivalent. */
+#define SLAB_ACCOUNT	  __SLAB_FLAG_UNUSED
+#define SLAB_MAY_ACCOUNT	  __SLAB_FLAG_UNUSED
+#define SLAB_NO_OBJ_EXT	  __SLAB_FLAG_UNUSED
 /* The debug-flag mask (kmem_cache_debug_flags domain). SLAB_DEBUG_FLAGS
  * = the runtime-checkable debug flags (slab.h). */
 #define SLAB_DEBUG_FLAGS	  (SLAB_CONSISTENCY_CHECKS | SLAB_RED_ZONE | \
@@ -552,8 +560,13 @@ typedef unsigned int __bitwise gfp_t;
 #define ___GFP_KSWAPD_RECLAIM_BIT 11
 #define ___GFP_WRITE_BIT	  12
 #define ___GFP_NOWARN_BIT	  13
+#define ___GFP_RETRY_MAYFAIL_BIT 14
+#define ___GFP_NOFAIL_BIT	  15
 #define ___GFP_NORETRY_BIT	  16
+#define ___GFP_MEMALLOC_BIT	  17
 #define ___GFP_COMP_BIT	  18
+#define ___GFP_NOMEMALLOC_BIT 19
+#define ___GFP_HARDWALL_BIT	  20
 #define ___GFP_THISNODE_BIT  21
 #define ___GFP_ACCOUNT_BIT   22
 
@@ -570,6 +583,12 @@ typedef unsigned int __bitwise gfp_t;
 #define ___GFP_KSWAPD_RECLAIM  BIT(___GFP_KSWAPD_RECLAIM_BIT)
 #define ___GFP_NOWARN	  BIT(___GFP_NOWARN_BIT)
 #define ___GFP_COMP	  BIT(___GFP_COMP_BIT)
+#define ___GFP_RETRY_MAYFAIL BIT(___GFP_RETRY_MAYFAIL_BIT)
+#define ___GFP_MEMALLOC	  BIT(___GFP_MEMALLOC_BIT)
+#define ___GFP_NOMEMALLOC	  BIT(___GFP_NOMEMALLOC_BIT)
+#define ___GFP_HARDWALL	  BIT(___GFP_HARDWALL_BIT)
+#define ___GFP_THISNODE	  BIT(___GFP_THISNODE_BIT)
+#define ___GFP_ACCOUNT	  BIT(___GFP_ACCOUNT_BIT)
 
 #define __GFP_DMA	  ((__force gfp_t)___GFP_DMA)
 #define __GFP_HIGHMEM	  ((__force gfp_t)___GFP_HIGHMEM)
@@ -582,6 +601,13 @@ typedef unsigned int __bitwise gfp_t;
 #define __GFP_ZERO	  ((__force gfp_t)___GFP_ZERO)
 #define __GFP_NOWARN	  ((__force gfp_t)___GFP_NOWARN)
 #define __GFP_COMP	  ((__force gfp_t)___GFP_COMP)
+#define __GFP_RETRY_MAYFAIL ((__force gfp_t)___GFP_RETRY_MAYFAIL)
+#define __GFP_MEMALLOC	  ((__force gfp_t)___GFP_MEMALLOC)
+#define __GFP_HARDWALL	  ((__force gfp_t)___GFP_HARDWALL)
+#define __GFP_THISNODE	  ((__force gfp_t)___GFP_THISNODE)
+#define __GFP_ACCOUNT	  ((__force gfp_t)___GFP_ACCOUNT)
+/* gfp_types.h:96 — LOCKDEP off → the bit does not exist. */
+#define __GFP_NOLOCKDEP	  0
 #define __GFP_DIRECT_RECLAIM ((__force gfp_t)___GFP_DIRECT_RECLAIM)
 #define __GFP_KSWAPD_RECLAIM ((__force gfp_t)___GFP_KSWAPD_RECLAIM)
 #define __GFP_RECLAIM \
@@ -592,6 +618,24 @@ typedef unsigned int __bitwise gfp_t;
 #define GFP_KERNEL (__GFP_RECLAIM | __GFP_IO | __GFP_FS)
 #define GFP_NOWAIT (__GFP_KSWAPD_RECLAIM | __GFP_NOWARN)
 #define GFP_DMA	 __GFP_DMA
+#define GFP_DMA32	 __GFP_DMA32
+
+/* internal.h:146-155 — the mask sets (new_slab :388 / alloc_empty_sheaf
+ * :480 consume them). */
+#define GFP_RECLAIM_MASK (__GFP_RECLAIM|__GFP_HIGH|__GFP_IO|__GFP_FS|\
+			__GFP_NOWARN|__GFP_RETRY_MAYFAIL|__GFP_NOFAIL|\
+			__GFP_NORETRY|__GFP_MEMALLOC|__GFP_NOMEMALLOC|\
+			__GFP_NOLOCKDEP)
+#define GFP_CONSTRAINT_MASK (__GFP_HARDWALL|__GFP_THISNODE)
+
+/* slub.c:2082-2084 — the OBJCGS clear mask. */
+#define OBJCGS_CLEAR_MASK	(__GFP_DMA | __GFP_RECLAIMABLE | \
+				__GFP_ACCOUNT | __GFP_NOFAIL | \
+				__GFP_THISNODE | __GFP_COMP)
+
+/* poison.h:41-42 — the red-zone fill values (init_object, gen :786). */
+#define SLUB_RED_INACTIVE	0xbb
+#define SLUB_RED_ACTIVE		0xcc
 
 /* ------------------------------------------------------------------ */
 /* Locks (single-threaded → outcome-inert; the trylock-success returns */
@@ -748,6 +792,7 @@ struct kmem_cache_args {
 	unsigned int freeptr_offset;
 	bool use_freeptr_offset;
 	void (*ctor)(void *);
+	unsigned int sheaf_capacity;	/* slab.h:355-384 (the sheaf field) */
 };
 
 /* struct slab_obj_iter (slub.c:239 — verbatim; the FREELIST_RANDOM
@@ -870,8 +915,13 @@ static inline unsigned int harness_node_mask(void) { return HARNESS_NODE_MASK; }
 	for ((node) = 0; (node) < nr_online_nodes; (node)++)
 #define for_each_node_mask(node, mask) \
 	for ((node) = 0; (node) < NR_NODE_IDS; (node)++)
+/* slub.c:491-493 — verbatim semantics (the __n = get_node(__s, __node)
+ * gate; the harness's earlier macro omitted the assignment + the NULL
+ * gate — bootstrap (gen :985) and free_kmem_cache_nodes both consume
+ * __n). */
 #define for_each_kmem_cache_node(s, node, n) \
-	for ((node) = 0; (node) < NR_NODE_IDS; (node)++)
+	for ((node) = 0; (node) < nr_node_ids; (node)++) \
+		 if ((n = get_node(s, node)))
 #define node_set(node, mask) do { (void)(node); (void)(mask); } while (0)
 #define node_isset(node, mask) ((mask) & (1u << (node)))
 
@@ -954,6 +1004,8 @@ static inline int gfp_migratetype(gfp_t flags)
 #define SLAB_ALLOC_NEW_SLAB 0x02
 #define SLAB_ALLOC_NO_RECURSE 0x04
 #define SLAB_ALLOC_NO_OBJ_EXT 0x08
+#define SLAB_FREE_DEFAULT 0x00	/* mm/slab.h:27 */
+#define SLAB_FREE_NOLOCK  0x01	/* mm/slab.h:28 */
 
 /* ------------------------------------------------------------------ */
 /* Buddy backend — the deterministic FIFO (design §3.14 §4). Per       */
@@ -1022,7 +1074,29 @@ static unsigned long harness_buddy_pop(enum zone_type zone,
 /* The slab pfn-table (design §3.14 §3): pfn → struct slab. The        */
 /* harness models the slab state here; slab_address/slab_order/slab_nid */
 /* read the h_* fields.                                                */
+/*                                                                      */
+/* THE ADDRESS WINDOW: the object "addresses" are pfn-derived identities */
+/* ((base_pfn << 12) + idx*stride — the mirror's object identity); the   */
+/* freelist machinery WRITES through them, so the harness maps a lazy   */
+/* 4 GiB window (MAP_NORESERVE — faulted per touched page) and the      */
+/* addresses are window_base + (pfn << 12). The dump subtracts          */
+/* window_base to recover the identity (base-independent). The pfn      */
+/* range [0, ORACLE_MAX_PFN) fits the window exactly (2^20 << 12).      */
 /* ------------------------------------------------------------------ */
+
+#define ORACLE_WINDOW_SIZE (1UL << 32)	/* covers pfns < 2^20 */
+static unsigned long harness_window_base;
+
+static void harness_window_init(void)
+{
+	void *p = mmap(NULL, ORACLE_WINDOW_SIZE, PROT_READ | PROT_WRITE,
+		       MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+	if (p == MAP_FAILED) {
+		fprintf(stderr, "FATAL: oracle address window mmap failed\n");
+		abort();
+	}
+	harness_window_base = (unsigned long)p;
+}
 
 static struct slab *harness_slab_table[ORACLE_MAX_PFN];
 
@@ -1101,7 +1175,7 @@ static inline void slab_set_pfmemalloc(struct slab *slab)
 
 static inline void *slab_address(const struct slab *slab)
 {
-	return (void *)(slab->h_pfn << PAGE_SHIFT);
+	return (void *)(harness_window_base + (slab->h_pfn << PAGE_SHIFT));
 }
 static inline int slab_order(const struct slab *slab)
 {
@@ -1110,6 +1184,17 @@ static inline int slab_order(const struct slab *slab)
 static inline int slab_nid(const struct slab *slab)
 {
 	return slab->h_nid;
+}
+
+/* virt_to_slab — the window inverse (the d.2 free-path surface; the
+ * mirror's virt_to_slab equivalent — pfn-table lookup). */
+static inline struct slab *harness_virt_to_slab(const void *addr)
+{
+	unsigned long a = (unsigned long)addr;
+
+	if (a < harness_window_base)
+		return NULL;
+	return harness_slab_table[(a - harness_window_base) >> PAGE_SHIFT];
 }
 
 /* cache_has_sheaves (slab.h — SLUB_TINY off → s->sheaf_capacity). */
@@ -1142,20 +1227,84 @@ static inline unsigned int harness_get_order(unsigned long size)
  * overflow check; the harness sizes are small). */
 #define struct_size(p, member, count) \
 	(sizeof(*(p)) + (size_t)(count) * sizeof(*(p)->member))
+/* overflow.h:452-453 — the typed variant (the harness's struct_size has
+ * no overflow check — the sheaf sizes are small; recorded). */
+#define struct_size_t(type, member, count) \
+	struct_size((type *)NULL, member, count)
 
 /* ------------------------------------------------------------------ */
 /* vmstat (the slab accounting — account_slab/unaccount_slab).         */
 /* ------------------------------------------------------------------ */
 
+/* forward declarations — the batch-2 config-off stubs the account_slab
+ * transcription below references (definitions land in batch 2). */
+static inline bool memcg_kmem_online(void);
+static inline unsigned long slab_obj_exts(struct slab *slab);
+static int alloc_slab_obj_exts(struct slab *slab, struct kmem_cache *s,
+			       gfp_t gfp, unsigned int alloc_flags);
+static inline void free_slab_obj_exts(struct slab *slab, bool allow_spin);
+
+static long harness_vmstat_slab_reclaimable;
 static long harness_vmstat_slab_unreclaimable;
-#define NR_SLAB_UNRECLAIMABLE_B harness_vmstat_slab_unreclaimable
-static inline void account_slab(long nr_pages)
+
+/* The harness-local node_stat_item encoding — only the two slab items
+ * matter (the real enum's other members are never touched by SLUB). */
+enum harness_node_stat_item {
+	NR_SLAB_RECLAIMABLE_B = 0,
+	NR_SLAB_UNRECLAIMABLE_B = 1,
+};
+
+/* slab.h:854-858 — verbatim. */
+static inline enum harness_node_stat_item cache_vmstat_idx(struct kmem_cache *s)
 {
-	harness_vmstat_slab_unreclaimable += nr_pages << PAGE_SHIFT;
+	return (s->flags & SLAB_RECLAIM_ACCOUNT) ?
+		NR_SLAB_RECLAIMABLE_B : NR_SLAB_UNRECLAIMABLE_B;
 }
-static inline void unaccount_slab(long nr_pages)
+
+/* vmstat.h:300 mod_node_page_state(pgdat, item, delta) — the harness
+ * single-node model: no pgdat, direct counter dispatch. */
+static inline void mod_node_page_state(void *pgdat,
+		enum harness_node_stat_item item, long delta)
 {
-	harness_vmstat_slab_unreclaimable -= nr_pages << PAGE_SHIFT;
+	(void)pgdat;
+	if (item == NR_SLAB_RECLAIMABLE_B)
+		harness_vmstat_slab_reclaimable += delta;
+	else
+		harness_vmstat_slab_unreclaimable += delta;
+}
+
+/* The harness single node {0} — no pgdat model (recorded). */
+static inline void *slab_pgdat(struct slab *slab)
+{
+	(void)slab;
+	return NULL;
+}
+
+/* slub.c:3418-3430 — verbatim (the memcg branch is dead: MEMCG off →
+ * memcg_kmem_online() false; the stubs below make the condition
+ * compile-identical). */
+static inline void account_slab(struct slab *slab, int order,
+				struct kmem_cache *s, gfp_t gfp,
+				unsigned int alloc_flags)
+{
+	if (memcg_kmem_online() &&
+			(s->flags & SLAB_ACCOUNT) &&
+			!slab_obj_exts(slab))
+		alloc_slab_obj_exts(slab, s, gfp,
+				    alloc_flags | SLAB_ALLOC_NEW_SLAB);
+
+	mod_node_page_state(slab_pgdat(slab), cache_vmstat_idx(s),
+			    PAGE_SIZE << order);
+}
+
+/* slub.c:3432-3444 — verbatim (free_slab_obj_exts: OBJ_EXT off → {}). */
+static inline void unaccount_slab(struct slab *slab, int order,
+				  struct kmem_cache *s, bool allow_spin)
+{
+	free_slab_obj_exts(slab, allow_spin);
+
+	mod_node_page_state(slab_pgdat(slab), cache_vmstat_idx(s),
+			    -(PAGE_SIZE << order));
 }
 
 /* ------------------------------------------------------------------ */
@@ -1183,7 +1332,6 @@ static inline void init_object(struct kmem_cache *s, void *object, u8 val)
 #define dump_stack() do { } while (0)
 #define hash_pointers_finalize(x) do { } while (0)
 #define init_freelist_randomization() do { } while (0)
-#define hotplug_node_notifier() do { } while (0)
 #define debug_guardpage_minorder() 0
 /* KASAN off — the kasan stubs are identity/no-ops. */
 #define kasan_cache_create(s, psize, pflags) do { } while (0)
@@ -1198,6 +1346,7 @@ static inline void init_object(struct kmem_cache *s, void *object, u8 val)
 static struct list_head slab_caches = LIST_HEAD_INIT(slab_caches);
 enum slab_state slab_state = DOWN;
 struct kmem_cache *kmem_cache;		/* the descriptor cache (boot) */
+struct kmem_cache *kmem_cache_node;	/* the node cache (boot) */
 
 /* ------------------------------------------------------------------ */
 /* KMALLOC stubs.                                                       */
@@ -1287,8 +1436,6 @@ void *kmem_cache_alloc_node(struct kmem_cache *s, gfp_t flags, int node)
 /* ------------------------------------------------------------------ */
 
 /* the remaining gfp bits (the positions from the gfp_types.h enum). */
-#define ___GFP_NOFAIL_BIT	  15
-#define ___GFP_NOMEMALLOC_BIT 19
 #define __GFP_NOFAIL	  ((__force gfp_t)BIT(___GFP_NOFAIL_BIT))
 #define __GFP_NORETRY	  ((__force gfp_t)BIT(___GFP_NORETRY_BIT))
 #define __GFP_NOMEMALLOC  ((__force gfp_t)BIT(___GFP_NOMEMALLOC_BIT))
@@ -1357,6 +1504,652 @@ static inline void clear_node_partial_state(struct kmem_cache_node *n,
 }
 
 /* ------------------------------------------------------------------ */
+/* Harness-environment stubs — batch 2 (the compiler-enumerated        */
+/* surface: the config-off no-ops + the faithful helper transcriptions */
+/* the fragments call). Citations are to the frozen reference tree.    */
+/* ------------------------------------------------------------------ */
+
+/* the extra IS_ENABLED pins for the transcriptions below (both unset
+ * in the reference .config). */
+#define _enabled_CONFIG_DMA_BOUNCE_UNALIGNED_KMALLOC 0
+#define _enabled_CONFIG_PROFILE_ALL_BRANCHES         0
+
+/* forward declarations — the gen-defined statics this block references
+ * (definitions land with the fragment include below; the prototypes are
+ * compatible by construction). */
+static inline struct kmem_cache_node *get_node(struct kmem_cache *s, int node);
+static inline struct node_barn *get_barn_node(struct kmem_cache *s, int node);
+static void free_empty_sheaf(struct kmem_cache *s, struct slab_sheaf *sheaf);
+static inline unsigned int order_objects(unsigned int order, unsigned int size);
+
+/* ---- config-off no-ops (each cites the frozen config-off variant) ---- */
+
+/* kasan.h:131-135 — kasan_enabled() false (KASAN off) → {}. */
+static inline void kasan_poison_slab(struct slab *slab) { (void)slab; }
+
+/* slub.c:2333-2335 (init), 2347-2349 (early), 2337-2340 (alloc),
+ * 2342-2344 (free) — the SLAB_OBJ_EXT-off family. */
+static inline void init_slab_obj_exts(struct slab *slab) { (void)slab; }
+static inline void alloc_slab_obj_exts_early(struct kmem_cache *s,
+					     struct slab *slab)
+{
+	(void)s;
+	(void)slab;
+}
+static int alloc_slab_obj_exts(struct slab *slab, struct kmem_cache *s,
+			       gfp_t gfp, unsigned int alloc_flags)
+{
+	(void)slab;
+	(void)s;
+	(void)gfp;
+	(void)alloc_flags;
+	return 0;
+}
+static inline void free_slab_obj_exts(struct slab *slab, bool allow_spin)
+{
+	(void)slab;
+	(void)allow_spin;
+}
+/* the obj_exts read — the struct field is #ifdef-excluded (OBJ_EXT
+ * off), so the value is the config-off 0 (recorded: equivalent — the
+ * account_slab memcg gate is dead anyway). */
+static inline unsigned long slab_obj_exts(struct slab *slab)
+{
+	(void)slab;
+	return 0;
+}
+/* slub.c:2329-2331 — the SLAB_OBJ_EXT-off codetag marker. */
+static inline void mark_obj_codetag_empty(const void *obj) { (void)obj; }
+
+/* memcontrol.h:1827-1830 (kmem_disabled → true), :1862-1865
+ * (kmem_online → false) — the MEMCG-off family. */
+static inline bool mem_cgroup_kmem_disabled(void) { return true; }
+static inline bool memcg_kmem_online(void) { return false; }
+
+/* alloc_tag.h:244 — PROFILING off → permanently disabled. */
+static inline bool mem_alloc_profiling_permanently_disabled(void)
+{
+	return true;
+}
+/* slab.h:588-598 — verbatim (both gates false → false). */
+static inline bool need_kmalloc_no_objext(void)
+{
+	if (!mem_alloc_profiling_permanently_disabled())
+		return true;
+
+	if (!mem_cgroup_kmem_disabled() &&
+			(KMALLOC_NORMAL == KMALLOC_RECLAIM))
+		return true;
+
+	return false;
+}
+/* slab.h:650-653 — MEMCG off. */
+static inline bool cache_needs_objcg(struct kmem_cache *cache)
+{
+	(void)cache;
+	return false;
+}
+/* slub.c:2496-2498 — PROFILING off. */
+static inline void slab_obj_ext_has_codetag_init(void) { }
+/* slub.c:3411-3414 — FREELIST_RANDOM off. */
+static inline int init_cache_random_seq(struct kmem_cache *s)
+{
+	(void)s;
+	return 0;
+}
+/* slab.h:900 — FREELIST_RANDOM off. */
+static inline void cache_random_seq_destroy(struct kmem_cache *cachep)
+{
+	(void)cachep;
+}
+
+/* ---- sysfs/debugfs/cpuhp/notifier registration (the unobservable
+ *      surface: kobject/debugfs entry creation + hotplug registration;
+ *      the baseline's real sysfs_slab_add (slab.h:308 SLAB_SUPPORTS_SYSFS:
+ *      SYSFS=y && !SLUB_TINY) + debugfs_slab_add (slub.c:350: DEBUG_FS &&
+ *      SLUB_DEBUG) return 0 on success — the failure paths unreachable
+ *      in the corpus; debugfs_slab_add only fires under SLAB_STORE_USER
+ *      (never set). cpuhp registration (cpuhotplug.h:309-317) installs
+ *      callbacks that never run in the oracle. ---- */
+
+static inline int sysfs_slab_add(struct kmem_cache *s) { (void)s; return 0; }
+static inline void debugfs_slab_add(struct kmem_cache *s) { (void)s; }
+
+enum { CPUHP_SLUB_DEAD = 0 };	/* cpuhotplug.h:71 (harness-internal) */
+static int slub_cpu_setup(unsigned int cpu) { (void)cpu; return 0; }
+static int slub_cpu_dead(unsigned int cpu) { (void)cpu; return 0; }
+#define cpuhp_setup_state_nocalls(state, name, startup, teardown) \
+	({ (void)(state); (void)(name); (void)(startup); (void)(teardown); 0; })
+
+/* node.h:158-173 — the MEMORY_HOTPLUG-off stub family. */
+struct notifier_block {
+	int (*notifier_call)(struct notifier_block *nb, unsigned long action,
+			     void *v);
+	int priority;
+};
+typedef int (*notifier_fn_t)(struct notifier_block *nb, unsigned long action,
+			     void *v);
+#define SLAB_CALLBACK_PRI 1	/* memory.h:143 */
+static int slab_memory_callback(struct notifier_block *self,
+				unsigned long action, void *arg)
+{
+	/* MEMORY_HOTPLUG off — registration is a no-op; never called. */
+	(void)self;
+	(void)action;
+	(void)arg;
+	return 0;
+}
+static inline int hotplug_node_notifier(notifier_fn_t fn, int pri)
+{
+	(void)fn;
+	(void)pri;
+	return 0;
+}
+
+/* ---- kmalloc geometry helpers (transcriptions) ---- */
+
+#define BUG()  abort()	/* the harness has no kernel BUG machinery */
+/* Deviation: the real BUILD_BUG_ON_MSG (compiletime_assert) only fires
+ * on the size_is_constant=true path (slab.h:834); the oracle call site
+ * passes false. */
+#define BUILD_BUG_ON_MSG(cond, msg) do { } while (0)
+
+/* fls — the bit position of the highest set bit (log2.h family). */
+static inline unsigned int harness_fls(unsigned int x)
+{
+	unsigned int r = 0;
+
+	while (x) {
+		r++;
+		x >>= 1;
+	}
+	return r;
+}
+#define fls(x) harness_fls(x)
+
+/* slab.h:798-838 — verbatim (KMALLOC_MIN_SIZE=8 → the 96/192 cases
+ * live; the >2MB path BUGs — unreachable, aligned sizes <= 8192). */
+static inline unsigned int __kmalloc_index(size_t size,
+					   bool size_is_constant)
+{
+	if (!size)
+		return 0;
+
+	if (size <= KMALLOC_MIN_SIZE)
+		return KMALLOC_SHIFT_LOW;
+
+	if (KMALLOC_MIN_SIZE <= 32 && size > 64 && size <= 96)
+		return 1;
+	if (KMALLOC_MIN_SIZE <= 64 && size > 128 && size <= 192)
+		return 2;
+	if (size <=          8) return 3;
+	if (size <=         16) return 4;
+	if (size <=         32) return 5;
+	if (size <=         64) return 6;
+	if (size <=        128) return 7;
+	if (size <=        256) return 8;
+	if (size <=        512) return 9;
+	if (size <=       1024) return 10;
+	if (size <=   2 * 1024) return 11;
+	if (size <=   4 * 1024) return 12;
+	if (size <=   8 * 1024) return 13;
+	if (size <=  16 * 1024) return 14;
+	if (size <=  32 * 1024) return 15;
+	if (size <=  64 * 1024) return 16;
+	if (size <= 128 * 1024) return 17;
+	if (size <= 256 * 1024) return 18;
+	if (size <= 512 * 1024) return 19;
+	if (size <= 1024 * 1024) return 20;
+	if (size <=  2 * 1024 * 1024) return 21;
+
+	if (!IS_ENABLED(CONFIG_PROFILE_ALL_BRANCHES) && size_is_constant)
+		BUILD_BUG_ON_MSG(1, "unexpected size in kmalloc_index()");
+	else
+		BUG();
+
+	/* Will never be reached. Needed because the compiler may complain */
+	return -1;
+}
+
+/* dma-mapping.h:730-737 — x86: ARCH_HAS_DMA_MINALIGN unset → 1. */
+#define dma_get_cache_alignment() 1
+/* the swiotlb allocation — false at boot (no swiotlb in the oracle). */
+static inline bool is_swiotlb_allocated(void) { return false; }
+
+/* slab_common.c:960-968 — verbatim (DMA_BOUNCE off → minalign stays 1;
+ * max(1, arch_slab_minalign()=8) = 8 — no bucket re-alignment). */
+static unsigned int __kmalloc_minalign(void)
+{
+	unsigned int minalign = dma_get_cache_alignment();
+
+	if (IS_ENABLED(CONFIG_DMA_BOUNCE_UNALIGNED_KMALLOC) &&
+	    is_swiotlb_allocated())
+		minalign = ARCH_KMALLOC_MINALIGN;
+
+	return max(minalign, arch_slab_minalign());
+}
+
+/* slab.h:419-422 — verbatim. */
+static inline unsigned int size_index_elem(unsigned int bytes)
+{
+	return (bytes - 1) / 8;
+}
+
+/* slab.h:533 — the PARTITION_CACHES-off token no-op. */
+typedef struct {} kmalloc_token_t;
+#define __kmalloc_token(...) ((kmalloc_token_t){})
+
+/* slab.h:748-751 — verbatim (ZONE_DMA on, MEMCG off). */
+#define KMALLOC_NOT_NORMAL_BITS					\
+	(__GFP_RECLAIMABLE |					\
+	(IS_ENABLED(CONFIG_ZONE_DMA)   ? __GFP_DMA : 0) |	\
+	(IS_ENABLED(CONFIG_MEMCG) ? __GFP_ACCOUNT : 0))
+
+/* slab.h:753-784 — verbatim (the PARTITION branches are #ifdef-excluded). */
+static inline enum kmalloc_cache_type kmalloc_type(gfp_t flags,
+						   kmalloc_token_t token)
+{
+	(void)token;
+	if (likely((flags & KMALLOC_NOT_NORMAL_BITS) == 0))
+		return KMALLOC_NORMAL;
+
+	if (IS_ENABLED(CONFIG_ZONE_DMA) && (flags & __GFP_DMA))
+		return KMALLOC_DMA;
+	if (!IS_ENABLED(CONFIG_MEMCG) || (flags & __GFP_RECLAIMABLE))
+		return KMALLOC_RECLAIM;
+	else
+		return KMALLOC_CGROUP;
+}
+
+/* slab.h:431-449 — verbatim. */
+static inline struct kmem_cache *
+kmalloc_slab(size_t size, kmem_buckets *b, gfp_t flags, kmalloc_token_t token,
+	     unsigned int alloc_flags)
+{
+	unsigned int index;
+	enum kmalloc_cache_type type = kmalloc_type(flags, token);
+
+	if (alloc_flags & SLAB_ALLOC_NO_OBJ_EXT)
+		type = KMALLOC_NO_OBJ_EXT;
+
+	if (!b)
+		b = &kmalloc_caches[type];
+	if (size <= 192)
+		index = kmalloc_size_index[size_index_elem(size)];
+	else
+		index = fls(size - 1);
+
+	return (*b)[index];
+}
+
+/* slab_common.c:799-824 — verbatim. NOTE: dead at d.1 runtime — every
+ * d.1 cache carries SLAB_NO_SHEAVES (calculate_sheaf_capacity gen :509-511
+ * returns 0 before the roundup call); compile-surface only. */
+size_t kmalloc_size_roundup(size_t size)
+{
+	if (size && size <= KMALLOC_MAX_CACHE_SIZE) {
+		struct kmem_cache *s;
+
+		s = kmalloc_slab(size, NULL, GFP_KERNEL, __kmalloc_token(0),
+				 SLAB_ALLOC_DEFAULT);
+		return s->object_size;
+	}
+
+	/* Above the smaller buckets, size is a multiple of page size. */
+	if (size && size <= KMALLOC_MAX_SIZE)
+		return PAGE_SIZE << get_order(size);
+
+	/*
+	 * Return 'size' for 0 - kmalloc() returns ZERO_SIZE_PTR
+	 * and very large size - kmalloc() may fail.
+	 */
+	return size;
+}
+
+/* math.h family — the harness model (KMALLOC_MIN_SIZE=8 → the BUILD_BUG_ON
+ * condition is compile-time false). */
+static inline bool is_power_of_2(unsigned long x)
+{
+	return x && !(x & (x - 1));
+}
+
+/* slab_common.c:924-958 — verbatim. KMALLOC_MIN_SIZE=8 → the first loop
+ * (i=8; i<8) never runs; the >=64/>=128 blocks are config-dead. Kept
+ * verbatim — the dead conditions are config facts, not choices. */
+void setup_kmalloc_cache_index_table(void)
+{
+	unsigned int i;
+
+	BUILD_BUG_ON(KMALLOC_MIN_SIZE > 256 ||
+		!is_power_of_2(KMALLOC_MIN_SIZE));
+
+	for (i = 8; i < KMALLOC_MIN_SIZE; i += 8) {
+		unsigned int elem = size_index_elem(i);
+
+		if (elem >= ARRAY_SIZE(kmalloc_size_index))
+			break;
+		kmalloc_size_index[elem] = KMALLOC_SHIFT_LOW;
+	}
+
+	if (KMALLOC_MIN_SIZE >= 64) {
+		/*
+		 * The 96 byte sized cache is not used if the alignment
+		 * is 64 byte.
+		 */
+		for (i = 64 + 8; i <= 96; i += 8)
+			kmalloc_size_index[size_index_elem(i)] = 7;
+
+	}
+
+	if (KMALLOC_MIN_SIZE >= 128) {
+		for (i = 128 + 8; i <= 192; i += 8)
+			kmalloc_size_index[size_index_elem(i)] = 8;
+	}
+}
+
+/* ---- slab geometry: order selection (transcriptions) ---- */
+
+#define MAX_OBJS_PER_PAGE 32767	/* slub.c:311 (slab.objects is u15) */
+#define ENOSYS 38		/* uapi/asm-generic/errno.h */
+
+/* the golden target: 4 present CPUs (CPUs=4; the mirror's ref_order_cfg
+ * nr_present_cpus=4 — the same derivation input). */
+static inline unsigned int num_present_cpus(void) { return NR_CPU_IDS; }
+
+/* slub.c:7692-7710 — verbatim. */
+static inline unsigned int calc_slab_order(unsigned int size,
+		unsigned int min_order, unsigned int max_order,
+		unsigned int fract_leftover)
+{
+	unsigned int order;
+
+	for (order = min_order; order <= max_order; order++) {
+
+		unsigned int slab_size = (unsigned int)PAGE_SIZE << order;
+		unsigned int rem;
+
+		rem = slab_size % size;
+
+		if (rem <= slab_size / fract_leftover)
+			break;
+	}
+
+	return order;
+}
+
+/* slub.c:7712-7772 — verbatim (slub_min_objects=0 → the derived
+ * min_objects = 4*(fls(num_present_cpus()=4)+1) = 16; the mirror's
+ * calculate_order (geometry.rs:219) derives identically). */
+static inline int calculate_order(unsigned int size)
+{
+	unsigned int order;
+	unsigned int min_objects;
+	unsigned int max_objects;
+	unsigned int min_order;
+
+	min_objects = slub_min_objects;
+	if (!min_objects) {
+		unsigned int nr_cpus = num_present_cpus();
+		if (nr_cpus <= 1)
+			nr_cpus = nr_cpu_ids;
+		min_objects = 4 * (fls(nr_cpus) + 1);
+	}
+	/* min_objects can't be 0 because get_order(0) is undefined */
+	max_objects = max(order_objects(slub_max_order, size), 1U);
+	min_objects = min(min_objects, max_objects);
+
+	min_order = max_t(unsigned int, slub_min_order,
+			  get_order(min_objects * size));
+	if (order_objects(min_order, size) > MAX_OBJS_PER_PAGE)
+		return get_order(size * MAX_OBJS_PER_PAGE) - 1;
+
+	for (unsigned int fraction = 16; fraction > 1; fraction /= 2) {
+		order = calc_slab_order(size, min_order, slub_max_order,
+					fraction);
+		if (order <= slub_max_order)
+			return order;
+	}
+
+	/*
+	 * Doh this slab cannot be placed using slab_max_order.
+	 */
+	order = get_order(size);
+	if (order <= MAX_PAGE_ORDER)
+		return order;
+	return -ENOSYS;
+}
+
+/* ---- reciprocal (lib/math/reciprocal_div.c:17-32 — verbatim; the
+ *      do_div 64/32 form reduces to the u64 quotient) ---- */
+
+static struct reciprocal_value reciprocal_value(u32 d)
+{
+	struct reciprocal_value R;
+	u64 m;
+	int l;
+
+	l = fls(d - 1);
+	m = ((1ULL << 32) * ((1ULL << l) - d));
+	m /= d;
+	++m;
+	R.m = (u32)m;
+	R.sh1 = min(l, 1);
+	R.sh2 = max(l - 1, 0);
+
+	return R;
+}
+
+/* ---- kmem_cache_flags + the min_partial constants ---- */
+
+/* slub.c:1982-2032 — REDUCTION (recorded): slub_debug tunable = 0
+ * (slub.c:1021 default; no slub_debug= boot param) + slub_debug_string
+ * = NULL (slub.c:1022 __ro_after_init; set only by the boot-param
+ * parser) → the parse loop never runs → the tail `return flags |
+ * slub_debug_local` is flags | 0. The SLAB_NO_USER_FLAGS early return
+ * and the NOLEAKTRACE mask leave the result unchanged. */
+static inline slab_flags_t kmem_cache_flags(slab_flags_t flags,
+					    const char *name)
+{
+	(void)name;
+	return flags;
+}
+
+/* mm/slab.h:952-955 — verbatim (kmem_cache_debug_flags false → the
+ * SLAB_STORE_USER gate is dead for the default caches). */
+static inline bool slub_debug_orig_size(struct kmem_cache *s)
+{
+	return (kmem_cache_debug_flags(s, SLAB_STORE_USER) &&
+			(s->flags & SLAB_KMALLOC));
+}
+
+#define MIN_PARTIAL 5	/* slub.c:278 (SLUB_TINY off) */
+#define MAX_PARTIAL 10	/* slub.c:285 */
+#define DEBUG_METADATA_FLAGS (SLAB_RED_ZONE | SLAB_POISON | SLAB_STORE_USER)
+				/* slub.c:307 */
+static int disable_higher_order_debug;	/* slub.c:1023 — default 0 */
+
+/* ---- struct track (slub.c:328-336; STACKDEPOT=y → the handle) ---- */
+
+typedef u32 depot_stack_handle_t;	/* stackdepot.h:25 */
+
+struct track {
+	unsigned long addr;	/* Called from address */
+	depot_stack_handle_t handle;
+	int cpu;		/* Was running on cpu */
+	int pid;		/* Pid context */
+	unsigned long when;	/* When did the operation occur */
+};
+
+/* slub.c:6903-6960 — the real body frees via the virt_to_slab/pcs/
+ * deferred paths; the d.1 corpus never passes SLAB_FREE_NOLOCK
+ * (free_empty_sheaf, gen :489, passes SLAB_FREE_DEFAULT) → fail-loud
+ * if ever reached (a reach would be a modeling gap). */
+static inline void kfree_nolock(const void *object)
+{
+	(void)object;
+	fprintf(stderr,
+		"FATAL: kfree_nolock reached (SLAB_FREE_NOLOCK in the corpus?)\n");
+	abort();
+}
+
+/* ---- sheaf free + the dead-branch fail-louds ---- */
+
+/* slub.c:2846-2866 — verbatim (mark_obj_codetag_empty/VM_WARN_ON_ONCE/
+ * stat are the config-off no-ops above). */
+static void __free_empty_sheaf(struct kmem_cache *s, struct slab_sheaf *sheaf,
+			       unsigned int free_flags)
+{
+	if (s->flags & SLAB_KMALLOC)
+		mark_obj_codetag_empty(sheaf);
+
+	VM_WARN_ON_ONCE(sheaf->size > 0);
+
+	if (unlikely(free_flags & SLAB_FREE_NOLOCK))
+		kfree_nolock(sheaf);
+	else
+		kfree(sheaf);
+
+	stat(s, SHEAF_FREE);
+}
+
+/* slub.c:3539-3546 — DEAD branch: the only call site (gen :432) is the
+ * alloc_from_new_slab trylock-failure path; the corpus's alloc_flags
+ * always allow spinning (alloc_flags_allow_spinning(0) = true → the
+ * spin_lock branch at gen :425). */
+static inline void free_new_slab_nolock(struct kmem_cache *s,
+					struct slab *slab)
+{
+	(void)s;
+	(void)slab;
+	fprintf(stderr, "FATAL: free_new_slab_nolock reached (dead branch)\n");
+	abort();
+}
+
+/* slub.c:1737-1745 — verbatim guard; the POISON body is unreachable
+ * (kmem_cache_debug_flags false: SLUB_DEBUG_ON unset, no slub_debug=). */
+void setup_slab_debug(struct kmem_cache *s, struct slab *slab, void *addr)
+{
+	if (!kmem_cache_debug_flags(s, SLAB_POISON))
+		return;
+
+	(void)s;
+	(void)slab;
+	(void)addr;
+	fprintf(stderr, "FATAL: setup_slab_debug POISON path reached\n");
+	abort();
+}
+
+/* ---- kmem_cache_create (the SLAB_BUCKETS-off dead branch) ---- */
+
+static struct kmem_cache *kmem_buckets_cache;	/* slab_common.c global */
+
+/* slab.h:393-403 → __kmem_cache_create_args (slab_common.c:318) — the
+ * kmalloc_buckets branch (gen :1180-1183) is runtime-dead (the
+ * IS_ENABLED(CONFIG_SLAB_BUCKETS)=0 pin) → fail-loud if reached. */
+struct kmem_cache *kmem_cache_create(const char *name, size_t size,
+				     unsigned int align, slab_flags_t flags,
+				     void (*ctor)(void *))
+{
+	(void)name;
+	(void)size;
+	(void)align;
+	(void)flags;
+	(void)ctor;
+	fprintf(stderr,
+		"FATAL: kmem_cache_create reached (SLAB_BUCKETS off?)\n");
+	abort();
+}
+
+/* ---- the __kmem_cache_release family (transcriptions) ---- */
+
+/* kmem_cache_free — the heap model (RECORD: the kmalloc/alloc charging
+ * refinement replaces the heap stubs; create_cache (slab_common.c:231)
+ * is not in the d.1 extraction set — the init chain uses
+ * bootstrap/create_boot_cache). */
+void kmem_cache_free(struct kmem_cache *s, void *objp)
+{
+	(void)s;
+	free(objp);
+}
+
+/* nodemask.h:513 for_each_node → N_POSSIBLE; the harness possible =
+ * {0} = [0, nr_node_ids). */
+#define for_each_node(node) \
+	for ((node) = 0; (node) < nr_node_ids; (node)++)
+
+/* slub.c:3095-3139 — verbatim (WARN_ON is the expression form above). */
+static void pcs_destroy(struct kmem_cache *s)
+{
+	int cpu;
+
+	/*
+	 * We may be unwinding cache creation that failed before or during
+	 * the allocation of this.
+	 */
+	if (!s->cpu_sheaves)
+		return;
+
+	/* pcs->main can only point to the bootstrap sheaf, nothing to free */
+	if (!cache_has_sheaves(s))
+		goto free_pcs;
+
+	for_each_possible_cpu(cpu) {
+		struct slub_percpu_sheaves *pcs;
+
+		pcs = per_cpu_ptr(s->cpu_sheaves, cpu);
+
+		/* This can happen when unwinding failed cache creation. */
+		if (!pcs->main)
+			continue;
+
+		WARN_ON(pcs->spare);
+		WARN_ON(pcs->rcu_free);
+
+		if (!WARN_ON(pcs->main->size)) {
+			free_empty_sheaf(s, pcs->main);
+			pcs->main = NULL;
+		}
+	}
+
+free_pcs:
+	free_percpu(s->cpu_sheaves);
+	s->cpu_sheaves = NULL;
+}
+
+/* slub.c:7897-7918 — verbatim (the for_each_kmem_cache_node macro now
+ * carries the real get_node gate). */
+static void free_kmem_cache_nodes(struct kmem_cache *s)
+{
+	int node;
+	struct kmem_cache_node *n;
+
+	for_each_node(node) {
+		struct node_barn *barn = get_barn_node(s, node);
+
+		if (!barn)
+			continue;
+
+		WARN_ON(barn->nr_full);
+		WARN_ON(barn->nr_empty);
+		kfree(barn);
+		s->per_node[node].barn = NULL;
+	}
+
+	for_each_kmem_cache_node(s, node, n) {
+		s->per_node[node].node = NULL;
+		kmem_cache_free(kmem_cache_node, n);
+	}
+}
+
+/* slub.c:7920-7928 — verbatim (SLUB_STATS off → no cpu_stats free). */
+void __kmem_cache_release(struct kmem_cache *s)
+{
+	cache_random_seq_destroy(s);
+	pcs_destroy(s);
+	free_kmem_cache_nodes(s);
+}
+
+/* ------------------------------------------------------------------ */
 /* The frozen fragments (unmodified — generate_oracle.py extracts them) */
 /* ------------------------------------------------------------------ */
 #include "oracle_generated.c"
@@ -1370,6 +2163,8 @@ int main(int argc, char **argv)
 {
 	(void)argc;
 	(void)argv;
+
+	harness_window_init();
 
 	/* The ic6 seed layout (the c.4 chronological allocation order):
 	 * 9 o0 blocks @ 1000..1008 + 6 o1 blocks @ 2000,2002,...,2010.
