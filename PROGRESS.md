@@ -1666,18 +1666,36 @@
     available+reserved == total identity holds). clippy: the two
     manual_div_ceil warnings fixed (div_ceil — the buddy idiom); 8
     pre-existing remain. Image sha256 42b0b917…3a95.
-    NEXT: the percpu window unit (design §3.17 open item (iv)) — the
-    remaining unmodeled boot-window prints between the unavailable
-    window and Dentry, golden order: setup_percpu (NR_CPUS:64
-    nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1 @ 0.058671) +
-    percpu: Embedded (53 pages/cpu s176920 r8192 d31976 u524288 @
-    0.060345) — the setup_per_cpu_areas (:1031) window — + the two
-    adjacent small prints (Kernel command line @ 0.061591 —
-    print_kernel_cmdline :1036, the second cmdline print; printk: log
-    buffer @ 0.062690 — printk init) inventoried at the next design
-    analysis. The percpu window is the next dependency-ready unit (it
-    precedes the Dentry/Inode window in the golden order; the mb14
-    window's position is established).
+    **M-B.15a (the percpu window design analysis) LANDED 2026-12-17
+    (design §3.18)**: the setup_per_cpu_areas window (init/main.c:
+    1031 — between mm_core_init_early :1023 and vfs_caches_init_early
+    :1059). The two golden prints mapped + the sizing arithmetic FULLY
+    reconstructed (percpu.c:2836-2931): reserved_size = PERCPU_MODULE_
+    RESERVE = 8192; dyn_size (in) = 8192+28672-8192 = 28672; static_
+    size = the kernel binary's .data..percpu section = 176920 (VERIFIED
+    readelf/nm — 0x2b318); size_sum = PFN_ALIGN(213784) = 217088 = 53
+    pages; dyn_size (out) = 31976; unit_size = 2 MiB / upa 4 = 524288.
+    GOLDEN VERIFICATION: 53/s176920/r8192/d31976/u524288 — ALL five
+    reconstructed exactly. **THE SCOPE CONSTRAINT (the decisive
+    finding)**: static_size (176920) is IMAGE-SPECIFIC (the reference
+    kernel's percpu variables); the Ferrinux boot payload has NO
+    .data..percpu section (it does not invoke setup_per_cpu_areas) —
+    the percpu Embedded print CANNOT be byte-exactly reproduced by the
+    boot-slice payload (the same class as the Memory: figure §3.4 —
+    image-specific, reported-not-required). DECISION: **DEFER the
+    percpu window** (print reproduction + mechanism modeling) — tracked
+    as a later-phase item (dependency-ordered; reproducible only when
+    the full kernel rewrite produces a percpu layout). The memory
+    slice's boot-print window is otherwise COMPLETE (e820 → memblock →
+    zones → zonelists → buddy → SLUB → Dentry/Inode → Memory:); the
+    two other unmodeled early prints (Kernel command line @ 0.061591 —
+    cmdline protocol; printk: log buffer @ 0.062690 — printk init) are
+    OUT of the memory-slice scope (later slices).
+    NEXT: the next dependency-ready unit — a new slice/design note
+    (Phase 3 item 1 remainder — page tables/VM — or item 2 —
+    interrupts/timers), assessed against the broader slice status
+    (status-map.json + the design §4/§5). The percpu window is tracked
+    (design §3.18 open items (i)-(iii)).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

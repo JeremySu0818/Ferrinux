@@ -3504,6 +3504,113 @@ manual_div_ceil warnings fixed (div_ceil — the buddy idiom); 8
 pre-existing remain. Image sha256 42b0b917…3a95. **M-B.14 COMPLETE.**
 
 
+### 3.18 M-B.15 design analysis (2026-12-17) — the percpu window
+(setup_per_cpu_areas)
+
+**Trigger**: design §3.17 open item (iv) — the percpu window (the
+golden `setup_percpu: NR_CPUS:64 nr_cpumask_bits:4 nr_cpu_ids:4
+nr_node_ids:1` @ 0.058671 + `percpu: Embedded 53 pages/cpu s176920
+r8192 d31976 u524288` @ 0.060345 — reference-defconfig-boot.log
+lines 93-94). Position: setup_per_cpu_areas (init/main.c:1031) —
+BETWEEN mm_core_init_early (:1023) and vfs_caches_init_early (:1059 —
+the M-B.14 Dentry/Inode window).
+
+**The boot chain** (line-verified):
+- setup_per_cpu_areas (arch/x86/kernel/setup_percpu.c:111):
+  - print 1 (:117 — pr_fmt KBUILD_MODNAME = "setup_percpu"):
+    `NR_CPUS:%d nr_cpumask_bits:%d nr_cpu_ids:%u nr_node_ids:%u` —
+    NR_CPUS = 64 (CONFIG_NR_CPUS — defconfig), nr_cpumask_bits ≡
+    nr_cpu_ids (cpumask.h:79 — `#define nr_cpumask_bits nr_cpu_ids` —
+    the alias explains the equal 4/4), nr_cpu_ids (boot-derived — the
+    possible-CPU count; QEMU -smp 4), nr_node_ids (boot-derived — the
+    NUMA node count; 1).
+  - the allocator: pcpu_embed_first_chunk(PERCPU_FIRST_CHUNK_RESERVE,
+    dyn_size, atom_size = PMD_SIZE, ...) (:148 — the embedded first
+    chunk; x86_64 atom = PMD) → pcpu_build_alloc_info (percpu.c:2814)
+    → the sizing → print 2. (The page-first-chunk fallback :157 — not
+    taken; the embedded succeeds.)
+- print 2 (mm/percpu.c:3116 — pr_fmt "percpu"): `Embedded %zu
+  pages/cpu s%zu r%zu d%zu u%zu` — PFN_DOWN(size_sum), static_size,
+  reserved_size, dyn_size, unit_size.
+
+**The sizing arithmetic** (FULLY reconstructable — percpu.c:2836-2931
++ the constants):
+- reserved_size = PERCPU_FIRST_CHUNK_RESERVE = PERCPU_MODULE_RESERVE
+  = 8192 (setup_percpu.c:43 — x86_64; percpu.h:19 — CONFIG_MODULES=y).
+- dyn_size (input) = PERCPU_MODULE_RESERVE + PERCPU_DYNAMIC_RESERVE −
+  PERCPU_FIRST_CHUNK_RESERVE = 8192 + 28672 − 8192 = 28672
+  (setup_percpu.c:132-133; PERCPU_DYNAMIC_RESERVE = 28 << 10 = 28672 —
+  percpu.h:71, BITS_PER_LONG 64; PERCPU_DYNAMIC_SIZE_SHIFT = 10 —
+  percpu.h:47, !CONFIG_KMALLOC_PARTITION_CACHES).
+- static_size = __per_cpu_end − __per_cpu_start (percpu.c:2822) = the
+  kernel binary's `.data..percpu` section size = **176920** (VERIFIED:
+  readelf — section size 0x2b318 = 176920; nm — __per_cpu_start
+  ffffffff8387d000 / __per_cpu_end ffffffff838a8318; delta = 0x2b318).
+  **IMAGE-SPECIFIC** (the reference kernel's percpu variables).
+- size_sum = PFN_ALIGN(static_size + reserved_size + max(dyn_size,
+  PERCPU_DYNAMIC_EARLY_SIZE)) (percpu.c:2837-2838; PERCPU_DYNAMIC_
+  EARLY_SIZE = 20 << 10 = 20480 — percpu.h:57) = PFN_ALIGN(176920 +
+  8192 + 28672) = PFN_ALIGN(213784) = 217088 = 53 pages.
+- dyn_size (output) = size_sum − static_size − reserved_size = 31976
+  (percpu.c:2839).
+- min_unit_size = max(size_sum, PCPU_MIN_UNIT_SIZE = PFN_ALIGN(32K) =
+  32768) = 217088 (percpu.c:2847; percpu.h:25).
+- alloc_size = roundup(217088, atom_size = PMD_SIZE = 2 MiB) = 2 MiB =
+  2097152 (percpu.c:2850).
+- upa (best) = 4 (the units-per-alloc wastage loop — percpu.c:2885-
+  2912; the single local group group_cnt[0] = 4; upa = 8 → wasted 4 >
+  num_possible/3 = 1 → skip; upa = 4 → wasted 0, allocs 1 → best;
+  upa = 2 → allocs 2 > 1 → break).
+- unit_size = alloc_size / upa = 2097152 / 4 = 524288 (percpu.c:2931).
+- pages/cpu = PFN_DOWN(size_sum) = 53.
+- **GOLDEN VERIFICATION**: 53 pages/cpu ✓, s176920 ✓, r8192 ✓,
+  d31976 ✓, u524288 ✓ — ALL five reconstructed exactly.
+
+**The scope constraint (the decisive finding)**: static_size (176920)
+is **IMAGE-SPECIFIC** — the reference kernel binary's `.data..percpu`
+section size (all the kernel's DEFINE_PER_CPU variables). The Ferrinux
+boot payload is a minimal image with **NO** `.data..percpu` section
+(grep — no percpu in link.ld/main.rs; the payload does not invoke
+setup_per_cpu_areas at all). Therefore the percpu Embedded print
+**CANNOT be byte-exactly reproduced** by the boot-slice payload — the
+payload's static_size would be ~0, yielding radically different values
+(s~0, pages/cpu ~reserved+dyn only). This is the SAME CLASS as the
+"Memory:" figure (§3.4 — image-specific, reported-not-required): the
+value reflects the specific kernel binary's percpu data layout, which
+the minimal boot payload does not possess. It becomes reproducible only
+when the full kernel rewrite produces a percpu layout (a later phase).
+
+**The NR_CPUS print (print 1)** is partially reproducible (NR_CPUS =
+CONFIG; nr_cpu_ids/nr_node_ids boot-derived) — but it is one line in
+the same window, and modeling it alone (without the Embedded print)
+has low value + requires the boot-derived nr_cpu_ids/nr_node_ids
+(open item (i)).
+
+**The decomposition / decision**:
+- **DEFER the percpu window** (both the print reproduction and the
+  mechanism modeling): the Embedded print is image-specific (blocked
+  by the kernel binary's percpu layout — absent until the full kernel
+  rewrite produces it). Tracked as a later-phase item (dependency-
+  ordered); NOT a boot-slice DIFF-PASS target.
+- The memory slice's boot-print window is otherwise COMPLETE (e820 →
+  memblock/reservations → zones → zonelists → buddy → SLUB →
+  Dentry/Inode → Memory:). The two other unmodeled early prints
+  (`Kernel command line` @ 0.061591 — print_kernel_cmdline :1036;
+  `printk: log buffer` @ 0.062690 — printk init) are OUT of the
+  memory-slice scope (cmdline protocol + printk subsystem — later
+  slices).
+- **The next dependency-ready unit**: a new slice/design note (Phase 3
+  item 1 remainder — page tables/VM — or item 2 — interrupts/timers),
+  assessed against the broader slice status.
+
+**The open items**: (i) the nr_cpu_ids / nr_node_ids derivations
+(setup_nr_cpu_ids — init/main.c:1030; the NUMA node count) — needed
+only if the NR_CPUS print is modeled standalone; (ii) the percpu
+window revisit timing (when the full kernel's percpu layout exists);
+(iii) whether the NR_CPUS print is worth standalone modeling (low
+value — deferred with the window).
+
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)
