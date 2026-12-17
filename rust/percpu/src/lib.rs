@@ -144,4 +144,20 @@ impl PerCpuLayout {
         }
         true
     }
+
+    /// M-B.18c: the per-cpu ACCESS offset. `per_cpu_offset(cpu)` =
+    /// `delta + unit_off[cpu]` (arch/x86/kernel/setup_percpu.c:163-165
+    /// — `delta = pcpu_base_addr - __per_cpu_start`; `per_cpu_offset(cpu)
+    /// = delta + pcpu_unit_offsets[cpu]`). The consumer-facing piece:
+    /// `per_cpu_ptr(ptr, cpu)` = `ptr + per_cpu_offset(cpu)` (the
+    /// per-cpu pointer for a cpu); the qspinlock slowpath qnodes +
+    /// vmalloc_init vbq consume it.
+    ///
+    /// `delta` is the runtime base-address adjustment (the allocation's
+    /// pcpu_base_addr - __per_cpu_start; a parameter here — the
+    /// allocator produces it, M-B.18c+ / design percpu-slice.md open
+    /// item (i)).
+    pub fn per_cpu_offset(&self, delta: u64, cpu: u32) -> u64 {
+        delta + self.unit_off[cpu as usize]
+    }
 }

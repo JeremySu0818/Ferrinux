@@ -83,3 +83,23 @@ fn array_bound_is_nr_cpus() {
     // MAX_CPUS = defconfig CONFIG_NR_CPUS = 64 (the array bound).
     assert_eq!(MAX_CPUS, 64);
 }
+
+#[test]
+fn per_cpu_access_offset() {
+    // M-B.18c: per_cpu_offset(cpu) = delta + unit_off[cpu]
+    // (setup_percpu.c:163-165). The payload layout: unit_off[cpu] =
+    // cpu * 524288 → per_cpu_offset = delta + cpu * 524288.
+    let group_map = [0u32; 4];
+    let layout = PerCpuLayout::compute(&group_map, NR_CPUS, UPA, UNIT_SIZE);
+    let delta = 0x1000_0000u64; // a sample delta.
+    for cpu in 0..NR_CPUS as u32 {
+        assert_eq!(
+            layout.per_cpu_offset(delta, cpu),
+            delta + cpu as u64 * UNIT_SIZE
+        );
+    }
+    // delta = 0 → per_cpu_offset == unit_off.
+    for cpu in 0..NR_CPUS as u32 {
+        assert_eq!(layout.per_cpu_offset(0, cpu), layout.unit_off[cpu as usize]);
+    }
+}

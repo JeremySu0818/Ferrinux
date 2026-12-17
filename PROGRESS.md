@@ -1858,13 +1858,23 @@
     tests PASS (payload single-group + golden sizing anchor + invariant
     + multi-group back-to-back + roundup + array bound) + clippy clean
     + the x86_64-unknown-none build.
-    NEXT: M-B.18c — the per-cpu ACCESS mechanism (per_cpu_ptr /
-    __per_cpu_offset over the M-B.18b layout — the consumer-facing
-    piece; prerequisite for the qspinlock slowpath qnodes + vmalloc_init
-    vbq). The allocator internals (pcpu_embed_first_chunk, chunk/slot
-    management) remain later sub-units (design percpu-slice.md open
-    item (i) — the 3397-LOC structure needs study). The percpu boot
-    WINDOW remains deferred (design §3.18 — image-specific).
+    **M-B.18c (the per-cpu ACCESS offset) LANDED 2026-12-17**:
+    `PerCpuLayout::per_cpu_offset(delta, cpu) = delta + unit_off[cpu]`
+    (setup_percpu.c:163-165 — delta = pcpu_base_addr - __per_cpu_start;
+    per_cpu_offset(cpu) = delta + pcpu_unit_offsets[cpu]) — the
+    consumer-facing access offset (per_cpu_ptr(ptr, cpu) = ptr +
+    per_cpu_offset(cpu); the qspinlock slowpath qnodes + vmalloc_init
+    vbq consume it). 7 host unit tests PASS (the access offset vs the
+    payload layout + delta=0 → unit_off) + clippy clean. The per-cpu
+    foundational address-computation pieces (M-B.18b layout + M-B.18c
+    access) are now landed.
+    NEXT: the allocator internals (pcpu_embed_first_chunk — the
+    PRODUCER of delta/base_addr/the chunk layout; a major sub-slice,
+    design percpu-slice.md open item (i) — the 3397-LOC structure needs
+    study before committing to a decomposition) + the per_cpu_ptr
+    wrapper + the consumer integration (the slowpath qnodes / vmalloc_init
+    vbq — gated on the allocator producing the per-cpu area). The percpu
+    boot WINDOW remains deferred (design §3.18 — image-specific).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
