@@ -679,11 +679,33 @@
     image-specific class; the available+reserved == total identity ×4;
     the TOTALs = the goldens). **M-B.11d COMPLETE — the buddy unit
     (M-B.11a-d) COMPLETE** (design §3.10 LANDED entry; evidence
-    docs/evidence/mb11d-buddy-alloc-integration-20261217/). NEXT:
-    the consumer-era unit's DESIGN ANALYSIS (the runtime free path +
-    the first allocator consumers — derived from baseline analysis per
-    the mission rule; the seeded model + the page-state layer are the
-    ready handoff).
+    docs/evidence/mb11d-buddy-alloc-integration-20261217/). NEXT: M-B.12a — the consumer-era unit's DESIGN
+    ANALYSIS (IN PROGRESS — the reconnaissance started 2026-12-17;
+    the seeded model + the page-state layer are the ready handoff).
+    Recon so far (the frozen tree): the runtime free chain
+    __free_pages :5655 → ___free_pages (put_page_testzero refcount)
+    → __free_frozen_pages :2976 (the pcp_allowed_order gate: order
+    > 3 → __free_pages_ok direct; order ≤ 3 → the PCP free path —
+    get_pfnblock_migratetype → the mt clamp → the FPI_NOLOCK llist
+    → pcp_spin_trylock → free_frozen_page_commit → the batch drain;
+    the single-threaded boot-CPU reduction: the trylock succeeds) →
+    __free_pages_ok :1607 → __free_pages_prepare :1331-1474 (~143
+    lines — the bad-state surface; most are config-stub classes, the
+    D9 family precedent) → free_one_page (the coalescing core SHARED
+    with the boot path — M-B.11b modeled it). The boot-order recon:
+    mm_core_init :1062 (memblock_free_all) → ... → kmem_cache_init_late
+    :1133 → vfs_caches_init :1185 → page_alloc_init_late :1686 — the
+    first real consumers are the slab era. The OPEN QUESTIONS for the
+    analysis: (1) the unit sequence (the runtime free path first —
+    verifiable via a synthetic free-sequence corpus + the oracle —
+    then the first consumer; slab is huge and needs its own
+    decomposition); (2) the fpi_flags surface (FPI_NONE vs FPI_NOLOCK
+    vs FPI_PREPARED in the slice); (3) the page-state transitions
+    (the LRU mark/unmark at alloc/free — the d-b table is the write
+    side); (4) the D21 model integration (the frees return into the
+    seeded lists via the coalescing chain — the cross-boot/runtime
+    boundary); (5) the refcount story (the slice has no consumers
+    yet — the synthetic corpus is the refcount driver).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
