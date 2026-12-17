@@ -1,0 +1,250 @@
+{
+  "generated": "2026-12-17T14:55:20.952943+00:00",
+  "ref_tree": "/home/jeremy/ferrinux-ref/linux",
+  "baseline": "linux-stable-v7.3.9@d88db0afbbce",
+  "ref_config": "/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z/.config",
+  "generator": "/home/jeremy/ferrinux/tools/oracle/spinlock/generate_oracle.py",
+  "config_pins": {
+    "CONFIG_PARAVIRT_SPINLOCKS": 0,
+    "CONFIG_LOCK_EVENT_COUNTS": 0,
+    "CONFIG_QUEUED_SPINLOCKS_TRACE_CONTENDED_RELEASE": 0,
+    "CONFIG_LOCK_STAT": 0,
+    "CONFIG_DEBUG_SPINLOCK": 0,
+    "CONFIG_NR_CPUS": 64
+  },
+  "fragments": [
+    {
+      "label": "qspinlock_typedef",
+      "anchor": "typedef struct qspinlock {",
+      "source": "include/asm-generic/qspinlock_types.h",
+      "start_line": 14,
+      "end_line": 44,
+      "sha256": "b9e8edfcc71c84f560278fcbf4cfaf5547834ca0c69cbfab4a3afb26166ddbc5"
+    },
+    {
+      "label": "qspinlock_consts",
+      "anchor": "#define\t_Q_SET_MASK(type)",
+      "source": "include/asm-generic/qspinlock_types.h",
+      "start_line": 66,
+      "end_line": 92,
+      "sha256": "ac49f618862aefe0a645210611e8c583ab27a4a0da259eae7ec8619417fe2ed6"
+    },
+    {
+      "label": "mcs_spinlock_struct",
+      "anchor": "struct mcs_spinlock {",
+      "source": "include/asm-generic/mcs_spinlock.h",
+      "start_line": 4,
+      "end_line": 8,
+      "sha256": "7363fa0db3e43b6547171b9aca833f92cb038a1907b945f0f764359b5926358c"
+    },
+    {
+      "label": "q_max_nodes",
+      "anchor": "#define _Q_MAX_NODES",
+      "source": "kernel/locking/qspinlock.h",
+      "start_line": 16,
+      "end_line": 16,
+      "sha256": "b1e4828a5d61e63673f01cd0979beccd6861644a4e1d8cdacb874c81c237a5ce"
+    },
+    {
+      "label": "qnode_struct",
+      "anchor": "struct qnode {",
+      "source": "kernel/locking/qspinlock.h",
+      "start_line": 40,
+      "end_line": 45,
+      "sha256": "793988680fbcb4162f27f1f0d55a608d435945301d314e781b509fea42cd6ee0"
+    },
+    {
+      "label": "encode_tail",
+      "anchor": "static inline __pure u32 encode_tail(int cpu, int idx)",
+      "source": "kernel/locking/qspinlock.h",
+      "start_line": 52,
+      "end_line": 60,
+      "sha256": "ef7cff71d95888f5ecf9aa0916f27dc8eab31f167015a456638f05ca90cf5244"
+    },
+    {
+      "label": "decode_tail",
+      "anchor": "static inline __pure struct mcs_spinlock *decode_tail(u32 tail,",
+      "source": "kernel/locking/qspinlock.h",
+      "start_line": 62,
+      "end_line": 69,
+      "sha256": "a8f653cbdd591b8ce1e807cc0b241ce68411b4f793e85901efec7505ef862bf7"
+    },
+    {
+      "label": "grab_mcs_node",
+      "anchor": "struct mcs_spinlock *grab_mcs_node(struct mcs_spinlock *base, int idx)",
+      "source": "kernel/locking/qspinlock.h",
+      "start_line": 72,
+      "end_line": 75,
+      "sha256": "7fdae528520a78fd5b0da5522a0fcde9941b195864de58312cae97da8df52bfa"
+    },
+    {
+      "label": "locked_pending_mask",
+      "anchor": "#define _Q_LOCKED_PENDING_MASK",
+      "source": "kernel/locking/qspinlock.h",
+      "start_line": 77,
+      "end_line": 77,
+      "sha256": "82264cfbea1b6bcb5f00fae21de2e058caf31788d6cdebdcbc0509f8732878b8"
+    },
+    {
+      "label": "clear_pending",
+      "anchor": "static __always_inline void clear_pending(struct qspinlock *lock)",
+      "source": "kernel/locking/qspinlock.h",
+      "start_line": 86,
+      "end_line": 89,
+      "sha256": "90e8803047ea0b2b41fdaaa3b2c1a4e60fc22e5394950a745c675073e2b557ce"
+    },
+    {
+      "label": "clear_pending_set_locked",
+      "anchor": "static __always_inline void clear_pending_set_locked(struct qspinlock *lock)",
+      "source": "kernel/locking/qspinlock.h",
+      "start_line": 99,
+      "end_line": 102,
+      "sha256": "092a8b9e455438bd05cc049fb69ff6ce7171dcad06b3fab9ae7857a199566ade"
+    },
+    {
+      "label": "xchg_tail",
+      "anchor": "static __always_inline u32 xchg_tail(struct qspinlock *lock, u32 tail)",
+      "source": "kernel/locking/qspinlock.h",
+      "start_line": 114,
+      "end_line": 122,
+      "sha256": "dc076126a7e950f266e601b0401619f86e3db5b8ea6bf6f7893b7aa99aab7d1a"
+    },
+    {
+      "label": "queued_fetch_set_pending_acquire",
+      "anchor": "static __always_inline u32 queued_fetch_set_pending_acquire(struct qspinlock *lock)",
+      "source": "kernel/locking/qspinlock.h",
+      "start_line": 184,
+      "end_line": 187,
+      "sha256": "30a415ed00145289cbdbc83633310344eab89f8b8ab63f108e00d4e6a5227407"
+    },
+    {
+      "label": "set_locked",
+      "anchor": "static __always_inline void set_locked(struct qspinlock *lock)",
+      "source": "kernel/locking/qspinlock.h",
+      "start_line": 196,
+      "end_line": 199,
+      "sha256": "c84304e7d3f4cc08bcdfec77f0d8fadfd3e0433d8abd7ef8c57a5775f748b3ee"
+    },
+    {
+      "label": "arch_mcs_spin_lock_contended",
+      "anchor": "#define arch_mcs_spin_lock_contended(l)",
+      "source": "kernel/locking/mcs_spinlock.h",
+      "start_line": 26,
+      "end_line": 27,
+      "sha256": "38a4ef44814541d9fb0e3c6970f3edec243648ab8f3a3d4f6a5af15735885a2e"
+    },
+    {
+      "label": "arch_mcs_spin_unlock_contended",
+      "anchor": "#define arch_mcs_spin_unlock_contended(l)",
+      "source": "kernel/locking/mcs_spinlock.h",
+      "start_line": 36,
+      "end_line": 37,
+      "sha256": "011c2cbaf02f8514bcc237fa184b56eb2f09f2b13d8857c97659e0d52dc6cd9a"
+    },
+    {
+      "label": "queued_spin_is_locked",
+      "anchor": "static __always_inline int queued_spin_is_locked(struct qspinlock *lock)",
+      "source": "include/asm-generic/qspinlock.h",
+      "start_line": 52,
+      "end_line": 59,
+      "sha256": "06f75dc7f960dded54a64d8b7cc892c7fd2160c6af62ece8dd85d973e2e1a938"
+    },
+    {
+      "label": "queued_spin_value_unlocked",
+      "anchor": "static __always_inline int queued_spin_value_unlocked(struct qspinlock lock)",
+      "source": "include/asm-generic/qspinlock.h",
+      "start_line": 72,
+      "end_line": 75,
+      "sha256": "c79c80325c3c79b9dc1e39eea65a70e717014d989349d2bf4e65bfb76d2a7d1f"
+    },
+    {
+      "label": "queued_spin_is_contended",
+      "anchor": "static __always_inline int queued_spin_is_contended(struct qspinlock *lock)",
+      "source": "include/asm-generic/qspinlock.h",
+      "start_line": 82,
+      "end_line": 85,
+      "sha256": "153d1c1d4c31df45fbe47c193b66131cac1a50603848dd95435caf0ed33097fa"
+    },
+    {
+      "label": "queued_spin_trylock",
+      "anchor": "static __always_inline int queued_spin_trylock(struct qspinlock *lock)",
+      "source": "include/asm-generic/qspinlock.h",
+      "start_line": 91,
+      "end_line": 99,
+      "sha256": "dc8fc9482369e287c9ebb3b1623fb2cca6cfbd437439978f25d3332ff2e986a3"
+    },
+    {
+      "label": "slowpath_decl",
+      "anchor": "extern void queued_spin_lock_slowpath(struct qspinlock *lock, u32 val);",
+      "source": "include/asm-generic/qspinlock.h",
+      "start_line": 101,
+      "end_line": 101,
+      "sha256": "4199ff342c6de86a4c60570ca34a6d7f1b7df38ac39af40a32ad43f694fde6e0"
+    },
+    {
+      "label": "queued_spin_lock",
+      "anchor": "static __always_inline void queued_spin_lock(struct qspinlock *lock)",
+      "source": "include/asm-generic/qspinlock.h",
+      "start_line": 108,
+      "end_line": 116,
+      "sha256": "f1215f5ea94e300d9ee0dfb966f2fc137451f7515f6d754cec34b8d8e22a4d8e"
+    },
+    {
+      "label": "queued_spin_release",
+      "anchor": "static __always_inline void queued_spin_release(struct qspinlock *lock)",
+      "source": "include/asm-generic/qspinlock.h",
+      "start_line": 124,
+      "end_line": 130,
+      "sha256": "8ca23ff56d233626aa2c63c0500a438c5707f18e3479c74e57ce6587b9d8394d"
+    },
+    {
+      "label": "queued_spin_unlock",
+      "anchor": "static __always_inline void queued_spin_unlock(struct qspinlock *lock)",
+      "source": "include/asm-generic/qspinlock.h",
+      "start_line": 146,
+      "end_line": 161,
+      "sha256": "26769e639e6786e1451534a6710141a4fb6e0766881bd505f0b9a05c6f3b580d"
+    },
+    {
+      "label": "qnodes_percpu",
+      "anchor": "static DEFINE_PER_CPU_ALIGNED(struct qnode, qnodes[_Q_MAX_NODES]);",
+      "source": "kernel/locking/qspinlock.c",
+      "start_line": 80,
+      "end_line": 80,
+      "sha256": "be42de6eba160a808cda22b309c8cd9b4a48276c23e177b56c0267e42cd49000"
+    },
+    {
+      "label": "pv_nops",
+      "anchor": "static __always_inline void __pv_init_node(struct mcs_spinlock *node) { }",
+      "source": "kernel/locking/qspinlock.c",
+      "start_line": 87,
+      "end_line": 101,
+      "sha256": "904c7abc706413682257c138a6b0b679e65a4feeda3e01d18609983998e5d7c4"
+    },
+    {
+      "label": "queued_spin_lock_slowpath",
+      "anchor": "void __lockfunc queued_spin_lock_slowpath(struct qspinlock *lock, u32 val)",
+      "source": "kernel/locking/qspinlock.c",
+      "start_line": 152,
+      "end_line": 402,
+      "sha256": "7a3955365c9ee3c509c3c5e57a206f689e18994427bd24b44a29909f3bc81b38"
+    }
+  ],
+  "occurrence_selections": [
+    {
+      "label": "clear_pending",
+      "anchor_hits": 2,
+      "selected": 0
+    },
+    {
+      "label": "clear_pending_set_locked",
+      "anchor_hits": 2,
+      "selected": 0
+    },
+    {
+      "label": "xchg_tail",
+      "anchor_hits": 2,
+      "selected": 0
+    }
+  ]
+}

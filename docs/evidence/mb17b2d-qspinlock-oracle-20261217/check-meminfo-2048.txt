@@ -1,0 +1,4 @@
+golden=tests/golden/ferrinux-mb10-flag-2048.log
+replacement=docs/evidence/mb17b2d-qspinlock-oracle-20261217/mb17b2d-flag-2048-20261217T145617Z.log
+NOTE [5] golden available+reserved = 2096628K vs total 2096628K (delta 0K = buddy/allocative overhead not modeled pre-buddy — recorded divergence, §3.5)
+VERDICT DIFF-PASS

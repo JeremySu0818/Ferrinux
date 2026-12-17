@@ -1,0 +1,171 @@
+# M-B.17b.2d qspinlock oracle corpus (the S/.../T grammar — the
+# buddy/slub-init precedent; oracle_main.c's main is authoritative for
+# semantics; the Rust mirror (rust/spinlock/tests/oracle_dump.rs)
+# interprets the SAME file).
+#
+# GRAMMAR:
+#   S <name> <nodes> <events>   scenario start (reset: val=0, all
+#                               per-cpu qnodes zeroed, counters/log
+#                               reset); <nodes>/<events> gate the
+#                               post-state node-dump / event-log lines.
+#   P <hex>                     driver pre-sets lock->val (synthetic
+#                               state — WRITE_ONCE in the C harness).
+#   O <hex> / X <hex>           driver lock->val |= hex / &= ~hex
+#                               (relaxed fetch_or / fetch_and).
+#   Z <cpu> <count>             pre-set the cpu's qnodes[0].mcs.count
+#                               (synthetic nesting depth).
+#   A <cpu>                     thread: queued_spin_lock; event-log;
+#                               CS; spin until F <cpu>; unlock.
+#   D <cpu>                     thread: queued_spin_lock; log; CS;
+#                               unlock.
+#   B <cpu> <valhex>            thread: queued_spin_lock_slowpath
+#                               (DIRECT entry with the stale val —
+#                               models a fastpath cmpxchg that failed
+#                               against an EARLIER state); log; CS;
+#                               unlock.
+#   L <cpu> <iters>             thread: <iters> x {lock; CS; unlock}
+#                               (the max-concurrency gauge).
+#   W <hex>                     driver rendezvous: wait until
+#                               lock->val == hex (quiescence: every
+#                               parked thread is in a wait loop that
+#                               does not mutate val); emit "W <hex>".
+#   WC <cpu> <count>            driver rendezvous on the cpu's
+#                               qnodes[0].mcs.count; emit "WC cpu n".
+#   F <cpu>                     driver releases the A-holder (flag).
+#   J                           join all + emit: E lines (if events),
+#                               N <cpu> <idx> <count> <nextcpu>
+#                               <nextidx> <locked> per node (if nodes;
+#                               next NULL = -1 -1; otherwise the LOGICAL
+#                               (cpu, idx) the pointer addresses),
+#                               C <cpu> <cs-total> per cpu 0..maxcpu,
+#                               T <total> <maxcs> <final val>.
+#
+# The tail encodings (encode_tail(cpu, idx) = (cpu+1)<<18 | idx<<16):
+#   cpu0=0x40000  cpu1=0x80000  cpu1 idx3=0xb0000  cpu2=0xc0000
+# _Q_LOCKED_VAL = 0x1; _Q_PENDING_VAL = 0x100.
+
+# f1 — the fast path only (no contention ever): 1 cpu x 1000 lock/
+# unlock. Nodes never touched (all-zero dump), events off (the 1000
+# lines carry no order information). Expect: C 0 1000, T 1000 1 0x0.
+S f1 1 0
+L 0 1000
+J
+
+# p2 — the PENDING handover (slowpath :172-228): T0 holds (fast path);
+# T1 enters via the real fast path, sets PENDING, waits locked; the
+# driver observes 0x101, releases T0; T1 completes with
+# clear_pending_set_locked. Expect: W 0x1, W 0x101, E 0 E 1,
+# C 0 1 C 1 1, T 2 1 0x0, all nodes zero.
+S p2 1 1
+A 0
+W 0x1
+D 1
+W 0x101
+F 0
+J
+
+# p2n — contention OBSERVED at :189 with PENDING already set (the
+# :198-204 branch, NO undo): synthetic 0x100 (0,1,0); direct slowpath
+# entry val=1; fetch returns 0x100 -> pending set by another -> queue.
+# The driver then clears pending; T1 (head, tail-only val 0x80000)
+# acquires via the :375 cmpxchg. Expect: W 0x80100, E 1, C 0 0 C 1 1,
+# T 1 1 0x0, cpu1 node zero (head-cmpxchg path: locked 0, next none).
+S p2n 1 1
+P 0x100
+B 1 0x1
+W 0x80100
+X 0x100
+J
+
+# pn — the bounded pending-handover spin (:172-176) EXHAUSTING its
+# budget (val stays 0x100 for all 512 loops -> goto queue with
+# val=0x100), then the head-cmpxchg acquire after the driver clears
+# pending. Expect: W 0x80100, E 1, C 0 0 C 1 1, T 1 1 0x0.
+S pn 1 1
+P 0x100
+B 1 0x100
+W 0x80100
+X 0x100
+J
+
+# nn — the NO-NODE fallback (:252-257): synthetic count 4 on cpu1 ->
+# idx 4 >= _Q_MAX_NODES -> the trylock loop (never reaches xchg_tail);
+# the driver releases when count==5 is visible, then clears pending;
+# the trylock succeeds, count returns to 4. Expect: WC 1 5, E 1,
+# C 1 1 (C 0 0), T 1 1 0x0, cpu1 qnodes[0] count 4, locked 0.
+S nn 1 1
+Z 1 4
+P 0x100
+B 1 0x100
+WC 1 5
+X 0x100
+J
+
+# n3 — the MAXIMUM node index (grab_mcs_node at idx 3): synthetic
+# count 3; idx 3; tail 0xb0000 (idx field 3); the driver clears
+# pending; head-cmpxchg acquire. Expect: W 0xb0100, E 1, C 1 1,
+# T 1 1 0x0, cpu1 qnodes[0] count 3 (inc/dec at 3), qnodes[3] zero.
+S n3 1 1
+Z 1 3
+P 0x100
+B 1 0x100
+W 0xb0100
+X 0x100
+J
+
+# pud — the UNDO branch (:200-202 clear_pending) + decode_tail + the
+# waitqueue link + set_locked + the MCS handoff: T0 holds; the driver
+# fakes a pending contender; T2 queues (real); the driver drops
+# pending; T1 enters with the STALE val=1 -> the fetch observes
+# (0,0,tail2) -> undo + queue BEHIND T2 (T2's node next -> T1's); the
+# driver releases T0 -> T2 (head) takes set_locked and hands off via
+# arch_mcs_spin_unlock_contended; T1 finishes via the :375 cmpxchg.
+# Expect: W 0xc0101, W 0x80001, E 0 E 2 E 1, C 0 1 C 1 1 C 2 1,
+# T 3 1 0x0; cpu2 node next=(1,0) locked 0; cpu1 node next none
+# locked 1.
+S pud 1 1
+A 0
+W 0x1
+O 0x100
+B 2 0x1
+W 0xc0101
+X 0x100
+B 1 0x1
+W 0x80001
+F 0
+J
+
+# q3 — the FIFO queue handoff: T0 holds; a synthetic pending forces
+# T1 into the queue path (head); T2 queues behind T1 (T1's node next
+# -> T2's); the driver drops pending, releases T0; T1 (tail mismatch)
+# set_lockeds + hands off; T2 cmpxchg-acquires. Expect: W 0x80101,
+# W 0xc0101, E 0 E 1 E 2, C 0 1 C 1 1 C 2 1, T 3 1 0x0; cpu1 node
+# next=(2,0) locked 0; cpu2 node next none locked 1.
+S q3 1 1
+A 0
+W 0x1
+O 0x100
+B 1 0x1
+W 0x80101
+B 2 0x1
+W 0xc0101
+X 0x100
+F 0
+J
+
+# s2 — the 2-way stress (genuinely nondeterministic -> INVARIANTS
+# only: the CS total, the max-concurrency gauge == 1, the quiesced
+# state: val 0 + all counts 0). Expect: C 0 2000, C 1 2000,
+# T 4000 1 0x0.
+S s2 0 0
+L 0 2000
+L 1 2000
+J
+
+# s4 — the 4-way stress. Expect: C 0..3 500, T 2000 1 0x0.
+S s4 0 0
+L 0 500
+L 1 500
+L 2 500
+L 3 500
+J

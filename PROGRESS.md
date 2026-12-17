@@ -2466,6 +2466,65 @@
     context builder): deferred to the consumer (the SMP slice —
     recorded). NEXT: **M-B.17b inc 2d** (the oracle — the C
     differential).
+    **M-B.17b inc 2d (the qspinlock oracle differential) LANDED
+    2026-12-17** (tools/oracle/spinlock/ — generate_oracle.py 27 frozen
+    fragments: the qspinlock_types layout + the _Q_* constants + the
+    ACTIVE _Q_PENDING_BITS == 8 helpers (the occurrence-0 anchors + the
+    must_contain pins asserting the ACTIVE shapes — the #else twins at
+    qspinlock.h:132-173 excluded) + the MCS arch hooks (generic —
+    x86 defines no override, grep-verified) + the fast path + the
+    qnodes per-cpu + the pv no-ops (PARAVIRT_SPINLOCKS unset → these
+    ARE the pv hooks) + queued_spin_lock_slowpath qspinlock.c:152-402;
+    the config-pin set asserted vs the reference .config: PARAVIRT_
+    SPINLOCKS/LOCK_EVENT_COUNTS/QUEUED_SPINLOCKS_TRACE_CONTENDED_
+    RELEASE/LOCK_STAT/DEBUG_SPINLOCK unset + NR_CPUS=64; the
+    virt_spin_lock ≡ false reduction — the static key has NO enable
+    path with PARAVIRT_SPINLOCKS unset (grep-verified) + the generic
+    fetch_set_pending (the x86 btsl asm is host-incompatible —
+    identical fetch_or semantics, the 2b record)). THE DETERMINISM
+    MODEL (the concurrent byte-diff): the driver (the harness main —
+    never takes the lock) stages virtual-cpu workers via LOCK-WORD
+    RENDEZVOUS (W records — between rendezvous the system is quiescent
+    since every parked thread sits in a non-mutating wait loop) → the
+    staged scenarios dump byte-exact state; the stress scenarios dump
+    INVARIANTS only (the CS total, the max-concurrency gauge, the
+    quiesced val + counts); run.sh runs BOTH sides ×8 and asserts the
+    cross-repeat identity. Corpus: 10 scenarios (f1 fast-path; p2 the
+    pending handover; p2n the :198 contention-no-undo branch; pn the
+    :172 pending-loop BUDGET EXHAUSTION; nn the :252 no-node fallback
+    (synthetic count 4 → idx 4); n3 the max node idx 3 (tail 0xb0000);
+    pud the :200 UNDO branch + decode_tail + the waitqueue link +
+    set_locked + the MCS handoff; q3 the FIFO queue handoff; s2/s4 the
+    2-/4-way stress). **THE ORACLE CAUGHT A REAL MIRROR BUG**:
+    clear_pending_set_locked was the 2b fetch_and + fetch_or (two RMWs)
+    — the baseline is ONE atomic halfword store (WRITE_ONCE(lock->
+    locked_pending, _Q_LOCKED_VAL), qspinlock.h:99-102); the two-RMW
+    word window (bits 0-15 == 0) admitted a fast-path cmpxchg steal →
+    TWO SIMULTANEOUS HOLDERS (the s2 gauge maxcs == 2 in ~50% of
+    pre-fix runs; the C oracle NEVER shows it). FIXED: the single-word
+    CAS loop (indivisible; the tail bits preserved — every word
+    mutation in the mirror is word-granular CAS/RMW → the word view
+    stays consistent; the halfword-composition argument recorded in
+    the doc-comment). The staging surface added: QSpinlock::{set_val,
+    or_val, andnot_val} (#[doc(hidden)] — the oracle-driver model of
+    the C harness's driver writes; NOT kernel API — the rbtree
+    peek-surface precedent). **DIFF-PASS: 135 dump lines byte-identical
+    ×8 repeats per side**; the E-order records prove the FIFO handoff
+    (pud 0,2,1 / q3 0,1,2) + the node post-states (locked 1/0, the
+    next-links (1,0)/(2,0)) + the counts (4/3 the pre-set survivors)
+    all agree. spinlock 19/19 host tests, clippy 0, the no_std check
+    clean; **boot sanity (crate-only — the slowpath is DCE'd from the
+    payload: the image/payload sizes byte-IDENTICAL to mb17b2c
+    614568/56816)**: reg-2048 strict DIFF-PASS + flag-2048
+    meminfo/zonemap DIFF-PASS (the Memory: figures unchanged
+    2090676+5952=2096628) + 0 panic markers (evidence docs/evidence/
+    mb17b2d-qspinlock-oracle-20261217/, image 17800949…d8db, record
+    build-record-mb17b2d.json). **M-B.17b (the qspinlock) COMPLETE:
+    inc 1 (layout + fastpath) + inc 2 (the MCS slowpath + qnodes) +
+    inc 2d (the oracle differential)**. NEXT: the RCU callback
+    infrastructure (call_rcu + the callback list — unblocks the xarray
+    x.4 mutation) OR the workqueue primitive (unblocks the vmalloc vbq
+    loop).
     **The llist primitive LANDED 2026-12-17** (rust/llist — include/
     linux/llist.h 317 LOC + lib/llist.c): the LlistHead/LlistNode
     (8 B each — llist.h:56-62) + the operations (init_llist_head/
@@ -2509,9 +2568,9 @@
     (xarray_tests.rs — the load wrapper/find first/empty/bounds/
     helpers) + clippy 0. The mutation (xas_store/xas_create/node
     cache) is DEFERRED to x.4 (blocked on the RCU call_rcu node-free +
-    the slub node cache). NEXT: **the RCU callback infrastructure**
-    (call_rcu + the callback list — unblocks x.4) OR the qspinlock 2d
-    oracle (the slowpath C differential).
+    the slub node cache). NEXT (after the qspinlock 2d oracle — DONE,
+    see above): **the RCU callback infrastructure** (call_rcu + the
+    callback list — unblocks x.4).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

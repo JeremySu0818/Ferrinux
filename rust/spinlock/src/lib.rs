@@ -167,6 +167,30 @@ impl QSpinlock {
     pub fn queued_spin_unlock(&self) {
         self.val.fetch_and(!_Q_LOCKED_MASK, Ordering::Release);
     }
+
+    /// M-B.17b inc 2d — ORACLE driver STAGING surface (test tooling,
+    /// NOT kernel API; the rbtree peek-surface precedent): the relaxed
+    /// store / fetch_or / fetch_and on the raw `val` word. They model
+    /// the C oracle harness's driver writes to `lock->val`
+    /// (`atomic_set`/`fetch_or`/`fetch_and`) that construct the
+    /// synthetic scenario states (pending-only, pending+tail) and the
+    /// staged transitions from OUTSIDE the lock protocol.
+    #[doc(hidden)]
+    pub fn set_val(&self, v: u32) {
+        self.val.store(v, Ordering::Relaxed);
+    }
+
+    /// Staging surface — see [`Self::set_val`].
+    #[doc(hidden)]
+    pub fn or_val(&self, m: u32) {
+        self.val.fetch_or(m, Ordering::Relaxed);
+    }
+
+    /// Staging surface — see [`Self::set_val`].
+    #[doc(hidden)]
+    pub fn andnot_val(&self, m: u32) {
+        self.val.fetch_and(!m, Ordering::Relaxed);
+    }
 }
 
 impl Default for QSpinlock {
@@ -343,13 +367,33 @@ impl QSpinlock {
 
     /// `clear_pending_set_locked` (qspinlock.h:99-102): `WRITE_ONCE(
     /// lock->locked_pending, _Q_LOCKED_VAL)` — the u16 (bits 0-15) = 1
-    /// (the locked byte set + the pending byte cleared). The Rust: the
-    /// fetch_and (clear bits 0-15) + the fetch_or (set the locked bit)
-    /// — the two RMWs (the intermediate — bits 0-15 = 0 — transient;
-    /// the single-threaded early boot has no observer; recorded).
+    /// (the locked byte set + the pending byte cleared) IN ONE
+    /// ATOMIC HALFWORD STORE.
+    ///
+    /// MIRROR-BUG FIX (M-B.17b inc 2d — CAUGHT BY THE C-ORACLE s2
+    /// STRESS): the 2b model (fetch_and + fetch_or — two RMWs) left a
+    /// word window with bits 0-15 == 0, into which a fast-path thread
+    /// could cmpxchg-acquire — TWO SIMULTANEOUS HOLDERS (observed:
+    /// max-concurrency 2). The baseline store is indivisible (x86
+    /// atomic halfword store — no observer ever sees the intermediate).
+    /// The single-word CAS loop restores indivisibility; bits 16-31
+    /// are preserved (every word mutation in this mirror is
+    /// word-granular CAS/RMW, so the word view stays consistent —
+    /// composing with the baseline's halfword xchg_tail identically).
     pub fn clear_pending_set_locked(&self) {
-        self.val.fetch_and(!_Q_LOCKED_PENDING_MASK, Ordering::Relaxed);
-        self.val.fetch_or(_Q_LOCKED_VAL, Ordering::Relaxed);
+        let mut old = self.val.load(Ordering::Relaxed);
+        loop {
+            let new = (old & !_Q_LOCKED_PENDING_MASK) | _Q_LOCKED_VAL;
+            match self.val.compare_exchange_weak(
+                old,
+                new,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return,
+                Err(cur) => old = cur,
+            }
+        }
     }
 
     /// `xchg_tail` (qspinlock.h:158-173 — _Q_PENDING_BITS == 8): the
