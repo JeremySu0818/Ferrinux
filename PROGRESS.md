@@ -6,9 +6,13 @@
 
 ## Current resume state
 
-- **Phase**: 1→2 transition. Phase 0 (bootstrap/provenance/inventory) and Phase 1
-  core (reference build + golden capture + harness validation) are **done**.
-  Next: Phase 2 — Rust workspace + x86_64 boot slice (M-B.1).
+- **Phase**: 2 in progress. Phase 0 (bootstrap/provenance/inventory) and
+  Phase 1 core (reference build + golden capture + harness validation) are
+  **done**. Phase 2: **M-B.1 (x86_64 boot slice) ACHIEVED 2026-12-17** —
+  Rust payload builds, boots under the fixed QEMU harness to 64-bit entry,
+  observes the zeropage (hdr/cmdline/ramdisk/legacy-mem/e820), exits
+  orderly (verdict RAN-TO-END). Next: M-B.2 (zeropage consumption depth +
+  golden-comparison tooling), then M-B.3 (early console parity).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):
@@ -17,21 +21,24 @@
   from this repo's history).
 - **Reference build**: x86_64 defconfig BUILD-OK in 86s (gcc 16.2.1, -j24);
   bzImage sha256 `eed554fa…e78d`; record in `docs/reference-builds.md`.
-- **Golden capture**: `tests/golden/reference-defconfig-boot.log{,.meta}` —
-  baseline boots under fixed conditions, runs init fixture, RAN-TO-END
-  (isa-debug-exit, exit-code formula empirically verified: `(v<<1)|1`).
+- **Golden capture**: `tests/golden/reference-defconfig-boot.log` +
+  `reference-defconfig-boot.meta` — baseline boots under fixed conditions,
+  runs init fixture, RAN-TO-END (isa-debug-exit, exit-code formula
+  empirically verified: `(v<<1)|1`).
 - **Harness validated end-to-end**: `tools/qemu/run_kernel.sh` (q35/qemu64/2048M/4smp,
   `-initrd`, UART-drain fixture, verdict mapping).
 - **Inventory**: `docs/inventory/` regenerated with all fixes (96,006 files +
   102 symlinks = 96,108 = `git ls-files`; 43,906,836 lines; 21 arches;
   21,560 Kconfig symbols; 4,215 KUnit registrations).
 - **Next dependency-ready tasks**:
-  1. Phase 2 start: Rust workspace skeleton under `rust/` (real build tooling,
-     no placeholders) + first kernel crate for x86_64.
-  2. M-B.1: bzImage boot sector + setup header (protocol 0x020f) per
-     `docs/design/x86-boot-slice.md`; resolve real-mode language decision.
-  3. Phase 1 remainder (later, when needed): cross-arch build feasibility probe
-     (LLVM), baseline kselftest/KUnit capture into the harness.
+  1. M-B.2: zeropage consumption depth in the payload (sentinel handling,
+     cmdline_size/cmd_line_ptr semantics, e820 finalization) + golden
+     comparison tooling (e820/cmdline differentials vs
+     `tests/golden/reference-defconfig-boot.log`).
+  2. M-B.3: early console (16550 @ ttyS0 defaults) matching baseline early
+     output protocol where observable.
+  3. Phase 1 remainder (later, when needed): cross-arch build feasibility
+     probe (LLVM), baseline kselftest/KUnit capture into the harness.
 
 ## Mission scope honesty note
 
@@ -129,6 +136,69 @@ Every work-unit entry below must carry one or more of:
 - **Next**: implement M-B.1 (rust/ workspace: boot-x86_64 setup block,
   kernel-x86_64 payload crate, xtask image assembler/verifier) and verify
   first load+boot under the fixed harness.
+
+### 2026-12-17 — M-B.1: rust/ workspace + x86_64 boot slice — FIRST BOOT
+
+Evidence classes: impl + build + test (verdict RAN-TO-END); preliminary
+differential observations recorded (full M-B.2 comparison pending).
+
+- **rust/ workspace landed**: `xtask` (build orchestration: setup block via
+  gcc -m16 + ld + objcopy mirroring the baseline kbuild pattern; payload via
+  cargo x86_64-unknown-none; image assembly pad4k(setup)||payload;
+  header-field verification; ABI layout checks entry32@0x100000 /
+  entry64@0x100200 / .entry32 size ≤ 0x200; build records), `boot-x86_64/`
+  (setup.S + setup.ld — exception E-001), `kernel-x86-64/` (payload crate:
+  global_asm boot stubs + Rust serial console + zeropage observation),
+  `rust/README.md`.
+- **Image**: `rust/dist/ferrinux-mb1-x86_64.bin` sha256
+  `b9af9fef67b23eff382c4df54ff9954a9490827d0d2ac5377b069f6f1963a38f`
+  (record `rust/dist/build-record-mb1.json`); setup.bin 1914 B (8 sectors),
+  payload.bin 7072 B; header verified: protocol 0x020f, cmdline_size 2047,
+  xloadflags 0x0001, relocatable 0, pref_address 0x100000.
+- **Boot result**: RAN-TO-END under fixed conditions (q35/qemu64/2048M/
+  4smp, -initrd, append `console=ttyS0 panic=-1 quiet`). Capture:
+  `tests/golden/ferrinux-mb1-boot.log` + `.meta`. Guest-verified facts:
+  zeropage=0x10780; protocol=0x020f, type_of_loader=0xb0, loadflags=0x81
+  (QEMU patches observed through the zeropage copy); cmdline echoed;
+  ramdisk=0x7ffcf000 size=1697 (matches the x86_load_linux initrd
+  placement analysis); alt_mem_k=64320; kbd_status=0x00; 9 e820 entries.
+  **Preliminary differential**: e820 entries [0..3] match the baseline
+  golden semantics (RAM 0x0-0x9fc00; EBDA reserved; BIOS reserved; RAM
+  0x100000-0x7ffdefff — our 0x100000+0x7fedf000 lands on the same end
+  address).
+- **Boot debug chain** (all root-caused; raw evidence:
+  `docs/evidence/mb1-boot-debug-20261217/`, `tests/asm-syntax/`):
+  1. rustc `global_asm!` defaults to Intel parsing; bare symbols become
+     MEMORY operands → every address immediate silently corrupted →
+     triple fault at the PM far jump. Fix: leading `.att_syntax`
+     directive (byte encodings probe-verified; tests/asm-syntax/).
+  2. Intel-mode mnemonic findings: `lret`/`lretl` invalid (`retf` valid);
+     `.` invalid as a branch operand — both moot under `.att_syntax`.
+  3. setup.S GDTR base never relocated (stored to a dead bss symbol) →
+     GDT base 0 → #GP at the PM far jump → triple fault. Fix: patch
+     `gdt_ptr+2` (mirrors baseline pm.c:83-88). QEMU `-d int,cpu_reset`
+     traces pinpointed both faults (register dumps in evidence).
+  4. `in eax, dx` (32-bit port read) → QEMU serial.c `size==1`
+     assertion → SIGABRT. Fix: byte access (`in al, dx`).
+  5. Implicit register clobbers in `asm!` templates (undeclared dx/al/ax
+     used inside templates) → LLVM allocator corruption: serial writes
+     landed on the LSR port (0x3fd instead of THR 0x3f8), loop index
+     runaway. Diagnosed via QEMU monitor `info registers` + disassembly
+     of the stall. Fix: fixture-proven named-register style
+     (`in("dx")`/`out("al")`). Rule recorded in
+     `tests/asm-syntax/README.md` "Probe 4".
+  6. Harness: `run_kernel.sh --marker` option (kernel-level completion
+     markers; default remains the initramfs fixture's).
+- **Baseline re-verification against the frozen tree (parity fixes)**:
+  CR0_STATE = 0x80050033 (the earlier design-phase value 0x80030033 was
+  WRONG — re-derived from processor-flags.h:179-181 + bit defines
+  :51-72); CMDLINE_SIZE = 2048 → header field 2047 (arch/x86/include/
+  asm/setup.h:7 + header.S:384 — NOT the uapi generic 512); PD flags
+  0x183 (head_64.S:228), PML4/PDPT 0x1007 (:211/:217), TSS sel 0x20,
+  GDT descriptor bytes (:499-508), startup_32/64 sequences (:82-278,
+  :282-338) re-verified line-by-line.
+- **Ledger fix**: the golden meta file is `reference-defconfig-boot.meta`
+  (the brace notation `log{,.meta}` earlier implied a `.log.meta` name).
 
 ## Blockers / risks
 

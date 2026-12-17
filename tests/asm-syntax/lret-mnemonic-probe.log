@@ -1,0 +1,26 @@
+error: invalid instruction mnemonic 'lretl'
+  |
+note: instantiated into assembly here
+ --> <inline asm>:7:5
+  |
+7 |     lretl
+  |     ^^^^^
+
+error: invalid instruction mnemonic 'lretw'
+   |
+note: instantiated into assembly here
+  --> <inline asm>:16:5
+   |
+16 |     lretw
+   |     ^^^^^
+
+error: invalid instruction mnemonic 'lret'
+   |
+note: instantiated into assembly here
+  --> <inline asm>:25:5
+   |
+25 |     lret 0x10
+   |     ^^^^
+
+error: aborting due to 3 previous errors
+

@@ -2,11 +2,12 @@
  "_comment": "Functionality -> implementation status map. Statuses: not_started | in_progress | implemented | compiled | tested | diff_pass | unverified. Evidence paths required for anything beyond not_started/in_progress. Seeded by gen_inventory.py; updated by hand as work lands.",
  "areas": {
   "arch": {
-   "status": "not_started",
+   "status": "in_progress",
    "baseline_files": 18683,
    "baseline_lines": 4864074,
-   "impl_paths": [],
-   "evidence": []
+   "impl_paths": ["rust/boot-x86_64/", "rust/kernel-x86-64/", "rust/xtask/"],
+   "evidence": ["rust/dist/build-record-mb1.json", "tests/golden/ferrinux-mb1-boot.log", "tests/golden/ferrinux-mb1-boot.meta", "docs/evidence/mb1-boot-debug-20261217/"],
+   "notes": "M-B.1 x86_64 boot slice achieved 2026-12-17: setup block + payload build; QEMU -kernel boot to Rust 64-bit entry; zeropage observation; orderly shutdown (verdict RAN-TO-END). Scope = arch/x86/boot slice only; remainder of arch untouched."
   },
   "drivers": {
    "status": "not_started",

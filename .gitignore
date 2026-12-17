@@ -2,6 +2,12 @@
 rust/target/
 rust/**/target/
 
+# Ferrinux rust build intermediates + image binaries (rebuildable);
+# build RECORDS (json) are versioned evidence and kept.
+rust/build/
+rust/dist/*
+!rust/dist/*.json
+
 # Python
 __pycache__/
 *.pyc

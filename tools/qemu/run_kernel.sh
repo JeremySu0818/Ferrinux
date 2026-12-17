@@ -9,7 +9,11 @@
 #   run_kernel.sh --kernel <path> [--initramfs <path>] [--tag <name>]
 #                 [--timeout <sec>] [--memory <MiB>] [--smp <n>]
 #                 [--cpu <model>] [--machine <type>] [--append <cmdline>]
-#                 [--extra-qemu <args...>]
+#                 [--marker <string>] [--extra-qemu <args...>]
+#
+# --marker: completion marker string that must appear in the log for the
+#   RAN-TO-END verdict (default: the initramfs fixture's marker; kernel-level
+#   tests pass their own, e.g. "FERRINUX-MB1: done")
 #
 # Defaults (fixed for reproducibility — change only via explicit flags):
 #   machine q35, cpu qemu64, memory 2048, smp 4, timeout 180s
@@ -36,6 +40,7 @@ SMP=4
 CPU="qemu64"
 MACHINE="q35"
 APPEND="console=ttyS0 panic=-1 quiet"
+MARKER="FERRINUX-INIT: done, requesting orderly shutdown"
 LOGDIR="${FERRINUX_QEMU_LOGS:-/home/jeremy/ferrinux-ref/qemu-logs}"
 EXTRA=""
 
@@ -50,6 +55,7 @@ while [ $# -gt 0 ]; do
         --cpu) CPU="$2"; shift 2 ;;
         --machine) MACHINE="$2"; shift 2 ;;
         --append) APPEND="$2"; shift 2 ;;
+        --marker) MARKER="$2"; shift 2 ;;
         --extra-qemu) shift; EXTRA="$*" ; break ;;
         *) echo "unknown arg: $1" >&2; exit 1 ;;
     esac
@@ -92,6 +98,7 @@ set -e
     echo "# initramfs: $INITRAMFS"
     echo "# machine=$MACHINE cpu=$CPU mem=${MEM}M smp=$SMP"
     echo "# append: $APPEND"
+    echo "# marker: $MARKER"
     echo "# extra: $EXTRA"
     echo "# qemu_exit=$QRC timeout=${TIMEOUT}s"
     echo "# date_utc: $(date -u -Is)"
@@ -99,7 +106,7 @@ set -e
 
 case "$QRC" in
     0)
-        if grep -q "FERRINUX-INIT: done" "$LOG"; then
+        if grep -qF "$MARKER" "$LOG"; then
             echo "[run_kernel] VERDICT: RAN-TO-END (guest orderly shutdown)"
             exit 0
         fi
@@ -107,7 +114,7 @@ case "$QRC" in
         exit 4
         ;;
     99)
-        if grep -q "FERRINUX-INIT: done, requesting orderly shutdown" "$LOG"; then
+        if grep -qF "$MARKER" "$LOG"; then
             echo "[run_kernel] VERDICT: RAN-TO-END (isa-debug-exit)"
             exit 0
         fi

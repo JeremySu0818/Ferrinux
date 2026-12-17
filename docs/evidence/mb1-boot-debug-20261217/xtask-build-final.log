@@ -1,0 +1,52 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running `target/debug/xtask build`
+[xtask] assemble setup block (gcc -m16, baseline kbuild pattern): cd "/home/jeremy/ferrinux/rust/boot-x86_64" && "gcc" "-m16" "-c" "/home/jeremy/ferrinux/rust/boot-x86_64/setup.S" "-o" "/home/jeremy/ferrinux/rust/build/setup.o"
+[xtask] stderr: /tmp/cc0eSpfL.s: Assembler messages:
+/home/jeremy/ferrinux/rust/boot-x86_64/setup.S:795: Warning: ignoring changed section attributes for .data
+[xtask] link setup block: "ld" "-m" "elf_i386" "-z" "noexecstack" "-T" "/home/jeremy/ferrinux/rust/boot-x86_64/setup.ld" "-o" "/home/jeremy/ferrinux/rust/build/setup.elf" "/home/jeremy/ferrinux/rust/build/setup.o"
+[xtask] stderr: /usr/bin/ld: warning: /home/jeremy/ferrinux/rust/build/setup.elf has a LOAD segment with RWX permissions
+[xtask] objcopy setup block -> raw binary: "objcopy" "-O" "binary" "/home/jeremy/ferrinux/rust/build/setup.elf" "/home/jeremy/ferrinux/rust/build/setup.bin"
+[xtask] nm /home/jeremy/ferrinux/rust/build/setup.elf: "nm" "/home/jeremy/ferrinux/rust/build/setup.elf"
+[xtask] nm /home/jeremy/ferrinux/rust/build/setup.elf: "nm" "/home/jeremy/ferrinux/rust/build/setup.elf"
+[xtask] nm /home/jeremy/ferrinux/rust/build/setup.elf: "nm" "/home/jeremy/ferrinux/rust/build/setup.elf"
+[xtask] nm /home/jeremy/ferrinux/rust/build/setup.elf: "nm" "/home/jeremy/ferrinux/rust/build/setup.elf"
+   Compiling kernel-x86-64 v0.0.0 (/home/jeremy/ferrinux/rust/kernel-x86-64)
+warning: avoid using `.att_syntax`, prefer using `options(att_syntax)` instead
+  --> kernel-x86-64/src/main.rs:56:17
+   |
+56 | # Syntax note: `.att_syntax` is REQUIRED here — see the crate header. Under
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(bad_asm_style)]` on by default
+
+warning: `kernel-x86-64` (bin "ferrinux-x86-64") generated 1 warning
+    Finished `release` profile [optimized] target(s) in 0.11s
+[xtask] objcopy payload -> raw binary: "objcopy" "-O" "binary" "/home/jeremy/ferrinux/rust/target/x86_64-unknown-none/release/ferrinux-x86-64" "/home/jeremy/ferrinux/rust/build/payload.bin"
+[xtask] nm /home/jeremy/ferrinux/rust/target/x86_64-unknown-none/release/ferrinux-x86-64: "nm" "/home/jeremy/ferrinux/rust/target/x86_64-unknown-none/release/ferrinux-x86-64"
+[xtask] nm /home/jeremy/ferrinux/rust/target/x86_64-unknown-none/release/ferrinux-x86-64: "nm" "/home/jeremy/ferrinux/rust/target/x86_64-unknown-none/release/ferrinux-x86-64"
+[xtask] readelf -S payload: "readelf" "-S" "--wide" "/home/jeremy/ferrinux/rust/target/x86_64-unknown-none/release/ferrinux-x86-64"
+[xtask] ABI layout ok: entry32@0x100000 (size 0xd1 <= 0x200), entry64@0x100200
+[xtask] sha256 /home/jeremy/ferrinux/rust/dist/ferrinux-mb1-x86_64.bin: "sha256sum" "/home/jeremy/ferrinux/rust/dist/ferrinux-mb1-x86_64.bin"
+[xtask] sha256 /home/jeremy/ferrinux/rust/build/setup.bin: "sha256sum" "/home/jeremy/ferrinux/rust/build/setup.bin"
+[xtask] sha256 /home/jeremy/ferrinux/rust/build/payload.bin: "sha256sum" "/home/jeremy/ferrinux/rust/build/payload.bin"
+[xtask] image: /home/jeremy/ferrinux/rust/dist/ferrinux-mb1-x86_64.bin
+[xtask] record: /home/jeremy/ferrinux/rust/dist/build-record-mb1.json
+protocol:            0x020f
+setup_sects field:   7 (total 8 sectors)
+payload offset:      0x1000
+payload length:      7072
+syssize:             442 paras (7072 bytes)
+init_size:           11168
+code32_start:        0x100000
+kernel_alignment:    0x200000
+relocatable_kernel:  0
+min_alignment:       21
+xloadflags:          0x0001
+cmdline_size:        2047
+pref_address:        0x100000
+vid_mode:            0xffff
+loadflags:           0x01
+type_of_loader:      0x00
+
+[xtask] sha256 /home/jeremy/ferrinux/rust/dist/ferrinux-mb1-x86_64.bin: "sha256sum" "/home/jeremy/ferrinux/rust/dist/ferrinux-mb1-x86_64.bin"
+image sha256: b9af9fef67b23eff382c4df54ff9954a9490827d0d2ac5377b069f6f1963a38f

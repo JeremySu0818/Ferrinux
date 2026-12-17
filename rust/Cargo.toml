@@ -1,0 +1,19 @@
+[workspace]
+members = ["xtask", "kernel-x86-64"]
+resolver = "2"
+
+# Ferrinux Rust workspace.
+#
+# Layout:
+#   xtask/           build orchestration + image verification (Rust tooling)
+#   kernel-x86-64/   x86_64 kernel payload crate (no_std, x86_64-unknown-none)
+#   boot-x86_64/     setup block (assembly + linker script; exception E-001 —
+#                    NOT a cargo crate; built by xtask via gcc/as + ld +
+#                    objcopy, mirroring the baseline kbuild pattern)
+#
+# Build: cargo xtask build   (from rust/)
+[profile.release]
+opt-level = 2
+panic = "abort"
+debug = false
+lto = true

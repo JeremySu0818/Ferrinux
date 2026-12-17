@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux build orchestration and image verification tooling"
+publish = false
+
+[[bin]]
+name = "xtask"
+path = "src/main.rs"

@@ -1,0 +1,26 @@
+error: unknown token in expression
+   |
+note: instantiated into assembly here
+  --> <inline asm>:12:9
+   |
+12 |     jmp .
+   |         ^
+
+error: <inline asm>:12:9: unknown token in expression
+    jmp .
+        ^
+
+error: invalid operand for instruction
+  --> syntaxtest.rs:30:14
+   |
+30 |             "movzx {val:e}, eax",
+   |              ^^^^^^^^^^^^^^^^^^
+   |
+note: instantiated into assembly here
+  --> <inline asm>:4:1
+   |
+ 4 | movzx edx, eax
+   | ^
+
+error: aborting due to 2 previous errors
+

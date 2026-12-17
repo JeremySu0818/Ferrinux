@@ -11,11 +11,14 @@ is part of the acceptance criteria.
 
 ## E-001 — x86_64 real-mode boot interface stubs (approved, minimal)
 
-- **Location**: `rust/boot-x86_64/` (to be created; assembly source + linker
-  script). Payload-side 32/64-bit mode-switch stubs: `rust/kernel-x86_64/`
-  (inline asm via `global_asm!`).
-- **Format**: GNU-as syntax assembly (`.code16`/`.code32`/`.code64` blocks),
-  assembled by binutils as invoked by the Rust build tooling (`xtask`).
+- **Location**: `rust/boot-x86_64/` (created: `setup.S` + `setup.ld`). Payload-side 32/64-bit mode-switch stubs: `rust/kernel-x86-64/src/main.rs`
+  (`global_asm!`).
+- **Format**: GNU-as syntax assembly (`.code16`/`.code32`/`.code64` blocks)
+  for the setup block, assembled by binutils as invoked by `xtask`;
+  payload mode-switch stubs use rustc `global_asm!` (LLVM integrated
+  assembler, AT&T syntax via a leading `.att_syntax` directive — the
+  toolchain dialect constraints are probe-verified in
+  `tests/asm-syntax/`).
 - **Scope (M-B.1)**: entry normalization at block+0x200 (segments/stack per
   loader contract), A20 enable port sequences, int 15h E820 invocation,
   setup_sig integrity check, bss zeroing (`rep stosl`), GDT load + CR0.PE +
@@ -38,6 +41,11 @@ is part of the acceptance criteria.
 - **Review notes**: each stub reviewed against the corresponding baseline
   behavior contract documented in `docs/design/x86-boot-slice.md`; sizes
   tracked per milestone; register updated when milestones land.
+  M-B.1 (2026-12-17): stubs proven end-to-end under the fixed QEMU
+  conditions (verdict RAN-TO-END; capture
+  `tests/golden/ferrinux-mb1-boot.log`); component sizes in
+  `rust/dist/build-record-mb1.json`; debug record
+  `docs/evidence/mb1-boot-debug-20261217/`.
 
 ## Inventory placeholders (to be filled as discovered)
 
@@ -53,4 +61,4 @@ is part of the acceptance criteria.
 
 | id | component | status |
 |---|---|---|
-| E-001 | x86_64 real-mode/PM/LME boot stubs | approved (design), implementation pending |
+| E-001 | x86_64 real-mode/PM/LME boot stubs | implemented; verified in QEMU boot (M-B.1, 2026-12-17) |

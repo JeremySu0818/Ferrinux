@@ -1,0 +1,74 @@
+# rustc 1.99.1 probe: .att_syntax directive in global_asm, AT&T immediate encodings,
+# .code32/.code64 behavior, AT&T mnemonics, and syntax-leakage check.
+# command:
+$ rustc --edition 2021 --target x86_64-unknown-none -C panic=abort --crate-type lib -o attprobe2.rlib attprobe2.rs
+warning: avoid using `.att_syntax`, prefer using `options(att_syntax)` instead
+ --> attprobe2.rs:7:5
+  |
+7 |     .att_syntax
+  |     ^^^^^^^^^^^
+  |
+  = note: `#[warn(bad_asm_style)]` on by default
+
+warning: avoid using `.att_syntax`, prefer using `options(att_syntax)` instead
+  --> attprobe2.rs:37:5
+   |
+37 |     .att_syntax
+   |     ^^^^^^^^^^^
+
+warning: 2 warnings emitted
+
+rc=0
+
+$ objdump -d attprobe2.rlib (sections probe_m1, probe_m2, probe_check)
+0000000000000000 <probe_m1>:
+   0:	cb                   	lret
+   1:	cb                   	lret
+   2:	0f a2                	cpuid
+   4:	f3 ab                	rep stos %eax,(%rdi)
+   6:	0f ba e8 08          	bts    $0x8,%eax
+   a:	0f 32                	rdmsr
+   c:	0f 30                	wrmsr
+   e:	0f 00 d0             	lldt   %eax
+  11:	0f 00 d8             	ltr    %eax
+  14:	0f 20 e0             	mov    %cr4,%rax
+  17:	83 c8 20             	or     $0x20,%eax
+  1a:	0f 22 e0             	mov    %rax,%cr4
+  1d:	0f 22 c0             	mov    %rax,%cr0
+  20:	f7 c2 00 00 00 20    	test   $0x20000000,%edx
+  26:	8d 87 07 10 00 00    	lea    0x1007(%rdi),%eax
+  2c:	89 07                	mov    %eax,(%rdi)
+  2e:	c7 47 04 00 00 00 00 	movl   $0x0,0x4(%rdi)
+  35:	bf 00 00 00 00       	mov    $0x0,%edi
+  3a:	68 00 00 00 00       	push   $0x0
+  3f:	f4                   	hlt
+  40:	e9 00 00 00 00       	jmp    45 <probe_m1+0x45>
+
+0000000000000000 <probe_m2>:
+   0:	31 c0                	xor    %eax,%eax
+   2:	8e d8                	mov    %eax,%ds
+   4:	8e d0                	mov    %eax,%ss
+   6:	48 bc 00 00 00 00 00 	movabs $0x0,%rsp
+   d:	00 00 00 
+  10:	49 89 f7             	mov    %rsi,%r15
+  13:	4c 89 ff             	mov    %r15,%rdi
+  16:	e8 00 00 00 00       	call   1b <probe_m2+0x1b>
+  1b:	f4                   	hlt
+  1c:	e9 00 00 00 00       	jmp    21 <probe_m2+0x21>
+
+0000000000000000 <probe_check>:
+   0:	48 83 ec 04          	sub    $0x4,%rsp
+   4:	c7 04 24 00 00 00 00 	movl   $0x0,(%rsp)
+   b:	8b 04 24             	mov    (%rsp),%eax
+   e:	66 ba f8 03          	mov    $0x3f8,%dx
+  12:	ed                   	in     (%dx),%eax
+  13:	89 c0                	mov    %eax,%eax
+  15:	89 04 24             	mov    %eax,(%rsp)
+  18:	8b 04 24             	mov    (%rsp),%eax
+  1b:	48 83 c4 04          	add    $0x4,%rsp
+  1f:	c3                   	ret
+# Also observed (M3 variant, removed from the probe source since it cannot compile):
+#   core::arch::global_asm!(options(att_syntax), r#"..."#)
+#   -> error: asm template must be a string literal
+#   (options() is asm!-only; the .att_syntax directive is the global_asm
+#    mechanism; the bad_asm_style warning is expected and not suppressed.)

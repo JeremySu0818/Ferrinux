@@ -1,0 +1,24 @@
+c[?7l[2J[0mSeaBIOS (version Arch Linux 1.17.0-2-2)
+
+
+iPXE (http://ipxe.org) 00:02.0 C900 PCI2.10 PnP PMM+7EFD3BA0+7EF33BA0 C900
+Press Ctrl-B to configure iPXE (PCI 00:02.0)...                                                                               
+
+
+Booting from ROM..FERRINUX-MB1: rust entry (long mode) reached
+FERRINUX-MB1: zeropage=0x00010780
+FERRINUX-MB1: hdr protocol=0x020f type_of_loader=0xb0 loadflags=0x81
+FERRINUX-MB1: cmdline=console=ttyS0 panic=-1 quiet
+FERRINUX-MB1: ramdisk=addr=0x7ffcf000 size=1697
+FERRINUX-MB1: alt_mem_k=64320 kbd_status=0x00
+FERRINUX-MB1: e820 entries=9
+FERRINUX-MB1: e820[0] base=0x0000000000000000 size=0x0009fc00 type=1 RAM
+FERRINUX-MB1: e820[1] base=0x000000000009fc00 size=0x00000400 type=2 reserved
+FERRINUX-MB1: e820[2] base=0x00000000000f0000 size=0x00010000 type=2 reserved
+FERRINUX-MB1: e820[3] base=0x0000000000100000 size=0x7fedf000 type=1 RAM
+FERRINUX-MB1: e820[4] base=0x000000007ffdf000 size=0x00021000 type=2 reserved
+FERRINUX-MB1: e820[5] base=0x00000000b0000000 size=0x10000000 type=2 reserved
+FERRINUX-MB1: e820[6] base=0x00000000fed1c000 size=0x00004000 type=2 reserved
+FERRINUX-MB1: e820[7] base=0x00000000fffc0000 size=0x00040000 type=2 reserved
+FERRINUX-MB1: e820[8] base=0x000000fd00000000 size=0x00000000 type=2 reserved
+FERRINUX-MB1: done, requesting orderly shutdown

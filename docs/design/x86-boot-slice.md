@@ -195,6 +195,17 @@ splits this layer as asm interface code + `-m16` C logic. Decision:
 - **M-B.1** boot sector + setup header + real-mode stubs + PM/long-mode
   landing + Rust 64-bit entry reached; image loads via `qemu -kernel`
   (loader acceptance = header/protocol/size fields correct).
+  — **ACHIEVED 2026-12-17**: image `rust/dist/ferrinux-mb1-x86_64.bin`
+  (sha256 `b9af9fef67b23eff382c4df54ff9954a9490827d0d2ac5377b069f6f1963a38f`;
+  record `rust/dist/build-record-mb1.json`); QEMU `-kernel` acceptance +
+  header patching verified from the guest side (protocol/type_of_loader/
+  loadflags/cmdline/ramdisk visible through the zeropage); Rust 64-bit
+  entry reached; zeropage observed (hdr/cmdline/ramdisk/alt_mem_k/
+  kbd_status/e820 ×9); orderly shutdown; verdict RAN-TO-END; capture
+  `tests/golden/ferrinux-mb1-boot.log` + `.meta`; debug record
+  `docs/evidence/mb1-boot-debug-20261217/`. Tracked deviations of this
+  slice remain as listed above (uncompressed payload, non-relocatable,
+  BIOS/QEMU path only, minimal LM check, no IDT, no 5-level paging).
 - **M-B.2** zeropage consumption in Rust: hdr fields, sentinel handling,
   cmd_line_ptr/cmdline_size, e820_table finalization; observable: baseline-
   comparable command-line echo + memory-map recognition in early output.
