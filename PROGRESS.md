@@ -17,8 +17,12 @@
   byte-exactly against the golden (all 14 e820 protocol lines identical,
   conditions 7/7). Two defects found and fixed inside M-B.3 (payload
   CR-only record terminators; tool masking chain + firmware-join
-  asymmetry). Next: M-B.4 (compression decision), then M-B.5 per the
-  design doc.
+  asymmetry). **M-B.4 (compression decision) RECORDED 2026-12-17**:
+  in-tree pure-Rust gzip/DEFLATE decompressor (`rust/decompress-gz`)
+  implemented + 15/15 host tests incl. the baseline-payload differential
+  (45,580,128 bytes byte-exact); boot integration deferred to the image
+  milestone after M-B.5 (deviation explicit). Next: M-B.5 (handoff
+  bridge → memory slice), the first Phase 3 unit.
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):
@@ -37,13 +41,13 @@
   102 symlinks = 96,108 = `git ls-files`; 43,906,836 lines; 21 arches;
   21,560 Kconfig symbols; 4,215 KUnit registrations).
 - **Next dependency-ready tasks**:
-  1. M-B.4: compression decision (pure-Rust decompressor vs vendored crate)
-     + implementation, or documented deviation (design doc M-B.4; note the
-     M-B.1..M-B.3 slices are protocol-valid uncompressed — loaders accept
-     them, defconfig baseline is compressed).
-  2. M-B.5: handoff bridge (page tables/GDT/IDT/early allocator → memory
+  1. M-B.5: handoff bridge (page tables/GDT/IDT/early allocator → memory
      slice; PLAN Phase 3.1) — includes the e820 sanitize/merge pipeline
      parity + zeropage sentinel sanitize rebuild (tracked deviations).
+  2. Image milestone (after M-B.5): decompress-gz boot integration
+     (mkpiggy/ZO_ geometry, bin+relocs decompression destination with
+     memory-map awareness, reloc application) + compression in the image
+     build (xtask-side host gzip — build tooling).
   3. Phase 1 remainder (later, when needed): cross-arch build feasibility
      probe (LLVM), baseline kselftest/KUnit capture into the harness.
 
@@ -141,7 +145,7 @@ Every work-unit entry below must carry one or more of:
   `docs/exceptions.md`; version-string policy; tracked first-slice
   deviations: uncompressed payload, non-relocatable, BIOS/QEMU path only).
 - **Next**: implement M-B.1 (rust/ workspace: boot-x86_64 setup block,
-  kernel-x86_64 payload crate, xtask image assembler/verifier) and verify
+  kernel-x86-64 payload crate, xtask image assembler/verifier) and verify
   first load+boot under the fixed harness.
 
 ### 2026-12-17 — M-B.1: rust/ workspace + x86_64 boot slice — FIRST BOOT
@@ -342,6 +346,70 @@ surface: banner / Command line / RAM-map header / BIOS-e820 table).
   to the registered console; payload writes directly — observably
   equivalent for this slice's lines); baud-rate observability (chardev
   capture is baud-insensitive); other machine configurations.
+
+### 2026-12-17 — M-B.4: compression decision + in-tree Rust decompressor
+
+Evidence classes: impl + build + test (host-side verification; boot
+integration deferred — deviation explicit, tracked).
+
+- **Decision** (design doc M-B.4 entry): in-tree pure-Rust decompressor;
+  vendored-crate option rejected (baseline precedent = in-tree vendoring
+  lib/zlib_inflate + lib/decompress_inflate.c; AGENTS.md dependency
+  minimization; supply-chain/review burden on a production kernel);
+  uncompressed stays the current-state protocol-valid deviation with an
+  explicit trigger — boot integration lands with the image milestone
+  after M-B.5 (the decompression destination needs memory-map awareness;
+  current slices are small; loaders accept uncompressed, proven).
+- **Crate `rust/decompress-gz`** (no_std, `#![forbid(unsafe_code)]`):
+  RFC 1951 inflate (stored/fixed/dynamic; canonical Huffman,
+  bit-at-a-time clarity-first design; zero allocation) + RFC 1952
+  container + CRC32 utility (compile-time table). Baseline semantics
+  mirrored from lib/decompress_inflate.c: header check (>= 10 bytes,
+  magic 1f 8b 08), fixed 10-byte skip + optional FNAME with exhaustion →
+  "header error", RAW DEFLATE (-MAX_WBITS, 32 KiB window), trailer
+  NEVER enforced (baseline ignores it), Z_STREAM_END == success, error
+  classes mapped to baseline strings (`baseline_string()`). Recorded
+  superset divergence: full RFC 1952 header parse (FEXTRA/FCOMMENT/HCRC)
+  vs the baseline's FNAME-only skip (quirk; byte-identical for FLG=0
+  streams — the reference bzImage's single gzip stream is FLG=0,
+  verified). License: original code GPL-2.0-only; no zlib source copied
+  (specification-derived implementation).
+- **Ground-truth discovery (zlib cross-check)**: the compression INPUT
+  is `vmlinux.bin.all` = vmlinux.bin (44,740,128) ++ vmlinux.relocs
+  (840,000) = 45,580,128 bytes (arch/x86/boot/compressed/Makefile:132-136,
+  CONFIG_X86_NEED_RELOCS=y). The differential test's initial expectation
+  (bin alone) was wrong — zlib said 45,580,128 and my DstExhausted fired
+  exactly at the true boundary (independent corroboration). Boot
+  integration must decompress bin+relocs AND apply the relocs (recorded
+  for that milestone).
+- **Verification**: 13 fixtures (host-generated 2026-12-17, every stream
+  zlib-cross-verified at generation time; stored/dynamic/fixed raw +
+  FNAME/FEXTRA/FCOMMENT/HCRC + truncation/corruption); `cargo test -p
+  decompress-gz`: **15/15 pass** (1.90s); baseline payload differential:
+  15,466,812 gzip bytes → 45,580,128 bytes out, byte-exact vs
+  bin++relocs, trailer CRC32+ISIZE verified, 1.56s; no_std bare-target
+  build OK (`--target x86_64-unknown-none`). Evidence:
+  `docs/evidence/mb4-decompress-20261217/` (test-output.log + README).
+  Gated differential prints explicit SKIP (never silent pass) without
+  the reference tree.
+- **Toolchain note**: cargo forbids `panic` in package-specific profiles
+  — the test-harness unwinding requirement is documented via
+  `CARGO_PROFILE_RELEASE_PANIC=unwind` env override (workspace comment);
+  default dev-profile tests are unaffected.
+- **Spelling incident (transparency)**: a byte-level audit
+  (chr()-constructed probes, hex dumps) during the workspace edit found
+  the crate directory/package name is `kernel-x86-64` (hyphen) while
+  three docs/comments carried `kernel-x86_64` (underscore) references —
+  fixed to the real spelling. No functional impact (builds always used
+  real paths; the cargo members line was already correct). Lesson
+  recorded: verify path spellings at byte level when mismatches are
+  suspected; the earlier "invisible mismatch" edit failures in this repo
+  are the same root class (typed spelling vs on-disk spelling).
+- **Not claimed**: boot-time decompression behavior (deferred, above);
+  compression-side image tooling (xtask host gzip at the image
+  milestone); performance measurements (bit-at-a-time design is
+  clarity-first; 45.5 MB in 1.56s debug — adequate for the boot slice,
+  optimization path recorded in the crate).
 
 ## Blockers / risks
 

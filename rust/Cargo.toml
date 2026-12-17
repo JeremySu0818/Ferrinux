@@ -1,5 +1,5 @@
 [workspace]
-members = ["xtask", "kernel-x86-64"]
+members = ["xtask", "kernel-x86-64", "decompress-gz"]
 resolver = "2"
 
 # Ferrinux Rust workspace.
@@ -10,6 +10,8 @@ resolver = "2"
 #   boot-x86_64/     setup block (assembly + linker script; exception E-001 —
 #                    NOT a cargo crate; built by xtask via gcc/as + ld +
 #                    objcopy, mirroring the baseline kbuild pattern)
+#   decompress-gz/   in-tree Rust gzip/DEFLATE decompressor (M-B.4; no_std
+#                    lib, host-tested; boot integration pending M-B.5)
 #
 # Build: cargo xtask build   (from rust/)
 [profile.release]
@@ -17,3 +19,10 @@ opt-level = 2
 panic = "abort"
 debug = false
 lto = true
+
+# NOTE: the workspace `panic = "abort"` above applies to kernel payload
+# builds. decompress-gz's test harness needs unwinding: run its tests with
+# the default dev profile (`cargo test -p decompress-gz`); for a release
+# run (faster baseline differential), override on the command line:
+#   CARGO_PROFILE_RELEASE_PANIC=unwind cargo test --release -p decompress-gz
+# (cargo forbids `panic` in package-specific profiles.)

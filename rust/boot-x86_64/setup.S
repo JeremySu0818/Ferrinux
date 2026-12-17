@@ -6,7 +6,7 @@
  * real-mode entry. Every sequence mirrors a documented baseline behavior
  * contract; baseline source paths are cited per routine. No baseline object
  * code is linked or transpiled. All substantive logic lives in Rust at
- * 32/64-bit above the mode switch (rust/kernel-x86_64/).
+ * 32/64-bit above the mode switch (rust/kernel-x86-64/).
  *
  * Image layout (bzImage form; mirrors arch/x86/boot/setup.ld constraints):
  *   0x0000-0x01ee  sector-0 padding (disk-boot code is a later milestone;

@@ -1,0 +1,39 @@
+# decompress-gz test evidence — 2026-12-17T03:00:29+00:00
+# toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13) / cargo 1.99.1 (5f94df478 2026-08-27)
+
+## cargo test -p decompress-gz -- --nocapture
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running tests/gz_tests.rs (target/debug/deps/gz_tests-e1d813fb649da46c)
+
+running 15 tests
+test baseline_error_strings ... ok
+test crc32_known_vectors ... ok
+test error_header_truncated ... ok
+test error_truncated_stream ... ok
+test gunzip_dynamic_huffman ... ok
+test error_corrupt_stream_never_panics ... ok
+test gunzip_tolerates_trailing_data ... ok
+test error_not_a_gzip_file ... ok
+test inflate_fixed_huffman ... ok
+test gunzip_header_variants ... ok
+test inflate_dynamic ... ok
+test inflate_stored ... ok
+test error_dst_exhausted ... ok
+test gunzip_stored_blocks ... ok
+baseline differential: 15466812 gzip bytes -> 45580128 bytes out (vmlinux.bin 44740128 + relocs 840000) in 1.56s; byte-exact; trailer CRC32+ISIZE verified
+test baseline_payload_differential ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.90s
+
+   Doc-tests decompress_gz
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+test-exit=0
+
+## no_std bare-target build
+   Compiling decompress-gz v0.0.0 (/home/jeremy/ferrinux/rust/decompress-gz)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.07s
+build-exit=0
