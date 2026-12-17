@@ -907,6 +907,219 @@ the free_area_init loop :1761-1850 + zone struct + zone_names + the section
 walk; corpus = the 4 configs + edges: >4G layouts, multi-region, section-
 boundary holes, the m4096 attribution trap).
 
+### 3.9 M-B.10 resolved analysis (2026-12-17) — zonelist emission unit (Phase 3.2 first unit)
+
+**Trigger.** D8 (§3.8) deferred the zonelists cluster to "the zonelist
+unit (Phase 3.2)". Phase 3.1 closed at M-B.9c. PLAN §4 dependency item 2
+(interrupts/timers) needs the M-B.5d IDT bridge, which itself waits for
+"the first exception-safe unit" (M-B.5d decision) — the zonelist unit is
+the dependency-ready next one: it builds directly on the M-B.9 zone
+model, and its golden lines are identified and hand-derivable.
+
+**Golden window** (all four configs; CRLF-terminated, `[timestamp] `
+prefixed — the M-B.3 console protocol):
+
+| config | lines | Fallback | Built ... Total pages | Policy zone |
+|--------|-------|----------|----------------------|-------------|
+| m2048  | :99-102  | `Fallback order for Node 0: 0 ` | 524157  | DMA32 |
+| m256   | :99-102  | (same)   | 65405   | DMA32 |
+| m512   | :99-102  | (same)   | 130941  | DMA32 |
+| m4096  | :104-107 | (same)   | 1048445 | Normal |
+
+Line 4 of the window = `mem auto-init: stack:all(zero), heap alloc:off,
+heap free:off` (report_meminit — adjacent emission, same mm_core_init
+window; golden-confirmed ×4). The Fallback line's trailing space is real
+(pr_cont("%d ") then pr_cont("\n") — byte-verified `0 ^M$` ×4). "Built"
+has TWO spaces after "grouping %s." (:6201 format).
+
+**Frozen call chain** (all citations line-verified against the frozen
+tree v7.3.9 / `d88db0afbbce` on 2026-12-17):
+
+1. init/main.c:1062 `mm_core_init()` → mm/mm_init.c:2641-2680:
+   arch_mm_preinit, init_zero_page_pfn, BUILD_BUG_ON(MAX_ZONELISTS > 2),
+   **build_all_zonelists(NULL) :2648**, page_alloc_init_cpuhp,
+   alloc_tag_sec_init, page_ext_init_flatmem,
+   mem_debugging_and_hardening_init, kfence_alloc_pool_and_metadata,
+   **report_meminit() :2658**, kmsan_init_shadow, stack_depot_early_init,
+   kho_memory_init, memblock_free_all :2668, mem_init, kmem_cache_init
+   (SLUB print). Position anchors: mm_core_init_early (main.c:1023 →
+   mm_init.c:2625-2637: free_area_init + sparse_init + memmap_init = the
+   M-B.9 zone cluster) runs EARLIER; vfs_caches_init_early (main.c:1059:
+   Dentry/Inode-cache prints, golden :97-98) is between; the four window
+   prints are adjacent in the golden (Policy zone :101 → mem auto-init
+   :102 — the intermediate inits emit nothing in the slice config);
+   Memory: comes from page_alloc_init_late → mem_init_print_info
+   (mm_init.c:2239-2267, :2267) — golden :152 (0.626s).
+2. `build_all_zonelists` (page_alloc.c:6177-6208): system_state ==
+   SYSTEM_BOOTING (enum kernel.h:180-181; static-init 0 — init/main.c:134;
+   first assignment SYSTEM_SCHEDULING at :735 inside kernel_init, much
+   later) → `build_all_zonelists_init` (:6144-6169):
+   - `__build_all_zonelists(NULL)` (:6085-6141): write_seqlock_irqsave +
+     printk_deferred_enter (no prints); memset node_load (CONFIG_NUMA);
+     self == NULL → for_each_node(nid) → build_zonelists(NODE_DATA(nid))
+     — ONE node: dummy NUMA (M-B.9 D7 flow: dummy_numa_init
+     arch/x86/mm/numa.c:212-221 → numa_register_nodes :126-153 →
+     alloc_node_data + node_set_online(0)). HAVE_MEMORYLESS_NODES not set
+     in the reference config → the set_cpu_numa_mem loop (:6127-6136)
+     compiles out.
+   - `build_zonelists` (CONFIG_NUMA variant :5992-6024; the !NUMA twin
+     :6048 is dead): local_node = pgdat->node_id = 0.
+     `find_next_best_node(0, &used_mask)` (:5904-5948): FIRST-IF path
+     (:5917-5921) — node 0 unset in the mask + N_MEMORY → returns 0
+     immediately; the distance/penalty loop never runs (so
+     PENALTY_FOR_NODE_WITH_CPUS = 1, topology.h:75-77, and node_load are
+     irrelevant). node == prev_node → node_distance equality → NO
+     node_load increment (:6008-6010). node_order[0] = 0, nr_nodes = 1.
+     Second call: node 0 in mask → for_each_node_state finds nothing →
+     NUMA_NO_NODE (-1) → while-loop ends. **node_order = [0] for ANY
+     single-node config** (memory-size invariant).
+   - `build_zonelists_in_node_order` (:5957-5973) →
+     `build_zonerefs_node(NODE_DATA(0), zonerefs)` (:5839-5855): do-while
+     zone_type-- from MAX_NR_ZONES-1 = 3 down to 0 (DMA processed at 0,
+     then while(0) exits); populated zones → zoneref (DESCENDING order)
+     + `check_highest_zone(zone_type)` (:5850 → mempolicy.h:153-158:
+     `k > policy_zone && k != ZONE_MOVABLE` → policy_zone = k). Sentinel
+     zoneref zone = NULL, zone_idx = 0 (:5971-5972).
+   - `build_thisnode_zonelists` (:5980-5989): ZONELIST_NOFALLBACK = the
+     same node's zones — state only, no print.
+   - **print 1** (:6020-6023): pr_info("Fallback order for Node %d: ", 0)
+     + pr_cont("%d ", node_order[0]) + pr_cont("\n") →
+     `Fallback order for Node 0: 0 ` + CRLF — identical ×4.
+   - per_cpu_pages_init boot_pageset loop (:6157-6158) state-only;
+     `mminit_verify_zonelist` (:6167 → mm_init.c:75-108):
+     mminit_loglevel = 0 (zero-init __meminitdata, mm_init.c:72) <
+     MMINIT_VERIFY = 1 (enum mminit_level mm_init.h:75-79) → early
+     return, SILENT (golden: 0 "mminit::" occurrences);
+     cpuset_init_current_mems_allowed state-only.
+3. `vm_total_pages = nr_free_zone_pages(gfp_zone(GFP_HIGHUSER_MOVABLE))`
+   (:6188):
+   - `gfp_zone` (gfp.h:134-142) table lookup over the zone-bits of
+     GFP_HIGHUSER_MOVABLE (= GFP_USER|__GFP_HIGHMEM|__GFP_MOVABLE →
+     ___GFP_HIGHMEM|___GFP_MOVABLE = 0xa): GFP_ZONE_TABLE entry 0xa =
+     **ZONE_MOVABLE** (gfp.h:106-116 — "Movable is valid only if HIGHMEM
+     is set too"; allowed: not in GFP_ZONE_BAD). offset = 3 ≥ every zone
+     idx (MAX_NR_ZONES = 4) → the iteration covers ALL populated zones.
+   - zonelist = node_zonelist(numa_node_id(), GFP_KERNEL):
+     CONFIG_USE_PERCPU_NUMA_NODE_ID=y → raw_cpu_read(numa_node)
+     (topology.h:83-87); boot-cpu numa_node = early_cpu_to_node(0) = 0
+     (cpu/common.c:2483 set_numa_node; q35 no SRAT → early default 0) →
+     node 0 ZONELIST_FALLBACK.
+   - `for_each_zone_zonelist(zone, z, zlist, 3, NULL)` (mmzone.h:1897-
+     1902; first_zones_zonelist :1877-1883 → __next_zones_zonelist
+     mmzone.c:58-74: nodes == NULL → skip zonerefs with zone_idx > 3;
+     the sentinel idx 0 stops iteration) → visits every populated zone of
+     node 0 in zonelist (descending) order.
+   - Per zone (:5806-5812): size = zone_managed_pages(zone); high =
+     high_wmark_pages(zone) = _watermark[WMARK_HIGH]; if size > high:
+     sum += size - high.
+   - **managed = present**: zone_init_internals (mm_init.c:1345-1353)
+     sets managed_pages = remaining_pages, called at :1551 with
+     zone->present_pages (free_area_init_core);
+     CONFIG_DEFERRED_STRUCT_PAGE_INIT not set; NOTHING changes managed
+     between free_area_init (mm_core_init_early) and build_all_zonelists
+     (memblock_free_all runs LATER, mm_init.c:2668).
+   - **high = 0**: pgdat zeroed twice — alloc_node_data's explicit
+     memset(NODE_DATA(nid), 0, sizeof(pg_data_t)) (mm/numa.c:31) +
+     memblock_alloc_try_nid zeroing contract (memblock.c:1846 comment);
+     __setup_per_zone_wmarks (page_alloc.c:6711-6772) is the ONLY writer
+     of _watermark[] and runs via init_per_zone_wmark_min =
+     **postcore_initcall** (:6838-6855) — AFTER mm_core_init. (The
+     min_free_kbytes/watermark_scale_factor arithmetic is 0 × anything.)
+   - ⇒ **vm_total_pages = Σ present_pages(populated zones)** — sourced
+     from the M-B.9c corpus Z records: m256 3998+61407 = 65405 ✓;
+     m512 3998+126943 = 130941 ✓; m2048 3998+520159 = 524157 ✓;
+     m4096 3998+520159+524288 = 1048445 ✓ — ALL FOUR golden values
+     reproduce exactly (the §3.8 spanned/absent/present model is the
+     single source).
+4. Mobility gate (:6196-6199): `vm_total_pages < pageblock_nr_pages *
+   MIGRATE_TYPES` = (1 << 9) * 4 = **2048**: pageblock_order =
+   MIN_T(unsigned int, HUGETLB_PAGE_ORDER, PAGE_BLOCK_MAX_ORDER)
+   (pageblock-flags.h:60 — CONFIG_HUGETLB_PAGE=y,
+   HUGETLB_PAGE_SIZE_VARIABLE not set; HUGETLB_PAGE_ORDER =
+   HPAGE_SHIFT - PAGE_SHIFT = 21 - 12 = 9, page_types.h:20-23;
+   PAGE_BLOCK_MAX_ORDER = CONFIG_PAGE_BLOCK_MAX_ORDER = 10, mmzone.h:42-
+   45); MIGRATE_TYPES = 4 (mmzone.h:118-143: UNMOVABLE/MOVABLE/
+   RECLAIMABLE/HIGHATOMIC = PCPTYPES = 3; CONFIG_CMA not set → no
+   MIGRATE_CMA; CONFIG_MEMORY_ISOLATION not set → no MIGRATE_ISOLATE).
+   All four configs ≥ 65405 ≥ 2048 → page_group_by_mobility_disabled = 0.
+   - **print 2** (:6201-6203): "Built %u zonelists, mobility grouping
+     %s.  Total pages: %ld\n" — nr_online_nodes = 1 (node_set_online →
+     nr_online_nodes = num_node_state(N_ONLINE), nodemask.h:449-453;
+     variable decl :100-107 under CONFIG_NUMA + MAX_NUMNODES > 1);
+     str_off_on(0) = str_on_off(!(0)) = "on" (string_choices.h:57-60).
+5. **print 3** (:6205-6206, #ifdef CONFIG_NUMA = y): "Policy zone: %s\n"
+   zone_names[policy_zone]: policy_zone init 0 (mempolicy.c:134);
+   check_highest_zone via build_zonerefs_node — m256/m512/m2048
+   populated {DMA(0), DMA32(1)} → policy_zone = 1 = **DMA32**; m4096
+   populated {DMA, DMA32, Normal(2)} → 2 = **Normal**. zone_names =
+   page_alloc.c:246-260 (config-excluded entries dropped — the M-B.9
+   corpus ZONE_NAMES).
+6. `report_meminit` (mm_init.c:2658 → :2532-2548) — **print 4**:
+   stack = "all(zero)" (CONFIG_INIT_STACK_ALL_ZERO=y, :2538-2539);
+   heap alloc = want_init_on_alloc(GFP_KERNEL): static key init_on_alloc
+   = MAYBE(CONFIG_INIT_ON_ALLOC_DEFAULT_ON) not set → false → "off"
+   (mm.h:5011-5016); heap free = want_init_on_free(): MAYBE(CONFIG_INIT_
+   ON_FREE_DEFAULT_ON) not set → "off" (mm.h:5020-5024). The init_on_alloc=
+   /init_on_free= boot-param domain is absent from the append strings
+   (recorded). The second pr_info (:2546-2547 "clearing system memory
+   may take some time...") is gated want_init_on_free() = false → NOT
+   emitted.
+
+**Decisions.**
+
+- **D11 — scope**: the FOUR window prints (zonelists trio + mem
+  auto-init). Everything else in mm_core_init recorded unmodeled with
+  triggers: page_alloc_init_cpuhp/alloc_tag_sec_init/page_ext_init_flatmem/
+  mem_debugging_and_hardening_init/kfence_alloc_pool_and_metadata (emit
+  NOTHING between Policy zone and mem auto-init in the golden — adjacent
+  lines :101→:102 — but may under other configs); SLUB (kmem_cache_init
+  — slab unit); memblock_free_all/mem_init (buddy unit); rcu/preempt/scheduler
+  lines (their units). The Movable-zone populated domain (kernelcore/
+  movablecore boot params — §3.8 D9) stays recorded; see D14 for the
+  synthetic oracle-level coverage of the check_highest_zone guard.
+- **D12 — gating**: the same `ferrinux.meminfo` gate as D6 (payload-side
+  slice-scope choice — the baseline prints these unconditionally). reg
+  mode = protocol subset unchanged (zero-emission gate intact); flag mode
+  = checker comparison.
+- **D13 — positions**: AFTER the zone cluster, BEFORE Memory: (golden
+  order: zone cluster < zonelists trio < mem auto-init < Memory:; the
+  in-between baseline prints setup_percpu/percpu/Kernel command line/
+  printk log buffer/Dentry/Inode-cache = other subsystems, not emitted by
+  the payload — relative order of emitted lines preserved). Within the
+  window: Fallback → Built → Policy zone → mem auto-init (golden ×4).
+- **D14 — oracle plan (M-B.10c)**: frozen fragments build_zonerefs_node
+  + check_highest_zone (harness copy of the inline), find_next_best_node
+  + build_zonelists (CONFIG_NUMA variant), build_zonelists_in_node_order,
+  build_thisnode_zonelists, nr_free_zone_pages (harness copy — the
+  zonelist iterator is header-only), build_all_zonelists (:6177-6208
+  harness copy), report_meminit strings (config constants); the gfp table
+  as a frozen-text harness copy (gfp.h:106-116) + a generator-time
+  assertion that entry 0xa == ZONE_MOVABLE. Corpus: reuse the zone-memmap
+  scenarios S1-S4 (the four golden configs — the present-page sources are
+  the SAME Z records) + S7 (above-4G: DMA/DMA32 empty → Normal-only sum)
+  + NEW edges: (a) tiny memory → vm_total < 2048 → "mobility grouping
+  off" (the :6196-6199 true branch); (b) boundary vm_total == 2048 →
+  strict `<` → "on"; (c) synthetic Movable-populated zone → the
+  check_highest_zone k != ZONE_MOVABLE guard + zoneref inclusion.
+  Multi-node/SRAT layouts recorded out-of-corpus (M-B.9c precedent).
+- **D15 — recorded unmodeled**: the NODE_DATA(0) allocated print
+  (§3.8 D7 — allocation-address class, trigger: memmap/alloc unit);
+  node_load/node_distance state (no print); zoneref CONTENT beyond the
+  populated count ("Built %u" counts NODES, not zonerefs);
+  per_cpu_pages_init/mminit_verify_zonelist/cpuset state; the report_meminit
+  second pr_info (gated off); boot-param domains (init_on_alloc=,
+  init_on_free=, min_free_kbytes=, watermark_scale_factor=, mminit=);
+  the memory-hotplug rebuild path (build_all_zonelists else-branch
+  :6183-6185 — SYSTEM_BOOTING-false domain); MAX_ZONELISTS > 2 BUILD_BUG_ON
+  (state).
+
+**Sub-unit plan.** M-B.10a = this design note. M-B.10b = payload
+implementation (mb10_* emission unit: the window trio + mem auto-init;
+comparison-tool leg — extend check_zonemap.py with a zonelist pattern
+group or add check_zonelist.py, decided at implementation; boot matrix
+reg ×4 zero-emission + flag ×4 checker DIFF-PASS + strict protocol
+subset). M-B.10c = C-oracle differential (D14 corpus).
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)

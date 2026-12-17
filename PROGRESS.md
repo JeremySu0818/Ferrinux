@@ -133,6 +133,18 @@
   emission; flag-2048 meminfo + zonemap DIFF-PASS. **PHASE 3.1 (boot/
   memory slice) COMPLETE** — remaining slice items (M-B.5d IDT bridge,
   D8 zonelists cluster) are Phase 3.2.
+  **M-B.10a DONE 2026-12-17 (zonelist emission unit — design analysis,
+  Phase 3.2 first unit)**: design §3.9 — the mm_core_init window's four
+  golden prints (Fallback order / Built zonelists + Total pages /
+  Policy zone / mem auto-init) fully hand-derived from the frozen chain
+  (build_all_zonelists page_alloc.c:6177-6208; vm_total_pages = Σ
+  present_pages — managed=present at free_area_init, watermarks 0 at
+  zonelist-build time because init_per_zone_wmark_min is a
+  postcore_initcall + pgdat double-zeroed; node_order=[0] single-node
+  invariant; policy_zone via check_highest_zone; mobility gate 512×4 =
+  2048); ALL FOUR golden Total-pages values reproduce exactly from the
+  M-B.9c corpus Z records (65405/130941/524157/1048445); decisions
+  D11-D15. NEXT: M-B.10b (payload + boots), M-B.10c (C-oracle).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -1479,6 +1491,48 @@ Design §3.8 oracle leg + Rust mirror. Commit: M-B.9c.
   (D9); synthetic topologies beyond the corpus (multi-node SRAT layouts,
   memoryless nodes; kernelcore/movablecore — D9); universal equivalence
   (finite differential evidence).
+
+### 2026-12-17 — M-B.10a: zonelist emission unit — design analysis (design §3.9)
+
+Phase 3.2 first unit (D8 trigger: the zonelists cluster). Design note
+only; implementation M-B.10b, oracle M-B.10c pending.
+
+- **Golden window** (×4 configs, CRLF + timestamp prefix): Fallback
+  order (`Fallback order for Node 0: 0 ` — trailing space byte-verified)
+  / Built 1 zonelists, mobility grouping on.  Total pages: N / Policy
+  zone: DMA32|Normal / mem auto-init (report_meminit, adjacent). N =
+  65405 (m256) / 130941 (m512) / 524157 (m2048) / 1048445 (m4096).
+- **Key derivations** (frozen cites, design §3.9): vm_total_pages =
+  nr_free_zone_pages(gfp_zone(GFP_HIGHUSER_MOVABLE) = ZONE_MOVABLE = 3
+  — gfp.h:106-116 table 0xa) = Σ (managed − high_wmark) over ALL
+  populated zones = **Σ present_pages**: managed = present at
+  free_area_init (mm_init.c:1551/:1348; DEFERRED_STRUCT_PAGE_INIT off;
+  memblock_free_all later) and high_wmark = 0 at zonelist-build time
+  (pgdat double-zeroed — mm/numa.c:31 memset + memblock.c:1846 zeroing
+  contract; __setup_per_zone_wmarks page_alloc.c:6711-6772 only runs via
+  init_per_zone_wmark_min = postcore_initcall :6838-6855, AFTER
+  mm_core_init). node_order = [0] for ANY single-node config
+  (find_next_best_node first-if path :5917-5921). Mobility gate =
+  pageblock_nr_pages (1<<9: HUGETLB_PAGE_ORDER 9 vs PAGE_BLOCK_MAX_ORDER
+  10) × MIGRATE_TYPES 4 (CMA + MEMORY_ISOLATION not set) = 2048 — all
+  configs ≥ 65405 → "on". policy_zone via build_zonerefs_node's
+  check_highest_zone (:5850, k != ZONE_MOVABLE guard): highest populated
+  non-Movable zone. mem auto-init strings = config constants
+  (INIT_STACK_ALL_ZERO=y; INIT_ON_*_DEFAULT_ON unset). mminit_verify_
+  zonelist silent (mminit_loglevel 0 < MMINIT_VERIFY 1; golden 0 hits).
+- **Cross-validation**: all four golden Total-pages values reproduce
+  EXACTLY from the M-B.9c corpus Z records (3998+61407; 3998+126943;
+  3998+520159; 3998+520159+524288) — the §3.8 spanned/absent/present
+  model is the single source.
+- **Decisions**: D11 scope = the four window prints (mm_core_init
+  remainder recorded with triggers); D12 gating = ferrinux.meminfo (D6
+  precedent); D13 positions = after the zone cluster, before Memory:
+  (golden order); D14 oracle plan (reuse S1-S4 + S7 + new edges: tiny
+  memory mobility-off, ==2048 boundary, synthetic Movable-populated
+  guard); D15 recorded unmodeled (NODE_DATA print D7 class, hotplug
+  path, boot-param domains, zoneref contents).
+- **Not claimed**: nothing implemented yet — M-B.10b/M-B.10c pending;
+  universal equivalence (finite tests).
 
 ## Blockers / risks
 
