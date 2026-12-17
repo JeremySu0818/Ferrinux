@@ -10,11 +10,15 @@
   Phase 1 core (reference build + golden capture + harness validation) are
   **done**. Phase 2: **M-B.1 (x86_64 boot slice) ACHIEVED 2026-12-17**;
   **M-B.2 (zeropage consumption depth + golden-comparison tooling)
-  ACHIEVED 2026-12-17 — first DIFF-PASS**: command-line echo + e820 map
-  (9/9 entries, 5/5 gaps, conditions 7/7) vs the golden capture; two M-B.1
-  defects found by differential analysis and fixed (e820 24B vs 20B packed
-  uapi stride in setup.S; 64-bit size truncation in payload output).
-  Next: M-B.3 (early console parity), then M-B.4/M-B.5 per the design doc.
+  ACHIEVED 2026-12-17 — first DIFF-PASS**; **M-B.3 (early output protocol
+  parity) ACHIEVED 2026-12-17 — strict DIFF-PASS**: the payload emits the
+  baseline early-boot console protocol (banner / Command line / RAM map /
+  BIOS-e820 records with `[    0.000000] ` prefixes + CRLF), compared
+  byte-exactly against the golden (all 14 e820 protocol lines identical,
+  conditions 7/7). Two defects found and fixed inside M-B.3 (payload
+  CR-only record terminators; tool masking chain + firmware-join
+  asymmetry). Next: M-B.4 (compression decision), then M-B.5 per the
+  design doc.
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):
@@ -33,13 +37,13 @@
   102 symlinks = 96,108 = `git ls-files`; 43,906,836 lines; 21 arches;
   21,560 Kconfig symbols; 4,215 KUnit registrations).
 - **Next dependency-ready tasks**:
-  1. M-B.3: early console (16550 @ ttyS0 defaults) matching baseline early
-     output protocol where observable (golden comparison points:
-     "BIOS-provided physical RAM map:"/"BIOS-e820:" line protocol,
-     timestamp/printk-level semantics — extend `tools/tests/compare_boot.py`
-     correspondingly).
-  2. M-B.4: compression decision (pure-Rust decompressor vs vendored crate)
-     + implementation, or documented deviation.
+  1. M-B.4: compression decision (pure-Rust decompressor vs vendored crate)
+     + implementation, or documented deviation (design doc M-B.4; note the
+     M-B.1..M-B.3 slices are protocol-valid uncompressed — loaders accept
+     them, defconfig baseline is compressed).
+  2. M-B.5: handoff bridge (page tables/GDT/IDT/early allocator → memory
+     slice; PLAN Phase 3.1) — includes the e820 sanitize/merge pipeline
+     parity + zeropage sentinel sanitize rebuild (tracked deviations).
   3. Phase 1 remainder (later, when needed): cross-arch build feasibility
      probe (LLVM), baseline kselftest/KUnit capture into the harness.
 
@@ -263,6 +267,81 @@ pass of the mission; scope = command-line echo + e820 map recognition only).
   sanitize/merge pipeline (M-B.5 — identity for this capture: golden mem/
   gap lines map 1:1 to the raw entries); other machine configurations
   (unverified discipline).
+
+### 2026-12-17 — M-B.3: early output protocol parity — STRICT DIFF-PASS
+
+Evidence classes: impl + build + test + **diff-pass** (strict: byte-exact
+line-protocol comparison; scope = the slice's implemented observable
+surface: banner / Command line / RAM-map header / BIOS-e820 table).
+
+- **Protocol implemented in the payload** (baseline sources cited inline
+  in main.rs): start_kernel order (init/main.c:1021 banner → setup.c:909
+  Command line → setup.c:975/e820.c RAM map); `[%5lu.%06lu] ` time prefix
+  (printk.c:1355-1360 + info_print_prefix:1376-1394; ts 0.000000 — every
+  golden compared line is 0.000000); 8250 console CR-before-LF write
+  semantics (8250_port.c __serial8250_console_fifo_write, mirrored
+  state-machine-exact incl. the non-advance on the CR-insert branch);
+  e820__print_table rendering (gap synthesis, range_end_prev from 0,
+  `%#018Lx` ranges, e820_print_type names, FW_BUG out-of-order case);
+  banner format init/version-timestamp.c:24-26.
+- **Identity/build-metadata decisions recorded** (design doc section
+  "Identity / build-metadata decisions"): version identity 7.3.9 exact;
+  metadata fields TRUE (by@host, rustc+gcc+ld identification, LC_ALL=C
+  date timestamp in baseline style); migration-state UTS_VERSION
+  `#1 <timestamp>` (no SMP/PREEMPT claims until those subsystems land);
+  xtask injects via generated src/build_info_gen.rs (gitignored,
+  dep-info-tracked include!; build.rs rejected — RUSTFLAGS -T would
+  corrupt the build script's link). Comparison policy: version identity
+  exact, metadata pattern-checked.
+- **M-B.1/M-B.2 raw diagnostics retired** from the normal path (evidence
+  lives in their captures); sentinel fail-loud + completion marker kept
+  (harness artifact, documented deviation).
+- **Three defects found and fixed inside this unit** (all caught by the
+  differential discipline, none by single-side testing):
+  1. Payload ConsoleOut consumed `\n` on the CR-insert branch (baseline
+     does not advance; the LF emits next iteration) → records terminated
+     CR-only → the whole protocol block collapsed onto one log line
+     (raw: qemu-logs ferrinux-mb3-func/-diff runs). Fixed
+     state-machine-exact.
+  2. Tool masking chain: checks [3]-[5] search-based regexes matched
+     mid-line content while [6] SKIPped ("legacy capture") → FAIL
+     downgraded to SKIP. Fixed: [6] masking guard (protocol-mode text
+     content + zero line-start records = FAIL) + self-test defect 7.
+     Lesson: a fallback that can silently downgrade FAIL to SKIP is a
+     correctness hazard in the verification tool itself.
+  3. Tool firmware-join asymmetry: firmware's last message joins the
+     first kernel record on one line in BOTH captures; golden side
+     tolerated via prefix search, replacement side required line-start
+     match → false "banner count 0/1". Fixed with first-record-only
+     tolerance.
+- **Escape-burst attribution resolved** (docs/evidence/
+  mb3-console-protocol-20261217/): the terminal-escape bursts in
+  -nographic captures are host-side stdio-chardev artifacts, NOT guest
+  output — proven by a `-serial file:` baseline capture (zero ESC bytes;
+  a guest-emitted burst would be the capture's first bytes). Also proven:
+  guest serial protocol is capture-configuration-independent (golden
+  kernel section vs -serial file: capture share their first 1782 bytes
+  byte-identically; divergence only at per-run nondeterministic TSC/timestamp
+  fields — permitted-outcome comparison per PLAN). strace unavailable on
+  host (noted); attribution rests on the capture-position argument.
+- **Diff run**: golden's exact conditions (append `console=ttyS0
+  panic=-1`); capture `tests/golden/ferrinux-mb3-boot.log{,.meta}`; image
+  sha256 `dd4140367096388994294b989c01b39ff13550119b5907b39048aa25008a0789`
+  (record `rust/dist/build-record-mb3.json`). Verdict **DIFF-PASS**:
+  conditions 7/7, cmdline identical, 9/9 entries, 5/5 gaps, [6] strict:
+  CRLF + early prefix + banner identity + byte-exact Command line /
+  header / all 14 e820 protocol lines + record order. Report + narrative:
+  `docs/evidence/mb3-diff-20261217/`. Self-test: 9 checks ALL OK
+  (raw + protocol modes, 7 defect injections).
+- **Docs**: design doc M-B.3 ACHIEVED + identity-decisions section;
+  golden README index (mb3 capture); rust/README (MB3 marker, protocol
+  scope, generated-source note); exceptions register unchanged (E-001
+  scope note stands; no new non-Rust components).
+- **Not claimed**: messages after the RAM-map block (NX/APIC/DMI/tsc/...);
+  console-registration timing structure (baseline replays a printk buffer
+  to the registered console; payload writes directly — observably
+  equivalent for this slice's lines); baud-rate observability (chardev
+  capture is baud-insensitive); other machine configurations.
 
 ## Blockers / risks
 

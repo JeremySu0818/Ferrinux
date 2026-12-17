@@ -36,3 +36,14 @@ then copy log+meta here (and record the new conditions).
   `tools/tests/compare_boot.py`: **DIFF-PASS** — conditions equivalence,
   command-line echo, 9/9 e820 entries (start/end/type) and 5/5 gap ranges
   identical. Report: `docs/evidence/mb2-diff-20261217/report.txt`.
+  Legacy raw-entry format (superseded by the M-B.3 protocol format).
+- `ferrinux-mb3-boot.log` (+ `.meta`) — **replacement-side** differential
+  capture, NOT a baseline reference (2026-12-17): M-B.3 image (sha256
+  `dd4140367096388994294b989c01b39ff13550119b5907b39048aa25008a0789`,
+  record `rust/dist/build-record-mb3.json`) under the **golden's exact
+  conditions**; verdict RAN-TO-END. The payload now emits the baseline
+  early-output *protocol* (banner / Command line / RAM-map / BIOS-e820
+  records, `[    0.000000] ` prefixes, CRLF). Compared by
+  `tools/tests/compare_boot.py`: **DIFF-PASS** including the byte-exact
+  line-protocol check [6] (all 14 e820 protocol lines byte-identical).
+  Report: `docs/evidence/mb3-diff-20261217/report.txt`.

@@ -4,28 +4,41 @@
 Compares baseline-observable early-boot facts between a golden capture
 (baseline C kernel; tests/golden/reference-defconfig-boot.log) and a
 replacement capture (Ferrinux Rust payload), per the equivalence contract
-in tests/README.md and the M-B.2 scope in docs/design/x86-boot-slice.md.
+in tests/README.md and the milestone scopes in
+docs/design/x86-boot-slice.md.
 
 Comparisons
   1. Conditions equivalence (from the .meta files): qemu version, machine,
      cpu, mem, smp, initramfs, kernel append line. A differential run is
      only meaningful under equivalent conditions; any mismatch fails the
      comparison (it invalidates the diff, it is not a kernel mismatch).
-  2. Command-line echo: golden "Command line: <s>" (printed by the
-     baseline at arch/x86/kernel/setup.c:909 from boot_command_line,
-     consumed per head64.c:185-211) vs replacement "<prefix>: cmdline=<s>".
-  3. E820 memory map: golden "BIOS-e820: [mem S-E]  <type>" lines plus the
-     synthesized "[gap S-E]" lines (arch/x86/kernel/e820.c
-     e820__print_table) vs replacement raw entries
-     "<prefix>: e820[N] base=B size=S type=T <name>". Gap lines are
-     derived identically on both sides with e820__print_table semantics:
-     range_end_prev starts at 0; a gap [range_end_prev .. start-1] is
-     emitted when start > range_end_prev; range_end_prev = addr + size
-     after each entry. Type names are normalized to numbers with the
-     baseline naming table (e820.c e820_print_type, :190-203; enum values
-     in arch/x86/include/asm/e820/types.h:10-38).
-  4. Entry-count consistency: golden mem-line count vs replacement
-     "<prefix>: e820 entries=N" field vs number of e820[N] lines.
+  2. Command-line echo. Dual source: legacy raw form
+     "<prefix>: cmdline=<s>" (M-B.1/M-B.2 captures) or baseline protocol
+     form "Command line: <s>" (M-B.3+; baseline setup.c:909).
+  3. E820 entry counts. Dual source: legacy raw "<prefix>: e820
+     entries=N" + "<prefix>: e820[N] ..." lines, or baseline protocol
+     "BIOS-e820: [mem ...]" lines (count = number of mem lines).
+  4. Per-entry comparison (start, end-inclusive, type) with baseline
+     type-name normalization (e820.c e820_print_type :190-203; enum
+     values arch/x86/include/asm/e820/types.h:10-38).
+  5. Gap sequences derived identically on both sides with baseline
+     e820__print_table semantics (range_end_prev starts at 0; a gap
+     [range_end_prev .. start-1] is emitted when start > range_end_prev;
+     range_end_prev = addr + size after each entry).
+  6. LINE PROTOCOL (M-B.3+, byte-exact when the replacement emits the
+     baseline protocol): the replacement's protocol lines (time-prefixed
+     "[ %5lu.%06lu] " records, CRLF-terminated) are compared against the
+     golden's contiguous protocol subset (banner -> Command line -> RAM
+     map header -> BIOS-e820 table):
+       - banner: version identity ("Linux version 7.3.9") exact; build
+         metadata fields (by@host, compiler, version string) pattern-
+         checked, NOT byte-compared (per-build metadata; recorded
+         identity/metadata policy in the design doc).
+       - Command line / RAM map header / every BIOS-e820 line: byte-exact
+         (format, spacing, type names, order).
+       - CRLF termination and the "[    0.000000] " prefix on every
+         compared line (this slice: all messages early, ts = 0).
+     Skipped (with note) for legacy raw-format captures.
 
 Verdict: DIFF-PASS (every check passes) / DIFF-FAIL (any mismatch).
 Exit code 0/1. Logs are never modified; the report goes to stdout and
@@ -36,7 +49,9 @@ Usage:
                   [--golden-meta META] [--replacement-meta META]
                   [--report PATH] [--self-test]
 
-Meta defaults to <LOG>.meta when that file exists.
+Meta defaults to <LOG-without-.log-suffix>.meta (curated golden
+convention; for raw harness logs named "<x>.log", pass --*-meta
+explicitly since the harness writes "<x>.log.meta").
 """
 
 import argparse
@@ -120,7 +135,8 @@ def check_conditions(golden_meta: dict, repl_meta: dict, report: list) -> bool:
 
 
 # --------------------------------------------------------------------------
-# golden log parsing
+# golden log parsing (text mode; CRLF handled by universal newlines here —
+# the byte-exact protocol check reads the raw bytes separately)
 # --------------------------------------------------------------------------
 GOLDEN_MEM = re.compile(r"BIOS-e820: \[mem (0x[0-9a-f]+)-(0x[0-9a-f]+)\]\s+(.+?)\s*$")
 GOLDEN_GAP = re.compile(r"BIOS-e820: \[gap (0x[0-9a-f]+)-(0x[0-9a-f]+)\]\s*$")
@@ -155,7 +171,8 @@ def parse_golden(text: str):
 
 
 # --------------------------------------------------------------------------
-# replacement log parsing
+# replacement log parsing (dual mode: legacy raw entries OR baseline
+# protocol lines)
 # --------------------------------------------------------------------------
 def replacement_patterns(prefix: str):
     entry = re.compile(
@@ -167,29 +184,47 @@ def replacement_patterns(prefix: str):
 
 
 def parse_replacement(text: str, prefix: str):
-    """Return (entries, count_field, cmdline).
+    """Return (mode, entries, count_field, cmdline).
 
-    entries: list of (index, base, size, type_num, type_name).
+    mode: "raw" (legacy M-B.1/M-B.2 captures) or "protocol" (M-B.3+
+    baseline-format lines) — raw wins when present.
+    entries: list of (start, end_inclusive, type_num, type_name).
+    count_field: int or None (protocol mode has no explicit count line).
+    cmdline: str or None.
     """
     entry_re, count_re, cmdline_re = replacement_patterns(prefix)
-    entries, count_field, cmdline = [], None, None
+    raw_entries, count_field, raw_cmdline = [], None, None
+    proto_entries, proto_cmdline = [], None
     for line in text.splitlines():
         m = entry_re.search(line)
         if m:
-            entries.append(
-                (int(m.group(1)), int(m.group(2), 16), int(m.group(3), 16),
-                 int(m.group(4)), m.group(5))
-            )
+            base, size = int(m.group(2), 16), int(m.group(3), 16)
+            raw_entries.append((base, base + size - 1, int(m.group(4)), m.group(5)))
             continue
         m = count_re.search(line)
         if m:
             count_field = int(m.group(1))
             continue
-        if cmdline is None:
+        if raw_cmdline is None:
             m = cmdline_re.search(line)
             if m:
-                cmdline = m.group(1)
-    return entries, count_field, cmdline
+                raw_cmdline = m.group(1)
+                continue
+        # baseline protocol forms (M-B.3+)
+        m = GOLDEN_MEM.search(line)
+        if m:
+            s, e, name = int(m.group(1), 16), int(m.group(2), 16), m.group(3)
+            proto_entries.append((s, e, type_name_to_num(name), name))
+            continue
+        if proto_cmdline is None:
+            m = GOLDEN_CMDLINE.search(line)
+            if m:
+                proto_cmdline = m.group(1)
+    if raw_entries:
+        return "raw", raw_entries, count_field, raw_cmdline
+    if proto_entries:
+        return "protocol", proto_entries, None, proto_cmdline
+    return "raw", [], count_field, raw_cmdline
 
 
 # --------------------------------------------------------------------------
@@ -219,9 +254,262 @@ def derive_gaps(entries):
 
 
 # --------------------------------------------------------------------------
+# strict line-protocol comparison (M-B.3+; operates on raw bytes so CRLF
+# termination is verified)
+# --------------------------------------------------------------------------
+PROTO_PREFIX = re.compile(rb"^\[\s*\d+\.\d{6}\] ")
+PROTO_PREFIX_SEARCH = re.compile(rb"\[\s*\d+\.\d{6}\] ")
+BANNER_MARK = b"Linux version "
+CMDLINE_MARK = b"Command line: "
+HEADER_MARK = b"BIOS-provided physical RAM map:"
+MEM_MARK = re.compile(rb"^BIOS-e820: \[mem 0x[0-9a-f]{16}-0x[0-9a-f]{16}\]  .+$")
+GAP_MARK = re.compile(rb"^BIOS-e820: \[gap 0x[0-9a-f]{16}-0x[0-9a-f]{16}\]$")
+EARLY_TS = re.compile(rb"^\[    0\.000000\] ")
+
+
+def _classify(body: bytes):
+    """Classify a protocol-record body (prefix stripped)."""
+    if body.startswith(BANNER_MARK):
+        return "banner"
+    if body.startswith(CMDLINE_MARK):
+        return "cmdline"
+    if body.startswith(HEADER_MARK):
+        return "header"
+    if MEM_MARK.match(body):
+        return "mem"
+    if GAP_MARK.match(body):
+        return "gap"
+    return "other"
+
+
+def _strip_cr(line: bytes) -> bytes:
+    return line[:-1] if line.endswith(b"\r") else line
+
+
+def golden_protocol_subset(gbytes: bytes):
+    """Extract the golden's contiguous protocol subset (banner -> Command
+    line -> RAM map header -> BIOS-e820 table).
+
+    The banner line may carry firmware text before the time prefix (the
+    capture joins "Booting from ROM.."+escapes+first kernel record on one
+    line), so the subset start uses a SEARCH for the prefix. Returns
+    (records, err) where records = list of (kind, body_without_cr).
+    """
+    lines = gbytes.split(b"\n")
+    start = None
+    for i, l in enumerate(lines):
+        if BANNER_MARK in l and PROTO_PREFIX_SEARCH.search(l):
+            start = i
+            break
+    if start is None:
+        return None, "no 'Linux version' protocol line found"
+    records = []
+    first = True
+    for l in lines[start:]:
+        l = _strip_cr(l)
+        if l == b"":
+            break
+        m = PROTO_PREFIX.match(l)
+        if m:
+            body = l[m.end():]
+        elif first:
+            # first line: firmware text may precede the time prefix
+            pm = PROTO_PREFIX_SEARCH.search(l)
+            if pm is None:
+                break
+            body = l[pm.end():]
+        else:
+            break
+        first = False
+        kind = _classify(body)
+        if kind == "other":
+            break
+        records.append((kind, body))
+    return records, None
+
+
+def replacement_protocol_records(rbytes: bytes):
+    """All protocol records of the replacement (the slice emits exactly
+    the compared subset). Returns (records, crlf_errors, ts_errors).
+
+    Firmware text may precede the time prefix on the FIRST protocol
+    record: neither firmware nor the first kernel record emits a trailing
+    newline, so the capture joins them on one line (observed in BOTH the
+    golden and the replacement -nographic captures). Later records always
+    start at line start (each record is LF-terminated), so the tolerant
+    search applies to the first protocol line only."""
+    lines = rbytes.split(b"\n")
+    records, crlf_err, ts_err = [], 0, 0
+    first_proto_seen = False
+    for l in lines:
+        if l == b"":
+            continue
+        m = PROTO_PREFIX.match(l)
+        if m:
+            body_line = l
+        elif not first_proto_seen:
+            pm = PROTO_PREFIX_SEARCH.search(l)
+            if pm is None:
+                continue  # firmware text / non-protocol line
+            body_line = l[pm.start():]
+            m = PROTO_PREFIX.match(body_line)
+        else:
+            continue  # non-protocol line (marker etc.) after the subset
+        first_proto_seen = True
+        if not l.endswith(b"\r"):
+            crlf_err += 1
+        body_line_nocr = _strip_cr(body_line)
+        if not EARLY_TS.match(body_line_nocr):
+            ts_err += 1
+        records.append((_classify(body_line_nocr[m.end():]), body_line_nocr[m.end():]))
+    return records, crlf_err, ts_err
+
+
+def parse_banner(body: bytes):
+    """Parse 'Linux version <rel> (<by>@<host>) (<compiler>) <version>'.
+    The compiler field may contain parentheses; the version separator is
+    the LAST ') #1 ' occurrence."""
+    m = re.match(rb"^Linux version ([0-9][0-9.]*) \(([^()]*)\) \(", body)
+    if not m:
+        return None
+    rest = body[m.end():]
+    idx = rest.rfind(b") #1 ")
+    if idx < 0:
+        return None
+    compiler = rest[:idx]
+    version = rest[idx + 2:]
+    return {
+        "release": m.group(1),
+        "byhost": m.group(2),
+        "compiler": compiler,
+        "version": version,
+    }
+
+
+def check_line_protocol(gbytes, rbytes, report, mode=None) -> bool:
+    ok = True
+    report.append("[6] line protocol (byte-exact subset; M-B.3+):")
+    g_records, g_err = golden_protocol_subset(gbytes)
+    if g_err:
+        report.append(f"  FAIL golden protocol subset: {g_err}")
+        return False
+    r_records, r_crlf, r_ts = replacement_protocol_records(rbytes)
+    if not r_records:
+        if mode == "protocol":
+            # Masking-class guard: text-mode parsing found protocol
+            # content (search-based, mid-line) but NO line-start protocol
+            # records — the line terminators are wrong (e.g., records
+            # ending CR-without-LF collapse the whole block onto one
+            # line). This is a protocol failure, not a legacy capture.
+            report.append("  FAIL replacement: protocol-mode content present but no"
+                          " line-start protocol records — line terminator mismatch"
+                          " (records must be LF/CRLF-terminated)")
+            return False
+        report.append("  SKIP replacement emits no baseline-protocol lines"
+                      " (legacy raw capture; checks [2]-[5] cover it)")
+        return True
+
+    # kinds present
+    g_kinds = [k for (k, _) in g_records]
+    r_kinds = [k for (k, _) in r_records]
+    for name, kinds in (("golden", g_kinds), ("replacement", r_kinds)):
+        if not kinds:
+            report.append(f"  FAIL {name}: empty protocol subset")
+            return False
+
+    # replacement protocol lines: CRLF + early-timestamp discipline
+    if r_crlf:
+        report.append(f"  FAIL replacement: {r_crlf} protocol line(s) not CRLF-terminated")
+        ok = False
+    else:
+        report.append("  PASS replacement: all protocol lines CRLF-terminated")
+    if r_ts:
+        report.append(f"  FAIL replacement: {r_ts} protocol line(s) without the"
+                      " '[    0.000000] ' early prefix (slice invariant)")
+        ok = False
+    else:
+        report.append("  PASS replacement: all protocol lines carry '[    0.000000] '")
+
+    # banner: version identity exact, metadata pattern-checked
+    g_banner = [b for (k, b) in g_records if k == "banner"]
+    r_banner = [b for (k, b) in r_records if k == "banner"]
+    if len(g_banner) != 1 or len(r_banner) != 1:
+        report.append(f"  FAIL banner count: golden={len(g_banner)} replacement={len(r_banner)}")
+        ok = False
+    else:
+        gb, rb_ = parse_banner(g_banner[0]), parse_banner(r_banner[0])
+        if gb is None or rb_ is None:
+            report.append("  FAIL banner: unparseable (golden or replacement)")
+            ok = False
+        else:
+            probs = []
+            if gb["release"] != rb_["release"]:
+                probs.append(f"version identity: golden={gb['release']!r} repl={rb_['release']!r}")
+            if not rb_["byhost"] or b"@" not in rb_["byhost"]:
+                probs.append(f"metadata by@host empty/malformed: {rb_['byhost']!r}")
+            if not rb_["compiler"]:
+                probs.append("metadata compiler empty")
+            if not rb_["version"].startswith(b"#1 "):
+                probs.append(f"version string lacks '#1 ' prefix: {rb_['version']!r}")
+            if probs:
+                report.append("  FAIL banner: " + "; ".join(probs))
+                ok = False
+            else:
+                report.append(f"  PASS banner: version identity {rb_['release'].decode()} exact;"
+                              f" metadata pattern-checked (by@host/compiler/version-string are"
+                              f" per-build fields, normalized by policy)")
+
+    # cmdline / header / e820 lines: byte-exact, same order, same counts
+    for kind, label in (("cmdline", "Command line"), ("header", "RAM map header")):
+        g_list = [b for (k, b) in g_records if k == kind]
+        r_list = [b for (k, b) in r_records if k == kind]
+        if len(g_list) != 1 or len(r_list) != 1:
+            report.append(f"  FAIL {label} count: golden={len(g_list)} replacement={len(r_list)}")
+            ok = False
+        elif g_list[0] != r_list[0]:
+            report.append(f"  FAIL {label}: golden={g_list[0]!r} replacement={r_list[0]!r}")
+            ok = False
+        else:
+            report.append(f"  PASS {label} line: byte-exact")
+
+    g_e820 = [b for (k, b) in g_records if k in ("mem", "gap")]
+    r_e820 = [b for (k, b) in r_records if k in ("mem", "gap")]
+    if len(g_e820) != len(r_e820):
+        report.append(f"  FAIL e820 protocol lines: golden={len(g_e820)}"
+                      f" replacement={len(r_e820)}")
+        ok = False
+    else:
+        mism = sum(1 for a, b in zip(g_e820, r_e820) if a != b)
+        if mism:
+            for a, b in zip(g_e820, r_e820):
+                if a != b:
+                    report.append(f"    golden     : {a!r}")
+                    report.append(f"    replacement: {b!r}")
+            report.append(f"  FAIL e820 protocol lines: {mism} byte mismatch(es)")
+            ok = False
+        else:
+            report.append(f"  PASS e820 protocol lines: all {len(r_e820)} byte-exact"
+                          " (format, spacing, type names, order)")
+
+    # order sanity: kinds sequence of the subset (banner, cmdline, header,
+    # mem/gap*) must match between sides (implied by element-wise compare
+    # above, stated for the record)
+    g_seq = [k for k in g_kinds if k != "banner"]
+    r_seq = [k for k in r_kinds if k != "banner"]
+    if g_seq != r_seq:
+        report.append(f"  FAIL record order: golden={g_seq} replacement={r_seq}")
+        ok = False
+    else:
+        report.append("  PASS record order: banner -> Command line -> RAM map header"
+                      " -> BIOS-e820 table on both sides")
+    return ok
+
+
+# --------------------------------------------------------------------------
 # comparison
 # --------------------------------------------------------------------------
-def compare(golden_text, repl_text, prefix, golden_meta=None, repl_meta=None):
+def compare(golden_text, repl_text, prefix, golden_meta=None, repl_meta=None,
+            golden_bytes=None, repl_bytes=None):
     """Run all checks; return (ok, report_lines)."""
     report = []
     ok = True
@@ -235,7 +523,9 @@ def compare(golden_text, repl_text, prefix, golden_meta=None, repl_meta=None):
         report.append("[1] conditions equivalence: SKIPPED (meta not supplied)")
 
     g_entries, g_gaps, g_cmdline, g_header = parse_golden(golden_text)
-    r_entries, r_count, r_cmdline = parse_replacement(repl_text, prefix)
+    mode, r_entries, r_count, r_cmdline = parse_replacement(repl_text, prefix)
+    report.append(f"[mode] replacement capture format: {mode}"
+                  f" ({'legacy raw entries' if mode == 'raw' else 'baseline protocol lines'})")
 
     # 2. command line echo
     report.append("[2] command-line echo:")
@@ -243,7 +533,7 @@ def compare(golden_text, repl_text, prefix, golden_meta=None, repl_meta=None):
         report.append("  FAIL golden: no 'Command line:' line found")
         ok = False
     elif r_cmdline is None:
-        report.append("  FAIL replacement: no 'cmdline=' line found")
+        report.append("  FAIL replacement: no cmdline line found (raw or protocol form)")
         ok = False
     elif g_cmdline == r_cmdline:
         report.append(f"  PASS cmdline: {g_cmdline!r}")
@@ -256,14 +546,18 @@ def compare(golden_text, repl_text, prefix, golden_meta=None, repl_meta=None):
     if not g_header:
         report.append("  FAIL golden: 'BIOS-provided physical RAM map:' header absent")
         ok = False
-    if r_count is None:
-        report.append("  FAIL replacement: no 'e820 entries=' line found")
-        ok = False
-    elif r_count != len(r_entries):
-        report.append(
-            f"  FAIL replacement: entries field={r_count} but {len(r_entries)} e820[N] lines"
-        )
-        ok = False
+    if mode == "raw":
+        if r_count is None:
+            report.append("  FAIL replacement: no 'e820 entries=' line found")
+            ok = False
+        elif r_count != len(r_entries):
+            report.append(
+                f"  FAIL replacement: entries field={r_count} but {len(r_entries)} e820[N] lines"
+            )
+            ok = False
+    else:
+        report.append("  note: protocol mode has no explicit count field;"
+                      " count equality is checked against the golden mem-line count")
     if len(g_entries) != len(r_entries):
         report.append(
             f"  FAIL counts: golden mem lines={len(g_entries)} replacement entries={len(r_entries)}"
@@ -277,14 +571,13 @@ def compare(golden_text, repl_text, prefix, golden_meta=None, repl_meta=None):
     mismatches = 0
     for i in range(min(len(g_entries), len(r_entries))):
         gs, ge, gname = g_entries[i]
-        _, rbase, rsize, rtype, rname = r_entries[i]
-        rend = rbase + rsize - 1
+        rbase_end, rend, rtype, rname = r_entries[i]
         gtype = type_name_to_num(gname)
         probs = []
-        if gs != rbase:
-            probs.append(f"start golden=0x{gs:x} repl=0x{rbase:x}")
+        if gs != rbase_end:
+            probs.append(f"start golden=0x{gs:x} repl=0x{rbase_end:x}")
         if ge != rend:
-            probs.append(f"end golden=0x{ge:x} repl=0x{rend:x} (size=0x{rsize:x})")
+            probs.append(f"end golden=0x{ge:x} repl=0x{rend:x}")
         if gtype is None:
             probs.append(f"type golden name unrecognized: {gname!r}")
         elif gtype != rtype:
@@ -295,7 +588,7 @@ def compare(golden_text, repl_text, prefix, golden_meta=None, repl_meta=None):
         if probs:
             mismatches += 1
             report.append(f"  FAIL entry[{i}]: " + "; ".join(probs))
-    if mismatches == 0 and len(g_entries) == len(r_entries):
+    if mismatches == 0 and len(g_entries) == len(r_entries) and g_entries:
         report.append(f"  PASS all {len(g_entries)} entries match (start/end/type)")
     elif mismatches:
         ok = False
@@ -303,7 +596,7 @@ def compare(golden_text, repl_text, prefix, golden_meta=None, repl_meta=None):
     # 5. gap sequences (derived identically on both sides)
     report.append("[5] e820 gap sequences (e820__print_table semantics):")
     r_gaps, r_ooo = derive_gaps(
-        [(b, b + s) for (_, b, s, _, _) in r_entries]
+        [(s, e + 1) for (s, e, _, _) in r_entries]
     )
     g_gaps_derived, g_ooo = derive_gaps(
         [(s, e + 1) for (s, e, _) in g_entries]
@@ -325,6 +618,13 @@ def compare(golden_text, repl_text, prefix, golden_meta=None, repl_meta=None):
     else:
         report.append(f"  PASS gaps: {len(r_gaps)} gap ranges identical")
 
+    # 6. strict line protocol (byte-exact; needs raw bytes for CRLF)
+    if golden_bytes is not None and repl_bytes is not None:
+        if not check_line_protocol(golden_bytes, repl_bytes, report, mode=mode):
+            ok = False
+    else:
+        report.append("[6] line protocol: SKIPPED (raw bytes not supplied)")
+
     verdict = "DIFF-PASS" if ok else "DIFF-FAIL"
     report.append("")
     report.append(f"VERDICT: {verdict}")
@@ -332,17 +632,34 @@ def compare(golden_text, repl_text, prefix, golden_meta=None, repl_meta=None):
 
 
 # --------------------------------------------------------------------------
-# self-test: parser + comparison round-trip without a boot
+# self-test: parser + comparison round-trips without a boot
 # --------------------------------------------------------------------------
+def _synth_protocol_replacement(gbytes: bytes, release=b"7.3.9",
+                                byhost=b"ferrinux@testhost",
+                                compiler=b"rustc 0.0-test", version=b"#1 test-ts"):
+    """Synthesize an M-B.3-format replacement capture from the golden's
+    protocol subset (banner metadata replaced; other lines byte-copied)."""
+    g_records, err = golden_protocol_subset(gbytes)
+    assert err is None, err
+    out = []
+    for kind, body in g_records:
+        if kind == "banner":
+            body = (b"Linux version " + release + b" (" + byhost + b") ("
+                    + compiler + b") " + version)
+        out.append(b"[    0.000000] " + body + b"\r\n")
+    out.append(b"FERRINUX-MB3: done, requesting orderly shutdown\n")
+    return b"".join(out)
+
+
 def self_test():
-    """Round-trip test using the real golden e820 block (if present) plus a
-    synthesized replacement log; also verifies that a truncated size (the
-    M-B.1 defect class) is caught."""
+    """Round-trip tests using the real golden log (if present): legacy raw
+    mode, protocol mode, strict byte-exact checks, and defect injection."""
     golden_path = Path(__file__).resolve().parents[2] / "tests/golden/reference-defconfig-boot.log"
     if not golden_path.exists():
         print(f"self-test: golden log not found at {golden_path}; skipping")
         return 0
-    gtext = golden_path.read_text(errors="replace")
+    gbytes = golden_path.read_bytes()
+    gtext = gbytes.decode("utf-8", errors="replace")
     g_entries, g_gaps, g_cmdline, g_header = parse_golden(gtext)
     assert g_header, "golden: RAM map header not found"
     assert g_cmdline is not None, "golden: 'Command line:' not found"
@@ -350,7 +667,7 @@ def self_test():
     print(f"self-test: golden parsed: {len(g_entries)} mem entries, {len(g_gaps)} gaps, "
           f"cmdline={g_cmdline!r}")
 
-    # synthesize a replacement log from the golden entries (correct behavior)
+    # ---- legacy raw mode (M-B.1/M-B.2 capture format) ----
     prefix = "FERRINUX-MB2"
     lines = [f"{prefix}: e820 entries={len(g_entries)}"]
     for i, (s, e, name) in enumerate(g_entries):
@@ -365,10 +682,10 @@ def self_test():
     rtext = "\n".join(lines) + "\n"
 
     ok, report = compare(gtext, rtext, prefix)
-    assert ok, "self-test: correct round-trip must PASS:\n" + "\n".join(report)
-    print("self-test: correct round-trip -> DIFF-PASS (as expected)")
+    assert ok, "self-test: correct raw-mode round-trip must PASS:\n" + "\n".join(report)
+    print("self-test: raw-mode round-trip -> DIFF-PASS (as expected)")
 
-    # defect injection 1: truncate a 64-bit size to 32 bits (M-B.1 class)
+    # defect injection 1: truncate a 64-bit size to 32 bits (M-B.1 defect class)
     big = [i for i, (s, e, _) in enumerate(g_entries) if (e - s + 1) > 0xFFFFFFFF]
     if big:
         i = big[0]
@@ -399,6 +716,64 @@ def self_test():
     assert not ok4, "self-test: cmdline mismatch must be caught"
     print("self-test: cmdline mismatch -> DIFF-FAIL (caught, as expected)")
 
+    # ---- protocol mode (M-B.3 format) + strict byte-exact checks ----
+    rbytes = _synth_protocol_replacement(gbytes)
+    ok5, report5 = compare(gtext, rbytes.decode(), "FERRINUX-MB3",
+                           golden_bytes=gbytes, repl_bytes=rbytes)
+    assert ok5, "self-test: correct protocol-mode round-trip must PASS:\n" + "\n".join(report5)
+    print("self-test: protocol-mode round-trip -> DIFF-PASS (as expected;"
+          " banner metadata normalized, e820/cmdline byte-exact)")
+
+    # defect injection 4: banner version identity mismatch
+    rbytes_bad = _synth_protocol_replacement(gbytes, release=b"7.3.8")
+    ok6, _ = compare(gtext, rbytes_bad.decode(), "FERRINUX-MB3",
+                     golden_bytes=gbytes, repl_bytes=rbytes_bad)
+    assert not ok6, "self-test: banner version mismatch must be caught"
+    print("self-test: banner version mismatch -> DIFF-FAIL (caught, as expected)")
+
+    # defect injection 5: LF instead of CRLF on one e820 line
+    idx = rbytes.find(b"BIOS-e820: [mem")
+    assert idx != -1
+    rbytes_lf = rbytes[:idx] + rbytes[idx:].replace(b"\r\n", b"\n", 1)
+    ok7, _ = compare(gtext, rbytes_lf.decode(), "FERRINUX-MB3",
+                     golden_bytes=gbytes, repl_bytes=rbytes_lf)
+    assert not ok7, "self-test: missing CRLF must be caught"
+    print("self-test: missing CRLF on one line -> DIFF-FAIL (caught, as expected)")
+
+    # defect injection 6: one e820 protocol line altered (spacing)
+    rbytes_sp = rbytes.replace(b"]  System RAM", b"] System RAM", 1)
+    assert rbytes_sp != rbytes, "self-test: spacing fixture not applied"
+    ok8, _ = compare(gtext, rbytes_sp.decode(), "FERRINUX-MB3",
+                     golden_bytes=gbytes, repl_bytes=rbytes_sp)
+    assert not ok8, "self-test: altered e820 line must be caught"
+    print("self-test: altered e820 spacing -> DIFF-FAIL (caught, as expected)")
+
+    # defect injection 7: CR-only record terminators — the M-B.3 initial
+    # ConsoleOut bug class (records ending CR-without-LF collapse the
+    # protocol block onto one line). Text-mode search still finds the
+    # e820 content (mode=protocol), but no line-start records exist:
+    # the masking guard in [6] must FAIL, not SKIP.
+    g_records2, err2 = golden_protocol_subset(gbytes)
+    assert err2 is None
+    parts = []
+    for kind, body in g_records2:
+        if kind == "banner":
+            body = b"Linux version 7.3.9 (ferrinux@testhost) (rustc 0.0-test) #1 test-ts"
+        parts.append(b"[    0.000000] " + body + b"\r")
+    rbytes_cr = (b"Booting from ROM..\x1b[c" + b"".join(parts)
+                 + b"FERRINUX-MB3: done\n")
+    ok9, report9 = compare(gtext, rbytes_cr.decode(errors="replace"), "FERRINUX-MB3",
+                           golden_bytes=gbytes, repl_bytes=rbytes_cr)
+    assert not ok9, "self-test: CR-only terminators must be caught:\n" + "\n".join(report9)
+    # The CR-only block collapses onto the firmware-joined first line:
+    # either the zero-record masking guard fires, or the collapsed body
+    # fails the banner/cmdline/header count+content checks. Either way
+    # the [6] section must report FAIL.
+    assert any(("terminator mismatch" in l) or l.startswith("  FAIL")
+               for l in report9), "self-test: expected FAIL diagnostics"
+    print("self-test: CR-only terminators (masking class) -> DIFF-FAIL"
+          " (caught, as expected)")
+
     print("self-test: ALL OK")
     return 0
 
@@ -409,7 +784,8 @@ def main():
     ap.add_argument("--golden", help="golden (baseline) log")
     ap.add_argument("--replacement", help="replacement log")
     ap.add_argument("--prefix", default="FERRINUX-MB2",
-                    help="replacement log line prefix (default FERRINUX-MB2)")
+                    help="legacy raw-mode line prefix (default FERRINUX-MB2;"
+                         " irrelevant for protocol-mode captures)")
     ap.add_argument("--golden-meta", default=None)
     ap.add_argument("--replacement-meta", default=None)
     ap.add_argument("--report", default=None, help="also write the report to PATH")
@@ -442,6 +818,8 @@ def main():
         args.prefix,
         golden_meta,
         repl_meta,
+        golden_bytes=gpath.read_bytes(),
+        repl_bytes=rpath.read_bytes(),
     )
     out = "\n".join(report)
     print(out)

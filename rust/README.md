@@ -7,7 +7,7 @@
 | `Cargo.toml` | cargo workspace root | members + shared release profile |
 | `xtask/` | Rust bin (build tooling) | drives setup-block assembly, payload compilation, image assembly, verification, build records |
 | `boot-x86_64/` | assembly + linker script (**not** a cargo crate) | x86_64 setup block: bzImage header fields, real-mode entry, A20/e820/keyboard/IST BIOS sequences, protected-mode handoff (exception **E-001**, `docs/exceptions.md`) |
-| `kernel-x86-64/` | Rust crate (`x86_64-unknown-none`, no_std) | payload: 32-bit/64-bit entry stubs (inline asm), Rust early boot, serial console, zeropage observation |
+| `kernel-x86-64/` | Rust crate (`x86_64-unknown-none`, no_std) | payload: 32-bit/64-bit entry stubs (inline asm), Rust early boot, serial console, zeropage consumption, baseline early-output protocol (M-B.3). `src/build_info_gen.rs` is xtask-generated (true build metadata; gitignored) |
 | `build/` | intermediates (gitignored via root patterns) | setup.o/elf/bin, payload.bin |
 | `dist/` | outputs | `ferrinux-mb1-x86_64.bin` (boot-slice image lineage), build records `build-record*.json` (milestone captures pass `--record build-record-<milestone>.json` so earlier records stay frozen; default `build-record.json`) |
 
@@ -30,17 +30,19 @@ Toolchain (stable only, no nightly features):
 
 ```sh
 tools/qemu/run_kernel.sh --kernel rust/dist/ferrinux-mb1-x86_64.bin \
-  --tag ferrinux-mb2 --marker "FERRINUX-MB2: done" --timeout 60
+  --tag ferrinux-mb3 --marker "FERRINUX-MB3: done" --timeout 60
 ```
 
-Differential comparison against the golden capture (M-B.2 scope: command
-line + e820 memory map):
+Differential comparison against the golden capture (M-B.3 scope: early
+output protocol — banner / command line / e820 RAM map, byte-exact line
+structure; run with the golden's append `console=ttyS0 panic=-1` for
+condition equality):
 
 ```sh
 python3 tools/tests/compare_boot.py \
   --golden tests/golden/reference-defconfig-boot.log \
-  --replacement tests/golden/ferrinux-mb2-boot.log \
-  --prefix FERRINUX-MB2 --report <evidence>/report.txt
+  --replacement tests/golden/ferrinux-mb3-boot.log \
+  --report <evidence>/report.txt
 ```
 
 ## Design references

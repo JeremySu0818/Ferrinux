@@ -1,4 +1,4 @@
-// Ferrinux x86_64 kernel payload — M-B.1/M-B.2 boot slice.
+// Ferrinux x86_64 kernel payload — M-B.1..M-B.3 boot slice.
 //
 // Structure (docs/design/x86-boot-slice.md, exception E-001):
 //   - .entry32 (payload offset 0, ABI-immutable): 32-bit protected mode
@@ -24,6 +24,21 @@
 // and here). The baseline kernel performs no hdr magic/version validation
 // (loader contract per Documentation/arch/x86/boot.rst); setup-block
 // integrity is checked in setup.S (setup_sig).
+//
+// M-B.3 (2026-12-17): early output protocol parity — the payload speaks
+// the baseline's early-boot console protocol for the slice's observable
+// surface (start_kernel order): Linux version banner (true build metadata
+// via xtask-injected build_info_gen.rs; identity decision: baseline
+// release 7.3.9), "Command line:", "BIOS-provided physical RAM map:" +
+// "BIOS-e820:" mem/gap table (e820__print_table semantics: gap synthesis,
+// %#018Lx ranges, baseline type names), the "[%5lu.%06lu] " time prefix
+// (ts 0.000000 — no timekeeping in this slice; every golden compared line
+// is 0.000000) and the 8250 console's CR-before-LF write semantics.
+// M-B.1/M-B.2 raw diagnostic lines are retired (evidence: their
+// captures); the completion marker remains (harness artifact, documented
+// deviation). The terminal-escape bursts in golden -nographic captures
+// are host-side chardev artifacts, NOT guest output
+// (docs/evidence/mb3-console-protocol-20261217/).
 //
 // Boot assembly syntax (empirically verified against rustc 1.99.1 on
 // 2026-12-17; probes + raw logs: tests/asm-syntax/):
@@ -315,44 +330,28 @@ fn put_hex(v: u64, digits: usize) {
     }
 }
 
-fn put_dec(v: u64) {
-    // no-alloc decimal output via a fixed 20-digit buffer on the stack
-    let mut buf = [0u8; 20];
-    if v == 0 {
-        serial_putc(b'0');
-        return;
-    }
-    let mut i = buf.len();
-    let mut x = v;
-    while x > 0 && i > 0 {
-        i -= 1;
-        buf[i] = b'0' + (x % 10) as u8;
-        x /= 10;
-    }
-    serial_puts(unsafe { core::str::from_utf8_unchecked(&buf[i..]) });
-}
-
-// ---- zeropage consumption (M-B.2) ----
+// ---- zeropage consumption (M-B.2/M-B.3) ----
 // Absolute zeropage offsets: struct boot_params (uapi/asm/bootparam.h)
 // starts at the base passed in %rsi by the setup block handoff; hdr
 // (struct setup_header) sits at 0x1f1, so hdr fields = 0x1f1 + offset-
-// within-struct. Offsets re-verified against the frozen v7.3.9 tree on
-// 2026-12-17 (bootparam.h:117-163).
+// within-struct. Full verified offset table (bootparam.h:117-163,
+// re-verified against the frozen v7.3.9 tree on 2026-12-17):
+//   0x0c0 ext_ramdisk_image   0x0c4 ext_ramdisk_size
+//   0x0c8 ext_cmd_line_ptr    0x1e0 alt_mem_k
+//   0x1e8 e820_entries        0x1eb kbd_status
+//   0x1ef sentinel            0x206 hdr.version
+//   0x210 hdr.type_of_loader  0x211 hdr.loadflags
+//   0x218 hdr.ramdisk_image   0x21c hdr.ramdisk_size
+//   0x228 hdr.cmd_line_ptr    0x238 hdr.cmdline_size
+//   0x2d0 e820_table
+// The constants below are the subset this slice consumes; later
+// milestones re-add theirs from this table (retired M-B.2 diagnostic
+// consumers: hdr facts, ramdisk, legacy-mem lines).
 
-const ZP_EXT_RAMDISK_IMAGE: usize = 0x0c0; // bootparam.h:128
-const ZP_EXT_RAMDISK_SIZE: usize = 0x0c4;  // bootparam.h:129
 const ZP_EXT_CMD_LINE_PTR: usize = 0x0c8;  // bootparam.h:130
-const ZP_ALT_MEM_K: usize = 0x1e0;         // bootparam.h:135
 const ZP_E820_ENTRIES: usize = 0x1e8;      // bootparam.h:137
-const ZP_KBD_STATUS: usize = 0x1eb;        // bootparam.h:140
 const ZP_SENTINEL: usize = 0x1ef;          // bootparam.h:143-154
-const ZP_HDR_VERSION: usize = 0x206;       // hdr+0x15
-const ZP_TYPE_OF_LOADER: usize = 0x210;    // hdr+0x1f
-const ZP_LOADFLAGS: usize = 0x211;         // hdr+0x20
-const ZP_RAMDISK_IMAGE: usize = 0x218;     // hdr+0x27
-const ZP_RAMDISK_SIZE: usize = 0x21c;      // hdr+0x2b
 const ZP_CMD_LINE_PTR: usize = 0x228;      // hdr+0x37
-const ZP_CMDLINE_SIZE: usize = 0x238;      // hdr+0x47
 const ZP_E820_TABLE: usize = 0x2d0;        // bootparam.h:159
 
 // Packed 20-byte e820 entries: table region 0x2d0..0xcd0 = 128 * 20
@@ -399,18 +398,6 @@ unsafe fn rd64(a: usize) -> u64 {
     (a as *const u64).read_volatile()
 }
 
-fn print_cstr_at(addr: usize, max: usize) {
-    let mut off = 0;
-    while off < max {
-        let c = unsafe { rd8(addr + off) };
-        if c == 0 {
-            break;
-        }
-        serial_putc(c);
-        off += 1;
-    }
-}
-
 // UART drain before exiting (mirrors tests/initramfs/init.rs rationale:
 // QEMU exit can truncate pending chardev output; observed in the first
 // golden capture). Bounded waits.
@@ -438,138 +425,265 @@ fn halt_forever() -> ! {
 }
 
 // ===========================================================================
+// Baseline early output protocol (M-B.3)
+// ===========================================================================
+//
+// The baseline delivers early-boot messages as printk records replayed to
+// the registered console (console=ttyS0 -> 8250 driver console). The
+// observable protocol elements (verified against v7.3.9 + the golden
+// capture; see docs/design/x86-boot-slice.md M-B.3):
+//
+//   - record prefix "[%5lu.%06lu] " (printk.c print_time :1355-1360;
+//     info_print_prefix :1376-1394 appends one space when the time prefix
+//     is active; CONFIG_PRINTK_TIME=y in the reference defconfig). Every
+//     message of this slice is early (no timekeeping yet): ts = 0.000000,
+//     matching the golden capture's compared lines.
+//   - CRLF: the console write layer emits '\r' before each '\n' unless
+//     the previous character written was '\r' (8250_port.c
+//     __serial8250_console_fifo_write cr_sent state machine; the golden
+//     capture's kernel lines end CRLF).
+//   - message sequence (init/main.c start_kernel order): Linux version
+//     banner (main.c:1021 pr_notice("%s", linux_banner); format
+//     init/version-timestamp.c:24-26), "Command line: %s" (setup.c:909),
+//     "BIOS-provided physical RAM map:" (e820.c e820__memory_setup), then
+//     the "BIOS-e820: [mem/gap ...]" table (e820.c e820__print_table).
+//
+// Build metadata (banner fields) comes from src/build_info_gen.rs,
+// generated by xtask with the TRUE build environment (rustc dep-info
+// tracks the include!). A build.rs was rejected: RUSTFLAGS carries
+// -C link-arg=-T<link.ld>, which would corrupt the host build script's
+// own link step.
+
+include!("build_info_gen.rs");
+
+/// Version identity (recorded decision, docs/design/x86-boot-slice.md):
+/// the replacement claims the baseline release identity (the uname-
+/// visible ABI contract); build metadata fields report the true build.
+const UTS_RELEASE_IDENTITY: &str = "7.3.9";
+
+/// Console output with the baseline 8250 console write semantics
+/// (8250_port.c __serial8250_console_fifo_write): '\r' before each '\n'
+/// unless the previous character written was '\r' (cr_sent).
+struct ConsoleOut {
+    cr_sent: bool,
+}
+
+impl ConsoleOut {
+    fn byte(&mut self, b: u8) {
+        self.bytes(&[b]);
+    }
+
+    fn bytes(&mut self, s: &[u8]) {
+        // Exact mirror of the baseline state machine
+        // (8250_port.c __serial8250_console_fifo_write): on the CR-insert
+        // branch the source pointer does NOT advance — the '\n' itself is
+        // emitted on the next iteration (cr_sent now true, so the first
+        // condition is false). M-B.3 initial version consumed the byte
+        // here, dropping every LF (records terminated CR-only; the whole
+        // protocol block collapsed onto one log line — caught by the
+        // differential run, fixed 2026-12-17).
+        let mut i = 0;
+        while i < s.len() {
+            if s[i] == b'\n' && !self.cr_sent {
+                serial_putc(b'\r');
+                self.cr_sent = true;
+                // no advance: the '\n' emits next iteration
+            } else {
+                serial_putc(s[i]);
+                i += 1;
+                self.cr_sent = false;
+            }
+        }
+    }
+
+    /// Zero-padded lowercase hex, `digits` nibbles (baseline e820 ranges
+    /// use %#018Lx = "0x" + 16 nibbles = width 18 including the prefix).
+    fn hex(&mut self, v: u64, digits: usize) {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut i = digits;
+        while i > 0 {
+            i -= 1;
+            self.byte(HEX[((v >> (i * 4)) & 0xf) as usize]);
+        }
+    }
+
+    /// Right-aligned decimal in a `width`-wide field, space-padded
+    /// (printk "%*lu" semantics for the time prefix's seconds field).
+    fn dec_width(&mut self, v: u64, width: usize) {
+        let mut buf = [0u8; 20];
+        let mut i = buf.len();
+        if v == 0 {
+            i -= 1;
+            buf[i] = b'0';
+        } else {
+            let mut x = v;
+            while x > 0 && i > 0 {
+                i -= 1;
+                buf[i] = b'0' + (x % 10) as u8;
+                x /= 10;
+            }
+        }
+        let n = buf.len() - i;
+        for _ in n..width {
+            self.byte(b' ');
+        }
+        self.bytes(&buf[i..]);
+    }
+}
+
+/// One early-boot record in baseline format: time prefix + text + CRLF.
+/// The body streams through the same ConsoleOut state machine (the
+/// baseline hands prefix+text+newline to one console write call; no '\n'
+/// occurs before the record end, so streaming is byte-equivalent).
+fn record(text: impl FnOnce(&mut ConsoleOut)) {
+    let mut co = ConsoleOut { cr_sent: false };
+    co.byte(b'[');
+    co.dec_width(0, 5); // seconds, width 5 (ts = 0: no timekeeping yet)
+    co.byte(b'.');
+    co.hex(0, 6); // microseconds, zero-padded
+    co.byte(b']');
+    co.byte(b' ');
+    text(&mut co);
+    co.byte(b'\n');
+}
+
+// ===========================================================================
 // Rust entry
 // ===========================================================================
 
 #[no_mangle]
 pub extern "C" fn rust_main(zp: usize) -> ! {
     serial_init();
-    serial_puts("FERRINUX-MB2: rust entry (long mode) reached\n");
-
-    // zeropage location observed by the setup block handoff
-    serial_puts("FERRINUX-MB2: zeropage=0x");
-    put_hex(zp as u64, 8);
-    serial_putc(b'\n');
 
     // Zeropage sentinel (bootparam.h:143-154; sanitize trigger in
-    // bootparam_utils.h:35-90): a nonzero sentinel means a loader copied
-    // more than the documented setup_header portion into boot_params;
-    // the baseline's sanitize_boot_params() then rebuilds boot_params
-    // from a zeroed scratch, preserving only documented fields. Our
-    // zeropage is constructed by setup.S (clean zeroed bss + hdr copy
-    // only), so the sentinel must read 0. Anything else => fail loudly
-    // instead of consuming possibly-invalid parameters. Tracked
-    // deviation: the full sanitize rebuild needs a 4 KiB scratch region
-    // and lands with the memory slice (M-B.5).
+    // bootparam_utils.h:35-90): nonzero => a loader copied more than the
+    // documented setup_header portion into boot_params; the baseline's
+    // sanitize_boot_params() then rebuilds boot_params from a zeroed
+    // scratch, preserving only documented fields. Our zeropage is
+    // constructed by setup.S (clean zeroed bss + hdr copy only), so the
+    // sentinel must read 0. Anything else => fail loudly (raw line, NOT
+    // baseline protocol) instead of consuming possibly-invalid
+    // parameters. Tracked deviation: the full sanitize rebuild needs a
+    // 4 KiB scratch region and lands with the memory slice (M-B.5).
     let sentinel = unsafe { rd8(zp + ZP_SENTINEL) };
-    serial_puts("FERRINUX-MB2: sentinel=0x");
-    put_hex(sentinel as u64, 2);
     if sentinel != 0 {
+        serial_puts("FERRINUX-MB3: sentinel=0x");
+        put_hex(sentinel as u64, 2);
         serial_puts(" SET -- zeropage not clean; baseline would sanitize (bootparam_utils.h:51); halting\n");
         uart_drain();
         halt_forever()
-    } else {
-        serial_puts(" (clean)\n");
     }
 
-    // header facts (loader-patched values must be visible). No magic/
-    // version validation here: the baseline kernel performs none either
-    // (loader contract, Documentation/arch/x86/boot.rst); the version
-    // field is reported for the record.
-    unsafe {
-        serial_puts("FERRINUX-MB2: hdr protocol=0x");
-        put_hex(rd16(zp + ZP_HDR_VERSION) as u64, 4);
-        serial_puts(" type_of_loader=0x");
-        put_hex(rd8(zp + ZP_TYPE_OF_LOADER) as u64, 2);
-        serial_puts(" loadflags=0x");
-        put_hex(rd8(zp + ZP_LOADFLAGS) as u64, 2);
-        serial_putc(b'\n');
+    // No hdr magic/version validation: the baseline kernel performs none
+    // (loader contract, Documentation/arch/x86/boot.rst); setup-block
+    // integrity is checked in setup.S (setup_sig).
 
-        // Command line — baseline consumption semantics:
-        //   head64.c:185-192 get_cmd_line_ptr(): ptr = hdr.cmd_line_ptr
-        //   | (ext_cmd_line_ptr << 32); head64.c:207-211 copy_bootdata():
-        //   if ptr != 0, memcpy(boot_command_line, __va(ptr),
-        //   COMMAND_LINE_SIZE); printed NUL-terminated at setup.c:909
-        //   ("Command line: %s"). ptr == 0 => boot_command_line stays
-        //   zeroed => the baseline prints empty; mirrored here.
+    // Baseline early output protocol, start_kernel order (init/main.c:
+    // 1021 banner -> setup_arch -> setup.c:909 Command line ->
+    // setup.c:975 e820__memory_setup). The M-B.1/M-B.2 raw diagnostic
+    // lines are retired: their evidence lives in the M-B.1/M-B.2
+    // captures; this slice now speaks the baseline protocol (M-B.3).
+    unsafe {
+        // 1. Linux version banner. Format: init/version-timestamp.c:24-26
+        //    ("Linux version " UTS_RELEASE " (" BY "@" HOST ") ("
+        //    COMPILER ") " UTS_VERSION). True build metadata via
+        //    build_info_gen.rs (xtask-injected); migration-state UTS_VERSION:
+        //    "#1 <timestamp>" — no SMP/PREEMPT claims until those
+        //    subsystems land (design doc identity decision).
+        record(|co| {
+            co.bytes(b"Linux version ");
+            co.bytes(UTS_RELEASE_IDENTITY.as_bytes());
+            co.bytes(b" (");
+            co.bytes(COMPILE_BY.as_bytes());
+            co.bytes(b"@");
+            co.bytes(COMPILE_HOST.as_bytes());
+            co.bytes(b") (");
+            co.bytes(COMPILER.as_bytes());
+            co.bytes(b") #1 ");
+            co.bytes(BUILD_TIMESTAMP.as_bytes());
+        });
+
+        // 2. Command line (setup.c:909 "Command line: %s"). Consumption
+        //    per head64.c:185-211: ptr = hdr.cmd_line_ptr |
+        //    (ext_cmd_line_ptr << 32); bounded by COMMAND_LINE_SIZE;
+        //    NUL-terminated string prints like the baseline's %s;
+        //    ptr == 0 => boot_command_line stays zeroed => empty.
         let clp = rd32(zp + ZP_CMD_LINE_PTR) as u64
             | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32;
-        serial_puts("FERRINUX-MB2: cmdline-src ptr=0x");
-        put_hex(clp, 16);
-        serial_puts(" cmdline_size_field=");
-        put_dec(rd32(zp + ZP_CMDLINE_SIZE) as u64);
-        serial_puts(" ext_cmd_line_ptr=0x");
-        put_hex(rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64, 8);
-        serial_putc(b'\n');
-        serial_puts("FERRINUX-MB2: cmdline=");
-        if clp != 0 {
-            // Bound mirrors the baseline's COMMAND_LINE_SIZE copy width;
-            // a NUL-terminated string within it prints identically to
-            // setup.c:909's %s.
-            print_cstr_at(clp as usize, COMMAND_LINE_SIZE);
-        }
-        serial_putc(b'\n');
+        record(|co| {
+            co.bytes(b"Command line: ");
+            if clp != 0 {
+                let mut off = 0;
+                while off < COMMAND_LINE_SIZE {
+                    let c = rd8(clp as usize + off);
+                    if c == 0 {
+                        break;
+                    }
+                    co.byte(c);
+                    off += 1;
+                }
+            }
+        });
 
-        // Ramdisk — baseline consumption (setup.c:297-315
-        // get_ramdisk_image/get_ramdisk_size): hdr field OR
-        // (ext field << 32). The EFI fallback (phys_initrd_start) does
-        // not apply on the BIOS path.
-        let rimg = rd32(zp + ZP_RAMDISK_IMAGE) as u64
-            | (rd32(zp + ZP_EXT_RAMDISK_IMAGE) as u64) << 32;
-        let rsize = rd32(zp + ZP_RAMDISK_SIZE) as u64
-            | (rd32(zp + ZP_EXT_RAMDISK_SIZE) as u64) << 32;
-        serial_puts("FERRINUX-MB2: ramdisk=");
-        if rimg != 0 {
-            serial_puts("addr=0x");
-            put_hex(rimg, 16);
-            serial_puts(" size=");
-            put_dec(rsize);
-        } else {
-            serial_puts("none");
-        }
-        serial_putc(b'\n');
-
-        // legacy memory fields (e801 / 0x88 probes, keyboard status)
-        serial_puts("FERRINUX-MB2: alt_mem_k=");
-        put_dec(rd16(zp + ZP_ALT_MEM_K) as u64);
-        serial_puts(" kbd_status=0x");
-        put_hex(rd8(zp + ZP_KBD_STATUS) as u64, 2);
-        serial_putc(b'\n');
-
-        // e820 map at the packed 20-byte uapi stride. Raw entries are
-        // printed; the semantic comparison against the golden capture's
-        // processed "BIOS-e820:" lines (mem/gap synthesis per
-        // e820.c e820__print_table) is done by tools/tests/compare_boot.py.
+        // 3. RAM map: header (e820.c e820__memory_setup pr_info) then the
+        //    table (e820.c e820__print_table) at the packed 20-byte uapi
+        //    stride. Gap synthesis with range_end_prev starting at 0;
+        //    ranges %#018Lx = "0x" + 16 nibbles; type names per
+        //    e820_print_type (leading space after the format's trailing
+        //    space => two spaces before the name).
+        record(|co| co.bytes(b"BIOS-provided physical RAM map:"));
         let n = rd8(zp + ZP_E820_ENTRIES) as usize;
-        serial_puts("FERRINUX-MB2: e820 entries=");
-        put_dec(n as u64);
-        serial_putc(b'\n');
+        let mut range_end_prev: u64 = 0;
         let mut i = 0;
         while i < n && i < E820_MAX_ENTRIES {
             let base = rd64(zp + ZP_E820_TABLE + i * E820_ENTRY_SIZE);
             let size = rd64(zp + ZP_E820_TABLE + i * E820_ENTRY_SIZE + 8);
             let typ = rd32(zp + ZP_E820_TABLE + i * E820_ENTRY_SIZE + 16);
-            serial_puts("FERRINUX-MB2: e820[");
-            put_dec(i as u64);
-            serial_puts("] base=0x");
-            put_hex(base, 16);
-            serial_puts(" size=0x");
-            // Full 64-bit width: M-B.1's 8-digit mask truncated the
-            // top entry's 0x300000000 size to 0 (differential finding).
-            put_hex(size, 16);
-            serial_puts(" type=");
-            put_dec(typ as u64);
-            serial_putc(b' ');
-            match e820_type_name(typ) {
-                Some(name) => serial_puts(name),
-                None => put_dec(typ as u64), // baseline: " type %u"
+            let range_start = base;
+            let range_end = base.wrapping_add(size);
+            if range_start < range_end_prev {
+                // baseline: pr_info(FW_BUG "out of order E820 entry!\n");
+                // FW_BUG = "[Firmware Bug]: " (printk.h:109). Unreachable
+                // for an ordered firmware map; implemented for fidelity.
+                record(|co| co.bytes(b"[Firmware Bug]: out of order E820 entry!"));
             }
-            serial_putc(b'\n');
+            if range_start > range_end_prev {
+                let gs = range_end_prev;
+                let ge = range_start - 1;
+                record(|co| {
+                    co.bytes(b"BIOS-e820: [gap 0x");
+                    co.hex(gs, 16);
+                    co.bytes(b"-0x");
+                    co.hex(ge, 16);
+                    co.bytes(b"]");
+                });
+            }
+            let mend = range_end.wrapping_sub(1);
+            record(|co| {
+                co.bytes(b"BIOS-e820: [mem 0x");
+                co.hex(range_start, 16);
+                co.bytes(b"-0x");
+                co.hex(mend, 16);
+                co.bytes(b"] ");
+                co.byte(b' ');
+                match e820_type_name(typ) {
+                    Some(name) => co.bytes(name.as_bytes()),
+                    None => {
+                        // baseline fall-through: " type %u"
+                        co.bytes(b"type ");
+                        co.dec_width(typ as u64, 0);
+                    }
+                }
+            });
+            range_end_prev = range_end;
             i += 1;
         }
     }
 
-    serial_puts("FERRINUX-MB2: done, requesting orderly shutdown\n");
+    // Completion marker — harness artifact, NOT baseline protocol
+    // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;
+    // raw line, documented deviation).
+    serial_puts("FERRINUX-MB3: done, requesting orderly shutdown\n");
     uart_drain();
     unsafe { outb(ISA_DEBUG_EXIT_PORT, ISA_DEBUG_EXIT_VALUE) };
     // Fallback (isa-debug-exit absent): orderly poweroff is not available
@@ -579,7 +693,7 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
-    serial_puts("FERRINUX-MB2: PANIC\n");
+    serial_puts("FERRINUX-MB3: PANIC\n");
     let _ = info;
     halt_forever()
 }

@@ -233,9 +233,68 @@ splits this layer as asm interface code + `-m16` C logic. Decision:
 - **M-B.3** early console (16550 @ ttyS0 defaults) matching baseline early
   output protocol where observable; golden-comparison points defined in
   `tests/golden/` workflow.
+  — **ACHIEVED 2026-12-17 (diff-pass, strict byte-exact protocol)**: the
+  payload emits the baseline early-output protocol for the slice's
+  observable surface, in start_kernel order (init/main.c:1021 banner →
+  setup.c:909 Command line → setup.c:975/e820.c RAM map): Linux version
+  banner, `Command line: %s`, `BIOS-provided physical RAM map:` + the
+  `BIOS-e820: [mem/gap ...]` table (e820__print_table semantics: gap
+  synthesis with range_end_prev starting at 0, `%#018Lx` ranges,
+  e820_print_type names), the `[%5lu.%06lu] ` time prefix (printk.c
+  :1355-1360 + :1376-1394; ts 0.000000 — no timekeeping in this slice;
+  every golden compared line is 0.000000), and the 8250 console's
+  CR-before-LF write semantics (8250_port.c
+  __serial8250_console_fifo_write, mirrored state-machine-exact).
+  M-B.1/M-B.2 raw diagnostic lines retired (evidence: their captures);
+  the completion marker remains (harness artifact, documented
+  deviation). Comparison upgraded to byte-exact line-protocol checking
+  (compare_boot.py check [6] + masking guard + 9-check self-test).
+  Verdict **DIFF-PASS** vs the golden under its exact conditions:
+  image sha256 `dd4140367096388994294b989c01b39ff13550119b5907b39048aa25008a0789`
+  (record `rust/dist/build-record-mb3.json`); capture
+  `tests/golden/ferrinux-mb3-boot.log{,.meta}`; report
+  `docs/evidence/mb3-diff-20261217/report.txt`. Two payload/tool defects
+  found and fixed inside this unit (CR-only record terminators; tool
+  masking chain + firmware-join asymmetry) — narrative in the evidence
+  README. Escape-burst attribution (host-side chardev artifact, proven)
+  + capture-configuration independence (first 1782 bytes of the golden
+  kernel section identical across configurations):
+  `docs/evidence/mb3-console-protocol-20261217/`. Not claimed: messages
+  after the RAM-map block; console-registration timing structure (the
+  baseline replays a printk buffer to the registered 8250 console; the
+  payload writes directly — observably equivalent for this slice's
+  lines); baud-rate observability (chardev capture is baud-insensitive);
+  other machine configurations.
 - **M-B.4** compression decision + implementation (or documented deviation).
 - **M-B.5** handoff bridge: page tables/GDT/IDT/early allocator → memory
   slice (PLAN Phase 3.1).
+
+## Identity / build-metadata decisions (recorded 2026-12-17, M-B.3)
+
+- **Version identity**: the replacement claims the baseline release
+  identity — `Linux version 7.3.9 ...` banner, UTS_RELEASE `7.3.9`
+  (uname-visible ABI contract; consistent with the setup.S
+  kernel_version string decision). Payload const
+  `UTS_RELEASE_IDENTITY` in `rust/kernel-x86-64/src/main.rs`.
+- **Build metadata fields are TRUE, not baseline-copied**: by@host
+  (build user/host), compiler identification (`rustc <v>; setup-block:
+  gcc <v>, GNU ld <v>` — kernel logic is Rust; the setup block is the
+  E-001 assembly exception), and build timestamp (`LC_ALL=C date`,
+  matching the baseline UTS_VERSION timestamp style, init/Makefile:57).
+  Injected by xtask into `rust/kernel-x86-64/src/build_info_gen.rs`
+  (gitignored; regenerated every build; rustc dep-info tracks the
+  `include!`). A build.rs was rejected deliberately: RUSTFLAGS carries
+  `-C link-arg=-T<link.ld>`, which would corrupt the host build script's
+  own link step.
+- **Migration-state UTS_VERSION**: `#1 <timestamp>` — no SMP/PREEMPT
+  flags claimed until those subsystems land (the baseline defconfig
+  identity `#1 SMP PREEMPT_DYNAMIC <ts>` becomes claimable when SMP and
+  the preemption model exist; tracked here so the transition is a
+  deliberate decision, not drift).
+- **Comparison policy**: banner version identity compared exact;
+  metadata fields pattern-checked (per-build values — the baseline's own
+  rebuilds would differ; byte-comparing them would test the build
+  environment, not the kernel).
 
 ## Verification plan
 
