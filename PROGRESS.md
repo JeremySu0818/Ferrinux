@@ -784,11 +784,29 @@
     boot chain mm_core_init → memblock_free_all → mem_init [slice
     endpoint] → kmem_cache_init [SLUB entry, mm_init.c:2670]; the SLUB
     scope ~12.6K lines; the config pins; the open scope questions).
-    NEXT: M-B.13a — the slab era design analysis COMPLETE (the slice
-    depth + the decomposition — ALL scope depths required: the SLUB
-    core init + the allocation path + the real consumers, sequenced by
-    dependency; the v7.3.9 sheaves/pcs per-CPU layer; the reductions
-    single-CPU/node/no-memcg/no-debug).
+    M-B.13a design analysis RECORDED 2026-12-17 (design §3.12) — the
+    slab era (SLUB) roadmap: the boot chain (mm_core_init → memblock_
+    free_all → mem_init [slice endpoint] → kmem_cache_init [SLUB
+    entry] → kmem_cache_init_late → vfs_caches_init) + the SLICE
+    EXTENSION past mem_init; the architecture map (kmem_cache/slab/
+    the v7.3.9 NOVEL sheaf per-CPU layer [slab_sheaf objects[] LIFO +
+    slub_percpu_sheaves main/spare/rcu_free]/kmem_cache_node; the
+    alloc path alloc_from_pcs fast → ___slab_alloc slow → allocate_slab
+    → alloc_slab_page → BUDDY; the geometry calc_slab_order); THE
+    observable surface — the golden boot line `SLUB: HWalign=64,
+    Order=0-3, MinObjects=0, CPUs=4, Nodes=1` (VERIFIED in the
+    reference goldens — the payload differential target) + the alloc/
+    free behavior (oracle) + the consumers; the reductions (MEMCG/
+    FREELIST_RANDOM/HARDENED/SLUB_STATS unset, SLUB_DEBUG _ON unset,
+    single-threaded BSP, single node, kfence/SLAB_TINY unset); the
+    decomposition M-B.13a-f (analysis → core lib+init+"SLUB:" line →
+    sheaf+alloc/free → oracle → payload+boot matrix → consumers). The
+    6 open items recorded (the sheaf RCU machinery / slab merging /
+    sysfs scope / kmalloc index / SLUB_DEBUG boundary / consumer
+    geometry — each resolves by the subunit's chain reconstruction).
+    NEXT: M-B.13b — the SLUB core library (the data structures + the
+    slab geometry + the init chain kmem_cache_init + the "SLUB:" line;
+    the detailed chain reconstruction per the §3.12 decomposition).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -3237,6 +3255,54 @@ design analysis FIRST):
   authority). The decomposition proposal follows the M-B.11/M-B.12
   pattern (analysis → library → oracle differential → payload
   integration + boot matrix).
+
+### 2026-12-17 — M-B.13a design analysis RECORDED: the slab era (SLUB) roadmap (§3.12)
+
+The full M-B.13a design analysis (the initial recon above → the
+complete roadmap). Design §3.12. SLUB ~12.6K lines with v7.3.9's NOVEL
+sheaf-based per-CPU allocator — the largest subsystem since the boot
+protocol. The analysis is the ROADMAP (the per-subunit implementation
+does the detailed chain reconstruction).
+
+- **The boot chain + slice extension**: the slice ends at mem_init
+  (mm_init.c:2669); the baseline continues mm_core_init → kmem_cache_
+  init (:2670 — SLUB entry) → kmem_cache_init_late (main.c:1133) →
+  vfs_caches_init (main.c:1185). M-B.13 EXTENDS the slice past
+  mem_init; the SLUB init runs over the SEEDED buddy model (the slab
+  pages via alloc_slab_page → alloc_pages → buddy).
+- **The architecture**: kmem_cache (slab.h:240 — cpu_sheaves/size/
+  oo/sheaf_capacity/per_node) + slab (slab.h:116 — objects/counters) +
+  the v7.3.9 sheaf per-CPU layer (slab_sheaf objects[] LIFO +
+  slub_percpu_sheaves main/spare/rcu_free — slub.c:430-453) +
+  kmem_cache_node (partial lists). The alloc: kmem_cache_alloc →
+  slab_alloc_node (:4975) → alloc_from_pcs (:4833 FAST — sheaf pop) →
+  ___slab_alloc (:4539 SLOW — node partial → allocate_slab :3447 →
+  alloc_slab_page → BUDDY). The geometry: calc_slab_order (slub_min_
+  order 0 / slub_max_order PAGE_ALLOC_COSTLY_ORDER 3).
+- **THE observable surface** (the differential targets): the golden
+  boot line `SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=4, Nodes=1`
+  (VERIFIED in reference-defconfig-boot.log + reference-m256-boot.log —
+  the inputs: cache_line_size L1_CACHE_BYTES 64 / slub_min_order 0 /
+  slub_max_order 3 / slub_min_objects 0 / nr_cpu_ids 4 / nr_node_ids
+  1) — the payload differential target for the slice extension; + the
+  alloc/free behavior (oracle); + the consumers (vfs_caches_init).
+- **The reductions**: MEMCG/FREELIST_RANDOM/FREELIST_HARDENED/
+  SLUB_STATS unset; SLUB_DEBUG=y but _ON unset; SLAB_MERGE_DEFAULT=y;
+  SYSFS=y; single-threaded BSP (nr_cpu_ids=4 configured, BSP-local
+  state); single node; kfence/SLAB_TINY unset.
+- **The decomposition** (M-B.13a-f, dependency order — ALL scopes
+  required): a (analysis — this) / b (the core library: structures +
+  geometry + the init chain kmem_cache_init + the "SLUB:" line) / c
+  (the sheaf per-CPU + the alloc/free paths + the buddy interaction) /
+  d (the oracle differential) / e (the payload integration + the boot
+  matrix — the slice extension) / f (the consumers vfs_caches_init).
+  Refines per subunit (the M-B.11d-d pattern).
+- **The 6 open items** (resolve by the subunit's chain reconstruction —
+  recorded, NOT user questions): the sheaf refill/flush/RCU machinery
+  (the v7.3.9 novelty — deepest complexity); slab merging
+  (SLAB_MERGE_DEFAULT=y observability); the sysfs interface (kobj —
+  likely out of the boot slice); the kmalloc cache index table; the
+  SLUB_DEBUG compiled-but-off boundary; the consumer caches' geometry.
 
 ## Blockers / risks
 

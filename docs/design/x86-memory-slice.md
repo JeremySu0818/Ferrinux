@@ -2239,6 +2239,152 @@ unchanged.
    pageset + the model in `.bss`); the `.bss` zeroing disassembly-
    verified.
 
+### 3.12 M-B.13 — the slab era (SLUB): design analysis
+
+**Status: M-B.13a IN PROGRESS** — the initial scope recon is recorded
+(PROGRESS work log 2026-12-17); this section is the full design
+analysis (the architecture map + the slice scope + the reductions +
+the observable surface + the decomposition). SLUB is ~12.6K lines
+(mm/slub.c 10234 + mm/slab.h 962 + include/linux/slab.h 1461) with
+v7.3.9's NOVEL sheaf-based per-CPU allocator — the largest subsystem
+since the boot protocol. The design analysis is the ROADMAP; the
+per-subunit implementation does the detailed chain reconstruction
+(the M-B.11a/M-B.12a pattern, scaled to SLUB's size).
+
+1. **The boot chain + the slice extension**: the current slice ends
+   at `mem_init` (the Memory: print — mm_init.c:2669). The baseline
+   continues: `mm_core_init` (mm_init.c:2641) → `memblock_free_all`
+   (:2668 — the buddy, M-B.11b) → `mem_init` (:2669 — SLICE ENDPOINT)
+   → **`kmem_cache_init` (mm_init.c:2670 — SLUB's entry)** → ... →
+   `kmem_cache_init_late` (main.c:1133 — slab merge/sysfs/workqueue)
+   → `vfs_caches_init` (main.c:1185 — the dentry/inode/files/... caches).
+   **M-B.13 EXTENDS the slice past mem_init** into the slab init +
+   the consumers. The payload's boot slice grows: the SLUB init runs
+   over the SEEDED buddy model (the M-B.11d-d D21 handoff — the slab
+   pages come from buddy via `alloc_slab_page` → `alloc_pages`).
+
+2. **The architecture map** (the source recon):
+   - **`struct kmem_cache`** (slab.h:240): the cache descriptor —
+     `cpu_sheaves` (slub_percpu_sheaves __percpu — the v7.3.9 per-CPU
+     layer), `flags`, `size`/`object_size`/`offset`/`align` (the object
+     geometry), `sheaf_capacity`, `oo`/`min` (kmem_cache_order_objects
+     — the slab order), `allocflags` (gfp), `refcount`, `ctor`, `name`,
+     `list`, `kobj` (sysfs), `per_node[MAX_NUMNODES]`
+     (kmem_cache_per_node_ptrs), `cpu_stats` (SLUB_STATS unset).
+   - **`struct slab`** (slab.h:116): the slab descriptor — `objects`
+     (the object count), `counters` (frozen/inuse/flags), `slab_cache`.
+   - **The sheaf per-CPU layer** (v7.3.9 NOVEL — slub.c:430-453):
+     `struct slab_sheaf` (the `objects[]` flexible array — the LIFO
+     object cache + `capacity`/`cache`/`size`); `struct
+     slub_percpu_sheaves` (per-CPU: `main` sheaf + `spare` + `rcu_free`
+     + `local_trylock_t lock`); the refill/flush machinery
+     (`refill_sheaf` :2877, `sheaf_flush_main` :2946,
+     `__pcs_replace_empty_main`, `__alloc_empty_sheaf` :2808).
+   - **`struct kmem_cache_node`** (slub.c:456): the per-node partial
+     list (`nr_partial`, `partial` list_head; SLUB_DEBUG `full`/
+     `nr_slabs`/`total_objects` — debug off by default).
+   - **The allocation path**: `kmem_cache_alloc` → `slab_alloc_node`
+     (slub.c:4975) → `slab_pre_alloc_hook` → `kfence_alloc` (kfence
+     unset) → `apply_strict_numa_policy` → **`alloc_from_pcs`
+     (:4833 — the per-CPU FAST path: trylock the sheaves, if
+     `main->size == 0` refill (`__pcs_replace_empty_main`), pop
+     `objects[size-1]` (LIFO), `size--`, unlock)** → if NULL,
+     **`___slab_alloc` (:4539 — the SLOW path: per-CPU partial → node
+     partial → `allocate_slab` :3447 → `alloc_slab_page` →
+     `alloc_pages` → BUDDY)** → `slab_post_alloc_hook` (memcg unset).
+   - **The deallocation path**: `kfree`/`kmem_cache_free` → the sheaf
+     push (per-CPU) OR the node partial (sheaf full / flush) →
+     `sheaf_flush_main` / `__sheaf_flush_main_batch` → the node lists.
+   - **The slab geometry**: `calc_slab_order` (slub.c:~7760) — the
+     order selection (`slub_min_order` 0, `slub_max_order` =
+     PAGE_ALLOC_COSTLY_ORDER 3 — SLUB_TINY unset); `oo_objects`/
+     `oo_order`; the object size/align/redzone (SLUB_DEBUG off).
+   - **The init chain** (`kmem_cache_init` slub.c:8741): the boot
+     caches (`create_boot_cache` kmem_cache_node + kmem_cache) →
+     `slab_state = PARTIAL` → `bootstrap` (switch boot→real caches) →
+     `setup_kmalloc_cache_index_table` + `create_kmalloc_caches` (the
+     kmalloc-* caches) → `bootstrap_kmalloc_sheaves` →
+     `init_freelist_randomization` (DISABLED) → `cpuhp_setup_state_
+     nocalls` → **`pr_info("SLUB: HWalign=%d, Order=%u-%u,
+     MinObjects=%u, CPUs=%u, Nodes=%u")`**.
+
+3. **The observable surface (THE differential targets)**:
+   - **THE boot line** (in the reference golden — verified):
+     `[ 0.079371] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=4,
+     Nodes=1`. The inputs: `cache_line_size()` = L1_CACHE_BYTES = 64
+     (L1_CACHE_SHIFT 6 — arch/x86/include/asm/cache.h:9);
+     `slub_min_order` 0 / `slub_max_order` 3 (PAGE_ALLOC_COSTLY_ORDER);
+     `slub_min_objects` 0; `nr_cpu_ids` 4 (the harness smp=4);
+     `nr_node_ids` 1 (single node). **This line is the payload
+     differential target** (the slice extension produces it).
+   - **The allocation/deallocation behavior**: the oracle differential
+     (the M-B.11c-c/M-B.12c pattern — hand-derivations FIRST, the
+     frozen fragments, the mirror byte-identical). The object
+     addresses, the slab orders, the per-CPU sheaf states, the node
+     partial lists — the observable allocation semantics.
+   - **The consumers** (vfs_caches_init): the dentry/inode/files/...
+     cache creation (the KMEM_CACHE macro) — the cache geometry +
+     the allocation behavior.
+
+4. **The reductions (the config pins + the boot slice)**:
+   - CONFIG_SLUB=y; **MEMCG unset** (no memcg hooks —
+     memcg_slab_post_alloc_hook / obj_exts dead); **SLAB_FREELIST_
+     RANDOM unset** (init_freelist_randomization no-op); **SLAB_
+     FREELIST_HARDENED unset** (no freelist pointer obfuscation);
+     **SLUB_STATS unset** (cpu_stats dead); **SLUB_DEBUG=y but
+     SLUB_DEBUG_ON unset** (the debug paths compiled, off by default —
+     red_zone/poison/check dead unless enabled); SLAB_MERGE_DEFAULT=y
+     (slab merging — observability TBD per subunit); SYSFS=y (the slab
+     sysfs interface — kobj; observability TBD — the sysfs emission is
+     likely out of the boot slice's scope).
+   - **Single-threaded BSP** (the early boot — the per-CPU sheaves are
+     per-CPU but the boot executes on the BSP; nr_cpu_ids=4 is the
+     CONFIGURED count, the per-CPU state is BSP-local in the slice).
+   - **Single node** (nr_node_ids=1 — the per_node[MAX_NUMNODES] +
+     kmem_cache_node reduce to node 0).
+   - **kfence unset** (kfence_alloc dead); **SLAB_TINY unset**
+     (slub_max_order = PAGE_ALLOC_COSTLY_ORDER 3).
+
+5. **The decomposition (the dependency order — ALL scopes required;
+   sequencing is the engineering decision)**:
+   - **M-B.13a** (this analysis): the architecture map + the scope +
+     the reductions + the observable surface + the decomposition.
+   - **M-B.13b**: the SLUB core library — the data structures
+     (kmem_cache, slab, sheaf, per-CPU, node) + the slab geometry
+     (calc_slab_order, oo, cache_line_size, the object size/align) +
+     the init chain (kmem_cache_init: boot caches, bootstrap, kmalloc
+     caches) + **the "SLUB:" line** (the first observable). The
+     detailed chain reconstruction (the create_boot_cache/bootstrap/
+     create_kmalloc_caches fragments).
+   - **M-B.13c**: the sheaf per-CPU allocator + the allocation path
+     (alloc_from_pcs fast, ___slab_alloc slow, allocate_slab →
+     alloc_slab_page → buddy) + the deallocation path (the sheaf push,
+     the node partial, the flush). The buddy interaction (the slab
+     pages from the seeded model).
+   - **M-B.13d**: the oracle differential (the M-B.11c-c/M-B.12c
+     pattern — the frozen SLUB fragments + the harness + the hand-
+     derivations + the mirror).
+   - **M-B.13e**: the payload integration + the boot matrix (the slice
+     extension past mem_init — the SLUB init over the seeded buddy
+     model + the "SLUB:" line differential + the boot matrix ×8).
+   - **M-B.13f**: the real consumers (vfs_caches_init — the
+     dentry/inode/files/... caches; the KMEM_CACHE geometry + the
+     allocation behavior).
+   - The decomposition REFINES per subunit (the M-B.11d-d pattern —
+     the sub-unit boundaries adjust to the source reality).
+
+6. **The open items (to resolve by source analysis per subunit —
+   recorded, NOT user questions)**: (1) the sheaf refill/flush/RCU
+   machinery's full chain (the v7.3.9 novelty — the deepest
+   complexity); (2) the slab merging (SLAB_MERGE_DEFAULT=y — the
+   boot-time observability + the merge semantics); (3) the sysfs
+   interface (kobj — likely out of the boot slice's scope; the cache
+   creation is, the sysfs emission may not be); (4) the kmalloc cache
+   index table + the kmalloc-* cache geometry; (5) the SLUB_DEBUG
+   compiled-but-off paths (the reduction boundary); (6) the consumer
+   caches' geometry (dentry/inode object sizes). Each resolves by the
+   subunit's chain reconstruction (the differential is the authority).
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)
