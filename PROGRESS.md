@@ -41,9 +41,15 @@
   geometry audit — all emitted section figures genuine.
   **M-B.5c addendum 2026-12-17: trim primitives C-oracle leg LANDED**
   (tools/oracle/e820/ extension — DIFF-PASS, 928 dump lines / 53
-  scenarios; no kernel code changed). Next: image
-  milestone (decompress-gz boot integration + reloc application, M-B.4
-  decision); M-B.5d IDT bridge deferred to Phase 3.2 (decision
+  scenarios; no kernel code changed). **M-B.6a (image milestone design
+  note) WRITTEN 2026-12-17** (`docs/design/x86-compressed-boot.md`):
+  baseline compressed-boot analysis line-verified (piggy format, gzip
+  rule, decompressor flow, extract_kernel/decompress_kernel/
+  handle_relocations/choose_random_location, INIT_SIZE formula
+  arithmetic-verified vs the reference build, reference header decode);
+  slice decisions D1-D12 + 12-item deviation ledger recorded. Next:
+  M-B.6b (stub crate + xtask compression/assembly), then M-B.6c
+  (verification); M-B.5d IDT bridge deferred to Phase 3.2 (decision
   recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
@@ -70,10 +76,12 @@
      M-B.5c future work: e820 trim C-oracle extension; relocate_initrd
      branch; brk/setup_data/bios/snb reservations; zone-unavailable/
      Initmem emission with the zone unit.
-  2. Image milestone (after M-B.5): decompress-gz boot integration
-     (mkpiggy/ZO_ geometry, bin+relocs decompression destination with
-     memory-map awareness, reloc application) + compression in the image
-     build (xtask-side host gzip — build tooling).
+  2. Image milestone (M-B.6): design note DONE (M-B.6a,
+     docs/design/x86-compressed-boot.md); NEXT: M-B.6b (stub crate
+     rust/decompress-boot + piggy generation + payload relink + xtask
+     compression/assembly/header patching + host tests), then M-B.6c
+     (boot verification: strict DIFF-PASS golden conditions + content
+     parity ×4 configs + uncompressed regression).
   3. Phase 1 remainder (later, when needed): cross-arch build feasibility
      probe (LLVM), baseline kselftest/KUnit capture into the harness.
 
@@ -744,6 +752,51 @@ changed** (host-side tooling + tests only; image remains
   + both dumps + provenance.json, 13 fragments).
 - **Not claimed**: table-full drops DURING trim operations (discipline
   above); any boot-side change (none needed — no kernel code touched).
+
+### 2026-12-17 — M-B.6a: image milestone design note (compressed boot)
+
+Evidence classes: design artifact (no impl/build/test claimed).
+
+- `docs/design/x86-compressed-boot.md` written per the slice rule
+  (baseline citations first, all line-verified against the frozen tree
+  this session): image composition (bzImage = pad4k(setup) || DECOMPRESSOR
+  image, boot/Makefile:64-69; decompressor linked at 0 PIE + rva()
+  convention); the kbuild bare-`vmlinux`-resolves-to-main-kernel fact
+  (settled with nm/size evidence: compressed/vmlinux.bin = 44,740,128 =
+  stripped MAIN kernel; voffset.h = main-kernel VAs); piggy format
+  (mkpiggy.c:40-67 — ilen = FULL file size because fread advances the
+  position; olen = trailing LE u32 ISIZE; reference nm values
+  z_input_len=15,395,950=file size, z_output_len=45,580,128=bin+relocs);
+  gzip rule (`-n -f -9`, Makefile.lib:339-340, trailer is gzip's own
+  CRC32+ISIZE); decompressor boot flow (head_64.S startup_32/64, %rbp
+  target incl. the !RELOCATABLE fixed-LOAD_PHYSICAL_ADDR shape :314-322,
+  init_size stack arithmetic :325-333, extract_kernel call + jmp *%rax
+  with %rsi=zp :466-480); extract_kernel full sequence (misc.c:407-536:
+  KASLR_FLAG clear, sanitize, console_init gating — early console silent
+  under golden conditions, PROVEN by the golden log + early_serial_
+  console.c:117-157); decompress_kernel/parse_elf/handle_relocations
+  (backward walk, trailing reloc table format, delta/map arithmetic,
+  !NEED_RELOCS no-op); kaslr choose_random_location (:864-910) + the
+  !RANDOMIZE_BASE empty stub (misc.h:104-115); error() hlt-loop shape;
+  INIT_SIZE formula (header.S:496-522) ARITHMETIC-VERIFIED against the
+  reference build (46,231,552 exact); reference header decode (payload_
+  offset/length = ZO_input_data/gz-size, pref_address = 0x1000000,
+  syssize = decompressor paras, handover/kernel_info = ZO offsets).
+- Slice decisions D1-D12: stub crate at 0x100000 reusing the M-B.1-proven
+  entry mechanics; deterministic destination = payload link base
+  (baseline's own !RELOCATABLE shape); payload relinked at 0x1000000
+  (PAYLOAD_BASE via link.ld DEFINED() ternary + xtask --defsym); flat
+  payload + constant entry offset 0x200 (64-bit ABI); handoff = the
+  64-bit boot protocol contract (entry64 verified self-contained);
+  stub mirrors sanitize + KASLR_FLAG clear only (D5 deferral records);
+  static stub stack; init_size per formula (unit-tested vs the reference
+  arithmetic); header fields D8 (pref_address deviation from setup.S:58-60
+  RESOLVED for this layout); piggy via generated include + global_asm
+  .incbin; host gzip = baseline invocation; error = silent hlt loop;
+  uncompressed variant preserved (--layout flag, regression differential).
+- Sub-units: M-B.6a (this note) / M-B.6b (impl + host tests) / M-B.6c
+  (boot verification ×4 configs + regression + evidence). 12-item
+  deviation ledger with triggers (§5).
 
 ## Blockers / risks
 
