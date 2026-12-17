@@ -3,7 +3,7 @@
 //! (arch/x86/kernel/setup.c:319-347) exercises in the baseline:
 //!
 //! - [`FreeRangesRev`] is a literal transcription of `__next_mem_range_rev`
-//!   (mm/memblock.c:1365-1440): the lockstep (idx_a, idx_b) state machine
+//!   (mm/memblock.c:1365-1441): the lockstep (idx_a, idx_b) state machine
 //!   over memory regions (descending) and the reservation-derived gaps
 //!   `r_start = idx_b ? regions_b[idx_b-1].end : 0`,
 //!   `r_end = idx_b < cnt_b ? regions_b[idx_b].base : PHYS_ADDR_MAX`
@@ -12,29 +12,29 @@
 //!   `(max(m_start, r_start), min(m_end, r_end))`, and the advance rule
 //!   `if (m_start >= r_start) idx_a--; else idx_b--;`. The yielded sequence
 //!   is the free ranges (memory minus reserved) in descending order.
-//!   `should_skip_region` (memblock.c:1207-1221) never skips in the slice
+//!   `should_skip_region` (memblock.c:1207-1246) never skips in the slice
 //!   (single node; `numa_valid_node(NUMA_NO_NODE)` false; no hotplug).
 //! - [`find_range_top_down`] mirrors `__memblock_find_range_top_down`
-//!   (memblock.c:264-291): clamp this_start/this_end to [start, end];
+//!   (memblock.c:269-291): clamp this_start/this_end to [start, end];
 //!   `if (this_end < size) continue;` (faithful: the C compares the CLAMPED
 //!   END ADDRESS against the SIZE — reproduced exactly, odd as it is);
 //!   `cand = round_down(this_end - size, align)` (round_down = `x & ~mask`,
 //!   include/linux/math.h:29-35, power-of-2 multiples only);
 //!   `if (cand >= this_start) return cand`; else 0.
 //! - [`find_in_range_node`] mirrors `memblock_find_in_range_node`
-//!   (memblock.c:308-329): the sentinel pump-up (:315-317) does not apply
+//!   (memblock.c:308-328): the sentinel pump-up (:314-316) does not apply
 //!   to the slice's caller (relocate passes a CONCRETE end, not
 //!   MEMBLOCK_ALLOC_ACCESSIBLE/NOLEAKTRACE — recorded); `start = max(start,
-//!   PAGE_SIZE)`, `end = max(start, end)` (:331-333); then TOP-DOWN because
+//!   PAGE_SIZE)`, `end = max(start, end)` (:319-320); then TOP-DOWN because
 //!   `memblock.bottom_up == false` is the ONLY writer in the kernel proper
 //!   (memblock.c:138 initializer; the only `memblock_set_bottom_up` callers
 //!   are the KUnit tests under tools/testing/memblock/ — verified by grep
 //!   over the frozen tree, 2026-12-17).
 //! - [`alloc_range`] mirrors `memblock_alloc_range_nid` (memblock.c:1559-1610)
-//!   for the slice's call shape (`memblock_phys_alloc_range`, :1624-1633 →
+//!   for the slice's call shape (`memblock_phys_alloc_range`, :1624-1634 →
 //!   NUMA_NO_NODE, exact_nid=false): flags = MEMBLOCK_NONE
-//!   (`choose_memblock_flags`, :180-189 — no KHO, no mirroring on QEMU);
-//!   the `!align` fallback sets align = SMP_CACHE_BYTES (:1580-1584; 64 =
+//!   (`choose_memblock_flags`, :180-187 — no KHO, no mirroring on QEMU);
+//!   the `!align` fallback sets align = SMP_CACHE_BYTES (:1578-1582; 64 =
 //!   reference defconfig CONFIG_X86_L1_CACHE_SHIFT=6, include/vdso/cache.h:8
 //!   SMP_CACHE_BYTES = L1_CACHE_BYTES = 1 << shift) — its `dump_stack()` is
 //!   NOT modeled (no unwinder in the slice; the branch is unreachable from
@@ -42,13 +42,13 @@
 //!   `__memblock_reserve(found, size, NUMA_NO_NODE, MEMBLOCK_RSRV_KERN)`
 //!   (:1587 → :1007-1016) = [`RegionList::add`] on the reserved list; a
 //!   failed reserve (NoRoom) falls through the NUMA fallback (skipped:
-//!   `numa_valid_node(NUMA_NO_NODE)` false, :1590-1595) and the MIRROR
-//!   retry (skipped: flags == MEMBLOCK_NONE, :1597-1601) and returns 0 —
+//!   `numa_valid_node(NUMA_NO_NODE)` false, :1590-1596) and the MIRROR
+//!   retry (skipped: flags == MEMBLOCK_NONE, :1598-1603) and returns 0 —
 //!   mirrored. `memblock_prep_allocation` (:1508-1532) = kmemleak (no-op
 //!   slice) + `accept_memory` (no-op without SEV/TDX — include/linux/mm.h:
 //!   5452-5458 stub; QEMU qemu64 harness; trigger = SEV unit) — nothing
 //!   observable. The `WARN_ON_ONCE(slab_is_available())` kzalloc fallback
-//!   (:1568-1575) is not modeled (early boot: slab never available here —
+//!   (:1572-1576) is not modeled (early boot: slab never available here —
 //!   recorded).
 //! - [`phys_free`] mirrors `memblock_phys_free` (memblock.c:988-1005) for
 //!   early boot (`!slab_is_available()`): `memblock_remove_range` on the
@@ -68,14 +68,14 @@ use crate::region::{Region, RegionList, PAGE_SIZE};
 use core::cmp::{max, min};
 
 /// `SMP_CACHE_BYTES` — the `!align` fallback of `memblock_alloc_range_nid`
-/// (memblock.c:1580-1584). x86: L1_CACHE_BYTES = 1 << CONFIG_X86_L1_CACHE_SHIFT
+/// (memblock.c:1578-1582). x86: L1_CACHE_BYTES = 1 << CONFIG_X86_L1_CACHE_SHIFT
 /// (include/vdso/cache.h:8); reference defconfig
 /// `/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z/.config`:
 /// CONFIG_X86_L1_CACHE_SHIFT=6 → 64.
 pub const SMP_CACHE_BYTES: u64 = 64;
 
 /// Descending free-range iterator — literal transcription of
-/// `__next_mem_range_rev` (memblock.c:1365-1440) for type_a = memory,
+/// `__next_mem_range_rev` (memblock.c:1365-1441) for type_a = memory,
 /// type_b = reserved (the `for_each_free_mem_range_reverse` shape;
 /// include/linux/memblock.h:357-360). Yields `(start, end)` exclusive-end
 /// free sub-ranges in DESCENDING order.
@@ -83,7 +83,7 @@ pub const SMP_CACHE_BYTES: u64 = 64;
 /// State mirrors the baseline's packed `*idx`: lower half idx_a (memory
 /// region index, `i64` so -1 is representable), upper half idx_b (gap
 /// index). First call initializes idx_a = cnt_a - 1, idx_b = cnt_b (the
-/// `*idx == ULLONG_MAX` branch, memblock.c:1374-1379).
+/// `*idx == ULLONG_MAX` branch, memblock.c:1375-1381).
 pub struct FreeRangesRev<'a> {
     mem: &'a RegionList,
     res: &'a RegionList,
@@ -111,13 +111,13 @@ impl<'a> Iterator for FreeRangesRev<'a> {
 
     fn next(&mut self) -> Option<(u64, u64)> {
         if !self.initialized {
-            // memblock.c:1374-1379 (*idx == ULLONG_MAX): idx_a = cnt_a - 1,
+            // memblock.c:1375-1381 (*idx == ULLONG_MAX): idx_a = cnt_a - 1,
             // idx_b = cnt_b (type_b != NULL in the free-range shape).
             self.idx_a = self.mem.cnt() as i64 - 1;
             self.idx_b = self.res.cnt() as i64;
             self.initialized = true;
         }
-        // for (; idx_a >= 0; idx_a--)   (memblock.c:1381)
+        // for (; idx_a >= 0; idx_a--)   (memblock.c:1383)
         while self.idx_a >= 0 {
             // The index is always in range here (initialized to cnt-1 and
             // only ever decremented from a valid region); the defensive
@@ -128,10 +128,10 @@ impl<'a> Iterator for FreeRangesRev<'a> {
             };
             let m_start = m.base;
             let m_end = m.end();
-            // should_skip_region (memblock.c:1394): never skips in the slice
-            // (single node, MEMBLOCK_NONE, no hotplug — memblock.c:1207-1221).
+            // should_skip_region (memblock.c:1390): never skips in the slice
+            // (single node, MEMBLOCK_NONE, no hotplug — memblock.c:1207-1246).
             //
-            // for (; idx_b >= 0; idx_b--)   (memblock.c:1403)
+            // for (; idx_b >= 0; idx_b--)   (memblock.c:1406)
             while self.idx_b >= 0 {
                 let idx_b = self.idx_b as usize;
                 // r_start = idx_b ? r[-1].base + r[-1].size : 0  (:1411)
@@ -157,7 +157,7 @@ impl<'a> Iterator for FreeRangesRev<'a> {
                 if m_end > r_start {
                     let out_start = max(m_start, r_start);
                     let out_end = min(m_end, r_end);
-                    // if (m_start >= r_start) idx_a--; else idx_b--;  (:1432-1435)
+                    // if (m_start >= r_start) idx_a--; else idx_b--;  (:1430-1433)
                     if m_start >= r_start {
                         self.idx_a -= 1;
                     } else {
@@ -176,11 +176,11 @@ impl<'a> Iterator for FreeRangesRev<'a> {
     }
 }
 
-/// `__memblock_find_range_top_down` (memblock.c:264-291): walk the free
+/// `__memblock_find_range_top_down` (memblock.c:269-291): walk the free
 /// ranges descending; clamp each to [start, end]; skip when the clamped end
 /// is below `size` (faithful C comparison — end ADDRESS vs SIZE); candidate
 /// = `round_down(this_end - size, align)`; accept when `cand >= this_start`.
-/// Returns 0 when no free range fits (memblock.c:289).
+/// Returns 0 when no free range fits (memblock.c:290).
 pub fn find_range_top_down(
     memory: &RegionList,
     reserved: &RegionList,
@@ -207,10 +207,10 @@ pub fn find_range_top_down(
     0
 }
 
-/// `memblock_find_in_range_node` (memblock.c:308-329) for the slice: the
-/// sentinel pump-up (:315-317) does not apply (the slice's caller passes a
+/// `memblock_find_in_range_node` (memblock.c:308-328) for the slice: the
+/// sentinel pump-up (:314-316) does not apply (the slice's caller passes a
 /// concrete end — recorded); `start = max(start, PAGE_SIZE)`,
-/// `end = max(start, end)` (:331-333); TOP-DOWN (memblock.bottom_up == false
+/// `end = max(start, end)` (:319-320); TOP-DOWN (memblock.bottom_up == false
 /// is the kernel-proper fact — memblock.c:138 + grep evidence, see module
 /// doc). `size`/`align` pass through.
 pub fn find_in_range_node(
@@ -226,7 +226,7 @@ pub fn find_in_range_node(
     find_range_top_down(memory, reserved, start, end, size, align)
 }
 
-/// `memblock_phys_alloc_range` → `memblock_alloc_range_nid` (memblock.c:1624-1633,
+/// `memblock_phys_alloc_range` → `memblock_alloc_range_nid` (memblock.c:1624-1634,
 /// 1559-1610) for the slice's call shape (NUMA_NO_NODE, exact_nid=false):
 /// find top-down in [start, end), then reserve the found range on the
 /// reserved list. Returns the physical address, or 0 on failure (no free
@@ -241,7 +241,7 @@ pub fn alloc_range(
     start: u64,
     end: u64,
 ) -> u64 {
-    // memblock.c:1580-1584: !align → dump_stack() [not modeled] +
+    // memblock.c:1578-1582: !align → dump_stack() [not modeled] +
     // align = SMP_CACHE_BYTES.
     let align = if align == 0 { SMP_CACHE_BYTES } else { align };
     let found = find_in_range_node(memory, reserved, size, align, start, end);
@@ -253,7 +253,7 @@ pub fn alloc_range(
             // memblock.c:1608 memblock_prep_allocation (:1508-1532): kmemleak
             // (no-op slice) + accept_memory (no-op without SEV/TDX —
             // include/linux/mm.h:5452-5458; QEMU qemu64) — nothing observable.
-            // NUMA fallback (:1590-1595) and MIRROR retry (:1597-1601) are
+            // NUMA fallback (:1590-1596) and MIRROR retry (:1598-1603) are
             // skipped for this call shape.
             return found;
         }
@@ -267,13 +267,16 @@ pub fn alloc_range(
 /// (`!slab_is_available()`, and the baseline's CONFIG_ARCH_KEEP_MEMBLOCK is
 /// off for the slice's flow): `memblock_remove_range(&memblock.reserved,
 /// base, size)` (:872-885) = [`RegionList::remove`] on the reserved list.
-/// The post-buddy `__free_reserved_area` branch is unreachable in the slice
-/// (no buddy — recorded). The baseline's return value (isolate -ENOMEM) is
-/// discarded by the caller (`reserve_initrd`, setup.c:389) — mirrored by
-/// the infallible signature; the fixed-array NoRoom bound is the recorded
-/// region.rs constraint.
+/// The baseline's return value (isolate's -ENOMEM) is DISCARDED by the
+/// caller (`reserve_initrd`, setup.c:389) — mirrored by the infallible
+/// signature here; a [`MemblockError::NoRoom`] from the fixed-array bound
+/// (recorded out-of-slice: the baseline would have resized via
+/// memblock_double_array) is discarded the same way — the slice's flows
+/// keep far below the bound (headroom discipline). The post-buddy
+/// `__free_reserved_area` branch is unreachable in the slice (no buddy —
+/// recorded).
 pub fn phys_free(reserved: &mut RegionList, base: u64, size: u64) {
-    reserved.remove(base, size);
+    let _ = reserved.remove(base, size);
 }
 
 /// Highest region end (exclusive) in `list`; 0 when empty. The payload's

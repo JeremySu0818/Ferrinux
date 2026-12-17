@@ -1,0 +1,303 @@
+{
+  "generated": "2026-12-17T04:55:58.240049+00:00",
+  "ref_tree": "/home/jeremy/ferrinux-ref/linux",
+  "baseline": "linux-stable-v7.3.9@d88db0afbbce",
+  "generator": "/home/jeremy/ferrinux/tools/oracle/initrd-relocate/generate_oracle.py",
+  "extraction": "anchor line -> first '{' -> brace-balanced end; pre_lines prepended for multi-line signatures",
+  "occurrence_selections": [
+    {
+      "label": "memblock_set_region_node",
+      "anchor_hits": 2,
+      "selected": 0
+    },
+    {
+      "label": "memblock_get_region_node",
+      "anchor_hits": 2,
+      "selected": 0
+    },
+    {
+      "label": "early_reserve_initrd",
+      "anchor_hits": 2,
+      "selected": 0
+    },
+    {
+      "label": "reserve_initrd",
+      "anchor_hits": 2,
+      "selected": 0
+    }
+  ],
+  "fragments": [
+    {
+      "label": "memblock_reserve",
+      "anchor": "int memblock_reserve(phys_addr_t base, phys_addr_t size)",
+      "source": "include/linux/memblock.h",
+      "start_line": 135,
+      "end_line": 138,
+      "sha256": "9d5f17105006c465914bc2919173a62c21db12e9c57d5516f808734625e73bac"
+    },
+    {
+      "label": "memblock_reserve_kern",
+      "anchor": "int memblock_reserve_kern(phys_addr_t base, phys_addr_t size)",
+      "source": "include/linux/memblock.h",
+      "start_line": 140,
+      "end_line": 143,
+      "sha256": "2611bb44747e8a58f4186a6b1023d33e5e8883970923eca9007fff8ef1bed721"
+    },
+    {
+      "label": "memblock_is_hotpluggable",
+      "anchor": "bool memblock_is_hotpluggable(struct memblock_region *m)",
+      "source": "include/linux/memblock.h",
+      "start_line": 279,
+      "end_line": 282,
+      "sha256": "f6db186b6a8a6b08a4b95b001827e0d274a44b27cca1073057c1919f18664c0c"
+    },
+    {
+      "label": "memblock_is_mirror",
+      "anchor": "bool memblock_is_mirror(struct memblock_region *m)",
+      "source": "include/linux/memblock.h",
+      "start_line": 284,
+      "end_line": 287,
+      "sha256": "9df360041949bcf472e722a4570d3428d58abfd1833330aa7e93a54f0b1c3d0c"
+    },
+    {
+      "label": "memblock_is_nomap",
+      "anchor": "bool memblock_is_nomap(struct memblock_region *m)",
+      "source": "include/linux/memblock.h",
+      "start_line": 289,
+      "end_line": 292,
+      "sha256": "1b0fb9a4746ed3a3558b1fb31b4328ad2ccceeb1a3fbd994607ca42e17de04bc"
+    },
+    {
+      "label": "memblock_is_driver_managed",
+      "anchor": "bool memblock_is_driver_managed(struct memblock_region *m)",
+      "source": "include/linux/memblock.h",
+      "start_line": 299,
+      "end_line": 302,
+      "sha256": "7c68e8275ed5b6102d7b9740683cb9ec3b38d747de237b1990b414a18840c6c6"
+    },
+    {
+      "label": "memblock_is_kho_scratch",
+      "anchor": "bool memblock_is_kho_scratch(struct memblock_region *m)",
+      "source": "include/linux/memblock.h",
+      "start_line": 304,
+      "end_line": 307,
+      "sha256": "bede828a4ea788d9dc325902c31ada869f54bb2aba655164940780bf249d7947"
+    },
+    {
+      "label": "memblock_set_region_node",
+      "anchor": "void memblock_set_region_node(struct memblock_region *r, int nid)",
+      "source": "include/linux/memblock.h",
+      "start_line": 366,
+      "end_line": 369,
+      "sha256": "9d72bd55349b35c35cd40173028a9c8321d78cddbe725c9dbfe17077c91a6401"
+    },
+    {
+      "label": "memblock_get_region_node",
+      "anchor": "int memblock_get_region_node(const struct memblock_region *r)",
+      "source": "include/linux/memblock.h",
+      "start_line": 371,
+      "end_line": 374,
+      "sha256": "638fc7fdb0ed1fc47cabc3ad935e0402d0391882c5a8f988d4d5fb9a88632d4c"
+    },
+    {
+      "label": "memblock_bottom_up",
+      "anchor": "bool memblock_bottom_up(void)",
+      "source": "include/linux/memblock.h",
+      "start_line": 482,
+      "end_line": 485,
+      "sha256": "4de80bf34329b8af0fdc13e6d63c2212bed44e2da4571ac8deb72279112fe7ca"
+    },
+    {
+      "label": "memblock_cap_size",
+      "anchor": "memblock_cap_size(phys_addr_t base, phys_addr_t *size)",
+      "source": "mm/memblock.c",
+      "start_line": 190,
+      "end_line": 193,
+      "sha256": "6030c09bdbc193166add6d18c37f7c898e78faa01b727f192b02782fc27c9fda"
+    },
+    {
+      "label": "choose_memblock_flags",
+      "anchor": "choose_memblock_flags(void)",
+      "source": "mm/memblock.c",
+      "start_line": 180,
+      "end_line": 187,
+      "sha256": "94e6fee73206cc4f6fde68c93d50c3948f620f52eb5e1073bdf922c9996dd463"
+    },
+    {
+      "label": "memblock_insert_region",
+      "anchor": "memblock_insert_region(struct memblock_type *type,",
+      "source": "mm/memblock.c",
+      "start_line": 576,
+      "end_line": 592,
+      "sha256": "954f05bf03c98a6beea8129fc780a137fd68f2598adf46e71a8e68171b4249e7"
+    },
+    {
+      "label": "memblock_merge_regions",
+      "anchor": "memblock_merge_regions(struct memblock_type *type,",
+      "source": "mm/memblock.c",
+      "start_line": 535,
+      "end_line": 562,
+      "sha256": "1fc50043fb9d0599c2d965c582cad8cc68d81a87c5cfc6e2c139a93dcd721754"
+    },
+    {
+      "label": "memblock_add_range",
+      "anchor": "memblock_add_range(struct memblock_type *type,",
+      "source": "mm/memblock.c",
+      "start_line": 610,
+      "end_line": 714,
+      "sha256": "23c845970d49c0933bcc2da99917230ac9609f2b13d8e09becd108632c226871"
+    },
+    {
+      "label": "memblock_remove_region",
+      "anchor": "memblock_remove_region(struct memblock_type *type, unsigned long r)",
+      "source": "mm/memblock.c",
+      "start_line": 364,
+      "end_line": 379,
+      "sha256": "9319ef706fd12e71eaee9da9c49088ca31c5342448ac4e977db10b25c0c40c98"
+    },
+    {
+      "label": "memblock_isolate_range",
+      "anchor": "memblock_isolate_range(struct memblock_type *type,",
+      "source": "mm/memblock.c",
+      "start_line": 812,
+      "end_line": 870,
+      "sha256": "da6a0438f167307b7a78e5fe0b22cf372c461d7a3f80158cdbb20d9c79215cf1"
+    },
+    {
+      "label": "memblock_remove_range",
+      "anchor": "memblock_remove_range(struct memblock_type *type,",
+      "source": "mm/memblock.c",
+      "start_line": 872,
+      "end_line": 885,
+      "sha256": "30bad5be9522bd69c4c873ebb2d451898c61f4e57a2ab3ebb4aede2550499ebf"
+    },
+    {
+      "label": "should_skip_region",
+      "anchor": "static bool should_skip_region(struct memblock_type *type,",
+      "source": "mm/memblock.c",
+      "start_line": 1207,
+      "end_line": 1246,
+      "sha256": "30cf2abe497dfeafe696c3d237ecde84100bf4f0fd3977a2b3d07a03e7ac9598"
+    },
+    {
+      "label": "__next_mem_range_rev",
+      "anchor": "__next_mem_range_rev(u64 *idx, int nid,",
+      "source": "mm/memblock.c",
+      "start_line": 1365,
+      "end_line": 1441,
+      "sha256": "3b996ceac5393ab413f0a208e5970424d742dba9375aafc28144aff5cbb83d41"
+    },
+    {
+      "label": "__memblock_find_range_top_down",
+      "anchor": "__memblock_find_range_top_down(phys_addr_t start",
+      "source": "mm/memblock.c",
+      "start_line": 269,
+      "end_line": 291,
+      "sha256": "ac3078f2f7d44f1c052c1e85a8933a120c964c8abc769fbea33eac974ef6df63"
+    },
+    {
+      "label": "memblock_find_in_range_node",
+      "anchor": "memblock_find_in_range_node(phys_addr_t size,",
+      "source": "mm/memblock.c",
+      "start_line": 308,
+      "end_line": 328,
+      "sha256": "fc8152238ece24bb6a5164fcbea2e770c48f51c14efa720c9fb3db5fe0b78cfe"
+    },
+    {
+      "label": "__memblock_reserve",
+      "anchor": "__memblock_reserve(phys_addr_t base, phys_addr_t size,",
+      "source": "mm/memblock.c",
+      "start_line": 1007,
+      "end_line": 1016,
+      "sha256": "33a2718dac25f8ccdbc6691fe61216bfd2bd877ec7c23b0ee7d389dc0880cb2d"
+    },
+    {
+      "label": "memblock_phys_free",
+      "anchor": "int __init_memblock memblock_phys_free(phys_addr_t base, phys_addr_t size)",
+      "source": "mm/memblock.c",
+      "start_line": 988,
+      "end_line": 1005,
+      "sha256": "306bbb2c7d64ecd1da67d1704b9027ae7ecc6154c3d4f8ddf40c2f0baa3d56ea"
+    },
+    {
+      "label": "memblock_add",
+      "anchor": "int __init_memblock memblock_add(phys_addr_t base, phys_addr_t size)",
+      "source": "mm/memblock.c",
+      "start_line": 751,
+      "end_line": 759,
+      "sha256": "824999886afac809f6be7d07f0dddc402119c838e609a08221e71597cf124612"
+    },
+    {
+      "label": "memblock_prep_allocation",
+      "anchor": "static void memblock_prep_allocation(phys_addr_t start, phys_addr_t size,",
+      "source": "mm/memblock.c",
+      "start_line": 1508,
+      "end_line": 1532,
+      "sha256": "d832b798395bbf0984f71a970e9ee629ff1ae92d02bf1f3b5f66fa542862ff34"
+    },
+    {
+      "label": "memblock_alloc_range_nid",
+      "anchor": "phys_addr_t __init memblock_alloc_range_nid(phys_addr_t size,",
+      "source": "mm/memblock.c",
+      "start_line": 1559,
+      "end_line": 1610,
+      "sha256": "d9068dfc987d9a4c00f498b12de795b045fdefdfa16d8151119aad44f2747b68"
+    },
+    {
+      "label": "memblock_phys_alloc_range",
+      "anchor": "phys_addr_t __init memblock_phys_alloc_range(phys_addr_t size,",
+      "source": "mm/memblock.c",
+      "start_line": 1624,
+      "end_line": 1634,
+      "sha256": "c97e31d51a3d1d1d4d226cff23d46a2ec91a8a8d017d63c8cadb8548e613df45"
+    },
+    {
+      "label": "get_ramdisk_image",
+      "anchor": "static u64 __init get_ramdisk_image(void)",
+      "source": "arch/x86/kernel/setup.c",
+      "start_line": 296,
+      "end_line": 306,
+      "sha256": "38fb4b9f08f2ffe93a06fff02cc410ee512f0839f61c94d28f48fdbdd1198778"
+    },
+    {
+      "label": "get_ramdisk_size",
+      "anchor": "static u64 __init get_ramdisk_size(void)",
+      "source": "arch/x86/kernel/setup.c",
+      "start_line": 307,
+      "end_line": 317,
+      "sha256": "c636e4c2f101e9acf86160d98043430e0f67c907bfe193aeeff9c151cc9f5229"
+    },
+    {
+      "label": "relocate_initrd",
+      "anchor": "static void __init relocate_initrd(void)",
+      "source": "arch/x86/kernel/setup.c",
+      "start_line": 319,
+      "end_line": 347,
+      "sha256": "c8ab9018664a1783cdd49fe9219a44e3d03c76e69c11b49d65afe5d956b79660"
+    },
+    {
+      "label": "pfn_range_is_mapped",
+      "anchor": "bool pfn_range_is_mapped(unsigned long start_pfn, unsigned long end_pfn)",
+      "source": "arch/x86/mm/init.c",
+      "start_line": 517,
+      "end_line": 527,
+      "sha256": "50e676337fc9dba068cbf6786ff664275044029e0dda340f4e2ccb51657b3efb"
+    },
+    {
+      "label": "early_reserve_initrd",
+      "anchor": "static void __init early_reserve_initrd(void)",
+      "source": "arch/x86/kernel/setup.c",
+      "start_line": 349,
+      "end_line": 361,
+      "sha256": "fe4f2d7a50bc142314558937047e71a54e20da4664df45826b208c947439984d"
+    },
+    {
+      "label": "reserve_initrd",
+      "anchor": "static void __init reserve_initrd(void)",
+      "source": "arch/x86/kernel/setup.c",
+      "start_line": 363,
+      "end_line": 390,
+      "sha256": "23b4975acfd0a0a379ad2facd629702c03e70dce70be47fd9ac693e4d6e02105"
+    }
+  ]
+}

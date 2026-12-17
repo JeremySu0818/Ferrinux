@@ -1,0 +1,68 @@
+== toolchain ==
+gcc (GCC) 16.2.1 20260810
+cargo 1.99.1 (5f94df478 2026-08-27)
+reference tree: /home/jeremy/ferrinux-ref/linux
+d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5
+== generate oracle fragments ==
+generated /home/jeremy/ferrinux/tools/oracle/initrd-relocate/out/oracle_generated.c: 34 fragments
+  memblock_reserve: include/linux/memblock.h:135-138 sha256=9d5f17105006c465
+  memblock_reserve_kern: include/linux/memblock.h:140-143 sha256=2611bb44747e8a58
+  memblock_is_hotpluggable: include/linux/memblock.h:279-282 sha256=f6db186b6a8a6b08
+  memblock_is_mirror: include/linux/memblock.h:284-287 sha256=9df360041949bcf4
+  memblock_is_nomap: include/linux/memblock.h:289-292 sha256=1b0fb9a4746ed3a3
+  memblock_is_driver_managed: include/linux/memblock.h:299-302 sha256=7c68e8275ed5b610
+  memblock_is_kho_scratch: include/linux/memblock.h:304-307 sha256=bede828a4ea788d9
+  memblock_set_region_node: include/linux/memblock.h:366-369 sha256=9d72bd55349b35c3
+  memblock_get_region_node: include/linux/memblock.h:371-374 sha256=638fc7fdb0ed1fc4
+  memblock_bottom_up: include/linux/memblock.h:482-485 sha256=4de80bf34329b8af
+  memblock_cap_size: mm/memblock.c:190-193 sha256=6030c09bdbc19316
+  choose_memblock_flags: mm/memblock.c:180-187 sha256=94e6fee73206cc4f
+  memblock_insert_region: mm/memblock.c:576-592 sha256=954f05bf03c98a6b
+  memblock_merge_regions: mm/memblock.c:535-562 sha256=1fc50043fb9d0599
+  memblock_add_range: mm/memblock.c:610-714 sha256=23c845970d49c093
+  memblock_remove_region: mm/memblock.c:364-379 sha256=9319ef706fd12e71
+  memblock_isolate_range: mm/memblock.c:812-870 sha256=da6a0438f167307b
+  memblock_remove_range: mm/memblock.c:872-885 sha256=30bad5be9522bd69
+  should_skip_region: mm/memblock.c:1207-1246 sha256=30cf2abe497dfeaf
+  __next_mem_range_rev: mm/memblock.c:1365-1441 sha256=3b996ceac5393ab4
+  __memblock_find_range_top_down: mm/memblock.c:269-291 sha256=ac3078f2f7d44f1c
+  memblock_find_in_range_node: mm/memblock.c:308-328 sha256=fc8152238ece24bb
+  __memblock_reserve: mm/memblock.c:1007-1016 sha256=33a2718dac25f8cc
+  memblock_phys_free: mm/memblock.c:988-1005 sha256=306bbb2c7d64ecd1
+  memblock_add: mm/memblock.c:751-759 sha256=824999886afac809
+  memblock_prep_allocation: mm/memblock.c:1508-1532 sha256=d832b798395bbf09
+  memblock_alloc_range_nid: mm/memblock.c:1559-1610 sha256=d9068dfc987d9a4c
+  memblock_phys_alloc_range: mm/memblock.c:1624-1634 sha256=c97e31d51a3d1d1d
+  get_ramdisk_image: arch/x86/kernel/setup.c:296-306 sha256=38fb4b9f08f2ffe9
+  get_ramdisk_size: arch/x86/kernel/setup.c:307-317 sha256=c636e4c2f101e9ac
+  relocate_initrd: arch/x86/kernel/setup.c:319-347 sha256=c8ab9018664a1783
+  pfn_range_is_mapped: arch/x86/mm/init.c:517-527 sha256=50e676337fc9dba0
+  early_reserve_initrd: arch/x86/kernel/setup.c:349-361 sha256=fe4f2d7a50bc1423
+  reserve_initrd: arch/x86/kernel/setup.c:363-390 sha256=23b4975acfd0a0a3
+occurrence selections (anchor matched >1 line):
+  memblock_set_region_node: 2 hits, selected #0
+  memblock_get_region_node: 2 hits, selected #0
+  early_reserve_initrd: 2 hits, selected #0
+  reserve_initrd: 2 hits, selected #0
+== compile (frozen fragments + harness) ==
+In file included from /home/jeremy/ferrinux/tools/oracle/initrd-relocate/oracle_main.c:541:
+/home/jeremy/ferrinux/tools/oracle/initrd-relocate/out/oracle_generated.c: In function ‘memblock_add_range.isra’:
+/home/jeremy/ferrinux/tools/oracle/initrd-relocate/out/oracle_generated.c:248:17: warning: ‘end_rgn’ may be used uninitialized [-Wmaybe-uninitialized]
+  248 |                 memblock_merge_regions(type, start_rgn, end_rgn);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/jeremy/ferrinux/tools/oracle/initrd-relocate/out/oracle_generated.c:154:42: note: ‘end_rgn’ was declared here
+  154 |         int idx, nr_new, start_rgn = -1, end_rgn;
+      |                                          ^~~~~~~
+== run oracle ==
+oracle: corpus /home/jeremy/ferrinux/tools/oracle/initrd-relocate/scenarios.txt -> /home/jeremy/ferrinux/tools/oracle/initrd-relocate/out/oracle-dump.txt
+== run Rust side ==
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.00s
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.00s
+== diff ==
+DIFF-PASS: 159 dump lines identical

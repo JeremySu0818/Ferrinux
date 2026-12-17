@@ -61,15 +61,24 @@
   ×4 configs (totals == e820-derived physpages both sides; av+res==
   total invariant holds); evidence + goldens + docs + status-map
   updated; close-out meta-naming defect found + corrected (recorded).
-  **M-B.7a IN PROGRESS 2026-12-17 (initrd relocate branch)**: design
-  analysis §3.6 landed (line-verified call graph + 7 recorded model
-  decisions; top-down allocation policy fact: memblock.bottom_up never
-  set in kernel proper) + rust/memblock allocation primitives
-  (alloc.rs: FreeRangesRev/find_range_top_down/alloc_range/phys_free +
-  the two recorded models) + 21 host tests (crate 39/39, workspace 78
-  green). NEXT: M-B.7b payload integration + boot regression gates;
-  M-B.7c C-oracle leg (the hard-path differential evidence — boot-
-  unreachable under the fixed harness).
+  **M-B.7 DONE 2026-12-17 (initrd relocate branch, a+b+c close-out)**:
+  M-B.7a design §3.6 + allocation primitives (21 tests); M-B.7b
+  payload hard-path integration (relocate branch +
+  panic_model_no_ramdisk_room fail-loud marker) — boot regression
+  easy-path DIFF-PASS x2 (ferrinux-mb7b-reg strict +
+  ferrinux-mb7b-flag-2048 content; zero relocate/panic lines — hard
+  path boot-unreachable under the fixed harness, decision 7); M-B.7c
+  C-oracle differential (tools/oracle/initrd-relocate/: 34 frozen
+  fragments from setup.c+memblock.c+memblock.h+init.c, 18-scenario
+  corpus, DIFF-PASS 159 dump lines) — CAUGHT + FIXED a real defect
+  (RegionList::remove single-pass clobber-on-split -> faithful
+  two-phase port of memblock_isolate_range/remove_region +
+  remove_split_clobber_regression test; remove now Result; crate 41
+  tests, workspace 80 green). Evidence
+  docs/evidence/mb7-initrd-relocate-20261217/. NEXT: Phase 3.1
+  remainders — zone/memmap unit (Initmem/zone-unavailable emission),
+  brk/setup_data/bios/snb reservations (§3.5/§6); M-B.5d IDT at
+  Phase 3.2.
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -95,24 +104,25 @@
      (reservation model + Memory: accounting, opt-in emission) + trim
      C-oracle leg DONE (addendum); M-B.5d IDT bridge (decision recorded:
      deferred to Phase 3.2). M-B.5c future work: relocate_initrd branch
-     IN PROGRESS (M-B.7a design + primitives landed); brk/setup_data/
-     bios/snb reservations; zone-unavailable/Initmem emission with the
-     zone unit.
+     DONE (M-B.7a/b/c — C-oracle DIFF-PASS + remove() defect fixed);
+     brk/setup_data/bios/snb reservations; zone-unavailable/Initmem
+     emission with the zone unit.
   2. Image milestone (M-B.6) **DONE**: design note (M-B.6a) + pipeline
      (M-B.6b) + formal verification (M-B.6c — DIFF-PASS ×5 boots
      compressed; addendum: formal uncompressed regression capture
      DIFF-PASS ×2 legs). No open M-B.6 evidence gaps.
   3. Boot/memory slice: M-B.1..M-B.6 complete; M-B.7 (initrd relocate
-     branch) IN PROGRESS — M-B.7a (design §3.6 + memblock allocation
-     primitives + tests) landed; M-B.7b (payload integration + boot
-     regression gates) and M-B.7c (C-oracle leg = the hard-path
-     differential evidence) next. Then the remaining Phase 3.1
-     memory-slice items: zone/memmap unit (Initmem/zone-unavailable
-     emission), brk/setup_data/bios/snb reservations
-     (docs/design/x86-memory-slice.md §3.5/§3.6/§6); M-B.5d IDT bridge
-     at Phase 3.2. Units beyond these (console/earlycon, ACPI, …) are
-     NOT yet designed — derive from baseline analysis per the mission
-     rule before starting.
+     branch) DONE — M-B.7a (design §3.6 + memblock allocation
+     primitives + tests), M-B.7b (payload integration + boot
+     regression gates: easy-path DIFF-PASS x2), M-B.7c (C-oracle leg =
+     the hard-path differential evidence: 18 scenarios DIFF-PASS;
+     caught + fixed the RegionList::remove clobber defect). Then the
+     remaining Phase 3.1 memory-slice items: zone/memmap unit
+     (Initmem/zone-unavailable emission), brk/setup_data/bios/snb
+     reservations (docs/design/x86-memory-slice.md §3.5/§3.6/§6);
+     M-B.5d IDT bridge at Phase 3.2. Units beyond these
+     (console/earlycon, ACPI, …) are NOT yet designed — derive from
+     baseline analysis per the mission rule before starting.
   4. Phase 1 remainder (later, when needed): cross-arch build feasibility
      probe (LLVM), baseline kselftest/KUnit capture into the harness.
 
@@ -1043,6 +1053,92 @@ workspace green).
 - **Not claimed**: hard-path boot evidence (unreachable under the fixed
   harness — M-B.7c oracle leg pending); payload integration (M-B.7b
   next); universal equivalence (finite tests).
+
+### 2026-12-17 — M-B.7b/c: payload hard-path integration + C-oracle differential (remove() defect found + fixed)
+
+Closes M-B.7 (initrd relocate branch). Commits: M-B.7b (payload +
+citation fixes), M-B.7c (oracle + defect fix + evidence).
+
+- **M-B.7b payload integration** (`rust/kernel-x86-64/src/main.rs`):
+  `mb5c_memory_accounting` grows the reserve_initrd HARD path
+  (setup.c:379-389, design §3.6 decisions 1-5): mapped-predicate check
+  over the memory list; on !mapped → relocate_initrd model
+  (area_size = PAGE_ALIGN(size) :324; bound = highest_region_end =
+  PFN_PHYS(max_pfn_mapped) decision 2, init.c:510 code-authoritative;
+  alloc_range top-down; reloc==0 → `panic_model_no_ramdisk_room`
+  fail-loud marker + hlt (decision 5, M-B.5d trigger recorded);
+  print order = baseline: Allocated (:336-337) before copy, Move
+  (:343-346) after; copy_from_early_mem = success model decision 4;
+  phys_free of the old reservation :389). Build clean (payload
+  17504→22512 B; round-trip gate passes). Boots
+  `ferrinux-mb7b-reg` + `ferrinux-mb7b-flag-2048` (golden conditions,
+  2048M): both RAN-TO-END; strict protocol DIFF-PASS (conditions 7/7,
+  e820 9/9 + gaps 5/5, 14 protocol lines byte-exact) + content
+  DIFF-PASS (RAMDISK identical, total 2096628K == 524157 pages,
+  invariant holds); **easy-path silence confirmed** (zero
+  relocate/panic lines — decision 7: hard path boot-unreachable under
+  the fixed QEMU harness). Section figures shifted 140K→144K reserved
+  (image growth +5008 B — §3.4 image-specific class, recorded).
+- **M-B.7c C-oracle** (`tools/oracle/initrd-relocate/`):
+  generate_oracle.py extracts **34 frozen fragments** (memblock.h
+  inlines; memblock.c list engine + allocator; setup.c flow functions
+  get_ramdisk_image/size + relocate_initrd + early_reserve_initrd +
+  reserve_initrd; init.c pfn_range_is_mapped) with per-fragment
+  sha256 provenance; dual-definition sites (early_reserve_initrd/
+  reserve_initrd ×2 in setup.c) selected by recorded occurrence index
+  (plain variant — CONFIG_HAVE_INITRD_EARLY not set). Harness:
+  LP64-equivalent typedefs + struct mirrors (compile-verified against
+  the fragments), config facts pinned from the reference defconfig,
+  loud-abort stubs (double_array/bottom-up/kzalloc/virt_to_phys/
+  __free_reserved_area/__memblock_find_range_bottom_up), printk
+  capture with level-prefix strip, panic → canonical message record +
+  longjmp, copy stub → success. Corpus: **18 scenarios** (golden easy
+  2048/256 reproducing the boot-captured RAMDISK line verbatim,
+  zero-padding formatter path, top-down relocate + fragmented +
+  undersized-top-skip, panic ×2, empty-memory sentinel coincidence,
+  3 guard conditions, phys_initrd fallback ×2, ext >32-bit,
+  straddle-gap, >4G memory, initrd-in-64K surgery, unaligned size).
+  Every scenario hand-derived first; the C oracle matched EVERY
+  derivation (0x7ffdd000/0x7ffbf000 candidates, 0x1000 skip, panic
+  sizes 8192/4096, padded 0x00002000).
+- **DEFECT FOUND + FIXED by the differential**: first Rust run 17/18 —
+  scenario `hard-initrd-in-64k` exposed that the M-B.5c
+  `RegionList::remove` single-pass write-index reconstruction CLOBBERED
+  unread slots when a region split into two fragments and `w` caught
+  up to `r` (three identical fragments instead of the excision
+  result). Latent since M-B.5c ("provided for completeness", never
+  exercised; boot-unreachable — decision 7). Fix: faithful two-phase
+  port (`memblock_isolate_range` split dance incl. the idx-- reprocess
+  + descending `memblock_remove_region`, memblock.c:812-870/:364-379/
+  :872-885 → region.rs); in-place safe by construction (right-shift
+  insert / left-shift remove). `remove` now returns
+  `Result<(), MemblockError>` (fixed-array NoRoom bound, add()
+  precedent); `phys_free` discards the Result exactly as the baseline
+  caller does (setup.c:389). Pinned by `remove_split_clobber_regression`
+  (the exact scenario input). Post-fix: **18/18 scenarios byte-
+  identical (159 dump lines)**; crate 41 tests + workspace 80 green,
+  zero warnings.
+- **Runner + docs**: run.sh (e820 pattern; -Wno-format/-Wno-unused-
+  variable documented harness-induced; end_rgn maybe-uninitialized
+  from the FROZEN add_range flow deliberately NOT suppressed —
+  hand-verified benign: two-pass repeat structure assigns end_rgn at
+  both nr_new++ sites whenever insert, merge reachable only on pass 2
+  where every increment assigned it); README.md (provenance, harness
+  design, corpus discipline, design boundary incl. mirror-vs-payload
+  layering residual + union-coverage list comparison + sentinel
+  coincidence); design §6 ledger updated (initrd-relocate → LANDED
+  M-B.7; brk/setup_data/bios/snb remain); status-map arch+mm updated;
+  citation-accuracy residual fixes (design doc + alloc_tests +
+  oracle_main.c line ranges re-verified against the frozen tree).
+- **Evidence** `docs/evidence/mb7-initrd-relocate-20261217/`:
+  oracle dumps + provenance + run log; boot captures
+  tests/golden/ferrinux-mb7b-{reg,flag-2048}.log{,.meta};
+  boot-compare-report.txt (strict DIFF-PASS) +
+  meminfo-compare-m2048.txt (DIFF-PASS).
+- **Not claimed**: boot-reachable hard-path execution (decision 7 —
+  custom loader trigger recorded); copy_from_early_mem content
+  movement (decision 4); the real panic path (decision 5 — M-B.5d
+  trigger); universal equivalence (finite tests).
 
 ## Blockers / risks
 

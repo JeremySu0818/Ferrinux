@@ -1,0 +1,188 @@
+# initrd-relocate scenario corpus — SHARED by the Rust dump test
+# (rust/memblock/tests/initrd_oracle_dump.rs) and the frozen-baseline C
+# oracle (tools/oracle/initrd-relocate/). Single source of truth for the
+# M-B.7c differential: both harnesses parse this file, run every scenario
+# through their implementation, and emit the same canonical dump for byte
+# comparison (run.sh diffs them).
+#
+# Format (per oracle_main.c header; the C harness is authoritative):
+#   # comment / blank lines ignored
+#   S <name> initrd        scenario start (the only kind in this oracle)
+#   L <type_of_loader>     loader byte (default 0xB0 = QEMU's — rust/
+#                          boot-x86_64/setup.S:35; the golden boots pass
+#                          the guards with it)
+#   M <addr> <size>       memory region via memblock_add — applied in
+#                         corpus order AFTER early_reserve_initrd
+#   R <addr> <size>       reserved region via memblock_reserve — applied
+#                         in corpus order BEFORE early_reserve_initrd
+#                         (the baseline's 64K-low, setup.c:819, precedes
+#                         early_reserve_initrd, setup.c:821)
+#   I <image> <size>      hdr.ramdisk_image/size (default 0 0)
+#   X <ext_image> <ext_size>  ext_ramdisk_image/size high-32 fields
+#                         (default 0 0)
+#   P <phys_start> <phys_size>  phys_initrd_* fallback (default 0 0)
+#   Addresses/sizes: hex 0x... or decimal.
+#
+# The M lines are the e820 INGESTION RESULTS (post-trim geometry: page 0
+# trimmed to RESERVED per setup.c:753-775, so region A starts at 0x1000);
+# the ingestion itself is the M-B.5a oracle's scope (tools/oracle/e820/).
+# The pfn_mapped[]/max_pfn_mapped inputs are DERIVED by the harness from
+# the M regions (design §3.6 decisions 1-2 — the recorded slice models).
+#
+# Corpus discipline: region lists stay far below INIT_MEMBLOCK_REGIONS=128
+# (memblock.c:32) — memblock_double_array is a loud-abort stub in the
+# harness. Every scenario's geometry is hand-derived from the frozen
+# algorithms; the differential itself is the check (no expected outputs
+# live in this file).
+#
+# Scenario map (kind: all initrd):
+#   golden-easy-2048 / -m256   the golden QEMU geometries, easy path
+#                              (RAMDISK line = boot-captured fact)
+#   easy-padded-small          small initrd address -> %#010llx zero
+#                              padding path (formatter differential)
+#   hard-relocate-top          initrd above RAM; top-down relocation to
+#                              the top of free RAM
+#   hard-relocate-fragmented   top reservation pushes the candidate down
+#   hard-skip-undersized-top   undersized top free range -> the walk
+#                              continues (faithful this_end<size /
+#                              cand>=this_start logic in-flow)
+#   hard-no-room               fully reserved memory -> alloc 0 -> panic
+#                              decision (canonical message)
+#   empty-memory-hard          no memory at all -> panic decision. NOTE:
+#                              bound PFN_PHYS(0)=0 coincides with the
+#                              MEMBLOCK_ALLOC_ACCESSIBLE sentinel (0) ->
+#                              the C side pumps end to current_limit
+#                              (memblock.c:314-316); the Rust model does
+#                              not pump (recorded simplification) — both
+#                              return 0 because EMPTY memory has no free
+#                              ranges under any end. Result-equivalent,
+#                              paths recorded.
+#   guard-no-loader/-image/-size  the three guard terms (setup.c:356-358,
+#                              370-372) -> no output at all
+#   phys-fallback-easy/-hard   the phys_initrd_* fallback (setup.c:300-
+#                              303/312-315)
+#   ext-high-initrd            ext_ramdisk_image << 32 (above-4G initrd;
+#                              wide-value %#010llx path)
+#   straddle-gap-initrd        initrd straddling the A/B gap -> not
+#                              contained in ONE region -> hard path
+#   above-4g-memory            relocation target above 4G (the bound
+#                              tracks the highest region)
+#   hard-initrd-in-64k         initrd below region A's start pfn; the
+#                              old-reservation surgery (overlap add is
+#                              inert; phys_free splits the 64K region)
+#   hard-relocate-unaligned-size  non-page-aligned size: the RAMDISK line
+#                              (page-aligned end) vs Allocated/Move lines
+#                              (raw size end) vs phys_free extent
+#                              (page-aligned end) asymmetry
+
+S golden-easy-2048 initrd
+R 0x0 0x10000
+R 0x100000 0x22000
+M 0x1000 0x9ec00
+M 0x100000 0x7fedf000
+I 0x7ffcf000 0x6a1
+
+S golden-easy-m256 initrd
+R 0x0 0x10000
+R 0x100000 0x22000
+M 0x1000 0x9ec00
+M 0x100000 0xfedf000
+I 0xffcf000 0x6a1
+
+S easy-padded-small initrd
+R 0x0 0x10000
+M 0x1000 0x9ec00
+I 0x2000 0x1000
+
+S hard-relocate-top initrd
+R 0x0 0x10000
+R 0x100000 0x22000
+M 0x1000 0x9ec00
+M 0x100000 0x7fedf000
+I 0x80000000 0x2000
+
+S hard-relocate-fragmented initrd
+R 0x0 0x10000
+R 0x100000 0x22000
+R 0x7ffc0000 0x1f000
+M 0x1000 0x9ec00
+M 0x100000 0x7fedf000
+I 0x80000000 0x1000
+
+S hard-skip-undersized-top initrd
+M 0x1000 0x1000
+M 0x100000 0x800
+I 0x80000000 0x1000
+
+S hard-no-room initrd
+R 0x0 0x10000
+M 0x1000 0x1000
+I 0x80000000 0x2000
+
+S empty-memory-hard initrd
+R 0x0 0x10000
+I 0x80000000 0x1000
+
+S guard-no-loader initrd
+L 0
+R 0x0 0x10000
+M 0x1000 0x9ec00
+I 0x7ffcf000 0x6a1
+
+S guard-no-image initrd
+R 0x0 0x10000
+M 0x1000 0x9ec00
+I 0 0x1000
+
+S guard-no-size initrd
+R 0x0 0x10000
+M 0x1000 0x9ec00
+I 0x7ffcf000 0
+
+S phys-fallback-easy initrd
+P 0x7ffcf000 0x6a1
+R 0x0 0x10000
+M 0x1000 0x9ec00
+M 0x100000 0x7fedf000
+
+S phys-fallback-hard initrd
+P 0x80000000 0x2000
+R 0x0 0x10000
+R 0x100000 0x22000
+M 0x1000 0x9ec00
+M 0x100000 0x7fedf000
+
+S ext-high-initrd initrd
+R 0x0 0x10000
+R 0x100000 0x22000
+M 0x1000 0x9ec00
+M 0x100000 0x7fedf000
+I 0x1000 0x1000
+X 0x100 0
+
+S straddle-gap-initrd initrd
+R 0x0 0x10000
+R 0x100000 0x22000
+M 0x1000 0x9ec00
+M 0x100000 0x7fedf000
+I 0x9f000 0x2000
+
+S above-4g-memory initrd
+R 0x0 0x10000
+M 0x1000 0x1000
+M 0x100000000 0x1000
+I 0x80000000 0x1000
+
+S hard-initrd-in-64k initrd
+R 0x0 0x10000
+R 0x100000 0x22000
+M 0x1000 0x9ec00
+M 0x100000 0x7fedf000
+I 0x800 0x1000
+
+S hard-relocate-unaligned-size initrd
+R 0x0 0x10000
+R 0x100000 0x22000
+M 0x1000 0x9ec00
+M 0x100000 0x7fedf000
+I 0x80000000 0x5001

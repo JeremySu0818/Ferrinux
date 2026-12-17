@@ -157,17 +157,44 @@ fn remove_fully_covered_and_straddle() {
     // excise [0x1800, 0x4800): drops [0x2000,0x3000) entirely, splits
     // [0x0,0x1000)? no (ends 0x1000 < 0x1800, untouched), splits nothing of
     // [0x4000,0x5000) except its head.
-    m.remove(0x1800, 0x3000);
+    m.remove(0x1800, 0x3000).unwrap();
     let v: Vec<_> = m.iter().map(|r| (r.base, r.size)).collect();
     // [0x0,0x1000) kept; [0x2000,0x3000) dropped; [0x4000,0x5000) -> [0x4800,0x5000)
     assert_eq!(v, vec![(0x0, 0x1000), (0x4800, 0x800)]);
+}
+
+/// M-B.7c differential-found defect regression: region splits into TWO
+/// fragments inside one remove() and the write index catches up to the
+/// read index. The pre-fix single-pass reconstruction clobbered unread
+/// slots (three identical fragments); the two-phase port
+/// (memblock_isolate_range mechanics, memblock.c:812-870) is in-place
+/// safe by construction. This is the exact scenario corpus entry
+/// `hard-initrd-in-64k` exercises via phys_free (setup.c:389).
+#[test]
+fn remove_split_clobber_regression() {
+    let mut m = RegionList::new();
+    m.add(0x0, 0x10000).unwrap(); // [0,0x10000)
+    m.add(0x100000, 0x22000).unwrap(); // [0x100000,0x122000)
+    m.add(0x7ffde000, 0x1000).unwrap(); // [0x7ffde000,0x7ffdf000)
+    // excise [0x800,0x2000): splits the first region from below.
+    m.remove(0x800, 0x1800).unwrap();
+    let v: Vec<_> = m.iter().map(|r| (r.base, r.size)).collect();
+    assert_eq!(
+        v,
+        vec![
+            (0x0, 0x800),
+            (0x2000, 0xE000),
+            (0x100000, 0x22000),
+            (0x7ffde000, 0x1000)
+        ]
+    );
 }
 
 #[test]
 fn remove_straddle_split() {
     let mut m = RegionList::new();
     m.add(0x0, 0x4000).unwrap(); // [0,0x4000)
-    m.remove(0x1000, 0x1000); // excise middle -> [0,0x1000) + [0x2000,0x4000)
+    m.remove(0x1000, 0x1000).unwrap(); // excise middle -> [0,0x1000) + [0x2000,0x4000)
     let v: Vec<_> = m.iter().map(|r| (r.base, r.size)).collect();
     assert_eq!(v, vec![(0x0, 0x1000), (0x2000, 0x2000)]);
 }

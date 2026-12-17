@@ -2,8 +2,8 @@
 //! docs/design/x86-memory-slice.md §3.6.
 //!
 //! Expectations are hand-derived from the frozen baseline algorithms
-//! (mm/memblock.c:1365-1440 `__next_mem_range_rev`, :264-291
-//! `__memblock_find_range_top_down`, :308-333 `memblock_find_in_range_node`,
+//! (mm/memblock.c:1365-1441 `__next_mem_range_rev`, :269-291
+//! `__memblock_find_range_top_down`, :308-328 `memblock_find_in_range_node`,
 //! :1559-1610 `memblock_alloc_range_nid`, :988-1005 `memblock_phys_free`,
 //! arch/x86/mm/init.c:517-527 `pfn_range_is_mapped`) — each test cites the
 //! rule it pins. The C-oracle differential leg (M-B.7c) is the independent
@@ -43,7 +43,7 @@ fn collect(mut it: FreeRangesRev<'_>) -> Vec<(u64, u64)> {
 
 // ---------------------------------------------------------------------------
 // FreeRangesRev — literal transcription of __next_mem_range_rev
-// (memblock.c:1365-1440).
+// (memblock.c:1365-1441).
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -51,8 +51,8 @@ fn free_ranges_rev_golden_shape() {
     // memory: A=[0x1000,0x9fc00), B=[0x100000,0x7ffdf000);
     // reserved: [0,0x10000), [0x100000,0x122000).
     // Free = A minus 64K-low = [0x10000,0x9fc00); B minus image =
-    // [0x122000,0x7ffdf000). Descending order (memblock.c:1381 idx_a
-    // descending; gaps idx_b descending :1403).
+    // [0x122000,0x7ffdf000). Descending order (memblock.c:1383 idx_a
+    // descending; gaps idx_b descending :1406).
     let mem = golden_memory();
     let res = golden_reserved();
     let got = collect(FreeRangesRev::new(&mem, &res));
@@ -64,7 +64,7 @@ fn free_ranges_rev_straddling_reservation() {
     // One reservation straddling the gap between two memory regions:
     // memory [0x1000,0x2000) + [0x3000,0x4000); reserved [0x1800,0x3800).
     // Free = [0x1000,0x1800) + [0x3800,0x4000); descending.
-    // Pins the lockstep advance rule (memblock.c:1432-1435): the spanning
+    // Pins the lockstep advance rule (memblock.c:1430-1433): the spanning
     // reservation is consumed by the FIRST (highest) memory region's walk
     // (idx_b-- on `m_start < r_start`), and the lower region sees the
     // spanning reservation's head via the idx_b=0 gap [0, res[0].base).
@@ -80,7 +80,7 @@ fn free_ranges_rev_straddling_reservation() {
 #[test]
 fn free_ranges_rev_empty_reserved_yields_whole_regions() {
     // type_b empty: idx_b starts at 0 (memblock.c:1377); the gap [0, MAX)
-    // intersects every region wholly (:1411-1413, :1423-1428).
+    // intersects every region wholly (:1411-1414, :1423-1429).
     let mut mem = RegionList::new();
     mem.add(0x1000, 0x1000).unwrap();
     mem.add(0x3000, 0x1000).unwrap();
@@ -114,7 +114,7 @@ fn free_ranges_rev_multiple_reservations_one_region() {
     // memory [0x1000, 0x9000); reserved [0x2000,0x3000) + [0x5000,0x6000).
     // Free = [0x1000,0x2000) + [0x3000,0x5000) + [0x6000,0x9000);
     // descending. Pins the inner idx_b-- walk across several gaps of one
-    // memory region (memblock.c:1403-1437).
+    // memory region (memblock.c:1406-1437).
     let mut mem = RegionList::new();
     mem.add(0x1000, 0x8000).unwrap();
     let mut res = RegionList::new();
@@ -164,14 +164,14 @@ fn free_ranges_boundary_sampling_cross_check() {
 }
 
 // ---------------------------------------------------------------------------
-// find_range_top_down — __memblock_find_range_top_down (memblock.c:264-291).
+// find_range_top_down — __memblock_find_range_top_down (memblock.c:269-291).
 // ---------------------------------------------------------------------------
 
 #[test]
 fn find_top_down_picks_highest_slot() {
     // Golden geometry; top free range [0x122000, 0x7ffdf000):
     // cand = round_down(0x7ffdf000 - 0x1000, 0x1000) = 0x7ffde000
-    // >= this_start 0x122000 → accepted (:281-288).
+    // >= this_start 0x122000 → accepted (:285-287).
     let mem = golden_memory();
     let res = golden_reserved();
     let got = find_range_top_down(&mem, &res, 0x1000, 0x7ffdf000, 0x1000, 0x1000);
@@ -184,7 +184,7 @@ fn find_top_down_skips_undersized_top_range() {
     // this_end - size = 0x100800 - 0x1000 = 0xff800 → cand = round_down
     // (0xff800, 0x1000) = 0xff000 < this_start 0x100000 → REJECTED (the
     // slot [0xff000, 0x100000) lies below the free range — the acceptance
-    // test `cand >= this_start` (:287-288) is what rejects it). The walk
+    // test `cand >= this_start` (:286-287) is what rejects it). The walk
     // continues to the next (lower) free range [0x1000, 0x2000): cand =
     // round_down(0x1000, 0x1000) = 0x1000 >= 0x1000 → accepted → 0x1000.
     let mut mem = RegionList::new();
@@ -198,7 +198,7 @@ fn find_top_down_skips_undersized_top_range() {
 #[test]
 fn find_top_down_faithful_end_lt_size_skip() {
     // The C compares the CLAMPED END ADDRESS against the SIZE
-    // (:277 `if (this_end < size) continue;`) — odd but faithful. A free
+    // (:282-283 `if (this_end < size) continue;`) — odd but faithful. A free
     // range whose clamped end is numerically below `size` is skipped.
     // memory [0x1000, 0x1500) (non-page-aligned end — memblock ranges need
     // not be page-aligned), size 0x2000: this_end = 0x1500 < 0x2000 →
@@ -231,7 +231,7 @@ fn find_top_down_alignment_rounding() {
 
 #[test]
 fn find_in_range_node_avoids_first_page() {
-    // memblock.c:331-332: start = max(start, PAGE_SIZE) ("avoid allocating
+    // memblock.c:319: start = max(start, PAGE_SIZE) ("avoid allocating
     // the first page"). Free range [0x100, 0x1000): WITHOUT the clamp a
     // candidate at 0xf00 (the first page's tail) would be accepted; WITH
     // it, this_start = 0x1000 → cand = round_down(0x1000 - 0x100, 0x100) =
@@ -252,7 +252,7 @@ fn find_in_range_node_avoids_first_page() {
 
 #[test]
 fn find_in_range_node_end_below_start_normalizes() {
-    // memblock.c:333: end = max(start, end) — an inverted range yields an
+    // memblock.c:320: end = max(start, end) — an inverted range yields an
     // empty clamped window → 0 (no panic, no wrap).
     let mem = golden_memory();
     let res = golden_reserved();
@@ -262,17 +262,17 @@ fn find_in_range_node_end_below_start_normalizes() {
 
 // ---------------------------------------------------------------------------
 // alloc_range — memblock_alloc_range_nid slice (memblock.c:1559-1610,
-// 1624-1633): find + reserve-on-success.
+// 1624-1634): find + reserve-on-success.
 // ---------------------------------------------------------------------------
 
 #[test]
 fn alloc_range_top_down_sequence_and_reserve() {
     // Golden geometry; two successive 4K allocations (PAGE_SIZE align —
-    // the relocate_initrd call shape, setup.c:327-328). Each success
+    // the relocate_initrd call shape, setup.c:328-329). Each success
     // RESERVES the found range (memblock.c:1587 → :1007-1016), shrinking
     // the top free range → the second allocation lands one page lower.
     // The two reservations are ADJACENT and share flags/node → the
-    // baseline's memblock_merge_regions (memblock.c:535-560) merges them
+    // baseline's memblock_merge_regions (memblock.c:535-562) merges them
     // into one region — mirrored by RegionList's union-merge (region.rs
     // doc): cnt grows by 1, not 2; covered size is identical.
     let mem = golden_memory();
@@ -290,7 +290,7 @@ fn alloc_range_top_down_sequence_and_reserve() {
 #[test]
 fn alloc_range_no_free_space_returns_zero() {
     // All memory covered by reservations → find returns 0 → alloc returns 0
-    // (the relocate_initrd panic decision point, setup.c:329-331 — the
+    // (the relocate_initrd panic decision point, setup.c:330-332 — the
     // slice models the DECISION; the panic emission is a recorded
     // deviation, design §3.6 decision 5).
     let mut mem = RegionList::new();
@@ -323,7 +323,7 @@ fn alloc_range_reserve_failure_returns_zero() {
 
 #[test]
 fn alloc_range_align_zero_uses_smp_cache_bytes() {
-    // memblock.c:1580-1584: !align → align = SMP_CACHE_BYTES (64; the
+    // memblock.c:1578-1582: !align → align = SMP_CACHE_BYTES (64; the
     // dump_stack() is not modeled — recorded). memory [0x1000, 0x2040):
     // size 0x100 → this_end - size = 0x1f40; align 64 → cand 0x1f40
     // (0x1f40 = 64*125, already aligned); align 0x1000 would give 0x1000.

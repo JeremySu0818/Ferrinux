@@ -8,7 +8,7 @@
 //!   the new range is merged into the sorted list so overlaps never modify
 //!   pre-existing regions' coverage and the list stays *minimal* (all
 //!   neighbouring compatible regions merged — `memblock_merge_regions`,
-//!   memblock.c:535-560, merges when `this->base + this->size ==
+//!   memblock.c:535-562, merges when `this->base + this->size ==
 //!   next->base` and node/flags match). The baseline reaches that state by
 //!   splitting the new range around existing regions and inserting only the
 //!   gap portions; this crate reaches the *identical* final list by
@@ -262,7 +262,7 @@ impl RegionList {
     }
 
     /// Merge adjacent/overlapping regions across the whole list, preserving
-    /// sorted order. Mirror of `memblock_merge_regions` (memblock.c:535-560)
+    /// sorted order. Mirror of `memblock_merge_regions` (memblock.c:535-562)
     /// generalised to the single-node/no-flags slice (the baseline's merge
     /// condition `base+size == next->base` plus same-node/same-flags; here
     /// node/flags are collapsed, recorded out-of-slice). Overlap (not just
@@ -295,45 +295,134 @@ impl RegionList {
         }
     }
 
-    /// Excise `[base, base + size)` — mirror of `memblock_remove_range`
-    /// (invoked by `memblock_phys_free`, memblock.c:988-1005, on the
-    /// reserved list during early boot). Regions fully covered are dropped;
-    /// straddling regions are split; partial overlaps are shrunk. (Not
-    /// exercised on the initrd easy-case path; provided for completeness +
-    /// the relocate path a future unit may reach.)
-    pub fn remove(&mut self, base: u64, size: u64) {
+    /// Excise `[base, base + size)` — faithful two-phase port of the
+    /// baseline `memblock_remove_range` (memblock.c:872-885):
+    ///
+    /// Phase 1 = `memblock_isolate_range` (memblock.c:812-870): each
+    /// region straddling the excision is split at the boundaries — the
+    /// from-below branch (:839-847) inserts the lower half at `idx` and
+    /// re-processes the upper half (the baseline's `insert_region` +
+    /// loop-step flow); the from-above branch (:849-857) inserts the
+    /// bottom half at `idx` and RE-PROCESSES the same `idx` (the
+    /// baseline's `insert_region(type, idx--, ...)` + loop-step dance),
+    /// which lands on the now-contained bottom half (recorded) and then
+    /// breaks on the top half (`rbase >= end`, :834-835). Fully-
+    /// contained regions are recorded as the `[start_rgn, end_rgn)`
+    /// span (:859-863).
+    ///
+    /// Phase 2 = the descending `memblock_remove_region` loop
+    /// (memblock.c:882-883 → :364-379): each removal shifts left
+    /// (memmove-left — write slot < read slot, in-place safe by
+    /// construction).
+    ///
+    /// **DEFECT FOUND + FIXED 2026-12-17 by the M-B.7c differential**:
+    /// the original single-pass write-index reconstruction CLOBBERED
+    /// unread slots when a region split into two fragments and `w`
+    /// caught up to `r` (scenario `hard-initrd-in-64k` caught it: three
+    /// identical fragments instead of the correct excision result). The
+    /// two-phase port is in-place safe by construction (right-shift
+    /// insertion in phase 1, left-shift removal in phase 2) and mirrors
+    /// the baseline's mechanics.
+    ///
+    /// Recorded slice simplifications: (a) `total_size` is computed on
+    /// demand here (the baseline tracks it incrementally — the sums are
+    /// equal; the empty-list `WARN_ON(total_size != 0)` corruption check
+    /// of remove_region :373-374 has no incremental state to check);
+    /// (b) the empty-array reset of remove_region (:375-378: regions[0]
+    /// = {0,0} + node MAX_NUMNODES) is not needed — `add` keys its empty
+    /// special case on `cnt == 0`, not on `regions[0].size == 0`;
+    /// (c) capacity: the baseline pre-reserves room via
+    /// `memblock_double_array` (:826-828, array resize recorded
+    /// out-of-slice); this port checks `cnt + 1 > MEMBLOCK_MAX_REGIONS`
+    /// per split and returns [`MemblockError::NoRoom`] (the add()
+    /// NoRoom precedent).
+    pub fn remove(&mut self, base: u64, size: u64) -> Result<(), MemblockError> {
         if size == 0 || self.cnt == 0 {
-            return;
+            return Ok(());
         }
         let size = Self::cap_size(base, size);
         if size == 0 {
-            return;
+            return Ok(());
         }
         let end = base.wrapping_add(size);
-        let mut w = 0; // write index
-        for r in 0..self.cnt {
-            let reg = self.regions[r];
-            let r_end = reg.end();
-            if r_end <= base || reg.base >= end {
-                // entirely outside the excised range: keep
-                self.regions[w] = reg;
-                w += 1;
+
+        // --- phase 1: isolate (memblock_isolate_range port) ---
+        let mut idx: i64 = 0;
+        let mut start_rgn: i64 = 0; // 0 = unset (baseline: *start_rgn = 0)
+        let mut end_rgn: i64 = 0;
+        while idx >= 0 && (idx as usize) < self.cnt {
+            let rgn = self.regions[idx as usize];
+            let rbase = rgn.base;
+            let rend = rgn.end();
+            if rbase >= end {
+                break; // :834-835 (the list is sorted; the rest are beyond)
+            }
+            if rend <= base {
+                idx += 1; // :836-837
+                continue;
+            }
+            if rbase < base {
+                // :839-847 — intersects from below: the upper half stays
+                // (at idx+1 after the insert), the lower half goes at idx;
+                // the loop step re-processes the upper half.
+                if self.cnt + 1 > MEMBLOCK_MAX_REGIONS {
+                    return Err(MemblockError::NoRoom);
+                }
+                let upper = Region::new(base, rend - base);
+                self.shift_right(idx as usize);
+                self.regions[idx as usize] = Region::new(rbase, base - rbase);
+                self.regions[(idx + 1) as usize] = upper;
+                self.cnt += 1;
+                idx += 1; // loop step: re-process the upper half
+            } else if rend > end {
+                // :849-857 — intersects from above: the bottom half is
+                // inserted at idx and the SAME idx is re-processed (the
+                // baseline's idx-- then loop idx++): it lands on the
+                // contained bottom half (recorded next iteration), then
+                // the top half breaks the loop (:834-835).
+                if self.cnt + 1 > MEMBLOCK_MAX_REGIONS {
+                    return Err(MemblockError::NoRoom);
+                }
+                let bottom = Region::new(rbase, end - rbase);
+                let top = Region::new(end, rend - end);
+                self.shift_right(idx as usize);
+                self.regions[idx as usize] = bottom;
+                self.regions[(idx + 1) as usize] = top;
+                self.cnt += 1;
+                // idx UNCHANGED: re-process the bottom half (contained).
             } else {
-                // overlaps [base, end): keep the portions outside it
-                if reg.base < base {
-                    self.regions[w] = Region::new(reg.base, base - reg.base);
-                    w += 1;
+                // :859-863 — fully contained: record the span.
+                if end_rgn == 0 {
+                    start_rgn = idx;
                 }
-                if r_end > end {
-                    self.regions[w] = Region::new(end, r_end - end);
-                    w += 1;
-                }
+                end_rgn = idx + 1;
+                idx += 1;
             }
         }
-        self.cnt = w;
-        // `remove` does not merge (mirroring memblock_remove_range, which
-        // leaves the list minimal-by-construction without a merge pass);
-        // the excision can leave adjacent fragments, which is faithful.
+
+        // --- phase 2: remove the recorded span, descending (memblock.c:882-883) ---
+        let mut i = end_rgn - 1;
+        while i >= start_rgn {
+            let mut j = i as usize;
+            while j + 1 < self.cnt {
+                self.regions[j] = self.regions[j + 1];
+                j += 1;
+            }
+            self.cnt -= 1;
+            i -= 1;
+        }
+        Ok(())
+    }
+
+    /// Shift `regions[at..cnt)` right by one (the
+    /// `memblock_insert_region` mechanics, memblock.c:576-592) — makes
+    /// room at `at`. Caller checks capacity first.
+    fn shift_right(&mut self, at: usize) {
+        let mut i = self.cnt;
+        while i > at {
+            self.regions[i] = self.regions[i - 1];
+            i -= 1;
+        }
     }
 
     /// Pages lying in BOTH this list and `other` — `Σ` over the pairwise
