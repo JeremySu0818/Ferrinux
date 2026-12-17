@@ -1329,8 +1329,31 @@
     L 93 (75 + 18); N 246; O 38 (38 = 10+2+8+6+12). run.sh END-TO-END
     DIFF-PASS (389 dump lines / 6 scenarios). Battery re-green: slub
     97, buddy 118, no_std clean, clippy slub 0, check clean.
-    NEXT: d.3 (partial-list / sheaf-capacity edges), M-B.13e (payload +
-    boot matrix ×8), M-B.13f (consumers) — design §3.14.
+    **harness multi-page-slab virt_to_slab fix LANDED (22cacce)**: the
+    d.3 edge probe (freeing a 2nd-page object of an o1 slab) SIGSEGV'd
+    the harness — the pfn-table keys the slab at the HEAD pfn only;
+    virt_to_slab(2nd-page pfn) → NULL → can_free_to_pcs(NULL) →
+    slab->h_nid deref. The mirror's find_by_addr (slab.rs:389) checks
+    the pfn range [base_pfn, base_pfn+(1<<order)) — the harness was the
+    gap, not the mirror. Fix: harness_cover_table (per-pfn → head pfn;
+    cover_init all-uncovered; alloc_frozen registers head..head+pages;
+    virt_to_slab via the cover map; slab_table stays head-keyed so the
+    L-dump doesn't double-print). Backward-compatible (existing corpus
+    = head-page frees). A×18 F×18 probe passes; run.sh DIFF-PASS
+    maintained.
+    **of6 (sheaf-capacity crossing) LANDED 2026-12-17 (d.3 open item)**:
+    kmalloc-512 (sheaf_capacity 28): A×30 (alloc beyond cap — the
+    refill spans the o1 2000-2010 + the o0 fallback 3000-3005) + F×30
+    (the 29th/30th free hit pcs->main->size == capacity →
+    __pcs_replace_full_main — the capacity boundary, slub.c:3042). The
+    partial slab 3005 (free-side residue) + conservation Q 21 2 0. The
+    multi-page virt_to_slab fix unblocks the o1 2nd-page frees. Pins:
+    V 110592 (86016 + 6 refill slabs); L 114 (93 + 21); N 287 (7×41);
+    O 98 (38 + 60). run.sh END-TO-END DIFF-PASS (513 dump lines /
+    7 scenarios). Battery re-green: slub 97, buddy 118, no_std clean,
+    clippy slub 0, check clean.
+    NEXT: d.3 (partial-list consumption edge), M-B.13e (payload + boot
+    matrix ×8), M-B.13f (consumers) — design §3.14.
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

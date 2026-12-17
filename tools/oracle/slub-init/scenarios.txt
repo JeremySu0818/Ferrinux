@@ -194,3 +194,68 @@ B 3005 0 0
 B 3006 0 0
 B 3007 0 0
 A kmalloc-512 12
+
+# ---- OF6: the sheaf-capacity crossing (design §3.14 d.3) — kmalloc-512
+# (sheaf_capacity 28): A×30 allocates beyond the cap (the refill spans
+# the o1 2000-2010 + the o0 fallback 3000-3005); F×30 frees beyond the
+# cap (the 29th/30th free hit pcs->main->size == capacity →
+# __pcs_replace_full_main — the capacity boundary, slub.c:3042). The
+# partial slab 3005 (the free-side residue) + the conservation (Q 21 2
+# 0). The multi-page-slab virt_to_slab fix (22cacce) unblocks the o1
+# 2nd-page frees. ----
+S of6 sheaf-cap-cross
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3000 0 0
+B 3001 0 0
+B 3002 0 0
+B 3003 0 0
+B 3004 0 0
+B 3005 0 0
+B 3006 0 0
+B 3007 0 0
+A kmalloc-512 30
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512

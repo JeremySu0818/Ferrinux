@@ -343,7 +343,7 @@ fn scenario_corpus_differential_dump() {
     );
     let scenarios = parse_scenarios(path);
     assert!(!scenarios.is_empty(), "empty scenario corpus");
-    assert_eq!(scenarios.len(), 6, "corpus drift: expected 6 scenarios");
+    assert_eq!(scenarios.len(), 7, "corpus drift: expected 7 scenarios");
 
     let mut dump = String::new();
     for sc in scenarios {
@@ -360,29 +360,34 @@ fn scenario_corpus_differential_dump() {
     assert!(d.starts_with("Q 15 0 0\n"), "{d}");
     // V: the ic6 vmstat (the golden unreclaimable 86016 — the kobject
     // geometry fix); ×5 scenarios (ic6/of1/of2/of3/of4). of5's vmstat
-    // is 98304 (86016 + the 3 order-fallback o0 slabs × 4096).
+    // is 98304 (86016 + the 3 order-fallback o0 slabs × 4096). of6's
+    // is 110592 (86016 + the 6 kmalloc-512 o1/o0 refill slabs).
     assert_eq!(d.matches("V 86016 0\n").count(), 5, "{d}");
     assert!(d.contains("V 98304 0\n"), "{d}");
+    assert!(d.contains("V 110592 0\n"), "{d}");
     // L: the 15-slab profile (the ic6 derivation — sorted by pfn);
     // the A/F flows reuse the partial slabs (no new slabs) → ×5 = 75;
-    // of5 adds the 3 order-fallback slabs (18) → 93.
+    // of5 adds the 3 order-fallback slabs (18) → 93; of6 adds 21 → 114.
     assert!(d.contains("L 1000 0 64 41 1 kmem_cache_node 41\n"), "{d}");
     assert!(d.contains("L 1003 0 16 9 1 kmem_cache 9\n"), "{d}");
     assert!(d.contains("L 1007 0 32 24 1 kmalloc-128 24\n"), "{d}");
     assert!(d.contains("L 2010 1 16 5 1 kmalloc-512 5\n"), "{d}");
-    assert_eq!(d.matches("\nL ").count(), 93, "{d}");
+    assert_eq!(d.matches("\nL ").count(), 114, "{d}");
     // of5 (the order-fallback): the kmalloc-512 order-0 fallback slabs
     // (the oo o1 → min o0 fallback — slub.c:3470-3480).
     assert!(d.contains("L 3000 0 8 8 0 kmalloc-512 -1\n"), "{d}");
     assert!(d.contains("L 3002 0 8 1 1 kmalloc-512 1\n"), "{d}");
+    // of6 (the sheaf-capacity crossing): the partial slab 3005 (the
+    // free-side residue — inuse 5, partial flag, freelist head 5).
+    assert!(d.contains("L 3005 0 8 5 1 kmalloc-512 5\n"), "{d}");
     // N: the 6 populated node_lists + 35 zero-slab caches (the name
     // byte-order — the harness qsort/strcmp match; the 2 dead static
-    // slots excluded — the slab_caches surface); ×6 scenarios = 246.
+    // slots excluded — the slab_caches surface); ×7 scenarios = 287.
     assert!(d.contains("N kmalloc-256 1 2 32 1008\n"), "{d}");
     assert!(d.contains("N kmalloc-512 1 6 96 2010\n"), "{d}");
     assert!(d.contains("N kmem_cache 1 3 48 1003\n"), "{d}");
     assert!(d.contains("N kmem_cache_node 1 1 64 1000\n"), "{d}");
-    assert_eq!(d.matches("\nN ").count(), 246, "{d}");
+    assert_eq!(d.matches("\nN ").count(), 287, "{d}");
     // O: the object-flow derivations (the hand-derived offsets:
     // 1004 idx 8/7 stride 64 = 4112384+512/448; 1005 idx 61 =
     // 4116480+3904; 1003 idx 9 stride 256 = 4108288+2304; 1007 idx
@@ -399,8 +404,14 @@ fn scenario_corpus_differential_dump() {
     // of5 (the order-fallback): the kmalloc-512 LIFO fallback-slab pops.
     assert!(d.contains("O A kmalloc-512 12296192\n"), "{d}");
     assert!(d.contains("O A kmalloc-512 12290560\n"), "{d}");
-    // the O count: of1 (10) + of2 (2) + of3 (8) + of4 (6) + of5 (12) = 38.
-    assert_eq!(d.matches("\nO ").count(), 38, "{d}");
+    // of6 (the sheaf-capacity crossing): the A×30 spans the o1 2010 +
+    // the o0 fallback slabs; the F×30 LIFO-returns them (the replace
+    // boundary at the 29th/30th free — pcs->main->size == cap 28).
+    assert!(d.contains("O A kmalloc-512 8235520\n"), "{d}");
+    assert!(d.contains("O F kmalloc-512 12310016\n"), "{d}");
+    // the O count: of1 (10) + of2 (2) + of3 (8) + of4 (6) + of5 (12)
+    // + of6 (60) = 98.
+    assert_eq!(d.matches("\nO ").count(), 98, "{d}");
 
     if let Ok(p) = env::var("FERRINUX_SLUBINIT_DUMP") {
         std::fs::write(&p, &dump).unwrap();
