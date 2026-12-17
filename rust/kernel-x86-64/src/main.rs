@@ -554,6 +554,12 @@ static mut MB11_ALLOC_MODEL:
     buddy::BuddyAllocModel<{ buddy::ALLOC_LIST_CAP }> =
         buddy::BuddyAllocModel::new_zero();
 
+// M-B.13e: the SlubState .bss static (~470 KB — the const-fn init →
+// .bss NOLOAD; the single-shot boot; design §3.15 (ii)). The slab side
+// table + the sheaf pool + the node lists/barns/cache_sheaves.
+static mut MB13E_SLUB_STATE: slub::sheaf::SlubState =
+    slub::sheaf::SlubState::new();
+
 /// M-B.11d-d: the ListSink seeding (the D21 reconciliation — the
 /// ListSink handoff). The boot free path's insert/delete events replay
 /// directly into the allocation model's lists (the mirror's ListLog
@@ -2012,6 +2018,90 @@ fn mb10_zonelist_cluster(model: &Mb9ZoneModel) {
 /// prints) is deferred to the consumer milestone. The flag ×4 boot
 /// matrix is the M-B.11b boot evidence (M-B.11d-d re-verifies it —
 /// the empirical CAP-1024 capacity test at the real geometries).
+/// M-B.13e: the banner capture buffer (the kmem_cache_init banner target
+/// — a fixed stack buffer; emitted via record() after the chain; design
+/// §3.15 (iii)). The banner "SLUB: HWalign=64, Order=0-3, MinObjects=0,
+/// CPUs=4, Nodes=1" is ~55 bytes; 128 is ample.
+struct Mb13eBannerBuf {
+    buf: [u8; 128],
+    len: usize,
+}
+
+impl core::fmt::Write for Mb13eBannerBuf {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let b = s.as_bytes();
+        if self.len + b.len() > self.buf.len() {
+            return Err(core::fmt::Error);
+        }
+        self.buf[self.len..self.len + b.len()].copy_from_slice(b);
+        self.len += b.len();
+        Ok(())
+    }
+}
+
+/// M-B.13e: the slub-init fail-loud sentinel (the boot-window
+/// discipline — the kmem_cache_init failure is a model violation; design
+/// §3.15). The SlabError variant detail is out of slice (the generic
+/// sentinel — the boot halts).
+fn panic_model_slub_init_fail(_err: slub::slab::SlabError) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: slub init failed (kmem_cache_init)\n");
+    });
+    halt_forever()
+}
+
+/// M-B.13e: the SLUB init chain over the seeded buddy model + the
+/// "SLUB:" banner (design §3.15). The zonelist derives from the zone
+/// model (the zones with memory, descending index — the payload's
+/// memory is DMA32 + DMA, the golden "Normal empty"; the slub oracle
+/// reduces to ZONE_NORMAL, the payload uses the real zones — §3.15
+/// (iv)). The chain runs on the boot stack (16 KiB; the canary /
+/// dedicated-stack fallback if it overflows — §3.15 (i)). The banner
+/// captures into the stack buffer + emits via record() (the ts=0 slice
+/// invariant). Position: after the buddy seeding + before
+/// mb12/Memory: (the golden SLUB 0.079371 < Memory: 0.626127).
+fn mb13e_slub_init(zone_model: &Mb9ZoneModel) {
+    // The zonelist (the zones with memory, descending index — the
+    // baseline fallback order; the zonelist filter admits zone <=
+    // highest_zoneidx = gfp_zone(GFP_KERNEL) = ZONE_NORMAL).
+    let mut zl = [0usize; MB9_MAX_NR_ZONES];
+    let mut nzl = 0;
+    for i in (0..MB9_MAX_NR_ZONES).rev() {
+        if zone_model.zone_present[i] > 0 {
+            zl[nzl] = i;
+            nzl += 1;
+        }
+    }
+    let zonelist = &zl[..nzl];
+
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (the MB11/MB5C static invariants).
+    unsafe {
+        let model = &mut *core::ptr::addr_of_mut!(MB11_ALLOC_MODEL);
+        let state = &mut *core::ptr::addr_of_mut!(MB13E_SLUB_STATE);
+        let order_cfg = slub::geometry::OrderConfig {
+            min_order: slub::init::SLUB_MIN_ORDER,
+            max_order: slub::init::SLUB_MAX_ORDER,
+            min_objects: slub::init::SLUB_MIN_OBJECTS,
+            nr_present_cpus: slub::init_chain::NR_CPU_IDS,
+            nr_cpu_ids: slub::init_chain::NR_CPU_IDS,
+        };
+        let mut banner = Mb13eBannerBuf { buf: [0; 128], len: 0 };
+        if let Err(err) = slub::init_chain::kmem_cache_init(
+            state,
+            model,
+            zonelist,
+            &order_cfg,
+            &mut banner,
+        ) {
+            panic_model_slub_init_fail(err);
+        }
+        // The banner emission (the ts=0 slice invariant — record();
+        // the CRLF terminators via the ConsoleOut state machine).
+        record(|co| co.bytes(&banner.buf[..banner.len]));
+    }
+}
+
 fn mb11_buddy_free_path(
     memory: &memblock::RegionList,
     reserved: &memblock::RegionList,
@@ -2494,6 +2584,15 @@ fn mb5c_memory_accounting(zp: usize) {
         // build_all_zonelists, before mem_init/Memory:). Silent on
         // success (D17); fail-loud on conservation violation.
         mb11_buddy_free_path(memory, reserved, max_low_pfn, &zone_model);
+
+        // --- M-B.13e: the SLUB init chain over the seeded buddy model +
+        // the "SLUB:" banner (design §3.15). The kmem_cache_init runs
+        // over MB11_ALLOC_MODEL (the D21 handoff); the zonelist derives
+        // from the zone model (the zones with memory — DMA32 + DMA); the
+        // banner emits via record() (the ts=0 slice invariant). Position:
+        // after the buddy seeding + before mb12/Memory: (the golden SLUB
+        // 0.079371 < Memory: 0.626127).
+        mb13e_slub_init(&zone_model);
 
         // --- M-B.12d: the flag-boot runtime-free-path exercise
         // (design §3.11.2 d-d): the Q/W sequence over the seeded

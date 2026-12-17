@@ -1382,8 +1382,32 @@
     (reg strict + flag meminfo). Decomposition: e.1 design (this),
     e.2 payload integration (dep + wiring + banner + stack
     measurement), e.3 boot matrix x8.
-    NEXT: M-B.13e.2 (payload integration), M-B.13f (consumers +
-    bulk-free family) — design §3.15.
+    **M-B.13e.2 (payload integration) LANDED 2026-12-17 — SMOKE-VERIFIED
+    at 2048**: the slub dep + the MB11_ALLOC_MODEL → kmem_cache_init
+    wiring + the banner emission. kernel-x86_64: the MB13E_SLUB_STATE
+    .bss static (~470 KB, SlubState::new const-init) + Mb13eBannerBuf
+    (the fmt::Write stack capture) + mb13e_slub_init (the zonelist from
+    the Mb9ZoneModel — the zones with memory descending; the OrderConfig
+    from the slub constants; the banner via record()) + the
+    panic_model_slub_init_fail sentinel. The call site: after
+    mb11_buddy_free_path + before mb12/Memory: (the golden SLUB 0.079
+    < Memory: 0.626). THE GATE: the memory subsystem (mb9...Memory:) is
+    ferrinux.meminfo-gated — the reg boots emit only the protocol subset
+    (SLUB gated); the flag boots emit the memory subsystem.
+    VERIFICATION (2048): (1) cargo check clean (the 470 KB const-init
+    compiles); (2) the image builds (payload 47600 B, .bss NOLOAD
+    excluded); (3) reg strict compare_boot DIFF-PASS (the SLUB gated —
+    the reg log unchanged); (4) flag check_meminfo DIFF-PASS (total +
+    invariant available+reserved==total hold — 2094448+2180==2096628;
+    the reserved grew via the SlubState .bss, expected); (5) flag
+    check_zonemap DIFF-PASS; (6) **the SLUB banner** "SLUB: HWalign=64,
+    Order=0-3, MinObjects=0, CPUs=4, Nodes=1" — the body byte-exact vs
+    the golden (ts=0 slice invariant); (7) **THE STACK FITS** — the init
+    chain ran on the 16 KiB boot stack without overflow (no panic, the
+    banner + Memory: emitted after — the canary/dedicated-stack
+    fallback NOT needed; the chain depth is config-independent).
+    NEXT: M-B.13e.3 (the boot matrix x8 — 4 sizes x 2 modes), M-B.13f
+    (consumers + bulk-free family) — design §3.15.
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

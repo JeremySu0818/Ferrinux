@@ -29,6 +29,7 @@ dependencies = [
  "buddy",
  "e820",
  "memblock",
+ "slub",
 ]
 
 [[package]]
