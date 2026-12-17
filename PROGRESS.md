@@ -679,30 +679,35 @@
     image-specific class; the available+reserved == total identity ×4;
     the TOTALs = the goldens). **M-B.11d COMPLETE — the buddy unit
     (M-B.11a-d) COMPLETE** (design §3.10 LANDED entry; evidence
-    docs/evidence/mb11d-buddy-alloc-integration-20261217/). NEXT: M-B.12a — the
-    consumer-era unit's DESIGN ANALYSIS (IN PROGRESS — the analysis
-    section §3.11 LANDED 2026-12-17: the scope proposal (M-B.12 = the
-    runtime free path — the buddy model's free side; the slab era is
-    M-B.13+), the full chain recon with cites (__free_pages :5655 →
-    ___free_pages → __free_frozen_pages :2976 — the pcp_allowed_order
-    gate → free_frozen_page_commit/free_pcppages_bulk :1486 →
-    __free_pages_ok :1607 → __free_pages_prepare :1331-1474 →
-    free_one_page :1569 — the merge core SHARED with the boot path),
-    the prepare slice reduction (the config pins verified — the alive
-    surface: the page_type reset + the PAGE_FLAGS_CHECK_AT_PREP
-    clear (the PG_lru clear-at-free — the unmark write-side analogue)
-    + private=0; the rest dead — the D9 family), the new model
-    surfaces (the single-drop refcount + the persistent pcp pageset —
-    the D19 deferral materializes + the D21 cross-boundary coalescing),
-    the verification proposal (the synthetic free-sequence corpus +
-    the flag-boot allocator exercise), the decomposition proposal
-    (d-b library / d-c oracle / d-d payload), and the 5 OPEN ITEMS
-    (the grammar letter — `W <pfn> <order>` proposed; the unified
-    pageset vs free-side-only tension — the D19 alloc-side
-    pass-through vs the kernel's shared pageset; the free_high/PCPF
-    landing; the page_type visibility; the M-B.13 sequencing). The
-    analysis refinement (resolving the open items → the decomposition
-    final) is the next step.).
+    docs/evidence/mb11d-buddy-alloc-integration-20261217/). M-B.12a COMPLETE 2026-12-17 —
+    the consumer-era design analysis (the runtime free path): the
+    analysis section §3.11 (the scope proposal: M-B.12 = the runtime
+    free path — the buddy model's free side; the slab era = M-B.13+;
+    the full chain recon with cites; the prepare slice reduction —
+    the config pins verified; the new model surfaces — the
+    single-drop refcount + the pcp free side + the D21
+    cross-boundary coalescing; the verification/decomposition
+    proposals; AND the 5 open items RESOLVED: the `W <pfn> <order>`
+    grammar proposal + THE PAGESET RESOLUTION (the boot pageset
+    high-0/batch-1 makes nr_pcp_free return 1 — the D19
+    pass-through GENERALIZES to the free side: commit + immediate
+    drain-1 → free_one_page, net-zero per record; the persistent-
+    state trigger recorded) + the free_high/PCPF state-only landing
+    + the page_type no-op + the M-B.13 sequencing note). NEXT:
+    M-B.12b — the library unit (the runtime free entry: the W
+    semantics → the prepare reduction transcription (the LRU clear
+    via the unmark write-side + the page_type/private resets —
+    recorded implicit) + the pcp commit/drain-1 pass-through
+    transcription + the free_one_page → split_large_buddy → the
+    merge core against the ALLOC model's owned lists (the D21
+    runtime-owner state — the alloc-side merge transcription; the
+    free.rs merge core is the free-model representation) + the
+    single-drop refcount entry; then M-B.12c (the oracle corpus —
+    the W records + the frozen fragments __free_frozen_pages/
+    free_frozen_page_commit/free_pcppages_bulk/prepare-surface/
+    free_one_page + the mirror — the differential), then M-B.12d
+    (the payload integration — the flag-boot allocator exercise +
+    the boot matrix).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -2775,6 +2780,58 @@ is the next step; nothing counted complete).
   tension (the D19 alloc-side pass-through vs the kernel's shared
   pageset — the real design decision) / the free_high/PCPF landing /
   the page_type visibility / the M-B.13 sequencing.
+
+### 2026-12-17 — M-B.12a COMPLETE: the consumer-era design analysis — the runtime free path
+
+PLAN §4 item 1 remainder (the buddy unit's follow-on). The analysis
+section §3.11 (design doc) COMPLETE — the scope + the chain recon +
+the reduction surface + the open-items resolutions + the
+decomposition. The implementation units (M-B.12b/c/d) start from here.
+
+- **The scope**: M-B.12 = the runtime free path (the buddy model's
+  free side — the seeded allocation model takes pages back; every
+  consumer unit depends on it). The slab era (SLUB=y — kmem_cache_
+  init_late :1133 / vfs_caches_init :1185 — the first real consumers
+  in the boot order) = M-B.13+ (its own decomposition).
+- **The chain recon (frozen cites)**: __free_pages :5655 →
+  ___free_pages (put_page_testzero; the compound-tail loop dead) →
+  __free_frozen_pages :2976 (the pcp_allowed_order gate: order > 3
+  direct __free_pages_ok; ≤ 3 the PCP path — the mt clamp (ISOLATE
+  dead) + the FPI_NOLOCK llist dead + the trylock succeeds →
+  free_frozen_page_commit) → __free_pages_ok :1607 →
+  __free_pages_prepare :1331-1474 → free_one_page :1569 (the FPI_NONE
+  lock + the deferred llist dead + split_large_buddy → the merge
+  core SHARED with the boot path — M-B.11b modeled it; the vmstat
+  PGFREE not modeled).
+- **The prepare reduction (the config pins verified)**: MEMCG/
+  MEMORY_FAILURE/KASAN/PAGE_OWNER/PAGE_TABLE_CHECK/DEBUG_VM unset +
+  INIT_ON_FREE/PAGE_PFN_ALLOC absent → the stub branches dead (D9).
+  The alive surface: the page_type reset + the PAGE_FLAGS_CHECK_AT_
+  PREP flag clear (covers PG_lru — the baseline CLEARS the LRU flag
+  at free; the model's unmark_page_lru is the write-side analogue) +
+  private=0; the VM_BUG_ON family — the harness no-op precedent.
+- **THE PAGESET RESOLUTION (the linchpin)**: the boot pageset
+  (high_min = high_max = 0 / batch = 1 — BOOT_PAGESET :6080-6082) →
+  nr_pcp_high returns 0 (the clamp + the !high early return) → the
+  commit's drain gate never holds → nr_pcp_free takes the "PCP
+  disabled or boot pageset" branch (high < batch → return 1) → every
+  commit drains EXACTLY 1 page immediately → net-zero per record —
+  **the D19 pass-through GENERALIZES to the free side**. The
+  unified-vs-free-side-only tension dissolves; the persistent-state
+  trigger recorded (pageset tuning — no procfs/sysctl in the slice).
+  The free_high/PCPF tracking: state-only (count=1 bounds to_free ≤
+  1 — the net effect identical). The page_type reset: observationally
+  a no-op in the pfn-list model (membership IS the PageBuddy state).
+- **The grammar proposal**: `W <pfn> <order>` (W unused in both
+  record sets; the order explicit — the baseline frees at the given
+  order; non-compound only).
+- **The decomposition**: M-B.12a (this analysis) / M-B.12b (the
+  library — the runtime free entry: the prepare reduction + the pcp
+  commit/drain-1 pass-through + the free_one_page → merge core
+  against the ALLOC model's owned lists + the single-drop refcount) /
+  M-B.12c (the oracle corpus — the W records + the frozen fragments
+  + the mirror — the differential) / M-B.12d (the payload
+  integration — the flag-boot allocator exercise + the boot matrix).
 
 ## Blockers / risks
 

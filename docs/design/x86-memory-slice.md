@@ -1677,9 +1677,10 @@ design + the block-list OPEN POINT analysis + the decomposition:
 ### 3.11 M-B.12a design analysis (2026-12-17) — the runtime free path
 (the consumer-era foundation)
 
-**Status: ANALYSIS IN PROGRESS** — the recon is recorded; the scope +
-decomposition below are the PROPOSAL (to be refined before the
-implementation units start, per the unit pattern).
+**Status: ANALYSIS COMPLETE (2026-12-17)** — the scope + the chain
+recon + the reduction surface + the open-items resolutions (point 7) +
+the decomposition; the implementation units start from here (per the
+unit pattern).
 
 1. **Scope resolution**: M-B.12 = the RUNTIME FREE PATH unit — the
    buddy model's free side (the runtime story's completion: the seeded
@@ -1790,17 +1791,53 @@ implementation units start, per the unit pattern).
    + mirror — the differential) / M-B.12d (the payload integration —
    the flag-boot exercise + the boot matrix).
 
-7. **The open items (the analysis refinement)**:
-   (1) the free record's grammar letter + semantics (the order
-       handling: freeing at the alloc order; non-compound only).
-   (2) the unified pageset model vs the free-side-only pcp (the D19
-       alloc side stays the pass-through?).
-   (3) the free_high/PCPF flags' model landing (the costly-order
-       pcp tracking — in or out of the slice?).
-   (4) the page_type reset's model visibility (the pfn-list state —
-       recorded implicit?).
-   (5) the M-B.13+ consumer sequencing (slab's own decomposition —
-       NOT M-B.12's scope; noted for the roadmap).
+7. **The open items — RESOLVED (the refinement recon, 2026-12-17)**:
+   (1) **The grammar**: `W <pfn> <order>` (the free record — W is
+       unused in both the input set (S/R/B/L/I/X/Q) and the dump set
+       (A/Z/F/Q/R/T); the order explicit — the baseline frees at the
+       given order (`__free_pages(page, order)` :5655 — the
+       freeing-more-than-allocated leak note is corpus discipline);
+       non-compound only (the compound-tail loop dead — point 2).
+       The final letter lands with the d-c grammar.
+   (2) **The pageset — the D19 pass-through GENERALIZES to the free
+       side**: the boot pageset (high_min = high_max = 0 / batch = 1 —
+       the harness BOOT_PAGESET :6080-6082 + per_cpu_pages_init
+       :6332-6352) makes `nr_pcp_high` return 0 (the clamp to [0,0] +
+       the `!high` early return) → the commit's drain gate
+       `count < high` never holds → `nr_pcp_free` takes its "PCP
+       disabled or boot pageset" branch (`high < batch` → return
+       **1**) → every commit drains EXACTLY 1 page immediately
+       (`free_pcppages_bulk(zone, 1, ...)`) → the pcp list never
+       holds more than the just-committed page → **net-zero per
+       record, exactly the D19 alloc-side pattern**. The unified-
+       vs-free-side-only tension DISSOLVES: the model transcribes
+       the commit/drain structure faithfully (the oracle runs the
+       frozen fragments) with the pass-through reduction recorded;
+       the persistent pageset state matters only if a future unit
+       makes pageset tuning observable (sysctl/pcp_batch_init
+       scaling — the TRIGGER recorded; the slice has no procfs/
+       sysctl).
+   (3) **The free_high/PCPF tracking — state-only in the slice**:
+       the costly-order free_high path adjusts `to_free`
+       (`min(pcp->count, batch << PCP_BATCH_SCALE_MAX)`), but the
+       pass-through bounds `pcp->count` to 1 at the commit →
+       `to_free <= 1` regardless of the flags → the net effect per
+       record is IDENTICAL (1 page to buddy). The flags/free_count
+       state is transcribed structurally (the oracle authority); no
+       observable landing in the slice.
+   (4) **The page_type reset — observationally a no-op in the pfn-
+       list model**: the baseline resets `page->page_type = UINT_MAX`
+       at prepare (the allocated page's type — not buddy); the
+       model's LIST MEMBERSHIP is the PageBuddy state (the prep_move
+       walk reads membership); the reset on an allocated page changes
+       nothing the model observes. RECORDED implicit (the merge
+       core's set_buddy_order at insert is the membership side).
+   (5) **The M-B.13+ sequencing — noted for the roadmap**: the slab
+       era (SLUB=y — kmem_cache_init_late :1133 / vfs_caches_init
+       :1185 are the first real consumers in the boot order) needs
+       its own decomposition (caches/kmalloc/per-cpu...); NOT
+       M-B.12's scope. The M-B.12 runtime free path is its
+       dependency-ready foundation.
 
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
