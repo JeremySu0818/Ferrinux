@@ -2044,14 +2044,39 @@
     this unit; bss 2025K = prior + 520K). The vmalloc_init unlock's
     further pieces (vmap_init_free_space rbtree / the per-cpu vbq loop /
     the shrinker / vmap_initialized) stay DEFERRED per the design note.
-    NEXT: the next dependency-ready unit — assessed against the
-    dependency web: the vmalloc_init unlock's remaining pieces
-    (vmap_init_free_space — the **rbtree primitive** is the key unlock;
-    xarray — the data-structure primitives) or the concurrency
-    primitives (mutex/rwlock/RCU); the qspinlock slowpath (M-B.17b
-    increment 2) needs the runtime per-cpu (smp_processor_id + node
-    allocation) + the MCS queuing. The percpu boot WINDOW remains
-    deferred (design §3.18 — image-specific).
+    **M-B.20a (the rbtree slice design analysis) LANDED 2026-12-17
+    (docs/design/rbtree-slice.md — a NEW design note per the slice
+    rule)**: the vmalloc free-space unlock (the M-B.19b stop point —
+    vmap_init_free_space :5577 blocked on the rbtree primitive; the
+    payload's vmlist ≡ empty reduces the flow to ONE zalloc + a single
+    augmented insert of [1, ULONG_MAX) — the full mechanism lands
+    faithfully per the no-stub rule). The landscape gauged (lib/
+    rbtree.c 618 + rbtree.h 529 + rbtree_types.h 50 + rbtree_
+    augmented.h 364 + the vmalloc wrapper family :1086-1530). The
+    defconfig reductions (single-threaded BSP — rb_replace_node_rcu
+    deferred; DEBUG_LIST unset; DEBUG_AUGMENT_PROPAGATE_CHECK = 0
+    :890 compile-dead; the rb_erase_linked variant deferred — no
+    consumer). The verification strategy: the hand-derived pins + the
+    **C-oracle differential** (lib/rbtree.c is SELF-CONTAINED — the
+    ideal oracle target: frozen fragments + host harness + the
+    deterministic corpus + the invariants BST/black-height/max-
+    augmentation + the mirror dump byte-diff — the M-B.11/13 pattern)
+    + the payload boot matrix ×8 (flag-gated silent). The decomposition
+    M-B.20b (core crate) → c (augmented layer) → d (oracle) → e
+    (vmalloc wrapper + free-space flow) → f (payload + matrix). The
+    5 open items recorded (the list_head coexistence scope — the
+    coalescing needs real self-linking; the corpus shape; the rb_node
+    model representation — the payload has no heap → index/identity-
+    space addressing, open item (iii) the crux; the MAX callback
+    shape; the postorder consumer inventory).
+    NEXT: **M-B.20b the rust/rbtree core crate** (immediate — open
+    item (iii) resolved first by the design: the node model over the
+    payload's identity space). Then the dependency web: the vmalloc
+    free-space (M-B.20e/f) → vmap_initialized → the shrinker unit;
+    xarray (the per-cpu vbq consumer); the concurrency primitives
+    (mutex/rwlock/RCU); the qspinlock slowpath (M-B.17b increment 2)
+    needs the runtime per-cpu. The percpu boot WINDOW remains deferred
+    (design §3.18 — image-specific).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
