@@ -83,6 +83,7 @@ dependencies = [
 name = "xarray"
 version = "0.0.0"
 dependencies = [
+ "rcu",
  "spinlock",
 ]
 

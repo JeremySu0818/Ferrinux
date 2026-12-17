@@ -2642,12 +2642,47 @@
     PAYLOAD-UNTOUCHED verified (rcu ∉ payload dep graph via cargo
     tree; clean-HEAD worktree build: setup sha byte-identical +
     sizes 614568/56816 byte-identical; cross-build payload-sha drift
-    = the known embedded BUILD_TIMESTAMP banner — recorded). NEXT:
-    **M-B.21d** (xarray x.4 mutation — xas_store/xas_create/
-    xas_free_nodes/xa_node_free + the node slab cache — on the
-    call_rcu seam + the xarray oracle differential: exact tree
-    contents + call_rcu enqueue order + node-cache reuse invariants,
-    design §5).
+    = the known embedded BUILD_TIMESTAMP banner — recorded).
+    **M-B.21d (xarray x.4 mutation + the xarray oracle differential)
+    LANDED 2026-12-18**: rust/xarray x.4 (the prior session —
+    xas_store/xas_expand/xas_create{,_range}/xas_nomem/xas_destroy/
+    xas_shrink/xas_delete_node/xas_free_nodes/update_node/the mark
+    ops + the xa_load/__xa_erase/__xa_store wrappers + the
+    radix_tree_node_cachep LIFO pool model + xa_node_free→call_rcu +
+    the scripted xa_gp_step) + tools/oracle/xarray (41 frozen
+    fragments: the 21c RCU seam set + rcu_seq_snap + the gfp bit
+    enum/define blocks + xarray.h wholefile + lib/xarray.c:33-961
+    mutation core + :1617-1746 wrappers + radix_tree_node_rcu_free;
+    the 21c environment model + the node slab-pool/fail-knob mirror
+    + the same scripted gp_step; 19 scenarios/2158 ops incl. 5
+    xorshift64 fuzz streams) + the mirror interpreter
+    rust/xarray/tests/oracle_dump.rs. **DIFF-PASS: 21135 dump lines
+    byte-identical, x8 repeats both sides** (evidence docs/evidence/
+    mb21d-xarray-oracle-20261218/ — dumps gzipped sha
+    0300a8bc…139a both, corpus+provenance+build-record). THREE
+    oracle-caught corrections: (1) __GFP_BITS_SHIFT = ___GFP_LAST_BIT
+    = **24** at this defconfig (LOCKDEP=n drops ___GFP_NOLOCKDEP_BIT,
+    KASAN_HW_TAGS=n drops 2 — the mirror's 27 was a LOCKDEP=y-era
+    reading; the aggregate-mark bit 1<<24 vs 1<<27 diverged the
+    xas_shrink aggregate-CLEAR leg; host pins 1<<27/1<<29 →
+    1<<24/1<<26); (2) IS_ENABLED must pin per-config (the kernel
+    kconfig.h config_enabled scheme + -DCONFIG_XARRAY_MULTI=1 — the
+    21c blanket 0 disabled the sibling-collapse in xas_load/
+    xa_is_sibling; HOTPLUG_CPU/PREEMPT_COUNT=1 pinned inert through
+    the offloaded-flag short-circuit); (3) the dump grammar's
+    binary-relative pointers (multi-store ret entries + the plain
+    parent field tokenized via the pool range). Faithful semantics
+    re-confirmed against the frozen source: the xas_clear_mark walk
+    stops at node_any_mark (phantom mark_all bits keep it in-leaf —
+    the aggregate stays SET through stores); xa_is_node = internal &&
+    >4096 with plain-pointer parents; xas_load/xas_descend raw-entry
+    returns; xas_max's order-7 root-pair arithmetic. Host battery 37
+    (mutation 13 incl. the corrected pins), workspace 459 green,
+    clippy 0 (xarray --all-targets + rcu), no_std clean; PAYLOAD-
+    UNTOUCHED (xarray ∉ payload dep graph — crate-only, rbtree/llist/
+    rcu precedent, no boot gate). NEXT: the M-B.17c payload spinlock
+    consumer, the workqueue/vmalloc-vbq loop (x.4 unblocks the vbq
+    xarray part), and the per-cpu/.data compaction follow-up.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
@@ -5973,6 +6008,35 @@ of size/config, hand-derivation-pinnable):
    counters are dump-eligible (the mirror tracks them; init is inc-
    only → no underflow). The harness (oracle_main.c) is the next
    dependency-ready task (d.1).
+
+### 2026-12-18 — M-B.21d LANDED: xarray x.4 mutation + the xarray oracle differential
+
+- Scope: the M-B.21d pair from the ledger — the x.4 mutation slice
+  (implemented + host-battery-green in the prior session) and its C
+  oracle (tools/oracle/xarray: generator + scenarios + harness +
+  run.sh; Rust interpreter rust/xarray/tests/oracle_dump.rs).
+- Determinism model unchanged from 21c: concrete corpus replay, byte-
+  exact dumps, ×8 repeats per side. 41 frozen fragments (21c's 29-
+  anchor RCU seam + rcu_seq_snap + the gfp enum/define blocks +
+  xarray.h wholefile + xarray.c:33-961 + :1617-1746 +
+  radix_tree_node_rcu_free + the radix alias); the gfp_bits span-cut
+  #ifdef completed via a RECORDED synthetic pad (provenance.json
+  `pad` field — frozen text untouched).
+- Result: **DIFF-PASS 21135 lines, 0-line diff, ×8** both sides; C
+  harness exit 0 (seam guards intact). Evidence docs/evidence/
+  mb21d-xarray-oracle-20261218/.
+- Corrections (all three oracle-first, then the mirror/tests updated):
+  __GFP_BITS_SHIFT 27→24 (config-pinned enum count — the aggregate
+  mark bit); per-config IS_ENABLED (kconfig.h config_enabled scheme;
+  CONFIG_XARRAY_MULTI=1 live); entry-tokenized dump fields
+  (ret/head/parent/slots — binary-relative pointers undiffable).
+- Gates: cargo test -p xarray 37; workspace 459; clippy xarray
+  --all-targets 0 + rcu 0; cargo check --target x86_64-unknown-none
+  clean. Crate-only (xarray ∉ payload graph — no boot gate, per the
+  rbtree/llist/rcu precedent).
+- Debug method recorded: a one-line SHRINK fprintf in a /tmp copy of
+  the generated fragment localized the aggregate-bit divergence in
+  one run (frozen tree + out/ never edited).
 
 ## Blockers / risks
 

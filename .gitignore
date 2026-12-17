@@ -51,4 +51,5 @@ tools/oracle/buddy-alloc/out/
 tools/oracle/slub-init/out/
 tools/oracle/spinlock/out/
 tools/oracle/rcu/out/
+tools/oracle/xarray/out/
 

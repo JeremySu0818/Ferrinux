@@ -1,0 +1,194 @@
+# M-B.21d xarray mutation-slice oracle scenarios.
+# Grammar (both sides replay the identical concrete script; values are
+# plain decimal integers — the shared sscanf/parse format):
+#   N <cap>                 env reset: cache pool(cap), fresh rcu_data
+#                           (boot init), fresh xarray, gp clock 0
+#   X <flags>               xa_flags = flags (after N)
+#   S <idx> <val>           xa_store(idx, val == -1 ? NULL :
+#                           xa_mk_value(val), GFP_KERNEL)
+#   R <idx>                 xa_erase(idx)
+#   O <idx> <order> <val>   XA_STATE_ORDER + xas_store(mk_value)
+#   C <idx> <sibs>          XA_STATE + xa_sibs = sibs + xas_create_range
+#   F <n>                   cache fail_next = n (ENOMEM injection)
+#   G                       the scripted GP step (advance + accelerate
+#                           + extract + invoke; ret = invoked count)
+#   L <idx>                 xa_load(idx)
+# The dump after every op is defined in oracle_main.c (byte-identical
+# emitter on the Rust side: rust/xarray/tests/oracle_dump.rs).
+
+# scenario root-direct
+N 4
+S 0 7
+L 0
+L 1
+R 0
+L 0
+
+# scenario leaf-two (the xas_expand head==NULL shift arithmetic)
+N 8
+S 64 9
+L 64
+L 65
+L 0
+S 64 11
+S 64 11
+L 64
+R 64
+G
+G
+L 64
+
+# scenario value-expand (the value-head expand chain, the shrink
+# promotion chain, and the LIFO cache reuse ids)
+N 8
+S 0 1
+S 4096 2
+L 0
+L 4096
+R 4096
+G
+G
+L 0
+L 4096
+S 1234 3
+L 0
+L 1234
+R 0
+G
+G
+L 0
+L 1234
+
+# scenario order7 (the multi-index entry at the shift-6 root)
+N 8
+O 0 7 5
+L 0
+L 64
+L 128
+R 64
+G
+G
+L 0
+L 64
+
+# scenario order18 (xas_free_nodes post-order over a deep replace)
+N 16
+S 64 20
+S 262144 30
+L 64
+L 262144
+O 0 18 40
+G
+G
+L 0
+L 64
+L 262143
+L 262144
+L 262188
+
+# scenario track-free (XA_FLAGS_ALLOC = TRACK_FREE|MARK(FREE):
+# the zero substitution, the create node_mark_all, the per-store
+# xas_clear_mark, the erase init_marks set-walk (aggregate SET), the
+# shrink-leg aggregate CLEAR. XA_FLAGS_ALLOC = 4 | (1U <<
+# __GFP_BITS_SHIFT=24) = 16777220 (the LOCKDEP=n/KASAN=n enum count).
+N 8
+X 16777220
+S 64 -1
+S 0 7
+L 64
+L 0
+R 64
+G
+G
+L 64
+L 0
+
+# scenario nomem-retry (one injected failure: refill + retry)
+N 8
+F 1
+S 64 9
+L 64
+
+# scenario nomem-hard (exhaust the refills: XA_ERROR(-ENOMEM))
+N 8
+F 5
+S 64 9
+L 64
+
+# scenario nomem-deep (failure mid-expand, refill feeds the expand)
+N 8
+F 1
+S 262144 12
+L 262144
+R 262144
+G
+G
+
+# scenario create-range-shift0 (the literal walk: 2 allocs for the
+# (128, sibs 127) range)
+N 8
+C 128 127
+L 128
+L 255
+S 128 8
+L 200
+
+# scenario create-range-deep (the create_range multi-chunk legs)
+N 16
+C 0 64
+S 0 2
+C 4096 4
+S 4096 3
+L 0
+L 4096
+
+# scenario mixed (stores/erases interleaved with GP steps)
+N 16
+S 0 1
+S 64 2
+S 4096 3
+R 64
+S 4160 4
+G
+S 0 5
+R 4096
+R 0
+G
+G
+R 4160
+G
+G
+L 0
+
+# scenario deep-grow (progressive height growth + shrink back)
+N 32
+S 0 1
+S 4096 2
+S 262144 3
+S 16777216 4
+L 0
+L 16777216
+R 16777216
+R 262144
+R 4096
+G
+G
+L 0
+R 0
+L 0
+
+# scenario order-overwrite (multi over multi, and single over multi)
+N 32
+O 0 12 1
+O 0 7 2
+O 4096 6 3
+S 0 4
+O 0 6 5
+L 0
+L 63
+L 4096
+R 0
+L 0
+L 4096
+G
+G

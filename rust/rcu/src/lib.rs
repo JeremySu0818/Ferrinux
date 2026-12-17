@@ -172,6 +172,16 @@ pub fn rcu_seq_done_exact(cur_s: u64, s: u64) -> bool {
         || (cur_s.wrapping_sub(s.wrapping_sub(2 * RCU_SEQ_GP)) as i64) < 0
 }
 
+/// `rcu_seq_snap` (kernel/rcu/rcu.h:136-143): `(s + 2 *
+/// RCU_SEQ_STATE_MASK + 1) & ~RCU_SEQ_STATE_MASK` — the earliest
+/// sequence value indicating a FULL GP elapsed since `s` (the
+/// `smp_rmb()` is elided: the model's counters are plain values under
+/// the single-mutator discipline). Used by the scripted GP step's
+/// `get_state_synchronize_rcu_full` analogue (the accelerate stamp).
+pub fn rcu_seq_snap(s: u64) -> u64 {
+    s.wrapping_add(2 * RCU_SEQ_STATE_MASK + 1) & !RCU_SEQ_STATE_MASK
+}
+
 /// `DEFAULT_RCU_QHIMARK` (kernel/rcu/tree.c:421) — 10000 (the
 /// `qhimark` module-param's initial value, :422 — writable at
 /// runtime, 0444, but the reference boot never writes it: the

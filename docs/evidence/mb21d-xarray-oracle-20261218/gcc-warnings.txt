@@ -1,0 +1,4 @@
+In file included from /home/jeremy/ferrinux/tools/oracle/xarray/oracle_main.c:545:
+/home/jeremy/ferrinux/tools/oracle/xarray/out/frag_xa_core.h:132:13: warning: ‘xas_next_offset’ defined but not used [-Wunused-function]
+  132 | static void xas_next_offset(struct xa_state *xas)
+      |             ^~~~~~~~~~~~~~~

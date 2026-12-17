@@ -1,0 +1,40 @@
+{
+  "milestone": "M-B.21d",
+  "kind": "crate-oracle-differential",
+  "baseline": "linux-stable-v7.3.9@d88db0afbbce",
+  "ref_tree": "/home/jeremy/ferrinux-ref/linux (read-only)",
+  "config": "/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z/.config",
+  "harness": "tools/oracle/xarray (generate_oracle.py + scenarios.txt + oracle_main.c + run.sh)",
+  "rust_interpreter": "rust/xarray/tests/oracle_dump.rs",
+  "design": "docs/design/rcu-callback-slice.md (sections 3 + 5, increment 21d)",
+  "fragments": 41,
+  "scenarios": 19,
+  "ops": 2158,
+  "dump_lines": 21135,
+  "diff": "PASS (0-line diff), 8 repeats per side, byte-identical dumps",
+  "dump_sha256_both": "0300a8bc26923899587ae0c0e7e2a7d3adf314a7b6ded4b0d66bd328163f139a",
+  "c_exit_code": 0,
+  "seam_guards": "nocb/invoke_core/fqs counters 0; accel_unlocked == note_gp",
+  "tools": { "gcc": "gcc (GCC) 16.2.1 20260810", "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)", "cargo": "cargo 1.99.1 (5f94df478 2026-08-27)", "python": "Python 3 (generate_oracle.py)" },
+  "compile_flags": ["-std=gnu11", "-O1", "-g", "-Wall", "-DCONFIG_XARRAY_MULTI=1"],
+  "gcc_warnings": "1 (xas_next_offset defined-but-unused in the frozen span)",
+  "host_battery": "cargo test -p xarray: 37 passed (13 mutation incl. the 21d __GFP_BITS_SHIFT 24 correction, 23 foundation, layout, oracle); workspace: 459 passed",
+  "clippy": "xarray --all-targets 0; rcu 0",
+  "nostd_check": "cargo check -p xarray --target x86_64-unknown-none clean",
+  "key_corrections_this_milestone": [
+    "__GFP_BITS_SHIFT = ___GFP_LAST_BIT = 24 at this config (LOCKDEP=n/KASAN=n) — the mirror's 27 (LOCKDEP=y-era derivation) broke the XA_FLAGS_MARK aggregate bit (the shrink-leg CLEAR); host pins 1<<27/1<<29 updated to 1<<24/1<<26",
+    "IS_ENABLED pinned per-config (the kernel kconfig.h config_enabled scheme): XARRAY_MULTI=1 (the sibling-collapse + xas legs compile IN), BASE_SMALL=0, RCU_NOCB_CPU=0, HOTPLUG_CPU=1, PREEMPT_COUNT=1 (the latter two inert through the offloaded-flag short-circuit)",
+    "dump entry encoding: node identities via the pool range (the plain parent pointer AND the |2 entry), the ret field as an entry token for S/R/L/O (pointer-valued returns are binary-relative), raw hex for C/G"
+  ],
+  "src_sha256": {
+    "tools/oracle/xarray/oracle_main.c": "31d3f6a616772d963edbdc787f55e5a608359edd2e4356ac565a613b72a86897",
+    "tools/oracle/xarray/generate_oracle.py": "8099c6c58fc0878ad7fdd81fc9c561226b96f8662e3a8e1f3224ea945a25ec3d",
+    "tools/oracle/xarray/scenarios.txt": "2088eda43337617466ed39b840fca87f76226238c1eabbfcfd6aa728c4bfe628",
+    "rust/xarray/tests/oracle_dump.rs": "03d609f84da5c6565189b64ebb5e849746820a4a52fb108154e849099172dbed",
+    "rust/xarray/src/lib.rs": "e1b6c153152defd5be048c2b568d358f53dd28d0b770db7197358cb60d78dd0b"
+  },
+  "commands": [
+    "sh tools/oracle/xarray/run.sh  # generate -> gcc -> oracle -> Rust -> determinism x8 -> diff",
+    "cd rust && cargo test -q        # 459 passed"
+  ]
+}
