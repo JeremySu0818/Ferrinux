@@ -105,3 +105,334 @@ S alloc-syn-smallest-expand alloc
 R 0x0 0x400000
 I 0 2 1 0
 Q 0 0x0 0x0
+
+# ---------------------------------------------------------------------
+# A2 — alloc-syn-steal: the M request with empty M lists → the CLAIM
+# NOCLAIM gate (should_try_claim_block(0, M): order 0 < 4 =
+# pageblock_order/2, M is not R/U, mobility ENABLED — the 8MB layout
+# gives vm_total 2048 >= 512*4 → the gate is 0) → FALLBACK_NOCLAIM →
+# __rmqueue_claim breaks → the STEAL: fallbacks[M] = {R, U} — R empty,
+# U non-empty → FOUND(U) → page_del_and_expand (NO block move — the
+# steal leaves the rest as U).
+#
+# Layout: R 0x0 0x800000 = 8MB = 2048 pages — all ZONE_DMA (the ZONE_DMA
+# limit 16MB = pfn 0x1000). vm_total 2048 >= 2048 → mobility gate 0.
+# I: <DMA 0 U pfn 16> — one order-0 U page.
+# Q: order 0, gfp 0x8 (__GFP_MOVABLE) → M(1) (mobility enabled),
+# highest NORMAL(2).
+# Walk: zonelist [DMA]; watermark order-0: usable 1 > 0 ✓.
+# rmqueue(0, M): pcp batch-1 → __rmqueue(NORMAL): smallest(M): the M
+# lists empty → NULL. CLAIM: should_try_claim_block(0, M) → false →
+# NOCLAIM → break. STEAL: o=0: area[0].nr_free = 1 → fallbacks[M]: R
+# empty, U = [16] → FOUND(U) → page_del_and_expand(16, 0, 0, U): del +
+# expand(16, 0, 0) → nr_added 0. Return 16.
+# R: DMA 16 (0x10). Post: all lists empty.
+# Conservation: 0 + 1 = 1 ✓.
+S alloc-syn-steal alloc
+R 0x0 0x800000
+I 0 0 0 16
+Q 0 0x8 0x0
+
+# ---------------------------------------------------------------------
+# A3 — alloc-syn-claim-full: the U order-9 request → the FULL claim
+# branch (current_order 9 >= pageblock_order 9 — try_to_claim_block
+# :2333-2341): del (block_type M) + change_pageblock_range(start_type
+# U) + expand (start_type U — nr_added 0: high == low) + account.
+# NOTE: the del uses block_type but the expand uses start_type —
+# DIFFERENT mts (the piece-4 recorded distinction).
+#
+# Layout: R 0x0 0x800000 (2048 pages DMA; mobility enabled).
+# I: <DMA 9 M pfn 512> — one order-9 M block (pageblock-aligned).
+# Q: order 9, gfp 0x0 → U(0), highest NORMAL(2).
+# Walk: zonelist [DMA]; watermark order-9: unusable = (1<<9)-1 = 511;
+# free 512 - 511 = 1 > 0 ✓; the o>=9 list scan: area[9].nr_free = 512,
+# M non-empty → true.
+# rmqueue(9, U): pcp_allowed_order(9) FALSE (9 > 3) → rmqueue_buddy
+# directly: __rmqueue(NORMAL): smallest(U): empty → NULL. CLAIM:
+# should_try_claim_block(9, U) → 9 >= 9 true; __rmqueue_claim: min_order
+# = 9 (the NOFRAGMENT gate `order < pageblock_order` false); scan
+# o=10..9: o=10 empty; o=9: nr_free 512 → fallbacks[U] = {R, M}: M
+# non-empty → FOUND(M). peek 512 → try_to_claim_block(512, cur=9,
+# order=9, start=U, block=M, 0): FULL: del_page_from_free_list(512, 9,
+# M) → list[9][M] empty; change_pageblock_range(512, 9, U) → pageblock
+# 512 mt U; expand(512, 9, 9, U) → nr_added 0. Return 512.
+# R: DMA 512 (0x200). Post: all lists empty.
+# Conservation: 0 + 512 = 512 ✓.
+S alloc-syn-claim-full alloc
+R 0x0 0x800000
+I 0 9 1 512
+Q 9 0x0 0x0
+
+# ---------------------------------------------------------------------
+# A4 — alloc-syn-claim-partial: the U order-0 request → the PARTIAL
+# claim (current_order 4 < 9) WITH the block move: the pageblock [512,
+# 1024) holds 32 free pages (the order-4 M block 512..527 + 16 order-0
+# M pages 528..543); prep_move: free 32, movable 0; alike = 512 - 32 =
+# 480 (U start onto a MOVABLE block — :2371-2373); threshold 32 + 480
+# = 512 >= 256 → CLAIM: __move_freepages_block(512, M→U) — the walk
+# moves the o4 block (512) to free_area[4][U] + the 16 o0 pages
+# (528..543 ascending — list_move_tail preserves the pfn-walk order) to
+# free_area[0][U]; set_pageblock_migratetype(512, U); then
+# __rmqueue_smallest(0, U) → head 528 (page_del_and_expand — high==low,
+# nr_added 0).
+#
+# Layout: R 0x0 0x800000 (2048 pages DMA; mobility enabled).
+# I: <DMA 4 M pfn 512> + <DMA 0 M pfns 528..543> (head-first ascending
+# — the harness list_add_tail insert reproduces it).
+# Q: order 0, gfp 0x0 → U(0), highest NORMAL(2).
+# Walk: zonelist [DMA]; watermark order-0: free 32 > 0 ✓.
+# rmqueue(0, U): pcp batch-1 → __rmqueue(NORMAL): smallest(U): empty →
+# NULL. CLAIM: should_try_claim_block(0, U) → true (U); __rmqueue_
+# claim scans o=10..0: o=4: area[4].nr_free = 16 → fallbacks[U]: M
+# non-empty → FOUND(M). peek 512 → try_to_claim_block(512, cur=4,
+# order=0, start=U, block=M, 0): PARTIAL → the move + the smallest as
+# derived. Return 528.
+# R: DMA 528 (0x210). Post: free_area[4][U] = [512]; free_area[0][U] =
+# [529..543] (15 pages).
+# Conservation: listed 16 + 15 = 31; allocated 1; total 32 → 31 + 1 =
+# 32 ✓.
+S alloc-syn-claim-partial alloc
+R 0x0 0x800000
+I 0 4 1 512
+I 0 0 1 528 529 530 531 532 533 534 535 536 537 538 539 540 541 542 543
+Q 0 0x0 0x0
+
+# ---------------------------------------------------------------------
+# A5 — alloc-syn-claim-threshold-fail: the M order-4 request → the
+# CLAIM threshold FAIL (free 16 + alike 0 = 16 < 256 — M start: alike =
+# movable_pages = 0; :2361-2362) → the claim NULL → the scan ends
+# (min_order = 4) → the STEAL: fallbacks[M] = {R, U}: U non-empty →
+# FOUND(U) → page_del_and_expand(0, 4, 4, U) (high==low → nr_added 0).
+# The M request's should_try_claim_block(4, M) → true (4 >= pageblock_
+# order/2 = 4) — the claim IS attempted (unlike A2's order-0 M).
+#
+# Layout: R 0x0 0x800000 (2048 pages DMA; mobility enabled).
+# I: <DMA 4 U pfn 0> — one order-4 U block (16 pages: 0..15).
+# Q: order 4, gfp 0x8 → M(1), highest NORMAL(2).
+# Walk: zonelist [DMA]; watermark order-4: unusable 15; free 16 - 15 =
+# 1 > 0 ✓; the o>=4 scan: area[4].nr_free = 16, U non-empty → true.
+# rmqueue(4, M): pcp_allowed_order(4) FALSE → rmqueue_buddy:
+# __rmqueue(NORMAL): smallest(M): empty → NULL. CLAIM: scan o=10..4:
+# o=4: nr_free 16 → fallbacks[M]: U non-empty → FOUND(U). peek 0 →
+# try_to_claim_block(0, cur=4, order=4, start=M, block=U, 0): PARTIAL:
+# prep_move (pageblock [0, 512)): free 16, movable 0; alike = 0 (M
+# start); 16 + 0 = 16 < 256 → NO claim → NULL. Scan ends (3 >= 4
+# false). STEAL: o=4: FOUND(U) → page_del_and_expand(0, 4, 4, U).
+# Return 0.
+# R: DMA 0. Post: all lists empty.
+# Conservation: 0 + 16 = 16 ✓.
+S alloc-syn-claim-threshold-fail alloc
+R 0x0 0x800000
+I 0 4 0 0
+Q 4 0x8 0x0
+
+# ---------------------------------------------------------------------
+# A6 — alloc-syn-multizone: the DMA+DMA32 layout → the zonelist
+# DESCENDING [DMA32, DMA] (build_zonerefs_node :5839-5855); gfp
+# __GFP_DMA32 (0x4) → highest_zoneidx = ZONE_DMA32(1) → the walk
+# visits DMA32 FIRST (the NORMAL zone unpopulated) — the DMA32 block
+# wins; the DMA block stays. The DMA32 claim: the pageblock [4608,
+# 5120) of pfn 5000 — fully within DMA32 [4096, 8192) (no straddle).
+#
+# Layout: R 0x0 0x2000000 = 32MB = 8192 pages: DMA [0, 4096), DMA32
+# [4096, 8192) (the node-clamped spans). vm_total 8192 >= 2048 →
+# mobility enabled.
+# I: <DMA 2 M pfn 100> + <DMA32 2 M pfn 5000>.
+# Q: order 0, gfp 0x4 (__GFP_DMA32) → U(0) (no mobility bits),
+# highest_zoneidx = ZONE_DMA32(1) (the OPT_ZONE_DMA32 = ZONE_DMA32
+# entry — CONFIG_ZONE_DMA32=y).
+# Walk: zonelist [DMA32, DMA]; preferred = DMA32 (idx 1 <= 1);
+# watermark order-0: DMA32 free 4 > 0 ✓.
+# rmqueue(DMA32, 0, 0, U): smallest(U): empty → NULL. CLAIM: scan
+# o=10..0: o=2: DMA32 area[2].nr_free = 4 → fallbacks[U]: M non-empty
+# → FOUND(M). peek 5000 → try_to_claim_block(5000, cur=2, order=0,
+# start=U, block=M, 0): PARTIAL: prep_move (pageblock [4608, 5120) —
+# within DMA32): free 4, movable 0; alike = 512 - 4 = 508; 4 + 508 =
+# 512 >= 256 → CLAIM: move the block M→U (list[2][U] = [5000]); set
+# pageblock 4608 mt U; __rmqueue_smallest(0, U): order 2 U = [5000] →
+# page_del_and_expand(5000, 0, 2, U): del 5000; expand: high=1 → page
+# [2] = 5002 → list[1][U] HEAD; high=0 → page [1] = 5001 → list[0][U]
+# HEAD. Return 5000.
+# R: DMA32 5000 (0x1388). Post: DMA32 list[1][U] = [5002], list[0][U]
+# = [5001]; DMA unchanged list[2][M] = [100].
+# Conservation: listed 4 + 2 + 1 = 7; allocated 1; total 8 → 7 + 1 = 8
+# ✓.
+S alloc-syn-multizone alloc
+R 0x0 0x2000000
+I 0 2 1 100
+I 1 2 1 5000
+Q 0 0x4 0x0
+
+# ---------------------------------------------------------------------
+# A7 — alloc-syn-straddle-steal: the DMA32 end straddle — the DMA32
+# span [4096, 5000) ends at 5000 (NOT 512-aligned — the node-clamped
+# span); the claimed block's pageblock [4608, 5120) straddles it →
+# prep_move_freepages_block's zone-straddle guard (:2024-2027 —
+# zone_spans_pfn(DMA32, 5119) false) → NULL → the claim NULL → the
+# STEAL: fallbacks[U] = {R, M}: M non-empty → FOUND(M) →
+# page_del_and_expand(4864, 0, 2, M) (the steal does NOT prep_move —
+# the block move is the claim's; the steal just splits).
+#
+# Layout: R 0x0 0x1388000 = 5000 pages: DMA [0, 4096), DMA32 [4096,
+# 5000). vm_total 5000 >= 2048 → mobility enabled.
+# I: <DMA32 2 M pfn 4864> (4864..4895 — within DMA32).
+# Q: order 0, gfp 0x0 → U(0), highest NORMAL(2).
+# Walk: zonelist [DMA32, DMA]; preferred = DMA32; watermark order-0:
+# DMA32 free 4 > 0 ✓.
+# rmqueue(DMA32, 0, 0, U): smallest(U): empty → NULL. CLAIM: scan
+# o=10..0: o=2: nr_free 4 → fallbacks[U]: M non-empty → FOUND(M). peek
+# 4864 → try_to_claim_block(4864, cur=2, order=0, start=U, block=M, 0):
+# PARTIAL: prep_move: pageblock [4608, 5120): zone_spans_pfn(DMA32,
+# 4608) ✓; zone_spans_pfn(DMA32, 5119) FALSE (5119 >= 5000) → NULL →
+# claim NULL. Scan ends. STEAL: o=2: FOUND(M) → page_del_and_expand
+# (4864, 0, 2, M): del 4864; expand: high=1 → 4866 → list[1][M] HEAD;
+# high=0 → 4865 → list[0][M] HEAD. Return 4864.
+# R: DMA32 4864 (0x1300). Post: list[1][M] = [4866], list[0][M] =
+# [4865].
+# Conservation: listed 2 + 1 = 3; allocated 1; total 4 → 3 + 1 = 4 ✓.
+S alloc-syn-straddle-steal alloc
+R 0x0 0x1388000
+I 1 2 1 4864
+Q 0 0x0 0x0
+
+# ---------------------------------------------------------------------
+# A8 — alloc-syn-null: the order-9 request with ONE free order-0 page
+# → the WATERMARK FAIL path: __zone_watermark_ok: unusable = (1<<9)-1
+# = 511; free 1 - 511 = -510 <= min(0) + lowmem_reserve(0) → false →
+# zone_watermark_fast false (:3747 the !order boost retry skipped —
+# order != 0) → set ZONE_BELOW_HIGH (:3941) → check_alloc_wmark: mark
+# = wmark_pages(0) = 0 → the second watermark_fast false → cond_accept
+# false; deferred false; NO_WATERMARKS unset; node_reclaim_enabled
+# false → continue (:3964-3966) → the walk ends → NULL. (The Rust
+# model's reduced walk skips the watermark — the observational
+# equivalence: watermark-fail ⇒ rmqueue-fail; both → None. Recorded.)
+#
+# Layout: R 0x0 0x800000 (2048 pages DMA; mobility enabled).
+# I: <DMA 0 M pfn 64> — one order-0 M page.
+# Q: order 9, gfp 0x8 → M(1), highest NORMAL(2).
+# R: - - (NULL). Post: unchanged.
+# Conservation: listed 1 + allocated 0 = 1 ✓.
+S alloc-syn-null alloc
+R 0x0 0x800000
+I 0 0 1 64
+Q 9 0x8 0x0
+
+# ---------------------------------------------------------------------
+# The LAYOUT-BACK family (design §3.10 D22 family 1 — the boot free
+# path produces the lists; NO I records). The layouts reuse the
+# buddy-free B4 corpus (R 0x1000000 0x1000000 + L 0x1800 — 2048 pages
+# @16MB in DMA32 [0x1000, 0x1800); the buddy-free dump pins the free
+# result: TWO order-10 M blocks at 0x1000 + 0x1400 — the M-B.11b
+# DIFF-PASS evidence). The alloc model's ALLOC_LIST_CAP=64 per-list
+# capacity holds (the free path's coalescing keeps the lists short —
+# the corpus discipline).
+
+# ---------------------------------------------------------------------
+# B-alloc-1 — alloc-lay-b4-o9: the order-9 U request against the two
+# o10 M blocks → the CLAIM FULL branch (current_order 10 >= 9): del
+# (block_type M — the head 0x1000 leaves list[10][M]) +
+# change_pageblock_range(0x1000, 10, U) (the 2 pageblocks 0x1000/
+# 0x1200 → U) + expand(0x1000, low=9, high=10, U) — the upper half
+# 0x1200 (order 9) → free_area[9][U] HEAD. Return 0x1000.
+#
+# Walk: zonelist [DMA32] (the only populated zone); watermark order-9:
+# unusable 511; free 2048 - 511 = 1537 > 0 ✓; the o>=9 scan:
+# area[10].nr_free = 2048, M non-empty → true.
+# rmqueue(9, U): pcp_allowed_order(9) FALSE → rmqueue_buddy:
+# __rmqueue(NORMAL): smallest(U): empty → NULL. CLAIM: should_try
+# (9, U) true; min_order 9; scan o=10..9: o=10: nr_free 2048 →
+# fallbacks[U]: M non-empty → FOUND(M). peek 0x1000 → try_to_claim_
+# block(0x1000, cur=10, order=9, start=U, block=M, 0): FULL: del +
+# change_pageblock_range + expand (nr_added 512 — the 0x1200 order-9
+# half). Return 0x1000.
+# R: DMA32 0x1000. Post: free_area[9][U] = [0x1200]; free_area[10][M]
+# = [0x1400].
+# Conservation: listed 512 + 1024 = 1536; allocated 512; total 2048 →
+# 1536 + 512 = 2048 ✓.
+S alloc-lay-b4-o9 alloc
+R 0x1000000 0x1000000
+L 0x1800
+Q 9 0x0 0x0
+
+# ---------------------------------------------------------------------
+# B-alloc-2 — alloc-lay-b4-expand: the order-0 M request → the
+# SMALLEST-FIT hit (the o10 M blocks exist) → page_del_and_expand
+# (0x1000, low=0, high=10, M): the del of the head 0x1000 + the expand
+# cascade — the upper halves to the HEAD of each lower-order M list
+# (the "critical for the IO subsystem" order, page_alloc.c:1720-1733):
+# 0x1200 (o9), 0x1100 (o8), 0x1080 (o7), 0x1040 (o6), 0x1020 (o5),
+# 0x1010 (o4), 0x1008 (o3), 0x1004 (o2), 0x1002 (o1), 0x1001 (o0).
+# Return 0x1000.
+#
+# Walk: zonelist [DMA32]; watermark order-0: free 2048 > 0 ✓.
+# rmqueue(0, M): pcp batch-1 → __rmqueue(NORMAL): smallest(M, 0): the
+# M lists — o=0..9 empty, o=10 M = [0x1000, 0x1400] → head 0x1000 →
+# page_del_and_expand(0x1000, 0, 10, M). Return 0x1000.
+# R: DMA32 0x1000. Post: the 10 lower-order M lists (one block each) +
+# free_area[10][M] = [0x1400].
+# Conservation: listed 1024 + (512+256+128+64+32+16+8+4+2+1 = 1023) =
+# 2047; allocated 1; total 2048 → 2047 + 1 = 2048 ✓.
+S alloc-lay-b4-expand alloc
+R 0x1000000 0x1000000
+L 0x1800
+Q 0 0x8 0x0
+
+# ---------------------------------------------------------------------
+# A9 — alloc-syn-nofragment: the ALLOC_NOFRAGMENT flag (0x100 —
+# page_alloc.h:44-48, CONFIG_ZONE_DMA32=y) gates BOTH fallback paths:
+# __rmqueue_claim's min_order (:2414-2415 — order 0 < pageblock_order
+# 9 → min_order = 9: do not steal from freelists belonging to other
+# pageblocks — the o4 R block at order 4 < 9 is NOT scanned) AND
+# __rmqueue's STEAL skip (:2546 — `!(alloc_flags & ALLOC_NOFRAGMENT)`).
+# The U order-0 request → smallest(U) NULL → claim (min_order 9: the
+# o=10/9 areas empty) NULL → steal skipped → NULL (both the pcp path
+# and the rmqueue_buddy retry — the same __rmqueue outcome).
+#
+# Layout: R 0x0 0x800000 (2048 pages DMA; mobility enabled).
+# I: <DMA 4 R pfn 0> — one order-4 R (RECLAIMABLE=2) block (16 pages).
+# Q: order 0, gfp 0x0 → U(0), highest NORMAL(2), flags 0x100.
+# Walk: zonelist [DMA]; watermark order-0: free 16 > 0 ✓.
+# rmqueue(0, U, 0x100): pcp batch-1 → __rmqueue(NORMAL, 0x100):
+# smallest(U): empty → NULL. CLAIM: should_try(0, U) true; min_order
+# = 9 (NOFRAGMENT gate); scan o=10..9: both areas empty → NULL. STEAL:
+# NOFRAGMENT → skipped. → NULL. pcp miss → rmqueue_buddy → the same
+# __rmqueue → NULL.
+# R: - - (NULL). Post: unchanged.
+# Conservation: listed 16 + allocated 0 = 16 ✓.
+S alloc-syn-nofragment alloc
+R 0x0 0x800000
+I 0 4 2 0
+Q 0 0x0 0x100
+
+# ---------------------------------------------------------------------
+# A10 — alloc-lay-b4-multi: THREE sequential allocations on the B4
+# layout (the multi-Q state accumulation — the pcp pass-through is
+# stateless per call (D19), so the sequence is just three independent
+# __rmqueue outcomes over the evolving lists):
+#   Q0: order 0 M → smallest(M, 0): the o10 M head 0x1000 →
+#       page_del_and_expand(0x1000, 0, 10, M) — the expand cascade
+#       (0x1200 o9 .. 0x1001 o0 → the HEAD of each M list). Return
+#       0x1000. Conservation: 2047 + 1 = 2048.
+#   Q1: order 1 M → smallest(M, 1): o=1 M = [0x1002] → head →
+#       page_del_and_expand(0x1002, 1, 1, M) — high==low → nr_added 0.
+#       Return 0x1002. Conservation: 2045 + 3 = 2048.
+#   Q2: order 8 U → smallest(U, 8): the U lists empty → NULL. CLAIM:
+#       should_try(8, U) true (8 >= 4); min_order 8; scan o=10..8:
+#       o=10: area[10].nr_free = 1 (the 0x1400 M block) → fallbacks[U]
+#       = {R, M}: M non-empty → FOUND(M). peek 0x1400 → try_to_claim_
+#       block(0x1400, cur=10, order=8, start=U, block=M, 0): FULL
+#       (10 >= 9): del(0x1400, 10, M) → o10 M empty;
+#       change_pageblock_range(0x1400, 10, U) (the pageblocks
+#       0x1400/0x1600 → U); expand(0x1400, 8, 10, U): high=9 → page
+#       [512] = 0x1600 → list[9][U] HEAD; high=8 → page [256] = 0x1500
+#       → list[8][U] HEAD (nr_added 768). Return 0x1400.
+#       Conservation: 1789 + 259 = 2048.
+# Layout: the buddy-free B4 layout (R 0x1000000 0x1000000 + L 0x1800 —
+# the boot free path → TWO o10 M blocks at 0x1000/0x1400 — the
+# M-B.11b DIFF-PASS evidence).
+S alloc-lay-b4-multi alloc
+R 0x1000000 0x1000000
+L 0x1800
+Q 0 0x8 0x0
+Q 1 0x8 0x0
+Q 8 0x0 0x0

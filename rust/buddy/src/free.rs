@@ -10,13 +10,13 @@
 //!   domain: NUMA_NO_NODE + flags 0 + movable_node off).
 //! - [`zone_spans`] mirrors `arch_zone_limits_init` (init.c:999-1011)
 //!   + the span loop (mm_init.c:1761-1786) + `get_pfn_range_for_nid`
-//!   (:1638-1654) + `zone_spanned_pages_in_node` (:1207-1234) +
-//!   `calculate_node_totalpages` (:1277-1318) — the NODE-CLAMPED
-//!   spanned/zone_start/present the baseline's zone struct carries
-//!   (:1303-1305: zone_start_pfn = 0 when spanned = 0). The payload
-//!   integration passes its boot-verified `Mb9ZoneModel` spans (the
-//!   single source, design §3.9); this transcription serves the mirror
-//!   test (the layering residual — initrd-oracle precedent — recorded).
+//!     (:1638-1654) + `zone_spanned_pages_in_node` (:1207-1234) +
+//!     `calculate_node_totalpages` (:1277-1318) — the NODE-CLAMPED
+//!     spanned/zone_start/present the baseline's zone struct carries
+//!     (:1303-1305: zone_start_pfn = 0 when spanned = 0). The payload
+//!     integration passes its boot-verified `Mb9ZoneModel` spans (the
+//!     single source, design §3.9); this transcription serves the mirror
+//!     test (the layering residual — initrd-oracle precedent — recorded).
 //! - The free chain: `__free_memory_core` (memblock.c:2351-2370 — the
 //!   HIGHMEM-unset max_low_pfn clamp LIVE) → `__free_pages_memory`
 //!   (:2326-2347 — the chunk decomposition: order = min(10, __ffs(start)),
@@ -422,6 +422,12 @@ pub struct BuddyFreeModel {
     /// The zones of the current run (set in `run` — the model carries
     /// no input reference through the call chain).
     zones_current: ZoneSpans,
+}
+
+impl Default for BuddyFreeModel {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl BuddyFreeModel {

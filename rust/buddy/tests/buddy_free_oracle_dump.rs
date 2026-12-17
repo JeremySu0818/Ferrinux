@@ -203,13 +203,12 @@ fn run_scenario(sc: &Scenario) -> String {
     // zone exists with a span; the populated_zone distinction is
     // recorded in the corpus header). zone order; the span boundaries
     // (zone_start_pfn .. +spanned-1).
-    for zone in 0..MAX_NR_ZONES {
+    for (zone, &name) in ZONE_NAMES.iter().enumerate() {
         if zone == ZONE_MOVABLE || zones.zone_spanned[zone] == 0 {
             continue;
         }
         out.push_str(&format!(
-            "Z {} {:x} {:x}\n",
-            ZONE_NAMES[zone],
+            "Z {name} {:x} {:x}\n",
             zones.zone_start[zone],
             zones.zone_start[zone] + zones.zone_spanned[zone] - 1
         ));
@@ -227,7 +226,7 @@ fn run_scenario(sc: &Scenario) -> String {
 
     // F lines: the NON-EMPTY free lists (order/mt ascending; the bases
     // in LIST ORDER — head first).
-    for zone in 0..MAX_NR_ZONES {
+    for (zone, &name) in ZONE_NAMES.iter().enumerate() {
         if zone == ZONE_MOVABLE || zones.zone_spanned[zone] == 0 {
             continue;
         }
@@ -239,11 +238,7 @@ fn run_scenario(sc: &Scenario) -> String {
                 }
                 let cnt = list.len() as u64;
                 out.push_str(&format!(
-                    "F {} {} {} {} {}",
-                    ZONE_NAMES[zone],
-                    order,
-                    mt,
-                    cnt,
+                    "F {name} {order} {mt} {cnt} {}",
                     cnt << order
                 ));
                 for &b in list {

@@ -614,6 +614,34 @@
     multi-zone zonelist / zone-straddle / NULL-exhaust) + the
     layout-back family (B-scenario layouts → boot free path → alloc
     sequences; the ALLOC_LIST_CAP=64 list-capacity discipline).
+  (c-2) CORPUS COMPLETE 2026-12-17 — 12 scenarios (both D22
+    families): A1-A9 synthetic (smallest+expand / steal NOCLAIM /
+    claim-FULL / claim-PARTIAL+move / threshold-fail→steal / multi-zone
+    zonelist / zone-straddle / watermark-fail NULL / ALLOC_NOFRAGMENT
+    gate) + B-1..B-3 layout-back (the buddy-free B4 layout → the boot
+    free path → two o10 M blocks → the FULL claim / the order-10
+    expand cascade / the multi-Q accumulation with the mixed-mt
+    lists). All 12 hand-derived FIRST — the derivations matched the
+    oracle on the FIRST run (no corrections — the M-B.11b first-pass
+    discipline working in both directions). ★ DIFF-PASS 136 dump lines
+    identical, 12/12 ★ + the per-alloc conservation (Σ listed + Σ
+    allocated == pre-total; Σ vmstat == Σ listed) passes after EVERY
+    allocation. Evidence: docs/evidence/mb11c-buddy-alloc-20261217/
+    (the dumps + provenance + the run log + the README). CLIPPY
+    CORRECTION: the earlier per-piece "clippy zero warnings" verifications
+    were a grep artifact (the clippy path line FOLLOWS the warning
+    line) — the real state had pre-existing buddy warnings (the doc
+    continuations free.rs:13-19/alloc.rs:1112-1113 + the missing
+    Default impls + the mirror loop indexing); FIXED here (lib + both
+    mirror files; the dump bytes unchanged — re-verified DIFF-PASS).
+    Buddy package now clippy + check --all-targets warning-free (the
+    e820 crate's pre-existing warnings are out of this unit's scope).
+    suite: cargo test -p buddy 84 (74 alloc + 1 alloc-dump + 1 free-
+    dump + 8 free + 1 lib); no_std compiles. NEXT: M-B.11d — the
+    consumer units: the page-state table (PageLRU/movable-ops) for the
+    partial-claim movable_pages count (the corpus discipline lifts) +
+    the payload alloc integration (the D21 representation
+    reconciliation — the block-list cost at the real geometries).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

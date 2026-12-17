@@ -328,13 +328,12 @@ fn run_scenario(sc: &Scenario) -> String {
     // Z lines: the populated zone spans (the C harness's Z dump —
     // spanned != 0; ZONE_MOVABLE never populated — the harness skips
     // it).
-    for zone in 0..MAX_NR_ZONES {
+    for (zone, &name) in ZONE_NAMES.iter().enumerate() {
         if zone == ZONE_MOVABLE || zones.zone_spanned[zone] == 0 {
             continue;
         }
         out.push_str(&format!(
-            "Z {} {:x} {:x}\n",
-            ZONE_NAMES[zone],
+            "Z {name} {:x} {:x}\n",
             zones.zone_start[zone],
             zones.zone_start[zone] + zones.zone_spanned[zone] - 1
         ));
@@ -343,7 +342,7 @@ fn run_scenario(sc: &Scenario) -> String {
     // The F dump (the INITIAL state — then after EVERY allocation):
     // the non-empty lists (zone-major, order, mt ascending; head-first).
     let dump_lists = |m: &BuddyAllocModel, out: &mut String| {
-        for zone in 0..MAX_NR_ZONES {
+        for (zone, &name) in ZONE_NAMES.iter().enumerate() {
             if zone == ZONE_MOVABLE || zones.zone_spanned[zone] == 0 {
                 continue;
             }
@@ -355,8 +354,8 @@ fn run_scenario(sc: &Scenario) -> String {
                     }
                     let cnt = list.len() as u64;
                     out.push_str(&format!(
-                        "F {} {} {} {} {}",
-                        ZONE_NAMES[zone], order, mt, cnt, cnt << order
+                        "F {name} {order} {mt} {cnt} {}",
+                        cnt << order
                     ));
                     for &pfn in list {
                         out.push_str(&format!(" {pfn:x}"));
@@ -443,7 +442,7 @@ fn scenario_corpus_differential_dump() {
     );
     let scenarios = parse_scenarios(path);
     assert!(!scenarios.is_empty(), "empty scenario corpus");
-    assert_eq!(scenarios.len(), 1, "corpus drift: expected 1 scenarios");
+    assert_eq!(scenarios.len(), 12, "corpus drift: expected 12 scenarios");
 
     let mut dump = String::new();
     for sc in &scenarios {
@@ -463,6 +462,56 @@ fn scenario_corpus_differential_dump() {
     assert!(d.contains("R DMA 0\n"), "{d}");
     assert!(d.contains("F DMA 0 0 1 1 1\nF DMA 1 0 1 2 2\n"), "{d}");
     assert!(d.contains("T 4\n"), "{d}");
+    // A2: the M request → the CLAIM NOCLAIM gate → the STEAL (no block
+    // move — the U page leaves its list; the lists end empty).
+    assert!(d.contains("A alloc-syn-steal\n"), "{d}");
+    assert!(d.contains("Q 0 8 0 1 2\nR DMA 10\nT 1\n"), "{d}");
+    // A3: the FULL claim (current_order 9 >= pageblock_order — the del
+    // uses block_type M, the expand start_type U; nr_added 0).
+    assert!(d.contains("A alloc-syn-claim-full\n"), "{d}");
+    assert!(d.contains("F DMA 9 1 1 512 200\nQ 9 0 0 0 2\nR DMA 200\nT 512\n"), "{d}");
+    // A4: the PARTIAL claim WITH the block move (the 32 free pages
+    // M→U; the o4 block 0x200 + the 15 remaining o0 pages 0x211..0x21f).
+    assert!(d.contains("A alloc-syn-claim-partial\n"), "{d}");
+    assert!(d.contains("R DMA 210\nF DMA 0 0 15 15 211"), "{d}");
+    assert!(d.contains("F DMA 4 0 1 16 200\nT 32\n"), "{d}");
+    // A5: the claim threshold FAIL (16 + 0 < 256 — M start: alike =
+    // movable 0) → the STEAL (the U o4 block splits, nr_added 0).
+    assert!(d.contains("A alloc-syn-claim-threshold-fail\n"), "{d}");
+    assert!(d.contains("Q 4 8 0 1 2\nR DMA 0\nT 16\n"), "{d}");
+    // A6: the multi-zone zonelist (DMA32 first — __GFP_DMA32 highest
+    // DMA32; the DMA block stays; the DMA32 claim + expand).
+    assert!(d.contains("A alloc-syn-multizone\nZ DMA 0 fff\nZ DMA32 1000 1fff\n"), "{d}");
+    assert!(d.contains("Q 0 4 0 0 1\nR DMA32 1388\n"), "{d}");
+    assert!(d.contains("F DMA32 0 0 1 1 1389\nF DMA32 1 0 1 2 138a\nT 8\n"), "{d}");
+    // A7: the zone-straddle guard (the DMA32 end 0x1387 — the pageblock
+    // [0x1200, 0x1400) straddles → the claim NULL → the STEAL).
+    assert!(d.contains("A alloc-syn-straddle-steal\n"), "{d}");
+    assert!(d.contains("R DMA32 1300\nF DMA32 0 1 1 1 1301\nF DMA32 1 1 1 2 1302\nT 4\n"), "{d}");
+    // A8: the watermark-fail path → NULL (the order-9 request with one
+    // o0 page; the lists unchanged).
+    assert!(d.contains("A alloc-syn-null\n"), "{d}");
+    assert!(d.contains("Q 9 8 0 1 2\nR - -\nF DMA 0 1 1 1 40\nT 1\n"), "{d}");
+    // B-alloc-1: the layout-back FULL claim (the boot free path's two
+    // o10 M blocks; the o9 U half 0x1200 → list[9][U]).
+    assert!(d.contains("A alloc-lay-b4-o9\nZ DMA32 1000 17ff\nF DMA32 10 1 2 2048 1000 1400\n"), "{d}");
+    assert!(d.contains("R DMA32 1000\nF DMA32 9 0 1 512 1200\nF DMA32 10 1 1 1024 1400\nT 2048\n"), "{d}");
+    // B-alloc-2: the layout-back smallest-fit + the order-10 expand
+    // cascade (the 10 lower-order M lists, one block each).
+    assert!(d.contains("A alloc-lay-b4-expand\n"), "{d}");
+    assert!(d.contains("R DMA32 1000\nF DMA32 0 1 1 1 1001\n"), "{d}");
+    assert!(d.contains("F DMA32 9 1 1 512 1200\nF DMA32 10 1 1 1024 1400\nT 2048\n"), "{d}");
+    // A9: the ALLOC_NOFRAGMENT gate (the claim min_order 9 — the o4 R
+    // block not scanned; the steal skipped) → NULL, lists unchanged.
+    assert!(d.contains("A alloc-syn-nofragment\n"), "{d}");
+    assert!(d.contains("Q 0 0 100 0 2\nR - -\nF DMA 4 2 1 16 0\nT 16\n"), "{d}");
+    // A10: the multi-Q accumulation (the expand cascade + the o1
+    // smallest-hit + the FULL claim with the mixed-mt o8/o9 lists).
+    assert!(d.contains("A alloc-lay-b4-multi\n"), "{d}");
+    assert!(d.contains("Q 1 8 0 1 2\nR DMA32 1002\n"), "{d}");
+    assert!(d.contains("Q 8 0 0 0 2\nR DMA32 1400\n"), "{d}");
+    assert!(d.contains("F DMA32 8 0 1 256 1500\nF DMA32 8 1 1 256 1100\n"), "{d}");
+    assert!(d.contains("F DMA32 9 0 1 512 1600\nF DMA32 9 1 1 512 1200\nT 2048\n"), "{d}");
 
     if let Ok(p) = env::var("FERRINUX_BUDDYALLOC_DUMP") {
         fs::write(&p, dump).unwrap_or_else(|e| panic!("write dump {}: {}", p, e));

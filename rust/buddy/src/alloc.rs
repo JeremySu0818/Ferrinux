@@ -224,6 +224,12 @@ pub struct BuddyAllocModel {
     zone_spanned: [u64; MAX_NR_ZONES],
 }
 
+impl Default for BuddyAllocModel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl BuddyAllocModel {
     /// Const zero-init (the static/Box pattern — the BuddyFreeModel
     /// precedent).
@@ -1109,8 +1115,8 @@ impl BuddyAllocModel {
     ///   WMARK_MIN — boot sets no HIGHATOMIC → skip (D20).
     /// - `__count_zid_vm_events(PGALLOC)` + `zone_statistics`
     ///   (:3297-3298): vmstat (not modeled).
-    /// `preferred_zone` (the baseline's first param) serves only
-    /// zone_statistics (vmstat) → dropped.
+    ///   `preferred_zone` (the baseline's first param) serves only
+    ///   zone_statistics (vmstat) → dropped.
     pub fn rmqueue_buddy(
         &mut self,
         zone: usize,
