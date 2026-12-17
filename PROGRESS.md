@@ -1806,12 +1806,31 @@
     integrated into the payload yet (M-B.17c — gated on the data-
     structure/workqueue primitives for the vmalloc_init per-cpu
     consumer).
-    NEXT: M-B.17b increment 2 — the MCS slowpath (the faithful
-    queued_spin_lock_slowpath: the tail encoding + the per-cpu
-    mcs_spinlock nodes + the pending-bit handover + the atomic helpers
-    queued_fetch_set_pending_acquire/clear_pending/clear_pending_set_
-    locked) + the multi-CPU contention host tests. The percpu window
-    remains tracked (design §3.18).
+    **M-B.17b increment 2 (the MCS slowpath) BLOCKED on the per-cpu/SMP
+    infrastructure (finding recorded — design concurrency-slice.md §8
+    (vi))**: the slowpath queue path (qspinlock.c:234-348) is deeply
+    tied to per-cpu/SMP the payload/crate lacks — `qnodes` (a
+    `struct qnode __percpu` array), `this_cpu_ptr`/`per_cpu_ptr` (the
+    per-cpu allocator), `smp_processor_id`, `decode_tail`/`grab_mcs_node`
+    (per-cpu node lookup), `xchg_tail`, `arch_mcs_spin_lock_contended`,
+    the `mcs_spinlock` struct. The defconfig reduction helps but does
+    not remove the core dependency: PARAVIRT_SPINLOCKS unset → pv hooks
+    compile out; LOCK_STAT unset → lockevent stats compile out; the
+    per-cpu node allocator + smp_processor_id + MCS struct REMAIN. The
+    per-cpu allocator (mm/percpu.c ~3200 LOC — M-B.15 covered the
+    sizing/window; the ALLOCATOR mechanism is unbuilt) is the KEY
+    PREREQUISITE for the slowpath (qnodes) + vmalloc_init's per-cpu
+    vmap_block_queue + SMP generally. ALTERNATIVES: (a) host-side
+    per-cpu representation — REJECTED (not faithful to per_cpu_ptr
+    semantics); (b) defer the slowpath until the per-cpu allocator —
+    CHOSEN (the fastpath covers single-threaded early boot).
+    CONSEQUENCE: the spinlock crate is "fastpath complete (increment
+    1); slowpath blocked on per-cpu (increment 2)".
+    NEXT: the per-cpu allocator (the key prerequisite — it unblocks the
+    slowpath + the vmalloc_init vbq + SMP; a major slice: pcpu_embed_
+    first_chunk + per_cpu_ptr/this_cpu_ptr + the per-cpu offsets, over
+    the M-B.15 sizing analysis). The percpu boot WINDOW remains
+    deferred (design §3.18 — image-specific).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

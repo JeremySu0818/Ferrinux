@@ -141,15 +141,15 @@ trigger (the slice does NOT complete vmalloc_init alone).
 - M-B.17b: the `rust/spinlock` crate — the qspinlock core (the
   arch_spinlock_t layout + the queued_spin_lock acquire/release + the
   memory orderings) + host unit tests. **INCREMENT 1 LANDED
-  2026-12-17**: the crate scaffold (no_std lib + workspace member) +
-  the COMPLETE bitfield layout (qspinlock_types.h:46-92) + the constants
-  + the FAST PATH (asm-generic/qspinlock.h:46-162 over
-  core::sync::atomic) + 6 host unit tests (the non-contended path) +
-  clippy clean + the x86_64-unknown-none build. **INCREMENT 2 (the MCS
-  slowpath — qspinlock.c:152 — the queue/pending/tail queuing + the
-  multi-CPU contention tests) TRACKED** (the slowpath entry is
-  fail-loud — unreachable single-threaded; no-placeholder rule applies
-  to completion claims).
+  2026-12-17** (commit cbae020): the crate scaffold (no_std lib +
+  workspace member) + the COMPLETE bitfield layout (qspinlock_types.h:
+  46-92) + the constants + the FAST PATH (asm-generic/qspinlock.h:46-
+  162 over core::sync::atomic) + 6 host unit tests (the non-contended
+  path) + clippy clean + the x86_64-unknown-none build.
+  **INCREMENT 2 (the MCS slowpath — qspinlock.c:152) BLOCKED on the
+  per-cpu/SMP infrastructure** (finding below — the slowpath entry is
+  fail-loud, unreachable single-threaded; the fastpath covers the
+  single-threaded early-boot use).
 - M-B.17c: the payload integration hook (the spin_lock_init primitive
   exposed; the vmalloc_init per-cpu consumer — gated on the data-
   structure/workqueue primitives).
@@ -172,3 +172,33 @@ trigger (the slice does NOT complete vmalloc_init alone).
   atomics are correct; a wrapper adds no fidelity).
 - (v) the vmalloc_init completion sequencing (spinlock M-B.17 → the
   data-structure/workqueue primitives → vmalloc_init integration).
+- (vi) **THE MCS SLOWPATH PER-CPU/SMP BLOCKER (M-B.17b increment 2 —
+    recorded 2026-12-17)**: the slowpath queue path (qspinlock.c:234-
+    348) is DEEPLY tied to the per-cpu/SMP infrastructure the payload/
+    crate does not yet have: `qnodes` (a `struct qnode __percpu` array
+    — qspinlock.h:41 — `struct qnode { struct mcs_spinlock mcs; int
+    count; }`), `this_cpu_ptr(&qnodes[0].mcs)` + `node->count++`
+    (qspinlock.c:237-238), `smp_processor_id()` (:239), `decode_tail`
+    → `per_cpu_ptr(&qnodes[idx].mcs, cpu)` (qspinlock.h:62-68),
+    `grab_mcs_node` (qspinlock.h:72 — the per-cpu node selection),
+    `xchg_tail` (:299), `arch_mcs_spin_lock_contended` (:313 — x86
+    smp_cond_load on node->locked), the `mcs_spinlock` struct
+    (mcs_spinlock.h). The defconfig reduction HELPS but does not
+    remove the core dependency: CONFIG_PARAVIRT_SPINLOCKS unset → the
+    pv hooks (pv_enabled/pv_queue/pv_init_node/pv_wait_node/pv_wait_
+    head_or_lock) compile out; CONFIG_LOCK_STAT unset → the lockevent
+    stats compile out. What REMAINS is the per-cpu node allocator +
+    smp_processor_id + the MCS struct — the per-cpu allocator
+    (mm/percpu.c ~3200 LOC — the M-B.15 analysis covered the sizing/
+    window; the ALLOCATOR mechanism is unbuilt). The per-cpu allocator
+    is a KEY PREREQUISITE for: the slowpath (qnodes), vmalloc_init's
+    per-cpu vmap_block_queue (per_cpu(vmap_block_queue, i)), + SMP
+    generally. ALTERNATIVES considered: (a) model per-cpu nodes as a
+    host-side representation (thread-local/array) for host tests —
+    REJECTED (not faithful to the kernel's per_cpu_ptr/this_cpu_ptr
+    semantics); (b) defer the slowpath until the per-cpu allocator
+    exists — CHOSEN (honest; the fastpath covers single-threaded use).
+    CONSEQUENCE: the spinlock crate is "fastpath complete (increment
+    1); slowpath blocked on per-cpu (increment 2)". The per-cpu
+    allocator is a future dependency-ready unit (it unblocks the
+    slowpath + the vmalloc_init vbq + SMP).
