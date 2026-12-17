@@ -55,6 +55,10 @@ name = "rbtree"
 version = "0.0.0"
 
 [[package]]
+name = "rcu"
+version = "0.0.0"
+
+[[package]]
 name = "slub"
 version = "0.0.0"
 dependencies = [

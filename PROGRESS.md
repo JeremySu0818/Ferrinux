@@ -2611,12 +2611,43 @@
     segment lengths, the WAIT⇒NEXT_READY invariant
     rcu_segcblist.h:51-52) + clippy 0 + x86_64-unknown-none clean;
     CRATE-ONLY (not payload-linked — no boot sanity per the
-    rbtree/llist precedent). NEXT: **M-B.21c** (the call_rcu enqueue
-    sequence — __call_rcu_common tree.c:3150+ for the reference config
-    minus the GP kick (call_rcu_core's qhimark heuristics = the
-    recorded seam) + the C-oracle differential tools/oracle/rcu — the
-    spinlock-oracle template, single-threaded so byte-exact state
-    dumps, the fuzz seeds replayed in C).
+    rbtree/llist precedent). **M-B.21c (the call_rcu enqueue mirror +
+    the C-oracle differential) LANDED 2026-12-17**: rust/rcu adds
+    RcuData (the rcu_data fields the enqueue path touches: cblist/
+    mynode-grpmask/qlen_last_fqs_check/n_force_qs_snap/blimit) +
+    DEFAULT_RCU_QHIMARK (tree.c:421) + the __call_rcu_common/
+    call_rcu_core/call_rcu reference-config mirror (the irqs-off
+    direct-enqueue gate tree.c:3072, the early-boot
+    !enabled⇒init-then-enqueue branch :3188-3197, the
+    WARN_ON_ONCE(!func) return-without-enqueue :3163, debug/
+    check_cb_ovld no-op legs under the pins, the qhimark GP-kick
+    GUARD evaluated identically with the BODY as the recorded seam —
+    design §3); 7 call_rcu host tests (FIFO+func storage, NULL-func,
+    entrain-then-call ordering, irqs-off gate, kick boundary
+    strict-greater [test-expectation fix], 12-enqueue qhimark
+    pass-through) + tools/oracle/rcu (27 frozen fragments —
+    rcu_segcblist.{c,h}+kernel/rcu/rcu_segcblist.h wholefile + the
+    tree.c enqueue set + rcu_seq math + callback_head; the spinlock
+    template; the fuzz scenarios expanded CONCRETELY from pinned
+    seeds so C+Rust replay the identical corpus text; the environment
+    model discards the lockdep-macro args) + the mirror interpreter
+    rust/rcu/tests/oracle_dump.rs (O/K grammar: n_cbs/seglens/
+    tail-bounds/gp_seq/retval/guard-counter/WARN-counter + the full
+    chain order per op; per-site-global-ONCE warn model — an
+    oracle-caught interpreter correction: disable fires TWO warn
+    sites). **DIFF-PASS: 5830 dump lines byte-identical, x8 repeats
+    both sides, 23 scenarios/2887 ops** (evidence docs/evidence/
+    mb21c-rcu-oracle-20261217/ — dumps gzipped, corpus+provenance+
+    build-record); workspace 445 green, clippy 0, no_std clean;
+    PAYLOAD-UNTOUCHED verified (rcu ∉ payload dep graph via cargo
+    tree; clean-HEAD worktree build: setup sha byte-identical +
+    sizes 614568/56816 byte-identical; cross-build payload-sha drift
+    = the known embedded BUILD_TIMESTAMP banner — recorded). NEXT:
+    **M-B.21d** (xarray x.4 mutation — xas_store/xas_create/
+    xas_free_nodes/xa_node_free + the node slab cache — on the
+    call_rcu seam + the xarray oracle differential: exact tree
+    contents + call_rcu enqueue order + node-cache reuse invariants,
+    design §5).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

@@ -1,0 +1,3 @@
+4fdd4295f96d048349bdbb9b0be446b79850d28599d9ae2b14cca1c27f3e182e  tools/oracle/rcu/out/oracle-dump.txt
+4fdd4295f96d048349bdbb9b0be446b79850d28599d9ae2b14cca1c27f3e182e  tools/oracle/rcu/out/rust-dump.txt
+ba4bcb0b70e7839d5d1d6d965fac5d290fe7f444ee9972a494e92194813717e5  tools/oracle/rcu/out/corpus.txt

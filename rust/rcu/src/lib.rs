@@ -172,6 +172,156 @@ pub fn rcu_seq_done_exact(cur_s: u64, s: u64) -> bool {
         || (cur_s.wrapping_sub(s.wrapping_sub(2 * RCU_SEQ_GP)) as i64) < 0
 }
 
+/// `DEFAULT_RCU_QHIMARK` (kernel/rcu/tree.c:421) — 10000 (the
+/// `qhimark` module-param's initial value, :422 — writable at
+/// runtime, 0444, but the reference boot never writes it: the
+/// guard's body is the GP slice's, and firing it needs > 10000
+/// pending callbacks on one CPU at this phase).
+pub const DEFAULT_RCU_QHIMARK: i64 = 10000;
+
+/// The `struct rcu_data` fields the enqueue path
+/// (`__call_rcu_common` + `call_rcu_core`, kernel/rcu/tree.c:
+/// 3059-3100/3150-3204) touches — the GP-machinery fields
+/// (`gp_seq_needed`, `gpwrap`, `dynticks`, `mynode`, `grpmask`...)
+/// belong to the GP slice (design docs/rcu-callback-slice.md §3).
+/// Baseline placement: the per-cpu `rcu_data` (static-zero at this
+/// phase — the cblist's tails NULL-alias until the early-boot
+/// branch's `rcu_segcblist_init`, tree.c:3194-3197).
+pub struct RcuData {
+    /// `cblist` (kernel/rcu/tree.h struct rcu_data).
+    pub cblist: SegCbList,
+    /// `qlen_last_fqs_check` (tree.h:213, `long`).
+    pub qlen_last_fqs_check: i64,
+    /// `n_force_qs_snap` (tree.h:216, `unsigned long`).
+    pub n_force_qs_snap: u64,
+    /// `blimit` (tree.h:218, `long` — touched only inside the GP-kick
+    /// branch, unreachable at this phase).
+    pub blimit: i64,
+    /// The GP-kick seam (design §3): the guard
+    /// `n_cbs > qlen_last_fqs_check + qhimark` (tree.c:3081-3082) is
+    /// evaluated identically; its BODY (note_gp_changes +
+    /// rcu_gp_in_progress + rcu_accelerate_cbs_unlocked /
+    /// rcu_force_quiescent_state — the rcu_state/rcu_node machinery)
+    /// is the GP slice. At this phase the guard requires > 10000
+    /// pending callbacks on one CPU (the reference qhimark); the
+    /// oracle corpus keeps it FALSE on BOTH sides (the C stub's
+    /// branch counter dumps 0 — the recorded explicit untested case).
+    #[doc(hidden)]
+    pub gp_kick_hit: bool,
+}
+
+impl RcuData {
+    /// The static-zero per-cpu instance (the pre-rcu_init baseline
+    /// per-cpu `rcu_data`; the cblist is DISABLED and its tails
+    /// alias nothing until the early-boot call_rcu branch
+    /// initializes it).
+    pub const fn zeroed() -> Self {
+        Self {
+            cblist: SegCbList::zeroed(),
+            qlen_last_fqs_check: 0,
+            n_force_qs_snap: 0,
+            blimit: 0,
+            gp_kick_hit: false,
+        }
+    }
+}
+
+/// `call_rcu` (kernel/rcu/tree.c:3299-3302 — `enable_rcu_lazy` ≡
+/// false, the `!CONFIG_RCU_LAZY` `#define` at tree.c:3230) →
+/// `__call_rcu_common(head, func, false)` (tree.c:3150-3204, the
+/// reference-config branch selection: `debug_rcu_head_queue` ≡ 0 —
+/// `!CONFIG_DEBUG_OBJECTS_RCU_HEAD`, kernel/rcu/rcu.h:259-262 — the
+/// double-free branch not taken; lazy false → `lazy = lazy_in &&
+/// ...` false :3186; `rcu_rdp_is_offloaded` ≡ false — NOCB unset —
+/// the `call_rcu_core` branch :3202-3203) → `call_rcu_core`
+/// (tree.c:3059-3100: `rcutree_enqueue` :3062 (= segcblist_enqueue +
+/// the elided tracepoints), the `!rcu_is_watching()` →
+/// invoke_rcu_core gate (:3068-3070 — AT THIS PHASE ALWAYS WATCHING:
+/// the boot CPU in kernel context, dynticks idle never entered — the
+/// recorded constant), the irqs-disabled/offline return (:3072-3074
+/// — `irqs_disabled` the caller's captured state, the
+/// `local_irq_save(flags)` seam; `cpu_is_offline` ≡ false at this
+/// phase), the GP-kick guard (:3081-3082 — the seam above)).
+///
+/// `check_cb_ovld` (tree.c:3138-3150) is a NO-OP at this phase:
+/// `qovld_calc <= 0` returns immediately (the :3142 "Early boot
+/// wildcard value" comment — qovld_calc is GP-slice-set state).
+///
+/// The alignment `WARN_ON_ONCE` (tree.c:3160) continues in the C and
+/// proceeds to write through the misaligned pointer; the Rust mirror
+/// instead takes ALIGNED heads as a caller contract (a misaligned
+/// write is UB in Rust; misalignment never occurs in the baseline
+/// — the rcu_heads are embedded in 8-aligned structs).
+///
+/// # Safety
+/// `rdp` is this CPU's RcuData (the `this_cpu_ptr(&rcu_data)` seam —
+/// injected; the per-cpu placement lands with the payload consumer);
+/// `head` a valid, exclusively-owned, 8-aligned head whose
+/// lifetime the caller guarantees until invocation (the baseline
+/// contract).
+pub unsafe fn call_rcu(
+    rdp: &mut RcuData,
+    head: *mut RcuHead,
+    func: Option<fn(*mut RcuHead)>,
+    irqs_disabled: bool,
+) {
+    // tree.c:3163-3165 — if (WARN_ON_ONCE(!func)) return; (avoid
+    // the NULL-dereference of head->func below — control flow:
+    // RETURN without enqueuing).
+    let func = match func {
+        Some(f) => f,
+        None => return,
+    };
+    // tree.c:3167-3177 — debug_rcu_head_queue == 0 (config — the
+    // double-free leak branch NOT taken).
+    // tree.c:3178-3179 — head->func = func; head->next = NULL.
+    (*head).func = Some(func);
+    (*head).next = core::ptr::null_mut();
+    // tree.c:3180 — kasan_record_aux_stack (KASan unset — elided).
+    // tree.c:3181 — local_irq_save(flags) (the seam: the caller's
+    // state arrives as `irqs_disabled`).
+    // tree.c:3182 — rdp = this_cpu_ptr(&rcu_data) (injected).
+    // tree.c:3183 — RCU_LOCKDEP_WARN(!rcu_rdp_cpu_online) — no
+    // lockdep; the online-boot-CPU assumption (recorded).
+    // tree.c:3186 — lazy = lazy_in && !rcu_async_should_hurry():
+    // lazy_in false (RCU_LAZY unset) → false.
+    // tree.c:3188-3198 — the early-boot branch: NOT enabled (the
+    // two WARN_ON_ONCE diagnostics elided — the phase premises hold
+    // by construction) → if empty → rcu_segcblist_init; DROP
+    // THROUGH either way.
+    // The two-level shape is the C's (:3188-3197 — the two
+    // WARN_ON_ONCE diagnostics sit between the tests in the
+    // baseline); keep it structurally (the lint note applies to the
+    // diagnostics elision, not the shape).
+    #[allow(clippy::collapsible_if)]
+    if !rdp.cblist.is_enabled() {
+        if rdp.cblist.is_empty() {
+            rdp.cblist.init();
+        }
+    }
+    // tree.c:3200 — check_cb_ovld(rdp): the qovld_calc <= 0 early
+    // return (no-op at this phase — header).
+    // tree.c:3202-3205 — rcu_rdp_is_offloaded == false -> call_rcu_core.
+    // tree.c:3062 — rcutree_enqueue(rdp, head) (:3048-3057, the
+    // tracepoints elided).
+    rdp.cblist.enqueue(head);
+    // tree.c:3068-3070 — !rcu_is_watching() -> invoke_rcu_core():
+    // ALWAYS WATCHING at this phase (the header's recorded constant
+    // — invoke_rcu_core is the GP-slice softirq raise).
+    // tree.c:3072-3074 — irqs disabled or cpu offline -> return.
+    if irqs_disabled {
+        return;
+    }
+    // tree.c:3081-3082 — the GP-kick guard (the seam — the body is
+    // the GP slice; NEVER fires at this phase per the header, and
+    // the oracle's C-side counter dumps 0).
+    if rdp.cblist.n_cbs()
+        > rdp.qlen_last_fqs_check + DEFAULT_RCU_QHIMARK
+    {
+        rdp.gp_kick_hit = true;
+    }
+}
+
 /// The GP state the baseline `poll_state_synchronize_rcu_full`
 /// consults (kernel/rcu/tree.c:3620-3629): the ROOT rnp->gp_seq
 /// (tree.c:3622 `rcu_get_root()` — documented in

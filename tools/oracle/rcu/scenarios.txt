@@ -1,0 +1,199 @@
+# M-B.21c RCU callback-slice oracle — the shared scenario corpus.
+#
+# GRAMMAR (one op per line; '#' lines are comments/scenario markers;
+# every op is followed by an O/K dump record from BOTH sides — see
+# oracle_main.c for the C driver and rust/rcu/tests/oracle_dump.rs for
+# the mirror interpreter; the fuzz scenarios are expanded concretely by
+# generate_oracle.py):
+#
+#   N            rcu_segcblist_init(the list)        (rcu_segcblist.c:238)
+#   X            rcu_segcblist_disable              (:257)
+#   W <qlen>     rdp.qlen_last_fqs_check = qlen     (synthetic knob for
+#                the GP-kick GUARD scenarios; the body's effects are
+#                the seam counters — design rcu-callback-slice.md §3)
+#   E <id>       call_rcu(head[id], id&1 ? cb_b : cb_a)  with caller
+#                irqs ENABLED  (the frozen call_rcu -> __call_rcu_common
+#                -> call_rcu_core path)
+#   I <id>       call_rcu(...) with caller irqs DISABLED (the :3072
+#                gate scenario)
+#   U <id>       call_rcu(head[id], NULL) (the :3163 return-without-
+#                enqueue scenario; the per-site WARN counts 1)
+#   T <id>       rcu_segcblist_entrain(head[id])
+#   A <root> <exp>  advance with the GP poll state (root rnp->gp_seq,
+#                rcu_state.expedited_sequence)
+#   C <norm> [exp]  accelerate; exp defaults to
+#                RCU_GET_STATE_NOT_TRACKED
+#   M            the CPU-hotplug merge sweep: init a fresh list,
+#                merge(fresh <- list), merge(list <- fresh)
+#
+# Hand-derived expectations (per scenario, checked in the O/K dump
+# trace): the FIRST op is E/I/U/N; the state after each op follows the
+# cited baseline semantics (the 21b host tests hold the per-function
+# derivations; the dumps carry them into the differential).
+
+# scenario init_first
+E 0
+# end
+
+# scenario fifo4
+E 0
+E 1
+E 2
+E 3
+# end
+
+# scenario nullfunc_warn
+U 0
+E 0
+U 1
+E 1
+# end
+
+# scenario entrain_direct
+N
+E 0
+E 1
+T 2
+T 3
+# end
+
+# scenario entrain_empty
+N
+T 0
+# end
+
+# scenario accel_wait_then_advance
+N
+E 0
+E 1
+C 100
+T 2
+A 96 96
+A 100 100
+# end
+
+# scenario two_gp_generations
+N
+E 0
+E 1
+C 100
+A 100 100
+E 2
+E 3
+C 120
+A 116 116
+A 120 120
+# end
+
+# scenario poll_completed_norm
+N
+E 0
+C 1
+A 0 0
+# end
+
+# scenario poll_exp_path_done
+N
+E 0
+C 100 100
+A 90 100
+# end
+
+# scenario poll_exp_path_notdone
+N
+E 0
+C 100 100
+A 90 90
+# end
+
+# scenario poll_exp_completed_const
+N
+E 0
+C 100 1
+A 0 0
+# end
+
+# scenario empty_list_ops
+N
+A 5 5
+C 100
+M
+W 7
+E 0
+M
+# end
+
+# scenario kick_guarded_by_irqs
+W -10000
+I 0
+# end
+
+# scenario kick_fires_synthetic
+W -10000
+E 0
+E 1
+# end
+
+# scenario kick_boundary_equal
+W -9998
+E 0
+E 1
+# end
+
+# scenario disabled_passthrough
+N
+E 0
+X
+E 1
+# end
+
+# scenario merge_sweep_midstream
+N
+E 0
+E 1
+C 100
+A 100 100
+E 2
+M
+E 3
+M
+T 4
+# end
+
+# scenario thirty_two_enqueues_sweep
+E 0
+E 1
+E 2
+E 3
+E 4
+E 5
+E 6
+E 7
+E 8
+E 9
+E 10
+E 11
+E 12
+E 13
+E 14
+E 15
+M
+E 16
+E 17
+E 18
+E 19
+E 20
+E 21
+E 22
+E 23
+E 24
+E 25
+E 26
+E 27
+E 28
+E 29
+E 30
+E 31
+M
+A 1000 1000
+# end
