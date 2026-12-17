@@ -431,10 +431,34 @@
     without NOFRAGMENT→Some, with→None) / Cma falls through to claim /
     Steal input skips smallest+claim (the preferred-mt block untouched)
     / all-miss → mode unchanged. no_std compiles; clippy + check
-    --all-targets warning-free. Pieces (5b)-(5d) + M-B.11c-c pending.
-    NEXT: piece (5b) — rmqueue_buddy + rmqueue_bulk + nr_pcp_alloc
-    (the buddy allocation layer; the zone->lock is implicit in the
-    single-threaded host model — recorded).
+    --all-targets warning-free. Piece (5b) DONE 2026-12-17 — the buddy allocation workers:
+    nr_pcp_alloc (D19 boot pageset — high=0 < base_batch=1 → the
+    `if (high < base_batch) return 1` gate :3314-3315; the batch logic
+    beyond is dead at boot; the model does NOT track per-cpu pageset
+    state — the true pagesets come with the SMP/slab units, D19) +
+    rmqueue_buddy (:3247-3301 — the order > PAGE_ALLOC_COSTLY_ORDER +
+    pcp-miss direct worker: zone->lock implicit (single-threaded host
+    model); the ALLOC_HIGHATOMIC / OOM-atomic / reserve_highatomic
+    paths are cold — D20 recorded unmodeled; the do-while
+    check_new_pages is a SINGLE iteration (boot-fresh: MEMORY_HOTPLUG +
+    PAGE_REPORTING unset → is_check_pages_enabled false); __rmqueue
+    runs with a local rmqm=NORMAL → rmqueue_dispatch) + rmqueue_bulk
+    (:2562-2597 — up to count pages via the sticky-mode __rmqueue loop
+    under a single zone->lock hold, list_add_tail in physical-page
+    order; boot count=1 (D19 pass-through) → a single __rmqueue, rmqm
+    stays Normal; `out` = the fixed-capacity pcp-list buffer, the
+    pass-through caller starts from an EMPTY list). 7 unit pins
+    (buddy_alloc_tests 57): nr_pcp_alloc→1 / rmqueue_buddy direct
+    alloc / empty→None / routes-through-dispatch-claim / rmqueue_bulk
+    single pass-through / multiple physical-order / stops-when-empty.
+    no_std compiles; clippy + check --all-targets warning-free. Fixed
+    15 frozen-line cites against the tree pre-commit (nr_pcp_alloc
+    start/gate, BOOT_PAGESET :6080-6081, rmqueue_buddy/rmqueue_bulk
+    internal refs). Pieces (5c)-(5d) + M-B.11c-c pending. NEXT:
+    piece (5c) — the pcp refill cluster (rmqueue_pcplist +
+    __rmqueue_pcplist + the rmqueue entry + pcp_allowed_order
+    (order <= PAGE_ALLOC_COSTLY_ORDER 3) + order_to_pindex (3*order+mt)
+    + the pcp list state).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

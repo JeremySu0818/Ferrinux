@@ -895,3 +895,102 @@ fn dispatch_all_miss_mode_unchanged() {
     assert_eq!(page, None);
     assert_eq!(mode, RmqueueMode::Normal);
 }
+
+// ===========================================================================
+// Piece (5b) — the buddy allocation workers (nr_pcp_alloc D19→1;
+// rmqueue_buddy :3247-3301; rmqueue_bulk :2562-2597). The zone->lock
+// is implicit in the single-threaded host model (recorded).
+// ===========================================================================
+
+#[test]
+fn nr_pcp_alloc_boot_passthrough_returns_1() {
+    let m = BuddyAllocModel::new();
+    // D19: the boot pageset has high=0 < base_batch=1 → the
+    // `if (high < base_batch) return 1` gate (:3314-3315). The batch
+    // logic beyond is dead at boot.
+    assert_eq!(m.nr_pcp_alloc(Z, 0), 1);
+    assert_eq!(m.nr_pcp_alloc(Z, 3), 1);
+    assert_eq!(m.nr_pcp_alloc(Z, 10), 1);
+}
+
+#[test]
+fn rmqueue_buddy_direct_alloc() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // An order-0 MOVABLE block → rmqueue_buddy (mode NORMAL) →
+    // smallest hits the preferred mt list.
+    m.push_tail(Z, 0, MT_M, 100).unwrap();
+    let page = m.rmqueue_buddy(Z, 0, 0, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(page, Some(100));
+    assert_eq!(m.len(Z, 0, MT_M), 0);
+}
+
+#[test]
+fn rmqueue_buddy_empty_returns_none() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // Empty → __rmqueue (smallest/claim/steal) all miss → None.
+    let page = m.rmqueue_buddy(Z, 0, 0, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(page, None);
+}
+
+#[test]
+fn rmqueue_buddy_routes_through_dispatch_claim() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // An order-9 RECLAIMABLE block; start UNMOVABLE. rmqueue_buddy
+    // (mode NORMAL) → smallest(0,U) misses; claim(0,U) → Found(R) →
+    // FULL claim → Some(0).
+    m.push_tail(Z, 9, MT_R, 0).unwrap();
+    let page = m.rmqueue_buddy(Z, 0, 0, MIGRATE_UNMOVABLE).unwrap();
+    assert_eq!(page, Some(0));
+    assert_eq!(m.get_pfnblock_migratetype(0), MIGRATE_UNMOVABLE);
+}
+
+#[test]
+fn rmqueue_bulk_single_pass_through() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // count=1 (the D19 pass-through): one order-0 M block → out[0] =
+    // the page, returns 1.
+    m.push_tail(Z, 0, MT_M, 100).unwrap();
+    let mut out = [0u64; 4];
+    let n = m.rmqueue_bulk(Z, 0, 1, MIGRATE_MOVABLE, 0, &mut out).unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(out[0], 100);
+    assert_eq!(m.len(Z, 0, MT_M), 0);
+}
+
+#[test]
+fn rmqueue_bulk_multiple_physical_order() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // Three order-0 M blocks @ 100, 200, 300. rmqueue_bulk count=3 →
+    // smallest-fit takes the HEAD each time (100, 200, 300); each is
+    // list_add_tail'd (the physical-page order), returns 3.
+    m.push_tail(Z, 0, MT_M, 100).unwrap();
+    m.push_tail(Z, 0, MT_M, 200).unwrap();
+    m.push_tail(Z, 0, MT_M, 300).unwrap();
+    let mut out = [0u64; 4];
+    let n = m.rmqueue_bulk(Z, 0, 3, MIGRATE_MOVABLE, 0, &mut out).unwrap();
+    assert_eq!(n, 3);
+    assert_eq!(&out[..3], &[100, 200, 300]);
+    assert_eq!(m.len(Z, 0, MT_M), 0);
+}
+
+#[test]
+fn rmqueue_bulk_stops_when_buddy_empty() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // Only two order-0 M blocks; count=3 → allocates 2, then __rmqueue
+    // returns NULL (smallest empty; claim NoClaim; steal no fallback)
+    // → break → returns 2.
+    m.push_tail(Z, 0, MT_M, 100).unwrap();
+    m.push_tail(Z, 0, MT_M, 200).unwrap();
+    let mut out = [0u64; 4];
+    let n = m.rmqueue_bulk(Z, 0, 3, MIGRATE_MOVABLE, 0, &mut out).unwrap();
+    assert_eq!(n, 2);
+    assert_eq!(&out[..2], &[100, 200]);
+    assert_eq!(out[2], 0); // untouched.
+    assert_eq!(m.len(Z, 0, MT_M), 0);
+}

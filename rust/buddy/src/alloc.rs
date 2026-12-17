@@ -1019,4 +1019,117 @@ impl BuddyAllocModel {
         }
         Ok((None, mode)) // *mode unchanged on failure.
     }
+
+    // --- Piece (5b): the buddy allocation workers (nr_pcp_alloc D19 +
+    // rmqueue_buddy + rmqueue_bulk). The zone->lock is implicit in the
+    // single-threaded host model (recorded).
+
+    /// `nr_pcp_alloc` (page_alloc.c:3303-3350) — the pcp refill batch
+    /// size. **D19 boot-time reduction**: the boot pageset
+    /// (`per_cpu_pages_init` :6332-6354) has high_min = high_max =
+    /// BOOT_PAGESET_HIGH = 0 and batch = BOOT_PAGESET_BATCH = 1
+    /// (:6080-6081) → `high = clamp(0, 0, 0) = 0 < base_batch (1)` →
+    /// the `if (high < base_batch) return 1` gate (:3314-3315 — "boot
+    /// pagesets should never store free pages") → **RETURN 1**. The
+    /// batch logic beyond (the alloc_factor doubling, ZONE_BELOW_HIGH,
+    /// the order scaling) is DEAD at boot (high < base_batch
+    /// short-circuits). The model does NOT track per-cpu pageset state
+    /// (the true per-cpu pagesets come with the SMP/slab units — D19);
+    /// `zone`/`order` are unused in the reduction.
+    pub fn nr_pcp_alloc(&self, _zone: usize, _order: usize) -> usize {
+        1
+    }
+
+    /// `rmqueue_buddy` (page_alloc.c:3247-3301) — the direct buddy
+    /// allocation worker (the order > PAGE_ALLOC_COSTLY_ORDER path +
+    /// the pcp-miss fallback). Boot-time reductions (all recorded):
+    /// - `zone->lock` (spin_lock_irqsave :3261): the single-threaded
+    ///   host model — implicit no-op. The ALLOC_NOLOCK trylock branch
+    ///   (:3257-3259): boot sets no ALLOC_NOLOCK (and single-threaded →
+    ///   no contention → the trylock would always succeed).
+    /// - The ALLOC_HIGHATOMIC branch (:3263-3264): boot gfp never sets
+    ///   ALLOC_HIGHATOMIC (D20 — recorded unmodeled).
+    /// - `__rmqueue` (:3268) with a LOCAL `rmqm = RMQUEUE_NORMAL`
+    ///   (per-call; the sticky mode does not cross rmqueue_buddy calls)
+    ///   → [`BuddyAllocModel::rmqueue_dispatch`].
+    /// - The OOM/atomic HIGHATOMIC retry (:3276-3279): boot GFP_KERNEL
+    ///   sets neither ALLOC_OOM nor the full ALLOC_MASK_ATOMIC
+    ///   (ALLOC_NON_BLOCK|ALLOC_MIN_RESERVE) → the condition is false →
+    ///   cold (D20 — recorded unmodeled).
+    /// - `if (!page) return NULL` (:3281-3284).
+    /// - The `do { ... } while (check_new_pages(page, order))`
+    ///   (:3255-3287): boot-fresh — MEMORY_HOTPLUG + PAGE_REPORTING
+    ///   unset → `is_check_pages_enabled()` false → check_new_pages
+    ///   false → SINGLE iteration (D20 — page reporting recorded).
+    /// - `reserve_highatomic_pageblock` (:3293-3295): HIGHATOMIC +
+    ///   WMARK_MIN — boot sets no HIGHATOMIC → skip (D20).
+    /// - `__count_zid_vm_events(PGALLOC)` + `zone_statistics`
+    ///   (:3297-3298): vmstat (not modeled).
+    /// `preferred_zone` (the baseline's first param) serves only
+    /// zone_statistics (vmstat) → dropped.
+    pub fn rmqueue_buddy(
+        &mut self,
+        zone: usize,
+        order: u32,
+        alloc_flags: u32,
+        migratetype: u8,
+    ) -> Result<Option<u64>, AllocError> {
+        // __rmqueue with the local mode = RMQUEUE_NORMAL.
+        let (page, _mode) = self.rmqueue_dispatch(
+            zone,
+            order,
+            migratetype,
+            alloc_flags,
+            RmqueueMode::Normal,
+        )?;
+        // if (!page) → NULL (the OOM/atomic HIGHATOMIC retry is cold —
+        // D20 recorded; the do-while check_new_pages is a single
+        // iteration — recorded; reserve_highatomic_pageblock skipped —
+        // D20 recorded).
+        Ok(page)
+    }
+
+    /// `rmqueue_bulk` (page_alloc.c:2562-2597) — allocate up to
+    /// `count` pages from the buddy allocator under a SINGLE zone->lock
+    /// hold, appending each to the pcp `list` (`list_add_tail` — the
+    /// physical-page-order comment :2582-2592). The sticky mode
+    /// (`rmqm`) persists across the batch (the baseline's `*mode`
+    /// out-param to `__rmqueue`). Returns the number allocated.
+    ///
+    /// Boot-time reductions: `count` = 1 (the pcp pass-through —
+    /// [`BuddyAllocModel::nr_pcp_alloc`] D19) → a single `__rmqueue`
+    /// call, `rmqm` stays Normal. `zone->lock` (:2574): the
+    /// single-threaded host model — implicit no-op; the ALLOC_NOLOCK
+    /// trylock (:2570-2572): boot sets no ALLOC_NOLOCK.
+    ///
+    /// `out` is the pcp list's fixed-capacity representation (the
+    /// baseline's `struct list_head *list`): rmqueue_bulk appends each
+    /// page in physical order (list_add_tail). The pass-through caller
+    /// (`__rmqueue_pcplist`, piece 5c) starts from an EMPTY list
+    /// (batch=1 → `out[0]`); the pcp-list state management is 5c's.
+    pub fn rmqueue_bulk(
+        &mut self,
+        zone: usize,
+        order: u32,
+        count: usize,
+        migratetype: u8,
+        alloc_flags: u32,
+        out: &mut [u64],
+    ) -> Result<usize, AllocError> {
+        let mut rmqm = RmqueueMode::Normal; // local sticky mode.
+        let mut n = 0usize;
+        for slot in out.iter_mut().take(count) {
+            let (page, m) =
+                self.rmqueue_dispatch(zone, order, migratetype, alloc_flags, rmqm)?;
+            rmqm = m; // sticky across the batch.
+            match page {
+                Some(p) => {
+                    *slot = p; // list_add_tail (physical page order).
+                    n += 1;
+                }
+                None => break, // __rmqueue returned NULL → stop.
+            }
+        }
+        Ok(n)
+    }
 }
