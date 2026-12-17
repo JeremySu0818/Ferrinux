@@ -54,12 +54,16 @@
  *     no block of the requested order exists => rmqueue fails; the
  *     converse does not hold — fragmentation — but both reduce to
  *     "advance to the next zone").
- *   - PageLRU/page_has_movable_ops: FALSE stubs (the corpus discipline:
- *     the M-B.11c-c corpus creates NO LRU/movable-ops pages — the
- *     movable_pages=0 assumption of the Rust mirror's prep_move; the
- *     page-state table lifts this in M-B.11d). prep_move_freepages_block
- *     (FROZEN) runs against them; the free_pages count is the real
- *     PageBuddy/buddy_order walk.
+ *   - PageLRU: the REAL flag read (M-B.11d-c — the FALSE stub lifted:
+ *     the X records set PG_lru via apply_x_marks; the page-state
+ *     table). page_has_movable_ops: FALSE stub — ALWAYS false in the
+ *     slice (page-flags.h:1122-1126; ZSMALLOC/MEMORY_HOTPLUG unset +
+ *     the setters zsmalloc/balloon only — design §3.10 M-B.11d
+ *     refinement point 2). prep_move_freepages_block (FROZEN) runs
+ *     against them; the free_pages count is the real PageBuddy/
+ *     buddy_order walk. The M-B.11c-c corpus (no X records) is
+ *     behavior-neutral under the real read (fresh pages: flags.f = 0
+ *     — the memmap walk init).
  *   - check_new_pages: FALSE stub (is_check_pages_enabled() static key
  *     OFF — page_alloc.c:1101-1104; the boot-fresh pages pass
  *     page_expected_state — the buddy-free __free_pages_prepare model
@@ -142,6 +146,23 @@
  *                                aligned, within the zone span, not
  *                                Reserved, not already listed — loud
  *                                checks)
+ *   X <pfn> [<pfn>...]           LRU-allocated marks (M-B.11d-c —
+ *                                the page-state write side: SetPageLRU
+ *                                — folio_add_lru mm/folio.c:494-517;
+ *                                prep_move's num_movable FROZEN :2048
+ *                                reads them). STREAM ORDER: the X run
+ *                                attaches to the NEXT Q (applied
+ *                                immediately before it); a trailing
+ *                                run (after the last Q) applies after
+ *                                the Q loop (the checks still run —
+ *                                no observable dump effect). Loud
+ *                                checks: within the modeled space,
+ *                                not Reserved, not PageBuddy (the
+ *                                LRU-page-not-free invariant), not
+ *                                already PageLRU (the
+ *                                VM_BUG_ON_FOLIO analogue). No dump
+ *                                records — the effect is the Q
+ *                                outcomes.
  *   Q <order> <gfp> <flags>      allocation request (gfp/flags 0x-hex;
  *                                the runner decodes gfp via the frozen
  *                                gfp_migratetype/gfp_zone)
@@ -157,9 +178,13 @@
  * allocation (design §3.10 D22 :1482-1483).
  *
  * Corpus discipline (additions to the buddy-free set):
- *   - The movable_pages=0 assumption: no LRU/movable-ops pages are
- *     created (the stubs above) — the partial-claim threshold scenarios
- *     count free_pages only (the M-B.11d page-state table lifts this).
+ *   - The movable_pages=0 assumption (M-B.11c-c): no LRU pages —
+ *     the partial-claim threshold scenarios count free_pages only.
+ *     M-B.11d-c LIFTS it for the X-record scenarios (the A11-A15
+ *     family): page_has_movable_ops remains FALSE (always false in
+ *     the slice — cited above); the marks are PageLRU only. The
+ *     pre-M-B.11d-c scenarios (no X records) are behavior-neutral
+ *     under the real PageLRU read (fresh pages: flags.f = 0).
  *   - Within a pageblock, the free pages live on a SINGLE mt's lists
  *     (the kernel's free-path mt discipline — the synthetic corpus
  *     respects it; the alloc path's move_to_free_list VM_WARN_ONCE is
@@ -1675,14 +1700,21 @@ static int watermark_boost_factor __read_mostly = 15000;
 /* The cold-path stubs (each cited in the header's ALLOC additions): */
 static inline bool is_kdump_kernel(void) { return false; }	/* :2206 */
 
-/* PageLRU/page_has_movable_ops — FALSE stubs (the corpus discipline:
- * no LRU/movable-ops pages in the M-B.11c-c corpus — the movable_
- * pages=0 assumption of the Rust mirror's prep_move; M-B.11d lifts
- * it). prep_move_freepages_block (FROZEN :2048) runs against them. */
+/* PageLRU — the REAL flag read (M-B.11d-c lifts the FALSE stub: the
+ * X records set PG_lru via apply_x_marks; the frozen prep_move
+ * (FROZEN :2048) runs against it). The PAGEFLAG pattern
+ * (page-flags.h:552 PAGEFLAG(LRU, lru, PF_HEAD)) — the harness flags
+ * word (memdesc_flags_t.f) carries it. page_has_movable_ops REMAINS
+ * FALSE — ALWAYS false in the slice: PageMovableOps && (PageOffline
+ * || PageZsmalloc) (page-flags.h:1122-1126); ZSMALLOC/MEMORY_HOTPLUG
+ * unset + the SetPageMovableOps setters are zsmalloc (zpdesc.h:157) /
+ * balloon (balloon.c:33) only — design §3.10 M-B.11d refinement
+ * point 2. The M-B.11c-c movable_pages=0 corpus discipline held
+ * while the stub was FALSE; M-B.11d-c's X records are the only
+ * PageLRU source (fresh pages: flags.f = 0 — the memmap walk init). */
 static inline bool PageLRU(const struct page *page)
 {
-	(void)page;
-	return false;
+	return (page->flags.f & BIT(PG_lru)) != 0;
 }
 static inline bool page_has_movable_ops(const struct page *page)
 {
@@ -1923,11 +1955,30 @@ static void fatal(const char *fmt, ...)
 #define HARNESS_MAX_I 64	/* I records per scenario */
 #define HARNESS_MAX_I_PFNS 512	/* pfns per I record (order-0 lists) */
 #define HARNESS_MAX_Q 64	/* Q records per scenario */
+#define HARNESS_MAX_X 2048	/* X pfns per scenario (the threshold
+				 * differential needs ~257; generous —
+				 * the pool is 64 × HARNESS_MAX_X) */
+
+/* The X-record pfn pool (M-B.11d-c): the flat global storage the
+ * per-request (pre_x_off, pre_x_cnt) + per-scenario (post_x_off,
+ * post_x_cnt) attachments index. Per-request arrays would carry
+ * 64 × 64 × 2048 × 8 B = 64 MiB of BSS for the corpus's actual
+ * ~250-mark scenarios; the flat pool is 1 MiB. Parse-time cursor:
+ * harness_xpool_used (the X lines append; the Q lines attach the
+ * pending run to the next request). */
+#define HARNESS_X_POOL_TOTAL (64 * HARNESS_MAX_X)
+static unsigned long harness_xpool[HARNESS_X_POOL_TOTAL];
+static unsigned int harness_xpool_used;
 
 struct harness_alloc_req {
 	unsigned int order;
 	unsigned long gfp;
 	unsigned int flags;
+	/* The X marks attached to this request (the pool indices — the
+	 * X lines preceding it in the stream; applied immediately
+	 * before the allocation the marks may feed). */
+	unsigned int pre_x_off;
+	unsigned int pre_x_cnt;
 };
 
 
@@ -2483,6 +2534,50 @@ static void apply_initial_lists(const char *name,
 	}
 }
 
+/* apply_x_marks — the X record application (M-B.11d-c — the
+ * consumer-driven PageLRU transition, the page-state write side).
+ * The baseline setter chain: folio_add_lru (mm/folio.c:494-517 —
+ * VM_BUG_ON_FOLIO(folio_test_lru) at :498: a duplicate add bugs) →
+ * the lru batch drain → SetPageLRU (PAGEFLAG(LRU, lru, PF_HEAD) —
+ * page-flags.h:552). The harness's per-pfn flag model (flags.f &
+ * BIT(PG_lru) — the PageLRU read above) is the state prep_move's
+ * FROZEN :2048 counts. Loud checks (a corpus bug aborts — the Rust
+ * mirror's mark_page_lru fail-louds on ITS visible state; the
+ * asymmetry is recorded: the harness sees the memmap (Reserved) +
+ * the per-pfn flags (double-mark), the model sees the lists (free
+ * coverage) + the counter (capacity/pigeonhole); a clean corpus
+ * passes both):
+ *   - the pfn is within the modeled space (pfn_to_page bounds),
+ *   - NOT Reserved (the memmap holes/tails — an LRU page is real
+ *     consumer memory),
+ *   - NOT PageBuddy (the LRU-page-not-free invariant — the model's
+ *     pfn_in_free_block scan analogue),
+ *   - NOT already PageLRU (the VM_BUG_ON_FOLIO(folio_test_lru)
+ *     analogue — the model's counter-only table cannot detect a
+ *     below-maximum duplicate; the harness's per-pfn flag can).
+ */
+static void apply_x_marks(const char *name, const unsigned long *pfns,
+			  unsigned int nr)
+{
+	for (unsigned int i = 0; i < nr; i++) {
+		unsigned long pfn = pfns[i];
+		struct page *page = pfn_to_page(pfn); /* bounds-checked */
+
+		if (PageReserved(page))
+			fatal("%s: X record pfn %#lx is Reserved "
+			      "(hole/tail)", name, pfn);
+		if (PageBuddy(page))
+			fatal("%s: X record pfn %#lx already listed "
+			      "(LRU page is not free)", name, pfn);
+		if (PageLRU(page))
+			fatal("%s: X record pfn %#lx already LRU "
+			      "(VM_BUG_ON_FOLIO(folio_test_lru) analogue)",
+			      name, pfn);
+
+		page->flags.f |= BIT(PG_lru); /* SetPageLRU */
+	}
+}
+
 /* The conservation helpers: Σ listed pages + Σ vmstat NR_FREE_PAGES
  * over the populated zones (the buddy-free step-6 walk). */
 static unsigned long harness_sum_listed(void)
@@ -2573,7 +2668,9 @@ static void run_alloc_scenario(const char *name,
 			       const struct harness_initial_list *ilists,
 			       unsigned int nil,
 			       const struct harness_alloc_req *reqs,
-			       unsigned int nreq)
+			       unsigned int nreq,
+			       unsigned int post_x_off,
+			       unsigned int post_x_cnt)
 {
 	run_layout(rbases, rsizes, nr, bbases, bsizes, nb, l_max_low,
 		   l_present);
@@ -2618,6 +2715,15 @@ static void run_alloc_scenario(const char *name,
 
 	for (unsigned int qi = 0; qi < nreq; qi++) {
 		const struct harness_alloc_req *rq = &reqs[qi];
+
+		/* The X marks attached to this request (M-B.11d-c —
+		 * stream order: the X lines precede the Q line; applied
+		 * BEFORE the allocation the marks may feed — prep_move's
+		 * num_movable (FROZEN :2048) reads them mid-claim). */
+		if (rq->pre_x_cnt)
+			apply_x_marks(name,
+				      &harness_xpool[rq->pre_x_off],
+				      rq->pre_x_cnt);
 
 		/* The gfp decode (the frozen inlines — the Rust model's
 		 * pieces 5d-i/5d-ii): gfp_migratetype (page_alloc.h:310-
@@ -2670,6 +2776,12 @@ static void run_alloc_scenario(const char *name,
 		dump_free_state(); /* the post-alloc free state */
 	}
 
+	/* Trailing X records (after the last Q — M-B.11d-c: the checks
+	 * still run; no observable dump effect — no prep_move follows). */
+	if (post_x_cnt)
+		apply_x_marks(name, &harness_xpool[post_x_off],
+			      post_x_cnt);
+
 	fprintf(dump_out, "T %lu\n", pre_total);
 }
 
@@ -2691,6 +2803,10 @@ struct scenario {
 	unsigned int nil;
 	struct harness_alloc_req reqs[HARNESS_MAX_Q];
 	unsigned int nreq;
+	/* The trailing X marks (after the last Q — the pool indices;
+	 * M-B.11d-c). */
+	unsigned int post_x_off;
+	unsigned int post_x_cnt;
 };
 
 int main(int argc, char **argv)
@@ -2713,6 +2829,11 @@ int main(int argc, char **argv)
 		fatal("cannot open %s", argv[1]);
 
 	unsigned int lineno = 0;
+	/* The pending X run (M-B.11d-c): the X lines accumulate here;
+	 * the next Q line attaches them to the request; the scenario
+	 * end (S/EOF) leaves them as the trailing (post) marks. */
+	unsigned int pending_off = 0, pending_cnt = 0;
+	unsigned int sc_x_used = 0;
 	while (fgets(line, sizeof(line), f)) {
 		lineno++;
 		char *p = line;
@@ -2737,6 +2858,18 @@ int main(int argc, char **argv)
 			if (nsc >= 64)
 				fatal("%s:%u: too many scenarios", argv[1],
 				      lineno);
+			/* The pending X run (if any) belongs to the
+			 * PREVIOUS scenario (trailing X records —
+			 * M-B.11d-c; an X line outside a scenario is
+			 * fatal above, so pending_cnt > 0 implies
+			 * nsc > 0 — the guard is defensive). */
+			if (pending_cnt && nsc) {
+				scenarios[nsc - 1].post_x_off =
+					pending_off;
+				scenarios[nsc - 1].post_x_cnt =
+					pending_cnt;
+			}
+			pending_cnt = 0;
 			snprintf(scenarios[nsc].name, sizeof(name), "%s",
 				 name);
 			scenarios[nsc].nr = 0;
@@ -2744,8 +2877,11 @@ int main(int argc, char **argv)
 			scenarios[nsc].l_present = false;
 			scenarios[nsc].nil = 0;
 			scenarios[nsc].nreq = 0;
+			scenarios[nsc].post_x_off = 0;
+			scenarios[nsc].post_x_cnt = 0;
 			nsc++;
 			in_scenario = true;
+			sc_x_used = 0;
 			continue;
 		}
 		if (!in_scenario)
@@ -2831,6 +2967,41 @@ int main(int argc, char **argv)
 					strtoul(toks[k], NULL, 0);
 			}
 			sc->nil++;
+		} else if (!strcmp(kw, "X")) {
+			/* X <pfn> [<pfn>...] — the LRU-allocated marks
+			 * (M-B.11d-c; the grammar header: stream order —
+			 * the run attaches to the NEXT Q; trailing runs
+			 * are the scenario's post marks). Tokenized
+			 * I-record style (strtoul base 0). */
+			char buf[4096];
+			snprintf(buf, sizeof(buf), "%s", p);
+			char *toks[4200];
+			unsigned int ntok = 0;
+			char *save = NULL;
+			char *tok = strtok_r(buf, " \t\r\n", &save);
+			while (tok && ntok < 4200) {
+				toks[ntok++] = tok;
+				tok = strtok_r(NULL, " \t\r\n", &save);
+			}
+			if (ntok < 2)
+				fatal("%s:%u: X line needs <pfn> "
+				      "[<pfn>...]", argv[1], lineno);
+			for (unsigned int k = 1; k < ntok; k++) {
+				if (sc_x_used >= HARNESS_MAX_X)
+					fatal("%s:%u: too many X pfns in "
+					      "the scenario", argv[1],
+					      lineno);
+				if (harness_xpool_used >=
+				    HARNESS_X_POOL_TOTAL)
+					fatal("%s:%u: X pool exhausted",
+					      argv[1], lineno);
+				if (!pending_cnt)
+					pending_off = harness_xpool_used;
+				harness_xpool[harness_xpool_used++] =
+					strtoul(toks[k], NULL, 0);
+				pending_cnt++;
+				sc_x_used++;
+			}
 		} else if (!strcmp(kw, "Q")) {
 			unsigned int order;
 			unsigned long gfp;
@@ -2849,6 +3020,13 @@ int main(int argc, char **argv)
 			sc->reqs[sc->nreq].gfp = gfp;
 			sc->reqs[sc->nreq].flags =
 				(unsigned int)strtoul(flags_str, NULL, 0);
+			/* The pending X run attaches to THIS request
+			 * (M-B.11d-c — stream order: applied immediately
+			 * before the allocation; a stale offset with
+			 * cnt 0 is never read). */
+			sc->reqs[sc->nreq].pre_x_off = pending_off;
+			sc->reqs[sc->nreq].pre_x_cnt = pending_cnt;
+			pending_cnt = 0;
 			sc->nreq++;
 		} else {
 			fatal("%s:%u: unknown keyword %s", argv[1], lineno,
@@ -2856,6 +3034,12 @@ int main(int argc, char **argv)
 		}
 	}
 	fclose(f);
+	/* The trailing X run (after the last Q) belongs to the last
+	 * scenario (M-B.11d-c). */
+	if (pending_cnt && nsc) {
+		scenarios[nsc - 1].post_x_off = pending_off;
+		scenarios[nsc - 1].post_x_cnt = pending_cnt;
+	}
 	if (!nsc)
 		fatal("no scenarios parsed");
 
@@ -2870,7 +3054,9 @@ int main(int argc, char **argv)
 				   scenarios[i].nb, scenarios[i].l_max_low,
 				   scenarios[i].l_present,
 				   scenarios[i].ilists, scenarios[i].nil,
-				   scenarios[i].reqs, scenarios[i].nreq);
+				   scenarios[i].reqs, scenarios[i].nreq,
+				   scenarios[i].post_x_off,
+				   scenarios[i].post_x_cnt);
 
 	fclose(dump_out);
 	printf("buddy-alloc oracle: %u scenarios -> %s\n", nsc, argv[2]);

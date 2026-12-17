@@ -65,6 +65,10 @@ struct AllocReq {
     order: u64,
     gfp: u64,
     flags: u64,
+    /// The X marks attached to this request (the X lines preceding it
+    /// in the stream — M-B.11d-c; applied immediately before the
+    /// allocation the marks may feed).
+    pre_marks: Vec<u64>,
 }
 
 #[derive(Default)]
@@ -75,6 +79,10 @@ struct Scenario {
     max_low: Option<u64>,
     ilists: Vec<InitialList>,
     reqs: Vec<AllocReq>,
+    /// The trailing X marks (after the last Q — M-B.11d-c: the
+    /// model's mark_page_lru checks still run; no observable dump
+    /// effect — no prep_move follows).
+    post_marks: Vec<u64>,
 }
 
 fn parse_num(s: &str) -> u64 {
@@ -93,6 +101,11 @@ fn parse_scenarios(path: &str) -> Vec<Scenario> {
         .unwrap_or_else(|e| panic!("read {path}: {e}"));
     let mut out: Vec<Scenario> = Vec::new();
     let mut cur: Option<Scenario> = None;
+    // The pending X run (M-B.11d-c): the X lines accumulate here;
+    // the next Q attaches them to the request; the scenario end
+    // (S/EOF) leaves them as the trailing (post) marks — the harness
+    // (oracle_main.c main) is authoritative for the stream semantics.
+    let mut pending_x: Vec<u64> = Vec::new();
     for line in text.lines() {
         let line = line.trim_end();
         if line.is_empty() || line.starts_with('#') {
@@ -102,6 +115,11 @@ fn parse_scenarios(path: &str) -> Vec<Scenario> {
         let args = line[1..].trim_start();
         match tag {
             'S' => {
+                // The pending X run (if any) belongs to the previous
+                // scenario (trailing X records — M-B.11d-c).
+                if let Some(sc) = cur.as_mut() {
+                    sc.post_marks.append(&mut pending_x);
+                }
                 if let Some(sc) = cur.take() {
                     out.push(sc);
                 }
@@ -143,15 +161,36 @@ fn parse_scenarios(path: &str) -> Vec<Scenario> {
                     .ilists
                     .push(InitialList { zone, order, mt, pfns });
             }
+            'X' => {
+                // X <pfn> [<pfn>...] — the LRU-allocated marks
+                // (M-B.11d-c; the grammar header: stream order — the
+                // run attaches to the NEXT Q; trailing runs are the
+                // scenario's post marks).
+                let pfns: Vec<u64> =
+                    args.split_whitespace().map(parse_num).collect();
+                assert!(!pfns.is_empty(), "X without pfns: {line}");
+                pending_x.extend(pfns);
+            }
             'Q' => {
                 let mut it = args.split_whitespace();
                 let order = parse_num(it.next().expect("Q order"));
                 let gfp = parse_num(it.next().expect("Q gfp"));
                 let flags = parse_num(it.next().expect("Q flags"));
-                cur.as_mut().unwrap().reqs.push(AllocReq { order, gfp, flags });
+                // The pending X run attaches to THIS request
+                // (stream order — the harness is authoritative).
+                let pre_marks = std::mem::take(&mut pending_x);
+                cur.as_mut()
+                    .unwrap()
+                    .reqs
+                    .push(AllocReq { order, gfp, flags, pre_marks });
             }
             other => panic!("unknown tag {other}: {line}"),
         }
+    }
+    // The trailing X run (after the last Q) belongs to the last
+    // scenario (M-B.11d-c).
+    if let Some(sc) = cur.as_mut() {
+        sc.post_marks.append(&mut pending_x);
     }
     if let Some(sc) = cur.take() {
         out.push(sc);
@@ -391,6 +430,19 @@ fn run_scenario(sc: &Scenario) -> String {
     }
 
     for rq in &sc.reqs {
+        // The X marks attached to this request (M-B.11d-c — stream
+        // order: applied immediately before the allocation the marks
+        // may feed — prep_move's num_movable reads them mid-claim).
+        // The model's mark_page_lru fail-louds on ITS visible state
+        // (free coverage / capacity / pigeonhole); the harness
+        // checks the memmap side (Reserved / PageBuddy / double-mark)
+        // — the asymmetry is recorded in apply_x_marks (oracle_main.c).
+        for &pfn in &rq.pre_marks {
+            model
+                .mark_page_lru(pfn)
+                .unwrap_or_else(|e| panic!("{}: X mark {pfn:#x}: {e:?}", sc.name));
+        }
+
         let ac: AllocContext = model.prepare_alloc_context(rq.gfp as u32);
         out.push_str(&format!(
             "Q {} {:x} {:x} {} {}\n",
@@ -430,6 +482,15 @@ fn run_scenario(sc: &Scenario) -> String {
         dump_lists(&model, &mut out);
     }
 
+    // Trailing X marks (after the last Q — M-B.11d-c: the model's
+    // checks still run; no observable dump effect — no prep_move
+    // follows).
+    for &pfn in &sc.post_marks {
+        model
+            .mark_page_lru(pfn)
+            .unwrap_or_else(|e| panic!("{}: X mark {pfn:#x}: {e:?}", sc.name));
+    }
+
     out.push_str(&format!("T {}\n", pre_total));
     out
 }
@@ -442,7 +503,7 @@ fn scenario_corpus_differential_dump() {
     );
     let scenarios = parse_scenarios(path);
     assert!(!scenarios.is_empty(), "empty scenario corpus");
-    assert_eq!(scenarios.len(), 12, "corpus drift: expected 12 scenarios");
+    assert_eq!(scenarios.len(), 17, "corpus drift: expected 17 scenarios");
 
     let mut dump = String::new();
     for sc in &scenarios {
@@ -512,6 +573,36 @@ fn scenario_corpus_differential_dump() {
     assert!(d.contains("Q 8 0 0 0 2\nR DMA32 1400\n"), "{d}");
     assert!(d.contains("F DMA32 8 0 1 256 1500\nF DMA32 8 1 1 256 1100\n"), "{d}");
     assert!(d.contains("F DMA32 9 0 1 512 1600\nF DMA32 9 1 1 512 1200\nT 2048\n"), "{d}");
+    // M-B.11d-c — the X-record scenarios (the page-state discipline
+    // lifted). The A11/A12 and A14/A15 PAIRS: identical state +
+    // request, the ONLY difference the LRU marks → the claim-vs-steal
+    // divergence in the post-state's mt field (the pins below anchor
+    // on the diverging F records).
+    // A11: the marks MET the threshold (32 + 240 = 272 >= 256 — M
+    // start: alike = movable) → the claim MOVED both U blocks; the
+    // head was consumed → the post-state M o4 = [16] (mt 1).
+    assert!(d.contains("A alloc-syn-lru-claim-met\nZ DMA 0 7ff\nF DMA 4 0 2 32 0 10\n"), "{d}");
+    assert!(d.contains("F DMA 4 1 1 16 10\nT 32\n"), "{d}");
+    // A12 (control): no marks → 32 + 0 < 256 → the STEAL took only
+    // the head → the post-state U o4 = [16] (mt 0).
+    assert!(d.contains("A alloc-syn-lru-claim-fail\n"), "{d}");
+    assert!(d.contains("F DMA 4 0 1 16 10\nT 32\n"), "{d}");
+    // A13: the consumer flow — Q1 steal (48 + 0 < 256), the marks
+    // (pfn 0 allocated-by-Q1 + 240 fiat = 241), Q2 claim MET (32 +
+    // 241 = 273 >= 256) → the head @16 consumed → the post-state M
+    // o4 = [32].
+    assert!(d.contains("A alloc-syn-lru-consumer-flow\nZ DMA 0 7ff\nF DMA 4 0 3 48 0 10 20\n"), "{d}");
+    assert!(d.contains("F DMA 4 0 2 32 10 20\n"), "{d}"); // post Q1
+    assert!(d.contains("R DMA 10\nF DMA 4 1 1 16 20\nT 48\n"), "{d}"); // post Q2
+    // A14: 257 marks → alike = 512 - 261 = 251 → 4 + 251 = 255 < 256
+    // → the claim FAILED → the steal's expand halves on the M lists
+    // (mt 1).
+    assert!(d.contains("A alloc-syn-lru-alike-reduced\nZ DMA 0 7ff\nF DMA 2 1 1 4 64\n"), "{d}");
+    assert!(d.contains("Q 0 0 0 0 2\nR DMA 64\nF DMA 0 1 1 1 65\nF DMA 1 1 1 2 66\nT 4\n"), "{d}");
+    // A15 (control): no marks → alike 508 → 512 >= 256 → the claim
+    // MOVED the block to U → the expand halves on the U lists (mt 0).
+    assert!(d.contains("A alloc-syn-lru-alike-met\n"), "{d}");
+    assert!(d.contains("R DMA 64\nF DMA 0 0 1 1 65\nF DMA 1 0 1 2 66\nT 4\n"), "{d}");
 
     if let Ok(p) = env::var("FERRINUX_BUDDYALLOC_DUMP") {
         fs::write(&p, dump).unwrap_or_else(|e| panic!("write dump {}: {}", p, e));

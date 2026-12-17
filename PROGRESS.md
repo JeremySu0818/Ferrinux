@@ -651,12 +651,21 @@
     pageblock LRU counter + the mark/unmark API with the LRU-page-
     not-free scan + prep_move's num_movable read side + the 12 hand-
     derived pins — suite 96; the oracle regressions byte-identical;
-    the payload zero-footprint proven). NEXT: M-B.11d-c — the oracle
-    corpus lifting the discipline (the `X <pfn>` records + the harness
-    PageLRU state + the nonzero-movable partial-claim scenarios hand-
-    derived FIRST + the mirror support — the differential), then
-    M-B.11d-d (the block-list representation decision + the payload
-    integration path).
+    the payload zero-footprint proven). M-B.11d-c DONE 2026-12-17 —
+    the oracle corpus lifting the discipline (the `X <pfn>` records +
+    the harness PageLRU real flag read + the 5 nonzero-movable
+    partial-claim scenarios (A11-A15: the single-variable differential
+    pairs + the consumer-flow shape) + the mirror support — DIFF-PASS
+    176 dump lines, 17/17 scenarios; the first 136 IDENTICAL to the
+    M-B.11c-c evidence (the pre-existing scenarios behavior-neutral
+    under the real read); the two first-pass derivation slips caught
+    by the mirror pins + corrected against the frozen source (the mt
+    encoding + the expand page[size] form — the M-B.9c precedent)).
+    NEXT: M-B.11d-d — the block-list representation decision (the D16
+    OPEN POINT: the CAP-64 overflow at m2048/m4096 — raise CAP vs
+    heap vs interval model, with the payload RAM/observable analysis)
+    + the payload integration path (the ListSink handoff seeding the
+    allocation model's lists at the real geometries).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -2506,6 +2515,74 @@ M-B.3 build-timestamp second).
   `X <pfn>` records + the harness PageLRU state + the nonzero-
   movable partial-claim scenarios hand-derived FIRST + the mirror
   support — the differential).
+
+### 2026-12-17 — M-B.11d-c: the oracle corpus lifts the page-state discipline
+
+PLAN §4 item 1 remainder (the M-B.11d decomposition, item 3). The X
+records + the harness PageLRU real flag read + the nonzero-movable
+partial-claim scenarios + the mirror support — the differential.
+TOOLING-ONLY (tools/oracle/buddy-alloc + the mirror test — the buddy
+library + the payload are UNCHANGED; zero footprint by construction).
+
+- **The harness** (oracle_main.c): the PageLRU FALSE stub REPLACED
+  with the real flag read (`flags.f & BIT(PG_lru)` — the PAGEFLAG
+  pattern page-flags.h:552; page_has_movable_ops REMAINS false —
+  ALWAYS false in the slice, cited). The `X <pfn> [<pfn>...]` record:
+  the apply_x_marks application (the SetPageLRU side — folio_add_lru
+  mm/folio.c:494-517; loud checks: within the modeled space / not
+  Reserved / not PageBuddy (the LRU-page-not-free invariant) / not
+  already PageLRU (the VM_BUG_ON_FOLIO analogue — the harness's per-pfn
+  flag CAN detect the duplicate the model's counter-only table cannot;
+  the asymmetry is recorded)). The STREAM ORDER: the X run attaches to
+  the NEXT Q (the flat global pool + the per-request (off,cnt)
+  attachment — the per-request arrays would be 64 MiB of BSS); the
+  trailing run applies after the Q loop (the checks still run — no
+  observable dump effect). No dump records for X (the effect is the Q
+  outcomes).
+- **The corpus** (scenarios.txt): the grammar header + the discipline
+  note updated; 5 scenarios (A11-A15, hand-derived FIRST):
+  A11/A12 the single-variable PAIR (identical U-o4-block state + M
+  order-4 request; A11: 240 LRU marks → alike = 240 → 32+240 = 272 >=
+  256 MET → the claim MOVES both blocks (the post M o4 = [16], mt 1);
+  A12 control: 32 < 256 → the STEAL takes only the head (the post U
+  o4 = [16], mt 0) — the divergence is the F record's mt field);
+  A13 the CONSUMER-FLOW shape (Q1 steal → X marks the just-allocated
+  page + 240 fiat → Q2's claim MET (32+241 = 273) → the post M o4 =
+  [32]); A14/A15 the U-start/M-block direction PAIR (257 marks →
+  alike = 512-261 = 251 → 255 < 256 → the steal's expand halves on
+  the M lists (mt 1); control: alike 508 → 512 >= 256 → the claim
+  moves to U (the halves on the U lists, mt 0)).
+- **The mirror** (buddy_alloc_oracle_dump.rs): the X parse (the
+  pending run → the request's pre_marks; the trailing → post_marks —
+  the harness is authoritative for the stream semantics) + the
+  run_scenario application (model.mark_page_lru fail-loud) + the pins
+  (the count 12 → 17; the A11-A15 anchors on the diverging F records).
+- **The verification**: DIFF-PASS **176 dump lines, 17/17 scenarios**
+  (the frozen prep_move's PageLRU count == the model's per-pageblock
+  counter; the X stream semantics identical both sides); the FIRST 136
+  lines IDENTICAL to the M-B.11c-c evidence (the 12 pre-existing
+  scenarios behavior-neutral under the real read — fresh pages
+  flags.f = 0, as predicted); the buddy-free regression 558 lines
+  DIFF-PASS; cargo test -p buddy 96; no_std build + check --all-targets
+  + clippy buddy warning-free.
+- **The two first-pass derivation slips** (honest record — the M-B.9c/
+  B4-B8 precedent: the mirror pins caught them; the frozen source
+  corrected them): (1) the MT ENCODING (MIGRATE_UNMOVABLE=0 /
+  MIGRATE_MOVABLE=1 / MIGRATE_RECLAIMABLE=2 — the I records carried
+  mt 1 for "U blocks" (actually M → the M request hit smallest
+  directly, the claim never ran) + the pins' F-record mt fields);
+  (2) the EXPAND FORM (the frozen `page[size]` offset form :1737-1757
+  — page is the FIXED block head; each iteration adds page[size] at
+  the decremented order → o2@100 → o1@102 + o0@101 — NOT the
+  advancing-pointer form o0@103 I derived from memory; A1's existing
+  pin corroborated the real form). The model + the harness were RIGHT
+  both times (the A1 pins + the DIFF-PASS history); only the new
+  hand-derivations slipped — the pins-then-oracle pattern did its job.
+- **Not claimed**: universal equivalence (17 finite scenarios — the
+  oracle cross-check is the authority for the covered branches; the
+  layout-back + X combination (the consumer-era marks over the boot
+  free state at a real geometry) is the M-B.11d-d payload-integration
+  subject).
 
 ## Blockers / risks
 

@@ -14,6 +14,23 @@
 #                                list order; zone/order/mt numeric;
 #                                loud checks: order-aligned, within the
 #                                zone span, not Reserved, not listed)
+#   X <pfn> [<pfn>...]           LRU-allocated marks (M-B.11d-c — the
+#                                page-state write side: SetPageLRU —
+#                                folio_add_lru mm/folio.c:494-517;
+#                                prep_move's num_movable FROZEN :2048
+#                                reads them). STREAM ORDER: the X run
+#                                attaches to the NEXT Q record (applied
+#                                immediately before it); a trailing run
+#                                (after the last Q) applies after the
+#                                Q loop (the checks still run — no
+#                                observable dump effect). Loud checks
+#                                (harness): within the modeled space,
+#                                not Reserved, not PageBuddy (the
+#                                LRU-page-not-free invariant), not
+#                                already PageLRU (the
+#                                VM_BUG_ON_FOLIO(folio_test_lru)
+#                                analogue). No dump records — the
+#                                effect is the Q outcomes.
 #   Q <order> <gfp> <flags>      allocation request (gfp/flags 0x-hex;
 #                                the runner decodes gfp via the frozen
 #                                gfp_migratetype/gfp_zone)
@@ -41,12 +58,17 @@
 # allocation; AND Σ vmstat NR_FREE_PAGES == Σ listed (design §3.10
 # D22 :1482-1483).
 #
-# Corpus discipline (the movable_pages=0 assumption): no LRU/
-# movable-ops pages are created (the harness PageLRU/
-# page_has_movable_ops stubs are false) — the partial-claim threshold
-# scenarios count free_pages only (the M-B.11d page-state table lifts
-# this). Within a pageblock, the free pages live on a SINGLE mt's
-# lists (the kernel's free-path mt discipline).
+# Corpus discipline: the movable_pages=0 assumption held for the
+# M-B.11c-c scenarios (no X records; the harness PageLRU stub was
+# false — fresh pages flags.f = 0, so the real PageLRU read is
+# behavior-neutral for them). M-B.11d-c LIFTS it for the A11-A15
+# family: the X records mark PageLRU pages (the page-state table);
+# page_has_movable_ops remains false (ALWAYS false in the slice —
+# page-flags.h:1122-1126; ZSMALLOC/MEMORY_HOTPLUG unset + the setters
+# zsmalloc/balloon only). The mark pfns avoid the free blocks (the
+# PageBuddy check) and stay within the head's pageblock (the counter
+# is per-pageblock). Within a pageblock, the free pages live on a
+# SINGLE mt's lists (the kernel's free-path mt discipline).
 #
 # Every scenario is hand-derived FIRST (derivations pinned below; the
 # oracle cross-check is the authority — the M-B.9c/M-B.10c/M-B.11b
@@ -436,3 +458,166 @@ L 0x1800
 Q 0 0x8 0x0
 Q 1 0x8 0x0
 Q 8 0x0 0x0
+
+# ---------------------------------------------------------------------
+# M-B.11d-c — the X-record scenarios (the page-state discipline lifted:
+# the PageLRU marks feed prep_move's num_movable — FROZEN :2048 — and
+# the partial-claim threshold's alike_pages — :2358-2377). The A11/A12
+# and A14/A15 PAIRS are the single-variable differentials: identical
+# list states + identical requests, the ONLY difference the LRU marks
+# → the claim-vs-steal paths diverge in the post-state's mt attribution
+# (the F record's mt field).
+# ---------------------------------------------------------------------
+
+# ---------------------------------------------------------------------
+# A11 — alloc-syn-lru-claim-met: the M order-4 request → the CLAIM
+# threshold MET via the LRU marks (free 32 + alike 240 = 272 >= 256 —
+# M start: alike = movable_pages = 240; :2360-2361/:2376-2377) → the
+# claim MOVES the pageblock's U blocks to M + smallest(4, M) consumes
+# the head (the block @16 STAYS on the M list — the claim moves ALL
+# blocks in the pageblock; the steal would take only the head).
+# Contrast A12 (the no-mark control): the same state → the threshold
+# FAILS (32 + 0 < 256) → the STEAL takes only the head → the block
+# @16 stays on the U list. The post-state F record's mt field is the
+# divergence (M=1 vs U=0).
+#
+# Layout: R 0x0 0x800000 (2048 pages DMA; vm_total 2048 >= 2048 →
+# mobility enabled).
+# I: <DMA 4 U 0 16> — two order-4 U blocks (32 pages: [0,16) [16,32)).
+# X: 32..271 (240 pfns — pageblock [0,512), avoiding the free blocks
+#    [0,32)).
+# Q: order 4, gfp 0x8 → M(1), highest NORMAL(2).
+# Walk: zonelist [DMA]; watermark order-4: unusable 15; free 32 - 15 =
+# 17 > 0 ✓. rmqueue(4, M): pcp_allowed_order(4) FALSE → rmqueue_buddy:
+# smallest(M): empty → NULL. CLAIM: should_try_claim_block(4, M) → true
+# (4 >= pageblock_order/2 = 4). Scan o=10..4: o=4: nr_free 32 →
+# fallbacks[M]: R empty, U non-empty → FOUND(U). peek 0 →
+# try_to_claim_block(0, cur=4, order=4, start=M, block=U): PARTIAL:
+# prep_move (pageblock [0,512)): free 32, movable 240; alike = 240 (M
+# start); 32 + 240 = 272 >= 256 → MET → CLAIM: __move_freepages_block
+# (U→M: the blocks @0 @16 → M o4 = [0, 16], pfn-ascending tails) +
+# set_pageblock_migratetype(0, M) + __rmqueue_smallest(4, M): head 0 →
+# page_del_and_expand(0, 4, 4, M) (high==low → nr_added 0). Return 0.
+# R: DMA 0. Post: M o4 = [16] (the block @16 moved, not consumed).
+# Conservation: 16 + 16 = 32 ✓.
+# ---------------------------------------------------------------------
+S alloc-syn-lru-claim-met alloc
+R 0x0 0x800000
+I 0 4 0 0 16
+X 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255 256 257 258 259 260 261 262 263 264 265 266 267 268 269 270 271
+Q 4 0x8 0x0
+
+# ---------------------------------------------------------------------
+# A12 — alloc-syn-lru-claim-fail: the A11 CONTROL (identical state +
+# request, NO X marks). The M order-4 request → the CLAIM threshold
+# FAIL (free 32 + alike 0 = 32 < 256 — M start: alike = movable 0) →
+# the claim NULL → the scan ends (min_order = 4) → the STEAL:
+# fallbacks[M] = {R, U}: U non-empty → FOUND(U) →
+# page_del_and_expand(0, 4, 4, U) (the HEAD block only — the block
+# @16 stays on the U list). The post-state F record: mt U=0 (vs A11's
+# M=1) — the single-variable divergence.
+#
+# Layout/I/Q: as A11 (no X records).
+# Walk: as A11 up to the claim: prep_move free 32, movable 0; alike 0;
+# 32 < 256 → NULL. Scan ends. STEAL: FOUND(U) → page_del_and_expand
+# (0, 4, 4, U): del head 0; expand high==low → nr_added 0. Return 0.
+# R: DMA 0. Post: U o4 = [16]. Conservation: 16 + 16 = 32 ✓.
+# ---------------------------------------------------------------------
+S alloc-syn-lru-claim-fail alloc
+R 0x0 0x800000
+I 0 4 0 0 16
+Q 4 0x8 0x0
+
+# ---------------------------------------------------------------------
+# A13 — alloc-syn-lru-consumer-flow: the consumer-era shape — Q1
+# ALLOCATES, the X marks attach the JUST-ALLOCATED page (the harness's
+# PageBuddy check passes because the alloc path removed the block) +
+# fiat marks, Q2's claim threshold reads them. Q1: order 4 M request
+# → the claim threshold FAIL (48 + 0 < 256 — no marks yet) → the STEAL
+# takes the head @0 (the blocks @16 @32 stay on U). X: pfn 0 (Q1's
+# allocated page — consumer-flow) + 48..287 (240 fiat — avoiding the
+# free blocks [16,48); 241 marks total). Q2: the same order-4 M
+# request → the claim threshold MET (free 32 + alike 241 = 273 >= 256)
+# → the claim MOVES the U blocks @16 @32 to M + smallest(4, M)
+# consumes the head @16 (the block @32 stays on M). The post-state F
+# record: M o4 = [32] (vs the no-mark control's U o4 = [32]).
+#
+# Layout: R 0x0 0x800000 (2048 pages DMA; mobility enabled).
+# I: <DMA 4 U 0 16 32> — three order-4 U blocks (48 pages).
+# Q1: order 4, gfp 0x8 → M(1), highest NORMAL(2). CLAIM: prep_move
+# free 48, movable 0 → alike 0 → 48 < 256 → NULL. Scan ends. STEAL:
+# FOUND(U) → page_del_and_expand(0, 4, 4, U) → return 0. R: DMA 0.
+# Post Q1: U o4 = [16, 32].
+# X: 0 (the consumer-flow mark) + 48..287 (240 fiat).
+# Q2: order 4, gfp 0x8 → M(1), highest NORMAL(2). CLAIM: prep_move
+# (pageblock [0,512)): free 32 (@16 @32), movable 241; alike = 241 (M
+# start); 32 + 241 = 273 >= 256 → MET → __move_freepages_block (U→M:
+# [16, 32] pfn-ascending) + set_pageblock_migratetype(0, M) +
+# __rmqueue_smallest(4, M): head 16 → page_del_and_expand(16, 4, 4, M)
+# → return 16 (0x10). R: DMA 10. Post: M o4 = [32].
+# Conservation: 16 + 32 = 48 ✓.
+# ---------------------------------------------------------------------
+S alloc-syn-lru-consumer-flow alloc
+R 0x0 0x800000
+I 0 4 0 0 16 32
+Q 4 0x8 0x0
+X 0
+X 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255 256 257 258 259 260 261 262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278 279 280 281 282 283 284 285 286 287
+Q 4 0x8 0x0
+
+# ---------------------------------------------------------------------
+# A14 — alloc-syn-lru-alike-reduced: the U-start/M-block direction —
+# alike = pageblock_nr - (free + movable) (:2362-2365): the marks REDUCE
+# alike, and 257 marks push the threshold BELOW (free 4 + alike 251 =
+# 255 < 256) → the claim FAILS → the STEAL takes the head (the expand
+# halves land on the M lists — the block_type). Contrast A15 (the
+# no-mark control): alike 508 → 4 + 508 = 512 >= 256 → the claim
+# MOVES the block to U + smallest(0, U) (the expand halves land on the
+# U lists). The post-state F records' mt field is the divergence
+# (M=1 vs U=0).
+#
+# Layout: R 0x0 0x800000 (2048 pages DMA; mobility enabled).
+# I: <DMA 2 M 100> — one order-2 M block (4 pages: [100,104)).
+# X: 0..99 (100 pfns) + 104..260 (157 pfns) = 257 marks (pageblock
+#    [0,512), avoiding the free block [100,104)).
+# Q: order 0, gfp 0x0 → U(0), highest NORMAL(2).
+# Walk: zonelist [DMA]; watermark order-0: free 4 > 0 ✓. rmqueue(0, U):
+# pcp_allowed_order(0) TRUE → the pcp pass-through (D19 batch-1 —
+# empty → rmqueue_buddy): __rmqueue(NORMAL, U, 0): smallest(U): empty →
+# NULL. CLAIM: should_try_claim_block(0, U) → true (U start). Scan
+# o=10..0: o=2: nr_free 4 → fallbacks[U] = {R, M}: R empty, M
+# non-empty → FOUND(M). peek 100 → try_to_claim_block(100, cur=2,
+# order=0, start=U, block=M): PARTIAL: prep_move (pageblock [0,512)):
+# free 4, movable 257; alike = 512 - (4 + 257) = 251; 4 + 251 = 255 >=
+# 256? NO → claim NULL. Scan ends (o=1/o=0: nr_free 0). STEAL:
+# fallbacks[U]: FOUND(M) → page_del_and_expand(100, 0, 2, M): del head
+# 100; expand (the page[size] offset form — :1737-1757: page is the
+# FIXED block head; each iteration adds page[size] at the decremented
+# order): o1 @ 102 (page[2]) → M o1 HEAD; o0 @ 101 (page[1]) → M o0
+# HEAD. Return 100 (0x64). R: DMA 64. Post: M o0 = [101], M o1 =
+# [102].
+# Conservation: 3 + 1 = 4 ✓.
+# ---------------------------------------------------------------------
+S alloc-syn-lru-alike-reduced alloc
+R 0x0 0x800000
+I 0 2 1 100
+X 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99
+X 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255 256 257 258 259 260
+Q 0 0x0 0x0
+
+# ---------------------------------------------------------------------
+# A15 — alloc-syn-lru-alike-met: the A14 CONTROL (identical state +
+# request, NO X marks). The U-start/M-block direction: alike = 512 -
+# (4 + 0) = 508 → 4 + 508 = 512 >= 256 → the claim MET →
+# __move_freepages_block (M→U: the block @100 → U o2) +
+# set_pageblock_migratetype(0, U) + __rmqueue_smallest(0, U): the scan
+# o=0..2 finds the moved o2 block @100 → page_del_and_expand(100, 0,
+# 2, U): del 100; expand (page[size] form): o1 @ 102 (page[2]) → U o1
+# HEAD; o0 @ 101 (page[1]) → U o0 HEAD.
+# Return 100. R: DMA 64. Post: U o0 = [101], U o1 = [102] (mt U=0 —
+# vs A14's M=1). Conservation: 3 + 1 = 4 ✓.
+# ---------------------------------------------------------------------
+S alloc-syn-lru-alike-met alloc
+R 0x0 0x800000
+I 0 2 1 100
+Q 0 0x0 0x0
