@@ -18,5 +18,8 @@ e820 = { path = "../e820" }
 # M-B.5b: zeropage (boot_params) processing — sanitize_boot_params
 # mirror (arch/x86/include/asm/bootparam_utils.h; rust/bootparam).
 bootparam = { path = "../bootparam" }
+# M-B.5c: memblock subset — region-list model + e820__memblock_setup
+# ingestion bridge (mm/memblock.c mirror; rust/memblock).
+memblock = { path = "../memblock" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.

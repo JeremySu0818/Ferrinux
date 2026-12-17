@@ -20,6 +20,14 @@ version = "0.0.0"
 dependencies = [
  "bootparam",
  "e820",
+ "memblock",
+]
+
+[[package]]
+name = "memblock"
+version = "0.0.0"
+dependencies = [
+ "e820",
 ]
 
 [[package]]

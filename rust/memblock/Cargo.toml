@@ -1,0 +1,21 @@
+[package]
+name = "memblock"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust memblock subset (M-B.5c; baseline-semantics mirror of the mm/memblock.c region-list operations used by the x86 early-boot memory flow)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# M-B.5c: the ingestion bridge (e820__memblock_setup, e820.c:1288-1348)
+# consumes the sanitized e820 table produced by rust/e820; the type
+# constants (E820_TYPE_RAM / E820_TYPE_SOFT_RESERVED) and the packed
+# E820Entry layout are owned by that crate.
+e820 = { path = "../e820" }
+# NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
+# cargo ignores profiles in non-root members. Tests run via the host
+# default dev profile (unwinding) — integration tests under tests/.

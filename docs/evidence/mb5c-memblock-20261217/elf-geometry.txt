@@ -1,0 +1,49 @@
+=== size -A (release ELF, image 7837d37b9ccefef6c70f772ab8ab7f956c8d9ac712c4916cf7c3ba9278f4973b) ===
+rust/target/x86_64-unknown-none/release/ferrinux-x86-64  :
+section     size      addr
+.entry32     209   1048576
+.entry64      48   1049088
+.text      15904   1049136
+.rodata      960   1065040
+.data         64   1066000
+.got          16   1066064
+.pgtable   24576   1069056
+.bss       35104   1093632
+Total      76881
+
+
+
+=== geometry symbols (nm) ===
+0000000000100000 T ferrinux_text_start
+0000000000104050 T ferrinux_rodata_start
+0000000000104050 T ferrinux_text_end
+0000000000104410 R ferrinux_data_start
+0000000000104410 R ferrinux_rodata_end
+0000000000104450 D ferrinux_data_end
+000000000010b000 B ferrinux_bss_start
+0000000000113920 B ferrinux_bss_end
+0000000000113920 B ferrinux_image_end
+
+=== sections (readelf -S) ===
+  [Nr] Name              Type             Address           Offset
+  [ 0]                   NULL             0000000000000000  00000000
+  [ 1] .entry32          PROGBITS         0000000000100000  00000120
+  [ 2] .entry64          PROGBITS         0000000000100200  00000320
+  [ 3] .text             PROGBITS         0000000000100230  00000350
+  [ 4] .rodata           PROGBITS         0000000000104050  00004170
+  [ 5] .data             PROGBITS         0000000000104410  00005410
+  [ 6] .got              PROGBITS         0000000000104450  00005450
+  [ 7] .pgtable          NOBITS           0000000000105000  00005460
+  [ 8] .bss              NOBITS           000000000010b000  00005460
+  [ 9] .symtab           SYMTAB           0000000000000000  00005460
+  [10] .shstrtab         STRTAB           0000000000000000  000058c8
+  [11] .strtab           STRTAB           0000000000000000  0000591c
+
+=== Memory:-line figure derivation (all verified genuine) ===
+kernel code = text_end-text_start = 0x104050-0x100000 = 16464 B -> 16K
+rwdata      = data_end-data_start = 0x104450-0x104410 =    64 B -> 0K (<1024)
+rodata      = rodata_end-rodata_start = 0x104410-0x104050 = 960 B -> 0K (<1024)
+init        = no .init section -> 0K
+bss         = bss_end-bss_start = 0x113920-0x10b000 = 35104 B -> 34K
+reserved    = 15 pages (64K-low INTERSECT trimmed memory) + 19 (image) + 1 (initrd) = 35 pages = 140K
+image reservation extent = [ferrinux_text_start, ferrinux_image_end) = [0x100000, 0x113920) — covers .got/.pgtable(NOBITS)/.bss

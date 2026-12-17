@@ -363,6 +363,37 @@ const ZP_E820_TABLE: usize = 0x2d0;        // bootparam.h:159
 const ZP_ALT_MEM_K: usize = 0x1e0;
 const ZP_SCREEN_INFO_EXT_MEM_K: usize = 0x002;
 
+// M-B.5c: initrd / loader zeropage fields (offset table above;
+// bootparam.h). hdr.type_of_loader (0x210, __u8), hdr.ramdisk_image
+// (0x218, __u32), hdr.ramdisk_size (0x21c, __u32), ext_ramdisk_image
+// (0x0c0, __u32), ext_ramdisk_size (0x0c4, __u32). get_ramdisk_image /
+// get_ramdisk_size (setup.c:296-317) OR-combine the hdr (low 32 bits) and
+// ext (high 32 bits) fields, falling back to phys_initrd_* when zero (the
+// slice never sets phys_initrd_* — recorded).
+const ZP_TYPE_OF_LOADER: usize = 0x210;
+const ZP_HDR_RAMDISK_IMAGE: usize = 0x218;
+const ZP_HDR_RAMDISK_SIZE: usize = 0x21c;
+const ZP_EXT_RAMDISK_IMAGE: usize = 0x0c0;
+const ZP_EXT_RAMDISK_SIZE: usize = 0x0c4;
+
+// M-B.5c: payload-image geometry symbols (defined in link.ld as address
+// assignments; they do not alter the layout). Read via extern "C" for the
+// "Memory:" line section figures + the kernel-image reservation (design
+// note §3.4/§4 M-B.5c). The baseline equivalents are _stext/_etext,
+// __start_rodata/__end_rodata, _sdata/_edata, __bss_start/__bss_stop and
+// the _text..__end_of_kernel_reserve reservation extent.
+extern "C" {
+    static ferrinux_text_start: u8;
+    static ferrinux_text_end: u8;
+    static ferrinux_rodata_start: u8;
+    static ferrinux_rodata_end: u8;
+    static ferrinux_data_start: u8;
+    static ferrinux_data_end: u8;
+    static ferrinux_bss_start: u8;
+    static ferrinux_bss_end: u8;
+    static ferrinux_image_end: u8;
+}
+
 // M-B.5a: the packed 20-byte e820 entry layout + table sizes now live in
 // the e820 crate (rust/e820/src/types.rs — M-B.2 ABI provenance lives
 // there: 20-byte packed uapi stride, bootparam.h:159, e820.c
@@ -412,6 +443,13 @@ static mut MB5A_KERNEL_NR: u32 = 0;
 static mut MB5A_KERNEL_TABLE: [E820Entry; E820_MAX_ENTRIES] =
     [E820Entry { addr: 0, size: 0, r#type: 0 }; E820_MAX_ENTRIES];
 static mut MB5A_SCRATCH: UpdateScratch = UpdateScratch::new();
+
+// M-B.5c statics: the memblock region lists (design note §4). `memory` +
+// `reserved` mirror memblock.memory / memblock.reserved — the two types the
+// x86 early flow touches. RegionList::new is const (caller-sized fixed
+// array, no heap — the e820 caller-provided-scratch pattern).
+static mut MB5C_MEMORY: memblock::RegionList = memblock::RegionList::new();
+static mut MB5C_RESERVED: memblock::RegionList = memblock::RegionList::new();
 
 unsafe fn rd8(a: usize) -> u8 {
     (a as *const u8).read_volatile()
@@ -535,6 +573,24 @@ impl ConsoleOut {
         }
     }
 
+    /// `%#010llx` mirror (M-B.5c "RAMDISK:" line, setup.c:373-374): "0x"
+    /// prefix + zero-padded lowercase hex, minimum total width 10 (=> at
+    /// least 8 hex digits; wider values print all their digits). The
+    /// kernel's number() emits the base-16 SPECIAL ("0x") prefix
+    /// unconditionally (lib/vsprintf.c:466,490-495,535-543 — the M-B.5a
+    /// glibc-divergence finding; the zero edge is avoided by callers).
+    fn hash010llx(&mut self, v: u64) {
+        self.bytes(b"0x");
+        let mut nd = 1usize;
+        let mut x = v >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        let digits = if nd < 8 { 8 } else { nd };
+        self.hex(v, digits);
+    }
+
     /// Right-aligned decimal in a `width`-wide field, space-padded
     /// (printk "%*lu" semantics for the time prefix's seconds field).
     fn dec_width(&mut self, v: u64, width: usize) {
@@ -573,6 +629,188 @@ fn record(text: impl FnOnce(&mut ConsoleOut)) {
     co.byte(b' ');
     text(&mut co);
     co.byte(b'\n');
+}
+
+// ===========================================================================
+// M-B.5c: reservation model + memory accounting (opt-in)
+// ===========================================================================
+//
+// Design note docs/design/x86-memory-slice.md §3.3/§3.5/§4. Baseline flow
+// mirrored (setup_arch order; setup.c line numbers):
+//   early_reserve_memory :972  -> 64K low (:819) + kernel image (:805) +
+//                                early_reserve_initrd (:821) reservations
+//   trim_bios_range      :1031 -> page-0 RAM->RESERVED + BIOS-range removal
+//   e820__memblock_setup :1089 -> ingest the (trimmed) map into memblock
+//   reserve_initrd       :1185 -> "RAMDISK:" line
+//   mem_init_print_info  (mm_init.c:2550-2598) -> "Memory:" line
+// Emission is OPT-IN via the `ferrinux.meminfo` kernel command-line flag
+// (§4 M-B.5c): fixed-condition captures stay protocol-clean; the
+// differential run passes the flag. The pre-buddy "Memory:" model and its
+// recorded caveats are in §3.5 — available/reserved are modeled (the real
+// buddy allocator lands later); the HARD checks are line format +
+// K(physpages) total parity + reserved self-consistency. The emission
+// POSITION/TIMESTAMP differs from the golden (this slice has no
+// timekeeping; every record is ts 0.000000) — content parity is the check.
+
+/// `PAGE_ALIGN` (include/linux/kernel.h): round up to a page boundary;
+/// x86 PAGE_SIZE = 4096.
+fn page_align(x: u64) -> u64 {
+    (x + 4095) & !4095
+}
+
+/// `get_ramdisk_image` / `get_ramdisk_size` mirrors (setup.c:296-317):
+/// OR-combine the hdr (low 32 bits) and ext (high 32 bits) zeropage
+/// fields. The `phys_initrd_*` fallback is 0 in this slice (never set —
+/// recorded). SAFETY: reads the zeropage at `zp`.
+unsafe fn get_ramdisk_image(zp: usize) -> u64 {
+    (rd32(zp + ZP_HDR_RAMDISK_IMAGE) as u64)
+        | ((rd32(zp + ZP_EXT_RAMDISK_IMAGE) as u64) << 32)
+}
+unsafe fn get_ramdisk_size(zp: usize) -> u64 {
+    (rd32(zp + ZP_HDR_RAMDISK_SIZE) as u64)
+        | ((rd32(zp + ZP_EXT_RAMDISK_SIZE) as u64) << 32)
+}
+
+/// Scan the kernel command line for a flag substring. The baseline parses
+/// params word-by-word; a substring search is sufficient for this slice's
+/// distinctive `ferrinux.meminfo` flag (recorded simplification). False
+/// when no command line (ptr == 0) or the flag is absent.
+fn cmdline_has(zp: usize, flag: &[u8]) -> bool {
+    let clp = unsafe {
+        rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+    };
+    if clp == 0 {
+        return false;
+    }
+    let mut buf = [0u8; COMMAND_LINE_SIZE];
+    let mut off = 0;
+    while off < COMMAND_LINE_SIZE {
+        let c = unsafe { rd8(clp as usize + off) };
+        if c == 0 {
+            break;
+        }
+        buf[off] = c;
+        off += 1;
+    }
+    let cmdline = &buf[..off];
+    if flag.len() > cmdline.len() {
+        return false;
+    }
+    for i in 0..=(cmdline.len() - flag.len()) {
+        let mut j = 0;
+        while j < flag.len() && cmdline[i + j] == flag[j] {
+            j += 1;
+        }
+        if j == flag.len() {
+            return true;
+        }
+    }
+    false
+}
+
+/// M-B.5c body (see the section header). Called from rust_main after the
+/// early protocol output; a no-op without the `ferrinux.meminfo` flag (the
+/// M-B.3/M-B.5a/M-B.5b boots are the regression gate).
+fn mb5c_memory_accounting(zp: usize) {
+    if !cmdline_has(zp, b"ferrinux.meminfo") {
+        return;
+    }
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (MB5A_*/MB5C_* static invariants); zp is the 4096-byte
+    // zeropage constructed by setup.S.
+    unsafe {
+        // --- initrd geometry (setup.c:296-317, 349-390) ---
+        let type_of_loader = rd8(zp + ZP_TYPE_OF_LOADER);
+        let ramdisk_image = get_ramdisk_image(zp);
+        let ramdisk_size = get_ramdisk_size(zp);
+        let ramdisk_end = page_align(ramdisk_image.wrapping_add(ramdisk_size));
+        // early_reserve_initrd / reserve_initrd guard (setup.c:358-360,
+        // 371-373): all three must be nonzero.
+        let has_initrd = type_of_loader != 0 && ramdisk_image != 0 && ramdisk_size != 0;
+
+        let memory = &mut *core::ptr::addr_of_mut!(MB5C_MEMORY);
+        let reserved = &mut *core::ptr::addr_of_mut!(MB5C_RESERVED);
+
+        // --- early reservations (early_reserve_memory, setup.c:797-827) ---
+        // 64K low (setup.c:819): BIOS-corruption / L1TF guard. Affects the
+        // reserved figure, NOT the total/node-start (design note §3.5).
+        let _ = reserved.add(0, 0x10000);
+        // kernel image (setup.c:805 memblock_reserve_kern(_text, ...)):
+        // our payload's geometry maps to the baseline's _text..
+        // __end_of_kernel_reserve extent via the link.ld symbols.
+        let image_start = core::ptr::addr_of!(ferrinux_text_start) as u64;
+        let image_end = core::ptr::addr_of!(ferrinux_image_end) as u64;
+        let _ = reserved.add(image_start, image_end - image_start);
+        // initrd (early_reserve_initrd, setup.c:349-361): reserve the
+        // page-aligned-end initrd extent.
+        if has_initrd {
+            let _ = reserved.add(ramdisk_image, ramdisk_end - ramdisk_image);
+        }
+
+        // --- trim_bios_range (setup.c:1031, BEFORE ingestion) ---
+        let kernel_table = &mut *core::ptr::addr_of_mut!(MB5A_KERNEL_TABLE);
+        let kernel_nr = &mut *core::ptr::addr_of_mut!(MB5A_KERNEL_NR);
+        let scratch = &mut *core::ptr::addr_of_mut!(MB5A_SCRATCH);
+        e820::trim_bios_range(kernel_table, kernel_nr, scratch);
+
+        // --- e820__memblock_setup ingestion (e820.c:1288-1348) ---
+        let nr = *kernel_nr as usize;
+        let _ =
+            memblock::ingest_e820_table(&kernel_table[..nr], &mut *memory, &mut *reserved);
+
+        // --- "RAMDISK:" line (reserve_initrd, setup.c:373-374) ---
+        if has_initrd {
+            record(|co| {
+                co.bytes(b"RAMDISK: [mem ");
+                co.hash010llx(ramdisk_image);
+                co.bytes(b"-");
+                co.hash010llx(ramdisk_end - 1);
+                co.bytes(b"]");
+            });
+        }
+
+        // --- "Memory:" figures + line (mem_init_print_info,
+        // mm_init.c:2550-2598). Pre-buddy model (§3.5): total = physpages
+        // (real); reserved = pages(reserved ∩ memory) (our reservation
+        // model; excludes buddy overhead -> undercounts vs golden,
+        // recorded); available = total - reserved (modeled upper bound,
+        // unverified until buddy); image sizes = this payload's real
+        // section figures (image-specific, differ from golden per §3.4);
+        // cma = 0. K(x) = x << (PAGE_SHIFT-10) = x << 2.
+        let physpages = memory.page_count();
+        let reserved_pages = reserved.intersect_page_count(memory);
+        let available_pages = physpages.saturating_sub(reserved_pages);
+        let codesize = (core::ptr::addr_of!(ferrinux_text_end) as u64) - image_start;
+        let rosize = (core::ptr::addr_of!(ferrinux_rodata_end) as u64)
+            - (core::ptr::addr_of!(ferrinux_rodata_start) as u64);
+        let datasize = (core::ptr::addr_of!(ferrinux_data_end) as u64)
+            - (core::ptr::addr_of!(ferrinux_data_start) as u64);
+        let bss_size = (core::ptr::addr_of!(ferrinux_bss_end) as u64)
+            - (core::ptr::addr_of!(ferrinux_bss_start) as u64);
+        let init_size = 0u64; // no .init section in this slice
+
+        record(|co| {
+            co.bytes(b"Memory: ");
+            co.dec_width(available_pages << 2, 0);
+            co.bytes(b"K/");
+            co.dec_width(physpages << 2, 0);
+            co.bytes(b"K available (");
+            co.dec_width(codesize / 1024, 0);
+            co.bytes(b"K kernel code, ");
+            co.dec_width(datasize / 1024, 0);
+            co.bytes(b"K rwdata, ");
+            co.dec_width(rosize / 1024, 0);
+            co.bytes(b"K rodata, ");
+            co.dec_width(init_size / 1024, 0);
+            co.bytes(b"K init, ");
+            co.dec_width(bss_size / 1024, 0);
+            co.bytes(b"K bss, ");
+            co.dec_width(reserved_pages << 2, 0);
+            co.bytes(b"K reserved, ");
+            co.dec_width(0, 0); // K(totalcma_pages) = 0
+            co.bytes(b"K cma-reserved)");
+        });
+    }
 }
 
 // ===========================================================================
@@ -761,6 +999,12 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
             i += 1;
         }
     }
+
+    // M-B.5c: reservation model + memory accounting (opt-in via
+    // ferrinux.meminfo; design note §4). Runs after the early protocol
+    // output; a no-op without the flag, so the M-B.3/M-B.5a/M-B.5b boots
+    // (strict protocol DIFF-PASS) are the regression gate.
+    mb5c_memory_accounting(zp);
 
     // Completion marker — harness artifact, NOT baseline protocol
     // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;

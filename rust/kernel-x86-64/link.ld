@@ -16,6 +16,12 @@ ENTRY(entry32)
 SECTIONS
 {
 	. = 0x100000;
+	/* M-B.5c payload-image geometry symbols (address assignments;
+	 * they do NOT alter the layout -- the ABI anchors .entry32 at
+	 * 0x100000 and .entry64 at 0x100200 are untouched). Consumed by
+	 * the Rust payload for the "Memory:" line section figures and the
+	 * kernel-image reservation (design note 3.4/4 M-B.5c). */
+	ferrinux_text_start = .;
 
 	.entry32 : {
 		*(.entry32)
@@ -33,15 +39,21 @@ SECTIONS
 		. = ALIGN(16);
 	}
 
+	ferrinux_text_end = .;
+	ferrinux_rodata_start = .;
 	.rodata : {
 		*(.rodata .rodata.*)
 		. = ALIGN(16);
 	}
 
+	ferrinux_rodata_end = .;
+	ferrinux_data_start = .;
 	.data : {
 		*(.data .data.*)
 		. = ALIGN(16);
 	}
+
+	ferrinux_data_end = .;
 
 	/* early boot page tables (6 pages = 24 KiB, 4096-aligned;
 	 * mirrors BOOT_INIT_PGT_SIZE = 6*4096, asm/boot.h:48).
@@ -52,12 +64,16 @@ SECTIONS
 		. = ALIGN(4096);
 	}
 
+	ferrinux_bss_start = .;
 	.bss (NOLOAD) : {
 		*(.bss .bss.*)
 		*(.boot_bss .boot_bss.*)
 		*(COMMON)
 		. = ALIGN(16);
 	}
+
+	ferrinux_bss_end = .;
+	ferrinux_image_end = .;
 
 	/DISCARD/ : {
 		*(.comment*)

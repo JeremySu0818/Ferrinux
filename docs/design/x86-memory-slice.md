@@ -173,8 +173,13 @@ in M-B.3 from e820.c:190-203.)
 - Reservation sequence in `setup_arch` (arch/x86/kernel/setup.c):
   - `early_reserve_initrd` (:349-361): guards `type_of_loader && ramdisk_image
     && ramdisk_size`; `memblock_reserve_kern(ramdisk_image, ramdisk_end -
-    ramdisk_image)` where `ramdisk_end = ramdisk_image + ramdisk_size`
-    (NOT page-aligned — comment :365 "Assume only end is not page aligned").
+    ramdisk_image)` where `ramdisk_end = PAGE_ALIGN(ramdisk_image +
+    ramdisk_size)` — **CORRECTION 2026-12-17 (M-B.5c)**: the initial note said
+    `ramdisk_end = ramdisk_image + ramdisk_size` (NOT page-aligned); the
+    frozen code (setup.c:357) applies `PAGE_ALIGN`. The comment "Assume only
+    end is not page aligned" explains WHY: the START is page-aligned, the raw
+    END may not be, so PAGE_ALIGN rounds the end up. (`reserve_initrd`
+    :363-390 uses the same PAGE_ALIGN for its printed end.)
   - `reserve_initrd` (:363-390): same guards; prints
     `"RAMDISK: [mem %#010llx-%#010llx]\n"` with
     `(ramdisk_image, PAGE_ALIGN(ramdisk_image + ramdisk_size) - 1)`; if the
@@ -231,6 +236,86 @@ same machine config (baseline golden: 2096628K under `-m 2048`);
 (d) `available` = K(nr_free_pages()) consistent with our free-page model
 (in this slice: a modeled figure; the real buddy allocator lands later —
 recorded as `unverified` until then).
+
+### 3.5 M-B.5c resolved analysis (2026-12-17) — reservation model + Memory:
+
+All line numbers re-verified against the frozen tree this session.
+
+**Page-0 reconciliation — RESOLVED.** The node-start pfn = 1 (0x1000) in the
+golden `Initmem setup node 0 [mem 0x1000-0x7ffdefff]` is produced by
+`trim_bios_range()` (setup.c:753) via `e820__range_update(0, PAGE_SIZE,
+E820_TYPE_RAM, E820_TYPE_RESERVED)` (:764), which flips the first page's e820
+type BEFORE `e820__memblock_setup()` ingests the table. It is NOT
+`memblock_reserve(0, SZ_64K)` (:819): that is a separate BIOS-corruption /
+L1TF reservation (affects the *reserved* figure, not the total/node-start),
+and it runs in `early_reserve_memory()` (:972) BEFORE memblock.memory is
+populated — `__memblock_reserve` (memblock.c:1007-1016) only appends to
+`memblock.reserved` and never splits `memblock.memory`.
+
+**setup_arch ordering (verified).** `early_reserve_memory` :972 (→
+`memblock_reserve(0,SZ_64K)` :819, `early_reserve_initrd` :821,
+`reserve_bios_regions`, `trim_snb_memory`) → `e820_add_kernel_range` :1030 →
+`trim_bios_range` :1031 → `reserve_brk` :1085 → `e820__memblock_setup` :1089
+→ `reserve_initrd` :1185 → `initmem_init` :1203. So the initrd is reserved
+(:821) before RAM ingestion (:1089); reserved and memory are separate lists,
+so the initrd's pages remain in memblock.memory AND in memblock.reserved.
+
+**physpages derivation — VERIFIED exact.** With the page-0 trim, memory
+regions = [(0x1000, 0x9fc00), (0x100000, 0x7ffdf000)]; Σ(PFN_DOWN(end) −
+PFN_UP(start)) = 158 + 523999 = **524157** = 2096628K/4 = golden total. Node
+range [pfn 1, pfn 0x7ffdf) matches the Initmem line. Region B as an e820
+entry is (addr=0x100000, size=**0x7FEDF000**) — its END is
+0x100000 + 0x7FEDF000 = **0x7ffdf000** (PFN 524255), confirmed by the
+Initmem end 0x7ffdefff. The size (0x7FEDF000) and the end (0x7ffdf000)
+differ by region B's 0x100000 base — an earlier analysis pass conflated the
+two; neither is a typo (the payload reads the real map at runtime, so no
+hardcoded address is involved).
+
+**RAMDISK line.** `get_ramdisk_image/size` (setup.c:296-317) OR-combine
+`hdr.ramdisk_*` with `ext_ramdisk_* << 32`, falling back to `phys_initrd_*`
+when 0. `ramdisk_end = PAGE_ALIGN(image + size)`; line = `[mem image,
+ramdisk_end - 1]` (`%#010llx`). Golden: image 0x7ffcf000, size 1697 →
+ramdisk_end 0x7ffd0000 → `[mem 0x7ffcf000-0x7ffcffff]` = golden line 36. ✓
+
+**pfn_range_is_mapped — slice model (recorded).** init.c:517-527 checks the
+`pfn_mapped[]` array, populated by the page-table mapping code our minimal
+payload does not run. The slice models "mapped" = the initrd pfn range lies
+within a memblock.memory RAM region — faithful to the baseline's effective
+behavior for an in-RAM initrd (QEMU easy case: no relocate). The real
+`pfn_mapped[]` mechanism is page-table territory (later phase). Recorded as a
+MODEL, not the baseline mechanism.
+
+**Zone-unavailable + Initmem lines — DEFERRED (zone/memmap unit).** "On node
+0, zone DMA: N pages in unavailable ranges" is emitted by
+`init_unavailable_range` (mm_init.c:821-837) during memmap_init (struct-page
+init of memblock.memory holes) — a distinct accounting from the physpages
+total. DMA 97 = the [0x9fc00, 0x100000) gap (pfn [159, 256)); the node hole
+count 524254 − 524157 = 97 is consistent. The 1-page and 33-page ranges are
+per-section memmap ranges (they sum to 131 ≠ 97, so they are not a clean hole
+partition — to be resolved in the zone unit). The `Initmem setup node` line
+(mm_init.c:1671, get_pfn_range_for_nid) is likewise free_area_init_node
+territory. Both deferred to the zone/memmap unit (Phase 3.1+); M-B.5c emits
+RAMDISK + Memory: only. Decision recorded, not silent.
+
+**"Memory:" pre-buddy model (§3.4 invariants a-d).** total = physpages (real,
+verifiable). reserved = pages in (memblock.reserved ∩ memblock.memory) — our
+reservation model; it excludes buddy overhead (mem_map etc.) so it
+UNDERCOUNTS vs the golden 79724K (recorded). available = total − reserved —
+a modeled UPPER BOUND (real nr_free_pages is lower: boot allocations + buddy
+overhead); recorded `unverified` until buddy lands. Image sizes = our
+payload's actual section sizes (image-specific; differ from golden per §3.4
+caveat). cma = 0. HARD checks: line format + total parity (2096628K @ -m 2048)
++ reserved self-consistency. available/reserved are NOT golden-matched
+(impossible pre-buddy; recorded honestly).
+
+**memblock region-list subset (memblock.c:610-714).** `memblock_add_range`:
+the new range is split around existing regions (overlaps never modify
+existing regions), the gap portions are inserted, then `memblock_merge_regions`
+makes the list minimal. `memory` and `reserved` are SEPARATE lists —
+`memblock_reserve` never splits `memory`. Out-of-slice (recorded with
+citations): array resize/doubling, NUMA node assignment, movable-node, and
+region flags (MEMBLOCK_RSRV_KERN etc.) — flags do not affect the slice's page
+counts (the covered-size invariant holds regardless of merge grouping).
 
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
@@ -309,6 +394,30 @@ recorded). Evidence: `docs/evidence/mb5b-bootparam-20261217/`.
   work; noted in status-map).
 
 ### M-B.5c — reservation model + memory accounting
+
+**Status: IMPLEMENTED + VERIFIED 2026-12-17** — crate `rust/memblock/`
+(RegionList sorted-insert + union-merge, observationally equivalent to
+the baseline gap-insertion + contiguous-merge; `ingest_e820_table` bridge
+= e820.c:1332-1347 mirror; 18 host tests incl. exact golden physpages
+524157) + e820 trim primitives (`rust/e820/src/trim.rs`: `range_update`
+= e820.c:476-541, `range_remove` = :555-608, `trim_bios_range` =
+setup.c:753-775; append-during-iteration faithful; 8 host tests incl. the
+golden page-0 scenario) + payload integration (link.ld geometry symbols,
+gated `mb5c_memory_accounting`: 64K-low + kernel-image + initrd
+reservations → trim → ingestion → `RAMDISK:` + `Memory:` lines).
+**Verification**: 38/38 host tests; ELF geometry audit — every Memory:
+section figure genuine (0K rwdata = 64 B, 0K rodata = 960 B, both < 1024);
+regression gate (no flag, golden conditions) strict DIFF-PASS + zero
+emission; flagged boots `-m 256/512/2048/4096` (design §5.3 matrix
+COMPLETE) RAN-TO-END + content parity **DIFF-PASS ×4** via
+`tools/tests/check_meminfo.py` (RAMDISK content identical; format
+identical; totals identical 261620K/523764K/2096628K/4193780K; totals ==
+e820-derived physpages on BOTH sides of every capture). Image
+`7837d37b…973b`. Pre-buddy model divergences recorded (§3.5): golden
+available+reserved ≠ total by 3284-4452K (buddy overhead); section
+figures image-specific; trim primitives have NO C-oracle leg yet (oracle
+extension recorded as future work). Evidence:
+`docs/evidence/mb5c-memblock-20261217/`.
 - Region-list model mirroring the memblock operations this flow uses
   (`memblock_add`, `memblock_reserve`, `memblock_phys_free`, allocation
   queries) over sorted ranges — a faithful subset, NOT full memblock
@@ -362,4 +471,8 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   absence (M-B.5d/Phase 3.2); buddy/zones/page-tables absence (Phase 3.1+
   subsequent units); NUMA single-node reduction; section-size figures
   image-specific (§3.4 caveat); boot-path sentinel differential unverified
-  (custom loader needed).
+  (custom loader needed); e820 trim primitives (range_update/range_remove/
+  trim_bios_range) carry unit tests + boot-derived golden checks only —
+  C-oracle extension of tools/oracle/e820/ recorded as future work
+  (M-B.5c close-out); brk/setup_data/bios/snb reservations not modeled
+  (M-B.5c, §3.5); initrd relocate branch not modeled (M-B.5c, §3.5).

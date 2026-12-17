@@ -34,6 +34,7 @@ pub mod append;
 pub mod fallback;
 pub mod sanitize;
 pub mod setup;
+pub mod trim;
 pub mod types;
 
 pub use append::{
@@ -42,4 +43,5 @@ pub use append::{
 pub use fallback::{build_fallback_map, HIGH_MEMORY, LOWMEMSIZE};
 pub use sanitize::{e820_type_mergeable, update_table, Cp, UpdateOutcome, UpdateScratch};
 pub use setup::memory_setup_default;
+pub use trim::{range_remove, range_update, trim_bios_range, BIOS_BEGIN, BIOS_END, PAGE_SIZE};
 pub use types::*;

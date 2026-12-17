@@ -1,5 +1,5 @@
 [workspace]
-members = ["xtask", "kernel-x86-64", "decompress-gz", "e820", "bootparam"]
+members = ["xtask", "kernel-x86-64", "decompress-gz", "e820", "bootparam", "memblock"]
 resolver = "2"
 
 # Ferrinux Rust workspace.
@@ -17,6 +17,9 @@ resolver = "2"
 #   bootparam/       in-tree Rust zeropage (boot_params) processing
 #                    (M-B.5b; no_std lib, host-tested + C-oracle
 #                    differential vs the real bootparam_utils.h)
+#   memblock/        in-tree Rust memblock subset (M-B.5c; no_std lib,
+#                    host-tested; region-list model + e820__memblock_setup
+#                    ingestion bridge)
 #
 # Build: cargo xtask build   (from rust/)
 [profile.release]

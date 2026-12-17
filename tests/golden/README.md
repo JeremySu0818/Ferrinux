@@ -79,3 +79,28 @@ then copy log+meta here (and record the new conditions).
   protocol output; no-op on QEMU's spec-compliant zeropage (sentinel
   == 0), protocol parity maintained. Report:
   `docs/evidence/mb5b-bootparam-20261217/boot-compare-report.txt`.
+- `reference-m256-boot.log` (+ `.meta`) — **baseline-side** variation
+  golden (2026-12-17): reference bzImage at `-m 256` (completes the
+  design-note §5.3 variation matrix 256/512/2048/4096); verdict
+  RAN-TO-END. RAMDISK `[mem 0x0ffcf000-0x0ffcffff]`; Memory: total
+  261620K.
+- `ferrinux-mb5c-reg.log` (+ `.meta`) — **replacement-side** capture, NOT
+  a baseline reference (2026-12-17): M-B.5c image (sha256
+  `7837d37b9ccefef6c70f772ab8ab7f956c8d9ac712c4916cf7c3ba9278f4973b`,
+  record `rust/dist/build-record-mb5c.json`) under the **golden's exact
+  conditions** (append `console=ttyS0 panic=-1`, NO `ferrinux.meminfo`
+  flag — the regression gate); verdict RAN-TO-END; strict
+  **DIFF-PASS** (14 e820 protocol lines byte-exact; zero RAMDISK/Memory:
+  lines — the gated emission block is a true no-op without the flag).
+  Report: `docs/evidence/mb5c-memblock-20261217/boot-compare-report.txt`.
+- `ferrinux-mb5c-flag.log` / `-m256` / `-m512` / `-m4096` (+ `.meta`) —
+  **replacement-side** differential captures, NOT baseline references
+  (2026-12-17): the same M-B.5c image at `-m 256/512/2048/4096` WITH the
+  `ferrinux.meminfo` flag (append `console=ttyS0 panic=-1
+  ferrinux.meminfo`); verdicts RAN-TO-END. The gated block emits the
+  `RAMDISK:` + `Memory:` lines; content parity vs the variation goldens
+  via `tools/tests/check_meminfo.py`: **DIFF-PASS ×4** (RAMDISK content
+  identical incl. per-config placement; format structure identical;
+  Memory: totals identical 261620K/523764K/2096628K/4193780K; totals ==
+  e820-derived physpages on BOTH sides of every capture). Reports:
+  `docs/evidence/mb5c-memblock-20261217/meminfo-compare-m*.txt`.

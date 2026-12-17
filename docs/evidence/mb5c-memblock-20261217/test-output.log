@@ -1,0 +1,101 @@
+warning: value assigned to `prev_base` is never read
+   --> memblock/tests/memblock_tests.rs:147:25
+    |
+147 |     let mut prev_base = 0u64;
+    |                         ^^^^ this value is reassigned later and never used
+...
+153 |         prev_base = r.base;
+    |         ------------------ `prev_base` is overwritten here before the previous value is read
+    |
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `added_snapshot` is never used
+  --> memblock/tests/memblock_tests.rs:20:4
+   |
+20 | fn added_snapshot(list: &RegionList) -> Vec<(u64, u64)> {
+   |    ^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `memblock` (test "memblock_tests") generated 2 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running tests/bootparam_tests.rs (target/debug/deps/bootparam_tests-82715ec672db300d)
+
+running 5 tests
+test preserve_table_audit ... ok
+test field_level_spot_checks ... ok
+test edid_info_not_preserved ... ok
+test idempotence_sentinel_cleared ... ok
+test sanitize_scenario_corpus_differential_dump ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/e820_tests.rs (target/debug/deps/e820_tests-26d7574cdcda03f4)
+
+running 7 tests
+test packed_entry_layout ... ok
+test fallback_map_values ... ok
+test append_error_classes ... ok
+test qemu_map_sanitize_identity ... ok
+test update_skips_single_entry_untouched ... ok
+test table_full_message_literals ... ok
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/trim_tests.rs (target/debug/deps/trim_tests-32d6b1ac27d7580f)
+
+running 8 tests
+test range_remove_filter_respects_type ... ok
+test range_remove_fully_covered_zeroes ... ok
+test range_update_fully_covered ... ok
+test range_update_straddle ... ok
+test range_update_partial_head ... ok
+test trim_bios_range_golden_page0 ... ok
+test range_remove_straddle_keeps_head_appends_tail ... ok
+test trim_bios_range_no_page0_ram_is_identity ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/memblock_tests.rs (target/debug/deps/memblock_tests-3ef4522cd79eea2f)
+
+running 18 tests
+test add_bridge_merges_three ... ok
+test add_disjoint_sorted ... ok
+test add_isolated_in_gap_increments ... ok
+test add_overlap_does_not_shrink_existing ... ok
+test add_span_multiple_existing ... ok
+test add_subsumed_is_noop ... ok
+test golden_m2048_physpages ... ok
+test ingest_e820_types ... ok
+test add_contiguous_merges ... ok
+test add_empty_and_zero ... ok
+test noroom_error ... ok
+test intersect_page_count_64k_low ... ok
+test page_count_granularity ... ok
+test pfn_helpers ... ok
+test remove_fully_covered_and_straddle ... ok
+test remove_straddle_split ... ok
+test total_size_matches_sum ... ok
+test add_randomized_membership_equivalence ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests bootparam
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests e820
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests memblock
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
