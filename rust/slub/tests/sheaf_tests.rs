@@ -1343,7 +1343,7 @@ fn sh11_sheaf_flush() {
 
     // The size-0 flush (the no-op) + the free_empty_sheaf release.
     sheaf_flush_unused(&mut state, &mut model, a, sheaf_id).unwrap();
-    free_empty_sheaf(&mut state, sheaf_id).unwrap();
+    free_empty_sheaf(&mut state, &mut model, &zonelist, sheaf_id).unwrap();
     assert_eq!(
         state.sheaf_pool.get(sheaf_id),
         Err(SlabError::SheafIdInvalid(sheaf_id))

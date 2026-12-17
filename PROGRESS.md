@@ -1301,13 +1301,20 @@
     golden window" — CORRECTED (of3's kmalloc-128 reaches it). FIX:
     the sheaf pool slot tracks the charged object + source cache_id
     (sheaf_size decode); free_empty_sheaf frees the object (kmem_cache_
-    free → the source-cache sheaf return) before the slot release. The
-    fix = the next unit; kmalloc-128 joins the corpus when it lands.
-    BATTERY: slub 97 tests green,
-    buddy 118 green, no_std clean, clippy slub 0, check --all-targets
-    clean; run.sh END-TO-END DIFF-PASS (252 dump lines / 4 scenarios).
-    NEXT: the kmalloc-128 sheaf-charging trace (the mismatch fix), then
-    d.3 (order-fallback / partial-list / sheaf-capacity edges),
+    free → the source-cache sheaf return) before the slot release.
+    **THE FIX LANDED + VERIFIED (d.3a-trace-2 → fix)**: the Sheaf pool
+    slot tracks charged_obj + mem_cache_id (the sheaf_size decode — the
+    same decode kmalloc_charge used); free_empty_sheaf kmem_cache_frees
+    the charged object (the source-cache sheaf return) before the slot
+    release (the charged_obj==0 guard: the directly-allocated test slots).
+    of4 (the kmalloc-128 flow — A×3 + F×3) added to the corpus; the
+    mirror now matches the harness (k512 main +1 on alloc1, alloc2/3 pop
+    the retained object — 2010 inuse 6). ic6/ic7 unbroken (the fix is
+    init-safe — free_empty_sheaf is the object-flow path only). BATTERY:
+    slub 97 tests green, buddy 118 green, no_std clean, clippy slub 0,
+    check --all-targets clean; run.sh END-TO-END DIFF-PASS (316 dump
+    lines / 5 scenarios — kmalloc-128 IN the corpus).
+    NEXT: d.3 (order-fallback / partial-list / sheaf-capacity edges),
     M-B.13e (payload + boot matrix ×8), M-B.13f (consumers) —
     design §3.14.
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to

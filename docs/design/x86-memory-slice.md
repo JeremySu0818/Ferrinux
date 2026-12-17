@@ -2921,8 +2921,11 @@ the kernel build).
     partial-underfill) reaches it. FIX: the sheaf pool slot tracks the
     charged object (sheaf-memory address) + source cache_id (sheaf_size
     decode); free_empty_sheaf frees the object (kmem_cache_free → the
-    source-cache sheaf return) before the slot release. kmalloc-128 joins
-    the corpus when the fix lands.
+    source-cache sheaf return) before the slot release. **FIX LANDED +
+    VERIFIED**: the Sheaf slot tracks charged_obj + mem_cache_id; the
+    free_empty_sheaf kfree return; of4 (kmalloc-128 flow) in the corpus;
+    run.sh DIFF-PASS 316 lines / 5 scenarios; ic6/ic7 unbroken (init-
+    safe). The mismatch RESOLVED.
 
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 

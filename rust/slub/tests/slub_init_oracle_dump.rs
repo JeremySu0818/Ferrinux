@@ -343,7 +343,7 @@ fn scenario_corpus_differential_dump() {
     );
     let scenarios = parse_scenarios(path);
     assert!(!scenarios.is_empty(), "empty scenario corpus");
-    assert_eq!(scenarios.len(), 4, "corpus drift: expected 4 scenarios");
+    assert_eq!(scenarios.len(), 5, "corpus drift: expected 5 scenarios");
 
     let mut dump = String::new();
     for sc in scenarios {
@@ -359,33 +359,38 @@ fn scenario_corpus_differential_dump() {
     // the ic6 anchor first).
     assert!(d.starts_with("Q 15 0 0\n"), "{d}");
     // V: the ic6 vmstat (the golden unreclaimable 86016 — the kobject
-    // geometry fix); ×4 scenarios.
-    assert_eq!(d.matches("V 86016 0\n").count(), 4, "{d}");
+    // geometry fix); ×5 scenarios.
+    assert_eq!(d.matches("V 86016 0\n").count(), 5, "{d}");
     // L: the 15-slab profile (the ic6 derivation — sorted by pfn);
-    // the A/F flows reuse the partial slabs (no new slabs) → ×4.
+    // the A/F flows reuse the partial slabs (no new slabs) → ×5.
     assert!(d.contains("L 1000 0 64 41 1 kmem_cache_node 41\n"), "{d}");
     assert!(d.contains("L 1003 0 16 9 1 kmem_cache 9\n"), "{d}");
     assert!(d.contains("L 1007 0 32 24 1 kmalloc-128 24\n"), "{d}");
     assert!(d.contains("L 2010 1 16 5 1 kmalloc-512 5\n"), "{d}");
-    assert_eq!(d.matches("\nL ").count(), 60, "{d}");
+    assert_eq!(d.matches("\nL ").count(), 75, "{d}");
     // N: the 6 populated node_lists + 35 zero-slab caches (the name
     // byte-order — the harness qsort/strcmp match; the 2 dead static
-    // slots excluded — the slab_caches surface); ×4 scenarios.
+    // slots excluded — the slab_caches surface); ×5 scenarios.
     assert!(d.contains("N kmalloc-256 1 2 32 1008\n"), "{d}");
     assert!(d.contains("N kmalloc-512 1 6 96 2010\n"), "{d}");
     assert!(d.contains("N kmem_cache 1 3 48 1003\n"), "{d}");
     assert!(d.contains("N kmem_cache_node 1 1 64 1000\n"), "{d}");
-    assert_eq!(d.matches("\nN ").count(), 164, "{d}");
+    assert_eq!(d.matches("\nN ").count(), 205, "{d}");
     // O: the object-flow derivations (the hand-derived offsets:
     // 1004 idx 8/7 stride 64 = 4112384+512/448; 1005 idx 61 =
-    // 4116480+3904; 1003 idx 9 stride 256 = 4108288+2304).
+    // 4116480+3904; 1003 idx 9 stride 256 = 4108288+2304; 1007 idx
+    // 24/25/26 stride 128 = 4124672+3072/3200/3328).
     assert_eq!(d.matches("O A kmalloc-64 4112896\n").count(), 4, "{d}");
     assert!(d.contains("O A kmalloc-64 4120384\n"), "{d}");
     assert!(d.contains("O F kmalloc-64 4120384\n"), "{d}");
     assert!(d.contains("O A kmem_cache 4110592\n"), "{d}");
     assert!(d.contains("O F kmem_cache 4110592\n"), "{d}");
-    // the O count: of1 (10) + of2 (2) + of3 (8) = 20.
-    assert_eq!(d.matches("\nO ").count(), 20, "{d}");
+    // of4 (the kmalloc-128 flow — the d.3a-trace-2 mismatch case):
+    assert!(d.contains("O A kmalloc-128 4127744\n"), "{d}");
+    assert!(d.contains("O A kmalloc-128 4128000\n"), "{d}");
+    assert!(d.contains("O F kmalloc-128 4127744\n"), "{d}");
+    // the O count: of1 (10) + of2 (2) + of3 (8) + of4 (6) = 26.
+    assert_eq!(d.matches("\nO ").count(), 26, "{d}");
 
     if let Ok(p) = env::var("FERRINUX_SLUBINIT_DUMP") {
         std::fs::write(&p, &dump).unwrap();

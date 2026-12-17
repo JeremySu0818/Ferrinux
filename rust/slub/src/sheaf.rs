@@ -226,6 +226,17 @@ pub struct Sheaf {
     /// `sheaf->node` — the rcu-sheaf node field (the rcu batching out
     /// of slice — stays 0; recorded).
     pub node: i32,
+    /// The sheaf-MEMORY object address (the `__alloc_empty_sheaf`
+    /// charging address — the kmalloc object the sheaf struct itself
+    /// occupies). The frozen `free_empty_sheaf` does `kfree(sheaf)` →
+    /// the object returns to its source cache's sheaf (free_to_pcs);
+    /// the model tracks it here so the release models the return
+    /// (the d.3a-trace-2 kmalloc-128 mismatch fix — design §3.14 (xi)).
+    pub charged_obj: u64,
+    /// The sheaf-memory object's SOURCE cache id (the `sheaf_size`
+    /// decode — the kmalloc bucket the charging landed in; the
+    /// `free_empty_sheaf` kfree target).
+    pub mem_cache_id: u32,
     /// `sheaf->objects[]` — the object addresses (the model's u64
     /// byte-address identity — §3.13 point 8).
     pub objects: [u64; SHEAF_CAP],
@@ -241,6 +252,8 @@ impl Sheaf {
         capacity: 0,
         size: 0,
         node: 0,
+        charged_obj: 0,
+        mem_cache_id: 0,
         objects: [0; SHEAF_CAP],
     };
 }
@@ -304,6 +317,8 @@ impl SheafPool {
                     capacity,
                     size: 0,
                     node: 0,
+                    charged_obj: 0,
+                    mem_cache_id: 0,
                     objects: [0; SHEAF_CAP],
                 };
                 if id >= self.count {
@@ -881,8 +896,22 @@ pub fn __alloc_empty_sheaf<const CAP: usize>(
         return Ok(None);
     }
 
-    // 4. the pool slot (the charging address discarded — recorded).
+    // 4. the pool slot + the charged-object tracking (the d.3a-trace-2
+    //    fix — design §3.14 (xi): the frozen free_empty_sheaf kfree's
+    //    the sheaf memory → the object returns to its SOURCE cache's
+    //    sheaf (free_to_pcs); the model tracks the charging address +
+    //    the source cache (the sheaf_size decode — the same decode
+    //    kmalloc_charge used) so the release models the return.
+    let charged_obj = charged.expect("charging succeeded above");
+    let ty = kmalloc_type_decode(gfp | gfp::GFP_ZERO);
+    let idx = kmalloc_index_decode(sheaf_size);
+    let mem_cache_id = state.kmalloc_maps.caches[ty as usize][idx as usize];
     let id = state.sheaf_pool.alloc(cache_id, capacity)?;
+    {
+        let sheaf = state.sheaf_pool.get_mut(id)?;
+        sheaf.charged_obj = charged_obj;
+        sheaf.mem_cache_id = mem_cache_id;
+    }
     Ok(Some(id))
 }
 
@@ -923,7 +952,28 @@ pub fn alloc_empty_sheaf<const CAP: usize>(
 /// → size 0 — never fires in the flow); the `SLAB_FREE_NOLOCK` branch
 /// (dead — DEFAULT); `kfree(sheaf)` → the model: the pool slot release
 /// (the re-zero — recorded).
-pub fn free_empty_sheaf(state: &mut SlubState, sheaf_id: u32) -> Result<(), SlabError> {
+pub fn free_empty_sheaf<const CAP: usize>(
+    state: &mut SlubState,
+    model: &mut BuddyAllocModel<CAP>,
+    zonelist: &[usize],
+    sheaf_id: u32,
+) -> Result<(), SlabError> {
+    // The frozen `kfree(sheaf)` (slub.c:2843-2872): the sheaf-MEMORY
+    // object returns to its SOURCE cache's sheaf (free_to_pcs → the
+    // k512 main +1 in the kmalloc-128 case — the d.3a-trace-2 fix,
+    // design §3.14 (xi)). The model: kmem_cache_free the charged object
+    // (the source-cache sheaf return), then the slot release. The
+    // charged_obj == 0 guard: the directly-allocated (test) slots carry
+    // no charging address (the __alloc_empty_sheaf path sets it).
+    let (charged_obj, mem_cache_id) = {
+        let sheaf = state.sheaf_pool.get(sheaf_id)?;
+        (sheaf.charged_obj, sheaf.mem_cache_id)
+    };
+    if charged_obj != 0 {
+        crate::free::kmem_cache_free(
+            state, model, zonelist, mem_cache_id, charged_obj,
+        )?;
+    }
     state.sheaf_pool.release(sheaf_id)
 }
 
@@ -1882,7 +1932,7 @@ pub fn __pcs_replace_empty_main<const CAP: usize>(
     {
         // The failure: flush + free (the recorded reachability).
         sheaf_flush_unused(state, model, cache_id, empty)?;
-        free_empty_sheaf(state, empty)?;
+        free_empty_sheaf(state, model, zonelist, empty)?;
         return Ok(None);
     }
 
