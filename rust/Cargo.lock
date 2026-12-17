@@ -76,6 +76,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "xarray"
+version = "0.0.0"
+dependencies = [
+ "spinlock",
+]
+
+[[package]]
 name = "xtask"
 version = "0.0.0"
 dependencies = [

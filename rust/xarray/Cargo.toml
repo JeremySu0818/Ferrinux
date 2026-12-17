@@ -1,0 +1,18 @@
+[package]
+name = "xarray"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust radix-tree xarray subset (M-B.17b-era; baseline-semantics mirror of include/linux/xarray.h + lib/xarray.c — the vmap_block_queue vmap_blocks index + the page-cache/radix-tree consumers)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# The xarray lock is the qspinlock (xa_lock — spin_lock_init, the
+# vmalloc vbq consumer). The atomics bedrock maps to core::sync::atomic
+# (the language atomics — the spinlock/llist precedent, design
+# concurrency-slice.md §4 decision (iv)).
+spinlock = { path = "../spinlock" }

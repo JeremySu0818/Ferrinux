@@ -196,9 +196,23 @@ trigger (the slice does NOT complete vmalloc_init alone).
   node addresses as u64). The payload integration (the vfree_deferred
   list vmalloc.c:5550): deferred (the vbq loop — blocked on
   workqueue/xarray).
+- **The xarray FOUNDATION (x.1) LANDED 2026-12-17** (rust/xarray —
+  include/linux/xarray.h 1915 LOC + lib/xarray.c 2486 LOC): the
+  constants (XA_CHUNK_SHIFT 6/SIZE 64/MASK 63 — BASE_SMALL unset;
+  XA_MAX_MARKS 3/XA_MARK_LONGS 1; XA_ZERO_ENTRY 1030/RETRY 1026;
+  XARRAY_MULTI=y — reference defconfig .config:5108) + the entry
+  encoding (value :60-86 / internal :149-176 / node :1256-1271 /
+  sibling :1274-1295 / pointer-tag :101-134 / err :205-229) + the
+  struct models (XArray 16 B — xarray.h:300-305; XaNode 576 B —
+  xarray.h:1168-1184, offsets pinned) + xa_init/xa_init_flags/xa_empty
+  :382-412 + the RCU pointer helpers (rcu_assign_pointer/rcu_dereference/
+  rcu_dereference_protected — rcupdate.h:567-576/barrier.h:171-203) +
+  11 host tests (xarray_tests.rs) + clippy 0. The tagged-pointer model
+  (entries as u64 — the llist raw-pointer precedent). The tree ops are
+  the later sub-units (x.2 traversal / x.3 mutation / x.4 API).
 - Later sub-units: mutex/rwlock/semaphore; RCU; the data-structure
-  primitives (rbtree ✓ / xarray) + kmalloc_objs (the vmalloc_init
-  unlock).
+  primitives (rbtree ✓ / xarray foundation ✓) + kmalloc_objs (the
+  vmalloc_init unlock).
 
 ## 8. Open items
 

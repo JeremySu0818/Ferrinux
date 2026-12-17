@@ -2476,8 +2476,22 @@
     the lockless cmpxchg loops) + clippy 0. The raw-pointer model (the
     C's pointer API). The payload integration (the vfree_deferred list
     vmalloc.c:5550): deferred (the vbq loop — blocked on workqueue/
-    xarray). The workspace member added. NEXT: **the xarray primitive**
-    (the design §7's listed next — the vmalloc block queue).
+    xarray). The workspace member added.
+    **The xarray FOUNDATION (x.1) LANDED 2026-12-17** (rust/xarray):
+    the constants (XA_CHUNK_SHIFT 6/SIZE 64/MASK 63; XA_MAX_MARKS 3/
+    XA_MARK_LONGS 1; XA_ZERO_ENTRY 1030/RETRY 1026; XARRAY_MULTI=y —
+    reference defconfig .config:5108) + the entry encoding (xa_mk_value/
+    xa_to_value/xa_is_value; xa_mk_internal/xa_to_internal/xa_is_internal;
+    xa_mk_node/xa_to_node/xa_is_node; xa_mk_sibling/xa_to_sibling/
+    xa_is_sibling; xa_tag_pointer/xa_untag_pointer/xa_pointer_tag;
+    xa_is_err/xa_err) + the struct models (XArray 16 B; XaNode 576 B —
+    offsets pinned) + xa_init/xa_init_flags/xa_empty + the RCU pointer
+    helpers (rcu_assign_pointer/rcu_dereference/rcu_dereference_protected)
+    + 11 host tests (xarray_tests.rs) + clippy 0. The tagged-pointer
+    model (entries as u64). The tree operations are the later sub-units
+    (x.2 traversal / x.3 mutation / x.4 API). NEXT: **x.2 the xas
+    traversal** (xas_start/xas_descend/xas_load + get_offset/xa_entry —
+    lib/xarray.c:145-251).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
