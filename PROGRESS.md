@@ -1287,15 +1287,23 @@
     stays 6), mirror refills (+1, 2010 6→7). The charge path is
     identical (kmalloc_charge → slab_alloc_node → the k512 slow path
     — NO_RECURSE blocks the nested alloc_empty_sheaf); the divergence
-    is the k512 slow-path sheaf retention. The barn state is confirmed
-    empty (nr_full=0, nr_empty=0) + spare=N → the k512 replace fails →
-    the slow path; BUT the frozen slow-path model (get_from_partial_node
-    count-1 serve + alloc_from_new_slab count-1) predicts the sheaf stays
-    0, while the harness trace shows main=1 — the mechanism is UNRESOLVED
-    (the frozen charge path takes a branch the hand-model misses; resolving
-    it needs in-path branch tracing of the frozen execution). Dedicated
-    trace = the next unit (design §3.14 open item (xi)); kmalloc-128
-    joins the corpus when the trace lands the fix. BATTERY: slub 97 tests green,
+    is the k512 slow-path sheaf retention. ROOT CAUSE CONFIRMED
+    (d.3a-trace-2, design §3.14 open item (xi)): the harness's frozen
+    free_empty_sheaf does kfree(sheaf) → the sheaf-memory object (a
+    kmalloc-512 object) returns to kmalloc-512's sheaf (free_to_pcs →
+    k512 main +1); the mirror's free_empty_sheaf only does
+    sheaf_pool.release (re-zero) — it DISCARDS the charged object,
+    missing the k512 sheaf return. The reach: the kmalloc-128 replace
+    (no spare + barn empty → alloc_empty_sheaf → the k512 charge;
+    refill_sheaf underfills — partial 1007 has 8 < cap 60 + buddy
+    exhausted → REFILL_ENOMEM → the free_empty_sheaf path); the
+    mirror's free_empty_sheaf doc claimed this path was → "outside the
+    golden window" — CORRECTED (of3's kmalloc-128 reaches it). FIX:
+    the sheaf pool slot tracks the charged object + source cache_id
+    (sheaf_size decode); free_empty_sheaf frees the object (kmem_cache_
+    free → the source-cache sheaf return) before the slot release. The
+    fix = the next unit; kmalloc-128 joins the corpus when it lands.
+    BATTERY: slub 97 tests green,
     buddy 118 green, no_std clean, clippy slub 0, check --all-targets
     clean; run.sh END-TO-END DIFF-PASS (252 dump lines / 4 scenarios).
     NEXT: the kmalloc-128 sheaf-charging trace (the mismatch fix), then

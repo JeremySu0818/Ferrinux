@@ -2906,10 +2906,23 @@ the kernel build).
     kmalloc-512 sheaf retention across allocs). Both sides agree on the
     init state (cap 60, main_sz 0, spare N) + the refill_sheaf semantics
     (-ENOMEM underfill); the divergence is the kmalloc-512 sheaf state
-    across the two allocs. The dedicated trace: instrument both sides'
-    kmalloc-512 sheaf state (main size/capacity) across the two allocs +
-    the replace/charge/refill/flush sequence → locate the mirror
-    divergence → fix → kmalloc-128 joins the corpus.
+    across the two allocs. ROOT CAUSE CONFIRMED (d.3a-trace): the
+    harness's frozen free_empty_sheaf does kfree(sheaf) → the sheaf-memory
+    object (a kmalloc-512 object, sheaf_size → the kmalloc-512 bucket)
+    returns to kmalloc-512's sheaf (free_to_pcs → k512 main +1); the
+    mirror's free_empty_sheaf only does sheaf_pool.release (re-zero) — it
+    DISCARDS the charged object (the __alloc_empty_sheaf charging address
+    → recorded as discarded), missing the k512 sheaf return. The reach:
+    the kmalloc-128 replace (no spare + barn empty → alloc_empty_sheaf
+    → the k512 charge; refill_sheaf underfills — partial 1007 has 8 < cap
+    60 + buddy exhausted → REFILL_ENOMEM → the free_empty_sheaf path). The
+    mirror's own free_empty_sheaf doc claimed this path was → "outside the
+    golden window" — CORRECTED: of3's kmalloc-128 (buddy-exhausted +
+    partial-underfill) reaches it. FIX: the sheaf pool slot tracks the
+    charged object (sheaf-memory address) + source cache_id (sheaf_size
+    decode); free_empty_sheaf frees the object (kmem_cache_free → the
+    source-cache sheaf return) before the slot release. kmalloc-128 joins
+    the corpus when the fix lands.
 
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
