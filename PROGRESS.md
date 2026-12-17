@@ -144,7 +144,17 @@
   invariant; policy_zone via check_highest_zone; mobility gate 512×4 =
   2048); ALL FOUR golden Total-pages values reproduce exactly from the
   M-B.9c corpus Z records (65405/130941/524157/1048445); decisions
-  D11-D15. NEXT: M-B.10b (payload + boots), M-B.10c (C-oracle).
+  D11-D15. **M-B.10b DONE 2026-12-17 (payload + boot verification)**:
+  mb10_zonelist_cluster (the four mm_core_init-window prints; D12/D13
+  gating/positions) + the M-B.9 computation-hoisting refactor
+  (Mb9ZoneModel/mb9_zone_model — the spanned/absent/present model is the
+  single source for both units). Boot matrix 8/8 RAN-TO-END: reg ×4
+  strict DIFF-PASS + 0 emission; flag ×4 check_zonemap (extended with
+  the [4] zonelist-window group) + check_meminfo DIFF-PASS. ALL FOUR
+  Total-pages values golden-exact (65405/130941/524157/1048445 = Σ
+  zone_present; == the golden Memory: totals ×4) + m4096 Policy zone:
+  Normal reproduces. Evidence docs/evidence/mb10-zonelist-20261217/.
+  NEXT: M-B.10c (C-oracle).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -1533,6 +1543,57 @@ only; implementation M-B.10b, oracle M-B.10c pending.
   path, boot-param domains, zoneref contents).
 - **Not claimed**: nothing implemented yet — M-B.10b/M-B.10c pending;
   universal equivalence (finite tests).
+
+### 2026-12-17 — M-B.10b: zonelist window — payload + boot verification
+
+Design §3.9 implemented + verified. Commit: M-B.10b.
+
+- **Payload** (main.rs): `mb10_zonelist_cluster` — the four
+  mm_core_init-window prints: Fallback order (page_alloc.c:6020-6023;
+  node_order = [0] single-node invariant via the find_next_best_node
+  first-if path :5917-5921; the trailing space is real — byte-verified
+  golden), Built zonelists (:6201-6203; nr_online_nodes = 1,
+  str_off_on(0) = "on", TWO spaces after the period), Policy zone
+  (:6205-6206; build_zonerefs_node's descending check_highest_zone walk
+  :5839-5855 + mempolicy.h:153-158 guard), mem auto-init (report_meminit
+  mm_init.c:2543-2546; config constants — INIT_STACK_ALL_ZERO=y,
+  INIT_ON_*_DEFAULT_ON unset). vm_total_pages = Σ zone_present over
+  populated zones (managed = present at free_area_init; high_wmark = 0 —
+  pgdat double-zeroed + postcore_initcall timing; gfp_zone offset
+  ZONE_MOVABLE = 3 covers all). Mobility gate = 512 × 4 = 2048
+  (pageblock-flags.h:60 + mmzone.h:118-143 config facts).
+- **Refactor**: `Mb9ZoneModel` struct + `mb9_zone_model` constructor
+  (span loop + get_pfn_range_for_nid + calculate_node_totalpages,
+  zone_present RETAINED) — the §3.8 model is the SINGLE SOURCE for
+  mb9_zone_cluster (emission/walk, via bindings keeping the body
+  textually identical) and mb10_zonelist_cluster (design §3.9). The
+  boot matrix is the regression gate.
+- **Tool**: check_zonemap.py extended with group [4] — the zonelist
+  window (4 shape regexes; the Fallback trailing space + the Built
+  double-space encoded; scattered-line extraction, ordered comparison;
+  emission-absent sanity extended). Verified ×4 goldens (4 lines each)
+  + golden self-comparison.
+- **Boot matrix** (image ab409fed…e141c, verification build, no
+  record): 8/8 RAN-TO-END. reg ×4: compare_boot.py strict DIFF-PASS +
+  direct grep 0 emission lines (zonelist + M-B.9 patterns — gate intact
+  through the refactor). flag ×4: check_zonemap.py FOUR-group DIFF-PASS
+  (the [4] window byte-exact: Total pages 524157/65405/130941/1048445 =
+  the §3.9 Σ present derivation EXACT; == the golden Memory: totals ×4
+  via check_meminfo [3]/[4] cross-validation; m4096 Policy zone: Normal
+  reproduces the attribution-trap config) + check_meminfo.py hard
+  checks DIFF-PASS ×4.
+- **Memory: figures**: code 39K→43K, reserved 164K→168K — PURELY image
+  growth (mb10 code; §3.4 class). Totals/RAMDISK/format/invariants
+  unchanged.
+- **Citation-accuracy pass**: report_meminit pr_info = mm_init.c:2543-
+  2546 (first) / :2547 (second, gated off) — fixed in main.rs comment +
+  design §3.9 + tool docstring during bring-up.
+- **Evidence**: 12 comparison reports + README in
+  `docs/evidence/mb10-zonelist-20261217/`; captures copied to
+  `tests/golden/ferrinux-mb10-*`. Workspace suite 14 ok / 0 failures.
+- **Not claimed**: the zonelists cluster beyond the window prints (D15);
+  multi-node/SRAT topologies (D15); boot-param domains (D15); M-B.10c
+  C-oracle leg; universal equivalence (finite tests).
 
 ## Blockers / risks
 

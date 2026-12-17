@@ -1237,7 +1237,26 @@ fn mb9_numa_fallback_prints(max_pfn: u64) {
 /// The zone cluster: free_area_init (:1761-1850) + free_area_init_node
 /// (:1656-1688) + calculate_node_totalpages (:1277-1318) + memmap_init
 /// (:940-977) emission. Design §3.8 model points 2-7.
-fn mb9_zone_cluster(memory: &memblock::RegionList, max_low_pfn: u64) {
+/// The §3.8/§3.9 zone model — span loop + get_pfn_range_for_nid +
+/// calculate_node_totalpages computation. SINGLE SOURCE (design §3.9:
+/// "the §3.8 spanned/absent/present model is the single source") for
+/// mb9_zone_cluster (emission + memmap walk) and mb10_zonelist_cluster
+/// (vm_total_pages / policy_zone). Pure computation — the emission order
+/// is defined by the record() calls in the consumers.
+struct Mb9ZoneModel {
+    lowest: [u64; MB9_MAX_NR_ZONES],
+    highest: [u64; MB9_MAX_NR_ZONES],
+    node_start: u64,
+    node_end: u64,
+    zone_start: [u64; MB9_MAX_NR_ZONES],
+    zone_spanned: [u64; MB9_MAX_NR_ZONES],
+    zone_present: [u64; MB9_MAX_NR_ZONES],
+    zone_populated: [bool; MB9_MAX_NR_ZONES],
+}
+
+/// Span loop (mm_init.c:1768-1787) + get_pfn_range_for_nid (:1638-1654) +
+/// calculate_node_totalpages (:1277-1318).
+fn mb9_zone_model(memory: &memblock::RegionList, max_low_pfn: u64) -> Mb9ZoneModel {
     // start_pfn = PHYS_PFN(memblock_start_of_DRAM()) (:1770;
     // memblock.c:1966-1969 = regions[0].base). Empty list: recorded
     // unreachable (the baseline would read regions[0] of an empty list —
@@ -1268,6 +1287,100 @@ fn mb9_zone_cluster(memory: &memblock::RegionList, max_low_pfn: u64) {
         highest[i] = end;
         start_pfn = end;
     }
+
+    // --- free_area_init_node(0) (:1656-1688). for_each_node (:1829) =
+    // node 0 (the NUMA flow onlined node 0 — numa.c:146; single-node
+    // corpus). get_pfn_range_for_nid (:1638-1654): min/max over the
+    // node's non-empty regions; the -1UL sentinel (:1645) → 0 (:1652-1653)
+    // when none.
+    let mut node_start: u64 = u64::MAX;
+    let mut node_end: u64 = 0;
+    for r in memory.iter() {
+        let s = memblock::pfn_up(r.base);
+        let e = memblock::pfn_down(r.base.wrapping_add(r.size));
+        if s >= e {
+            continue; // __next_mem_pfn_range skip (memblock.c:1455)
+        }
+        if s < node_start {
+            node_start = s;
+        }
+        if e > node_end {
+            node_end = e;
+        }
+    }
+    if node_start == u64::MAX {
+        node_start = 0;
+    }
+
+    // calculate_node_totalpages (:1277-1318): per-zone spanned/absent/
+    // present. zone_spanned_pages_in_node (:1207-1234): clamp the node
+    // range to [zone_low, zone_high]; the movable adjustment (:1132-1155)
+    // is a no-op (zone_movable_pfn[] = 0). zone_absent_pages_in_node
+    // (:1191-1201) → __absent_pages_in_range (:1161-1175): span minus the
+    // Σ|region ∩ span| over the node's regions (node 0 = every region,
+    // D7). The clamps assume zone_low <= zone_high (holds by construction:
+    // highest = max(..., start) >= start = lowest). :1303-1305: zone_start
+    // _pfn = 0 when spanned = 0. pr_debug "On node %d totalpages: %lu"
+    // (:1317) — KERN_DEBUG, recorded unmodeled (D9). zone_present RETAINED
+    // (M-B.10: vm_total_pages = Σ present over populated zones — design
+    // §3.9 step 3: managed = present, high_wmark = 0 at zonelist-build
+    // time).
+    let mut zone_start = [0u64; MB9_MAX_NR_ZONES];
+    let mut zone_spanned = [0u64; MB9_MAX_NR_ZONES];
+    let mut zone_present = [0u64; MB9_MAX_NR_ZONES];
+    let mut zone_populated = [false; MB9_MAX_NR_ZONES];
+    for i in 0..MB9_MAX_NR_ZONES {
+        let zlow = lowest[i];
+        let zhigh = highest[i];
+        let zs = node_start.min(zhigh).max(zlow);
+        let ze = node_end.min(zhigh).max(zlow);
+        let spanned = ze - zs;
+        let mut absent = spanned;
+        if zs != ze {
+            for r in memory.iter() {
+                let rs = memblock::pfn_up(r.base);
+                let re = memblock::pfn_down(r.base.wrapping_add(r.size));
+                if rs >= re {
+                    continue; // __next_mem_pfn_range skip (memblock.c:1455)
+                }
+                let cs = rs.min(ze).max(zs);
+                let ce = re.min(ze).max(zs);
+                // saturating_sub: the degenerate rs > re case (a sub-page
+                // region — unreachable: ingested regions are page-aligned)
+                // would wrap in C; recorded, not modeled.
+                absent = absent.saturating_sub(ce - cs);
+            }
+        }
+        let present = spanned - absent;
+        zone_start[i] = if spanned != 0 { zs } else { 0 };
+        zone_spanned[i] = spanned;
+        zone_present[i] = present;
+        zone_populated[i] = present != 0; // populated_zone (mmzone.h:1711-1714)
+    }
+
+    Mb9ZoneModel {
+        lowest,
+        highest,
+        node_start,
+        node_end,
+        zone_start,
+        zone_spanned,
+        zone_present,
+        zone_populated,
+    }
+}
+
+fn mb9_zone_cluster(memory: &memblock::RegionList, model: &Mb9ZoneModel) {
+    // Bindings keep the emission/walk code textually identical to the
+    // pre-refactor body (the M-B.10b refactor hoists computation only —
+    // the boot matrix is the regression gate).
+    let lowest = &model.lowest;
+    let highest = &model.highest;
+    let node_start = model.node_start;
+    let node_end = model.node_end;
+    let zone_start = &model.zone_start;
+    let zone_spanned = &model.zone_spanned;
+    let zone_populated = &model.zone_populated;
 
     // "Zone ranges:" (:1793-1808): "  %-8s " + "empty" or the range.
     record(|co| co.bytes(b"Zone ranges:"));
@@ -1333,30 +1446,6 @@ fn mb9_zone_cluster(memory: &memblock::RegionList, max_low_pfn: u64) {
         });
     }
 
-    // --- free_area_init_node(0) (:1656-1688). for_each_node (:1829) =
-    // node 0 (the NUMA flow onlined node 0 — numa.c:146; single-node
-    // corpus). get_pfn_range_for_nid (:1638-1654): min/max over the
-    // node's non-empty regions; the -1UL sentinel (:1645) → 0 (:1652-1653)
-    // when none.
-    let mut node_start: u64 = u64::MAX;
-    let mut node_end: u64 = 0;
-    for r in memory.iter() {
-        let s = memblock::pfn_up(r.base);
-        let e = memblock::pfn_down(r.base.wrapping_add(r.size));
-        if s >= e {
-            continue; // __next_mem_pfn_range skip (memblock.c:1455)
-        }
-        if s < node_start {
-            node_start = s;
-        }
-        if e > node_end {
-            node_end = e;
-        }
-    }
-    if node_start == u64::MAX {
-        node_start = 0;
-    }
-
     // "Initmem setup node %d [mem %#018Lx-%#018Lx]" (:1671-1673 — the
     // end ternary `end_pfn ? (end << PAGE_SHIFT) - 1 : 0` :1673) / the
     // memoryless variant (:1677 — recorded unreachable in the corpus,
@@ -1382,47 +1471,6 @@ fn mb9_zone_cluster(memory: &memblock::RegionList, max_low_pfn: u64) {
             co.dec_width(0, 0);
             co.bytes(b" as memoryless");
         });
-    }
-
-    // calculate_node_totalpages (:1277-1318): per-zone spanned/absent/
-    // present. zone_spanned_pages_in_node (:1207-1234): clamp the node
-    // range to [zone_low, zone_high]; the movable adjustment (:1132-1155)
-    // is a no-op (zone_movable_pfn[] = 0). zone_absent_pages_in_node
-    // (:1191-1201) → __absent_pages_in_range (:1161-1175): span minus the
-    // Σ|region ∩ span| over the node's regions (node 0 = every region,
-    // D7). The clamps assume zone_low <= zone_high (holds by construction:
-    // highest = max(..., start) >= start = lowest). :1303-1305: zone_start
-    // _pfn = 0 when spanned = 0. pr_debug "On node %d totalpages: %lu"
-    // (:1317) — KERN_DEBUG, recorded unmodeled (D9).
-    let mut zone_start = [0u64; MB9_MAX_NR_ZONES];
-    let mut zone_spanned = [0u64; MB9_MAX_NR_ZONES];
-    let mut zone_populated = [false; MB9_MAX_NR_ZONES];
-    for i in 0..MB9_MAX_NR_ZONES {
-        let zlow = lowest[i];
-        let zhigh = highest[i];
-        let zs = node_start.min(zhigh).max(zlow);
-        let ze = node_end.min(zhigh).max(zlow);
-        let spanned = ze - zs;
-        let mut absent = spanned;
-        if zs != ze {
-            for r in memory.iter() {
-                let rs = memblock::pfn_up(r.base);
-                let re = memblock::pfn_down(r.base.wrapping_add(r.size));
-                if rs >= re {
-                    continue; // __next_mem_pfn_range skip (memblock.c:1455)
-                }
-                let cs = rs.min(ze).max(zs);
-                let ce = re.min(ze).max(zs);
-                // saturating_sub: the degenerate rs > re case (a sub-page
-                // region — unreachable: ingested regions are page-aligned)
-                // would wrap in C; recorded, not modeled.
-                absent = absent.saturating_sub(ce - cs);
-            }
-        }
-        let present = spanned - absent;
-        zone_start[i] = if spanned != 0 { zs } else { 0 };
-        zone_spanned[i] = spanned;
-        zone_populated[i] = present != 0; // populated_zone (mmzone.h:1711-1714)
     }
 
     // memmap_init (:940-977): the region × zone walk with a persistent
@@ -1472,6 +1520,143 @@ fn mb9_zone_cluster(memory: &memblock::RegionList, max_low_pfn: u64) {
     if hole_pfn < trailing_end {
         mb9_emit_unavailable(memory, hole_pfn, trailing_end, zone_id, nid);
     }
+}
+
+// ===========================================================================
+// M-B.10: zonelist emission window (opt-in, ferrinux.meminfo)
+// ===========================================================================
+//
+// Design note docs/design/x86-memory-slice.md §3.9 (M-B.10a). The four
+// golden prints of the mm_core_init window (init/main.c:1062 → mm_init.c:
+// 2641-2680: build_all_zonelists(NULL) :2648 + report_meminit :2658),
+// positioned after the M-B.9 zone cluster and before the "Memory:" line
+// (golden order ×4; D13). All cites frozen-tree d88db0afb, line-verified
+// 2026-12-17.
+//
+// Derivation summary (design §3.9):
+//   - node_order = [0] for ANY single-node config: find_next_best_node
+//     first-if path (page_alloc.c:5917-5921 — node 0 unset + N_MEMORY →
+//     returns 0 immediately; the distance/penalty loop never runs); the
+//     second call finds nothing → NUMA_NO_NODE. nr_online_nodes = 1
+//     (node_set_online → num_node_state(N_ONLINE), nodemask.h:449-453).
+//   - vm_total_pages = nr_free_zone_pages(gfp_zone(GFP_HIGHUSER_MOVABLE)):
+//     gfp_zone = ZONE_MOVABLE = 3 (gfp.h:106-116 table entry 0xa;
+//     gfp.h:134-142) → the iteration (mmzone.h:1897-1902 + mmzone.c:58-74)
+//     covers ALL populated zones; per zone (page_alloc.c:5806-5812)
+//     managed − high_wmark with managed = present (mm_init.c:1551/:1348 —
+//     the Mb9ZoneModel zone_present) and high_wmark = 0 (pgdat double-
+//     zeroed — mm/numa.c:31 memset + memblock.c:1846 zeroing contract;
+//     __setup_per_zone_wmarks page_alloc.c:6711-6772 runs only via the
+//     postcore_initcall init_per_zone_wmark_min :6838-6855 — AFTER
+//     mm_core_init). ⇒ vm_total_pages = Σ zone_present (design §3.9:
+//     golden ×4 reproduce exactly from the M-B.9c corpus Z records).
+//   - policy_zone: build_zonerefs_node (:5839-5855) walks zone_type
+//     DESCENDING 3→0 over populated zones; check_highest_zone (mempolicy.h:
+//     153-158 — k > policy_zone && k != ZONE_MOVABLE) from init 0
+//     (mempolicy.c:134).
+//   - mobility gate (:6196-6199): vm_total_pages < pageblock_nr_pages *
+//     MIGRATE_TYPES = (1 << 9) * 4 = 2048.
+//   - report_meminit (mm_init.c:2532-2548): config-constant strings.
+
+/// pageblock_nr_pages = 1 << pageblock_order; pageblock_order =
+/// MIN_T(unsigned int, HUGETLB_PAGE_ORDER, PAGE_BLOCK_MAX_ORDER)
+/// (pageblock-flags.h:60 — CONFIG_HUGETLB_PAGE=y, HUGETLB_PAGE_SIZE_
+/// VARIABLE not set; HUGETLB_PAGE_ORDER = HPAGE_SHIFT - PAGE_SHIFT =
+/// 21 - 12 = 9, page_types.h:20-23; PAGE_BLOCK_MAX_ORDER =
+/// CONFIG_PAGE_BLOCK_MAX_ORDER = 10, mmzone.h:42-45) → MIN(9, 10) = 9.
+const MB10_PAGEBLOCK_NR_PAGES: u64 = 1 << 9;
+/// MIGRATE_TYPES = 4 (mmzone.h:118-143: UNMOVABLE/MOVABLE/RECLAIMABLE/
+/// HIGHATOMIC = PCPTYPES = 3; CONFIG_CMA not set → no MIGRATE_CMA;
+/// CONFIG_MEMORY_ISOLATION not set → no MIGRATE_ISOLATE).
+const MB10_MIGRATE_TYPES: u64 = 4;
+
+/// The zonelist window (design §3.9; D12 gating = the enclosing
+/// ferrinux.meminfo gate; D13 positions = after the zone cluster,
+/// before Memory:).
+fn mb10_zonelist_cluster(model: &Mb9ZoneModel) {
+    // --- build_zonerefs_node (:5839-5855) + check_highest_zone: zone_type
+    // DESCENDING 3→0 (do-while; DMA processed at 0); populated zones only;
+    // the k != ZONE_MOVABLE guard (Movable never populated in this slice —
+    // zone_movable_pfn[] = 0, §3.8 D9 — but modeled faithfully).
+    let mut policy_zone: usize = 0; // mempolicy.c:134 init
+    let mut k = MB9_MAX_NR_ZONES;
+    loop {
+        k -= 1;
+        if model.zone_populated[k] {
+            // check_highest_zone (mempolicy.h:153-158)
+            if k > policy_zone && k != MB9_ZONE_MOVABLE {
+                policy_zone = k;
+            }
+        }
+        if k == 0 {
+            break; // do-while: DMA processed, then while(zone_type) exits
+        }
+    }
+
+    // --- print 1 (:6020-6023): pr_info("Fallback order for Node %d: ",
+    // local_node) + pr_cont("%d ", node_order[node]) × nr_nodes +
+    // pr_cont("\n") — the trailing space is REAL (byte-verified golden
+    // "0 ^M$" ×4). node_order = [0]: single-node dummy NUMA (find_next_
+    // best_node first-if path :5917-5921; multi-node/SRAT layouts are
+    // recorded out-of-scope, D15). local_node = pgdat->node_id = 0.
+    record(|co| {
+        co.bytes(b"Fallback order for Node ");
+        co.dec_width(0, 0); // %d — local_node
+        co.bytes(b": ");
+        co.dec_width(0, 0); // %d — node_order[0]
+        co.byte(b' '); // pr_cont("%d ")
+    });
+
+    // --- vm_total_pages = Σ zone_present over populated zones (design
+    // §3.9 step 3 — managed = present, high_wmark = 0; the offset
+    // ZONE_MOVABLE = 3 covers every zone idx).
+    let mut vm_total_pages: u64 = 0;
+    for i in 0..MB9_MAX_NR_ZONES {
+        if model.zone_populated[i] {
+            vm_total_pages += model.zone_present[i];
+        }
+    }
+
+    // --- mobility gate (:6196-6199): strict `<` against
+    // pageblock_nr_pages * MIGRATE_TYPES = 512 * 4 = 2048.
+    let mobility_disabled =
+        if vm_total_pages < MB10_PAGEBLOCK_NR_PAGES * MB10_MIGRATE_TYPES {
+            1
+        } else {
+            0
+        };
+
+    // --- print 2 (:6201-6203): "Built %u zonelists, mobility grouping
+    // %s.  Total pages: %ld\n" — TWO spaces after "grouping %s." (format
+    // string); nr_online_nodes = 1 (nodemask.h:449-453); str_off_on(0) =
+    // "on" (string_choices.h:57-60).
+    record(|co| {
+        co.bytes(b"Built ");
+        co.dec_width(1, 0); // %u — nr_online_nodes
+        co.bytes(b" zonelists, mobility grouping ");
+        co.bytes(if mobility_disabled == 0 { b"on" } else { b"off" });
+        co.bytes(b".  Total pages: ");
+        co.dec_width(vm_total_pages, 0); // %ld (positive — unsigned digits identical)
+    });
+
+    // --- print 3 (:6205-6206, #ifdef CONFIG_NUMA = y): "Policy zone:
+    // %s\n" — zone_names (page_alloc.c:246-260).
+    record(|co| {
+        co.bytes(b"Policy zone: ");
+        co.bytes(MB9_ZONE_NAMES[policy_zone]);
+    });
+
+    // --- print 4: report_meminit (mm_init.c:2658 → :2532-2548):
+    // stack:all(zero) (CONFIG_INIT_STACK_ALL_ZERO=y, :2538-2539); heap
+    // alloc/free off — want_init_on_alloc(GFP_KERNEL)/want_init_on_free()
+    // = static keys MAYBE(CONFIG_INIT_ON_ALLOC_DEFAULT_ON /
+    // CONFIG_INIT_ON_FREE_DEFAULT_ON), both unset → false (mm.h:5011-
+    // 5024); the init_on_alloc=/init_on_free= boot-param domain is absent
+    // from the append strings (recorded, D15). The second pr_info
+    // (:2547) is gated want_init_on_free() = false → NOT emitted.
+    record(|co| {
+        co.bytes(b"mem auto-init: stack:all(zero), heap alloc:off, heap free:off");
+    });
 }
 
 /// M-B.5c body (see the section header). Called from rust_main after the
@@ -1652,7 +1837,13 @@ fn mb5c_memory_accounting(zp: usize) {
         // precedes Memory: (mm_core_init_early runs in start_kernel, after
         // setup_arch; golden 0.037 < 0.626).
         mb9_numa_fallback_prints(max_pfn);
-        mb9_zone_cluster(memory, max_low_pfn);
+        let zone_model = mb9_zone_model(memory, max_low_pfn);
+        mb9_zone_cluster(memory, &zone_model);
+
+        // --- M-B.10: the zonelist window (design §3.9 D12/D13): after the
+        // zone cluster, before Memory: (golden order ×4 — mm_core_init
+        // main.c:1062 → build_all_zonelists :2648 + report_meminit :2658).
+        mb10_zonelist_cluster(&zone_model);
 
         // --- "Memory:" figures + line (mem_init_print_info,
         // mm_init.c:2550-2598). Pre-buddy model (§3.5): total = physpages

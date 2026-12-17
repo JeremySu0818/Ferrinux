@@ -1,0 +1,4 @@
+golden=tests/golden/reference-defconfig-boot.log
+replacement=/home/jeremy/ferrinux-ref/qemu-logs/ferrinux-mb10-flag-2048-20261217T052916Z.log
+NOTE [5] golden available+reserved = 2092304K vs total 2096628K (delta 4324K = buddy/allocative overhead not modeled pre-buddy — recorded divergence, §3.5)
+VERDICT DIFF-PASS

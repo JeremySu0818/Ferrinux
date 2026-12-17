@@ -1061,8 +1061,8 @@ tree v7.3.9 / `d88db0afbbce` on 2026-12-17):
    (mm.h:5011-5016); heap free = want_init_on_free(): MAYBE(CONFIG_INIT_
    ON_FREE_DEFAULT_ON) not set → "off" (mm.h:5020-5024). The init_on_alloc=
    /init_on_free= boot-param domain is absent from the append strings
-   (recorded). The second pr_info (:2546-2547 "clearing system memory
-   may take some time...") is gated want_init_on_free() = false → NOT
+   (recorded). The second pr_info (:2547 "clearing system memory may
+   take some time...") is gated want_init_on_free() = false → NOT
    emitted.
 
 **Decisions.**
@@ -1362,3 +1362,18 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   cluster) are Phase 3.2. Evidence: `docs/evidence/mb9-zone-memmap-
   20261217/` (oracle-run.log, oracle-dump.txt, rust-dump.txt,
   provenance.json, README addendum).
+- LANDED M-B.10b (2026-12-17): zonelist window — payload
+  implementation (`mb10_zonelist_cluster`: the four mm_core_init-window
+  prints — Fallback order / Built zonelists + Total pages / Policy zone
+  / mem auto-init; vm_total_pages = Σ zone_present over populated zones;
+  mobility gate 512 × 4 = 2048; D12 ferrinux.meminfo gating; D13
+  positions after the zone cluster, before Memory:) + the M-B.9
+  computation-hoisting refactor (`Mb9ZoneModel` / `mb9_zone_model` — the
+  spanned/absent/present model is the SINGLE SOURCE for both units) +
+  check_zonemap.py group [4] (the zonelist window; trailing-space +
+  double-space shapes encoded). Boot matrix 8/8 RAN-TO-END: reg ×4
+  strict DIFF-PASS + 0 emission; flag ×4 four-group zonemap + meminfo
+  DIFF-PASS. ALL FOUR Total-pages values golden-exact (65405/130941/
+  524157/1048445 = Σ zone_present == the golden Memory: totals ×4) +
+  m4096 Policy zone: Normal reproduces. Evidence
+  `docs/evidence/mb10-zonelist-20261217/`. M-B.10c (C-oracle) pending.
