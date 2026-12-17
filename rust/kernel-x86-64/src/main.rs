@@ -708,6 +708,31 @@ fn cmdline_has(zp: usize, flag: &[u8]) -> bool {
     false
 }
 
+/// Fail-loud model of `panic("Cannot find place for new RAMDISK of size
+/// %lld\n", ramdisk_size)` (setup.c:329-331) — design §3.6 decision 5:
+/// the slice has no panic/console infrastructure (M-B.5d decision:
+/// exception-safe units later). The model emits a distinctive marker
+/// carrying the panic's format string + argument, then HALTS (no orderly
+/// exit — a panic is not an orderly shutdown; the QEMU timeout verdict
+/// is the honest signal). DEVIATION trigger: the panic/console unit
+/// replaces this with the real panic() path. M-B.2 sentinel-fail-loud
+/// precedent (retired-when-real-mechanism-lands pattern).
+fn panic_model_no_ramdisk_room(ramdisk_size: u64) -> ! {
+    record(|co| {
+        co.bytes(
+            b"FERRINUX-PANIC-MODEL: Cannot find place for new RAMDISK of size ",
+        );
+        co.dec_width(ramdisk_size, 0);
+        co.bytes(b"\n");
+    });
+    loop {
+        // SAFETY: hlt with no operands; interrupts are disabled (early
+        // boot — M-B.5d note); the halt IS the model (the baseline
+        // panic() does not return either). No memory/register effects.
+        unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
 /// M-B.5c body (see the section header). Called from rust_main after the
 /// early protocol output; a no-op without the `ferrinux.meminfo` flag (the
 /// M-B.3/M-B.5a/M-B.5b boots are the regression gate).
@@ -767,6 +792,73 @@ fn mb5c_memory_accounting(zp: usize) {
                 co.hash010llx(ramdisk_end - 1);
                 co.bytes(b"]");
             });
+            // --- M-B.7: the reserve_initrd HARD path (setup.c:379-389,
+            // design §3.6). The fixed QEMU harness always places the
+            // initrd inside RAM (decision 7), so boots exercise the EASY
+            // path only; the branch below is the relocated-initrd model
+            // (decisions 1-5) — its differential evidence is the M-B.7c
+            // oracle leg. Ordering = baseline: the RAMDISK line prints
+            // BEFORE the mapped check (:373-374 vs :379).
+            let mapped = memblock::alloc::range_is_mapped_model(
+                memory,
+                memblock::pfn_down(ramdisk_image),
+                memblock::pfn_down(ramdisk_end),
+            );
+            if !mapped {
+                // relocate_initrd (setup.c:319-347)
+                let area_size = page_align(ramdisk_size); // :324
+                // Allocation bound model: PFN_PHYS(max_pfn_mapped) = the
+                // exclusive end of the highest memory region (decision 2;
+                // init.c:510 code-authoritative max, the setup.c:64-65
+                // "above 4 GB" comment stale).
+                let bound = memblock::alloc::highest_region_end(memory);
+                let relocated = memblock::alloc::alloc_range(
+                    memory,
+                    reserved,
+                    area_size,
+                    memblock::PAGE_SIZE,
+                    0,
+                    bound,
+                );
+                if relocated == 0 {
+                    // panic("Cannot find place for new RAMDISK of size
+                    // %lld\n", ramdisk_size) (:329-331) — fail-loud model
+                    // (decision 5).
+                    panic_model_no_ramdisk_room(ramdisk_size);
+                }
+                // copy_from_early_mem (:339): modeled SUCCESS (decision 4
+                // — the slice does not manage memory contents; the "Copy
+                // RAMDISK failed" panic (:340-341) is unreachable in the
+                // model, recorded). Print order = baseline: "Allocated
+                // new RAMDISK" (:335-336) before the copy, "Move RAMDISK"
+                // (:343-346) after.
+                record(|co| {
+                    co.bytes(b"Allocated new RAMDISK: [mem ");
+                    co.hash010llx(relocated);
+                    co.bytes(b"-");
+                    co.hash010llx(relocated.wrapping_add(ramdisk_size) - 1);
+                    co.bytes(b"]");
+                });
+                record(|co| {
+                    co.bytes(b"Move RAMDISK from [mem ");
+                    co.hash010llx(ramdisk_image);
+                    co.bytes(b"-");
+                    co.hash010llx(ramdisk_image.wrapping_add(ramdisk_size) - 1);
+                    co.bytes(b"] to [mem ");
+                    co.hash010llx(relocated);
+                    co.bytes(b"-");
+                    co.hash010llx(relocated.wrapping_add(ramdisk_size) - 1);
+                    co.bytes(b"]");
+                });
+                // memblock_phys_free of the OLD initrd reservation
+                // (:389; memblock.c:988-1005 early-boot branch =
+                // memblock_remove_range on the reserved list).
+                memblock::alloc::phys_free(
+                    reserved,
+                    ramdisk_image,
+                    ramdisk_end - ramdisk_image,
+                );
+            }
         }
 
         // --- "Memory:" figures + line (mem_init_print_info,
