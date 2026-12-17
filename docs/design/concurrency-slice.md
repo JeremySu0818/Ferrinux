@@ -210,9 +210,19 @@ trigger (the slice does NOT complete vmalloc_init alone).
   11 host tests (xarray_tests.rs) + clippy 0. The tagged-pointer model
   (entries as u64 — the llist raw-pointer precedent). The tree ops are
   the later sub-units (x.2 traversal / x.3 mutation / x.4 API).
+- **The xarray xas TRAVERSAL (x.2) LANDED 2026-12-17** (rust/xarray):
+  the XaState model (xarray.h:1354-1365 — 56 B, offsets pinned) +
+  XA_STATE/XA_STATE_ORDER + the read-path traversal (xas_start
+  xarray.c:182-203 / xas_descend :204-220 / xas_load :237-251 +
+  xas_reload xarray.h:1614-1632) + the helpers (xas_valid/invalid/
+  error/set_err/reset/retry xarray.h:1435-1540 + get_offset
+  xarray.c:145-148 + xa_entry/xa_is_retry/xa_zero_to_null) + XAS_BOUNDS/
+  XAS_RESTART + 7 host tests (the single-entry/empty/two-level/sibling
+  trees + the helpers) + clippy 0. The node derefs are the unsafe (the
+  caller's invariant).
 - Later sub-units: mutex/rwlock/semaphore; RCU; the data-structure
-  primitives (rbtree ✓ / xarray foundation ✓) + kmalloc_objs (the
-  vmalloc_init unlock).
+  primitives (rbtree ✓ / xarray foundation ✓ + traversal ✓) +
+  kmalloc_objs (the vmalloc_init unlock).
 
 ## 8. Open items
 

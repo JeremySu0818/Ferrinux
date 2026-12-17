@@ -368,3 +368,292 @@ pub fn rcu_dereference(slot: &AtomicU64) -> u64 {
 pub fn rcu_dereference_protected(slot: &AtomicU64) -> u64 {
     slot.load(Ordering::Relaxed)
 }
+
+// ---------------------------------------------------------------------------
+// x.2 — the xas traversal (lib/xarray.c:145-251 + include/linux/
+// xarray.h:1354-1540/:1601-1632). The xarray state (xa_state) + the
+// read-path traversal (xas_start/xas_descend/xas_load) + the helpers.
+//
+// The xa_node field holds the node address as u64 OR a special tag:
+// XAS_BOUNDS (1) / XAS_RESTART (3) / XA_ERROR(errno) = xa_mk_internal
+// (the low bits != 0 → xas_invalid). The real node pointer is 8-aligned
+// (&3 == 0). The node derefs are the unsafe (the caller's invariant —
+// the llist raw-pointer precedent).
+// ---------------------------------------------------------------------------
+
+/// `XAS_BOUNDS` (xarray.h:1372): `(struct xa_node *)1` — the index is
+/// outside the array's scope.
+pub const XAS_BOUNDS: u64 = 1;
+/// `XAS_RESTART` (xarray.h:1373): `(struct xa_node *)3` — the initial
+/// / retry state.
+pub const XAS_RESTART: u64 = 3;
+
+/// `struct xa_state` (xarray.h:1354-1365) — the xarray operation state.
+/// The traversal fields (xa/xa_index/xa_shift/xa_sibs/xa_offset/
+/// xa_node); xa_alloc/xa_update/xa_lru are the mutation path (x.3 —
+/// NULL here).
+#[repr(C)]
+pub struct XaState<'a> {
+    /// `xa` (xarray.h:1355) — the array.
+    pub xa: &'a XArray,
+    /// `xa_index` (xarray.h:1356) — the index.
+    pub xa_index: u64,
+    /// `xa_shift` (xarray.h:1357) — the shift.
+    pub xa_shift: u8,
+    /// `xa_sibs` (xarray.h:1358) — the sibling count.
+    pub xa_sibs: u8,
+    /// `xa_offset` (xarray.h:1359) — the slot offset.
+    pub xa_offset: u8,
+    /// `xa_pad` (xarray.h:1360) — padding.
+    pub xa_pad: u8,
+    /// `xa_node` (xarray.h:1361) — the node address as u64, or the
+    /// special tag (XAS_BOUNDS/XAS_RESTART/XA_ERROR).
+    pub xa_node: u64,
+    /// `xa_alloc` (xarray.h:1362) — the allocation node (x.3; NULL).
+    pub xa_alloc: u64,
+    /// `xa_update` (xarray.h:1363) — the update callback (x.3; NULL).
+    pub xa_update: u64,
+    /// `xa_lru` (xarray.h:1364) — the lru (x.3; NULL).
+    pub xa_lru: u64,
+}
+
+impl<'a> XaState<'a> {
+    /// `XA_STATE(name, array, index)` (xarray.h:1396-1397):
+    /// `__XA_STATE(array, index, 0, 0)` — shift 0, sibs 0, xa_node =
+    /// XAS_RESTART.
+    pub fn new(xa: &'a XArray, index: u64) -> Self {
+        Self {
+            xa,
+            xa_index: index,
+            xa_shift: 0,
+            xa_sibs: 0,
+            xa_offset: 0,
+            xa_pad: 0,
+            xa_node: XAS_RESTART,
+            xa_alloc: 0,
+            xa_update: 0,
+            xa_lru: 0,
+        }
+    }
+
+    /// `XA_STATE_ORDER(name, array, index, order)` (xarray.h:1410-1414):
+    /// xa_index = (index >> order) << order; xa_shift = order - (order
+    /// % XA_CHUNK_SHIFT); xa_sibs = (1 << (order % XA_CHUNK_SHIFT)) - 1.
+    pub fn new_order(xa: &'a XArray, index: u64, order: u32) -> Self {
+        let chunk_shift = XA_CHUNK_SHIFT;
+        Self {
+            xa,
+            xa_index: (index >> order) << order,
+            xa_shift: (order - (order % chunk_shift)) as u8,
+            xa_sibs: ((1u64 << (order % chunk_shift)) - 1) as u8,
+            xa_offset: 0,
+            xa_pad: 0,
+            xa_node: XAS_RESTART,
+            xa_alloc: 0,
+            xa_update: 0,
+            xa_lru: 0,
+        }
+    }
+
+    /// `xas_invalid` (xarray.h:1460-1463): `(xa_node & 3) != 0`.
+    #[inline]
+    pub fn invalid(&self) -> bool {
+        (self.xa_node & 3) != 0
+    }
+
+    /// `xas_valid` (xarray.h:1471-1474): `!xas_invalid`.
+    #[inline]
+    pub fn valid(&self) -> bool {
+        !self.invalid()
+    }
+
+    /// `xas_error` (xarray.h:1435-1438): `xa_err(xa_node)`.
+    #[inline]
+    pub fn error(&self) -> i32 {
+        xa_err(self.xa_node)
+    }
+
+    /// `xas_set_err` (xarray.h:1449-1452): `xa_node = XA_ERROR(err)`
+    /// = xa_mk_internal(err).
+    #[inline]
+    pub fn set_err(&mut self, err: i64) {
+        self.xa_node = xa_mk_internal(err as u64);
+    }
+
+    /// `xas_reset` (xarray.h:1515-1518): `xa_node = XAS_RESTART`.
+    #[inline]
+    pub fn reset(&mut self) {
+        self.xa_node = XAS_RESTART;
+    }
+
+    /// `xas_retry` (xarray.h:1532-1540): zero → true; retry → reset +
+    /// true; else false.
+    pub fn retry(&mut self, entry: u64) -> bool {
+        if xa_is_zero(entry) {
+            return true;
+        }
+        if !xa_is_retry(entry) {
+            return false;
+        }
+        self.reset();
+        true
+    }
+
+    /// `xa_head` (xarray.h:1208-1212): `rcu_dereference_check(xa->
+    /// xa_head, ...)`.
+    #[inline]
+    pub fn head(&self) -> u64 {
+        rcu_dereference(&self.xa.xa_head)
+    }
+
+    /// `xas_reload` (xarray.h:1614-1632): re-fetch the entry at the
+    /// current node/offset.
+    ///
+    /// # Safety
+    ///
+    /// If xa_node is a real node pointer, it must be valid.
+    pub unsafe fn reload(&self) -> u64 {
+        let node = self.xa_node;
+        if node == 0 {
+            return self.head();
+        }
+        let node_ptr = node as *const XaNode;
+        if XARRAY_MULTI {
+            let shift = (*node_ptr).shift;
+            let offset = (self.xa_index >> (shift as u32)) & XA_CHUNK_MASK;
+            let entry = xa_entry_at(node, offset);
+            if !xa_is_sibling(entry) {
+                return entry;
+            }
+            let offset = xa_to_sibling(entry);
+            xa_entry_at(node, offset)
+        } else {
+            let offset = self.xa_offset as u64;
+            xa_entry_at(node, offset)
+        }
+    }
+
+    /// `set_bounds` (xarray.c:174-178): `xa_node = XAS_BOUNDS`; NULL.
+    #[inline]
+    fn set_bounds(&mut self) -> u64 {
+        self.xa_node = XAS_BOUNDS;
+        0
+    }
+
+    /// `xas_start` (xarray.c:182-203): start the walk.
+    ///
+    /// # Safety
+    ///
+    /// If xa_head is a node pointer, it must be valid.
+    pub unsafe fn start(&mut self) -> u64 {
+        if self.valid() {
+            return self.reload();
+        }
+        if self.error() != 0 {
+            return 0;
+        }
+        let entry = self.head();
+        if !xa_is_node(entry) {
+            if self.xa_index != 0 {
+                return self.set_bounds();
+            }
+        } else {
+            let node = xa_to_node(entry);
+            let node_ptr = node as *const XaNode;
+            let shift = (*node_ptr).shift;
+            if (self.xa_index >> (shift as u32)) > XA_CHUNK_MASK {
+                return self.set_bounds();
+            }
+        }
+        self.xa_node = 0;
+        entry
+    }
+
+    /// `xas_descend` (xarray.c:204-220): descend into `node` at the
+    /// current index (following siblings).
+    ///
+    /// # Safety
+    ///
+    /// `node` must be a valid node pointer.
+    pub unsafe fn descend(&mut self, node: u64) -> u64 {
+        let node_ptr = node as *const XaNode;
+        let mut offset = get_offset(self.xa_index, node);
+        let mut entry = xa_entry_at(node, offset);
+        self.xa_node = node;
+        while xa_is_sibling(entry) {
+            offset = xa_to_sibling(entry);
+            entry = xa_entry_at(node, offset);
+            if (*node_ptr).shift != 0 && xa_is_node(entry) {
+                entry = XA_RETRY_ENTRY;
+            }
+        }
+        self.xa_offset = offset as u8;
+        entry
+    }
+
+    /// `xas_load` (xarray.c:237-251): load the entry at the current
+    /// index (the read-path traversal).
+    ///
+    /// # Safety
+    ///
+    /// The node pointers reached must be valid.
+    pub unsafe fn load(&mut self) -> u64 {
+        let mut entry = self.start();
+        while xa_is_node(entry) {
+            let node = xa_to_node(entry);
+            let node_ptr = node as *const XaNode;
+            let shift = (*node_ptr).shift;
+            if self.xa_shift > shift {
+                break;
+            }
+            entry = self.descend(node);
+            if shift == 0 {
+                break;
+            }
+        }
+        entry
+    }
+}
+
+/// `get_offset` (xarray.c:145-148): `(index >> node->shift) &
+/// XA_CHUNK_MASK`.
+///
+/// # Safety
+///
+/// `node` must be a valid node pointer.
+#[inline]
+pub unsafe fn get_offset(index: u64, node: u64) -> u64 {
+    let node_ptr = node as *const XaNode;
+    let shift = (*node_ptr).shift;
+    (index >> (shift as u32)) & XA_CHUNK_MASK
+}
+
+/// `xa_entry` (xarray.h:1222-1228): `rcu_dereference_check(node->
+/// slots[offset], ...)`. (The `xa` lockdep argument is a no-op in the
+/// model.)
+///
+/// # Safety
+///
+/// `node` must be a valid node pointer; offset < XA_CHUNK_SIZE.
+#[inline]
+pub unsafe fn xa_entry_at(node: u64, offset: u64) -> u64 {
+    let node_ptr = node as *const XaNode;
+    rcu_dereference(&(*node_ptr).slots[offset as usize])
+}
+
+/// `xa_is_retry` (xarray.h:1305-1308): `entry == XA_RETRY_ENTRY`.
+#[inline]
+pub const fn xa_is_retry(entry: u64) -> bool {
+    entry == XA_RETRY_ENTRY
+}
+
+/// `xa_zero_to_null` (xarray.c:440-443): `xa_is_zero(entry) ? NULL :
+/// entry`.
+#[inline]
+pub const fn xa_zero_to_null(entry: u64) -> u64 {
+    if xa_is_zero(entry) {
+        0
+    } else {
+        entry
+    }
+}

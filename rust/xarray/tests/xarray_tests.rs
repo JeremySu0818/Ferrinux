@@ -173,3 +173,151 @@ fn rcu_helpers() {
     rcu_assign_pointer(&slot, 0);
     assert_eq!(rcu_dereference(&slot), 0);
 }
+
+// ---------------------------------------------------------------------------
+// x.2 — the xas traversal tests. The trees are HAND-DERIVED from the
+// frozen baseline (lib/xarray.c:145-251 + include/linux/xarray.h:
+// 1354-1632). The nodes are stack-allocated (the addresses stable,
+// 8-aligned).
+// ---------------------------------------------------------------------------
+
+use core::sync::atomic::Ordering;
+
+#[test]
+fn xastate_struct_size() {
+    // xarray.h:1354-1365 — xa(8) + xa_index(8) + 4×u8 + xa_node(8) +
+    // xa_alloc(8) + xa_update(8) + xa_lru(8) = 56.
+    assert_eq!(core::mem::size_of::<XaState>(), 56);
+    assert_eq!(core::mem::align_of::<XaState>(), 8);
+    assert_eq!(core::mem::offset_of!(XaState, xa), 0);
+    assert_eq!(core::mem::offset_of!(XaState, xa_index), 8);
+    assert_eq!(core::mem::offset_of!(XaState, xa_shift), 16);
+    assert_eq!(core::mem::offset_of!(XaState, xa_sibs), 17);
+    assert_eq!(core::mem::offset_of!(XaState, xa_offset), 18);
+    assert_eq!(core::mem::offset_of!(XaState, xa_node), 24);
+    assert_eq!(core::mem::offset_of!(XaState, xa_alloc), 32);
+    assert_eq!(core::mem::offset_of!(XaState, xa_update), 40);
+    assert_eq!(core::mem::offset_of!(XaState, xa_lru), 48);
+    // XA_STATE: xa_node = XAS_RESTART.
+    let xa = XArray::new();
+    let xas = XaState::new(&xa, 7);
+    assert_eq!(xas.xa_index, 7);
+    assert_eq!(xas.xa_shift, 0);
+    assert_eq!(xas.xa_sibs, 0);
+    assert_eq!(xas.xa_node, XAS_RESTART);
+    // XA_STATE_ORDER(index 5, order 8): index = (5>>8)<<8 = 0;
+    // shift = 8 - (8%6) = 6; sibs = (1<<(8%6))-1 = (1<<2)-1 = 3.
+    let xaso = XaState::new_order(&xa, 5, 8);
+    assert_eq!(xaso.xa_index, 0);
+    assert_eq!(xaso.xa_shift, 6);
+    assert_eq!(xaso.xa_sibs, 3);
+}
+
+#[test]
+fn traversal_single_entry() {
+    // xarray.c:182-251 — a single entry in xa_head (no node).
+    let xa = XArray::new();
+    xa.xa_head.store(xa_mk_value(42), Ordering::Relaxed);
+    // index 0 → the head entry.
+    let mut xas = XaState::new(&xa, 0);
+    assert_eq!(unsafe { xas.load() }, xa_mk_value(42));
+    // index != 0 with a non-node head → bounds (NULL).
+    let mut xas = XaState::new(&xa, 5);
+    assert_eq!(unsafe { xas.load() }, 0);
+    assert_eq!(xas.xa_node, XAS_BOUNDS);
+}
+
+#[test]
+fn traversal_empty() {
+    // xarray.c:182-203 — an empty xarray (head NULL).
+    let xa = XArray::new();
+    let mut xas = XaState::new(&xa, 0);
+    assert_eq!(unsafe { xas.load() }, 0);
+    // index != 0 → bounds.
+    let mut xas = XaState::new(&xa, 3);
+    assert_eq!(unsafe { xas.load() }, 0);
+    assert_eq!(xas.xa_node, XAS_BOUNDS);
+}
+
+#[test]
+fn traversal_two_level() {
+    // xarray.c:204-251 — root (shift 6, slot 0 → leaf), leaf (shift 0,
+    // slot 5 → value 99). Lookup index 5 → root slot 0 → leaf → value.
+    let mut root = XaNode::new();
+    let mut leaf = XaNode::new();
+    let root_addr = &root as *const XaNode as u64;
+    let leaf_addr = &leaf as *const XaNode as u64;
+    root.shift = 6;
+    root.slots[0].store(xa_mk_node(leaf_addr), Ordering::Relaxed);
+    leaf.shift = 0;
+    leaf.slots[5].store(xa_mk_value(99), Ordering::Relaxed);
+    let xa = XArray::new();
+    xa.xa_head.store(xa_mk_node(root_addr), Ordering::Relaxed);
+    // index 5 → (5>>6)=0 → root slot 0 → leaf → (5>>0)=5 → value 99.
+    let mut xas = XaState::new(&xa, 5);
+    assert_eq!(unsafe { xas.load() }, xa_mk_value(99));
+    // index 100 → (100>>6)=1 → root slot 1 (empty) → NULL.
+    let mut xas = XaState::new(&xa, 100);
+    assert_eq!(unsafe { xas.load() }, 0);
+}
+
+#[test]
+fn traversal_sibling() {
+    // xarray.c:211-217 — a sibling entry (root slot 0 = sibling(3),
+    // slot 3 = value 77). The descend follows the sibling.
+    let mut root = XaNode::new();
+    let root_addr = &root as *const XaNode as u64;
+    root.shift = 6;
+    root.slots[0].store(xa_mk_sibling(3), Ordering::Relaxed);
+    root.slots[3].store(xa_mk_value(77), Ordering::Relaxed);
+    let xa = XArray::new();
+    xa.xa_head.store(xa_mk_node(root_addr), Ordering::Relaxed);
+    let mut xas = XaState::new(&xa, 5);
+    assert_eq!(unsafe { xas.load() }, xa_mk_value(77));
+    assert_eq!(xas.xa_offset, 3); // the sibling offset.
+}
+
+#[test]
+fn xas_helpers() {
+    // xarray.h:1435-1540 — the xas state helpers.
+    let xa = XArray::new();
+    let mut xas = XaState::new(&xa, 0);
+    // Initial: xa_node = XAS_RESTART (invalid, not an error).
+    assert!(xas.invalid());
+    assert!(!xas.valid());
+    assert_eq!(xas.error(), 0);
+    // set_err → the error is encoded (XA_ERROR = xa_mk_internal).
+    xas.set_err(-12);
+    assert_eq!(xas.error(), -12);
+    assert!(xas.invalid()); // (XA_ERROR & 3) == 2.
+    // reset → XAS_RESTART.
+    xas.reset();
+    assert_eq!(xas.xa_node, XAS_RESTART);
+    // retry: zero → true; retry → reset + true; else false.
+    assert!(xas.retry(XA_ZERO_ENTRY));
+    assert!(xas.retry(XA_RETRY_ENTRY));
+    assert_eq!(xas.xa_node, XAS_RESTART); // reset by the retry.
+    assert!(!xas.retry(0));
+    assert!(!xas.retry(xa_mk_value(5)));
+}
+
+#[test]
+fn traversal_free_functions() {
+    // xarray.c:145-148/:440-443 + xarray.h:1222-1228/:1305-1308.
+    let mut node = XaNode::new();
+    node.shift = 6;
+    node.slots[3].store(xa_mk_value(7), Ordering::Relaxed);
+    let node_addr = &node as *const XaNode as u64;
+    // get_offset: (index >> shift) & MASK.
+    assert_eq!(unsafe { get_offset(5, node_addr) }, 0); // (5>>6)&63 = 0.
+    assert_eq!(unsafe { get_offset(70, node_addr) }, 1); // (70>>6)&63 = 1.
+    // xa_entry_at: the slot read.
+    assert_eq!(unsafe { xa_entry_at(node_addr, 3) }, xa_mk_value(7));
+    // xa_zero_to_null.
+    assert_eq!(xa_zero_to_null(XA_ZERO_ENTRY), 0);
+    assert_eq!(xa_zero_to_null(xa_mk_value(5)), xa_mk_value(5));
+    // xa_is_retry.
+    assert!(xa_is_retry(XA_RETRY_ENTRY));
+    assert!(!xa_is_retry(0));
+    assert!(!xa_is_retry(xa_mk_value(5)));
+}

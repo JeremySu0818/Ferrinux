@@ -2489,9 +2489,19 @@
     helpers (rcu_assign_pointer/rcu_dereference/rcu_dereference_protected)
     + 11 host tests (xarray_tests.rs) + clippy 0. The tagged-pointer
     model (entries as u64). The tree operations are the later sub-units
-    (x.2 traversal / x.3 mutation / x.4 API). NEXT: **x.2 the xas
-    traversal** (xas_start/xas_descend/xas_load + get_offset/xa_entry —
-    lib/xarray.c:145-251).
+    (x.2 traversal / x.3 mutation / x.4 API).
+    **The xarray xas TRAVERSAL (x.2) LANDED 2026-12-17** (rust/xarray):
+    the XaState model (xarray.h:1354-1365 — 56 B, offsets pinned) +
+    XA_STATE/XA_STATE_ORDER + the read-path traversal (xas_start
+    xarray.c:182-203 / xas_descend :204-220 / xas_load :237-251 +
+    xas_reload xarray.h:1614-1632) + the helpers (xas_valid/invalid/
+    error/set_err/reset/retry xarray.h:1435-1540 + get_offset
+    xarray.c:145-148 + xa_entry/xa_is_retry/xa_zero_to_null) + XAS_BOUNDS/
+    XAS_RESTART + 7 host tests (xarray_tests.rs — the single-entry/
+    empty/two-level/sibling trees + the helpers) + clippy 0. The node
+    derefs are the unsafe (the caller's invariant). NEXT: **x.3 the
+    xas mutation** (xas_store xarray.c:783-854 + xas_create/xas_alloc/
+    update_node/xas_free_nodes/xas_expand + the node cache).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
