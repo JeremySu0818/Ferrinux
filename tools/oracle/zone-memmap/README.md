@@ -14,7 +14,8 @@ and must match byte-for-byte. Design: `docs/design/x86-memory-slice.md`
 tools/oracle/zone-memmap/run.sh [out-dir]
 ```
 
-1. `generate_oracle.py` extracts **22 frozen fragments** from
+1. `generate_oracle.py` extracts **34 frozen fragments** (22 zone/memmap
+   + 12 zonelist-window, M-B.10c) from
    `/home/jeremy/ferrinux-ref/linux` (override: `FERRINUX_REF_LINUX`)
    with per-fragment sha256 provenance (`out/provenance.json`):
    - mmzone.h inlines: `populated_zone`, `valid_section`,
@@ -27,10 +28,17 @@ tools/oracle/zone-memmap/run.sh [out-dir]
    - mm_init.c: `__absent_pages_in_range`, `zone_absent_pages_in_node`,
      `adjust_zone_range_for_zone_movable`, `zone_spanned_pages_in_node`,
      `calculate_node_totalpages`, `get_pfn_range_for_nid`,
-     `init_unavailable_range`, `memmap_init_zone_range`, `memmap_init`.
-   The generator asserts every fragment `IS_ENABLED(...)` use is
-   `CONFIG_SPARSEMEM_VMEMMAP` (the harness `IS_ENABLED=1` simplification
-   validity).
+     `init_unavailable_range`, `memmap_init_zone_range`, `memmap_init`;
+   - M-B.10c zonelist window (design §3.9 D14): mmzone.c
+     `zone_in_nodemask` + `__next_zones_zonelist`; gfp.h `gfp_zone`;
+     page_alloc.c `zoneref_set_zone`, `build_zonerefs_node`,
+     `build_zonelists_in_node_order`, `build_thisnode_zonelists`,
+     `find_next_best_node`, `build_zonelists` (occurrence 0 = the
+     CONFIG_NUMA=y variant), `nr_free_zone_pages`; mempolicy.h
+     `check_highest_zone`; string_choices.h `str_on_off`. The generator
+     ALSO asserts the GFP_ZONE_TABLE 0xa entry == ZONE_MOVABLE against
+     the frozen text (the gfp_zone offset the window derivation depends
+     on).
 2. gcc compiles `oracle_main.c` (environment stubs + loud-abort stubs;
    struct/enum/macro environment = harness copies with citations — the
    design boundary) + the generated fragments. The `free_area_init`
@@ -44,7 +52,7 @@ tools/oracle/zone-memmap/run.sh [out-dir]
    reservation-flows hardening precedent).
 5. Byte-diff. Any mismatch = FAIL (exit 1).
 
-## Corpus (10 scenarios — every one hand-derived FIRST)
+## Corpus (12 scenarios — every one hand-derived FIRST)
 
 Grammar + derivations pinned in `scenarios.txt`:
 
@@ -57,14 +65,21 @@ Grammar + derivations pinned in `scenarios.txt`:
 | S8 | edge-acpi-entry | the ACPI entry joins the walk (P1 = 0x21000); node start pfn 0x100 -> "DMA: 256" |
 | S9 | edge-limit-clamp | the e820.c:880-883 limit-clamp + break branch (P2 = 0x100000); the non-page-1 DRAM start |
 | S10 | edge-zone-boundary-hole | the hole crossing the DMA/DMA32 boundary attributes to DMA32 with the below-boundary part counted via section-0 presence |
+| S11 | edge-tiny-mem-mobility-off | 256-page RAM — the :6196-6199 mobility gate TRUE branch ("off") + the first DMA-policy scenario |
+| S12 | edge-boundary-2048 | vm_total EXACTLY 2048 — the STRICT `<` boundary (2048 < 2048 false → "on") |
 
 Dump record semantics: `S` name; `P <call> <last_pfn> <max_arch_pfn>`
 per e820 walk (numeric); `L <line>` captured printk records (the L
 fires INSIDE the walk — dump order L-then-P); `N <start> <end>`
 get_pfn_range_for_nid; `Z <i> <zone_start> <spanned> <absent> <present>
-<populated>` per zone (absent DERIVED spanned-present). A count-0
-init_unavailable_range call emits NO L line (the :833 gate) — the
-absence is the differentiable observation.
+<populated>` per zone (absent DERIVED spanned-present); `G <k>
+<policy_after>` (M-B.10c) — check_highest_zone invoked DIRECTLY on the
+scenario's final policy_zone (the kernelcore/movablecore Movable-
+populated domain is out-of-corpus — D9 — so the k != ZONE_MOVABLE
+guard is exercised at fragment level; the values differ per scenario
+policy — differentiable). A count-0 init_unavailable_range call emits
+NO L line (the :833 gate) — the absence is the differentiable
+observation.
 
 ## Result (2026-12-17)
 
@@ -76,6 +91,23 @@ diff). The first-pass arithmetic slips in the S1/S2/S3/S4/S8 hand pins
 oracle cross-check — the frozen fragments are the authority; the
 reservation-flows precedent applies (derivations corrected in
 scenarios.txt with the slip record).
+
+## M-B.10c addendum — zonelist window (2026-12-17)
+
+The window computation (design §3.9 D14) joined the pipeline: 12 new
+frozen fragments (above) + the harness environment (gfp chain, zoneref/
+zonelist, single-node nodemask simplifications, node_load/node_distance
+stubs — all cited in oracle_main.c) + the S11/S12 corpus edges. The
+window records: the four mm_core_init prints (Fallback — the trailing
+space REAL; Built — TWO spaces after the period; Policy zone; mem auto-
+init — config constants) + G×3 guard records per scenario.
+
+**Result: DIFF-PASS 318 dump lines, 12/12 scenarios** — the four
+golden-config windows reproduce the boot evidence EXACTLY at oracle
+level (Total pages 524157/65405/130941/1048445 + Policy DMA32×3/Normal;
+S7 Normal-only 524288; S11 mobility-off 256; S12 boundary-on 2048).
+The G records differentiate per scenario policy (G 3 1 ×7 / G 3 2 ×3 /
+G 3 0 ×2 — the k != ZONE_MOVABLE guard).
 
 ## Not claimed
 

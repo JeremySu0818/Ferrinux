@@ -181,6 +181,9 @@ typedef uint64_t u64;
 #define CONFIG_SPARSEMEM_VMEMMAP 1
 #define CONFIG_ZONE_DMA        1
 #define CONFIG_ZONE_DMA32      1
+#define CONFIG_NUMA            1 /* M-B.10: the window chain's NUMA
+				   branches (gfp_zonelist, zone_in_nodemask,
+				   node_distance) — reference defconfig. */
 /* CONFIG_HIGHMEM / CONFIG_ZONE_DEVICE / CONFIG_MEMORY_HOTPLUG /
  * CONFIG_X86_32 / CONFIG_ARC: NOT defined (reference defconfig). */
 #define IS_ENABLED(option) 1
@@ -243,24 +246,60 @@ enum zone_type {
  * same value, types.rs:65-68). */
 #define MAX_NUMNODES (1 << 6)
 
+/* M-B.10 (design §3.9 D14): mmzone.h:810-816 enum zone_watermarks +
+ * :1399-1420 — MAX_ZONES_PER_ZONELIST + the zonelist enum + struct
+ * zoneref + struct zonelist (the pgdat node_zonelists payload; defined
+ * before the structs below). */
+enum zone_watermarks {
+	WMARK_MIN,
+	WMARK_LOW,
+	WMARK_HIGH,
+	WMARK_PROMO,
+	NR_WMARK
+};
+#define MAX_ZONES_PER_ZONELIST (MAX_NUMNODES * MAX_NR_ZONES)
+enum zonelist_type {
+	ZONELIST_FALLBACK,	/* zonelist with fallback */
+	ZONELIST_NOFALLBACK,	/* zonelist without fallback */
+	MAX_ZONELISTS
+};
+struct zoneref {
+	struct zone *zone;	/* Pointer to actual zone */
+	int zone_idx;		/* zone_idx(zoneref->zone) */
+};
+struct zonelist {
+	struct zoneref _zonerefs[MAX_ZONES_PER_ZONELIST + 1];
+};
+
 /* mmzone.h struct zone (the fragment-touched fields; the full struct
- * is recorded out-of-slice). */
+ * is recorded out-of-slice). M-B.10 adds the managed_pages/_watermark/
+ * watermark_boost payload (:985-986 + :1069 — the zonelist-window
+ * computation reads them; zero-init per scenario, set-at-totalpages
+ * timing recorded in run_scenario). */
 struct zone {
 	unsigned long zone_start_pfn;
 	unsigned long spanned_pages;
 	unsigned long present_pages;
 	int node;                        /* zone_to_nid (NUMA) */
 	struct pglist_data *zone_pgdat;  /* zone_idx */
+	unsigned long _watermark[NR_WMARK]; /* mmzone.h:985 */
+	unsigned long watermark_boost;   /* mmzone.h:986 */
+	unsigned long managed_pages;     /* mmzone.h:1069 atomic_long_t —
+					 * single-threaded harness plain
+					 * read (recorded) */
 };
 
-/* pg_data_t (the fragment-touched fields). */
+/* pg_data_t (the fragment-touched fields). M-B.10 adds node_zonelists
+ * (mmzone.h:1493). The typedef mirrors mmzone.h:1616. */
 struct pglist_data {
 	struct zone node_zones[MAX_NR_ZONES];
 	int node_id;
 	unsigned long node_start_pfn;
 	unsigned long node_spanned_pages;
 	unsigned long node_present_pages;
+	struct zonelist node_zonelists[MAX_ZONELISTS]; /* mmzone.h:1493 */
 };
+typedef struct pglist_data pg_data_t;
 
 /* numa.h:10-13 */
 static inline bool numa_valid_node(int nid)
@@ -390,10 +429,10 @@ static inline void __SetPageReserved(struct page *p)
 }
 
 /* memmap_init_range stub (the struct-page init body — D9). The
- * constants: mmzone.h:1658 MEMINIT_EARLY enum + :120 MIGRATE_MOVABLE —
- * the stub ignores the values (recorded). */
+ * constant: mmzone.h:1658 MEMINIT_EARLY enum — the stub ignores the
+ * values (recorded). MIGRATE_MOVABLE comes from the migrate_type enum
+ * in the M-B.10 environment below (design §3.9). */
 #define MEMINIT_EARLY 0
-#define MIGRATE_MOVABLE 1
 static inline void memmap_init_range(unsigned long count, int nid,
 				     int zone, unsigned long start,
 				     unsigned long end, int meminit,
@@ -454,6 +493,373 @@ struct e820_table_stub {
 };
 static struct e820_table_stub harness_e820;
 #define e820_table (&harness_e820)
+
+/* ------------------------------------------------------------------ */
+/* M-B.10 environment: the zonelist-window chain (design §3.9 D14).   */
+/* All harness copies carry citations; the FROZEN fragments are the   */
+/* authority. Config facts (reference defconfig .config): NUMA=y,     */
+/* HIGHMEM unset, ZONE_DMA/DMA32=y, KASAN/KASAN_HW_TAGS unset, CMA    */
+/* unset, MEMORY_ISOLATION unset, DEBUG_VM unset, MAX_NR_ZONES = 4.   */
+/* ------------------------------------------------------------------ */
+
+/* gfp_t (gfp_types.h:18 `typedef unsigned int __bitwise gfp_t`; the
+ * __bitwise annotation is sparse-only — harness plain type) + __force
+ * (sparse annotation — harness empty). */
+#define __force
+typedef unsigned int gfp_t;
+
+/* gfp_types.h:26-60 the bit-position enum (the members the window chain
+ * references; KASAN_HW_TAGS/LOCKDEP members config-excluded). */
+enum {
+	___GFP_DMA_BIT,
+	___GFP_HIGHMEM_BIT,
+	___GFP_DMA32_BIT,
+	___GFP_MOVABLE_BIT,
+	___GFP_RECLAIMABLE_BIT,
+	___GFP_HIGH_BIT,
+	___GFP_IO_BIT,
+	___GFP_FS_BIT,
+	___GFP_ZERO_BIT,
+	___GFP_UNUSED_BIT,	/* 0x200u unused */
+	___GFP_DIRECT_RECLAIM_BIT,
+	___GFP_KSWAPD_RECLAIM_BIT,
+	___GFP_WRITE_BIT,
+	___GFP_NOWARN_BIT,
+	___GFP_RETRY_MAYFAIL_BIT,
+	___GFP_NOFAIL_BIT,
+	___GFP_NORETRY_BIT,
+	___GFP_MEMALLOC_BIT,
+	___GFP_COMP_BIT,
+	___GFP_NOMEMALLOC_BIT,
+	___GFP_HARDWALL_BIT,
+	___GFP_THISNODE_BIT,
+	___GFP_ACCOUNT_BIT,
+	___GFP_ZEROTAGS_BIT,
+	___GFP_LAST_BIT
+};
+
+/* gfp_types.h:62-92 the ___GFP_* value defines (SKIP_ZERO/SKIP_KASAN =
+ * 0 — the #else branch, gfp_types.h:88-92; KASAN_HW_TAGS unset). */
+#define ___GFP_DMA		BIT(___GFP_DMA_BIT)
+#define ___GFP_HIGHMEM	BIT(___GFP_HIGHMEM_BIT)
+#define ___GFP_DMA32	BIT(___GFP_DMA32_BIT)
+#define ___GFP_MOVABLE	BIT(___GFP_MOVABLE_BIT)
+#define ___GFP_HIGH		BIT(___GFP_HIGH_BIT)
+#define ___GFP_IO		BIT(___GFP_IO_BIT)
+#define ___GFP_FS		BIT(___GFP_FS_BIT)
+#define ___GFP_DIRECT_RECLAIM	BIT(___GFP_DIRECT_RECLAIM_BIT)
+#define ___GFP_KSWAPD_RECLAIM	BIT(___GFP_KSWAPD_RECLAIM_BIT)
+#define ___GFP_HARDWALL	BIT(___GFP_HARDWALL_BIT)
+#define ___GFP_THISNODE	BIT(___GFP_THISNODE_BIT)
+#define ___GFP_SKIP_KASAN	0
+
+/* gfp_types.h:106-110 the zone-modifier wrappers + GFP_ZONEMASK. */
+#define __GFP_DMA	((__force gfp_t)___GFP_DMA)
+#define __GFP_HIGHMEM	((__force gfp_t)___GFP_HIGHMEM)
+#define __GFP_DMA32	((__force gfp_t)___GFP_DMA32)
+#define __GFP_MOVABLE	((__force gfp_t)___GFP_MOVABLE)
+#define __GFP_HIGH	((__force gfp_t)___GFP_HIGH)
+#define __GFP_IO	((__force gfp_t)___GFP_IO)
+#define __GFP_FS	((__force gfp_t)___GFP_FS)
+#define __GFP_DIRECT_RECLAIM	((__force gfp_t)___GFP_DIRECT_RECLAIM)
+#define __GFP_KSWAPD_RECLAIM	((__force gfp_t)___GFP_KSWAPD_RECLAIM)
+#define __GFP_HARDWALL	((__force gfp_t)___GFP_HARDWALL)
+#define __GFP_THISNODE	((__force gfp_t)___GFP_THISNODE)
+#define __GFP_RECLAIM	((__force gfp_t)(___GFP_DIRECT_RECLAIM|___GFP_KSWAPD_RECLAIM))
+#define __GFP_SKIP_KASAN	((__force gfp_t)___GFP_SKIP_KASAN)
+#define GFP_ZONEMASK	(__GFP_DMA|__GFP_HIGHMEM|__GFP_DMA32|__GFP_MOVABLE)
+
+/* gfp_types.h:371-380 the GFP_USER chain (the non-zone bits are masked
+ * by GFP_ZONEMASK in the fragment — transcribed for value fidelity). */
+#define GFP_USER	(__GFP_RECLAIM | __GFP_IO | __GFP_FS | __GFP_HARDWALL)
+#define GFP_KERNEL	(__GFP_RECLAIM | __GFP_IO | __GFP_FS)
+#define GFP_HIGHUSER	(GFP_USER | __GFP_HIGHMEM)
+#define GFP_HIGHUSER_MOVABLE	(GFP_HIGHUSER | __GFP_MOVABLE | __GFP_SKIP_KASAN)
+
+/* gfp.h:97-99 GFP_ZONES_SHIFT: the ZONE_DEVICE branch is config-dead
+ * (ZONE_DEVICE unset) -> ZONES_SHIFT; page-flags-layout.h:19-20:
+ * MAX_NR_ZONES <= 4 -> 2. */
+#define GFP_ZONES_SHIFT 2
+
+/* gfp.h:44-58 OPT_ZONE_* (config facts: HIGHMEM unset -> ZONE_NORMAL;
+ * ZONE_DMA/ZONE_DMA32 set). */
+#define OPT_ZONE_HIGHMEM ZONE_NORMAL
+#define OPT_ZONE_DMA ZONE_DMA
+#define OPT_ZONE_DMA32 ZONE_DMA32
+
+/* gfp.h:106-116 GFP_ZONE_TABLE — transcribed verbatim (the generator
+ * asserts the 0xa entry == ZONE_MOVABLE against the frozen text, D14). */
+#define GFP_ZONE_TABLE ( \
+	(ZONE_NORMAL << 0 * GFP_ZONES_SHIFT)				       \
+	| (OPT_ZONE_DMA << ___GFP_DMA * GFP_ZONES_SHIFT)		       \
+	| (OPT_ZONE_HIGHMEM << ___GFP_HIGHMEM * GFP_ZONES_SHIFT)	       \
+	| (OPT_ZONE_DMA32 << ___GFP_DMA32 * GFP_ZONES_SHIFT)	       \
+	| (ZONE_NORMAL << ___GFP_MOVABLE * GFP_ZONES_SHIFT)		       \
+	| (OPT_ZONE_DMA << (___GFP_MOVABLE | ___GFP_DMA) * GFP_ZONES_SHIFT)    \
+	| (ZONE_MOVABLE << (___GFP_MOVABLE | ___GFP_HIGHMEM) * GFP_ZONES_SHIFT)\
+	| (OPT_ZONE_DMA32 << (___GFP_MOVABLE | ___GFP_DMA32) * GFP_ZONES_SHIFT)\
+)
+
+/* gfp.h:118-131 GFP_ZONE_BAD (the VM_BUG_ON operand — VM_BUG_ON is a
+ * no-op: asm-generic/bug.h, CONFIG_DEBUG_VM unset). */
+#define GFP_ZONE_BAD ( \
+	1 << (___GFP_DMA | ___GFP_HIGHMEM)				      \
+	| 1 << (___GFP_DMA | ___GFP_DMA32)				      \
+	| 1 << (___GFP_DMA32 | ___GFP_HIGHMEM)				      \
+	| 1 << (___GFP_DMA | ___GFP_DMA32 | ___GFP_HIGHMEM)		      \
+	| 1 << (___GFP_MOVABLE | ___GFP_HIGHMEM | ___GFP_DMA)		      \
+	| 1 << (___GFP_MOVABLE | ___GFP_DMA32 | ___GFP_DMA)		      \
+	| 1 << (___GFP_MOVABLE | ___GFP_DMA32 | ___GFP_HIGHMEM)		      \
+	| 1 << (___GFP_MOVABLE | ___GFP_DMA32 | ___GFP_HIGHMEM | ___GFP_DMA)  \
+)
+#define VM_BUG_ON(x) do { } while (0)
+
+/* mmzone.h:1814-1827 zoneref accessors. */
+#define READ_ONCE(x) (x) /* single-threaded harness (recorded) */
+static inline struct zone *zonelist_zone(struct zoneref *zoneref)
+{
+	/* Memory hotplug rewrites zonelists in place. */
+	return READ_ONCE(zoneref->zone);
+}
+static inline int zonelist_zone_idx(const struct zoneref *zoneref)
+{
+	return zoneref->zone_idx;
+}
+
+/* nodemask.h:15-17 nodemask_t (the harness single-word simplification —
+ * MAX_NUMNODES = 64 fits one unsigned long on the host, recorded) +
+ * :258-272 first_node/next_node (the kernel's find_first_bit/next_bit
+ * scans — harness linear scans, identical for the single-node corpus).
+ * Placed before the zonelist iterator (its signatures take nodemask_t). */
+typedef struct {
+	unsigned long bits[1];
+} nodemask_t;
+static inline int harness_first_node(const nodemask_t *srcp)
+{
+	for (int i = 0; i < MAX_NUMNODES; i++)
+		if ((srcp->bits[0] >> i) & 1UL)
+			return i;
+	return MAX_NUMNODES;
+}
+static inline int harness_next_node(int n, const nodemask_t *srcp)
+{
+	for (int i = n + 1; i < MAX_NUMNODES; i++)
+		if ((srcp->bits[0] >> i) & 1UL)
+			return i;
+	return MAX_NUMNODES;
+}
+#define first_node(src) harness_first_node(&(src))
+#define next_node(n, src) harness_next_node((n), &(src))
+
+/* mmzone.h:1851-1858 next_zones_zonelist (the __next_zones_zonelist
+ * FORWARD DECLARATION mirrors mmzone.h:1832 — the frozen definition is
+ * in the generated fragments). */
+struct zoneref *__next_zones_zonelist(struct zoneref *z,
+				      enum zone_type highest_zoneidx,
+				      const nodemask_t *nodes);
+static inline struct zoneref *next_zones_zonelist(struct zoneref *z,
+					enum zone_type highest_zoneidx,
+					const nodemask_t *nodes)
+{
+	return __next_zones_zonelist(z, highest_zoneidx, nodes);
+}
+
+/* mmzone.h:1877-1883 first_zones_zonelist + 1897-1902 / 1918-1919 the
+ * for_each_zone_zonelist(_nodemask) macros. */
+static inline struct zoneref *first_zones_zonelist(struct zonelist *zonelist,
+					enum zone_type highest_zoneidx,
+					const nodemask_t *nodes)
+{
+	return next_zones_zonelist(zonelist->_zonerefs,
+							highest_zoneidx, nodes);
+}
+#define for_each_zone_zonelist_nodemask(zone, z, zlist, highidx, nodemask) \
+	for (z = first_zones_zonelist(zlist, highidx, nodemask), zone = zonelist_zone(z);	\
+		zone;							\
+		z = next_zones_zonelist(++z, highidx, nodemask),	\
+			zone = zonelist_zone(z))
+#define for_each_zone_zonelist(zone, z, zlist, highidx) \
+	for_each_zone_zonelist_nodemask(zone, z, zlist, highidx, NULL)
+
+/* gfp.h:154-161 gfp_zonelist + 195-198 node_zonelist (CONFIG_NUMA=y;
+ * the harness pgdat carries the zonelist arrays). */
+static inline int gfp_zonelist(gfp_t flags)
+{
+#ifdef CONFIG_NUMA
+	if (unlikely(flags & __GFP_THISNODE))
+		return ZONELIST_NOFALLBACK;
+#endif
+	return ZONELIST_FALLBACK;
+}
+static inline struct zonelist *node_zonelist(int nid, gfp_t flags)
+{
+	return NODE_DATA(nid)->node_zonelists + gfp_zonelist(flags);
+}
+
+/* topology.h:83-87 numa_node_id (CONFIG_USE_PERCPU_NUMA_NODE_ID=y ->
+ * raw_cpu_read(numa_node)); the boot-cpu value = 0: cpu/common.c:2483
+ * set_numa_node(early_cpu_to_node(cpu)) with the q35 no-SRAT early
+ * default 0; single-node dummy NUMA (D7). */
+static inline int numa_node_id(void) { return 0; }
+
+/* nodemask environment — SINGLE-NODE dummy simplifications (the
+ * fragment semantics are bit operations over node_states[]; the
+ * harness populates node 0 only — numa_register_nodes arch/x86/mm/
+ * numa.c:126-153 onlined node 0). nodemask.h:392-404 enum node_states
+ * (HIGHMEM unset -> N_HIGH_MEMORY = N_NORMAL_MEMORY); :412 node_states
+ * (the harness ARRAY carries the kernel's NAME directly — the enum tag
+ * and the variable coexist in C's separate namespaces, nodemask.h
+ * shape); :415-417 node_state; :424-431 node_isset/node_set (the
+ * kernel's node_set macro takes a VALUE and addresses it internally —
+ * mirrored); the nodemask_t typedef + first/next helpers are with the
+ * zonelist iterator above. */
+enum node_states {
+	N_POSSIBLE,
+	N_ONLINE,
+	N_NORMAL_MEMORY,
+	N_HIGH_MEMORY = N_NORMAL_MEMORY,
+	N_MEMORY,
+	N_CPU,
+	N_GENERIC_INITIATOR,
+	NR_NODE_STATES
+};
+static nodemask_t node_states[NR_NODE_STATES];
+static nodemask_t node_possible_map;
+static inline int node_isset(int node, nodemask_t mask)
+{
+	return (int)((mask.bits[0] >> node) & 1UL);
+}
+static inline void harness_node_set(int node, nodemask_t *dst)
+{
+	dst->bits[0] |= 1UL << node;
+}
+#define node_set(node, dst) harness_node_set((node), &(dst))
+static inline int node_state(int node, enum node_states state)
+{
+	return node_isset(node, node_states[state]);
+}
+/* nodemask.h:276-281 for_each_node_mask (SET-BIT iteration via the
+ * first_node/next_node helpers — the kernel's find_first_bit/next_bit
+ * semantics) + for_each_node_state/for_each_node. */
+#define for_each_node_mask(node, mask)				    \
+	for ((node) = first_node(mask);				    \
+	     (node) < MAX_NUMNODES;				    \
+	     (node) = next_node((node), (mask)))
+#define for_each_node_state(nid, state) \
+	for_each_node_mask(nid, node_states[state])
+#define for_each_node(nid) for_each_node_state(nid, N_POSSIBLE)
+
+/* numa.h NUMA_NO_NODE; limits.h INT_MAX; topology.h:75-77
+ * PENALTY_FOR_NODE_WITH_CPUS; nodemask.h:326-329 NODE_MASK_NONE (the
+ * single-word harness form of the zeroed-designator kernel literal). */
+#define NUMA_NO_NODE (-1)
+#include <limits.h>
+#define PENALTY_FOR_NODE_WITH_CPUS	(1)
+#define NODE_MASK_NONE ((nodemask_t){{0}})
+
+/* mmzone.h:118-143 enum migrate_type — the CMA + MEMORY_ISOLATION
+ * members are config-excluded (the reference defconfig facts: CMA unset,
+ * MEMORY_ISOLATION absent); MIGRATE_PCPTYPES = 3; HIGHATOMIC =
+ * PCPTYPES; MIGRATE_TYPES = 4. (The memmap_init_range stub's former
+ * MIGRATE_MOVABLE macro is superseded by this enum.) */
+enum migrate_type {
+	MIGRATE_UNMOVABLE,
+	MIGRATE_MOVABLE,
+	MIGRATE_RECLAIMABLE,
+	MIGRATE_PCPTYPES,	/* the number of types on the pcp lists */
+	MIGRATE_HIGHATOMIC = MIGRATE_PCPTYPES,
+	__MIGRATE_TYPE_END = MIGRATE_HIGHATOMIC,
+	MIGRATE_TYPES
+};
+
+/* pageblock-flags.h:75 pageblock_nr_pages = 1UL << pageblock_order;
+ * pageblock_order = MIN_T(unsigned int, HUGETLB_PAGE_ORDER,
+ * PAGE_BLOCK_MAX_ORDER) (pageblock-flags.h:60 — CONFIG_HUGETLB_PAGE=y,
+ * HUGETLB_PAGE_SIZE_VARIABLE unset; HUGETLB_PAGE_ORDER = HPAGE_SHIFT -
+ * PAGE_SHIFT = 21 - 12 = 9, page_types.h:20-23; PAGE_BLOCK_MAX_ORDER =
+ * CONFIG_PAGE_BLOCK_MAX_ORDER = 10, mmzone.h:42-45) -> MIN(9, 10) = 9. */
+#define pageblock_order 9
+#define pageblock_nr_pages	(1UL << pageblock_order)
+
+/* page_alloc.c:5887 node_load (the fragment's round-robin penalty
+ * array — zero-init per scenario). */
+static int node_load[MAX_NUMNODES];
+
+/* mm/numa.c:35-36 node_distance/__node_distance — the dummy-NUMA
+ * distance table: the harness returns equal distances for equal nodes
+ * (the :6008-6010 equality check holds for node == prev_node
+ * REGARDLESS of the table; the penalty loop is unreachable
+ * single-node — recorded). */
+static inline int harness_node_distance(int a, int b)
+{
+	return (a == b) ? 0 : 1;
+}
+#define node_distance(a, b) harness_node_distance(a, b)
+
+/* cpumask stubs (find_next_best_node's penalty loop — unreachable
+ * single-node: node 0 is in the used mask on the second call; the
+ * stubs only need to compile). */
+typedef struct { int dummy; } harness_cpumask_t;
+static inline const harness_cpumask_t *cpumask_of_node(int node)
+{
+	(void)node;
+	static const harness_cpumask_t m = { 0 };
+	return &m;
+}
+static inline bool cpumask_empty(const harness_cpumask_t *m)
+{
+	(void)m;
+	return true;
+}
+
+/* mmzone.h:1182-1186 wmark_pages + :1198-1201 high_wmark_pages +
+ * :1208-1211 zone_managed_pages (atomic_long_read — single-threaded
+ * harness plain read, recorded). The WMARK enum + the zone fields are
+ * with the struct definitions above. */
+static inline unsigned long wmark_pages(const struct zone *z,
+					enum zone_watermarks w)
+{
+	return z->_watermark[w] + z->watermark_boost;
+}
+static inline unsigned long high_wmark_pages(const struct zone *z)
+{
+	return wmark_pages(z, WMARK_HIGH);
+}
+static inline unsigned long zone_managed_pages(const struct zone *zone)
+{
+	return (unsigned long)zone->managed_pages;
+}
+
+/* mempolicy.c:134 policy_zone (init ZONE_DMA = 0; reset per scenario —
+ * the G records exercise the guard ON the scenario's final value, D14c)
+ * + mempolicy.h:151 extern. */
+enum zone_type policy_zone;
+
+/* nodemask.h:100-107 nr_online_nodes (CONFIG_NUMA + MAX_NUMNODES > 1
+ * -> extern variable; node_set_online :449-453 sets it from
+ * num_node_state(N_ONLINE) — the harness single-node value 1). */
+unsigned int nr_online_nodes;
+
+/* kernel.h:167/180-189 system_state (SYSTEM_BOOTING = 0; static-init —
+ * init/main.c:134; the first assignment SYSTEM_SCHEDULING at :735 runs
+ * in kernel_init, far after mm_core_init). */
+enum system_states {
+	SYSTEM_BOOTING,
+	SYSTEM_SCHEDULING,
+	SYSTEM_FREEING_INITMEM,
+	SYSTEM_RUNNING,
+	SYSTEM_HALT,
+	SYSTEM_POWER_OFF,
+	SYSTEM_RESTART,
+	SYSTEM_SUSPEND,
+};
+enum system_states system_state;
+
+/* page_alloc.c:306 page_group_by_mobility_disabled (zero-init). */
+int page_group_by_mobility_disabled;
+
+/* string_choices.h:60 str_off_on (str_on_off is a FROZEN fragment). */
+#define str_off_on(v)		str_on_off(!(v))
 
 /* ------------------------------------------------------------------ */
 /* pr_info capture (the dump's L records).                             */
@@ -706,6 +1112,81 @@ static void harness_free_area_init_node(int nid)
 }
 
 /* ------------------------------------------------------------------ */
+/* M-B.10: the zonelist window (design §3.9 D14).                      */
+/* ------------------------------------------------------------------ */
+
+/* build_all_zonelists (page_alloc.c:6177-6208) — transcribed: the
+ * system_state == SYSTEM_BOOTING branch (:6181; static-init 0 —
+ * kernel.h:180-181 + init/main.c:134) -> build_all_zonelists_init
+ * (:6144-6169): __build_all_zonelists(NULL) (:6085-6141 — the node
+ * loop :6110-6125 transcribed; the write_seqlock/printk_deferred
+ * enter-exit + memset node_load :6107 carry no emission; the
+ * HAVE_MEMORYLESS_NODES set_cpu_numa_mem loop :6127-6136 is
+ * config-dead — HAVE_MEMORYLESS_NODES unset in the reference defconfig)
+ * + the boot_pageset loop (:6157-6158 — SMP machinery, no emission,
+ * recorded) + mminit_verify_zonelist (:6167 — SILENT: mminit_loglevel
+ * = 0 (zero-init __meminitdata, mm_init.c:72) < MMINIT_VERIFY = 1
+ * (enum mminit_level, mm_init.h:75-79) -> early return mm_init.c:79-80;
+ * the golden carries 0 "mminit::" occurrences) +
+ * cpuset_init_current_mems_allowed (no emission, recorded). Then the
+ * mobility gate (:6196-6199 — STRICT `<`) + the prints (:6201-6206;
+ * CONFIG_NUMA=y -> the Policy zone print is included). The Fallback
+ * print itself lives in the FROZEN build_zonelists fragment (:6020-
+ * 6023 — pr_info/pr_cont capture). */
+static void harness_zonelist_window(void)
+{
+	/* --- __build_all_zonelists(NULL) node loop (:6107 + :6110-6125). */
+	memset(node_load, 0, sizeof(node_load)); /* :6107 (CONFIG_NUMA) */
+	{
+		int nid;
+		for_each_node(nid) {
+			pg_data_t *pgdat = NODE_DATA(nid); /* :6121 */
+			build_zonelists(pgdat);          /* FROZEN (:6123) */
+		}
+	}
+
+	/* --- build_all_zonelists (:6188-6206). */
+	{
+		unsigned long vm_total_pages;
+
+		vm_total_pages =
+			nr_free_zone_pages(gfp_zone(GFP_HIGHUSER_MOVABLE));
+						/* FROZEN (:6188) */
+
+		if (vm_total_pages < (pageblock_nr_pages * MIGRATE_TYPES))
+			page_group_by_mobility_disabled = 1;
+		else
+			page_group_by_mobility_disabled = 0;
+
+		pr_info("Built %u zonelists, mobility grouping %s.  Total pages: %ld\n",
+			nr_online_nodes,
+			str_off_on(page_group_by_mobility_disabled),
+			vm_total_pages);
+		pr_info("Policy zone: %s\n", zone_names[policy_zone]);
+	}
+
+	/* --- report_meminit (mm_init.c:2658 -> :2532-2548): the strings
+	 * are the config facts (INIT_STACK_ALL_ZERO=y -> "all(zero)"
+	 * :2538-2539; INIT_ON_ALLOC/FREE_DEFAULT_ON unset -> the static
+	 * keys MAYBE false, mm.h:5011-5024 -> "off"). The second pr_info
+	 * (:2547) is gated want_init_on_free() = false -> NOT emitted. */
+	pr_info("mem auto-init: stack:%s, heap alloc:%s, heap free:%s\n",
+		"all(zero)", "off", "off");
+
+	/* --- G records (D14c): check_highest_zone invoked DIRECTLY on
+	 * the scenario's FINAL policy_zone (the kernelcore/movablecore
+	 * Movable-populated domain is out-of-corpus — D9 — so the
+	 * k != ZONE_MOVABLE guard is exercised at fragment level; the
+	 * values differ per scenario policy — differentiable). */
+	check_highest_zone(ZONE_MOVABLE);
+	fprintf(dump_out, "G %d %d\n", ZONE_MOVABLE, (int)policy_zone);
+	check_highest_zone(ZONE_NORMAL);
+	fprintf(dump_out, "G %d %d\n", ZONE_NORMAL, (int)policy_zone);
+	check_highest_zone(ZONE_DMA);
+	fprintf(dump_out, "G %d %d\n", ZONE_DMA, (int)policy_zone);
+}
+
+/* ------------------------------------------------------------------ */
 /* Scenario runner + corpus parser.                                    */
 /* ------------------------------------------------------------------ */
 
@@ -738,6 +1219,14 @@ static void reset_stubs(void)
 	max_pfn = 0;
 	max_low_pfn = 0;
 	pr_rec_len = 0;
+	/* M-B.10 window state: policy_zone init 0 (mempolicy.c:134 — the
+	 * G records mutate it AFTER the scenario's prints); page_group_by_
+	 * mobility_disabled zero-init (page_alloc.c:306); nr_online_nodes
+	 * = 1 (node_set_online -> num_node_state(N_ONLINE), nodemask.h:
+	 * 449-453 — the single-node dummy NUMA onlined node 0). */
+	policy_zone = 0;
+	page_group_by_mobility_disabled = 0;
+	nr_online_nodes = 1;
 }
 
 static void run_scenario(struct scenario *sc)
@@ -785,6 +1274,19 @@ static void run_scenario(struct scenario *sc)
 	 * onlined node 0; single-node corpus). --- */
 	harness_free_area_init_node(0);
 
+	/* M-B.10: managed_pages = present_pages — free_area_init_core
+	 * (:1551 zone_init_internals(zone, j, nid, zone->present_pages),
+	 * called from free_area_init_node AFTER calculate_node_totalpages
+	 * :1675). The zonelist-window timing (design §3.9 step 3):
+	 * memblock_free_all runs LATER (mm_init.c:2668) and
+	 * __setup_per_zone_wmarks only via the postcore_initcall
+	 * init_per_zone_wmark_min (:6838-6855) — _watermark[] stays 0
+	 * (the pgdat memset above = the alloc_node_data zeroing, mm/
+	 * numa.c:31 + the memblock zeroing contract). */
+	for (int i = 0; i < MAX_NR_ZONES; i++)
+		harness_pgdat_storage[0].node_zones[i].managed_pages =
+			harness_pgdat_storage[0].node_zones[i].present_pages;
+
 	/* --- sparse_init (the harness stub) + memmap_init (FROZEN). --- */
 	harness_sparse_init();
 	memmap_init();  /* FROZEN (mm_init.c:940-975) */
@@ -792,6 +1294,11 @@ static void run_scenario(struct scenario *sc)
 	/* flush any unterminated record (corpus discipline: none). */
 	if (pr_rec_len > 0)
 		pr_flush_record();
+
+	/* --- M-B.10: the zonelist window (mm_core_init main.c:1062 —
+	 * AFTER the zone cluster/memmap (mm_core_init_early main.c:1023);
+	 * design §3.9 D13 positions). --- */
+	harness_zonelist_window();
 }
 
 int main(int argc, char **argv)
@@ -896,6 +1403,15 @@ int main(int argc, char **argv)
 		fprintf(stderr, "ORACLE: cannot open %s\n", argv[2]);
 		return 2;
 	}
+
+	/* node_states/N_POSSIBLE + N_MEMORY + node_possible_map: node 0
+	 * (the single-node dummy NUMA — numa_register_nodes arch/x86/mm/
+	 * numa.c:126-153 onlined node 0; the states are never mutated
+	 * during the run — find_next_best_node's node_set targets the
+	 * local used_mask, page_alloc.c:5919). */
+	node_states[N_POSSIBLE].bits[0] = 1;
+	node_states[N_MEMORY].bits[0] = 1;
+	node_possible_map.bits[0] = 1;
 
 	for (unsigned long si = 0; si < nr_scenarios; si++)
 		run_scenario(&scenarios[si]);

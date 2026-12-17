@@ -1,0 +1,53 @@
+== toolchain ==
+gcc (GCC) 16.2.1 20260810
+cargo 1.99.1 (5f94df478 2026-08-27)
+reference tree: /home/jeremy/ferrinux-ref/linux
+d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5
+== generate oracle fragments ==
+generated /home/jeremy/ferrinux/tools/oracle/zone-memmap/out/oracle_generated.c: 34 fragments
+  memblock_get_region_node: include/linux/memblock.h:371-374 sha256=638fc7fdb0ed1fc4
+  populated_zone: include/linux/mmzone.h:1711-1714 sha256=e638db8fd6c78236
+  valid_section: include/linux/mmzone.h:2132-2135 sha256=31f39637d5d5bb92
+  early_section: include/linux/mmzone.h:2137-2140 sha256=5898a88a790c7b2b
+  first_valid_pfn: include/linux/mmzone.h:2295-2317 sha256=a2198c5297389314
+  next_valid_pfn: include/linux/mmzone.h:2319-2337 sha256=8b5e35d9c7154aa0
+  zone_to_nid: include/linux/mmzone.h:1717-1720 sha256=a49558011e506359
+  __next_mem_pfn_range: mm/memblock.c:1446-1474 sha256=d0a5347ee2c8a382
+  memblock_start_of_DRAM: mm/memblock.c:1966-1969 sha256=eef4a89eed2df466
+  arch_zone_limits_init: arch/x86/mm/init.c:999-1011 sha256=39cc780688ab775b
+  e820__end_ram_pfn: arch/x86/kernel/e820.c:860-894 sha256=56af110724a129bd
+  e820__end_of_ram_pfn: arch/x86/kernel/e820.c:896-899 sha256=f22a6ddfb80dbd53
+  e820__end_of_low_ram_pfn: arch/x86/kernel/e820.c:901-904 sha256=d865e1212fadafba
+  __absent_pages_in_range: mm/mm_init.c:1161-1175 sha256=d4652544c4ba098c
+  zone_absent_pages_in_node: mm/mm_init.c:1191-1201 sha256=c754c9dd0a8373d4
+  adjust_zone_range_for_zone_movable: mm/mm_init.c:1132-1155 sha256=13d1f16797f71259
+  zone_spanned_pages_in_node: mm/mm_init.c:1207-1233 sha256=b60b85b1767ede22
+  calculate_node_totalpages: mm/mm_init.c:1277-1317 sha256=fdf880aae5fab818
+  get_pfn_range_for_nid: mm/mm_init.c:1638-1654 sha256=f6e05fdf6c8924ae
+  init_unavailable_range: mm/mm_init.c:820-836 sha256=de9b06a9498b181a
+  memmap_init_zone_range: mm/mm_init.c:915-938 sha256=30700020134f416e
+  memmap_init: mm/mm_init.c:940-975 sha256=038a0d665d881ebc
+  zone_in_nodemask: mm/mmzone.c:47-55 sha256=e6781691029b1bea
+  __next_zones_zonelist: mm/mmzone.c:58-75 sha256=d0a411d64866a46e
+  gfp_zone: include/linux/gfp.h:134-143 sha256=6576b3e093cbd8d5
+  zoneref_set_zone: mm/page_alloc.c:5828-5832 sha256=866a8fe08cfd7228
+  check_highest_zone: include/linux/mempolicy.h:153-157 sha256=2496060950874bb8
+  build_zonerefs_node: mm/page_alloc.c:5839-5855 sha256=4662f6ddcf518396
+  build_zonelists_in_node_order: mm/page_alloc.c:5957-5975 sha256=573015422f179f10
+  build_thisnode_zonelists: mm/page_alloc.c:5980-5990 sha256=2a9b1e7179e64e1b
+  find_next_best_node: mm/page_alloc.c:5904-5949 sha256=43e3c12b349c271b
+  build_zonelists: mm/page_alloc.c:5992-6024 sha256=0ffccc5d857ba5d3
+  nr_free_zone_pages: mm/page_alloc.c:5793-5811 sha256=ef552bb950ed2b8a
+  str_on_off: include/linux/string_choices.h:56-59 sha256=0b1fadeabd1f419b
+occurrence selections (anchor matched >1 line):
+  memblock_get_region_node: 2 hits, selected #0
+  zone_to_nid: 2 hits, selected #0
+  build_zonelists: 2 hits, selected #0
+== compile (frozen fragments + harness) ==
+== run oracle ==
+oracle: 12 scenarios -> /home/jeremy/ferrinux/tools/oracle/zone-memmap/out/oracle-dump.txt
+== run Rust side ==
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== diff ==
+DIFF-PASS: 318 dump lines identical

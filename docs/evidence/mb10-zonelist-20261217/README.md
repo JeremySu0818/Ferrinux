@@ -61,6 +61,33 @@ unchanged (hard checks [1]-[4] PASS ×4).
 | `meminfo-compare-{2048,256,512,4096}.txt` | check_meminfo.py reports (hard checks [1]-[4] both sides) |
 | `boot-compare-reg-{2048,256,512,4096}.txt` | compare_boot.py strict-subset reports (reg legs) |
 | `tests/golden/ferrinux-mb10-{reg,flag}-{2048,256,512,4096}.log{,.meta}` | the 8 boot captures |
+| `oracle-run.log` + `oracle-dump.txt` + `rust-dump.txt` + `provenance.json` | M-B.10c C-oracle leg — `tools/oracle/zone-memmap/run.sh` extended (34 frozen fragments; 12-scenario corpus) | **DIFF-PASS 318 dump lines, 12/12 scenarios** |
+
+## M-B.10c addendum — C-oracle leg (2026-12-17)
+
+`tools/oracle/zone-memmap/` extended (design §3.9 D14): 12 new frozen
+fragments (mmzone.c zone_in_nodemask/__next_zones_zonelist; gfp.h
+gfp_zone; page_alloc.c zoneref_set_zone/build_zonerefs_node/
+build_zonelists_in_node_order/build_thisnode_zonelists/
+find_next_best_node/build_zonelists (CONFIG_NUMA occurrence)/
+nr_free_zone_pages; mempolicy.h check_highest_zone; string_choices.h
+str_on_off) + the harness environment (gfp chain, zoneref/zonelist,
+single-node nodemask simplifications, node_load/node_distance stubs —
+all cited) + the GFP_ZONE_TABLE 0xa == ZONE_MOVABLE generator
+assertion. Corpus extended to 12 (S11 tiny-mem mobility-off; S12
+boundary-2048 strict-`<`). G records: check_highest_zone invoked
+directly on each scenario's final policy (the Movable-populated domain
+is out-of-corpus — D9 — so the guard is exercised at fragment level).
+
+**DIFF-PASS 318 dump lines, 12/12 scenarios.** The four golden-config
+windows reproduce the boot evidence EXACTLY at oracle level (Total
+pages 524157/65405/130941/1048445 + Policy DMA32×3/Normal; S7
+Normal-only 524288; S11 off-branch 256; S12 boundary-on 2048). G
+records differentiate per scenario policy (G 3 1 ×7 / G 3 2 ×3 /
+G 3 0 ×2). Corpus-comment corrections during bring-up: the S11/S12 G
+derivations initially wrote "G 1 2" (ZONE_DMA is 0, not 1) — fixed
+with the record; the S1 derivation typo 0x7eddf → 0x7efdf (0x7FFDF −
+0x1000) fixed in scenarios.txt.
 
 ## Not claimed
 
@@ -70,6 +97,5 @@ unchanged (hard checks [1]-[4] PASS ×4).
 - The boot-param domains (init_on_alloc=, init_on_free=,
   min_free_kbytes=, watermark_scale_factor=, mminit=, kernelcore/
   movablecore — D15).
-- M-B.10c C-oracle differential (pending — the computation-level leg).
 - Universal behavioral equivalence — finite differential evidence only
   (AGENTS.md).

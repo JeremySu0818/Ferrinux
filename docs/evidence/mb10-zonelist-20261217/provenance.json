@@ -1,0 +1,299 @@
+{
+  "generated": "2026-12-17T05:33:46.707933+00:00",
+  "ref_tree": "/home/jeremy/ferrinux-ref/linux",
+  "baseline": "linux-stable-v7.3.9@d88db0afbbce",
+  "generator": "/home/jeremy/ferrinux/tools/oracle/zone-memmap/generate_oracle.py",
+  "extraction": "anchor line -> first '{' -> brace-balanced end; pre_lines prepended for multi-line signatures",
+  "is_enabled_assertion": "IS_ENABLED(CONFIG_SPARSEMEM_VMEMMAP)",
+  "occurrence_selections": [
+    {
+      "label": "memblock_get_region_node",
+      "anchor_hits": 2,
+      "selected": 0
+    },
+    {
+      "label": "zone_to_nid",
+      "anchor_hits": 2,
+      "selected": 0
+    },
+    {
+      "label": "build_zonelists",
+      "anchor_hits": 2,
+      "selected": 0
+    }
+  ],
+  "fragments": [
+    {
+      "label": "memblock_get_region_node",
+      "anchor": "int memblock_get_region_node(const struct memblock_region *r)",
+      "source": "include/linux/memblock.h",
+      "start_line": 371,
+      "end_line": 374,
+      "sha256": "638fc7fdb0ed1fc47cabc3ad935e0402d0391882c5a8f988d4d5fb9a88632d4c"
+    },
+    {
+      "label": "populated_zone",
+      "anchor": "static inline bool populated_zone(const struct zone *zone)",
+      "source": "include/linux/mmzone.h",
+      "start_line": 1711,
+      "end_line": 1714,
+      "sha256": "e638db8fd6c78236634eaa58062ce94aa2f0ad60d25a0db94d2c8a8318c055e4"
+    },
+    {
+      "label": "valid_section",
+      "anchor": "static inline int valid_section(const struct mem_section *section)",
+      "source": "include/linux/mmzone.h",
+      "start_line": 2132,
+      "end_line": 2135,
+      "sha256": "31f39637d5d5bb92806164ec9c4b4a950ad810078805ede39823b4b0bee9abc5"
+    },
+    {
+      "label": "early_section",
+      "anchor": "static inline int early_section(const struct mem_section *section)",
+      "source": "include/linux/mmzone.h",
+      "start_line": 2137,
+      "end_line": 2140,
+      "sha256": "5898a88a790c7b2bc60a19d3d160e24b6fc8d0da96bab808acca7567436b5e72"
+    },
+    {
+      "label": "first_valid_pfn",
+      "anchor": "static inline unsigned long first_valid_pfn(unsigned long pfn, unsigned long end_pfn)",
+      "source": "include/linux/mmzone.h",
+      "start_line": 2295,
+      "end_line": 2317,
+      "sha256": "a2198c52973893140a5cc8586852574fb3ceaf1079d8dc3e18535512a7187290"
+    },
+    {
+      "label": "next_valid_pfn",
+      "anchor": "static inline unsigned long next_valid_pfn(unsigned long pfn, unsigned long end_pfn)",
+      "source": "include/linux/mmzone.h",
+      "start_line": 2319,
+      "end_line": 2337,
+      "sha256": "8b5e35d9c7154aa02f1ecbfba60dc6f68704af384d4f6e34b71fc9d6edff6e07"
+    },
+    {
+      "label": "zone_to_nid",
+      "anchor": "static inline int zone_to_nid(const struct zone *zone)",
+      "source": "include/linux/mmzone.h",
+      "start_line": 1717,
+      "end_line": 1720,
+      "sha256": "a49558011e5063593e6bdf15183d82f5be0d564fb090daa47d5877757b36cbe8"
+    },
+    {
+      "label": "__next_mem_pfn_range",
+      "anchor": "void __init_memblock __next_mem_pfn_range(int *idx, int nid,",
+      "source": "mm/memblock.c",
+      "start_line": 1446,
+      "end_line": 1474,
+      "sha256": "d0a5347ee2c8a382fbe090535cbef00edf8859b40c80ed1a72b68b3db669000b"
+    },
+    {
+      "label": "memblock_start_of_DRAM",
+      "anchor": "phys_addr_t __init_memblock memblock_start_of_DRAM(void)",
+      "source": "mm/memblock.c",
+      "start_line": 1966,
+      "end_line": 1969,
+      "sha256": "eef4a89eed2df46660142283c9dc227e676016d4c3c604c0a2a76d77566f6a64"
+    },
+    {
+      "label": "arch_zone_limits_init",
+      "anchor": "void __init arch_zone_limits_init(unsigned long *max_zone_pfns)",
+      "source": "arch/x86/mm/init.c",
+      "start_line": 999,
+      "end_line": 1011,
+      "sha256": "39cc780688ab775b4620acd530319942f0df8250ef3bad01105777ed36485815"
+    },
+    {
+      "label": "e820__end_ram_pfn",
+      "anchor": "__init static unsigned long e820__end_ram_pfn(unsigned long limit_pfn)",
+      "source": "arch/x86/kernel/e820.c",
+      "start_line": 860,
+      "end_line": 894,
+      "sha256": "56af110724a129bd24b9a94461940137749133395e4c2d361fc7f5c6ad9bfefc"
+    },
+    {
+      "label": "e820__end_of_ram_pfn",
+      "anchor": "__init unsigned long e820__end_of_ram_pfn(void)",
+      "source": "arch/x86/kernel/e820.c",
+      "start_line": 896,
+      "end_line": 899,
+      "sha256": "f22a6ddfb80dbd53fddca3c0624278af852a24f4589101a9d1f8888bcf6f0565"
+    },
+    {
+      "label": "e820__end_of_low_ram_pfn",
+      "anchor": "__init unsigned long e820__end_of_low_ram_pfn(void)",
+      "source": "arch/x86/kernel/e820.c",
+      "start_line": 901,
+      "end_line": 904,
+      "sha256": "d865e1212fadafbab0d47e7ef136e0d905eb8e347b719b8052a6de03fa17b68a"
+    },
+    {
+      "label": "__absent_pages_in_range",
+      "anchor": "static unsigned long __init __absent_pages_in_range(int nid,",
+      "source": "mm/mm_init.c",
+      "start_line": 1161,
+      "end_line": 1175,
+      "sha256": "d4652544c4ba098ce2a64d2f2597b2fe27f1e999153ac743260c1c69a35ec151"
+    },
+    {
+      "label": "zone_absent_pages_in_node",
+      "anchor": "static unsigned long __init zone_absent_pages_in_node(int nid,",
+      "source": "mm/mm_init.c",
+      "start_line": 1191,
+      "end_line": 1201,
+      "sha256": "c754c9dd0a8373d45b415fd530f1cdeff13986e8581c46052e3fc27079db3f82"
+    },
+    {
+      "label": "adjust_zone_range_for_zone_movable",
+      "anchor": "static void __init adjust_zone_range_for_zone_movable(int nid,",
+      "source": "mm/mm_init.c",
+      "start_line": 1132,
+      "end_line": 1155,
+      "sha256": "13d1f16797f71259e00bc2bcb36a685d21666630f8e1cde67a2c3141302c5e81"
+    },
+    {
+      "label": "zone_spanned_pages_in_node",
+      "anchor": "static unsigned long __init zone_spanned_pages_in_node(int nid,",
+      "source": "mm/mm_init.c",
+      "start_line": 1207,
+      "end_line": 1233,
+      "sha256": "b60b85b1767ede22c7bda511f937336b8d2e04eafe7c9c59ae382b45b30a788d"
+    },
+    {
+      "label": "calculate_node_totalpages",
+      "anchor": "static void __init calculate_node_totalpages(struct pglist_data *pgdat,",
+      "source": "mm/mm_init.c",
+      "start_line": 1277,
+      "end_line": 1317,
+      "sha256": "fdf880aae5fab818734522ee878c30df45d82b871a0b2c2e95ba70d057b554c1"
+    },
+    {
+      "label": "get_pfn_range_for_nid",
+      "anchor": "void __init get_pfn_range_for_nid(unsigned int nid,",
+      "source": "mm/mm_init.c",
+      "start_line": 1638,
+      "end_line": 1654,
+      "sha256": "f6e05fdf6c8924ae958e2fef8c4e9ac931d65c85fe7bb3beae3ece57b5286a84"
+    },
+    {
+      "label": "init_unavailable_range",
+      "anchor": "static void __init init_unavailable_range(unsigned long spfn,",
+      "source": "mm/mm_init.c",
+      "start_line": 820,
+      "end_line": 836,
+      "sha256": "de9b06a9498b181ad3a22b48e38907c3757921f2ec4d3c63a72bfa076f6e335a"
+    },
+    {
+      "label": "memmap_init_zone_range",
+      "anchor": "static void __init memmap_init_zone_range(struct zone *zone,",
+      "source": "mm/mm_init.c",
+      "start_line": 915,
+      "end_line": 938,
+      "sha256": "30700020134f416eb1236f35cb8b9fa90458ed38105b37f6c82a24e0bbfe3f54"
+    },
+    {
+      "label": "memmap_init",
+      "anchor": "static void __init memmap_init(void)",
+      "source": "mm/mm_init.c",
+      "start_line": 940,
+      "end_line": 975,
+      "sha256": "038a0d665d881ebc63dbdaee75b2d139f4c978d55b6413151455b890dbd53e30"
+    },
+    {
+      "label": "zone_in_nodemask",
+      "anchor": "static inline bool zone_in_nodemask(const struct zone *zone,",
+      "source": "mm/mmzone.c",
+      "start_line": 47,
+      "end_line": 55,
+      "sha256": "e6781691029b1bea37da4eb451e34aea9f8b205d11eb789dfe350811851e7155"
+    },
+    {
+      "label": "__next_zones_zonelist",
+      "anchor": "struct zoneref *__next_zones_zonelist(struct zoneref *z,",
+      "source": "mm/mmzone.c",
+      "start_line": 58,
+      "end_line": 75,
+      "sha256": "d0a411d64866a46ed468d389603f298475dc62454ad611a94614648a9b601151"
+    },
+    {
+      "label": "gfp_zone",
+      "anchor": "static inline enum zone_type gfp_zone(gfp_t flags)",
+      "source": "include/linux/gfp.h",
+      "start_line": 134,
+      "end_line": 143,
+      "sha256": "6576b3e093cbd8d5eea5772e6c81bdee05fed4d72a5f65b75a984db41d3e0d19"
+    },
+    {
+      "label": "zoneref_set_zone",
+      "anchor": "static void zoneref_set_zone(struct zone *zone, struct zoneref *zoneref)",
+      "source": "mm/page_alloc.c",
+      "start_line": 5828,
+      "end_line": 5832,
+      "sha256": "866a8fe08cfd72289102076205871f9a14610b2a9ec957a7f5abb81de01cb166"
+    },
+    {
+      "label": "check_highest_zone",
+      "anchor": "static inline void check_highest_zone(enum zone_type k)",
+      "source": "include/linux/mempolicy.h",
+      "start_line": 153,
+      "end_line": 157,
+      "sha256": "2496060950874bb8088dd916aaba437d963d1a603476c0b0f18ee5475584d37f"
+    },
+    {
+      "label": "build_zonerefs_node",
+      "anchor": "static int build_zonerefs_node(pg_data_t *pgdat, struct zoneref *zonerefs)",
+      "source": "mm/page_alloc.c",
+      "start_line": 5839,
+      "end_line": 5855,
+      "sha256": "4662f6ddcf51839691e8b5c73082f23ae6b78337210deb452a6e8e32fc60aa92"
+    },
+    {
+      "label": "build_zonelists_in_node_order",
+      "anchor": "static void build_zonelists_in_node_order(pg_data_t *pgdat, int *node_order,",
+      "source": "mm/page_alloc.c",
+      "start_line": 5957,
+      "end_line": 5975,
+      "sha256": "573015422f179f1063d3ffe0a36340a5dd1cc7a35c5cb49238719f410defda32"
+    },
+    {
+      "label": "build_thisnode_zonelists",
+      "anchor": "static void build_thisnode_zonelists(pg_data_t *pgdat)",
+      "source": "mm/page_alloc.c",
+      "start_line": 5980,
+      "end_line": 5990,
+      "sha256": "2a9b1e7179e64e1b52a30d25efc14a7cc278c170b2648f4b708ec430b83b350b"
+    },
+    {
+      "label": "find_next_best_node",
+      "anchor": "int find_next_best_node(int node, nodemask_t *used_node_mask)",
+      "source": "mm/page_alloc.c",
+      "start_line": 5904,
+      "end_line": 5949,
+      "sha256": "43e3c12b349c271b689fe0f38f8d4eb3c91b31a7c41d25ea77c0bf0b43ec2850"
+    },
+    {
+      "label": "build_zonelists",
+      "anchor": "static void build_zonelists(pg_data_t *pgdat)",
+      "source": "mm/page_alloc.c",
+      "start_line": 5992,
+      "end_line": 6024,
+      "sha256": "0ffccc5d857ba5d38aaafeee4ba8e0067bbb49c6177fd9455fc869a61438ee45"
+    },
+    {
+      "label": "nr_free_zone_pages",
+      "anchor": "static unsigned long nr_free_zone_pages(int offset)",
+      "source": "mm/page_alloc.c",
+      "start_line": 5793,
+      "end_line": 5811,
+      "sha256": "ef552bb950ed2b8adf3f67153aef2d72eadc31eea96450a66344011e707d390e"
+    },
+    {
+      "label": "str_on_off",
+      "anchor": "static inline const char *str_on_off(bool v)",
+      "source": "include/linux/string_choices.h",
+      "start_line": 56,
+      "end_line": 59,
+      "sha256": "0b1fadeabd1f419bc06af61d42f94bcc2ddc66435247f90e9f63ed28eef633bf"
+    }
+  ]
+}

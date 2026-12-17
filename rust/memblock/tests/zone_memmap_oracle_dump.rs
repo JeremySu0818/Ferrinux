@@ -24,7 +24,13 @@
 //! The corpus E lines are the POST-trim e820 table state (the baseline
 //! prints PRE-trim; trim_bios_range setup.c:1031 precedes the :1046
 //! walk). The R lines are the FINAL post-ingest memory state (nid 0 —
-//! the NUMA-flow result, design §3.8 D7). Derivations are pinned in
+//! the NUMA-flow result, design §3.8 D7).
+//!
+//! M-B.10 (design §3.9 D14): the dump also carries the zonelist window
+//! records — the four mm_core_init prints (Fallback / Built / Policy
+//! zone / mem auto-init) + the G guard records (check_highest_zone
+//! invoked directly on the scenario's final policy — the Movable-
+//! populated domain is out-of-corpus, D9). Derivations are pinned in
 //! scenarios.txt (hand-derived FIRST; the first-pass arithmetic slips
 //! in the S1/S2/S3/S4/S8 pins were caught by the oracle cross-check —
 //! the frozen fragments are the authority; the reservation-flows
@@ -61,6 +67,22 @@ const ZONE_NAMES: [&str; 4] = ["DMA", "DMA32", "Normal", "Movable"];
 /// The harness section-table cap (oracle_main.c HARNESS_SECTIONS) —
 /// corpus sections fit (max 0xC7); recorded.
 const HARNESS_SECTIONS: usize = 256;
+/// ZONE_NORMAL / ZONE_DMA (the enum values the G records reference —
+/// mmzone.h:898-973; ZONE_MOVABLE above).
+const ZONE_NORMAL: usize = 2;
+const ZONE_DMA: usize = 0;
+/// M-B.10 (design §3.9 step 4): pageblock_nr_pages = 1 <<
+/// pageblock_order; pageblock_order = MIN_T(unsigned int,
+/// HUGETLB_PAGE_ORDER, PAGE_BLOCK_MAX_ORDER) (pageblock-flags.h:60 —
+/// CONFIG_HUGETLB_PAGE=y, HUGETLB_PAGE_SIZE_VARIABLE unset;
+/// HUGETLB_PAGE_ORDER = HPAGE_SHIFT - PAGE_SHIFT = 21 - 12 = 9,
+/// page_types.h:20-23; PAGE_BLOCK_MAX_ORDER = CONFIG_PAGE_BLOCK_MAX_
+/// ORDER = 10, mmzone.h:42-45) -> MIN(9, 10) = 9.
+const MB10C_PAGEBLOCK_NR_PAGES: u64 = 1 << 9;
+/// MIGRATE_TYPES = 4 (mmzone.h:118-143: UNMOVABLE/MOVABLE/RECLAIMABLE/
+/// HIGHATOMIC = PCPTYPES = 3; CONFIG_CMA not set -> no MIGRATE_CMA;
+/// CONFIG_MEMORY_ISOLATION not set -> no MIGRATE_ISOLATE).
+const MB10C_MIGRATE_TYPES: u64 = 4;
 
 // ---------------------------------------------------------------------------
 // Corpus parsing (grammar: scenarios.txt header; the C harness
@@ -527,6 +549,113 @@ fn run_scenario(sc: &Scenario) -> String {
             ));
         }
     }
+
+    // --- M-B.10: the zonelist window (design §3.9 D14; mm_core_init
+    // main.c:1062 — AFTER the zone cluster/memmap (mm_core_init_early
+    // main.c:1023)). Mirror of the frozen chain: build_all_zonelists
+    // (page_alloc.c:6177-6208) + the __build_all_zonelists node loop
+    // (:6110-6125) + report_meminit (mm_init.c:2532-2548) + the G
+    // guard records (D14c). The Fallback print lives in the FROZEN
+    // build_zonelists fragment (:6020-6023 — pr_info + pr_cont("%d ")
+    // × nr_nodes + pr_cont("\n"); the trailing space is REAL,
+    // byte-verified golden "0 ^M$" ×4).
+    //
+    // node_order = [0], nr_nodes = 1: single-node dummy NUMA —
+    // find_next_best_node's FIRST-IF path (:5917-5921: node 0 unset
+    // in the used mask + N_MEMORY -> returns 0 immediately; the
+    // distance/penalty loop never runs); the second call finds
+    // nothing (node 0 in the mask; for_each_node_state yields only
+    // node 0) -> NUMA_NO_NODE -> the while-loop ends (:6004-6016).
+    out.push_str("L Fallback order for Node 0: 0 \n");
+
+    // build_zonerefs_node (:5839-5855) + check_highest_zone
+    // (mempolicy.h:153-158): zone_type DESCENDING 3->0 (do-while; DMA
+    // processed at 0); populated zones; the k != ZONE_MOVABLE guard;
+    // policy_zone init 0 (mempolicy.c:134).
+    let mut policy_zone: usize = 0;
+    let mut k = MAX_NR_ZONES;
+    loop {
+        k -= 1;
+        if present[k] != 0 {
+            if k > policy_zone && k != ZONE_MOVABLE {
+                policy_zone = k;
+            }
+        }
+        if k == 0 {
+            break;
+        }
+    }
+
+    // nr_free_zone_pages (:5793-5811) with the offset
+    // gfp_zone(GFP_HIGHUSER_MOVABLE) = ZONE_MOVABLE = 3 (gfp.h:106-116
+    // table entry 0xa + :134-142): the iteration (mmzone.h:1897-1902 +
+    // mmzone.c:58-74 — the sentinel zone_idx 0 stops it) covers ALL
+    // populated zones; per zone managed - high_wmark with managed =
+    // present (mm_init.c:1551/:1348 — the Z computation above) and
+    // high_wmark = 0 (pgdat double-zeroed — mm/numa.c:31 memset +
+    // memblock.c:1846 zeroing contract; __setup_per_zone_wmarks
+    // page_alloc.c:6711-6772 runs only via the postcore_initcall
+    // init_per_zone_wmark_min :6838-6855 — AFTER mm_core_init).
+    // => vm_total_pages = Σ present (design §3.9 step 3).
+    let mut vm_total_pages: u64 = 0;
+    for i in 0..MAX_NR_ZONES {
+        if present[i] != 0 {
+            vm_total_pages += present[i];
+        }
+    }
+
+    // mobility gate (:6196-6199): STRICT `<` against pageblock_nr_pages
+    // * MIGRATE_TYPES = 512 * 4 = 2048.
+    let mobility_disabled = if vm_total_pages
+        < MB10C_PAGEBLOCK_NR_PAGES * MB10C_MIGRATE_TYPES
+    {
+        1
+    } else {
+        0
+    };
+
+    // Built print (:6201-6203): nr_online_nodes = 1 (node_set_online ->
+    // num_node_state(N_ONLINE), nodemask.h:449-453); str_off_on(0) =
+    // "on" (string_choices.h:57-60); TWO spaces after the period
+    // (format string).
+    out.push_str(&format!(
+        "L Built {} zonelists, mobility grouping {}.  Total pages: {}\n",
+        1,
+        if mobility_disabled == 0 { "on" } else { "off" },
+        vm_total_pages
+    ));
+
+    // Policy zone print (:6205-6206, #ifdef CONFIG_NUMA = y):
+    // zone_names (page_alloc.c:246-260).
+    out.push_str(&format!("L Policy zone: {}\n", ZONE_NAMES[policy_zone]));
+
+    // report_meminit (mm_init.c:2658 -> :2532-2548): the config
+    // constants (INIT_STACK_ALL_ZERO=y -> "all(zero)" :2538-2539;
+    // INIT_ON_ALLOC/FREE_DEFAULT_ON unset -> the static keys MAYBE
+    // false, mm.h:5011-5024 -> "off"). The second pr_info (:2547) is
+    // gated want_init_on_free() = false -> NOT emitted.
+    out.push_str(
+        "L mem auto-init: stack:all(zero), heap alloc:off, heap free:off\n",
+    );
+
+    // G records (D14c): check_highest_zone invoked DIRECTLY on the
+    // scenario's FINAL policy_zone (the kernelcore/movablecore
+    // Movable-populated domain is out-of-corpus — D9 — so the
+    // k != ZONE_MOVABLE guard is exercised at fragment level; the
+    // values differ per scenario policy — differentiable).
+    let mut g_policy = policy_zone;
+    let mut check_highest = |k: usize, p: &mut usize| {
+        if k > *p && k != ZONE_MOVABLE {
+            *p = k;
+        }
+    };
+    check_highest(ZONE_MOVABLE, &mut g_policy);
+    out.push_str(&format!("G {} {}\n", ZONE_MOVABLE, g_policy));
+    check_highest(ZONE_NORMAL, &mut g_policy);
+    out.push_str(&format!("G {} {}\n", ZONE_NORMAL, g_policy));
+    check_highest(ZONE_DMA, &mut g_policy);
+    out.push_str(&format!("G {} {}\n", ZONE_DMA, g_policy));
+
     out
 }
 
@@ -538,7 +667,7 @@ fn scenario_corpus_differential_dump() {
     );
     let scenarios = parse_scenarios(path);
     assert!(!scenarios.is_empty(), "empty scenario corpus");
-    assert_eq!(scenarios.len(), 10, "corpus drift: expected 10 scenarios");
+    assert_eq!(scenarios.len(), 12, "corpus drift: expected 12 scenarios");
 
     let mut dump = String::new();
     for sc in &scenarios {
@@ -566,6 +695,16 @@ fn scenario_corpus_differential_dump() {
     assert!(d.contains("L On node 0, zone DMA: 97 pages in unavailable ranges\n"), "{d}");
     assert!(d.contains("L On node 0, zone DMA32: 33 pages in unavailable ranges\n"), "{d}");
     assert!(!d.contains("Normal:"), "m2048 has no Normal hole: {d}");
+    // M-B.10 window (design §3.9): the golden-exact figures + the G
+    // guard records (policy DMA32 = 1 -> G 3 1 / G 2 2 / G 0 2).
+    assert!(d.contains("L Fallback order for Node 0: 0 \n"), "{d}");
+    assert!(
+        d.contains("L Built 1 zonelists, mobility grouping on.  Total pages: 524157\n"),
+        "m2048 vm_total (golden-exact): {d}"
+    );
+    assert!(d.contains("L Policy zone: DMA32\n"), "{d}");
+    assert!(d.contains("L mem auto-init: stack:all(zero), heap alloc:off, heap free:off\n"), "{d}");
+    assert!(d.contains("G 3 1\nG 2 2\nG 0 2\n"), "{d}");
 
     // - qemu-m4096: THE ATTRIBUTION-TRAP config — two P records, the
     //   Normal:33 attribution (NOT 524321 — the raw-length misreading).
@@ -609,6 +748,36 @@ fn scenario_corpus_differential_dump() {
     let d = run_scenario(&scenarios[9]);
     assert!(d.contains("S edge-zone-boundary-hole\n"), "{d}");
     assert!(d.contains("L On node 0, zone DMA32: 4096 pages in unavailable ranges\n"), "{d}");
+
+    // - edge-above-4g-only (S7) window: Normal-only sum + Normal policy.
+    let d = run_scenario(&scenarios[6]);
+    assert!(
+        d.contains("L Built 1 zonelists, mobility grouping on.  Total pages: 524288\n"),
+        "S7 Normal-only vm_total: {d}"
+    );
+    assert!(d.contains("L Policy zone: Normal\n"), "{d}");
+    assert!(d.contains("G 3 2\nG 2 2\nG 0 2\n"), "{d}");
+
+    // - edge-tiny-mem-mobility-off (S11): the :6196-6199 TRUE branch
+    // (256 < 2048 -> "off") + the first DMA-policy scenario.
+    let d = run_scenario(&scenarios[10]);
+    assert!(d.contains("S edge-tiny-mem-mobility-off\n"), "{d}");
+    assert!(
+        d.contains("L Built 1 zonelists, mobility grouping off.  Total pages: 256\n"),
+        "S11 mobility-off branch: {d}"
+    );
+    assert!(d.contains("L Policy zone: DMA\n"), "{d}");
+    assert!(d.contains("G 3 0\nG 2 2\nG 0 2\n"), "{d}");
+
+    // - edge-boundary-2048 (S12): the STRICT `<` boundary (2048 < 2048
+    // false -> "on").
+    let d = run_scenario(&scenarios[11]);
+    assert!(d.contains("S edge-boundary-2048\n"), "{d}");
+    assert!(
+        d.contains("L Built 1 zonelists, mobility grouping on.  Total pages: 2048\n"),
+        "S12 boundary edge: {d}"
+    );
+    assert!(d.contains("L Policy zone: DMA\n"), "{d}");
 
     if let Ok(p) = env::var("FERRINUX_ZONEMEMMAP_DUMP") {
         fs::write(&p, dump).unwrap_or_else(|e| panic!("write dump {}: {}", p, e));

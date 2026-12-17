@@ -24,11 +24,22 @@
 #   Z <i> <zone_start> <spanned> <absent> <present> <populated>
 #                                         per zone (calculate_node_
 #                                         totalpages state)
+#   G <k> <policy_after>                 M-B.10c guard unit call:
+#                                         check_highest_zone(k) invoked
+#                                         DIRECTLY on the scenario's
+#                                         final policy_zone (the
+#                                         kernelcore/movablecore
+#                                         Movable-populated domain is
+#                                         recorded out-of-corpus — D9 —
+#                                         so the k != ZONE_MOVABLE
+#                                         guard is exercised at fragment
+#                                         level; design §3.9 D14(c)).
 # Emission order: S, P×n, L (Zone ranges block + Movable header +
 # Early header + node lines), N, L (Initmem), Z×4, L (unavailable
-# prints in memmap-walk order). An init_unavailable_range call with
-# pgcnt = 0 emits NO L line (the :833 gate) — its absence is the
-# differentiable observation.
+# prints in memmap-walk order), L (M-B.10 zonelist window ×4:
+# Fallback / Built / Policy zone / mem auto-init), G×3. An
+# init_unavailable_range call with pgcnt = 0 emits NO L line (the :833
+# gate) — its absence is the differentiable observation.
 #
 # Constants (frozen): MAX_ARCH_PFN = 0x400000000 (D10 hardware-derived);
 # PAGES_PER_SECTION = 0x8000; MAX_DMA_PFN = 0x1000; MAX_DMA32_PFN =
@@ -51,8 +62,8 @@
 #     omitted region 2's [0x100,0x1000) overlap inside the DMA span and
 #     derived absent 0xf61/present 0x9e — the frozen fragments are the
 #     authority; the reservation-flows precedent applies.)
-#   Z1 DMA32: spanned 0x7eddf, covered [0x1000,0x7ffdf) = 0x7eddf
-#     (region 2 clamp), absent 0, present 0x7eddf, pop 1.
+#   Z1 DMA32: spanned 0x7efdf, covered [0x1000,0x7ffdf) = 0x7efdf
+#     (region 2 clamp), absent 0, present 0x7efdf, pop 1.
 #   Z2 Normal: spanned 0 -> zone_start 0, all-zero, pop 0.
 #   Z3 Movable: zone_low = zone_high = 0 (never assigned) -> all-zero.
 #   Walk: region [1,0x9f): DMA clamp [1,0x9f]: hole 0 < 1 -> H(0,1,
@@ -317,3 +328,39 @@ E 0x1000 0x7ff000 1
 E 0x1800000 0x2800000 1
 R 0x1000 0x7ff000
 R 0x1800000 0x2800000
+
+# --- S11: edge — tiny memory (the mobility-grouping OFF branch) --------
+# 256 pages (1MB) of RAM at 1MB. DERIVATION: P1: RAM [0x100000,0x200000)
+#   end pfn 0x200 -> last 0x200 = 512. max_pfn 512 <= 1<<20 -> max_low
+#   512 (NO second print). Span loop (start 0x100): DMA [0x100,0x200)
+#   spanned 0x100 = 256; DMA32/Normal empty. N = (0x100, 0x200).
+#   Initmem [0x100000-0x1fffff]. Z0: spanned 256, covered 256, absent 0,
+#   present 256, pop 1. Walk: region [0x100,0x200): DMA cs 0x100 ce
+#   0x200: hole 0 < 0x100 -> count [0,0x100) = 256 (section 0 present —
+#   the region intersects it) -> "DMA: 256". hole 0x200. Trailing:
+#   round_up(0x200,0x8000) = 0x8000 -> count [0x200,0x8000) = 0x7e00 =
+#   32256 (section 0) -> "DMA: 32256".
+#   WINDOW: vm_total = 256 < pageblock_nr_pages(512) * MIGRATE_TYPES(4)
+#   = 2048 -> mobility grouping OFF (the :6196-6199 true branch).
+#   Policy: populated {DMA} -> check_highest_zone(0): 0 > 0 false ->
+#   policy stays 0 = "Policy zone: DMA" (the first DMA-policy scenario).
+#   G: policy 0 -> G 3 0 (the k != ZONE_MOVABLE guard), G 2 2 (2 > 0 ->
+#   policy = 2), G 0 2 (ZONE_DMA = 0; 0 > 2 false -> unchanged).
+S edge-tiny-mem-mobility-off zone
+E 0x100000 0x100000 1
+R 0x100000 0x100000
+
+# --- S12: edge — vm_total EXACTLY at the mobility threshold ------------
+# 2048 pages (8MB). DERIVATION: P1: RAM [0x100000,0x900000) end pfn
+#   0x900 = 2304. max_low 0x900 (no P2). Span loop (start 0x100): DMA
+#   [0x100,0x900) spanned 0x800 = 2048; DMA32/Normal empty. N = (0x100,
+#   0x900). Initmem [0x100000-0x8ffffff]. Z0: spanned 2048, present
+#   2048, pop 1. Walk: hole [0,0x100) -> "DMA: 256" (section 0). hole
+#   0x900. Trailing: round_up(0x900,0x8000) = 0x8000 -> count
+#   [0x900,0x8000) = 0x7700 = 30464 -> "DMA: 30464".
+#   WINDOW: vm_total = 2048; the gate is STRICT `<` (:6196) -> 2048 <
+#   2048 false -> mobility grouping ON (the boundary edge). Policy:
+#   DMA (as S11). G: G 3 0, G 2 2, G 0 2 (as S11).
+S edge-boundary-2048 zone
+E 0x100000 0x800000 1
+R 0x100000 0x800000

@@ -36,7 +36,9 @@ OUT="$(cd "$OUT" && pwd)"
 
 for src in mm/mm_init.c include/linux/mmzone.h mm/memblock.c \
            include/linux/memblock.h arch/x86/mm/init.c \
-           arch/x86/kernel/e820.c; do
+           arch/x86/kernel/e820.c \
+           mm/mmzone.c mm/page_alloc.c include/linux/gfp.h \
+           include/linux/mempolicy.h include/linux/string_choices.h; do
   [ -f "$REF/$src" ] || { echo "FATAL: missing $REF/$src"; exit 1; }
 done
 

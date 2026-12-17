@@ -1101,7 +1101,21 @@ tree v7.3.9 / `d88db0afbbce` on 2026-12-17):
   off" (the :6196-6199 true branch); (b) boundary vm_total == 2048 →
   strict `<` → "on"; (c) synthetic Movable-populated zone → the
   check_highest_zone k != ZONE_MOVABLE guard + zoneref inclusion.
-  Multi-node/SRAT layouts recorded out-of-corpus (M-B.9c precedent).
+  IMPLEMENTED (M-B.10c): (a) = S11 edge-tiny-mem-mobility-off, (b) =
+  S12 edge-boundary-2048 (both pure kernel-domain scenarios); (c) =
+  the G records — check_highest_zone invoked DIRECTLY on each
+  scenario's final policy_zone (dump "G <k> <policy_after>" ×3 per
+  scenario). DEVIATIONS from the plan, recorded: (1) check_highest_
+  zone was planned as a harness copy — it was extracted as a FROZEN
+  fragment instead (mempolicy.h:153-158 — stricter than planned);
+  (2) the synthetic Movable-populated SCENARIO was rejected —
+  injecting Movable presence into the shared flow would corrupt the
+  zone-memmap dump half (the memmap walk's zone_id persistence + the
+  trailing attribution would change — D9 kernelcore domain); the
+  guard is exercised at fragment level instead, with per-scenario
+  policy differentiation (G 3 1 ×7 / G 3 2 ×3 / G 3 0 ×2 across the
+  12). Multi-node/SRAT layouts recorded out-of-corpus (M-B.9c
+  precedent).
 - **D15 — recorded unmodeled**: the NODE_DATA(0) allocated print
   (§3.8 D7 — allocation-address class, trigger: memmap/alloc unit);
   node_load/node_distance state (no print); zoneref CONTENT beyond the
@@ -1377,3 +1391,21 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   524157/1048445 = Σ zone_present == the golden Memory: totals ×4) +
   m4096 Policy zone: Normal reproduces. Evidence
   `docs/evidence/mb10-zonelist-20261217/`. M-B.10c (C-oracle) pending.
+- LANDED M-B.10c (2026-12-17): zonelist window C-oracle differential —
+  `tools/oracle/zone-memmap/` extended (design §3.9 D14 + its
+  implementation note): 12 new frozen fragments (34 total; mmzone.c
+  zone_in_nodemask/__next_zones_zonelist; gfp.h gfp_zone; page_alloc.c
+  zoneref_set_zone/build_zonerefs_node/build_zonelists_in_node_order/
+  build_thisnode_zonelists/find_next_best_node/build_zonelists
+  (CONFIG_NUMA occurrence)/nr_free_zone_pages; mempolicy.h
+  check_highest_zone; string_choices.h str_on_off) + the GFP_ZONE_TABLE
+  0xa == ZONE_MOVABLE generator assertion + the harness environment
+  (gfp chain, zoneref/zonelist, single-node nodemask simplifications —
+  all cited) + corpus extended to 12 (S11 tiny-mem mobility-off; S12
+  boundary-2048 strict-`<`) + the G guard records. **DIFF-PASS 318
+  dump lines, 12/12 scenarios**; the four golden-config windows
+  reproduce the M-B.10b boot evidence EXACTLY at oracle level. Corpus-
+  comment corrections: the S11/S12 G derivations ("G 1 2" → "G 0 2" —
+  ZONE_DMA = 0) + the S1 derivation typo (0x7eddf → 0x7efdf). Evidence
+  `docs/evidence/mb10-zonelist-20261217/` (oracle-run.log, oracle-dump.
+  txt, rust-dump.txt, provenance.json, README addendum).

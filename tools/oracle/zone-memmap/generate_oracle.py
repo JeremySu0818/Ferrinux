@@ -47,6 +47,12 @@ MM_INIT_C = "mm/mm_init.c"
 MMZONE_H = "include/linux/mmzone.h"
 INIT_C = "arch/x86/mm/init.c"
 E820_C = "arch/x86/kernel/e820.c"
+# M-B.10 (zonelist window — design §3.9 D14):
+MM_ZONE_C = "mm/mmzone.c"
+PAGE_ALLOC_C = "mm/page_alloc.c"
+GFP_H = "include/linux/gfp.h"
+MEMPOLICY_H = "include/linux/mempolicy.h"
+STRING_CHOICES_H = "include/linux/string_choices.h"
 
 # Fragments to extract, in DEPENDENCY ORDER (C requires definition
 # before use). Each entry: (label, anchor substring, pre_lines, source
@@ -89,6 +95,24 @@ FUNCTIONS = [
     ("init_unavailable_range", "static void __init init_unavailable_range(unsigned long spfn,", 0, MM_INIT_C, 0),
     ("memmap_init_zone_range", "static void __init memmap_init_zone_range(struct zone *zone,", 0, MM_INIT_C, 0),
     ("memmap_init", "static void __init memmap_init(void)", 0, MM_INIT_C, 0),
+    # --- M-B.10 zonelist window (design §3.9 D14; dependency order:
+    # the iterator core before its macro users; the zoneref writers
+    # before build_zonerefs_node; find_next_best_node before
+    # build_zonelists).
+    ("zone_in_nodemask", "static inline bool zone_in_nodemask(const struct zone *zone,", 0, MM_ZONE_C, 0),
+    ("__next_zones_zonelist", "struct zoneref *__next_zones_zonelist(struct zoneref *z,", 0, MM_ZONE_C, 0),
+    ("gfp_zone", "static inline enum zone_type gfp_zone(gfp_t flags)", 0, GFP_H, 0),
+    ("zoneref_set_zone", "static void zoneref_set_zone(struct zone *zone, struct zoneref *zoneref)", 0, PAGE_ALLOC_C, 0),
+    ("check_highest_zone", "static inline void check_highest_zone(enum zone_type k)", 0, MEMPOLICY_H, 0),
+    ("build_zonerefs_node", "static int build_zonerefs_node(pg_data_t *pgdat, struct zoneref *zonerefs)", 0, PAGE_ALLOC_C, 0),
+    ("build_zonelists_in_node_order", "static void build_zonelists_in_node_order(pg_data_t *pgdat, int *node_order,", 0, PAGE_ALLOC_C, 0),
+    ("build_thisnode_zonelists", "static void build_thisnode_zonelists(pg_data_t *pgdat)", 0, PAGE_ALLOC_C, 0),
+    ("find_next_best_node", "int find_next_best_node(int node, nodemask_t *used_node_mask)", 0, PAGE_ALLOC_C, 0),
+    # occurrence 0 = the CONFIG_NUMA=y variant (:5992; the !NUMA twin
+    # at :6048 is config-dead — the reference defconfig has NUMA=y).
+    ("build_zonelists", "static void build_zonelists(pg_data_t *pgdat)", 0, PAGE_ALLOC_C, 0),
+    ("nr_free_zone_pages", "static unsigned long nr_free_zone_pages(int offset)", 0, PAGE_ALLOC_C, 0),
+    ("str_on_off", "static inline const char *str_on_off(bool v)", 0, STRING_CHOICES_H, 0),
 ]
 
 # The ONLY IS_ENABLED option the fragments may reference (the harness
@@ -96,6 +120,14 @@ FUNCTIONS = [
 # is CONFIG_SPARSEMEM_VMEMMAP = y per the reference defconfig; a drift
 # adding another config check fails this assertion loudly).
 ALLOWED_IS_ENABLED = "IS_ENABLED(CONFIG_SPARSEMEM_VMEMMAP)"
+
+# M-B.10 (design §3.9 D14): the gfp_zone offset derivation — the
+# GFP_ZONE_TABLE entry for the GFP_HIGHUSER_MOVABLE zone-bits
+# (___GFP_HIGHMEM|___GFP_MOVABLE = 0xa) MUST be ZONE_MOVABLE. The
+# harness copies the table (gfp.h:106-116); this assertion pins the
+# entry the mirror's offset constant depends on against the frozen
+# text (a drift fails the oracle build loudly).
+GFP_TABLE_MOVABLE_ENTRY = "(ZONE_MOVABLE << (___GFP_MOVABLE | ___GFP_HIGHMEM) * GFP_ZONES_SHIFT)"
 
 
 def find_nth(lines, anchor, what, occurrence):
@@ -182,6 +214,15 @@ def main():
                          f"{use!r} — the harness IS_ENABLED=1 simplification "
                          f"is only valid for {ALLOWED_IS_ENABLED}")
             pos = end + 1
+
+    # M-B.10: the GFP_ZONE_TABLE 0xa entry assertion (design §3.9 D14 —
+    # the gfp_zone offset the zonelist window derivation depends on).
+    gfp_lines = read_source(GFP_H)
+    hits = [l for l in gfp_lines if GFP_TABLE_MOVABLE_ENTRY in l]
+    if len(hits) != 1:
+        sys.exit(f"FATAL: GFP_ZONE_TABLE movable-entry anchor matched "
+                 f"{len(hits)} lines (expected exactly 1): "
+                 f"{GFP_TABLE_MOVABLE_ENTRY!r}")
 
     os.makedirs(args.out, exist_ok=True)
     gen_path = os.path.join(args.out, "oracle_generated.c")
