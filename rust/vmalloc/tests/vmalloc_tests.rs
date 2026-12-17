@@ -274,6 +274,49 @@ fn vn6_node_mapping() {
 }
 
 // ===========================================================================
+// VN8: the new_zero/init_defaults pair (the M-B.12e precedent — the
+// payload .bss placement: new_zero all-zero + init_defaults applies the
+// :983-984 globals; new_zero + init_defaults == new field-for-field).
+// ===========================================================================
+
+#[test]
+fn vn8_new_zero_init_pair() {
+    with_stack(|| {
+        let z = VmapState::new_zero();
+        // The all-zero invariant (the .bss NOLOAD discipline — every
+        // field observable via the accessors).
+        assert_eq!(z.nr_vmap_nodes(), 0);
+        assert_eq!(z.vmap_zone_size(), 0);
+        assert!(!z.allocated());
+        assert_eq!(z.alloc_addr(), 0);
+        assert_eq!(z.pr_err_count(), 0);
+        assert!(z.node(0).is_none(), "nr=0 bounds the active set");
+        // The pair: init_defaults → new field-for-field.
+        let mut z2 = VmapState::new_zero();
+        z2.init_defaults();
+        let n = VmapState::new();
+        assert_eq!(z2.nr_vmap_nodes(), n.nr_vmap_nodes());
+        assert_eq!(z2.vmap_zone_size(), n.vmap_zone_size());
+        assert_eq!(z2.allocated(), n.allocated());
+        assert_eq!(z2.alloc_addr(), n.alloc_addr());
+        assert_eq!(z2.pr_err_count(), n.pr_err_count());
+        // The nodes: both fresh (the static zero — the loop not run;
+        // the field-for-field spot checks).
+        let a = z2.node(0).unwrap();
+        let b = n.node(0).unwrap();
+        assert_eq!(a.busy.head_init, b.busy.head_init);
+        assert_eq!(a.lazy.head_init, b.lazy.head_init);
+        assert_eq!(a.pool[0].head_init, b.pool[0].head_init);
+        assert_eq!(a.pool[0].len, b.pool[0].len);
+        assert_eq!(a.purge_list, b.purge_list);
+        assert_eq!(a.nr_purged, b.nr_purged);
+        assert_eq!(a.skip_populate, b.skip_populate);
+        assert!(a.busy.lock.queued_spin_value_unlocked());
+        assert!(a.pool_lock.queued_spin_value_unlocked());
+    });
+}
+
+// ===========================================================================
 // VN7: the untouched fields — the static-zero record (the module
 // header: purge_list/purge_work/nr_purged/skip_populate NOT touched by
 // vmap_init_nodes — the decay/purge consumers :2301-2341).

@@ -28,5 +28,8 @@ buddy = { path = "../buddy" }
 # the init chain (kmem_cache_init) over the seeded buddy model + the
 # "SLUB:" banner (design §3.15).
 slub = { path = "../slub" }
+# M-B.19b.3: the vmalloc node layer (mm/vmalloc.c mirror; rust/vmalloc
+# — design §3.19 M-B.19): vmap_init_nodes over the large-kmalloc path.
+vmalloc = { path = "../vmalloc" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.

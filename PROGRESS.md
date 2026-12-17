@@ -2010,22 +2010,48 @@
     stack; NOT a baseline behavior point). Battery: cargo test -p
     vmalloc **7/7**; clippy vmalloc 0; no_std compiles; check
     --all-targets clean; slub 114 + buddy unaffected (no code changed
-    outside the new crate + the workspace member list). NEXT:
-    **M-B.19b.3 the payload integration** (mb19b_vmalloc_init after
-    mb16c — flag-gated, silent; the zonelist/order_cfg construction =
-    the mb16c pattern; the VmapState .bss static (~532 KB const-init
-    zero → NOLOAD); the stack measurement; the boot matrix ×8). The
-    vmalloc_init unlock's further pieces (vmap_init_free_space rbtree /
-    the per-cpu vbq loop / the shrinker / vmap_initialized) stay
-    DEFERRED per the design note.
-    NEXT: the next dependency-ready unit — **M-B.19b.3** (the payload
-    integration — immediate, no dependency gap) — then assessed against
-    the dependency web: the vmalloc_init unlock's remaining pieces
-    (rbtree / xarray — the data-structure primitives) or the
-    concurrency primitives; the qspinlock slowpath (M-B.17b increment
-    2) needs the runtime per-cpu (smp_processor_id + node allocation) +
-    the MCS queuing. The percpu boot WINDOW remains deferred (design
-    §3.18 — image-specific).
+    outside the new crate + the workspace member list).
+    **M-B.19b.3 (the payload integration + the boot matrix ×8) LANDED
+    2026-12-17** (evidence docs/evidence/mb19b-vmalloc-nodes-20261217/):
+    `mb19b_vmalloc_init` after mb16c (the :5558 call follows the :5540
+    cache), flag-gated, SILENT on success; n = clamp(NR_CPU_IDS 4) →
+    kmalloc_objs(6272, 4, GFP_NOWAIT) = 25088 → the LARGE path (order
+    3) → the globals (zone 65536 / nr 4) + the init loop ×4. The
+    MB19B_VMAP_STATE .bss static (~532 KB — `new_zero()` all-zero const
+    init → .bss NOLOAD **nm-verified** (symbol 'b', 0x82020); the
+    :983-984 defaults via the runtime `init_defaults()` — the M-B.12e
+    precedent, the M-B.12d .data-bloat avoidance; the vmalloc lib
+    additions new_zero/init_defaults ADDITIVE — new() unchanged; the
+    VN8 pin: new_zero+init_defaults == new field-for-field; suite
+    vmalloc 8/8). The pr_err branch emits via record() (the failure-
+    path fidelity — 0 "Failed to allocate" lines ×8 = the success path
+    all sizes); `panic_model_vmalloc_init_fail` sentinel (the Err =
+    model-violation path). The clippy doc-list warning in the new code
+    fixed pre-verification (the `+ ` line-start rephrased — the mb16c
+    "8 pre-existing" standard holds; the doc-only rebuild changed the
+    build timestamp → the matrix re-run against the committed image
+    ffc9d6ba…89f7 — the record build-record-mb19b.json). **Boot matrix
+    ×8 ALL DIFF-PASS**: reg ×4 compare_boot strict + flag ×4
+    check_meminfo/check_zonemap; 8/8 RAN-TO-END (qemu_exit=99); 0
+    panic markers; **THE STACK FITS at all sizes** (the vmap_init_nodes
+    → kmalloc_large → get_page_from_freelist → rmqueue chain on the
+    16 KiB boot stack — the mb13e depth class; no canary/dedicated-
+    stack fallback needed). Memory: m2048 available 2090848K /
+    reserved 5780K — the identity holds (2090848+5780 = 2096628 = the
+    total); the reserved delta vs mb16c +524K ≈ the VmapState .bss
+    520K + the code ~4K (§3.4 class; rwdata 477K STABLE = the
+    pre-existing MB13E_SLUB_STATE .data placement — nm-verified, NOT
+    this unit; bss 2025K = prior + 520K). The vmalloc_init unlock's
+    further pieces (vmap_init_free_space rbtree / the per-cpu vbq loop /
+    the shrinker / vmap_initialized) stay DEFERRED per the design note.
+    NEXT: the next dependency-ready unit — assessed against the
+    dependency web: the vmalloc_init unlock's remaining pieces
+    (vmap_init_free_space — the **rbtree primitive** is the key unlock;
+    xarray — the data-structure primitives) or the concurrency
+    primitives (mutex/rwlock/RCU); the qspinlock slowpath (M-B.17b
+    increment 2) needs the runtime per-cpu (smp_processor_id + node
+    allocation) + the MCS queuing. The percpu boot WINDOW remains
+    deferred (design §3.18 — image-specific).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

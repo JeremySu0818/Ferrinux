@@ -560,6 +560,13 @@ static mut MB11_ALLOC_MODEL:
 static mut MB13E_SLUB_STATE: slub::sheaf::SlubState =
     slub::sheaf::SlubState::new();
 
+// M-B.19b.3: the VmapState .bss static (~532 KB — new_zero() all-zero
+// const init → .bss NOLOAD; the :983-984 defaults (nr=1/zone=1) are
+// NON-zero → the M-B.12e precedent: new_zero() + runtime
+// init_defaults() in mb19b_vmalloc_init — the .data-bloat avoidance
+// (the M-B.12d footprint finding); the single-shot boot.
+static mut MB19B_VMAP_STATE: vmalloc::VmapState = vmalloc::VmapState::new_zero();
+
 /// M-B.11d-d: the ListSink seeding (the D21 reconciliation — the
 /// ListSink handoff). The boot free path's insert/delete events replay
 /// directly into the allocation model's lists (the mirror's ListLog
@@ -2226,6 +2233,19 @@ fn panic_model_slub_init_fail(_err: slub::slab::SlabError) -> ! {
     halt_forever()
 }
 
+/// M-B.19b.3: the vmalloc-init fail-loud sentinel (the model-violation
+/// path — the baseline's kmalloc_objs yields NULL (the pr_err branch,
+/// handled gracefully in mb19b_vmalloc_init); an Err here is a model
+/// violation — the fail-loud discipline).
+fn panic_model_vmalloc_init_fail(_err: slub::slab::SlabError) -> ! {
+    record(|co| {
+        co.bytes(
+            b"FERRINUX-PANIC-MODEL: vmalloc init failed (vmap_init_nodes)\n",
+        );
+    });
+    halt_forever()
+}
+
 /// M-B.13e: the SLUB init chain over the seeded buddy model + the
 /// "SLUB:" banner (design §3.15). The zonelist derives from the zone
 /// model (the zones with memory, descending index — the payload's
@@ -2409,9 +2429,71 @@ fn mb16c_vmalloc_init(zone_model: &Mb9ZoneModel) {
             }
             Err(err) => panic_model_slub_init_fail(err),
         }
-        // vmap_init_nodes / vmap_init_free_space / per-cpu vbq+vfree /
-        // the shrinker: DEFERRED (design §3.19 — blocked on the Phase 3.2
-        // concurrency/data-structure primitives; triggers recorded).
+        // vmap_init_nodes: LANDED M-B.19b.3 (mb19b_vmalloc_init — the
+        // :5558 call). vmap_init_free_space / per-cpu vbq+vfree /
+        // the shrinker / vmap_initialized: DEFERRED (design §3.19 M-B.19
+        // — blocked on the rbtree/per-cpu-runtime/shrinker primitives;
+        // triggers recorded).
+    }
+}
+
+/// M-B.19b.3: the vmap_init_nodes window (design §3.19 M-B.19; mm/
+/// vmalloc.c:5558 — the `vmalloc_init` call AFTER the vmap_area cache
+/// :5540 (mb16c) and the per-cpu loop :5542-5551 (DEFERRED — the
+/// per-cpu runtime)). The node layer: n = clamp(num_possible_cpus, 1,
+/// 128) = 4 (the golden's -smp 4 — NR_CPU_IDS) → kmalloc_objs(6272, 4,
+/// GFP_NOWAIT) = 25088 → the LARGE kmalloc path (slub kmalloc_large —
+/// M-B.19b.1; get_order(25088) = 3) → the globals (zone 65536 / nr 4)
+/// and the init loop ×4 nodes. SILENT on success (the golden emits
+/// nothing here — verified: 0 "Failed to allocate" lines); the pr_err
+/// branch (:5477-5479) emits the message (the failure-path fidelity —
+/// unreachable under the golden conditions). Flag-gated (the window
+/// function's ferrinux.meminfo gate). Position: after mb16c (the
+/// :5558 call follows the :5540 cache creation).
+fn mb19b_vmalloc_init(zone_model: &Mb9ZoneModel) {
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (the MB11/MB13E/MB19B static invariants — the mb13e
+    // handoff).
+    unsafe {
+        let model = &mut *core::ptr::addr_of_mut!(MB11_ALLOC_MODEL);
+        let slub_state = &mut *core::ptr::addr_of_mut!(MB13E_SLUB_STATE);
+        let vmap_state = &mut *core::ptr::addr_of_mut!(MB19B_VMAP_STATE);
+        // The runtime defaults (the :983-984 globals — the new_zero()
+        // counterpart; the M-B.12e init_boot_pageset precedent).
+        vmap_state.init_defaults();
+
+        // The zonelist: the populated zones DESCENDING (the mb13e/mb16
+        // construction — the build_zonerefs_node product).
+        let mut zl = [0usize; MB9_MAX_NR_ZONES];
+        let mut nzl = 0;
+        for i in (0..MB9_MAX_NR_ZONES).rev() {
+            if zone_model.zone_present[i] > 0 {
+                zl[nzl] = i;
+                nzl += 1;
+            }
+        }
+        let zonelist = &zl[..nzl];
+
+        match vmalloc::vmap_init_nodes(
+            vmap_state,
+            slub_state,
+            model,
+            zonelist,
+            slub::init_chain::NR_CPU_IDS,
+        ) {
+            Ok(()) => {
+                if vmap_state.pr_err_count() > 0 {
+                    // The :5477-5479 pr_err branch — the message via
+                    // record() (the ts=0 slice invariant; the failure
+                    // path — the golden shows success).
+                    record(|co| {
+                        co.bytes(vmalloc::PR_ERR_ALLOC_ARRAY.as_bytes());
+                    });
+                }
+                // Success: silent (the golden emits nothing here).
+            }
+            Err(err) => panic_model_vmalloc_init_fail(err),
+        }
     }
 }
 
@@ -2977,9 +3059,17 @@ fn mb5c_memory_accounting(zp: usize) {
         // --- M-B.16c: the vmalloc_init head — the vmap_area cache
         // (design §3.19; mm/vmalloc.c:5540 — KMEM_CACHE). AFTER mb16b
         // (the :2680 vmalloc_init follows the :2677 ptlock). The rest
-        // of vmalloc_init deferred (Phase 3.2 primitives). Flag-gated +
-        // silent.
+        // of vmalloc_init: vmap_init_nodes LANDED M-B.19b.3 (below);
+        // free_space/per-cpu vbq/shrinker deferred (Phase 3.2
+        // primitives). Flag-gated + silent.
         mb16c_vmalloc_init(&zone_model);
+
+        // --- M-B.19b.3: the vmap_init_nodes window (design §3.19 M-B.19;
+        // mm/vmalloc.c:5558). AFTER mb16c (the :5558 call follows the
+        // :5540 cache). The large-kmalloc node array (order 3 — the
+        // probe-verified product 4×6272) + the globals + the init loop
+        // ×4. Flag-gated + silent on success (the golden emits nothing).
+        mb19b_vmalloc_init(&zone_model);
     }
 }
 

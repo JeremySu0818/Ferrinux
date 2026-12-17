@@ -250,6 +250,32 @@ impl VmapState {
         }
     }
 
+    /// The all-zero const initializer (the M-B.12e precedent — the
+    /// payload .bss NOLOAD placement: `new()` is NOT all-zero (the
+    /// :983-984 defaults nr=1/zone=1) → a `new()` static would land
+    /// in .data (the M-B.12d footprint finding); the payload uses
+    /// `new_zero()` + [`init_defaults`] — ADDITIVE, `new()` unchanged
+    /// for the host tests/oracle).
+    pub const fn new_zero() -> Self {
+        Self {
+            nodes: [const { VmapNode::new() }; VMALLOC_NODES_CAP],
+            allocated: false,
+            alloc_addr: 0,
+            nr_vmap_nodes: 0,
+            vmap_zone_size: 0,
+            pr_err_count: 0,
+        }
+    }
+
+    /// The runtime defaults application (:983-984 — `nr_vmap_nodes =
+    /// 1`, `vmap_zone_size = 1`; the `new_zero()` counterpart — the
+    /// `init_boot_pageset` precedent, M-B.12e). The payload calls it
+    /// before [`vmap_init_nodes`].
+    pub fn init_defaults(&mut self) {
+        self.nr_vmap_nodes = 1;
+        self.vmap_zone_size = 1;
+    }
+
     /// `nr_vmap_nodes` (:983).
     pub fn nr_vmap_nodes(&self) -> u32 {
         self.nr_vmap_nodes
