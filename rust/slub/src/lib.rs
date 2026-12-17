@@ -42,3 +42,4 @@
 
 pub mod cache;
 pub mod geometry;
+pub mod kmalloc;

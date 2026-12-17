@@ -11,7 +11,10 @@
 //!
 //! Every item cites the frozen baseline (v7.3.9 `d88db0afbbce`).
 
-use crate::geometry::KmemCacheOrderObjects;
+use crate::geometry::{
+    calculate_order, get_order, KmemCacheOrderObjects, OrderConfig, PAGE_SIZE,
+};
+use crate::kmalloc::kmalloc_size_roundup;
 
 // ---------------------------------------------------------------------------
 // The slab_flags_t constants (the REFERENCE-CONFIG bit layout).
@@ -113,30 +116,46 @@ pub const fn is_aligned(x: u32, a: u32) -> bool {
 // The kmem_cache_args (the cache-creation arguments).
 // ---------------------------------------------------------------------------
 
-/// `struct kmem_cache_args` (`mm/slab.h` — the cache-creation args
-/// `calculate_sizes` reads). The scoped fields (the geometry inputs):
-/// - `use_freeptr_offset` / `freeptr_offset`: the explicit freelist-
-///   pointer offset (the RCU/ctor caches; the common case is false →
-///   the offset = ALIGN_DOWN(object_size/2, 8)).
-/// - `sheaf_capacity`: the explicit sheaf-capacity request (the
-///   `calculate_sheaf_capacity` max floor).
-#[derive(Clone, Copy, Debug)]
+/// `struct kmem_cache_args` (`include/linux/slab.h:297-387` — the
+/// cache-creation args `calculate_sizes` reads). The scoped fields (the
+/// geometry inputs); `useroffset`/`usersize` (the usercopy region) are
+/// OUT OF SCOPE (hardened-usercopy — deferred).
 pub struct KmemCacheArgs {
-    /// `use_freeptr_offset`.
+    /// `align` (`include/linux/slab.h:297-302`) — the required object
+    /// alignment (0 = no specific alignment requested). The cache
+    /// creation computes the effective alignment (`create_boot_cache`
+    /// → `calculate_alignment`, slab_common.c:726) so `calculate_sizes`
+    /// always receives a power-of-two alignment >= 1.
+    pub align: u32,
+    /// `use_freeptr_offset` (`include/linux/slab.h:340-343`) — whether
+    /// `freeptr_offset` is used (the RCU/ctor caches).
     pub use_freeptr_offset: bool,
-    /// `freeptr_offset`.
+    /// `freeptr_offset` (`include/linux/slab.h:320-339`) — the custom
+    /// free-pointer offset (the common case: the freelist pointer goes
+    /// near the object middle, ALIGN_DOWN(object_size/2, 8)).
     pub freeptr_offset: u32,
-    /// `sheaf_capacity` (the explicit request floor).
+    /// `ctor` (`include/linux/slab.h:344-355` — `void (*ctor)(void
+    /// *)`): the object constructor; `None` = no constructor. Affects
+    /// the freelist-pointer placement (the RCU/ctor branches of
+    /// `calculate_sizes`).
+    pub ctor: Option<extern "C" fn(*mut u8)>,
+    /// `sheaf_capacity` (`include/linux/slab.h:356-386`) — the explicit
+    /// sheaf-capacity request (the `calculate_sheaf_capacity` max
+    /// floor; 0 = no explicit request).
     pub sheaf_capacity: u32,
 }
 
 impl KmemCacheArgs {
-    /// The default args (the common case: no explicit freeptr offset,
-    /// no explicit sheaf capacity).
+    /// The default args — the C zero-initialization (`struct
+    /// kmem_cache_args kmem_args = {}`, slab_common.c:717): align 0, no
+    /// freeptr offset, no ctor, no sheaf capacity. The cache creation
+    /// sets `align` (via `calculate_alignment`) before `calculate_sizes`.
     pub const fn new() -> Self {
         Self {
+            align: 0,
             use_freeptr_offset: false,
             freeptr_offset: 0,
+            ctor: None,
             sheaf_capacity: 0,
         }
     }
@@ -145,6 +164,20 @@ impl KmemCacheArgs {
 impl Default for KmemCacheArgs {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// The `ctor` fn-pointer field has no `Debug` impl, so `Debug` is manual
+// (the ctor PRESENCE is what the geometry observes).
+impl core::fmt::Debug for KmemCacheArgs {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("KmemCacheArgs")
+            .field("align", &self.align)
+            .field("use_freeptr_offset", &self.use_freeptr_offset)
+            .field("freeptr_offset", &self.freeptr_offset)
+            .field("ctor", &self.ctor.is_some())
+            .field("sheaf_capacity", &self.sheaf_capacity)
+            .finish()
     }
 }
 
@@ -194,4 +227,239 @@ pub struct KmemCache {
     pub sheaf_capacity: u32,
     /// `name` — the cache name (display; the sysfs name).
     pub name: &'static str,
+}
+
+// ---------------------------------------------------------------------------
+// The GFP flags for the slab allocation (s->allocflags).
+// ---------------------------------------------------------------------------
+
+// The `gfp_t` allocation flags for the slab-page allocation
+// (`calculate_sizes` → `s->allocflags` → `allocate_slab` → buddy). The
+// bit positions are the reference-config `enum` in
+// `include/linux/gfp_types.h:26-59` (CONFIG_KASAN_HW_TAGS /
+// CONFIG_LOCKDEP unset → the enum is contiguous, no `#ifdef` gaps
+// before the bits used here).
+
+/// `__GFP_COMP` (`include/linux/gfp_types.h:283` — `BIT(___GFP_COMP_BIT)`
+/// = `1 << 18` = 0x40000): the compound-page flag (the slab allocation
+/// is an order-N compound page).
+pub const GFP_COMP: u32 = 1 << 18;
+
+/// `__GFP_DMA` / `GFP_DMA` (`include/linux/gfp_types.h:106,377` —
+/// `BIT(___GFP_DMA_BIT)` = `1 << 0` = 0x1): the Zone_DMA allocation.
+pub const GFP_DMA: u32 = 1 << 0;
+
+/// `__GFP_DMA32` / `GFP_DMA32` (`include/linux/gfp_types.h:108,378` —
+/// `BIT(___GFP_DMA32_BIT)` = `1 << 2` = 0x4): the Zone_DMA32 allocation.
+pub const GFP_DMA32: u32 = 1 << 2;
+
+/// `__GFP_RECLAIMABLE` (`include/linux/gfp_types.h:140` —
+/// `BIT(___GFP_RECLAIMABLE_BIT)` = `1 << 4` = 0x10): the reclaimable
+/// allocation (SLAB_RECLAIM_ACCOUNT caches).
+pub const GFP_RECLAIMABLE: u32 = 1 << 4;
+
+// ---------------------------------------------------------------------------
+// The slab_sheaf geometry (calculate_sheaf_capacity).
+// ---------------------------------------------------------------------------
+
+/// `offsetof(struct slab_sheaf, objects)` — the byte offset of the
+/// sheaf's flexible object array (`mm/slub.c` — `struct slab_sheaf`:
+/// the union 16 + `cache` 8 + `size` 4 + `node` 4 = 32). The
+/// `struct_size_t(slab_sheaf, objects, n)` = 32 + n * sizeof(void *)
+/// = 32 + n * 8; `struct_size_t(..., 0)` = 32.
+pub const SLAB_SHEAF_OBJECTS_OFFSET: u32 = 32;
+
+/// `sizeof(void *)` — 8 (x86-64). The sheaf object-array element size +
+/// the freelist-pointer word size + the object word-align.
+pub const SIZEOF_VOID_P: u32 = 8;
+
+// ---------------------------------------------------------------------------
+// calculate_sheaf_capacity.
+// ---------------------------------------------------------------------------
+
+/// `calculate_sheaf_capacity(s, args)` (`mm/slub.c`) — the per-CPU
+/// sheaf capacity for a cache.
+///
+/// The baseline flow (cited):
+///
+/// 1. `if (IS_ENABLED(CONFIG_SLUB_TINY) || s->flags & SLAB_DEBUG_FLAGS)
+///    return 0` — SLUB_TINY unset; the debug-flags gate (the
+///    [`SLAB_DEBUG_FLAGS_MASK`]).
+/// 2. `if (s->flags & (SLAB_NO_SHEAVES | SLAB_NOLEAKTRACE)) return 0` —
+///    the bootstrap caches (SLAB_NO_SHEAVES) + the kmemleak caches.
+/// 3. the base capacity by `s->size`: `>= PAGE_SIZE` → 4; `>= 1024` →
+///    12; `>= 256` → 26; else → 60.
+/// 4. the kmalloc-bucket adjustment: `size = struct_size_t(slab_sheaf,
+///    objects, capacity)` = 32 + capacity * 8; `size =
+///    kmalloc_size_roundup(size)`; `capacity = (size - 32) / 8`.
+/// 5. `return max(capacity, args->sheaf_capacity)`.
+///
+/// The kmalloc caches skip this call (`calculate_sizes` gates on
+/// `is_kmalloc_cache` — they bootstrap sheaves later via
+/// `bootstrap_kmalloc_sheaves`), so the bucket adjustment applies to
+/// the non-kmalloc caches.
+pub fn calculate_sheaf_capacity(s: &KmemCache, args: &KmemCacheArgs) -> u32 {
+    // 1. SLUB_TINY (unset for the reference config) || the debug flags.
+    if s.flags & SLAB_DEBUG_FLAGS_MASK != 0 {
+        return 0;
+    }
+    // 2. the bootstrap (SLAB_NO_SHEAVES) / kmemleak (NOLEAKTRACE) caches.
+    if s.flags & (SLAB_NO_SHEAVES | SLAB_NOLEAKTRACE) != 0 {
+        return 0;
+    }
+    // 3. the base capacity by the object size.
+    let mut capacity = if s.size >= PAGE_SIZE {
+        4
+    } else if s.size >= 1024 {
+        12
+    } else if s.size >= 256 {
+        26
+    } else {
+        60
+    };
+    // 4. the kmalloc-bucket adjustment — make the sheaf exactly a
+    //    kmalloc bucket. struct_size_t(slab_sheaf, objects, capacity) =
+    //    32 + capacity * 8; roundup to the bucket; capacity = (size-32)/8.
+    let size = SLAB_SHEAF_OBJECTS_OFFSET + capacity * SIZEOF_VOID_P;
+    let size = kmalloc_size_roundup(size);
+    capacity = (size - SLAB_SHEAF_OBJECTS_OFFSET) / SIZEOF_VOID_P;
+    // 5. the explicit-request floor.
+    capacity.max(args.sheaf_capacity)
+}
+
+// ---------------------------------------------------------------------------
+// calculate_sizes.
+// ---------------------------------------------------------------------------
+
+/// `calculate_sizes(args, s)` (`mm/slub.c:8020-8173`) — the cache
+/// geometry computation (the debug-OFF reference-config path). Computes
+/// the object size/alignment, the freelist-pointer offset, the slab
+/// order, the allocation gfp flags, the sheaf capacity, and the
+/// order-objects; returns 1 on success, 0 if the order cannot be placed
+/// (`calculate_order` < 0).
+///
+/// The baseline flow (cited; the SLUB_DEBUG/KASAN/RED_ZONE/POISON/
+/// STORE_USER/SLAB_OBJ_EXT paths are compiled but DEAD for the reference
+/// config — those flags are never set):
+///
+/// 1. `size = ALIGN(s->object_size, sizeof(void *))` (:8032 — the word
+///    boundary; the freelist pointer lives on a word boundary).
+/// 2. `s->inuse = size` (:8060 — the bytes in actual use).
+/// 3. the freelist-pointer offset (:8062-8095): the RCU/poison/ctor/
+///    redzone branch → `s->offset = size; size += 8`; the explicit
+///    `use_freeptr_offset` branch → `s->offset = args->freeptr_offset`;
+///    else → `s->offset = ALIGN_DOWN(object_size / 2, 8)` (near the
+///    object middle).
+/// 4. `aligned_size = ALIGN(size, s->align); size = aligned_size;
+///    s->size = size` (:8134-8142). (`reciprocal_size` :8143 is the
+///    internal fast-division optimization — observable-inert, deferred.)
+/// 5. `order = calculate_order(size); if (order < 0) return 0`
+///    (:8144-8147).
+/// 6. `s->allocflags = __GFP_COMP` (+ GFP_DMA / GFP_DMA32 /
+///    __GFP_RECLAIMABLE per the cache flags) (:8149-8158).
+/// 7. `if (!is_kmalloc_cache(s)) s->sheaf_capacity =
+///    calculate_sheaf_capacity(s, args)` (:8164-8165).
+/// 8. `s->oo = oo_make(order, size); s->min = oo_make(get_order(size),
+///    size); return !!oo_objects(s->oo)` (:8170-8173).
+///
+/// INPUTS / PRECONDITIONS: `s->object_size`, `s->flags`, and `s->align`
+/// must be set (the cache creation `do_kmem_cache_create` sets
+/// `s->align = args->align`, `s->object_size = size`, `s->flags =
+/// kmem_cache_flags(...)` before the call, slab.c:8822-8835); `s->align`
+/// is a power of two >= 1. The baseline reads `s->ctor` for the
+/// freelist-offset branches; since `s->ctor = args->ctor` is set just
+/// before (:8829), the mirror reads `args.ctor` (equivalent). The
+/// baseline `calculate_order` reads the global slub tunables
+/// (slub_min_order/max_order/min_objects) + num_present_cpus()/
+/// nr_cpu_ids; the mirror takes them as [`OrderConfig`].
+pub fn calculate_sizes(
+    args: &KmemCacheArgs,
+    s: &mut KmemCache,
+    order_cfg: &OrderConfig,
+) -> i32 {
+    let flags = s.flags;
+    let mut size = s.object_size;
+
+    // 1. the word boundary (slub.c:8032).
+    size = align_up(size, SIZEOF_VOID_P);
+
+    // [SLUB_DEBUG :8034-8054 — the SLAB_POISON __OBJECT_POISON set/clear
+    //  (the bit is already clear → no-op) + the SLAB_RED_ZONE size bump:
+    //  DEAD, those flags are never set for the reference config.]
+
+    // 2. the bytes in actual use (slub.c:8060).
+    s.inuse = size;
+
+    // 3. the freelist-pointer offset (slub.c:8062-8095). The
+    //    slub_debug_orig_size sub-condition (slab.h:952-956):
+    //    kmem_cache_debug_flags(s, SLAB_STORE_USER) && (flags &
+    //    SLAB_KMALLOC); kmem_cache_debug_flags (slab.h:548-555) returns
+    //    s->flags & flag only if __slub_debug_enabled() — the slub_debug
+    //    static key, FALSE for the reference config (SLUB_DEBUG_ON unset,
+    //    no slub_debug=). So slub_debug_orig_size is false here; the
+    //    redzone branch additionally requires SLAB_RED_ZONE (never set).
+    let has_ctor = args.ctor.is_some();
+    let slub_debug_orig_size = false;
+    let redzone_freeptr = (flags & SLAB_RED_ZONE) != 0
+        && (s.object_size < SIZEOF_VOID_P || slub_debug_orig_size);
+    if ((flags & SLAB_TYPESAFE_BY_RCU) != 0 && !args.use_freeptr_offset)
+        || (flags & SLAB_POISON) != 0
+        || (has_ctor && !args.use_freeptr_offset)
+        || redzone_freeptr
+    {
+        // Relocate the free pointer after the object (the object grows).
+        s.offset = size;
+        size += SIZEOF_VOID_P;
+    } else if ((flags & SLAB_TYPESAFE_BY_RCU) != 0 || has_ctor)
+        && args.use_freeptr_offset
+    {
+        // The explicit freeptr offset (the RCU/ctor caches).
+        s.offset = args.freeptr_offset;
+    } else {
+        // Near the middle of the object (the common case).
+        s.offset = align_down(s.object_size / 2, SIZEOF_VOID_P);
+    }
+
+    // [SLUB_DEBUG :8097-8127 — the SLAB_STORE_USER tracking + the
+    //  SLAB_RED_ZONE left/right padding; kasan_cache_create :8111 is a
+    //  no-op (KASAN off). DEAD for the reference config.]
+
+    // 4. the object alignment (slub.c:8134-8142).
+    let aligned_size = align_up(size, s.align);
+    size = aligned_size;
+    s.size = size;
+    // [s->reciprocal_size = reciprocal_value(size) (:8143) — the internal
+    //  fast-division optimization, observable-inert; the model uses plain
+    //  division. DEFERRED.]
+
+    // 5. the slab order (slub.c:8144-8147).
+    let order = calculate_order(size, order_cfg);
+    if order < 0 {
+        return 0;
+    }
+
+    // 6. the slab-allocation gfp flags (slub.c:8149-8158).
+    s.allocflags = GFP_COMP;
+    if (flags & SLAB_CACHE_DMA) != 0 {
+        s.allocflags |= GFP_DMA;
+    }
+    if (flags & SLAB_CACHE_DMA32) != 0 {
+        s.allocflags |= GFP_DMA32;
+    }
+    if (flags & SLAB_RECLAIM_ACCOUNT) != 0 {
+        s.allocflags |= GFP_RECLAIMABLE;
+    }
+
+    // 7. the sheaf capacity (slub.c:8160-8165) — the kmalloc caches
+    //    bootstrap sheaves later (avoid recursion), so they skip this.
+    if (flags & SLAB_KMALLOC) == 0 {
+        s.sheaf_capacity = calculate_sheaf_capacity(s, args);
+    }
+
+    // 8. the order-objects (slub.c:8167-8173).
+    s.oo = KmemCacheOrderObjects::oo_make(order as u32, size);
+    s.min = KmemCacheOrderObjects::oo_make(get_order(size as u64) as u32, size);
+
+    // The success: the object count != 0.
+    (s.oo.oo_objects() != 0) as i32
 }

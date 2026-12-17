@@ -830,9 +830,25 @@
     pfn-level model) + the KmemCacheArgs + the ALIGN/ALIGN_DOWN/
     IS_ALIGNED helpers. The pins C1-C4 (the flag bit layout + the
     debug-mask + the align helpers + the args defaults); 14/14 slub
-    tests; clippy 0. NEXT within M-B.13b: calculate_sizes (the cache
-    geometry — debug-off) + the init chain kmem_cache_init + the
-    "SLUB:" line (the §3.12 decomposition).
+    tests; clippy 0.
+    M-B.13b cache geometry LANDED 2026-12-17 (src/cache.rs +
+    src/kmalloc.rs): calculate_sizes (the debug-off cache geometry —
+    the word-align / freelist-offset / align / order / allocflags /
+    sheaf / oo computation, slub.c:8020-8173) + calculate_sheaf_
+    capacity (the gates + the base formula + the kmalloc-bucket
+    adjustment) + the kmalloc bucket geometry (src/kmalloc.rs — the
+    kmalloc_info/kmalloc_size_index tables + kmalloc_size_roundup; the
+    x86-64 minalign==ARCH_KMALLOC_MINALIGN==8 no-realignment verified)
+    + the GFP constants (the reference-config gfp_types.h bits:
+    __GFP_COMP 1<<18, __GFP_DMA 1<<0, __GFP_DMA32 1<<2,
+    __GFP_RECLAIMABLE 1<<4) + the KmemCacheArgs align/ctor fields.
+    The pins K1-K3 (the bucket tables + roundup + the sheaf bucket
+    adjustment) + S1-S3 (the sheaf gates/formula/floor) + Z1-Z9
+    (calculate_sizes: common/no-sheaves/kmalloc-skip/hwcache-align/
+    order3/rcu-freeptr/ctor-freeptr/allocflags/order-failure); 32/32
+    slub tests; no_std build + clippy 0; buddy 118 + oracle 260/558
+    unaffected. NEXT within M-B.13b: the init chain kmem_cache_init +
+    the "SLUB:" line (the §3.12 decomposition).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -3412,6 +3428,45 @@ of size/config, hand-derivation-pinnable):
   boot-cache combo + the debug-mask 0x87 + the align helpers + the
   args defaults). 14/14 slub tests; no_std build + clippy 0 slub
   warnings.
+- **The cache geometry (src/cache.rs + src/kmalloc.rs — M-B.13b
+  continued)**: `calculate_sizes` (slub.c:8020-8173, the debug-off
+  reference path) — the word-align (ALIGN(object_size, 8)), the
+  inuse/offset computation (the freelist-pointer placement: the
+  RCU/poison/ctor/redzone branch → after-the-object + the word; the
+  explicit use_freeptr_offset branch; else ALIGN_DOWN(object_size/2, 8)
+  near the middle), the object align (ALIGN(size, s->align)), the slab
+  order (calculate_order), the allocflags (__GFP_COMP + the
+  DMA/DMA32/RECLAIMABLE bits), the sheaf capacity (the non-kmalloc
+  caches only), and the oo/min order-objects. `calculate_sheaf_
+  capacity` — the SLUB_TINY/debug-flags + SLAB_NO_SHEAVES/NOLEAKTRACE
+  gates → 0, the base formula (size >= PAGE_SIZE → 4 / >= 1024 → 12 /
+  >= 256 → 26 / else 60), the kmalloc-bucket adjustment
+  (struct_size_t(slab_sheaf, objects, cap) = 32 + cap*8 →
+  kmalloc_size_roundup → (size-32)/8), and the args->sheaf_capacity
+  floor. The kmalloc bucket geometry (src/kmalloc.rs) — the
+  kmalloc_info[] sizes + kmalloc_size_index[24] tables (slab_common.
+  c:888/772) + kmalloc_size_roundup (the slab_common.c:799
+  slab-bucket/page-order/edge paths); the x86-64 minalign ==
+  ARCH_KMALLOC_MINALIGN == 8 (no per-arch bucket re-alignment → a
+  kmalloc cache object_size == kmalloc_info[idx].size) verified from
+  slab_common.c:1018-1021 + the arch constants (ARCH_SLAB_MINALIGN 8,
+  no ARCH_DMA_MINALIGN override). The GFP constants (the
+  reference-config gfp_types.h enum bits — KASAN_HW_TAGS/LOCKDEP unset
+  → contiguous: __GFP_COMP 1<<18, __GFP_DMA 1<<0, __GFP_DMA32 1<<2,
+  __GFP_RECLAIMABLE 1<<4). The KmemCacheArgs gained the align + ctor
+  fields (manual Debug — the ctor fn-pointer has no Debug impl). Key
+  source-derived facts: the boot caches (SLAB_NO_SHEAVES) → sheaf 0;
+  the kmalloc caches SKIP the sheaf calc (is_kmalloc_cache gate — they
+  bootstrap sheaves later); slub_debug_orig_size false for the
+  reference config (the slub_debug static key FALSE — SLUB_DEBUG_ON
+  unset, no slub_debug=); s->align never 0 (create_boot_cache →
+  calculate_alignment, align >= ARCH_KMALLOC_MINALIGN 8). The pins
+  K1-K3 (the bucket tables + roundup + the sheaf bucket adjustment) +
+  S1-S3 (the sheaf gates/formula/floor) + Z1-Z9 (calculate_sizes:
+  common/no-sheaves/kmalloc-skip/hwcache-align/order3/rcu-freeptr/
+  ctor-freeptr/allocflags/order-failure); 32/32 slub tests (the
+  hand-derivations all passed first-run); no_std build + clippy 0;
+  buddy 118 + oracle buddy-alloc 260 / buddy-free 558 unaffected.
 
 ## Blockers / risks
 
