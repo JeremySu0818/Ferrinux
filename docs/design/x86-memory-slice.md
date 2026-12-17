@@ -482,6 +482,208 @@ primitives (free-range iteration, top-down find, alloc_range, phys_free via
 the existing `remove`) + host tests. M-B.7b: payload hard-path integration +
 boot regression gates. M-B.7c: C-oracle leg + evidence + docs + ledger.
 
+### 3.7 M-B.8 resolved analysis (2026-12-17) — the four remaining setup.c reservation flows
+
+Closes the §6 ledger item "brk/setup_data/bios/snb reservations not modeled".
+All line numbers verified against the frozen tree this session.
+
+**Call ordering (setup_arch skeleton, verified).** `setup_arch` (:884) →
+`early_reserve_memory` (:972, body :797-827): kernel image
+`memblock_reserve_kern(_text, __end_of_kernel_reserve - _text)` (:805 —
+MODELED by M-B.5c via the link.ld symbols) → `memblock_reserve(0, SZ_64K)`
+(:819 — modeled) → `early_reserve_initrd` (:821 — modeled) →
+`memblock_x86_reserve_range_setup_data` (:823) → `reserve_bios_regions`
+(:825) → `trim_snb_memory` (:826) — all four UNMODELED until M-B.8 →
+`e820__memory_setup` (:974+) → `e820_add_kernel_range` (:1030) →
+`trim_bios_range` (:1031 — modeled, M-B.5c addendum) → `early_alloc_pgt_buf`
+(:1078 → init.c:188-197, extend_brk of INIT_PGT_BUF_SIZE) → `reserve_brk`
+(:1085, comment: "Need to conclude brk, before e820__memblock_setup() ...
+could overlap with brk area") → `e820__memblock_setup` (:1089 — modeled) →
+`reserve_initrd` (:1185 — modeled M-B.5c/M-B.7) → `initmem_init` (:1203).
+
+**Flow 1 — `memblock_x86_reserve_range_setup_data` (setup.c:569-606, call
+:823).** Walks the `boot_params.hdr.setup_data` linked list; per entry
+`memblock_reserve_kern(pa_data, sizeof(*data) + data->len)` (:586);
+SETUP_INDIRECT entries additionally reserve the indirect target
+(:591-599); `early_memremap` failure → pr_warn + RETURN (not continue —
+:579-582, mirrored faithfully). Zeropage offset: hdr.setup_data =
+0x1f1 + 0x5f = **0x250** (u64, packed-unaligned; bootparam.h:73; hdr size
+123 verified by the 0x7b struct total). QEMU reachability: EXPECTED 0
+(QEMU's load path does not add setup_data entries — kexec/xen/jailhouse
+feature) → loop no-op. **Probe verifies** (decision pending capture).
+
+**Flow 2 — `reserve_bios_regions` (ebda.c:56-96, call :825).** Gate:
+`x86_platform.legacy.reserve_bios_regions` — platform-quirks.c:10-20 sets
+it 1 only for `X86_SUBARCH_PC`; the default is 0 (:14) and the subarch
+switch (:16-20) sets 1 for X86_SUBARCH_PC. `X86_SUBARCH_PC = 0`
+(bootparam.h:205); QEMU does not set hdr.hardware_subarch (zeroed
+boot_params) → EXPECTED 0 = X86_SUBARCH_PC → **gate OPEN on QEMU**
+(probe verifies; zeropage offset 0x1f1 + 0x4b = **0x23C**, u32).
+Body: `bios_start = *(u16 *)0x413 << 10` (BIOS_RAM_SIZE_KB_PTR, ebda.c:52;
+the conventional-memory-size word); clamp: `< BIOS_START_MIN (0x20000,
+ebda.c:54) || > BIOS_START_MAX (0x9f000, :55) → 0x9f000` (:79-80);
+`ebda_start = get_bios_ebda()` (bios_ebda.h:11-19: `*(u16 *)0x40E << 4`,
+0 = none); if `ebda_start >= 0x20000 && ebda_start < bios_start` →
+`bios_start = ebda_start` (:88-89); then `memblock_reserve(bios_start,
+0x100000 - bios_start)` (:92). **Boot-visible if active**: the reservation
+spans the sub-1MB area; overlap with memory region A [0x1000, 0x9fc00)
+(the e820 RAM entry ends 0x9fc00) = [bios_start, 0x9fc00) when
+bios_start < 0x9fc00 → reserved∩memory grows by that many pages. With the
+expected clamp (0x413 = 640 → 0xA0000 > 0x9f000 → 0x9f000) and a sane EBDA
+below 0x9f000, the reservation start may be pulled down to the EBDA page.
+Exact values → probe.
+
+**Flow 3 — `trim_snb_memory` (setup.c:719-751, call :826).** Gate:
+`snb_gfx_workaround_needed()` (:683-716): `early_pci_allowed()`
+(pci/early.c:54-58: `(pci_probe & (CONF1|NOEARLY)) == CONF1`; pci_probe
+default = BIOS|CONF1|CONF2|MMCONF, common.c:24-25, and the harness cmdline
+adds no pci= options → EXPECTED true) then PCI config read of bus 0 dev 2
+func 0 vendor (must be 0x8086) + device id against the SNB list
+{0x0102,0x0112,0x0122,0x0106,0x0116,0x0126,0x010a} (:687-695). QEMU q35:
+no Sandy Bridge IGD on the bus (config reads of absent devices return
+0xFFFF ≠ 0x8086) → EXPECTED false → early return, no reservations
+(probe verifies with a real 0xCF8/0xCFC read). The bad_pages[] list
+(:721-727) + the KERN_DEBUG/KERN_WARNING prints (:733, :744-745) are
+reached only when the gate is open.
+
+**Flow 4 — `reserve_brk` (setup.c:283-292, call :1085).** Mechanism:
+`_brk_start = _brk_end = __brk_base` (setup.c:78-79; vmlinux.lds.S:381-387
+.brk = 64K slop + `*(.bss..brk)`); `extend_brk` (:258-275) allocates
+upward with `BUG_ON((char *)(_brk_end + size) > __brk_limit)` (:267);
+`reserve_brk` reserves `[_brk_start, _brk_end)` via `memblock_reserve_kern`
+when non-empty, then locks the brk (`_brk_start = 0`, :291). The static
+`RESERVE_BRK` entries (setup.h:113-122/155-157; users: dmi_alloc 64K
+setup.c:74, early_pgt_alloc init.c:186) are LINKER CAPACITY declarations
+only — no code references the `__brk_*` symbols by name (verified by grep);
+head64.c:181-182 zeroes the whole .brk at entry. Runtime extend_brk
+callers before :1085: `early_alloc_pgt_buf` (init.c:188-197, called
+setup.c:1078 — the early page-table buffer, INIT_PGT_BUF_SIZE =
+16 pages with CONFIG_RANDOMIZE_MEMORY=y, init.c:176-184) and the
+`alloc_low_pages` brk fallback (init.c:148, page-table domain).
+**Slice decision (recorded)**: our payload runs NO brk mechanism in the
+slice's flow — the stub's page tables are an image-layout decision
+(M-B.6 design D4/D10, stub 6-page identity map), not extend_brk
+allocations; the baseline's brk reservation therefore has NO counterpart
+in our reserved list, and `reserve_brk` models as a NO-OP
+(`_brk_end == _brk_start`). Trigger to revisit: the page-table unit —
+when it lands, its reservation semantics (baseline: brk-reserved pgt buf;
+ours: stub image layout) must be reconciled explicitly. The baseline's
+brk CONTENTS are image-specific (vmlinux layout) — §3.4 class.
+
+**Probe (M-B.8 analysis instrument).** Payload diagnostic gated by a
+distinct `ferrinux.probe` cmdline flag (zero effect when absent — the
+meminfo/strict regression gates unchanged): prints (i) hdr.setup_data
+(zp+0x250 u64) + hdr.hardware_subarch (zp+0x23C u32); (ii) the raw
+0x40E/0x413 words (absolute physical — page 0 IS mapped: the stub's
+identity map covers [0, 4GiB), M-B.6 D4/D10) + the ebda.c arithmetic
+result (bios_start, reserve extent); (iii) the PCI 0:2.0 vendor/device
+via 0xCF8/0xCFC. Values recorded in this note's decision block below;
+the probe stays in-tree (gated) as a reusable diagnostic (future
+custom-loader work uses the same instrument).
+
+**Probe results (2026-12-17, capture `ferrinux-mb8-probe-20261217T045910Z`,
+RAN-TO-END).** Instrument: `mb8_probe` (payload, gated by `ferrinux.probe`;
+stays in-tree as a reusable diagnostic). Raw values:
+
+```
+FERRINUX-PROBE: setup_data=0x00000000 subarch=0
+FERRINUX-PROBE: bios_kb=639 ebda_seg=0x9fc0
+FERRINUX-PROBE: bios_start=0x0009f000 reserve=[0x0009f000-0xfffff] len_pages=97
+FERRINUX-PROBE: pci 0:2.0 vendor=0x8086 device=0x10d3
+```
+
+QEMU monitor `info pci` (one-off topology query, same conditions minus
+isa-debug-exit): 0:0.0 host bridge 8086:29c0 (Q35 MCH); 0:1.0 VGA
+1234:1111 (bochs); **0:2.0 Ethernet 8086:10d3 (the default NIC — e1000
+family)**; 0:1f.0 ISA 8086:2918 (ICH9); 0:1f.2 SATA 8086:2922; 0:1f.3
+SMBus 8086:2930. No PCIe root ports on bus 0.
+
+Derived facts + decisions:
+
+1. **Flow 1 (setup_data): head = 0 → no-op on QEMU** (as expected; QEMU's
+   load path adds no setup_data entries). The walk is LOADER-dependent
+   (real code for other loaders) → **decision D1: implement the full walk
+   faithfully in the payload** (setup.c:569-606 semantics: per-entry
+   `memblock_reserve_kern(pa_data, 16 + data->len)`; SETUP_INDIRECT
+   (0x80000000, arch/x86/include/uapi/asm/setup_data.h:22) reserves the
+   indirect target when `indirect->type != SETUP_INDIRECT`; failure →
+   pr_warn + RETURN — the payload's direct identity-map reads are
+   infallible, so the early_memremap-failure branch is UNMODELABLE
+   (recorded; trigger: the early_ioremap/memory-content unit — same
+   class as M-B.7 decision 4). The baseline walk has NO cycle protection
+   (loader-trusted) — mirrored faithfully, recorded. Oracle corpus
+   covers the list semantics (empty/single/chain/INDIRECT).
+2. **Flow 2 (bios): gate OPEN (subarch 0 = X86_SUBARCH_PC,
+   bootparam.h:205; quirks set at head64.c:300 — before setup_arch) →
+   ACTIVE.** Arithmetic trace (ebda.c:70-92): bios_kb 639 →
+   639<<10 = 0x9FC00 > BIOS_START_MAX 0x9f000 → **clamp 0x9F000**;
+   ebda = 0x9FC0<<4 = 0x9FC00; pull-down condition `ebda < bios_start`
+   FALSE (0x9FC00 > 0x9F000) → no pull-down. Reserve
+   **[0x9F000, 0x100000) = 97 pages**. (639-vs-640 is immaterial: both
+   clamp to 0x9F000 — 640<<10 = 0xA0000 > 0x9F000.) `set_legacy_features`
+   hook: NULL on QEMU native (recorded). memblock_reserve return
+   UNCHECKED in the baseline (:92) → payload discards (mirrors).
+   **Decision D2: implement verbatim** (gate + reads + arithmetic +
+   reserve).
+   - **Cross-validation (recorded, zone unit resolves the mechanism)**:
+     the reservation span [0x9F000, 0x100000) = pfn [159, 256) = 97
+     pages = the golden's "On node 0, zone DMA: 97 pages in unavailable
+     ranges" (§3.5). Structural: e820 RAM ends 0x9fc00 (page 159 partial
+     → memory page coverage ends pfn 158) while the BIOS reservation
+     starts at pfn 159. The 1-page/33-page ranges remain unresolved
+     (zone/memmap unit).
+   - **Boot visibility: NONE for the Memory: figures** — the reserved∩
+     memory page count is unchanged: intersection [0x9F000, 0x9fc00) is
+     the partial page 159 (`pfn_down(0x9fc00) = 159 = pfn_up(0x9F000)`
+     → 0 pages; `intersect_page_count` semantics verified). The model
+     value is reserved-LIST fidelity: future allocations (e.g. the
+     top-down free-range walk for initrd relocate) must keep
+     [0x9F000, 0x9fc00) out of region A's free part. Regression gate:
+     figures MUST NOT move.
+3. **Flow 3 (snb): gate FALSE on QEMU** — 0:2.0 exists (default NIC)
+   with vendor 0x8086 (matches) but device **0x10d3 ∉ snb_ids
+   {0x0102,0x0112,0x0122,0x0106,0x0116,0x0126,0x010a}** →
+   `snb_gfx_workaround_needed` returns false (setup.c:710-712) →
+   trim_snb_memory early-returns (:730-731), no reservations.
+   `early_pci_allowed` true by default (pci_probe = BIOS|CONF1|CONF2|
+   MMCONF, common.c:24-25; the harness cmdline adds no pci= options —
+   the pci= parsing domain is recorded, console/pci unit trigger).
+   **Decision D3: implement the gate faithfully** (PCI config read via
+   0xCF8/0xCFC — the direct.c mechanism; the SNB id list) + the
+   bad_pages[] reservation loop for gate-open hardware (5 × PAGE_SIZE
+   reservations, warn+continue control flow, :740-746). The two print
+   paths (KERN_DEBUG entry :733, KERN_WARNING failure :744-745) are
+   RECORDED deviations (no printk infrastructure in the slice — console
+   unit trigger; the prints do not affect control flow, the
+   reservations are the observable).
+4. **Flow 4 (brk): NO-OP — decision D4 recorded** (analysis above: no
+   brk mechanism in the slice's flow; the stub page tables are an
+   image-layout decision M-B.6 D4/D10; the baseline's brk contents are
+   image-specific §3.4; trigger: the page-table unit reconciles
+   reservation semantics explicitly).
+5. **Implementation positions** (payload reserved-construction, after
+   the early_reserve_initrd reservation = the baseline's :821→:823→:825→
+   :826 order; within-phase ordering is unobservable — separate-list
+   set union, the existing 64K/image order precedent). flags differ
+   (setup_data/brk use memblock_reserve_kern = MEMBLOCK_RSRV_KERN;
+   bios/snb use plain memblock_reserve) — observationally inert for the
+   slice's page counts (§3.5 recorded; the RegionList subset carries no
+   flags).
+
+**Implementation plan (after the probe confirms the gating facts).**
+Model the four flows in the payload's reservation path at their exact
+call-order positions (image/64K/initrd already there; setup_data → bios →
+snb after early_reserve_initrd; brk = recorded no-op). Expected
+boot-visible effect: the bios overlap pages in the gated `Memory:`
+reserved figure (if flow 2 is active — probe decides); flows 1/3/4
+expected no-ops (probe verifies). Oracle leg: C-oracle for the four
+frozen bodies (ebda.c:56-96 + bios_ebda.h:11-19 inline; setup.c:569-606,
+:719-751, :283-292) over a corpus spanning the probe-confirmed QEMU
+values + synthetic variations (EBDA sane/bogus/zero, setup_data list
+walk, SNB gate open). Boot level: reg + flag-2048 DIFF-PASS (reserved
+figure may move by the overlap pages — recorded; format/total/RAMDISK
+must not move).
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)
@@ -637,8 +839,7 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   absence (M-B.5d/Phase 3.2); buddy/zones/page-tables absence (Phase 3.1+
   subsequent units); NUMA single-node reduction; section-size figures
   image-specific (§3.4 caveat); boot-path sentinel differential unverified
-  (custom loader needed); brk/setup_data/bios/snb reservations not modeled
-  (M-B.5c, §3.5);
+  (custom loader needed);
   table-full drops DURING trim operations not corpus-exercised (headroom
   discipline; the table-full path itself is covered by the M-B.5a
   rangeadd scenarios).
@@ -659,3 +860,17 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   remove_split_clobber_regression). Boot level stays regression-only
   (decision 7: hard path unreachable under the fixed QEMU harness).
   Evidence `docs/evidence/mb7-initrd-relocate-20261217/`.
+- LANDED M-B.8 (2026-12-17): the four setup.c reservation flows (§3.7) —
+  setup_data walk (D1: full walk, early_memremap-failure branches
+  unmodelable/recorded), reserve_bios_regions (D2: verbatim; ACTIVE on
+  QEMU — probe: subarch 0, reserve [0x9F000,0x100000) = 97 pages = the
+  golden zone-DMA unavailable span, cross-validation recorded),
+  trim_snb_memory (D3: gate faithful — QEMU 0:2.0 = default NIC
+  8086:10d3 ∉ snb_ids → FALSE), reserve_brk (D4: recorded NO-OP — no
+  brk mechanism in the slice; trigger: page-table unit). Probe
+  instrument `mb8_probe` (ferrinux.probe-gated, stays in-tree). Boot
+  evidence: reg strict DIFF-PASS (zero emission) + flag-2048 content
+  DIFF-PASS; Memory: figures moved only via image growth (§3.4 class —
+  the BIOS reservation adds 0 pages to reserved∩memory, verified).
+  Evidence `docs/evidence/mb8-reservation-flows-20261217/`; C-oracle
+  leg = M-B.8 addendum (pending).

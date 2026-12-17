@@ -299,6 +299,32 @@ unsafe fn inb_masked(port: u16) -> u8 {
     v
 }
 
+// M-B.8 probe port helpers (design §3.7): the PCI config mechanism
+// (arch/x86/pci/direct.c pci_conf1_read :20-40 — outl(PCI_CONF1_ADDRESS)
+// to 0xCF8 + inw/inb from 0xCFC; QEMU's PCI config handler supports
+// word/dword accesses — the serial-model size==1 assert above is
+// device-specific, NOT a QEMU-wide rule). Named-register pattern per
+// outb's note.
+unsafe fn outl(port: u16, val: u32) {
+    asm!(
+        "out dx, eax",
+        in("dx") port,
+        in("eax") val,
+        options(nostack, preserves_flags),
+    );
+}
+
+unsafe fn inw(port: u16) -> u16 {
+    let v: u16;
+    asm!(
+        "in ax, dx",
+        in("dx") port,
+        out("ax") v,
+        options(nostack, preserves_flags),
+    );
+    v
+}
+
 // ---- 16550 serial console (COM1) ----
 
 fn serial_init() {
@@ -375,6 +401,13 @@ const ZP_HDR_RAMDISK_IMAGE: usize = 0x218;
 const ZP_HDR_RAMDISK_SIZE: usize = 0x21c;
 const ZP_EXT_RAMDISK_IMAGE: usize = 0x0c0;
 const ZP_EXT_RAMDISK_SIZE: usize = 0x0c4;
+
+// M-B.8 probe (design §3.7): hdr.hardware_subarch (0x1f1 + 0x4b = 0x23C,
+// __u32, bootparam.h:69; X86_SUBARCH_PC = 0 gates reserve_bios_regions via
+// platform-quirks.c:16-20) and hdr.setup_data (0x1f1 + 0x5f = 0x250,
+// __u64 packed-unaligned, bootparam.h:73; the setup_data walk head).
+const ZP_HDR_HARDWARE_SUBARCH: usize = 0x23C;
+const ZP_HDR_SETUP_DATA: usize = 0x250;
 
 // M-B.5c: payload-image geometry symbols (defined in link.ld as address
 // assignments; they do not alter the layout). Read via extern "C" for the
@@ -733,6 +766,223 @@ fn panic_model_no_ramdisk_room(ramdisk_size: u64) -> ! {
     }
 }
 
+// ---------------------------------------------------------------------------
+// M-B.8: the four setup.c reservation flows (design §3.7, decisions D1-D4).
+// Probe-verified QEMU facts (capture ferrinux-mb8-probe-20261217T045910Z):
+// setup_data head = 0; hardware_subarch = 0 (X86_SUBARCH_PC → bios gate
+// OPEN); bios_kb = 639, ebda_seg = 0x9FC0 → reserve [0x9F000, 0x100000);
+// PCI 0:2.0 = 8086:10d3 (default NIC) ∉ snb_ids → snb gate FALSE.
+// ---------------------------------------------------------------------------
+
+/// `memblock_x86_reserve_range_setup_data` (setup.c:569-606, call :823) —
+/// decision D1: the full walk, faithfully. Per entry: reserve
+/// `[pa_data, pa_data + 16 + data->len)` (the baseline's
+/// `memblock_reserve_kern(pa_data, sizeof(*data) + data->len)`, :586 —
+/// return UNCHECKED, mirrored); SETUP_INDIRECT (0x80000000,
+/// arch/x86/include/uapi/asm/setup_data.h:22) entries additionally
+/// reserve the indirect target when `indirect->type != SETUP_INDIRECT`
+/// (:591-599; struct setup_indirect: u32 type, u32 reserved, u64 len,
+/// u64 addr — setup_data.h:38-43). The baseline's early_memremap failure
+/// branches (pr_warn + RETURN, :579-582/:594-597) are UNMODELABLE: the
+/// payload's direct identity-map reads are infallible (recorded; trigger:
+/// the early_ioremap/memory-content unit — M-B.7 decision-4 class). The
+/// baseline walk has NO cycle protection (loader-trusted) — mirrored.
+/// QEMU: head = 0 → no iterations (probe).
+fn mb8_reserve_setup_data(zp: usize, reserved: &mut memblock::RegionList) {
+    // SAFETY: zeropage + identity-mapped physical reads (stub map covers
+    // [0, 4GiB), M-B.6 D4/D10); single-threaded early boot.
+    unsafe {
+        let mut pa_data = rd64(zp + ZP_HDR_SETUP_DATA);
+        while pa_data != 0 {
+            let next = rd64(pa_data as usize);
+            let dtype = rd32(pa_data as usize + 8);
+            let dlen = rd32(pa_data as usize + 12);
+            let _ = reserved.add(pa_data, 16u64.wrapping_add(dlen as u64));
+            if dtype == SETUP_INDIRECT_TYPE {
+                // setup_indirect at pa_data + sizeof(struct setup_data)
+                let ind_type = rd32(pa_data as usize + 16);
+                let ind_len = rd64(pa_data as usize + 24);
+                let ind_addr = rd64(pa_data as usize + 32);
+                if ind_type != SETUP_INDIRECT_TYPE {
+                    let _ = reserved.add(ind_addr, ind_len);
+                }
+            }
+            pa_data = next;
+        }
+    }
+}
+
+/// SETUP_INDIRECT flag (arch/x86/include/uapi/asm/setup_data.h:22).
+const SETUP_INDIRECT_TYPE: u32 = 1 << 31;
+
+/// `reserve_bios_regions` (ebda.c:56-96, call :825) — decision D2: gate +
+/// arithmetic verbatim. Gate: `x86_platform.legacy.reserve_bios_regions`
+/// — set to 1 ONLY for X86_SUBARCH_PC (= 0, bootparam.h:205) by
+/// x86_early_init_platform_quirks (platform-quirks.c:14-20, called
+/// head64.c:300 — before setup_arch); every other subarch leaves it 0.
+/// The `set_legacy_features` platform hook is NULL on QEMU native
+/// (recorded). Body: bios_start = *(u16 *)0x413 << 10 (BIOS_RAM_SIZE_KB,
+/// ebda.c:52); clamp outside [BIOS_START_MIN 0x20000, BIOS_START_MAX
+/// 0x9f000] (ebda.c:54-55/79-80) → 0x9f000; ebda_start = *(u16 *)0x40E
+/// << 4 (bios_ebda.h:11-19); pull-down when `ebda >= 0x20000 && ebda <
+/// bios_start` (ebda.c:88-89); `memblock_reserve(bios_start, 0x100000 -
+/// bios_start)` (:92 — return UNCHECKED, mirrored). QEMU (probe):
+/// [0x9F000, 0x100000) = 97 pages — the same page span as the golden
+/// zone-DMA unavailable count (§3.7 cross-validation). Boot-visible
+/// Memory: figures: NONE (the reserved∩memory intersection is the
+/// partial page 159 → 0 pages; §3.7 decision 2).
+fn mb8_reserve_bios_regions(zp: usize, reserved: &mut memblock::RegionList) {
+    // SAFETY: zeropage read + absolute physical reads of 0x40E/0x413
+    // (page 0 within the stub identity map, M-B.6 D4/D10).
+    let gate_open = unsafe { rd32(zp + ZP_HDR_HARDWARE_SUBARCH) == 0 };
+    if !gate_open {
+        return;
+    }
+    unsafe {
+        let mut bios_start = (rd16(0x413) as u32) << 10;
+        if bios_start < 0x20000 || bios_start > 0x9f000 {
+            bios_start = 0x9f000;
+        }
+        let ebda = (rd16(0x40e) as u32) << 4;
+        if ebda >= 0x20000 && ebda < bios_start {
+            bios_start = ebda;
+        }
+        let _ = reserved.add(bios_start as u64, 0x100000u64 - bios_start as u64);
+    }
+}
+
+/// `trim_snb_memory` (setup.c:719-751, call :826) — decision D3: gate
+/// faithful + the bad_pages loop for gate-open hardware. Gate:
+/// `snb_gfx_workaround_needed()` (:683-716): `early_pci_allowed()`
+/// (pci/early.c:54-58 — pci_probe default BIOS|CONF1|CONF2|MMCONF,
+/// common.c:24-25; the harness adds no pci= options → constant true;
+/// the pci= parsing domain recorded) AND PCI 0:2.0 func 0 vendor
+/// == 0x8086 AND device ∈ snb_ids (:687-695, :704-712). QEMU (probe +
+/// monitor info pci): 0:2.0 = default NIC 8086:10d3 ∉ snb_ids → gate
+/// FALSE → early return, no reservations. Gate-open path: reserve each
+/// of bad_pages[] (:721-727) with PAGE_SIZE; the baseline checks each
+/// memblock_reserve return and KERN_WARNINGs on failure, CONTINUING
+/// (:743-746) — the payload discards (no printk infrastructure; the
+/// warning does not affect control flow — recorded deviation, console
+/// unit trigger). The KERN_DEBUG entry print (:733) likewise recorded.
+/// PCI config mechanism: direct.c pci_conf1_read (:20-40) — 0xCF8
+/// address write + 0xCFC data read (word accesses for vendor/device,
+/// mirroring read_pci_config_16's inw form).
+const SNB_IDS: [u16; 7] = [
+    0x0102, 0x0112, 0x0122, 0x0106, 0x0116, 0x0126, 0x010a,
+];
+const SNB_BAD_PAGES: [u64; 5] = [
+    0x20050000,
+    0x20110000,
+    0x20130000,
+    0x20138000,
+    0x40004000,
+];
+
+fn mb8_trim_snb_memory(reserved: &mut memblock::RegionList) {
+    // SAFETY: PCI config ports (0xCF8/0xCFC — QEMU supports word/dword
+    // config accesses; the serial-model size==1 assert is device-
+    // specific). Single-threaded early boot.
+    unsafe {
+        // address = 0x80000000 | bus<<16 | slot<<11 | fn<<8 | reg
+        // (direct.c form; bus 0, slot 2, fn 0, reg 0).
+        outl(0xcf8, 0x80000000 | (2u32 << 11));
+        let vendor = inw(0xcfc);
+        let device = inw(0xcfc + 2);
+        if vendor != 0x8086 {
+            return;
+        }
+        if !SNB_IDS.contains(&device) {
+            return;
+        }
+        for &page in SNB_BAD_PAGES.iter() {
+            let _ = reserved.add(page, memblock::PAGE_SIZE);
+        }
+    }
+}
+
+/// M-B.8 analysis probe (design §3.7): emits the RAW gating facts for the
+/// four setup.c reservation flows (setup_data walk, reserve_bios_regions,
+/// trim_snb_memory, reserve_brk) so the model decisions are evidence-based:
+///   (i)   hdr.setup_data (zp+0x250) + hdr.hardware_subarch (zp+0x23C);
+///   (ii)  the firmware words 0x40E (EBDA segment) / 0x413 (conventional
+///         memory KB) — absolute physical addresses (page 0 IS mapped: the
+///         stub identity map covers [0, 4GiB), M-B.6 D4/D10) — plus the
+///         ebda.c:70-92 arithmetic result (bios_start + reserve extent);
+///   (iii) PCI bus0 dev2 func0 vendor/device via 0xCF8/0xCFC (the
+///         snb_gfx_workaround_needed read, setup.c:704-710).
+/// Gated by the distinctive `ferrinux.probe` cmdline flag — zero effect
+/// when absent (the meminfo + strict-protocol regression gates are
+/// unchanged). Stays in-tree as a reusable diagnostic (future
+/// custom-loader work uses the same instrument). Harness artifact, NOT
+/// baseline protocol (same documented-deviation class as the MB5A marker).
+fn mb8_probe(zp: usize) {
+    if !cmdline_has(zp, b"ferrinux.probe") {
+        return;
+    }
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor; zp is the 4096-byte zeropage constructed by setup.S;
+    // 0x40E/0x413 within the stub identity map; PCI config ports per
+    // the direct.c mechanism cited on outl/inw.
+    unsafe {
+        let setup_data = rd64(zp + ZP_HDR_SETUP_DATA);
+        let subarch = rd32(zp + ZP_HDR_HARDWARE_SUBARCH);
+
+        let ebda_seg = rd16(0x40e);
+        let bios_kb = rd16(0x413);
+        // ebda.c:70-92 arithmetic (baseline `unsigned int` = u32):
+        // bios_start = kb << 10; clamp [BIOS_START_MIN, BIOS_START_MAX];
+        // EBDA pull-down when sane and below.
+        let mut bios_start = (bios_kb as u32) << 10;
+        if bios_start < 0x20000 || bios_start > 0x9f000 {
+            bios_start = 0x9f000; // BIOS_START_MAX (ebda.c:55)
+        }
+        let ebda = (ebda_seg as u32) << 4; // bios_ebda.h:11-19
+        if ebda >= 0x20000 && ebda < bios_start {
+            bios_start = ebda; // ebda.c:88-89
+        }
+
+        // PCI 0:2.0 config space (direct.c pci_conf1_read :20-40 form:
+        // address = 0x80000000 | bus<<16 | slot<<11 | fn<<8 | reg;
+        // vendor at reg 0, device at reg 2 — the snb gate reads both).
+        outl(0xcf8, 0x80000000 | (2u32 << 11));
+        let vendor = inw(0xcfc);
+        let device = inw(0xcfc + 2);
+
+        record(|co| {
+            co.bytes(b"FERRINUX-PROBE: setup_data=");
+            co.hash010llx(setup_data);
+            co.bytes(b" subarch=");
+            co.dec_width(subarch as u64, 0);
+            co.bytes(b"\n");
+        });
+        record(|co| {
+            co.bytes(b"FERRINUX-PROBE: bios_kb=");
+            co.dec_width(bios_kb as u64, 0);
+            co.bytes(b" ebda_seg=");
+            co.bytes(b"0x");
+            co.hex(ebda_seg as u64, 4);
+            co.bytes(b"\n");
+        });
+        record(|co| {
+            co.bytes(b"FERRINUX-PROBE: bios_start=");
+            co.hash010llx(bios_start as u64);
+            co.bytes(b" reserve=[0x");
+            co.hash010llx(bios_start as u64);
+            co.bytes(b"-0xfffff] len_pages=");
+            co.dec_width((0x100000u64 - bios_start as u64) >> 12, 0);
+            co.bytes(b"\n");
+        });
+        record(|co| {
+            co.bytes(b"FERRINUX-PROBE: pci 0:2.0 vendor=0x");
+            co.hex(vendor as u64, 4);
+            co.bytes(b" device=0x");
+            co.hex(device as u64, 4);
+            co.bytes(b"\n");
+        });
+    }
+}
+
 /// M-B.5c body (see the section header). Called from rust_main after the
 /// early protocol output; a no-op without the `ferrinux.meminfo` flag (the
 /// M-B.3/M-B.5a/M-B.5b boots are the regression gate).
@@ -771,6 +1021,23 @@ fn mb5c_memory_accounting(zp: usize) {
         if has_initrd {
             let _ = reserved.add(ramdisk_image, ramdisk_end - ramdisk_image);
         }
+
+        // --- M-B.8: the remaining early_reserve_memory flows (baseline
+        // call order :823 → :825 → :826; design §3.7 decisions D1-D3).
+        // Within-phase ordering is unobservable (separate-list set
+        // union; the 64K/image order precedent above). flags differ
+        // (setup_data uses memblock_reserve_kern = MEMBLOCK_RSRV_KERN;
+        // bios/snb plain memblock_reserve) — observationally inert for
+        // the slice's page counts (§3.5 recorded; the RegionList subset
+        // carries no flags).
+        mb8_reserve_setup_data(zp, reserved);
+        mb8_reserve_bios_regions(zp, reserved);
+        mb8_trim_snb_memory(reserved);
+        // reserve_brk (setup.c:1085 → :283-292): recorded NO-OP — the
+        // slice's flow has no brk mechanism (design §3.7 decision D4;
+        // the stub page tables are an image-layout decision M-B.6
+        // D4/D10; trigger: the page-table unit reconciles reservation
+        // semantics explicitly).
 
         // --- trim_bios_range (setup.c:1031, BEFORE ingestion) ---
         let kernel_table = &mut *core::ptr::addr_of_mut!(MB5A_KERNEL_TABLE);
@@ -1097,6 +1364,11 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // output; a no-op without the flag, so the M-B.3/M-B.5a/M-B.5b boots
     // (strict protocol DIFF-PASS) are the regression gate.
     mb5c_memory_accounting(zp);
+
+    // M-B.8 analysis probe (gated by ferrinux.probe; design §3.7): the
+    // raw gating facts for the four setup.c reservation flows. Independent
+    // of the meminfo flag (separate diagnostic gate).
+    mb8_probe(zp);
 
     // Completion marker — harness artifact, NOT baseline protocol
     // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;

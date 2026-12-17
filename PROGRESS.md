@@ -75,10 +75,23 @@
   two-phase port of memblock_isolate_range/remove_region +
   remove_split_clobber_regression test; remove now Result; crate 41
   tests, workspace 80 green). Evidence
-  docs/evidence/mb7-initrd-relocate-20261217/. NEXT: Phase 3.1
-  remainders — zone/memmap unit (Initmem/zone-unavailable emission),
-  brk/setup_data/bios/snb reservations (§3.5/§6); M-B.5d IDT at
-  Phase 3.2.
+  docs/evidence/mb7-initrd-relocate-20261217/.
+  **M-B.8 DONE 2026-12-17 (the four setup.c reservation flows)**:
+  design §3.7 (line-verified call graph) + `mb8_probe` instrument
+  (ferrinux.probe-gated) probe-verified the QEMU gating facts (setup_data
+  head 0; subarch 0 = X86_SUBARCH_PC → bios gate OPEN; bios_kb 639 +
+  ebda_seg 0x9FC0 → reserve [0x9F000,0x100000) = 97 pages = the golden
+  zone-DMA unavailable span — cross-validation; PCI 0:2.0 = default NIC
+  8086:10d3 ∉ snb_ids → snb gate FALSE) + payload implementation
+  (D1-D4: setup_data full walk / bios verbatim / snb gate + bad_pages /
+  brk recorded no-op). Boot evidence: reg strict DIFF-PASS (zero
+  emission) + flag-2048 content DIFF-PASS; Memory: figures moved only
+  via image growth (§3.4 class; the BIOS reservation adds 0 pages to
+  reserved∩memory — verified). Evidence
+  docs/evidence/mb8-reservation-flows-20261217/. NEXT: M-B.8 addendum
+  (C-oracle leg — synthetic variations), then Phase 3.1 remainder —
+  zone/memmap unit (Initmem/zone-unavailable emission, §3.5); M-B.5d
+  IDT at Phase 3.2.
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -105,7 +118,8 @@
      C-oracle leg DONE (addendum); M-B.5d IDT bridge (decision recorded:
      deferred to Phase 3.2). M-B.5c future work: relocate_initrd branch
      DONE (M-B.7a/b/c — C-oracle DIFF-PASS + remove() defect fixed);
-     brk/setup_data/bios/snb reservations; zone-unavailable/Initmem
+     brk/setup_data/bios/snb reservations DONE (M-B.8 — probe-verified
+     + implemented; C-oracle addendum pending); zone-unavailable/Initmem
      emission with the zone unit.
   2. Image milestone (M-B.6) **DONE**: design note (M-B.6a) + pipeline
      (M-B.6b) + formal verification (M-B.6c — DIFF-PASS ×5 boots
@@ -116,11 +130,12 @@
      primitives + tests), M-B.7b (payload integration + boot
      regression gates: easy-path DIFF-PASS x2), M-B.7c (C-oracle leg =
      the hard-path differential evidence: 18 scenarios DIFF-PASS;
-     caught + fixed the RegionList::remove clobber defect). Then the
-     remaining Phase 3.1 memory-slice items: zone/memmap unit
-     (Initmem/zone-unavailable emission), brk/setup_data/bios/snb
-     reservations (docs/design/x86-memory-slice.md §3.5/§3.6/§6);
-     M-B.5d IDT bridge at Phase 3.2. Units beyond these
+     caught + fixed the RegionList::remove clobber defect); M-B.8
+     (the four setup.c reservation flows — probe-verified QEMU facts +
+     implemented; reg/flag DIFF-PASS; C-oracle addendum pending). Then
+     the remaining Phase 3.1 memory-slice items: zone/memmap unit
+     (Initmem/zone-unavailable emission, §3.5 — the 1/33-page ranges
+     unresolved there); M-B.5d IDT bridge at Phase 3.2. Units beyond these
      (console/earlycon, ACPI, …) are NOT yet designed — derive from
      baseline analysis per the mission rule before starting.
   4. Phase 1 remainder (later, when needed): cross-arch build feasibility
@@ -1139,6 +1154,80 @@ citation fixes), M-B.7c (oracle + defect fix + evidence).
   custom loader trigger recorded); copy_from_early_mem content
   movement (decision 4); the real panic path (decision 5 — M-B.5d
   trigger); universal equivalence (finite tests).
+
+### 2026-12-17 — M-B.8: the four setup.c reservation flows (probe-verified + implemented)
+
+Closes the §6 ledger item "brk/setup_data/bios/snb reservations not
+modeled". Design note §3.7 (line-verified call graph + probe results +
+decisions D1-D5). Commit: M-B.8 main (this entry); C-oracle leg =
+M-B.8 addendum (pending, M-B.5c pattern).
+
+- **Analysis (§3.7)**: setup_arch skeleton verified — early_reserve_memory
+  (:972 → :805 image [modeled] → :819 64K [modeled] → :821
+  early_reserve_initrd [modeled] → :823 setup_data → :825 bios → :826
+  snb) → e820__memory_setup → e820_add_kernel_range :1030 → trim_bios_range
+  :1031 [modeled] → early_alloc_pgt_buf :1078 → reserve_brk :1085 →
+  e820__memblock_setup :1089 [modeled] → reserve_initrd :1185 [modeled] →
+  initmem_init :1203. RESERVE_BRK mechanism decoded: static entries are
+  LINKER CAPACITY declarations only (no code references __brk_* by name —
+  grep-verified; head64.c:181-182 zeroes .brk); runtime extend_brk
+  callers before :1085 = early_alloc_pgt_buf (init.c:188-197) +
+  alloc_low_pages fallback (init.c:148) — page-table domain.
+  reserve_bios_regions gate decoded: platform-quirks.c:14-20 sets it 1
+  ONLY for X86_SUBARCH_PC (= 0, bootparam.h:205), at head64.c:300
+  (before setup_arch). snb gate: early_pci_allowed true by default
+  (pci_probe common.c:24-25, no pci= options in the harness) + PCI 0:2.0
+  vendor/device check (setup.c:683-716).
+- **Probe instrument (`mb8_probe`, gated `ferrinux.probe`, stays
+  in-tree)**: raw gating facts in ONE boot — setup_data head,
+  hardware_subarch, 0x40E/0x413 firmware words + the ebda.c arithmetic
+  result, PCI 0:2.0 vendor/device (0xCF8/0xCFC — new outl/inw helpers,
+  direct.c mechanism cited). Two captures (pre-implementation + final
+  image): values IDENTICAL (image-independent firmware facts).
+  QEMU monitor `info pci` one-off: 0:2.0 = Ethernet 8086:10d3 (the
+  default NIC — e1000 family); full bus-0 topology captured.
+- **Probe values → decisions**: setup_data head 0 → flow 1 no-op on
+  QEMU (D1: full walk implemented — loader-dependent real code;
+  early_memremap-failure branches unmodelable/recorded, trigger =
+  early_ioremap unit; no cycle protection — loader-trusted, mirrored).
+  subarch 0 → bios gate OPEN (D2: verbatim) — bios_kb 639 → 639<<10 =
+  0x9FC00 > BIOS_START_MAX → clamp 0x9F000; ebda 0x9FC0<<4 = 0x9FC00
+  NOT < bios_start → no pull-down; reserve [0x9F000, 0x100000) = 97
+  pages. **Cross-validation**: that span = pfn [159, 256) = the golden
+  "zone DMA: 97 pages in unavailable ranges" (§3.5's open 97 — the
+  structural explanation: e820 RAM ends 0x9fc00 (page 159 partial →
+  memory page coverage ends pfn 158), BIOS reservation starts pfn 159;
+  the zone mechanism itself = zone unit). snb: 0x10d3 ∉ snb_ids → gate
+  FALSE (D3: gate + bad_pages loop implemented for gate-open hardware;
+  print paths recorded — no printk infrastructure, no control-flow
+  effect). brk: D4 recorded NO-OP (no brk mechanism in the slice; the
+  stub page tables = image layout M-B.6 D4/D10; trigger = page-table
+  unit).
+- **Boot visibility verified, as predicted**: the BIOS reservation adds
+  0 pages to reserved∩memory (intersection [0x9F000, 0x9fc00) = partial
+  page 159: pfn_down(0x9fc00) = 159 = pfn_up(0x9F000); intersect_page_count
+  semantics). The mb8 flag-2048 figures moved vs mb7b (code 20K→27K,
+  reserved 144K→152K) PURELY from image growth (§3.4 class). Model
+  value of flow 2 = reserved-LIST fidelity (future allocations keep
+  [0x9F000, 0x9fc00) out of region A's free part).
+- **Boots** (final image 17b9cd40...290e, round-trip gate passes):
+  ferrinux-mb8-reg strict DIFF-PASS (conditions 7/7, 14 protocol lines
+  byte-exact, ZERO emission — flows are meminfo-gated) +
+  ferrinux-mb8-flag-2048 content DIFF-PASS (RAMDISK/format/total/
+  invariant) + probe captures ×2 RAN-TO-END. Workspace tests green
+  (payload crate unchanged test-wise; memblock 41 + workspace 80 from
+  M-B.7c stand).
+- **Evidence** `docs/evidence/mb8-reservation-flows-20261217/`: probe
+  captures ×2 + metas, monitor info-pci capture, boot-compare-report
+  (strict), meminfo-compare-m2048, README; goldens
+  tests/golden/ferrinux-mb8-{reg,flag-2048}.log{,.meta}. Design §6
+  ledger updated (brk/setup_data/bios/snb → LANDED M-B.8); status-map
+  arch updated.
+- **Not claimed**: the C-oracle differential leg (M-B.8 addendum
+  pending — synthetic variations: snb gate open, setup_data chains,
+  bios edge cases); the early_memremap-failure branches; the SNB print
+  paths; reserve_brk with a real brk mechanism; universal equivalence
+  (finite tests).
 
 ## Blockers / risks
 
