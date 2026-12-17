@@ -1846,6 +1846,182 @@ fn mb9_zone_cluster(memory: &memblock::RegionList, model: &Mb9ZoneModel) {
 }
 
 // ===========================================================================
+// M-B.14: the vfs-caches-early window (opt-in, ferrinux.meminfo)
+// ===========================================================================
+//
+// Design note docs/design/x86-memory-slice.md §3.17 (M-B.14a). The
+// Dentry/Inode-cache hash prints (vfs_caches_init_early —
+// init/main.c:1059, BETWEEN mm_core_init_early (:1023 —
+// calc_nr_kernel_pages :1856 — the sizing input) and mm_core_init
+// (:1062 — the zonelist window); golden m2048 0.063086/0.063349).
+// Position: after the mb9 zone cluster (the Initmem/unavailable
+// window), before the mb10 zonelist cluster.
+//
+// The chain: dcache_init_early (fs/dcache.c:3494-3516 — scale 13,
+// low 2) + inode_init_early (fs/inode.c:2654-2672 — scale 14, low 0)
+// → alloc_large_system_hash (mm/mm_init.c:2307-2407 — the auto-sizing
+// + the memblock_alloc(size, SMP_CACHE_BYTES=64) + the print). The
+// hashdist gate (NUMA single node — fixup_hashdist mm_init.c:671-675 —
+// false → the early path runs; the late dcache_init/inode_init return
+// — recorded). The side effect: the +3MB memblock reservation (the
+// design §3.17 DECISION — modeled: the reserved list grows; the
+// reported figures narrow toward the golden; the HARD checks
+// unaffected).
+
+/// `calc_nr_kernel_pages` (mm_init.c:1253-1275) — the free-memblock
+/// page counts (the alloc_large_system_hash sizing input). The
+/// x86_64 no-HIGHMEM reduction: nr_all ≡ nr_kernel (the clamp
+/// :1268-1271 #ifdef HIGHMEM dead). PFN_UP/PFN_DOWN (page.h): the
+/// byte-range → pfn range. Returns (nr_all_pages, nr_kernel_pages).
+fn mb14_nr_kernel_pages(
+    memory: &memblock::RegionList,
+    reserved: &memblock::RegionList,
+) -> (u64, u64) {
+    let mut nr_all_pages = 0u64;
+    let mut nr_kernel_pages = 0u64;
+    for (start, end) in buddy::FreeRangeWalk::new(memory, reserved) {
+        // PFN_UP(start_addr) / PFN_DOWN(end_addr) (:1263-1264).
+        let start_pfn = start.div_ceil(4096);
+        let end_pfn = end / 4096;
+        if start_pfn < end_pfn {
+            nr_all_pages += end_pfn - start_pfn;
+            nr_kernel_pages += end_pfn - start_pfn;
+        }
+    }
+    (nr_all_pages, nr_kernel_pages)
+}
+
+/// `roundup_pow_of_two` (log2.h — the roundup form): the smallest
+/// power of two >= x (x >= 1 — the corpus sizing never hits 0; the
+/// x <= 1 → 1 guard for fidelity).
+fn mb14_roundup_pow_of_two(x: u64) -> u64 {
+    if x <= 1 {
+        1
+    } else {
+        1u64 << (64 - (x - 1).leading_zeros())
+    }
+}
+
+/// `ilog2` (log2.h — the variable form, __ilog2_u64): floor(log2(x))
+/// for x >= 1 (fls64(x) - 1 — the MSB position).
+fn mb14_ilog2(x: u64) -> u32 {
+    slub::geometry::fls64(x) - 1
+}
+
+/// `get_order` (asm-generic/getorder.h:41-47 — the non-constant
+/// form): `size--; size >>= PAGE_SHIFT; return fls64(size)`.
+fn mb14_get_order(size: u64) -> u32 {
+    slub::geometry::fls64((size - 1) >> 12)
+}
+
+/// The alloc_large_system_hash sizing (mm_init.c:2325-2371) — the
+/// corpus call shape: numentries = 0 (auto), bucketsize = 8
+/// (hlist_bl_head/hlist_head), scale 13 (dentry) / 14 (inode),
+/// low_limit 2 (dentry) / 0 (inode), high_limit = 0 (the max
+/// derivation + the adapt-scale gate). Returns (log2qty, size).
+fn mb14_hash_sizing(
+    nr_kernel_pages: u64,
+    nr_all_pages: u64,
+    scale_in: u32,
+    low_limit: u64,
+) -> (u32, u64) {
+    // :2325-2331 — the auto-sizing: numentries = nr_kernel_pages;
+    // round_up(…, SZ_1M/PAGE_SIZE = 256) (PAGE_SIZE < SZ_1M).
+    let mut numentries = nr_kernel_pages.div_ceil(256) * 256;
+    // :2333-2341 — the adapt-scale loop (high_limit = 0):
+    // ADAPT_SCALE_NPAGES = (64G >> PAGE_SHIFT) = 16M; the corpus
+    // sizes' numentries <= ~1M < 16M → NO iterations (the loop
+    // modeled faithfully — the corpus never scales past 14).
+    let mut scale = scale_in;
+    let mut adapt: u64 = (64 << 30) >> 12;
+    while adapt < numentries {
+        adapt <<= 2; // ADAPT_SCALE_SHIFT
+        scale += 1;
+    }
+    // :2344-2347 — the scale shift (1 bucket per 2^scale bytes).
+    if scale > 12 {
+        numentries >>= scale - 12;
+    } else {
+        numentries <<= 12 - scale;
+    }
+    // :2349-2350 — the low floor (numentries * bucketsize < PAGE_SIZE).
+    if numentries * 8 < 4096 {
+        numentries = 4096 / 8;
+    }
+    // :2352 — roundup_pow_of_two.
+    numentries = mb14_roundup_pow_of_two(numentries);
+    // :2355-2359 — max (high = 0 → (nr_all_pages << 12) >> 4 / 8 =
+    // nr_all_pages × 32; min(…, 0x80000000)).
+    let max = (((nr_all_pages << 12) >> 4) / 8).min(0x8000_0000);
+    // :2361-2364 — the low/high clamps.
+    if numentries < low_limit {
+        numentries = low_limit;
+    }
+    if numentries > max {
+        numentries = max;
+    }
+    // :2366 — log2qty = ilog2(numentries) (numentries >= 1 — the
+    // corpus sizes; the low_limit 2 / the floor 512 keep it >= 1).
+    let log2qty = mb14_ilog2(numentries);
+    // :2371 — size = bucketsize << log2qty (bucketsize = 8).
+    let size = 8u64 << log2qty;
+    (log2qty, size)
+}
+
+/// The vfs-caches-early window (design §3.17): the Dentry/Inode hash
+/// prints + the memblock reservations. The baseline order:
+/// dcache_init_early (dcache.c:3494-3516) THEN inode_init_early
+/// (inode.c:2654-2672) — the print order dentry-then-inode (golden
+/// 0.063086 < 0.063349). The memblock_alloc (HASH_EARLY|HASH_ZERO —
+/// :2372-2374 — memblock_alloc(size, SMP_CACHE_BYTES=64); the
+/// position within the free ranges — unobservable beyond the totals,
+/// the top-down slice shape (M-B.7 precedent — recorded). The
+/// failure → panic("Failed to allocate %s hash table\n") (:2394-2395)
+/// — fail-loud model.
+fn mb14_vfs_caches_early(memory: &memblock::RegionList, reserved: &mut memblock::RegionList) {
+    let (nr_all_pages, nr_kernel_pages) = mb14_nr_kernel_pages(memory, reserved);
+
+    // --- dcache_init_early (dcache.c:3494-3516): scale 13, low 2.
+    let (d_log2, d_size) = mb14_hash_sizing(nr_kernel_pages, nr_all_pages, 13, 2);
+    let d_entries = 1u64 << d_log2; // :2398 — 1UL << log2qty (%ld).
+    let d_order = mb14_get_order(d_size); // :2398 — get_order(size) (%d).
+    // :2372-2374 — memblock_alloc(d_size, SMP_CACHE_BYTES = 64).
+    let bound = memblock::alloc::highest_region_end(memory);
+    if memblock::alloc::alloc_range(memory, reserved, d_size, 64, 0, bound) == 0 {
+        panic!("Failed to allocate Dentry cache hash table");
+    }
+    record(|co| {
+        co.bytes(b"Dentry cache hash table entries: ");
+        co.dec_width(d_entries, 0); // %ld (positive — unsigned digits identical).
+        co.bytes(b" (order: ");
+        co.dec_width(d_order as u64, 0); // %d.
+        co.bytes(b", ");
+        co.dec_width(d_size, 0); // %lu.
+        co.bytes(b" bytes, linear)"); // %s — virt = false (memblock).
+    });
+
+    // --- inode_init_early (inode.c:2654-2672): scale 14, low 0.
+    let (i_log2, i_size) = mb14_hash_sizing(nr_kernel_pages, nr_all_pages, 14, 0);
+    let i_entries = 1u64 << i_log2;
+    let i_order = mb14_get_order(i_size);
+    if memblock::alloc::alloc_range(memory, reserved, i_size, 64, 0, bound) == 0 {
+        panic!("Failed to allocate Inode-cache hash table");
+    }
+    record(|co| {
+        co.bytes(b"Inode-cache hash table entries: ");
+        co.dec_width(i_entries, 0);
+        co.bytes(b" (order: ");
+        co.dec_width(i_order as u64, 0);
+        co.bytes(b", ");
+        co.dec_width(i_size, 0);
+        co.bytes(b" bytes, linear)");
+    });
+    // The shift/mask side effects (dcache.c:3512/3514 — d_hash_shift =
+    // 32 - log2qty; inode.c:2668-2669 — i_hash_shift/i_hash_mask —
+    // internal state, not boot-observable — recorded).
+}
+
+// ===========================================================================
 // M-B.10: zonelist emission window (opt-in, ferrinux.meminfo)
 // ===========================================================================
 //
@@ -2573,6 +2749,14 @@ fn mb5c_memory_accounting(zp: usize) {
         mb9_numa_fallback_prints(max_pfn);
         let zone_model = mb9_zone_model(memory, max_low_pfn);
         mb9_zone_cluster(memory, &zone_model);
+
+        // --- M-B.14: the vfs-caches-early window (design §3.17): the
+        // Dentry/Inode hash prints (vfs_caches_init_early — main.c:1059,
+        // BETWEEN mm_core_init_early (:1023) and mm_core_init (:1062 —
+        // the zonelist window); golden m2048 0.063086/0.063349 — after
+        // the mb9 zone cluster, before mb10). The +3MB memblock
+        // reservation (the design §3.17 DECISION — modeled).
+        mb14_vfs_caches_early(memory, reserved);
 
         // --- M-B.10: the zonelist window (design §3.9 D12/D13): after the
         // zone cluster, before Memory: (golden order ×4 — mm_core_init

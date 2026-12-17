@@ -1641,10 +1641,43 @@
     DECISION: model it — the chain fidelity). M-B.14c DECISION: NO
     C-oracle leg (the arithmetic hand-derivable + the golden anchor —
     the M-B.10 precedent; re-verify if a mismatch appears).
-    NEXT: M-B.14b (the payload integration — the vfs_caches_init_
-    early window at the payload position (after the Initmem/
-    unavailable window, before the mb10 zonelist cluster) + the boot
-    matrix ×8 + the per-config hand-derived pins) — design §3.17.
+    **M-B.14b (the vfs-caches-early payload integration + the boot
+    matrix ×8) LANDED 2026-12-17** (evidence
+    docs/evidence/mb14-vfs-caches-early-20261217/): `mb14_vfs_caches_
+    early` at the payload position (after the mb9 zone cluster, before
+    the mb10 zonelist cluster — the golden order Initmem/unavailable →
+    Dentry/Inode → zonelists verified in the flag-2048 capture) +
+    `mb14_nr_kernel_pages` (calc_nr_kernel_pages over FreeRangeWalk —
+    nr_all ≡ nr_kernel) + `mb14_hash_sizing` (alloc_large_system_hash
+    auto-sizing: round_up 256 → the adapt loop (never iterates — ≤
+    2^20 < 16M) → the scale shift >>1/>>2 → the low floor → pow2 →
+    max = nr_all×32 → the clamps → ilog2 → size = 8 << log2qty) +
+    `mb14_get_order`/`mb14_roundup_pow_of_two`/`mb14_ilog2`. The
+    memblock_alloc side effect modeled (the §3.17 DECISION — alloc_
+    range top-down + the reserved-list growth +3MB). The hand-derived
+    pins ×4 (the M-B.10 pattern — derived FIRST from the zonelist
+    Total-pages figures): m256 32768/16384 + m512 65536/32768 + m2048
+    262144/131072 + m4096 524288/262144 — ALL byte-exact vs the
+    goldens (the m2048 golden anchor ✓). The boot matrix ×8: reg ×4
+    compare_boot.py strict DIFF-PASS + flag ×4 check_meminfo/check_
+    zonemap DIFF-PASS; 8/8 RAN-TO-END; 0 panic markers; reg ×4 emit 0
+    hash lines (the gate discipline); the Memory: reserved delta +
+    3584K = the hash 3072K + the image growth ~512K (decomposed; the
+    available+reserved == total identity holds). clippy: the two
+    manual_div_ceil warnings fixed (div_ceil — the buddy idiom); 8
+    pre-existing remain. Image sha256 42b0b917…3a95.
+    NEXT: the percpu window unit (design §3.17 open item (iv)) — the
+    remaining unmodeled boot-window prints between the unavailable
+    window and Dentry, golden order: setup_percpu (NR_CPUS:64
+    nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1 @ 0.058671) +
+    percpu: Embedded (53 pages/cpu s176920 r8192 d31976 u524288 @
+    0.060345) — the setup_per_cpu_areas (:1031) window — + the two
+    adjacent small prints (Kernel command line @ 0.061591 —
+    print_kernel_cmdline :1036, the second cmdline print; printk: log
+    buffer @ 0.062690 — printk init) inventoried at the next design
+    analysis. The percpu window is the next dependency-ready unit (it
+    precedes the Dentry/Inode window in the golden order; the mb14
+    window's position is established).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

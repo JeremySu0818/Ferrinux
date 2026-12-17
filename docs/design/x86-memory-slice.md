@@ -3478,6 +3478,31 @@ the v7.3.9 runtime-const mechanism — internal state, not
 boot-observable — recorded); (iv) the percpu window (0.060345 —
 separate future unit — NOT M-B.14 scope).
 
+**M-B.14b LANDED 2026-12-17** (the payload integration + the boot
+matrix ×8; evidence docs/evidence/mb14-vfs-caches-early-20261217/):
+`mb14_vfs_caches_early` at the payload position (after the mb9 zone
+cluster, before the mb10 zonelist cluster — the golden order
+Initmem/unavailable → Dentry/Inode → zonelists verified in the
+flag-2048 capture). The sizing input = the payload's free-memblock
+page count at the window = the golden zonelists `Total pages` figure
+(the same free-range sum). The hand-derived pins ×4 (the M-B.10
+pattern — derived FIRST): m256 32768/16384 + m512 65536/32768 +
+m2048 262144/131072 + m4096 524288/262144 — ALL byte-exact vs the
+goldens (the m2048 golden anchor 262144/9/2097152 + 131072/8/1048576
+✓). The boot matrix ×8: reg ×4 compare_boot.py strict DIFF-PASS +
+flag ×4 check_meminfo/check_zonemap DIFF-PASS; 8/8 RAN-TO-END; 0
+panic markers; reg ×4 emit 0 hash lines (the gate discipline). The
+memblock_alloc side effect modeled (the §3.17 DECISION — alloc_range
+top-down + the reserved-list growth +3MB): the Memory: reserved delta
++3584K = the hash 3072K + the image growth ~512K (decomposed; the
+available+reserved == total identity holds). Open items: (i) RESOLVED
+(the pins derived + empirically verified ×4); (ii) RESOLVED (the
+top-down bump shape — the position unobservable beyond the totals;
+the +3072K reserved delta verified); (iii) recorded (internal); (iv)
+the percpu window = the NEXT dependency-ready unit. clippy: the two
+manual_div_ceil warnings fixed (div_ceil — the buddy idiom); 8
+pre-existing remain. Image sha256 42b0b917…3a95. **M-B.14 COMPLETE.**
+
 
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
