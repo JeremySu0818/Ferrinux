@@ -20,14 +20,19 @@
 //! The allocation core is KERNEL LOGIC → it lives in the library,
 //! no_std + forbid(unsafe_code), with a FIXED-CAPACITY block-list store
 //! (the [`crate::free::BuddyFreeModel`] fixed-array precedent — NOT
-//! Vec). The per-(zone, order, mt) lists are fixed arrays
-//! ([`ALLOC_LIST_CAP`] entries, LIST ORDER index 0 = HEAD); overflow
-//! fails loud (the RANGE_INDEX_CAP precedent). The HOST bridge
-//! (tests/) allocates the model (Box — host heap), populates the lists
-//! from the free-path ListLog output, runs the alloc sequence. M-B.11d
-//! adapts the representation for the payload (the interval/free-block
-//! model — the fixed arrays are corpus-sized, not slice-RAM-sized; the
-//! algorithm carries over, only the store adapts).
+//! Vec). The per-(zone, order, mt) lists are fixed arrays (LIST ORDER
+//! index 0 = HEAD); overflow fails loud (the RANGE_INDEX_CAP
+//! precedent). The CAPACITY is a CONST GENERIC (`BuddyAllocModel<
+//! CAP>` — the M-B.11d-d D16 OPEN POINT resolution: [`ALLOC_LIST_CAP`]
+//! = 1024 is the PAYLOAD configuration's capacity — the boot-matrix
+//! bound; the host tests instantiate a smaller CAP (64 — the
+//! M-B.11c footprint; capacity does not affect behavior below the
+//! bound, and the 1.4 MB CAP-1024 model overflows the 2 MiB libtest
+//! stack). The HOST bridge (tests/) populates the lists from the
+//! free-path ListSink output, runs the alloc sequence; the payload
+//! bridge (M-B.11d-d) instantiates `BuddyAllocModel<ALLOC_LIST_CAP>`
+//! as a static and seeds it from the boot free path's ListSink events
+//! (the D21 reconciliation).
 //!
 //! # Piece (1) scope (the M-B.11c-b decomposition)
 //!
@@ -52,12 +57,46 @@ use crate::free::{
 // Constants.
 // ---------------------------------------------------------------------------
 
-/// The per-(zone, order, mt) list capacity (corpus-sized — the boot
-/// free path's o10 blocks dominate (few per scenario) + the hand-built
-/// synthetic states are bounded; overflow FAILS LOUD — the
-/// RANGE_INDEX_CAP precedent). Generous for the M-B.11c corpus; M-B.11d
-/// adapts the store for the payload.
-pub const ALLOC_LIST_CAP: usize = 64;
+/// The PAYLOAD configuration's per-(zone, order, mt) list capacity
+/// (the `BuddyAllocModel<ALLOC_LIST_CAP>` instantiation — the M-B.11d-d
+/// payload bridge static; the host tests instantiate a smaller CAP —
+/// 64, the M-B.11c footprint). The M-B.11d-d DECISION (the D16 OPEN
+/// POINT — design §3.10 M-B.11d refinement point 4): 64 → 1024 for
+/// the payload INTEGRATION path. The derivation:
+///
+/// - the binding constraint is the o10 list (coalescing cannot pass
+///   MAX_PAGE_ORDER — the blocks never merge beyond order 10): the
+///   m4096 boot free state's DMA32 o10 list ~768 entries (the
+///   below-4G free range ~3 GB / 4 MiB per o10 block — the M-B.11b
+///   range-index evidence); m2048 ~512; m512 ~124; m256 ~60. The
+///   theoretical maximum for ANY 4 GiB geometry (single zone, single
+///   contiguous range) = 4 GiB / 4 MiB = 1024 — CAP 1024 is the
+///   principled bound for the planned boot-matrix scope (m4096 the
+///   largest; the boot matrix IS the empirical capacity test — the
+///   overflow fail-louds).
+/// - the alternatives were rejected on the record: heap-backed Vec
+///   (the slice payload has no heap — a later unit); the interval/
+///   free-block model (the buddy LIST-ORDER semantics — the head
+///   selection + the expand HEAD insertion + the pfn-ordered tail
+///   appends are observable — the interval representation risks
+///   semantic drift for a memory figure that is the §3.4 image-
+///   specific class, reported-not-required); the arena re-representation
+///   (faithful but a large transcription + re-verification effort for
+///   the same class — recorded as the future option if the .bss
+///   budget tightens with the real consumers).
+/// - the cost: lists = MAX_NR_ZONES(4) × NR_PAGE_ORDERS(11) ×
+///   MIGRATE_TYPES(4) × CAP × 8 B = 1408·CAP bytes — CAP 1024 ≈
+///   1.375 MiB of .bss (the model statics are const-zero — the
+///   M-B.11b precedent); the Memory: section figures move (the §3.4
+///   image-specific class; the reg comparison covers the early
+///   protocol block only — the Memory: line is the flag-boot opt-in;
+///   the check_meminfo hard checks [1]-[4] + the replacement-side
+///   available+reserved == total identity hold).
+///
+/// Overflow FAILS LOUD (the RANGE_INDEX_CAP precedent) — the
+/// corpus-sized M-B.11c states (≪ CAP) are behavior-neutral under
+/// the raise (the 17-scenario oracle DIFF-PASS re-verifies).
+pub const ALLOC_LIST_CAP: usize = 1024;
 
 /// The pageblock size in pages (PAGEBLOCK_NR_PAGES = 1 << 9 = 512) as
 /// usize — the per-pageblock block-collection bound (a 512-page
@@ -102,7 +141,8 @@ const GFP_ZONEMASK: u32 = 0xF;
 /// Fail-loud errors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AllocError {
-    /// A list overflowed ALLOC_LIST_CAP.
+    /// A list overflowed its capacity (the CAP const-generic bound —
+    /// the payload configuration: ALLOC_LIST_CAP).
     ListOverflow,
     /// A removal targeted an empty list (internal — caller discipline).
     EmptyList,
@@ -208,9 +248,16 @@ pub struct AllocContext {
 /// list lengths. The block pfns; the (zone, order, mt) are the index
 /// (the migratetype is the LIST index, not a per-pfn map — the
 /// pageblock mt map arrives with the claim pieces (3)/(4)).
-pub struct BuddyAllocModel {
+///
+/// `CAP` — the per-list capacity (const generic — the M-B.11d-d D16
+/// OPEN POINT resolution: the payload instantiates
+/// `BuddyAllocModel<ALLOC_LIST_CAP>` (1024 — the boot-matrix bound);
+/// the host tests instantiate 64 (the M-B.11c footprint — the 1.4 MB
+/// CAP-1024 model overflows the 2 MiB libtest stack; capacity does
+/// not affect behavior below the bound)).
+pub struct BuddyAllocModel<const CAP: usize> {
     /// lists[zone][order][mt] — the block pfns, LIST ORDER (head first).
-    lists: [[[[u64; ALLOC_LIST_CAP]; MIGRATE_TYPES]; NR_PAGE_ORDERS]; MAX_NR_ZONES],
+    lists: [[[[u64; CAP]; MIGRATE_TYPES]; NR_PAGE_ORDERS]; MAX_NR_ZONES],
     /// lens[zone][order][mt] — the list length.
     lens: [[[usize; MIGRATE_TYPES]; NR_PAGE_ORDERS]; MAX_NR_ZONES],
     /// `page_group_by_mobility_disabled` (the build_all_zonelists
@@ -256,18 +303,18 @@ pub struct BuddyAllocModel {
     zone_spanned: [u64; MAX_NR_ZONES],
 }
 
-impl Default for BuddyAllocModel {
+impl<const CAP: usize> Default for BuddyAllocModel<CAP> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl BuddyAllocModel {
+impl<const CAP: usize> BuddyAllocModel<CAP> {
     /// Const zero-init (the static/Box pattern — the BuddyFreeModel
     /// precedent).
     pub const fn new() -> Self {
         BuddyAllocModel {
-            lists: [[[[0u64; ALLOC_LIST_CAP]; MIGRATE_TYPES]; NR_PAGE_ORDERS]; MAX_NR_ZONES],
+            lists: [[[[0u64; CAP]; MIGRATE_TYPES]; NR_PAGE_ORDERS]; MAX_NR_ZONES],
             lens: [[[0usize; MIGRATE_TYPES]; NR_PAGE_ORDERS]; MAX_NR_ZONES],
             mobility_disabled: false,
             pageblock_mt: [0u8; PAGEBLOCK_MAP_CAP],
@@ -382,7 +429,7 @@ impl BuddyAllocModel {
         pfn: u64,
     ) -> Result<(), AllocError> {
         let n = self.lens[zone][order][mt];
-        if n >= ALLOC_LIST_CAP {
+        if n >= CAP {
             return Err(AllocError::ListOverflow);
         }
         self.lists[zone][order][mt][n] = pfn;
@@ -431,7 +478,7 @@ impl BuddyAllocModel {
         pfn: u64,
     ) -> Result<(), AllocError> {
         let n = self.lens[zone][order][mt];
-        if n >= ALLOC_LIST_CAP {
+        if n >= CAP {
             return Err(AllocError::ListOverflow);
         }
         for i in (0..n).rev() {

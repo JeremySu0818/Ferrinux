@@ -15,11 +15,20 @@
 //! HEADS (list_add — page_alloc.c:1754/820).
 
 use buddy::{
-    AllocContext, AllocError, BuddyAllocModel, MIGRATE_MOVABLE,
+    AllocContext, AllocError, MIGRATE_MOVABLE,
     MIGRATE_RECLAIMABLE, MIGRATE_UNMOVABLE, ZONE_DMA, ZONE_DMA32,
-    ZONE_MOVABLE, ZONE_NORMAL, ALLOC_LIST_CAP, ALLOC_NOFRAGMENT, RmqueueMode,
+    ZONE_MOVABLE, ZONE_NORMAL, ALLOC_NOFRAGMENT, RmqueueMode,
     PAGE_ALLOC_COSTLY_ORDER, PAGEBLOCK_MAP_CAP,
 };
+
+/// The host-test instantiation (the M-B.11d-d const-generic CAP —
+/// 64 = the M-B.11c footprint; the payload runs
+/// `BuddyAllocModel<ALLOC_LIST_CAP>` (1024 — the boot-matrix bound).
+/// Capacity does not affect behavior below the bound — the corpus
+/// states are ≪ 64; the 1.4 MB CAP-1024 model would overflow the
+/// 2 MiB libtest thread stack).
+const TEST_CAP: usize = 64;
+type BuddyAllocModel = buddy::BuddyAllocModel<TEST_CAP>;
 
 const Z: usize = ZONE_DMA32;
 const MT_M: usize = MIGRATE_MOVABLE as usize;
@@ -225,13 +234,13 @@ fn migratetype_isolation() {
 #[test]
 fn list_overflow_fails_loud() {
     let mut m = BuddyAllocModel::new();
-    for i in 0..ALLOC_LIST_CAP {
+    for i in 0..TEST_CAP {
         m.push_tail(Z, 0, MT_M, 1000 + i as u64).unwrap();
     }
     // The (CAP+1)-th push overflows → fail-loud.
     let r = m.push_tail(Z, 0, MT_M, 9999);
     assert_eq!(r, Err(AllocError::ListOverflow));
-    assert_eq!(m.len(Z, 0, MT_M), ALLOC_LIST_CAP);
+    assert_eq!(m.len(Z, 0, MT_M), TEST_CAP);
 }
 
 // ---------------------------------------------------------------------------

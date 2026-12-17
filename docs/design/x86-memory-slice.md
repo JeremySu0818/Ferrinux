@@ -1623,6 +1623,41 @@ design + the block-list OPEN POINT analysis + the decomposition:
    representation is decided WITH the integration path (the payload
    RAM/observable analysis). RECORDED — the D16 OPEN POINT status
    (D21: "recorded, not decided now").
+   **RESOLVED (M-B.11d-d, 2026-12-17): option (a) — uniform CAP
+   64 → 1024, as a CONST GENERIC (`BuddyAllocModel<CAP>`)**. The
+   derivation: (1) the binding constraint is the o10 list (coalescing
+   cannot pass MAX_PAGE_ORDER): the m4096 boot free state's DMA32 o10
+   list ~768 entries (the below-4G free range ~3 GB / 4 MiB per o10 —
+   the M-B.11b range-index evidence); m2048 ~512; m512 ~124; m256
+   ~60; the theoretical maximum for ANY 4 GiB geometry (single zone,
+   single contiguous range) = 4 GiB / 4 MiB = 1024 — CAP 1024 is the
+   principled bound for the planned boot-matrix scope (the boot matrix
+   IS the empirical capacity test — the overflow fail-louds). (2) The
+   alternatives rejected on the record: heap-backed Vec (the slice
+   payload has no heap — a later unit); the interval/free-block model
+   (the buddy LIST-ORDER semantics — the head selection + the expand
+   HEAD insertion + the pfn-ordered tail appends are OBSERVABLE — the
+   interval representation risks semantic drift for a memory figure
+   that is the §3.4 image-specific class, reported-not-required); the
+   arena re-representation (faithful but a large transcription +
+   re-verification effort for the same class — recorded as the future
+   option if the .bss budget tightens with the real consumers). (3)
+   The cost: lists = MAX_NR_ZONES(4) × NR_PAGE_ORDERS(11) ×
+   MIGRATE_TYPES(4) × CAP × 8 B = 1408·CAP bytes — CAP 1024 ≈ 1.375
+   MiB of .bss (the const-zero statics — the M-B.11b precedent); the
+   Memory: section figures move (the §3.4 image-specific class: the
+   reg comparison covers the early protocol block ONLY — the Memory:
+   line is the flag-boot opt-in (compare_boot.py / check_meminfo.py);
+   the hard checks [1]-[4] + the replacement-side available+reserved
+   == total identity hold). (4) The CONST GENERIC mechanics (the
+   implementation refinement discovered during the raise): the 1.4 MB
+   CAP-1024 model overflows the 2 MiB libtest thread stack — the CAP
+   is a type parameter: the payload instantiates
+   `BuddyAllocModel<ALLOC_LIST_CAP>` (1024); the host tests + the
+   oracle mirror instantiate 64 (the M-B.11c footprint — capacity is
+   behavior-neutral below the bound; the 17-scenario DIFF-PASS
+   re-verifies byte-identical; the boot matrix is the empirical
+   CAP-1024 test).
 5. **D21 reconciliation**: the free-path model (M-B.11b — counts +
    ListSink) is the BOOT-TIME PRODUCER; the allocation model (M-B.11c
    — block lists) is the RUNTIME OWNER. The handoff: the ListSink

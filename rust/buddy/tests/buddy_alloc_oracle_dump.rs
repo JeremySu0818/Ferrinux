@@ -32,9 +32,19 @@
 //! harness records the walk's out_zone — same value).
 
 use buddy::{
-    zone_spans, AllocContext, BuddyAllocModel, BuddyFreeInput, BuddyFreeModel,
+    zone_spans, AllocContext, BuddyFreeInput, BuddyFreeModel,
     ListSink, MAX_NR_ZONES, MIGRATE_TYPES, NR_PAGE_ORDERS, ZONE_MOVABLE,
 };
+
+/// The host-test instantiation (the M-B.11d-d const-generic CAP —
+/// 64 = the M-B.11c footprint; the payload runs
+/// `BuddyAllocModel<ALLOC_LIST_CAP>` (1024 — the boot-matrix bound).
+/// Capacity does not affect behavior below the bound — the corpus
+/// states are ≪ 64 (the differential is capacity-neutral; the
+/// boot matrix is the empirical CAP-1024 test); the 1.4 MB CAP-1024
+/// model would overflow the 2 MiB libtest thread stack).
+const TEST_CAP: usize = 64;
+type BuddyAllocModel = buddy::BuddyAllocModel<TEST_CAP>;
 use memblock::RegionList;
 use std::collections::HashMap;
 use std::env;
