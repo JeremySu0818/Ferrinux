@@ -507,3 +507,98 @@ fn move_freepages_block_order9_whole_pageblock() {
     assert_eq!(m.list(Z, 9, MT_M), &[0]);
     assert_eq!(m.len(Z, 9, MT_U), 0);
 }
+
+// ===========================================================================
+// Piece (3c) — prep_move_freepages_block (page_alloc.c:2007-2055):
+// the zone-straddle guard (:2021-2027) + the page-state count
+// (num_free = Σ 1<<order over the pageblock's free blocks; the
+// boot-fresh num_movable = 0 assumption).
+// ===========================================================================
+
+#[test]
+fn prep_move_counts_free_blocks_in_pageblock() {
+    let mut m = BuddyAllocModel::new();
+    // Zone Z spans [0, 4096). pfn 600 → pageblock [512, 1024).
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // Free blocks inside the pageblock: MT_U o0 @600 (1 page),
+    // MT_M o2 @700 (4 pages, 700-703 — 4-aligned, in range).
+    m.push_tail(Z, 0, MT_U, 600).unwrap();
+    m.push_tail(Z, 2, MT_M, 700).unwrap();
+    // A block OUTSIDE the pageblock (@1100, pageblock [1024,1536)) —
+    // not counted.
+    m.push_tail(Z, 0, MT_U, 1100).unwrap();
+
+    let (start, num_free, num_movable) =
+        m.prep_move_freepages_block(Z, 600).unwrap();
+    assert_eq!(start, 512); // pageblock_start_pfn(600) = ALIGN_DOWN
+    assert_eq!(num_free, 1 + 4); // (1<<0) + (1<<2) = 5
+    assert_eq!(num_movable, 0); // boot-fresh assumption
+}
+
+#[test]
+fn prep_move_counts_all_migratetypes() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // One block per mt inside pageblock [512, 1024) — the walk is
+    // mt-agnostic (collect mt = None).
+    m.push_tail(Z, 0, MT_U, 600).unwrap(); // 1 page
+    m.push_tail(Z, 2, MT_M, 700).unwrap(); // o2 = 4 pages
+    m.push_tail(Z, 0, MT_R, 800).unwrap(); // 1 page
+    let (_, num_free, _) = m.prep_move_freepages_block(Z, 600).unwrap();
+    assert_eq!(num_free, 1 + 4 + 1);
+}
+
+#[test]
+fn prep_move_zone_straddle_start_fails() {
+    let mut m = BuddyAllocModel::new();
+    // Zone starts at 600; pfn 600 → pageblock [512, 1024). start 512
+    // is BELOW zone_start → the guard fails (the caller only holds this
+    // zone's lock — page_alloc.c:2021-2024).
+    m.set_zone_range(Z, 600, 4096).unwrap();
+    assert!(m.prep_move_freepages_block(Z, 600).is_none());
+}
+
+#[test]
+fn prep_move_zone_straddle_end_fails() {
+    let mut m = BuddyAllocModel::new();
+    // Zone ends at 800; pfn 600 → pageblock [512, 1024). start 512 is
+    // in range, but end-1 = 1023 is >= zone_end 800 → the guard fails
+    // (:2025-2027).
+    m.set_zone_range(Z, 0, 800).unwrap();
+    assert!(m.prep_move_freepages_block(Z, 600).is_none());
+}
+
+#[test]
+fn prep_move_pageblock_aligned_start() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // pfn exactly at a pageblock boundary (1024) → start = 1024.
+    let (start, _, _) = m.prep_move_freepages_block(Z, 1024).unwrap();
+    assert_eq!(start, 1024);
+    // pfn mid-pageblock (1300) → start = ALIGN_DOWN(1300, 512) = 1024.
+    let (start2, _, _) = m.prep_move_freepages_block(Z, 1300).unwrap();
+    assert_eq!(start2, 1024);
+}
+
+#[test]
+fn prep_move_default_empty_zone_fails() {
+    let mut m = BuddyAllocModel::new();
+    // No set_zone_range → zone Z spanned = 0, zone_start = 0 →
+    // zone_spans_pfn(Z, pfn) = 0 <= pfn < 0 = false for EVERY pfn
+    // (the fail-loud default — the baseline's empty-zone semantics,
+    // mm_init.c:1303-1305).
+    assert!(m.prep_move_freepages_block(Z, 600).is_none());
+    assert!(m.prep_move_freepages_block(Z, 0).is_none());
+}
+
+#[test]
+fn prep_move_num_free_zero_no_blocks() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // An empty pageblock [512, 1024) → num_free = 0, still Some.
+    let (start, num_free, num_movable) =
+        m.prep_move_freepages_block(Z, 600).unwrap();
+    assert_eq!(start, 512);
+    assert_eq!(num_free, 0);
+    assert_eq!(num_movable, 0);
+}

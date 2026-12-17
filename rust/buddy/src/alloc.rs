@@ -74,6 +74,9 @@ pub enum AllocError {
     ListOverflow,
     /// A removal targeted an empty list (internal — caller discipline).
     EmptyList,
+    /// The zone index is outside 0..MAX_NR_ZONES (internal — caller
+    /// discipline; the baseline's zone pointer is always valid).
+    ZoneOutOfRange,
 }
 
 /// The fallbacks table (page_alloc.c:1953-1957): when the requested
@@ -137,6 +140,16 @@ pub struct BuddyAllocModel {
     /// initial 0 = UNMOVABLE — the BuddyFreeModel precedent).
     pageblock_mt: [u8; PAGEBLOCK_MAP_CAP],
     pageblock_mt_count: usize,
+    /// The zone pfn ranges for the zone-straddle guard
+    /// (`zone_spans_pfn` mmzone.h:1227-1230 — `zone_start <= pfn <
+    /// zone_end_pfn`, :1222-1225 = zone_start + spanned). The bridge
+    /// sets them from the boot-verified geometry (the free-path
+    /// `ZoneSpans` product); the all-zero default = the baseline's
+    /// empty zone (spanned = 0 → zone_start_pfn = 0, mm_init.c
+    /// :1303-1305 — the guard fails for EVERY pfn, fail-loud rather
+    /// than silently passing).
+    zone_start: [u64; MAX_NR_ZONES],
+    zone_spanned: [u64; MAX_NR_ZONES],
 }
 
 impl BuddyAllocModel {
@@ -149,6 +162,8 @@ impl BuddyAllocModel {
             mobility_disabled: false,
             pageblock_mt: [0u8; PAGEBLOCK_MAP_CAP],
             pageblock_mt_count: 0,
+            zone_start: [0u64; MAX_NR_ZONES],
+            zone_spanned: [0u64; MAX_NR_ZONES],
         }
     }
 
@@ -585,8 +600,8 @@ impl BuddyAllocModel {
     /// pageblock_nr_pages) from old_mt to new_mt (SAME order, to the
     /// TAIL — move_to_free_list list_move_tail); returns pages_moved
     /// (Σ 1 << order). The pfn-ascending walk = the collect's pfn
-    /// sort. (The `move_freepages_block` WRAPPER :2057-2070 — prep_move
-    /// + __move + set_pageblock_migratetype — serves
+    /// sort. (The `move_freepages_block` WRAPPER :2057-2070 —
+    /// prep_move + __move + set_pageblock_migratetype — serves
     /// reserve_highatomic, the slowpath HIGHATOMIC reserve: D20
     /// out-of-slice, not modeled.)
     pub fn move_freepages_block(
@@ -600,11 +615,93 @@ impl BuddyAllocModel {
         let (blocks, n) =
             self.collect_blocks_in_range(zone, start_pfn, end_pfn, Some(old_mt));
         let mut pages_moved = 0usize;
-        for i in 0..n {
-            let (pfn, order) = blocks[i];
+        for &(pfn, order) in &blocks[..n] {
             self.move_to_free_list(zone, order, pfn, old_mt, new_mt)?;
             pages_moved += 1 << order;
         }
         Ok(pages_moved)
+    }
+
+    // --- Piece (3c): the zone-straddle guard + the page-state count
+    // (prep_move_freepages_block page_alloc.c:2007-2055).
+
+    /// Set the zone pfn range (the bridge copies the boot-verified
+    /// geometry — the free-path `ZoneSpans` product). `zone_spans_pfn`
+    /// (mmzone.h:1227-1230) reads it.
+    pub fn set_zone_range(
+        &mut self,
+        zone: usize,
+        start: u64,
+        spanned: u64,
+    ) -> Result<(), AllocError> {
+        if zone >= MAX_NR_ZONES {
+            return Err(AllocError::ZoneOutOfRange);
+        }
+        self.zone_start[zone] = start;
+        self.zone_spanned[zone] = spanned;
+        Ok(())
+    }
+
+    /// `zone_spans_pfn` (mmzone.h:1227-1230 — `zone_start <= pfn <
+    /// zone_end_pfn`; zone_end_pfn :1222-1225 = zone_start + spanned).
+    fn zone_spans_pfn(&self, zone: usize, pfn: u64) -> bool {
+        debug_assert!(zone < MAX_NR_ZONES);
+        let end = self.zone_start[zone] + self.zone_spanned[zone];
+        self.zone_start[zone] <= pfn && pfn < end
+    }
+
+    /// `prep_move_freepages_block` (page_alloc.c:2007-2055) — the
+    /// partial-claim pre-check. Returns `None` when the zone-straddle
+    /// guard fails (the pageblock crosses a zone boundary, :2021-2027 —
+    /// the caller holds only this zone's lock); otherwise
+    /// `Some((start_pfn, num_free, num_movable))`.
+    ///
+    /// `num_free` = Σ (1 << buddy_order) over the PageBuddy block heads
+    /// in [start, end) — the baseline's pfn-walk `pfn += nr` skip is
+    /// equivalent to collecting ALL block heads in the range (free
+    /// blocks are disjoint: a head inside another block's range would
+    /// overlap it — impossible). `collect_blocks_in_range(mt = None)`
+    /// scans every mt list (the walk is mt-agnostic).
+    ///
+    /// `num_movable` = the count of pages that are neither PageBuddy
+    /// nor inside a free block AND (PageLRU || page_has_movable_ops)
+    /// (:2044-2049). The model has NO PageLRU / movable-ops state yet
+    /// (boot-fresh: every page is either buddy-free or reserved; the
+    /// slab/vfs consumers arrive in M-B.11d) → **0 for the current
+    /// slice** — the assumption is recorded here and in the design;
+    /// M-B.11d must grow a page-state table before any consumer-page
+    /// corpus exercises a nonzero count.
+    pub fn prep_move_freepages_block(
+        &self,
+        zone: usize,
+        pfn: u64,
+    ) -> Option<(u64, usize, usize)> {
+        // pageblock_start_pfn (pageblock-flags.h:78 — ALIGN_DOWN) /
+        // pageblock_end_pfn (:79 — ALIGN(pfn + 1) == start + 512 for
+        // every pfn).
+        let start = pfn & !(PAGEBLOCK_NR_PAGES - 1);
+        let end = start + PAGEBLOCK_NR_PAGES;
+
+        // The zone-straddle guard (:2021-2027) — the caller only has
+        // the lock for @zone; do not touch ranges that straddle into
+        // other zones.
+        if !self.zone_spans_pfn(zone, start) {
+            return None;
+        }
+        if !self.zone_spans_pfn(zone, end - 1) {
+            return None;
+        }
+
+        // num_free: Σ (1 << order) over the block heads in the range
+        // (all mts — the walk is mt-agnostic).
+        let (blocks, n) = self.collect_blocks_in_range(zone, start, end, None);
+        let mut num_free = 0usize;
+        for &(_, order) in &blocks[..n] {
+            num_free += 1usize << order;
+        }
+
+        // num_movable: 0 for the current slice (the recorded
+        // boot-fresh assumption — no PageLRU / movable-ops state).
+        Some((start, num_free, 0))
     }
 }

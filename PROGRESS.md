@@ -348,10 +348,27 @@
    :2057-2070 = reserve_highatomic's slowpath — D20 out-of-slice).
    5 unit pins (buddy_alloc_tests 27): single / multi-block pfn-order
    (the sort drives the tail appends) / range-limited / append-to-tail
-   / order-9 whole-pageblock. no_std compiles. Pieces (3c)-(5) +
-   M-B.11c-c pending. NEXT: piece (3c) — prep_move_freepages_block
-   the page-state count (free_pages + movable_pages; the boot-fresh
-   movable=0 assumption recorded).
+   / order-9 whole-pageblock. no_std compiles. Piece (3c) DONE 2026-12-17 — the zone-straddle guard + the
+    page-state count: set_zone_range + zone_spans_pfn (mmzone.h:1227-1230
+    — zone_start <= pfn < zone_start + spanned, :1222-1225; the bridge
+    copies the boot-verified ZoneSpans geometry; the all-zero default =
+    the baseline's empty zone — the guard fails for EVERY pfn,
+    fail-loud) + prep_move_freepages_block (page_alloc.c:2007-2055 —
+    pageblock_start/end_pfn = ALIGN_DOWN/ALIGN pageblock-flags.h:78-79;
+    the zone-straddle guard :2021-2027 → None; num_free = Σ 1<<order
+    over the pageblock's free blocks — collect mt=None; the baseline's
+    pfn-walk skip == head collection (free blocks disjoint);
+    num_movable = 0 for the current slice — no PageLRU / movable-ops
+    state yet, the boot-fresh assumption recorded; M-B.11d must grow a
+    page-state table before any consumer-page corpus). +
+    AllocError::ZoneOutOfRange + 3 lint fixes on piece-(3b) code
+    (doc list item + needless_range_loop ×2). 7 unit pins
+    (buddy_alloc_tests 34): counts all mts/orders / straddle-start /
+    straddle-end / pageblock alignment / default-empty-zone fail-loud /
+    empty-pageblock zero-count. no_std compiles; clippy clean (the lone
+    new_without_default note matches free.rs's pattern). Pieces (4)-(5)
+    + M-B.11c-c pending. NEXT: piece (4) — the claim dispatch
+    (try_to_claim_block full+partial + __rmqueue_claim — lands WHOLE).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
