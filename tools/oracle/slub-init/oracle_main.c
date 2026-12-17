@@ -65,6 +65,18 @@
 
 #define likely(x)   (x)
 #define unlikely(x) (x)
+
+/* slub.c:201-205 — __fastpath_inline (SLUB_TINY off → __always_inline;
+ * the glibc sys/cdefs predefine guard — the buddy-oracle lesson). */
+#ifndef __always_inline
+#define __always_inline __attribute__((__always_inline__)) inline
+#endif
+#ifndef CONFIG_SLUB_TINY
+#define __fastpath_inline __always_inline
+#else
+#define __fastpath_inline
+#endif
+
 #define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
 #define BIT(x) (1UL << (x))
 #define BITS_PER_LONG 64			/* x86-64 */
@@ -456,9 +468,37 @@ struct freelist_counters {
 	};
 };
 
-/* memdesc_flags_t (the slab flags carrier — the harness models the nid
- * via the h_nid field below, so the carrier type is inert). */
-typedef unsigned long memdesc_flags_t;
+/* memdesc_flags_t (mm_types.h:38-41 — verbatim). */
+typedef struct {
+	unsigned long f;
+} memdesc_flags_t;
+
+/* enum slab_flags (slub.c:193-197 — verbatim; the PG_* positions from
+ * page-flags.h:97-106: PG_locked=0, PG_active=8, PG_workingset=9). */
+enum slab_flags {
+	SL_locked = 0,		/* PG_locked */
+	SL_partial = 9,		/* PG_workingset — Historical reasons */
+	SL_pfmemalloc = 8,	/* PG_active — Historical reasons */
+};
+
+/* the bitops primitives (x86 bitops semantics; single-threaded →
+ * outcome-inert — the mirror's recorded convention). */
+static inline int harness_test_bit(int nr, const unsigned long *addr)
+{
+	return (*addr >> nr) & 1;
+}
+static inline void harness_set_bit(int nr, unsigned long *addr)
+{
+	*addr |= 1UL << nr;
+}
+static inline void harness_clear_bit(int nr, unsigned long *addr)
+{
+	*addr &= ~(1UL << nr);
+}
+#define test_bit(nr, addr)	harness_test_bit(nr, (const unsigned long *)(addr))
+#define set_bit(nr, addr)	harness_set_bit(nr, (unsigned long *)(addr))
+#define clear_bit(nr, addr)	harness_clear_bit(nr, (unsigned long *)(addr))
+#define __clear_bit(nr, addr)	harness_clear_bit(nr, (unsigned long *)(addr))
 
 /* struct rcu_head (minimal — the slab union member; RCU is deferred,
  * the fragments do not exercise it in the init chain). */
@@ -473,7 +513,7 @@ struct llist_node {
 };
 
 /* struct slab (mm/slab.h:116 — verbatim frozen fields + the harness
- * pfn-table additions h_pfn/h_order/h_nid/h_pfmemalloc — design
+ * pfn-table additions h_pfn/h_order/h_nid — design
  * §3.14 §3: the harness models the slab state via the pfn-keyed table;
  * slab_address/slab_order/slab_nid/page_slab read these). */
 struct slab {
@@ -517,15 +557,19 @@ struct slab {
 	unsigned long h_pfn;
 	unsigned int  h_order;
 	int	     h_nid;
-	bool	     h_pfmemalloc;
 };
 
 /* struct page (harness minimal model — the buddy backend's return; the
- * fragments touch __SetPageSlab/page_slab/page_is_pfmemalloc only). */
+ * fragments touch __SetPageSlab/__ClearPageSlab/page_slab/
+ * page_is_pfmemalloc + page->mapping (the __free_slab surface) + the
+ * h_nid (the alloc_from_pcs node check — dead in the corpus) + the
+ * pfn-table inverse (virt_to_page)). */
 struct page {
 	unsigned long h_pfn;
 	unsigned int  h_order;
 	unsigned long h_flags;
+	void *mapping;
+	int h_nid;
 };
 
 #define PGTY_slab 0x03u		/* page_types.h — the slab page type */
@@ -1099,6 +1143,7 @@ static void harness_window_init(void)
 }
 
 static struct slab *harness_slab_table[ORACLE_MAX_PFN];
+static struct page *harness_page_table[ORACLE_MAX_PFN];
 
 static struct slab *harness_slab_for_pfn(unsigned long pfn,
 					 unsigned int order, int node)
@@ -1128,6 +1173,8 @@ static struct page *harness_alloc_frozen(gfp_t flags, int node,
 	page = calloc(1, sizeof(*page));
 	page->h_pfn = pfn;
 	page->h_order = order;
+	page->h_nid = (node < 0) ? 0 : node;
+	harness_page_table[pfn] = page;
 	return page;
 }
 
@@ -1152,9 +1199,15 @@ void free_frozen_pages(struct page *page, unsigned int order)
 	(void)page;
 	(void)order;
 }
+void free_frozen_pages_nolock(struct page *page, unsigned int order)
+{
+	(void)page;
+	(void)order;
+}
 
-/* the page metadata (alloc_slab_page's touch surface). */
+/* the page metadata (alloc_slab_page/__free_slab's touch surface). */
 #define __SetPageSlab(page) ((page)->h_flags |= H_PAGE_SLAB)
+#define __ClearPageSlab(page) ((page)->h_flags &= ~H_PAGE_SLAB)
 static inline struct slab *page_slab(const struct page *page)
 {
 	return harness_slab_table[((struct page *)page)->h_pfn];
@@ -1164,10 +1217,8 @@ static inline bool page_is_pfmemalloc(const struct page *page)
 	(void)page;
 	return false;	/* the harness does not use the pfmemalloc reserves */
 }
-static inline void slab_set_pfmemalloc(struct slab *slab)
-{
-	slab->h_pfmemalloc = true;
-}
+/* (slab_set_pfmemalloc: the frozen fragment — the generator extracts
+ * slub.c:641; the harness's earlier h_pfmemalloc model is retired.) */
 
 /* ------------------------------------------------------------------ */
 /* Slab helpers (the pfn-table model — design §3.14 §3).               */
@@ -1195,6 +1246,25 @@ static inline struct slab *harness_virt_to_slab(const void *addr)
 	if (a < harness_window_base)
 		return NULL;
 	return harness_slab_table[(a - harness_window_base) >> PAGE_SHIFT];
+}
+
+/* virt_to_page/page_to_nid/compound_order — the __free_slab +
+ * alloc_from_pcs node-check surface (the pfn-table inverses). */
+static inline struct page *virt_to_page(const void *addr)
+{
+	unsigned long a = (unsigned long)addr;
+
+	if (a < harness_window_base)
+		return NULL;
+	return harness_page_table[(a - harness_window_base) >> PAGE_SHIFT];
+}
+static inline int page_to_nid(const struct page *page)
+{
+	return page->h_nid;
+}
+static inline int compound_order(struct page *page)
+{
+	return page->h_order;
 }
 
 /* cache_has_sheaves (slab.h — SLUB_TINY off → s->sheaf_capacity). */
@@ -1349,17 +1419,16 @@ struct kmem_cache *kmem_cache;		/* the descriptor cache (boot) */
 struct kmem_cache *kmem_cache_node;	/* the node cache (boot) */
 
 /* ------------------------------------------------------------------ */
-/* KMALLOC stubs.                                                       */
+/* KMALLOC / ALLOC-PATH CHAIN (the charging crux — RESOLVED).          */
 /*                                                                      */
-/* RECORD — THE ALIGNMENT CRUX (pending refinement): the mirror backs  */
-/* the init chain's sheaf/barn kmalloc via sheaf::kmalloc_charge       */
-/* (sheaf.rs:2167) = the ty/idx decode + the kmalloc-cache lookup +    */
-/* the slab_alloc_node delegation (the kmalloc-cache slab allocation,  */
-/* charging the buddy). The harness kmalloc stub below is a HEAP model */
-/* (it does NOT yet reproduce the kmalloc-cache slab charging), so the */
-/* init buddy consumption will not yet match the mirror's ic6 profile. */
-/* Refining the kmalloc stub to the charging model (likely requiring   */
-/* the alloc-path fragments) is the next dependency-ready task.        */
+/* The init chain's kmalloc_flags/kmalloc_node/kmem_cache_zalloc/       */
+/* kmem_cache_alloc_node calls chain through the EXTRACTED alloc-path   */
+/* fragments (gen: __kmalloc_flags_noprof → __do_kmalloc_node →         */
+/* slab_alloc_node → alloc_from_pcs/___slab_alloc → the sheaf/barn/     */
+/* partial/refill machinery) — the mirror's kmalloc_charge →            */
+/* slab_alloc_node path (sheaf.rs:2167) in C. The kernel resolves the   */
+/* header inlines via includes; the single-TU oracle carries the        */
+/* forward declarations + the macro/inline copies below (citations).    */
 /* ------------------------------------------------------------------ */
 
 #define GFP_SLAB_BUG_MASK (__GFP_HIGHMEM | __GFP_MOVABLE)
@@ -1369,57 +1438,484 @@ static inline gfp_t kmalloc_fix_flags(gfp_t flags)
 	return flags & ~(__force gfp_t)GFP_SLAB_BUG_MASK;
 }
 
-static void *harness_heap_alloc(size_t size)
-{
-	void *p = calloc(1, size ? size : 1);
-	if (!p) {
-		fprintf(stderr, "FATAL: harness heap OOM (%zu)\n", size);
-		abort();
-	}
-	return p;
-}
-
-void *kmalloc(size_t size, gfp_t flags)
-{
-	(void)flags;
-	return harness_heap_alloc(size);
-}
-void *kmalloc_node(size_t size, gfp_t flags, int node)
-{
-	(void)flags;
-	(void)node;
-	return harness_heap_alloc(size);
-}
-void *kmalloc_flags(size_t size, gfp_t flags, unsigned int alloc_flags,
-		    int node)
-{
-	(void)flags;
-	(void)alloc_flags;
-	(void)node;
-	return harness_heap_alloc(size);
-}
+/* kfree — the heap model for the d.1 window (RECORD: sheaf memory now
+ * comes from the kmalloc charging → the real kfree is the slab free
+ * path (virt_to_slab → slab_free) — the d.2 free family replaces this
+ * stub; d.1 never frees (the no-free window — ic6)). */
 void kfree(void *p)
 {
 	free(p);
 }
-#define kzalloc(size, flags) kmalloc(size, (flags) | __GFP_ZERO)
 
-/* kmem_cache_zalloc / kmem_cache_alloc_node — the cache-object alloc
- * (RECORD — heap model pending the charging refinement, same as the
- * kmalloc stubs above; the mirror charges these via the cache slab). */
-void *kmem_cache_zalloc(struct kmem_cache *s, gfp_t flags)
+/* ---- the struct copies (slub.c:223-236 verbatim) + enum track_item
+ * (slub.c:338) — needed by the forward declarations below. ---- */
+
+struct list_lru;
+
+struct slab_alloc_context {
+	unsigned long caller_addr;
+	size_t orig_size;
+	unsigned int alloc_flags;
+	struct list_lru *lru;
+};
+
+struct partial_bulk_context {
+	gfp_t flags;
+	unsigned int min_objects;
+	unsigned int max_objects;
+	struct list_head slabs;
+};
+
+enum track_item { TRACK_ALLOC, TRACK_FREE };
+
+/* ---- the forward declarations (the kernel's header resolution —
+ * mm/slab.h inlines + the slub.c:2873-2875 prototype) ---- */
+
+void *__kmalloc_flags_noprof(size_t size, gfp_t flags,
+			     unsigned int alloc_flags, int node);
+void *__kmalloc_node_noprof(size_t size, gfp_t flags, int node);
+void *__kmalloc_cache_node_noprof(struct kmem_cache *s, gfp_t gfpflags,
+				  int node, size_t size);
+void *kmem_cache_alloc_noprof(struct kmem_cache *cachep, gfp_t flags);
+void *kmem_cache_alloc_node_noprof(struct kmem_cache *s, gfp_t gfpflags,
+				   int node);
+static unsigned int refill_objects(struct kmem_cache *s, void **p,
+				   gfp_t gfp, unsigned int min,
+				   unsigned int max);
+
+/* ---- the dead-branch fail-louds (each provably unreachable in the
+ * d.1 corpus; a reach is a modeling gap) ---- */
+
+/* slub.c:3640 — DEAD: get_from_partial_node's `IS_ENABLED(CONFIG_SLUB_TINY)
+ * || kmem_cache_debug(s)` gate is false (TINY off + debug off). */
+static void *alloc_single_from_partial(struct kmem_cache *s,
+		struct kmem_cache_node *n, struct slab *slab, int orig_size)
 {
-	size_t sz = s ? s->object_size : sizeof(struct kmem_cache);
-	(void)flags;
-	return harness_heap_alloc(sz);
+	(void)s; (void)n; (void)slab; (void)orig_size;
+	fprintf(stderr,
+		"FATAL: alloc_single_from_partial reached (dead branch)\n");
+	abort();
 }
-void *kmem_cache_alloc_node(struct kmem_cache *s, gfp_t flags, int node)
+
+/* slub.c:3760 — DEAD: ___slab_alloc's same gate. */
+static void *alloc_single_from_new_slab(struct kmem_cache *s,
+					struct slab *slab,
+					const struct slab_alloc_context *ac)
 {
-	size_t sz = s ? s->object_size : sizeof(struct kmem_cache);
-	(void)flags;
-	(void)node;
-	return harness_heap_alloc(sz);
+	(void)s; (void)slab; (void)ac;
+	fprintf(stderr,
+		"FATAL: alloc_single_from_new_slab reached (dead branch)\n");
+	abort();
 }
+
+/* slub.c:5692 — DEAD: __slab_free's same gate (the debug free path). */
+static void free_to_partial_list(struct kmem_cache *s, struct slab *slab,
+			void *head, void *tail, int cnt,
+			unsigned long addr)
+{
+	(void)s; (void)slab; (void)head; (void)tail; (void)cnt;
+	(void)addr;
+	fprintf(stderr, "FATAL: free_to_partial_list reached (dead branch)\n");
+	abort();
+}
+
+/* slub.c:5521 — DEAD: __kmalloc_flags_noprof's else branch (the
+ * corpus alloc_flags always allow spinning). */
+static void *__kmalloc_nolock_noprof(size_t size, gfp_t gfp_flags,
+				     int node,
+				     const struct slab_alloc_context *ac)
+{
+	(void)size; (void)gfp_flags; (void)node; (void)ac;
+	fprintf(stderr,
+		"FATAL: __kmalloc_nolock_noprof reached (dead branch)\n");
+	abort();
+}
+
+/* slab.h — DEAD: the sizes above KMALLOC_MAX_CACHE_SIZE (the corpus
+ * sheaf ≤ 512 / barn ≤ 64 — never). */
+void *__kmalloc_large_node_noprof(size_t size, gfp_t flags, int node)
+{
+	(void)size; (void)flags; (void)node;
+	fprintf(stderr,
+		"FATAL: __kmalloc_large_node_noprof reached (dead)\n");
+	abort();
+}
+
+/* slub.c:2903 — the bulk free (DEFERRED M-B.13f per design §3.14 open
+ * item (ix); sheaf_flush_unused's refill-failure path never fires in
+ * d.1 — the corpus seeds suffice). */
+static void __kmem_cache_free_bulk(struct kmem_cache *s, size_t size,
+				   void **p)
+{
+	(void)s; (void)size; (void)p;
+	fprintf(stderr,
+		"FATAL: __kmem_cache_free_bulk reached (bulk deferred)\n");
+	abort();
+}
+
+/* ---- the reduction stubs (each cites the config-off/reduction) ---- */
+
+/* sched/mm.h:314-323 — might_alloc: the debug annotation only
+ * (fs_reclaim lockdep-only + PF_MEMALLOC never set on the BSP boot
+ * path + might_sleep_if inert) → no-op (recorded). */
+static inline void might_alloc(gfp_t gfp_mask) { (void)gfp_mask; }
+
+/* fault-inject.h:134-137 — FAILSLAB off. */
+static inline int should_failslab(struct kmem_cache *s, gfp_t gfpflags)
+{
+	(void)s; (void)gfpflags;
+	return false;
+}
+
+/* kfence.h:233/229 — KFENCE off. */
+static inline void *kfence_alloc(struct kmem_cache *s, size_t size,
+				 gfp_t flags)
+{
+	(void)s; (void)size; (void)flags;
+	return NULL;
+}
+static inline bool is_kfence_address(const void *addr)
+{
+	(void)addr;
+	return false;
+}
+
+/* kasan.h:263-268 — KASAN off → identity. */
+static inline void *kasan_kmalloc(struct kmem_cache *s, const void *object,
+				  size_t size, gfp_t flags)
+{
+	(void)s; (void)size; (void)flags;
+	return (void *)object;
+}
+
+/* kmemleak/kmsan/alloc_tag/memcg — the config-off no-ops. */
+static inline void kmemleak_alloc_recursive(void *p, size_t size,
+		int objects, slab_flags_t flags, gfp_t gfp)
+{
+	(void)p; (void)size; (void)objects; (void)flags; (void)gfp;
+}
+static inline void kmsan_slab_alloc(struct kmem_cache *s, void *p,
+				    gfp_t flags)
+{
+	(void)s; (void)p; (void)flags;
+}
+static inline void alloc_tagging_slab_alloc_hook(struct kmem_cache *s,
+		void *p, gfp_t flags, unsigned int alloc_flags)
+{
+	(void)s; (void)p; (void)flags; (void)alloc_flags;
+}
+/* slub.c:2613-2619 — MEMCG off. */
+static inline bool memcg_slab_post_alloc_hook(struct kmem_cache *s,
+					      gfp_t flags, size_t size,
+					      void **p,
+					      const struct slab_alloc_context *ac)
+{
+	(void)s; (void)flags; (void)size; (void)p; (void)ac;
+	return true;
+}
+/* alloc_tag.h:242-243 — PROFILING off. */
+static inline bool mem_alloc_profiling_enabled(void) { return false; }
+struct alloc_tag;
+static inline struct alloc_tag *alloc_tag_save(struct alloc_tag *tag)
+{
+	(void)tag;
+	return NULL;
+}
+static inline void alloc_tag_restore(struct alloc_tag *tag,
+				     struct alloc_tag *old)
+{
+	(void)tag; (void)old;
+}
+/* slab.h:903-914 — INIT_ON_ALLOC_DEFAULT_ON off → the __GFP_ZERO tail
+ * (the sheaf zeroing — the mirror's zero-by-construction). */
+static inline bool slab_want_init_on_alloc(gfp_t flags, struct kmem_cache *c)
+{
+	(void)c;
+	return flags & __GFP_ZERO;
+}
+/* slab.h:916-923 — INIT_ON_FREE off. */
+static inline bool slab_want_init_on_free(struct kmem_cache *c)
+{
+	(void)c;
+	return false;
+}
+/* gfp.h:364 — the pfmemalloc reserves (the harness never sets them;
+ * pfmemalloc_match's gate is dead — slab_test_pfmemalloc false). */
+static inline bool gfp_pfmemalloc_allowed(gfp_t gfp_mask)
+{
+	(void)gfp_mask;
+	return false;
+}
+/* slub.c:4393-4428 — the OOM debug print (printk is outside the dump
+ * surface; d.1 never OOMs — the corpus seeds suffice). Recorded:
+ * d.3's edge corpus may revisit. */
+static inline void slab_out_of_memory(struct kmem_cache *s, gfp_t gfpflags,
+				      int nid)
+{
+	(void)s; (void)gfpflags; (void)nid;
+}
+/* mm_account_reclaimed_pages — the boot no-op (the mirror's record). */
+static inline void mm_account_reclaimed_pages(long pages) { (void)pages; }
+static inline void cpu_relax(void) { }
+static inline void lockdep_assert_irqs_disabled(void) { }
+/* static keys — never enabled in the oracle (strict_numa: no boot
+ * param; recorded). */
+#define static_branch_unlikely(x) (0)
+#define static_branch_likely(x) (1)
+#define static_branch_maybe(c, x) (0)
+/* kmem_cache_debug — the debug gate false (SLUB_DEBUG_ON unset). */
+static inline bool kmem_cache_debug(struct kmem_cache *s)
+{
+	(void)s;
+	return false;
+}
+/* the free_slab dead debug branch (CONSISTENCY_CHECKS never set) —
+ * the no-op absorbs the single-statement body (`if (0) check_object(...)`). */
+static inline void slab_pad_check(struct kmem_cache *s, struct slab *slab)
+{
+	(void)s; (void)slab;
+}
+static inline int check_object(struct kmem_cache *s, struct slab *slab,
+			       void *object, u8 val)
+{
+	(void)s; (void)slab; (void)object; (void)val;
+	return 1;
+}
+#define for_each_object(p, s, addr, objects) if (0)
+/* the set_track dead branch (kmem_cache_debug_flags false). */
+static inline void set_track(struct kmem_cache *s, void *object,
+			     enum track_item alloc, unsigned long addr,
+			     gfp_t gfp_flags)
+{
+	(void)s; (void)object; (void)alloc; (void)addr; (void)gfp_flags;
+}
+/* RCU — deferred (the corpus has no SLAB_TYPESAFE_BY_RCU caches;
+ * free_slab's call_rcu branch never fires). */
+static inline void call_rcu(struct rcu_head *head,
+			    void (*func)(struct rcu_head *))
+{
+	(void)head; (void)func;
+}
+/* bit_spin_lock/unlock — single-threaded → outcome-inert (the
+ * mirror's recorded convention). */
+static inline void bit_spin_lock(int nr, unsigned long *addr)
+{
+	(void)nr; (void)addr;
+}
+static inline void bit_spin_unlock(int nr, unsigned long *addr)
+{
+	(void)nr; (void)addr;
+}
+
+/* ---- the tracepoint no-ops ---- */
+#define trace_kmalloc(...) do { } while (0)
+#define trace_kmem_cache_alloc(...) do { } while (0)
+
+/* ---- the err family (err.h:18-80 copies) ---- */
+#define MAX_ERRNO 4095
+#define IS_ERR_VALUE(x) unlikely((unsigned long)(void *)(x) >= (unsigned long)-MAX_ERRNO)
+static inline void *ERR_PTR(long error) { return (void *)error; }
+static inline long PTR_ERR(const void *ptr) { return (long)ptr; }
+static inline bool IS_ERR(const void *ptr)
+{
+	return IS_ERR_VALUE((unsigned long)ptr);
+}
+
+/* minmax.h:307-308 — swap. */
+#define swap(a, b) \
+	do { typeof(a) __tmp = (a); (a) = (b); (b) = __tmp; } while (0)
+
+/* slub.c:317-322 — the harness does not define system_has_freelist_aba
+ * → the UNUSED form (the __update_freelist fast path is #ifdef-excluded
+ * → `return false`; the slow path serves — single-threaded → the
+ * outcome-inert comparison+write always succeeds; recorded). */
+#define __CMPXCHG_DOUBLE __SLAB_FLAG_UNUSED
+
+/* mm/slab.h:191 — slab_page: folio_page(slab_folio(s), 0) ≡ the base
+ * pfn's page (the harness pfn-table model). */
+static inline struct page *slab_page(const struct slab *slab)
+{
+	return harness_page_table[slab->h_pfn];
+}
+
+/* the stat_add no-op (SLUB_STATS off). */
+#define stat_add(s, item, n) do { } while (0)
+
+/* slab.h:271 — ZERO_SIZE_PTR. */
+#define ZERO_SIZE_PTR ((void *)16)
+
+/* slub.c:418-419 — the barn limits. */
+#define MAX_FULL_SHEAVES 10
+#define MAX_EMPTY_SHEAVES 10
+
+/* _RET_IP_ — the caller address (debug-only — set_track dead; the
+ * harness model: 0). */
+#define _RET_IP_ 0ul
+
+/* ---- the token/param macros (slab.h:527-538 + 940-955 — the
+ * PARTITION_CACHES/SLAB_BUCKETS-off forms) ---- */
+#define DECL_TOKEN_PARAM(_token)
+#define _PASS_TOKEN_PARAM(_token)
+#define PASS_TOKEN_PARAM(_token)	((kmalloc_token_t){})
+#define DECL_TOKEN_PARAMS(_size, _token) size_t (_size)
+#define PASS_TOKEN_PARAMS(_size, _token) (_size)
+#define DECL_BUCKET_PARAMS(_size, _b)	size_t (_size)
+#define PASS_BUCKET_PARAMS(_size, _b)	(_size)
+#define PASS_BUCKET_PARAM(_b)		NULL
+#define DECL_KMALLOC_PARAMS(_size, _b, _token) DECL_BUCKET_PARAMS(_size, _b) \
+					       DECL_TOKEN_PARAM(_token)
+#define PASS_KMALLOC_PARAMS(_size, _b, _token) PASS_BUCKET_PARAMS(_size, _b) \
+					       _PASS_TOKEN_PARAM(_token)
+/* slab.h:840 — the compile-time index macro. */
+#define kmalloc_index(s) __kmalloc_index(s, true)
+
+/* ---- the current/mempolicy model (apply_strict_numa_policy's dead
+ * branch — strict_numa never enabled; the nodes field scalar for the
+ * harness node_isset — recorded) ---- */
+struct mempolicy {
+	unsigned short mode;
+	unsigned long nodes;
+};
+static struct { struct mempolicy *mempolicy; } harness_current = {
+	.mempolicy = NULL
+};
+#define current (&harness_current)
+#define MPOL_BIND 2	/* uapi/linux/mempolicy.h:22 (enum position) */
+static inline unsigned int mempolicy_slab_node(void) { return 0; }
+/* topology.h:165-168 — x86 (!HAVE_MEMORYLESS_NODES). */
+static inline int numa_mem_id(void) { return numa_node_id(); }
+
+/* ---- the NUMA zonelist walk model (get_from_any_partial /
+ * __refill_objects_any — single node {0}; the M-B.10 UNMOVABLE
+ * zonelist order; the corpus gfp all highest=NORMAL → all zones
+ * iterated; get_cycles 0 → the defrag gate passes; the nr_partial >
+ * min_partial gate fails during init → the walk yields NULL/0 ≡ the
+ * mirror's recorded ≡ None). ---- */
+struct zone { enum zone_type idx; };
+struct zoneref { struct zone *zone; };
+struct zonelist { struct zoneref _zones[3]; };
+static struct zone harness_zone_normal = { ZONE_NORMAL };
+static struct zone harness_zone_dma32 = { ZONE_DMA32 };
+static struct zone harness_zone_dma = { ZONE_DMA };
+static struct zonelist harness_zonelist = {
+	{ { &harness_zone_normal }, { &harness_zone_dma32 },
+	  { &harness_zone_dma } }
+};
+static inline struct zonelist *node_zonelist(int nid, gfp_t flags)
+{
+	(void)nid; (void)flags;
+	return &harness_zonelist;
+}
+static inline int zone_to_nid(const struct zone *zone)
+{
+	(void)zone;
+	return 0;
+}
+/* cpusets disabled-at-boot (the mirror's record). */
+static inline bool cpuset_zone_allowed(struct zone *zone, gfp_t flags)
+{
+	(void)zone; (void)flags;
+	return true;
+}
+static inline unsigned int read_mems_allowed_begin(void) { return 0; }
+static inline int read_mems_allowed_retry(unsigned int cookie)
+{
+	(void)cookie;
+	return 0;
+}
+static inline unsigned long long get_cycles(void) { return 0; }
+#define for_each_zone_zonelist(zone, z, zl, highest) \
+	for ((z) = (zl)->_zones; (z) < (zl)->_zones + 3; (z)++) \
+		if ((zone) = (z)->zone, (zone)->idx <= (highest))
+
+/* ---- the list primitives (list.h:369-380/570-607 copies) ---- */
+static inline void __list_splice(const struct list_head *list,
+		struct list_head *prev, struct list_head *next)
+{
+	struct list_head *first = list->next;
+	struct list_head *last = list->prev;
+
+	first->prev = prev;
+	next->prev = last;
+	prev->next = first;
+	last->next = next;
+}
+static inline void list_splice_tail(struct list_head *list,
+		struct list_head *head)
+{
+	if (!list_empty(list))
+		__list_splice(list, head->prev, head);
+}
+static inline void list_bulk_move_tail(struct list_head *head,
+		struct list_head *first, struct list_head *last)
+{
+	first->prev->next = last->next;
+	last->next->prev = first->prev;
+
+	head->prev->next = first;
+	first->prev = head->prev;
+
+	last->next = head;
+	head->prev = last;
+}
+
+/* slab.h:533 — the PARTITION_CACHES-off token no-op (moved ahead of
+ * the batch-3 chain inlines — they consume the type). */
+typedef struct {} kmalloc_token_t;
+#define __kmalloc_token(...) ((kmalloc_token_t){})
+
+/* ---- the kmalloc/kmem_cache chain inlines + macros ---- */
+
+/* forward declarations — the batch-2 helpers the inlines below consume
+ * (they land after this block in the file). */
+static inline unsigned int __kmalloc_index(size_t size, bool size_is_constant);
+static inline enum kmalloc_cache_type kmalloc_type(gfp_t flags,
+						   kmalloc_token_t token);
+
+/* mm/slab.h:52-58 — the kmalloc_flags chain. */
+static inline void *_kmalloc_flags_noprof(size_t size, gfp_t flags,
+		unsigned int alloc_flags, int node, kmalloc_token_t token)
+{
+	(void)token;
+	return __kmalloc_flags_noprof(size, flags, alloc_flags, node);
+}
+#define kmalloc_flags_noprof(...) \
+	_kmalloc_flags_noprof(__VA_ARGS__, __kmalloc_token(__VA_ARGS__))
+#define kmalloc_flags(...)		alloc_hooks(kmalloc_flags_noprof(__VA_ARGS__))
+
+/* slab.h:1187-1203 — the kmalloc_node chain (the constant-fold path). */
+static inline void *_kmalloc_node_noprof(size_t size, gfp_t flags, int node,
+		kmalloc_token_t token)
+{
+	if (__builtin_constant_p(size) && size) {
+		unsigned int index;
+
+		if (size > KMALLOC_MAX_CACHE_SIZE)
+			return __kmalloc_large_node_noprof(size, flags, node);
+
+		index = kmalloc_index(size);
+		return __kmalloc_cache_node_noprof(
+				kmalloc_caches[kmalloc_type(flags, token)][index],
+				flags, node, size);
+	}
+	return __kmalloc_node_noprof(size, flags, node);
+}
+#define kmalloc_node_noprof(...) \
+	_kmalloc_node_noprof(__VA_ARGS__, __kmalloc_token(__VA_ARGS__))
+#define kmalloc_node(...)		alloc_hooks(kmalloc_node_noprof(__VA_ARGS__))
+
+/* alloc_tag.h:254-271 — the IDENTITY REDUCTION (recorded): PROFILING
+ * off → alloc_hooks_tag's else branch is the identity; DEFINE_ALLOC_TAG
+ * empty → the &_alloc_tag machinery unavailable in the harness. */
+#define alloc_hooks(_do_alloc) (_do_alloc)
+
+/* slab.h:856/918/1308 — the kmem_cache macros. */
+#define kmem_cache_zalloc(_k, _flags) \
+		kmem_cache_alloc(_k, (_flags)|__GFP_ZERO)
+#define kmem_cache_alloc(...) \
+		alloc_hooks(kmem_cache_alloc_noprof(__VA_ARGS__))
+#define kmem_cache_alloc_node(...) \
+		alloc_hooks(kmem_cache_alloc_node_noprof(__VA_ARGS__))
 
 /* panic (the fail-loud halt — the boot-window outcome-halt faithfulness;
  * the golden window does not reach it). */
@@ -1485,23 +1981,11 @@ static inline void *fixup_red_left(struct kmem_cache *s, void *p)
 	return p;
 }
 
-/* the node-partial state (slub.c:3582-3601 — the SL_partial bit is
- * debug/sysfs-only, not observable in the oracle → the bit-set/clear
- * are no-ops; the observable nr_partial is kept). */
-static inline void slab_set_node_partial(struct slab *slab) { (void)slab; }
-static inline void slab_clear_node_partial(struct slab *slab) { (void)slab; }
-static inline void set_node_partial_state(struct kmem_cache_node *n,
-					  struct slab *slab)
-{
-	slab_set_node_partial(slab);
-	n->nr_partial++;
-}
-static inline void clear_node_partial_state(struct kmem_cache_node *n,
-					    struct slab *slab)
-{
-	slab_clear_node_partial(slab);
-	n->nr_partial--;
-}
+/* (the node-partial family — set/clear_node_partial_state +
+ * slab_set/clear/test_node_partial: the frozen fragments (slub.c:3577-3623)
+ * are EXTRACTED by the generator (the pre-block before __add_partial);
+ * the harness's earlier no-op-bit models are retired — __slab_free's
+ * on_node_partial decision consumes the real bit.) */
 
 /* ------------------------------------------------------------------ */
 /* Harness-environment stubs — batch 2 (the compiler-enumerated        */
@@ -1513,6 +1997,7 @@ static inline void clear_node_partial_state(struct kmem_cache_node *n,
  * in the reference .config). */
 #define _enabled_CONFIG_DMA_BOUNCE_UNALIGNED_KMALLOC 0
 #define _enabled_CONFIG_PROFILE_ALL_BRANCHES         0
+#define _enabled_CONFIG_PREEMPT_RT                   0
 
 /* forward declarations — the gen-defined statics this block references
  * (definitions land with the fragment include below; the prototypes are
@@ -1735,9 +2220,8 @@ static inline unsigned int size_index_elem(unsigned int bytes)
 	return (bytes - 1) / 8;
 }
 
-/* slab.h:533 — the PARTITION_CACHES-off token no-op. */
-typedef struct {} kmalloc_token_t;
-#define __kmalloc_token(...) ((kmalloc_token_t){})
+/* slab.h:533 — the PARTITION_CACHES-off token no-op (batch 2 had it;
+ * moved ahead of the batch-3 chain inlines that consume the type). */
 
 /* slab.h:748-751 — verbatim (ZONE_DMA on, MEMCG off). */
 #define KMALLOC_NOT_NORMAL_BITS					\

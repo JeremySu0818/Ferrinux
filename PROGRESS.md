@@ -1136,12 +1136,47 @@
     bits (__GFP_NORETRY/NOFAIL/NOMEMALLOC, gfp_allowed_mask) + the
     buddy FIFO's multi-pfn ring rewrite (the single-pfn model is
     inadequate for the ic6 9-o0 + 6-o1 layout).
-    NEXT: M-B.13d.1 harness-environment completion — the stub batch +
-    the buddy-FIFO rewrite → the fragments compile; then the kmalloc
-    charging model (the mirror's kmalloc_charge → slab_alloc_node
-    equivalent — the alignment crux), the scenario runner + the K/L/N/
-    H/R/O/V/Q dump, the Rust mirror dump emission, scenarios.txt,
-    run.sh, and the first INIT-family DIFF-PASS (design §3.14 d.1).
+    Stub batch 2 LANDED (1f67fa5): COMPILE GREEN (0 errors; the lone
+    -Wall warning = alloc_from_new_slab unused — the gen fragment whose
+    caller is the d.2 alloc path) + the ADDRESS WINDOW (slab_address
+    returned the raw pfn pseudo-address → the freelist writes SIGSEGV'd;
+    fixed: lazy 4 GiB mmap window, addresses = window_base + (pfn << 12),
+    the dump subtracts window_base → the mirror identity; harness_virt_
+    to_slab added) + the smoke run RAN-TO-END (slab_state=2 UP, caches
+    registered, vmstat 4096 = the early-node alloc's genuine buddy
+    consumption).
+    Batch 3 LANDED — THE CHARGING CRUX RESOLVED: generator extended
+    42 → 94 fragments (the alloc-path dispatch layer appended:
+    __slab_free family + discarded-slab core, barn ops, partial scan,
+    refill family, __pcs_replace_empty_main, alloc_from_pcs,
+    pre/post hooks, ___slab_alloc/slab_alloc_node, the kmem_cache_
+    alloc/kmalloc entries — so the init chain's kmalloc/descriptor
+    calls chain through __do_kmalloc_node → slab_alloc_node → the
+    sheaf/barn/partial/refill machinery = the mirror's kmalloc_charge
+    path); IS_ENABLED pins extended (NUMA=1, PREEMPT_RT=0 — verified
+    vs the reference .config; the PREEMPT_RT assertion caught a real
+    gate); 6 pre_lines extraction fixes (return-type-on-previous-line
+    signatures); harness batch 3: forward declarations, fail-loud
+    dead-branch stubs (alloc_single_from_partial/new_slab,
+    free_to_partial_list, __kmalloc_nolock, __kmalloc_large,
+    __kmem_cache_free_bulk — each recorded with a corpus-unreachable
+    citation), reduction stubs (might_alloc/FAILSLAB/KFENCE/KASAN/
+    memcg/alloc-hooks identity/PARTITION_CACHES-off tokens/NUMA
+    zonelist walk model/current-mempolicy model/list primitives),
+    memdesc_flags_t + enum slab_flags verbatim + bitops primitives +
+    the real on-partial bit family (batch-1 no-op models RETIRED),
+    __CMPXCHG_DOUBLE = UNUSED (no system_has_freelist_aba; fast path
+    #ifdef-excluded → slow path serves; single-threaded inert),
+    __fastpath_inline/__always_inline guards. COMPILE GREEN (0 errors
+    at 94 fragments) + smoke run RAN-TO-END with charging ACTIVE:
+    vmstat unreclaimable 4096 → 81920 (the kmalloc-cache slabs now
+    consume seeded blocks). Golden ic6 = 86016 → a 1-page (4096) delta
+    to resolve in the consumption-profile alignment (seed order vs the
+    chain's actual buddy sequence — design §3.14 open item viii).
+    NEXT: the ic6 consumption-profile alignment, then the scenario
+    runner + the K/L/N/H/R/O/V/Q dump framework + full main, the Rust
+    mirror dump emission, scenarios.txt, run.sh, and the first INIT-
+    family DIFF-PASS (design §3.14 d.1).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

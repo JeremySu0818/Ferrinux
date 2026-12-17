@@ -74,15 +74,26 @@ their citations:
     the mirror factored it into cache.rs — extracted via
     do_kmem_cache_create).
 
-Fragment set = the init-chain family (design §3.14 d.1 — the anchor
-family): the init chain (kmem_cache_init → create_boot_cache/bootstrap/
-create_kmalloc_caches/bootstrap_kmalloc_sheaves), the slab core
-(allocate_slab/alloc_slab_page/new_slab/alloc_from_new_slab/
-build_slab_freelist/the object iterators/the partial-list primitives),
+Fragment set = the init-chain family + the ALLOC-PATH dispatch layer
+(design §3.14 d.1 — the anchor family; the charging crux): the init
+chain (kmem_cache_init → create_boot_cache/bootstrap/create_kmalloc_caches/
+bootstrap_kmalloc_sheaves), the slab core (allocate_slab/alloc_slab_page/
+new_slab/alloc_from_new_slab/build_slab_freelist/the object iterators/
+the partial-list primitives/the slab bit + freelist-update family),
 the sheaf allocation (__alloc_empty_sheaf/alloc_empty_sheaf/
-free_empty_sheaf/barn_init), and the geometry (calculate_sizes/
-calculate_sheaf_capacity/calculate_alignment). The alloc/free object-
-flow families (d.2) extend this set.
+free_empty_sheaf/barn_init), the geometry (calculate_sizes/
+calculate_sheaf_capacity/calculate_alignment), AND the alloc path
+(the __slab_free family/discarded-slab core, the barn ops, the
+partial scan, the refill family, __pcs_replace_empty_main,
+alloc_from_pcs, the pre/post hooks, ___slab_alloc/slab_alloc_node,
+the kmem_cache_alloc(_node)/kmalloc entries — the d.1 anchor's
+kmalloc/descriptor charging resolves here: the init chain's
+kmalloc_flags/kmalloc_node/kmem_cache_zalloc/kmem_cache_alloc_node
+calls chain through __do_kmalloc_node → slab_alloc_node). The
+harness provides the forward declarations the kernel resolves via
+headers (the mm/slab.h inlines + the refill_objects prototype).
+The free object-flow family (d.2) + the bulk family (M-B.13f)
+extend this set further.
 
 The oracle is TEST-ONLY tooling: compiled host-side; nothing here
 enters the kernel build (AGENTS.md implementation constraints).
@@ -179,6 +190,58 @@ FUNCTIONS = [
     ("build_slab_freelist",
      "static inline void build_slab_freelist(struct kmem_cache *s, struct slab *slab,",
      0, SLUB_C, 0),
+    # --- the slab bit/freelist-update family (slub.c:584-750 + 3577-3623).
+    #     REQUIRED BEFORE __add_partial (it calls set_node_partial_state)
+    #     and before the appended alloc chain (slab_update_freelist).
+    #     The harness models memdesc_flags_t verbatim (mm_types.h:38-41)
+    #     + the enum slab_flags copy (slub.c:193-197: SL_locked=PG_locked,
+    #     SL_partial=PG_workingset, SL_pfmemalloc=PG_active) + the
+    #     bitops primitives (single-threaded → outcome-inert).
+    ("freeptr_outside_object",
+     "static inline bool freeptr_outside_object(struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("slab_test_pfmemalloc",
+     "static inline bool slab_test_pfmemalloc(const struct slab *slab)",
+     0, SLUB_C, 0),
+    ("slab_set_pfmemalloc",
+     "static inline void slab_set_pfmemalloc(struct slab *slab)",
+     0, SLUB_C, 0),
+    ("__slab_clear_pfmemalloc",
+     "static inline void __slab_clear_pfmemalloc(struct slab *slab)",
+     0, SLUB_C, 0),
+    ("slab_lock",
+     "static __always_inline void slab_lock(struct slab *slab)",
+     0, SLUB_C, 0),
+    ("slab_unlock",
+     "static __always_inline void slab_unlock(struct slab *slab)",
+     0, SLUB_C, 0),
+    ("__update_freelist_fast",
+     "__update_freelist_fast(struct slab *slab, struct freelist_counters *old,",
+     1, SLUB_C, 0),
+    ("__update_freelist_slow",
+     "__update_freelist_slow(struct slab *slab, struct freelist_counters *old,",
+     1, SLUB_C, 0),
+    ("__slab_update_freelist",
+     "bool __slab_update_freelist(struct kmem_cache *s, struct slab *slab,",
+     0, SLUB_C, 0),
+    ("slab_update_freelist",
+     "bool slab_update_freelist(struct kmem_cache *s, struct slab *slab,",
+     0, SLUB_C, 0),
+    ("slab_test_node_partial",
+     "static inline bool slab_test_node_partial(const struct slab *slab)",
+     0, SLUB_C, 0),
+    ("slab_set_node_partial",
+     "static inline void slab_set_node_partial(struct slab *slab)",
+     0, SLUB_C, 0),
+    ("slab_clear_node_partial",
+     "static inline void slab_clear_node_partial(struct slab *slab)",
+     0, SLUB_C, 0),
+    ("set_node_partial_state",
+     "static inline void set_node_partial_state(struct kmem_cache_node *n,",
+     0, SLUB_C, 0),
+    ("clear_node_partial_state",
+     "static inline void clear_node_partial_state(struct kmem_cache_node *n,",
+     0, SLUB_C, 0),
     # --- the partial-list primitives (__add_partial is the lockless
     #     core; add_partial/remove_partial wrap it with the list_lock).
     ("__add_partial",
@@ -261,6 +324,135 @@ FUNCTIONS = [
     ("kmem_cache_init",
      "void __init kmem_cache_init(void)",
      0, SLUB_C, 0),
+    # === the ALLOC-PATH dispatch layer (design §3.14 inventory group
+    # === "ALLOC PATH"; the d.1 anchor's charging crux — the init
+    # === chain's kmalloc/kmem_cache_zalloc/kmalloc_node/kmem_cache_alloc_node
+    # === calls resolve here: kmalloc_flags → __kmalloc_flags_noprof →
+    # === __do_kmalloc_node → slab_alloc_node → alloc_from_pcs/___slab_alloc
+    # === → the sheaf/barn/partial/refill machinery. Dependency order:
+    # === the free core (__slab_free family) first — __refill_objects_node
+    # === (the refill overflow path) consumes it; then the partial scan,
+    # === the barn ops, the refill family, the pcs replace, the hooks,
+    # === the alloc entries, the kmalloc entries. The harness provides
+    # === the forward declarations the kernel resolves via headers
+    # === (mm/slab.h inlines + the refill_objects prototype slub.c:2873).
+    ("__free_slab",
+     "__free_slab(struct kmem_cache *s, struct slab *slab, bool allow_spin)",
+     0, SLUB_C, 0),
+    ("rcu_free_slab",
+     "static void rcu_free_slab(struct rcu_head *h)",
+     0, SLUB_C, 0),
+    ("free_slab",
+     "static void free_slab(struct kmem_cache *s, struct slab *slab)",
+     0, SLUB_C, 0),
+    ("discard_slab",
+     "static void discard_slab(struct kmem_cache *s, struct slab *slab)",
+     0, SLUB_C, 0),
+    ("__slab_free",
+     "__slab_free(struct kmem_cache *s, struct slab *slab,",
+     0, SLUB_C, 0),
+    ("get_freelist_nofreeze",
+     "get_freelist_nofreeze(struct kmem_cache *s, struct slab *slab,",
+     0, SLUB_C, 0),
+    ("maybe_wipe_obj_freeptr",
+     "void maybe_wipe_obj_freeptr(struct kmem_cache *s,",
+     0, SLUB_C, 0),
+    # pfmemalloc_match: the prototype (slub.c:3818) is hit 0; the
+    # definition (:4432) is hit 1.
+    ("pfmemalloc_match",
+     "static inline bool pfmemalloc_match(struct slab *slab, gfp_t gfpflags)",
+     0, SLUB_C, 1),
+    ("__slab_try_return_freelist",
+     "__slab_try_return_freelist(struct kmem_cache *s,",
+     0, SLUB_C, 0),
+    ("get_barn",
+     "static inline struct node_barn *get_barn(struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("barn_get_empty_sheaf",
+     "barn_get_empty_sheaf(struct node_barn *barn,",
+     0, SLUB_C, 0),
+    ("barn_put_empty_sheaf",
+     "static void barn_put_empty_sheaf(struct node_barn *barn, struct slab_sheaf *sheaf)",
+     0, SLUB_C, 0),
+    ("barn_put_full_sheaf",
+     "static void barn_put_full_sheaf(struct node_barn *barn, struct slab_sheaf *sheaf)",
+     0, SLUB_C, 0),
+    ("barn_replace_empty_sheaf",
+     "barn_replace_empty_sheaf(struct node_barn *barn, struct slab_sheaf *empty,",
+     1, SLUB_C, 0),
+    ("barn_replace_full_sheaf",
+     "barn_replace_full_sheaf(struct node_barn *barn, struct slab_sheaf *full,",
+     1, SLUB_C, 0),
+    ("get_partial_node_bulk",
+     "get_partial_node_bulk(struct kmem_cache *s,",
+     0, SLUB_C, 0),
+    ("get_from_partial_node",
+     "get_from_partial_node(struct kmem_cache *s,",
+     0, SLUB_C, 0),
+    ("get_from_any_partial",
+     "get_from_any_partial(struct kmem_cache *s, gfp_t gfp_flags,",
+     0, SLUB_C, 0),
+    ("get_from_partial",
+     "get_from_partial(struct kmem_cache *s, int node, gfp_t flags,",
+     0, SLUB_C, 0),
+    ("refill_sheaf",
+     "static int refill_sheaf(struct kmem_cache *s, struct slab_sheaf *sheaf,",
+     0, SLUB_C, 0),
+    ("sheaf_flush_unused",
+     "static void sheaf_flush_unused(struct kmem_cache *s, struct slab_sheaf *sheaf)",
+     0, SLUB_C, 0),
+    ("__refill_objects_node",
+     "__refill_objects_node(struct kmem_cache *s, void **p, gfp_t gfp, unsigned int min,",
+     1, SLUB_C, 0),
+    # __refill_objects_any: the NUMA variant (:7435) is hit 0; the
+    # #else stub (:7486) is hit 1. CONFIG_NUMA=y → the NUMA variant.
+    ("__refill_objects_any",
+     "__refill_objects_any(struct kmem_cache *s, void **p, gfp_t gfp, unsigned int min,",
+     1, SLUB_C, 0),
+    # refill_objects: the prototype (:2874) is hit 0; the definition
+    # (:7494) is hit 1.
+    ("refill_objects",
+     "refill_objects(struct kmem_cache *s, void **p, gfp_t gfp, unsigned int min,",
+     1, SLUB_C, 1),
+    ("__pcs_replace_empty_main",
+     "__pcs_replace_empty_main(struct kmem_cache *s, struct slub_percpu_sheaves *pcs,",
+     1, SLUB_C, 0),
+    ("alloc_from_pcs",
+     "void *alloc_from_pcs(struct kmem_cache *s, gfp_t gfp, unsigned int alloc_flags, int node)",
+     0, SLUB_C, 0),
+    ("apply_strict_numa_policy",
+     "apply_strict_numa_policy(int node)",
+     0, SLUB_C, 0),
+    ("slab_pre_alloc_hook",
+     "struct kmem_cache *slab_pre_alloc_hook(struct kmem_cache *s, gfp_t flags)",
+     0, SLUB_C, 0),
+    ("slab_post_alloc_hook",
+     "bool slab_post_alloc_hook(struct kmem_cache *s, gfp_t flags, size_t size,",
+     0, SLUB_C, 0),
+    ("___slab_alloc",
+     "static void *___slab_alloc(struct kmem_cache *s, gfp_t gfpflags, int node,",
+     0, SLUB_C, 0),
+    ("slab_alloc_node",
+     "void *slab_alloc_node(struct kmem_cache *s,",
+     0, SLUB_C, 0),
+    ("kmem_cache_alloc_noprof",
+     "void *kmem_cache_alloc_noprof(struct kmem_cache *s, gfp_t gfpflags)",
+     0, SLUB_C, 0),
+    ("kmem_cache_alloc_node_noprof",
+     "void *kmem_cache_alloc_node_noprof(struct kmem_cache *s, gfp_t gfpflags, int node)",
+     0, SLUB_C, 0),
+    ("__kmalloc_cache_node_noprof",
+     "void *__kmalloc_cache_node_noprof(struct kmem_cache *s, gfp_t gfpflags,",
+     0, SLUB_C, 0),
+    ("__do_kmalloc_node",
+     "void *__do_kmalloc_node(kmem_buckets *b, gfp_t flags, int node,",
+     0, SLUB_C, 0),
+    ("__kmalloc_node_noprof",
+     "void *__kmalloc_node_noprof(DECL_KMALLOC_PARAMS(size, b, token), gfp_t flags, int node)",
+     0, SLUB_C, 0),
+    ("__kmalloc_flags_noprof",
+     "void *__kmalloc_flags_noprof(DECL_TOKEN_PARAMS(size, token), gfp_t flags,",
+     0, SLUB_C, 0),
 ]
 
 # The IS_ENABLED options the fragments may reference, with the required
@@ -281,6 +473,8 @@ ALLOWED_IS_ENABLED = {
     "CONFIG_SLAB_OBJ_EXT": 0,
     "CONFIG_SLUB_TINY": 0,
     "CONFIG_ZONE_DMA": 1,
+    "CONFIG_NUMA": 1,		# alloc_from_pcs's node_requested gate
+    "CONFIG_PREEMPT_RT": 0,	# __slab_update_freelist's irq-assert gate
 }
 
 
