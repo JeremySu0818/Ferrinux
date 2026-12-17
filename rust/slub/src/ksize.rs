@@ -37,15 +37,15 @@ pub const ZERO_SIZE_PTR: u64 = 16;
 ///
 /// The baseline flow (cited):
 /// 1. `s = slab->slab_cache`.
-/// 2. [SLUB_DEBUG: `s->flags & (SLAB_RED_ZONE | SLAB_POISON)` →
+/// 2. (SLUB_DEBUG: `s->flags & (SLAB_RED_ZONE | SLAB_POISON)` →
 ///    `s->object_size` — DEAD: the corpus caches never carry the debug
-///    bits (recorded).]
-/// 3. [`s->flags & SLAB_KASAN` → `s->object_size` — DEAD: KASAN off
-///    (recorded).]
+///    bits (recorded)).
+/// 3. (`s->flags & SLAB_KASAN` → `s->object_size` — DEAD: KASAN off
+///    (recorded)).
 /// 4. `s->flags & (SLAB_TYPESAFE_BY_RCU | SLAB_STORE_USER)` → `s->inuse`
 ///    (the relocated-freeptr caches — LIVE for the filp/bfilp class).
-/// 5. [`obj_exts_in_object(slab)` → `s->inuse` — DEAD: SLAB_OBJ_EXT
-///    off — the per-slab bit never set (recorded).]
+/// 5. (`obj_exts_in_object(slab)` → `s->inuse` — DEAD: SLAB_OBJ_EXT
+///    off — the per-slab bit never set (recorded)).
 /// 6. else `s->size`.
 pub fn slab_ksize(state: &SlubState, idx: usize) -> Result<u32, SlabError> {
     let e = state.table.entry(idx)?;
@@ -75,7 +75,7 @@ pub fn slab_ksize(state: &SlubState, idx: usize) -> Result<u32, SlabError> {
 ///    slab is a model violation; recorded).]
 /// 4. [`skip_orig_size_check` — ≡ no-op: set_orig_size's
 ///    slub_debug_orig_size gate false (STORE_USER off + SLUB_DEBUG_ON
-///    unset) (recorded).]
+///    unset) (recorded)).
 /// 5. `slab_ksize(slab)`.
 pub fn __ksize(state: &SlubState, object: u64) -> Result<u32, SlabError> {
     // 1. the zero-size gate.

@@ -18,17 +18,35 @@
 //! ALLOC side (`alloc_from_pcs_bulk`/`__kmem_cache_alloc_bulk`/
 //! `kmem_cache_alloc_bulk` — [`crate::sheaf`]).
 //!
-//! DEFERRED (recorded — the consumer/out-of-slice inventory):
-//! - `kfree_nolock` (slub.c:6935-6960 — the NOLOCK free path — the
-//!   `defer_free` list; the kmalloc_nolock consumer — out of slice).
-//! - `__pcs_flush_all_cpu`/the cpu-hotremove sheaf teardown
-//!   (slub.c:3076+ — `sheaf_flush_main`'s in-slice caller; the
-//!   mechanism modeled, the caller out of slice).
-//! - the rcu sheaf batching (`rcu_free_sheaf`/`rcu_free` — the rcu
-//!   subsystem; `rcu_free` stays [`SHEAF_NONE`] — recorded at
-//!   [`crate::sheaf`]).
-//! - `slab_ksize`/`__ksize` (the size-query APIs — the consumer
-//!   surface, M-B.13f).
+//! DEFERRED (recorded — the consumer/out-of-slice inventory; the
+//! M-B.13f.4c line-verified reachability — design §3.16):
+//! - `kfree_nolock` (slub.c:6903-6960 — the NOLOCK free path: the
+//!   kasan hooks (no quarantine) + `can_free_to_pcs && free_to_pcs
+//!   (allow_spin=false)` fast + `defer_free` (slub.c:6557-6568 — the
+//!   llist_add + irq_work_queue → `deferred_percpu_work_fn` :6509);
+//!   the NMI-context consumer (kmalloc_nolock) — out of slice; the
+//!   underlying free_to_pcs/__slab_free mechanisms landed).
+//! - `pcs_flush_all` (slub.c:3048-3073 — `sheaf_flush_main`'s caller
+//!   :3072: the spare/rcu_free take + the flush/free + the call_rcu
+//!   and the main flush) ← `slub_flush_work_fn` (:4067-4074 — the work
+//!   callback) ← `flush_all_cpus_locked` (:4077-4105 — the
+//!   queue_work_on/flush_work per online cpu) ← the sysfs/shutdown
+//!   flush path — out of slice (no workqueue/sysfs).
+//! - `__pcs_flush_all_cpu` (slub.c:3075-3093 — the cpu-hotremove
+//!   teardown: `sheaf_flush_unused`(main) + the spare flush/free + the
+//!   rcu_free call_rcu) — called ONLY from `slub_cpu_dead`
+//!   (:4255-4266 — the cpuhp CPUHP_SLUB_DEAD notifier, registered
+//!   :8796-8797); no cpu hotplug in the slice; the sheaf_flush_unused
+//!   mechanism landed (c.2), the hotremove caller out of slice.
+//! - the rcu sheaf batching (`rcu_free_sheaf` slub.c:6121-6176 /
+//!   `rcu_free_sheaf_nobarn` :3024-3037 / `rcu_free_slab` :3548-3553 /
+//!   `__rcu_free_sheaf_prepare` :2996 — the call_rcu callbacks; the
+//!   rcu subsystem out of slice; `rcu_free` stays [`SHEAF_NONE`] —
+//!   recorded at [`crate::sheaf`]; the rcu_free field modeled for
+//!   structural fidelity).
+//!
+//! (the `slab_ksize`/`__ksize`/`ksize` size-query surface LANDED
+//!  M-B.13f.4b — [`crate::ksize`].)
 //!
 //! The recorded single-threaded reductions (the c.2 conventions):
 //! the `local_trylock`/`local_lock` disciplines outcome-inert (the
@@ -417,10 +435,12 @@ pub fn __sheaf_flush_main_batch<const CAP: usize>(
 /// `sheaf_flush_main(s)` (slub.c:2946-2958) — the full main flush
 /// (the lock → batch → loop while remaining).
 ///
-/// The in-slice caller: NONE (the baseline's caller —
-/// `__pcs_flush_all_cpu` slub.c:3072+ — is the cpu-hotremove teardown,
-/// out of slice — recorded). The mechanism modeled (the flush family
-/// completeness — `sheaf_try_flush_main` shares the batch).
+/// The in-slice caller: NONE (the baseline's caller — `pcs_flush_all`
+/// slub.c:3048-3073 (:3072) ← `slub_flush_work_fn` :4067-4074 ←
+/// `flush_all_cpus_locked` :4077-4105 — the workqueue/sysfs flush
+/// path, out of slice — the M-B.13f.4c line-verified reachability,
+/// recorded). The mechanism modeled (the flush family completeness —
+/// `sheaf_try_flush_main` shares the batch).
 pub fn sheaf_flush_main<const CAP: usize>(
     state: &mut SlubState,
     model: &mut BuddyAllocModel<CAP>,
@@ -759,9 +779,9 @@ pub fn free_to_pcs_bulk<const CAP: usize>(
 /// 4. return `*head != NULL` (≡ true — the cnt ≥ 1).
 ///
 /// The model: the [`DetachedFreelist`] chain — the take order =
-/// chain[0] (tail) .. chain[len-1] (head); the rebuild's reversal =
-/// the chain array reversed in place (the new head = chain[0], the new
-/// tail = chain[len-1] — the mirror representation). The freepointer
+/// `chain[0]` (tail) .. `chain[len-1]` (head); the rebuild's reversal =
+/// the chain array reversed in place (the new head = `chain[0]`, the new
+/// tail = `chain[len-1]` — the mirror representation). The freepointer
 /// rewrites materialize at the [`__slab_free`] merge (the
 /// `build_detached_freelist` lazy-materialization discipline).
 pub fn slab_free_freelist_hook(

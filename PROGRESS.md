@@ -1576,8 +1576,32 @@
     oracle differential DIFF-PASS (1670 dump lines — the 22-scenario
     corpus); cargo test slub 108 pass (sf9 the ksize surface — both
     branches + the gates); clippy clean. M-B.13f.4b COMPLETE.
-    NEXT: M-B.13f.4c (the deferred-mechanism inventory — kfree_nolock/
-    hotremove/rcu: the mechanisms modeled + the reachability recorded
+    **M-B.13f.4c (the deferred-mechanism inventory) LANDED 2026-12-17**:
+    the line-verified reachability inventory (free.rs header + the
+    sheaf_flush_main doc; design §3.16). (1) kfree_nolock (slub.c:
+    6903-6960 — the kasan hooks + can_free_to_pcs && free_to_pcs
+    (allow_spin=false) fast + defer_free :6557-6568 — the llist +
+    irq_work; the NMI consumer out of slice). (2) pcs_flush_all
+    (slub.c:3048-3073 — sheaf_flush_main's caller :3072 ←
+    slub_flush_work_fn :4067-4074 ← flush_all_cpus_locked :4077-4105 —
+    the workqueue/sysfs path; out of slice). (3) __pcs_flush_all_cpu
+    (slub.c:3075-3093 — sheaf_flush_unused(main) + the spare flush/
+    free + the rcu_free call_rcu; ONLY from slub_cpu_dead :4255-4266 —
+    the cpuhp CPUHP_SLUB_DEAD notifier :8796-8797; no cpu hotplug in
+    the slice). (4) the rcu sheaf batching (rcu_free_sheaf :6121-6176 /
+    rcu_free_sheaf_nobarn :3024-3037 / rcu_free_slab :3548-3553 /
+    __rcu_free_sheaf_prepare :2996 — the call_rcu callbacks; rcu_free
+    stays SHEAF_NONE — the field modeled for fidelity). CORRECTION:
+    the prior citation attributed sheaf_flush_main's caller to
+    __pcs_flush_all_cpu — the line-verified caller is pcs_flush_all
+    (:3072; __pcs_flush_all_cpu :3082/:3084 calls sheaf_flush_unused).
+    The rustdoc gate: the f.4a/f.4b doc brackets fixed (the remaining
+    7 unresolved-link warnings pre-existing). M-B.13f.4 COMPLETE
+    (f.4a/f.4b/f.4c).
+    NEXT: M-B.13f — the remaining open items: (v) the
+    KMEM_CACHE_USERCOPY (hardened-usercopy — the usersize unmergeable
+    branch; HARDENED_USERCOPY off in the reference config — the
+    reachability record) — design §3.16; then the f-family close-out.
     — open item (iv) resolved) — design §3.16.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
