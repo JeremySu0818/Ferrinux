@@ -921,10 +921,42 @@
     (BSP) + the vmstat deltas tracked (M-B.13e meminfo) + rcu_free
     deferred. The decomposition: c.1 slab allocation core → c.2 sheaf
     layer + alloc path → c.3 free path → c.4 init-chain wiring; 14
-    open items recorded (§3.13 point 10). NEXT: M-B.13c.1 — the slab
-    allocation core (side table + object addressing + alloc_slab_page
-    → buddy + allocate_slab + the freelist build + alloc_from_new_slab
-    + __free_slab).
+    open items recorded (§3.13 point 10).
+    M-B.13c.1 SLAB ALLOCATION CORE LANDED 2026-12-17 (src/gfp.rs +
+    src/slab.rs): the GFP bit constants (the reference-config contiguous
+    enum — gfp_types.h:26-59; GFP_BOOT_MASK 0xFFF33F = the init-window
+    gfp_allowed_mask — page_alloc.c:210; the kernel_init_freeable
+    opening main.c:1662 is AFTER the slab init) + the slab side table
+    [SlabEntry; SLAB_CAP=128] keyed by base pfn (tombstone slots; the
+    node lists reference the stable pfns) + the object addressing
+    (slab_address = base_pfn << 12; object = base + idx×stride; the
+    index-space freelist — next[i32; MAX_OBJS_PER_SLAB=512] the kmalloc-8
+    order-0 bound, fail-loud, consumer re-verify M-B.13f) + the cache
+    registry (CACHE_CAP 64, cache_id) + the node partial list
+    (ADD_TO_HEAD, NODE_LIST_CAP 64) + inc/dec_slabs counters + the slab
+    vmstat (RECLAIMABLE/UNRECLAIMABLE_B deltas) + the freelist machinery
+    (SlabObjIter sequential; build_slab_freelist; get/set_freepointer;
+    freelist_detach = get_freelist_nofreeze) + alloc_slab_page → buddy
+    (the branch record: NOLOCK/node branches outcome-equivalent single
+    node; the get_page_from_freelist alloc_flags 0) + allocate_slab
+    (the gfp composition — flags &= mask | allocflags; alloc_gfp =
+    (|NOWARN|NORETRY) & ~NOFAIL; the DIRECT_RECLAIM branch never fires
+    under the boot mask; the oo→min order fallback; counters/objects/
+    cache_id init; account_slab) + alloc_from_new_slab (the take loop +
+    inuse + chain + partial + counters; the trylock-discard path dead
+    single-threaded) + free_slab (__free_slab — the vmstat unaccount +
+    free_page W-convention + the entry clear; mm_account_reclaimed_pages
+    boot no-op recorded). The pins G1-G2 + A1 + S1-S3 + R1 + N1 + V1 +
+    AL1-AL3 + F1-F2 + FR1 + X1 (16 new; 65/65 slub total); A1 caught
+    one hand-derivation arithmetic slip (0x1000 << 12 = 0x1000000, not
+    0x10000000 — the mirror right, the pin corrected); the insert
+    count-increment bug caught by S1 pre-run. no_std + clippy 0; buddy
+    118 + oracle 260/558 unaffected. NEXT: M-B.13c.2 — the sheaf layer
+    + the alloc path (sheaf structs + per-CPU sheaves ×possible-cpus +
+    barn + init_percpu_sheaves + alloc_from_pcs + __pcs_replace_empty_
+    main + refill_sheaf/refill_objects + get_from_partial +
+    slab_alloc_node/___slab_alloc + alloc_empty_sheaf kmalloc charging +
+    early_kmem_cache_node_alloc).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -3758,6 +3790,99 @@ of size/config, hand-derivation-pinnable):
    state transitions + banner point). The 14 open items (§3.13 point
    10) recorded for the subunit source reads. 49/49 slub tests +
    buddy 118 + oracle 260/558 unaffected (analysis-only unit).
+- **M-B.13c.1 — the slab allocation core (src/gfp.rs + src/slab.rs —
+   M-B.13c continued)**: the first implementation subunit of the sheaf
+   era. `src/gfp.rs` — the FULL GFP bit set (the reference-config
+   contiguous enum gfp_types.h:26-59 — KASAN_HW_TAGS/LOCKDEP unset:
+   DMA 0x1 / HIGHMEM 0x2 / DMA32 0x4 / MOVABLE 0x8 / RECLAIMABLE 0x10 /
+   HIGH 0x20 / IO 0x40 / FS 0x80 / ZERO 0x100 / DIRECT_RECLAIM 0x400 /
+   KSWAPD 0x800 / WRITE 0x1000 / NOWARN 0x2000 / RETRY_MAYFAIL 0x4000 /
+   NOFAIL 0x8000 / NORETRY 0x10000 / MEMALLOC 0x20000 / COMP 0x40000 /
+   NOMEMALLOC 0x80000 / HARDWALL 0x100000 / THISNODE 0x200000 /
+   ACCOUNT 0x400000 / ZEROTAGS 0x800000 / LAST_BIT 24) + the
+   composites (GFP_RECLAIM 0xC00; GFP_BITS_MASK 0xFFFFFF) +
+   **GFP_BOOT_MASK 0xFFF33F** (mm/internal.h:153 — BITS_MASK &
+   ~(RECLAIM|IO|FS)) + **GFP_ALLOWED_MASK_BOOT** — the gfp_allowed_mask
+   value DURING THE SLICE'S INIT WINDOW (page_alloc.c:210 init =
+   GFP_BOOT_MASK; the kernel_init_freeable opening main.c:1662 =
+   __GFP_BITS_MASK is AFTER mm_core_init main.c:1062 → mm_init →
+   kmem_cache_init mm_init.c:2670 — the DIRECT_RECLAIM branch of
+   allocate_slab therefore NEVER fires during the slice's window;
+   recorded). cache.rs re-exports the four allocflags constants from
+   gfp.rs (single source; the pre-gfp public path kept) + KmemCache
+   gained new_zero()/Default (the registry storage). `src/slab.rs` —
+   the pfn-level slab model (§3.13 point 8): **SlabTable**
+   ([SlabEntry; SLAB_CAP=128] keyed by base pfn — tombstone slot
+   discipline; the node lists reference the STABLE pfns; fail-loud:
+   SlabTableOverflow/DuplicatePfn/ObjectsOverflow/SlabNotFound) +
+   **SlabEntry** {allocated, base_pfn, cache_id, order, objects, inuse,
+   frozen (always false — the baseline sets it only on the debug
+   consistency-failure path slub.c:1786), on_partial, pfmemalloc,
+   freelist_head: i32 (-1 NULL), next: [i32; MAX_OBJS_PER_SLAB=512]} —
+   the index-space freelist (the baseline stores the next pointer inside
+   the object at object+offset; the index space reproduces the observable
+   chain ORDER exactly; the 512 bound = kmalloc-8 order-0 4096/8 —
+   calculate_order never higher-orders small objects; consumer geometries
+   M-B.13f re-verify; fail-loud) + **object addressing** (slab_address =
+   base_pfn << PAGE_SHIFT — slab.h:193 folio_address; object_address =
+   base + idx×stride — the next_slab_obj layout; object_index the
+   fail-loud inverse) + **CacheRegistry** ([KmemCache; CACHE_CAP=64] +
+   cache_id — the slab_cache pointer counterpart; CacheIdOutOfRange/
+   CacheRegistryOverflow fail-loud) + **NodeLists** (the partial list
+   ADD_TO_HEAD — NODE_LIST_CAP 64; inc/dec_slabs — the SLUB_DEBUG=y
+   COMPILED variant slub.c:1711-1722: nr_slabs/total_objects) +
+   **SlabVmstat** (RECLAIMABLE_B/UNRECLAIMABLE_B — cache_vmstat_idx
+   slab.h:854; account/unaccount ±(PAGE_SIZE << order)) + **the
+   freelist machinery** (SlabObjIter — pos/start, the RANDOM fields
+   compiled out; build_slab_freelist — nr = objects - inuse, head = the
+   first free, the chain, the tail NULL; get/set_freepointer — the
+   identity encode/decode (HARDENED off); freelist_detach =
+   get_freelist_nofreeze slub.c:4448 — the whole-chain detach, inuse =
+   objects, count = objects - inuse) + **alloc_slab_page → buddy**
+   (slub.c:3339 — the branch record: !allow_spin → gfp 0 NOLOCK /
+   NUMA_NO_NODE → alloc_frozen_pages (mempolicy.c:2554 — the canonical
+   walk) / node → __alloc_frozen_pages — all outcome-equivalent single
+   node, NOLOCK unused by the slice's flows; the model:
+   get_page_from_freelist(zonelist, order, 0, prepare_alloc_context(gfp))
+   — the alloc_flags 0 (no ALLOC_NOFRAGMENT from the slab path); the
+   node boundary fail-loud outside {NUMA_NO_NODE, 0}) + **allocate_slab**
+   (slub.c:3447-3505 — flags &= gfp_allowed_mask | allocflags; alloc_gfp
+   = (|NOWARN|NORETRY) & ~NOFAIL; the DIRECT_RECLAIM && order>min branch
+   (never fires under the boot mask — modeled faithfully); the oo → s->min
+   order fallback with alloc_gfp = flags (the COMPOSED flags); counters =
+   0 / objects = oo_objects(oo) / slab_cache = cache_id; account_slab —
+   memcg off → vmstat only; the kasan/debug/obj_exts no-ops recorded) +
+   **alloc_from_new_slab** (slub.c:4484-4529 — the partial decision
+   (count >= objects → full, not partial), the take loop, inuse = count,
+   build_slab_freelist (the iterator shared — pos = inuse), add_partial +
+   on_partial (the trylock-discard path DEAD single-threaded — recorded),
+   inc_slabs) + **free_slab** (__free_slab slub.c:3522-3537 — the vmstat
+   unaccount + free_page(base_pfn, order, false) (the W-convention
+   lru_marked = false — the slab page was never on LRU) + the entry
+   clear; mm_account_reclaimed_pages boot no-op (reclaim_state NULL —
+   swap.h:163) recorded). The pins: G1-G2 (the bit positions + the
+   composites/masks/boot-window + the cache re-export identity) + A1
+   (the addressing + the fail-loud inverse) + S1-S3 (the side table
+   insert/find/tombstone-reuse/capacity/duplicate/objects-bound + the
+   freelist ops + detach + the address lookup) + R1 (the registry) + N1
+   (the lists head-order/remove/counters/capacity) + V1 (the vmstat
+   deltas) + AL1 (the exact-order alloc — the gfp composition decode
+   mt 0/zone Normal; the o2 seed; the entry state; the vmstat +16384) +
+   AL2 (the order fallback — the o2 fail → min o0; the head pfn; the
+   vmstat +4096) + AL3 (the exhaustion — Ok(None), no account) + F1
+   (the iter sequential + the build chain 3→...→15→NULL + the nr=0
+   shape) + F2 (alloc_from_new_slab — count 1/full/clamped shapes; the
+   partial/counter effects) + FR1 (the alloc→free round trip — the block
+   back on the buddy list, the pcp drained, the entry cleared, the vmstat
+   net-zero) + X1 (the alloc-flags helper + the page branch + the node
+   boundary); 16 new pins; 65/65 slub total. A1 caught one
+   hand-derivation arithmetic slip (0x1000 << 12 = 0x1000000 not
+   0x10000000 — the mirror right, the pin corrected); the insert
+   count-increment bug (append path) caught by S1 pre-run. no_std build
+   + clippy 0 (the doc_lazy_continuation + new_without_default +
+   manual_is_multiple_of lints fixed); buddy 118 + oracle buddy-alloc
+   260 / buddy-free 558 unaffected; payload unchanged → boot matrix
+   N/A.
 
 ## Blockers / risks
 

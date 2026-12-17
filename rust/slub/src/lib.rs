@@ -43,5 +43,7 @@
 pub mod boot;
 pub mod cache;
 pub mod geometry;
+pub mod gfp;
 pub mod init;
 pub mod kmalloc;
+pub mod slab;

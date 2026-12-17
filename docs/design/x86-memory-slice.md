@@ -2439,9 +2439,12 @@ per-subunit implementation does the detailed chain reconstruction
 ### analysis (2026-12-17 — the source reconstruction; implementation
 ### subunits c.1-c.4 follow)
 
-**Status: analysis LANDED; the decomposition below is the derived
-dependency order (the M-B.13a pattern).** The full object-flow
-reconstruction from the frozen baseline (v7.3.9 `d88db0afbbce`):
+**Status: analysis LANDED; M-B.13c.1 (the slab allocation core)
+LANDED 2026-12-17 — `src/gfp.rs` + `src/slab.rs` + the 16 pins
+(G1-G2/A1/S1-S3/R1/N1/V1/AL1-AL3/F1-F2/FR1/X1); c.2-c.4 pending.**
+The decomposition below is the derived dependency order (the M-B.13a
+pattern). The full object-flow reconstruction from the frozen baseline
+(v7.3.9 `d88db0afbbce`):
 
 1. **The allocation flow** (`kmem_cache_alloc` → `slab_alloc_node`
    slub.c:4975): `slab_pre_alloc_hook` (flags &= gfp_allowed_mask;

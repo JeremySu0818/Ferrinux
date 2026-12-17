@@ -1,0 +1,994 @@
+//! M-B.13c.1 — the slab allocation core (design §3.13).
+//!
+//! The pfn-level slab model (§3.12 point 7 + §3.13 point 8): the slab
+//! side table (keyed by the base pfn), the object addressing (the byte
+//! offset within the slab's pfn range), the cache registry, the node
+//! partial list + the node counters, the slab vmstat, the freelist
+//! machinery (index space — the baseline stores the next pointer inside
+//! the object at `object + s->offset`; the index-space next-array is
+//! the faithful observable counterpart), and the allocation core
+//! (`alloc_slab_page` → buddy + `allocate_slab` + `alloc_from_new_slab`
+//! + `__free_slab` → buddy).
+//!
+//! Every item cites the frozen baseline (v7.3.9 `d88db0afbbce`).
+
+use buddy::{AllocError, BuddyAllocModel};
+
+use crate::cache::{KmemCache, SLAB_RECLAIM_ACCOUNT};
+use crate::geometry::{KmemCacheOrderObjects, PAGE_SHIFT, PAGE_SIZE};
+use crate::gfp;
+
+// ---------------------------------------------------------------------------
+// The bounds (the design parameters — §3.13 point 8; fail-loud).
+// ---------------------------------------------------------------------------
+
+/// `MAX_OBJS_PER_SLAB` — the per-slab object-index bound. THE SLICE'S
+/// CACHE GEOMETRIES: the max objects/slab = kmalloc-8 order 0 =
+/// 4096/8 = 512 (`calculate_order` never picks a higher order for
+/// small objects — min_order 0, waste 0; the high orders carry large
+/// objects → FEW objects). The baseline's hard cap is
+/// `MAX_OBJS_PER_PAGE` 32767 (slub.c:311 — "since slab.objects is
+/// u15"); the slice bound is 512 — the consumer geometries (M-B.13f)
+/// RE-VERIFY it; a fail-loud overflow (no silent truncation).
+pub const MAX_OBJS_PER_SLAB: usize = 512;
+
+/// `SLAB_CAP` — the side-table capacity (the slab count bound). The
+/// init consumption (the §3.13 point 3 profile: the boot caches + the
+/// 39 descriptor zalloc slabs + the sheaf-kmalloc slabs + the consumer
+/// slabs + the differential scenarios) — fail-loud at the bound.
+pub const SLAB_CAP: usize = 128;
+
+/// `CACHE_CAP` — the cache-registry capacity (boot 2 + kmalloc 39 +
+/// the consumer caches — fail-loud at the bound).
+pub const CACHE_CAP: usize = 64;
+
+/// `NODE_LIST_CAP` — the node partial-list capacity (fail-loud).
+pub const NODE_LIST_CAP: usize = 64;
+
+// ---------------------------------------------------------------------------
+// The constants (mm/slab.h + mm/slub.c).
+// ---------------------------------------------------------------------------
+
+/// `NUMA_NO_NODE` (`include/linux/numa.h` — -1). The slice's callers:
+/// `kmem_cache_alloc` passes NUMA_NO_NODE (slub.c:5016/5035); single
+/// node → node 0 equivalent (recorded).
+pub const NUMA_NO_NODE: i32 = -1;
+
+/// `SLAB_ALLOC_DEFAULT` (`mm/slab.h:21` — 0x00, no flags).
+pub const SLAB_ALLOC_DEFAULT: u32 = 0x00;
+
+/// `SLAB_ALLOC_NOLOCK` (`mm/slab.h:22` — 0x01, a kmalloc_nolock()
+/// allocation). NOT used by the slice's flows (c.2/c.4 verify) — the
+/// `!allow_spin` branch is recorded outcome-equivalent (single node).
+pub const SLAB_ALLOC_NOLOCK: u32 = 0x01;
+
+/// `alloc_flags_allow_spinning(alloc_flags)` (`mm/slab.h:38-41` —
+/// `!(alloc_flags & SLAB_ALLOC_NOLOCK)`).
+pub const fn alloc_flags_allow_spinning(alloc_flags: u32) -> bool {
+    alloc_flags & SLAB_ALLOC_NOLOCK == 0
+}
+
+// ---------------------------------------------------------------------------
+// The errors (fail-loud — the crate discipline).
+// ---------------------------------------------------------------------------
+
+/// Fail-loud errors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlabError {
+    /// A buddy-model error passthrough (`get_page_from_freelist` /
+    /// `free_page` — the model's internal invariants).
+    Buddy(AllocError),
+    /// The side table reached [`SLAB_CAP`].
+    SlabTableOverflow,
+    /// The cache registry reached [`CACHE_CAP`].
+    CacheRegistryOverflow,
+    /// A cache id outside the registry (the `get`/`get_mut` bound).
+    CacheIdOutOfRange(u32),
+    /// The node partial list reached [`NODE_LIST_CAP`].
+    NodeListOverflow,
+    /// `objects` exceeds [`MAX_OBJS_PER_SLAB`] (the bound violation —
+    /// the geometry re-verification point, M-B.13f).
+    ObjectsOverflow(u32),
+    /// A node parameter outside the slice's boundary (single node:
+    /// NUMA_NO_NODE / 0 only).
+    UnexpectedNode(i32),
+    /// An object address outside the slab's pfn range or not
+    /// stride-aligned.
+    ObjectOutOfRange(u64),
+    /// An object index beyond the slab's `objects` / the bound.
+    ObjectIndexOutOfRange(u32),
+    /// An address/pfn not found in the side table (`virt_to_slab`
+    /// analogue).
+    SlabNotFound(u64),
+    /// A duplicate base pfn (the side-table invariant — a pfn double
+    /// allocation is a model violation).
+    DuplicatePfn(u64),
+    /// A freelist operation on an empty freelist.
+    FreelistEmpty,
+    /// An operation on an empty table.
+    TableEmpty,
+}
+
+impl From<AllocError> for SlabError {
+    fn from(e: AllocError) -> Self {
+        SlabError::Buddy(e)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The object addressing (§3.12 point 7 — object = byte offset within
+// the slab's pfn range).
+// ---------------------------------------------------------------------------
+
+/// `slab_address(slab)` (`mm/slab.h:193-196` — `folio_address(slab_folio
+/// (slab))`: the folio's base address). The model: `base_pfn <<
+/// PAGE_SHIFT`.
+pub const fn slab_address(base_pfn: u64) -> u64 {
+    base_pfn << PAGE_SHIFT
+}
+
+/// The object address — object `idx` at `slab_address + idx * stride`
+/// (the baseline's object layout — `next_slab_obj`:
+/// `(char *)iter->start + iter->pos++ * s->size`).
+pub const fn object_address(base_pfn: u64, stride: u32, idx: u32) -> u64 {
+    slab_address(base_pfn) + (idx as u64) * (stride as u64)
+}
+
+/// The object index from an address — the `virt_to_slab`/free-side
+/// inverse. Fail-loud: the address below the slab base or not
+/// stride-aligned.
+pub fn object_index(base_pfn: u64, stride: u32, addr: u64) -> Result<u32, SlabError> {
+    let base = slab_address(base_pfn);
+    if addr < base {
+        return Err(SlabError::ObjectOutOfRange(addr));
+    }
+    let off = addr - base;
+    if stride == 0 || !off.is_multiple_of(stride as u64) {
+        return Err(SlabError::ObjectOutOfRange(addr));
+    }
+    Ok((off / (stride as u64)) as u32)
+}
+
+// ---------------------------------------------------------------------------
+// The slab side table (§3.13 point 8 — keyed by the base pfn; the
+// struct-page counterpart is the pfn-level state).
+// ---------------------------------------------------------------------------
+
+/// The slab-metadata entry (the `struct slab` state — §3.12 point 7:
+/// the slab_cache/freelist/inuse/objects counters in a side table
+/// keyed by the base pfn, NOT a struct-page view).
+#[derive(Clone, Copy, Debug)]
+pub struct SlabEntry {
+    /// The slot in use (the tombstone discipline — the slots are
+    /// reused; the node lists reference the STABLE base pfn).
+    pub allocated: bool,
+    /// `base_pfn` — the buddy allocation's first pfn.
+    pub base_pfn: u64,
+    /// The cache id (the [`CacheRegistry`] index — the baseline's
+    /// `slab->slab_cache` pointer counterpart).
+    pub cache_id: u32,
+    /// The slab order (the `compound_order(page)` counterpart —
+    /// `__free_slab` reads it; the oo or the min-fallback order).
+    pub order: u32,
+    /// `slab->objects` — the object count (`oo_objects(oo)`).
+    pub objects: u32,
+    /// `slab->inuse` — the in-use object count (the `counters` field).
+    pub inuse: u32,
+    /// `slab->frozen` — ALWAYS false in the slice's flow (the baseline
+    /// sets it only on the debug consistency-failure path, slub.c:1786;
+    /// `allocate_slab`'s `counters = 0` initializes it false — the
+    /// sheaf-era ownership replaced the frozen semantics).
+    pub frozen: bool,
+    /// The node-partial-list membership (`SL_partial` — the list state).
+    pub on_partial: bool,
+    /// The pfmemalloc state (`page_is_pfmemalloc` — normally false;
+    /// `__slab_clear_pfmemalloc` on free).
+    pub pfmemalloc: bool,
+    /// `slab->freelist` — the freelist HEAD as an object index (-1 =
+    /// NULL). The baseline stores the head ADDRESS (inside the
+    /// first-free-object linkage); the index space reproduces the
+    /// observable chain ORDER exactly.
+    pub freelist_head: i32,
+    /// The freelist next-index chain (index space — the baseline's
+    /// `set_freepointer(s, obj, next)` writes `next` at
+    /// `obj + s->offset`; the model's `next[idx]` is the faithful
+    /// observable counterpart). -1 = NULL.
+    pub next: [i32; MAX_OBJS_PER_SLAB],
+}
+
+impl SlabEntry {
+    /// The zeroed entry (the side-table initial state).
+    pub const ZERO: SlabEntry = SlabEntry {
+        allocated: false,
+        base_pfn: 0,
+        cache_id: 0,
+        order: 0,
+        objects: 0,
+        inuse: 0,
+        frozen: false,
+        on_partial: false,
+        pfmemalloc: false,
+        freelist_head: -1,
+        next: [0; MAX_OBJS_PER_SLAB],
+    };
+}
+
+/// The slab side table — `[SlabEntry; SLAB_CAP]` with the tombstone
+/// slot discipline (the node lists reference the stable base pfns).
+#[derive(Clone, Copy, Debug)]
+pub struct SlabTable {
+    entries: [SlabEntry; SLAB_CAP],
+    /// The high-water mark (the slots 0..count; the freed slots are
+    /// tombstones, reused by insert).
+    count: usize,
+}
+
+impl SlabTable {
+    /// The empty table.
+    pub const fn new() -> Self {
+        Self {
+            entries: [SlabEntry::ZERO; SLAB_CAP],
+            count: 0,
+        }
+    }
+}
+
+impl Default for SlabTable {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SlabTable {
+
+    /// The allocated-entry count.
+    pub fn len(&self) -> usize {
+        self.entries.iter().filter(|e| e.allocated).count()
+    }
+
+    /// Whether the table holds no allocated entries.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The high-water mark (the slot bound reached by insert).
+    pub fn slots_used(&self) -> usize {
+        self.count
+    }
+
+    /// Insert a slab entry (the `allocate_slab` side). Fail-loud: the
+    /// capacity, a duplicate base pfn, or `objects` beyond the bound.
+    /// Returns the slot index.
+    pub fn insert(
+        &mut self,
+        base_pfn: u64,
+        cache_id: u32,
+        order: u32,
+        objects: u32,
+    ) -> Result<usize, SlabError> {
+        if objects as usize > MAX_OBJS_PER_SLAB {
+            return Err(SlabError::ObjectsOverflow(objects));
+        }
+        // The slot: reuse a tombstone, else append.
+        let mut slot = None;
+        for i in 0..self.count {
+            if !self.entries[i].allocated {
+                slot = Some(i);
+                break;
+            }
+        }
+        let (idx, appended) = match slot {
+            Some(i) => (i, false),
+            None => {
+                if self.count >= SLAB_CAP {
+                    return Err(SlabError::SlabTableOverflow);
+                }
+                (self.count, true)
+            }
+        };
+        // The duplicate-pfn invariant (a pfn double-allocation is a
+        // model violation — fail-loud).
+        for i in 0..self.count {
+            if self.entries[i].allocated && self.entries[i].base_pfn == base_pfn {
+                return Err(SlabError::DuplicatePfn(base_pfn));
+            }
+        }
+        self.entries[idx] = SlabEntry {
+            allocated: true,
+            base_pfn,
+            cache_id,
+            order,
+            objects,
+            inuse: 0,
+            frozen: false,
+            on_partial: false,
+            pfmemalloc: false,
+            freelist_head: -1,
+            next: [0; MAX_OBJS_PER_SLAB],
+        };
+        if appended {
+            self.count += 1;
+        }
+        Ok(idx)
+    }
+
+    /// The slot index of the allocated entry with `base_pfn`.
+    pub fn find_by_pfn(&self, base_pfn: u64) -> Result<usize, SlabError> {
+        for i in 0..self.count {
+            let e = &self.entries[i];
+            if e.allocated && e.base_pfn == base_pfn {
+                return Ok(i);
+            }
+        }
+        Err(SlabError::SlabNotFound(base_pfn))
+    }
+
+    /// The `virt_to_slab` analogue (slub.c:6706 — the object address →
+    /// the slab): the address's pfn within an allocated entry's range
+    /// `[base_pfn, base_pfn + (1 << order))`.
+    pub fn find_by_addr(&self, addr: u64) -> Result<usize, SlabError> {
+        let pfn = addr >> PAGE_SHIFT;
+        for i in 0..self.count {
+            let e = &self.entries[i];
+            if !e.allocated {
+                continue;
+            }
+            let pages = 1u64 << e.order;
+            if pfn >= e.base_pfn && pfn < e.base_pfn + pages {
+                return Ok(i);
+            }
+        }
+        Err(SlabError::SlabNotFound(addr))
+    }
+
+    /// The entry accessor (fail-loud on a bad slot).
+    pub fn entry(&self, idx: usize) -> Result<&SlabEntry, SlabError> {
+        if idx >= self.count || !self.entries[idx].allocated {
+            return Err(SlabError::TableEmpty);
+        }
+        Ok(&self.entries[idx])
+    }
+
+    /// The mutable entry accessor.
+    pub fn entry_mut(&mut self, idx: usize) -> Result<&mut SlabEntry, SlabError> {
+        if idx >= self.count || !self.entries[idx].allocated {
+            return Err(SlabError::TableEmpty);
+        }
+        Ok(&mut self.entries[idx])
+    }
+
+    /// Remove the entry (the tombstone — the slot is reused; the node
+    /// lists reference the stable base pfn, not the slot).
+    pub fn remove(&mut self, idx: usize) -> Result<(), SlabError> {
+        let e = self.entry_mut(idx)?;
+        *e = SlabEntry::ZERO;
+        Ok(())
+    }
+
+    /// The object-index bound check (the freelist ops).
+    fn check_obj(&self, idx: usize, obj: u32) -> Result<(), SlabError> {
+        let e = self.entry(idx)?;
+        if obj >= e.objects || obj as usize >= MAX_OBJS_PER_SLAB {
+            return Err(SlabError::ObjectIndexOutOfRange(obj));
+        }
+        Ok(())
+    }
+
+    /// `set_freepointer(s, object, fp)` (slub.c:569-577 — the baseline
+    /// writes `fp` (an ADDRESS) at `object + s->offset`; FREELIST_
+    /// HARDENED off → no BUG_ON, the encode is the identity). The
+    /// model: `next[obj_idx] = next_idx` (the index space).
+    pub fn set_freepointer(
+        &mut self,
+        idx: usize,
+        obj: u32,
+        next_idx: i32,
+    ) -> Result<(), SlabError> {
+        self.check_obj(idx, obj)?;
+        self.entries[idx].next[obj as usize] = next_idx;
+        Ok(())
+    }
+
+    /// `get_freepointer(s, object)` (slub.c:558-566 — the baseline
+    /// reads `*(object + s->offset)`, the decode the identity;
+    /// FREELIST_HARDENED off). The model: `next[obj_idx]`.
+    pub fn get_freepointer(&self, idx: usize, obj: u32) -> Result<i32, SlabError> {
+        self.check_obj(idx, obj)?;
+        Ok(self.entries[idx].next[obj as usize])
+    }
+
+    /// The freelist head get (the `slab->freelist` counterpart).
+    pub fn freelist_head(&self, idx: usize) -> Result<i32, SlabError> {
+        Ok(self.entry(idx)?.freelist_head)
+    }
+
+    /// The freelist head set.
+    pub fn set_freelist_head(&mut self, idx: usize, head: i32) -> Result<(), SlabError> {
+        self.entry_mut(idx)?.freelist_head = head;
+        Ok(())
+    }
+
+    /// `get_freelist_nofreeze(s, slab, &count)` (slub.c:4448-4465 —
+    /// the cmpxchg-detach of the WHOLE chain: `new.freelist = NULL`,
+    /// `new.inuse = objects`; `count = old.objects - old.inuse`; the
+    /// VM_WARN_ON_ONCE(new.frozen) never fires — frozen always false).
+    /// The model: the single-threaded read-modify-write (the cmpxchg/
+    /// lock discipline is outcome-inert — recorded). Returns
+    /// (head, count).
+    pub fn freelist_detach(&mut self, idx: usize) -> Result<(i32, u32), SlabError> {
+        let e = self.entry_mut(idx)?;
+        let head = e.freelist_head;
+        let count = e.objects - e.inuse;
+        e.freelist_head = -1;
+        e.inuse = e.objects;
+        Ok((head, count))
+    }
+
+    /// The inuse set (`alloc_from_new_slab`: `slab->inuse = count`).
+    pub fn set_inuse(&mut self, idx: usize, inuse: u32) -> Result<(), SlabError> {
+        self.entry_mut(idx)?.inuse = inuse;
+        Ok(())
+    }
+
+    /// The partial-membership set.
+    pub fn set_on_partial(&mut self, idx: usize, on: bool) -> Result<(), SlabError> {
+        self.entry_mut(idx)?.on_partial = on;
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The cache registry (the `slab->slab_cache` counterpart — the cache_id).
+// ---------------------------------------------------------------------------
+
+/// The cache registry — `[KmemCache; CACHE_CAP]` + the id assignment.
+/// The baseline's `slab->slab_cache` pointer → the model's cache_id
+/// (the registry index). The init chain (c.4) inserts the boot/kmalloc
+/// caches; the consumers (M-B.13f) the rest.
+// (No Clone/Copy — the KmemCache storage is not Copy; the registry is
+// mutable state referenced by &mut.)
+#[derive(Debug)]
+pub struct CacheRegistry {
+    caches: [KmemCache; CACHE_CAP],
+    count: usize,
+}
+
+impl CacheRegistry {
+    /// The empty registry.
+    pub const fn new() -> Self {
+        Self {
+            caches: [const { KmemCache::new_zero() }; CACHE_CAP],
+            count: 0,
+        }
+    }
+}
+
+impl Default for CacheRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CacheRegistry {
+
+    /// Insert a cache — returns the cache_id. Fail-loud at
+    /// [`CACHE_CAP`].
+    pub fn insert(&mut self, cache: KmemCache) -> Result<u32, SlabError> {
+        if self.count >= CACHE_CAP {
+            return Err(SlabError::CacheRegistryOverflow);
+        }
+        self.caches[self.count] = cache;
+        self.count += 1;
+        Ok((self.count - 1) as u32)
+    }
+
+    /// The cache by id (fail-loud on a bad id).
+    pub fn get(&self, id: u32) -> Result<&KmemCache, SlabError> {
+        if id as usize >= self.count {
+            return Err(SlabError::CacheIdOutOfRange(id));
+        }
+        Ok(&self.caches[id as usize])
+    }
+
+    /// The mutable cache by id.
+    pub fn get_mut(&mut self, id: u32) -> Result<&mut KmemCache, SlabError> {
+        if id as usize >= self.count {
+            return Err(SlabError::CacheIdOutOfRange(id));
+        }
+        Ok(&mut self.caches[id as usize])
+    }
+
+    /// The cache count.
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    /// Whether the registry is empty.
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The node partial list + the node counters.
+// ---------------------------------------------------------------------------
+
+/// The node slab lists + the counters (the `kmem_cache_node` state —
+/// slub.c:458-468: `nr_partial` + the `partial` list; the
+/// `inc_slabs_node`/`dec_slabs_node` counters slub.c:1711-1722 — the
+/// SLUB_DEBUG=y COMPILED variant: `n->nr_slabs++` / `n->total_objects
+/// += objects`). The list entries: the STABLE base pfns (the side-table
+/// slots are tombstone-reused). Single node → one NodeLists (node 0).
+#[derive(Clone, Copy, Debug)]
+pub struct NodeLists {
+    partial: [u64; NODE_LIST_CAP],
+    partial_len: usize,
+    /// `n->nr_slabs` (inc_slabs_node).
+    pub nr_slabs: u64,
+    /// `n->total_objects` (inc_slabs_node).
+    pub total_objects: u64,
+}
+
+impl NodeLists {
+    /// The empty node state.
+    pub const fn new() -> Self {
+        Self {
+            partial: [0; NODE_LIST_CAP],
+            partial_len: 0,
+            nr_slabs: 0,
+            total_objects: 0,
+        }
+    }
+}
+
+impl Default for NodeLists {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl NodeLists {
+
+    /// `add_partial(n, slab, ADD_TO_HEAD)` (slub.c:3612+ — the list
+    /// head insertion under `n->list_lock`; single-threaded → no lock,
+    /// recorded).
+    pub fn add_partial(&mut self, base_pfn: u64) -> Result<(), SlabError> {
+        if self.partial_len >= NODE_LIST_CAP {
+            return Err(SlabError::NodeListOverflow);
+        }
+        for i in (0..self.partial_len).rev() {
+            self.partial[i + 1] = self.partial[i];
+        }
+        self.partial[0] = base_pfn;
+        self.partial_len += 1;
+        Ok(())
+    }
+
+    /// `list_del(&slab->slab_list)` — the partial removal (the
+    /// get_from_partial/refill detach — c.2/c.3).
+    pub fn remove_partial(&mut self, base_pfn: u64) -> Result<(), SlabError> {
+        let mut pos = None;
+        for i in 0..self.partial_len {
+            if self.partial[i] == base_pfn {
+                pos = Some(i);
+                break;
+            }
+        }
+        let p = pos.ok_or(SlabError::SlabNotFound(base_pfn))?;
+        for i in p..self.partial_len - 1 {
+            self.partial[i] = self.partial[i + 1];
+        }
+        self.partial_len -= 1;
+        Ok(())
+    }
+
+    /// The partial-list length (`n->nr_partial` counterpart — the
+    /// baseline's nr_partial tracks the list length).
+    pub fn partial_len(&self) -> usize {
+        self.partial_len
+    }
+
+    /// The partial-list entry at `i` (0 = the HEAD — the ADD_TO_HEAD
+    /// order).
+    pub fn partial_at(&self, i: usize) -> Result<u64, SlabError> {
+        if i >= self.partial_len {
+            return Err(SlabError::SlabNotFound(0));
+        }
+        Ok(self.partial[i])
+    }
+
+    /// `inc_slabs_node(s, node, objects)` (slub.c:1711-1717).
+    pub fn inc_slabs(&mut self, objects: u32) {
+        self.nr_slabs += 1;
+        self.total_objects += objects as u64;
+    }
+
+    /// `dec_slabs_node(s, node, objects)` (slub.c:1718-1722).
+    pub fn dec_slabs(&mut self, objects: u32) {
+        self.nr_slabs -= 1;
+        self.total_objects -= objects as u64;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The slab vmstat (account_slab/unaccount_slab).
+// ---------------------------------------------------------------------------
+
+/// The slab vmstat counters — `NR_SLAB_RECLAIMABLE_B` /
+/// `NR_SLAB_UNRECLAIMABLE_B` (the `cache_vmstat_idx` selection —
+/// `mm/slab.h:854-858`: `SLAB_RECLAIM_ACCOUNT ? RECLAIMABLE_B :
+/// UNRECLAIMABLE_B`; the `mod_node_page_state(idx, PAGE_SIZE << order)`
+/// deltas — account_slab slub.c:3419-3429 / unaccount_slab :3432-3444,
+/// memcg off → the vmstat ONLY). OBSERVABLE via the post-init meminfo
+/// (M-B.13e — the slice extends past mem_init).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SlabVmstat {
+    /// `NR_SLAB_RECLAIMABLE_B` (bytes).
+    pub reclaimable_b: u64,
+    /// `NR_SLAB_UNRECLAIMABLE_B` (bytes).
+    pub unreclaimable_b: u64,
+}
+
+impl SlabVmstat {
+    /// `account_slab`'s vmstat delta (+`PAGE_SIZE << order`).
+    pub fn account(&mut self, s: &KmemCache, order: u32) {
+        let bytes = (PAGE_SIZE as u64) << order;
+        if s.flags & SLAB_RECLAIM_ACCOUNT != 0 {
+            self.reclaimable_b += bytes;
+        } else {
+            self.unreclaimable_b += bytes;
+        }
+    }
+
+    /// `unaccount_slab`'s vmstat delta (-`PAGE_SIZE << order`; the
+    /// `free_slab_obj_exts` — SLAB_OBJ_EXT off → no-op).
+    pub fn unaccount(&mut self, s: &KmemCache, order: u32) {
+        let bytes = (PAGE_SIZE as u64) << order;
+        if s.flags & SLAB_RECLAIM_ACCOUNT != 0 {
+            self.reclaimable_b -= bytes;
+        } else {
+            self.unreclaimable_b -= bytes;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The freelist machinery (the iterator + the build — index space).
+// ---------------------------------------------------------------------------
+
+/// `struct slab_obj_iter` (slub.c:239-247 — `pos` + `start`; the
+/// FREELIST_RANDOM fields compiled out — config unset). The model: the
+/// position (the start = `slab_address` — `fixup_red_left` is the
+/// identity, RED_ZONE off).
+#[derive(Clone, Copy, Debug)]
+pub struct SlabObjIter {
+    pos: u32,
+}
+
+impl SlabObjIter {
+    /// `init_slab_obj_iter` (slub.c:3724+ — pos = 0; the random path
+    /// dead).
+    pub const fn new() -> Self {
+        Self { pos: 0 }
+    }
+
+    /// The current position (the next object index — the test
+    /// observability + the `build_slab_freelist` contract: the position
+    /// is the `inuse` count after the takes).
+    pub const fn pos(&self) -> u32 {
+        self.pos
+    }
+}
+
+impl Default for SlabObjIter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SlabObjIter {
+
+    /// The next object INDEX (the allocation order — sequential).
+    pub fn next_index(&mut self) -> u32 {
+        let i = self.pos;
+        self.pos += 1;
+        i
+    }
+
+    /// `next_slab_obj(s, iter)` (slub.c:3674-3697 — the RANDOM path
+    /// compiled out; `setup_object(s, (char *)iter->start +
+    /// iter->pos++ * s->size)`). The model: the address at the current
+    /// position. [setup_object (slub.c:2796-2806): the debug/kasan
+    /// hooks are no-ops (SLUB_DEBUG off / KASAN off); the ctor — None
+    /// for the boot/kmalloc caches (verified: create_boot_cache/
+    /// create_kmalloc_cache leave it); ctor EXECUTION requires object
+    /// memory backing — a RECORDED boundary (M-B.13f decides).]
+    pub fn next_address(&mut self, base_pfn: u64, stride: u32) -> u64 {
+        object_address(base_pfn, stride, self.next_index())
+    }
+}
+
+/// `build_slab_freelist(s, slab, iter)` (slub.c:3699-3722 — nr =
+/// objects - inuse; the head = the first free object; the chain via
+/// `set_freepointer`; the tail NULL). The model: the index-space chain
+/// (the iterator shared with the take loop — its position is `inuse`
+/// after the takes).
+pub fn build_slab_freelist(
+    table: &mut SlabTable,
+    idx: usize,
+    iter: &mut SlabObjIter,
+    inuse: u32,
+) -> Result<(), SlabError> {
+    let objects = table.entry(idx)?.objects;
+    let nr = objects - inuse;
+    if nr == 0 {
+        table.set_freelist_head(idx, -1)?;
+        return Ok(());
+    }
+    let mut cur = iter.next_index();
+    table.set_freelist_head(idx, cur as i32)?;
+    for _ in 1..nr {
+        let next = iter.next_index();
+        table.set_freepointer(idx, cur, next as i32)?;
+        cur = next;
+    }
+    table.set_freepointer(idx, cur, -1)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// The allocation core (alloc_slab_page + allocate_slab).
+// ---------------------------------------------------------------------------
+
+/// The allocated-slab reference (the baseline's `struct slab *`
+/// counterpart — the base pfn + the order/objects actually used).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlabAlloc {
+    /// The buddy allocation's first pfn.
+    pub base_pfn: u64,
+    /// The order used (the oo or the min-fallback order).
+    pub order: u32,
+    /// `oo_objects(oo)` — the object count.
+    pub objects: u32,
+}
+
+/// `alloc_slab_page(flags, node, oo, allow_spin)` (slub.c:3339-3364 —
+/// the order-N buddy allocation + the `__SetPageSlab` page-metadata
+/// step).
+///
+/// The branch selection (slub.c:3347-3353): `!allow_spin` →
+/// `alloc_frozen_pages_nolock(0 /* __GFP_COMP is implied */, node,
+/// order)`; `node == NUMA_NO_NODE` → `alloc_frozen_pages(flags, order)`
+/// (mempolicy.c:2554-2566 — the default/task policy → the canonical
+/// zonelist walk); else `__alloc_frozen_pages(...)`. The SLICE: single
+/// node → NUMA_NO_NODE/0 equivalent; `SLAB_ALLOC_NOLOCK` unused by the
+/// slice's flows (c.2/c.4 verify) — the model maps all three branches
+/// to the canonical walk (the gfp differs: 0 for the NOLOCK branch —
+/// outcome-equivalent, recorded). The `__SetPageSlab`/`page_slab`/
+/// pfmemalloc page-metadata steps → the caller's side-table entry
+/// (`allocate_slab`); pfmemalloc false (recorded).
+pub fn alloc_slab_page<const CAP: usize>(
+    model: &mut BuddyAllocModel<CAP>,
+    zonelist: &[usize],
+    flags: u32,
+    node: i32,
+    oo: &KmemCacheOrderObjects,
+    allow_spin: bool,
+) -> Result<Option<u64>, SlabError> {
+    if allow_spin && node != NUMA_NO_NODE && node != 0 {
+        return Err(SlabError::UnexpectedNode(node));
+    }
+    let gfp = if allow_spin { flags } else { 0 };
+    let order = oo.oo_order();
+    let ac = model.prepare_alloc_context(gfp);
+    // The get_page_from_freelist alloc_flags parameter = 0 (the slab
+    // path sets no ALLOC_NOFRAGMENT — the page allocator's internal
+    // flag; the M-B.12 exercise precedent).
+    model
+        .get_page_from_freelist(zonelist, order, 0, &ac)
+        .map_err(SlabError::Buddy)
+}
+
+/// `allocate_slab(s, flags, alloc_flags, node)` (slub.c:3447-3505 —
+/// "Allocate and initialize a slab without building its freelist").
+///
+/// The baseline flow (cited):
+/// 1. `flags &= gfp_allowed_mask; flags |= s->allocflags` (:3459-3461)
+///    — the `gfp_allowed_mask` = GFP_BOOT_MASK during the slice's
+///    init window (gfp.rs — the kernel_init_freeable opening is AFTER
+///    the slab init; recorded).
+/// 2. `alloc_gfp = (flags | __GFP_NOWARN | __GFP_NORETRY) &
+///    ~__GFP_NOFAIL` (:3466); the `DIRECT_RECLAIM && order > min-order`
+///    → `| __GFP_NOMEMALLOC & ~__GFP_RECLAIM` (:3468-3469) — under the
+///    boot mask DIRECT_RECLAIM (0x400) is cleared → the branch NEVER
+///    fires during the slice's window (recorded; modeled faithfully —
+///    the condition is computed from the actual alloc_gfp).
+/// 3. `alloc_slab_page(alloc_gfp, node, oo, allow_spin)`; on NULL →
+///    the min-order fallback: `oo = s->min; alloc_gfp = flags` (the
+///    COMPOSED flags — not the NOWARN/NORETRY version) + retry; on NULL
+///    → return NULL (:3470-3480). [stat(ORDER_FALLBACK) — SLUB_STATS
+///    off → no-op.]
+/// 4. `slab->counters = 0` (frozen/inuse/objects zeroed — frozen
+///    always false in the slice's flow); `slab->objects =
+///    oo_objects(oo)`; `slab->slab_cache = s` (the model: cache_id)
+///    (:3482-3490). [kasan_poison_slab/setup_slab_debug/
+///    init_slab_obj_exts/alloc_slab_obj_exts_early — no-ops (KASAN/
+///    SLUB_DEBUG/SLAB_OBJ_EXT off).]
+/// 5. `account_slab(slab, order, s, flags, alloc_flags)` (:3501 —
+///    memcg off → the vmstat delta ONLY).
+///
+/// The model returns the [`SlabAlloc`] (base pfn + the order/objects
+/// used) or None (the allocation failed — the caller's min-order
+/// fallback is already inside; None = both attempts exhausted).
+#[allow(clippy::too_many_arguments)]
+pub fn allocate_slab<const CAP: usize>(
+    model: &mut BuddyAllocModel<CAP>,
+    table: &mut SlabTable,
+    vmstat: &mut SlabVmstat,
+    cache_id: u32,
+    s: &KmemCache,
+    gfp: u32,
+    gfp_allowed_mask: u32,
+    alloc_flags: u32,
+    node: i32,
+    zonelist: &[usize],
+) -> Result<Option<SlabAlloc>, SlabError> {
+    let allow_spin = alloc_flags_allow_spinning(alloc_flags);
+    let mut oo = s.oo;
+
+    // 1. the flags composition (slub.c:3459-3461).
+    let mut flags = gfp & gfp_allowed_mask;
+    flags |= s.allocflags;
+
+    // 2. the alloc_gfp composition (slub.c:3466-3469).
+    let mut alloc_gfp =
+        (flags | gfp::GFP_NOWARN | gfp::GFP_NORETRY) & !gfp::GFP_NOFAIL;
+    if (alloc_gfp & gfp::GFP_DIRECT_RECLAIM) != 0
+        && oo.oo_order() > s.min.oo_order()
+    {
+        alloc_gfp = (alloc_gfp | gfp::GFP_NOMEMALLOC) & !gfp::GFP_RECLAIM;
+    }
+
+    // 3. the allocation + the min-order fallback (slub.c:3470-3480).
+    let mut pfn = alloc_slab_page(model, zonelist, alloc_gfp, node, &oo, allow_spin)?;
+    if pfn.is_none() {
+        oo = s.min;
+        pfn = alloc_slab_page(model, zonelist, flags, node, &oo, allow_spin)?;
+    }
+    let Some(base_pfn) = pfn else {
+        return Ok(None);
+    };
+
+    // 4. the slab initialization (slub.c:3482-3490).
+    let objects = oo.oo_objects();
+    table.insert(base_pfn, cache_id, oo.oo_order(), objects)?;
+
+    // 5. account_slab (slub.c:3419-3429 — memcg off → vmstat only).
+    vmstat.account(s, oo.oo_order());
+
+    Ok(Some(SlabAlloc {
+        base_pfn,
+        order: oo.oo_order(),
+        objects,
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// alloc_from_new_slab (slub.c:4484-4529).
+// ---------------------------------------------------------------------------
+
+/// `alloc_from_new_slab(s, slab, p, count, allow_spin)` (slub.c:4484-
+/// 4529) — take `count` objects from a fresh slab, set `inuse`, chain
+/// the rest onto the freelist, add the slab to the node partial list
+/// (unless fully taken), and bump the node counters.
+///
+/// The baseline flow (cited):
+/// 1. `count >= slab->objects` → `needs_add_partial = false; count =
+///    slab->objects` (:4494-4498 — a fully-taken slab is FULL, not
+///    partial; "slab->inuse is 0 on a new slab").
+/// 2. `init_slab_obj_iter` + the take loop (`p[allocated] =
+///    next_slab_obj(...)`) (:4500-4505).
+/// 3. `slab->inuse = count; build_slab_freelist(s, slab, &iter)`
+///    (:4506-4507 — the iterator shared: its position is `count` after
+///    the takes).
+/// 4. `needs_add_partial` → the `n->list_lock` + `add_partial(n, slab,
+///    ADD_TO_HEAD)` (:4509-4524). [The single-threaded trylock always
+///    succeeds → the discard path (`free_new_slab_nolock`, return 0)
+///    is DEAD — recorded.]
+/// 5. `inc_slabs_node(s, slab_nid(slab), slab->objects)` (:4526).
+///
+/// The model: `out` = the address buffer (the baseline's `p[]`); the
+/// partial list = the [`NodeLists`] (the stable base pfns).
+pub fn alloc_from_new_slab(
+    table: &mut SlabTable,
+    lists: &mut NodeLists,
+    s: &KmemCache,
+    base_pfn: u64,
+    out: &mut [u64],
+    count: u32,
+) -> Result<u32, SlabError> {
+    let idx = table.find_by_pfn(base_pfn)?;
+    let objects = table.entry(idx)?.objects;
+
+    // 1. the partial-list decision.
+    let mut needs_add_partial = true;
+    let mut count = count;
+    if count >= objects {
+        needs_add_partial = false;
+        count = objects;
+    }
+
+    // 2. the take loop.
+    let mut iter = SlabObjIter::new();
+    let stride = s.size;
+    let mut allocated = 0u32;
+    while allocated < count {
+        out[allocated as usize] = iter.next_address(base_pfn, stride);
+        allocated += 1;
+    }
+
+    // 3. the inuse + the freelist build.
+    table.set_inuse(idx, count)?;
+    build_slab_freelist(table, idx, &mut iter, count)?;
+
+    // 4. the partial-list add (the lock/discard path recorded dead).
+    if needs_add_partial {
+        lists.add_partial(base_pfn)?;
+        table.set_on_partial(idx, true)?;
+    }
+
+    // 5. the node counters.
+    lists.inc_slabs(objects);
+
+    Ok(allocated)
+}
+
+// ---------------------------------------------------------------------------
+// __free_slab (slub.c:3522-3537) — the buddy return.
+// ---------------------------------------------------------------------------
+
+/// `__free_slab(s, slab, allow_spin)` (slub.c:3522-3537) — the final
+/// slab-page return to the buddy.
+///
+/// The baseline flow (cited): `order = compound_order(page)`;
+/// `__slab_clear_pfmemalloc(slab)`; `page->mapping = NULL`;
+/// `__ClearPageSlab(page)`; `mm_account_reclaimed_pages(pages)`
+/// (include/linux/swap.h:163-166 — the `current->reclaim_state` is
+/// NULL outside a reclaim context → a BOOT-TIME NO-OP — recorded);
+/// `unaccount_slab(slab, order, s, allow_spin)` (the vmstat minus +
+/// `free_slab_obj_exts` — SLAB_OBJ_EXT off → no-op);
+/// `free_frozen_pages(page, order)` / `_nolock` (mm/page_alloc.c:
+/// 3024-3027 — the `__free_frozen_pages` pcp/buddy chain — the model's
+/// `free_page`; single-threaded → allow_spin outcome-equivalent,
+/// recorded).
+///
+/// The model: the side-table entry clear (the page-metadata steps —
+/// recorded) + the vmstat unaccount + the buddy `free_page` (the
+/// W-convention `lru_marked = false` — the slab page was never on the
+/// LRU; the M-B.11d-b recorded payload convention).
+pub fn free_slab<const CAP: usize>(
+    model: &mut BuddyAllocModel<CAP>,
+    table: &mut SlabTable,
+    vmstat: &mut SlabVmstat,
+    s: &KmemCache,
+    base_pfn: u64,
+) -> Result<(), SlabError> {
+    let idx = table.find_by_pfn(base_pfn)?;
+    let order = table.entry(idx)?.order;
+
+    // [__slab_clear_pfmemalloc / page->mapping = NULL / __ClearPageSlab
+    //  — the page-metadata steps → the model's entry clear below
+    //  (recorded). mm_account_reclaimed_pages — boot-time no-op
+    //  (reclaim_state NULL — recorded).]
+
+    // unaccount_slab (slub.c:3432-3444).
+    vmstat.unaccount(s, order);
+
+    // free_frozen_pages → the model's free_page (the W convention).
+    model.free_page(base_pfn, order, false)?;
+
+    // The side-table entry clear (the tombstone).
+    table.remove(idx)?;
+
+    Ok(())
+}

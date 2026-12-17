@@ -229,34 +229,49 @@ pub struct KmemCache {
     pub name: &'static str,
 }
 
+impl KmemCache {
+    /// The ZEROED cache descriptor — the `kmem_cache_zalloc` starting
+    /// point (the baseline's boot structs are static `__initdata` =
+    /// zero; `create_kmalloc_cache` zallocs). The creation paths
+    /// (`create_boot_cache` / `create_kmalloc_cache_geometry`) fill
+    /// the fields; the cache registry (slab.rs) uses this for its
+    /// static storage.
+    pub const fn new_zero() -> Self {
+        Self {
+            flags: 0,
+            object_size: 0,
+            size: 0,
+            inuse: 0,
+            offset: 0,
+            align: 0,
+            oo: KmemCacheOrderObjects { x: 0 },
+            min: KmemCacheOrderObjects { x: 0 },
+            allocflags: 0,
+            sheaf_capacity: 0,
+            name: "",
+        }
+    }
+}
+
+impl Default for KmemCache {
+    fn default() -> Self {
+        Self::new_zero()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The GFP flags for the slab allocation (s->allocflags).
 // ---------------------------------------------------------------------------
 
 // The `gfp_t` allocation flags for the slab-page allocation
-// (`calculate_sizes` → `s->allocflags` → `allocate_slab` → buddy). The
-// bit positions are the reference-config `enum` in
-// `include/linux/gfp_types.h:26-59` (CONFIG_KASAN_HW_TAGS /
-// CONFIG_LOCKDEP unset → the enum is contiguous, no `#ifdef` gaps
-// before the bits used here).
-
-/// `__GFP_COMP` (`include/linux/gfp_types.h:283` — `BIT(___GFP_COMP_BIT)`
-/// = `1 << 18` = 0x40000): the compound-page flag (the slab allocation
-/// is an order-N compound page).
-pub const GFP_COMP: u32 = 1 << 18;
-
-/// `__GFP_DMA` / `GFP_DMA` (`include/linux/gfp_types.h:106,377` —
-/// `BIT(___GFP_DMA_BIT)` = `1 << 0` = 0x1): the Zone_DMA allocation.
-pub const GFP_DMA: u32 = 1 << 0;
-
-/// `__GFP_DMA32` / `GFP_DMA32` (`include/linux/gfp_types.h:108,378` —
-/// `BIT(___GFP_DMA32_BIT)` = `1 << 2` = 0x4): the Zone_DMA32 allocation.
-pub const GFP_DMA32: u32 = 1 << 2;
-
-/// `__GFP_RECLAIMABLE` (`include/linux/gfp_types.h:140` —
-/// `BIT(___GFP_RECLAIMABLE_BIT)` = `1 << 4` = 0x10): the reclaimable
-/// allocation (SLAB_RECLAIM_ACCOUNT caches).
-pub const GFP_RECLAIMABLE: u32 = 1 << 4;
+// (`calculate_sizes` → `s->allocflags` → `allocate_slab` → buddy).
+// The FULL bit set + the masks live in [`crate::gfp`] (the single
+// source — the reference-config `enum` in
+// `include/linux/gfp_types.h:26-59`, contiguous: CONFIG_KASAN_HW_TAGS /
+// CONFIG_LOCKDEP unset); the four allocflags-base constants are
+// re-exported here (the pre-gfp-module public path — the callers/tests
+// keep importing them from `crate::cache`).
+pub use crate::gfp::{GFP_COMP, GFP_DMA, GFP_DMA32, GFP_RECLAIMABLE};
 
 // ---------------------------------------------------------------------------
 // The slab_sheaf geometry (calculate_sheaf_capacity).
