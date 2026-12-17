@@ -3009,13 +3009,38 @@ start_kernel order after mem_init/buddy.
 - **M-B.13e.3 — the boot matrix x8**: the 4 sizes x 2 modes
   verification + the evidence.
 
-**The open items (resolve per subunit)**: (i) the init-chain release
-stack usage (the measurement — the dedicated-stack decision); (ii)
-the SlubState .bss static vs boxed (the payload's choice — a .bss
-static for the single-shot boot); (iii) the banner emission position
-(the start_kernel order — after the Memory: cluster, the golden
-timestamp); (iv) the boot-matrix evidence structure (the M-B.11d-d
-precedent).
+**The open items (resolve per subunit — REFINED 2026-12-17 after the
+integration recon)**:
+(i) THE STACK — the init chain runs on the 16 KiB boot stack (peak
+post-M-B.11b 4496 B; the chain's Rust release usage UNMEASURED — the
+tests' 8 MB worker stack is a debug artifact). The overflow precedent
+is LATENT-BENIGN (silent .bss-tail writes, main.rs:282-284) — so the
+integration carries a STACK CANARY (a pattern at the boot-stack tail,
+checked after the chain); a dedicated .bss stack (the rsp switch) is
+the fallback if the canary fires.
+(ii) the SlubState .bss static (~470 KB; `static ... = SlubState::
+new()` — the const-fn init → .bss NOLOAD; the single-shot boot).
+(iii) THE BANNER POSITION — CORRECTED: the golden SLUB (0.079371) is
+BEFORE the Memory: line (0.626127) + AFTER the zonelist cluster
+(0.068018) — so the emission is after mb11_buddy_free_path (the buddy
+seeded) + before mb12_allocator_exercise/Memory: (NOT after Memory: —
+the earlier draft erred). The payload's record() emits ts=0 (the
+slice invariant — compare_boot.py EARLY_TS); the golden's 0.079371 is
+the baseline's real clock (the comparison is the BODY — the protocol
+subset compares banner/cmdline/header/e820 bodies; the SLUB body is
+the differential target).
+(iv) THE ZONE RECONCILIATION — the slub oracle REDUCES to ZONE_NORMAL
+(the harness simplification, oracle_main.c); the payload's memory is
+DMA32 + DMA (golden "Normal empty" — zone_present[Normal]=0). The
+slub alloc_slab_page → get_page_from_freelist(zonelist, ...) ITERATES
+the zonelist (buddy alloc.rs:1926-1940 — skipping zone >
+highest_zoneidx, rmqueue per zone). So the payload passes a zonelist
+REACHING DMA32 (e.g. [ZONE_DMA32, ZONE_DMA] — DMA32=1 has the memory;
+the filter admits it at highest_zoneidx ≥ 1); the slabs come from
+DMA32. The banner is config-independent (unaffected). RESOLVED — the
+zonelist is derived from the payload's Mb9ZoneModel (the zones with
+memory, the baseline fallback order).
+(v) the boot-matrix evidence structure (the M-B.11d-d precedent).
 
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
