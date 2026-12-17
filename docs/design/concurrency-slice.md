@@ -156,10 +156,13 @@ trigger (the slice does NOT complete vmalloc_init alone).
     tests (qnode_tests.rs) + clippy clean. The qnodes per-cpu variable
     (qspinlock.c:80 DEFINE_PER_CPU_ALIGNED) lands with 2c (the first
     consumer — the queue path).
-  - **2b**: the atomic helpers (queued_fetch_set_pending_acquire —
-    arch/x86/include/asm/qspinlock.h:16-31; clear_pending/
-    clear_pending_set_locked/xchg_tail — qspinlock.h:86-122) + the
-    pending fastpath (qspinlock.c:172-228).
+  - **2b LANDED 2026-12-17**: the atomic helpers (queued_fetch_set_
+    pending_acquire — qspinlock.h:183-187/the arch qspinlock.h:16-31;
+    clear_pending :86-89; clear_pending_set_locked :99-102; xchg_tail
+    :158-173; set_locked :196-199) + _Q_LOCKED_PENDING_MASK (qspinlock.
+    h:77) + 5 host tests (helper_tests.rs) + clippy clean. The
+    byte-store helpers map to the atomic fetch_and/fetch_or (the
+    observably equivalent — the queued_spin_unlock precedent).
   - **2c**: the queue path (qspinlock.c:234-401 — the MCS queuing) +
     the qnodes per-cpu variable (the payload section) + the per-cpu
     access (the M-B.18c API).

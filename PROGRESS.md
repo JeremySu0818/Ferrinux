@@ -2435,6 +2435,17 @@
     section — qspinlock.c:80 DEFINE_PER_CPU_ALIGNED); **2d** the
     oracle (the invariants, not traces — open item (i)). NEXT:
     **M-B.17b inc 2b**.
+    **M-B.17b inc 2b (the atomic helpers) LANDED 2026-12-17**: the
+    spinlock crate's slowpath foundation — queued_fetch_set_pending_
+    acquire (qspinlock.h:183-187/the arch :16-31 — the fetch_or's
+    return = the result), clear_pending (:86-89), clear_pending_set_
+    locked (:99-102), xchg_tail (:158-173 — the cmpxchg loop),
+    set_locked (:196-199) + _Q_LOCKED_PENDING_MASK (:77). Host tests
+    5/5 (helper_tests.rs) + the existing 11/11; clippy 0; the boot
+    sanity DIFF-PASS (image 07a4e32a…611 — the crate-only unit, no
+    payload behavior change; the slowpath stub stays until 2c). NEXT:
+    **M-B.17b inc 2c** (the queue path + the qnodes variable + the
+    per-cpu access + the contention tests).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

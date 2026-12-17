@@ -68,6 +68,10 @@ pub const _Q_TAIL_OFFSET: u32 = _Q_TAIL_IDX_OFFSET;
 /// `_Q_TAIL_MASK` = TAIL_IDX | TAIL_CPU = 0xFFF0000.
 pub const _Q_TAIL_MASK: u32 = _Q_TAIL_IDX_MASK | _Q_TAIL_CPU_MASK;
 
+/// `_Q_LOCKED_PENDING_MASK` (kernel/locking/qspinlock.h:77) — the
+/// locked | pending mask (bits 0-15).
+pub const _Q_LOCKED_PENDING_MASK: u32 = _Q_LOCKED_MASK | _Q_PENDING_MASK;
+
 // ---------------------------------------------------------------------------
 // The lock (arch_spinlock_t = the qspinlock: a 4-byte atomic word).
 // ---------------------------------------------------------------------------
@@ -262,4 +266,78 @@ pub fn decode_tail(tail: u32, qnodes: *const QNode, per_cpu_off: u64) -> *const 
 /// `base` must point at a valid qnode's mcs field; `idx` < _Q_MAX_NODES.
 pub fn grab_mcs_node(base: *const McsSpinlock, idx: usize) -> *const McsSpinlock {
     (base as u64 + idx as u64 * 16) as *const McsSpinlock
+}
+
+// ---------------------------------------------------------------------------
+// M-B.17b increment 2b: the atomic helpers (design concurrency-slice.md
+// §7 — the slowpath foundation). The C (kernel/locking/qspinlock.h —
+// the _Q_PENDING_BITS == 8 branch, the defconfig):
+//   - queued_fetch_set_pending_acquire (:183-187 — the generic
+//     fallback; the x86 arch version arch/x86/include/asm/qspinlock.h:
+//     16-31 has the same semantics): atomic_fetch_or_acquire.
+//   - clear_pending (:86-89): WRITE_ONCE(lock->pending, 0).
+//   - clear_pending_set_locked (:99-102): WRITE_ONCE(lock->
+//     locked_pending, _Q_LOCKED_VAL).
+//   - xchg_tail (:158-173): the atomic_try_cmpxchg_relaxed loop.
+//   - set_locked (:196-199): WRITE_ONCE(lock->locked, _Q_LOCKED_VAL).
+// The byte-store helpers map to the atomic fetch_and/fetch_or (the
+// observably equivalent — the queued_spin_unlock modelling precedent,
+// :145-150); the intermediate states are recorded.
+// ---------------------------------------------------------------------------
+
+impl QSpinlock {
+    /// `queued_fetch_set_pending_acquire` (kernel/locking/qspinlock.h:
+    /// 183-187 — the generic fallback `atomic_fetch_or_acquire(_Q_PENDING_
+    /// VAL, &lock->val)`; the x86 arch version (arch/x86/include/asm/
+    /// qspinlock.h:16-31 — the GEN_BINARY_RMWcc btsl) has the same
+    /// semantics): the return = the result (the old pending bit | the
+    /// rest — the C's convoluted expression reduces to the fetch_or's
+    /// return).
+    pub fn queued_fetch_set_pending_acquire(&self) -> u32 {
+        self.val.fetch_or(_Q_PENDING_VAL, Ordering::Acquire)
+    }
+
+    /// `clear_pending` (qspinlock.h:86-89 — _Q_PENDING_BITS == 8):
+    /// `WRITE_ONCE(lock->pending, 0)` — the pending byte (bits 8-15)
+    /// cleared; the atomic fetch_and (the observably equivalent — the
+    /// queued_spin_unlock modelling precedent :145-150).
+    pub fn clear_pending(&self) {
+        self.val.fetch_and(!_Q_PENDING_MASK, Ordering::Relaxed);
+    }
+
+    /// `clear_pending_set_locked` (qspinlock.h:99-102): `WRITE_ONCE(
+    /// lock->locked_pending, _Q_LOCKED_VAL)` — the u16 (bits 0-15) = 1
+    /// (the locked byte set + the pending byte cleared). The Rust: the
+    /// fetch_and (clear bits 0-15) + the fetch_or (set the locked bit)
+    /// — the two RMWs (the intermediate — bits 0-15 = 0 — transient;
+    /// the single-threaded early boot has no observer; recorded).
+    pub fn clear_pending_set_locked(&self) {
+        self.val.fetch_and(!_Q_LOCKED_PENDING_MASK, Ordering::Relaxed);
+        self.val.fetch_or(_Q_LOCKED_VAL, Ordering::Relaxed);
+    }
+
+    /// `xchg_tail` (qspinlock.h:158-173 — _Q_PENDING_BITS == 8): the
+    /// atomic_try_cmpxchg_relaxed loop — `new = (old &
+    /// _Q_LOCKED_PENDING_MASK) | tail`; returns the old value.
+    pub fn xchg_tail(&self, tail: u32) -> u32 {
+        let mut old = self.val.load(Ordering::Relaxed);
+        loop {
+            let new = (old & _Q_LOCKED_PENDING_MASK) | tail;
+            match self
+                .val
+                .compare_exchange(old, new, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => return old,
+                Err(cur) => old = cur,
+            }
+        }
+    }
+
+    /// `set_locked` (qspinlock.h:196-199): `WRITE_ONCE(lock->locked,
+    /// _Q_LOCKED_VAL)` — the locked byte (bits 0-7) = 1; the atomic
+    /// fetch_or (the observably equivalent — the owner-only-written
+    /// byte; the queued_spin_unlock precedent).
+    pub fn set_locked(&self) {
+        self.val.fetch_or(_Q_LOCKED_VAL, Ordering::Relaxed);
+    }
 }
