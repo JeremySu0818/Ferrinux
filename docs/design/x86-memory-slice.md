@@ -2050,3 +2050,42 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   package now warning-free). M-B.11d (consumer-integration prep: the
   page-state table + the payload alloc integration / D21
   reconciliation at the real geometries) NEXT.
+- LANDED M-B.11d (2026-12-17): consumer-integration prep — the D16
+  OPEN POINT RESOLVED + the page-state table + the corpus discipline
+  lifted + the payload bridge. **d-1 the representation decision**:
+  uniform CAP 64 → 1024 as a CONST GENERIC (`BuddyAllocModel<CAP>`;
+  the payload config ALLOC_LIST_CAP = 1024 = the 4 GiB/4 MiB
+  theoretical bound; the host tests + the mirror instantiate 64 —
+  the 1.4 MB CAP-1024 model overflows the 2 MiB libtest stack — the
+  empirical discovery; the alternatives rejected on the record: heap
+  (none in the slice) / interval (the LIST-ORDER semantics are
+  observable — drift risk) / arena (the future option)). **d-2 the
+  page-state table**: the per-pageblock LRU counter + the mark/unmark
+  API (the LRU-page-not-free scan; the AllocError +3 fail-loud
+  variants; the counter-only blind spot recorded) + prep_move's
+  num_movable read side (page_has_movable_ops ALWAYS false in the
+  slice — cited). **d-3 the oracle corpus**: the X records (the
+  stream-order attachment to the next Q) + the harness PageLRU real
+  flag read + the 5 scenarios (the A11/A12 + A14/A15 single-variable
+  differential pairs + the A13 consumer-flow) — DIFF-PASS 176 lines,
+  17/17; the first 136 IDENTICAL to the M-B.11c-c evidence
+  (behavior-neutral); the two first-pass derivation slips caught by
+  the pins + corrected against the frozen source (the mt encoding +
+  the expand page[size] form — the M-B.9c precedent). **d-4 the
+  payload bridge (the D21 handoff)**: del_pfn + the Mb11SeedSink
+  (the ListSink replay — the mirror's ListLog pattern) + the seeded
+  run + the full prep (the zone ranges / the mobility gate / the
+  pageblock mt map; the LRU table empty at boot) + the per-cell
+  conservation vs the free result + the sentinels (the marker + HALT
+  pattern). **Boot matrix 8/8**: reg ×4 strict DIFF-PASS + flag ×4
+  meminfo/zonemap DIFF-PASS; **0 FERRINUX-PANIC-MODEL markers** —
+  the conservation passed on ALL FOUR real geometries (the empirical
+  CAP-1024 test: the m4096 o10 ~768 < 1024); the Memory: figures
+  moved via the image growth (bss 83K→1505K / reserved→1652K — the
+  §3.4 image-specific class; the available+reserved == total identity
+  ×4; the TOTALs = the goldens). Evidence
+  `docs/evidence/mb11d-buddy-alloc-integration-20261217/`. The buddy
+  unit (M-B.11a-d) COMPLETE — the consumer units (the slab/vfs-caches
+  era; the runtime free path; the heap) are the NEXT dependency-ready
+  work (they exercise the seeded model's allocation paths + the
+  page-state transitions at the real geometries).

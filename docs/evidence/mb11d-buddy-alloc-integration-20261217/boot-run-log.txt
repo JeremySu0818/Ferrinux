@@ -1,0 +1,65 @@
+M-B.11d-d-3 boot matrix run log (2026-12-17)
+
+Image: rust/dist/ferrinux-mb1-x86_64.bin
+  sha256 (per-capture meta): d14fd87491c64300650e298d8576c839614126de8d354d82abf75244dce71d7a
+Conditions: q35 / qemu64 / mem=<N> / smp=4 / timeout 300 / initramfs
+  /home/jeremy/ferrinux-ref/initramfs-test.cpio.gz
+Command template (per config; flag runs add ferrinux.meminfo):
+  tools/qemu/run_kernel.sh --kernel rust/dist/ferrinux-mb1-x86_64.bin     --tag ferrinux-mb11d-{reg,flag}-<mem> --memory <mem> --timeout 300     --append "console=ttyS0 panic=-1[ferrinux.meminfo]"     --marker "FERRINUX-MB5A: done"
+
+Verdicts (8/8 RAN-TO-END, isa-debug-exit qemu exit 99):
+  reg  m256  ferrinux-mb11d-reg-256-20261217T065338Z   RAN-TO-END
+  reg  m512  ferrinux-mb11d-reg-512-20261217T065338Z   RAN-TO-END
+  reg  m2048 ferrinux-mb11d-reg-2048-20261217T065339Z  RAN-TO-END
+  reg  m4096 ferrinux-mb11d-reg-4096-20261217T065339Z  RAN-TO-END
+  flag m256  ferrinux-mb11d-flag-256-20261217T065340Z  RAN-TO-END
+  flag m512  ferrinux-mb11d-flag-512-20261217T065340Z  RAN-TO-END
+  flag m2048 ferrinux-mb11d-flag-2048-20261217T065340Z RAN-TO-END
+  flag m4096 ferrinux-mb11d-flag-4096-20261217T065340Z RAN-TO-END
+
+FERRINUX-PANIC-MODEL markers: 0 in ALL 8 captures — the seeded bridge
+(D21 handoff: the ListSink replay + the full prep + the per-cell
+conservation vs the free result) passed on ALL FOUR real geometries.
+The sentinel-halt discipline: a violation would leave the guest in the
+hlt loop → timeout verdict — all 8 are RAN-TO-END → no violation.
+
+THE EMPIRICAL CAP-1024 TEST (the D16 OPEN POINT resolution): the
+m4096 free state's o10 list (predicted ~768 — the below-4G DMA32 free
+~3 GB / 4 MiB per o10 block; the M-B.11b range-index evidence ~769)
+did NOT overflow ALLOC_LIST_CAP = 1024 (the theoretical maximum for
+ANY 4 GiB geometry = 4 GiB / 4 MiB = 1024; the m4096 total 1048445
+pages / 1024 = 1023.9 — the bound is tight only for a single-zone
+single-range 4 GiB machine, which the q35 layout never produces).
+push_tail overflow → AllocError::ListOverflow → the sink records →
+the sentinel — 0 markers = the capacity held on every geometry.
+
+Memory: lines (flag captures — the §3.4 image-specific class, the
+figures moved via the image growth as at M-B.11b):
+  m256:  259968K/261620K available (56K code, 0K rwdata, 2K rodata, 0K init, 1505K bss, 1652K reserved, 0K cma)
+  m512:  522112K/523764K available (56K code, 0K rwdata, 2K rodata, 0K init, 1505K bss, 1652K reserved, 0K cma)
+  m2048: 2094976K/2096628K available (56K code, 0K rwdata, 2K rodata, 0K init, 1505K bss, 1652K reserved, 0K cma)
+  m4096: 4192128K/4193780K available (56K code, 0K rwdata, 2K rodata, 0K init, 1505K bss, 1652K reserved, 0K cma)
+The replacement-side invariant available + reserved == total HOLDS on
+all four (259968+1652=261620; 522112+1652=523764; 2094976+1652=
+2096628; 4192128+1652=4193780). The bss figure 83K → 1505K (+1422K —
+the allocation model's lists 1408·1024 = 1408K + the maps/counters —
+the .bss placement: the loaded image grew only +6944 B (the bridge
+code) — the model is .bss (the const-zero fold), covered by the image
+reservation (link.ld: ferrinux_image_end follows .bss)).
+The TOTAL figures = the goldens (261620/523764/2096628/4193780 — the
+e820-derived invariant, check [3]).
+The zonelists lines golden-exact: m2048 "Built 1 zonelists, mobility
+grouping on.  Total pages: 524157"; m4096 "... 1048445".
+
+Comparisons (tools/tests/):
+  compare_boot.py  reg ×4 vs reference-m256/m512/defconfig(2048)/m4096
+    → boot-compare-reg-{256,512,2048,4096}.txt — DIFF-PASS ×4 (the
+    strict protocol: conditions 7/7, e820 + gaps + protocol lines
+    byte-exact — the image growth does not touch the protocol window).
+  check_meminfo.py flag ×4 per config → meminfo-compare-m*.txt —
+    DIFF-PASS ×4 (hard checks [1]-[4]; the [5] figures reported above).
+  check_zonemap.py flag ×4 per config → zonemap-compare-m*.txt —
+    DIFF-PASS ×4 (the zonelist window unchanged — the model is silent,
+    D17).
+Captures: tests/golden/ferrinux-mb11d-*.log{,.meta} (16 files —
+copies of /home/jeremy/ferrinux-ref/qemu-logs/).

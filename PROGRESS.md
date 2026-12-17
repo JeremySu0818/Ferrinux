@@ -669,11 +669,22 @@
     2 MiB libtest stack — the empirical discovery); the design §3.10
     point-4 RESOLVED entry records the derivation; the suite 96 +
     the DIFF-PASS 176/558 byte-identical + no_std build + clippy
-    clean — commit 6834e42). NEXT: M-B.11d-d-2 — the payload bridge
-    (the del_pfn API + the ListSink seeding + the full model prep +
-    the conservation checks + the static instantiation <1024>), then
-    M-B.11d-d-3 (the boot matrix ×8 + the records).
-  Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
+    clean — commit 6834e42). M-B.11d-d-2 DONE + M-B.11d-d-3 DONE
+    2026-12-17 — the payload bridge (del_pfn + the Mb11SeedSink +
+    the seeded run + the full prep + the per-cell conservation + the
+    sentinels) + the boot matrix ×8 (reg ×4 strict DIFF-PASS + flag
+    ×4 meminfo/zonemap DIFF-PASS; **0 FERRINUX-PANIC-MODEL markers** —
+    the conservation passed ALL FOUR real geometries = the empirical
+    CAP-1024 test; bss 83K→1505K / reserved→1652K — the §3.4
+    image-specific class; the available+reserved == total identity ×4;
+    the TOTALs = the goldens). **M-B.11d COMPLETE — the buddy unit
+    (M-B.11a-d) COMPLETE** (design §3.10 LANDED entry; evidence
+    docs/evidence/mb11d-buddy-alloc-integration-20261217/). NEXT:
+    the consumer-era unit's DESIGN ANALYSIS (the runtime free path +
+    the first allocator consumers — derived from baseline analysis per
+    the mission rule; the seeded model + the page-state layer are the
+    ready handoff).
+    Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
@@ -2637,7 +2648,73 @@ payload bridge + the boot matrix are the NEXT sub-units (d-d-2/d-d-3).
   + the panic sentinel) + the boot matrix ×8 (d-d-3 — the empirical
   CAP-1024 capacity test at the real geometries).
 
-## Blockers / risks
+### 2026-12-17 — M-B.11d-d-2/d-3: the payload bridge (D21 handoff) + the boot matrix ×8 — M-B.11d COMPLETE
+
+PLAN §4 item 1 remainder (the M-B.11d decomposition, item 4 — the
+payload integration path + the boot verification). The buddy unit
+(M-B.11a-d) is COMPLETE. Evidence
+`docs/evidence/mb11d-buddy-alloc-integration-20261217/`.
+
+- **d-d-2 the payload bridge** (rust/buddy + rust/kernel-x86-64):
+  - **del_pfn** (alloc.rs — the ListSink replay side): the value
+    search + left shift (the LIST ORDER preserved; the del_head
+    sibling); AllocError::NotListed (the replay discipline — the
+    mirror's ListLog.deleted panic analogue). 3 pins (the mid-list
+    removal / the not-listed fail-loud / the per-cell isolation) —
+    suite 99 (89 alloc).
+  - **The bridge** (main.rs — mb11_buddy_free_path restructured):
+    MB11_ALLOC_MODEL static (BuddyAllocModel<ALLOC_LIST_CAP> — ~1.4
+    MiB .bss, the const-zero fold; the .bss covered by the image
+    reservation — link.ld ferrinux_image_end follows .bss — the model
+    region never freed into the buddy) + the Mb11SeedSink (the
+    ListSink replay — inserted → push_tail / deleted → del_pfn; the
+    first failure RECORDED — the sentinel after the run) + the seeded
+    run (free_model.run with the sink — the result materializes
+    ~1.4 KiB on the 16 KiB boot stack — the M-B.11b peak 4496 B +
+    the result ≈ 6 KiB, recorded) + the full prep (the zone ranges /
+    the mobility gate / the pageblock mt map seeded WITHOUT the force
+    — the memmap-walk timing; the LRU table empty at boot) + the
+    per-cell conservation (the lens vs the free result's counts +
+    Σ listed vs total_freed) + the sentinels (the marker + HALT
+    pattern — panic_model_buddy_alloc_sink_fail / _conservation_cell /
+    _conservation_total). The flag gate unchanged (the model runs
+    under ferrinux.meminfo; the reg boots' protocol window untouched).
+  - **The const-generic arg syntax**: `BuddyAllocModel<{
+    buddy::ALLOC_LIST_CAP }>` (the braces form — the const item in
+    the type-position generic arg needs the const-expr block).
+- **d-d-3 the boot matrix ×8**: reg ×4 (m256/m512/m2048/m4096) strict
+  protocol DIFF-PASS (compare_boot.py — conditions/e820/gaps/protocol
+  byte-exact) + flag ×4 meminfo DIFF-PASS (check_meminfo.py hard
+  checks [1]-[4]) + zonemap DIFF-PASS (check_zonemap.py). **0
+  FERRINUX-PANIC-MODEL markers in all 8 captures** — the seeded
+  bridge's conservation passed ALL FOUR real geometries; the
+  sentinel-halt discipline (a violation → hlt → timeout verdict) —
+  all 8 RAN-TO-END. **THE EMPIRICAL CAP-1024 TEST**: the m4096 o10
+  list (predicted ~768 — the below-4G DMA32 free ~3 GB / 4 MiB) did
+  NOT overflow; the theoretical bound (4 GiB / 4 MiB = 1024 — the
+  single-zone single-range maximum the q35 layout never produces;
+  the m4096 total 1048445 pages / 1024 = 1023.9) recorded in the
+  evidence.
+- **The Memory: figures** (the §3.4 image-specific class — reported):
+  bss 83K → 1505K (+1422K — the model lists 1408·1024 = 1408K + the
+  maps/counters), reserved 220K → 1652K, code 50K → 56K (the bridge);
+  the loaded image grew only +6944 B (the code — the model is .bss).
+  The replacement-side identity available+reserved == total HOLDS ×4
+  (259968+1652=261620; 522112+1652=523764; 2094976+1652=2096628;
+  4192128+1652=4193780); the TOTALs = the goldens (the e820-derived
+  invariant); the zonelists lines golden-exact (m2048 524157; m4096
+  1048445).
+- **Verification**: cargo test -p buddy 99/99; the oracle
+  regressions — buddy-alloc DIFF-PASS 176 + buddy-free DIFF-PASS 558
+  byte-identical; no_std build + clippy buddy warning-free; the
+  payload build (ABI checks pass; no new warnings — the pre-existing
+  bad_asm_style only).
+- **M-B.11 COMPLETE — the buddy unit (M-B.11a-d) COMPLETE**: the
+  design §3.10 LANDED entry records the unit chain. The consumer-era
+  unit's design analysis is NEXT (the runtime free path + the first
+  allocator consumers — derived from baseline analysis per the
+  mission rule; the seeded model + the page-state layer are the ready
+  handoff).## Blockers / risks
 
 - (none active yet)
 - Recorded environment gaps: no `qemu-system-aarch64`, no `nasm` on host; cross-arch
