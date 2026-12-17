@@ -465,10 +465,13 @@ impl BuddyFreeModel {
     /// The run: the memmap mt walk → the mobility gate → the free walk
     /// → the conservation checks (fail loud — D16). The RESULT is
     /// materialized by value (the caller's stack carries it) — the
-    /// TEST path (host stack); the payload path uses
-    /// [`BuddyFreeModel::boot_free_path_check`] (the 4 KiB boot stack —
-    /// boot-x86_64/setup.S payload entry; the result stays inside the
-    /// model fields).
+    /// TEST path (host stack) AND the payload path's M-B.11d-d seeded
+    /// bridge (the conservation consumes the per-cell counts — the
+    /// D21 handoff verification; the 16 KiB boot stack budget: the
+    /// M-B.11b peak 4496 B + the ~1.4 KiB result + the sink frames —
+    /// recorded, the boot matrix re-verifies). The free-path-only
+    /// self-check (the result DISCARDED — the smaller frame) stays
+    /// available via [`BuddyFreeModel::boot_free_path_check`].
     pub fn run(
         &mut self,
         input: &BuddyFreeInput,

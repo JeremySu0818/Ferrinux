@@ -501,6 +501,59 @@ static mut MB5C_RESERVED: memblock::RegionList = memblock::RegionList::new();
 // pageblock map (~37 KiB); the MB5C_MEMORY precedent.
 static mut MB11_BUDDY_MODEL: buddy::BuddyFreeModel = buddy::BuddyFreeModel::new();
 
+// M-B.11d-d static: the buddy ALLOCATION model (design §3.10 D21 —
+// the runtime owner; the D16 OPEN POINT resolution: the const-generic
+// CAP = ALLOC_LIST_CAP 1024 — the boot-matrix bound, the m4096 o10
+// ~768 / 4 GiB-per-4 MiB theoretical maximum). STATIC (not stack):
+// ~1.4 MiB (the lists 1408·CAP bytes + the pageblock maps) — the
+// MB11_BUDDY_MODEL precedent ×100. The .bss extent is covered by the
+// image reservation (link.ld: ferrinux_image_end follows .bss — the
+// model region is never freed into the buddy). The payload does NOT
+// run allocations (D21 — no boot-time consumer in the slice): the
+// seeded model is the consumer-era handoff (the ListSink replay +
+// the full prep + the per-cell conservation — mb11_buddy_free_path).
+static mut MB11_ALLOC_MODEL:
+    buddy::BuddyAllocModel<{ buddy::ALLOC_LIST_CAP }> =
+        buddy::BuddyAllocModel::new();
+
+/// M-B.11d-d: the ListSink seeding (the D21 reconciliation — the
+/// ListSink handoff). The boot free path's insert/delete events replay
+/// directly into the allocation model's lists (the mirror's ListLog
+/// pattern — the payload-side transcription; the Vec staging is
+/// host-only — the payload replays into the model's fixed arrays).
+/// The sink methods return () — the first failure is RECORDED (the
+/// bridge checks after the run; the sentinel fires — the fail-loud
+/// discipline; the post-failure events are skipped — the state is
+/// already inconsistent, the sentinel is the signal).
+struct Mb11SeedSink<'a> {
+    model: &'a mut buddy::BuddyAllocModel<{ buddy::ALLOC_LIST_CAP }>,
+    failed: Option<buddy::AllocError>,
+}
+
+impl buddy::ListSink for Mb11SeedSink<'_> {
+    fn inserted(&mut self, zone: usize, order: u32, mt: u8, pfn: u64) {
+        if self.failed.is_some() {
+            return;
+        }
+        if let Err(e) =
+            self.model.push_tail(zone, order as usize, mt as usize, pfn)
+        {
+            self.failed = Some(e);
+        }
+    }
+
+    fn deleted(&mut self, zone: usize, order: u32, mt: u8, pfn: u64) {
+        if self.failed.is_some() {
+            return;
+        }
+        if let Err(e) =
+            self.model.del_pfn(zone, order as usize, mt as usize, pfn)
+        {
+            self.failed = Some(e);
+        }
+    }
+}
+
 unsafe fn rd8(a: usize) -> u8 {
     (a as *const u8).read_volatile()
 }
@@ -861,6 +914,95 @@ fn panic_model_buddy_free_fail(err: buddy::BuddyFreeError) -> ! {
                 co.bytes(b"\n");
             }
         }
+    });
+    loop {
+        // SAFETY: hlt with no operands; interrupts are disabled (early
+        // boot — M-B.5d note); the halt IS the model.
+        unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
+/// Fail-loud model of an M-B.11d-d alloc-seed sink violation (the D21
+/// handoff replay: the push_tail/del_pfn failure). Same sentinel
+/// pattern as panic_model_buddy_free_fail (distinctive marker + HALT).
+/// DEVIATION trigger: the panic/console unit replaces this with the
+/// real panic() path.
+fn panic_model_buddy_alloc_sink_fail(err: buddy::AllocError) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: buddy alloc-seed ");
+        match err {
+            buddy::AllocError::ListOverflow => {
+                co.bytes(b"list overflow\n");
+            }
+            buddy::AllocError::EmptyList => {
+                co.bytes(b"empty list\n");
+            }
+            buddy::AllocError::NotListed => {
+                co.bytes(b"deleted pfn not listed\n");
+            }
+            buddy::AllocError::ZoneOutOfRange => {
+                co.bytes(b"zone out of range\n");
+            }
+            buddy::AllocError::LruOnFreePage => {
+                co.bytes(b"LRU page on a free block\n");
+            }
+            buddy::AllocError::LruNotMarked => {
+                co.bytes(b"unmark of an unmarked page\n");
+            }
+            buddy::AllocError::LruCounterOverflow => {
+                co.bytes(b"LRU counter overflow\n");
+            }
+        }
+    });
+    loop {
+        // SAFETY: hlt with no operands; interrupts are disabled (early
+        // boot — M-B.5d note); the halt IS the model.
+        unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
+/// Fail-loud model of an M-B.11d-d alloc-seed conservation violation
+/// (the D21 handoff verification: the per-cell lengths vs the free
+/// result's counts; the Σ listed vs total_freed). Same sentinel
+/// pattern. DEVIATION trigger: the panic/console unit.
+fn panic_model_buddy_alloc_conservation_cell(
+    z: usize,
+    o: usize,
+    mt: usize,
+    observed: u64,
+    expected: u64,
+) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: buddy alloc-seed conservation cell (");
+        co.dec_width(z as u64, 0);
+        co.bytes(b",");
+        co.dec_width(o as u64, 0);
+        co.bytes(b",");
+        co.dec_width(mt as u64, 0);
+        co.bytes(b"): observed ");
+        co.dec_width(observed, 0);
+        co.bytes(b" != expected ");
+        co.dec_width(expected, 0);
+        co.bytes(b"\n");
+    });
+    loop {
+        // SAFETY: hlt with no operands; interrupts are disabled (early
+        // boot — M-B.5d note); the halt IS the model.
+        unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
+/// The listed-pages total form (the Σ listed vs total_freed check).
+fn panic_model_buddy_alloc_conservation_total(
+    observed: u64,
+    expected: u64,
+) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: buddy alloc-seed conservation listed-pages: observed ");
+        co.dec_width(observed, 0);
+        co.bytes(b" != total_freed ");
+        co.dec_width(expected, 0);
+        co.bytes(b"\n");
     });
     loop {
         // SAFETY: hlt with no operands; interrupts are disabled (early
@@ -1733,20 +1875,30 @@ fn mb10_zonelist_cluster(model: &Mb9ZoneModel) {
 /// → free_one_page → split_large_buddy → __free_one_page merge core)
 /// over them.
 ///
-/// NoopSink (D16): the payload carries the counts + conservation only;
-/// the list-order reconstruction lives in the mirror test
-/// (rust/buddy/tests/buddy_free_oracle_dump.rs — the differential
-/// authority). SILENT on success (D17 — no direct golden print until
-/// the consumer units); a conservation violation halts via
-/// panic_model_buddy_free_fail (fail-loud, D16).
+/// The buddy boot integration (M-B.11b free path + M-B.11d-d the D21
+/// handoff): the free path runs with the SEEDED sink (the Mb11SeedSink
+/// replays the insert/delete events into the allocation model's lists —
+/// the mirror's ListLog pattern, the payload-side transcription) + the
+/// full model prep (the zone ranges / the mobility gate / the pageblock
+/// mt map — the runtime-owner readiness; the LRU table is empty at
+/// boot — no consumer has run) + the D21 handoff verification (the
+/// per-cell lengths vs the free result's counts + the Σ listed vs
+/// total_freed). The free path's OWN conservation stays checked inside
+/// the run. SILENT on success (D17 — no direct golden print until the
+/// consumer units); violations halt via the sentinels (fail-loud,
+/// D16): panic_model_buddy_free_fail (the free side) /
+/// panic_model_buddy_alloc_sink_fail + panic_model_buddy_alloc_
+/// conservation_* (the alloc side). The list-order reconstruction
+/// differential authority stays in the mirror tests (the M-B.11c-c
+/// 17-scenario DIFF-PASS).
 ///
 /// PLACEMENT NOTE: the call sits inside the flag-gated
 /// mb5c_memory_accounting (the memory model is built there) — the
 /// baseline's memblock_free_all is UNCONDITIONAL; the unconditional
 /// placement (with the model construction split from the gated
-/// prints) is deferred to the consumer milestone (M-B.11c/d — the
-/// buddy state feeds the Memory: figures there). The flag ×4 boot
-/// matrix is the M-B.11b boot evidence.
+/// prints) is deferred to the consumer milestone. The flag ×4 boot
+/// matrix is the M-B.11b boot evidence (M-B.11d-d re-verifies it —
+/// the empirical CAP-1024 capacity test at the real geometries).
 fn mb11_buddy_free_path(
     memory: &memblock::RegionList,
     reserved: &memblock::RegionList,
@@ -1755,21 +1907,99 @@ fn mb11_buddy_free_path(
 ) {
     // SAFETY: single-threaded early boot, interrupts disabled, sole
     // accessor (the MB5C/MB11 static invariants).
-    let model = unsafe { &mut *core::ptr::addr_of_mut!(MB11_BUDDY_MODEL) };
-    let zones = buddy::ZoneSpans {
-        zone_start: zone_model.zone_start,
-        zone_spanned: zone_model.zone_spanned,
-        zone_present: zone_model.zone_present,
-    };
-    let input = buddy::BuddyFreeInput {
-        memory,
-        reserved,
-        max_low_pfn,
-        zones: &zones,
-    };
-    match model.boot_free_path_check(&input) {
-        Ok(_) => {}
-        Err(err) => panic_model_buddy_free_fail(err),
+    unsafe {
+        let free_model = &mut *core::ptr::addr_of_mut!(MB11_BUDDY_MODEL);
+        let alloc_model =
+            &mut *core::ptr::addr_of_mut!(MB11_ALLOC_MODEL);
+        let zones = buddy::ZoneSpans {
+            zone_start: zone_model.zone_start,
+            zone_spanned: zone_model.zone_spanned,
+            zone_present: zone_model.zone_present,
+        };
+        let input = buddy::BuddyFreeInput {
+            memory,
+            reserved,
+            max_low_pfn,
+            zones: &zones,
+        };
+
+        // The seeded run (the D21 handoff). The sink's reborrow ends
+        // at the block scope — alloc_model is usable for the prep
+        // below. The result materializes ~1.4 KiB on the boot stack
+        // (the 16 KiB budget — the M-B.11b peak 4496 B + the result +
+        // the sink frames ≈ 6 KiB, recorded; the boot matrix re-verifies).
+        let (result, sink_failed) = {
+            let mut sink =
+                Mb11SeedSink { model: &mut *alloc_model, failed: None };
+            let result = match free_model.run(&input, &mut sink) {
+                Ok(r) => r,
+                Err(err) => panic_model_buddy_free_fail(err),
+            };
+            (result, sink.failed)
+        };
+        // The sink's recorded failure (if any) — the sentinel fires
+        // BEFORE the prep (the state is inconsistent).
+        if let Some(err) = sink_failed {
+            panic_model_buddy_alloc_sink_fail(err);
+        }
+
+        // The full model prep (the runtime-owner readiness — D21).
+        // 1. The zone ranges (the same source the free model uses —
+        //    the boot-verified geometry; unpopulated zones get spanned
+        //    0 — the empty-zone state, the fail-loud guard precedent).
+        for zone in 0..buddy::MAX_NR_ZONES {
+            if let Err(err) = alloc_model.set_zone_range(
+                zone,
+                zone_model.zone_start[zone],
+                zone_model.zone_spanned[zone],
+            ) {
+                panic_model_buddy_alloc_sink_fail(err);
+            }
+        }
+        // 2. The mobility gate value (the free result — the
+        //    build_all_zonelists gate, page_alloc.c:6196-6199).
+        alloc_model.set_mobility_disabled(result.mobility_disabled);
+        // 3. The pageblock mt map (the memmap-walk product — seeded
+        //    WITHOUT the force, matching the walk timing where the
+        //    mobility flag is still 0; seed_pageblock_mt). The seed
+        //    covers every pageblock of the modelled space [0,
+        //    max_low_pfn) — the read semantics agree (unwritten → 0 on
+        //    BOTH sides). The bound: m4096 → ~2049 pageblocks <
+        //    PAGEBLOCK_MAP_CAP 4096 (the boot matrix is the empirical
+        //    test — the overflow fail-louds).
+        let mut pfn = 0u64;
+        while pfn < max_low_pfn {
+            if let Err(err) = alloc_model.seed_pageblock_mt(
+                pfn,
+                free_model.pageblock_mt_at(pfn),
+            ) {
+                panic_model_buddy_alloc_sink_fail(err);
+            }
+            pfn += buddy::PAGEBLOCK_NR_PAGES;
+        }
+
+        // The D21 handoff verification (fail-loud, D16/D17): the
+        // per-(zone, order, mt) cell lengths == the free result's
+        // counts AND Σ listed pages == total_freed.
+        let mut listed = 0u64;
+        for z in 0..buddy::MAX_NR_ZONES {
+            for o in 0..buddy::NR_PAGE_ORDERS {
+                for mt in 0..buddy::MIGRATE_TYPES {
+                    let len = alloc_model.len(z, o, mt) as u64;
+                    if len != result.counts[z][o][mt] {
+                        panic_model_buddy_alloc_conservation_cell(
+                            z, o, mt, len, result.counts[z][o][mt],
+                        );
+                    }
+                    listed += len << o;
+                }
+            }
+        }
+        if listed != result.total_freed {
+            panic_model_buddy_alloc_conservation_total(
+                listed, result.total_freed,
+            );
+        }
     }
 }
 

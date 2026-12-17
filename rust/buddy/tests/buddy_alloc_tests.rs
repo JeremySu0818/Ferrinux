@@ -1496,3 +1496,56 @@ fn claim_partial_survives_lru_counters() {
     assert_eq!(num_free, 255);
     assert_eq!(num_movable, 256);
 }
+
+// ===========================================================================
+// M-B.11d-d — del_pfn (the ListSink replay side — the payload bridge's
+// deleted events; the mirror's ListLog pattern). The HAND DERIVATIONS
+// (the frozen cites: the __free_one_page merge loop's
+// __del_page_from_free_list side — the coalescing removes the buddy
+// block from its order list, free.rs's sink.deleted emit :854; the
+// LIST ORDER survives a mid-list removal — the left shift).
+// ===========================================================================
+
+#[test]
+fn del_pfn_removes_mid_list_preserving_order() {
+    let mut m = BuddyAllocModel::new();
+    // The list [10, 20, 30, 40] (tail-append — head-first order).
+    for p in [10u64, 20, 30, 40] {
+        m.push_tail(Z, 0, MT_U, p).unwrap();
+    }
+    // The mid removal (20) — the order survives.
+    m.del_pfn(Z, 0, MT_U, 20).unwrap();
+    assert_eq!(m.list(Z, 0, MT_U), &[10, 30, 40]);
+    // The head (10) + the tail (40).
+    m.del_pfn(Z, 0, MT_U, 10).unwrap();
+    m.del_pfn(Z, 0, MT_U, 40).unwrap();
+    assert_eq!(m.list(Z, 0, MT_U), &[30]);
+    // The last element empties the list.
+    m.del_pfn(Z, 0, MT_U, 30).unwrap();
+    assert_eq!(m.len(Z, 0, MT_U), 0);
+}
+
+#[test]
+fn del_pfn_not_listed_fails_loud() {
+    let mut m = BuddyAllocModel::new();
+    m.push_tail(Z, 0, MT_U, 10).unwrap();
+    // A pfn not in its list → fail-loud (the replay discipline — the
+    // mirror's ListLog.deleted panic analogue).
+    assert_eq!(m.del_pfn(Z, 0, MT_U, 99), Err(AllocError::NotListed));
+    // An empty cell → the same.
+    assert_eq!(m.del_pfn(Z, 1, MT_U, 10), Err(AllocError::NotListed));
+    // The state untouched by the failures.
+    assert_eq!(m.list(Z, 0, MT_U), &[10]);
+}
+
+#[test]
+fn del_pfn_isolated_per_cell() {
+    let mut m = BuddyAllocModel::new();
+    // The same pfn in two cells (different order) — the removal
+    // targets ONE cell (the lists are independent).
+    m.push_tail(Z, 0, MT_U, 50).unwrap();
+    m.push_tail(Z, 1, MT_M, 50).unwrap();
+    m.del_pfn(Z, 0, MT_U, 50).unwrap();
+    assert_eq!(m.len(Z, 0, MT_U), 0);
+    assert_eq!(m.list(Z, 1, MT_M), &[50]);
+}

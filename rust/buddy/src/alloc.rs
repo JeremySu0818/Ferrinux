@@ -146,6 +146,10 @@ pub enum AllocError {
     ListOverflow,
     /// A removal targeted an empty list (internal — caller discipline).
     EmptyList,
+    /// `del_pfn` targeted a pfn NOT in its list (the M-B.11d-d sink
+    /// replay discipline — the mirror's ListLog.deleted panic
+    /// analogue: "deleted not in its list").
+    NotListed,
     /// The zone index is outside 0..MAX_NR_ZONES (internal — caller
     /// discipline; the baseline's zone pointer is always valid).
     ZoneOutOfRange,
@@ -434,6 +438,42 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         }
         self.lists[zone][order][mt][n] = pfn;
         self.lens[zone][order][mt] = n + 1;
+        Ok(())
+    }
+
+    /// Remove the pfn from list (zone, order, mt) — the value search +
+    /// left shift (the LIST ORDER preserved; the del_head sibling). The
+    /// M-B.11d-d payload bridge's ListSink replay side: the boot free
+    /// path's coalescing emits `deleted` events for the blocks the
+    /// merge removes from their order lists (the frozen chain's
+    /// __del_page_from_free_list side — free.rs's sink.deleted emit
+    /// :854 — the __free_one_page merge loop); the bridge replays the
+    /// event stream into the model's lists (the mirror's ListLog
+    /// pattern — the payload-side transcription). Fail-loud when the
+    /// pfn is not in its list ([`AllocError::NotListed`] — the replay
+    /// discipline; the mirror's ListLog.deleted panic analogue).
+    pub fn del_pfn(
+        &mut self,
+        zone: usize,
+        order: usize,
+        mt: usize,
+        pfn: u64,
+    ) -> Result<(), AllocError> {
+        let n = self.lens[zone][order][mt];
+        let mut pos = usize::MAX;
+        for i in 0..n {
+            if self.lists[zone][order][mt][i] == pfn {
+                pos = i;
+                break;
+            }
+        }
+        if pos == usize::MAX {
+            return Err(AllocError::NotListed);
+        }
+        for i in pos..n - 1 {
+            self.lists[zone][order][mt][i] = self.lists[zone][order][mt][i + 1];
+        }
+        self.lens[zone][order][mt] = n - 1;
         Ok(())
     }
 
