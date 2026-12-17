@@ -103,3 +103,42 @@ fn per_cpu_access_offset() {
         assert_eq!(layout.per_cpu_offset(0, cpu), layout.unit_off[cpu as usize]);
     }
 }
+
+#[test]
+fn sizing_payload_golden() {
+    // M-B.15 §3.18 golden figures (the payload case — defconfig):
+    // static 176920, reserved 8192, dyn(in) 28672, atom PMD 2MiB,
+    // single group of 4 cpus, num_possible 4.
+    let ai = percpu::build_alloc_info(176920, 8192, 28672, 2_097_152, &[4], 4);
+    assert_eq!(ai.size_sum, 217088); // PFN_ALIGN(213784) = 53 pages.
+    assert_eq!(ai.dyn_size, 31976); // size_sum - static - reserved.
+    assert_eq!(ai.min_unit_size, 217088); // max(size_sum, 32768).
+    assert_eq!(ai.alloc_size, 2_097_152); // roundup(217088, 2MiB).
+    assert_eq!(ai.max_upa, 8);
+    assert_eq!(ai.upa, 4); // best (the wastage loop).
+    assert_eq!(ai.nr_units, 4);
+    assert_eq!(ai.unit_size, 524288); // 2MiB / 4 — "u524288".
+    assert_eq!(ai.nr_groups, 1);
+}
+
+#[test]
+fn golden_pages_cpu() {
+    // The golden "Embedded 53 pages/cpu" — size_sum >> PAGE_SHIFT.
+    let ai = percpu::build_alloc_info(176920, 8192, 28672, 2_097_152, &[4], 4);
+    assert_eq!(ai.size_sum / percpu::PAGE_SIZE, 53);
+}
+
+#[test]
+fn sizing_feeds_layout_pipeline() {
+    // The full pipeline: sizing (M-B.18d) → layout (M-B.18b) → the
+    // payload's unit_off[cpu] = cpu * unit_size.
+    let ai = percpu::build_alloc_info(176920, 8192, 28672, 2_097_152, &[4], 4);
+    let group_map = [0u32; 4]; // all 4 cpus in group 0.
+    let layout = PerCpuLayout::compute(&group_map, 4, ai.upa, ai.unit_size);
+    assert_eq!(layout.nr_units, ai.nr_units);
+    assert_eq!(layout.unit_size, ai.unit_size);
+    for cpu in 0..4usize {
+        assert_eq!(layout.unit_off[cpu], cpu as u64 * ai.unit_size);
+    }
+    assert!(layout.offsets_consistent(4));
+}

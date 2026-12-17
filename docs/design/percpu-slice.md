@@ -87,9 +87,18 @@ structure needs study before committing to a decomposition).
 
 ## 6. Decomposition (provisional — refine after open item (i))
 
-- M-B.18a: this scoping note.
-- M-B.18b: the per-cpu layout/offset computation (the first sub-unit —
-  the unit offsets + unit size from the M-B.15 §3.18 sizing; host
-  tests vs the golden sizing figures).
-- M-B.18c+: the allocator internals (pcpu_embed_first_chunk, the
+- M-B.18a: this scoping note. **LANDED** (commit 254479e).
+- M-B.18b: the per-cpu layout/offset computation (the unit offsets +
+  unit size; host tests vs the golden sizing figures). **LANDED**
+  (commit f05df72 — rust/percpu, 6 tests).
+- M-B.18c: the per-cpu ACCESS offset (per_cpu_offset = delta +
+  unit_off, setup_percpu.c:163-165). **LANDED** (commit cd63b3c —
+  7 tests).
+- M-B.18d: the allocator SIZING (pcpu_build_alloc_info :2836-2933 —
+  the upa/unit_size/size_sum producer feeding M-B.18b; the max_upa
+  while-loop + the upa wastage loop). **LANDED** (rust/percpu
+  `build_alloc_info`; 10 tests; reproduces the M-B.15 §3.18 golden
+  figures — size_sum 217088 = 53 pages, dyn 31976, upa 4, unit_size
+  524288 — + the full sizing→layout→access pipeline).
+- M-B.18e+: the allocator internals (pcpu_embed_first_chunk, the
   chunk/slot management) — refined after open item (i).

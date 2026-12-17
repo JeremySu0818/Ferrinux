@@ -161,3 +161,157 @@ impl PerCpuLayout {
         delta + self.unit_off[cpu as usize]
     }
 }
+
+// ---------------------------------------------------------------------------
+// M-B.18d: the allocator SIZING (pcpu_build_alloc_info :2836-2933) — the
+// producer of the upa/unit_size/nr_units that PerCpuLayout::compute
+// consumes (M-B.18b). This completes the per-cpu layout pipeline:
+// sizing (M-B.18d) → groups/offsets (M-B.18b) → access (M-B.18c).
+//
+// The sizing arithmetic is mirrored exactly from the M-B.15 §3.18
+// analysis (x86-memory-slice.md §3.18) + the frozen source; the payload
+// case reproduces the golden figures (size_sum 217088 = 53 pages,
+// dyn 31976, upa 4, unit_size 524288 — "u524288").
+// ---------------------------------------------------------------------------
+
+/// PAGE_SIZE (PAGE_SHIFT = 12; PFN_ALIGN/offset_in_page, percpu.c:2837/
+/// 2852).
+pub const PAGE_SIZE: u64 = 4096;
+/// `PCPU_MIN_UNIT_SIZE` = PFN_ALIGN(32 << 10) = 32768 (percpu.h:25).
+pub const PCPU_MIN_UNIT_SIZE: u64 = 32768;
+/// `PERCPU_DYNAMIC_EARLY_SIZE` = 20 << PERCPU_DYNAMIC_SIZE_SHIFT(10) =
+/// 20480 (percpu.h:57 — !CONFIG_KMALLOC_PARTITION_CACHES, defconfig).
+pub const PERCPU_DYNAMIC_EARLY_SIZE: u64 = 20480;
+
+/// `PFN_ALIGN(x)` = ALIGN(x, PAGE_SIZE) (percpu.c:2837).
+pub const fn pfn_align(x: u64) -> u64 {
+    x.div_ceil(PAGE_SIZE) * PAGE_SIZE
+}
+
+/// `offset_in_page(x)` = x & (PAGE_SIZE - 1) (percpu.c:2852).
+pub const fn offset_in_page(x: u64) -> u64 {
+    x % PAGE_SIZE
+}
+
+/// `DIV_ROUND_UP(a, b)` (percpu.c:2892).
+pub const fn div_round_up(a: u32, b: u32) -> u32 {
+    a.div_ceil(b)
+}
+
+/// The sizing result (the `ai->*` fields — pcpu_build_alloc_info
+/// :2928-2933 — + the intermediate sizing figures).
+pub struct AllocInfo {
+    /// `size_sum` (percpu.c:2837).
+    pub size_sum: u64,
+    /// `dyn_size` (out — percpu.c:2839).
+    pub dyn_size: u64,
+    /// `min_unit_size` (percpu.c:2847).
+    pub min_unit_size: u64,
+    /// `alloc_size` (percpu.c:2850).
+    pub alloc_size: u64,
+    /// `max_upa` (percpu.c:2854).
+    pub max_upa: u32,
+    /// `upa` (best — percpu.c:2912).
+    pub upa: u32,
+    /// `nr_units` (percpu.c:2916 — Σ roundup(group_cnt, upa)).
+    pub nr_units: u32,
+    /// `unit_size` (percpu.c:2931 — alloc_size / upa).
+    pub unit_size: u64,
+    /// `nr_groups` (percpu.c:2876).
+    pub nr_groups: u32,
+}
+
+/// `pcpu_build_alloc_info` sizing (percpu.c:2836-2933) — the producer
+/// of the upa/unit_size/nr_units that [`PerCpuLayout::compute`]
+/// consumes.
+///
+/// - `group_cnt[g]` — the cpu count per group (the proximity grouping
+///   :2859-2876 product; the payload — single node, all local — reduces
+///   to one group, group_cnt = [nr_cpus]). The cpu_distance_fn grouping
+///   is arch/topology-dependent; group_cnt is the input here.
+/// - `num_possible` — num_possible_cpus() (the wastage threshold
+///   :2902 `wasted > num_possible_cpus() / 3`).
+pub fn build_alloc_info(
+    static_size: u64,
+    reserved_size: u64,
+    dyn_size: u64,
+    atom_size: u64,
+    group_cnt: &[u32],
+    num_possible: u32,
+) -> AllocInfo {
+    // size_sum = PFN_ALIGN(static + reserved + max(dyn, EARLY)) (:2837).
+    let early = if dyn_size > PERCPU_DYNAMIC_EARLY_SIZE {
+        dyn_size
+    } else {
+        PERCPU_DYNAMIC_EARLY_SIZE
+    };
+    let size_sum = pfn_align(static_size + reserved_size + early);
+    // dyn_size (out) = size_sum - static - reserved (:2839).
+    let dyn_out = size_sum - static_size - reserved_size;
+    // min_unit_size = max(size_sum, PCPU_MIN_UNIT_SIZE) (:2847).
+    let min_unit_size = if size_sum > PCPU_MIN_UNIT_SIZE {
+        size_sum
+    } else {
+        PCPU_MIN_UNIT_SIZE
+    };
+    // alloc_size = roundup(min_unit_size, atom_size) (:2850).
+    let alloc_size = min_unit_size.div_ceil(atom_size) * atom_size;
+    // max_upa (:2851-2854): upa = alloc_size / min_unit_size; while
+    // (alloc_size % upa || offset_in_page(alloc_size / upa)) upa--.
+    let mut upa = (alloc_size / min_unit_size) as u32;
+    while !alloc_size.is_multiple_of(u64::from(upa))
+        || offset_in_page(alloc_size / u64::from(upa)) != 0
+    {
+        upa -= 1;
+    }
+    let max_upa = upa;
+    // The upa wastage loop (:2885-2912).
+    let mut last_allocs = i32::MAX as u32; // INT_MAX.
+    let mut best_upa = 0u32;
+    let mut u = max_upa;
+    while u > 0 {
+        if !alloc_size.is_multiple_of(u64::from(u))
+            || offset_in_page(alloc_size / u64::from(u)) != 0
+        {
+            u -= 1;
+            continue;
+        }
+        let mut allocs = 0u32;
+        let mut wasted = 0u32;
+        for &gcnt in group_cnt {
+            let this_allocs = div_round_up(gcnt, u);
+            allocs += this_allocs;
+            wasted += this_allocs * u - gcnt;
+        }
+        // Don't accept if wastage is over 1/3 (:2902).
+        if wasted > num_possible / 3 {
+            u -= 1;
+            continue;
+        }
+        // and then don't consume more memory (:2906).
+        if allocs > last_allocs {
+            break;
+        }
+        last_allocs = allocs;
+        best_upa = u;
+        u -= 1;
+    }
+    let upa = best_upa;
+    // nr_units = Σ roundup(group_cnt, upa) (:2916).
+    let mut nr_units = 0u32;
+    for &gcnt in group_cnt {
+        nr_units += roundup(gcnt, upa);
+    }
+    let unit_size = alloc_size / u64::from(upa);
+    AllocInfo {
+        size_sum,
+        dyn_size: dyn_out,
+        min_unit_size,
+        alloc_size,
+        max_upa,
+        upa,
+        nr_units,
+        unit_size,
+        nr_groups: group_cnt.len() as u32,
+    }
+}

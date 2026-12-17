@@ -1868,13 +1868,25 @@
     payload layout + delta=0 → unit_off) + clippy clean. The per-cpu
     foundational address-computation pieces (M-B.18b layout + M-B.18c
     access) are now landed.
-    NEXT: the allocator internals (pcpu_embed_first_chunk — the
-    PRODUCER of delta/base_addr/the chunk layout; a major sub-slice,
-    design percpu-slice.md open item (i) — the 3397-LOC structure needs
-    study before committing to a decomposition) + the per_cpu_ptr
-    wrapper + the consumer integration (the slowpath qnodes / vmalloc_init
-    vbq — gated on the allocator producing the per-cpu area). The percpu
-    boot WINDOW remains deferred (design §3.18 — image-specific).
+    **M-B.18d (the allocator SIZING — pcpu_build_alloc_info) LANDED
+    2026-12-17**: rust/percpu `build_alloc_info` mirrors the sizing
+    (percpu.c:2836-2933 — size_sum = PFN_ALIGN(static+reserved+max
+    (dyn, EARLY)); the max_upa while-loop; the upa wastage loop
+    (wasted ≤ num_possible/3, allocs ≤ last_allocs); unit_size =
+    alloc_size/upa) — the producer of the upa/unit_size that M-B.18b
+    consumes (the inputs the crate previously took as parameters).
+    10 host unit tests PASS (the M-B.15 §3.18 golden figures —
+    size_sum 217088 = 53 pages, dyn 31976, upa 4, unit_size 524288
+    — + the full sizing→layout→access pipeline) + clippy clean. The
+    per-cpu layout pipeline is now complete: sizing (M-B.18d) →
+    groups/offsets (M-B.18b) → access (M-B.18c).
+    NEXT: the allocator internals (pcpu_embed_first_chunk — the actual
+    allocation + chunk/slot management + the delta/base_addr producer;
+    a major sub-slice, design percpu-slice.md open item (i) — the
+    3397-LOC structure needs study) + the consumer integration (the
+    qspinlock slowpath qnodes / vmalloc_init vbq — gated on the
+    allocator producing the per-cpu area). The percpu boot WINDOW
+    remains deferred (design §3.18 — image-specific).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
