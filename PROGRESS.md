@@ -1552,8 +1552,33 @@
     fallback + the hook-reversal non-sheaf branch; sf8 the bulk alloc
     family — the fast/slow paths + the buddy-exhaustion false);
     clippy clean. M-B.13f.4a COMPLETE.
-    NEXT: M-B.13f.4b (slab_ksize/__ksize/ksize — the size-query
-    surface) — design §3.16.
+    **M-B.13f.4b (slab_ksize/__ksize/ksize) LANDED 2026-12-17 —
+    DIFF-PASS**: the size-query surface. Mirror (ksize.rs — new module):
+    slab_ksize (slub.c:6728 — the RED_ZONE/POISON + KASAN +
+    obj_exts branches dead for the reference config; TYPESAFE_BY_RCU/
+    STORE_USER → inuse LIVE — the relocated-freeptr caches; else size)
+    + __ksize (:6757 — the ZERO_SIZE_PTR gate + the PageLargeKmalloc
+    back-off corpus-unreachable + the virt_to_slab fail-loud replacing
+    the WARN_ON(!slab) fallback + skip_orig_size_check ≡ no-op) +
+    ksize (:6794 — the ZERO_OR_NULL gate + kasan_check_byte ≡ true +
+    kfence_ksize ≡ 0 → __ksize). ORACLE: the 3 frozen fragments +
+    the harness stubs (obj_exts_in_object slab.h:742 verbatim /
+    PageLargeKmalloc ≡ false — evaluated every __ksize call /
+    large_kmalloc_size fail-loud / page_size / skip_orig_size_check
+    ≡ no-op / kasan_check_byte ≡ true / kfence_ksize ≡ 0 / the
+    SLAB_KASAN UNUSED define) + the K record (ksize on the stack TOP
+    count — PEEK; the Z record "Z <name> <offset> <size>" in peek
+    order). CORPUS: vk1 (the kmalloc-64 → 64 + the vk1c 304 stride →
+    304 — the s->size branch) / vk2 (the vk2c 128 TYPESAFE_BY_RCU →
+    128 — the inuse branch: size 136, inuse 128 — the distinction
+    observable). The of1 idx-8 O-count pin 4 → 5 (the vk1 A×3 first
+    take — the drift caught by the differential). VERIFICATION: the
+    oracle differential DIFF-PASS (1670 dump lines — the 22-scenario
+    corpus); cargo test slub 108 pass (sf9 the ksize surface — both
+    branches + the gates); clippy clean. M-B.13f.4b COMPLETE.
+    NEXT: M-B.13f.4c (the deferred-mechanism inventory — kfree_nolock/
+    hotremove/rcu: the mechanisms modeled + the reachability recorded
+    — open item (iv) resolved) — design §3.16.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

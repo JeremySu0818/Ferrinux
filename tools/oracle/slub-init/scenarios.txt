@@ -21,7 +21,11 @@
 #   H <name> <count>    M-B.13f.4a — the BULK free
 #                       (kmem_cache_free_bulk — the stack TOP count
 #                       objects, LIFO convention as F; the O records in
-#                       pop order))
+#                       pop order)
+#   K <name> <count>    M-B.13f.4b — the size query (ksize on the stack
+#                       TOP count objects — PEEK, no stack mutation;
+#                       the cache-match audit as H; the Z record:
+#                       "Z <name> <offset> <size>" in peek order))
 #
 # The ic6 seed layout (the c.4 chronological allocation order): 9 o0
 # blocks @ 1000..1008 + 6 o1 blocks @ 2000,2002,...,2010 (the mirror's
@@ -901,3 +905,73 @@ G vb3c 6
 H vb3c 6
 A kmalloc-64 2
 H kmalloc-64 6
+
+# ---- M-B.13f.4b: the size-query scenarios (design §3.16). vk1: the
+# ksize surface (kmalloc-64 — the s->size branch; the vk1c 300 user
+# cache — the 304 stride; the G bulk alloc). vk2: the TYPESAFE_BY_RCU
+# cache (0x200 — the inuse branch: the relocated freeptr — size =
+# inuse + 8; ksize = inuse 128). The ic6 seed layout + 8 extra o0
+# blocks @ 1100-1107 (the post-init new-slab demand — the FIFO head
+# unchanged).
+S vk1 ksize
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 1100 0 0
+B 1101 0 0
+B 1102 0 0
+B 1103 0 0
+B 1104 0 0
+B 1105 0 0
+B 1106 0 0
+B 1107 0 0
+I
+A kmalloc-64 3
+K kmalloc-64 3
+C vk1c 300 0 0 0 0 0
+G vk1c 4
+K vk1c 4
+H vk1c 4
+H kmalloc-64 3
+
+S vk2 ksize-rcu
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 1100 0 0
+B 1101 0 0
+B 1102 0 0
+B 1103 0 0
+B 1104 0 0
+B 1105 0 0
+B 1106 0 0
+B 1107 0 0
+I
+C vk2c 128 200 0 0 0 0 0
+G vk2c 3
+K vk2c 3
+H vk2c 3

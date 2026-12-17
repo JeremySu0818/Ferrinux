@@ -3267,6 +3267,25 @@ kfence off → __ksize).
   fast/slow paths + the buddy-exhaustion false); clippy clean.
 - **M-B.13f.4b — slab_ksize/__ksize/ksize**: the size-query surface (the
   oracle differential — the size of the allocated objects).
+  **LANDED 2026-12-17 — DIFF-PASS (1670 dump lines, the 22-scenario
+  corpus)**. Mirror (ksize.rs — new module): slab_ksize (the
+  RED_ZONE/POISON + KASAN + obj_exts branches dead for the reference
+  config; TYPESAFE_BY_RCU/STORE_USER → inuse LIVE — the relocated-
+  freeptr caches; else size) + __ksize (the ZERO_SIZE_PTR gate + the
+  PageLargeKmalloc back-off corpus-unreachable + the virt_to_slab
+  fail-loud + skip_orig_size_check ≡ no-op) + ksize (the ZERO_OR_NULL
+  gate + kasan_check_byte ≡ true + kfence_ksize ≡ 0). ORACLE: the 3
+  frozen fragments + the harness stubs (obj_exts_in_object verbatim /
+  PageLargeKmalloc ≡ false — evaluated every __ksize call /
+  large_kmalloc_size fail-loud / page_size / skip_orig_size_check ≡
+  no-op / kasan_check_byte ≡ true / kfence_ksize ≡ 0 / the SLAB_KASAN
+  UNUSED define) + the K record (the stack TOP count — PEEK; the Z
+  record in peek order). CORPUS: vk1 (kmalloc-64 → 64 + vk1c 304 →
+  304 — the s->size branch) / vk2 (vk2c 128 TYPESAFE_BY_RCU → 128 —
+  the inuse branch: size 136 ≠ inuse 128 — the distinction observable).
+  The of1 idx-8 O-count pin 4 → 5 (the vk1 drift — caught by the
+  differential). VERIFICATION: DIFF-PASS 1670; cargo test slub 108 pass
+  (sf9 — both branches + the gates); clippy clean.
 - **M-B.13f.4c — the deferred-mechanism inventory**: kfree_nolock/
   hotremove/rcu — the mechanisms modeled + the reachability recorded
   (open item (iv) resolved above); the out-of-slice consumers documented

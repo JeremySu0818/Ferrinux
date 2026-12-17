@@ -304,10 +304,13 @@ typedef unsigned int __bitwise slab_flags_t;
 #define SLAB_NO_SHEAVES	  __SLAB_FLAG_BIT(_SLAB_NO_SHEAVES)
 /* slab.h:207-211/250-252 — the config-off UNUSED forms (MEMCG/OBJ_EXT
  * off): the fragments reference them under runtime-dead IS_ENABLED
- * branches; UNUSED (0) is the compile-equivalent. */
+ * branches; UNUSED (0) is the compile-equivalent. M-B.13f.4b: the
+ * SLAB_KASAN UNUSED form (slab.h:215-218 — KASAN_GENERIC off; the
+ * slab_ksize fragment's dead branch). */
 #define SLAB_ACCOUNT	  __SLAB_FLAG_UNUSED
 #define SLAB_MAY_ACCOUNT	  __SLAB_FLAG_UNUSED
 #define SLAB_NO_OBJ_EXT	  __SLAB_FLAG_UNUSED
+#define SLAB_KASAN	  __SLAB_FLAG_UNUSED
 /* The debug-flag mask (slab.h:492 — RED_ZONE | POISON | STORE_USER |
  * TRACE | CONSISTENCY_CHECKS). M-B.13f.2b reconciles the missing
  * SLAB_TRACE (the create-path SLAB_NEVER_MERGE references it). */
@@ -1367,6 +1370,9 @@ void kmem_cache_free(struct kmem_cache *s, void *x);
 void kmem_cache_free_bulk(struct kmem_cache *s, size_t size, void **p);
 bool kmem_cache_alloc_bulk_noprof(struct kmem_cache *s, gfp_t flags,
 				  size_t size, void **p);
+/* M-B.13f.4b — the size-query forward declaration (the generated
+ * fragment: ksize slub.c:6794 — the K runner calls it). */
+size_t ksize(const void *objp);
 
 /* virt_to_page/page_to_nid/compound_order — the __free_slab +
  * alloc_from_pcs node-check surface (the pfn-table inverses). */
@@ -1704,6 +1710,70 @@ static inline void __kfence_free(const void *addr)
 static inline unsigned int get_random_u32_below(unsigned int max)
 {
 	(void)max;
+	return 0;
+}
+
+/* ---- the M-B.13f.4b size-query stubs (slab_ksize/__ksize/ksize
+ *      :6728-6815 — each cites the config-off/unreachable reduction) ---- */
+
+/* mm/slab.h:742-750 — obj_exts_in_object: the CONFIG_64BIT variant
+ * (verbatim — the per-slab bit; SLAB_OBJ_EXT off → never set). */
+static inline bool obj_exts_in_object(struct slab *slab)
+{
+	return slab->obj_exts_in_object;
+}
+
+/* mm/internal.h — PageLargeKmalloc: the reduction stub (the frozen:
+ * the large-kmalloc page check; M-B.13f.4b: __ksize evaluates it on
+ * EVERY call — the corpus objects are all slab objects → ≡ false).
+ * large_kmalloc_size: FAIL-LOUD (the frozen: the large-kmalloc size —
+ * corpus-UNREACHABLE: only reached under PageLargeKmalloc ≡ false;
+ * the free_large_kmalloc precedent). */
+static inline bool PageLargeKmalloc(struct page *page)
+{
+	(void)page;
+	return false;
+}
+static inline size_t large_kmalloc_size(struct page *page)
+{
+	(void)page;
+	fprintf(stderr,
+		"FATAL: large_kmalloc_size reached (large kmalloc dead)\n");
+	abort();
+}
+
+/* mm/page_alloc.h — page_size: PAGE_SIZE << compound_order (the
+ * WARN_ON(!slab) fallback in __ksize — corpus-UNREACHABLE: the
+ * virt_to_page/page_slab resolution always finds the slab). */
+static inline unsigned long page_size(struct page *page)
+{
+	return PAGE_SIZE << compound_order(page);
+}
+
+/* slub.c:1156 — skip_orig_size_check: ≡ no-op (the frozen: the
+ * set_orig_size(s, object, s->object_size); set_orig_size's
+ * slub_debug_orig_size gate false — STORE_USER off + SLUB_DEBUG_ON
+ * unset — the recorded reduction; M-B.13f.4b: __ksize's SLUB_DEBUG
+ * line). */
+static inline void skip_orig_size_check(struct kmem_cache *s,
+					const void *object)
+{
+	(void)s; (void)object;
+}
+
+/* kasan.h — kasan_check_byte: KASAN off → ≡ true (the frozen: the
+ * byte-access check; M-B.13f.4b: ksize's entry gate). */
+static inline bool kasan_check_byte(const void *addr)
+{
+	(void)addr;
+	return true;
+}
+
+/* kfence.h — kfence_ksize: KFENCE off → ≡ 0 (the frozen: the kfence
+ * size query; M-B.13f.4b: ksize's `?:` falls to __ksize). */
+static inline size_t kfence_ksize(const void *addr)
+{
+	(void)addr;
 	return 0;
 }
 
@@ -3312,6 +3382,47 @@ static void harness_run_rec(const struct harness_rec *r,
 		harness_check_conservation(scen_name);
 		break;
 	}
+	/* M-B.13f.4b — the size-query record: K = ksize on the stack TOP
+	 * count objects (PEEK — no stack mutation; the cache-match audit
+	 * as H). The Z record: "Z <name> <offset> <size>" (the offset =
+	 * the O-record window convention; the size = the ksize result). */
+	case 'K': {
+		struct kmem_cache *s = harness_cache_by_name(r->name);
+		unsigned int c;
+
+		if (r->count == 0 ||
+		    (unsigned int)harness_alloc_stack_len < r->count) {
+			fprintf(stderr,
+				"FATAL: K %s — the stack holds fewer objects\n",
+				r->name);
+			abort();
+		}
+		for (c = 0; c < r->count; c++) {
+			struct harness_alloc_rec top =
+				harness_alloc_stack[harness_alloc_stack_len -
+						    1 - c];
+
+			if (top.cache != s) {
+				fprintf(stderr,
+					"FATAL: K %s — the stack entry is a different cache\n",
+					r->name);
+				abort();
+			}
+		}
+		for (c = 0; c < r->count; c++) {
+			void *obj =
+				harness_alloc_stack[harness_alloc_stack_len -
+						    1 - c].obj;
+			size_t sz = ksize(obj);
+
+			fprintf(harness_dump, "Z %s %ld %zu\n",
+				s->name ? s->name : "?",
+				(long)((char *)obj -
+				       (char *)harness_window_base),
+				sz);
+		}
+		break;
+	}
 	case 'C': {
 		struct kmem_cache_args args = { 0 };
 		struct kmem_cache *s;
@@ -3407,7 +3518,9 @@ int main(int argc, char **argv)
 			break;
 		case 'G':
 		case 'H':
-			/* M-B.13f.4a — the bulk records (name + count). */
+		case 'K':
+			/* M-B.13f.4a/b — the bulk + size-query records
+			 * (name + count). */
 			if (sscanf(line + 1, "%63s %u", r->name,
 				   &r->count) != 2) {
 				fprintf(stderr, "FATAL: bad %c: %s", r->op,

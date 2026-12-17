@@ -24,6 +24,7 @@ use std::env;
 use slub::cache::KmemCacheArgs;
 use slub::create::kmem_cache_create;
 use slub::init_chain::kmem_cache_init;
+use slub::ksize::ksize;
 use slub::sheaf::{kmem_cache_alloc, kmem_cache_alloc_bulk, SlubState, GFP_KERNEL};
 
 /// The host-test buddy instantiation (the M-B.11d-d TEST_CAP pattern).
@@ -56,6 +57,10 @@ enum Rec {
     /// LIFO convention as F).
     AllocBulk { name: String, count: u32 },
     FreeBulk { name: String, count: u32 },
+    /// M-B.13f.4b — the size query (`K <name> <count>` = ksize on the
+    /// stack TOP count objects — PEEK, no stack mutation; the Z
+    /// records in peek order).
+    Ksize { name: String, count: u32 },
     /// M-B.13f.2b — the cache create (`C <name> <size> <flags_hex>`).
     /// M-B.13f.3 — the consumer-cache args (align/ctor/use_freeptr/
     /// freeptr_offset) ride the C record's trailing fields.
@@ -153,8 +158,9 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                 );
                 scenarios.last_mut().unwrap().push(Rec::Free { name });
             }
-            "G" | "H" => {
-                // M-B.13f.4a — the bulk records (name + count).
+            "G" | "H" | "K" => {
+                // M-B.13f.4a/b — the bulk + size-query records
+                // (name + count).
                 let name = parts
                     .next()
                     .unwrap_or_else(|| panic!("{op} name, line {}", lineno + 1))
@@ -169,10 +175,10 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                     "{op} before any S (line {})",
                     lineno + 1
                 );
-                let rec = if op == "G" {
-                    Rec::AllocBulk { name, count }
-                } else {
-                    Rec::FreeBulk { name, count }
+                let rec = match op {
+                    "G" => Rec::AllocBulk { name, count },
+                    "H" => Rec::FreeBulk { name, count },
+                    _ => Rec::Ksize { name, count },
                 };
                 scenarios.last_mut().unwrap().push(rec);
             }
@@ -393,6 +399,22 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         )
                         .unwrap();
                     }
+                    Rec::Ksize { name, count } => {
+                        // M-B.13f.4b — the size query (the harness K:
+                        // ksize on the stack TOP count objects — PEEK,
+                        // no stack mutation; the Z records in peek
+                        // order — top first).
+                        for c in 0..count {
+                            let (top_name, obj) =
+                                stack[stack.len() - 1 - c as usize].clone();
+                            assert_eq!(
+                                top_name, name,
+                                "K {name} — the stack entry is a different cache"
+                            );
+                            let sz = ksize(&state, obj).unwrap();
+                            o_lines.push(format!("Z {name} {obj} {sz}"));
+                        }
+                    }
                     Rec::Create {
                         name,
                         size,
@@ -544,7 +566,7 @@ fn scenario_corpus_differential_dump() {
     );
     let scenarios = parse_scenarios(path);
     assert!(!scenarios.is_empty(), "empty scenario corpus");
-    assert_eq!(scenarios.len(), 20, "corpus drift: expected 20 scenarios");
+    assert_eq!(scenarios.len(), 22, "corpus drift: expected 22 scenarios");
 
     let mut dump = String::new();
     for sc in scenarios {
@@ -562,12 +584,14 @@ fn scenario_corpus_differential_dump() {
     // V: the ic6 vmstat (the golden unreclaimable 86016 — the kobject
     // geometry fix); ×9 scenarios (ic6/of1/of2/of3/of4 + cm1 + vs1
     // dentry + vs4 names_cache + vs6 dquot — the merges add no slab).
-    // of5 + cm2 + vs3 filp + vb1 are 98304 (86016 + 3 o0 slabs × 4096 —
-    // vb1: the 2 sheaf-charge kmalloc-256 + the vb1c slab). vs2 inode /
-    // vs5 bfilp / vs7 mnt / vs8 bdev are 94208 (86016 + 2 o0 slabs ×
-    // 4096). of6's is 110592. M-B.13f.4a: vb2 118784 (86016 + 8 × 4096
-    // — the 2 sheaf-charge + the 6 vb2c slabs); vb3 102400 (86016 +
-    // 4 × 4096 — the 2 sheaf-charge + the vb3c + the kmalloc-64 slab).
+    // of5 + cm2 + vs3 filp + vb1 + vk1 are 98304 (86016 + 3 o0 slabs ×
+    // 4096 — vb1/vk1: the 2 sheaf-charge kmalloc-256 + the vb1c/vk1c
+    // slab). vs2 inode / vs5 bfilp / vs7 mnt / vs8 bdev are 94208
+    // (86016 + 2 o0 slabs × 4096). of6's is 110592. M-B.13f.4a: vb2
+    // 118784 (86016 + 8 × 4096 — the 2 sheaf-charge + the 6 vb2c
+    // slabs); vb3 + M-B.13f.4b vk2 are 102400 (86016 + 4 × 4096 —
+    // vb3: the 2 sheaf-charge + the vb3c + the kmalloc-64 slab; vk2:
+    // the 3 sheaf-charge kmalloc-512 + the vk2c slab).
     assert_eq!(d.matches("V 86016 0\n").count(), 9, "{d}");
     assert!(d.contains("V 98304 0\n"), "{d}");
     assert!(d.contains("V 94208 0\n"), "{d}");
@@ -585,12 +609,14 @@ fn scenario_corpus_differential_dump() {
     // 261; vs8 bdev +17 (15 + 2 o0) → 278. M-B.13f.4a: vb1 +18 (15 +
     // the 2 sheaf-charge kmalloc-256 + the vb1c slab) → 296; vb2 +23
     // (15 + 2 + the 6 vb2c slabs) → 319; vb3 +19 (15 + 2 + the vb3c +
-    // the kmalloc-64 slab) → 338.
+    // the kmalloc-64 slab) → 338. M-B.13f.4b: vk1 +18 (15 + the 2
+    // sheaf-charge kmalloc-256 + the vk1c slab) → 356; vk2 +19 (15 +
+    // the 3 sheaf-charge kmalloc-512 + the vk2c slab) → 375.
     assert!(d.contains("L 1000 0 64 41 1 kmem_cache_node 41\n"), "{d}");
     assert!(d.contains("L 1003 0 16 9 1 kmem_cache 9\n"), "{d}");
     assert!(d.contains("L 1007 0 32 24 1 kmalloc-128 24\n"), "{d}");
     assert!(d.contains("L 2010 1 16 5 1 kmalloc-512 5\n"), "{d}");
-    assert_eq!(d.matches("\nL ").count(), 338, "{d}");
+    assert_eq!(d.matches("\nL ").count(), 375, "{d}");
     // of5 (the order-fallback): the kmalloc-512 order-0 fallback slabs
     // (the oo o1 → min o0 fallback — slub.c:3470-3480).
     assert!(d.contains("L 3000 0 8 8 0 kmalloc-512 -1\n"), "{d}");
@@ -606,12 +632,14 @@ fn scenario_corpus_differential_dump() {
     // +42 → 495; vs4 names_cache +41 (merges) → 536; vs5 bfilp +42 →
     // 578; vs6 dquot +41 (merges) → 619; vs7 mnt +42 → 661; vs8 bdev
     // +42 → 703. M-B.13f.4a: vb1 +42 (vb1c created — 300 unmergeable)
-    // → 745; vb2 +42 → 787; vb3 +42 → 829.
+    // → 745; vb2 +42 → 787; vb3 +42 → 829. M-B.13f.4b: vk1 +42 (vk1c
+    // created — 300 unmergeable) → 871; vk2 +42 (vk2c created —
+    // TYPESAFE_BY_RCU unmergeable) → 913.
     assert!(d.contains("N kmalloc-256 1 2 32 1008\n"), "{d}");
     assert!(d.contains("N kmalloc-512 1 6 96 2010\n"), "{d}");
     assert!(d.contains("N kmem_cache 1 3 48 1003\n"), "{d}");
     assert!(d.contains("N kmem_cache_node 1 1 64 1000\n"), "{d}");
-    assert_eq!(d.matches("\nN ").count(), 829, "{d}");
+    assert_eq!(d.matches("\nN ").count(), 913, "{d}");
     // M-B.13f.2b (the create path): cm1 (bar 64 merges with kmalloc-64
     // — the reverse walk; NO "bar" in slab_caches) + cm2 (foo 100 — no
     // merge candidate; "foo" in slab_caches, 0 slabs — no allocation).
@@ -636,8 +664,12 @@ fn scenario_corpus_differential_dump() {
     // O: the object-flow derivations (the hand-derived offsets:
     // 1004 idx 8/7 stride 64 = 4112384+512/448; 1005 idx 61 =
     // 4116480+3904; 1003 idx 9 stride 256 = 4108288+2304; 1007 idx
-    // 24/25/26 stride 128 = 4124672+3072/3200/3328).
-    assert_eq!(d.matches("O A kmalloc-64 4112896\n").count(), 4, "{d}");
+    // 24/25/26 stride 128 = 4124672+3072/3200/3328). The idx-8 count:
+    // of1 ×2 (the A×4 first take + the A×2 re-alloc — the LIFO sheaf
+    // return) + of3 ×2 (the interleaved re-alloc) + vk1 ×1 (the A×3
+    // first take) = 5 (the M-B.13f.4b vk1 addition — the 4 → 5 drift
+    // caught by the differential).
+    assert_eq!(d.matches("O A kmalloc-64 4112896\n").count(), 5, "{d}");
     assert!(d.contains("O A kmalloc-64 4120384\n"), "{d}");
     assert!(d.contains("O F kmalloc-64 4120384\n"), "{d}");
     assert!(d.contains("O A kmem_cache 4110592\n"), "{d}");
@@ -656,8 +688,10 @@ fn scenario_corpus_differential_dump() {
     assert!(d.contains("O F kmalloc-512 12310016\n"), "{d}");
     // the O count: of1 (10) + of2 (2) + of3 (8) + of4 (6) + of5 (12)
     // + of6 (60) = 98. M-B.13f.4a: vb1 (8+8+4+4 = 24) + vb2 (70+70+
-    // 10+10 = 160) + vb3 (6+6+6+2+6 = 26) = 210 → 308.
-    assert_eq!(d.matches("\nO ").count(), 308, "{d}");
+    // 10+10 = 160) + vb3 (6+6+6+2+6 = 26) = 210 → 308. M-B.13f.4b:
+    // vk1 (A 3 + G 4 + H 4 + H 3 = 14) + vk2 (G 3 + H 3 = 6) = 20 →
+    // 328.
+    assert_eq!(d.matches("\nO ").count(), 328, "{d}");
     // M-B.13f.4a — the bulk-family anchors (the hand derivations):
     // vb1 (the bulk cycle — the sheaf LIFO): the G×8 refill (the new
     // vb1c slab 1102 — the idx 0-7 ascending) + the H×8 (the LIFO
@@ -691,6 +725,21 @@ fn scenario_corpus_differential_dump() {
     assert!(d.contains("N vb3c 1 1 13 1102\n"), "{d}");
     assert!(d.contains("O A kmalloc-64 4112768\n"), "{d}");
     assert!(d.contains("O F kmalloc-64 4517888\n"), "{d}");
+    // M-B.13f.4b — the size-query anchors (the hand derivations):
+    // vk1 (the s->size branch): the kmalloc-64 → 64 + the vk1c 304
+    // stride → 304 (the peek order — top first: the vk1c G pushed
+    // idx 0-3 ascending → the Z idx 3-0 descending). vk2 (the
+    // TYPESAFE_BY_RCU inuse branch — the relocated freeptr: size 136,
+    // inuse 128 → ksize = 128 ≠ 136 — the branch observable).
+    assert!(d.contains("L 1102 0 13 4 1 vk1c 4\n"), "{d}");
+    assert!(d.contains("N vk1c 1 1 13 1102\n"), "{d}");
+    assert!(d.contains("Z kmalloc-64 4112768 64\n"), "{d}");
+    assert!(d.contains("Z vk1c 4514704 304\n"), "{d}");
+    assert!(d.contains("L 1103 0 30 3 1 vk2c 3\n"), "{d}");
+    assert!(d.contains("N vk2c 1 1 30 1103\n"), "{d}");
+    assert!(d.contains("Z vk2c 4518160 128\n"), "{d}");
+    // the Z count: vk1 (3 + 4) + vk2 (3) = 10.
+    assert_eq!(d.matches("\nZ ").count(), 10, "{d}");
 
     if let Ok(p) = env::var("FERRINUX_SLUBINIT_DUMP") {
         std::fs::write(&p, &dump).unwrap();

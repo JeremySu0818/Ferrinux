@@ -573,6 +573,22 @@ FUNCTIONS = [
     ("kfree",
      "void kfree(const void *object)",
      0, SLUB_C, 0),
+    # --- the size-query family (M-B.13f.4b — design §3.16): slab_ksize
+    #     → __ksize → ksize (dependency order; the anchors unique). The
+    #     harness's obj_exts_in_object (slab.h:742 verbatim)/
+    #     PageLargeKmalloc/large_kmalloc_size (fail-loud — the large
+    #     kmalloc dead)/page_size/skip_orig_size_check (≡ no-op)/
+    #     kasan_check_byte (≡ true)/kfence_ksize (≡ 0) stubs carry the
+    #     config-off/unreachable reductions.
+    ("slab_ksize",
+     "static inline size_t slab_ksize(struct slab *slab)",
+     0, SLUB_C, 0),
+    ("__ksize",
+     "static size_t __ksize(const void *object)",
+     0, SLUB_C, 0),
+    ("ksize",
+     "size_t ksize(const void *objp)",
+     0, SLUB_C, 0),
 ]
 
 # The IS_ENABLED options the fragments may reference, with the required

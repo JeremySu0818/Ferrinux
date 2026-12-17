@@ -11,7 +11,9 @@
 //! M-B.11d-d TEST_CAP 64 pattern).
 
 use buddy::{BuddyAllocModel, MIGRATE_UNMOVABLE, ZONE_NORMAL};
-use slub::cache::{calculate_min_partial, KmemCache, SLAB_KMALLOC};
+use slub::cache::{
+    calculate_min_partial, KmemCache, SLAB_KMALLOC, SLAB_TYPESAFE_BY_RCU,
+};
 use slub::free::{
     __pcs_install_empty_sheaf, __pcs_replace_full_main, __sheaf_flush_main_batch,
     can_free_to_pcs, free_to_pcs, kmem_cache_free, kmem_cache_free_bulk,
@@ -20,6 +22,7 @@ use slub::free::{
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
 use slub::kmalloc::KmallocCacheType;
+use slub::ksize::{ksize, slab_ksize, __ksize, ZERO_SIZE_PTR};
 use slub::sheaf::{
     alloc_from_pcs_bulk, get_from_partial_node, init_percpu_sheaves, new_slab,
     kmem_cache_alloc_bulk, Barn, BarnReplaceResult, GFP_KERNEL, SHEAF_BOOTSTRAP,
@@ -969,4 +972,80 @@ fn sf8_bulk_alloc_family() {
         &mut s
     )
     .unwrap());
+}
+
+// ===========================================================================
+// SF9: the size-query surface (M-B.13f.4b — design §3.16): ksize/
+// __ksize/slab_ksize — the s->size branch + the TYPESAFE_BY_RCU
+// inuse branch (the relocated freeptr: stride = inuse + 8) + the
+// zero-or-null gates (the corpus-dead API fidelity).
+// ===========================================================================
+
+#[test]
+fn sf9_ksize_surface() {
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 930, 1);
+    seed_blocks(&mut model, 931, 1);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_NORMAL];
+    let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
+
+    // The RCU cache (the relocated freeptr: stride 72 = 64 + 8;
+    // inuse 64 — the inuse branch; the test_cache geometry — the
+    // inuse field set explicitly (calculate_sizes' :8060 counterpart)).
+    let mut rc = test_cache(
+        "ksize-rcu",
+        64,
+        72,
+        SLAB_TYPESAFE_BY_RCU,
+        gfp::GFP_COMP,
+        oo(0, 56),
+        oo(0, 56),
+        4,
+    );
+    rc.inuse = 64;
+    let r = state.registry.insert(rc).unwrap();
+
+    // S930 (A) + take 1 → ksize = A's s->size (64 — the no-flag
+    // branch).
+    new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("930");
+    let mut out = [0u64; 1];
+    take_from_slab(&mut state, a, 930, &mut out, 1);
+    assert_eq!(ksize(&state, out[0]).unwrap(), 64);
+    assert_eq!(__ksize(&state, out[0]).unwrap(), 64);
+
+    // S931 (R) + take 1 → ksize = R's inuse (64 — NOT the 72 stride:
+    // the TYPESAFE_BY_RCU branch).
+    new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        r,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("931");
+    take_from_slab(&mut state, r, 931, &mut out, 1);
+    assert_eq!(ksize(&state, out[0]).unwrap(), 64, "the inuse branch");
+
+    // slab_ksize via the table index (the same result).
+    let idx = state.table.find_by_pfn(931).unwrap();
+    assert_eq!(slab_ksize(&state, idx).unwrap(), 64);
+
+    // The zero-or-null gates (the corpus-dead API fidelity).
+    assert_eq!(ksize(&state, 0).unwrap(), 0);
+    assert_eq!(ksize(&state, ZERO_SIZE_PTR).unwrap(), 0);
+    assert_eq!(__ksize(&state, ZERO_SIZE_PTR).unwrap(), 0);
 }
