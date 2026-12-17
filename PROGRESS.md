@@ -1691,11 +1691,36 @@
     two other unmodeled early prints (Kernel command line @ 0.061591 —
     cmdline protocol; printk: log buffer @ 0.062690 — printk init) are
     OUT of the memory-slice scope (later slices).
-    NEXT: the next dependency-ready unit — a new slice/design note
-    (Phase 3 item 1 remainder — page tables/VM — or item 2 —
-    interrupts/timers), assessed against the broader slice status
-    (status-map.json + the design §4/§5). The percpu window is tracked
-    (design §3.18 open items (i)-(iii)).
+    **M-B.16a (the page-tables/VM slice design analysis) LANDED
+    2026-12-17 (design §3.19)**: the mm_core_init tail AFTER the
+    Memory: emit (mm_init.c:2670-2690). CHAIN MAPPED: kmem_cache_init
+    (:2670 — already modeled mb13e) → ptlock_cache_init (:2677, mm/
+    memory.c:7803 — kmem_cache_create "page->ptl") → pgtable_cache_init
+    (:2678 — **WEAK NO-OP on x86**, init/main.c:803; only
+    powerpc/arm64/sparc/riscv/sh override — resolves the "definition
+    elusive in mm/*.c" recon: there IS no x86 definition) →
+    debug_objects_mem_init (:2679 — CONFIG_DEBUG_OBJECTS unset → no-op)
+    → vmalloc_init (:2680, mm/vmalloc.c:5529 — THE VM CORE: vmap_area
+    cache + nodes + free space) → init_espfix_bsp (:2685) → pti_init
+    (:2687 — no-op w/o X86_FEATURE_PTI) → mm_cache_init (:2689 — task
+    model, DEFER Phase 3.3+) → execmem_init (:2690 — modules, DEFER).
+    x86 init_mem_mapping (arch/x86/mm/init.c:758 — direct physical
+    mapping) runs in setup_arch BEFORE Memory: — the payload's boot
+    page tables (2MiB/4GiB) already cover it (recorded covered). The
+    SLUB-crate API verified (kmem_cache_create, create.rs:343;
+    KMEM_CACHE macro slab.h:496). PLACEMENT: the new window lands at
+    the END of mb5c_memory_accounting after the Memory: emit, flag-
+    gated like mb13e/mb12 (reg ×4 regression gate holds); SILENT
+    mechanism → no new output → boot matrix stays green; verification
+    = host unit tests + flag ×4 exercise (no observable diff —
+    recorded honestly). FIRST UNIT (M-B.16b): the head cache window —
+    ptlock_cache_init + pgtable_cache_init no-op + debug_objects no-op.
+    DECOMPOSITION: M-B.16b (head) → M-B.16c (vmalloc_init VM core) →
+    M-B.16d (pti/espfix); mm_cache_init/execmem_init DEFER.
+    NEXT: M-B.16b — implement the head cache window (ptlock_cache_init
+    kmem_cache_create "page->ptl" over the SLUB crate + the two no-op
+    records) at the mb5c tail; host unit tests; flag ×4 boot gate. The
+    percpu window remains tracked (design §3.18 open items (i)-(iii)).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

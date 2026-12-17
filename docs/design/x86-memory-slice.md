@@ -3611,6 +3611,102 @@ window revisit timing (when the full kernel's percpu layout exists);
 value — deferred with the window).
 
 
+### 3.19 M-B.16 design analysis (2026-12-17) — the page-tables/VM
+slice (the mm_core_init tail AFTER Memory:)
+
+**Trigger**: PLAN item 1 remainder (page-tables/VM) + the deviation
+ledger "buddy/zones/page-tables absence (Phase 3.1+ subsequent
+units)". Position: the mm_core_init tail AFTER the Memory: emit —
+the mechanism chain the boot payload does not yet model. (Scope
+note §1: "page tables/VM proper" is tracked here as the
+dependency-ordered later unit of item 1; this section is its
+analysis, per the §3.17/§3.18 accumulation pattern.)
+
+**The chain (line-verified, mm/mm_init.c:2670-2690)**:
+- :2670 kmem_cache_init — ALREADY MODELED (mb13e_slub_init; design
+  §3.15; the SLUB crate rust/slub + the "SLUB:" banner).
+- :2677 ptlock_cache_init (mm/memory.c:7803):
+  `page_ptl_cachep = kmem_cache_create("page->ptl",
+  sizeof(spinlock_t), 0, SLAB_PANIC, NULL)` — a single
+  kmem_cache_create over the existing SLUB crate.
+- :2678 pgtable_cache_init — **WEAK NO-OP on x86**:
+  init/main.c:803 `void __init __weak pgtable_cache_init(void) { }`;
+  only powerpc/arm64/sparc/riscv/sh override it. x86 allocates page
+  tables via alloc_pages — NO page-table cache exists. (This
+  resolves the "definition elusive in mm/*.c" recon: there IS no
+  x86 definition — the generic weak stub is the x86 behavior.)
+- :2679 debug_objects_mem_init (lib/debugobjects.c:1547) —
+  CONFIG_DEBUG_OBJECTS unset (defconfig) → no-op (record).
+- :2680 vmalloc_init (mm/vmalloc.c:5529) — THE VM CORE:
+  vmap_area_cachep = KMEM_CACHE(vmap_area, SLAB_PANIC) + per-cpu
+  vmap_block_queue/vfree_deferred init + vmap_init_nodes +
+  vmap_init_free_space + the vmap-node shrinker.
+- :2685 init_espfix_bsp — x86 espfix (CPU-feature dependent).
+- :2687 pti_init (arch/x86/mm/pti.c:626): `if
+  (!boot_cpu_has(X86_FEATURE_PTI)) return;` — under QEMU (no PTI
+  CPU feature) + CONFIG_PAGE_TABLE_ISOLATION absent from defconfig
+  → no-op (record; runtime condition open item (i)).
+- :2689 mm_cache_init (kernel/fork.c:3156): the mm_struct cache —
+  TASK-MODEL dependent (Phase 3.3+) → DEFER.
+- :2690 execmem_init (mm/execmem.c:595 → __execmem_init) — module
+  exec memory → DEFER (modules slice).
+
+**x86 page-table setup (init_mem_mapping, arch/x86/mm/init.c:758)**:
+the direct physical mapping (memory_map_top_down/bottom_up +
+load_cr3(swapper_pg_dir) + flush_tlb) — runs in setup_arch BEFORE
+Memory:. The payload's boot page tables (2MiB/4GiB direct map)
+already cover it (recon) — NOT part of the post-Memory: mechanism
+chain. Recorded as covered (no new unit).
+
+**The SLUB-crate API for the cache-creation units**:
+kmem_cache_create<const CAP>(state, model, zonelist, order_cfg,
+name, object_size, args, flags) (rust/slub/src/create.rs:343) —
+ptlock_cache_init maps directly (name "page->ptl", object_size
+sizeof(spinlock_t), flags SLAB_PANIC). KMEM_CACHE(vmap_area,
+SLAB_PANIC) expands to __kmem_cache_create_args("vmap_area",
+sizeof(struct vmap_area), {.align = __alignof__(vmap_area)},
+SLAB_PANIC) (include/linux/slab.h:496) — the M-B.16c input (the
+struct size = open item (ii)).
+
+**Placement + verification**: the new window lands at the END of
+mb5c_memory_accounting (rust/kernel-x86-64/src/main.rs), AFTER the
+Memory: emit (:2830), flag-gated like mb13e/mb12 (flag ×4 boots
+exercise it; reg ×4 unchanged — the strict-protocol regression gate
+holds). Silent mechanism → NO new output → the boot matrix stays
+green. Verification = host unit tests (the SLUB crate's
+kmem_cache_create over the seeded model) + the flag ×4 boots
+exercising the mechanism; NO observable diff (recorded honestly —
+the post-Memory: chain emits nothing in the golden between Memory:
+and devtmpfs, which are later slices).
+
+**The first coherent unit (M-B.16b)**: the post-Memory: cache
+window HEAD — ptlock_cache_init (kmem_cache_create "page->ptl") +
+pgtable_cache_init (x86 weak no-op record) + debug_objects_mem_init
+(no-op record). Rationale: the cache-creation mechanisms at the
+chain head, SLUB-dependent (the existing crate), establishing the
+post-Memory: window placement + pattern. Small but coherent.
+
+**Decomposition**:
+- M-B.16b: ptlock_cache_init + pgtable_cache_init no-op +
+  debug_objects no-op record (the head cache window; the window
+  pattern).
+- M-B.16c: vmalloc_init (the VM core — vmap_area cache + nodes +
+  free space; the largest unit).
+- M-B.16d: pti_init + init_espfix_bsp (x86-specific; runtime/
+  config dependent — record the no-op conditions).
+- DEFER: mm_cache_init (task model, Phase 3.3+), execmem_init
+  (modules).
+
+**Open items**: (i) the pti_init runtime condition (X86_FEATURE_PTI
+under QEMU — verify the no-op empirically in M-B.16d); (ii) the
+vmap_area struct size for the M-B.16c KMEM_CACHE modeling (the
+baseline struct layout — image/baseline specific); (iii) whether the
+post-Memory: window is flag-gated or unconditional (flag-gated
+chosen — consistency with mb13e/mb12 + the regression gate);
+(iv) the vmalloc free-space interaction with the buddy model
+(M-B.16c — the vmap_init_free_space over the MB11 model).
+
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)
