@@ -42,9 +42,9 @@
 //! complete + unit-pinned before the next.
 
 use crate::free::{
-    MAX_NR_ZONES, MIGRATE_MOVABLE, MIGRATE_PCPTYPES, MIGRATE_RECLAIMABLE,
-    MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS, PAGEBLOCK_MAP_CAP,
-    PAGEBLOCK_ORDER, PAGEBLOCK_NR_PAGES,
+    MAX_NR_ZONES, MAX_PAGE_ORDER, MIGRATE_MOVABLE, MIGRATE_PCPTYPES,
+    MIGRATE_RECLAIMABLE, MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS,
+    PAGEBLOCK_MAP_CAP, PAGEBLOCK_ORDER, PAGEBLOCK_NR_PAGES,
 };
 
 // ---------------------------------------------------------------------------
@@ -62,6 +62,14 @@ pub const ALLOC_LIST_CAP: usize = 64;
 /// usize — the per-pageblock block-collection bound (a 512-page
 /// pageblock holds at most 512 free blocks — each >= 1 page).
 const PAGEBLOCK_NR: usize = PAGEBLOCK_NR_PAGES as usize;
+
+/// ALLOC_NOFRAGMENT (page_alloc.h:44-48 — `0x100` under
+/// CONFIG_ZONE_DMA32, which the reference config pins `=y`; `0x0`
+/// otherwise). `__rmqueue_claim`'s min_order gate reads it
+/// (:2414 — do not steal from freelists belonging to other pageblocks,
+/// orders < pageblock_order). The corpus supplies `alloc_flags`; this
+/// is the mask the gate tests.
+pub const ALLOC_NOFRAGMENT: u32 = 0x100;
 
 // ---------------------------------------------------------------------------
 // Errors (fail-loud — D16/D21).
@@ -703,5 +711,215 @@ impl BuddyAllocModel {
         // num_movable: 0 for the current slice (the recorded
         // boot-fresh assumption — no PageLRU / movable-ops state).
         Some((start, num_free, 0))
+    }
+
+    // --- Piece (4): the claim dispatch (try_to_claim_block
+    // page_alloc.c:2324-2389 + __rmqueue_claim :2399-2448). Lands
+    // WHOLE (no stub).
+
+    /// `try_to_claim_block` (page_alloc.c:2324-2389) — the actual
+    /// block-claiming behaviour. `pfn` is the block head (the
+    /// `get_page_from_free_area` peek — :886-891 list_first_entry_or_null
+    /// — the caller [`BuddyAllocModel::rmqueue_claim`] peeks it).
+    /// Returns the claimed page's pfn, or None (the baseline's NULL)
+    /// when the claim fails (PARTIAL zone straddle / threshold not
+    /// met).
+    ///
+    /// FULL branch (current_order >= pageblock_order 9, :2334-2341):
+    /// `del_page_from_free_list(page, zone, current_order, block_type)`
+    /// (:2336 — the head block leaves the block_type list) +
+    /// `change_pageblock_range(page, current_order, start_type)`
+    /// (:2337 — :918-927, 1 << (current_order - 9) pageblocks) +
+    /// `expand(zone, page, order, current_order, start_type)` (:2338 —
+    /// the upper halves go to the **start_type** lists). NOTE: the del
+    /// uses **block_type** but the expand uses **start_type** —
+    /// DIFFERENT mts, so `page_del_and_expand` (same mt for both) does
+    /// NOT apply here. `account_freepages(nr_added, start_type)` =
+    /// vmstat (not modeled).
+    ///
+    /// PARTIAL branch (current_order < 9, :2350-2388):
+    /// `prep_move_freepages_block` (:2352 — zone straddle → None) +
+    /// `alike_pages` (:2358-2371 — MOVABLE start: movable_pages; a
+    /// U/R start falling back to a MOVABLE block: pageblock_nr -
+    /// (free + movable); else 0) + the threshold (:2376-2377 —
+    /// `free + alike >= 1 << (pageblock_order - 1) = 256` OR
+    /// `page_group_by_mobility_disabled`) → `__move_freepages_block`
+    /// (:2383 — block_type → start_type, the return value DISCARDED) +
+    /// `set_pageblock_migratetype(start_pfn, start_type)` (:2384 — the
+    /// mobility force applies) + `__rmqueue_smallest(order, start_type)`
+    /// (:2385).
+    ///
+    /// The `alike_pages` subtraction is **signed** (i64): an order-10
+    /// block whose head sits at a pageblock start (pageblock_order 9
+    /// < MAX_PAGE_ORDER 10) contributes 1024 to `free_pages` while the
+    /// pageblock is only 512 pages, so `pageblock_nr - (free +
+    /// movable)` goes NEGATIVE — the baseline's `int alike_pages`
+    /// (:2367, `pageblock_nr_pages` is `1UL << pageblock_order`,
+    /// pageblock-flags.h:75) wraps the same way. usize would underflow
+    /// and diverge.
+    ///
+    /// The `boost_watermark` / `ALLOC_KSWAPD` branch (:2348-2349) is a
+    /// DEAD boot-time reduction in the slice: `boost_watermark`
+    /// (:2195-2237) reads `zone->_watermark[WMARK_HIGH]`, which is 0
+    /// boot-fresh (init_per_zone_wmark_min is postcore_initcall; the
+    /// pgdat is double-zeroed) → `max_boost = mult_frac(0, ...) = 0` →
+    /// the `if (!max_boost) return false` gate → boost_watermark false
+    /// → the `set_bit(ZONE_BOOSTED_WATERMARK)` + kswapd wakeup never
+    /// fire. It is side-effect-only (a zone flag + reclaim pressure —
+    /// no buddy-state or returned-page effect), so the baseline's
+    /// `alloc_flags` parameter (which feeds ONLY this branch) is
+    /// omitted here — recorded reduction.
+    pub fn try_to_claim_block(
+        &mut self,
+        zone: usize,
+        pfn: u64,
+        current_order: usize,
+        order: usize,
+        start_type: usize,
+        block_type: usize,
+    ) -> Result<Option<u64>, AllocError> {
+        // FULL branch — take ownership for orders >= pageblock_order.
+        if current_order >= PAGEBLOCK_ORDER as usize {
+            // del_page_from_free_list(page, zone, current_order,
+            // block_type) (:2336) — `page` is the HEAD (the caller's
+            // get_page_from_free_area peek); del_head is the list_del
+            // side (nr_free is computed from the lens — the --
+            // balances; account_freepages(-(1<<order)) = vmstat).
+            let removed = self.del_head(zone, current_order, block_type)?;
+            debug_assert_eq!(
+                removed, pfn,
+                "the claimed page must be the (current_order, block_type) head"
+            );
+            // change_pageblock_range(page, current_order, start_type)
+            // (:2337 — :918-927).
+            self.change_pageblock_range(pfn, current_order as u32, start_type as u8)?;
+            // expand(zone, page, order, current_order, start_type)
+            // (:2338) — the upper halves → start_type (NOT block_type:
+            // the del and expand mts differ). nr_added = vmstat.
+            let _nr_added = self.expand(zone, pfn, order, current_order, start_type)?;
+            return Ok(Some(pfn));
+        }
+
+        // PARTIAL branch — the boost_watermark/ALLOC_KSWAPD branch
+        // (:2348) is dead in the slice (recorded above). prep_move
+        // (:2352 — zone straddle → NULL):
+        let (start_pfn, free_pages, movable_pages) =
+            match self.prep_move_freepages_block(zone, pfn) {
+                Some(v) => v,
+                None => return Ok(None),
+            };
+
+        // alike_pages (:2358-2371) — signed (the order-10 pageblock
+        // crossing makes pageblock_nr - (free + movable) negative).
+        let alike_pages: i64 = if start_type == MIGRATE_MOVABLE as usize {
+            movable_pages as i64
+        } else if block_type == MIGRATE_MOVABLE as usize {
+            (PAGEBLOCK_NR_PAGES as i64) - (free_pages as i64 + movable_pages as i64)
+        } else {
+            0
+        };
+
+        // The threshold (:2376-2377) — claim the whole block if at
+        // least half the pages are free or compatible, OR mobility is
+        // disabled.
+        let threshold = 1i64 << ((PAGEBLOCK_ORDER as usize) - 1); // 1 << 8 = 256
+        if (free_pages as i64) + alike_pages >= threshold || self.mobility_disabled {
+            // __move_freepages_block(zone, start_pfn, block_type,
+            // start_type) (:2383 — the return value pages_moved is
+            // DISCARDED; account_freepages is inside move_to_free_list
+            // = vmstat).
+            self.move_freepages_block(zone, start_pfn, block_type, start_type)?;
+            // set_pageblock_migratetype(pfn_to_page(start_pfn),
+            // start_type) (:2384 — the mobility force applies).
+            self.set_pageblock_migratetype(start_pfn, start_type as u8)?;
+            // __rmqueue_smallest(zone, order, start_type) (:2385).
+            return self.rmqueue_smallest(zone, order as u32, start_type as u8);
+        }
+
+        Ok(None)
+    }
+
+    /// `__rmqueue_claim` (page_alloc.c:2399-2448) — allocate from a
+    /// fallback migratetype by CLAIMING the entire block (converting
+    /// it to `start_migratetype`). Scan `current_order` =
+    /// MAX_PAGE_ORDER (10) DOWN to `min_order`; `find_suitable_fallback`
+    /// (claimable=**true**); FALLBACK_EMPTY → continue; FALLBACK_NOCLAIM
+    /// → break; else peek the fallback_mt head (`get_page_from_free_area`
+    /// — NO del) + `try_to_claim_block`; a claimed page → return it
+    /// (`trace_mm_page_alloc_extfrag` = side effect, not modeled); a
+    /// failed claim (NULL) → CONTINUE the scan (decrement).
+    ///
+    /// `min_order` (:2413-2415): `order` normally; if
+    /// `order < pageblock_order && alloc_flags & ALLOC_NOFRAGMENT` →
+    /// `pageblock_order` (9) — do not steal from freelists belonging
+    /// to other pageblocks (orders < pageblock_order). ALLOC_NOFRAGMENT
+    /// = 0x100 (page_alloc.h:44-48 — the CONFIG_ZONE_DMA32=y branch;
+    /// the reference config pins it).
+    pub fn rmqueue_claim(
+        &mut self,
+        zone: usize,
+        order: usize,
+        start_migratetype: usize,
+        alloc_flags: u32,
+    ) -> Result<Option<u64>, AllocError> {
+        let mut min_order = order;
+        if order < (PAGEBLOCK_ORDER as usize) && (alloc_flags & ALLOC_NOFRAGMENT) != 0 {
+            min_order = PAGEBLOCK_ORDER as usize;
+        }
+
+        // for (current_order = MAX_PAGE_ORDER; current_order >=
+        // min_order; --current_order) (:2422) — the baseline uses
+        // signed int (--current_order reaches -1, then the >= condition
+        // fails); min_order >= 0, so the body runs for current_order in
+        // [min_order, MAX_PAGE_ORDER]. The usize guard below (break at
+        // 0 after the body) is equivalent.
+        let mut current_order = MAX_PAGE_ORDER as usize;
+        while current_order >= min_order {
+            let (result, fallback_mt) =
+                self.find_suitable_fallback(zone, current_order, start_migratetype, true);
+
+            match result {
+                FallbackResult::Empty => {
+                    // continue — scan the next (smaller) order.
+                }
+                FallbackResult::NoClaim => break,
+                FallbackResult::Found => {
+                    let fallback_mt =
+                        fallback_mt.expect("Found implies a fallback migratetype");
+                    // get_page_from_free_area(area, fallback_mt)
+                    // (:2432 — list_first_entry_or_null, NO del;
+                    // try_to_claim_block does the del/move). Found
+                    // implies a non-empty fallback list.
+                    let page = self
+                        .head(zone, current_order, fallback_mt)
+                        .expect("Found implies a non-empty fallback list");
+                    let claimed = self.try_to_claim_block(
+                        zone,
+                        page,
+                        current_order,
+                        order,
+                        start_migratetype,
+                        fallback_mt,
+                    )?;
+                    if let Some(page) = claimed {
+                        // trace_mm_page_alloc_extfrag — side effect,
+                        // not modeled.
+                        return Ok(Some(page));
+                    }
+                    // NULL → the baseline's loop CONTINUES (decrement).
+                }
+            }
+
+            // Decrement — guard the usize underflow (the baseline's
+            // signed --current_order goes to -1, then the >= min_order
+            // condition fails; min_order >= 0, so current_order == 0 is
+            // the last iteration).
+            if current_order == 0 {
+                break;
+            }
+            current_order -= 1;
+        }
+
+        Ok(None)
     }
 }

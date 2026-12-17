@@ -366,9 +366,46 @@
     (buddy_alloc_tests 34): counts all mts/orders / straddle-start /
     straddle-end / pageblock alignment / default-empty-zone fail-loud /
     empty-pageblock zero-count. no_std compiles; clippy clean (the lone
-    new_without_default note matches free.rs's pattern). Pieces (4)-(5)
-    + M-B.11c-c pending. NEXT: piece (4) — the claim dispatch
-    (try_to_claim_block full+partial + __rmqueue_claim — lands WHOLE).
+    new_without_default note matches free.rs's pattern). Piece (4) DONE 2026-12-17 — the claim dispatch, lands WHOLE
+    (no stub): try_to_claim_block (page_alloc.c:2324-2389) FULL branch
+    (:2334-2341 — current_order >= 9: del_page_from_free_list(block_type)
+    + change_pageblock_range(start_type) + expand(start_type) — the del
+    and expand mts DIFFER, so page_del_and_expand does NOT apply;
+    account_freepages = vmstat) + PARTIAL branch (:2350-2388 — prep_move
+    straddle → None; alike_pages: MOVABLE-start = movable / a U-R start
+    falling back to a MOVABLE block = pageblock_nr-(free+movable) / else
+    0; threshold free+alike >= 1<<8 = 256 OR mobility_disabled →
+    __move_freepages_block + set_pageblock_migratetype +
+    __rmqueue_smallest). The alike_pages subtraction is SIGNED (i64):
+    an order-10 block at a pageblock start makes free_pages 1024 > 512
+    → the baseline's int alike goes NEGATIVE (:2367, pageblock_nr_pages
+    = 1UL<<pageblock_order, pageblock-flags.h:75); usize would
+    underflow+diverge. The boost_watermark/ALLOC_KSWAPD branch (:2348)
+    is a DEAD boot-time reduction (watermark HIGH=0 boot-fresh →
+    max_boost=0 → boost_watermark false; side-effect-only — zone flag +
+    kswapd wakeup) — the alloc_flags param (feeds only it) is omitted.
+    __rmqueue_claim (:2399-2448 — scan MAX_PAGE_ORDER 10 DOWN to
+    min_order; find_suitable_fallback claimable=TRUE; EMPTY→continue /
+    NOCLAIM→break; peek the head (get_page_from_free_area :886-891, NO
+    del) + try_to_claim_block; claimed→return / NULL→continue). min_order
+    gate (:2413-2415 — order<9 && ALLOC_NOFRAGMENT → 9; ALLOC_NOFRAGMENT
+    = 0x100, page_alloc.h:44-48 CONFIG_ZONE_DMA32=y, reference config).
+    9 unit pins (buddy_alloc_tests 43): FULL order-9 (1 pageblock) /
+    order-10 (2 pageblocks) / PARTIAL threshold met (order-8, free 256
+    >= 256) / not met (free 1 → None) / zone straddle → None /
+    mobility_disabled claims+forces (R→U mt map, list stays R) /
+    rmqueue_claim FULL via dispatch / NOFRAGMENT min_order gate
+    (order-8 fallback: without→Some, with→None) / NoClaim break → None.
+    no_std compiles; clippy + cargo check --all-targets warning-free
+    (removed the unused MAX_PAGE_ORDER test import I'd added + fixed the
+    unneeded mut in prep_move_default_empty_zone_fails, a piece-3c
+    leftover that surfaced under --all-targets). NOTE: `cargo check
+    --workspace` fails on kernel-x86-64 (dev-profile panic=unwind vs the
+    none-target no_std payload) — PRE-EXISTING (stash-confirmed on the
+    clean tree), unrelated; the payload builds via xtask (release +
+    panic=abort). Pieces (5) + M-B.11c-c pending. NEXT: piece (5) — the
+    boot-time reductions (get_page_from_freelist/rmqueue/rmqueue_buddy/
+    __rmqueue dispatch + the ac construction).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

@@ -16,7 +16,7 @@
 
 use buddy::{
     AllocError, BuddyAllocModel, MIGRATE_MOVABLE, MIGRATE_RECLAIMABLE,
-    MIGRATE_UNMOVABLE, ZONE_DMA32, ALLOC_LIST_CAP,
+    MIGRATE_UNMOVABLE, ZONE_DMA32, ALLOC_LIST_CAP, ALLOC_NOFRAGMENT,
 };
 
 const Z: usize = ZONE_DMA32;
@@ -582,7 +582,7 @@ fn prep_move_pageblock_aligned_start() {
 
 #[test]
 fn prep_move_default_empty_zone_fails() {
-    let mut m = BuddyAllocModel::new();
+    let m = BuddyAllocModel::new();
     // No set_zone_range → zone Z spanned = 0, zone_start = 0 →
     // zone_spans_pfn(Z, pfn) = 0 <= pfn < 0 = false for EVERY pfn
     // (the fail-loud default — the baseline's empty-zone semantics,
@@ -601,4 +601,180 @@ fn prep_move_num_free_zero_no_blocks() {
     assert_eq!(start, 512);
     assert_eq!(num_free, 0);
     assert_eq!(num_movable, 0);
+}
+
+// ===========================================================================
+// Piece (4) — the claim dispatch (try_to_claim_block page_alloc.c:
+// 2324-2389 FULL :2334-2341 / PARTIAL :2350-2388; __rmqueue_claim
+// :2399-2448). The claim mechanism lands WHOLE (no stub).
+// ===========================================================================
+
+#[test]
+fn claim_full_order9_whole_pageblock() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // An order-9 block (a whole pageblock [0,512)) at pfn 0,
+    // UNMOVABLE. FULL claim (current_order 9 >= pageblock_order 9):
+    // start_type MOVABLE, block_type UNMOVABLE.
+    m.push_tail(Z, 9, MT_U, 0).unwrap();
+    let claimed = m.try_to_claim_block(Z, 0, 9, 0, MT_M, MT_U).unwrap();
+    assert_eq!(claimed, Some(0)); // the low half at pfn 0 (order 0).
+    // The block left the UNMOVABLE order-9 list.
+    assert_eq!(m.len(Z, 9, MT_U), 0);
+    // change_pageblock_range(0, 9, MOVABLE) → 1 << 0 = 1 pageblock.
+    assert_eq!(m.get_pfnblock_migratetype(0), MIGRATE_MOVABLE);
+    // expand(0, 0, 9, MOVABLE): the upper halves → MOVABLE. order 8
+    // @ 0+256 = 256; order 0 @ 0+1 = 1.
+    assert_eq!(m.list(Z, 8, MT_M), &[256]);
+    assert_eq!(m.list(Z, 0, MT_M), &[1]);
+}
+
+#[test]
+fn claim_full_order10_changes_two_pageblocks() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // An order-10 block (1024 pages, spans pageblocks [0,512) and
+    // [512,1024)) at pfn 0, UNMOVABLE.
+    m.push_tail(Z, 10, MT_U, 0).unwrap();
+    let claimed = m.try_to_claim_block(Z, 0, 10, 0, MT_M, MT_U).unwrap();
+    assert_eq!(claimed, Some(0));
+    assert_eq!(m.len(Z, 10, MT_U), 0);
+    // change_pageblock_range(0, 10, MOVABLE) → 1 << (10-9) = 2
+    // pageblocks → BOTH MOVABLE.
+    assert_eq!(m.get_pfnblock_migratetype(0), MIGRATE_MOVABLE);
+    assert_eq!(m.get_pfnblock_migratetype(512), MIGRATE_MOVABLE);
+    // expand(0, 0, 10, MOVABLE): the order-9 upper half @ 0+512 = 512.
+    assert_eq!(m.list(Z, 9, MT_M), &[512]);
+}
+
+#[test]
+fn claim_partial_threshold_met() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // An order-8 block (256 pages) at pfn 0, UNMOVABLE — the pageblock
+    // [0,512) has free_pages = 256.
+    m.push_tail(Z, 8, MT_U, 0).unwrap();
+    // PARTIAL (current_order 8 < 9): start_type RECLAIMABLE, block_type
+    // UNMOVABLE → alike_pages = 0 (neither MOVABLE). Threshold:
+    // free(256) + alike(0) = 256 >= 256 → MET → claim.
+    let claimed = m.try_to_claim_block(Z, 0, 8, 0, MT_R, MT_U).unwrap();
+    assert_eq!(claimed, Some(0));
+    // __move_freepages_block moved the order-8 block U → R.
+    assert_eq!(m.len(Z, 8, MT_U), 0);
+    // set_pageblock_migratetype(0, RECLAIMABLE) → the pageblock is R.
+    assert_eq!(m.get_pfnblock_migratetype(0), MIGRATE_RECLAIMABLE);
+    // __rmqueue_smallest(0, RECLAIMABLE): the order-8 R block is the
+    // only one → allocated (expanded down to 0); the order-7 upper
+    // half @ 128 → RECLAIMABLE.
+    assert_eq!(m.list(Z, 7, MT_R), &[128]);
+    assert_eq!(m.len(Z, 8, MT_R), 0); // the order-8 block consumed.
+}
+
+#[test]
+fn claim_partial_threshold_not_met_returns_none() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // An order-0 block (1 page) at pfn 0, UNMOVABLE — free_pages = 1.
+    m.push_tail(Z, 0, MT_U, 0).unwrap();
+    // PARTIAL (current_order 0 < 9): start_type RECLAIMABLE, block_type
+    // UNMOVABLE → alike = 0. Threshold: free(1) + alike(0) = 1 >= 256?
+    // NO. mobility off → the claim FAILS → None. State unchanged.
+    let claimed = m.try_to_claim_block(Z, 0, 0, 0, MT_R, MT_U).unwrap();
+    assert_eq!(claimed, None);
+    assert_eq!(m.list(Z, 0, MT_U), &[0]); // untouched.
+    assert_eq!(m.get_pfnblock_migratetype(0), 0); // UNMOVABLE default.
+}
+
+#[test]
+fn claim_partial_zone_straddle_returns_none() {
+    let mut m = BuddyAllocModel::new();
+    // Zone starts at 600; pfn 600 → pageblock [512, 1024). start 512
+    // < zone_start 600 → the straddle guard fails → prep_move None →
+    // the PARTIAL claim fails → None.
+    m.set_zone_range(Z, 600, 4096).unwrap();
+    m.push_tail(Z, 0, MT_U, 600).unwrap();
+    let claimed = m.try_to_claim_block(Z, 600, 0, 0, MT_R, MT_U).unwrap();
+    assert_eq!(claimed, None);
+    assert_eq!(m.list(Z, 0, MT_U), &[600]); // untouched.
+}
+
+#[test]
+fn claim_partial_mobility_disabled_claims_and_forces() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    m.set_mobility_disabled(true);
+    // An order-0 block (1 page) at pfn 0, UNMOVABLE. free_pages = 1.
+    m.push_tail(Z, 0, MT_U, 0).unwrap();
+    // PARTIAL: start_type RECLAIMABLE, block_type UNMOVABLE → alike=0.
+    // Threshold: free(1) + alike(0) = 1 >= 256? NO. BUT
+    // mobility_disabled → the claim SUCCEEDS anyway (:2377).
+    let claimed = m.try_to_claim_block(Z, 0, 0, 0, MT_R, MT_U).unwrap();
+    assert_eq!(claimed, Some(0));
+    // __move_freepages_block moved the order-0 block U → R.
+    assert_eq!(m.len(Z, 0, MT_U), 0);
+    // set_pageblock_migratetype(0, RECLAIMABLE): the mobility FORCE
+    // (mobility_disabled && mt < PCPTYPES → UNMOVABLE, :526-529)
+    // rewrites the RECLAIMABLE start_type to UNMOVABLE.
+    assert_eq!(m.get_pfnblock_migratetype(0), MIGRATE_UNMOVABLE);
+    // __rmqueue_smallest(0, RECLAIMABLE) allocated the moved block @0
+    // (the list is R even though the mt map is forced to U — faithful:
+    // the move targets start_type, the force hits only the mt map).
+    assert_eq!(m.len(Z, 0, MT_R), 0);
+}
+
+#[test]
+fn rmqueue_claim_full_via_dispatch() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // An order-9 block (a whole pageblock) at pfn 0, RECLAIMABLE.
+    m.push_tail(Z, 9, MT_R, 0).unwrap();
+    // rmqueue_claim(order=0, start=UNMOVABLE). Fallbacks[U]={R,M}.
+    // should_try_claim_block(0, U): start_mt U → true. Scan
+    // current_order 10 (Empty) → 9: find_suitable_fallback(9, U,
+    // claimable) → Found(R). Peek head(9,R)=0. try_to_claim_block
+    // (9 >= 9 → FULL): del + change_pageblock_range(0,9,U) +
+    // expand(0,0,9,U).
+    let claimed = m.rmqueue_claim(Z, 0, MT_U, 0).unwrap();
+    assert_eq!(claimed, Some(0));
+    assert_eq!(m.len(Z, 9, MT_R), 0); // the block left R.
+    assert_eq!(m.get_pfnblock_migratetype(0), MIGRATE_UNMOVABLE);
+    // expand upper halves → UNMOVABLE: order 8 @ 256.
+    assert_eq!(m.list(Z, 8, MT_U), &[256]);
+}
+
+#[test]
+fn rmqueue_claim_nofragment_min_order_gate() {
+    // An order-8 block (256 pages) at pfn 0, RECLAIMABLE — the
+    // pageblock [0,512) has free_pages=256 (a PARTIAL claim's threshold
+    // is met). order=8 < pageblock_order 9.
+    let run = |nofragment: bool| {
+        let mut m = BuddyAllocModel::new();
+        m.set_zone_range(Z, 0, 4096).unwrap();
+        m.push_tail(Z, 8, MT_R, 0).unwrap();
+        // With ALLOC_NOFRAGMENT: min_order = 9 → the scan covers only
+        // orders 10,9 → the order-8 block is NOT reached → None.
+        // Without: min_order = 8 → the scan reaches order 8 → PARTIAL
+        // claim (threshold met) → Some(0).
+        let flags = if nofragment { ALLOC_NOFRAGMENT } else { 0 };
+        m.rmqueue_claim(Z, 8, MT_U, flags).unwrap()
+    };
+    assert_eq!(run(false), Some(0));
+    assert_eq!(run(true), None);
+}
+
+#[test]
+fn rmqueue_claim_noclaim_breaks_returns_none() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // An order-0 block at pfn 0, RECLAIMABLE (a fallback for MOVABLE:
+    // Fallbacks[M]={R,U}).
+    m.push_tail(Z, 0, MT_R, 0).unwrap();
+    // rmqueue_claim(order=0, start=MOVABLE). should_try_claim_block(0,
+    // MOVABLE): order<9, order<4, start_mt M (not R/U), mobility off →
+    // FALSE → find_suitable_fallback(claimable) → NoClaim → BREAK. The
+    // scan (10..0) breaks at the first NoClaim order (3); the order-0
+    // R block is never reached → None.
+    let claimed = m.rmqueue_claim(Z, 0, MT_M, 0).unwrap();
+    assert_eq!(claimed, None);
+    assert_eq!(m.list(Z, 0, MT_R), &[0]); // untouched.
 }
