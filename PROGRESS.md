@@ -1023,11 +1023,31 @@
     the list), the alloc_from_pcs bootstrap-sentinel dereference bug
     (the mirror fixed — the size-0 special case). no_std + clippy 0;
     buddy 118 + oracle 260/558; payload unchanged → boot matrix N/A.
-    NEXT: M-B.13c.3 — the pcs-level free path (kmem_cache_free entry +
-    virt_to_slab + slab_free + free_to_pcs + can_free_to_pcs +
-    __pcs_replace_full_main + __pcs_install_empty_sheaf + the flush
-    family batch-32 + free_to_pcs_bulk + the bulk-free entries +
-    __free_to_pcs_batch).
+    M-B.13c.3 PCS-LEVEL FREE PATH LANDED 2026-12-17 (src/free.rs):
+    kmem_cache_free + virt_to_slab (pub) + slab_free + free_to_pcs +
+    can_free_to_pcs + __pcs_replace_full_main (the restart loop: the
+    gates/spare-swap/barn-exchange/E2BIG-spare-flush/ENOMEM-charging/
+    !allow_spin/try_flush + the restart guard) +
+    __pcs_install_empty_sheaf (the 4 branches) + the flush family
+    (__sheaf_flush_main_batch batch-32 TAIL order + sheaf_flush_main +
+    sheaf_try_flush_main ret semantics) + Barn::replace_full_sheaf +
+    BarnReplaceResult; the bulk family (kmem_cache_free_bulk/
+    slab_free_bulk/slab_free_freelist_hook/free_to_pcs_bulk/
+    __free_to_pcs_batch + the bulk ALLOC side) + kfree_nolock +
+    __pcs_flush_all_cpu + the rcu sheaf batching + slab_ksize
+    DEFERRED (M-B.13f consumer / out-of-slice — recorded). The pins
+    SF1-SF7 (7 new; 84/84 slub total) — the in-session derivations
+    caught: the SF1 push-count off-by-one, the SF5 chain-merge internal
+    links (next[8] = 9 — the tail 39 → the old head 40), the SF3
+    flow-2 spare-full precondition + the flow-5 dummy count (the barn
+    cap 10), the SF4 slow-path-2 redesign (the barn-NULL back-off —
+    the arbitrary main objects never flushed). no_std + clippy 0;
+    buddy 118 + oracle 260/558; payload unchanged → boot matrix N/A.
+    NEXT: M-B.13c.4 — the init-chain wiring (kmem_cache_init assembly +
+    bootstrap_cache_sheaves + bootstrap_kmalloc_sheaves +
+    create_kmalloc_caches zallocs + init_kmem_cache_nodes +
+    early_kmem_cache_node_alloc + the slab_state transitions + the
+    banner point).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -4110,6 +4130,107 @@ of size/config, hand-derivation-pinnable):
    buddy-list state (the seeded-unallocated blocks remain), and the
    alloc_from_pcs bootstrap-sentinel dereference bug (the MIRROR fixed
    — the size-0 special case before the pool get). no_std build +
+   clippy 0; buddy 118 + oracle buddy-alloc 260 / buddy-free 558
+   unaffected; payload unchanged → boot matrix N/A.
+- **M-B.13c.3 — the pcs-level free path (src/free.rs — M-B.13c
+   continued)**: the third implementation subunit of the sheaf era —
+   the single-object free flow + the replace-full family + the main
+   flush family (the c.2 refinement's dependency-closed remainder).
+   LANDED (src/free.rs): **can_free_to_pcs** (slub.c:6319-6368 — the
+   single-node node check ≡ passes (slab_nid ≡ 0 == numa_mem_id; the
+   memoryless-node branch — no memoryless nodes in the slice —
+   recorded); the result = !pfmemalloc — the slab pfmemalloc state
+   false in the flow). **free_to_pcs** (slub.c:6096-6118 — the
+   trylock dead single-threaded; the BSP pcs; the full gate
+   (main->size == sheaf_capacity) → __pcs_replace_full_main (failure →
+   false); the LIFO push (objects[size++] — the alloc pops from the
+   tail); the bootstrap main size-0 special case (the c.2 convention —
+   the capacity-0 caches: 0 == 0 → the replace → the gate → None →
+   false — the slow path — faithful); the main RE-READ after the
+   replace; the push-bound fail-loud (SheafPushOverflow — the baseline
+   array-overflow UB — the replace-success invariant guarantees the
+   space). **__pcs_replace_full_main** (slub.c:5965-6089 — the
+   `restart:` loop: the cache_has_sheaves gate / the barn-NULL gate /
+   the spare-NONE barn-get-empty (spare = main; main = empty) / the
+   spare-size-gate swap / barn_replace_full_sheaf (the Empty exchange
+   → main = empty; the E2BIG+allow_spin spare-flush path (to_flush =
+   spare; flush; install) / the E2BIG+!allow_spin + ENOMEM →
+   alloc_empty); alloc_empty: the !allow_spin back-off ("alloc_empty_
+   sheaf doesn't support !allow_spin"); alloc_empty_sheaf(s,
+   __GFP_NOWARN, DEFAULT) ("Don't wake up kswapd, it will cause
+   deadlock under pi_lock"); the failure → sheaf_try_flush_main (false
+   → None) + the restart guard (main->size == capacity → restart —
+   the preemption/migration guard — dead single-threaded: the
+   try-flush emptied main — the loop shape modeled); got_empty →
+   __pcs_install_empty_sheaf; the put_fail stat dead (the flag
+   dropped — the stat was its only consumer). **__pcs_install_empty_
+   sheaf** (slub.c:5925-5959 — the 4 branches: the expected !spare
+   (spare = main; main = empty) / the main-has-space barn_put_empty /
+   the spare-has-space swap + barn_put_empty / the barn_replace_full
+   -ENOMEM completion (barn_put_full(main); main = empty)). **The
+   flush family** (slub.c:2905-2982): __sheaf_flush_main_batch
+   (batch = min(PCS_BATCH_MAX 32, main->size); size -= batch; the
+   TAIL batch copy objects[remaining..remaining+batch] — the LIFO
+   order: the last-allocated flush first; __kmem_cache_free_bulk
+   outside the lock; remaining) + sheaf_flush_main (the lock → batch
+   → loop — the in-slice caller NONE (the baseline's caller
+   __pcs_flush_all_cpu — the cpu-hotremove teardown, out of slice —
+   recorded; the mechanism modeled)) + sheaf_try_flush_main (the
+   trylock failure branch dead; ret = true hoisted — the baseline's
+   first-iteration assignment — semantically identical; the empty-main
+   → true ret semantics — the caller's contract — faithful).
+   **slab_free** (slub.c:6591-6605 — the hooks dead/≡true (slab_free_
+   hook ≡ true — the kfence/kasan/rcu-debug branches dead; init =
+   slab_want_init_on_free = false); can_free_to_pcs && free_to_pcs
+   (true) → return; else __slab_free (the single-object chain — head =
+   tail = object, cnt 1 — the c.2 free core) + the FREE_SLOWPATH stat
+   dead). **kmem_cache_free** (slub.c:6704-6725 — virt_to_slab (the
+   c.2 helper — pub); the FREELIST_HARDENED/CONSISTENCY_CHECKS guard
+   dead (config off + debug off) → the model's cache-match discipline
+   fail-loud (ObjectCacheMismatch — the baseline trusts the caller — a
+   mismatched free is a model violation — recorded); the trace dead).
+   **Barn::replace_full_sheaf** (slub.c:3259-3295 — the racy gates:
+   nr_full >= MAX_FULL → E2Big ("we don't repeat this check under
+   barn->lock as it's not critical"); !nr_empty → Enomem; the trylock
+   dead; the locked recheck dead single-threaded; the HEAD empty take +
+   the full HEAD push + the counter exchange; the BarnReplaceResult
+   enum — the errno-value discipline recorded at REFILL_ENOMEM) +
+   **sheaf.rs extensions**: virt_to_slab/cache_snapshot pub (the c.3
+   use) + the 2 new SlabError variants (SheafPushOverflow/
+   ObjectCacheMismatch). **DEFERRED (recorded — the consumer/
+   out-of-slice inventory)**: the bulk family (kmem_cache_free_bulk/
+   slab_free_bulk/slab_free_freelist_hook/free_to_pcs_bulk/
+   __free_to_pcs_batch + the bulk ALLOC side alloc_from_pcs_bulk/
+   __kmem_cache_alloc_bulk — the consumer-facing batch APIs —
+   M-B.13f sequencing); kfree_nolock (slub.c:6935-6960 — the NOLOCK
+   free path — the defer_free list; the kmalloc_nolock consumer — out
+   of slice); __pcs_flush_all_cpu/the cpu-hotremove sheaf teardown
+   (slub.c:3076+); the rcu sheaf batching (rcu_free_sheaf — the rcu
+   subsystem; rcu_free stays SHEAF_NONE); slab_ksize/__ksize (the
+   size-query APIs — the consumer surface, M-B.13f). The pins: SF1
+   (can_free_to_pcs the pfmemalloc gate + free_to_pcs the LIFO push
+   sequence + the full gate + the bootstrap size-0 + the init guard) +
+   SF2 (__pcs_install_empty_sheaf the 4 branches) + SF3
+   (__pcs_replace_full_main — the 2 gates + the 5 flows: barn-get/
+   barn-exchange/charging-install/!allow_spin-back-off/E2BIG-spare-
+   flush with the real-object S901 accounting) + SF4 (slab_free +
+   kmem_cache_free — the fast path (the slab untouched — the sheaf-
+   held inuse accounting) + the slow path 1 (pfmemalloc → __slab_free
+   the chain merge) + the slow path 2 (the barn-NULL back-off → the
+   arbitrary main objects never flushed) + the guards (the cache
+   mismatch + the not-in-slab)) + SF5 (the flush family — the batch-32
+   TAIL order + the 2-batch chain-merge accounting + the try_flush ret
+   semantics + the non-empty case) + SF6 (the try_flush path in
+   replace_full — the charging failure (no buddy) → the main flush →
+   the restart guard → Some; the spare untouched; the barn unchanged)
+   + SF7 (barn_replace_full units — the LIFO/E2BIG/ENOMEM); 7 new
+   pins; 84/84 slub total. The in-session derivations caught: the SF1
+   push-count off-by-one (the pin corrected), the SF5 chain-merge
+   internal links (next[8] = 9 — the tail 39 → the old head 40 — the
+   pin corrected), the SF3 flow-2 spare-full precondition + the
+   flow-5 dummy count (the barn cap 10 — the pin corrected), the SF4
+   slow-path-2 redesign (the barn-NULL back-off — the arbitrary main
+   objects never flushed — the derivation corrected). no_std build +
    clippy 0; buddy 118 + oracle buddy-alloc 260 / buddy-free 558
    unaffected; payload unchanged → boot matrix N/A.
 

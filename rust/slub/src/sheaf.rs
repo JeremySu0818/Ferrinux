@@ -524,6 +524,63 @@ impl Barn {
         self.push_head(false, empty)?;
         Ok(Some(full))
     }
+
+    /// `barn_replace_full_sheaf(barn, full, allow_spin)` (slub.c:
+    /// 3259-3295 — M-B.13c.3) — "If a full sheaf is available, return
+    /// it and put the supplied full one to barn" — the reverse
+    /// exchange of [`replace_empty_sheaf`](Self::replace_empty_sheaf).
+    ///
+    /// The baseline flow (cited): the racy gates — `nr_full >=
+    /// MAX_FULL_SHEAVES` → `-E2BIG` ("we don't repeat this check under
+    /// barn->lock as it's not critical"); `!nr_empty` → `-ENOMEM`; the
+    /// trylock (outcome-inert single-threaded — recorded); the locked
+    /// recheck `nr_empty` → the HEAD empty take + the full HEAD push +
+    /// the counter exchange; the recheck failure → `-ENOMEM` (dead
+    /// single-threaded).
+    ///
+    /// The model: the result enum ([`BarnReplaceResult`]) — the errno
+    /// values mapped to the variants (the errno discipline recorded at
+    /// [`REFILL_ENOMEM`]).
+    pub fn replace_full_sheaf(
+        &mut self,
+        full: u32,
+        _allow_spin: bool,
+    ) -> Result<BarnReplaceResult, SlabError> {
+        // The racy gates (single-threaded — the values stable).
+        if self.full_len >= MAX_FULL_SHEAVES {
+            return Ok(BarnReplaceResult::E2Big);
+        }
+        if self.empty_len == 0 {
+            return Ok(BarnReplaceResult::Enomem);
+        }
+        // [The trylock — outcome-inert single-threaded (recorded).]
+        // The locked recheck (single-threaded: the values unchanged —
+        //  the recheck-failure branch dead, recorded).
+        if self.empty_len == 0 {
+            return Ok(BarnReplaceResult::Enomem);
+        }
+        let Some(empty) = self.pop_head(false) else {
+            return Ok(BarnReplaceResult::Enomem);
+        };
+        // The full push (the gate guarantees the capacity — the model
+        //  bound: fail-loud on the violation).
+        self.push_head(true, full)?;
+        Ok(BarnReplaceResult::Empty(empty))
+    }
+}
+
+/// `barn_replace_full_sheaf`'s result — the baseline's
+/// `ERR_PTR(-E2BIG)` / `ERR_PTR(-ENOMEM)` / the empty sheaf pointer
+/// mapped to the enum (the errno-value discipline recorded at
+/// [`REFILL_ENOMEM`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarnReplaceResult {
+    /// The empty sheaf (the exchange succeeded).
+    Empty(u32),
+    /// `-E2BIG` — the barn full list at [`MAX_FULL_SHEAVES`].
+    E2Big,
+    /// `-ENOMEM` — the barn empty list empty.
+    Enomem,
 }
 
 // ---------------------------------------------------------------------------
@@ -685,8 +742,8 @@ fn check_node(node: i32) -> Result<(), SlabError> {
 
 /// The cache geometry snapshot (the Copy escape — the charging
 /// recursion takes `&mut SlubState`; the geometry is immutable during
-/// an allocation — recorded).
-fn cache_snapshot(state: &SlubState, cache_id: u32) -> Result<KmemCache, SlabError> {
+/// an allocation — recorded). (pub — the c.3 free path.)
+pub fn cache_snapshot(state: &SlubState, cache_id: u32) -> Result<KmemCache, SlabError> {
     Ok(*state.registry.get(cache_id)?)
 }
 
@@ -938,8 +995,9 @@ impl DetachedFreelist {
 
 /// `virt_to_slab(object)` (slub.c:2098 et al. — the page→slab
 /// lookup) — the model: the side-table address lookup. Fail-loud on
-/// the missing entry.
-fn virt_to_slab(state: &SlubState, addr: u64) -> Result<(usize, u64), SlabError> {
+/// the missing entry. (pub — the c.3 free path's `kmem_cache_free`/
+/// `slab_free` entry.)
+pub fn virt_to_slab(state: &SlubState, addr: u64) -> Result<(usize, u64), SlabError> {
     let idx = state.table.find_by_addr(addr)?;
     let e = state.table.entry(idx)?;
     Ok((idx, e.base_pfn))

@@ -1,0 +1,806 @@
+//! M-B.13c.3 — the pcs-level free-path pins (design §3.13). The
+//! expected values are HAND-DERIVED from the frozen baseline
+//! (v7.3.9 `d88db0afbbce`): `mm/slub.c` (kmem_cache_free :6704-6725,
+//! slab_free :6591-6605, free_to_pcs :6096-6118, can_free_to_pcs
+//! :6319-6368, __pcs_replace_full_main :5965-6089,
+//! __pcs_install_empty_sheaf :5925-5959, __sheaf_flush_main_batch
+//! :2918-2944, sheaf_flush_main :2946-2958, sheaf_try_flush_main
+//! :2961-2982, PCS_BATCH_MAX :2903, barn_replace_full_sheaf
+//! :3259-3295, slab_free_hook :2668+, get_from_partial_node :3890-
+//! 3949). The buddy interaction uses the seeded host model (the
+//! M-B.11d-d TEST_CAP 64 pattern).
+
+use buddy::{BuddyAllocModel, MIGRATE_UNMOVABLE, ZONE_NORMAL};
+use slub::cache::{calculate_min_partial, KmemCache, SLAB_KMALLOC};
+use slub::free::{
+    __pcs_install_empty_sheaf, __pcs_replace_full_main, __sheaf_flush_main_batch,
+    can_free_to_pcs, free_to_pcs, kmem_cache_free, sheaf_flush_main,
+    sheaf_try_flush_main, PCS_BATCH_MAX,
+};
+use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
+use slub::gfp;
+use slub::kmalloc::KmallocCacheType;
+use slub::sheaf::{
+    get_from_partial_node, init_percpu_sheaves, new_slab, Barn,
+    BarnReplaceResult, SHEAF_BOOTSTRAP, SHEAF_NONE, SlubState,
+};
+use slub::slab::{
+    alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE,
+    SLAB_ALLOC_DEFAULT,
+};
+
+/// The host-test buddy instantiation (the M-B.11d-d TEST_CAP pattern).
+const TEST_CAP: usize = 64;
+type Model = BuddyAllocModel<TEST_CAP>;
+
+/// The exact (order, objects) pack (the c.1 pin pattern).
+fn oo(order: u32, objects: u32) -> KmemCacheOrderObjects {
+    KmemCacheOrderObjects {
+        x: (order << OO_SHIFT) + objects,
+    }
+}
+
+/// A test cache (the sheaf_tests pattern + the min_partial
+/// computation).
+#[allow(clippy::too_many_arguments)]
+fn test_cache(
+    name: &'static str,
+    object_size: u32,
+    stride: u32,
+    flags: u32,
+    allocflags: u32,
+    oo: KmemCacheOrderObjects,
+    min: KmemCacheOrderObjects,
+    sheaf_capacity: u32,
+) -> KmemCache {
+    let mut c = KmemCache::new_zero();
+    c.name = name;
+    c.object_size = object_size;
+    c.size = stride;
+    c.flags = flags;
+    c.allocflags = allocflags;
+    c.oo = oo;
+    c.min = min;
+    c.sheaf_capacity = sheaf_capacity;
+    c.min_partial = calculate_min_partial(stride);
+    c
+}
+
+/// The seeded model (the c.1 pattern).
+fn seeded_model() -> Model {
+    let mut m = Model::new();
+    m.set_zone_range(ZONE_NORMAL, 0, 0x10000).unwrap();
+    m
+}
+
+/// Seed n o0 blocks (Normal, mt 0) at the base pfn.
+fn seed_blocks(model: &mut Model, base: u64, n: usize) {
+    for i in 0..n {
+        model
+            .push_tail(
+                ZONE_NORMAL,
+                0,
+                MIGRATE_UNMOVABLE as usize,
+                base + i as u64,
+            )
+            .unwrap();
+        model
+            .seed_pageblock_mt(base + i as u64, MIGRATE_UNMOVABLE)
+            .unwrap();
+    }
+}
+
+/// The standard A/B pair (the sheaf_tests pattern): A = capacity 4,
+/// B = the kmalloc-64 charging target (bootstrap-initialized). Returns
+/// (A_id, B_id).
+fn setup_ab(state: &mut SlubState, model: &mut Model, zonelist: &[usize]) -> (u32, u32) {
+    let a = state
+        .registry
+        .insert(test_cache(
+            "free-a",
+            64,
+            64,
+            0,
+            gfp::GFP_COMP,
+            oo(0, 64),
+            oo(0, 64),
+            4,
+        ))
+        .unwrap();
+    let b = state
+        .registry
+        .insert(test_cache(
+            "kmalloc-64",
+            64,
+            64,
+            SLAB_KMALLOC,
+            gfp::GFP_COMP,
+            oo(0, 64),
+            oo(0, 64),
+            0,
+        ))
+        .unwrap();
+    state.kmalloc_maps.caches[KmallocCacheType::Normal as usize][6] = b;
+    // B's bootstrap init (the capacity-0 caches — the sentinel main;
+    //  the charging discipline: the alloc_from_pcs guard).
+    init_percpu_sheaves(state, model, zonelist, b).unwrap();
+    (a, b)
+}
+
+/// The take wrapper (the c.1 alloc_from_new_slab with the state
+/// plumbing).
+fn take_from_slab(
+    state: &mut SlubState,
+    cache_id: u32,
+    base_pfn: u64,
+    out: &mut [u64],
+    count: u32,
+) {
+    let s = *state.registry.get(cache_id).unwrap();
+    alloc_from_new_slab(
+        &mut state.table,
+        &mut state.node_lists[cache_id as usize],
+        &s,
+        base_pfn,
+        out,
+        count,
+    )
+    .unwrap();
+}
+
+/// The main-sheaf setup: allocate a pool sheaf (capacity 4) + set
+/// percpu[0].main + the barn allocated. Returns the sheaf id.
+fn setup_main(state: &mut SlubState, cache_id: u32) -> u32 {
+    let id = state.sheaf_pool.alloc(cache_id, 4).unwrap();
+    state.cache_sheaves[cache_id as usize].percpu[0].main = id;
+    state.barns[cache_id as usize].allocated = true;
+    id
+}
+
+// ===========================================================================
+// SF1: can_free_to_pcs + free_to_pcs (the push + the guards).
+// ===========================================================================
+
+#[test]
+fn sf1_free_to_pcs_push() {
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 900, 1);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_NORMAL];
+    let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
+    let main = setup_main(&mut state, a);
+
+    // The slab: new_slab(A) → block 900.
+    let slab = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 900");
+    assert_eq!(slab.base_pfn, 900);
+    let idx = state.table.find_by_pfn(900).unwrap();
+
+    // can_free_to_pcs: pfmemalloc false → true (the single-node node
+    //  check ≡ passes — recorded).
+    assert!(can_free_to_pcs(&state, idx).unwrap());
+    // pfmemalloc true → false.
+    state.table.entry_mut(idx).unwrap().pfmemalloc = true;
+    assert!(!can_free_to_pcs(&state, idx).unwrap());
+    state.table.entry_mut(idx).unwrap().pfmemalloc = false;
+
+    // free_to_pcs: main size 0 < capacity 4 → push (objects[0], size 1)
+    // — the LIFO sequence + the full gate (size 4).
+    let obj0 = object_address(900, 64, 0);
+    assert!(free_to_pcs(
+        &mut state, &mut model, &zonelist, a, obj0, true
+    )
+    .unwrap());
+    let sheaf = state.sheaf_pool.get(main).unwrap();
+    assert_eq!(sheaf.size, 1);
+    assert_eq!(sheaf.objects[0], obj0);
+    for (i, idx_obj) in (1..4).enumerate() {
+        assert!(free_to_pcs(
+            &mut state,
+            &mut model,
+            &zonelist,
+            a,
+            object_address(900, 64, idx_obj),
+            true
+        )
+        .unwrap());
+        assert_eq!(
+            state.sheaf_pool.get(main).unwrap().size,
+            idx_obj + 1,
+            "the push count (obj0 + the loop)"
+        );
+        assert_eq!(
+            state.sheaf_pool.get(main).unwrap().objects[i + 1],
+            object_address(900, 64, idx_obj)
+        );
+    }
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 4, "the full gate");
+
+    // The bootstrap main (capacity 0): the size-0 == capacity-0 gate →
+    //  the replace → the cache_has_sheaves gate → None → false.
+    let a2 = state
+        .registry
+        .insert(test_cache(
+            "boot", 64, 64, 0, gfp::GFP_COMP, oo(0, 64), oo(0, 64), 0,
+        ))
+        .unwrap();
+    state.cache_sheaves[a2 as usize].percpu[0].main = SHEAF_BOOTSTRAP;
+    assert!(!free_to_pcs(
+        &mut state, &mut model, &zonelist, a2, obj0, true
+    )
+    .unwrap());
+
+    // The init discipline guard (main NONE).
+    let a3 = state
+        .registry
+        .insert(test_cache(
+            "uninit", 64, 64, 0, gfp::GFP_COMP, oo(0, 64), oo(0, 64), 4,
+        ))
+        .unwrap();
+    assert_eq!(
+        free_to_pcs(
+            &mut state, &mut model, &zonelist, a3, obj0, true
+        ),
+        Err(SlabError::SheafIdInvalid(SHEAF_NONE))
+    );
+}
+
+// ===========================================================================
+// SF2: __pcs_install_empty_sheaf (the four branches).
+// ===========================================================================
+
+#[test]
+fn sf2_install_empty_sheaf() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_NORMAL];
+    let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
+    state.barns[a as usize].allocated = true;
+
+    // Branch 1 (the expected case): spare NONE → spare = main; main = empty.
+    let main = setup_main(&mut state, a);
+    let empty = state.sheaf_pool.alloc(a, 4).unwrap();
+    __pcs_install_empty_sheaf(&mut state, a, 0, empty).unwrap();
+    let pcs = &state.cache_sheaves[a as usize].percpu[0];
+    assert_eq!(pcs.main, empty);
+    assert_eq!(pcs.spare, main);
+
+    // Branch 2 (main has space): barn_put_empty(empty); main unchanged.
+    let m2 = state.sheaf_pool.alloc(a, 4).unwrap();
+    let e2 = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.cache_sheaves[a as usize].percpu[0].main = m2;
+    state.cache_sheaves[a as usize].percpu[0].spare = e2; // (spare present)
+    // main size 0 < capacity 4 → branch 2.
+    let e2b = state.sheaf_pool.alloc(a, 4).unwrap();
+    __pcs_install_empty_sheaf(&mut state, a, 0, e2b).unwrap();
+    assert_eq!(
+        state.cache_sheaves[a as usize].percpu[0].main,
+        m2,
+        "unchanged"
+    );
+    assert_eq!(state.barns[a as usize].nr_empty(), 1);
+
+    // Branch 3 (main full, spare has space): swap + barn_put_empty.
+    let m3 = state.sheaf_pool.alloc(a, 4).unwrap();
+    let s3 = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.sheaf_pool.get_mut(m3).unwrap().size = 4; // full
+    state.sheaf_pool.get_mut(s3).unwrap().size = 1; // has space
+    state.cache_sheaves[a as usize].percpu[0].main = m3;
+    state.cache_sheaves[a as usize].percpu[0].spare = s3;
+    let barn_empty_before = state.barns[a as usize].nr_empty();
+    let e3 = state.sheaf_pool.alloc(a, 4).unwrap();
+    __pcs_install_empty_sheaf(&mut state, a, 0, e3).unwrap();
+    let pcs = &state.cache_sheaves[a as usize].percpu[0];
+    assert_eq!(pcs.main, s3, "the swap");
+    assert_eq!(pcs.spare, m3, "the swap");
+    assert_eq!(state.barns[a as usize].nr_empty(), barn_empty_before + 1);
+
+    // Branch 4 (both full): barn_put_full(main); main = empty.
+    let m4 = state.sheaf_pool.alloc(a, 4).unwrap();
+    let s4 = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.sheaf_pool.get_mut(m4).unwrap().size = 4;
+    state.sheaf_pool.get_mut(s4).unwrap().size = 4;
+    state.cache_sheaves[a as usize].percpu[0].main = m4;
+    state.cache_sheaves[a as usize].percpu[0].spare = s4;
+    let barn_full_before = state.barns[a as usize].nr_full();
+    let e4 = state.sheaf_pool.alloc(a, 4).unwrap();
+    __pcs_install_empty_sheaf(&mut state, a, 0, e4).unwrap();
+    assert_eq!(state.cache_sheaves[a as usize].percpu[0].main, e4);
+    assert_eq!(state.barns[a as usize].nr_full(), barn_full_before + 1);
+    // The full list: the LIFO — m4 (the last push) = the head.
+    assert_eq!(
+        state.barns[a as usize].replace_empty_sheaf(999).unwrap(),
+        Some(m4)
+    );
+}
+
+// ===========================================================================
+// SF3: __pcs_replace_full_main (the flows).
+// ===========================================================================
+
+#[test]
+fn sf3_replace_full_main() {
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 900, 3);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_NORMAL];
+    let (a, b) = setup_ab(&mut state, &mut model, &zonelist);
+
+    // Gate 1: capacity 0 → None.
+    let a2 = state
+        .registry
+        .insert(test_cache(
+            "boot", 64, 64, 0, gfp::GFP_COMP, oo(0, 64), oo(0, 64), 0,
+        ))
+        .unwrap();
+    state.cache_sheaves[a2 as usize].percpu[0].main = SHEAF_BOOTSTRAP;
+    assert_eq!(
+        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a2, 0, true).unwrap(),
+        None,
+        "the cache_has_sheaves gate"
+    );
+
+    // Gate 2: barn NULL → None.
+    let main = setup_main(&mut state, a);
+    state.barns[a as usize].allocated = false;
+    assert_eq!(
+        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap(),
+        None,
+        "the barn NULL gate"
+    );
+    state.barns[a as usize].allocated = true;
+
+    // Flow 1: spare NONE + barn empty → spare = main; main = empty.
+    let e1 = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.barns[a as usize].put_empty_sheaf(e1).unwrap();
+    assert_eq!(
+        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap(),
+        Some(())
+    );
+    let pcs = &state.cache_sheaves[a as usize].percpu[0];
+    assert_eq!(pcs.main, e1);
+    assert_eq!(pcs.spare, main);
+    assert_eq!(state.barns[a as usize].nr_empty(), 0);
+
+    // Flow 2: spare full + barn empty → the barn exchange (main0 →
+    //  barn full; main = empty). (The spare = the flow-1 setup sheaf —
+    //  set full for the spare-size gate.)
+    let m2 = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.cache_sheaves[a as usize].percpu[0].main = m2;
+    state.sheaf_pool.get_mut(m2).unwrap().size = 4; // full
+    state.sheaf_pool.get_mut(main).unwrap().size = 4; // the spare full
+    let e2 = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.barns[a as usize].put_empty_sheaf(e2).unwrap();
+    assert_eq!(
+        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap(),
+        Some(())
+    );
+    let pcs = &state.cache_sheaves[a as usize].percpu[0];
+    assert_eq!(pcs.main, e2, "the barn empty");
+    assert_eq!(state.barns[a as usize].nr_full(), 1, "main0 → barn full");
+    assert_eq!(state.barns[a as usize].nr_empty(), 0);
+
+    // Flow 3: spare NONE + barn empty empty + the charging OK →
+    //  alloc_empty → the install branch 1 (spare = main0; main = new).
+    let m3 = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.cache_sheaves[a as usize].percpu[0].main = m3;
+    state.cache_sheaves[a as usize].percpu[0].spare = SHEAF_NONE;
+    assert_eq!(
+        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap(),
+        Some(())
+    );
+    let pcs = &state.cache_sheaves[a as usize].percpu[0];
+    assert_ne!(pcs.main, m3);
+    assert_eq!(pcs.spare, m3, "the install branch 1");
+    // The charging consumed a B slab object (B's new slab @900 — the
+    //  first block; object 0).
+    let b_idx = state.table.find_by_pfn(900).unwrap();
+    assert_eq!(state.table.entry(b_idx).unwrap().cache_id, b);
+    assert_eq!(state.table.entry(b_idx).unwrap().inuse, 1);
+
+    // Flow 4: !allow_spin + the barn ENOMEM → alloc_empty → None.
+    let m4 = state.sheaf_pool.alloc(a, 4).unwrap();
+    let s4 = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.sheaf_pool.get_mut(m4).unwrap().size = 4; // main full
+    state.sheaf_pool.get_mut(s4).unwrap().size = 4; // spare full
+    state.cache_sheaves[a as usize].percpu[0].main = m4;
+    state.cache_sheaves[a as usize].percpu[0].spare = s4;
+    // The barn: nr_full 1 (< MAX) + nr_empty 0 → ENOMEM → alloc_empty
+    //  → !allow_spin → None ("alloc_empty_sheaf doesn't support
+    //  !allow_spin").
+    assert_eq!(
+        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, false).unwrap(),
+        None,
+        "the !allow_spin back-off"
+    );
+    let pcs = &state.cache_sheaves[a as usize].percpu[0];
+    assert_eq!(pcs.main, m4, "the pcs unchanged");
+    assert_eq!(pcs.spare, s4);
+
+    // Flow 5: the E2BIG spare-flush path: barn full at MAX + empty
+    //  available + allow_spin → to_flush = spare; flush; install
+    //  branch 1 (spare = main0; main = the flushed spare).
+    let m5 = state.sheaf_pool.alloc(a, 4).unwrap();
+    let s5 = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.sheaf_pool.get_mut(m5).unwrap().size = 4;
+    state.sheaf_pool.get_mut(s5).unwrap().size = 4;
+    state.cache_sheaves[a as usize].percpu[0].main = m5;
+    state.cache_sheaves[a as usize].percpu[0].spare = s5;
+    // The spare's objects: REAL (the flush frees them — the slab
+    //  accounting). S901 take 4 → the objects into the spare.
+    let slab901 = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 901");
+    assert_eq!(slab901.base_pfn, 901);
+    let mut out = [0u64; 4];
+    take_from_slab(&mut state, a, 901, &mut out, 4);
+    state.sheaf_pool.get_mut(s5).unwrap().objects[..4].copy_from_slice(&out);
+    // The barn: full at MAX (the flow-2 m2 + 9 dummies = 10 — E2BIG)
+    //  + 1 empty.
+    for _ in 0..9 {
+        let d = state.sheaf_pool.alloc(a, 4).unwrap();
+        state.barns[a as usize].put_full_sheaf(d).unwrap();
+    }
+    let e5 = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.barns[a as usize].put_empty_sheaf(e5).unwrap();
+    assert_eq!(
+        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap(),
+        Some(())
+    );
+    let pcs = &state.cache_sheaves[a as usize].percpu[0];
+    assert_eq!(pcs.main, s5, "the flushed spare became the main");
+    assert_eq!(pcs.spare, m5, "the install branch 1 (main0 → spare)");
+    assert_eq!(state.sheaf_pool.get(s5).unwrap().size, 0, "the flushed spare");
+    // S901: the flush returned the 4 objects (inuse 4 → 0; the chain
+    //  merge: the head obj0, next[3] = 4 (the old freelist head);
+    //  on partial — the nr_partial 1 < 5 → stay).
+    let i901 = state.table.find_by_pfn(901).unwrap();
+    let e = state.table.entry(i901).unwrap();
+    assert_eq!(e.inuse, 0);
+    assert_eq!(e.freelist_head, 0);
+    assert_eq!(state.table.get_freepointer(i901, 3).unwrap(), 4);
+    assert!(e.on_partial);
+}
+
+// ===========================================================================
+// SF4: slab_free + kmem_cache_free (the fast/slow paths + the guards).
+// ===========================================================================
+
+#[test]
+fn sf4_slab_free_and_entry() {
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 910, 1);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_NORMAL];
+    let (a, b) = setup_ab(&mut state, &mut model, &zonelist);
+    let main = setup_main(&mut state, a);
+
+    // S910: new_slab + take 2 (the objects 0, 1 "allocated").
+    let slab = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 910");
+    assert_eq!(slab.base_pfn, 910);
+    let mut out = [0u64; 2];
+    take_from_slab(&mut state, a, 910, &mut out, 2);
+    assert_eq!(out[0], object_address(910, 64, 0));
+    assert_eq!(out[1], object_address(910, 64, 1));
+    let idx = state.table.find_by_pfn(910).unwrap();
+
+    // The FAST path: kmem_cache_free(obj0) → can_free true +
+    //  free_to_pcs (main size 0 < 4) → the push (the slab untouched —
+    //  the sheaf-held objects keep the inuse accounting — recorded).
+    kmem_cache_free(&mut state, &mut model, &zonelist, a, out[0]).unwrap();
+    let sheaf = state.sheaf_pool.get(main).unwrap();
+    assert_eq!(sheaf.size, 1);
+    assert_eq!(sheaf.objects[0], out[0]);
+    assert_eq!(
+        state.table.entry(idx).unwrap().inuse,
+        2,
+        "the slab untouched"
+    );
+
+    // The SLOW path 1: pfmemalloc → can_free false → __slab_free
+    //  (inuse 2 → 1; the chain merge: next[obj1] = the old head 2;
+    //  the head obj1).
+    state.table.entry_mut(idx).unwrap().pfmemalloc = true;
+    kmem_cache_free(&mut state, &mut model, &zonelist, a, out[1]).unwrap();
+    let e = state.table.entry(idx).unwrap();
+    assert_eq!(e.inuse, 1);
+    assert_eq!(e.freelist_head, 1, "the freed object = the new head");
+    assert_eq!(
+        state.table.get_freepointer(idx, 1).unwrap(),
+        2,
+        "the merge onto the old head"
+    );
+    state.table.entry_mut(idx).unwrap().pfmemalloc = false;
+
+    // A fresh object: the partial-head take (object 1 — the current
+    //  head; inuse 1 → 2).
+    let obj_x = get_from_partial_node(&mut state, a)
+        .unwrap()
+        .expect("the head take");
+    assert_eq!(obj_x, object_address(910, 64, 1));
+    assert_eq!(state.table.entry(idx).unwrap().inuse, 2);
+
+    // The SLOW path 2: main full + the barn NULL (the replace back-off
+    //  → None) → free_to_pcs false → __slab_free (inuse 2 → 1; the
+    //  head obj1; next[1] = 2 — the old head).
+    state.sheaf_pool.get_mut(main).unwrap().size = 4; // full (arbitrary — the replace backs off before any flush)
+    state.barns[a as usize].allocated = false;
+    kmem_cache_free(&mut state, &mut model, &zonelist, a, obj_x).unwrap();
+    let e = state.table.entry(idx).unwrap();
+    assert_eq!(e.inuse, 1);
+    assert_eq!(e.freelist_head, 1);
+    assert_eq!(state.table.get_freepointer(idx, 1).unwrap(), 2);
+    // The main unchanged (the back-off — no flush).
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 4);
+
+    // The guards: the cache mismatch + the object not in a slab.
+    assert_eq!(
+        kmem_cache_free(
+            &mut state, &mut model, &zonelist, b, object_address(910, 64, 0)
+        ),
+        Err(SlabError::ObjectCacheMismatch(
+            object_address(910, 64, 0),
+            b,
+            a
+        ))
+    );
+    assert_eq!(
+        kmem_cache_free(
+            &mut state, &mut model, &zonelist, a, 0xDEAD_0000
+        ),
+        Err(SlabError::SlabNotFound(0xDEAD_0000))
+    );
+}
+
+// ===========================================================================
+// SF5: the flush family (the batch-32 + the order + the ret semantics).
+// ===========================================================================
+
+#[test]
+fn sf5_flush_family() {
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 930, 1);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_NORMAL];
+    let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
+
+    // The capacity 40 (the test manipulation — the batch-32 exercise;
+    //  the baseline's per-cache capacity is fixed — recorded).
+    state.registry.get_mut(a).unwrap().sheaf_capacity = 40;
+    let main = state.sheaf_pool.alloc(a, 40).unwrap();
+    state.cache_sheaves[a as usize].percpu[0].main = main;
+    state.barns[a as usize].allocated = true;
+
+    // S930: take 40 (the objects 0-39 — the sheaf fill).
+    let slab = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 930");
+    assert_eq!(slab.base_pfn, 930);
+    let mut out = [0u64; 40];
+    take_from_slab(&mut state, a, 930, &mut out, 40);
+    state
+        .sheaf_pool
+        .get_mut(main)
+        .unwrap()
+        .objects[..40]
+        .copy_from_slice(&out);
+    state.sheaf_pool.get_mut(main).unwrap().size = 40;
+
+    // Batch 1: min(32, 40) = 32 — the TAIL batch objects[8..40]
+    //  (obj8..obj39 — the LIFO order: the last-allocated flush first);
+    //  remaining 8.
+    let remaining = __sheaf_flush_main_batch(&mut state, &mut model, a).unwrap();
+    assert_eq!(remaining, (40 - PCS_BATCH_MAX) as u32);
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 8);
+    // S930 after batch 1: the 32 objects returned (inuse 40 → 8;
+    //  new_inuse 8 ≠ 0 → took_lock false → no list manipulation; the
+    //  chain merge head-first [8..39]: next[8] = 9 ... next[38] = 39,
+    //  next[39] = the old head 40; the head obj8).
+    let idx = state.table.find_by_pfn(930).unwrap();
+    let e = state.table.entry(idx).unwrap();
+    assert_eq!(e.inuse, 8);
+    assert_eq!(e.freelist_head, 8);
+    assert_eq!(state.table.get_freepointer(idx, 8).unwrap(), 9, "the internal chain link");
+    assert_eq!(state.table.get_freepointer(idx, 39).unwrap(), 40, "the tail → the old head");
+
+    // Batch 2: min(32, 8) = 8 — objects[0..8] (obj0..obj7); remaining
+    //  0. new_inuse = 8 - 8 = 0 → took_lock; on_node_partial true;
+    //  the nr_partial 1 < 5 → stay: the merge head-first [0..7]:
+    //  next[0] = 1 ... next[7] = the old head 8.
+    let remaining = __sheaf_flush_main_batch(&mut state, &mut model, a).unwrap();
+    assert_eq!(remaining, 0);
+    let e = state.table.entry(idx).unwrap();
+    assert_eq!(e.inuse, 0);
+    assert_eq!(e.freelist_head, 0);
+    assert_eq!(state.table.get_freepointer(idx, 7).unwrap(), 8);
+    assert_eq!(
+        state.table.get_freepointer(idx, 39).unwrap(),
+        40,
+        "the batch-1 chain intact"
+    );
+
+    // sheaf_flush_main: the empty main → the single batch (0) → done.
+    sheaf_flush_main(&mut state, &mut model, a).unwrap();
+
+    // sheaf_try_flush_main: the empty main → true (the ret semantics —
+    //  set before the batch — recorded).
+    assert!(sheaf_try_flush_main(&mut state, &mut model, a).unwrap());
+
+    // The non-empty case: take 2 via the partial head (objects 0, 1 —
+    //  the current head chain; inuse 0 → 2) → fill the main → the
+    //  try_flush → true + the objects flushed (inuse 2 → 0; the merge
+    //  head-first [0, 1]: next[0] = 1, next[1] = the old head 2).
+    let obj0 = get_from_partial_node(&mut state, a)
+        .unwrap()
+        .expect("the head take");
+    assert_eq!(obj0, object_address(930, 64, 0));
+    let obj1 = get_from_partial_node(&mut state, a)
+        .unwrap()
+        .expect("the head take");
+    assert_eq!(obj1, object_address(930, 64, 1));
+    assert_eq!(state.table.entry(idx).unwrap().inuse, 2);
+    let objs = [obj0, obj1];
+    state.sheaf_pool.get_mut(main).unwrap().objects[..2].copy_from_slice(&objs);
+    state.sheaf_pool.get_mut(main).unwrap().size = 2;
+    assert!(sheaf_try_flush_main(&mut state, &mut model, a).unwrap());
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0);
+    let e = state.table.entry(idx).unwrap();
+    assert_eq!(e.inuse, 0);
+    assert_eq!(e.freelist_head, 0);
+    assert_eq!(state.table.get_freepointer(idx, 0).unwrap(), 1);
+    assert_eq!(state.table.get_freepointer(idx, 1).unwrap(), 2);
+}
+
+// ===========================================================================
+// SF6: the try_flush path in __pcs_replace_full_main (the charging
+//  failure → the main flush → the restart guard).
+// ===========================================================================
+
+#[test]
+fn sf6_replace_full_try_flush() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_NORMAL];
+    let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
+
+    // Seed ONE block for A's slab — the charging (the B new_slab)
+    //  then fails (no blocks left).
+    seed_blocks(&mut model, 940, 1);
+    let main = setup_main(&mut state, a);
+    let slab = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 940");
+    assert_eq!(slab.base_pfn, 940);
+    let mut out = [0u64; 4];
+    take_from_slab(&mut state, a, 940, &mut out, 4);
+
+    // The main M1: full (4 real objects — S940's take).
+    state
+        .sheaf_pool
+        .get_mut(main)
+        .unwrap()
+        .objects[..4]
+        .copy_from_slice(&out);
+    state.sheaf_pool.get_mut(main).unwrap().size = 4;
+    // The spare M2: full (arbitrary objects — NOT flushed in this path).
+    let m2 = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.sheaf_pool.get_mut(m2).unwrap().size = 4;
+    state.cache_sheaves[a as usize].percpu[0].main = main;
+    state.cache_sheaves[a as usize].percpu[0].spare = m2;
+    // The barn: nr_full 1 (< MAX) + nr_empty 0 → the replace_full
+    //  ENOMEM → alloc_empty → the charging → B → new_slab(B) → the
+    //  buddy: block 940 consumed → FAIL → sheaf_try_flush_main (the
+    //  main flush — the 4 real objects → S940) → the restart guard
+    //  (main size 0 ≠ 4) → Some.
+    let d1 = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.barns[a as usize].put_full_sheaf(d1).unwrap();
+    assert_eq!(
+        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap(),
+        Some(())
+    );
+    // The main: M1 (flushed in place — size 0).
+    let pcs = &state.cache_sheaves[a as usize].percpu[0];
+    assert_eq!(pcs.main, main);
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0);
+    // The spare: M2 unchanged (the ENOMEM path doesn't take it).
+    assert_eq!(pcs.spare, m2);
+    assert_eq!(state.sheaf_pool.get(m2).unwrap().size, 4);
+    // S940: the flush returned the 4 objects (inuse 4 → 0; the chain
+    //  merge: head obj0, next[3] = 4; on partial — the nr_partial 1
+    //  < 5 → stay).
+    let i940 = state.table.find_by_pfn(940).unwrap();
+    let e = state.table.entry(i940).unwrap();
+    assert_eq!(e.inuse, 0);
+    assert_eq!(e.freelist_head, 0);
+    assert_eq!(state.table.get_freepointer(i940, 3).unwrap(), 4);
+    assert!(e.on_partial);
+    // The barn unchanged (the ENOMEM path — no exchange).
+    assert_eq!(state.barns[a as usize].nr_full(), 1);
+    assert_eq!(state.barns[a as usize].nr_empty(), 0);
+}
+
+// ===========================================================================
+// SF7: barn_replace_full_sheaf (the units).
+// ===========================================================================
+
+#[test]
+fn sf7_barn_replace_full() {
+    let mut barn = Barn::new();
+    // Success: the empty take + the full push (the LIFO).
+    let f1 = 100u32;
+    let e1 = 200u32;
+    barn.put_full_sheaf(f1).unwrap();
+    barn.put_empty_sheaf(e1).unwrap();
+    assert_eq!(
+        barn.replace_full_sheaf(101, true).unwrap(),
+        BarnReplaceResult::Empty(e1)
+    );
+    assert_eq!(barn.nr_full(), 2, "f1 + 101");
+    assert_eq!(barn.nr_empty(), 0);
+    // The LIFO: the last full (101) = the head (the take via
+    //  replace_empty).
+    let empty_back = 300u32;
+    assert_eq!(barn.replace_empty_sheaf(empty_back).unwrap(), Some(101));
+
+    // E2BIG: nr_full at MAX.
+    let mut barn2 = Barn::new();
+    for i in 0..10 {
+        barn2.put_full_sheaf(i).unwrap();
+    }
+    barn2.put_empty_sheaf(0).unwrap();
+    assert_eq!(
+        barn2.replace_full_sheaf(99, true).unwrap(),
+        BarnReplaceResult::E2Big
+    );
+
+    // ENOMEM: nr_empty 0.
+    let mut barn3 = Barn::new();
+    barn3.put_full_sheaf(0).unwrap();
+    assert_eq!(
+        barn3.replace_full_sheaf(99, true).unwrap(),
+        BarnReplaceResult::Enomem
+    );
+}

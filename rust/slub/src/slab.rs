@@ -146,6 +146,16 @@ pub enum SlabError {
     /// bound is the slice discipline — fail-loud; the put overflow is
     /// unreachable in the slice's flows — recorded).
     BarnOverflow,
+    /// The `free_to_pcs` sheaf push at/above [`crate::sheaf::SHEAF_CAP`]
+    /// (the baseline's array overflow UB — the model fails loud; the
+    /// replace-success invariant guarantees the space — a model
+    /// violation if it fires). M-B.13c.3.
+    SheafPushOverflow(u32),
+    /// The `kmem_cache_free` object/slab cache mismatch (the baseline
+    /// trusts the caller — the FREELIST_HARDENED/CONSISTENCY_CHECKS
+    /// guard compiled but config-off; the model fails loud — a model
+    /// violation if it fires). M-B.13c.3.
+    ObjectCacheMismatch(u64, u32, u32),
 }
 
 impl From<AllocError> for SlabError {
