@@ -1765,10 +1765,30 @@
     is Phase 3.2 (interrupts/timers → concurrency primitives — atomics,
     locking, RCU semantics), which UNLOCKS the rest of vmalloc_init +
     the bulk of the kernel's mechanisms.
-    NEXT: Phase 3.2 design analysis (the concurrency-primitives slice —
-    spinlock/rbtree/workqueue/xarray/kmalloc_objs, the vmalloc_init
-    unlock). The percpu window remains tracked (design §3.18 open
-    items (i)-(iii)).
+    **M-B.17a (the Phase 3.2 concurrency-primitives slice design
+    analysis) LANDED 2026-12-17 (docs/design/concurrency-slice.md — a
+    NEW design note per the slice rule)**: the slice scope (PLAN item
+    2 concurrency half; the IDT bridge stays deferred to the first
+    exception-safe unit). The landscape gauged (qspinlock core ~817 LOC
+    — qspinlock.c 432 + qspinlock.h 201 + asm-generic/qspinlock.h 184;
+    spinlock.h 701 + spinlock.c 458; atomic.h 84 + barrier.h 306). The
+    DEFCONFIG REDUCTION: !DEBUG_LOCK_ALLOC → no lockdep; !DEBUG_SPINLOCK
+    → no magic/owner (raw_spinlock = arch_spinlock_t); !PREEMPT_RT →
+    spinlock_t = raw_spinlock. The x86 spinlock IS the generic
+    qspinlock (asm/spinlock.h:26). DEPENDENCY ORDER: atomics (Rust
+    core::sync::atomic — used directly, decision (iv)) → **spinlock
+    (M-B.17, THE FIRST SUB-UNIT — rust/spinlock crate, the qspinlock
+    core + host tests)** → mutex/rwlock → RCU. The vmalloc_init
+    integration trigger spans M-B.17 (spinlock) + the data-structure
+    (rbtree/xarray) / workqueue / kmalloc_objs primitives (later) — the
+    slice does NOT complete vmalloc_init alone. Verification: host
+    tests + (if feasible) a C oracle (invariants, not traces — PLAN §5)
+    + the payload regression gate. DECOMPOSITION: M-B.17a (this) →
+    M-B.17b (rust/spinlock crate) → M-B.17c (payload integration hook).
+    NEXT: M-B.17b — the rust/spinlock crate (the qspinlock core: the
+    arch_spinlock_t 4-byte union + the queued_spin_lock acquire/
+    release + the memory orderings, over the defconfig core) + host
+    unit tests. The percpu window remains tracked (design §3.18).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

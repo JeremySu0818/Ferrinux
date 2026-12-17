@@ -1,0 +1,164 @@
+# Phase 3.2 design — concurrency primitives (the vmalloc_init unlock +
+the locking/atomics bedrock)
+
+> Slice rule (PLAN §4 Phase 3+): design note citing baseline source
+> paths → implementation → unit tests → differential tests →
+> `status-map.json` update. All baseline citations below were read and
+> line-verified against the frozen tree `/home/jeremy/ferrinux-ref/linux`
+> (v7.3.9, `d88db0afbbce`) on 2026-12-17. Baseline = specification;
+> this note is analysis, not code.
+
+## 1. Trigger + scope
+
+PLAN item 2: **interrupts/timers → concurrency primitives (atomics,
+locking, RCU semantics)**. Phase 3.1 (boot/memory-map → buddy → page
+tables/VM) is COMPLETE (M-B.5–M-B.16; the page-tables/VM slice's
+modelable content — the ptlock + vmap_area caches — exhausted at
+M-B.16c, design §3.19). The recorded decision defers the M-B.5d IDT
+bridge (interrupts) to "the first exception-safe unit" (PROGRESS
+M-B.11c record) — so the immediate Phase 3.2 focus is the CONCURRENCY
+PRIMITIVES half, which:
+
+- UNLOCKS the deferred rest of vmalloc_init (design §3.19:
+  vmap_init_nodes/vmap_init_free_space/per-cpu vbq+vfree/shrinker —
+  spinlock/rbtree/xarray/workqueue/kmalloc_objs).
+- Is the bedrock for the entire remaining kernel (locking underpins
+  the task model, scheduler, VFS, net — PLAN items 3–6).
+
+Explicitly NOT in this slice (tracked, dependency-ordered later):
+interrupts/timers proper (the IDT bridge — "first exception-safe
+unit"), the task model/scheduler (Phase 3.3), the higher-level locks
+(mutex/rwlock/semaphore) + RCU (later Phase 3.2 sub-units).
+
+## 2. The concurrency-primitive landscape (scope gauge, LOC)
+
+The baseline locking/concurrency surface (frozen tree):
+
+- **spinlock**: include/linux/spinlock.h (701) + spinlock_types.h (78)
+  + kernel/locking/spinlock.c (458) + the qspinlock core:
+  kernel/locking/qspinlock.c (432) + qspinlock.h (201) +
+  include/asm-generic/qspinlock.h (184) + qspinlock_types.h; x86:
+  arch/x86/include/asm/spinlock.h (44) + asm/qspinlock.h +
+  asm/spinlock_types.h. The x86 spinlock IS the generic qspinlock
+  (arch/x86/include/asm/spinlock.h:26 `#include <asm/qspinlock.h>` —
+  "fair FIFO ticket locks" comment is stale; the impl is queued).
+- **lockdep**: kernel/locking/lockdep*.c — COMPILED OUT (CONFIG_
+  DEBUG_LOCK_ALLOC unset, defconfig).
+- **mutex/rwlock/semaphore/percpu-rwsem/osq**: kernel/locking/*.c —
+  higher-level (later sub-units).
+- **atomics/barriers**: include/linux/atomic.h (84) +
+  include/asm-generic/barrier.h (306) — the memory-ordering bedrock.
+- **RCU**: include/linux/rcupdate.h + kernel/rcu/ — later sub-unit.
+
+## 3. The defconfig reduction (the faithful core)
+
+The defconfig (builds/defconfig-20261217T021654Z/.config) compiles out
+the debug/lockdep variants:
+
+- CONFIG_DEBUG_LOCK_ALLOC unset → NO lockdep (the `__key`/`LD_WAIT_*`
+  lockdep args in raw_spin_lock_init, spinlock.h:102-109, are compiled
+  out — the simple path spinlock.h:113/336).
+- CONFIG_DEBUG_SPINLOCK unset → no magic/owner fields (raw_spinlock =
+  arch_spinlock_t only — spinlock_types.h; the ptlock object_size = 4
+  derivation, M-B.16b).
+- CONFIG_PREEMPT_RT unset → spinlock_t = raw_spinlock (spinlock_types.
+  h:14-30 — the non-RT mapping).
+- CONFIG_LOCKDEP support symbol present but the lockdep MACHINERY is
+  gated off (LOCKDEP_SUPPORT=y is the arch capability, not the enable).
+
+So the faithful spinlock core = the **qspinlock** (arch_spinlock_t =
+the qspinlock union, include/asm-generic/qspinlock_types.h:14-44 —
+atomic_t val 4 bytes; the locked/pending/tail/locked_pending union
+views) + the queued_spin_lock acquire/release (x86 asm/qspinlock.h →
+kernel/locking/qspinlock.c) + the spin_lock_init/spin_lock/spin_unlock
+API (the simple defconfig path).
+
+## 4. Dependency order + the first sub-unit
+
+The concurrency-primitive dependency order (derived from source):
+
+1. **atomics/barriers** — the memory-ordering bedrock. In Rust these
+   map to `core::sync::atomic` (the language's atomics, correct
+   orderings) + the compiler fence intrinsics. Modeling = a thin
+   wrapper + the memory-ordering verification (the smp_mb/read/write
+   semantics). FOUNDATIONAL, BOUNDED.
+2. **spinlock (qspinlock)** — THE FIRST SUB-UNIT (M-B.17). The locking
+   foundation; the vmalloc_init unlock (spin_lock_init for the per-cpu
+   vbq). Bounded core (~817 LOC qspinlock + the x86 arch hooks) → a
+   `rust/spinlock` crate (library, host unit tests — the slub/buddy
+   pattern), integrated into the payload when a consumer lands (the
+   vmalloc_init per-cpu init).
+3. mutex/rwlock/semaphore — higher-level locks (later sub-units; built
+   on the spinlock).
+4. RCU — read-copy-update (later sub-unit).
+
+**The first sub-unit (M-B.17)**: the `rust/spinlock` crate — the
+qspinlock core model (the arch_spinlock_t 4-byte union + the
+queued_spin_lock acquire/release + the memory orderings) over the
+defconfig core (no lockdep/debug), with host unit tests (the
+lock/unlock semantics + the memory-ordering invariants + the 4-byte
+layout). The atomics bedrock (Rust core::sync::atomic) is used
+directly (no wrapper needed initially — recorded as a decision).
+
+## 5. The vmalloc_init integration trigger
+
+The deferred rest of vmalloc_init (design §3.19) consumes:
+- spinlock (spin_lock_init for the per-cpu vmap_block_queue) — M-B.17.
+- rbtree (vmap_init_free_space — free_vmap_area_root) — a data-
+  structure primitive (lib/rbtree.c — a later sub-unit/slice).
+- xarray (xa_init for vbq->vmap_blocks) — lib/xarray.c (later).
+- workqueue (INIT_WORK for vfree_deferred) — kernel/workqueue.c (later
+  Phase 3.2+ — large).
+- kmalloc_objs (vmap_init_nodes) — the SLUB crate (kmalloc_objs API —
+  a small SLUB extension).
+
+So the vmalloc_init completion spans M-B.17 (spinlock) + the data-
+structure/workqueue primitives (later). Recorded as the integration
+trigger (the slice does NOT complete vmalloc_init alone).
+
+## 6. Verification strategy (slice-level)
+
+1. **Rust host tests** (the `rust/spinlock` crate): the lock/unlock
+   semantics, the memory-ordering invariants, the 4-byte qspinlock
+   layout, the single-CPU no-contention path + the multi-CPU contention
+   path (the queued handoff) — crafted-input matrices.
+2. **C oracle harness** (tools/oracle/spinlock/ — if feasible): the
+   frozen qspinlock core compiled on host with stubs; deterministic
+   lock/unlock sequences; raw outputs as evidence. (The qspinlock is
+   timing/contention-sensitive — the oracle compares permitted outcomes
+   + invariants, not arbitrary traces, per PLAN §5.)
+3. **Payload integration**: the spinlock crate integrated when a
+   consumer lands (the vmalloc_init per-cpu init) — the boot matrix
+   regression gate (the reg ×4 strict protocol unaffected — the
+   primitive is silent).
+4. Evidence classes per sub-unit in PROGRESS.md; `unverified` never
+   counted as done.
+
+## 7. Decomposition (each = one commit)
+
+- M-B.17a: this design analysis (the slice scope + the first sub-unit).
+- M-B.17b: the `rust/spinlock` crate — the qspinlock core (the
+  arch_spinlock_t layout + the queued_spin_lock acquire/release + the
+  memory orderings) + host unit tests.
+- M-B.17c: the payload integration hook (the spin_lock_init primitive
+  exposed; the vmalloc_init per-cpu consumer — gated on the data-
+  structure/workqueue primitives).
+- Later sub-units: mutex/rwlock/semaphore; RCU; the data-structure
+  primitives (rbtree/xarray) + kmalloc_objs (the vmalloc_init unlock).
+
+## 8. Open items
+
+- (i) the qspinlock memory-ordering fidelity (the smp_load_acquire/
+  smp_store_release + the cpu_relax pauses — verify against the frozen
+  qspinlock.c; the oracle compares invariants, not traces).
+- (ii) the x86 arch hooks (asm/qspinlock.h — the queued_spin_lock
+  inline asm vs the generic C) — model the generic C core (the x86
+  asm is an optimization; the semantics are the generic qspinlock).
+- (iii) the contention path (the MCS-like queuing slowpath) — the
+  single-CPU early-boot payload never contends; the multi-CPU path is
+  unit-tested (host) but not boot-exercised (single-threaded boot).
+- (iv) the atomics-wrapper decision (Rust core::sync::atomic used
+  directly vs a thin wrapper) — recorded: direct (the language
+  atomics are correct; a wrapper adds no fidelity).
+- (v) the vmalloc_init completion sequencing (spinlock M-B.17 → the
+  data-structure/workqueue primitives → vmalloc_init integration).
