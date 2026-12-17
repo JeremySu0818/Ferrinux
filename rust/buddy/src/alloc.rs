@@ -44,7 +44,8 @@
 use crate::free::{
     MAX_NR_ZONES, MAX_PAGE_ORDER, MIGRATE_MOVABLE, MIGRATE_PCPTYPES,
     MIGRATE_RECLAIMABLE, MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS,
-    PAGEBLOCK_MAP_CAP, PAGEBLOCK_ORDER, PAGEBLOCK_NR_PAGES,
+    PAGEBLOCK_MAP_CAP, PAGEBLOCK_ORDER, PAGEBLOCK_NR_PAGES, ZONE_DMA,
+    ZONE_DMA32, ZONE_MOVABLE, ZONE_NORMAL,
 };
 
 // ---------------------------------------------------------------------------
@@ -78,6 +79,21 @@ pub const ALLOC_NOFRAGMENT: u32 = 0x100;
 /// (PAGE_ALLOC_COSTLY_ORDER + 1) = 3 * 4 = 12 (mmzone.h:828);
 /// NR_PCP_THP = 0 (:826, THP unset) → NR_PCP_LISTS = 12 (:829).
 pub const PAGE_ALLOC_COSTLY_ORDER: u32 = 3;
+
+/// GFP_MOVABLE_MASK (page_alloc.h:307 — `__GFP_RECLAIMABLE |
+/// __GFP_MOVABLE` = BIT(4) | BIT(3) = 0x18) + GFP_MOVABLE_SHIFT
+/// (:308 — 3). gfp_migratetype (:310-324) decodes the migratetype from
+/// the gfp mobility bits. The ___GFP_MOVABLE / ___GFP_RECLAIMABLE bit
+/// positions (gfp_types.h:30-31 enum — bits 3, 4) are pinned by the
+/// BUILD_BUG_ONs (page_alloc.h:313-317).
+const GFP_MOVABLE_MASK: u32 = 0x18;
+const GFP_MOVABLE_SHIFT: u32 = 3;
+
+/// GFP_ZONEMASK (gfp_types.h:110 — `__GFP_DMA | __GFP_HIGHMEM |
+/// __GFP_DMA32 | __GFP_MOVABLE` = BIT(0)|BIT(1)|BIT(2)|BIT(3) = 0xF).
+/// gfp_zone (gfp.h:134-143) indexes the GFP_ZONE_TABLE (:106-115) by
+/// `gfp & GFP_ZONEMASK`.
+const GFP_ZONEMASK: u32 = 0xF;
 
 // ---------------------------------------------------------------------------
 // Errors (fail-loud — D16/D21).
@@ -1247,5 +1263,56 @@ impl BuddyAllocModel {
         // out: the ALLOC_KSWAPD boost check + VM_BUG_ON_PAGE(bad_range)
         // are dead / debug (recorded above).
         Ok(page)
+    }
+
+    // --- Piece (5d-i): the gfp decode (the prepare_alloc_pages ac
+    // construction's gfp → migratetype / highest_zoneidx).
+
+    /// `gfp_migratetype` (page_alloc.h:310-324) — decode the
+    /// migratetype from the gfp mobility bits. `page_group_by_mobility_
+    /// disabled` → MIGRATE_UNMOVABLE (:319-320 — the model's
+    /// `mobility_disabled` field, the bridge sets it from the free-path
+    /// result); else `(gfp & GFP_MOVABLE_MASK) >> GFP_MOVABLE_SHIFT`
+    /// (:323): no bits → UNMOVABLE (0); __GFP_MOVABLE (0x8) → MOVABLE
+    /// (1); __GFP_RECLAIMABLE (0x10) → RECLAIMABLE (2); both (0x18) →
+    /// 3 (the VM_WARN_ON :312 invalid combination — the corpus
+    /// produces none).
+    pub fn gfp_migratetype(&self, gfp: u32) -> u8 {
+        if self.mobility_disabled {
+            return MIGRATE_UNMOVABLE;
+        }
+        ((gfp & GFP_MOVABLE_MASK) >> GFP_MOVABLE_SHIFT) as u8
+    }
+
+    /// `gfp_zone` (gfp.h:134-143) — decode the highest zone index from
+    /// the gfp zone bits via the GFP_ZONE_TABLE (:106-115). The table
+    /// maps the 8 valid zone-bit combinations (GFP_ZONEMASK 0xF); the
+    /// OPT_ZONE_* resolve per the reference config: OPT_ZONE_DMA =
+    /// ZONE_DMA (CONFIG_ZONE_DMA=y), OPT_ZONE_HIGHMEM = ZONE_NORMAL
+    /// (CONFIG_HIGHMEM unset — x86_64), OPT_ZONE_DMA32 = ZONE_DMA32
+    /// (CONFIG_ZONE_DMA32=y). The invalid combinations (GFP_ZONE_BAD
+    /// :123-131 — bits 3, 5, 6, 7, 11, 13, 14, 15) trip the baseline's
+    /// VM_BUG_ON (:141, debug); the corpus produces none → the model
+    /// FAILS LOUD (panic) on an invalid combination.
+    ///
+    /// The model's zone encoding (ZONE_DMA=0, ZONE_DMA32=1,
+    /// ZONE_NORMAL=2, ZONE_MOVABLE=3 — free.rs; the baseline's
+    /// ZONE_MOVABLE is unconditional mmzone.h:969, ZONE_DEVICE unset →
+    /// __MAX_NR_ZONES=4) matches.
+    pub fn gfp_zone(&self, gfp: u32) -> usize {
+        let bit = (gfp & GFP_ZONEMASK) as usize;
+        match bit {
+            0 => ZONE_NORMAL,   // no zone flags.
+            1 => ZONE_DMA,      // __GFP_DMA → OPT_ZONE_DMA = ZONE_DMA.
+            2 => ZONE_NORMAL,   // __GFP_HIGHMEM → OPT_ZONE_HIGHMEM = ZONE_NORMAL.
+            4 => ZONE_DMA32,    // __GFP_DMA32 → OPT_ZONE_DMA32 = ZONE_DMA32.
+            8 => ZONE_NORMAL,   // __GFP_MOVABLE.
+            9 => ZONE_DMA,      // __GFP_MOVABLE|__GFP_DMA → OPT_ZONE_DMA.
+            10 => ZONE_MOVABLE, // __GFP_MOVABLE|__GFP_HIGHMEM → ZONE_MOVABLE.
+            12 => ZONE_DMA32,   // __GFP_MOVABLE|__GFP_DMA32 → OPT_ZONE_DMA32.
+            // GFP_ZONE_BAD (bits 3,5,6,7,11,13,14,15) — the baseline's
+            // VM_BUG_ON (:141); the corpus produces none → fail-loud.
+            _ => panic!("gfp_zone: invalid zone-bit combination (GFP_ZONE_BAD)"),
+        }
     }
 }

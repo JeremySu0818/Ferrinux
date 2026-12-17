@@ -16,8 +16,8 @@
 
 use buddy::{
     AllocError, BuddyAllocModel, MIGRATE_MOVABLE, MIGRATE_RECLAIMABLE,
-    MIGRATE_UNMOVABLE, ZONE_DMA32, ALLOC_LIST_CAP, ALLOC_NOFRAGMENT,
-    RmqueueMode, PAGE_ALLOC_COSTLY_ORDER,
+    MIGRATE_UNMOVABLE, ZONE_DMA, ZONE_DMA32, ZONE_MOVABLE, ZONE_NORMAL,
+    ALLOC_LIST_CAP, ALLOC_NOFRAGMENT, RmqueueMode, PAGE_ALLOC_COSTLY_ORDER,
 };
 
 const Z: usize = ZONE_DMA32;
@@ -1059,4 +1059,74 @@ fn rmqueue_empty_returns_none() {
     // all miss) → NULL → rmqueue_buddy → __rmqueue all miss → None.
     let page = m.rmqueue(Z, 0, 0, MIGRATE_MOVABLE).unwrap();
     assert_eq!(page, None);
+}
+
+// ===========================================================================
+// Piece (5d-i) — the gfp decode (gfp_migratetype page_alloc.h:310-324 +
+// gfp_zone gfp.h:134-143 via the GFP_ZONE_TABLE :106-115).
+// ===========================================================================
+
+// The gfp zone/mobility flag bit values (gfp_types.h enum — bits 0-4:
+// ___GFP_DMA_BIT=0, ___GFP_HIGHMEM_BIT=1, ___GFP_DMA32_BIT=2,
+// ___GFP_MOVABLE_BIT=3, ___GFP_RECLAIMABLE_BIT=4).
+const __GFP_DMA: u32 = 0x1;
+const __GFP_HIGHMEM: u32 = 0x2;
+const __GFP_DMA32: u32 = 0x4;
+const __GFP_MOVABLE: u32 = 0x8;
+const __GFP_RECLAIMABLE: u32 = 0x10;
+
+#[test]
+fn gfp_migratetype_no_bits_unmovable() {
+    let m = BuddyAllocModel::new();
+    // No __GFP_MOVABLE/__GFP_RECLAIMABLE → UNMOVABLE (0). The decode
+    // masks GFP_MOVABLE_MASK (0x18), so other gfp bits are irrelevant
+    // (a realistic GFP_KERNEL has __GFP_RECLAIM/IO/FS but no mobility).
+    assert_eq!(m.gfp_migratetype(0), MIGRATE_UNMOVABLE);
+    assert_eq!(m.gfp_migratetype(0x140), MIGRATE_UNMOVABLE); // non-mobility bits.
+}
+
+#[test]
+fn gfp_migratetype_movables() {
+    let m = BuddyAllocModel::new();
+    // __GFP_MOVABLE (0x8) → MOVABLE (1); __GFP_RECLAIMABLE (0x10) →
+    // RECLAIMABLE (2); both (0x18) → 3 (the VM_WARN_ON :312 invalid —
+    // decoded faithfully; the corpus produces none).
+    assert_eq!(m.gfp_migratetype(__GFP_MOVABLE), MIGRATE_MOVABLE);
+    assert_eq!(m.gfp_migratetype(__GFP_RECLAIMABLE), MIGRATE_RECLAIMABLE);
+    assert_eq!(m.gfp_migratetype(__GFP_MOVABLE | __GFP_RECLAIMABLE), 3);
+}
+
+#[test]
+fn gfp_migratetype_mobility_disabled() {
+    let mut m = BuddyAllocModel::new();
+    m.set_mobility_disabled(true);
+    // page_group_by_mobility_disabled → UNMOVABLE regardless of gfp
+    // (page_alloc.h:319-320).
+    assert_eq!(m.gfp_migratetype(__GFP_MOVABLE), MIGRATE_UNMOVABLE);
+    assert_eq!(m.gfp_migratetype(__GFP_RECLAIMABLE), MIGRATE_UNMOVABLE);
+}
+
+#[test]
+fn gfp_zone_valid_combinations() {
+    let m = BuddyAllocModel::new();
+    // The 8 valid GFP_ZONE_TABLE combinations (bits 0,1,2,4,8,9,10,12).
+    assert_eq!(m.gfp_zone(0), ZONE_NORMAL); // no zone flags.
+    assert_eq!(m.gfp_zone(__GFP_DMA), ZONE_DMA); // __GFP_DMA → OPT_ZONE_DMA.
+    assert_eq!(m.gfp_zone(__GFP_HIGHMEM), ZONE_NORMAL); // → OPT_ZONE_HIGHMEM = NORMAL (x86_64).
+    assert_eq!(m.gfp_zone(__GFP_DMA32), ZONE_DMA32); // → OPT_ZONE_DMA32.
+    assert_eq!(m.gfp_zone(__GFP_MOVABLE), ZONE_NORMAL); // __GFP_MOVABLE.
+    assert_eq!(m.gfp_zone(__GFP_MOVABLE | __GFP_DMA), ZONE_DMA);
+    assert_eq!(m.gfp_zone(__GFP_MOVABLE | __GFP_HIGHMEM), ZONE_MOVABLE);
+    assert_eq!(m.gfp_zone(__GFP_MOVABLE | __GFP_DMA32), ZONE_DMA32);
+    // Non-zone bits are masked (GFP_ZONEMASK 0xF).
+    assert_eq!(m.gfp_zone(0x140), ZONE_NORMAL);
+}
+
+#[test]
+#[should_panic(expected = "invalid zone-bit combination")]
+fn gfp_zone_invalid_panics() {
+    let m = BuddyAllocModel::new();
+    // __GFP_DMA|__GFP_HIGHMEM (bit 3) — a GFP_ZONE_BAD combination →
+    // the model fails loud (the baseline's VM_BUG_ON gfp.h:141).
+    m.gfp_zone(__GFP_DMA | __GFP_HIGHMEM);
 }

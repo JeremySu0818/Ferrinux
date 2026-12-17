@@ -480,11 +480,33 @@
     pcp_allowed_order boundary (0-3 true / 4-10 false) / order-0 pcp
     pass-through / order-3 costly-boundary pcp / order-4 buddy path /
     empty→None. no_std compiles; clippy + check --all-targets
-    warning-free. Piece (5d) + M-B.11c-c pending. NEXT: piece (5d) —
-    get_page_from_freelist (:3829-4015 — the zonelist walk, watermarks
-    0 → the FIRST zone with a non-NULL rmqueue) + the ac construction
-    (prepare_alloc_pages: gfp→migratetype, highest_zoneidx,
-    preferred_zoneref).
+    warning-free. Piece (5d) DECOMPOSED 2026-12-17 into (5d-i) the gfp decode /
+    (5d-ii) the AllocContext + ac construction (prepare_alloc_pages
+    :5161-5207 reductions: cpusets disabled-at-boot, should_fail
+    unset, alloc_flags_cma=0 (CMA unset), spread_dirty_pages not
+    modeled, preferred_zoneref = first_zones_zonelist) / (5d-iii) the
+    get_page_from_freelist zonelist walk (:3829-4015 — watermarks 0 →
+    the FIRST zone with a non-NULL rmqueue; node_reclaim / cpuset-
+    fallback / zonelist_iter-cookie D20-recorded). Piece (5d-i) DONE
+    2026-12-17 — the gfp decode: gfp_migratetype (page_alloc.h:310-324
+    — mobility_disabled → UNMOVABLE else (gfp & GFP_MOVABLE_MASK 0x18)
+    >> GFP_MOVABLE_SHIFT 3: __GFP_MOVABLE 0x8 → MOVABLE, __GFP_-
+    RECLAIMABLE 0x10 → RECLAIMABLE, both → 3 the VM_WARN invalid) +
+    gfp_zone (gfp.h:134-143 via the GFP_ZONE_TABLE :106-115 — the 8
+    valid zone-bit combinations (GFP_ZONEMASK 0xF); OPT_ZONE_DMA =
+    ZONE_DMA (CONFIG_ZONE_DMA=y), OPT_ZONE_HIGHMEM = ZONE_NORMAL
+    (HIGHMEM unset — x86_64), OPT_ZONE_DMA32 = ZONE_DMA32 (CONFIG_-
+    ZONE_DMA32=y); the invalid combinations (GFP_ZONE_BAD bits 3,5,6,
+    7,11,13,14,15) trip the baseline's VM_BUG_ON (gfp.h:141) → the
+    model panics (fail-loud; the corpus produces none)). The zone
+    encoding matches (ZONE_MOVABLE unconditional mmzone.h:969,
+    ZONE_DEVICE unset → __MAX_NR_ZONES=4 = the model's MAX_NR_ZONES).
+    5 unit pins (buddy_alloc_tests 67): migratetype no-bits /
+    movables / both / mobility_disabled / gfp_zone 8 valid combos /
+    invalid → panic. no_std compiles; clippy + check --all-targets
+    warning-free. Pieces (5d-ii)-(5d-iii) + M-B.11c-c pending. NEXT:
+    piece (5d-ii) — the AllocContext + ac construction
+    (prepare_alloc_pages reductions).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
