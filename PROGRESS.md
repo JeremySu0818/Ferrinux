@@ -120,8 +120,19 @@
   zonemap DIFF-PASS (m4096 trap reproduces: Normal:33 attribution +
   two last_pfn prints) + meminfo DIFF-PASS ×4. Memory: figures moved
   only via image growth (§3.4 class; reserved 152K→164K). Evidence
-  docs/evidence/mb9-zone-memmap-20261217/. NEXT: M-B.9c C-oracle
-  (zone-model differential); M-B.5d IDT at Phase 3.2.
+  docs/evidence/mb9-zone-memmap-20261217/. **M-B.9c DONE 2026-12-17
+  (C-oracle differential)**: tools/oracle/zone-memmap — 22 frozen
+  fragments (sha256 provenance + IS_ENABLED=1 simplification assertion)
+  + 10-scenario shared corpus (every scenario hand-derived FIRST) vs
+  the Rust mirror rust/memblock/tests/zone_memmap_oracle_dump.rs:
+  **DIFF-PASS 198 dump lines, 10/10 scenarios** on the first full
+  pipeline run; first-pass hand-derivation slips (S1-S4 DMA
+  region-2 overlap; S8 node start 0x100) caught by the cross-check,
+  derivations corrected with slip record. Post-commit sanity
+  (citation-fix image c5a96425…01cbf): reg strict DIFF-PASS + 0
+  emission; flag-2048 meminfo + zonemap DIFF-PASS. **PHASE 3.1 (boot/
+  memory slice) COMPLETE** — remaining slice items (M-B.5d IDT bridge,
+  D8 zonelists cluster) are Phase 3.2.
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -163,10 +174,11 @@
      caught + fixed the RegionList::remove clobber defect); M-B.8
      (the four setup.c reservation flows — probe-verified QEMU facts +
      implemented; reg/flag DIFF-PASS; C-oracle addendum DONE — 20
-     scenarios DIFF-PASS). Then
-     the remaining Phase 3.1 memory-slice items: zone/memmap unit
-     (Initmem/zone-unavailable emission, §3.5 — the 1/33-page ranges
-     unresolved there); M-B.5d IDT bridge at Phase 3.2. Units beyond these
+     scenarios DIFF-PASS). Zone/memmap unit (M-B.9) DONE: design §3.8
+     (M-B.9a), payload + boot matrix ×4 configs (M-B.9b), C-oracle
+     differential 10 scenarios DIFF-PASS (M-B.9c) — **Phase 3.1
+     complete**. Remaining in the slice: M-B.5d IDT bridge + D8
+     zonelists cluster, both Phase 3.2. Units beyond these
      (console/earlycon, ACPI, …) are NOT yet designed — derive from
      baseline analysis per the mission rule before starting.
   4. Phase 1 remainder (later, when needed): cross-arch build feasibility
@@ -1332,7 +1344,7 @@ only — no code changed. All citations verified against the frozen tree
   (:1656-1688: get_pfn_range_for_nid :1638-1654, Initmem print
   :1671-1673, calculate_node_totalpages :1277-1318) → sparse_init
   (sparse.c:320) → memmap_init (:940-977) → memmap_init_zone_range
-  (:915-937) → init_unavailable_range (:821-837, print :834-835 gated
+  (:915-937) → init_unavailable_range (:820-836, print :834-835 gated
   pgcnt≠0).
 - **KEY INSIGHT — the m4096 trap**: init_unavailable_range counts via
   `for_each_valid_pfn` (mmzone.h:2340-2343) = SECTION-granular validity
@@ -1408,6 +1420,65 @@ Design §3.8 implemented + verified. Commit: M-B.9b.
 - **Not claimed**: zonelists cluster (D8 deferred); NODE_DATA print
   (D7); struct-page writes (D9); synthetic topologies (M-B.9c oracle
   leg); universal equivalence (finite tests).
+
+### 2026-12-17 — M-B.9c: zone/memmap C-oracle differential (Phase 3.1 close)
+
+Design §3.8 oracle leg + Rust mirror. Commit: M-B.9c.
+
+- **Oracle** `tools/oracle/zone-memmap/`: `generate_oracle.py` extracts
+  **22 frozen fragments** from the immutable tree (mmzone.h inlines
+  populated_zone/valid_section/early_section/first_valid_pfn/
+  next_valid_pfn/zone_to_nid; memblock __next_mem_pfn_range/
+  memblock_start_of_DRAM/memblock_get_region_node; init.c
+  arch_zone_limits_init; e820.c e820__end_ram_pfn + 2 wrappers; mm_init.c
+  __absent_pages_in_range/zone_absent+spanned_pages_in_node/
+  adjust_zone_range_for_zone_movable/calculate_node_totalpages/
+  get_pfn_range_for_nid/init_unavailable_range/memmap_init_zone_range/
+  memmap_init) with per-fragment sha256 provenance (`out/provenance.json`)
+  + a generator-time assertion that every fragment's IS_ENABLED(...) use
+  is CONFIG_SPARSEMEM_VMEMMAP (the harness IS_ENABLED=1 simplification
+  validity). The free_area_init span loop + prints (:1768-1822) and the
+  Initmem block (:1665-1677) are harness copies of frozen TEXT (full
+  functions drag in the node machinery).
+- **Corpus** (10 scenarios, `scenarios.txt`; grammar + derivations
+  pinned): S1-S4 the four boot-evidence configs (M-B.9b zonemap
+  cross-validation at oracle level; m4096 = the attribution trap:
+  Normal:33, two P records, DMA32 absent 0x80021) + six edges (mid-holes
+  at 3 scales; section-aligned end; above-4G-only P2 ZERO edge "0x0" +
+  count-0 hole (no L); ACPI walk inclusion; e820.c:880-883
+  limit-clamp+break; DMA/DMA32 boundary-crossing hole). Semantic dump
+  records S/P/L/N/Z — numeric P avoids the glibc zero-divergence domain
+  (kernel emits %#lx prefix UNCONDITIONALLY — M-B.5a finding; S7
+  exercises the zero edge).
+- **Rust mirror** `rust/memblock/tests/zone_memmap_oracle_dump.rs`:
+  same frozen flow, payload's ConsoleOut formatters mirrored
+  (hash018llx/hashlx/str_pad8/dec_width); corpus E lines = POST-trim
+  e820 state (baseline prints PRE-trim — trim_bios_range setup.c:1031
+  precedes the :1046 walk); R lines = final post-ingest memory (nid 0,
+  D7). Mirror-vs-payload layering residual recorded (initrd-oracle
+  precedent; payload pinned by M-B.9b boot evidence).
+- **Result**: run.sh first full pipeline run **DIFF-PASS 198 dump lines,
+  10/10 scenarios** (two Rust-side format bugs — missing "L "-prefix
+  separator spaces — caught during bring-up, before the first diff).
+  First-pass arithmetic slips in the S1/S2/S3/S4/S8 hand pins (DMA-zone
+  region-2 overlap absent 0x61/present 0xf9e — NOT 0xf61/0x9e; S8 node
+  start pfn 0x100, not 1) caught by the oracle cross-check — the frozen
+  fragments are the authority; derivations corrected in scenarios.txt
+  with slip record (reservation-flows precedent).
+- **Sanity boots** (citation-fix rebuild, image c5a96425…01cbf;
+  main.rs change comment-only): ferrinux-mb9c-reg strict DIFF-PASS +
+  0 emission lines (gate intact); ferrinux-mb9c-flag-2048 meminfo +
+  zonemap DIFF-PASS. Workspace suite 14 ok / 0 failures.
+- **Citation-accuracy pass** (frozen tree authority): init_unavailable_range
+  = mm_init.c:820-836 (design §3.8, PROGRESS, main.rs comment); struct-page
+  writes :828-829; counter :827-833; first_valid_pfn mmzone.h:2295-2317.
+- **Evidence**: `docs/evidence/mb9-zone-memmap-20261217/` (oracle-run.log,
+  oracle-dump.txt, rust-dump.txt, provenance.json + README addendum);
+  oracle README at `tools/oracle/zone-memmap/README.md`.
+- **Not claimed**: zonelists cluster (D8 deferred); struct-page writes
+  (D9); synthetic topologies beyond the corpus (multi-node SRAT layouts,
+  memoryless nodes; kernelcore/movablecore — D9); universal equivalence
+  (finite differential evidence).
 
 ## Blockers / risks
 

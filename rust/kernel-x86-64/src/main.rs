@@ -1046,7 +1046,7 @@ fn mb8_probe(zp: usize) {
 //                 calculate_node_totalpages :1277-1318) → sparse_init
 //                 (sparse.c:320) → memmap_init (:940-977) →
 //                 memmap_init_zone_range (:915-937) → init_unavailable_range
-//                 (:821-837 — "On node %d, zone %s: %lld pages in
+//                 (:820-836 — "On node %d, zone %s: %lld pages in
 //                 unavailable ranges" print :834-835, gated pgcnt != 0).
 // Emission gated by ferrinux.meminfo (D6); positions = the golden timestamp
 // order (last_pfn prints before RAMDISK; NUMA lines after RAMDISK; the zone
@@ -1151,9 +1151,9 @@ fn mb9_highest_present_section(memory: &memblock::RegionList) -> u64 {
     highest
 }
 
-/// init_unavailable_range counter (mm_init.c:827-832) under for_each_valid_
+/// init_unavailable_range counter (mm_init.c:827-833) under for_each_valid_
 /// pfn semantics (mmzone.h:2340-2343): the number of pfns in [spfn, epfn)
-/// whose section is present. first_valid_pfn (:2295-2316) walks sections
+/// whose section is present. first_valid_pfn (:2295-2317) walks sections
 /// upward (capped at __highest_present_section_nr); within a present (early)
 /// section EVERY pfn is valid, so the count = |range ∩ present-section
 /// union|. An empty memory list returns 0 (recorded: unreachable — the
@@ -1187,8 +1187,8 @@ fn mb9_valid_pfn_count(memory: &memblock::RegionList, spfn: u64, epfn: u64) -> u
     count
 }
 
-/// init_unavailable_range (mm_init.c:821-837): the count + the print
-/// (:834-835, gated pgcnt != 0 — :833). The struct-page writes (:829-830
+/// init_unavailable_range (mm_init.c:820-836): the count + the print
+/// (:834-835, gated pgcnt != 0 — :833). The struct-page writes (:828-829
 /// __init_single_page + __SetPageReserved) are recorded unmodeled (D9; no
 /// print, no control-flow effect on the emission).
 fn mb9_emit_unavailable(

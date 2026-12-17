@@ -1,0 +1,198 @@
+S qemu-m2048
+L last_pfn = 0x7ffdf max_arch_pfn = 0x400000000
+P 1 524255 17179869184
+L Zone ranges:
+L   DMA      [mem 0x0000000000001000-0x0000000000ffffff]
+L   DMA32    [mem 0x0000000001000000-0x000000007ffdefff]
+L   Normal   empty
+L Movable zone start for each node
+L Early memory node ranges
+L   node   0: [mem 0x0000000000001000-0x000000000009efff]
+L   node   0: [mem 0x0000000000100000-0x000000007ffdefff]
+N 1 524255
+L Initmem setup node 0 [mem 0x0000000000001000-0x000000007ffdefff]
+Z 0 1 4095 97 3998 1
+Z 1 4096 520159 0 520159 1
+Z 2 0 0 0 0 0
+Z 3 0 0 0 0 0
+L On node 0, zone DMA: 1 pages in unavailable ranges
+L On node 0, zone DMA: 97 pages in unavailable ranges
+L On node 0, zone DMA32: 33 pages in unavailable ranges
+S qemu-m256
+L last_pfn = 0xffdf max_arch_pfn = 0x400000000
+P 1 65503 17179869184
+L Zone ranges:
+L   DMA      [mem 0x0000000000001000-0x0000000000ffffff]
+L   DMA32    [mem 0x0000000001000000-0x000000000ffdefff]
+L   Normal   empty
+L Movable zone start for each node
+L Early memory node ranges
+L   node   0: [mem 0x0000000000001000-0x000000000009efff]
+L   node   0: [mem 0x0000000000100000-0x000000000ffdefff]
+N 1 65503
+L Initmem setup node 0 [mem 0x0000000000001000-0x000000000ffdefff]
+Z 0 1 4095 97 3998 1
+Z 1 4096 61407 0 61407 1
+Z 2 0 0 0 0 0
+Z 3 0 0 0 0 0
+L On node 0, zone DMA: 1 pages in unavailable ranges
+L On node 0, zone DMA: 97 pages in unavailable ranges
+L On node 0, zone DMA32: 33 pages in unavailable ranges
+S qemu-m512
+L last_pfn = 0x1ffdf max_arch_pfn = 0x400000000
+P 1 131039 17179869184
+L Zone ranges:
+L   DMA      [mem 0x0000000000001000-0x0000000000ffffff]
+L   DMA32    [mem 0x0000000001000000-0x000000001ffdefff]
+L   Normal   empty
+L Movable zone start for each node
+L Early memory node ranges
+L   node   0: [mem 0x0000000000001000-0x000000000009efff]
+L   node   0: [mem 0x0000000000100000-0x000000001ffdefff]
+N 1 131039
+L Initmem setup node 0 [mem 0x0000000000001000-0x000000001ffdefff]
+Z 0 1 4095 97 3998 1
+Z 1 4096 126943 0 126943 1
+Z 2 0 0 0 0 0
+Z 3 0 0 0 0 0
+L On node 0, zone DMA: 1 pages in unavailable ranges
+L On node 0, zone DMA: 97 pages in unavailable ranges
+L On node 0, zone DMA32: 33 pages in unavailable ranges
+S qemu-m4096
+L last_pfn = 0x180000 max_arch_pfn = 0x400000000
+P 1 1572864 17179869184
+L last_pfn = 0x7ffdf max_arch_pfn = 0x400000000
+P 2 524255 17179869184
+L Zone ranges:
+L   DMA      [mem 0x0000000000001000-0x0000000000ffffff]
+L   DMA32    [mem 0x0000000001000000-0x00000000ffffffff]
+L   Normal   [mem 0x0000000100000000-0x000000017fffffff]
+L Movable zone start for each node
+L Early memory node ranges
+L   node   0: [mem 0x0000000000001000-0x000000000009efff]
+L   node   0: [mem 0x0000000000100000-0x000000007ffdefff]
+L   node   0: [mem 0x0000000100000000-0x000000017fffffff]
+N 1 1572864
+L Initmem setup node 0 [mem 0x0000000000001000-0x000000017fffffff]
+Z 0 1 4095 97 3998 1
+Z 1 4096 1044480 524321 520159 1
+Z 2 1048576 524288 0 524288 1
+Z 3 0 0 0 0 0
+L On node 0, zone DMA: 1 pages in unavailable ranges
+L On node 0, zone DMA: 97 pages in unavailable ranges
+L On node 0, zone Normal: 33 pages in unavailable ranges
+S edge-mid-holes
+L last_pfn = 0x4000 max_arch_pfn = 0x400000000
+P 1 16384 17179869184
+L Zone ranges:
+L   DMA      [mem 0x0000000000001000-0x0000000000ffffff]
+L   DMA32    [mem 0x0000000001000000-0x0000000003ffffff]
+L   Normal   empty
+L Movable zone start for each node
+L Early memory node ranges
+L   node   0: [mem 0x0000000000001000-0x00000000000fffff]
+L   node   0: [mem 0x0000000000300000-0x0000000001ffffff]
+L   node   0: [mem 0x0000000002100000-0x0000000003ffffff]
+N 1 16384
+L Initmem setup node 0 [mem 0x0000000000001000-0x0000000003ffffff]
+Z 0 1 4095 512 3583 1
+Z 1 4096 12288 256 12032 1
+Z 2 0 0 0 0 0
+Z 3 0 0 0 0 0
+L On node 0, zone DMA: 1 pages in unavailable ranges
+L On node 0, zone DMA: 512 pages in unavailable ranges
+L On node 0, zone DMA32: 256 pages in unavailable ranges
+L On node 0, zone DMA32: 16384 pages in unavailable ranges
+S edge-section-aligned
+L last_pfn = 0x10000 max_arch_pfn = 0x400000000
+P 1 65536 17179869184
+L Zone ranges:
+L   DMA      [mem 0x0000000000001000-0x0000000000ffffff]
+L   DMA32    [mem 0x0000000001000000-0x000000000fffffff]
+L   Normal   empty
+L Movable zone start for each node
+L Early memory node ranges
+L   node   0: [mem 0x0000000000001000-0x0000000007ffffff]
+L   node   0: [mem 0x0000000009000000-0x000000000fffffff]
+N 1 65536
+L Initmem setup node 0 [mem 0x0000000000001000-0x000000000fffffff]
+Z 0 1 4095 0 4095 1
+Z 1 4096 61440 4096 57344 1
+Z 2 0 0 0 0 0
+Z 3 0 0 0 0 0
+L On node 0, zone DMA: 1 pages in unavailable ranges
+L On node 0, zone DMA32: 4096 pages in unavailable ranges
+S edge-above-4g-only
+L last_pfn = 0x180000 max_arch_pfn = 0x400000000
+P 1 1572864 17179869184
+L last_pfn = 0x0 max_arch_pfn = 0x400000000
+P 2 0 17179869184
+L Zone ranges:
+L   DMA      empty
+L   DMA32    empty
+L   Normal   [mem 0x0000000100000000-0x000000017fffffff]
+L Movable zone start for each node
+L Early memory node ranges
+L   node   0: [mem 0x0000000100000000-0x000000017fffffff]
+N 1048576 1572864
+L Initmem setup node 0 [mem 0x0000000100000000-0x000000017fffffff]
+Z 0 0 0 0 0 0
+Z 1 0 0 0 0 0
+Z 2 1048576 524288 0 524288 1
+Z 3 0 0 0 0 0
+S edge-acpi-entry
+L last_pfn = 0x21000 max_arch_pfn = 0x400000000
+P 1 135168 17179869184
+L Zone ranges:
+L   DMA      [mem 0x0000000000100000-0x0000000000ffffff]
+L   DMA32    [mem 0x0000000001000000-0x0000000020ffffff]
+L   Normal   empty
+L Movable zone start for each node
+L Early memory node ranges
+L   node   0: [mem 0x0000000000100000-0x000000000fffffff]
+N 256 65536
+L Initmem setup node 0 [mem 0x0000000000100000-0x000000000fffffff]
+Z 0 256 3840 0 3840 1
+Z 1 4096 61440 0 61440 1
+Z 2 0 0 0 0 0
+Z 3 0 0 0 0 0
+L On node 0, zone DMA: 256 pages in unavailable ranges
+S edge-limit-clamp
+L last_pfn = 0x180000 max_arch_pfn = 0x400000000
+P 1 1572864 17179869184
+L last_pfn = 0x100000 max_arch_pfn = 0x400000000
+P 2 1048576 17179869184
+L Zone ranges:
+L   DMA      [mem 0x0000000000080000-0x0000000000ffffff]
+L   DMA32    [mem 0x0000000001000000-0x00000000ffffffff]
+L   Normal   [mem 0x0000000100000000-0x000000017fffffff]
+L Movable zone start for each node
+L Early memory node ranges
+L   node   0: [mem 0x0000000000080000-0x000000017fffffff]
+N 128 1572864
+L Initmem setup node 0 [mem 0x0000000000080000-0x000000017fffffff]
+Z 0 128 3968 0 3968 1
+Z 1 4096 1044480 0 1044480 1
+Z 2 1048576 524288 0 524288 1
+Z 3 0 0 0 0 0
+L On node 0, zone DMA: 128 pages in unavailable ranges
+S edge-zone-boundary-hole
+L last_pfn = 0x4000 max_arch_pfn = 0x400000000
+P 1 16384 17179869184
+L Zone ranges:
+L   DMA      [mem 0x0000000000001000-0x0000000000ffffff]
+L   DMA32    [mem 0x0000000001000000-0x0000000003ffffff]
+L   Normal   empty
+L Movable zone start for each node
+L Early memory node ranges
+L   node   0: [mem 0x0000000000001000-0x00000000007fffff]
+L   node   0: [mem 0x0000000001800000-0x0000000003ffffff]
+N 1 16384
+L Initmem setup node 0 [mem 0x0000000000001000-0x0000000003ffffff]
+Z 0 1 4095 2048 2047 1
+Z 1 4096 12288 2048 10240 1
+Z 2 0 0 0 0 0
+Z 3 0 0 0 0 0
+L On node 0, zone DMA: 1 pages in unavailable ranges
+L On node 0, zone DMA32: 4096 pages in unavailable ranges
+L On node 0, zone DMA32: 16384 pages in unavailable ranges

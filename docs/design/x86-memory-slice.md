@@ -287,7 +287,7 @@ MODEL, not the baseline mechanism.
 
 **Zone-unavailable + Initmem lines — DEFERRED (zone/memmap unit).** "On node
 0, zone DMA: N pages in unavailable ranges" is emitted by
-`init_unavailable_range` (mm_init.c:821-837) during memmap_init (struct-page
+`init_unavailable_range` (mm_init.c:820-836) during memmap_init (struct-page
 init of memblock.memory holes) — a distinct accounting from the physpages
 total. DMA 97 = the [0x9fc00, 0x100000) gap (pfn [159, 256)); the node hole
 count 524254 − 524157 = 97 is consistent. The 1-page and 33-page ranges are
@@ -717,7 +717,7 @@ RAM)` :771, `e820__update_table` :773; constants uapi/asm/e820.h:73-74) →
 `get_pfn_range_for_nid` :1638-1654; "Initmem" print :1671-1673, memoryless
 variant :1677; `calculate_node_totalpages` :1675 → :1277-1318) → `sparse_init`
 (sparse.c:320) → `memmap_init` (:940-977) → `memmap_init_zone_range` (:915-937)
-→ `init_unavailable_range` (:821-837).
+→ `init_unavailable_range` (:820-836).
 
 **Emission sites + formats (frozen).**
 
@@ -792,8 +792,8 @@ variant :1677; `calculate_node_totalpages` :1675 → :1277-1318) → `sparse_ini
    SECTION_SIZE_BITS = 27); `hole < end` → `init_unavailable_range(hole, end,
    zone_id, nid)` (:975-976). `memmap_init_range` (:929-931) = struct-page
    writes — recorded unmodeled (D9).
-6. **Section validity** (the init_unavailable_range counter, :827-832):
-   `for_each_valid_pfn` (mmzone.h:2340-2343; `first_valid_pfn` :2295-2316;
+6. **Section validity** (the init_unavailable_range counter, :827-833):
+   `for_each_valid_pfn` (mmzone.h:2340-2343; `first_valid_pfn` :2295-2317;
    `next_valid_pfn` :2319-2337) counts ONLY pfns whose SPARSEMEM section is
    present AND valid. Present ⟺ intersects memblock.memory (`memblocks_present`,
    sparse.c:199-215: for_each_mem_pfn_range → memory_present). After
@@ -881,7 +881,7 @@ An earlier reading (raw range length) predicted 524321 for m4096 — the golden
   zone: Normal" :106 vs m2048 "Policy zone: DMA32" :101 — recorded for that
   unit). Trigger: the zonelist unit (Phase 3.2).
 - **D9 — recorded unmodeled**: struct-page writes (`__init_single_page` +
-  `__SetPageReserved` :829-830 — memmap unit; no print); `pr_debug "On node %d
+  `__SetPageReserved` :828-829 — memmap unit; no print); `pr_debug "On node %d
   totalpages: %lu"` (:1317 — KERN_DEBUG, invisible in golden);
   `hugetlb_cma_reserve`/`hugetlb_bootmem_alloc` (mm_init.c:2631-2632 — no
   slice-config prints); `kho_memory_init_early` (:2627); the memoryless-node
@@ -1129,3 +1129,23 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   attribution + two last_pfn prints) + meminfo DIFF-PASS ×4. Memory:
   figures moved only via image growth (§3.4 class). Evidence
   `docs/evidence/mb9-zone-memmap-20261217/`.
+- LANDED M-B.9c (2026-12-17): zone/memmap C-oracle differential —
+  `tools/oracle/zone-memmap/` (generate_oracle.py extracts 22 frozen
+  fragments with per-fragment sha256 provenance + a generator-time
+  IS_ENABLED=CONFIG_SPARSEMEM_VMEMMAP assertion for the harness
+  simplification; span loop + prints and the Initmem block are harness
+  copies of frozen TEXT) + 10-scenario shared corpus (S1-S4 the four
+  boot-evidence configs at oracle level — m4096 attribution trap; six
+  edges: mid-holes, section-aligned end, above-4G P2 ZERO edge + count-0
+  hole, ACPI inclusion, limit-clamp+break, DMA/DMA32 boundary-crossing)
+  vs the Rust mirror `rust/memblock/tests/zone_memmap_oracle_dump.rs`:
+  **DIFF-PASS 198 dump lines, 10/10 scenarios** first full run.
+  First-pass hand-derivation slips (S1-S4 region-2 overlap; S8 node
+  start 0x100) caught by the cross-check — derivations corrected with
+  slip record (reservation-flows precedent). Post-commit sanity on the
+  citation-fix image: reg strict DIFF-PASS + 0 emission; flag-2048
+  meminfo + zonemap DIFF-PASS. **Phase 3.1 (boot/memory slice)
+  complete** — remaining slice items (M-B.5d IDT bridge, D8 zonelists
+  cluster) are Phase 3.2. Evidence: `docs/evidence/mb9-zone-memmap-
+  20261217/` (oracle-run.log, oracle-dump.txt, rust-dump.txt,
+  provenance.json, README addendum).
