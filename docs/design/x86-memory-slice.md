@@ -3116,6 +3116,40 @@ d.2 bulk scenarios — deferred at d.2, open item ix — land with f.4);
 slice inventory — the slice's reach); (v) the KMEM_CACHE_USERCOPY
 (hardened-usercopy — the usersize unmergeable branch).
 
+**M-B.13f.2b — the create-path oracle differential (the concrete plan,
+scoped 2026-12-17)**. The harness (tools/oracle/slub-init/) extension:
+
+- **The fragments** (generate_oracle.py FRAGMENTS — dependency order):
+  `calculate_alignment` (slab_common.c:128), `kmem_cache_sanity_check`
+  (:103 — the CONFIG_DEBUG_VM branch; the `#else` :118 no-op since
+  DEBUG_VM unset), `slab_unmergeable` (:155), `slab_args_unmergeable`
+  (:177), `find_mergeable` (:194), `create_cache` (:232),
+  `__kmem_cache_alias` (:266), `__kmem_cache_create_args` (:318). Deps
+  ALREADY present: `kmem_cache_flags` (harness :2624), `calculate_sizes`
+  /`do_kmem_cache_create` (extracted), `kmem_cache_zalloc` (harness
+  :2103), `KMALLOC_MAX_SIZE` (:879), list.h.
+- **The harness masks**: `SLAB_MERGE_SAME`/`SLAB_NEVER_MERGE`/
+  `SLAB_FLAGS_PERMITTED` (the reference-config eval 0x4060 / 0x1E87 /
+  0x7FFF — pinned by create_tests.rs) as harness #defines.
+- **The harness env**: `kstrdup_const` (the mirror's `&'static str` —
+  the harness models it as a no-op returning the string; the corpus
+  names are .rodata — kstrdup_const returns them as-is); the
+  `C <name> <size> <flags>` record (parse + dispatch →
+  `__kmem_cache_create_args`). The existing `kmem_cache_create` stub
+  (:2723 — the SLAB_BUCKETS dead branch, the OLD signature) stays.
+- **The scenarios**: the create non-merge (geometry) + the create merge
+  (refcount/object_size/inuse) + the reverse-walk order. The merge
+  decisions are pinned by create_tests.rs (f.2a).
+- **The mirror side** (slub_init_oracle_dump.rs): the C record →
+  `slub::create::kmem_cache_create`; the N/L records already cover the
+  merged caches.
+
+The open risk: the `kstrdup_const`/descriptor-alloc observability (the
+baseline's `kstrdup_const(name)` + `kmem_cache_zalloc(kmem_cache)` — the
+descriptor is a kmem_cache object; the mirror's `desc_zalloc` models it;
+the differential pins the descriptor-alloc's kmem_cache-slab-inuse
+effect).
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)
