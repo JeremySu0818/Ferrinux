@@ -317,6 +317,171 @@ citations): array resize/doubling, NUMA node assignment, movable-node, and
 region flags (MEMBLOCK_RSRV_KERN etc.) — flags do not affect the slice's page
 counts (the covered-size invariant holds regardless of merge grouping).
 
+### 3.6 M-B.7 resolved analysis (2026-12-17) — initrd relocate branch
+
+The `reserve_initrd` HARD path (initrd not in mapped RAM) is the remaining
+unmodeled initrd behavior (§6 ledger: "initrd relocate branch not modeled").
+All line numbers re-verified against the frozen tree this session.
+
+**Baseline call graph (setup.c + mm/memblock.c + arch/x86/mm/init.c).**
+
+```
+reserve_initrd (setup.c:363-390)
+├─ get_ramdisk_image/size (setup.c:296-317)   [OR-combine + phys_initrd fallback]
+├─ guard: !type_of_loader || !image || !size → return (setup.c:371-373)
+├─ initrd_start = 0
+├─ printk KERN_INFO "RAMDISK: [mem %#010llx-%#010llx]\n" (image,
+│        PAGE_ALIGN(image+size)-1)  (setup.c:373-374)
+├─ pfn_range_is_mapped(PFN_DOWN(image), PFN_DOWN(end))  (setup.c:379-380;
+│        init.c:517-527: containment in ONE pfn_mapped[] entry —
+│        start >= entry.start && end <= entry.end; entries are EXCLUSIVE-end
+│        pfn ranges, init.c:504-515 add_pfn_range_mapped(start>>12, ret>>12))
+│   └─ true → EASY: initrd_start = image + PAGE_OFFSET; initrd_end =
+│            initrd_start + size; return (setup.c:382-386)
+├─ relocate_initrd (setup.c:319-347)
+│   ├─ area_size = PAGE_ALIGN(ramdisk_size)
+│   ├─ relocated = memblock_phys_alloc_range(area_size, PAGE_SIZE, 0,
+│   │              PFN_PHYS(max_pfn_mapped))   (setup.c:327-328)
+│   │   └─ memblock_alloc_range_nid(size, align, 0, end, NUMA_NO_NODE,
+│   │        false)  (memblock.c:1624-1633)
+│   │       ├─ flags = choose_memblock_flags() → MEMBLOCK_NONE (no KHO,
+│   │       │        no mirroring on QEMU: memblock.c:180-189)
+│   │       ├─ align != 0 (PAGE_SIZE) — the !align→SMP_CACHE_BYTES branch
+│   │       │        (memblock.c:1580-1584) is not taken
+│   │       ├─ found = memblock_find_in_range_node(size, align, 0, end,
+│   │       │        NUMA_NO_NODE, MEMBLOCK_NONE)  (memblock.c:308-329)
+│   │       │   ├─ end is a concrete value (NOT the ACCESSIBLE sentinel) →
+│   │       │   │        memblock.current_limit does NOT pump end (315-317)
+│   │       │   ├─ start = max(0, PAGE_SIZE) = PAGE_SIZE; end = max(start,end)
+│   │       │   │        (memblock.c:331-333)
+│   │       │   └─ memblock_bottom_up() == FALSE → TOP-DOWN:
+│   │       │        memblock.bottom_up = false is the ONLY writer in the
+│   │       │        kernel proper (memblock.c:138 initializer; the only
+│   │       │        memblock_set_bottom_up callers are the KUnit tests in
+│   │       │        tools/testing/memblock/) →
+│   │       │        __memblock_find_range_top_down (memblock.c:264-291):
+│   │       │        for_each_free_mem_range_reverse (memory minus reserved,
+│   │       │        DESCENDING — __next_mem_range_rev memblock.c:1365+;
+│   │       │        __next_mem_range ascending twin at :1274-1345):
+│   │       │        clamp this_start/this_end to [start,end];
+│   │       │        if (this_end < size) continue;
+│   │       │        cand = round_down(this_end - size, align);
+│   │       │        if (cand >= this_start) return cand
+│   │       ├─ found && !__memblock_reserve(found, size, NUMA_NO_NODE,
+│   │       │        MEMBLOCK_RSRV_KERN) → done; __memblock_reserve =
+│   │       │        memblock_add_range(&memblock.reserved, ...)
+│   │       │        (memblock.c:1007-1016) — the region-list add already
+│   │       │        mirrored by rust/memblock RegionList::add
+│   │       ├─ NUMA fallback skipped: numa_valid_node(NUMA_NO_NODE) == false
+│   │       │        (memblock.c:1590-1595)
+│   │       ├─ MIRROR retry skipped: flags == MEMBLOCK_NONE (1597-1601)
+│   │       ├─ memblock_prep_allocation (1508-1532): kmemleak (no-op slice)
+│   │       │        + accept_memory — NO-OP without SEV/TDX
+│   │       │        (include/linux/mm.h:5452-5458 stub; x86 SEV hook;
+│   │       │        QEMU qemu64 harness → no-op; trigger = SEV unit)
+│   │       └─ return found;  alloc failure → 0
+│   ├─ if (!relocated) panic("Cannot find place for new RAMDISK of size
+│   │        %lld\n", ramdisk_size)  (setup.c:329-331)
+│   ├─ initrd_start = relocated + PAGE_OFFSET; initrd_end = initrd_start +
+│   │        ramdisk_size  (setup.c:333-334)  [virtual-addrs: L4 PAGE_OFFSET
+│   │        = 0xffff888000000000; NOT printed in this slice — physical addrs
+│   │        are the observable; recorded]
+│   ├─ printk KERN_INFO "Allocated new RAMDISK: [mem %#010llx-%#010llx]\n"
+│   │        (relocated, relocated + ramdisk_size - 1)  (setup.c:335-336)
+│   ├─ copy_from_early_mem((void *)initrd_start, ramdisk_image, ramdisk_size)
+│   │        (setup.c:339; mm/early_ioremap.c:263-283 — chunked early_memremap
+│   │        + memcpy + early_memunmap; -ENOMEM → panic("Copy RAMDISK failed
+│   │        \n") setup.c:340-341)  [SLICE MODEL: success — the slice does not
+│   │        manage memory CONTENTS; the observable prints depend only on the
+│   │        decision points; failure paths recorded below]
+│   └─ printk KERN_INFO "Move RAMDISK from [mem %#010llx-%#010llx] to [mem
+│            %#010llx-%#010llx]\n" (old image, old image+size-1, relocated,
+│            relocated+size-1)  (setup.c:343-346)
+└─ memblock_phys_free(ramdisk_image, ramdisk_end - ramdisk_image)
+         (setup.c:389; memblock.c:988-1005 — early boot (!slab_is_available):
+         memblock_remove_range(&memblock.reserved, base, size) = isolate
+         (split at boundaries, memblock.c:812-870) + remove contained
+         regions (:872-885) — mirrored by rust/memblock RegionList::remove)
+```
+
+**Ordering facts.** `init_mem_mapping()` (setup.c:1138, comment :1068 "need
+this before calling reserve_initrd") runs BEFORE `reserve_initrd` (:1185), so
+`max_pfn_mapped`/`pfn_mapped[]` are populated at the branch decision.
+`early_reserve_initrd` (:821, inside `early_reserve_memory` :972) runs BEFORE
+`e820__memblock_setup` (:1089) — the old initrd extent is reserved before RAM
+ingestion; reserved and memory are separate lists, so the initrd pages are in
+BOTH lists until `memblock_phys_free` removes the old reservation
+(§3.5 setup_arch ordering, verified).
+
+**max_pfn_mapped semantics — CODE AUTHORITATIVE, comment stale.**
+setup.c:64-65 comments call max_pfn_mapped "highest directly mapped pfn > 4
+GB", but the only generic writer, `add_pfn_range_mapped` (init.c:510), takes
+`max(max_pfn_mapped, end_pfn)` over EVERY mapped range (RAM + KERN_RESERVED,
+init.c:552 + :560 comment). On the fixed harness (no RAM > 4G at -m ≤ 2048;
+the >4G RAM at -m 4096 is mapped too) the value is the end-pfn of the highest
+mapped region. The alloc upper bound `PFN_PHYS(max_pfn_mapped)` is therefore
+the top of the highest RAM region (exclusive end).
+
+**Slice model decisions (recorded, with triggers).**
+
+1. **mapped predicate** (refines the §3.5 model): initrd `[PFN_DOWN(image),
+   PFN_DOWN(ramdisk_end))` is "mapped" ⟺ ∃ ONE region R of `memblock.memory`
+   with `PFN_DOWN(image) >= PFN_DOWN(R.base) && PFN_DOWN(ramdisk_end) <=
+   PFN_DOWN(R.end())` — the exclusive-end containment convention of the
+   baseline's `pfn_range_is_mapped` (init.c:522-523) over RAM ranges (the
+   direct map covers RAM+KERN_RESERVED; the fixed harness's e820 has no
+   KERN_RESERVED entries — verified against the golden maps). Golden check:
+   image pfn 0x7ffcf, end pfn 0x7ffd0 vs region B [0x100000, 0x7ffdf000):
+   0x7ffcf >= 0x100 ✓, 0x7ffd0 <= 0x7ffdf ✓ → EASY (matches the golden: no
+   relocate lines). `pfn_down(R.base)` vs `pfn_up(R.base)` is
+   indistinguishable for page-aligned e820-derived regions; the page-table
+   unit replaces the model with the real `pfn_mapped[]` (trigger recorded).
+2. **alloc upper bound**: `PFN_PHYS(max_pfn_mapped)` modeled as the exclusive
+   end of the highest `memblock.memory` region (= top of the highest RAM, per
+   the code-authoritative semantics above). Trigger: page-table unit.
+3. **allocation policy**: TOP-DOWN free-range search (memblock.bottom_up
+   false — the kernel-proper fact above); free ranges = memory minus
+   reserved (the `__next_mem_range`[_rev] lockstep semantics, memblock.c:
+   1274-1345/1365+); per-range clamp + `round_down(this_end - size, align)`
+   candidate + `cand >= this_start` acceptance; `start = max(start,
+   PAGE_SIZE)`, `end = max(start, end)` (memblock.c:331-333). On success the
+   found range is RESERVED (memblock.c:1587 → :1007-1016). No NUMA fallback,
+   no MIRROR retry, no kmemleak, accept_memory no-op (all recorded above).
+4. **copy_from_early_mem**: modeled SUCCESS (the slice does not manage
+   memory contents; the prints depend only on the decisions). The real
+   mechanism (early_ioremap slot chunking, mm/early_ioremap.c:263-283) and
+   its -ENOMEM panic land with the memory-content unit (trigger recorded).
+5. **panic paths** (alloc failure setup.c:329-331; copy failure :340-341):
+   the slice has NO panic/console infrastructure (M-B.5d decision: IDT/
+   exception-safe units later). MODEL: fail-loud halt with a distinctive
+   marker carrying the panic's format string + arguments (the M-B.2
+   sentinel-fail-loud precedent, retired-when-real-mechanism-lands pattern).
+   DEVIATION (trigger: panic/console unit): the baseline's panic() output
+   ("Kernel panic - not syncing: ..." via the console path) is NOT modeled;
+   the decision point (which branch + the arguments) IS modeled and is what
+   the oracle leg verifies. The copy-failure panic is unreachable in the
+   model (copy = success by decision 4).
+6. **emission**: the two relocate prints follow the slice's established
+   record() protocol-emitter model (M-B.5c precedent: the baseline emits
+   them as timestamped KERN_INFO printks — golden line 36 shows
+   `[    0.018601] RAMDISK: ...` — the slice has no timekeeping/console-init;
+   content comparison is the verification level, check_meminfo pattern).
+7. **reachability**: QEMU's fixed harness ALWAYS places the initrd inside
+   RAM (top-of-RAM placement: 0x0ffcf000 @ -m 256, 0x7ffcf000 @ -m 2048 —
+   golden observations), so the hard path is BOOT-UNREACHABLE here.
+   Verification split: (a) C-oracle leg = the differential evidence for the
+   hard path (frozen setup.c + memblock.c + init.c fragments vs the Rust
+   model, scenario corpus incl. failure decision points); (b) boot level =
+   regression gate ONLY (easy path unchanged: strict protocol compare +
+   flagged content parity must not move). Hard-path boot: unverified
+   (custom loader required — same class as the M-B.5b non-compliant-loader
+   differential).
+
+**Sub-unit plan.** M-B.7a: this analysis + rust/memblock allocation
+primitives (free-range iteration, top-down find, alloc_range, phys_free via
+the existing `remove`) + host tests. M-B.7b: payload hard-path integration +
+boot regression gates. M-B.7c: C-oracle leg + evidence + docs + ledger.
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)

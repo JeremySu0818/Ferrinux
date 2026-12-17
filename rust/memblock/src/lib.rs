@@ -13,8 +13,15 @@
 //!   memblock.c:610-714, `memblock_remove_range`, `__next_mem_pfn_range`
 //!   page accounting memblock.c:1446-1472) and its page/intersection
 //!   queries. Recorded out-of-slice simplifications (array resize, NUMA,
-//!   movable-node, region flags, `memblock_alloc`) are enumerated in that
-//!   module's doc with citations.
+//!   movable-node, region flags) are enumerated in that module's doc with
+//!   citations.
+//! - [`alloc`] — the allocation subset `relocate_initrd` exercises (M-B.7,
+//!   design §3.6): `__next_mem_range_rev` free-range iterator,
+//!   `__memblock_find_range_top_down` search, `memblock_alloc_range_nid`
+//!   slice (top-down — `memblock.bottom_up == false` is the kernel-proper
+//!   fact), `memblock_phys_free` early-boot branch, plus the recorded
+//!   slice MODELS for the `pfn_range_is_mapped` predicate and the
+//!   `PFN_PHYS(max_pfn_mapped)` allocation bound.
 //! - [`ingest`] — `e820__memblock_setup` (e820.c:1288-1348): per sanitized
 //!   e820 entry, `SOFT_RESERVED` -> reserve, `RAM` -> add, overflow/other
 //!   -> skip. The `memblock_set_current_limit(ISA_END_ADDRESS)` /
@@ -26,6 +33,7 @@
 //! it is linked INTO the kernel (it is kernel logic); the C oracles under
 //! `tools/oracle/` are the differential harnesses and are never linked.
 
+pub mod alloc;
 pub mod region;
 
 use e820::{E820Entry, E820_TYPE_RAM, E820_TYPE_SOFT_RESERVED};

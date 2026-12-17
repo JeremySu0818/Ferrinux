@@ -51,21 +51,28 @@
 //!   `memblock_get_region_node` (memblock.c:377,589,629) are not mirrored.
 //!   The q35/-smp 4 fixed harness presents ONE node (single-node reduction,
 //!   design note §4 M-B.5c); multi-node is unverified.
-//! - **No movable-node / bottom-up semantics.** `memblock_set_bottom_up`
-//!   (e820.c:1310-1311, under CONFIG_MEMORY_HOTPLUG + movable_node) and the
-//!   bottom-up allocation search (memblock.c:220-235,322-323) are not
-//!   mirrored; the slice performs no memblock allocation on the exercised
-//!   (initrd easy-case) path.
+//! - **No movable-node / bottom-up allocation semantics.** `memblock.bottom_up`
+//!   is `false` and never set in the kernel proper (memblock.c:138
+//!   initializer; the only `memblock_set_bottom_up` callers are the KUnit
+//!   tests under tools/testing/memblock/ — grep-verified 2026-12-17), so
+//!   the slice's allocation search is top-down only ([`crate::alloc`]); the
+//!   bottom-up search (memblock.c:220-251) and the ascending
+//!   `__next_mem_range` twin (memblock.c:1274-1345) are unreachable there
+//!   and not mirrored (recorded, not silent). Movable-node semantics
+//!   (e820.c:1310-1311, CONFIG_MEMORY_HOTPLUG) are likewise not mirrored.
 //! - **No region flags.** The baseline distinguishes `MEMBLOCK_RSRV_KERN` /
 //!   `MEMBLOCK_RSRV_NOINIT` / `MEMBLOCK_RSRV_HUGETLB` (memblock.c:1156-1173)
 //!   and refuses to merge regions with differing flags/node
 //!   (memblock.c:547-550). The slice's page counts are flag-invariant (the
 //!   covered-size of a list is independent of how it is grouped), so flags
 //!   are collapsed; this is recorded, not silent.
-//! - **No `memblock_alloc`.** Allocation (bottom-up/top-up free-range
-//!   search, memblock.c:1544+) is out of this slice: the exercised flow
-//!   (initrd easy case) performs no memblock allocation. `relocate_initrd`'s
-//!   `memblock_alloc` path is not hit under the fixed harness.
+//! - **Allocation**: mirrored in [`crate::alloc`] (M-B.7 — the
+//!   `relocate_initrd` chain: `__next_mem_range_rev`, top-down find,
+//!   `memblock_alloc_range_nid` slice, `memblock_phys_free` early-boot
+//!   branch). The easy-case path (initrd inside RAM) performs no
+//!   allocation; the hard path is boot-unreachable under the fixed QEMU
+//!   harness (design §3.6 decision 7) — its differential evidence is the
+//!   C-oracle leg (M-B.7c).
 
 use core::cmp::{max, min};
 

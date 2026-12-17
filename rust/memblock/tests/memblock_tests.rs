@@ -16,11 +16,6 @@ fn covers(list: &RegionList, p: u64) -> bool {
     list.iter().any(|r| p >= r.base && p < r.base.wrapping_add(r.size))
 }
 
-/// Snapshot the added intervals as a plain Vec for the membership oracle.
-fn added_snapshot(list: &RegionList) -> Vec<(u64, u64)> {
-    list.iter().map(|r| (r.base, r.size)).collect()
-}
-
 #[test]
 fn add_empty_and_zero() {
     let mut m = RegionList::new();
@@ -144,15 +139,12 @@ fn add_randomized_membership_equivalence() {
     }
     // list must be sorted + disjoint + minimal
     let mut prev_end = 0u64;
-    let mut prev_base = 0u64;
     for (i, r) in m.iter().enumerate() {
         if i > 0 {
             assert!(r.base >= prev_end, "unsorted/overlapping at {}", i);
             assert!(r.base > prev_end, "non-minimal (contiguous) at {}", i);
         }
-        prev_base = r.base;
         prev_end = r.base.wrapping_add(r.size);
-        let _ = prev_base;
     }
 }
 

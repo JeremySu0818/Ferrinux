@@ -61,6 +61,15 @@
   ×4 configs (totals == e820-derived physpages both sides; av+res==
   total invariant holds); evidence + goldens + docs + status-map
   updated; close-out meta-naming defect found + corrected (recorded).
+  **M-B.7a IN PROGRESS 2026-12-17 (initrd relocate branch)**: design
+  analysis §3.6 landed (line-verified call graph + 7 recorded model
+  decisions; top-down allocation policy fact: memblock.bottom_up never
+  set in kernel proper) + rust/memblock allocation primitives
+  (alloc.rs: FreeRangesRev/find_range_top_down/alloc_range/phys_free +
+  the two recorded models) + 21 host tests (crate 39/39, workspace 78
+  green). NEXT: M-B.7b payload integration + boot regression gates;
+  M-B.7c C-oracle leg (the hard-path differential evidence — boot-
+  unreachable under the fixed harness).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -85,21 +94,25 @@
      M-B.5b DONE (sanitize rebuild, deviation #1 resolved); M-B.5c DONE
      (reservation model + Memory: accounting, opt-in emission) + trim
      C-oracle leg DONE (addendum); M-B.5d IDT bridge (decision recorded:
-     deferred to Phase 3.2). Remaining M-B.5c future work:
-     relocate_initrd branch; brk/setup_data/bios/snb reservations;
-     zone-unavailable/Initmem emission with the zone unit.
+     deferred to Phase 3.2). M-B.5c future work: relocate_initrd branch
+     IN PROGRESS (M-B.7a design + primitives landed); brk/setup_data/
+     bios/snb reservations; zone-unavailable/Initmem emission with the
+     zone unit.
   2. Image milestone (M-B.6) **DONE**: design note (M-B.6a) + pipeline
      (M-B.6b) + formal verification (M-B.6c — DIFF-PASS ×5 boots
      compressed; addendum: formal uncompressed regression capture
      DIFF-PASS ×2 legs). No open M-B.6 evidence gaps.
-  3. Boot/memory slice (M-B.1..M-B.6) is complete. Next dependency-ready
-     work per the recorded design notes: Phase 3.1 memory-slice remainders
-     — zone/memmap unit (Initmem/zone-unavailable emission), initrd
-     relocate_initrd branch, brk/setup_data/bios/snb reservations
-     (docs/design/x86-memory-slice.md §3.5/§6); M-B.5d IDT bridge at
-     Phase 3.2. Units beyond these (console/earlycon, ACPI, …) are NOT
-     yet designed — derive from baseline analysis per the mission rule
-     before starting.
+  3. Boot/memory slice: M-B.1..M-B.6 complete; M-B.7 (initrd relocate
+     branch) IN PROGRESS — M-B.7a (design §3.6 + memblock allocation
+     primitives + tests) landed; M-B.7b (payload integration + boot
+     regression gates) and M-B.7c (C-oracle leg = the hard-path
+     differential evidence) next. Then the remaining Phase 3.1
+     memory-slice items: zone/memmap unit (Initmem/zone-unavailable
+     emission), brk/setup_data/bios/snb reservations
+     (docs/design/x86-memory-slice.md §3.5/§3.6/§6); M-B.5d IDT bridge
+     at Phase 3.2. Units beyond these (console/earlycon, ACPI, …) are
+     NOT yet designed — derive from baseline analysis per the mission
+     rule before starting.
   4. Phase 1 remainder (later, when needed): cross-arch build feasibility
      probe (LLVM), baseline kselftest/KUnit capture into the harness.
 
@@ -962,6 +975,74 @@ reports + record copy in the mb6 evidence dir; evidence README
 addendum section. Conclusion: the M-B.6 pipeline changes did not
 perturb the uncompressed regression layout — the layout flag selects
 genuinely independent image shapes, both verified.
+
+### 2026-12-17 — M-B.7a: initrd relocate branch — design analysis + memblock allocation primitives
+
+Evidence classes: **impl** (design note + crate) + **test** (39 host tests,
+workspace green).
+
+- **Design analysis** (`docs/design/x86-memory-slice.md` §3.6 — new):
+  line-verified baseline call graph for the `reserve_initrd` HARD path
+  (setup.c:363-390 → `relocate_initrd` :319-347 →
+  `memblock_phys_alloc_range` memblock.c:1624-1633 →
+  `memblock_alloc_range_nid` :1559-1610 → `memblock_find_in_range_node`
+  :308-329 → `__memblock_find_range_top_down` :264-291 →
+  `__next_mem_range_rev` :1365-1440; `memblock_phys_free` :988-1005
+  early-boot branch → `memblock_remove_range` :872-885). Key facts pinned:
+  **TOP-DOWN allocation policy** (`memblock.bottom_up = false` is the ONLY
+  writer in the kernel proper — memblock.c:138 initializer; the only
+  `memblock_set_bottom_up` callers are the KUnit tests under
+  tools/testing/memblock/ — grep-verified); free ranges = memory minus
+  reserved (lockstep gap iterator semantics); the code-authoritative
+  `max_pfn_mapped` (init.c:510 takes max over EVERY mapped range — the
+  setup.c:64-65 "above 4 GB" comment is STALE relative to the code);
+  ordering `init_mem_mapping` (:1138) BEFORE `reserve_initrd` (:1185);
+  `pfn_range_is_mapped` containment convention (init.c:517-527,
+  exclusive-end). SEVEN slice model decisions recorded with triggers
+  (mapped predicate over memblock.memory; alloc bound = highest-region
+  end; top-down policy; copy_from_early_mem = success model; panic paths
+  = fail-loud marker model + deviation trigger panic/console unit;
+  emission precedent record(); hard path BOOT-UNREACHABLE under the
+  fixed QEMU harness — QEMU always places the initrd inside RAM — so the
+  C-oracle leg (M-B.7c) is the differential evidence and boot level is
+  regression-only).
+- **`rust/memblock/src/alloc.rs`** (new): `FreeRangesRev` (literal
+  transcription of `__next_mem_range_rev` — lockstep idx_a/idx_b state
+  machine, gap computation, advance rule, end signal), `find_range_top_down`
+  (clamp + faithful `this_end < size` skip + `round_down(this_end - size,
+  align)` candidate + `cand >= this_start` acceptance), `find_in_range_node`
+  (start = max(start, PAGE_SIZE) first-page avoidance, end = max(start,
+  end), top-down policy), `alloc_range` (the `memblock_alloc_range_nid`
+  slice: MEMBLOCK_NONE flags, `!align` → SMP_CACHE_BYTES = 64 fallback
+  [reference defconfig CONFIG_X86_L1_CACHE_SHIFT=6; its dump_stack() not
+  modeled — recorded], reserve-on-success via `RegionList::add`, NoRoom →
+  0 fallthrough mirroring the -ENOMEM path, prep_allocation = slice
+  no-ops), `phys_free` (early-boot branch = `RegionList::remove`),
+  `highest_region_end` + `range_is_mapped_model` (the recorded models).
+  Every out-of-slice item recorded with citations (bottom-up search +
+  ascending twin, NUMA/movable-node, MIRROR/KHO flags, current_limit
+  sentinel pump-up, array resize, kmemleak, accept_memory SEV/TDX,
+  dump_stack, post-buddy phys_free branch, slab-available kzalloc
+  fallback).
+- **Tests**: `alloc_tests.rs` — 21 tests, each citing the frozen rule it
+  pins (iterator transcriptions incl. straddling/multi-reservation/empty
+  shapes + a boundary-sampling independent cross-check; golden-geometry
+  top-down sequences; the faithful end<size skip; alignment rounding;
+  first-page avoidance; inverted-range normalization; NoRoom non-mutation;
+  phys_free excision/split incl. the golden initrd extent; the two model
+  predicates at their boundaries). **Two hand-derived expectations were
+  wrong on first run and corrected against the baseline**: adjacent
+  allocations MERGE (baseline `memblock_merge_regions` merges same-flags/
+  node neighbors — memblock.c:535-560; the crate was right, the test
+  expectation was wrong), and an excision reaching a region's end leaves
+  no upper fragment. memblock crate 39/39 (18 existing + 21 new);
+  workspace 78 tests green; zero warnings (two pre-existing dead-code
+  warnings in memblock_tests.rs cleaned). Payload rebuild verified
+  against the extended crate (image round-trip gate passes; check image
+  `b0ee7874…c179b`, record not kept — verification-only build).
+- **Not claimed**: hard-path boot evidence (unreachable under the fixed
+  harness — M-B.7c oracle leg pending); payload integration (M-B.7b
+  next); universal equivalence (finite tests).
 
 ## Blockers / risks
 
