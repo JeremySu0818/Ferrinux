@@ -53,8 +53,16 @@
   (default) — uncompressed regression smoke strict DIFF-PASS;
   compressed smoke strict DIFF-PASS + stub silence; compressed flagged
   content DIFF-PASS; image-level round-trip byte-exact per build.
-  Next: M-B.6c (formal verification ×4 configs + evidence + docs);
-  M-B.5d IDT bridge deferred to Phase 3.2 (decision recorded).
+  **M-B.6c ACHIEVED 2026-12-17 (formal verification, DIFF-PASS ×5
+  boots)**: image `e10d0a53…6ac0` (record build-record-mb6c.json);
+  strict protocol compare under golden conditions DIFF-PASS
+  (conditions 7/7, e820 9/9 + gaps 5/5, all 14 protocol lines
+  byte-exact, stub silence proven); gated content parity DIFF-PASS
+  ×4 configs (totals == e820-derived physpages both sides; av+res==
+  total invariant holds); evidence + goldens + docs + status-map
+  updated; close-out meta-naming defect found + corrected (recorded).
+  Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
+  Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):
@@ -75,18 +83,24 @@
 - **Next dependency-ready tasks**:
   1. M-B.5 sub-units per the design note: M-B.5a DONE (e820 processing);
      M-B.5b DONE (sanitize rebuild, deviation #1 resolved); M-B.5c DONE
-     (reservation model + Memory: accounting, opt-in emission); M-B.5d
-     IDT bridge (decision recorded: deferred to Phase 3.2). Recorded
-     M-B.5c future work: e820 trim C-oracle extension; relocate_initrd
-     branch; brk/setup_data/bios/snb reservations; zone-unavailable/
-     Initmem emission with the zone unit.
-  2. Image milestone (M-B.6): design note DONE (M-B.6a,
-     docs/design/x86-compressed-boot.md); NEXT: M-B.6b (stub crate
-     rust/decompress-boot + piggy generation + payload relink + xtask
-     compression/assembly/header patching + host tests), then M-B.6c
-     (boot verification: strict DIFF-PASS golden conditions + content
-     parity ×4 configs + uncompressed regression).
-  3. Phase 1 remainder (later, when needed): cross-arch build feasibility
+     (reservation model + Memory: accounting, opt-in emission) + trim
+     C-oracle leg DONE (addendum); M-B.5d IDT bridge (decision recorded:
+     deferred to Phase 3.2). Remaining M-B.5c future work:
+     relocate_initrd branch; brk/setup_data/bios/snb reservations;
+     zone-unavailable/Initmem emission with the zone unit.
+  2. Image milestone (M-B.6) **DONE**: design note (M-B.6a) + pipeline
+     (M-B.6b) + formal verification (M-B.6c — DIFF-PASS ×5 boots,
+     compressed default). Remaining optional: formal uncompressed
+     capture for the evidence record.
+  3. Boot/memory slice (M-B.1..M-B.6) is complete. Next dependency-ready
+     work per the recorded design notes: Phase 3.1 memory-slice remainders
+     — zone/memmap unit (Initmem/zone-unavailable emission), initrd
+     relocate_initrd branch, brk/setup_data/bios/snb reservations
+     (docs/design/x86-memory-slice.md §3.5/§6); M-B.5d IDT bridge at
+     Phase 3.2. Units beyond these (console/earlycon, ACPI, …) are NOT
+     yet designed — derive from baseline analysis per the mission rule
+     before starting.
+  4. Phase 1 remainder (later, when needed): cross-arch build feasibility
      probe (LLVM), baseline kselftest/KUnit capture into the harness.
 
 ## Mission scope honesty note
@@ -877,6 +891,65 @@ Evidence classes: impl + build + test + smoke-boot observations
   non-QEMU loaders; byte-identical images across builds (the banner
   timestamp is a per-build metadata field — comparison policy
   normalizes; reproducibility = recorded process/inputs).
+
+### 2026-12-17 — M-B.6c: compressed-boot image formal verification
+
+Evidence classes: **diff-pass** (5 QEMU boots × comparator legs) +
+**build** (recorded image + round-trip gate).
+
+- **Image**: `rust/dist/ferrinux-mb1-x86_64.bin` sha256
+  `e10d0a538ff0493feb2afa1e703399f5be4ee356e9c6791f52390fa296866ac0`,
+  record `rust/dist/build-record-mb6c.json` (valid JSON — first
+  generator-fixed record; header_fields a proper array). Default
+  compressed layout. Build log:
+  `docs/evidence/mb6-compressed-boot-20261217/xtask-build.log`.
+  Image-level round-trip gate: blob@image+0x1230 (5,740 B gz) →
+  gunzip → 17,504 B byte-exact vs payload.bin.
+- **5 boots, ALL RAN-TO-END** (isa-debug-exit; q35/qemu64 TCG, 4 smp,
+  golden initramfs, 30 s):
+  - strict protocol compare (comp-2048, golden conditions):
+    **DIFF-PASS** — conditions equivalence 7/7 meta fields, e820 9/9
+    entries + 5/5 gap ranges, banner version identity 7.3.9,
+    Command line/RAM-map/all 14 protocol lines byte-exact; **stub
+    silence confirmed** (zero extra lines — D5 assumption proven).
+  - gated content parity (flag-{2048,m256,m512,m4096}):
+    **DIFF-PASS ×4** — RAMDISK content identical incl. per-config
+    placement; format identical; totals identical
+    (261620K/523764K/2096628K/4193780K) == e820-derived physpages on
+    BOTH sides (65405/130941/524157/1048445); replacement-side
+    av+res==total invariant HOLDS (reserved 140K — the image span
+    moved with PAYLOAD_BASE, count unchanged). Every M-B.5c content
+    result survives the compressed layout.
+- **Evidence**: `docs/evidence/mb6-compressed-boot-20261217/` (README +
+  boot-compare-report.txt + meminfo-compare-m*.txt ×4 + xtask-build.log
+  + build record copy). Goldens: `tests/golden/ferrinux-mb6c-{comp-
+  2048,flag-2048,flag-m256,flag-m512,flag-m4096}.log{,.meta}` (5 pairs;
+  meta records the image sha).
+- **Defects found during close-out (transparency)**: (1) record-JSON
+  generator defect (pre-existing; found at M-B.6b — ALL pre-mb6b
+  records invalid JSON; frozen artifacts left untouched); (2) meta-
+  naming bug in the close-out chain: qemu-logs names per-run meta
+  `<tag>.log.meta` but the copy/compare chain used `${C%.log}.meta` →
+  the FIRST formal compare recorded check [1] as SKIPPED (meta not
+  supplied) and the golden-copy chain aborted after pair 1. Both
+  re-run with correct naming: boot-compare-report.txt is the corrected
+  complete run (check [1] PASS 7/7); the 4 meminfo reports regenerated
+  with full stdout (self-contained evidence). The earlier (incomplete)
+  run's verdicts were content-identical — only check [1] was missing.
+- **Docs updated**: tests/golden/README.md index (mb6c entries);
+  design note §3 statuses (M-B.6a/b/c ACHIEVED); x86-boot-slice.md
+  deviation notes (uncompressed-payload deviation RESOLVED by M-B.6 —
+  compressed is the xtask default; the M-B.1 fixed-0x100000 payload
+  address aspect resolved for the compressed layout: payload now at
+  the baseline pref_address 0x1000000); status-map.json (impl_paths +
+  evidence incl. the trim-oracle evidence MISSED at its own close-out
+  + notes M-B.5c-addendum/M-B.6a/b/c); rust/README.md (full crate
+  table + `--layout` + compressed pipeline description).
+- **Not claimed**: boot under non-QEMU loaders (no real BIOS/UEFI
+  here — D1 scope); byte-identical images across builds (banner
+  timestamp is a per-build field — comparison policy normalizes);
+  formal uncompressed capture (M-B.6b smoke DIFF-PASS only — optional
+  future work).
 
 ## Blockers / risks
 
