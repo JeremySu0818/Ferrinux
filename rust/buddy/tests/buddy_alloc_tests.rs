@@ -15,9 +15,10 @@
 //! HEADS (list_add — page_alloc.c:1754/820).
 
 use buddy::{
-    AllocError, BuddyAllocModel, MIGRATE_MOVABLE, MIGRATE_RECLAIMABLE,
-    MIGRATE_UNMOVABLE, ZONE_DMA, ZONE_DMA32, ZONE_MOVABLE, ZONE_NORMAL,
-    ALLOC_LIST_CAP, ALLOC_NOFRAGMENT, RmqueueMode, PAGE_ALLOC_COSTLY_ORDER,
+    AllocContext, AllocError, BuddyAllocModel, MIGRATE_MOVABLE,
+    MIGRATE_RECLAIMABLE, MIGRATE_UNMOVABLE, ZONE_DMA, ZONE_DMA32,
+    ZONE_MOVABLE, ZONE_NORMAL, ALLOC_LIST_CAP, ALLOC_NOFRAGMENT, RmqueueMode,
+    PAGE_ALLOC_COSTLY_ORDER,
 };
 
 const Z: usize = ZONE_DMA32;
@@ -1177,4 +1178,71 @@ fn prepare_alloc_context_mobility_disabled() {
     let ac = m.prepare_alloc_context(__GFP_MOVABLE);
     assert_eq!(ac.migratetype, MIGRATE_UNMOVABLE);
     assert_eq!(ac.highest_zoneidx, ZONE_NORMAL);
+}
+
+// ===========================================================================
+// Piece (5d-iii) — get_page_from_freelist (page_alloc.c:3829-4015): the
+// boot-reduced zonelist walk (watermarks 0 → the FIRST zone with a
+// non-NULL rmqueue; zones above highest_zoneidx skipped).
+// ===========================================================================
+
+#[test]
+fn get_page_from_freelist_single_zone() {
+    let mut m = BuddyAllocModel::new();
+    // Z = ZONE_DMA32 = 1. A block in (Z, 0, MT_M).
+    m.push_tail(Z, 0, MT_M, 100).unwrap();
+    let ac = AllocContext {
+        migratetype: MIGRATE_MOVABLE,
+        highest_zoneidx: ZONE_NORMAL, // 2 >= Z=1 → visited.
+    };
+    let page = m.get_page_from_freelist(&[Z], 0, 0, &ac).unwrap();
+    assert_eq!(page, Some(100));
+}
+
+#[test]
+fn get_page_from_freelist_first_zone_wins() {
+    let mut m = BuddyAllocModel::new();
+    // Blocks in ZONE_DMA(0) @200 and ZONE_DMA32(1) @300.
+    m.push_tail(ZONE_DMA, 0, MT_M, 200).unwrap();
+    m.push_tail(Z, 0, MT_M, 300).unwrap();
+    let ac = AllocContext {
+        migratetype: MIGRATE_MOVABLE,
+        highest_zoneidx: ZONE_NORMAL,
+    };
+    // zonelist = [ZONE_DMA, ZONE_DMA32] — the FIRST zone (ZONE_DMA=0)
+    // wins (rmqueue hits its block; the walk returns the first non-NULL).
+    let page = m.get_page_from_freelist(&[ZONE_DMA, Z], 0, 0, &ac).unwrap();
+    assert_eq!(page, Some(200));
+}
+
+#[test]
+fn get_page_from_freelist_highest_zoneidx_filter() {
+    let mut m = BuddyAllocModel::new();
+    // A block in ZONE_MOVABLE(3) @400.
+    m.push_tail(ZONE_MOVABLE, 0, MT_M, 400).unwrap();
+    // highest_zoneidx = ZONE_NORMAL(2): ZONE_MOVABLE(3) > 2 → skipped.
+    let ac = AllocContext {
+        migratetype: MIGRATE_MOVABLE,
+        highest_zoneidx: ZONE_NORMAL,
+    };
+    assert_eq!(m.get_page_from_freelist(&[ZONE_MOVABLE], 0, 0, &ac).unwrap(), None);
+    // highest_zoneidx = ZONE_MOVABLE(3): the zone is visited → Some.
+    let ac2 = AllocContext {
+        migratetype: MIGRATE_MOVABLE,
+        highest_zoneidx: ZONE_MOVABLE,
+    };
+    assert_eq!(m.get_page_from_freelist(&[ZONE_MOVABLE], 0, 0, &ac2).unwrap(), Some(400));
+}
+
+#[test]
+fn get_page_from_freelist_all_miss_none() {
+    let mut m = BuddyAllocModel::new();
+    let ac = AllocContext {
+        migratetype: MIGRATE_MOVABLE,
+        highest_zoneidx: ZONE_NORMAL,
+    };
+    // Empty zonelist → None; a zonelist with no blocks → None (the
+    // post-loop retries are dead — single node + no NOFRAGMENT).
+    assert_eq!(m.get_page_from_freelist(&[], 0, 0, &ac).unwrap(), None);
+    assert_eq!(m.get_page_from_freelist(&[Z], 0, 0, &ac).unwrap(), None);
 }

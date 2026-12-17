@@ -524,12 +524,52 @@
     NORMAL / decode (__GFP_MOVABLE→MOVABLE+NORMAL, __GFP_DMA→
     UNMOVABLE+DMA, MOVABLE|DMA32→MOVABLE+DMA32, __GFP_RECLAIMABLE→
     RECLAIMABLE+NORMAL) / mobility_disabled→UNMOVABLE. no_std
-    compiles; clippy + check --all-targets warning-free. Piece
-    (5d-iii) + M-B.11c-c pending. NEXT: piece (5d-iii) —
-    get_page_from_freelist (:3829-4015 — the zonelist walk consumes the
-    bridge-provided ordered zone list; watermarks 0 → the FIRST zone
-    with a non-NULL rmqueue; node_reclaim / cpuset-fallback /
-    zonelist_iter-cookie D20-recorded).
+    compiles; clippy + check --all-targets warning-free. Piece (5d-iii) DONE 2026-12-17 — get_page_from_freelist
+    (:3829-4015 — the boot-reduced zonelist walk: iterate the
+    bridge-provided zonelist (the M-B.10 node-0 order), skip zones
+    above highest_zoneidx (the :3856 filter), rmqueue each zone
+    (try_this_zone :3977-3980), the FIRST non-NULL → return.
+    Reductions recorded: watermarks 0 → zone_watermark_fast ALWAYS
+    passes (:3936-3939) → the fallback watermark / node_reclaim /
+    deferred_pages / NO_WATERMARKS paths (:3944-3974) are NEVER
+    reached; cpusets disabled-at-boot (:3861-3864); single node → the
+    no_fallback remote retry (:3894-3906, nr_online_nodes>1) +
+    skip_kswapd_nodes (:3917-3920, :4000-4003) never fire;
+    cond_accept_memory (UNACCEPTED_MEMORY unset); the post-loop
+    no_fallback retry (:4009-4012) — the corpus sets no
+    ALLOC_NOFRAGMENT (design :1503); preferred_zone NULL (:3845-3847)
+    ≡ the loop fallthrough; prep_new_page (:3981) consumer-era
+    M-B.11d; vmstat not modeled). 4 unit pins (buddy_alloc_tests
+    74): single zone / first-zone-wins (walk order) / highest_zoneidx
+    filter (ZONE_MOVABLE skipped at highest_zoneidx ZONE_NORMAL) /
+    all-miss → None. no_std compiles; clippy + check --all-targets
+    warning-free.
+
+    ★ M-B.11c-b ALLOCATION CORE COMPLETE 2026-12-17 ★ — the full
+    buddy allocation model implemented + pinned (buddy_alloc_tests
+    74; no_std; clippy + check --all-targets warning-free): store +
+    smallest/expand (1) / fallbacks + steal (2) / pageblock mt map
+    (3a) / block-move (3b) / prep_move zone-straddle (3c) / claim
+    dispatch (4) / __rmqueue dispatch (5a) / buddy workers
+    nr_pcp_alloc+rmqueue_buddy+rmqueue_bulk (5b) / pcp pass-through +
+    rmqueue entry (5c) / gfp decode (5d-i) / AllocContext + ac
+    construction (5d-ii) / get_page_from_freelist zonelist walk
+    (5d-iii). The D21 block-list representation + the D22 oracle
+    corpus design (§3.10 :1438-1483) are the spec.
+    NEXT: M-B.11c-c — the C-oracle leg (the allocation differential
+    AUTHORITY): extend tools/oracle/buddy-free with the allocation
+    fragments (get_page_from_free_area/expand/page_del_and_expand/
+    __rmqueue_smallest/should_try_claim_block/find_suitable_fallback/
+    try_to_claim_block/__rmqueue_claim/__rmqueue_steal/__rmqueue/
+    rmqueue_buddy/nr_pcp_alloc/rmqueue/get_page_from_freelist/prep+
+    __move_freepages_block/move_to_free_list/watermark inlines) + the
+    allocation harness (per-page state) + the synthetic corpus (D22
+    both families, HAND-DERIVED FIRST) + the differential runner
+    (FERRINUX_BUDDYFREE_DUMP-style env, --test target filter). The
+    claim/steal/expand fidelity points (§3.10 :1509-1534) are the
+    intricate parts — the partial-claim threshold is the hardest
+    (the oracle cross-check is the authority, the M-B.9c/B4-B8
+    precedent).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

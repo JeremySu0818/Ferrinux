@@ -1364,4 +1364,62 @@ impl BuddyAllocModel {
             highest_zoneidx: self.gfp_zone(gfp),
         }
     }
+
+    /// `get_page_from_freelist` (page_alloc.c:3829-4015) — the
+    /// zonelist walk (the allocation entry over the zones). The
+    /// BOOT-TIME REDUCTION (design §3.10 :1484-1499 + D20) collapses
+    /// the 186-line walk to: iterate the BRIDGE-PROVIDED zonelist (the
+    /// M-B.10 node-0 zone order, `zonelist`), skip zones ABOVE
+    /// `ac.highest_zoneidx` (the for_next_zone_zonelist_nodemask
+    /// filter :3856), `rmqueue` each zone (try_this_zone :3977-3980),
+    /// and return the FIRST non-NULL. Reductions (recorded):
+    /// - watermarks 0 at boot → zone_watermark_fast (:3936-3939) ALWAYS
+    ///   passes (free >= mark 0) → try_this_zone directly; the fallback
+    ///   watermark / node_reclaim / deferred_pages / ALLOC_NO_WATERMARKS
+    ///   paths (:3944-3974) are NEVER reached.
+    /// - cpusets disabled-at-boot (:3861-3864 skip — CPUSETS_V1 unset);
+    ///   single node → the no_fallback remote-node retry (:3894-3906,
+    ///   requires nr_online_nodes > 1) + skip_kswapd_nodes (:3917-3920,
+    ///   :4000-4003) never fire; cond_accept_memory (:3923, :3985 —
+    ///   UNACCEPTED_MEMORY unset); the post-loop no_fallback retry
+    ///   (:4009-4012) — the boot corpus sets no ALLOC_NOFRAGMENT
+    ///   (design :1503).
+    /// - `preferred_zone = zonelist_zone(preferred_zoneref); if (!
+    ///   preferred_zone) return NULL` (:3845-3847) — the bridge
+    ///   provides preferred_zoneref; an empty/exhausted zonelist falls
+    ///   through the loop to None (equivalent).
+    /// - `prep_new_page` (:3981) — page init (the consumer era,
+    ///   M-B.11d); not modeled. `zone_statistics`/vmstat not modeled.
+    ///
+    /// `zonelist` is the bridge-provided ordered zone list (the
+    /// baseline's ac->zonelist is bridge-provided for the host model —
+    /// piece 5d-ii's recorded split); `order`/`alloc_flags` are the
+    /// walk parameters (get_page_from_freelist's signature).
+    pub fn get_page_from_freelist(
+        &mut self,
+        zonelist: &[usize],
+        order: u32,
+        alloc_flags: u32,
+        ac: &AllocContext,
+    ) -> Result<Option<u64>, AllocError> {
+        for &zone in zonelist {
+            // The for_next_zone_zonelist_nodemask filter (:3856): only
+            // zones at or below highest_zoneidx are visited.
+            if zone > ac.highest_zoneidx {
+                continue;
+            }
+            // try_this_zone (:3977-3980): rmqueue(zone, order,
+            // alloc_flags, migratetype). The watermark check passed
+            // (watermarks 0). prep_new_page (:3981) — consumer era.
+            if let Some(page) = self.rmqueue(zone, order, alloc_flags, ac.migratetype)? {
+                return Ok(Some(page));
+            }
+            // else: cond_accept_memory / deferred_pages (:3984-3992) —
+            // recorded (UNACCEPTED_MEMORY unset; deferred_pages — boot).
+        }
+        // The post-loop retries (skip_kswapd_nodes :4000-4003 single
+        // node; no_fallback :4009-4012 no-NOFRAGMENT corpus) are dead →
+        // return NULL.
+        Ok(None)
+    }
 }
