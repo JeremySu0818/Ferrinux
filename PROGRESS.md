@@ -1970,19 +1970,62 @@
     Battery: cargo test -p slub **114** (sheaf 18); clippy slub 0;
     no_std compiles; check --all-targets clean; the payload compiles
     (the pre-existing asm-syntax warning only — the payload code
-    unchanged; b.1 library-only → boot matrix N/A). NEXT: **M-B.19b.2
-    the rust/vmalloc crate** (the vmap_node model + the vmap_init_nodes
-    flow — design §3.19 M-B.19 note) → b.3 the payload integration
-    (flag-gated silent + the boot matrix ×8). The vmalloc_init unlock's
-    further pieces (vmap_init_free_space rbtree / the per-cpu vbq loop /
-    the shrinker / vmap_initialized) stay DEFERRED per the note.
-    NEXT: the next dependency-ready unit — assessed against the
-    dependency web: the vmalloc_init unlock's remaining pieces
-    (vmap_init_nodes b.2/b.3 / rbtree / xarray — the data-structure
-    primitives) or the concurrency primitives; the qspinlock slowpath
-    (M-B.17b increment 2) needs the runtime per-cpu (smp_processor_id
-    + node allocation) + the MCS queuing. The percpu boot WINDOW
-    remains deferred (design §3.18 — image-specific).
+    unchanged; b.1 library-only → boot matrix N/A).
+    **M-B.19b.2 (the rust/vmalloc crate — the vmap_node model + the
+    vmap_init_nodes flow) LANDED 2026-12-17**: the new crate (no_std +
+    forbid(unsafe) + workspace member; deps buddy/slub/spinlock).
+    lib.rs: the constants (MAX_VA_SIZE_PAGES 256 :947 / VMALLOC_NODES_CAP
+    128 = the clamp bound :5467 / SIZEOF_VMAP_NODE **6272** = the probe /
+    VMAP_ZONE_SIZE 65536 = (1<<4)*PAGE_SIZE :5474 / PR_ERR_ALLOC_ARRAY
+    verbatim :5478) + the model types (VmapPool head_init+len / RbList
+    root+head_init+QSpinlock / VmapNode = the touched fields + the
+    untouched static-zero record — skip_populate/purge_list/nr_purged;
+    purge_work deferred to the purge unit) + VmapState (the globals
+    :982-984 — allocated/alloc_addr/nr_vmap_nodes 1/vmap_zone_size **1**
+    (the baseline literal, NOT PAGE_SIZE)/pr_err_count + the single/
+    allocated storage conflation RECORDED + node()/addr_to_node_id
+    (:993-996)/addr_to_node (:998-1001)/id_to_node (:1003-1006)) +
+    `vmap_init_nodes` (the :5449-5500 transcription — the clamp :5467 /
+    the n>1 gate :5469 / kmalloc_objs(6272, n, GFP_NOWAIT) :5472 → the
+    success globals :5473-5476 / the None → pr_err record :5477-5479
+    (the defaults PRESERVED) / the for_each_vmap_node init loop
+    :5484-5499 — busy/lazy RB_ROOT+INIT_LIST_HEAD+spin_lock_init + the
+    pool[i] ×256 + pool_lock). The reductions recorded at the module
+    header (the per-cpu vbq loop :5542-5551 DEFERRED — the per-cpu
+    runtime; the vmlist import :5560-5570 — the payload's vmlist ≡
+    empty, recorded; vmap_init_free_space/vmap_initialized/shrinker
+    :5577-5583 DEFERRED — the rbtree/shrinker primitives; RB_ROOT ≡
+    static zero; INIT_LIST_HEAD = the head_init sentinel; spin_lock_init
+    = QSpinlock::new). Pins VN1-VN7 (hand-derived — first-run pass):
+    the n-gate (1/0 → no expansion + the defaults + the single init) /
+    n=2 boundary (12544 → order 2 @400 + the slub side effects) / the
+    payload n=4 (25088 → order 3 @500 + vmstat 32768 + range (500,8)) /
+    the None → pr_err branch (the defaults preserved + the single
+    init'd) / the clamp max (200 → 128 → 802816 → order 8 @0x1000 —
+    the DISCRIMINATOR: unclamped 200 → order 9 → None; the o8 success
+    proves the clamp) / the node mapping ((addr/zone)%nr boundaries +
+    the default state) / the untouched static-zero fields. The harness
+    stack: the 8 MB worker spawn (the init_chain_tests precedent —
+    VmapState 532 KB + SlubState 489 KB + the model > the default test
+    stack; NOT a baseline behavior point). Battery: cargo test -p
+    vmalloc **7/7**; clippy vmalloc 0; no_std compiles; check
+    --all-targets clean; slub 114 + buddy unaffected (no code changed
+    outside the new crate + the workspace member list). NEXT:
+    **M-B.19b.3 the payload integration** (mb19b_vmalloc_init after
+    mb16c — flag-gated, silent; the zonelist/order_cfg construction =
+    the mb16c pattern; the VmapState .bss static (~532 KB const-init
+    zero → NOLOAD); the stack measurement; the boot matrix ×8). The
+    vmalloc_init unlock's further pieces (vmap_init_free_space rbtree /
+    the per-cpu vbq loop / the shrinker / vmap_initialized) stay
+    DEFERRED per the design note.
+    NEXT: the next dependency-ready unit — **M-B.19b.3** (the payload
+    integration — immediate, no dependency gap) — then assessed against
+    the dependency web: the vmalloc_init unlock's remaining pieces
+    (rbtree / xarray — the data-structure primitives) or the
+    concurrency primitives; the qspinlock slowpath (M-B.17b increment
+    2) needs the runtime per-cpu (smp_processor_id + node allocation) +
+    the MCS queuing. The percpu boot WINDOW remains deferred (design
+    §3.18 — image-specific).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

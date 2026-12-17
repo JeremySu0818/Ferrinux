@@ -1,0 +1,19 @@
+[package]
+name = "vmalloc"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust vmalloc slice (M-B.19; baseline-semantics mirror of the vmalloc_init node layer — the vmap_node model + the vmap_init_nodes flow — used by the x86 early-boot memory flow)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# M-B.19: the node array comes from the large-kmalloc path (slub
+# kmalloc_objs → kmalloc_large → buddy); the node locks are the
+# qspinlock (spin_lock_init — the fast-path constant).
+buddy = { path = "../buddy" }
+slub = { path = "../slub" }
+spinlock = { path = "../spinlock" }
