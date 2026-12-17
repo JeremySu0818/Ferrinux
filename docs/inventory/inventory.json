@@ -2152,7 +2152,7 @@
  },
  "kunit": {
   "kunit_dir": "lib/kunit",
-  "kunit_case_count": 0,
+  "kunit_case_count": 4215,
   "selftest_dirs": [
    "tools/testing/selftests/acct",
    "tools/testing/selftests/alloc_tag",

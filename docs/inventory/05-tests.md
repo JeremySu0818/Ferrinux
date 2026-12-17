@@ -4,7 +4,7 @@ Upstream tests must be kept intact and used for differential verification.
 
 - selftest files: **5,306**
 - KUnit dir: `lib/kunit`
-- `kunit_case(` registrations across tree: **0**
+- `KUNIT_CASE*(` registrations across tree (.c/.h): **4,215**
 
 ## selftest suites
 

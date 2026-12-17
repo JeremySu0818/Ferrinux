@@ -203,13 +203,18 @@ def census_kunit(ref):
             os.path.relpath(os.path.join(st, d), ref)
             for d in os.listdir(st) if os.path.isdir(os.path.join(st, d))
         )
-    # count kunit_case( occurrences in tree (bounded scan of likely dirs)
-    pat = re.compile(rb"\bkunit_case\s*\(")
+    # count KUnit test-case registrations across the tree.
+    # Macro family (verified against v7.3.9): KUNIT_CASE(, KUNIT_CASE_PARAM(,
+    # KUNIT_CASE_SLOW(, KUNIT_CASE_FMT(, KUNIT_CASE_PARAM_WITH_INIT(,
+    # KUNIT_CASE_PARAM_ATTR(, KUNIT_CASE_ATTR( — in .c and .h files.
+    # Wrapper macros that expand to the family (e.g. KCSAN_KUNIT_CASE in
+    # kernel/kcsan/kcsan_test.c) are counted too: no \b prefix anchor.
+    pat = re.compile(rb"KUNIT_CASE[A-Z_]*\s*\(")
     total = 0
     for root, dirs, files in os.walk(ref):
         dirs[:] = [d for d in dirs if d not in SKIP_DIR_NAMES]
         for name in files:
-            if not name.endswith(".c"):
+            if not (name.endswith(".c") or name.endswith(".h")):
                 continue
             p = os.path.join(root, name)
             if os.path.islink(p):
@@ -357,7 +362,7 @@ def write_outputs(outdir, stats, kconfig_symbols, kconfig_dep_files,
                 "verification.\n\n")
         f.write(f"- selftest files: **{fmt_int(len(stats['selftest_files']))}**\n")
         f.write(f"- KUnit dir: `{kunit['kunit_dir']}`\n")
-        f.write(f"- `kunit_case(` registrations across tree: "
+        f.write(f"- `KUNIT_CASE*(` registrations across tree (.c/.h): "
                 f"**{fmt_int(kunit['kunit_case_count'])}**\n\n")
         f.write("## selftest suites\n\n")
         for d in kunit["selftest_dirs"]:
