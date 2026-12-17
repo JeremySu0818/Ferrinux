@@ -1896,3 +1896,44 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   DIFF-PASS; the model conservation passes on all four real geometries
   (0 sentinel markers). Evidence
   `docs/evidence/mb11-buddy-free-20261217/`.
+- LANDED M-B.11c (2026-12-17): buddy allocation core — the D21/D22
+  design (§3.10 refinements 2026-12-17) implemented + differentially
+  verified. **M-B.11c-b the Rust allocation core** (rust/buddy/src/
+  alloc.rs — 12 sub-pieces, 74 hand-derived pins): the per-(zone,
+  order, mt) BLOCK LISTS representation (D21 — ALLOC_LIST_CAP=64 fixed
+  capacity; the list order head-first; expand adds the upper halves to
+  the HEAD — :1754 list_add) + the frozen chain transcription: store +
+  smallest/expand (1) / fallbacks+steal (2) / pageblock mt map (3a) /
+  block-move (3b) / prep_move zone-straddle guard (3c) / claim
+  dispatch FULL+PARTIAL (4 — the alike_pages signed i64 for the
+  order-10 pageblock crossing; the boost_watermark/ALLOC_KSWAPD branch
+  dead — watermarks 0) / __rmqueue dispatch + RmqueueMode (5a) / the
+  buddy workers nr_pcp_alloc D19 + rmqueue_buddy + rmqueue_bulk (5b) /
+  the pcp pass-through + rmqueue entry (5c) / the gfp decode
+  gfp_migratetype+gfp_zone (5d-i) / AllocContext + ac construction
+  (5d-ii) / get_page_from_freelist boot-reduced zonelist walk (5d-iii
+  — watermarks 0 → the FIRST zone with a non-NULL rmqueue; the
+  bridge-provided zonelist — the M-B.10 order). **M-B.11c-c the
+  C-oracle leg** (tools/oracle/buddy-alloc/ — 89 frozen fragments:
+  the 54-fragment free chain reused via the buddy-free generator
+  import + the 35-fragment alloc chain; provenance.json sha256 per
+  fragment; the IS_ENABLED set extended CONFIG_CMA/
+  CONFIG_TRANSPARENT_HUGEPAGE pinned unset) + the harness (the
+  buddy-free copy + the ALLOC EXTENSION + the get_page_from_freelist
+  boot-reduced walk copy — the watermark gate IMPLEMENTED with the
+  frozen fragments; the observational-equivalence argument recorded) +
+  the 12-scenario corpus (D22 BOTH families — A1-A9 synthetic-list +
+  B-1..B-3 layout-back; ALL hand-derived FIRST; the derivations
+  matched the oracle on the first run) — **DIFF-PASS 136 dump lines,
+  12/12 scenarios**; the per-alloc conservation (Σ listed + Σ
+  allocated == pre-total; Σ vmstat == Σ listed) checked after EVERY
+  allocation (loud abort). The movable_pages=0 corpus discipline
+  recorded (no LRU/movable-ops pages — the M-B.11d page-state table
+  lifts it; the partial-claim threshold with a nonzero movable count
+  is the hardest fidelity point — :1529-1531). Evidence
+  `docs/evidence/mb11c-buddy-alloc-20261217/`. The CLIPPY correction
+  recorded (the earlier per-piece "zero warnings" verifications were a
+  grep artifact — the pre-existing buddy warnings fixed; the buddy
+  package now warning-free). M-B.11d (consumer-integration prep: the
+  page-state table + the payload alloc integration / D21
+  reconciliation at the real geometries) NEXT.

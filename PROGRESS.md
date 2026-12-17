@@ -2322,6 +2322,60 @@ integration (mb11_buddy_free_path) + boot matrix 8/8. Evidence
   pending; the payload placement is flag-gated (the placement note
   above).
 
+### 2026-12-17 — M-B.11c: buddy allocation core — Rust model + C-oracle differential
+
+PLAN §4 item 1 remainder. The D21/D22 design (§3.10 refinements)
+implemented: the Rust allocation core (rust/buddy/src/alloc.rs —
+M-B.11c-b, 12 sub-pieces, 74 hand-derived pins) + the C-oracle leg
+(tools/oracle/buddy-alloc/ — M-B.11c-c, 89 frozen fragments + the
+12-scenario corpus, both D22 families). Evidence
+`docs/evidence/mb11c-buddy-alloc-20261217/`.
+
+- **M-B.11c-b the allocation core** (impl + test): the per-(zone,
+  order, mt) BLOCK LISTS (D21 — ALLOC_LIST_CAP=64; head-first list
+  order; expand adds the upper halves to the HEAD — :1754) + the
+  frozen chain transcription in 12 sub-pieces: store + smallest/expand
+  (1) / fallbacks+steal (2) / pageblock mt map (3a) / block-move (3b)
+  / prep_move zone-straddle (3c) / claim dispatch FULL+PARTIAL (4 —
+  the alike_pages signed i64 for the order-10 pageblock crossing; the
+  boost_watermark/ALLOC_KSWAPD branch dead — watermarks 0) / __rmqueue
+  dispatch (5a) / the buddy workers nr_pcp_alloc D19 + rmqueue_buddy +
+  rmqueue_bulk (5b) / the pcp pass-through + rmqueue entry (5c) / the
+  gfp decode (5d-i) / AllocContext (5d-ii) / get_page_from_freelist
+  boot-reduced walk (5d-iii). 74 pins (buddy_alloc_tests); no_std;
+  the model is library-side (the payload does NOT run allocation in
+  M-B.11c — D21; the consumer units are M-B.11d).
+- **M-B.11c-c the C-oracle leg** (diff-pass): tools/oracle/buddy-alloc/
+  — generate_oracle.py imports the buddy-free generator (the 54-fragment
+  free chain reused — the layout-back family) + the 35-fragment alloc
+  chain (provenance.json sha256 per fragment; the IS_ENABLED set
+  extended CONFIG_CMA/CONFIG_TRANSPARENT_HUGEPAGE pinned unset). The
+  harness = the buddy-free copy + the ALLOC EXTENSION + the
+  get_page_from_freelist boot-reduced walk copy (the watermark gate
+  IMPLEMENTED with the frozen fragments; the observational-equivalence
+  argument recorded inline). The 12-scenario corpus (A1-A9 synthetic +
+  B-1..B-3 layout-back; ALL hand-derived FIRST — the derivations
+  matched the oracle on the first run) — **DIFF-PASS 136 dump lines,
+  12/12**; the per-alloc conservation (Σ listed + Σ allocated ==
+  pre-total; Σ vmstat == Σ listed) after EVERY allocation (loud).
+- **The movable_pages=0 corpus discipline** (recorded): no LRU/
+  movable-ops pages in the M-B.11c-c corpus (the harness stubs false —
+  the mirror's prep_move assumption); the partial-claim threshold with
+  a nonzero movable count (the hardest fidelity point — §3.10
+  :1529-1531) gets its corpus in M-B.11d (the page-state table).
+- **The CLIPPY correction** (honest record): the earlier per-piece
+  "clippy zero warnings" verifications were a GREP ARTIFACT (the
+  clippy path line FOLLOWS the warning line). The real state had
+  pre-existing buddy warnings (the doc continuations + the missing
+  Default impls + the mirror loop indexing) — FIXED in the M-B.11c-c
+  (c-2) commit (the dump bytes unchanged — re-verified DIFF-PASS; the
+  buddy-free oracle regression re-verified 558 lines). The buddy
+  package is now clippy + check --all-targets warning-free (the e820
+  crate's pre-existing warnings are out of scope).
+- **Not claimed**: universal equivalence (12 finite scenarios — the
+  oracle cross-check is the authority for the covered branches; the
+  M-B.11d page-state table + the payload integration are next).
+
 ## Blockers / risks
 
 - (none active yet)
