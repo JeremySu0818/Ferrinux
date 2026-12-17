@@ -1507,9 +1507,20 @@
     differential DIFF-PASS (1113 dump lines — the 17-scenario corpus);
     cargo test slub 105 pass; clippy clean (the 12 warnings pre-existing
     in e820/). M-B.13f.3 COMPLETE.
-    NEXT: M-B.13f.4 (the deferred family — the bulk-free APIs +
-    kfree_nolock + the hotremove teardown + the rcu batching +
-    slab_ksize) — design §3.16.
+    **M-B.13f.4 design analysis LANDED 2026-12-17** (design §3.16): open
+    item (iv) RESOLVED — the reachability inventory. IN-SCOPE (oracle-
+    verifiable): the BULK family (the consumer batch APIs) + slab_ksize/
+    __ksize/ksize. OUT-OF-SLICE REACH (mechanism modeled, consumer
+    external): kfree_nolock (NMI), __pcs_flush_all_cpu (slub_cpu_dead
+    cpu-hotremove notifier), rcu_free_sheaf/rcu_free_slab (call_rcu/rcu
+    subsystem). The BULK family structure line-verified (FREE:
+    kmem_cache_free_bulk → free_to_pcs_bulk/__free_to_pcs_batch +
+    slab_free_bulk/slab_free_freelist_hook; ALLOC: kmem_cache_alloc_bulk_
+    noprof → alloc_from_pcs_bulk + __kmem_cache_alloc_bulk). Decomposition:
+    f.4a (the BULK family — open item (iii) lands here) / f.4b (slab_ksize)
+    / f.4c (the deferred-mechanism inventory).
+    NEXT: M-B.13f.4a (the BULK family — the consumer batch alloc/free
+    APIs + the oracle differential) — design §3.16.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

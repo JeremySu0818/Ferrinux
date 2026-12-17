@@ -3187,6 +3187,62 @@ descriptor is a kmem_cache object; the mirror's `desc_zalloc` models it;
 the differential pins the descriptor-alloc's kmem_cache-slab-inuse
 effect).
 
+**M-B.13f.4 — the deferred family (the design analysis, 2026-12-17)**.
+
+**Open item (iv) RESOLVED — the reachability inventory** (the slice's
+reach; the single-threaded oracle model):
+
+- **IN-SCOPE (oracle-verifiable)** — the BULK family (the consumer-facing
+  batch APIs; many subsystems consume them) + `slab_ksize`/`__ksize`/
+  `ksize` (the size-query surface — the object model addresses objects, so
+  the slab→ksize query is derivable).
+- **OUT-OF-SLICE REACH (the mechanism modeled; the consumer external)**:
+  - `kfree_nolock` (slub.c:6904-6959) — the NMI-context free (the
+    `defer_free` list — `can_free_to_pcs && free_to_pcs` fast, else
+    `defer_free`); its consumers are the NMI free path / kmalloc_nolock —
+    NMI context is outside the slice's single-threaded model.
+  - `__pcs_flush_all_cpu` (slub.c:3075) — called ONLY from `slub_cpu_dead`
+    (slub.c:4255 — the cpu-dead notifier, cpu hotremove); no cpu hotplug
+    in the slice. The mechanism (`sheaf_flush_main`'s batch family) IS
+    in-slice (landed c.3); the hotremove caller is not.
+  - `rcu_free_sheaf`/`rcu_free_slab`/`rcu_free_sheaf_nobarn` (slub.c:
+    6121/3548/3024 — the `call_rcu` callbacks) — the rcu subsystem's
+    deferral; `rcu_free` stays `SHEAF_NONE` in the slice (recorded at
+    [`crate::sheaf`]). The rcu subsystem is outside the slub slice.
+
+**The BULK family structure (the baseline — line-verified)**:
+
+- FREE: `kmem_cache_free_bulk` (slub.c:7333) → `free_to_pcs_bulk` (:6444
+  — the fast path → `__free_to_pcs_batch` :6377) | `slab_free_bulk` (:6622
+  — the per-slab slow path → `slab_free_freelist_hook` :2753). The
+  internal `__kmem_cache_free_bulk` (:7312) ALREADY landed (sheaf.rs — the
+  free-path flush consumer).
+- ALLOC: `kmem_cache_alloc_bulk_noprof` (slub.c:7580) →
+  `alloc_from_pcs_bulk` (:4886 — the fast path) + `__kmem_cache_alloc_
+  bulk` (:7530 — the slow path; the sheaf-refill consumer at :5353).
+
+**The size-query structure**: `slab_ksize` (slub.c:6728 — RED_ZONE/POISON
+→ object_size; TYPESAFE_BY_RCU/STORE_USER → inuse; else size; KASAN/OBJ_EXT
+branches dead for the reference config) / `__ksize` (:6757 — large_kmalloc
+→ large_kmalloc_size; else slab_ksize) / `ksize` (:6794 — ZERO_OR_NULL → 0;
+kfence off → __ksize).
+
+**The decomposition (the dependency order)**:
+- **M-B.13f.4a — the BULK family**: the consumer-facing batch alloc/free
+  APIs (kmem_cache_free_bulk/alloc_bulk + free_to_pcs_bulk/__free_to_pcs_
+  batch/slab_free_bulk/slab_free_freelist_hook/alloc_from_pcs_bulk/
+  __kmem_cache_alloc_bulk). The oracle differential (the bulk object flow
+  — the O records + the sheaf state). Open item (iii) (the d.2 bulk
+  scenarios) lands here.
+- **M-B.13f.4b — slab_ksize/__ksize/ksize**: the size-query surface (the
+  oracle differential — the size of the allocated objects).
+- **M-B.13f.4c — the deferred-mechanism inventory**: kfree_nolock/
+  hotremove/rcu — the mechanisms modeled + the reachability recorded
+  (open item (iv) resolved above); the out-of-slice consumers documented
+  (the NMI/cpu-hotplug/rcu units implement the reach when those subsystems
+  land).
+
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)
