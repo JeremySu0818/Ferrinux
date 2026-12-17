@@ -762,9 +762,33 @@
     entry code) recorded as a FOLLOW-UP candidate (the robustness/
     footprint trade-off — a separate decision, not actioned). **M-B.12
     (a/b/c/d) COMPLETE — the buddy runtime free path COMPLETE.**
-    NEXT: M-B.13 — the slab era (SLUB — kmem_cache_init_late /
-    vfs_caches_init: the first real consumers; its own decomposition,
-    design analysis FIRST per the M-B.11a/M-B.12a pattern).
+    M-B.12e LANDED 2026-12-17 — the BSS initialization fix + the
+    model compaction (design §3.11.4; evidence
+    docs/evidence/mb12e-bss-init-compaction-20261217/): (1) the
+    explicit .bss zeroing (entry32, the head_32.S:80-88 primitive —
+    rep stosl over [ferrinux_bss_start, ferrinux_bss_end); the .bss
+    statics no longer rely on QEMU's zeroed RAM — protocol-guaranteed
+    init; disassembly-verified); (2) the model compaction — the library
+    additions (new_zero() all-zero pcp + init_boot_pageset() runtime
+    pageset, ADDITIVE — new() unchanged) + the payload static →
+    new_zero() (.bss) + mb11 prep init_boot_pageset(); MB11_ALLOC_MODEL
+    `d`→`b` (.data→.bss); **payload.bin 1.5 MB → 74 KB (20x
+    reduction)**; .data 1456K→64B / .bss 83K→1513K; the pins P15-P18
+    (new_zero all-zero / init applies / new_zero+init==new / drain-1
+    identical). Verification: cargo test -p buddy 118/118; buddy
+    no_std + clippy clean; oracle DIFF-PASS 260 + 558 unchanged; the
+    boot matrix ×8 (reg ×4 strict + flag ×4 meminfo/zonemap DIFF-PASS;
+    0 markers ×8 — the exercise's drain-1 bound passed with the RUNTIME
+    pageset + the model in .bss). **The M-B.12d footprint finding
+    RESOLVED.** M-B.13a (slab era) initial scope recon RECORDED (the
+    boot chain mm_core_init → memblock_free_all → mem_init [slice
+    endpoint] → kmem_cache_init [SLUB entry, mm_init.c:2670]; the SLUB
+    scope ~12.6K lines; the config pins; the open scope questions).
+    NEXT: M-B.13a — the slab era design analysis COMPLETE (the slice
+    depth + the decomposition — ALL scope depths required: the SLUB
+    core init + the allocation path + the real consumers, sequenced by
+    dependency; the v7.3.9 sheaves/pcs per-CPU layer; the reductions
+    single-CPU/node/no-memcg/no-debug).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -3109,6 +3133,59 @@ The flag-boot allocator exercise + the boot matrix. **M-B.12
   the buddy-alloc DIFF-PASS 260 + buddy-free 558 (unchanged — the
   library unit touches no oracle surface in M-B.12d); the boot matrix
   ×8 DIFF-PASS + 0 markers.
+
+### 2026-12-17 — M-B.12e LANDED: the BSS initialization fix + the model compaction
+
+The follow-up to the M-B.12d footprint finding (the user directive:
+"Address the BSS initialization issue properly without relying on
+QEMU-specific zeroing behavior"). Design §3.11.4; evidence
+docs/evidence/mb12e-bss-init-compaction-20261217/. TWO fixes:
+
+- **(1) The BSS initialization fix (explicit zeroing — no QEMU
+  reliance)**: the payload had NO general .bss zeroing loop (entry32
+  cleared only early_pgtable); the .bss statics (MB11_BUDDY_MODEL et
+  al.) relied on the bootloader's / QEMU's zeroed RAM ("latent-benign
+  by layout luck"). The fix: entry32 clears .bss explicitly — the
+  baseline head_32.S:80-88 primitive ("Clear BSS first so that there
+  are no surprises"): `movl $ferrinux_bss_start, %edi; movl
+  $ferrinux_bss_end, %ecx; subl %edi, %ecx; shrl $2, %ecx; xorl %eax,
+  %eax; rep stosl`. Placement safety: at cs_reloaded, esp =
+  boot_stack_top (the stack EMPTY — the :118-120 pushes were popped by
+  the :120 lretl), so zeroing the boot_stack region (inside .bss, the
+  .boot_bss tail) is harmless. 32-bit flat addressing (paging not yet
+  on) covers .bss (< 4 GiB). DISASSEMBLY-VERIFIED (the rep stos at
+  0x1000036, correct operands). The .bss init is now
+  protocol-guaranteed, NOT QEMU-dependent.
+- **(2) The model compaction (.data → .bss)**: with .bss reliably
+  zeroed, the .bss placement is viable — restoring the M-B.11d-d
+  "const-zero fold" + the compact payload. The library additions
+  (ADDITIVE — new() unchanged, the oracle/mirror/tests keep it):
+  PcpState::new_zero() (the all-zero pcp, batch=0);
+  BuddyAllocModel::new_zero() (the all-zero model — .bss-foldable
+  static); BuddyAllocModel::init_boot_pageset() (the RUNTIME boot
+  pageset — high_min=high_max=0, batch=1, page_alloc.c:6080-6082, the
+  per_cpu_pages_init :6332-6352 runtime-state precedent; MUST precede
+  any pcp read — nr_pcp_free's `high < batch` branch :2801-2802 needs
+  batch=1 for the drain-1 bound). The payload: MB11_ALLOC_MODEL →
+  new_zero() (.bss); mb11 prep step 2b → init_boot_pageset() (before
+  the mb12 exercise — the first pcp reader; the ordering guarantee).
+  The pins P15-P18 (new_zero all-zero / init applies / new_zero+init ==
+  new / the drain-1 identical).
+- **The footprint resolution**: MB11_ALLOC_MODEL `d`→`b` (.data→.bss);
+  .data 1456K→64 bytes; .bss 83K→1513K; **payload.bin 1531952 (1.5 MB)
+  → 76160 (74 KB) — 20x reduction**; image 35968→33344; gz 25573→
+  22950. The Memory: m2048: 0K rwdata / 1505K bss (the M-B.11d-d
+  placement restored); available+reserved == total HOLDS (2094960+1668
+  = 2096628 — the TOTAL = the golden). The M-B.12d footprint finding
+  RESOLVED.
+- **The verification**: cargo test -p buddy 118/118 (108 alloc-tests
+  incl. P15-P18 + 1 alloc-dump + 1 free-dump + 8 free); the buddy
+  no_std build + clippy 0 buddy-crate warnings; the buddy-alloc
+  DIFF-PASS 260 + buddy-free 558 (unchanged — additive); the boot
+  matrix ×8 (reg ×4 strict compare_boot DIFF-PASS + flag ×4
+  meminfo/zonemap DIFF-PASS; 0 FERRINUX-PANIC-MODEL markers ×8 — the
+  exercise's drain-1 bound passed with the RUNTIME pageset + the model
+  in .bss; RAN-TO-END ×8); the .bss zeroing disassembly-verified.
 
 ### 2026-12-17 — M-B.13a (started): the slab era design analysis — initial scope recon
 

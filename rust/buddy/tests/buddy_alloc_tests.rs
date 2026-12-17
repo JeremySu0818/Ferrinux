@@ -1951,3 +1951,113 @@ fn runtime_free_realloc_loop() {
     assert_eq!(page, Some(600), "the freed block re-allocates");
     assert_eq!(m.len(Z, 0, MT_M), 0);
 }
+
+// ---------------------------------------------------------------------------
+// M-B.12e — the .bss compaction pins (new_zero + init_boot_pageset). The
+// compaction moves the ~1.4 MiB model from .data (new()'s baked boot
+// pageset, batch=1 NON-ZERO → breaks the zero-fold) back to .bss
+// (new_zero()'s all-zero pcp → zero-foldable; the entry code's explicit
+// clear zeroes it) with the pageset applied at RUNTIME (init_boot_
+// pageset). These pins prove the compaction is BEHAVIOR-PRESERVING:
+// new_zero()+init == new() (the pageset state) AND the pcp path's
+// drain-1 bound is identical (the payload's actual usage).
+// ---------------------------------------------------------------------------
+
+// --- P15: new_zero()'s pcp is ALL ZERO (the .bss-foldable property —
+// the const initializer has no non-zero byte). ---
+
+#[test]
+fn new_zero_pcp_all_zero() {
+    let m = BuddyAllocModel::new_zero();
+    let p = m.pcp();
+    // The pageset fields zeroed (new() sets high_min=high_max=0 +
+    // batch=1; new_zero() zeroes batch too → all-zero pcp).
+    assert_eq!(p.high_min, 0, "new_zero: high_min zero");
+    assert_eq!(p.high_max, 0, "new_zero: high_max zero");
+    assert_eq!(p.batch, 0, "new_zero: batch zero (the .bss-fold key)");
+    // The rest of the pcp is zero (as in new()).
+    assert_eq!(p.count, 0);
+    assert_eq!(p.high, 0);
+    assert_eq!(p.flags, 0);
+    assert_eq!(p.alloc_factor, 0);
+    assert_eq!(p.free_count, 0);
+    for i in 0..p.lists.len() {
+        assert!(p.list_empty(i), "new_zero: pcp list {i} non-empty");
+    }
+    // The model body is zero too (new_zero reuses new()'s array init).
+    assert_eq!(m.len(Z, 0, MT_M), 0);
+}
+
+// --- P16: init_boot_pageset() applies the D19 pageset at runtime
+// (batch=1, high_min=high_max=0 — page_alloc.c:6080-6082). ---
+
+#[test]
+fn init_boot_pageset_applies() {
+    let mut m = BuddyAllocModel::new_zero();
+    // Before init: batch=0 (the all-zero pcp).
+    assert_eq!(m.pcp().batch, 0);
+    m.init_boot_pageset();
+    // After: the boot pageset.
+    let p = m.pcp();
+    assert_eq!(p.batch, 1, "init_boot_pageset: batch=1 (BOOT_PAGESET_BATCH)");
+    assert_eq!(p.high_min, 0, "init_boot_pageset: high_min=0");
+    assert_eq!(p.high_max, 0, "init_boot_pageset: high_max=0");
+}
+
+// --- P17: new_zero() + init_boot_pageset() == new() (the pageset
+// state — the compaction is behavior-preserving at the state level). ---
+
+#[test]
+fn new_zero_plus_init_equals_new() {
+    let zeroed_init = {
+        let mut m = BuddyAllocModel::new_zero();
+        m.init_boot_pageset();
+        m
+    };
+    let fresh = BuddyAllocModel::new();
+    let (a, b) = (zeroed_init.pcp(), fresh.pcp());
+    // The pageset fields match (the only difference between the two
+    // constructors is the pageset; everything else is zero in both).
+    assert_eq!(a.batch, b.batch, "batch: new_zero+init == new");
+    assert_eq!(a.high_min, b.high_min);
+    assert_eq!(a.high_max, b.high_max);
+    assert_eq!(a.count, b.count);
+    assert_eq!(a.high, b.high);
+    assert_eq!(a.flags, b.flags);
+    assert_eq!(a.alloc_factor, b.alloc_factor);
+    assert_eq!(a.free_count, b.free_count);
+    for i in 0..a.lists.len() {
+        assert_eq!(a.lens[i], b.lens[i], "pcp list {i} length");
+        assert_eq!(a.lists[i], b.lists[i], "pcp list {i} contents");
+    }
+}
+
+// --- P18: the pcp path's drain-1 bound is IDENTICAL between
+// new_zero()+init and new() (the payload's actual usage — the runtime
+// free's net effect per W record). ---
+
+#[test]
+fn compaction_drain_one_identical() {
+    // The D21 loop shape (B1 corpus): W(600, 0) over a MOVABLE-seeded
+    // zone → the pcp commit + drain-1 → the block returns to buddy.
+    let run = |mut m: BuddyAllocModel| {
+        m.set_zone_range(Z, 0, 4096).unwrap();
+        seed_pb1(&mut m, MIGRATE_MOVABLE);
+        m.free_page(600, 0, false).unwrap();
+        // The drain-1 bound: the pcp is empty after the W (the commit
+        // + immediate drain-1 — count 0, lists empty).
+        let drained = m.pcp().count == 0
+            && (0..m.pcp().lists.len()).all(|i| m.pcp().list_empty(i));
+        (m.list(Z, 0, MT_M).to_vec(), drained)
+    };
+    let mut zeroed = BuddyAllocModel::new_zero();
+    zeroed.init_boot_pageset();
+    let fresh = BuddyAllocModel::new();
+    let (lz, dz) = run(zeroed);
+    let (lf, df) = run(fresh);
+    // Identical list state + identical drain.
+    assert_eq!(lz, lf, "the freed block list: new_zero+init == new");
+    assert_eq!(dz, true, "new_zero+init: drain-1 bound holds");
+    assert_eq!(df, true, "new: drain-1 bound holds");
+    assert_eq!(lz, &[600], "the o0 list = [600] (P1 derivation)");
+}

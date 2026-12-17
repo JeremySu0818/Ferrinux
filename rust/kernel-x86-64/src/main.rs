@@ -119,6 +119,30 @@ entry32:
     pushl   $cs_reloaded
     lretl
 cs_reloaded:
+    # Clear BSS first so that there are no surprises (baseline
+    # head_32.S:80-88 — the IDENTICAL primitive: cld already set at
+    # :102, xor eax, edi = __bss_start, ecx = (__bss_stop -
+    # __bss_start) >> 2, rep stosl). The payload's .bss statics
+    # (MB11_BUDDY_MODEL et al.) must NOT rely on the bootloader's /
+    # QEMU's zeroed RAM — the baseline clears .bss explicitly, so we
+    # do too (the M-B.12d footprint finding's "latent-benign by
+    # layout luck" reliance RESOLVED: .bss init is now
+    # protocol-guaranteed). rep stosl uses REGISTER operands
+    # (EDI/ECX/EAX + ES:DI) — NO stack. The boot_stack region (inside
+    # .bss, the .boot_bss tail) is zeroed too — SAFE: esp =
+    # boot_stack_top here (the stack is EMPTY — the :118-120 pushes
+    # were popped by the :120 lretl), so zeroing the unused stack
+    # space below esp is harmless; the later 64-bit jump's pushes
+    # (:188-189) write fresh data into the zeroed region. 32-bit
+    # flat addressing (paging not yet enabled; ES = 0x18 flat base 0)
+    # covers .bss at PAYLOAD_BASE+ (< 4 GiB); ferrinux_bss_end is
+    # 16-aligned (link.ld .bss ALIGN(16)) so the >> 2 is exact.
+    movl    $ferrinux_bss_start, %edi
+    movl    $ferrinux_bss_end, %ecx
+    subl    %edi, %ecx
+    shrl    $2, %ecx
+    xorl    %eax, %eax
+    rep     stosl
     # Long-mode support check. Baseline calls verify_cpu (full feature
     # checks); M-B.1 checks the LM bit only (tracked deviation). Failure
     # path mirrors baseline no-longmode handling (head_64.S:483-488): hang.
@@ -508,13 +532,27 @@ static mut MB11_BUDDY_MODEL: buddy::BuddyFreeModel = buddy::BuddyFreeModel::new(
 // ~1.4 MiB (the lists 1408·CAP bytes + the pageblock maps) — the
 // MB11_BUDDY_MODEL precedent ×100. The .bss extent is covered by the
 // image reservation (link.ld: ferrinux_image_end follows .bss — the
-// model region is never freed into the buddy). The payload does NOT
-// run allocations (D21 — no boot-time consumer in the slice): the
-// seeded model is the consumer-era handoff (the ListSink replay +
-// the full prep + the per-cell conservation — mb11_buddy_free_path).
+// model region is never freed into the buddy).
+//
+// M-B.12e COMPACTION: `new_zero()` (the all-zero pcp — batch=0) keeps
+// this static in .bss (NOLOAD, zeroed by the entry code's explicit
+// clear — head_32.S:80-88), NOT .data. M-B.12b's `new()` baked the
+// boot pageset (batch=1, NON-ZERO) into the const initializer → the
+// zero-fold broke → the ~1.4 MiB model landed in .data (PROGBITS,
+// loaded — payload.bin ~110K→1.5 MB; the M-B.12d footprint finding).
+// `new_zero()` restores the .bss placement (the M-B.11d-d "const-zero
+// fold"); the boot pageset (batch=1) is applied at RUNTIME via
+// `init_boot_pageset()` in mb11_buddy_free_path's prep (faithful to
+// the baseline — the pageset is runtime state, per_cpu_pages_init
+// :6332-6352). The oracle/mirror/host tests keep `new()` (unchanged).
+//
+// The payload does NOT run boot-time allocations (D21): the seeded
+// model is the consumer-era handoff (the ListSink replay + the full
+// prep + the per-cell conservation — mb11_buddy_free_path); the
+// mb12_allocator_exercise is the flag-gated runtime-owner test.
 static mut MB11_ALLOC_MODEL:
     buddy::BuddyAllocModel<{ buddy::ALLOC_LIST_CAP }> =
-        buddy::BuddyAllocModel::new();
+        buddy::BuddyAllocModel::new_zero();
 
 /// M-B.11d-d: the ListSink seeding (the D21 reconciliation — the
 /// ListSink handoff). The boot free path's insert/delete events replay
@@ -2034,6 +2072,16 @@ fn mb11_buddy_free_path(
         // 2. The mobility gate value (the free result — the
         //    build_all_zonelists gate, page_alloc.c:6196-6199).
         alloc_model.set_mobility_disabled(result.mobility_disabled);
+        // 2b. The boot pageset (M-B.12e — the static is new_zero()
+        //    (.bss), pcp all-zero; apply the D19 pageset at RUNTIME —
+        //    page_alloc.c:6080-6082 high_min=high_max=0 / batch=1, the
+        //    per_cpu_pages_init :6332-6352 runtime-state precedent).
+        //    MUST precede ANY pcp read: nr_pcp_free's `high < batch`
+        //    branch (:2801-2802) needs batch=1 for the drain-1 bound
+        //    (M-B.12a §3.11 resolution 2). The mb12 exercise (below,
+        //    flag-gated) is the first pcp reader — this prep is the
+        //    ordering guarantee.
+        alloc_model.init_boot_pageset();
         // 3. The pageblock mt map (the memmap-walk product — seeded
         //    WITHOUT the force, matching the walk timing where the
         //    mobility flag is still 0; seed_pageblock_mt). The seed

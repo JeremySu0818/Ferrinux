@@ -2163,6 +2163,11 @@ geometries); evidence `docs/evidence/mb12d-runtime-free-integration-
    `batch=1` explicitly) for the footprint (1.5 MB → ~110K) — a
    separate engineering decision, recorded not actioned (M-B.12d
    scope = the integration + the matrix, complete + passing).
+   **RESOLVED by M-B.12e (§3.11.4)**: the explicit `.bss`
+   zeroing (entry32, the head_32.S:80-88 primitive) removed the
+   QEMU reliance, and the model compaction (`new_zero()` + runtime
+   `init_boot_pageset()`) restored the `.bss` placement — payload.bin
+   1.5 MB → 74 KB (20x reduction).
 
 4. **The verification**: the boot matrix ×8 (reg ×4 strict
    `compare_boot.py` DIFF-PASS vs the per-config reference goldens +
@@ -2172,6 +2177,67 @@ geometries); evidence `docs/evidence/mb12d-runtime-free-integration-
    buddy 114/114; the buddy-alloc DIFF-PASS 260 + buddy-free 558
    (unchanged — the library unit touches no oracle surface in M-B.12d);
    the no_std payload build + clippy clean.
+
+#### 3.11.4 M-B.12e — the BSS initialization fix + the model compaction
+
+**Status: LANDED 2026-12-17** — resolves the M-B.12d footprint finding
+(§3.11.3 point 3) + the latent `.bss`-init QEMU reliance. Evidence
+`docs/evidence/mb12e-bss-init-compaction-20261217/`. Boot matrix ×8
+DIFF-PASS + 0 markers; cargo test -p buddy 118/118; oracle 260 + 558
+unchanged.
+
+1. **The BSS initialization fix (explicit zeroing — no QEMU reliance)**:
+   the payload had NO general `.bss` zeroing loop (entry32 cleared only
+   `early_pgtable`); the `.bss` statics relied on the bootloader's /
+   QEMU's zeroed RAM ("latent-benign by layout luck"). The fix: entry32
+   clears `.bss` explicitly — the baseline head_32.S:80-88 primitive
+   ("Clear BSS first so that there are no surprises"): `movl
+   $ferrinux_bss_start, %edi; movl $ferrinux_bss_end, %ecx; subl %edi,
+   %ecx; shrl $2, %ecx; xorl %eax, %eax; rep stosl`. **Placement safety**:
+   at `cs_reloaded`, `esp = boot_stack_top` (the stack EMPTY — the
+   :118-120 pushes were popped by the :120 `lretl`), so zeroing the
+   `boot_stack` region (inside `.bss`, the `.boot_bss` tail) is harmless.
+   **Addressing**: 32-bit flat (paging not yet on; ES = 0x18 flat) covers
+   `.bss` (< 4 GiB). **Disassembly-verified** (the `rep stos` at
+   0x1000036, correct operands). The `.bss` init is now
+   protocol-guaranteed, NOT QEMU-dependent.
+
+2. **The model compaction (`.data` → `.bss`)**: with `.bss` reliably
+   zeroed, the `.bss` placement is viable — restoring the M-B.11d-d
+   "const-zero fold" + the compact payload. The library additions
+   (ADDITIVE — `new()` unchanged, the oracle/mirror/tests keep it):
+   - `PcpState::new_zero()` — the all-zero pcp (batch=0; reuses `new()`'s
+     array init, zeroes the pageset).
+   - `BuddyAllocModel::new_zero()` — the all-zero model (`.bss`-foldable
+     static).
+   - `BuddyAllocModel::init_boot_pageset()` — the RUNTIME boot-pageset
+     (high_min=high_max=0, batch=1 — page_alloc.c:6080-6082, the
+     per_cpu_pages_init :6332-6352 runtime-state precedent). MUST
+     precede any pcp read (`nr_pcp_free`'s `high < batch` branch :2801-
+     2802 needs batch=1 for the drain-1 bound — the M-B.12a resolution 2).
+   The payload: `MB11_ALLOC_MODEL` → `new_zero()` (`.bss`); `mb11` prep
+   step 2b → `init_boot_pageset()` (before the mb12 exercise — the first
+   pcp reader; the ordering guarantee). The pins P15-P18 (new_zero
+   all-zero / init applies / new_zero+init == new / the drain-1 identical).
+
+3. **The footprint resolution**: `MB11_ALLOC_MODEL` `d`→`b` (.data→.bss);
+   `.data` 1456K→64 bytes; `.bss` 83K→1513K; **payload.bin 1531952
+   (1.5 MB)→76160 (74 KB) — 20× reduction**; image 35968→33344; gz
+   25573→22950. The Memory: m2048: 0K rwdata / 1505K bss (the M-B.11d-d
+   placement restored); available+reserved == total HOLDS (2094960+1668
+   = 2096628 — the TOTAL = the golden); reserved 1668K (vs M-B.11d-d's
+   1652K = the M-B.12d code growth 56K→71K + alignment). The model is
+   covered by the image reservation either way (`ferrinux_image_end`
+   follows `.bss`).
+
+4. **The verification**: cargo test -p buddy 118/118 (108 alloc-tests
+   incl. P15-P18 + 1 alloc-dump + 1 free-dump + 8 free); the buddy
+   no_std build + clippy 0 buddy-crate warnings; the buddy-alloc
+   DIFF-PASS 260 + buddy-free 558 (unchanged — additive); the boot
+   matrix ×8 (reg ×4 strict + flag ×4 meminfo/zonemap DIFF-PASS; 0
+   markers ×8 — the exercise's drain-1 bound passed with the RUNTIME
+   pageset + the model in `.bss`); the `.bss` zeroing disassembly-
+   verified.
 
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 

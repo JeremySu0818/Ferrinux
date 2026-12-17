@@ -1,0 +1,25 @@
+# M-B.12e — .bss zeroing + compaction evidence
+
+## 1. The .bss zeroing (entry32, objdump -d .entry32):
+##    post-compaction .bss = [0x1019000, 0x1191610) = 1513K — the model
+##    (0x101f018) is INSIDE the zeroed range; .data shrank to 64B so
+##    .bss starts earlier than the pre-compaction 0x117d000:
+0000000001000025 <cs_reloaded>:
+ 1000025:	bf 00 90 01 01       	mov    $0x1019000,%edi
+ 100002a:	b9 10 16 19 01       	mov    $0x1191610,%ecx
+ 100002f:	29 f9                	sub    %edi,%ecx
+ 1000031:	c1 e9 02             	shr    $0x2,%ecx
+ 1000034:	31 c0                	xor    %eax,%eax
+ 1000036:	f3 ab                	rep stos %eax,(%rdi)
+
+## 2. Symbol placement (nm — MB11_ALLOC_MODEL back in .bss 'b'):
+000000000101f018 b _RNvCsjrlQchUlMle_15ferrinux_x86_6416MB11_ALLOC_MODEL
+00000000011826e8 b _RNvCsjrlQchUlMle_15ferrinux_x86_6416MB11_BUDDY_MODEL
+
+## 3. Sections (.data tiny, .bss holds the model):
+  [ 5] .data             PROGBITS        0000000001012930 013930 000040 00  WA  0   0 16
+  [ 8] .bss              NOBITS          0000000001019000 013980 178610 00  WA  0   0 16
+
+## 4. Footprint (build-record.json):
+payload: 76160 bytes (was 1531952 pre-compaction — 20x reduction)
+image: 33344 gz: 22950

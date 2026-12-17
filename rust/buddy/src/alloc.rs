@@ -433,6 +433,26 @@ impl PcpState {
         }
     }
 
+    /// The ALL-ZERO pcp (no boot pageset) — the `.bss`-foldable state
+    /// (the M-B.12e compaction: a `static` whose const initializer is
+    /// all-zero lands in `.bss` (NOLOAD, zeroed by the entry code's
+    /// explicit clear — head_32.S:80-88 precedent), NOT `.data`. The
+    /// boot pageset (batch=1) is then applied at RUNTIME via
+    /// [`BuddyAllocModel::init_boot_pageset`] — faithful to the
+    /// baseline, where the pageset is runtime state (per_cpu_pages_init
+    /// :6332-6352), not a compile-time constant). `new()` differs ONLY
+    /// in the pageset fields (high_min/high_max = BOOT_PAGESET_HIGH = 0,
+    /// batch = BOOT_PAGESET_BATCH = 1); this reuses `new()`'s array
+    /// init and zeroes the pageset (robust regardless of new()'s
+    /// values).
+    pub const fn new_zero() -> Self {
+        let mut p = Self::new();
+        p.high_min = 0;
+        p.high_max = 0;
+        p.batch = 0;
+        p
+    }
+
     /// `list_empty` (the pcp list at `pindex`).
     pub fn list_empty(&self, pindex: usize) -> bool {
         self.lens[pindex] == 0
@@ -529,6 +549,43 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
             zone_spanned: [0u64; MAX_NR_ZONES],
             pcp: PcpState::new(),
         }
+    }
+
+    /// The ALL-ZERO model (the `.bss`-foldable static — the M-B.12e
+    /// compaction). Differs from [`new`] ONLY in the pcp pageset
+    /// (`PcpState::new_zero` — batch=0 instead of the boot pageset's
+    /// batch=1): a `static` initialized with this lands in `.bss`
+    /// (NOLOAD, zeroed by the entry code's explicit clear), NOT
+    /// `.data` — the ~1.4 MiB model stays out of the loaded image
+    /// (the M-B.11d-d "const-zero fold" restored; the M-B.12d footprint
+    /// finding RESOLVED). The payload's `MB11_ALLOC_MODEL` uses this +
+    /// calls [`init_boot_pageset`] at prep (the pageset is runtime
+    /// state — faithful to per_cpu_pages_init :6332-6352). The
+    /// oracle/mirror/host tests keep `new()` (the pageset baked in —
+    /// unchanged). Reuses `new()`'s array init (no duplication).
+    pub const fn new_zero() -> Self {
+        let mut m = Self::new();
+        m.pcp = PcpState::new_zero();
+        m
+    }
+
+    /// Apply the boot pageset at RUNTIME (the D19 pageset —
+    /// page_alloc.c:6080-6082: high_min=high_max=BOOT_PAGESET_HIGH(0),
+    /// batch=BOOT_PAGESET_BATCH(1)). The runtime equivalent of
+    /// `PcpState::new()`'s pageset — for a `new_zero()` (`.bss`) model
+    /// whose pcp starts all-zero. **MUST be called before ANY pcp
+    /// read**: `nr_pcp_free`'s boot-pageset branch (`if (high < batch)
+    /// return 1` — :2801-2802) requires batch=1 for the drain-1 bound
+    /// (the M-B.12a §3.11 resolution 2 / the D19 generalization); with
+    /// batch=0 the branch is FALSE (0 < 0) → the drain bounds change
+    /// (min_nr_free=0 → a different net effect). The payload calls it
+    /// in `mb11_buddy_free_path`'s prep (before the `mb12` exercise
+    /// reads the pcp). The oracle/mirror use `new()` (the pageset
+    /// baked in) — this is the payload-side runtime path only.
+    pub fn init_boot_pageset(&mut self) {
+        self.pcp.high_min = BOOT_PAGESET_HIGH;
+        self.pcp.high_max = BOOT_PAGESET_HIGH;
+        self.pcp.batch = BOOT_PAGESET_BATCH;
     }
 
     /// Set the `page_group_by_mobility_disabled` flag (the bridge sets
