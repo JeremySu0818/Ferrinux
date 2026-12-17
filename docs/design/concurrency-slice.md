@@ -137,9 +137,19 @@ trigger (the slice does NOT complete vmalloc_init alone).
 ## 7. Decomposition (each = one commit)
 
 - M-B.17a: this design analysis (the slice scope + the first sub-unit).
+  **LANDED 2026-12-17** (commit 08d169f).
 - M-B.17b: the `rust/spinlock` crate — the qspinlock core (the
   arch_spinlock_t layout + the queued_spin_lock acquire/release + the
-  memory orderings) + host unit tests.
+  memory orderings) + host unit tests. **INCREMENT 1 LANDED
+  2026-12-17**: the crate scaffold (no_std lib + workspace member) +
+  the COMPLETE bitfield layout (qspinlock_types.h:46-92) + the constants
+  + the FAST PATH (asm-generic/qspinlock.h:46-162 over
+  core::sync::atomic) + 6 host unit tests (the non-contended path) +
+  clippy clean + the x86_64-unknown-none build. **INCREMENT 2 (the MCS
+  slowpath — qspinlock.c:152 — the queue/pending/tail queuing + the
+  multi-CPU contention tests) TRACKED** (the slowpath entry is
+  fail-loud — unreachable single-threaded; no-placeholder rule applies
+  to completion claims).
 - M-B.17c: the payload integration hook (the spin_lock_init primitive
   exposed; the vmalloc_init per-cpu consumer — gated on the data-
   structure/workqueue primitives).

@@ -1,0 +1,16 @@
+[package]
+name = "spinlock"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust queued-spinlock (qspinlock) subset (M-B.17; baseline-semantics mirror of the arch_spinlock_t layout + the queued_spin_lock fast path used by the kernel locking; the MCS slowpath is the next increment)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# M-B.17: the spinlock is a foundational primitive (no allocator deps);
+# the atomics bedrock maps to core::sync::atomic (the language atomics,
+# correct orderings — design concurrency-slice.md §4 decision (iv)).

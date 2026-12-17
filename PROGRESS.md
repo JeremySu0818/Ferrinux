@@ -1785,10 +1785,33 @@
     tests + (if feasible) a C oracle (invariants, not traces — PLAN §5)
     + the payload regression gate. DECOMPOSITION: M-B.17a (this) →
     M-B.17b (rust/spinlock crate) → M-B.17c (payload integration hook).
-    NEXT: M-B.17b — the rust/spinlock crate (the qspinlock core: the
-    arch_spinlock_t 4-byte union + the queued_spin_lock acquire/
-    release + the memory orderings, over the defconfig core) + host
-    unit tests. The percpu window remains tracked (design §3.18).
+    **M-B.17b increment 1 (the rust/spinlock crate scaffold — qspinlock
+    layout + constants + FAST PATH) LANDED 2026-12-17**: the new crate
+    rust/spinlock (no_std lib + workspace member; host integration
+    tests). The COMPLETE bitfield layout (qspinlock_types.h:46-92 —
+    NR_CPUS=64 < 16K: locked byte 0-7, pending byte 8-15, tail idx
+    16-17, tail cpu 18-31; _Q_LOCKED_VAL=1, _Q_PENDING_VAL=0x100,
+    _Q_TAIL_MASK=0xFFF0000) + the FAST PATH (asm-generic/qspinlock.h:
+    46-162 — queued_spin_lock/unlock/trylock/is_locked/is_contended/
+    value_unlocked over core::sync::atomic; the atomics bedrock used
+    directly — design §4 decision (iv)). The unlock models the release
+    byte-store as a release fetch_and clearing the locked byte (the
+    recorded modelling decision — x86 TSO; observably equivalent). 6
+    host unit tests PASS (the non-contended fast path) + clippy clean +
+    the crate compiles for x86_64-unknown-none (the M-B.17c consumer
+    target). **THE MCS SLOWPATH (qspinlock.c:152 — the queue/pending/
+    tail queuing for multi-CPU contention) IS TRACKED AS INCREMENT 2**
+    (the slowpath entry is fail-loud — unreachable single-threaded; the
+    mission's no-placeholder rule applies to completion claims). NOT
+    integrated into the payload yet (M-B.17c — gated on the data-
+    structure/workqueue primitives for the vmalloc_init per-cpu
+    consumer).
+    NEXT: M-B.17b increment 2 — the MCS slowpath (the faithful
+    queued_spin_lock_slowpath: the tail encoding + the per-cpu
+    mcs_spinlock nodes + the pending-bit handover + the atomic helpers
+    queued_fetch_set_pending_acquire/clear_pending/clear_pending_set_
+    locked) + the multi-CPU contention host tests. The percpu window
+    remains tracked (design §3.18).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
