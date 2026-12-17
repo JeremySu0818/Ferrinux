@@ -1365,8 +1365,25 @@
     (partial creation) + the init adds. The slow-free forcing
     (sheaf-memory exhaustion) recorded for M-B.13f (the bulk-free
     family may exercise it).
-    NEXT: M-B.13e (payload + boot matrix ×8), M-B.13f (consumers +
-    bulk-free family) — design §3.14.
+    **M-B.13e DESIGN ANALYSIS LANDED 2026-12-17 (design §3.15)**: the
+    payload integration + the boot matrix x8. The integration pattern
+    (the init_chain_tests run_chain template): kmem_cache_init(state,
+    model, zonelist, cfg, banner) over the payload's SEEDED buddy
+    model (MB11_ALLOC_MODEL, BuddyAllocModel<{1024}>; slub is generic
+    over CAP → instantiates at 1024). Constraints: (1) SlubState
+    ~470 KB .bss (NOLOAD — memory cost, the 256 MB min config absorbs
+    it; a .bss static for the single-shot boot); (2) THE OPEN RISK —
+    the boot stack 16 KiB (peak post-M-B.11b 4496 B) vs the DEEP init
+    chain (the tests' 8 MB worker stack = a debug artifact; the Rust
+    release stack usage UNMEASURED — a dedicated .bss stack if it
+    exceeds the ~12 KiB headroom); (3) the banner "SLUB: HWalign=64,
+    Order=0-3, MinObjects=0, CPUs=4, Nodes=1" (config-independent);
+    (4) the boot matrix x8 = 4 sizes (256/512/2048/4096) x 2 modes
+    (reg strict + flag meminfo). Decomposition: e.1 design (this),
+    e.2 payload integration (dep + wiring + banner + stack
+    measurement), e.3 boot matrix x8.
+    NEXT: M-B.13e.2 (payload integration), M-B.13f (consumers +
+    bulk-free family) — design §3.15.
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

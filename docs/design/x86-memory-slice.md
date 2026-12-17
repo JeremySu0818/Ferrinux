@@ -2947,6 +2947,76 @@ the kernel build).
     run.sh DIFF-PASS 316 lines / 5 scenarios; ic6/ic7 unbroken (init-
     safe). The mismatch RESOLVED.
 
+### 3.15 M-B.13e design analysis (2026-12-17) — the payload integration + the boot matrix
+
+**Scope**: the slice extension past mem_init — the SLUB init chain
+(`kmem_cache_init`) over the payload's SEEDED buddy model + the
+"SLUB:" line differential + the boot matrix x8 (design §3.12 item
+M-B.13e; the M-B.13d oracle landed the mirror logic — this unit
+integrates it into the real boot).
+
+**The integration pattern** (the init_chain_tests.rs run_chain
+template): `kmem_cache_init(&mut state, &mut model, &zonelist,
+&order_cfg, &mut banner)` — the chain runs over a seeded
+`BuddyAllocModel<CAP>` + emits the "SLUB:" banner. The payload
+ALREADY has the seeded buddy model (MB11_ALLOC_MODEL,
+`BuddyAllocModel<{ALLOC_LIST_CAP=1024}>`, M-B.11 D21 handoff);
+slub is generic over CAP → the chain instantiates at CAP=1024 (the
+payload's model passes directly). The integration point: AFTER
+mb11_buddy_free_path (the buddy seeding) — the SLUB init is the
+start_kernel order after mem_init/buddy.
+
+**The constraints (the design-critical facts)**:
+1. **SlubState ~470 KB .bss** (table [SlabEntry; SLAB_CAP=128] +
+   sheaf_pool [Sheaf; SHEAF_POOL_CAP=320] + node_lists/barns/
+   cache_sheaves [.; CACHE_CAP=64] + registry). The payload .bss is
+   `(NOLOAD)` (link.ld) — a memory cost, NOT an image-size cost; the
+   256 MB min boot config absorbs it. The state lives in .bss (a
+   static) OR boxed (the tests box it — the harness stack artifact);
+   the payload's choice: a .bss static (the boot is single-shot).
+2. **The boot stack 16 KiB** (main.rs:276-293 — baseline
+   BOOT_STACK_SIZE 0x4000; the measured peak post-M-B.11b 4496 B).
+   The init chain is DEEP (kmem_cache_init → bootstrap → replace →
+   alloc_empty → charge → slab_alloc → refill; the tests run it on an
+   8 MB worker stack — a DEBUG-build artifact, init_chain_tests.rs:93-
+   101). The Rust mirror's RELEASE stack usage is UNMEASURED — the
+   baseline C fits 16 KiB (the init_chain_tests comment), but the
+   Rust frames may differ. **THE OPEN RISK**: if the chain exceeds the
+   ~12 KiB headroom (16384 - 4496), it overflows (the payload's
+   chronic-overcommit precedent, main.rs:282-284 — latent .bss-tail
+   writes). The mitigation (if needed): a dedicated .bss stack region
+   for the chain (the test worker-thread pattern, kernel-resident) —
+   the measurement decides.
+3. **The banner**: "SLUB: HWalign=64, Order=0-3, MinObjects=0,
+   CPUs=4, Nodes=1" (the golden, init.rs write_slub_banner; the
+   `[    0.079371] ` timestamp prefix per the M-B.3 protocol). The
+   emission position: the start_kernel order (after the mem_init/
+   Memory: cluster — the golden timestamp 0.079371 is post-Memory:).
+4. **The boot matrix x8**: 4 memory sizes (256/512/2048/4096) x 2
+   modes (reg strict compare_boot DIFF-PASS + flag ferrinux.meminfo
+   content DIFF-PASS) — the M-B.11/12 precedent (PROGRESS §M-B.11d-d).
+   The SLUB init runs on EVERY config (the buddy seeding varies with
+   the memory size → the init chain's consumption varies; the banner
+   is config-INDEPENDENT — HWalign/Order/MinObjects/Cpus/Nodes fixed).
+
+**The decomposition**:
+- **M-B.13e.1 — the design analysis** (this section).
+- **M-B.13e.2 — the payload integration**: the slub dep + the
+  MB11_ALLOC_MODEL → kmem_cache_init wiring + the banner emission +
+  the stack measurement (the open risk — a dedicated stack if the
+  chain exceeds 16 KiB headroom). The boot regression (reg strict +
+  flag content) per config.
+- **M-B.13e.3 — the boot matrix x8**: the 4 sizes x 2 modes
+  verification + the evidence.
+
+**The open items (resolve per subunit)**: (i) the init-chain release
+stack usage (the measurement — the dedicated-stack decision); (ii)
+the SlubState .bss static vs boxed (the payload's choice — a .bss
+static for the single-shot boot); (iii) the banner emission position
+(the start_kernel order — after the Memory: cluster, the golden
+timestamp); (iv) the boot-matrix evidence structure (the M-B.11d-d
+precedent).
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)
