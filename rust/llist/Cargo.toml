@@ -1,0 +1,16 @@
+[package]
+name = "llist"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust lockless list (llist) subset (M-B.17b-era; baseline-semantics mirror of include/linux/llist.h + lib/llist.c — the vfree_deferred list + the workqueue pending list + the RCU callbacks)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# The llist is a foundational primitive (no deps); the atomics bedrock
+# maps to core::sync::atomic (the language atomics — the spinlock
+# precedent, design concurrency-slice.md §4 decision (iv)).

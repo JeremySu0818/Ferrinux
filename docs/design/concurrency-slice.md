@@ -183,8 +183,22 @@ trigger (the slice does NOT complete vmalloc_init alone).
 - M-B.17c: the payload integration hook (the spin_lock_init primitive
   exposed; the vmalloc_init per-cpu consumer — gated on the data-
   structure/workqueue primitives).
+- **The llist primitive LANDED 2026-12-17** (rust/llist — include/linux/
+  llist.h 317 LOC + lib/llist.c): the LlistHead/LlistNode (8 B each —
+  llist.h:56-62) + the operations (init_llist_head :71-74 /
+  init_llist_node :84-87 / llist_on_list :98-101 / llist_empty :216-
+  219 / llist_next :221-224 / llist_add_batch :234-245 / llist_add
+  :263-266 / llist_del_all :281-284 / llist_del_first lib/llist.c /
+  llist_del_first_init :303-310 / llist_del_first_this lib/llist.c /
+  llist_reverse_order lib/llist.c) + 9 host tests (llist_tests.rs —
+  the single-threaded + the concurrent add/del — the lockless cmpxchg
+  loops) + clippy 0. The raw-pointer model (the C's pointer API — the
+  node addresses as u64). The payload integration (the vfree_deferred
+  list vmalloc.c:5550): deferred (the vbq loop — blocked on
+  workqueue/xarray).
 - Later sub-units: mutex/rwlock/semaphore; RCU; the data-structure
-  primitives (rbtree/xarray) + kmalloc_objs (the vmalloc_init unlock).
+  primitives (rbtree ✓ / xarray) + kmalloc_objs (the vmalloc_init
+  unlock).
 
 ## 8. Open items
 

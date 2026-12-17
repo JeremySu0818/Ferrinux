@@ -2466,6 +2466,18 @@
     context builder): deferred to the consumer (the SMP slice —
     recorded). NEXT: **M-B.17b inc 2d** (the oracle — the C
     differential).
+    **The llist primitive LANDED 2026-12-17** (rust/llist — include/
+    linux/llist.h 317 LOC + lib/llist.c): the LlistHead/LlistNode
+    (8 B each — llist.h:56-62) + the operations (init_llist_head/
+    init_llist_node/llist_on_list/llist_empty/llist_next/llist_add_
+    batch/llist_add/llist_del_all/llist_del_first/llist_del_first_init/
+    llist_del_first_this/llist_reverse_order) + 9 host tests
+    (llist_tests.rs — the single-threaded + the concurrent add/del —
+    the lockless cmpxchg loops) + clippy 0. The raw-pointer model (the
+    C's pointer API). The payload integration (the vfree_deferred list
+    vmalloc.c:5550): deferred (the vbq loop — blocked on workqueue/
+    xarray). The workspace member added. NEXT: **the xarray primitive**
+    (the design §7's listed next — the vmalloc block queue).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
