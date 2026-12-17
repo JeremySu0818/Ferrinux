@@ -1,0 +1,11 @@
+[package]
+name = "rbtree"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust red-black tree core (lib/rbtree.c + include/linux/rbtree*.h mirror; the vmalloc free-space unlock — design docs/design/rbtree-slice.md M-B.20)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

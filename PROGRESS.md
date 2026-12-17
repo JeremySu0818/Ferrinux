@@ -2069,14 +2069,58 @@
     model representation — the payload has no heap → index/identity-
     space addressing, open item (iii) the crux; the MAX callback
     shape; the postorder consumer inventory).
-    NEXT: **M-B.20b the rust/rbtree core crate** (immediate — open
-    item (iii) resolved first by the design: the node model over the
-    payload's identity space). Then the dependency web: the vmalloc
-    free-space (M-B.20e/f) → vmap_initialized → the shrinker unit;
-    xarray (the per-cpu vbq consumer); the concurrency primitives
-    (mutex/rwlock/RCU); the qspinlock slowpath (M-B.17b increment 2)
-    needs the runtime per-cpu. The percpu boot WINDOW remains deferred
-    (design §3.18 — image-specific).
+    **M-B.20b (the rust/rbtree core crate) LANDED 2026-12-17**: the
+    new crate (no_std + forbid(unsafe) + workspace member; LEAF — no
+    deps). **Open item (iii) RESOLVED — the node model**: the C pointer
+    graph → the INDEX space (the slab index-space-freelist precedent):
+    the node "address" = id<<2 (the C 8-aligned mirror — bit 1 clear,
+    pc&~3 ≡ pc&!1); pc = addr(parent)|color (color = bit 0 — RB_RED 0
+    /RB_BLACK 1, rbtree_augmented.h:191-192/__rb_color :197); children
+    = addr|ADDR_NONE; NODE_NONE = u32::MAX>>2 = 0x3FFFFFFF (the
+    round-trip id_of(addr(NONE)) == NONE — ADDR_NONE = 0xFFFFFFFC);
+    RB_EMPTY_NODE/CLEAR (rbtree.h:31-34) ↔ pc == addr(id); the C
+    rb_node** link slot ↔ the (parent, left) pair (the bijection —
+    find_va_links :1206-1210: parent NULL ⟺ root slot). Topology in
+    the crate's fixed array (CAP generic); the consumer payload
+    consumer-side. Fail-loud bounds (C UB → panic). LANDED: the full
+    core transcription — __rb_insert :84-224 (Case 1/2/3 both branches,
+    the augment_rotate hook points = recorded no-ops — M-B.20c
+    parameterizes), __rb_erase_augmented :244-343 (Case 1/2/3 + the
+    dummy copy/propagate no-ops), ____rb_erase_color :226-408 (Case
+    1-4 both branches — the C tmp1/sibling locals mirrored EXACTLY —
+    the Case 3→4 tmp1 carry :318-319 was the first-pass transcription
+    trap, caught + fixed pre-run), rb_erase :440-447, rb_next/prev
+    :480-538, rb_first/last, rb_replace_node :541-556, the postorder
+    family :580-617, the node-state primitives (clear/link/color/
+    parent/set_parent{,_color}/set_black/change_child/rotate_set_
+    parents), the inspection surface (peek/child). Pins RT0-RT10
+    (11 — hand-derived FIRST from the C case diagrams): encoding +
+    round-trip / single (root case :96-103) / two (black-parent break)
+    / Case 1 uncle-red (the flips + the root re-black) / Case 2+3
+    straight (the double rotation) / erase Case 1 red-leaf (the
+    rebalance-NONE) + Case 2 sibling-flip / iteration (the climbs +
+    the subtree descent + the EMPTY gate on a CLEARED node — the
+    NULL-pointer input is UB, the model fails loud) / replace_node /
+    postorder / node-state / the invariant suite (root-black + link
+    consistency + no-red-red + uniform black height + BST in-order —
+    checked after EVERY op over the increasing/decreasing/LCG-random
+    sequences). The first-run failures were ALL test-harness space
+    confusions (child() returns ids vs addr comparisons; the
+    double-conversion walk hang; the fixture CAP overflow; the
+    replace key-bookkeeping) — the library transcription was correct
+    from the first run of the fixed harness. Battery: cargo test -p
+    rbtree **11/11**; clippy rbtree 0; no_std compiles; check
+    --all-targets clean. NEXT: **M-B.20c the augmented layer** (the
+    rb_augment_callbacks {copy, rotate, propagate} — rbtree_
+    augmented.h:29-30 — + RB_DECLARE_CALLBACKS/_MAX transcriptions +
+    __rb_insert_augmented/__rb_erase_augmented parameterization; the
+    vmalloc MAX shape — free_vmap_area_rb_augment_cb vmalloc.c:1086-
+    1087) + the pins. Then the dependency web: the vmalloc free-space
+    (M-B.20e/f) → vmap_initialized → the shrinker unit; xarray (the
+    per-cpu vbq consumer); the concurrency primitives (mutex/rwlock/
+    RCU); the qspinlock slowpath (M-B.17b increment 2) needs the
+    runtime per-cpu. The percpu boot WINDOW remains deferred (design
+    §3.18 — image-specific).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
