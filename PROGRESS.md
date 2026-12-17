@@ -1170,13 +1170,27 @@
     __fastpath_inline/__always_inline guards. COMPILE GREEN (0 errors
     at 94 fragments) + smoke run RAN-TO-END with charging ACTIVE:
     vmstat unreclaimable 4096 → 81920 (the kmalloc-cache slabs now
-    consume seeded blocks). Golden ic6 = 86016 → a 1-page (4096) delta
-    to resolve in the consumption-profile alignment (seed order vs the
-    chain's actual buddy sequence — design §3.14 open item viii).
-    NEXT: the ic6 consumption-profile alignment, then the scenario
-    runner + the K/L/N/H/R/O/V/Q dump framework + full main, the Rust
-    mirror dump emission, scenarios.txt, run.sh, and the first INIT-
-    family DIFF-PASS (design §3.14 d.1).
+    consume seeded blocks). Golden ic6 = 86016 → a 1-page (4096) delta.
+    The ic6 CONSUMPTION-PROFILE ALIGNMENT RESOLVED (the kobject fix):
+    the harness's struct kobject was an 8-byte stub, but the kernel's
+    is 64 bytes (name+entry+parent+kset+ktype+sd+kref+bits) → the
+    descriptor cache (kmem_cache) object size = offsetof(per_node) +
+    per-node ptrs was 144 (stride 192 → 21 obj/slab → 2 slabs for 41
+    descriptors) instead of 200 (stride 256 → 16/slab → 3 slabs). The
+    size-faithful kobject transcription (include/linux/kobject.h
+    layout) restores offsetof(per_node)=184 → size 200 → the 3rd
+    kmem_cache slab. Result: vmstat 86016 (golden ic6) + 15 slabs
+    (9 o0 @1000-1008 + 6 o1 @2000-2010) + the pfn→cache assignments
+    match the mirror's derivation exactly + both buddy lists drained.
+    RECORDED: the harness's charging interleaves the kmalloc-512 (o1)
+    slab allocations chronologically (the mirror's derivation narrates
+    them last); the o0/o1 buddy queues are independent so the pfn→
+    cache assignments + the per-slab final state are unaffected — the
+    per-slab inuse/freelist/node_lists verification is the dump
+    framework's job (next).
+    NEXT: the scenario runner + the K/L/N/H/R/O/V/Q dump framework +
+    full main, the Rust mirror dump emission, scenarios.txt, run.sh,
+    and the first INIT-family DIFF-PASS (design §3.14 d.1).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

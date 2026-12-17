@@ -575,10 +575,30 @@ struct page {
 #define PGTY_slab 0x03u		/* page_types.h — the slab page type */
 #define H_PAGE_SLAB BIT(0)	/* harness flag: the page is a slab */
 
-/* struct kobject (minimal — the CONFIG_SYSFS struct kmem_cache member;
- * the sysfs setup is NOT in the extracted set). */
+/* struct kobject (include/linux/kobject.h — the CONFIG_SYSFS member of
+ * struct kmem_cache; the sysfs setup is NOT in the extracted set — the
+ * fragments never touch kobject's internals). SIZE-FAITHFUL
+ * transcription: the descriptor-cache geometry (the kmem_cache cache's
+ * object size = offsetof(per_node) + per-node ptrs) depends on the
+ * kobject size — the reference binary's offsetof(per_node) = 184 (the
+ * M-B.13b disassembly fact) requires kobject = 64 bytes:
+ * name(8)+entry(16)+parent(8)+kset(8)+ktype(8)+sd(8)+kref(4)+bits(4). */
+struct kref {
+	unsigned int refcount;
+};
 struct kobject {
-	void *h_placeholder;
+	const char		*name;
+	struct list_head	entry;
+	struct kobject		*parent;
+	void			*kset;
+	const void		*ktype;
+	void			*sd;
+	struct kref		kref;
+	unsigned int		state_initialized:1;
+	unsigned int		state_in_sysfs:1;
+	unsigned int		state_add_uevent_sent:1;
+	unsigned int		state_remove_uevent_sent:1;
+	unsigned int		uevent_suppress:1;
 };
 
 /* ------------------------------------------------------------------ */
@@ -1112,6 +1132,15 @@ static unsigned long harness_buddy_pop(enum zone_type zone,
 	q->head = (q->head + 1) % ORACLE_SEED_MAX;
 	q->count--;
 	return pfn;
+}
+
+/* the queue length (the debug dump). */
+static unsigned int harness_buddy_len(enum zone_type zone, unsigned int order,
+				      enum migratetype mt)
+{
+	if (order > ORACLE_MAX_ORDER)
+		return 0;
+	return harness_buddy.q[zone][order][mt].count;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2666,5 +2695,17 @@ int main(int argc, char **argv)
 	printf("slab_caches empty=%d\n", list_empty(&slab_caches));
 	printf("vmstat unreclaimable=%ld\n",
 	       harness_vmstat_slab_unreclaimable);
+
+	/* DEBUG: the slab profile (pfn/order/nid) — the ic6 alignment. */
+	for (unsigned long pfn = 0; pfn < ORACLE_MAX_PFN; pfn++) {
+		struct slab *s = harness_slab_table[pfn];
+
+		if (s)
+			printf("SLAB pfn=%lu order=%u nid=%d\n", pfn,
+			       s->h_order, s->h_nid);
+	}
+	printf("buddy o0 left=%u o1 left=%u\n",
+	       harness_buddy_len(ZONE_NORMAL, 0, MIGRATE_UNMOVABLE),
+	       harness_buddy_len(ZONE_NORMAL, 1, MIGRATE_UNMOVABLE));
 	return 0;
 }
