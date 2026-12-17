@@ -1844,10 +1844,27 @@
     (the 3397-LOC structure needs study — open item (i)). DECOMPOSITION
     (provisional): M-B.18a (this) → M-B.18b (the layout/offset
     computation) → M-B.18c+ (allocator internals).
-    NEXT: M-B.18b — the per-cpu layout/offset computation (the first
-    sub-unit; a new crate rust/percpu + host tests vs the M-B.15 §3.18
-    sizing figures). The percpu boot WINDOW remains deferred (design
-    §3.18 — image-specific).
+    **M-B.18b (the per-cpu layout/offset computation — first sub-unit)
+    LANDED 2026-12-17**: the new crate rust/percpu (no_std lib +
+    workspace member; host integration tests). `PerCpuLayout::compute`
+    mirrors the baseline group computation (percpu.c:2935-2950 —
+    base_offset = group_start_unit * unit_size; cpu_map ascending;
+    nr_units = roundup(count, upa)) + the offset computation (:2628-
+    2660 — unit_map[cpu] = group_start_unit + i; unit_off[cpu] =
+    base_offset + i*unit_size). The derived invariant unit_off[cpu] ==
+    unit_map[cpu] * unit_size (tested). The payload case (4 cpus,
+    single group, upa=4, unit_size=524288 — the M-B.15 §3.18 sizing /
+    golden anchor u524288) → unit_off[cpu] = cpu*524288. 6 host unit
+    tests PASS (payload single-group + golden sizing anchor + invariant
+    + multi-group back-to-back + roundup + array bound) + clippy clean
+    + the x86_64-unknown-none build.
+    NEXT: M-B.18c — the per-cpu ACCESS mechanism (per_cpu_ptr /
+    __per_cpu_offset over the M-B.18b layout — the consumer-facing
+    piece; prerequisite for the qspinlock slowpath qnodes + vmalloc_init
+    vbq). The allocator internals (pcpu_embed_first_chunk, chunk/slot
+    management) remain later sub-units (design percpu-slice.md open
+    item (i) — the 3397-LOC structure needs study). The percpu boot
+    WINDOW remains deferred (design §3.18 — image-specific).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

@@ -1,0 +1,15 @@
+[package]
+name = "percpu"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust per-cpu allocator subset (M-B.18; the per-cpu layout/offset computation — the group + unit_off/unit_map layout from the M-B.15 §3.18 sizing; the SMP/per-cpu prerequisite for the qspinlock slowpath + vmalloc_init vbq)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# M-B.18: the per-cpu layout computation is self-contained (no deps);
+# the sizing inputs derive from the M-B.15 §3.18 analysis.

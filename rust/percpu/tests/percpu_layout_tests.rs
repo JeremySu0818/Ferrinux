@@ -1,0 +1,85 @@
+//! M-B.18b per-cpu layout/offset host unit tests (design
+//! percpu-slice.md §4). The payload case (4 cpus, single group, upa=4,
+//! unit_size=524288 — the M-B.15 §3.18 sizing) + the derived invariant
+//! + the multi-group case + roundup.
+//!
+//! Baseline citations: mm/percpu.c:2628-2660 (the offset computation)
+//! + :2935-2950 (the group computation).
+
+use percpu::{roundup, PerCpuLayout, MAX_CPUS};
+
+/// The M-B.15 §3.18 sizing: unit_size = 524288 (2 MiB / upa 4 — the
+/// golden anchor "u524288"), upa = 4 (group_cnt[0] = 4).
+const UNIT_SIZE: u64 = 524288;
+const UPA: u32 = 4;
+const NR_CPUS: u32 = 4; // the golden nr_cpu_ids (QEMU -smp 4).
+
+#[test]
+fn roundup_matches_the_kernel_macro() {
+    assert_eq!(roundup(4, 4), 4);
+    assert_eq!(roundup(5, 4), 8);
+    assert_eq!(roundup(1, 4), 4);
+    assert_eq!(roundup(8, 4), 8);
+}
+
+#[test]
+fn payload_single_group_layout() {
+    // The payload: 4 cpus all in group 0 (group_cnt[0] = 4 — M-B.15
+    // §3.18), upa = 4, unit_size = 524288.
+    let group_map = [0u32; 4];
+    let layout = PerCpuLayout::compute(&group_map, NR_CPUS, UPA, UNIT_SIZE);
+
+    assert_eq!(layout.nr_groups, 1);
+    assert_eq!(layout.nr_units, 4); // roundup(4, 4) = 4.
+    assert_eq!(layout.unit_size, UNIT_SIZE);
+    // base_offset = 0 (single group); unit_off[cpu] = cpu * unit_size;
+    // unit_map[cpu] = cpu.
+    for cpu in 0..NR_CPUS as usize {
+        assert_eq!(layout.unit_map[cpu], cpu as u32);
+        assert_eq!(layout.unit_off[cpu], cpu as u64 * UNIT_SIZE);
+    }
+    assert_eq!(layout.unit_off[0], 0);
+    assert_eq!(layout.unit_off[1], 524288);
+    assert_eq!(layout.unit_off[2], 1048576);
+    assert_eq!(layout.unit_off[3], 1572864);
+}
+
+#[test]
+fn golden_sizing_anchor_unit_size() {
+    // The M-B.15 §3.18 golden anchor: u524288 (the percpu Embedded
+    // print "u524288" — reference-defconfig-boot.log).
+    let group_map = [0u32; 4];
+    let layout = PerCpuLayout::compute(&group_map, NR_CPUS, UPA, UNIT_SIZE);
+    assert_eq!(layout.unit_size, 524288);
+}
+
+#[test]
+fn offsets_consistent_invariant() {
+    // unit_off[cpu] == unit_map[cpu] * unit_size (the derived
+    // invariant — base_offset = group_start_unit * unit_size).
+    let group_map = [0u32; 4];
+    let layout = PerCpuLayout::compute(&group_map, NR_CPUS, UPA, UNIT_SIZE);
+    assert!(layout.offsets_consistent(NR_CPUS));
+}
+
+#[test]
+fn multi_group_back_to_back() {
+    // Two groups (cpus 0,1 → group 0; cpus 2,3 → group 1), upa = 2.
+    // Back-to-back base_offsets (percpu.c:2939-2941) → contiguous
+    // unit_off (cpu * unit_size).
+    let group_map = [0u32, 0, 1, 1];
+    let layout = PerCpuLayout::compute(&group_map, NR_CPUS, 2, UNIT_SIZE);
+    assert_eq!(layout.nr_groups, 2);
+    assert_eq!(layout.nr_units, 4); // roundup(2,2) + roundup(2,2) = 4.
+    for cpu in 0..NR_CPUS as usize {
+        assert_eq!(layout.unit_map[cpu], cpu as u32);
+        assert_eq!(layout.unit_off[cpu], cpu as u64 * UNIT_SIZE);
+    }
+    assert!(layout.offsets_consistent(NR_CPUS));
+}
+
+#[test]
+fn array_bound_is_nr_cpus() {
+    // MAX_CPUS = defconfig CONFIG_NR_CPUS = 64 (the array bound).
+    assert_eq!(MAX_CPUS, 64);
+}
