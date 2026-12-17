@@ -1,0 +1,16 @@
+[package]
+name = "rcu"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust RCU callback slice (M-B.21; baseline-semantics mirror of include/linux/rcu_segcblist.h + kernel/rcu/rcu_segcblist.{h,c} — the call_rcu callback infrastructure the xarray x.4 node-free depends on)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# The segcblist is a foundational data structure (no deps) — raw
+# pointers + core::sync::atomic fences only (the spinlock/llist
+# precedent, design docs/design/rcu-callback-slice.md §4).

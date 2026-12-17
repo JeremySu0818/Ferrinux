@@ -2571,6 +2571,52 @@
     the slub node cache). NEXT (after the qspinlock 2d oracle — DONE,
     see above): **the RCU callback infrastructure** (call_rcu + the
     callback list — unblocks x.4).
+    **M-B.21a (the RCU callback-slice design) + M-B.21b (the
+    segcblist mirror) LANDED 2026-12-17** (docs/design/
+    rcu-callback-slice.md — the config pin set: TREE_RCU=y/PREEMPT_RCU/
+    RCU_TRACE=y, RCU_LAZY unset (→ call_rcu ≡ non-lazy, enable_rcu_lazy
+    = false), RCU_NOCB_CPU unset (→ segcblist.len plain long,
+    is_offloaded ≡ false), RCU_EXPERT unset, NR_CPUS=64; the scope
+    reduction JUSTIFIED from baseline source: the payload is at the
+    RCU_SCHEDULER_INACTIVE analogue where the BASELINE itself only
+    enqueues (the __call_rcu_common early-boot branch; rcu_blocking_is_
+    gp tree.c:3310+ = the baseline's own vacuous-GP model; nothing
+    invokes callbacks pre-scheduler) + the explicit deferred-scope list
+    (the whole rcu_state/rcu_node GP machinery, rcu_gp_kthread,
+    softirq rcu_core/rcu_do_batch, synchronize_rcu non-vacuous,
+    expedited, barrier, nocb, lazy, tasks, SRCU, stall — gated on the
+    scheduler/timers slice, same baseline dependency); the advance
+    GP-seam = GpPollState injection (the identical
+    poll_state_synchronize_rcu_full tree.c:3620-3629/3667-3675 +
+    rcu_seq_done_exact rcu.h:182-188 arithmetic — INCLUDING the 2-GP
+    guard-band quirk: lags ≥ 2*RCU_SEQ_GP read COMPLETED — one host
+    test expectation corrected to the baseline semantics, not the
+    reverse). rust/rcu: RcuHead (callback_head types.h:254-257) +
+    RcuGpSeq (rcupdate.h:61-64) + RcuCblist + SegCbList (the plain-len
+    variant) + the FULL rcu_segcblist.c API (init/disable/enqueue/
+    entrain/extract_done/extract_pend/insert_count/insert_done/
+    insert_pend/advance_compact/advance/accelerate/merge + the
+    rcu_segcblist.h inlines empty/n_cbs/flags/restempty/segempty/
+    is_enabled/is_offloaded + the segcblist.h accessors +
+    rcu_cblist_{init,enqueue,flush_enqueue,dequeue} — every function
+    grep-verified SELF-CONTAINED (no rcu_state/rcu_data) → byte-exact
+    oracle diffable at 21c) + 12 host tests (layout pins 152 B/
+    offsets hand-derived; init/enqueue-FIFO/entrain-oldest-segment/
+    accelerate-label-and-merge/advance-move-and-compact/extract+
+    insert done and pend roundtrips/merge-sweep-and-reinit/poll_full/
+    rcu_seq wrap arithmetic incl. the guard band; the seeded-LCG fuzz
+    600 steps × 5 pinned seeds over the legal op combos — the
+    CPU-hotplug merge sweep flow — all structural invariants: len ==
+    Σseglen, chain-walk == n_cbs, tail-boundary monotonicity ==
+    segment lengths, the WAIT⇒NEXT_READY invariant
+    rcu_segcblist.h:51-52) + clippy 0 + x86_64-unknown-none clean;
+    CRATE-ONLY (not payload-linked — no boot sanity per the
+    rbtree/llist precedent). NEXT: **M-B.21c** (the call_rcu enqueue
+    sequence — __call_rcu_common tree.c:3150+ for the reference config
+    minus the GP kick (call_rcu_core's qhimark heuristics = the
+    recorded seam) + the C-oracle differential tools/oracle/rcu — the
+    spinlock-oracle template, single-threaded so byte-exact state
+    dumps, the fuzz seeds replayed in C).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
