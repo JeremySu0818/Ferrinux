@@ -2361,6 +2361,38 @@
     addresses verified at boot by a payload consumer) → **f.4+**
     consumers (qnodes slowpath + vbq body). The M-B.15 window stays
     deferred (image-specific — open item (iv)). NEXT: **M-B.18f.2**.
+    **M-B.18f.2 (the .data..percpu section + the first per-cpu
+    variables) LANDED 2026-12-17** (evidence
+    docs/evidence/mb18f2-percpu-section-20261217/): link.ld `.data..
+    percpu` section (PERCPU_SECTION — vmlinux.lds.h:1127-1131;
+    placement vmlinux.lds.S:342 before .bss :363; page-aligned —
+    offset_in_page(__per_cpu_start)=0 percpu.c:2601) + `__per_cpu_
+    start`/`__per_cpu_end` (:1103/:1116 — the percpu.c:2822
+    static_size bounds) + the first per-cpu variables (the vmalloc
+    crate's VmapBlockQueue 40 B — vmalloc.c:2609-2619: lock 4 + pad 4
+    + free 16 + xarray 16 (xarray.h:300-305 — the PRIMITIVE deferred,
+    layout-only fields) + VfreeDeferred 40 B — :89-93: llist_head 8
+    (llist.h:56-58) + work_struct 32 (workqueue_types.h:16-23 —
+    deferred); the layouts HOST-TESTED (rust/vmalloc/tests/
+    percpu_var_tests.rs 3/3) + the payload templates (MB18F_*
+    #[link_section] zero-init — the C's empty DEFINE_PER_CPU). The
+    boot-level section check (mb18f_percpu_section_check — the
+    static_size precondition precursor percpu.c:2600/:2601 + the
+    template containment/alignment; UNCONDITIONAL — the reg ×4
+    exercise it). **Boot matrix ×8 ALL DIFF-PASS** (image
+    db7a836f…8b7, record mb18f2): reg ×4 strict + flag ×4
+    meminfo/zonemap; 0 panic markers; memory identity holds (2090844
+    + 5784 = 2096628 — the image-specific figures +4K/-4K from the
+    page-aligned section — §3.4 recorded divergence, hard checks
+    unaffected). **The link.ld pattern fix**: the first build swept
+    the percpu input sections into .data (`*(.data .data.*)` wildcard
+    matches the second `.`) — fixed to the baseline DATA_MAIN pattern
+    (vmlinux.lds.h:135 — `.data.[0-9a-zA-Z_]*` excludes
+    `.data..percpu`); the broken build (f888c99b…) superseded. nm:
+    `.data..percpu` PROGBITS 0x1095000 size 0x50=80 B; static_size=80.
+    The vbq loop BODY (:5542-5552) stays blocked on llist/workqueue/
+    xarray (f.4+ — recorded). NEXT: **M-B.18f.3** (the embed
+    first-chunk flow).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

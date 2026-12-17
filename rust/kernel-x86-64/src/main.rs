@@ -581,6 +581,34 @@ static mut MB20_VA_STATE: vmalloc::VmapAreaState<4> =
 // consumers :2063/:2512/:2970 — the later vmalloc units).
 static mut MB20_VMAP_INITIALIZED: bool = false;
 
+// M-B.18f.2: the first per-cpu variables — the vmalloc_init tail's
+// per-cpu state (design percpu-slice.md §7.3 f.2). The C counterparts:
+// DEFINE_PER_CPU(struct vmap_block_queue, vmap_block_queue)
+// (vmalloc.c:2634) + DEFINE_PER_CPU(struct vfree_deferred,
+// vfree_deferred) (:93) — EMPTY initializers (zero bytes); the payload
+// templates sit in the .data..percpu section (link.ld — __per_cpu_start/
+// __per_cpu_end, the percpu.c:2822 static_size bounds). The embed
+// first-chunk flow (M-B.18f.3) copies the section into each unit; the
+// vbq loop body (:5542-5552 — the semantic initializer) stays blocked
+// on the llist/workqueue/xarray primitives (recorded). The templates
+// are READ-ONLY (immutable static — the C's per-cpu variables are the
+// template image; the runtime instances live in the embedded chunk).
+#[link_section = ".data..percpu"]
+static MB18F_VMAP_BLOCK_QUEUE: vmalloc::VmapBlockQueue =
+    vmalloc::VmapBlockQueue::new();
+
+#[link_section = ".data..percpu"]
+static MB18F_VFREE_DEFERRED: vmalloc::VfreeDeferred =
+    vmalloc::VfreeDeferred::new();
+
+// The static_size bounds (percpu.c:2822 — __per_cpu_end -
+// __per_cpu_start; the M-B.18f.3 embed flow consumes them; page-aligned
+// start — percpu.c:2601).
+extern "C" {
+    static __per_cpu_start: u8;
+    static __per_cpu_end: u8;
+}
+
 /// M-B.11d-d: the ListSink seeding (the D21 reconciliation — the
 /// ListSink handoff). The boot free path's insert/delete events replay
 /// directly into the allocation model's lists (the mirror's ListLog
@@ -2260,6 +2288,51 @@ fn panic_model_vmalloc_init_fail(_err: slub::slab::SlabError) -> ! {
     halt_forever()
 }
 
+/// M-B.18f.2: the per-cpu-section fail-loud sentinel (the model-
+/// violation path — a zero / misaligned / content-mismatched section
+/// is a layout violation; the embed flow would BUG at percpu.c:2600).
+fn panic_model_percpu_section() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: percpu section invalid\n");
+    });
+    halt_forever()
+}
+
+/// M-B.18f.2: the per-cpu section sanity check — the static_size
+/// precondition precursor (percpu.c:2600 `PCPU_SETUP_BUG_ON(!ai->
+/// static_size)` under CONFIG_SMP + :2601 offset_in_page
+/// (__per_cpu_start)). The f.2 content pin: the section = the two
+/// templates (80 bytes — the layouts host-tested in
+/// rust/vmalloc/tests/percpu_var_tests.rs). Fail-loud: a zero/
+/// misaligned/mismatched section is a model violation (the embed flow
+/// f.3 would BUG). Runs UNCONDITIONALLY (the reg ×4 boots exercise it
+/// — silent success; the marker text is the differential catch).
+fn mb18f_percpu_section_check() {
+    // The extern statics are the linker-script address assignments
+    // (link.ld — __per_cpu_start/__per_cpu_end); the addr_of! reads
+    // are the M-B.5c geometry-symbol pattern (ferrinux_* — the same
+    // extern-block mechanism; addr_of! on a static is safe).
+    let start = core::ptr::addr_of!(__per_cpu_start) as u64;
+    let end = core::ptr::addr_of!(__per_cpu_end) as u64;
+    let static_size = end.wrapping_sub(start);
+    // The templates: both must lie within the section, 8-aligned (the
+    // C structs' natural alignment — qspinlock/list/pointer fields).
+    let q = core::ptr::addr_of!(MB18F_VMAP_BLOCK_QUEUE) as u64;
+    let d = core::ptr::addr_of!(MB18F_VFREE_DEFERRED) as u64;
+    if start & 0xFFF != 0
+        || static_size == 0
+        || static_size != 80
+        || q < start
+        || q >= end
+        || q & 7 != 0
+        || d < start
+        || d >= end
+        || d & 7 != 0
+    {
+        panic_model_percpu_section();
+    }
+}
+
 /// M-B.13e: the SLUB init chain over the seeded buddy model + the
 /// "SLUB:" banner (design §3.15). The zonelist derives from the zone
 /// model (the zones with memory, descending index — the payload's
@@ -3319,6 +3392,13 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // raw gating facts for the four setup.c reservation flows. Independent
     // of the meminfo flag (separate diagnostic gate).
     mb8_probe(zp);
+
+    // M-B.18f.2: the per-cpu section sanity check (design
+    // percpu-slice.md §7.3 f.2) — the static_size precondition
+    // precursor (percpu.c:2600/:2601). Unconditional (the reg ×4
+    // boots exercise it — silent success); the templates (the two
+    // .data..percpu statics) are the section's content.
+    mb18f_percpu_section_check();
 
     // Completion marker — harness artifact, NOT baseline protocol
     // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;

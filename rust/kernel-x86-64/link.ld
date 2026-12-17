@@ -61,11 +61,36 @@ SECTIONS
 	ferrinux_rodata_end = .;
 	ferrinux_data_start = .;
 	.data : {
-		*(.data .data.*)
+		/* The pattern mirrors the baseline DATA_MAIN
+		 * (include/asm-generic/vmlinux.lds.h:135 —
+		 * `.data.[0-9a-zA-Z_]*`): the character class EXCLUDES
+		 * `.data..percpu` (the second `.`), so the per-cpu input
+		 * sections are NOT swept into .data (the plain `.data.*`
+		 * wildcard would — caught on the first M-B.18f.2 build:
+		 * the templates landed in .data, the .data..percpu output
+		 * section stayed empty). */
+		*(.data .data.[0-9a-zA-Z_]*)
 		. = ALIGN(16);
 	}
 
 	ferrinux_data_end = .;
+
+	/* M-B.18f.2: the .data..percpu section (PERCPU_SECTION —
+	 * include/asm-generic/vmlinux.lds.h:1127-1131; placement between
+	 * the data sections and .bss — arch/x86/kernel/vmlinux.lds.S:342
+	 * vs .bss :363). __per_cpu_start (vmlinux.lds.h:1103) /
+	 * __per_cpu_end (:1116) — the percpu.c:2822 static_size bounds.
+	 * The section is page-aligned before its start (:1128 —
+	 * offset_in_page(__per_cpu_start) = 0 satisfies percpu.c:2601).
+	 * The hot/cacheline sub-sections (vmlinux.lds.h:1105-1114) are
+	 * absent — the payload has no hot per-cpu data yet (recorded). */
+	. = ALIGN(4096);
+	.data..percpu : {
+		__per_cpu_start = .;
+		*(.data..percpu)
+		. = ALIGN(16);
+		__per_cpu_end = .;
+	}
 
 	/* early boot page tables (6 pages = 24 KiB, 4096-aligned;
 	 * mirrors BOOT_INIT_PGT_SIZE = 6*4096, asm/boot.h:48).
