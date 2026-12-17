@@ -125,3 +125,19 @@ then copy log+meta here (and record the new conditions).
   holds, reserved 140K). The compressed layout preserves every M-B.5c
   content result. Reports:
   `docs/evidence/mb6-compressed-boot-20261217/meminfo-compare-m*.txt`.
+- `ferrinux-mb6c-uncomp-reg.log` (+ `.meta`) — **replacement-side**
+  capture, NOT a baseline reference (2026-12-17): M-B.6c **uncompressed**
+  regression image (sha256
+  `cf46cca31845d8e4c3572537fba9badde33e739da4adb9fd43605f2a47f02c8d`,
+  record `rust/dist/build-record-mb6c-uncompressed.json`; payload.bin
+  direct at 0x1000, no stub/piggy) under the **golden's exact
+  conditions**; verdict RAN-TO-END; strict **DIFF-PASS** (conditions
+  7/7, e820 9/9 + gaps 5/5, all 14 protocol lines byte-exact). The
+  M-B.6 pipeline changes did not perturb the uncompressed layout.
+  Report: `docs/evidence/mb6-compressed-boot-20261217/uncomp-reg-compare-report.txt`.
+- `ferrinux-mb6c-uncomp-flag-2048.log` (+ `.meta`) — **replacement-side**
+  differential capture, NOT a baseline reference (2026-12-17): the same
+  uncompressed image WITH the `ferrinux.meminfo` flag; verdict
+  RAN-TO-END; content parity **DIFF-PASS** (RAMDISK identical; format
+  identical; total 2096628K == 524157 pages both sides). Report:
+  `docs/evidence/mb6-compressed-boot-20261217/uncomp-flag-meminfo-m2048.txt`.

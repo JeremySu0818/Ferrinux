@@ -80,11 +80,35 @@ count unchanged, M-B.5c result preserved through the compressed layout).
   extra lines in run 1's capture — D5 assumption confirmed); the
   decompression chain is image-level round-trip exact; the gated
   meminfo content parity survives the layout change at all four matrix
-  configs.
+  configs; the UNCOMPRESSED regression layout still boots and stays
+  protocol-identical + content-parity (addendum below).
 - Does NOT prove: universal behavioral equivalence (finite tests);
   boot under non-QEMU loaders (no real BIOS/UEFI here — D1 scope);
-  the uncompressed layout (M-B.6b smoke DIFF-PASS only; a formal
-  uncompressed capture is optional future work).
+  byte-identical images across builds (banner timestamp — normalized
+  by comparison policy).
+
+## Addendum — formal uncompressed regression capture (same day)
+
+The M-B.6b uncompressed smoke was strict-DIFF-PASS only; this addendum
+lands the formal capture (recorded optional future work at M-B.6c
+close-out). Build: `cargo run -p xtask -- build --layout uncompressed
+--record build-record-mb6c-uncompressed.json --milestone
+M-B.6c-uncompressed-regression` — image sha256
+`cf46cca31845d8e4c3572537fba9badde33e739da4adb9fd43605f2a47f02c8d`
+(payload.bin direct at offset 0x1000; no stub/piggy; round-trip gate
+is compressed-layout-only by design). Two boots, both RAN-TO-END:
+
+| run | config | comparator | verdict |
+|-----|--------|------------|---------|
+| `ferrinux-mb6c-uncomp-reg` | 2048M, golden conditions | `compare_boot.py` strict (`uncomp-reg-compare-report.txt`) | **DIFF-PASS** (conditions 7/7 — correct `<tag>.log.meta` naming this time; e820 9/9 + gaps 5/5; all 14 protocol lines byte-exact) |
+| `ferrinux-mb6c-uncomp-flag-2048` | 2048M + `ferrinux.meminfo` | `check_meminfo.py` (`uncomp-flag-meminfo-m2048.txt`) | **DIFF-PASS** (RAMDISK identical; format identical; total 2096628K == 524157 pages both sides) |
+
+Goldens: `tests/golden/ferrinux-mb6c-uncomp-reg.log{,.meta}` +
+`-uncomp-flag-2048.log{,.meta}`; record copy:
+`build-record-mb6c-uncompressed.json` (this dir). Conclusion: the
+M-B.6 pipeline changes (relink, header patches, layout machinery) did
+not perturb the uncompressed regression layout — the layout flag
+selects genuinely independent image shapes, both verified.
 
 ## Defects found during this unit (transparency)
 

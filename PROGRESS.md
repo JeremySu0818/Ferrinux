@@ -89,9 +89,9 @@
      relocate_initrd branch; brk/setup_data/bios/snb reservations;
      zone-unavailable/Initmem emission with the zone unit.
   2. Image milestone (M-B.6) **DONE**: design note (M-B.6a) + pipeline
-     (M-B.6b) + formal verification (M-B.6c — DIFF-PASS ×5 boots,
-     compressed default). Remaining optional: formal uncompressed
-     capture for the evidence record.
+     (M-B.6b) + formal verification (M-B.6c — DIFF-PASS ×5 boots
+     compressed; addendum: formal uncompressed regression capture
+     DIFF-PASS ×2 legs). No open M-B.6 evidence gaps.
   3. Boot/memory slice (M-B.1..M-B.6) is complete. Next dependency-ready
      work per the recorded design notes: Phase 3.1 memory-slice remainders
      — zone/memmap unit (Initmem/zone-unavailable emission), initrd
@@ -947,9 +947,21 @@ Evidence classes: **diff-pass** (5 QEMU boots × comparator legs) +
   table + `--layout` + compressed pipeline description).
 - **Not claimed**: boot under non-QEMU loaders (no real BIOS/UEFI
   here — D1 scope); byte-identical images across builds (banner
-  timestamp is a per-build field — comparison policy normalizes);
-  formal uncompressed capture (M-B.6b smoke DIFF-PASS only — optional
-  future work).
+  timestamp is a per-build field — comparison policy normalizes).
+
+**M-B.6c addendum 2026-12-17: formal uncompressed regression capture
+LANDED** (the optional future work noted at close-out). Build
+`--layout uncompressed --record build-record-mb6c-uncompressed.json`
+(image `cf46cca3…02c8d`; payload.bin direct at 0x1000, no stub/piggy);
+2 boots both RAN-TO-END: strict protocol compare **DIFF-PASS**
+(conditions 7/7 — correct `<tag>.log.meta` naming; e820 9/9 + gaps 5/5;
+all 14 protocol lines byte-exact) + flagged content (2048)
+**DIFF-PASS** (total 2096628K == 524157 pages both sides). Goldens
+`tests/golden/ferrinux-mb6c-uncomp-{reg,flag-2048}.log{,.meta}`;
+reports + record copy in the mb6 evidence dir; evidence README
+addendum section. Conclusion: the M-B.6 pipeline changes did not
+perturb the uncompressed regression layout — the layout flag selects
+genuinely independent image shapes, both verified.
 
 ## Blockers / risks
 
