@@ -3042,6 +3042,80 @@ zonelist is derived from the payload's Mb9ZoneModel (the zones with
 memory, the baseline fallback order).
 (v) the boot-matrix evidence structure (the M-B.11d-d precedent).
 
+### 3.16 M-B.13f design analysis (2026-12-17) — the consumers + the deferred family
+
+**Scope** (design §3.12 item M-B.13f + the §3.13/§3.14 deferrals): the
+real consumers (`vfs_caches_init` — the dentry/inode/files/... caches;
+the KMEM_CACHE geometry + the allocation behavior) + the deferred
+family (the bulk-free APIs, kfree_nolock, the hotremove teardown, the
+rcu batching, slab_ksize) + the slab merging (SLAB_MERGE_DEFAULT=y).
+This is the LAST M-B.13 sub-unit (a-f) + the largest (the consumer
+surface + the deferred inventory).
+
+**The create/merge path (the consumer-facing API — NOT yet in the
+mirror)**: the slub crate has the boot/kmalloc creation (init_chain →
+`do_kmem_cache_create` geometry, src/boot.rs) + `kmem_cache_alloc`/
+`kmem_cache_free` (src/sheaf.rs/src/free.rs), but NO `kmem_cache_create`
+(the consumer API). The baseline path (line-verified):
+`__kmem_cache_create_args` (slab_common.c:318) → `create_cache` (:232)
+→ `find_mergeable` (:194 — the slab merging: reverse slab_caches walk,
+size ≤ s->size + SLAB_MERGE_SAME match + alignment-compatible +
+s->size - size < sizeof(void*)) → `slab_unmergeable` (:155 — slab_nomerge
+| SLAB_NEVER_MERGE | ctor | usersize | refcount < 0) → `do_kmem_cache_
+create` (slub.c:8815 — the geometry). The merging is the v7.3.9
+`kmem_cache_args` shape (args->ctor/usersize/align/use_freeptr_offset).
+
+**The consumers (`vfs_caches_init`, dcache.c:3561)**: filename_init /
+dcache_init / inode_init / files_init / files_maxfiles_init /
+dquot_cache_init / mnt_init / bdev_cache_init / chrdev_init. Each
+creates its cache via KMEM_CACHE(_USERCOPY) → `__kmem_cache_create_
+args`. The observable: the cache geometry (the object size → the slab
+order/objects via `calculate_sizes`/`calculate_order`) + the allocation
+behavior. The fs/ struct sizes (struct dentry/inode/files/...) are
+config-dependent (the reference defconfig).
+
+**The deferred family (src/free.rs:15-29)**: the BULK family
+(kmem_cache_free_bulk/slab_free_bulk/slab_free_freelist_hook/
+free_to_pcs_bulk/__free_to_pcs_batch + the alloc side alloc_from_pcs_
+bulk/__kmem_cache_alloc_bulk); kfree_nolock (slub.c:6935-6960 — the
+NOLOCK defer_free list); __pcs_flush_all_cpu/the hotremove teardown
+(slub.c:3076+); the rcu sheaf batching (rcu_free_sheaf/rcu_free);
+slab_ksize/__ksize.
+
+**The decomposition (the dependency order)**:
+- **M-B.13f.1 — the design analysis** (this section).
+- **M-B.13f.2 — the kmem_cache_create path**: `__kmem_cache_create_args`
+  + `create_cache` + `find_mergeable`/`slab_unmergeable` (the slab
+  merging) + the `kmem_cache_args` shape. The consumer-facing cache
+  creation API (the foundation for the consumers). The oracle
+  differential (the M-B.13d pattern — the frozen fragments + the mirror
+  byte-identical): the create path's geometry + the merge decisions.
+- **M-B.13f.3 — the consumers**: `vfs_caches_init` (the dentry/inode/
+  files/... caches — the KMEM_CACHE geometry at the reference
+  defconfig struct sizes). The cache geometry + the allocation
+  behavior; the slab merging's effect on the consumer caches (the
+  merged-cache observable).
+- **M-B.13f.4 — the deferred family**: the bulk-free APIs + kfree_nolock
+  + the hotremove teardown + the rcu batching + slab_ksize. The
+  consumer-facing batch APIs + the size-query surface.
+
+**The observable surface (the oracle differential — the M-B.13d
+pattern)**: the cache geometry (the object size → the order/objects),
+the merge decisions (find_mergeable), the allocation behavior (the
+object flow), the bulk-free paths. The frozen fragments (slab_common.c
++ slub.c + the fs/ cache creations) + the harness + the hand-derivations
++ the mirror byte-identical.
+
+**The open items (resolve per subunit)**: (i) the reference-defconfig
+struct sizes (struct dentry/inode/files/... — the consumer cache object
+sizes; the reference binary disassembly / the config-derived sizes);
+(ii) the slab merging's observability (the merged-cache list state —
+the N-record counterpart); (iii) the bulk-free family's corpus (the
+d.2 bulk scenarios — deferred at d.2, open item ix — land with f.4);
+(iv) the kfree_nolock/hotremove/rcu reachability (the consumer/out-of-
+slice inventory — the slice's reach); (v) the KMEM_CACHE_USERCOPY
+(hardened-usercopy — the usersize unmergeable branch).
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)

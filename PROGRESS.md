@@ -1421,8 +1421,22 @@
     docs/evidence/mb13e-boot-matrix-20261217/ (the summary + the 8 boot
     logs). **M-B.13e COMPLETE** (the payload SLUB integration + the boot
     matrix).
-    NEXT: M-B.13f (the consumers — vfs_caches_init + the bulk-free
-    family) — design §3.12/§3.15.
+    **M-B.13f DESIGN ANALYSIS LANDED 2026-12-17 (design §3.16)**: the
+    consumers (vfs_caches_init — the dentry/inode/files/... caches) +
+    the deferred family (the bulk-free APIs, kfree_nolock, the
+    hotremove teardown, the rcu batching, slab_ksize) + the slab merging
+    (SLAB_MERGE_DEFAULT=y). The create/merge path (the consumer API —
+    NOT yet in the mirror): __kmem_cache_create_args (slab_common.c:
+    318) → create_cache (:232) → find_mergeable (:194 — the merging) →
+    slab_unmergeable (:155) → do_kmem_cache_create (slub.c:8815). The
+    slub crate has the boot/kmalloc creation + kmem_cache_alloc/free but
+    NO kmem_cache_create. Decomposition: f.1 design (this), f.2 the
+    kmem_cache_create path (the foundation), f.3 the consumers
+    (vfs_caches_init), f.4 the deferred family. The open items: (i) the
+    reference-defconfig struct sizes; (ii) the slab merging observability;
+    (iii) the bulk-free corpus; (iv) the kfree_nolock/hotremove/rcu
+    reachability; (v) KMEM_CACHE_USERCOPY.
+    NEXT: M-B.13f.2 (the kmem_cache_create path) — design §3.16.
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
