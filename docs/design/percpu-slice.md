@@ -112,3 +112,96 @@ structure needs study before committing to a decomposition).
 - M-B.18f+: the runtime allocator integration (when the memblock/
   vmalloc + smp_processor_id infra exists) — the consumers further
   need the concurrency primitives (spinlock/xarray/workqueue).
+
+## 7. M-B.18f study (open item (i)) — the runtime allocator decomposition
+
+> The study of the 3397-LOC mm/percpu.c first-chunk path (frozen
+> v7.3.9). Findings line-verified against the frozen tree.
+
+### 7.1 The first-chunk flow (the EMBED path — the defconfig choice)
+
+setup_percpu.c:127-158: PCPU_FC_AUTO → `pcpu_need_numa()` (:59-76 —
+the CPU→node span; QEMU -smp 4 single node → FALSE) → **EMBED**
+(`pcpu_embed_first_chunk` :148; the PAGE fallback :157 — built
+(defconfig :1071-1072 both =y) but not chosen). The flow
+(percpu.c:3025-3133):
+
+1. `pcpu_build_alloc_info` (:3037 — M-B.18d LANDED).
+2. `size_sum = static + reserved + dyn`; `areas_size =
+   PFN_ALIGN(nr_groups * sizeof(void*))` (:3042-3043); `areas =
+   memblock_alloc(areas_size, SMP_CACHE_BYTES)` (:3045).
+3. Per group: `pcpu_fc_alloc(cpu, nr_units * unit_size, atom_size,
+   cpu_to_nd_fn)` (:3063) — **the EMBED FC = MEMBLOCK**
+   (`pcpu_fc_alloc` :2956-2985 — `memblock_alloc_from(size, align,
+   goal)` with goal = `__pa(MAX_DMA_ADDRESS)` :2959; the NUMA node
+   selection `memblock_alloc_try_nid` :2974 — single node → the
+   non-NUMA branch); `base = min(ptrs)` (:3072); `max_distance`
+   (:3076-3088 — the VMALLOC_TOTAL warning, inert here).
+4. Per unit: the unused unit (cpu_map == NR_CPUS) → `pcpu_fc_free`
+   whole (:3100-3103); else **`memcpy(ptr, __per_cpu_start,
+   static_size)`** (:3106 — the static percpu data copy) +
+   `pcpu_fc_free(ptr + size_sum, unit_size - size_sum)` (:3107 — the
+   unused tail).
+5. `base_offset = areas[group] - base` (:3111-3114 — the M-B.18b
+   formula's producer); the `pr_info "Embedded..."` (:3116-3118 — the
+   M-B.15 window, DEFERRED image-specific).
+6. `pcpu_setup_first_chunk(ai, base)` (:3120 → :2573-2742): the
+   sanity checks (:2598-2607 — **`PCPU_SETUP_BUG_ON(!ai->static_size)`
+   under CONFIG_SMP** :2600 + `offset_in_page(__per_cpu_start)`
+   :2601); the per-group/per-cpu `unit_map[cpu] = unit + i` /
+   `unit_off[cpu] = base_offset + i * unit_size` (:2649-2650 — the
+   M-B.18b formula); the low/high unit cpu tracking (:2652-2658); the
+   globals publication (:2670-2679); the chunk allocation
+   (:2710-2741 — `pcpu_alloc_first_chunk` :1351-1430 — the chunk
+   struct + alloc_map/bound_map/md_blocks via
+   `memblock_alloc_or_panic`; the reserved chunk + the first chunk;
+   `pcpu_base_addr = base` :2741 — **the delta producer**:
+   setup_percpu.c:163 `delta = pcpu_base_addr - __per_cpu_start`).
+
+### 7.2 The payload gaps (the findings)
+
+1. **The `.data..percpu` section**: the payload's link.ld has .text/
+   .bss only — NO percpu section; `__per_cpu_start`/`__per_cpu_end`
+   undefined → static_size = 0 → the SMP BUG_ON (:2600) fires. The
+   section infrastructure + content is a PREREQUISITE.
+2. **The content**: the static section holds the DEFINE_PER_CPU
+   variables. The first natural consumers: the vmalloc_init tail's
+   `vmap_block_queue` (vmalloc.c:2609-2633 + DEFINE_PER_CPU :2634) +
+   `vfree_deferred` (:89-93 + :93) — the vbq loop (:5542-5552) needs
+   per_cpu access to them (the access API — M-B.18e LANDED) + the
+   loop body also needs llist/workqueue/xarray (the DEFERRED
+   primitives — the loop BODY is blocked on them; the VARIABLES + the
+   section are not).
+3. **The memblock consumption**: the payload's memblock model has the
+   alloc primitives (M-B.7a — memblock_alloc_range_nid family); the
+   embed FC's memblock_alloc_from/try_nid + memblock_free map onto
+   them (the NUMA selection — single node → the non-NUMA branch).
+4. **The chunk struct** (pcpu_alloc_first_chunk :1351-1430): the
+   region computation + the maps — memblock-allocated; the model
+   lands it with the flow.
+
+### 7.3 The decomposition (M-B.18f sub-units — each one commit)
+
+- **f.1**: this study (the design-analysis deliverable).
+- **f.2**: the payload `.data..percpu` section infrastructure
+  (link.ld section + `__per_cpu_start`/`__per_cpu_end` symbols + the
+  static_size model) + the first per-cpu variables (vmap_block_queue
+  + vfree_deferred struct models — vmalloc.c:2609-2633/:89-93). The
+  section content satisfies the SMP static_size precondition; the
+  vbq loop BODY stays blocked on llist/workqueue/xarray (recorded).
+- **f.3**: the embed first-chunk flow (pcpu_embed_first_chunk
+  :3025-3133 + pcpu_setup_first_chunk :2573-2742 +
+  pcpu_alloc_first_chunk :1351-1430 — the memblock model consumption;
+  the delta/base_addr producer; the unit_map/unit_off finalization —
+  the M-B.18b/c pipeline's runtime completion). The host-testable
+  parts (the flow arithmetic) extend the M-B.18d/e pins; the
+  runtime allocation addresses are payload-context (the boot-level
+  verification: the per-cpu access from a payload consumer — the
+  empirical test).
+- **f.4+**: the consumers — the qspinlock MCS slowpath qnodes
+  (M-B.17b inc 2 — unblocked by f.3) + the vbq loop body (with
+  llist/workqueue/xarray).
+
+The M-B.15 percpu WINDOW/print stays DEFERRED (image-specific —
+open item (iv)); the runtime flow computes the same figures the
+window would print (the sizing→layout pipeline — host-tested).

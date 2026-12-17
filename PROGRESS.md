@@ -2332,6 +2332,35 @@
     runtime** (design percpu-slice.md — the unlock for the qspinlock
     MCS slowpath (M-B.17b inc 2) + the vmalloc per-cpu vbq/vfree loop
     (:5542-5551) + the xarray consumer).
+    **M-B.18f.1 (the per-cpu runtime allocator study) LANDED
+    2026-12-17** (docs/design/percpu-slice.md §7 — open item (i)
+    RESOLVED): the 3397-LOC mm/percpu.c first-chunk path decomposed;
+    findings line-verified against the frozen tree. (a) The EMBED
+    flow (the defconfig choice — PCPU_FC_AUTO + pcpu_need_numa
+    FALSE (setup_percpu.c:127-158, :59-76)): pcpu_build_alloc_info
+    (:3037 — M-B.18d landed) → areas memblock (:3042-3045) →
+    pcpu_fc_alloc = **MEMBLOCK** (pcpu_fc_alloc :2956-2985 —
+    memblock_alloc_from(size, align, goal __pa(MAX_DMA_ADDRESS)) —
+    the non-NUMA branch) → base=min (:3072) → per unit: memcpy
+    (__per_cpu_start → ptr) (:3106 — the static copy) + fc_free the
+    unused tail (:3107) → base_offset = areas[group]-base
+    (:3111-3114 — the M-B.18b formula producer) → pcpu_setup_first_
+    chunk (:2573-2742 — unit_map/unit_off :2649-2650, the globals
+    :2670-2679, the chunk alloc :2710-2741, pcpu_base_addr :2741 —
+    delta producer setup_percpu.c:163). (b) Payload gaps: link.ld
+    has NO .data..percpu section → static_size=0 → the SMP BUG_ON
+    (percpu.c:2600) — the section + first per-cpu variables are the
+    f.2 prerequisite; the memblock model can supply the FC allocs.
+    (c) Decomposition: **f.2** the section infra + first per-cpu
+    variables (vmap_block_queue vmalloc.c:2609-2619/:2634 +
+    vfree_deferred :89-93 — the vbq loop BODY :5542-5552 stays
+    blocked on llist/workqueue/xarray; the VARIABLES+section are
+    NOT) → **f.3** the embed first-chunk flow (embed :3025-3133 +
+    setup :2573-2742 + alloc_first_chunk :1351-1430; the host-
+    testable arithmetic extends the M-B.18d/e pins; the runtime
+    addresses verified at boot by a payload consumer) → **f.4+**
+    consumers (qnodes slowpath + vbq body). The M-B.15 window stays
+    deferred (image-specific — open item (iv)). NEXT: **M-B.18f.2**.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
