@@ -1279,8 +1279,16 @@
     alloc2 +0 — the kmalloc-512 sheaf retention across allocs). Both
     sides agree on the init state (cap 60, main_sz 0, spare N) + the
     refill_sheaf semantics (-ENOMEM underfill); the divergence is the
-    kmalloc-512 sheaf state across the two allocs. Dedicated trace =
-    the next unit (design §3.14 open item (xi)); kmalloc-128 joins the
+    kmalloc-512 sheaf state across the two allocs. Per-alloc trace
+    (d.3a-trace): both sides' alloc1 charge pulls 1 object from slab
+    2010 (2010 5→6), but the harness leaves the kmalloc-512 sheaf
+    holding 1 object (main=1) while the mirror leaves it empty
+    (main=0) → alloc2: harness pops the retained object (+0, 2010
+    stays 6), mirror refills (+1, 2010 6→7). The charge path is
+    identical (kmalloc_charge → slab_alloc_node → the k512 slow path
+    — NO_RECURSE blocks the nested alloc_empty_sheaf); the divergence
+    is the k512 slow-path sheaf retention. Dedicated trace = the next
+    unit (design §3.14 open item (xi)); kmalloc-128 joins the
     corpus when the trace lands the fix. BATTERY: slub 97 tests green,
     buddy 118 green, no_std clean, clippy slub 0, check --all-targets
     clean; run.sh END-TO-END DIFF-PASS (252 dump lines / 4 scenarios).
