@@ -1880,13 +1880,27 @@
     — + the full sizing→layout→access pipeline) + clippy clean. The
     per-cpu layout pipeline is now complete: sizing (M-B.18d) →
     groups/offsets (M-B.18b) → access (M-B.18c).
-    NEXT: the allocator internals (pcpu_embed_first_chunk — the actual
-    allocation + chunk/slot management + the delta/base_addr producer;
-    a major sub-slice, design percpu-slice.md open item (i) — the
-    3397-LOC structure needs study) + the consumer integration (the
-    qspinlock slowpath qnodes / vmalloc_init vbq — gated on the
-    allocator producing the per-cpu area). The percpu boot WINDOW
-    remains deferred (design §3.18 — image-specific).
+    **M-B.18e (the consumer-facing ACCESS API) LANDED 2026-12-17**:
+    rust/percpu `per_cpu_ptr(ptr, cpu)` = ptr + per_cpu_offset(cpu) +
+    `this_cpu_ptr(ptr, delta, current_cpu)` (the qspinlock slowpath
+    qnodes + vmalloc_init vbq access API). 11 host unit tests PASS (the
+    address computation) + clippy clean. **The per-cpu slice's
+    host-testable modelable content is COMPLETE**: the full pipeline
+    sizing (M-B.18d) → groups/offsets (M-B.18b) → access offset
+    (M-B.18c) → access API (M-B.18e), reproducing the M-B.15 §3.18
+    golden figures. The remaining per-cpu pieces (pcpu_embed_first_chunk
+    real allocation + chunk/slot management + delta/base_addr producer)
+    are RUNTIME (need the real allocation addresses — not host-testable
+    in the crate, design percpu-slice.md open item (i)); the consumers
+    further need the concurrency primitives (spinlock/xarray/workqueue)
+    + smp_processor_id.
+    NEXT: the next dependency-ready unit — assessed against the
+    dependency web: the vmalloc_init unlock's other pieces (kmalloc_objs
+    / rbtree / xarray — the data-structure/SLUB primitives) or the
+    concurrency primitives; the qspinlock slowpath (M-B.17b increment 2)
+    needs the runtime per-cpu (smp_processor_id + node allocation) + the
+    MCS queuing. The percpu boot WINDOW remains deferred (design §3.18 —
+    image-specific).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

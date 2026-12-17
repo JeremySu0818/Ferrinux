@@ -100,5 +100,15 @@ structure needs study before committing to a decomposition).
   `build_alloc_info`; 10 tests; reproduces the M-B.15 §3.18 golden
   figures — size_sum 217088 = 53 pages, dyn 31976, upa 4, unit_size
   524288 — + the full sizing→layout→access pipeline).
-- M-B.18e+: the allocator internals (pcpu_embed_first_chunk, the
-  chunk/slot management) — refined after open item (i).
+- M-B.18e: the consumer-facing ACCESS API (per_cpu_ptr / this_cpu_ptr
+  — the qspinlock slowpath qnodes + vmalloc_init vbq access).
+  **LANDED** (rust/percpu; 11 tests — the address computation).
+  **The per-cpu slice's host-testable modelable content is COMPLETE**
+  (sizing → groups/offsets → access offset → access API). The
+  remaining pieces — pcpu_embed_first_chunk's real allocation +
+  chunk/slot management + the delta/base_addr producer — are RUNTIME
+  (need the real allocation addresses; not host-testable in the crate,
+  open item (i)).
+- M-B.18f+: the runtime allocator integration (when the memblock/
+  vmalloc + smp_processor_id infra exists) — the consumers further
+  need the concurrency primitives (spinlock/xarray/workqueue).

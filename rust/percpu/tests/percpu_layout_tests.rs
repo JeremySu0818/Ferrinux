@@ -142,3 +142,22 @@ fn sizing_feeds_layout_pipeline() {
     }
     assert!(layout.offsets_consistent(4));
 }
+
+#[test]
+fn per_cpu_ptr_address_computation() {
+    // The consumer-facing access API: per_cpu_ptr(ptr, cpu) =
+    // ptr + delta + unit_off[cpu]; this_cpu_ptr = per_cpu_ptr(current).
+    let group_map = [0u32; 4];
+    let layout = PerCpuLayout::compute(&group_map, 4, UPA, UNIT_SIZE);
+    let delta = 0xffff_8000_0000_0000u64; // a sample delta.
+    let base = 0x1000 as *const u8; // a dummy per-cpu base pointer.
+    unsafe {
+        for cpu in 0..4u32 {
+            let p = layout.per_cpu_ptr(base, delta, cpu);
+            assert_eq!(p as u64, 0x1000 + delta + u64::from(cpu) * UNIT_SIZE);
+        }
+        // this_cpu_ptr(2) == per_cpu_ptr(2).
+        let p = layout.this_cpu_ptr(base, delta, 2);
+        assert_eq!(p as u64, 0x1000 + delta + 2 * UNIT_SIZE);
+    }
+}

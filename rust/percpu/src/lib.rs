@@ -160,6 +160,44 @@ impl PerCpuLayout {
     pub fn per_cpu_offset(&self, delta: u64, cpu: u32) -> u64 {
         delta + self.unit_off[cpu as usize]
     }
+
+    /// `per_cpu_ptr(ptr, cpu)` = `ptr + per_cpu_offset(cpu)` — the
+    /// per-cpu pointer for a cpu (the consumer-facing access API; the
+    /// qspinlock slowpath qnodes + vmalloc_init vbq use it).
+    ///
+    /// # Safety
+    ///
+    /// `ptr` must be a valid per-cpu base pointer (in the
+    /// `__per_cpu_start`..`__per_cpu_end` static area); the result is
+    /// that cpu's instance, used per the kernel's per-cpu access rules.
+    /// The arithmetic is pointer + offset (no dereference here).
+    pub unsafe fn per_cpu_ptr<T>(
+        &self,
+        ptr: *const T,
+        delta: u64,
+        cpu: u32,
+    ) -> *const T {
+        (ptr as u64 + self.per_cpu_offset(delta, cpu)) as *const T
+    }
+
+    /// `this_cpu_ptr(ptr)` = `per_cpu_ptr(ptr, smp_processor_id())` —
+    /// the current cpu's instance. `current_cpu` is the
+    /// smp_processor_id (a runtime value; a parameter here for the host
+    /// model — the baseline reads the current cpu from the gs segment /
+    /// per-cpu offset, arch/x86 percpu access).
+    ///
+    /// # Safety
+    ///
+    /// As [`PerCpuLayout::per_cpu_ptr`]; `current_cpu` must be a
+    /// possible cpu (< nr_cpus).
+    pub unsafe fn this_cpu_ptr<T>(
+        &self,
+        ptr: *const T,
+        delta: u64,
+        current_cpu: u32,
+    ) -> *const T {
+        self.per_cpu_ptr(ptr, delta, current_cpu)
+    }
 }
 
 // ---------------------------------------------------------------------------
