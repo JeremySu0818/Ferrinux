@@ -2262,6 +2262,47 @@
     NEXT: **M-B.20e.2 the oracle leg** (the wrapper family + the list
     inlines extraction + the coalescing corpus + the mirror dump — the
     M-B.20d pattern extended; then f (payload + matrix)).
+    **M-B.20e.2 (the va-wrapper oracle leg) LANDED 2026-12-17**:
+    tools/oracle/va-wrapper/ (the rbtree-aug pattern extended — the
+    extraction set grows to list.h + vmalloc.c) — **DIFF-PASS: 670
+    dump lines identical** (evidence docs/evidence/mb20e-va-wrapper-
+    20261217/; run log: gcc 16.2.1 / cargo 1.99.1 / ref d88db0afbbce).
+    generate_oracle.py: **68 frozen fragments** (the rbtree-aug set +
+    the list.h inlines INIT_LIST_HEAD :51-55/__list_add :165-176/
+    list_add :189-193/__list_del :239-243/__list_del_entry :259-265/
+    list_del_init :331-335/list_entry :647-648 + the vmalloc.c wrapper
+    family find_va_links :1198-1243 … vmap_init_free_space :5407-5447
+    + the MAX instantiation vmalloc.c:1086-1087 — the generator's CALL
+    mode; provenance sha256 per fragment; the four occurrence
+    selections recorded). The harness: the env stubs (the three WARN
+    shapes — each records its own counter) + the mirrors (vmap_area
+    with the FULL list field; vm_struct next/addr/size — the vmlist
+    chain) + the corpus state BEFORE the generated include (the
+    fragments reference kmem_cache_*/vmlist/the globals); the fragment
+    dependency order load-bearing. The id spaces identical by
+    construction (the C pool bump + LIFO free stack ≡ the Rust
+    VmapAreaState — the dump's id columns compare directly). Corpus:
+    11 scenarios (9 hand + 2 LCG) — the hand family EVERY expected
+    structure HAND-DERIVED (merge-backward/forward-only/both-sides/
+    overlap-warn/unlink-flow/free-space-single/gaps/dirty/merge-chain
+    — the id-lifecycle walk: the free-stack pops make the merge
+    targets id 1 repeatedly); the LCG family = A + I pairs only (the
+    predictable bump ids — the merge/unlink dynamics are the hand
+    family's — recorded); the sparse grid makes overlaps possible and
+    VALID (the WARN path ×N in the randomized family — the W counters
+    cumulative). The invariants (both sides, every op): the
+    red-black suite + subtree_max + the LIST ≡ TREE IN-ORDER (the
+    address-sort consistency — derived). The crate addition: the
+    public unlink_va/unlink_va_augment wrappers (the C's :1335-1345
+    inlines — the U op). **The Rust side matched byte-for-byte on the
+    first full run** (the harness bring-up bugs — rebuild_linked's
+    rb_first start, the fragment order, the state placement,
+    ULONG_MAX — recorded in the tool README; the M-B.20e.1 algorithm
+    transcriptions needed no change). Battery: vmalloc 8 + 9 + dump 1;
+    rbtree 17 + dump 1; clippy 0. NEXT: **M-B.20f the payload
+    integration** (mb20 after mb19b — vmap_init_free_space +
+    vmap_initialized = true :5578 + the boot matrix ×8; the layering
+    residual trigger: the boot-gated easy path).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

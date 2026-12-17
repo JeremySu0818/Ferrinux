@@ -1,0 +1,249 @@
+# M-B.20e va-wrapper oracle corpus — 2026-12-17
+#
+# Grammar (BOTH sides parse this file; the C harness oracle_main.c is
+# authoritative for the semantics):
+#   S <name> <family>   scenario header (the state RESETS on S — both
+#                       sides; the rbtree-aug precedent)
+#   A <start> <end>     alloc (the kmem_cache_zalloc model: the free
+#                       stack first, then the bump — the id = the pool
+#                       order; the C's zeroed-object state)
+#   I <id>              insert_vmap_area_augment (the target must be
+#                       unlinked — the corpus discipline; fail-loud)
+#   M <id>              merge_or_add_vmap_area_augment (the target
+#                       must be unlinked)
+#   U <id>              unlink_va_augment (the target must be linked)
+#   B <addr> <size>     append a busy area to the vmlist input
+#   F                   vmap_init_free_space (the vmlist chain rebuild
+#                       + the flow)
+#   D                   dump the full state
+#
+# Dump lines (emitted by D; both sides byte-identical):
+#   D <id> <va_start> <va_end> <size> <R|B> <subtree_max>   the tree
+#     in-order (rb_first/rb_next)
+#   L <id1>,<id2>,...| -   the list walk (head→tail — the C's
+#     list_for_each_entry order; the ids = the pool order — the C and
+#     Rust id spaces identical by construction)
+#   W <overlap> <unlink_empty> <zalloc>   the WARN counters (the zalloc
+#     counter: the harness's zalloc never fails — fail-loud overflow —
+#     ≡ 0 by construction; the Rust side has no counter — the fail-loud
+#     panic — the dump matches by construction, recorded)
+#   V <n>:<idx:size,...>| -   the vmlist input state
+#
+# Invariants (checked after EVERY op on BOTH sides — violation = loud
+# abort/panic): the red-black suite (root black + no red-red + uniform
+# black height + BST va_start strictly increasing) + subtree_max ==
+# max(size, children's subtrees) + the LIST ≡ TREE IN-ORDER (the
+# address-sort consistency — derived: the merge extends a sibling in
+# place (both orders preserved), the unlink removes from both).
+#
+# Hand family — every expected structure HAND-DERIVED from the frozen C
+# first (the M-B.7c discipline; derivations in README.md). The LCG
+# family (gen_corpus.py): A + I sequences (the predictable bump ids —
+# no free-stack pops: the merges would make the A id unpredictable to
+# the generator; the merge/unlink dynamics are the hand family's
+# derivations — recorded).
+
+S merge-backward hand
+A 10 20
+I 0
+A 20 25
+M 1
+D
+
+S merge-forward-only hand
+A 10 12
+I 0
+A 20 30
+I 1
+A 15 20
+M 2
+D
+
+S merge-both-sides hand
+A 5 8
+I 0
+A 10 20
+I 1
+A 25 30
+I 2
+A 20 25
+M 3
+D
+
+S overlap-warn hand
+A 10 20
+I 0
+A 12 15
+M 1
+D
+A 13 16
+I 2
+D
+
+S unlink-flow hand
+A 10 20
+I 0
+A 5 8
+I 1
+A 25 30
+I 2
+D
+U 1
+D
+U 0
+D
+
+S free-space-single hand
+F
+D
+
+S free-space-gaps hand
+B 4096 8192
+F
+D
+
+S free-space-dirty hand
+F
+B 4096 8192
+F
+D
+
+S merge-chain hand
+A 10 20
+I 0
+A 20 30
+M 1
+D
+A 30 40
+M 1
+D
+A 5 10
+M 1
+D
+A 40 45
+I 1
+D
+U 1
+D
+S r1-lcg-inserts-16 lcg
+A 7144 8168
+I 0
+D
+A 8168 8680
+I 1
+D
+A 17384 18408
+I 2
+D
+A 10216 10728
+I 3
+D
+A 3048 4072
+I 4
+D
+A 8168 8680
+I 5
+D
+A 1000 2024
+I 6
+D
+A 6120 6632
+I 7
+D
+A 11240 12264
+I 8
+D
+A 12264 12776
+I 9
+D
+A 5096 6120
+I 10
+D
+A 6120 6632
+I 11
+D
+A 3048 4072
+I 12
+D
+A 4072 4584
+I 13
+D
+A 17384 18408
+I 14
+D
+A 14312 14824
+I 15
+D
+S r2-lcg-inserts-24 lcg
+A 7144 8168
+I 0
+D
+A 8168 8680
+I 1
+D
+A 17384 18408
+I 2
+D
+A 10216 10728
+I 3
+D
+A 3048 4072
+I 4
+D
+A 8168 8680
+I 5
+D
+A 1000 2024
+I 6
+D
+A 6120 6632
+I 7
+D
+A 11240 12264
+I 8
+D
+A 12264 12776
+I 9
+D
+A 5096 6120
+I 10
+D
+A 6120 6632
+I 11
+D
+A 3048 4072
+I 12
+D
+A 4072 4584
+I 13
+D
+A 17384 18408
+I 14
+D
+A 14312 14824
+I 15
+D
+A 11240 12264
+I 16
+D
+A 4072 4584
+I 17
+D
+A 13288 14312
+I 18
+D
+A 6120 6632
+I 19
+D
+A 15336 16360
+I 20
+D
+A 16360 16872
+I 21
+D
+A 9192 10216
+I 22
+D
+A 10216 10728
+I 23
+D

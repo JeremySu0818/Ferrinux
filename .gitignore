@@ -43,6 +43,7 @@ tests/logs/
 tools/oracle/e820/out/
 tools/oracle/initrd-relocate/out/
 tools/oracle/rbtree-aug/out/
+tools/oracle/va-wrapper/out/
 tools/oracle/reservation-flows/out/
 tools/oracle/zone-memmap/out/
 tools/oracle/buddy-free/out/

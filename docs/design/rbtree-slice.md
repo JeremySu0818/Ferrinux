@@ -160,7 +160,11 @@ the free_vmap_area_list pairing) — the vmalloc crate's `head_init`
 sentinel precedent is INSUFFICIENT for coalescing (real self-linking
 needed) → M-B.20e decides the list model scope (a minimal
 self-linking list_head in the vmalloc/rbtree crate vs the sentinel +
-the sibling index). (ii) The oracle corpus shape for the augmented
+the sibling index). **RESOLVED at M-B.20e.1**: the minimal
+self-linking list in the vmalloc crate (the LIST_HEAD = u32::MAX
+sentinel + the area-id list nodes — the kernel list.h semantics;
+the C-oracle differential at M-B.20e.2 verified the coalescing
+against the frozen list inlines). (ii) The oracle corpus shape for the augmented
 propagate (the random-sequence invariants vs the hand-built trees —
 the M-B.11c-c D22 two-family precedent). **RESOLVED at M-B.20d**:
 the two families — 7 hand-derived scenarios (the worked example +

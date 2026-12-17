@@ -773,9 +773,20 @@ impl<const CAP: usize> VmapAreaState<CAP> {
         self.list_add(id, list_head);
     }
 
+    /// `unlink_va` (:1335-1339 — the non-augmented) +
+    /// `unlink_va_augment` (:1341-1345 — the augmented; the corpus's
+    /// U op).
+    pub fn unlink_va(&mut self, id: u32) {
+        self.unlink_va_internal(id, false);
+    }
+
+    pub fn unlink_va_augment(&mut self, id: u32) {
+        self.unlink_va_internal(id, true);
+    }
+
     /// `__unlink_va` (:1319-1333 — the WARN_ON empty guard + the
     /// erase + the list_del_init :1331 + the RB_CLEAR_NODE :1332).
-    fn unlink_va(&mut self, id: u32, augment: bool) {
+    fn unlink_va_internal(&mut self, id: u32, augment: bool) {
         if self.tree.is_empty_node(id) {
             // WARN_ON(RB_EMPTY_NODE) (:1322-1323) — record + the C's
             // early return.
@@ -836,7 +847,7 @@ impl<const CAP: usize> VmapAreaState<CAP> {
                     // free).
                     let va_end = self.areas[va as usize].va_end;
                     if merged {
-                        self.unlink_va(va, augment); // :1521-1522
+                        self.unlink_va_internal(va, augment); // :1521-1522
                     }
                     self.areas[sibling2 as usize].va_end = va_end; // :1524
                     self.sync_scalar(sibling2);
