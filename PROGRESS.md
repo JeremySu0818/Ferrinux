@@ -2217,6 +2217,51 @@
     augment + vmap_init_free_space — open item (i) the list model
     decides: the real self-linking list_head vs the sentinel + the
     sibling index; the coalescing corpus + the oracle leg).
+    **M-B.20e.1 (the list model + the vmap_area wrapper family)
+    LANDED 2026-12-17**: **OPEN ITEM (i) RESOLVED — the list model**:
+    the minimal self-linking list (the kernel list.h semantics —
+    __list_add :165-176 / list_add :189-193 / list_del_init :331-335 /
+    INIT_LIST_HEAD self-link) over the id space — the LIST_HEAD
+    sentinel = u32::MAX (distinct from every area id; the C's `next !=
+    head` comparisons :1490/:1511); the area list nodes identified by
+    the vmap_area id (the list_entry/container_of bijection); the
+    __link_va head computation (:1272-1276 — left slot → the parent's
+    list->prev; right → the parent; root → the caller's head) → the
+    list ends up ASCENDING by va_start ("Address-sort this list"
+    :1299 — derived + pinned VM3). The wrapper family transcribed
+    (vmalloc.c): find_va_links :1198-1243 (the RANGE comparison —
+    va_end <= va_start → left / va_start >= va_end → right / overlap →
+    WARN + NULL; the from-slot variant), get_va_next_sibling :1245-
+    1261, __link_va :1263-1301, __unlink_va :1319-1333, __merge_or_add
+    :1458-1540 (the forward :1490-1502 / backward :1511-1533
+    coalescing + the insert), merge_or_add_vmap_area{,_augment}
+    :1542-1558, insert_vmap_area{,_augment} :1416-1445,
+    augment_tree_propagate_from :1401-1414 (the DEBUG check
+    compile-dead), vmap_init_free_space :5407-5447 (the vmlist gap loop
+    + the final-gap branch — the parameter lands the full mechanism;
+    the payload passes empty — design §5). The representation
+    decisions recorded: subtree_max_size lives in the augment store
+    (the callbacks sole writers — no payload-field duplication); the
+    MAX scalar mirror (va_size :1071-1074 — sync at alloc + the merge
+    field changes — the complete set for the family); kmem_cache_free
+    = the LIFO free stack (the slub per-cpu reduction); the WARN
+    outcomes RECORDED (the overlap counter + the unlink-empty guard —
+    the C's control flow faithful); the zalloc exhaustion fail-loud
+    (design §5 corpus-unreachable). Pins VM1-VM9 (hand-derived FIRST —
+    the list order, the coalescing directions, the subtree values incl.
+    the propagate-stops-at-root leaf persistence): the find_va_links
+    placement/boundaries/overlap / the sibling slots / the list order +
+    the head sentinels / the forward-only / backward-only / BOTH-sides
+    coalescing (+ the unlink self-link + rb-clear) / the free-space
+    single insert + the gap mechanism / the augment consistency + the
+    non-augmented path / the WARN records. Battery: vmalloc **8 + 9
+    ALL FIRST-RUN PASS**; rbtree 17 unaffected; clippy vmalloc 0 (the
+    bool_assert trap fixed); no_std compiles; payload check clean (the
+    rbtree dep joins the graph). Module header: the vmap_init_free_space
+    deferral note updated (LANDED; vmap_initialized/shrinker remain).
+    NEXT: **M-B.20e.2 the oracle leg** (the wrapper family + the list
+    inlines extraction + the coalescing corpus + the mirror dump — the
+    M-B.20d pattern extended; then f (payload + matrix)).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

@@ -64,6 +64,7 @@ name = "vmalloc"
 version = "0.0.0"
 dependencies = [
  "buddy",
+ "rbtree",
  "slub",
  "spinlock",
 ]

@@ -17,3 +17,7 @@ bench = false
 buddy = { path = "../buddy" }
 slub = { path = "../slub" }
 spinlock = { path = "../spinlock" }
+# M-B.20e: the vmap_area wrapper family (find_va_links/__link_va/
+# __merge_or_add/insert_vmap_area_augment) composes the rbtree core +
+# the augmented layer (M-B.20b/c) — the free-space unlock.
+rbtree = { path = "../rbtree" }
