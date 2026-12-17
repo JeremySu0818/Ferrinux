@@ -12,7 +12,8 @@
 //! Every item cites the frozen baseline (v7.3.9 `d88db0afbbce`).
 
 use crate::geometry::{
-    calculate_order, get_order, KmemCacheOrderObjects, OrderConfig, PAGE_SIZE,
+    calculate_order, fls, get_order, KmemCacheOrderObjects, OrderConfig,
+    PAGE_SIZE,
 };
 use crate::kmalloc::kmalloc_size_roundup;
 
@@ -200,7 +201,11 @@ impl core::fmt::Debug for KmemCacheArgs {
 /// unset), `red_left_pad` (SLAB_RED_ZONE off), `useroffset`/`usersize`
 /// (usercopy — out of scope), `remote_node_defrag_ratio` (NUMA
 /// single-node).
-#[derive(Debug)]
+/// The Copy derive (M-B.13c.2): every field is Copy; the alloc path
+/// snapshots the geometry (`*registry.get(id)`) before the charging
+/// recursion takes `&mut SlubState` (the field-borrow escape — the
+/// recorded c.2 decision).
+#[derive(Debug, Clone, Copy)]
 pub struct KmemCache {
     /// `flags` (slab_flags_t — the cache flag word).
     pub flags: SlabFlags,
@@ -225,6 +230,11 @@ pub struct KmemCache {
     pub allocflags: u32,
     /// `sheaf_capacity` — the per-CPU sheaf capacity.
     pub sheaf_capacity: u32,
+    /// `min_partial` (slub.c:8861-8862 — the per-cache partial-list
+    /// floor: `max(MIN_PARTIAL, min(MAX_PARTIAL, ilog2(s->size) / 2))`;
+    /// the `do_kmem_cache_create` computation — the c.4 init chain
+    /// wires the call; the alloc/free paths read it).
+    pub min_partial: u32,
     /// `name` — the cache name (display; the sysfs name).
     pub name: &'static str,
 }
@@ -248,6 +258,7 @@ impl KmemCache {
             min: KmemCacheOrderObjects { x: 0 },
             allocflags: 0,
             sheaf_capacity: 0,
+            min_partial: 0,
             name: "",
         }
     }
@@ -340,6 +351,41 @@ pub fn calculate_sheaf_capacity(s: &KmemCache, args: &KmemCacheArgs) -> u32 {
     capacity = (size - SLAB_SHEAF_OBJECTS_OFFSET) / SIZEOF_VOID_P;
     // 5. the explicit-request floor.
     capacity.max(args.sheaf_capacity)
+}
+
+// ---------------------------------------------------------------------------
+// calculate_min_partial (the per-cache partial-list floor).
+// ---------------------------------------------------------------------------
+
+/// `MIN_PARTIAL` (slub.c:278 — SLUB_TINY unset → 5).
+pub const MIN_PARTIAL: u32 = 5;
+/// `MAX_PARTIAL` (slub.c:285 — SLUB_TINY unset → 10).
+pub const MAX_PARTIAL: u32 = 10;
+
+/// The per-cache `min_partial` computation (slub.c:8858-8862 —
+/// `do_kmem_cache_create`: "The larger the object size is, the more
+/// slabs we want on the partial list to avoid pounding the page
+/// allocator excessively"):
+///
+/// ```text
+/// s->min_partial = min_t(unsigned long, MAX_PARTIAL, ilog2(s->size) / 2);
+/// s->min_partial = max_t(unsigned long, MIN_PARTIAL, s->min_partial);
+/// ```
+///
+/// `ilog2(x)` = the floor log2 = `fls(x) - 1` for x >= 1 (the geometry
+/// `fls`; every slice cache size >= 8). The creation-path call site is
+/// the c.4 init-chain wiring; the alloc/free paths read the field.
+pub const fn calculate_min_partial(size: u32) -> u32 {
+    // ilog2(size) / 2 (the C integer division — floor).
+    let half = (fls(size) - 1) / 2;
+    // min(MAX_PARTIAL, ...)
+    let capped = if half < MAX_PARTIAL { half } else { MAX_PARTIAL };
+    // max(MIN_PARTIAL, ...)
+    if capped < MIN_PARTIAL {
+        MIN_PARTIAL
+    } else {
+        capped
+    }
 }
 
 // ---------------------------------------------------------------------------

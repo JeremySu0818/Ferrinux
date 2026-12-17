@@ -2441,7 +2441,11 @@ per-subunit implementation does the detailed chain reconstruction
 
 **Status: analysis LANDED; M-B.13c.1 (the slab allocation core)
 LANDED 2026-12-17 — `src/gfp.rs` + `src/slab.rs` + the 16 pins
-(G1-G2/A1/S1-S3/R1/N1/V1/AL1-AL3/F1-F2/FR1/X1); c.2-c.4 pending.**
+(G1-G2/A1/S1-S3/R1/N1/V1/AL1-AL3/F1-F2/FR1/X1); M-B.13c.2 (the sheaf
+layer + the alloc path + the free core the alloc path calls) LANDED
+2026-12-17 — `src/sheaf.rs` + the 12 pins (SH1-SH12); the c.2/c.3
+decomposition REFINED (the leaf dependency circular — the flush/free
+core merged into c.2; c.3 = the pcs-level free path); c.3-c.4 pending.**
 The decomposition below is the derived dependency order (the M-B.13a
 pattern). The full object-flow reconstruction from the frozen baseline
 (v7.3.9 `d88db0afbbce`):

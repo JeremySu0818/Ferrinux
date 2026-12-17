@@ -951,12 +951,83 @@
     one hand-derivation arithmetic slip (0x1000 << 12 = 0x1000000, not
     0x10000000 — the mirror right, the pin corrected); the insert
     count-increment bug caught by S1 pre-run. no_std + clippy 0; buddy
-    118 + oracle 260/558 unaffected. NEXT: M-B.13c.2 — the sheaf layer
-    + the alloc path (sheaf structs + per-CPU sheaves ×possible-cpus +
-    barn + init_percpu_sheaves + alloc_from_pcs + __pcs_replace_empty_
-    main + refill_sheaf/refill_objects + get_from_partial +
-    slab_alloc_node/___slab_alloc + alloc_empty_sheaf kmalloc charging +
-    early_kmem_cache_node_alloc).
+    118 + oracle 260/558 unaffected.
+    M-B.13c.2 SHEAF LAYER + ALLOC PATH + FREE CORE LANDED 2026-12-17
+    (src/sheaf.rs + the c.1 extensions): the decomposition refinement
+    (source-analysis-derived — the c.2/c.3 leaf dependency CIRCULAR:
+    the alloc refill-failure flush → __kmem_cache_free_bulk/
+    __slab_free (free core) while the free __pcs_install_empty_sheaf →
+    alloc_empty_sheaf/refill_sheaf (alloc side) — a unit must be
+    dependency-closed): c.2 = the sheaf layer + the alloc path + the
+    FREE CORE the alloc path calls; c.3 = the pcs-level free path
+    (kmem_cache_free entry + slab_free/free_to_pcs/can_free_to_pcs +
+    __pcs_replace_full_main + __pcs_install_empty_sheaf + the flush
+    family + the bulk-free entries). LANDED: the constants (NR_POSSIBLE_
+    CPUS 4 golden, SHEAF_CAP 64, SHEAF_POOL_CAP 320, MAX_FULL/EMPTY_
+    SHEAVES 10/10, SHEAF_NONE/SHEAF_BOOTSTRAP sentinels, the GFP masks
+    RECLAIM/CONSTRAINT/SLAB_BUG/OBJCGS_CLEAR, GFP_KERNEL/GFP_NOWAIT,
+    the SLAB_ALLOC_NEW_SLAB/NO_RECURSE/NO_OBJ_EXT set); Sheaf +
+    SheafPool (the slot abstraction of the kmalloc'd sheaf memory —
+    the charging path is the observable accounting; the __GFP_ZERO →
+    zero-by-construction); PerCpuSheaves/CacheSheaves (the local_
+    trylock discipline outcome-inert single-threaded — recorded; the
+    BSP = cpu 0); Barn (the array tail = the list head LIFO —
+    list_add/list_first_entry pair; the allocated flag = the barn-NULL
+    back-off state); KmallocSheafMaps (the c.4 population) +
+    kmalloc_type_decode (DMA → Dma; RECLAIMABLE → Reclaim; else Normal
+    — MEMCG off) + kmalloc_index_decode (≤192 → the size-index table;
+    else fls(size-1)) + kmalloc_charge (__do_kmalloc_node — the
+    >KMALLOC_MAX_CACHE_SIZE/0-size fail-loud boundaries); init_
+    percpu_sheaves (the bootstrap sentinel ×possible-cpus for
+    capacity-0; the charging sheafs otherwise); __alloc_empty_sheaf
+    (the NO_RECURSE for SLAB_KMALLOC + the struct_size charging) +
+    alloc_empty_sheaf (the NO_RECURSE guard + the OBJCGS strip) +
+    free_empty_sheaf + sheaf_flush_unused (the refill-failure flush —
+    recorded reachability: fires only on new_slab failure — outside
+    the golden window); the free core: DetachedFreelist (the take-order
+    index chain — the index-space materialization of the in-object
+    next-pointer writes) + build_detached_freelist (the tail-first
+    take + the slab grouping + the look-ahead-3 + the compaction swap)
+    + __slab_free (the was_full/partial/empty state machine + the
+    chain merge + the slab_empty discard — dec_slabs + free_slab) +
+    __slab_try_return_freelist (the freelist-NULL gate — always passes
+    single-threaded post-detach → the __slab_free fallback DEAD —
+    recorded) + __kmem_cache_free_bulk (the do/while group loop); the
+    alloc path: get_partial_node_bulk (the HEAD-order scan + the
+    min/max break — the first-break UNREACHABLE with min == max —
+    recorded + the prefix detach) + get_from_partial_node (the HEAD
+    slab take + the remove_partial on exhaustion) + get_from_partial
+    (the searchnode + the THISNODE early return; get_from_any_partial
+    ≡ None single-node — recorded) + refill_sheaf/refill_objects/
+    __refill_objects_node (the FIFO copy → LIFO pop + the try_return
+    leftover + the splice tail + the new_slab loop; __refill_objects_
+    any ≡ 0 — recorded) + alloc_from_pcs (the LIFO pop + the bootstrap
+    size-0 special case + the node boundary) + __pcs_replace_empty_
+    main (the full 11-step flow — the gates/spare swap/barn exchange/
+    charging/refill/install; the dead branches recorded) + new_slab
+    (the bug-mask fail-loud + the RECLAIM|CONSTRAINT mask) +
+    ___slab_alloc (the trynode composition + the retry loop + the
+    slab_out_of_memory recorded) + slab_alloc_node (the pre-hook mask
+    + the post-hook zeroing decision — the object-memory boundary
+    recorded) + kmem_cache_alloc + the SlubState umbrella (the c.1
+    core + the sheaf layer + the per-cache arrays parallel to the
+    registry ids); the c.1 extensions: the SlabError variants (the
+    10 new fail-loud) + NodeLists add_partial_tail/detach_partial_
+    prefix; cache.rs: KmemCache Copy + the min_partial field +
+    calculate_min_partial (slub.c:8861-8862 — max(5, min(10, ilog2/2))).
+    The pins SH1-SH12 (12 new; 77/77 slub total) — the in-session
+    derivations caught: the SH8 build-scan slip (the scan continues to
+    p[0] — the match after the skip → keep + swap), the SH6 to_fill
+    source (the CACHE sheaf_capacity — not the sheaf struct field),
+    the SH8 buddy-list state (the seeded-unallocated blocks remain on
+    the list), the alloc_from_pcs bootstrap-sentinel dereference bug
+    (the mirror fixed — the size-0 special case). no_std + clippy 0;
+    buddy 118 + oracle 260/558; payload unchanged → boot matrix N/A.
+    NEXT: M-B.13c.3 — the pcs-level free path (kmem_cache_free entry +
+    virt_to_slab + slab_free + free_to_pcs + can_free_to_pcs +
+    __pcs_replace_full_main + __pcs_install_empty_sheaf + the flush
+    family batch-32 + free_to_pcs_bulk + the bulk-free entries +
+    __free_to_pcs_batch).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -3883,6 +3954,164 @@ of size/config, hand-derivation-pinnable):
    manual_is_multiple_of lints fixed); buddy 118 + oracle buddy-alloc
    260 / buddy-free 558 unaffected; payload unchanged → boot matrix
    N/A.
+- **M-B.13c.2 — the sheaf layer + the alloc path + the free core
+   (src/sheaf.rs — M-B.13c continued)**: the second implementation
+   subunit of the sheaf era — the full object-flow machinery. The
+   DECOMPOSITION REFINEMENT (source-analysis-derived, recorded): the
+   c.2/c.3 leaf dependency is CIRCULAR — the alloc path's refill-
+   failure flush calls __kmem_cache_free_bulk/__slab_free (the free
+   core) while the free path's __pcs_install_empty_sheaf calls
+   alloc_empty_sheaf/refill_sheaf (the alloc side) — a unit must be
+   dependency-closed to compile and test. The resolution: **c.2 = the
+   sheaf layer + the alloc path + the FREE CORE the alloc path calls**;
+   **c.3 = the pcs-level free path** (kmem_cache_free entry +
+   slab_free/free_to_pcs/can_free_to_pcs + __pcs_replace_full_main +
+   __pcs_install_empty_sheaf + the flush family + the bulk-free
+   entries). The dependency order holds both ways (c.3's install/
+   replace call c.2's alloc_empty_sheaf/refill_sheaf/barn; c.2's flush
+   calls only the free core). LANDED (src/sheaf.rs): **the constants**
+   (NR_POSSIBLE_CPUS 4 — the golden smp profile, CPUs=4 banner;
+   SHEAF_CAP 64 — the init-profile max capacity 60 + the consumer
+   re-verify M-B.13f; SHEAF_POOL_CAP 320 — the init high-water + the
+   c.4 re-verify; MAX_FULL_SHEAVES/MAX_EMPTY_SHEAVES 10/10 —
+   slub.c:418-419; SHEAF_NONE u32::MAX / SHEAF_BOOTSTRAP u32::MAX-1 —
+   the NULL-pointer + the static bootstrap sheaf sentinels (slub.c:
+   7805); KMALLOC_CACHE_MISSING; the SLAB_ALLOC_NEW_SLAB/NO_RECURSE/
+   NO_OBJ_EXT set (slab.h:23-25); GFP_RECLAIM_MASK (internal.h:146-
+   149 — NOLOCKDEP 0, LOCKDEP off) + GFP_CONSTRAINT_MASK (:155) +
+   GFP_SLAB_BUG_MASK (:158 — the new_slab fail-loud boundary) +
+   OBJCGS_CLEAR_MASK (slub.c:2082-2085 — DMA|RECLAIMABLE|ACCOUNT|
+   NOFAIL|THISNODE|COMP); GFP_KERNEL 0xCC0 + GFP_NOWAIT 0x2800;
+   NUMA_MEM_ID ≡ 0; BSP_CPU 0; REFILL_ENOMEM -1). **The sheaf
+   structures**: Sheaf (the pool slot — the union members mapped: the
+   barn_list → the barn arrays; the prefilled capacity → structural
+   fidelity only; the rcu_head/llnode → out of slice) + SheafPool
+   ([Sheaf; 320] — the slot abstraction of the kmalloc'd sheaf memory
+   — the charging path is the observable accounting; the __GFP_ZERO →
+   the zero-by-construction; the release re-zero — the model hygiene
+   recorded) + PerCpuSheaves {main, spare, rcu_free} (the local_
+   trylock discipline outcome-inert single-threaded — recorded; the
+   SHEAF_NONE default fails loud on a premature dereference — the
+   init discipline) + CacheSheaves (the percpu ×4) + Barn (the array
+   TAIL = the list HEAD — the LIFO discipline of the list_add/
+   list_first_entry pair; the allocated flag = the barn-NULL back-off
+   state — the c.4 bootstrap) + the barn helpers (get_empty/put_empty/
+   put_full/replace_empty — slub.c:3142-3256; the put-cap fail-loud
+   where the baseline ignores the limit — recorded). **The kmalloc
+   charging**: KmallocSheafMaps ([type][idx] → cache_id — the c.4
+   population) + kmalloc_type_decode (slab.h:753-785 — DMA priority /
+   RECLAIMABLE / else NORMAL — MEMCG off; the NO_OBJ_EXT + token
+   branches recorded dead) + kmalloc_index_decode (slab.h:431-449 —
+   ≤192 → the size-index table; else fls(size-1)) + kmalloc_charge
+   (__do_kmalloc_node slub.c:5475-5499 — the >8192 large-path +
+   0-size ZERO_SIZE_PTR fail-loud boundaries — recorded; the recursion
+   into slab_alloc_node with the alloc_flags flow). **The sheaf alloc/
+   free**: init_percpu_sheaves (slub.c:7804-7840 — the bootstrap
+   sentinel ×possible-cpus for capacity-0 + the GFP_KERNEL charging
+   sheafs; the -ENOMEM → SheafBootstrapFailed recorded unreachable) +
+   __alloc_empty_sheaf (slub.c:2808-2831 — the NO_RECURSE for
+   SLAB_KMALLOC + the struct_size 32+cap×8 charging + the pool slot)
+   + alloc_empty_sheaf (slub.c:2833-2841 — the NO_RECURSE guard +
+   the OBJCGS strip) + free_empty_sheaf (the pool release) +
+   sheaf_flush_unused (slub.c:2984-2993 — the size-0 no-op + the bulk
+   flush; the refill-failure reachability recorded: fires only on
+   new_slab failure — outside the golden window — modeled faithfully
+   anyway). **The free core**: DetachedFreelist (the take-order index
+   chain — head = chain[len-1], tail = chain[0] — the index-space
+   materialization of the in-object next-pointer writes, §3.13 point 8
+   applied to the free side) + build_detached_freelist (slub.c:7248-
+   7310 — the tail-first take + the slab grouping + the look-ahead-3
+   break + the compaction swap — the faithful array-order reproduction)
+   + __slab_free (slub.c:5801-5905 — the was_full/partial-non-empty/
+   slab_empty state machine + the head-first chain merge + the
+   discard_slab (dec_slabs + free_slab — the buddy return + the entry
+   clear + the vmstat) + the slab_nid ≡ 0 + the cmpxchg retry dead
+   single-threaded) + __slab_try_return_freelist (slub.c:5764-5799 —
+   the freelist-NULL gate always passes post-detach single-threaded →
+   the __slab_free fallback DEAD — recorded) + __kmem_cache_free_bulk
+   (slub.c:7312-7330 — the do/while group loop; the !df.slab/kfence
+   branches dead — recorded). **The alloc path**: get_partial_node_
+   bulk (slub.c:3820-3887 — the HEAD-order scan + the min/max breaks
+   — the FIRST break UNREACHABLE with min == max (the collection breaks
+   at total >= max after each collect) — recorded + the mismatch flush
+   dead (pfmemalloc_match ≡ true) + the prefix detach =
+   list_bulk_move_tail) + get_from_partial_node (slub.c:3890-3949 —
+   the HEAD slab single-object take + the remove_partial on exhaustion
+   + the on-partial ⟹ non-NULL freelist invariant fail-loud) +
+   get_from_partial (slub.c:4031-4045 — the searchnode + the THISNODE
+   early return; get_from_any_partial ≡ None single-node — the node-0
+   partial already searched + the defrag gate — recorded) +
+   refill_sheaf (slub.c:2874-2899 — to_fill = the CACHE sheaf_capacity
+   − size; the scratch-buffer copy — the borrow escape recorded; the
+   -ENOMEM → REFILL_ENOMEM sentinel) + __refill_objects_node
+   (slub.c:7361-7430 — the collection loop + the whole-chain detach +
+   the FIFO copy → LIFO pop + the try_return leftover + the splice
+   tail TAIL + the maybe_wipe no-op) + refill_objects (slub.c:7494-
+   7527 — the node attempt + the any ≡ 0 + the new_slab loop) +
+   alloc_from_pcs (slub.c:4833-4881 — the node boundary + the
+   bootstrap size-0 special case + the LIFO pop + the main re-read
+   after the replace) + __pcs_replace_empty_main (slub.c:4720-4832 —
+   the full 11-step flow: the cache_has_sheaves gate / the spare swap
+   / the barn-NULL back-off / the barn exchange / the empty
+   acquisition / the !allow_spin back-off / the charging alloc / the
+   refill + the flush-failure path / the install — the dead branches
+   (main->size != 0, the relock failure, the barn_put) recorded with
+   the code shape modeled) + new_slab (slub.c:3509-3519 — the bug-mask
+   fail-loud + the ctor WARN dead + the RECLAIM|CONSTRAINT mask) +
+   ___slab_alloc (slub.c:4539-4608 — the trynode composition + the
+   partial → new_slab → count-1-take loop + the trylock-discard dead +
+   the slab_out_of_memory recorded — the OOM dump side effects out of
+   model scope, the None outcome faithful) + slab_alloc_node
+   (slub.c:4975-5003 — the pre-hook gfp_allowed_mask + the kfence/
+   strict-numa/wipe recorded dead + the post-hook zeroing decision
+   (init = gfp & __GFP_ZERO — INIT_ON_ALLOC off; zero_size =
+   object_size) — the object-memory boundary recorded: the model
+   computes the decision; the consumers materialize the memory —
+   M-B.13f) + kmem_cache_alloc (slub.c:5005-5019) + **the SlubState
+   umbrella** (the c.1 core + the sheaf pool + the kmalloc maps +
+   gfp_allowed_mask = GFP_ALLOWED_MASK_BOOT + the per-cache arrays
+   [NodeLists; 64]/[Barn; 64]/[CacheSheaves; 64] parallel to the
+   registry ids — the per-cache node organization per §3.13; the
+   early_kmem_cache_node_alloc/init_kmem_cache_nodes refinement: the
+   c.4 init-chain wiring). **The c.1 extensions** (additive): the
+   SlabError variants (SheafPoolOverflow/SheafCapacityTooLarge/
+   SheafIdInvalid/KmallocCacheMissing/KmallocChargeTooLarge/
+   KmallocChargeZero/SlabBugFlags/SheafBootstrapFailed/InuseUnderflow/
+   BarnOverflow — 10 new fail-loud) + NodeLists::add_partial_tail
+   (the __add_partial TAIL mode) + NodeLists::detach_partial_prefix
+   (the list_bulk_move_tail collection move). **cache.rs**: KmemCache
+   gained Copy (the geometry snapshot escape — the charging recursion
+   &mut state) + the min_partial field + calculate_min_partial
+   (slub.c:8858-8862 — max(MIN_PARTIAL 5, min(MAX_PARTIAL 10, ilog2
+   (size)/2)) — the do_kmem_cache_create computation; the c.4 wires
+   the call). The pins: SH1 (the pool slots/zero-init/release/stale/
+   cap/overflow + the barn LIFO/replace/caps) + SH2 (the type × index
+   decode tables + the mask constants + the charging boundaries) +
+   SH3 (the charging recursion — the B bootstrap gate → new_slab →
+   the partial takes + the NO_RECURSE self-recursion via the slow
+   path) + SH4 (init_percpu_sheaves — the 4 charging sheafs + the B
+   slab state) + SH5 (the alloc entry — the slow-path install + the
+   LIFO pops + the refill FIFO/try_return + the spare/main exchange +
+   the buddy consumption) + SH6 (the refill collection — the min/max
+   break + the multi-slab ordering + the try_return + the partial
+   TAIL states + the to_fill source) + SH7 (the partial take chain +
+   the remove_partial + the node boundary) + SH8 (the free core —
+   the build grouping/skip/keep/swap/look-ahead + the was_full TAIL
+   add + the partial non-empty no-op + the try_return gate/TRUE path
+   + the slab_empty stays/discard + the vmstat/counters) + SH9 (the
+   min_partial table) + SH10 (the new_slab mask + the bug flags +
+   the node boundary) + SH11 (the sheaf flush + the multi-group bulk)
+   + SH12 (the replace unit flows — the gates/spare swap/barn
+   exchange); 12 new pins; 77/77 slub total. The in-session
+   derivations caught: the SH8 build-scan slip (the scan continues to
+   p[0] — the match after the skip → keep + swap — the pin corrected,
+   the mirror right), the SH6 to_fill source (the CACHE sheaf_capacity
+   — not the sheaf struct field — the pin corrected), the SH8
+   buddy-list state (the seeded-unallocated blocks remain), and the
+   alloc_from_pcs bootstrap-sentinel dereference bug (the MIRROR fixed
+   — the size-0 special case before the pool get). no_std build +
+   clippy 0; buddy 118 + oracle buddy-alloc 260 / buddy-free 558
+   unaffected; payload unchanged → boot matrix N/A.
 
 ## Blockers / risks
 

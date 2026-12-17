@@ -45,6 +45,7 @@ fn cache(object_size: u32, flags: SlabFlags, align: u32) -> KmemCache {
         min: KmemCacheOrderObjects { x: 0 },
         allocflags: 0,
         sheaf_capacity: 0,
+        min_partial: 0,
         name: "test",
     }
 }

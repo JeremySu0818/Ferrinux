@@ -46,4 +46,5 @@ pub mod geometry;
 pub mod gfp;
 pub mod init;
 pub mod kmalloc;
+pub mod sheaf;
 pub mod slab;

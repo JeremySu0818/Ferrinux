@@ -107,6 +107,45 @@ pub enum SlabError {
     FreelistEmpty,
     /// An operation on an empty table.
     TableEmpty,
+    // --- M-B.13c.2 (the sheaf layer + the alloc path) ---
+    /// The sheaf pool reached [`crate::sheaf::SHEAF_POOL_CAP`].
+    SheafPoolOverflow,
+    /// A sheaf capacity above [`crate::sheaf::SHEAF_CAP`] (the bound
+    /// violation — the consumer geometries M-B.13f re-verify).
+    SheafCapacityTooLarge(u32),
+    /// A [`crate::sheaf::SheafId`] that is not a pool slot (the
+    /// [`crate::sheaf::SHEAF_NONE`] / [`crate::sheaf::SHEAF_BOOTSTRAP`]
+    /// sentinels or an out-of-range id).
+    SheafIdInvalid(u32),
+    /// A (kmalloc type, index) pair with no created cache in the
+    /// [`crate::sheaf::KmallocSheafMaps`] (the c.4 init chain populates
+    /// it; a charging decode before population is a model violation).
+    KmallocCacheMissing(u32, u32),
+    /// A kmalloc charging request above [`crate::kmalloc::KMALLOC_MAX_CACHE_SIZE`]
+    /// (the large-kmalloc path — out of the sheaf-charging scope).
+    KmallocChargeTooLarge(u32),
+    /// A zero-size kmalloc charging request (the baseline returns
+    /// ZERO_SIZE_PTR; the sheaf charging never requests 0).
+    KmallocChargeZero,
+    /// The `GFP_SLAB_BUG_MASK` (DMA32/HIGHMEM) reached `new_slab` —
+    /// the baseline fixes the flags up with a warning (kmalloc_fix_flags,
+    /// slab_common.c); the slice's callers never pass those bits, so the
+    /// model fails loud (a model violation if it fires).
+    SlabBugFlags(u32),
+    /// `init_percpu_sheaves`' allocation failure (the baseline's
+    /// -ENOMEM — the cache-creation failure path; recorded unreachable
+    /// in the slice's buddy window).
+    SheafBootstrapFailed,
+    /// The `__slab_free` inuse underflow (`new.inuse -= cnt` with
+    /// inuse < cnt — a model violation).
+    InuseUnderflow(u32, u32),
+    /// The barn list exceeded [`crate::sheaf::MAX_FULL_SHEAVES`] /
+    /// [`crate::sheaf::MAX_EMPTY_SHEAVES`] (the baseline ignores the
+    /// limits on the put paths — "Breaching the barn's sheaf limits
+    /// ... just ignore them", slub.c:4806-4810; the model's array
+    /// bound is the slice discipline — fail-loud; the put overflow is
+    /// unreachable in the slice's flows — recorded).
+    BarnOverflow,
 }
 
 impl From<AllocError> for SlabError {
@@ -562,6 +601,41 @@ impl NodeLists {
         self.partial[0] = base_pfn;
         self.partial_len += 1;
         Ok(())
+    }
+
+    /// `add_partial(n, slab, ADD_TO_TAIL)` (slub.c:3602-3610 — the
+    /// `__add_partial` TAIL mode; the `__slab_free`/`__slab_try_return_
+    /// freelist` re-add + the `__refill_objects_node` splice tail —
+    /// c.2). Single-threaded → no lock, recorded (the c.1 convention).
+    pub fn add_partial_tail(&mut self, base_pfn: u64) -> Result<(), SlabError> {
+        if self.partial_len >= NODE_LIST_CAP {
+            return Err(SlabError::NodeListOverflow);
+        }
+        self.partial[self.partial_len] = base_pfn;
+        self.partial_len += 1;
+        Ok(())
+    }
+
+    /// The partial-list HEAD-prefix removal (the `list_bulk_move_tail`
+    /// collection move — `get_partial_node_bulk` slub.c:3820-3887 moves
+    /// the visited `[first..last]` range off `n->partial` onto
+    /// `pc->slabs`; the scan is HEAD-order, so the visited range is the
+    /// list prefix). The removed entries are returned in list order.
+    /// c.2.
+    pub fn detach_partial_prefix(
+        &mut self,
+        count: usize,
+    ) -> Result<[u64; NODE_LIST_CAP], SlabError> {
+        if count > self.partial_len {
+            return Err(SlabError::NodeListOverflow);
+        }
+        let mut out = [0u64; NODE_LIST_CAP];
+        out[..count].copy_from_slice(&self.partial[..count]);
+        for i in count..self.partial_len {
+            self.partial[i - count] = self.partial[i];
+        }
+        self.partial_len -= count;
+        Ok(out)
     }
 
     /// `list_del(&slab->slab_list)` — the partial removal (the
