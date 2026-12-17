@@ -3095,6 +3095,25 @@ slab_ksize/__ksize.
   defconfig struct sizes). The cache geometry + the allocation
   behavior; the slab merging's effect on the consumer caches (the
   merged-cache observable).
+  **LANDED 2026-12-17 — DIFF-PASS (1113 dump lines, the 17-scenario
+  corpus)**. The 8 consumer caches (names_cache/dentry_cache/inode_cache/
+  filp/bfilp/dquot/mnt_cache/bdev_cache; files_maxfiles_init +
+  chrdev_init create NO cache) via the f.2a kmem_cache_create path at
+  the open-item-(i) sizes. The C record → 7 fields (name/size/flags_hex/
+  align/ctor/use_freeptr/freeptr_offset — the KMEM_CACHE geometry; the
+  harness marker ctor models inode/bdev's init_once; the harness_rec
+  gained calign/c ctor/cusefreeptr/cfreeptr; ORACLE_MAX_RECS 512→2048
+  for the 694-record corpus). The MERGE observable (the f.3 target):
+  MERGED (absent from slab_caches) — dentry (192 RECLAIM_ACCOUNT →
+  kmalloc-rcl-192), names_cache (192 merge_same 0 → kmalloc-192), dquot
+  (200 → HWCACHE_ALIGN grows the effective align to 64 → size 256 →
+  kmalloc-rcl-256); CREATED — inode_cache (ctor → unmergeable), filp/
+  bfilp (TYPESAFE_BY_RCU → NEVER_MERGE), mnt_cache (376 — no candidate
+  within 8 bytes), bdev_cache (ctor). Mirror pins: V 86016 ×9 / 94208
+  (inode/bfilp/mnt/bdev) / 98304 / 110592; L 278; N 703; the 8-cache
+  observables. Mirror TEST_CAP 64→128 (vs8 bdev = 87 seeds; the oracle
+  buddy is unbounded FIFO, the mirror's a fixed pageblock array).
+  cargo test slub 105 pass; clippy clean.
 - **M-B.13f.4 — the deferred family**: the bulk-free APIs + kfree_nolock
   + the hotremove teardown + the rcu batching + slab_ksize. The
   consumer-facing batch APIs + the size-query surface.

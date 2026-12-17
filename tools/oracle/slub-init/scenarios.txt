@@ -279,7 +279,7 @@ B 2006 1 0
 B 2008 1 0
 B 2010 1 0
 I
-C bar 64 0
+C bar 64 0 0 0 0 0
 
 # ---- CM2: the create-path NON-MERGE (foo 100 — no merge candidate;
 # ---- the descriptor + the new cache in slab_caches). ----
@@ -332,4 +332,460 @@ B 1039 0 0
 B 1040 0 0
 B 1041 0 0
 I
-C foo 100 0
+C foo 100 0 0 0 0 0
+
+# ---- VS: the vfs_caches_init consumer — dentry_cache 192 (RECLAIM_ACCOUNT|PANIC, align 8 — the KMEM_CACHE_USERCOPY geometry; the d_shortname usercopy region is inert — HARDENED_USERCOPY unset) ----
+S vs1 create
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 1010 0 0
+B 1011 0 0
+B 1012 0 0
+B 1013 0 0
+B 1014 0 0
+B 1015 0 0
+B 1016 0 0
+B 1017 0 0
+B 1018 0 0
+B 1019 0 0
+B 1020 0 0
+B 1021 0 0
+B 1022 0 0
+B 1023 0 0
+B 1024 0 0
+B 1025 0 0
+B 1026 0 0
+B 1027 0 0
+B 1028 0 0
+B 1029 0 0
+B 1030 0 0
+B 1031 0 0
+B 1032 0 0
+B 1033 0 0
+B 1034 0 0
+B 1035 0 0
+B 1036 0 0
+B 1037 0 0
+B 1038 0 0
+B 1039 0 0
+B 1040 0 0
+B 1041 0 0
+I
+C dentry_cache 192 4100 8 0 0 0
+
+# ---- VS: the vfs_caches_init consumer — inode_cache 544 (RECLAIM_ACCOUNT|PANIC + ctor init_once — the ctor is unmergeable; align 0) ----
+S vs2 create
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 1010 0 0
+B 1011 0 0
+B 1012 0 0
+B 1013 0 0
+B 1014 0 0
+B 1015 0 0
+B 1016 0 0
+B 1017 0 0
+B 1018 0 0
+B 1019 0 0
+B 1020 0 0
+B 1021 0 0
+B 1022 0 0
+B 1023 0 0
+B 1024 0 0
+B 1025 0 0
+B 1026 0 0
+B 1027 0 0
+B 1028 0 0
+B 1029 0 0
+B 1030 0 0
+B 1031 0 0
+B 1032 0 0
+B 1033 0 0
+B 1034 0 0
+B 1035 0 0
+B 1036 0 0
+B 1037 0 0
+B 1038 0 0
+B 1039 0 0
+B 1040 0 0
+B 1041 0 0
+I
+C inode_cache 544 4100 0 1 0 0
+
+# ---- VS: the vfs_caches_init consumer — filp 176 (HWCACHE_ALIGN|PANIC|TYPESAFE_BY_RCU — TYPESAFE_BY_RCU is NEVER_MERGE; freeptr_offset 136 = offsetof(struct file, f_freeptr)) ----
+S vs3 create
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 1010 0 0
+B 1011 0 0
+B 1012 0 0
+B 1013 0 0
+B 1014 0 0
+B 1015 0 0
+B 1016 0 0
+B 1017 0 0
+B 1018 0 0
+B 1019 0 0
+B 1020 0 0
+B 1021 0 0
+B 1022 0 0
+B 1023 0 0
+B 1024 0 0
+B 1025 0 0
+B 1026 0 0
+B 1027 0 0
+B 1028 0 0
+B 1029 0 0
+B 1030 0 0
+B 1031 0 0
+B 1032 0 0
+B 1033 0 0
+B 1034 0 0
+B 1035 0 0
+B 1036 0 0
+B 1037 0 0
+B 1038 0 0
+B 1039 0 0
+B 1040 0 0
+B 1041 0 0
+I
+C filp 176 310 0 0 1 136
+
+# ---- VS: the vfs_caches_init consumer — names_cache 192 (HWCACHE_ALIGN|PANIC; the iname usercopy region inert — HARDENED_USERCOPY unset) ----
+S vs4 create
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 1010 0 0
+B 1011 0 0
+B 1012 0 0
+B 1013 0 0
+B 1014 0 0
+B 1015 0 0
+B 1016 0 0
+B 1017 0 0
+B 1018 0 0
+B 1019 0 0
+B 1020 0 0
+B 1021 0 0
+B 1022 0 0
+B 1023 0 0
+B 1024 0 0
+B 1025 0 0
+B 1026 0 0
+B 1027 0 0
+B 1028 0 0
+B 1029 0 0
+B 1030 0 0
+B 1031 0 0
+B 1032 0 0
+B 1033 0 0
+B 1034 0 0
+B 1035 0 0
+B 1036 0 0
+B 1037 0 0
+B 1038 0 0
+B 1039 0 0
+B 1040 0 0
+B 1041 0 0
+I
+C names_cache 192 110 0 0 0 0
+
+# ---- VS: the vfs_caches_init consumer — bfilp 200 (HWCACHE_ALIGN|PANIC|TYPESAFE_BY_RCU — NEVER_MERGE; freeptr_offset 176 = offsetof(backing_file, bf_freeptr)) ----
+S vs5 create
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 1010 0 0
+B 1011 0 0
+B 1012 0 0
+B 1013 0 0
+B 1014 0 0
+B 1015 0 0
+B 1016 0 0
+B 1017 0 0
+B 1018 0 0
+B 1019 0 0
+B 1020 0 0
+B 1021 0 0
+B 1022 0 0
+B 1023 0 0
+B 1024 0 0
+B 1025 0 0
+B 1026 0 0
+B 1027 0 0
+B 1028 0 0
+B 1029 0 0
+B 1030 0 0
+B 1031 0 0
+B 1032 0 0
+B 1033 0 0
+B 1034 0 0
+B 1035 0 0
+B 1036 0 0
+B 1037 0 0
+B 1038 0 0
+B 1039 0 0
+B 1040 0 0
+B 1041 0 0
+I
+C bfilp 200 310 0 0 1 176
+
+# ---- VS: the vfs_caches_init consumer — dquot 200 (HWCACHE_ALIGN|RECLAIM_ACCOUNT|PANIC; align 32 = sizeof(unsigned long)*4) ----
+S vs6 create
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 1010 0 0
+B 1011 0 0
+B 1012 0 0
+B 1013 0 0
+B 1014 0 0
+B 1015 0 0
+B 1016 0 0
+B 1017 0 0
+B 1018 0 0
+B 1019 0 0
+B 1020 0 0
+B 1021 0 0
+B 1022 0 0
+B 1023 0 0
+B 1024 0 0
+B 1025 0 0
+B 1026 0 0
+B 1027 0 0
+B 1028 0 0
+B 1029 0 0
+B 1030 0 0
+B 1031 0 0
+B 1032 0 0
+B 1033 0 0
+B 1034 0 0
+B 1035 0 0
+B 1036 0 0
+B 1037 0 0
+B 1038 0 0
+B 1039 0 0
+B 1040 0 0
+B 1041 0 0
+I
+C dquot 200 4110 32 0 0 0
+
+# ---- VS: the vfs_caches_init consumer — mnt_cache 376 (HWCACHE_ALIGN|PANIC; align 0 — the struct mount size) ----
+S vs7 create
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 1010 0 0
+B 1011 0 0
+B 1012 0 0
+B 1013 0 0
+B 1014 0 0
+B 1015 0 0
+B 1016 0 0
+B 1017 0 0
+B 1018 0 0
+B 1019 0 0
+B 1020 0 0
+B 1021 0 0
+B 1022 0 0
+B 1023 0 0
+B 1024 0 0
+B 1025 0 0
+B 1026 0 0
+B 1027 0 0
+B 1028 0 0
+B 1029 0 0
+B 1030 0 0
+B 1031 0 0
+B 1032 0 0
+B 1033 0 0
+B 1034 0 0
+B 1035 0 0
+B 1036 0 0
+B 1037 0 0
+B 1038 0 0
+B 1039 0 0
+B 1040 0 0
+B 1041 0 0
+I
+C mnt_cache 376 110 0 0 0 0
+
+# ---- VS: the vfs_caches_init consumer — bdev_cache 1496 (HWCACHE_ALIGN|RECLAIM_ACCOUNT|PANIC + ctor init_once; the struct bdev_inode size — larger seed budget) ----
+S vs8 create
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 1010 0 0
+B 1011 0 0
+B 1012 0 0
+B 1013 0 0
+B 1014 0 0
+B 1015 0 0
+B 1016 0 0
+B 1017 0 0
+B 1018 0 0
+B 1019 0 0
+B 1020 0 0
+B 1021 0 0
+B 1022 0 0
+B 1023 0 0
+B 1024 0 0
+B 1025 0 0
+B 1026 0 0
+B 1027 0 0
+B 1028 0 0
+B 1029 0 0
+B 1030 0 0
+B 1031 0 0
+B 1032 0 0
+B 1033 0 0
+B 1034 0 0
+B 1035 0 0
+B 1036 0 0
+B 1037 0 0
+B 1038 0 0
+B 1039 0 0
+B 1040 0 0
+B 1041 0 0
+B 1042 0 0
+B 1043 0 0
+B 1044 0 0
+B 1045 0 0
+B 1046 0 0
+B 1047 0 0
+B 1048 0 0
+B 1049 0 0
+B 1050 0 0
+B 1051 0 0
+B 1052 0 0
+B 1053 0 0
+B 1054 0 0
+B 1055 0 0
+B 1056 0 0
+B 1057 0 0
+B 1058 0 0
+B 1059 0 0
+B 1060 0 0
+B 1061 0 0
+B 1062 0 0
+B 1063 0 0
+B 1064 0 0
+B 1065 0 0
+B 1066 0 0
+B 1067 0 0
+B 1068 0 0
+B 1069 0 0
+B 1070 0 0
+B 1071 0 0
+B 1072 0 0
+B 1073 0 0
+B 2050 1 0
+B 2052 1 0
+B 2054 1 0
+B 2056 1 0
+B 2058 1 0
+B 2060 1 0
+B 2062 1 0
+B 2064 1 0
+I
+C bdev_cache 1496 4110 0 1 0 0

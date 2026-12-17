@@ -3095,7 +3095,7 @@ static void harness_dump_N(void)
  * ------------------------------------------------------------------ */
 
 #define ORACLE_ALLOC_STACK_CAP 256
-#define ORACLE_MAX_RECS 512
+#define ORACLE_MAX_RECS 2048
 #define ORACLE_NAME_MAX 64
 
 struct harness_alloc_rec {
@@ -3113,8 +3113,25 @@ struct harness_rec {
 	int mt;
 	unsigned int csize;
 	unsigned int cflags;
+	/* M-B.13f.3 — the consumer-cache args (the C record's trailing
+	 * fields): align / ctor-present / use_freeptr_offset /
+	 * freeptr_offset. The vfs_caches_init consumers pass their real
+	 * KMEM_CACHE geometry here (design §3.16 open item (i)). */
+	unsigned int calign;
+	unsigned int cctor;
+	unsigned int cusefreeptr;
+	unsigned int cfreeptr;
 	char name[ORACLE_NAME_MAX];
 };
+
+/* M-B.13f.3 — the marker ctor (the inode cache's init_once analogue). The
+ * ctor is NOT called at creation (only at alloc); its PRESENCE is what the
+ * geometry/merge observes (slab_args_unmergeable + calculate_sizes' ctor
+ * branch). */
+static void harness_marker_ctor(void *p)
+{
+	(void)p;
+}
 
 /* the cache by name (the slab_caches walk — strcmp; the statics are
  * NOT on the list — the bootstrap copies only — slub.c:8663). */
@@ -3201,8 +3218,17 @@ static void harness_run_rec(const struct harness_rec *r,
 	}
 	case 'C': {
 		struct kmem_cache_args args = { 0 };
-		struct kmem_cache *s = __kmem_cache_create_args(
-			r->name, r->csize, &args, r->cflags);
+		struct kmem_cache *s;
+
+		/* M-B.13f.3 — the consumer-cache args (the trailing C fields).
+		 * align/ctor/use_freeptr_offset/freeptr_offset model the real
+		 * vfs_caches_init KMEM_CACHE geometry. */
+		args.align = r->calign;
+		if (r->cctor)
+			args.ctor = harness_marker_ctor;
+		args.use_freeptr_offset = r->cusefreeptr;
+		args.freeptr_offset = r->cfreeptr;
+		s = __kmem_cache_create_args(r->name, r->csize, &args, r->cflags);
 
 		if (!s) {
 			fprintf(stderr,
@@ -3286,8 +3312,12 @@ int main(int argc, char **argv)
 		case 'I':
 			break;
 		case 'C':
-			if (sscanf(line + 1, "%63s %u %x", r->name, &r->csize,
-				&r->cflags) != 3) {
+			/* M-B.13f.3 — the 7-field C record: name size
+			 * flags_hex align ctor use_freeptr freeptr_offset. */
+			if (sscanf(line + 1, "%63s %u %x %u %u %u %u",
+				   r->name, &r->csize, &r->cflags, &r->calign,
+				   &r->cctor, &r->cusefreeptr,
+				   &r->cfreeptr) != 7) {
 				fprintf(stderr, "FATAL: bad C: %s", line);
 				abort();
 			}

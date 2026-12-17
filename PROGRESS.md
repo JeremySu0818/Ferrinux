@@ -1489,8 +1489,27 @@
     scope). The vfs_caches_init consumer set (dcache.c:3561):
     filename/dcache/inode/files/files_maxfiles/dquot/mnt/bdev/chrdev
     (chrdev creates NO cache). Recorded in design §3.16 open item (i).
-    NEXT: M-B.13f.3 (the consumers — the vfs_caches_init cache geometry
-    + merge oracle differential) — design §3.16.
+    **M-B.13f.3 (the consumers — vfs_caches_init) LANDED 2026-12-17
+    — DIFF-PASS**: the 8 consumer caches (names_cache/dentry_cache/
+    inode_cache/filp/bfilp/dquot/mnt_cache/bdev_cache — files_maxfiles/
+    chrdev create NO cache) created at the reference-defconfig sizes via
+    the f.2a kmem_cache_create path. The C record extended to 7 fields
+    (name/size/flags_hex/align/ctor/use_freeptr/freeptr_offset — the
+    KMEM_CACHE geometry; the harness marker ctor models inode/bdev's
+    init_once). The MERGE observable (the design's f.3 target): dentry
+    (192 RECLAIM_ACCOUNT → kmalloc-rcl-192), names_cache (192 →
+    kmalloc-192), dquot (200 → HWCACHE_ALIGN grows it to 256 →
+    kmalloc-rcl-256) MERGE (absent from slab_caches); inode_cache (ctor),
+    filp/bfilp (TYPESAFE_BY_RCU → NEVER_MERGE), mnt_cache (376 — no
+    candidate within 8 bytes), bdev_cache (ctor) are CREATED. Mirror
+    TEST_CAP 64→128 (vs8 bdev = 87 seeds; the oracle buddy is unbounded
+    FIFO, the mirror's a fixed array). VERIFICATION: the oracle
+    differential DIFF-PASS (1113 dump lines — the 17-scenario corpus);
+    cargo test slub 105 pass; clippy clean (the 12 warnings pre-existing
+    in e820/). M-B.13f.3 COMPLETE.
+    NEXT: M-B.13f.4 (the deferred family — the bulk-free APIs +
+    kfree_nolock + the hotremove teardown + the rcu batching +
+    slab_ksize) — design §3.16.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

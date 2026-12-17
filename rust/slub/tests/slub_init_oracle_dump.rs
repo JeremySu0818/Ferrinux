@@ -27,8 +27,17 @@ use slub::init_chain::kmem_cache_init;
 use slub::sheaf::{kmem_cache_alloc, SlubState, GFP_KERNEL};
 
 /// The host-test buddy instantiation (the M-B.11d-d TEST_CAP pattern).
-const TEST_CAP: usize = 64;
+/// 128 — headroom over the corpus's max seed count (vs8 bdev = 87 seeds;
+/// the oracle's buddy is unbounded FIFO queues, the mirror's is a fixed
+/// pageblock array — the cap must >= the largest scenario's seed count).
+const TEST_CAP: usize = 128;
 type Model = BuddyAllocModel<TEST_CAP>;
+
+/// M-B.13f.3 — the marker ctor (the inode cache's init_once analogue). The
+/// ctor is NOT called at creation (only at alloc); its PRESENCE is what the
+/// geometry/merge observes (slab_args_unmergeable + the calculate_sizes
+/// ctor branch). Mirrors the harness's harness_marker_ctor.
+extern "C" fn harness_marker_ctor(_p: *mut u8) {}
 
 // ---------------------------------------------------------------------------
 // Corpus parsing (grammar: scenarios.txt header; oracle_main.c main is
@@ -43,7 +52,17 @@ enum Rec {
     Alloc { name: String, count: u32 },
     Free { name: String },
     /// M-B.13f.2b — the cache create (`C <name> <size> <flags_hex>`).
-    Create { name: String, size: u32, flags: u32 },
+    /// M-B.13f.3 — the consumer-cache args (align/ctor/use_freeptr/
+    /// freeptr_offset) ride the C record's trailing fields.
+    Create {
+        name: String,
+        size: u32,
+        flags: u32,
+        align: u32,
+        ctor: bool,
+        use_freeptr: bool,
+        freeptr: u32,
+    },
 }
 
 fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
@@ -147,15 +166,47 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                     16,
                 )
                 .unwrap();
+                // M-B.13f.3 — the trailing consumer-cache args (the
+                // harness sscanf %u %u %u %u): align / ctor / use_freeptr
+                // / freeptr_offset.
+                let align: u32 = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("C align, line {}", lineno + 1))
+                    .parse()
+                    .unwrap();
+                // the ctor/use_freeptr are 0/1 (the harness sscanf %u —
+                // C bool semantics; Rust bool::parse rejects "0"/"1").
+                let ctor: bool = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("C ctor, line {}", lineno + 1))
+                    .parse::<u32>()
+                    .unwrap()
+                    != 0;
+                let use_freeptr: bool = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("C use_freeptr, line {}", lineno + 1))
+                    .parse::<u32>()
+                    .unwrap()
+                    != 0;
+                let freeptr: u32 = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("C freeptr, line {}", lineno + 1))
+                    .parse()
+                    .unwrap();
                 assert!(
                     scenarios.last().is_some(),
                     "C before any S (line {})",
                     lineno + 1
                 );
-                scenarios
-                    .last_mut()
-                    .unwrap()
-                    .push(Rec::Create { name, size, flags });
+                scenarios.last_mut().unwrap().push(Rec::Create {
+                    name,
+                    size,
+                    flags,
+                    align,
+                    ctor,
+                    use_freeptr,
+                    freeptr,
+                });
             }
             other => panic!("unknown record '{}' (line {})", other, lineno + 1),
         }
@@ -263,14 +314,31 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         .unwrap();
                         o_lines.push(format!("O F {name} {obj}"));
                     }
-                    Rec::Create { name, size, flags } => {
+                    Rec::Create {
+                        name,
+                        size,
+                        flags,
+                        align,
+                        ctor,
+                        use_freeptr,
+                        freeptr,
+                    } => {
                         // KmemCache.name is &'static str; the scenario name
                         // is a runtime String — leak it (the test-only
                         // bridge; the oracle's name is the harness_rec
                         // char[], valid for the scenario).
                         let name_static: &'static str =
                             Box::leak(name.into_boxed_str());
-                        let args = KmemCacheArgs::new();
+                        // M-B.13f.3 — the consumer-cache args (the C
+                        // record's trailing fields): align/ctor/use_freeptr/
+                        // freeptr_offset (the vfs_caches_init geometry).
+                        let mut args = KmemCacheArgs::new();
+                        args.align = align;
+                        if ctor {
+                            args.ctor = Some(harness_marker_ctor);
+                        }
+                        args.use_freeptr_offset = use_freeptr;
+                        args.freeptr_offset = freeptr;
                         kmem_cache_create(
                             &mut state,
                             &mut model,
@@ -397,7 +465,7 @@ fn scenario_corpus_differential_dump() {
     );
     let scenarios = parse_scenarios(path);
     assert!(!scenarios.is_empty(), "empty scenario corpus");
-    assert_eq!(scenarios.len(), 9, "corpus drift: expected 9 scenarios");
+    assert_eq!(scenarios.len(), 17, "corpus drift: expected 17 scenarios");
 
     let mut dump = String::new();
     for sc in scenarios {
@@ -413,22 +481,29 @@ fn scenario_corpus_differential_dump() {
     // the ic6 anchor first).
     assert!(d.starts_with("Q 15 0 0\n"), "{d}");
     // V: the ic6 vmstat (the golden unreclaimable 86016 — the kobject
-    // geometry fix); ×6 scenarios (ic6/of1/of2/of3/of4 + cm1 — the merge
-    // adds no slab). of5 + cm2 are 98304 (86016 + 3 o0 slabs × 4096 —
-    // the create's 3 o0 slabs). of6's is 110592.
-    assert_eq!(d.matches("V 86016 0\n").count(), 6, "{d}");
+    // geometry fix); ×9 scenarios (ic6/of1/of2/of3/of4 + cm1 + vs1
+    // dentry + vs4 names_cache + vs6 dquot — the merges add no slab).
+    // of5 + cm2 + vs3 filp are 98304 (86016 + 3 o0 slabs × 4096).
+    // vs2 inode / vs5 bfilp / vs7 mnt / vs8 bdev are 94208 (86016 +
+    // 2 o0 slabs × 4096). of6's is 110592.
+    assert_eq!(d.matches("V 86016 0\n").count(), 9, "{d}");
     assert!(d.contains("V 98304 0\n"), "{d}");
+    assert!(d.contains("V 94208 0\n"), "{d}");
     assert!(d.contains("V 110592 0\n"), "{d}");
     // L: the 15-slab profile (the ic6 derivation — sorted by pfn);
     // the A/F flows reuse the partial slabs (no new slabs) → ×5 = 75;
     // of5 adds 3 (18) → 93; of6 adds 6 (21) → 114; cm1 +15 (the init
     // slabs — the merge adds none) → 129; cm2 +18 (15 init + the 3
-    // create o0 slabs) → 147.
+    // create o0 slabs) → 147; vs1 dentry +15 (merged) → 162; vs2
+    // inode +17 (15 + 2 o0) → 179; vs3 filp +18 (15 + 3 o0) → 197;
+    // vs4 names_cache +15 (merged) → 212; vs5 bfilp +17 (15 + 2 o0) →
+    // 229; vs6 dquot +15 (merged) → 244; vs7 mnt +17 (15 + 2 o0) →
+    // 261; vs8 bdev +17 (15 + 2 o0) → 278.
     assert!(d.contains("L 1000 0 64 41 1 kmem_cache_node 41\n"), "{d}");
     assert!(d.contains("L 1003 0 16 9 1 kmem_cache 9\n"), "{d}");
     assert!(d.contains("L 1007 0 32 24 1 kmalloc-128 24\n"), "{d}");
     assert!(d.contains("L 2010 1 16 5 1 kmalloc-512 5\n"), "{d}");
-    assert_eq!(d.matches("\nL ").count(), 147, "{d}");
+    assert_eq!(d.matches("\nL ").count(), 278, "{d}");
     // of5 (the order-fallback): the kmalloc-512 order-0 fallback slabs
     // (the oo o1 → min o0 fallback — slub.c:3470-3480).
     assert!(d.contains("L 3000 0 8 8 0 kmalloc-512 -1\n"), "{d}");
@@ -439,18 +514,37 @@ fn scenario_corpus_differential_dump() {
     // N: the 6 populated node_lists + 35 zero-slab caches (the name
     // byte-order — the harness qsort/strcmp match; the 2 dead static
     // slots excluded — the slab_caches surface); ×7 scenarios (41 each)
-    // = 287; cm1 +41 (bar merges with kmalloc-64 — no new cache) → 328;
-    // cm2 +42 (foo created) → 370.
+    // = 287; cm1 +41 (bar merges) → 328; cm2 +42 (foo created) → 370;
+    // vs1 dentry +41 (merges) → 411; vs2 inode +42 → 453; vs3 filp
+    // +42 → 495; vs4 names_cache +41 (merges) → 536; vs5 bfilp +42 →
+    // 578; vs6 dquot +41 (merges) → 619; vs7 mnt +42 → 661; vs8 bdev
+    // +42 → 703.
     assert!(d.contains("N kmalloc-256 1 2 32 1008\n"), "{d}");
     assert!(d.contains("N kmalloc-512 1 6 96 2010\n"), "{d}");
     assert!(d.contains("N kmem_cache 1 3 48 1003\n"), "{d}");
     assert!(d.contains("N kmem_cache_node 1 1 64 1000\n"), "{d}");
-    assert_eq!(d.matches("\nN ").count(), 370, "{d}");
+    assert_eq!(d.matches("\nN ").count(), 703, "{d}");
     // M-B.13f.2b (the create path): cm1 (bar 64 merges with kmalloc-64
     // — the reverse walk; NO "bar" in slab_caches) + cm2 (foo 100 — no
     // merge candidate; "foo" in slab_caches, 0 slabs — no allocation).
     assert!(!d.contains("N bar "), "{d}");
     assert!(d.contains("N foo 0 0 0\n"), "{d}");
+    // M-B.13f.3 (the vfs_caches_init consumers — the merge observable):
+    // the MERGED consumers (NOT in slab_caches): dentry_cache (192,
+    // RECLAIM_ACCOUNT → kmalloc-rcl-192), names_cache (192, merge_same
+    // 0 → kmalloc-192), dquot (200 → align grows it to 256 →
+    // kmalloc-rcl-256). The CREATED consumers (0 slabs — no alloc):
+    // inode_cache (ctor), filp/bfilp (TYPESAFE_BY_RCU → NEVER_MERGE),
+    // mnt_cache (size 376 — no merge candidate within 8 bytes),
+    // bdev_cache (ctor).
+    assert!(!d.contains("N dentry_cache "), "{d}");
+    assert!(!d.contains("N names_cache "), "{d}");
+    assert!(!d.contains("N dquot "), "{d}");
+    assert!(d.contains("N inode_cache 0 0 0\n"), "{d}");
+    assert!(d.contains("N filp 0 0 0\n"), "{d}");
+    assert!(d.contains("N bfilp 0 0 0\n"), "{d}");
+    assert!(d.contains("N mnt_cache 0 0 0\n"), "{d}");
+    assert!(d.contains("N bdev_cache 0 0 0\n"), "{d}");
     // O: the object-flow derivations (the hand-derived offsets:
     // 1004 idx 8/7 stride 64 = 4112384+512/448; 1005 idx 61 =
     // 4116480+3904; 1003 idx 9 stride 256 = 4108288+2304; 1007 idx
