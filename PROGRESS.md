@@ -2446,6 +2446,26 @@
     payload behavior change; the slowpath stub stays until 2c). NEXT:
     **M-B.17b inc 2c** (the queue path + the qnodes variable + the
     per-cpu access + the contention tests).
+    **M-B.17b inc 2c (the MCS slowpath + the qnodes) LANDED
+    2026-12-17** (evidence docs/evidence/mb17b2c-qspinlock-slowpath-
+    20261217/): the slowpath mirror (qspinlock.c:152-402 — the pending
+    fastpath :172-228 + the queue path :234-401; the pv/lockevent/
+    tracepoint compile-out) + the SlowpathContext (the C's globals as
+    parameters) + the McsSpinlock fields → atomics (the shared
+    next/locked — the Relaxed + the fences; the layout preserved 16 B)
+    + the qnodes per-cpu variable (the payload section — qspinlock.c:80
+    DEFINE_PER_CPU_ALIGNED — 64 B, 64-aligned via the Mb18fQNodes
+    wrapper; the lld placed it first → static_size 80 → **144**, the
+    f.2 check updated) + the contention host tests (slowpath_tests.rs
+    2/2 — the 4-thread MCS queuing with the start barrier: the mutual
+    exclusion + the completion + the balanced counts) + the existing
+    16/16; clippy 0. **Boot matrix ×8 ALL DIFF-PASS** (image
+    34461222…5d): reg ×4 strict + flag ×4 meminfo/zonemap; 0 markers;
+    the memory identity holds (the figures identical to mb18f3 — the
+    64 B below granularity). The per-cpu wiring (the state → the
+    context builder): deferred to the consumer (the SMP slice —
+    recorded). NEXT: **M-B.17b inc 2d** (the oracle — the C
+    differential).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

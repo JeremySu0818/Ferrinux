@@ -601,6 +601,24 @@ static MB18F_VMAP_BLOCK_QUEUE: vmalloc::VmapBlockQueue =
 static MB18F_VFREE_DEFERRED: vmalloc::VfreeDeferred =
     vmalloc::VfreeDeferred::new();
 
+/// M-B.17b inc 2c: the qnodes per-cpu variable — the qspinlock slowpath's
+/// MCS nodes (qspinlock.c:80 DEFINE_PER_CPU_ALIGNED(struct qnode,
+/// qnodes[_Q_MAX_NODES]) — 4 × 16 = 64 bytes, ____cacheline_aligned =
+/// SMP_CACHE_BYTES 64 — L1_CACHE_SHIFT 6). The wrapper carries the 64
+/// alignment (the C's attribute on the variable). The template (the
+/// section content — the f.3 flow copies it to each unit); the future
+/// SMP consumer accesses the per-cpu instances via per_cpu_ptr.
+#[repr(C, align(64))]
+struct Mb18fQNodes([spinlock::QNode; 4]);
+
+#[link_section = ".data..percpu"]
+static MB18F_QNODES: Mb18fQNodes = Mb18fQNodes([
+    spinlock::QNode::new(),
+    spinlock::QNode::new(),
+    spinlock::QNode::new(),
+    spinlock::QNode::new(),
+]);
+
 /// M-B.18f.3: the runtime per-cpu state (the globals publication
 /// analogue — percpu.c:2670-2679; the delta producer
 /// setup_percpu.c:163-165). The f.4 consumers (the qspinlock qnodes /
@@ -2353,15 +2371,21 @@ fn mb18f_percpu_section_check() {
     // C structs' natural alignment — qspinlock/list/pointer fields).
     let q = core::ptr::addr_of!(MB18F_VMAP_BLOCK_QUEUE) as u64;
     let d = core::ptr::addr_of!(MB18F_VFREE_DEFERRED) as u64;
+    // M-B.17b inc 2c: the qnodes template (the 64-aligned per-cpu
+    // variable — qspinlock.c:80 ____cacheline_aligned).
+    let qnodes = core::ptr::addr_of!(MB18F_QNODES) as u64;
     if start & 0xFFF != 0
         || static_size == 0
-        || static_size != 80
+        || static_size != 144
         || q < start
         || q >= end
         || q & 7 != 0
         || d < start
         || d >= end
         || d & 7 != 0
+        || qnodes < start
+        || qnodes >= end
+        || qnodes & 63 != 0
     {
         panic_model_percpu_section();
     }

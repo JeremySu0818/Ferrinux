@@ -36,5 +36,8 @@ vmalloc = { path = "../vmalloc" }
 # embed-flow pipeline + the delta producer (the f.4 consumers: the
 # qspinlock qnodes / the vbq loop).
 percpu = { path = "../percpu" }
+# M-B.17b inc 2c: the qspinlock (the MCS slowpath's qnodes per-cpu
+# variable — rust/spinlock; design concurrency-slice.md §7).
+spinlock = { path = "../spinlock" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.

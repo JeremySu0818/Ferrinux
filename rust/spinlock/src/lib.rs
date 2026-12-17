@@ -26,7 +26,7 @@
 #![no_std]
 #![allow(non_snake_case, non_camel_case_types)]
 
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 
 // ---------------------------------------------------------------------------
 // The bitfield layout (include/asm-generic/qspinlock_types.h:46-92).
@@ -71,6 +71,18 @@ pub const _Q_TAIL_MASK: u32 = _Q_TAIL_IDX_MASK | _Q_TAIL_CPU_MASK;
 /// `_Q_LOCKED_PENDING_MASK` (kernel/locking/qspinlock.h:77) — the
 /// locked | pending mask (bits 0-15).
 pub const _Q_LOCKED_PENDING_MASK: u32 = _Q_LOCKED_MASK | _Q_PENDING_MASK;
+
+/// `_Q_PENDING_LOOPS` (arch/x86/include/asm/qspinlock.h:14) — the
+/// pending fastpath's wait-loop bound (1 << 9).
+pub const _Q_PENDING_LOOPS: u32 = 1 << 9;
+
+/// `cpu_relax()` — the x86 `pause` (arch/x86/include/asm/processor.h —
+/// the spin-loop relaxation); the Rust's `spin_loop` is the pause on
+/// x86.
+#[inline]
+fn cpu_relax() {
+    core::hint::spin_loop();
+}
 
 // ---------------------------------------------------------------------------
 // The lock (arch_spinlock_t = the qspinlock: a 4-byte atomic word).
@@ -131,15 +143,15 @@ impl QSpinlock {
 
     /// `queued_spin_lock` (qspinlock.h:108-116): the FAST PATH —
     /// cmpxchg-acquire 0 → _Q_LOCKED_VAL; on contention, the slowpath
-    /// (the NEXT increment — fail-loud below; never reached
-    /// single-threaded).
-    pub fn queued_spin_lock(&self) {
+    /// (the ctx — the per-cpu context; the C reads the globals, the
+    /// Rust passes them explicitly — recorded).
+    pub fn queued_spin_lock(&self, ctx: &SlowpathContext) {
         match self
             .val
             .compare_exchange(0, _Q_LOCKED_VAL, Ordering::Acquire, Ordering::Relaxed)
         {
             Ok(_) => {}
-            Err(cur) => self.queued_spin_lock_slowpath(cur),
+            Err(cur) => self.queued_spin_lock_slowpath(cur, ctx),
         }
     }
 
@@ -154,25 +166,6 @@ impl QSpinlock {
     /// bits 0-7 with release semantics matches the C store-release).
     pub fn queued_spin_unlock(&self) {
         self.val.fetch_and(!_Q_LOCKED_MASK, Ordering::Release);
-    }
-
-    /// `queued_spin_lock_slowpath` (kernel/locking/qspinlock.c:152) —
-    /// the MCS queuing slowpath (the queue/pending/tail handoff for
-    /// multi-CPU contention). THE NEXT INCREMENT (M-B.17b continuation):
-    /// the intricate MCS algorithm (qspinlock.c:152-~350 — the tail
-    /// encoding, the per-cpu mcs_spinlock nodes, the pending-bit
-    /// handover, the atomic helpers queued_fetch_set_pending_acquire/
-    /// clear_pending/clear_pending_set_locked) is not yet mirrored.
-    ///
-    /// Fail-loud: the single-threaded early-boot payload NEVER contends
-    /// (the fast path always succeeds), so this is unreachable there;
-    /// the multi-CPU contention path is the host-unit-tested next
-    /// increment. Tracked as incomplete (design §7 — NOT a completed
-    /// unit; the mission's no-placeholder rule applies to completion
-    /// claims).
-    #[cold]
-    fn queued_spin_lock_slowpath(&self, _val: u32) -> ! {
-        panic!("qspinlock slowpath: MCS queuing not yet mirrored (M-B.17b next increment)")
     }
 }
 
@@ -205,14 +198,42 @@ impl core::fmt::Debug for QSpinlock {
 
 /// `struct mcs_spinlock` (include/asm-generic/mcs_spinlock.h:4-8) —
 /// 16 bytes: next (ptr) + locked (int) + count (int).
+///
+/// M-B.17b inc 2c REFINEMENT: the fields are ATOMICS (the C's
+/// WRITE_ONCE/READ_ONCE non-atomic accesses on the SHARED next/locked
+/// fields are a data race by Rust's model — the Relaxed atomics + the
+/// explicit fences (the C's smp_wmb/smp_mb/smp_cond_load/smp_store_
+/// release) are the observably equivalent + safe model; the layout is
+/// preserved — AtomicU64 8 / AtomicI32 4 / AtomicI32 4 = 16 bytes, the
+/// 2a layout pins unchanged). The count is per-cpu single-owner (the
+/// C's this_cpu_ptr(&qnodes[0].mcs).count — no race; the atomic is
+/// harmless).
 #[repr(C)]
 pub struct McsSpinlock {
     /// The waitqueue next pointer (the C's `struct mcs_spinlock *next`).
-    pub next: u64,
+    pub next: AtomicU64,
     /// The lock-acquired flag (the C's `int locked` — 1 if acquired).
-    pub locked: i32,
+    pub locked: AtomicI32,
     /// The nesting count (the C's `int count` — qspinlock.c:238/401).
-    pub count: i32,
+    pub count: AtomicI32,
+}
+
+impl McsSpinlock {
+    /// The zero state (the qnodes template's init — the C's
+    /// DEFINE_PER_CPU_ALIGNED zero image).
+    pub const fn new() -> Self {
+        Self {
+            next: AtomicU64::new(0),
+            locked: AtomicI32::new(0),
+            count: AtomicI32::new(0),
+        }
+    }
+}
+
+impl Default for McsSpinlock {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// `struct qnode` (kernel/locking/qspinlock.h:40-45) — the
@@ -222,6 +243,21 @@ pub struct McsSpinlock {
 pub struct QNode {
     /// The embedded mcs_spinlock (qspinlock.h:41).
     pub mcs: McsSpinlock,
+}
+
+impl QNode {
+    /// The zero state (the qnodes template's init).
+    pub const fn new() -> Self {
+        Self {
+            mcs: McsSpinlock::new(),
+        }
+    }
+}
+
+impl Default for QNode {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// `_Q_MAX_NODES` (kernel/locking/qspinlock.h:16) — the per-cpu node
@@ -339,5 +375,213 @@ impl QSpinlock {
     /// byte; the queued_spin_unlock precedent).
     pub fn set_locked(&self) {
         self.val.fetch_or(_Q_LOCKED_VAL, Ordering::Relaxed);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// M-B.17b increment 2c: the MCS slowpath (design concurrency-slice.md
+// §7 — kernel/locking/qspinlock.c:152-402). The defconfig reduction:
+// the pv hooks (CONFIG_PARAVIRT_SPINLOCKS unset — :160-161/:236/
+// :275/:312/:347/:393 compile out) + the lockevent stats
+// (CONFIG_LOCK_STAT unset) + the tracepoints (:241/:396) compile out.
+//
+// The per-cpu context: the C reads the GLOBALS (qnodes — the per-cpu
+// variable qspinlock.c:80; smp_processor_id() :239; the per-cpu
+// offsets — decode_tail's per_cpu_ptr qspinlock.h:68); the Rust passes
+// them explicitly (the ctx — the no-global model, recorded).
+// ---------------------------------------------------------------------------
+
+/// The slowpath's per-cpu context (the C's globals as parameters).
+pub struct SlowpathContext<'a> {
+    /// The qnodes template (the per-cpu variable's static image —
+    /// qspinlock.c:80 DEFINE_PER_CPU_ALIGNED(struct qnode, qnodes[4])).
+    pub qnodes: *const QNode,
+    /// The per-cpu delta (setup_percpu.c:163 — pcpu_base_addr -
+    /// __per_cpu_start).
+    pub delta: u64,
+    /// The unit offsets (the M-B.18b layout — unit_off[cpu]; the C's
+    /// pcpu_unit_offsets global).
+    pub unit_off: &'a [u64],
+    /// The current cpu (smp_processor_id).
+    pub current_cpu: u32,
+}
+
+impl QSpinlock {
+    /// `queued_spin_lock_slowpath` (kernel/locking/qspinlock.c:152-402)
+    /// — the MCS queuing slowpath: the pending fastpath (:172-228) +
+    /// the queue path (:234-401 — [`Self::slowpath_queue`]).
+    pub fn queued_spin_lock_slowpath(&self, val: u32, ctx: &SlowpathContext) {
+        let mut val = val;
+        // :172-176 — the pending loops (the pending-bit handover wait).
+        if val == _Q_PENDING_VAL {
+            let mut cnt = _Q_PENDING_LOOPS;
+            loop {
+                val = self.val.load(Ordering::Relaxed);
+                if val != _Q_PENDING_VAL || cnt == 0 {
+                    break;
+                }
+                cnt -= 1;
+                cpu_relax();
+            }
+        }
+        // :181-182 — the pending/tail bits set → goto queue.
+        if val & !_Q_LOCKED_MASK != 0 {
+            self.slowpath_queue(ctx);
+            return;
+        }
+        // :189 — the pending handover attempt.
+        val = self.queued_fetch_set_pending_acquire();
+        // :198-205 — undo PENDING if we set it + goto queue.
+        if val & !_Q_LOCKED_MASK != 0 {
+            if val & _Q_PENDING_MASK == 0 {
+                self.clear_pending();
+            }
+            self.slowpath_queue(ctx);
+            return;
+        }
+        // :218-219 — smp_cond_load_acquire(&lock->locked, !VAL) — wait
+        // for the locked byte to clear (the handover target).
+        if val & _Q_LOCKED_MASK != 0 {
+            loop {
+                if self.val.load(Ordering::Acquire) & _Q_LOCKED_MASK == 0 {
+                    break;
+                }
+                cpu_relax();
+            }
+        }
+        // :226 — clear_pending_set_locked (the lock acquired via the
+        // pending handover).
+        self.clear_pending_set_locked();
+    }
+
+    /// The queue path (qspinlock.c:234-401 — the MCS queuing).
+    fn slowpath_queue(&self, ctx: &SlowpathContext) {
+        // :237 — node = this_cpu_ptr(&qnodes[0].mcs) — the current
+        // cpu's qnodes[0] (per_cpu_off = delta + unit_off[cpu]).
+        let per_cpu_off = ctx.delta + ctx.unit_off[ctx.current_cpu as usize];
+        let node0 = (ctx.qnodes as u64 + per_cpu_off) as *const McsSpinlock;
+        // :238 — idx = node->count++.
+        let idx = unsafe { (*node0).count.fetch_add(1, Ordering::Relaxed) } as u32;
+        // :239 — tail = encode_tail(smp_processor_id(), idx).
+        let tail = encode_tail(ctx.current_cpu, idx);
+
+        // :252-257 — the no-node fallback (idx >= _Q_MAX_NODES): the
+        // trylock loop + release.
+        if idx >= _Q_MAX_NODES as u32 {
+            while !self.queued_spin_trylock() {
+                cpu_relax();
+            }
+            // :401 — __this_cpu_dec(qnodes[0].mcs.count).
+            unsafe {
+                (*node0).count.fetch_sub(1, Ordering::Relaxed);
+            }
+            return;
+        }
+
+        // :259 — node = grab_mcs_node(node, idx).
+        let node = grab_mcs_node(node0, idx as usize);
+        // :271-274 — barrier() + node->locked = 0 + node->next = NULL
+        // (the C's barrier() is a compiler barrier; the atomics + the
+        // explicit fences dominate the memory ordering — recorded).
+        unsafe {
+            (*node).locked.store(0, Ordering::Relaxed);
+            (*node).next.store(0, Ordering::Relaxed);
+        }
+
+        // :282-283 — the trylock (the lock free → acquire + release).
+        if self.queued_spin_trylock() {
+            unsafe {
+                (*node0).count.fetch_sub(1, Ordering::Relaxed);
+            }
+            return;
+        }
+
+        // :290 — smp_wmb() (the store-store barrier; on x86 a compiler
+        // barrier — the TSO store ordering; the atomics + the fences
+        // dominate — recorded).
+        core::sync::atomic::fence(Ordering::Release);
+
+        // :299 — old = xchg_tail(lock, tail).
+        let old = self.xchg_tail(tail);
+        let mut next: u64 = 0;
+
+        // :306-324 — the waitqueue link (the tail occupied).
+        if old & _Q_TAIL_MASK != 0 {
+            // :307 — prev = decode_tail(old, qnodes) — the cpu from the
+            // tail (:65) + the per_cpu_ptr (:68).
+            let cpu = (old >> _Q_TAIL_CPU_OFFSET) - 1;
+            let prev_off = ctx.delta + ctx.unit_off[cpu as usize];
+            let prev = decode_tail(old, ctx.qnodes, prev_off);
+            // :310 — WRITE_ONCE(prev->next, node).
+            unsafe {
+                (*prev).next.store(node as u64, Ordering::Relaxed);
+            }
+            // :313 — arch_mcs_spin_lock_contended(&node->locked) — the
+            // smp_cond_load_acquire(node->locked, VAL) (mcs_spinlock.h:
+            // 26-27).
+            loop {
+                if unsafe { (*node).locked.load(Ordering::Acquire) } != 0 {
+                    break;
+                }
+                cpu_relax();
+            }
+            // :321 — next = READ_ONCE(node->next) (+ :322-323 the
+            // prefetchw — no-op in the model).
+            next = unsafe { (*node).next.load(Ordering::Relaxed) };
+        }
+
+        // :350 — val = atomic_cond_read_acquire(&lock->val, !(VAL &
+        // _Q_LOCKED_PENDING_MASK)) — wait for the locked+pending bits
+        // to clear (the head handover).
+        let val = loop {
+            let v = self.val.load(Ordering::Acquire);
+            if v & _Q_LOCKED_PENDING_MASK == 0 {
+                break v;
+            }
+            cpu_relax();
+        };
+
+        // :374-377 — locked: the tail check + the try_cmpxchg (no
+        // contention → acquire + release).
+        if (val & _Q_TAIL_MASK) == tail
+            && self
+                .val
+                .compare_exchange(val, _Q_LOCKED_VAL, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            unsafe {
+                (*node0).count.fetch_sub(1, Ordering::Relaxed);
+            }
+            return;
+        }
+
+        // :384 — set_locked(lock) (the head — the lock acquired).
+        self.set_locked();
+
+        // :389-390 — if (!next) next = smp_cond_load_relaxed(&node->
+        // next, (VAL)) — wait for the successor.
+        let next = if next == 0 {
+            loop {
+                let n = unsafe { (*node).next.load(Ordering::Relaxed) };
+                if n != 0 {
+                    break n;
+                }
+                cpu_relax();
+            }
+        } else {
+            next
+        };
+
+        // :392 — arch_mcs_spin_unlock_contended(&next->locked) — the
+        // smp_store_release(next->locked, 1) (mcs_spinlock.h:36-37).
+        unsafe {
+            (*(next as *const McsSpinlock)).locked.store(1, Ordering::Release);
+        }
+        // :393 — pv_kick_node — compiles out (PARAVIRT_SPINLOCKS unset).
+
+        // :401 — __this_cpu_dec(qnodes[0].mcs.count).
+        unsafe {
+            (*node0).count.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 }

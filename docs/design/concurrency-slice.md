@@ -163,11 +163,23 @@ trigger (the slice does NOT complete vmalloc_init alone).
     h:77) + 5 host tests (helper_tests.rs) + clippy clean. The
     byte-store helpers map to the atomic fetch_and/fetch_or (the
     observably equivalent — the queued_spin_unlock precedent).
-  - **2c**: the queue path (qspinlock.c:234-401 — the MCS queuing) +
-    the qnodes per-cpu variable (the payload section) + the per-cpu
-    access (the M-B.18c API).
-  - **2d**: the oracle (the differential — the invariants, not traces
-    — open item (i)).
+  - **2c LANDED 2026-12-17**: the MCS slowpath mirror (qspinlock.c:
+    152-402 — the pending fastpath :172-228 + the queue path :234-401;
+    the pv hooks/lockevent stats/tracepoints compile out — the
+    defconfig reduction) + the SlowpathContext (the C's globals as
+    parameters — qnodes/delta/unit_off/current_cpu) + the McsSpinlock
+    fields → atomics (the shared next/locked — the Relaxed + the
+    fences = the C's WRITE_ONCE/READ_ONCE + the barriers; the layout
+    preserved 16 B) + the qnodes per-cpu variable (the payload section
+    — qspinlock.c:80 DEFINE_PER_CPU_ALIGNED — 4 × 16 = 64 B, 64-aligned
+    via the Mb18fQNodes wrapper) + the f.2 check update (static_size
+    80 → 144 — the lld placed the 64-aligned qnodes first) + the
+    contention host tests (slowpath_tests.rs 2/2 — the 4-thread MCS
+    queuing simulation with the start barrier: the mutual exclusion +
+    the completion + the balanced counts) + the boot matrix ×8 ALL
+    DIFF-PASS (image 34461222…5d). The per-cpu wiring (the state →
+    the context builder): deferred to the consumer (the SMP slice —
+    recorded). NEXT: **2d** (the oracle — the C differential).
 - M-B.17c: the payload integration hook (the spin_lock_init primitive
   exposed; the vmalloc_init per-cpu consumer — gated on the data-
   structure/workqueue primitives).

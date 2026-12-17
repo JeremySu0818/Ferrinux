@@ -8,7 +8,19 @@
 //! fast-path API) + include/asm-generic/qspinlock_types.h:46-92 (the
 //! bitfield layout).
 
-use spinlock::{QSpinlock, _Q_LOCKED_VAL, _Q_LOCKED_MASK, _Q_PENDING_VAL, _Q_TAIL_MASK};
+use spinlock::{QSpinlock, SlowpathContext, _Q_LOCKED_VAL, _Q_LOCKED_MASK, _Q_PENDING_VAL, _Q_TAIL_MASK};
+
+/// The dummy context for the FAST-PATH tests (the slowpath is never
+/// reached here — the lock is uncontended; the ctx fields are unused).
+fn ctx() -> SlowpathContext<'static> {
+    static UNIT_OFF: [u64; 64] = [0; 64];
+    SlowpathContext {
+        qnodes: core::ptr::null(),
+        delta: 0,
+        unit_off: &UNIT_OFF,
+        current_cpu: 0,
+    }
+}
 
 #[test]
 fn constants_match_the_baseline_layout() {
@@ -33,7 +45,7 @@ fn fresh_lock_is_unlocked() {
 fn fast_path_lock_then_unlock() {
     let l = QSpinlock::new();
     // The fast path: cmpxchg 0 → _Q_LOCKED_VAL succeeds (uncontended).
-    l.queued_spin_lock();
+    l.queued_spin_lock(&ctx());
     assert!(l.queued_spin_is_locked());
     assert_eq!(l.read(), _Q_LOCKED_VAL);
     // No contention observed (only the locked byte set).
@@ -62,7 +74,7 @@ fn trylock_unlocked_then_locked() {
 fn lock_unlock_cycles() {
     let l = QSpinlock::new();
     for _ in 0..8 {
-        l.queued_spin_lock();
+        l.queued_spin_lock(&ctx());
         assert_eq!(l.read(), _Q_LOCKED_VAL);
         l.queued_spin_unlock();
         assert_eq!(l.read(), 0);
