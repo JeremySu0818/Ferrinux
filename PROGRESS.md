@@ -1262,8 +1262,32 @@
     BATTERY: slub 97 tests (12 targets) green, buddy 118 green, no_std
     clean, clippy slub 0, check --all-targets clean; run.sh END-TO-END
     DIFF-PASS (186 lines).
-    NEXT: d.3 (stress/edge), M-B.13e (payload + boot matrix ×8),
-    M-B.13f (consumers) — design §3.14.
+    **M-B.13d.3a LANDED**: the conservation invariants + the multi-cache
+    corpus. Harness: the conservation checks (the buddy-alloc precedent
+    — loud abort after every state-changing op): (1) per-slab inuse +
+    freelist_count == objects (the freelist walk — FREELIST_HARDENED
+    off → get_freepointer identity); (2) vmstat unreclaimable +
+    reclaimable == Σ (PAGE_SIZE << order); (3) Σ seeded pages == Σ slab
+    blocks + Σ remaining (the seeded-block accumulator). Corpus: of3
+    (multi-cache interleaving — kmalloc-64 + kmem_cache, the LIFO
+    stack discipline). KNOWN MISMATCH RECORDED (of3 scoped to the safe
+    caches): the kmalloc-128 flow (main sheaf empty + no spare + cap
+    60 + partial 8 + buddy drained) triggers a multi-level sheaf charge
+    (kmalloc-128 replace → alloc_empty_sheaf → kmalloc-512 charge →
+    kmalloc-512 refill → slab 2010) where the mirror charges kmalloc-512
+    per-alloc (+2: alloc1 +1, alloc2 +1) vs the harness (+1: alloc1 +1,
+    alloc2 +0 — the kmalloc-512 sheaf retention across allocs). Both
+    sides agree on the init state (cap 60, main_sz 0, spare N) + the
+    refill_sheaf semantics (-ENOMEM underfill); the divergence is the
+    kmalloc-512 sheaf state across the two allocs. Dedicated trace =
+    the next unit (design §3.14 open item (xi)); kmalloc-128 joins the
+    corpus when the trace lands the fix. BATTERY: slub 97 tests green,
+    buddy 118 green, no_std clean, clippy slub 0, check --all-targets
+    clean; run.sh END-TO-END DIFF-PASS (252 dump lines / 4 scenarios).
+    NEXT: the kmalloc-128 sheaf-charging trace (the mismatch fix), then
+    d.3 (order-fallback / partial-list / sheaf-capacity edges),
+    M-B.13e (payload + boot matrix ×8), M-B.13f (consumers) —
+    design §3.14.
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

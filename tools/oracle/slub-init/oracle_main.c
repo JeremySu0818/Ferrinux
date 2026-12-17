@@ -1100,6 +1100,10 @@ struct buddy_fifo {
 };
 static struct buddy_fifo harness_buddy;
 
+/* the seeded-block accumulator (the conservation-3 check — Σ seeded
+ * pages == Σ slab blocks + Σ remaining). */
+static unsigned long harness_seeded_blocks;
+
 /* the seed push (the scenario runner's B records call this) — the
  * list-head (chronological push) order the mirror's get_page_from_
  * freelist serves (design §3.14 §4). */
@@ -1120,6 +1124,7 @@ static void harness_buddy_seed(enum zone_type zone, unsigned int order,
 	}
 	q->pfns[(q->head + q->count) % ORACLE_SEED_MAX] = pfn;
 	q->count++;
+	harness_seeded_blocks += (1UL << order);
 }
 
 /* the FIFO pop — the list-head (chronological) serve. Returns the pfn
@@ -2824,6 +2829,75 @@ static int harness_freelist_head(struct slab *slab)
 	return (int)(((char *)slab->freelist - (char *)base) / s->size);
 }
 
+/* the freelist count (the conservation-1 check — walk the chain;
+ * FREELIST_HARDENED off → get_freepointer is the identity). */
+static unsigned int harness_freelist_count(struct slab *slab)
+{
+	struct kmem_cache *s = slab->slab_cache;
+	void *p = slab->freelist;
+	unsigned int n = 0;
+
+	while (p) {
+		n++;
+		p = get_freepointer(s, p);
+	}
+	return n;
+}
+
+/* the conservation invariants (the buddy-alloc precedent — loud abort
+ * after every state-changing operation):
+ *   1. per-slab: inuse + freelist_count == objects (every object is
+ *      either in use — caller or sheaf — or on the slab freelist);
+ *   2. vmstat: unreclaimable + reclaimable == Σ (PAGE_SIZE << order)
+ *      (every slab accounted — the init chain never unaccounts);
+ *   3. buddy: Σ seeded pages == Σ slab blocks + Σ remaining (the
+ *      FIFO stub serves exact orders — no splitting). */
+static void harness_check_conservation(const char *name)
+{
+	unsigned long sum_pages = 0, sum_slab_blocks = 0;
+	unsigned long sum_remaining = 0;
+
+	for (unsigned long pfn = 0; pfn < ORACLE_MAX_PFN; pfn++) {
+		struct slab *slab = harness_slab_table[pfn];
+
+		if (!slab)
+			continue;
+		unsigned int fc = harness_freelist_count(slab);
+
+		if (slab->inuse + fc != slab->objects) {
+			fprintf(stderr,
+				"FATAL: %s conservation-1 FAIL: pfn %lu "
+				"inuse %u + freelist %u != objects %u\n",
+				name, pfn, slab->inuse, fc, slab->objects);
+			abort();
+		}
+		sum_pages += PAGE_SIZE << slab->h_order;
+		sum_slab_blocks += (1UL << slab->h_order);
+	}
+	sum_remaining += (unsigned long)harness_buddy_len(ZONE_NORMAL, 0,
+		MIGRATE_UNMOVABLE);
+	sum_remaining += 2UL * harness_buddy_len(ZONE_NORMAL, 1,
+		MIGRATE_UNMOVABLE);
+
+	if ((unsigned long)harness_vmstat_slab_unreclaimable +
+	    (unsigned long)harness_vmstat_slab_reclaimable != sum_pages) {
+		fprintf(stderr,
+			"FATAL: %s conservation-2 FAIL: vmstat %ld+%ld != "
+			"Σ pages %lu\n", name,
+			harness_vmstat_slab_unreclaimable,
+			harness_vmstat_slab_reclaimable, sum_pages);
+		abort();
+	}
+	if (harness_seeded_blocks != sum_slab_blocks + sum_remaining) {
+		fprintf(stderr,
+			"FATAL: %s conservation-3 FAIL: seeded %lu != "
+			"slab blocks %lu + remaining %lu\n",
+			name, harness_seeded_blocks, sum_slab_blocks,
+			sum_remaining);
+		abort();
+	}
+}
+
 static void harness_dump_QV(void)
 {
 	fprintf(harness_dump, "Q %u %u %u\n", harness_slab_count(),
@@ -2951,7 +3025,8 @@ static void harness_dump_O(char op, struct kmem_cache *s, void *obj)
 }
 
 /* run one record (the child process — the fresh globals). */
-static void harness_run_rec(const struct harness_rec *r)
+static void harness_run_rec(const struct harness_rec *r,
+			    const char *scen_name)
 {
 	switch (r->op) {
 	case 'S':
@@ -2961,6 +3036,7 @@ static void harness_run_rec(const struct harness_rec *r)
 		break;
 	case 'I':
 		kmem_cache_init();
+		harness_check_conservation(scen_name);
 		break;
 	case 'A': {
 		struct kmem_cache *s = harness_cache_by_name(r->name);
@@ -2984,6 +3060,7 @@ static void harness_run_rec(const struct harness_rec *r)
 				(struct harness_alloc_rec){ s, obj };
 			harness_dump_O('A', s, obj);
 		}
+		harness_check_conservation(scen_name);
 		break;
 	}
 	case 'F': {
@@ -3005,6 +3082,7 @@ static void harness_run_rec(const struct harness_rec *r)
 		}
 		harness_dump_O('F', s, top.obj);
 		kmem_cache_free(s, top.obj);
+		harness_check_conservation(scen_name);
 		break;
 	}
 	default:
@@ -3112,7 +3190,7 @@ int main(int argc, char **argv)
 
 			harness_window_init();
 			for (k = i; k < j; k++)
-				harness_run_rec(&recs[k]);
+				harness_run_rec(&recs[k], recs[i].name);
 			harness_dump_QV();
 			harness_dump_L();
 			harness_dump_N();

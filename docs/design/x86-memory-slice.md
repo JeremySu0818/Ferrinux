@@ -2896,7 +2896,20 @@ the kernel build).
    landing — recorded: the bulk family is DEFERRED at src/free.rs, so
    the d.2 bulk scenarios follow M-B.13f or are scoped to the landed
    single-object paths); (x) the vmstat/meminfo observability —
-   M-B.13e (the payload layer — not the oracle).
+    M-B.13e (the payload layer — not the oracle); (xi) THE kmalloc-128
+    sheaf-charging mismatch (d.3a — the of3 scoping cause): the
+    kmalloc-128 object flow (main sheaf empty + no spare + cap 60 +
+    partial 8 + buddy drained) triggers a multi-level sheaf charge
+    (kmalloc-128 replace → alloc_empty_sheaf → kmalloc-512 charge →
+    kmalloc-512 refill → slab 2010) where the mirror charges kmalloc-512
+    per-alloc (+2) vs the harness (+1: alloc1 +1, alloc2 +0 — the
+    kmalloc-512 sheaf retention across allocs). Both sides agree on the
+    init state (cap 60, main_sz 0, spare N) + the refill_sheaf semantics
+    (-ENOMEM underfill); the divergence is the kmalloc-512 sheaf state
+    across the two allocs. The dedicated trace: instrument both sides'
+    kmalloc-512 sheaf state (main size/capacity) across the two allocs +
+    the replace/charge/refill/flush sequence → locate the mirror
+    divergence → fix → kmalloc-128 joins the corpus.
 
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 

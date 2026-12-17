@@ -94,3 +94,41 @@ B 2010 1 0
 I
 A kmem_cache 1
 F kmem_cache
+
+# ---- OF3: the multi-cache interleaving — kmalloc-64 + kmem_cache
+# (the LIFO stack discipline: F matches the top). The conservation
+# invariants hold per-slab across the interleaved caches.
+#
+# SCOPED to kmalloc-64 + kmem_cache (NOT kmalloc-128): the kmalloc-128
+# flow (main sheaf empty + no spare + cap 60 + partial 8 + buddy
+# drained) triggers a multi-level sheaf charge (kmalloc-128 replace →
+# alloc_empty_sheaf → kmalloc-512 charge → kmalloc-512 refill → slab
+# 2010) where the mirror charges kmalloc-512 per-alloc (+2) vs the
+# harness (+1: alloc1 +1, alloc2 +0 — the kmalloc-512 sheaf retention
+# across allocs). KNOWN MISMATCH — recorded for a dedicated trace
+# (PROGRESS d.3a + design §3.14 open item); kmalloc-128 joins the
+# corpus when the trace lands the fix. ----
+S of3 multi-cache
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+A kmalloc-64 2
+A kmem_cache 1
+F kmem_cache
+F kmalloc-64
+F kmalloc-64
+A kmalloc-64 1
+F kmalloc-64
