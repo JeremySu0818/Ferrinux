@@ -2303,6 +2303,35 @@
     integration** (mb20 after mb19b — vmap_init_free_space +
     vmap_initialized = true :5578 + the boot matrix ×8; the layering
     residual trigger: the boot-gated easy path).
+    **M-B.20f (the payload integration + the boot matrix ×8) LANDED
+    2026-12-17** (evidence docs/evidence/mb20f-vmalloc-free-space-
+    20261217/): `mb20_vmalloc_free_space` after mb19b (the :5577 call
+    follows the :5558) — the crate's vmap_init_free_space(&[]) (the
+    payload's vmlist ≡ empty — the M-B.19b fact: the gap loop never
+    iterates; the final-gap branch :5436-5446 fires — ONE zalloc + the
+    single augmented insert of [1, ULONG_MAX)) + MB20_VMAP_INITIALIZED
+    = true (:5578). The MB20_VA_STATE static: **nm-verified .data 256 B
+    @0x101d288** (the new() non-zero init — LIST_HEAD :909 + ADDR_NONE
+    — the MB13E precedent for small non-zero states; the M-B.12d
+    concern is the 532 KB class); MB20_VMAP_INITIALIZED merged by the
+    linker (zero-init write-only — recorded). **Boot matrix ×8 ALL
+    DIFF-PASS** (image 33d4bde9…5051, record build-record-mb20f.json):
+    reg ×4 compare_boot strict + flag ×4 check_meminfo/check_zonemap;
+    8/8 RAN-TO-END; 0 panic/"Failed to allocate" markers (silent — the
+    golden emits nothing); Memory identity holds (2090848+5780 =
+    2096628; K-granularity footprint STABLE vs mb19b — the 256 B .data
+    below granularity). The per-cpu vbq+vfree (:5542-5551) + shrinker
+    (:5580-5588): DEFERRED (the per-cpu runtime / shrinker unit —
+    triggers recorded). The rbtree slice COMPLETE (a→f): the core +
+    the augmented layer + the oracle DIFF-PASS 2136 lines + the
+    wrapper family + the oracle DIFF-PASS 670 lines + the payload
+    integration ×8. Build-toolchain anomaly recorded (the release ELF
+    hardlink entry post-build unopenable — the manual cargo -p stub
+    clobbered it; the xtask builds canonical — the ELF verified during
+    the build; the nm ran on the deps artifact). NEXT: **the per-cpu
+    runtime** (design percpu-slice.md — the unlock for the qspinlock
+    MCS slowpath (M-B.17b inc 2) + the vmalloc per-cpu vbq/vfree loop
+    (:5542-5551) + the xarray consumer).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

@@ -567,6 +567,20 @@ static mut MB13E_SLUB_STATE: slub::sheaf::SlubState =
 // (the M-B.12d footprint finding); the single-shot boot.
 static mut MB19B_VMAP_STATE: vmalloc::VmapState = vmalloc::VmapState::new_zero();
 
+// M-B.20f: the VmapAreaState .data static (~250 B — new() non-zero:
+// the LIST_HEAD sentinel (vmalloc.c:909) + the tree's ADDR_NONE empty
+// root — the MB13E_SLUB_STATE precedent for small non-zero states;
+// the M-B.12d .data-bloat concern is the 532 KB class, not this); the
+// single-shot boot. CAP = 4 (the headroom over the single insert —
+// the payload's vmlist ≡ empty, design §5).
+static mut MB20_VA_STATE: vmalloc::VmapAreaState<4> =
+    vmalloc::VmapAreaState::new();
+
+// M-B.20f: the vmap_initialized flag (vmalloc.c:895 — the
+// __read_mostly static; :5578 — set AFTER vmap_init_free_space; the
+// consumers :2063/:2512/:2970 — the later vmalloc units).
+static mut MB20_VMAP_INITIALIZED: bool = false;
+
 /// M-B.11d-d: the ListSink seeding (the D21 reconciliation — the
 /// ListSink handoff). The boot free path's insert/delete events replay
 /// directly into the allocation model's lists (the mirror's ListLog
@@ -2430,10 +2444,11 @@ fn mb16c_vmalloc_init(zone_model: &Mb9ZoneModel) {
             Err(err) => panic_model_slub_init_fail(err),
         }
         // vmap_init_nodes: LANDED M-B.19b.3 (mb19b_vmalloc_init — the
-        // :5558 call). vmap_init_free_space / per-cpu vbq+vfree /
-        // the shrinker / vmap_initialized: DEFERRED (design §3.19 M-B.19
-        // — blocked on the rbtree/per-cpu-runtime/shrinker primitives;
-        // triggers recorded).
+        // :5558 call). vmap_init_free_space + vmap_initialized: LANDED
+        // M-B.20f (mb20_vmalloc_free_space — the :5577/:5578 calls;
+        // design rbtree-slice.md §5). The per-cpu vbq+vfree loop
+        // (:5542-5551) / the shrinker (:5580-5588): DEFERRED (the
+        // per-cpu runtime / the shrinker unit — triggers recorded).
     }
 }
 
@@ -2494,6 +2509,33 @@ fn mb19b_vmalloc_init(zone_model: &Mb9ZoneModel) {
             }
             Err(err) => panic_model_vmalloc_init_fail(err),
         }
+    }
+}
+
+/// M-B.20f: the vmap_init_free_space window (design rbtree-slice.md
+/// §5; mm/vmalloc.c:5577 — the `vmalloc_init` call AFTER vmap_init_
+/// nodes :5558 (mb19b) + the vmlist import loop :5560-5572 (the
+/// payload's vmlist ≡ empty — the M-B.19b recorded fact: the loop
+/// never iterates; the busy-tree import is out of the slice) and
+/// BEFORE vmap_initialized = true :5578). The free-space heap: ONE
+/// zalloc + the single augmented insert of [1, ULONG_MAX) (the
+/// payload's vmlist ≡ empty reduces the gap loop to the final-gap
+/// branch :5436-5446 — design §5; the FULL mechanism is the crate's
+/// vmap_init_free_space — the M-B.20e.1 transcription + the M-B.20e.2
+/// oracle leg). SILENT (the golden emits nothing here — vmap_init_
+/// free_space has no output path). Flag-gated (the window function's
+/// ferrinux.meminfo gate — the caller block). Position: after mb19b
+/// (the :5577 call follows the :5558 call).
+fn mb20_vmalloc_free_space() {
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (the MB11/MB13E/MB19B/MB20 static invariants — the
+    // mb13e handoff).
+    unsafe {
+        let state = &mut *core::ptr::addr_of_mut!(MB20_VA_STATE);
+        // The vmlist ≡ empty (the payload fact — design §5).
+        state.vmap_init_free_space(&[]);
+        // :5578 — vmap_initialized = true (AFTER the free-space init).
+        MB20_VMAP_INITIALIZED = true;
     }
 }
 
@@ -3070,6 +3112,13 @@ fn mb5c_memory_accounting(zp: usize) {
         // probe-verified product 4×6272) + the globals + the init loop
         // ×4. Flag-gated + silent on success (the golden emits nothing).
         mb19b_vmalloc_init(&zone_model);
+
+        // --- M-B.20f: the vmap_init_free_space window (design
+        // rbtree-slice.md §5; mm/vmalloc.c:5577). AFTER mb19b (the
+        // :5577 call follows the :5558 call). ONE zalloc + the single
+        // augmented insert of [1, ULONG_MAX) (the vmlist ≡ empty) +
+        // vmap_initialized = true (:5578). Flag-gated + silent.
+        mb20_vmalloc_free_space();
     }
 }
 
