@@ -2094,6 +2094,85 @@ byte-identical). The design decisions:
    byte-identical (the unified-record restructure is output-neutral —
    the 176-line predecessor evidence maintained within the 260).
 
+#### 3.11.3 M-B.12d — the payload integration (the flag-boot exercise + the boot matrix)
+
+**Status: LANDED 2026-12-17** — the boot matrix ×8 DIFF-PASS
+(reg ×4 strict protocol + flag ×4 meminfo/zonemap; 0
+FERRINUX-PANIC-MODEL markers ×8 — the exercise passed ALL FOUR real
+geometries); evidence `docs/evidence/mb12d-runtime-free-integration-
+20261217/`.
+
+1. **The exercise** (`mb12_allocator_exercise`, the payload bridge —
+   inside the flag-gated `mb5c_memory_accounting`, immediately after
+   `mb11_buddy_free_path` — the model seeded, the exercise is the
+   runtime-owner readiness test at the real geometries): the
+   deterministic Q/W sequence over the seeded allocation model —
+   Q1/Q2 o0 (gfp 8 / flags 0 — the corpus-verified decode: mt 0
+   UNMOVABLE / highest 2; the mt-0 request over the MOVABLE-seeded
+   lists exercises the fallback family — the corpus-proven shape) →
+   W o0 ×2 (the pcp path — commit + drain-1) → Q3 o2 → W o2 (the
+   high-order pcp — the B6 resolution-3 bound) → Q4 o4 → W o4 (the
+   DIRECT path — order > 3 bypasses the pcp — the B4 shape). The
+   check level is the INVARIANTS (the expected pfns are
+   geometry-dependent): the conservation (the D22: Σ listed + Σ
+   allocated == pre_total after EVERY Q/W) + the pcp structure (the
+   M-B.12c drain-1 bound: count == 0 ∧ lens_sum == 0 after every W)
+   + the loop closure (Σ listed == pre_total ∧ allocated == 0 — the
+   net-zero D21 shape). Every Q's Ok(Some) is a HARD expectation (the
+   real geometries carry thousands of free pages — a None is a
+   model/geometry mismatch). SILENT on success (D17); the runtime
+   sentinels fail-loud (D16 — the AllocError family / the exhaustion /
+   the conservation / the pcp structure — distinctive markers + HALT).
+
+2. **The zonelist** (the build_zonerefs_node product — page_alloc.c:
+   5839-5855 — the populated zones DESCENDING; the same construction
+   the M-B.12c mirror uses). The `alloc_error_text` helper extraction
+   (the alloc-seed sink sentinel reuses it — behavior-identical).
+
+3. **THE FOOTPRINT FINDING — the model moved .bss → .data (the
+   M-B.12b cause — NOT an M-B.12d regression)**: vs M-B.11d-d (bss
+   1505K / rwdata 0K), M-B.12d is **bss 83K / rwdata 1421K** — the
+   ~1.4 MiB `MB11_ALLOC_MODEL` moved from `.bss` (NOLOAD, zero-fold)
+   to `.data` (PROGBITS, loaded). **The root cause**: M-B.12b added
+   the `pcp: PcpState` field; `PcpState::new()` sets `batch:
+   BOOT_PAGESET_BATCH` (= 1 — NON-ZERO). A `static` whose const
+   initializer contains ANY non-zero byte is placed in `.data` (the
+   initial data is loaded), NOT `.bss` (zero-filled) — the single
+   non-zero `batch=1` byte pushes the ENTIRE model into `.data`.
+   Pre-M-B.12b the model had no pcp field → all-zero const → `.bss`
+   (the M-B.11d-d "const-zero fold"). M-B.12b/c never booted with the
+   "Memory:" line (M-B.12b's smoke was reg-only; M-B.12c is
+   library/oracle-only) — the shift surfaced only at M-B.12d (the
+   first flag boot). **Correctness impact: NONE** — the `.data`
+   placement is MORE robust for the pcp init (the `.data` section is
+   LOADED with its initial values — `pcp.batch=1` is correctly
+   present; the `.bss` placement would rely on the bootloader/QEMU
+   zeroing — the payload has NO general `.bss` zeroing loop, entry32
+   clears only `early_pgtable`). **Footprint impact** (benign,
+   recorded): payload.bin ~110K → 1.5 MB (the `.data` 1456K ~99.9%
+   zeros — objcopy dumps it); the on-disk image stays SMALL (gz_size
+   25 KB — the zeros compress; image 35 KB); reserved 1652K → 1668K
+   (+16K — the code growth 56K→71K + alignment; the model is covered
+   by the image reservation either way — `ferrinux_image_end` follows
+   `.bss`). **The compaction option** (a FOLLOW-UP candidate — NOT
+   this unit): a library `new_zero()` (all-zero const → `.bss`) + a
+   runtime `init_boot_pageset()` (the mb11 prep calls it before the
+   mb12 exercise), OR explicit `.bss` zeroing in the entry code (the
+   baseline head_64.S precedent) so `.bss` is protocol-reliably
+   zeroed. BOTH trade the current robustness (the `.data` loads
+   `batch=1` explicitly) for the footprint (1.5 MB → ~110K) — a
+   separate engineering decision, recorded not actioned (M-B.12d
+   scope = the integration + the matrix, complete + passing).
+
+4. **The verification**: the boot matrix ×8 (reg ×4 strict
+   `compare_boot.py` DIFF-PASS vs the per-config reference goldens +
+   flag ×4 `check_meminfo.py`/`check_zonemap.py` DIFF-PASS; the
+   available+reserved == total identity HOLDS ×4; the TOTALs = the
+   goldens; 0 sentinel markers ×8 — RAN-TO-END ×8); cargo test -p
+   buddy 114/114; the buddy-alloc DIFF-PASS 260 + buddy-free 558
+   (unchanged — the library unit touches no oracle surface in M-B.12d);
+   the no_std payload build + clippy clean.
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)

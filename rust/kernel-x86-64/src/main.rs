@@ -930,32 +930,7 @@ fn panic_model_buddy_free_fail(err: buddy::BuddyFreeError) -> ! {
 fn panic_model_buddy_alloc_sink_fail(err: buddy::AllocError) -> ! {
     record(|co| {
         co.bytes(b"FERRINUX-PANIC-MODEL: buddy alloc-seed ");
-        match err {
-            buddy::AllocError::ListOverflow => {
-                co.bytes(b"list overflow\n");
-            }
-            buddy::AllocError::EmptyList => {
-                co.bytes(b"empty list\n");
-            }
-            buddy::AllocError::NotListed => {
-                co.bytes(b"deleted pfn not listed\n");
-            }
-            buddy::AllocError::ZoneOutOfRange => {
-                co.bytes(b"zone out of range\n");
-            }
-            buddy::AllocError::LruOnFreePage => {
-                co.bytes(b"LRU page on a free block\n");
-            }
-            buddy::AllocError::LruNotMarked => {
-                co.bytes(b"unmark of an unmarked page\n");
-            }
-            buddy::AllocError::LruCounterOverflow => {
-                co.bytes(b"LRU counter overflow\n");
-            }
-            buddy::AllocError::FreeOnFreePage => {
-                co.bytes(b"free of an already-free page\n");
-            }
-        }
+        co.bytes(alloc_error_text(err));
     });
     loop {
         // SAFETY: hlt with no operands; interrupts are disabled (early
@@ -1005,6 +980,103 @@ fn panic_model_buddy_alloc_conservation_total(
         co.dec_width(observed, 0);
         co.bytes(b" != total_freed ");
         co.dec_width(expected, 0);
+        co.bytes(b"\n");
+    });
+    loop {
+        // SAFETY: hlt with no operands; interrupts are disabled (early
+        // boot — M-B.5d note); the halt IS the model.
+        unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
+/// The AllocError text (the shared sentinel-arm form — the M-B.12d
+/// extraction: the runtime sentinels reuse it; the alloc-seed sink
+/// sentinel below uses it too — behavior-identical, the boot matrix
+/// re-verifies).
+fn alloc_error_text(err: buddy::AllocError) -> &'static [u8] {
+    match err {
+        buddy::AllocError::ListOverflow => b"list overflow\n",
+        buddy::AllocError::EmptyList => b"empty list\n",
+        buddy::AllocError::NotListed => b"deleted pfn not listed\n",
+        buddy::AllocError::ZoneOutOfRange => b"zone out of range\n",
+        buddy::AllocError::LruOnFreePage => b"LRU page on a free block\n",
+        buddy::AllocError::LruNotMarked => b"unmark of an unmarked page\n",
+        buddy::AllocError::LruCounterOverflow => b"LRU counter overflow\n",
+        buddy::AllocError::FreeOnFreePage => b"free of an already-free page\n",
+    }
+}
+
+/// Fail-loud model of an M-B.12d runtime-exercise entry violation (the
+/// Q/W entry errors — the AllocError family over the seeded model at
+/// the REAL geometry). Same sentinel pattern (distinctive marker +
+/// HALT). DEVIATION trigger: the panic/console unit replaces this with
+/// the real panic() path.
+fn panic_model_buddy_alloc_runtime_fail(err: buddy::AllocError) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: buddy runtime ");
+        co.bytes(alloc_error_text(err));
+    });
+    loop {
+        // SAFETY: hlt with no operands; interrupts are disabled (early
+        // boot — M-B.5d note); the halt IS the model.
+        unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
+/// Fail-loud model of an M-B.12d runtime-exercise exhaustion violation
+/// (a Q record's Ok(None) — the REAL geometries carry thousands of
+/// free pages; a None would be a model/geometry mismatch). Same
+/// sentinel pattern.
+fn panic_model_buddy_alloc_runtime_exhausted(tag: &'static [u8], order: u32) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: buddy runtime exhausted (");
+        co.bytes(tag);
+        co.bytes(b" order ");
+        co.dec_width(order as u64, 0);
+        co.bytes(b")\n");
+    });
+    loop {
+        // SAFETY: hlt with no operands; interrupts are disabled (early
+        // boot — M-B.5d note); the halt IS the model.
+        unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
+/// Fail-loud model of an M-B.12d runtime-exercise conservation
+/// violation (the D22 invariant: Σ listed + Σ allocated == pre_total
+/// after EVERY Q/W — the corpus-side backstop transplanted to the
+/// real geometries). Same sentinel pattern.
+fn panic_model_buddy_alloc_runtime_conservation(
+    listed: u64,
+    allocated: u64,
+    expected: u64,
+) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: buddy runtime conservation: listed ");
+        co.dec_width(listed, 0);
+        co.bytes(b" + allocated ");
+        co.dec_width(allocated, 0);
+        co.bytes(b" != pre_total ");
+        co.dec_width(expected, 0);
+        co.bytes(b"\n");
+    });
+    loop {
+        // SAFETY: hlt with no operands; interrupts are disabled (early
+        // boot — M-B.5d note); the halt IS the model.
+        unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
+/// Fail-loud model of an M-B.12d runtime-exercise pcp structure
+/// violation (the M-B.12c drain-1 bound: count == 0 AND the list
+/// lens sum == 0 after EVERY W — the pass-through structural check
+/// at the real geometries). Same sentinel pattern.
+fn panic_model_buddy_alloc_runtime_pcp(count: usize, lens_sum: usize) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: buddy runtime pcp: count ");
+        co.dec_width(count as u64, 0);
+        co.bytes(b" lens_sum ");
+        co.dec_width(lens_sum as u64, 0);
         co.bytes(b"\n");
     });
     loop {
@@ -2006,6 +2078,183 @@ fn mb11_buddy_free_path(
     }
 }
 
+// ---------------------------------------------------------------------------
+// M-B.12d: the flag-boot runtime-free-path exercise (design §3.11.2
+// decomposition d-d; the §3.11 resolutions). The runtime-owner
+// readiness test at the REAL geometries: the seeded allocation model
+// (the M-B.11d-d D21 handoff product — mb11_buddy_free_path) gets a
+// deterministic Q/W sequence — the corpus-verified chain shapes
+// transplanted to the boot geometries (the M-B.12c differential is
+// the branch-coverage authority; this is the empirical geometry
+// test). SILENT on success (D17); violations halt via the runtime
+// sentinels (fail-loud, D16).
+// ---------------------------------------------------------------------------
+
+/// The Σ listed pages of the seeded model (the conservation base —
+/// the per-(zone, order, mt) cell lengths << order).
+fn mb12_listed_total(
+    model: &buddy::BuddyAllocModel<{ buddy::ALLOC_LIST_CAP }>,
+) -> u64 {
+    let mut listed = 0u64;
+    for z in 0..buddy::MAX_NR_ZONES {
+        for o in 0..buddy::NR_PAGE_ORDERS {
+            for mt in 0..buddy::MIGRATE_TYPES {
+                listed += (model.len(z, o, mt) as u64) << o;
+            }
+        }
+    }
+    listed
+}
+
+/// One Q record: the allocation over the zonelist (the corpus-
+/// verified shape — gfp 8 decodes mt 0 / highest 2; the mt-0 request
+/// over the MOVABLE-seeded lists exercises the fallback family, the
+/// corpus-proven shape). Ok(Some) is the HARD expectation (the real
+/// geometries carry thousands of free pages — a None would be a
+/// model/geometry mismatch, fail-loud).
+fn mb12_q(
+    model: &mut buddy::BuddyAllocModel<{ buddy::ALLOC_LIST_CAP }>,
+    zonelist: &[usize],
+    order: u32,
+    flags: u32,
+    ac: &buddy::AllocContext,
+    tag: &'static [u8],
+) -> u64 {
+    match model.get_page_from_freelist(zonelist, order, flags, ac) {
+        Ok(Some(pfn)) => pfn,
+        Ok(None) => panic_model_buddy_alloc_runtime_exhausted(tag, order),
+        Err(err) => panic_model_buddy_alloc_runtime_fail(err),
+    }
+}
+
+/// One W record: the runtime free (the lru_marked = false — no
+/// consumer has run; the M-B.11d-b recorded payload convention).
+fn mb12_w(
+    model: &mut buddy::BuddyAllocModel<{ buddy::ALLOC_LIST_CAP }>,
+    pfn: u64,
+    order: u32,
+) {
+    if let Err(err) = model.free_page(pfn, order, false) {
+        panic_model_buddy_alloc_runtime_fail(err);
+    }
+}
+
+/// The conservation check (the D22 invariant after EVERY Q/W: Σ
+/// listed + Σ allocated == pre_total — the corpus-side backstop).
+fn mb12_conservation(
+    model: &buddy::BuddyAllocModel<{ buddy::ALLOC_LIST_CAP }>,
+    allocated: u64,
+    pre_total: u64,
+) {
+    let listed = mb12_listed_total(model);
+    if listed + allocated != pre_total {
+        panic_model_buddy_alloc_runtime_conservation(
+            listed, allocated, pre_total,
+        );
+    }
+}
+
+/// The pcp structure check (the M-B.12c drain-1 bound after EVERY W:
+/// count == 0 AND the list lens sum == 0 — the pass-through
+/// structural check at the real geometries).
+fn mb12_pcp_structure(
+    model: &buddy::BuddyAllocModel<{ buddy::ALLOC_LIST_CAP }>,
+) {
+    let p = model.pcp();
+    let lens_sum: usize = p.lens.iter().sum();
+    if p.count != 0 || lens_sum != 0 {
+        panic_model_buddy_alloc_runtime_pcp(p.count, lens_sum);
+    }
+}
+
+/// The exercise body (the sequence — hand-derivable; the expected
+/// pfns are geometry-dependent, the INVARIANTS are the check level):
+///   Q1 o0 / Q2 o0 (gfp 8 / flags 0 — the corpus-verified decode) →
+///   W o0 ×2 (the pcp path — commit + drain-1) → Q3 o2 → W o2 (the
+///   high-order pcp — the resolution-3 shape) → Q4 o4 → W o4 (the
+///   DIRECT path — order > 3 bypasses the pcp). Every step's
+///   conservation; every W's pcp structure; the loop closure (Σ
+///   listed == pre_total ∧ allocated == 0 — the net-zero D21
+///   runtime-owner shape).
+fn mb12_allocator_exercise(zone_model: &Mb9ZoneModel) {
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (the MB11 static invariants).
+    unsafe {
+        let model = &mut *core::ptr::addr_of_mut!(MB11_ALLOC_MODEL);
+
+        // The pre-exercise total (the seeded state — Σ listed).
+        let pre_total = mb12_listed_total(model);
+
+        // The zonelist: the populated zones DESCENDING (the
+        // build_zonerefs_node product — page_alloc.c:5839-5855 — the
+        // M-B.10 order; the same construction the M-B.12c mirror
+        // uses).
+        let mut zonelist = [0usize; buddy::MAX_NR_ZONES];
+        let mut nzone = 0usize;
+        for zone in (0..buddy::MAX_NR_ZONES).rev() {
+            if zone_model.zone_present[zone] != 0 {
+                zonelist[nzone] = zone;
+                nzone += 1;
+            }
+        }
+        let zonelist = &zonelist[..nzone];
+
+        // The exercise state (gfp 8 / flags 0 — the corpus-verified
+        // decode: mt 0 UNMOVABLE / highest_zoneidx 2 Normal).
+        let mut sum_allocated = 0u64;
+        let ac = model.prepare_alloc_context(8);
+
+        // Q1/Q2: the o0 allocations (the D21 loop head).
+        let a1 = mb12_q(model, zonelist, 0, 0, &ac, b"Q1");
+        sum_allocated += 1;
+        mb12_conservation(model, sum_allocated, pre_total);
+        let a2 = mb12_q(model, zonelist, 0, 0, &ac, b"Q2");
+        sum_allocated += 1;
+        mb12_conservation(model, sum_allocated, pre_total);
+
+        // W ×2: the o0 frees (the pcp path — commit + drain-1; the
+        // B1-corpus shape — the freed blocks return to the buddy).
+        mb12_w(model, a1, 0);
+        sum_allocated -= 1;
+        mb12_conservation(model, sum_allocated, pre_total);
+        mb12_pcp_structure(model);
+        mb12_w(model, a2, 0);
+        sum_allocated -= 1;
+        mb12_conservation(model, sum_allocated, pre_total);
+        mb12_pcp_structure(model);
+
+        // Q3/W: the o2 shape (the high-order pcp — the B6-corpus
+        // resolution-3 bound: free_high state-only, the drain-1 net).
+        let c = mb12_q(model, zonelist, 2, 0, &ac, b"Q3");
+        sum_allocated += 4;
+        mb12_conservation(model, sum_allocated, pre_total);
+        mb12_w(model, c, 2);
+        sum_allocated -= 4;
+        mb12_conservation(model, sum_allocated, pre_total);
+        mb12_pcp_structure(model);
+
+        // Q4/W: the o4 shape (the DIRECT path — order > 3 bypasses
+        // the pcp: split_large_buddy + the merge core; the B4-corpus
+        // shape — the pcp state untouched).
+        let d = mb12_q(model, zonelist, 4, 0, &ac, b"Q4");
+        sum_allocated += 16;
+        mb12_conservation(model, sum_allocated, pre_total);
+        mb12_w(model, d, 4);
+        sum_allocated -= 16;
+        mb12_conservation(model, sum_allocated, pre_total);
+        mb12_pcp_structure(model);
+
+        // The loop closure: Σ listed == pre_total (the net-zero D21
+        // runtime-owner shape) + the allocated drain.
+        let listed = mb12_listed_total(model);
+        if listed != pre_total || sum_allocated != 0 {
+            panic_model_buddy_alloc_runtime_conservation(
+                listed, sum_allocated, pre_total,
+            );
+        }
+    }
+}
+
 /// M-B.5c body (see the section header). Called from rust_main after the
 /// early protocol output; a no-op without the `ferrinux.meminfo` flag (the
 /// M-B.3/M-B.5a/M-B.5b boots are the regression gate).
@@ -2197,6 +2446,15 @@ fn mb5c_memory_accounting(zp: usize) {
         // build_all_zonelists, before mem_init/Memory:). Silent on
         // success (D17); fail-loud on conservation violation.
         mb11_buddy_free_path(memory, reserved, max_low_pfn, &zone_model);
+
+        // --- M-B.12d: the flag-boot runtime-free-path exercise
+        // (design §3.11.2 d-d): the Q/W sequence over the seeded
+        // model (the runtime-owner readiness at the real geometries —
+        // the conservation + the pcp structure invariants). Silent
+        // on success (D17); fail-loud sentinels. The flag ×4 boot
+        // matrix is the empirical test (the reg ×4 runs do NOT reach
+        // here — the flag gate).
+        mb12_allocator_exercise(&zone_model);
 
         // --- "Memory:" figures + line (mem_init_print_info,
         // mm_init.c:2550-2598). Pre-buddy model (§3.5): total = physpages
