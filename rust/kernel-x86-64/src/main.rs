@@ -330,14 +330,9 @@ fn serial_puts(s: &str) {
     }
 }
 
-fn put_hex(v: u64, digits: usize) {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut i = digits;
-    while i > 0 {
-        i -= 1;
-        serial_putc(HEX[((v >> (i * 4)) & 0xf) as usize]);
-    }
-}
+// (put_hex retired with the M-B.2 fail-loud sentinel check — M-B.5b
+// replaced it with the real sanitize rebuild; rust/bootparam owns the
+// sentinel offset now.)
 
 // ---- zeropage consumption (M-B.2/M-B.3) ----
 // Absolute zeropage offsets: struct boot_params (uapi/asm/bootparam.h)
@@ -355,11 +350,11 @@ fn put_hex(v: u64, digits: usize) {
 //   0x2d0 e820_table
 // The constants below are the subset this slice consumes; later
 // milestones re-add theirs from this table (retired M-B.2 diagnostic
-// consumers: hdr facts, ramdisk, legacy-mem lines).
+// consumers: hdr facts, ramdisk, legacy-mem lines; M-B.5b retired the
+// sentinel consumer — rust/bootparam::SENTINEL_OFFSET owns 0x1ef now).
 
 const ZP_EXT_CMD_LINE_PTR: usize = 0x0c8;  // bootparam.h:130
 const ZP_E820_ENTRIES: usize = 0x1e8;      // bootparam.h:137
-const ZP_SENTINEL: usize = 0x1ef;          // bootparam.h:143-154
 const ZP_CMD_LINE_PTR: usize = 0x228;      // hdr+0x37
 const ZP_E820_TABLE: usize = 0x2d0;        // bootparam.h:159
 // M-B.5a fallback inputs (e820.c:1247-1251): alt_mem_k (bootparam.h:135)
@@ -588,24 +583,28 @@ fn record(text: impl FnOnce(&mut ConsoleOut)) {
 pub extern "C" fn rust_main(zp: usize) -> ! {
     serial_init();
 
-    // Zeropage sentinel (bootparam.h:143-154; sanitize trigger in
-    // bootparam_utils.h:35-90): nonzero => a loader copied more than the
-    // documented setup_header portion into boot_params; the baseline's
-    // sanitize_boot_params() then rebuilds boot_params from a zeroed
-    // scratch, preserving only documented fields. Our zeropage is
-    // constructed by setup.S (clean zeroed bss + hdr copy only), so the
-    // sentinel must read 0. Anything else => fail loudly (raw line, NOT
-    // baseline protocol) instead of consuming possibly-invalid
-    // parameters. Tracked deviation: the full sanitize rebuild needs a
-    // 4 KiB scratch region and lands with the memory slice (M-B.5).
-    let sentinel = unsafe { rd8(zp + ZP_SENTINEL) };
-    if sentinel != 0 {
-        serial_puts("FERRINUX-MB3: sentinel=0x");
-        put_hex(sentinel as u64, 2);
-        serial_puts(" SET -- zeropage not clean; baseline would sanitize (bootparam_utils.h:51); halting\n");
-        uart_drain();
-        halt_forever()
-    }
+    // M-B.5b: zeropage sanitize rebuild — the baseline's
+    // sanitize_boot_params (arch/x86/include/asm/bootparam_utils.h:38-96;
+    // call sites head64.c:206 x86_64_start_kernel + misc.c:422
+    // decompressor + pgtable_64.c:110; idempotent — the sentinel at
+    // 0x1ef is NOT preserved, so later passes no-op): if the sentinel
+    // is nonzero (a loader copied more than the documented setup_header
+    // portion into boot_params), the WHOLE 4096-byte struct is rebuilt
+    // from the 20-field preserve list. Our zeropage is constructed by
+    // setup.S (clean zeroed bss + hdr copy only — the boot-spec
+    // contract), so the sentinel reads 0 and sanitize is a no-op on
+    // QEMU (regression gate: M-B.3/M-B.5a boots). The former fail-loud
+    // check (M-B.2, tracked deviation #1) is RETIRED: the rebuild IS
+    // the baseline behavior. Differential verification:
+    // tools/oracle/bootparam/ (the REAL sanitize_boot_params on the
+    // REAL struct boot_params; DIFF-PASS incl. the eddbuf-length
+    // correction it caught).
+    // SAFETY: zp points at the 4096-byte zeropage constructed by
+    // setup.S (bss, sole accessor here, single-threaded, interrupts
+    // disabled); the cast + deref are the only access.
+    let zp_bytes =
+        unsafe { &mut *(zp as *mut [u8; bootparam::BOOT_PARAMS_SIZE]) };
+    bootparam::sanitize(zp_bytes);
 
     // No hdr magic/version validation: the baseline kernel performs none
     // (loader contract, Documentation/arch/x86/boot.rst); setup-block

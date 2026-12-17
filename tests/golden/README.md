@@ -68,3 +68,14 @@ then copy log+meta here (and record the new conditions).
   `ferrinux-mb5a-boot.log`) at `-m 512` / `-m 4096`; verdicts
   RAN-TO-END; compared against the variation goldens: **DIFF-PASS**
   (14 / 15 protocol lines byte-exact respectively).
+- `ferrinux-mb5b-boot.log` (+ `.meta`) — **replacement-side**
+  differential capture, NOT a baseline reference (2026-12-17): M-B.5b
+  image (sha256
+  `66ae10f2105b00f869bd3e219b2fe1d9d5f8efb4026c99bb67949d8fdb329722`,
+  record `rust/dist/build-record-mb5b.json`) under the **golden's exact
+  conditions**; verdict RAN-TO-END. The payload now runs the real
+  `sanitize_boot_params` rebuild (rust/bootparam; the M-B.2 fail-loud
+  sentinel check retired — tracked deviation #1 resolved) before the
+  protocol output; no-op on QEMU's spec-compliant zeropage (sentinel
+  == 0), protocol parity maintained. Report:
+  `docs/evidence/mb5b-bootparam-20261217/boot-compare-report.txt`.

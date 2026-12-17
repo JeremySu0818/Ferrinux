@@ -1,0 +1,20 @@
+# oracle differential run — 2026-12-17T03:11:54+00:00
+# (tools/oracle/bootparam/run.sh, full output; dumps are 8192-hex-char lines)
+== toolchain ==
+gcc (GCC) 16.2.1 20260810
+cargo 1.99.1 (5f94df478 2026-08-27)
+reference tree: /home/jeremy/ferrinux-ref/linux
+d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5
+oracle headers (unmodified, frozen tree):
+  02cfce89cf6c99d30f88e3ac7016b65307ba8f1a9f607ac5e3a539b2154ae1db  /home/jeremy/ferrinux-ref/linux/arch/x86/include/asm/bootparam_utils.h
+  4e5620c7674d1364e8254fa0e29a1154434b034a13bfcb41745452c77e020e72  /home/jeremy/ferrinux-ref/linux/arch/x86/include/uapi/asm/bootparam.h
+== compile (unmodified frozen headers + harness) ==
+== run oracle ==
+ORACLE-BP: 6 scenarios run
+== run Rust side ==
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+== diff ==
+DIFF-PASS: 12 dump lines identical
+run-exit=0

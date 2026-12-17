@@ -29,7 +29,12 @@
   record). **M-B.5a ACHIEVED 2026-12-17 (DIFF-PASS x2 legs)**: e820
   processing crate rust/e820 + payload integration; C-oracle
   differential 842 lines / 37 scenarios identical; boot DIFF-PASS at
-  -m 512/2048/4096. Next: M-B.5b (sentinel sanitize rebuild).
+  -m 512/2048/4096. **M-B.5b ACHIEVED 2026-12-17 (DIFF-PASS x2 legs)**:
+  rust/bootparam sanitize_boot_params rebuild (real-header oracle,
+  12 dump lines identical; oracle caught + we fixed an eddbuf
+  preserve-length defect 216->492); fail-loud sentinel check retired
+  (tracked deviation #1 RESOLVED); boot DIFF-PASS maintained. Next:
+  M-B.5c (reservation model + Memory: accounting).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):
@@ -48,11 +53,10 @@
   102 symlinks = 96,108 = `git ls-files`; 43,906,836 lines; 21 arches;
   21,560 Kconfig symbols; 4,215 KUnit registrations).
 - **Next dependency-ready tasks**:
-  1. M-B.5 sub-units per the design note: M-B.5a DONE (e820 processing,
-     both differential legs); M-B.5b sentinel sanitize rebuild (resolves
-     tracked deviation #1; oracle = real bootparam_utils.h); M-B.5c
-     reservation model + Memory: accounting; M-B.5d IDT bridge (decision
-     recorded: deferred to Phase 3.2).
+  1. M-B.5 sub-units per the design note: M-B.5a DONE (e820 processing);
+     M-B.5b DONE (sanitize rebuild, deviation #1 resolved); M-B.5c NEXT
+     (reservation model + Memory: accounting); M-B.5d IDT bridge
+     (decision recorded: deferred to Phase 3.2).
   2. Image milestone (after M-B.5): decompress-gz boot integration
      (mkpiggy/ZO_ geometry, bin+relocs decompression destination with
      memory-map awareness, reloc application) + compression in the image
@@ -520,6 +524,62 @@ diff-pass (boot leg, three memory configs).
   recorded); boot-path dirty-map differential (QEMU maps are clean —
   the dirty-map behavior is covered by the oracle leg, not by a boot
   run; a broken-map boot test would need a custom loader, recorded).
+
+### 2026-12-17 — M-B.5b: sanitize_boot_params rebuild (deviation #1 resolved)
+
+Evidence classes: impl + build + test + diff-pass (host oracle leg) +
+diff-pass (boot leg).
+
+- **Crate `rust/bootparam`** (no_std, `#![forbid(unsafe_code)]`):
+  mirror of `sanitize_boot_params` (arch/x86/include/asm/
+  bootparam_utils.h:38-96) — sentinel gate (0x1ef), 20-field preserve
+  list (offsets/sizes per bootparam.h:117-163 + struct definitions),
+  full-rebuild semantics. In-place equivalent chosen: "zero every
+  non-preserved byte" == the C scratch rebuild (ranges disjoint —
+  const-bounds + runtime disjointness audit); idempotence proven
+  (sentinel not preserved; baseline calls sanitize 3x — head64.c:206,
+  misc.c:422, pgtable_64.c:110). Recorded consequences mirrored, not
+  "fixed": kbd_status/acpi_rsdp_addr/ext_ramdisk_*/ext_cmd_line_ptr
+  zero when the sentinel fires.
+- **C-oracle differential** (`tools/oracle/bootparam/`): the REAL
+  frozen `bootparam_utils.h` + `bootparam.h` (uapi) compiled host-side
+  against stub linux/{types,ioctl,array_size}.h (the real header's
+  "do not add completing #includes" note mirrored: environment
+  provided by the includer); REAL `struct boot_params`;
+  `_Static_assert`-pinned sizeof==0x1000 + sentinel offset==0x1ef;
+  SHARED 6-scenario corpus; full 4096-byte results byte-compared.
+  **DIFF-PASS: 12 dump lines identical.**
+- **Finding caught by the oracle (fixed + recorded)**: first run
+  diverged at exactly 0xdd8 (= 0xd00+216) — the Rust preserve list
+  carried `edd buffer = (0xd00, 216)` from a CIRCULAR arithmetic check
+  (492-276=216; eddbuf and `_pad9` are ADJACENT, not overlapping).
+  Truth: `sizeof(struct edd_info) = 82` (8 + edd_device_params 74;
+  edd.h:173-181) -> eddbuf = 6x82 = **492**, ending 0xeec. All 19
+  other fields matched byte-exactly in the first run. Fixed +
+  design-note §3.1 row 19 corrected WITH the wrong-derivation record
+  (transparency: the design entry's "arithmetic verified" claim was
+  wrong — recorded here, not silently rewritten). Lesson: hand-derived
+  struct sizes must be oracle-verified; a "check" that validates the
+  wrong decomposition proves nothing.
+- **Payload integration**: fail-loud sentinel check (M-B.2) REPLACED by
+  the real rebuild at the same position (early, before protocol
+  output — mirroring head64.c:206 before setup_arch). QEMU's loader is
+  spec-compliant (sentinel == 0; setup.S constructs the zeropage per
+  the boot-spec contract) -> sanitize is a no-op; regression gate:
+  boot RAN-TO-END + strict compare **DIFF-PASS** (14 protocol lines
+  byte-exact), image sha256 66ae10f2105b00f869bd3e219b2fe1d9d5f8efb40
+  26c99bb67949d8fdb329722 (record build-record-mb5b.json). put_hex/
+  ZP_SENTINEL retired (crate owns 0x1ef now). Tracked deviation #1
+  RESOLVED.
+- **Tests**: 5/5 host (preserve-table audit vs the design-note table,
+  idempotence, no-op gate, field-level spot checks incl. edid_info
+  NOT-preserved, corpus dump). Evidence:
+  `docs/evidence/mb5b-bootparam-20261217/` +
+  `tools/oracle/bootparam/README.md`.
+- **Not claimed**: boot-path differential with a NON-COMPLIANT loader
+  (sentinel set in the real zeropage) — unverified, custom loader
+  needed (recorded; oracle leg covers the rebuild semantics
+  exhaustively).
 
 ## Blockers / risks
 

@@ -84,7 +84,7 @@ authoritatively):
 | 16 | secure_boot | 0x1ec | 1 | __u8 |
 | 17 | hdr | 0x1f1 | 123 | sizeof(struct setup_header) (setup.S:15 verified) |
 | 18 | e820_table | 0x2d0 | 2560 | 128 ×20 (E820_MAX_ENTRIES_ZEROPAGE, bootparam.h:108) |
-| 19 | eddbuf | 0xd00 | 216 | EDDMAXNR=6 (edd.h:39) ×36 (edd_device_params=28+8) |
+| 19 | eddbuf | 0xd00 | **492** | EDDMAXNR=6 (edd.h:39) × sizeof(struct edd_info)=**82** (edd_device_params=74 + 8 header bytes; edd.h:173-181 + edd_device_params definition) — ends **0xeec**, where `_pad9[276]` sits (0xeec..0x1000; struct total 0x1000 ✓). **CORRECTION 2026-12-17 (M-B.5b)**: the initial table said edd_info=36 / eddbuf=216 — derived by wrongly subtracting `_pad9`'s size from eddbuf's span (the regions are ADJACENT, not overlapping: eddbuf spans 0xd00..0xeec = 492). The C oracle (real `sizeof` via `BOOT_PARAM_PRESERVE`) caught it: bytes 0xdd8..0xeec diverged. |
 | 20 | cc_blob_address | 0x13c | 4 | __u32 |
 
 Consequences worth recording (mirror faithfully, do not "fix"): when the
@@ -277,6 +277,23 @@ Evidence: `docs/evidence/mb5a-e820-20261217/` +
   regression gate for this integration.
 
 ### M-B.5b — sanitize_boot_params rebuild (resolves tracked deviation #1)
+
+**Status: IMPLEMENTED + VERIFIED 2026-12-17** — crate `rust/bootparam/`
+(no_std, forbid(unsafe_code)): preserve-list table (20 fields), gate at
+0x1ef, in-place "zero non-preserved bytes" rebuild (exact equivalent of
+the C scratch rebuild — ranges disjoint, const/runtime-audited);
+payload integration replaced the M-B.2 fail-loud check (no-op on QEMU:
+sentinel == 0; regression gate = M-B.3/M-B.5a/M-B.5b boots, all
+DIFF-PASS). C-oracle differential (tools/oracle/bootparam/: the REAL
+frozen `bootparam_utils.h` + `bootparam.h` compiled host-side, REAL
+struct, `_Static_assert`-pinned sizes): **DIFF-PASS, 12 dump lines**
+(6 scenarios × full 4096-byte results). **Finding caught by the
+oracle**: eddbuf preserve length 216 → **492** (sizeof(edd_info)=82,
+edd_device_params=74+8; the initial value came from a circular
+arithmetic check — corrected with the wrong-derivation record in §3.1
+row 19 + tools/oracle/bootparam/README.md). Boot-path differential
+with a non-compliant loader: **unverified** (custom loader needed;
+recorded). Evidence: `docs/evidence/mb5b-bootparam-20261217/`.
 - Preserve-list table (§3.1) as data; full-struct zero + selective copy;
   sentinel gate. Payload integration REPLACES the fail-loud check (on QEMU
   sentinel == 0 → no observable change; the M-B.2/M-B.3 boots are the

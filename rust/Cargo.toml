@@ -1,5 +1,5 @@
 [workspace]
-members = ["xtask", "kernel-x86-64", "decompress-gz", "e820"]
+members = ["xtask", "kernel-x86-64", "decompress-gz", "e820", "bootparam"]
 resolver = "2"
 
 # Ferrinux Rust workspace.
@@ -14,6 +14,9 @@ resolver = "2"
 #                    lib, host-tested; boot integration pending M-B.5)
 #   e820/            in-tree Rust e820 memory-map processing (M-B.5a;
 #                    no_std lib, host-tested + C-oracle differential)
+#   bootparam/       in-tree Rust zeropage (boot_params) processing
+#                    (M-B.5b; no_std lib, host-tested + C-oracle
+#                    differential vs the real bootparam_utils.h)
 #
 # Build: cargo xtask build   (from rust/)
 [profile.release]

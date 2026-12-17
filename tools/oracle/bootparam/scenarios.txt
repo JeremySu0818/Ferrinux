@@ -1,0 +1,49 @@
+# bootparam sanitize scenario corpus — SHARED by the Rust tests
+# (rust/bootparam/tests/) and the frozen-baseline C oracle
+# (tools/oracle/bootparam/). The oracle runs the REAL sanitize_boot_params
+# (arch/x86/include/asm/bootparam_utils.h) on the REAL struct boot_params;
+# both sides dump the full 4096-byte result per scenario (hex) for
+# byte comparison.
+#
+# Format:
+#   # comment / blank lines ignored
+#   S <name>            scenario start
+#   F <mul> <add>       fill: bp[i] = (i*mul + add) & 0xff
+#                       (wrapping 64-bit arithmetic both sides;
+#                        defaults: mul=31 add=17)
+#   V <val>             sentinel byte value (default 0xff)
+#
+# Coverage rationale:
+# - sentinel 0xff + garbage pattern: the canonical sanitize case — every
+#   byte is garbage; the result must keep EXACTLY the preserve-list
+#   ranges (pattern values) and zero everything else (including the
+#   sentinel itself -> idempotence).
+# - sentinel 0x00: the gate must NOT fire (buffer returned unchanged).
+# - sentinel 0x01 / 0x80: the gate is truthiness, not == 0xff.
+# - all-zero input + sentinel: trivial-but-exact edge (result all zero).
+# - distinct fill patterns: exercises offset-sensitive preservation
+#   (a wrong offset would copy pattern bytes from the wrong place).
+
+S default-pattern-sentinel-ff
+F 31 17
+V 0xff
+
+S pattern-sentinel-zero-noop
+F 31 17
+V 0x00
+
+S alt-pattern-sentinel-01
+F 7 3
+V 0x01
+
+S alt-pattern-255-sentinel-80
+F 255 1
+V 0x80
+
+S all-zero-sentinel-ff
+F 0 0
+V 0xff
+
+S pattern-13-11-sentinel-fe
+F 13 11
+V 0xfe

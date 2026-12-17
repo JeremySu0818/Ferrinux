@@ -15,5 +15,8 @@ bench = false
 # M-B.5a: e820 memory-map processing (baseline-semantics mirror of the
 # arch/x86/kernel/e820.c early-boot subset; rust/e820).
 e820 = { path = "../e820" }
+# M-B.5b: zeropage (boot_params) processing — sanitize_boot_params
+# mirror (arch/x86/include/asm/bootparam_utils.h; rust/bootparam).
+bootparam = { path = "../bootparam" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.
