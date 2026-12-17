@@ -295,7 +295,14 @@ per-section memmap ranges (they sum to 131 ≠ 97, so they are not a clean hole
 partition — to be resolved in the zone unit). The `Initmem setup node` line
 (mm_init.c:1671, get_pfn_range_for_nid) is likewise free_area_init_node
 territory. Both deferred to the zone/memmap unit (Phase 3.1+); M-B.5c emits
-RAMDISK + Memory: only. Decision recorded, not silent.
+RAMDISK + Memory: only. Decision recorded, not silent. (RESOLVED by
+analysis in §3.8/M-B.9a: the 1-page range = pfn 0 inside the DMA zone
+(span [1, 0x1000)); the 33-page range = the trailing section-aligned hole
+[mem_end, round_up(mem_end, 0x8000)) counted via for_each_valid_pfn —
+SECTION-granular validity, not a clean hole partition of the gap; the
+"they sum to 131 ≠ 97" observation is explained: 1 + 97 + 33 are three
+DISTINCT holes attributed by the region walk, and the 33 counts only the
+present-section part in m4096.)
 
 **"Memory:" pre-buddy model (§3.4 invariants a-d).** total = physpages (real,
 verifiable). reserved = pages in (memblock.reserved ∩ memblock.memory) — our
@@ -633,7 +640,8 @@ Derived facts + decisions:
      ranges" (§3.5). Structural: e820 RAM ends 0x9fc00 (page 159 partial
      → memory page coverage ends pfn 158) while the BIOS reservation
      starts at pfn 159. The 1-page/33-page ranges remain unresolved
-     (zone/memmap unit).
+     (zone/memmap unit). [RESOLVED in §3.8: pfn 0 = the DMA-zone head
+     hole; 33 = the trailing present-section hole.]
    - **Boot visibility: NONE for the Memory: figures** — the reserved∩
      memory page count is unchanged: intersection [0x9F000, 0x9fc00) is
      the partial page 159 (`pfn_down(0x9fc00) = 159 = pfn_up(0x9F000)`
@@ -685,6 +693,219 @@ values + synthetic variations (EBDA sane/bogus/zero, setup_data list
 walk, SNB gate open). Boot level: reg + flag-2048 DIFF-PASS (reserved
 figure may move by the overlap pages — recorded; format/total/RAMDISK
 must not move).
+
+### 3.8 M-B.9 resolved analysis (2026-12-17) — zone/memmap emission unit (Phase 3.1 remainder)
+
+Closes the §6 ledger item "zone-unavailable/Initmem emission not modeled" (the
+1/97/33-page ranges unresolved in §3.5). All line numbers verified against the
+frozen tree this session (d88db0afb). Scope = the mm_init.c zone cluster + the
+e820 `last_pfn` prints + the NUMA fake-node fallback prints (D7). The zonelists
+cluster is deferred (D8).
+
+**Frozen call chain (verified).** setup_arch: `e820_add_kernel_range`
+(setup.c:1030) → `trim_bios_range` (:1031 — MODELED M-B.5c: first page
+RAM→RESERVED :764, `e820__range_remove(BIOS_BEGIN=0xa0000, BIOS_END=0x100000,
+RAM)` :771, `e820__update_table` :773; constants uapi/asm/e820.h:73-74) →
+`max_pfn = e820__end_of_ram_pfn()` (:1046; re-fetch after MTRR trim
+:1050-1051) → `max_low_pfn` (:1069-1072: x86_64 — `max_pfn > 1<<(32-PAGE_SHIFT)`
+→ `e820__end_of_low_ram_pfn()`, else `max_pfn`) → `reserve_initrd` (:1185 —
+"RAMDISK:" line, MODELED M-B.5c) → `initmem_init` (:1203 → init_64.c:828-831 →
+`x86_numa_init`, numa.c:232-247) → `paging_init` (init.c:799-803: X86_64
+`if (max_pfn > max_low_pfn) max_low_pfn = max_pfn`). start_kernel:
+`mm_core_init_early` (init/main.c:1023 → mm_init.c:2625-2636) →
+`free_area_init` (:1761-1850) → per-node `free_area_init_node` (:1656-1688;
+`get_pfn_range_for_nid` :1638-1654; "Initmem" print :1671-1673, memoryless
+variant :1677; `calculate_node_totalpages` :1675 → :1277-1318) → `sparse_init`
+(sparse.c:320) → `memmap_init` (:940-977) → `memmap_init_zone_range` (:915-937)
+→ `init_unavailable_range` (:821-837).
+
+**Emission sites + formats (frozen).**
+
+- `last_pfn = %#lx max_arch_pfn = %#lx\n` — e820.c:891-892, printed PER CALL
+  of `e820__end_ram_pfn` (:860-894); wrappers :896-904 (`end_of_ram` = limit
+  MAX_ARCH_PFN, `end_of_low_ram` = limit 1<<20). Walk: RAM/ACPI entries only
+  (:871-873); `start_pfn = addr >> 12`, `end_pfn = (addr+size) >> 12` (:875-876);
+  `start >= limit` → skip (:878-879); `end > limit` → `last = limit` + **break**
+  (:880-883); else max-update (:884-885); clamp to MAX_ARCH_PFN (:888-889).
+  MAX_ARCH_PFN (x86_64) = MAXMEM>>PAGE_SHIFT (e820.c:854); MAXMEM =
+  1<<MAX_PHYSMEM_BITS (pgtable_64_types.h:96); MAX_PHYSMEM_BITS =
+  pgtable_l5_enabled() ? 52 : 46 (sparsemem.h:30) → 0x400000000 on qemu64 TCG
+  (no LA57 — hardware-derived, D10; golden-confirmed ×4 configs).
+- `Zone ranges:\n` :1793; `  %-8s ` :1797 (zone_names[] = {"DMA", "DMA32",
+  "Normal", "Movable"} — page_alloc.c:246-260 with the HIGHMEM/DEVICE entries
+  excluded by config); `empty\n` :1800 / `[mem %#018Lx-%#018Lx]\n` :1802-1806
+  (lowest<<12, highest<<12 - 1). Loop :1795-1808 skips ZONE_MOVABLE.
+- `Movable zone start for each node\n` :1810 (+ per-node `  Node %d: %#018Lx\n`
+  :1813 ONLY when zone_movable_pfn[i] ≠ 0).
+- `Early memory node ranges\n` :1818; `  node %3d: [mem %#018Lx-%#018Lx]\n`
+  :1820-1822 — RAW for_each_mem_pfn_range walk (no reserved subtraction).
+- `Initmem setup node %d [mem %#018Lx-%#018Lx]\n` :1671-1673 (start<<12,
+  end<<12 - 1; the `end ? ... : 0` ternary :1673).
+- `On node %d, zone %s: %lld pages in unavailable ranges\n` :834-835 — ONLY
+  when pgcnt ≠ 0 (:833).
+- NUMA fallback: `No NUMA configuration found\n` (arch/x86/mm/numa.c:214-215)
+  + `Faking a node at [mem %#018Lx-%#018Lx]\n` (:216-217: args 0,
+  PFN_PHYS(max_pfn) - 1) — dummy_numa_init (:212-223).
+
+**Computation model.**
+
+1. **max_pfn/max_low_pfn.** The walk above runs on the TRIMMED table (payload
+   MB5A_KERNEL_TABLE post-trim_bios_range = the baseline's :1046 state — the
+   payload's e820_add_kernel_range runs in the M-B.5a pipeline, matching
+   :1030 < :1031). `mtrr_trim_uncached_memory` (setup.c:1049-1051): recorded
+   NO-OP (QEMU/TCG — golden shows a single print for the ≤4G configs). Net on
+   x86_64: max_low_pfn = max_pfn (init.c:799-803 override; m4096: 0x7ffdf →
+   0x180000). Print count: 1 for max_pfn ≤ 1<<20, 2 above (the :1070 second
+   call) — m4096 golden :33/:36 confirms.
+2. **Zone limits** (`arch_zone_limits_init`, init.c:999-1011): DMA =
+   min(MAX_DMA_PFN = 0x1000, dma.h:74), DMA32 = min(MAX_DMA32_PFN = 0x100000,
+   dma.h:77), NORMAL = max_low_pfn — all vs max_low_pfn. (HIGHMEM/DEVICE
+   entries config-excluded.)
+3. **free_area_init span loop** (:1768-1787): `start_pfn =
+   PHYS_PFN(memblock_start_of_DRAM())` (:1770; memblock.c:1966-1969 =
+   regions[0].base — post-trim 0x1000 → pfn 1); ASCENDING (`arch_has_descending_
+   max_zone_pfns` = IS_ENABLED(CONFIG_ARC) && ... = false, :1723-1726);
+   ZONE_MOVABLE skipped (:1778-1779); per zone: `end = max(max_zone_pfn[zone],
+   start_pfn)` (:1783); `arch_zone_lowest_possible_pfn[zone] = start_pfn`,
+   `arch_zone_highest_possible_pfn[zone] = end` (:1784-1785); `start_pfn = end`
+   (:1787).
+4. **Node range + zone spans.** `get_pfn_range_for_nid` (:1638-1654: min/max
+   over for_each_mem_pfn_range(i, nid); start = 0 if none — the -1UL
+   sentinel :1645/:1652-1653). `calculate_node_totalpages` (:1277-1318): per
+   zone `spanned = zone_spanned_pages_in_node` (:1207-1234: clamp node range
+   to [zone_low, zone_high]; `adjust_zone_range_for_zone_movable` :1132-1155
+   NO-OP — zone_movable_pfn[] = 0 because `find_zone_movable_pfns_for_nodes`
+   :371 without kernelcore/movablecore/movable_node hits
+   `if (!required_kernelcore || ...) goto out` :483-484); `absent =
+   zone_absent_pages_in_node` (:1191-1201 → `__absent_pages_in_range` :1161-1175:
+   span − Σ|region ∩ span| per nid); `present = spanned − absent`;
+   `zone_start_pfn = 0` when spanned = 0 (:1303-1305); `populated_zone` =
+   present ≠ 0 (mmzone.h:1711-1714).
+5. **memmap walk** (:940-977): `hole_pfn = 0` persists across the WHOLE walk;
+   per region (PFN_UP/PFN_DOWN of the RAW memory regions —
+   `__next_mem_pfn_range` memblock.c:1446-1473) × populated zone (:949-951):
+   clamp to the zone span (:923-924); `start >= end` → return (:926-927) — but
+   `zone_id = j` is set regardless (:957-958, caller loop); else
+   `init_unavailable_range(hole, start, zone_id, nid)` when `hole < start`
+   (:933-935); `hole = end` (:937). Trailing (:968-976): `end = round_up(last
+   end, PAGES_PER_SECTION = 0x8000)` (mmzone.h:1962 + sparsemem.h:28
+   SECTION_SIZE_BITS = 27); `hole < end` → `init_unavailable_range(hole, end,
+   zone_id, nid)` (:975-976). `memmap_init_range` (:929-931) = struct-page
+   writes — recorded unmodeled (D9).
+6. **Section validity** (the init_unavailable_range counter, :827-832):
+   `for_each_valid_pfn` (mmzone.h:2340-2343; `first_valid_pfn` :2295-2316;
+   `next_valid_pfn` :2319-2337) counts ONLY pfns whose SPARSEMEM section is
+   present AND valid. Present ⟺ intersects memblock.memory (`memblocks_present`,
+   sparse.c:199-215: for_each_mem_pfn_range → memory_present). After
+   `sparse_init`, EVERY present section has a mem_map and is SECTION_IS_EARLY
+   (`sparse_init_nid` :282-318 → `sparse_init_early_section` :249-256 with
+   SECTION_IS_EARLY) → `early_section` (:2137-2140) short-circuits the
+   subsection check in first_valid_pfn (:2304) → **effective model: pfn valid
+   ⟺ its section (pfn >> 15) intersects memblock.memory**;
+   `__highest_present_section_nr` caps the ascending section walk (:2300).
+   VMEMMAP=y does not gate the count (the early short-circuit precedes any
+   PAGE_SUBSECTION_MASK logic) — recorded.
+7. **Region nid.** `memblock_add` passes MAX_NUMNODES (memblock.c:758); the
+   NUMA flow reassigns: initmem_init → x86_numa_init (numa.c:232-247):
+   ACPI_NUMA=y attempt fails (q35 has no SRAT) → AMD_NUMA=y attempt fails
+   (non-AMD) → of_numa_init skipped (ACPI enabled) → `dummy_numa_init`
+   (:212-223: prints + node_set(0) + memblk [0, PFN_PHYS(max_pfn))) →
+   `numa_register_meminfo` assigns nid 0 per memblk (numa_memblks.c:405-409;
+   also :353-358) — comment numa.c:138-139: "get_pfn_range_for_nid() depends
+   on memblock_set_node() having already happened". Golden "node   0:" lines ×4
+   configs confirm. The !NUMA shortcut (init_64.c:822-826) is NOT our config —
+   recorded. `numa_register_nodes` (numa.c:126-152) then validates coverage
+   (:130 — passes, memory has nid 0; golden shows no "no nodes coverage"
+   pr_err) and allocates NODE_DATA (:141-146 — print unmodeled, D7).
+
+**KEY INSIGHT (the m4096 trap, resolved).** `init_unavailable_range` counts via
+`for_each_valid_pfn` — SECTION-granular validity, NOT raw range length. The
+m4096 hole [0x7ffdf, 0x100000) counts only the section-15 part [0x7ffdf,
+0x80000) = 33 pages; sections 16-31 (the 2G-4G PCI gap — no memblock.memory)
+are absent → skipped by the section walk. Hole ATTRIBUTION follows the region
+walk: the same [0x7ffdf, 0x80000) trailing hole attributes to **DMA32** in
+m2048/m256/m512 (the trailing print, zone_id = DMA32 from the last region's
+last populated zone) but to **Normal** in m4096 (region 3's NORMAL pass sees
+hole < start; the trailing round_up(0x180000, 0x8000) = 0x180000 → nothing).
+An earlier reading (raw range length) predicted 524321 for m4096 — the golden
+(33) falsified it; the section model reconciles ALL FOUR configs exactly.
+
+**Per-config hand derivations (all cross-checked against the goldens).**
+
+- **m256**: last_pfn 0xffdf (1 print; golden :32). max_low = 0xffdf. Zones:
+  DMA [1, 0x1000) / DMA32 [0x1000, 0xffdf) / Normal empty. Ranges:
+  [0x1000-0x9efff] + [0x100000-0xffdefff]. Initmem [0x1000-0xffdefff].
+  Walk: DMA 1 (pfn 0 — section 0 present) + DMA 97 ([0x9f, 0x100) hole,
+  section 0) + DMA32 33 (trailing [0xffdf, 0x10000), section 1). Faking
+  [0x0-0xffdefff] (golden :55).
+- **m512**: last_pfn 0x1ffdf (:32). Same pattern; DMA32 [0x100000-0x1ffdefff];
+  trailing [0x1ffdf, 0x20000) = 33 (section 3). Faking [0x0-0x1ffdefff] (:55).
+- **m2048**: last_pfn 0x7ffdf. DMA32 [0x100000-0x7ffdefff]; Initmem
+  [0x1000-0x7ffdefff]; DMA 1 + DMA 97 + DMA32 33 (trailing [0x7ffdf, 0x80000),
+  section 15). Golden :81-92. Faking [0x0-0x7ffdefff] (:55).
+- **m4096**: TWO prints — 0x180000 (limit MAX_ARCH_PFN; golden :33) then
+  0x7ffdf (limit 1<<20, setup.c:1070; :36); max_low 0x7ffdf → overridden to
+  0x180000 (init.c:801). Zones: DMA [1, 0x1000) / DMA32 [0x1000, 0x100000) /
+  Normal [0x100000, 0x180000) (golden :86-87). THREE node ranges (+ [0x100000000-
+  0x17fffffff], golden :90-92). Initmem [0x1000-0x17fffffff] (:93). Walk:
+  DMA 1 (region 1) + DMA 97 (region 2's DMA pass) + Normal 33 (region 3's
+  NORMAL pass: hole [0x7ffdf, 0x100000) → only section 15 counts; :96).
+  Trailing: round_up(0x180000, 0x8000) = 0x180000 → none. Faking
+  [0x0-0x17fffffff] (:57).
+
+**Decisions.**
+
+- **D6 — gating + positions.** All new emission gated by `ferrinux.meminfo`
+  (the existing RAMDISK/Memory: gate). Payload order = baseline timestamp
+  order (golden-verified): last_pfn prints AFTER trim_bios_range, BEFORE
+  RAMDISK (setup.c :1031→:1046→:1069→:1185; golden 0.0037/0.0061 < 0.0189);
+  NUMA fake-node lines AFTER RAMDISK (initmem_init :1203 > reserve_initrd
+  :1185; golden 0.0245 > 0.0189); zone cluster between RAMDISK and Memory:
+  (mm_core_init_early runs in start_kernel, after setup_arch; golden 0.037 <
+  0.626). New ConsoleOut formatters needed: `%#018Lx` ("0x" + 16 zero-padded
+  hex digits), `%#lx` ("0x" + minimal digits), `%3d`, `%-8s`, `%d`, `%lld`.
+- **D7 — NUMA fallback prints INCLUDED** (deterministic: "Faking" derives
+  from max_pfn, already modeled; the q35/no-SRAT → dummy path is golden-
+  confirmed ×4 configs — the same hardware-derived-fact class as M-B.8 D2's
+  subarch gate). `NODE_DATA(0) allocated` (mm/numa.c:25-26 via
+  numa_register_nodes arch/x86/mm/numa.c:145 ← initmem_init) recorded
+  UNMODELED — the pgdat memblock allocation ADDRESS is allocation-state-
+  specific (§3.4 image-specific class; trigger: the memmap/alloc unit). The
+  rest of the window (ACPI table reservations, PM-Timer/LAPIC/IOAPIC, CPU
+  topo, PM nosave, PCI-gap, clocksource lines — golden :50-80) = other-
+  subsystem triggers, recorded.
+- **D8 — zonelists cluster DEFERRED**: `Fallback order for Node %d: `
+  (page_alloc.c:6020), `Built %u zonelists, mobility grouping %s.  Total
+  pages: %ld` (:6201), `Policy zone: %s` (:6206) — `build_all_zonelists_init`
+  (:6145-6149) runs later in start_kernel (golden :99-101; m4096 "Policy
+  zone: Normal" :106 vs m2048 "Policy zone: DMA32" :101 — recorded for that
+  unit). Trigger: the zonelist unit (Phase 3.2).
+- **D9 — recorded unmodeled**: struct-page writes (`__init_single_page` +
+  `__SetPageReserved` :829-830 — memmap unit; no print); `pr_debug "On node %d
+  totalpages: %lu"` (:1317 — KERN_DEBUG, invisible in golden);
+  `hugetlb_cma_reserve`/`hugetlb_bootmem_alloc` (mm_init.c:2631-2632 — no
+  slice-config prints); `kho_memory_init_early` (:2627); the memoryless-node
+  branch (:1677 — unreachable in corpus; STILL modeled faithfully as a
+  branch); per-node Movable lines (zone_movable_pfn[] = 0 in corpus — the
+  kernelcore/movablecore boot-param domain recorded, out of corpus);
+  `mminit_verify_pageflags_layout`/`setup_nr_node_ids`/`set_pageblock_order`
+  (:1825-1827 — no prints); `free_area_init_core` (:1535-1559 — no prints).
+- **D10 — MAX_ARCH_PFN = 0x400000000** as a hardware-derived constant
+  (non-L5 qemu64; MAX_PHYSMEM_BITS = 46; golden-confirmed ×4). The L5 path
+  (52 bits) recorded unreachable in the harness.
+
+**Sub-unit plan.** M-B.9a = this design note. M-B.9b = payload implementation
+(e820 end_ram_pfn walk + zone model + section-validity counter + NUMA lines;
+boot verification across the 4 configs + reg-unchanged; a comparison-tool leg
+for the zone cluster). M-B.9c = C-oracle differential (frozen fragments:
+arch_zone_limits_init init.c:999-1011, get_pfn_range_for_nid :1638-1654,
+zone_spanned/absent_pages_in_node :1191-1234, __absent_pages_in_range
+:1161-1175, memmap_init + memmap_init_zone_range + init_unavailable_range
+:821-977, __next_mem_pfn_range memblock.c:1446-1473, e820__end_ram_pfn
+e820.c:860-894, first/next_valid_pfn mmzone.h:2295-2343; harness copies of
+the free_area_init loop :1761-1850 + zone struct + zone_names + the section
+walk; corpus = the 4 configs + edges: >4G layouts, multi-region, section-
+boundary holes, the m4096 attribution trap).
 
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
@@ -885,3 +1106,13 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   lines). No kernel code changed. Evidence
   `docs/evidence/mb8-reservation-flows-20261217/` (oracle-run.log +
   dumps + provenance).
+- ANALYZED M-B.9a (2026-12-17): zone/memmap emission unit — design
+  §3.8. Frozen chain + emission formats + computation model + ALL FOUR
+  config goldens hand-derived; the m4096 section-validity trap resolved
+  (for_each_valid_pfn = present-section granularity); decisions D6-D10
+  (gating/positions; NUMA fake-node prints included, NODE_DATA print
+  unmodeled — §3.4 allocation-address class; zonelists cluster deferred
+  to Phase 3.2; MAX_ARCH_PFN hardware-derived). Implementation
+  (M-B.9b) + C-oracle (M-B.9c) pending — the ledger item "buddy/zones
+  absence" partially closes at M-B.9b (emission only; buddy itself
+  stays Phase 3.2+).

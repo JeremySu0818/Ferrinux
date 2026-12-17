@@ -99,9 +99,20 @@
   DIFF-PASS 102 dump lines; no kernel code changed. Runner filter
   hardening: both run.sh use --test target filters (the two dump tests
   share a name — a name filter would clobber the shared dump path).
-  NEXT: Phase 3.1 remainder — zone/memmap unit (Initmem/zone-
-  unavailable emission, §3.5 — the 1/33-page ranges unresolved
-  there); M-B.5d IDT at Phase 3.2.
+  **M-B.9a DONE 2026-12-17 (zone/memmap unit — design analysis)**:
+  design §3.8 — frozen call chain + emission formats + computation
+  model (max_pfn/max_low_pfn derivation, zone limits, span loop, node
+  ranges, memmap walk with persistent hole_pfn, SECTION-granular
+  validity via for_each_valid_pfn, region-nid NUMA flow); the m4096
+  trap resolved (section walk counts 33, not 524321 — raw-length
+  reading falsified by golden); ALL FOUR config goldens fully
+  hand-derived (last_pfn prints, zone ranges, Initmem, DMA 1/97 +
+  DMA32/Normal 33 attribution, NUMA fake-node lines); decisions
+  D6-D10 (gating/positions; NUMA prints included + NODE_DATA
+  unmodeled; zonelists deferred; recorded unmodeled list;
+  MAX_ARCH_PFN hardware-derived). NEXT: M-B.9b payload implementation
+  + 4-config boot verification; M-B.9c C-oracle; M-B.5d IDT at
+  Phase 3.2.
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -1295,6 +1306,57 @@ addendum. No kernel code changed.
   both sides — recorded); the SNB print paths (payload silence
   recorded); reserve_brk with unequal globals (out-of-corpus — D4);
   universal equivalence (finite tests).
+
+### 2026-12-17 — M-B.9a: zone/memmap emission unit — design analysis (design §3.8)
+
+Phase 3.1 remainder (the §3.5-unresolved 1/97/33-page ranges). Analysis
+only — no code changed. All citations verified against the frozen tree
+(d88db0afb) this session.
+
+- **Frozen chain mapped**: setup_arch e820 walk (setup.c:1046/:1069-1072,
+  e820.c:860-894 `last_pfn` print :891-892 per call) → initmem_init
+  (:1203 → x86_numa_init numa.c:232-247) → paging_init max_low_pfn
+  override (init.c:799-803) → start_kernel mm_core_init_early
+  (init/main.c:1023 → mm_init.c:2625-2636) → free_area_init (:1761-1850:
+  span loop :1768-1787, Zone ranges print :1793-1808, Movable header
+  :1810-1815, Early node ranges :1818-1822) → free_area_init_node
+  (:1656-1688: get_pfn_range_for_nid :1638-1654, Initmem print
+  :1671-1673, calculate_node_totalpages :1277-1318) → sparse_init
+  (sparse.c:320) → memmap_init (:940-977) → memmap_init_zone_range
+  (:915-937) → init_unavailable_range (:821-837, print :834-835 gated
+  pgcnt≠0).
+- **KEY INSIGHT — the m4096 trap**: init_unavailable_range counts via
+  `for_each_valid_pfn` (mmzone.h:2340-2343) = SECTION-granular validity
+  (present ⟺ intersects memblock.memory — memblocks_present sparse.c:199-
+  215; all present sections EARLY post-sparse_init — sparse.c:249-256/:282-
+  318 → early_section short-circuit :2304). The m4096 hole [0x7ffdf,
+  0x100000) counts only section-15's 33 pages; sections 16-31 (2G-4G PCI
+  gap) skipped. My first reading (raw range length) predicted 524321 —
+  the golden (33) falsified it; the section model reconciles ALL FOUR
+  configs exactly, including hole ATTRIBUTION (trailing hole → DMA32 in
+  m256/m512/m2048; → Normal in m4096 via region 3's pass).
+- **Region nid resolved**: memblock_add passes MAX_NUMNODES (memblock.c:
+  758); the NUMA flow reassigns node 0 — q35 no-SRAT → ACPI/AMD attempts
+  fail → dummy_numa_init (numa.c:212-223, prints + memblk [0,
+  PFN_PHYS(max_pfn))) → numa_register_meminfo memblock_set_node (numa_
+  memblks.c:405-409; comment numa.c:138-139). Golden "node   0:" ×4.
+- **ALL FOUR goldens fully hand-derived** (design §3.8 table): last_pfn
+  values (m4096 TWO prints 0x180000 + 0x7ffdf), zone spans, Initmem,
+  DMA 1 + DMA 97 + DMA32/Normal 33, NUMA fake-node lines — every line
+  matched.
+- **Decisions D6-D10**: D6 gating (ferrinux.meminfo) + payload positions
+  (last_pfn before RAMDISK; NUMA lines after RAMDISK; zone cluster
+  before Memory: — golden timestamp order); D7 NUMA fallback prints
+  INCLUDED (deterministic, golden-confirmed) + NODE_DATA(0) allocated
+  (mm/numa.c:25-26) recorded unmodeled (§3.4 allocation-address class);
+  D8 zonelists cluster deferred (page_alloc.c:6020/:6201/:6206 —
+  Phase 3.2 trigger; m4096 Policy-zone difference noted); D9 recorded
+  unmodeled list (struct-page writes, pr_debug totalpages, hugetlb/kho,
+  memoryless branch modeled anyway, Movable per-node lines, no-print
+  helpers); D10 MAX_ARCH_PFN = 0x400000000 hardware-derived (non-L5,
+  golden ×4).
+- **Not claimed**: nothing implemented yet — M-B.9b (payload + boots)
+  and M-B.9c (C-oracle) pending; universal equivalence (finite tests).
 
 ## Blockers / risks
 
