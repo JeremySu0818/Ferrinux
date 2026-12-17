@@ -804,9 +804,24 @@
     6 open items recorded (the sheaf RCU machinery / slab merging /
     sysfs scope / kmalloc index / SLUB_DEBUG boundary / consumer
     geometry — each resolves by the subunit's chain reconstruction).
-    NEXT: M-B.13b — the SLUB core library (the data structures + the
-    slab geometry + the init chain kmem_cache_init + the "SLUB:" line;
-    the detailed chain reconstruction per the §3.12 decomposition).
+    M-B.13b IN PROGRESS 2026-12-17 — the SLUB core library. The
+    GEOMETRY CORE LANDED (rust/slub/ crate scaffolded — workspace
+    member, no_std + forbid(unsafe), depends on buddy; src/geometry.rs
+    = the slab order-selection core: PAGE_SHIFT/SIZE, MAX_PAGE_ORDER
+    10, MAX_OBJS_PER_PAGE 32767, OO_SHIFT/MASK, ENOSYS; fls/fls64;
+    get_order(size)=fls64((size-1)>>12) (getorder.h); order_objects;
+    the KmemCacheOrderObjects pack (oo_make/oo_order/oo_objects);
+    calc_slab_order; calculate_order (the full order selection —
+    min_objects from nr_cpus, the fraction 16/8/4/2 waste loop, the
+    -ENOSYS fallback). The 10 geometry pins G1-G10 (hand-derived:
+    fls/get_order/order_objects/oo-pack/calc_slab_order/calculate_order
+    boot-config + nr_cpus-fallback + explicit-min_objects + ENOSYS
+    path). Verification: cargo test -p slub 10/10; no_std build +
+    clippy 0 slub warnings; buddy unaffected. The G5 pin surfaced the
+    oo-pack contract (order_objects <= OO_MASK; the baseline's
+    MAX_OBJS_PER_PAGE 32767 + step-4 guard guarantee it). NEXT within
+    M-B.13b: the cache/slab/sheaf data structures + the init chain
+    kmem_cache_init + the "SLUB:" line (the §3.12 decomposition).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -3303,6 +3318,53 @@ does the detailed chain reconstruction).
   (SLAB_MERGE_DEFAULT=y observability); the sysfs interface (kobj —
   likely out of the boot slice); the kmalloc cache index table; the
   SLUB_DEBUG compiled-but-off boundary; the consumer caches' geometry.
+
+### 2026-12-17 — M-B.13b (in progress): the SLUB core library — the geometry core LANDED
+
+The first piece of M-B.13b (the §3.12 decomposition: the core library
+= structures + geometry + init chain + the "SLUB:" line). The GEOMETRY
+CORE (the most self-contained, testable foundation — pure functions
+of size/config, hand-derivation-pinnable):
+
+- **The crate scaffold**: rust/slub/ (Cargo.toml — no_std lib,
+  edition 2021, depends on buddy; workspace member added; src/lib.rs
+  — #![no_std] #![forbid(unsafe_code)] + the module header;
+  src/geometry.rs; tests/geometry_tests.rs).
+- **The geometry core** (src/geometry.rs — every item cites the
+  frozen baseline): the constants (PAGE_SHIFT 12 / PAGE_SIZE 4096 /
+  MAX_PAGE_ORDER 10 (mmzone.h:31) / MAX_OBJS_PER_PAGE 32767
+  (slub.c:311 "slab.objects is u15") / OO_SHIFT 16 / OO_MASK / ENOSYS
+  38); fls / fls64 (the bit-position helpers, bitops.h); get_order
+  (getorder.h — the non-constant path: size--; >>= PAGE_SHIFT; fls64);
+  order_objects (slub.c:607); the KmemCacheOrderObjects pack
+  (oo_make/oo_order/oo_objects, slub.c:612-630); calc_slab_order
+  (slub.c:7692 — the smallest order whose waste fits the fraction);
+  calculate_order (slub.c:7712 — the full order selection: min_objects
+  from nr_cpus (4*(fls(nr_cpus)+1)), the fraction 16/8/4/2 waste loop,
+  the MAX_OBJS_PER_PAGE guard, the -ENOSYS fallback). The OrderConfig
+  struct parameterizes the tunables (slub_min_order/max_order/
+  min_objects + num_present_cpus/nr_cpu_ids).
+- **The pins (G1-G10, hand-derived FIRST)**: fls/fls64 bit positions;
+  get_order representative sizes (1/4096/4097/8192/8193/32768);
+  order_objects; the oo-pack round-trip + the contract boundary;
+  calc_slab_order (incl. the no-satisfy → max_order+1 case);
+  calculate_order with the boot config (min_order 0 / max_order 3 /
+  min_objects 0→16 from nr_cpus 4: size 16/64/256→0, 4096→3,
+  5000→3); the nr_cpus<=1 fallback (→ nr_cpu_ids); the explicit
+  min_objects override; the -ENOSYS path (size 5 MB → -38).
+- **The G5 discovery (the oo-pack contract)**: the round-trip test
+  first used order=10/size=64 → order_objects=65536 > OO_MASK (65535)
+  → the pack OVERFLOWS into the order bits. The baseline avoids this
+  via MAX_OBJS_PER_PAGE (32767 — "slab.objects is u15") +
+  calculate_order's step-4 guard (order_objects > MAX_OBJS_PER_PAGE →
+  the special path), so oo_make is only called with order_objects
+  <= 32767 < 65536. The pin fixed to the in-contract combos +
+  documents the boundary. (The derive-first + pin pattern earned its
+  keep again — the contract surfaced by the test.)
+- **The verification**: cargo test -p slub 10/10; the no_std build
+  (x86_64-unknown-none) clean; clippy 0 slub-crate warnings (the
+  doc-list-marker formatting fixed — the "+ " line-start markdown
+  list interpretation); the buddy crate unaffected (workspace builds).
 
 ## Blockers / risks
 

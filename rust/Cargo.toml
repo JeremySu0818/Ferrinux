@@ -1,5 +1,5 @@
 [workspace]
-members = ["xtask", "kernel-x86-64", "decompress-gz", "e820", "bootparam", "memblock", "buddy"]
+members = ["xtask", "kernel-x86-64", "decompress-gz", "e820", "bootparam", "memblock", "buddy", "slub"]
 # decompress-boot (M-B.6b) is STANDALONE (like boot-x86_64): its src/
 # piggy_gen.rs is xtask-generated per build (absolute blob path +
 # lengths), so workspace-wide cargo invocations must not try to compile

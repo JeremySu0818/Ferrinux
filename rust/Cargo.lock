@@ -39,6 +39,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "slub"
+version = "0.0.0"
+dependencies = [
+ "buddy",
+]
+
+[[package]]
 name = "xtask"
 version = "0.0.0"
 dependencies = [
