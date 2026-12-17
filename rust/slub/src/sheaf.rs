@@ -704,6 +704,19 @@ pub struct SlubState {
     pub barns: [Barn; CACHE_CAP],
     /// The per-cache sheaf states (the `s->cpu_sheaves` counterparts).
     pub cache_sheaves: [CacheSheaves; CACHE_CAP],
+    /// The `slab_state` global (include/linux/slab.h:389-394 — the
+    /// c.4 init chain: `DOWN` → `PARTIAL` (slub.c:8776) → `UP`
+    /// (slab_common.c:1060); `FULL` only via `slab_late_init` — out of
+    /// slice — recorded at init_chain.rs).
+    pub slab_state: u32,
+    /// The `kmem_cache` global (the descriptor cache — slub.c:8748-8749
+    /// — the c.4 chain wires it: the static boot descriptor → the
+    /// bootstrap result; [`CACHE_NONE`](crate::init_chain::CACHE_NONE)
+    /// = the baseline's NULL).
+    pub kmem_cache_id: u32,
+    /// The `kmem_cache_node` global (the node-struct cache — slub.c:
+    /// 8748-8749 — the same c.4 wiring).
+    pub kmem_cache_node_id: u32,
 }
 
 impl SlubState {
@@ -722,6 +735,13 @@ impl SlubState {
             node_lists: [NodeLists::new(); CACHE_CAP],
             barns: [Barn::new(); CACHE_CAP],
             cache_sheaves: [CacheSheaves::ZERO; CACHE_CAP],
+            // The c.4 init-window defaults (the baseline's globals at
+            // the kmem_cache_init entry: slab_state DOWN — slab.h:390;
+            // the kmem_cache/kmem_cache_node pointers NULL — slub.c:
+            // 8748-8749 wire them).
+            slab_state: crate::init_chain::SLAB_STATE_DOWN,
+            kmem_cache_id: crate::init_chain::CACHE_NONE,
+            kmem_cache_node_id: crate::init_chain::CACHE_NONE,
         }
     }
 }
@@ -1654,8 +1674,13 @@ pub fn refill_objects<const CAP: usize>(
                     max_objects - refilled,
                 )?;
                 refilled += taken;
-                if refilled < min_objects {
-                    continue;
+                // The baseline's `if (refilled < min) goto new_slab` —
+                // the success fall-through to `out:` (the M-B.13c.4
+                // in-session catch: the loop ran without the success
+                // exit — the first underfill-refill exercised it — the
+                // extra-slab drain + the buddy exhaustion).
+                if refilled >= min_objects {
+                    break;
                 }
             }
         }

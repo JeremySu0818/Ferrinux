@@ -2447,9 +2447,12 @@ layer + the alloc path + the free core the alloc path calls) LANDED
 pcs-level free path) LANDED 2026-12-17 — `src/free.rs` + the 7 pins
 (SF1-SF7); the c.2/c.3 decomposition REFINED (the leaf dependency
 circular — the flush/free core merged into c.2; c.3 = the pcs-level
-free path — landed); the bulk family + kfree_nolock + the hotremove
-teardown + the rcu batching + slab_ksize DEFERRED (M-B.13f / out of
-slice — recorded at src/free.rs); c.4 pending.**
+free path — landed); M-B.13c.4 (the init-chain wiring) LANDED 2026-12-17
+— `src/init_chain.rs` + the 12 pins (IC1-IC9); the c.2/c.3 decomposition
+REFINED (the leaf dependency circular — the flush/free core merged into
+c.2; c.3 = the pcs-level free path — landed); the bulk family + kfree_nolock
++ the hotremove teardown + the rcu batching + slab_ksize DEFERRED (M-B.13f /
+out of slice — recorded at src/free.rs); M-B.13c COMPLETE.**
 The decomposition below is the derived dependency order (the M-B.13a
 pattern). The full object-flow reconstruction from the frozen baseline
 (v7.3.9 `d88db0afbbce`):

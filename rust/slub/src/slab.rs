@@ -156,6 +156,17 @@ pub enum SlabError {
     /// guard compiled but config-off; the model fails loud — a model
     /// violation if it fires). M-B.13c.3.
     ObjectCacheMismatch(u64, u32, u32),
+    /// The `init_kmem_cache_nodes` node-struct allocation NULL (the
+    /// baseline's `return 0` — slub.c:7945-7946 — the do_kmem_cache_create
+    /// err stays -EINVAL — :8817/:8881; the boot-window caller panics
+    /// — init_chain.rs). M-B.13c.4.
+    NodeInitFailed,
+    /// The `kmem_cache_zalloc(kmem_cache, ...)` descriptor allocation
+    /// NULL (the baseline's callers: `create_kmalloc_cache`'s OOM panic
+    /// — slab_common.c:746-748; `bootstrap`'s NO check — the memcpy-to-
+    /// NULL oops — slub.c:8646/:8649 — the outcome-equivalent halt —
+    /// init_chain.rs). M-B.13c.4.
+    ZallocOom,
 }
 
 impl From<AllocError> for SlabError {

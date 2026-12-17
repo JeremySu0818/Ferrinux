@@ -1043,11 +1043,33 @@
     cap 10), the SF4 slow-path-2 redesign (the barn-NULL back-off —
     the arbitrary main objects never flushed). no_std + clippy 0;
     buddy 118 + oracle 260/558; payload unchanged → boot matrix N/A.
-    NEXT: M-B.13c.4 — the init-chain wiring (kmem_cache_init assembly +
-    bootstrap_cache_sheaves + bootstrap_kmalloc_sheaves +
-    create_kmalloc_caches zallocs + init_kmem_cache_nodes +
-    early_kmem_cache_node_alloc + the slab_state transitions + the
-    banner point).
+    M-B.13c.4 INIT-CHAIN WIRING LANDED 2026-12-17 (src/init_chain.rs):
+    the kmem_cache_init assembly — desc_zalloc + the do_kmem_cache_create
+    tail (min_partial + init_kmem_cache_nodes + init_percpu_sheaves) +
+    the DOWN/PARTIAL node branches + early_kmem_cache_node_alloc (the
+    self-hosted bootstrap) + bootstrap ×2 (the descriptor MOVE: zalloc +
+    memcpy + the partial-slab RE-PARENT + the state move) +
+    create_kmalloc_caches (the 39 caches type-major + the UP
+    transition) + bootstrap_cache_sheaves/bootstrap_kmalloc_sheaves (the
+    39 barns + the 156 mains; the capacity LAST) + the banner. The
+    SlubState extensions (slab_state/kmem_cache_id/kmem_cache_node_id) +
+    the 2 new SlabError variants (NodeInitFailed/ZallocOom). The MIRROR
+    bug caught in-session: the refill_objects new_slab loop lacked the
+    success exit (the baseline `if (refilled < min) goto new_slab` falls
+    through to out — the mirror looped; the first underfill refill —
+    the NORMAL idx7 replace-refill 58 < 60 — exercised it). The pins
+    IC1-IC9 (12 new; 96/96 slub total): the full consumption profile —
+    9 o0 + 6 o1 blocks; 15 slabs (the inuse/on_partial/freelist/
+    node_lists); 157 pool sheafs (156 mains + the 1 replace; the k64
+    main size 3 + the spare); 39 barns; the vmstat 86016; the banner
+    golden line. The harness stack artifact (the SlubState ~470KB +
+    the deep chain frames exceed the default test stack — the
+    worker-thread spawn + the boxed return; NOT a baseline behavior
+    point — the payload stack measurement is M-B.13e). no_std + clippy
+    0; buddy 118 + oracle 260/558; payload unchanged → boot matrix
+    N/A.
+    NEXT: M-B.13d — the SLUB oracle differential (the design §3.12
+    roadmap — the reference-binary consumption-profile comparison).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -4233,6 +4255,102 @@ of size/config, hand-derivation-pinnable):
    objects never flushed — the derivation corrected). no_std build +
    clippy 0; buddy 118 + oracle buddy-alloc 260 / buddy-free 558
    unaffected; payload unchanged → boot matrix N/A.
+- **M-B.13c.4 — the init-chain wiring (src/init_chain.rs — M-B.13c
+   completed)**: the fourth implementation subunit of the sheaf era —
+   the `kmem_cache_init` assembly (slub.c:8741-8803) that wires the
+   slab era into service. LANDED: **desc_zalloc** (the
+   `kmem_cache_zalloc(kmem_cache, GFP_NOWAIT)` counterpart — the
+   descriptor object consumption from the kmem_cache global; the
+   address discarded — the identity = the registry id — recorded; the
+   ZallocOom NULL signal). **do_kmem_cache_create_tail** (slub.c:
+   8814-8901 — the M-B.13b geometry's remainder: min_partial
+   (:8861-8862) + init_kmem_cache_nodes (:8880 — false → NodeInitFailed
+   → -EINVAL) + init_percpu_sheaves (:8888 — the error → -ENOMEM); the
+   dead branches recorded: disable_higher_order_debug/freelist_aba/
+   random_seq/SLUB_STATS/sysfs-gate). **init_kmem_cache_nodes** (slub.
+   c:7930-7966 — the DOWN branch: early_kmem_cache_node_alloc; the
+   PARTIAL/UP branch: the node struct from the kmem_cache_node global
+   (the !n collapse → false — recorded); the barn gate (:7951-7952 —
+   DOWN/capacity-0 → true — the within-window caches all take this
+   exit; the FULL-state barn loop (:7954-7964 — the M-B.13f consumers)
+   modeled faithfully). **early_kmem_cache_node_alloc** (slub.c:7857-
+   7894 — the self-hosted bootstrap: the BUG_ON floor + the new_slab
+   (the BUG_ON(!slab) panic mirror) + obj0 (the node struct — set_
+   freepointer NULL + inuse 1 + build_slab_freelist obj1..63) +
+   inc_slabs_node(slab->objects) + __add_partial(ADD_TO_HEAD)).
+   **bootstrap** (slub.c:8644-8666 — the descriptor MOVE: the zalloc
+   (the faithful-NULL panic — the memcpy-to-NULL oops equivalent) +
+   the whole-descriptor memcpy + the state move (node_lists/cache_
+   sheaves/barns: static → new; the static slot resets — the dead
+   struct — recorded) + the partial-slab RE-PARENT (cache_id static →
+   new) + the list_add ≡ registry membership). **create_kmalloc_cache/
+   new_kmalloc_cache/create_kmalloc_caches** (slab_common.c:743-755/
+   971-1030/1036-1067 — the 39 caches type-major (KMALLOC_CREATE_
+   INDEXES × ALL_KMALLOC_TYPES) + the map guard + the UP transition
+   (:1060); the dead branches recorded: MEMCG/OBJ_EXT/minalign-reindex/
+   alias-copy/SLAB_BUCKETS/PARTITION_RANDOM). **bootstrap_cache_sheaves
+   /bootstrap_kmalloc_sheaves** (slub.c:8672-8733 — the capacity
+   (calculate_sheaf_capacity — the bucket rounding 26→28) + the barn
+   charging (NODE_BARN_SIZE 56 → kmalloc-64; the OOM panic mirror) +
+   the per-CPU mains (__alloc_empty_sheaf — the explicit capacity; the
+   charging runs with sheaf_capacity == 0 — the capacity assigned
+   LAST — :8716) + the gate walk (the idx 0 MISSING skip + the
+   cache_has_sheaves double-bootstrap prevention)). **kmem_cache_init**
+   (the assembly: the statics → the globals → the two create_boot_cache
+   + tails (the DOWN self-hosted + the PARTIAL node-struct) → the
+   bootstraps ×2 (the globals update between) → create_kmalloc_caches
+   → bootstrap_kmalloc_sheaves → the banner (write_slub_banner — the
+   golden line)). The SlubState extensions (slab_state — the DOWN/
+   PARTIAL/UP/FULL enum (slab.h:389-394; FULL only via slab_late_init
+   — out of slice) + kmem_cache_id/kmem_cache_node_id — the CACHE_NONE
+   sentinel) + the 2 new SlabError variants (NodeInitFailed/ZallocOom).
+   The DEAD/OUT-OF-SLICE inventory recorded at the module header (the
+   prologue stubs + the notifier registrations + the sysfs/kset era +
+   the SLAB_BUCKETS/PARTITION_RANDOM/MEMCG/HARDENED_USERCOPY/SLUB_STATS
+   config facts). **THE MIRROR BUG CAUGHT IN-SESSION**: the
+   refill_objects new_slab loop (sheaf.rs) lacked the success exit —
+   the baseline `if (refilled < min) goto new_slab` falls through to
+   `out:` on success (slub.c:7519-7522); the mirror looped without the
+   break — the first underfill refill (the NORMAL idx7 replace-refill:
+   the node refill 58 < 60 → the new_slab loop) exercised it (the
+   extra-slab drain + the buddy exhaustion); FIXED (the success
+   break; the c.2 SH pins never hit the underfill path — latent). The
+   consumption profile (the ic6 derivation — the charging targets: ALL
+   the barn/sheaf charging runs with GFP_KERNEL — no DMA/RECLAIM bits
+   → the NORMAL kmalloc caches for all three types): 9 o0 blocks (the
+   kn/kc1-3/k64_N×2 (the replace-refill's new_slab take)/k256_N×2/
+   k128_N) + 6 o1 (the k512_N S1-S6 — the fills 16×5 + 5 — the replace
+   mem shifts S6 to 5); the 15 slabs (the inuse 41/16/16/9/64/2/16/24/
+   8 + the k512 16×5+5); the 157 pool sheafs (156 mains + the 1
+   replace; the k64 cpu0 main size 3 = the refill 60 - the 57 pops +
+   the spare = the original main); the 39 barns (all empty — the
+   no-free window); the vmstat 86016 unreclaimable (the RECLAIM caches
+   get NO slabs — the charging ≡ NORMAL). The pins: IC1 (the early
+   alloc — the self-hosted bootstrap accounting) + IC2 (the node
+   branches + the barn gate) + IC3 (the bootstrap — both shapes: the
+   zalloc-new-slab re-parent + the pre-existing-slab re-parent with the
+   foreign zalloc slab NOT re-parented) + IC4 (the desc_zalloc + the
+   tail + the CACHE_NONE guard) + IC5 (the registry — the 43 ids + the
+   geometry spot checks + the maps + the globals + the UP) + IC6 (the
+   consumption profile — the 15 slabs + the buddy drained + the
+   vmstat) + IC7 (the sheaf/barn profile — the 157 pool + the k64
+   main/spare + the capacity classes 85/24/24/24) + IC8 (the banner
+   golden line + the zalloc-OOM panic + the node-init -EINVAL panic +
+   the SheafBootstrapFailed -ENOMEM surface) + IC9 (the map guard +
+   the capacity-0 exit + the KmallocCacheMissing Err propagation); 12
+   new pins; 96/96 slub total. The in-session derivations caught: the
+   refill_objects success-exit (the MIRROR bug — fixed), the ic9
+   seed-order swap (the early alloc takes the HEAD — the kn 1000/kc
+   1001 — the pin corrected), the ic7 dead-static-slot assertion (the
+   reset slots — SHEAF_NONE — the pin corrected), the manual-setup
+   init_percpu_sheaves requirement (the SHEAF_NONE main fail-loud
+   guard — the pins corrected). The harness stack artifact (the
+   SlubState ~470KB + the deep chain frames exceed the default test
+   stack — the worker-thread spawn (8MB) + the boxed return — NOT a
+   baseline behavior point; the payload stack measurement is M-B.13e —
+   recorded). no_std build + clippy 0; buddy 118 + oracle buddy-alloc
+   260 / buddy-free 558 unaffected; payload unchanged → boot matrix
+   N/A.
 
 ## Blockers / risks
 
