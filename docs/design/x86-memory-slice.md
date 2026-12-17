@@ -3356,6 +3356,129 @@ MEMBLOCK-based, boot-positioned BETWEEN mm_core_init_early
 (init/main.c:1023) and mm_core_init (init/main.c:1062 — the zonelist
 window at golden 0.068018; the prints at golden 0.063086/0.063349)).
 
+### 3.17 M-B.14 design analysis (2026-12-17) — the vfs-caches-early unit
+(D18: the Dentry/Inode-cache hash prints)
+
+**Trigger**: D18 (the Dentry/Inode-cache prints are MEMBLOCK-based —
+future vfs-caches unit, positioned BEFORE the zonelist window). The
+M-B.13 slice endpoint (vfs_caches_init consumers) closed; the next
+golden window = the two hash-table prints (golden m2048:
+`Dentry cache hash table entries: 262144 (order: 9, 2097152 bytes,
+linear)` @ 0.063086 + `Inode-cache hash table entries: 131072
+(order: 8, 1048576 bytes, linear)` @ 0.063349 — reference-defconfig-
+boot.log; the zonelist window at 0.068018).
+
+**The boot chain + position** (init/main.c start_kernel, line-verified):
+`mm_core_init_early` (:1023 — free_area_init → calc_nr_kernel_pages
+:1856 — the sizing input) → `setup_per_cpu_areas` (:1031 — the
+`percpu: Embedded` print @ 0.060345 — NOT M-B.14 scope; a separate
+future window) → `vfs_caches_init_early` (:1059 — dcache_init_early +
+inode_init_early — THE M-B.14 prints) → `mm_core_init` (:1062 —
+build_all_zonelists :2648 — the zonelist cluster; memblock_free_all
+:2668 → mem_init :2669 — the Memory: line). The payload insertion
+point: AFTER the Initmem/unavailable window (mm_core_init_early) +
+BEFORE the mb10 zonelist cluster (the golden order: percpu → Dentry/
+Inode → zonelists; the payload skips percpu — recorded).
+
+**The mechanism** (line-verified):
+- `dcache_init_early` (fs/dcache.c:3494-3516): the `hashdist` gate
+  (NUMA single node → `fixup_hashdist` mm_init.c:671-675 — hashdist =
+  false → the early path runs; the late `dcache_init` :3518-3548
+  returns at :3531-3532 — the hash already set up). `alloc_large_
+  system_hash("Dentry cache", sizeof(struct hlist_bl_head) = 8,
+  dhash_entries = 0 (no `dhash_entries=` on the corpus cmdline),
+  scale = 13, HASH_EARLY | HASH_ZERO, &d_hash_shift, NULL, low_limit =
+  2, high_limit = 0)`; `d_hash_shift = 32 - d_hash_shift` (:3512).
+- `inode_init_early` (fs/inode.c:2654-2672): same gate; `alloc_large_
+  system_hash("Inode-cache", sizeof(struct hlist_head) = 8,
+  ihash_entries = 0, scale = 14, HASH_EARLY | HASH_ZERO,
+  &i_hash_shift, &i_hash_mask, low_limit = 0, high_limit = 0)`.
+- `alloc_large_system_hash` (mm/mm_init.c:2307-2407): the auto-sizing
+  (numentries = 0): `numentries = nr_kernel_pages`; `round_up(…,
+  SZ_1M/PAGE_SIZE = 256)` (:2331); the adapt-scale loop (:2337-2339 —
+  high_limit = 0 → `ADAPT_SCALE_NPAGES` = 64G>>12 = 16M pages; the
+  corpus sizes' numentries ≤ ~1M < 16M → NO iterations — scale
+  unchanged); the scale shift (:2344-2347 — dentry scale 13 > PAGE_SHIFT
+  12 → `>>= 1`; inode scale 14 → `>>= 2`); the low floor (:2349-2350 —
+  `numentries * 8 < 4096` → 512 — not hit at the corpus sizes);
+  `roundup_pow_of_two` (:2352); `max` (:2355-2359 — high = 0 →
+  `nr_all_pages << 12 >> 4 / 8` = nr_all_pages × 32; `min(…,
+  0x80000000)`); the low/high clamps (:2361-2364); `log2qty =
+  ilog2(numentries)`; `size = 8 << log2qty` (:2371); the HASH_EARLY
+  path (:2372-2374 — `memblock_alloc(size, SMP_CACHE_BYTES = 64 —
+  CONFIG_X86_L1_CACHE_SHIFT=6)`; HASH_ZERO → memblock_alloc, not
+  _raw); virt = false → "linear" (:2397-2399). The print: `"%s hash
+  table entries: %ld (order: %d, %lu bytes, %s)\n"` (tablename,
+  `1UL << log2qty`, `get_order(size)`, `size`, "linear"). The shift/
+  mask side effects (:2401-2404 — d_hash_shift = 32 − log2qty;
+  i_hash_shift = log2qty; i_hash_mask = (1 << log2qty) − 1 — internal,
+  not boot-observable).
+
+**The sizing input** — `calc_nr_kernel_pages` (mm_init.c:1253-1275):
+`for_each_free_mem_range` (MEMBLOCK_NONE) — `nr_all_pages += PFN_DOWN
+(end) − PFN_UP(start)` per free range; `nr_kernel_pages` += the same
+(the HIGHMEM clamp :1268-1271 — x86_64 no HIGHMEM → nr_all ≡
+nr_kernel). Called at free_area_init (mm_core_init_early — :1023,
+BEFORE the hash allocations :1059 → the hash reservations do NOT feed
+back into the sizing). The free memblock ranges at that point = the
+e820-trimmed System RAM minus the reservations (M-B.5c/M-B.7/M-B.8 —
+the image/initrd/setup reservations; the percpu reservation lands at
+:1031 — AFTER the count — the count includes the future percpu
+region). The payload's memblock state after the memory_setup pipeline
+is the single source (the Mb9ZoneModel spans discipline).
+
+**The golden derivation (m2048 — the anchor)**: nr_kernel_pages ≈
+524157 (present) − reservations (~8K pages — image/initrd/…) ∈
+(261888, 524288] → round_up(…, 256) ∈ (262144, 524288] → dentry >>1
+→ (131072, 262144] → pow2 = 262144 = 2^18 → size 2097152, order 9 ✓;
+inode >>2 → (65536, 131072] → pow2 = 131072 = 2^17 → size 1048576,
+order 8 ✓. The per-config derivations (m256/m512/m4096) follow from
+the payload's per-config memblock state (the e820 maps + the
+reservations) — the M-B.14b hand-derived pins (the M-B.10 pattern —
+every scenario hand-derived FIRST).
+
+**The side effects** (recorded): the hash memblock_alloc (+3MB — 2MB
+dentry + 1MB inode, align 64) adds memblock RESERVED regions BEFORE
+memblock_free_all → the buddy free totals exclude them → the
+`Memory:` available/reserved figures shift (the reported-not-required
+figures — check_meminfo [5]; the payload's reserved model
+(168K — image-only) already diverges from the golden (79724K) by
+design). DECISION: model the hash reservations in the payload's
+memblock state (the chain fidelity — the memblock_alloc path is part
+of the observable chain; the reserved figure narrows toward the golden
+by 3MB; the HARD checks unaffected).
+
+**The observable surface**: the two golden prints (m2048 anchor:
+262144/9/2097152/linear + 131072/8/1048576/linear) + the per-config
+hand-derived pins. The shift/mask side effects internal (not printed).
+
+**The decomposition**:
+- **M-B.14a — the design analysis** (this section).
+- **M-B.14b — the payload integration**: the vfs_caches_init_early
+  window (the sizing + the memblock_alloc + the two prints) at the
+  payload position (after the Initmem/unavailable window, before the
+  mb10 zonelist cluster) + the boot matrix ×8 (reg ×4 strict +
+  flag ×4 content — the new prints in the flag window) + the
+  per-config hand-derived pins.
+- **M-B.14c — the oracle differential (DECISION: NOT NEEDED)**: the
+  sizing is arithmetic over the payload's own memblock state (the
+  frozen fragments add no independent authority — the C oracle's
+  value is the frozen-fragment cross-check; alloc_large_system_hash's
+  arithmetic is hand-derivable + the golden anchor verifies m2048
+  exactly). The per-config pins carry the regression value (the
+  M-B.10 zonelist precedent — the design analysis + the boot matrix,
+  no C-oracle leg). RE-VERIFY if a sizing mismatch appears.
+
+**The open items (resolve per subunit)**: (i) the per-config
+nr_kernel_pages derivations (the payload memblock state — M-B.14b
+pins); (ii) the memblock_alloc position/alignment fidelity (the bump
+allocator — the position affects nothing beyond the totals — recorded
+at M-B.14b); (iii) the `runtime_const_init` (dcache.c:3514-3515 —
+the v7.3.9 runtime-const mechanism — internal state, not
+boot-observable — recorded); (iv) the percpu window (0.060345 —
+separate future unit — NOT M-B.14 scope).
+
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)

@@ -1623,15 +1623,28 @@
     baseline. The slice's SLUB surface (init chain + alloc/free +
     create/merge + consumers + bulk/size APIs) complete against the
     frozen baseline.
-    NEXT: M-B.14 (the vfs-caches-early unit — D18 trigger: the
-    Dentry/Inode-cache hash table prints — vfs_caches_init_early
-    (init/main.c:1059) → dcache_init_early (fs/dcache.c:3494-3516 —
-    alloc_large_system_hash "Dentry cache", HASH_EARLY|HASH_ZERO) +
-    inode_init_early — MEMBLOCK-based; boot-positioned BETWEEN
-    mm_core_init_early (main.c:1023) and mm_core_init (main.c:1062 —
-    the zonelist window golden 0.068018; the prints golden
-    0.063086/0.063349). Design-analysis-first per the mission rule
-    (M-B.14a).
+    **M-B.14a (the vfs-caches-early design analysis) LANDED 2026-12-17
+    (design §3.17)**: the D18 trigger — the Dentry/Inode-cache hash
+    prints (golden m2048: 262144/order 9/2097152/linear @ 0.063086 +
+    131072/order 8/1048576/linear @ 0.063349). The boot chain:
+    mm_core_init_early (main.c:1023 — calc_nr_kernel_pages :1856 —
+    the sizing input) → setup_per_cpu_areas (:1031 — the percpu print
+    — NOT M-B.14 scope) → vfs_caches_init_early (:1059 — dcache_init_
+    early dcache.c:3494-3516 scale 13 + inode_init_early inode.c:
+    2654-2672 scale 14 — HASH_EARLY|HASH_ZERO) → mm_core_init (:1062
+    — the zonelist cluster). alloc_large_system_hash (mm_init.c:
+    2307-2407): the auto-sizing (nr_kernel_pages → round_up 256 →
+    the scale shift >>1/>>2 → pow2 → max = nr_all_pages×32 → the
+    memblock_alloc(size, 64) — linear). The golden derivation (m2048):
+    nr_kernel_pages ∈ (261888, 524288] → 2^18/2^17 ✓. The side
+    effects: the +3MB memblock reservation (the reported figures —
+    DECISION: model it — the chain fidelity). M-B.14c DECISION: NO
+    C-oracle leg (the arithmetic hand-derivable + the golden anchor —
+    the M-B.10 precedent; re-verify if a mismatch appears).
+    NEXT: M-B.14b (the payload integration — the vfs_caches_init_
+    early window at the payload position (after the Initmem/
+    unavailable window, before the mb10 zonelist cluster) + the boot
+    matrix ×8 + the per-config hand-derived pins) — design §3.17.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
