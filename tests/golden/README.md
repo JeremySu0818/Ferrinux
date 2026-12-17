@@ -47,3 +47,24 @@ then copy log+meta here (and record the new conditions).
   `tools/tests/compare_boot.py`: **DIFF-PASS** including the byte-exact
   line-protocol check [6] (all 14 e820 protocol lines byte-identical).
   Report: `docs/evidence/mb3-diff-20261217/report.txt`.
+- `ferrinux-mb5a-boot.log` (+ `.meta`) — **replacement-side** differential
+  capture, NOT a baseline reference (2026-12-17): M-B.5a image (sha256
+  `e6557b3be846c31c5b2c9ff70d99477afe75ed60563d13c73b40d15e5c74d641`,
+  record `rust/dist/build-record-mb5a.json`) under the **golden's exact
+  conditions**; verdict RAN-TO-END. The payload now runs the real e820
+  sanitize pipeline (rust/e820: append + fallback + update_table mirror)
+  before printing the RAM map, with the baseline's `who` label as line
+  prefix. M-B.3 strict DIFF-PASS maintained (sanitized == raw on QEMU's
+  clean map, as predicted). Reports:
+  `docs/evidence/mb5a-e820-20261217/boot-compare-report.txt` (+ m512/m4096).
+- `reference-m512-boot.log` (+ `.meta`) and `reference-m4096-boot.log`
+  (+ `.meta`) — **baseline-side** variation goldens (2026-12-17): the
+  reference bzImage under identical harness conditions at `-m 512` /
+  `-m 4096` (fresh captures for the multi-config memory-map differential,
+  design note x86-memory-slice.md §5.3); verdicts RAN-TO-END. The -m 4096
+  map includes >4G System RAM entries (0x100000000-0x17fffffff).
+- `ferrinux-m5a512-boot.log` / `ferrinux-m4096-boot.log` (+ `.meta`) —
+  **replacement-side** variation captures (same M-B.5a image as
+  `ferrinux-mb5a-boot.log`) at `-m 512` / `-m 4096`; verdicts
+  RAN-TO-END; compared against the variation goldens: **DIFF-PASS**
+  (14 / 15 protocol lines byte-exact respectively).

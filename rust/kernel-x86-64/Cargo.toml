@@ -10,5 +10,10 @@ name = "ferrinux-x86-64"
 path = "src/main.rs"
 test = false
 bench = false
+
+[dependencies]
+# M-B.5a: e820 memory-map processing (baseline-semantics mirror of the
+# arch/x86/kernel/e820.c early-boot subset; rust/e820).
+e820 = { path = "../e820" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.

@@ -235,6 +235,20 @@ recorded as `unverified` until then).
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)
+
+**Status: IMPLEMENTED + VERIFIED 2026-12-17** — host-side C-oracle
+DIFF-PASS (842 dump lines, 37 scenarios, unmodified frozen e820.c
+fragments + real lib/sort.c); 7/7 host tests; no_std bare-target build;
+payload integration (`memory_setup_default` pipeline before the RAM-map
+print, `who`-prefixed table lines) — M-B.3 strict DIFF-PASS maintained
+on the QEMU capture (image `e6557b3b…d641`, RAN-TO-END). Finding
+recorded: glibc-vs-kernel printf divergence on `%#x` with value zero
+(kernel `number()` emits the `0x` prefix unconditionally for base 16 —
+lib/vsprintf.c:466,490-495,535-543; the Rust formatter mirrors the
+KERNEL, pinned by literal test; scenario corpus avoids the edge).
+Evidence: `docs/evidence/mb5a-e820-20261217/` +
+`tools/oracle/e820/README.md`.
+
 - no_std lib, `#![forbid(unsafe_code)]` (precedent: decompress-gz).
 - Mirror: type enum (values above), `E820Entry`/`E820Table` (zeropage 128 /
   kernel 320-under-defconfig sizing rule), `append_e820_table` semantics

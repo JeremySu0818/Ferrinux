@@ -1,0 +1,28 @@
+[1] conditions equivalence (run_kernel.sh .meta):
+  PASS conditions[qemu]: golden='QEMU emulator version 11.1.4' replacement='QEMU emulator version 11.1.4'
+  PASS conditions[machine]: golden='q35' replacement='q35'
+  PASS conditions[cpu]: golden='qemu64' replacement='qemu64'
+  PASS conditions[mem]: golden='4096M' replacement='4096M'
+  PASS conditions[smp]: golden='4' replacement='4'
+  PASS conditions[initramfs]: golden='/home/jeremy/ferrinux-ref/initramfs-test.cpio.gz' replacement='/home/jeremy/ferrinux-ref/initramfs-test.cpio.gz'
+  PASS conditions[append]: golden='console=ttyS0 panic=-1' replacement='console=ttyS0 panic=-1'
+[mode] replacement capture format: protocol (baseline protocol lines)
+[2] command-line echo:
+  PASS cmdline: 'console=ttyS0 panic=-1'
+[3] e820 entry counts:
+  note: protocol mode has no explicit count field; count equality is checked against the golden mem-line count
+  PASS counts: 10 entries on both sides
+[4] e820 entries (start, end-inclusive, type):
+  PASS all 10 entries match (start/end/type)
+[5] e820 gap sequences (e820__print_table semantics):
+  PASS gaps: 5 gap ranges identical
+[6] line protocol (byte-exact subset; M-B.3+):
+  PASS replacement: all protocol lines CRLF-terminated
+  PASS replacement: all protocol lines carry '[    0.000000] '
+  PASS banner: version identity 7.3.9 exact; metadata pattern-checked (by@host/compiler/version-string are per-build fields, normalized by policy)
+  PASS Command line line: byte-exact
+  PASS RAM map header line: byte-exact
+  PASS e820 protocol lines: all 15 byte-exact (format, spacing, type names, order)
+  PASS record order: banner -> Command line -> RAM map header -> BIOS-e820 table on both sides
+
+VERDICT: DIFF-PASS

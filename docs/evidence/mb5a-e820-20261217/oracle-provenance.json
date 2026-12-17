@@ -1,0 +1,65 @@
+{
+  "generator": "/home/jeremy/ferrinux/tools/oracle/e820/generate_oracle.py",
+  "generated_at": "2026-12-17T03:08:25.900983+00:00",
+  "source_file": "/home/jeremy/ferrinux-ref/linux/arch/x86/kernel/e820.c",
+  "tree": "/home/jeremy/ferrinux-ref/linux",
+  "tree_policy": "frozen read-only; extraction reads only",
+  "items": [
+    {
+      "label": "statics+change_member",
+      "anchor": "struct change_member {",
+      "start_line": 297,
+      "end_line": 307,
+      "sha256": "0ba0e142247a64e9d73ad7da40b76d30aec4bc9fd1b7a8b322be87d621c1f499"
+    },
+    {
+      "label": "__e820__range_add",
+      "anchor": "__e820__range_add(struct e820_table *table",
+      "start_line": 165,
+      "end_line": 183,
+      "sha256": "a8c51800a67c140df40ed1ece7e2e55ab718d23f4606677c9257db1d91f5d169"
+    },
+    {
+      "label": "e820__range_add",
+      "anchor": "void e820__range_add(u64 start",
+      "start_line": 185,
+      "end_line": 188,
+      "sha256": "ac6c6c291a35c7eb0acdf943b191413bd186a97824882c96626c929a09b2796a"
+    },
+    {
+      "label": "cpcompare",
+      "anchor": "static int cpcompare(const void *a",
+      "start_line": 309,
+      "end_line": 324,
+      "sha256": "34ec4ecfbb4a038f414e950dbf582850ad81d31dfae2ab67e637e8c263975fa9"
+    },
+    {
+      "label": "e820_type_mergeable",
+      "anchor": "static bool e820_type_mergeable(enum e820_type type)",
+      "start_line": 329,
+      "end_line": 342,
+      "sha256": "1edaa1f8f011482be0949618f7da09a7539b06931d073c15552591b6786782ac"
+    },
+    {
+      "label": "e820__update_table",
+      "anchor": "int e820__update_table(struct e820_table *table)",
+      "start_line": 344,
+      "end_line": 442,
+      "sha256": "6e5d2ea7788e1a432515792f5398d595b9ce7a96b248c5808e3b70dc8a3d52ae"
+    },
+    {
+      "label": "append_e820_table",
+      "anchor": "static int append_e820_table(struct boot_e820_entry *entries",
+      "start_line": 449,
+      "end_line": 473,
+      "sha256": "a25168042cff511cba6589731aebc8f57a9bde27cfe5b1507d8e9bde62c91aee"
+    },
+    {
+      "label": "e820__memory_setup_default",
+      "anchor": "char * e820__memory_setup_default(void)",
+      "start_line": 1234,
+      "end_line": 1265,
+      "sha256": "03fedffae84043fc078738269d4ca5e85a28da8ca1ffcc91e64362deba9b9e6e"
+    }
+  ]
+}

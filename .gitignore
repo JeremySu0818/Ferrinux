@@ -28,3 +28,8 @@ tests/logs/
 # Build outputs kept outside the repo by default:
 #   reference builds: /home/jeremy/ferrinux-ref/builds/
 #   initramfs image:  /home/jeremy/ferrinux-ref/initramfs-test.cpio.gz
+
+# Oracle harness build outputs (dumps + provenance are preserved as
+# evidence under docs/evidence/ and tools/oracle/e820/ respectively).
+tools/oracle/e820/out/
+

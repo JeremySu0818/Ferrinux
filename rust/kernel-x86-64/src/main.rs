@@ -73,6 +73,15 @@
 use core::arch::asm;
 use core::panic::PanicInfo;
 
+// M-B.5a: e820 memory-map processing (rust/e820 — baseline-semantics
+// mirror of the arch/x86/kernel/e820.c early-boot subset; design note
+// docs/design/x86-memory-slice.md §3.2/§4; differential verification:
+// tools/oracle/e820/ DIFF-PASS 842 lines + rust/e820 tests).
+use e820::{
+    memory_setup_default, E820Entry, UpdateScratch, E820_ENTRY_SIZE,
+    E820_MAX_ENTRIES, E820_MAX_ENTRIES_ZEROPAGE,
+};
+
 // ===========================================================================
 // Boot assembly (E-001 exception; constants verified against baseline v7.3.9)
 // ===========================================================================
@@ -353,14 +362,23 @@ const ZP_E820_ENTRIES: usize = 0x1e8;      // bootparam.h:137
 const ZP_SENTINEL: usize = 0x1ef;          // bootparam.h:143-154
 const ZP_CMD_LINE_PTR: usize = 0x228;      // hdr+0x37
 const ZP_E820_TABLE: usize = 0x2d0;        // bootparam.h:159
+// M-B.5a fallback inputs (e820.c:1247-1251): alt_mem_k (bootparam.h:135)
+// and screen_info.ext_mem_k (__u16 at screen_info+0x02,
+// include/uapi/linux/screen_info.h:14; screen_info at bootparam.h:117).
+const ZP_ALT_MEM_K: usize = 0x1e0;
+const ZP_SCREEN_INFO_EXT_MEM_K: usize = 0x002;
 
-// Packed 20-byte e820 entries: table region 0x2d0..0xcd0 = 128 * 20
-// bytes (bootparam.h:159-160); e820.c BUILD_BUG_ON(sizeof(struct
-// boot_e820_entry) != 20). M-B.1 used 24 (the descriptor width passed
-// to int 15h) — self-consistent for our own reader but wrong for the
-// kernel's uapi view; fixed in M-B.2 (setup.S + this constant).
-const E820_ENTRY_SIZE: usize = 20;
-const E820_MAX_ENTRIES: usize = 128; // E820_MAX_ENTRIES_ZEROPAGE (bootparam.h:108)
+// M-B.5a: the packed 20-byte e820 entry layout + table sizes now live in
+// the e820 crate (rust/e820/src/types.rs — M-B.2 ABI provenance lives
+// there: 20-byte packed uapi stride, bootparam.h:159, e820.c
+// BUILD_BUG_ON(sizeof != 20); M-B.1 used 24 = the int 15h descriptor
+// width, wrong for the kernel's uapi view — fixed in M-B.2).
+// Payload-side consumers import from the crate:
+//   E820_ENTRY_SIZE (20), E820_MAX_ENTRIES_ZEROPAGE (128, bootparam.h:108),
+//   E820_MAX_ENTRIES (320 = 128 + 3*64 under defconfig, types.h:80).
+// (The former local E820_ENTRY_SIZE/E820_MAX_ENTRIES=128 constants are
+// retired: zeropage semantics are now E820_MAX_ENTRIES_ZEROPAGE; the
+// crate's E820_MAX_ENTRIES is the KERNEL table size.)
 
 // Baseline command-line consumption bound: head64.c:209-210
 // memcpy(boot_command_line, command_line, COMMAND_LINE_SIZE), printed
@@ -384,6 +402,21 @@ fn e820_type_name(t: u32) -> Option<&'static str> {
         _ => None,
     }
 }
+
+// M-B.5a statics (design note docs/design/x86-memory-slice.md §4).
+// SAFETY: single-threaded early boot, interrupts disabled, no other
+// accessors — the addr_of_mut! accesses at the consumption site are the
+// only references. Mirrors the baseline's __initdata statics: the boot
+// (zeropage-view) table, the kernel e820 table (e820.c:58
+// e820_table_init, 320 entries under the reference defconfig), and the
+// update sweep scratch (e820.c:304-307: change_point_list,
+// overlap_list, new_entries).
+static mut MB5A_BOOT_TABLE: [E820Entry; E820_MAX_ENTRIES_ZEROPAGE] =
+    [E820Entry { addr: 0, size: 0, r#type: 0 }; E820_MAX_ENTRIES_ZEROPAGE];
+static mut MB5A_KERNEL_NR: u32 = 0;
+static mut MB5A_KERNEL_TABLE: [E820Entry; E820_MAX_ENTRIES] =
+    [E820Entry { addr: 0, size: 0, r#type: 0 }; E820_MAX_ENTRIES];
+static mut MB5A_SCRATCH: UpdateScratch = UpdateScratch::new();
 
 unsafe fn rd8(a: usize) -> u8 {
     (a as *const u8).read_volatile()
@@ -625,33 +658,82 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
             }
         });
 
-        // 3. RAM map: header (e820.c e820__memory_setup pr_info) then the
-        //    table (e820.c e820__print_table) at the packed 20-byte uapi
-        //    stride. Gap synthesis with range_end_prev starting at 0;
-        //    ranges %#018Lx = "0x" + 16 nibbles; type names per
-        //    e820_print_type (leading space after the format's trailing
-        //    space => two spaces before the name).
+        // 3. RAM map. M-B.5a: the baseline prints the SANITIZED table —
+        //    e820__memory_setup (e820.c:1272-1286) runs
+        //    x86_init.resources.memory_setup() (= e820__memory_setup_default,
+        //    e820.c:1234-1265: append + fallback + e820__update_table)
+        //    BEFORE the "BIOS-provided physical RAM map:" header and
+        //    e820__print_table(who) (e820.c:205-232: "%s: [mem/gap ...]"
+        //    with the who label as line prefix). The M-B.3 slice printed
+        //    the RAW zeropage table — protocol-valid only because QEMU's
+        //    map is already sanitized (sorted, non-overlapping, no
+        //    adjacent same-type pair); the pipeline now runs for real.
+        //    (The kexec/firmware table copies of e820.c:1281-1282 have
+        //    no consumer in this slice — recorded in the design note.)
+        //
+        //    Zeropage parse: 20-byte packed stride (M-B.2 ABI), count
+        //    from 0x1e8 (setup.S caps its own detection at 128,
+        //    memory.c:67 mirror; the cap below is belt-and-braces).
+        //    Fallback inputs: alt_mem_k (0x1e0), screen_info.ext_mem_k
+        //    (0x000+0x02, u16).
+        let boot_nr = rd8(zp + ZP_E820_ENTRIES) as usize;
+        let boot_nr = if boot_nr > E820_MAX_ENTRIES_ZEROPAGE {
+            E820_MAX_ENTRIES_ZEROPAGE
+        } else {
+            boot_nr
+        };
+        // (Inside the enclosing unsafe block — SAFETY invariant: see the
+        //  MB5A_* static declarations: single-threaded, interrupts
+        //  disabled, sole accessor.)
+        let boot_table = &mut *core::ptr::addr_of_mut!(MB5A_BOOT_TABLE);
+        let mut parsed = 0;
+        while parsed < boot_nr {
+            let base = zp + ZP_E820_TABLE + parsed * E820_ENTRY_SIZE;
+            boot_table[parsed] = E820Entry {
+                addr: rd64(base),
+                size: rd64(base + 8),
+                r#type: rd32(base + 16),
+            };
+            parsed += 1;
+        }
+        let kernel_table = &mut *core::ptr::addr_of_mut!(MB5A_KERNEL_TABLE);
+        let kernel_nr = &mut *core::ptr::addr_of_mut!(MB5A_KERNEL_NR);
+        let scratch = &mut *core::ptr::addr_of_mut!(MB5A_SCRATCH);
+        let who = memory_setup_default(
+            kernel_table,
+            kernel_nr,
+            boot_table,
+            boot_nr as u32,
+            rd32(zp + ZP_ALT_MEM_K),
+            rd16(zp + ZP_SCREEN_INFO_EXT_MEM_K),
+            scratch,
+        );
+
         record(|co| co.bytes(b"BIOS-provided physical RAM map:"));
-        let n = rd8(zp + ZP_E820_ENTRIES) as usize;
+        // e820__print_table (e820.c:205-232) over the SANITIZED table;
+        // gap synthesis with range_end_prev starting at 0; ranges
+        // %#018Lx = "0x" + 16 nibbles; type names per e820_print_type
+        // (leading space after the format's trailing space => two spaces
+        // before the name).
         let mut range_end_prev: u64 = 0;
         let mut i = 0;
-        while i < n && i < E820_MAX_ENTRIES {
-            let base = rd64(zp + ZP_E820_TABLE + i * E820_ENTRY_SIZE);
-            let size = rd64(zp + ZP_E820_TABLE + i * E820_ENTRY_SIZE + 8);
-            let typ = rd32(zp + ZP_E820_TABLE + i * E820_ENTRY_SIZE + 16);
-            let range_start = base;
-            let range_end = base.wrapping_add(size);
+        while i < *kernel_nr as usize {
+            let e = kernel_table[i]; // value copy (packed struct)
+            let range_start = e.addr;
+            let range_end = e.addr.wrapping_add(e.size);
+            let typ = e.r#type;
             if range_start < range_end_prev {
                 // baseline: pr_info(FW_BUG "out of order E820 entry!\n");
                 // FW_BUG = "[Firmware Bug]: " (printk.h:109). Unreachable
-                // for an ordered firmware map; implemented for fidelity.
+                // for a sanitized (sorted) map; implemented for fidelity.
                 record(|co| co.bytes(b"[Firmware Bug]: out of order E820 entry!"));
             }
             if range_start > range_end_prev {
                 let gs = range_end_prev;
                 let ge = range_start - 1;
                 record(|co| {
-                    co.bytes(b"BIOS-e820: [gap 0x");
+                    co.bytes(who.as_bytes());
+                    co.bytes(b": [gap 0x");
                     co.hex(gs, 16);
                     co.bytes(b"-0x");
                     co.hex(ge, 16);
@@ -660,7 +742,8 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
             }
             let mend = range_end.wrapping_sub(1);
             record(|co| {
-                co.bytes(b"BIOS-e820: [mem 0x");
+                co.bytes(who.as_bytes());
+                co.bytes(b": [mem 0x");
                 co.hex(range_start, 16);
                 co.bytes(b"-0x");
                 co.hex(mend, 16);
@@ -683,7 +766,7 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // Completion marker — harness artifact, NOT baseline protocol
     // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;
     // raw line, documented deviation).
-    serial_puts("FERRINUX-MB3: done, requesting orderly shutdown\n");
+    serial_puts("FERRINUX-MB5A: done, requesting orderly shutdown\n");
     uart_drain();
     unsafe { outb(ISA_DEBUG_EXIT_PORT, ISA_DEBUG_EXIT_VALUE) };
     // Fallback (isa-debug-exit absent): orderly poweroff is not available
@@ -693,7 +776,7 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
-    serial_puts("FERRINUX-MB3: PANIC\n");
+    serial_puts("FERRINUX-MB5A: PANIC\n");
     let _ = info;
     halt_forever()
 }
