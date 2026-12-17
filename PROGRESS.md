@@ -2085,12 +2085,12 @@
     consumer-side. Fail-loud bounds (C UB → panic). LANDED: the full
     core transcription — __rb_insert :84-224 (Case 1/2/3 both branches,
     the augment_rotate hook points = recorded no-ops — M-B.20c
-    parameterizes), __rb_erase_augmented :244-343 (Case 1/2/3 + the
-    dummy copy/propagate no-ops), ____rb_erase_color :226-408 (Case
+    parameterizes), __rb_erase_augmented :244-344 (Case 1/2/3 + the
+    dummy copy/propagate no-ops), ____rb_erase_color :226-407 (Case
     1-4 both branches — the C tmp1/sibling locals mirrored EXACTLY —
-    the Case 3→4 tmp1 carry :318-319 was the first-pass transcription
-    trap, caught + fixed pre-run), rb_erase :440-447, rb_next/prev
-    :480-538, rb_first/last, rb_replace_node :541-556, the postorder
+    the Case 3→4 tmp1 carry :327-328 was the first-pass transcription
+    trap, caught + fixed pre-run), rb_erase :440-446, rb_next/prev
+    :480-538, rb_first/last, rb_replace_node :541-555, the postorder
     family :580-617, the node-state primitives (clear/link/color/
     parent/set_parent{,_color}/set_black/change_child/rotate_set_
     parents), the inspection surface (peek/child). Pins RT0-RT10
@@ -2121,6 +2121,62 @@
     RCU); the qspinlock slowpath (M-B.17b increment 2) needs the
     runtime per-cpu. The percpu boot WINDOW remains deferred (design
     §3.18 — image-specific).
+    **M-B.20c (the augment layer) LANDED 2026-12-17**: the
+    `RbAugment` trait (the `rb_augment_callbacks` {copy, rotate,
+    propagate} trio — rbtree_augmented.h:27-31 — as a trait over the
+    consumer's payload store) + the `DummyAugment` inert shape (the C
+    dummy_callbacks lib/rbtree.c:424-432); the hook points
+    parameterized via the `rotate_hook` driver — the `augment_rotate`
+    sites rbtree.c :161/:181/:205/:216 (insert) + :258/:326/:350/
+    :362/:390/:403 (erase_color); the erase splice copy/propagate
+    (rbtree_augmented.h :294/:320/:321/:342); `propagate_augmented`
+    drives the MULTI `_propagate` (:102-111 — the vmalloc consumer
+    augment_tree_propagate_from vmalloc.c:1401-1414). The
+    children-passing convention recorded (the REPRESENTATION decision
+    — the C callbacks read the children via the EMBEDDED rb_node
+    :170-176; the split model passes them at the call sites — the
+    semantics identical: the current structure at hook time, both C
+    and model). **THE CORE BUG CAUGHT + FIXED (the insert loop —
+    latent in the committed M-B.20b)**: the C reassigns `tmp =
+    parent->rb_right` (:139/:195) BEFORE the Case 2 check so the
+    Case 3 fallthrough links it (:176/:211 `/* == parent->rb_right
+    */`); the first-pass transcription read `parent->right` into a
+    separate local and left `tmp` = the uncle → the Case 2-skip path
+    linked gparent->left to the uncle itself (subtree loss). RT10's
+    sequences never exposed it (RT4 passed coincidentally); AT6's
+    LCG (0xA1D7_0001) caught it (the black-height assertion — the
+    tmp_repro minimized to the core fixture; both branches fixed to
+    the C shape; the repro + instrumentation removed, 17/17 green).
+    The M-B.20b "first-run correct" claim stands for the RT suite AS
+    RUN; the defect was latent until AT6 — recorded honestly.
+    **THE CITATION AUDIT**: every rbtree.c/rbtree_augmented.h/
+    vmalloc.c range re-verified against the frozen source — 50 lib +
+    19 test + 7 vmalloc citation fixes (the __rb_insert :84-220, the
+    root case :94-102, the Case-1 flips :131/:132, the insert cases
+    :140-164/:166-182 + the mirror :183-218, the erase cases
+    :242-260/:261-291/:292-329/:330-351 + the mirror :354-364/
+    :365-381/:382-393/:394-405, the tmp carry :327-328, the Case-4
+    tmp1 gate :262, __rb_erase_augmented :244-344, rb_erase
+    :440-446, the rb_next gate :484-485 + the descent :491-495, the
+    macros :102-111/:112-119/:120-126/:144-152/:166-188, the
+    constants :192-193, the accessors :204-226, the vmalloc contract
+    :1263-1301/:1294/:1401-1414/:1428-1445/:1347-1372/:1374-1400 —
+    zero code-behavior changes; the rbtree crate is not yet linked
+    into the payload → no boot-matrix impact). This audit also
+    corrected 5 drifted citations in the M-B.20b entry itself. Pins
+    AT1-AT7 (AT5 inlined in AT1 — 6 test fns): the single insert +
+    the zero/propagate consumer contract / Case 1 no-rotate + the
+    partial propagate / the rotate hook copy / the erase Case 2
+    splice (:294 + the rebalance-NONE + the propagate skip) / the
+    worked example :1374-1400 (a/b/c — stabilize / leaf-only / root
+    4--6) / the AT6 LCG sequences (the check after EVERY op — the
+    DEBUG-check shape). Battery: cargo test -p rbtree **17/17**;
+    clippy rbtree 0 (the two `+ `/list-doc traps fixed — the mb16c
+    standard); no_std compiles; check --all-targets clean. NEXT:
+    **M-B.20d the C-oracle differential** (lib/rbtree.c
+    SELF-CONTAINED — the frozen fragments + the host harness + the
+    deterministic corpus + the mirror dump — the M-B.11/13 pattern;
+    then e (the vmalloc wrapper) → f (payload + matrix)).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

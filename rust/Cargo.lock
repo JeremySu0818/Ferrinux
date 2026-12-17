@@ -30,6 +30,7 @@ dependencies = [
  "e820",
  "memblock",
  "slub",
+ "vmalloc",
 ]
 
 [[package]]
@@ -44,6 +45,10 @@ name = "percpu"
 version = "0.0.0"
 
 [[package]]
+name = "rbtree"
+version = "0.0.0"
+
+[[package]]
 name = "slub"
 version = "0.0.0"
 dependencies = [
@@ -53,6 +58,15 @@ dependencies = [
 [[package]]
 name = "spinlock"
 version = "0.0.0"
+
+[[package]]
+name = "vmalloc"
+version = "0.0.0"
+dependencies = [
+ "buddy",
+ "slub",
+ "spinlock",
+]
 
 [[package]]
 name = "xtask"

@@ -19,7 +19,7 @@
 //!   == 0 mirrors `node & 3 == 0`; bit 1 stays clear so C's
 //!   `pc & ~3` parent mask ≡ the model's `pc & !3`);
 //! - `parent_color` (pc) = `addr(parent) | color` — C: `(unsigned
-//!   long)p + color` (rbtree_augmented.h:203-211); color = bit 0
+//!   long)p + color` (rbtree_augmented.h:204-213); color = bit 0
 //!   (`__rb_color(pc) = pc & 1` :197 — RB_RED 0 :191 / RB_BLACK 1
 //!   :192);
 //! - children = `addr(child)` or `ADDR_NONE` — C: pointer or NULL;
@@ -44,16 +44,23 @@
 //! PANICS on an out-of-range id (the fail-loud discipline — a model
 //! violation, never silent corruption).
 //!
-//! # The augmentation hook (M-B.20c — recorded)
+//! # The augmentation layer (M-B.20c)
 //!
 //! C's `__rb_insert`/`____rb_erase_color` take an `augment_rotate`
 //! function pointer; `rb_insert_color`/`rb_erase` pass the empty
-//! `dummy_rotate` (lib/rbtree.c:424-437 — "we want to be able to
+//! `dummy_rotate` (lib/rbtree.c:424-432 — "we want to be able to
 //! inline and eliminate the dummy_rotate callback there" :222-224).
-//! The CORE lands the loops with the hook points as recorded no-ops
-//! (the structural faithfulness); M-B.20c parameterizes them (the
-//! `rb_augment_callbacks` {copy, rotate, propagate} — rbtree_
-//! augmented.h:29-30 — + the RB_DECLARE_CALLBACKS/_MAX shapes).
+//! The model: [`RbAugment`] (the `rb_augment_callbacks` {copy,
+//! rotate, propagate} trio — rbtree_augmented.h:27-31 — as a trait
+//! over the consumer's payload store) + the [`DummyAugment`] inert
+//! shape; the hook points call [`RbAugment::rotate`] (the C sites:
+//! rbtree.c :161/:181/:205/:216 insert + :258/:326/:350/:362/:390/
+//! :403 erase_color), the erase splice calls `copy`/`propagate`
+//! (rbtree_augmented.h :294/:320/:321/:342), and
+//! [`RbTree::propagate_augmented`] drives the MULTI `_propagate`
+//! (:102-111). The macro shapes (RB_DECLARE_CALLBACKS_MULTI :100-
+//! 131 / _CBACKS :144-152 / _MAX :166-188) transcribe at the
+//! [`RbAugment`] doc.
 //!
 //! # Deferred (design rbtree-slice.md §3 — recorded)
 //!
@@ -66,14 +73,80 @@
 //! one, M-B.20e).
 
 // ---------------------------------------------------------------------------
-// The constants (rbtree_augmented.h:191-192 + the model encoding).
+// The augmentation layer (M-B.20c — rbtree_augmented.h:27-31 + the
+// RB_DECLARE_CALLBACKS family + the driver shapes).
 // ---------------------------------------------------------------------------
 
-/// `RB_RED` (rbtree_augmented.h:191 — `__rb_is_red(pc) = !(pc & 1)`
+/// `struct rb_augment_callbacks` (rbtree_augmented.h:27-31 — the
+/// propagate/copy/rotate trio) as a TRAIT: the consumer's payload
+/// store implements it (the vmalloc crate's vmap_area side — node ids
+/// as keys; the tree drives it). The macro shapes transcribe as:
+///
+/// - `RB_DECLARE_CALLBACKS_MULTI` (:100-131): `_propagate` = the
+///   [`RbTree::propagate_augmented`] driver; `_copy` = [`copy`]
+///   (RBCOPY); `_rotate` (:120-126) = copy(old→new) + compute(old,
+///   false) = the [`rotate`] default.
+/// - `RB_DECLARE_CALLBACKS` (:144-152): `_copy_single` (:146-150 —
+///   the field copy) = the consumer's [`copy`].
+/// - `RB_DECLARE_CALLBACKS_MAX` (:166-188): `_compute_max` (:168-186
+///   — the per-node scalar + the children's augmented values;
+///   `exit && value == max` → true STABILIZED no-write) = the
+///   consumer's [`compute`] (the vmalloc instantiation :1086-1087 —
+///   `va_size` :1071-1074 = va_end - va_start).
+///
+/// The children-passing convention (the REPRESENTATION decision —
+/// open item (iii) family): the C callbacks read the node's children
+/// via the EMBEDDED rb_node (`node->RBFIELD.rb_left` — rbtree_
+/// augmented.h:170-176); the split model (topology tree-side /
+/// payload ops-side) passes them as arguments — the tree reads the
+/// children at the call sites ([`RbTree::rotate_hook`] /
+/// [`RbTree::propagate_augmented`]). The semantics = the C's (the
+/// current structure at hook time — the rotation precedes the hook
+/// call, both C and model).
+pub trait RbAugment {
+    /// `RBCOPY(new, old)` (the `_copy` :112-119 driver → the
+    /// consumer's copy — the `_copy_single` :146-150 shape).
+    fn copy(&mut self, old: u32, new: u32);
+
+    /// `RBCOMPUTE(node, exit)` — the `_compute_max` shape (:168-186):
+    /// recompute the node's augmented value from the per-node scalar
+    /// and the children's augmented values; `exit && value == max` →
+    /// true (STABILIZED — no write); otherwise write + false. The
+    /// children (ids, `NODE_NONE` = NULL) per the convention above.
+    fn compute(&mut self, node: u32, left: u32, right: u32, exit: bool) -> bool;
+
+    /// `_rotate` (:120-126 — `RBCOPY(new, old); RBCOMPUTE(old, false)`
+    /// — the default = the macro body; the children of `old` at hook
+    /// time).
+    fn rotate(&mut self, old: u32, new: u32, old_left: u32, old_right: u32) {
+        self.copy(old, new);
+        self.compute(old, old_left, old_right, false);
+    }
+}
+
+/// The `dummy_callbacks` shape (lib/rbtree.c:424-432 — the empty
+/// propagate/copy/rotate; "we use dummy augmented callbacks here, and
+/// we want the compiler optimize them out" :417-422). The model: the
+/// inert implementations — `compute` returns true (the propagate loop
+/// breaks immediately; the C's eliminated dummy ≡ no iterations).
+pub struct DummyAugment;
+
+impl RbAugment for DummyAugment {
+    fn copy(&mut self, _old: u32, _new: u32) {}
+    fn compute(&mut self, _node: u32, _left: u32, _right: u32, _exit: bool) -> bool {
+        true
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The constants (rbtree_augmented.h:192-193 + the model encoding).
+// ---------------------------------------------------------------------------
+
+/// `RB_RED` (rbtree_augmented.h:192 — `__rb_is_red(pc) = !(pc & 1)`
 /// :199 → RED = bit0 clear).
 pub const RB_RED: u32 = 0;
 
-/// `RB_BLACK` (rbtree_augmented.h:192 — `__rb_is_black(pc) = pc & 1`
+/// `RB_BLACK` (rbtree_augmented.h:193 — `__rb_is_black(pc) = pc & 1`
 /// :198).
 pub const RB_BLACK: u32 = 1;
 
@@ -223,8 +296,8 @@ impl<const CAP: usize> RbTree<CAP> {
     }
 
     // -----------------------------------------------------------------------
-    // The color/parent accessors (rbtree_augmented.h:197-211 +
-    // rbtree.h:26 + rbtree.c:59-67).
+    // The color/parent accessors (rbtree_augmented.h:197-226 +
+    // rbtree.h:26 + rbtree.c:59-82).
     // -----------------------------------------------------------------------
 
     /// `rb_color` (rbtree_augmented.h:200 — `pc & 1`).
@@ -255,13 +328,13 @@ impl<const CAP: usize> RbTree<CAP> {
         id_of(self.node(id).parent_color)
     }
 
-    /// `rb_set_parent` (rbtree_augmented.h:203-206 — `pc = color + p`).
+    /// `rb_set_parent` (rbtree_augmented.h:204-207 — `pc = color + p`).
     pub fn set_parent(&mut self, id: u32, p: u32) {
         let pc = self.node(id).parent_color;
         self.node_mut(id).parent_color = (pc & 1) + addr(p);
     }
 
-    /// `rb_set_parent_color` (rbtree_augmented.h:208-211 —
+    /// `rb_set_parent_color` (rbtree_augmented.h:209-213 —
     /// `pc = p + color`).
     pub fn set_parent_color(&mut self, id: u32, p: u32, color: u32) {
         self.node_mut(id).parent_color = addr(p) + color;
@@ -273,7 +346,7 @@ impl<const CAP: usize> RbTree<CAP> {
         n.parent_color += RB_BLACK;
     }
 
-    /// `__rb_change_child` (rbtree_augmented.h:215-225 — the parent
+    /// `__rb_change_child` (rbtree_augmented.h:215-226 — the parent
     /// NULL → the root slot; else the left/right by identity).
     fn change_child(&mut self, old: u32, new: u32, parent: u32) {
         if parent == NODE_NONE {
@@ -296,15 +369,16 @@ impl<const CAP: usize> RbTree<CAP> {
     }
 
     // -----------------------------------------------------------------------
-    // The insert core (__rb_insert — rbtree.c:84-224; the augmentation
+    // The insert core (__rb_insert — rbtree.c:84-220; the augmentation
     // hook points = the recorded no-ops — the module header).
     // -----------------------------------------------------------------------
 
-    /// `__rb_insert` (rbtree.c:84-224 — the rebalance loop; C's
-    /// `augment_rotate` hook points (:151/:167/:196/:212) = the
-    /// recorded no-ops — M-B.20c parameterizes). The node ids in the
-    /// C pointer roles; `rb_red_parent` :87 seeds `parent`.
-    fn rb_insert(&mut self, node_in: u32) {
+    /// `__rb_insert` (rbtree.c:84-220 — the rebalance loop; C's
+    /// `augment_rotate` hook points (:161/:181/:205/:216) = the
+    /// [`RbAugment::rotate`] calls; the core path passes
+    /// [`DummyAugment`] — the C's eliminated dummy). The node ids in
+    /// the C pointer roles; `rb_red_parent` :87 seeds `parent`.
+    fn rb_insert<A: RbAugment + ?Sized>(&mut self, node_in: u32, augment: &mut A) {
         let mut node = node_in;
         let mut parent = self.red_parent(node);
         loop {
@@ -332,13 +406,18 @@ impl<const CAP: usize> RbTree<CAP> {
                     node = gparent;
                     parent = self.parent(node);
                     self.set_parent_color(node, parent, RB_RED);
-                    // augment_rotate — the recorded no-op (:151 site).
+                    // (No rotate hook at Case 1 — the color flips only;
+                    // the C hook sites: :161/:181/:205/:216.)
                     continue;
                 }
-                let parent_right = self.node(parent).right;
-                if node == id_of(parent_right) {
+                // C: `tmp = parent->rb_right;` (:139 — the REASSIGNMENT
+                // before the Case 2 check — the Case 3 fallthrough uses
+                // it when Case 2 skips; the first-pass bug: the uncle
+                // value survived the skip → subtree loss).
+                tmp = self.node(parent).right;
+                if node == id_of(tmp) {
                     // Case 2 — the node is the parent's right child
-                    // (:139-160 — the left rotate at parent).
+                    // (:140-164 — the left rotate at parent).
                     let left_of_node = self.node(node).left;
                     self.node_mut(parent).right = left_of_node;
                     self.node_mut(node).left = addr(parent);
@@ -346,22 +425,22 @@ impl<const CAP: usize> RbTree<CAP> {
                         self.set_parent_color(id_of(left_of_node), parent, RB_BLACK);
                     }
                     self.set_parent_color(parent, node, RB_RED);
-                    // augment_rotate(parent, node) — no-op (:167 site).
+                    self.rotate_hook(augment, parent, node); // :161
                     parent = node;
                     tmp = self.node(node).right;
                 }
-                // Case 3 — the right rotate at gparent (:169-190).
+                // Case 3 — the right rotate at gparent (:166-182).
                 self.node_mut(gparent).left = tmp;
                 self.node_mut(parent).right = addr(gparent);
                 if tmp != ADDR_NONE {
                     self.set_parent_color(id_of(tmp), gparent, RB_BLACK);
                 }
                 self.rotate_set_parents(gparent, parent, RB_RED);
-                // augment_rotate(gparent, parent) — no-op (:196 site).
+                self.rotate_hook(augment, gparent, parent); // :181
                 break;
             } else {
                 // The mirrored branch — parent == gparent->rb_right
-                // (:198-224 — Case 1/2/3 mirrored).
+                // (:183-218 — Case 1/2/3 mirrored).
                 let mut tmp = self.node(gparent).left;
                 if tmp != ADDR_NONE && self.is_red(id_of(tmp)) {
                     // Case 1 — color flips.
@@ -373,9 +452,11 @@ impl<const CAP: usize> RbTree<CAP> {
                     self.set_parent_color(node, parent, RB_RED);
                     continue;
                 }
-                let parent_left = self.node(parent).left;
-                if node == id_of(parent_left) {
-                    // Case 2 — the right rotate at parent (:203-215).
+                // C: `tmp = parent->rb_left;` (:195 — the mirrored
+                // reassignment — the first-pass bug mirrored).
+                tmp = self.node(parent).left;
+                if node == id_of(tmp) {
+                    // Case 2 — the right rotate at parent (:196-208).
                     let right_of_node = self.node(node).right;
                     self.node_mut(parent).left = right_of_node;
                     self.node_mut(node).right = addr(parent);
@@ -383,18 +464,18 @@ impl<const CAP: usize> RbTree<CAP> {
                         self.set_parent_color(id_of(right_of_node), parent, RB_BLACK);
                     }
                     self.set_parent_color(parent, node, RB_RED);
-                    // augment_rotate(parent, node) — no-op (:212 site).
+                    self.rotate_hook(augment, parent, node); // :205
                     parent = node;
                     tmp = self.node(node).left;
                 }
-                // Case 3 — the left rotate at gparent (:217-224).
+                // Case 3 — the left rotate at gparent (:210-217).
                 self.node_mut(gparent).right = tmp;
                 self.node_mut(parent).left = addr(gparent);
                 if tmp != ADDR_NONE {
                     self.set_parent_color(id_of(tmp), gparent, RB_BLACK);
                 }
                 self.rotate_set_parents(gparent, parent, RB_RED);
-                // augment_rotate(gparent, parent) — no-op.
+                self.rotate_hook(augment, gparent, parent); // :216
                 break;
             }
         }
@@ -404,29 +485,50 @@ impl<const CAP: usize> RbTree<CAP> {
     /// dummy_rotate)`; the node must be `rb_link`ed first — the
     /// caller contract).
     pub fn insert_color(&mut self, node: u32) {
-        self.rb_insert(node);
+        self.rb_insert(node, &mut DummyAugment);
+    }
+
+    /// `rb_insert_augmented` (rbtree.h:48-52 —
+    /// `__rb_insert_augmented(node, root, augment->rotate)`; lib/
+    /// rbtree.c:473-477 — `__rb_insert(node, root, augment_rotate)`)
+    /// — the augmented insert (the consumer's rotate hook drives the
+    /// rebalance fixups — the :37-45 contract comment).
+    pub fn insert_augmented<A: RbAugment + ?Sized>(
+        &mut self,
+        node: u32,
+        augment: &mut A,
+    ) {
+        self.rb_insert(node, augment);
     }
 
     // -----------------------------------------------------------------------
-    // The erase core (rb_erase :440-447 + __rb_erase_augmented
-    // rbtree_augmented.h:244-343 + ____rb_erase_color rbtree.c:226-
-    // 408; the dummy_callbacks :428-431 copy/propagate = the recorded
+    // The erase core (rb_erase :440-446 + __rb_erase_augmented
+    // rbtree_augmented.h:244-344 + ____rb_erase_color rbtree.c:226-
+    // 407; the dummy_callbacks :428-432 copy/propagate = the recorded
     // no-ops — M-B.20c).
     // -----------------------------------------------------------------------
 
-    /// `__rb_erase_augmented` (rbtree_augmented.h:244-343 — returns
+    /// `__rb_erase_augmented` (rbtree_augmented.h:244-344 — returns
     /// the rebalance node id (`NODE_NONE` = the C NULL). The
-    /// `augment->copy`/`propagate` calls (:294/:320/:341 — the dummy
-    /// callbacks :428-431) = the recorded no-ops.
-    fn rb_erase_augmented(&mut self, node: u32) -> u32 {
+    /// `augment->copy` (:294/:320) / `augment->propagate` (:321/
+    /// :342 — the driver via [`RbTree::propagate_augmented`]) calls;
+    /// the core path passes [`DummyAugment`] (the C's dummy_callbacks
+    /// :428-432).
+    fn rb_erase_augmented<A: RbAugment + ?Sized>(
+        &mut self,
+        node: u32,
+        augment: &mut A,
+    ) -> u32 {
         let child = self.node(node).right;
         let mut tmp = self.node(node).left;
         let mut parent;
         let rebalance;
+        // The C `tmp` tracking for the :342 propagate (the ids — the
+        // pointer-flavor locals dropped; the propagate target kept).
+        let aug_target;
 
         if tmp == ADDR_NONE {
-            // Case 1 (:252-268 — ≤ 1 child). (The C `tmp = parent`
-            // :267 fed the no-op propagate — dropped.)
+            // Case 1 (:252-268 — ≤ 1 child).
             let pc = self.node(node).parent_color;
             parent = id_of(pc & !3);
             self.change_child(node, id_of(child), parent);
@@ -436,14 +538,15 @@ impl<const CAP: usize> RbTree<CAP> {
             } else {
                 rebalance = if pc & 1 == RB_BLACK { parent } else { NODE_NONE };
             }
+            aug_target = parent; // C: tmp = parent (:267)
         } else if child == ADDR_NONE {
-            // Case 1 mirrored (:269-275 — the left child). (The C
-            // `tmp = parent` :274 fed the no-op propagate — dropped.)
+            // Case 1 mirrored (:269-275 — the left child).
             let pc = self.node(node).parent_color;
             self.node_mut(id_of(tmp)).parent_color = pc;
             parent = id_of(pc & !3);
             self.change_child(node, id_of(tmp), parent);
             rebalance = NODE_NONE;
+            aug_target = parent; // C: tmp = parent (:274)
         } else {
             // Case 2/3 (:276-338 — the successor splice).
             let mut successor = id_of(child);
@@ -453,7 +556,7 @@ impl<const CAP: usize> RbTree<CAP> {
                 // Case 2 (:278-295 — the successor is the right child).
                 parent = successor;
                 child2 = self.node(successor).right;
-                // augment->copy(node, successor) — no-op (:294).
+                augment.copy(node, successor); // :294
             } else {
                 // Case 3 (:297-321 — the leftmost under the right child).
                 loop {
@@ -468,7 +571,8 @@ impl<const CAP: usize> RbTree<CAP> {
                 self.node_mut(parent).left = child2;
                 self.node_mut(successor).right = child;
                 self.set_parent(id_of(child), successor);
-                // augment->copy + propagate — no-ops (:317-318).
+                augment.copy(node, successor); // :320
+                self.propagate_augmented(augment, parent, successor); // :321
             }
             let left_of_node = self.node(node).left;
             self.node_mut(successor).left = left_of_node;
@@ -485,45 +589,49 @@ impl<const CAP: usize> RbTree<CAP> {
                 rebalance = if self.is_black(successor) { parent } else { NODE_NONE };
             }
             self.node_mut(successor).parent_color = pc;
-            // (The C `tmp = successor` :337 fed the no-op propagate —
-            // dropped.)
+            aug_target = successor; // C: tmp = successor (:337)
         }
 
-        // augment->propagate(tmp, NULL) — no-op (:341).
+        // augment->propagate(tmp, NULL) (:342).
+        self.propagate_augmented(augment, aug_target, NODE_NONE);
         rebalance
     }
 
-    /// `____rb_erase_color` (rbtree.c:226-408 — the inline version for
-    /// rb_erase; the `augment_rotate` hook points (:257/:317/:340/
-    /// :359/:392/:405) = the recorded no-ops — M-B.20c). The C
-    /// signature: (parent, root, hook) — the model: the parent id (the
-    /// rebalance seed). The C locals (node/sibling/tmp1/tmp2 — addr-
-    /// typed) mirror EXACTLY (the Case 3→4 tmp1 carry :318-319 — the
-    /// transcription trap the first pass hit; recorded).
-    fn rb_erase_color(&mut self, parent_in: u32) {
-        let mut node = NODE_NONE; // C: node = NULL (:229)
+    /// `____rb_erase_color` (rbtree.c:226-407 — the inline version for
+    /// rb_erase; the `augment_rotate` hook points (:258/:326/:350/
+    /// :362/:390/:403) = the [`RbAugment::rotate`] calls — M-B.20c).
+    /// The C signature: (parent, root, hook) — the model: the parent
+    /// id (the rebalance seed). The C locals (node/sibling/tmp1/tmp2 —
+    /// addr-typed) mirror EXACTLY (the Case 3→4 tmp1 carry :327-328 —
+    /// the transcription trap the first pass hit; recorded).
+    fn rb_erase_color<A: RbAugment + ?Sized>(
+        &mut self,
+        parent_in: u32,
+        augment: &mut A,
+    ) {
+        let mut node = NODE_NONE; // C: node = NULL (:230)
         let mut parent = parent_in;
         loop {
-            // The loop invariants (:231-238 — node black/NULL; not
+            // The loop invariants (:233-239 — node black/NULL; not
             // the root; the black-count deficit through parent/node).
             let mut sibling = self.node(parent).right; // ADDR
             if node != id_of(sibling) {
-                // node == parent->rb_left (:240).
+                // node == parent->rb_left (:241).
                 if self.is_red(id_of(sibling)) {
-                    // Case 1 — the left rotate at parent (:241-259).
+                    // Case 1 — the left rotate at parent (:242-260).
                     let tmp1 = self.node(id_of(sibling)).left;
                     self.node_mut(parent).right = tmp1;
                     self.node_mut(id_of(sibling)).left = addr(parent);
                     self.set_parent_color(id_of(tmp1), parent, RB_BLACK);
                     self.rotate_set_parents(parent, id_of(sibling), RB_RED);
-                    // augment_rotate(parent, sibling) — no-op (:257).
+                    self.rotate_hook(augment, parent, id_of(sibling)); // :258
                     sibling = tmp1; // C: sibling = tmp1 (:258)
                 }
                 let mut tmp1 = self.node(id_of(sibling)).right; // ADDR
                 if tmp1 == ADDR_NONE || self.is_black(id_of(tmp1)) {
                     let tmp2 = self.node(id_of(sibling)).left; // ADDR
                     if tmp2 == ADDR_NONE || self.is_black(id_of(tmp2)) {
-                        // Case 2 — the sibling color flip (:261-289).
+                        // Case 2 — the sibling color flip (:261-291).
                         self.set_parent_color(id_of(sibling), parent, RB_RED);
                         if self.is_red(parent) {
                             self.set_black(parent);
@@ -536,7 +644,7 @@ impl<const CAP: usize> RbTree<CAP> {
                         }
                         break;
                     }
-                    // Case 3 — the right rotate at sibling (:291-323).
+                    // Case 3 — the right rotate at sibling (:292-329).
                     tmp1 = self.node(id_of(tmp2)).right;
                     self.node_mut(id_of(sibling)).left = tmp1;
                     self.node_mut(id_of(tmp2)).right = addr(id_of(sibling));
@@ -544,14 +652,14 @@ impl<const CAP: usize> RbTree<CAP> {
                     if tmp1 != ADDR_NONE {
                         self.set_parent_color(id_of(tmp1), id_of(sibling), RB_BLACK);
                     }
-                    // augment_rotate(sibling, tmp2) — no-op (:317).
-                    tmp1 = addr(id_of(sibling)); // C: tmp1 = sibling (:318)
-                    sibling = tmp2; // C: sibling = tmp2 (:319)
+                    self.rotate_hook(augment, id_of(sibling), id_of(tmp2)); // :326
+                    tmp1 = addr(id_of(sibling)); // C: tmp1 = sibling (:327)
+                    sibling = tmp2; // C: sibling = tmp2 (:328)
                 }
                 // Case 4 — the left rotate at parent + color flips
-                // (:325-347). tmp1 = the Case 3 carry (the old
+                // (:330-351). tmp1 = the Case 3 carry (the old
                 // sibling) or the checked sibling->rb_right (red —
-                // non-NULL by the Case 2 gate :266).
+                // non-NULL by the Case 2 gate :262).
                 let tmp2 = self.node(id_of(sibling)).left;
                 self.node_mut(parent).right = tmp2;
                 self.node_mut(id_of(sibling)).left = addr(parent);
@@ -560,27 +668,27 @@ impl<const CAP: usize> RbTree<CAP> {
                     self.set_parent(id_of(tmp2), parent);
                 }
                 self.rotate_set_parents(parent, id_of(sibling), RB_BLACK);
-                // augment_rotate(parent, sibling) — no-op (:340).
+                self.rotate_hook(augment, parent, id_of(sibling)); // :350
                 break;
             } else {
                 // The mirrored branch — node == parent->rb_right
-                // (:349-407).
+                // (:352-405).
                 let mut sibling_l = self.node(parent).left; // ADDR
                 if self.is_red(id_of(sibling_l)) {
-                    // Case 1 — the right rotate at parent (:350-361).
+                    // Case 1 — the right rotate at parent (:354-364).
                     let tmp1 = self.node(id_of(sibling_l)).right;
                     self.node_mut(parent).left = tmp1;
                     self.node_mut(id_of(sibling_l)).right = addr(parent);
                     self.set_parent_color(id_of(tmp1), parent, RB_BLACK);
                     self.rotate_set_parents(parent, id_of(sibling_l), RB_RED);
-                    // augment_rotate(parent, sibling) — no-op.
+                    self.rotate_hook(augment, parent, id_of(sibling_l)); // :362
                     sibling_l = tmp1; // C: sibling = tmp1
                 }
                 let mut tmp1 = self.node(id_of(sibling_l)).left; // ADDR
                 if tmp1 == ADDR_NONE || self.is_black(id_of(tmp1)) {
                     let tmp2 = self.node(id_of(sibling_l)).right; // ADDR
                     if tmp2 == ADDR_NONE || self.is_black(id_of(tmp2)) {
-                        // Case 2 — the sibling color flip (:363-380).
+                        // Case 2 — the sibling color flip (:365-381).
                         self.set_parent_color(id_of(sibling_l), parent, RB_RED);
                         if self.is_red(parent) {
                             self.set_black(parent);
@@ -593,7 +701,7 @@ impl<const CAP: usize> RbTree<CAP> {
                         }
                         break;
                     }
-                    // Case 3 — the left rotate at sibling (:382-397).
+                    // Case 3 — the left rotate at sibling (:382-393).
                     tmp1 = self.node(id_of(tmp2)).left;
                     self.node_mut(id_of(sibling_l)).right = tmp1;
                     self.node_mut(id_of(tmp2)).left = addr(id_of(sibling_l));
@@ -601,12 +709,12 @@ impl<const CAP: usize> RbTree<CAP> {
                     if tmp1 != ADDR_NONE {
                         self.set_parent_color(id_of(tmp1), id_of(sibling_l), RB_BLACK);
                     }
-                    // augment_rotate(sibling, tmp2) — no-op.
-                    tmp1 = addr(id_of(sibling_l)); // C: tmp1 = sibling
-                    sibling_l = tmp2; // C: sibling = tmp2
+                    self.rotate_hook(augment, id_of(sibling_l), id_of(tmp2)); // :390
+                    tmp1 = addr(id_of(sibling_l)); // C: tmp1 = sibling (:327)
+                    sibling_l = tmp2; // C: sibling = tmp2 (:328)
                 }
                 // Case 4 — the right rotate at parent + color flips
-                // (:399-407).
+                // (:394-405).
                 let tmp2 = self.node(id_of(sibling_l)).right;
                 self.node_mut(parent).left = tmp2;
                 self.node_mut(id_of(sibling_l)).right = addr(parent);
@@ -615,36 +723,69 @@ impl<const CAP: usize> RbTree<CAP> {
                     self.set_parent(id_of(tmp2), parent);
                 }
                 self.rotate_set_parents(parent, id_of(sibling_l), RB_BLACK);
-                // augment_rotate(parent, sibling) — no-op.
+                self.rotate_hook(augment, parent, id_of(sibling_l)); // :403
                 break;
             }
         }
     }
 
-    /// `__rb_erase_color` (rbtree.c:410-422 — the non-inline version
-    /// for rb_erase_augmented; the model: ≡ [`Self::rb_erase_color`]
-    /// with the hook no-op — the C's separate function exists for
-    /// inlining flavor, recorded).
-    fn rb_erase_color_exported(&mut self, parent: u32) {
-        self.rb_erase_color(parent);
-    }
-
-    /// `rb_erase` (rbtree.c:440-447 — the rebalance seed →
-    /// `____rb_erase_color`).
-    pub fn erase(&mut self, node: u32) {
-        let rebalance = self.rb_erase_augmented(node);
-        if rebalance != NODE_NONE {
-            self.rb_erase_color(rebalance);
+    /// `_propagate` (RB_DECLARE_CALLBACKS_MULTI :102-111 —
+    /// `while (rb != stop) { if (RBCOMPUTE(node, true)) break; rb =
+    /// rb_parent(node); }` — the bottom-up stabilization walk). The
+    /// driver = the tree (the parent lookup) + the ops (the payload
+    /// compute). The vmalloc consumer: `augment_tree_propagate_from`
+    /// (vmalloc.c:1401-1414 — `free_vmap_area_rb_augment_cb_propagate
+    /// (&va->rb_node, NULL)`).
+    pub fn propagate_augmented<A: RbAugment + ?Sized>(
+        &self,
+        augment: &mut A,
+        start: u32,
+        stop: u32,
+    ) {
+        let mut rb = start;
+        while rb != stop {
+            let (l, r) = (self.child(rb, true), self.child(rb, false));
+            if augment.compute(rb, l, r, true) {
+                break;
+            }
+            rb = self.parent(rb);
         }
     }
 
-    /// `rb_erase_augmented` (rbtree_augmented.h:346-352 — the public
-    /// augmented erase; the dummy callbacks → ≡ [`Self::erase`] —
-    /// M-B.20c differentiates).
-    pub fn erase_augmented(&mut self, node: u32) {
-        let rebalance = self.rb_erase_augmented(node);
+    /// The hook-site driver (the C's `augment_rotate(old, new)` call —
+    /// the children of `old` at hook time read here — the convention
+    /// at [`RbAugment`]).
+    #[inline]
+    fn rotate_hook<A: RbAugment + ?Sized>(
+        &self,
+        augment: &mut A,
+        old: u32,
+        new: u32,
+    ) {
+        let (l, r) = (self.child(old, true), self.child(old, false));
+        augment.rotate(old, new, l, r);
+    }
+
+    /// `rb_erase` (rbtree.c:440-446 — the rebalance seed →
+    /// `____rb_erase_color`; the dummy_callbacks :428-432 →
+    /// [`DummyAugment`]).
+    pub fn erase(&mut self, node: u32) {
+        self.erase_augmented(node, &mut DummyAugment);
+    }
+
+    /// `rb_erase_augmented` (rbtree_augmented.h:346-353 —
+    /// `__rb_erase_augmented(node, root, augment)` → the rebalance →
+    /// `__rb_erase_color(rebalance, root, augment->rotate)` — the C's
+    /// :410-414 non-inline wrapper ≡ [`Self::rb_erase_color`] —
+    /// recorded).
+    pub fn erase_augmented<A: RbAugment + ?Sized>(
+        &mut self,
+        node: u32,
+        augment: &mut A,
+    ) {
+        let rebalance = self.rb_erase_augmented(node, augment);
         if rebalance != NODE_NONE {
-            self.rb_erase_color_exported(rebalance);
+            self.rb_erase_color(rebalance, augment);
         }
     }
 
@@ -721,7 +862,7 @@ impl<const CAP: usize> RbTree<CAP> {
         parent
     }
 
-    /// `rb_replace_node` (rbtree.c:541-556 — the pointer/color copy +
+    /// `rb_replace_node` (rbtree.c:541-555 — the pointer/color copy +
     /// the surrounding reparent + the child swap).
     pub fn replace_node(&mut self, victim: u32, new: u32) {
         let parent = self.parent(victim);
@@ -736,7 +877,7 @@ impl<const CAP: usize> RbTree<CAP> {
         self.change_child(victim, new, parent);
     }
 
-    /// `rb_left_deepest_node` (rbtree.c:580-589).
+    /// `rb_left_deepest_node` (rbtree.c:580-590).
     fn left_deepest_node(&self, node: u32) -> u32 {
         let mut n = node;
         loop {
@@ -750,7 +891,7 @@ impl<const CAP: usize> RbTree<CAP> {
         }
     }
 
-    /// `rb_next_postorder` (rbtree.c:592-609 — `NODE_NONE` = NULL).
+    /// `rb_next_postorder` (rbtree.c:592-608 — `NODE_NONE` = NULL).
     pub fn next_postorder(&self, node: u32) -> u32 {
         if node == NODE_NONE {
             return NODE_NONE;
