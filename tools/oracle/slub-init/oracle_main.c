@@ -756,3 +756,145 @@ struct slab_obj_iter {
 	unsigned long pos;
 	void *start;
 };
+
+/* ------------------------------------------------------------------ */
+/* KMALLOC tables (mm/slab_common.c — harness copies).                 */
+/* ------------------------------------------------------------------ */
+
+#define KMALLOC_SHIFT_HIGH	(PAGE_SHIFT + 1)	/* 13 */
+#define KMALLOC_SHIFT_MAX	(MAX_PAGE_ORDER + PAGE_SHIFT)
+#define MAX_PAGE_ORDER		10			/* mmzone.h:31 */
+#define KMALLOC_MAX_SIZE	(1UL << KMALLOC_SHIFT_MAX)
+#define KMALLOC_MAX_CACHE_SIZE	(1UL << KMALLOC_SHIFT_HIGH)
+#define KMALLOC_MAX_ORDER	(KMALLOC_SHIFT_MAX - PAGE_SHIFT)
+#ifndef KMALLOC_SHIFT_LOW
+#define KMALLOC_SHIFT_LOW	3
+#endif
+#ifndef KMALLOC_MIN_SIZE
+#define KMALLOC_MIN_SIZE	(1 << KMALLOC_SHIFT_LOW)
+#endif
+#define ARCH_KMALLOC_MINALIGN	__alignof__(unsigned long long) /* 8 */
+
+typedef struct kmem_cache *kmem_buckets[KMALLOC_SHIFT_HIGH + 1];
+
+/* kmalloc_info[] (slab_common.c:888 — the INIT_KMALLOC_INFO pattern;
+ * the names: NORMAL "kmalloc-<sz>", RECLAIM "kmalloc-rcl-<sz>"
+ * (SLUB_TINY off), DMA "dma-kmalloc-<sz>" (ZONE_DMA on); CGROUP/
+ * PARTITION/NO_OBJ_EXT empty per the config). */
+struct kmalloc_info_struct {
+	const char *name[NR_KMALLOC_TYPES];
+	unsigned int size;
+};
+
+#define KMALLOC_DMA_NAME(sz)	.name[KMALLOC_DMA] = "dma-kmalloc-" #sz,
+#define KMALLOC_CGROUP_NAME(sz)	/* CONFIG_MEMCG off */
+#define KMALLOC_RCL_NAME(sz)	.name[KMALLOC_RECLAIM] = "kmalloc-rcl-" #sz,
+
+#define INIT_KMALLOC_INFO(__size, __short_size)			\
+{									\
+	.name[KMALLOC_NORMAL]  = "kmalloc-" #__short_size,		\
+	KMALLOC_RCL_NAME(__short_size)				\
+	KMALLOC_CGROUP_NAME(__short_size)			\
+	KMALLOC_DMA_NAME(__short_size)				\
+	.size = __size,						\
+}
+
+const struct kmalloc_info_struct kmalloc_info[] = {
+	INIT_KMALLOC_INFO(0, 0),
+	INIT_KMALLOC_INFO(96, 96),
+	INIT_KMALLOC_INFO(192, 192),
+	INIT_KMALLOC_INFO(8, 8),
+	INIT_KMALLOC_INFO(16, 16),
+	INIT_KMALLOC_INFO(32, 32),
+	INIT_KMALLOC_INFO(64, 64),
+	INIT_KMALLOC_INFO(128, 128),
+	INIT_KMALLOC_INFO(256, 256),
+	INIT_KMALLOC_INFO(512, 512),
+	INIT_KMALLOC_INFO(1024, 1k),
+	INIT_KMALLOC_INFO(2048, 2k),
+	INIT_KMALLOC_INFO(4096, 4k),
+	INIT_KMALLOC_INFO(8192, 8k),
+	INIT_KMALLOC_INFO(16384, 16k),
+	INIT_KMALLOC_INFO(32768, 32k),
+	INIT_KMALLOC_INFO(65536, 64k),
+	INIT_KMALLOC_INFO(131072, 128k),
+	INIT_KMALLOC_INFO(262144, 256k),
+	INIT_KMALLOC_INFO(524288, 512k),
+	INIT_KMALLOC_INFO(1048576, 1M),
+	INIT_KMALLOC_INFO(2097152, 2M)
+};
+
+/* kmalloc_size_index[24] (slab_common.c:772 — the size/8 → idx table
+ * for the non-power-of-two small sizes). */
+u8 kmalloc_size_index[24] = {
+	3, 4, 5, 5, 6, 6, 6, 6, 1, 1, 1, 1,
+	7, 7, 7, 7, 2, 2, 2, 2, 2, 2, 2, 2
+};
+
+/* kmalloc_caches (slab_common.c:757 — runtime-filled, starts NULL). */
+kmem_buckets kmalloc_caches[NR_KMALLOC_TYPES] = { };
+
+/* ------------------------------------------------------------------ */
+/* Tunables (slub.c:7662-7665 — the reference defaults; no slub= boot  */
+/* params in the oracle).                                               */
+/* ------------------------------------------------------------------ */
+
+unsigned int slub_min_order = 0;
+unsigned int slub_max_order = 3;	/* PAGE_ALLOC_COSTLY_ORDER (SLUB_TINY off) */
+unsigned int slub_min_objects = 0;
+
+#define L1_CACHE_SHIFT 6			/* CONFIG_X86_L1_CACHE_SHIFT=6 */
+#define L1_CACHE_BYTES (1 << L1_CACHE_SHIFT)	/* 64 */
+#define cache_line_size() L1_CACHE_BYTES
+
+/* ------------------------------------------------------------------ */
+/* Node masks (single node {0} — the slice's convention; NR_NODE_IDS=1) */
+/* ------------------------------------------------------------------ */
+
+#define NR_NODE_IDS 1
+unsigned int nr_node_ids = NR_NODE_IDS;
+unsigned int nr_online_nodes = 1;
+int first_online_node = 0;
+static inline int numa_node_id(void) { return 0; }
+
+/* slab_nodes / slab_barn_nodes — the node masks the fragments iterate
+ * (single node 0). The harness models them as a single-bit mask. */
+#define HARNESS_NODE_MASK 1u		/* bit 0 set → node 0 */
+static inline unsigned int harness_node_mask(void) { return HARNESS_NODE_MASK; }
+#define slab_nodes harness_node_mask()
+#define slab_barn_nodes harness_node_mask()
+
+#define for_each_node_state(node, state) \
+	for ((node) = 0; (node) < NR_NODE_IDS; (node)++)
+#define for_each_online_node(node) \
+	for ((node) = 0; (node) < nr_online_nodes; (node)++)
+#define for_each_node_mask(node, mask) \
+	for ((node) = 0; (node) < NR_NODE_IDS; (node)++)
+#define for_each_kmem_cache_node(s, node, n) \
+	for ((node) = 0; (node) < NR_NODE_IDS; (node)++)
+#define node_set(node, mask) do { (void)(node); (void)(mask); } while (0)
+#define node_isset(node, mask) ((mask) & (1u << (node)))
+
+/* ------------------------------------------------------------------ */
+/* Per-CPU (single-threaded BSP; the sheaf bootstrap allocates the     */
+/* per-possible-CPU areas — the golden "CPUs=4" → 4 possible CPUs).   */
+/* ------------------------------------------------------------------ */
+
+#define NR_CPU_IDS 4
+unsigned int nr_cpu_ids = NR_CPU_IDS;
+static inline unsigned int num_possible_cpus(void) { return NR_CPU_IDS; }
+#define for_each_possible_cpu(cpu) \
+	for ((cpu) = 0; (cpu) < (int)nr_cpu_ids; (cpu)++)
+
+/* per-cpu areas: the harness models them as contiguous arrays (the
+ * real kernel's per-cpu offsets are not observable single-threaded). */
+static void *harness_percpu_alloc(size_t size)
+{
+	return calloc(NR_CPU_IDS, size);
+}
+#define alloc_percpu(type) ((type *)harness_percpu_alloc(sizeof(type)))
+#define free_percpu(ptr)   free(ptr)
+#define per_cpu_ptr(ptr, cpu) \
+	((typeof(ptr))((char *)(ptr) + (cpu) * sizeof(*(ptr))))
+#define this_cpu_ptr(ptr)  per_cpu_ptr(ptr, 0)
+#define local_trylock_init(l) (*(l) = (local_trylock_t){ 0 })
