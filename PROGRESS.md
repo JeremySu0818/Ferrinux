@@ -1287,9 +1287,15 @@
     stays 6), mirror refills (+1, 2010 6→7). The charge path is
     identical (kmalloc_charge → slab_alloc_node → the k512 slow path
     — NO_RECURSE blocks the nested alloc_empty_sheaf); the divergence
-    is the k512 slow-path sheaf retention. Dedicated trace = the next
-    unit (design §3.14 open item (xi)); kmalloc-128 joins the
-    corpus when the trace lands the fix. BATTERY: slub 97 tests green,
+    is the k512 slow-path sheaf retention. The barn state is confirmed
+    empty (nr_full=0, nr_empty=0) + spare=N → the k512 replace fails →
+    the slow path; BUT the frozen slow-path model (get_from_partial_node
+    count-1 serve + alloc_from_new_slab count-1) predicts the sheaf stays
+    0, while the harness trace shows main=1 — the mechanism is UNRESOLVED
+    (the frozen charge path takes a branch the hand-model misses; resolving
+    it needs in-path branch tracing of the frozen execution). Dedicated
+    trace = the next unit (design §3.14 open item (xi)); kmalloc-128
+    joins the corpus when the trace lands the fix. BATTERY: slub 97 tests green,
     buddy 118 green, no_std clean, clippy slub 0, check --all-targets
     clean; run.sh END-TO-END DIFF-PASS (252 dump lines / 4 scenarios).
     NEXT: the kmalloc-128 sheaf-charging trace (the mismatch fix), then
