@@ -1612,8 +1612,26 @@
     enforcement) implements the reach when HARDENED_USERCOPY lands.
     (iii) LANDED f.4a; (iv) LANDED f.4c. ALL §3.16 open items
     RESOLVED — M-B.13f COMPLETE.
-    NEXT: the M-B.13 close-out — the f-family evidence summary
-    (design §3.16 + this ledger) + the phase-3.2 resume state.
+    **M-B.13 CLOSE-OUT LANDED 2026-12-17 — the SLUB slice COMPLETE**:
+    the f-family evidence summary (design §3.16 close-out record):
+    f.2 (create/merge — DIFF-PASS 633) + f.3 (vfs_caches_init
+    consumers — DIFF-PASS 1113) + f.4a (BULK family — DIFF-PASS 1515)
+    + f.4b (size-query — DIFF-PASS 1670) + f.4c (deferred-mechanism
+    inventory — line-verified) + open items (i)-(v) ALL RESOLVED. The
+    cumulative oracle corpus: 22 scenarios / 1670 dump lines
+    byte-identical; the slub crate 108 unit tests; clippy/rustdoc at
+    baseline. The slice's SLUB surface (init chain + alloc/free +
+    create/merge + consumers + bulk/size APIs) complete against the
+    frozen baseline.
+    NEXT: M-B.14 (the vfs-caches-early unit — D18 trigger: the
+    Dentry/Inode-cache hash table prints — vfs_caches_init_early
+    (init/main.c:1059) → dcache_init_early (fs/dcache.c:3494-3516 —
+    alloc_large_system_hash "Dentry cache", HASH_EARLY|HASH_ZERO) +
+    inode_init_early — MEMBLOCK-based; boot-positioned BETWEEN
+    mm_core_init_early (main.c:1023) and mm_core_init (main.c:1062 —
+    the zonelist window golden 0.068018; the prints golden
+    0.063086/0.063349). Design-analysis-first per the mission rule
+    (M-B.14a).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

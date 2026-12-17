@@ -3338,6 +3338,24 @@ kfence off → __ksize).
   the reach when those subsystems land.
 
 
+**M-B.13f CLOSE-OUT (2026-12-17) — COMPLETE**: the f-family landed
+f.2 (the create/merge path — f.2a mirror + f.2b oracle differential
+DIFF-PASS 633), f.3 (the vfs_caches_init consumers — 8 caches, the
+merge observable, DIFF-PASS 1113), f.4a (the BULK family — DIFF-PASS
+1515), f.4b (the size-query surface — DIFF-PASS 1670), f.4c (the
+deferred-mechanism inventory — line-verified) + the open items
+(i)-(v) ALL RESOLVED. The cumulative oracle corpus: 22 scenarios /
+1670 dump lines byte-identical. The slub crate: 108 unit tests + the
+oracle differential; clippy/rustdoc at baseline. The slice's SLUB
+surface (the init chain + the alloc/free paths + the create/merge +
+the consumers + the bulk/size APIs) is complete against the frozen
+baseline. NEXT golden window: M-B.14 (the vfs-caches-early unit —
+D18: the Dentry/Inode-cache hash prints, vfs_caches_init_early →
+dcache_init_early/inode_init_early → alloc_large_system_hash —
+MEMBLOCK-based, boot-positioned BETWEEN mm_core_init_early
+(init/main.c:1023) and mm_core_init (init/main.c:1062 — the zonelist
+window at golden 0.068018; the prints at golden 0.063086/0.063349)).
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)
