@@ -1314,9 +1314,23 @@
     slub 97 tests green, buddy 118 green, no_std clean, clippy slub 0,
     check --all-targets clean; run.sh END-TO-END DIFF-PASS (316 dump
     lines / 5 scenarios — kmalloc-128 IN the corpus).
-    NEXT: d.3 (order-fallback / partial-list / sheaf-capacity edges),
-    M-B.13e (payload + boot matrix ×8), M-B.13f (consumers) —
-    design §3.14.
+    **of5 (order-fallback) LANDED 2026-12-17 (d.3 open item (iii)
+    DONE)**: the kmalloc-512 new_slab with the o1 queue empty post-init
+    → the min-order (o0) fallback (slub.c:3468-3480: oo = s->min;
+    retry; stat ORDER_FALLBACK). Corpus: ic6 seeds + 8 extra o0 blocks
+    (3000-3007, seeded AFTER I) + `A kmalloc-512 12` (exhausts
+    sheaf/partial → new_slab loop → o1 empty → o0 fallback). Harness:
+    fallback slabs 3000/3001/3002 (order 0, 8 objects each; 3002 the
+    LIFO top — 1 inuse); O offsets 12296192…12290560 (LIFO pops
+    3002→3000); conservation Q 18 5 0 (seeded 29 == blocks 24 +
+    remaining 5). Mirror matched (slab.rs:947-952 ↔ slub.c:3468-3480
+    — the fallback was already modeled; corpus addition only). Pins:
+    V 86016 ×5 + V 98304 ×1 (of5's 3 fallback o0 slabs add 12288);
+    L 93 (75 + 18); N 246; O 38 (38 = 10+2+8+6+12). run.sh END-TO-END
+    DIFF-PASS (389 dump lines / 6 scenarios). Battery re-green: slub
+    97, buddy 118, no_std clean, clippy slub 0, check clean.
+    NEXT: d.3 (partial-list / sheaf-capacity edges), M-B.13e (payload +
+    boot matrix ×8), M-B.13f (consumers) — design §3.14.
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

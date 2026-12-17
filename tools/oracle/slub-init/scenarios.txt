@@ -160,3 +160,37 @@ A kmalloc-128 3
 F kmalloc-128
 F kmalloc-128
 F kmalloc-128
+
+# ---- OF5: the order-fallback (design §3.14 open item (iii)) — the
+# kmalloc-512 new_slab with the o1 queue empty post-init → the min-order
+# (o0) fallback (slub.c:3470-3480: oo = s->min; retry). The 8 extra o0
+# seeds (3000-3007) serve the fallback; A kmalloc-512 12 exhausts the
+# sheaf/partial → the new_slab loop → the o0 fallback slabs (3000/3001/
+# 3002 — order 0, 8 objects each). The conservation-3 holds (seeded 29
+# == slab blocks 24 + remaining 5). ----
+S of5 order-fallback
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3000 0 0
+B 3001 0 0
+B 3002 0 0
+B 3003 0 0
+B 3004 0 0
+B 3005 0 0
+B 3006 0 0
+B 3007 0 0
+A kmalloc-512 12
