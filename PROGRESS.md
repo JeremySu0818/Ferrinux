@@ -1717,10 +1717,31 @@
     ptlock_cache_init + pgtable_cache_init no-op + debug_objects no-op.
     DECOMPOSITION: M-B.16b (head) → M-B.16c (vmalloc_init VM core) →
     M-B.16d (pti/espfix); mm_cache_init/execmem_init DEFER.
-    NEXT: M-B.16b — implement the head cache window (ptlock_cache_init
-    kmem_cache_create "page->ptl" over the SLUB crate + the two no-op
-    records) at the mb5c tail; host unit tests; flag ×4 boot gate. The
-    percpu window remains tracked (design §3.18 open items (i)-(iii)).
+    **M-B.16b (the post-Memory: head cache window) LANDED 2026-12-17
+    (design §3.19; evidence docs/evidence/mb16-pgtable-head-20261217/)**:
+    `mb16_pgtable_head_window` at the mb5c tail (after the Memory: emit
+    — the mm_core_init tail order :2677-2679 follow mem_init :2669),
+    flag-gated (the reg ×4 strict-protocol gate holds). ptlock_cache_init
+    (mm/memory.c:7803 — kmem_cache_create "page->ptl", object_size =
+    sizeof(spinlock_t) = 4 on x86_64 defconfig: !DEBUG_SPINLOCK/
+    !DEBUG_LOCK_ALLOC → raw_spinlock = arch_spinlock_t qspinlock union
+    4 bytes) over the mb13e-initialized SLUB state; SLAB_PANIC → fail-
+    loud. pgtable_cache_init (:2678) WEAK NO-OP on x86 (init/main.c:803)
+    + debug_objects_mem_init (:2679) no-op (DEBUG_OBJECTS unset) —
+    recorded. SILENT (no new output — the golden emits nothing between
+    Memory: and devtmpfs). Boot matrix ×8: reg ×4 compare_boot strict
+    DIFF-PASS + flag ×4 check_meminfo/check_zonemap DIFF-PASS; 8/8 RAN-
+    TO-END (qemu_exit=99); 0 panic markers (the window ran silently —
+    kmem_cache_create succeeded); clippy 8 pre-existing warnings (none
+    in the new code). The Memory: reserved delta +4K vs M-B.14b = the
+    image growth (§3.4 class; the ptlock cache allocates from buddy, not
+    memblock); the identity available+reserved == total holds. Image
+    sha256 991fd452…ebab2d.
+    NEXT: M-B.16c — vmalloc_init (mm/vmalloc.c:5529 — THE VM CORE:
+    vmap_area cache KMEM_CACHE + per-cpu vmap_block_queue/vfree_deferred
+    + vmap_init_nodes + vmap_init_free_space + the vmap-node shrinker)
+    at the mb5c tail (after mb16b). The percpu window remains tracked
+    (design §3.18 open items (i)-(iii)).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

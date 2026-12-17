@@ -2278,6 +2278,73 @@ fn mb13e_slub_init(zone_model: &Mb9ZoneModel) {
     }
 }
 
+/// M-B.16b: the post-Memory: head cache window (design §3.19). The
+/// mm_core_init tail AFTER the Memory: emit — ptlock_cache_init
+/// (mm/memory.c:7803 — kmem_cache_create "page->ptl") over the
+/// mb13e-initialized SLUB state. object_size = sizeof(spinlock_t) = 4
+/// on x86_64 defconfig: !CONFIG_DEBUG_SPINLOCK / !CONFIG_DEBUG_LOCK_
+/// ALLOC → spinlock_t = raw_spinlock = arch_spinlock_t (the qspinlock
+/// union, include/asm-generic/qspinlock_types.h:14-44 — 4 bytes).
+/// pgtable_cache_init (mm_init.c:2678) is a WEAK NO-OP on x86 (init/
+/// main.c:803 — only powerpc/arm64/sparc/riscv/sh override; x86
+/// alloc_pages page tables — no cache). debug_objects_mem_init (:2679)
+/// no-ops (CONFIG_DEBUG_OBJECTS unset). SILENT — no new output (the
+/// golden emits nothing between Memory: and devtmpfs, later slices);
+/// the flag ×4 boots exercise it (the fail-loud panic on a SLAB_PANIC
+/// violation is the empirical test).
+fn mb16_pgtable_head_window(zone_model: &Mb9ZoneModel) {
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (the MB11/MB13E static invariants — the mb13e handoff).
+    unsafe {
+        let model = &mut *core::ptr::addr_of_mut!(MB11_ALLOC_MODEL);
+        let state = &mut *core::ptr::addr_of_mut!(MB13E_SLUB_STATE);
+
+        // The zonelist: the populated zones DESCENDING (the mb13e/mb12
+        // construction — the build_zonerefs_node product).
+        let mut zl = [0usize; MB9_MAX_NR_ZONES];
+        let mut nzl = 0;
+        for i in (0..MB9_MAX_NR_ZONES).rev() {
+            if zone_model.zone_present[i] > 0 {
+                zl[nzl] = i;
+                nzl += 1;
+            }
+        }
+        let zonelist = &zl[..nzl];
+
+        let order_cfg = slub::geometry::OrderConfig {
+            min_order: slub::init::SLUB_MIN_ORDER,
+            max_order: slub::init::SLUB_MAX_ORDER,
+            min_objects: slub::init::SLUB_MIN_OBJECTS,
+            nr_present_cpus: slub::init_chain::NR_CPU_IDS,
+            nr_cpu_ids: slub::init_chain::NR_CPU_IDS,
+        };
+
+        // ptlock_cache_init (mm/memory.c:7803): the "page->ptl" cache —
+        // object_size 4, align 0, SLAB_PANIC, no ctor (the C
+        // kmem_cache_create(name, size, 0, SLAB_PANIC, NULL) →
+        // __kmem_cache_create_args with the zeroed kmem_args).
+        match slub::create::kmem_cache_create(
+            state,
+            model,
+            zonelist,
+            &order_cfg,
+            "page->ptl",
+            4,
+            &slub::cache::KmemCacheArgs::new(),
+            slub::cache::SLAB_PANIC,
+        ) {
+            Ok(_cache_id) => {
+                // registered — silent (no output; the golden emits
+                // nothing here).
+            }
+            Err(err) => panic_model_slub_init_fail(err),
+        }
+        // pgtable_cache_init (:2678): WEAK NO-OP on x86 — recorded.
+        // debug_objects_mem_init (:2679): no-op (DEBUG_OBJECTS unset) —
+        // recorded.
+    }
+}
+
 fn mb11_buddy_free_path(
     memory: &memblock::RegionList,
     reserved: &memblock::RegionList,
@@ -2828,6 +2895,14 @@ fn mb5c_memory_accounting(zp: usize) {
             co.dec_width(0, 0); // K(totalcma_pages) = 0
             co.bytes(b"K cma-reserved)");
         });
+
+        // --- M-B.16b: the post-Memory: head cache window (design
+        // §3.19): ptlock_cache_init + the pgtable/debug no-op records.
+        // AFTER the Memory: emit (the mm_core_init tail order —
+        // :2677-2679 follow mem_init :2669); flag-gated (this function
+        // early-returns without ferrinux.meminfo — the reg ×4 strict-
+        // protocol gate holds). Silent — no new output.
+        mb16_pgtable_head_window(&zone_model);
     }
 }
 
