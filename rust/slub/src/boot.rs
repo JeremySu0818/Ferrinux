@@ -178,7 +178,10 @@ pub fn create_boot_cache(
         );
     }
 
-    // 5. s->refcount = -1 (slab_common.c:738): OUT OF SLICE (the
-    //    cache-descriptor decision — refcount is a merge/lifetime
-    //    counter the boot slice never observes).
+    // 5. s->refcount = -1 (slab_common.c:739 — "Exempt from merging for
+    //    now"). M-B.13f.2: the merge/lifetime counter. The bootstrap
+    //    copy propagates it to kmem_cache/kmem_cache_node (both keep -1
+    //    — unmergeable); create_kmalloc_cache overrides to 1 (the kmalloc
+    //    path sets it explicitly after the geometry).
+    s.refcount = -1;
 }

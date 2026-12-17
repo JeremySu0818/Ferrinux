@@ -691,6 +691,9 @@ pub fn create_kmalloc_cache<const CAP: usize>(
             .get_mut(s_id)
             .map_err(|_| SlabError::CacheIdOutOfRange(s_id))?;
         kmalloc::create_kmalloc_cache_geometry(s, ty, idx, order_cfg);
+        // create_kmalloc_cache (slab_common.c:753): refcount = 1 (the
+        // mergeable state — overrides create_boot_cache's -1; M-B.13f.2).
+        s.refcount = 1;
     }
     if let Err(e) = do_kmem_cache_create_tail(state, model, zonelist, s_id) {
         panic_or_propagate(name, KMALLOC_INFO_SIZE[idx], e)?;

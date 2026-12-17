@@ -1436,8 +1436,26 @@
     reference-defconfig struct sizes; (ii) the slab merging observability;
     (iii) the bulk-free corpus; (iv) the kfree_nolock/hotremove/rcu
     reachability; (v) KMEM_CACHE_USERCOPY.
-    NEXT: M-B.13f.2 (the kmem_cache_create path) — design §3.16.
-    Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
+    **M-B.13f.2a (the kmem_cache_create path — the mirror) LANDED
+    2026-12-17 — IMPLEMENTED + UNIT-TESTED**: the consumer-facing cache
+    creation API + the slab merging in the slub crate (rust/slub/src/
+    create.rs). The refcount field on KmemCache (create_boot_cache -1 /
+    create_kmalloc_cache +1 / the alias ++ / slab_unmergeable refcount<0)
+    + the create/merge path: kmem_cache_create (__kmem_cache_create_args
+    — slab_common.c:318) → __kmem_cache_alias (:266 — find_mergeable
+    :194 the reverse slab_caches walk, oldest→newest = registry ids 2..
+    len ascending) → create_cache (:232 — desc_zalloc + the geometry +
+    do_kmem_cache_create_tail + refcount=1). The merge masks (the
+    reference-config evaluation): SLAB_NEVER_MERGE 0x1E87, SLAB_MERGE_
+    SAME 0x4060, SLAB_FLAGS_PERMITTED 0x7FFF; slab_nomerge=false (SLAB_
+    MERGE_DEFAULT=y); the sanity check no-op (DEBUG_VM unset). 8 unit
+    tests (the masks + the unmergeability gates + the merge walk + the
+    alias adjustments — the hand-derived). VERIFICATION: cargo test slub
+    105 pass (the existing 97 + the 8 create); clippy slub clean; the
+    existing oracle differential STILL DIFF-PASS (513 lines — the
+    refcount is inert to the Q/L/V/N/O dumps).
+    NEXT: M-B.13f.2b (the create-path oracle differential — the grammar
+    C-record + the fragment extraction + the scenarios) — design §3.16.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

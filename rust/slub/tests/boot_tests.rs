@@ -51,6 +51,7 @@ fn fresh_cache() -> KmemCache {
         sheaf_capacity: 0,
         min_partial: 0,
         name: "",
+        refcount: 0,
     }
 }
 

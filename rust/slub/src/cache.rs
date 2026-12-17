@@ -237,6 +237,15 @@ pub struct KmemCache {
     pub min_partial: u32,
     /// `name` — the cache name (display; the sysfs name).
     pub name: &'static str,
+    /// `refcount` (`atomic_t` — the merge/lifetime counter — M-B.13f.2).
+    /// `create_boot_cache` sets -1 ("Exempt from merging for now",
+    /// slab_common.c:739); `create_kmalloc_cache` (:753) / `create_cache`
+    /// (:256) set 1; the `__kmem_cache_alias` merge increments (:278).
+    /// [`slab_unmergeable`](crate::create::slab_unmergeable) treats
+    /// `refcount < 0` as unmergeable (slab_common.c:171). The bootstrap
+    /// copy propagates the static descriptor's -1 to kmem_cache/
+    /// kmem_cache_node.
+    pub refcount: i32,
 }
 
 impl KmemCache {
@@ -260,6 +269,7 @@ impl KmemCache {
             sheaf_capacity: 0,
             min_partial: 0,
             name: "",
+            refcount: 0,
         }
     }
 }

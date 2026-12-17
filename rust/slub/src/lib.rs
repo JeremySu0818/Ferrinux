@@ -42,6 +42,7 @@
 
 pub mod boot;
 pub mod cache;
+pub mod create;
 pub mod free;
 pub mod geometry;
 pub mod gfp;

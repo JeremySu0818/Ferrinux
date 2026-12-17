@@ -47,6 +47,7 @@ fn cache(object_size: u32, flags: SlabFlags, align: u32) -> KmemCache {
         sheaf_capacity: 0,
         min_partial: 0,
         name: "test",
+        refcount: 0,
     }
 }
 
