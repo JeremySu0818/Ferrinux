@@ -2177,6 +2177,46 @@
     SELF-CONTAINED — the frozen fragments + the host harness + the
     deterministic corpus + the mirror dump — the M-B.11/13 pattern;
     then e (the vmalloc wrapper) → f (payload + matrix)).
+    **M-B.20d (the C-oracle differential) LANDED 2026-12-17**:
+    tools/oracle/rbtree-aug/ (the M-B.11/13 pattern; design §6) —
+    **DIFF-PASS: 2136 dump lines identical** (evidence
+    docs/evidence/mb20d-rbtree-aug-20261217/; run log: gcc 16.2.1 /
+    cargo 1.99.1 / ref d88db0afbbce). generate_oracle.py: **45 frozen
+    fragments** (the constants + the RB_DECLARE_CALLBACKS_MULTI
+    :100-131/_CBACKS :144-152/_MAX :167-189 macros + rb_parent/
+    RB_EMPTY_NODE/RB_CLEAR_NODE/rb_entry + rb_first/last/link_node +
+    the rbtree.c core + the augmented inlines + va_size; provenance
+    sha256 per fragment; the two occurrence selections recorded —
+    rb_insert_augmented/rb_erase_augmented substring hits). The
+    harness: the env stubs (the WRITE_ONCE typeof-cast shape — the
+    naive *(addr)=(val) mis-types the core's every pointer write;
+    found at build time, recorded) + the harness copies (rb_node/
+    rb_root rbtree_types.h:5-18, rb_augment_callbacks :27-31,
+    vmap_area vmalloc.h:71-89 subset — the list field OMITTED, M-B.20e
+    open item (i)) + the MAX instantiation vmalloc.c:1086-1087
+    verbatim; the fragment DEPENDENCY order is load-bearing (the
+    definitions before the wrappers). Corpus: 9 scenarios (7 hand +
+    2 LCG — open item (ii) RESOLVED: the two-family D22 precedent) —
+    the hand family EVERY expected structure HAND-DERIVED first
+    (worked-example a/b/c :1374-1400 / case1-partial AT2 /
+    case23-straight AT3 — the Case 2-skip tmp site :139 /
+    erase-splice AT4 / iteration-replace + the frozen
+    rb_next_postorder :592-608 variant / erase-cases RT5 /
+    empty-boundary); the LCG family = the AT6c stream (gen_corpus.py,
+    seed 0xA1D7_0001, pre-generated + committed). The Rust side
+    (rbtree_oracle_dump — the crate primitives + the consumer-contract
+    mirror + the invariants after EVERY op): **matched byte-for-byte
+    on the first full run** — the M-B.20b/c algorithm transcriptions
+    needed NO change (the M-B.20c core fix predates this unit; the
+    build-time defects were harness-side, recorded in the tool
+    README). The sanity pins (the worked-example end state + the
+    empty markers) pass. Battery: rbtree 17/17 + dump 1/1; clippy 0.
+    No payload impact (the crate is not yet linked — M-B.20f gates
+    the layering). NEXT: **M-B.20e the vmalloc wrapper** (find_va_
+    links/__link_va/unlink_va/__merge_or_add/insert_vmap_area_
+    augment + vmap_init_free_space — open item (i) the list model
+    decides: the real self-linking list_head vs the sentinel + the
+    sibling index; the coalescing corpus + the oracle leg).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

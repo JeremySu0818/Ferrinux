@@ -162,12 +162,22 @@ needed) → M-B.20e decides the list model scope (a minimal
 self-linking list_head in the vmalloc/rbtree crate vs the sentinel +
 the sibling index). (ii) The oracle corpus shape for the augmented
 propagate (the random-sequence invariants vs the hand-built trees —
-the M-B.11c-c D22 two-family precedent). (iii) The `rb_node` model
+the M-B.11c-c D22 two-family precedent). **RESOLVED at M-B.20d**:
+the two families — 7 hand-derived scenarios (the worked example +
+the case shapes) + 2 LCG scenarios (the AT6c stream, invariant-
+driven); tools/oracle/rbtree-aug/scenarios.txt + README.md.
+(iii) The `rb_node` model
 representation (the C pointer graph vs the model's index space — the
 slab crate's index-space precedent vs a boxed-node model; decided at
 M-B.20b by the payload-consumer needs — the payload has no heap: the
 nodes live in the vmap_area slab objects → the model must address
-nodes by the object identity (pfn/idx), NOT raw pointers). (iv) The
+nodes by the object identity (pfn/idx), NOT raw pointers).
+**RESOLVED at M-B.20b**: the index space (addr = id<<2, pc =
+addr(parent)|color). (iv) The
 `va_size` macro (:~1080 — `va->va_end - va->va_start`) + the MAX
-propagate's exact callback shape at M-B.20c. (v) The postorder
+propagate's exact callback shape at M-B.20c. **RESOLVED at M-B.20c**:
+va_size :1071-1074 + the RbAugment trait + the children-passing
+convention. (v) The postorder
 iterators' consumer inventory (the purge/shrinker units) at M-B.20b.
+**RECORDED at M-B.20b**: no in-slice consumer yet; the core lands
+them (self-contained) with pins.

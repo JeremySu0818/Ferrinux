@@ -1,0 +1,426 @@
+{
+  "generated": "2026-12-17T14:01:11.050631+00:00",
+  "ref_tree": "/home/jeremy/ferrinux-ref/linux",
+  "baseline": "linux-stable-v7.3.9@d88db0afbbce",
+  "generator": "/home/jeremy/ferrinux/tools/oracle/rbtree-aug/generate_oracle.py",
+  "extraction": "FUNCTION: (anchor - pre_lines) -> first '{' -> brace-balanced end; MACRO: anchor -> continuation run (line ends '\\\\')",
+  "occurrence_selections": [
+    {
+      "label": "rb_insert_augmented",
+      "anchor_hits": 2,
+      "selected": 1
+    },
+    {
+      "label": "rb_erase_augmented",
+      "anchor_hits": 2,
+      "selected": 1
+    }
+  ],
+  "fragments": [
+    {
+      "label": "RB_RED",
+      "anchor": "#define\tRB_RED\t\t0",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 192,
+      "end_line": 192,
+      "sha256": "64b4222106e6b73d7b458c65cb881199514644b34a0a925fbee14bb180df390b"
+    },
+    {
+      "label": "RB_BLACK",
+      "anchor": "#define\tRB_BLACK\t1",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 193,
+      "end_line": 193,
+      "sha256": "cc616cdde793e62e399270eebc588b5643fdaea2d9ba7b026405fb057208c5a9"
+    },
+    {
+      "label": "__rb_parent",
+      "anchor": "#define __rb_parent(pc)",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 195,
+      "end_line": 195,
+      "sha256": "129bed9febf0723f98462027a7806b1d6658c7e49d81a1ecf41772e85bed14d5"
+    },
+    {
+      "label": "__rb_color",
+      "anchor": "#define __rb_color(pc)",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 197,
+      "end_line": 197,
+      "sha256": "cbb6eb267e6321d16a66a5a7f16d2c8c64532364befe3d767220ad80902f0f03"
+    },
+    {
+      "label": "__rb_is_black",
+      "anchor": "#define __rb_is_black(pc)",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 198,
+      "end_line": 198,
+      "sha256": "fe0b76f90a2e424b9cbc97c4f79e512db8154d433bf0f79431aac4fca2b95244"
+    },
+    {
+      "label": "__rb_is_red",
+      "anchor": "#define __rb_is_red(pc)",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 199,
+      "end_line": 199,
+      "sha256": "be96c7afed95db954a79805b8ec6b4a4a395da6b0422d12fb27b0dcc384e8061"
+    },
+    {
+      "label": "rb_color",
+      "anchor": "#define rb_color(rb)",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 200,
+      "end_line": 200,
+      "sha256": "3808bf5438dad37f298702112aca946962d52de752f3b108498e781924258543"
+    },
+    {
+      "label": "rb_is_red",
+      "anchor": "#define rb_is_red(rb)",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 201,
+      "end_line": 201,
+      "sha256": "20d448aa794ea3e317461394c2db45aedaa3502a190d73fe69ce57481e0a937a"
+    },
+    {
+      "label": "rb_is_black",
+      "anchor": "#define rb_is_black(rb)",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 202,
+      "end_line": 202,
+      "sha256": "899d31a7ba1d82b38c512ecedc5aade9de8923bafbecb0e59b419b722bc30309"
+    },
+    {
+      "label": "rb_parent",
+      "anchor": "#define rb_parent(r)",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree.h",
+      "start_line": 26,
+      "end_line": 26,
+      "sha256": "5af1c84e3606df163938c7559f4b24b85418823d6463c415f214cc4613438c25"
+    },
+    {
+      "label": "RB_EMPTY_NODE",
+      "anchor": "#define RB_EMPTY_NODE(node)",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree.h",
+      "start_line": 33,
+      "end_line": 34,
+      "sha256": "4364246883c44ce2ced2a1d77a9363663ce01c0fcbedb465751e485932eec10f"
+    },
+    {
+      "label": "RB_CLEAR_NODE",
+      "anchor": "#define RB_CLEAR_NODE(node)",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree.h",
+      "start_line": 35,
+      "end_line": 36,
+      "sha256": "699d1baf35e20d52c585548059ed1ab5c4c602e09a8171d1b9772a192b551cac"
+    },
+    {
+      "label": "rb_entry",
+      "anchor": "#define\trb_entry(ptr, type, member)",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree.h",
+      "start_line": 28,
+      "end_line": 28,
+      "sha256": "bac2973ff43c75b4709b669c675e25aafac409ea8d39ba0986f2fb069fbb50db"
+    },
+    {
+      "label": "rb_first",
+      "anchor": "static inline struct rb_node *rb_first(const struct rb_root *root)",
+      "mode": "FUNCTION",
+      "source": "include/linux/rbtree.h",
+      "start_line": 55,
+      "end_line": 65,
+      "sha256": "c847cc75dfbda4b20aec7837e7c99d4a9a7c6675a063881b46268962ea2c2bdd"
+    },
+    {
+      "label": "rb_last",
+      "anchor": "static inline struct rb_node *rb_last(const struct rb_root *root)",
+      "mode": "FUNCTION",
+      "source": "include/linux/rbtree.h",
+      "start_line": 70,
+      "end_line": 80,
+      "sha256": "4f6da3c20b5bfa2a1be92c1fb836cadf0b53f7759292c31204f0c156e383dd26"
+    },
+    {
+      "label": "rb_link_node",
+      "anchor": "static inline void rb_link_node(struct rb_node *node, struct rb_node *parent,",
+      "mode": "FUNCTION",
+      "source": "include/linux/rbtree.h",
+      "start_line": 92,
+      "end_line": 99,
+      "sha256": "a5f0327889501cf7496045145e2ab81d44092648bc7603ead0d3047c4c5b7d01"
+    },
+    {
+      "label": "rb_set_parent",
+      "anchor": "static inline void rb_set_parent(struct rb_node *rb, struct rb_node *p)",
+      "mode": "FUNCTION",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 204,
+      "end_line": 207,
+      "sha256": "d310315dc6033cebcc0f83284a293fc04b992e798481019a33b213c28c83cfb2"
+    },
+    {
+      "label": "rb_set_parent_color",
+      "anchor": "static inline void rb_set_parent_color(struct rb_node *rb,",
+      "mode": "FUNCTION",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 209,
+      "end_line": 213,
+      "sha256": "f5155af6411b008d9f6b64122207dc5b11e42db7e17599fc015a95844aa2e4fa"
+    },
+    {
+      "label": "__rb_change_child",
+      "anchor": "__rb_change_child(struct rb_node *old, struct rb_node *new,",
+      "mode": "FUNCTION",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 215,
+      "end_line": 226,
+      "sha256": "f12bffec1e9309a01497c02dae31a9d1584f036df62508ea9b0b9936d90c1b4b"
+    },
+    {
+      "label": "rb_set_black",
+      "anchor": "static inline void rb_set_black(struct rb_node *rb)",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 59,
+      "end_line": 62,
+      "sha256": "377339adbb72f49586300ae1a3fe9915ffea04c8f459dec333c45399c13d1718"
+    },
+    {
+      "label": "rb_red_parent",
+      "anchor": "static inline struct rb_node *rb_red_parent(struct rb_node *red)",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 64,
+      "end_line": 67,
+      "sha256": "63712a52cb821fd37a1c42d355ee0ef018d1adc97e4f5191d9bc0a153efe09da"
+    },
+    {
+      "label": "__rb_rotate_set_parents",
+      "anchor": "__rb_rotate_set_parents(struct rb_node *old, struct rb_node *new,",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 74,
+      "end_line": 82,
+      "sha256": "52143bd6995a77067e0b169d34479d63917cac3db25653ecf1c9c0e7dbdfffb6"
+    },
+    {
+      "label": "__rb_insert",
+      "anchor": "__rb_insert(struct rb_node *node, struct rb_root *root,",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 84,
+      "end_line": 220,
+      "sha256": "fc93e0ef705775fd27d6d270d3240be9a71c296a77b700fc5f795acb5f48b76c"
+    },
+    {
+      "label": "__rb_insert_augmented",
+      "anchor": "__rb_insert_augmented(struct rb_node *node, struct rb_root *root,",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 472,
+      "end_line": 477,
+      "sha256": "27b2205146e6915d2b6c67189ef161da58d8b159afaea00b6aa086a380321406"
+    },
+    {
+      "label": "rb_insert_augmented",
+      "anchor": "rb_insert_augmented(struct rb_node *node, struct rb_root *root,",
+      "mode": "FUNCTION",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 46,
+      "end_line": 51,
+      "sha256": "50c608c041ddbbcf9b120699ea178269656235c8a3920631ba8c98b48ac01b9b"
+    },
+    {
+      "label": "dummy_propagate",
+      "anchor": "static inline void dummy_propagate",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 424,
+      "end_line": 424,
+      "sha256": "f5495baa1cdeafb82f336e1678ccdf76b58dffac249030e262b94e5b1215cc25"
+    },
+    {
+      "label": "dummy_copy",
+      "anchor": "static inline void dummy_copy",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 425,
+      "end_line": 425,
+      "sha256": "1d1ff5be2918b8981da8de96b3f0f6ae0726b94d7565fe98d6c5a09789580ab6"
+    },
+    {
+      "label": "dummy_rotate",
+      "anchor": "static inline void dummy_rotate",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 426,
+      "end_line": 426,
+      "sha256": "ba9c23aaf54842c20b113dc8b650b5999293a73833b4856e75e609439c76140e"
+    },
+    {
+      "label": "dummy_callbacks",
+      "anchor": "static const struct rb_augment_callbacks dummy_callbacks = {",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 428,
+      "end_line": 432,
+      "sha256": "69db05dabbf4d318f17d53a4c2f90d1849f60484979481a1872646d7580dbe9c"
+    },
+    {
+      "label": "____rb_erase_color",
+      "anchor": "____rb_erase_color(struct rb_node *parent, struct rb_root *root,",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 226,
+      "end_line": 407,
+      "sha256": "b31241dcc9ced12d4a74672fbac861fc762618afa4f98a6dc96e9329332c2c7b"
+    },
+    {
+      "label": "__rb_erase_color",
+      "anchor": "void __rb_erase_color(struct rb_node *parent, struct rb_root *root,",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 410,
+      "end_line": 414,
+      "sha256": "7a99bf889ec4e45f48ab4791e0db7cae2b9e5a8759eeaf966189c12e87a7ccdd"
+    },
+    {
+      "label": "__rb_erase_augmented",
+      "anchor": "__rb_erase_augmented(struct rb_node *node, struct rb_root *root,",
+      "mode": "FUNCTION",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 244,
+      "end_line": 344,
+      "sha256": "36d49b61f06038f4242367ccb9dba2cac3bf712f239881f169918a5ad48fae48"
+    },
+    {
+      "label": "rb_erase_augmented",
+      "anchor": "rb_erase_augmented(struct rb_node *node, struct rb_root *root,",
+      "mode": "FUNCTION",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 346,
+      "end_line": 353,
+      "sha256": "c8b2508e1971f29bdaf35dda28ef4376cb2ce1453c55919202766cffab4ee811"
+    },
+    {
+      "label": "rb_insert_color",
+      "anchor": "void rb_insert_color(struct rb_node *node, struct rb_root *root)",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 434,
+      "end_line": 437,
+      "sha256": "80cd0bba39b1f2e0232eda1a69a9b4b0ae3abd4ef7cea783ec5ea81c6c69e0f0"
+    },
+    {
+      "label": "rb_erase",
+      "anchor": "void rb_erase(struct rb_node *node, struct rb_root *root)",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 440,
+      "end_line": 446,
+      "sha256": "09ae3d7082530c441729c4d366b83fc9410eb0709bc339b50e0f132902dbb0c9"
+    },
+    {
+      "label": "rb_next",
+      "anchor": "struct rb_node *rb_next(const struct rb_node *node)",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 480,
+      "end_line": 509,
+      "sha256": "f5504d79ff93e4890880435389ae57bb5e138ce0f093aa009afa5751ff6d3804"
+    },
+    {
+      "label": "rb_prev",
+      "anchor": "struct rb_node *rb_prev(const struct rb_node *node)",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 512,
+      "end_line": 538,
+      "sha256": "d48007baa1f2550447fa6ee8d1463fba3f58f98a0ae69e4081e8a10b0397eca8"
+    },
+    {
+      "label": "rb_replace_node",
+      "anchor": "void rb_replace_node(struct rb_node *victim, struct rb_node *new,",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 541,
+      "end_line": 555,
+      "sha256": "0c91e97b606ee1581e01148d61bffa91217add753db74247206d33b65aec0f5b"
+    },
+    {
+      "label": "rb_left_deepest_node",
+      "anchor": "static struct rb_node *rb_left_deepest_node(const struct rb_node *node)",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 580,
+      "end_line": 590,
+      "sha256": "5ffc5d674ba0a1e044782836638045d2513046ea5e5ee323b113db5f3be8afa0"
+    },
+    {
+      "label": "rb_next_postorder",
+      "anchor": "struct rb_node *rb_next_postorder(const struct rb_node *node)",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 592,
+      "end_line": 608,
+      "sha256": "0f5c7a3f9e1740e0768be5971f71e8e4afe9627675af2a94f9590ee4b1a67517"
+    },
+    {
+      "label": "rb_first_postorder",
+      "anchor": "struct rb_node *rb_first_postorder(const struct rb_root *root)",
+      "mode": "FUNCTION",
+      "source": "lib/rbtree.c",
+      "start_line": 611,
+      "end_line": 617,
+      "sha256": "f0367fa237a933037ad4f4257acf6b34cb2aa53f7126fe7457a2a0c7c4236a2c"
+    },
+    {
+      "label": "RB_DECLARE_CALLBACKS_MULTI",
+      "anchor": "#define RB_DECLARE_CALLBACKS_MULTI(RBSTATIC, RBNAME,",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 100,
+      "end_line": 131,
+      "sha256": "f92a26a1c531e61d8951bc8c7a78afc8f99c78b4436962d410e9f4b59cca9ad1"
+    },
+    {
+      "label": "RB_DECLARE_CALLBACKS",
+      "anchor": "#define RB_DECLARE_CALLBACKS(RBSTATIC, RBNAME,",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 144,
+      "end_line": 152,
+      "sha256": "95e89a01a2a72ed7bf1328dccfe423cf604825e400795b78b916604c437d4cfe"
+    },
+    {
+      "label": "RB_DECLARE_CALLBACKS_MAX",
+      "anchor": "#define RB_DECLARE_CALLBACKS_MAX(RBSTATIC, RBNAME,",
+      "mode": "MACRO",
+      "source": "include/linux/rbtree_augmented.h",
+      "start_line": 167,
+      "end_line": 189,
+      "sha256": "a6c28060b9e9d2b42c4097e8a99ad158de80c1efccfd546fe939d3a9d38bf825"
+    },
+    {
+      "label": "va_size",
+      "anchor": "va_size(struct vmap_area *va)",
+      "mode": "FUNCTION",
+      "source": "mm/vmalloc.c",
+      "start_line": 1071,
+      "end_line": 1075,
+      "sha256": "199937123362765ee39f415d7c3e49c6055e407c38ee0865e14603d5e2d8a19c"
+    }
+  ]
+}

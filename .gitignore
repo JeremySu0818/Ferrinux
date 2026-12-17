@@ -42,6 +42,7 @@ tests/logs/
 # evidence under docs/evidence/ and tools/oracle/e820/ respectively).
 tools/oracle/e820/out/
 tools/oracle/initrd-relocate/out/
+tools/oracle/rbtree-aug/out/
 tools/oracle/reservation-flows/out/
 tools/oracle/zone-memmap/out/
 tools/oracle/buddy-free/out/

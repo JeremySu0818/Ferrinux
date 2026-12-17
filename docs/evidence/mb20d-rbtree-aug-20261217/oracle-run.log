@@ -1,0 +1,62 @@
+== toolchain ==
+gcc (GCC) 16.2.1 20260810
+cargo 1.99.1 (5f94df478 2026-08-27)
+reference tree: /home/jeremy/ferrinux-ref/linux
+d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5
+== generate oracle fragments ==
+generated /home/jeremy/ferrinux/tools/oracle/rbtree-aug/out/oracle_generated.c: 45 fragments
+  RB_RED: include/linux/rbtree_augmented.h:192-192 sha256=64b4222106e6b73d
+  RB_BLACK: include/linux/rbtree_augmented.h:193-193 sha256=cc616cdde793e62e
+  __rb_parent: include/linux/rbtree_augmented.h:195-195 sha256=129bed9febf0723f
+  __rb_color: include/linux/rbtree_augmented.h:197-197 sha256=cbb6eb267e6321d1
+  __rb_is_black: include/linux/rbtree_augmented.h:198-198 sha256=fe0b76f90a2e424b
+  __rb_is_red: include/linux/rbtree_augmented.h:199-199 sha256=be96c7afed95db95
+  rb_color: include/linux/rbtree_augmented.h:200-200 sha256=3808bf5438dad37f
+  rb_is_red: include/linux/rbtree_augmented.h:201-201 sha256=20d448aa794ea3e3
+  rb_is_black: include/linux/rbtree_augmented.h:202-202 sha256=899d31a7ba1d82b3
+  rb_parent: include/linux/rbtree.h:26-26 sha256=5af1c84e3606df16
+  RB_EMPTY_NODE: include/linux/rbtree.h:33-34 sha256=4364246883c44ce2
+  RB_CLEAR_NODE: include/linux/rbtree.h:35-36 sha256=699d1baf35e20d52
+  rb_entry: include/linux/rbtree.h:28-28 sha256=bac2973ff43c75b4
+  rb_first: include/linux/rbtree.h:55-65 sha256=c847cc75dfbda4b2
+  rb_last: include/linux/rbtree.h:70-80 sha256=4f6da3c20b5bfa2a
+  rb_link_node: include/linux/rbtree.h:92-99 sha256=a5f0327889501cf7
+  rb_set_parent: include/linux/rbtree_augmented.h:204-207 sha256=d310315dc6033ceb
+  rb_set_parent_color: include/linux/rbtree_augmented.h:209-213 sha256=f5155af6411b008d
+  __rb_change_child: include/linux/rbtree_augmented.h:215-226 sha256=f12bffec1e9309a0
+  rb_set_black: lib/rbtree.c:59-62 sha256=377339adbb72f495
+  rb_red_parent: lib/rbtree.c:64-67 sha256=63712a52cb821fd3
+  __rb_rotate_set_parents: lib/rbtree.c:74-82 sha256=52143bd6995a7706
+  __rb_insert: lib/rbtree.c:84-220 sha256=fc93e0ef705775fd
+  __rb_insert_augmented: lib/rbtree.c:472-477 sha256=27b2205146e6915d
+  rb_insert_augmented: include/linux/rbtree_augmented.h:46-51 sha256=50c608c041ddbbcf
+  dummy_propagate: lib/rbtree.c:424-424 sha256=f5495baa1cdeafb8
+  dummy_copy: lib/rbtree.c:425-425 sha256=1d1ff5be2918b898
+  dummy_rotate: lib/rbtree.c:426-426 sha256=ba9c23aaf54842c2
+  dummy_callbacks: lib/rbtree.c:428-432 sha256=69db05dabbf4d318
+  ____rb_erase_color: lib/rbtree.c:226-407 sha256=b31241dcc9ced12d
+  __rb_erase_color: lib/rbtree.c:410-414 sha256=7a99bf889ec4e45f
+  __rb_erase_augmented: include/linux/rbtree_augmented.h:244-344 sha256=36d49b61f06038f4
+  rb_erase_augmented: include/linux/rbtree_augmented.h:346-353 sha256=c8b2508e1971f29b
+  rb_insert_color: lib/rbtree.c:434-437 sha256=80cd0bba39b1f2e0
+  rb_erase: lib/rbtree.c:440-446 sha256=09ae3d7082530c44
+  rb_next: lib/rbtree.c:480-509 sha256=f5504d79ff93e489
+  rb_prev: lib/rbtree.c:512-538 sha256=d48007baa1f25504
+  rb_replace_node: lib/rbtree.c:541-555 sha256=0c91e97b606ee158
+  rb_left_deepest_node: lib/rbtree.c:580-590 sha256=5ffc5d674ba0a1e0
+  rb_next_postorder: lib/rbtree.c:592-608 sha256=0f5c7a3f9e1740e0
+  rb_first_postorder: lib/rbtree.c:611-617 sha256=f0367fa237a93303
+  RB_DECLARE_CALLBACKS_MULTI: include/linux/rbtree_augmented.h:100-131 sha256=f92a26a1c531e61d
+  RB_DECLARE_CALLBACKS: include/linux/rbtree_augmented.h:144-152 sha256=95e89a01a2a72ed7
+  RB_DECLARE_CALLBACKS_MAX: include/linux/rbtree_augmented.h:167-189 sha256=a6c28060b9e9d2b4
+  va_size: mm/vmalloc.c:1071-1075 sha256=199937123362765e
+occurrence selections (anchor matched >1 line):
+  rb_insert_augmented: 2 hits, selected #1
+  rb_erase_augmented: 2 hits, selected #1
+== compile (frozen fragments + harness) ==
+== run oracle ==
+== run Rust side ==
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== diff ==
+DIFF-PASS: 2136 dump lines identical
