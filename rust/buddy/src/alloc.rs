@@ -43,7 +43,8 @@
 
 use crate::free::{
     MAX_NR_ZONES, MIGRATE_MOVABLE, MIGRATE_PCPTYPES, MIGRATE_RECLAIMABLE,
-    MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS, PAGEBLOCK_ORDER,
+    MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS, PAGEBLOCK_MAP_CAP,
+    PAGEBLOCK_ORDER, PAGEBLOCK_NR_PAGES,
 };
 
 // ---------------------------------------------------------------------------
@@ -118,8 +119,19 @@ pub struct BuddyAllocModel {
     /// `page_group_by_mobility_disabled` (the build_all_zonelists
     /// gate product — page_alloc.c:6196-6199; the free-path model's
     /// BuddyFreeResult carries it). should_try_claim_block reads it
-    /// (:2273-2274); the bridge sets it from the free-path result.
+    /// (:2273-2274); set_pageblock_migratetype's force reads it
+    /// (:526-529); the bridge sets it from the free-path result.
     mobility_disabled: bool,
+    /// The pageblock migratetype map (the SPARSEMEM section usemap —
+    /// `__set_pfnblock_flags_mask` page_alloc.c:464-479 over the 3-bit
+    /// PAGEBLOCK_MIGRATETYPE_MASK; indexed pfn >> PAGEBLOCK_ORDER).
+    /// The bridge seeds it from the free-path model's map (the memmap
+    /// walk product); the claim paths write it (change_pageblock_range
+    /// :918-927 / set_pageblock_migratetype :524-546). `pageblock_mt_
+    /// count` = the highest written index + 1 (reads beyond → the
+    /// initial 0 = UNMOVABLE — the BuddyFreeModel precedent).
+    pageblock_mt: [u8; PAGEBLOCK_MAP_CAP],
+    pageblock_mt_count: usize,
 }
 
 impl BuddyAllocModel {
@@ -130,6 +142,8 @@ impl BuddyAllocModel {
             lists: [[[[0u64; ALLOC_LIST_CAP]; MIGRATE_TYPES]; NR_PAGE_ORDERS]; MAX_NR_ZONES],
             lens: [[[0usize; MIGRATE_TYPES]; NR_PAGE_ORDERS]; MAX_NR_ZONES],
             mobility_disabled: false,
+            pageblock_mt: [0u8; PAGEBLOCK_MAP_CAP],
+            pageblock_mt_count: 0,
         }
     }
 
@@ -137,6 +151,81 @@ impl BuddyAllocModel {
     /// it from the free-path BuddyFreeResult — page_alloc.c:6196-6199).
     pub fn set_mobility_disabled(&mut self, disabled: bool) {
         self.mobility_disabled = disabled;
+    }
+
+    // --- Piece (3a): the pageblock migratetype map (the claim paths
+    // write it; the bridge seeds it from the free-path model's map).
+
+    /// `get_pfnblock_migratetype` (page_alloc.c:441-454 — the 3-bit
+    /// PAGEBLOCK_MIGRATETYPE_MASK read over the usemap model); a pfn
+    /// beyond the written range reads the initial 0 (UNMOVABLE — the
+    /// BuddyFreeModel precedent).
+    pub fn get_pfnblock_migratetype(&self, pfn: u64) -> u8 {
+        let idx = (pfn >> PAGEBLOCK_ORDER) as usize;
+        if idx >= self.pageblock_mt_count {
+            0
+        } else {
+            self.pageblock_mt[idx] & 0b111
+        }
+    }
+
+    /// `set_pageblock_migratetype` (page_alloc.c:524-546) — the
+    /// mobility force (mobility_disabled && mt < MIGRATE_PCPTYPES →
+    /// UNMOVABLE, :526-529) + the masked write (`__set_pfnblock_flags_
+    /// mask` :464-479 — the 3-bit PAGEBLOCK_MIGRATETYPE_MASK).
+    pub fn set_pageblock_migratetype(
+        &mut self,
+        pfn: u64,
+        mt: u8,
+    ) -> Result<(), AllocError> {
+        let mut mt = mt;
+        if self.mobility_disabled && (mt as usize) < MIGRATE_PCPTYPES as usize {
+            mt = MIGRATE_UNMOVABLE;
+        }
+        let idx = (pfn >> PAGEBLOCK_ORDER) as usize;
+        if idx >= PAGEBLOCK_MAP_CAP {
+            return Err(AllocError::ListOverflow);
+        }
+        self.pageblock_mt[idx] = mt & 0b111;
+        if idx + 1 > self.pageblock_mt_count {
+            self.pageblock_mt_count = idx + 1;
+        }
+        Ok(())
+    }
+
+    /// `change_pageblock_range` (page_alloc.c:918-927) — set
+    /// `mt` over the `1 << (order - pageblock_order)` pageblocks
+    /// starting at `pfn` (each via set_pageblock_migratetype — the
+    /// mobility force applies per pageblock).
+    pub fn change_pageblock_range(
+        &mut self,
+        pfn: u64,
+        order: u32,
+        mt: u8,
+    ) -> Result<(), AllocError> {
+        let nr_pageblocks = 1u64 << (order - PAGEBLOCK_ORDER);
+        let mut p = pfn;
+        for _ in 0..nr_pageblocks {
+            self.set_pageblock_migratetype(p, mt)?;
+            p += PAGEBLOCK_NR_PAGES;
+        }
+        Ok(())
+    }
+
+    /// Seed the pageblock mt at `pfn` (the bridge copies the free-path
+    /// model's map — `BuddyFreeModel::pageblock_mt_at` — without the
+    /// force, matching the memmap-walk write timing where the mobility
+    /// flag is still 0). Returns the post-write mt.
+    pub fn seed_pageblock_mt(&mut self, pfn: u64, mt: u8) -> Result<(), AllocError> {
+        let idx = (pfn >> PAGEBLOCK_ORDER) as usize;
+        if idx >= PAGEBLOCK_MAP_CAP {
+            return Err(AllocError::ListOverflow);
+        }
+        self.pageblock_mt[idx] = mt & 0b111;
+        if idx + 1 > self.pageblock_mt_count {
+            self.pageblock_mt_count = idx + 1;
+        }
+        Ok(())
     }
 
     /// The list length at (zone, order, mt).

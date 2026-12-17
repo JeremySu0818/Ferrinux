@@ -355,3 +355,82 @@ fn steal_smallest_fallback_order_scan_up() {
     assert_eq!(m.list(Z, 0, MT_U), &[601]);
     assert_eq!(m.len(Z, 2, MT_U), 0);
 }
+
+// ===========================================================================
+// Piece (3a) — the pageblock migratetype map (get/set_pfnblock_
+// migratetype page_alloc.c:441-454/:524-546; change_pageblock_range
+// :918-927). The claim paths write the map; the bridge seeds it from
+// the free-path model's map.
+// ===========================================================================
+
+#[test]
+fn pageblock_mt_set_get_roundtrip() {
+    let mut m = BuddyAllocModel::new();
+    // Write MOVABLE at pageblock pfn 512 (0x200 — pageblock-aligned,
+    // PAGEBLOCK_ORDER 9).
+    m.set_pageblock_migratetype(512, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(m.get_pfnblock_migratetype(512), MIGRATE_MOVABLE);
+    // The whole pageblock [512, 1024) reads the same mt.
+    assert_eq!(m.get_pfnblock_migratetype(512 + 100), MIGRATE_MOVABLE);
+    // Pageblock 0 (pfn 0) — never written → the initial 0 (UNMOVABLE).
+    assert_eq!(m.get_pfnblock_migratetype(0), 0);
+}
+
+#[test]
+fn set_pageblock_migratetype_mobility_force() {
+    let mut m = BuddyAllocModel::new();
+    m.set_mobility_disabled(true);
+    // MOVABLE (1) < MIGRATE_PCPTYPES (3) → forced to UNMOVABLE (0)
+    // (page_alloc.c:526-529).
+    m.set_pageblock_migratetype(512, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(m.get_pfnblock_migratetype(512), MIGRATE_UNMOVABLE);
+    // UNMOVABLE (0) is < PCPTYPES but forcing it is a no-op (stays 0).
+    m.set_pageblock_migratetype(1024, MIGRATE_UNMOVABLE).unwrap();
+    assert_eq!(m.get_pfnblock_migratetype(1024), MIGRATE_UNMOVABLE);
+    // mobility_disabled = false → MOVABLE written as-is.
+    let mut m2 = BuddyAllocModel::new();
+    m2.set_pageblock_migratetype(512, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(m2.get_pfnblock_migratetype(512), MIGRATE_MOVABLE);
+}
+
+#[test]
+fn change_pageblock_range_multiple_blocks() {
+    let mut m = BuddyAllocModel::new();
+    // order 10 → 1 << (10 - 9) = 2 pageblocks starting at pfn 512.
+    m.change_pageblock_range(512, 10, MIGRATE_RECLAIMABLE)
+        .unwrap();
+    assert_eq!(m.get_pfnblock_migratetype(512), MIGRATE_RECLAIMABLE);
+    assert_eq!(m.get_pfnblock_migratetype(1024), MIGRATE_RECLAIMABLE);
+    // pfn 0 (pageblock 0) untouched → 0.
+    assert_eq!(m.get_pfnblock_migratetype(0), 0);
+
+    // order 9 → 1 pageblock (pfn 2048); the next block untouched.
+    let mut m2 = BuddyAllocModel::new();
+    m2.change_pageblock_range(2048, 9, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(m2.get_pfnblock_migratetype(2048), MIGRATE_MOVABLE);
+    assert_eq!(m2.get_pfnblock_migratetype(2048 + 512), 0);
+}
+
+#[test]
+fn seed_pageblock_mt_no_force() {
+    let mut m = BuddyAllocModel::new();
+    m.set_mobility_disabled(true);
+    // seed does NOT force — it copies the memmap-walk product (the
+    // walk ran with the mobility flag 0; build_all_zonelists sets the
+    // flag LATER without rewriting the map).
+    m.seed_pageblock_mt(512, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(m.get_pfnblock_migratetype(512), MIGRATE_MOVABLE);
+    // But set_pageblock_migratetype (the claim write) DOES force.
+    m.set_pageblock_migratetype(1024, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(m.get_pfnblock_migratetype(1024), MIGRATE_UNMOVABLE);
+}
+
+#[test]
+fn pageblock_mt_read_beyond_range_is_zero() {
+    let mut m = BuddyAllocModel::new();
+    m.set_pageblock_migratetype(512, MIGRATE_MOVABLE).unwrap(); // idx 1
+    // A pfn beyond the written range (pageblock_mt_count) reads the
+    // initial 0 (the BuddyFreeModel precedent).
+    assert_eq!(m.get_pfnblock_migratetype(2560), 0);
+    assert_eq!(m.get_pfnblock_migratetype(512), MIGRATE_MOVABLE);
+}

@@ -321,9 +321,23 @@
    (steal from fallback / skip-empty+expand-to-fallback-mt / no-
    fallback→None / the fallback ORDER R-before-U / UNMOVABLE-start /
    smallest-order scan-up). buddy_alloc_tests 17 pins; no_std compiles.
-   Pieces (3)-(5) + M-B.11c-c pending. NEXT: piece (3) — FULL claim
-   (current_order >= pageblock_order 9: del + change_pageblock_range +
-   expand — block-lists + the pageblock mt map).
+   Piece (3a) DONE 2026-12-17 — the pageblock migratetype map in the
+   allocation model (get_pfnblock_migratetype page_alloc.c:441-454 the
+   3-bit mask read; set_pageblock_migratetype :524-546 the mobility
+   force (mobility_disabled && mt < PCPTYPES → UNMOVABLE) + masked
+   write; change_pageblock_range :918-927 the per-pageblock loop over
+   1 << (order - 9) blocks; seed_pageblock_mt the bridge's no-force
+   copy of the free-path walk product — the walk ran with the mobility
+   flag 0, build_all_zonelists sets it LATER without rewriting the
+   map). The claim mechanism is decomposed (3a) mt map / (3b) the block
+   move (__move_freepages_block + move_to_free_list) / (3c)
+   prep_move_freepages_block the page-state count / (4) the claim
+   dispatch (try_to_claim_block full+partial + __rmqueue_claim) / (5)
+   the boot-time reductions — NO stubs (try_to_claim_block lands whole
+   in piece (4)). 5 unit pins (buddy_alloc_tests 22); no_std compiles;
+   the lone clippy note (new_without_default) matches free.rs's
+   existing pattern. Pieces (3b)-(5) + M-B.11c-c pending. NEXT: piece
+   (3b) — __move_freepages_block + move_to_free_list.
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
