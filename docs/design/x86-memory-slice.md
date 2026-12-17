@@ -1839,6 +1839,88 @@ unit pattern).
        M-B.12's scope. The M-B.12 runtime free path is its
        dependency-ready foundation.
 
+#### 3.11.1 M-B.12b LANDED (2026-12-17) — the library runtime free entry
+
+The implementation decisions (the unit pattern: hand-derivations
+FIRST, pins after):
+
+1. **The W entry** — `BuddyAllocModel::free_page(pfn, order,
+   lru_marked)` (rust/buddy/src/alloc.rs): the chain transcription
+   `___free_pages` :5610 (the single drop — the W record IS the
+   put_page_testzero; the fail-loud check = the pfn-in-free-block
+   scan — `FreeOnFreePage`, the new AllocError variant) →
+   `__free_frozen_pages` :2976 (the zone_of + the pcp_allowed_order
+   gate) → EITHER the pcp path (prepare → mt read →
+   `free_frozen_page_commit` :2880 → `free_pcppages_bulk` :1486 →
+   `__free_one_page` per drained page — the mt RE-READ at drain
+   time :1521) OR the direct path (prepare →
+   `split_large_buddy` :1537 → the merge core). The merge core =
+   `free_one_page` (the model convention: the `__` prefix dropped —
+   the rmqueue_smallest precedent; free.rs's free_one_page is the
+   same frozen function's free-model representation).
+2. **The buddy lookup = the list scan** (`find_listed`): the kernel's
+   find_buddy_page_pfn (page_alloc.h:201-214) validates the buddy
+   PAGE (PageBuddy + order + zone) via page arithmetic; the model's
+   analogue = the scan over (zone, order, ALL mt) — membership IS
+   PageBuddy; the scan at `order` IS the buddy_order check; the
+   per-zone scan IS the zone check. The FOUND list's mt = the
+   buddy's ACTUAL list (the insertion-time mt — the
+   __del_page_from_free_list list_del target; the kernel's removal
+   is position-agnostic via the page's own buddy_list linkage).
+3. **The to_tail decision (the M-B.12b OBSERVABLE surface)**: the
+   boot path passed FPI_TO_TAIL (:1665 — the free model's push_tail
+   was exact THERE); the runtime path (FPI_NONE) consults
+   `buddy_merge_likely` (:902-917 — the next-higher-order buddy free
+   → TAIL insert; else HEAD) — the HEAD-vs-TAIL insertion is
+   observable list order (the rmqueue_smallest head selection reads
+   it). The pins P3/P4 pin both branches (the pre-seeded distinct
+   block makes the position observable).
+4. **The pcp state** — `PcpState` (the per_cpu_pages mirror —
+   mmzone.h:846-863; the harness_pcp_init copy): the boot pageset
+   (high_min=high_max=0 / batch=1) + the structural fields
+   (count/flags/free_count/alloc_factor/lists/lens). **PCP_LIST_CAP
+   = 1** — the tightest faithful bound: the commit adds exactly one
+   entry + the drain-1 removes it in the SAME record → no list ever
+   holds more; the overflow fail-loud = the structural-invariant
+   violation (the D16 philosophy); the pageset-tuning trigger
+   recorded. The type conventions: the frozen int count → the model
+   i64 in the drain LOCAL (the NEGATIVE intermediate `count -=
+   nr_pages` — :1524 — is real); usize elsewhere (the slice's values
+   ≥ 0); free_count the frozen short → usize (the threshold 32
+   bounds it); expire (NUMA) unmodeled (single-node fake-NUMA).
+5. **The LRU wiring** — the `lru_marked` parameter: the baseline's
+   prepare clears PAGE_FLAGS_CHECK_AT_PREP (⊇ PG_lru — :1432)
+   UNCONDITIONALLY (the harness's real per-pfn flag); the model's
+   counter-only table (M-B.11d-b) cannot self-condition per-pfn →
+   the CALLER drives the unmark (the corpus driver tracks the
+   per-pfn mark state; the payload exercise passes false). The
+   fail-loud backstops: LruNotMarked (the caller claims a mark the
+   counter lacks) + the FreeOnFreePage check precedes (the page
+   cannot enter the buddy while marked). The other flags
+   (PG_dirty/...): no consumer sets them in the slice — recorded
+   unmodeled.
+6. **The derivation lesson (the pins caught it)**: the first-pass
+   P7/P13 hand-derivations had an XOR arithmetic slip (1024 ^ 512 =
+   1536, NOT 512 — the buddy of a 1024-aligned pfn at order 9 is
+   the UPPER half's partner); the pin failures caught it; the model
+   was correct (the panic-instrumentation trace confirmed
+   buddy_pfn=1536); the pins were re-derived (P7: W(1024,10) —
+   pieces [1024,1536)+[1536,2048) — piece 2's buddy = 1024 = piece
+   1 → the cross-piece merge; P13: W(1536,10) — the 512-aligned-but-
+   not-1024-aligned pfn puts piece 1's buddy (1024) OUTSIDE the
+   freed range → the cross-mt merge + change_pageblock_range
+   observable). The hand-derive-first + pin pattern earned its
+   keep (the model side was never wrong).
+7. **The verification state**: cargo test -p buddy 114/114 (99 +
+   the 15 M-B.12b pins P1-P14); the no_std build + clippy buddy
+   warning-free; the buddy-alloc DIFF-PASS 176 + buddy-free
+   DIFF-PASS 558 (unchanged — the library unit touches no oracle
+   surface yet); the payload build clean (the FreeOnFreePage match
+   arm — the sentinel model); the boot regression smoke (reg 2048)
+   strict DIFF-PASS (the model grew ~248 B .bss — the pcp field;
+   the boot code path unchanged — the W entry is not boot-called;
+   the full boot matrix is M-B.12d's).
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)

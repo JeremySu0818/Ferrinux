@@ -693,21 +693,32 @@
     pass-through GENERALIZES to the free side: commit + immediate
     drain-1 → free_one_page, net-zero per record; the persistent-
     state trigger recorded) + the free_high/PCPF state-only landing
-    + the page_type no-op + the M-B.13 sequencing note). NEXT:
-    M-B.12b — the library unit (the runtime free entry: the W
-    semantics → the prepare reduction transcription (the LRU clear
-    via the unmark write-side + the page_type/private resets —
-    recorded implicit) + the pcp commit/drain-1 pass-through
-    transcription + the free_one_page → split_large_buddy → the
-    merge core against the ALLOC model's owned lists (the D21
-    runtime-owner state — the alloc-side merge transcription; the
-    free.rs merge core is the free-model representation) + the
-    single-drop refcount entry; then M-B.12c (the oracle corpus —
-    the W records + the frozen fragments __free_frozen_pages/
-    free_frozen_page_commit/free_pcppages_bulk/prepare-surface/
-    free_one_page + the mirror — the differential), then M-B.12d
-    (the payload integration — the flag-boot allocator exercise +
-    the boot matrix).
+    + the page_type no-op + the M-B.13 sequencing note). M-B.12b LANDED 2026-12-17 — the
+    library runtime free entry (rust/buddy/src/alloc.rs): the W entry
+    `free_page(pfn, order, lru_marked)` — the chain transcription
+    ___free_pages :5610 (the single drop — the FreeOnFreePage
+    fail-loud) → __free_frozen_pages :2976 (the zone_of + the pcp
+    gate) → the pcp path (prepare → commit :2880 → bulk drain :1486
+    — the mt re-read at drain) OR the direct path (prepare →
+    split_large_buddy :1537 → the merge core free_one_page — the
+    alloc-side transcription against the OWNED lists); the buddy
+    lookup = the list scan (find_listed — membership IS PageBuddy;
+    the found list's mt = the actual list); the to_tail decision =
+    buddy_merge_likely :902-917 (the M-B.12b OBSERVABLE surface —
+    the boot path's FPI_TO_TAIL does NOT apply at runtime); the
+    PcpState (the per_cpu_pages mirror — the boot pageset;
+    PCP_LIST_CAP=1 the tightest faithful bound — fail-loud); the
+    lru_marked parameter (the caller-driven per-pfn knowledge — the
+    counter-only table cannot self-condition). Design §3.11.1 the
+    addendum (the 7 implementation decisions + the derivation
+    lesson — the XOR slip caught by the pins; the model side was
+    never wrong). Verification: 114/114 (99 + 15 pins P1-P14);
+    no_std + clippy clean; the oracle DIFF-PASS ×2 unchanged; the
+    payload build clean; the boot regression smoke strict DIFF-PASS.
+    NEXT: M-B.12c — the oracle corpus (the `W <pfn> <order>` records
+    + the harness fragments __free_frozen_pages/free_frozen_page_commit/
+    free_pcppages_bulk/prepare-surface/free_one_page + the mirror +
+    the differential — the hand-derivations FIRST).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -2832,6 +2843,73 @@ decomposition. The implementation units (M-B.12b/c/d) start from here.
   M-B.12c (the oracle corpus — the W records + the frozen fragments
   + the mirror — the differential) / M-B.12d (the payload
   integration — the flag-boot allocator exercise + the boot matrix).
+
+### 2026-12-17 — M-B.12b LANDED: the library runtime free entry (the W semantics)
+
+PLAN §4 item 1 (the M-B.12 decomposition's d-b). The library unit:
+the runtime free path on the BuddyAllocModel (the D21 runtime owner)
++ the 15 unit pins. Design §3.11.1 the addendum.
+
+- **The W entry** `free_page(pfn, order, lru_marked)` (alloc.rs):
+  ___free_pages :5610 (the single drop — the W record IS the
+  put_page_testzero; the FreeOnFreePage fail-loud = the
+  pfn-in-free-block scan — the new AllocError variant) →
+  __free_frozen_pages :2976 (the zone_of + the pcp_allowed_order
+  gate) → the pcp path (order ≤ 3: prepare → the mt read →
+  free_frozen_page_commit :2880 — the alloc_factor >>= 1 + the
+  pindex commit + the free_high/PCPF tracking + the free_count
+  accumulation → nr_pcp_high → 0 (!high) → nr_pcp_free → 1 (high <
+  batch) → the drain-1 → free_pcppages_bulk :1486 — the round-robin
+  + the mt RE-READ at drain :1521 → __free_one_page per drained
+  page) OR the direct path (order > 3: prepare → split_large_buddy
+  :1537 — the pageblock cap + the per-piece mt → the merge core).
+- **The merge core** `free_one_page` (the model convention: the __
+  prefix dropped) — the alloc-side transcription against the OWNED
+  lists: the buddy lookup = find_listed (the scan over (zone, order,
+  ALL mt) — membership IS PageBuddy; the found list's mt = the
+  ACTUAL list — the list_del target); the pageblock guard (order ≥
+  9 — the CURRENT pageblock mt + the mergeability gate); the
+  change_pageblock_range (the buddy type match); the to_tail =
+  buddy_merge_likely :902-917 (THE OBSERVABLE SURFACE — the HEAD-vs-
+  TAIL insertion; the boot path's FPI_TO_TAIL :1665 does NOT apply
+  at runtime — the free model's push_tail was exact THERE only).
+- **The PcpState** (the per_cpu_pages mirror — mmzone.h:846-863;
+  the harness_pcp_init copy): the boot pageset (high_min=high_max=0
+  / batch=1 — BOOT_PAGESET :6080-6082) + count/flags/free_count/
+  alloc_factor/lists/lens. PCP_LIST_CAP = 1 — the tightest faithful
+  bound (the commit adds 1 + the drain-1 removes it in the SAME
+  record — the overflow fail-loud = the structural violation; the
+  pageset-tuning trigger recorded). The type conventions: the drain
+  LOCAL i64 (the frozen int — the NEGATIVE intermediate :1524);
+  usize elsewhere; expire (NUMA) unmodeled (single-node).
+- **The LRU wiring** — the lru_marked parameter: the baseline
+  clears PAGE_FLAGS_CHECK_AT_PREP (⊇ PG_lru — :1432) UNCONDITIONALLY
+  (the harness's real flag); the counter-only table cannot
+  self-condition per-pfn → the CALLER drives the unmark (the corpus
+  driver tracks the mark state; the payload passes false). The
+  backstops: LruNotMarked + FreeOnFreePage (precedes).
+- **The derivation lesson**: the first-pass P7/P13 hand-derivations
+  had an XOR slip (1024 ^ 512 = 1536, NOT 512); the pin failures
+  caught it; the panic-instrumentation trace confirmed the model
+  correct (buddy_pfn=1536); the pins re-derived (P7: W(1024,10) —
+  the cross-piece merge; P13: W(1536,10) — the 512-aligned pfn puts
+  piece 1's buddy outside the range → the cross-mt merge + the
+  change_pageblock_range observable). The hand-derive-first + pin
+  pattern earned its keep.
+- **The pins (15 — P1-P14)**: the basic o0 head / the o0 merge /
+  the buddy_merge_likely TAIL+HEAD (the observable positions) / the
+  direct o4 ×2 / the split pageblock cap (the cross-piece merge) /
+  the LRU mark+free + the LruNotMarked / the FreeOnFreePage ×2 /
+  the ZoneOutOfRange ×2 / the free_high state-only (the resolution-
+  3 bound — to_free=2 but the drain-1) / the conservation sequence
+  (Σ listed += Σ 2^order) / the cross-mt + change_pageblock_range /
+  the D21 realloc loop (W → rmqueue_smallest re-allocates).
+- **The verification**: cargo test -p buddy 114/114; the no_std
+  build + clippy buddy warning-free; the buddy-alloc DIFF-PASS 176
+  + buddy-free DIFF-PASS 558 (unchanged); the payload build clean
+  (the FreeOnFreePage sentinel arm); the boot regression smoke (reg
+  2048) strict DIFF-PASS (the model +248 B .bss — the boot path
+  unchanged; the full matrix = M-B.12d).
 
 ## Blockers / risks
 

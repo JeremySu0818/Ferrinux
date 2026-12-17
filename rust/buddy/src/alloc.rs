@@ -135,6 +135,67 @@ const GFP_MOVABLE_SHIFT: u32 = 3;
 const GFP_ZONEMASK: u32 = 0xF;
 
 // ---------------------------------------------------------------------------
+// M-B.12b constants — the runtime free path (the pcp pageset).
+// ---------------------------------------------------------------------------
+
+/// NR_PCP_THP (mmzone.h:824-826 — 2 under CONFIG_TRANSPARENT_HUGEPAGE,
+/// 0 otherwise). The reference config pins THP unset → 0.
+const NR_PCP_THP: usize = 0;
+
+/// NR_LOWORDER_PCP_LISTS (mmzone.h:828 — `MIGRATE_PCPTYPES *
+/// (PAGE_ALLOC_COSTLY_ORDER + 1)` = 3 * 4 = 12).
+const NR_LOWORDER_PCP_LISTS: usize =
+    MIGRATE_PCPTYPES as usize * (PAGE_ALLOC_COSTLY_ORDER as usize + 1);
+
+/// NR_PCP_LISTS (mmzone.h:829 — `NR_LOWORDER_PCP_LISTS + NR_PCP_THP`
+/// = 12 + 0 = 12). The THP lists (:824-826 — the pmd-order slots) are
+/// dead (THP unset).
+const NR_PCP_LISTS: usize = NR_LOWORDER_PCP_LISTS + NR_PCP_THP;
+
+/// PCPF_PREV_FREE_HIGH_ORDER (mmzone.h:843 — BIT(0)) +
+/// PCPF_FREE_HIGH_BATCH (:844 — BIT(1)) — the pcp flags (u8, protected
+/// by pcp->lock — single-threaded, the lock unmodeled).
+///
+/// PCPF_FREE_HIGH_BATCH is written ONLY by the CPU cache-info pageset
+/// setup (page_alloc.c:6440-6458 — the data-cache-slice-size gate);
+/// the harness's boot pageset init (oracle_main.c harness_pcp_init —
+/// memset 0 + the boot high/batch) never runs it → the flag is 0
+/// throughout the slice (the `!FREE_HIGH_BATCH ||` condition
+/// short-circuits TRUE — recorded; the cache-info setup is out of
+/// slice — no CPU-topology unit yet).
+const PCPF_PREV_FREE_HIGH_ORDER: u8 = 0b1;
+const PCPF_FREE_HIGH_BATCH: u8 = 0b10;
+
+/// CONFIG_PCP_BATCH_SCALE_MAX (the reference config
+/// defconfig-20261217T021654Z/.config — `=5`; mm/Kconfig:710). The
+/// slice configuration pin (the shift in the free_high to_free bound +
+/// the free_count threshold — :2902/:2911).
+const PCP_BATCH_SCALE_MAX: usize = 5;
+
+/// PCP_LIST_CAP — the model's per-pcp-list capacity. The structural
+/// bound under the boot pageset (the D19 free-side pass-through —
+/// M-B.12a §3.11 resolution 2): every commit adds EXACTLY one entry
+/// and the drain-1 removes it in the SAME record (nr_pcp_free's
+/// "PCP disabled or boot pageset" branch returns 1 — :3388-3390
+/// region; the drain loop breaks at `pcp->count == 0`) → no list ever
+/// holds more than one entry; between records ALL lists are empty.
+/// CAP 1 is the tightest faithful bound — an overflow fail-loud is a
+/// structural-invariant violation (the D16 fail-loud philosophy). The
+/// pageset-tuning trigger (sysctl/pcp_batch_init scaling — a future
+/// unit makes pageset tuning observable) recorded: the model grows
+/// then (the harness's lists are real kernel lists — unbounded).
+const PCP_LIST_CAP: usize = 1;
+
+/// The boot pageset values (page_alloc.c:6080-6082 BOOT_PAGESET_HIGH
+/// 0 / BOOT_PAGESET_BATCH 1 + per_cpu_pages_init :6332-6352 — the
+/// harness copy precedent: oracle_main.c BOOT_PAGESET_HIGH/BATCH +
+/// harness_pcp_init). The D19/D21 pass-through: high_min = high_max =
+/// 0 → nr_pcp_high's clamp([0,0]) = 0 → the `!high` early return;
+/// batch = 1 → nr_pcp_free's `high < batch` branch returns 1.
+const BOOT_PAGESET_HIGH: usize = 0;
+const BOOT_PAGESET_BATCH: usize = 1;
+
+// ---------------------------------------------------------------------------
 // Errors (fail-loud — D16/D21).
 // ---------------------------------------------------------------------------
 
@@ -170,6 +231,18 @@ pub enum AllocError {
     /// fail-loud (the baseline's VM_BUG_ON_FOLIO(folio_test_lru)
     /// analogue — mm/folio.c:498).
     LruCounterOverflow,
+    /// The runtime free entry (M-B.12b): the W record targeted a pfn
+    /// covered by a free (buddy) block — the page is ALREADY free
+    /// (double-free). The baseline's `put_page_testzero` (___free_pages
+    /// page_alloc.c:5610-5636) reaches the free path only on the
+    /// refcount 1→0 transition; an already-free page has refcount 0
+    /// (the put underflows — the WARN family, never the free path).
+    /// The model's W record IS the single drop (no refcount state —
+    /// recorded), so the pfn-in-free-block scan ([`BuddyAllocModel::
+    /// pfn_in_free_block`] — the model's PageBuddy analogue) is the
+    /// fail-loud check (the corpus discipline: every W pfn comes from
+    /// a prior Q allocation — never free at W time).
+    FreeOnFreePage,
 }
 
 /// The fallbacks table (page_alloc.c:1953-1957): when the requested
@@ -253,6 +326,119 @@ pub struct AllocContext {
 /// (the migratetype is the LIST index, not a per-pfn map — the
 /// pageblock mt map arrives with the claim pieces (3)/(4)).
 ///
+/// The model's per-cpu pageset state (M-B.12b — the `struct
+/// per_cpu_pages` mirror, mmzone.h:846-863 — the harness copy
+/// precedent: oracle_main.c harness_pcp_init). The FREE-side pcp state
+/// (the D19/D21 transcription — M-B.12a §3.11 resolution 2: "the model
+/// transcribes the commit/drain structure faithfully ... with the
+/// pass-through reduction recorded").
+///
+/// # The boot pageset (the D19 free-side generalization)
+///
+/// high_min = high_max = BOOT_PAGESET_HIGH (0) + batch =
+/// BOOT_PAGESET_BATCH (1) (page_alloc.c:6080-6082) make:
+/// - `nr_pcp_high` (:3352-3382): clamp(high, 0, 0) = 0 → the `!high`
+///   early return 0 (the free_high / ZONE_RECLAIM_ACTIVE / high_min==
+///   high_max branches all UNREACHABLE — recorded);
+/// - the commit's drain gate `pcp->count < high` (count ≥ 1 > 0 =
+///   high — never true);
+/// - `nr_pcp_free` (:3384-3405): the "PCP disabled or boot pageset"
+///   branch (`high < batch` → return 1) — or, under free_high,
+///   `min(count, batch << 5)` — but the drain loop's `pcp->count == 0`
+///   break bounds the net effect to ONE page per record EITHER WAY
+///   (M-B.12a resolution 3 — the free_high/PCPF state is state-only).
+///
+/// → every commit drains EXACTLY the just-committed page immediately:
+/// the pcp lists never hold more than one entry (PCP_LIST_CAP = 1 —
+/// the structural bound) and are EMPTY between records (the alloc
+/// side's D19 pass-through assumption — pcp_refill_pop's "boot-fresh:
+/// the pcp list is EMPTY" — stays valid across W records).
+///
+/// # Recorded type conventions (the frozen widths differ — unobservable)
+///
+/// - `count`/`high`/`high_min`/`high_max`/`batch`: the frozen `int`;
+///   the model's `usize` (the slice's values are ≥ 0 — the drain's
+///   NEGATIVE intermediate lives in the bulk-drain local, i64 — the
+///   frozen `int count` semantics: `count -= nr_pages` can go negative
+///   (:1524 — 1 - (1 << order) ≤ 0 exits the loop)).
+/// - `free_count`: the frozen `short` (i16); the model's `usize` (the
+///   threshold `batch << PCP_BATCH_SCALE_MAX` = 32 bounds the
+///   accumulation — no overflow reachable).
+/// - `expire` (the NUMA field — mmzone.h:854): UNMODELED (the slice is
+///   single-node fake-NUMA — no remote pagesets exist to drain;
+///   CONFIG_NUMA=y in the reference config but the boot facts pin the
+///   single-node topology — the recorded boot-fact class).
+/// - `lock`: single-threaded host model — unmodeled (the trylock always
+///   succeeds — the pcp_spin_trylock/unlock precedent).
+#[derive(Clone, Copy, Debug)]
+pub struct PcpState {
+    /// `count` — the number of pages on the lists (the frozen int —
+    /// the model convention above). The commit adds `1 << order`; the
+    /// drain subtracts `nr_pages` per drained page.
+    pub count: usize,
+    /// `high` — the high watermark (the emptying threshold; nr_pcp_high
+    /// writes it back — the clamp).
+    pub high: usize,
+    /// `high_min` (the boot pageset: 0).
+    pub high_min: usize,
+    /// `high_max` (the boot pageset: 0).
+    pub high_max: usize,
+    /// `batch` — the chunk size (the boot pageset: 1).
+    pub batch: usize,
+    /// `flags` — the PCPF_* bits (u8 — mmzone.h:851).
+    pub flags: u8,
+    /// `alloc_factor` — the batch scaling factor (u8 — mmzone.h:852);
+    /// `>>= 1` per free (:2887). UNOBSERVABLE in the slice: nr_pcp_
+    /// alloc's `high < base_batch` early return (:3314-3315 — the boot
+    /// pageset) fires before the alloc_factor read (:3320-3323) —
+    /// recorded (the D19 alloc-side pass-through unaffected).
+    pub alloc_factor: u8,
+    /// `free_count` — the consecutive free count (the frozen short —
+    /// the model convention above); accumulates `1 << order` per free
+    /// while below `batch << PCP_BATCH_SCALE_MAX` (:2911-2912); feeds
+    /// the free_high condition (:2901-2904) — state-only (resolution
+    /// 3: the drain bounds make the net effect identical).
+    pub free_count: usize,
+    /// `lists[pindex]` — the per-pcp-list block-head pfns (the pcp_list
+    /// linkage — HEAD insert at the commit's list_add :2890; TAIL take
+    /// at the drain's list_last_entry :1519). PCP_LIST_CAP = 1 (the
+    /// structural bound — above).
+    pub lists: [[u64; PCP_LIST_CAP]; NR_PCP_LISTS],
+    /// The per-list lengths (the model representation — the kernel's
+    /// list_head emptiness test analogue).
+    pub lens: [usize; NR_PCP_LISTS],
+}
+
+impl PcpState {
+    /// The boot pageset const-zero-init (the harness_pcp_init copy —
+    /// memset 0 + INIT_LIST_HEAD per list + the boot high/batch).
+    pub const fn new() -> Self {
+        PcpState {
+            count: 0,
+            high: 0,
+            high_min: BOOT_PAGESET_HIGH,
+            high_max: BOOT_PAGESET_HIGH,
+            batch: BOOT_PAGESET_BATCH,
+            flags: 0,
+            alloc_factor: 0,
+            free_count: 0,
+            lists: [[0u64; PCP_LIST_CAP]; NR_PCP_LISTS],
+            lens: [0usize; NR_PCP_LISTS],
+        }
+    }
+
+    /// `list_empty` (the pcp list at `pindex`).
+    pub fn list_empty(&self, pindex: usize) -> bool {
+        self.lens[pindex] == 0
+    }
+}
+
+impl Default for PcpState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// `CAP` — the per-list capacity (const generic — the M-B.11d-d D16
 /// OPEN POINT resolution: the payload instantiates
 /// `BuddyAllocModel<ALLOC_LIST_CAP>` (1024 — the boot-matrix bound);
@@ -305,6 +491,14 @@ pub struct BuddyAllocModel<const CAP: usize> {
     /// than silently passing).
     zone_start: [u64; MAX_NR_ZONES],
     zone_spanned: [u64; MAX_NR_ZONES],
+    /// The per-cpu pageset state (M-B.12b — the free-side pcp: the
+    /// commit/drain transcription; the boot pageset — see [`PcpState`]).
+    /// The alloc side's D19 pass-through (pcp_refill_pop's transient
+    /// buffer) stays stateless — the pcp lists are EMPTY between W
+    /// records (the drain-1-per-commit bound), so the alloc side's
+    /// "boot-fresh: the pcp list is EMPTY" assumption holds across the
+    /// runtime era (the shared-pageset consistency — M-B.12a §3.11).
+    pcp: PcpState,
 }
 
 impl<const CAP: usize> Default for BuddyAllocModel<CAP> {
@@ -327,6 +521,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
             pageblock_lru_count: 0,
             zone_start: [0u64; MAX_NR_ZONES],
             zone_spanned: [0u64; MAX_NR_ZONES],
+            pcp: PcpState::new(),
         }
     }
 
@@ -1669,4 +1864,629 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         // return NULL.
         Ok(None)
     }
+
+    // -------------------------------------------------------------------------
+    // M-B.12b — the runtime free path (the W entry + the chain
+    // transcription; design §3.11 — the D19 free-side generalization).
+    // -------------------------------------------------------------------------
+
+    /// The pcp state accessor (the M-B.12b pins — the pass-through
+    /// structural checks: count == 0 + all lists empty after each W).
+    pub fn pcp(&self) -> &PcpState {
+        &self.pcp
+    }
+
+    /// The zone of `pfn` — the `page_zone` analogue (the memmap's
+    /// zone_idx, set at boot from the zone spans). The model: the zone
+    /// span scan over the bridge-set ranges ([`BuddyAllocModel::
+    /// set_zone_range`] — the boot-verified geometry); the unpopulated
+    /// zones (spanned = 0) contribute nothing (the free model's zone_of
+    /// precedent — free.rs :589-604). Fail-loud outside every span
+    /// ([`AllocError::ZoneOutOfRange`]).
+    fn zone_of(&self, pfn: u64) -> Result<usize, AllocError> {
+        for i in 0..MAX_NR_ZONES {
+            if self.zone_spanned[i] == 0 {
+                continue;
+            }
+            if self.zone_spans_pfn(i, pfn) {
+                return Ok(i);
+            }
+        }
+        Err(AllocError::ZoneOutOfRange)
+    }
+
+    /// `find_buddy_page_pfn` (page_alloc.h:201-214) + `page_is_buddy`
+    /// (:143-163) — the buddy VALIDATION, as a model list scan. The
+    /// kernel locates the buddy by page arithmetic (`page +
+    /// (__buddy_pfn - pfn)` — :205) and validates: PageBuddy (on SOME
+    /// free list) + buddy_order == order + same zone. The model's
+    /// analogue: the list scan over (zone, order, ALL mt) — membership
+    /// IS PageBuddy; the scan at `order` IS the buddy_order check; the
+    /// per-zone scan IS the zone check (a buddy in another zone's list
+    /// is not found — the page_zone_id comparison analogue). The FOUND
+    /// list's mt = the buddy's ACTUAL list = the insertion-time mt —
+    /// the `__del_page_from_free_list` list_del target (:1007 — the
+    /// kernel's removal is position-agnostic via the page's own
+    /// buddy_list linkage; the model's scan finds the list).
+    ///
+    /// The scan order (mt 0..MIGRATE_TYPES) is model-internal: the
+    /// kernel's page arithmetic has no scan; the first-found
+    /// determinism covers the (impossible-in-the-slice) double-listed
+    /// pfn case.
+    fn find_listed(&self, zone: usize, order: u32, pfn: u64) -> Option<usize> {
+        for mt in 0..MIGRATE_TYPES {
+            let n = self.lens[zone][order as usize][mt];
+            for &head in &self.lists[zone][order as usize][mt][..n] {
+                if head == pfn {
+                    return Some(mt);
+                }
+            }
+        }
+        None
+    }
+
+    /// The runtime free entry — the W record's semantics (M-B.12a
+    /// §3.11 resolution 1: `W <pfn> <order>` — free the block at
+    /// `pfn` at the GIVEN order — `__free_pages(page, order)` :5655-5660
+    /// frees at the passed order; the freeing-more-than-allocated leak
+    /// note (:5644-5647) is corpus discipline; non-compound only — the
+    /// compound-tail loop is dead, no compound pages in the slice).
+    ///
+    /// # The chain (frozen cites)
+    ///
+    /// `__free_pages` :5655 → `___free_pages` :5610-5636 (`put_page_
+    /// testzero` — the single drop) → `__free_frozen_pages` :2976-3022
+    /// (the `pcp_allowed_order` gate :2983 — order > 3 direct / ≤ 3
+    /// the pcp path; the mt read + clamp :2998-3007) → EITHER
+    /// `__free_pages_ok` :1607-1614 (direct: prepare → `free_one_page`
+    /// :1569-1605 → `split_large_buddy` :1537-1558) OR
+    /// `free_frozen_page_commit` :2880-2950 (pcp: commit → drain-1 →
+    /// `free_pcppages_bulk` :1486-1534 → `__free_one_page` :953-1041
+    /// per drained page — the mt RE-READ at drain time :1521).
+    ///
+    /// # The reductions (all recorded — the M-B.12a §3.11 analysis)
+    ///
+    /// - The refcount: the W record IS the `put_page_testzero` drop
+    ///   (no refcount state — the single-drop slice; the multi-ref
+    ///   consumers — compound tails, page-cache refs — recorded
+    ///   out-of-slice). The fail-loud check: the pfn must be ALLOCATED
+    ///   — not covered by a free block ([`BuddyAllocModel::
+    ///   pfn_in_free_block`] — the model's PageBuddy analogue;
+    ///   [`AllocError::FreeOnFreePage`] — the double-free case).
+    /// - The compound/head/tail surface (:5611-5635): dead (no
+    ///   compound — THP unset; non-compound high-order PageHead false;
+    ///   the `else if (!head)` tail loop never taken — the single drop
+    ///   reaches `__free_frozen_pages`). The pgalloc_tag calls (:5614/
+    ///   :5624-5626): the config-stub family — recorded.
+    /// - The prepare slice reduction (the config pins verified —
+    ///   M-B.12a §3.11 point 3): see [`BuddyAllocModel::prepare_free`].
+    /// - The mt clamp (:2999-3007): ISOLATE → direct free_one_page
+    ///   (dead — no offlining/hotplug — D20); ≥ PCPTYPES → MOVABLE
+    ///   (dead in slice — the pageblock map holds 0-2: the seed writes
+    ///   MOVABLE; the claim paths write the FALLBACKS 0-2). The
+    ///   slice's map never holds ≥ 3 → the clamp never fires (the
+    ///   dead-branch convention — recorded, not transcribed).
+    /// - The FPI_NOLOCK llist (:3009-3012) + the `free_one_page`
+    ///   trylock-fallback (:3020): dead (single-threaded; FPI_NONE —
+    ///   the trylock always succeeds). Recorded.
+    /// - The pcp pass-through (the D19 free-side generalization —
+    ///   M-B.12a §3.11 resolution 2): the boot pageset makes every
+    ///   commit drain EXACTLY the just-committed page immediately —
+    ///   the commit/drain structure is transcribed faithfully
+    ///   ([`BuddyAllocModel::free_frozen_page_commit`] /
+    ///   [`BuddyAllocModel::free_pcppages_bulk`]) with the reduction
+    ///   recorded; the persistent-state trigger recorded (pageset
+    ///   tuning — no procfs/sysctl in the slice).
+    /// - The vmstat (PGFREE/PGALLOC/NR_FREE_PAGES/NR_FREE_PAGES_BLOCKS/
+    ///   NR_FREE_CMA_PAGES/nr_free_highatomic): unmodeled (the
+    ///   mirror/harness precedent — recorded).
+    /// - The tracepoints (trace_mm_page_free/trace_mm_page_pcpu_drain):
+    ///   unmodeled (no trace infrastructure in the slice — recorded).
+    ///
+    /// # The `lru_marked` parameter (the prepare-clear wiring)
+    ///
+    /// The baseline's prepare clears PAGE_FLAGS_CHECK_AT_PREP (⊇ PG_lru
+    /// — :1432) UNCONDITIONALLY (the harness's real per-pfn flag). The
+    /// model's counter-only page-state table (M-B.11d-b) cannot
+    /// self-condition per-pfn → the CALLER drives the unmark (the
+    /// corpus driver tracks the per-pfn mark state; the payload
+    /// exercise passes false — no marks). A clean corpus passes both
+    /// (the mark/unmark balance — the harness flag clear vs the model
+    /// counter decrement); the fail-loud backstops: [`AllocError::
+    /// LruNotMarked`] (the caller claims a mark the counter lacks) +
+    /// [`AllocError::LruOnFreePage`] (the page entered the buddy while
+    /// marked — impossible here: the FreeOnFreePage check precedes).
+    pub fn free_page(
+        &mut self,
+        pfn: u64,
+        order: u32,
+        lru_marked: bool,
+    ) -> Result<(), AllocError> {
+        // ___free_pages :5610 — the single-drop refcount entry.
+        if self.pfn_in_free_block(pfn) {
+            return Err(AllocError::FreeOnFreePage);
+        }
+        // __free_frozen_pages :2976 — the chain entry.
+        let zone = self.zone_of(pfn)?;
+        if self.pcp_allowed_order(order) {
+            // The order ≤ 3 pcp path (:2983 gate false → the path below;
+            // :2988 prepare BEFORE the commit — the ordering preserved).
+            self.prepare_free(pfn, lru_marked)?;
+            // :2999-3007 — the mt read (the clamp recorded dead — above).
+            let mt = self.get_pfnblock_migratetype(pfn);
+            // :3013-3018 — pcp_spin_trylock (succeeds — single-threaded)
+            // → free_frozen_page_commit.
+            self.free_frozen_page_commit(zone, pfn, order, mt)?;
+        } else {
+            // The order > 3 direct path (:2983-2986): __free_pages_ok
+            // :1607-1614 — prepare (:1613) → free_one_page :1569-1605.
+            // The free_one_page wrapper reductions (the free.rs
+            // memblock_free_pages precedent — :755-762): the FPI_NONE
+            // spin_lock_irqsave (:1573-1581 — single-threaded no-op);
+            // the trylock_free_pages deferred llist (:1584-1598 — never
+            // populated: the FPI_NOLOCK failure path only — dead, D20
+            // deferred_pages family); the PGFREE vmstat (:1604 —
+            // unmodeled) → split_large_buddy :1601.
+            self.prepare_free(pfn, lru_marked)?;
+            self.split_large_buddy(zone, pfn, order)?;
+        }
+        Ok(())
+    }
+
+    /// `__free_pages_prepare` (page_alloc.c:1331-1474) — the runtime
+    /// free path's prepare, ALIVE surface only (the config pins
+    /// verified — M-B.12a §3.11 point 3; the boot-fresh model of
+    /// M-B.11b does NOT apply here — the runtime era has consumer-era
+    /// page state).
+    ///
+    /// The alive surface (the transcription):
+    /// - **PAGE_FLAGS_CHECK_AT_PREP clear** (:1432 — `page->flags.f &=
+    ///   ~PAGE_FLAGS_CHECK_AT_PREP`; the mask covers PG_lru — page-
+    ///   flags.h:1186-1187): the model's analogue = the CONDITIONAL
+    ///   unmark (the `lru_marked` caller knowledge — the free_page doc).
+    ///   The other flags (PG_dirty/PG_writeback/... — the mask spans
+    ///   PAGEFLAGS_MASK): no consumer sets them in the slice (no page
+    ///   cache/anon yet — M-B.13+) → recorded unmodeled.
+    ///
+    /// The recorded-reduction surface:
+    /// - The page_type reset (:1419-1421 — `page->page_type =
+    ///   UINT_MAX`): observationally a no-op in the pfn-list model
+    ///   (M-B.12a §3.11 resolution 4 — the list membership IS the
+    ///   PageBuddy state; the reset on an allocated page changes
+    ///   nothing the model observes) — recorded implicit.
+    /// - `private = 0` (:1433): implicit (the model's lists carry the
+    ///   order via membership — no per-pfn private field; the
+    ///   set_buddy_order-at-insert is the membership side).
+    /// - `is_check_pages_enabled()` static key OFF (:1423-1428 —
+    ///   free_page_is_bad dead; the D9 precedent — the boot-fresh
+    ///   pages passed page_expected_state; the runtime corpus state is
+    ///   hand-derived).
+    /// - The config-stub family (memcg_kmem :1348 / mlocked-unlock
+    ///   :1357-1364 / hwpoison :1365-1369 / anon-mthp :1415-1418 /
+    ///   kasan+poison :1440-1470 / page_table_check :1435 /
+    ///   reset_page_owner :1434 / pgalloc_tag :1436 /
+    ///   debug_check_no_locks :1438-1443): dead per the reference
+    ///   config pins (MEMCG/MEMORY_FAILURE/KASAN/PAGE_OWNER/
+    ///   PAGE_TABLE_CHECK/DEBUG_VM unset; INIT_ON_FREE/PAGE_PFN_ALLOC
+    ///   absent — M-B.12a §3.11 point 3).
+    /// - The VM_BUG_ON_PAGE family (PageTail :1343 / compound-order
+    ///   :1380): the harness no-op precedent (DEBUG_VM unset —
+    ///   recorded); the corpus discipline never violates them.
+    fn prepare_free(
+        &mut self,
+        pfn: u64,
+        lru_marked: bool,
+    ) -> Result<(), AllocError> {
+        if lru_marked {
+            self.unmark_page_lru(pfn)?;
+        }
+        Ok(())
+    }
+
+    /// `order_to_pindex` (page_alloc.c:655-665) — the pcp list index.
+    /// The THP branch (:657-662 — is_pmd_order) is dead (THP unset):
+    /// `(MIGRATE_PCPTYPES * order) + migratetype` = 3*order + mt
+    /// (order ≤ 3, mt ≤ 2 → pindex ≤ 11 < NR_PCP_LISTS = 12).
+    fn order_to_pindex(&self, mt: u8, order: u32) -> usize {
+        let _ = self; // the frozen reads no model state (pure function).
+        (MIGRATE_PCPTYPES as usize) * (order as usize) + (mt as usize)
+    }
+
+    /// `pindex_to_order` (page_alloc.c:667-677) — the inverse. The THP
+    /// branch (:671-674) dead: `pindex / MIGRATE_PCPTYPES`.
+    fn pindex_to_order(&self, pindex: usize) -> usize {
+        let _ = self; // the frozen reads no model state (pure function).
+        pindex / (MIGRATE_PCPTYPES as usize)
+    }
+
+    /// `free_frozen_page_commit` (page_alloc.c:2880-2950) — the pcp
+    /// commit + the drain gate (the D19 free-side pass-through
+    /// transcription — the structure faithful, the reduction recorded).
+    ///
+    /// The boot pageset reduction (the PcpState doc — M-B.12a §3.11
+    /// resolutions 2/3): nr_pcp_high → 0 (the `!high` early return);
+    /// the drain gate `count < high` never true; nr_pcp_free → 1 (the
+    /// "PCP disabled or boot pageset" branch) or, under free_high,
+    /// `min(count, batch << 5)` — the drain loop's `pcp->count == 0`
+    /// break bounds the net effect to ONE page EITHER WAY.
+    fn free_frozen_page_commit(
+        &mut self,
+        zone: usize,
+        pfn: u64,
+        order: u32,
+        mt: u8,
+    ) -> Result<(), AllocError> {
+        // :2887 — alloc_factor >>= 1 (the free-side batch reduction;
+        // unobservable — nr_pcp_alloc's boot-pageset early return
+        // precedes its read — recorded).
+        self.pcp.alloc_factor >>= 1;
+        // :2888 — __count_vm_events(PGFREE, 1 << order): vmstat,
+        // unmodeled (recorded).
+        // :2889-2891 — the commit.
+        let pindex = self.order_to_pindex(mt, order);
+        // list_add (HEAD — :2890):
+        let n = self.pcp.lens[pindex];
+        if n >= PCP_LIST_CAP {
+            return Err(AllocError::ListOverflow);
+        }
+        for i in (0..n).rev() {
+            self.pcp.lists[pindex][i + 1] = self.pcp.lists[pindex][i];
+        }
+        self.pcp.lists[pindex][0] = pfn;
+        self.pcp.lens[pindex] = n + 1;
+        // pcp->count += 1 << order (:2891):
+        self.pcp.count += 1usize << order;
+
+        // :2893-2910 — the batch read + the free_high costly-order
+        // tracking (state-only — resolution 3: the drain bounds make
+        // the net effect identical).
+        let batch = self.pcp.batch;
+        let mut free_high = false;
+        if order != 0 && order <= PAGE_ALLOC_COSTLY_ORDER {
+            free_high = self.pcp.free_count >= (batch + self.pcp.high_min / 2)
+                && (self.pcp.flags & PCPF_PREV_FREE_HIGH_ORDER != 0)
+                && ((self.pcp.flags & PCPF_FREE_HIGH_BATCH == 0)
+                    || self.pcp.count >= batch);
+            self.pcp.flags |= PCPF_PREV_FREE_HIGH_ORDER;
+        } else if self.pcp.flags & PCPF_PREV_FREE_HIGH_ORDER != 0 {
+            self.pcp.flags &= !PCPF_PREV_FREE_HIGH_ORDER;
+        }
+        // :2911-2912 — the free_count accumulation (the threshold
+        // batch << PCP_BATCH_SCALE_MAX = 32).
+        if self.pcp.free_count < (batch << PCP_BATCH_SCALE_MAX) {
+            self.pcp.free_count += 1usize << order;
+        }
+        // :2914-2919 — the FPI_NOLOCK early return: dead (single-
+        // threaded; FPI_NONE — recorded).
+        // :2920-2922 — the drain gate.
+        let high = self.nr_pcp_high(batch, free_high);
+        if self.pcp.count < high {
+            return Ok(());
+        }
+        // :2923-2950 — the drain loop.
+        let mut to_free = self.nr_pcp_free(batch, high, free_high);
+        while to_free > 0 && self.pcp.count > 0 {
+            let to_free_batched = to_free.min(batch);
+            self.free_pcppages_bulk(zone, to_free_batched as i64, pindex)?;
+            to_free -= to_free_batched;
+            if to_free == 0 || self.pcp.count == 0 {
+                break;
+            }
+            // :2933-2949 — pcp_spin_unlock + trylock (succeeds —
+            // single-threaded) + the CPU-migration check (dead —
+            // single-threaded) + the ret=false paths (trylock failure
+            // / migration — dead; recorded). The loop's next iteration
+            // finds the pcp EMPTY (the drain-1 bound — pcp->count == 0
+            // broke above) in the slice; the structure is transcribed.
+        }
+        Ok(())
+    }
+
+    /// `free_pcppages_bulk` (page_alloc.c:1486-1534) — the pcp drain
+    /// (the round-robin list scan + the per-page `__free_one_page`).
+    ///
+    /// The drain calls `__free_one_page` DIRECTLY (:1527 — NOT
+    /// free_one_page/split_large_buddy): order ≤ 3 < pageblock_order
+    /// anyway; the mt is RE-READ at drain time (:1521 — get_pfnblock_
+    /// migratetype; equal to the commit-time mt in the slice —
+    /// single-threaded, no intervening change). The `count` parameter
+    /// is the frozen `int` (the NEGATIVE intermediate `count -=
+    /// nr_pages` — :1524 — is real: 1 - (1 << order) ≤ 0 exits the
+    /// loop — the model's i64 mirrors it; the model convention
+    /// recorded).
+    ///
+    /// The round-robin scan (:1505-1511): `pindex - 1` start + the
+    /// pre-increment wrap — the first probe IS the requested pindex
+    /// (the just-committed list — non-empty under the pass-through →
+    /// found immediately). The infinite-loop guard: count > 0 ⟹
+    /// pcp->count > 0 ⟹ some list non-empty ⟹ found (the frozen
+    /// comment :1494-1497 — the same structure).
+    fn free_pcppages_bulk(
+        &mut self,
+        zone: usize,
+        count: i64,
+        pindex: usize,
+    ) -> Result<(), AllocError> {
+        // :1497 — count = min(pcp->count, count).
+        let mut count = (self.pcp.count as i64).min(count);
+        // :1500 — pindex = pindex - 1 (the frozen int — the i64
+        // mirrors the -1 start; the pre-increment wrap below).
+        let mut pindex = pindex as i64 - 1;
+
+        while count > 0 {
+            // The round-robin list search (:1505-1511).
+            let pi;
+            loop {
+                pindex += 1;
+                if pindex > NR_PCP_LISTS as i64 - 1 {
+                    pindex = 0;
+                }
+                let candidate = pindex as usize;
+                if !self.pcp.list_empty(candidate) {
+                    pi = candidate;
+                    break;
+                }
+            }
+            // :1515-1516 — the order from the FOUND list's pindex.
+            let order = self.pindex_to_order(pi) as u32;
+            let nr_pages = 1usize << order;
+            // The inner do-while (:1517-1530).
+            loop {
+                // list_last_entry (TAIL — :1519) + list_del (:1523):
+                let ln = self.pcp.lens[pi];
+                debug_assert!(ln > 0, "the round-robin found a non-empty list");
+                let page_pfn = self.pcp.lists[pi][ln - 1];
+                self.pcp.lens[pi] = ln - 1;
+                // :1521 — the mt RE-READ at drain time.
+                let mt = self.get_pfnblock_migratetype(page_pfn);
+                // :1524-1525 — count -= nr_pages; pcp->count -=
+                // nr_pages. The pcp->count invariant: the drained
+                // list holds ≥ 1 entry of nr_pages pages; pcp->count
+                // spans ALL lists ≥ this list's entries ≥ nr_pages →
+                // no underflow (the structural bound — recorded).
+                count -= nr_pages as i64;
+                self.pcp.count -= nr_pages;
+                // :1527 — __free_one_page (the merge core — the alloc-
+                // side transcription below; FPI_NONE). The tracepoint
+                // (:1528 — unmodeled, recorded).
+                self.free_one_page(zone, page_pfn, order, mt)?;
+                if count <= 0 || self.pcp.list_empty(pi) {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `nr_pcp_high` (page_alloc.c:3352-3382) — the high watermark
+    /// computation (the clamp write-back + the branches).
+    ///
+    /// The boot pageset reduction: high_min = high_max = 0 → clamp = 0
+    /// → the `!high` early return 0 (:3361-3362) — the ONLY reachable
+    /// path. The frozen tail (the free_high branch :3364-3367; the
+    /// ZONE_RECLAIM_ACTIVE branch :3369-3377 — reclaim unmodeled, D20;
+    /// the high_min == high_max return :3379-3380; the ZONE_BELOW_HIGH
+    /// / count >= high tail :3382+) is UNREACHABLE — recorded (the
+    /// dead-branch convention). The fallback shape = the high_min ==
+    /// high_max return (the boot pageset's identity — documented for
+    /// the impossible case).
+    fn nr_pcp_high(&mut self, batch: usize, free_high: bool) -> usize {
+        let _ = (batch, free_high); // the reachable path reads neither.
+        // :3357-3359 — high = pcp->high = clamp(pcp->high, high_min,
+        // high_max) (the write-back).
+        let high = self
+            .pcp
+            .high
+            .clamp(self.pcp.high_min, self.pcp.high_max);
+        self.pcp.high = high;
+        // :3361-3362 — the boot pageset's path.
+        if high == 0 {
+            return 0;
+        }
+        // UNREACHABLE under the boot pageset (clamp([0,0]) = 0 → the
+        // early return above) — the recorded tail (above).
+        high
+    }
+
+    /// `nr_pcp_free` (page_alloc.c:3384-3405) — the drain target count.
+    ///
+    /// The boot pageset reduction: free_high → `min(count, batch << 5)`
+    /// (:3390-3391 — reachable under consecutive high-order frees);
+    /// else the "PCP disabled or boot pageset" branch (`high < batch` —
+    /// 0 < 1 → return 1 — :3393-3394, the slice's common path). The
+    /// frozen tail (min_nr_free/max_nr_free + the free_count clamp
+    /// :3396-3405) is UNREACHABLE (high = 0 < batch = 1 — the branch
+    /// above returns) — recorded; the fallback shape = min_nr_free
+    /// (documented for the impossible case).
+    fn nr_pcp_free(&mut self, batch: usize, high: usize, free_high: bool) -> usize {
+        // :3390-3391.
+        if free_high {
+            return self.pcp.count.min(batch << PCP_BATCH_SCALE_MAX);
+        }
+        // :3393-3394.
+        if high < batch {
+            return 1;
+        }
+        // UNREACHABLE under the boot pageset (above) — the recorded
+        // tail (above).
+        batch
+    }
+
+    /// `split_large_buddy` (page_alloc.c:1537-1558) — the pageblock-
+    /// order cap + the per-piece mt read + `__free_one_page` (the
+    /// alloc-side merge core). The VM_WARN_ON_ONCE family (:1543-1545
+    /// — alignment/PageBuddy): debug (DEBUG_VM unset — recorded); the
+    /// caller discipline guarantees it (the FreeOnFreePage check —
+    /// PageBuddy; the alignment — corpus discipline).
+    fn split_large_buddy(
+        &mut self,
+        zone: usize,
+        mut pfn: u64,
+        order: u32,
+    ) -> Result<(), AllocError> {
+        // :1541 — the end BEFORE the cap (the frozen order).
+        let end = pfn + (1u64 << order);
+        // :1547-1548 — the pageblock-order cap.
+        let mut order = order;
+        if order > PAGEBLOCK_ORDER {
+            order = PAGEBLOCK_ORDER;
+        }
+        // :1550-1557 — the decomposition (the do-while).
+        loop {
+            let mt = self.get_pfnblock_migratetype(pfn);
+            self.free_one_page(zone, pfn, order, mt)?;
+            pfn += 1u64 << order;
+            if pfn == end {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// `__free_one_page` (page_alloc.c:953-1041) — the merge core
+    /// against the model's OWNED lists (the D21 runtime owner — the
+    /// alloc-side transcription; free.rs's free_one_page is the
+    /// free-model representation — the boot path; the same frozen
+    /// function, the two representations — the model convention: the
+    /// `__` prefix dropped, per the rmqueue_smallest precedent).
+    ///
+    /// # The merge loop (:975-1024)
+    ///
+    /// - `account_freepages` (:973 — the NR_FREE_PAGES /
+    ///   NR_FREE_CMA_PAGES / nr_free_highatomic vmstat): unmodeled
+    ///   (recorded).
+    /// - The VM_BUG_ON family (:967-971): debug-only (recorded).
+    /// - `compaction_capture` (:979 — task_capc NULL — the boot/
+    ///   single-threaded task has no capture control): false (the
+    ///   M-B.11b precedent — recorded).
+    /// - `find_buddy_page_pfn` (:983 — the output buddy_pfn written
+    ///   UNCONDITIONALLY — page_alloc.h:206-207 — BEFORE the
+    ///   validation; the model: the assignment precedes the find_listed
+    ///   check) + page_is_buddy (:143-163 — PageBuddy/order/zone — the
+    ///   model's list scan — [`BuddyAllocModel::find_listed`]).
+    /// - The pageblock-order guard (:987-1000): buddy_mt = the CURRENT
+    ///   pageblock mt (get_pfnblock_migratetype — NOT the list mt —
+    ///   they can differ: the block was inserted at its insertion-time
+    ///   mt; the pageblock mt may have moved via steal/
+    ///   change_pageblock_range); the mergeability gate (migratetype_
+    ///   is_mergeable — mmzone.h:175-178).
+    /// - `page_is_guard` (:1005 — DEBUG_PAGEALLOC unset → false; the
+    ///   clear_page_guard branch dead — recorded).
+    /// - `__del_page_from_free_list` (:1007 — the list_del from the
+    ///   buddy's ACTUAL list = the scan-found mt; the VM_WARN_ONCE
+    ///   mt-mismatch (:864-866 — debug, unmodeled); page_reported
+    ///   (:869-871 — PAGE_REPORTING unset, dead); NR_FREE_PAGES_BLOCKS
+    ///   (:875-876 — vmstat, unmodeled)).
+    /// - `change_pageblock_range` (:1011-1018 — the buddy type match,
+    ///   buddy_mt != migratetype — "an expand() down the line puts the
+    ///   sub-blocks on the right freelists").
+    /// - The combined block (:1021-1023): `combined_pfn = buddy_pfn &
+    ///   pfn`; order++.
+    ///
+    /// # done_merging (:1026-1037)
+    ///
+    /// - `set_buddy_order` (:1027): implicit (the list membership IS
+    ///   the order — recorded).
+    /// - **to_tail** (:1029-1034 — the M-B.12b OBSERVABLE surface):
+    ///   FPI_TO_TAIL unset (FPI_NONE — the boot path passed FPI_TO_TAIL
+    ///   at :1665 — the free model's push_tail was exact THERE);
+    ///   is_shuffle_order — CONFIG_SHUFFLE_PAGE_ALLOC unset → false;
+    ///   `buddy_merge_likely` (:902-917 — the model transcription
+    ///   below). NOTE: the HEAD-vs-TAIL insertion is observable list
+    ///   order — the rmqueue_smallest head selection reads it (the
+    ///   M-B.11c-b list-order contract).
+    /// - `__add_to_free_list` (:1037 — tail ? list_add_tail : list_add
+    ///   — :818-821; the VM_WARN_ONCE mt-mismatch (:812-814 — debug,
+    ///   unmodeled); NR_FREE_PAGES_BLOCKS (:827-828 — vmstat,
+    ///   unmodeled)): push_tail / add_head.
+    /// - `page_reporting_notify_free` (:1040 — PAGE_REPORTING unset,
+    ///   dead — recorded).
+    fn free_one_page(
+        &mut self,
+        zone: usize,
+        pfn: u64,
+        order: u32,
+        mt: u8,
+    ) -> Result<(), AllocError> {
+        let mut pfn = pfn;
+        let mut order = order;
+        let mut buddy_pfn = 0u64; // :958 init (the loop-never-run case).
+        while order < MAX_PAGE_ORDER {
+            // compaction_capture — false (recorded above).
+            // find_buddy_page_pfn — the output written unconditionally.
+            buddy_pfn = pfn ^ (1u64 << order);
+            let found_mt = match self.find_listed(zone, order, buddy_pfn) {
+                Some(m) => m,
+                None => break, // !buddy → done_merging (:984-985).
+            };
+            // The loop-top buddy_mt init (:977) + the pageblock-order
+            // guard (:987-1000).
+            let mut buddy_mt = mt;
+            if order >= PAGEBLOCK_ORDER {
+                buddy_mt = self.get_pfnblock_migratetype(buddy_pfn);
+                if mt != buddy_mt
+                    && !(migratetype_is_mergeable(mt)
+                        && migratetype_is_mergeable(buddy_mt))
+                {
+                    break; // done_merging (:998-999).
+                }
+            }
+            // page_is_guard — false (recorded above).
+            // __del_page_from_free_list — the ACTUAL list (found_mt):
+            self.del_pfn(zone, order as usize, found_mt, buddy_pfn)?;
+            if buddy_mt != mt {
+                // change_pageblock_range (:1011-1018).
+                self.change_pageblock_range(buddy_pfn, order, mt)?;
+            }
+            // The combined block (:1021-1023): combined_pfn =
+            // buddy_pfn & pfn; page = page + (combined_pfn - pfn);
+            // pfn = combined_pfn; order++.
+            let combined_pfn = buddy_pfn & pfn;
+            pfn = combined_pfn;
+            order += 1;
+        }
+        // done_merging (:1026-1037) — the to_tail decision + the insert.
+        let to_tail = self.buddy_merge_likely(zone, pfn, buddy_pfn, order);
+        if to_tail {
+            self.push_tail(zone, order as usize, mt as usize, pfn)?;
+        } else {
+            self.add_head(zone, order as usize, mt as usize, pfn)?;
+        }
+        Ok(())
+    }
+
+    /// `buddy_merge_likely` (page_alloc.c:902-917) — the to_tail
+    /// decision: "if this is less than the 2nd largest possible page,
+    /// check if the buddy of the next-higher order is free. If it is,
+    /// it's possible that pages are being freed that will coalesce
+    /// soon. In case, that is happening, add the free page to the tail
+    /// of the list so it's less likely to be used soon and more likely
+    /// to be merged as a 2-level higher order page".
+    ///
+    /// The model: `order >= MAX_PAGE_ORDER - 1` → false; else
+    /// `higher_pfn = buddy_pfn & pfn`; the check buddy at order+1 =
+    /// `higher_pfn ^ (1 << (order + 1))` — the find_buddy_page_pfn
+    /// analogue = the list scan ([`BuddyAllocModel::find_listed`] —
+    /// the order check rides the list index; the zone check rides the
+    /// per-zone scan; higher_pfn is in the merge chain's zone — the
+    /// combined blocks are same-zone by the merge loop's scan).
+    fn buddy_merge_likely(
+        &self,
+        zone: usize,
+        pfn: u64,
+        buddy_pfn: u64,
+        order: u32,
+    ) -> bool {
+        if order >= MAX_PAGE_ORDER - 1 {
+            return false;
+        }
+        let higher_pfn = buddy_pfn & pfn;
+        let check_pfn = higher_pfn ^ (1u64 << (order + 1));
+        self.find_listed(zone, order + 1, check_pfn).is_some()
+    }
+}
+
+/// `migratetype_is_mergeable` (mmzone.h:175-178 — mt < MIGRATE_PCPTYPES).
+fn migratetype_is_mergeable(mt: u8) -> bool {
+    mt < MIGRATE_PCPTYPES
 }

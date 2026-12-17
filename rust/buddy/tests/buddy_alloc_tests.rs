@@ -18,7 +18,8 @@ use buddy::{
     AllocContext, AllocError, MIGRATE_MOVABLE,
     MIGRATE_RECLAIMABLE, MIGRATE_UNMOVABLE, ZONE_DMA, ZONE_DMA32,
     ZONE_MOVABLE, ZONE_NORMAL, ALLOC_NOFRAGMENT, RmqueueMode,
-    PAGE_ALLOC_COSTLY_ORDER, PAGEBLOCK_MAP_CAP,
+    PAGE_ALLOC_COSTLY_ORDER, PAGEBLOCK_MAP_CAP, MAX_NR_ZONES,
+    NR_PAGE_ORDERS, MIGRATE_TYPES,
 };
 
 /// The host-test instantiation (the M-B.11d-d const-generic CAP —
@@ -1548,4 +1549,405 @@ fn del_pfn_isolated_per_cell() {
     m.del_pfn(Z, 0, MT_U, 50).unwrap();
     assert_eq!(m.len(Z, 0, MT_U), 0);
     assert_eq!(m.list(Z, 1, MT_M), &[50]);
+}
+
+// ===========================================================================
+// M-B.12b — the runtime free path (the W entry) pins.
+//
+// HAND DERIVATIONS (the frozen cites: ___free_pages page_alloc.c:5610-
+// 5636 — the single drop; __free_frozen_pages :2976-3022 — the pcp
+// gate + the mt clamp; __free_pages_prepare :1331-1474 — the alive
+// surface; free_frozen_page_commit :2880-2950; free_pcppages_bulk
+// :1486-1534; nr_pcp_high/nr_pcp_free + nr_pcp_alloc :3303-3405 (the
+// alloc_factor unobservable); order_to_pindex :655-665 /
+// pindex_to_order :667-677 (THP dead — 3*order+mt); free_one_page
+// :1569-1605; split_large_buddy :1537-1558; __free_one_page :953-1041
+// — the merge core; buddy_merge_likely :902-917 — the to_tail
+// decision; find_buddy_page_pfn page_alloc.h:201-214 + page_is_buddy
+// :143-163; the BOOT_PAGESET :6080-6082 — the D19 free-side
+// pass-through). The layout: zone Z span [0, 4096); pageblock 1 =
+// [512, 1024) the working pageblock (seeded per pin).
+// ===========================================================================
+
+/// The M-B.12b pin model: zone Z span [0, 4096) (the W pfns must be
+/// inside — zone_of; the unpopulated-zone default fails every lookup).
+fn runtime_model() -> BuddyAllocModel {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    m
+}
+
+/// Seed pageblock 1 ([512, 1024)) with `mt` (the memmap-walk product —
+/// the bridge seeds MOVABLE; the pins vary per derivation).
+fn seed_pb1(m: &mut BuddyAllocModel, mt: u8) {
+    m.seed_pageblock_mt(512, mt).unwrap();
+}
+
+/// The pcp pass-through invariant (M-B.12a §3.11 resolution 2): count
+/// == 0 + ALL lists empty after a W record (the drain-1-per-commit
+/// bound — the lists never hold more than the just-committed page).
+fn assert_pcp_drained(m: &BuddyAllocModel) {
+    let p = m.pcp();
+    assert_eq!(p.count, 0, "the pcp pass-through: count returns to 0");
+    for i in 0..p.lists.len() {
+        assert!(p.list_empty(i), "pcp list {i} non-empty after W");
+    }
+}
+
+/// Σ listed pages (the D16 conservation observable — the free model's
+/// step-4 walk analogue; MAX_NR_ZONES × NR_PAGE_ORDERS × MIGRATE_TYPES).
+fn listed_total(m: &BuddyAllocModel) -> usize {
+    let mut sum = 0;
+    for z in 0..MAX_NR_ZONES {
+        for o in 0..NR_PAGE_ORDERS {
+            for mt in 0..MIGRATE_TYPES {
+                sum += m.len(z, o, mt) * (1usize << o);
+            }
+        }
+    }
+    sum
+}
+
+// --- P1: the basic o0 free (pcp path) — no buddy → HEAD insert. ---
+
+#[test]
+fn runtime_free_o0_no_buddy_head_insert() {
+    let mut m = runtime_model();
+    seed_pb1(&mut m, MIGRATE_MOVABLE);
+    // W(600, 0): pcp path (order 0 ≤ 3). Commit: pindex = 3*0+1 = 1;
+    // count += 1; free_count += 1 (order 0 → the else branch — the
+    // PREV flag untouched). nr_pcp_high → 0 (!high); nr_pcp_free → 1
+    // (high < batch). Drain: bulk(1, pindex 1) → round-robin finds
+    // list 1 → order = 1/3 = 0 → take 600 → mt re-read = MOVABLE →
+    // __free_one_page(600, 0, MOVABLE): buddy 601 — o0 empty → break;
+    // to_tail: higher = 601 & 600 = 600; check 600^2 = 602 at o1 —
+    // empty → FALSE → add_head.
+    m.free_page(600, 0, false).unwrap();
+    assert_eq!(m.list(Z, 0, MT_M), &[600]);
+    assert_pcp_drained(&m);
+    assert_eq!(m.pcp().free_count, 1);
+    assert_eq!(m.pcp().flags, 0, "order 0 — the PREV flag untouched");
+    assert_eq!(m.pcp().alloc_factor, 0, "0 >> 1 = 0");
+}
+
+// --- P2: the o0 free WITH an o0 buddy → the merge to o1. ---
+
+#[test]
+fn runtime_free_o0_buddy_merge() {
+    let mut m = runtime_model();
+    seed_pb1(&mut m, MIGRATE_MOVABLE);
+    // The buddy of 600 at order 0 = 601 — listed o0/MT_M.
+    m.push_tail(Z, 0, MT_M, 601).unwrap();
+    // W(600, 0): drain → __free_one_page(600, 0, MOVABLE): buddy 601
+    // found (order 0 < 9 → buddy_mt = mt — no pageblock guard);
+    // del_pfn(o0, 601); combined = 601 & 600 = 600; order 1. Loop:
+    // buddy 602 at o1 — empty → break. to_tail: higher = 602 & 600 =
+    // 600; check 600^4 = 604 at o2 — empty → FALSE → add_head(o1,
+    // 600).
+    m.free_page(600, 0, false).unwrap();
+    assert_eq!(m.list(Z, 1, MT_M), &[600]);
+    assert_eq!(m.len(Z, 0, MT_M), 0, "the buddy merged away");
+    assert_pcp_drained(&m);
+}
+
+// --- P3: buddy_merge_likely TRUE → the TAIL insert (observable). ---
+
+#[test]
+fn runtime_free_buddy_merge_likely_tail() {
+    let mut m = runtime_model();
+    seed_pb1(&mut m, MIGRATE_MOVABLE);
+    // o0 = [601] (the buddy); o1 = [700] (a distinct block — the
+    // head-vs-tail observable); o2 = [604] (the next-higher-order
+    // buddy of the combined block).
+    m.push_tail(Z, 0, MT_M, 601).unwrap();
+    m.push_tail(Z, 1, MT_M, 700).unwrap();
+    m.push_tail(Z, 2, MT_M, 604).unwrap();
+    // W(600, 0): merge 600+601 → o1 @ 600; loop: buddy 602 at o1 =
+    // [700] — not found → break. to_tail: order 1 < 9; higher = 602 &
+    // 600 = 600; check = 600 ^ (1<<2) = 604 at o2 — FOUND → TRUE →
+    // push_tail (the "less likely to be used soon" path — :893-900).
+    m.free_page(600, 0, false).unwrap();
+    // The TAIL insert: 700 stays head, 600 appended.
+    assert_eq!(m.list(Z, 1, MT_M), &[700, 600]);
+    assert_pcp_drained(&m);
+}
+
+// --- P4: buddy_merge_likely FALSE → the HEAD insert (observable). ---
+
+#[test]
+fn runtime_free_buddy_merge_likely_head() {
+    let mut m = runtime_model();
+    seed_pb1(&mut m, MIGRATE_MOVABLE);
+    // As P3 but o2 EMPTY (no next-higher-order buddy).
+    m.push_tail(Z, 0, MT_M, 601).unwrap();
+    m.push_tail(Z, 1, MT_M, 700).unwrap();
+    // W(600, 0): merge → o1 @ 600; to_tail: check 604 at o2 — empty
+    // → FALSE → add_head (list_add — :821).
+    m.free_page(600, 0, false).unwrap();
+    // The HEAD insert: 600 precedes 700.
+    assert_eq!(m.list(Z, 1, MT_M), &[600, 700]);
+    assert_pcp_drained(&m);
+}
+
+// --- P5: the direct path (order > 3) — no buddy → o4 HEAD. ---
+
+#[test]
+fn runtime_free_direct_o4_no_buddy() {
+    let mut m = runtime_model();
+    seed_pb1(&mut m, MIGRATE_MOVABLE);
+    // W(512, 4): pcp_allowed_order(4) = false → the direct path
+    // (__free_pages_ok :1607 — prepare → free_one_page wrapper (the
+    // reductions recorded) → split_large_buddy :1537). end = 512+16 =
+    // 528; order 4 ≤ 9 → one piece: mt = pb1 = MOVABLE;
+    // __free_one_page(512, 4, MOVABLE): buddy 512^16 = 528 — o4 empty
+    // → break; to_tail: higher = 528 & 512 = 512; check 512^32 = 544
+    // at o5 — empty → FALSE → add_head(o4, 512).
+    m.free_page(512, 4, false).unwrap();
+    assert_eq!(m.list(Z, 4, MT_M), &[512]);
+    // The direct path bypasses the pcp (count stays 0 — untouched).
+    assert_pcp_drained(&m);
+    assert_eq!(m.pcp().free_count, 0, "the direct path — no commit");
+}
+
+// --- P6: the direct path WITH an o4 buddy → the merge to o5. ---
+
+#[test]
+fn runtime_free_direct_o4_merge() {
+    let mut m = runtime_model();
+    seed_pb1(&mut m, MIGRATE_MOVABLE);
+    m.push_tail(Z, 4, MT_M, 528).unwrap();
+    // W(512, 4): split → one piece (512, order 4): buddy 528 found
+    // (order 4 < 9 → buddy_mt = mt); del_pfn(o4, 528); combined =
+    // 528 & 512 = 512; order 5. Loop: buddy 512^32 = 544 at o5 —
+    // empty → break. to_tail: higher = 544 & 512 = 512; check 512^64
+    // = 576 at o6 — empty → FALSE → add_head(o5, 512).
+    m.free_page(512, 4, false).unwrap();
+    assert_eq!(m.list(Z, 5, MT_M), &[512]);
+    assert_eq!(m.len(Z, 4, MT_M), 0, "the buddy merged away");
+}
+
+// --- P7: split_large_buddy's pageblock cap (order 10 → two o9
+// pieces → the cross-piece merge to o10). ---
+
+#[test]
+fn runtime_free_split_pageblock_cap_o10() {
+    let mut m = runtime_model();
+    // Pageblocks 2 ([1024,1536)) + 3 ([1536,2048)) — MOVABLE.
+    m.seed_pageblock_mt(1024, MIGRATE_MOVABLE).unwrap();
+    m.seed_pageblock_mt(1536, MIGRATE_MOVABLE).unwrap();
+    // W(1024, 10): direct; end = 1024+1024 = 2048; order 10 > 9 → cap
+    // 9. Piece 1 [1024,1536): mt = pb2 = MOVABLE; buddy = 1024 ^ 512
+    // = 1536 — o9 empty → break; to_tail: order 9 >= 9 → FALSE
+    // (short-circuit); add_head(o9, 1024). Piece 2 [1536,2048): mt =
+    // pb3 = MOVABLE; buddy = 1536 ^ 512 = 1024 — FOUND (o9 = [1024]);
+    // the guard: order 9 >= 9 → buddy_mt = get_pfnblock_migratetype
+    // (1024) = pb2 = MOVABLE == mt → no break; del_pfn(o9, 1024);
+    // combined = 1024 & 1536 = 1024; order 10 → the loop exits;
+    // to_tail FALSE; add_head(o10, 1024).
+    m.free_page(1024, 10, false).unwrap();
+    assert_eq!(m.list(Z, 10, MT_M), &[1024]);
+    assert_eq!(m.len(Z, 9, MT_M), 0, "the pieces merged to o10");
+    assert_pcp_drained(&m);
+}
+
+// --- P8a: the LRU wiring — mark → W(marked) → the counter decrements. ---
+
+#[test]
+fn runtime_free_lru_marked_unmarks() {
+    let mut m = runtime_model();
+    seed_pb1(&mut m, MIGRATE_MOVABLE);
+    // The consumer-era mark (the X-record analogue — folio_add_lru).
+    m.mark_page_lru(600).unwrap();
+    // W(600, 0, true): prepare's PAGE_FLAGS_CHECK_AT_PREP clear (⊇
+    // PG_lru — :1432) → the model's conditional unmark: the counter
+    // pb1 1 → 0 (the pfn_in_free_block scan passes — 600 not free).
+    m.free_page(600, 0, true).unwrap();
+    assert_eq!(m.list(Z, 0, MT_M), &[600]);
+    // The counter observable: prep_move's num_movable (the slice's
+    // page_has_movable_ops-always-false reduction — the count IS the
+    // PageLRU pages) = 0 (the unmark landed).
+    let (_, num_free, num_movable) =
+        m.prep_move_freepages_block(Z, 600).unwrap();
+    assert_eq!(num_free, 1, "the o0 block @600");
+    assert_eq!(num_movable, 0, "the mark was cleared at free");
+}
+
+// --- P8b: W(marked) without the mark → LruNotMarked fail-loud. ---
+
+#[test]
+fn runtime_free_lru_unmarked_fail_loud() {
+    let mut m = runtime_model();
+    seed_pb1(&mut m, MIGRATE_MOVABLE);
+    // No mark — the caller claims one → the counter-only table's
+    // detectable case (pb1 counter 0) → fail-loud.
+    assert_eq!(
+        m.free_page(600, 0, true),
+        Err(AllocError::LruNotMarked)
+    );
+    // The state untouched by the failure (the prepare precedes the
+    // commit — no list mutation).
+    assert_eq!(m.len(Z, 0, MT_M), 0);
+    assert_pcp_drained(&m);
+}
+
+// --- P9: the double-free fail-loud (FreeOnFreePage). ---
+
+#[test]
+fn runtime_free_on_free_page_fail_loud() {
+    let mut m = runtime_model();
+    seed_pb1(&mut m, MIGRATE_MOVABLE);
+    // The o1 block @600 covers [600, 604).
+    m.push_tail(Z, 1, MT_M, 600).unwrap();
+    // The INTERIOR pfn (601) and the HEAD (600) — both covered →
+    // the put_page_testzero analogue (the refcount-0 page never
+    // reaches the free path) → fail-loud.
+    assert_eq!(
+        m.free_page(601, 0, false),
+        Err(AllocError::FreeOnFreePage)
+    );
+    assert_eq!(
+        m.free_page(600, 0, false),
+        Err(AllocError::FreeOnFreePage)
+    );
+    // The state untouched.
+    assert_eq!(m.list(Z, 1, MT_M), &[600]);
+}
+
+// --- P10: the zone lookup fail-loud (ZoneOutOfRange). ---
+
+#[test]
+fn runtime_free_zone_out_of_range() {
+    let mut m = runtime_model();
+    seed_pb1(&mut m, MIGRATE_MOVABLE);
+    // 5000 ≥ 4096 (the span end) → no zone.
+    assert_eq!(
+        m.free_page(5000, 0, false),
+        Err(AllocError::ZoneOutOfRange)
+    );
+    // The unpopulated-zone default (no set_zone_range) → every
+    // lookup fails (the free model's zone_of precedent).
+    let mut empty = BuddyAllocModel::new();
+    assert_eq!(
+        empty.free_page(600, 0, false),
+        Err(AllocError::ZoneOutOfRange)
+    );
+}
+
+// --- P11: the free_high state-only landing (M-B.12a resolution 3 —
+// the drain-1 bound under consecutive high-order frees). ---
+
+#[test]
+fn runtime_free_free_high_state_only() {
+    let mut m = runtime_model();
+    seed_pb1(&mut m, MIGRATE_MOVABLE);
+    // W(600, 1): order 1 ∈ 1..=3 → the free_high computation:
+    // free_count(0) >= batch(1) + high_min/2(0) = 1? NO → free_high
+    // false; flags |= PREV. free_count += 2 → 2. to_free = 1 (high <
+    // batch). Drain 1 → __free_one_page(600, 1, MOVABLE): buddy 602 —
+    // o1 empty → break; to_tail: check 604 at o2 — empty → FALSE →
+    // add_head(o1, 600).
+    m.free_page(600, 1, false).unwrap();
+    assert_eq!(m.list(Z, 1, MT_M), &[600]);
+    // W(608, 1): free_high = free_count(2) >= 1 ✓ && PREV ✓ &&
+    // !FREE_HIGH_BATCH ✓ → TRUE. to_free = min(count 2, 32) = 2 —
+    // BUT: batched = min(2, batch 1) = 1 → bulk drains ONE page
+    // (608 — the just-committed); to_free -= 1 → 1; pcp->count == 0
+    // → BREAK (the resolution-3 bound: the net effect identical —
+    // ONE page to buddy regardless of the flags).
+    m.free_page(608, 1, false).unwrap();
+    // 608: buddy 610 — o1 = [600] — not found → break; to_tail:
+    // higher = 610 & 608 = 608; check 608^4 = 612 at o2 — empty →
+    // FALSE → add_head(o1, 608) → [608, 600].
+    assert_eq!(m.list(Z, 1, MT_M), &[608, 600]);
+    assert_pcp_drained(&m);
+    // The state-only fields: free_count 2+2 = 4; PREV set (BIT(0) —
+    // mmzone.h:843); FREE_HIGH_BATCH never (the cache-info setup —
+    // out of slice); alloc_factor 0 >> 1 >> 1 = 0.
+    assert_eq!(m.pcp().free_count, 4);
+    assert_eq!(m.pcp().flags, 0b1, "PCPF_PREV_FREE_HIGH_ORDER");
+    assert_eq!(m.pcp().alloc_factor, 0);
+}
+
+// --- P12: the conservation across a W sequence (Σ listed += Σ 2^order). ---
+
+#[test]
+fn runtime_free_conservation_sequence() {
+    let mut m = runtime_model();
+    seed_pb1(&mut m, MIGRATE_MOVABLE);
+    // The seed: o3 @704 (8 pages — [704, 712)).
+    m.push_tail(Z, 3, MT_M, 704).unwrap();
+    let before = listed_total(&m);
+    assert_eq!(before, 8);
+    // W(600, 0) → o0 = [600] (+1): buddy 601 — none; to_tail check
+    // 602 at o1 — none → FALSE → add_head.
+    m.free_page(600, 0, false).unwrap();
+    // W(620, 2) → o2 = [620] (+4): pcp (pindex 7); free_high false
+    // (PREV unset — the order-0 record left it unset); drain 1 →
+    // buddy 616 — none; to_tail check 608 at o3 = [704] — not found
+    // → FALSE → add_head.
+    m.free_page(620, 2, false).unwrap();
+    // W(750, 1) → o1 = [750] (+2): free_high TRUE (free_count 5 ≥ 1
+    // && PREV set) → to_free = 2 — the drain-1 bound (count == 0
+    // break); buddy 748 — none; to_tail check 744 at o2 = [620] —
+    // not found → FALSE → add_head.
+    m.free_page(750, 1, false).unwrap();
+    // Σ listed = 8 + 1 + 4 + 2 = 15 (the freed blocks returned —
+    // the merge never lost a page).
+    assert_eq!(listed_total(&m), 15);
+    assert_pcp_drained(&m);
+    assert_eq!(m.pcp().free_count, 1 + 4 + 2);
+}
+
+// --- P13: the cross-mt merge + change_pageblock_range (the buddy
+// type match — :1011-1018). ---
+
+#[test]
+fn runtime_free_cross_mt_change_pageblock_range() {
+    let mut m = runtime_model();
+    // pb2 = UNMOVABLE; pb3 = MOVABLE; pb4 = MOVABLE.
+    m.seed_pageblock_mt(1024, MIGRATE_UNMOVABLE).unwrap();
+    m.seed_pageblock_mt(1536, MIGRATE_MOVABLE).unwrap();
+    m.seed_pageblock_mt(2048, MIGRATE_MOVABLE).unwrap();
+    // The o9/MT_U block @1024 (pb2's range — [1024, 1536)).
+    m.push_tail(Z, 9, MT_U, 1024).unwrap();
+    // W(1536, 10): direct; end = 1536+1024 = 2560; cap 9.
+    // Piece 1 [1536,2048): mt = pb3 = MOVABLE; buddy = 1536 ^ 512 =
+    // 1024 — FOUND in o9/MT_U (found_mt = MT_U); the guard: order 9
+    // >= 9 → buddy_mt = get_pfnblock_migratetype(1024) = pb2 =
+    // UNMOVABLE; mt(M) != buddy_mt(U) BUT both mergeable (< PCPTYPES)
+    // → NO break; del_pfn(o9, MT_U, 1024); buddy_mt(U) != mt(M) →
+    // change_pageblock_range(1024, 9, MOVABLE) → pb2 = MOVABLE;
+    // combined = 1024 & 1536 = 1024; order 10 → exit; to_tail FALSE →
+    // add_head(o10, MOVABLE, 1024).
+    // Piece 2 [2048,2560): mt = pb4 = MOVABLE; buddy = 2048 ^ 512 =
+    // 2560 — o9 empty → break; to_tail FALSE → add_head(o9, MOVABLE,
+    // 2048).
+    m.free_page(1536, 10, false).unwrap();
+    assert_eq!(m.list(Z, 10, MT_M), &[1024], "the combined o10 block");
+    assert_eq!(m.list(Z, 9, MT_M), &[2048], "piece 2 — MOVABLE list");
+    assert_eq!(m.len(Z, 9, MT_U), 0, "the buddy left the MT_U list");
+    // change_pageblock_range observable: pb2's mt MOVED (U → M).
+    assert_eq!(
+        m.get_pfnblock_migratetype(1024),
+        MIGRATE_MOVABLE,
+        "the buddy type match moved pb2"
+    );
+    assert_pcp_drained(&m);
+}
+
+// --- P14: the D21 runtime-owner loop — W returns a block the alloc
+// side can re-allocate. ---
+
+#[test]
+fn runtime_free_realloc_loop() {
+    let mut m = runtime_model();
+    seed_pb1(&mut m, MIGRATE_MOVABLE);
+    // W(600, 0) → o0 = [600] (P1's derivation).
+    m.free_page(600, 0, false).unwrap();
+    assert_eq!(m.list(Z, 0, MT_M), &[600]);
+    // The alloc side: rmqueue_smallest(o0) → the o0 HEAD = 600
+    // (page_del_and_expand at order 0 — no expand).
+    let page = m.rmqueue_smallest(Z, 0, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(page, Some(600), "the freed block re-allocates");
+    assert_eq!(m.len(Z, 0, MT_M), 0);
 }

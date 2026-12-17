@@ -952,6 +952,9 @@ fn panic_model_buddy_alloc_sink_fail(err: buddy::AllocError) -> ! {
             buddy::AllocError::LruCounterOverflow => {
                 co.bytes(b"LRU counter overflow\n");
             }
+            buddy::AllocError::FreeOnFreePage => {
+                co.bytes(b"free of an already-free page\n");
+            }
         }
     });
     loop {
