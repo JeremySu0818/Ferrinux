@@ -10,8 +10,11 @@
 // Behavior:
 //   - prints a fixed banner and `uname` fields via raw syscalls
 //   - orderly guest shutdown: iopl(3) + QEMU isa-debug-exit (port 0x501,
-//     value 0x31 -> QEMU exit code 0x62 = 98); fallback: reboot(POWER_OFF)
+//     value 0x31 -> QEMU exit code (0x31<<1)|1 = 99, empirically verified
+//     on qemu-system-x86_64 11.1.4); fallback: reboot(POWER_OFF)
 //     (QEMU -no-reboot then exits); last resort: hlt loop (harness timeout)
+//   - UART drain (LSR THRE|TEMT + bounded pause spin) before exiting so the
+//     final console write is not truncated by the QEMU exit
 //
 // Syscall numbers verified 2026-12-17 against pinned baseline v7.3.9
 // arch/x86/entry/syscalls/syscall_64.tbl: write=1, uname=63, reboot=169,
@@ -127,7 +130,10 @@ fn report_uname() {
 // ---------------------------------------------------------------------------
 
 const ISA_DEBUG_EXIT_PORT: u16 = 0x501;
-const ISA_DEBUG_EXIT_VALUE: u8 = 0x31; // QEMU exits with (value << 1) = 98
+// QEMU isa-debug-exit semantics (empirically verified 2026-12-17 on
+// qemu-system-x86_64 11.1.4 with two probe values): guest exit code is
+// (value << 1) | 1. 0x31 -> 99.
+const ISA_DEBUG_EXIT_VALUE: u8 = 0x31;
 
 // Verified 2026-12-17 against baseline include/uapi/linux/reboot.h (v7.3.9):
 const LINUX_REBOOT_MAGIC1: u64 = 0xfee1_dead;
@@ -144,9 +150,44 @@ fn halt_forever() -> ! {
     }
 }
 
+// COM1 16550 registers (baseline: arch/x86/include/uapi/asm/io.h era constants;
+// standard PC UART layout).
+const COM1_LSR: u16 = 0x3fd;
+const LSR_THRE: u8 = 0x20; // transmitter holding register empty
+const LSR_TEMT: u8 = 0x40; // transmitter (shift register) empty
+
+// Wait until the emulated UART has handed every byte to the chardev backend
+// before requesting QEMU exit — otherwise the tail of the final console write
+// can be truncated by the exit (observed 2026-12-17, golden capture).
+// Bounded spin: never hang the guest even if no UART is present.
+fn uart_drain() {
+    unsafe {
+        let mut spins: u64 = 0;
+        loop {
+            let lsr: u8;
+            asm!("in al, dx", in("dx") COM1_LSR, out("al") lsr,
+                 options(nostack, preserves_flags));
+            if lsr & (LSR_THRE | LSR_TEMT) == (LSR_THRE | LSR_TEMT) {
+                break;
+            }
+            spins += 1;
+            if spins > 50_000_000 {
+                break;
+            }
+        }
+        // Small extra drain for chardev-level buffering.
+        let mut i: u64 = 0;
+        while i < 1_000_000 {
+            asm!("pause", options(nostack, preserves_flags));
+            i += 1;
+        }
+    }
+}
+
 fn shutdown() -> ! {
     // Grant raw port I/O privilege (we are PID 1, root).
     unsafe { syscall1(SYS_IOPL, 3) };
+    uart_drain();
     unsafe {
         let port: u16 = ISA_DEBUG_EXIT_PORT;
         let val: u16 = ISA_DEBUG_EXIT_VALUE as u16;

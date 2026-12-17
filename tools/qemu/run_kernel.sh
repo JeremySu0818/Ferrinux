@@ -14,14 +14,15 @@
 # Defaults (fixed for reproducibility — change only via explicit flags):
 #   machine q35, cpu qemu64, memory 2048, smp 4, timeout 180s
 #   append: "console=ttyS0 panic=-1 quiet"
-#   devices: isa-debug-exit at 0x501 (guest orderly-shutdown exit code 98)
+#   devices: isa-debug-exit at 0x501 (guest orderly-shutdown exit code 99)
 #
 # Exit codes (harness verdict):
-#   0   guest requested orderly shutdown (qemu exit 98) -> RAN-TO-END
+#   0   guest requested orderly shutdown (qemu exit 99 = (0x31<<1)|1 from
+#       isa-debug-exit value 0x31; mapping empirically verified) -> RAN-TO-END
 #   1   harness usage/environment error
 #   2   qemu failed to start
 #   3   guest timeout
-#   4   guest exited abnormally (qemu exit != 98)
+#   4   guest exited abnormally (qemu exit != 99, or completion marker absent)
 #
 # Serial log: /home/jeremy/ferrinux-ref/qemu-logs/<tag>-<stamp>.log
 set -eu
@@ -74,7 +75,7 @@ timeout --signal=TERM "$TIMEOUT" qemu-system-x86_64 \
     -m "$MEM" \
     -smp "$SMP" \
     -kernel "$KERNEL" \
-    -initramfs "$INITRAMFS" \
+    -initrd "$INITRAMFS" \
     -append "$APPEND" \
     -device isa-debug-exit,iobase=0x501,iosize=0x04 \
     -nographic \
@@ -105,9 +106,13 @@ case "$QRC" in
         echo "[run_kernel] VERDICT: AMBIGUOUS (qemu exit 0 without completion marker)"
         exit 4
         ;;
-    98)
-        echo "[run_kernel] VERDICT: RAN-TO-END (isa-debug-exit)"
-        exit 0
+    99)
+        if grep -q "FERRINUX-INIT: done, requesting orderly shutdown" "$LOG"; then
+            echo "[run_kernel] VERDICT: RAN-TO-END (isa-debug-exit)"
+            exit 0
+        fi
+        echo "[run_kernel] VERDICT: AMBIGUOUS (qemu exit 99 without completion marker)"
+        exit 4
         ;;
     124)
         echo "[run_kernel] VERDICT: TIMEOUT after ${TIMEOUT}s"
