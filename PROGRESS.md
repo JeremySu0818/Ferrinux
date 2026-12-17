@@ -1082,10 +1082,25 @@
     paths via the IS_ENABLED pin set); the dump record families (K/L/
     N/H/R/O/V/Q). Decomposition: d.1 (the harness infrastructure +
     the init-chain consumption-profile family — the anchor), d.2 (the
-    alloc/free families), d.3 (the stress + edge corpus). The harness
-    BUILD PENDING (d.1 — the next dependency-ready task).
-    NEXT: M-B.13d.1 — the oracle harness infrastructure + the
-    init-chain family (design §3.14 d.1).
+    alloc/free families), d.3 (the stress + edge corpus). d.1
+    EXTRACTION LAYER LANDED 2026-12-17 (tools/oracle/slub-init/
+    generate_oracle.py): the 34-fragment init-chain set extracted
+    verbatim (anchor + brace-balance; provenance out/provenance.json;
+    the IS_ENABLED pin CONFIG_MEMCG/SLAB_BUCKETS/SLAB_OBJ_EXT/SLUB_
+    TINY=0 + ZONE_DMA=1 vs the reference .config). CORRECTION:
+    CONFIG_SLUB_DEBUG=y (NOT unset as earlier recorded) — the mirror
+    was ALREADY correct (slab.rs tracks nr_slabs/total_objects via the
+    ACTIVE inc_slabs_node/dec_slabs_node slub.c:1711-1723 — now
+    EXTRACTED, occurrence 0; cache.rs: __slub_debug_enabled=false,
+    SLUB_DEBUG_ON unset). The SLUB_DEBUG branches in the extracted fns
+    are runtime-inert for the default caches (no SLAB_POISON/RED_ZONE/
+    STORE_USER; n->full empty during init; init_object no-op) → the
+    geometry is unchanged (verified §3.14).
+    NEXT: M-B.13d.1 harness (oracle_main.c — the macro/struct-slab/
+    per-cpu/lock/list/vmstat/gfp stubs + the FIFO buddy backend + the
+    SLUB_DEBUG=y modeling + the scenario runner + the K/L/N/H/R/O/V/Q
+    dump) + the Rust mirror dump emission + scenarios.txt + run.sh +
+    the first INIT-family DIFF-PASS (design §3.14 d.1).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -4388,6 +4403,30 @@ of size/config, hand-derivation-pinnable):
    families; d.3 the stress + edge corpus); the 10 open items (resolve
    per subunit — recorded, NOT user questions). The harness BUILD is
    the next dependency-ready task (d.1).
+- **M-B.13d.1 — the SLUB oracle fragment extractor (d.1 extraction
+   layer)**: `tools/oracle/slub-init/generate_oracle.py` LANDED +
+   VERIFIED — the 34-fragment init-chain set extracted verbatim from
+   the FROZEN tree (anchor + brace-balance; `out/provenance.json`
+   records each fragment's source line range + sha256; the IS_ENABLED
+   pin set CONFIG_MEMCG/SLAB_BUCKETS/SLAB_OBJ_EXT/SLUB_TINY=0 +
+   ZONE_DMA=1 asserted against the reference .config). **MATERIAL
+   CORRECTION**: the reference config is CONFIG_SLUB_DEBUG=**y** (NOT
+   unset as earlier recorded — verified directly against the .config).
+   The Rust mirror was ALREADY correct: `slab.rs` tracks
+   `nr_slabs`/`total_objects` actively via the ACTIVE
+   `inc_slabs_node`/`dec_slabs_node` (slub.c:1711-1723 — now EXTRACTED,
+   occurrence 0; the single-line-signature anchors match ONLY the
+   active versions, not the multi-line #else stubs at 2068-2072), and
+   `cache.rs` models `__slub_debug_enabled=false` (SLUB_DEBUG_ON
+   unset). Verified the SLUB_DEBUG branches of the extracted fns are
+   runtime-inert for the default caches: the `calculate_sizes` branches
+   are gated by SLAB_POISON/RED_ZONE/STORE_USER (unset → geometry
+   unchanged; only the `__OBJECT_POISON` clear runs), `bootstrap`
+   iterates `n->full` (empty during init), `early_kmem_cache_node_
+   alloc`'s `init_object` is a no-op (no RED_ZONE/POISON). Hence the
+   counters are dump-eligible (the mirror tracks them; init is inc-
+   only → no underflow). The harness (oracle_main.c) is the next
+   dependency-ready task (d.1).
 
 ## Blockers / risks
 

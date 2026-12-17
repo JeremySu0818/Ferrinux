@@ -42,4 +42,5 @@ tools/oracle/reservation-flows/out/
 tools/oracle/zone-memmap/out/
 tools/oracle/buddy-free/out/
 tools/oracle/buddy-alloc/out/
+tools/oracle/slub-init/out/
 

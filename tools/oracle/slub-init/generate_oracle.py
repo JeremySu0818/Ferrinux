@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""M-B.13d.1 SLUB init-chain oracle generator — extracts the baseline
+fragments used by the init-chain oracle harness from the FROZEN
+reference tree.
+
+Provenance model (AGENTS.md: the original implementation defines the
+specification; differential experiments are the resolution mechanism;
+identical to the buddy-free/buddy-alloc generators):
+  - Source: /home/jeremy/ferrinux-ref/linux (frozen read-only, v7.3.9,
+    commit d88db0afbbce). The tree is never modified; extraction reads
+    only.
+  - Anchors: unique signature substrings (constants below — a zero-match
+    is a loud failure; the Nth match (0-based `occurrence`) is selected).
+  - Extraction: anchor line -> first '{' -> brace-balanced end.
+  - Every extracted fragment is recorded (anchor, start/end line,
+    sha256 of the fragment text) in provenance.json next to the output.
+
+DESIGN BOUNDARY (design §3.14; recorded in README.md when the harness
+lands): only FUNCTIONS are extracted (the algorithmic core).
+Structs/enums/macros/trivial environment are HARNESS COPIES with
+citations in oracle_main.c — compile-verified against the frozen
+fragments (any drift that breaks the fragments fails the oracle build
+loudly). The following are harness copies/stubs (NOT extracted) with
+their citations:
+  - struct kmem_cache / struct slab / struct slab_sheaf / struct
+    node_barn / struct kmem_cache_node / struct kmem_cache_args /
+    struct slab_obj_iter / enum add_mode / enum kmalloc_cache_type /
+    slab_flags_t / gfp_t: the harness's C models (the mirror's
+    Rust counterparts — SlabTable/KmemCache/Sheaf/Barn/NodeLists —
+    design §3.13).
+  - inc_slabs_node / dec_slabs_node: the reference config has
+    CONFIG_SLUB_DEBUG=y → the frozen ACTIVE versions (slub.c:1711-1723,
+    occurrence 0 — the #else stubs at 2068-2072 do NOT compile) are
+    EXTRACTED verbatim: they atomic_long_inc/add/dec/sub the
+    kmem_cache_node n->nr_slabs / n->total_objects. The harness models
+    atomic_long_t as a plain long (single-threaded → the atomic ops are
+    inert increments) + the kmem_cache_node SLUB_DEBUG fields
+    (nr_slabs/total_objects/full). The mirror tracks the counters
+    ACTIVELY (slab.rs inc_slabs/dec_slabs — the c.1 convention) → the
+    oracle dump INCLUDES them (the stronger differential; the init
+    chain is inc-only → no underflow). Runtime debug
+    (kmem_cache_debug_flags / __slub_debug_enabled) is FALSE
+    (CONFIG_SLUB_DEBUG_ON unset, no slub_debug=) → the calculate_sizes/
+    bootstrap/init_object SLUB_DEBUG branches are runtime-inert for the
+    default caches (no SLAB_POISON/RED_ZONE/STORE_USER; n->full empty
+    during init) — the geometry is unchanged (verified §3.14).
+  - The list primitives (INIT_LIST_HEAD/list_add/list_add_tail/
+    list_for_each_entry/list_del/list_first_entry), the per-CPU
+    accessors (per_cpu_ptr/this_cpu_ptr/for_each_possible_cpu), the
+    spinlock/local-lock stubs (single-threaded → outcome-inert — the
+    mirror's recorded convention), kfree/kmalloc_node/kmalloc_flags/
+    kmalloc_size_roundup/kmalloc_index/kmem_cache_alloc_node/
+    kmem_cache_zalloc/alloc_percpu/free_percpu, set_freepointer/
+    get_freepointer, slab_address/object_address, account_slab/
+    unaccount_slab, the buddy backend (alloc_frozen_pages/_nolock/
+    __alloc_frozen_pages — the deterministic FIFO stub — design §3.14
+    §4), the page metadata (__SetPageSlab/page_slab/page_is_pfmemalloc/
+    slab_set_pfmemalloc/compount_order), the node masks
+    (for_each_node_state/for_each_online_node/for_each_node_mask/
+    node_set/slab_nodes/slab_barn_nodes — single node ≡ {0}), the
+    cache masks (for_each_kmem_cache_node), cache_has_sheaves,
+    cache_line_size, the slab tunables (slub_min_order/max_order/
+    min_objects), nr_cpu_ids/nr_node_ids, the kmalloc_caches map, the
+    pr_info/pr_err/BUG_ON/VM_WARN_ON_ONCE/assert stubs, the
+    kmem_cache_flags/slab_flags machinery, the codetag/obj_ext
+    (CONFIG_SLAB_OBJ_EXT unset → the empty stubs), the freelist
+    hardening/random (config off → the identity/random-stub), the
+    hash_pointers_finalize/slab_obj_ext_has_codetag_init/
+    debug_guardpage_minorder/init_freelist_randomization/
+    cpuhp_setup_state_nocalls/hotplug_node_notifier (the recorded dead
+    init prologue/epilogue — design §3.13/§3.12).
+  - calculate_min_partial: NOT a baseline function — the min_partial
+    computation is INLINE in do_kmem_cache_create (slub.c:8861-8862;
+    the mirror factored it into cache.rs — extracted via
+    do_kmem_cache_create).
+
+Fragment set = the init-chain family (design §3.14 d.1 — the anchor
+family): the init chain (kmem_cache_init → create_boot_cache/bootstrap/
+create_kmalloc_caches/bootstrap_kmalloc_sheaves), the slab core
+(allocate_slab/alloc_slab_page/new_slab/alloc_from_new_slab/
+build_slab_freelist/the object iterators/the partial-list primitives),
+the sheaf allocation (__alloc_empty_sheaf/alloc_empty_sheaf/
+free_empty_sheaf/barn_init), and the geometry (calculate_sizes/
+calculate_sheaf_capacity/calculate_alignment). The alloc/free object-
+flow families (d.2) extend this set.
+
+The oracle is TEST-ONLY tooling: compiled host-side; nothing here
+enters the kernel build (AGENTS.md implementation constraints).
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+
+REF_CONFIG_DEFAULT = ("/home/jeremy/ferrinux-ref/builds/"
+                      "defconfig-20261217T021654Z/.config")
+
+SLUB_C = "mm/slub.c"
+SLAB_COMMON_C = "mm/slab_common.c"
+
+# Fragments to extract, in DEPENDENCY ORDER (C requires definition
+# before use; the harness compiles oracle_generated.c in this order).
+# Each entry: (label, anchor substring, pre_lines, source file relative
+# to the tree root, occurrence). `pre_lines` covers signatures whose
+# declaration spans multiple lines (the anchor is the SECOND line; the
+# signature's first line is prepended). `occurrence` selects the Nth
+# anchor match (0-based).
+FUNCTIONS = [
+    # --- leaf inlines/accessors (no SLUB cross-dependencies).
+    ("get_node",
+     "static inline struct kmem_cache_node *get_node(struct kmem_cache *s, int node)",
+     0, SLUB_C, 0),
+    ("get_barn_node",
+     "static inline struct node_barn *get_barn_node(struct kmem_cache *s, int node)",
+     0, SLUB_C, 0),
+    # --- the SLUB_DEBUG=y-active slab counters (slub.c:1711-1723 —
+    #     occurrence 0 = the ACTIVE versions; the #else stubs at
+    #     2068-2072 do NOT compile under CONFIG_SLUB_DEBUG=y). The
+    #     anchors are the single-line signatures (the stubs are
+    #     multi-line, so they do NOT match). Called by the extracted
+    #     alloc_from_new_slab (:4528) + early_kmem_cache_node_alloc
+    #     (:7888) during init (inc-only → no underflow).
+    ("inc_slabs_node",
+     "static inline void inc_slabs_node(struct kmem_cache *s, int node, int objects)",
+     0, SLUB_C, 0),
+    ("dec_slabs_node",
+     "static inline void dec_slabs_node(struct kmem_cache *s, int node, int objects)",
+     0, SLUB_C, 0),
+    ("calculate_alignment",
+     "static unsigned int calculate_alignment(slab_flags_t flags,",
+     0, SLAB_COMMON_C, 0),
+    ("barn_init",
+     "static void barn_init(struct node_barn *barn)",
+     0, SLUB_C, 0),
+    # --- the slab object iterators + the freelist build.
+    ("next_slab_obj",
+     "static inline void *next_slab_obj(struct kmem_cache *s,",
+     0, SLUB_C, 0),
+    ("init_slab_obj_iter",
+     "static inline void init_slab_obj_iter(struct kmem_cache *s, struct slab *slab,",
+     0, SLUB_C, 0),
+    ("build_slab_freelist",
+     "static inline void build_slab_freelist(struct kmem_cache *s, struct slab *slab,",
+     0, SLUB_C, 0),
+    # --- the partial-list primitives (__add_partial is the lockless
+    #     core; add_partial/remove_partial wrap it with the list_lock).
+    ("__add_partial",
+     "__add_partial(struct kmem_cache_node *n, struct slab *slab, enum add_mode mode)",
+     1, SLUB_C, 0),
+    ("add_partial",
+     "static inline void add_partial(struct kmem_cache_node *n,",
+     0, SLUB_C, 0),
+    ("remove_partial",
+     "static inline void remove_partial(struct kmem_cache_node *n,",
+     0, SLUB_C, 0),
+    # --- the slab page allocation (the buddy-backend call site —
+    #     alloc_slab_page:3339-3364 — design §3.14 §4).
+    ("alloc_slab_page",
+     "static inline struct slab *alloc_slab_page(gfp_t flags, int node,",
+     0, SLUB_C, 0),
+    ("allocate_slab",
+     "static struct slab *allocate_slab(struct kmem_cache *s, gfp_t flags,",
+     0, SLUB_C, 0),
+    ("new_slab",
+     "static struct slab *new_slab(struct kmem_cache *s, gfp_t flags,",
+     0, SLUB_C, 0),
+    ("alloc_from_new_slab",
+     "static unsigned int alloc_from_new_slab(struct kmem_cache *s, struct slab *slab,",
+     0, SLUB_C, 0),
+    # --- the sheaf allocation (the init chain's charging path).
+    ("__alloc_empty_sheaf",
+     "static struct slab_sheaf *__alloc_empty_sheaf(struct kmem_cache *s, gfp_t gfp,",
+     0, SLUB_C, 0),
+    ("alloc_empty_sheaf",
+     "static inline struct slab_sheaf *alloc_empty_sheaf(struct kmem_cache *s,",
+     0, SLUB_C, 0),
+    ("free_empty_sheaf",
+     "static void free_empty_sheaf(struct kmem_cache *s, struct slab_sheaf *sheaf)",
+     0, SLUB_C, 0),
+    # --- the geometry (calculate_sizes calls calculate_sheaf_capacity).
+    ("calculate_sheaf_capacity",
+     "static unsigned int calculate_sheaf_capacity(struct kmem_cache *s,",
+     0, SLUB_C, 0),
+    ("calculate_sizes",
+     "static int calculate_sizes(struct kmem_cache_args *args, struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    # --- the init chain (dependency order).
+    ("init_kmem_cache_node",
+     "init_kmem_cache_node(struct kmem_cache_node *n)",
+     1, SLUB_C, 0),
+    ("init_percpu_sheaves",
+     "static int init_percpu_sheaves(struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("early_kmem_cache_node_alloc",
+     "static void early_kmem_cache_node_alloc(int node)",
+     0, SLUB_C, 0),
+    ("init_kmem_cache_nodes",
+     "static int init_kmem_cache_nodes(struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("do_kmem_cache_create",
+     "int do_kmem_cache_create(struct kmem_cache *s, const char *name,",
+     0, SLUB_C, 0),
+    ("create_boot_cache",
+     "void __init create_boot_cache(struct kmem_cache *s, const char *name,",
+     0, SLAB_COMMON_C, 0),
+    ("bootstrap",
+     "static struct kmem_cache * __init bootstrap(struct kmem_cache *static_cache)",
+     0, SLUB_C, 0),
+    ("bootstrap_cache_sheaves",
+     "static void __init bootstrap_cache_sheaves(struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("bootstrap_kmalloc_sheaves",
+     "static void __init bootstrap_kmalloc_sheaves(void)",
+     0, SLUB_C, 0),
+    ("create_kmalloc_cache",
+     "static struct kmem_cache *__init create_kmalloc_cache(const char *name,",
+     0, SLAB_COMMON_C, 0),
+    ("new_kmalloc_cache",
+     "new_kmalloc_cache(int idx, enum kmalloc_cache_type type)",
+     1, SLAB_COMMON_C, 0),
+    ("create_kmalloc_caches",
+     "void __init create_kmalloc_caches(void)",
+     0, SLAB_COMMON_C, 0),
+    ("kmem_cache_init",
+     "void __init kmem_cache_init(void)",
+     0, SLUB_C, 0),
+]
+
+# The IS_ENABLED options the fragments may reference, with the required
+# reference-defconfig value (0/1). The harness defines
+# IS_ENABLED(option) = _enabled_##option with these constants; the
+# assertion below (a) proves every fragment use is in this set and
+# (b) pins each value against the reference .config (a drift fails
+# loudly — the buddy-free precedent). The fragment-set IS_ENABLED
+# uses (full scan, not just the region scan): CONFIG_MEMCG /
+# CONFIG_SLAB_BUCKETS / CONFIG_SLAB_OBJ_EXT / CONFIG_SLUB_TINY (all
+# unset in the reference config → 0) + CONFIG_ZONE_DMA (=y → 1).
+# The #ifdef CONFIG_X branches (SLUB_DEBUG=y / FREELIST_RANDOM /
+# SLUB_STATS / NUMA / 64BIT / ...) are preprocessor config — the
+# harness's config macros (NOT the IS_ENABLED assertion).
+ALLOWED_IS_ENABLED = {
+    "CONFIG_MEMCG": 0,
+    "CONFIG_SLAB_BUCKETS": 0,
+    "CONFIG_SLAB_OBJ_EXT": 0,
+    "CONFIG_SLUB_TINY": 0,
+    "CONFIG_ZONE_DMA": 1,
+}
+
+
+def find_nth(lines, anchor, what, occurrence):
+    hits = [i for i, l in enumerate(lines) if anchor in l]
+    if not hits:
+        sys.exit(f"FATAL: anchor for {what} matched no lines: {anchor!r}")
+    if len(hits) <= occurrence:
+        sys.exit(f"FATAL: anchor for {what} matched {len(hits)} lines but "
+                 f"occurrence {occurrence} was requested: {anchor!r}")
+    return hits[occurrence], len(hits)
+
+
+def brace_balance(lines, start):
+    """From `start`, find the first '{' and return the index of the
+    line where brace depth returns to 0."""
+    depth = 0
+    seen_open = False
+    for i in range(start, len(lines)):
+        for ch in lines[i]:
+            if ch == '{':
+                depth += 1
+                seen_open = True
+            elif ch == '}':
+                depth -= 1
+            if seen_open and depth == 0:
+                return i
+    sys.exit(f"FATAL: unbalanced braces from line {start + 1}")
+
+
+def extract(lines, start, end, label, anchor, source):
+    text = "".join(lines[start:end + 1])
+    return {
+        "label": label,
+        "anchor": anchor,
+        "source": source,
+        "start_line": start + 1,
+        "end_line": end + 1,
+        "sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "text": text,
+    }
+
+
+def parse_ref_config(path):
+    """Parse the reference .config into {CONFIG_X: 0/1} for the
+    IS_ENABLED assertion (y/m -> 1; 'is not set' -> 0; absent -> 0)."""
+    vals = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            m = re.match(r"^(CONFIG_[A-Z0-9_]+)=(.*)$", line)
+            if m:
+                vals[m.group(1)] = 1 if m.group(2) in ("y", "m") else 0
+            else:
+                m = re.match(r"^# (CONFIG_[A-Z0-9_]+) is not set$", line)
+                if m:
+                    vals[m.group(1)] = 0
+    return vals
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ref", default="/home/jeremy/ferrinux-ref/linux",
+                    help="frozen reference tree root")
+    ap.add_argument("--config", default=REF_CONFIG_DEFAULT,
+                    help="reference .config (the IS_ENABLED value pin)")
+    ap.add_argument("--out", required=True, help="output directory")
+    args = ap.parse_args()
+
+    file_lines = {}
+
+    def read_source(rel):
+        if rel not in file_lines:
+            path = os.path.join(args.ref, rel)
+            with open(path, encoding="utf-8") as f:
+                file_lines[rel] = f.read().splitlines(keepends=True)
+        return file_lines[rel]
+
+    items = []
+    multi = []  # anchors that matched >1 lines (occurrence selections)
+    for label, anchor, pre_lines, source, occurrence in FUNCTIONS:
+        lines = read_source(source)
+        idx, n_hits = find_nth(lines, anchor, label, occurrence)
+        if n_hits > 1:
+            multi.append((label, n_hits, occurrence))
+        start = idx - pre_lines
+        if start < 0:
+            sys.exit(f"FATAL: {label}: pre_lines exceeds file start")
+        end = brace_balance(lines, idx)
+        items.append(extract(lines, start, end, label, anchor, source))
+
+    # IS_ENABLED assertion (harness simplification validity): every
+    # fragment use must be in ALLOWED_IS_ENABLED, and each option's
+    # value must match the reference .config.
+    ref_cfg = parse_ref_config(args.config)
+    for it in items:
+        text = it["text"]
+        pos = 0
+        while True:
+            pos = text.find("IS_ENABLED(", pos)
+            if pos < 0:
+                break
+            end = text.find(")", pos)
+            use = text[pos + len("IS_ENABLED("):end]
+            if use not in ALLOWED_IS_ENABLED:
+                sys.exit(f"FATAL: {it['label']}: unexpected IS_ENABLED use "
+                         f"{use!r} — the harness config set is "
+                         f"{sorted(ALLOWED_IS_ENABLED)}")
+            want = ALLOWED_IS_ENABLED[use]
+            got = ref_cfg.get(use, 0)
+            if got != want:
+                sys.exit(f"FATAL: {it['label']}: IS_ENABLED({use}) harness "
+                         f"value {want} != reference .config value {got}")
+            pos = end + 1
+
+    os.makedirs(args.out, exist_ok=True)
+    gen_path = os.path.join(args.out, "oracle_generated.c")
+    with open(gen_path, "w", encoding="utf-8") as f:
+        f.write("/* GENERATED by generate_oracle.py — DO NOT EDIT.\n")
+        f.write(" * Frozen-baseline fragments (unmodified), dependency order.\n")
+        f.write(" * Source: %s (v7.3.9 d88db0afbbce). Provenance:\n" % args.ref)
+        f.write(" * provenance.json alongside this file.\n */\n\n")
+        for it in items:
+            f.write("/* ==== %s — %s:%d-%d ==== */\n"
+                    % (it["label"], it["source"], it["start_line"], it["end_line"]))
+            f.write(it["text"])
+            f.write("\n\n")
+
+    prov = {
+        "generated": datetime.now(timezone.utc).isoformat(),
+        "ref_tree": args.ref,
+        "baseline": "linux-stable-v7.3.9@d88db0afbbce",
+        "ref_config": args.config,
+        "generator": os.path.abspath(__file__),
+        "extraction": "anchor line -> first '{' -> brace-balanced end; "
+                      "pre_lines prepended for multi-line signatures",
+        "is_enabled_assertion": {k: v for k, v in
+                                 sorted(ALLOWED_IS_ENABLED.items())},
+        "occurrence_selections": [
+            {"label": l, "anchor_hits": n, "selected": o} for l, n, o in multi
+        ],
+        "fragments": [
+            {k: v for k, v in it.items() if k != "text"} for it in items
+        ],
+    }
+    with open(os.path.join(args.out, "provenance.json"), "w",
+              encoding="utf-8") as f:
+        json.dump(prov, f, indent=2)
+        f.write("\n")
+
+    print(f"generated {gen_path}: {len(items)} fragments")
+    for it in items:
+        print(f"  {it['label']}: {it['source']}:{it['start_line']}-"
+              f"{it['end_line']} sha256={it['sha256'][:16]}")
+    if multi:
+        print("occurrence selections (anchor matched >1 line):")
+        for l, n, o in multi:
+            print(f"  {l}: {n} hits, selected #{o}")
+
+
+if __name__ == "__main__":
+    main()
