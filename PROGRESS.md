@@ -1406,8 +1406,23 @@
     chain ran on the 16 KiB boot stack without overflow (no panic, the
     banner + Memory: emitted after — the canary/dedicated-stack
     fallback NOT needed; the chain depth is config-independent).
-    NEXT: M-B.13e.3 (the boot matrix x8 — 4 sizes x 2 modes), M-B.13f
-    (consumers + bulk-free family) — design §3.15.
+    **M-B.13e.3 (the boot matrix x8) LANDED 2026-12-17 — ALL DIFF-PASS**:
+    the 4 sizes (256/512/2048/4096) x 2 modes (reg strict compare_boot +
+    flag check_meminfo/check_zonemap) — the image 4cd1e485... (the
+    M-B.13e build). ALL 8 boots DIFF-PASS. **The SLUB banner** "SLUB:
+    HWalign=64, Order=0-3, MinObjects=0, CPUs=4, Nodes=1" — config-
+    INDEPENDENT (identical at all 4 sizes, body byte-exact vs the
+    golden; ts=0 the slice invariant). **THE STACK FITS at ALL sizes** —
+    the init chain ran on the 16 KiB boot stack without overflow (no
+    panic; the banner + Memory: emitted after) — the canary/dedicated-
+    stack fallback NOT needed (the chain depth is config-independent).
+    The Memory: invariant holds at all sizes (the reserved grew via the
+    SlubState .bss, image-specific/expected §3.4). Evidence
+    docs/evidence/mb13e-boot-matrix-20261217/ (the summary + the 8 boot
+    logs). **M-B.13e COMPLETE** (the payload SLUB integration + the boot
+    matrix).
+    NEXT: M-B.13f (the consumers — vfs_caches_init + the bulk-free
+    family) — design §3.12/§3.15.
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

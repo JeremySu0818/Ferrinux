@@ -1,0 +1,41 @@
+M-B.13e.3 — the boot matrix x8 (the payload SLUB integration)
+
+Image: rust/dist/ferrinux-mb1-x86_64.bin (the M-B.13e build), sha256
+4cd1e485916f3270be10f8a92e516986102c6586395f7a602fad94639faac0e6.
+Build record: rust/dist/build-record-mb13e.json.
+
+Conditions (run_kernel.sh): machine q35, cpu qemu64, smp 4, append
+"console=ttyS0 panic=-1" (reg) / "+ ferrinux.meminfo" (flag); mem
+256/512/2048/4096. The goldens: reference-m256/m512/defconfig(2048)/
+m4096-boot.log.
+
+The matrix (4 sizes x 2 modes = 8 boots):
+
+  [256]  reg compare_boot:   DIFF-PASS
+         flag check_meminfo: DIFF-PASS   flag check_zonemap: DIFF-PASS
+  [512]  reg compare_boot:   DIFF-PASS
+         flag check_meminfo: DIFF-PASS   flag check_zonemap: DIFF-PASS
+  [2048] reg compare_boot:   DIFF-PASS
+         flag check_meminfo: DIFF-PASS   flag check_zonemap: DIFF-PASS
+  [4096] reg compare_boot:   DIFF-PASS
+         flag check_meminfo: DIFF-PASS   flag check_zonemap: DIFF-PASS
+
+The SLUB banner (the flag boots — config-INDEPENDENT, identical at all
+4 sizes, body byte-exact vs the golden; ts=0 the slice invariant):
+  SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=4, Nodes=1
+
+The reg boots emit only the protocol subset (the memory subsystem —
+incl. the SLUB banner — is ferrinux.meminfo-gated); reg compare_boot
+verifies the protocol subset (banner/cmdline/header/e820 byte-exact).
+
+THE STACK FITS: the SLUB init chain (kmem_cache_init) ran on the 16 KiB
+boot stack at ALL 4 sizes without overflow (no FERRINUX-PANIC; the
+banner + Memory: emitted after) — the chain depth is config-independent
+(the cache geometry is fixed); the canary/dedicated-stack fallback was
+NOT needed.
+
+The Memory: invariant (available+reserved==total) holds at all sizes
+(check_meminfo [5]); the reserved grew via the SlubState .bss (~470 KB,
+image-specific/expected per §3.4).
+
+Boot logs: mb13e-{reg,flag}-{256,512,2048,4096}-*.log (copied here).
