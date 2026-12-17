@@ -214,6 +214,7 @@ typedef struct { unsigned long v; } freeptr_t;
 #define _enabled_CONFIG_SLAB_OBJ_EXT   0
 #define _enabled_CONFIG_SLUB_TINY      0
 #define _enabled_CONFIG_SLAB_FREELIST_HARDENED 0
+#define _enabled_CONFIG_HARDENED_USERCOPY    0
 #define _enabled_CONFIG_ZONE_DMA       1
 #define _enabled_CONFIG_SLUB_DEBUG     1
 #define _enabled_CONFIG_NUMA           1
@@ -307,10 +308,25 @@ typedef unsigned int __bitwise slab_flags_t;
 #define SLAB_ACCOUNT	  __SLAB_FLAG_UNUSED
 #define SLAB_MAY_ACCOUNT	  __SLAB_FLAG_UNUSED
 #define SLAB_NO_OBJ_EXT	  __SLAB_FLAG_UNUSED
-/* The debug-flag mask (kmem_cache_debug_flags domain). SLAB_DEBUG_FLAGS
- * = the runtime-checkable debug flags (slab.h). */
+/* The debug-flag mask (slab.h:492 — RED_ZONE | POISON | STORE_USER |
+ * TRACE | CONSISTENCY_CHECKS). M-B.13f.2b reconciles the missing
+ * SLAB_TRACE (the create-path SLAB_NEVER_MERGE references it). */
 #define SLAB_DEBUG_FLAGS	  (SLAB_CONSISTENCY_CHECKS | SLAB_RED_ZONE | \
-				 SLAB_POISON | SLAB_STORE_USER)
+				 SLAB_POISON | SLAB_STORE_USER | SLAB_TRACE)
+/* The create/merge masks (slab_common.c:50-55 / slab.h:485-495 — the
+ * reference-config evaluation: SLAB_DEBUG_OBJECTS/FAILSLAB/OBJ_EXT_IN_OBJ/
+ * ACCOUNT/MAY_ACCOUNT UNUSED (0); SLAB_TEMPORARY = SLAB_RECLAIM_ACCOUNT
+ * alias — slab.h:246). M-B.13f.2b. */
+#define SLAB_CORE_FLAGS	  (SLAB_HWCACHE_ALIGN | SLAB_CACHE_DMA | \
+				 SLAB_CACHE_DMA32 | SLAB_PANIC | \
+				 SLAB_TYPESAFE_BY_RCU | SLAB_NOLEAKTRACE | \
+				 SLAB_RECLAIM_ACCOUNT | SLAB_NO_USER_FLAGS | \
+				 SLAB_KMALLOC | SLAB_NO_MERGE)
+#define SLAB_NEVER_MERGE	  (SLAB_DEBUG_FLAGS | SLAB_TYPESAFE_BY_RCU | \
+				 SLAB_NOLEAKTRACE | SLAB_NO_MERGE)
+#define SLAB_MERGE_SAME	  (SLAB_RECLAIM_ACCOUNT | SLAB_CACHE_DMA | \
+				 SLAB_CACHE_DMA32)
+#define SLAB_FLAGS_PERMITTED  (SLAB_CORE_FLAGS | SLAB_DEBUG_FLAGS)
 
 enum add_mode {		  /* slub.c:358 */
 	ADD_TO_HEAD,
@@ -447,6 +463,10 @@ static inline int list_is_singular(const struct list_head *head)
 	     n = list_entry(pos->member.prev, typeof(*pos), member);	\
 	     &pos->member != (head);					\
 	     pos = n, n = list_entry(n->member.prev, typeof(*pos), member))
+#define list_for_each_entry_reverse(pos, head, member)			 \
+	for (pos = list_last_entry(head, typeof(*pos), member);		 \
+	     &pos->member != (head);					 \
+	     pos = list_entry(pos->member.prev, typeof(*pos), member))
 
 /* struct freelist_counters (mm/slab.h:82 — verbatim; the slab's
  * freelist + the inuse/objects/frozen bitfields. system_has_freelist_aba
@@ -2713,6 +2733,54 @@ void setup_slab_debug(struct kmem_cache *s, struct slab *slab, void *addr)
 	abort();
 }
 
+/* ---- the M-B.13f.2b create-path harness stubs ---- */
+
+/* slab_nomerge (slab_common.c:60 — !IS_ENABLED(CONFIG_SLAB_MERGE_DEFAULT);
+ * CONFIG_SLAB_MERGE_DEFAULT=y -> false — merging enabled). */
+static bool slab_nomerge = false;
+
+/* the slab_mutex (slab_common.c:350/394 — single-threaded -> no-op). */
+struct mutex { int locked; };
+static struct mutex slab_mutex;
+#define mutex_lock(m)	  ((void)(m))
+#define mutex_unlock(m)	((void)(m))
+
+/* static_branch_enable/stack_depot_init (slab_common.c:336/338 — the
+ * SLAB_DEBUG_FLAGS/SLAB_STORE_USER static-key inits; the corpus caches
+ * carry no debug flags -> runtime-dead, compiled — no-op stubs). */
+struct static_key { int dummy; };
+static struct static_key slub_debug_enabled;
+static inline void static_branch_enable(struct static_key *k) { (void)k; }
+static inline void stack_depot_init(void) {}
+
+/* kstrdup_const/kfree_const (slab_common.c:380/390 — the corpus names are
+ * .rodata string literals -> kstrdup_const returns them as-is; kfree_const
+ * no-ops on .rodata). */
+static const char *kstrdup_const(const char *s, gfp_t flags)
+{
+	(void)flags;
+	return s;
+}
+static void kfree_const(const char *s) { (void)s; }
+
+/* kmem_cache_sanity_check (slab_common.c:118 — the CONFIG_DEBUG_VM unset
+ * #else no-op; DEBUG_VM unset for the reference config). */
+static inline int kmem_cache_sanity_check(const char *name, unsigned int size)
+{
+	(void)name;
+	(void)size;
+	return 0;
+}
+
+/* sysfs_slab_alias (slab_common.c:274 — the merge alias sysfs entry;
+ * out of slice — no dump effect). */
+static inline int sysfs_slab_alias(struct kmem_cache *s, const char *name)
+{
+	(void)s;
+	(void)name;
+	return 0;
+}
+
 /* ---- kmem_cache_create (the SLAB_BUCKETS-off dead branch) ---- */
 
 static struct kmem_cache *kmem_buckets_cache;	/* slab_common.c global */
@@ -3043,6 +3111,8 @@ struct harness_rec {
 	unsigned int order;
 	unsigned int count;
 	int mt;
+	unsigned int csize;
+	unsigned int cflags;
 	char name[ORACLE_NAME_MAX];
 };
 
@@ -3129,6 +3199,21 @@ static void harness_run_rec(const struct harness_rec *r,
 		harness_check_conservation(scen_name);
 		break;
 	}
+	case 'C': {
+		struct kmem_cache_args args = { 0 };
+		struct kmem_cache *s = __kmem_cache_create_args(
+			r->name, r->csize, &args, r->cflags);
+
+		if (!s) {
+			fprintf(stderr,
+				"FATAL: C %s returned NULL (the corpus discipline: the seeds suffice)\n",
+				r->name);
+			abort();
+		}
+		harness_check_conservation(scen_name);
+		break;
+	}
+
 	default:
 		fprintf(stderr, "FATAL: unknown record op: %c\n", r->op);
 		abort();
@@ -3200,6 +3285,14 @@ int main(int argc, char **argv)
 			break;
 		case 'I':
 			break;
+		case 'C':
+			if (sscanf(line + 1, "%63s %u %x", r->name, &r->csize,
+				&r->cflags) != 3) {
+				fprintf(stderr, "FATAL: bad C: %s", line);
+				abort();
+			}
+		break;
+
 		default:
 			fprintf(stderr, "FATAL: unknown record: %s", line);
 			abort();
@@ -3251,8 +3344,12 @@ int main(int argc, char **argv)
 		}
 		if (waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) ||
 		    WEXITSTATUS(status) != 0) {
-			fprintf(stderr, "FATAL: scenario %d (%s) failed\n",
-				scen_id, recs[i].name);
+			fprintf(stderr,
+				"FATAL: scenario %d (%s) failed (WIFEXITED=%d WEXITSTATUS=%d WIFSIGNALED=%d WTERMSIG=%d)\n",
+				scen_id, recs[i].name, WIFEXITED(status),
+				WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+				WIFSIGNALED(status),
+				WIFSIGNALED(status) ? WTERMSIG(status) : -1);
 			return 1;
 		}
 		i = j;

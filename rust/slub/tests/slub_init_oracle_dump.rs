@@ -21,6 +21,8 @@ use buddy::{BuddyAllocModel, MIGRATE_UNMOVABLE, ZONE_NORMAL};
 use slub::free::kmem_cache_free;
 use slub::geometry::OrderConfig;
 use std::env;
+use slub::cache::KmemCacheArgs;
+use slub::create::kmem_cache_create;
 use slub::init_chain::kmem_cache_init;
 use slub::sheaf::{kmem_cache_alloc, SlubState, GFP_KERNEL};
 
@@ -40,6 +42,8 @@ enum Rec {
     Init,
     Alloc { name: String, count: u32 },
     Free { name: String },
+    /// M-B.13f.2b — the cache create (`C <name> <size> <flags_hex>`).
+    Create { name: String, size: u32, flags: u32 },
 }
 
 fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
@@ -124,6 +128,34 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                     lineno + 1
                 );
                 scenarios.last_mut().unwrap().push(Rec::Free { name });
+            }
+            "C" => {
+                let name = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("C name, line {}", lineno + 1))
+                    .to_string();
+                let size: u32 = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("C size, line {}", lineno + 1))
+                    .parse()
+                    .unwrap();
+                // the flags are hex (the harness sscanf %x).
+                let flags: u32 = u32::from_str_radix(
+                    parts
+                        .next()
+                        .unwrap_or_else(|| panic!("C flags, line {}", lineno + 1)),
+                    16,
+                )
+                .unwrap();
+                assert!(
+                    scenarios.last().is_some(),
+                    "C before any S (line {})",
+                    lineno + 1
+                );
+                scenarios
+                    .last_mut()
+                    .unwrap()
+                    .push(Rec::Create { name, size, flags });
             }
             other => panic!("unknown record '{}' (line {})", other, lineno + 1),
         }
@@ -230,6 +262,28 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         )
                         .unwrap();
                         o_lines.push(format!("O F {name} {obj}"));
+                    }
+                    Rec::Create { name, size, flags } => {
+                        // KmemCache.name is &'static str; the scenario name
+                        // is a runtime String — leak it (the test-only
+                        // bridge; the oracle's name is the harness_rec
+                        // char[], valid for the scenario).
+                        let name_static: &'static str =
+                            Box::leak(name.into_boxed_str());
+                        let args = KmemCacheArgs::new();
+                        kmem_cache_create(
+                            &mut state,
+                            &mut model,
+                            &zonelist,
+                            &ref_order_cfg(),
+                            name_static,
+                            size,
+                            &args,
+                            flags,
+                        )
+                        .unwrap_or_else(|e| {
+                            panic!("kmem_cache_create({name_static}): {e:?}")
+                        });
                     }
                 }
             }
@@ -343,7 +397,7 @@ fn scenario_corpus_differential_dump() {
     );
     let scenarios = parse_scenarios(path);
     assert!(!scenarios.is_empty(), "empty scenario corpus");
-    assert_eq!(scenarios.len(), 7, "corpus drift: expected 7 scenarios");
+    assert_eq!(scenarios.len(), 9, "corpus drift: expected 9 scenarios");
 
     let mut dump = String::new();
     for sc in scenarios {
@@ -359,20 +413,22 @@ fn scenario_corpus_differential_dump() {
     // the ic6 anchor first).
     assert!(d.starts_with("Q 15 0 0\n"), "{d}");
     // V: the ic6 vmstat (the golden unreclaimable 86016 — the kobject
-    // geometry fix); ×5 scenarios (ic6/of1/of2/of3/of4). of5's vmstat
-    // is 98304 (86016 + the 3 order-fallback o0 slabs × 4096). of6's
-    // is 110592 (86016 + the 6 kmalloc-512 o1/o0 refill slabs).
-    assert_eq!(d.matches("V 86016 0\n").count(), 5, "{d}");
+    // geometry fix); ×6 scenarios (ic6/of1/of2/of3/of4 + cm1 — the merge
+    // adds no slab). of5 + cm2 are 98304 (86016 + 3 o0 slabs × 4096 —
+    // the create's 3 o0 slabs). of6's is 110592.
+    assert_eq!(d.matches("V 86016 0\n").count(), 6, "{d}");
     assert!(d.contains("V 98304 0\n"), "{d}");
     assert!(d.contains("V 110592 0\n"), "{d}");
     // L: the 15-slab profile (the ic6 derivation — sorted by pfn);
     // the A/F flows reuse the partial slabs (no new slabs) → ×5 = 75;
-    // of5 adds the 3 order-fallback slabs (18) → 93; of6 adds 21 → 114.
+    // of5 adds 3 (18) → 93; of6 adds 6 (21) → 114; cm1 +15 (the init
+    // slabs — the merge adds none) → 129; cm2 +18 (15 init + the 3
+    // create o0 slabs) → 147.
     assert!(d.contains("L 1000 0 64 41 1 kmem_cache_node 41\n"), "{d}");
     assert!(d.contains("L 1003 0 16 9 1 kmem_cache 9\n"), "{d}");
     assert!(d.contains("L 1007 0 32 24 1 kmalloc-128 24\n"), "{d}");
     assert!(d.contains("L 2010 1 16 5 1 kmalloc-512 5\n"), "{d}");
-    assert_eq!(d.matches("\nL ").count(), 114, "{d}");
+    assert_eq!(d.matches("\nL ").count(), 147, "{d}");
     // of5 (the order-fallback): the kmalloc-512 order-0 fallback slabs
     // (the oo o1 → min o0 fallback — slub.c:3470-3480).
     assert!(d.contains("L 3000 0 8 8 0 kmalloc-512 -1\n"), "{d}");
@@ -382,12 +438,19 @@ fn scenario_corpus_differential_dump() {
     assert!(d.contains("L 3005 0 8 5 1 kmalloc-512 5\n"), "{d}");
     // N: the 6 populated node_lists + 35 zero-slab caches (the name
     // byte-order — the harness qsort/strcmp match; the 2 dead static
-    // slots excluded — the slab_caches surface); ×7 scenarios = 287.
+    // slots excluded — the slab_caches surface); ×7 scenarios (41 each)
+    // = 287; cm1 +41 (bar merges with kmalloc-64 — no new cache) → 328;
+    // cm2 +42 (foo created) → 370.
     assert!(d.contains("N kmalloc-256 1 2 32 1008\n"), "{d}");
     assert!(d.contains("N kmalloc-512 1 6 96 2010\n"), "{d}");
     assert!(d.contains("N kmem_cache 1 3 48 1003\n"), "{d}");
     assert!(d.contains("N kmem_cache_node 1 1 64 1000\n"), "{d}");
-    assert_eq!(d.matches("\nN ").count(), 287, "{d}");
+    assert_eq!(d.matches("\nN ").count(), 370, "{d}");
+    // M-B.13f.2b (the create path): cm1 (bar 64 merges with kmalloc-64
+    // — the reverse walk; NO "bar" in slab_caches) + cm2 (foo 100 — no
+    // merge candidate; "foo" in slab_caches, 0 slabs — no allocation).
+    assert!(!d.contains("N bar "), "{d}");
+    assert!(d.contains("N foo 0 0 0\n"), "{d}");
     // O: the object-flow derivations (the hand-derived offsets:
     // 1004 idx 8/7 stride 64 = 4112384+512/448; 1005 idx 61 =
     // 4116480+3904; 1003 idx 9 stride 256 = 4108288+2304; 1007 idx

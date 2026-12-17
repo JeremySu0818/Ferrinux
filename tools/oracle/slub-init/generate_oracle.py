@@ -324,6 +324,34 @@ FUNCTIONS = [
     ("kmem_cache_init",
      "void __init kmem_cache_init(void)",
      0, SLUB_C, 0),
+    # === the M-B.13f.2b CREATE/MERGE path (the consumer cache creation +
+    # === the slab merging). Dependency order: calculate_alignment (the
+    # === align floor) -> the unmergeability gates -> the merge walk ->
+    # === the alias -> create_cache -> __kmem_cache_create_args. The
+    # === harness provides the masks (SLAB_MERGE_SAME/NEVER_MERGE/
+    # === PERMITTED), the stubs (slab_nomerge/slab_mutex/kstrdup_const/
+    # === static_branch_enable/sysfs_slab_alias/kmem_cache_sanity_check)
+    # === + kmem_cache_flags/calculate_sizes/do_kmem_cache_create/
+    # === kmem_cache_zalloc. __kmem_cache_alias's signature splits across
+    # === two lines (the return type on the prior line) -> pre_lines=1.
+    ("slab_unmergeable",
+     "int slab_unmergeable(struct kmem_cache *s)",
+     0, SLAB_COMMON_C, 0),
+    ("slab_args_unmergeable",
+     "bool slab_args_unmergeable(struct kmem_cache_args *args, slab_flags_t flags)",
+     0, SLAB_COMMON_C, 0),
+    ("find_mergeable",
+     "static struct kmem_cache *find_mergeable(unsigned int size, slab_flags_t flags,",
+     0, SLAB_COMMON_C, 0),
+    ("create_cache",
+     "static struct kmem_cache *create_cache(const char *name,",
+     0, SLAB_COMMON_C, 0),
+    ("__kmem_cache_alias",
+     "__kmem_cache_alias(const char *name, unsigned int size, slab_flags_t flags,",
+     1, SLAB_COMMON_C, 0),
+    ("__kmem_cache_create_args",
+     "struct kmem_cache *__kmem_cache_create_args(const char *name,",
+     0, SLAB_COMMON_C, 0),
     # === the ALLOC-PATH dispatch layer (design §3.14 inventory group
     # === "ALLOC PATH"; the d.1 anchor's charging crux — the init
     # === chain's kmalloc/kmem_cache_zalloc/kmalloc_node/kmem_cache_alloc_node
@@ -530,6 +558,7 @@ ALLOWED_IS_ENABLED = {
     "CONFIG_NUMA": 1,		# alloc_from_pcs's node_requested gate
     "CONFIG_PREEMPT_RT": 0,	# __slab_update_freelist's irq-assert gate
     "CONFIG_SLAB_FREELIST_HARDENED": 0,	# kmem_cache_free's debug gate
+    "CONFIG_HARDENED_USERCOPY": 0,	# the create-path usercopy gate (unset)
 }
 
 

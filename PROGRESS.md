@@ -1454,8 +1454,26 @@
     105 pass (the existing 97 + the 8 create); clippy slub clean; the
     existing oracle differential STILL DIFF-PASS (513 lines — the
     refcount is inert to the Q/L/V/N/O dumps).
-    NEXT: M-B.13f.2b (the create-path oracle differential — the grammar
-    C-record + the fragment extraction + the scenarios) — design §3.16.
+    **M-B.13f.2b (the create-path oracle differential) LANDED 2026-12-17
+    — DIFF-PASS**: the SLAB_DEBUG_FLAGS reconciled with the frozen
+    baseline (the harness omitted SLAB_TRACE — slab.h:492 includes it;
+    the create-path SLAB_NEVER_MERGE references it). The create/merge
+    fragments extracted (calculate_alignment/slab_unmergeable/
+    slab_args_unmergeable/find_mergeable/create_cache/__kmem_cache_alias/
+    __kmem_cache_create_args — slab_common.c) + the harness masks
+    (SLAB_NEVER_MERGE/MERGE_SAME/PERMITTED) + the stubs (slab_nomerge/
+    slab_mutex/kstrdup_const/static_branch_enable/sysfs_slab_alias/
+    kmem_cache_sanity_check) + list_for_each_entry_reverse + the C record
+    (parse + dispatch → __kmem_cache_create_args). The scenarios: cm1
+    (bar 64 merges with kmalloc-64 — the reverse walk; no new cache) +
+    cm2 (foo 100 — no merge candidate; the descriptor + the new cache).
+    The mirror side (slub_init_oracle_dump.rs): the C record →
+    slub::create::kmem_cache_create + the pins updated (V 86016 ×6, L
+    147, N 370, the foo/bar observables). VERIFICATION: the oracle
+    differential DIFF-PASS (633 dump lines — the 9-scenario corpus);
+    cargo test slub 105 pass; clippy clean. M-B.13f.2 COMPLETE (the
+    kmem_cache_create path — mirror + oracle differential).
+    NEXT: M-B.13f.3 (the consumers — vfs_caches_init) — design §3.16.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
