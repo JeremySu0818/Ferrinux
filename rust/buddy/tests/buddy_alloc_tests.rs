@@ -18,7 +18,7 @@ use buddy::{
     AllocContext, AllocError, BuddyAllocModel, MIGRATE_MOVABLE,
     MIGRATE_RECLAIMABLE, MIGRATE_UNMOVABLE, ZONE_DMA, ZONE_DMA32,
     ZONE_MOVABLE, ZONE_NORMAL, ALLOC_LIST_CAP, ALLOC_NOFRAGMENT, RmqueueMode,
-    PAGE_ALLOC_COSTLY_ORDER,
+    PAGE_ALLOC_COSTLY_ORDER, PAGEBLOCK_MAP_CAP,
 };
 
 const Z: usize = ZONE_DMA32;
@@ -1245,4 +1245,245 @@ fn get_page_from_freelist_all_miss_none() {
     // post-loop retries are dead — single node + no NOFRAGMENT).
     assert_eq!(m.get_page_from_freelist(&[], 0, 0, &ac).unwrap(), None);
     assert_eq!(m.get_page_from_freelist(&[Z], 0, 0, &ac).unwrap(), None);
+}
+
+// ===========================================================================
+// M-B.11d-b — the page-state table (the per-pageblock LRU counter +
+// the mark/unmark API + prep_move's num_movable read side). The HAND
+// DERIVATIONS (the frozen cites: prep_move_freepages_block
+// page_alloc.c:2034-2051 — the PageLRU || page_has_movable_ops count
+// over the non-PageBuddy pages, the PageBuddy skip :2036-2041;
+// folio_add_lru mm/folio.c:494-517 — the SetPageLRU path,
+// VM_BUG_ON_FOLIO(folio_test_lru) at :498; alike_pages :2358-2371 —
+// the movable_pages feed; the threshold :2376-2377).
+// ===========================================================================
+
+#[test]
+fn mark_lru_counted_by_prep_move() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // Pageblock [512, 1024): mark 3 distinct pfns (no free blocks →
+    // the LRU-page-not-free scan passes trivially).
+    m.mark_page_lru(600).unwrap();
+    m.mark_page_lru(601).unwrap();
+    m.mark_page_lru(900).unwrap();
+    // prep_move over pfn 700 (pageblock [512, 1024)): no free blocks
+    // → num_free = 0; num_movable = the counter = 3 (:2048-2049 —
+    // page_has_movable_ops always false in the slice → the count is
+    // the PageLRU pages).
+    let (start, num_free, num_movable) =
+        m.prep_move_freepages_block(Z, 700).unwrap();
+    assert_eq!(start, 512);
+    assert_eq!(num_free, 0);
+    assert_eq!(num_movable, 3);
+}
+
+#[test]
+fn mark_lru_pageblocks_isolated() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // Pageblock 0 ([0,512)): 2 marks. Pageblock 1 ([512,1024)): 5.
+    m.mark_page_lru(10).unwrap();
+    m.mark_page_lru(20).unwrap();
+    for p in [512u64, 513, 514, 515, 516] {
+        m.mark_page_lru(p).unwrap();
+    }
+    // Each pageblock's prep_move sees only its own counter.
+    let (_, _, mv0) = m.prep_move_freepages_block(Z, 100).unwrap();
+    assert_eq!(mv0, 2);
+    let (_, _, mv1) = m.prep_move_freepages_block(Z, 600).unwrap();
+    assert_eq!(mv1, 5);
+}
+
+#[test]
+fn unmark_lru_decrements_counter() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    m.mark_page_lru(600).unwrap();
+    m.mark_page_lru(601).unwrap();
+    m.unmark_page_lru(600).unwrap();
+    let (_, _, movable) = m.prep_move_freepages_block(Z, 700).unwrap();
+    assert_eq!(movable, 1);
+    m.unmark_page_lru(601).unwrap();
+    let (_, _, movable) = m.prep_move_freepages_block(Z, 700).unwrap();
+    assert_eq!(movable, 0);
+    // The pageblock counter is zero → a further unmark fails loud.
+    assert_eq!(m.unmark_page_lru(602), Err(AllocError::LruNotMarked));
+}
+
+#[test]
+fn mark_lru_on_free_block_fails_loud() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // An order-3 block (8 pages) at pfn 100 covers [100, 108).
+    m.push_tail(Z, 3, MT_U, 100).unwrap();
+    // The head and every interior pfn are covered → the
+    // LRU-page-not-free invariant fails loud.
+    assert_eq!(m.mark_page_lru(100), Err(AllocError::LruOnFreePage));
+    assert_eq!(m.mark_page_lru(104), Err(AllocError::LruOnFreePage));
+    assert_eq!(m.mark_page_lru(107), Err(AllocError::LruOnFreePage));
+    // The block's end boundary (108) and the page before (99) are NOT
+    // covered → OK (both land in pageblock [0,512) → counter 2).
+    m.mark_page_lru(108).unwrap();
+    m.mark_page_lru(99).unwrap();
+    // prep_move over pfn 104 (pageblock [0,512)): free = 8 (the o3
+    // block); movable = 2 (the marks OUTSIDE the block — the
+    // baseline walk's PageBuddy skip :2036-2041 never counts interior
+    // pages, the invariant keeps marked pages outside free blocks).
+    let (_, num_free, num_movable) =
+        m.prep_move_freepages_block(Z, 104).unwrap();
+    assert_eq!(num_free, 8);
+    assert_eq!(num_movable, 2);
+}
+
+#[test]
+fn unmark_unmarked_fails_loud() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // A zero-count pageblock → unmark fails loud.
+    assert_eq!(m.unmark_page_lru(0), Err(AllocError::LruNotMarked));
+    // A mark in pageblock 0 does not license an unmark in pageblock 1.
+    m.mark_page_lru(10).unwrap();
+    assert_eq!(m.unmark_page_lru(600), Err(AllocError::LruNotMarked));
+}
+
+#[test]
+fn unmark_lru_on_free_block_fails_loud() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // Mark pfn 700, then (corpus-side) push it onto a free list
+    // WITHOUT unmarking: the page entered the buddy while still
+    // marked → the unmark's clear-before-free ordering check fails
+    // loud (the baseline clears PG_lru BEFORE the free — the
+    // isolation / free paths).
+    m.mark_page_lru(700).unwrap();
+    m.push_tail(Z, 0, MT_U, 700).unwrap();
+    assert_eq!(m.unmark_page_lru(700), Err(AllocError::LruOnFreePage));
+}
+
+#[test]
+fn mark_lru_pageblock_full_fails_loud() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // pageblock_nr = 512 distinct pages is the legitimate maximum —
+    // marking all of [0, 512) fills the counter (u16 holds 512).
+    for p in 0..512u64 {
+        m.mark_page_lru(p).unwrap();
+    }
+    let (_, _, movable) = m.prep_move_freepages_block(Z, 100).unwrap();
+    assert_eq!(movable, 512);
+    // A 513th mark in the same pageblock: distinct pages are
+    // exhausted (pigeonhole) → it is a duplicate → fail-loud (the
+    // VM_BUG_ON_FOLIO(folio_test_lru) analogue — mm/folio.c:498).
+    assert_eq!(m.mark_page_lru(511), Err(AllocError::LruCounterOverflow));
+    // The adjacent pageblock is unaffected.
+    m.mark_page_lru(512).unwrap();
+}
+
+#[test]
+fn mark_lru_map_capacity_fails_loud() {
+    let mut m = BuddyAllocModel::new();
+    // PAGEBLOCK_MAP_CAP = 4096 pageblocks → idx = pfn >> 9 must stay
+    // < 4096. The first out-of-range pfn (4096 << 9) fails loud
+    // (the ListOverflow precedent — set_pageblock_migratetype).
+    assert_eq!(
+        m.mark_page_lru((PAGEBLOCK_MAP_CAP as u64) << 9),
+        Err(AllocError::ListOverflow)
+    );
+    // The highest valid index (4095) is OK.
+    m.mark_page_lru(((PAGEBLOCK_MAP_CAP as u64) - 1) << 9).unwrap();
+}
+
+#[test]
+fn mark_lru_scan_covers_all_zones() {
+    let mut m = BuddyAllocModel::new();
+    // A free block in ZONE_DMA (index 0 — a DIFFERENT zone than the
+    // marks' pageblock home): the LRU-page-not-free scan is
+    // zone-agnostic (the pfn is free SOMEWHERE → the mark fails).
+    m.push_tail(ZONE_DMA, 0, MT_U, 300).unwrap();
+    assert_eq!(m.mark_page_lru(300), Err(AllocError::LruOnFreePage));
+    // The adjacent pfn (outside the order-0 block) → OK.
+    m.mark_page_lru(301).unwrap();
+}
+
+#[test]
+fn claim_partial_movable_threshold_start_movable() {
+    // start_type MOVABLE → alike_pages = movable_pages (:2360-2361).
+    // An order-0 block (1 page) at pfn 0, UNMOVABLE → free_pages = 1.
+    // Threshold (:2376-2377): free(1) + movable >= 256 → movable >=
+    // 255. The HAND-DERIVED boundary pair (the marks land in
+    // pageblock [0,512); pfn 0 is the free block head — the
+    // LRU-page-not-free invariant forbids marking it):
+    let run = |marks: usize| {
+        let mut m = BuddyAllocModel::new();
+        m.set_zone_range(Z, 0, 4096).unwrap();
+        m.push_tail(Z, 0, MT_U, 0).unwrap();
+        for p in 1..=(marks as u64) {
+            m.mark_page_lru(p).unwrap();
+        }
+        // PARTIAL (current_order 0 < 9): start_type MOVABLE,
+        // block_type UNMOVABLE.
+        m.try_to_claim_block(Z, 0, 0, 0, MT_M, MT_U).unwrap()
+    };
+    // 254 marks: 1 + 254 = 255 >= 256? NO → None.
+    assert_eq!(run(254), None);
+    // 255 marks: 1 + 255 = 256 >= 256 → MET → claim → the head pfn 0
+    // (the move U → M + set_pageblock_migratetype(0, M) +
+    // __rmqueue_smallest(0, M) allocate the moved block).
+    assert_eq!(run(255), Some(0));
+}
+
+#[test]
+fn claim_partial_movable_reduces_alike_pages() {
+    // start_type UNMOVABLE, block_type MOVABLE → alike_pages =
+    // pageblock_nr - (free + movable) (:2362-2365 — a U start falling
+    // back to a MOVABLE block). An order-0 block (1 page) at pfn 0,
+    // MOVABLE → free_pages = 1. Threshold: 1 + (512 - 1 - movable) =
+    // 512 - movable >= 256 → movable <= 256. The HAND-DERIVED
+    // boundary pair (the marks land in pageblock [0,512); pfn 0 is
+    // the free block head):
+    let run = |marks: usize| {
+        let mut m = BuddyAllocModel::new();
+        m.set_zone_range(Z, 0, 4096).unwrap();
+        m.push_tail(Z, 0, MT_M, 0).unwrap();
+        for p in 1..=(marks as u64) {
+            m.mark_page_lru(p).unwrap();
+        }
+        // PARTIAL: start_type UNMOVABLE, block_type MOVABLE.
+        m.try_to_claim_block(Z, 0, 0, 0, MT_U, MT_M).unwrap()
+    };
+    // 256 marks: 1 + (512 - 257) = 256 >= 256 → MET → Some(0) (the
+    // move M → U + smallest(0, U) allocate the moved block).
+    assert_eq!(run(256), Some(0));
+    // 257 marks: 1 + (512 - 258) = 255 >= 256? NO → None.
+    assert_eq!(run(257), None);
+}
+
+#[test]
+fn claim_partial_survives_lru_counters() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // An order-8 block (256 pages, [0,256)) at pfn 0, UNMOVABLE:
+    // free_pages = 256 → the threshold is met WITHOUT any marks
+    // (alike = 0 — neither start nor block is MOVABLE).
+    m.push_tail(Z, 8, MT_U, 0).unwrap();
+    // 256 marks OUTSIDE the free block ([256,512) — the block covers
+    // [0,256); the mark-time scan passes).
+    for p in 256..512u64 {
+        m.mark_page_lru(p).unwrap();
+    }
+    let claimed = m.try_to_claim_block(Z, 0, 8, 0, MT_R, MT_U).unwrap();
+    assert_eq!(claimed, Some(0));
+    // The claim: move U → R + set_pageblock_migratetype(0, R) +
+    // __rmqueue_smallest(0, R) → the order-8 block is consumed, the
+    // expand cascade re-adds the upper halves (o7@128 .. o0@255 =
+    // 255 pages) to the R lists.
+    // prep_move over pfn 100 (pageblock [0,512)): free = 255 (the
+    // expand halves — the walk is mt-agnostic); movable = 256 (the
+    // LRU counters SURVIVE the claim — consumer-owned pages; the
+    // claim moves FREE blocks only).
+    let (_, num_free, num_movable) =
+        m.prep_move_freepages_block(Z, 100).unwrap();
+    assert_eq!(num_free, 255);
+    assert_eq!(num_movable, 256);
 }

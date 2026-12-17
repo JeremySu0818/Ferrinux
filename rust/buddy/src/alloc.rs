@@ -109,6 +109,23 @@ pub enum AllocError {
     /// The zone index is outside 0..MAX_NR_ZONES (internal — caller
     /// discipline; the baseline's zone pointer is always valid).
     ZoneOutOfRange,
+    /// The page-state table (M-B.11d-b): a mark/unmark targeted a pfn
+    /// covered by a free (buddy) block — the LRU-page-not-free
+    /// invariant. The baseline's state machine never has a PageLRU
+    /// page inside a buddy block (the lru-add path
+    /// VM_BUG_ON_FOLIO(folio_test_lru) — mm/folio.c:498; the free
+    /// paths take PG_lru pages only after isolation clears it).
+    LruOnFreePage,
+    /// The page-state table (M-B.11d-b): an unmark targeted a
+    /// pageblock with a zero LRU count (the counter-only table's
+    /// detectable unmarked-page case).
+    LruNotMarked,
+    /// The page-state table (M-B.11d-b): the pageblock LRU counter
+    /// reached pageblock_nr (512 — the legitimate maximum for 512
+    /// distinct pages); a further mark is a duplicate (pigeonhole) →
+    /// fail-loud (the baseline's VM_BUG_ON_FOLIO(folio_test_lru)
+    /// analogue — mm/folio.c:498).
+    LruCounterOverflow,
 }
 
 /// The fallbacks table (page_alloc.c:1953-1957): when the requested
@@ -212,6 +229,21 @@ pub struct BuddyAllocModel {
     /// initial 0 = UNMOVABLE — the BuddyFreeModel precedent).
     pageblock_mt: [u8; PAGEBLOCK_MAP_CAP],
     pageblock_mt_count: usize,
+    /// The per-pageblock LRU counter (the page-state table —
+    /// M-B.11d-b; design §3.10 M-B.11d refinement point 3). Indexed
+    /// `pfn >> PAGEBLOCK_ORDER` — the pageblock_mt map pattern. It
+    /// counts the pages marked PageLRU within each pageblock (the
+    /// [`BuddyAllocModel::mark_page_lru`] /
+    /// [`BuddyAllocModel::unmark_page_lru`] API maintains it; the
+    /// LRU-page-not-free invariant makes the count exact for
+    /// `prep_move_freepages_block`'s num_movable — :2048-2049).
+    /// `pageblock_lru_count` = the highest written index + 1 (reads
+    /// beyond → 0 — the pageblock_mt_count precedent). u16: the
+    /// legitimate maximum is pageblock_nr = 512 distinct pages per
+    /// pageblock (the mark API fail-louds at the boundary —
+    /// [`AllocError::LruCounterOverflow`]).
+    pageblock_lru: [u16; PAGEBLOCK_MAP_CAP],
+    pageblock_lru_count: usize,
     /// The zone pfn ranges for the zone-straddle guard
     /// (`zone_spans_pfn` mmzone.h:1227-1230 — `zone_start <= pfn <
     /// zone_end_pfn`, :1222-1225 = zone_start + spanned). The bridge
@@ -240,6 +272,8 @@ impl BuddyAllocModel {
             mobility_disabled: false,
             pageblock_mt: [0u8; PAGEBLOCK_MAP_CAP],
             pageblock_mt_count: 0,
+            pageblock_lru: [0u16; PAGEBLOCK_MAP_CAP],
+            pageblock_lru_count: 0,
             zone_start: [0u64; MAX_NR_ZONES],
             zone_spanned: [0u64; MAX_NR_ZONES],
         }
@@ -728,6 +762,108 @@ impl BuddyAllocModel {
         self.zone_start[zone] <= pfn && pfn < end
     }
 
+    // --- M-B.11d-b: the page-state table (the per-pageblock LRU
+    // counter — design §3.10 M-B.11d refinement point 3; prep_move's
+    // num_movable read side is [`BuddyAllocModel::
+    // prep_move_freepages_block`] below).
+
+    /// The LRU-page-not-free invariant scan: is `pfn` covered by any
+    /// free (buddy) block in ANY (zone, order, mt) list? A block head
+    /// `h` of order `k` covers `[h, h + (1 << k))` — the pfn is free
+    /// when it lies inside (head or interior; the subtraction form
+    /// avoids the add overflow). The baseline's state machine never
+    /// has a PageLRU page inside a buddy block (the lru-add path
+    /// VM_BUG_ON_FOLIO(folio_test_lru) — mm/folio.c:498; the free
+    /// paths take PG_lru pages only after isolation clears it), so a
+    /// mark landing here — or an unmark of a page that entered the
+    /// buddy while still marked — is a state inconsistency →
+    /// fail-loud. O(total list entries) — corpus-scale.
+    fn pfn_in_free_block(&self, pfn: u64) -> bool {
+        for zone in 0..MAX_NR_ZONES {
+            for order in 0..NR_PAGE_ORDERS {
+                for mt in 0..MIGRATE_TYPES {
+                    let n = self.lens[zone][order][mt];
+                    for &head in &self.lists[zone][order][mt][..n] {
+                        if head <= pfn && pfn - head < (1u64 << order) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// `mark_page_lru` — the consumer-driven PageLRU transition (the
+    /// page-state table's write side; design §3.10 M-B.11d refinement
+    /// point 3). The baseline setter: `folio_add_lru` → `lru_add` →
+    /// SetPageLRU (mm/folio.c:494-517 — VM_BUG_ON_FOLIO(folio_test_lru)
+    /// at :498: a duplicate add fails loud). The model's table is a
+    /// per-PAGEBLOCK counter (not per-pfn — prep_move's walk counts
+    /// within ONE pageblock, :2034-2051), enforcing:
+    ///
+    /// - the LRU-page-not-free invariant: the pfn must not be covered
+    ///   by any free block ([`BuddyAllocModel::pfn_in_free_block`] —
+    ///   [`AllocError::LruOnFreePage`]);
+    /// - the pageblock capacity: pageblock_nr = 512 distinct pages is
+    ///   the legitimate maximum (u16 holds it); a counter AT 512 plus
+    ///   a further mark is a duplicate by pigeonhole →
+    ///   [`AllocError::LruCounterOverflow`].
+    ///
+    /// A duplicate mark BELOW the pageblock maximum is not detectable
+    /// counter-only (the baseline's VM_BUG_ON would fire) — corpus
+    /// discipline + the oracle differential backstop (the harness's
+    /// PageLRU is a per-pfn flag; an overcount diverges prep_move's
+    /// num_movable → the dump mismatches).
+    pub fn mark_page_lru(&mut self, pfn: u64) -> Result<(), AllocError> {
+        if self.pfn_in_free_block(pfn) {
+            return Err(AllocError::LruOnFreePage);
+        }
+        let idx = (pfn >> PAGEBLOCK_ORDER) as usize;
+        if idx >= PAGEBLOCK_MAP_CAP {
+            return Err(AllocError::ListOverflow);
+        }
+        if self.pageblock_lru[idx] >= PAGEBLOCK_NR_PAGES as u16 {
+            return Err(AllocError::LruCounterOverflow);
+        }
+        self.pageblock_lru[idx] += 1;
+        if idx + 1 > self.pageblock_lru_count {
+            self.pageblock_lru_count = idx + 1;
+        }
+        Ok(())
+    }
+
+    /// `unmark_page_lru` — the consumer-driven PageLRU transition's
+    /// clear side (the baseline clears PG_lru BEFORE the page re-
+    /// enters the buddy — the isolation / free paths; the model's
+    /// runtime free path is a later unit). Two fail-loud guards:
+    ///
+    /// - the LRU-page-not-free invariant, unmark side: the pfn must
+    ///   not be covered by a free block (a page that entered the
+    ///   buddy while still marked violates the clear-before-free
+    ///   ordering — [`AllocError::LruOnFreePage`]);
+    /// - the pageblock counter is zero (or the index beyond the
+    ///   written range — such a pfn was never markable, mark
+    ///   fail-louds at the capacity first) → the page was never
+    ///   marked, as far as the counter can tell
+    ///   ([`AllocError::LruNotMarked`]). A duplicate unmark within a
+    ///   NONZERO pageblock is not detectable counter-only — corpus
+    ///   discipline + the differential backstop (as mark).
+    pub fn unmark_page_lru(&mut self, pfn: u64) -> Result<(), AllocError> {
+        if self.pfn_in_free_block(pfn) {
+            return Err(AllocError::LruOnFreePage);
+        }
+        let idx = (pfn >> PAGEBLOCK_ORDER) as usize;
+        if idx >= PAGEBLOCK_MAP_CAP
+            || idx >= self.pageblock_lru_count
+            || self.pageblock_lru[idx] == 0
+        {
+            return Err(AllocError::LruNotMarked);
+        }
+        self.pageblock_lru[idx] -= 1;
+        Ok(())
+    }
+
     /// `prep_move_freepages_block` (page_alloc.c:2007-2055) — the
     /// partial-claim pre-check. Returns `None` when the zone-straddle
     /// guard fails (the pageblock crosses a zone boundary, :2021-2027 —
@@ -743,12 +879,19 @@ impl BuddyAllocModel {
     ///
     /// `num_movable` = the count of pages that are neither PageBuddy
     /// nor inside a free block AND (PageLRU || page_has_movable_ops)
-    /// (:2044-2049). The model has NO PageLRU / movable-ops state yet
-    /// (boot-fresh: every page is either buddy-free or reserved; the
-    /// slab/vfs consumers arrive in M-B.11d) → **0 for the current
-    /// slice** — the assumption is recorded here and in the design;
-    /// M-B.11d must grow a page-state table before any consumer-page
-    /// corpus exercises a nonzero count.
+    /// (:2044-2049). `page_has_movable_ops` is ALWAYS FALSE in the
+    /// slice (PageMovableOps && (PageOffline || PageZsmalloc) —
+    /// page-flags.h:1122-1126; ZSMALLOC/MEMORY_HOTPLUG unset + the
+    /// SetPageMovableOps setters are zsmalloc/balloon only — design
+    /// §3.10 M-B.11d refinement point 2) → the count reduces to the
+    /// PageLRU pages = the per-pageblock LRU counter (M-B.11d-b's
+    /// page-state table — [`BuddyAllocModel::mark_page_lru`]). The
+    /// baseline's PageBuddy skip (:2036-2041) never visits an
+    /// interior page of a free block, and the LRU-page-not-free
+    /// invariant (enforced at mark time) keeps every marked page
+    /// outside every free block → the counter is exact. Boot-fresh
+    /// (no consumer has run) → every counter is 0 → movable 0 (the
+    /// M-B.11c-c corpus discipline's boot-time correctness).
     pub fn prep_move_freepages_block(
         &self,
         zone: usize,
@@ -778,9 +921,20 @@ impl BuddyAllocModel {
             num_free += 1usize << order;
         }
 
-        // num_movable: 0 for the current slice (the recorded
-        // boot-fresh assumption — no PageLRU / movable-ops state).
-        Some((start, num_free, 0))
+        // num_movable (:2048-2049): the PageLRU count for THIS
+        // pageblock = the per-pageblock LRU counter (M-B.11d-b —
+        // page_has_movable_ops is always false in the slice; the
+        // doc above records the equivalence). `start` is
+        // pageblock-aligned → start >> PAGEBLOCK_ORDER == pfn >>
+        // PAGEBLOCK_ORDER; reads beyond the written range → 0 (the
+        // pageblock_mt_count precedent).
+        let idx = (start >> PAGEBLOCK_ORDER) as usize;
+        let num_movable = if idx >= self.pageblock_lru_count {
+            0
+        } else {
+            self.pageblock_lru[idx] as usize
+        };
+        Some((start, num_free, num_movable))
     }
 
     // --- Piece (4): the claim dispatch (try_to_claim_block

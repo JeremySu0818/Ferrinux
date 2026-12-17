@@ -646,13 +646,17 @@
     only nonzero-movable path is PageLRU), the block-list OPEN POINT
     analyzed (the CAP-64 overflow at m2048/m4096 — the decision
     deferred to M-B.11d-d), the D21 reconciliation (the free model =
-    the boot producer, the alloc model = the runtime owner). NEXT:
-    M-B.11d-b — the page-state table (the library: the per-pageblock
-    LRU counter + the mark/unmark API + prep_move's movable count +
-    the unit pins), then M-B.11d-c (the oracle corpus lifting the
-    discipline — the X records + the nonzero-movable partial-claim
-    scenarios), then M-B.11d-d (the block-list representation decision
-    + the payload integration path).
+    the boot producer, the alloc model = the runtime owner).
+    M-B.11d-b DONE 2026-12-17 — the page-state table (the per-
+    pageblock LRU counter + the mark/unmark API with the LRU-page-
+    not-free scan + prep_move's num_movable read side + the 12 hand-
+    derived pins — suite 96; the oracle regressions byte-identical;
+    the payload zero-footprint proven). NEXT: M-B.11d-c — the oracle
+    corpus lifting the discipline (the `X <pfn>` records + the harness
+    PageLRU state + the nonzero-movable partial-claim scenarios hand-
+    derived FIRST + the mirror support — the differential), then
+    M-B.11d-d (the block-list representation decision + the payload
+    integration path).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -2437,6 +2441,71 @@ unit — the M-B.11a/M-B.11c-a pattern).
   table — library + pins) / M-B.11d-c (the oracle corpus lifting the
   discipline — differential) / M-B.11d-d (the block-list representation
   decision + the payload integration path).
+
+### 2026-12-17 — M-B.11d-b: page-state table — library + unit pins
+
+PLAN §4 item 1 remainder (the buddy unit's M-B.11d decomposition,
+item 2). The per-pageblock LRU counter (design §3.10 M-B.11d
+refinement point 3) implemented in rust/buddy/src/alloc.rs + 12
+hand-derived unit pins. LIBRARY-ONLY (the payload does not call the
+new code — proven: the payload image is byte-identical except the
+M-B.3 build-timestamp second).
+
+- **The table**: `pageblock_lru: [u16; PAGEBLOCK_MAP_CAP]` +
+  `pageblock_lru_count` (the pageblock_mt map pattern; indexed pfn >>
+  PAGEBLOCK_ORDER; u16 — the legitimate maximum is pageblock_nr 512
+  distinct pages per pageblock). The mark/unmark API:
+  `mark_page_lru` / `unmark_page_lru` (the consumer-driven PageLRU
+  transitions — the baseline setter folio_add_lru → lru_add →
+  SetPageLRU, mm/folio.c:494-517, VM_BUG_ON_FOLIO(folio_test_lru)
+  :498).
+- **The fail-loud invariants** (AllocError +3 variants):
+  `LruOnFreePage` — the LRU-page-not-free scan (pfn_in_free_block:
+  the pfn covered by ANY (zone,order,mt) free block → mark/unmark
+  fails; the baseline state machine never has a PageLRU page inside
+  a buddy block); `LruNotMarked` — unmark of a zero-count pageblock;
+  `LruCounterOverflow` — the 513th mark in a pageblock (pigeonhole:
+  a duplicate — the VM_BUG_ON analogue). The counter-only table's
+  blind spot (a duplicate mark BELOW the pageblock maximum is not
+  detectable) is RECORDED in the doc comments — corpus discipline +
+  the oracle differential backstop (the harness PageLRU is a per-pfn
+  flag; an overcount diverges prep_move → dump mismatch).
+- **prep_move's num_movable read side**: the recorded 0 assumption
+  REPLACED — the count reads the pageblock counter (page_has_movable_
+  ops is ALWAYS FALSE in the slice — ZSMALLOC/MEMORY_HOTPLUG unset +
+  the setters are zsmalloc/balloon only, page-flags.h:1122-1126; the
+  PageBuddy skip :2036-2041 never diverges from the counter because
+  the mark-time invariant keeps marked pages outside free blocks).
+  Boot-fresh → counters 0 → movable 0 (the M-B.11c-c corpus
+  discipline's boot-time correctness — the existing pins unchanged).
+- **The 12 pins** (buddy_alloc_tests — ALL hand-derived, matched the
+  implementation on the FIRST run): the counter read side (3 marks →
+  movable 3) / pageblock isolation / unmark decrements + zero-count
+  fail-loud / mark-on-free-block (head + interior + the boundary
+  pfn = block end OK) / unmark-unmarked / unmark-on-free-block (the
+  clear-before-free ordering) / pageblock-full (512 marks + the 513th
+  fail-loud) / map capacity (idx >= PAGEBLOCK_MAP_CAP) / the
+  zone-agnostic scan / the THRESHOLD DIFFERENTIAL PAIRS — start
+  MOVABLE (alike = movable; 255 marks → MET, 254 → None — the
+  :2376-2377 boundary) + start UNMOVABLE/block MOVABLE (alike = 512
+  - (free+movable); 256 → MET, 257 → None) / the claim-survives-
+  counters pin (the expand cascade 255 + the counters untouched).
+- **Verification**: cargo test -p buddy 96 (86 alloc + 2 dump + 8
+  free); no_std build + check --all-targets + clippy buddy
+  warning-free (e820's 11 pre-existing out of scope); the oracle
+  regressions — buddy-alloc DIFF-PASS 136 lines + buddy-free DIFF-
+  PASS 558 lines BOTH byte-identical (no X records in the corpus →
+  no marks → the read side is behavior-neutral, as predicted); the
+  payload zero-footprint proof (the stash/comparison builds:
+  payload.bin byte-identical except the timestamp second — the nm-
+  level comparison was blocked by a transient filesystem visibility
+  glitch in the sandbox; the content-level comparison is stronger
+  evidence anyway). The boot matrix does NOT re-run (the payload is
+  unchanged — the M-B.11c-c library-only precedent).
+- **NEXT**: M-B.11d-c — the oracle corpus lifting the discipline (the
+  `X <pfn>` records + the harness PageLRU state + the nonzero-
+  movable partial-claim scenarios hand-derived FIRST + the mirror
+  support — the differential).
 
 ## Blockers / risks
 
