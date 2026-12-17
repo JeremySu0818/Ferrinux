@@ -118,6 +118,26 @@ pub enum FallbackResult {
     NoClaim,
 }
 
+/// The `rmqueue_mode` (page_alloc.c:2481-2486) — the `__rmqueue`
+/// dispatch's sticky mode (the baseline's `*mode` out-param). The
+/// fallthrough order is Normal → Cma → Claim → Steal; the mode is
+/// remembered across a `rmqueue_bulk` batch (the sticky state — boot:
+/// the pcp pass-through calls `__rmqueue` once per page at batch=1, so
+/// rmqm stays Normal). RMQUEUE_CMA is dead in the slice (CONFIG_CMA
+/// unset → `__rmqueue_cma_fallback` is the NULL stub :1964-1966; the
+/// corpus sets no ALLOC_CMA).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RmqueueMode {
+    /// Smallest-fit over the preferred mt list first.
+    Normal,
+    /// CMA fallback (dead in the slice — CONFIG_CMA unset).
+    Cma,
+    /// Whole-block claim from a fallback migratetype.
+    Claim,
+    /// Single-block steal from a fallback migratetype.
+    Steal,
+}
+
 // ---------------------------------------------------------------------------
 // The model.
 // ---------------------------------------------------------------------------
@@ -921,5 +941,82 @@ impl BuddyAllocModel {
         }
 
         Ok(None)
+    }
+
+    /// `__rmqueue` (page_alloc.c:2492-2555) — the buddy dispatch. Takes
+    /// the sticky `mode` (the baseline's `*mode` out-param — `rmqueue_
+    /// bulk` remembers it across a batch; boot: `rmqueue_buddy` /
+    /// `rmqueue_bulk` start at Normal and at batch=1 there is no
+    /// sticky state) and returns `(page, updated mode)`. The baseline's
+    /// `switch (*mode)` falls through NORMAL → CMA → CLAIM → STEAL:
+    ///
+    /// - The `IS_ENABLED(CONFIG_CMA)` balance block before the switch
+    ///   (:2497-2510) is COMPILE-EXCLUDED (CONFIG_CMA unset — the
+    ///   reference config) → the model omits it.
+    /// - `case RMQUEUE_CMA` (:2527-2533): CONFIG_CMA unset →
+    ///   `__rmqueue_cma_fallback` is the NULL stub (:1964-1966); the
+    ///   corpus sets no ALLOC_CMA → the body is a NO-OP → Cma falls
+    ///   through to Claim (the model omits the body).
+    /// - NORMAL (:2517-2521): `__rmqueue_smallest(order, migratetype)`;
+    ///   hit → return (page, mode unchanged = Normal).
+    /// - CLAIM (:2534-2540): `__rmqueue_claim(order, migratetype,
+    ///   alloc_flags)`; hit → `*mode = RMQUEUE_NORMAL` ("Replenished
+    ///   preferred freelist, back to normal mode") → (page, Normal).
+    /// - STEAL (:2541-2549): gated on `!ALLOC_NOFRAGMENT`;
+    ///   `__rmqueue_steal(order, migratetype)`; hit → `*mode =
+    ///   RMQUEUE_STEAL` → (page, Steal).
+    /// - All miss → (None, mode unchanged).
+    ///
+    /// The fallthrough start: `switch (*mode)` begins at `mode`'s case.
+    /// Normal runs smallest first then falls through; Cma/Claim start
+    /// at Claim (the CMA body is a no-op); Steal starts at Steal. So:
+    /// smallest runs ONLY for Normal; claim runs for Normal/Cma/Claim
+    /// (NOT Steal — direct entry skips it); steal ALWAYS runs (gated on
+    /// !NOFRAGMENT) — reached by fallthrough or direct Steal entry.
+    pub fn rmqueue_dispatch(
+        &mut self,
+        zone: usize,
+        order: u32,
+        migratetype: u8,
+        alloc_flags: u32,
+        mode: RmqueueMode,
+    ) -> Result<(Option<u64>, RmqueueMode), AllocError> {
+        // case RMQUEUE_NORMAL — smallest-fit over the preferred mt list.
+        if mode == RmqueueMode::Normal {
+            let page = self.rmqueue_smallest(zone, order, migratetype)?;
+            if page.is_some() {
+                return Ok((page, RmqueueMode::Normal)); // *mode unchanged.
+            }
+            // fallthrough → Cma (no-op) → Claim.
+        }
+        // case RMQUEUE_CLAIM — the CMA body is a no-op (CONFIG_CMA
+        // unset), so Cma falls through here too. Runs for Normal
+        // (fallthrough) / Cma / Claim — NOT Steal (direct entry skips
+        // it).
+        if mode == RmqueueMode::Normal
+            || mode == RmqueueMode::Cma
+            || mode == RmqueueMode::Claim
+        {
+            let page = self.rmqueue_claim(
+                zone,
+                order as usize,
+                migratetype as usize,
+                alloc_flags,
+            )?;
+            if page.is_some() {
+                // "Replenished preferred freelist, back to normal mode."
+                return Ok((page, RmqueueMode::Normal));
+            }
+            // fallthrough → Steal.
+        }
+        // case RMQUEUE_STEAL — gated on !ALLOC_NOFRAGMENT. Always
+        // reached (fallthrough from Normal/Cma/Claim or direct Steal).
+        if (alloc_flags & ALLOC_NOFRAGMENT) == 0 {
+            let page = self.rmqueue_steal(zone, order, migratetype)?;
+            if page.is_some() {
+                return Ok((page, RmqueueMode::Steal));
+            }
+        }
+        Ok((None, mode)) // *mode unchanged on failure.
     }
 }

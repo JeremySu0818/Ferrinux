@@ -48,6 +48,6 @@ pub use free::{
 };
 
 pub use alloc::{
-    AllocError, BuddyAllocModel, FallbackResult, ALLOC_LIST_CAP,
+    AllocError, BuddyAllocModel, FallbackResult, RmqueueMode, ALLOC_LIST_CAP,
     ALLOC_NOFRAGMENT,
 };

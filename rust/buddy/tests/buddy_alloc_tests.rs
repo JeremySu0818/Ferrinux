@@ -17,6 +17,7 @@
 use buddy::{
     AllocError, BuddyAllocModel, MIGRATE_MOVABLE, MIGRATE_RECLAIMABLE,
     MIGRATE_UNMOVABLE, ZONE_DMA32, ALLOC_LIST_CAP, ALLOC_NOFRAGMENT,
+    RmqueueMode,
 };
 
 const Z: usize = ZONE_DMA32;
@@ -777,4 +778,120 @@ fn rmqueue_claim_noclaim_breaks_returns_none() {
     let claimed = m.rmqueue_claim(Z, 0, MT_M, 0).unwrap();
     assert_eq!(claimed, None);
     assert_eq!(m.list(Z, 0, MT_R), &[0]); // untouched.
+}
+
+// ===========================================================================
+// Piece (5a) — the __rmqueue dispatch (page_alloc.c:2492-2555): the
+// NORMAL → CMA(no-op) → CLAIM → STEAL fallthrough + the sticky mode.
+// ===========================================================================
+
+#[test]
+fn dispatch_normal_smallest_hit() {
+    let mut m = BuddyAllocModel::new();
+    // An order-0 MOVABLE block — smallest-fit (mode Normal) hits the
+    // preferred mt list directly.
+    m.push_tail(Z, 0, MT_M, 100).unwrap();
+    let (page, mode) = m
+        .rmqueue_dispatch(Z, 0, MIGRATE_MOVABLE, 0, RmqueueMode::Normal)
+        .unwrap();
+    assert_eq!(page, Some(100));
+    assert_eq!(mode, RmqueueMode::Normal); // unchanged on a NORMAL hit.
+    assert_eq!(m.len(Z, 0, MT_M), 0);
+}
+
+#[test]
+fn dispatch_normal_miss_claim_hit_resets_mode() {
+    let mut m = BuddyAllocModel::new();
+    // An order-9 RECLAIMABLE block; start_mt UNMOVABLE. smallest(0, U)
+    // misses (no U block); claim(0, U) → should_try(0,U) true (start U)
+    // → Found(R) → FULL claim (current_order 9 >= 9) → Some(0), mode
+    // RESET to Normal ("Replenished preferred freelist").
+    m.push_tail(Z, 9, MT_R, 0).unwrap();
+    let (page, mode) = m
+        .rmqueue_dispatch(Z, 0, MIGRATE_UNMOVABLE, 0, RmqueueMode::Normal)
+        .unwrap();
+    assert_eq!(page, Some(0));
+    assert_eq!(mode, RmqueueMode::Normal); // claim success resets to Normal.
+    assert_eq!(m.len(Z, 9, MT_R), 0);
+    assert_eq!(m.get_pfnblock_migratetype(0), MIGRATE_UNMOVABLE);
+}
+
+#[test]
+fn dispatch_normal_miss_claim_noclaim_steal_hit() {
+    let mut m = BuddyAllocModel::new();
+    // An order-0 RECLAIMABLE block; start_mt MOVABLE, order 0.
+    // smallest(0, M) misses (no M block). claim(0, M): should_try(0, M)
+    // FALSE (order<4, start M, mobility off) → NoClaim → break → None.
+    // steal(0, M): claimable=false (no NoClaim) → Found(R) → steal
+    // @200. mode → Steal.
+    m.push_tail(Z, 0, MT_R, 200).unwrap();
+    let (page, mode) = m
+        .rmqueue_dispatch(Z, 0, MIGRATE_MOVABLE, 0, RmqueueMode::Normal)
+        .unwrap();
+    assert_eq!(page, Some(200));
+    assert_eq!(mode, RmqueueMode::Steal); // steal success sets Steal.
+    assert_eq!(m.len(Z, 0, MT_R), 0);
+}
+
+#[test]
+fn dispatch_steal_gated_by_nofragment() {
+    // An order-0 RECLAIMABLE block; start_mt MOVABLE; mode Steal (the
+    // dispatch starts at STEAL — smallest/claim skipped).
+    let run = |nofragment: bool| {
+        let mut m = BuddyAllocModel::new();
+        m.push_tail(Z, 0, MT_R, 200).unwrap();
+        let flags = if nofragment { ALLOC_NOFRAGMENT } else { 0 };
+        m.rmqueue_dispatch(Z, 0, MIGRATE_MOVABLE, flags, RmqueueMode::Steal)
+            .unwrap()
+    };
+    // Without NOFRAGMENT: steal runs → Some(200), mode Steal.
+    let (page, mode) = run(false);
+    assert_eq!(page, Some(200));
+    assert_eq!(mode, RmqueueMode::Steal);
+    // With NOFRAGMENT: the STEAL case is gated off → (None, Steal).
+    let (page, mode) = run(true);
+    assert_eq!(page, None);
+    assert_eq!(mode, RmqueueMode::Steal); // unchanged on failure.
+}
+
+#[test]
+fn dispatch_cma_falls_through_to_claim() {
+    let mut m = BuddyAllocModel::new();
+    // mode Cma: the CMA body is a NO-OP (CONFIG_CMA unset → the NULL
+    // stub) → falls through to CLAIM. An order-9 RECLAIMABLE block,
+    // start_mt UNMOVABLE → claim FULL → Some(0), mode Normal.
+    m.push_tail(Z, 9, MT_R, 0).unwrap();
+    let (page, mode) = m
+        .rmqueue_dispatch(Z, 0, MIGRATE_UNMOVABLE, 0, RmqueueMode::Cma)
+        .unwrap();
+    assert_eq!(page, Some(0));
+    assert_eq!(mode, RmqueueMode::Normal);
+}
+
+#[test]
+fn dispatch_steal_input_skips_smallest_and_claim() {
+    let mut m = BuddyAllocModel::new();
+    // An order-0 MOVABLE block (the PREFERRED mt). mode Steal → the
+    // dispatch starts at STEAL (smallest/claim SKIPPED). steal looks at
+    // the FALLBACK mts ({R, U} for M) — both empty → None. The M block
+    // is untouched (smallest never ran).
+    m.push_tail(Z, 0, MT_M, 300).unwrap();
+    let (page, mode) = m
+        .rmqueue_dispatch(Z, 0, MIGRATE_MOVABLE, 0, RmqueueMode::Steal)
+        .unwrap();
+    assert_eq!(page, None);
+    assert_eq!(mode, RmqueueMode::Steal);
+    assert_eq!(m.list(Z, 0, MT_M), &[300]); // untouched.
+}
+
+#[test]
+fn dispatch_all_miss_mode_unchanged() {
+    let mut m = BuddyAllocModel::new();
+    // Empty model: smallest/claim/steal all miss → (None, Normal)
+    // (mode unchanged on failure).
+    let (page, mode) = m
+        .rmqueue_dispatch(Z, 0, MIGRATE_MOVABLE, 0, RmqueueMode::Normal)
+        .unwrap();
+    assert_eq!(page, None);
+    assert_eq!(mode, RmqueueMode::Normal);
 }

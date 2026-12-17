@@ -403,9 +403,38 @@
     --workspace` fails on kernel-x86-64 (dev-profile panic=unwind vs the
     none-target no_std payload) — PRE-EXISTING (stash-confirmed on the
     clean tree), unrelated; the payload builds via xtask (release +
-    panic=abort). Pieces (5) + M-B.11c-c pending. NEXT: piece (5) — the
-    boot-time reductions (get_page_from_freelist/rmqueue/rmqueue_buddy/
-    __rmqueue dispatch + the ac construction).
+    panic=abort). Piece (5) DECOMPOSED 2026-12-17 (the design §3.10 refinement
+    :1484-1508 records the boot-time reductions): (5a) the __rmqueue
+    dispatch / (5b) rmqueue_buddy + rmqueue_bulk + nr_pcp_alloc (D19→1)
+    / (5c) rmqueue_pcplist + __rmqueue_pcplist + rmqueue (the pcp batch-
+    1 pass-through — pcp_allowed_order = order <= PAGE_ALLOC_COSTLY_
+    ORDER 3, so order 4-10 skip pcp → rmqueue_buddy DIRECTLY;
+    order_to_pindex = 3*order + mt; the pcp list state) / (5d)
+    get_page_from_freelist (the zonelist walk — watermarks 0 → the
+    FIRST zone with a non-NULL rmqueue) + the ac construction
+    (prepare_alloc_pages: gfp→migratetype, highest_zoneidx,
+    preferred_zoneref). Piece (5a) DONE 2026-12-17 — the __rmqueue
+    dispatch (rmqueue_dispatch + the RmqueueMode enum, page_alloc.c:
+    2492-2555): the NORMAL → CMA → CLAIM → STEAL fallthrough. The
+    IS_ENABLED(CONFIG_CMA) balance block (:2497-2510) is compile-
+    excluded (CONFIG_CMA unset — reference config); the RMQUEUE_CMA
+    case body (:2527-2533) is a NO-OP (CONFIG_CMA unset →
+    __rmqueue_cma_fallback the NULL stub :1964-1966; the corpus sets no
+    ALLOC_CMA) → Cma falls through to Claim. NORMAL →
+    __rmqueue_smallest (hit → mode unchanged); CLAIM → __rmqueue_claim
+    (hit → mode RESET Normal — "Replenished preferred freelist");
+    STEAL → __rmqueue_steal (hit → mode Steal; gated on
+    !ALLOC_NOFRAGMENT). The sticky *mode (rmqueue_bulk's batch state —
+    boot batch=1 → no sticky). 7 unit pins (buddy_alloc_tests 50):
+    NORMAL smallest hit / miss→claim hit (mode reset) / miss→claim
+    NoClaim→steal hit (mode Steal) / the steal gate (mode Steal:
+    without NOFRAGMENT→Some, with→None) / Cma falls through to claim /
+    Steal input skips smallest+claim (the preferred-mt block untouched)
+    / all-miss → mode unchanged. no_std compiles; clippy + check
+    --all-targets warning-free. Pieces (5b)-(5d) + M-B.11c-c pending.
+    NEXT: piece (5b) — rmqueue_buddy + rmqueue_bulk + nr_pcp_alloc
+    (the buddy allocation layer; the zone->lock is implicit in the
+    single-threaded host model — recorded).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
