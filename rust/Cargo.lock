@@ -7,6 +7,13 @@ name = "bootparam"
 version = "0.0.0"
 
 [[package]]
+name = "buddy"
+version = "0.0.0"
+dependencies = [
+ "memblock",
+]
+
+[[package]]
 name = "decompress-gz"
 version = "0.0.0"
 
@@ -19,6 +26,7 @@ name = "kernel-x86-64"
 version = "0.0.0"
 dependencies = [
  "bootparam",
+ "buddy",
  "e820",
  "memblock",
 ]

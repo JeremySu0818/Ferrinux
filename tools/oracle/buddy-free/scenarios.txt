@@ -1,0 +1,313 @@
+# M-B.11b buddy boot-free-path oracle corpus (shared with the Rust
+# side: rust/buddy/tests/buddy_free_oracle_dump.rs).
+#
+# Grammar (oracle_main.c is authoritative for the semantics):
+#   S <name> buddy        scenario start
+#   R <base> <size>       memblock.memory region (BYTE addresses; the
+#                         FINAL post-ingest state — sorted/disjoint,
+#                         the zone-memmap R-line precedent). The free
+#                         walk = memory minus reserved (__next_mem_range
+#                         lockstep intersection, memblock.c:1274-1346).
+#   B <addr> <size>       memblock.reserved region (BYTE addresses;
+#                         flags 0 — the reservation-flows B-line
+#                         precedent). B regions lie within the memory
+#                         extent (corpus discipline).
+#   L <max_low_pfn>       OPTIONAL: the max_low_pfn input (the
+#                         __free_memory_core clamp — memblock.c:2360-
+#                         2361 HIGHMEM-unset LIVE branch; the zone
+#                         limits — arch_zone_limits_init init.c:999-
+#                         1011). ABSENT → max_low_pfn = max_pfn (the
+#                         x86-64 HIGHMEM-unset relationship — setup.c:
+#                         1072 + init.c:799-803; max_pfn = PFN_DOWN of
+#                         the last R end — setup.c:1046 relationship).
+#
+# Dump format (oracle_main.c run_scenario is authoritative):
+#   B <scenario>
+#   Z <zone> <lowest_pfn> <highest_pfn>   zones with spanned != 0
+#     (the DUMP semantics — the zone exists with a span), zone order;
+#     the span boundaries (zone_start_pfn .. +spanned-1). NOTE: the
+#     baseline populated_zone (mmzone.h:1711-1714) is present != 0 —
+#     it governs the memmap walk + the zonelist (the frozen fragments
+#     handle it faithfully); a zone with spanned != 0 && present == 0
+#     gets lists (free_area_init_core `if (!size) continue` — size =
+#     SPANNED) but no pages — the current corpus has no such zone
+#     (verified per scenario); the Z-line semantics are a dump design
+#     choice, identical on both sides.
+#   U <pageblock_pfn> <mt>   the pageblock migratetype map over the
+#     modeled range [0, round_up(max_pfn, PAGES_PER_SECTION)) — the
+#     tail-init coverage; the buddy reads stay below it (the alignment
+#     argument — README). mt = the 3-bit PAGEBLOCK_MIGRATETYPE_MASK
+#     value (0 = UNMOVABLE initial, 1 = MOVABLE — the memmap walk).
+#   F <zone> <order> <mt> <nr_free> <sum_pages> <base_pfn>...   the
+#     NON-EMPTY free lists (order/mt ascending); nr_free = the per-mt
+#     list count; sum_pages = nr_free << order; the bases in LIST
+#     ORDER (head first — the tail-insert order of the free path).
+#   T <total_pages_freed>   the memblock_free_all total (totalram).
+#
+# Corpus discipline:
+#   - Every scenario is hand-derived FIRST (derivations below); the
+#     oracle cross-check is the authority (the M-B.9c/M-B.10c precedent:
+#     first-pass arithmetic slips are caught by the frozen fragments).
+#   - R regions sorted/disjoint; B within the memory extent; max_pfn <
+#     PAGES_PER_SECTION (0x8000 — the modeled space, oracle_main.c).
+#   - The conservation invariants (oracle_main.c run_scenario step 6):
+#     Σ listed pages == Σ managed == Σ vmstat NR_FREE_PAGES == T.
+#
+# Shared model facts (design §3.10 + the M-B.11b verify-list results):
+#   - Zone limits (arch_zone_limits_init): DMA = min(0x1000, max_low),
+#     DMA32 = min(0x100000, max_low), Normal = max_low. The span loop
+#     (free_area_init mm_init.c:1761-1786) collapses zones below the
+#     first DRAM pfn (start_pfn = PHYS_PFN(memblock_start_of_DRAM())).
+#   - The memmap walk (memmap_init mm_init.c:940-975): per memory range
+#     × populated zone: __init_single_page (zone encoding) + the
+#     pageblock-aligned mt init (init_pageblock_migratetype — the
+#     mobility flag is 0 during mm_core_init_early (init/main.c:1023 <
+#     :1062) → MIGRATE_MOVABLE kept); holes + the [memory_end,
+#     section_end) tail: init_unavailable_range (__SetPageReserved,
+#     NOT buddy).
+#   - The pageblock mt map: an aligned pageblock start pfn P gets
+#     MOVABLE ⟺ P lies within some memory range's walk [PFN_UP(R.base),
+#     PFN_DOWN(R.end)); otherwise the initial 0 (UNMOVABLE). A FREED
+#     o9-aligned piece P has P ∈ its range's walk → its pageblock is
+#     MOVABLE (the buddy-pair argument — README).
+#   - The build_all_zonelists mobility gate (page_alloc.c:6196-6199):
+#     vm_total_pages = Σ managed (pre-postcore high_wmark 0) over the
+#     populated zones; < 512 * MIGRATE_TYPES (= 2048) → the flag 1.
+#     The flag is INERT for the free path here (change_pageblock_range
+#     never fires — the buddy-pair argument; init_pageblock_migratetype
+#     ran earlier with the flag 0) — recorded per scenario.
+#   - The free path: __free_memory_core (PFN_UP/DOWN + the max_low
+#     clamp) → __free_pages_memory chunk decomposition (order = min(10,
+#     __ffs(start)); start==0 → 10; shrink loop) → memblock_free_pages
+#     → __free_pages_core(MEMINIT_EARLY) (ClearPageReserved no-op on
+#     zone pages + count 0 + managed += nr) → __free_pages_ok(FPI_TO_
+#     TAIL) → __free_pages_prepare (boot-fresh pass) → free_one_page
+#     (lock branch; the llist drain empty) → split_large_buddy (order >
+#     9 → cap 9) → __free_one_page (merge loop: find_buddy_page_pfn =
+#     pfn ^ (1<<order) + page_is_buddy (PageBuddy + order + zone-id);
+#     the order ≥ 9 mergeable guard; change_pageblock_range on mt
+#     mismatch; combined_pfn = buddy_pfn & pfn; FPI_TO_TAIL → tail
+#     insert).
+#   - The buddy-read bound: every merge-loop buddy read lands below
+#     round_up(max_pfn, PAGES_PER_SECTION) — the chunk/piece pfns are
+#     order-aligned < max_pfn and the buddy = pfn ± 2^order (order ≤ 9
+#     → ±512) stays within the section round-up (the alignment
+#     argument — README).
+
+# --- B1: tiny 256 pages @1MB — ONE order-8 chunk, NO merge.
+# Derivation: max_low = max_pfn = 0x200 (no L). Zone limits: DMA =
+# min(0x1000, 0x200) = 0x200; start_pfn = 0x100 → DMA span [0x100,
+# 0x200) populated (spanned 0x100); DMA32 = min(0x100000, 0x200) =
+# 0x200 → end = max(0x200, 0x200) = 0x200 → span 0 EMPTY; Normal =
+# 0x200 → span 0 EMPTY. present(DMA) = [0x100, 0x200) = 256.
+# Free walk: [0x100, 0x200) (no reserved) → __free_memory_core: 0x100
+# .. 0x200 (no clamp: 0x200 ≤ max_low 0x200) → __free_pages_memory:
+# start 0x100: __ffs = 8 → order 8: 0x100+0x100 = 0x200 ≤ 0x200 → ONE
+# chunk [0x100, 0x200) o8. split_large_buddy: 8 ≤ 9 → no split.
+# __free_one_page(0x100, o8): mt = get_pfnblock_migratetype(0x100) —
+# the pageblock [0x0, 0x200): the aligned start 0 NOT in the DMA walk
+# [0x100, 0x200) → initial 0 = UNMOVABLE. Merge: buddy = 0x100 ^ 0x100
+# = 0x0 — pfn 0 = HOLE (init_unavailable_range [0, 0x100) — Reserved,
+# not buddy) → NO merge → tail insert o8 UNMOVABLE @0x100 (DMA).
+# Mobility gate: vm_total = 256 < 2048 → flag 1 (INERT — recorded).
+# T = 256. Conservation: 256 = 256 = 256.
+S b1-tiny-256 buddy
+R 0x100000 0x100000
+
+# --- B2: 2048 pages @16MB — TWO order-10 chunks → split cap 9 → merge
+# to TWO order-10 blocks (MOVABLE).
+# Derivation: max_low = max_pfn = 0x1800. DMA = min(0x1000, 0x1800) =
+# 0x1000; start = 0x1000 → DMA end = max(0x1000, 0x1000) = 0x1000 →
+# span 0 EMPTY. DMA32 = min(0x100000, 0x1800) = 0x1800 → span [0x1000,
+# 0x1800) populated. Normal = 0x1800 → span 0 EMPTY. present = 2048.
+# Walk [0x1000, 0x1800): aligned 0x1000/0x1200/0x1400/0x1600 → all
+# four pageblocks MOVABLE. Free: [0x1000, 0x1800): start 0x1000:
+# __ffs = 12 → o10: [0x1000, 0x1400); start 0x1400: __ffs = 10 → o10:
+# [0x1400, 0x1800). TWO o10 chunks. split cap 9 → two o9 pieces each:
+# piece 0x1000 (M): buddy 0x1200 not yet freed → insert o9 M @0x1000;
+# piece 0x1200 (M): buddy 0x1000 (o9 free, same zone) → order ≥ 9
+# guard: buddy_mt = M == M → merge → o10 @0x1000 (tail). Same for
+# 0x1400/0x1600 → o10 M @0x1400. Mobility: 2048 < 2048 FALSE → flag 0.
+# T = 2048. Lists: DMA32 o10 M: [0x1000, 0x1400].
+S b2-2048-at-16m buddy
+R 0x1000000 0x800000
+
+# --- B3: reserved hole blocks the merges.
+# Derivation: as B2 + B [0x1400000, 0x1600000) (pfn [0x1400, 0x1600)
+# reserved — 512 pages). Free ranges: [0x1000, 0x1400) + [0x1600,
+# 0x1800). Walk covers ALL memory (the reserved sub-range included —
+# memmap_init walks memblock.memory) → the reserved pageblocks 0x1400/
+# 0x1600 MOVABLE; the reserved pages initialized (not buddy). Range 1:
+# o10 chunk [0x1000, 0x1400) → pieces 0x1000/0x1200 → merge → o10 M
+# @0x1000. Range 2: [0x1600, 0x1800): start 0x1600: __ffs = 9 → o9:
+# [0x1600, 0x1800) ONE o9 chunk (no split: 9 ≤ 9). __free_one_page
+# (0x1600, o9, M): buddy = 0x1600 ^ 0x200 = 0x1400 — RESERVED page
+# (initialized, not buddy) → NO merge → insert o9 M @0x1600. T = 1024
+# + 512 = 1536. Mobility: vm_total = Σ present = 2048 (the reserved
+# is still memory) → flag 0.
+S b3-reserved-hole buddy
+R 0x1000000 0x800000
+B 0x1400000 0x200000
+
+# --- B4: max_low clamp (the HIGHMEM-unset LIVE branch) + the tail.
+# Derivation: R [0x1000000, 0x2000000) (pfn [0x1000, 0x2000) — 4096
+# pages); L 0x1800 (max_low = 0x1800 < max_pfn = 0x2000). Zone limits:
+# DMA = min(0x1000, 0x1800) = 0x1000; start = 0x1000 → DMA span 0
+# EMPTY. DMA32 = min(0x100000, 0x1800) = 0x1800 → span [0x1000, 0x1800)
+# populated. Normal = 0x1800 → end = max(0x1800, 0x1800) → span 0
+# EMPTY. present = [0x1000, 0x1800) = 2048. Walk [0x1000, 0x2000) ∩
+# DMA32 = [0x1000, 0x1800) → the pages below 0x1800 initialized (zone
+# DMA32) + pageblocks 0x1000/0x1200/0x1400/0x1600 MOVABLE. The memory
+# above 0x1800 ([0x1800, 0x2000)): NO zone covers it (DMA32 ends at
+# max_low; Normal empty) → NOT zone-walked. TAIL: memmap_init end_pfn
+# = 0x2000 (the last range end) → round_up(0x2000, 0x8000) = 0x8000 →
+# init_unavailable_range(0x1800, 0x8000, zone_id=1, 0) — the pages
+# [0x1800, 0x8000) Reserved (zone DMA32 encoding — the "highest zone"
+# attribution, mm_init.c:966-973 comment). Free walk: [0x1000, 0x2000)
+# → __free_memory_core: end_pfn 0x2000 > max_low 0x1800 → CLAMP →
+# 0x1800 → free [0x1000, 0x1800) = 0x800 = 2048 pages: TWO o10 chunks
+# ([0x1000,0x1400) + [0x1400,0x1800)) → pieces → merges → o10 M @0x1000
+# + o10 M @0x1400. The pages ≥ 0x1800: NOT freed. Mobility: vm_total =
+# 2048; 2048 < 2048 FALSE → flag 0. T = 2048.
+S b4-max-low-clamp buddy
+R 0x1000000 0x1000000
+L 0x1800
+
+# --- B5: unaligned start pfn 1 — the order-0 cascade + the pfn-0 hole
+# read + the pfn-0x21 tail read; NO merges.
+# Derivation: R [0x1000, 0x21000) (pfn [1, 0x21) — 32 pages). max_low
+# = max_pfn = 0x21. Zone limits: DMA = min(0x1000, 0x21) = 0x21; start
+# = PHYS_PFN(0x1000) = 1 → DMA span [1, 0x21) populated (spanned 0x20);
+# DMA32 = min(0x100000, 0x21) = 0x21 → end = max(0x21, 0x21) = 0x21 →
+# span 0 EMPTY; Normal = 0x21 → span 0 EMPTY. present(DMA) = [1, 0x21)
+# = 32. Walk [1, 0x21): pageblock-aligned pfns: none (0x200 > 0x21) →
+# the pageblock [0x0, 0x200) stays initial 0 (UNMOVABLE). HOLE [0, 1):
+# init_unavailable_range(0, 1, 0, 0) → pfn 0 Reserved. TAIL: end_pfn
+# = 0x21 → round_up = 0x8000 → init_unavailable_range(0x21, 0x8000, 0,
+# 0) → pfn 0x21+ Reserved. Free: [1, 0x21): decomposition: start 1:
+# __ffs(1) = 0 → o0 [1,2); start 2: __ffs = 1 → o1 [2,4); start 4: o2
+# [4,8); start 8: o3 [8,0x10); start 0x10: o4 [0x10,0x20); start 0x20:
+# __ffs = 5 → o5: 0x20+0x20 = 0x40 > 0x21 → o4: 0x30 > 0x21 → o3:
+# 0x28 > 0x21 → o2: 0x24 > 0x21 → o1: 0x22 > 0x21 → o0: 0x21 ≤ 0x21 →
+# [0x20, 0x21) o0. SIX chunks. Merges: o0@1: buddy 1^1 = 0 — pfn 0 =
+# HOLE (Reserved) → insert o0 U @1. o1@2: buddy 2^2 = 0 — HOLE →
+# insert o1 U @2. o2@4: buddy 4^4 = 0 — HOLE → insert. o3@8: buddy 8^8
+# = 0 — HOLE → insert. o4@0x10: buddy 0x10^0x10 = 0 — HOLE → insert.
+# o0@0x20: buddy 0x20^1 = 0x21 — TAIL page (Reserved) → insert o0 U
+# @0x20. NO merges (every buddy points at the pfn-0 hole or the 0x21
+# tail). The pageblock mt: all pieces < 0x200 → the pageblock [0, 0x200)
+# → UNMOVABLE (0). Mobility: vm_total = 32 < 2048 → flag 1 (INERT).
+# T = 32. Lists: DMA o0 U: [0x1, 0x20]; o1 U: [0x2]; o2 U: [0x4]; o3
+# U: [0x8]; o4 U: [0x10].
+S b5-unaligned-start buddy
+R 0x1000 0x20000
+
+# --- B6: the DMA/DMA32 split (boundary 0x1000) — mid-scale, per-zone
+# lists, the boundary never crossed (the power-of-2 buddy-pair
+# argument — README).
+# Derivation: R [0x100000, 0x1400000) (pfn [0x100, 0x1400) — 4864
+# pages). max_low = 0x1400. DMA = min(0x1000, 0x1400) = 0x1000; start
+# = 0x100 → DMA span [0x100, 0x1000) populated. DMA32 = min(0x100000,
+# 0x1400) = 0x1400 → span [0x1000, 0x1400) populated. Normal = 0x1400
+# → span 0 EMPTY. present: DMA = [0x100, 0x1000) = 0xf00 = 3840; DMA32
+# = [0x1000, 0x1400) = 0x400 = 1024. Walk [0x100, 0x1400): aligned
+# 0x200..0x1200 → the pageblocks [0x200,0x400) .. [0x1200,0x1400)
+# MOVABLE; the pageblock [0x0, 0x200) (aligned start 0 < 0x100) initial
+# UNMOVABLE. HOLE [0, 0x100): Reserved. Free: [0x100, 0x1400): chunks:
+# 0x100: o8 [0x100,0x200); 0x200: o9 [0x200,0x400); 0x400: o10
+# [0x400,0x800); 0x800: o10 [0x800,0xc00); 0xc00: o10 [0xc00,0x1000);
+# 0x1000: __ffs = 12 → o10 [0x1000,0x1400). Merges: o8@0x100 (pageblock
+# [0,0x200) → U): buddy 0x100^0x100 = 0 — HOLE → insert o8 U @0x100
+# (DMA). o9@0x200 (M): buddy 0x200^0x200 = 0 — HOLE → insert o9 M @0x200
+# (DMA). o10@0x400: split → pieces 0x400 (M)/0x600 (M): 0x400 insert o9
+# M; 0x600: buddy 0x400 (o9 free) → guard: buddy_mt M == M → merge →
+# o10 M @0x400 (DMA). Same 0x800 → o10 M @0x800; 0xc00 → pieces 0xc00/
+# 0xe00 → merge → o10 M @0xc00 (DMA — the chunk [0xc00, 0x1000) is
+# entirely DMA; the merge loop ends at o10 — no order-10 buddy read at
+# 0x1000). 0x1000 (DMA32): split → pieces 0x1000 (M)/0x1200 (M):
+# insert + merge → o10 M @0x1000 (DMA32). The boundary 0x1000 never
+# crossed: the o9 piece at 0xe00's buddy = 0xc00 (same zone); the o10
+# block at 0xc00's merge loop ends at order 10 (no read at 0x1000);
+# the 0x1000 piece's buddy = 0x1200 (DMA32). Mobility: vm_total =
+# 3840 + 1024 = 4864 ≥ 2048 → flag 0. T = 4864. Lists: DMA o8 U:
+# [0x100]; o9 M: [0x200]; o10 M: [0x400, 0x800, 0xc00]; DMA32 o10 M:
+# [0x1000].
+S b6-dma-dma32-split buddy
+R 0x100000 0x1300000
+
+# --- B7: reserved hole AT the zone boundary — the boundary-reserved
+# case; the merges stay zone-pure.
+# Derivation: R [0x100000, 0x1400000) (pfn [0x100, 0x1400)); B
+# [0xe00000, 0x1000000) (pfn [0xe00, 0x1000) reserved — the last 512
+# pages of DMA). max_low = 0x1400 → DMA [0x100, 0x1000) + DMA32
+# [0x1000, 0x1400) (as B6). present: DMA = 3840 (the reserved is still
+# memory); DMA32 = 1024. Walk [0x100, 0x1400) (all memory — the
+# reserved sub-range included): the pageblocks [0x200,0x400) ..
+# [0xe00,0x1000)... wait — the aligned pfns: 0x200, 0x400, 0x600,
+# 0x800, 0xa00, 0xc00, 0xe00 (DMA side — 0xe00 < 0x1000 ✓) + 0x1000,
+# 0x1200 (DMA32) → MOVABLE; [0x0,0x200) initial U. HOLE [0, 0x100):
+# Reserved. Free ranges: [0x100, 0xe00) + [0x1000, 0x1400). Range 1:
+# chunks: 0x100 o8 [0x100,0x200); 0x200 o9 [0x200,0x400); 0x400 o10
+# [0x400,0x800); 0x800 o10 [0x800,0xc00); 0xc00: __ffs = 10 → o10:
+# 0xc00+0x400 = 0x1000 > 0xe00 → o9: 0xc00+0x200 = 0xe00 ≤ 0xe00 →
+# [0xc00, 0xe00) o9. Merges: o8@0x100 (U): buddy 0 — HOLE → insert o8
+# U @0x100. o9@0x200 (M): buddy 0 — HOLE → insert o9 M @0x200. o10@
+# 0x400 → pieces 0x400/0x600 → merge → o10 M @0x400. o10@0x800 → o10 M
+# @0x800. o9@0xc00 (M — the pageblock [0xc00,0xe00) aligned start
+# 0xc00 walked ✓): buddy = 0xc00 ^ 0x200 = 0xe00 — RESERVED page (the
+# walk covers [0x100, 0x1400) — 0xe00 < 0x1000 ✓ initialized — not
+# buddy) → NO merge → insert o9 M @0xc00. Range 2 [0x1000, 0x1400)
+# (DMA32): o10 chunk → pieces 0x1000/0x1200 → merge → o10 M @0x1000
+# (DMA32). The boundary-reserved hole blocks the DMA-side merge at
+# 0xe00 (the reserved page is never PageBuddy). Mobility: vm_total =
+# 4864 → flag 0. T = (0xe00 - 0x100) + (0x1400 - 0x1000) = 0xd00 +
+# 0x400 = 3328 + 1024 = 4352. Lists: DMA o8 U: [0x100]; o9 M: [0x200,
+# 0xc00]; o10 M: [0x400, 0x800]; DMA32 o10 M: [0x1000].
+S b7-boundary-reserved buddy
+R 0x100000 0x1300000
+B 0xe00000 0x200000
+
+# --- B8: the order ≥ 9 merge-guard region + the mt map (the U lines)
+# — a hole pageblock between two memory ranges; the threshold edge
+# (vm_total == 2048 → flag 0, the strict < at page_alloc.c:6196).
+# Derivation: R1 [0x1000000, 0x1400000) (pfn [0x1000, 0x1400)) + R2
+# [0x1600000, 0x1a00000) (pfn [0x1600, 0x1a00)) — the HOLE [0x1400,
+# 0x1600) (pageblock-aligned — the pageblock [0x1400, 0x1600): the
+# aligned start 0x1400 in NO walk → initial U). max_low = max_pfn =
+# 0x1a00. DMA = min(0x1000, 0x1a00) = 0x1000; start = 0x1000 → DMA end
+# = max(0x1000, 0x1000) → span 0 EMPTY. DMA32 = min(0x100000, 0x1a00)
+# = 0x1a00 → span [0x1000, 0x1a00) populated. Normal = 0x1a00 → span 0
+# EMPTY. present = [0x1000,0x1400) + [0x1600,0x1a00) = 1024 + 1024 =
+# 2048. Walks: R1 [0x1000, 0x1400): aligned 0x1000/0x1200 → M; R2
+# [0x1600, 0x1a00): aligned 0x1600/0x1800 → M; the pageblock [0x1400,
+# 0x1600) initial U. HOLE [0, 0x1000): Reserved (init_unavailable_
+# range [0, 0x1000) — the first range's start 0x1000). TAIL: end_pfn =
+# 0x1a00 → round_up = 0x8000 → init_unavailable_range(0x1a00, 0x8000,
+# 1, 0). Free ranges: [0x1000, 0x1400) + [0x1600, 0x1a00). Range 1: o10
+# chunk [0x1000, 0x1400) → split → pieces 0x1000 (M)/0x1200 (M): insert
+# + merge → o10 M @0x1000. The merge loop for the piece 0x1200: order 9
+# buddy 0x1000 (o9 free) → guard: buddy_mt = get_pfnblock_migratetype
+# (0x1000) = M == M → merge → o10 → loop ends (order 10 = MAX — no
+# order-10 buddy read at 0x1400 — the hole is never read). Range 2
+# [0x1600, 0x1a00): start 0x1600: __ffs = 9 → o9 chunk [0x1600, 0x1800);
+# start 0x1800: __ffs = 11 → o10: 0x1800+0x400 = 0x1c00 > 0x1a00 → o9:
+# 0x1800+0x200 = 0x1a00 ≤ 0x1a00 → o9 chunk [0x1800, 0x1a00). TWO o9
+# chunks (no split: 9 ≤ 9). __free_one_page(0x1600, o9, M): buddy =
+# 0x1600 ^ 0x200 = 0x1400 (bit 9 of 0x1600 = 1 → minus) — HOLE page
+# (Reserved, not buddy) → NO merge → insert o9 M @0x1600.
+# __free_one_page(0x1800, o9, M): buddy = 0x1800 ^ 0x200 = 0x1a00 (bit
+# 9 of 0x1800 = 0 → plus) — TAIL page (max_pfn — Reserved) → NO merge
+# → insert o9 M @0x1800. The hole [0x1400, 0x1600) blocks any cross-
+# range merge (the o10 block at 0x1000's merge loop ends at order 10).
+# The order ≥ 9 guard RUNS (the range-1 o9→o10 merge) — never blocks
+# (both mt M mergeable — migratetype_is_mergeable: mt < 3).
+# change_pageblock_range: NEVER fires (the buddy-pair argument —
+# README: a freed o9-aligned piece's pageblock is always M; a PageBuddy
+# o9 buddy's pageblock start is also M → no mismatch). Mobility:
+# vm_total = 2048; 2048 < 2048 FALSE → flag 0 (the threshold edge).
+# T = 2048. Lists: DMA32 o9 M: [0x1600, 0x1800]; o10 M: [0x1000]. U
+# map: the pageblocks 0x1000/0x1200/0x1600/0x1800 = M (1); 0x1400 = U
+# (0); the rest 0.
+S b8-mt-guard buddy
+R 0x1000000 0x400000
+R 0x1600000 0x400000

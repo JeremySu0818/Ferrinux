@@ -1228,12 +1228,20 @@ frozen tree 2026-12-17; chain = mm_core_init mm_init.c:2668 →):
     __find_buddy_pfn = pfn ^ (1 << order); page_is_buddy validates
     buddy flag + order + zone); no buddy → done_merging; order >= 9
     merge guard (migratetype_is_mergeable — CMA/HIGHATOMIC families;
-    boot: all UNMOVABLE → mergeable path); `page_is_guard` —
+    [M-B.11b REFINEMENT: boot pageblocks in memory∩zone are MOVABLE —
+    the memmap walk (init_pageblock_migratetype, mm_core_init_early,
+    mobility flag 0) sets them; M == M → mergeable path];
+    `page_is_guard` —
     DEBUG_PAGEALLOC unset → false; `__del_page_from_free_list`
     (:857-876: page_reported false — PAGE_REPORTING unset; list_del +
     __ClearPageBuddy + private 0 + nr_free--); `change_pageblock_range`
-    only when buddy_mt != migratetype (boot: all UNMOVABLE → never
-    fires); `combined_pfn = buddy_pfn & pfn` (the classic merge);
+    only when buddy_mt != migratetype ([M-B.11b REFINEMENT: never
+    fires at boot — NOT "all UNMOVABLE" (the memory∩zone pageblocks
+    are MOVABLE, above); the never-fires mechanism is the buddy-pair
+    argument: a freed o9-aligned piece's pageblock is always MOVABLE
+    and a PageBuddy o9 buddy's pageblock start is MOVABLE too → the
+    mismatch never arises — tools/oracle/buddy-free/README.md]);
+    `combined_pfn = buddy_pfn & pfn` (the classic merge);
     order++. done_merging: `set_buddy_order(page, order)`; to_tail:
     FPI_TO_TAIL → **true** (shuffle off — mm/shuffle.h:50-53 is_shuffle_
     order false / shuffle_pick_tail false); `__add_to_free_list`
@@ -1245,8 +1253,16 @@ frozen tree 2026-12-17; chain = mm_core_init mm_init.c:2668 →):
     core :1557 — the spanned != 0 branch); `zone->initialized = 1`.
     Pageblock flags: SPARSEMEM → per-section (setup_usemap stub,
     mm_init.c:1428-1430); INITIAL migratetype = MIGRATE_UNMOVABLE
-    (zeroed flags — nothing sets mt pre-consumer: CMA off, movablezone
-    off, HIGHATOMIC off).
+    (zeroed flags). [M-B.11b REFINEMENT: "nothing sets mt pre-consumer"
+    is WRONG — the memmap walk (memmap_init_range →
+    init_pageblock_migratetype, mm_init.c:847-913 / page_alloc.c:548-
+    572; mm_core_init_early — init/main.c:1023 < the :1062 zonelist
+    window) writes MIGRATE_MOVABLE at the pageblock-aligned pfns of
+    the zone∩memory ranges (the mobility flag is 0 during the walk —
+    init_pageblock_migratetype keeps MIGRATE_MOVABLE); build_all_
+    zonelists (:1062) then sets the flag per the vm_total gate. The
+    CMA/movablezone/HIGHATOMIC claims stand (those are the only OTHER
+    mt writers).]
 
 **Frozen chain — allocation path** (core mapped; slowpath subsystems
 recorded — D20):
@@ -1354,13 +1370,26 @@ block; alloc_pages_exact; __zone_watermark_ok/unusable_free internals.
 - **D16 — payload model scope (M-B.11b)**: the boot free-path bridge
   (the RegionList-minus-reserved walk → chunk decomposition → page
   state + freelist + coalesce) + the allocation core (rmqueue/
-  watermarks/fallbacks/expand) for oracle differential. OPEN DESIGN
-  POINT (decide at M-B.11b implementation): the page-state
-  representation — a per-pfn packed table (memblock-allocated via the
-  M-B.7a primitives; ~1M pages at m4096 → bytes/pfn budget) vs an
-  interval/free-block model (compact; buddy lookup needs arbitrary-pfn
-  state). Constraint: the oracle leg (host) may use per-page state
-  freely; the payload runs in slice RAM.
+  watermarks/fallbacks/expand) for oracle differential. ~~OPEN DESIGN
+  POINT~~ **RESOLVED at M-B.11b (2026-12-17)**: NEITHER the per-pfn
+  packed table NOR the interval model — **per-(zone, order, mt) block
+  COUNTS + conservation invariants (fail-loud) + the per-range
+  TRANSIENT POSITIONAL INDEX** (RANGE_INDEX_CAP 2048; per-range peak =
+  range_pages/1024 + O(1) — the merge pattern: each o10 chunk
+  contributes ONE permanent o10 block, the intermediate o9 piece is
+  transient; m4096 below-4G free range ~3 GB → ~769 entries, margin
+  2.7×). The full block lists live oracle-side (the per-page frozen
+  structures) + mirror-side via the `ListSink` event trait (payload:
+  NoopSink — counts + conservation only; mirror test: the Vec-tracking
+  sink — the dump's list order). Single transcription of the merge
+  core. The cross-range buddy soundness PROVEN (the per-range index is
+  sufficient): a buddy pair straddling a free-range boundary can never
+  match a previous-range head — the head-block-containment argument
+  (the head's block ⊆ the previous range → the buddy ≤ E_prev → the
+  pfn = buddy ^ 2^o ≤ E_prev < S_cur — contradiction); recorded in
+  tools/oracle/buddy-free/README.md. The original constraint stands
+  (the oracle leg may use per-page state freely; the payload runs in
+  slice RAM — the static model ~37 KB .bss).
 - **D17 — verifiability**: no direct golden print (above); oracle-level
   differential + consumer-unit boot DIFF-PASSes.
 - **D18 — the Dentry/Inode-cache prints belong to the FUTURE vfs-caches
@@ -1398,7 +1427,16 @@ __free_pages_memory/__free_memory_core/memblock_free_pages/
 __free_pages_core-early/__free_pages_ok/free_one_page/
 split_large_buddy/__free_one_page/find_buddy_page_pfn/__add_to_free_
 list/__del_page_from_free_list/zone_init_free_lists over a layout
-corpus → free-list-state dump differential). M-B.11c = allocation
+corpus → free-list-state dump differential). **M-B.11b DONE
+(2026-12-17)** — rust/buddy + tools/oracle/buddy-free (54 frozen
+fragments, 8-scenario corpus, DIFF-PASS 558 dump lines) + payload
+integration (mb11_buddy_free_path; silent on success D17; fail-loud
+conservation sentinel) + boot matrix 8/8 (the model conservation
+passes on all four real geometries); the bring-up defect (the merge
+loop's missing per-mt count decrement) caught by the differential +
+fixed; the BOOT STACK FINDING (the 4 KiB deviation + chronic
+over-commit → fixed to the baseline 16 KiB) recorded in PROGRESS.md +
+the evidence README. M-B.11c = allocation
 core: payload (rmqueue/pcp-pass-through/rmqueue_buddy/__rmqueue +
 smallest/claim/steal/expand/fallbacks/watermarks-at-boot) + C-oracle
 leg (synthetic allocation sequences → allocation-outcome dumps).
@@ -1707,3 +1745,36 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   COSTLY_ORDER 3) + the M-B.11b verify-list. Sub-units: M-B.11b boot
   free path (payload + oracle), M-B.11c allocation core (payload +
   oracle), M-B.11d consumer-integration prep.
+- LANDED M-B.11b (2026-12-17): buddy boot free path — rust/buddy
+  crate (FreeRangeWalk = __next_mem_range lockstep; zone_spans
+  transcription; the frozen free chain __free_memory_core →
+  __free_pages_memory → memblock_free_pages → __free_pages_core →
+  __free_pages_ok → free_one_page → split_large_buddy → __free_one_page
+  merge loop; the pageblock mt machinery + the mobility gate) +
+  tools/oracle/buddy-free (54 frozen fragments, sha256 provenance +
+  the IS_ENABLED pin assertion; the harness zone model = the
+  NODE-CLAMPED span transcription; the conservation invariants Σ
+  listed == Σ managed == Σ vmstat == T loud-abort) + the 8-scenario
+  shared corpus (B1-B8 hand-derived FIRST; the B4/B8 first-pass slips
+  corrected against the oracle authority) — **DIFF-PASS 558 dump
+  lines, 8/8 scenarios**. D16 RESOLVED (counts + conservation + the
+  per-range transient positional index + the ListSink layering; the
+  cross-range buddy soundness proven — the head-block-containment
+  argument). The pageblock mt story resolved (§3.10 refinements
+  inline: the memory∩zone pageblocks are MOVABLE via the memmap walk;
+  change_pageblock_range never fires via the buddy-pair argument).
+  Payload integration: mb11_buddy_free_path (the baseline mm_core_init
+  position; NoopSink; SILENT on success D17; the fail-loud conservation
+  sentinel); PLACEMENT NOTE — flag-gated with mb5c (the baseline is
+  unconditional; the unconditional placement deferred to M-B.11c/d).
+  Bring-up defect caught by the differential + fixed (the merge loop's
+  missing per-mt count decrement — B2 3072 != 2048). **BOOT STACK
+  FINDING (pre-existing, fixed)**: the payload's 4 KiB boot stack was
+  a DEVIATION (baseline BOOT_STACK_SIZE 0x4000 — boot.h:36-37) AND
+  chronically over-committed (peak 4424 B pre-M-B.11b — the excess
+  wrote into the .bss tail below boot_stack, latent-benign by layout
+  luck) → fixed to 0x4000 (peak 4496 B << 16384). Boot matrix 8/8
+  RAN-TO-END: reg ×4 strict DIFF-PASS + flag ×4 meminfo/zonemap
+  DIFF-PASS; the model conservation passes on all four real geometries
+  (0 sentinel markers). Evidence
+  `docs/evidence/mb11-buddy-free-20261217/`.

@@ -1,0 +1,47 @@
+#![no_std]
+#![forbid(unsafe_code)]
+
+//! Ferrinux in-tree Rust buddy-allocator subset.
+//!
+//! Baseline-semantics mirror of the boot free path + allocation core
+//! (`mm/page_alloc.c`, `mm/memblock.c`, `mm/mm_init.c` — frozen tree
+//! v7.3.9 `d88db0afbbce`), used by the x86 early-boot memory flow.
+//!
+//! # What is mirrored (M-B.11b — the boot free path)
+//!
+//! [`free`] mirrors the `memblock_free_all` chain end-to-end over the
+//! payload's memblock region model: the free-range walk (memory minus
+//! reserved — the `__next_mem_range` lockstep intersection), the
+//! `__free_memory_core` clamp, the `__free_pages_memory` chunk
+//! decomposition, the `split_large_buddy` pageblock cap, and the
+//! `__free_one_page` insert+coalesce core — with the design §3.10 D16
+//! representation (per-(zone, order, mt) counts + the per-range
+//! transient positional index; the full block lists live oracle-side
+//! and mirror-side via the [`free::ListSink`] events).
+//!
+//! # Recorded out-of-slice simplifications (design §3.10 D16/D20)
+//!
+//! - The per-page struct-page state (PageReserved/refcount effects of
+//!   `__free_pages_core`-early) is not modeled — no observable effect
+//!   on the free-list state or the conservation invariants.
+//! - `__free_pages_prepare` (the boot-fresh-page model: every bad-state
+//!   branch cold pre-consumer — design §3.10 step 7) reduces to "pass".
+//! - The compaction capture (`task_capc` — the boot task has no capture
+//!   control; kcompactd starts later) reduces to "no capture".
+//! - The cross-range buddy soundness (the per-range index is sufficient:
+//!   a buddy pair straddling a free-range boundary can never match a
+//!   previous-range head — the head-block-containment argument,
+//!   tools/oracle/buddy-free/README.md) is recorded, not re-derived.
+//! - The slowpath allocation subsystems (reclaim/OOM/compaction) and
+//!   the D20 recorded-unmodeled list: out of slice (M-B.11c/d triggers).
+
+pub mod free;
+
+pub use free::{
+    boot_free_path_check, BuddyFreeError, BuddyFreeInput, BuddyFreeModel,
+    BuddyFreeResult, FreeRangeWalk, ListSink, NoopSink, ZoneSpans,
+    zone_spans, MAX_NR_ZONES, MIGRATE_MOVABLE, MIGRATE_PCPTYPES,
+    MIGRATE_RECLAIMABLE, MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS,
+    PAGEBLOCK_NR_PAGES, PAGEBLOCK_ORDER, RANGE_INDEX_CAP, ZONE_DMA,
+    ZONE_DMA32, ZONE_MOVABLE, ZONE_NORMAL,
+};

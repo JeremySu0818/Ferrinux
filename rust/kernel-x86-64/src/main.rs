@@ -249,11 +249,22 @@ gdtr32:
 early_pgtable:
     .fill   6 * 4096, 1, 0
 
-# ---- Boot stack (4 KiB) ----
+# ---- Boot stack (16 KiB — baseline BOOT_STACK_SIZE) ----
+# Baseline: arch/x86/include/asm/boot.h:36-37 (CONFIG_X86_64 branch:
+# BOOT_STACK_SIZE 0x4000) + head_64.S:527-530 (the decompressor's
+# boot_stack — the SAME stack startup_32 :119 and startup_64 :338 run
+# on). M-B.11b FINDING: the payload's original 4 KiB choice was a
+# tracked-unaware DEVIATION (boot.h:74's 0x1000 is the !X86_64 branch)
+# AND the payload chronically over-committed it (measured peak:
+# rust_main 2112 + mb5c 2312 = 4424 B pre-M-B.11b — the excess wrote
+# into the .bss tail below boot_stack, latent-benign by layout luck).
+# The baseline's 16 KiB fixes both (peak 4496 B post-M-B.11b << 16384).
+# The decompress-boot stub's separate 4 KiB stub_boot_stack is M-B.6
+# territory (iterative decompression — no deep frames; recorded).
     .section .boot_bss, "aw", @nobits
     .balign 16
 boot_stack:
-    .fill   4096, 1, 0
+    .fill   0x4000, 1, 0
     .globl  boot_stack_top
 boot_stack_top:
 "#);
@@ -483,6 +494,12 @@ static mut MB5A_SCRATCH: UpdateScratch = UpdateScratch::new();
 // array, no heap — the e820 caller-provided-scratch pattern).
 static mut MB5C_MEMORY: memblock::RegionList = memblock::RegionList::new();
 static mut MB5C_RESERVED: memblock::RegionList = memblock::RegionList::new();
+
+// M-B.11b static: the buddy boot-free-path model (design §3.10 D16).
+// STATIC (not stack): the 4 KiB boot stack (boot-x86_64/setup.S:252)
+// rules out stack locals for the 2048-entry range index + 4096-entry
+// pageblock map (~37 KiB); the MB5C_MEMORY precedent.
+static mut MB11_BUDDY_MODEL: buddy::BuddyFreeModel = buddy::BuddyFreeModel::new();
 
 unsafe fn rd8(a: usize) -> u8 {
     (a as *const u8).read_volatile()
@@ -803,6 +820,51 @@ fn panic_model_no_ramdisk_room(ramdisk_size: u64) -> ! {
         // SAFETY: hlt with no operands; interrupts are disabled (early
         // boot — M-B.5d note); the halt IS the model (the baseline
         // panic() does not return either). No memory/register effects.
+        unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
+/// Fail-loud model of a buddy boot-free-path conservation violation
+/// (design §3.10 D16 — the model's invariants are the conservation
+/// checks; a violation means the transcription diverged from the
+/// baseline). Same sentinel pattern as panic_model_no_ramdisk_room
+/// (the slice has no panic/console infrastructure — M-B.5d decision:
+/// exception-safe units later): distinctive marker + HALT. DEVIATION
+/// trigger: the panic/console unit replaces this with the real panic()
+/// path.
+fn panic_model_buddy_free_fail(err: buddy::BuddyFreeError) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: buddy free-path ");
+        match err {
+            buddy::BuddyFreeError::RangeIndexOverflow => {
+                co.bytes(b"range index overflow\n");
+            }
+            buddy::BuddyFreeError::PageblockMapOverflow => {
+                co.bytes(b"pageblock map overflow\n");
+            }
+            buddy::BuddyFreeError::ZoneUndefined { pfn } => {
+                co.bytes(b"zone undefined pfn 0x");
+                co.hex(pfn, 16);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyFreeError::Conservation {
+                what,
+                observed,
+                total,
+            } => {
+                co.bytes(b"conservation FAIL (");
+                co.bytes(what.as_bytes());
+                co.bytes(b"): observed ");
+                co.dec_width(observed, 0);
+                co.bytes(b" != total ");
+                co.dec_width(total, 0);
+                co.bytes(b"\n");
+            }
+        }
+    });
+    loop {
+        // SAFETY: hlt with no operands; interrupts are disabled (early
+        // boot — M-B.5d note); the halt IS the model.
         unsafe { asm!("hlt", options(nostack, nomem)) };
     }
 }
@@ -1659,6 +1721,58 @@ fn mb10_zonelist_cluster(model: &Mb9ZoneModel) {
     });
 }
 
+/// M-B.11b: the buddy boot free-path model run (design §3.10).
+/// Baseline position: memblock_free_all runs in mm_core_init AFTER
+/// build_all_zonelists (mm_init.c:2648) and BEFORE mem_init (the
+/// Memory: print) — the call site after the zonelist cluster mirrors
+/// this. The model consumes the MB5C lists (the final early-
+/// reservation state) + the Mb9ZoneModel spans (the single source —
+/// design §3.9) and runs the frozen free chain (memblock_free_all →
+/// free_low_memory_core_early → __free_memory_core → __free_pages_
+/// memory → memblock_free_pages → __free_pages_core → __free_pages_ok
+/// → free_one_page → split_large_buddy → __free_one_page merge core)
+/// over them.
+///
+/// NoopSink (D16): the payload carries the counts + conservation only;
+/// the list-order reconstruction lives in the mirror test
+/// (rust/buddy/tests/buddy_free_oracle_dump.rs — the differential
+/// authority). SILENT on success (D17 — no direct golden print until
+/// the consumer units); a conservation violation halts via
+/// panic_model_buddy_free_fail (fail-loud, D16).
+///
+/// PLACEMENT NOTE: the call sits inside the flag-gated
+/// mb5c_memory_accounting (the memory model is built there) — the
+/// baseline's memblock_free_all is UNCONDITIONAL; the unconditional
+/// placement (with the model construction split from the gated
+/// prints) is deferred to the consumer milestone (M-B.11c/d — the
+/// buddy state feeds the Memory: figures there). The flag ×4 boot
+/// matrix is the M-B.11b boot evidence.
+fn mb11_buddy_free_path(
+    memory: &memblock::RegionList,
+    reserved: &memblock::RegionList,
+    max_low_pfn: u64,
+    zone_model: &Mb9ZoneModel,
+) {
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (the MB5C/MB11 static invariants).
+    let model = unsafe { &mut *core::ptr::addr_of_mut!(MB11_BUDDY_MODEL) };
+    let zones = buddy::ZoneSpans {
+        zone_start: zone_model.zone_start,
+        zone_spanned: zone_model.zone_spanned,
+        zone_present: zone_model.zone_present,
+    };
+    let input = buddy::BuddyFreeInput {
+        memory,
+        reserved,
+        max_low_pfn,
+        zones: &zones,
+    };
+    match model.boot_free_path_check(&input) {
+        Ok(_) => {}
+        Err(err) => panic_model_buddy_free_fail(err),
+    }
+}
+
 /// M-B.5c body (see the section header). Called from rust_main after the
 /// early protocol output; a no-op without the `ferrinux.meminfo` flag (the
 /// M-B.3/M-B.5a/M-B.5b boots are the regression gate).
@@ -1844,6 +1958,12 @@ fn mb5c_memory_accounting(zp: usize) {
         // zone cluster, before Memory: (golden order ×4 — mm_core_init
         // main.c:1062 → build_all_zonelists :2648 + report_meminit :2658).
         mb10_zonelist_cluster(&zone_model);
+
+        // --- M-B.11b: the buddy boot free path (design §3.10):
+        // memblock_free_all position (mm_core_init — after
+        // build_all_zonelists, before mem_init/Memory:). Silent on
+        // success (D17); fail-loud on conservation violation.
+        mb11_buddy_free_path(memory, reserved, max_low_pfn, &zone_model);
 
         // --- "Memory:" figures + line (mem_init_print_info,
         // mm_init.c:2550-2598). Pre-buddy model (§3.5): total = physpages

@@ -1,0 +1,16 @@
+[package]
+name = "buddy"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust buddy-allocator subset (M-B.11; baseline-semantics mirror of the boot free path + allocation core used by the x86 early-boot memory flow)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# M-B.11b: the free-range walk consumes the memblock region model
+# (RegionList / pfn_up / pfn_down — memblock.c precedents).
+memblock = { path = "../memblock" }
