@@ -661,11 +661,18 @@
     under the real read); the two first-pass derivation slips caught
     by the mirror pins + corrected against the frozen source (the mt
     encoding + the expand page[size] form — the M-B.9c precedent)).
-    NEXT: M-B.11d-d — the block-list representation decision (the D16
-    OPEN POINT: the CAP-64 overflow at m2048/m4096 — raise CAP vs
-    heap vs interval model, with the payload RAM/observable analysis)
-    + the payload integration path (the ListSink handoff seeding the
-    allocation model's lists at the real geometries).
+    M-B.11d-d STARTED 2026-12-17 — the D16 OPEN POINT RESOLVED (d-d-1:
+    option (a): uniform CAP 64 → 1024 as a CONST GENERIC —
+    `BuddyAllocModel<CAP>`; the payload config ALLOC_LIST_CAP = 1024
+    = the 4 GiB/4 MiB theoretical bound; the host tests + the oracle
+    mirror instantiate 64 (the 1.4 MB CAP-1024 model overflows the
+    2 MiB libtest stack — the empirical discovery); the design §3.10
+    point-4 RESOLVED entry records the derivation; the suite 96 +
+    the DIFF-PASS 176/558 byte-identical + no_std build + clippy
+    clean — commit 6834e42). NEXT: M-B.11d-d-2 — the payload bridge
+    (the del_pfn API + the ListSink seeding + the full model prep +
+    the conservation checks + the static instantiation <1024>), then
+    M-B.11d-d-3 (the boot matrix ×8 + the records).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -2583,6 +2590,52 @@ library + the payload are UNCHANGED; zero footprint by construction).
   layout-back + X combination (the consumer-era marks over the boot
   free state at a real geometry) is the M-B.11d-d payload-integration
   subject).
+
+### 2026-12-17 — M-B.11d-d-1: the D16 OPEN POINT resolved — const-generic CAP, payload config 1024
+
+PLAN §4 item 1 remainder (the M-B.11d decomposition, item 4 — the
+block-list representation decision). LIBRARY (rust/buddy/src/alloc.rs)
++ the design §3.10 point-4 RESOLVED entry (commit 6834e42). The
+payload bridge + the boot matrix are the NEXT sub-units (d-d-2/d-d-3).
+
+- **THE DECISION (option (a))**: uniform ALLOC_LIST_CAP 64 → 1024, as
+  a CONST GENERIC (`BuddyAllocModel<CAP>`). The derivation: the
+  binding constraint is the o10 list (coalescing cannot pass
+  MAX_PAGE_ORDER): m4096 DMA32 o10 ~768 entries (the below-4G free
+  ~3 GB / 4 MiB); m2048 ~512; m512 ~124; m256 ~60; the theoretical
+  maximum for ANY 4 GiB geometry = 1024 — the principled bound for the
+  planned boot-matrix scope (the boot matrix IS the empirical capacity
+  test — the overflow fail-louds). The alternatives rejected on the
+  record: heap (no heap in the slice); interval/free-block (the
+  LIST-ORDER semantics are observable — semantic drift for a
+  reported-not-required memory figure); arena (faithful but a large
+  re-representation for the same class — the future option if the .bss
+  budget tightens). The cost: 1408·CAP bytes — CAP 1024 ≈ 1.375 MiB
+  .bss (the const-zero statics precedent); the Memory: section figures
+  move = the §3.4 image-specific class (the reg comparison covers the
+  early protocol block ONLY — the Memory: line is the flag-boot
+  opt-in; the check_meminfo hard checks [1]-[4] + the
+  available+reserved == total identity hold).
+- **THE CONST-GENERIC MECHANICS (the empirical discovery)**: the
+  1.4 MB CAP-1024 model OVERFLOWS the 2 MiB libtest thread stack (the
+  first CAP-raise attempt: the dump test + the unit tests both
+  stack-overflowed). The resolution: CAP is a type parameter — the
+  payload will instantiate `BuddyAllocModel<ALLOC_LIST_CAP>` (1024 —
+  the static, no stack); the host tests + the oracle mirror instantiate
+  64 (the M-B.11c footprint — capacity is behavior-neutral below the
+  bound; the test files keep the BuddyAllocModel name via a local
+  type alias + the TEST_CAP const; the overflow pin fills to TEST_CAP).
+- **VERIFICATION**: cargo test -p buddy 96/96 (the footprint restored —
+  no overflow); the oracle regressions — buddy-alloc DIFF-PASS 176
+  lines + buddy-free DIFF-PASS 558 lines BOTH byte-identical (the
+  mirror runs CAP 64 — the differential is capacity-neutral, as
+  predicted); no_std build + check --all-targets + clippy buddy
+  warning-free.
+- **NOT YET**: the payload bridge (d-d-2: the del_pfn API for the
+  ListSink deleted-events + the seeding + the full model prep (zone
+  ranges / mobility / the pageblock mt map) + the conservation checks
+  + the panic sentinel) + the boot matrix ×8 (d-d-3 — the empirical
+  CAP-1024 capacity test at the real geometries).
 
 ## Blockers / risks
 
