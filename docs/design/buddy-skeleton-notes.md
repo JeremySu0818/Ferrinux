@@ -1,4 +1,14 @@
-# Buddy allocator — chain skeleton (working notes, NOT a design note)
+# Buddy allocator — chain skeleton (SUPERSEDED by design §3.10)
+
+> **Status 2026-12-17: SUPERSEDED.** The M-B.11a design analysis landed
+> as `docs/design/x86-memory-slice.md` §3.10 (design §6 LANDED M-B.11a),
+> which extends and corrects this skeleton — notably D18: the Dentry/
+> Inode-cache prints are MEMBLOCK-based (alloc_large_system_hash
+> HASH_EARLY → memblock_alloc, mm_init.c:2372-2377), NOT the first
+> buddy consumer via alloc_pages_exact (that branch serves non-EARLY
+> hashes only). The free-path map below remains accurate (re-verified
+> cite-by-cite in §3.10); the allocation-path skeleton was completed
+> there. This file is kept as the working-notes record.
 
 > Resumption aid for the M-B.11a design analysis (Phase 3.2 next unit —
 > PLAN §4 item 1 remainder: boot/memory-map → **buddy** → page tables/VM;

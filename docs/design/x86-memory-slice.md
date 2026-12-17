@@ -1134,6 +1134,277 @@ group or add check_zonelist.py, decided at implementation; boot matrix
 reg ×4 zero-emission + flag ×4 checker DIFF-PASS + strict protocol
 subset). M-B.10c = C-oracle differential (D14 corpus).
 
+### 3.10 M-B.11 resolved analysis (2026-12-17) — buddy allocator unit (Phase 3.2)
+
+**Trigger.** PLAN §4 item 1 remainder: boot/memory-map (Phase 3.1,
+closed at M-B.9c) → **buddy** → page tables/VM. Working skeleton:
+`docs/design/buddy-skeleton-notes.md` (the free path was mapped there;
+this note supersedes it and corrects one claim — D18).
+
+**Verifiability (D17).** The buddy unit has NO direct golden print:
+memblock_free_all + the allocator machinery emit nothing until a
+consumer unit (the SLUB print — kmem_cache_init, golden :079371+ — is
+the first buddy-observable line; it belongs to the slab unit). The
+M-B.9/M-B.10 emission pattern does NOT apply. Differential evidence
+class = C-oracle (free-list state + allocation sequences over scenario
+corpora — the M-B.9c/M-B.10c pattern) + the consumer units' boot
+DIFF-PASSes later. Recorded honestly per AGENTS.md (finite differential
+evidence; no completion claim from build/boot alone).
+
+**Frozen chain — boot free path** (all cites line-verified against the
+frozen tree 2026-12-17; chain = mm_core_init mm_init.c:2668 →):
+
+1. `memblock_free_all` (memblock.c:2492-2503):
+   - `free_unused_memmap()` (memblock.c:2280-2323) — **NO-OP**: the
+     early return `if (!IS_ENABLED(CONFIG_HAVE_ARCH_PFN_VALID) ||
+     IS_ENABLED(CONFIG_SPARSEMEM_VMEMMAP)) return;` — SPARSEMEM_VMEMMAP
+     = y (the generator IS_ENABLED-assertion pattern covers extraction).
+   - `reset_all_zones_managed_pages()` (memblock.c:2477-2489 →
+     reset_node_managed_pages :2469-2475): managed_pages = 0 per online
+     pgdat zone, ONCE (reset_managed_pages_done latch). TIMING FACT:
+     runs AFTER build_all_zonelists (mm_init.c:2648 < :2668) — the
+     §3.9 step-3 model (managed = present at window time) stands; the
+     restore happens per freed range (step 5, "memblock adjusts
+     totalram_pages() manually").
+   - `memblock_clear_kho_scratch_only()` — KHO (§3.8 D9 recorded).
+   - `pages = free_low_memory_core_early()` (memblock.c:2446-2465):
+     memblock_clear_hotplug(0, -1) + memmap_init_reserved_pages() +
+     `for_each_free_mem_range(i, NUMA_NO_NODE, MEMBLOCK_NONE, &start,
+     &end, NULL)` → `count += __free_memory_core(start, end)` — the
+     walk covers the NON-RESERVED memblock.memory ranges (the payload's
+     RegionList memory model minus the reserved list — M-B.7/M-B.8
+     established both sides).
+   - `totalram_pages_add(pages)`.
+2. `__free_memory_core` (memblock.c:2355-2370): start_pfn = PFN_UP,
+   end_pfn = PFN_DOWN; `if (!IS_ENABLED(CONFIG_HIGHMEM) && end_pfn >
+   max_low_pfn) end_pfn = max_low_pfn;` — HIGHMEM unset → the clamp is
+   LIVE; start >= end → 0; `__free_pages_memory(start_pfn, end_pfn)`;
+   return end_pfn - start_pfn.
+3. `__free_pages_memory` (memblock.c:2329-2350) — the chunk
+   decomposition: while start < end: `order = min_t(int, MAX_PAGE_ORDER,
+   __ffs(start))` (start == 0 → MAX_PAGE_ORDER — the frozen __ffs(0)
+   comment); shrink while `start + (1UL << order) > end`;
+   `memblock_free_pages(start, order)`; start += 1 << order.
+   MAX_PAGE_ORDER = 10 (mmzone.h:31 — ARCH_FORCE_MAX_ORDER unset) →
+   chunks ≤ 1024 pages, largest-aligned.
+4. `memblock_free_pages` (mm_init.c:2409-2425): DEFERRED_STRUCT_PAGE_INIT
+   branch dead (unset); `kmsan_memblock_free_pages` — KMSAN unset → the
+   stub returns true (verify the stub shape at M-B.11b);
+   `__free_pages_core(page, order, MEMINIT_EARLY)`.
+5. `__free_pages_core` (meminit_context overload — page_alloc.c:1617-
+   1665): nr_pages = 1 << order; MEMINIT_HOTPLUG branch dead
+   (MEMORY_HOTPLUG unset); EARLY branch: per page `__ClearPageReserved`
+   + `set_page_count(p, 0)`; then `atomic_long_add(nr_pages, &page_zone
+   (page)->managed_pages)` (the managed RESTORE); `clear_page_tag_ref`
+   (MEMCG unset stub); `page_contains_unaccepted` (UNACCEPTED_MEMORY
+   unset → false — verify at M-B.11b); finally `__free_pages_ok(page,
+   order, FPI_TO_TAIL)` (:1665 — "Bypass PCP and place fresh pages
+   right to the tail").
+6. `__free_pages_ok` (page_alloc.c:1608-1616): `if
+   (__free_pages_prepare(page, order, fpi_flags)) free_one_page(...)`.
+7. `__free_pages_prepare` (page_alloc.c:1331-1476): the bad-page/range
+   checks — for BOOT-fresh pages every bad-state branch is cold
+   (PageTail/HWPoison/compound/mlocked — no such pages exist pre-
+   consumer; `is_check_pages_enabled()` static key OFF — no check_pages
+   = param, §3.8 D9 family; memcg_kmem_online false). Boots pass →
+   true. (The full check machinery is recorded — consumer-era pages
+   may trip it later; trigger: the slab unit.)
+8. `free_one_page` (page_alloc.c:1569-1605): the FPI_NOLOCK trylock
+   branch — boot frees carry FPI_TO_TAIL (not NOLOCK) → the lock
+   branch; the trylock_free_pages llist drain (boot: empty);
+   `split_large_buddy(zone, page, pfn, order, fpi_flags)` (:1601).
+9. `split_large_buddy` (page_alloc.c:1537-1556): VM_WARN alignment +
+   !PageBuddy (caller discipline); **`if (order > pageblock_order)
+   order = pageblock_order;`** — chunks split into pageblock-sized (9)
+   pieces; do { mt = get_pfnblock_migratetype(page, pfn);
+   `__free_one_page(page, pfn, zone, order, mt, fpi)`; pfn += 1 <<
+   order; until end }.
+10. `__free_one_page` (page_alloc.c:953-1035) — THE insert+coalesce
+    core: `account_freepages(zone, 1 << order, migratetype)` (vmstat);
+    while (order < MAX_PAGE_ORDER): `compaction_capture(capc, ...)` —
+    COMPACTION=y BUT the capture requires an active capture control
+    (task_capc(zone) — kcompactd; boot: inactive → false; verify at
+    M-B.11b); `find_buddy_page_pfn` (page_alloc.h:201-215:
+    __find_buddy_pfn = pfn ^ (1 << order); page_is_buddy validates
+    buddy flag + order + zone); no buddy → done_merging; order >= 9
+    merge guard (migratetype_is_mergeable — CMA/HIGHATOMIC families;
+    boot: all UNMOVABLE → mergeable path); `page_is_guard` —
+    DEBUG_PAGEALLOC unset → false; `__del_page_from_free_list`
+    (:857-876: page_reported false — PAGE_REPORTING unset; list_del +
+    __ClearPageBuddy + private 0 + nr_free--); `change_pageblock_range`
+    only when buddy_mt != migratetype (boot: all UNMOVABLE → never
+    fires); `combined_pfn = buddy_pfn & pfn` (the classic merge);
+    order++. done_merging: `set_buddy_order(page, order)`; to_tail:
+    FPI_TO_TAIL → **true** (shuffle off — mm/shuffle.h:50-53 is_shuffle_
+    order false / shuffle_pick_tail false); `__add_to_free_list`
+    (:807-826: list_add_tail + nr_free++ + NR_FREE_PAGES_BLOCKS when
+    order >= 9 && !isolate); `page_reporting_notify_free` stub.
+11. Initial state: `zone_init_free_lists` (mm_init.c: lists INIT +
+    nr_free = 0; UNACCEPTED_MEMORY unset → no unaccepted list) via
+    `init_currently_empty_zone` (mm_init.c:1373-1392 ← free_area_init_
+    core :1557 — the spanned != 0 branch); `zone->initialized = 1`.
+    Pageblock flags: SPARSEMEM → per-section (setup_usemap stub,
+    mm_init.c:1428-1430); INITIAL migratetype = MIGRATE_UNMOVABLE
+    (zeroed flags — nothing sets mt pre-consumer: CMA off, movablezone
+    off, HIGHATOMIC off).
+
+**Frozen chain — allocation path** (core mapped; slowpath subsystems
+recorded — D20):
+
+- Entry: `__alloc_pages_noprof` (:5556-5565) →
+  `__alloc_frozen_pages_noprof` (:5466-5554): WARN_ON flag check;
+  `alloc_order_allowed` (:5413 — skeleton); ALLOC_NOLOCK handling
+  (boot callers: no); gfp_allowed_mask; current_gfp_context;
+  `prepare_alloc_pages` (ac: preferred_zoneref/highest_zoneidx/nodemask
+  /migratetype); first-pass `alloc_flags_nofragment`;
+  `alloc_flags_nonblocking & ALLOC_HIGHATOMIC`;
+  `get_page_from_freelist` (fast path); check_retry_zonelist (concurrent
+  rebuild cookie — single-threaded boot: false); slowpath dispatch;
+  memcg kmem charge (MEMCG off). `__gfp_pfmemalloc_flags` (:4628-4644):
+  boot gfp → 0 (no PF_MEMALLOC/__GFP_MEMALLOC; oom_reserves_allowed —
+  no OOM victim at boot).
+- `get_page_from_freelist` (:3829-4012): zonelist walk
+  (for_next_zone_zonelist_nodemask — ac->highest_zoneidx + nodemask);
+  cpusets_enabled() — static key cpusets_enabled_key DISABLED at boot
+  (cpuset.h:41-44; cgroup init later) → the cpuset branch skips;
+  spread_dirty_pages (ac flag — verify at M-B.11b); no_fallback/defrag
+  branch; `skip_kswapd_nodes = nr_online_nodes > 1` — **false** (single
+  node, §3.9); cond_accept_memory (:302 fwd / :8074 def — the
+  unaccepted list is EMPTY at boot → no-op); ZONE_BELOW_HIGH flag +
+  `zone_watermark_fast` (:3712-3754: order-0 fast path usable_free >
+  mark + lowmem_reserve; then `__zone_watermark_ok` :3705-3710 over
+  NR_FREE_PAGES; the boost-ignore branch needs watermark_boost != 0 —
+  boot: 0); `mark = wmark_pages(zone, alloc_flags & ALLOC_WMARK_MASK)`
+  (:3940); `ALLOC_NO_WATERMARKS` boot branch (:3961-3962 — set by
+  __gfp_pfmemalloc_flags / the slowpath retry :4161 — boot GFP_KERNEL:
+  not set); node_reclaim (CONFIG_NUMA — node_reclaim_enabled — verify
+  at M-B.11b); try_this_zone → `rmqueue` → `prep_new_page`.
+- **Watermarks at boot = 0** (the §3.9 step-3 timing fact again):
+  `_watermark[]` zero (init_per_zone_wmark_min postcore — page_alloc.c:
+  6838-6855) AND `lowmem_reserve[]` zero (setup_per_zone_lowmem_reserve
+  — same postcore path :6843-6849) → mark 0 + reserve 0 → every
+  watermark check passes for any non-negative free count.
+- `rmqueue` (:3441-3469): `pcp_allowed_order(order)` (:679-684: order
+  <= PAGE_ALLOC_COSTLY_ORDER = 3, mmzone.h:63; THP branch dead) →
+  `rmqueue_pcplist`; else/pcp-miss → `rmqueue_buddy`; ALLOC_KSWAPD
+  boost check (ZONE_BOOSTED_WATERMARK — boot: never set).
+- **pcp at boot = batch-1 pass-through** (D19): `per_cpu_pages_init`
+  (:6332-6354): high_min = high_max = BOOT_PAGESET_HIGH = 0, batch =
+  BOOT_PAGESET_BATCH = 1 (:6080-6081); `nr_pcp_alloc` (:3301-3345):
+  high = clamp(0, 0, 0) = 0 < base_batch (1) → **return 1** ("boot
+  pagesets should never store free pages"); `__rmqueue_pcplist`
+  (:3355-3395): empty list → rmqueue_bulk (1 page) → pop head;
+  check_new_pages loop (fresh pages pass); `order_to_pindex` (:655-665:
+  THP dead → MIGRATE_PCPTYPES * order + mt = 3*order + mt); NR_PCP_
+  LISTS = 12 (NR_LOWORDER_PCP_LISTS = 3 * 4; NR_PCP_THP = 0);
+  `rmqueue_bulk` (:2562-2597): zone->lock; count × __rmqueue;
+  list_add_tail (pcp order — the physical-order comment).
+- `rmqueue_buddy` (:3248-3299): ALLOC_NOLOCK trylock (boot: no);
+  ALLOC_HIGHATOMIC branch (boot gfp: no — __GFP_HIGHATOMIC unused);
+  `__rmqueue`; failure + (ALLOC_OOM || fully-atomic) → HIGHATOMIC
+  retry (boot GFP_KERNEL: ALLOC_OOM? — __gfp_pfmemalloc_flags → 0;
+  ALLOC_MASK_ATOMIC — no); check_new_pages; reserve_highatomic_pageblock
+  (HIGHATOMIC+WMARK_MIN — no).
+- `__rmqueue` (:2493-2555): CMA branch dead (CMA unset); the mode
+  switch: RMQUEUE_NORMAL → `__rmqueue_smallest` (:1921-1942:
+  smallest-fit from `order` up to NR_PAGE_ORDERS-1 = 10 over the
+  preferred mt list; `page_del_and_expand` on hit) → RMQUEUE_CMA
+  (ALLOC_CMA gfp-dependent — verify at M-B.11b) → RMQUEUE_CLAIM
+  (`__rmqueue_claim` :2400-2452: ALLOC_NOFRAGMENT + order < 9 →
+  min_order = 9; scan MAX_PAGE_ORDER..min_order descending;
+  find_suitable_fallback(claimable); `try_to_claim_block` :2323-2400 —
+  the >= 9 full-claim path + the half-free heuristic continuation) →
+  RMQUEUE_STEAL (:2455-2485: ascending scan; find_suitable_fallback
+  (non-claimable); del+expand at fallback_mt) — unless ALLOC_NOFRAGMENT.
+- `find_suitable_fallback` (:2293-2314): claimable && !should_try_claim_
+  block → FALLBACK_NOCLAIM; area->nr_free == 0 → FALLBACK_EMPTY; loop
+  i in 0..MIGRATE_PCPTYPES-2 over `fallbacks[mt][i]` (table :1953-1957:
+  UNMOVABLE→{RECLAIMABLE, MOVABLE}; MOVABLE→{RECLAIMABLE, UNMOVABLE};
+  RECLAIMABLE→{UNMOVABLE, MOVABLE}) → FALLBACK_FOUND/EMPTY.
+- `should_try_claim_block` (:2244-2287): order >= 9 → true; order >=
+  pageblock_order/2 (= 4) → true; start_mt RECLAIMABLE/UNMOVABLE →
+  true; `page_group_by_mobility_disabled` → true (boot: 0 — §3.9 "on");
+  else false (MOVABLE order < 4 — the steal-only path).
+- `expand` (:1734-1759): while high > low: high--; size >>= 1;
+  set_page_guard (DEBUG_PAGEALLOC unset → false → no guard skip);
+  `__add_to_free_list(&page[size], zone, high, mt, false)` (HEAD
+  insert) + set_buddy_order; `page_del_and_expand` (:1762-1770).
+- Slowpath (`__alloc_pages_slowpath` :4811+): reclaim/OOM/compaction/
+  cpuset-fallback subsystems — RECORDED out-of-slice (D20; the slice
+  payload has no LRU/reclaim/OOM machinery; trigger: the first unit
+  that needs them).
+
+**Config facts** (reference defconfig .config, verified 2026-12-17):
+COMPACTION=y (capture inactive at boot — verify); MEMCG unset; CGROUPS
+=y + CPUSETS=y + CPUSETS_V1 unset (cpusets key disabled at boot);
+MEMORY_HOTPLUG unset; PAGE_REPORTING unset; DEBUG_PAGEALLOC unset;
+SHUFFLE_PAGE_ALLOCATOR unset; CMA unset; THP unset; SLUB=y; NUMA_
+BALANCING unset; MEMORY_ISOLATION unset; UNACCEPTED_MEMORY unset
+(verify at M-B.11b); MAX_PAGE_ORDER = 10 (mmzone.h:31); NR_PAGE_ORDERS
+= 11 (mmzone.h:39); PAGE_ALLOC_COSTLY_ORDER = 3; pageblock_order = 9
+(§3.9); pageblock_nr_pages = 512 (§3.9). M-B.11b verify-list: kmsan
+stub shape; compaction_capture/task_capc boot semantics; cond_accept_
+memory empty-list path; node_reclaim_enabled; alloc_order_allowed;
+gfp_allowed_mask/current_gfp_context; spread_dirty_pages; ALLOC_CMA
+gfp sources; try_to_claim_block continuation + prep_move_freepages_
+block; alloc_pages_exact; __zone_watermark_ok/unusable_free internals.
+
+**Decisions.**
+
+- **D16 — payload model scope (M-B.11b)**: the boot free-path bridge
+  (the RegionList-minus-reserved walk → chunk decomposition → page
+  state + freelist + coalesce) + the allocation core (rmqueue/
+  watermarks/fallbacks/expand) for oracle differential. OPEN DESIGN
+  POINT (decide at M-B.11b implementation): the page-state
+  representation — a per-pfn packed table (memblock-allocated via the
+  M-B.7a primitives; ~1M pages at m4096 → bytes/pfn budget) vs an
+  interval/free-block model (compact; buddy lookup needs arbitrary-pfn
+  state). Constraint: the oracle leg (host) may use per-page state
+  freely; the payload runs in slice RAM.
+- **D17 — verifiability**: no direct golden print (above); oracle-level
+  differential + consumer-unit boot DIFF-PASSes.
+- **D18 — the Dentry/Inode-cache prints belong to the FUTURE vfs-caches
+  slice unit and are MEMBLOCK-based**: `alloc_large_system_hash`
+  (mm_init.c:2307-2405) HASH_EARLY branch (:2372-2377) →
+  `memblock_alloc(size, SMP_CACHE_BYTES)` (HASH_ZERO → zeroing variant;
+  else memblock_alloc_raw) — NOT buddy (this CORRECTS the skeleton
+  note's "first boot observable consumer via alloc_pages_exact" claim —
+  the alloc_pages_exact branch serves non-EARLY hashes only). dcache_
+  init_early (fs/dcache.c:3494-3516 — `if (hashdist) return;` +
+  alloc_large_system_hash("Dentry cache", ..., HASH_EARLY | HASH_ZERO))
+  + inode_init_early (fs/inode.c:2663-2671 — same flags). Golden
+  position (:63086/:63349) is BETWEEN the zone cluster and the zonelist
+  window — the future unit must position them accordingly (the M-B.10
+  D13 window shifts: Dentry/Inode-cache BEFORE Fallback order).
+  `nr_kernel_pages`/`nr_all_pages` inputs + the scale/limit arithmetic
+  (:2324-2358) + "linear" print shape recorded for that unit.
+- **D19 — pcp at boot = batch-1 pass-through** (BOOT_PAGESET facts
+  above): the payload models the boot pageset as a pass-through
+  (recorded; true per-cpu pagesets come with the SMP/slab units).
+- **D20 — recorded unmodeled**: the slowpath reclaim/OOM/compaction/
+  cpuset subsystems (triggers recorded); node_reclaim; memcg kmem;
+  KMSAN; page reporting; DEBUG_PAGEALLOC guards; hwpoison; shuffle;
+  CMA; THP; memory hotplug; UNACCEPTED_MEMORY; the zonelist_iter
+  retry cookie (single-threaded boot); alloc_order_allowed/gfp_allowed_
+  mask/current_gfp_context (verify-list); the __free_pages_prepare
+  bad-page machinery for consumer-era pages (boot-fresh pages pass);
+  reserve_highatomic_pageblock/HIGHATOMIC paths (boot gfp never sets
+  them); watermark_boost (0 at boot; try_to_claim_block's boost path).
+
+**Sub-unit plan.** M-B.11a = this design note. M-B.11b = boot free
+path: payload (the bridge + page state + freelist/coalesce — D16
+representation decision) + C-oracle leg (frozen fragments:
+__free_pages_memory/__free_memory_core/memblock_free_pages/
+__free_pages_core-early/__free_pages_ok/free_one_page/
+split_large_buddy/__free_one_page/find_buddy_page_pfn/__add_to_free_
+list/__del_page_from_free_list/zone_init_free_lists over a layout
+corpus → free-list-state dump differential). M-B.11c = allocation
+core: payload (rmqueue/pcp-pass-through/rmqueue_buddy/__rmqueue +
+smallest/claim/steal/expand/fallbacks/watermarks-at-boot) + C-oracle
+leg (synthetic allocation sequences → allocation-outcome dumps).
+M-B.11d = consumer-integration prep (scope per §3.10 outcome; the
+slab/vfs-caches units consume the allocator).
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)
@@ -1409,3 +1680,30 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   ZONE_DMA = 0) + the S1 derivation typo (0x7eddf → 0x7efdf). Evidence
   `docs/evidence/mb10-zonelist-20261217/` (oracle-run.log, oracle-dump.
   txt, rust-dump.txt, provenance.json, README addendum).
+- ANALYZED M-B.11a (2026-12-17): buddy allocator unit — design §3.10
+  (PLAN §4 item 1 remainder; the skeleton working-notes record at
+  `docs/design/buddy-skeleton-notes.md` is SUPERSEDED). The boot free
+  path mapped end-to-end with line-verified citations (memblock_free_all
+  → free_unused_memmap NO-OP (VMEMMAP) → reset_all_zones_managed_pages
+  (managed = 0 AFTER the zonelist window — §3.9 step-3 model stands) →
+  for_each_free_mem_range → __free_memory_core (HIGHMEM-unset clamp) →
+  __free_pages_memory chunk decomposition (MAX_PAGE_ORDER 10) →
+  memblock_free_pages → __free_pages_core(MEMINIT_EARLY) (ClearPage-
+  Reserved + refcount 0 + managed restore) → __free_pages_ok(FPI_TO_
+  TAIL) → free_one_page → split_large_buddy (pageblock-order cap) →
+  __free_one_page insert+coalesce (FPI_TO_TAIL → tail insert; shuffle
+  off)); the allocation path core mapped (entry → get_page_from_freelist
+  → watermarks-at-boot-0 → rmqueue → pcp batch-1 pass-through (D19) →
+  rmqueue_buddy → __rmqueue smallest/claim/steal + fallbacks table +
+  should_try_claim_block + expand). D16-D20 recorded (payload scope +
+  the OPEN page-state representation decision; verifiability — no
+  direct golden print, oracle-level differential + consumer boot
+  DIFF-PASSes; the Dentry/Inode-cache correction — MEMBLOCK-based,
+  future vfs-caches unit, positioned BEFORE the zonelist window; pcp
+  pass-through; recorded unmodeled list). Config facts verified
+  (COMPACTION=y capture-inactive-at-boot; MEMCG/MEMORY_HOTPLUG/
+  PAGE_REPORTING/DEBUG_PAGEALLOC/SHUFFLE/CMA/THP/MEMORY_ISOLATION/
+  UNACCEPTED off; MAX_PAGE_ORDER 10; NR_PAGE_ORDERS 11; PAGE_ALLOC_
+  COSTLY_ORDER 3) + the M-B.11b verify-list. Sub-units: M-B.11b boot
+  free path (payload + oracle), M-B.11c allocation core (payload +
+  oracle), M-B.11d consumer-integration prep.
