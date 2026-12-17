@@ -8,9 +8,14 @@
 // (docs/design/x86-boot-slice.md).
 //
 // Usage:
-//   cargo xtask build          full build -> rust/dist/ferrinux-mb1-x86_64.bin
+//   cargo xtask build [--record NAME] [--milestone LABEL]
+//       Full build -> rust/dist/ferrinux-mb1-x86_64.bin + JSON build record.
+//       --record:   record file name inside rust/dist/ (default
+//                   build-record.json; milestone captures pass e.g.
+//                   build-record-mb2.json so earlier records stay frozen).
+//       --milestone: milestone label stored in the JSON (default
+//                   "unlabeled"; pass the milestone when curating evidence).
 //   cargo xtask verify <img>   verify an existing image's header fields
-//   cargo xtask record         (internal) print build record json path
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -353,7 +358,7 @@ fn verify_image(img: &[u8], expect_payload_len: usize) -> String {
     dump
 }
 
-fn cmd_build(ctx: &Ctx) {
+fn cmd_build(ctx: &Ctx, record_name: &str, milestone: &str) {
     fs::create_dir_all(&ctx.build_dir).unwrap();
     fs::create_dir_all(&ctx.dist_dir).unwrap();
 
@@ -390,7 +395,7 @@ fn cmd_build(ctx: &Ctx) {
     let record = format!(
         concat!(
             "{{\n",
-            "  \"milestone\": \"M-B.1\",\n",
+            "  \"milestone\": \"{}\",\n",
             "  \"image\": \"{}\",\n",
             "  \"image_sha256\": \"{}\",\n",
             "  \"setup_bin_sha256\": \"{}\",\n",
@@ -405,6 +410,7 @@ fn cmd_build(ctx: &Ctx) {
             "  \"design\": \"docs/design/x86-boot-slice.md\"\n",
             "}}\n"
         ),
+        milestone,
         out.display(),
         sha256(&out),
         sha256(&setup_bin),
@@ -422,7 +428,7 @@ fn cmd_build(ctx: &Ctx) {
             .map(|l| format!("    \"{}\",\n", l.replace('"', "\\\"")))
             .collect::<String>(),
     );
-    let rec_path = ctx.dist_dir.join("build-record-mb1.json");
+    let rec_path = ctx.dist_dir.join(record_name);
     fs::write(&rec_path, record).unwrap();
 
     eprintln!("[xtask] image: {}", out.display());
@@ -451,7 +457,34 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let ctx = Ctx::new();
     match args.first().map(|s| s.as_str()) {
-        Some("build") => cmd_build(&ctx),
+        Some("build") => {
+            let mut record_name = String::from("build-record.json");
+            let mut milestone = String::from("unlabeled");
+            let mut it = args[1..].iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--record" => match it.next() {
+                        Some(v) => record_name = v.clone(),
+                        None => {
+                            eprintln!("usage: --record needs a file name");
+                            std::process::exit(1);
+                        }
+                    },
+                    "--milestone" => match it.next() {
+                        Some(v) => milestone = v.clone(),
+                        None => {
+                            eprintln!("usage: --milestone needs a label");
+                            std::process::exit(1);
+                        }
+                    },
+                    other => {
+                        eprintln!("unknown build arg: {other}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            cmd_build(&ctx, &record_name, &milestone);
+        }
         Some("verify") => {
             if args.len() < 2 {
                 eprintln!("usage: cargo xtask verify <image>");
@@ -460,7 +493,7 @@ fn main() {
             cmd_verify(&ctx, &args[1]);
         }
         _ => {
-            eprintln!("usage: cargo xtask build | verify <image>");
+            eprintln!("usage: cargo xtask build [--record NAME] [--milestone LABEL] | verify <image>");
             std::process::exit(1);
         }
     }

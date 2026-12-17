@@ -9,13 +9,14 @@
 | `boot-x86_64/` | assembly + linker script (**not** a cargo crate) | x86_64 setup block: bzImage header fields, real-mode entry, A20/e820/keyboard/IST BIOS sequences, protected-mode handoff (exception **E-001**, `docs/exceptions.md`) |
 | `kernel-x86-64/` | Rust crate (`x86_64-unknown-none`, no_std) | payload: 32-bit/64-bit entry stubs (inline asm), Rust early boot, serial console, zeropage observation |
 | `build/` | intermediates (gitignored via root patterns) | setup.o/elf/bin, payload.bin |
-| `dist/` | outputs | `ferrinux-mb1-x86_64.bin`, `build-record-mb1.json` |
+| `dist/` | outputs | `ferrinux-mb1-x86_64.bin` (boot-slice image lineage), build records `build-record*.json` (milestone captures pass `--record build-record-<milestone>.json` so earlier records stay frozen; default `build-record.json`) |
 
 ## Build
 
 ```sh
 cd rust
-cargo xtask build          # -> dist/ferrinux-mb1-x86_64.bin + build record
+cargo xtask build          # -> dist/ferrinux-mb1-x86_64.bin + dist/build-record.json
+cargo xtask build --record build-record-mb2.json --milestone M-B.2   # milestone capture
 cargo xtask verify dist/ferrinux-mb1-x86_64.bin
 ```
 
@@ -29,7 +30,17 @@ Toolchain (stable only, no nightly features):
 
 ```sh
 tools/qemu/run_kernel.sh --kernel rust/dist/ferrinux-mb1-x86_64.bin \
-  --tag ferrinux-mb1 --marker "FERRINUX-MB1: done" --timeout 60
+  --tag ferrinux-mb2 --marker "FERRINUX-MB2: done" --timeout 60
+```
+
+Differential comparison against the golden capture (M-B.2 scope: command
+line + e820 memory map):
+
+```sh
+python3 tools/tests/compare_boot.py \
+  --golden tests/golden/reference-defconfig-boot.log \
+  --replacement tests/golden/ferrinux-mb2-boot.log \
+  --prefix FERRINUX-MB2 --report <evidence>/report.txt
 ```
 
 ## Design references

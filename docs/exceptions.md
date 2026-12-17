@@ -46,6 +46,13 @@ is part of the acceptance criteria.
   `tests/golden/ferrinux-mb1-boot.log`); component sizes in
   `rust/dist/build-record-mb1.json`; debug record
   `docs/evidence/mb1-boot-debug-20261217/`.
+  M-B.2 (2026-12-17): e820 collection corrected to the 20-byte packed
+  uapi stride/width (baseline arch/x86/boot/memory.c:22/28) — the M-B.1
+  24-byte form was self-consistent for our own reader but violated the
+  ABI a kernel consumes (differential finding; see
+  `docs/evidence/mb2-diff-20261217/README.md`). Capture
+  `tests/golden/ferrinux-mb2-boot.log`; DIFF-PASS report
+  `docs/evidence/mb2-diff-20261217/report.txt`.
 
 ## Inventory placeholders (to be filled as discovered)
 

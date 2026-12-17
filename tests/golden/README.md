@@ -25,6 +25,14 @@ then copy log+meta here (and record the new conditions).
   `console=ttyS0 panic=-1 quiet`); verdict RAN-TO-END (isa-debug-exit).
   Milestone evidence: Rust payload reaches 64-bit entry, observes the
   zeropage (hdr/cmdline/ramdisk/legacy-memory/e820 fields), exits orderly.
-  Preliminary differential note: e820 entries [0..3] match the baseline
-  capture's semantics (System RAM 0x100000–0x7ffdefff, EBDA/BIOS reserved
-  ranges); full M-B.2 comparison tooling pending.
+  Superseded by `ferrinux-mb2-boot.log` (the M-B.1 capture's e820 output
+  carried two display/ABI defects fixed in M-B.2 — see below).
+- `ferrinux-mb2-boot.log` (+ `.meta`) — **replacement-side** differential
+  capture, NOT a baseline reference (2026-12-17): M-B.2 image (sha256
+  `0b386bf8c4ed8a681f4731c398c5e8a8f6dacf34625f49f0bba21842838ac98f`,
+  record `rust/dist/build-record-mb2.json`) under the **golden's exact
+  conditions** (append `console=ttyS0 panic=-1`, no `quiet`); verdict
+  RAN-TO-END. Compared with `reference-defconfig-boot.log` by
+  `tools/tests/compare_boot.py`: **DIFF-PASS** — conditions equivalence,
+  command-line echo, 9/9 e820 entries (start/end/type) and 5/5 gap ranges
+  identical. Report: `docs/evidence/mb2-diff-20261217/report.txt`.

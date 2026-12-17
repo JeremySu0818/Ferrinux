@@ -6,8 +6,8 @@
    "baseline_files": 18683,
    "baseline_lines": 4864074,
    "impl_paths": ["rust/boot-x86_64/", "rust/kernel-x86-64/", "rust/xtask/"],
-   "evidence": ["rust/dist/build-record-mb1.json", "tests/golden/ferrinux-mb1-boot.log", "tests/golden/ferrinux-mb1-boot.meta", "docs/evidence/mb1-boot-debug-20261217/"],
-   "notes": "M-B.1 x86_64 boot slice achieved 2026-12-17: setup block + payload build; QEMU -kernel boot to Rust 64-bit entry; zeropage observation; orderly shutdown (verdict RAN-TO-END). Scope = arch/x86/boot slice only; remainder of arch untouched."
+   "evidence": ["rust/dist/build-record-mb1.json", "rust/dist/build-record-mb2.json", "tests/golden/ferrinux-mb1-boot.log", "tests/golden/ferrinux-mb1-boot.meta", "tests/golden/ferrinux-mb2-boot.log", "tests/golden/ferrinux-mb2-boot.meta", "docs/evidence/mb1-boot-debug-20261217/", "docs/evidence/mb2-diff-20261217/", "tools/tests/compare_boot.py"],
+   "notes": "M-B.1 x86_64 boot slice achieved 2026-12-17: setup block + payload build; QEMU -kernel boot to Rust 64-bit entry; zeropage observation; orderly shutdown (verdict RAN-TO-END). Scope = arch/x86/boot slice only; remainder of arch untouched. M-B.2 achieved 2026-12-17 (DIFF-PASS): zeropage consumption depth (cmdline/ramdisk/sentinel/e820 with baseline semantics); e820 ABI stride + size-print defects found by differential analysis and fixed; compare_boot.py tooling + self-test; capture tests/golden/ferrinux-mb2-boot.log."
   },
   "drivers": {
    "status": "not_started",

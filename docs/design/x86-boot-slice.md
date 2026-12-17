@@ -209,6 +209,27 @@ splits this layer as asm interface code + `-m16` C logic. Decision:
 - **M-B.2** zeropage consumption in Rust: hdr fields, sentinel handling,
   cmd_line_ptr/cmdline_size, e820_table finalization; observable: baseline-
   comparable command-line echo + memory-map recognition in early output.
+  — **ACHIEVED 2026-12-17 (diff-pass)**: payload consumes the zeropage with
+  baseline semantics — cmdline ptr = hdr.cmd_line_ptr | ext<<32
+  (head64.c:185-192) bounded by COMMAND_LINE_SIZE (head64.c:209-210,
+  setup.c:909), ramdisk ext-OR (setup.c:297-315), sentinel check with
+  fail-loud (bootparam_utils.h:35-90; full sanitize rebuild tracked to
+  M-B.5), e820 at the packed 20-byte uapi stride (bootparam.h:159).
+  **Two M-B.1 defects found by differential analysis and fixed**: (1) the
+  setup block collected e820 with a 24-byte stride/descriptor width —
+  self-consistent for our own reader but violating the 20-byte packed uapi
+  ABI a kernel consumes (baseline memory.c:22/28 uses sizeof = 20);
+  (2) the payload's 8-digit size mask truncated the top entry's
+  0x300000000 size to 0. Comparison tooling `tools/tests/compare_boot.py`
+  (conditions equivalence + cmdline + e820 mem/gap differential, baseline
+  e820__print_table gap semantics, self-test with defect injection):
+  **DIFF-PASS** vs `tests/golden/reference-defconfig-boot.log` under the
+  golden's exact conditions; capture `tests/golden/ferrinux-mb2-boot.log`
+  + `.meta`; report `docs/evidence/mb2-diff-20261217/report.txt`; image
+  sha256 `0b386bf8c4ed8a681f4731c398c5e8a8f6dacf34625f49f0bba21842838ac98f`
+  (record `rust/dist/build-record-mb2.json`). Not yet compared (later
+  milestones): full e820 sanitize/merge pipeline (M-B.5 memory slice),
+  console-output parity (M-B.3).
 - **M-B.3** early console (16550 @ ttyS0 defaults) matching baseline early
   output protocol where observable; golden-comparison points defined in
   `tests/golden/` workflow.

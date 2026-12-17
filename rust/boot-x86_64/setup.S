@@ -511,10 +511,19 @@ puts_teletype:
 
 /* =====================================================================
  * detect_memory_e820 (memory.c:18-70)
- * int 15h eax=e820 ecx=24 edx=SMAP es:di=tempbuf; continuation in ebx;
- * stop on CF or eax != SMAP (the latter => count = 0); copy each 24-byte
+ * int 15h eax=e820 ecx=20 edx=SMAP es:di=tempbuf; continuation in ebx;
+ * stop on CF or eax != SMAP (the latter => count = 0); copy each 20-byte
  * entry to zeropage e820_table; store count at zp+0x1e8.
- * Temp buffer mirrors memory.c:31-37 (some BIOSes assume same buffer).
+ * Descriptor size = sizeof(struct boot_e820_entry) = 20 (memory.c:22
+ * `ireg.cx = sizeof(buf)`; packed uapi ABI: bootparam.h:159 table region
+ * 0x2d0..0xcd0 = 128 * 20 bytes; e820.c BUILD_BUG_ON(sizeof != 20)).
+ * Temp buffer mirrors memory.c:26-37 (static, zero-initialized; some
+ * BIOSes assume the same buffer across calls).
+ * M-B.2 ABI fix: M-B.1 passed cx=24 and copied with a 24-byte stride —
+ * self-consistent for our own reader but WRONG for the kernel's uapi
+ * view (20-byte packed entries): a baseline kernel consuming this
+ * zeropage would read garbage from entry 1 on. Fixed to the baseline
+ * stride/width (2026-12-17 differential analysis, PROGRESS.md).
  * ===================================================================== */
 detect_memory_e820:
 	pushw	%bx
@@ -533,7 +542,7 @@ detect_memory_e820:
 	movw	$e820_tempbuf, %di
 	xorl	%esi, %esi
 	movl	$0xe820, %eax
-	movl	$24, %ecx
+	movl	$20, %ecx			/* sizeof(struct boot_e820_entry), memory.c:22 */
 	movl	$SMAP, %edx
 	int	$0x15
 	/* CF set => chain end (memory.c:49-53) */
@@ -541,16 +550,17 @@ detect_memory_e820:
 	/* eax != SMAP => broken map, count = 0 (memory.c:55-63) */
 	cmpl	$SMAP, %eax
 	jne	.Le820_fail
-	/* copy tempbuf -> e820_table[count] (24 bytes); the BIOS may have
-	 * clobbered es, so re-establish es = ds first. */
+	/* copy tempbuf -> e820_table[count] (20 bytes, packed uapi stride —
+	 * memory.c:28 `*desc++ = buf`); the BIOS may have clobbered es, so
+	 * re-establish es = ds first. */
 	movw	%ds, %ax
 	movw	%ax, %es
 	movw	$e820_tempbuf, %si
 	movw	e820_count, %ax
-	imulw	$24, %ax
+	imulw	$20, %ax
 	movw	$zp_boot_params + ZP_E820_TABLE, %di
 	addw	%ax, %di
-	movw	$12, %cx
+	movw	$10, %cx			/* 20 bytes = 10 words */
 	rep movsw
 	incw	e820_count
 	/* loop while ebx (continuation) and count < 128 (memory.c:67) */
@@ -851,7 +861,7 @@ zp_boot_params:
 	.fill	4096, 1, 0			/* struct boot_params (zeropage) */
 	.balign	16
 e820_tempbuf:
-	.fill	32, 1, 0			/* struct boot_e820_entry (24B) + pad */
+	.fill	20, 1, 0			/* struct boot_e820_entry (20B, memory.c:26) */
 	.balign	4
 a20_saved:
 	.fill	4, 1, 0

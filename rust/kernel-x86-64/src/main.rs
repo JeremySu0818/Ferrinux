@@ -1,4 +1,4 @@
-// Ferrinux x86_64 kernel payload — M-B.1 boot slice.
+// Ferrinux x86_64 kernel payload — M-B.1/M-B.2 boot slice.
 //
 // Structure (docs/design/x86-boot-slice.md, exception E-001):
 //   - .entry32 (payload offset 0, ABI-immutable): 32-bit protected mode
@@ -15,6 +15,15 @@
 // decompression stage), non-relocatable, minimal LM check instead of full
 // verify_cpu, no IDT yet (interrupts stay disabled; same exposure window
 // as baseline between PM entry and load_stage1_idt), no 5-level paging.
+//
+// M-B.2 (2026-12-17): zeropage consumption depth — baseline consumption
+// semantics for the command line (head64.c:185-211 + setup.c:909), the
+// ramdisk (setup.c:297-315), the zeropage sentinel (bootparam_utils.h:
+// 35-90), and the e820 map at the packed 20-byte uapi stride
+// (bootparam.h:159; the M-B.1 24-byte-stride defect is fixed in setup.S
+// and here). The baseline kernel performs no hdr magic/version validation
+// (loader contract per Documentation/arch/x86/boot.rst); setup-block
+// integrity is checked in setup.S (setup_sig).
 //
 // Boot assembly syntax (empirically verified against rustc 1.99.1 on
 // 2026-12-17; probes + raw logs: tests/asm-syntax/):
@@ -323,31 +332,57 @@ fn put_dec(v: u64) {
     serial_puts(unsafe { core::str::from_utf8_unchecked(&buf[i..]) });
 }
 
-// ---- zeropage observation (offsets verified: bootparam.h, setup_header
-// field table; see docs/design/x86-boot-slice.md) ----
+// ---- zeropage consumption (M-B.2) ----
+// Absolute zeropage offsets: struct boot_params (uapi/asm/bootparam.h)
+// starts at the base passed in %rsi by the setup block handoff; hdr
+// (struct setup_header) sits at 0x1f1, so hdr fields = 0x1f1 + offset-
+// within-struct. Offsets re-verified against the frozen v7.3.9 tree on
+// 2026-12-17 (bootparam.h:117-163).
 
-const ZP_HDR_VERSION: usize = 0x206;
-const ZP_TYPE_OF_LOADER: usize = 0x210;
-const ZP_LOADFLAGS: usize = 0x211;
-const ZP_RAMDISK_IMAGE: usize = 0x218;
-const ZP_RAMDISK_SIZE: usize = 0x21c;
-const ZP_CMD_LINE_PTR: usize = 0x228;
-const ZP_ALT_MEM_K: usize = 0x1e0;
-const ZP_E820_ENTRIES: usize = 0x1e8;
-const ZP_KBD_STATUS: usize = 0x1eb;
-const ZP_E820_TABLE: usize = 0x2d0;
-const E820_ENTRY_SIZE: usize = 24;
+const ZP_EXT_RAMDISK_IMAGE: usize = 0x0c0; // bootparam.h:128
+const ZP_EXT_RAMDISK_SIZE: usize = 0x0c4;  // bootparam.h:129
+const ZP_EXT_CMD_LINE_PTR: usize = 0x0c8;  // bootparam.h:130
+const ZP_ALT_MEM_K: usize = 0x1e0;         // bootparam.h:135
+const ZP_E820_ENTRIES: usize = 0x1e8;      // bootparam.h:137
+const ZP_KBD_STATUS: usize = 0x1eb;        // bootparam.h:140
+const ZP_SENTINEL: usize = 0x1ef;          // bootparam.h:143-154
+const ZP_HDR_VERSION: usize = 0x206;       // hdr+0x15
+const ZP_TYPE_OF_LOADER: usize = 0x210;    // hdr+0x1f
+const ZP_LOADFLAGS: usize = 0x211;         // hdr+0x20
+const ZP_RAMDISK_IMAGE: usize = 0x218;     // hdr+0x27
+const ZP_RAMDISK_SIZE: usize = 0x21c;      // hdr+0x2b
+const ZP_CMD_LINE_PTR: usize = 0x228;      // hdr+0x37
+const ZP_CMDLINE_SIZE: usize = 0x238;      // hdr+0x47
+const ZP_E820_TABLE: usize = 0x2d0;        // bootparam.h:159
 
-// e820 type numbers (include/uapi/asm-generic/e820.h); names are the
-// conventional short forms.
-fn e820_type_name(t: u32) -> &'static str {
+// Packed 20-byte e820 entries: table region 0x2d0..0xcd0 = 128 * 20
+// bytes (bootparam.h:159-160); e820.c BUILD_BUG_ON(sizeof(struct
+// boot_e820_entry) != 20). M-B.1 used 24 (the descriptor width passed
+// to int 15h) — self-consistent for our own reader but wrong for the
+// kernel's uapi view; fixed in M-B.2 (setup.S + this constant).
+const E820_ENTRY_SIZE: usize = 20;
+const E820_MAX_ENTRIES: usize = 128; // E820_MAX_ENTRIES_ZEROPAGE (bootparam.h:108)
+
+// Baseline command-line consumption bound: head64.c:209-210
+// memcpy(boot_command_line, command_line, COMMAND_LINE_SIZE), printed
+// NUL-terminated at setup.c:909. x86 arch value 2048 (asm/setup.h:7).
+const COMMAND_LINE_SIZE: usize = 2048;
+
+// e820 type names mirror the baseline early-print naming (arch/x86/
+// kernel/e820.c e820_print_type, :190-203; enum values in arch/x86/
+// include/asm/e820/types.h:10-38). None => baseline falls through to
+// " type %u"; the payload prints the bare number instead.
+fn e820_type_name(t: u32) -> Option<&'static str> {
     match t {
-        1 => "RAM",
-        2 => "reserved",
-        3 => "ACPI",
-        4 => "NVS",
-        5 => "UNUSABLE",
-        _ => "OTHER",
+        1 => Some("System RAM"),
+        2 => Some("device reserved"),
+        3 => Some("ACPI data"),
+        4 => Some("ACPI NVS"),
+        5 => Some("unusable"),
+        7 => Some("persistent RAM (type 7)"),
+        12 => Some("persistent RAM (type 12)"),
+        0xefffffff => Some("soft reserved"),
+        _ => None,
     }
 }
 
@@ -364,9 +399,9 @@ unsafe fn rd64(a: usize) -> u64 {
     (a as *const u64).read_volatile()
 }
 
-fn print_cstr_at(addr: usize) {
+fn print_cstr_at(addr: usize, max: usize) {
     let mut off = 0;
-    while off < 4096 {
+    while off < max {
         let c = unsafe { rd8(addr + off) };
         if c == 0 {
             break;
@@ -409,16 +444,40 @@ fn halt_forever() -> ! {
 #[no_mangle]
 pub extern "C" fn rust_main(zp: usize) -> ! {
     serial_init();
-    serial_puts("FERRINUX-MB1: rust entry (long mode) reached\n");
+    serial_puts("FERRINUX-MB2: rust entry (long mode) reached\n");
 
     // zeropage location observed by the setup block handoff
-    serial_puts("FERRINUX-MB1: zeropage=0x");
+    serial_puts("FERRINUX-MB2: zeropage=0x");
     put_hex(zp as u64, 8);
     serial_putc(b'\n');
 
-    // header facts (loader-patched values must be visible)
+    // Zeropage sentinel (bootparam.h:143-154; sanitize trigger in
+    // bootparam_utils.h:35-90): a nonzero sentinel means a loader copied
+    // more than the documented setup_header portion into boot_params;
+    // the baseline's sanitize_boot_params() then rebuilds boot_params
+    // from a zeroed scratch, preserving only documented fields. Our
+    // zeropage is constructed by setup.S (clean zeroed bss + hdr copy
+    // only), so the sentinel must read 0. Anything else => fail loudly
+    // instead of consuming possibly-invalid parameters. Tracked
+    // deviation: the full sanitize rebuild needs a 4 KiB scratch region
+    // and lands with the memory slice (M-B.5).
+    let sentinel = unsafe { rd8(zp + ZP_SENTINEL) };
+    serial_puts("FERRINUX-MB2: sentinel=0x");
+    put_hex(sentinel as u64, 2);
+    if sentinel != 0 {
+        serial_puts(" SET -- zeropage not clean; baseline would sanitize (bootparam_utils.h:51); halting\n");
+        uart_drain();
+        halt_forever()
+    } else {
+        serial_puts(" (clean)\n");
+    }
+
+    // header facts (loader-patched values must be visible). No magic/
+    // version validation here: the baseline kernel performs none either
+    // (loader contract, Documentation/arch/x86/boot.rst); the version
+    // field is reported for the record.
     unsafe {
-        serial_puts("FERRINUX-MB1: hdr protocol=0x");
+        serial_puts("FERRINUX-MB2: hdr protocol=0x");
         put_hex(rd16(zp + ZP_HDR_VERSION) as u64, 4);
         serial_puts(" type_of_loader=0x");
         put_hex(rd8(zp + ZP_TYPE_OF_LOADER) as u64, 2);
@@ -426,21 +485,43 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
         put_hex(rd8(zp + ZP_LOADFLAGS) as u64, 2);
         serial_putc(b'\n');
 
-        // command line
-        let clp = rd32(zp + ZP_CMD_LINE_PTR) as usize;
-        serial_puts("FERRINUX-MB1: cmdline=");
+        // Command line — baseline consumption semantics:
+        //   head64.c:185-192 get_cmd_line_ptr(): ptr = hdr.cmd_line_ptr
+        //   | (ext_cmd_line_ptr << 32); head64.c:207-211 copy_bootdata():
+        //   if ptr != 0, memcpy(boot_command_line, __va(ptr),
+        //   COMMAND_LINE_SIZE); printed NUL-terminated at setup.c:909
+        //   ("Command line: %s"). ptr == 0 => boot_command_line stays
+        //   zeroed => the baseline prints empty; mirrored here.
+        let clp = rd32(zp + ZP_CMD_LINE_PTR) as u64
+            | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32;
+        serial_puts("FERRINUX-MB2: cmdline-src ptr=0x");
+        put_hex(clp, 16);
+        serial_puts(" cmdline_size_field=");
+        put_dec(rd32(zp + ZP_CMDLINE_SIZE) as u64);
+        serial_puts(" ext_cmd_line_ptr=0x");
+        put_hex(rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64, 8);
+        serial_putc(b'\n');
+        serial_puts("FERRINUX-MB2: cmdline=");
         if clp != 0 {
-            print_cstr_at(clp);
+            // Bound mirrors the baseline's COMMAND_LINE_SIZE copy width;
+            // a NUL-terminated string within it prints identically to
+            // setup.c:909's %s.
+            print_cstr_at(clp as usize, COMMAND_LINE_SIZE);
         }
         serial_putc(b'\n');
 
-        // ramdisk
-        let rimg = rd32(zp + ZP_RAMDISK_IMAGE) as u64;
-        let rsize = rd32(zp + ZP_RAMDISK_SIZE) as u64;
-        serial_puts("FERRINUX-MB1: ramdisk=");
+        // Ramdisk — baseline consumption (setup.c:297-315
+        // get_ramdisk_image/get_ramdisk_size): hdr field OR
+        // (ext field << 32). The EFI fallback (phys_initrd_start) does
+        // not apply on the BIOS path.
+        let rimg = rd32(zp + ZP_RAMDISK_IMAGE) as u64
+            | (rd32(zp + ZP_EXT_RAMDISK_IMAGE) as u64) << 32;
+        let rsize = rd32(zp + ZP_RAMDISK_SIZE) as u64
+            | (rd32(zp + ZP_EXT_RAMDISK_SIZE) as u64) << 32;
+        serial_puts("FERRINUX-MB2: ramdisk=");
         if rimg != 0 {
             serial_puts("addr=0x");
-            put_hex(rimg, 8);
+            put_hex(rimg, 16);
             serial_puts(" size=");
             put_dec(rsize);
         } else {
@@ -449,39 +530,46 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
         serial_putc(b'\n');
 
         // legacy memory fields (e801 / 0x88 probes, keyboard status)
-        serial_puts("FERRINUX-MB1: alt_mem_k=");
+        serial_puts("FERRINUX-MB2: alt_mem_k=");
         put_dec(rd16(zp + ZP_ALT_MEM_K) as u64);
         serial_puts(" kbd_status=0x");
         put_hex(rd8(zp + ZP_KBD_STATUS) as u64, 2);
         serial_putc(b'\n');
 
-        // e820 map (raw entries; semantic comparison against the golden
-        // capture's processed "BIOS-e820:" lines is done by the test tooling)
+        // e820 map at the packed 20-byte uapi stride. Raw entries are
+        // printed; the semantic comparison against the golden capture's
+        // processed "BIOS-e820:" lines (mem/gap synthesis per
+        // e820.c e820__print_table) is done by tools/tests/compare_boot.py.
         let n = rd8(zp + ZP_E820_ENTRIES) as usize;
-        serial_puts("FERRINUX-MB1: e820 entries=");
+        serial_puts("FERRINUX-MB2: e820 entries=");
         put_dec(n as u64);
         serial_putc(b'\n');
         let mut i = 0;
-        while i < n && i < 128 {
+        while i < n && i < E820_MAX_ENTRIES {
             let base = rd64(zp + ZP_E820_TABLE + i * E820_ENTRY_SIZE);
             let size = rd64(zp + ZP_E820_TABLE + i * E820_ENTRY_SIZE + 8);
             let typ = rd32(zp + ZP_E820_TABLE + i * E820_ENTRY_SIZE + 16);
-            serial_puts("FERRINUX-MB1: e820[");
+            serial_puts("FERRINUX-MB2: e820[");
             put_dec(i as u64);
             serial_puts("] base=0x");
             put_hex(base, 16);
             serial_puts(" size=0x");
-            put_hex(size, 8);
+            // Full 64-bit width: M-B.1's 8-digit mask truncated the
+            // top entry's 0x300000000 size to 0 (differential finding).
+            put_hex(size, 16);
             serial_puts(" type=");
             put_dec(typ as u64);
             serial_putc(b' ');
-            serial_puts(e820_type_name(typ));
+            match e820_type_name(typ) {
+                Some(name) => serial_puts(name),
+                None => put_dec(typ as u64), // baseline: " type %u"
+            }
             serial_putc(b'\n');
             i += 1;
         }
     }
 
-    serial_puts("FERRINUX-MB1: done, requesting orderly shutdown\n");
+    serial_puts("FERRINUX-MB2: done, requesting orderly shutdown\n");
     uart_drain();
     unsafe { outb(ISA_DEBUG_EXIT_PORT, ISA_DEBUG_EXIT_VALUE) };
     // Fallback (isa-debug-exit absent): orderly poweroff is not available
@@ -491,7 +579,7 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
-    serial_puts("FERRINUX-MB1: PANIC\n");
+    serial_puts("FERRINUX-MB2: PANIC\n");
     let _ = info;
     halt_forever()
 }

@@ -1,0 +1,18 @@
+[1] conditions equivalence (run_kernel.sh .meta):
+  PASS conditions[qemu]: golden='QEMU emulator version 11.1.4' replacement='QEMU emulator version 11.1.4'
+  PASS conditions[machine]: golden='q35' replacement='q35'
+  PASS conditions[cpu]: golden='qemu64' replacement='qemu64'
+  PASS conditions[mem]: golden='2048M' replacement='2048M'
+  PASS conditions[smp]: golden='4' replacement='4'
+  PASS conditions[initramfs]: golden='/home/jeremy/ferrinux-ref/initramfs-test.cpio.gz' replacement='/home/jeremy/ferrinux-ref/initramfs-test.cpio.gz'
+  PASS conditions[append]: golden='console=ttyS0 panic=-1' replacement='console=ttyS0 panic=-1'
+[2] command-line echo:
+  PASS cmdline: 'console=ttyS0 panic=-1'
+[3] e820 entry counts:
+  PASS counts: 9 entries on both sides
+[4] e820 entries (start, end-inclusive, type):
+  PASS all 9 entries match (start/end/type)
+[5] e820 gap sequences (e820__print_table semantics):
+  PASS gaps: 5 gap ranges identical
+
+VERDICT: DIFF-PASS

@@ -8,11 +8,13 @@
 
 - **Phase**: 2 in progress. Phase 0 (bootstrap/provenance/inventory) and
   Phase 1 core (reference build + golden capture + harness validation) are
-  **done**. Phase 2: **M-B.1 (x86_64 boot slice) ACHIEVED 2026-12-17** —
-  Rust payload builds, boots under the fixed QEMU harness to 64-bit entry,
-  observes the zeropage (hdr/cmdline/ramdisk/legacy-mem/e820), exits
-  orderly (verdict RAN-TO-END). Next: M-B.2 (zeropage consumption depth +
-  golden-comparison tooling), then M-B.3 (early console parity).
+  **done**. Phase 2: **M-B.1 (x86_64 boot slice) ACHIEVED 2026-12-17**;
+  **M-B.2 (zeropage consumption depth + golden-comparison tooling)
+  ACHIEVED 2026-12-17 — first DIFF-PASS**: command-line echo + e820 map
+  (9/9 entries, 5/5 gaps, conditions 7/7) vs the golden capture; two M-B.1
+  defects found by differential analysis and fixed (e820 24B vs 20B packed
+  uapi stride in setup.S; 64-bit size truncation in payload output).
+  Next: M-B.3 (early console parity), then M-B.4/M-B.5 per the design doc.
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):
@@ -31,12 +33,13 @@
   102 symlinks = 96,108 = `git ls-files`; 43,906,836 lines; 21 arches;
   21,560 Kconfig symbols; 4,215 KUnit registrations).
 - **Next dependency-ready tasks**:
-  1. M-B.2: zeropage consumption depth in the payload (sentinel handling,
-     cmdline_size/cmd_line_ptr semantics, e820 finalization) + golden
-     comparison tooling (e820/cmdline differentials vs
-     `tests/golden/reference-defconfig-boot.log`).
-  2. M-B.3: early console (16550 @ ttyS0 defaults) matching baseline early
-     output protocol where observable.
+  1. M-B.3: early console (16550 @ ttyS0 defaults) matching baseline early
+     output protocol where observable (golden comparison points:
+     "BIOS-provided physical RAM map:"/"BIOS-e820:" line protocol,
+     timestamp/printk-level semantics — extend `tools/tests/compare_boot.py`
+     correspondingly).
+  2. M-B.4: compression decision (pure-Rust decompressor vs vendored crate)
+     + implementation, or documented deviation.
   3. Phase 1 remainder (later, when needed): cross-arch build feasibility
      probe (LLVM), baseline kselftest/KUnit capture into the harness.
 
@@ -199,6 +202,67 @@ differential observations recorded (full M-B.2 comparison pending).
   :282-338) re-verified line-by-line.
 - **Ledger fix**: the golden meta file is `reference-defconfig-boot.meta`
   (the brace notation `log{,.meta}` earlier implied a `.log.meta` name).
+
+### 2026-12-17 — M-B.2: zeropage consumption depth + FIRST DIFF-PASS
+
+Evidence classes: impl + build + test + **diff-pass** (first differential
+pass of the mission; scope = command-line echo + e820 map recognition only).
+
+- **Payload zeropage consumption (baseline semantics, cited per item)**:
+  cmdline ptr = hdr.cmd_line_ptr | ext_cmd_line_ptr<<32 (head64.c:185-192),
+  copy bounded by COMMAND_LINE_SIZE=2048 (head64.c:209-210), echo NUL-
+  terminated like setup.c:909's %s; ramdisk hdr|ext OR (setup.c:297-315);
+  sentinel check at zp+0x1ef with fail-loud halt (sanitize trigger per
+  bootparam_utils.h:35-90; full rebuild tracked to M-B.5 — needs a 4 KiB
+  scratch); documented that the baseline kernel performs no hdr
+  magic/version validation (loader contract, Documentation/arch/x86/boot.rst).
+  Offsets re-verified against the frozen tree (bootparam.h:117-163:
+  ext_ramdisk 0x0c0/0x0c4, ext_cmd_line_ptr 0x0c8, sentinel 0x1ef, hdr
+  0x1f1, cmdline_size 0x238, e820_entries 0x1e8, e820_table 0x2d0).
+- **Two defects found by differential analysis and fixed**:
+  1. setup.S collected e820 with int-15h descriptor width 24 and a 24-byte
+     copy stride — self-consistent with our own reader but violating the
+     20-byte packed uapi ABI a kernel consumes (bootparam.h:159 table
+     region 0x2d0..0xcd0 = 128×20; e820.c BUILD_BUG_ON(sizeof != 20);
+     baseline memory.c:22 `ireg.cx = sizeof(buf)`, :28 `*desc++ = buf`).
+     A baseline kernel consuming the M-B.1 zeropage would have read
+     garbage from entry 1 on. Fixed to width/stride 20 (setup.S).
+  2. The payload printed e820 sizes with an 8-digit hex mask — the top
+     entry's 0x300000000 size printed as 0x00000000 (visible in the M-B.1
+     capture). Fixed to full 64-bit width (main.rs). The zeropage data
+     itself was always correct; defect 1 was the real ABI bug.
+  Both were invisible to single-side testing (writer+reader sharing the
+  same wrong stride "matched") — exactly the failure class the
+  differential contract exists to catch.
+- **Tooling**: `tools/tests/compare_boot.py` — conditions equivalence from
+  the .meta files (qemu/machine/cpu/mem/smp/initramfs/append), command-line
+  echo, e820 entry count/start/end/type, gap sequences derived with
+  e820__print_table semantics (range_end_prev starts at 0; gap when
+  start > range_end_prev), baseline type-name normalization (e820.c:190-203
+  + types.h:10-38). `--self-test`: parser round-trip against the real
+  golden block + three defect injections (truncated 64-bit size, wrong
+  type, cmdline mismatch) — all caught. DIFF-PASS/DIFF-FAIL exit codes
+  for automation.
+- **Diff run**: replacement re-run under the golden's EXACT conditions
+  (append `console=ttyS0 panic=-1`, no `quiet` — the golden predates the
+  harness default that adds quiet); capture
+  `tests/golden/ferrinux-mb2-boot.log{,.meta}`; image sha256
+  `0b386bf8c4ed8a681f4731c398c5e8a8f6dacf34625f49f0bba21842838ac98f`
+  (record `rust/dist/build-record-mb2.json`; xtask gained --record/
+  --milestone so milestone records stay frozen; default record file
+  `build-record.json`). Verdict **DIFF-PASS**: conditions 7/7, cmdline
+  identical, 9/9 entries (start/end/type), 5/5 gap ranges identical.
+  Report + evidence narrative: `docs/evidence/mb2-diff-20261217/`.
+- **Docs/harness**: tests/README.md (verdict-mapping fix: isa-debug-exit
+  value 0x31 → QEMU exit 99, previously misdocumented as 98; tooling
+  section), rust/README.md (record naming, MB2 marker, diff usage),
+  tests/golden/README.md index (mb2 capture + M-B.1 superseded note),
+  design doc M-B.2 → ACHIEVED, exceptions.md E-001 M-B.2 note,
+  status-map.json arch evidence/notes.
+- **Not claimed**: full boot-output parity (M-B.3); the e820
+  sanitize/merge pipeline (M-B.5 — identity for this capture: golden mem/
+  gap lines map 1:1 to the raw entries); other machine configurations
+  (unverified discipline).
 
 ## Blockers / risks
 

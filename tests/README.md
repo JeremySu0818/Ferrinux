@@ -30,9 +30,18 @@ timing variation). Every failure produces a reproducible case + raw logs.
 ## Harness scripts
 
 - Boot/run any kernel image: `tools/qemu/run_kernel.sh --kernel <img> [--tag t]`
-- Verdicts: `RAN-TO-END` (guest orderly shutdown, QEMU exit 98),
-  `TIMEOUT`, `ABNORMAL`. Logs + condition metadata:
+- Verdicts: `RAN-TO-END` (guest orderly shutdown — QEMU exit 99 for the
+  isa-debug-exit value 0x31, exit code `(v<<1)|1`), `TIMEOUT`, `ABNORMAL`.
+  Logs + condition metadata:
   `/home/jeremy/ferrinux-ref/qemu-logs/<tag>-<stamp>.log{,.meta}`.
+- Differential comparison: `tools/tests/compare_boot.py --golden <log>
+  --replacement <log> [--prefix FERRINUX-MB2] [--report <path>]`. Checks
+  conditions equivalence (from the `.meta` files: qemu/machine/cpu/mem/smp/
+  initramfs/append), the command-line echo, and the e820 memory map (mem
+  entries + gap sequences derived with baseline `e820__print_table`
+  semantics; type names normalized via the baseline naming table).
+  Verdict `DIFF-PASS`/`DIFF-FAIL`, exit 0/1. `--self-test` runs the
+  parser + defect-injection checks without a boot.
 
 ## Status
 
