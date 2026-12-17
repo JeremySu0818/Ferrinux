@@ -236,14 +236,65 @@
   (expand → HEAD list_add not tail; try_to_claim_block full/partial
   (the 256-page threshold + the page-state count — the hardest
   fidelity point, oracle is the authority); __rmqueue_claim scans DOWN
-  (largest), __rmqueue_steal scans UP (smallest)). NEXT: **M-B.11c-b
-  the Rust allocation core** (rmqueue/__rmqueue/claim/steal/expand/
-  fallbacks/watermarks-at-boot/pcp-pass-through on the D21 block-list
-  representation) + **M-B.11c-c the C-oracle leg** (synthetic sequences
-  → differential); then M-B.11d consumer units (the buddy state feeds
-  the Memory: figures — the ordering becomes load-bearing there; the
-  unconditional placement of the free path per the baseline); the M-B.5d
-  IDT bridge stays deferred to the first exception-safe unit.
+  (largest), __rmqueue_steal scans UP (smallest)). NEXT: **M-B.11c-b the Rust allocation core** + **M-B.11c-c the
+  C-oracle leg** (synthetic sequences → differential); then M-B.11d
+  consumer units; the M-B.5d IDT bridge stays deferred to the first
+  exception-safe unit.
+
+  **M-B.11c-b/c IMPLEMENTATION PLAN (recorded at the M-B.11c-a boundary
+  — the layering resolution + the decomposition, so resumption is
+  trivial).** LAYERING (resolves the D21 store question): the
+  allocation core is KERNEL LOGIC → it lives in the LIBRARY
+  (rust/buddy/src/alloc.rs), no_std + forbid(unsafe_code), with a
+  FIXED-CAPACITY block-list store (the BuddyFreeModel fixed-array
+  precedent — NOT Vec; generous LIST_CAP, host-allocated via Box in the
+  test, fail-loud overflow like RANGE_INDEX_CAP) + a fixed-capacity
+  pageblock mt map + (for the partial-claim count) a fixed-capacity
+  per-pfn allocated-page state (corpus max_pfn < 0x8000 → 32768
+  entries). The HOST bridge (tests/) allocates the model (Box — host
+  heap), populates the fixed lists from the free-path ListLog Vec
+  output, runs the alloc sequence, dumps. M-B.11d ADAPTS the
+  representation for the payload (the interval/free-block model — the
+  fixed arrays are corpus-sized, not slice-RAM-sized; the algorithm
+  carries over, only the store adapts — not throwaway). DECOMPOSITION
+  (build order, each a bounded verifiable piece with hand-derived unit
+  pins first — the M-B.11b pins-then-oracle pattern):
+    (1) the block-list store + mt map + __rmqueue_smallest + expand +
+        page_del_and_expand + get_page_from_free_area (head) + unit
+        pins (the smallest-fit/expand core — synthetic list states).
+    (2) the fallbacks table (UNMOVABLE→{R,M}, MOVABLE→{R,U},
+        RECLAIMABLE→{U,M}) + should_try_claim_block +
+        find_suitable_fallback + __rmqueue_steal (block-lists only) +
+        unit pins (the steal/fallback branches).
+    (3) FULL claim (current_order >= pageblock_order 9: del +
+        change_pageblock_range + expand — block-lists + mt map) + unit
+        pins.
+    (4) PARTIAL claim (< 9: prep_move_freepages_block page-state count
+        — the allocated-page tracking + the zone-straddle guard +
+        alike_pages + the 256-page threshold + __move_freepages_block +
+        set_pageblock_migratetype + __rmqueue_smallest(start_type) —
+        THE HARDEST fidelity point; the oracle cross-check is the
+        authority) + unit pins.
+    (5) the boot-time reductions: get_page_from_freelist zonelist walk
+        (watermarks 0 → the first zone with a non-NULL rmqueue; the
+        M-B.10 zonelist order per gfp) + rmqueue pcp pass-through (D19)
+        + __rmqueue dispatch (NORMAL→CLAIM→STEAL, no NOFRAGMENT/CMA) +
+        rmqueue_buddy (HIGHATOMIC/OOM cold) + the ac construction
+        (prepare_alloc_pages: gfp→migratetype, highest_zoneidx,
+        preferred_zoneref) + unit pins.
+  M-B.11c-c (the C-oracle leg): extend generate_oracle.py with the
+  allocation fragments (get_page_from_free_area/expand/
+  page_del_and_expand/__rmqueue_smallest/should_try_claim_block/
+  find_suitable_fallback/try_to_claim_block/__rmqueue_claim/
+  __rmqueue_steal/__rmqueue/rmqueue_buddy/nr_pcp_alloc/rmqueue/
+  get_page_from_freelist/prep+__move_freepages_block/move_to_free_list
+  + the watermark inlines) + the allocation oracle harness (the
+  per-page state model + the alloc dispatch + the corpus runner + the
+  dump) + the synthetic corpus (D22's two families — layout-backed +
+  synthetic-list, every scenario hand-derived FIRST) + the
+  differential runner. THEN M-B.11d consumer units (the buddy state
+  feeds the Memory: figures — the ordering becomes load-bearing there;
+  the unconditional placement of the free path per the baseline).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
