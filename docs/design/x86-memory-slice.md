@@ -2385,6 +2385,42 @@ per-subunit implementation does the detailed chain reconstruction
    caches' geometry (dentry/inode object sizes). Each resolves by the
    subunit's chain reconstruction (the differential is the authority).
 
+7. **The struct-page coupling (M-B.13b refinement — the page-model
+   reconciliation, DERIVED from source)**: the baseline SLUB's
+   `struct slab` (slab.h:116-134) is a VIEW OVER `struct page` — the
+   `SLAB_MATCH` static asserts (slab.h:136-147) pin the field offsets
+   to `struct page` (flags / compound_info=slab_cache / _refcount);
+   `__free_slab` (slub.c:3522-3537) does `struct page *page =
+   slab_page(slab); compound_order(page); free_frozen_pages(page,
+   order)` — the slab IS the folio's first page, and the slab alloc/
+   free goes through the PAGE allocator (buddy) + the page metadata
+   (page_type / refcount / mapping). **The slice's buddy model is
+   PFN-BASED** (the M-B.11 D16 representation: per-(zone,order,mt)
+   block lists of pfns; the M-B.11d-b page-state table is a
+   counter-only pageblock map — NO struct-page table). **The modeling
+   decision (derived)**: the SLUB model is PFN-LEVEL — a slab = a
+   pfn RANGE (the order-N buddy allocation) + a slab-metadata entry
+   (the slab_cache, the freelist, the inuse/objects counters — a
+   side table keyed by the slab's base pfn, NOT a struct-page view);
+   an object = a byte OFFSET within the slab's pfn range
+   (`slab_address` = base_pfn << PAGE_SHIFT; object i at
+   slab_address + i*stride, the baseline's object layout). This
+   REPRODUCES the observable behavior (the object addresses, the
+   slab alloc/free ↔ buddy interaction, the "SLUB:" line) with the
+   slice's pfn-based representation — the struct-page fields are
+   INTERNAL metadata the baseline uses; the pfn-level model tracks
+   the same state in a side table. The fidelity authority is the
+   differential (the oracle runs the frozen struct-page SLUB; the
+   mirror runs the pfn-level model; the observable outputs match).
+   The struct-page view is an implementation detail the mission's
+   "preserve observable behavior" permits rerepresenting (the
+   AGENTS.md ABI/behavior contract is about OBSERVABLE semantics, not
+   the internal C representation). **Consequence for the page
+   model**: the slice will need a slab-metadata table (the pfn-level
+   slab state) — a NEW surface M-B.13b introduces (recorded; the
+   struct-page table itself stays out of scope — the pfn-level model
+   does not require it).
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)

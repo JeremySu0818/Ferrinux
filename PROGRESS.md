@@ -3365,6 +3365,25 @@ of size/config, hand-derivation-pinnable):
   (x86_64-unknown-none) clean; clippy 0 slub-crate warnings (the
   doc-list-marker formatting fixed — the "+ " line-start markdown
   list interpretation); the buddy crate unaffected (workspace builds).
+- **The struct-page coupling (design §3.12 point 7 — the page-model
+  reconciliation, DERIVED)**: the baseline SLUB's `struct slab`
+  (slab.h:116-134) is a VIEW OVER `struct page` (the SLAB_MATCH
+  static asserts pin the field offsets; `__free_slab` slub.c:3522-
+  3537 does `slab_page(slab)` / `compound_order(page)` /
+  `free_frozen_pages(page, order)` — the slab IS the folio's first
+  page). The slice's buddy model is PFN-BASED (no struct-page table).
+  **The modeling decision (derived from source)**: the SLUB model is
+  PFN-LEVEL — a slab = a pfn RANGE (the order-N buddy allocation) + a
+  slab-metadata entry (slab_cache/freelist/inuse/objects — a side
+  table keyed by the base pfn, NOT a struct-page view); an object = a
+  byte OFFSET within the slab's pfn range. This REPRODUCES the
+  observable behavior (object addresses, slab alloc/free ↔ buddy, the
+  "SLUB:" line) with the pfn-based representation — the struct-page
+  fields are INTERNAL metadata (the mission's ABI/behavior contract is
+  about OBSERVABLE semantics, not the internal C representation; the
+  differential is the fidelity authority). Consequence: the slice
+  needs a slab-metadata table (a NEW M-B.13b surface; the struct-page
+  table itself stays out of scope).
 
 ## Blockers / risks
 
