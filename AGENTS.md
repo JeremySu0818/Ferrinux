@@ -1,0 +1,38 @@
+# Ferrinux — Mission
+Rewrite the complete upstream Linux kernel in Rust while preserving the behavior of the pinned original revision. This is a production-grade replacement, not an MVP, prototype, demonstration, subset, or new operating system inspired by Linux.
+
+## Authority and scope
+- Discover the upstream source, pin its exact commit, record provenance and preserve an immutable reference checkout. If none exists, obtain the official upstream source. Never silently change the baseline.
+- The original implementation, configuration, documented contracts, tests and observable behavior define the specification. Resolve conflicts through investigation and differential experiments; document ambiguities.
+- Cover every architecture, configuration, subsystem, driver, filesystem, networking protocol, security mechanism and supported interface present in the baseline. Do not silently narrow scope to the host architecture.
+- Preserve userspace ABI, syscall semantics, errno, binary layouts, ioctl, procfs, sysfs, netlink, device interfaces, boot protocols, module interfaces applicable to the baseline, configuration semantics and build/install workflows. Preserve ordering, concurrency, memory ordering, interrupt, DMA, MMIO, lifetime and resource semantics. Preserve compatibility with existing userspace and supported hardware.
+- Match observable behavior under equivalent inputs and environments, including failure paths and edge cases. For nondeterministic behavior compare permitted outcomes and invariants, not arbitrary byte-for-byte traces. Measure timing and resource behavior separately; do not claim universal equivalence from finite tests.
+
+## Implementation constraints
+- Implement kernel logic in Rust. Do not delegate to the original C implementation, link legacy C objects as a hidden backend, or use C transpilation as a substitute for maintainable Rust engineering.
+- Assembly, linker scripts, build tooling, firmware blobs and unavoidable external interfaces may remain in their appropriate formats; inventory and justify each exception. Do not silently classify kernel logic as an exception.
+- Use no_std and appropriate target-specific facilities. Use unsafe only where required, with explicit safety invariants, review and tests. Preserve architecture-specific memory and hardware semantics.
+- Preserve upstream licensing, notices, attribution and applicable source distribution obligations. Do not introduce incompatible dependencies.
+- No stubs, fake success, placeholder implementations, skipped functionality, hardcoded test answers, weakened assertions, suppressed failures or fabricated results. Temporary incomplete work must be explicitly tracked and cannot count as completed.
+- Derive architecture and migration strategy independently from source analysis. Avoid speculative wholesale changes without understanding dependencies. Keep changes reviewable and maintain a reproducible build.
+
+## Verification
+- Establish a reproducible reference build and test environment before claiming parity. Record toolchains, configuration, hardware/emulator versions, commands, seeds and artifacts.
+- Construct a source-derived coverage inventory mapping baseline functionality to Rust implementation and evidence. Include architecture/configuration matrices and explicit untested cases.
+- Use upstream kselftest, KUnit, applicable external suites, differential tests, ABI checks, boot tests, stress tests, fault injection, concurrency and memory-ordering tests, fuzzing and performance measurements as appropriate. Derive additional tests from original behavior. Keep original tests intact.
+- Compare reference and replacement under equivalent conditions. Investigate every mismatch; do not normalize away meaningful differences. Preserve raw logs and reproducible failure cases.
+- Independently select, provision, configure, and validate your own isolated disposable VM test environments and required tooling. Run potentially destructive kernel tests only in those VMs or on explicitly authorized test hardware. Never replace the host kernel, modify host boot configuration, access unrelated secrets, or run destructive tests on host devices. Do not bypass sandbox or approval boundaries.
+- Distinguish implemented, compiled, tested, differential-pass, and unverified. A successful build or boot is not proof of equivalence. Hardware unavailable for testing remains unverified.
+
+## Autonomous execution
+- Initialize a local Git repository yourself at startup using git init if one does not already exist. Preserve any existing repository and history. Establish an initial commit before implementation, keep upstream reference history separate, and commit coherent work units with descriptive messages and corresponding progress updates. Do not create or push a remote repository without authorization.
+- Execute the entire mission as a single agent. Do not spawn, invoke, delegate to, or coordinate subagents, other AI agents, or external model services. Perform all analysis, implementation, verification, and progress tracking yourself. Ordinary non-agent tools and parallel build or test processes are permitted.
+- If PROGRESS.md does not exist, create it yourself at startup and independently design its structure for durable progress tracking and resumption. Read PROGRESS.md at startup and after context compaction. Inspect repository state and verify recorded claims against artifacts. Initialize the inventory and plan from actual source evidence.
+- Continue independently through analysis, implementation, testing and repair. Choose the next dependency-ready task without waiting for routine confirmation. Do not stop merely because a milestone passes.
+- When blocked, record exact evidence, attempt reasonable alternatives, then continue independent work. Request input only for genuinely necessary permissions or decisions. Never invent tool access or results.
+- Update PROGRESS.md after every meaningful work unit, test result, decision or blocker, and before context loss or termination. Keep detailed evidence in versioned supporting files with paths referenced from PROGRESS.md. Keep the current resume state concise and accurate.
+- Preserve unrelated user changes. Use small coherent commits where repository permissions permit. Do not push, publish, or deploy without authorization.
+- Stop only when the full acceptance criteria are satisfied, execution limits prevent continuation, or no safe actionable work remains. Report incomplete scope honestly. Never declare universal behavioral equivalence based solely on passing tests.
+
+## Acceptance
+A completion claim requires a complete baseline coverage inventory, implemented Rust kernel logic, audited exceptions, reproducible builds, passing applicable unchanged tests and differential checks, documented ABI compatibility, no known unresolved behavioral mismatches, and explicit reporting of any untested hardware/configuration or remaining uncertainty. Any unimplemented baseline functionality or known mismatch prevents a full completion claim. Do not substitute a smaller target for the original mission.
