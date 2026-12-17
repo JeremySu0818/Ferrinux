@@ -2879,7 +2879,27 @@ the kernel build).
      order-fallback / the partial-list / the sheaf-capacity edge
      scenarios + the conservation invariants (the post-every-operation
      checks — the buddy-alloc precedent) + the final full-corpus
-     DIFF-PASS.
+     DIFF-PASS. **d.3 STATUS (2026-12-17)**: multi-cache (of3),
+     order-fallback (of5 — 389 lines), sheaf-capacity (of6 — 513 lines,
+     the cap-28 crossing + the replace boundary) LANDED — all
+     DIFF-PASS. **The partial-list edge — INVESTIGATED + RECORDED (the
+     grammar limitation)**: the slow-free path (`__slab_free` →
+     add_partial) + the consumption path (get_from_partial during
+     refill) require the sheaf-full AND replace-fail state (sheaf-
+     memory exhaustion) — `can_free_to_pcs` = `!pfmemalloc` (always
+     true, NUMA off), `free_to_pcs` returns false only when
+     main_size == capacity AND `__pcs_replace_full_main` fails
+     (alloc_empty_sheaf exhaustion; free.rs:145-215). The single-CPU
+     scenario grammar (S/B/I/A/F) doesn't naturally reach it (the
+     sheaf absorbs all frees; A×30 F×30 A×30 probes confirm the
+     partial slab is never consumed). The partial-list DISCIPLINE
+     (on/off partial, the node lists) IS covered: of6's slab 3005
+     (the partial creation) + the init adds (init_chain.rs:522). The
+     slow-free/consumption forcing (sheaf-memory exhaustion) is
+     recorded for M-B.13f (the consumers + the bulk-free family —
+     `__kmem_cache_free_bulk` may exercise the slow path). The harness
+     multi-page-slab virt_to_slab gap (the head-only pfn-table) was
+     found + fixed en route (22cacce — the cover map).
 
 8. **The open items (resolve per subunit — recorded, NOT user
    questions)**: (i) the exact SLUB_FUNCTIONS inventory + the

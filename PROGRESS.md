@@ -1352,8 +1352,21 @@
     O 98 (38 + 60). run.sh END-TO-END DIFF-PASS (513 dump lines /
     7 scenarios). Battery re-green: slub 97, buddy 118, no_std clean,
     clippy slub 0, check clean.
-    NEXT: d.3 (partial-list consumption edge), M-B.13e (payload + boot
-    matrix ×8), M-B.13f (consumers) — design §3.14.
+    **partial-list edge INVESTIGATED + RECORDED (the grammar
+    limitation, design §3.14 d.3)**: the slow-free path (`__slab_free`
+    → add_partial) + the consumption path (get_from_partial during
+    refill) require sheaf-full AND replace-fail (sheaf-memory
+    exhaustion) — can_free_to_pcs = !pfmemalloc (always true, NUMA
+    off), free_to_pcs false only when main_size == capacity AND
+    __pcs_replace_full_main fails (free.rs:145-215). The single-CPU
+    grammar (S/B/I/A/F) doesn't reach it (the sheaf absorbs all frees;
+    the A×30 F×30 A×30 probes confirm the partial slab is never
+    consumed). The partial-list DISCIPLINE IS covered: of6's slab 3005
+    (partial creation) + the init adds. The slow-free forcing
+    (sheaf-memory exhaustion) recorded for M-B.13f (the bulk-free
+    family may exercise it).
+    NEXT: M-B.13e (payload + boot matrix ×8), M-B.13f (consumers +
+    bulk-free family) — design §3.14.
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
