@@ -2419,6 +2419,22 @@
     the design §7.3 refinement). The host pins: percpu_embed_tests
     10/10 + the layout 11/11. NEXT: **M-B.18f.4** (the consumers — the
     qspinlock qnodes slowpath / the vbq loop body).
+    **M-B.17b inc 2a (the qnode models + the tail arithmetic) LANDED
+    2026-12-17**: the f.3 landing unblocked the MCS slowpath (the
+    per-cpu runtime exists). The spinlock crate: McsSpinlock (16 B —
+    mcs_spinlock.h:4-8: next/locked/count) + QNode (16 B —
+    qspinlock.h:40-45, PARAVIRT_SPINLOCKS unset) + _Q_MAX_NODES 4
+    (qspinlock.h:16) + encode_tail/decode_tail/grab_mcs_node
+    (qspinlock.h:52-75 — the tail encoding over the existing _Q_TAIL_*
+    constants). Host tests 5/5 (qnode_tests.rs) + the existing 6/6;
+    clippy 0; the boot sanity DIFF-PASS (image 7719bcb5…0de — the
+    crate-only unit, no payload behavior change). The decomposition
+    (concurrency-slice.md §7): **2b** the atomic helpers + the pending
+    fastpath (qspinlock.c:172-228); **2c** the queue path
+    (qspinlock.c:234-401) + the qnodes per-cpu variable (the payload
+    section — qspinlock.c:80 DEFINE_PER_CPU_ALIGNED); **2d** the
+    oracle (the invariants, not traces — open item (i)). NEXT:
+    **M-B.17b inc 2b**.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

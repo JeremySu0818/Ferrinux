@@ -146,10 +146,25 @@ trigger (the slice does NOT complete vmalloc_init alone).
   46-92) + the constants + the FAST PATH (asm-generic/qspinlock.h:46-
   162 over core::sync::atomic) + 6 host unit tests (the non-contended
   path) + clippy clean + the x86_64-unknown-none build.
-  **INCREMENT 2 (the MCS slowpath — qspinlock.c:152) BLOCKED on the
-  per-cpu/SMP infrastructure** (finding below — the slowpath entry is
-  fail-loud, unreachable single-threaded; the fastpath covers the
-  single-threaded early-boot use).
+  **INCREMENT 2 (the MCS slowpath — qspinlock.c:152)**: the per-cpu
+  runtime landed (M-B.18f.2/.3 — the section + the embed flow + the
+  delta producer) → the slowpath UNBLOCKED; decomposed:
+  - **2a LANDED 2026-12-17**: the qnode models (McsSpinlock 16 B —
+    mcs_spinlock.h:4-8; QNode 16 B — qspinlock.h:40-45,
+    PARAVIRT_SPINLOCKS unset) + _Q_MAX_NODES 4 (qspinlock.h:16) +
+    encode_tail/decode_tail/grab_mcs_node (qspinlock.h:52-75) + 5 host
+    tests (qnode_tests.rs) + clippy clean. The qnodes per-cpu variable
+    (qspinlock.c:80 DEFINE_PER_CPU_ALIGNED) lands with 2c (the first
+    consumer — the queue path).
+  - **2b**: the atomic helpers (queued_fetch_set_pending_acquire —
+    arch/x86/include/asm/qspinlock.h:16-31; clear_pending/
+    clear_pending_set_locked/xchg_tail — qspinlock.h:86-122) + the
+    pending fastpath (qspinlock.c:172-228).
+  - **2c**: the queue path (qspinlock.c:234-401 — the MCS queuing) +
+    the qnodes per-cpu variable (the payload section) + the per-cpu
+    access (the M-B.18c API).
+  - **2d**: the oracle (the differential — the invariants, not traces
+    — open item (i)).
 - M-B.17c: the payload integration hook (the spin_lock_init primitive
   exposed; the vmalloc_init per-cpu consumer — gated on the data-
   structure/workqueue primitives).

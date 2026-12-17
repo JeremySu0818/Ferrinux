@@ -185,3 +185,81 @@ impl core::fmt::Debug for QSpinlock {
             .finish()
     }
 }
+// ---------------------------------------------------------------------------
+// M-B.17b increment 2a: the qnode models + the tail arithmetic (design
+// concurrency-slice.md §7 — the MCS slowpath foundation). The C:
+//   - `struct mcs_spinlock` (include/asm-generic/mcs_spinlock.h:4-8):
+//     next (ptr) + locked (int) + count (int) = 16 bytes.
+//   - `struct qnode` (kernel/locking/qspinlock.h:40-45): the
+//     mcs_spinlock + reserved[2] under CONFIG_PARAVIRT_SPINLOCKS
+//     (UNSET — defconfig → no reserved) = 16 bytes.
+//   - `_Q_MAX_NODES` (qspinlock.h:16) = 4.
+//   - `encode_tail`/`decode_tail`/`grab_mcs_node` (qspinlock.h:52-75).
+// The tail encoding reuses the _Q_TAIL_* constants above (the crate's
+// existing bitfield layout — qspinlock_types.h:46-92).
+// ---------------------------------------------------------------------------
+
+/// `struct mcs_spinlock` (include/asm-generic/mcs_spinlock.h:4-8) —
+/// 16 bytes: next (ptr) + locked (int) + count (int).
+#[repr(C)]
+pub struct McsSpinlock {
+    /// The waitqueue next pointer (the C's `struct mcs_spinlock *next`).
+    pub next: u64,
+    /// The lock-acquired flag (the C's `int locked` — 1 if acquired).
+    pub locked: i32,
+    /// The nesting count (the C's `int count` — qspinlock.c:238/401).
+    pub count: i32,
+}
+
+/// `struct qnode` (kernel/locking/qspinlock.h:40-45) — the
+/// mcs_spinlock + reserved[2] under CONFIG_PARAVIRT_SPINLOCKS (UNSET —
+/// the defconfig → no reserved) = 16 bytes.
+#[repr(C)]
+pub struct QNode {
+    /// The embedded mcs_spinlock (qspinlock.h:41).
+    pub mcs: McsSpinlock,
+}
+
+/// `_Q_MAX_NODES` (kernel/locking/qspinlock.h:16) — the per-cpu node
+/// array bound (the qspinlock.c:80 DEFINE_PER_CPU_ALIGNED array).
+pub const _Q_MAX_NODES: usize = 4;
+
+/// `encode_tail` (kernel/locking/qspinlock.h:52-60) — the tail word:
+/// `(cpu + 1) << _Q_TAIL_CPU_OFFSET | idx << _Q_TAIL_IDX_OFFSET`.
+pub const fn encode_tail(cpu: u32, idx: u32) -> u32 {
+    ((cpu + 1) << _Q_TAIL_CPU_OFFSET) | (idx << _Q_TAIL_IDX_OFFSET)
+}
+
+/// `decode_tail` (kernel/locking/qspinlock.h:62-69) — the (cpu, idx)
+/// extraction + the `per_cpu_ptr(&qnodes[idx].mcs, cpu)` pointer.
+///
+/// The C's per_cpu_ptr = qnodes_template + idx * sizeof(qnode) +
+/// per_cpu_offset(cpu); the `per_cpu_off` parameter = that
+/// per_cpu_offset(cpu) (the M-B.18c `per_cpu_offset` — the caller
+/// computes it; the C's cpu extraction (qspinlock.h:65) is encoded in
+/// it). Returns the cpu's `qnodes[idx].mcs` instance.
+///
+/// # Safety
+///
+/// `qnodes` must point at the qnodes template (the per-cpu variable's
+/// static image); `per_cpu_off` must be the current cpu's per-cpu
+/// offset (delta + unit_off[cpu]). The arithmetic is pointer + offset
+/// (no dereference here).
+pub fn decode_tail(tail: u32, qnodes: *const QNode, per_cpu_off: u64) -> *const McsSpinlock {
+    // qspinlock.h:66 — idx = (tail & _Q_TAIL_IDX_MASK) >> _Q_TAIL_IDX_OFFSET.
+    let idx = (tail & _Q_TAIL_IDX_MASK) >> _Q_TAIL_IDX_OFFSET;
+    // per_cpu_ptr(&qnodes[idx].mcs, cpu) — the qnode = 16 bytes
+    // (mcs only; PARAVIRT_SPINLOCKS unset).
+    (qnodes as u64 + u64::from(idx) * 16 + per_cpu_off) as *const McsSpinlock
+}
+
+/// `grab_mcs_node` (kernel/locking/qspinlock.h:71-75) —
+/// `&((struct qnode *)base + idx)->mcs` — the qnode at `idx` from the
+/// base mcs pointer (the qnode = 16 bytes — mcs only).
+///
+/// # Safety
+///
+/// `base` must point at a valid qnode's mcs field; `idx` < _Q_MAX_NODES.
+pub fn grab_mcs_node(base: *const McsSpinlock, idx: usize) -> *const McsSpinlock {
+    (base as u64 + idx as u64 * 16) as *const McsSpinlock
+}
