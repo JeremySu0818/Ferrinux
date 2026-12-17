@@ -434,3 +434,76 @@ fn pageblock_mt_read_beyond_range_is_zero() {
     assert_eq!(m.get_pfnblock_migratetype(2560), 0);
     assert_eq!(m.get_pfnblock_migratetype(512), MIGRATE_MOVABLE);
 }
+
+// ===========================================================================
+// Piece (3b) — the block-move machinery (__move_freepages_block
+// page_alloc.c:1974-2005; move_to_free_list :833-855 list_move_tail).
+// ===========================================================================
+
+#[test]
+fn move_freepages_block_single() {
+    let mut m = BuddyAllocModel::new();
+    // o0 UNMOVABLE block @100 (in pageblock [0, 512)).
+    m.push_tail(Z, 0, MT_U, 100).unwrap();
+    let moved = m.move_freepages_block(Z, 0, MT_U, MT_M).unwrap();
+    assert_eq!(moved, 1); // 1 << 0
+    assert_eq!(m.len(Z, 0, MT_U), 0);
+    assert_eq!(m.list(Z, 0, MT_M), &[100]); // TAIL of MOVABLE o0
+}
+
+#[test]
+fn move_freepages_block_multiple_pfn_order() {
+    let mut m = BuddyAllocModel::new();
+    // Pageblock [0, 512): UNMOVABLE blocks @300 (o0), @200 (o1 = pages
+    // 200-201), @100 (o0) — pushed OUT of pfn order to exercise the
+    // collect's pfn sort (the baseline's pfn-ascending walk).
+    m.push_tail(Z, 0, MT_U, 300).unwrap();
+    m.push_tail(Z, 1, MT_U, 200).unwrap();
+    m.push_tail(Z, 0, MT_U, 100).unwrap();
+    let moved = m.move_freepages_block(Z, 0, MT_U, MT_M).unwrap();
+    // pages_moved = 1 (o0@100) + 2 (o1@200) + 1 (o0@300) = 4.
+    assert_eq!(moved, 4);
+    // The pfn-ascending walk appends to the TAILS in pfn order:
+    // o0 → [100, 300], o1 → [200].
+    assert_eq!(m.list(Z, 0, MT_M), &[100, 300]);
+    assert_eq!(m.list(Z, 1, MT_M), &[200]);
+    assert_eq!(m.len(Z, 0, MT_U), 0);
+    assert_eq!(m.len(Z, 1, MT_U), 0);
+}
+
+#[test]
+fn move_freepages_block_range_limited() {
+    let mut m = BuddyAllocModel::new();
+    // Pageblock [0, 512): UNMOVABLE o0 @100 (IN) and @600 (OUT —
+    // pageblock [512, 1024)).
+    m.push_tail(Z, 0, MT_U, 100).unwrap();
+    m.push_tail(Z, 0, MT_U, 600).unwrap();
+    let moved = m.move_freepages_block(Z, 0, MT_U, MT_M).unwrap();
+    assert_eq!(moved, 1); // only @100 (in the pageblock)
+    assert_eq!(m.list(Z, 0, MT_M), &[100]);
+    assert_eq!(m.list(Z, 0, MT_U), &[600]); // @600 untouched (next pageblock)
+}
+
+#[test]
+fn move_freepages_block_appends_to_tail() {
+    let mut m = BuddyAllocModel::new();
+    // MOVABLE o0 already has @400 (in pageblock [0,512) but a
+    // DIFFERENT mt — not collected, since the move scans old_mt only).
+    m.push_tail(Z, 0, MT_M, 400).unwrap();
+    m.push_tail(Z, 0, MT_U, 100).unwrap(); // UNMOVABLE o0 @100.
+    let moved = m.move_freepages_block(Z, 0, MT_U, MT_M).unwrap();
+    assert_eq!(moved, 1);
+    // The moved @100 appends to the TAIL → MOVABLE o0 = [400, 100].
+    assert_eq!(m.list(Z, 0, MT_M), &[400, 100]);
+}
+
+#[test]
+fn move_freepages_block_order9_whole_pageblock() {
+    let mut m = BuddyAllocModel::new();
+    // An order-9 block @0 = the whole pageblock [0, 512), UNMOVABLE.
+    m.push_tail(Z, 9, MT_U, 0).unwrap();
+    let moved = m.move_freepages_block(Z, 0, MT_U, MT_M).unwrap();
+    assert_eq!(moved, 512); // 1 << 9
+    assert_eq!(m.list(Z, 9, MT_M), &[0]);
+    assert_eq!(m.len(Z, 9, MT_U), 0);
+}

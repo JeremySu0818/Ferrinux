@@ -58,6 +58,11 @@ use crate::free::{
 /// adapts the store for the payload.
 pub const ALLOC_LIST_CAP: usize = 64;
 
+/// The pageblock size in pages (PAGEBLOCK_NR_PAGES = 1 << 9 = 512) as
+/// usize — the per-pageblock block-collection bound (a 512-page
+/// pageblock holds at most 512 free blocks — each >= 1 page).
+const PAGEBLOCK_NR: usize = PAGEBLOCK_NR_PAGES as usize;
+
 // ---------------------------------------------------------------------------
 // Errors (fail-loud — D16/D21).
 // ---------------------------------------------------------------------------
@@ -480,5 +485,126 @@ impl BuddyAllocModel {
             return Ok(Some(page));
         }
         Ok(None)
+    }
+
+    // --- Piece (3b): the block-move machinery (the claim's partial
+    // branch moves the pageblock's free blocks between mt lists).
+
+    /// Remove `pfn` from list (zone, order, mt) — position-agnostic
+    /// (the `list_del` side of `move_to_free_list` /
+    /// `__del_page_from_free_list`); the array shift preserves LIST
+    /// ORDER. The block was collected from the list → present (the
+    /// assert is the internal-invariant fail-loud).
+    fn remove_pfn(&mut self, zone: usize, order: usize, mt: usize, pfn: u64) {
+        let n = self.lens[zone][order][mt];
+        let mut pos = n;
+        for i in 0..n {
+            if self.lists[zone][order][mt][i] == pfn {
+                pos = i;
+                break;
+            }
+        }
+        assert!(pos < n, "remove_pfn: {pfn:#x} not in its list");
+        for i in pos..n - 1 {
+            self.lists[zone][order][mt][i] = self.lists[zone][order][mt][i + 1];
+        }
+        self.lens[zone][order][mt] = n - 1;
+    }
+
+    /// `move_to_free_list` (page_alloc.c:833-855) — `list_move_tail`:
+    /// the block leaves the old_mt list (position-agnostic list_del)
+    /// and goes to the TAIL of the new_mt list (SAME order). The
+    /// account_freepages net (vmstat NR_FREE_PAGES per mt) + the
+    /// NR_FREE_PAGES_BLOCKS adjust are not modeled (recorded).
+    fn move_to_free_list(
+        &mut self,
+        zone: usize,
+        order: usize,
+        pfn: u64,
+        old_mt: usize,
+        new_mt: usize,
+    ) -> Result<(), AllocError> {
+        self.remove_pfn(zone, order, old_mt, pfn);
+        self.push_tail(zone, order, new_mt, pfn)
+    }
+
+    /// Collect the free-block HEADS in [start, end) — the baseline's
+    /// `PageBuddy(pfn)` pfn-ascending walk equivalent (the block lists
+    /// store the head pfns; a block head in the range ⟺ PageBuddy at
+    /// the walk). `mt`: Some(m) scans list m only; None scans all mt
+    /// lists (the prep_move free_pages count). Returns the (pfn, order)
+    /// pairs SORTED by pfn (the walk order — the new_mt TAIL appends
+    /// follow it). The buffer is PAGEBLOCK_NR (a one-pageblock range
+    /// holds <= 512 blocks — each >= 1 page); the caller passes a
+    /// one-pageblock range.
+    fn collect_blocks_in_range(
+        &self,
+        zone: usize,
+        start: u64,
+        end: u64,
+        mt: Option<usize>,
+    ) -> ([(u64, usize); PAGEBLOCK_NR], usize) {
+        let mut buf: [(u64, usize); PAGEBLOCK_NR] = [(0, 0); PAGEBLOCK_NR];
+        let mut n = 0usize;
+        for m in 0..MIGRATE_TYPES {
+            if let Some(want) = mt {
+                if m != want {
+                    continue;
+                }
+            }
+            for order in 0..NR_PAGE_ORDERS {
+                for &pfn in self.list(zone, order, m) {
+                    if pfn >= start && pfn < end {
+                        // buf[n] panics if n >= PAGEBLOCK_NR — the
+                        // one-pageblock bound makes that impossible
+                        // (the fail-loud is the bounds check).
+                        buf[n] = (pfn, order);
+                        n += 1;
+                    }
+                }
+            }
+        }
+        // Insertion sort by pfn (no_std — the baseline's pfn-ascending
+        // walk order).
+        let mut i = 1usize;
+        while i < n {
+            let key = buf[i];
+            let mut j = i;
+            while j > 0 && buf[j - 1].0 > key.0 {
+                buf[j] = buf[j - 1];
+                j -= 1;
+            }
+            buf[j] = key;
+            i += 1;
+        }
+        (buf, n)
+    }
+
+    /// `__move_freepages_block` (page_alloc.c:1974-2005) — move ALL
+    /// the free blocks of the pageblock [start_pfn, start_pfn +
+    /// pageblock_nr_pages) from old_mt to new_mt (SAME order, to the
+    /// TAIL — move_to_free_list list_move_tail); returns pages_moved
+    /// (Σ 1 << order). The pfn-ascending walk = the collect's pfn
+    /// sort. (The `move_freepages_block` WRAPPER :2057-2070 — prep_move
+    /// + __move + set_pageblock_migratetype — serves
+    /// reserve_highatomic, the slowpath HIGHATOMIC reserve: D20
+    /// out-of-slice, not modeled.)
+    pub fn move_freepages_block(
+        &mut self,
+        zone: usize,
+        start_pfn: u64,
+        old_mt: usize,
+        new_mt: usize,
+    ) -> Result<usize, AllocError> {
+        let end_pfn = start_pfn + PAGEBLOCK_NR_PAGES;
+        let (blocks, n) =
+            self.collect_blocks_in_range(zone, start_pfn, end_pfn, Some(old_mt));
+        let mut pages_moved = 0usize;
+        for i in 0..n {
+            let (pfn, order) = blocks[i];
+            self.move_to_free_list(zone, order, pfn, old_mt, new_mt)?;
+            pages_moved += 1 << order;
+        }
+        Ok(pages_moved)
     }
 }
