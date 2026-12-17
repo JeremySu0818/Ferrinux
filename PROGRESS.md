@@ -819,9 +819,20 @@
     path). Verification: cargo test -p slub 10/10; no_std build +
     clippy 0 slub warnings; buddy unaffected. The G5 pin surfaced the
     oo-pack contract (order_objects <= OO_MASK; the baseline's
-    MAX_OBJS_PER_PAGE 32767 + step-4 guard guarantee it). NEXT within
-    M-B.13b: the cache/slab/sheaf data structures + the init chain
-    kmem_cache_init + the "SLUB:" line (the §3.12 decomposition).
+    MAX_OBJS_PER_PAGE 32767 + step-4 guard guarantee it).
+    M-B.13b cache descriptor LANDED 2026-12-17 (src/cache.rs): the
+    slab_flags reference-config bit layout (the enum _slab_flag_bits
+    positions CONFIG-compacted — MEMCG/DEBUG_OBJECTS/KASAN/KFENCE/
+    FAILSLAB/SLAB_OBJ_EXT unset, SLUB_TINY unset → RECLAIM_ACCOUNT
+    present; NO_SHEAVES=1<<17; config-verified against the resolved
+    .config) + the KmemCache structure (the scoped geometry/init/
+    alloc fields — the deferred fields tracked per §3.12 point 7's
+    pfn-level model) + the KmemCacheArgs + the ALIGN/ALIGN_DOWN/
+    IS_ALIGNED helpers. The pins C1-C4 (the flag bit layout + the
+    debug-mask + the align helpers + the args defaults); 14/14 slub
+    tests; clippy 0. NEXT within M-B.13b: calculate_sizes (the cache
+    geometry — debug-off) + the init chain kmem_cache_init + the
+    "SLUB:" line (the §3.12 decomposition).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -3384,6 +3395,23 @@ of size/config, hand-derivation-pinnable):
   differential is the fidelity authority). Consequence: the slice
   needs a slab-metadata table (a NEW M-B.13b surface; the struct-page
   table itself stays out of scope).
+- **The cache descriptor (src/cache.rs — M-B.13b continued)**: the
+  slab_flags reference-config bit layout — the enum _slab_flag_bits
+  (slab.h:26-70) positions are CONFIG-DEPENDENT (#ifdef members); the
+  reference .config verified: MEMCG/DEBUG_OBJECTS/KASAN/KFENCE/
+  FAILSLAB/SLAB_OBJ_EXT unset/absent, SLUB_TINY unset → the enum
+  compacts (NOLEAKTRACE=11, NO_MERGE=12, NO_USER_FLAGS=13,
+  RECLAIM_ACCOUNT=14, OBJECT_POISON=15, CMPXCHG_DOUBLE=16,
+  NO_SHEAVES=17, FLAGS_LAST_BIT=18). The KmemCache structure (the
+  SCOPED geometry/init/alloc fields: flags/object_size/size/inuse/
+  offset/align/oo/min/allocflags/sheaf_capacity/name — the deferred
+  fields tracked per §3.12 point 7: cpu_sheaves/per_node M-B.13c,
+  reciprocal_size internal-opt observable-inert, ctor/refcount/list/
+  kobj sysfs out-of-slice). The KmemCacheArgs + the ALIGN/ALIGN_DOWN/
+  IS_ALIGNED helpers. The pins C1-C4 (the flag bit layout + the
+  boot-cache combo + the debug-mask 0x87 + the align helpers + the
+  args defaults). 14/14 slub tests; no_std build + clippy 0 slub
+  warnings.
 
 ## Blockers / risks
 
