@@ -3234,6 +3234,37 @@ kfence off → __ksize).
   __kmem_cache_alloc_bulk). The oracle differential (the bulk object flow
   — the O records + the sheaf state). Open item (iii) (the d.2 bulk
   scenarios) lands here.
+  **LANDED 2026-12-17 — DIFF-PASS (1515 dump lines, the 20-scenario
+  corpus)**. FREE (free.rs): __free_to_pcs_batch (the gate/barn-dance/
+  do_free batch push — no alloc_empty fallback: the batch-0 → the
+  caller's __kmem_cache_free_bulk) + free_to_pcs_bulk (the partitioning
+  loop — the hooks ≡ true / can_free_to_pcs ≡ true → remote_nr ≡ 0
+  recorded + the batch loop + the fallback) + slab_free_freelist_hook
+  (the reference-config reduction: the ≡true walk = the chain REVERSAL
+  — the new head = the old tail) + slab_free_bulk (corpus-UNREACHABLE:
+  every post-init cache has sheaves — cache_has_sheaves ≡ true; the
+  unit-test direct surface — sf7's non-sheaf branch) + kmem_cache_free_
+  bulk (the sheaf/non-sheaf branches). ALLOC (sheaf.rs):
+  alloc_from_pcs_bulk (the spare/barn exchange + the LIFO tail-take
+  loop) + __kmem_cache_alloc_bulk (the refill_objects path + the
+  partial free-back) + kmem_cache_alloc_bulk (the pre-hook ≡ identity /
+  kfence ≡ NULL / post-hook ≡ true reductions). ORACLE: the 8 frozen
+  fragments (the __kmem_cache_alloc_bulk anchor #1 = the :7530
+  definition — the :5182 forward decl) + the G/H records (the O 'A'/'F'
+  audit unchanged) + the __kfence_free/get_random_u32_below reduction
+  stubs. CORPUS (open item iii): vb1 (the bulk cycle — the slow-path
+  refill + the sheaf LIFO re-alloc: the tail-take idx 3,2,1,0) / vb2
+  (the bulk overflow — 70 > cap 28: the sheaf 28 + the bulk-fallback 42
+  split across the 6 vb2c slabs — the sheaf-retention inuse span) / vb3
+  (the multi-cache bulk — the kmalloc-64 partial collect + the vb3c new
+  slab + the mixed single/bulk stack). The unmergeable sizes (300 — the
+  nearest kmalloc ≥ 300 is 512, diff 212 ≥ 8 — find_mergeable's window)
+  + the +8 o0 seeds per vb scenario (the post-init new-slab demand —
+  the FIFO head unchanged: the init consumes the ic6 anchor blocks).
+  VERIFICATION: DIFF-PASS 1515; cargo test slub 107 pass (sf7 the bulk
+  free family — the sheaf branch + the batch-0 fallback + the hook-
+  reversal non-sheaf branch; sf8 the bulk alloc family — the
+  fast/slow paths + the buddy-exhaustion false); clippy clean.
 - **M-B.13f.4b — slab_ksize/__ksize/ksize**: the size-query surface (the
   oracle differential — the size of the allocated objects).
 - **M-B.13f.4c — the deferred-mechanism inventory**: kfree_nolock/

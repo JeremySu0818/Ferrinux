@@ -2191,6 +2191,214 @@ pub fn kmem_cache_alloc<const CAP: usize>(
 }
 
 // ---------------------------------------------------------------------------
+// The BULK alloc family (M-B.13f.4a — design §3.16; slub.c:4886-4962,
+// 7530-7561, 7580-7641).
+// ---------------------------------------------------------------------------
+
+/// `alloc_from_pcs_bulk(s, size, p)` (slub.c:4886-4962) — the bulk
+/// sheaf alloc fast path (the `alloc_from_pcs` counterpart for the
+/// batch path: no `__pcs_replace_empty_main` — the spare/barn exchange
+/// only; the failure returns the partial count → the caller's
+/// [`__kmem_cache_alloc_bulk`] fallback).
+///
+/// The baseline flow (cited):
+/// 1. the `local_trylock` (single-threaded → always succeeds —
+///    recorded); `pcs = this_cpu_ptr` (the BSP — recorded).
+/// 2. `pcs->main->size == 0` (the bootstrap sentinel → size 0 — the
+///    c.2 convention): (a) `!cache_has_sheaves(s)` → return allocated
+///    (the `sheaf_capacity == 0` gate); (b) `pcs->spare &&
+///    pcs->spare->size > 0` → swap(main, spare) → do_alloc; (c)
+///    `barn = get_barn(s)`; `!barn` → return allocated (the c.4
+///    barn-allocated discipline); (d) `full = barn_replace_empty_
+///    sheaf(barn, pcs->main, true)`; `full` → [stat(BARN_GET) — dead]
+///    `pcs->main = full` → do_alloc; else [stat(BARN_GET_FAIL) — dead]
+///    → return allocated.
+/// 3. do_alloc: `batch = min(size, main->size)`; `main->size -=
+///    batch`; the LIFO tail take (`objects[main->size..]` pre-decrement
+///    — the mirror: the tail batch at the new size); [the lock release
+///    + stat(ALLOC_FASTPATH) — dead]; `allocated += batch`.
+/// 4. `batch < size` → `p += batch; size -= batch; goto next_batch`;
+///    else return allocated.
+pub fn alloc_from_pcs_bulk(
+    state: &mut SlubState,
+    cache_id: u32,
+    p: &mut [u64],
+) -> Result<u32, SlabError> {
+    let s = cache_snapshot(state, cache_id)?;
+    let mut allocated = 0usize;
+    let mut off = 0usize;
+    let mut remaining = p.len();
+
+    // next_batch loop.
+    loop {
+        // [1. the trylock — recorded dead] the BSP pcs.
+        let main0 = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+        if main0 == SHEAF_NONE {
+            return Err(SlabError::SheafIdInvalid(SHEAF_NONE));
+        }
+        let main_size0 = if main0 == SHEAF_BOOTSTRAP {
+            0
+        } else {
+            state.sheaf_pool.get(main0)?.size
+        };
+
+        if main_size0 == 0 {
+            // 2a. the cache_has_sheaves gate.
+            if s.sheaf_capacity == 0 {
+                return Ok(allocated as u32);
+            }
+            // 2b. the spare swap.
+            let spare0 =
+                state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].spare;
+            if spare0 != SHEAF_NONE && state.sheaf_pool.get(spare0)?.size > 0 {
+                let pcs =
+                    &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
+                core::mem::swap(&mut pcs.main, &mut pcs.spare);
+                // goto do_alloc.
+            } else {
+                // 2c. get_barn — the NULL-until-c.4 back off.
+                if !state.barns[cache_id as usize].allocated {
+                    return Ok(allocated as u32);
+                }
+                // 2d. barn_replace_empty_sheaf(barn, pcs->main, true).
+                match state.barns[cache_id as usize].replace_empty_sheaf(main0)? {
+                    Some(full) => {
+                        state.cache_sheaves[cache_id as usize].percpu[BSP_CPU]
+                            .main = full;
+                        // [stat(BARN_GET) — dead.]
+                    }
+                    None => {
+                        // [stat(BARN_GET_FAIL) — dead.]
+                        return Ok(allocated as u32);
+                    }
+                }
+            }
+        }
+
+        // 3. do_alloc: the batch take (the main RE-READ — the swap may
+        //    have changed pcs->main).
+        let main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+        if main == SHEAF_BOOTSTRAP {
+            // The sentinel — no pool slot; the baseline's bootstrap
+            // sheaf is zero-size (batch 0 → next_batch → the replace
+            // path). The post-init corpus never reaches do_alloc with a
+            // bootstrap main (init_percpu_sheaves — c.4). FAIL LOUD.
+            return Err(SlabError::SheafIdInvalid(SHEAF_BOOTSTRAP));
+        }
+        let main_size = state.sheaf_pool.get(main)?.size as usize;
+        let batch = core::cmp::min(remaining, main_size);
+        {
+            let sheaf = state.sheaf_pool.get_mut(main)?;
+            if (sheaf.size as usize) < batch {
+                // The invariant: batch = min(remaining, main->size)
+                // (fail-loud — a model violation).
+                return Err(SlabError::ObjectIndexOutOfRange(main));
+            }
+            let src = sheaf.size as usize - batch;
+            // The memcpy counterpart (the LIFO tail take).
+            p[off..off + batch].copy_from_slice(&sheaf.objects[src..src + batch]);
+            sheaf.size -= batch as u32;
+        }
+        // [the lock release + stat(ALLOC_FASTPATH) — dead.]
+        allocated += batch;
+        off += batch;
+        remaining -= batch;
+
+        // 4. the loop condition (batch == size ⟺ remaining == 0).
+        if remaining == 0 {
+            return Ok(allocated as u32);
+        }
+        // goto next_batch.
+    }
+}
+
+/// `__kmem_cache_alloc_bulk(s, flags, size, p)` (slub.c:7530-7561) —
+/// the bulk alloc slow path.
+///
+/// The baseline flow (cited):
+/// 1. `IS_ENABLED(CONFIG_SLUB_TINY) || kmem_cache_debug(s)` → the
+///    per-object `___slab_alloc` loop + `maybe_wipe_obj_freeptr`
+///    (DEAD — TINY off + the corpus caches' debug gate false —
+///    SLUB_DEBUG_ON unset + no debug flags — recorded).
+/// 2. else: `i = refill_objects(s, p, flags, size, size)`; `i < size`
+///    → error: `__kmem_cache_free_bulk(s, i, p)` + false; else
+///    [stat(ALLOC_SLOWPATH) — dead] + true.
+pub fn __kmem_cache_alloc_bulk<const CAP: usize>(
+    state: &mut SlubState,
+    model: &mut BuddyAllocModel<CAP>,
+    zonelist: &[usize],
+    cache_id: u32,
+    gfp: u32,
+    p: &mut [u64],
+) -> Result<bool, SlabError> {
+    // [1. the debug branch — dead (recorded; the corpus discipline).]
+    // 2. the refill path (min = max = size).
+    let size = p.len();
+    let i =
+        refill_objects(state, model, zonelist, cache_id, p, gfp, size as u32, size as u32)?;
+    if (i as usize) < size {
+        // error: the partial free-back.
+        __kmem_cache_free_bulk(state, model, cache_id, &mut p[..i as usize])?;
+        return Ok(false);
+    }
+    // [stat(ALLOC_SLOWPATH) — dead.]
+    Ok(true)
+}
+
+/// `kmem_cache_alloc_bulk_noprof(s, flags, size, p)` (slub.c:
+/// 7580-7641) — the public bulk alloc entry.
+///
+/// The baseline flow (cited):
+/// 1. `!size` → false.
+/// 2. `slab_pre_alloc_hook(s, flags)` (≡ identity — FAILSLAB off +
+///    `flags &= gfp_allowed_mask` — recorded).
+/// 3. `kfence_obj = kfence_alloc(...)` ≡ NULL (KFENCE off — the
+///    size-1 shortcut + the random-insert + the `__kfence_free`
+///    rollback branches DEAD — recorded).
+/// 4. `i = alloc_from_pcs_bulk(s, size, p)`; `i < size` →
+///    `__kmem_cache_alloc_bulk(s, flags, size - i, p + i)`; the
+///    failure → `i > 0` → `__kmem_cache_free_bulk(s, i, p)` + false.
+/// 5. `slab_post_alloc_hook(s, flags, size, p, &ac)` ≡ true
+///    (init = slab_want_init_on_alloc = false — INIT_ON_ALLOC off +
+///    no __GFP_ZERO; kasan identity; MEMCG off — recorded).
+pub fn kmem_cache_alloc_bulk<const CAP: usize>(
+    state: &mut SlubState,
+    model: &mut BuddyAllocModel<CAP>,
+    zonelist: &[usize],
+    cache_id: u32,
+    gfp: u32,
+    p: &mut [u64],
+) -> Result<bool, SlabError> {
+    // 1. the size gate.
+    if p.is_empty() {
+        return Ok(false);
+    }
+    // 2. slab_pre_alloc_hook (the mask; the hook ≡ identity).
+    let gfp = gfp & state.gfp_allowed_mask;
+    // [3. kfence_obj ≡ NULL — recorded dead.]
+    // 4. the fast path + the slow-path remainder.
+    let i = alloc_from_pcs_bulk(state, cache_id, p)? as usize;
+    if i < p.len()
+        && !__kmem_cache_alloc_bulk(
+            state,
+            model,
+            zonelist,
+            cache_id,
+            gfp,
+            &mut p[i..],
+        )?
+    {
+        if i > 0 {
+            __kmem_cache_free_bulk(state, model, cache_id, &mut p[..i])?;
+        }
+        return Ok(false);
+    }
+    // [5. the kfence insert — dead (recorded).]
+    // [the post-alloc hook ≡ true — recorded.]
+    Ok(true)
+}
+
+// ---------------------------------------------------------------------------
 // The kmalloc charging entry (__do_kmalloc_node — slub.c:5475-5499).
 // ---------------------------------------------------------------------------
 

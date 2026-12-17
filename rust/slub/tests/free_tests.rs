@@ -14,15 +14,16 @@ use buddy::{BuddyAllocModel, MIGRATE_UNMOVABLE, ZONE_NORMAL};
 use slub::cache::{calculate_min_partial, KmemCache, SLAB_KMALLOC};
 use slub::free::{
     __pcs_install_empty_sheaf, __pcs_replace_full_main, __sheaf_flush_main_batch,
-    can_free_to_pcs, free_to_pcs, kmem_cache_free, sheaf_flush_main,
-    sheaf_try_flush_main, PCS_BATCH_MAX,
+    can_free_to_pcs, free_to_pcs, kmem_cache_free, kmem_cache_free_bulk,
+    sheaf_flush_main, sheaf_try_flush_main, PCS_BATCH_MAX,
 };
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
 use slub::kmalloc::KmallocCacheType;
 use slub::sheaf::{
-    get_from_partial_node, init_percpu_sheaves, new_slab, Barn,
-    BarnReplaceResult, SHEAF_BOOTSTRAP, SHEAF_NONE, SlubState,
+    alloc_from_pcs_bulk, get_from_partial_node, init_percpu_sheaves, new_slab,
+    kmem_cache_alloc_bulk, Barn, BarnReplaceResult, GFP_KERNEL, SHEAF_BOOTSTRAP,
+    SHEAF_NONE, SlubState,
 };
 use slub::slab::{
     alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE,
@@ -803,4 +804,169 @@ fn sf7_barn_replace_full() {
         barn3.replace_full_sheaf(99, true).unwrap(),
         BarnReplaceResult::Enomem
     );
+}
+
+// ===========================================================================
+// SF7: the BULK free family (M-B.13f.4a — design §3.16):
+// kmem_cache_free_bulk → free_to_pcs_bulk → __free_to_pcs_batch (the
+// sheaf branch — the batch + the batch-0 __kmem_cache_free_bulk
+// fallback) + the non-sheaf branch (slab_free_bulk → the hook
+// REVERSAL → __slab_free — the corpus-unreachable direct surface:
+// every post-init cache has sheaves).
+// ===========================================================================
+
+#[test]
+fn sf7_bulk_free_family() {
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 920, 1);
+    seed_blocks(&mut model, 922, 1);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_NORMAL];
+    let (a, b) = setup_ab(&mut state, &mut model, &zonelist);
+    let main = setup_main(&mut state, a);
+
+    // The sheaf branch: S920 take 6 (idx 0-5; inuse 6; the freelist
+    // head idx 6).
+    let slab = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 920");
+    assert_eq!(slab.base_pfn, 920);
+    let mut objs = [0u64; 6];
+    take_from_slab(&mut state, a, 920, &mut objs, 6);
+    let idx = state.table.find_by_pfn(920).unwrap();
+
+    // FreeBulk [obj0, obj1, obj2]: main 0 < 4 → batch 3 → the push
+    // (the slab untouched — the sheaf retention).
+    let mut p = [objs[0], objs[1], objs[2], objs[3], objs[4], objs[5]];
+    kmem_cache_free_bulk(&mut state, &mut model, a, &mut p[..3]).unwrap();
+    let sheaf = state.sheaf_pool.get(main).unwrap();
+    assert_eq!(sheaf.size, 3);
+    assert_eq!(&sheaf.objects[..3], &[objs[0], objs[1], objs[2]]);
+    assert_eq!(
+        state.table.entry(idx).unwrap().inuse,
+        6,
+        "the sheaf retention"
+    );
+
+    // FreeBulk [obj3, obj4, obj5]: batch = min(3, 4-3) = 1 (obj3 →
+    // the sheaf full) + the batch-0 fallback (__kmem_cache_free_bulk
+    // [obj4, obj5] — the detached chain, NO hook: head = obj4 (the
+    // last taken); the merge: next[4] = 5, next[5] = the old head 6;
+    // inuse 6-2 = 4).
+    kmem_cache_free_bulk(&mut state, &mut model, a, &mut p[3..]).unwrap();
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 4);
+    let e = state.table.entry(idx).unwrap();
+    assert_eq!(e.inuse, 4);
+    assert_eq!(e.freelist_head, 4, "the no-hook head (the last taken)");
+    assert_eq!(state.table.get_freepointer(idx, 4).unwrap(), 5);
+    assert_eq!(state.table.get_freepointer(idx, 5).unwrap(), 6);
+
+    // The non-sheaf branch: cache B (capacity 0 — cache_has_sheaves
+    // false) → the detached loop → slab_free_bulk → the hook
+    // REVERSAL. S922: take 4 (idx 0-3; inuse 4; the freelist head
+    // idx 4). FreeBulk [obj0, obj1, obj2]: the build take order (tail
+    // first): obj2 (chain[0]), obj1 (chain[1]), obj0 (chain[2] = the
+    // head); the hook reversal: the chain [obj0, obj1, obj2] → the
+    // head = obj2 (the FIRST taken), the tail = obj0; the merge:
+    // next[2] = 1, next[1] = 0, next[0] = the old head 4; inuse 1.
+    let slab_b = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        b,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 922");
+    assert_eq!(slab_b.base_pfn, 922);
+    let mut bobjs = [0u64; 4];
+    take_from_slab(&mut state, b, 922, &mut bobjs, 4);
+    let idx_b = state.table.find_by_pfn(922).unwrap();
+
+    let mut q = [bobjs[0], bobjs[1], bobjs[2], 0];
+    kmem_cache_free_bulk(&mut state, &mut model, b, &mut q[..3]).unwrap();
+    let e = state.table.entry(idx_b).unwrap();
+    assert_eq!(e.inuse, 1);
+    assert_eq!(e.freelist_head, 2, "the hook reversal (the first taken)");
+    assert_eq!(state.table.get_freepointer(idx_b, 2).unwrap(), 1);
+    assert_eq!(state.table.get_freepointer(idx_b, 1).unwrap(), 0);
+    assert_eq!(state.table.get_freepointer(idx_b, 0).unwrap(), 4);
+}
+
+// ===========================================================================
+// SF8: the BULK alloc family (M-B.13f.4a): kmem_cache_alloc_bulk →
+// alloc_from_pcs_bulk (the fast path — the sheaf LIFO tail-take + the
+// spare/barn back-off) + __kmem_cache_alloc_bulk (the refill_objects
+// slow path + the buddy-exhaustion false).
+// ===========================================================================
+
+#[test]
+fn sf8_bulk_alloc_family() {
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 921, 1);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_NORMAL];
+    let (a, b) = setup_ab(&mut state, &mut model, &zonelist);
+    let main = setup_main(&mut state, a);
+
+    // The slow path: main 0 → the spare/barn back off (0) →
+    // __kmem_cache_alloc_bulk → refill_objects(2, 2) → new_slab (921)
+    // → the idx 0/1 take.
+    let mut p = [0u64; 2];
+    assert!(kmem_cache_alloc_bulk(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        GFP_KERNEL,
+        &mut p
+    )
+    .unwrap());
+    assert_eq!(
+        p,
+        [object_address(921, 64, 0), object_address(921, 64, 1)]
+    );
+
+    // The fast path: the main sheaf [obj0, obj1] (size 2) →
+    // alloc_from_pcs_bulk batch 2 — the LIFO tail-take (the objects
+    // [0..2] in order); the sheaf size 0.
+    {
+        let sheaf = state.sheaf_pool.get_mut(main).unwrap();
+        sheaf.objects[0] = p[0];
+        sheaf.objects[1] = p[1];
+        sheaf.size = 2;
+    }
+    let mut q = [0u64; 2];
+    assert_eq!(alloc_from_pcs_bulk(&mut state, a, &mut q).unwrap(), 2);
+    assert_eq!(q, [p[0], p[1]]);
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0);
+
+    // The fast-path back-off: main 0 → the spare/barn empty → 0.
+    let mut r = [0u64; 2];
+    assert_eq!(alloc_from_pcs_bulk(&mut state, a, &mut r).unwrap(), 0);
+
+    // The buddy exhaustion: cache B (capacity 0 — the fast-path back
+    // off at the cache_has_sheaves gate; NO partial slabs; the buddy
+    // drained by phase 1) → the refill fails → false (the partial
+    // free-back: i = 0 → the no-op).
+    let mut s = [0u64; 2];
+    assert!(!kmem_cache_alloc_bulk(
+        &mut state,
+        &mut model,
+        &zonelist,
+        b,
+        GFP_KERNEL,
+        &mut s
+    )
+    .unwrap());
 }

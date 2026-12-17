@@ -462,6 +462,17 @@ FUNCTIONS = [
     ("alloc_from_pcs",
      "void *alloc_from_pcs(struct kmem_cache *s, gfp_t gfp, unsigned int alloc_flags, int node)",
      0, SLUB_C, 0),
+    # M-B.13f.4a — the BULK alloc family (design §3.16): alloc_from_pcs_
+    # bulk after alloc_from_pcs (the barn exchange deps: get_barn/
+    # barn_replace_empty_sheaf — above); __kmem_cache_alloc_bulk after
+    # ___slab_alloc (refill_objects/maybe_wipe_obj_freeptr/
+    # __kmem_cache_free_bulk — above); kmem_cache_alloc_bulk_noprof
+    # after kmem_cache_alloc_node_noprof (the slab_pre/post hooks —
+    # above). The __kmem_cache_alloc_bulk anchor matches the forward
+    # declaration slub.c:5182 too — occurrence 1 = the definition :7530.
+    ("alloc_from_pcs_bulk",
+     "unsigned int alloc_from_pcs_bulk(struct kmem_cache *s, size_t size, void **p)",
+     0, SLUB_C, 0),
     ("apply_strict_numa_policy",
      "apply_strict_numa_policy(int node)",
      0, SLUB_C, 0),
@@ -474,6 +485,9 @@ FUNCTIONS = [
     ("___slab_alloc",
      "static void *___slab_alloc(struct kmem_cache *s, gfp_t gfpflags, int node,",
      0, SLUB_C, 0),
+    ("__kmem_cache_alloc_bulk",
+     "static bool __kmem_cache_alloc_bulk(struct kmem_cache *s, gfp_t flags,",
+     0, SLUB_C, 1),
     ("slab_alloc_node",
      "void *slab_alloc_node(struct kmem_cache *s,",
      0, SLUB_C, 0),
@@ -482,6 +496,9 @@ FUNCTIONS = [
      0, SLUB_C, 0),
     ("kmem_cache_alloc_node_noprof",
      "void *kmem_cache_alloc_node_noprof(struct kmem_cache *s, gfp_t gfpflags, int node)",
+     0, SLUB_C, 0),
+    ("kmem_cache_alloc_bulk_noprof",
+     "bool kmem_cache_alloc_bulk_noprof(struct kmem_cache *s, gfp_t flags,",
      0, SLUB_C, 0),
     ("__kmalloc_cache_node_noprof",
      "void *__kmalloc_cache_node_noprof(struct kmem_cache *s, gfp_t gfpflags,",
@@ -523,6 +540,29 @@ FUNCTIONS = [
      0, SLUB_C, 0),
     ("can_free_to_pcs",
      "static __always_inline bool can_free_to_pcs(struct slab *slab)",
+     0, SLUB_C, 0),
+    # --- the BULK free family (M-B.13f.4a — design §3.16). Dependency
+    #     order: slab_free_freelist_hook (get/set_freepointer + the
+    #     harness slab_free_hook/slab_want_init_on_free) → slab_free_bulk
+    #     (__slab_free — above) → __free_to_pcs_batch (get_barn/
+    #     barn_get_empty_sheaf/barn_replace_full_sheaf — above) →
+    #     free_to_pcs_bulk (can_free_to_pcs — above; __kmem_cache_free_
+    #     bulk + virt_to_slab — above/harness) → kmem_cache_free_bulk
+    #     (build_detached_freelist — above; cache_has_sheaves — harness).
+    ("slab_free_freelist_hook",
+     "bool slab_free_freelist_hook(struct kmem_cache *s, void **head, void **tail,",
+     0, SLUB_C, 0),
+    ("slab_free_bulk",
+     "void slab_free_bulk(struct kmem_cache *s, struct slab *slab, void *head,",
+     0, SLUB_C, 0),
+    ("__free_to_pcs_batch",
+     "static unsigned int __free_to_pcs_batch(struct kmem_cache *s, size_t size, void **p)",
+     0, SLUB_C, 0),
+    ("free_to_pcs_bulk",
+     "static void free_to_pcs_bulk(struct kmem_cache *s, size_t size, void **p)",
+     0, SLUB_C, 0),
+    ("kmem_cache_free_bulk",
+     "void kmem_cache_free_bulk(struct kmem_cache *s, size_t size, void **p)",
      0, SLUB_C, 0),
     ("slab_free",
      "void slab_free(struct kmem_cache *s, struct slab *slab, void *object,",

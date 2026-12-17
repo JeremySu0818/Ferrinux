@@ -13,7 +13,15 @@
 #   F <name>            the free (kmem_cache_free — the stack TOP (LIFO;
 #                       the runner convention picks the object — the
 #                       kernel call takes the explicit pointer; the O
-#                       record audits it))
+#                       record audits it)
+#   G <name> <count>    M-B.13f.4a — the BULK allocation
+#                       (kmem_cache_alloc_bulk_noprof — GFP_KERNEL; the
+#                       results an O record each + the LIFO stack push
+#                       in p[] order)
+#   H <name> <count>    M-B.13f.4a — the BULK free
+#                       (kmem_cache_free_bulk — the stack TOP count
+#                       objects, LIFO convention as F; the O records in
+#                       pop order))
 #
 # The ic6 seed layout (the c.4 chronological allocation order): 9 o0
 # blocks @ 1000..1008 + 6 o1 blocks @ 2000,2002,...,2010 (the mirror's
@@ -789,3 +797,107 @@ B 2062 1 0
 B 2064 1 0
 I
 C bdev_cache 1496 4110 0 1 0 0
+
+# ---- M-B.13f.4a: the BULK family scenarios (design §3.16 open item
+# (iii) — the d.2 bulk deferral lands here). The ic6 seed layout (the
+# consumption profile + 8 extra o0 blocks @ 1100-1107 (the post-init
+# new-slab demand — the FIFO head unchanged; the init consumes the
+# ic6 anchor blocks). vb1: the bulk alloc/free cycle on a user cache
+# (the slow-path refill — the empty sheaf — + the fast-path re-alloc).
+# vb2: the bulk overflow (count 70 > sheaf capacity 28 — the batch-0
+# __kmem_cache_free_bulk fallback + the multi-object detached
+# freelist) + the re-alloc. vb3: the multi-cache interleaving
+# (kmalloc-64 + a user cache — the mixed single/bulk stack discipline).
+S vb1 bulk
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 1100 0 0
+B 1101 0 0
+B 1102 0 0
+B 1103 0 0
+B 1104 0 0
+B 1105 0 0
+B 1106 0 0
+B 1107 0 0
+I
+C vb1c 300 0 0 0 0 0
+G vb1c 8
+H vb1c 8
+G vb1c 4
+H vb1c 4
+
+S vb2 bulk
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 1100 0 0
+B 1101 0 0
+B 1102 0 0
+B 1103 0 0
+B 1104 0 0
+B 1105 0 0
+B 1106 0 0
+B 1107 0 0
+I
+C vb2c 300 0 0 0 0 0
+G vb2c 70
+H vb2c 70
+G vb2c 10
+H vb2c 10
+
+S vb3 bulk
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+B 1100 0 0
+B 1101 0 0
+B 1102 0 0
+B 1103 0 0
+B 1104 0 0
+B 1105 0 0
+B 1106 0 0
+B 1107 0 0
+I
+C vb3c 300 0 0 0 0 0
+G kmalloc-64 6
+G vb3c 6
+H vb3c 6
+A kmalloc-64 2
+H kmalloc-64 6

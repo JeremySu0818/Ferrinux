@@ -1361,6 +1361,12 @@ static inline struct slab *harness_virt_to_slab(const void *addr)
  * (free_empty_sheaf / free_kmem_cache_nodes) call them. */
 void kfree(const void *object);
 void kmem_cache_free(struct kmem_cache *s, void *x);
+/* M-B.13f.4a — the bulk-family forward declarations (the generated
+ * fragments: kmem_cache_free_bulk slub.c:7333 / kmem_cache_alloc_
+ * bulk_noprof slub.c:7580 — the G/H runner calls them). */
+void kmem_cache_free_bulk(struct kmem_cache *s, size_t size, void **p);
+bool kmem_cache_alloc_bulk_noprof(struct kmem_cache *s, gfp_t flags,
+				  size_t size, void **p);
 
 /* virt_to_page/page_to_nid/compound_order — the __free_slab +
  * alloc_from_pcs node-check surface (the pfn-table inverses). */
@@ -1683,6 +1689,22 @@ static inline bool is_kfence_address(const void *addr)
 {
 	(void)addr;
 	return false;
+}
+/* kfence.h — __kfence_free: KFENCE off → the no-op (the frozen: the
+ * kfence free; the reduction stub — the batch-3 KFENCE precedent;
+ * M-B.13f.4a: kmem_cache_alloc_bulk_noprof's dead kfence rollback). */
+static inline void __kfence_free(const void *addr)
+{
+	(void)addr;
+}
+/* random.h — get_random_u32_below: the reduction stub (the frozen: the
+ * random u32 in [0, max); M-B.13f.4a: kmem_cache_alloc_bulk_noprof's
+ * dead kfence random-insert branch — kfence_obj ≡ NULL → never
+ * reached; the corpus discipline: no RNG dependency). */
+static inline unsigned int get_random_u32_below(unsigned int max)
+{
+	(void)max;
+	return 0;
 }
 
 /* kasan.h:263-268 — KASAN off → identity. */
@@ -3095,6 +3117,9 @@ static void harness_dump_N(void)
  * ------------------------------------------------------------------ */
 
 #define ORACLE_ALLOC_STACK_CAP 256
+/* M-B.13f.4a — the bulk-record bound (the G/H count; the corpus
+ * discipline: the seeds suffice — no OOM bulk). */
+#define ORACLE_BULK_MAX 256
 #define ORACLE_MAX_RECS 2048
 #define ORACLE_NAME_MAX 64
 
@@ -3216,6 +3241,77 @@ static void harness_run_rec(const struct harness_rec *r,
 		harness_check_conservation(scen_name);
 		break;
 	}
+	/* M-B.13f.4a — the BULK family records (design §3.16 open item
+	 * (iii)): G = bulk alloc (kmem_cache_alloc_bulk_noprof), H = bulk
+	 * free (kmem_cache_free_bulk — the stack TOP count objects, LIFO
+	 * convention as F). The O records: 'A'/'F' (the object-flow audit
+	 * — the dump format unchanged). */
+	case 'G': {
+		struct kmem_cache *s = harness_cache_by_name(r->name);
+		void *objs[ORACLE_BULK_MAX];
+		bool ok;
+		unsigned int c;
+
+		if (r->count == 0 || r->count > ORACLE_BULK_MAX) {
+			fprintf(stderr, "FATAL: bad G bulk count: %s",
+				r->name);
+			abort();
+		}
+		ok = kmem_cache_alloc_bulk_noprof(s, GFP_KERNEL, r->count,
+						 objs);
+		if (!ok) {
+			fprintf(stderr,
+				"FATAL: G %s returned false (the corpus discipline: the seeds suffice)\n",
+				r->name);
+			abort();
+		}
+		for (c = 0; c < r->count; c++) {
+			if (harness_alloc_stack_len >= ORACLE_ALLOC_STACK_CAP) {
+				fprintf(stderr,
+					"FATAL: the allocation stack overflowed\n");
+				abort();
+			}
+			harness_alloc_stack[harness_alloc_stack_len++] =
+				(struct harness_alloc_rec){ s, objs[c] };
+			harness_dump_O('A', s, objs[c]);
+		}
+		harness_check_conservation(scen_name);
+		break;
+	}
+	case 'H': {
+		struct kmem_cache *s = harness_cache_by_name(r->name);
+		void *objs[ORACLE_BULK_MAX];
+		unsigned int c;
+
+		if (r->count == 0 || r->count > ORACLE_BULK_MAX) {
+			fprintf(stderr, "FATAL: bad H bulk count: %s",
+				r->name);
+			abort();
+		}
+		if ((unsigned int)harness_alloc_stack_len < r->count) {
+			fprintf(stderr,
+				"FATAL: H %s — the stack holds fewer objects\n",
+				r->name);
+			abort();
+		}
+		for (c = 0; c < r->count; c++) {
+			struct harness_alloc_rec top =
+				harness_alloc_stack[--harness_alloc_stack_len];
+
+			if (top.cache != s) {
+				fprintf(stderr,
+					"FATAL: H %s — the stack top is a different cache\n",
+					r->name);
+				abort();
+			}
+			objs[c] = top.obj;
+		}
+		for (c = 0; c < r->count; c++)
+			harness_dump_O('F', s, objs[c]);
+		kmem_cache_free_bulk(s, r->count, objs);
+		harness_check_conservation(scen_name);
+		break;
+	}
 	case 'C': {
 		struct kmem_cache_args args = { 0 };
 		struct kmem_cache *s;
@@ -3306,6 +3402,16 @@ int main(int argc, char **argv)
 		case 'F':
 			if (sscanf(line + 1, "%63s", r->name) < 1) {
 				fprintf(stderr, "FATAL: bad F: %s", line);
+				abort();
+			}
+			break;
+		case 'G':
+		case 'H':
+			/* M-B.13f.4a — the bulk records (name + count). */
+			if (sscanf(line + 1, "%63s %u", r->name,
+				   &r->count) != 2) {
+				fprintf(stderr, "FATAL: bad %c: %s", r->op,
+					line);
 				abort();
 			}
 			break;

@@ -1519,8 +1519,41 @@
     noprof → alloc_from_pcs_bulk + __kmem_cache_alloc_bulk). Decomposition:
     f.4a (the BULK family — open item (iii) lands here) / f.4b (slab_ksize)
     / f.4c (the deferred-mechanism inventory).
-    NEXT: M-B.13f.4a (the BULK family — the consumer batch alloc/free
-    APIs + the oracle differential) — design §3.16.
+    **M-B.13f.4a (the BULK family) LANDED 2026-12-17 — DIFF-PASS**:
+    the consumer-facing batch APIs at the slice's single-threaded
+    reductions. FREE (free.rs): __free_to_pcs_batch (slub.c:6377 — the
+    gate/barn-dance/do_free batch push) + free_to_pcs_bulk (:6444 —
+    the partitioning loop [the hooks ≡ true / can_free_to_pcs ≡ true →
+    remote_nr ≡ 0 — recorded] + the batch loop + the batch-0
+    __kmem_cache_free_bulk fallback) + slab_free_freelist_hook (:2753 —
+    the reference-config reduction: the ≡true walk = the chain
+    REVERSAL) + slab_free_bulk (:6622 — corpus-UNREACHABLE: every
+    post-init cache has sheaves — the unit-test direct surface) +
+    kmem_cache_free_bulk (:7333 — the sheaf/non-sheaf branches). ALLOC
+    (sheaf.rs): alloc_from_pcs_bulk (:4886 — the spare/barn exchange +
+    the LIFO tail-take loop) + __kmem_cache_alloc_bulk (:7530 — the
+    refill_objects path + the partial free-back) + kmem_cache_alloc_bulk
+    (:7580 — the pre-hook ≡ identity / kfence ≡ NULL / post-hook ≡ true
+    reductions). ORACLE: the 8 frozen fragments (the anchor occurrence
+    discipline — __kmem_cache_alloc_bulk #1 = the :7530 definition) +
+    the G/H records (the bulk alloc/free — the O 'A'/'F' audit unchanged)
+    + the __kfence_free/get_random_u32_below reduction stubs. CORPUS
+    (open item iii — the d.2 bulk deferral lands): vb1 (the bulk cycle
+    — the slow-path refill + the sheaf LIFO re-alloc: the tail-take
+    idx 3,2,1,0) / vb2 (the bulk overflow — 70 > cap 28: the sheaf 28 +
+    the __kmem_cache_free_bulk 42 split across the 6 vb2c slabs) / vb3
+    (the multi-cache bulk — the kmalloc-64 partial collect + the vb3c
+    new slab + the mixed single/bulk stack). The unmergeable sizes
+    (300 — the nearest kmalloc ≥ 300 is 512, diff 212 ≥ 8) + the +8 o0
+    seeds per vb scenario (the post-init new-slab demand — the FIFO
+    head unchanged). VERIFICATION: the oracle differential DIFF-PASS
+    (1515 dump lines — the 20-scenario corpus); cargo test slub 107
+    pass (sf7 the bulk free family — the sheaf branch + the batch-0
+    fallback + the hook-reversal non-sheaf branch; sf8 the bulk alloc
+    family — the fast/slow paths + the buddy-exhaustion false);
+    clippy clean. M-B.13f.4a COMPLETE.
+    NEXT: M-B.13f.4b (slab_ksize/__ksize/ksize — the size-query
+    surface) — design §3.16.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

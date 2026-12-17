@@ -12,11 +12,13 @@
 //! `__slab_try_return_freelist`) + the alloc side (`alloc_empty_sheaf`/
 //! `refill_sheaf`/the barn) landed in c.2 ([`crate::sheaf`]).
 //!
+//! M-B.13f.4a — the BULK family LANDED here (design §3.16):
+//! `kmem_cache_free_bulk`/`slab_free_bulk`/`slab_free_freelist_hook`/
+//! `free_to_pcs_bulk`/`__free_to_pcs_batch` (this file) + the bulk
+//! ALLOC side (`alloc_from_pcs_bulk`/`__kmem_cache_alloc_bulk`/
+//! `kmem_cache_alloc_bulk` — [`crate::sheaf`]).
+//!
 //! DEFERRED (recorded — the consumer/out-of-slice inventory):
-//! - the BULK family: `kmem_cache_free_bulk`/`slab_free_bulk`/
-//!   `slab_free_freelist_hook`/`free_to_pcs_bulk`/`__free_to_pcs_batch`
-//!   + the bulk ALLOC side (`alloc_from_pcs_bulk`/`__kmem_cache_alloc_
-//!   bulk`) — the consumer-facing batch APIs (M-B.13f sequencing).
 //! - `kfree_nolock` (slub.c:6935-6960 — the NOLOCK free path — the
 //!   `defer_free` list; the kmalloc_nolock consumer — out of slice).
 //! - `__pcs_flush_all_cpu`/the cpu-hotremove sheaf teardown
@@ -44,9 +46,10 @@ use buddy::BuddyAllocModel;
 
 use crate::gfp;
 use crate::sheaf::{
-    __kmem_cache_free_bulk, __slab_free, alloc_empty_sheaf, cache_snapshot,
-    sheaf_flush_unused, virt_to_slab, BarnReplaceResult, DetachedFreelist,
-    BSP_CPU, SHEAF_BOOTSTRAP, SHEAF_CAP, SHEAF_NONE, SlubState,
+    __kmem_cache_free_bulk, __slab_free, alloc_empty_sheaf,
+    build_detached_freelist, cache_snapshot, sheaf_flush_unused, virt_to_slab,
+    BarnReplaceResult, DetachedFreelist, BSP_CPU, SHEAF_BOOTSTRAP, SHEAF_CAP,
+    SHEAF_NONE, SlubState,
 };
 use crate::slab::{object_index, SlabError, MAX_OBJS_PER_SLAB, SLAB_ALLOC_DEFAULT};
 
@@ -543,4 +546,320 @@ pub fn kmem_cache_free<const CAP: usize>(
     // 3. [trace — dead.]
     // 4. slab_free.
     slab_free(state, model, zonelist, cache_id, base_pfn, object)
+}
+
+// ---------------------------------------------------------------------------
+// The BULK free family (M-B.13f.4a — design §3.16; slub.c:6377-6502,
+// 6622-6635, 7333-7357).
+// ---------------------------------------------------------------------------
+
+/// `__free_to_pcs_batch(s, size, p)` (slub.c:6377-6437) — the bulk
+/// sheaf-free batch (the `free_to_pcs` counterpart for the batch
+/// path: no `__pcs_replace_full_main` fallback — the batch-0 signals
+/// the caller's [`__kmem_cache_free_bulk`] fallback).
+///
+/// The baseline flow (cited):
+/// 1. the `local_trylock` (single-threaded → always succeeds —
+///    recorded).
+/// 2. `pcs->main->size < s->sheaf_capacity` → do_free (the bootstrap
+///    sentinel → the size-0 special case — the c.2 convention).
+/// 3. `barn = get_barn(s)`; `!barn` → no_empty (the batch-0 — the
+///    c.4 barn-allocated discipline: [`crate::sheaf::Barn::allocated`]).
+/// 4. `!pcs->spare` → `barn_get_empty_sheaf(barn, true)`; `!empty` →
+///    no_empty; else `spare = main; main = empty` → do_free.
+/// 5. `pcs->spare->size < s->sheaf_capacity` → swap(main, spare) →
+///    do_free.
+/// 6. `barn_replace_full_sheaf(barn, pcs->main, true)`; IS_ERR →
+///    no_empty ([stat(BARN_PUT_FAIL) — dead]); else `main = empty`
+///    ([stat(BARN_PUT) — dead]).
+/// 7. do_free: `batch = min(size, sheaf_capacity - main->size)`; the
+///    objects push at `main->objects + main->size`; `main->size +=
+///    batch`; [the lock release + stat(FREE_FASTPATH) — dead]; batch.
+///
+/// The model: the do_free push requires a pool sheaf — the
+/// [`SHEAF_BOOTSTRAP`] sentinel fails loud (the post-init corpus never
+/// bulk-frees into a bootstrap main — `init_percpu_sheaves` replaces
+/// it, c.4 — recorded). The room invariant: every exit into do_free
+/// leaves `main->size < sheaf_capacity` (the gate / the empty sheaf
+/// size 0 / the spare gate / the barn empty sheaf) — fail-loud on
+/// violation.
+pub fn __free_to_pcs_batch(
+    state: &mut SlubState,
+    cache_id: u32,
+    p: &mut [u64],
+) -> Result<u32, SlabError> {
+    let s = cache_snapshot(state, cache_id)?;
+    let capacity = s.sheaf_capacity;
+    let size = p.len() as u32;
+
+    // [1. the trylock — recorded dead] the BSP pcs.
+    let gate_main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+    if gate_main == SHEAF_NONE {
+        return Err(SlabError::SheafIdInvalid(SHEAF_NONE));
+    }
+    // 2. the main-size gate (the bootstrap → size 0).
+    let main_size0 = if gate_main == SHEAF_BOOTSTRAP {
+        0
+    } else {
+        state.sheaf_pool.get(gate_main)?.size
+    };
+
+    if main_size0 < capacity {
+        // goto do_free.
+    } else {
+        // 3. get_barn — the NULL-until-c.4 back off (batch 0).
+        if !state.barns[cache_id as usize].allocated {
+            return Ok(0);
+        }
+        let (main0, spare0) = {
+            let pcs = &state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
+            (pcs.main, pcs.spare)
+        };
+        if spare0 == SHEAF_NONE {
+            // 4. barn_get_empty_sheaf(barn, true).
+            match state.barns[cache_id as usize].get_empty_sheaf() {
+                Some(empty) => {
+                    let pcs =
+                        &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
+                    pcs.spare = main0;
+                    pcs.main = empty;
+                }
+                None => return Ok(0), // no_empty
+            }
+        } else if state.sheaf_pool.get(spare0)?.size < capacity {
+            // 5. the spare-size gate → swap.
+            let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
+            core::mem::swap(&mut pcs.main, &mut pcs.spare);
+        } else {
+            // 6. barn_replace_full_sheaf(barn, pcs->main, true).
+            match state.barns[cache_id as usize].replace_full_sheaf(main0, true)? {
+                BarnReplaceResult::Empty(empty) => {
+                    state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main =
+                        empty;
+                    // [stat(BARN_PUT) — dead.]
+                }
+                // IS_ERR → no_empty ([stat(BARN_PUT_FAIL) — dead]).
+                BarnReplaceResult::E2Big | BarnReplaceResult::Enomem => return Ok(0),
+            }
+        }
+    }
+
+    // 7. do_free: the batch push (the main RE-READ — the dance may have
+    //    swapped/replaced).
+    let main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+    if main == SHEAF_BOOTSTRAP {
+        // The sentinel — no pool slot; the recorded unreachability.
+        return Err(SlabError::SheafIdInvalid(SHEAF_BOOTSTRAP));
+    }
+    let sheaf_size = state.sheaf_pool.get(main)?.size;
+    let room = capacity.saturating_sub(sheaf_size);
+    if room == 0 && sheaf_size != 0 {
+        // The room invariant violation (fail-loud — a model violation).
+        return Err(SlabError::SheafPushOverflow(sheaf_size));
+    }
+    let batch = core::cmp::min(size, room) as usize;
+    {
+        let sheaf = state.sheaf_pool.get_mut(main)?;
+        let start = sheaf.size as usize;
+        if start + batch > SHEAF_CAP {
+            // The invariant: the room/dance guarantees the space
+            //  (fail-loud — a model violation).
+            return Err(SlabError::SheafPushOverflow((start + batch) as u32));
+        }
+        // The memcpy counterpart (the objects push at main->size).
+        sheaf.objects[start..start + batch].copy_from_slice(&p[..batch]);
+        sheaf.size += batch as u32;
+    }
+    // [the lock release + stat(FREE_FASTPATH) — dead.]
+    Ok(batch as u32)
+}
+
+/// `free_to_pcs_bulk(s, size, p)` (slub.c:6444-6502) — the bulk sheaf
+/// free (the hook partitioning + the remote partitioning + the batch
+/// loop + the slow-path fallbacks).
+///
+/// The baseline flow (cited):
+/// 1. `init = slab_want_init_on_free(s)` (false — INIT_ON_FREE off).
+/// 2. the partitioning loop over `p`: the memcg/alloc_tagging hooks
+///    (DEAD — MEMCG/PROFILING off); `slab_free_hook` ≡ true (recorded)
+///    → the false branch's `p[i] = p[--size]; continue` (the delayed
+///    reuse) DEAD; `!can_free_to_pcs(slab)` → the remote partitioning
+///    (the `remote_objects[remote_nr]` ↔ `p[i]` swap + `remote_nr++`)
+///    — `can_free_to_pcs` ≡ true in the slice (pfmemalloc false + the
+///    single node) → `remote_nr` ≡ 0 (the code shape modeled; the
+///    partitioning inert).
+/// 3. `p += remote_nr; size -= remote_nr`; the batch loop:
+///    `__free_to_pcs_batch`; `!batch_freed` → `__kmem_cache_free_bulk
+///    (s, size, p)` + [stat(FREE_SLOWPATH) — dead] + break; else
+///    `p += batch_freed; size -= batch_freed`.
+/// 4. `remote_nr` → `__kmem_cache_free_bulk(s, remote_nr,
+///    remote_objects)` + [stat(FREE_SLOWPATH) — dead] (the remote
+///    objects last — the locality comment).
+pub fn free_to_pcs_bulk<const CAP: usize>(
+    state: &mut SlubState,
+    model: &mut BuddyAllocModel<CAP>,
+    cache_id: u32,
+    p: &mut [u64],
+) -> Result<(), SlabError> {
+    // [1. init = false (recorded).] 2. the partitioning loop.
+    let mut i = 0usize;
+    // The baseline's `size` mutation (the hook-false `p[i] = p[--size]`
+    // delayed-reuse swap) — DEAD (slab_free_hook ≡ true — recorded).
+    let size = p.len();
+    let mut remote_nr = 0usize;
+    while i < size {
+        let (slab_idx, _base_pfn) = virt_to_slab(state, p[i])?;
+        // [the memcg/alloc_tagging hooks — dead; slab_free_hook ≡ true
+        //  (the false branch dead — recorded).]
+        if !can_free_to_pcs(state, slab_idx)? {
+            if i != remote_nr {
+                p.swap(remote_nr, i);
+            }
+            remote_nr += 1;
+        }
+        i += 1;
+    }
+
+    // 3. the local region + the batch loop.
+    let (remote, local) = p.split_at_mut(remote_nr);
+    let mut off = 0usize;
+    let mut local_size = local.len();
+    while local_size != 0 {
+        let batch_freed = __free_to_pcs_batch(state, cache_id, &mut local[off..])?;
+        if batch_freed == 0 {
+            __kmem_cache_free_bulk(state, model, cache_id, &mut local[off..])?;
+            // [stat(FREE_SLOWPATH) — dead.]
+            break;
+        }
+        off += batch_freed as usize;
+        local_size -= batch_freed as usize;
+    }
+
+    // 4. the remote objects (≡ empty in the slice — recorded).
+    if remote_nr != 0 {
+        __kmem_cache_free_bulk(state, model, cache_id, remote)?;
+        // [stat(FREE_SLOWPATH) — dead.]
+    }
+    Ok(())
+}
+
+/// `slab_free_freelist_hook(s, head, tail, cnt)` (slub.c:2753-2794) —
+/// the reconstructed-freelist hook (the `slab_free_bulk` consumer).
+///
+/// The baseline flow (cited):
+/// 1. `is_kfence_address(next)` → the hook + false (DEAD — KFENCE off).
+/// 2. `*head = *tail = NULL`; `init = slab_want_init_on_free(s)`
+///    (false — INIT_ON_FREE off).
+/// 3. the walk (head→tail via `get_freepointer`): `slab_free_hook` ≡
+///    true (recorded) → the prepend rebuild (`set_freepointer(object,
+///    *head); *head = object; !*tail → *tail = object`); the false
+///    branch's `--(*cnt)` DEAD. The walk head→tail + the prepend
+///    rebuild = the list REVERSAL (the new head = the old tail; the
+///    new tail = the old head).
+/// 4. return `*head != NULL` (≡ true — the cnt ≥ 1).
+///
+/// The model: the [`DetachedFreelist`] chain — the take order =
+/// chain[0] (tail) .. chain[len-1] (head); the rebuild's reversal =
+/// the chain array reversed in place (the new head = chain[0], the new
+/// tail = chain[len-1] — the mirror representation). The freepointer
+/// rewrites materialize at the [`__slab_free`] merge (the
+/// `build_detached_freelist` lazy-materialization discipline).
+pub fn slab_free_freelist_hook(
+    state: &mut SlubState,
+    df: &mut DetachedFreelist,
+) -> Result<bool, SlabError> {
+    // [1. the kfence check — dead; 2. init = false — recorded.] The
+    // model acts on the chain only (the `s` reads — the hook inputs —
+    // dead: the reduction recorded above).
+    let _ = state;
+    // 3. the ≡true walk → the reversal (the cnt ≥ 1 invariant: the
+    //    build_detached_freelist guarantee — fail-loud).
+    if df.chain_len == 0 {
+        return Err(SlabError::FreelistEmpty);
+    }
+    let len = df.chain_len as usize;
+    df.chain[..len].reverse();
+    // 4. *head != NULL — true (the cnt ≥ 1).
+    Ok(true)
+}
+
+/// `slab_free_bulk(s, slab, head, tail, p, cnt, addr)` (slub.c:
+/// 6622-6635) — the non-sheaf bulk free (the hook + the slow path).
+///
+/// The baseline flow (cited):
+/// 1. the memcg/alloc_tagging hooks (DEAD — MEMCG/PROFILING off; the
+///    `p` array — their only consumer — inert in the reference config).
+/// 2. `slab_free_freelist_hook(s, &head, &tail, &cnt)` → ≡ true
+///    (recorded — the reversal) → `__slab_free(s, slab, head, tail,
+///    cnt, addr)` + [stat(FREE_SLOWPATH) — dead].
+///
+/// The REACH (recorded — design §3.16): corpus-UNREACHABLE —
+/// `kmem_cache_free_bulk`'s non-sheaf branch requires
+/// `!cache_has_sheaves(s)` (`sheaf_capacity == 0` — the debug-flag/
+/// NO_SHEAVES/NOLEAKTRACE caches; the corpus discipline: production
+/// geometries only). The code shape modeled faithfully (the hook +
+/// the `__slab_free` merge); the unit-test surface exercises it
+/// directly.
+pub fn slab_free_bulk<const CAP: usize>(
+    state: &mut SlubState,
+    model: &mut BuddyAllocModel<CAP>,
+    df: &mut DetachedFreelist,
+) -> Result<(), SlabError> {
+    // [1. the hooks — dead (the `p` array inert — recorded).]
+    // 2. the hook (≡ true — the reversal) + the slow path.
+    if slab_free_freelist_hook(state, df)? {
+        __slab_free(state, model, *df)?;
+        // [stat(FREE_SLOWPATH) — dead.]
+    }
+    Ok(())
+}
+
+/// `kmem_cache_free_bulk(s, size, p)` (slub.c:7333-7357) — the public
+/// bulk free entry.
+///
+/// The baseline flow (cited):
+/// 1. `!size` → return.
+/// 2. `s && cache_has_sheaves(s)` → `free_to_pcs_bulk(s, size, p)` +
+///    return ("freeing to sheaves is so incompatible with the detached
+///    freelist" — the comment).
+/// 3. the non-sheaf loop: `build_detached_freelist`; `!df.slab` →
+///    continue (DEAD — s given: the virt_to_slab fail-loud);
+///    `slab_free_bulk(df.s, df.slab, df.freelist, df.tail, &p[size],
+///    df.cnt, _RET_IP_)` (the `p` — the compacted remaining region —
+///    inert: the hooks dead — recorded); `while (size)`.
+///
+/// The model: the sheaf branch ≡ the corpus path (every cache post-
+/// init has sheaves — recorded); the non-sheaf branch modeled
+/// faithfully (the `slab_free_bulk` reach note above).
+pub fn kmem_cache_free_bulk<const CAP: usize>(
+    state: &mut SlubState,
+    model: &mut BuddyAllocModel<CAP>,
+    cache_id: u32,
+    p: &mut [u64],
+) -> Result<(), SlabError> {
+    // 1. the size gate.
+    if p.is_empty() {
+        return Ok(());
+    }
+    let s = cache_snapshot(state, cache_id)?;
+    // 2. the sheaf branch (cache_has_sheaves ≡ sheaf_capacity != 0 —
+    //    slab.h:1384 harness counterpart).
+    if s.sheaf_capacity != 0 {
+        free_to_pcs_bulk(state, model, cache_id, p)?;
+        return Ok(());
+    }
+    // 3. the non-sheaf loop (the detached-freelist path).
+    let mut size = p.len();
+    loop {
+        let mut df = DetachedFreelist::NONE;
+        size = build_detached_freelist(state, cache_id, p, size, &mut df)?;
+        // [the !df.slab branch — dead (s given: the virt_to_slab
+        //  fail-loud — recorded); the kfence_free(df.freelist) branch —
+        //  dead (KFENCE off — recorded).]
+        slab_free_bulk(state, model, &mut df)?;
+        if size == 0 {
+            break;
+        }
+    }
+    Ok(())
 }
