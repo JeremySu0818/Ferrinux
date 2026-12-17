@@ -33,8 +33,8 @@ use slub::sheaf::{
     get_from_partial, get_from_partial_node, kmem_cache_alloc, new_slab,
     refill_sheaf, sheaf_flush_unused, DetachedFreelist, Barn,
     SHEAF_BOOTSTRAP, SHEAF_CAP, SHEAF_NONE, SHEAF_POOL_CAP, SlubState,
-    GFP_KERNEL, GFP_RECLAIM_MASK, GFP_CONSTRAINT_MASK, GFP_SLAB_BUG_MASK,
-    OBJCGS_CLEAR_MASK, NR_POSSIBLE_CPUS,
+    GFP_KERNEL, GFP_NOWAIT, GFP_RECLAIM_MASK, GFP_CONSTRAINT_MASK,
+    GFP_SLAB_BUG_MASK, OBJCGS_CLEAR_MASK, NR_POSSIBLE_CPUS,
 };
 use slub::slab::{
     alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE,
@@ -331,7 +331,14 @@ fn sh2_kmalloc_charging_decode() {
         ),
         Err(SlabError::KmallocChargeZero)
     );
-    // The size > KMALLOC_MAX_CACHE_SIZE (the large path — out of scope).
+    // The size > KMALLOC_MAX_CACHE_SIZE routes to the LARGE path
+    // (slub.c:5482-5487 — the M-B.19b kmalloc_large transcription):
+    // 8193 → get_order = fls((8193-1)>>12) = fls(2) = 2 → the seeded
+    // model has no o2+ block (the o0 seeds @300/301 cannot serve an
+    // order-2 request — __rmqueue_smallest scans UP from the requested
+    // order; the UNMOVABLE fallbacks R/M empty) → the walk exhausts →
+    // Ok(None) (the baseline NULL). The large-path success/boundary
+    // flows: the LP pins.
     assert_eq!(
         kmalloc_charge(
             &mut state,
@@ -342,7 +349,7 @@ fn sh2_kmalloc_charging_decode() {
             SLAB_ALLOC_DEFAULT,
             NUMA_NO_NODE
         ),
-        Err(SlabError::KmallocChargeTooLarge(8193))
+        Ok(None)
     );
     // The missing map entry (the c.4 population discipline): 1024 →
     // Normal[10] (kmalloc-1k) — not populated.
@@ -1569,9 +1576,11 @@ fn km2_kmalloc_objs_product_decode() {
         Err(SlabError::KmallocChargeZero)
     );
 
-    // The product overflow (2^32 → saturates → TooLarge(u32::MAX) —
-    // the baseline kmalloc(SIZE_MAX) also fails the kmalloc; the
-    // saturation equivalence is recorded at size_mul).
+    // The product overflow (2^32 → saturates → u32::MAX → the LARGE
+    // path → get_order(u32::MAX) = fls((2^32-2)>>12) = fls(0xFFFFF) =
+    // 20 > MAX_PAGE_ORDER 10 → Ok(None) — the baseline kmalloc(SIZE_MAX)
+    // also fails → NULL (vmap_init_nodes' pr_err path); the saturation
+    // equivalence is recorded at size_mul.
     assert_eq!(
         kmalloc_objs(
             &mut state,
@@ -1583,7 +1592,7 @@ fn km2_kmalloc_objs_product_decode() {
             SLAB_ALLOC_DEFAULT,
             NUMA_NO_NODE
         ),
-        Err(SlabError::KmallocChargeTooLarge(u32::MAX))
+        Ok(None)
     );
 
     // The PRODUCT drives the decode (not either factor): 128*4 = 512
@@ -1646,4 +1655,202 @@ fn km2_kmalloc_objs_product_decode() {
     assert_eq!(obj2, object_address(300, 64, 1), "the partial take");
     assert_eq!(state.table.entry(b_idx).unwrap().inuse, 2);
     assert_eq!(state.vmstat.unreclaimable_b, 4096, "no new slab");
+}
+
+// ===========================================================================
+// LP1-LP4: the large-kmalloc path (___kmalloc_large_node — slub.c:
+// 5422-5450; the M-B.19b vmalloc_init unlock). Hand-derived from the
+// frozen baseline: the order = get_order(size) (:5426; getorder.h),
+// the bug-mask guard (:5428-5430), __GFP_COMP (:5432), the node branch
+// (:5434-5438), the vmstat + __SetPageLargeKmalloc (:5440-5444 —
+// UNCONDITIONAL unreclaimable, no RECLAIMABLE decode). The struct-size
+// facts (the probe — tools/reference/vmalloc_struct_sizes.sh):
+// sizeof(vmap_node) = 6272, the product 4 × 6272 = 25088 > 8192 → the
+// LARGE path (the compile-time-proven branch); get_order(25088) = 3.
+// ===========================================================================
+
+/// Seed one block of `order` at `pfn` (the seed_blocks pattern — the
+/// pageblock mt seeded for the rmqueue migratetype read).
+fn seed_order(model: &mut Model, pfn: u64, order: usize) {
+    model
+        .push_tail(ZONE_NORMAL, order, MIGRATE_UNMOVABLE as usize, pfn)
+        .unwrap();
+    model.seed_pageblock_mt(pfn, MIGRATE_UNMOVABLE).unwrap();
+}
+
+#[test]
+fn lp1_large_path_success_order2() {
+    let mut state = SlubState::new();
+    let mut model = seeded_model();
+    // The o2 supply @400 (the only block ≥ order 2 — the o0 seeds
+    // cannot serve: __rmqueue_smallest scans UP from the requested
+    // order; the UNMOVABLE fallbacks R/M empty).
+    seed_order(&mut model, 400, 2);
+    let zonelist = [ZONE_NORMAL];
+
+    // 8193 → get_order = fls((8193-1)>>12) = fls(2) = 2 → the walk:
+    // rmqueue(2) — pcp_allowed_order(2) = 2 ≤ 3 → the pcp pass-through
+    // (D19 batch-1) → __rmqueue_smallest(2, U) → the o2 head @400 →
+    // expand (order == requested — no split).
+    let addr = kmalloc_charge(
+        &mut state,
+        &mut model,
+        &zonelist,
+        8193,
+        GFP_KERNEL,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("the large alloc succeeds");
+    // page_address ≡ base_pfn << 12 (the identity convention).
+    assert_eq!(addr, 400u64 << 12);
+    // The vmstat: UNCONDITIONAL unreclaimable +PAGE_SIZE << order
+    // (:5441-5442 — no RECLAIMABLE decode on the large path).
+    assert_eq!(state.vmstat.unreclaimable_b, 4096u64 << 2);
+    // __SetPageLargeKmalloc (:5443): the range (400, 4).
+    assert_eq!(state.large_kmalloc.len(), 1);
+    assert_eq!(state.large_kmalloc.range_at(0), Some((400, 4)));
+    for p in 400..404 {
+        assert!(state.large_kmalloc.contains(p), "pfn {p} marked");
+    }
+    assert!(!state.large_kmalloc.contains(404));
+    assert!(!state.large_kmalloc.contains(399));
+    // The buddy supply consumed (the o2 list empty — conservation).
+    assert!(model
+        .rmqueue(ZONE_NORMAL, 2, 0, MIGRATE_UNMOVABLE)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn lp2_order_boundary_max_allowed_overflow_none() {
+    let mut state = SlubState::new();
+    let mut model = seeded_model();
+    // The o10 supply @0x8000 (the zone range 0..0x10000 — the block
+    // spans 32768..33791 ✓).
+    seed_order(&mut model, 0x8000, 10);
+    let zonelist = [ZONE_NORMAL];
+
+    // (a) size = KMALLOC_MAX_SIZE (1<<22): get_order = fls((2^22-1)>>12)
+    // = fls(1023) = 10 == MAX_PAGE_ORDER → ALLOWED → the o10 hit.
+    // rmqueue(10): pcp_allowed_order(10) = false → rmqueue_buddy
+    // DIRECT (> costly order) → __rmqueue_smallest(10, U) → @0x8000.
+    let addr = kmalloc_charge(
+        &mut state,
+        &mut model,
+        &zonelist,
+        1 << 22,
+        GFP_KERNEL,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("the order-10 large alloc succeeds");
+    assert_eq!(addr, 0x8000u64 << 12);
+    assert_eq!(state.vmstat.unreclaimable_b, 4096u64 << 10);
+    assert_eq!(state.large_kmalloc.range_at(0), Some((0x8000, 1024)));
+
+    // (b) size = KMALLOC_MAX_SIZE + 1: get_order = fls(2^22 >> 12) =
+    // fls(1024) = 11 > MAX_PAGE_ORDER → Ok(None) (the baseline NULL —
+    // no zone's free_area covers an order above the maximum).
+    assert_eq!(
+        kmalloc_charge(
+            &mut state,
+            &mut model,
+            &zonelist,
+            (1 << 22) + 1,
+            GFP_KERNEL,
+            SLAB_ALLOC_DEFAULT,
+            NUMA_NO_NODE
+        ),
+        Ok(None)
+    );
+    // The table unchanged (the None path records nothing).
+    assert_eq!(state.large_kmalloc.len(), 1);
+}
+
+#[test]
+fn lp3_consumer_product_vmap_init_nodes() {
+    // The vmap_init_nodes shape (mm/vmalloc.c:5472 — kmalloc_objs(*vn,
+    // n=4, GFP_NOWAIT); sizeof(vmap_node) = 6272 — the probe).
+    assert_eq!(GFP_NOWAIT, 0x2800, "__GFP_KSWAPD_RECLAIM|__GFP_NOWARN");
+    // The kmalloc_fix_flags dead argument: GFP_NOWAIT bits 11/13 ⊂
+    // GFP_BITS_MASK, no DMA32/HIGHMEM → the bug-mask intersection 0.
+    assert_eq!(GFP_NOWAIT & GFP_SLAB_BUG_MASK, 0);
+
+    let mut state = SlubState::new();
+    let mut model = seeded_model();
+    // The o3 supply @500 (get_order(25088) = fls((25088-1)>>12) =
+    // fls(6) = 3; the block spans 500..503 — pageblock 0 ✓).
+    seed_order(&mut model, 500, 3);
+    let zonelist = [ZONE_NORMAL];
+
+    // 6272 × 4 = 25088 → the large path → order 3 → the o3 hit. The
+    // zone decode: GFP_NOWAIT|COMP = 0x42800 & 0xF = 0 → ZONE_NORMAL.
+    let addr = kmalloc_objs(
+        &mut state,
+        &mut model,
+        &zonelist,
+        6272,
+        4,
+        GFP_NOWAIT,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("the vmap_node array alloc succeeds");
+    assert_eq!(addr, 500u64 << 12);
+    assert_eq!(state.vmstat.unreclaimable_b, 4096u64 << 3);
+    assert_eq!(state.large_kmalloc.range_at(0), Some((500, 8)));
+    assert!(state.large_kmalloc.contains(507));
+    assert!(!state.large_kmalloc.contains(508));
+}
+
+#[test]
+fn lp4_guards_bugmask_node_table() {
+    let mut state = SlubState::new();
+    let mut model = seeded_model();
+    seed_order(&mut model, 400, 2);
+    let zonelist = [ZONE_NORMAL];
+
+    // The bug-mask guard FIRST (the baseline's order of operations —
+    // the warn fires before the allocation attempt; the model fails
+    // loud — the new_slab SlabBugFlags precedent).
+    assert_eq!(
+        kmalloc_charge(
+            &mut state,
+            &mut model,
+            &zonelist,
+            8193,
+            gfp::GFP_DMA32,
+            SLAB_ALLOC_DEFAULT,
+            NUMA_NO_NODE
+        ),
+        Err(SlabError::SlabBugFlags(gfp::GFP_DMA32))
+    );
+    // The node boundary (the alloc_slab_page precedent: node ∉ {-1, 0}
+    // → fail-loud; the baseline's node-1 zonelist on a single-node
+    // system yields NULL — outcome-equivalence recorded).
+    assert_eq!(
+        kmalloc_charge(
+            &mut state,
+            &mut model,
+            &zonelist,
+            8193,
+            GFP_KERNEL,
+            SLAB_ALLOC_DEFAULT,
+            1
+        ),
+        Err(SlabError::UnexpectedNode(1))
+    );
+    // The table overflow (LARGE_KMALLOC_CAP 16 — fail-loud, the
+    // page-state precedent).
+    for i in 0..16 {
+        state.large_kmalloc.record(1000 + i as u64, 0).unwrap();
+    }
+    assert_eq!(
+        state.large_kmalloc.record(2000, 0),
+        Err(SlabError::LargeKmallocTableOverflow)
+    );
 }

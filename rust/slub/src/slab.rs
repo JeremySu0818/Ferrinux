@@ -121,12 +121,13 @@ pub enum SlabError {
     /// [`crate::sheaf::KmallocSheafMaps`] (the c.4 init chain populates
     /// it; a charging decode before population is a model violation).
     KmallocCacheMissing(u32, u32),
-    /// A kmalloc charging request above [`crate::kmalloc::KMALLOC_MAX_CACHE_SIZE`]
-    /// (the large-kmalloc path — out of the sheaf-charging scope).
-    KmallocChargeTooLarge(u32),
     /// A zero-size kmalloc charging request (the baseline returns
     /// ZERO_SIZE_PTR; the sheaf charging never requests 0).
     KmallocChargeZero,
+    /// The [`crate::slab::LargeKmallocTable`] reached its bound (the
+    /// `__SetPageLargeKmalloc` range recording — fail-loud overflow,
+    /// the page-state precedent; the corpus scale is far below).
+    LargeKmallocTableOverflow,
     /// The `GFP_SLAB_BUG_MASK` (DMA32/HIGHMEM) reached `new_slab` —
     /// the baseline fixes the flags up with a warning (kmalloc_fix_flags,
     /// slab_common.c); the slice's callers never pass those bits, so the
@@ -743,6 +744,81 @@ impl SlabVmstat {
             self.reclaimable_b -= bytes;
         } else {
             self.unreclaimable_b -= bytes;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The large-kmalloc page-state table (__SetPageLargeKmalloc — slub.c:
+// 5443; the M-B.19b vmalloc_init unlock — the large kmalloc path).
+// ---------------------------------------------------------------------------
+
+/// `LARGE_KMALLOC_CAP` — the large-kmalloc range-table bound (the
+/// corpus scale: the slice's large-kmalloc consumers are few — the
+/// fail-loud overflow follows the [`crate::slab::SlabTable`]/page-state
+/// precedent; no silent truncation).
+pub const LARGE_KMALLOC_CAP: usize = 16;
+
+/// The `__SetPageLargeKmalloc` page-state recording (slub.c:5443 — the
+/// large-kmalloc range list; the baseline marks the COMPOUND pages
+/// (`__GFP_COMP` added at :5432 — the kfree order knowledge, the
+/// :5417-5421 comment). The kfree/`__ksize` back-off consumers are out
+/// of slice (M-B.13f.4b recorded the `__ksize` PageLargeKmalloc
+/// back-off) — the mechanism lands with the allocator so they query
+/// it; the model: the (base_pfn, pages) range membership.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LargeKmallocTable {
+    /// The recorded ranges — (base_pfn, pages = 1 << order).
+    ranges: [(u64, u64); LARGE_KMALLOC_CAP],
+    /// The recorded count.
+    len: usize,
+}
+
+impl LargeKmallocTable {
+    /// The fresh table (all-zero — const-init compatible; the SlubState
+    /// .bss discipline).
+    pub const fn new() -> Self {
+        Self {
+            ranges: [(0, 0); LARGE_KMALLOC_CAP],
+            len: 0,
+        }
+    }
+
+    /// `__SetPageLargeKmalloc(page)` for an order-`order` allocation —
+    /// the range (pfn, 1 << order) recorded. Fail-loud overflow
+    /// ([`SlabError::LargeKmallocTableOverflow`]).
+    pub fn record(&mut self, pfn: u64, order: u32) -> Result<(), SlabError> {
+        if self.len >= LARGE_KMALLOC_CAP {
+            return Err(SlabError::LargeKmallocTableOverflow);
+        }
+        self.ranges[self.len] = (pfn, 1u64 << order);
+        self.len += 1;
+        Ok(())
+    }
+
+    /// `PageLargeKmalloc(pfn)` — the range membership.
+    pub fn contains(&self, pfn: u64) -> bool {
+        self.ranges[..self.len]
+            .iter()
+            .any(|&(base, pages)| pfn >= base && pfn < base + pages)
+    }
+
+    /// The recorded range count.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether the table is empty.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The range at `i` (the pins — insertion order).
+    pub fn range_at(&self, i: usize) -> Option<(u64, u64)> {
+        if i < self.len {
+            Some(self.ranges[i])
+        } else {
+            None
         }
     }
 }

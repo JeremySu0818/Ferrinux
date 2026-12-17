@@ -3734,6 +3734,54 @@ mb16c-vmalloc-area-cache-20261217/):
   primitives slice (spinlock/rbtree/workqueue/xarray/kmalloc_objs — the
   vmalloc_init unlock).
 
+**M-B.19 (the vmalloc_init continuation — decomposition recorded
+2026-12-17, M-B.19a landed)**: the kmalloc_objs primitive (M-B.19a —
+rust/slub sheaf.rs; size_mul + kmalloc_objs → kmalloc_charge) lands
+the first unlock piece. **The structural finding that sizes the
+continuation** (the probe — tools/reference/vmalloc_struct_sizes.sh,
+the M-B.13f.3 recipe; compile-time _Static_asserts prove the branch):
+`struct vmap_node` (mm/vmalloc.c:959-975 — the size-segregated pools
+`vmap_pool pool[256]` (24 B each) + rb_list busy/lazy (32 B) +
+purge_list/purge_work/nr_purged) = **6272 B** (hand-verified: 6144 +
+4 + 1 + pad 3 + 32 + 32 + 16 + 32 + 8); the vmap_init_nodes consumer
+(:5472 — `kmalloc_objs(*vn, n, GFP_NOWAIT)`, n = clamp(
+num_possible_cpus, 1, 128) = 4 under the golden's -smp 4) products
+**4 × 6272 = 25088 > KMALLOC_MAX_CACHE_SIZE (8192)** → the baseline
+takes the **LARGE kmalloc path** (`__do_kmalloc_node` :5482-5487 →
+`___kmalloc_large_node` :5422-5450 — get_order(25088) = 3 →
+`alloc_frozen_pages_noprof(GFP_NOWAIT|__GFP_COMP, 3)` → vmstat
+unconditional unreclaimable +32768 → `__SetPageLargeKmalloc`). The
+slub crate's `KmallocChargeTooLarge` fail-loud was the recorded
+out-of-scope boundary — M-B.19b.1 lands the large path transcription
+(`kmalloc_large` — the order-boundary guard `order > MAX_PAGE_ORDER →
+Ok(None)` = the baseline NULL outcome (no zone's free_area covers an
+order above the maximum; the vmap_init_nodes pr_err path :5477-5479
+consumes it), the bug-mask guard first (the baseline order of
+operations; GFP_NOWAIT = 0x2800 never trips — bits 11/13 ⊂
+GFP_BITS_MASK), __GFP_COMP added (:5432 — decode-inert), the node
+boundary (the alloc_slab_page precedent), the frozen convention
+recorded (page-ownership wrapper — selection-outcome-equivalent), the
+vmstat + the `LargeKmallocTable` (__SetPageLargeKmalloc — the
+kfree/__ksize back-off consumers out of slice; the mechanism lands
+with the allocator).
+**Decomposition**: b.1 the slub large-kmalloc path (DONE — LP1-LP4
+pins; SH2/KM2 pins updated to the large-path outcomes) → b.2 the
+rust/vmalloc crate (the vmap_node model + the vmap_init_nodes flow:
+the n-gate/clamp, the globals vmap_nodes/nr_vmap_nodes/vmap_zone_size
+(the single-node defaults :982-984 — nr=1/zone=1), the
+for_each_vmap_node init loop :5484-5499 (busy/lazy RB_ROOT +
+INIT_LIST_HEAD + spin_lock_init ×2 + the pool[i] head/len ×256 +
+pool_lock), the kmalloc_objs None → pr_err branch) → b.3 the payload
+integration (mb19b after mb16c — flag-gated, silent; the vmlist
+import loop :5556-5567 — the payload's vmlist ≡ empty (no vmalloc
+before this point — recorded); vmap_init_free_space (rbtree) +
+vmap_initialized + the shrinker stay DEFERRED (the rbtree/shrinker
+primitives); the per-cpu vbq loop :5542-5551 stays DEFERRED (the
+per-cpu runtime — design percpu-slice.md open item (i))).
+**Verification discipline**: the struct sizes probe-verified (the
+compile-time assertions); the large-path pins hand-derived (the SH3
+charging-derivation reuse); the payload boot matrix at b.3.
+
 
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 

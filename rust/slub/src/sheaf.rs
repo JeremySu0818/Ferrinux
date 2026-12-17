@@ -62,7 +62,7 @@
 use buddy::BuddyAllocModel;
 
 use crate::cache::{KmemCache, SLAB_KMALLOC, SIZEOF_VOID_P, SLAB_SHEAF_OBJECTS_OFFSET};
-use crate::geometry::fls;
+use crate::geometry::{fls, get_order, MAX_PAGE_ORDER, PAGE_SIZE};
 use crate::gfp;
 use crate::kmalloc::{
     size_index_elem, KMALLOC_MAX_CACHE_SIZE, KMALLOC_SIZE_INDEX,
@@ -70,9 +70,9 @@ use crate::kmalloc::{
 };
 use crate::slab::{
     alloc_flags_allow_spinning, alloc_from_new_slab, allocate_slab, free_slab,
-    object_address, object_index, CacheRegistry, NodeLists, SlabAlloc,
-    SlabError, SlabTable, SlabVmstat, CACHE_CAP, MAX_OBJS_PER_SLAB,
-    NODE_LIST_CAP, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
+    object_address, object_index, CacheRegistry, LargeKmallocTable, NodeLists,
+    SlabAlloc, SlabError, SlabTable, SlabVmstat, CACHE_CAP,
+    MAX_OBJS_PER_SLAB, NODE_LIST_CAP, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
 };
 
 // ---------------------------------------------------------------------------
@@ -705,6 +705,10 @@ pub struct SlubState {
     pub registry: CacheRegistry,
     /// The slab vmstat (c.1).
     pub vmstat: SlabVmstat,
+    /// The `__SetPageLargeKmalloc` page-state table (the M-B.19b
+    /// large-kmalloc path — slub.c:5443; the kfree/`__ksize`
+    /// back-off consumers out of slice — the mechanism lands here).
+    pub large_kmalloc: LargeKmallocTable,
     /// The sheaf pool.
     pub sheaf_pool: SheafPool,
     /// The kmalloc cache map (the c.4 population).
@@ -744,6 +748,7 @@ impl SlubState {
                 reclaimable_b: 0,
                 unreclaimable_b: 0,
             },
+            large_kmalloc: LargeKmallocTable::new(),
             sheaf_pool: SheafPool::new(),
             kmalloc_maps: KmallocSheafMaps::new(),
             gfp_allowed_mask: gfp::GFP_ALLOWED_MASK_BOOT,
@@ -2399,6 +2404,95 @@ pub fn kmem_cache_alloc_bulk<const CAP: usize>(
 }
 
 // ---------------------------------------------------------------------------
+// The large-kmalloc path (___kmalloc_large_node — slub.c:5422-5450; the
+// M-B.19b vmalloc_init unlock — the vmap_init_nodes consumer
+// mm/vmalloc.c:5472 kmalloc_objs(*vn, 4, GFP_NOWAIT): the product
+// 4 × 6272 = 25088 > KMALLOC_MAX_CACHE_SIZE → THIS path, order 3).
+// ---------------------------------------------------------------------------
+
+/// `___kmalloc_large_node(size, flags, node)` (slub.c:5422-5450 — the
+/// :5417-5421 comment: "To avoid unnecessary overhead, we pass through
+/// large allocation requests directly to the page allocator. We use
+/// __GFP_COMP, because we will need to know the allocation order to
+/// free the pages properly in kfree.").
+///
+/// Transcription (the baseline order of operations):
+/// 1. `order = get_order(size)` (:5426 — getorder.h). **The model
+///    order boundary**: `order > MAX_PAGE_ORDER` → the baseline's
+///    `__alloc_pages` cannot satisfy (no zone's free_area covers an
+///    order above the maximum) → NULL; the model's store is capped at
+///    [`MAX_PAGE_ORDER`] → `Ok(None)` (outcome-equivalent — the
+///    vmap_init_nodes pr_err path :5477-5479 consumes the NULL).
+/// 2. `flags & GFP_SLAB_BUG_MASK` → `kmalloc_fix_flags` (:5428-5430 —
+///    slab_common.c:1068-1078 — pr_warn + dump_stack + the mask
+///    clear). The corpus gfp never trips (GFP_NOWAIT = 0x2800 — bits
+///    11/13 ⊂ GFP_BITS_MASK, no DMA32/HIGHMEM) → fail-loud guard (the
+///    [`crate::sheaf::new_slab`] SlabBugFlags precedent).
+/// 3. `flags |= __GFP_COMP` (:5432 — the kfree order knowledge; the
+///    decode-inert bit: migratetype/zone read bits 0-5/0xF).
+/// 4. `node == NUMA_NO_NODE` → `alloc_frozen_pages_noprof(flags,
+///    order)` (:5434-5435); the node branch (:5436-5438 —
+///    `__alloc_frozen_pages_noprof(flags, order, node, NULL,
+///    ALLOC_DEFAULT)`) — single-node outcome-equivalent (the
+///    [`crate::slab::alloc_slab_page`] precedent: node ∉ {-1, 0} →
+///    UnexpectedNode fail-loud). The frozen convention: the page-
+///    ownership wrapper — selection-outcome-equivalent to the buddy
+///    call (the buddy model is the authority; recorded). The zonelist
+///    walk + the alloc_flags 0 convention = [`crate::slab::
+///    alloc_slab_page`].
+/// 5. success (:5440-5444): `ptr = page_address(page)` — the model's
+///    object identity = `base_pfn << 12` (the slab_address convention);
+///    vmstat `NR_SLAB_UNRECLAIMABLE_B += PAGE_SIZE << order`
+///    (:5441-5442 — UNCONDITIONAL: the large path does NOT decode
+///    RECLAIMABLE — no `kmalloc_type` read); `__SetPageLargeKmalloc`
+///    (:5443 — the [`crate::slab::LargeKmallocTable`]).
+/// 6. the kasan/kmemleak/kmsan hooks (:5446-5448) — dead (config off).
+pub fn kmalloc_large<const CAP: usize>(
+    state: &mut SlubState,
+    model: &mut BuddyAllocModel<CAP>,
+    zonelist: &[usize],
+    size: u32,
+    gfp: u32,
+    node: i32,
+) -> Result<Option<u64>, SlabError> {
+    // 2. the bug-mask guard FIRST (the baseline's order of operations —
+    //    the warn fires before the allocation attempt).
+    if gfp & GFP_SLAB_BUG_MASK != 0 {
+        return Err(SlabError::SlabBugFlags(gfp));
+    }
+    // 1. the order (get_order — getorder.h; the model boundary).
+    let order = get_order(size as u64);
+    if order > MAX_PAGE_ORDER as i32 {
+        // The baseline NULL (the zonelist walk cannot satisfy an order
+        // above the maximum — recorded at the function doc).
+        return Ok(None);
+    }
+    // 4. the node boundary (the alloc_slab_page precedent).
+    if node != NUMA_NO_NODE && node != 0 {
+        return Err(SlabError::UnexpectedNode(node));
+    }
+    // 3. the __GFP_COMP addition (:5432) + the walk (the frozen
+    //    convention recorded — alloc_frozen_pages_noprof ≡ the buddy
+    //    selection; alloc_flags 0 = the alloc_slab_page convention).
+    let flags = gfp | gfp::GFP_COMP;
+    let ac = model.prepare_alloc_context(flags);
+    let pfn = model
+        .get_page_from_freelist(zonelist, order as u32, 0, &ac)
+        .map_err(SlabError::Buddy)?;
+    match pfn {
+        Some(pfn) => {
+            // 5. the success side (:5440-5444).
+            state.vmstat.unreclaimable_b += (PAGE_SIZE as u64) << order;
+            state.large_kmalloc.record(pfn, order as u32)?;
+            // page_address ≡ base_pfn << 12 (the slab_address identity
+            // convention — the model's address abstraction).
+            Ok(Some(pfn << 12))
+        }
+        None => Ok(None),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The kmalloc charging entry (__do_kmalloc_node — slub.c:5475-5499).
 // ---------------------------------------------------------------------------
 
@@ -2408,9 +2502,8 @@ pub fn kmem_cache_alloc_bulk<const CAP: usize>(
 ///
 /// The baseline flow (cited — `__do_kmalloc_node` slub.c:5475-5499):
 /// 1. `size > KMALLOC_MAX_CACHE_SIZE` → `__kmalloc_large_node_noprof`
-///    (the large-kmalloc path — the buddy page allocation; OUT of the
-///    sheaf-charging scope — the charging sizes ≤ 512; the model FAILS
-///    LOUD — recorded).
+///    (the large-kmalloc path — [`kmalloc_large`]; the M-B.19b
+///    transcription — the vmap_init_nodes consumer mm/vmalloc.c:5472).
 /// 2. `!size` → ZERO_SIZE_PTR (the charging never requests 0 — the
 ///    model FAILS LOUD — recorded).
 /// 3. `s = kmalloc_slab(size, b, flags, token, ac->alloc_flags)` — the
@@ -2431,10 +2524,11 @@ pub fn kmalloc_charge<const CAP: usize>(
     alloc_flags: u32,
     node: i32,
 ) -> Result<Option<u64>, SlabError> {
-    // 1./2. the charging boundaries.
+    // 1. the large branch (slub.c:5482-5487 — the trace_kmalloc dead).
     if size > KMALLOC_MAX_CACHE_SIZE {
-        return Err(SlabError::KmallocChargeTooLarge(size));
+        return kmalloc_large(state, model, zonelist, size, gfp, node);
     }
+    // 2. the zero boundary (the charging never requests 0 — fail-loud).
     if size == 0 {
         return Err(SlabError::KmallocChargeZero);
     }
@@ -2455,10 +2549,10 @@ pub fn kmalloc_charge<const CAP: usize>(
 
 /// `size_mul(a, b)` — saturating multiplication (overflow.h:330-338 —
 /// saturates to SIZE_MAX on overflow). The crate's u32 kmalloc sizes
-/// saturate to u32::MAX: an overflowed size exceeds
-/// KMALLOC_MAX_CACHE_SIZE, so kmalloc_charge rejects it (the allocation
-/// fails) — faithful to the baseline (where SIZE_MAX also fails the
-/// kmalloc).
+/// saturate to u32::MAX: an overflowed size takes the large path
+/// ([`kmalloc_large`]) whose get_order (20) exceeds MAX_PAGE_ORDER (10)
+/// → Ok(None) (the allocation fails) — faithful to the baseline (where
+/// SIZE_MAX also fails the kmalloc → NULL).
 pub const fn size_mul(a: u32, b: u32) -> u32 {
     match a.checked_mul(b) {
         Some(p) => p,

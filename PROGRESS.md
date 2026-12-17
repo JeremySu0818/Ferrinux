@@ -1924,13 +1924,65 @@
     library surface). The vmalloc_init unlock continues: the next
     piece = the vmap_init_nodes payload integration (the struct
     vmap_node model — busy/lazy rb roots + list + spinlock per node).
+    **M-B.19b.1 (the slub large-kmalloc path — ___kmalloc_large_node
+    transcription) LANDED 2026-12-17** (design §3.19 M-B.19 note — the
+    decomposition b.1/b.2/b.3): THE STRUCTURAL FINDING — the probe
+    tools/reference/vmalloc_struct_sizes.sh (the M-B.13f.3 recipe;
+    verbatim struct extraction from mm/vmalloc.c:936-975 with anchor
+    verification + the compile-time _Static_asserts): sizeof(struct
+    vmap_node) = **6272** (hand-verified: pool[256]×24 6144 + pool_lock
+    4 + skip_populate 1 + pad 3 + rb_list busy/lazy 32+32 + purge_list
+    16 + purge_work 32 + nr_purged 8) → the vmap_init_nodes product
+    4×6272 = 25088 > KMALLOC_MAX_CACHE_SIZE 8192 → the baseline takes
+    the **LARGE path** (slub.c:5482-5487 → ___kmalloc_large_node
+    :5422-5450; get_order(25088) = 3). LANDED (sheaf.rs `kmalloc_large`
+    + the kmalloc_charge rewire — KmallocChargeTooLarge RETIRED (the
+    baseline has no such error — NULL is the outcome)): the order
+    boundary guard (order > MAX_PAGE_ORDER → Ok(None) = the baseline
+    NULL — no zone's free_area covers an order above the maximum; the
+    vmap_init_nodes pr_err path :5477-5479 consumes it), the bug-mask
+    guard FIRST (the baseline order of operations; GFP_NOWAIT = 0x2800
+    — bits 11/13 ⊂ GFP_BITS_MASK, no DMA32/HIGHMEM → kmalloc_fix_flags
+    DEAD for the consumer — pinned), __GFP_COMP (:5432 — decode-inert),
+    the node boundary (the alloc_slab_page precedent: node ∉ {-1,0} →
+    UnexpectedNode), the frozen convention recorded (page-ownership
+    wrapper — selection-outcome-equivalent; the buddy model the
+    authority), the zonelist walk + alloc_flags 0 (the alloc_slab_page
+    convention), the success side: page_address ≡ base_pfn<<12 (the
+    identity convention) + the vmstat UNCONDITIONAL unreclaimable
+    +PAGE_SIZE<<order (:5441-5442 — no RECLAIMABLE decode) +
+    __SetPageLargeKmalloc (slab.rs LargeKmallocTable — the
+    (base_pfn, pages) range list CAP 16 fail-loud; the kfree/__ksize
+    back-off consumers out of slice — the mechanism lands with the
+    allocator; the SlabError LargeKmallocTableOverflow new). Pins:
+    LP1 (the order-2 success @400 — the pcp pass-through D19 + the
+    smallest-scan-up + the vmstat 16384 + the table range (400,4) +
+    the conservation re-rmqueue None) / LP2 (the order boundary —
+    KMALLOC_MAX_SIZE → order 10 == MAX allowed (the o10 hit @0x8000,
+    vmstat 4194304) vs +1 → order 11 → Ok(None) + the table flat) /
+    LP3 (THE CONSUMER PRODUCT — kmalloc_objs(6272, 4, GFP_NOWAIT) →
+    25088 → order 3 @500 → the vmstat 32768 + the range (500,8);
+    GFP_NOWAIT == 0x2800 + the bug-mask intersection 0 pinned) / LP4
+    (the guards — SlabBugFlags(GFP_DMA32) + UnexpectedNode(1) + the
+    table overflow). SH2 (8193 → Ok(None) — the o2-unseeded walk) +
+    KM2 (the saturation → large → order 20 → Ok(None)) pins UPDATED to
+    the large-path outcomes (all hand-derived first — first-run pass).
+    Battery: cargo test -p slub **114** (sheaf 18); clippy slub 0;
+    no_std compiles; check --all-targets clean; the payload compiles
+    (the pre-existing asm-syntax warning only — the payload code
+    unchanged; b.1 library-only → boot matrix N/A). NEXT: **M-B.19b.2
+    the rust/vmalloc crate** (the vmap_node model + the vmap_init_nodes
+    flow — design §3.19 M-B.19 note) → b.3 the payload integration
+    (flag-gated silent + the boot matrix ×8). The vmalloc_init unlock's
+    further pieces (vmap_init_free_space rbtree / the per-cpu vbq loop /
+    the shrinker / vmap_initialized) stay DEFERRED per the note.
     NEXT: the next dependency-ready unit — assessed against the
     dependency web: the vmalloc_init unlock's remaining pieces
-    (vmap_init_nodes integration / rbtree / xarray — the
-    data-structure primitives) or the concurrency primitives; the
-    qspinlock slowpath (M-B.17b increment 2) needs the runtime per-cpu
-    (smp_processor_id + node allocation) + the MCS queuing. The percpu
-    boot WINDOW remains deferred (design §3.18 — image-specific).
+    (vmap_init_nodes b.2/b.3 / rbtree / xarray — the data-structure
+    primitives) or the concurrency primitives; the qspinlock slowpath
+    (M-B.17b increment 2) needs the runtime per-cpu (smp_processor_id
+    + node allocation) + the MCS queuing. The percpu boot WINDOW
+    remains deferred (design §3.18 — image-specific).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
