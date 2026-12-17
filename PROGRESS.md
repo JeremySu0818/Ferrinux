@@ -698,7 +698,7 @@
     `free_page(pfn, order, lru_marked)` — the chain transcription
     ___free_pages :5610 (the single drop — the FreeOnFreePage
     fail-loud) → __free_frozen_pages :2976 (the zone_of + the pcp
-    gate) → the pcp path (prepare → commit :2880 → bulk drain :1486
+    gate) → the pcp path (prepare → commit :2871 → bulk drain :1486
     — the mt re-read at drain) OR the direct path (prepare →
     split_large_buddy :1537 → the merge core free_one_page — the
     alloc-side transcription against the OWNED lists); the buddy
@@ -715,10 +715,29 @@
     never wrong). Verification: 114/114 (99 + 15 pins P1-P14);
     no_std + clippy clean; the oracle DIFF-PASS ×2 unchanged; the
     payload build clean; the boot regression smoke strict DIFF-PASS.
-    NEXT: M-B.12c — the oracle corpus (the `W <pfn> <order>` records
-    + the harness fragments __free_frozen_pages/free_frozen_page_commit/
-    free_pcppages_bulk/prepare-surface/free_one_page + the mirror +
-    the differential — the hand-derivations FIRST).
+    M-B.12c LANDED 2026-12-17 — the oracle corpus + the differential
+    (design §3.11.2 + addendum; tools/oracle/buddy-alloc/): the W
+    grammar (base-0 parse — the first-pass %lx slip caught) + the
+    W/P dump records (the pcp pass-through structural check + the
+    state-only fields' evolution) + the 9 runtime-free frozen
+    fragments (put_page_testzero/set_page_refcounted/pindex_to_order/
+    nr_pcp_high/nr_pcp_free/free_pcppages_bulk/
+    free_frozen_page_commit/__free_frozen_pages/___free_pages — 98
+    fragments total) + the refcount linchpin (Q-success
+    set_page_refcounted :5563-5564 meets W's put_page_testzero) +
+    the harness M-B.12c extension block + the mirror's unified
+    Record stream (Q/W interleaved — output-neutral) + the map seed +
+    the mobility gate + the marked-set tracking + the W conservation
+    + the sanity pins B1-B6 + the 6 W scenarios (B1 D21 loop /
+    B2-B3 merge-likely pair / B4 direct path / B5 X→Q→W / B6
+    resolution-3 bound). The free_count >>= 1 discovery (the
+    two-writer census :2909-2910 + :3418 — the "not modeled"
+    reduction LIFTED — B1 pins it). Verification: DIFF-PASS 260
+    (23 scenarios) + 558 (free, unchanged); cargo test -p buddy
+    114/114. NEXT: M-B.12d — the payload integration (the
+    flag-boot allocator exercise: the Q sequence + the W sequence
+    over the seeded model + the conservation sentinel; D17
+    silent-on-success; the boot matrix ×8).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -2856,7 +2875,7 @@ the runtime free path on the BuddyAllocModel (the D21 runtime owner)
   pfn-in-free-block scan — the new AllocError variant) →
   __free_frozen_pages :2976 (the zone_of + the pcp_allowed_order
   gate) → the pcp path (order ≤ 3: prepare → the mt read →
-  free_frozen_page_commit :2880 — the alloc_factor >>= 1 + the
+  free_frozen_page_commit :2871 — the alloc_factor >>= 1 + the
   pindex commit + the free_high/PCPF tracking + the free_count
   accumulation → nr_pcp_high → 0 (!high) → nr_pcp_free → 1 (high <
   batch) → the drain-1 → free_pcppages_bulk :1486 — the round-robin
@@ -2910,6 +2929,80 @@ the runtime free path on the BuddyAllocModel (the D21 runtime owner)
   (the FreeOnFreePage sentinel arm); the boot regression smoke (reg
   2048) strict DIFF-PASS (the model +248 B .bss — the boot path
   unchanged; the full matrix = M-B.12d).
+
+### 2026-12-17 — M-B.12c LANDED: the oracle corpus + the differential (W/P records)
+
+PLAN §4 item 1 (the M-B.12 decomposition's d-c; design record
+§3.11.2 — commit a9ae70c — + the addendum below). The differential
+verification of the runtime free path (the M-B.11c-c pattern:
+hand-derivations FIRST, the oracle authority, the mirror
+byte-identical).
+
+- **The corpus (23 scenarios)**: the grammar extended — `W <pfn>
+  <order>` input records (base 0 — the I/X convention) STREAM-ORDERED
+  interleaved with Q; the dump records `W` echo (pfn hex / order
+  decimal) + `P <count> <lens_sum> <free_count> <flags>
+  <alloc_factor>` (decimal) after EVERY W. Six W scenarios (B1-B6,
+  hand-derived first, derivations pinned in scenarios.txt comments):
+  B1 the D21 runtime-owner loop (Q → W → Q → W — the P free_count 1
+  after both Ws pins the alloc-side `free_count >>= 1` :3418
+  halving between them); B2/B3 the buddy_merge_likely :902-917
+  TRUE/FALSE pair (the TAIL vs HEAD insert — the F record's list
+  order "14 0" vs "0 14" — THE M-B.12b observable surface); B4 the
+  direct path (order 4 > 3 bypasses the pcp — the P record ALL
+  ZEROS); B5 the X→Q→W flow (the refcount linchpin + the prepare
+  PG_lru clear / the model unmark balance); B6 the high-order pcp
+  (resolution 3: to_free=4 but the drain-1 bound nets ONE page —
+  the P free_count 4 → 8).
+- **The frozen fragments (9 — 98 total)**: put_page_testzero /
+  set_page_refcounted / pindex_to_order / nr_pcp_high / nr_pcp_free /
+  free_pcppages_bulk / free_frozen_page_commit / __free_frozen_pages
+  / ___free_pages (RUNTIME_FREE_FUNCTIONS in generate_oracle.py —
+  anchors verified unique; provenance records the ranges + sha256).
+  The refcount linchpin: the Q-success harness line mirrors the
+  frozen __alloc_pages_noprof :5563-5564 (set_page_refcounted —
+  count 1); W runs the frozen ___free_pages :5610
+  (put_page_testzero — the plain-count model — meets it).
+- **The harness M-B.12c extension block**: PageHead/PageCompound/
+  PageTail never (THP unset — no compound pages in the slice);
+  plain-count refcount stubs; alloc_tag + pgalloc_tag no-ops (the
+  PAGE_ALLOC_TRACKING prepare-copy precedent); smp_processor_id 0
+  (the single-CPU slice); guard(spinlock_irqsave) model no-op;
+  list_last_entry; the PCPF flags; HPAGE_PMD_ORDER 9; clamp_t;
+  kswapd_test_hopeless false; N_MEMORY/num_node_state 1;
+  kswapd_clear_hopeless no-op. The W loud checks: NOT Reserved + NOT
+  PageBuddy + NOT covered by a free block (the model's
+  FreeOnFreePage symmetry). The X-attachment UNCHANGED (point 4 —
+  W does NOT receive X; the trailing-X-after-W flow is caught by the
+  harness's PageBuddy check).
+- **The mirror (buddy_alloc_oracle_dump.rs)**: the unified Record
+  stream (Q/W interleaved — the Q-only scenarios byte-identical, the
+  restructure output-neutral — the 176-line predecessor evidence
+  maintained within the 260); the pageblock map seed (the memmap
+  walk reproduction — MOVABLE throughout the domain, both families)
+  + the mobility gate (vm_total < 2048); the marked-set HashSet
+  (the W's lru_marked driver); the W echo/P dump/conservation
+  (Σ listed + Σ allocated == pre_total after EVERY W); the sanity
+  pins B1-B6; 17→23 scenario assertion.
+- **The two first-pass slips (the differential caught both — the
+  recorded instances)**: (1) the W-pfn parse — the harness's first-
+  pass `sscanf %lx` read "16" as 0x16=22 (the corpus convention is
+  base 0 — decimal default); corrected to strtoul base 0. (2) The
+  free_count "not modeled" reduction LIFTED — the two-writer census
+  (the grep: the free-side commit += :2909-2910 + the alloc-side
+  rmqueue_pcplist >>= 1 :3418) showed the halving IS observable via
+  the P record; the model now models it; B1 pins it. Plus the
+  citation corrections (the free_pcppages_bulk internals audit —
+  list_last_entry :1521 / list_del :1526 / mt re-read :1523 /
+  count :1527-1528 / __free_one_page :1530 / tracepoint :1531 —
+  corrected across alloc.rs + design + generate_oracle.py).
+- **The verification**: buddy-alloc DIFF-PASS 260 dump lines (23
+  scenarios) + buddy-free DIFF-PASS 558 (unchanged); cargo test -p
+  buddy 114/114 (the mirror's sanity pins B1-B6 included). NEXT:
+  M-B.12d — the payload integration (the flag-boot allocator
+  exercise — the Q sequence + the W sequence over the seeded model +
+  the conservation sentinel; D17 silent-on-success; the boot matrix
+  ×8).
 
 ## Blockers / risks
 

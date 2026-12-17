@@ -87,6 +87,9 @@ PAGE_ALLOC_H = "mm/page_alloc.h"
 PAGE_ALLOC_C = "mm/page_alloc.c"
 MM_H = "include/linux/mm.h"
 GFP_H = "include/linux/gfp.h"
+# M-B.12c: mm/internal.h — set_page_refcounted (the Q-success refcount
+# set; the harness line mirrors __alloc_pages_noprof :5563-5564).
+INTERNAL_H = "mm/internal.h"
 
 # Allocation-chain fragments (dependency order; NO label may collide
 # with a bf.FUNCTIONS label — __del_page_from_free_list/
@@ -221,11 +224,82 @@ ALLOC_FUNCTIONS = [
      0, PAGE_ALLOC_C, 0),
 ]
 
+# M-B.12c — the RUNTIME free chain (the W-record differential; design
+# §3.11.2). Dependency order: the refcount entry → the pcp gates →
+# the commit/drain → the frozen entry. The fragments reference the
+# bf chain (__free_one_page/free_one_page/split_large_buddy/
+# add_page_to_zone_llist/the pageblock-mt machinery/the list
+# primitives) + the alloc chain (order_to_pindex/pcp_allowed_order/
+# nr_pcp_alloc's siblings) — emitted AFTER both (C: definition before
+# use). The harness models (oracle_main.c — recorded): PageHead/
+# PageTail (never — no compound pages in the slice), page_ref_count/
+# page_ref_dec_and_test (the plain-count model — the atomic/
+# tracepoint machinery recorded), struct alloc_tag + pgalloc_tag_get/
+# pgalloc_tag_sub_pages (the PAGE_ALLOC_TRACKING family stubs),
+# smp_processor_id (0 — single CPU), guard(spinlock_irqsave) (the
+# single-threaded no-op model), list_last_entry (the list.h copy),
+# PCPF_PREV_FREE_HIGH_ORDER/PCPF_FREE_HIGH_BATCH (mmzone.h:843-844).
+RUNTIME_FREE_FUNCTIONS = [
+    # --- mm.h: the refcount entry (put_page_testzero — the W record's
+    # drop; the VM_BUG_ON(count==0) no-op precedent + the
+    # page_ref_dec_and_test harness model).
+    ("put_page_testzero",
+     "static inline int put_page_testzero(struct page *page)",
+     0, MM_H, 0),
+    # --- mm/internal.h: the Q-success refcount set (the harness line
+    # mirrors __alloc_pages_noprof :5563-5564 — the harness bypasses
+    # __alloc_pages_noprof; set_page_refcounted = set_page_count(1) +
+    # the VM_BUG_ON family no-op precedent).
+    ("set_page_refcounted",
+     "static inline void set_page_refcounted(struct page *page)",
+     0, INTERNAL_H, 0),
+    # --- page_alloc.c: the pindex inverse (free_pcppages_bulk's order
+    # derivation; the THP branch dead — IS_ENABLED pin).
+    ("pindex_to_order",
+     "static inline int pindex_to_order(unsigned int pindex)",
+     0, PAGE_ALLOC_C, 0),
+    # --- page_alloc.c: the drain-gate helpers (nr_pcp_high's clamp +
+    # the !high early return; nr_pcp_free's boot-pageset branch —
+    # the D19 free-side pass-through; M-B.12a §3.11 resolution 2).
+    ("nr_pcp_high",
+     "static int nr_pcp_high(struct per_cpu_pages *pcp, struct zone *zone,",
+     0, PAGE_ALLOC_C, 0),
+    ("nr_pcp_free",
+     "static int nr_pcp_free(struct per_cpu_pages *pcp, int batch, int high, bool free_high)",
+     0, PAGE_ALLOC_C, 0),
+    # --- page_alloc.c: the pcp drain (the round-robin + the per-page
+    # __free_one_page — the mt RE-READ at drain time :1523; the
+    # guard(spinlock_irqsave) harness model).
+    ("free_pcppages_bulk",
+     "static void free_pcppages_bulk(struct zone *zone, int count,",
+     0, PAGE_ALLOC_C, 0),
+    # --- page_alloc.c: the pcp commit (the alloc_factor >>= 1 + the
+    # pindex commit + the free_high/PCPF tracking + the free_count
+    # accumulation + the drain gate/loop — the state-only landing,
+    # M-B.12a resolution 3).
+    ("free_frozen_page_commit",
+     "static bool free_frozen_page_commit(struct zone *zone,",
+     0, PAGE_ALLOC_C, 0),
+    # --- page_alloc.c: the frozen chain entry (the pcp_allowed_order
+    # gate + the prepare + the mt clamp + the FPI_NOLOCK llist dead +
+    # the trylock/commit).
+    ("__free_frozen_pages",
+     "static void __free_frozen_pages(struct page *page, unsigned int order,",
+     0, PAGE_ALLOC_C, 0),
+    # --- page_alloc.c: the W record's baseline entry (___free_pages —
+    # the put_page_testzero dispatch; the compound-tail loop dead —
+    # no compound pages; the pgalloc_tag stubs).
+    ("___free_pages",
+     "static void ___free_pages(struct page *page, unsigned int order,",
+     0, PAGE_ALLOC_C, 0),
+]
+
 # The IS_ENABLED options the fragments may reference: the bf base set
 # PLUS the alloc-chain additions (CONFIG_CMA — __rmqueue's IS_ENABLED
 # gate; CONFIG_TRANSPARENT_HUGEPAGE — order_to_pindex's IS_ENABLED
-# gate). Both unset in the reference config (the assertion below pins
-# every value against the reference .config — loud failure on drift).
+# gate; M-B.12c: pindex_to_order's THP branch — the SAME option). Both
+# unset in the reference config (the assertion below pins every value
+# against the reference .config — loud failure on drift).
 ALLOWED_IS_ENABLED = dict(bf.ALLOWED_IS_ENABLED)
 ALLOWED_IS_ENABLED.update({
     "CONFIG_CMA": 0,
@@ -254,10 +328,13 @@ def main():
     items = []
     multi = []  # anchors that matched >1 lines (occurrence selections)
     # The free chain FIRST (bf.FUNCTIONS — dependency order within),
-    # then the alloc chain (ALLOC_FUNCTIONS). Label-collision guard:
-    # a duplicate label would emit a C redefinition.
+    # then the alloc chain (ALLOC_FUNCTIONS), then the M-B.12c runtime
+    # free chain (RUNTIME_FREE_FUNCTIONS — references both). Label-
+    # collision guard: a duplicate label would emit a C redefinition.
     seen_labels = set()
-    for fn_list, tag in ((bf.FUNCTIONS, "free"), (ALLOC_FUNCTIONS, "alloc")):
+    for fn_list, tag in ((bf.FUNCTIONS, "free"),
+                         (ALLOC_FUNCTIONS, "alloc"),
+                         (RUNTIME_FREE_FUNCTIONS, "runtime-free")):
         for label, anchor, pre_lines, source, occurrence in fn_list:
             if label in seen_labels:
                 sys.exit(f"FATAL: duplicate fragment label {label!r} "

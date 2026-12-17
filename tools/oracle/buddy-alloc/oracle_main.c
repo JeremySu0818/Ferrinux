@@ -1642,6 +1642,171 @@ static inline void pcp_spin_unlock(struct per_cpu_pages *pcp)
 	(void)pcp;
 }
 
+/* ------------------------------------------------------------------ */
+/* M-B.12c RUNTIME FREE EXTENSION — the W-record differential's       */
+/* harness models (design §3.11.2). Each item cited; the single-     */
+/* threaded / config-unset reduction precedents (the zone->flags     */
+/* bitops pattern above; the prepare-copy stub family).              */
+/* ------------------------------------------------------------------ */
+
+/* PageHead/PageCompound/PageTail (page-flags.h PAGEFLAG/compound     */
+/* family): ALWAYS FALSE — no compound pages in the slice (THP unset; */
+/* the compound-tail loop of ___free_pages :5611-5635 dead; the      */
+/* set_page_refcounted VM_BUG_ON_PAGE(PageTail) no-op precedent).    */
+/* Recorded (the slice's consumer-less state). */
+static inline int PageHead(const struct page *page)
+{
+	(void)page;
+	return 0;
+}
+static inline int PageCompound(const struct page *page)
+{
+	(void)page;
+	return 0;
+}
+static inline int PageTail(const struct page *page)
+{
+	(void)page;
+	return 0;
+}
+
+/* page_ref_count/page_ref_dec_and_test (page_ref.h — the refcount   */
+/* machinery): the PLAIN-COUNT model (the harness's page->count is   */
+/* unsigned int — :629): the atomic_dec_and_test + tracepoint        */
+/* machinery reduces to plain ops (the single-threaded precedent —   */
+/* the zone->flags bitops pattern). put_page_testzero's             */
+/* VM_BUG_ON(count==0): the no-op precedent (:263 — DEBUG_VM unset; */
+/* the corpus discipline: every W pfn is Q-allocated — count 1 via  */
+/* set_page_refcounted). */
+static inline int page_ref_count(const struct page *page)
+{
+	return (int)page->count;
+}
+static inline int page_ref_dec_and_test(struct page *page)
+{
+	page->count -= 1;
+	return page->count == 0;
+}
+
+/* struct alloc_tag + pgalloc_tag_get/pgalloc_tag_sub_pages         */
+/* (page_tag.h / the PAGE_ALLOC_TRACKING family — MEMCG/PAGE_ALLOC_ */
+/* TRACKING unset): the ___free_pages :5614/:5624-5626 references   */
+/* reduce to the NULL-tag + no-op stubs (the clear_page_tag_ref     */
+/* precedent :1266-1269 — same family). */
+struct alloc_tag {
+	int unused;
+};
+static inline struct alloc_tag *pgalloc_tag_get(struct page *page)
+{
+	(void)page;
+	return NULL;
+}
+static inline void pgalloc_tag_sub_pages(struct alloc_tag *tag, long nr)
+{
+	(void)tag; (void)nr;
+}
+
+/* smp_processor_id (the free_frozen_page_commit :2878/:2946        */
+/* references): 0 — single-CPU boot model (the CPU-migration check  */
+/* :2945-2949 dead — the same pfn never migrates; recorded). */
+static inline unsigned int smp_processor_id(void)
+{
+	return 0;
+}
+
+/* guard(spinlock_irqsave) (the free_pcppages_bulk :1503 scoped      */
+/* lock): the kernel's cleanup-based guard reduces to the argument   */
+/* drop (the spin_lock_irqsave stub precedent :357-359 — the lock    */
+/* is a no-op stub; the scope-exit release has no state to release;  */
+/* the single-threaded harness). The token paste: guard(name) →     */
+/* guard_##name; the argument text vanishes unsubstituted (the      */
+/* zone->lock field stays unneeded — the precedent). */
+#define guard(name) guard_##name
+#define guard_spinlock_irqsave(l) do { } while (0)
+
+/* list_last_entry (list.h:660-665 — the harness list set extension; */
+/* free_pcppages_bulk :1519's TAIL take). */
+#define list_last_entry(ptr, type, member) \
+	list_entry((ptr)->prev, type, member)
+
+/* PCPF_PREV_FREE_HIGH_ORDER/PCPF_FREE_HIGH_BATCH (mmzone.h:843-844  */
+/* — BIT(0)/BIT(1); the free_frozen_page_commit :2901-2908 free_high */
+/* tracking). PCPF_FREE_HIGH_BATCH's writer (the CPU cache-info     */
+/* pageset setup :6440-6458) is out of slice → the flag stays 0     */
+/* (the boot pageset init never runs it — recorded). */
+#define PCPF_PREV_FREE_HIGH_ORDER BIT(0)
+#define PCPF_FREE_HIGH_BATCH     BIT(1)
+
+/* --- The dead/cold-branch symbol models (the frozen fragments      */
+/* reference them; the branches are unreachable in the slice — the   */
+/* C branch bodies still COMPILE, so the symbols must exist).        */
+
+/* HPAGE_PMD_ORDER (x86-64 THP pmd order — PMD_SHIFT 21 - PAGE_SHIFT */
+/* 12 = 9): pindex_to_order :671-674's IS_ENABLED(THP) branch — the */
+/* harness IS_ENABLED mechanism (:394 — `_enabled_##option` → 0)    */
+/* makes the branch `if (0)` — compiled but never taken (the        */
+/* branch-body compilation precedent — order_to_pindex's THP branch */
+/* compiled the same way). */
+#define HPAGE_PMD_ORDER 9
+
+/* clamp_t (minmax.h — the typed clamp): nr_pcp_free :2805's        */
+/* UNREACHABLE tail (the boot pageset: high 0 < batch 1 → the       */
+/* "PCP disabled or boot pageset" branch returns first — M-B.12a    */
+/* §3.11 resolution 2). The model = the clamp (:312) with the type */
+/* casts (the kernel's clamp_t semantics). */
+#define clamp_t(t, val, lo, hi) ((t)(clamp((t)(val), (t)(lo), (t)(hi))))
+
+/* The commit's cold tail (:2953-2970 — the ZONE_BELOW_HIGH +       */
+/* watermark + kswapd-hopeless section): zone->flags is NEVER set   */
+/* in the slice (the watermark/reclaim machinery — kswapd wake /    */
+/* boost paths — out of slice; the boot watermarks 0) → the         */
+/* test_bit(ZONE_BELOW_HIGH) is false → the section never runs.     */
+/* The symbols (the branch-body compilation): */
+
+/* kswapd_test_hopeless (vmscan.c — the reclaim hopeless-node test): */
+/* FALSE stub (the reclaim machinery out of slice — D20 family; the */
+/* && short-circuits num_node_state regardless). */
+static inline bool kswapd_test_hopeless(struct pglist_data *pgdat)
+{
+	(void)pgdat;
+	return false;
+}
+
+/* nodemask.h:392-405 enum node_state (the harness model — the slice */
+/* is single-node: node 0 carries N_MEMORY; num_node_state returns  */
+/* 1 — the `> 1` memory-fallback check false; HIGHMEM unset →       */
+/* N_HIGH_MEMORY = N_NORMAL_MEMORY). */
+enum {
+	N_POSSIBLE = 0,
+	N_ONLINE = 1,
+	N_NORMAL_MEMORY = 2,
+	N_HIGH_MEMORY = N_NORMAL_MEMORY,
+	N_MEMORY = 3,
+	N_CPU = 4,
+	NR_NODE_STATES = 6,
+};
+static inline int num_node_state(int state)
+{
+	(void)state;
+	return 1; /* single-node slice */
+}
+
+/* kswapd_clear_hopeless (vmscan.c:7635 — the hopeless-reset write)  */
+/* + enum kswapd_clear_hopeless_reason (mmzone.h:1639-1644): no-op  */
+/* stub + the enum (the reclaim machinery out of slice — the call   */
+/* is unreachable: the && short-circuits at kswapd_test_hopeless).  */
+enum kswapd_clear_hopeless_reason {
+	KSWAPD_CLEAR_HOPELESS_OTHER = 0,
+	KSWAPD_CLEAR_HOPELESS_KSWAPD,
+	KSWAPD_CLEAR_HOPELESS_DIRECT,
+	KSWAPD_CLEAR_HOPELESS_PCP,
+};
+static inline void kswapd_clear_hopeless(
+	pg_data_t *pgdat, enum kswapd_clear_hopeless_reason reason)
+{
+	(void)pgdat; (void)reason;
+}
+
 /* mmzone.h:1174-1180 enum zone_flags (the harness bitops target). */
 enum zone_flags {
 	ZONE_BOOSTED_WATERMARK,		/* zone recently boosted watermarks.
@@ -1970,15 +2135,30 @@ static void fatal(const char *fmt, ...)
 static unsigned long harness_xpool[HARNESS_X_POOL_TOTAL];
 static unsigned int harness_xpool_used;
 
+/* The unified record stream (M-B.12c — design §3.11.2): Q records
+ * (allocation) and W records (runtime free) INTERLEAVE — stream
+ * order. The Q-only scenarios' dump output is byte-identical (the
+ * 176-line evidence maintained — the restructure is output-neutral). */
+#define HARNESS_REC_Q 0
+#define HARNESS_REC_W 1
+
 struct harness_alloc_req {
+	int kind; /* HARNESS_REC_Q / HARNESS_REC_W (M-B.12c) */
 	unsigned int order;
 	unsigned long gfp;
 	unsigned int flags;
 	/* The X marks attached to this request (the pool indices — the
 	 * X lines preceding it in the stream; applied immediately
-	 * before the allocation the marks may feed). */
+	 * before the allocation the marks may feed). W records do NOT
+	 * receive X attachment (design §3.11.2 point 4 — the X run
+	 * attaches to the NEXT Q; the "X, W" flow is caught by the X
+	 * checks against the freed page). */
 	unsigned int pre_x_off;
 	unsigned int pre_x_cnt;
+	/* The W fields (M-B.12c — design §3.11.2): the runtime free. */
+	unsigned long pfn;	  /* the freed block's head pfn */
+	unsigned int w_order; /* the free order (the baseline frees at
+			       * the given order — __free_pages :5655) */
 };
 
 
@@ -2653,6 +2833,135 @@ static void dump_free_state(void)
 	}
 }
 
+/* ------------------------------------------------------------------ */
+/* M-B.12c — the W record machinery (design §3.11.2).                 */
+/* ------------------------------------------------------------------ */
+
+/* The pcp list length (the list walk — the F record's two-pass count
+ * pattern). */
+static unsigned int pcp_list_len(const struct list_head *head)
+{
+	unsigned int n = 0;
+	for (const struct list_head *p = head->next; p != head; p = p->next)
+		n++;
+	return n;
+}
+
+/* The pcp lens sum (the P record's structural field — the
+ * pass-through bound: lens_sum == 0 after every W — the lists never
+ * hold more than the just-committed page; the drain-1 bound —
+ * M-B.12a §3.11 resolution 2). */
+static unsigned int pcp_lens_sum(const struct per_cpu_pages *pcp)
+{
+	unsigned int sum = 0;
+	for (int i = 0; i < NR_PCP_LISTS; i++)
+		sum += pcp_list_len(&pcp->lists[i]);
+	return sum;
+}
+
+/* The P record (M-B.12c — the pcp state after EVERY W):
+ * `P <count> <lens_sum> <free_count> <flags> <alloc_factor>`
+ * (decimal). The pass-through structural check: count == 0 +
+ * lens_sum == 0; the state-only fields' evolution (free_count
+ * accumulation / the PCPF flags / alloc_factor >>= 1) pinned for
+ * structural fidelity (M-B.12a resolution 3 — the drain bounds make
+ * the net effect identical; the fields are transcribed state-only).
+ * The mirror reproduces from BuddyAllocModel::pcp(). */
+static void dump_pcp_state(const struct per_cpu_pages *pcp)
+{
+	fprintf(dump_out, "P %d %u %d %u %u\n", pcp->count,
+		pcp_lens_sum(pcp), pcp->free_count, pcp->flags,
+		pcp->alloc_factor);
+}
+
+/* free_block_covers — the model's pfn_in_free_block analogue (the
+ * FreeOnFreePage fail-loud symmetry): is `pfn` covered by ANY free
+ * (buddy) block head in ANY (zone, order, mt) list? A block head `h`
+ * of order `k` covers [h, h + (1 << k)). The PageBuddy check is
+ * HEAD-only (the interior pages carry no PageBuddy type) — the
+ * coverage scan catches the interior-pfn W case symmetrically (the
+ * model fail-louds; the harness fatals — the dirty-corpus detection
+ * on both sides). */
+static bool free_block_covers(unsigned long pfn)
+{
+	for (int zone = 0; zone < MAX_NR_ZONES; zone++) {
+		struct zone *z = &harness_pgdat_storage[0].node_zones[zone];
+		if (zone == ZONE_MOVABLE || !z->spanned_pages)
+			continue;
+		for (unsigned int order = 0; order < NR_PAGE_ORDERS; order++)
+			for (int mt = 0; mt < MIGRATE_TYPES; mt++) {
+				struct list_head *head =
+					&z->free_area[order].free_list[mt];
+				for (struct list_head *p = head->next;
+				     p != head; p = p->next) {
+					struct page *page =
+						list_entry(p, struct page,
+							  buddy_list);
+					unsigned long h = page_to_pfn(page);
+					if (h <= pfn &&
+					    pfn - h < (1UL << order))
+						return true;
+				}
+			}
+	}
+	return false;
+}
+
+/* apply_w_record — the W record's application (M-B.12c — design
+ * §3.11.2 point 2): the loud checks + the W echo + the frozen
+ * ___free_pages chain + the conservation bookkeeping + the P dump.
+ *
+ * The refcount trajectory (the linchpin): the Q-success line mirrors
+ * __alloc_pages_noprof :5563-5564 (set_page_refcounted → count 1);
+ * the W record's put_page_testzero (the frozen ___free_pages
+ * fragment — mm.h:1848-1852 — the VM_BUG_ON(count==0) no-op
+ * precedent; the plain-count page_ref_dec_and_test model) drops
+ * 1 → 0 → __free_frozen_pages (the full frozen chain verbatim).
+ *
+ * The conservation bookkeeping: sum_allocated -= 2^w_order (the page
+ * returns to listed); the per-W conservation check (the loop) is the
+ * backstop (a put-false dirty-corpus case breaks it → loud abort). */
+static void apply_w_record(const char *name,
+			   const struct harness_alloc_req *rq,
+			   unsigned long *sum_allocated)
+{
+	struct page *page = pfn_to_page(rq->pfn); /* bounds-checked */
+
+	/* The loud checks (harness-level discipline — the model's
+	 * FreeOnFreePage/zone_of fail-loud analogues): */
+	if (PageReserved(page))
+		fatal("%s: W record pfn %#lx is Reserved (hole/tail)",
+		      name, rq->pfn);
+	if (PageBuddy(page))
+		fatal("%s: W record pfn %#lx already free (the "
+		      "double-free discipline — the model's FreeOnFreePage)",
+		      name, rq->pfn);
+	if (free_block_covers(rq->pfn))
+		fatal("%s: W record pfn %#lx covered by a free block "
+		      "(the interior-pfn case — the model's FreeOnFreePage)",
+		      name, rq->pfn);
+
+	/* The W echo (the request line — symmetric with the Q echo; the
+	 * pfn hex / the order decimal — the input format). */
+	fprintf(dump_out, "W %lx %u\n", rq->pfn, rq->w_order);
+
+	/* The frozen chain: ___free_pages (page_alloc.c:5610-5633 —
+	 * put_page_testzero → __free_frozen_pages; FPI_NONE — the
+	 * runtime path; the compound-tail loop dead — no compound
+	 * pages). */
+	___free_pages(page, rq->w_order, FPI_NONE);
+
+	/* The conservation bookkeeping: the freed block returns to
+	 * listed (the Σ listed grows by 2^w_order — the merges
+	 * conserve: the buddy was already counted). */
+	*sum_allocated -= 1UL << rq->w_order;
+
+	/* The P record (the pcp pass-through structural check). */
+	struct per_cpu_pages *pcp =
+		page_zone(page)->per_cpu_pageset;
+	dump_pcp_state(pcp);
+}
+
 /* run_alloc_scenario — the full scenario: run_layout → EITHER the
  * boot free path (layout-back — no I records) OR the I records
  * (synthetic) → the initial F dump → the Q sequence (each: the gfp
@@ -2716,6 +3025,41 @@ static void run_alloc_scenario(const char *name,
 	for (unsigned int qi = 0; qi < nreq; qi++) {
 		const struct harness_alloc_req *rq = &reqs[qi];
 
+		/* M-B.12c — the W record (the runtime free — the
+		 * unified stream; design §3.11.2). The X marks do NOT
+		 * attach to W (point 4 — the pending run stays for the
+		 * next Q; the "X, W" flow is caught by the X checks
+		 * against the freed page). */
+		if (rq->kind == HARNESS_REC_W) {
+			apply_w_record(name, rq, &sum_allocated);
+			/* The per-W conservation (the same invariant —
+			 * Σ listed + Σ allocated == pre_total — the
+			 * allocated decrement reflects the return; the
+			 * vmstat check: account_freepages (+2^order) at
+			 * the __free_one_page entries — the merges
+			 * conserve; the backstop for a put-false
+			 * dirty-corpus case). */
+			unsigned long sum_listed = harness_sum_listed();
+			if (sum_listed + sum_allocated != pre_total) {
+				fprintf(stderr, "FATAL: %s W-%u "
+					"conservation FAIL: Σ listed %#lx + "
+					"Σ allocated %#lx != pre-total "
+					"%#lx\n", name, qi, sum_listed,
+					sum_allocated, pre_total);
+				abort();
+			}
+			unsigned long sum_vmstat = harness_sum_vmstat();
+			if (sum_vmstat != sum_listed) {
+				fprintf(stderr, "FATAL: %s W-%u vmstat "
+					"FAIL: Σ vmstat NR_FREE_PAGES %#lx != "
+					"Σ listed %#lx\n", name, qi,
+					sum_vmstat, sum_listed);
+				abort();
+			}
+			dump_free_state(); /* the post-W free state */
+			continue;
+		}
+
 		/* The X marks attached to this request (M-B.11d-c —
 		 * stream order: the X lines precede the Q line; applied
 		 * BEFORE the allocation the marks may feed — prep_move's
@@ -2746,6 +3090,18 @@ static void run_alloc_scenario(const char *name,
 			rq->order, rq->flags, rq->gfp, &ac, &out_zone);
 
 		if (page) {
+			/* M-B.12c — the refcount set (the frozen
+			 * ordering: __alloc_pages_noprof :5563-5564 —
+			 * `if (page) set_page_refcounted(page)` right
+			 * after the alloc success; the harness Q path
+			 * calls get_page_from_freelist directly — the
+			 * recorded boot reduction, the harness copy;
+			 * the W record's put_page_testzero meets the
+			 * count-1 state — design §3.11.2 point 2. The
+			 * import: set_page_refcounted (mm/internal.h:
+			 * 691-696 — the VM_BUG_ON family no-op
+			 * precedent)). */
+			set_page_refcounted(page);
 			fprintf(dump_out, "R %s %lx\n", out_zone->name,
 				page_to_pfn(page));
 			sum_allocated += 1UL << rq->order;
@@ -3011,11 +3367,12 @@ int main(int argc, char **argv)
 				fatal("%s:%u: Q line needs <order> <gfp> "
 				      "<flags>", argv[1], lineno);
 			if (sc->nreq >= HARNESS_MAX_Q)
-				fatal("%s:%u: too many Q records", argv[1],
+				fatal("%s:%u: too many records", argv[1],
 				      lineno);
 			if (order >= NR_PAGE_ORDERS)
 				fatal("%s:%u: Q order %u >= NR_PAGE_ORDERS",
 				      argv[1], lineno, order);
+			sc->reqs[sc->nreq].kind = HARNESS_REC_Q;
 			sc->reqs[sc->nreq].order = order;
 			sc->reqs[sc->nreq].gfp = gfp;
 			sc->reqs[sc->nreq].flags =
@@ -3027,6 +3384,44 @@ int main(int argc, char **argv)
 			sc->reqs[sc->nreq].pre_x_off = pending_off;
 			sc->reqs[sc->nreq].pre_x_cnt = pending_cnt;
 			pending_cnt = 0;
+			sc->nreq++;
+		} else if (!strcmp(kw, "W")) {
+			/* W <pfn> <order> — the runtime free record
+			 * (M-B.12c — design §3.11.2; W unused in the
+			 * input set before). The order explicit (the
+			 * baseline frees at the given order —
+			 * __free_pages :5655); non-compound only. W
+			 * records do NOT consume the pending X run
+			 * (point 4). The pfn/order base 0 (the I/X
+			 * record convention — decimal by default, 0x
+			 * prefix hex; the sscanf %lx form would read
+			 * "16" as 0x16 — the corpus-discipline slip the
+			 * first-pass differential caught). */
+			char wbuf[4096];
+			snprintf(wbuf, sizeof(wbuf), "%s", p);
+			char *wtoks[8];
+			unsigned int ntok = 0;
+			char *wsave = NULL;
+			char *wtok = strtok_r(wbuf, " \t\r\n", &wsave);
+			while (wtok && ntok < 8) {
+				wtoks[ntok++] = wtok;
+				wtok = strtok_r(NULL, " \t\r\n", &wsave);
+			}
+			if (ntok < 3)
+				fatal("%s:%u: W line needs <pfn> <order>",
+				      argv[1], lineno);
+			unsigned long pfn = strtoul(wtoks[1], NULL, 0);
+			unsigned int order =
+				(unsigned int)strtoul(wtoks[2], NULL, 0);
+			if (sc->nreq >= HARNESS_MAX_Q)
+				fatal("%s:%u: too many records", argv[1],
+				      lineno);
+			if (order >= NR_PAGE_ORDERS)
+				fatal("%s:%u: W order %u >= NR_PAGE_ORDERS",
+				      argv[1], lineno, order);
+			sc->reqs[sc->nreq].kind = HARNESS_REC_W;
+			sc->reqs[sc->nreq].pfn = pfn;
+			sc->reqs[sc->nreq].w_order = order;
 			sc->nreq++;
 		} else {
 			fatal("%s:%u: unknown keyword %s", argv[1], lineno,

@@ -337,12 +337,12 @@ pub struct AllocContext {
 ///
 /// high_min = high_max = BOOT_PAGESET_HIGH (0) + batch =
 /// BOOT_PAGESET_BATCH (1) (page_alloc.c:6080-6082) make:
-/// - `nr_pcp_high` (:3352-3382): clamp(high, 0, 0) = 0 → the `!high`
+/// - `nr_pcp_high` (:2816-2862): clamp(high, 0, 0) = 0 → the `!high`
 ///   early return 0 (the free_high / ZONE_RECLAIM_ACTIVE / high_min==
 ///   high_max branches all UNREACHABLE — recorded);
 /// - the commit's drain gate `pcp->count < high` (count ≥ 1 > 0 =
 ///   high — never true);
-/// - `nr_pcp_free` (:3384-3405): the "PCP disabled or boot pageset"
+/// - `nr_pcp_free` (:2791-2814): the "PCP disabled or boot pageset"
 ///   branch (`high < batch` → return 1) — or, under free_high,
 ///   `min(count, batch << 5)` — but the drain loop's `pcp->count == 0`
 ///   break bounds the net effect to ONE page per record EITHER WAY
@@ -388,20 +388,26 @@ pub struct PcpState {
     /// `flags` — the PCPF_* bits (u8 — mmzone.h:851).
     pub flags: u8,
     /// `alloc_factor` — the batch scaling factor (u8 — mmzone.h:852);
-    /// `>>= 1` per free (:2887). UNOBSERVABLE in the slice: nr_pcp_
-    /// alloc's `high < base_batch` early return (:3314-3315 — the boot
-    /// pageset) fires before the alloc_factor read (:3320-3323) —
-    /// recorded (the D19 alloc-side pass-through unaffected).
+    /// `>>= 1` per free (:2887). The NET effect unobservable in the
+    /// slice: nr_pcp_alloc's `high < base_batch` early return
+    /// (:3314-3315 — the boot pageset) fires before the alloc_factor
+    /// read (:3320-3323) — recorded (the D19 alloc-side pass-through
+    /// unaffected). The field EVOLUTION observable via the M-B.12c P
+    /// record (dumps alloc_factor — the structural fidelity).
     pub alloc_factor: u8,
     /// `free_count` — the consecutive free count (the frozen short —
     /// the model convention above); accumulates `1 << order` per free
-    /// while below `batch << PCP_BATCH_SCALE_MAX` (:2911-2912); feeds
-    /// the free_high condition (:2901-2904) — state-only (resolution
-    /// 3: the drain bounds make the net effect identical).
+    /// while below `batch << PCP_BATCH_SCALE_MAX` (:2909-2910); feeds
+    /// the free_high condition (:2901-2904) — the NET effect state-
+    /// only (resolution 3: the drain bounds make it identical). The
+    /// EVOLUTION observable via the M-B.12c P record: the two-writer
+    /// census — the free-side commit += (:2909-2910) + the alloc-side
+    /// `>>= 1` (rmqueue_pcplist :3418 — MODELED in the M-B.12c update;
+    /// the earlier "not modeled" reduction lifted).
     pub free_count: usize,
     /// `lists[pindex]` — the per-pcp-list block-head pfns (the pcp_list
     /// linkage — HEAD insert at the commit's list_add :2890; TAIL take
-    /// at the drain's list_last_entry :1519). PCP_LIST_CAP = 1 (the
+    /// at the drain's list_last_entry :1521). PCP_LIST_CAP = 1 (the
     /// structural bound — above).
     pub lists: [[u64; PCP_LIST_CAP]; NR_PCP_LISTS],
     /// The per-list lengths (the model representation — the kernel's
@@ -1669,14 +1675,19 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
     /// `rmqueue_pcplist` (page_alloc.c:3400-3429) — the pcp wrapper.
     /// Reductions (recorded): `pcp_spin_trylock` (:3410 — the
     /// single-threaded host model, the lock is a no-op; a failed
-    /// trylock → NULL cannot happen without contention); `pcp->free_
-    /// count >>= 1` (:3417 — vmstat-ish, not modeled); the
-    /// `order_to_pindex` list selection (:3418 — order_to_pindex
+    /// trylock → NULL cannot happen without contention); the
+    /// `order_to_pindex` list selection (:3419 — order_to_pindex
     /// :655-665 = MIGRATE_PCPTYPES * order + migratetype = 3*order+mt,
     /// the THP branch dead; the per-cpu list ARRAY is deferred — D19,
     /// the pass-through uses the transient buffer); `__count_zid_vm_
     /// events(PGALLOC)` + `zone_statistics` (:3424-3425 — vmstat, not
     /// modeled). `preferred_zone` (vmstat-only) dropped.
+    ///
+    /// M-B.12c UPDATE: `pcp->free_count >>= 1` (:3418 — the alloc-
+    /// side batch-free reduction) is MODELED (the earlier "vmstat-
+    /// ish, not modeled" reduction LIFTED — the M-B.12c P record
+    /// dumps free_count; the evolution = the free-side commit += +
+    /// this >>= 1 — the two-writer census). See the body comment.
     pub fn rmqueue_pcplist(
         &mut self,
         zone: usize,
@@ -1684,6 +1695,17 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         migratetype: u8,
         alloc_flags: u32,
     ) -> Result<Option<u64>, AllocError> {
+        // :3418 — pcp->free_count >>= 1 ("On allocation, reduce the
+        // number of pages that are batch freed"). MODELED (the M-B.12c
+        // update — the P record dumps free_count: the evolution
+        // includes the alloc-side halving — the free-side commit +=
+        // (free_frozen_page_commit) + this >>= 1 are the ONLY two
+        // writers (the grep census :2909-2910/:3418); the earlier
+        // "vmstat-ish, not modeled" reduction is LIFTED — the P
+        // record observes it). The frozen ordering: after the
+        // trylock, before the list selection — the model: at entry
+        // (the trylock is the single-threaded no-op — recorded).
+        self.pcp.free_count >>= 1;
         self.pcp_refill_pop(zone, order, migratetype, alloc_flags)
     }
 
@@ -1940,9 +1962,9 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
     /// the pcp path; the mt read + clamp :2998-3007) → EITHER
     /// `__free_pages_ok` :1607-1614 (direct: prepare → `free_one_page`
     /// :1569-1605 → `split_large_buddy` :1537-1558) OR
-    /// `free_frozen_page_commit` :2880-2950 (pcp: commit → drain-1 →
+    /// `free_frozen_page_commit` :2871-2971 (pcp: commit → drain-1 →
     /// `free_pcppages_bulk` :1486-1534 → `__free_one_page` :953-1041
-    /// per drained page — the mt RE-READ at drain time :1521).
+    /// per drained page — the mt RE-READ at drain time :1523).
     ///
     /// # The reductions (all recorded — the M-B.12a §3.11 analysis)
     ///
@@ -2099,7 +2121,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         pindex / (MIGRATE_PCPTYPES as usize)
     }
 
-    /// `free_frozen_page_commit` (page_alloc.c:2880-2950) — the pcp
+    /// `free_frozen_page_commit` (page_alloc.c:2871-2971) — the pcp
     /// commit + the drain gate (the D19 free-side pass-through
     /// transcription — the structure faithful, the reduction recorded).
     ///
@@ -2151,19 +2173,19 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         } else if self.pcp.flags & PCPF_PREV_FREE_HIGH_ORDER != 0 {
             self.pcp.flags &= !PCPF_PREV_FREE_HIGH_ORDER;
         }
-        // :2911-2912 — the free_count accumulation (the threshold
+        // :2909-2910 — the free_count accumulation (the threshold
         // batch << PCP_BATCH_SCALE_MAX = 32).
         if self.pcp.free_count < (batch << PCP_BATCH_SCALE_MAX) {
             self.pcp.free_count += 1usize << order;
         }
-        // :2914-2919 — the FPI_NOLOCK early return: dead (single-
+        // :2912-2918 — the FPI_NOLOCK early return: dead (single-
         // threaded; FPI_NONE — recorded).
         // :2920-2922 — the drain gate.
         let high = self.nr_pcp_high(batch, free_high);
         if self.pcp.count < high {
             return Ok(());
         }
-        // :2923-2950 — the drain loop.
+        // :2924-2951 — the drain loop.
         let mut to_free = self.nr_pcp_free(batch, high, free_high);
         while to_free > 0 && self.pcp.count > 0 {
             let to_free_batched = to_free.min(batch);
@@ -2185,9 +2207,9 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
     /// `free_pcppages_bulk` (page_alloc.c:1486-1534) — the pcp drain
     /// (the round-robin list scan + the per-page `__free_one_page`).
     ///
-    /// The drain calls `__free_one_page` DIRECTLY (:1527 — NOT
+    /// The drain calls `__free_one_page` DIRECTLY (:1530 — NOT
     /// free_one_page/split_large_buddy): order ≤ 3 < pageblock_order
-    /// anyway; the mt is RE-READ at drain time (:1521 — get_pfnblock_
+    /// anyway; the mt is RE-READ at drain time (:1523 — get_pfnblock_
     /// migratetype; equal to the commit-time mt in the slice —
     /// single-threaded, no intervening change). The `count` parameter
     /// is the frozen `int` (the NEGATIVE intermediate `count -=
@@ -2195,7 +2217,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
     /// loop — the model's i64 mirrors it; the model convention
     /// recorded).
     ///
-    /// The round-robin scan (:1505-1511): `pindex - 1` start + the
+    /// The round-robin scan (:1509-1513): `pindex - 1` start + the
     /// pre-increment wrap — the first probe IS the requested pindex
     /// (the just-committed list — non-empty under the pass-through →
     /// found immediately). The infinite-loop guard: count > 0 ⟹
@@ -2214,7 +2236,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         let mut pindex = pindex as i64 - 1;
 
         while count > 0 {
-            // The round-robin list search (:1505-1511).
+            // The round-robin list search (:1509-1513).
             let pi;
             loop {
                 pindex += 1;
@@ -2230,25 +2252,25 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
             // :1515-1516 — the order from the FOUND list's pindex.
             let order = self.pindex_to_order(pi) as u32;
             let nr_pages = 1usize << order;
-            // The inner do-while (:1517-1530).
+            // The inner do-while (:1517-1532).
             loop {
-                // list_last_entry (TAIL — :1519) + list_del (:1523):
+                // list_last_entry (TAIL — :1521) + list_del (:1526):
                 let ln = self.pcp.lens[pi];
                 debug_assert!(ln > 0, "the round-robin found a non-empty list");
                 let page_pfn = self.pcp.lists[pi][ln - 1];
                 self.pcp.lens[pi] = ln - 1;
-                // :1521 — the mt RE-READ at drain time.
+                // :1523 — the mt RE-READ at drain time.
                 let mt = self.get_pfnblock_migratetype(page_pfn);
-                // :1524-1525 — count -= nr_pages; pcp->count -=
+                // :1527-1528 — count -= nr_pages; pcp->count -=
                 // nr_pages. The pcp->count invariant: the drained
                 // list holds ≥ 1 entry of nr_pages pages; pcp->count
                 // spans ALL lists ≥ this list's entries ≥ nr_pages →
                 // no underflow (the structural bound — recorded).
                 count -= nr_pages as i64;
                 self.pcp.count -= nr_pages;
-                // :1527 — __free_one_page (the merge core — the alloc-
+                // :1530 — __free_one_page (the merge core — the alloc-
                 // side transcription below; FPI_NONE). The tracepoint
-                // (:1528 — unmodeled, recorded).
+                // (:1531 — unmodeled, recorded).
                 self.free_one_page(zone, page_pfn, order, mt)?;
                 if count <= 0 || self.pcp.list_empty(pi) {
                     break;
@@ -2258,7 +2280,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         Ok(())
     }
 
-    /// `nr_pcp_high` (page_alloc.c:3352-3382) — the high watermark
+    /// `nr_pcp_high` (page_alloc.c:2816-2862) — the high watermark
     /// computation (the clamp write-back + the branches).
     ///
     /// The boot pageset reduction: high_min = high_max = 0 → clamp = 0
@@ -2288,7 +2310,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         high
     }
 
-    /// `nr_pcp_free` (page_alloc.c:3384-3405) — the drain target count.
+    /// `nr_pcp_free` (page_alloc.c:2791-2814) — the drain target count.
     ///
     /// The boot pageset reduction: free_high → `min(count, batch << 5)`
     /// (:3390-3391 — reachable under consecutive high-order frees);

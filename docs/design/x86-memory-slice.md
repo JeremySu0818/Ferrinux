@@ -1851,7 +1851,7 @@ FIRST, pins after):
    scan — `FreeOnFreePage`, the new AllocError variant) →
    `__free_frozen_pages` :2976 (the zone_of + the pcp_allowed_order
    gate) → EITHER the pcp path (prepare → mt read →
-   `free_frozen_page_commit` :2880 → `free_pcppages_bulk` :1486 →
+   `free_frozen_page_commit` :2871 → `free_pcppages_bulk` :1486 →
    `__free_one_page` per drained page — the mt RE-READ at drain
    time :1521) OR the direct path (prepare →
    `split_large_buddy` :1537 → the merge core). The merge core =
@@ -1923,6 +1923,13 @@ FIRST, pins after):
 
 #### 3.11.2 M-B.12c design — the W-record oracle corpus (THE AUTHORITY differential)
 
+**Status: LANDED 2026-12-17** — 23 scenarios (17 M-B.11d-c + 6
+W-record B1-B6); buddy-alloc DIFF-PASS 260 dump lines identical +
+buddy-free DIFF-PASS 558 (unchanged); cargo test -p buddy 114/114
+(mirror sanity pins B1-B6 added). Decomposition d-c-1/d-c-2/d-c-3
+COMPLETE. Implementation records + the two first-pass slips below
+(§3.11.2 addendum).
+
 The runtime free path's differential verification (the M-B.11c-c
 pattern: hand-derivations FIRST, the oracle authority, the mirror
 byte-identical). The design decisions:
@@ -1972,8 +1979,8 @@ byte-identical). The design decisions:
 
 3. **The fragment list (the generator extension)**:
    - page_alloc.c: `___free_pages` :5610, `__free_frozen_pages`
-     :2976, `free_frozen_page_commit` :2880, `free_pcppages_bulk`
-     :1486, `nr_pcp_high` :3352, `nr_pcp_free` :3384,
+     :2976, `free_frozen_page_commit` :2871, `free_pcppages_bulk`
+     :1486, `nr_pcp_high` :2816, `nr_pcp_free` :2791,
      `pindex_to_order` :667.
    - mm.h: `put_page_testzero` :1848. mmzone.h: `is_migrate_isolate`.
      mm/internal.h: `set_page_refcounted` :691.
@@ -2024,6 +2031,68 @@ byte-identical). The design decisions:
    generator + harness + scenarios + the oracle self-verification —
    the conservation + the loud checks) / d-c-3 (the mirror + the
    differential + the evidence + the close).
+
+##### 3.11.2 addendum — the LANDED records (implementation + lessons)
+
+1. **The citation corrections** (the frozen-line audit against the
+   tree — the design's first-pass cites were off by a few lines in
+   the free_pcppages_bulk internals): the drain's `list_last_entry`
+   :1521 (not :1519) / `list_del` :1526 (not :1523) / the mt RE-READ
+   :1523 (get_pfnblock_migratetype) / `count -= nr_pages; pcp->count
+   -= nr_pages` :1527-1528 / `__free_one_page` :1530 (not :1527 —
+   DIRECT call; order ≤ 3 < pageblock_order anyway) / the tracepoint
+   :1531 / the round-robin scan :1509-1513 / the inner do-while
+   :1517-1532. The commit body: the free_count accumulation
+   :2909-2910 (not :2911-2912) / the FPI_NOLOCK early return
+   :2912-2918 / the drain gate :2920-2922 / the drain loop
+   :2924-2951. (The lesson: the design-record cites were transcribed
+   from the M-B.12a analysis pass — the implementation pass re-verified
+   each against the frozen tree; the corrected cites are in
+   alloc.rs/generate_oracle.py/design/README consistently.)
+
+2. **The first-pass slip 1 — the W-pfn parse convention**: the
+   harness's first-pass W parse used `sscanf %lx` — reading "16" as
+   0x16=22 instead of decimal 16. The corpus convention (the I/X
+   records) is base 0 (decimal default, 0x prefix hex). Caught by the
+   first differential run (the oracle echoed `W 16` for pfn 22 — the
+   diff showed the W echo + the downstream F records diverging);
+   corrected to `strtoul` base 0 (tokenized). The mirror's parse_num
+   was already base 0 (the corpus side was right; the harness side
+   was wrong — the differential's cross-check earned its keep).
+
+3. **The first-pass discovery 2 — the free_count `>>= 1` IS
+   observable**: the M-B.12b/c first pass recorded the alloc-side
+   `rmqueue_pcplist`'s `free_count >>= 1` (:3418) as "vmstat-ish, not
+   modeled" (the reduction). The P record's free_count field made the
+   two-writer census actionable: the grep found BOTH writers (the
+   free-side commit += :2909-2910 + the alloc-side >>= 1 :3418) —
+   the halving IS observable between two Ws in the D21 loop (B1:
+   free_count 1 after both Ws — W1 += 1 → 1; Q2 >>= 1 → 0; W2 += 1
+   → 1). The reduction was LIFTED: the model now models the `>>= 1`
+   in rmqueue_pcplist (alloc.rs); B1 pins it.
+
+4. **The mirror's W-side setup** (the harness-parity reproduction —
+   the memmap walk product): the pageblock mt map seed (the
+   M-B.11b memmap_mt_walk :610-650 reproduction — per memory range ×
+   populated zone, the clamped [lo, hi), the pageblock-aligned pfns →
+   MIGRATE_MOVABLE — the walk writes MOVABLE throughout its domain;
+   both families — the harness's memmap_init runs it in run_layout
+   step 3) + the mobility gate (the build_all_zonelists product —
+   vm_total < PAGEBLOCK_NR_PAGES * MIGRATE_TYPES → the flag — run_layout
+   step 4; the 4MB corpus layouts trip it, the 8MB+ layouts enable).
+   The W path READS the map (get_pfnblock_migratetype — the merge
+   guard + the insert) → both seeds are required for the mirror's
+   free_page to agree with the harness's frozen chain.
+
+5. **The verification state**: cargo test -p buddy 114/114 (the
+   mirror's sanity pins B1-B6 — the hand derivations pinned: B1 the
+   D21 loop + free_count trajectory, B2/B3 the merge-likely
+   TRUE/FALSE list-order pair, B4 the direct path's all-zero P, B5
+   the X→Q→W flow, B6 the resolution-3 drain-1 bound + the
+   free_count 4→8); the buddy-alloc DIFF-PASS 260 (23 scenarios) +
+   buddy-free DIFF-PASS 558; the Q-only scenarios' dump output
+   byte-identical (the unified-record restructure is output-neutral —
+   the 176-line predecessor evidence maintained within the 260).
 
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 

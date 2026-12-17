@@ -1,10 +1,10 @@
 //! M-B.11c-c buddy ALLOCATION-path oracle differential (Rust side):
 //! parses the SHARED scenario corpus (tools/oracle/buddy-alloc/
 //! scenarios.txt) and runs every scenario through the [`buddy`]
-//! allocation model (M-B.11c-b — the alloc chain transcription),
-//! emitting the canonical dump (A/Z/F/Q/R/T records) that the C oracle
-//! (tools/oracle/buddy-alloc/) must match byte-for-byte (run.sh diffs
-//! them).
+//! allocation model (M-B.11c-b — the alloc chain transcription;
+//! M-B.12b — the runtime free entry), emitting the canonical dump
+//! (A/Z/F/Q/R/W/P/T records) that the C oracle (tools/oracle/
+//! buddy-alloc/) must match byte-for-byte (run.sh diffs them).
 //!
 //! DESIGN BOUNDARY: this file is the DUMP MIRROR only — the corpus
 //! parsing + the A/Z/F/Q/R/T emission (the dump format is
@@ -33,7 +33,8 @@
 
 use buddy::{
     zone_spans, AllocContext, BuddyFreeInput, BuddyFreeModel,
-    ListSink, MAX_NR_ZONES, MIGRATE_TYPES, NR_PAGE_ORDERS, ZONE_MOVABLE,
+    ListSink, MAX_NR_ZONES, MIGRATE_MOVABLE, MIGRATE_TYPES, NR_PAGE_ORDERS,
+    PAGEBLOCK_NR_PAGES, ZONE_MOVABLE,
 };
 
 /// The host-test instantiation (the M-B.11d-d const-generic CAP —
@@ -46,7 +47,7 @@ use buddy::{
 const TEST_CAP: usize = 64;
 type BuddyAllocModel = buddy::BuddyAllocModel<TEST_CAP>;
 use memblock::RegionList;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 
@@ -81,6 +82,17 @@ struct AllocReq {
     pre_marks: Vec<u64>,
 }
 
+/// The unified record stream (M-B.12c — design §3.11.2): the Q
+/// records (allocation) and the W records (runtime free) INTERLEAVE
+/// — stream order. The Q-only scenarios' dump output is byte-
+/// identical (the restructure is output-neutral).
+enum Record {
+    Q(AllocReq),
+    /// W <pfn> <order> — the runtime free record (the order explicit
+    /// — the baseline frees at the given order, __free_pages :5655).
+    W { pfn: u64, order: u64 },
+}
+
 #[derive(Default)]
 struct Scenario {
     name: String,
@@ -88,7 +100,8 @@ struct Scenario {
     reserved: Vec<(u64, u64)>,
     max_low: Option<u64>,
     ilists: Vec<InitialList>,
-    reqs: Vec<AllocReq>,
+    /// The unified record stream (M-B.12c — Q/W interleaved).
+    records: Vec<Record>,
     /// The trailing X marks (after the last Q — M-B.11d-c: the
     /// model's mark_page_lru checks still run; no observable dump
     /// effect — no prep_move follows).
@@ -191,8 +204,20 @@ fn parse_scenarios(path: &str) -> Vec<Scenario> {
                 let pre_marks = std::mem::take(&mut pending_x);
                 cur.as_mut()
                     .unwrap()
-                    .reqs
-                    .push(AllocReq { order, gfp, flags, pre_marks });
+                    .records
+                    .push(Record::Q(AllocReq { order, gfp, flags, pre_marks }));
+            }
+            'W' => {
+                // W <pfn> <order> — the runtime free record
+                // (M-B.12c — stream order; W records do NOT receive
+                // X attachment — design §3.11.2 point 4).
+                let mut it = args.split_whitespace();
+                let pfn = parse_num(it.next().expect("W pfn"));
+                let order = parse_num(it.next().expect("W order"));
+                cur.as_mut()
+                    .unwrap()
+                    .records
+                    .push(Record::W { pfn, order });
             }
             other => panic!("unknown tag {other}: {line}"),
         }
@@ -298,6 +323,57 @@ fn run_scenario(sc: &Scenario) -> String {
             .set_zone_range(zone, zones.zone_start[zone], zones.zone_spanned[zone])
             .unwrap_or_else(|e| panic!("{}: set_zone_range: {e:?}", sc.name));
     }
+
+    // The pageblock mt map seed (M-B.12c — the memmap walk product —
+    // M-B.11b's memmap_mt_walk, free.rs :610-650: per memory range ×
+    // populated zone — the clamped [lo, hi) — the pageblock-aligned
+    // pfns → MIGRATE_MOVABLE (the mobility flag 0 at memmap time —
+    // build_all_zonelists runs AFTER, the boot order)). The harness's
+    // memmap_init runs it in BOTH families (run_layout step 3); the
+    // W path READS the map (get_pfnblock_migratetype — the mt for the
+    // free — the merge guard + the insert) → the mirror seeds it (the
+    // layout-back family's freemodel.run carries the same product —
+    // the direct seed reproduces it identically — the walk writes
+    // MOVABLE throughout its domain; the M-B.11d payload bridge's
+    // seed_pageblock_mt pattern — no force at walk time).
+    for &(base, size) in &sc.memory {
+        let rs = memblock::pfn_up(base);
+        let re = memblock::pfn_down(base.wrapping_add(size));
+        if rs >= re {
+            continue;
+        }
+        for zone in 0..MAX_NR_ZONES {
+            if zone == ZONE_MOVABLE || zones.zone_present[zone] == 0 {
+                continue;
+            }
+            let zstart = zones.zone_start[zone];
+            let zend = zstart + zones.zone_spanned[zone];
+            let lo = rs.max(zstart);
+            let hi = re.min(zend);
+            if lo >= hi {
+                continue;
+            }
+            let mut pfn = lo.div_ceil(PAGEBLOCK_NR_PAGES) * PAGEBLOCK_NR_PAGES;
+            while pfn < hi {
+                model
+                    .seed_pageblock_mt(pfn, MIGRATE_MOVABLE)
+                    .unwrap_or_else(|e| {
+                        panic!("{}: seed_pageblock_mt {pfn:#x}: {e:?}", sc.name)
+                    });
+                pfn += PAGEBLOCK_NR_PAGES;
+            }
+        }
+    }
+    // The mobility gate (the build_all_zonelists product — page_alloc.c
+    // :6196-6199 — vm_total < PAGEBLOCK_NR_PAGES * MIGRATE_TYPES → the
+    // flag; the free model's gate — free.rs :527-530). The
+    // set_pageblock_migratetype force (the claim writes + the free
+    // path's change_pageblock_range) reads it — the harness carries it
+    // in BOTH families (run_layout step 4 — AFTER the memmap walk).
+    let vm_total: u64 = zones.zone_present.iter().sum();
+    model.set_mobility_disabled(
+        vm_total < PAGEBLOCK_NR_PAGES * MIGRATE_TYPES as u64,
+    );
 
     // The initial state: the boot free path (layout-back — D22 family
     // 1) or the I records (synthetic — D22 family 2).
@@ -425,8 +501,18 @@ fn run_scenario(sc: &Scenario) -> String {
         .filter(|&z| zones.zone_present[z] != 0)
         .collect();
 
-    // The Q sequence.
+    // The record stream (M-B.12c — the unified Q/W sequence).
     let mut sum_allocated = 0u64;
+    // The marked set (the W record's lru_marked driver — design
+    // §3.11.2): the X runs insert (the harness sets the real PageLRU
+    // flag); a W consumes (the model's free_page unmarks — the
+    // counter-only table cannot self-condition per-pfn — M-B.11d-b
+    // recorded; the unmark fail-loud backstops a divergence —
+    // LruNotMarked). The harness's prepare clears the flag
+    // unconditionally (PAGE_FLAGS_CHECK_AT_PREP ⊇ PG_lru — page-
+    // flags.h:1186-1187); a clean corpus passes both (the mark/unmark
+    // balance).
+    let mut marked: HashSet<u64> = HashSet::new();
     // The pfn → zone map (the R record's satisfying zone — the zone
     // spans are disjoint; the pfn identifies the zone uniquely).
     let mut pfn_zone: HashMap<u64, usize> = HashMap::new();
@@ -439,7 +525,44 @@ fn run_scenario(sc: &Scenario) -> String {
         }
     }
 
-    for rq in &sc.reqs {
+    for rec in &sc.records {
+        let rq = match rec {
+            Record::Q(rq) => rq,
+            Record::W { pfn, order } => {
+                // The W record (M-B.12c — the runtime free).
+                let lru_marked = marked.remove(pfn);
+                // The W echo (the harness apply_w_record — the
+                // request line — pfn hex / order decimal).
+                out.push_str(&format!("W {pfn:x} {order}\n"));
+                model
+                    .free_page(*pfn, *order as u32, lru_marked)
+                    .unwrap_or_else(|e| {
+                        panic!("{}: W {pfn:#x} order {order}: {e:?}", sc.name)
+                    });
+                // The P record (the pcp pass-through structural
+                // check — count == 0 + lens_sum == 0 — the drain-1
+                // bound; the state-only fields' evolution — the
+                // M-B.12a §3.11 resolutions 2/3).
+                let p = model.pcp();
+                let lens_sum: usize = p.lens.iter().sum();
+                out.push_str(&format!(
+                    "P {} {} {} {} {}\n",
+                    p.count, lens_sum, p.free_count, p.flags, p.alloc_factor
+                ));
+                // The conservation (the allocated decrement — the
+                // return; the same invariant as the Q path).
+                sum_allocated -= 1u64 << order;
+                let listed = sum_listed(&model);
+                assert_eq!(
+                    listed + sum_allocated, pre_total,
+                    "{}: W conservation FAIL: {listed} + {sum_allocated} != {pre_total}",
+                    sc.name
+                );
+                dump_lists(&model, &mut out);
+                continue;
+            }
+        };
+
         // The X marks attached to this request (M-B.11d-c — stream
         // order: applied immediately before the allocation the marks
         // may feed — prep_move's num_movable reads them mid-claim).
@@ -451,6 +574,7 @@ fn run_scenario(sc: &Scenario) -> String {
             model
                 .mark_page_lru(pfn)
                 .unwrap_or_else(|e| panic!("{}: X mark {pfn:#x}: {e:?}", sc.name));
+            marked.insert(pfn);
         }
 
         let ac: AllocContext = model.prepare_alloc_context(rq.gfp as u32);
@@ -494,11 +618,15 @@ fn run_scenario(sc: &Scenario) -> String {
 
     // Trailing X marks (after the last Q — M-B.11d-c: the model's
     // checks still run; no observable dump effect — no prep_move
-    // follows).
+    // follows). The marked-set insert (the W records all processed —
+    // a trailing mark feeding a W would be caught by the harness's
+    // PageBuddy check against the freed page — design §3.11.2 point
+    // 4).
     for &pfn in &sc.post_marks {
         model
             .mark_page_lru(pfn)
             .unwrap_or_else(|e| panic!("{}: X mark {pfn:#x}: {e:?}", sc.name));
+        marked.insert(pfn);
     }
 
     out.push_str(&format!("T {}\n", pre_total));
@@ -513,7 +641,7 @@ fn scenario_corpus_differential_dump() {
     );
     let scenarios = parse_scenarios(path);
     assert!(!scenarios.is_empty(), "empty scenario corpus");
-    assert_eq!(scenarios.len(), 17, "corpus drift: expected 17 scenarios");
+    assert_eq!(scenarios.len(), 23, "corpus drift: expected 23 scenarios");
 
     let mut dump = String::new();
     for sc in &scenarios {
@@ -613,6 +741,44 @@ fn scenario_corpus_differential_dump() {
     // MOVED the block to U → the expand halves on the U lists (mt 0).
     assert!(d.contains("A alloc-syn-lru-alike-met\n"), "{d}");
     assert!(d.contains("R DMA 64\nF DMA 0 0 1 1 65\nF DMA 1 0 1 2 66\nT 4\n"), "{d}");
+    // M-B.12c — the W-record scenarios (the runtime free path; the
+    // hand derivations pinned in scenarios.txt — the dump above is
+    // the oracle-authoritative cross-check).
+    // B1: the D21 runtime-owner loop (Q → W → Q → W — the freed
+    // block returns to buddy and re-allocates; the P record's
+    // free_count 1 after BOTH Ws — the alloc-side rmqueue_pcplist
+    // `free_count >>= 1` (:3418 — MODELED in the M-B.12c update)
+    // halves between them: W1 += 1 → 1; Q2 >>= 1 → 0; W2 += 1 → 1).
+    assert!(d.contains("A alloc-syn-w-loop\nZ DMA 0 3ff\nF DMA 2 1 1 4 0\n"), "{d}");
+    assert!(d.contains("W 0 0\nP 0 0 1 0 0\nF DMA 2 0 1 4 0\n"), "{d}");
+    // B2: the buddy_merge_likely TRUE branch (the next-higher-order
+    // buddy @8 free → the TAIL insert — 20 (0x14) stays head, 0
+    // appended: "F DMA 2 0 2 8 14 0").
+    assert!(d.contains("A alloc-syn-w-tail\n"), "{d}");
+    assert!(d.contains("W 0 0\nP 0 0 1 0 0\nF DMA 2 0 2 8 14 0\n"), "{d}");
+    // B3 (control): the buddy_merge_likely FALSE branch (no o3 @8 —
+    // the HEAD insert — 0 precedes 20: "F DMA 2 0 2 8 0 14").
+    assert!(d.contains("A alloc-syn-w-head\n"), "{d}");
+    assert!(d.contains("W 0 0\nP 0 0 1 0 0\nF DMA 2 0 2 8 0 14\n"), "{d}");
+    // B4: the direct path (order 4 > 3 — the pcp gate false →
+    // split_large_buddy) — the P record ALL ZEROS (the direct path
+    // BYPASSES the pcp — no commit — free_count/flags/alloc_factor
+    // unchanged).
+    assert!(d.contains("A alloc-syn-w-direct\n"), "{d}");
+    assert!(d.contains("W 10 4\nP 0 0 0 0 0\nF DMA 4 0 1 16 10\n"), "{d}");
+    // B5: the LRU mark → Q → W flow (the prepare PG_lru clear + the
+    // model's conditional unmark — the wiring balance; the W's
+    // to_tail TRUE — the check 2 at o1 PageBuddy from Q1's expand).
+    assert!(d.contains("A alloc-syn-w-lru\n"), "{d}");
+    assert!(d.contains("W 0 0\nP 0 0 1 0 0\nF DMA 0 0 1 1 0\nF DMA 1 0 1 2 2\nT 4\n"), "{d}");
+    // B6: the high-order pcp frees (order 2 — the resolution-3
+    // bound: the second W's free_high TRUE → to_free = min(4, 32) =
+    // 4 — but the pcp->count == 0 break bounds the net effect to ONE
+    // page; the P free_count 4 → 8; the F HEAD insert "10 0" — 16
+    // precedes 0).
+    assert!(d.contains("A alloc-syn-w-highorder\n"), "{d}");
+    assert!(d.contains("W 0 2\nP 0 0 4 1 0\nF DMA 2 0 1 4 0\n"), "{d}");
+    assert!(d.contains("W 10 2\nP 0 0 8 1 0\nF DMA 2 0 2 8 10 0\nT 8\n"), "{d}");
 
     if let Ok(p) = env::var("FERRINUX_BUDDYALLOC_DUMP") {
         fs::write(&p, dump).unwrap_or_else(|e| panic!("write dump {}: {}", p, e));

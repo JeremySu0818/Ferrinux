@@ -34,6 +34,22 @@
 #   Q <order> <gfp> <flags>      allocation request (gfp/flags 0x-hex;
 #                                the runner decodes gfp via the frozen
 #                                gfp_migratetype/gfp_zone)
+#   W <pfn> <order>              runtime free record (M-B.12c — the
+#                                buddy model's free side; pfn/order
+#                                base 0 — the I/X convention). The
+#                                frozen chain: ___free_pages :5610
+#                                (put_page_testzero — the Q-success
+#                                set_page_refcounted :5563-5564 meets
+#                                it) → __free_frozen_pages :2976 →
+#                                the pcp commit/drain-1 OR the direct
+#                                path. STREAM ORDER: interleaved with
+#                                Q; W records do NOT receive X
+#                                attachment (the pending run stays
+#                                for the next Q). Loud checks
+#                                (harness): NOT Reserved + NOT
+#                                PageBuddy + NOT covered by a free
+#                                block (the model's FreeOnFreePage
+#                                symmetry).
 #
 # A scenario carries EITHER I records (synthetic) OR no I records
 # (layout-back — the boot free path runs, design §3.10 D22 family 1).
@@ -51,6 +67,15 @@
 #                                highest_zoneidx (gfp/flags bare hex)
 #   R <zonename|-> <pfn|->       the result: the satisfying zone + pfn
 #                                (hex), or "- -" for NULL
+#   W <pfn> <order>              the free echo (M-B.12c — pfn hex /
+#                                order decimal — after EVERY W)
+#   P <count> <lens_sum> <free_count> <flags> <alloc_factor>
+#                                the pcp state (M-B.12c — decimal —
+#                                after EVERY W — the pass-through
+#                                structural check: count == 0 +
+#                                lens_sum == 0 — the drain-1 bound;
+#                                the state-only fields' evolution —
+#                                the M-B.12a §3.11 resolutions 2/3)
 #   T <total>                    the pre-alloc total pages (decimal)
 #
 # Conservation (loud abort inside the oracle): Σ listed pages +
@@ -621,3 +646,266 @@ S alloc-syn-lru-alike-met alloc
 R 0x0 0x800000
 I 0 2 1 100
 Q 0 0x0 0x0
+
+# ---------------------------------------------------------------------
+# M-B.12c — the W-record scenarios (the runtime free path; design
+# §3.11.2). The grammar extension: `W <pfn> <order>` — the runtime
+# free record (stream-ordered, interleaved with Q). The new dump
+# record: `P <count> <lens_sum> <free_count> <flags> <alloc_factor>`
+# (decimal — after EVERY W — the pcp pass-through structural check:
+# count == 0 + lens_sum == 0 — the drain-1 bound; the state-only
+# fields' evolution pinned). The W echo: `W <pfn:hex> <order:dec>`.
+#
+# The refcount trajectory (the linchpin): the Q-success line mirrors
+# __alloc_pages_noprof :5563-5564 (set_page_refcounted → count 1);
+# the W record's put_page_testzero (the frozen ___free_pages —
+# mm.h:1848-1852) drops 1 → 0 → __free_frozen_pages (the full frozen
+# chain). The loud checks (harness): the pfn NOT Reserved + NOT
+# PageBuddy + NOT covered by a free block (the model's FreeOnFreePage
+# symmetry). The conservation backstop: Σ listed + Σ allocated ==
+# pre_total after EVERY W (the allocated decrement reflects the
+# return).
+#
+# The layout facts (the A1 precedent): R 0x0 0x400000 = 4MB = 1024
+# pages — all ZONE_DMA (span [0, 1024)); the memmap walk marks the
+# pageblocks 0/1 MOVABLE. The gfp decode: 0x8 = __GFP_MOVABLE →
+# gfp_migratetype MOVABLE(1) + gfp_zone ZONE_NORMAL(2 — the table
+# index 8 = ZONE_NORMAL — gfp.h:113); the walk visits DMA (0 ≤ 2).
+# The I-record heads get PageBuddy + buddy_order (apply_initial_lists
+# — the frozen set_buddy_order :727 + __add_to_free_list :807 +
+# account_freepages :789).
+# ---------------------------------------------------------------------
+
+# ---------------------------------------------------------------------
+# B1 — alloc-syn-w-loop: the D21 runtime-owner loop (Q → W → Q → W
+# over the synthetic state — the freed block returns to buddy and
+# re-allocates).
+#
+# I: <DMA 2 MOVABLE pfn 0> — one order-2 MOVABLE block at pfn 0
+# (pages 0-3). Initial: free_area[2][M] = [0]; vmstat 4. pre_total 4.
+#
+# Q 0 0x8: alloc o0 MOVABLE — the pcp pass-through (nr_pcp_alloc → 1)
+# → rmqueue_bulk → __rmqueue_smallest(0, M): o0/o1 M empty, o2 M =
+# [0] → HIT: page_del_and_expand(0, low=0, high=2, M): del 0 (the
+# PageBuddy clear :1778); expand: o1 = [2] HEAD (set_buddy_order),
+# o0 = [1] HEAD; account_freepages(-(4-3)) = -1 → vmstat 3. Return
+# 0. set_page_refcounted(0) → count 1. R: DMA 0. Σ listed 2+1 = 3;
+# Σ allocated 1; 3+1 = 4 ✓; vmstat 3 == 3 ✓.
+#
+# W 0 0: the loud checks pass (0 not Reserved; PageBuddy(0) cleared
+# by the alloc; free_block_covers(0): blocks 2 (o1 [2,4)) + 1 (o0
+# [1,2)) — 0 not covered). The W echo. ___free_pages(0, 0, FPI_NONE):
+# put_page_testzero(0): count 1 → 0 → true → __free_frozen_pages(0,
+# 0, FPI_NONE): pcp_allowed_order(0) → the pcp path; prepare (the
+# flags clear — none set; private = 0); mt = get_pfnblock_migratetype
+# (0) = pageblock 0 = MOVABLE (the memmap walk); the clamp (1 < 3 —
+# dead); free_frozen_page_commit: alloc_factor >>= 1 (0); PGFREE
+# vmstat (+1 — harness_vm_events_pgreed — recorded); pindex =
+# order_to_pindex(1, 0) = 1; list_add HEAD pcp->lists[1]; count += 1
+# → 1; free_high: order 0 → the else branch (PREV untouched);
+# free_count += 1 → 1; nr_pcp_high: clamp(0,0,0) = 0 → !high → 0;
+# count(1) < high(0)? no; nr_pcp_free: high(0) < batch(1) → 1; the
+# drain loop: batched = 1 → free_pcppages_bulk(DMA, 1, pcp, 1):
+# count = min(1,1) = 1; pindex = 0; RR: ++ → 1; lists[1] non-empty →
+# pi = 1; order = 1/3 = 0; nr_pages = 1; list_last_entry = page 0;
+# mt re-read = MOVABLE; list_del; count = 0; pcp->count = 0;
+# __free_one_page(0, 0, DMA, M, FPI_NONE): account_freepages(+1) →
+# vmstat 4; the merge: buddy 0^1 = 1 — PageBuddy(1) ✓ (the expand's
+# set_buddy_order) + order 0 ✓ + zone ✓ → del 1 from o0-M; combined
+# = 1 & 0 = 0; order 1; buddy 0^2 = 2 — PageBuddy(2) ✓ order 1 ✓ →
+# del 2 from o1-M; combined = 0; order 2; buddy 0^4 = 4 — fresh →
+# break; done_merging: set_buddy_order(0, 2) (PageBuddy set); to_tail
+# = buddy_merge_likely(0, 4, 2): order 2 < 9; higher = 4 & 0 = 0;
+# check 0^8 = 8 — fresh → false → HEAD insert free_area[2][M] = [0].
+# The P record: count 0, lens_sum 0, free_count 1, flags 0,
+# alloc_factor 0. R-conservation: Σ listed 4 + Σ allocated 0 = 4 ✓;
+# vmstat 4 == 4 ✓. F: o2 M = [0].
+#
+# Q 0 0x8 (re-alloc): the smallest-fit o2 M = [0] → HIT → expand →
+# o1 [2], o0 [1]; return 0; vmstat 4-1 = 3 ✓. R: DMA 0.
+#
+# W 0 0 (second): the same merge chain → o2 M = [0] (HEAD — the
+# to_tail check 8 — fresh). The P record: free_count 1+1 = 2.
+# Conservation: 4 + 0 = 4 ✓; vmstat 4 ✓.
+# ---------------------------------------------------------------------
+S alloc-syn-w-loop alloc
+R 0x0 0x400000
+I 0 2 1 0
+Q 0 0x8 0x0
+W 0 0
+Q 0 0x8 0x0
+W 0 0
+
+# ---------------------------------------------------------------------
+# B2 — alloc-syn-w-tail: the buddy_merge_likely TRUE branch (the
+# next-higher-order buddy free → the TAIL insert — the "less likely
+# to be used soon" path, page_alloc.c:893-900).
+#
+# I: <DMA 2 MOVABLE 0 20> — o2 M blocks @0 + @20 (the list [0, 20] —
+# head 0); <DMA 3 MOVABLE 8> — the o3 M block @8 (pages 8-15).
+# pre_total = 4 + 4 + 8 = 16; vmstat 16.
+#
+# Q 0 0x8: the smallest-fit o2 M head 0 → HIT: expand → o1 [2], o0
+# [1]; o2 M = [20]; return 0; vmstat 15. Σ listed 2+1+4+8 = 15; Σ
+# allocated 1; 15+1 = 16 ✓.
+#
+# W 0 0: the merge: buddy 1 (o0 [1] — PageBuddy ✓) → o1 @ 0; buddy 2
+# (o1 [2] — PageBuddy ✓) → o2 @ 0; buddy 4 — fresh → break. to_tail:
+# buddy_merge_likely(0, 4, 2): higher = 0; check 0^8 = 8 — PageBuddy
+# (the o3 @8 head — apply_initial_lists' set_buddy_order) ✓ order 3 ✓
+# → TRUE → the TAIL insert: free_area[2][M] = [20, 0] (20 stays
+# head — THE OBSERVABLE). The P record: free_count 1. Conservation:
+# Σ listed 4+4+8 = 16 + Σ allocated 0 = 16 ✓; vmstat 16 ✓.
+# F: o2 M = [20, 0]; o3 M = [8].
+# ---------------------------------------------------------------------
+S alloc-syn-w-tail alloc
+R 0x0 0x400000
+I 0 2 1 0 20
+I 0 3 1 8
+Q 0 0x8 0x0
+W 0 0
+
+# ---------------------------------------------------------------------
+# B3 — alloc-syn-w-head: the buddy_merge_likely FALSE branch (the
+# B2 CONTROL — identical state MINUS the o3 @8 seed → the check 8
+# finds nothing → FALSE → the HEAD insert: free_area[2][M] = [0, 20]
+# (0 precedes 20 — THE OBSERVABLE)).
+#
+# pre_total = 8; Q → 0 (o2 M = [20]); W 0 0 → the merge (1, 2) → o2
+# @ 0; to_tail: check 8 at o3 — EMPTY → FALSE → HEAD → [0, 20].
+# Conservation: Σ listed 8 + 0 = 8 ✓; vmstat 8 ✓.
+# ---------------------------------------------------------------------
+S alloc-syn-w-head alloc
+R 0x0 0x400000
+I 0 2 1 0 20
+Q 0 0x8 0x0
+W 0 0
+
+# ---------------------------------------------------------------------
+# B4 — alloc-syn-w-direct: the direct path (order > 3 — the pcp gate
+# false → __free_pages_ok → free_one_page → split_large_buddy).
+#
+# I: <DMA 4 MOVABLE 16> — the o4 M block @16 (pages 16-31). pre_total
+# 16; vmstat 16.
+#
+# Q 4 0x8: the alloc side's pcp_allowed_order(4) = false →
+# rmqueue_buddy → __rmqueue_smallest(4, M): o4 M = [16] → HIT:
+# page_del_and_expand(16, 4, 4): no expand; account_freepages(-16) →
+# vmstat 0. Return 16. Σ listed 0 + Σ allocated 16 = 16 ✓.
+#
+# W 16 4: the pcp_allowed_order(4) = false → the DIRECT path:
+# prepare (the flags clear; private = 0); split_large_buddy(16, 4):
+# end = 32; order 4 ≤ 9 → ONE piece: mt = pageblock 0 = MOVABLE;
+# __free_one_page(16, 4, M): account_freepages(+16) → vmstat 16;
+# buddy 16^16 = 32 — fresh → break; done: set_buddy_order(16, 4);
+# to_tail: buddy_merge_likely(16, 32, 4): higher = 32 & 16 = 16;
+# check 16^32 = 48 — fresh → false → HEAD insert free_area[4][M] =
+# [16]. THE P RECORD: the direct path BYPASSES the pcp (no commit) —
+# count 0, lens_sum 0, free_count 0 (UNCHANGED), flags 0,
+# alloc_factor 0. Conservation: Σ listed 16 + 0 = 16 ✓; vmstat 16 ✓.
+# ---------------------------------------------------------------------
+S alloc-syn-w-direct alloc
+R 0x0 0x400000
+I 0 4 1 16
+Q 4 0x8 0x0
+W 16 4
+
+# ---------------------------------------------------------------------
+# B5 — alloc-syn-w-lru: the LRU mark → Q → W flow (the prepare
+# PG_lru clear + the model's conditional unmark — the wiring balance;
+# design §3.11.2 point 4).
+#
+# I: <DMA 2 MOVABLE 0> — the o2 M block @0. pre_total 4; vmstat 4.
+#
+# Q1 0 0x8: alloc 0 (expand: o1 [2], o0 [1]); vmstat 3. Σ listed 3
+# + Σ allocated 1 = 4 ✓.
+#
+# X 0: the mark on pfn 0 (ATTACHES to the next Q — applied
+# immediately before Q2): the X checks pass (0 not Reserved;
+# PageBuddy(0) cleared by Q1's page_del_and_expand; not already
+# PageLRU — fresh) → SetPageLRU(0) (the harness flag; the model's
+# mark_page_lru — the counter pageblock 0 → 1).
+#
+# Q2 0 0x8: the dummy alloc — the smallest-fit o0 M = [1] → HIT:
+# page_del_and_expand(1, 0, 0): no expand; account_freepages(-1) →
+# vmstat 2. Return 1. Σ listed 2 (o1 [2]) + Σ allocated 2 = 4 ✓.
+#
+# W 0 0: the loud checks pass; put_page_testzero(0): count 1 → 0 →
+# __free_frozen_pages(0, 0, FPI_NONE): the pcp path; PREPARE: the
+# PAGE_FLAGS_CHECK_AT_PREP clear (⊇ PG_lru — page-flags.h:1186-1187)
+# CLEARS the mark (the harness flag; the model's lru_marked=true →
+# unmark_page_lru — the counter 1 → 0 — THE WIRING BALANCE); mt =
+# MOVABLE; the commit/drain-1 → __free_one_page(0, 0, M): account_
+# freepages(+1) → vmstat 3; buddy 1 — PageBuddy(1)? CLEARED by Q2's
+# alloc → false → break; done: set_buddy_order(0, 0); to_tail:
+# buddy_merge_likely(0, 1, 0): higher = 0; check 0^2 = 2 — PageBuddy
+# (the o1 @2 — Q1's expand) ✓ order 1 ✓ → TRUE → the TAIL insert
+# free_area[0][M] = [0]. The P record: free_count 1. Conservation:
+# Σ listed 1+2 = 3 + Σ allocated 0 = 3... hmm — pre_total 4: Σ
+# listed 3 + Σ allocated (1 from Q1 + 1 from Q2 - 1 from W = 1) = 4
+# ✓; vmstat 3 == 3 ✓.
+# ---------------------------------------------------------------------
+S alloc-syn-w-lru alloc
+R 0x0 0x400000
+I 0 2 1 0
+Q 0 0x8 0x0
+X 0
+Q 0 0x8 0x0
+W 0 0
+
+# ---------------------------------------------------------------------
+# B6 — alloc-syn-w-highorder: the high-order pcp frees (order 2 —
+# the free_high state + the drain-1 bound — M-B.12a §3.11 resolution
+# 3: to_free > 1 under free_high, but the pcp->count == 0 break
+# bounds the net effect to ONE page per record).
+#
+# I: <DMA 2 MOVABLE 0 16> — o2 M blocks @0 + @16. pre_total 8;
+# vmstat 8.
+#
+# Q1 2 0x8: the alloc o2 — the smallest-fit o2 M head 0 → HIT:
+# page_del_and_expand(0, 2, 2): no expand; account_freepages(-4) →
+# vmstat 4. Return 0. Σ listed 4 + Σ allocated 4 = 8 ✓.
+# Q2 2 0x8: alloc 16 (the head); vmstat 0. Σ listed 0 + Σ allocated
+# 8 = 8 ✓.
+#
+# W 0 2: the pcp path (order 2 ≤ 3): the commit: pindex =
+# order_to_pindex(1, 2) = 7; list_add HEAD lists[7]; count += 4 → 4;
+# free_high: order 2 ∈ 1..=3: free_count(0) >= batch(1) + high_min/2
+# (0) = 1? NO → false; flags |= PREV; free_count += 4 → 4; nr_pcp_
+# high → 0 (!high); nr_pcp_free: high(0) < batch(1) → 1; the drain:
+# batched = 1 → bulk(DMA, 1, pcp, 7): count = min(4, 1) = 1; pindex
+# = 6; RR: ++ → 7; lists[7] non-empty → pi = 7; order = 7/3 = 2;
+# nr_pages = 4; list_last_entry = page 0; mt = MOVABLE; list_del;
+# count = 1-4 = -3; pcp->count = 0; __free_one_page(0, 2, M):
+# account_freepages(+4) → vmstat 4; buddy 0^4 = 4 — fresh → break;
+# done: set_buddy_order(0, 2); to_tail: buddy_merge_likely(0, 4, 2):
+# higher = 0; check 0^8 = 8 — fresh → false → HEAD insert o2 M = [0].
+# The P record: count 0, lens_sum 0, free_count 4, flags 1 (PREV),
+# alloc_factor 0. Conservation: Σ listed 4 + Σ allocated 4 = 8 ✓;
+# vmstat 4 ✓.
+#
+# W 16 2: the commit: pindex = 7; count += 4 → 4; free_high: order 2:
+# free_count(4) >= 1 ✓ && PREV(set) ✓ && !FREE_HIGH_BATCH ✓ → TRUE;
+# flags |= PREV (already); free_count += 4 → 8; nr_pcp_free:
+# free_high → min(count 4, 1<<5 32) = 4 → to_free = 4; the drain
+# loop: to_free(4) > 0 && count(4) > 0: batched = min(4, 1) = 1 →
+# bulk(DMA, 1, pcp, 7): count = min(4, 1) = 1; RR finds lists[7]
+# (page 16); order = 2; nr_pages = 4; list_del; count = -3;
+# pcp->count = 0; __free_one_page(16, 2, M): account_freepages(+4) →
+# vmstat 8; buddy 16^4 = 20 — fresh → break; to_tail: buddy_merge_
+# likely(16, 20, 2): higher = 20 & 16 = 16; check 16^8 = 24 — fresh
+# → false → HEAD insert o2 M = [16, 0] (16 precedes 0). THEN:
+# to_free -= 1 → 3; to_free == 0? NO; pcp->count == 0? YES → BREAK
+# — THE RESOLUTION-3 BOUND (to_free was 4 — the net effect ONE page
+# per record — the free_high state-only landing). The P record:
+# count 0, lens_sum 0, free_count 8, flags 1, alloc_factor 0.
+# Conservation: Σ listed 4+4 = 8 + Σ allocated 0 = 8 ✓; vmstat 8 ✓.
+# F: o2 M = [16, 0].
+# ---------------------------------------------------------------------
+S alloc-syn-w-highorder alloc
+R 0x0 0x400000
+I 0 2 1 0 16
+Q 2 0x8 0x0
+Q 2 0x8 0x0
+W 0 2
+W 16 2
