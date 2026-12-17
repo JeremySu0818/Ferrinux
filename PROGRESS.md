@@ -847,8 +847,21 @@
     (calculate_sizes: common/no-sheaves/kmalloc-skip/hwcache-align/
     order3/rcu-freeptr/ctor-freeptr/allocflags/order-failure); 32/32
     slub tests; no_std build + clippy 0; buddy 118 + oracle 260/558
-    unaffected. NEXT within M-B.13b: the init chain kmem_cache_init +
-    the "SLUB:" line (the §3.12 decomposition).
+    unaffected.
+    M-B.13b "SLUB:" banner LANDED 2026-12-17 (src/init.rs): the
+    cache-line geometry (L1_CACHE_SHIFT 6 / L1_CACHE_BYTES 64 /
+    cache_line_size — the reference CONFIG_X86_L1_CACHE_SHIFT=6) + the
+    slub tunables (the reference-config defaults: slub_min_order 0 /
+    slub_max_order PAGE_ALLOC_COSTLY_ORDER 3 / slub_min_objects 0) +
+    the "SLUB:" banner (kmem_cache_init's pr_info — THE first
+    observable; write_slub_banner formats the message content; the
+    golden "[ 0.079371] SLUB: HWalign=64, Order=0-3, MinObjects=0,
+    CPUs=4, Nodes=1"). The pins I1-I3 (the cache-line/tunables + the
+    reference banner + the formatting generality); 35/35 slub tests;
+    no_std build + clippy 0; buddy 118 unaffected. NEXT within
+    M-B.13b: the init chain's cache-creation geometry
+    (calculate_alignment + create_boot_cache) — the cache creation's
+    sheaf/per-CPU parts are M-B.13c.
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -3467,6 +3480,25 @@ of size/config, hand-derivation-pinnable):
   ctor-freeptr/allocflags/order-failure); 32/32 slub tests (the
   hand-derivations all passed first-run); no_std build + clippy 0;
   buddy 118 + oracle buddy-alloc 260 / buddy-free 558 unaffected.
+- **The "SLUB:" banner + cache-line geometry (src/init.rs — M-B.13b
+   continued)**: `cache_line_size()` (include/linux/cache.h:104 —
+   L1_CACHE_BYTES; arch/x86/include/asm/cache.h:8-9 — L1_CACHE_SHIFT =
+   CONFIG_X86_L1_CACHE_SHIFT, the reference defconfig pins 6 → 64-byte
+   lines) + the slub tunables (the reference-config defaults:
+   `slub_min_order` 0 (slub.c:7662), `slub_max_order` =
+   PAGE_ALLOC_COSTLY_ORDER 3 (slub.c:7663-7664, SLUB_TINY unset),
+   `slub_min_objects` 0 (slub.c:7665)) + the "SLUB:" banner
+   (`kmem_cache_init`'s `pr_info` slub.c:8799-8802 — THE first
+   observable, the payload differential target). `write_slub_banner`
+   formats the message content (core::fmt::Write — no alloc; the
+   printk time prefix + log level + the console's CR-before-LF are the
+   payload/console layer's job, M-B.13e). The golden: "[ 0.079371]
+   SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=4, Nodes=1" (the
+   inputs: cache_line_size 64, slub_min/max_order 0/3, slub_min_objects
+   0, nr_cpu_ids 4 the harness smp=4, nr_node_ids 1 single node). The
+   pins I1-I3 (the cache-line/tunables + the reference banner + the
+   formatting generality); 35/35 slub tests (the hand-derivations
+   passed first-run); no_std build + clippy 0; buddy 118 unaffected.
 
 ## Blockers / risks
 
