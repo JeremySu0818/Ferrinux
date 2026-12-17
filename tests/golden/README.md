@@ -104,3 +104,24 @@ then copy log+meta here (and record the new conditions).
   Memory: totals identical 261620K/523764K/2096628K/4193780K; totals ==
   e820-derived physpages on BOTH sides of every capture). Reports:
   `docs/evidence/mb5c-memblock-20261217/meminfo-compare-m*.txt`.
+- `ferrinux-mb6c-comp-2048.log` (+ `.meta`) — **replacement-side**
+  capture, NOT a baseline reference (2026-12-17): M-B.6c compressed-layout
+  image (sha256 `e10d0a538ff0493feb2afa1e703399f5be4ee356e9c6791f52390fa296866ac0`,
+  record `rust/dist/build-record-mb6c.json`; stub at 0x100000 + piggy
+  payload, payload relinked at 0x1000000) under the **golden's exact
+  conditions**; verdict RAN-TO-END; strict **DIFF-PASS** — conditions
+  equivalence (7/7 meta fields), 9/9 e820 entries, 5/5 gaps, banner +
+  Command line + RAM-map + all 14 protocol lines byte-exact; stub
+  silence confirmed (zero extra lines). Report:
+  `docs/evidence/mb6-compressed-boot-20261217/boot-compare-report.txt`.
+- `ferrinux-mb6c-flag-2048.log` / `-m256` / `-m512` / `-m4096` (+ `.meta`) —
+  **replacement-side** differential captures, NOT baseline references
+  (2026-12-17): the same M-B.6c image at `-m 2048/256/512/4096` WITH the
+  `ferrinux.meminfo` flag; verdicts RAN-TO-END; content parity via
+  `tools/tests/check_meminfo.py`: **DIFF-PASS ×4** (RAMDISK content
+  identical incl. per-config placement; format identical; totals
+  identical 2096628K/261620K/523764K/4193780K == e820-derived physpages
+  on BOTH sides of every capture; replacement av+res==total invariant
+  holds, reserved 140K). The compressed layout preserves every M-B.5c
+  content result. Reports:
+  `docs/evidence/mb6-compressed-boot-20261217/meminfo-compare-m*.txt`.

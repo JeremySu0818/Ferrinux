@@ -184,9 +184,19 @@ splits this layer as asm interface code + `-m16` C logic. Decision:
   pure-Rust decompressor implemented + differentially tested; boot
   integration deferred to the image milestone (after M-B.5) with the
   deviation remaining explicit until then. Recorded in status-map.
+  — **RESOLVED 2026-12-17 (M-B.6)**: boot integration landed; the
+  compressed layout (stub + piggy, payload relinked at 0x1000000) is
+  the xtask DEFAULT; the uncompressed layout remains buildable
+  (`--layout uncompressed`) for the regression differential. Design +
+  verification: `docs/design/x86-compressed-boot.md`,
+  `docs/evidence/mb6-compressed-boot-20261217/`.
 - **Non-relocatable** first slice (`relocatable_kernel=0`, canonical load
   addresses) — KASLR/relocatability is a later milestone (baseline defconfig
-  has both; deviation tracked).
+  has both; deviation tracked). The M-B.1 fixed-0x100000 payload address
+  aspect is **RESOLVED for the compressed layout** (M-B.6: payload linked
+  at the baseline `pref_address` 0x1000000 — the !RELOCATABLE fixed-
+  destination shape, head_64.S:314-322); `relocatable_kernel=0` itself
+  remains (KASLR not modeled — later milestone).
 - **BIOS/QEMU path only** first; EFI stub/handover, kexec, PVH, SEV/TDX,
   disk-boot sector code, video modes = tracked later milestones (full
   baseline scope retained in status-map).

@@ -315,6 +315,7 @@ differential). Sub-unit names M-B.6a/b/c (§3).
 ## 3. Sub-unit decomposition
 
 - **M-B.6a — design note** (this document): commit.
+  — **ACHIEVED 2026-12-17** (`c2db774`).
 - **M-B.6b — implementation**: stub crate + piggy generation + payload
   relink (PAYLOAD_BASE) + xtask compressed assembly/header patching +
   layout flag + ABI asserts parameterized. Host tests: (1) image-level
@@ -324,9 +325,29 @@ differential). Sub-unit names M-B.6a/b/c (§3).
   output_len = trailing u32); (3) INIT_SIZE formula unit test vs the
   reference arithmetic (§1.3: 46,231,552); (4) header assembly asserts
   (field-by-field vs §1.3/D8); (5) uncompressed layout regression build.
+  — **ACHIEVED 2026-12-17** (`f3bb585`, smoke-verified): stub crate
+  `rust/decompress-boot/` (standalone); piggy gen; gzip -n -f -9;
+  payload relink via `--defsym` (link.ld base-relative 0x200 anchor
+  bug found+fixed); `--layout` flag; INIT_SIZE formula + 4 unit tests
+  (reference arithmetic exact); record-JSON generator defect found+fixed
+  (pre-mb6b records invalid — frozen). Smoke: uncompressed regression
+  strict DIFF-PASS; compressed strict DIFF-PASS + stub silence;
+  compressed flagged content DIFF-PASS; round-trip byte-exact per build.
 - **M-B.6c — verification**: boot evidence per §4; captures into
   tests/golden + docs/evidence/mb6-compressed-boot-20261217/; design/
   status/ledger updates; commit.
+  — **ACHIEVED 2026-12-17**: image `e10d0a53…6ac0`
+  (`build-record-mb6c.json`); 5 boots all RAN-TO-END; strict protocol
+  compare DIFF-PASS (conditions 7/7, e820 9/9 + gaps 5/5, all 14
+  protocol lines byte-exact, stub silence confirmed); gated content
+  parity DIFF-PASS ×4 (256/512/2048/4096; totals == e820-derived
+  physpages both sides; av+res==total invariant holds). Evidence:
+  `docs/evidence/mb6-compressed-boot-20261217/`; goldens
+  `tests/golden/ferrinux-mb6c-*`. Close-out defect recorded (meta
+  naming `<tag>.log.meta` vs `${C%.log}.meta` — first formal compare
+  ran check [1] skipped; re-run corrected). Not claimed: non-QEMU
+  loaders; cross-build byte-identical images (banner timestamp
+  normalized by policy).
 
 ## 4. Verification strategy
 
