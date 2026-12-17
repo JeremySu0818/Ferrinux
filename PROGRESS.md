@@ -1068,8 +1068,24 @@
     point — the payload stack measurement is M-B.13e). no_std + clippy
     0; buddy 118 + oracle 260/558; payload unchanged → boot matrix
     N/A.
-    NEXT: M-B.13d — the SLUB oracle differential (the design §3.12
-    roadmap — the reference-binary consumption-profile comparison).
+    M-B.13d ORACLE-DIFFERENTIAL DESIGN ANALYSIS LANDED 2026-12-17
+    (design §3.14): the M-B.11b/c-c + M-B.12c C-oracle pattern applied
+    to the slab era — the frozen SLUB fragments (~55-65 functions — the
+    buddy scale) extracted verbatim + the host harness + the shared
+    scenario corpus + the Rust mirror dump + the byte-diff. The CRUX
+    decisions resolved: the buddy-backend = a deterministic FIFO stub
+    aligned with the seed corpus (the buddy fidelity covered by the
+    buddy oracle + the c.1-c.4 pins; the SLUB oracle focuses on the
+    slab logic; the pfn sequence aligns → the object addresses align);
+    the coupling stubs (struct-slab pfn table / per-cpu single-BSP /
+    outcome-inert locks / list.h / vmstat / gfp / the dead config
+    paths via the IS_ENABLED pin set); the dump record families (K/L/
+    N/H/R/O/V/Q). Decomposition: d.1 (the harness infrastructure +
+    the init-chain consumption-profile family — the anchor), d.2 (the
+    alloc/free families), d.3 (the stress + edge corpus). The harness
+    BUILD PENDING (d.1 — the next dependency-ready task).
+    NEXT: M-B.13d.1 — the oracle harness infrastructure + the
+    init-chain family (design §3.14 d.1).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -4351,6 +4367,27 @@ of size/config, hand-derivation-pinnable):
    recorded). no_std build + clippy 0; buddy 118 + oracle buddy-alloc
    260 / buddy-free 558 unaffected; payload unchanged → boot matrix
    N/A.
+- **M-B.13d — the SLUB oracle differential: DESIGN ANALYSIS (design
+   §3.14)**: the M-B.11b/c-c + M-B.12c C-oracle pattern applied to the
+   slab era. LANDED (design §3.14 — the analysis; the harness build
+   pending): the differential surface (the slab-allocator observable
+   state — the registry/slab-table/node-lists/sheaf-pool/barns/op
+   results + the init consumption profile); the fragment inventory
+   (~55-65 functions — the geometry/init/slab-core/alloc/free groups —
+   the buddy scale); the coupling/stub strategy (struct-slab pfn table /
+   per-cpu single-BSP / outcome-inert locks / list.h / vmstat / gfp /
+   the dead config paths via the IS_ENABLED pin set — the provenance
+   discipline); THE CRUX buddy-backend decision (a deterministic FIFO
+   stub aligned with the seed corpus — the buddy fidelity covered by
+   the buddy oracle + the c.1-c.4 pins; the SLUB oracle focuses on the
+   slab logic; the pfn sequence aligns → the object addresses align);
+   the scenario corpus (the S/B/C/I/A/F/X record grammar); the dump
+   format (the K/L/N/H/R/O/V/Q record families — byte-comparable); the
+   decomposition (d.1 the harness infrastructure + the init-chain
+   consumption-profile family — the anchor; d.2 the alloc/free
+   families; d.3 the stress + edge corpus); the 10 open items (resolve
+   per subunit — recorded, NOT user questions). The harness BUILD is
+   the next dependency-ready task (d.1).
 
 ## Blockers / risks
 

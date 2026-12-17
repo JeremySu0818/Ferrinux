@@ -2716,6 +2716,188 @@ pattern). The full object-flow reconstruction from the frozen baseline
     single-node no-op, recorded; (xiv) early_kmem_cache_node_alloc
     full body (7852+) — c.4.
 
+### 3.14 M-B.13d — the SLUB oracle differential: design analysis (2026-12-17)
+
+**Status: analysis LANDED 2026-12-17; the harness build PENDING (the
+decomposition below — d.1/d.2/d.3).**
+
+The M-B.11b/c-c + M-B.12c C-oracle pattern applied to the slab era:
+the frozen SLUB code extracted verbatim (anchor + brace-balance, the
+provenance discipline — `out/provenance.json`: the anchor / the line
+range / the sha256 / the IS_ENABLED set pinned against the reference
+`.config`) compiled as a host harness, run over a SHARED scenario
+corpus; the Rust SLUB mirror (`rust/slub/` — the c.1-c.4 model) runs
+the SAME corpus; the two dumps byte-diffed (identical = DIFF-PASS).
+The buddy oracle verifies the page allocator; THIS verifies the slab
+allocator's observable behavior against the frozen original (AGENTS.md:
+the original defines the specification; the differential is the
+resolution mechanism — the oracle is test-only tooling, never enters
+the kernel build).
+
+1. **The differential surface (what is compared)**: the slab-allocator
+   observable state after each scenario operation — the cache registry
+   (the geometry: the name/size/flags/align/oo/min/capacity/min_partial),
+   the slab table (the base pfn / the order / the objects / the inuse /
+   the on_partial / the cache_id / the freelist head + the chain), the
+   node partial lists, the sheaf pool (the slot / the size / the
+   capacity / the objects) + the per-CPU main/spare, the barns, and
+   the allocation/free operation results (the returned object
+   addresses; the free-path accounting). The init-chain consumption
+   profile (the §3.13 ic6 equivalent — the buddy blocks, the slab
+   inuse, the sheaf/barn counts, the vmstat) is the anchor family.
+
+2. **The fragment inventory (~55-65 functions — the buddy scale)**:
+   grouped by path (the dependency order — C requires the definition
+   before the use):
+   - GEOMETRY/HELPERS: calculate_alignment, calculate_sizes,
+     calculate_sheaf_capacity, calculate_min_partial, oo_make/
+     oo_objects/oo_order, the kmalloc bucket tables (kmalloc_info /
+     the size index — slab_common.c), gfp primitives (gfp_zone /
+     gfp_migratetype), the list primitives.
+   - INIT CHAIN: kmem_cache_init, create_boot_cache, bootstrap,
+     bootstrap_cache_sheaves, bootstrap_kmalloc_sheaves,
+     early_kmem_cache_node_alloc, init_kmem_cache_nodes,
+     init_kmem_cache_node, do_kmem_cache_create, create_kmalloc_caches,
+     new_kmalloc_cache, create_kmalloc_cache, init_percpu_sheaves.
+   - SLAB CORE: allocate_slab, alloc_slab_page (:3339-3364 — the
+     buddy-backend call site — see §4 below), new_slab,
+     alloc_from_new_slab, build_slab_freelist, init_slab_obj_iter /
+     next_slab_obj, __add_partial / add_partial / remove_partial /
+     get_first_partial, inc_slabs_node / dec_slabs_node.
+   - ALLOC PATH: kmem_cache_alloc(_node), slab_alloc_node,
+     alloc_from_pcs, __pcs_replace_empty_main, ___slab_alloc,
+     get_from_partial / get_from_partial_node / get_partial_node /
+     get_partial_node_bulk, refill_sheaf / refill_objects /
+     __refill_objects_node, __alloc_empty_sheaf / alloc_empty_sheaf /
+     free_empty_sheaf, the barn ops (get/put_empty/full,
+     replace_empty/full).
+   - FREE PATH: kmem_cache_free, slab_free, free_to_pcs,
+     can_free_to_pcs, __pcs_replace_full_main, __pcs_install_empty_
+     sheaf, __slab_free, __slab_try_return_freelist,
+     build_detached_freelist, the flush family (__sheaf_flush_main_
+     batch / sheaf_flush_main / sheaf_try_flush_main).
+   The extraction asserts the occurrence counts + the IS_ENABLED set
+   (the generator's loud-failure discipline — the buddy precedent).
+
+3. **The coupling / stub strategy (the harness provisions what the
+   frozen fragments expect)**:
+   - `struct slab` / `struct page`: the harness models the slab state
+     (the pfn-keyed slab table — the mirror's SlabTable counterpart in
+     C) + the page metadata the fragments touch (__SetPageSlab /
+     page_slab / page_is_pfmemalloc / slab_set_pfmemalloc — stubbed to
+     the harness's model).
+   - per-CPU: `per_cpu_ptr` / `this_cpu_ptr` / the per-CPU sheaf area
+     — stubbed single-CPU (BSP_CPU 0 — the slice's single-threaded
+     convention; the mirror's BSP_CPU ≡). The possible-CPU count = 4
+     (the sheaf bootstrap allocates 4 per cache — the init
+     consumption).
+   - Spinlocks / local locks: `spinlock_t` / `spin_lock_irqsave` /
+     `local_trylock` — stubbed (single-threaded → outcome-inert — the
+     mirror's recorded convention; the trylock-failure branches dead).
+   - `list_head`: INIT_LIST_HEAD / list_add / list_add_tail /
+     list_for_each_entry(_safe) / list_del — the kernel list.h
+     semantics (extracted or equivalent macros — the buddy precedent).
+   - vmstat: account_slab / unaccount_slab (the per-CPU + the node
+     vmstat) — stubbed to the harness's vmstat model (the mirror's
+     SlabVmstat counterpart).
+   - gfp: the gfp_mask / the __GFP_* bits / the gfp_allowed_mask /
+     the gfp_zone decode — the harness's gfp model (the mirror's
+     gfp.rs counterpart).
+   - The dead config paths (SLUB_DEBUG / SLAB_OBJ_EXT / MEMCG /
+     KASAN / KFENCE / codetag / FREELIST_HARDENED / FREELIST_RANDOM /
+     SLUB_STATS / HARDENED_USERCOPY / SLAB_BUCKETS / memcg-kmem) —
+     the IS_ENABLED macros set to the reference `.config` values (the
+     provenance discipline pins them; the buddy oracle precedent) →
+     the frozen `#ifdef`/`IS_ENABLED` branches compile out (the
+     fragments carry the config-off shape — verified by the IS_ENABLED
+     pin set).
+
+4. **The buddy-backend decision (THE CRUX)**: `alloc_slab_page`
+   (:3339-3364) calls the buddy via `alloc_frozen_pages_nolock` /
+   `alloc_frozen_pages` / `__alloc_frozen_pages` (the allow_spin /
+   node branches). DECISION: a **deterministic FIFO stub** aligned
+   with the seed corpus — NOT the frozen buddy chain extraction. The
+   rationale: (i) the buddy interaction's fidelity is ALREADY covered
+   by the buddy oracle (buddy-alloc/buddy-free — the W-record chain +
+   the conservation invariants) + the c.1-c.4 pins (the seeded-model
+   interaction); (ii) the SLUB oracle's focus is the SLUB LOGIC (the
+   slab/sheaf/barn state machine), for which the buddy backend is an
+   opaque page source; (iii) the seed corpus specifies the block
+   layout (the exact orders — as the mirror's tests seed: the o0/o1
+   blocks at the chronological pfns) + the stub serves them in the
+   SAME list-head (chronological) order as the Rust model's
+   `get_page_from_freelist` → so the pfn sequence (hence the object
+   addresses — `object_address(base_pfn, stride, idx)`) ALIGNS between
+   the oracle and the mirror. The stub = a per-(zone, order, mt) FIFO
+   queue over the seeded pfns (the model's `push_tail`/list-head
+   discipline). OPEN (refine in d.1 if the dump alignment fails): the
+   split/coalesce paths — the SLUB scenarios seed the EXACT orders
+   SLUB requests (no splitting) → the FIFO suffices; any order-fallback
+   (the min-order retry — `allocate_slab`'s ORDER_FALLBACK) gets a
+   matching stub branch.
+
+5. **The scenario corpus (the shared grammar — oracle_main.c
+   authoritative)**: the record families (the buddy grammar precedent —
+   `scenarios.txt`): `S <name> <family>` (the scenario start + the
+   family tag); `B <pfn> <order> <mt>` (the buddy seed block — the
+   layout input); `C <name> <size> <flags> <align>` (the cache
+   creation — the KMEM_CACHE/create_boot_cache surface); `I` (the
+   init-chain invocation — the kmem_cache_init family); `A <cache>
+   <count>` (the allocation — kmem_cache_alloc/_bulk); `F <cache>
+   <obj|count>` (the free — kmem_cache_free/_bulk); `X` (the sheaf/
+   barn observation points). The INIT family is the anchor (the
+   consumption profile — the ic6 equivalent); the A/F families exercise
+   the object flow (the c.2/c.3 paths); the corpus discipline: the
+   seeds lie within the zone extent + the orders match the cache
+   geometries (the loud-failure on a mismatch — the buddy precedent).
+
+6. **The dump format (the record families — byte-comparable)**: the
+   per-operation state records — `K` (the cache registry row), `L`
+   (the slab row: pfn/order/objects/inuse/on_partial/cache_id/freelist
+   head), `N` (the node partial list), `H` (the sheaf pool row + the
+   per-CPU main/spare), `R` (the barn row), `O` (the operation result
+   — the object address / the free accounting), `V` (the vmstat), `Q`
+   (the init consumption summary — the buddy counts / the slab counts /
+   the sheaf/barn counts). The dump is deterministic (the fixed
+   scenario order + the single-threaded state); the byte-diff is the
+   gate (any mismatch = FAIL — the raw dumps + provenance kept for
+   evidence — the buddy precedent).
+
+7. **The decomposition (each = one commit — the M-B.11d-d pattern)**:
+   - **d.1 — the harness infrastructure + the init-chain family**:
+     generate_oracle.py (the SLUB_FUNCTIONS inventory + the provenance +
+     the IS_ENABLED pin) + oracle_main.c (the macro/struct-slab/
+     per-cpu/lock/list/vmstat/gfp stubs + the FIFO buddy backend + the
+     scenario runner + the dump framework) + the INIT scenario family
+     (the consumption profile — the ic6-equivalent differential) + the
+     Rust mirror dump emission (the harness) + run.sh + the first
+     DIFF-PASS. THE anchor unit (the highest-value surface).
+   - **d.2 — the alloc/free families**: the A/F scenario families (the
+     object-flow differential — the c.2/c.3 paths: the sheaf fast/slow,
+     the replace, the flush, the barn) + the corpus expansion.
+   - **d.3 — the stress + the edge corpus**: the multi-cache / the
+     order-fallback / the partial-list / the sheaf-capacity edge
+     scenarios + the conservation invariants (the post-every-operation
+     checks — the buddy-alloc precedent) + the final full-corpus
+     DIFF-PASS.
+
+8. **The open items (resolve per subunit — recorded, NOT user
+   questions)**: (i) the exact SLUB_FUNCTIONS inventory + the
+   occurrence selections (the anchor uniqueness — d.1); (ii) the
+   struct-slab memory model (the pfn-keyed table — d.1); (iii) the
+   FIFO buddy stub's order-fallback branch (the ORDER_FALLBACK
+   alignment — d.1); (iv) the dump record grammar finalization (d.1);
+   (v) the scenario corpus grammar finalization (d.1/d.2); (vi) the
+   IS_ENABLED pin set vs the reference .config (d.1 — the provenance);
+   (vii) the Rust mirror dump emission surface (the harness — d.1);
+   (viii) the object-address alignment verification (the pfn sequence
+   — the seed corpus + the stub — d.1); (ix) the bulk-family corpus
+   (the deferred M-B.13f bulk APIs — d.2 gates on the bulk family
+   landing — recorded: the bulk family is DEFERRED at src/free.rs, so
+   the d.2 bulk scenarios follow M-B.13f or are scoped to the landed
+   single-object paths); (x) the vmstat/meminfo observability —
+   M-B.13e (the payload layer — not the oracle).
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)
