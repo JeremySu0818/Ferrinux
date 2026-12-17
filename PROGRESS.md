@@ -1826,11 +1826,28 @@
     CHOSEN (the fastpath covers single-threaded early boot).
     CONSEQUENCE: the spinlock crate is "fastpath complete (increment
     1); slowpath blocked on per-cpu (increment 2)".
-    NEXT: the per-cpu allocator (the key prerequisite — it unblocks the
-    slowpath + the vmalloc_init vbq + SMP; a major slice: pcpu_embed_
-    first_chunk + per_cpu_ptr/this_cpu_ptr + the per-cpu offsets, over
-    the M-B.15 sizing analysis). The percpu boot WINDOW remains
-    deferred (design §3.18 — image-specific).
+    **M-B.18a (the per-cpu allocator slice scoping note) LANDED
+    2026-12-17 (docs/design/percpu-slice.md — a NEW design note)**:
+    the per-cpu ALLOCATOR MECHANISM slice (mm/percpu.c 3397 LOC —
+    pcpu_embed_first_chunk + the per-cpu access + the offsets), the SMP/
+    per-cpu prerequisite for the qspinlock slowpath (qnodes) +
+    vmalloc_init vbq + SMP. DISTINCT from the M-B.15 percpu WINDOW
+    (§3.18 — the boot print, image-specific, deferred): §3.18 covered
+    the SIZING; this slice the ALLOCATOR. Foundation: the M-B.15 §3.18
+    sizing (unit_size 524288, the unit-offset formula percpu.c:2650).
+    The access mechanism verified (percpu.c:112-150 — __addr_to_pcpu_ptr
+    /__pcpu_ptr_to_addr/pcpu_unit_offsets). FIRST SUB-UNIT direction:
+    the per-cpu LAYOUT/OFFSET computation (the unit offsets from the
+    M-B.15 sizing — bounded + testable vs the golden sizing figures
+    53/s176920/r8192/d31976/u524288). The full allocator internals
+    (pcpu_embed_first_chunk, chunk/slot management) are LATER sub-units
+    (the 3397-LOC structure needs study — open item (i)). DECOMPOSITION
+    (provisional): M-B.18a (this) → M-B.18b (the layout/offset
+    computation) → M-B.18c+ (allocator internals).
+    NEXT: M-B.18b — the per-cpu layout/offset computation (the first
+    sub-unit; a new crate rust/percpu + host tests vs the M-B.15 §3.18
+    sizing figures). The percpu boot WINDOW remains deferred (design
+    §3.18 — image-specific).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
