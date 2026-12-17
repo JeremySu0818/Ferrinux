@@ -318,7 +318,14 @@ splits this layer as asm interface code + `-m16` C logic. Decision:
     Environment-gated differential test reports explicit SKIP (never a
     silent pass) when the reference tree is absent.
 - **M-B.5** handoff bridge: page tables/GDT/IDT/early allocator → memory
-  slice (PLAN Phase 3.1).
+  slice (PLAN Phase 3.1). — **Design note WRITTEN 2026-12-17**:
+  `docs/design/x86-memory-slice.md` (baseline dependency analysis with
+  line-verified citations; sub-units M-B.5a e820 processing / M-B.5b
+  sentinel sanitize rebuild / M-B.5c reservation model + "Memory:"
+  accounting / M-B.5d IDT bridge decision-record; dual-oracle
+  verification strategy incl. frozen-baseline C oracle harness).
+  Tracked deviations #1 (sentinel fail-loud) and #2 (raw e820 print) are
+  scheduled for resolution by M-B.5b/M-B.5a respectively.
 
 ## Identity / build-metadata decisions (recorded 2026-12-17, M-B.3)
 
