@@ -1598,8 +1598,22 @@
     The rustdoc gate: the f.4a/f.4b doc brackets fixed (the remaining
     7 unresolved-link warnings pre-existing). M-B.13f.4 COMPLETE
     (f.4a/f.4b/f.4c).
-    NEXT: M-B.13f — the remaining open items: (v) the
-    KMEM_CACHE_USERCOPY (hardened-usercopy — the usersize unmergeable
+    **M-B.13f open item (v) RESOLVED 2026-12-17 — the
+    KMEM_CACHE_USERCOPY reachability record** (design §3.16; the
+    line-verified mechanism inventory; the mirror reductions already
+    recorded at boot.rs:113/cache.rs:122/create.rs:13): KMEM_CACHE_
+    USERCOPY (slab.h:506-512 — args.useroffset/usersize) → the
+    unmergeable branches DEAD (slab_args_unmergeable slab_common.c:
+    185 — HARDENED_USERCOPY unset; slab_unmergeable :164 — compiled
+    out) + the fail-closed zeroing (:369-374 — usersize = useroffset =
+    0; s->usersize slub.c:8832 stores 0). The mirror's KmemCacheArgs
+    carries no useroffset/usersize (the zeroing guarantees the
+    observability-equivalence). The consumer (the usercopy whitelist
+    enforcement) implements the reach when HARDENED_USERCOPY lands.
+    (iii) LANDED f.4a; (iv) LANDED f.4c. ALL §3.16 open items
+    RESOLVED — M-B.13f COMPLETE.
+    NEXT: the M-B.13 close-out — the f-family evidence summary
+    (design §3.16 + this ledger) + the phase-3.2 resume state.
     branch; HARDENED_USERCOPY off in the reference config — the
     reachability record) — design §3.16; then the f-family close-out.
     — open item (iv) resolved) — design §3.16.

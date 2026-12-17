@@ -3153,6 +3153,28 @@ d.2 bulk scenarios — deferred at d.2, open item ix — land with f.4);
 slice inventory — the slice's reach); (v) the KMEM_CACHE_USERCOPY
 (hardened-usercopy — the usersize unmergeable branch).
 
+**The open items (v) RESOLVED 2026-12-17 — the KMEM_CACHE_USERCOPY
+reachability record** (the line-verified mechanism inventory; the
+mirror reductions already recorded at [`crate::boot`]/[`crate::cache`]/
+[`crate::create`]): `KMEM_CACHE_USERCOPY(struct, flags, field)`
+(slab.h:506-512 — the legacy wrapper's usercopy whitelist:
+`args.useroffset = offsetof(field)`, `args.usersize =
+sizeof_field`) → the unmergeable branches: `slab_args_unmergeable`
+(slab_common.c:177-192 — `IS_ENABLED(CONFIG_HARDENED_USERCOPY) &&
+args->usersize` — DEAD: HARDENED_USERCOPY unset) + `slab_unmergeable`
+(:155-175 — the `s->usersize` check under `#ifdef
+CONFIG_HARDENED_USERCOPY` — compiled out) + the fail-closed zeroing
+(`do_kmem_cache_create` :369-374 — `!IS_ENABLED(CONFIG_HARDENED_USERCOPY)`
+→ `args->usersize = args->useroffset = 0` — the usersize never reaches
+the cache: `s->usersize = args->usersize` (slub.c:8832) stores 0). The
+mirror's `KmemCacheArgs` carries no useroffset/usersize (the zeroing
+guarantees the observability-equivalence — the caches merge as usual).
+The consumer (the usercopy whitelist enforcement at copy_to/from_user —
+the HARDENED_USERCOPY unit) implements the reach when that subsystem
+lands; the reference config keeps it off. (iii) LANDED f.4a (the vb1/
+vb2/vb3 bulk corpus); (iv) LANDED f.4c (the line-verified inventory —
+above).
+
 **M-B.13f.2b — the create-path oracle differential (the concrete plan,
 scoped 2026-12-17)**. The harness (tools/oracle/slub-init/) extension:
 
