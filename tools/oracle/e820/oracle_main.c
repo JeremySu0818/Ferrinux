@@ -22,6 +22,21 @@
  *    global store after the call.
  *  - rangeadd: reset table; each A line via e820__range_add (global
  *    wrapper -> pr_err captured on table-full).
+ *  - updaterange (M-B.5c): table = E lines, nr = N (or len(E)); each U
+ *    line via e820__range_update (GLOBAL wrapper — the same entry point
+ *    trim_bios_range calls); R = sum of the returned updated-byte
+ *    counts (decimal).
+ *  - removerange (M-B.5c): table = E lines, nr = N; each D line via
+ *    e820__range_remove (global wrapper, void); R: done.
+ *  - trim (M-B.5c): table = E lines, nr = N; the REAL trim_bios_range()
+ *    composition from setup.c:753-774 (page-0 RAM->RESERVED + BIOS-range
+ *    removal + re-sanitize); R: done.
+ *
+ * Corpus discipline (trim kinds): keep table headroom (cap 320) — the
+ * __e820__range_add table-full pr_err path is not exercised by these
+ * kinds (rust/e820/src/trim.rs documents the same invariant; a
+ * table-full scenario would diverge by construction and the differential
+ * would catch it).
  */
 
 #include <errno.h>
@@ -95,6 +110,32 @@ static void oracle_pr_err(const char *fmt, ...)
 #define pr_err oracle_pr_err
 #define pr_info(...) do { } while (0) /* not used by extracted set */
 #define pr_cont(...)  do { } while (0)
+
+/* printk stub (M-B.5c trim extension): the extracted
+ * __e820__range_update/e820__range_remove emit KERN_DEBUG traces
+ * (e820.c:488, :563) that are NOT part of the observable table state
+ * under test, and the Rust side does not implement them either — the
+ * pr_err capture above (table-full messages) remains the only captured
+ * text. Test-only stub. */
+#define KERN_DEBUG ""
+#define printk(...) do { } while (0)
+
+/* max/min for the extracted fragments (e820.c:520-521, :592-593 use
+ * max()/min() on u64 operands; the kernel's type-safe versions differ
+ * only in compile-time checking — runtime semantics identical). */
+#define max(a, b) ((a) > (b) ? (a) : (b))
+#define min(a, b) ((a) < (b) ? (a) : (b))
+
+/* Constants used by the extracted trim_bios_range (setup.c:753-775):
+ * BIOS_BEGIN/BIOS_END (arch/x86/include/asm/e820/types.h:96-97);
+ * PAGE_SIZE — x86 PAGE_SHIFT comes from CONFIG_PAGE_SHIFT
+ * (include/vdso/page.h:13; arch/Kconfig:1393); the reference defconfig
+ * build sets CONFIG_PAGE_SHIFT=12 (builds/defconfig-20261217T021654Z/
+ * .config:872 + include/generated/autoconf.h:21). Same values as
+ * rust/e820/src/trim.rs (each pinned to its own citation). */
+#define BIOS_BEGIN		0x000a0000
+#define BIOS_END		0x00100000
+#define PAGE_SIZE		(1UL << 12)
 
 /* ------------------------------------------------------------------ */
 /* Minimal baseline types (values verified against the frozen tree).   */
@@ -183,12 +224,29 @@ static struct mini_boot_params boot_params;
 /* Scenario corpus parsing (grammar: scenarios.txt header).            */
 /* ------------------------------------------------------------------ */
 
-enum kind { KIND_APPEND, KIND_UPDATE, KIND_SETUP, KIND_RANGEADD };
+enum kind {
+	KIND_APPEND,
+	KIND_UPDATE,
+	KIND_SETUP,
+	KIND_RANGEADD,
+	KIND_UPDATERANGE,
+	KIND_REMOVERANGE,
+	KIND_TRIM,
+};
 
 struct entry {
 	uint64_t addr;
 	uint64_t size;
 	uint32_t type;
+};
+
+/* One trim-kind operation (M-B.5c): U = range_update(start, size, t1,
+ * t2); D = range_remove(start, size, t1). */
+struct trim_op {
+	uint64_t start;
+	uint64_t size;
+	uint64_t t1;
+	uint64_t t2;
 };
 
 struct scenario {
@@ -198,6 +256,8 @@ struct scenario {
 	size_t n_entries;
 	struct entry adds[512];
 	size_t n_adds;
+	struct trim_op ops[256];
+	size_t n_ops;
 	int have_nr;
 	uint32_t nr;
 	uint32_t alt_mem_k;
@@ -237,7 +297,7 @@ static void parse_scenarios(const char *path)
 		exit(1);
 	}
 	while (fgets(line, sizeof(line), f)) {
-		char kw[16], a[128], b[128], c[128];
+		char kw[16], a[128], b[128], c[128], d[128];
 		lineno++;
 
 		/* trim + skip comments/blanks */
@@ -247,7 +307,8 @@ static void parse_scenarios(const char *path)
 		if (*p == '#' || *p == '\n' || *p == '\r' || *p == '\0')
 			continue;
 
-		if (sscanf(p, "%15s %127s %127s %127s", kw, a, b, c) < 1)
+		d[0] = '\0';
+		if (sscanf(p, "%15s %127s %127s %127s %127s", kw, a, b, c, d) < 1)
 			continue;
 
 		if (!strcmp(kw, "S")) {
@@ -265,6 +326,12 @@ static void parse_scenarios(const char *path)
 				cur->kind = KIND_SETUP;
 			else if (!strcmp(b, "rangeadd"))
 				cur->kind = KIND_RANGEADD;
+			else if (!strcmp(b, "updaterange"))
+				cur->kind = KIND_UPDATERANGE;
+			else if (!strcmp(b, "removerange"))
+				cur->kind = KIND_REMOVERANGE;
+			else if (!strcmp(b, "trim"))
+				cur->kind = KIND_TRIM;
 			else {
 				fprintf(stderr, "ORACLE: line %d: bad kind %s\n",
 					lineno, b);
@@ -290,6 +357,28 @@ static void parse_scenarios(const char *path)
 					abort();
 				cur->adds[cur->n_adds++] = e;
 			}
+		} else if (!strcmp(kw, "U") || !strcmp(kw, "D")) {
+			struct trim_op op = { 0 };
+			if (!cur) {
+				fprintf(stderr, "ORACLE: %s before S\n", kw);
+				abort();
+			}
+			if (cur->n_ops >= 256) {
+				fprintf(stderr, "ORACLE: ops capacity\n");
+				abort();
+			}
+			op.start = parse_num(a);
+			op.size = parse_num(b);
+			op.t1 = parse_num(c);
+			if (kw[0] == 'U') {
+				if (d[0] == '\0') {
+					fprintf(stderr,
+						"ORACLE: U needs 4 operands\n");
+					abort();
+				}
+				op.t2 = parse_num(d);
+			}
+			cur->ops[cur->n_ops++] = op;
 		} else if (!strcmp(kw, "N")) {
 			cur->have_nr = 1;
 			cur->nr = (uint32_t)parse_num(a);
@@ -402,6 +491,56 @@ static void run_scenario(struct scenario *sc)
 			e820__range_add(sc->adds[i].addr, sc->adds[i].size,
 					sc->adds[i].type);
 		}
+		snprintf(rtoken, sizeof(rtoken), "done");
+		nr_out = e820_table_store.nr_entries;
+		break;
+	}
+	case KIND_UPDATERANGE: {
+		for (size_t i = 0; i < sc->n_entries; i++) {
+			e820_table_store.entries[i].addr = sc->entries[i].addr;
+			e820_table_store.entries[i].size = sc->entries[i].size;
+			e820_table_store.entries[i].type =
+				sc->entries[i].type;
+		}
+		e820_table_store.nr_entries = boot_nr;
+		uint64_t total = 0;
+		for (size_t i = 0; i < sc->n_ops; i++)
+			total += e820__range_update(sc->ops[i].start,
+						    sc->ops[i].size,
+					    (enum e820_type)sc->ops[i].t1,
+					    (enum e820_type)sc->ops[i].t2);
+		snprintf(rtoken, sizeof(rtoken), "%llu",
+			 (unsigned long long)total);
+		nr_out = e820_table_store.nr_entries;
+		break;
+	}
+	case KIND_REMOVERANGE: {
+		for (size_t i = 0; i < sc->n_entries; i++) {
+			e820_table_store.entries[i].addr = sc->entries[i].addr;
+			e820_table_store.entries[i].size = sc->entries[i].size;
+			e820_table_store.entries[i].type =
+				sc->entries[i].type;
+		}
+		e820_table_store.nr_entries = boot_nr;
+		for (size_t i = 0; i < sc->n_ops; i++)
+			e820__range_remove(sc->ops[i].start, sc->ops[i].size,
+					  (enum e820_type)sc->ops[i].t1);
+		snprintf(rtoken, sizeof(rtoken), "done");
+		nr_out = e820_table_store.nr_entries;
+		break;
+	}
+	case KIND_TRIM: {
+		for (size_t i = 0; i < sc->n_entries; i++) {
+			e820_table_store.entries[i].addr = sc->entries[i].addr;
+			e820_table_store.entries[i].size = sc->entries[i].size;
+			e820_table_store.entries[i].type =
+				sc->entries[i].type;
+		}
+		e820_table_store.nr_entries = boot_nr;
+		/* The REAL composed trim_bios_range (setup.c:753-774):
+		 * page-0 RAM->RESERVED + BIOS-range removal + re-sanitize,
+		 * against the global e820_table the harness wires up. */
+		trim_bios_range();
 		snprintf(rtoken, sizeof(rtoken), "done");
 		nr_out = e820_table_store.nr_entries;
 		break;

@@ -415,9 +415,10 @@ identical; totals identical 261620K/523764K/2096628K/4193780K; totals ==
 e820-derived physpages on BOTH sides of every capture). Image
 `7837d37b…973b`. Pre-buddy model divergences recorded (§3.5): golden
 available+reserved ≠ total by 3284-4452K (buddy overhead); section
-figures image-specific; trim primitives have NO C-oracle leg yet (oracle
-extension recorded as future work). Evidence:
-`docs/evidence/mb5c-memblock-20261217/`.
+figures image-specific; trim primitives' C-oracle leg LANDED
+2026-12-17 post-close-out (tools/oracle/e820/ extension — DIFF-PASS,
+928 dump lines / 53 scenarios; `docs/evidence/mb5c-trim-oracle-20261217/`).
+Evidence: `docs/evidence/mb5c-memblock-20261217/`.
 - Region-list model mirroring the memblock operations this flow uses
   (`memblock_add`, `memblock_reserve`, `memblock_phys_free`, allocation
   queries) over sorted ranges — a faithful subset, NOT full memblock
@@ -471,8 +472,13 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   absence (M-B.5d/Phase 3.2); buddy/zones/page-tables absence (Phase 3.1+
   subsequent units); NUMA single-node reduction; section-size figures
   image-specific (§3.4 caveat); boot-path sentinel differential unverified
-  (custom loader needed); e820 trim primitives (range_update/range_remove/
-  trim_bios_range) carry unit tests + boot-derived golden checks only —
-  C-oracle extension of tools/oracle/e820/ recorded as future work
-  (M-B.5c close-out); brk/setup_data/bios/snb reservations not modeled
-  (M-B.5c, §3.5); initrd relocate branch not modeled (M-B.5c, §3.5).
+  (custom loader needed); brk/setup_data/bios/snb reservations not modeled
+  (M-B.5c, §3.5); initrd relocate branch not modeled (M-B.5c, §3.5);
+  table-full drops DURING trim operations not corpus-exercised (headroom
+  discipline; the table-full path itself is covered by the M-B.5a
+  rangeadd scenarios).
+- LANDED post-M-B.5c (2026-12-17): e820 trim primitives C-oracle leg —
+  tools/oracle/e820/ extension (real frozen range_update/range_remove/
+  trim_bios_range fragments from e820.c + setup.c), DIFF-PASS 928 dump
+  lines / 53 scenarios; evidence
+  `docs/evidence/mb5c-trim-oracle-20261217/`.

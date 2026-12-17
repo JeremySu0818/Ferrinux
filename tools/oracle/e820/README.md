@@ -1,8 +1,9 @@
-# M-B.5a e820 oracle differential — 2026-12-17
+# M-B.5a e820 oracle differential — 2026-12-17 (extended M-B.5c)
 
-Evidence for the e820 processing crate (`rust/e820/`, M-B.5a): the
-**C-oracle differential** leg of the dual-oracle verification strategy
-(design note `docs/design/x86-memory-slice.md` §4/§5).
+Evidence for the e820 processing crate (`rust/e820/`, M-B.5a) and the
+M-B.5c trim primitives: the **C-oracle differential** leg of the
+dual-oracle verification strategy (design note
+`docs/design/x86-memory-slice.md` §4/§5/§6).
 
 ## What this directory is
 
@@ -16,9 +17,18 @@ Evidence for the e820 processing crate (`rust/e820/`, M-B.5a): the
    `cpcompare` (:309-324), `e820_type_mergeable` (:329-342),
    `e820__update_table` (:344-442), `append_e820_table` (:449-473),
    `e820__memory_setup_default` (:1234-1265), plus the `change_member`
-   struct + `__initdata` statics block (:297-307). Every fragment is
-   recorded in `out/provenance.json` (source line range + sha256 of the
-   extracted text). The tree is never modified; extraction reads only.
+   struct + `__initdata` statics block (:297-307).
+   **M-B.5c extension**: `e820_print_type` (:190-203),
+   `__e820__range_update` (:475-541 — two-line signature, `pre_lines=1`
+   with a loud declaration-continuation guard), `e820__range_update`
+   wrapper (:543-546), `e820__range_remove` (:555-608), and
+   `trim_bios_range` (**setup.c:753-774** — a second source file;
+   per-item `"source"` provenance). The preamble provides `<limits.h>`
+   (ULLONG_MAX; real kernel chain linux/kernel.h → limits.h — the
+   includer supplies the environment, bootparam-oracle pattern). Every
+   fragment is recorded in `out/provenance.json` (source file + line
+   range + anchor + sha256 of the extracted text). The tree is never
+   modified; extraction reads only.
 2. **Compile** — the UNMODIFIED frozen `lib/sort.c` + the generated
    fragments + `oracle_main.c` (scenario runner) against minimal stub
    headers (`stub/linux/{types,export,sort,sched}.h`; the sort-callback
@@ -28,24 +38,39 @@ Evidence for the e820 processing crate (`rust/e820/`, M-B.5a): the
    LP64-equivalent on host but glibc's format checker complains; the
    extracted code is unmodified.
 3. **Run both sides over the SAME corpus** — `scenarios.txt` (37
-   scenarios) is shared: the oracle (real baseline C + real lib/sort.c)
-   and the Rust tests (`rust/e820/tests/e820_tests.rs`, via
-   `FERRINUX_E820_DUMP`) each emit a canonical dump.
+   scenarios; **53 after the M-B.5c trim extension**: +16 updaterange/
+   removerange/trim scenarios — golden page-0 trim, BIOS-as-RAM, all
+   update/remove branches, sequential multi-ops, overflow clamp, filter
+   semantics; corpus discipline documented in the header) is shared: the
+   oracle (real baseline C + real lib/sort.c) and the Rust tests
+   (`rust/e820/tests/e820_tests.rs`, via `FERRINUX_E820_DUMP`) each emit
+   a canonical dump.
 4. **Diff** — `out/oracle-dump.txt` vs `out/rust-dump.txt`.
 
-## Verdict of the recorded run
+## Verdict of the recorded runs
 
-**DIFF-PASS: 842 dump lines identical** (all 37 scenarios): append
-(ok/ENOENT/EINVAL classes + captured pr_err table-full messages), update
-(done/skipped + sanitized tables), setup (who labels BIOS-e820/BIOS-88/
-BIOS-e801 + full pipeline), rangeadd (table-full drops + message
-formatting). Scenario coverage: QEMU real map (identity sanitize),
-unsorted maps, overlaps (all type pairs, three-way max-wins, full
-coverage), adjacent merges + PRAM/SOFT_RESERVED no-merge, zero-size
-entries, 64-bit overflow (append -EINVAL partial / update skip),
-same-address change-point ties (cpcompare end>start ordering),
-bounds-break truncation (320-entry staircase), table-full message
-widths (1..16 digits), fallback comparison combinations, nr overrides.
+- **M-B.5a (original)**: **DIFF-PASS: 842 dump lines identical** (all 37
+  scenarios): append (ok/ENOENT/EINVAL classes + captured pr_err
+  table-full messages), update (done/skipped + sanitized tables), setup
+  (who labels BIOS-e820/BIOS-88/BIOS-e801 + full pipeline), rangeadd
+  (table-full drops + message formatting). Scenario coverage: QEMU real
+  map (identity sanitize), unsorted maps, overlaps (all type pairs,
+  three-way max-wins, full coverage), adjacent merges + PRAM/SOFT_
+  RESERVED no-merge, zero-size entries, 64-bit overflow (append -EINVAL
+  partial / update skip), same-address change-point ties (cpcompare
+  end>start ordering), bounds-break truncation (320-entry staircase),
+  table-full message widths (1..16 digits), fallback comparison
+  combinations, nr overrides.
+- **M-B.5c (trim extension)**: **DIFF-PASS: 928 dump lines identical
+  (53 scenarios)** — the REAL frozen `e820.c` trim fragments + the REAL
+  `setup.c` `trim_bios_range` composition vs the Rust mirror
+  (`rust/e820/src/trim.rs`). Empirically validates the append-during-
+  iteration equivalence argument (appended portions re-visited but
+  always skipped). Evidence:
+  `docs/evidence/mb5c-trim-oracle-20261217/` (run log + both dumps +
+  provenance). Harness stubs added with this extension (printk/KERN_DEBUG
+  no-op, max/min, BIOS_BEGIN/BIOS_END/PAGE_SIZE with citations) are
+  documented inline in `oracle_main.c`.
 
 ## Finding recorded during this unit: glibc-vs-kernel printf divergence
 
@@ -78,6 +103,10 @@ side, not the Rust side:
   integration + golden capture comparison (M-B.3 protocol regression
   gate) — see `docs/evidence/` for the M-B.5a boot evidence.
 - Multi-config memory-map variation (`-m` runs) — design note §5.3;
-  scheduled with the M-B.5 series evidence.
+  LANDED with M-B.5a/5c evidence (256/512/2048/4096 captures in
+  `tests/golden/` + `docs/evidence/mb5c-memblock-20261217/`).
 - The sanitize_boot_params differential (M-B.5b, real
-  `bootparam_utils.h` as oracle) — next sub-unit.
+  `bootparam_utils.h` as oracle) — landed in `tools/oracle/bootparam/`.
+- Table-full drops DURING trim operations — corpus discipline documented
+  in `scenarios.txt` (headroom kept; the table-full path itself is
+  covered by the M-B.5a `rangeadd` scenarios).

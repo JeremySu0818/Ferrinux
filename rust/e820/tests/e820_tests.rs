@@ -26,6 +26,9 @@ enum Kind {
     Update,
     Setup,
     RangeAdd,
+    UpdateRange,
+    RemoveRange,
+    Trim,
 }
 
 #[derive(Clone, Copy)]
@@ -35,11 +38,23 @@ struct Entry {
     r#type: u32,
 }
 
+/// One trim-kind operation (M-B.5c): U = range_update(start, size, t1,
+/// t2); D = range_remove(start, size, t1). Mirrors the oracle's
+/// `struct trim_op` (tools/oracle/e820/oracle_main.c).
+#[derive(Clone, Copy)]
+struct TrimOp {
+    start: u64,
+    size: u64,
+    t1: u64,
+    t2: u64,
+}
+
 struct Scenario {
     name: String,
     kind: Kind,
     entries: Vec<Entry>,
     adds: Vec<Entry>,
+    ops: Vec<TrimOp>,
     nr_override: Option<u32>,
     alt_mem_k: u32,
     ext_mem_k: u16,
@@ -76,6 +91,9 @@ fn parse_scenarios(path: &str) -> Vec<Scenario> {
                     "update" => Kind::Update,
                     "setup" => Kind::Setup,
                     "rangeadd" => Kind::RangeAdd,
+                    "updaterange" => Kind::UpdateRange,
+                    "removerange" => Kind::RemoveRange,
+                    "trim" => Kind::Trim,
                     other => panic!("line {}: unknown kind {}", lineno + 1, other),
                 };
                 assert!(it.next().is_none(), "line {}: trailing tokens", lineno + 1);
@@ -84,6 +102,7 @@ fn parse_scenarios(path: &str) -> Vec<Scenario> {
                     kind,
                     entries: Vec::new(),
                     adds: Vec::new(),
+                    ops: Vec::new(),
                     nr_override: None,
                     alt_mem_k: 0,
                     ext_mem_k: 0,
@@ -102,6 +121,19 @@ fn parse_scenarios(path: &str) -> Vec<Scenario> {
                 } else {
                     sc.adds.push(e);
                 }
+            }
+            "U" | "D" => {
+                let sc = cur.as_mut().expect("U/D before S");
+                let start = parse_num(it.next().expect("start"));
+                let size = parse_num(it.next().expect("size"));
+                let t1 = parse_num(it.next().expect("t1"));
+                if kw == "U" {
+                    let t2 = parse_num(it.next().expect("new_type"));
+                    sc.ops.push(TrimOp { start, size, t1, t2 });
+                } else {
+                    sc.ops.push(TrimOp { start, size, t1, t2: 0 });
+                }
+                assert!(it.next().is_none(), "line {}: trailing tokens", lineno + 1);
             }
             "N" => {
                 let sc = cur.as_mut().expect("N before S");
@@ -261,6 +293,46 @@ fn run_scenario(sc: &Scenario, scratch: &mut UpdateScratch) -> String {
                 out.push_str(&format!("M {}:{}\n", msgs.len(), hexbytes(&msgs)));
             }
         }
+        // M-B.5c trim kinds: table = E lines, input nr = N (same setup as
+        // Kind::Update), then the trim primitive(s). The oracle side runs
+        // the SAME operations through the frozen e820.c/setup.c fragments
+        // (global-wrapper entry points — semantics header in
+        // scenarios.txt).
+        Kind::UpdateRange | Kind::RemoveRange | Kind::Trim => {
+            let input_nr = sc.nr_override.unwrap_or(sc.entries.len() as u32);
+            for (i, e) in sc.entries.iter().enumerate() {
+                table[i] = E820Entry { addr: e.addr, size: e.size, r#type: e.r#type };
+            }
+            nr = input_nr;
+            match sc.kind {
+                Kind::UpdateRange => {
+                    // R = sum of the returned updated-byte counts (the
+                    // oracle dumps the same sum from e820__range_update).
+                    let mut total = 0u64;
+                    for op in &sc.ops {
+                        total += range_update(
+                            &mut table,
+                            &mut nr,
+                            op.start,
+                            op.size,
+                            op.t1 as E820Type,
+                            op.t2 as E820Type,
+                        );
+                    }
+                    out.push_str(&format!("R {}\n", total));
+                }
+                Kind::RemoveRange => {
+                    for op in &sc.ops {
+                        range_remove(&mut table, &mut nr, op.start, op.size, op.t1 as E820Type);
+                    }
+                    out.push_str("R done\n");
+                }
+                _ => {
+                    trim_bios_range(&mut table, &mut nr, scratch);
+                    out.push_str("R done\n");
+                }
+            }
+        }
     }
 
     out.push_str(&format!("N {}\n", nr));
@@ -306,6 +378,26 @@ fn scenario_corpus_differential_dump() {
         d.lines().filter(|l| l.starts_with("E ")).count(),
         9,
         "qemu map must stay 9 entries: {}",
+        d
+    );
+
+    // M-B.5c: the golden page-0 trim must flip page 0 to RESERVED and
+    // shrink the low RAM region to [0x1000, 0x9fc00) (boot-captured
+    // fact: downstream physpages 524157; trim_tests.rs cross-checks the
+    // page math).
+    let trim_golden = scenarios
+        .iter()
+        .find(|s| s.name == "trim-golden-page0")
+        .expect("trim-golden-page0 scenario");
+    let d = run_scenario(trim_golden, &mut UpdateScratch::new());
+    assert!(
+        d.contains(&format!("E {} {} 2\n", 0u64, 0x1000u64)),
+        "page-0 RESERVED missing: {}",
+        d
+    );
+    assert!(
+        d.contains(&format!("E {} {} 1\n", 0x1000u64, 0x9fc00u64 - 0x1000u64)),
+        "low RAM [0x1000, 0x9fc00) missing: {}",
         d
     );
 
