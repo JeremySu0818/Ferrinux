@@ -211,6 +211,7 @@ typedef struct { unsigned long v; } freeptr_t;
 #define _enabled_CONFIG_SLAB_BUCKETS   0
 #define _enabled_CONFIG_SLAB_OBJ_EXT   0
 #define _enabled_CONFIG_SLUB_TINY      0
+#define _enabled_CONFIG_SLAB_FREELIST_HARDENED 0
 #define _enabled_CONFIG_ZONE_DMA       1
 #define _enabled_CONFIG_SLUB_DEBUG     1
 #define _enabled_CONFIG_NUMA           1
@@ -1279,6 +1280,17 @@ static inline struct slab *harness_virt_to_slab(const void *addr)
 	return harness_slab_table[(a - harness_window_base) >> PAGE_SHIFT];
 }
 
+/* slab.h:208 — virt_to_slab: the frozen name (the fragments' call
+ * form) → the harness window inverse. */
+#define virt_to_slab(x) harness_virt_to_slab(x)
+
+/* forward declarations — the frozen definitions (the generated
+ * fragments: kfree slub.c:6869 / kmem_cache_free slub.c:6704) come
+ * later (the include at the tail); the harness transcriptions
+ * (free_empty_sheaf / free_kmem_cache_nodes) call them. */
+void kfree(const void *object);
+void kmem_cache_free(struct kmem_cache *s, void *x);
+
 /* virt_to_page/page_to_nid/compound_order — the __free_slab +
  * alloc_from_pcs node-check surface (the pfn-table inverses). */
 static inline struct page *virt_to_page(const void *addr)
@@ -1469,14 +1481,11 @@ static inline gfp_t kmalloc_fix_flags(gfp_t flags)
 	return flags & ~(__force gfp_t)GFP_SLAB_BUG_MASK;
 }
 
-/* kfree — the heap model for the d.1 window (RECORD: sheaf memory now
- * comes from the kmalloc charging → the real kfree is the slab free
- * path (virt_to_slab → slab_free) — the d.2 free family replaces this
- * stub; d.1 never frees (the no-free window — ic6)). */
-void kfree(void *p)
-{
-	free(p);
-}
+/* kfree — the d.1 heap-model stub RETIRED: the frozen kfree
+ * (slub.c:6869 — the virt_to_page/page_slab → slab_free chain) is
+ * extracted by the generator (the d.2 free family; the harness's
+ * free_large_kmalloc stub covers the non-slab branch — unreachable
+ * in the corpus: every kfree'd object is a slab object). */
 
 /* ---- the struct copies (slub.c:223-236 verbatim) + enum track_item
  * (slub.c:338) — needed by the forward declarations below. ---- */
@@ -1572,17 +1581,11 @@ void *__kmalloc_large_node_noprof(size_t size, gfp_t flags, int node)
 	abort();
 }
 
-/* slub.c:2903 — the bulk free (DEFERRED M-B.13f per design §3.14 open
- * item (ix); sheaf_flush_unused's refill-failure path never fires in
- * d.1 — the corpus seeds suffice). */
-static void __kmem_cache_free_bulk(struct kmem_cache *s, size_t size,
-				   void **p)
-{
-	(void)s; (void)size; (void)p;
-	fprintf(stderr,
-		"FATAL: __kmem_cache_free_bulk reached (bulk deferred)\n");
-	abort();
-}
+/* slub.c:2903 — __kmem_cache_free_bulk: the d.1 fail-loud stub
+ * RETIRED — the frozen body (slub.c:7312 — the detached-freelist
+ * loop → __slab_free) is extracted by the generator (the d.2 free
+ * family; the flush path (__sheaf_flush_main_batch :2939 +
+ * sheaf_flush_unused :2991) calls it). */
 
 /* ---- the reduction stubs (each cites the config-off/reduction) ---- */
 
@@ -1657,6 +1660,108 @@ static inline void alloc_tag_restore(struct alloc_tag *tag,
 {
 	(void)tag; (void)old;
 }
+
+/* ---- the d.2 free-family stubs (each cites the config-off /
+ *      corpus-unreachable reduction — the batch-3 pattern). ---- */
+
+/* slub.c:2903 — PCS_BATCH_MAX (verbatim; __sheaf_flush_main_batch's
+ * batch bound). */
+#define PCS_BATCH_MAX	32U
+
+/* slub.c:2895-2901 — struct detached_freelist (verbatim — the
+ * build_detached_freelist/__kmem_cache_free_bulk carrier). */
+struct detached_freelist {
+	struct slab *slab;
+	void *tail;
+	void *freelist;
+	int cnt;
+	struct kmem_cache *s;
+};
+
+/* uapi/asm-generic/errno.h — E2BIG (__pcs_replace_full_main's
+ * barn_replace_full_sheaf failure shape). */
+#define E2BIG 7
+
+/* kfence.h — KFENCE off → kfence_free false (the frozen: the kfence
+ * free check; the reduction stub — the batch-3 KFENCE precedent). */
+static inline bool kfence_free(const void *addr) { (void)addr; return false; }
+
+/* slub.c:2668-2710 — slab_free_hook: the reduction stub. The frozen
+ * body: kmemleak_free_recursive/kmsan_slab_free/debug_check_no_locks_
+ * freed/debug_check_no_obj_freed/__kcsan_check_access (kmemleak/KMSAN/
+ * LOCKDEP/KCSAN off — no-ops) + kfence_free (off → false) +
+ * kasan_slab_pre_free (off → false) + the SLUB_RCU_DEBUG block
+ * (unset) → the function ALWAYS returns true (the recorded reduction
+ * — the batch-3 KASAN/KFENCE precedent). */
+static inline bool slab_free_hook(struct kmem_cache *s, void *x, bool init,
+				  bool after_rcu_delay)
+{
+	(void)s; (void)x; (void)init; (void)after_rcu_delay;
+	return true;
+}
+
+/* slub.c:2533-2549 — memcg_slab_free_hook: MEMCG off → no-op (the
+ * frozen: the memcg charge/obj-ext hook; the batch-3 MEMCG precedent). */
+static inline void memcg_slab_free_hook(struct kmem_cache *s,
+		struct slab *slab, void **p, int objects)
+{
+	(void)s; (void)slab; (void)p; (void)objects;
+}
+
+/* slub.c:2456-2462 — alloc_tagging_slab_free_hook: PROFILING off →
+ * no-op (the frozen: the alloc_tag restore hook). */
+static inline void alloc_tagging_slab_free_hook(struct kmem_cache *s,
+		struct slab *slab, void **p, int objects)
+{
+	(void)s; (void)slab; (void)p; (void)objects;
+}
+
+/* slub.c:6674 — warn_free_bad_obj: FAIL-LOUD (the frozen: the debug
+ * leak warning; corpus-UNREACHABLE — kmem_cache_free's gate is
+ * IS_ENABLED(SLAB_FREELIST_HARDENED)=0 || kmem_cache_debug_flags(s,
+ * SLAB_CONSISTENCY_CHECKS)==0 (no slub_debug= on the corpus) → the
+ * condition never fires). */
+static void warn_free_bad_obj(struct kmem_cache *s, void *obj)
+{
+	(void)s; (void)obj;
+	fprintf(stderr,
+		"FATAL: warn_free_bad_obj reached (debug gate dead)\n");
+	abort();
+}
+
+/* slub.c:6818 — free_large_kmalloc: FAIL-LOUD (the frozen: the large
+ * kmalloc free — OUT of the sheaf-charging scope; corpus-UNREACHABLE:
+ * every kfree'd object is a slab object — the page_slab non-NULL
+ * branch; the __kmalloc_large family's batch-3 citation). */
+static void free_large_kmalloc(struct page *page, void *object)
+{
+	(void)page; (void)object;
+	fprintf(stderr,
+		"FATAL: free_large_kmalloc reached (large kmalloc dead)\n");
+	abort();
+}
+
+/* slab.h node state — N_NORMAL_MEMORY (the token only: the frozen
+ * node_state(numa_node, N_NORMAL_MEMORY) gate in can_free_to_pcs). */
+#define N_NORMAL_MEMORY 0ul
+
+/* can_free_to_pcs's remote-node gate: FAIL-LOUD (the frozen: the
+ * memoryless-node check; corpus-UNREACHABLE — the single-node corpus:
+ * slab_nid(slab) == numa_node_id() == 0 → the `likely` branch taken,
+ * the node_state gate never reached). */
+static inline int node_state(int node, unsigned long state)
+{
+	(void)node; (void)state;
+	fprintf(stderr,
+		"FATAL: node_state reached (single-node corpus)\n");
+	abort();
+}
+
+/* tracepoints — the trace_kmem_cache_free (slub.c:6723) / trace_kfree
+ * (slub.c:6876) no-ops (the batch-3 trace precedent). */
+#define trace_kmem_cache_free(addr, x, s) do { } while (0)
+#define trace_kfree(addr, x) do { } while (0)
+
 /* slab.h:903-914 — INIT_ON_ALLOC_DEFAULT_ON off → the __GFP_ZERO tail
  * (the sheaf zeroing — the mirror's zero-by-construction). */
 static inline bool slab_want_init_on_alloc(gfp_t flags, struct kmem_cache *c)
@@ -1774,6 +1879,9 @@ static inline struct page *slab_page(const struct slab *slab)
 
 /* slab.h:271 — ZERO_SIZE_PTR. */
 #define ZERO_SIZE_PTR ((void *)16)
+/* slab.h:273-274 — ZERO_OR_NULL_PTR (verbatim — kfree's entry gate). */
+#define ZERO_OR_NULL_PTR(x) ((unsigned long)(x) <= \
+				(unsigned long)ZERO_SIZE_PTR)
 
 /* slub.c:418-419 — the barn limits. */
 #define MAX_FULL_SHEAVES 10
@@ -2577,15 +2685,11 @@ struct kmem_cache *kmem_cache_create(const char *name, size_t size,
 
 /* ---- the __kmem_cache_release family (transcriptions) ---- */
 
-/* kmem_cache_free — the heap model (RECORD: the kmalloc/alloc charging
- * refinement replaces the heap stubs; create_cache (slab_common.c:231)
- * is not in the d.1 extraction set — the init chain uses
- * bootstrap/create_boot_cache). */
-void kmem_cache_free(struct kmem_cache *s, void *objp)
-{
-	(void)s;
-	free(objp);
-}
+/* kmem_cache_free — the d.1 heap-model stub RETIRED: the frozen body
+ * (slub.c:6704 — virt_to_slab → slab_free; the debug gate compiles
+ * out: SLAB_FREELIST_HARDENED unset + no slub_debug flags →
+ * kmem_cache_debug_flags(s, SLAB_CONSISTENCY_CHECKS) == 0) is
+ * extracted by the generator (the d.2 free family). */
 
 /* nodemask.h:513 for_each_node → N_POSSIBLE; the harness possible =
  * {0} = [0, nr_node_ids). */

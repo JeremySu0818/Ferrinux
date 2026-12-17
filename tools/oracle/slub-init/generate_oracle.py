@@ -365,6 +365,20 @@ FUNCTIONS = [
     ("__slab_try_return_freelist",
      "__slab_try_return_freelist(struct kmem_cache *s,",
      0, SLUB_C, 0),
+    # --- the detached-freelist core (the bulk-free machinery — d.2).
+    #     build_detached_freelist first (__kmem_cache_free_bulk calls
+    #     it); __kmem_cache_free_bulk BEFORE the flush family (the
+    #     anchor matches the forward declaration slub.c:2905 too —
+    #     occurrence 1 = the definition :7312) + sheaf_flush_unused
+    #     (:2991) + free_to_pcs_bulk. The harness's free_large_kmalloc/
+    #     kfence_free/is_kfence_address + struct detached_freelist are
+    #     the config-off reductions/frozen struct (design §3.14 §3).
+    ("build_detached_freelist",
+     "int build_detached_freelist(struct kmem_cache *s, size_t size,",
+     0, SLUB_C, 0),
+    ("__kmem_cache_free_bulk",
+     "static void __kmem_cache_free_bulk(struct kmem_cache *s, size_t size, void **p)",
+     0, SLUB_C, 1),
     ("get_barn",
      "static inline struct node_barn *get_barn(struct kmem_cache *s)",
      0, SLUB_C, 0),
@@ -453,6 +467,44 @@ FUNCTIONS = [
     ("__kmalloc_flags_noprof",
      "void *__kmalloc_flags_noprof(DECL_TOKEN_PARAMS(size, token), gfp_t flags,",
      0, SLUB_C, 0),
+    # --- the free-wrapper family (d.2 — the A/F object-flow surface;
+    #     dependency order: the flush family (calls __kmem_cache_free_
+    #     bulk, placed above), the pcs install/replace family (the
+    #     free_to_pcs slow path), free_to_pcs (the fast path),
+    #     can_free_to_pcs, slab_free (the dispatcher), kmem_cache_free
+    #     (the entry), kfree (the generic entry). The bulk-free
+    #     family (kmem_cache_free_bulk/free_to_pcs_bulk/slab_free_
+    #     bulk) extends this when the corpus uses count > 1 frees.
+    ("__sheaf_flush_main_batch",
+     "static unsigned int __sheaf_flush_main_batch(struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("sheaf_flush_main",
+     "static void sheaf_flush_main(struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("sheaf_try_flush_main",
+     "static bool sheaf_try_flush_main(struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("__pcs_install_empty_sheaf",
+     "static void __pcs_install_empty_sheaf(struct kmem_cache *s,",
+     0, SLUB_C, 0),
+    ("__pcs_replace_full_main",
+     "__pcs_replace_full_main(struct kmem_cache *s, struct slub_percpu_sheaves *pcs,",
+     1, SLUB_C, 0),
+    ("free_to_pcs",
+     "bool free_to_pcs(struct kmem_cache *s, void *object, bool allow_spin)",
+     0, SLUB_C, 0),
+    ("can_free_to_pcs",
+     "static __always_inline bool can_free_to_pcs(struct slab *slab)",
+     0, SLUB_C, 0),
+    ("slab_free",
+     "void slab_free(struct kmem_cache *s, struct slab *slab, void *object,",
+     0, SLUB_C, 0),
+    ("kmem_cache_free",
+     "void kmem_cache_free(struct kmem_cache *s, void *x)",
+     0, SLUB_C, 0),
+    ("kfree",
+     "void kfree(const void *object)",
+     0, SLUB_C, 0),
 ]
 
 # The IS_ENABLED options the fragments may reference, with the required
@@ -462,11 +514,13 @@ FUNCTIONS = [
 # (b) pins each value against the reference .config (a drift fails
 # loudly — the buddy-free precedent). The fragment-set IS_ENABLED
 # uses (full scan, not just the region scan): CONFIG_MEMCG /
-# CONFIG_SLAB_BUCKETS / CONFIG_SLAB_OBJ_EXT / CONFIG_SLUB_TINY (all
-# unset in the reference config → 0) + CONFIG_ZONE_DMA (=y → 1).
-# The #ifdef CONFIG_X branches (SLUB_DEBUG=y / FREELIST_RANDOM /
-# SLUB_STATS / NUMA / 64BIT / ...) are preprocessor config — the
-# harness's config macros (NOT the IS_ENABLED assertion).
+# CONFIG_SLAB_BUCKETS / CONFIG_SLAB_OBJ_EXT / CONFIG_SLUB_TINY /
+# CONFIG_SLAB_FREELIST_HARDENED (all unset in the reference config →
+# 0) + CONFIG_ZONE_DMA (=y → 1) + CONFIG_NUMA (=1) +
+# CONFIG_PREEMPT_RT (=0). The #ifdef CONFIG_X branches (SLUB_DEBUG=y
+# / FREELIST_RANDOM / SLUB_STATS / NUMA / HAVE_MEMORYLESS_NODES /
+# 64BIT / ...) are preprocessor config — the harness's config macros
+# (NOT the IS_ENABLED assertion).
 ALLOWED_IS_ENABLED = {
     "CONFIG_MEMCG": 0,
     "CONFIG_SLAB_BUCKETS": 0,
@@ -475,6 +529,7 @@ ALLOWED_IS_ENABLED = {
     "CONFIG_ZONE_DMA": 1,
     "CONFIG_NUMA": 1,		# alloc_from_pcs's node_requested gate
     "CONFIG_PREEMPT_RT": 0,	# __slab_update_freelist's irq-assert gate
+    "CONFIG_SLAB_FREELIST_HARDENED": 0,	# kmem_cache_free's debug gate
 }
 
 
