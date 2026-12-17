@@ -898,3 +898,415 @@ static void *harness_percpu_alloc(size_t size)
 	((typeof(ptr))((char *)(ptr) + (cpu) * sizeof(*(ptr))))
 #define this_cpu_ptr(ptr)  per_cpu_ptr(ptr, 0)
 #define local_trylock_init(l) (*(l) = (local_trylock_t){ 0 })
+
+/* ------------------------------------------------------------------ */
+/* Zone / migratetype (the buddy FIFO's decode domain — the slice's    */
+/* single-node, zone layout).                                          */
+/* ------------------------------------------------------------------ */
+
+enum zone_type {
+	ZONE_DMA,
+	ZONE_DMA32,
+	ZONE_NORMAL,
+	ZONE_HIGHMEM,
+	ZONE_MOVABLE,
+	__MAX_NR_ZONES
+};
+#define MAX_NR_ZONES ZONE_MOVABLE
+
+enum migratetype {
+	MIGRATE_UNMOVABLE,
+	MIGRATE_MOVABLE,
+	MIGRATE_RECLAIMABLE,
+	MIGRATE_PCPTYPES,
+	MIGRATE_HIGHATOMIC = MIGRATE_PCPTYPES,
+	MIGRATE_ISOLATE,
+	MIGRATE_CMA,
+	MIGRATE_TYPES
+};
+
+/* gfp_zone / gfp_migratetype — harness simplifications (the real
+ * gfp_zone uses the GFP_ZONE_TABLE; for the init chain's GFP_KERNEL/
+ * NOWAIT/ATOMIC — no DMA/HIGHMEM/DMA32/MOVABLE/RECLAIMABLE bits — both
+ * reduce to ZONE_NORMAL / MIGRATE_UNMOVABLE). Recorded. */
+static inline enum zone_type gfp_zone(gfp_t flags)
+{
+	if (flags & __GFP_DMA)
+		return ZONE_DMA;
+	if (flags & __GFP_DMA32)
+		return ZONE_DMA32;
+	if (flags & __GFP_HIGHMEM)
+		return ZONE_HIGHMEM;
+	return ZONE_NORMAL;
+}
+static inline int gfp_migratetype(gfp_t flags)
+{
+	if (flags & __GFP_MOVABLE)
+		return MIGRATE_MOVABLE;
+	if (flags & __GFP_RECLAIMABLE)
+		return MIGRATE_RECLAIMABLE;
+	return MIGRATE_UNMOVABLE;
+}
+
+#define ALLOC_DEFAULT 0		/* the alloc-context default (slab.h) */
+#define SLAB_ALLOC_DEFAULT 0x00
+#define SLAB_ALLOC_NOLOCK  0x01
+#define SLAB_ALLOC_NEW_SLAB 0x02
+#define SLAB_ALLOC_NO_RECURSE 0x04
+#define SLAB_ALLOC_NO_OBJ_EXT 0x08
+
+/* ------------------------------------------------------------------ */
+/* Buddy backend — the deterministic FIFO (design §3.14 §4). Per       */
+/* (zone, order, migratetype) queues over the seeded pfns, served in   */
+/* list-head (chronological push) order to align the pfn sequence (hence */
+/* the object addresses) with the Rust mirror's get_page_from_freelist. */
+/* The buddy fidelity itself is the buddy-alloc/buddy-free oracles'    */
+/* domain; this FIFO is the SLUB oracle's opaque page source.          */
+/* ------------------------------------------------------------------ */
+
+#define ORACLE_MAX_ORDER 12	/* the seeded/requested orders (the golden Order=0-3 + headroom) */
+#define ORACLE_MAX_PFN   (1u << 20)
+
+struct buddy_fifo {
+	unsigned long head, tail;	/* index into the pfn ring */
+	unsigned long pfns[ORACLE_MAX_ORDER + 1][MIGRATE_TYPES];
+	unsigned long counts[ORACLE_MAX_ORDER + 1][MIGRATE_TYPES];
+};
+static struct buddy_fifo harness_buddy;
+
+/* the seed push (the scenario runner's B records call this). */
+static void harness_buddy_seed(enum zone_type zone, unsigned int order,
+			       enum migratetype mt, unsigned long pfn)
+{
+	struct buddy_fifo *b = &harness_buddy;
+	if (order > ORACLE_MAX_ORDER) {
+		fprintf(stderr, "FATAL: buddy seed order %u > %d\n",
+			order, ORACLE_MAX_ORDER);
+		abort();
+	}
+	if (b->counts[order][mt] >= ORACLE_MAX_ORDER + 1) {
+		fprintf(stderr, "FATAL: buddy seed overflow (order %u mt %d)\n",
+			order, mt);
+		abort();
+	}
+	b->pfns[order][mt] = 0;	/* single queue per (order, mt); zone is
+				 * folded (the slice's single-node layout —
+				 * recorded; the init chain is all NORMAL) */
+	b->pfns[order][mt] = pfn;
+	b->head[order] = 0;
+	(void)zone;
+}
+
+/* the FIFO pop — the list-head (chronological) serve. Returns the pfn
+ * or (unsigned long)-1 if the queue is empty. (The harness models one
+ * pfn per (order, mt) queue per the seed corpus's exact-order design —
+ * the multi-pfn ring is refined in d.2/d.3 if the corpus needs it.) */
+static unsigned long harness_buddy_pop(enum zone_type zone,
+				       unsigned int order,
+				       enum migratetype mt)
+{
+	(void)zone;
+	if (order > ORACLE_MAX_ORDER)
+		return (unsigned long)-1;
+	/* the seed stores one pfn; a count>0 means available. */
+	if (harness_buddy.counts[order][mt] == 0)
+		return (unsigned long)-1;
+	harness_buddy.counts[order][mt] = 0;
+	return harness_buddy.pfns[order][mt];
+}
+
+/* ------------------------------------------------------------------ */
+/* The slab pfn-table (design §3.14 §3): pfn → struct slab. The        */
+/* harness models the slab state here; slab_address/slab_order/slab_nid */
+/* read the h_* fields.                                                */
+/* ------------------------------------------------------------------ */
+
+static struct slab *harness_slab_table[ORACLE_MAX_PFN];
+
+static struct slab *harness_slab_for_pfn(unsigned long pfn,
+					 unsigned int order, int node)
+{
+	struct slab *s = harness_slab_table[pfn];
+	if (!s) {
+		s = calloc(1, sizeof(*s));
+		s->h_pfn = pfn;
+		s->h_order = order;
+		s->h_nid = (node < 0) ? 0 : node;
+		INIT_LIST_HEAD(&s->slab_list);
+		harness_slab_table[pfn] = s;
+	}
+	return s;
+}
+
+/* the buddy alloc entry points (alloc_slab_page's three branches). */
+static struct page *harness_alloc_frozen(gfp_t flags, int node,
+					 unsigned int order)
+{
+	unsigned long pfn = harness_buddy_pop(gfp_zone(flags), order,
+					      gfp_migratetype(flags));
+	struct page *page;
+	if (pfn == (unsigned long)-1)
+		return NULL;
+	harness_slab_for_pfn(pfn, order, node);
+	page = calloc(1, sizeof(*page));
+	page->h_pfn = pfn;
+	page->h_order = order;
+	return page;
+}
+
+struct page *alloc_frozen_pages(gfp_t flags, unsigned int order)
+{
+	return harness_alloc_frozen(flags, NUMA_NO_NODE, order);
+}
+struct page *alloc_frozen_pages_nolock(gfp_t flags, int node,
+				       unsigned int order)
+{
+	return harness_alloc_frozen(flags, node, order);
+}
+struct page *__alloc_frozen_pages(gfp_t flags, unsigned int order, int node,
+				  void *alloc_ctx, unsigned int alloc_flags)
+{
+	(void)alloc_ctx;
+	(void)alloc_flags;
+	return harness_alloc_frozen(flags, node, order);
+}
+void free_frozen_pages(struct page *page, unsigned int order)
+{
+	(void)page;
+	(void)order;
+}
+
+/* the page metadata (alloc_slab_page's touch surface). */
+#define __SetPageSlab(page) ((page)->h_flags |= H_PAGE_SLAB)
+static inline struct slab *page_slab(const struct page *page)
+{
+	return harness_slab_table[((struct page *)page)->h_pfn];
+}
+static inline bool page_is_pfmemalloc(const struct page *page)
+{
+	(void)page;
+	return false;	/* the harness does not use the pfmemalloc reserves */
+}
+static inline void slab_set_pfmemalloc(struct slab *slab)
+{
+	slab->h_pfmemalloc = true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Slab helpers (the pfn-table model — design §3.14 §3).               */
+/* ------------------------------------------------------------------ */
+
+static inline void *slab_address(const struct slab *slab)
+{
+	return (void *)(slab->h_pfn << PAGE_SHIFT);
+}
+static inline int slab_order(const struct slab *slab)
+{
+	return slab->h_order;
+}
+static inline int slab_nid(const struct slab *slab)
+{
+	return slab->h_nid;
+}
+
+/* cache_has_sheaves (slab.h — SLUB_TINY off → s->sheaf_capacity). */
+static inline bool cache_has_sheaves(struct kmem_cache *s)
+{
+	return !IS_ENABLED(CONFIG_SLUB_TINY) && s->sheaf_capacity;
+}
+
+/* is_kmalloc_cache (slab.h:468). */
+static inline bool is_kmalloc_cache(struct kmem_cache *s)
+{
+	return (s->flags & SLAB_KMALLOC);
+}
+
+/* get_order (the page order for a byte size — the harness model: the
+ * smallest n with PAGE_SIZE << n >= size). */
+static inline unsigned int harness_get_order(unsigned long size)
+{
+	unsigned long n = PAGE_SIZE;
+	unsigned int order = 0;
+	while (n < size) {
+		n <<= 1;
+		order++;
+	}
+	return order;
+}
+#define get_order(x) harness_get_order(x)
+
+/* struct_size (the flexible-array size — the harness model, no
+ * overflow check; the harness sizes are small). */
+#define struct_size(p, member, count) \
+	(sizeof(*(p)) + (size_t)(count) * sizeof(*(p)->member))
+
+/* ------------------------------------------------------------------ */
+/* vmstat (the slab accounting — account_slab/unaccount_slab).         */
+/* ------------------------------------------------------------------ */
+
+static long harness_vmstat_slab_unreclaimable;
+#define NR_SLAB_UNRECLAIMABLE_B harness_vmstat_slab_unreclaimable
+static inline void account_slab(long nr_pages)
+{
+	harness_vmstat_slab_unreclaimable += nr_pages << PAGE_SHIFT;
+}
+static inline void unaccount_slab(long nr_pages)
+{
+	harness_vmstat_slab_unreclaimable -= nr_pages << PAGE_SHIFT;
+}
+
+/* ------------------------------------------------------------------ */
+/* Debug / init stubs (the config-off + runtime-debug-off surface).    */
+/* ------------------------------------------------------------------ */
+
+/* SLUB_DEBUG_ON unset + no slub_debug= → the runtime debug is off. */
+static inline bool __slub_debug_enabled(void) { return false; }
+static inline bool kmem_cache_debug_flags(struct kmem_cache *s, slab_flags_t f)
+{
+	(void)s;
+	(void)f;
+	return false;
+}
+/* init_object (slub.c:1287 — no RED_ZONE/POISON for the default
+ * caches → all three branches false → no-op). */
+static inline void init_object(struct kmem_cache *s, void *object, u8 val)
+{
+	(void)s;
+	(void)object;
+	(void)val;
+}
+#define stat(s, item) do { } while (0)		/* SLUB_STATS off */
+#define this_cpu_stat(s, item) do { } while (0)
+#define dump_stack() do { } while (0)
+#define hash_pointers_finalize(x) do { } while (0)
+#define init_freelist_randomization() do { } while (0)
+#define hotplug_node_notifier() do { } while (0)
+#define debug_guardpage_minorder() 0
+/* KASAN off — the kasan stubs are identity/no-ops. */
+#define kasan_cache_create(s, psize, pflags) do { } while (0)
+#define kasan_slab_alloc(s, x, flags, zero) (x)
+#define kasan_has_integrated_init() false
+#define kmsan_current() false
+
+/* ------------------------------------------------------------------ */
+/* Globals (the SLUB state the fragments reference).                   */
+/* ------------------------------------------------------------------ */
+
+static struct list_head slab_caches = LIST_HEAD_INIT(slab_caches);
+enum slab_state slab_state = DOWN;
+struct kmem_cache *kmem_cache;		/* the descriptor cache (boot) */
+
+/* ------------------------------------------------------------------ */
+/* KMALLOC stubs.                                                       */
+/*                                                                      */
+/* RECORD — THE ALIGNMENT CRUX (pending refinement): the mirror backs  */
+/* the init chain's sheaf/barn kmalloc via sheaf::kmalloc_charge       */
+/* (sheaf.rs:2167) = the ty/idx decode + the kmalloc-cache lookup +    */
+/* the slab_alloc_node delegation (the kmalloc-cache slab allocation,  */
+/* charging the buddy). The harness kmalloc stub below is a HEAP model */
+/* (it does NOT yet reproduce the kmalloc-cache slab charging), so the */
+/* init buddy consumption will not yet match the mirror's ic6 profile. */
+/* Refining the kmalloc stub to the charging model (likely requiring   */
+/* the alloc-path fragments) is the next dependency-ready task.        */
+/* ------------------------------------------------------------------ */
+
+#define GFP_SLAB_BUG_MASK (__GFP_HIGHMEM | __GFP_MOVABLE)
+
+static inline gfp_t kmalloc_fix_flags(gfp_t flags)
+{
+	return flags & ~(__force gfp_t)GFP_SLAB_BUG_MASK;
+}
+
+static void *harness_heap_alloc(size_t size)
+{
+	void *p = calloc(1, size ? size : 1);
+	if (!p) {
+		fprintf(stderr, "FATAL: harness heap OOM (%zu)\n", size);
+		abort();
+	}
+	return p;
+}
+
+void *kmalloc(size_t size, gfp_t flags)
+{
+	(void)flags;
+	return harness_heap_alloc(size);
+}
+void *kmalloc_node(size_t size, gfp_t flags, int node)
+{
+	(void)flags;
+	(void)node;
+	return harness_heap_alloc(size);
+}
+void *kmalloc_flags(size_t size, gfp_t flags, unsigned int alloc_flags,
+		    int node)
+{
+	(void)flags;
+	(void)alloc_flags;
+	(void)node;
+	return harness_heap_alloc(size);
+}
+void kfree(void *p)
+{
+	free(p);
+}
+#define kzalloc(size, flags) kmalloc(size, (flags) | __GFP_ZERO)
+
+/* kmem_cache_zalloc / kmem_cache_alloc_node — the cache-object alloc
+ * (RECORD — heap model pending the charging refinement, same as the
+ * kmalloc stubs above; the mirror charges these via the cache slab). */
+void *kmem_cache_zalloc(struct kmem_cache *s, gfp_t flags)
+{
+	size_t sz = s ? s->object_size : sizeof(struct kmem_cache);
+	(void)flags;
+	return harness_heap_alloc(sz);
+}
+void *kmem_cache_alloc_node(struct kmem_cache *s, gfp_t flags, int node)
+{
+	size_t sz = s ? s->object_size : sizeof(struct kmem_cache);
+	(void)flags;
+	(void)node;
+	return harness_heap_alloc(sz);
+}
+
+/* panic (the fail-loud halt — the boot-window outcome-halt faithfulness;
+ * the golden window does not reach it). */
+#define panic(fmt, ...)							\
+	do {								\
+		fprintf(stderr, "PANIC: " fmt "\n", ##__VA_ARGS__);	\
+		abort();						\
+	} while (0)
+
+/* ------------------------------------------------------------------ */
+/* The frozen fragments (unmodified — generate_oracle.py extracts them) */
+/* ------------------------------------------------------------------ */
+#include "oracle_generated.c"
+
+/* ------------------------------------------------------------------ */
+/* Minimal main (the compile + init-chain smoke test; the full scenario */
+/* runner + the K/L/N/H/R/O/V/Q dump are the next increment).          */
+/* ------------------------------------------------------------------ */
+
+int main(int argc, char **argv)
+{
+	(void)argc;
+	(void)argv;
+
+	/* The ic6 seed layout (the c.4 chronological allocation order):
+	 * 9 o0 blocks @ 1000..1008 + 6 o1 blocks @ 2000,2002,...,2010.
+	 * (The buddy FIFO's multi-pfn ring is refined in the next
+	 * increment; this seeds the queue heads for the smoke test.) */
+	for (unsigned long pfn = 1000; pfn <= 1008; pfn++)
+		harness_buddy_seed(ZONE_NORMAL, 0, MIGRATE_UNMOVABLE, pfn);
+	for (int i = 0; i < 6; i++)
+		harness_buddy_seed(ZONE_NORMAL, 1, MIGRATE_UNMOVABLE,
+				   2000 + 2 * (unsigned)i);
+
+	kmem_cache_init();
+
+	printf("slab_state=%d (expect UP=%d)\n", slab_state, UP);
+	printf("slab_caches empty=%d\n", list_empty(&slab_caches));
+	printf("vmstat unreclaimable=%ld\n",
+	       harness_vmstat_slab_unreclaimable);
+	return 0;
+}
