@@ -1184,6 +1184,27 @@ static void harness_window_init(void)
 static struct slab *harness_slab_table[ORACLE_MAX_PFN];
 static struct page *harness_page_table[ORACLE_MAX_PFN];
 
+/* The coverage map (the multi-page-slab virt_to_slab fix): for every
+ * pfn covered by a slab, the HEAD pfn of that slab. The slab_table is
+ * keyed at the head only (the L-dump iterates it — registering the
+ * tail pfns there would double-print); virt_to_slab maps any covered
+ * pfn to its head via this table. The frozen kernel's virt_to_slab
+ * (page_to_slab(virt_to_page(x))) resolves every page of a compound
+ * slab to the head — the mirror's find_by_addr checks the pfn range
+ * [base_pfn, base_pfn + (1<<order)); this table is the harness
+ * counterpart (the head-only pfn-table gap fix — design §3.14).
+ * Sentinel 0xFFFFFFFF = uncovered. */
+#define HARNESS_COVER_NONE 0xFFFFFFFFu
+static unsigned int harness_cover_table[ORACLE_MAX_PFN];
+
+static void harness_cover_init(void)
+{
+	unsigned long i;
+
+	for (i = 0; i < ORACLE_MAX_PFN; i++)
+		harness_cover_table[i] = HARNESS_COVER_NONE;
+}
+
 static struct slab *harness_slab_for_pfn(unsigned long pfn,
 					 unsigned int order, int node)
 {
@@ -1214,6 +1235,20 @@ static struct page *harness_alloc_frozen(gfp_t flags, int node,
 	page->h_order = order;
 	page->h_nid = (node < 0) ? 0 : node;
 	harness_page_table[pfn] = page;
+	/* the coverage registration: every page of the (multi-page) slab
+	 * maps to the head (the virt_to_slab multi-page fix). */
+	{
+		unsigned int i, pages = 1u << order;
+
+		if (pfn + pages > ORACLE_MAX_PFN) {
+			fprintf(stderr,
+				"FATAL: slab coverage exceeds the window "
+				"(pfn %lu order %u)\n", pfn, order);
+			abort();
+		}
+		for (i = 0; i < pages; i++)
+			harness_cover_table[pfn + i] = (unsigned int)pfn;
+	}
 	return page;
 }
 
@@ -1281,10 +1316,19 @@ static inline int slab_nid(const struct slab *slab)
 static inline struct slab *harness_virt_to_slab(const void *addr)
 {
 	unsigned long a = (unsigned long)addr;
+	unsigned long pfn;
+	unsigned int head;
 
 	if (a < harness_window_base)
 		return NULL;
-	return harness_slab_table[(a - harness_window_base) >> PAGE_SHIFT];
+	pfn = (a - harness_window_base) >> PAGE_SHIFT;
+	/* the coverage map: any page of a (multi-page) slab resolves to
+	 * the head slab (the frozen virt_to_slab / the mirror's
+	 * find_by_addr page-range check — the head-only pfn-table fix). */
+	head = harness_cover_table[pfn];
+	if (head == HARNESS_COVER_NONE)
+		return NULL;
+	return harness_slab_table[head];
 }
 
 /* slab.h:208 — virt_to_slab: the frozen name (the fragments' call
@@ -3162,6 +3206,11 @@ int main(int argc, char **argv)
 		}
 	}
 	fclose(f);
+
+	/* the coverage map init (the multi-page-slab virt_to_slab fix):
+	 * every pfn uncovered; the per-child forks COW-isolate the
+	 * registration (the per-scenario isolation). */
+	harness_cover_init();
 
 	/* the scenario groups: [S, next S) — each runs in a forked child
 	 * (fresh globals); the parent waits → the dump order preserved
