@@ -6,20 +6,26 @@
 
 ## Current resume state
 
-- **Phase**: 0 — Bootstrap (baseline pinning, provenance, inventory, plan).
+- **Phase**: 0→1 transition (baseline pinned & verified; inventory generated;
+  reference build in progress; then first QEMU golden capture).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
-  `linux-7.3.9.tar.xz`. Provenance verification: **in progress** (see `docs/provenance.md`).
-- **Reference checkout**: `/home/jeremy/ferrinux-ref/linux` (shallow clone @ tag, kept
-  separate from this repo's history; to be made read-only after verification).
-- **Repo**: `git init` done; initial commit `2f8cf7a` (charter only). No implementation yet.
+  `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):
+  sha256 ✔, PGP good signature ✔, git↔tarball byte-identical ✔, tree frozen read-only ✔.
+- **Reference checkout**: `/home/jeremy/ferrinux-ref/linux` (read-only, separate
+  from this repo's history).
+- **Repo**: bootstrap + tooling commits landed (`2f8cf7a`, `6dc02fa`, `6e5a51b`, +
+  inventory/fixture commits). No kernel implementation yet.
+- **In flight**: reference defconfig build (out-of-tree); inventory regeneration
+  (symlink-count fix).
 - **Next dependency-ready tasks**:
-  1. Finish provenance verification (tarball sha256 vs kernel.org `sha256sums.asc`;
-     git tree vs tarball content; freeze reference read-only).
-  2. Generate source-derived coverage inventory (`tools/inventory/` → `docs/inventory/`).
-  3. Establish reproducible reference build (x86_64 defconfig) and record environment.
-  4. Write `PLAN.md` architecture/migration strategy from inventory evidence.
-  5. Begin Rust workspace skeleton + first real, tested subsystem slice.
+  1. Commit regenerated inventory + PROGRESS/fixture fixes.
+  2. Record reference-build results (env, config, artifact hashes) →
+     `docs/reference-builds.md`; then QEMU golden boot of reference kernel
+     (`tools/qemu/run_kernel.sh`) and commit golden log under `tests/golden/`.
+  3. Refine `PLAN.md` from inventory evidence (arch matrix, subsystem order).
+  4. Begin Rust workspace skeleton + first real, tested subsystem slice
+     (x86_64 boot protocol slice per PLAN Phase 2).
 
 ## Mission scope honesty note
 
@@ -65,6 +71,29 @@ Every work-unit entry below must carry one or more of:
   - git-clone ↔ tarball content cross-check: pending clone completion.
 - Wrote `tools/inventory/gen_inventory.py` + `run.sh` (deterministic baseline
   inventory generator) and `tools/README.md`.
+- **Clone completed** (96,108 tracked files); HEAD = `d88db0afbbce` = pinned commit;
+  `git describe` = v7.3.9; status clean.
+- **Cross-check completed**: extracted official tarball vs clone → `diff -rq`
+  identical over all files (exit 0). Provenance chain now complete:
+  sha256 ✔ + PGP ✔ + git↔tarball ✔. Extracted copy removed; `.tar.xz` retained.
+- **Reference tree frozen read-only** (`chmod -R a-w`); git read ops verified post-freeze.
+- Verified init-fixture constants against pinned baseline source (caught a real
+  error: `LINUX_REBOOT_CMD_POWER_OFF` is `0x4321FEDC` in v7.3.9, not the commonly
+  misremembered value; syscall numbers write=1/uname=63/reboot=169/iopl=172
+  confirmed vs `arch/x86/entry/syscalls/syscall_64.tbl`).
+- `tests/initramfs/init.rs`: dependency-free static fixture (x86_64-unknown-none,
+  panic=abort, non-PIE ET_EXEC, 3.3 KB) — builds clean; QEMU-only execution policy
+  (never run on host: it requests poweroff).
+- QEMU harness `tools/qemu/run_kernel.sh` + initramfs builder committed;
+  initramfs image built (sha256 `3fa15baa…9519`).
+- Rust targets installed via rustup: `x86_64-unknown-linux-musl`,
+  `x86_64-unknown-none` (host target gnu pre-existing).
+- **Inventory generated** (`docs/inventory/`): 96,096 files + 12 symlinks
+  (generator fixed to count symlinks exactly; regeneration running),
+  43,923,937 physical lines, 21 architectures, 21,560 Kconfig symbols,
+  1,297 asm files, 960 uapi headers, 496 baseline Rust files (rust/ =
+  Rust-for-Linux infra already in baseline — must be covered too).
+- **Reference build started** (x86_64 defconfig, out-of-tree `O=`, background).
 
 ## Blockers / risks
 

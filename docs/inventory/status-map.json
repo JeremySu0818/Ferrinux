@@ -1,0 +1,131 @@
+{
+ "_comment": "Functionality -> implementation status map. Statuses: not_started | in_progress | implemented | compiled | tested | diff_pass | unverified. Evidence paths required for anything beyond not_started/in_progress. Seeded by gen_inventory.py; updated by hand as work lands.",
+ "areas": {
+  "arch": {
+   "status": "not_started",
+   "baseline_files": 18683,
+   "baseline_lines": 4864074,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "drivers": {
+   "status": "not_started",
+   "baseline_files": 37991,
+   "baseline_lines": 26729899,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "fs": {
+   "status": "not_started",
+   "baseline_files": 2354,
+   "baseline_lines": 1676574,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "net": {
+   "status": "not_started",
+   "baseline_files": 1907,
+   "baseline_lines": 1321610,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "security": {
+   "status": "not_started",
+   "baseline_files": 314,
+   "baseline_lines": 132104,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "crypto": {
+   "status": "not_started",
+   "baseline_files": 184,
+   "baseline_lines": 107232,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "sound": {
+   "status": "not_started",
+   "baseline_files": 2996,
+   "baseline_lines": 1701995,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "block": {
+   "status": "not_started",
+   "baseline_files": 103,
+   "baseline_lines": 74382,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "mm": {
+   "status": "not_started",
+   "baseline_files": 206,
+   "baseline_lines": 233164,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "kernel": {
+   "status": "not_started",
+   "baseline_files": 746,
+   "baseline_lines": 584002,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "ipc": {
+   "status": "not_started",
+   "baseline_files": 13,
+   "baseline_lines": 9895,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "lib": {
+   "status": "not_started",
+   "baseline_files": 914,
+   "baseline_lines": 352174,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "init": {
+   "status": "not_started",
+   "baseline_files": 17,
+   "baseline_lines": 7245,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "virt": {
+   "status": "not_started",
+   "baseline_files": 21,
+   "baseline_lines": 11249,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "tools": {
+   "status": "not_started",
+   "baseline_files": 9628,
+   "baseline_lines": 2508823,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "Documentation": {
+   "status": "not_started",
+   "baseline_files": 11439,
+   "baseline_lines": 1700317,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "scripts": {
+   "status": "not_started",
+   "baseline_files": 707,
+   "baseline_lines": 126094,
+   "impl_paths": [],
+   "evidence": []
+  },
+  "usr": {
+   "status": "not_started",
+   "baseline_files": 23,
+   "baseline_lines": 1743,
+   "impl_paths": [],
+   "evidence": []
+  }
+ }
+}

@@ -1,99 +1,193 @@
 // Ferrinux differential-test initramfs init.
 //
-// This is USERSPACE TEST TOOLING (runs inside the guest under test), not
-// kernel logic; it must behave identically when run by the reference C kernel
-// and by the Rust replacement so outputs are comparable.
+// USERSPACE TEST TOOLING (runs inside the guest under test), not kernel
+// logic. The SAME binary must run under the reference C kernel and under the
+// Rust replacement so outputs are comparable.
 //
-// Build: tools/tests/initramfs/build_initramfs.sh (static musl binary).
+// Build: tools/tests/initramfs/build_initramfs.sh
+//   rustc --target x86_64-unknown-none -C panic=abort (static, no deps, no CRT)
 //
 // Behavior:
-//   - prints a fixed banner and `uname` release (syscall-level observation)
-//   - orderly guest shutdown via QEMU isa-debug-exit (port 0x501, value 0x31
-//     -> QEMU exit code 0x62 = 98). Fallback: poweroff syscall, then hlt loop.
+//   - prints a fixed banner and `uname` fields via raw syscalls
+//   - orderly guest shutdown: iopl(3) + QEMU isa-debug-exit (port 0x501,
+//     value 0x31 -> QEMU exit code 0x62 = 98); fallback: reboot(POWER_OFF)
+//     (QEMU -no-reboot then exits); last resort: hlt loop (harness timeout)
 //
-// The runner (tools/qemu/run_kernel.sh) maps QEMU exit code 98 to
-// "guest ran to completion"; anything else is a failure.
+// Syscall numbers verified 2026-12-17 against pinned baseline v7.3.9
+// arch/x86/entry/syscalls/syscall_64.tbl: write=1, uname=63, reboot=169,
+// iopl=172. Reboot constants verified against
+// include/uapi/linux/reboot.h.
 
-use std::ffi::CStr;
-use std::os::raw::c_char;
+#![no_std]
+#![no_main]
+
+use core::arch::asm;
+
+// ---------------------------------------------------------------------------
+// raw syscall wrappers (x86_64 SysV ABI: rax=num, rdi/rsi/rdx args)
+// ---------------------------------------------------------------------------
+
+unsafe fn syscall1(num: u64, a1: u64) -> i64 {
+    let ret: i64;
+    asm!(
+        "syscall",
+        inlateout("rax") num as i64 => ret,
+        in("rdi") a1,
+        lateout("rcx") _, lateout("r11") _,
+        options(nostack),
+    );
+    ret
+}
+
+unsafe fn syscall3(num: u64, a1: u64, a2: u64, a3: u64) -> i64 {
+    let ret: i64;
+    asm!(
+        "syscall",
+        inlateout("rax") num as i64 => ret,
+        in("rdi") a1, in("rsi") a2, in("rdx") a3,
+        lateout("rcx") _, lateout("r11") _,
+        options(nostack),
+    );
+    ret
+}
+
+const SYS_WRITE: u64 = 1;
+const SYS_UNAME: u64 = 63;
+const SYS_REBOOT: u64 = 169;
+const SYS_IOPL: u64 = 172;
+
+// ---------------------------------------------------------------------------
+// console output
+// ---------------------------------------------------------------------------
+
+fn write_stdout(s: &str) {
+    let mut off = 0;
+    while off < s.len() {
+        let r = unsafe {
+            syscall3(
+                SYS_WRITE,
+                1,
+                s.as_ptr().add(off) as u64,
+                (s.len() - off) as u64,
+            )
+        };
+        if r <= 0 {
+            break; // console gone; nothing sensible left to do
+        }
+        off += r as usize;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// uname observation point
+// ---------------------------------------------------------------------------
+
+// struct utsname as defined by the kernel ABI (65-byte NUL-terminated fields).
+#[repr(C)]
+struct Utsname {
+    sysname: [u8; 65],
+    nodename: [u8; 65],
+    release: [u8; 65],
+    version: [u8; 65],
+    machine: [u8; 65],
+    domainname: [u8; 65],
+}
+
+fn cstr_field(f: &[u8; 65]) -> &str {
+    let n = f.iter().position(|&b| b == 0).unwrap_or(f.len());
+    // SAFETY: kernel guarantees NUL-terminated ASCII within 65 bytes
+    core::str::from_utf8(&f[..n]).unwrap_or("<invalid-utf8>")
+}
+
+fn report_uname() {
+    let mut uts = Utsname {
+        sysname: [0; 65],
+        nodename: [0; 65],
+        release: [0; 65],
+        version: [0; 65],
+        machine: [0; 65],
+        domainname: [0; 65],
+    };
+    let rc = unsafe { syscall1(SYS_UNAME, &mut uts as *mut Utsname as u64) };
+    if rc == 0 {
+        write_stdout("FERRINUX-INIT: uname sysname=");
+        write_stdout(cstr_field(&uts.sysname));
+        write_stdout(" release=");
+        write_stdout(cstr_field(&uts.release));
+        write_stdout(" machine=");
+        write_stdout(cstr_field(&uts.machine));
+        write_stdout("\n");
+    } else {
+        write_stdout("FERRINUX-INIT: uname FAILED\n");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// orderly shutdown
+// ---------------------------------------------------------------------------
 
 const ISA_DEBUG_EXIT_PORT: u16 = 0x501;
 const ISA_DEBUG_EXIT_VALUE: u8 = 0x31; // QEMU exits with (value << 1) = 98
 
-fn write_stdout(s: &str) {
-    // raw write(1, ...) via libc to avoid std buffering surprises on a
-    // freshly mounted rootfs
-    unsafe {
-        libc::write(
-            1,
-            s.as_ptr() as *const c_char,
-            s.len(),
-        );
-    }
-}
+// Verified 2026-12-17 against baseline include/uapi/linux/reboot.h (v7.3.9):
+const LINUX_REBOOT_MAGIC1: u64 = 0xfee1_dead;
+const LINUX_REBOOT_MAGIC2: u64 = 672_274_793; // 0x2812_1969
+const LINUX_REBOOT_CMD_POWER_OFF: u64 = 0x4321_FEDC;
 
-fn qemu_orderly_shutdown() -> ! {
-    unsafe {
-        // ioperm is not needed for isa-debug-exit under QEMU's default
-        // permission model only if we have IOPL; as PID 1 in the guest we
-        // hold full privileges, but iopl/ioperm may still be required by
-        // the kernel's port IO permission checks. Use iopl(3) first.
-        libc::iopl(3);
-        core::arch::asm!(
-            "mov dx, {port}",
-            "mov al, {val}",
-            "out dx, al",
-            port = in(reg) ISA_DEBUG_EXIT_PORT,
-            val = in(reg) ISA_DEBUG_EXIT_VALUE,
-            options(nostack, preserves_flags),
-        );
-    }
-    // If the device is absent, fall through to poweroff.
-    poweroff_fallback();
-}
-
-fn poweroff_fallback() -> ! {
-    // LINUX_REBOOT_MAGIC1/MAGIC2 + LINUX_REBOOT_CMD_POWER_OFF via raw syscall
-    unsafe {
-        libc::syscall(
-            libc::SYS_reboot,
-            0xfee1dead_i64,
-            0x28121969_i64,
-            0x40000000_i64, // LINUX_REBOOT_CMD_POWER_OFF
-            std::ptr::null::<libc::c_void>(),
-        );
-    }
-    // Last resort: halt loop; harness timeout will flag it.
+fn halt_forever() -> ! {
     loop {
         unsafe {
-            core::arch::asm!("cli", "1: hlt", "jmp 1b", options(noreturn));
+            // NOTE: numeric label starts at 2 (LLVM rejects 0/1-only labels
+            // in inline asm — see rustc binary_asm_labels lint).
+            asm!("cli", "2: hlt", "jmp 2b", options(noreturn));
         }
     }
 }
 
-fn main() {
-    write_stdout("FERRINUX-INIT: initramfs init started\n");
-
-    // uname(2) — observation point that must match between reference and
-    // replacement kernels (field-by-field comparison is done by the harness).
-    let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
-    let rc = unsafe { libc::uname(&mut uts) };
-    if rc == 0 {
-        let release = unsafe { CStr::from_bytes_with_nul_unchecked(&uts.release) }
-            .to_string_lossy();
-        let sysname = unsafe { CStr::from_bytes_with_nul_unchecked(&uts.sysname) }
-            .to_string_lossy();
-        let machine =
-            unsafe { CStr::from_bytes_with_nul_unchecked(&uts.machine) }
-                .to_string_lossy();
-        write_stdout(&format!(
-            "FERRINUX-INIT: uname sysname={} release={} machine={}\n",
-            sysname, release, machine
-        ));
-    } else {
-        write_stdout("FERRINUX-INIT: uname FAILED\n");
+fn shutdown() -> ! {
+    // Grant raw port I/O privilege (we are PID 1, root).
+    unsafe { syscall1(SYS_IOPL, 3) };
+    unsafe {
+        let port: u16 = ISA_DEBUG_EXIT_PORT;
+        let val: u16 = ISA_DEBUG_EXIT_VALUE as u16;
+        asm!(
+            "mov dx, {port:x}",
+            "mov ax, {val:x}",
+            "out dx, al",
+            port = in(reg) port,
+            val = in(reg) val,
+            options(nostack, preserves_flags),
+        );
     }
+    // Fallback 1: poweroff request (QEMU -no-reboot exits on reboot).
+    unsafe {
+        syscall3(
+            SYS_REBOOT,
+            LINUX_REBOOT_MAGIC1,
+            LINUX_REBOOT_MAGIC2,
+            LINUX_REBOOT_CMD_POWER_OFF,
+        )
+    };
+    // Last resort: halt loop; harness timeout flags it.
+    halt_forever()
+}
 
+// ---------------------------------------------------------------------------
+// entry
+// ---------------------------------------------------------------------------
+
+// Bare-metal Linux process entry: the kernel's ELF loader jumps here with
+// rsp pointing at the initial process stack. No CRT (x86_64-unknown-none).
+#[no_mangle]
+pub extern "C" fn _start() -> ! {
+    write_stdout("FERRINUX-INIT: initramfs init started\n");
+    report_uname();
     write_stdout("FERRINUX-INIT: done, requesting orderly shutdown\n");
-    qemu_orderly_shutdown()
+    shutdown()
+}
+
+#[panic_handler]
+fn panic(_info: &core::panic::PanicInfo) -> ! {
+    write_stdout("FERRINUX-INIT: PANIC\n");
+    shutdown()
 }

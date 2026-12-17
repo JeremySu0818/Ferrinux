@@ -50,9 +50,15 @@ and preserve an immutable reference checkout.* The baseline is **never silently 
    **"Good signature from Greg Kroah-Hartman <gregkh@kernel.org>"**, signature
    date 2026-12-14. The standard web-of-trust WARNING (no certified path) is
    expected and does not affect signature validity. ✔
-3. **Git/tarball cross-check (pending)**: shallow clone of the stable tree at tag
-   v7.3.9 into `/home/jeremy/ferrinux-ref/linux`; tree content compared against
-   extracted tarball; result recorded below once complete.
+3. **Git/tarball cross-check (verified 2026-12-17)**: shallow clone of the stable
+   tree at tag v7.3.9 (`/home/jeremy/ferrinux-ref/linux`, HEAD
+   `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`, `git describe` = v7.3.9, clean)
+   compared byte-for-byte against the extracted official tarball with
+   `diff -rq --exclude=.git` over all 96,108 files → **identical, exit 0**. ✔
+4. **Freeze (2026-12-17)**: reference tree made read-only (`chmod -R a-w`);
+   git read operations verified working post-freeze. The extracted tarball copy
+   was removed after the cross-check (the `.tar.xz` itself is retained as the
+   pristine official artifact).
 
 ## Immutable reference checkout
 

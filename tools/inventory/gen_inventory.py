@@ -71,6 +71,7 @@ def walk_tree(ref):
     """Single pass over the tree. Returns aggregated structures."""
     stats = {
         "files_total": 0,
+        "symlinks": [],            # relative paths of symlink entries (dir or file)
         "bytes_total": 0,
         "lines_total": 0,
         "nonblank_total": 0,
@@ -102,9 +103,18 @@ def walk_tree(ref):
             if rel_root and len(rel_root.split(os.sep)) >= 2
             else top
         )
+        # symlinks-to-directories appear in `dirs`; count them, never recurse
+        # (os.walk followlinks=False already avoids recursion).
+        for d in list(dirs):
+            if os.path.islink(os.path.join(root, d)):
+                stats["symlinks"].append(
+                    os.path.relpath(os.path.join(root, d), ref))
         for name in files:
             path = os.path.join(root, name)
             rel = os.path.relpath(path, ref)
+            if os.path.islink(path):
+                stats["symlinks"].append(rel)
+                continue
             res = read_bytes_count(path)
             stats["files_total"] += 1
             stats["by_ext_files"][ext_of(name)] += 1
@@ -202,6 +212,8 @@ def census_kunit(ref):
             if not name.endswith(".c"):
                 continue
             p = os.path.join(root, name)
+            if os.path.islink(p):
+                continue
             try:
                 with open(p, "rb") as f:
                     total += len(pat.findall(f.read()))
@@ -242,6 +254,8 @@ def write_outputs(outdir, stats, kconfig_symbols, kconfig_dep_files,
         "by_toplevel2_lines": dict(sorted(stats["by_toplevel2_lines"].items(),
                                           key=lambda kv: -kv[1])),
         "counts": {
+            "files_excl_symlinks": stats["files_total"],
+            "symlinks": len(stats["symlinks"]),
             "asm_files": len(stats["asm_files"]),
             "linker_scripts": len(stats["linker_scripts"]),
             "makefiles": len(stats["makefiles"]),
@@ -262,7 +276,8 @@ def write_outputs(outdir, stats, kconfig_symbols, kconfig_dep_files,
     with open(os.path.join(outdir, "00-overview.md"), "w") as f:
         f.write("# Baseline inventory — overview\n\n")
         f.write(f"Reference: `{ref_label}`\n\n")
-        f.write(f"- Files: **{fmt_int(stats['files_total'])}**\n")
+        f.write(f"- Files (excl. symlinks): **{fmt_int(stats['files_total'])}**\n")
+        f.write(f"- Symlinks: **{fmt_int(len(stats['symlinks']))}**\n")
         f.write(f"- Bytes: **{fmt_int(stats['bytes_total'])}** "
                 f"({stats['bytes_total']/2**30:.2f} GiB)\n")
         f.write(f"- Physical lines: **{fmt_int(stats['lines_total'])}**\n")

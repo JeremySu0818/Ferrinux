@@ -15,11 +15,14 @@ trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/root"
 
-echo "[initramfs] building static init (x86_64-unknown-linux-musl) ..."
+echo "[initramfs] building static init (x86_64-unknown-none, panic=abort, no deps) ..."
 rustc --edition 2021 \
-    --target x86_64-unknown-linux-musl \
+    --target x86_64-unknown-none \
+    -C panic=abort \
     -C opt-level=2 \
-    -C target-feature=+crt-static \
+    -C relocation-model=static \
+    -C debuginfo=0 \
+    -C strip=symbols \
     -o "$WORK/root/init" \
     "$ROOT/tests/initramfs/init.rs"
 
