@@ -295,6 +295,22 @@
   differential runner. THEN M-B.11d consumer units (the buddy state
   feeds the Memory: figures — the ordering becomes load-bearing there;
   the unconditional placement of the free path per the baseline).
+
+   **M-B.11c-b PROGRESS**: piece (1) DONE 2026-12-17 — rust/buddy/src/
+   alloc.rs (the fixed-capacity block-list store per (zone, order, mt)
+   — ALLOC_LIST_CAP 64, fail-loud overflow, the BuddyFreeModel
+   fixed-array precedent; push_tail = the boot free insert / add_head =
+   the expand+claim insert / del_head = the __del_page_from_free_list
+   head side; get_page_from_free_area head; expand high→low split — the
+   upper halves to the HEADS (list_add :1754); page_del_and_expand;
+   __rmqueue_smallest the smallest-fit scan) + 11 hand-derived unit
+   pins (buddy_alloc_tests — the o2→o0 / o1→o0 / o10→o0 full cascade /
+   exact-order / smallest-fit / list-order / mt-isolation / exhaustion
+   / overflow / expand-head-insert pins). no_std target compiles
+   (x86_64-unknown-none); workspace suite 18 ok targets, 0 failures.
+   Pieces (2)-(5) + M-B.11c-c (the C-oracle leg) pending. NEXT: piece
+   (2) — the fallbacks table + should_try_claim_block +
+   find_suitable_fallback + __rmqueue_steal.
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

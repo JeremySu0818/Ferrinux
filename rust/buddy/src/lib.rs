@@ -35,6 +35,7 @@
 //! - The slowpath allocation subsystems (reclaim/OOM/compaction) and
 //!   the D20 recorded-unmodeled list: out of slice (M-B.11c/d triggers).
 
+pub mod alloc;
 pub mod free;
 
 pub use free::{
@@ -45,3 +46,5 @@ pub use free::{
     PAGEBLOCK_NR_PAGES, PAGEBLOCK_ORDER, RANGE_INDEX_CAP, ZONE_DMA,
     ZONE_DMA32, ZONE_MOVABLE, ZONE_NORMAL,
 };
+
+pub use alloc::{AllocError, BuddyAllocModel, ALLOC_LIST_CAP};
