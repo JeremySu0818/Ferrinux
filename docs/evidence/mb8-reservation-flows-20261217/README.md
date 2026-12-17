@@ -22,6 +22,7 @@ Baseline: linux-stable v7.3.9 `d88db0afbbce` (frozen
 | 2 | `qemu-monitor-info-pci.txt` | one-off QEMU monitor `info pci` (same conditions, isa-debug-exit removed to keep QEMU alive): the 0:2.0 device identity (Ethernet controller 8086:10d3 = the default NIC) + the full bus-0 topology | topology fact recorded |
 | 3 | `boot-compare-report.txt` | `ferrinux-mb8-reg` (golden conditions, NO flag) vs `tests/golden/reference-defconfig-boot.log` — `compare_boot.py` strict protocol | **DIFF-PASS** — conditions 7/7, e820 9/9 + gaps 5/5, 14 protocol lines byte-exact; **zero emission** (the flows live behind the meminfo gate; no RAMDISK/Memory/PROBE lines without a flag) |
 | 4 | `meminfo-compare-m2048.txt` | `ferrinux-mb8-flag-2048` (+`ferrinux.meminfo`) vs the same golden — `check_meminfo.py` | **DIFF-PASS** — RAMDISK identical, format identical, total 2096628K == 524157 pages, invariant available+reserved==total holds |
+| 5 | `oracle-dump.txt` / `rust-dump.txt` / `oracle-provenance.json` / `oracle-run.log` | **M-B.8 addendum** — C-oracle differential (tools/oracle/reservation-flows/): 16 frozen fragments (setup.c flows + ebda.c + bios_ebda.h + platform-quirks.c + the memblock reserved-list engine) vs the Rust crate + labeled flow mirror, 20-scenario shared corpus (QEMU-actual composition + bios/snb/setup_data/brk variations), every scenario hand-derived first | **DIFF-PASS** — 102 dump lines byte-identical, 20/20 scenarios |
 
 ## Probe values (both captures)
 
@@ -77,10 +78,6 @@ tools/qemu/run_kernel.sh --kernel rust/dist/ferrinux-mb1-x86_64.bin \
 
 ## Not claimed
 
-- The C-oracle differential leg for the four flows (synthetic
-  variations the boot cannot reach: snb gate open, setup_data chains,
-  bios edge cases) — **M-B.8 addendum, pending** (M-B.5c addendum
-  pattern).
 - The early_memremap-failure branches (unmodelable in the payload —
   direct identity-map reads are infallible; trigger: the
   early_ioremap/memory-content unit).

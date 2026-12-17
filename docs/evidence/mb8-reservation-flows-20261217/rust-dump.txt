@@ -1,0 +1,102 @@
+S qemu-actual
+D bios_gate=1 snb_gate=0 brk_guard=0 sd_chain=0
+RSV 598016
+RSVREG 0 65536
+RSVREG 651264 397312
+RSVREG 16777216 131072
+RSVREG 2147282944 4096
+S bios-clamp-640
+D bios_gate=1 snb_gate=0 brk_guard=0 sd_chain=0
+RSV 397312
+RSVREG 651264 397312
+S bios-min-boundary
+D bios_gate=1 snb_gate=0 brk_guard=0 sd_chain=0
+RSV 917504
+RSVREG 131072 917504
+S bios-below-min
+D bios_gate=1 snb_gate=0 brk_guard=0 sd_chain=0
+RSV 397312
+RSVREG 651264 397312
+S bios-ebda-pulldown
+D bios_gate=1 snb_gate=0 brk_guard=0 sd_chain=0
+RSV 458752
+RSVREG 589824 458752
+S bios-ebda-zero
+D bios_gate=1 snb_gate=0 brk_guard=0 sd_chain=0
+RSV 397312
+RSVREG 651264 397312
+S bios-ebda-above
+D bios_gate=1 snb_gate=0 brk_guard=0 sd_chain=0
+RSV 434176
+RSVREG 614400 434176
+S bios-gate-closed
+D bios_gate=0 snb_gate=0 brk_guard=0 sd_chain=0
+RSV 0
+S bios-gate-lguest
+D bios_gate=0 snb_gate=0 brk_guard=0 sd_chain=0
+RSV 0
+S snb-open
+D bios_gate=0 snb_gate=1 brk_guard=0 sd_chain=0
+L reserving inaccessible SNB gfx pages
+RSV 20480
+RSVREG 537198592 4096
+RSVREG 537985024 4096
+RSVREG 538116096 4096
+RSVREG 538148864 4096
+RSVREG 1073758208 4096
+S snb-open-2
+D bios_gate=0 snb_gate=1 brk_guard=0 sd_chain=0
+L reserving inaccessible SNB gfx pages
+RSV 20480
+RSVREG 537198592 4096
+RSVREG 537985024 4096
+RSVREG 538116096 4096
+RSVREG 538148864 4096
+RSVREG 1073758208 4096
+S snb-closed-vendor
+D bios_gate=0 snb_gate=0 brk_guard=0 sd_chain=0
+RSV 0
+S snb-closed-device
+D bios_gate=0 snb_gate=0 brk_guard=0 sd_chain=0
+RSV 0
+S snb-closed-early-pci
+D bios_gate=0 snb_gate=0 brk_guard=0 sd_chain=0
+RSV 0
+S sd-single
+D bios_gate=0 snb_gate=0 brk_guard=0 sd_chain=1
+RSV 272
+RSVREG 3145728 272
+S sd-chain
+D bios_gate=0 snb_gate=0 brk_guard=0 sd_chain=3
+RSV 128
+RSVREG 3145728 80
+RSVREG 3149824 32
+RSVREG 3153920 16
+S sd-indirect
+D bios_gate=0 snb_gate=0 brk_guard=0 sd_chain=2
+RSV 4256
+RSVREG 3145728 80
+RSVREG 3149824 80
+RSVREG 5242880 4096
+S combined
+D bios_gate=1 snb_gate=1 brk_guard=0 sd_chain=1
+L reserving inaccessible SNB gfx pages
+RSV 618768
+RSVREG 0 65536
+RSVREG 651264 397312
+RSVREG 3145728 272
+RSVREG 16777216 131072
+RSVREG 537198592 4096
+RSVREG 537985024 4096
+RSVREG 538116096 4096
+RSVREG 538148864 4096
+RSVREG 1073758208 4096
+RSVREG 2147282944 4096
+S brk-noop
+D bios_gate=0 snb_gate=0 brk_guard=0 sd_chain=0
+RSV 65536
+RSVREG 0 65536
+S overlap-merge
+D bios_gate=1 snb_gate=0 brk_guard=0 sd_chain=0
+RSV 458752
+RSVREG 589824 458752

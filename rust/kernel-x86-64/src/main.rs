@@ -774,16 +774,17 @@ fn panic_model_no_ramdisk_room(ramdisk_size: u64) -> ! {
 // PCI 0:2.0 = 8086:10d3 (default NIC) ∉ snb_ids → snb gate FALSE.
 // ---------------------------------------------------------------------------
 
-/// `memblock_x86_reserve_range_setup_data` (setup.c:569-606, call :823) —
+/// `memblock_x86_reserve_range_setup_data` (setup.c:569-607, call :823) —
 /// decision D1: the full walk, faithfully. Per entry: reserve
 /// `[pa_data, pa_data + 16 + data->len)` (the baseline's
-/// `memblock_reserve_kern(pa_data, sizeof(*data) + data->len)`, :586 —
+/// `memblock_reserve_kern(pa_data, sizeof(*data) + data->len)`, :587 —
 /// return UNCHECKED, mirrored); SETUP_INDIRECT (0x80000000,
 /// arch/x86/include/uapi/asm/setup_data.h:22) entries additionally
 /// reserve the indirect target when `indirect->type != SETUP_INDIRECT`
-/// (:591-599; struct setup_indirect: u32 type, u32 reserved, u64 len,
-/// u64 addr — setup_data.h:38-43). The baseline's early_memremap failure
-/// branches (pr_warn + RETURN, :579-582/:594-597) are UNMODELABLE: the
+/// (branch :589-602; target :600-601; struct setup_indirect: u32 type,
+/// u32 reserved, u64 len, u64 addr — setup_data.h:35-40). The
+/// baseline's early_memremap failure branches (pr_warn + RETURN,
+/// :579-582/:593-596) are UNMODELABLE: the
 /// payload's direct identity-map reads are infallible (recorded; trigger:
 /// the early_ioremap/memory-content unit — M-B.7 decision-4 class). The
 /// baseline walk has NO cycle protection (loader-trusted) — mirrored.
@@ -815,18 +816,19 @@ fn mb8_reserve_setup_data(zp: usize, reserved: &mut memblock::RegionList) {
 /// SETUP_INDIRECT flag (arch/x86/include/uapi/asm/setup_data.h:22).
 const SETUP_INDIRECT_TYPE: u32 = 1 << 31;
 
-/// `reserve_bios_regions` (ebda.c:56-96, call :825) — decision D2: gate +
+/// `reserve_bios_regions` (ebda.c:56-98, call :825) — decision D2: gate +
 /// arithmetic verbatim. Gate: `x86_platform.legacy.reserve_bios_regions`
 /// — set to 1 ONLY for X86_SUBARCH_PC (= 0, bootparam.h:205) by
 /// x86_early_init_platform_quirks (platform-quirks.c:14-20, called
 /// head64.c:300 — before setup_arch); every other subarch leaves it 0.
 /// The `set_legacy_features` platform hook is NULL on QEMU native
-/// (recorded). Body: bios_start = *(u16 *)0x413 << 10 (BIOS_RAM_SIZE_KB,
-/// ebda.c:52); clamp outside [BIOS_START_MIN 0x20000, BIOS_START_MAX
-/// 0x9f000] (ebda.c:54-55/79-80) → 0x9f000; ebda_start = *(u16 *)0x40E
-/// << 4 (bios_ebda.h:11-19); pull-down when `ebda >= 0x20000 && ebda <
-/// bios_start` (ebda.c:88-89); `memblock_reserve(bios_start, 0x100000 -
-/// bios_start)` (:92 — return UNCHECKED, mirrored). QEMU (probe):
+/// (recorded). Body: bios_start = *(u16 *)0x413 << 10 (BIOS_RAM_SIZE_KB
+/// define ebda.c:51; read+shift :74-75); clamp outside [BIOS_START_MIN
+/// 0x20000, BIOS_START_MAX 0x9f000] (ebda.c:53-54/82-83) → 0x9f000;
+/// ebda_start = *(u16 *)0x40E << 4 (ebda.c:86; bios_ebda.h:10-19);
+/// pull-down when `ebda >= 0x20000 && ebda < bios_start` (ebda.c:93-94);
+/// `memblock_reserve(bios_start, 0x100000 - bios_start)` (:97 — return
+/// UNCHECKED, mirrored). QEMU (probe):
 /// [0x9F000, 0x100000) = 97 pages — the same page span as the golden
 /// zone-DMA unavailable count (§3.7 cross-validation). Boot-visible
 /// Memory: figures: NONE (the reserved∩memory intersection is the
@@ -853,16 +855,16 @@ fn mb8_reserve_bios_regions(zp: usize, reserved: &mut memblock::RegionList) {
 
 /// `trim_snb_memory` (setup.c:719-751, call :826) — decision D3: gate
 /// faithful + the bad_pages loop for gate-open hardware. Gate:
-/// `snb_gfx_workaround_needed()` (:683-716): `early_pci_allowed()`
+/// `snb_gfx_workaround_needed()` (:683-713): `early_pci_allowed()`
 /// (pci/early.c:54-58 — pci_probe default BIOS|CONF1|CONF2|MMCONF,
 /// common.c:24-25; the harness adds no pci= options → constant true;
 /// the pci= parsing domain recorded) AND PCI 0:2.0 func 0 vendor
-/// == 0x8086 AND device ∈ snb_ids (:687-695, :704-712). QEMU (probe +
+/// == 0x8086 AND device ∈ snb_ids (:688-696; reads :702-710). QEMU (probe +
 /// monitor info pci): 0:2.0 = default NIC 8086:10d3 ∉ snb_ids → gate
 /// FALSE → early return, no reservations. Gate-open path: reserve each
-/// of bad_pages[] (:721-727) with PAGE_SIZE; the baseline checks each
-/// memblock_reserve return and KERN_WARNINGs on failure, CONTINUING
-/// (:743-746) — the payload discards (no printk infrastructure; the
+/// of bad_pages[] (:721-727; loop :746-750) with PAGE_SIZE; the
+/// baseline checks each memblock_reserve return and KERN_WARNINGs on
+/// failure, CONTINUING (:747-749) — the payload discards (no printk infrastructure; the
 /// warning does not affect control flow — recorded deviation, console
 /// unit trigger). The KERN_DEBUG entry print (:733) likewise recorded.
 /// PCI config mechanism: direct.c pci_conf1_read (:20-40) — 0xCF8
@@ -930,16 +932,16 @@ fn mb8_probe(zp: usize) {
 
         let ebda_seg = rd16(0x40e);
         let bios_kb = rd16(0x413);
-        // ebda.c:70-92 arithmetic (baseline `unsigned int` = u32):
+        // ebda.c:74-97 arithmetic (baseline `unsigned int` = u32):
         // bios_start = kb << 10; clamp [BIOS_START_MIN, BIOS_START_MAX];
         // EBDA pull-down when sane and below.
         let mut bios_start = (bios_kb as u32) << 10;
         if bios_start < 0x20000 || bios_start > 0x9f000 {
-            bios_start = 0x9f000; // BIOS_START_MAX (ebda.c:55)
+            bios_start = 0x9f000; // BIOS_START_MAX (ebda.c:54)
         }
-        let ebda = (ebda_seg as u32) << 4; // bios_ebda.h:11-19
+        let ebda = (ebda_seg as u32) << 4; // bios_ebda.h:10-19
         if ebda >= 0x20000 && ebda < bios_start {
-            bios_start = ebda; // ebda.c:88-89
+            bios_start = ebda; // ebda.c:93-94
         }
 
         // PCI 0:2.0 config space (direct.c pci_conf1_read :20-40 form:

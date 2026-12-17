@@ -1,0 +1,42 @@
+== toolchain ==
+gcc (GCC) 16.2.1 20260810
+cargo 1.99.1 (5f94df478 2026-08-27)
+reference tree: /home/jeremy/ferrinux-ref/linux
+d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5
+== generate oracle fragments ==
+generated /home/jeremy/ferrinux/tools/oracle/reservation-flows/out/oracle_generated.c: 16 fragments
+  memblock_reserve: include/linux/memblock.h:135-138 sha256=9d5f17105006c465
+  memblock_reserve_kern: include/linux/memblock.h:140-143 sha256=2611bb44747e8a58
+  memblock_set_region_node: include/linux/memblock.h:366-369 sha256=9d72bd55349b35c3
+  memblock_get_region_node: include/linux/memblock.h:371-374 sha256=638fc7fdb0ed1fc4
+  memblock_cap_size: mm/memblock.c:190-193 sha256=6030c09bdbc19316
+  memblock_insert_region: mm/memblock.c:576-592 sha256=954f05bf03c98a6b
+  memblock_merge_regions: mm/memblock.c:535-562 sha256=1fc50043fb9d0599
+  memblock_add_range: mm/memblock.c:610-714 sha256=23c845970d49c093
+  __memblock_reserve: mm/memblock.c:1007-1016 sha256=33a2718dac25f8cc
+  x86_early_init_platform_quirks: arch/x86/kernel/platform-quirks.c:9-35 sha256=af9acdbbb59bc8f1
+  reserve_brk: arch/x86/kernel/setup.c:283-292 sha256=ed43b4ea6dacba3f
+  memblock_x86_reserve_range_setup_data: arch/x86/kernel/setup.c:569-607 sha256=a93e382aefe4afae
+  get_bios_ebda: arch/x86/include/asm/bios_ebda.h:10-19 sha256=f1d92fb81e927838
+  reserve_bios_regions: arch/x86/kernel/ebda.c:56-98 sha256=e8d19d9c97d4d8a1
+  snb_gfx_workaround_needed: arch/x86/kernel/setup.c:683-713 sha256=19ed0fa0a0a9f309
+  trim_snb_memory: arch/x86/kernel/setup.c:719-751 sha256=24e758f13ef8f448
+occurrence selections (anchor matched >1 line):
+  memblock_set_region_node: 2 hits, selected #0
+  memblock_get_region_node: 2 hits, selected #0
+== compile (frozen fragments + harness) ==
+In file included from /home/jeremy/ferrinux/tools/oracle/reservation-flows/oracle_main.c:485:
+/home/jeremy/ferrinux/tools/oracle/reservation-flows/out/oracle_generated.c: In function ‘memblock_add_range.constprop.isra’:
+/home/jeremy/ferrinux/tools/oracle/reservation-flows/out/oracle_generated.c:195:17: warning: ‘end_rgn’ may be used uninitialized [-Wmaybe-uninitialized]
+  195 |                 memblock_merge_regions(type, start_rgn, end_rgn);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/jeremy/ferrinux/tools/oracle/reservation-flows/out/oracle_generated.c:101:42: note: ‘end_rgn’ was declared here
+  101 |         int idx, nr_new, start_rgn = -1, end_rgn;
+      |                                          ^~~~~~~
+== run oracle ==
+oracle: corpus /home/jeremy/ferrinux/tools/oracle/reservation-flows/scenarios.txt -> /home/jeremy/ferrinux/tools/oracle/reservation-flows/out/oracle-dump.txt
+== run Rust side ==
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== diff ==
+DIFF-PASS: 102 dump lines identical

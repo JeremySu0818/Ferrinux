@@ -1,0 +1,161 @@
+# M-B.8 reservation-flows oracle corpus (shared with the Rust side:
+# rust/memblock/tests/reservation_flows_oracle_dump.rs).
+#
+# Grammar (oracle_main.c is authoritative for the semantics):
+#   S <name> flows        scenario start
+#   E <subarch> <bios_kb> <ebda_seg> <pci_vendor> <pci_device>
+#     <early_pci_allowed>   environment; defaults (absent E line) = the
+#                          QEMU facts: 0 639 0x9fc0 0x8086 0x10d3 1
+#                          (probe capture ferrinux-mb8-probe-*, design
+#                          §3.7)
+#   B <addr> <size>       baseline reserved entry via memblock_reserve
+#                         (flags 0 — recorded; applied BEFORE the flows,
+#                         the baseline's :805/:819/:821 state)
+#   D <addr> <next> <type> <len> [<ind_type> <ind_len> <ind_addr>]
+#                         setup_data entry (next = following entry addr
+#                         or 0; ind fields => a setup_indirect sits at
+#                         addr+16). Addresses inside the sd window
+#                         [0x300000, 0x310000).
+#   H <head>              hdr.setup_data (default 0)
+#   K <brk_start> <brk_end>  brk globals (default 0 0 — the slice state)
+#
+# Corpus discipline (oracle_main.c header):
+#   - D entries DISJOINT from B ranges and from each other (the real
+#     kernel's add_range flags WARN, memblock.c:670, fires on
+#     RSRV_KERN-over-flags-0 split overlaps — the harness abort encodes
+#     the same expectation).
+#   - The reserved list stays FAR below INIT_MEMBLOCK_REGIONS=128.
+#   - brk globals stay EQUAL unless a scenario says otherwise (design
+#     §3.7 D4: the slice has no brk mechanism; the guard's no-op is the
+#     differentiable behavior).
+#
+# Hand derivations (all scenarios derived from the frozen algorithms
+# BEFORE the runs; the C oracle must match every one):
+#   qemu-actual:      bios gate 1 (subarch 0); 639<<10 = 0x9FC00 >
+#                     0x9f000 -> clamp 0x9F000; ebda 0x9FC0<<4 = 0x9FC0
+#                     NOT < 0x9F000 -> no pull-down; reserve
+#                     [0x9F000, 0x100000) = 0x61000 = 97 pages. snb gate
+#                     0 (0x10d3 not an SNB id). Final sorted list:
+#                     [(0,0x10000),(0x9f000,0x61000),(0x1000000,0x20000),
+#                     (0x7ffcf000,0x1000)] total 598016.
+#   bios-clamp-640:   640<<10 = 0xA0000 > 0x9f000 -> clamp 0x9F000;
+#                     early_pci 0 (snb gate 0 regardless).
+#   bios-min-boundary: 128<<10 = 0x20000 = MIN (NOT < MIN) -> kept;
+#                     ebda 0 -> no pull-down; reserve [0x20000,
+#                     0x100000) = 0xE0000 = 917504.
+#   bios-below-min:   64<<10 = 0x10000 < MIN -> clamp 0x9F000.
+#   bios-ebda-pulldown: 600<<10 = 0x96000 (in range); ebda 0x9000<<4 =
+#                     0x90000 >= MIN && < 0x96000 -> pull-down; reserve
+#                     [0x90000, 0x100000) = 0x70000 = 458752.
+#   bios-ebda-zero:   ebda 0 -> `0 >= 0x20000` false -> no pull-down;
+#                     639 -> clamp 0x9F000.
+#   bios-ebda-above:  600 -> 0x96000 kept; ebda 0x9E000 NOT < 0x96000
+#                     -> no pull-down; reserve [0x96000, 0x100000) =
+#                     0xA000 = 40960.
+#   bios-gate-closed: subarch 2 (XEN) -> gate 0 -> NO reservation.
+#   bios-gate-lguest: subarch 1 (LGUEST) -> gate 0.
+#   snb-open:         vendor 8086 + device 0x0102 in ids -> gate 1;
+#                     KERN_DEBUG "reserving inaccessible SNB gfx pages";
+#                     bad_pages x5 (0x20050000/0x20110000/0x20130000/
+#                     0x20138000/0x40004000, each PAGE_SIZE) — subarch 1
+#                     isolates snb (bios gate closed).
+#   snb-open-2:       device 0x0116 (second id from the list).
+#   snb-closed-vendor: 0x1234 != 0x8086 -> gate 0 (device WOULD match).
+#   snb-closed-device: 0x9999 not in ids -> gate 0.
+#   snb-closed-early-pci: early_pci 0 -> gate 0 even with an SNB id.
+#   sd-single:        head -> 1 entry: reserve [0x300000,
+#                     0x300000+16+0x100 = 0x300110) = 0x110.
+#   sd-chain:         3 entries: [(0x300000,0x50),(0x301000,0x20),
+#                     (0x302000,0x10)] total 0x80.
+#   sd-indirect:      entry 1 INDIRECT with ind_type 0 -> reserve entry
+#                     [0x300000,0x300050) AND target [0x500000,
+#                     0x501000); entry 2 INDIRECT with ind_type
+#                     0x80000000 -> entry only [0x301000,0x301050).
+#                     Sorted: [(0x300000,0x50),(0x301000,0x50),
+#                     (0x500000,0x1000)] total 0x10A0 = 4256.
+#   combined:         bios [0x9f000,0x61000) + sd [0x300000,0x110) +
+#                     snb x5 + B x3 — all disjoint; sorted list of 10.
+#   brk-noop:         brk equal -> guard false -> B lines only.
+#   overlap-merge:    B [0x90000,0x100000) + bios [0x9f000,0x100000)
+#                     overlap -> the real engine merges to
+#                     [0x90000,0x100000) = 0x70000 = 458752.
+
+S qemu-actual flows
+E 0 639 0x9fc0 0x8086 0x10d3 1
+B 0x0 0x10000
+B 0x1000000 0x20000
+B 0x7ffcf000 0x1000
+
+S bios-clamp-640 flows
+E 0 640 0x9fc0 0x8086 0x10d3 0
+
+S bios-min-boundary flows
+E 0 128 0x0 0x8086 0x10d3 1
+
+S bios-below-min flows
+E 0 64 0x0 0x8086 0x10d3 1
+
+S bios-ebda-pulldown flows
+E 0 600 0x9000 0x8086 0x10d3 1
+
+S bios-ebda-zero flows
+E 0 639 0x0 0x8086 0x10d3 1
+
+S bios-ebda-above flows
+E 0 600 0x9e00 0x8086 0x10d3 1
+
+S bios-gate-closed flows
+E 2 639 0x9fc0 0x8086 0x10d3 1
+
+S bios-gate-lguest flows
+E 1 639 0x9fc0 0x8086 0x10d3 1
+
+S snb-open flows
+E 1 639 0x9fc0 0x8086 0x0102 1
+
+S snb-open-2 flows
+E 1 639 0x9fc0 0x8086 0x0116 1
+
+S snb-closed-vendor flows
+E 1 639 0x9fc0 0x1234 0x0102 1
+
+S snb-closed-device flows
+E 1 639 0x9fc0 0x8086 0x9999 1
+
+S snb-closed-early-pci flows
+E 1 639 0x9fc0 0x8086 0x0102 0
+
+S sd-single flows
+E 1 639 0x9fc0 0x1234 0x10d3 1
+D 0x300000 0 0x0 0x100
+H 0x300000
+
+S sd-chain flows
+E 1 639 0x9fc0 0x1234 0x10d3 1
+D 0x300000 0x301000 0x1 0x40
+D 0x301000 0x302000 0x0 0x10
+D 0x302000 0 0x0 0
+H 0x300000
+
+S sd-indirect flows
+E 1 639 0x9fc0 0x1234 0x10d3 1
+D 0x300000 0x301000 0x80000000 0x40 0x0 0x1000 0x500000
+D 0x301000 0 0x80000000 0x40 0x80000000 0x2000 0x600000
+H 0x300000
+
+S combined flows
+E 0 639 0x9fc0 0x8086 0x0102 1
+B 0x0 0x10000
+B 0x1000000 0x20000
+B 0x7ffcf000 0x1000
+D 0x300000 0 0x0 0x100
+H 0x300000
+
+S brk-noop flows
+E 1 639 0x9fc0 0x1234 0x10d3 1
+B 0x0 0x10000
+K 0x40000000 0x40000000
+
+S overlap-merge flows
+E 0 639 0x9fc0 0x1234 0x10d3 1
+B 0x90000 0x10000

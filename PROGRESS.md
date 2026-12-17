@@ -88,10 +88,20 @@
   emission) + flag-2048 content DIFF-PASS; Memory: figures moved only
   via image growth (§3.4 class; the BIOS reservation adds 0 pages to
   reserved∩memory — verified). Evidence
-  docs/evidence/mb8-reservation-flows-20261217/. NEXT: M-B.8 addendum
-  (C-oracle leg — synthetic variations), then Phase 3.1 remainder —
-  zone/memmap unit (Initmem/zone-unavailable emission, §3.5); M-B.5d
-  IDT at Phase 3.2.
+  docs/evidence/mb8-reservation-flows-20261217/.
+  **M-B.8 addendum DONE 2026-12-17 (C-oracle leg)**:
+  tools/oracle/reservation-flows/ — 16 frozen fragments (setup.c flows
+  + ebda.c + bios_ebda.h + platform-quirks.c + the memblock
+  reserved-list engine), 20-scenario shared corpus (QEMU-actual
+  composition + bios clamp/pull-down/boundary/gate variations + snb
+  gate open/closed + setup_data single/chain/INDIRECT + combined +
+  brk no-op + overlap-merge), every scenario hand-derived first;
+  DIFF-PASS 102 dump lines; no kernel code changed. Runner filter
+  hardening: both run.sh use --test target filters (the two dump tests
+  share a name — a name filter would clobber the shared dump path).
+  NEXT: Phase 3.1 remainder — zone/memmap unit (Initmem/zone-
+  unavailable emission, §3.5 — the 1/33-page ranges unresolved
+  there); M-B.5d IDT at Phase 3.2.
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -119,8 +129,8 @@
      deferred to Phase 3.2). M-B.5c future work: relocate_initrd branch
      DONE (M-B.7a/b/c — C-oracle DIFF-PASS + remove() defect fixed);
      brk/setup_data/bios/snb reservations DONE (M-B.8 — probe-verified
-     + implemented; C-oracle addendum pending); zone-unavailable/Initmem
-     emission with the zone unit.
+     + implemented; C-oracle addendum DONE — 20 scenarios DIFF-PASS);
+     zone-unavailable/Initmem emission with the zone unit.
   2. Image milestone (M-B.6) **DONE**: design note (M-B.6a) + pipeline
      (M-B.6b) + formal verification (M-B.6c — DIFF-PASS ×5 boots
      compressed; addendum: formal uncompressed regression capture
@@ -132,7 +142,8 @@
      the hard-path differential evidence: 18 scenarios DIFF-PASS;
      caught + fixed the RegionList::remove clobber defect); M-B.8
      (the four setup.c reservation flows — probe-verified QEMU facts +
-     implemented; reg/flag DIFF-PASS; C-oracle addendum pending). Then
+     implemented; reg/flag DIFF-PASS; C-oracle addendum DONE — 20
+     scenarios DIFF-PASS). Then
      the remaining Phase 3.1 memory-slice items: zone/memmap unit
      (Initmem/zone-unavailable emission, §3.5 — the 1/33-page ranges
      unresolved there); M-B.5d IDT bridge at Phase 3.2. Units beyond these
@@ -1228,6 +1239,62 @@ M-B.8 addendum (pending, M-B.5c pattern).
   bios edge cases); the early_memremap-failure branches; the SNB print
   paths; reserve_brk with a real brk mechanism; universal equivalence
   (finite tests).
+
+### 2026-12-17 — M-B.8 addendum: C-oracle leg for the four reservation flows
+
+Closes the M-B.8 oracle leg (M-B.5c addendum pattern). Commit: M-B.8
+addendum. No kernel code changed.
+
+- **Oracle** `tools/oracle/reservation-flows/`: generate_oracle.py
+  extracts **16 frozen fragments** (memblock.h reserve + region-node
+  inlines [NUMA occurrence 0]; memblock.c cap_size/insert_region/
+  merge_regions/add_range/__memblock_reserve; platform-quirks.c
+  x86_early_init_platform_quirks — the REAL gate fragment; setup.c
+  reserve_brk + setup_data walk + snb_gfx_workaround_needed +
+  trim_snb_memory; ebda.c reserve_bios_regions; bios_ebda.h
+  get_bios_ebda) with per-fragment sha256 provenance. Harness: fw_low
+  [0,0x1000) identity window (0x40E/0x413), sd_buf setup_data window
+  [0x300000,0x310000) with bounds-checked early_memremap (loud-abort
+  out-of-window), corpus-served PCI config + early_pci_allowed, brk
+  globals, printk capture, CONFIG_NUMA/PCI=y (reference defconfig).
+- **Corpus** (20 scenarios, every one hand-derived first — derivations
+  pinned in scenarios.txt + the Rust test assertions): QEMU-actual
+  composition (probe facts → [0x9F000,0x100000) = 97 pages — the
+  boot-evidence cross-validation at oracle level); bios clamp (640),
+  min-boundary (128 = MIN kept), below-min, ebda pull-down (0x90000
+  < 0x96000), ebda zero, ebda above, gate closed (XEN + LGUEST); snb
+  open (0x0102 + 0x0116) / closed (vendor / device / early_pci);
+  setup_data single / chain / INDIRECT-target (normal + nested-
+  INDIRECT); combined; brk no-op (slice state); overlap-merge (the
+  real engine merges B + bios).
+- **Result**: C oracle matched EVERY hand derivation; the Rust side
+  (crate primitives + labeled flow mirror, `reservation_flows_oracle_
+  dump.rs`) **DIFF-PASS 102/102 dump lines, 20/20 scenarios** first
+  full run (two assertion-side arithmetic slips in MY hand pins —
+  0x61000-vs-0x7000 and the 0x20050000 decimal — caught by the test
+  itself before any dump comparison; the oracle and the mirror were
+  correct throughout).
+- **Runner hardening** (both oracle runners): `--test <target>`
+  filters instead of the shared test NAME (the two dump tests are both
+  named scenario_corpus_differential_dump — a name filter runs both
+  and the last writer clobbers the shared dump path). Both pipelines
+  re-verified: reservation-flows 102 lines, initrd-relocate 159 lines
+  (no regression from the filter change).
+- **Citation-accuracy pass** (main + this commit): the M-B.8 analysis
+  citations were re-verified against the frozen tree and corrected in
+  the design doc + payload comments (ebda.c:51/53-54/74-75/82-83/86/
+  93-94/97 + function range 56-98; setup.c walk 569-607 with :587/
+  :589-602/:600-601/:593-596; snb 683-713 with :688-696/:702-710/
+  :746-750/:747-749; bios_ebda.h:10-19; setup_data.h:27-32/:35-40;
+  init.c:187-197/:177-185; setup.h:121-123/:149-157).
+- **Evidence**: oracle-run.log + oracle-dump.txt + rust-dump.txt +
+  oracle-provenance.json copied into
+  `docs/evidence/mb8-reservation-flows-20261217/`; README addendum
+  row; design §6 ledger LANDED entry; status-map arch updated.
+- **Not claimed**: the early_memremap-failure branches (unmodelable
+  both sides — recorded); the SNB print paths (payload silence
+  recorded); reserve_brk with unequal globals (out-of-corpus — D4);
+  universal equivalence (finite tests).
 
 ## Blockers / risks
 

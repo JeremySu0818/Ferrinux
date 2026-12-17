@@ -67,9 +67,12 @@ echo "== run oracle =="
 echo "== run Rust side =="
 (
   cd "$HERE/../../../rust"
+  # --test target filter (NOT the test name: both dump tests share the
+  # name scenario_corpus_differential_dump — a name filter would run
+  # BOTH and the last writer would clobber the shared dump path).
   FERRINUX_MEMBLOCK_DUMP="$OUT/rust-dump.txt" \
-    cargo test -q -p memblock scenario_corpus_differential_dump 2>&1 |
-      grep -E "^running|^test |test result" 
+    cargo test -q -p memblock --test initrd_oracle_dump 2>&1 |
+      grep -E "^running|^test |test result"
 )
 
 echo "== diff =="
