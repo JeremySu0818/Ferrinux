@@ -1,133 +1,236 @@
 {
- "_comment": "Functionality -> implementation status map. Statuses: not_started | in_progress | implemented | compiled | tested | diff_pass | unverified. Evidence paths required for anything beyond not_started/in_progress. Seeded by gen_inventory.py; updated by hand as work lands.",
- "areas": {
-  "arch": {
-   "status": "in_progress",
-   "baseline_files": 18683,
-   "baseline_lines": 4864074,
-   "impl_paths": ["rust/boot-x86_64/", "rust/kernel-x86-64/", "rust/xtask/", "rust/decompress-gz/", "rust/e820/", "tools/oracle/e820/", "rust/bootparam/", "tools/oracle/bootparam/", "rust/memblock/", "rust/decompress-boot/", "tools/oracle/initrd-relocate/"],
-   "evidence": ["rust/dist/build-record-mb1.json", "rust/dist/build-record-mb2.json", "tests/golden/ferrinux-mb1-boot.log", "tests/golden/ferrinux-mb1-boot.meta", "tests/golden/ferrinux-mb2-boot.log", "tests/golden/ferrinux-mb2-boot.meta", "docs/evidence/mb1-boot-debug-20261217/", "docs/evidence/mb2-diff-20261217/", "tools/tests/compare_boot.py", "tests/golden/ferrinux-mb3-boot.log", "tests/golden/ferrinux-mb3-boot.meta", "docs/evidence/mb3-diff-20261217/", "docs/evidence/mb3-console-protocol-20261217/", "rust/dist/build-record-mb3.json", "docs/evidence/mb4-decompress-20261217/", "rust/dist/build-record-mb5a.json", "tests/golden/ferrinux-mb5a-boot.log", "tests/golden/ferrinux-mb5a-boot.meta", "tests/golden/reference-m512-boot.log", "tests/golden/reference-m512-boot.meta", "tests/golden/reference-m4096-boot.log", "tests/golden/reference-m4096-boot.meta", "tests/golden/ferrinux-m5a512-boot.log", "tests/golden/ferrinux-m5a512-boot.meta", "tests/golden/ferrinux-m4096-boot.log", "tests/golden/ferrinux-m4096-boot.meta", "docs/evidence/mb5a-e820-20261217/", "tools/oracle/e820/README.md", "rust/dist/build-record-mb5b.json", "tests/golden/ferrinux-mb5b-boot.log", "tests/golden/ferrinux-mb5b-boot.meta", "docs/evidence/mb5b-bootparam-20261217/", "tools/oracle/bootparam/README.md", "rust/dist/build-record-mb5c.json", "tests/golden/ferrinux-mb5c-reg.log", "tests/golden/ferrinux-mb5c-reg.meta", "tests/golden/ferrinux-mb5c-flag.log", "tests/golden/ferrinux-mb5c-flag.meta", "tests/golden/ferrinux-mb5c-flag-m256.log", "tests/golden/ferrinux-mb5c-flag-m256.meta", "tests/golden/ferrinux-mb5c-flag-m512.log", "tests/golden/ferrinux-mb5c-flag-m512.meta", "tests/golden/ferrinux-mb5c-flag-m4096.log", "tests/golden/ferrinux-mb5c-flag-m4096.meta", "tests/golden/reference-m256-boot.log", "tests/golden/reference-m256-boot.meta", "docs/evidence/mb5c-memblock-20261217/", "tools/tests/check_meminfo.py", "docs/evidence/mb5c-trim-oracle-20261217/", "rust/dist/build-record-mb6b.json", "rust/dist/build-record-mb6b-uncompressed.json", "rust/dist/build-record-mb6c.json", "tests/golden/ferrinux-mb6c-comp-2048.log", "tests/golden/ferrinux-mb6c-comp-2048.meta", "tests/golden/ferrinux-mb6c-flag-2048.log", "tests/golden/ferrinux-mb6c-flag-2048.meta", "tests/golden/ferrinux-mb6c-flag-m256.log", "tests/golden/ferrinux-mb6c-flag-m256.meta", "tests/golden/ferrinux-mb6c-flag-m512.log", "tests/golden/ferrinux-mb6c-flag-m512.meta", "tests/golden/ferrinux-mb6c-flag-m4096.log", "tests/golden/ferrinux-mb6c-flag-m4096.meta", "docs/evidence/mb6-compressed-boot-20261217/", "docs/evidence/mb7-initrd-relocate-20261217/", "tools/oracle/initrd-relocate/README.md", "tests/golden/ferrinux-mb7b-reg.log", "tests/golden/ferrinux-mb7b-reg.meta", "tests/golden/ferrinux-mb7b-flag-2048.log", "tests/golden/ferrinux-mb7b-flag-2048.meta", "docs/evidence/mb8-reservation-flows-20261217/", "tools/oracle/reservation-flows/README.md", "tests/golden/ferrinux-mb8-reg.log", "tests/golden/ferrinux-mb8-reg.meta", "tests/golden/ferrinux-mb8-flag-2048.log", "tests/golden/ferrinux-mb8-flag-2048.meta"],
-   "notes": "M-B.1 x86_64 boot slice achieved 2026-12-17: setup block + payload build; QEMU -kernel boot to Rust 64-bit entry; zeropage observation; orderly shutdown (verdict RAN-TO-END). Scope = arch/x86/boot slice only; remainder of arch untouched. M-B.2 achieved 2026-12-17 (DIFF-PASS): zeropage consumption depth (cmdline/ramdisk/sentinel/e820 with baseline semantics); e820 ABI stride + size-print defects found by differential analysis and fixed; compare_boot.py tooling + self-test; capture tests/golden/ferrinux-mb2-boot.log. M-B.3 achieved 2026-12-17 (STRICT DIFF-PASS): baseline early-output protocol (banner/Command line/RAM map/BIOS-e820 records, time prefixes, CRLF) byte-exact vs golden; identity/build-metadata decisions recorded in design doc. M-B.4 decision 2026-12-17: in-tree pure-Rust gzip/DEFLATE decompressor (rust/decompress-gz) implemented + 15/15 host tests incl. baseline-payload differential (vmlinux.bin ++ vmlinux.relocs byte-exact); boot integration deferred to the image milestone after M-B.5 (memory-aware destination), uncompressed deviation remains explicit. M-B.5a achieved 2026-12-17 (DIFF-PASS x2 legs): e820 processing crate rust/e820 (append/fallback/update_table/who mirrors of the e820.c early-boot subset) + payload integration (sanitized-table print with who prefix); host-side C-oracle differential DIFF-PASS (842 dump lines, 37 scenarios, unmodified frozen e820.c fragments + real lib/sort.c; tools/oracle/e820/); boot-side DIFF-PASS at -m 512/2048/4096 (fresh baseline variation goldens for 512/4096; >4G entries covered); glibc-vs-kernel printf zero-value divergence found + recorded (kernel number() is the authority); M-B.3 strict protocol parity maintained. Tracked deviation #2 (raw e820 print) resolved. M-B.5b achieved 2026-12-17 (DIFF-PASS x2 legs): rust/bootparam sanitize_boot_params rebuild (real bootparam_utils.h + bootparam.h as host oracle, REAL struct, _Static_assert-pinned sizes; 12 dump lines identical incl. full 4096-byte results); payload integration retired the M-B.2 fail-loud sentinel check (tracked deviation #1 RESOLVED; no-op on QEMU spec-compliant zeropage, boot DIFF-PASS maintained, image 66ae10f2...9722); oracle CAUGHT a preserve-length defect (eddbuf 216 -> 492: sizeof(edd_info)=82, edd_device_params=74+8; circular arithmetic check corrected with the wrong-derivation record). Boot-path non-compliant-loader differential: unverified (custom loader needed; recorded). M-B.5c achieved 2026-12-17 (DIFF-PASS regression gate + content legs x4): rust/memblock region-list model + e820__memblock_setup ingestion bridge (mm area); e820 trim primitives range_update/range_remove/trim_bios_range (8 host tests, golden page-0 scenario); payload gated emission (ferrinux.meminfo flag) of RAMDISK: + Memory: lines (pre-buddy model; design §3.5 caveats recorded: golden available+reserved != total by 3284-4452K buddy overhead, section figures image-specific, brk/setup_data/bios/snb + initrd-relocate + phys_initrd fallback not modeled). Regression gate (no flag, golden conditions): strict DIFF-PASS + zero emission (true no-op). Flagged boots -m 256/512/2048/4096 (design §5.3 matrix COMPLETE, fresh reference-m256 golden): content parity DIFF-PASS x4 via tools/tests/check_meminfo.py (RAMDISK content identical incl. per-config placement; format identical; totals identical 261620K/523764K/2096628K/4193780K; totals == e820-derived physpages on BOTH sides of every capture). ELF geometry audit: all Memory: section figures genuine (0K rwdata = 64 B, 0K rodata = 960 B < 1024; 16K code; 34K bss). Image 7837d37b...973b. Trim primitives C-oracle extension recorded as future work (unit tests + boot-derived golden checks only so far). M-B.5c addendum achieved 2026-12-17: trim-primitives C-oracle leg LANDED (tools/oracle/e820/ extended: 5 frozen fragments incl. trim_bios_range from setup.c:753-774; +16 scenarios -> 53 total / 928 dump lines; DIFF-PASS; no kernel code changed). M-B.6a achieved 2026-12-17: image-milestone design note docs/design/x86-compressed-boot.md (baseline compressed-boot analysis line-verified; decisions D1-D12 + deviation ledger). M-B.6b achieved 2026-12-17 (smoke-verified): rust/decompress-boot/ stub crate (standalone; entry32/entry64 mirror baseline head_64.S primitives; Rust orchestration = KASLR clear + sanitize + gunzip_to -> PAYLOAD_BASE 0x1000000 + handoff64; silent by design); xtask-generated piggy (PIGGY_INPUT_LEN = gz file size per mkpiggy ftell fact; .incbin blob); host gzip -n -f -9 = baseline KGZIP invocation; payload relinked at PAYLOAD_BASE via xtask --defsym (link.ld base-relative 0x200 anchor bug found+fixed: absolute . = 0x100200 moved the location counter backward for base 0x1000000); xtask --layout compressed(default)|uncompressed + INIT_SIZE formula (header.S:496-522 mirror, 4 unit tests incl. reference arithmetic 46,231,552 exact) + header patches + compressed field checks + image-level round-trip gate (blob extracted from assembled image -> gunzip -> byte-exact vs payload.bin, every build); record-JSON generator defect found+fixed (header_fields bare-strings-in-braces + trailing comma — ALL pre-mb6b records invalid JSON, frozen artifacts untouched). M-B.6c achieved 2026-12-17 (formal verification, DIFF-PASS x5 boots): image e10d0a53...6ac0 (record build-record-mb6c.json); strict protocol compare under golden conditions DIFF-PASS (conditions equivalence 7/7 meta fields, 9/9 e820 entries, 5/5 gaps, all 14 protocol lines + banner/Command-line/RAM-map byte-exact; stub silence confirmed — zero extra lines); gated content parity DIFF-PASS x4 (-m 256/512/2048/4096: RAMDISK identical, format identical, totals identical 261620K/523764K/2096628K/4193780K == e820-derived physpages both sides; replacement av+res==total invariant holds, reserved 140K). Evidence docs/evidence/mb6-compressed-boot-20261217/; goldens tests/golden/ferrinux-mb6c-*.log{,.meta}. Close-out defect recorded: meta naming <tag>.log.meta vs ${C%.log}.meta broke the first formal compare (check [1] skipped) + golden copies — re-run corrected. Not claimed: non-QEMU loaders; byte-identical images across builds (banner timestamp normalized by policy). M-B.7 achieved 2026-12-17 (initrd relocate branch, design x86-memory-slice.md §3.6): M-B.7a memblock allocation primitives (rust/memblock/src/alloc.rs — FreeRangesRev/top-down find/alloc_range/phys_free/highest_region_end, 21 tests); M-B.7b payload hard-path integration (mb5c_memory_accounting relocate branch + panic_model_no_ramdisk_room fail-loud marker; boot regression easy-path DIFF-PASS x2: ferrinux-mb7b-reg strict + ferrinux-mb7b-flag-2048 content, zero relocate lines — hard path boot-unreachable under fixed QEMU harness, decision 7); M-B.7c C-oracle differential (tools/oracle/initrd-relocate/: 34 frozen fragments setup.c+memblock.c+memblock.h+init.c, 18-scenario corpus, DIFF-PASS 159 dump lines) which CAUGHT + FIXED a real defect (RegionList::remove single-pass clobber on split -> two-phase port of memblock_isolate_range/remove_region + remove_split_clobber_regression test; remove now Result<(), MemblockError>). Evidence docs/evidence/mb7-initrd-relocate-20261217/. Remaining §3.6 triggers: boot-reachable hard path (custom loader); panic/console unit replaces the model marker (M-B.5d). M-B.8 achieved 2026-12-17: the four setup.c reservation flows (design x86-memory-slice.md §3.7, decisions D1-D4) — setup_data walk (full; early_memremap-failure branches unmodelable/recorded), reserve_bios_regions (verbatim; ACTIVE on QEMU per mb8_probe instrument: subarch 0 = X86_SUBARCH_PC, bios_kb 639 + ebda_seg 0x9FC0 -> reserve [0x9F000,0x100000) = 97 pages = the golden zone-DMA unavailable span — cross-validation recorded, zone unit resolves the mechanism), trim_snb_memory (gate faithful; QEMU 0:2.0 = default NIC 8086:10d3 not in snb_ids -> FALSE), reserve_brk (recorded NO-OP — no brk mechanism in the slice; trigger: page-table unit). Boot evidence: reg strict DIFF-PASS (zero emission) + flag-2048 content DIFF-PASS; Memory: figures moved only via image growth (§3.4 class — the BIOS reservation adds 0 pages to reserved∩memory, verified against intersect_page_count). M-B.8 addendum achieved 2026-12-17: C-oracle leg for the four flows (tools/oracle/reservation-flows/: 16 frozen fragments setup.c+ebda.c+bios_ebda.h+platform-quirks.c+memblock reserved-list engine; 20-scenario corpus hand-derived first — QEMU-actual composition + bios clamp/pull-down/boundary/gate variations + snb gate open/closed + setup_data single/chain/INDIRECT + combined + brk no-op + overlap-merge; DIFF-PASS 102 dump lines; no kernel code changed). Evidence docs/evidence/mb8-reservation-flows-20261217/ (oracle-run.log + dumps + provenance). Remaining §3.5: zone/memmap unit (Initmem/zone-unavailable emission)."
-  },
-  "drivers": {
-   "status": "not_started",
-   "baseline_files": 37991,
-   "baseline_lines": 26729899,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "fs": {
-   "status": "not_started",
-   "baseline_files": 2354,
-   "baseline_lines": 1676574,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "net": {
-   "status": "not_started",
-   "baseline_files": 1907,
-   "baseline_lines": 1321610,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "security": {
-   "status": "not_started",
-   "baseline_files": 314,
-   "baseline_lines": 132104,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "crypto": {
-   "status": "not_started",
-   "baseline_files": 184,
-   "baseline_lines": 107232,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "sound": {
-   "status": "not_started",
-   "baseline_files": 2996,
-   "baseline_lines": 1701995,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "block": {
-   "status": "not_started",
-   "baseline_files": 103,
-   "baseline_lines": 74382,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "mm": {
-   "status": "in_progress",
-   "baseline_files": 206,
-   "baseline_lines": 233164,
-   "impl_paths": ["rust/memblock/"],
-   "evidence": ["docs/evidence/mb5c-memblock-20261217/", "tests/golden/ferrinux-mb5c-reg.log", "tests/golden/ferrinux-mb5c-reg.meta", "tests/golden/ferrinux-mb5c-flag.log", "tests/golden/ferrinux-mb5c-flag.meta", "tests/golden/ferrinux-mb5c-flag-m256.log", "tests/golden/ferrinux-mb5c-flag-m256.meta", "tests/golden/ferrinux-mb5c-flag-m512.log", "tests/golden/ferrinux-mb5c-flag-m512.meta", "tests/golden/ferrinux-mb5c-flag-m4096.log", "tests/golden/ferrinux-mb5c-flag-m4096.meta", "docs/evidence/mb7-initrd-relocate-20261217/"],
-   "notes": "M-B.5c 2026-12-17: rust/memblock = faithful SUBSET of mm/memblock.c for the x86 early-boot flow (sorted region list + e820__memblock_setup ingestion bridge; 18 host tests incl. golden physpages 524157 exact; NO allocator, no resize/NUMA/movable-node/flags/memblock_alloc — out-of-slice recorded, design note x86-memory-slice.md §3.5). Remainder of mm/ not started. M-B.7a 2026-12-17: allocation primitives added (rust/memblock/src/alloc.rs — FreeRangesRev literal transcription of __next_mem_range_rev, top-down find, alloc_range, phys_free, highest_region_end, range_is_mapped_model; 21 tests, design x86-memory-slice.md §3.6). M-B.7c 2026-12-17: RegionList::remove rewritten as two-phase port of memblock_isolate_range + descending memblock_remove_region (the differential CAUGHT the single-pass clobber-on-split defect; now Result<(), MemblockError>; +remove_split_clobber_regression); C-oracle differential leg tools/oracle/initrd-relocate/ DIFF-PASS 159 dump lines / 18 scenarios (41 crate tests green). Evidence docs/evidence/mb7-initrd-relocate-20261217/."
-  },
-  "kernel": {
-   "status": "not_started",
-   "baseline_files": 746,
-   "baseline_lines": 584002,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "ipc": {
-   "status": "not_started",
-   "baseline_files": 13,
-   "baseline_lines": 9895,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "lib": {
-   "status": "not_started",
-   "baseline_files": 914,
-   "baseline_lines": 352174,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "init": {
-   "status": "not_started",
-   "baseline_files": 17,
-   "baseline_lines": 7245,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "virt": {
-   "status": "not_started",
-   "baseline_files": 21,
-   "baseline_lines": 11249,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "tools": {
-   "status": "not_started",
-   "baseline_files": 9628,
-   "baseline_lines": 2508823,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "Documentation": {
-   "status": "not_started",
-   "baseline_files": 11439,
-   "baseline_lines": 1700317,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "scripts": {
-   "status": "not_started",
-   "baseline_files": 707,
-   "baseline_lines": 126094,
-   "impl_paths": [],
-   "evidence": []
-  },
-  "usr": {
-   "status": "not_started",
-   "baseline_files": 23,
-   "baseline_lines": 1743,
-   "impl_paths": [],
-   "evidence": []
+  "_comment": "Functionality -> implementation status map. Statuses: not_started | in_progress | implemented | compiled | tested | diff_pass | unverified. Evidence paths required for anything beyond not_started/in_progress. Seeded by gen_inventory.py; updated by hand as work lands.",
+  "areas": {
+    "arch": {
+      "status": "in_progress",
+      "baseline_files": 18683,
+      "baseline_lines": 4864074,
+      "impl_paths": [
+        "rust/boot-x86_64/",
+        "rust/kernel-x86-64/",
+        "rust/xtask/",
+        "rust/decompress-gz/",
+        "rust/e820/",
+        "tools/oracle/e820/",
+        "rust/bootparam/",
+        "tools/oracle/bootparam/",
+        "rust/memblock/",
+        "rust/decompress-boot/",
+        "tools/oracle/initrd-relocate/"
+      ],
+      "evidence": [
+        "rust/dist/build-record-mb1.json",
+        "rust/dist/build-record-mb2.json",
+        "tests/golden/ferrinux-mb1-boot.log",
+        "tests/golden/ferrinux-mb1-boot.meta",
+        "tests/golden/ferrinux-mb2-boot.log",
+        "tests/golden/ferrinux-mb2-boot.meta",
+        "docs/evidence/mb1-boot-debug-20261217/",
+        "docs/evidence/mb2-diff-20261217/",
+        "tools/tests/compare_boot.py",
+        "tests/golden/ferrinux-mb3-boot.log",
+        "tests/golden/ferrinux-mb3-boot.meta",
+        "docs/evidence/mb3-diff-20261217/",
+        "docs/evidence/mb3-console-protocol-20261217/",
+        "rust/dist/build-record-mb3.json",
+        "docs/evidence/mb4-decompress-20261217/",
+        "rust/dist/build-record-mb5a.json",
+        "tests/golden/ferrinux-mb5a-boot.log",
+        "tests/golden/ferrinux-mb5a-boot.meta",
+        "tests/golden/reference-m512-boot.log",
+        "tests/golden/reference-m512-boot.meta",
+        "tests/golden/reference-m4096-boot.log",
+        "tests/golden/reference-m4096-boot.meta",
+        "tests/golden/ferrinux-m5a512-boot.log",
+        "tests/golden/ferrinux-m5a512-boot.meta",
+        "tests/golden/ferrinux-m4096-boot.log",
+        "tests/golden/ferrinux-m4096-boot.meta",
+        "docs/evidence/mb5a-e820-20261217/",
+        "tools/oracle/e820/README.md",
+        "rust/dist/build-record-mb5b.json",
+        "tests/golden/ferrinux-mb5b-boot.log",
+        "tests/golden/ferrinux-mb5b-boot.meta",
+        "docs/evidence/mb5b-bootparam-20261217/",
+        "tools/oracle/bootparam/README.md",
+        "rust/dist/build-record-mb5c.json",
+        "tests/golden/ferrinux-mb5c-reg.log",
+        "tests/golden/ferrinux-mb5c-reg.meta",
+        "tests/golden/ferrinux-mb5c-flag.log",
+        "tests/golden/ferrinux-mb5c-flag.meta",
+        "tests/golden/ferrinux-mb5c-flag-m256.log",
+        "tests/golden/ferrinux-mb5c-flag-m256.meta",
+        "tests/golden/ferrinux-mb5c-flag-m512.log",
+        "tests/golden/ferrinux-mb5c-flag-m512.meta",
+        "tests/golden/ferrinux-mb5c-flag-m4096.log",
+        "tests/golden/ferrinux-mb5c-flag-m4096.meta",
+        "tests/golden/reference-m256-boot.log",
+        "tests/golden/reference-m256-boot.meta",
+        "docs/evidence/mb5c-memblock-20261217/",
+        "tools/tests/check_meminfo.py",
+        "docs/evidence/mb5c-trim-oracle-20261217/",
+        "rust/dist/build-record-mb6b.json",
+        "rust/dist/build-record-mb6b-uncompressed.json",
+        "rust/dist/build-record-mb6c.json",
+        "tests/golden/ferrinux-mb6c-comp-2048.log",
+        "tests/golden/ferrinux-mb6c-comp-2048.meta",
+        "tests/golden/ferrinux-mb6c-flag-2048.log",
+        "tests/golden/ferrinux-mb6c-flag-2048.meta",
+        "tests/golden/ferrinux-mb6c-flag-m256.log",
+        "tests/golden/ferrinux-mb6c-flag-m256.meta",
+        "tests/golden/ferrinux-mb6c-flag-m512.log",
+        "tests/golden/ferrinux-mb6c-flag-m512.meta",
+        "tests/golden/ferrinux-mb6c-flag-m4096.log",
+        "tests/golden/ferrinux-mb6c-flag-m4096.meta",
+        "docs/evidence/mb6-compressed-boot-20261217/",
+        "docs/evidence/mb7-initrd-relocate-20261217/",
+        "tools/oracle/initrd-relocate/README.md",
+        "tests/golden/ferrinux-mb7b-reg.log",
+        "tests/golden/ferrinux-mb7b-reg.meta",
+        "tests/golden/ferrinux-mb7b-flag-2048.log",
+        "tests/golden/ferrinux-mb7b-flag-2048.meta",
+        "docs/evidence/mb8-reservation-flows-20261217/",
+        "tools/oracle/reservation-flows/README.md",
+        "tests/golden/ferrinux-mb8-reg.log",
+        "tests/golden/ferrinux-mb8-reg.meta",
+        "tests/golden/ferrinux-mb8-flag-2048.log",
+        "tests/golden/ferrinux-mb8-flag-2048.meta"
+      ],
+      "notes": "M-B.1 x86_64 boot slice achieved 2026-12-17: setup block + payload build; QEMU -kernel boot to Rust 64-bit entry; zeropage observation; orderly shutdown (verdict RAN-TO-END). Scope = arch/x86/boot slice only; remainder of arch untouched. M-B.2 achieved 2026-12-17 (DIFF-PASS): zeropage consumption depth (cmdline/ramdisk/sentinel/e820 with baseline semantics); e820 ABI stride + size-print defects found by differential analysis and fixed; compare_boot.py tooling + self-test; capture tests/golden/ferrinux-mb2-boot.log. M-B.3 achieved 2026-12-17 (STRICT DIFF-PASS): baseline early-output protocol (banner/Command line/RAM map/BIOS-e820 records, time prefixes, CRLF) byte-exact vs golden; identity/build-metadata decisions recorded in design doc. M-B.4 decision 2026-12-17: in-tree pure-Rust gzip/DEFLATE decompressor (rust/decompress-gz) implemented + 15/15 host tests incl. baseline-payload differential (vmlinux.bin ++ vmlinux.relocs byte-exact); boot integration deferred to the image milestone after M-B.5 (memory-aware destination), uncompressed deviation remains explicit. M-B.5a achieved 2026-12-17 (DIFF-PASS x2 legs): e820 processing crate rust/e820 (append/fallback/update_table/who mirrors of the e820.c early-boot subset) + payload integration (sanitized-table print with who prefix); host-side C-oracle differential DIFF-PASS (842 dump lines, 37 scenarios, unmodified frozen e820.c fragments + real lib/sort.c; tools/oracle/e820/); boot-side DIFF-PASS at -m 512/2048/4096 (fresh baseline variation goldens for 512/4096; >4G entries covered); glibc-vs-kernel printf zero-value divergence found + recorded (kernel number() is the authority); M-B.3 strict protocol parity maintained. Tracked deviation #2 (raw e820 print) resolved. M-B.5b achieved 2026-12-17 (DIFF-PASS x2 legs): rust/bootparam sanitize_boot_params rebuild (real bootparam_utils.h + bootparam.h as host oracle, REAL struct, _Static_assert-pinned sizes; 12 dump lines identical incl. full 4096-byte results); payload integration retired the M-B.2 fail-loud sentinel check (tracked deviation #1 RESOLVED; no-op on QEMU spec-compliant zeropage, boot DIFF-PASS maintained, image 66ae10f2...9722); oracle CAUGHT a preserve-length defect (eddbuf 216 -> 492: sizeof(edd_info)=82, edd_device_params=74+8; circular arithmetic check corrected with the wrong-derivation record). Boot-path non-compliant-loader differential: unverified (custom loader needed; recorded). M-B.5c achieved 2026-12-17 (DIFF-PASS regression gate + content legs x4): rust/memblock region-list model + e820__memblock_setup ingestion bridge (mm area); e820 trim primitives range_update/range_remove/trim_bios_range (8 host tests, golden page-0 scenario); payload gated emission (ferrinux.meminfo flag) of RAMDISK: + Memory: lines (pre-buddy model; design §3.5 caveats recorded: golden available+reserved != total by 3284-4452K buddy overhead, section figures image-specific, brk/setup_data/bios/snb + initrd-relocate + phys_initrd fallback not modeled). Regression gate (no flag, golden conditions): strict DIFF-PASS + zero emission (true no-op). Flagged boots -m 256/512/2048/4096 (design §5.3 matrix COMPLETE, fresh reference-m256 golden): content parity DIFF-PASS x4 via tools/tests/check_meminfo.py (RAMDISK content identical incl. per-config placement; format identical; totals identical 261620K/523764K/2096628K/4193780K; totals == e820-derived physpages on BOTH sides of every capture). ELF geometry audit: all Memory: section figures genuine (0K rwdata = 64 B, 0K rodata = 960 B < 1024; 16K code; 34K bss). Image 7837d37b...973b. Trim primitives C-oracle extension recorded as future work (unit tests + boot-derived golden checks only so far). M-B.5c addendum achieved 2026-12-17: trim-primitives C-oracle leg LANDED (tools/oracle/e820/ extended: 5 frozen fragments incl. trim_bios_range from setup.c:753-774; +16 scenarios -> 53 total / 928 dump lines; DIFF-PASS; no kernel code changed). M-B.6a achieved 2026-12-17: image-milestone design note docs/design/x86-compressed-boot.md (baseline compressed-boot analysis line-verified; decisions D1-D12 + deviation ledger). M-B.6b achieved 2026-12-17 (smoke-verified): rust/decompress-boot/ stub crate (standalone; entry32/entry64 mirror baseline head_64.S primitives; Rust orchestration = KASLR clear + sanitize + gunzip_to -> PAYLOAD_BASE 0x1000000 + handoff64; silent by design); xtask-generated piggy (PIGGY_INPUT_LEN = gz file size per mkpiggy ftell fact; .incbin blob); host gzip -n -f -9 = baseline KGZIP invocation; payload relinked at PAYLOAD_BASE via xtask --defsym (link.ld base-relative 0x200 anchor bug found+fixed: absolute . = 0x100200 moved the location counter backward for base 0x1000000); xtask --layout compressed(default)|uncompressed + INIT_SIZE formula (header.S:496-522 mirror, 4 unit tests incl. reference arithmetic 46,231,552 exact) + header patches + compressed field checks + image-level round-trip gate (blob extracted from assembled image -> gunzip -> byte-exact vs payload.bin, every build); record-JSON generator defect found+fixed (header_fields bare-strings-in-braces + trailing comma — ALL pre-mb6b records invalid JSON, frozen artifacts untouched). M-B.6c achieved 2026-12-17 (formal verification, DIFF-PASS x5 boots): image e10d0a53...6ac0 (record build-record-mb6c.json); strict protocol compare under golden conditions DIFF-PASS (conditions equivalence 7/7 meta fields, 9/9 e820 entries, 5/5 gaps, all 14 protocol lines + banner/Command-line/RAM-map byte-exact; stub silence confirmed — zero extra lines); gated content parity DIFF-PASS x4 (-m 256/512/2048/4096: RAMDISK identical, format identical, totals identical 261620K/523764K/2096628K/4193780K == e820-derived physpages both sides; replacement av+res==total invariant holds, reserved 140K). Evidence docs/evidence/mb6-compressed-boot-20261217/; goldens tests/golden/ferrinux-mb6c-*.log{,.meta}. Close-out defect recorded: meta naming <tag>.log.meta vs ${C%.log}.meta broke the first formal compare (check [1] skipped) + golden copies — re-run corrected. Not claimed: non-QEMU loaders; byte-identical images across builds (banner timestamp normalized by policy). M-B.7 achieved 2026-12-17 (initrd relocate branch, design x86-memory-slice.md §3.6): M-B.7a memblock allocation primitives (rust/memblock/src/alloc.rs — FreeRangesRev/top-down find/alloc_range/phys_free/highest_region_end, 21 tests); M-B.7b payload hard-path integration (mb5c_memory_accounting relocate branch + panic_model_no_ramdisk_room fail-loud marker; boot regression easy-path DIFF-PASS x2: ferrinux-mb7b-reg strict + ferrinux-mb7b-flag-2048 content, zero relocate lines — hard path boot-unreachable under fixed QEMU harness, decision 7); M-B.7c C-oracle differential (tools/oracle/initrd-relocate/: 34 frozen fragments setup.c+memblock.c+memblock.h+init.c, 18-scenario corpus, DIFF-PASS 159 dump lines) which CAUGHT + FIXED a real defect (RegionList::remove single-pass clobber on split -> two-phase port of memblock_isolate_range/remove_region + remove_split_clobber_regression test; remove now Result<(), MemblockError>). Evidence docs/evidence/mb7-initrd-relocate-20261217/. Remaining §3.6 triggers: boot-reachable hard path (custom loader); panic/console unit replaces the model marker (M-B.5d). M-B.8 achieved 2026-12-17: the four setup.c reservation flows (design x86-memory-slice.md §3.7, decisions D1-D4) — setup_data walk (full; early_memremap-failure branches unmodelable/recorded), reserve_bios_regions (verbatim; ACTIVE on QEMU per mb8_probe instrument: subarch 0 = X86_SUBARCH_PC, bios_kb 639 + ebda_seg 0x9FC0 -> reserve [0x9F000,0x100000) = 97 pages = the golden zone-DMA unavailable span — cross-validation recorded, zone unit resolves the mechanism), trim_snb_memory (gate faithful; QEMU 0:2.0 = default NIC 8086:10d3 not in snb_ids -> FALSE), reserve_brk (recorded NO-OP — no brk mechanism in the slice; trigger: page-table unit). Boot evidence: reg strict DIFF-PASS (zero emission) + flag-2048 content DIFF-PASS; Memory: figures moved only via image growth (§3.4 class — the BIOS reservation adds 0 pages to reserved∩memory, verified against intersect_page_count). M-B.8 addendum achieved 2026-12-17: C-oracle leg for the four flows (tools/oracle/reservation-flows/: 16 frozen fragments setup.c+ebda.c+bios_ebda.h+platform-quirks.c+memblock reserved-list engine; 20-scenario corpus hand-derived first — QEMU-actual composition + bios clamp/pull-down/boundary/gate variations + snb gate open/closed + setup_data single/chain/INDIRECT + combined + brk no-op + overlap-merge; DIFF-PASS 102 dump lines; no kernel code changed). Evidence docs/evidence/mb8-reservation-flows-20261217/ (oracle-run.log + dumps + provenance). M-B.9a achieved 2026-12-17: zone/memmap unit design analysis (design x86-memory-slice.md §3.8) — frozen call chain + emission formats + computation model; KEY INSIGHT: init_unavailable_range counts via for_each_valid_pfn = SECTION-granular validity (present ⟺ intersects memblock.memory; all present sections EARLY post-sparse_init); the m4096 trap resolved (33 pages, not 524321 — raw-length reading falsified by golden); ALL FOUR config goldens fully hand-derived; region-nid resolution (memblock_add passes MAX_NUMNODES; q35 no-SRAT → dummy_numa_init node 0 over [0, PFN_PHYS(max_pfn))); decisions D6-D10. M-B.9b achieved 2026-12-17: payload implementation (mb9_*: e820_end_ram_pfn walk + per-call last_pfn prints; NUMA dummy-fallback prints; zone cluster = span loop + Zone ranges/Movable/Early-ranges + Initmem/memoryless + calculate_node_totalpages + memmap walk with persistent hole_pfn + section-validity counter; new ConsoleOut formatters hash018llx/hashlx/str_pad8) + NEW tool check_zonemap.py. Boot matrix 8/8 RAN-TO-END: reg ×4 strict DIFF-PASS + zero-emission gate; flag ×4 zonemap DIFF-PASS (m4096 trap reproduces byte-exact: Normal:33 attribution + two last_pfn prints) + meminfo DIFF-PASS ×4. Evidence docs/evidence/mb9-zone-memmap-20261217/. Remaining: zonelists cluster deferred (D8, Phase 3.2); M-B.9c C-oracle leg pending."
+    },
+    "drivers": {
+      "status": "not_started",
+      "baseline_files": 37991,
+      "baseline_lines": 26729899,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "fs": {
+      "status": "not_started",
+      "baseline_files": 2354,
+      "baseline_lines": 1676574,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "net": {
+      "status": "not_started",
+      "baseline_files": 1907,
+      "baseline_lines": 1321610,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "security": {
+      "status": "not_started",
+      "baseline_files": 314,
+      "baseline_lines": 132104,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "crypto": {
+      "status": "not_started",
+      "baseline_files": 184,
+      "baseline_lines": 107232,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "sound": {
+      "status": "not_started",
+      "baseline_files": 2996,
+      "baseline_lines": 1701995,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "block": {
+      "status": "not_started",
+      "baseline_files": 103,
+      "baseline_lines": 74382,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "mm": {
+      "status": "in_progress",
+      "baseline_files": 206,
+      "baseline_lines": 233164,
+      "impl_paths": [
+        "rust/memblock/"
+      ],
+      "evidence": [
+        "docs/evidence/mb5c-memblock-20261217/",
+        "tests/golden/ferrinux-mb5c-reg.log",
+        "tests/golden/ferrinux-mb5c-reg.meta",
+        "tests/golden/ferrinux-mb5c-flag.log",
+        "tests/golden/ferrinux-mb5c-flag.meta",
+        "tests/golden/ferrinux-mb5c-flag-m256.log",
+        "tests/golden/ferrinux-mb5c-flag-m256.meta",
+        "tests/golden/ferrinux-mb5c-flag-m512.log",
+        "tests/golden/ferrinux-mb5c-flag-m512.meta",
+        "tests/golden/ferrinux-mb5c-flag-m4096.log",
+        "tests/golden/ferrinux-mb5c-flag-m4096.meta",
+        "docs/evidence/mb7-initrd-relocate-20261217/"
+      ],
+      "notes": "M-B.5c 2026-12-17: rust/memblock = faithful SUBSET of mm/memblock.c for the x86 early-boot flow (sorted region list + e820__memblock_setup ingestion bridge; 18 host tests incl. golden physpages 524157 exact; NO allocator, no resize/NUMA/movable-node/flags/memblock_alloc — out-of-slice recorded, design note x86-memory-slice.md §3.5). Remainder of mm/ not started. M-B.7a 2026-12-17: allocation primitives added (rust/memblock/src/alloc.rs — FreeRangesRev literal transcription of __next_mem_range_rev, top-down find, alloc_range, phys_free, highest_region_end, range_is_mapped_model; 21 tests, design x86-memory-slice.md §3.6). M-B.7c 2026-12-17: RegionList::remove rewritten as two-phase port of memblock_isolate_range + descending memblock_remove_region (the differential CAUGHT the single-pass clobber-on-split defect; now Result<(), MemblockError>; +remove_split_clobber_regression); C-oracle differential leg tools/oracle/initrd-relocate/ DIFF-PASS 159 dump lines / 18 scenarios (41 crate tests green). Evidence docs/evidence/mb7-initrd-relocate-20261217/."
+    },
+    "kernel": {
+      "status": "not_started",
+      "baseline_files": 746,
+      "baseline_lines": 584002,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "ipc": {
+      "status": "not_started",
+      "baseline_files": 13,
+      "baseline_lines": 9895,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "lib": {
+      "status": "not_started",
+      "baseline_files": 914,
+      "baseline_lines": 352174,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "init": {
+      "status": "not_started",
+      "baseline_files": 17,
+      "baseline_lines": 7245,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "virt": {
+      "status": "not_started",
+      "baseline_files": 21,
+      "baseline_lines": 11249,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "tools": {
+      "status": "not_started",
+      "baseline_files": 9628,
+      "baseline_lines": 2508823,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "Documentation": {
+      "status": "not_started",
+      "baseline_files": 11439,
+      "baseline_lines": 1700317,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "scripts": {
+      "status": "not_started",
+      "baseline_files": 707,
+      "baseline_lines": 126094,
+      "impl_paths": [],
+      "evidence": []
+    },
+    "usr": {
+      "status": "not_started",
+      "baseline_files": 23,
+      "baseline_lines": 1743,
+      "impl_paths": [],
+      "evidence": []
+    }
   }
- }
 }

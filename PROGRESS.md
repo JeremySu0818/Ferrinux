@@ -110,9 +110,18 @@
   DMA32/Normal 33 attribution, NUMA fake-node lines); decisions
   D6-D10 (gating/positions; NUMA prints included + NODE_DATA
   unmodeled; zonelists deferred; recorded unmodeled list;
-  MAX_ARCH_PFN hardware-derived). NEXT: M-B.9b payload implementation
-  + 4-config boot verification; M-B.9c C-oracle; M-B.5d IDT at
-  Phase 3.2.
+  MAX_ARCH_PFN hardware-derived).
+  **M-B.9b DONE 2026-12-17 (payload + boot verification)**: mb9
+  emission unit implemented (e820_end_ram_pfn walk + zone model +
+  section-validity counter + NUMA fallback prints; new ConsoleOut
+  formatters hash018llx/hashlx/str_pad8); NEW tool check_zonemap.py
+  (last_pfn/NUMA/zone-block byte-exact comparison). Boot matrix 8/8
+  RAN-TO-END: reg ×4 strict DIFF-PASS + zero-emission gate; flag ×4
+  zonemap DIFF-PASS (m4096 trap reproduces: Normal:33 attribution +
+  two last_pfn prints) + meminfo DIFF-PASS ×4. Memory: figures moved
+  only via image growth (§3.4 class; reserved 152K→164K). Evidence
+  docs/evidence/mb9-zone-memmap-20261217/. NEXT: M-B.9c C-oracle
+  (zone-model differential); M-B.5d IDT at Phase 3.2.
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -1357,6 +1366,48 @@ only — no code changed. All citations verified against the frozen tree
   golden ×4).
 - **Not claimed**: nothing implemented yet — M-B.9b (payload + boots)
   and M-B.9c (C-oracle) pending; universal equivalence (finite tests).
+
+### 2026-12-17 — M-B.9b: zone/memmap emission unit — payload + boot verification
+
+Design §3.8 implemented + verified. Commit: M-B.9b.
+
+- **Payload** (main.rs): `mb9_end_ram_pfn` (e820.c:860-894 walk — RAM/ACPI
+  filter, limit-clamp+break, MAX_ARCH_PFN clamp) + `mb9_print_last_pfn`
+  (e820.c:891-892); `mb9_numa_fallback_prints` (numa.c:214-217 — the two
+  dummy_numa_init prints); `mb9_zone_cluster` (span loop init.c:999-1011 +
+  mm_init.c:1768-1787; Zone ranges/Movable/Early-ranges prints;
+  get_pfn_range_for_nid + Initmem/memoryless; calculate_node_totalpages
+  spans/absent/present; memmap walk with persistent hole_pfn + trailing
+  round_up; `mb9_valid_pfn_count` = the for_each_valid_pfn section model —
+  present ⟺ intersects memblock.memory, highest-present cap, early
+  short-circuit); `mb9_emit_unavailable` (pgcnt≠0 gate). New ConsoleOut
+  formatters: hash018llx (%#018Lx), hashlx (%#lx), str_pad8 (%-8s); %3d
+  reuses dec_width. Positions (D6): last_pfn prints after trim_bios_range
+  before ingestion (setup.c :1031→:1046→:1070); NUMA + zone cluster after
+  the RAMDISK block, before Memory: (initmem_init :1203 > reserve_initrd
+  :1185; mm_core_init_early in start_kernel).
+- **New tool** `tools/tests/check_zonemap.py`: pattern-group extractor
+  (last_pfn sequence / NUMA pair / contiguous zone-cluster block with
+  shape regexes) + byte-exact sequence comparison, timestamp-stripped.
+  Two bring-up bugs caught by the first run (text-mode read; TS-strip
+  `\s*` eating the zone lines' leading indentation — fixed to strip
+  exactly the one separator space).
+- **Boot matrix** (image 031ca6a2…b1017, verification build, no record):
+  8/8 RAN-TO-END. reg ×4 (2048/256/512/4096): compare_boot.py strict
+  DIFF-PASS + direct grep 0 emission lines (gate intact). flag ×4:
+  check_zonemap.py DIFF-PASS ×4 — m2048 zone block 12 lines byte-exact;
+  m4096 13 lines (3 node ranges; **Normal:33 attribution reproduces** —
+  the section-validity trap; two last_pfn prints 0x180000/0x7ffdf);
+  check_meminfo.py DIFF-PASS ×4 (RAMDISK + totals 261620K/523764K/
+  2096628K/4193780K + invariants).
+- **Memory: figures**: reserved 152K→164K, code 27K→39K — PURELY image
+  growth (+~12K zone code, §3.4 class). Totals/RAMDISK/format unchanged.
+- **Evidence**: 12 comparison reports + README in
+  `docs/evidence/mb9-zone-memmap-20261217/`; captures copied to
+  `tests/golden/ferrinux-mb9-*`.
+- **Not claimed**: zonelists cluster (D8 deferred); NODE_DATA print
+  (D7); struct-page writes (D9); synthetic topologies (M-B.9c oracle
+  leg); universal equivalence (finite tests).
 
 ## Blockers / risks
 

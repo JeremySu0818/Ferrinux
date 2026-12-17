@@ -1,0 +1,9 @@
+golden=tests/golden/reference-m4096-boot.log
+replacement=/home/jeremy/ferrinux-ref/qemu-logs/ferrinux-mb9-flag-4096-20261217T051551Z.log
+[1] last_pfn lines (e820.c:891-892, per call):
+  PASS last_pfn sequence: 2 line(s) byte-exact (format, spacing, order)
+[2] NUMA fallback prints (numa.c:214-217):
+  PASS NUMA fallback sequence: 2 line(s) byte-exact (format, spacing, order)
+[3] zone cluster block (mm_init.c:1793-1822 + :834-835 + :1671-1673):
+  PASS zone cluster block: 13 line(s) byte-exact (format, spacing, order)
+VERDICT DIFF-PASS

@@ -624,6 +624,47 @@ impl ConsoleOut {
         self.hex(v, digits);
     }
 
+    /// `%#018Lx` mirror (M-B.9 zone/Initmem/node-range lines): "0x" prefix
+    /// + zero-padded lowercase hex, minimum 16 digits (total width 18
+    /// including the prefix; wider values emit all their digits — the same
+    /// minimum-width semantics as hash010llx above).
+    fn hash018llx(&mut self, v: u64) {
+        self.bytes(b"0x");
+        let mut nd = 1usize;
+        let mut x = v >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        let digits = if nd < 16 { 16 } else { nd };
+        self.hex(v, digits);
+    }
+
+    /// `%#lx` mirror (M-B.9 "last_pfn =" line, e820.c:891-892): "0x"
+    /// prefix + minimal digits, NO zero-padding (zero would print "0x0" —
+    /// the kernel's unconditional base-16 prefix semantics, the M-B.5a
+    /// finding; the corpus never hits the zero edge).
+    fn hashlx(&mut self, v: u64) {
+        self.bytes(b"0x");
+        let mut nd = 1usize;
+        let mut x = v >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        self.hex(v, nd);
+    }
+
+    /// `%-8s` mirror (M-B.9 "  %-8s " zone-name field, mm_init.c:1797):
+    /// left-aligned string, space-padded to a minimum width of 8 columns
+    /// (longer names emit in full — no truncation).
+    fn str_pad8(&mut self, s: &[u8]) {
+        self.bytes(s);
+        for _ in s.len()..8 {
+            self.byte(b' ');
+        }
+    }
+
     /// Right-aligned decimal in a `width`-wide field, space-padded
     /// (printk "%*lu" semantics for the time prefix's seconds field).
     fn dec_width(&mut self, v: u64, width: usize) {
@@ -985,6 +1026,454 @@ fn mb8_probe(zp: usize) {
     }
 }
 
+// ===========================================================================
+// M-B.9: zone/memmap emission unit (opt-in, ferrinux.meminfo)
+// ===========================================================================
+//
+// Design note docs/design/x86-memory-slice.md §3.8 (M-B.9a). Mirrored
+// baseline flow (all cites frozen-tree d88db0afb, line-verified 2026-12-17):
+//   setup_arch:   e820__end_of_ram_pfn (setup.c:1046; e820.c:860-894 — the
+//                 "last_pfn =" print :891-892 fires PER CALL) → max_low_pfn
+//                 (:1069-1072) → reserve_initrd (:1185) → initmem_init
+//                 (:1203 → x86_numa_init numa.c:232-247 → dummy_numa_init
+//                 :212-223 prints) → paging_init max_low_pfn override
+//                 (init.c:799-803)
+//   start_kernel: mm_core_init_early (init/main.c:1023 → mm_init.c:2625-
+//                 2636) → free_area_init (:1761-1850 — zone span loop
+//                 :1768-1787 + "Zone ranges"/"Movable zone start"/"Early
+//                 memory node ranges" prints) → free_area_init_node
+//                 (:1656-1688 — "Initmem setup node" print :1671-1673,
+//                 calculate_node_totalpages :1277-1318) → sparse_init
+//                 (sparse.c:320) → memmap_init (:940-977) →
+//                 memmap_init_zone_range (:915-937) → init_unavailable_range
+//                 (:821-837 — "On node %d, zone %s: %lld pages in
+//                 unavailable ranges" print :834-835, gated pgcnt != 0).
+// Emission gated by ferrinux.meminfo (D6); positions = the golden timestamp
+// order (last_pfn prints before RAMDISK; NUMA lines after RAMDISK; the zone
+// cluster before Memory:).
+
+/// MAX_ARCH_PFN (x86_64) = MAXMEM>>PAGE_SHIFT (e820.c:854; MAXMEM =
+/// 1<<MAX_PHYSMEM_BITS pgtable_64_types.h:96; MAX_PHYSMEM_BITS =
+/// pgtable_l5_enabled() ? 52 : 46 sparsemem.h:30) — hardware-derived
+/// constant, design §3.8 D10: qemu64 TCG exposes no LA57; the golden
+/// "max_arch_pfn = 0x400000000" confirms ×4 configs.
+const MB9_MAX_ARCH_PFN: u64 = 0x4_0000_0000;
+/// MAX_DMA_PFN (dma.h:74: (16UL * 1024 * 1024) >> PAGE_SHIFT) and
+/// MAX_DMA32_PFN (dma.h:77: 1UL << (32 - PAGE_SHIFT)).
+const MB9_MAX_DMA_PFN: u64 = 0x1000;
+const MB9_MAX_DMA32_PFN: u64 = 0x10_0000;
+/// PAGES_PER_SECTION (mmzone.h:1962) = 1 << (SECTION_SIZE_BITS - PAGE_SHIFT)
+/// = 1 << 15 (SECTION_SIZE_BITS 27, sparsemem.h:28).
+const MB9_SECTION_SHIFT: u32 = 15;
+const MB9_PAGES_PER_SECTION: u64 = 1 << MB9_SECTION_SHIFT;
+/// MAX_NR_ZONES = __MAX_NR_ZONES via kernel/bounds.c:21 (build-time
+/// constant): ZONE_DMA=0, ZONE_DMA32=1, ZONE_NORMAL=2, ZONE_MOVABLE=3
+/// (mmzone.h:898-973; the HIGHMEM/DEVICE entries are config-excluded — the
+/// reference defconfig has neither).
+const MB9_MAX_NR_ZONES: usize = 4;
+const MB9_ZONE_MOVABLE: usize = 3;
+/// MAX_NUMNODES = 1 << NODES_SHIFT (nodemask_types.h:13; NODES_SHIFT = 6 —
+/// the e820 crate mirrors the same value, types.rs:65-68).
+const MB9_MAX_NUMNODES: usize = 64;
+/// zone_names[] (page_alloc.c:246-260, config-excluded entries dropped).
+const MB9_ZONE_NAMES: [&[u8]; 4] = [b"DMA", b"DMA32", b"Normal", b"Movable"];
+
+/// e820__end_ram_pfn walk (e820.c:860-894) — pure computation; the caller
+/// owns the "last_pfn =" print (e820.c:891-892, per call). RAM/ACPI entries
+/// only (:871-873); start_pfn >= limit → skip (:878-879); end_pfn > limit →
+/// last = limit + BREAK (:880-883); MAX_ARCH_PFN clamp (:888-889).
+fn mb9_end_ram_pfn(table: &[E820Entry], nr: usize, limit_pfn: u64) -> u64 {
+    let mut last_pfn: u64 = 0;
+    for i in 0..nr {
+        let e = table[i]; // value copy (packed struct — M-B.3 precedent)
+        if e.r#type != e820::E820_TYPE_RAM && e.r#type != e820::E820_TYPE_ACPI {
+            continue;
+        }
+        let start_pfn = e.addr >> 12;
+        let end_pfn = e.addr.wrapping_add(e.size) >> 12;
+        if start_pfn >= limit_pfn {
+            continue;
+        }
+        if end_pfn > limit_pfn {
+            last_pfn = limit_pfn;
+            break;
+        }
+        if end_pfn > last_pfn {
+            last_pfn = end_pfn;
+        }
+    }
+    if last_pfn > MB9_MAX_ARCH_PFN {
+        last_pfn = MB9_MAX_ARCH_PFN;
+    }
+    last_pfn
+}
+
+/// The "last_pfn = %#lx max_arch_pfn = %#lx" print (e820.c:891-892).
+fn mb9_print_last_pfn(last_pfn: u64) {
+    record(|co| {
+        co.bytes(b"last_pfn = ");
+        co.hashlx(last_pfn);
+        co.bytes(b" max_arch_pfn = ");
+        co.hashlx(MB9_MAX_ARCH_PFN);
+    });
+}
+
+/// Section-present model: a SPARSEMEM section is present ⟺ it intersects
+/// memblock.memory (`memblocks_present`, sparse.c:199-215: for_each_mem_pfn_
+/// range → memory_present). After sparse_init every present section has a
+/// mem_map and is SECTION_IS_EARLY (sparse_init_nid :282-318 →
+/// sparse_init_early_section :249-256) → early_section (mmzone.h:2137-2140)
+/// short-circuits the subsection check in first_valid_pfn (:2304) → every
+/// pfn of a present section counts (design §3.8 model point 6; the m4096
+/// trap: sections 16-31 of the 2G-4G PCI gap are absent → skipped).
+fn mb9_section_present(memory: &memblock::RegionList, sec: u64) -> bool {
+    let s = (sec << MB9_SECTION_SHIFT) << 12; // section start byte
+    let e = s + (MB9_PAGES_PER_SECTION << 12);
+    memory.iter().any(|r| r.base < e && r.base.wrapping_add(r.size) > s)
+}
+
+/// __highest_present_section_nr: the highest section intersecting memory
+/// (memory_present marks [start>>SHIFT, (end-1)>>SHIFT] per non-empty
+/// region; the max across regions).
+fn mb9_highest_present_section(memory: &memblock::RegionList) -> u64 {
+    let mut highest: u64 = 0;
+    for r in memory.iter() {
+        let s = memblock::pfn_up(r.base);
+        let e = memblock::pfn_down(r.base.wrapping_add(r.size));
+        if s >= e {
+            continue; // __next_mem_pfn_range skip (memblock.c:1455)
+        }
+        let sec = (e - 1) >> MB9_SECTION_SHIFT;
+        if sec > highest {
+            highest = sec;
+        }
+    }
+    highest
+}
+
+/// init_unavailable_range counter (mm_init.c:827-832) under for_each_valid_
+/// pfn semantics (mmzone.h:2340-2343): the number of pfns in [spfn, epfn)
+/// whose section is present. first_valid_pfn (:2295-2316) walks sections
+/// upward (capped at __highest_present_section_nr); within a present (early)
+/// section EVERY pfn is valid, so the count = |range ∩ present-section
+/// union|. An empty memory list returns 0 (recorded: unreachable — the
+/// corpus always has memory; memblock_start_of_DRAM requires it).
+fn mb9_valid_pfn_count(memory: &memblock::RegionList, spfn: u64, epfn: u64) -> u64 {
+    if memory.is_empty() {
+        return 0;
+    }
+    let highest = mb9_highest_present_section(memory);
+    let mut count: u64 = 0;
+    let mut pfn = spfn;
+    while pfn < epfn {
+        let mut sec = pfn >> MB9_SECTION_SHIFT;
+        // first_valid_pfn: skip absent sections upward.
+        while sec <= highest
+            && (sec << MB9_SECTION_SHIFT) < epfn
+            && !mb9_section_present(memory, sec)
+        {
+            sec += 1;
+        }
+        if sec > highest || (sec << MB9_SECTION_SHIFT) >= epfn {
+            break; // first_valid_pfn returns end_pfn — the loop ends
+        }
+        let sec_start = sec << MB9_SECTION_SHIFT;
+        let sec_end = (sec + 1) << MB9_SECTION_SHIFT;
+        let s = if pfn > sec_start { pfn } else { sec_start };
+        let e = if epfn < sec_end { epfn } else { sec_end };
+        count += e - s;
+        pfn = e;
+    }
+    count
+}
+
+/// init_unavailable_range (mm_init.c:821-837): the count + the print
+/// (:834-835, gated pgcnt != 0 — :833). The struct-page writes (:829-830
+/// __init_single_page + __SetPageReserved) are recorded unmodeled (D9; no
+/// print, no control-flow effect on the emission).
+fn mb9_emit_unavailable(
+    memory: &memblock::RegionList,
+    spfn: u64,
+    epfn: u64,
+    zone: usize,
+    node: u64,
+) {
+    let pgcnt = mb9_valid_pfn_count(memory, spfn, epfn);
+    if pgcnt == 0 {
+        return;
+    }
+    record(|co| {
+        co.bytes(b"On node ");
+        co.dec_width(node, 0);
+        co.bytes(b", zone ");
+        co.bytes(MB9_ZONE_NAMES[zone]);
+        co.bytes(b": ");
+        co.dec_width(pgcnt, 0);
+        co.bytes(b" pages in unavailable ranges");
+    });
+}
+
+/// M-B.9 NUMA fallback prints (D7): q35 has no SRAT → the ACPI_NUMA=y
+/// attempt fails → the AMD_NUMA=y attempt fails (non-AMD) → of_numa_init
+/// skipped (ACPI enabled) → dummy_numa_init (numa.c:212-223): the two
+/// prints + node 0 over [0, PFN_PHYS(max_pfn)). "NODE_DATA(0) allocated"
+/// (mm/numa.c:25-26 via numa_register_nodes arch/x86/mm/numa.c:145) is
+/// recorded UNMODELED — the pgdat memblock allocation address is
+/// allocation-state-specific (§3.4 image-specific class). Golden-confirmed
+/// ×4 configs (the "No NUMA configuration found" + "Faking a node at"
+/// lines; no "no nodes coverage" pr_err — coverage validates after the
+/// nid-0 assignment, numa.c:130).
+fn mb9_numa_fallback_prints(max_pfn: u64) {
+    record(|co| co.bytes(b"No NUMA configuration found"));
+    record(|co| {
+        co.bytes(b"Faking a node at [mem ");
+        co.hash018llx(0);
+        co.bytes(b"-");
+        co.hash018llx((max_pfn << 12).wrapping_sub(1));
+        co.bytes(b"]");
+    });
+}
+
+/// The zone cluster: free_area_init (:1761-1850) + free_area_init_node
+/// (:1656-1688) + calculate_node_totalpages (:1277-1318) + memmap_init
+/// (:940-977) emission. Design §3.8 model points 2-7.
+fn mb9_zone_cluster(memory: &memblock::RegionList, max_low_pfn: u64) {
+    // start_pfn = PHYS_PFN(memblock_start_of_DRAM()) (:1770;
+    // memblock.c:1966-1969 = regions[0].base). Empty list: recorded
+    // unreachable (the baseline would read regions[0] of an empty list —
+    // undefined; not modeled).
+    let dram_start_pfn = match memory.get(0) {
+        Some(r) => r.base >> 12,
+        None => 0,
+    };
+
+    // arch_zone_limits_init (init.c:999-1011) — HIGHMEM/DEVICE excluded.
+    let mut max_zone_pfn = [0u64; MB9_MAX_NR_ZONES];
+    max_zone_pfn[0] = MB9_MAX_DMA_PFN.min(max_low_pfn);
+    max_zone_pfn[1] = MB9_MAX_DMA32_PFN.min(max_low_pfn);
+    max_zone_pfn[2] = max_low_pfn;
+
+    // Span loop (:1768-1787): ASCENDING (arch_has_descending_max_zone_pfns
+    // = IS_ENABLED(CONFIG_ARC) && ... = false, :1723-1726); ZONE_MOVABLE
+    // skipped (:1778-1779).
+    let mut lowest = [0u64; MB9_MAX_NR_ZONES];
+    let mut highest = [0u64; MB9_MAX_NR_ZONES];
+    let mut start_pfn = dram_start_pfn;
+    for i in 0..MB9_MAX_NR_ZONES {
+        if i == MB9_ZONE_MOVABLE {
+            continue;
+        }
+        let end = max_zone_pfn[i].max(start_pfn);
+        lowest[i] = start_pfn;
+        highest[i] = end;
+        start_pfn = end;
+    }
+
+    // "Zone ranges:" (:1793-1808): "  %-8s " + "empty" or the range.
+    record(|co| co.bytes(b"Zone ranges:"));
+    for i in 0..MB9_MAX_NR_ZONES {
+        if i == MB9_ZONE_MOVABLE {
+            continue;
+        }
+        record(|co| {
+            co.bytes(b"  ");
+            co.str_pad8(MB9_ZONE_NAMES[i]);
+            co.byte(b' ');
+            if lowest[i] == highest[i] {
+                co.bytes(b"empty");
+            } else {
+                co.bytes(b"[mem ");
+                co.hash018llx(lowest[i] << 12);
+                co.bytes(b"-");
+                co.hash018llx((highest[i] << 12).wrapping_sub(1));
+                co.bytes(b"]");
+            }
+        });
+    }
+
+    // "Movable zone start for each node" (:1810-1815): zone_movable_pfn[]
+    // = 0 in the corpus — find_zone_movable_pfns_for_nodes (:371) without
+    // kernelcore/movablecore/movable_node hits `goto out` (:483-484), so
+    // the per-node loop (:1811-1815) emits nothing (D9; the boot-param
+    // domain is recorded out-of-corpus). Modeled faithfully: the array
+    // stays zero.
+    record(|co| co.bytes(b"Movable zone start for each node"));
+    let zone_movable_pfn = [0u64; MB9_MAX_NUMNODES];
+    for i in 0..MB9_MAX_NUMNODES {
+        if zone_movable_pfn[i] != 0 {
+            record(|co| {
+                co.bytes(b"  Node ");
+                co.dec_width(i as u64, 0);
+                co.bytes(b": ");
+                co.hash018llx(zone_movable_pfn[i] << 12);
+            });
+        }
+    }
+
+    // "Early memory node ranges" (:1818-1822): the RAW for_each_mem_pfn_
+    // range walk (no reserved subtraction); nid 0 for every region (D7:
+    // the NUMA flow assigned node 0 over [0, PFN_PHYS(max_pfn)) — numa_
+    // memblks.c:405-409; golden "node   0:" ×4 configs). __next_mem_pfn_
+    // range skips pfn-empty regions (memblock.c:1455).
+    record(|co| co.bytes(b"Early memory node ranges"));
+    for r in memory.iter() {
+        let s = memblock::pfn_up(r.base);
+        let e = memblock::pfn_down(r.base.wrapping_add(r.size));
+        if s >= e {
+            continue;
+        }
+        record(|co| {
+            co.bytes(b"  node ");
+            co.dec_width(0, 3); // %3d — nid 0 (D7)
+            co.bytes(b": [mem ");
+            co.hash018llx(s << 12);
+            co.bytes(b"-");
+            co.hash018llx((e << 12).wrapping_sub(1));
+            co.bytes(b"]");
+        });
+    }
+
+    // --- free_area_init_node(0) (:1656-1688). for_each_node (:1829) =
+    // node 0 (the NUMA flow onlined node 0 — numa.c:146; single-node
+    // corpus). get_pfn_range_for_nid (:1638-1654): min/max over the
+    // node's non-empty regions; the -1UL sentinel (:1645) → 0 (:1652-1653)
+    // when none.
+    let mut node_start: u64 = u64::MAX;
+    let mut node_end: u64 = 0;
+    for r in memory.iter() {
+        let s = memblock::pfn_up(r.base);
+        let e = memblock::pfn_down(r.base.wrapping_add(r.size));
+        if s >= e {
+            continue; // __next_mem_pfn_range skip (memblock.c:1455)
+        }
+        if s < node_start {
+            node_start = s;
+        }
+        if e > node_end {
+            node_end = e;
+        }
+    }
+    if node_start == u64::MAX {
+        node_start = 0;
+    }
+
+    // "Initmem setup node %d [mem %#018Lx-%#018Lx]" (:1671-1673 — the
+    // end ternary `end_pfn ? (end << PAGE_SHIFT) - 1 : 0` :1673) / the
+    // memoryless variant (:1677 — recorded unreachable in the corpus,
+    // modeled faithfully).
+    if node_start != node_end {
+        let initmem_end = if node_end != 0 {
+            (node_end << 12) - 1
+        } else {
+            0
+        };
+        record(|co| {
+            co.bytes(b"Initmem setup node ");
+            co.dec_width(0, 0);
+            co.bytes(b" [mem ");
+            co.hash018llx(node_start << 12);
+            co.bytes(b"-");
+            co.hash018llx(initmem_end);
+            co.bytes(b"]");
+        });
+    } else {
+        record(|co| {
+            co.bytes(b"Initmem setup node ");
+            co.dec_width(0, 0);
+            co.bytes(b" as memoryless");
+        });
+    }
+
+    // calculate_node_totalpages (:1277-1318): per-zone spanned/absent/
+    // present. zone_spanned_pages_in_node (:1207-1234): clamp the node
+    // range to [zone_low, zone_high]; the movable adjustment (:1132-1155)
+    // is a no-op (zone_movable_pfn[] = 0). zone_absent_pages_in_node
+    // (:1191-1201) → __absent_pages_in_range (:1161-1175): span minus the
+    // Σ|region ∩ span| over the node's regions (node 0 = every region,
+    // D7). The clamps assume zone_low <= zone_high (holds by construction:
+    // highest = max(..., start) >= start = lowest). :1303-1305: zone_start
+    // _pfn = 0 when spanned = 0. pr_debug "On node %d totalpages: %lu"
+    // (:1317) — KERN_DEBUG, recorded unmodeled (D9).
+    let mut zone_start = [0u64; MB9_MAX_NR_ZONES];
+    let mut zone_spanned = [0u64; MB9_MAX_NR_ZONES];
+    let mut zone_populated = [false; MB9_MAX_NR_ZONES];
+    for i in 0..MB9_MAX_NR_ZONES {
+        let zlow = lowest[i];
+        let zhigh = highest[i];
+        let zs = node_start.min(zhigh).max(zlow);
+        let ze = node_end.min(zhigh).max(zlow);
+        let spanned = ze - zs;
+        let mut absent = spanned;
+        if zs != ze {
+            for r in memory.iter() {
+                let rs = memblock::pfn_up(r.base);
+                let re = memblock::pfn_down(r.base.wrapping_add(r.size));
+                if rs >= re {
+                    continue; // __next_mem_pfn_range skip (memblock.c:1455)
+                }
+                let cs = rs.min(ze).max(zs);
+                let ce = re.min(ze).max(zs);
+                // saturating_sub: the degenerate rs > re case (a sub-page
+                // region — unreachable: ingested regions are page-aligned)
+                // would wrap in C; recorded, not modeled.
+                absent = absent.saturating_sub(ce - cs);
+            }
+        }
+        let present = spanned - absent;
+        zone_start[i] = if spanned != 0 { zs } else { 0 };
+        zone_spanned[i] = spanned;
+        zone_populated[i] = present != 0; // populated_zone (mmzone.h:1711-1714)
+    }
+
+    // memmap_init (:940-977): the region × zone walk with a persistent
+    // hole_pfn. memmap_init_zone_range (:915-937): clamp to the zone span;
+    // start >= end → early return (hole_pfn NOT updated, :926-927); the
+    // hole print when hole < start (:933-935); hole = end (:937). zone_id
+    // = j is set for EVERY populated zone regardless of the early return
+    // (:957-958 — caller loop). memmap_init_range (:929-931) = struct-page
+    // writes — recorded unmodeled (D9; no print). Trailing (:968-976):
+    // round_up(last end, PAGES_PER_SECTION); the loop's end_pfn/nid/zone_id
+    // persist past the walk (the final successful iteration's values —
+    // __next_mem_pfn_range returns early WITHOUT writing outputs at :1462-
+    // 1465, so the variables keep the last region's values).
+    let mut hole_pfn: u64 = 0;
+    let mut zone_id: usize = 0;
+    let mut nid: u64 = 0; // D7: node 0
+    let mut last_end: u64 = 0;
+    for r in memory.iter() {
+        let s = memblock::pfn_up(r.base);
+        let e = memblock::pfn_down(r.base.wrapping_add(r.size));
+        if s >= e {
+            continue;
+        }
+        last_end = e;
+        nid = 0;
+        for j in 0..MB9_MAX_NR_ZONES {
+            if !zone_populated[j] {
+                continue;
+            }
+            let zstart = zone_start[j];
+            let zend = zstart + zone_spanned[j];
+            let cs = s.min(zend).max(zstart);
+            let ce = e.min(zend).max(zstart);
+            if cs < ce {
+                if hole_pfn < cs {
+                    mb9_emit_unavailable(memory, hole_pfn, cs, j, nid);
+                }
+                hole_pfn = ce;
+            }
+            zone_id = j;
+        }
+    }
+    // Trailing hole (:968-976): the SPARSEMEM branch (the FLATMEM branch
+    // is config-excluded — SPARSEMEM=y).
+    let trailing_end =
+        (last_end + MB9_PAGES_PER_SECTION - 1) & !(MB9_PAGES_PER_SECTION - 1);
+    if hole_pfn < trailing_end {
+        mb9_emit_unavailable(memory, hole_pfn, trailing_end, zone_id, nid);
+    }
+}
+
 /// M-B.5c body (see the section header). Called from rust_main after the
 /// early protocol output; a no-op without the `ferrinux.meminfo` flag (the
 /// M-B.3/M-B.5a/M-B.5b boots are the regression gate).
@@ -1046,6 +1535,32 @@ fn mb5c_memory_accounting(zp: usize) {
         let kernel_nr = &mut *core::ptr::addr_of_mut!(MB5A_KERNEL_NR);
         let scratch = &mut *core::ptr::addr_of_mut!(MB5A_SCRATCH);
         e820::trim_bios_range(kernel_table, kernel_nr, scratch);
+
+        // --- M-B.9: max_pfn/max_low_pfn derivation (setup.c:1046/:1069-
+        // 1072 + the paging_init override init.c:799-803; design §3.8 D6).
+        // The e820__end_ram_pfn walk prints PER CALL (e820.c:891-892).
+        // Position: after trim_bios_range (setup.c:1031), before ingestion
+        // (:1089) — the table state matches the baseline's :1046. The
+        // mtrr_trim_uncached_memory re-fetch (:1049-1051): recorded NO-OP
+        // (QEMU/TCG — the golden shows a single print for the ≤4G configs).
+        let nr_e = *kernel_nr as usize;
+        let max_pfn = mb9_end_ram_pfn(&kernel_table[..nr_e], nr_e, MB9_MAX_ARCH_PFN);
+        mb9_print_last_pfn(max_pfn);
+        // max_low_pfn (setup.c:1069-1072): x86_64 — max_pfn > 1<<20 →
+        // e820__end_of_low_ram_pfn() (the SECOND print, limit 1<<20), else
+        // max_pfn.
+        let mut max_low_pfn = if max_pfn > (1 << 20) {
+            let low_pfn = mb9_end_ram_pfn(&kernel_table[..nr_e], nr_e, 1 << 20);
+            mb9_print_last_pfn(low_pfn);
+            low_pfn
+        } else {
+            max_pfn
+        };
+        // paging_init override (init.c:799-803): x86_64 max_low_pfn =
+        // max_pfn (net effect on x86_64: max_low_pfn = max_pfn).
+        if max_pfn > max_low_pfn {
+            max_low_pfn = max_pfn;
+        }
 
         // --- e820__memblock_setup ingestion (e820.c:1288-1348) ---
         let nr = *kernel_nr as usize;
@@ -1129,6 +1644,15 @@ fn mb5c_memory_accounting(zp: usize) {
                 );
             }
         }
+
+        // --- M-B.9: NUMA fallback + zone cluster (design §3.8 D6/D7).
+        // Baseline position order (golden timestamps): the NUMA lines
+        // follow the RAMDISK block (initmem_init setup.c:1203 >
+        // reserve_initrd :1185; golden 0.0245 > 0.0189); the zone cluster
+        // precedes Memory: (mm_core_init_early runs in start_kernel, after
+        // setup_arch; golden 0.037 < 0.626).
+        mb9_numa_fallback_prints(max_pfn);
+        mb9_zone_cluster(memory, max_low_pfn);
 
         // --- "Memory:" figures + line (mem_init_print_info,
         // mm_init.c:2550-2598). Pre-buddy model (§3.5): total = physpages

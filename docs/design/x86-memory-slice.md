@@ -1116,3 +1116,16 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   (M-B.9b) + C-oracle (M-B.9c) pending — the ledger item "buddy/zones
   absence" partially closes at M-B.9b (emission only; buddy itself
   stays Phase 3.2+).
+- LANDED M-B.9b (2026-12-17): zone/memmap emission unit — payload
+  implementation (mb9_*: e820 end_ram_pfn walk + per-call last_pfn
+  prints; NUMA dummy-fallback prints (D7); zone cluster = span loop +
+  Zone ranges/Movable/Early-ranges + Initmem/memoryless +
+  calculate_node_totalpages + memmap walk with persistent hole_pfn +
+  the for_each_valid_pfn section-validity counter; new ConsoleOut
+  formatters hash018llx/hashlx/str_pad8) + NEW tool check_zonemap.py
+  (byte-exact pattern-group comparison). Boot matrix 8/8 RAN-TO-END:
+  reg ×4 strict DIFF-PASS + zero-emission gate; flag ×4 zonemap
+  DIFF-PASS (the m4096 trap reproduces byte-exact: Normal:33
+  attribution + two last_pfn prints) + meminfo DIFF-PASS ×4. Memory:
+  figures moved only via image growth (§3.4 class). Evidence
+  `docs/evidence/mb9-zone-memmap-20261217/`.
