@@ -1,0 +1,21 @@
+# Rust build artifacts
+rust/target/
+rust/**/target/
+
+# Python
+__pycache__/
+*.pyc
+
+# Editor/OS noise
+*~
+.*.swp
+.DS_Store
+
+# Large generated logs are NOT committed; golden/reference logs under
+# tests/golden/ ARE committed (small, curated). Bulk qemu logs live outside
+# the repo (/home/jeremy/ferrinux-ref/qemu-logs) per tools/qemu/run_kernel.sh.
+tests/logs/
+
+# Build outputs kept outside the repo by default:
+#   reference builds: /home/jeremy/ferrinux-ref/builds/
+#   initramfs image:  /home/jeremy/ferrinux-ref/initramfs-test.cpio.gz
