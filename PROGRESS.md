@@ -1614,9 +1614,6 @@
     RESOLVED — M-B.13f COMPLETE.
     NEXT: the M-B.13 close-out — the f-family evidence summary
     (design §3.16 + this ledger) + the phase-3.2 resume state.
-    branch; HARDENED_USERCOPY off in the reference config — the
-    reachability record) — design §3.16; then the f-family close-out.
-    — open item (iv) resolved) — design §3.16.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
