@@ -1,0 +1,107 @@
+# M-B.11c-c buddy ALLOCATION-path oracle corpus (scenarios.txt).
+#
+# Grammar (the buddy-free grammar extended — see oracle_main.c header):
+#   S <name> alloc               scenario header
+#   R <base> <size>              memblock.memory (byte addresses,
+#                                sorted/disjoint; PFN end < 0x8000)
+#   B <addr> <size>              memblock.reserved (flags 0)
+#   L <max_low_pfn>              optional (default max_pfn)
+#   I <zone> <order> <mt> <pfn> [<pfn>...]
+#                                initial free-list state (synthetic-list
+#                                family — NO boot free path; the pfns
+#                                HEAD-first — the harness inserts
+#                                list_add_tail so the given order IS the
+#                                list order; zone/order/mt numeric;
+#                                loud checks: order-aligned, within the
+#                                zone span, not Reserved, not listed)
+#   Q <order> <gfp> <flags>      allocation request (gfp/flags 0x-hex;
+#                                the runner decodes gfp via the frozen
+#                                gfp_migratetype/gfp_zone)
+#
+# A scenario carries EITHER I records (synthetic) OR no I records
+# (layout-back — the boot free path runs, design §3.10 D22 family 1).
+#
+# Dump records:
+#   A <name>                     scenario
+#   Z <zonename> <start> <end>   populated zone spans (hex pfns)
+#   F <zone> <order> <mt> <cnt> <sum> [<pfn>...]
+#                                the non-empty free lists (list order
+#                                HEAD-first; hex pfns) — the INITIAL
+#                                state once (after Z), then after EVERY
+#                                allocation
+#   Q <order> <gfp> <flags> <mt> <highest>
+#                                the request + the decoded migratetype/
+#                                highest_zoneidx (gfp/flags bare hex)
+#   R <zonename|-> <pfn|->       the result: the satisfying zone + pfn
+#                                (hex), or "- -" for NULL
+#   T <total>                    the pre-alloc total pages (decimal)
+#
+# Conservation (loud abort inside the oracle): Σ listed pages +
+# Σ allocated pages == the pre-alloc total — checked after EVERY
+# allocation; AND Σ vmstat NR_FREE_PAGES == Σ listed (design §3.10
+# D22 :1482-1483).
+#
+# Corpus discipline (the movable_pages=0 assumption): no LRU/
+# movable-ops pages are created (the harness PageLRU/
+# page_has_movable_ops stubs are false) — the partial-claim threshold
+# scenarios count free_pages only (the M-B.11d page-state table lifts
+# this). Within a pageblock, the free pages live on a SINGLE mt's
+# lists (the kernel's free-path mt discipline).
+#
+# Every scenario is hand-derived FIRST (derivations pinned below; the
+# oracle cross-check is the authority — the M-B.9c/M-B.10c/M-B.11b
+# precedent).
+#
+# ---------------------------------------------------------------------
+# A1 — alloc-syn-smallest-expand: smallest-fit + the expand HEAD-insert
+# order (the "critical for the IO subsystem" comment, page_alloc.c:1720-
+# 1733).
+#
+# Layout: R 0x0 0x400000 = 4MB = 1024 pages — all ZONE_DMA (the x86
+# ZONE_DMA limit 16MB = pfn 0x1000; arch_zone_limits_init init.c:999-
+# 1011). ZONE_DMA span [0, 1024) (the node-clamped span — free_area_
+# init); the memmap walk marks every page managed + the pageblocks
+# 0/1 MOVABLE (the migratetype story — buddy-free README).
+#
+# I: <DMA 2 MOVABLE pfn 0> — one order-2 MOVABLE block at pfn 0.
+#   Initial: free_area[2][MOVABLE] = [0]; nr_free = 4; vmstat 4.
+#
+# Q: order 0, gfp 0x0, flags 0x0.
+#   Decode: gfp_migratetype(0) = UNMOVABLE (0 — no mobility bits);
+#   gfp_zone(0) = ZONE_NORMAL (2 — zone bits 0).
+#   Walk: zonelist = [DMA] (the only populated zone — build_zonerefs_
+#   node :5839-5855 descending); highest_zoneidx 2 >= 0 → visited.
+#   Watermark (mark = high = 0): order-0 fast path: usable_free =
+#   4 - min(4, unusable 0) = 4 > 0 + lowmem_reserve[2](0) → pass.
+#   rmqueue(DMA, 0, 0, U): pcp_allowed_order(0) → rmqueue_pcplist →
+#   the pcp list empty → nr_pcp_alloc: high 0 < base_batch 1 → 1 (D19)
+#   → rmqueue_bulk(1) → __rmqueue(RMQUEUE_NORMAL):
+#     - __rmqueue_smallest(0, U): the U lists empty at every order →
+#       NULL.
+#     - CLAIM: should_try_claim_block(0, U) → true (:2270-2271 U
+#       start); __rmqueue_claim scans current_order 10..0 (min_order
+#       0 — no NOFRAGMENT): o=2: area[2].nr_free = 4 → find_suitable_
+#       fallback: fallbacks[U] = {R, M}: R empty, M non-empty →
+#       FOUND(M). Peek head 0 → try_to_claim_block(0, cur=2, order=0,
+#       start=U, block=M, 0): PARTIAL (2 < 9): prep_move (pageblock
+#       [0, 512) — within DMA): free_pages = 4 (the order-2 block),
+#       movable = 0; alike = 512 - (4 + 0) = 508 (U start onto a
+#       MOVABLE block — :2371-2373); threshold 4 + 508 = 512 >= 256
+#       → CLAIM: __move_freepages_block(0, M→U) — the block head 0
+#       (order 2) moves to free_area[2][U] (pages_moved 4 — discarded);
+#       set_pageblock_migratetype(0, U); __rmqueue_smallest(0, U):
+#       order 0 U empty, order 1 U empty, order 2 U = [0] →
+#       page_del_and_expand(0, low=0, high=2, U): del 0 from [2][U];
+#       expand: high=1 → page[2] = pfn 2 → free_area[1][U] HEAD
+#       (buddy_order 1); high=0 → page[1] = pfn 1 → free_area[0][U]
+#       HEAD (buddy_order 0). Return pfn 0.
+#   R: DMA 0.
+#   Post: free_area[1][U] = [2]; free_area[0][U] = [1]; pageblock 0
+#   mt U (not dumped — the alloc path never reads the mt map for
+#   decisions; the free oracle pins it).
+#   Conservation: Σ listed = 2 + 1 = 3; Σ allocated = 1; total 4 →
+#   3 + 1 = 4 ✓; vmstat 4 ✓.
+S alloc-syn-smallest-expand alloc
+R 0x0 0x400000
+I 0 2 1 0
+Q 0 0x0 0x0

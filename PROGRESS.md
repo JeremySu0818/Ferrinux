@@ -570,6 +570,50 @@
     intricate parts — the partial-claim threshold is the hardest
     (the oracle cross-check is the authority, the M-B.9c/B4-B8
     precedent).
+  M-B.11c-c STARTED 2026-12-17 — the C-oracle leg (the allocation
+    differential AUTHORITY): NEW tool dir tools/oracle/buddy-alloc/
+    (the buddy-free tool stays frozen as recorded M-B.11b evidence).
+    (c-1) SCAFFOLDING DONE: generate_oracle.py imports the buddy-free
+    generator (helpers + the 54-fragment free chain — the layout-back
+    family runs the boot free path first, D22 family 1) + adds the
+    35-fragment ALLOC chain (mmzone.h zone_end_pfn/wmark_pages/
+    high_wmark_pages/zone_spans_pfn; page_alloc.h free_area_empty/
+    gfp_migratetype; gfp.h gfp_zone; page_alloc.c order_to_pindex/
+    pcp_allowed_order/move_to_free_list/del_page_from_free_list/
+    get_page_from_free_area/expand/page_del_and_expand/__rmqueue_
+    smallest/__move_freepages_block/prep_move_freepages_block/
+    move_freepages_block/boost_watermark/should_try_claim_block/
+    find_suitable_fallback/try_to_claim_block/__rmqueue_claim/
+    __rmqueue_steal/__rmqueue/rmqueue_bulk/rmqueue_buddy/nr_pcp_alloc/
+    __rmqueue_pcplist/rmqueue_pcplist/rmqueue/__zone_watermark_
+    unusable_free/__zone_watermark_ok/zone_watermark_ok/
+    zone_watermark_fast — 89 fragments total, provenance.json; the
+    IS_ENABLED set extended CONFIG_CMA/CONFIG_TRANSPARENT_HUGEPAGE
+    both pinned unset vs the reference .config). oracle_main.c = the
+    buddy-free harness COPY + the ALLOC EXTENSION section (gfp/
+    GFP/ALLOC/fallbacks/rmqueue_mode/per_cpu_pages+boot_pageset/
+    bitops/vmstat-read/cold-path stubs — each cited) + the
+    get_page_from_freelist harness copy (the boot-reduced walk —
+    watermarks 0 + lowmem_reserve 0 + nr_free_highatomic 0 → the
+    observational-equivalence argument recorded inline: watermark-
+    fail ⇒ rmqueue-fail; the converse not — both reduce to "advance
+    to the next zone") + run_layout/run_free_path/apply_initial_
+    lists/run_alloc_scenario + the S/R/B/L/I/Q corpus grammar.
+    Harness lessons: glibc sys/cdefs.h predefines __always_inline (the
+    #ifndef guard's branch never taken — the fallthrough define moved
+    outside); the scenario array is static (the I-record capacity
+    × 64 scenarios overflows the stack). (c-2) FIRST SCENARIO A1
+    (alloc-syn-smallest-expand — hand-derived FIRST: smallest-fit +
+    the expand HEAD-insert order + the partial-claim threshold U-onto-
+    M 512 ≥ 256) + the Rust mirror buddy_alloc_oracle_dump.rs (the
+    DUMP MIRROR — the synthetic I-record path + the layout-back
+    ListSink seed path pre-wired for (c-3)) + run.sh: ★ DIFF-PASS 8
+    dump lines identical ★ (the A1 derivation pinned in scenarios.txt
+    matches byte-for-byte). NEXT: corpus expansion — A2-A8 synthetic
+    (steal / claim-FULL / claim-partial-move / threshold-fail→steal /
+    multi-zone zonelist / zone-straddle / NULL-exhaust) + the
+    layout-back family (B-scenario layouts → boot free path → alloc
+    sequences; the ALLOC_LIST_CAP=64 list-capacity discipline).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
