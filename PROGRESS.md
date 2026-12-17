@@ -217,11 +217,33 @@
   index peak ~769 < 2048, pageblock map 2560 < 4096). Memory: figures
   moved only via image growth (bss 71K→83K = +12K stack + model .bss;
   reserved → 220K — §3.4 class). Evidence
-  docs/evidence/mb11-buddy-free-20261217/. NEXT: **M-B.11c the
-  allocation core / consumer units** (the buddy state feeds the Memory:
-  figures — the ordering becomes load-bearing there; the unconditional
-  placement of the free path per the baseline); the M-B.5d IDT bridge
-  stays deferred to the first exception-safe unit.
+  docs/evidence/mb11-buddy-free-20261217/. **M-B.11c-a RECORDED
+  2026-12-17 (allocation core design refinement, design §3.10)**: D21
+  (the allocation representation — the D16 free-path COUNTS do NOT
+  carry allocation; __rmqueue_smallest removes a SPECIFIC head block +
+  expand() splits → the allocation model needs the per-(zone, order, mt)
+  BLOCK LISTS (the M-B.11b mirror's ListLog representation); HOST-SIDE —
+  the payload does NOT run allocation in M-B.11c (the consumer units are
+  M-B.11d); the free-path model unchanged; M-B.11d reconciles) + D22
+  (the oracle corpus — synthetic allocation sequences: layout-backed
+  (B-scenario → boot free path → alloc sequence) + synthetic-list
+  (hand-built list state → claim/steal/expand/fallback branches); the
+  dump records request→result + post-alloc free state; the conservation
+  extends Σ listed + Σ allocated == pre-alloc total) + the boot-time
+  reduction (watermarks 0 → the zonelist walk reduces to the first zone
+  with a non-NULL rmqueue; pcp batch-1 pass-through; single node;
+  migratetype from gfp) + the claim/steal/expand fidelity points
+  (expand → HEAD list_add not tail; try_to_claim_block full/partial
+  (the 256-page threshold + the page-state count — the hardest
+  fidelity point, oracle is the authority); __rmqueue_claim scans DOWN
+  (largest), __rmqueue_steal scans UP (smallest)). NEXT: **M-B.11c-b
+  the Rust allocation core** (rmqueue/__rmqueue/claim/steal/expand/
+  fallbacks/watermarks-at-boot/pcp-pass-through on the D21 block-list
+  representation) + **M-B.11c-c the C-oracle leg** (synthetic sequences
+  → differential); then M-B.11d consumer units (the buddy state feeds
+  the Memory: figures — the ordering becomes load-bearing there; the
+  unconditional placement of the free path per the baseline); the M-B.5d
+  IDT bridge stays deferred to the first exception-safe unit.
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

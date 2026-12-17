@@ -1420,6 +1420,124 @@ block; alloc_pages_exact; __zone_watermark_ok/unusable_free internals.
   reserve_highatomic_pageblock/HIGHATOMIC paths (boot gfp never sets
   them); watermark_boost (0 at boot; try_to_claim_block's boost path).
 
+**M-B.11c design refinement (2026-12-17) — the allocation core.** The
+M-B.11a analysis mapped the allocation path at the function level; the
+implementation-level decisions follow (read against the frozen tree:
+__rmqueue_smallest page_alloc.c:1921-1944; expand :1734-1760;
+page_del_and_expand :1762-1771; get_page_from_free_area :886-891
+(list_first_entry_or_null — the HEAD, removal via __del_page_from_free_
+list in page_del_and_expand); the fallbacks table :1953-1957;
+should_try_claim_block :2244-2284; find_suitable_fallback :2292-2315;
+try_to_claim_block :2324-2389; __rmqueue_claim :2399-2448;
+__rmqueue_steal :2454-2479; __rmqueue :2492-2555; rmqueue_bulk
+:2562-2593; rmqueue_buddy :3248-3301; nr_pcp_alloc :3303-3315;
+rmqueue :3442-3469; get_page_from_freelist :3829-4015;
+__alloc_frozen_pages_noprof :5466-5553; prep_move_freepages_block
+:2007-2055; __move_freepages_block :1974-2005).
+
+- **D21 — the allocation representation (the D16 free-path counts do
+  NOT carry allocation)**: the boot free path's D16 representation
+  (per-(zone, order, mt) COUNTS + the per-range transient index) is
+  sufficient for the FREE path (the payload's slice-RAM model) but NOT
+  for allocation — __rmqueue_smallest removes a SPECIFIC head block
+  (get_page_from_free_area = list_first_entry) and expand() splits it
+  into the lower-order lists, so the allocation model needs the actual
+  BLOCK LIST per (zone, order, mt), not just counts. DECISION: the
+  M-B.11c allocation model uses the per-(zone, order, mt) Vec<u64>
+  block lists (the M-B.11b mirror's ListLog representation — LIST
+  ORDER head-first; the boot free path inserts TAIL so list order =
+  chronological; expand adds the upper half to the HEAD
+  (__add_to_free_list tail=false → list_add :1754) and the claim's
+  __move_freepages_block re-adds via move_to_free_list). This is
+  HOST-SIDE (the oracle leg uses per-page state freely — the D16
+  constraint; the Rust mirror uses the block lists). The PAYLOAD does
+  NOT run allocation in M-B.11c (no boot-time allocator consumer in the
+  slice — the consumer units are M-B.11d: slab/vfs-caches); the payload
+  RAM constraint does not bind until then. The free-path model
+  (counts, NoopSink) is UNCHANGED in M-B.11c; M-B.11d reconciles the
+  two representations when the payload consumes the allocator (the
+  block-list cost at m4096: ~Σ managed/1024 blocks worst case — the
+  interval/free-block model of the original D16 OPEN POINT becomes live
+  there; recorded, not decided now).
+- **D22 — the oracle corpus (synthetic allocation sequences)**: the
+  M-B.11c C-oracle leg runs SYNTHETIC allocation sequences against a
+  free-list state, dumping the allocation outcomes + the resulting
+  free state. Two corpus families:
+    1. **layout-backed**: a B-scenario-style memory layout → the boot
+       free path (M-B.11b's frozen chain) produces the free lists → a
+       deterministic allocation sequence (orders + migratetypes +
+       alloc_flags) runs against them. This exercises the REAL boot
+       free-list shapes (the o10 blocks @pageblock-aligned pfns, the
+       MOVABLE pageblocks, the hole/tail boundaries).
+    2. **synthetic-list**: a hand-built per-(zone, order, mt) list
+       state (no free path) → allocation sequences targeting the
+       claim/steal/expand/fallback branches directly (the fragmentation
+       patterns the boot free path does not produce — e.g. a half-free
+       pageblock for the partial-claim threshold, mixed-mt lists for
+       the fallbacks table).
+  The dump records per allocation: the request (order, gfp→migratetype,
+  alloc_flags) → the result (the allocated pfn, or NULL/fail) + the
+  zone + the post-alloc free-list state (counts per (zone, order, mt)
+  + the moved/claimed blocks for the claim/steal observability). The
+  conservation invariant extends: Σ listed pages + Σ allocated pages
+  == the pre-alloc total (fail-loud).
+- **The boot-time reduction (the watermark/pcp/zonelist facts)**:
+  - **watermarks = 0 at boot** (init_per_zone_wmark_min is a
+    postcore_initcall — runs AFTER mm_core_init; pgdat double-zeroed —
+    the §3.9 step-3 / §3.10 fact): high_wmark_pages/low_wmark/min_wmark
+    = 0 → zone_watermark_fast always passes (free >= mark) → the
+    get_page_from_freelist zonelist walk reduces to: the FIRST zone (in
+    zonelist order) whose rmqueue returns non-NULL. node_reclaim
+    disabled; ALLOC_NO_WATERMARKS/ALLOC_HIGHATOMIC/ALLOC_OOM cold.
+  - **pcp = batch-1 pass-through** (D19): nr_pcp_alloc — the boot
+    pageset has high=0 < base_batch → `if (high < base_batch) return 1`
+    (:3313-3315) → rmqueue_pcplist takes 1 page per call (the pass-
+    through); the per-cpu pagesets come with the SMP/slab units.
+  - **single node**: skip_kswapd_nodes = (nr_online_nodes > 1) = false;
+    the no_fallback remote-node retry (nr_online_nodes > 1) never
+    fires; the zonelist = node 0's (the M-B.10 zonelist order —
+    preferred_zoneref + highest_zoneidx from the gfp).
+  - **migratetype from gfp** (gfp_migratetype — the alloc_context
+    prepare): the corpus drives gfp synthetically; the boot consumers
+    (M-B.11d) use their real gfp.
+  - **__rmqueue dispatch at boot** (rmqm = RMQUEUE_NORMAL, no
+    ALLOC_NOFRAGMENT/ALLOC_CMA): NORMAL → __rmqueue_smallest(mt) →
+    fallthrough CLAIM → __rmqueue_claim → fallthrough STEAL →
+    __rmqueue_steal. The mode sticky-state (rmqm) matters only for
+    rmqueue_bulk (the batch refill — boot: the pcp pass-through calls
+    __rmqueue once per page; rmqm stays NORMAL).
+- **The claim/steal/expand fidelity points** (the intricate parts):
+  - **expand** (high→low split): the upper half page[size] goes to the
+    HEAD of free_list[high] (list_add — :1754, NOT the free path's
+    tail); set_buddy_order; the loop adds low→high-1 halves. The
+    returned page is the LOW half (the allocation).
+  - **try_to_claim_block** full-claim (current_order >= pageblock_order
+    9): del + change_pageblock_range(start_type) + expand + return.
+    Partial-claim (< 9): prep_move_freepages_block (the zone-straddle
+    guard :2024-2027 — a pageblock straddling a zone boundary → NULL);
+    alike_pages (MOVABLE start: movable_pages; U/R start onto a MOVABLE
+    block: pageblock_nr - (free+movable); else 0); the threshold
+    `free_pages + alike_pages >= 1 << (pageblock_order-1)` (= 256) OR
+    mobility_disabled → __move_freepages_block(start_type) +
+    set_pageblock_migratetype(start_type) + __rmqueue_smallest(order,
+    start_type). The free_pages/movable_pages count (prep_move :2031-
+    2052) walks the pageblock's PageBuddy pages (buddy_order) + the
+    PageLRU/page_has_movable_ops pages — the ORACLE has per-page state
+    (PageBuddy/PageLRU); the Rust mirror needs the page-state model for
+    this count (the D21 block lists carry the free pages; the LRU/
+    movable-ops pages are the ALLOCATED pages — the mirror tracks them
+    as "not free" within the pageblock). RECORDED: the partial-claim
+    threshold is the hardest fidelity point — the oracle cross-check is
+    the authority (the M-B.9c/B4-B8 precedent).
+  - **__rmqueue_claim** scans current_order = MAX_PAGE_ORDER(10) DOWN
+    to min_order (the LARGEST available fallback block — "approximates
+    the pageblock with the most free pages"); find_suitable_fallback
+    (claimable=true) per order; the fallbacks table (UNMOVABLE→{R,M},
+    MOVABLE→{R,U}, RECLAIMABLE→{U,M}).
+  - **__rmqueue_steal** scans current_order = order UP (the SMALLEST
+    fallback block); find_suitable_fallback (claimable=false → skips
+    the should_try_claim_block gate); get + page_del_and_expand.
+
 **Sub-unit plan.** M-B.11a = this design note. M-B.11b = boot free
 path: payload (the bridge + page state + freelist/coalesce — D16
 representation decision) + C-oracle leg (frozen fragments:
