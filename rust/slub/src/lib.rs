@@ -40,6 +40,7 @@
 //! - Single-threaded BSP execution (the per-CPU sheaves are per-CPU
 //!   but the early boot runs on the BSP); single node (nr_node_ids 1).
 
+pub mod boot;
 pub mod cache;
 pub mod geometry;
 pub mod init;
