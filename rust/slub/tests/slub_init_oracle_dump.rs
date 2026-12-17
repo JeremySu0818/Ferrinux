@@ -18,10 +18,11 @@
 //!   - the per-scenario dumps concatenate in corpus order.
 
 use buddy::{BuddyAllocModel, MIGRATE_UNMOVABLE, ZONE_NORMAL};
+use slub::free::kmem_cache_free;
 use slub::geometry::OrderConfig;
 use std::env;
 use slub::init_chain::kmem_cache_init;
-use slub::sheaf::SlubState;
+use slub::sheaf::{kmem_cache_alloc, SlubState, GFP_KERNEL};
 
 /// The host-test buddy instantiation (the M-B.11d-d TEST_CAP pattern).
 const TEST_CAP: usize = 64;
@@ -29,13 +30,16 @@ type Model = BuddyAllocModel<TEST_CAP>;
 
 // ---------------------------------------------------------------------------
 // Corpus parsing (grammar: scenarios.txt header; oracle_main.c main is
-// authoritative — S scenario start, B buddy seed block, I init chain).
+// authoritative — S scenario start, B buddy seed block, I init chain,
+// A allocation, F free — the d.2b object-flow family).
 // ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 enum Rec {
     Seed { pfn: u64, order: u32, mt: u32 },
     Init,
+    Alloc { name: String, count: u32 },
+    Free { name: String },
 }
 
 fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
@@ -89,6 +93,38 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                 );
                 scenarios.last_mut().unwrap().push(Rec::Init);
             }
+            "A" => {
+                let name = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("A name, line {}", lineno + 1))
+                    .to_string();
+                let count: u32 = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("A count, line {}", lineno + 1))
+                    .parse()
+                    .unwrap();
+                assert!(
+                    scenarios.last().is_some(),
+                    "A before any S (line {})",
+                    lineno + 1
+                );
+                scenarios
+                    .last_mut()
+                    .unwrap()
+                    .push(Rec::Alloc { name, count });
+            }
+            "F" => {
+                let name = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("F name, line {}", lineno + 1))
+                    .to_string();
+                assert!(
+                    scenarios.last().is_some(),
+                    "F before any S (line {})",
+                    lineno + 1
+                );
+                scenarios.last_mut().unwrap().push(Rec::Free { name });
+            }
             other => panic!("unknown record '{}' (line {})", other, lineno + 1),
         }
     }
@@ -111,6 +147,18 @@ fn ref_order_cfg() -> OrderConfig {
     }
 }
 
+/// The cache id by name (the registry walk — the harness's
+/// slab_caches walk counterpart: the DEAD STATIC slots (ids 0,1) are
+/// excluded — the bootstrap copies only join slab_caches, slub.c:8663).
+fn cache_id_by_name(state: &SlubState, name: &str) -> u32 {
+    for id in 2..state.registry.len() {
+        if state.registry.get(id as u32).unwrap().name == name {
+            return id as u32;
+        }
+    }
+    panic!("cache not found: {name}");
+}
+
 fn run_scenario(recs: Vec<Rec>) -> String {
     std::thread::Builder::new()
         .stack_size(8 * 1024 * 1024)
@@ -120,6 +168,10 @@ fn run_scenario(recs: Vec<Rec>) -> String {
             let mut state = SlubState::new();
             let zonelist = [ZONE_NORMAL];
             let mut banner = String::new();
+            // the A/F runner state (the harness counterpart — the
+            // LIFO allocation stack; the O records).
+            let mut o_lines: Vec<String> = Vec::new();
+            let mut stack: Vec<(String, u64)> = Vec::new();
             for rec in recs {
                 match rec {
                     Rec::Seed { pfn, order, mt } => {
@@ -143,9 +195,51 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         )
                         .unwrap();
                     }
+                    Rec::Alloc { name, count } => {
+                        let cache_id = cache_id_by_name(&state, &name);
+                        for _ in 0..count {
+                            let obj = kmem_cache_alloc(
+                                &mut state,
+                                &mut model,
+                                &zonelist,
+                                cache_id,
+                                GFP_KERNEL,
+                            )
+                            .unwrap()
+                            .expect("alloc returned NULL (the corpus discipline: the seeds suffice)");
+                            o_lines
+                                .push(format!("O A {name} {obj}"));
+                            stack.push((name.clone(), obj));
+                        }
+                    }
+                    Rec::Free { name } => {
+                        let (top_name, obj) = stack.pop().expect(
+                            "F with an empty allocation stack",
+                        );
+                        assert_eq!(
+                            top_name, name,
+                            "F {name} — the stack top is a different cache"
+                        );
+                        let cache_id = cache_id_by_name(&state, &name);
+                        kmem_cache_free(
+                            &mut state,
+                            &mut model,
+                            &zonelist,
+                            cache_id,
+                            obj,
+                        )
+                        .unwrap();
+                        o_lines.push(format!("O F {name} {obj}"));
+                    }
                 }
             }
-            dump(&state, &model)
+            let mut out = String::new();
+            for l in &o_lines {
+                out.push_str(l);
+                out.push('\n');
+            }
+            out.push_str(&dump(&state, &model));
+            out
         })
         .unwrap()
         .join()
@@ -249,7 +343,7 @@ fn scenario_corpus_differential_dump() {
     );
     let scenarios = parse_scenarios(path);
     assert!(!scenarios.is_empty(), "empty scenario corpus");
-    assert_eq!(scenarios.len(), 1, "corpus drift: expected 1 scenario");
+    assert_eq!(scenarios.len(), 3, "corpus drift: expected 3 scenarios");
 
     let mut dump = String::new();
     for sc in scenarios {
@@ -261,25 +355,38 @@ fn scenario_corpus_differential_dump() {
     // for the byte-exact comparison; the recorded instance of the
     // M-B.9c precedent: the cross-check caught the earlier slips).
     let d = &dump;
-    // Q: 15 slabs consumed; both buddy queues drained.
+    // Q: 15 slabs consumed; both buddy queues drained (per scenario —
+    // the ic6 anchor first).
     assert!(d.starts_with("Q 15 0 0\n"), "{d}");
     // V: the ic6 vmstat (the golden unreclaimable 86016 — the kobject
-    // geometry fix).
-    assert!(d.contains("V 86016 0\n"), "{d}");
-    // L: the 15-slab profile (the ic6 derivation — sorted by pfn).
+    // geometry fix); ×3 scenarios.
+    assert_eq!(d.matches("V 86016 0\n").count(), 3, "{d}");
+    // L: the 15-slab profile (the ic6 derivation — sorted by pfn);
+    // the A/F flows reuse the partial slabs (no new slabs) → ×3.
     assert!(d.contains("L 1000 0 64 41 1 kmem_cache_node 41\n"), "{d}");
     assert!(d.contains("L 1003 0 16 9 1 kmem_cache 9\n"), "{d}");
     assert!(d.contains("L 1007 0 32 24 1 kmalloc-128 24\n"), "{d}");
     assert!(d.contains("L 2010 1 16 5 1 kmalloc-512 5\n"), "{d}");
-    assert_eq!(d.matches("\nL ").count(), 15, "{d}");
+    assert_eq!(d.matches("\nL ").count(), 45, "{d}");
     // N: the 6 populated node_lists + 35 zero-slab caches (the name
     // byte-order — the harness qsort/strcmp match; the 2 dead static
-    // slots excluded — the slab_caches surface).
+    // slots excluded — the slab_caches surface); ×3 scenarios.
     assert!(d.contains("N kmalloc-256 1 2 32 1008\n"), "{d}");
     assert!(d.contains("N kmalloc-512 1 6 96 2010\n"), "{d}");
     assert!(d.contains("N kmem_cache 1 3 48 1003\n"), "{d}");
     assert!(d.contains("N kmem_cache_node 1 1 64 1000\n"), "{d}");
-    assert_eq!(d.matches("\nN ").count(), 41, "{d}");
+    assert_eq!(d.matches("\nN ").count(), 123, "{d}");
+    // O: the object-flow derivations (the of1 kmalloc-64 + the of2
+    // kmem_cache — the hand-derived offsets: 1004 idx 8/7/6 stride 64
+    // = 4112384+512/448/384; 1005 idx 61 stride 64 = 4116480+3904;
+    // 1003 idx 9 stride 256 = 4108288+2304).
+    assert_eq!(d.matches("O A kmalloc-64 4112896\n").count(), 2, "{d}");
+    assert!(d.contains("O A kmalloc-64 4120384\n"), "{d}");
+    assert!(d.contains("O F kmalloc-64 4120384\n"), "{d}");
+    assert!(d.contains("O A kmem_cache 4110592\n"), "{d}");
+    assert!(d.contains("O F kmem_cache 4110592\n"), "{d}");
+    // the O count: of1 (A×4 + F×4 + A×2 = 10) + of2 (A×1 + F×1 = 2).
+    assert_eq!(d.matches("\nO ").count(), 12, "{d}");
 
     if let Ok(p) = env::var("FERRINUX_SLUBINIT_DUMP") {
         std::fs::write(&p, &dump).unwrap();

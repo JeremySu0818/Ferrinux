@@ -38,6 +38,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 /* ------------------------------------------------------------------ */
 /* Macro stubs (kernel environment — the fragments' compile surface).   */
@@ -2891,11 +2893,134 @@ static void harness_dump_N(void)
 	}
 }
 
+/* ------------------------------------------------------------------ */
+/* The A/F object-flow runner (d.2b — design §3.14 item 5):
+ *   A <name> <count>  the allocation (kmem_cache_alloc_noprof ×count —
+ *                     GFP_KERNEL; each result pushed on the per-cache
+ *                     allocation stack + an O record).
+ *   F <name>          the free (kmem_cache_free — the stack TOP (LIFO;
+ *                     the runner convention picks the object — the
+ *                     kernel call takes the explicit pointer; both
+ *                     sides use the same convention → the same object
+ *                     freed; the O record audits it).
+ * The per-scenario state isolation: each scenario runs in a FORKED
+ * child (fresh globals — the mirror runs each scenario independently —
+ * the same discipline; the parent waits → the dump order preserved).
+ * ------------------------------------------------------------------ */
+
+#define ORACLE_ALLOC_STACK_CAP 256
+#define ORACLE_MAX_RECS 512
+#define ORACLE_NAME_MAX 64
+
+struct harness_alloc_rec {
+	struct kmem_cache *cache;
+	void *obj;
+};
+static struct harness_alloc_rec harness_alloc_stack[ORACLE_ALLOC_STACK_CAP];
+static int harness_alloc_stack_len;
+
+struct harness_rec {
+	char op;
+	unsigned long pfn;
+	unsigned int order;
+	unsigned int count;
+	int mt;
+	char name[ORACLE_NAME_MAX];
+};
+
+/* the cache by name (the slab_caches walk — strcmp; the statics are
+ * NOT on the list — the bootstrap copies only — slub.c:8663). */
+static struct kmem_cache *harness_cache_by_name(const char *name)
+{
+	struct kmem_cache *s;
+
+	list_for_each_entry(s, &slab_caches, list)
+		if (s->name && strcmp(s->name, name) == 0)
+			return s;
+	fprintf(stderr, "FATAL: cache not found: %s\n", name);
+	abort();
+}
+
+/* the O record: the object address offset from the window base (the
+ * mirror's pfn-derived address — the same space: the mirror's
+ * slab_address = base_pfn << PAGE_SHIFT). */
+static void harness_dump_O(char op, struct kmem_cache *s, void *obj)
+{
+	fprintf(harness_dump, "O %c %s %ld\n", op, s->name ? s->name : "?",
+		(long)((char *)obj - (char *)harness_window_base));
+}
+
+/* run one record (the child process — the fresh globals). */
+static void harness_run_rec(const struct harness_rec *r)
+{
+	switch (r->op) {
+	case 'S':
+		break;	/* the scenario start (the grouping). */
+	case 'B':
+		harness_buddy_seed(ZONE_NORMAL, r->order, r->mt, r->pfn);
+		break;
+	case 'I':
+		kmem_cache_init();
+		break;
+	case 'A': {
+		struct kmem_cache *s = harness_cache_by_name(r->name);
+		unsigned int c;
+
+		for (c = 0; c < r->count; c++) {
+			void *obj = kmem_cache_alloc_noprof(s, GFP_KERNEL);
+
+			if (!obj) {
+				fprintf(stderr,
+					"FATAL: A %s returned NULL (the corpus discipline: the seeds suffice)\n",
+					r->name);
+				abort();
+			}
+			if (harness_alloc_stack_len >= ORACLE_ALLOC_STACK_CAP) {
+				fprintf(stderr,
+					"FATAL: the allocation stack overflowed\n");
+				abort();
+			}
+			harness_alloc_stack[harness_alloc_stack_len++] =
+				(struct harness_alloc_rec){ s, obj };
+			harness_dump_O('A', s, obj);
+		}
+		break;
+	}
+	case 'F': {
+		struct kmem_cache *s = harness_cache_by_name(r->name);
+		struct harness_alloc_rec top;
+
+		if (harness_alloc_stack_len == 0) {
+			fprintf(stderr,
+				"FATAL: F %s with an empty allocation stack\n",
+				r->name);
+			abort();
+		}
+		top = harness_alloc_stack[--harness_alloc_stack_len];
+		if (top.cache != s) {
+			fprintf(stderr,
+				"FATAL: F %s — the stack top is a different cache\n",
+				r->name);
+			abort();
+		}
+		harness_dump_O('F', s, top.obj);
+		kmem_cache_free(s, top.obj);
+		break;
+	}
+	default:
+		fprintf(stderr, "FATAL: unknown record op: %c\n", r->op);
+		abort();
+	}
+}
+
 int main(int argc, char **argv)
 {
 	char line[256];
 	FILE *f;
-	char op;
+	static struct harness_rec recs[ORACLE_MAX_RECS];
+	int nrecs = 0;
+	int i;
+	int scen_id = 0;
 
 	if (argc < 3) {
 		fprintf(stderr, "usage: %s <scenarios> <dump>\n", argv[0]);
@@ -2912,37 +3037,100 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	harness_window_init();
-
+	/* the parse (the fail-loud discipline). */
 	while (fgets(line, sizeof(line), f)) {
 		if (line[0] == '#' || line[0] == '\n' || line[0] == '\r')
 			continue;
-		op = line[0];
-		if (op == 'S') {
-			continue;	/* the scenario start (the name/family) */
-		} else if (op == 'B') {
-			unsigned long pfn;
-			unsigned int order;
-			int mt;
+		if (nrecs >= ORACLE_MAX_RECS) {
+			fprintf(stderr, "FATAL: the record cap overflowed\n");
+			return 1;
+		}
+		struct harness_rec *r = &recs[nrecs++];
 
-			if (sscanf(line + 1, "%lu %u %d", &pfn, &order,
-				   &mt) != 3) {
+		r->op = line[0];
+		r->count = 0;
+		r->name[0] = '\0';
+		switch (r->op) {
+		case 'S':
+			if (sscanf(line + 1, "%63s", r->name) < 1) {
+				fprintf(stderr, "FATAL: bad S: %s", line);
+				abort();
+			}
+			break;
+		case 'B':
+			if (sscanf(line + 1, "%lu %u %d", &r->pfn, &r->order,
+				   &r->mt) != 3) {
 				fprintf(stderr, "FATAL: bad B: %s", line);
 				abort();
 			}
-			harness_buddy_seed(ZONE_NORMAL, order, mt, pfn);
-		} else if (op == 'I') {
-			kmem_cache_init();
-		} else {
+			break;
+		case 'A':
+			if (sscanf(line + 1, "%63s %u", r->name, &r->count) != 2) {
+				fprintf(stderr, "FATAL: bad A: %s", line);
+				abort();
+			}
+			break;
+		case 'F':
+			if (sscanf(line + 1, "%63s", r->name) < 1) {
+				fprintf(stderr, "FATAL: bad F: %s", line);
+				abort();
+			}
+			break;
+		case 'I':
+			break;
+		default:
 			fprintf(stderr, "FATAL: unknown record: %s", line);
 			abort();
 		}
 	}
 	fclose(f);
 
-	harness_dump_QV();
-	harness_dump_L();
-	harness_dump_N();
+	/* the scenario groups: [S, next S) — each runs in a forked child
+	 * (fresh globals); the parent waits → the dump order preserved
+	 * (the shared dump fd offset). */
+	i = 0;
+	while (i < nrecs) {
+		int j;
+		pid_t pid;
+		int status;
+
+		if (recs[i].op != 'S') {
+			fprintf(stderr, "FATAL: record before any S\n");
+			return 1;
+		}
+		j = i + 1;
+		while (j < nrecs && recs[j].op != 'S')
+			j++;
+
+		pid = fork();
+		if (pid < 0) {
+			perror("fork");
+			return 1;
+		}
+		if (pid == 0) {
+			int k;
+
+			harness_window_init();
+			for (k = i; k < j; k++)
+				harness_run_rec(&recs[k]);
+			harness_dump_QV();
+			harness_dump_L();
+			harness_dump_N();
+			/* the child's stdio buffer → the shared dump fd
+			 * (_exit skips the flush — the explicit fflush;
+			 * the parent waits → the order preserved). */
+			fflush(harness_dump);
+			_exit(0);
+		}
+		if (waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) ||
+		    WEXITSTATUS(status) != 0) {
+			fprintf(stderr, "FATAL: scenario %d (%s) failed\n",
+				scen_id, recs[i].name);
+			return 1;
+		}
+		i = j;
+		scen_id++;
+	}
 	fclose(harness_dump);
 	return 0;
 }

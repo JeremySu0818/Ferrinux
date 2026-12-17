@@ -7,10 +7,21 @@
 #   B <pfn> <order> <mt>  the buddy seed block (zone = ZONE_NORMAL —
 #                         the harness reduces; mt = MIGRATE_UNMOVABLE=0)
 #   I                   the init-chain invocation (kmem_cache_init)
+#   A <name> <count>    the allocation (kmem_cache_alloc_noprof ×count —
+#                       GFP_KERNEL; each result an O record + the LIFO
+#                       allocation stack)
+#   F <name>            the free (kmem_cache_free — the stack TOP (LIFO;
+#                       the runner convention picks the object — the
+#                       kernel call takes the explicit pointer; the O
+#                       record audits it))
 #
 # The ic6 seed layout (the c.4 chronological allocation order): 9 o0
 # blocks @ 1000..1008 + 6 o1 blocks @ 2000,2002,...,2010 (the mirror's
 # seed_init_blocks push order — the per-order FIFO serves ascending).
+#
+# The per-scenario state isolation: each scenario runs in a forked
+# child (the harness) / a fresh SlubState (the mirror) — the seeds + I
+# repeat per scenario.
 
 # ---- IC6: the init chain — the consumption profile (the anchor) ----
 S ic6 init
@@ -30,3 +41,56 @@ B 2006 1 0
 B 2008 1 0
 B 2010 1 0
 I
+
+# ---- OF1: the kmalloc-64 object flow — the sheaf fast path + the
+# refill (get_from_partial — the partial slab 1005) + the swap-replace
+# (F into the full main — the spare S(0) < cap → swap). The A×4 pops
+# the 3 main objects (idx 8,7,6 of 1004) + the refill (60 from 1005 →
+# pop idx 61); the F×4 (LIFO) returns them (the 2nd F triggers the
+# swap); the A×2 re-allocates. ----
+S of1 object
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+A kmalloc-64 4
+F kmalloc-64
+F kmalloc-64
+F kmalloc-64
+F kmalloc-64
+A kmalloc-64 2
+
+# ---- OF2: the kmem_cache object flow — the sheaf fast path (no barn
+# on the reals — the A pops the main sheaf's idx 9 of 1003; the F
+# returns it). ----
+S of2 object
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+A kmem_cache 1
+F kmem_cache

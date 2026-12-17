@@ -1214,14 +1214,56 @@
     pinned by ic5). Harness N-sort landed (qsort/strcmp +
     ORACLE_MAX_CACHES 64). run.sh (generate → gcc -O2 → oracle →
     cargo test FERRINUX_SLUBINIT_DUMP → byte-diff) — END-TO-END
-    DIFF-PASS: 58 dump lines byte-identical. BATTERY: slub 98 tests
+    DIFF-PASS: 58 dump lines byte-identical. BATTERY: slub 97 tests
     green (incl. the dump test's oracle-independent sanity pins),
     buddy 108+8 green, no_std build clean, clippy slub 0 warnings,
     check --all-targets clean. The stale init_chain_tests.rs header
     fixed (8→9 o0 blocks — the ic6 canonical derivation names).
-    NEXT: d.2 (the alloc/free A/F families — the object-flow corpus),
-    d.3 (stress/edge), M-B.13e (payload + boot matrix ×8), M-B.13f
-    (consumers) — design §3.14.
+    **M-B.13d.2a LANDED (commit 5868b3c)**: the free-path extraction —
+    the frozen free family (12 fragments: build_detached_freelist +
+    __kmem_cache_free_bulk + the flush family + the pcs install/replace
+    family + free_to_pcs + can_free_to_pcs + slab_free +
+    kmem_cache_free + kfree; the generator dependency order —
+    __kmem_cache_free_bulk occurrence 1 = the definition; the
+    CONFIG_SLAB_FREELIST_HARDENED: 0 pin). The three d.1 stubs
+    RETIRED (kfree/__kmem_cache_free_bulk/kmem_cache_free → the frozen
+    bodies); the new reduction stubs cited (kfence_free/slab_free_hook/
+    memcg/alloc_tagging no-ops + warn_free_bad_obj/free_large_kmalloc/
+    node_state fail-loud unreachable citations + PCS_BATCH_MAX/
+    detached_freelist/E2BIG/N_NORMAL_MEMORY/ZERO_OR_NULL_PTR/trace
+    no-ops + the virt_to_slab macro + the kfree/kmem_cache_free
+    forward declarations). COMPILE GREEN + the INIT regression: the
+    ic6 dump UNCHANGED (the no-free window). The bulk-free family
+    (kmem_cache_free_bulk/free_to_pcs_bulk/slab_free_bulk) extends
+    when the corpus uses count > 1 frees (recorded).
+    **M-B.13d.2b LANDED**: the A/F object-flow differential — FIRST
+    OBJECT-FLOW DIFF-PASS (186 dump lines byte-identical). Harness:
+    the A/F runner (A <name> <count> = kmem_cache_alloc_noprof ×count
+    GFP_KERNEL → O record + LIFO stack; F <name> = kmem_cache_free of
+    the stack TOP — the runner convention picks the object, the kernel
+    call takes the explicit pointer) + the FORK-PER-SCENARIO state
+    isolation (fresh globals per child — the mirror's fresh-SlubState
+    discipline; the parent waits → the dump order preserved; the
+    child's stdio fflush'd before _exit). Mirror: the A/F dispatch
+    (cache_id_by_name — the dead-static slots excluded; kmem_cache_
+    alloc/free; the O lines) + the corpus parse (A/F records). Corpus:
+    ic6 (anchor) + of1 (kmalloc-64: sheaf fast pop ×3 + refill
+    get_from_partial 60 from slab 1005 + swap-replace F-into-full-main
+    (the spare S(0) < cap → swap) + LIFO re-alloc ×2) + of2
+    (kmem_cache: sheaf fast — no barn on the reals). The hand-derived
+    O offsets pinned (1004 idx 8/7/6 stride 64; 1005 idx 61; 1003 idx
+    9 stride 256). RECORDED limitations: the flush path (sheaf_flush_
+    unused/try_main → __kmem_cache_free_bulk → build_detached_
+    freelist → __slab_free) is corpus-UNREACHABLE (the swap always
+    finds spare < cap on the kmalloc caches; flush needs a ~117-free
+    sequence or a spare-NULL cache — and is not dump-visible until the
+    H/R records); the bulk-free family (kmem_cache_free_bulk/
+    free_to_pcs_bulk/slab_free_bulk) deferred (count=1 frees).
+    BATTERY: slub 97 tests (12 targets) green, buddy 118 green, no_std
+    clean, clippy slub 0, check --all-targets clean; run.sh END-TO-END
+    DIFF-PASS (186 lines).
+    NEXT: d.3 (stress/edge), M-B.13e (payload + boot matrix ×8),
+    M-B.13f (consumers) — design §3.14.
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
