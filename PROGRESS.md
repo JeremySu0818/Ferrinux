@@ -454,11 +454,37 @@
     no_std compiles; clippy + check --all-targets warning-free. Fixed
     15 frozen-line cites against the tree pre-commit (nr_pcp_alloc
     start/gate, BOOT_PAGESET :6080-6081, rmqueue_buddy/rmqueue_bulk
-    internal refs). Pieces (5c)-(5d) + M-B.11c-c pending. NEXT:
-    piece (5c) — the pcp refill cluster (rmqueue_pcplist +
-    __rmqueue_pcplist + the rmqueue entry + pcp_allowed_order
-    (order <= PAGE_ALLOC_COSTLY_ORDER 3) + order_to_pindex (3*order+mt)
-    + the pcp list state).
+    internal refs). Piece (5c) DONE 2026-12-17 — the pcp pass-through cluster + the
+    rmqueue entry (D19): pcp_allowed_order (:679-688 — order <=
+    PAGE_ALLOC_COSTLY_ORDER 3, mmzone.h:63; the THP is_pmd_order branch
+    dead, CONFIG_TRANSPARENT_HUGEPAGE unset) + rmqueue_pcplist
+    (:3400-3429 wrapper: pcp_spin_trylock no-op single-threaded;
+    free_count>>=1 + PGALLOC/zone_statistics vmstat not modeled) +
+    pcp_refill_pop (mirrors __rmqueue_pcplist :3355-3397 — boot-fresh
+    pcp list EMPTY → nr_pcp_alloc(1) + rmqueue_bulk(1, transient
+    buffer) → pop head; ALLOC_HIGHATOMIC→NULL cold D20; do-while
+    check_new_pages single iteration; pcp->count nets 0 per call —
+    transient, not modeled) + the rmqueue entry (:3442-3469 —
+    pcp_allowed_order → rmqueue_pcplist pass-through / rmqueue_buddy;
+    preferred_zone + gfp_flags dropped (vmstat/unused); the out:
+    ALLOC_KSWAPD ZONE_BOOSTED_WATERMARK boost check dead (ALLOC_KSWAPD
+    unset + the boost path dead — piece 4); VM_BUG_ON_PAGE(bad_range)
+    debug not modeled). SCOPE REFINEMENT vs the preliminary note:
+    order_to_pindex (:655-665 = 3*order+mt, THP dead) + the persistent
+    per-cpu NR_PCP_LISTS(=12) array are DEFERRED (D19 — the true
+    per-cpu pagesets come with the SMP/slab units); the pass-through
+    uses a transient batch=1 buffer. The pcp/buddy split is NOT
+    observable in the boot outcome (both reduce to a single
+    rmqueue_dispatch(mode Normal) — D19 batch=1; the OOM/atomic retry
+    cold D20) — recorded. 5 unit pins (buddy_alloc_tests 62):
+    pcp_allowed_order boundary (0-3 true / 4-10 false) / order-0 pcp
+    pass-through / order-3 costly-boundary pcp / order-4 buddy path /
+    empty→None. no_std compiles; clippy + check --all-targets
+    warning-free. Piece (5d) + M-B.11c-c pending. NEXT: piece (5d) —
+    get_page_from_freelist (:3829-4015 — the zonelist walk, watermarks
+    0 → the FIRST zone with a non-NULL rmqueue) + the ac construction
+    (prepare_alloc_pages: gfp→migratetype, highest_zoneidx,
+    preferred_zoneref).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

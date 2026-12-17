@@ -71,6 +71,14 @@ const PAGEBLOCK_NR: usize = PAGEBLOCK_NR_PAGES as usize;
 /// is the mask the gate tests.
 pub const ALLOC_NOFRAGMENT: u32 = 0x100;
 
+/// PAGE_ALLOC_COSTLY_ORDER (mmzone.h:63 — 3). `pcp_allowed_order`
+/// (:679-688): order <= this → the pcp lists are used; the THP branch
+/// (is_pmd_order) is dead (CONFIG_TRANSPARENT_HUGEPAGE unset — the
+/// reference config). NR_LOWORDER_PCP_LISTS = MIGRATE_PCPTYPES *
+/// (PAGE_ALLOC_COSTLY_ORDER + 1) = 3 * 4 = 12 (mmzone.h:828);
+/// NR_PCP_THP = 0 (:826, THP unset) → NR_PCP_LISTS = 12 (:829).
+pub const PAGE_ALLOC_COSTLY_ORDER: u32 = 3;
+
 // ---------------------------------------------------------------------------
 // Errors (fail-loud — D16/D21).
 // ---------------------------------------------------------------------------
@@ -1131,5 +1139,113 @@ impl BuddyAllocModel {
             }
         }
         Ok(n)
+    }
+
+    // --- Piece (5c): the pcp pass-through cluster + the rmqueue entry
+    // (D19 — the boot pageset is a pass-through; the true per-cpu
+    // pagesets come with the SMP/slab units).
+
+    /// `pcp_allowed_order` (page_alloc.c:679-688): `order <=
+    /// PAGE_ALLOC_COSTLY_ORDER` (3) → true; the THP branch
+    /// (`is_pmd_order`) is DEAD (CONFIG_TRANSPARENT_HUGEPAGE unset —
+    /// the reference config) → else false.
+    pub fn pcp_allowed_order(&self, order: u32) -> bool {
+        order <= PAGE_ALLOC_COSTLY_ORDER
+    }
+
+    /// `__rmqueue_pcplist` (page_alloc.c:3355-3397) — the pcp refill +
+    /// pop. Boot-fresh: the pcp list is EMPTY → refill via
+    /// `nr_pcp_alloc` (D19 batch=1) + `rmqueue_bulk`, then pop the
+    /// head. Reductions (recorded): the ALLOC_HIGHATOMIC → NULL branch
+    /// (:3377-3378, a pcp miss routing to rmqueue_buddy) — boot gfp
+    /// never sets ALLOC_HIGHATOMIC (D20 unmodeled); the `do { ... }
+    /// while (check_new_pages(page, order))` (:3361-3394) — boot-fresh
+    /// (MEMORY_HOTPLUG + PAGE_REPORTING unset → is_check_pages_enabled
+    /// false) → SINGLE iteration; the `pcp->count` bookkeeping (+=
+    /// alloced << order on refill :3383, -= 1 << order on pop :3390)
+    /// NETS 0 per call (transient) — not modeled.
+    fn pcp_refill_pop(
+        &mut self,
+        zone: usize,
+        order: u32,
+        migratetype: u8,
+        alloc_flags: u32,
+    ) -> Result<Option<u64>, AllocError> {
+        let batch = self.nr_pcp_alloc(zone, order as usize); // D19 → 1.
+        // The transient pcp list — sized for the boot pass-through
+        // (batch=1 per D19); a future unit with real per-cpu pagesets
+        // grows it (the order_to_pindex-indexed NR_PCP_LISTS array is
+        // deferred — D19).
+        let mut buf = [0u64; 1];
+        let alloced =
+            self.rmqueue_bulk(zone, order, batch, migratetype, alloc_flags, &mut buf)?;
+        if alloced == 0 {
+            // list still empty → NULL (a pcp miss → rmqueue_buddy).
+            return Ok(None);
+        }
+        // list_first_entry + list_del (:3388-3390) — pop the head (the
+        // single refilled page).
+        Ok(Some(buf[0]))
+    }
+
+    /// `rmqueue_pcplist` (page_alloc.c:3400-3429) — the pcp wrapper.
+    /// Reductions (recorded): `pcp_spin_trylock` (:3410 — the
+    /// single-threaded host model, the lock is a no-op; a failed
+    /// trylock → NULL cannot happen without contention); `pcp->free_
+    /// count >>= 1` (:3417 — vmstat-ish, not modeled); the
+    /// `order_to_pindex` list selection (:3418 — order_to_pindex
+    /// :655-665 = MIGRATE_PCPTYPES * order + migratetype = 3*order+mt,
+    /// the THP branch dead; the per-cpu list ARRAY is deferred — D19,
+    /// the pass-through uses the transient buffer); `__count_zid_vm_
+    /// events(PGALLOC)` + `zone_statistics` (:3424-3425 — vmstat, not
+    /// modeled). `preferred_zone` (vmstat-only) dropped.
+    pub fn rmqueue_pcplist(
+        &mut self,
+        zone: usize,
+        order: u32,
+        migratetype: u8,
+        alloc_flags: u32,
+    ) -> Result<Option<u64>, AllocError> {
+        self.pcp_refill_pop(zone, order, migratetype, alloc_flags)
+    }
+
+    /// `rmqueue` (page_alloc.c:3442-3469) — the allocation entry for
+    /// one zone. `pcp_allowed_order(order)` (:3449 — order <=
+    /// PAGE_ALLOC_COSTLY_ORDER 3, THP dead) → `rmqueue_pcplist` (the
+    /// D19 pass-through); a pcp miss (or order > costly) →
+    /// `rmqueue_buddy`. Reductions (recorded): `preferred_zone` +
+    /// `gfp_flags` dropped (vmstat-only / unused in the body); the
+    /// `out:` ALLOC_KSWAPD ZONE_BOOSTED_WATERMARK boost check
+    /// (:3460-3465) — boot GFP_KERNEL sets no ALLOC_KSWAPD AND
+    /// ZONE_BOOSTED_WATERMARK is never set (the boost path is dead —
+    /// piece 4's recorded reduction) → skip; `VM_BUG_ON_PAGE(page &&
+    /// bad_range(zone, page))` (:3467) — a debug check, not modeled.
+    ///
+    /// NOTE (the slice): `rmqueue_pcplist` (→ rmqueue_bulk →
+    /// `__rmqueue`) and `rmqueue_buddy` (→ `__rmqueue`) both reduce to
+    /// a SINGLE `rmqueue_dispatch(mode Normal)` at boot (the D19
+    /// batch=1 pass-through; the OOM/atomic HIGHATOMIC retry is cold —
+    /// D20), so the pcp/buddy split is NOT observable in the boot
+    /// outcome — the dispatch structure is modelled faithfully for the
+    /// future units where the cold paths live.
+    pub fn rmqueue(
+        &mut self,
+        zone: usize,
+        order: u32,
+        alloc_flags: u32,
+        migratetype: u8,
+    ) -> Result<Option<u64>, AllocError> {
+        let mut page = None;
+        if self.pcp_allowed_order(order) {
+            page = self.rmqueue_pcplist(zone, order, migratetype, alloc_flags)?;
+            // if (likely(page)) goto out.
+        }
+        if page.is_none() {
+            // pcp miss (or order > costly) → rmqueue_buddy.
+            page = self.rmqueue_buddy(zone, order, alloc_flags, migratetype)?;
+        }
+        // out: the ALLOC_KSWAPD boost check + VM_BUG_ON_PAGE(bad_range)
+        // are dead / debug (recorded above).
+        Ok(page)
     }
 }

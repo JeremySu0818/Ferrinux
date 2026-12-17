@@ -17,7 +17,7 @@
 use buddy::{
     AllocError, BuddyAllocModel, MIGRATE_MOVABLE, MIGRATE_RECLAIMABLE,
     MIGRATE_UNMOVABLE, ZONE_DMA32, ALLOC_LIST_CAP, ALLOC_NOFRAGMENT,
-    RmqueueMode,
+    RmqueueMode, PAGE_ALLOC_COSTLY_ORDER,
 };
 
 const Z: usize = ZONE_DMA32;
@@ -993,4 +993,70 @@ fn rmqueue_bulk_stops_when_buddy_empty() {
     assert_eq!(&out[..2], &[100, 200]);
     assert_eq!(out[2], 0); // untouched.
     assert_eq!(m.len(Z, 0, MT_M), 0);
+}
+
+// ===========================================================================
+// Piece (5c) — the pcp pass-through cluster + the rmqueue entry (D19:
+// the boot pageset is a pass-through; pcp_allowed_order = order <= 3).
+// ===========================================================================
+
+#[test]
+fn pcp_allowed_order_boundary() {
+    let m = BuddyAllocModel::new();
+    // order <= PAGE_ALLOC_COSTLY_ORDER (3) → true; the THP
+    // is_pmd_order branch is dead (CONFIG_TRANSPARENT_HUGEPAGE unset).
+    assert!(m.pcp_allowed_order(0));
+    assert!(m.pcp_allowed_order(1));
+    assert!(m.pcp_allowed_order(2));
+    assert!(m.pcp_allowed_order(PAGE_ALLOC_COSTLY_ORDER)); // 3 → true.
+    // order > 3 → false.
+    assert!(!m.pcp_allowed_order(4));
+    assert!(!m.pcp_allowed_order(10));
+}
+
+#[test]
+fn rmqueue_order0_pcp_pass_through() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // An order-0 MOVABLE block. pcp_allowed_order(0) = true → the pcp
+    // pass-through: __rmqueue_pcplist → list empty → nr_pcp_alloc(1) →
+    // rmqueue_bulk(1) → __rmqueue(NORMAL) → smallest hits @100 → pop.
+    m.push_tail(Z, 0, MT_M, 100).unwrap();
+    let page = m.rmqueue(Z, 0, 0, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(page, Some(100));
+    assert_eq!(m.len(Z, 0, MT_M), 0);
+}
+
+#[test]
+fn rmqueue_order3_costly_boundary_uses_pcp() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // An order-3 block (the costly boundary — pcp_allowed_order(3) =
+    // true) → the pcp pass-through path.
+    m.push_tail(Z, 3, MT_M, 80).unwrap();
+    let page = m.rmqueue(Z, 3, 0, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(page, Some(80));
+    assert_eq!(m.len(Z, 3, MT_M), 0);
+}
+
+#[test]
+fn rmqueue_order4_buddy_path() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // An order-4 block (> PAGE_ALLOC_COSTLY_ORDER 3 → pcp_allowed_order
+    // false) → rmqueue_buddy directly → smallest(4, M) hits @64.
+    m.push_tail(Z, 4, MT_M, 64).unwrap();
+    let page = m.rmqueue(Z, 4, 0, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(page, Some(64));
+    assert_eq!(m.len(Z, 4, MT_M), 0);
+}
+
+#[test]
+fn rmqueue_empty_returns_none() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // Empty: the pcp pass-through refills 0 (rmqueue_bulk → __rmqueue
+    // all miss) → NULL → rmqueue_buddy → __rmqueue all miss → None.
+    let page = m.rmqueue(Z, 0, 0, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(page, None);
 }
