@@ -890,9 +890,41 @@
     creation geometry); the init chain's bootstrap/sequence fragments
     need the allocation machinery (kmem_cache_zalloc → allocate_slab →
     buddy) → sequenced into M-B.13c per the §3.12 refinement clause.
-    NEXT: M-B.13c sub-step 1 — the slab allocation core
-    (allocate_slab → alloc_slab_page → buddy + the freelist init +
-    the pfn-level slab side table).
+    M-B.13c DESIGN ANALYSIS LANDED 2026-12-17 (design §3.13 — the
+    full object-flow reconstruction from the frozen source): the
+    alloc flow (slab_alloc_node → alloc_from_pcs LIFO sheaf pop →
+    ___slab_alloc slow: get_from_partial → new_slab/allocate_slab →
+    alloc_slab_page → buddy + the oo→min order fallback →
+    alloc_from_new_slab + build_slab_freelist); the free flow
+    (kmem_cache_free → virt_to_slab → slab_free → free_to_pcs LIFO
+    push → __pcs_replace_full_main barn exchange / flush batch-32 →
+    __kmem_cache_free_bulk → __slab_free state transitions →
+    __free_slab → buddy); the sheaf lifecycle (slab_sheaf objects[]
+    @ 32 ✓ + per-CPU main/spare/rcu_free + node_barn MAX_FULL/EMPTY
+    10/10 + init_percpu_sheaves per POSSIBLE cpu — the bootstrap_sheaf
+    for sheaf_capacity-0 caches + the sheaf memory KMALLOC-charged
+    (32+cap*8 ≤ 512 → kmalloc-512) — 4 sheafs/cache init buddy
+    consumption); the freelist machinery (freelist_counters inuse:16/
+    objects:15/frozen:1 + the u128 ABA form — runtime cmpxchg128,
+    outcome-inert single-threaded; the sequential iter; the identity
+    encode/decode — HARDENED off); the reference-config reductions
+    (single-threaded BSP/single node/NUMA=y compiled-no-op/debug off/
+    RANDOM+HARDENED off/memcg+kasan+kfence+kmemleak+kcsan off/boot
+    caches fast-path-back-off/slab merging → M-B.13f). The
+    REPRESENTATION decisions (§3.13 point 8 — the pfn-level model
+    extends §3.12 point 7): the slab side table keyed by base pfn +
+    the freelist in INDEX SPACE (next[i32; MAX_OBJS_PER_SLAB=512] —
+    the kmalloc-8 order-0 bound; fail-loud; consumer geometries
+    re-verify) + the object identity = (base_pfn << 12) + idx×stride
+    + the cache registry (cache_id) + the sheaf storage (SHEAF_CAP
+    64; the kmalloc charging) + the barn/node fixed lists + no locks
+    (BSP) + the vmstat deltas tracked (M-B.13e meminfo) + rcu_free
+    deferred. The decomposition: c.1 slab allocation core → c.2 sheaf
+    layer + alloc path → c.3 free path → c.4 init-chain wiring; 14
+    open items recorded (§3.13 point 10). NEXT: M-B.13c.1 — the slab
+    allocation core (side table + object addressing + alloc_slab_page
+    → buddy + allocate_slab + the freelist build + alloc_from_new_slab
+    + __free_slab).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -3614,6 +3646,118 @@ of size/config, hand-derivation-pinnable):
    oracle 260/558 unaffected. M-B.13b's derivable surface COMPLETE —
    the init chain's bootstrap/sequence fragments need the allocation
    machinery → M-B.13c (the §3.12 refinement clause).
+- **The M-B.13c design analysis (design §3.13)**: the full
+   object-flow reconstruction from the frozen source (the M-B.13a
+   pattern — analysis before implementation). The ALLOC flow:
+   `slab_alloc_node` (slub.c:4975 — pre-hook gfp_allowed_mask/
+   might_alloc/should_failslab-off → kfence-off → strict_numa-off →
+   `alloc_from_pcs` 4833 FAST: trylock + `objects[main->size-1]` LIFO
+   pop + `__pcs_replace_empty_main` 4720 on empty (cache_has_sheaves
+   gate → spare swap → `barn_replace_empty_sheaf` 3230 full-out/
+   empty-in → alloc_empty_sheaf + refill `gfp|__GFP_NOMEMALLOC|
+   __GFP_NOWARN`) → NULL → `___slab_alloc` 4539 SLOW:
+   `get_from_partial` → `new_slab` 3507 (GFP_RECLAIM|CONSTRAINT mask
+   + the ctor/__GFP_ZERO warn) → `allocate_slab` 3447 (`flags &=
+   gfp_allowed_mask; |= s->allocflags`; `alloc_gfp = (flags |
+   __GFP_NOWARN | __GFP_NORETRY) & ~__GFP_NOFAIL`; DIRECT_RECLAIM &&
+   order > min → `|__GFP_NOMEMALLOC & ~__GFP_RECLAIM`; the oo → s->min
+   fallback + ORDER_FALLBACK; `slab->counters = 0`; objects;
+   slab_cache; `account_slab` vmstat) → `alloc_slab_page` 3339 (the
+   allow_spin/node branches → alloc_frozen_pages family; __SetPageSlab;
+   pfmemalloc) → `alloc_from_new_slab` 4484 (take count, inuse =
+   count, `build_slab_freelist` chains the rest, add_partial head;
+   the trylock-fail discard path) → maybe_wipe_obj_freeptr (init_on_
+   free off) → post-hook (zeroing only __GFP_ZERO). The FREE flow:
+   `kmem_cache_free` 6704 (virt_to_slab; the hardening/debug branch
+   DEAD) → `slab_free` → `free_to_pcs` 6096 FAST (trylock; full →
+   `__pcs_replace_full_main` 5972 spare swap/barn exchange/flush;
+   push tail) → `__slab_free` 5801 SLOW + `__kmem_cache_free_bulk`
+   7312 (build_detached_freelist → __slab_free) + `kmem_cache_free_
+   bulk`/`free_to_pcs_bulk` 6444. The SHEAF lifecycle: slab_sheaf
+   (430-438 — union 16 + cache 8 + size 4 + node 4 → objects[] @ 32
+   ✓ the pinned offset); slub_percpu_sheaves (440-444 — lock/main/
+   spare/rcu_free); node_barn (421-428 — MAX_FULL/EMPTY_SHEAVES 10/
+   10, slub.c:418-419); `init_percpu_sheaves` 7804 (per POSSIBLE cpu
+   — smp=4 → 4 sheafs/cache; `!sheaf_capacity` → the shared static
+   zero-size bootstrap_sheaf; else `alloc_empty_sheaf` — the sheaf
+   memory KMALLOC'd (32+cap*8 ≤ 512 → kmalloc-512) → the init buddy
+   consumption charged); `refill_sheaf` 2877 → `refill_objects` 7480
+   (`__refill_objects_node` 7361 — get_partial_node_bulk detach →
+   `get_freelist_nofreeze` 4448 (cmpxchg-detach, inuse = objects) →
+   FIFO copy into the sheaf array → overflow `__slab_try_return_
+   freelist` optimistic or walk-to-tail `__slab_free` → leftover
+   spliced back; `__refill_objects_any` 7435 cross-node — NUMA=y but
+   single node no-op + remote_node_defrag_ratio 1000/get_cycles()%
+   1024 racy skip; `new_slab` loop until min); the flush family
+   2918-2996 (`__sheaf_flush_main_batch` — batch min(32, size) from
+   the TAIL → unlock → `__kmem_cache_free_bulk`; sheaf_flush_main/
+   try_flush/unused); `early_kmem_cache_node_alloc` 7852 (the manual
+   node-0 slab — "No kmalloc_node yet"); `bootstrap_cache_sheaves`
+   8668; the slab_state enum (slab.h:389-394 — DOWN/PARTIAL/UP/FULL;
+   the disassembly PARTIAL store; create_kmalloc_caches → UP). The
+   FREELIST machinery: freelist_counters (slab.h:83-113 — freelist
+   head + inuse:16/objects:15/frozen:1 + the u128 ABA form —
+   system_has_freelist_aba = 64bit+cmpxchg128 RUNTIME; do_kmem_cache_
+   create sets __CMPXCHG_DOUBLE — outcome-inert single-threaded,
+   recorded); `__slab_update_freelist` 703 (cmpxchg fast/irq slow —
+   same logical transition); slab_obj_iter 239 (RANDOM fields out) +
+   `next_slab_obj` 3674 (SEQUENTIAL `setup_object(start + pos++ *
+   size)`; setup_object 2796 — ctor None boot/kmalloc → identity) +
+   `build_slab_freelist` 3699 (nr = objects - inuse; head first free;
+   set_freepointer chain; tail NULL) + get/set_freepointer 558/569
+   (object + s->offset; HARDENED off → encode/decode IDENTITY 532/
+   545). The REFERENCE-CONFIG reductions (config-verified): single-
+   threaded BSP (trylocks succeed; allow_spin inert; per-CPU sheaves
+   exist ×4 but only BSP touched); single node (NUMA=y cross-node
+   compiled-no-op); SLUB_DEBUG compiled/OFF (kmem_cache_debug false
+   → the alloc_from_new_slab debug branch dead; setup_*_debug no-ops);
+   FREELIST_RANDOM off; FREELIST_HARDENED off; MEMCG/KASAN/KFENCE/
+   KMEMLEAK/KCSAN/DEBUG_OBJECTS/LOCKDEP/PROVE_LOCKING/DEBUG_SPINLOCK/
+   FAILSLAB/PARTITION_*/SLAB_BUCKETS/INIT_ON_ALLOC/INIT_ON_FREE/DMA_
+   BOUNCE unset (hooks no-op; no zeroing unless __GFP_ZERO); boot
+   caches (SLAB_NO_SHEAVES → sheaf_capacity 0 → cache_has_sheaves
+   false → fast paths back off → ALL their allocations slow-path —
+   the 39 kmalloc-descriptor zallocs included); pfmemalloc normally
+   false; SLAB_MERGE_DEFAULT=y → merging is the RUNTIME
+   kmem_cache_create path (M-B.13f); the bootstrap path does NOT
+   merge. The REPRESENTATION decisions (§3.13 point 8 — the pfn-level
+   model extends §3.12 point 7): the slab side table [SlabEntry;
+   SLAB_CAP] keyed by base pfn {allocated, base_pfn, cache_id, order,
+   objects, inuse, frozen, on_partial, pfmemalloc, freelist_head:
+   i32 (-1 NULL), next: [i32; MAX_OBJS_PER_SLAB]}; the freelist in
+   INDEX SPACE (next[idx] = next index — the baseline stores the
+   pointer inside the object at object+offset; the index space
+   reproduces the observable chain ORDER exactly; freeptr_outside_
+   object handled identically); MAX_OBJS_PER_SLAB 512 (the kmalloc-8
+   order-0 bound 4096/8 — calculate_order never higher-orders small
+   objects; consumer geometries M-B.13f re-verify; fail-loud
+   overflow); the object identity = (base_pfn << PAGE_SHIFT) + idx ×
+   stride (u64 — the differential's comparison; sheaf objects[] =
+   [u64; SHEAF_CAP] addresses); the cache registry [KmemCache;
+   CACHE_CAP] + cache_id (the slab_cache pointer counterpart); the
+   sheaf storage (per cache: possible-CPU sheafs + spare/rcu_free;
+   SHEAF_CAP 64 — cap max 60; fail-loud; the sheaf memory's kmalloc
+   consumption CHARGED to buddy); the barn/node fixed lists
+   (fail-loud bounds); NO locks (BSP — outcome-equivalent); the vmstat
+   deltas tracked (NR_SLAB_RECLAIMABLE/UNRECLAIMABLE per
+   cache_vmstat_idx — observable via post-init meminfo, M-B.13e);
+   rcu_free/call_rcu DEFERRED with tracking (M-B.13f decides). The
+   DECOMPOSITION (§3.13 point 9): c.1 the slab allocation core (side
+   table + addressing + alloc_slab_page→buddy + allocate_slab +
+   freelist build + alloc_from_new_slab + __free_slab) → c.2 the
+   sheaf layer + alloc path (sheaf structs + per-CPU + barn + node
+   lists + init_percpu_sheaves + alloc_from_pcs + replace_empty_main
+   + refill + get_from_partial + slab_alloc_node/___slab_alloc +
+   alloc_empty_sheaf kmalloc charging + early_kmem_cache_node_alloc)
+   → c.3 the free path (kmem_cache_free + virt_to_slab + slab_free +
+   free_to_pcs + can_free_to_pcs + replace_full_main + install_empty
+   + flush family + free_bulk + build_detached_freelist + __slab_free
+   transitions + try_return_freelist) → c.4 the init-chain wiring
+   (bootstrap + bootstrap_cache_sheaves + bootstrap_kmalloc_sheaves +
+   create_kmalloc_caches zallocs + kmem_cache_init assembly + slab_
+   state transitions + banner point). The 14 open items (§3.13 point
+   10) recorded for the subunit source reads. 49/49 slub tests +
+   buddy 118 + oracle 260/558 unaffected (analysis-only unit).
 
 ## Blockers / risks
 
