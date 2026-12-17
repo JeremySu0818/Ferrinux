@@ -336,8 +336,22 @@
    the boot-time reductions — NO stubs (try_to_claim_block lands whole
    in piece (4)). 5 unit pins (buddy_alloc_tests 22); no_std compiles;
    the lone clippy note (new_without_default) matches free.rs's
-   existing pattern. Pieces (3b)-(5) + M-B.11c-c pending. NEXT: piece
-   (3b) — __move_freepages_block + move_to_free_list.
+   existing pattern. Piece (3b) DONE 2026-12-17 — the block-move machinery:
+   remove_pfn (position-agnostic list_del) + move_to_free_list
+   (page_alloc.c:833-855 list_move_tail — the block leaves old_mt,
+   goes to the TAIL of new_mt at the SAME order) +
+   collect_blocks_in_range (the PageBuddy(pfn) pfn-ascending-walk
+   equivalent — the block-list heads in [start, end), pfn-sorted via
+   insertion sort; the one-pageblock bound <= 512 blocks) +
+   __move_freepages_block (move ALL the pageblock's old_mt free blocks
+   to new_mt, returns pages_moved; the move_freepages_block WRAPPER
+   :2057-2070 = reserve_highatomic's slowpath — D20 out-of-slice).
+   5 unit pins (buddy_alloc_tests 27): single / multi-block pfn-order
+   (the sort drives the tail appends) / range-limited / append-to-tail
+   / order-9 whole-pageblock. no_std compiles. Pieces (3c)-(5) +
+   M-B.11c-c pending. NEXT: piece (3c) — prep_move_freepages_block
+   the page-state count (free_pages + movable_pages; the boot-fresh
+   movable=0 assumption recorded).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
