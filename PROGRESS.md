@@ -679,33 +679,30 @@
     image-specific class; the available+reserved == total identity ×4;
     the TOTALs = the goldens). **M-B.11d COMPLETE — the buddy unit
     (M-B.11a-d) COMPLETE** (design §3.10 LANDED entry; evidence
-    docs/evidence/mb11d-buddy-alloc-integration-20261217/). NEXT: M-B.12a — the consumer-era unit's DESIGN
-    ANALYSIS (IN PROGRESS — the reconnaissance started 2026-12-17;
-    the seeded model + the page-state layer are the ready handoff).
-    Recon so far (the frozen tree): the runtime free chain
-    __free_pages :5655 → ___free_pages (put_page_testzero refcount)
-    → __free_frozen_pages :2976 (the pcp_allowed_order gate: order
-    > 3 → __free_pages_ok direct; order ≤ 3 → the PCP free path —
-    get_pfnblock_migratetype → the mt clamp → the FPI_NOLOCK llist
-    → pcp_spin_trylock → free_frozen_page_commit → the batch drain;
-    the single-threaded boot-CPU reduction: the trylock succeeds) →
-    __free_pages_ok :1607 → __free_pages_prepare :1331-1474 (~143
-    lines — the bad-state surface; most are config-stub classes, the
-    D9 family precedent) → free_one_page (the coalescing core SHARED
-    with the boot path — M-B.11b modeled it). The boot-order recon:
-    mm_core_init :1062 (memblock_free_all) → ... → kmem_cache_init_late
-    :1133 → vfs_caches_init :1185 → page_alloc_init_late :1686 — the
-    first real consumers are the slab era. The OPEN QUESTIONS for the
-    analysis: (1) the unit sequence (the runtime free path first —
-    verifiable via a synthetic free-sequence corpus + the oracle —
-    then the first consumer; slab is huge and needs its own
-    decomposition); (2) the fpi_flags surface (FPI_NONE vs FPI_NOLOCK
-    vs FPI_PREPARED in the slice); (3) the page-state transitions
-    (the LRU mark/unmark at alloc/free — the d-b table is the write
-    side); (4) the D21 model integration (the frees return into the
-    seeded lists via the coalescing chain — the cross-boot/runtime
-    boundary); (5) the refcount story (the slice has no consumers
-    yet — the synthetic corpus is the refcount driver).
+    docs/evidence/mb11d-buddy-alloc-integration-20261217/). NEXT: M-B.12a — the
+    consumer-era unit's DESIGN ANALYSIS (IN PROGRESS — the analysis
+    section §3.11 LANDED 2026-12-17: the scope proposal (M-B.12 = the
+    runtime free path — the buddy model's free side; the slab era is
+    M-B.13+), the full chain recon with cites (__free_pages :5655 →
+    ___free_pages → __free_frozen_pages :2976 — the pcp_allowed_order
+    gate → free_frozen_page_commit/free_pcppages_bulk :1486 →
+    __free_pages_ok :1607 → __free_pages_prepare :1331-1474 →
+    free_one_page :1569 — the merge core SHARED with the boot path),
+    the prepare slice reduction (the config pins verified — the alive
+    surface: the page_type reset + the PAGE_FLAGS_CHECK_AT_PREP
+    clear (the PG_lru clear-at-free — the unmark write-side analogue)
+    + private=0; the rest dead — the D9 family), the new model
+    surfaces (the single-drop refcount + the persistent pcp pageset —
+    the D19 deferral materializes + the D21 cross-boundary coalescing),
+    the verification proposal (the synthetic free-sequence corpus +
+    the flag-boot allocator exercise), the decomposition proposal
+    (d-b library / d-c oracle / d-d payload), and the 5 OPEN ITEMS
+    (the grammar letter — `W <pfn> <order>` proposed; the unified
+    pageset vs free-side-only tension — the D19 alloc-side
+    pass-through vs the kernel's shared pageset; the free_high/PCPF
+    landing; the page_type visibility; the M-B.13 sequencing). The
+    analysis refinement (resolving the open items → the decomposition
+    final) is the next step.).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -2736,7 +2733,50 @@ payload integration path + the boot verification). The buddy unit
   unit's design analysis is NEXT (the runtime free path + the first
   allocator consumers — derived from baseline analysis per the
   mission rule; the seeded model + the page-state layer are the ready
-  handoff).## Blockers / risks
+  handoff).### 2026-12-17 — M-B.12a (started): the consumer-era design analysis — the runtime free path
+
+PLAN §4 item 1 remainder (the buddy unit's follow-on). The analysis
+section §3.11 (design doc) — the scope proposal + the chain recon +
+the prepare reduction + the new surfaces + the verification/decomposition
+proposals + the 5 open items. IN PROGRESS (the open-items refinement
+is the next step; nothing counted complete).
+
+- **The scope proposal**: M-B.12 = the runtime free path (the buddy
+  model's free side — the runtime story's completion: the seeded
+  model takes pages back; every consumer depends on it). The slab
+  era = M-B.13+ (its own decomposition — NOT M-B.12 scope).
+- **The chain recon (frozen cites)**: __free_pages :5655 →
+  ___free_pages (put_page_testzero; the compound-tail loop dead — no
+  compound) → __free_frozen_pages :2976 (the pcp_allowed_order gate:
+  order > 3 direct; ≤ 3 the PCP path — the mt clamp (ISOLATE dead) +
+  the FPI_NOLOCK llist dead + the trylock succeeds single-threaded →
+  free_frozen_page_commit — the pcp commit + the batch/high drain
+  free_pcppages_bulk :1486) → __free_pages_ok :1607 →
+  __free_pages_prepare :1331-1474 → free_one_page :1569 (the FPI_NONE
+  lock + the deferred llist dead + split_large_buddy → the
+  __free_one_page merge core SHARED with the boot path — M-B.11b
+  modeled it; the vmstat PGFREE not modeled — recorded).
+- **The prepare reduction (the config pins verified)**: MEMCG/
+  MEMORY_FAILURE/KASAN/PAGE_OWNER/PAGE_TABLE_CHECK/DEBUG_VM unset +
+  INIT_ON_FREE/PAGE_PFN_ALLOC absent → the stub branches dead (D9).
+  The alive surface: the page_type reset + the PAGE_FLAGS_CHECK_AT_
+  PREP flag clear (covers PG_lru — the baseline CLEARS the LRU flag
+  at free; the model's unmark_page_lru is the write-side analogue) +
+  private=0; the VM_BUG_ON family — the harness no-op precedent.
+- **The new model surfaces**: the single-drop refcount (the
+  multi-ref consumers recorded out-of-slice) + the persistent pcp
+  pageset (the D19 deferral materializes — order_to_pindex :655 +
+  lists[NR_PCP_LISTS] + count/batch/high + the drain + the free_high
+  tracking) + the D21 cross-boundary coalescing (the runtime-freed
+  blocks merge with boot-era blocks — the model's lists are the
+  shared state).
+- **The 5 open items** (§3.11 point 7): the grammar letter (`W
+  <pfn> <order>` proposed) / the unified pageset vs free-side-only
+  tension (the D19 alloc-side pass-through vs the kernel's shared
+  pageset — the real design decision) / the free_high/PCPF landing /
+  the page_type visibility / the M-B.13 sequencing.
+
+## Blockers / risks
 
 - (none active yet)
 - Recorded environment gaps: no `qemu-system-aarch64`, no `nasm` on host; cross-arch

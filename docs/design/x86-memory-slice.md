@@ -1674,6 +1674,134 @@ design + the block-list OPEN POINT analysis + the decomposition:
    the payload integration path — the D16 OPEN POINT resolution with
    the payload RAM/observable analysis).
 
+### 3.11 M-B.12a design analysis (2026-12-17) — the runtime free path
+(the consumer-era foundation)
+
+**Status: ANALYSIS IN PROGRESS** — the recon is recorded; the scope +
+decomposition below are the PROPOSAL (to be refined before the
+implementation units start, per the unit pattern).
+
+1. **Scope resolution**: M-B.12 = the RUNTIME FREE PATH unit — the
+   buddy model's free side (the runtime story's completion: the seeded
+   allocation model (D21 runtime owner) must take pages BACK — every
+   consumer unit depends on it: slab page release, page-cache
+   eviction, ...). The first real consumer (the slab era — SLUB=y in
+   the reference config) is the NEXT unit after M-B.12 (M-B.13+; SLUB
+   is huge and needs its own decomposition — NOT in M-B.12's scope).
+   M-B.12's verification is oracle-differential (synthetic free
+   sequences) + the payload flag-boot allocator exercise (the design
+   decision TBD in d).
+
+2. **The baseline chain (frozen cites — the recon)**:
+   - The alloc-side refcount: `__alloc_pages_noprof` :5556-5566 —
+     `set_page_refcounted(page)` on success (the free side's
+     `put_page_testzero` meets it).
+   - The free chain: `__free_pages` :5655 → `___free_pages`
+     (put_page_testzero → `__free_frozen_pages`; the PageHead/
+     compound-tail loop — DEAD in the slice: no compound pages, THP
+     unset) → `__free_frozen_pages` :2976-3022:
+     - the `pcp_allowed_order` gate: order > 3 → `__free_pages_ok`
+       (direct buddy); order ≤ 3 → the PCP free path.
+     - the mt from `get_pfnblock_migratetype` + the clamp: mt >=
+       MIGRATE_PCPTYPES (the 4th = MIGRATE_ISOLATE, mmzone.h:141 —
+       DEAD in the slice: no offlining/hotplug) → MOVABLE; the
+       isolate → direct free_one_page — dead.
+     - the FPI_NOLOCK llist path — dead (the slice is
+       single-threaded; FPI_NONE is the common path; the trylock
+       always succeeds).
+     - `pcp_spin_trylock` (succeeds — single-threaded) →
+       `free_frozen_page_commit` (the pcp commit: alloc_factor >>= 1;
+       PGFREE vmstat; `list_add(&page->pcp_list, &pcp->lists[pindex])`;
+       `pcp->count += 1 << order`; the batch/high thresholds + the
+       free_high costly-order tracking → `free_pcppages_bulk` :1486
+       drain (called at :2927; the alloc-side refill drains at
+       :2626/:2650/:2671 — the SAME pageset, shared alloc/free
+       sides).
+   - `__free_pages_ok` :1607-1614 → `__free_pages_prepare`
+     :1331-1474 → `free_one_page` :1569-1605.
+   - `free_one_page`: FPI_NONE → spin_lock (single-threaded —
+       succeeds); the `trylock_free_pages` deferred llist — never
+       populated in the slice (the FPI_NOLOCK failure path only —
+       DEAD, the D20 deferred_pages family); `split_large_buddy` →
+       the `__free_one_page` merge core — **SHARED with the boot path
+       (M-B.11b modeled it)**; the vmstat PGFREE counts (the model
+       has no vmstat — recorded, the mirror/harness precedent).
+
+3. **The prepare slice reduction (the D9 family — the config pins
+   verified against the reference .config)**: MEMCG/MEMORY_FAILURE/
+   KASAN/PAGE_OWNER/PAGE_TABLE_CHECK/DEBUG_VM unset + INIT_ON_FREE/
+   PAGE_PFN_ALLOC absent → the memcg_kmem/mlocked-unlock/hwpoison/
+   kasan/poison/page_table_check/reset_page_owner/pgalloc_tag/
+   debug_check_no_locks branches are ALL dead. The ALIVE surface:
+   - `page_has_type(page)` → `page->page_type = UINT_MAX` (the type
+     reset — the model's pfn-list state has no per-pfn page_type;
+     recorded: the reset is implicit in the list membership).
+   - `is_check_pages_enabled()` static key OFF → `free_page_is_bad`
+     DEAD (the D9 precedent — the boot-fresh pages passed
+     page_expected_state; the runtime corpus state is hand-derived).
+   - **`page->flags.f &= ~PAGE_FLAGS_CHECK_AT_PREP`** — the flag
+     clear AT FREE (the mask covers PG_lru — the baseline's free
+     path CLEARS the LRU flag itself; the model's `unmark_page_lru`
+     (M-B.11d-b) is the write-side analogue — the wiring: the modeled
+     prepare performs the clear for the freed pfns; the consumer-era
+     isolation (clearing LRU before free) is the corpus discipline).
+   - `page->private = 0` (the buddy-order field reset — implicit).
+   - The VM_BUG_ON_PAGE family (PageTail/compound-order) — the
+     harness no-op precedent (recorded deviation); the corpus
+     discipline never violates them.
+
+4. **The new model surfaces (the runtime era)**:
+   - **Refcount (single-drop)**: alloc → refcount 1
+     (set_page_refcounted); a free record → put_page_testzero → 0 →
+     the free path. The multi-ref consumers (compound tails, page
+     cache refs) — RECORDED out-of-slice (no such consumer in the
+     slice; the corpus is the refcount driver).
+   - **The persistent pcp pageset (the D19 deferral materializes)**:
+     `order_to_pindex` (page_alloc.c:655) + `pcp->lists[NR_PCP_LISTS]`
+     + count/batch/high + `free_pcppages_bulk` drain + the free_high
+     costly-order tracking. The kernel's pageset is SHARED between
+     the alloc and free sides — the D19 boot model (the transient
+     [u64;1] batch-1 pass-through) extends on the free side; the
+     design decision (unified pageset model vs free-side-only) is
+     open item (2) below.
+   - **The D21 integration**: the freed blocks return into the SEEDED
+     lists via the merge core — the cross-boot/runtime coalescing
+     (a runtime-freed block merges with boot-era blocks — the model's
+     lists are the shared state ✓; the pageblock mt map + the LRU
+     counters ride along).
+
+5. **The verification design (proposal)**:
+   - The oracle differential: a synthetic FREE-sequence corpus (the
+     grammar's new record — the letter TBD, open item (1)) + the
+     frozen fragments (`__free_frozen_pages` /
+     `free_frozen_page_commit` / `free_pcppages_bulk` / the prepare
+     alive-surface / `free_one_page` / `split_large_buddy` +
+     `__free_one_page` reuse) + the harness pcp state + the mirror +
+     the byte-diff (the M-B.11b/c pattern).
+   - The payload: the flag-boot allocator EXERCISE (an alloc Q
+     sequence + a free W sequence over the seeded model + the
+     conservation sentinel — the D17 silent-on-success pattern
+     extended) — the design decision for d.
+
+6. **The decomposition proposal (TBD — refined before the
+   implementation)**: M-B.12a (this analysis) / M-B.12b (the library:
+   the pcp free side + the single-drop free entry + the prepare
+   reduction transcription) / M-B.12c (the oracle corpus + fragments
+   + mirror — the differential) / M-B.12d (the payload integration —
+   the flag-boot exercise + the boot matrix).
+
+7. **The open items (the analysis refinement)**:
+   (1) the free record's grammar letter + semantics (the order
+       handling: freeing at the alloc order; non-compound only).
+   (2) the unified pageset model vs the free-side-only pcp (the D19
+       alloc side stays the pass-through?).
+   (3) the free_high/PCPF flags' model landing (the costly-order
+       pcp tracking — in or out of the slice?).
+   (4) the page_type reset's model visibility (the pfn-list state —
+       recorded implicit?).
+   (5) the M-B.13+ consumer sequencing (slab's own decomposition —
+       NOT M-B.12's scope; noted for the roadmap).
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)
