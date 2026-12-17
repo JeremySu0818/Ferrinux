@@ -6,26 +6,32 @@
 
 ## Current resume state
 
-- **Phase**: 0→1 transition (baseline pinned & verified; inventory generated;
-  reference build in progress; then first QEMU golden capture).
+- **Phase**: 1→2 transition. Phase 0 (bootstrap/provenance/inventory) and Phase 1
+  core (reference build + golden capture + harness validation) are **done**.
+  Next: Phase 2 — Rust workspace + x86_64 boot slice (M-B.1).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):
   sha256 ✔, PGP good signature ✔, git↔tarball byte-identical ✔, tree frozen read-only ✔.
 - **Reference checkout**: `/home/jeremy/ferrinux-ref/linux` (read-only, separate
   from this repo's history).
-- **Repo**: bootstrap + tooling commits landed (`2f8cf7a`, `6dc02fa`, `6e5a51b`, +
-  inventory/fixture commits). No kernel implementation yet.
-- **In flight**: reference defconfig build (out-of-tree); inventory regeneration
-  (symlink-count fix).
+- **Reference build**: x86_64 defconfig BUILD-OK in 86s (gcc 16.2.1, -j24);
+  bzImage sha256 `eed554fa…e78d`; record in `docs/reference-builds.md`.
+- **Golden capture**: `tests/golden/reference-defconfig-boot.log{,.meta}` —
+  baseline boots under fixed conditions, runs init fixture, RAN-TO-END
+  (isa-debug-exit, exit-code formula empirically verified: `(v<<1)|1`).
+- **Harness validated end-to-end**: `tools/qemu/run_kernel.sh` (q35/qemu64/2048M/4smp,
+  `-initrd`, UART-drain fixture, verdict mapping).
+- **Inventory**: `docs/inventory/` regenerated with all fixes (96,006 files +
+  102 symlinks = 96,108 = `git ls-files`; 43,906,836 lines; 21 arches;
+  21,560 Kconfig symbols; 4,215 KUnit registrations).
 - **Next dependency-ready tasks**:
-  1. Commit regenerated inventory + PROGRESS/fixture fixes.
-  2. Record reference-build results (env, config, artifact hashes) →
-     `docs/reference-builds.md`; then QEMU golden boot of reference kernel
-     (`tools/qemu/run_kernel.sh`) and commit golden log under `tests/golden/`.
-  3. Refine `PLAN.md` from inventory evidence (arch matrix, subsystem order).
-  4. Begin Rust workspace skeleton + first real, tested subsystem slice
-     (x86_64 boot protocol slice per PLAN Phase 2).
+  1. Phase 2 start: Rust workspace skeleton under `rust/` (real build tooling,
+     no placeholders) + first kernel crate for x86_64.
+  2. M-B.1: bzImage boot sector + setup header (protocol 0x020f) per
+     `docs/design/x86-boot-slice.md`; resolve real-mode language decision.
+  3. Phase 1 remainder (later, when needed): cross-arch build feasibility probe
+     (LLVM), baseline kselftest/KUnit capture into the harness.
 
 ## Mission scope honesty note
 
@@ -94,6 +100,35 @@ Every work-unit entry below must carry one or more of:
   1,297 asm files, 960 uapi headers, 496 baseline Rust files (rust/ =
   Rust-for-Linux infra already in baseline — must be covered too).
 - **Reference build started** (x86_64 defconfig, out-of-tree `O=`, background).
+
+### 2026-12-17 — Phase 1 completion + Phase 2 design
+
+- **Reference build**: x86_64 defconfig BUILD-OK, 86s (-j24), gcc 16.2.1;
+  bzImage sha256 `eed554fa…e78d`, vmlinux `991db68a…1ff13`; recorded in
+  `docs/reference-builds.md` (+ `tools/reference/build_reference.sh`).
+- **Golden capture**: `tests/golden/reference-defconfig-boot.log{,.meta}` —
+  baseline boots (q35/qemu64/2048M/4smp), runs init fixture, RAN-TO-END.
+  Harness bugs found+fixed en route: `-initrd` option name; isa-debug-exit
+  exit formula empirically verified `(v<<1)|1` (two probe values 0x31→99,
+  0x02→5); UART drain added to fixture (truncated final line fixed).
+- **Inventory fixes**: symlink-exact counts (96,006+102 = 96,108 = git
+  ls-files); KUnit census corrected to KUNIT_CASE family incl. wrappers
+  (4,215). Regenerated.
+- **Deep baseline analysis for boot slice** (all verified against source):
+  bzImage composition (pad4k(setup.bin)||payload), setup.ld layout +
+  ASSERTs + built-symbol values, header field offsets, zeropage layout,
+  QEMU `x86_load_linux()` (fetched from QEMU master), real-mode entry
+  contract, pm.c/pmjump.S PM handoff, payload startup_32 ABI ("entry is 0,
+  ABI immutable", %esi=zeropage, BP_scratch temp stack), 32/64-bit boot
+  protocols, setup_sig integrity check.
+- **Design refined**: `docs/design/x86-boot-slice.md` (full evidence +
+  component architecture + milestone breakdown M-B.1..M-B.5 + recorded
+  decisions: real-mode stubs as inventoried exceptions E-001 in
+  `docs/exceptions.md`; version-string policy; tracked first-slice
+  deviations: uncompressed payload, non-relocatable, BIOS/QEMU path only).
+- **Next**: implement M-B.1 (rust/ workspace: boot-x86_64 setup block,
+  kernel-x86_64 payload crate, xtask image assembler/verifier) and verify
+  first load+boot under the fixed harness.
 
 ## Blockers / risks
 

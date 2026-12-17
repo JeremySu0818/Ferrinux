@@ -1,113 +1,238 @@
 # Design note: x86_64 boot slice (first Rust kernel milestone)
 
-Status: DRAFT — grounded in baseline source analysis (v7.3.9) + harness
-experiments. Refine before implementation starts.
+Status: REFINED 2026-12-17 — grounded in baseline source analysis (v7.3.9 @
+d88db0afbbce), QEMU loader source, and harness experiments. Implementation
+proceeds milestone by milestone; each step verified against the golden capture.
 
 ## Goal
 
 Produce a Ferrinux kernel image that is **loadable and bootable by the same
-loaders under the same conditions as the baseline** (QEMU `-kernel`, and by
-extension GRUB/BIOS/EFI paths), consuming the loader ABI identically, and
-demonstrating early-boot observable behavior (console output, memory map,
-command line) comparable to the reference under the fixed harness.
+loaders under the same conditions as the baseline** (QEMU `-kernel` first;
+GRUB/BIOS-disk/EFI paths as tracked later milestones), consuming the loader
+ABI identically, and demonstrating early-boot observable behavior comparable
+to the reference under the fixed harness (`tests/golden/`).
 
-## Baseline evidence (all paths relative to reference tree @ d88db0afbbce)
+## Verified baseline evidence
 
-### Loader ABI (must be reproduced byte-for-byte where observable)
+### Image format (bzImage)
 
-- Boot protocol version advertised by baseline: **0x020f (2.15)** —
-  `arch/x86/boot/header.S:257` (`.word 0x020f`).
-- Setup header ("HdrS") at offset **0x1f1** inside `struct boot_params`
-  (zeropage); magic `0x53726448` at 0x202; field table in
-  `Documentation/arch/x86/boot.rst` ("The Real-Mode Kernel Header").
-- `struct setup_header` packed layout: `arch/x86/include/uapi/asm/bootparam.h:38`.
-- `struct boot_params` (zeropage) with documented offsets: screen_info 0x000,
-  apm_bios_info 0x040, acpi_rsdp_addr 0x070, ext_ramdisk_image 0x0c0,
-  efi_info 0x1c0, e820_entries 0x1e8, sentinel 0x1ef (0xff), hdr 0x1f1,
-  e820_table 0x2d0 (128 entries max, `E820_MAX_ENTRIES_ZEROPAGE`),
-  eddbuf 0xd00; total 0xeec+pad. (`bootparam.h:116-163`)
-- `loadflags` / `xloadflags` bit definitions: `bootparam.h:12-27`
-  (LOADED_HIGH, KASLR_FLAG, QUIET_FLAG, KEEP_SEGMENTS, CAN_USE_HEAP;
-  XLF_KERNEL_64, XLF_CAN_BE_LOADED_ABOVE_4G, XLF_EFI_HANDOVER_32/64,
-  XLF_EFI_KEXEC, XLF_5LEVEL, XLF_MEM_ENCRYPTION).
-- kernel_info mechanism (protocol ≥2.15 primary feature-communication path):
-  `arch/x86/boot/compressed/kernel_info.S`.
-- Hardware subarch enum: `bootparam.h:204` (PC/LGUEST/XEN/INTEL_MID/CE4100).
+- `bzImage = pad4k(setup.bin) || payload` — kbuild command recorded in
+  `.bzImage.cmd`: `(dd if=setup.bin bs=4k conv=sync; cat vmlinux.bin)`.
+  Baseline: setup.bin 17,980 B → padded 20,480 B (40 sectors); payload
+  starts at file offset `(setup_sects+1)*512`.
+- Setup block link layout (`arch/x86/boot/setup.ld`), verified against built
+  `setup.elf` symbols:
+  - `.bstext` padded to 495; `.header` (hdr symbol **must be at 0x1f1** —
+    linker ASSERT); `.entrytext` (`start_of_setup`); `.inittext/.initdata`
+    (must end ≤ 5*512 — "very-old-loader check"); `.text/.text32`; `.pecompat`;
+    `.rodata`; `.videocards`; `.data`; `.signature` (`setup_sig` =
+    `LONG(0x5a5aaa55)` baked at link time); then `.bss` (zeropage etc.),
+    `_end ≤ 0x8000` ("Setup too big!").
+  - `setup_size = ALIGN(end_of_signature, 4096)`; `setup_sects = setup_size/512`
+    with ASSERTs `5 ≤ setup_sects ≤ 64`; field at 0x1f1 stores `setup_sects-1`.
+    Baseline values: setup_size 0x5000, setup_sects 40, field 39, `_end`
+    0x59c0, `boot_params` (zeropage) at block offset 0x4770, `main` at 0x1156.
+  - `.bss` is NOT in setup.bin (objcopy drops NOBITS); the setup code zeroes
+    `__bss_start.._end+3` itself at entry (`rep stosl`), so bss beyond the
+    loader-loaded region is still valid.
+- Header part 1 (sector 0): fields at 0x1f1..0x1fe incl. `boot_flag 0xAA55`
+  (verified in built image: `55aa` at 0x1fe). Sector-0 code is NOT executed on
+  the QEMU `-kernel` path (entry is block+0x200); it matters for disk-boot
+  fidelity (later milestone).
+- Header part 2 at 0x200..: `_start` at 0x200 (short jmp to `start_of_setup`
+  at 0x26c in baseline), `HdrS` @0x202, protocol **0x020f** @0x206,
+  `kernel_version` ptr @0x20e, `type_of_loader` @0x210, `loadflags` @0x211,
+  `setup_move_size` @0x212, `code32_start` @0x214 (default 0x100000),
+  `ramdisk_image/size` @0x218/0x21c, `heap_end_ptr` @0x224, `cmd_line_ptr`
+  @0x228, `initrd_addr_max` @0x22c (0x7fffffff), `kernel_alignment` @0x230
+  (CONFIG_PHYSICAL_ALIGN = 0x200000), `relocatable_kernel` @0x234,
+  `min_alignment` @0x235, `xloadflags` @0x236, `cmdline_size` @0x238,
+  `hardware_subarch(_data)` @0x23c/0x240, `payload_offset/length` @0x248/0x24c,
+  `setup_data` @0x250, `pref_address` @0x258, `init_size` @0x260,
+  `handover_offset` @0x264, `kernel_info_offset` @0x268.
+  (Offsets per boot.rst field table + header.S; setup_header is 119 bytes,
+  capped at 144 by the 2-byte jump/length field reach.)
+- `struct boot_params` (zeropage, 4 KiB) layout with offsets: screen_info
+  0x000, apm_bios_info 0x040, tboot_addr 0x058, ist_info 0x060,
+  acpi_rsdp_addr 0x070, hd0/hd1_info 0x080/0x090 (obsolete),
+  sys_desc_table 0x0a0, olpc_ofw_header 0x0b0, ext_ramdisk_image 0x0c0,
+  ext_ramdisk_size 0x0c4, ext_cmd_line_ptr 0x0c8, cc_blob_address 0x13c,
+  edid_info 0x140, efi_info 0x1c0, alt_mem_k 0x1e0, **scratch 0x1e4**,
+  e820_entries 0x1e8, eddbuf_entries 0x1e9, edd_mbr_sig_buf_entries 0x1ea,
+  kbd_status 0x1eb, secure_boot 0x1ec, **sentinel 0x1ef (0xff)**, hdr 0x1f1,
+  e820_table 0x2d0 (128 entries), eddbuf 0xd00. (`bootparam.h`,
+  `Documentation/arch/x86/zero-page.rst` to be read during implementation.)
+- xloadflags bits: XLF_KERNEL_64, XLF_CAN_BE_LOADED_ABOVE_4G,
+  XLF_EFI_HANDOVER_32/64, XLF_EFI_KEXEC, XLF_5LEVEL(_ENABLED),
+  XLF_MEM_ENCRYPTION (`bootparam.h:19-27`). loadflags: LOADED_HIGH,
+  KASLR_FLAG, QUIET_FLAG, KEEP_SEGMENTS, CAN_USE_HEAP.
+- kernel_info (protocol ≥2.15): "LToP" magic, fields header/size/size_total/
+  setup_type_max; primary feature-communication path per boot.rst.
+  (`arch/x86/boot/compressed/kernel_info.S`.)
 
-### Entry flow (baseline)
+### Loader behavior (QEMU `-kernel`, verified from QEMU master source)
 
-1. `arch/x86/boot/header.S` — real-mode boot sector; loader checks at 0x1f1.
-2. `arch/x86/boot/main.c` — protected-mode setup (cmdline fixups, A20, etc.).
-3. `arch/x86/boot/compressed/head_64.S` — `startup_32` → long mode →
-   decompress payload (`misc.c`; defconfig: `CONFIG_KERNEL_GZIP=y`) →
-   jump to vmlinux `startup_64`.
-4. `arch/x86/kernel/head_64.S` — `startup_64` → GDT/IDT → page tables →
-   `common_startup_64` → `arch/x86/kernel/head64.c` `x86_64_start_kernel` →
-   `start_kernel` (`init/main.c`).
-5. defconfig also enables `CONFIG_EFI_STUB=y`, `CONFIG_RANDOMIZE_BASE=y`
-   (KASLR) — recorded as in-scope-for-later milestones, not first slice.
+`x86_load_linux()` in QEMU `hw/i386/x86-common.c` (fetched 2026-12-17):
 
-### Harness experiment (2026-12-17)
+- Checks `HdrS` @0x202, protocol @0x206. For protocol ≥ 0x202 + LOADED_HIGH
+  ("high and recent"): `real_addr=0x10000`, `cmdline_addr=0x20000`,
+  `prot_addr=0x100000`.
+- Patches the in-memory setup copy: `cmd_line_ptr`(0x228)=cmdline_addr;
+  `type_of_loader`(0x210)=**0xB0** (QEMU id); `loadflags |= CAN_USE_HEAP`
+  (0x80); `heap_end_ptr`(0x224) = `cmdline_addr - real_addr - 0x200` (=0xFE00);
+  `ramdisk_image/size` when initrd given; `vid_mode` when `vga=`.
+- Hands everything to SeaBIOS via fw_cfg (KERNEL_ADDR/SIZE/DATA,
+  SETUP_ADDR/SIZE/DATA, CMDLINE_*, INITRD_*) + option ROM `linuxboot_dma.bin`.
+- initrd placed at `(initrd_max - size) & ~4095`; initrd_max from
+  XLF_CAN_BE_LOADED_ABOVE_4G → UINT32_MAX, else protocol-gated.
+- Bare ELF without PVH note is rejected (harness experiment 2026-12-17:
+  "Error loading uncompressed kernel without PVH ELF Note") ⇒ bzImage
+  protocol form is required for this path. PVH path exists but is
+  Xen-specific (baseline `arch/x86/platform/pvh/` requires hvm_start_info);
+  tracked as a later milestone, not the first-slice path.
 
-- `qemu-system-x86_64 -kernel <bare ET_EXEC ELF>` → **"Error loading
-  uncompressed kernel without PVH ELF Note"** (QEMU 11.1.4).
-- ⇒ The Rust kernel image **must** carry a valid boot-protocol setup header
-  (bzImage form) — or a PVH ELF note — to be loadable via `-kernel`.
-  Full bzImage protocol is therefore the required first-slice target.
+### Real-mode entry contract (boot.rst "Running the Kernel" + baseline code)
 
-## Proposed milestones (dependency-ordered)
+- Loader jumps to **block+0x200** (`_start`): CS=(real_addr>>4)+0x20, IP=0;
+  DS=ES=FS=GS=SS=real_addr>>4; SP=loader-chosen; interrupts disabled.
+- Baseline `start_of_setup` (header.S:546+): es=ds, cld; **trusts loader SP
+  when SS==DS** (recalculates only for LILO/LOADLIN: from `heap_end_ptr` or
+  `_end` + STACK_SIZE=1024, dword-aligned); `sti`; normalizes CS via
+  push ds/lret; checks `setup_sig == 0x5a5aaa55` (else
+  "No setup signature found..." → die/hlt); zeroes bss; `call main` (16-bit C).
+- Setup code is compiled `-m16` (REALMODE_CFLAGS, arch/x86/Makefile:52) —
+  the baseline's real-mode logic is 16-bit C + asm interface code
+  (pmjump.S, bioscall.S, header.S, copy.S).
+- Stack/heap/cmdline layout (boot.rst "Sample Boot Configuration"): for
+  protocol ≥ 2.02 the cmdline may sit above the 64K segment (QEMU: 0x20000);
+  heap grows down from `heap_end_ptr`; stack below/near it.
+- `go_to_protected_mode()` (pm.c): realmode_swtch hook or cli + NMI disable
+  (port 0x70 val 0x80); `enable_a20()` (die on failure); reset IGNNE
+  (0xf0/0xf1); mask PIC (0xa1=0xff, 0x21=0xfb); null IDT; boot GDT with
+  GDT_ENTRY_BOOT_CS/BOOT_DS (+32-bit TSS entry "to keep Intel VT happy");
+  `protected_mode_jump(code32_start, &boot_params + ds<<4)`.
+- `protected_mode_jump` (pmjump.S): %esi=zeropage phys; CR0.PE; ljmp;
+  32-bit: DS=ES=FS=GS=SS=__BOOT_DS(0x18), esp += cs<<4, ltr TSS,
+  clear ecx/edx/ebx/ebp/edi, lldt 0, `jmpl *entry`.
+  Per 32-bit boot protocol doc: at payload entry CS=__BOOT_CS(0x10),
+  flat 4G segments, interrupts disabled, **%esi=boot_params**,
+  %ebp/%edi/%ebx zero.
 
-- **M-B.1 — boot sector + setup header (bzImage skeleton)**: Rust/asm hybrid
-  producing an image QEMU loads: real-mode header (0x1f1 fields, 0x020f),
-  setup code handing off to a 64-bit payload. Decision needed: real-mode
-  code language (see open questions). Observable: image loads, passes loader
-  sanity checks, reaches 64-bit payload.
-- **M-B.2 — zeropage consumption**: parse `boot_params` exactly as baseline
-  (sentinel handling, hdr fields, cmd_line_ptr/cmdline_size, e820_table,
-  ramdisk fields); reproduce baseline-observable early behaviors:
-  command line acceptance, e820 map recognition (print map like baseline's
-  early memory reporting where observable).
-- **M-B.3 — early console**: 16550 serial console at the same defaults the
-  baseline uses under the harness (`console=ttyS0`); baseline's
-  `early_serial_console`/`earlyprintk` semantics studied from
-  `arch/x86/boot/compressed/early_serial_console.c` and
-  `Documentation/arch/x86/earlyprintk.rst`.
-- **M-B.4 — payload compression**: baseline defconfig uses gzip payload
-  (`CONFIG_KERNEL_GZIP`). Options: implement decompressor in Rust (no
-  external deps preferred) vs. store uncompressed payload for the first
-  slice (protocol allows; `syssize` reflects actual size). Decision: first
-  slice may use an uncompressed-but-protocol-valid payload ONLY if it does
-  not change loader-observable behavior; recorded as a tracked deviation
-  until resolved. (Loading behavior of GRUB/QEMU must be verified equal.)
-- **M-B.5 — handoff to core kernel services**: page tables, GDT/IDT, early
-  allocator — bridge into the memory-management slice (PLAN Phase 3.1).
+### Payload entry ABI (compressed/head_64.S, verified)
 
-## Open questions (resolve before/within implementation)
+- **"32bit entry is 0 and it is ABI so immutable!"** — payload offset 0.
+- Entry uses `BP_scratch+4` (zeropage+0x1e8... precisely BP_scratch+4 where
+  scratch is at 0x1e4) as a 4-byte temporary stack for the call/popl
+  relocation-delta trick; then GDT load, segment setup, boot_stack,
+  `lretl` to $KERNEL32_CS, `verify_cpu` (long mode), PAE + early 4K page
+  tables, long-mode switch; 64-bit entry at **payload+0x200** (64-bit boot
+  protocol: "start address of loaded 64-bit kernel plus 0x200", %rsi=
+  zeropage, paging enabled, identity map of init_size range).
+- Relocation honors `BP_kernel_alignment` (header 0x230) when
+  CONFIG_RELOCATABLE; decompression target sized by `BP_init_size`
+  (header 0x260). Baseline defconfig: CONFIG_KERNEL_GZIP payload,
+  CONFIG_RELOCATABLE=y, CONFIG_PHYSICAL_ALIGN=0x200000.
 
-1. **Real-mode code language**: boot sector/setup is real-mode logic. Rust
-   real-mode support exists (e.g. `rust-boot` style) but is unusual; baseline
-   uses asm + 16-bit C. Mission allows assembly only as an *inventoried,
-   justified exception* — kernel logic must be Rust. Options:
-   (a) hand-written Rust real-mode (16-bit flat code generator, custom
-   linker), (b) minimal asm trampoline justified in `docs/exceptions.md`
-   with the logic in Rust. Decision required; prefer (a), fall back to (b)
-   only with explicit justification + review note.
-2. **KASLR / EFI stub / SEV-ES / TDX / PVH**: in baseline scope; deferred
-   milestones (tracked in status-map), first slice targets BIOS/QEMU path.
-   Deferral must be explicit, never silent.
-3. **Version string policy**: replacement must preserve observable behavior
-   including `uname` fields. Decision (recorded): advertise the baseline's
-   version identity (7.3.9) unless mission guidance changes; "Ferrinux" is
-   the project name, not a userspace-observable rename. Revisit if
-   contradictory evidence appears.
-4. **Decompressor dependency policy**: pure-Rust from scratch vs. minimal
-   vendored crate (license compatibility check required per AGENTS.md).
+## Rust slice architecture (decision record)
 
-## Verification plan for this slice
+### Real-mode language decision (M-B.1 prerequisite)
 
-- Same fixed QEMU conditions as `tools/qemu/run_kernel.sh` (q35/qemu64/2G/4smp).
-- Golden comparison points (reference vs replacement, same initramfs/append):
-  loader acceptance, serial banner protocol, e820-derived memory reporting,
-  cmdline echo behaviors that are observable early.
-- Every mismatch → reproducible case + raw logs (`tests/logs/`, gitignored;
-  curated goldens under `tests/golden/`).
+Stable rustc (1.99) has **no 16-bit real-mode codegen**; the baseline itself
+splits this layer as asm interface code + `-m16` C logic. Decision:
+
+- **Real-mode interface stubs in assembly** (inventoried exception,
+  `docs/exceptions.md`): entry normalization, A20 enable sequences,
+  int 15h E820 invocation, setup_sig check, bss zeroing, PM switch
+  (GDT/CR0/ljmp), 32-bit landing + long-mode switch. These are CPU/firmware
+  interface sequences — the "unavoidable external interfaces" category.
+- **All substantive logic in Rust** at 32/64-bit above the PM switch:
+  zeropage finalization, e820 validation/merging, cmdline handling, console,
+  memory management, and everything after.
+- Fixed-sequence fallback logic inside stubs (e.g., A20 method cascade)
+  mirrors baseline behavior and is documented line-by-line in the exception
+  register; no open-ended logic lives in assembly.
+- Rejected alternative: nightly + custom 16-bit LLVM target (rust-boot
+  style) — disproportionate stability/reproducibility risk for ~200 bytes
+  of interface code; revisit only if stable tooling emerges.
+- **No C anywhere** (baseline objects are never linked; stubs are original
+  assembly written for Ferrinux, not transpiled or copied from baseline asm
+  beyond behavior contracts documented above).
+
+### Components
+
+1. `rust/boot-x86_64/` — setup block: header fields (Rust `repr(C)` const
+   builders in xtask verified against `setup_header` layout), `.code16`
+   stubs, `.code32`/long-mode stubs, zeropage/data buffers, custom linker
+   script mirroring setup.ld constraints (ASSERTs reproduced as xtask checks).
+2. `rust/kernel-x86_64/` — payload crate (x86_64-unknown-none, no_std,
+   panic=abort): offset-0 `.code32` entry stub → long mode → Rust 64-bit
+   entry (zeropage in %rsi/%esi) → early console + boot-parameter
+   processing (M-B.2/M-B.3) → controlled stop marker (first slice), then
+   memory-management bridge (M-B.5).
+3. `rust/xtask/` — image assembler + verifier (Rust build tooling):
+   combines setup.bin + payload into bzImage-form image; computes/patches
+   syssize, setup_sects field, init_size, payload_offset/length; enforces
+   baseline layout ASSERTs (hdr@0x1f1, _end ≤ 0x8000, setup_sects ∈ [5,64],
+   init sections ≤ 5 sectors, 0xAA55, HdrS, protocol 0x020f consistency);
+   emits build record (hashes, sizes, field dump).
+
+### First-slice payload policy (tracked deviations — explicit, not silent)
+
+- **Uncompressed payload** for M-B.1..M-B.3 (protocol-valid; loaders do not
+  inspect compression; `syssize` reflects actual size). Baseline uses gzip
+  (defconfig). M-B.4 decides: pure-Rust decompressor vs vendored crate
+  (license check required) vs keeping uncompressed with documented
+  image-size deviation. Recorded in status-map.
+- **Non-relocatable** first slice (`relocatable_kernel=0`, canonical load
+  addresses) — KASLR/relocatability is a later milestone (baseline defconfig
+  has both; deviation tracked).
+- **BIOS/QEMU path only** first; EFI stub/handover, kexec, PVH, SEV/TDX,
+  disk-boot sector code, video modes = tracked later milestones (full
+  baseline scope retained in status-map).
+
+## Milestones (dependency-ordered)
+
+- **M-B.1** boot sector + setup header + real-mode stubs + PM/long-mode
+  landing + Rust 64-bit entry reached; image loads via `qemu -kernel`
+  (loader acceptance = header/protocol/size fields correct).
+- **M-B.2** zeropage consumption in Rust: hdr fields, sentinel handling,
+  cmd_line_ptr/cmdline_size, e820_table finalization; observable: baseline-
+  comparable command-line echo + memory-map recognition in early output.
+- **M-B.3** early console (16550 @ ttyS0 defaults) matching baseline early
+  output protocol where observable; golden-comparison points defined in
+  `tests/golden/` workflow.
+- **M-B.4** compression decision + implementation (or documented deviation).
+- **M-B.5** handoff bridge: page tables/GDT/IDT/early allocator → memory
+  slice (PLAN Phase 3.1).
+
+## Verification plan
+
+- Same fixed QEMU conditions as `tools/qemu/run_kernel.sh`
+  (q35/qemu64/2048M/4smp, `-initrd`, append `console=ttyS0 panic=-1`).
+- Loader-acceptance checks: QEMU loads image without error; header field
+  dump from xtask matches baseline-equivalent values where contractual.
+- Observable comparison vs `tests/golden/reference-defconfig-boot.log`:
+  version line policy (see decision below), command-line echo, e820-derived
+  memory reporting, init fixture run (same initramfs), RAN-TO-END verdict.
+- Timing-dependent content excluded from byte comparison (permitted-outcome
+  comparison per AGENTS.md); raw logs preserved.
+- Every mismatch → reproducible case + raw logs; status-map updated only
+  with evidence.
+
+### Version-string decision (recorded)
+
+The replacement preserves observable behavior including `uname` identity:
+advertise baseline version identity (**7.3.9**) — "Ferrinux" is the project
+name, not a userspace-observable rename. Revisit only if contradictory
+mission guidance appears. (Baseline golden: `uname sysname=Linux
+release=7.3.9 machine=x86_64`.)
+
+## Open questions (resolve within milestones)
+
+1. Exact baseline `main.c` sequence (cmdline fixups, e820 loop, video/tty,
+   A20 method cascade) — read during stub implementation; mirror behavior
+   contracts, not code.
+2. `zero-page.rst` details (fields the loader must fill) — read during M-B.2.
+3. Decompressor dependency policy — M-B.4.
+4. setup.bin padding: baseline `dd bs=4k conv=sync` zeroes tail; xtask must
+   reproduce exact padding semantics.
