@@ -2668,44 +2668,152 @@ void __kmem_cache_release(struct kmem_cache *s)
 #include "oracle_generated.c"
 
 /* ------------------------------------------------------------------ */
-/* Minimal main (the compile + init-chain smoke test; the full scenario */
-/* runner + the K/L/N/H/R/O/V/Q dump are the next increment).          */
+/* The scenario runner + the dump framework (design §3.14 d.1).        */
+/*                                                                      */
+/* The scenario grammar (the buddy precedent — scenarios.txt):          */
+/*   S <name> <family>     the scenario start + the family tag          */
+/*   B <pfn> <order> <mt>  the buddy seed block (zone = ZONE_NORMAL —  */
+/*                         the harness reduces; the INIT family)        */
+/*   I                     the init-chain invocation (kmem_cache_init)  */
+/* The A/F/X families (the object flow) extend this in d.2.             */
+/*                                                                      */
+/* The dump (design §3.14 item 6 — the first-DIFF-PASS subset):         */
+/*   Q <slabs> <o0_left> <o1_left>    the consumption summary           */
+/*   V <unrec> <rec>                  the vmstat                        */
+/*   L <pfn> <order> <objects> <inuse> <on_partial> <name> <head>       */
+/*   N <name> <nr_partial> <nr_slabs> <total_objects> <pfn>...          */
+/* The K/H/R/O records (the registry/sheaf/barn/op results) extend      */
+/* this (the sheaf-model alignment — the next increment).               */
 /* ------------------------------------------------------------------ */
+
+static FILE *harness_dump;
+
+/* the slab count (the allocated pfn-table entries). */
+static unsigned int harness_slab_count(void)
+{
+	unsigned int n = 0;
+
+	for (unsigned long pfn = 0; pfn < ORACLE_MAX_PFN; pfn++)
+		if (harness_slab_table[pfn])
+			n++;
+	return n;
+}
+
+/* the freelist head as an object index (-1 = NULL; the mirror's
+ * freelist_head counterpart — the address → index via the stride). */
+static int harness_freelist_head(struct slab *slab)
+{
+	struct kmem_cache *s = slab->slab_cache;
+	unsigned long base;
+
+	if (!slab->freelist)
+		return -1;
+	if (!s || !s->size) {
+		fprintf(stderr, "FATAL: freelist head without a cache\n");
+		abort();
+	}
+	base = harness_window_base + (slab->h_pfn << PAGE_SHIFT);
+	return (int)(((char *)slab->freelist - (char *)base) / s->size);
+}
+
+static void harness_dump_QV(void)
+{
+	fprintf(harness_dump, "Q %u %u %u\n", harness_slab_count(),
+		harness_buddy_len(ZONE_NORMAL, 0, MIGRATE_UNMOVABLE),
+		harness_buddy_len(ZONE_NORMAL, 1, MIGRATE_UNMOVABLE));
+	fprintf(harness_dump, "V %ld %ld\n",
+		harness_vmstat_slab_unreclaimable,
+		harness_vmstat_slab_reclaimable);
+}
+
+static void harness_dump_L(void)
+{
+	for (unsigned long pfn = 0; pfn < ORACLE_MAX_PFN; pfn++) {
+		struct slab *slab = harness_slab_table[pfn];
+
+		if (!slab)
+			continue;
+		fprintf(harness_dump, "L %lu %u %u %u %d %s %d\n",
+			pfn, slab->h_order, slab->objects, slab->inuse,
+			test_bit(SL_partial, &slab->flags.f) ? 1 : 0,
+			slab->slab_cache && slab->slab_cache->name ?
+				slab->slab_cache->name : "?",
+			harness_freelist_head(slab));
+	}
+}
+
+static void harness_dump_N(void)
+{
+	struct kmem_cache *s;
+
+	list_for_each_entry(s, &slab_caches, list) {
+		struct kmem_cache_node *n = get_node(s, 0);
+		struct slab *slab;
+
+		fprintf(harness_dump, "N %s %lu %ld %ld",
+			s->name ? s->name : "?",
+			n ? n->nr_partial : 0,
+			n ? (long)atomic_long_read(&n->nr_slabs) : 0,
+			n ? (long)atomic_long_read(&n->total_objects) : 0);
+		if (n)
+			list_for_each_entry(slab, &n->partial, slab_list)
+				fprintf(harness_dump, " %lu", slab->h_pfn);
+		fprintf(harness_dump, "\n");
+	}
+}
 
 int main(int argc, char **argv)
 {
-	(void)argc;
-	(void)argv;
+	char line[256];
+	FILE *f;
+	char op;
+
+	if (argc < 3) {
+		fprintf(stderr, "usage: %s <scenarios> <dump>\n", argv[0]);
+		return 1;
+	}
+	harness_dump = fopen(argv[2], "w");
+	if (!harness_dump) {
+		perror("dump");
+		return 1;
+	}
+	f = fopen(argv[1], "r");
+	if (!f) {
+		perror("scenarios");
+		return 1;
+	}
 
 	harness_window_init();
 
-	/* The ic6 seed layout (the c.4 chronological allocation order):
-	 * 9 o0 blocks @ 1000..1008 + 6 o1 blocks @ 2000,2002,...,2010.
-	 * (The buddy FIFO's multi-pfn ring is refined in the next
-	 * increment; this seeds the queue heads for the smoke test.) */
-	for (unsigned long pfn = 1000; pfn <= 1008; pfn++)
-		harness_buddy_seed(ZONE_NORMAL, 0, MIGRATE_UNMOVABLE, pfn);
-	for (int i = 0; i < 6; i++)
-		harness_buddy_seed(ZONE_NORMAL, 1, MIGRATE_UNMOVABLE,
-				   2000 + 2 * (unsigned)i);
+	while (fgets(line, sizeof(line), f)) {
+		if (line[0] == '#' || line[0] == '\n' || line[0] == '\r')
+			continue;
+		op = line[0];
+		if (op == 'S') {
+			continue;	/* the scenario start (the name/family) */
+		} else if (op == 'B') {
+			unsigned long pfn;
+			unsigned int order;
+			int mt;
 
-	kmem_cache_init();
-
-	printf("slab_state=%d (expect UP=%d)\n", slab_state, UP);
-	printf("slab_caches empty=%d\n", list_empty(&slab_caches));
-	printf("vmstat unreclaimable=%ld\n",
-	       harness_vmstat_slab_unreclaimable);
-
-	/* DEBUG: the slab profile (pfn/order/nid) — the ic6 alignment. */
-	for (unsigned long pfn = 0; pfn < ORACLE_MAX_PFN; pfn++) {
-		struct slab *s = harness_slab_table[pfn];
-
-		if (s)
-			printf("SLAB pfn=%lu order=%u nid=%d\n", pfn,
-			       s->h_order, s->h_nid);
+			if (sscanf(line + 1, "%lu %u %d", &pfn, &order,
+				   &mt) != 3) {
+				fprintf(stderr, "FATAL: bad B: %s", line);
+				abort();
+			}
+			harness_buddy_seed(ZONE_NORMAL, order, mt, pfn);
+		} else if (op == 'I') {
+			kmem_cache_init();
+		} else {
+			fprintf(stderr, "FATAL: unknown record: %s", line);
+			abort();
+		}
 	}
-	printf("buddy o0 left=%u o1 left=%u\n",
-	       harness_buddy_len(ZONE_NORMAL, 0, MIGRATE_UNMOVABLE),
-	       harness_buddy_len(ZONE_NORMAL, 1, MIGRATE_UNMOVABLE));
+	fclose(f);
+
+	harness_dump_QV();
+	harness_dump_L();
+	harness_dump_N();
+	fclose(harness_dump);
 	return 0;
 }

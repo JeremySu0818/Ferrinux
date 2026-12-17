@@ -1188,9 +1188,24 @@
     cache assignments + the per-slab final state are unaffected — the
     per-slab inuse/freelist/node_lists verification is the dump
     framework's job (next).
-    NEXT: the scenario runner + the K/L/N/H/R/O/V/Q dump framework +
-    full main, the Rust mirror dump emission, scenarios.txt, run.sh,
-    and the first INIT-family DIFF-PASS (design §3.14 d.1).
+    The SCENARIO RUNNER + DUMP FRAMEWORK LANDED (harness side):
+    oracle_main.c's minimal main replaced by the scenario runner (the
+    S/B/I record grammar — the buddy precedent) + the first-DIFF-PASS
+    dump subset (Q consumption summary / V vmstat / L slab row / N node
+    partial list); scenarios.txt created (the IC6 anchor — the 9 o0 +
+    6 o1 seed layout). The harness dump RAN + is DETERMINISTIC (58
+    lines) + MATCHES the mirror's ic6 derivation exactly: the L records
+    (all 15 slabs — kn inuse 41 head 41, kc×3 (16/16/9), k64×2 (64/2),
+    k256×2 (16/8), k128 (24), k512×6 (16×5+5); the on_partial bits +
+    the freelist heads via the address-window stride decode), Q 15 0 0,
+    V 86016 0, the N node_lists (kmalloc-512: 6/96/2010, kmalloc-256:
+    2/32/1008, kmalloc-128: 1/32/1007, kmalloc-64: 2/128/1005,
+    kmem_cache_node: 1/64/1000, kmem_cache: 3/48/1003).
+    NEXT: the Rust mirror dump emission (rust/slub — run the same
+    scenario + emit the same Q/L/V/N), run.sh, the N-record ORDER
+    alignment (the harness iterates the slab_caches list; the mirror
+    must match — or both switch to a deterministic order), and the
+    first INIT-family DIFF-PASS (design §3.14 d.1).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
