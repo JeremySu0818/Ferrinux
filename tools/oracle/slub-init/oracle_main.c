@@ -967,52 +967,55 @@ static inline int gfp_migratetype(gfp_t flags)
 #define ORACLE_MAX_ORDER 12	/* the seeded/requested orders (the golden Order=0-3 + headroom) */
 #define ORACLE_MAX_PFN   (1u << 20)
 
+#define ORACLE_SEED_MAX 128	/* the max seeded blocks per queue */
+
+struct buddy_queue {
+	unsigned long pfns[ORACLE_SEED_MAX];
+	unsigned int head, count;
+};
 struct buddy_fifo {
-	unsigned long head, tail;	/* index into the pfn ring */
-	unsigned long pfns[ORACLE_MAX_ORDER + 1][MIGRATE_TYPES];
-	unsigned long counts[ORACLE_MAX_ORDER + 1][MIGRATE_TYPES];
+	struct buddy_queue q[__MAX_NR_ZONES][ORACLE_MAX_ORDER + 1]
+			    [MIGRATE_TYPES];
 };
 static struct buddy_fifo harness_buddy;
 
-/* the seed push (the scenario runner's B records call this). */
+/* the seed push (the scenario runner's B records call this) — the
+ * list-head (chronological push) order the mirror's get_page_from_
+ * freelist serves (design §3.14 §4). */
 static void harness_buddy_seed(enum zone_type zone, unsigned int order,
 			       enum migratetype mt, unsigned long pfn)
 {
-	struct buddy_fifo *b = &harness_buddy;
+	struct buddy_queue *q = &harness_buddy.q[zone][order][mt];
+
 	if (order > ORACLE_MAX_ORDER) {
 		fprintf(stderr, "FATAL: buddy seed order %u > %d\n",
 			order, ORACLE_MAX_ORDER);
 		abort();
 	}
-	if (b->counts[order][mt] >= ORACLE_MAX_ORDER + 1) {
-		fprintf(stderr, "FATAL: buddy seed overflow (order %u mt %d)\n",
-			order, mt);
+	if (q->count >= ORACLE_SEED_MAX) {
+		fprintf(stderr, "FATAL: buddy seed overflow (zone %d order %u mt %d)\n",
+			(int)zone, order, mt);
 		abort();
 	}
-	b->pfns[order][mt] = 0;	/* single queue per (order, mt); zone is
-				 * folded (the slice's single-node layout —
-				 * recorded; the init chain is all NORMAL) */
-	b->pfns[order][mt] = pfn;
-	b->head[order] = 0;
-	(void)zone;
+	q->pfns[(q->head + q->count) % ORACLE_SEED_MAX] = pfn;
+	q->count++;
 }
 
 /* the FIFO pop — the list-head (chronological) serve. Returns the pfn
- * or (unsigned long)-1 if the queue is empty. (The harness models one
- * pfn per (order, mt) queue per the seed corpus's exact-order design —
- * the multi-pfn ring is refined in d.2/d.3 if the corpus needs it.) */
+ * or (unsigned long)-1 if the queue is empty. */
 static unsigned long harness_buddy_pop(enum zone_type zone,
 				       unsigned int order,
 				       enum migratetype mt)
 {
-	(void)zone;
-	if (order > ORACLE_MAX_ORDER)
+	struct buddy_queue *q = &harness_buddy.q[zone][order][mt];
+	unsigned long pfn;
+
+	if (order > ORACLE_MAX_ORDER || q->count == 0)
 		return (unsigned long)-1;
-	/* the seed stores one pfn; a count>0 means available. */
-	if (harness_buddy.counts[order][mt] == 0)
-		return (unsigned long)-1;
-	harness_buddy.counts[order][mt] = 0;
-	return harness_buddy.pfns[order][mt];
+	pfn = q->pfns[q->head];
+	q->head = (q->head + 1) % ORACLE_SEED_MAX;
+	q->count--;
+	return pfn;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1276,6 +1279,82 @@ void *kmem_cache_alloc_node(struct kmem_cache *s, gfp_t flags, int node)
 		fprintf(stderr, "PANIC: " fmt "\n", ##__VA_ARGS__);	\
 		abort();						\
 	} while (0)
+
+/* ------------------------------------------------------------------ */
+/* Harness-environment stubs (the fragment compile surface — the       */
+/* config-off no-ops + the small helpers; the complex ones (the        */
+/* kmalloc index/order helpers, calculate_order) follow).              */
+/* ------------------------------------------------------------------ */
+
+/* the remaining gfp bits (the positions from the gfp_types.h enum). */
+#define ___GFP_NOFAIL_BIT	  15
+#define ___GFP_NOMEMALLOC_BIT 19
+#define __GFP_NOFAIL	  ((__force gfp_t)BIT(___GFP_NOFAIL_BIT))
+#define __GFP_NORETRY	  ((__force gfp_t)BIT(___GFP_NORETRY_BIT))
+#define __GFP_NOMEMALLOC  ((__force gfp_t)BIT(___GFP_NOMEMALLOC_BIT))
+
+/* gfp_allowed_mask — the harness allows all (no boot/suspend
+ * restriction; the real default is ~0u). */
+#define gfp_allowed_mask ((__force gfp_t)~0u)
+
+#define ARCH_SLAB_MINALIGN __alignof__(unsigned long long) /* 8 */
+static inline unsigned int arch_slab_minalign(void)
+{
+	return ARCH_SLAB_MINALIGN;
+}
+
+/* alloc_flags_allow_spinning (slab.h:38). */
+static inline bool alloc_flags_allow_spinning(const unsigned int alloc_flags)
+{
+	return !(alloc_flags & SLAB_ALLOC_NOLOCK);
+}
+
+/* ilog2 (floor log2 — the harness model). */
+static inline unsigned int harness_ilog2(unsigned long n)
+{
+	unsigned int r = 0;
+	while (n >>= 1)
+		r++;
+	return r;
+}
+#define ilog2(n) harness_ilog2(n)
+
+#define spin_trylock_irqsave(l, f) ((void)(f), 1)
+
+/* setup_object (slub.c:2796 — setup_object_debug/kasan are config-off
+ * no-ops/identity; the harness models the ctor call). */
+static inline void *setup_object(struct kmem_cache *s, void *object)
+{
+	if (unlikely(s->ctor))
+		s->ctor(object);
+	return object;
+}
+
+/* fixup_red_left (slub.c:254 — kmem_cache_debug_flags off → p). */
+static inline void *fixup_red_left(struct kmem_cache *s, void *p)
+{
+	if (kmem_cache_debug_flags(s, SLAB_RED_ZONE))
+		p += s->red_left_pad;
+	return p;
+}
+
+/* the node-partial state (slub.c:3582-3601 — the SL_partial bit is
+ * debug/sysfs-only, not observable in the oracle → the bit-set/clear
+ * are no-ops; the observable nr_partial is kept). */
+static inline void slab_set_node_partial(struct slab *slab) { (void)slab; }
+static inline void slab_clear_node_partial(struct slab *slab) { (void)slab; }
+static inline void set_node_partial_state(struct kmem_cache_node *n,
+					  struct slab *slab)
+{
+	slab_set_node_partial(slab);
+	n->nr_partial++;
+}
+static inline void clear_node_partial_state(struct kmem_cache_node *n,
+					    struct slab *slab)
+{
+	slab_clear_node_partial(slab);
+	n->nr_partial--;
+}
 
 /* ------------------------------------------------------------------ */
 /* The frozen fragments (unmodified — generate_oracle.py extracts them) */

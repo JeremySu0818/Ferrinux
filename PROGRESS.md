@@ -1096,11 +1096,52 @@
     are runtime-inert for the default caches (no SLAB_POISON/RED_ZONE/
     STORE_USER; n->full empty during init; init_object no-op) → the
     geometry is unchanged (verified §3.14).
-    NEXT: M-B.13d.1 harness (oracle_main.c — the macro/struct-slab/
-    per-cpu/lock/list/vmstat/gfp stubs + the FIFO buddy backend + the
-    SLUB_DEBUG=y modeling + the scenario runner + the K/L/N/H/R/O/V/Q
-    dump) + the Rust mirror dump emission + scenarios.txt + run.sh +
-    the first INIT-family DIFF-PASS (design §3.14 d.1).
+    M-B.13d.1 HARNESS IN PROGRESS. The generator extraction layer
+    LANDED (42 fragments — the init-chain set + the inc/dec_slabs_node
+    + oo/freelist helpers; commits 35746b5/40a43fc). The oracle_main.c
+    harness FOUNDATION LANDED (c704b9f — syntax-clean): the macro/
+    type/config/IS_ENABLED stubs + the enum/struct models (the frozen
+    struct slab/kmem_cache/kmem_cache_node/node_barn/slab_sheaf/
+    slub_percpu_sheaves; the freelist_counters anonymous embedding
+    FLATTENED — GCC does not promote a named-type anonymous member) +
+    list.h + the gfp model + the lock stubs. Derived pins: NR_KMALLOC_
+    TYPES=3, KMALLOC_MIN_SIZE=8/SHIFT_LOW=3/SHIFT_HIGH=13, tunables
+    slub_min_order=0/max_order=3(PAGE_ALLOC_COSTLY_ORDER)/min_objects=
+    0, cache_line_size=64 (L1_CACHE_SHIFT=6).
+    Stub chunk 3a LANDED (dbdc017 — the kmalloc tables/tunables/node-
+    masks/per-cpu; syntax-clean). CRITICAL KMALLOC-MODEL FINDING (the
+    alignment crux, resolved by mirror investigation): the init chain's
+    sheaf/barn allocations are kmalloc'd (kmalloc_flags/kmalloc_node),
+    and the mirror backs them via sheaf::kmalloc_charge (sheaf.rs:2167)
+    = the boundary checks + the ty/idx decode (kmalloc_type_decode/
+    kmalloc_index_decode) + the kmalloc_maps.caches[ty][idx] lookup +
+    the slab_alloc_node delegation. So the init buddy consumption
+    (the ic6 9 o0 + 6 o1 blocks — the kmalloc-cache slabs k64/k128/
+    k256/k512 included) is driven by the kmalloc charging, NOT just the
+    new_slab calls. The oracle's kmalloc stub MUST reproduce this
+    charging (decode + the kmalloc-cache slab allocation) to align the
+    pfn sequence. NOTE: 39 kmalloc caches confirmed (13 idx x 3 types:
+    NORMAL/RECLAIM/DMA).
+    Stub chunk 3b LANDED (WIP — 00554c6): the zone/mt enums + gfp
+    decode, the FIFO buddy backend, the slab pfn-table + slab-helpers,
+    the vmstat/debug/globals/kmalloc-heap stubs, the fragment #include,
+    + the minimal main. FIRST COMPILE surfaced the compiler-enumerated
+    missing harness-environment stub surface (~35 — recorded in the
+    00554c6 message): the config-off no-ops (obj_exts/memcg/codetag/
+    kasan/debugfs/sysfs/cpuhp/freelist_random/setup_kmalloc_cache_index_
+    table/...) + the helpers (arch_slab_minalign/setup_object/
+    fixup_red_left/calculate_order/alloc_flags_allow_spinning/node_
+    partial_state/ilog2/kmalloc_size_roundup/__kmalloc_index/
+    reciprocal_value/kmem_cache_flags/kmem_cache_create/...) + the gfp
+    bits (__GFP_NORETRY/NOFAIL/NOMEMALLOC, gfp_allowed_mask) + the
+    buddy FIFO's multi-pfn ring rewrite (the single-pfn model is
+    inadequate for the ic6 9-o0 + 6-o1 layout).
+    NEXT: M-B.13d.1 harness-environment completion — the stub batch +
+    the buddy-FIFO rewrite → the fragments compile; then the kmalloc
+    charging model (the mirror's kmalloc_charge → slab_alloc_node
+    equivalent — the alignment crux), the scenario runner + the K/L/N/
+    H/R/O/V/Q dump, the Rust mirror dump emission, scenarios.txt,
+    run.sh, and the first INIT-family DIFF-PASS (design §3.14 d.1).
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
