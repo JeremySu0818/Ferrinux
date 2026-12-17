@@ -130,6 +130,39 @@ FUNCTIONS = [
     ("dec_slabs_node",
      "static inline void dec_slabs_node(struct kmem_cache *s, int node, int objects)",
      0, SLUB_C, 0),
+    # --- the order-objects encoding (oo_make/oo_order/oo_objects +
+    #     order_objects — pure arithmetic; used by calculate_sizes/
+    #     allocate_slab/alloc_from_new_slab). order_objects first
+    #     (oo_make calls it).
+    ("order_objects",
+     "static inline unsigned int order_objects(unsigned int order, unsigned int size)",
+     0, SLUB_C, 0),
+    ("oo_make",
+     "static inline struct kmem_cache_order_objects oo_make(unsigned int order,",
+     0, SLUB_C, 0),
+    ("oo_order",
+     "static inline unsigned int oo_order(struct kmem_cache_order_objects x)",
+     0, SLUB_C, 0),
+    ("oo_objects",
+     "static inline unsigned int oo_objects(struct kmem_cache_order_objects x)",
+     0, SLUB_C, 0),
+    # --- the freelist-pointer family (FREELIST_HARDENED off → the
+    #     encode/decode are the identity; used by build_slab_freelist/
+    #     next_slab_obj). freeptr_t + kasan_reset_tag are harness
+    #     copies (design boundary). encode before set, decode before
+    #     get.
+    ("freelist_ptr_encode",
+     "static inline freeptr_t freelist_ptr_encode(const struct kmem_cache *s,",
+     0, SLUB_C, 0),
+    ("freelist_ptr_decode",
+     "static inline void *freelist_ptr_decode(const struct kmem_cache *s,",
+     0, SLUB_C, 0),
+    ("set_freepointer",
+     "static inline void set_freepointer(struct kmem_cache *s, void *object, void *fp)",
+     0, SLUB_C, 0),
+    ("get_freepointer",
+     "static inline void *get_freepointer(struct kmem_cache *s, void *object)",
+     0, SLUB_C, 0),
     ("calculate_alignment",
      "static unsigned int calculate_alignment(slab_flags_t flags,",
      0, SLAB_COMMON_C, 0),
