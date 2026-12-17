@@ -1201,11 +1201,27 @@
     V 86016 0, the N node_lists (kmalloc-512: 6/96/2010, kmalloc-256:
     2/32/1008, kmalloc-128: 1/32/1007, kmalloc-64: 2/128/1005,
     kmem_cache_node: 1/64/1000, kmem_cache: 3/48/1003).
-    NEXT: the Rust mirror dump emission (rust/slub — run the same
-    scenario + emit the same Q/L/V/N), run.sh, the N-record ORDER
-    alignment (the harness iterates the slab_caches list; the mirror
-    must match — or both switch to a deterministic order), and the
-    first INIT-family DIFF-PASS (design §3.14 d.1).
+    The RUST MIRROR DUMP EMISSION LANDED + FIRST INIT-FAMILY DIFF-PASS
+    ACHIEVED: slub_init_oracle_dump.rs (S/B/I corpus parse + the 8MB
+    worker-thread chain run + the Q/L/V/N emission; L sorted
+    base_pfn-ascending — the harness iterates the pfn table, the
+    mirror's slot order is insertion order; N sorted cache-name
+    byte-order — the harness qsort/strcmp, the mirror String Ord; the
+    2 DEAD STATIC slots (registry ids 0,1 — the __initdata statics,
+    the bootstrap moved their state to the copies + reset them; the
+    kernel list_adds ONLY the bootstrap copies — slub.c:8663) excluded
+    from N — the slab_caches surface; the insert-order invariant
+    pinned by ic5). Harness N-sort landed (qsort/strcmp +
+    ORACLE_MAX_CACHES 64). run.sh (generate → gcc -O2 → oracle →
+    cargo test FERRINUX_SLUBINIT_DUMP → byte-diff) — END-TO-END
+    DIFF-PASS: 58 dump lines byte-identical. BATTERY: slub 98 tests
+    green (incl. the dump test's oracle-independent sanity pins),
+    buddy 108+8 green, no_std build clean, clippy slub 0 warnings,
+    check --all-targets clean. The stale init_chain_tests.rs header
+    fixed (8→9 o0 blocks — the ic6 canonical derivation names).
+    NEXT: d.2 (the alloc/free A/F families — the object-flow corpus),
+    d.3 (stress/edge), M-B.13e (payload + boot matrix ×8), M-B.13f
+    (consumers) — design §3.14.
     Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`

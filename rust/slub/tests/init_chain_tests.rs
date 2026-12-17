@@ -13,10 +13,10 @@
 //! geometry facts; the slub tunables 0/3/0; the single node; 4 CPUs).
 //!
 //! The seed layout (the chronological allocation order — the model's
-//! list-head discipline): 8 o0 blocks @ 1000..1007 (S_kn1, S_kc1,
-//! S_kc2, S_kc3, S_k64_1, S_k256_1, S_k128_1, S_k256_2 — the
-//! derivation in ic6's comments) + 6 o1 blocks @ 2000, 2002, ...,
-//! 2010 (S512_1..6).
+//! list-head discipline): 9 o0 blocks @ 1000..1008 (S_kn1, S_kc1,
+//! S_kc2, S_kc3, S_k64_N_1, S_k64_N_2, S_k256_N_1, S_k128_N,
+//! S_k256_N_2 — the derivation in ic6's comments) + 6 o1 blocks @
+//! 2000, 2002, ..., 2010 (k512_N S1..6).
 
 use buddy::{BuddyAllocModel, MIGRATE_UNMOVABLE, ZONE_NORMAL};
 use slub::boot::{self, EINVAL};

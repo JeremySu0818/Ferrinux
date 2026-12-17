@@ -1084,6 +1084,8 @@ static inline int gfp_migratetype(gfp_t flags)
 #define ORACLE_MAX_PFN   (1u << 20)
 
 #define ORACLE_SEED_MAX 128	/* the max seeded blocks per queue */
+#define ORACLE_MAX_CACHES 64	/* the cache array cap (the buddy TEST_CAP
+				 * precedent; the init chain creates 41) */
 
 struct buddy_queue {
 	unsigned long pfns[ORACLE_SEED_MAX];
@@ -2742,21 +2744,44 @@ static void harness_dump_L(void)
 	}
 }
 
+/* the N-record order: the cache NAME (byte order — strcmp; the mirror
+ * sorts the registry by name identically). The slab_caches list order
+ * is an internal artifact (not observable-stable); the name sort makes
+ * the dump deterministic + matchable. */
+static int harness_cache_name_cmp(const void *a, const void *b)
+{
+	struct kmem_cache *const *ca = a;
+	struct kmem_cache *const *cb = b;
+	const char *na = (*ca)->name ? (*ca)->name : "";
+	const char *nb = (*cb)->name ? (*cb)->name : "";
+
+	return strcmp(na, nb);
+}
+
 static void harness_dump_N(void)
 {
+	struct kmem_cache *arr[ORACLE_MAX_CACHES];
+	int n = 0;
 	struct kmem_cache *s;
+	int i;
 
-	list_for_each_entry(s, &slab_caches, list) {
-		struct kmem_cache_node *n = get_node(s, 0);
+	list_for_each_entry(s, &slab_caches, list)
+		if (n < ORACLE_MAX_CACHES)
+			arr[n++] = s;
+	qsort(arr, n, sizeof(arr[0]), harness_cache_name_cmp);
+
+	for (i = 0; i < n; i++) {
+		struct kmem_cache_node *nd = get_node(arr[i], 0);
 		struct slab *slab;
 
+		s = arr[i];
 		fprintf(harness_dump, "N %s %lu %ld %ld",
 			s->name ? s->name : "?",
-			n ? n->nr_partial : 0,
-			n ? (long)atomic_long_read(&n->nr_slabs) : 0,
-			n ? (long)atomic_long_read(&n->total_objects) : 0);
-		if (n)
-			list_for_each_entry(slab, &n->partial, slab_list)
+			nd ? nd->nr_partial : 0,
+			nd ? (long)atomic_long_read(&nd->nr_slabs) : 0,
+			nd ? (long)atomic_long_read(&nd->total_objects) : 0);
+		if (nd)
+			list_for_each_entry(slab, &nd->partial, slab_list)
 				fprintf(harness_dump, " %lu", slab->h_pfn);
 		fprintf(harness_dump, "\n");
 	}
