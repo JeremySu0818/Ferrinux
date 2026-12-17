@@ -637,11 +637,22 @@
     Buddy package now clippy + check --all-targets warning-free (the
     e820 crate's pre-existing warnings are out of this unit's scope).
     suite: cargo test -p buddy 84 (74 alloc + 1 alloc-dump + 1 free-
-    dump + 8 free + 1 lib); no_std compiles. NEXT: M-B.11d — the
-    consumer units: the page-state table (PageLRU/movable-ops) for the
-    partial-claim movable_pages count (the corpus discipline lifts) +
-    the payload alloc integration (the D21 representation
-    reconciliation — the block-list cost at the real geometries).
+    dump + 8 free + 1 lib); no_std compiles. M-B.11c LANDED (the design
+    §3.10 LANDED entry + the PROGRESS work-log entry). M-B.11d-a DONE
+    2026-12-17 — the consumer-integration prep design analysis (the
+    §3.10 M-B.11d refinement): the scope resolved (the prep layer —
+    NOT the real consumers), the page-state design (the per-pageblock
+    LRU counter — page_has_movable_ops ALWAYS FALSE in the slice, the
+    only nonzero-movable path is PageLRU), the block-list OPEN POINT
+    analyzed (the CAP-64 overflow at m2048/m4096 — the decision
+    deferred to M-B.11d-d), the D21 reconciliation (the free model =
+    the boot producer, the alloc model = the runtime owner). NEXT:
+    M-B.11d-b — the page-state table (the library: the per-pageblock
+    LRU counter + the mark/unmark API + prep_move's movable count +
+    the unit pins), then M-B.11d-c (the oracle corpus lifting the
+    discipline — the X records + the nonzero-movable partial-claim
+    scenarios), then M-B.11d-d (the block-list representation decision
+    + the payload integration path).
   Next: post-M-B.6 backlog (below); M-B.5d IDT bridge deferred to
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
@@ -2375,6 +2386,57 @@ M-B.11c-b, 12 sub-pieces, 74 hand-derived pins) + the C-oracle leg
 - **Not claimed**: universal equivalence (12 finite scenarios — the
   oracle cross-check is the authority for the covered branches; the
   M-B.11d page-state table + the payload integration are next).
+
+### 2026-12-17 — M-B.11d-a: consumer-integration prep — design analysis
+
+PLAN §4 item 1 remainder (the buddy unit's close). The M-B.11d scope
+resolution + the page-state design + the block-list OPEN POINT analysis
+(design §3.10 M-B.11d refinement). NO implementation (the design-note
+unit — the M-B.11a/M-B.11c-a pattern).
+
+- **Scope resolved**: M-B.11d = the consumer-integration PREP LAYER
+  (the page-state table + the representation/reconciliation analysis +
+  the integration path). The slab/vfs-caches consumer units (the
+  ACTUAL consumption — the __alloc_pages fastpath :5490-5535 + the
+  runtime free path) are LATER units; M-B.11d does NOT run real
+  consumers in the payload (D21).
+- **Page state (source facts)**: prep_move's movable count =
+  `PageLRU || page_has_movable_ops` (:2048). page_has_movable_ops =
+  PageMovableOps && (PageOffline || PageZsmalloc) (page-flags.h:1122-
+  1126) — ZSMALLOC/MEMORY_HOTPLUG unset + the setters are zsmalloc/
+  balloon only → ALWAYS FALSE in the slice. The only nonzero-movable
+  path: PageLRU (PG_lru — folio_add_lru → lru_add — mm/folio.c:494 —
+  the page-cache path). At boot no LRU pages → movable=0 CORRECT at
+  boot (the M-B.11c-c discipline holds for boot); the consumer era is
+  where it goes nonzero (the partial-claim threshold's hardest
+  fidelity point — :1529-1531).
+- **Page-state table design**: the per-PAGEBLOCK LRU counter
+  (`pageblock_lru: [u16; PAGEBLOCK_MAP_CAP]` + count — the pageblock_mt
+  pattern; m4096 max index 2560 < 4096; u16 ≤ 512/pageblock) + the
+  mark/unmark API (the consumer-driven transitions; the LRU-page-not-
+  free invariant) + prep_move reads the counter. The oracle corpus
+  lifts the discipline (the X records + the nonzero-movable
+  partial-claim scenarios).
+- **The block-list OPEN POINT (D16 — analysis, decision deferred)**:
+  the fixed ALLOC_LIST_CAP=64 (no_std — D21 assumed Vec but Vec needs
+  alloc) overflows at the real geometries: the o10 list ~768 at m4096
+  (3GB/4MB — coalescing can't pass MAX_PAGE_ORDER), ~512 at m2048.
+  Unavoidable for the payload INTEGRATION path. Options: (a) raise CAP
+  (≥1024 for o10; .bss 1408·CAP bytes — CAP 1024 ≈ 1.4 MB — changes
+  the Memory: reserved figure, the §3.4 image-specific class); (b)
+  heap-backed (no heap yet); (c) the interval/free-block model (the
+  list-order semantics complicate it). DECISION DEFERRED to M-B.11d-d
+  (the payload-integration sub-unit, with the RAM/observable analysis)
+  — the library keeps the fixed CAP for the oracle/corpus. RECORDED.
+- **D21 reconciliation**: the free-path model (counts + ListSink) =
+  the BOOT-TIME PRODUCER; the allocation model (block lists) = the
+  RUNTIME OWNER; the ListSink handoff seeds the lists (the layout-back
+  corpus + the mirror — the oracle DIFF-PASS covers it). Post-boot the
+  models don't share state.
+- **Decomposition**: M-B.11d-a (this note) / M-B.11d-b (the page-state
+  table — library + pins) / M-B.11d-c (the oracle corpus lifting the
+  discipline — differential) / M-B.11d-d (the block-list representation
+  decision + the payload integration path).
 
 ## Blockers / risks
 

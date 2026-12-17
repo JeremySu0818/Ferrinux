@@ -1561,6 +1561,84 @@ leg (synthetic allocation sequences → allocation-outcome dumps).
 M-B.11d = consumer-integration prep (scope per §3.10 outcome; the
 slab/vfs-caches units consume the allocator).
 
+**M-B.11d design refinement (2026-12-17) — consumer-integration
+preparation (M-B.11d-a).** The scope resolution + the page-state
+design + the block-list OPEN POINT analysis + the decomposition:
+
+1. **Scope**: M-B.11d delivers the consumer-integration PREP LAYER —
+   the page-state table (the partial-claim movable count's fidelity
+   corpus) + the representation/reconciliation analysis + the
+   integration path. The slab/vfs-caches consumer units (the ACTUAL
+   consumption — `__alloc_pages` fastpath :5490-5535 →
+   get_page_from_freelist; the runtime free path `__free_pages` →
+   `__free_pages_ok` → `free_one_page` coalescing) are LATER units
+   that plug into this layer; M-B.11d does NOT run real consumers in
+   the payload (D21 — no boot-time allocator consumer in the slice).
+2. **Page state (the source facts)**: prep_move's movable count =
+   `PageLRU(page) || page_has_movable_ops(page)` (:2048).
+   `page_has_movable_ops` = `PageMovableOps && (PageOffline ||
+   PageZsmalloc)` (page-flags.h:1122-1126) — in the reference config
+   ZSMALLOC unset + MEMORY_HOTPLUG unset (PageOffline false) + the
+   SetPageMovableOps setters are zsmalloc (zpdesc.h:157) / balloon
+   (balloon.c:33) only → **page_has_movable_ops is ALWAYS FALSE in
+   the slice**. The only nonzero-movable path: **PageLRU** (PG_lru —
+   page-flags.h:552; set via `folio_add_lru` → `lru_add` —
+   mm/folio.c:494-517 — the page-cache path, filemap.c:987). At boot
+   no LRU pages exist (the consumers have not run) → movable_pages=0
+   is CORRECT at boot (the M-B.11c-c corpus discipline holds for the
+   boot state); the consumer era (page-cache pages PageLRU) is where
+   the count goes nonzero — the partial-claim threshold's hardest
+   fidelity point (:1529-1531).
+3. **Page-state table design**: a per-PAGEBLOCK LRU counter (not
+   per-pfn — the prep_move walk counts the LRU pages within ONE
+   pageblock). `pageblock_lru: [u16; PAGEBLOCK_MAP_CAP]` + count —
+   the pageblock_mt map pattern (free.rs:92 CAP 4096; the m4096 max
+   pageblock index 2560 < 4096; u16: ≤ 512 LRU pages per pageblock =
+   pageblock_nr). The API: mark/unmark the LRU state per pfn (the
+   consumer-driven transitions; the invariant: an LRU page is NOT
+   free — never on a block list). prep_move's movable count reads the
+   counter (replacing the 0 assumption). The oracle corpus lifts the
+   discipline: an `X <pfn>` record marks the page LRU-allocated (not
+   listed); the partial-claim scenarios with a nonzero movable count
+   run (the M-B.11d-c differential).
+4. **The block-list OPEN POINT (D16 — analysis, decision deferred)**:
+   the allocation model's per-(zone, order, mt) block lists use a
+   FIXED ALLOC_LIST_CAP=64 (the no_std + forbid(unsafe_code) library —
+   D21 assumed `Vec<u64>` but Vec needs the alloc crate). The real
+   geometries' boot free state overflows it: the o10 list ~768 entries
+   at m4096 (the 3GB below-4G range / 4MB per o10 — coalescing cannot
+   pass MAX_PAGE_ORDER), ~512 at m2048 — both > 64. The capacity
+   question is unavoidable for the payload INTEGRATION path (seeding
+   the allocation model from the boot free state at real geometries).
+   Options: (a) raise CAP (o10 needs ≥ 1024; the .bss/RAM cost =
+   1408·CAP bytes — CAP 1024 ≈ 1.4 MB — changes the Memory: reserved
+   figure, the image-specific observable class §3.4); (b) heap-backed
+   (Vec — needs a heap; the slice payload has none yet — a later
+   unit); (c) the interval/free-block model (compact — bounded by
+   fragmentation, not page count; but the buddy LIST-ORDER semantics —
+   the head selection + the expand HEAD insertion — complicate the
+   interval representation). **DECISION: deferred to the
+   payload-integration sub-unit (M-B.11d-d)** — the library model keeps
+   the fixed CAP for the oracle/corpus (small); the payload-side
+   representation is decided WITH the integration path (the payload
+   RAM/observable analysis). RECORDED — the D16 OPEN POINT status
+   (D21: "recorded, not decided now").
+5. **D21 reconciliation**: the free-path model (M-B.11b — counts +
+   ListSink) is the BOOT-TIME PRODUCER; the allocation model (M-B.11c
+   — block lists) is the RUNTIME OWNER. The handoff: the ListSink
+   events seed the allocation model's lists (the layout-back corpus
+   family + the mirror already do this — the oracle DIFF-PASS covers
+   it). Post-boot the two models do NOT share state (the allocation
+   model owns the lists; allocations remove blocks, the runtime free
+   path — a later unit — adds them back via the coalescing chain).
+6. **Decomposition**: M-B.11d-a (this design note) / M-B.11d-b (the
+   page-state table — library + unit pins) / M-B.11d-c (the oracle
+   corpus lifting the discipline — the X records + the nonzero-movable
+   partial-claim scenarios + the harness PageLRU state + the mirror —
+   differential) / M-B.11d-d (the block-list representation decision +
+   the payload integration path — the D16 OPEN POINT resolution with
+   the payload RAM/observable analysis).
+
 ## 4. Sub-unit decomposition (each = one commit, evidence classes per PROGRESS.md)
 
 ### M-B.5a — e820 processing (crate `rust/e820/`)
