@@ -488,8 +488,9 @@ def main():
     # PCI_Config registers through the IQCR()/IQST() AML programs,
     # GSIA-H = 16..23 from the static _CRS ExtIRQ descriptors); the
     # replacement side: everything from its first interrupt-link line
-    # to the end (minus FERRINUX markers) — the same strict
-    # current-state invariant as [4]/[5]/[6]. The LNK IRQs are
+    # through the line before "iommu: Default domain type:" (minus
+    # FERRINUX markers) — the same strict current-state invariant as
+    # [4]/[5]/[6]. The LNK IRQs are
     # FUNCTIONAL (live conf1 reads of the VM's own routing
     # registers), like [6]'s device lines.
     if bounds["golden"] is not None and bounds["replacement"] is not None:
@@ -506,8 +507,14 @@ def main():
             )
         else:
             g7_window = golden[g7[0]:g_iommu[0]]
+            # Replacement tail now ends at the "iommu: Default domain
+            # type:" line (the M-B.39-F window, section [8]).
+            r_iommu = [i for i, m in enumerate(repl)
+                       if m.startswith(b"iommu: Default domain type:")]
+            r7_end = r_iommu[0] if r_iommu else len(repl)
             r7_window = [
-                m for m in repl[r7i[0]:] if not m.startswith(b"FERRINUX")
+                m for m in repl[r7i[0]:r7_end]
+                if not m.startswith(b"FERRINUX")
             ]
             if len(r7_window) != len(g7_window):
                 fails.append(
@@ -525,6 +532,59 @@ def main():
                         )
                 if mism7 == 0:
                     log(f"[7] all {len(g7_window)} interrupt-link "
+                        f"messages byte-identical")
+
+    # [8] the M-B.39-F level-4 initcall window (design §20): golden
+    # from "iommu: Default domain type:" through the end of the
+    # "e820: register RAM buffer resource" run (19 lines: the
+    # 17-line iommu/SCSI/USB/pps/ptp/ALSA/NetLabel/PCI-routing block
+    # byte-identical across the four goldens, plus the per-VM e820
+    # RAM-buffer lines derived from each VM's live e820 table via
+    # e820__reserve_resources_late); the replacement side: everything
+    # from its "iommu: Default domain type:" line to the end (minus
+    # FERRINUX markers) — the same strict current-state invariant as
+    # [4]-[7].
+    L4_PREFIXES = (
+        b"iommu: ", b"SCSI subsystem initialized",
+        b"ACPI: bus type USB registered", b"usbcore: ", b"pps_core: ",
+        b"PTP clock support registered", b"Advanced Linux Sound",
+        b"NetLabel: ", b"PCI: Using ACPI for IRQ routing",
+        b"e820: register RAM buffer resource",
+    )
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        g8 = [i for i, m in enumerate(golden)
+              if m.startswith(b"iommu: Default domain type:")]
+        r8i = [i for i, m in enumerate(repl)
+               if m.startswith(b"iommu: Default domain type:")]
+        if not g8 or not r8i:
+            fails.append(
+                f"[8] anchors: golden {g8[:1]}, replacement {r8i[:1]}"
+            )
+        else:
+            g8_end = g8[0]
+            while (g8_end < len(golden)
+                   and golden[g8_end].startswith(L4_PREFIXES)):
+                g8_end += 1
+            g8_window = golden[g8[0]:g8_end]
+            r8_window = [
+                m for m in repl[r8i[0]:] if not m.startswith(b"FERRINUX")
+            ]
+            if len(r8_window) != len(g8_window):
+                fails.append(
+                    f"[8] replacement window {len(r8_window)} lines, "
+                    f"golden {len(g8_window)}"
+                )
+            else:
+                mism8 = 0
+                for i in range(len(g8_window)):
+                    if g8_window[i] != r8_window[i]:
+                        mism8 += 1
+                        fails.append(
+                            f"[8] line {i}: golden {g8_window[i]!r} != "
+                            f"replacement {r8_window[i]!r}"
+                        )
+                if mism8 == 0:
+                    log(f"[8] all {len(g8_window)} l4-initcall-window "
                         f"messages byte-identical")
 
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"

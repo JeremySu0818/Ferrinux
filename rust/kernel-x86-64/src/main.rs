@@ -7330,6 +7330,204 @@ fn mb38f_interrupt_link_window() {
     }
 }
 
+// ===========================================================================
+// M-B.39-F: the level-4 initcall window (golden L233-L250 — the
+// iommu / SCSI / USB-bus / pps / ptp / ALSA / NetLabel announce cluster
+// and the PCI-IRQ-routing + e820 RAM-buffer tail; design §20).
+//
+// Baseline execution model (frozen tree + the reference build's actual
+// initcall table, System.map __initcall4_start..__initcall5_start —
+// 122 entries; this v7.3.9 places every source-level subsys_initcall
+// of this cluster in the level-4 section, e820.c-era arch objects too):
+//   idx 59  drivers/iommu/iommu.c iommu_subsys_init (pr_fmt "iommu: ")
+//   idx 64  drivers/scsi/scsi.c:1062 init_scsi
+//   idx 69  drivers/usb/core/usb.c usb_init (usb.c:1222 usb_acpi_register
+//           → drivers/acpi/glue.c:40 "bus type USB registered" (name
+//           "USB" from usb-acpi.c:373; gate !acpi_disabled = the LIVE
+//           ACPI-enabled fact), then usb_register(usbfs), usb_hub_init,
+//           usb_register_device_driver(usb) — driver.c:1089/:1014)
+//   idx 73  drivers/pps/pps.c:493-495 pps_init (PPS_API_VERS 1,
+//           PPS_VERSION "5.3.6", include/uapi/linux/pps.h:28/39-40)
+//   idx 74  drivers/ptp/ptp_clock.c:715 ptp_init
+//   idx 84  sound/core/sound.c:418 alsa_sound_init
+//   idx 102 net/netlabel/netlabel_kapi.c:1524-1544 netlbl_init
+//           (hash size 1 << NETLBL_DOMHSH_BITSIZE = 1<<7 = 128,
+//           netlabel_domainhash.h:28; the "unlabeled" line is the
+//           netlbl_unlabel_defconf() success path)
+//   idx 104 arch/x86/pci/legacy.c:58-77 pci_subsys_init:
+//           x86_init.pci.init = pci_acpi_init (boot.c:1671 under
+//           ACPI-enabled; acpi_noirq = 0 on this VM family) prints
+//           "PCI: Using ACPI for IRQ routing" (acpi.c:613), then
+//           pcibios_init (common.c:501; raw_pci_ops live = the conf1
+//           ops proven functional in M-B.37-F) →
+//           pcibios_resource_survey (i386.c:391; the
+//           pcibios_allocate_* loops are silent on the golden VMs —
+//           claim-failure prints are the shadowed observable legs) →
+//           e820__reserve_resources_late (e820.c:1178) walks the LIVE
+//           kernel e820 table (this payload's MB5A_KERNEL_TABLE —
+//           the baseline e820_table object): per RAM entry
+//           start = addr+size, end = round_up(start,
+//           ram_alignment(start)) - 1 (ram_alignment e820.c:1160:
+//           64K/1M/64M at 1M/16M thresholds), skip start >= end,
+//           pr_info the [mem %#010llx-%#010llx] line (MAX_RESOURCE_SIZE
+//           cap = u64::MAX — never taken). ioapic_insert_resources is
+//           silent.
+// The initcalls between these indices emit nothing in this window (the
+// System.map slice above is the complete producer set for L233-L250).
+//
+// Classification: PARTIAL MODEL. FUNCTIONAL legs: the e820 RAM-buffer
+// lines (live table walk, baseline algorithm) and the ACPI/PCI gating
+// facts. The iommu lines carry the reference .config defaults
+// (CONFIG_IOMMU_DEFAULT_PASSTHROUGH unset → Translated;
+// CONFIG_IOMMU_DEFAULT_DMA_STRICT unset → iommu.c:47 strict=false →
+// DMA_FQ + "lazy"; both DMA and DMA_FQ stringify as "Translated",
+// iommu.c:211-220). The SCSI/USB/pps/ptp/ALSA/NetLabel strings are the
+// ANNOUNCE legs of unimplemented subsystems (obligations in the
+// classification ledger). Baseline command-line legs
+// (iommu=/iommu.passthrough=/iommu.strict= flipping iommu_cmd_line +
+// the suffix text; the cc_platform_has(MEM_ENCRYPT) passthrough
+// override, inert on this VM family) and the resource-claim failure
+// prints are PINNED OUT: any iommu option token on the live command
+// line is out of model → sentinel B-39-1 (fail loud, never drift).
+// ===========================================================================
+
+/// L4-initcall-window out-of-model sentinel (B-39-1).
+fn panic_model_l4_initcall_window() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: l4-initcall window out of model");
+    });
+    halt_forever()
+}
+
+/// e820.c:1160-1175 ram_alignment (pos >> 20 thresholds).
+fn mb39f_ram_alignment(pos: u64) -> u64 {
+    let mb = pos >> 20;
+    if mb == 0 {
+        64 * 1024
+    } else if mb < 16 {
+        1024 * 1024
+    } else {
+        64 * 1024 * 1024
+    }
+}
+
+/// linux.h round_up(x, a) for power-of-2 a.
+fn mb39f_round_up(x: u64, a: u64) -> u64 {
+    (x + a - 1) & !(a - 1)
+}
+
+/// Emit the golden L233-L250 window (see the header comment for the
+/// full baseline chain and the per-producer citations).
+fn mb39f_l4_initcall_window(zp: usize) {
+    // -- iommu_subsys_init (iommu.c:228-256) --
+    // The command-line legs flip iommu_cmd_line (values + the " (set
+    // via kernel command line)" suffix); the golden boots carry none.
+    if cmdline_has(zp, b"iommu=")
+        || cmdline_has(zp, b"iommu.passthrough")
+        || cmdline_has(zp, b"iommu.strict")
+        || cmdline_has(zp, b"iommu_def_domain_type")
+    {
+        panic_model_l4_initcall_window();
+    }
+    // Reference defconfig: PASSTHROUGH unset → set_default_translated;
+    // DMA_STRICT unset → strict=false → DMA_FQ; stringify "Translated";
+    // not passthrough → policy line, lazy.
+    record(|co| {
+        co.bytes(b"iommu: Default domain type: Translated");
+    });
+    record(|co| {
+        co.bytes(b"iommu: DMA domain TLB invalidation policy: lazy mode");
+    });
+
+    // -- init_scsi (scsi.c:1062, KERN_NOTICE) --
+    record(|co| {
+        co.bytes(b"SCSI subsystem initialized");
+    });
+
+    // -- usb_init (usb.c:1222-1248 order; glue print gated on live
+    // ACPI-enabled = the MB36F namespace-ready fact) --
+    if !unsafe { &*core::ptr::addr_of!(MB36F_ROOT) }.ready {
+        panic_model_l4_initcall_window();
+    }
+    record(|co| {
+        co.bytes(b"ACPI: bus type USB registered");
+    });
+    record(|co| {
+        co.bytes(b"usbcore: registered new interface driver usbfs");
+    });
+    record(|co| {
+        co.bytes(b"usbcore: registered new interface driver hub");
+    });
+    record(|co| {
+        co.bytes(b"usbcore: registered new device driver usb");
+    });
+
+    // -- pps_init (pps.c:493-495) --
+    record(|co| {
+        co.bytes(b"pps_core: LinuxPPS API ver. 1 registered");
+    });
+    record(|co| {
+        co.bytes(
+            b"pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>",
+        );
+    });
+
+    // -- ptp_init (ptp_clock.c:715) --
+    record(|co| {
+        co.bytes(b"PTP clock support registered");
+    });
+
+    // -- alsa_sound_init (sound/core/sound.c:418) --
+    record(|co| {
+        co.bytes(b"Advanced Linux Sound Architecture Driver Initialized.");
+    });
+
+    // -- netlbl_init (netlabel_kapi.c:1524-1544) --
+    record(|co| {
+        co.bytes(b"NetLabel: Initializing");
+    });
+    record(|co| {
+        co.bytes(b"NetLabel:  domain hash size = 128"); // 1 << NETLBL_DOMHSH_BITSIZE(7)
+    });
+    record(|co| {
+        co.bytes(b"NetLabel:  protocols = UNLABELED CIPSOv4 CALIPSO");
+    });
+    record(|co| {
+        co.bytes(b"NetLabel:  unlabeled traffic allowed by default");
+    });
+
+    // -- pci_subsys_init (legacy.c:58-77) --
+    // pci_acpi_init (acpi.c:606-613): reached via
+    // x86_init.pci.init = pci_acpi_init (boot.c:1671, ACPI-enabled
+    // fact above); acpi_noirq is 0 on this VM family (any acpi=
+    // deviation shifts earlier windows before this one is reachable).
+    record(|co| {
+        co.bytes(b"PCI: Using ACPI for IRQ routing");
+    });
+    // e820__reserve_resources_late (e820.c:1178-1229) over the LIVE
+    // kernel e820 table; reserve_region_with_split (silent here — its
+    // resource-tree leg is a recorded shadow obligation).
+    let kernel_nr = unsafe { *core::ptr::addr_of!(MB5A_KERNEL_NR) } as usize;
+    let kernel_table = unsafe { &*core::ptr::addr_of!(MB5A_KERNEL_TABLE) };
+    for e in &kernel_table[..kernel_nr] {
+        if e.r#type != e820::E820_TYPE_RAM {
+            continue;
+        }
+        let start = e.addr + e.size;
+        let end = mb39f_round_up(start, mb39f_ram_alignment(start)) - 1;
+        if start >= end {
+            continue;
+        }
+        record(|co| {
+            co.bytes(b"e820: register RAM buffer resource [mem ");
+            co.hash010llx(start);
+            co.bytes(b"-");
+            co.hash010llx(end);
+            co.bytes(b"]");
+        });
+    }
+}
+
 /// lib/string_helpers.c string_get_size(size, 1, STRING_UNITS_2)
 /// mirror (Napier's algorithm, :55-135): returns the formatted
 /// length into `buf` (e.g. "2.00 MiB"). blk_size == 1.
@@ -8428,6 +8626,14 @@ fn mb5c_memory_accounting(zp: usize) {
         // executed exactly as acpi_pci_link_add does; design
         // boot-mid-window-slice.md §19).
         mb38f_interrupt_link_window();
+
+        // --- M-B.39-F: the level-4 initcall window (golden L233-L250
+        // — the iommu/SCSI/USB/pps/ptp/ALSA/NetLabel cluster plus the
+        // PCI-IRQ-routing line and the e820 RAM-buffer lines walked
+        // from the LIVE kernel e820 table; producer set + order
+        // pinned against the reference build's __initcall4 table;
+        // design boot-mid-window-slice.md §20).
+        mb39f_l4_initcall_window(zp);
 
         // --- M-B.16b: the post-Memory: head cache window (design
         // §3.19): ptlock_cache_init + the pgtable/debug no-op records.

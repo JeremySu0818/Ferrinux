@@ -1393,3 +1393,108 @@ rust/acpi-parse/examples/eval38.rs, pinpointed it in one iteration);
 caller after the callee frame died, yielding an empty _CRS buffer —
 caught by the same replica printing `len 0`. Both fixed; instrument
 ferrinux.link38dbg removed before landing.
+
+## 20. M-B.39-F addendum — the level-4 initcall window (golden L233-L250)
+
+The block from `iommu: Default domain type: Translated` through the
+per-VM `e820: register RAM buffer resource [mem …]` run (18 lines per
+config: 16 byte-identical across the four goldens + 2 RAM-dependent),
+produced by ONE initcall level of the reference build.
+
+### Execution-order fact (the load-bearing pin)
+
+The reference build's actual initcall table (System.map
+`__initcall4_start..__initcall5_start`, 122 entries, decoded from
+vmlinux.unstripped `.init.data` with the 4-byte relative-
+`initcall_entry_t` encoding) places every producer at LEVEL 4 in this
+link order: idx 59 `iommu_subsys_init`, 64 `init_scsi`, 69 `usb_init`,
+73 `pps_init`, 74 `ptp_init`, 84 `alsa_sound_init`, 102 `netlbl_init`,
+104 `pci_subsys_init`. This v7.3.9 puts the source-level
+`subsys_initcall` macro of the whole cluster in the level-4 section
+(the Kbuild-object link order — arch/ first, drivers/, sound/, net/ —
+is irrelevant to the inter-cluster order here because the table itself
+is the fact of record; the frozen-source `subsys_initcall` citations
+still identify the functions). The slice between those indices is the
+complete producer set for L233-L250 (their initcalls print nothing
+observable in this window).
+
+### Producers (frozen tree)
+
+- iommu.c:228-256 `iommu_subsys_init` (pr_fmt "iommu: "): reference
+  .config `# CONFIG_IOMMU_DEFAULT_PASSTHROUGH is not set` →
+  `iommu_set_default_translated(false)`; `# CONFIG_IOMMU_DEFAULT_DMA_STRICT
+  is not set` → `iommu_dma_strict = false` (iommu.c:47) → the
+  `!passthrough && !strict` leg upgrades the default to `IOMMU_DOMAIN_DMA_FQ`;
+  `iommu_domain_type_str` (iommu.c:211-220) stringifies BOTH DMA and
+  DMA_FQ as "Translated"; not-passthrough → the policy line prints
+  "lazy". The command-line legs (`iommu=`/`iommu.passthrough=`/
+  `iommu.strict=` flipping `iommu_cmd_line` + the " (set via kernel
+  command line)" suffix) and the `cc_platform_has(CC_ATTR_MEM_ENCRYPT)`
+  passthrough override are PINNED OUT: an iommu option token on the
+  live command line ⇒ sentinel B-39-1 (the cc leg is only reachable
+  through that token on this config).
+- scsi.c:1062 `init_scsi` `printk(KERN_NOTICE "SCSI subsystem
+  initialized\n")`.
+- usb.c:1222-1248 `usb_init`: `usb_acpi_register()` (usb-acpi.c:378,
+  `register_acpi_bus_type`, glue.c:40 `pr_info("bus type %s
+  registered")` with `.name = "USB"` usb-acpi.c:373, gate
+  `!acpi_disabled` = the live ACPI-enabled fact) → `usb_register
+  (usbfs_driver)` → `usb_hub_init()` → `usb_register_device_driver
+  (usb_generic_driver)` — driver.c:1089 "%s: registered new interface
+  driver %s" / :1014 "%s: registered new device driver %s" with
+  module name "usbcore".
+- pps.c:493-495 (PPS_API_VERS 1, PPS_VERSION "5.3.6", uapi pps.h:28/
+  39-40); ptp_clock.c:715; sound/core/sound.c:418.
+- netlabel_kapi.c:1524-1544: "domain hash size = %u" with
+  `1 << NETLBL_DOMHSH_BITSIZE` = 128 (netlabel_domainhash.h:28);
+  "protocols = UNLABELED CIPSOv4 CALIPSO"; the "unlabeled traffic
+  allowed by default" line is the `netlbl_unlabel_defconf()` success
+  path (any init failure panics — unreachable posture not modeled).
+- legacy.c:58-77 `pci_subsys_init`: `x86_init.pci.init` =
+  `pci_acpi_init` (boot.c:1671, ACPI-enabled live fact; `acpi_noirq=0`
+  on this VM family — an `acpi=` deviation shifts EARLIER windows
+  first, so no extra gate is modeled) → acpi.c:606-613 "Using ACPI for
+  IRQ routing"; `pcibios_fixup_peer_bridges` silent on one root;
+  `x86_init.pci.init_irq` = noop (set by pci_acpi_init);
+  `pcibios_init` (common.c:501) with `raw_pci_ops` live (the M-B.37-F
+  conf1 ops) → `pcibios_resource_survey` (i386.c:391): the
+  `pcibios_allocate_bus_resources`/`allocate_resources` loops are
+  silent on the golden VMs (their claim-failure prints are shadowed
+  observable legs) → `e820__reserve_resources_late` (e820.c:1178-1229):
+  per RAM entry of the LIVE kernel e820 table (this payload's
+  MB5A_KERNEL_TABLE = the baseline `e820_table` object) start =
+  addr+size, end = `round_up(start, ram_alignment(start)) - 1` with
+  ram_alignment (e820.c:1160) = 64K below 1M / 1M below 16M / 64M
+  above (by `pos >> 20`), skip `start >= end` (fully-aligned region
+  ends — exercised by the 4096 VM's mid-RAM segment), cap
+  `MAX_RESOURCE_SIZE` = `(resource_size_t)-1` (never taken), print
+  "[mem %#010llx-%#010llx]"; `reserve_region_with_split` performs the
+  resource-tree insert with split-and-continue on collision — silent
+  on this VM family, shadow obligation; `ioapic_insert_resources`
+  silent.
+
+### Classification and sentinels
+
+PARTIAL MODEL. FUNCTIONAL: the e820 RAM-buffer lines (live-table walk
+through the baseline algorithm — both per-VM lines derived, e.g.
+2048: [0x9fc00-0x9ffff] + [0x7ffdf000-0x7fffffff], 256: second line
+[0xffdf000-0x0fffffff], matching the golden per config), the ACPI/PCI
+gating facts, the conf1 `raw_pci_ops` presence fact. CONFIG-DERIVED:
+the two iommu lines (pinned to the reference defconfig's
+default-domain inputs). ANNOUNCE legs (binding subsystem obligations):
+SCSI/USB/pps/ptp/ALSA/NetLabel; the `reserve_region_with_split`
+resource-tree leg is shadowed. Sentinel B-39-1
+`FERRINUX-PANIC-MODEL: l4-initcall window out of model`: iommu
+command-line tokens present, or the ACPI-enabled fact missing.
+
+### Verification
+
+check_rcu_window.py: [7] replacement tail re-cut at the
+"iommu: Default domain type:" anchor; new [8] compares the golden span
+(iommu anchor .. end of the e820 RAM-buffer run) against the
+replacement tail byte-exactly. Boot matrix ×8 (image sha256
+8801c148…, build-record-mb39f.json) → **20/20 DIFF-PASS**, [8] 18/18
+byte-identical on all four VMs; [6]/[7] unaffected. No debug trail —
+the first smoke boot landed byte-exact on all 19 printed lines at the
+2048 VM (both e820 RAM-buffer values derived), which the ×8 matrix
+then confirmed per config.

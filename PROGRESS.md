@@ -3422,6 +3422,47 @@
      frozen tree (drivers/iommu/ default-domain-type + policy
      selection) and re-pin golden stability across the four goldens
      before starting.**
+     **M-B.39-F (level-4 initcall window) LANDED 2026-12-18**: golden
+     L233-L250 (18 lines/config: the 16-line stable block
+     iommu-Default-domain-type .. "PCI: Using ACPI for IRQ routing" +
+     the 2 per-VM e820 RAM-buffer lines; ends before the vgaarb
+     cluster). THE FIRST UNIT PINNED FROM THE REFERENCE BUILD'S OWN
+     INITCALL TABLE: producer order read from
+     vmlinux.unstripped .init.data __initcall4_start..5_start (System
+     .map bounds; 4-byte relative initcall_entry_t decode) =
+     iommu_subsys_init(59) init_scsi(64) usb_init(69) pps_init(73)
+     ptp_init(74) alsa_sound_init(84) netlbl_init(102)
+     pci_subsys_init(104) - this v7.3.9 places the whole source-level
+     subsys cluster at level 4. FUNCTIONAL legs: the e820 RAM-buffer
+     lines walk the LIVE MB5A_KERNEL_TABLE through
+     e820__reserve_resources_late + ram_alignment (64K/1M/64M) +
+     round_up - all four VMs byte-exact, the 4096 VM's third RAM
+     entry (0x100000000, aligned) exercises the start>=end skip leg;
+     ACPI/PCI gating facts live (MB36F namespace-ready + M-B.37-F
+     conf1 raw_pci_ops). iommu lines carry the reference .config
+     inputs (# PASSTHROUGH unset, # DMA_STRICT unset -> DMA_FQ
+     stringifies "Translated", policy lazy; iommu.c:211-256).
+     ANNOUNCE legs (binding obligations): SCSI/usbcore/pps/ptp/ALSA/
+     NetLabel (hash 128 = 1<<NETLBL_DOMHSH_BITSIZE(7)). Sentinel
+     B-39-1 for iommu= / iommu.passthrough / iommu.strict cmdline
+     tokens (baseline suffix + cc_platform_has override legs pinned
+     out); shadows: pcibios_allocate_* claim prints,
+     reserve_region_with_split, ioapic_insert_resources. Checker: [7]
+     replacement tail re-cut at the iommu anchor, NEW [8] window
+     byte-exact vs the replacement tail (golden cut = run of window
+     prefixes). Boot matrix x8 (image 8801c148) **20/20 DIFF-PASS**,
+     [8] 18/18 byte-identical on all four VMs, [6]/[7] unaffected;
+     workspace green (75 suites), kernel clippy 8-warning baseline.
+     FIRST-SMOKE-EXACT (no debug trail needed). Design S20. Evidence
+     docs/evidence/mb39f-l4-initcall-20261218/. NEXT: **M-B.40-F =
+     re-pin the next golden window after L250: the vgaarb cluster
+     ("pci 0000:00:01.0: vgaarb: setting as boot VGA device" +
+     "bridge control possible" + "VGA device added: decodes=io+mem,
+     owns=io+mem, locks=none", drivers/gpu/drm/vgaarb.c - the
+     pci_sysfs/late-initcall territory: pin the producing initcall
+     level + the device-attach chain from the SAME System.map decode
+     and re-derive stability across the four goldens before
+     starting.**
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

@@ -1,0 +1,4 @@
+golden=tests/golden/reference-m256-boot.log
+replacement=docs/evidence/mb39f-l4-initcall-20261218/logs/ferrinux-mb39f-flag-256-20261218T092543Z.log
+NOTE [5] golden available+reserved = 258336K vs total 261620K (delta 3284K = buddy/allocative overhead not modeled pre-buddy — recorded divergence, §3.5)
+VERDICT DIFF-PASS
