@@ -3554,18 +3554,48 @@
      [12]; boot matrix x8 (image 2faa6e8c) **20/20 DIFF-PASS**,
      window BYTE-EXACT x4, [12] 4/4 on all four VMs; workspace
      green (74 suites/544, +1 test), kernel clippy 8. Design S23.
-     Evidence docs/evidence/mb42f-pnp-20261218/. NEXT: **M-B.43-F =
-     the net-hashes window (golden L265+ "IP idents hash table
-     entries: 32768 (order: 6, ...)" through "NET: Registered
-     PF_UNIX/PF_LOCAL protocol family" - producers inet_init's
-     tcp_init/udp_init + af_unix; THE FIRST MEMORY-SIZE-VARIABLE
-     window: hash sizes derive from totalram_pages - re-derive the
-     4-golden values per VM and pin the threshold_order/cachefeed/
-     lockshift formulas from net/ipv4/tcp.c + udp_impl + the
-     tcp_hashinfo/udp_table allocs before starting; PF_UNIX/PF_INET
-     lines stay ANNOUNCEMENT MODELS) and the still-open L65/L67 gaps
-     ("ACPI: Using ACPI (MADT)", "CPU topo:") as candidates for a
-     follow-up gap-closure unit.**
+     Evidence docs/evidence/mb42f-pnp-20261218/. **M-B.43-F
+     (net-hashes window) LANDED 2026-12-18**: golden L265-L272 (8
+     lines) — THE FIRST MEMORY-SIZE-VARIABLE window (the goldens
+     differ across the four VMs; every replacement boot is compared
+     against its OWN golden). Tail of inet_init + the af_unix
+     fs_initcall slot: "IP idents" (route.c:3776-3786 via ip_init),
+     "tcp_listen_portaddr_hash" + "Table-perturb"
+     (inet_hashinfo2_init, inet_hashtables.c:1290-1319, perturb =
+     fixed 1<<CONFIG_INET_TABLE_PERTURB_ORDER=1<<16), "TCP
+     established"/"TCP bind" (tcp.c:5362-5385; bind takes CALLER
+     numentries = ehash_mask+1 — auto-sizing skipped), "Hash tables
+     configured" (tcp.c:5414), "UDP" (udp_table_init udp.c:3705-3720,
+     slot_size 16+32+16=64), and the PF_UNIX announcement
+     (af_unix.c:3983 -> socket.c:3352). All six hash lines = ONE
+     printer alloc_large_system_hash (mm_init.c:2307-2407) replayed
+     by mb43f_hash_sizing/mb43f_hash_common (MB round-up, gated
+     adapt-scale, per-2^scale-bytes scale 16/21/17/21, the one-PAGE
+     floor — PROVEN by the m256 listen 128->256 leg —,
+     roundup_pow_of_two, low/high clamps — PROVEN by the m256 UDP
+     low-256 leg —, ilog2/size, linear-branch gate get_order<=10 +
+     hashdist-false single-node) over the mb14 nr_kernel_pages
+     snapshot; struct sizes pinned (idents atomic_t+u32=8, listen 16,
+     perturb 4, ehash 8, bind 2x16=32, UDP slot 64, qspinlock 4).
+     Sentinel B-43-1 (thash_entries= / uhash_entries= / hashdist=
+     tokens, vmalloc branch, non-pow2 bucketsize). Checker NEW [13];
+     boot matrix x8 (image 00ab50da) **20/20 DIFF-PASS**, window
+     BYTE-EXACT x4 (each vs its own golden), [13] 4/4, [1]-[12]
+     unaffected; workspace green (74 suites/544), kernel clippy 8
+     (mb43f added ZERO new lints). Design S24. Evidence docs/
+     evidence/mb43f-net-hashes-20261218/. NEXT: **M-B.44-F = the
+     sunrpc/PCI-resources run (golden L273-L284: the five "RPC:
+     Registered ... transport module." lines — stable x4, producers
+     net/sunrpc/xprtsock.c xs_register_common via init_sunrpc (pin
+     the initcall slot from the mb39f table); then the pci_bus
+     0000:00 resource 4..9 [io/mem ... window] lines L278-L283 —
+     NOTE resource 7 DIFFERS on m256 (0x10000000 vs 0x80000000 —
+     memory-size-variable host-bridge window clamping, derive from
+     the frozen arch/x86/pci + drivers/pci/probe.c code — and
+     "PCI: CLS 0 bytes, default 64" L284); the cluster's producer
+     split must be pinned before choosing the window end; the
+     RPC/xprtsock registrations will be ANNOUNCEMENT MODELS (sunrpc
+     is a full subsystem, OPEN)). Also still open: L65/L67 gap lines.**
   Phase 3.2 (decision recorded).
 - **2026-12-18 — SOURCE-TREE ALIGNMENT MIGRATION (mandatory architectural
   correction, AGENTS.md "Source architecture (permanent)") — DONE, gates
@@ -3617,8 +3647,12 @@
   lands with M-B.42-F. **M-B.42-F LANDED 2026-12-18** (same day, on
   top of `89bccf5`): golden L259-L264 byte-exact x4, matrix 20/20,
   checker [12], design S23, evidence mb42f-pnp-20261218 — see the
-  work-log entry for the full record. NEXT: M-B.43-F (net-hashes
-  window, golden L265+; see NEXT note).
+  work-log entry for the full record. **M-B.43-F LANDED 2026-12-18**:
+  golden L265-L272 byte-exact x4 (first memory-size-variable window —
+  each boot vs its OWN golden), matrix 20/20 (image 00ab50da),
+  checker [13], design S24, evidence mb43f-net-hashes-20261218.
+  NEXT: M-B.44-F (sunrpc/PCI-resources run, golden L273-L284; see
+  NEXT note).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):

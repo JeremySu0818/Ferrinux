@@ -760,6 +760,59 @@ def main():
                     log(f"[12] all {len(g12_window)} pnp-window "
                         f"messages byte-identical")
 
+    # [13] the M-B.43-F net-hashes window (design §24): golden from
+    # "IP idents hash table entries: ..." through "NET: Registered
+    # PF_UNIX/PF_LOCAL protocol family" (8 lines: the six
+    # alloc_large_system_hash prints — THE FIRST MEMORY-SIZE-VARIABLE
+    # window, so the four goldens differ and each is compared against
+    # its own golden — plus "TCP: Hash tables configured" and the
+    # PF_UNIX announcement); the replacement side: same anchors
+    # (minus FERRINUX markers). The sizing model
+    # (mb43f_hash_sizing/mb43f_hash_common over the mb14
+    # nr_kernel_pages snapshot) is LIVE.
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        def hashes_start(g):
+            return [i for i, m in enumerate(g)
+                    if m.startswith(b"IP idents hash table entries: ")]
+
+        g13 = hashes_start(golden)
+        r13 = hashes_start(repl)
+        g13e = [i for i, m in enumerate(golden)
+                if m == b"NET: Registered PF_UNIX/PF_LOCAL "
+                       b"protocol family"]
+        r13e = [i for i, m in enumerate(repl)
+                if m == b"NET: Registered PF_UNIX/PF_LOCAL "
+                       b"protocol family"]
+        if not g13 or not r13 or not g13e or g13e[0] < g13[0] \
+                or not r13e or r13e[0] < r13[0]:
+            fails.append(
+                f"[13] anchors: golden {g13[:1]}/{g13e[:1]}, "
+                f"replacement {r13[:1]}/{r13e[:1]}"
+            )
+        else:
+            g13_window = golden[g13[0]:g13e[0] + 1]
+            r13_window = [
+                m for m in repl[r13[0]:r13e[0] + 1]
+                if not m.startswith(b"FERRINUX")
+            ]
+            if len(r13_window) != len(g13_window):
+                fails.append(
+                    f"[13] replacement window {len(r13_window)} lines, "
+                    f"golden {len(g13_window)}"
+                )
+            else:
+                mism13 = 0
+                for i in range(len(g13_window)):
+                    if g13_window[i] != r13_window[i]:
+                        mism13 += 1
+                        fails.append(
+                            f"[13] line {i}: golden {g13_window[i]!r} "
+                            f"!= replacement {r13_window[i]!r}"
+                        )
+                if mism13 == 0:
+                    log(f"[13] all {len(g13_window)} net-hashes-window "
+                        f"messages byte-identical")
+
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"
     for f_ in fails:
         log("FAIL " + f_)

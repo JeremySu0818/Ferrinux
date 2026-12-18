@@ -1782,3 +1782,108 @@ truth-table expression, isa_irq_to_gsi via from_fn) sha
 all four VMs, [1]-[11] unaffected. Gates: workspace green (74
 suites, 544 pass, 0 FAILED, +1 new clocksource golden-pin test),
 kernel clippy 8-warning baseline.
+
+## 24. M-B.43-F addendum — the net-hashes window (golden L265-L272)
+
+### What the window is
+
+The 8-line cluster after the PF_INET line. THE FIRST
+MEMORY-SIZE-VARIABLE window: the goldens DIFFER across the four
+memory configurations (e.g. IP idents 4096/8192/32768/65536), so
+every replacement boot is compared against its OWN golden (the
+checker [13] pairing, and the matrix's per-config checkers):
+
+```
+IP idents hash table entries: 32768 (order: 6, 262144 bytes, linear)
+tcp_listen_portaddr_hash hash table entries: 1024 (order: 2, 16384 bytes, linear)
+Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+TCP established hash table entries: 16384 (order: 5, 131072 bytes, linear)
+TCP bind hash table entries: 16384 (order: 7, 524288 bytes, linear)
+TCP: Hash tables configured (established 16384 bind 16384)
+UDP hash table entries: 1024 (order: 4, 65536 bytes, linear)
+NET: Registered PF_UNIX/PF_LOCAL protocol family
+```
+
+Implemented as `mb43f_net_hashes_window(nr_kernel_pages,
+nr_all_pages, zp)`, called right after `mb42f_pnp_resource_window`.
+
+### Baseline chain
+
+The tail of `inet_init` (net/ipv4/af_inet.c — PF_INET printed at the
+head, done by M-B.42-F): `ip_init()` (ip_output.c:1704) →
+`ip_rt_init` (route.c:3776-3786 "IP idents"); `tcp_init()`
+(tcp.c:5340-5415) → `inet_hashinfo2_init` (inet_hashtables.c:1290-
+1319 — "tcp_listen_portaddr_hash" + "Table-perturb"), then "TCP
+established" (:5362) / "TCP bind" (:5377) / "Hash tables configured"
+(:5414); `udp_init()` → `udp_table_init` (udp.c:3705-3720 "UDP").
+Then the af_unix fs_initcall slot (af_unix.c:3983; sock_register
+:3970 feeds socket.c:3352 `pr_info("NET: Registered %s protocol
+family\n", pf_family_names[ops->family])` — PF_UNIX =
+"PF_UNIX/PF_LOCAL", socket.c:178).
+
+Every hash line is the ONE printer `alloc_large_system_hash`
+(mm_init.c:2307-2407 in this reorganized tree; the print at
+:2396-2398 `"%s hash table entries: %ld (order: %d, %lu bytes,
+%s)"`). Model `mb43f_hash_sizing`/`mb43f_hash_common`:
+- auto-sizing (:2325-2331, numentries == 0): nr_kernel_pages
+  round-up to the nearest megabyte (256 pages);
+- adapt-scale (:2333-2341) gated on high_limit == 0 — every call
+  site here passes a non-zero high_limit (loop kept faithful, dead);
+- :2344-2347 one bucket per 2^scale bytes (scale 16/21/17/21);
+- :2349-2350 the one-PAGE floor `numentries = PAGE_SIZE/bucketsize`
+  when `numentries*bucketsize < PAGE_SIZE` — THE leg that makes the
+  m256 listen line 256 not 128 (128×16 < 4096 → 4096/16);
+- :2352 roundup_pow_of_two; :2355-2360 max = high_limit (the
+  1/16-of-nr_all_pages derivation dead — kept), min 0x80000000;
+  :2361-2364 low/high clamps (m256 UDP: 128 → low 256);
+- :2366 ilog2, :2371 size = bucketsize << log2qty.
+Caller-numentries legs (auto-sizing SKIPPED): "TCP bind" takes
+numentries = ehash_mask + 1 (tcp.c:5379); "Table-perturb" is fixed
+INET_TABLE_PERTURB_SIZE = 1 << CONFIG_INET_TABLE_PERTURB_ORDER =
+1<<16 with low = high (inet_hashtables.c:1046/1313-1319).
+Bucket sizes (pinned struct arithmetic, qspinlock 4B): IP idents
+sizeof(atomic_t)+sizeof(u32) = 8; inet_listen_hashbucket 16;
+table_perturb u32 = 4; inet_ehash_bucket hlist_nulls_head = 8;
+2 × inet_bind_hashbucket 16 = 32; UDP slot_size = udp_hslot 16 +
+udp_hslot_main 32 (__aligned(2·long), hash4_cnt) +
+udp_hash4_slot_size 16 = 64 (CONFIG_BASE_SMALL unset).
+The allocation branch: non-early (fs_initcall — page allocator),
+get_order ≤ MAX_PAGE_ORDER(10) and hashdist FALSE (single-NUMA-node
+fixup_hashdist, mm_init.c:671-675) → alloc_pages_exact → the
+"linear" string on all six lines.
+
+The sizing input is the mm_init.c:260-261 `__initdata` statics
+(nr_kernel_pages ≡ nr_all_pages on x86_64) — the SAME calc_nr_kernel_pages
+snapshot (mm_init.c:1253-1275) the mb14 window computes and the mb26
+Mount-cache lines already pin ×4.
+
+### Derived-value cross-check (predicted = golden, all four VMs)
+
+nr_kernel round-up then >>scale: m2048 IP idents 32128→32768
+(order 6, 262144); listen 1004→1024 (floor NOT taken; 1024×16 ≥
+4096); est 16064→16384; bind fixed 16384 (32 → order 7 524288);
+UDP 1004→1024 (64 → order 4 65536). m256: listen 128→FLOOR 256 ✓;
+UDP 128→clamp-low 256 ✓; est/bind 2048 ✓. m512/m4096 all ✓ — see
+docs/evidence/mb43f-net-hashes-20261218/window-diff.txt.
+
+### Classification & sentinels
+
+PARTIAL MODEL. The six allocation lines + the configured line are a
+FUNCTIONAL sizing model (entries/order/bytes derived, not copied);
+NO socket-layer table is actually built — the inet/udp tables,
+ehash locks and the whole AF_INET/AF_UNIX subsystem remain OPEN
+obligations. The PF_UNIX line is an ANNOUNCEMENT MODEL. Sentinel
+**B-43-1** pins out: cmdline tokens thash_entries= / uhash_entries=
+/ hashdist=; any table reaching the vmalloc branch (get_order > 10);
+non-power-of-two bucketsize shapes. Multi-node (hashdist true) is
+out of the pinned single-socket VM model like all earlier windows.
+
+### Verification
+
+First flag-boot window BYTE-EXACT vs golden L265-L272. Final image
+sha `00ab50da…` (doc-comment rebuild after the clippy-baseline
+cleanup — 8-warning baseline preserved, zero new lints). Boot matrix
+×8 → **20/20 DIFF-PASS**; check_rcu_window.py NEW [13] (IP-idents
+anchor → PF_UNIX anchor, 8 lines): byte-identical on all four VMs
+(each against its OWN golden), [1]-[12] unaffected; workspace green
+(74 suites); gates in docs/evidence/mb43f-net-hashes-20261218/.

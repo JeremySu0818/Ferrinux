@@ -9255,6 +9255,228 @@ fn mb42f_pnp_resource_window(zp: usize) {
     });
 }
 
+// --- M-B.43-F: the net-hashes window (golden L265-L272) -------------
+
+/// Boundary sentinel (B-43-1): any input outside the modeled net-hashes
+/// window (the thash_entries=/uhash_entries=/hashdist= cmdline tokens, a
+/// vmalloc-path table size, a zero high_limit with a >64G adapt-scale
+/// shape, a non-power-of-two bucketsize).
+fn panic_model_net_hashes_window() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: net hashes window out of model");
+    });
+    halt_forever()
+}
+
+/// alloc_large_system_hash (mm/mm_init.c:2307-2407) — the AUTO-SIZING
+/// leg (numentries == 0 caller): :2325-2331 nr_kernel_pages rounded up
+/// to the nearest megabyte, :2333-2341 the adapt-scale loop (gated on
+/// high_limit == 0 — every M-B.43-F call site passes a non-zero
+/// high_limit, so the loop never runs on the corpus; kept faithful),
+/// :2344-2347 the 1-bucket-per-2^scale-bytes shift, :2349-2350 the
+/// one-PAGE floor (numentries = PAGE_SIZE / bucketsize). Then the
+/// COMMON tail (:2352-2371): roundup_pow_of_two, the max (high_limit,
+/// or the 1/16-of-nr_all_pages derivation when high_limit == 0 —
+/// dead on this corpus), the 0x80000000 clamp, the low/high clamps,
+/// log2qty = ilog2, size = bucketsize << log2qty. The allocation leg:
+/// non-early (post-mm_core_init) — alloc_pages_exact when
+/// get_order(size) <= MAX_PAGE_ORDER (10) AND !hashdist (single-node
+/// fixup_hashdist — mm_init.c:671-675, the modeled QEMU topology);
+/// any table reaching the vmalloc_huge branch would print "vmalloc"
+/// where the goldens print "linear" -> sentinel B-43-1.
+/// Returns (log2qty, size).
+fn mb43f_hash_sizing(
+    nr_kernel_pages: u64,
+    nr_all_pages: u64,
+    bucketsize: u64,
+    scale_in: u32,
+    low_limit: u64,
+    high_limit: u64,
+) -> (u32, u64) {
+    if !bucketsize.is_power_of_two() {
+        // alloc_pages_exact frees a tail on non-pow2 sizes while the
+        // print still shows the REQUESTED size; every M-B.43-F table
+        // has a pow2 bucketsize (8/16/4/8/32/64) — other shapes are
+        // out of model.
+        panic_model_net_hashes_window();
+    }
+    // :2325-2331 — auto-sizing (numentries == 0): round the page
+    // count up to the nearest megabyte (SZ_1M / PAGE_SIZE = 256).
+    let mut numentries = nr_kernel_pages.div_ceil(256) * 256;
+    // :2333-2341 — adapt-scale, only when high_limit == 0.
+    let mut scale = scale_in;
+    if high_limit == 0 {
+        let mut adapt: u64 = (64u64 << 30) >> 12; // ADAPT_SCALE_NPAGES
+        while adapt < numentries {
+            adapt <<= 2; // ADAPT_SCALE_SHIFT
+            scale += 1;
+        }
+    }
+    // :2344-2347 — one bucket per 2^scale bytes.
+    if scale > 12 {
+        numentries >>= scale - 12;
+    } else {
+        numentries <<= 12 - scale;
+    }
+    // :2349-2350 — the floor.
+    if numentries.wrapping_mul(bucketsize) < 4096 {
+        numentries = 4096 / bucketsize;
+    }
+    mb43f_hash_common(nr_kernel_pages, nr_all_pages, bucketsize, numentries, low_limit, high_limit)
+}
+
+/// The common tail of alloc_large_system_hash for a CALLER-SUPPLIED
+/// numentries != 0 (the auto-sizing at :2325 is skipped):
+/// roundup_pow_of_two :2352, the max derivation + 0x80000000 clamp
+/// :2355-2360, low/high clamps :2361-2364, ilog2 :2366, size :2371,
+/// the vmalloc-branch gate (see mb43f_hash_sizing).
+fn mb43f_hash_common(
+    _nr_kernel_pages: u64,
+    nr_all_pages: u64,
+    bucketsize: u64,
+    numentries_in: u64,
+    low_limit: u64,
+    high_limit: u64,
+) -> (u32, u64) {
+    let mut numentries = mb14_roundup_pow_of_two(numentries_in);
+    // :2355-2360 — max = high_limit, else 1/16 of total memory in
+    // buckets (nr_all_pages << PAGE_SHIFT >> 4, div64 by bucketsize —
+    // exact for the pow2 sizes above); dead on this corpus (all
+    // call sites pass a non-zero high_limit).
+    let mut max = high_limit;
+    if max == 0 {
+        max = ((nr_all_pages << 12) >> 4) / bucketsize;
+    }
+    max = max.min(0x8000_0000);
+    // :2361-2364 — the clamps.
+    if numentries < low_limit {
+        numentries = low_limit;
+    }
+    if numentries > max {
+        numentries = max;
+    }
+    // :2366 — log2qty = ilog2(numentries).
+    let log2qty = mb14_ilog2(numentries);
+    // :2371 — size = bucketsize << log2qty.
+    let size = bucketsize << log2qty;
+    // The non-early allocation branch: order > MAX_PAGE_ORDER (10)
+    // takes vmalloc_huge -> the "vmalloc" print string (absent from
+    // the goldens) -> B-43-1. The corpus max is 524288 (order 7).
+    if mb14_get_order(size) > 10 {
+        panic_model_net_hashes_window();
+    }
+    (log2qty, size)
+}
+
+/// The alloc_large_system_hash print (:2396-2398):
+/// "%s hash table entries: %ld (order: %d, %lu bytes, linear)\n" —
+/// "linear" fixed (the alloc_pages_exact branch, gated above).
+fn mb43f_hash_line(name: &[u8], log2qty: u32, size: u64) {
+    record(|co| {
+        co.bytes(name);
+        co.bytes(b" hash table entries: ");
+        co.dec_width(1u64 << log2qty, 0); // %ld
+        co.bytes(b" (order: ");
+        co.dec_width(mb14_get_order(size) as u64, 0); // %d
+        co.bytes(b", ");
+        co.dec_width(size, 0); // %lu
+        co.bytes(b" bytes, linear)"); // %s — virt = false
+    });
+}
+
+/// The net-hashes window (design §24): golden L265-L272, the tail of
+/// inet_init (net/ipv4/af_inet.c — the PF_INET line was emitted by
+/// mb42f) plus the af_unix fs_initcall slot. Producers, in golden
+/// order: ip_rt_init's "IP idents" (route.c:3776-3786 — bucketsize
+/// sizeof(atomic_t)+sizeof(u32) = 8, scale 16, low 2048, high 256K),
+/// then tcp_init (tcp.c:5340-5415): inet_hashinfo2_init's
+/// "tcp_listen_portaddr_hash" (inet_hashtables.c:1301-1310 —
+/// sizeof(inet_listen_hashbucket) = 16, scale 21, low 0, high 64K)
+/// plus "Table-perturb" (:1313-1319 — fixed INET_TABLE_PERTURB_SIZE =
+/// 1 << CONFIG_INET_TABLE_PERTURB_ORDER = 1<<16, bucketsize 4), then
+/// "TCP established" (tcp.c:5362-5370 — sizeof(inet_ehash_bucket)
+/// = 8, scale 17, low 0, high 512K), "TCP bind" (tcp.c:5377-5385 —
+/// 2 * sizeof(inet_bind_hashbucket) = 32, CALLER numentries =
+/// ehash_mask + 1, low 0, high 64K), "Hash tables configured
+/// (established %u bind %u)" (tcp.c:5414), udp_table_init's "UDP"
+/// (udp.c:3705-3720 — slot_size = udp_hslot(16) +
+/// udp_hslot_main(32, __aligned(16) with hash4_cnt) +
+/// udp_hash4_slot_size(16) = 64, scale 21, UDP_HTABLE_SIZE_MIN 256,
+/// UDP_HTABLE_SIZE_MAX 65536) and finally af_unix_init (af_unix.c:
+/// 3983 fs_initcall, sock_register :3970 feeding socket.c:3352
+/// "NET: Registered %s protocol family", pf_family_names[PF_UNIX] =
+/// "PF_UNIX/PF_LOCAL") — the LAST line is an ANNOUNCEMENT MODEL
+/// (design §24; no unix socket layer is implemented here).
+///
+/// The sizing static nr_kernel_pages/nr_all_pages is the
+/// mm_init.c:260-261 pair snapshotted by calc_nr_kernel_pages
+/// (:1253-1275, via mb14 — the values mb26 already pins through the
+/// Mount-cache lines). All six tables have a non-zero high_limit ->
+/// no adapt-scale, no 1/16-of-memory max on this corpus;
+/// single-NUMA-node -> hashdist false -> every line "linear".
+/// thash_entries/uhash_entries are 0 (no "thash_entries="/"uhash_entries="
+/// on the goldens' cmdline — gated).
+fn mb43f_net_hashes_window(nr_kernel_pages: u64, nr_all_pages: u64, zp: usize) {
+    // B-43-1 cmdline gates: each token switches a whole leg
+    // (fixed-size tables / a non-auto numentries / the vmalloc path).
+    if cmdline_has(zp, b"thash_entries=")
+        || cmdline_has(zp, b"uhash_entries=")
+        || cmdline_has(zp, b"hashdist=")
+    {
+        panic_model_net_hashes_window();
+    }
+
+    // ip_rt_init "IP idents" (route.c:3776-3786).
+    let (idents_l2, idents_size) =
+        mb43f_hash_sizing(nr_kernel_pages, nr_all_pages, 8, 16, 2048, 256 * 1024);
+    mb43f_hash_line(b"IP idents", idents_l2, idents_size);
+
+    // tcp_init -> inet_hashinfo2_init "tcp_listen_portaddr_hash".
+    let (l2, sz) =
+        mb43f_hash_sizing(nr_kernel_pages, nr_all_pages, 16, 21, 0, 64 * 1024);
+    mb43f_hash_line(b"tcp_listen_portaddr_hash", l2, sz);
+
+    // inet_hashinfo2_init "Table-perturb" (caller numentries = fixed
+    // 65536 = 1 << CONFIG_INET_TABLE_PERTURB_ORDER, low = high = same).
+    let (l2, sz) =
+        mb43f_hash_common(nr_kernel_pages, nr_all_pages, 4, 1u64 << 16, 1u64 << 16, 1u64 << 16);
+    mb43f_hash_line(b"Table-perturb", l2, sz);
+
+    // "TCP established" (ehash): the AUTO-sizing leg.
+    let (e_l2, e_size) =
+        mb43f_hash_sizing(nr_kernel_pages, nr_all_pages, 8, 17, 0, 512 * 1024);
+    mb43f_hash_line(b"TCP established", e_l2, e_size);
+    let ehash_mask = (1u64 << e_l2) - 1; // :2400 — *_hash_mask
+
+    // "TCP bind" (bhash): CALLER numentries = ehash_mask + 1
+    // (tcp.c:3779), bucketsize 32, high 64K.
+    let (b_l2, b_size) =
+        mb43f_hash_common(nr_kernel_pages, nr_all_pages, 32, ehash_mask + 1, 0, 64 * 1024);
+    mb43f_hash_line(b"TCP bind", b_l2, b_size);
+    let bhash_size = 1u64 << b_l2; // tcp.c:5389 — 1U << (the shift out)
+
+    // tcp.c:5414 "Hash tables configured (established %u bind %u)".
+    record(|co| {
+        co.bytes(b"TCP: Hash tables configured (established ");
+        co.dec_width(ehash_mask + 1, 0); // %u
+        co.bytes(b" bind ");
+        co.dec_width(bhash_size, 0); // %u
+        co.bytes(b")");
+    });
+
+    // udp_init -> udp_table_init "UDP" (udp.c:3705-3720).
+    let (u_l2, u_size) =
+        mb43f_hash_sizing(nr_kernel_pages, nr_all_pages, 64, 21, 256, 65536);
+    mb43f_hash_line(b"UDP", u_l2, u_size);
+
+    // af_unix_init's sock_register print (socket.c:3352) —
+    // ANNOUNCEMENT MODEL (the PF_UNIX family slot registered; no
+    // unix socket implementation follows here — design §24).
+    record(|co| {
+        co.bytes(b"NET: Registered PF_UNIX/PF_LOCAL protocol family");
+    });
+}
+
 /// lib/string_helpers.c string_get_size(size, 1, STRING_UNITS_2)
 /// mirror (Napier's algorithm, :55-135): returns the formatted
 /// length into `buf` (e.g. "2.00 MiB"). blk_size == 1.
@@ -10389,6 +10611,15 @@ fn mb5c_memory_accounting(zp: usize) {
         // crate registration model), and the inet_init PF_INET
         // registration; design boot-mid-window-slice.md §23).
         mb42f_pnp_resource_window(zp);
+
+        // --- M-B.43-F: the net-hashes window (golden L265-L272 — the
+        // tail of inet_init + the af_unix slot: IP idents / listen
+        // portaddr / Table-perturb / TCP established / TCP bind /
+        // Hash tables configured / UDP, all sized by the pinned
+        // alloc_large_system_hash model over the mb14 nr_kernel_pages
+        // snapshot, then the PF_UNIX announcement; design
+        // boot-mid-window-slice.md §24).
+        mb43f_net_hashes_window(hash_nr_kernel_pages, hash_nr_all_pages, zp);
 
         // --- M-B.16b: the post-Memory: head cache window (design
         // §3.19): ptlock_cache_init + the pgtable/debug no-op records.
