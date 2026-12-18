@@ -71,3 +71,32 @@ fn register_jiffies_full_identity() {
     assert_eq!(cs.max_cycles, 0xffff_ffff);
     assert_eq!(cs.max_idle_ns, 1_911_260_446_275_000);
 }
+
+#[test]
+fn calc_mult_shift() {
+    // clocksource.c:61-90 — hand-traced legs: (10^8 -> 10^9, maxsec 42):
+    // sftacc = 32 ((42*10^8)>>32 == 0); round(10^9<<28/10^8) =
+    // 2684354560 < 2^32 (sft 29: 5368709120 >= 2^32) -> break at 28.
+    assert_eq!(clocks_calc_mult_shift(100_000_000, 1_000_000_000, 42), (2_684_354_560, 28));
+    // (10^7, maxsec 429): (429*10^7)>>32 == 0 -> sftacc 32; break at 25.
+    assert_eq!(clocks_calc_mult_shift(10_000_000, 1_000_000_000, 429), (3_355_443_200, 25));
+    // sftacc leg engaged: maxsec*from >= 2^32 (3600*10^7 = 3.6e10 ->
+    // tmp 8 -> 4 >> steps -> sftacc 28); round(10^9<<s/10^7) < 2^28:
+    // 100*2^21 = 209715200 (s=21), 100*2^22 = 419430400 >= 2^28 -> sft 21.
+    assert_eq!(clocks_calc_mult_shift(10_000_000, 1_000_000_000, 3600), (209_715_200, 21));
+}
+
+#[test]
+fn register_hpet_golden() {
+    // The M-B.29 golden pins (reference-*.boot.log L119, all four
+    // goldens): freq = FSEC_PER_SEC(10^15)/HPET_PERIOD(10^7 fs, the
+    // QEMU HPET_CLK_PERIOD 10ns pin) = 100 MHz.
+    assert_eq!(1_000_000_000_000_000u64 / 10_000_000, 100_000_000);
+    let cs = register_hpet_clocksource(100_000_000);
+    assert_eq!(cs.mask, 0xffff_ffff);
+    assert_eq!(cs.mult, 2_684_354_560);
+    assert_eq!(cs.shift, 28);
+    assert_eq!(cs.maxadj, 295_279_001);
+    assert_eq!(cs.max_cycles, 0xffff_ffff);
+    assert_eq!(cs.max_idle_ns, 19_112_604_467);
+}

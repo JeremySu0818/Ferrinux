@@ -93,6 +93,109 @@ pub const fn clocks_calc_max_nsecs(
     (max_nsecs, max_cycles)
 }
 
+/// The `(mult, shift)` pair of `clocks_calc_mult_shift()`
+/// (clocksource.c:61-90): the `sftacc` conversion-range limit
+/// (`tmp = (maxsec*from)>>32`, then `>>=1` down to 0) and the
+/// sft=32..1 loop taking the first `round(to<<sft / from)` that fits
+/// under `1<<sftacc`. The C loop-exhausts edge (no break down to
+/// sft=1, leaving `shift = 0` with the sft=1 mult) is mirrored.
+pub const fn clocks_calc_mult_shift(from: u32, to: u32, maxsec: u32) -> (u32, u32) {
+    // tmp = ((u64)maxsec * from) >> 32; while (tmp) { tmp >>= 1; sftacc--; }
+    let mut tmp = (maxsec as u64 * from as u64) >> 32;
+    let mut sftacc: u32 = 32;
+    while tmp != 0 {
+        tmp >>= 1;
+        sftacc -= 1;
+    }
+    // for (sft = 32; sft > 0; sft--) { tmp = (to << sft) + from/2; do_div(tmp, from); if ((tmp >> sftacc) == 0) break; }
+    let mut sft: u32 = 32;
+    let mut result: u64;
+    loop {
+        result = ((to as u64) << sft) + (from as u64) / 2;
+        result /= from as u64;
+        if (result >> sftacc) == 0 {
+            break;
+        }
+        if sft == 1 {
+            // The C loop exits with sft == 0 (the decrement fails the
+            // sft > 0 condition); *mult keeps the sft=1 result.
+            sft = 0;
+            break;
+        }
+        sft -= 1;
+    }
+    (result as u32, sft)
+}
+
+/// The registration-initialized identity of a FREQ-REGISTERED
+/// clocksource (the `clocksource_register_hz` path): the static
+/// after `__clocksource_register_scale(cs, 1, freq)` →
+/// `__clocksource_update_freq_scale` freq!=0 leg
+/// (clocksource.c:1226-1281) → `clocksource_update_max_deferment`
+/// (:1069-1073). The M-B.29 consumer is the hpet registration
+/// (arch/x86/kernel/hpet.c:1085, static :852-857).
+pub struct HpetClocksource {
+    /// `.mask = CLOCKSOURCE_MASK(32)` (hpet.c:45,856).
+    pub mask: u64,
+    /// `cs->mult` from `clocks_calc_mult_shift` (below).
+    pub mult: u32,
+    /// `cs->shift` from `clocks_calc_mult_shift` (below).
+    pub shift: u32,
+    /// `cs->maxadj = clocksource_max_adjustment(cs)` (:1263).
+    pub maxadj: u32,
+    /// `cs->max_cycles` from `clocks_calc_max_nsecs` (:1071).
+    pub max_cycles: u64,
+    /// `cs->max_idle_ns` (:1071-1073).
+    pub max_idle_ns: u64,
+}
+
+/// The `clocksource_register_hz(&clocksource_hpet, hpet_freq)` flow
+/// at a given counter frequency (`hpet_enable`, hpet.c:1015-1021:
+/// `hpet_freq = FSEC_PER_SEC / HPET_PERIOD` from the capability
+/// register). Mirrors `__clocksource_update_freq_scale(cs, 1, freq)`:
+/// the `sec` wrap-time derivation with the `sec > 600 && mask >
+/// UINT_MAX` clamp, `clocks_calc_mult_shift(freq, NSEC_PER_SEC,
+/// sec)`, the `maxadj` overflow while-loop (:1264-1270, u32 wrap
+/// arithmetic) and `clocks_calc_max_nsecs` (:1034-1061 — the SAME
+/// verified leg as the jiffies registration).
+pub const fn register_hpet_clocksource(freq_hz: u64) -> HpetClocksource {
+    let mask = clocksource_mask(32); // hpet.c:856
+    // sec = cs->mask; do_div(sec, freq); do_div(sec, scale=1);
+    let mut sec = mask / freq_hz; // :1244-1246
+    if sec == 0 {
+        sec = 1; // :1247-1248
+    } else if sec > 600 && mask > u32::MAX as u64 {
+        // :1249-1251 — mask == UINT_MAX fails the `>` test at 32-bit
+        // masks (the exact C comparison preserved).
+        sec = 600;
+    }
+    let (mut mult, mut shift) = clocks_calc_mult_shift(
+        freq_hz as u32,
+        NSEC_PER_SEC as u32,
+        sec as u32, // clocks_calc_mult_shift(&cs->mult, &cs->shift, freq, NSEC_PER_SEC/scale, sec*scale) :1253-1254
+    );
+    let mut maxadj = clocksource_max_adjustment(mult); // :1263
+    // :1264-1270 — the u32-wrap overflow loop (freq != 0 here).
+    while mult.wrapping_add(maxadj) < mult || mult.wrapping_sub(maxadj) > mult {
+        mult >>= 1;
+        shift -= 1;
+        maxadj = clocksource_max_adjustment(mult);
+    }
+    // clocksource_update_max_deferment (:1069-1073):
+    // clocks_calc_max_nsecs(mult, shift, maxadj, cs->mask, &cs->max_cycles).
+    // (The C `freq &&` conjunct is constant-true here — freq != 0 on
+    // this registration leg by the caller's construction.)
+    let (max_idle_ns, max_cycles) = clocks_calc_max_nsecs(mult, shift, maxadj, mask);
+    HpetClocksource {
+        mask,
+        mult,
+        shift,
+        maxadj,
+        max_cycles,
+        max_idle_ns,
+    }
+}
+
 /// The registration-initialized identity of the jiffies clocksource:
 /// the `clocksource_jiffies` static (jiffies.c:32-40 — name/read/rating
 /// legs produce no output) after `__clocksource_register` →

@@ -3566,6 +3566,184 @@ fn mb28_setup_percpu_announce() {
     }
 }
 
+/// Signed-decimal leg for the M-B.29 `..TIMER:` line (`%d` fields):
+/// "-" + magnitude for negatives, plain `%u`-style digits otherwise
+/// (the kernel's number() sign handling, lib/vsprintf.c).
+fn console_signed(co: &mut ConsoleOut, v: i64) {
+    if v < 0 {
+        co.byte(b'-');
+        co.dec_width((-v) as u64, 0);
+    } else {
+        co.dec_width(v as u64, 0);
+    }
+}
+
+/// M-B.29 boundary sentinel (design §10 B-29-1/2/3/4 — an
+/// `acpi=off`/`acpi_noirq` boot token disables the ACPI
+/// subsystem/routing, `hpet=disable`/`nohpet` takes the "no HPET" leg
+/// (L119/L121 ABSENT), `noapic`/`nolapic` switches the APIC to
+/// PIC/virtual-wire mode (different L120/L121 legs), the pinned HPET
+/// period falls outside the hpet_enable sane-range check, or the
+/// golden-derived constants drift — all OUT OF MODEL; never emitted
+/// on the golden path).
+fn panic_model_apic_hpet_window() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: ACPI/HPET/APIC window out of model");
+    });
+    halt_forever()
+}
+
+/// M-B.29: the ACPI/HPET/APIC window (golden L118-L121; design
+/// docs/design/boot-mid-window-slice.md §10). Position: after the
+/// M-B.25 console pair, before the M-B.26 window (golden order = real
+/// order: acpi_early_init (L118) < time_init → hpet_enable (L119) <
+/// init_IRQ → apic_intr_mode_init (L120) → setup_IO_APIC →
+/// check_timer (L121) < the pid/vfs announce legs (L131+)).
+fn mb29_apic_hpet_window(zp: usize) {
+    // The runtime command line (the mb25/mb26/mb27 accessor pattern).
+    let clp = unsafe {
+        rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+    };
+    let mut clbuf = [0u8; COMMAND_LINE_SIZE];
+    let mut clen = 0usize;
+    if clp != 0 {
+        while clen < COMMAND_LINE_SIZE {
+            let c = unsafe { rd8(clp as usize + clen) };
+            if c == 0 {
+                break;
+            }
+            clbuf[clen] = c;
+            clen += 1;
+        }
+    }
+    let cmdline = &clbuf[..clen];
+    // Token-start prefix scan (the mb27 pattern) — B-29-1/2/3: any of
+    // these disables or reroutes one of the four legs.
+    const GATE_TOKENS: [&[u8]; 6] = [
+        b"acpi=off",
+        b"acpi_noirq",
+        b"hpet=disable",
+        b"nohpet",
+        b"noapic",
+        b"nolapic",
+    ];
+    for tok in GATE_TOKENS {
+        let mut i = 0;
+        while i + tok.len() <= cmdline.len() {
+            let at_token_start = i == 0 || cmdline[i - 1] == b' ';
+            if at_token_start && &cmdline[i..i + tok.len()] == tok {
+                panic_model_apic_hpet_window();
+            }
+            i += 1;
+        }
+    }
+
+    // --- L118: acpi_early_init (drivers/acpi/bus.c:1266-1272; pr_fmt
+    // "ACPI: " :8; the !acpi_disabled leg — the pinned VM's ACPI
+    // tables). %08x of ACPI_CA_VERSION (include/acpi/acpixf.h:15 —
+    // this baseline's ACPICA snapshot).
+    const ACPI_CA_VERSION: u64 = 0x2026_0408;
+    record(|co| {
+        co.bytes(b"ACPI: Core revision ");
+        co.hex(ACPI_CA_VERSION, 8); // %08x
+    });
+
+    // --- L119: hpet_enable (arch/x86/kernel/hpet.c:1015-1021 sane
+    // range + freq derivation, :1085 clocksource_register_hz) →
+    // __clocksource_update_freq_scale freq!=0 leg (rust/clocksource —
+    // the same verified clocks_calc_max_nsecs core as the L115
+    // jiffies triple). PLATFORM PIN: the QEMU HPET capability period
+    // = 10 ns = 10^7 fs (hw/timer/hpet.c HPET_CLK_PERIOD) → a 100 MHz
+    // counter.
+    const FSEC_PER_SEC: u64 = 1_000_000_000_000_000; // include/vdso/time64.h:13
+    const HPET_PERIOD_FS: u64 = 10_000_000; // the QEMU capability pin
+    const HPET_MIN_PERIOD: u64 = 100_000; // asm/hpet.h:62
+    const HPET_MAX_PERIOD: u64 = 100_000_000; // asm/hpet.h:57
+    if HPET_PERIOD_FS < HPET_MIN_PERIOD || HPET_PERIOD_FS > HPET_MAX_PERIOD {
+        // hpet_enable bails -> no hpet clocksource/clockevent: L119
+        // ABSENT and check_timer's !global_clock_event gate drops
+        // L121 — the "no HPET" leg is out of model (B-29-2/4).
+        panic_model_apic_hpet_window();
+    }
+    let hpet_freq = FSEC_PER_SEC / HPET_PERIOD_FS; // :1019-1021 = 100 MHz
+    let cs = clocksource::register_hpet_clocksource(hpet_freq);
+    record(|co| {
+        // clocksource.c:1280-1281 (pr_fmt KBUILD_MODNAME): "%s: mask:
+        // 0x%llx max_cycles: 0x%llx, max_idle_ns: %lld ns".
+        co.bytes(b"clocksource: hpet: mask: 0x");
+        let mut nd = 1usize; // %llx — minimal significant digits
+        let mut x = cs.mask >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(cs.mask, nd);
+        co.bytes(b" max_cycles: 0x");
+        let mut nd = 1usize;
+        let mut x = cs.max_cycles >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(cs.max_cycles, nd);
+        co.bytes(b", max_idle_ns: ");
+        co.dec_width(cs.max_idle_ns, 0);
+        co.bytes(b" ns");
+    });
+
+    // --- L120: apic_intr_mode_init APIC_SYMMETRIC_IO
+    // (arch/x86/kernel/apic/apic.c:1381; no pr_fmt in the file — the
+    // string is literal). The pinned q35 + ACPI VM selects symmetric
+    // I/O mode (ACPI-configured, !disable_apic, no pic_mode).
+    record(|co| {
+        co.bytes(b"APIC: Switch to symmetric I/O mode setup");
+    });
+
+    // --- L121: check_timer (io_apic.c:2085, from setup_IO_APIC
+    // :2291-2292 under nr_legacy_irqs(); gated on the global_clock_event
+    // the L119 leg installs). vector = the boot legacy assignment
+    // ISA_IRQ_VECTOR(0) (asm/irq_vectors.h:36,44; irqinit.c:80-88,
+    // vector.c:526); pin1/apic1 = the QEMU q35 MADT ISA-IRQ0 → GSI 2
+    // override read by find_isa_irq_pin/find_isa_irq_apic
+    // (io_apic.c:635-663, ioapic 0 gsi_base 0); apic2/pin2 =
+    // ioapic_i8259 { -1, -1 } (io_apic.c:1270 — set only by an
+    // mp_ExtINT source, absent from the QEMU MADT). pin1 != -1 (the
+    // ExtINT-fallback/panic legs B-29-4 stay unreachable).
+    const FIRST_EXTERNAL_VECTOR: u64 = 0x20; // irq_vectors.h:36
+    let vector = (FIRST_EXTERNAL_VECTOR + 16) & !15; // ISA_IRQ_VECTOR(0) :44 (irq=0)
+    let (apic1, pin1, apic2, pin2) = (0i64, 2i64, -1i64, -1i64); // MADT pins
+    record(|co| {
+        co.bytes(b"..TIMER: vector=0x");
+        const HEXU: &[u8; 16] = b"0123456789ABCDEF"; // %02X
+        co.byte(HEXU[((vector >> 4) & 0xf) as usize]);
+        co.byte(HEXU[(vector & 0xf) as usize]);
+        co.bytes(b" apic1=");
+        console_signed(co, apic1); // %d
+        co.bytes(b" pin1=");
+        console_signed(co, pin1);
+        co.bytes(b" apic2=");
+        console_signed(co, apic2);
+        co.bytes(b" pin2=");
+        console_signed(co, pin2);
+    });
+
+    // The boot verification pass (silent on success): the derived
+    // values vs the golden-recorded constants (§10; drift = panic).
+    if ACPI_CA_VERSION != 0x2026_0408
+        || hpet_freq != 100_000_000
+        || cs.mult != 2_684_354_560
+        || cs.shift != 28
+        || cs.maxadj != 295_279_001
+        || cs.mask != 0xffff_ffff
+        || cs.max_cycles != 0xffff_ffff
+        || cs.max_idle_ns != 19_112_604_467
+        || vector != 0x30
+        || (apic1, pin1, apic2, pin2) != (0, 2, -1, -1)
+    {
+        panic_model_apic_hpet_window();
+    }
+}
+
 /// M-B.27: the command-line echo + printk log-buffer window (golden
 /// L95-L96; design docs/design/boot-mid-window-slice.md §8). Position:
 /// after the per-cpu setup (L93-94 stay deferred — §8 note), before
@@ -4434,6 +4612,13 @@ fn mb5c_memory_accounting(zp: usize) {
         // L116/117 < L131-137 < L141/142 < Memory: L152. Flag-gated;
         // fail-loud sentinels.
         mb25_console_announce(zp);
+
+        // --- M-B.29: the ACPI/HPET/APIC window (golden L118-121 —
+        // acpi_early_init / hpet clocksource registration (the
+        // rust/clocksource freq-leg extension) / apic_intr_mode_init /
+        // check_timer; design boot-mid-window-slice.md §10). Golden
+        // order: after the mb25 console pair, before the mb26 window.
+        mb29_apic_hpet_window(zp);
 
         // --- M-B.26: the pid/security/vfs window (golden L131-137 —
         // pid_idr_init / selinux_init / dquot_cache_init / mnt_init

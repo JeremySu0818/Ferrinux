@@ -2987,6 +2987,40 @@
     slice; L138-140 + L143-151 = smp bringup + perf + timer-migration
     slice (secondary CPU bringup incl. the out-of-order ts
     calibrate_delay_direct lines L147-149).
+    **M-B.29 (the ACPI/HPET/APIC window) LANDED 2026-12-18**: golden
+    L118-L121 emitted by mb29_apic_hpet_window (flag-gated, after the
+    mb25 console pair, before mb26 — golden order = real init order).
+    L118: %08x ACPI_CA_VERSION 0x20260408 (acpixf.h:15; bus.c:1272).
+    L119: CORRECTION to the M-B.28 NEXT note — the QEMU HPET pin is
+    100 MHz (capability period 10^7 fs, hw/timer/hpet.c
+    HPET_CLK_PERIOD 10 ns), NOT 10 MHz: sec 42 → clocks_calc_mult_shift
+    (mirror added to rust/clocksource, 3 hand-traced legs) → mult
+    2684354560 shift 28, maxadj 295279001, max_cycles = mask, the
+    verified clocks_calc_max_nsecs leg → 19112604467 (exact). L120:
+    literal APIC_SYMMETRIC_IO string (apic.c:1381). L121:
+    ISA_IRQ_VECTOR(0) 0x30 (irq_vectors.h:44; irqinit.c:80-88,
+    vector.c:526) + MADT pins apic1=0 pin1=2 (q35 ISA-IRQ0→GSI2
+    override; find_isa_irq_pin io_apic.c:635) + ioapic_i8259 {-1,-1}
+    (io_apic.c:1270; no mp_ExtINT source). Gates B-29-1..4: cmdline
+    tokens acpi=off/acpi_noirq/hpet=disable/nohpet/noapic/nolapic +
+    HPET period sane range → fail loud. check_rcu_window.py anchors
+    +4 → 27-line sequence (golden-vs-golden rcu_window "self-test" is
+    inherently FAIL — golden window carries the 21 unmodeled lines;
+    documented). Boot matrix x8 (image 0f1cc005) **20/20 DIFF-PASS**;
+    workspace green (+2 clocksource tests), clippy baseline 8. Design
+    §10. Evidence docs/evidence/mb29-acpi-hpet-apic-20261218/.
+    NEXT (in-window order): L122-123 stay DEFERRED (TSC-frequency
+    source derivation first — the tsc-early triple + BogoMIPS/lpj
+    both key on tsc_khz); **M-B.30 candidate = L124-L130 the CPUID
+    slice** (L124-125 "Last level iTLB/dTLB entries" —
+    print_cpu_info/get_tlb_states arch/x86/kernel/cpu/common.c:910/
+    :913, decode CPUID 0x80000005/0x80000006 AT RUNTIME like the
+    baseline — no pasted 512/255/127; L126 mitigations line =
+    spectre_v2/meltdown feature-flag decode; L127-130 the mitigation
+    detail + FXSAVE lines); then L138-140 smpboot CPU0 (CPUID family/
+    model/stepping + brand string 0x80000002-4 — runtime CPUID,
+    "AMD QEMU Virtual CPU version 2.5+ (family: 0xf, model: 0x6b,
+    stepping: 0x1)") + Performance Events line; then L143-151.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

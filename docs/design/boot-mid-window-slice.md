@@ -475,3 +475,110 @@ sides. BOUNDARY B-28-1: the embedded-allocator leg + the L94 "percpu:
 Embedded 53 pages/cpu s176920 ..." line — stays the §8 image-specific
 deferral (the static per-cpu area of THIS image differs; the mb18f3
 chunk geometry is ours).
+
+## 10. M-B.29 addendum — the ACPI/HPET/APIC window (golden L118-L121)
+
+Landed with this design (payload `mb29_apic_hpet_window`, golden order:
+after the M-B.25 console pair (L116-117), before the M-B.26
+pid/security/vfs window (L131-137); the four lines sit INSIDE the
+SLUB→Memory window — `check_rcu_window.py` is extended with four new
+anchors (the modeled sequence grows 23 → 27 lines). The four lines are
+byte-identical across all four goldens (verified; timestamps are the
+nonzero region — the rcu-window content checker is the detector, the
+compare_boot strict region never reaches L118+).
+
+### L118 — "ACPI: Core revision 20260408"
+
+`acpi_early_init` (drivers/acpi/bus.c:1266-1272, pr_fmt "ACPI: " :8):
+`pr_info("Core revision %08x\n", ACPI_CA_VERSION)`;
+`ACPI_CA_VERSION = 0x20260408` (include/acpi/acpixf.h:15, the ACPICA
+snapshot date of this baseline). Gate: `!acpi_disabled` — the pinned
+VM exposes the QEMU-generated ACPI tables (CONFIG_ACPI=y); boundary
+B-29-1: an `acpi=off`/`acpi_noirq` boot token disables the
+subsystem/routing and drops or changes these lines — OUT OF MODEL,
+fail loud.
+
+### L119 — "clocksource: hpet: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604467 ns"
+
+`hpet_enable` (arch/x86/kernel/hpet.c): `hpet_period =
+hpet_readl(HPET_PERIOD)` (:1015) — the capability register; sane-range
+check against `HPET_MIN_PERIOD` 100000 / `HPET_MAX_PERIOD` 100000000
+(arch/x86/include/asm/hpet.h:57,62); `freq = FSEC_PER_SEC; do_div(freq,
+hpet_period)` (FSEC_PER_SEC 10^15, include/vdso/time64.h:13);
+`clocksource_register_hz(&clocksource_hpet, (u32)hpet_freq)` (:1085);
+the static (hpet.c:852-857): .name "hpet", `.mask =
+HPET_MASK = CLOCKSOURCE_MASK(32)` (:45, :856). PLATFORM PIN: the QEMU
+HPET advertises `HPET_CLK_PERIOD` 10 ns → HPET_PERIOD = 10_000_000 fs
+(hw/timer/hpet.c) → hpet_freq = 10^15/10^7 = 100 MHz.
+
+Registration leg `__clocksource_update_freq_scale(cs, scale=1,
+freq)` (kernel/time/clocksource.c:1226-1281 — the freq!=0 branch,
+mirrored by `clocksource::register_hpet_clocksource`):
+- `sec = cs->mask; do_div(sec, freq); do_div(sec, scale)` =
+  0xffffffff/10^8 = 42; the `sec > 600 && mask > UINT_MAX` clamp NOT
+  taken (mask == UINT_MAX boundary value 4294967295 > UINT_MAX is
+  FALSE — mask EQUALS UINT_MAX);
+- `clocks_calc_mult_shift(&mult, &shift, freq, NSEC_PER_SEC, sec*1)`
+  (clocksource.c:61-90): `sftacc`: (42×10^8)>>32 = 0 → sftacc = 32;
+  the sft=32..1 loop breaks at the first sft with
+  `round(10^9<<sft/10^8) < 2^32`: **mult = 2684354560, shift = 28**;
+- `maxadj = mult*11/100` = **295279001** (clocksource_max_adjustment
+  :1009-1017); the overflow while-loop (:1264-1270, u32 wrap) NOT
+  taken;
+- `clocksource_update_max_deferment` → `clocks_calc_max_nsecs`
+  (:1034-1061, the SAME verified leg as the jiffies triple):
+  `max_cycles = min(ULLONG_MAX/(mult+maxadj), mask)` = **0xffffffff**
+  (the bound 6190948415 > mask); `max_idle_ns =
+  ((0xffffffff×(mult−maxadj))>>28)>>1` = **19112604467**;
+- the print `pr_info("%s: mask: 0x%llx max_cycles: 0x%llx,
+  max_idle_ns: %lld ns\n", ...)` (:1280-1281).
+Boundary B-29-2: `hpet=disable`/`nohpet` boot tokens or an out-of-range
+period take the "no HPET" leg (the line is ABSENT) — fail loud; the
+sec>600 clamp leg is unreachable at the pinned period (the model would
+change max_idle_ns derivation — the crate implements the clamp leg
+faithfully regardless).
+
+### L120 — "APIC: Switch to symmetric I/O mode setup"
+
+`apic_intr_mode_init` (arch/x86/kernel/apic/apic.c:1381, the
+APIC_SYMMETRIC_IO case; NO pr_fmt in the file — the string is literal,
+"APIC: " included). `apic_intr_mode` selects SYMMETRIC_IO on this
+baseline: ACPI-configured + `!disable_apic` + legacy PIC not selected
+(the pinned q35 VM with CONFIG_X86_LOCAL_APIC/IO_APIC). Boundaries
+B-29-3: `noapic`/`nolapic` boot tokens → APIC_PIC / virtual-wire legs
+print DIFFERENT lines — fail loud.
+
+### L121 — "..TIMER: vector=0x30 apic1=0 pin1=2 apic2=-1 pin2=-1"
+
+`check_timer` (io_apic.c:2049+, print :2085, called from
+`setup_IO_APIC` when `nr_legacy_irqs()` — io_apic.c:2291-2292; gated
+on `global_clock_event` — set by the HPET legacy clockevent
+registered in the L119 leg, so the same platform pin gates both):
+- `cfg->vector` for irq 0: the boot-time legacy assignment
+  `ISA_IRQ_VECTOR(0)` (arch/x86/include/asm/irq_vectors.h:44 —
+  `((FIRST_EXTERNAL_VECTOR(0x20)+16) & ~15) + 0` = **0x30**;
+  irqinit.c:80-88 pre-assigns 0..15, vector.c:526
+  `vector_configure_legacy` pins legacy irqs); print leg `%02X`
+  uppercase;
+- `pin1 = find_isa_irq_pin(0, mp_INT)` / `apic1 =
+  find_isa_irq_apic(0, mp_INT)` (io_apic.c:635-647/:649-663 — the
+  mp_irqs scan): the QEMU q35 MADT interrupt-source-override
+  ISA-IRQ0 → GSI 2 (mp_INT, ioapic 0 gsi_base 0) → pin1 = **2**,
+  apic1 = **0** (platform pin; the same MADT the acpi table path
+  feeds);
+- `pin2 = ioapic_i8259.pin` / `apic2 = ioapic_i8259.apic`: static
+  `= { -1, -1 }` (io_apic.c:1270), set ONLY for an mp_ExtINT entry
+  (:1291-1292) — the QEMU MADT has NO ExtINT source → **-1/-1**.
+Boundary B-29-4: pin1 == -1 engages the ExtINT-fallback legs (and
+`panic_if_irq_remap`) — unreachable at the pinned MADT; a
+`global_clock_event == NULL` boot (no HPET) drops the line — both OUT
+OF MODEL, fail loud.
+
+### Checker extension
+
+`check_rcu_window.py` anchors grow the four take-1 anchors (between
+the `printk: console [` and `pid_max: default:` anchors):
+`ACPI: Core revision `, `clocksource: hpet: `, `APIC: Switch to
+symmetric I/O mode setup`, `..TIMER: vector=` — the assembled golden
+sequence is now 12 (mid) + 11 (existing anchors) + 4 (new) = 27 lines,
+byte-compared against the replacement SLUB→Memory window.
