@@ -708,6 +708,58 @@ def main():
         else:
             log("[11] HPET id/base line byte-identical")
 
+    # [12] the M-B.42-F pnp resource window (design §23): golden from
+    # the system-device claim line "acpi PNP0C01:00: Reserved [mem
+    # ..." through "NET: Registered PF_INET protocol family" (6 lines,
+    # byte-identical across all four goldens: claim, pnp init, the
+    # single MADT-override IRQ line, pnp found-count, the acpi_pm
+    # clocksource registration line, the PF_INET announcement); the
+    # replacement side: same anchors (minus FERRINUX markers). The
+    # claim identity/window, the found-count over the 251-id table
+    # match, the override check (mp table synthesized from the live
+    # MADT) and the acpi_pm mult/shift/max_* values are LIVE in
+    # mb42f_pnp_resource_window.
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        def pnp_start(g):
+            return [i for i, m in enumerate(g)
+                    if m.startswith(b"acpi PNP0C01:00: Reserved [mem ")]
+
+        g12 = pnp_start(golden)
+        r12 = pnp_start(repl)
+        g12e = [i for i, m in enumerate(golden)
+                if m == b"NET: Registered PF_INET protocol family"]
+        r12e = [i for i, m in enumerate(repl)
+                if m == b"NET: Registered PF_INET protocol family"]
+        if not g12 or not r12 or not g12e or g12e[0] < g12[0] \
+                or not r12e or r12e[0] < r12[0]:
+            fails.append(
+                f"[12] anchors: golden {g12[:1]}/{g12e[:1]}, "
+                f"replacement {r12[:1]}/{r12e[:1]}"
+            )
+        else:
+            g12_window = golden[g12[0]:g12e[0] + 1]
+            r12_window = [
+                m for m in repl[r12[0]:r12e[0] + 1]
+                if not m.startswith(b"FERRINUX")
+            ]
+            if len(r12_window) != len(g12_window):
+                fails.append(
+                    f"[12] replacement window {len(r12_window)} lines, "
+                    f"golden {len(g12_window)}"
+                )
+            else:
+                mism12 = 0
+                for i in range(len(g12_window)):
+                    if g12_window[i] != r12_window[i]:
+                        mism12 += 1
+                        fails.append(
+                            f"[12] line {i}: golden {g12_window[i]!r} "
+                            f"!= replacement {r12_window[i]!r}"
+                        )
+                if mism12 == 0:
+                    log(f"[12] all {len(g12_window)} pnp-window "
+                        f"messages byte-identical")
+
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"
     for f_ in fails:
         log("FAIL " + f_)

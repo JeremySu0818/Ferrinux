@@ -3525,22 +3525,47 @@
      cluster) + [11] (L66 one-liner). Boot matrix x8 (image 80ef80e0)
      **20/20 DIFF-PASS**, [10]/[11] 4/4 on all four VMs; workspace
      green (75 suites), kernel clippy 8. Design S22. Evidence docs/
-     evidence/mb41f-hpet-20261218/. NEXT: **M-B.42-F = the PnP
-     resource window (golden L259-L264: "acpi PNP0C01:00: Reserved
-     [mem 0xb0000000-0xbfffffff]", "pnp: PnP ACPI init", "ACPI: IRQ 4
-     override to edge(!), high(!)", "pnp: PnP ACPI: found 4 devices",
-     "clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff,
-     max_idle_ns: 2085701024 ns", "NET: Registered PF_INET protocol
-     family" - producers acpi_reserve_motherboard_resources5,
-     pnpacpi_init5 (D28D0000:00 + PNP0C01/PNP0C02/PNP0B00/PNP0C01
-     device scan - LIVE PNP0C02 resource walks from the DSDT are
-     feasible via the MB36F namespace), init_acpi_pm_clocksource5
-     (acpi PM blk via FACP, LIVE port reads + the clocksource rating
-     arithmetic already in rust/clocksource) and inet_init5 - pin
-     each line to its table slot, re-derive the 4-golden stability
-     span, and NOTE the still-open L65/L67 gaps ("ACPI: Using ACPI
-     (MADT)", "CPU topo:") as candidates for a follow-up gap-closure
-     unit before starting.**
+     evidence/mb41f-hpet-20261218/. **M-B.42-F (pnp resource window)
+     LANDED 2026-12-18**: golden L259-L264 (6 lines: system-device
+     claim / pnp init / the single MADT-override IRQ line / found-
+     count / acpi_pm clocksource / PF_INET). Four fs_initcall legs
+     (level-5 BASE): acpi_reserve_motherboard_resources - claim line
+     from the LIVE DRAC._CRS over a LIVE-busy iomem model (PCI0._CRS
+     MEM windows + IOAPIC/HPET regions; e820 non-BUSY per
+     e820.c:1137-1146; DRAC lands in the 0xafffffff/0xc0000000
+     window gap - no "Could not reserve"); pnpacpi_init - the pinned
+     251-entry drivers/acpi/acpi_pnp.c table vs LIVE _HID/_CID
+     (acpi_ex_eisa_id_to_string decode + matching_id 'X'-wildcard
+     semantics) -> KBD/MOU/LPT1/COM1 found 4; the override line via
+     acpi_dev_get_irqresource (resource.c:763-798) over an mp table
+     SYNTHESIZED from the LIVE MADT (OVRs file order, SCI=FADT+0x2E=9
+     via acpi_sci_ioapic_setup, legacy identity fill) + LIVE IOAPIC
+     pin reads (wr32 select/rd32) + COM1 _CRS 0x18 level/low vs
+     table edge/high + Zen-gate false (qemu64); init_acpi_pm_clock-
+     source - three LIVE inl(0x608)&0xffffff reads + both abort
+     paths sentinel-routed + clocksource-crate
+     register_acpi_pm_clocksource(3579545) math (new golden-pin
+     test). NET PF_INET = ANNOUNCEMENT MODEL (socket layer OPEN).
+     Sentinel B-42-1 (9 cmdline tokens; OVR src>=16/reserved-flag-2;
+     gsi coverage/gsi_base/IOAPIC-count/sci>=16; Method or
+     undecodable _HID/_CID/_STA/_CRS, Pkg _CID; ExtSysSpace/unknown
+     descriptors; IO>=0x100/IRQ legs on claim devices; reduced
+     FADT; pmtmr 0/>0xffff; PM-timer inconsistency). Checker NEW
+     [12]; boot matrix x8 (image 2faa6e8c) **20/20 DIFF-PASS**,
+     window BYTE-EXACT x4, [12] 4/4 on all four VMs; workspace
+     green (74 suites/544, +1 test), kernel clippy 8. Design S23.
+     Evidence docs/evidence/mb42f-pnp-20261218/. NEXT: **M-B.43-F =
+     the net-hashes window (golden L265+ "IP idents hash table
+     entries: 32768 (order: 6, ...)" through "NET: Registered
+     PF_UNIX/PF_LOCAL protocol family" - producers inet_init's
+     tcp_init/udp_init + af_unix; THE FIRST MEMORY-SIZE-VARIABLE
+     window: hash sizes derive from totalram_pages - re-derive the
+     4-golden values per VM and pin the threshold_order/cachefeed/
+     lockshift formulas from net/ipv4/tcp.c + udp_impl + the
+     tcp_hashinfo/udp_table allocs before starting; PF_UNIX/PF_INET
+     lines stay ANNOUNCEMENT MODELS) and the still-open L65/L67 gaps
+     ("ACPI: Using ACPI (MADT)", "CPU topo:") as candidates for a
+     follow-up gap-closure unit.**
   Phase 3.2 (decision recorded).
 - **2026-12-18 — SOURCE-TREE ALIGNMENT MIGRATION (mandatory architectural
   correction, AGENTS.md "Source architecture (permanent)") — DONE, gates
@@ -3589,7 +3614,11 @@
   corr-gate/; correction record: docs/design/source-tree-alignment.md
   "Correction 2026-12-18b". Uncommitted functional work (clocksource
   acpi_pm +58/+17) deliberately excluded from the migration commit —
-  lands with M-B.42-F. M-B.42-F implementation resumes same turn.
+  lands with M-B.42-F. **M-B.42-F LANDED 2026-12-18** (same day, on
+  top of `89bccf5`): golden L259-L264 byte-exact x4, matrix 20/20,
+  checker [12], design S23, evidence mb42f-pnp-20261218 — see the
+  work-log entry for the full record. NEXT: M-B.43-F (net-hashes
+  window, golden L265+; see NEXT note).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):

@@ -87,6 +87,23 @@ fn calc_mult_shift() {
 }
 
 #[test]
+fn register_acpi_pm_golden() {
+    // The M-B.42 golden pins (reference-*.boot.log "clocksource:
+    // acpi_pm:" line, all four goldens): freq = PMTMR_TICKS_PER_SEC =
+    // 3579545 (include/linux/acpi_pmtmr.h:8), 24-bit ACPI_PM_MASK.
+    let cs = register_acpi_pm_clocksource(3_579_545);
+    assert_eq!(cs.mask, 0x00ff_ffff, "golden mask: 0xffffff");
+    assert_eq!(cs.mult, 2_343_484_437);
+    assert_eq!(cs.shift, 23);
+    assert_eq!(cs.maxadj, 257_783_288);
+    assert_eq!(cs.max_cycles, 0x00ff_ffff, "golden max_cycles: 0xffffff");
+    assert_eq!(
+        cs.max_idle_ns, 2_085_701_024,
+        "golden max_idle_ns: 2085701024 ns"
+    );
+}
+
+#[test]
 fn register_hpet_golden() {
     // The M-B.29 golden pins (reference-*.boot.log L119, all four
     // goldens): freq = FSEC_PER_SEC(10^15)/HPET_PERIOD(10^7 fs, the

@@ -196,6 +196,64 @@ pub const fn register_hpet_clocksource(freq_hz: u64) -> HpetClocksource {
     }
 }
 
+/// The registration-initialized identity of the ACPI PM timer
+/// clocksource: the `clocksource_acpi_pm` static (acpi_pm.c:95-104,
+/// `.mask = (u64)ACPI_PM_MASK` = `CLOCKSOURCE_MASK(24)` per
+/// include/linux/acpi_pmtmr.h:11) after
+/// `clocksource_register_hz(&clocksource_acpi_pm, PMTMR_TICKS_PER_SEC)`
+/// (acpi_pm.c:245; `PMTMR_TICKS_PER_SEC = 3579545` per
+/// include/linux/acpi_pmtmr.h:8). The mult/shift from the static are
+/// overwritten by the registration scale path.
+pub struct AcpiPmClocksource {
+    /// `.mask = ACPI_PM_MASK = CLOCKSOURCE_MASK(24)` (acpi_pm.c:100).
+    pub mask: u64,
+    /// `cs->mult` from `clocks_calc_mult_shift`.
+    pub mult: u32,
+    /// `cs->shift` from `clocks_calc_mult_shift`.
+    pub shift: u32,
+    /// `cs->maxadj = clocksource_max_adjustment(cs)`.
+    pub maxadj: u32,
+    /// `cs->max_cycles` from `clocks_calc_max_nsecs`.
+    pub max_cycles: u64,
+    /// `cs->max_idle_ns` (`2085701024` on the pinned baseline boot).
+    pub max_idle_ns: u64,
+}
+
+/// The `clocksource_register_hz(&clocksource_acpi_pm,
+/// PMTMR_TICKS_PER_SEC)` flow. Identical core to
+/// `register_hpet_clocksource` (same `__clocksource_update_freq_scale`
+/// freq!=0 leg) — the only difference is the 24-bit
+/// `ACPI_PM_MASK`; the `sec > 600 && mask > UINT_MAX` clamp leg is
+/// unreachable at a 24-bit mask (`0xffffff < UINT_MAX`), so
+/// `sec = mask / 3579545 = 4` drives `clocks_calc_mult_shift`'s
+/// `maxsec` argument.
+pub const fn register_acpi_pm_clocksource(freq_hz: u64) -> AcpiPmClocksource {
+    let mask = clocksource_mask(24); // acpi_pmtmr.h:11
+    let mut sec = mask / freq_hz; // clocksource.c:1244-1246
+    if sec == 0 {
+        sec = 1; // :1247-1248
+    } else if sec > 600 && mask > u32::MAX as u64 {
+        sec = 600; // :1249-1251 (unreachable with the 24-bit mask)
+    }
+    let (mut mult, mut shift) =
+        clocks_calc_mult_shift(freq_hz as u32, NSEC_PER_SEC as u32, sec as u32);
+    let mut maxadj = clocksource_max_adjustment(mult); // :1263
+    while mult.wrapping_add(maxadj) < mult || mult.wrapping_sub(maxadj) > mult {
+        mult >>= 1; // :1264-1270
+        shift -= 1;
+        maxadj = clocksource_max_adjustment(mult);
+    }
+    let (max_idle_ns, max_cycles) = clocks_calc_max_nsecs(mult, shift, maxadj, mask);
+    AcpiPmClocksource {
+        mask,
+        mult,
+        shift,
+        maxadj,
+        max_cycles,
+        max_idle_ns,
+    }
+}
+
 /// The registration-initialized identity of the jiffies clocksource:
 /// the `clocksource_jiffies` static (jiffies.c:32-40 — name/read/rating
 /// legs produce no output) after `__clocksource_register` →

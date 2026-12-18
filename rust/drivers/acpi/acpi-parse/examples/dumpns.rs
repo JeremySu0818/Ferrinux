@@ -31,7 +31,29 @@ fn main() {
     let mut ns: Namespace = Namespace::new();
     let n = acpi_parse::aml::parse_namespace(body, rev, &mut ns).expect("parse");
     for e in ns.iter() {
-        println!("{:<60} {}", e.path_str(), kind_str(e.kind));
+        let val = match e.kind {
+            Kind::Int => e
+                .int()
+                .map(|v| format!(" int=0x{v:010x}"))
+                .unwrap_or_default(),
+            Kind::Str => e
+                .str_val(rev)
+                .map(|s| format!(" str={}", String::from_utf8_lossy(s)))
+                .unwrap_or_default(),
+            Kind::Buf => e
+                .buf()
+                .map(|b| {
+                    let h: Vec<String> = b.iter().map(|x| format!("{x:02x}")).collect();
+                    format!(" buf=[{}]", h.join(" "))
+                })
+                .unwrap_or_default(),
+            Kind::Method => e
+                .method()
+                .map(|(f, _)| format!(" flags={f}"))
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        println!("{:<60} {}{}", e.path_str(), kind_str(e.kind), val);
     }
     eprintln!("total {n}");
 }

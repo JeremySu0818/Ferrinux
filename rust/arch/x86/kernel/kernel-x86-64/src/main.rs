@@ -730,6 +730,9 @@ unsafe fn rd64(a: usize) -> u64 {
 unsafe fn wr64(a: usize, v: u64) {
     (a as *mut u64).write_volatile(v)
 }
+unsafe fn wr32(a: usize, v: u32) {
+    (a as *mut u32).write_volatile(v)
+}
 
 // UART drain before exiting (mirrors tests/initramfs/init.rs rationale:
 // QEMU exit can truncate pending chardev output; observed in the first
@@ -7951,6 +7954,1307 @@ fn mb41f_hpet_cluster_window(zp: usize) {
     });
 }
 
+// ===========================================================================
+// M-B.42-F: the pnp resource window (golden L259-L264, x4 goldens).
+//
+// Four fs_initcall legs in the baseline link/initcall order (drivers/acpi
+// -> drivers/pnp -> drivers/clocksource -> net/), all following the M-B.41-F
+// level-5 HPET cluster + boot clocksource switch:
+//   1. acpi_reserve_motherboard_resources (drivers/acpi/scan.c:2764-2781,
+//      fs_initcall) over the acpi_scan_system_dev_list queued during the
+//      boot scan (scan.c:2304-2344: exact-match "PNP0C01"/"PNP0C02"
+//      primary HIDs) + acpi_scan_claim_resources (:2704-2758) — the
+//      "acpi PNP0C01:00: Reserved [mem 0xb0000000-0xbfffffff]" line;
+//   2. pnpacpi_init (drivers/pnp/pnpacpi/core.c:297-312, fs_initcall):
+//      "pnp: PnP ACPI init", the acpi_get_devices DFS over the live
+//      namespace, pnpacpi_add_device per table-matched device (the 251-id
+//      acpi_pnp_device_ids list + matching_id, acpi_pnp.c:104-341), the
+//      _CRS walk through acpi_dev_resource_interrupt →
+//      acpi_dev_get_irqresource (resource.c:727-800) whose MADT-override
+//      check prints "ACPI: IRQ 4 override to edge(!), high(!)", then
+//      "pnp: PnP ACPI: found N devices";
+//   3. init_acpi_pm_clocksource (drivers/clocksource/acpi_pm.c:208-247,
+//      fs_initcall): the PM-timer monotonicity/consistency reads over the
+//      FADT pm_timer port, then clocksource_register_hz — the
+//      "clocksource: acpi_pm: mask: ..." line via the clocksource crate
+//      registration model;
+//   4. inet_init (fs_initcall): "NET: Registered PF_INET protocol family"
+//      — the protocol-family registration announcement model (design §23
+//      classification: PARTIAL MODEL; the PF_INET subsystem's real state
+//      lands with the L265+ windows, the line here reflects the
+//      registration step).
+//
+// The mp_irqs table needed by step 2's override check is re-SYNTHESIZED
+// here from the live MADT (arch/x86/kernel/acpi/boot.c:370-568 +
+// :1113-1176 + io_apic.c:617-696/765-797): MP_INT entries in baseline
+// order (INT_SRC_OVR subtables in MADT order, the SCI fallback, then the
+// mp_config_acpi_legacy_irqs identity fill) over the LIVE IOAPIC pin
+// counts (MMIO version register) — the single-IOAPIC gsi_base-0 identity
+// configuration of this firmware; anything else is out of model →
+// sentinel. Design doc: boot-mid-window-slice.md §23.
+// ===========================================================================
+
+/// The `acpi_pnp_device_ids` list of drivers/acpi/acpi_pnp.c:104-305,
+/// embedded verbatim (251 ids; the acpi_pnp scan-handler match table
+/// consumed by acpi_pnp_match/matching_id).
+const MB42F_PNP_ACPI_IDS: [&[u8; 7]; 251] = [
+    b"PNP0600", b"PNP0700", b"IFX0101", b"IFX0102", b"PNP0C31", b"ATM1200", b"BCM0101",
+    b"BCM0102", b"NSC1200", b"ICO0102", b"ASB16fd", b"AZT3001", b"CDC0001", b"CSC0001",
+    b"CSC000f", b"CSC0101", b"CTL7001", b"CTL7002", b"CTL7005", b"ENS2020", b"ESS0001",
+    b"ESS0005", b"ESS6880", b"IBM0012", b"OPT0001", b"YMH0006", b"YMH0022", b"PNPb02f",
+    b"PNP0300", b"PNP0301", b"PNP0302", b"PNP0303", b"PNP0304", b"PNP0305", b"PNP0306",
+    b"PNP0309", b"PNP030a", b"PNP030b", b"PNP0320", b"PNP0343", b"PNP0344", b"PNP0345",
+    b"CPQA0D7", b"AUI0200", b"FJC6000", b"FJC6001", b"PNP0f03", b"PNP0f0b", b"PNP0f0e",
+    b"PNP0f12", b"PNP0f13", b"PNP0f19", b"PNP0f1c", b"SYN0801", b"AVM0900", b"MSM0c24",
+    b"ADS7183", b"MFRad13", b"ENE0100", b"ENE0200", b"ENE0201", b"ENE0202", b"FIT0002",
+    b"ITE8704", b"ITE8713", b"ITE8708", b"ITE8709", b"WEC0530", b"NTN0530", b"WEC1022",
+    b"WEC0517", b"WEC0518", b"TCM5090", b"TCM5091", b"TCM5094", b"TCM5095", b"TCM5098",
+    b"PNP80f7", b"PNP80f8", b"NSC6001", b"HWPC224", b"IBM0071", b"SMCf010", b"PNP0400",
+    b"PNP0401", b"APP000B", b"NIC1900", b"NIC2400", b"NIC2500", b"NIC2600", b"NIC2700",
+    b"AAC000F", b"ADC0001", b"ADC0002", b"AEI0250", b"AEI1240", b"AKY1021", b"ALI5123",
+    b"AZT4001", b"BDP3336", b"BRI0A49", b"BRI1400", b"BRI3400", b"CPI4050", b"CTL3001",
+    b"CTL3011", b"DAV0336", b"DMB1032", b"DMB2001", b"ETT0002", b"FUJ0202", b"FUJ0205",
+    b"FUJ0206", b"FUJ0209", b"GVC000F", b"GVC0303", b"HAY0001", b"HAY000C", b"HAY000D",
+    b"HAY5670", b"HAY5674", b"HAY5675", b"HAYF000", b"HAYF001", b"IBM0033", b"PNP4972",
+    b"IXDC801", b"IXDC901", b"IXDD801", b"IXDD901", b"IXDF401", b"IXDF801", b"IXDF901",
+    b"KOR4522", b"KORF661", b"LAS4040", b"LAS4540", b"LAS5440", b"MNP0281", b"MNP0336",
+    b"MNP0339", b"MNP0342", b"MNP0500", b"MNP0501", b"MNP0502", b"MOT1105", b"MOT1111",
+    b"MOT1114", b"MOT1115", b"MOT1190", b"MOT1501", b"MOT1502", b"MOT1505", b"MOT1509",
+    b"MOT150A", b"MOT150F", b"MOT1510", b"MOT1550", b"MOT1560", b"MOT1580", b"MOT15B0",
+    b"MOT15F0", b"MVX00A1", b"MVX00F2", b"nEC8241", b"PMC2430", b"PNP0500", b"PNP0501",
+    b"PNPC000", b"PNPC001", b"PNPC031", b"PNPC032", b"PNPC100", b"PNPC101", b"PNPC102",
+    b"PNPC103", b"PNPC104", b"PNPC105", b"PNPC106", b"PNPC107", b"PNPC108", b"PNPC109",
+    b"PNPC10A", b"PNPC10B", b"PNPC10C", b"PNPC10D", b"PNPC10E", b"PNPC10F", b"PNP2000",
+    b"ROK0030", b"ROK0100", b"ROK4120", b"ROK4920", b"RSS00A0", b"RSS0262", b"RSS0250",
+    b"SUP1310", b"SUP1381", b"SUP1421", b"SUP1590", b"SUP1620", b"SUP1760", b"SUP2171",
+    b"TEX0011", b"UAC000F", b"USR0000", b"USR0002", b"USR0004", b"USR0006", b"USR0007",
+    b"USR0009", b"USR2002", b"USR2070", b"USR2080", b"USR3031", b"USR3050", b"USR3070",
+    b"USR3080", b"USR3090", b"USR9100", b"USR9160", b"USR9170", b"USR9180", b"USR9190",
+    b"WACFXXX", b"FPI2002", b"FUJ02B2", b"FUJ02B3", b"FUJ02B4", b"FUJ02B6", b"FUJ02B7",
+    b"FUJ02B8", b"FUJ02B9", b"FUJ02BC", b"FUJ02E5", b"FUJ02E6", b"FUJ02E7", b"FUJ02E9",
+    b"LTS0001", b"WCI0003", b"NSC0800", b"PNPb006", b"CSC0100", b"CSC0103", b"CSC0110",
+    b"CSC0000", b"GIM0100", b"ESS1869", b"ESS1879", b"YMH0021", b"NMX2210",
+];
+
+/// Boundary sentinel (B-42-1): any input outside the modeled pnp window
+/// (cmdline policy tokens, MADT shapes beyond the single identity IOAPIC,
+/// undecodable _HID/_CID/_STA/_CRS on the relevant devices, Pkg _CIDs,
+/// ExtIRQ / IO>=0x100 legs, PM-timer abort paths, ...).
+fn panic_model_pnp_resource_window() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: pnp resource window out of model");
+    });
+    halt_forever()
+}
+
+/// acpi_ex_eisa_id_to_string (drivers/acpi/acpica/exutils.c:289):
+/// dword byte swap, three 0x40+5bit letters, four upper hex digits.
+fn mb42f_eisa_id_str(v: u32) -> [u8; 7] {
+    let s = v.swap_bytes();
+    let hexn = |n: u32| -> u8 {
+        if n < 10 {
+            b'0' + n as u8
+        } else {
+            b'A' + (n - 10) as u8
+        }
+    };
+    [
+        0x40 + ((s >> 26) & 0x1f) as u8,
+        0x40 + ((s >> 21) & 0x1f) as u8,
+        0x40 + ((s >> 16) & 0x1f) as u8,
+        hexn((s >> 12) & 0xf),
+        hexn((s >> 8) & 0xf),
+        hexn((s >> 4) & 0xf),
+        hexn(s & 0xf),
+    ]
+}
+
+/// matching_id (acpi_pnp.c:307) over the embedded table: equal length,
+/// EXACT (memcmp) first-3 bytes, then per-char toupper equality or the
+/// 'X' wildcard (the device char must still be a hex digit).
+fn mb42f_matching_id(id: &[u8]) -> bool {
+    if id.len() != 7 {
+        return false;
+    }
+    'table: for e in MB42F_PNP_ACPI_IDS {
+        if e[..3] != id[..3] {
+            continue;
+        }
+        for i in 3..7 {
+            let c = id[i].to_ascii_uppercase();
+            if !c.is_ascii_hexdigit() {
+                continue 'table;
+            }
+            if e[i] != b'X' && c != e[i].to_ascii_uppercase() {
+                continue 'table;
+            }
+        }
+        return true;
+    }
+    false
+}
+
+/// ispnpidacpi (pnpacpi/core.c:28): [0..3] A-Z, [3..7] 0-9/A-F, NUL end
+/// (the 7-byte length stands in for the NUL).
+fn mb42f_ispnpidacpi(id: &[u8]) -> bool {
+    if id.len() != 7 {
+        return false;
+    }
+    for c in &id[0..3] {
+        if !c.is_ascii_uppercase() {
+            return false;
+        }
+    }
+    for c in &id[3..7] {
+        if !(c.is_ascii_digit() || (b'A'..=b'F').contains(c)) {
+            return false;
+        }
+    }
+    true
+}
+
+/// A decoded _CRS descriptor leg. IRQ legs are already expanded one
+/// entry per mask bit, ascending (the acpi_dev_resource_interrupt
+/// `for (i = 0; ...; i++)` loop over the ACPICA interrupt list,
+/// resource.c:828-870 + rsirq.c mask-to-list conversion).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mb42fDesc {
+    Io(u64, u64),
+    Mem(u64, u64),
+    Bus(u64, u64),
+    /// gsi, triggering (ACPICA: 0 = level, 1 = edge), polarity
+    /// (0 = active high, 1 = active low), shareable.
+    Irq(u64, u8, u8, u8),
+}
+
+/// Fixed-capacity descriptor list (the live _CRS objects carry at most
+/// 4; overflow is out of model → Err).
+struct Mb42fCrs {
+    n: usize,
+    v: [Mb42fDesc; 8],
+}
+
+impl Mb42fCrs {
+    fn new() -> Self {
+        Mb42fCrs {
+            n: 0,
+            v: [Mb42fDesc::Bus(0, 0); 8],
+        }
+    }
+    fn push(&mut self, d: Mb42fDesc) -> Result<(), ()> {
+        if self.n == self.v.len() {
+            return Err(());
+        }
+        self.v[self.n] = d;
+        self.n += 1;
+        Ok(())
+    }
+}
+
+/// Walk a ResourceTemplate payload for the pnp window: the
+/// acpi-parse resources.rs layout (validated against the live fixtures
+/// in M-B.36-F) plus the small IRQ descriptors, mirroring
+/// acpi_walk_resources → acpi_dev_process_resource (resource.c:908-943)
+/// for this consumer's descriptor set. Address-space ranges keep the
+/// baseline [minimum, maximum] form (acpi_decode_space: start =
+/// minimum, end = maximum, +0 for consumers). Malformed/unknown
+/// descriptors Err: the baseline walk fails AE_AML_* (resources then
+/// absent) or adds legs no golden line reflects — either way the
+/// goldens cannot be produced, so the callers sentinel on Err.
+fn mb42f_walk_crs(data: &[u8]) -> Result<Mb42fCrs, ()> {
+    let mut out = Mb42fCrs::new();
+    let le16 = |b: &[u8], i: usize| -> u64 { u16::from_le_bytes([b[i], b[i + 1]]) as u64 };
+    let le32 = |b: &[u8], i: usize| -> u64 {
+        u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]) as u64
+    };
+    let mut i = 0usize;
+    loop {
+        if i >= data.len() {
+            return Err(()); // no EndTag (AE_AML_NO_RESOURCE_END_TAG)
+        }
+        let b0 = data[i];
+        if b0 & 0x80 == 0 {
+            // Small item: type = b0 >> 3, payload = b0 & 7 bytes.
+            let small_type = b0 >> 3;
+            let dlen = (b0 & 7) as usize;
+            if i + 1 + dlen > data.len() {
+                return Err(());
+            }
+            if small_type == 0x0F {
+                // EndTag (0x78/0x79): must terminate the list.
+                if i + 1 + dlen != data.len() {
+                    return Err(());
+                }
+                return Ok(out);
+            }
+            match b0 {
+                0x47 => {
+                    // WordSpace (IO here): info, min16, max16, aln, len8.
+                    let min = le16(data, i + 2);
+                    let max = le16(data, i + 4);
+                    out.push(Mb42fDesc::Io(min, max))?;
+                }
+                0x22 | 0x23 => {
+                    // IRQ / IRQNoFlags: 16-bit mask (+ flags byte when
+                    // present); rsirq.c:20-58: defaults EDGE/HIGH/
+                    // non-shared, flags bits trig=bit0 pol=bit3
+                    // share=bit4 wake=bit5. One leg per mask bit,
+                    // ascending.
+                    let mask = le16(data, i + 1) as u32;
+                    let (trig, pol, share) = if b0 == 0x22 {
+                        (1u8, 0u8, 0u8)
+                    } else {
+                        let fl = data[i + 3];
+                        (fl & 1, (fl >> 3) & 1, (fl >> 4) & 1)
+                    };
+                    for bit in 0..16u32 {
+                        if mask & (1u32 << bit) != 0 {
+                            out.push(Mb42fDesc::Irq(bit as u64, trig, pol, share))?;
+                        }
+                    }
+                }
+                _ => {
+                    // The other small types (DMA, the x047 consumer
+                    // forms of it, SmallVendor...) never appear in the
+                    // golden fixtures' _CRS objects for this window's
+                    // devices; acpi_dev_process_resource would add DMA
+                    // legs the consumers count without printing — a
+                    // silent count change: fail loud instead.
+                    return Err(());
+                }
+            }
+            i += 1 + dlen;
+        } else {
+            if i + 3 > data.len() {
+                return Err(());
+            }
+            let dlen = le16(data, i + 1) as usize;
+            if i + 3 + dlen > data.len() {
+                return Err(());
+            }
+            match b0 {
+                0x86 => {
+                    // Memory32Fixed: flags, base32, len32 → [base,
+                    // base + len - 1] (acpi_dev_resource_memory).
+                    if dlen < 9 {
+                        return Err(());
+                    }
+                    let base = le32(data, i + 4);
+                    let len = le32(data, i + 8);
+                    out.push(Mb42fDesc::Mem(base, base + len - 1))?;
+                }
+                0x87 | 0x88 | 0x8A => {
+                    // DWord/Word/QWord Address Space (in-tree layout:
+                    // rtype@+3 info@+4 tsf@+5 gran@+6 then w-wide
+                    // min, max, trans, len with w = 4/2/8).
+                    if dlen < 6 {
+                        return Err(());
+                    }
+                    let w = if b0 == 0x88 {
+                        2usize
+                    } else if b0 == 0x87 {
+                        4
+                    } else {
+                        8
+                    };
+                    if dlen + 3 < 6 + 5 * w {
+                        return Err(());
+                    }
+                    let rtype = data[i + 3];
+                    let rd = |off: usize| -> Result<u64, ()> {
+                        Ok(match w {
+                            2 => le16(data, off),
+                            4 => le32(data, off),
+                            _ => {
+                                if off + 8 > data.len() {
+                                    return Err(());
+                                }
+                                let mut a = [0u8; 8];
+                                a.copy_from_slice(&data[off..off + 8]);
+                                u64::from_le_bytes(a)
+                            }
+                        })
+                    };
+                    let min = rd(i + 6 + w)?;
+                    let max = rd(i + 6 + 2 * w)?;
+                    let _trans_len = (rd(i + 6 + 3 * w)?, rd(i + 6 + 4 * w)?);
+                    let d = match rtype {
+                        0 => Mb42fDesc::Mem(min, max),
+                        1 => Mb42fDesc::Io(min, max),
+                        2 => Mb42fDesc::Bus(min, max),
+                        _ => return Err(()),
+                    };
+                    out.push(d)?;
+                }
+                _ => {
+                    // 0x89 ExtIRQ (would add counted, non-printing IRQ
+                    // legs — B-42-1 gate) and every other large type.
+                    return Err(());
+                }
+            }
+            i += 3 + dlen;
+        }
+    }
+}
+
+/// One synthesized mp_irqs entry (struct mpc_intsrc; irqtype always
+/// mp_INT and srcbus always MP_ISA_BUS here — every producer in this
+/// configuration stamps both, boot.c:454-460/:1164-1170).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Mb42fMpIrq {
+    srcbusirq: u8,
+    dstapic: u8,
+    dstirq: u8,
+    irqflag: u8,
+}
+
+struct Mb42fMp {
+    e: [Mb42fMpIrq; 32],
+    n: usize,
+}
+
+impl Mb42fMp {
+    fn new() -> Self {
+        Mb42fMp {
+            e: [Mb42fMpIrq {
+                srcbusirq: 0,
+                dstapic: 0,
+                dstirq: 0,
+                irqflag: 0,
+            }; 32],
+            n: 0,
+        }
+    }
+
+    /// mp_save_irq (mpparse.c): exact-duplicate suppression.
+    fn push(&mut self, e: Mb42fMpIrq) -> Result<(), ()> {
+        for x in &self.e[..self.n] {
+            if *x == e {
+                return Ok(());
+            }
+        }
+        if self.n == self.e.len() {
+            return Err(());
+        }
+        self.e[self.n] = e;
+        self.n += 1;
+        Ok(())
+    }
+
+    /// find_irq_entry (io_apic.c:617): first mp_INT with dstapic == the
+    /// ioapic id (or MP_APIC_ALL) and dstirq == pin.
+    fn find_irq_entry(&self, apic_id: u8, pin: u32) -> Option<usize> {
+        for (i, x) in self.e[..self.n].iter().enumerate() {
+            if (x.dstapic == apic_id || x.dstapic == 0xff) && x.dstirq as u32 == pin {
+                return Some(i);
+            }
+        }
+        None
+    }
+}
+
+/// One IOAPIC from the MADT + its LIVE pin count (io_apic.c: the
+/// version register's max-pin-index field, bits 23:16).
+#[derive(Clone, Copy)]
+struct Mb42fIoapic {
+    id: u8,
+    addr: u64,
+    gsi_base: u32,
+    pins: u32,
+}
+
+/// mp_find_ioapic (io_apic.c:2604): the ioapic managing gsi
+/// (gsi within [gsi_base, gsi_base + pins - 1]).
+fn mb42f_ioapics(ios: &[Mb42fIoapic; 4], nio: usize, gsi: u32) -> Option<usize> {
+    for (i, io) in ios[..nio].iter().enumerate() {
+        if gsi >= io.gsi_base && gsi < io.gsi_base + io.pins {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// mp_find_ioapic_pin's "simple case" (io_apic.c: pin == gsi within
+/// the ioapic's range — the identity pin info of this firmware; the
+/// gsi_base-0 layout is gated by the caller).
+fn mb42f_ioapic_pin(io: &Mb42fIoapic, gsi: u32) -> Option<u32> {
+    if gsi >= io.pins {
+        return None;
+    }
+    Some(gsi)
+}
+
+/// irq_is_level (io_apic.c:736): the MP_IRQTRIG decode over an
+/// ISA-sourced entry (mp_bus_not_pci set → DEFAULT conforms to edge;
+/// the EISA ELCR leg is unreachable: mp_bus_id_to_type[MP_ISA_BUS] is
+/// MP_BUS_ISA, eisa_irq_is_level returns the bus default for
+/// ISA/PCI). None = the reserved code 2 (whose "Invalid trigger mode
+/// 2" pr_warn fires in the EARLY io-apic programming — out of this
+/// window's model → the caller sentinels).
+fn mb42f_irq_is_level(e: Mb42fMpIrq) -> Option<bool> {
+    match e.irqflag & 3 {
+        0 => Some(false), // DEFAULT on a non-PCI bus → edge
+        1 => Some(false), // EDGE
+        3 => Some(true),  // LEVEL
+        _ => None,        // reserved
+    }
+}
+
+/// irq_active_low (io_apic.c:673): the same decode for the polarity
+/// field (DEFAULT on ISA → active high).
+fn mb42f_irq_active_low(e: Mb42fMpIrq) -> Option<bool> {
+    match (e.irqflag >> 2) & 3 {
+        0 => Some(false),
+        1 => Some(false),
+        3 => Some(true),
+        _ => None,
+    }
+}
+
+/// A device's acpi_device_pnp.ids list (scan.c:1459-1500: _HID first,
+/// then _CID; the EISA-int form converted by
+/// acpi_ex_eisa_id_to_string inside acpi_get_object_info): at most 2
+/// ids for this firmware (no _CLS; a Pkg/Method/undecodable object
+/// Errs — their evaluation is out of this window's model; the live
+/// DSDT's 26 int + 6 str _HID/_CID objects are all plain data).
+struct Mb42fIds {
+    n: usize,
+    ids: [[u8; 8]; 2],
+    lens: [usize; 2],
+}
+
+impl Mb42fIds {
+    fn new() -> Self {
+        Mb42fIds {
+            n: 0,
+            ids: [[0u8; 8]; 2],
+            lens: [0; 2],
+        }
+    }
+    fn add(&mut self, s: &[u8]) -> Result<(), ()> {
+        if self.n == 2 || s.len() > 8 {
+            return Err(());
+        }
+        let i = self.n;
+        self.ids[i][..s.len()].copy_from_slice(s);
+        self.lens[i] = s.len();
+        self.n += 1;
+        Ok(())
+    }
+    fn id(&self, i: usize) -> &[u8] {
+        &self.ids[i][..self.lens[i]]
+    }
+}
+
+fn mb42f_ids(ns: &aml::Namespace<'static>, path: &str, rev: u8) -> Result<Mb42fIds, ()> {
+    let mut out = Mb42fIds::new();
+    if let Some(h) = mb38f_child(ns, path, "_HID") {
+        match h.kind {
+            aml::Kind::Int => match h.int() {
+                // the u32 truncation of acpi_ex_eisa_id_to_string (its
+                // >32-bit leg only warns).
+                Some(v) => out.add(&mb42f_eisa_id_str(v as u32))?,
+                None => return Err(()),
+            },
+            aml::Kind::Str => match h.str_val(rev) {
+                Some(s) => out.add(s)?,
+                None => return Err(()),
+            },
+            // A Method _HID (or Pkg/other): evaluation out of model.
+            _ => return Err(()),
+        }
+    }
+    if let Some(c) = mb38f_child(ns, path, "_CID") {
+        match c.kind {
+            aml::Kind::Int => match c.int() {
+                Some(v) => out.add(&mb42f_eisa_id_str(v as u32))?,
+                None => return Err(()),
+            },
+            aml::Kind::Str => match c.str_val(rev) {
+                Some(s) => out.add(s)?,
+                None => return Err(()),
+            },
+            _ => {
+                // A Pkg _CID (a full compatible-ids list) or a Method:
+                // out of model (B-42-1).
+                return Err(());
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The scan-time _STA value (acpi_bus_get_status, bus.c:87-95: absent
+/// method → 0xF; a live Int here — a Method would be evaluated during
+/// the scan and is out of this window's model → Err).
+fn mb42f_sta(ns: &aml::Namespace<'static>, path: &str) -> Result<u64, ()> {
+    match mb38f_child(ns, path, "_STA") {
+        None => Ok(0xF),
+        Some(x) if x.kind == aml::Kind::Int => x.int().ok_or(()),
+        Some(_) => Err(()),
+    }
+}
+
+/// boot_cpu_has(X86_FEATURE_ZEN) (resource.c:754; the cap from
+/// init_amd_zen_common, cpu/amd.c:925-931, via the family 0x17+
+/// init_amd dispatch): AuthenticAMD && family (with the 0xf
+/// extension) >= 0x17. The golden VM is qemu64 (AuthenticAMD family
+/// 0xf) → false.
+fn mb42f_zen() -> bool {
+    let (_a, b0, c0, d0) = cpuid_leaf(0);
+    let mut vendor = [0u8; 12];
+    vendor[0..4].copy_from_slice(&b0.to_le_bytes());
+    vendor[4..8].copy_from_slice(&d0.to_le_bytes());
+    vendor[8..12].copy_from_slice(&c0.to_le_bytes());
+    if &vendor != b"AuthenticAMD" {
+        return false;
+    }
+    let sig = cpuid_leaf(1).0;
+    let base_family = (sig >> 8) & 0xf;
+    let family = if base_family == 0xf {
+        base_family + ((sig >> 20) & 0xff)
+    } else {
+        base_family
+    };
+    family >= 0x17
+}
+
+/// The acpi_dev_get_irqresource MADT-override check for one legacy IRQ
+/// descriptor leg (resource.c:727-800) with the mp/ioapic model above.
+/// The only line this can produce is the pr_warn "ACPI: IRQ %d
+/// override to %s%s, %s%s" (:787-793); triggering values are ACPICA
+/// (ACPI_LEVEL_SENSITIVE=0 / ACPI_EDGE_SENSITIVE=1), polarity
+/// (ACPI_ACTIVE_HIGH=0 / ACPI_ACTIVE_LOW=1); acpi_get_override_irq
+/// returns (is_level, active_low) bools.
+#[allow(clippy::too_many_arguments)]
+fn mb42f_irq_leg(
+    gsi: u64,
+    trig: u8,
+    pol: u8,
+    share: u8,
+    int_src_ovr: &[bool; 16],
+    zen: bool,
+    mp: &Mb42fMp,
+    ios: &[Mb42fIoapic; 4],
+    nio: usize,
+) {
+    let _ = share; // only consulted by the DMI override_table below
+    // valid_IRQ (resource.c:23): invalid gsis become disabled
+    // resources (counted, never printed).
+    if gsi == 0 || gsi == 2 {
+        return;
+    }
+    // acpi_dev_irq_override (resource.c:720-759): the override_table
+    // rows all hinge on dmi_check_system of specific board
+    // vendor/product strings (irq1_level_low_skip_override /
+    // irq1_edge_low_force_override — Intel ATOM and ASUSTeK DMI
+    // tables) — this VM's QEMU board strings match none, so the
+    // generic x86 policy decides.
+    let gate =
+        (gsi != 1 && gsi != 12) || int_src_ovr[gsi as usize] || !zen;
+    if !gate {
+        return;
+    }
+    // acpi_get_override_irq → __acpi_get_override_irq (io_apic.c:765-
+    // 797): the ioapic covering the gsi, its pin, the mp_INT entry.
+    let ioi = match mb42f_ioapics(ios, nio, gsi as u32) {
+        Some(x) => x,
+        None => return,
+    };
+    let io = &ios[ioi];
+    let pin = match mb42f_ioapic_pin(io, gsi as u32) {
+        Some(p) => p,
+        None => return,
+    };
+    let idx = match mp.find_irq_entry(io.id, pin) {
+        Some(i) => i,
+        None => return,
+    };
+    let e = mp.e[idx];
+    let t = match mb42f_irq_is_level(e) {
+        Some(t) => t,
+        None => panic_model_pnp_resource_window(),
+    };
+    let p = match mb42f_irq_active_low(e) {
+        Some(p) => p,
+        None => panic_model_pnp_resource_window(),
+    };
+    let trig_c: u8 = if t { 0 } else { 1 }; // ACPI_LEVEL/EDGE_SENSITIVE
+    let pol_c: u8 = if p { 1 } else { 0 }; // ACPI_ACTIVE_LOW/HIGH
+    if trig == trig_c && pol == pol_c {
+        return;
+    }
+    record(|co| {
+        co.bytes(b"ACPI: IRQ ");
+        co.dec_width(gsi, 0);
+        co.bytes(if t { b" override to level" } else { b" override to edge" });
+        if trig_c != trig {
+            co.bytes(b"(!)");
+        }
+        // str_low_high(p) (string_choices.c): p → "low", else "high".
+        co.bytes(if p { b", low" } else { b", high" });
+        if pol_c != pol {
+            co.bytes(b"(!)");
+        }
+    });
+}
+
+/// The M-B.42-F window body (see the section header for the four legs).
+fn mb42f_pnp_resource_window(zp: usize) {
+    // --- B-42-1 cmdline gates: every token that switches an IRQ
+    // routing, pnp, pm-timer or clocksource model leg out from under
+    // the goldens (setup_acpi_sci boot.c:1775-1791, noapic →
+    // ioapic_is_disabled, pnpacpi_setup core.c:314-323, the
+    // acpi_pm_good PIIX4 workaround acpi_pm.c:133-139, the pmtmr= and
+    // clocksource= policy switches, acpi_use_timer_override,
+    // acpi=/acpi_noirq re-gated for completeness).
+    const GATE_TOKENS: [&[u8]; 9] = [
+        b"clocksource=",
+        b"pnpacpi=",
+        b"pmtmr=",
+        b"acpi_pm_good",
+        b"acpi_sci=",
+        b"noapic",
+        b"acpi_noirq",
+        b"acpi_use_timer_override",
+        b"acpi=",
+    ];
+    for tok in GATE_TOKENS {
+        if cmdline_has(zp, tok) {
+            panic_model_pnp_resource_window();
+        }
+    }
+
+    let ns: &aml::Namespace<'static> = unsafe { &*core::ptr::addr_of!(MB36F_NS) };
+    let root = acpi_root();
+
+    // ---- FADT: the SCI identity + the PM timer port (the
+    // tbfadt-converted X fields, i.e. the baseline's acpi_gbl_FADT).
+    let fadt_addr = acpi_find_table(&root, b"FACP");
+    if fadt_addr == 0 {
+        panic_model_pnp_resource_window();
+    }
+    let fadt_len = unsafe { rd32(fadt_addr + 4) } as usize;
+    let fadt_slice = unsafe { core::slice::from_raw_parts(fadt_addr as *const u8, fadt_len) };
+    let fadt = match fadt::Fadt::parse(fadt_slice) {
+        Ok(f) => f,
+        Err(_) => panic_model_pnp_resource_window(),
+    };
+    if fadt.reduced_hardware || fadt.pm_timer_blk == 0 || fadt.pm_timer_blk > 0xffff {
+        // reduced: the SCI/IRQ model flips (boot.c:1230); pmtmr
+        // absent/disabled: init_acpi_pm_clocksource -ENODEV — the
+        // golden's acpi_pm line would be absent.
+        panic_model_pnp_resource_window();
+    }
+    let sci = if fadt_len >= fadt::SCI_INTERRUPT + 2 {
+        unsafe { rd16(fadt_addr + fadt::SCI_INTERRUPT) }
+    } else {
+        // A table shorter than the field: the baseline's copy-min
+        // leaves sci_interrupt = 0 → the fallback would fabricate
+        // GSI 0 — out of the golden model.
+        panic_model_pnp_resource_window();
+    };
+    if sci >= 16 {
+        // the acpi_sci_ioapic_setup else-leg (mp_register without the
+        // legacy map): never on this platform family → out of model.
+        panic_model_pnp_resource_window();
+    }
+    let rev = unsafe { rd8(fadt.dsdt_address as usize + 8) };
+
+    // ---- MADT: the IOAPIC table (ids + live pin counts) and the
+    // INT_SRC_OVR subtables in file order.
+    let madt_addr = acpi_find_table(&root, b"APIC");
+    if madt_addr == 0 {
+        panic_model_pnp_resource_window();
+    }
+    let madt_len = unsafe { rd32(madt_addr + 4) } as usize;
+    if madt_len < 44 {
+        panic_model_pnp_resource_window();
+    }
+    let mut ios = [Mb42fIoapic {
+        id: 0,
+        addr: 0,
+        gsi_base: 0,
+        pins: 0,
+    }; 4];
+    let mut nio = 0usize;
+    #[derive(Clone, Copy)]
+    struct Mb42fOvr {
+        src: u8,
+        gsi: u32,
+        flags: u16,
+    }
+    let mut ovrs = [Mb42fOvr {
+        src: 0,
+        gsi: 0,
+        flags: 0,
+    }; 16];
+    let mut novr = 0usize;
+    let mut i = 44usize;
+    while i + 2 <= madt_len {
+        let typ = unsafe { rd8(madt_addr + i) };
+        let ln = unsafe { rd8(madt_addr + i + 1) } as usize;
+        if ln < 2 || i + ln > madt_len {
+            panic_model_pnp_resource_window(); // BAD_MADT_ENTRY
+        }
+        match typ {
+            1 => {
+                // ACPI_MADT_TYPE_IO_APIC: id@+3, address@+4, gsi_base@+8.
+                if ln < 12 {
+                    panic_model_pnp_resource_window();
+                }
+                if nio == ios.len() {
+                    panic_model_pnp_resource_window(); // MAX_IO_APICS shape
+                }
+                let id = unsafe { rd8(madt_addr + i + 3) };
+                let addr = unsafe { rd32(madt_addr + i + 4) } as u64;
+                let gsi_base = unsafe { rd32(madt_addr + i + 8) };
+                if gsi_base != 0 {
+                    panic_model_pnp_resource_window(); // identity pin model
+                }
+                // The pin count LIVE (ioapic version register: select
+                // 0x01, bits 23:16 = max pin index; io_apic.c:2745-
+                // 2750). SAFETY: MMIO to the MADT-declared IOAPIC base
+                // (identity-mapped, the same access class as the
+                // M-B.41-F HPET reads).
+                let pins = unsafe {
+                    wr32(addr as usize, 1);
+                    ((rd32(addr as usize + 0x10) >> 16) & 0xff) + 1
+                };
+                ios[nio] = Mb42fIoapic {
+                    id,
+                    addr,
+                    gsi_base,
+                    pins,
+                };
+                nio += 1;
+            }
+            2 => {
+                // ACPI_MADT_TYPE_INTERRUPT_OVERRIDE: source_irq@+2,
+                // global_irq@+4, inti_flags@+8.
+                if ln < 10 {
+                    panic_model_pnp_resource_window();
+                }
+                let src = unsafe { rd8(madt_addr + i + 2) };
+                let gsi = unsafe { rd32(madt_addr + i + 4) };
+                let flags = unsafe { rd16(madt_addr + i + 8) };
+                // source_irq >= 16 → mp_override_legacy_irq's pr_warn
+                // "Invalid bus_irq ... for legacy override" (a boot-
+                // time line the goldens cannot contain); a reserved
+                // polarity/trigger code 2 → the io-apic "Invalid
+                // trigger mode/polarity" pr_warns; an OVR whose gsi no
+                // IOAPIC covers → "Failed to find ioapic for gsi".
+                // All out of model (B-42-1).
+                if src >= 16
+                    || novr == ovrs.len()
+                    || (flags & 3) == 2
+                    || ((flags >> 2) & 3) == 2
+                    || mb42f_ioapics(&ios, nio, gsi).is_none()
+                {
+                    panic_model_pnp_resource_window();
+                }
+                ovrs[novr] = Mb42fOvr { src, gsi, flags };
+                novr += 1;
+            }
+            _ => {}
+        }
+        i += ln;
+    }
+    if nio == 0 {
+        panic_model_pnp_resource_window(); // "No IOAPIC entries present"
+    }
+
+    // ---- The mp_irqs synthesis (boot.c:370-568 + 1113-1176; the
+    // legacy-MPTABLE path is absent on this ACPI-only firmware —
+    // mp_irqs starts empty and holds exactly the entries synthesized
+    // here, in this order).
+    // isa_irq_to_gsi identity (boot.c:104-106)
+    let mut isa: [u32; 16] = core::array::from_fn(|k| k as u32);
+    const INVALID_ACPI_IRQ: u32 = u32::MAX; // include/linux/acpi.h:369
+    let mut mp = Mb42fMp::new();
+    let mut int_src_ovr = [false; 16]; // boot.c:59 (acpi_int_src_ovr)
+    let mut sci_ovr_done = false;
+
+    // mp_register_ioapic_irq (boot.c:439-467); every failing leg only
+    // exists with a pr_warn line the goldens cannot contain — the
+    // lookups at the MADT walk above already gated them.
+    let reg_ioapic_irq = |mp: &mut Mb42fMp,
+                          ios: &[Mb42fIoapic; 4],
+                          nio: usize,
+                          bus_irq: u8,
+                          polarity: u8,
+                          trigger: u8,
+                          gsi: u32|
+     -> Result<(), ()> {
+        let ioi = mb42f_ioapics(ios, nio, gsi).ok_or(())?;
+        let pin = mb42f_ioapic_pin(&ios[ioi], gsi).ok_or(())?;
+        mp.push(Mb42fMpIrq {
+            srcbusirq: bus_irq,
+            dstapic: ios[ioi].id,
+            dstirq: pin as u8,
+            irqflag: (trigger << 2) | polarity,
+        })
+    };
+    // mp_override_legacy_irq (boot.c:370-407).
+    let override_legacy =
+        |mp: &mut Mb42fMp,
+         ios: &[Mb42fIoapic; 4],
+         nio: usize,
+         isa: &mut [u32; 16],
+         bus_irq: u8,
+         polarity: u8,
+         mut trigger: u8,
+         gsi: u32|
+         -> Result<(), ()> {
+            // The buggy-timer fix (boot.c:384-386).
+            if bus_irq == 0 && trigger == 3 {
+                trigger = 1;
+            }
+            reg_ioapic_irq(mp, ios, nio, bus_irq, polarity, trigger, gsi)?;
+            // Reset the default identity mapping (boot.c:396-401).
+            if gsi < 16 && isa[gsi as usize] == gsi {
+                isa[gsi as usize] = INVALID_ACPI_IRQ;
+            }
+            isa[bus_irq as usize] = gsi;
+            Ok(())
+        };
+    // acpi_sci_ioapic_setup (boot.c:496-531): the 0→3 "conforming SCI
+    // is level/low" bumps; acpi_sci_flags stays 0 (acpi_sci= gated).
+    let sci_setup = |mp: &mut Mb42fMp,
+                         ios: &[Mb42fIoapic; 4],
+                         nio: usize,
+                         isa: &mut [u32; 16],
+                         bus_irq: u8,
+                         mut polarity: u8,
+                         mut trigger: u8,
+                         gsi: u32|
+     -> Result<(), ()> {
+        if trigger == 0 {
+            trigger = 3;
+        }
+        if polarity == 0 {
+            polarity = 3;
+        }
+        override_legacy(mp, ios, nio, isa, bus_irq, polarity, trigger, gsi)
+    };
+
+    for ovr in ovrs[..novr].iter() {
+        if (ovr.src as usize) < 16 {
+            int_src_ovr[ovr.src as usize] = true; // boot.c:540
+        }
+        let pol = (ovr.flags & 3) as u8;
+        let trig = ((ovr.flags >> 2) & 3) as u8;
+        let r = if ovr.src as u16 == sci {
+            // acpi_parse_int_src_ovr → acpi_sci_ioapic_setup
+            // (boot.c:542-548).
+            sci_setup(&mut mp, &ios, nio, &mut isa, ovr.src, pol, trig, ovr.gsi)
+        } else {
+            override_legacy(&mut mp, &ios, nio, &mut isa, ovr.src, pol, trig, ovr.gsi)
+        };
+        if r.is_err() {
+            panic_model_pnp_resource_window();
+        }
+        if ovr.src as u16 == sci {
+            sci_ovr_done = true;
+        }
+    }
+    if !sci_ovr_done {
+        // The SCI fallback (boot.c:1229-1233): no OVR covered the FADT
+        // sci_interrupt, "pretend we got one so we can set the SCI
+        // flags".
+        if sci_setup(&mut mp, &ios, nio, &mut isa, sci as u8, 0, 0, sci as u32)
+            .is_err()
+        {
+            panic_model_pnp_resource_window();
+        }
+    }
+
+    // mp_config_acpi_legacy_irqs (boot.c:1113-1176): the identity fill
+    // for every isa_irq_to_gsi entry no override already mapped, in
+    // ISA-irq order.
+    for irq in 0..16u32 {
+        let gsi = isa[irq as usize];
+        if gsi == INVALID_ACPI_IRQ {
+            continue;
+        }
+        let ioi = match mb42f_ioapics(&ios, nio, gsi) {
+            Some(x) => x,
+            None => continue, // mp_find_ioapic < 0 → skip (silent)
+        };
+        let pin = match mb42f_ioapic_pin(&ios[ioi], gsi) {
+            Some(p) => p,
+            None => panic_model_pnp_resource_window(), // pin chaos
+        };
+        let dstapic = ios[ioi].id;
+        let used = mp.e[..mp.n].iter().any(|x| {
+            (x.srcbusirq as u32) == irq || (x.dstapic == dstapic && x.dstirq as u32 == pin)
+        });
+        if used {
+            continue; // "ACPI: IRQ%d used by override"
+        }
+        if mp
+            .push(Mb42fMpIrq {
+                srcbusirq: irq as u8,
+                dstapic,
+                dstirq: pin as u8,
+                irqflag: 0, // "Conforming"
+            })
+            .is_err()
+        {
+            panic_model_pnp_resource_window();
+        }
+    }
+
+    // ---- The iomem busy-region model for the claim leg's
+    // request_mem_region (resource.c __request_region only fails
+    // against BUSY regions — the non-busy containers of the e820
+    // device regions and the PCI host windows are nested through). At
+    // fs_initcall time the model set is the root-bridge _CRS MEM
+    // windows, the IOAPIC 4 KiB windows (ioapic_insert_resources) and
+    // the HPET MMIO block; MMCONFIG insertion is late_initcall
+    // (mmconfig-shared.c:744-776), AFTER this window, and the ECAM
+    // e820 device region is non-busy (e820.c:1137-1146 skips it) —
+    // which is why the golden's 0xb0000000 reservation succeeds.
+    let mut busy = [(0u64, 0u64); 16];
+    let mut nbusy = 0usize;
+    let busy_push = |s: u64, e: u64, busy: &mut [(u64, u64); 16], n: &mut usize| {
+        if *n == busy.len() {
+            panic_model_pnp_resource_window();
+        }
+        busy[*n] = (s, e);
+        *n += 1;
+    };
+    let mut pci0: Option<&str> = None;
+    for e in ns.iter() {
+        if e.kind != aml::Kind::Device {
+            continue;
+        }
+        // The host bridge: _HID EisaId PNP0A08 (or PNP0A03): this
+        // firmware's is PNP0A08 (decoded live 0x00080ad041).
+        if let Some(h) = mb38f_child(ns, e.path_str(), "_HID") {
+            if let Some(v) = h.int() {
+                let s = mb42f_eisa_id_str(v as u32);
+                if s == *b"PNP0A08" || s == *b"PNP0A03" {
+                    pci0 = Some(e.path_str());
+                    break;
+                }
+            }
+        }
+    }
+    let pci0 = match pci0 {
+        Some(p) => p,
+        None => panic_model_pnp_resource_window(),
+    };
+    match mb38f_child(ns, pci0, "_CRS") {
+        Some(x) if x.kind == aml::Kind::Buf => match x.buf() {
+            Some(b) => match resources::walk_resources(b) {
+                Ok(list) => {
+                    for w in list.iter() {
+                        if w.kind == resources::ResType::Memory {
+                            busy_push(w.min, w.min + w.len - 1, &mut busy, &mut nbusy);
+                        }
+                    }
+                }
+                Err(_) => panic_model_pnp_resource_window(),
+            },
+            None => panic_model_pnp_resource_window(),
+        },
+        _ => panic_model_pnp_resource_window(),
+    }
+    for io in ios[..nio].iter() {
+        busy_push(io.addr, io.addr + 0x3ff, &mut busy, &mut nbusy);
+    }
+    let hpet_addr = acpi_find_table(&root, b"HPET");
+    if hpet_addr != 0 {
+        let base = unsafe { rd64(hpet_addr + 0x2C) }; // GAS .address
+        busy_push(base, base + 0x3ff, &mut busy, &mut nbusy);
+    }
+
+    // ============ leg 1: acpi_reserve_motherboard_resources =========
+    // The scan-DFS-ordered acpi_scan_system_dev_list = the namespace
+    // Kind::Device entries with primary HID exactly
+    // "PNP0C01"/"PNP0C02" (match_string on acpi_device_hid,
+    // scan.c:2326-2340). The device NAME (HID + ":" + per-HID %02x
+    // ida) is assigned at enumeration (scan.c:1554-1596) — the
+    // counter advances per enumerated system device regardless of the
+    // reservation outcome.
+    let mut n01 = 0u32;
+    let mut n02 = 0u32;
+    for e in ns.iter() {
+        if e.kind != aml::Kind::Device {
+            continue;
+        }
+        let path = e.path_str();
+        let ids = match mb42f_ids(ns, path, rev) {
+            Ok(v) => v,
+            Err(_) => panic_model_pnp_resource_window(),
+        };
+        if ids.n == 0 {
+            continue;
+        }
+        let hid = ids.id(0);
+        let is01 = hid == b"PNP0C01".as_slice();
+        if !is01 && hid != b"PNP0C02".as_slice() {
+            continue;
+        }
+        // acpi_default_enumeration queued it; a !present object is
+        // never enumerated (the scan's _STA leg), so no claim.
+        let sta = match mb42f_sta(ns, path) {
+            Ok(v) => v,
+            Err(_) => panic_model_pnp_resource_window(),
+        };
+        if sta & 0x2 == 0 {
+            continue;
+        }
+        let (name, ctr) = if is01 {
+            (b"PNP0C01".as_slice(), &mut n01)
+        } else {
+            (b"PNP0C02".as_slice(), &mut n02)
+        };
+        let idx = *ctr;
+        *ctr += 1;
+        // acpi_scan_claim_resources: acpi_dev_get_resources(_CRS);
+        // count <= 0 → return before any dev_info output.
+        let data: &[u8] = match mb38f_child(ns, path, "_CRS") {
+            None => continue, // !acpi_has_method → get_resources = 0
+            Some(x) if x.kind == aml::Kind::Buf => match x.buf() {
+                Some(b) => b,
+                None => panic_model_pnp_resource_window(),
+            },
+            Some(_) => panic_model_pnp_resource_window(), // Method _CRS
+        };
+        let crs = match mb42f_walk_crs(data) {
+            Ok(c) => c,
+            Err(_) => panic_model_pnp_resource_window(),
+        };
+        if crs.n == 0 {
+            continue; // count 0
+        }
+        for d in &crs.v[..crs.n] {
+            match *d {
+                Mb42fDesc::Io(s, e) => {
+                    if e < s {
+                        continue; // res->end < res->start skip
+                    }
+                    if s < 0x100 {
+                        // The PNP-system-driver "standard PC
+                        // hardware" skip (scan.c:2729-2741).
+                        record(|co| {
+                            co.bytes(b"acpi ");
+                            co.bytes(name);
+                            co.byte(b':');
+                            co.hex(idx as u64, 2);
+                            co.bytes(b": Skipped [io  ");
+                            pnum_dev(co, s, 4);
+                            co.byte(b'-');
+                            pnum_dev(co, e, 4);
+                            co.byte(b']');
+                        });
+                        continue;
+                    }
+                    // IO >= 0x100: no request_region model consumer
+                    // in the goldens' fixture set → out of model.
+                    panic_model_pnp_resource_window();
+                }
+                Mb42fDesc::Mem(s, e) => {
+                    if e < s {
+                        continue;
+                    }
+                    let conflict = busy.iter().take(nbusy).any(|(bs, be)| s <= *be && *bs <= e);
+                    record(|co| {
+                        co.bytes(b"acpi ");
+                        co.bytes(name);
+                        co.byte(b':');
+                        co.hex(idx as u64, 2);
+                        co.bytes(if conflict {
+                            b": Could not reserve [mem "
+                        } else {
+                            b": Reserved [mem "
+                        });
+                        pnum_dev(co, s, 8);
+                        co.byte(b'-');
+                        pnum_dev(co, e, 8);
+                        co.byte(b']');
+                    });
+                    if !conflict {
+                        busy_push(s, e, &mut busy, &mut nbusy);
+                    }
+                }
+                Mb42fDesc::Bus(..) => {} // the claim loop's `continue` leg
+                Mb42fDesc::Irq(..) => {
+                    // The list build would run the override check from
+                    // the CLAIM point (a second possible override
+                    // line position): not in the goldens' fixture set
+                    // → out of model.
+                    panic_model_pnp_resource_window();
+                }
+            }
+        }
+    }
+
+    // ============ leg 2: pnpacpi_init ===============================
+    record(|co| co.bytes(b"pnp: PnP ACPI init"));
+    let zen = mb42f_zen();
+    let mut num = 0u32;
+    for e in ns.iter() {
+        if e.kind != aml::Kind::Device {
+            continue;
+        }
+        let path = e.path_str();
+        let ids = match mb42f_ids(ns, path, rev) {
+            Ok(v) => v,
+            Err(_) => panic_model_pnp_resource_window(),
+        };
+        // acpi_pnp_match (acpi_pnp.c:327-341) attached the pnp scan
+        // handler iff ANY id matched the 251-id table; the
+        // pnpacpi_add_device legs then run in baseline order (the
+        // physical_node_count skip is inert for these leaf devices).
+        if !(0..ids.n).any(|k| mb42f_matching_id(ids.id(k))) {
+            continue;
+        }
+        // if (!acpi_has_method(handle, "_CRS")) return (core.c:221):
+        // absent → skipped, never counted.
+        let data: &[u8] = match mb38f_child(ns, path, "_CRS") {
+            None => continue,
+            Some(x) if x.kind == aml::Kind::Buf => match x.buf() {
+                Some(b) => b,
+                None => panic_model_pnp_resource_window(),
+            },
+            Some(_) => panic_model_pnp_resource_window(), // Method _CRS
+        };
+        // pnpacpi_get_id: the first id passing ispnpidacpi (the pnp
+        // device's dev_id); none → return, never counted.
+        if !(0..ids.n).any(|k| mb42f_ispnpidacpi(ids.id(k))) {
+            continue;
+        }
+        // device->status from the scan-time _STA: core.c:232
+        // !status.present → return; .active = status.enabled gates
+        // the resource walk (core.c:247-249).
+        let sta = match mb42f_sta(ns, path) {
+            Ok(v) => v,
+            Err(_) => panic_model_pnp_resource_window(),
+        };
+        if sta & 0x2 == 0 {
+            continue;
+        }
+        let crs = match mb42f_walk_crs(data) {
+            Ok(c) => c,
+            Err(_) => panic_model_pnp_resource_window(),
+        };
+        // pnpacpi_parse_allocated_resource → the _CRS walk through
+        // pnpacpi_allocated_resource → acpi_dev_resource_interrupt
+        // (rsparser.c:182-184): the legacy IRQ legs run the MADT
+        // override check (its pr_warn is the window's middle line).
+        if sta & 0x1 != 0 {
+            for d in &crs.v[..crs.n] {
+                if let Mb42fDesc::Irq(gsi, trig, pol, share) = *d {
+                    mb42f_irq_leg(
+                        gsi,
+                        trig,
+                        pol,
+                        share,
+                        &int_src_ovr,
+                        zen,
+                        &mp,
+                        &ios,
+                        nio,
+                    );
+                }
+            }
+        }
+        // pnp_add_device ok → num++ (core.c:274-281; the resource-
+        // parse return value is ignored by pnpacpi_add_device).
+        num += 1;
+    }
+    record(|co| {
+        co.bytes(b"pnp: PnP ACPI: found ");
+        co.dec_width(num as u64, 0);
+        co.bytes(b" devices");
+    });
+
+    // ============ leg 3: init_acpi_pm_clocksource ===================
+    // pmtmr_ioport (acpi_pm.c:37) — the FADT pm_timer_blk X GAS, live
+    // 0x608; 0/>0xffff were gated with the FADT checks above.
+    let pmtmr = fadt.pm_timer_blk as u16;
+    // read_pmtmr (acpi_pm.c:39-43): the RAW inl masked to 24 bits (the
+    // default .read = acpi_pm_read; the acpi_pm_good graylist swap is
+    // gated). The j-loop's udelay(100*j) pacing (acpi_pm.c:219) is not
+    // modeled — it only paces the reads; the timer is read LIVE, so
+    // the monotonicity outcome mirrors the baseline's here.
+    // SAFETY: pmtmr is the FADT-declared PM timer port (< 0x10000),
+    // the same port access class as the conf1/UART legs.
+    let read_pmtmr = || -> u32 {
+        let v: u32 = unsafe { inl(pmtmr) };
+        v & 0x00ff_ffff
+    };
+    for _j in 0..10u32 {
+        // ACPI_PM_MONOTONICITY_CHECKS = 10 (acpi_pm.c:204, 218).
+        let value1 = read_pmtmr() as u64;
+        let mut i = 0u32;
+        while i < 10000u32 {
+            // ACPI_PM_READ_CHECKS = 10000 (:206, :220).
+            let value2 = read_pmtmr() as u64;
+            if value2 == value1 {
+                i += 1;
+                continue;
+            }
+            if value2 > value1 {
+                break; // forward progress (:222)
+            }
+            if value2 < 0xFFF {
+                break; // the wrap-around case (:225)
+            }
+            // :228-232: "PM-Timer had inconsistent results: %#llx,
+            // %#llx - aborting." + pmtmr_ioport = 0 — the golden's
+            // registration line would be ABSENT → divergence.
+            panic_model_pnp_resource_window();
+        }
+        if i == 10000 {
+            // :234-238: "PM-Timer failed consistency check  (%#llx) -
+            // aborting." → the same divergence class.
+            panic_model_pnp_resource_window();
+        }
+    }
+    // clocksource_register_hz(&clocksource_acpi_pm, PMTMR_TICKS_PER_SEC)
+    // — the clocksource crate's registration model (acpi_pm.c:245;
+    // PMTMR_TICKS_PER_SEC = 3579545, acpi_pmtmr.h:8); the line is the
+    // clocksource.c:1280-1281 printer, same as the HPET line.
+    let cs = clocksource::register_acpi_pm_clocksource(3_579_545);
+    record(|co| {
+        co.bytes(b"clocksource: acpi_pm: mask: 0x");
+        let mut nd = 1usize; // %llx — minimal significant digits
+        let mut x = cs.mask >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(cs.mask, nd);
+        co.bytes(b" max_cycles: 0x");
+        let mut nd = 1usize;
+        let mut x = cs.max_cycles >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(cs.max_cycles, nd);
+        co.bytes(b", max_idle_ns: ");
+        co.dec_width(cs.max_idle_ns, 0);
+        co.bytes(b" ns");
+    });
+
+    // ============ leg 4: inet_init (PF_INET) ========================
+    // "NET: Registered PF_INET protocol family" — inet_init's
+    // proto_register/sock_register chain (net/ipv4/af_inet.c). The
+    // following PF_INET hash-table lines (golden L265+) are the NEXT
+    // windows' scope. Classification (design §23): PARTIAL MODEL —
+    // the registration announcement with the genuine initcall
+    // position; the PF_INET subsystem state lands with the network
+    // windows.
+    record(|co| {
+        co.bytes(b"NET: Registered PF_INET protocol family");
+    });
+}
+
 /// lib/string_helpers.c string_get_size(size, 1, STRING_UNITS_2)
 /// mirror (Napier's algorithm, :55-135): returns the formatted
 /// length into `buf` (e.g. "2.00 MiB"). blk_size == 1.
@@ -9072,6 +10376,19 @@ fn mb5c_memory_accounting(zp: usize) {
         // HPET-table + MMIO capability/config reads plus a LIVE
         // ARAT cpuid check; design boot-mid-window-slice.md §22).
         mb41f_hpet_cluster_window(zp);
+
+        // --- M-B.42-F: the pnp resource window (golden L259-L264 —
+        // the four fs_initcall legs: acpi_reserve_motherboard_resources
+        // (the PNP0C01/PNP0C02 claim line over the live DRAC._CRS and
+        // the root-bridge _CRS iomem model), pnpacpi_init (the 251-id
+        // acpi_pnp table match over the live namespace + the
+        // MADT-override IRQ check printing "ACPI: IRQ 4 override to
+        // edge(!), high(!)" from the COM1 _CRS, over the live-MADT-
+        // synthesized mp table), init_acpi_pm_clocksource (the live
+        // PM-timer monotonicity reads on the FADT port + the clocksource
+        // crate registration model), and the inet_init PF_INET
+        // registration; design boot-mid-window-slice.md §23).
+        mb42f_pnp_resource_window(zp);
 
         // --- M-B.16b: the post-Memory: head cache window (design
         // §3.19): ptlock_cache_init + the pgtable/debug no-op records.

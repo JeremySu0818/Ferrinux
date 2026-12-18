@@ -17,6 +17,11 @@ use super::{le16, le32, le64, AcpiErr, AcpiResult};
 // struct acpi_table_fadt offsets (frozen tree actbl.h, verified).
 pub const FACS_ADDR: usize = 0x24;
 pub const DSDT: usize = 0x28;
+/// struct acpi_table_fadt.sci_interrupt (u16): offset pinned from the
+/// frozen tree's `struct acpi_table_fadt` field order (header 36 +
+/// facs 4 + dsdt 4 + model 1 + preferred_profile 1 = 46 = 0x2E), same
+/// verification as every other offset here.
+pub const SCI_INTERRUPT: usize = 0x2E;
 pub const PM1A_EVT_BLK: usize = 0x38;
 pub const PM1A_CNT_BLK: usize = 0x40;
 pub const PMTMR_BLK: usize = 0x4C;

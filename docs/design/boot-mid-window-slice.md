@@ -1646,3 +1646,139 @@ matrix ×8 (image sha256 80ef80e0…, build-record-mb41f.json) →
 **20/20 DIFF-PASS**; [10] and [11] byte-identical on all four VMs;
 [1]-[9] unaffected. Kernel clippy 8-warning baseline; workspace 75
 suites green.
+
+## 23. M-B.42-F addendum — the pnp resource window (golden L259-L264)
+
+### What the window is
+
+The 6-line cluster right after the HPET cluster, byte-identical
+across all four goldens:
+
+```
+acpi PNP0C01:00: Reserved [mem 0xb0000000-0xbfffffff]
+pnp: PnP ACPI init
+ACPI: IRQ 4 override to edge(!), high(!)
+pnp: PnP ACPI: found 4 devices
+clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+NET: Registered PF_INET protocol family
+```
+
+Four `fs_initcall` legs run back-to-back in this build's level-5
+BASE initcall section (mb39f frozen initcall table):
+`acpi_reserve_motherboard_resources` (drivers/acpi/scan.c:2782) →
+`pnpacpi_init` (drivers/pnp/pnpacpi/core.c) →
+`init_acpi_pm_clocksource` (drivers/clocksource/acpi_pm.c) →
+`inet_init` (net/ipv4/af_inet.c — the PF_INET line only, see
+Classification). Implemented as `mb42f_pnp_resource_window(zp)`
+(rust/arch/x86/kernel/kernel-x86-64/src/main.rs), called right after
+`mb41f_hpet_cluster_window`.
+
+### Claim leg (L259) — acpi_scan_claim_resources over the live _CRS + a live iomem-busy model
+
+`acpi_default_enumeration` (scan.c:2310) parks devices whose _HID is
+PNP0C01/PNP0C02 on the system-device list;
+`acpi_scan_claim_resources` (scan.c:2703-2776) walks each _CRS,
+skips disabled/invalid entries, on x86 skips IO below 0x100 (with a
+"Skipped" line), and for MEM resources calls
+`request_mem_region`; on success it clears IORESOURCE_BUSY and
+prints `"Reserved %pR"` — the device prefix supplies "acpi
+PNP0C01:00".
+
+LIVE facts: \_SB.PCI0.DRAC (_HID PNP0C01) _CRS = single
+DWordMemory [0xb0000000-0xbfffffff]. The iomem tree at fs_initcall
+time is modeled from the same live namespace/MMIO: busy set = the
+PCI0._CRS MEM windows {0xa0000-0xbffff, 0x80000000-0xafffffff,
+0xc0000000-0xfebfffff, 0x100000000-0x8ffffffff} ∪ IOAPIC
+[0xfec00000,+0x3ff] (acpi_boot_init → mp_register_ioapic inserts it)
+∪ HPET [0xfed00000,+0x3ff] (mb41f path). e820 "device reserved"
+regions are inserted WITHOUT IORESOURCE_BUSY (arch/x86/kernel/e820.c
+:1137-1146) and MMCONFIG enters late_initcall — neither conflicts at
+fs_initcall. DRAC's window sits exactly in the gap between the
+0x80000000- and 0xc0000000-based PCI0 windows → request succeeds →
+exactly the one golden line; anything else conflicting would print
+"Could not reserve" (absent from the golden → sentinel-checked).
+
+### pnp leg (L260-L262, L263) — the 251-id acpi_pnp table + the MADT override check
+
+`pnpacpi_init` prints "pnp: PnP ACPI init", registers the protocol,
+then every namespace device is matched against the pinned 251-entry
+`acpi_pnp_device_id` table (drivers/acpi/acpi_pnp.c, embedded as
+`MB42F_PNP_ACPI_IDS`); EISA ids decode via
+`acpi_ex_eisa_id_to_string` (byte swap, 3× 5-bit 0x40+ letters,
+4 upper hex digits — `mb42f_eisa_id_str`) and match with the
+`matching_id` semantics (exact first-3 bytes, 'X' wildcard
+compared with toupper + isxdigit on the device char). On this VM
+KBD/MOU/LPT1/COM1 match (EISA ints 0x000303d041/0x00130fd041/
+0x000004d041/0x000105d041) → found-count 4 → the L263 line.
+
+The single L262 line is `acpi_dev_get_irqresource`
+(drivers/acpi/resource.c:763-798) firing for COM1's _CRS
+IRQ-descriptor (raw `23 10 00 18`: IRQ4, **level/low**) against the
+MADT-derived expectation: `acpi_get_override_irq(4)` answers from
+the mp_irqs table, which this unit SYNTHESIZES from the LIVE MADT in
+baseline order — `mp_parse_madt`-style OVR records in file order
+(live: src0→gsi0 flags 0x0, src5/9/10/11→same gsi flags 0xd),
+`acpi_sci_ioapic_setup` for the FADT SCI (u16 at FADT+0x2E = 9, via
+the new `fadt::SCI_INTERRUPT`; 0→3 "conforming SCI is level/low"
+bump), then `mp_config_acpi_legacy_irqs` identity fill. No override
+covers irq4 → edge/high wins over the _CRS level/low → the golden
+pr_warn `ACPI: IRQ 4 override to edge(!), high(!)` with the
+t?"level":"edge" / str_low_high(p) / "(!)"-marker print rule;
+`acpi_dev_irq_override`'s Zen escape (X86_FEATURE_ZEN) is FALSE on
+qemu64 (AuthenticAMD family 0xf — `mb42f_zen`). IOAPIC pin
+existence is read LIVE (select reg wr32 1, rd32
+reg-entry-destination: ((>>16)&0xff)+1) at gsi_base 0, id 0
+@0xfec00000.
+
+### clocksource leg (L264) — live PM-timer reads + the crate registration math
+
+`init_acpi_pm_clocksource` gates: FADT pmtmr port (LIVE 0x608; 0 or
+>0xffff → whole window leg absent), three monotonicity reads of the
+LIVE port (`inl(0x608) & 0xffffff`) with the two abort paths
+("inconsistent results"/"failed consistency check") both sentinel-
+routed (either golden line would be ABSENT). Registration goes
+through the `clocksource` crate:
+`register_acpi_pm_clocksource(3579545)` replays
+`clocksource_register_hz → __clocksource_update_freq_scale`
+(mult 2343484437, shift 23) + `calc_max_idle_ns` (2085701024) +
+max_cycles 0xffffff → the exact golden line. Golden-pin test in
+rust/kernel/time/clocksource/tests/clocksource_tests.rs.
+
+### NET line (L265) — announcement model
+
+"NET: Registered PF_INET protocol family" is the `inet_init`
+fs_initcall announcement ONLY (net/ipv4/af_inet.c:1993). No socket
+layer, protocol struct or inet6 follow-on is implemented — the line
+is an ANNOUNCEMENT MODEL inside this window; the full AF_INET
+subsystem remains an OPEN obligation (next golden lines L265+ "IP
+ident hash table entries" belong to the same owner).
+
+### Classification & sentinels
+
+PARTIAL MODEL. FUNCTIONAL: the claim line (live _CRS + live-busy
+iomem model), the pnp match/found-count (251-id table vs live
+_HID/_CID), the override line (mp table synthesized from the live
+MADT + live IOAPIC pins + live _CRS flags), the acpi_pm line (live
+port reads + crate-implemented registration math). ANNOUNCEMENT:
+the NET PF_INET line. Sentinel **B-42-1** pins out: cmdline tokens
+clocksource=/pnpacpi=/pmtmr=/acpi_pm_good/acpi_sci=/noapic/
+acpi_noirq/acpi_use_timer_override/acpi=; MADT OVR src≥16 or flag
+reserved-code 2; gsi outside IOAPIC coverage or gsi_base≠0; >4
+IOAPICs; sci≥16; any Method or undecodable _HID/_CID/_STA/_CRS on
+the touched devices; Pkg-typed _CID; ExtSysSpace(0x89) or unknown
+descriptors in a touched _CRS; IO resources ≥0x100 or IRQ legs on a
+claim device; reduced-hardware FADT; pmtmr 0/>0xffff; PM-timer read
+inconsistency.
+
+### Verification
+
+First flag-boot window BYTE-EXACT vs golden L259-L264. Final image
+(clippy-baseline cleanup rebuild, semantically neutral rewrites:
+ispnpidacpi byte-literals, acpi_dev_irq_override gate as the C
+truth-table expression, isa_irq_to_gsi via from_fn) sha
+`2faa6e8c…`, diff clean). Boot matrix ×8 → **20/20 DIFF-PASS**
+(`docs/evidence/mb42f-pnp-20261218/`). check_rcu_window.py NEW [12]
+(claim-line anchor → PF_INET anchor, 6 lines): byte-identical on
+all four VMs, [1]-[11] unaffected. Gates: workspace green (74
+suites, 544 pass, 0 FAILED, +1 new clocksource golden-pin test),
+kernel clippy 8-warning baseline.

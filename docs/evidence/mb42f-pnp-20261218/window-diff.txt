@@ -1,0 +1,21 @@
+M-B.42-F window (golden L259-L264) byte-diff vs flag boots (final image 2faa6e8c), timestamps stripped
+flag-256: 6 lines vs golden 6 -> BYTE-EXACT
+flag-512: 6 lines vs golden 6 -> BYTE-EXACT
+flag-2048: 6 lines vs golden 6 -> BYTE-EXACT
+flag-4096: 6 lines vs golden 6 -> BYTE-EXACT
+
+golden window lines:
+  acpi PNP0C01:00: Reserved [mem 0xb0000000-0xbfffffff]
+  pnp: PnP ACPI init
+  ACPI: IRQ 4 override to edge(!), high(!)
+  pnp: PnP ACPI: found 4 devices
+  clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+  NET: Registered PF_INET protocol family
+
+flag-2048 lines:
+  acpi PNP0C01:00: Reserved [mem 0xb0000000-0xbfffffff]
+  pnp: PnP ACPI init
+  ACPI: IRQ 4 override to edge(!), high(!)
+  pnp: PnP ACPI: found 4 devices
+  clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+  NET: Registered PF_INET protocol family
