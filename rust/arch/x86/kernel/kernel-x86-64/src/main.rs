@@ -700,6 +700,10 @@ struct F6bTscState {
     cpuid_level: u32,
     cpu_khz: u64,
     tsc_khz: u64,
+    /// The `loops_per_jiffy` global (tsc.c:1494, set by era-1's
+    /// `tsc_enable_sched_clock`; the F.6d-era state — the smpboot
+    /// BogoMIPS consumer is the cpu-init era's).
+    loops_per_jiffy: u64,
     lpj_fine: u64,
     /// the tsc_early MUST_VERIFY-clear condition
     /// (quad || reliable).
@@ -713,6 +717,7 @@ static mut F6B_TSC: F6bTscState = F6bTscState {
     cpuid_level: 0,
     cpu_khz: 0,
     tsc_khz: 0,
+    loops_per_jiffy: 0,
     lpj_fine: 0,
     must_verify_off: false,
 };
@@ -1068,10 +1073,16 @@ impl ConsoleOut {
 /// (level 6 < console_loglevel 7 prints; the per-message level pins
 /// are a tracked follow-up in docs/inventory/08 F.2).
 fn record(text: impl FnOnce(&mut ConsoleOut)) {
+    // F.6d: vprintk_store grabs `ts_nsec = local_clock()` at its
+    // ENTRY (printk.c:2290-2296, "grab the timestamp now … close to
+    // the call of printk()") — BEFORE the message is formatted. The
+    // payload mirrors that order (vprintk_store's API takes the
+    // pre-taken value).
+    let ts = sched_clock_now();
     let mut co = ConsoleOut::new();
     text(&mut co);
     co.byte(b'\n');
-    printk_emit(co.msg(), printk::KERN_INFO);
+    printk_emit(co.msg(), printk::KERN_INFO, ts);
 }
 
 // ===========================================================================
@@ -1133,10 +1144,12 @@ fn prb_static_init() {
 /// vprintk_emit for one complete-line record: store into the live
 /// ring, then flush the boot console synchronously (the C
 /// legacy_direct console_unlock shape; the boot console never
-/// blocks). `ts_nsec` 0: the payload has no timekeeping yet — the
-/// same boot-era state the pre-F.2 hardcoded "[    0.000000]" prefix
-/// captured, now produced by print_time over the stored timestamp.
-fn printk_emit(text: &[u8], level: u8) {
+/// blocks). `ts_nsec` is the record's `local_clock()` value taken at
+/// the record() entry (F.6d): zero (the jiffies fallback pre-
+/// `__use_tsc`) renders the exact `[    0.000000] ` prefix through
+/// the crate's print_time; post-enable records carry real measured
+/// sched_clock nanoseconds.
+fn printk_emit(text: &[u8], level: u8, ts_nsec: u64) {
     // SAFETY: the single ring access path (see prb_static_init);
     // builders never record() from inside a record (no reentrancy),
     // single-threaded, interrupts disabled.
@@ -1148,7 +1161,7 @@ fn printk_emit(text: &[u8], level: u8) {
         // record exactly like the C `goto out`; the boot corpus is
         // orders of magnitude below the ring capacity.
         let _ =
-            printk::vprintk_store(prb, 0, level, 0, 0, text);
+            printk::vprintk_store(prb, 0, level, ts_nsec, 0, text);
         let mut con = printk::Console {
             seq: PRB_CON_SEQ,
             dropped: PRB_CON_DROPPED,
@@ -1170,6 +1183,75 @@ fn prb_usage_stats() -> (usize, usize) {
             .as_ref()
             .expect("prb_static_init ran at entry")
             .usage_stats()
+    }
+}
+
+// ===========================================================================
+// F.6d: sched_clock + real printk timestamps.
+//
+// C basis (frozen tree, cites line-verified 2026-12-19): the record
+// timestamp is `ts_nsec = local_clock()` at vprintk_store entry
+// (kernel/printk/printk.c:2290-2296, stored :2371); the console
+// prefix is info_print_prefix → print_time `[%5lu.%06lu]` + ' '
+// (:1355-1361, :1414-1437) — the crate's print_time/info_print_
+// prefix/record_print_text already render it from the stored field.
+// `local_clock()` (kernel/sched/clock.c:302-315): with
+// `__sched_clock_stable` OFF (static key false; the stable-mark is
+// sched_clock_init_late, late_initcall — past this window) and
+// `sched_clock_running` NOT yet incremented the branch is
+// `local_clock_noinstr() = sched_clock_noinstr()` =
+// `native_sched_clock` (tsc.c:237-257; no pv replacement — the
+// kvm-clock leg is B-F6D-1-gated live). The `sched_clock_running`
+// scd/gtod clamp layer (clock.c:269-300 + the sched_clock_init /
+// sched_clock_tick updates) is only meaningful WITH running timer
+// ticks (its clamp window is tick_raw+TICK_NSEC — it would FREEZE
+// every timestamp for a tickless boot); that layer is the F.7 timer
+// era's, tracked in docs/inventory/08. The ts class stays the same
+// measurement either way: real TSC nanoseconds since the
+// `tsc_enable_sched_clock` epoch (the golden's own L33+ column).
+// ===========================================================================
+
+/// The boot CPU's `struct cyc2ns` + `__use_tsc` static key (the tsc
+/// crate's `SchedClock` model; `.bss` zero image = `new()`).
+static mut F6D_SCHED: tsc::SchedClock = tsc::SchedClock::new();
+/// `jiffies_64` (kernel/time/timer.c:61 statically INITIAL_JIFFIES).
+/// The payload has no timer tick yet (F.7), so it stays at its
+/// initial value and the `native_sched_clock` jiffies fallback is
+/// exactly 0 — the golden's all-`0.000000` prefix through L32. The
+/// .bss-zero + entry init is the M-B.12d statics precedent.
+static mut F6D_JIFFIES_64: u64 = 0;
+
+/// The C link-time init of `jiffies_64`, executed once at the
+/// rust_main head (BEFORE any record(): a record before this would
+/// see the fallback as `(0 - INITIAL_JIFFIES) * 1e6` — never
+/// happens, the init sits beside prb_static_init).
+fn f6d_sched_statics_init() {
+    // SAFETY: single-threaded boot, runs exactly once at entry
+    // before the first record(); every later reader is read-only.
+    unsafe {
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(F6D_JIFFIES_64),
+            tsc::INITIAL_JIFFIES,
+        );
+    }
+}
+
+/// `local_clock()` for the model window (see the section header):
+/// the sched-clock branch chain collapsed to
+/// `native_sched_clock(rdtsc())` with the payload's jiffies state.
+fn sched_clock_now() -> u64 {
+    // SAFETY: read-only views of the sched-clock statics (the only
+    // writer is era-1's tsc_enable_sched_clock leg, before any
+    // ts-bearing record can observe the key — the golden's own
+    // L31-32 zero-ts prints sit before that enable exactly like
+    // the payload's era-1 prints do). rdtsc: the F.6b helper.
+    unsafe {
+        let tsc_now = rdtsc();
+        let sc = &*core::ptr::addr_of!(F6D_SCHED);
+        sc.native_sched_clock(
+            tsc_now,
+            core::ptr::read_volatile(core::ptr::addr_of!(F6D_JIFFIES_64)),
+        )
     }
 }
 
@@ -4394,6 +4476,30 @@ fn panic_model_tsc_era(what: &'static [u8], detail: u64) -> ! {
     halt_forever()
 }
 
+/// B-F6D-1 boundary sentinel: an input or platform fact outside the
+/// modeled sched-clock/printk-timestamp era (F.6d). Legs: the
+/// `printk.time=` (console-prefix shape) and `notsc` (no-tsc-early-
+/// registration stream) cmdlines, and a PV-hypervisor platform — the
+/// golden class is the QEMU-TCG runner (signature "TCGTCGTCGTCG",
+/// feature word 0, live-CPUID-pinned 2026-12-19): any other base-leaf
+/// signature (KVM — kvm_guest_init→kvmclock_init with the pv
+/// clocksource features would replace `native_sched_clock`, kvm.c:
+/// 1038 + kvmclock.c:116-121; or a foreign pv clock) or a nonzero
+/// TCG leaf-1 feature word is out of model. The deferred
+/// `sched_clock_running` scd/gtod clamp layer is NOT a sentinel leg:
+/// it is unreachable by construction until the F.7 tick era (its
+/// C state transition needs timer ticks — see the F.6d section
+/// header and docs/inventory/08).
+fn panic_model_sched_clock(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: sched-clock era ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
 /// Zero-padded decimal (`%0*lu`; `ConsoleOut::dec_width` is the
 /// `%*lu` space-padding twin).
 fn dec_pad0(co: &mut ConsoleOut, v: u64, width: usize) {
@@ -4411,13 +4517,25 @@ fn dec_pad0(co: &mut ConsoleOut, v: u64, width: usize) {
 
 /// Era 1 — `tsc_early_init` (see the section header).
 fn f6b_tsc_early_era(zp: usize) {
-    // --- Out-of-model command-line legs (B-F6B-1).
+    // --- Out-of-model command-line legs (B-F6B-1 + F.6d's B-F6D-1).
     for (i, tok) in [b"tsc_early_khz=".as_slice(), b"tsc=", b"lpj="]
         .iter()
         .enumerate()
     {
         if cmdline_has(zp, tok) {
             panic_model_tsc_era(b"cmdline", i as u64);
+        }
+    }
+    // B-F6D-1 cmdline legs: `printk.time=` (the printk_time=false
+    // leg — info_print_prefix would drop the ts field from every
+    // console prefix, printk.c:1347 + time = printk_time
+    // :1694) and `notsc`
+    // (mark_tsc_unstable("boot parameter notsc") — tsc.c:305-309 —
+    // a stream with no tsc-early registration, unlike the golden).
+    for (i, tok) in [b"printk.time".as_slice(), b"notsc"].iter().enumerate()
+    {
+        if cmdline_has(zp, tok) {
+            panic_model_sched_clock(b"cmdline", i as u64);
         }
     }
     // --- The LIVE CPUID identity (the era's calibration leg
@@ -4442,6 +4560,47 @@ fn f6b_tsc_early_era(zp: usize) {
     // X86_FEATURE_HYPERVISOR (4*32+31 = CPUID 1.ECX[31]) — the
     // detect_art VM gate (era 2).
     let has_hypervisor = c1 & (1 << 31) != 0;
+    // F.6d B-F6D-1 pv-platform leg: the sched-clock model window is
+    // the native `native_sched_clock` era — a pv replacement bound
+    // under a foreign signature (kvm_guest_init→kvmclock_init, kvm.c:
+    // 1038 + kvmclock.c:116-121, on any KVM exposing the pv
+    // clocksource features — a rating-300 kvm-clock would also
+    // out-rate the golden's tsc-early 299 pick) breaks the whole
+    // ts stream. The golden's QEMU-11.1.4/qemu64 runner (tests/
+    // golden/reference-m4096-boot.meta — the same runner as the
+    // matrix) shows NO pv-clock lines at all: the C kernel demonstr-
+    // ably runs native THERE, so the TCG signature (below) is the
+    // in-model hypervisor class and everything else is out.
+    if has_hypervisor {
+        let (_max0, b0, c0, d0) = cpuid_leaf(0x4000_0000);
+        let mut sig = [0u8; 12];
+        sig[0..4].copy_from_slice(&b0.to_le_bytes());
+        sig[4..8].copy_from_slice(&c0.to_le_bytes());
+        sig[8..12].copy_from_slice(&d0.to_le_bytes());
+        // The golden-runner identity, CPUID-probed LIVE on this VM
+        // family (f6d-probe capture 2026-12-19): base leaf 0x40000001,
+        // signature "TCGTCGTCGTCG" (QEMU TCG), leaf 0x40000001 EAX 0.
+        // The golden's own boot on this runner proves the C kernel
+        // runs the NATIVE sched clock here: kvm_para_available()
+        // (kvm_para.h — EBX/ECX/EDX vs "KVMKVMKVM\0\0\0") is FALSE
+        // for the TCG signature, so kvm_guest_init never binds
+        // kvmclock, and no other pv clock binds it either. In-model
+        // iff the TCG leaf-1 feature word stays 0 (a future pv
+        // feature appearing = re-evaluate, not silently ride along).
+        if sig != *b"TCGTCGTCGTCG" {
+            // KVM (kvm_guest_init→kvmclock_init with the pv clocksource
+            // features replaces native_sched_clock; kvmclock rating 300
+            // would also out-rate the golden's tsc-early 299 pick) or a
+            // foreign signature bringing its own pv clock — the golden
+            // class is this TCG runner, so any other hypervisor is out
+            // of model. detail = the signature's first 4 bytes.
+            panic_model_sched_clock(b"pv-hypervisor", b0 as u64);
+        }
+        let feats = cpuid_leaf(0x4000_0001).0;
+        if feats != 0 {
+            panic_model_sched_clock(b"tcg-pv-features", feats as u64);
+        }
+    }
     // The family/model decode (the early_cpu_init leg of
     // cpu/common.c) → VFM (cpu_device_id.h: vendor<<16 | family<<8 |
     // model with X86_VENDOR_INTEL 0 / X86_VENDOR_AMD 1).
@@ -4526,9 +4685,10 @@ fn f6b_tsc_early_era(zp: usize) {
         dec_pad0(co, cpu_khz % tsc::KHZ, 3); // %03lu
         co.bytes(b" MHz processor");
     });
-    // --- tsc_enable_sched_clock (:1491-1501): the
-    // loops_per_jiffy/cyc2ns/__use_tsc internal legs (see the
-    // section header) + tsc_store_and_check_tsc_adjust LIVE
+    // --- tsc_enable_sched_clock (:1492-1501): the F.6d legs are
+    // LIVE below (loops_per_jiffy + cyc2ns_init_boot_cpu +
+    // __use_tsc; use_tsc_delay's key has no in-model consumer yet —
+    // tracked) + tsc_store_and_check_tsc_adjust LIVE
     // (tsc_sync.c:157-180): silent without TSC_ADJUST (:162-164);
     // with the capability, the RDMSR 0x3B bootval — a nonzero value
     // is the adjusted-TSC bookkeeping feeding the F.6c sync era
@@ -4541,6 +4701,23 @@ fn f6b_tsc_early_era(zp: usize) {
             panic_model_tsc_era(b"tsc-adjust", bootval);
         }
     }
+    // --- tsc_enable_sched_clock's LIVE legs (tsc.c:1492-1501,
+    // F.6d): `loops_per_jiffy = get_loops_per_jiffy()` (:1494),
+    // use_tsc_delay() (a static key with no payload delay-loop
+    // consumer yet — tracked in 08), the tsc_adjust leg above,
+    // `cyc2ns_init_boot_cpu()` (:1499 — the tsc crate's latch-
+    // degenerate model) + `static_branch_enable(&__use_tsc)`
+    // (:1500). From here every record() stamps REAL sched_clock
+    // nanoseconds into the ring (the golden's L33 first-nonzero
+    // boundary; the two era-1 prints above sit pre-enable, exactly
+    // zero-ts like the golden's L31-32).
+    let loops_per_jiffy = tsc::get_loops_per_jiffy(tsc_khz);
+    let tsc_enable_now = unsafe { rdtsc() };
+    unsafe {
+        let sc = &mut *core::ptr::addr_of_mut!(F6D_SCHED);
+        sc.cyc2ns_init_boot_cpu(tsc_khz, tsc_enable_now);
+        sc.enable_sched_clock_key();
+    }
     unsafe {
         let st = &mut *core::ptr::addr_of_mut!(F6B_TSC);
         st.early_ok = true;
@@ -4549,7 +4726,7 @@ fn f6b_tsc_early_era(zp: usize) {
         st.cpuid_level = level;
         st.cpu_khz = cpu_khz;
         st.tsc_khz = tsc_khz;
-        st.lpj_fine = tsc::get_loops_per_jiffy(tsc_khz);
+        st.loops_per_jiffy = loops_per_jiffy;
     }
 }
 
@@ -4568,8 +4745,14 @@ fn f6b_tsc_init_era() {
     };
     // (The x86_platform.calibrate_cpu switch,
     // cyc2ns_init_secondary_cpus and enable_sched_clock_irqtime are
-    // the recorded internal legs.) lpj_fine: derived at era 1
-    // (get_loops_per_jiffy — :1550 runs the same expression).
+    // the recorded internal legs.)
+    // lpj_fine = get_loops_per_jiffy() (:1547 — the same expression
+    // era-1 ran for loops_per_jiffy; feeds era-3's calibrate_delay
+    // "skipped" leg).
+    unsafe {
+        let st = &mut *core::ptr::addr_of_mut!(F6B_TSC);
+        st.lpj_fine = tsc::get_loops_per_jiffy(tsc_khz);
+    }
     // --- check_system_tsc_reliable (:1218-1248) over the LIVE
     // feature words.
     let ext_max = cpuid_leaf(0x8000_0000).0;
@@ -13311,6 +13494,10 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // flow (the C link-time _DEFINE_PRINTKRB state; the banner at the
     // head of the start_kernel protocol block is the first consumer).
     prb_static_init();
+
+    // F.6d: the C link-time jiffies_64 = INITIAL_JIFFIES static init
+    // (timer.c:61) before the first record() stamps a fallback ts.
+    f6d_sched_statics_init();
 
     // M-B.5b: zeropage sanitize rebuild — the baseline's
     // sanitize_boot_params (arch/x86/include/asm/bootparam_utils.h:38-96;

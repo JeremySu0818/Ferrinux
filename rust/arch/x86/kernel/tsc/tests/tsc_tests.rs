@@ -330,3 +330,132 @@ fn tsc_early_static_identity() {
     assert_eq!(cs.vdso_clock_mode, 1);
     assert_eq!(cs.mult, 0); // freq-path-derived (no self-defined)
 }
+
+// ===========================================================================
+// F.6d — sched_clock / cyc2ns (tsc.c:44-52, 118-278, 1491-1501).
+// ===========================================================================
+
+const GOLDEN_KHZ: u64 = 3_686_233;
+
+/// `mul_u64_u32_shr` (math64.h int128 form) == the generic split-half
+/// form from the `#else` branch of the same header, for the boot-era
+/// shift range (0..=32).
+#[test]
+fn mul_u64_u32_shr_matches_split_form() {
+    fn split(a: u64, mul: u32, shift: u32) -> u64 {
+        let ah = a >> 32;
+        let al = a as u32 as u64;
+        let mut ret = (al * mul as u64) >> shift;
+        if ah != 0 {
+            ret = ret.wrapping_add((ah * mul as u64) << (32 - shift));
+        }
+        ret
+    }
+    let cases: [(u64, u32); 6] = [
+        (0, 1),
+        (1, 582_552_093),
+        (0x1_0000_0000, 582_552_093),
+        (0xffff_ffff_ffff_ffff, 4_294_967_295),
+        (7_372_466_000, 582_552_093),
+        (3_686_233_000, 1),
+    ];
+    for (a, mul) in cases {
+        for shift in 0..=32u32 {
+            assert_eq!(tsc::mul_u64_u32_shr(a, mul, shift), split(a, mul, shift));
+        }
+    }
+}
+
+#[test]
+fn initial_jiffies_is_the_u32_truncation_of_minus_300_hz() {
+    // (-300 * 1000) as u32 as u64 (jiffies.h:316, 64-bit kernel).
+    assert_eq!(tsc::INITIAL_JIFFIES, (0x1_0000_0000u64 - 300_000) as u32 as u64);
+    assert_eq!(tsc::INITIAL_JIFFIES, 4_294_667_296);
+}
+
+#[test]
+fn fallback_pre_tick_is_zero_and_ticks_are_hz_spaced() {
+    let sc = tsc::SchedClock::new();
+    assert!(!sc.use_tsc());
+    // jiffies_64 statically = INITIAL_JIFFIES (timer.c:61): pre-tick 0.
+    assert_eq!(
+        sc.native_sched_clock(0xdead_beef, tsc::INITIAL_JIFFIES),
+        0
+    );
+    // 5 ticks: (jiffies - INITIAL_JIFFIES) * (1e9 / HZ=1000) = 5e6.
+    assert_eq!(
+        sc.native_sched_clock(0, tsc::INITIAL_JIFFIES + 5),
+        5_000_000
+    );
+}
+
+#[test]
+fn cyc2ns_boot_init_builds_the_golden_era_table() {
+    let mut sc = tsc::SchedClock::new();
+    // clocks_calc_mult_shift(3686233, 1000000, 0): the sft=32 entry
+    // fits (mult 1165...< 2^32), so the tsc.c:169-172 clamp fires.
+    let (m32, s32) =
+        clocksource::clocks_calc_mult_shift(GOLDEN_KHZ as u32, tsc::NSEC_PER_MSEC, 0);
+    assert_eq!(s32, 32);
+    let expected = (m32 >> 1, 31u32);
+    sc.cyc2ns_init_boot_cpu(GOLDEN_KHZ, 0);
+    sc.enable_sched_clock_key();
+    let d = sc.cyc2ns_read();
+    assert_eq!((d.cyc2ns_mul, d.cyc2ns_shift), expected);
+    // tsc_now 0 → offset 0 - 0 = 0: the epoch starts at rdtsc()==0.
+    assert_eq!(d.cyc2ns_offset, 0);
+}
+
+#[test]
+fn sched_clock_epoch_starts_at_enable_and_advances_in_ns() {
+    let mut sc = tsc::SchedClock::new();
+    let t0: u64 = 0x0000_5ee4_1234_9abc; // an arbitrary boot-time TSC
+    sc.cyc2ns_init_boot_cpu(GOLDEN_KHZ, t0);
+    sc.enable_sched_clock_key();
+    // Exact zero at the enable sample (offset == -mul(t0), wrapping).
+    assert_eq!(sc.native_sched_clock(t0, tsc::INITIAL_JIFFIES), 0);
+    // One golden-second of TSCs ≈ 3686233*1000 cycles → ~1e9 ns.
+    let one_sec_tsc = GOLDEN_KHZ * 1000;
+    let ns = sc.native_sched_clock(t0.wrapping_add(one_sec_tsc), tsc::INITIAL_JIFFIES);
+    let err = ns.abs_diff(1_000_000_000);
+    assert!(err < 1000, "one-second conversion off by {err} ns");
+    // Monotonic across 1µs steps (the mult is exact to far below a ns).
+    let mut last = 0u64;
+    for k in 1..=1000u64 {
+        let v = sc.native_sched_clock(t0 + k * GOLDEN_KHZ / 1000, tsc::INITIAL_JIFFIES);
+        assert!(v > last, "non-monotonic at {k}");
+        last = v;
+    }
+    // The golden-era first non-zero boot ts (L33's 0.003766 order of
+    // magnitude) is representable: 3.766 ms is 13,881,356 TSCs.
+    let v = sc.native_sched_clock(t0 + 13_881_356, tsc::INITIAL_JIFFIES);
+    assert!(v > 3_760_000 && v < 3_770_000, "3.766ms -> {v} ns");
+}
+
+#[test]
+fn rescale_is_continuous_at_the_sample_point() {
+    // The C continuity property (__set_cyc2ns_scale :155-190): the
+    // new table maps tsc_now to exactly the old table's value.
+    let mut sc = tsc::SchedClock::new();
+    sc.cyc2ns_init_boot_cpu(GOLDEN_KHZ, 1_000_000);
+    sc.enable_sched_clock_key();
+    let t1: u64 = 9_876_543_210;
+    let before = sc.cycles_2_ns(t1);
+    sc.set_cyc2ns_scale(2_400_000, t1); // e.g. a PM frequency change
+    assert_eq!(sc.cycles_2_ns(t1), before);
+    // The NEW rate now applies: +2.4e9 cycles ≈ 1e9 ns under the
+    // 2400000 kHz table.
+    let after = sc.cycles_2_ns(t1 + 2_400_000_000);
+    assert!(after.abs_diff(before + 1_000_000_000) < 1000);
+}
+
+#[test]
+fn pre_enable_reads_see_the_zero_table() {
+    // seqcount_latch_init's zero state: __cyc2ns_read copies zeros,
+    // so __cycles_2_ns is 0 for any cycle count — but native_sched_
+    // clock must not use it while __use_tsc is off (the golden's
+    // L1-L32 all-zero ts are the jiffies fallback, not this path).
+    let sc = tsc::SchedClock::new();
+    assert_eq!(sc.cyc2ns_read(), tsc::Cyc2nsData::default());
+    assert_eq!(sc.cycles_2_ns(0x7fff_ffff_ffff_ffff), 0);
+}

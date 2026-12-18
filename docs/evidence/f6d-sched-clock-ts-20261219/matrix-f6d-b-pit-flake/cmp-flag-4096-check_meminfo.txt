@@ -1,0 +1,8 @@
+[pair] golden      = /home/jeremy/ferrinux/tests/golden/reference-m4096-boot.log
+[pair] replacement = /tmp/opencode/matrix-f6d-b/logs/flag-4096.log
+  PASS [4/golden] total 4193780K == 1048445 pages derived from this log's own e820 map (page0 trim applied)
+  NOTE [5/golden] available+reserved = 4189328K vs total 4193780K — delta 4452K = 1113 pages busy-managed (allocations since the boot free); recorded divergence (§3.4/§3.5)
+  FAIL replacement RAMDISK: line not found
+  FAIL replacement Memory:: line not found
+
+VERDICT: DIFF-FAIL (2 hard-check failure(s); checks [1]-[4] both sides)

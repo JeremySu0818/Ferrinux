@@ -91,15 +91,35 @@
 > 40→42 with the two host-measured lines structurally compared +
 > new [17] era-1 pair check (documented migration, nothing
 > weakened); crate 10 tests, workspace 593/0, clippy all baselines;
-> matrix f6b-a 20/20 image 391e829c…) LANDED 2026-12-19.** Next:
-> **F.6c — the clockevents/tick era** (the TIMER vector + hpet
-> clockevents + the jiffies counter tick — the M-B.24 "..TIMER"
-> neighborhood re-earned from the functional path; clocksource
-> watchdog timer arm F.7-linked) then **F.6d — real printk
-> timestamps** (sched_clock/cyc2ns from the landed TSC state → the
-> F.2 real-timestamp tail: boot-log timestamps become genuine
-> instead of 0.000000; the golden ts-column comparison contract
-> gets defined there). ** The historical M-B golden-window log below is the
+> matrix f6b-a 20/20 image 391e829c…) LANDED 2026-12-19.** **F.6d
+> (sched_clock/cyc2ns + real printk timestamps: tsc crate
+> SchedClock/Cyc2nsData/mul_u64_u32_shr/__set_cyc2ns_scale/
+> INITIAL_JIFFIES +7 tests (17); payload record() ts at vprintk_store
+> entry, tsc_enable_sched_clock legs LIVE at era 1, lpj_fine own leg
+> at era 2; ts-column contracts — compare_boot [6] pre-enable
+> zero-ts BOTH sides + check_rcu_window [18] zero-boundary/monotonic
+> per side, golden-validated ×4; B-F6D-1 sentinel with the LIVE-
+> probed golden-runner identity (QEMU TCG "TCGTCGTCGTCG", features
+> 0 — the first-pass KVM-shaped gate was caught panicking by the
+> live boot and corrected from probe evidence); quick-PIT flake
+> CLASS documented (golden C 6/10 vs payload 1/10 on this runner;
+> versioned tools/tests/run_matrix.sh with the bounded pit-fail
+> retry; matrix f6d-a/b kept as trigger records) — final matrix
+> f6d-e 20/20 on the tree-identical image 5593f35d…
+> (build-record-f6d-final.json; code-identical earlier build
+> c7e23d72… passed f6d-c 20/20), evidence docs/evidence/
+> f6d-sched-clock-ts-20261219/) LANDED 2026-12-19.** **Next
+> dependency-ready: F.4 — SLUB integration** (the payload SLUB era
+> is the M-B.13e PARTIAL — supplier re-anchor onto the F.3 OBJECT
+> free_area (the D21 alloc-side model retires when its consumers
+> land), Memory:/available figures absorb the real slab consumption
+> toward golden (the `Memory:` producer is page_alloc_init_late
+> mm_init.c:2267, well AFTER kmem_cache_init mm_init.c:2670 — the
+> consumption IS in the golden numbers); then F.7 (interrupts —
+> which gates F.6c: the clockevents/tick era + the
+> sched_clock_running clamp layer both need the timer interrupt; a
+> clockevents framework without ticks would be state-only).** The
+> historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
 

@@ -1,0 +1,10 @@
+# Payload boot rate, image c7e23d72…, m2048, n=10, idle host, 2026-12-19T18:5x-19:0xZ
+pit-fail boots: 1
+# Golden C bzImage boot rate, defconfig-20261217T021654Z, m2048, n=10, same conditions:
+golden boots WITHOUT PIT-success line: 6
+/home/jeremy/ferrinux/docs/evidence/f6d-sched-clock-ts-20261219/flake-rate-golden-c-m2048/golden-2.log
+/home/jeremy/ferrinux/docs/evidence/f6d-sched-clock-ts-20261219/flake-rate-golden-c-m2048/golden-4.log
+/home/jeremy/ferrinux/docs/evidence/f6d-sched-clock-ts-20261219/flake-rate-golden-c-m2048/golden-5.log
+/home/jeremy/ferrinux/docs/evidence/f6d-sched-clock-ts-20261219/flake-rate-golden-c-m2048/golden-6.log
+/home/jeremy/ferrinux/docs/evidence/f6d-sched-clock-ts-20261219/flake-rate-golden-c-m2048/golden-7.log
+/home/jeremy/ferrinux/docs/evidence/f6d-sched-clock-ts-20261219/flake-rate-golden-c-m2048/golden-9.log

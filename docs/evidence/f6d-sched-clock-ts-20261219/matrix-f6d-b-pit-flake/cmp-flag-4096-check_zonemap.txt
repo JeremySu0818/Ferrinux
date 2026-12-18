@@ -1,0 +1,54 @@
+golden=/home/jeremy/ferrinux/tests/golden/reference-m4096-boot.log
+replacement=/tmp/opencode/matrix-f6d-b/logs/flag-4096.log
+  FAIL replacement emission absent: last_pfn=0 numa=0 zone=0 zonelist=0
+[1] last_pfn lines (e820.c:891-892, per call):
+  FAIL last_pfn sequence:
+    [0] != golden=b'last_pfn = 0x180000 max_arch_pfn = 0x400000000'
+         repl  =b'<missing>'
+    [1] != golden=b'last_pfn = 0x7ffdf max_arch_pfn = 0x400000000'
+         repl  =b'<missing>'
+[2] NUMA fallback prints (numa.c:214-217):
+  FAIL NUMA fallback sequence:
+    [0] != golden=b'No NUMA configuration found'
+         repl  =b'<missing>'
+    [1] != golden=b'Faking a node at [mem 0x0000000000000000-0x000000017fffffff]'
+         repl  =b'<missing>'
+[3] zone cluster block (mm_init.c:1793-1822 + :834-835 + :1671-1673):
+  FAIL zone cluster block:
+    [0] != golden=b'Zone ranges:'
+         repl  =b'<missing>'
+    [1] != golden=b'  DMA      [mem 0x0000000000001000-0x0000000000ffffff]'
+         repl  =b'<missing>'
+    [2] != golden=b'  DMA32    [mem 0x0000000001000000-0x00000000ffffffff]'
+         repl  =b'<missing>'
+    [3] != golden=b'  Normal   [mem 0x0000000100000000-0x000000017fffffff]'
+         repl  =b'<missing>'
+    [4] != golden=b'Movable zone start for each node'
+         repl  =b'<missing>'
+    [5] != golden=b'Early memory node ranges'
+         repl  =b'<missing>'
+    [6] != golden=b'  node   0: [mem 0x0000000000001000-0x000000000009efff]'
+         repl  =b'<missing>'
+    [7] != golden=b'  node   0: [mem 0x0000000000100000-0x000000007ffdefff]'
+         repl  =b'<missing>'
+    [8] != golden=b'  node   0: [mem 0x0000000100000000-0x000000017fffffff]'
+         repl  =b'<missing>'
+    [9] != golden=b'Initmem setup node 0 [mem 0x0000000000001000-0x000000017fffffff]'
+         repl  =b'<missing>'
+    [10] != golden=b'On node 0, zone DMA: 1 pages in unavailable ranges'
+         repl  =b'<missing>'
+    [11] != golden=b'On node 0, zone DMA: 97 pages in unavailable ranges'
+         repl  =b'<missing>'
+    [12] != golden=b'On node 0, zone Normal: 33 pages in unavailable ranges'
+         repl  =b'<missing>'
+[4] zonelist window (page_alloc.c:6020-6023 + :6201-6206 + mm_init.c:2543-2546):
+  FAIL zonelist window sequence:
+    [0] != golden=b'Fallback order for Node 0: 0 '
+         repl  =b'<missing>'
+    [1] != golden=b'Built 1 zonelists, mobility grouping on.  Total pages: 1048445'
+         repl  =b'<missing>'
+    [2] != golden=b'Policy zone: Normal'
+         repl  =b'<missing>'
+    [3] != golden=b'mem auto-init: stack:all(zero), heap alloc:off, heap free:off'
+         repl  =b'<missing>'
+VERDICT DIFF-FAIL (emission-absent, last_pfn sequence, NUMA fallback sequence, zone cluster block, zonelist window sequence)

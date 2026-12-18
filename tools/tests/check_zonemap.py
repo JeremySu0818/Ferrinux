@@ -33,8 +33,8 @@ image-specific figures involved, unlike the Memory: section figures
       in the golden) — extracted individually, compared as an ordered
       sequence.
 
-Timestamps are per-run and excluded (the slice has no timekeeping; every
-payload record is 0.000000). Trailing CRs are stripped (baseline
+Timestamps are per-run measurements and excluded (F.6d: both sides
+print real sched_clock values). Trailing CRs are stripped (baseline
 protocol lines are CRLF-terminated).
 
 Usage:

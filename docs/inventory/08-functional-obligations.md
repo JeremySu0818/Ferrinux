@@ -103,7 +103,8 @@ initialization; sequencing does not follow golden line order.
   default KERN_INFO until producers map pr_* levels); dynamic-ring
   resize wiring (`log_buf_len=` / log_buf_add_cpu crossing →
   memblock_alloc consumers; add_to_rb host-verified); per-message
-  local_clock timestamps (with F.6 timekeeping); multi-console/
+  local_clock timestamps CLOSED by F.6d (per-record ts from the
+  sched-clock enable epoch); multi-console/
   deferred flush machinery (registers with F.6+/console drivers).
 - **F.3 — struct page / zones / free_area real objects**
   (rust/mm/page_alloc + rust/mm/sparse): replace pfn-side shadow with
@@ -467,7 +468,9 @@ initialization; sequencing does not follow golden line order.
   structural-comparison class).
   F.6b DEFERRED, tracked: the clocksource_tsc_early/tsc runtime legs
   (enable/resume/mark_unstable/tick_stable), the tsc clocksource
-  read path + sched_clock/cyc2ns + real printk timestamps (F.6d),
+  read path (re-anchored to the F.7 timekeeping/tick era — a read
+  function has no in-model consumer until timekeeping lands; its
+  registration `clocksource_tsc` is genuinely golden-absent),
   TSC sync (check_tsc_sync_targets/ART consumers, tsc_async_resets),
   the nonzero TSC_ADJUST bootval bookkeeping (B-F6B-1 sentinel until
   the sync era), the multi-package topology walk (pinned 1 —
@@ -475,6 +478,51 @@ initialization; sequencing does not follow golden line order.
   "clocksource: tsc:" line (init_tsc_clocksource: ABSENT from every
   golden — !TSC_KNOWN_FREQ → delayed work; genuinely absent, not a
   gap).
+  **F.6d LANDED 2026-12-19** (sched_clock/cyc2ns + real printk
+  timestamps; final image 5593f35d…, matrix f6d-e 20/20 (code-
+  identical earlier build c7e23d72… passed f6d-c 20/20), evidence
+  docs/evidence/f6d-sched-clock-ts-20261219/): the tsc crate gained
+  `SchedClock` (boot-CPU `struct cyc2ns` tsc.c:63-66 + `__use_tsc`
+  :52, the seqcount_latch boot-era degeneration: both copies equal,
+  read index 0), `Cyc2nsData` (asm/timer.h:28-33), `mul_u64_u32_shr`
+  int128 form (+ split-half cross-check test), `__set_cyc2ns_scale`
+  :149-187 (clocks_calc_mult_shift + shift==32→31 clamp :171-175 +
+  the continuity offset), `cyc2ns_init_boot_cpu` :205-211,
+  `native_sched_clock` :237-257 (the `__use_tsc` branch + jiffies
+  fallback = 0 pre-tick, INITIAL_JIFFIES jiffies.h:316/timer.c:61);
+  +7 host tests (crate 17). PAYLOAD: F6D_SCHED/F6D_JIFFIES_64
+  statics (jiffies link-time init at the rust_main head); record()
+  grabs `ts_nsec = local_clock()` at ENTRY (printk.c:2290-2296) →
+  vprintk_store stores it (:2371) — the F.2 tracked tail "per-
+  message local_clock timestamps" CLOSED, the boot-log ts column is
+  genuine TSC ns from the enable epoch (golden's own L33 boundary);
+  era-1's tsc_enable_sched_clock :1492-1501 legs LIVE (loops_per_
+  jiffy :1494 + cyc2ns init at a live rdtsc sample + `__use_tsc`
+  enable; use_tsc_delay's key stays tracked — no delay consumer
+  yet); era-2 lpj_fine :1547 own leg. TS-COLUMN CONTRACT (defined
+  here; measured-quantity class, never cross-side byte-compared):
+  compare_boot [6] gates the exact `[    0.000000] ` prefix on the
+  pre-enable golden-subset window BOTH sides; check_rcu_window [18]
+  per-side zero-through-era-1-pair / never-zero-again / boot-CPU
+  monotonic (golden-validated ×4 geometries). B-F6D-1 sentinel
+  (printk.time=/notsc cmdlines + pv-platform): the golden-runner
+  CPUID identity Pinned by live probe (matrix VMs are QEMU TCG:
+  base leaf 0x40000001, "TCGTCGTCGTCG", features 0 — the golden's
+  own boot proves the native sched clock there); any other
+  signature (KVM kvmclock replaces native_sched_clock, kvmclock.c:
+  116-121) or nonzero TCG features = fail-loud. FLAKE CLASS
+  DOCUMENTED: quick-PIT convergence is a measurement — the golden
+  C flakes 6/10 on this runner (evidence flake-rate dirs), the
+  payload 1/10 (frozen-gate fidelity line-verified; the C `d1`
+  pinning carries a first-window preemption forever); tools/tests/
+  run_matrix.sh is now versioned with the bounded pit-fail retry
+  policy (other sentinels = no retry). F.6d DEFERRED, tracked:
+  `sched_clock_running` scd/gtod clamp layer (clock.c:269-300 +
+  sched_clock_init/tick transitions — needs ticks, F.7 era),
+  secondary-CPU cyc2ns tables (cyc2ns_init_secondary_cpus) + CPU-
+  hotplug/PM-frequency re-scales (set_cyc2ns_scale cpumask legs —
+  math shared, pinned by the continuity test), and the
+  use_tsc_delay key consumer (delay era).
 - **F.7 — interrupt subsystem**: IDT programming, IOAPIC
   programming, vector allocator, irq domain — the M-B.29/38-F legs
   re-earned; enables interrupts-safe driver era.

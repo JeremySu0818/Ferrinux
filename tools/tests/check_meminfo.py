@@ -10,8 +10,8 @@ docs/design/x86-memory-slice.md §3.4/§3.5/§4):
 
   HARD checks (must pass):
     [1] RAMDISK: line present on both sides; the [mem A-B] content is
-        byte-identical (timestamps are per-run and excluded — the slice
-        has no timekeeping, every payload record is 0.000000).
+        byte-identical (timestamps are per-run measurements and
+        excluded — F.6d: both sides print real sched_clock values).
     [2] Memory: line format structure identical (same field order, same
         "NK/NK available (...)" shape).
     [3] Memory: TOTAL K figure identical (K(physpages) — the

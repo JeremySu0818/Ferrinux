@@ -1,0 +1,8 @@
+[3] golden: SLUB line #99, Memory line #148, window span 48
+[3] replacement: SLUB line #-, Memory line #-, window span -
+[17] golden: calibration line exact; detected 3686233 kHz
+[18] golden: zero-ts through era-1 pair (records 0..23), non-zero after, boot-CPU monotonic records 24..139 (3766 us first non-zero, 464292 us last)
+FAIL [3] replacement: window delimiters not exactly one each in order (SLUB at [], Memory at [])
+FAIL [17] replacement: era-1 pair missing/dup/out-of-order (cal 0, det 0)
+FAIL [18] replacement: Detected anchor count 0
+VERDICT: DIFF-FAIL (3 hard-check failure(s); window [/home/jeremy/ferrinux/tests/golden/reference-m4096-boot.log | /tmp/opencode/matrix-f6d-b/logs/flag-4096.log])

@@ -9,8 +9,11 @@ jiffies:", the sched_init/rcu_init/init_IRQ/srcu_init/time_init announce
 stretch; design docs/design/boot-mid-window-slice.md) is content-checked
 here.
 
-Equivalence policy (documented, per the slice's ts=0 record invariant —
-the payload models no timekeeping, every record prints 0.000000):
+Equivalence policy (documented; F.6d era: timestamps are REAL
+sched_clock measurements on both sides — measured-quantity values,
+never byte-compared across boots; the ts-column CONTRACT — zeros
+through the era-1 pair, non-zero after, boot-CPU monotonic — is
+owned by check [18]):
 
   [1] Both logs contain the window: the consecutive protocol messages
       AFTER the "SLUB:" line and BEFORE the "Memory:" line. The
@@ -60,6 +63,13 @@ the payload models no timekeeping, every record prints 0.000000):
   [3] Cross-side invariants: the window-terminating "Memory:" line and
       window-introducing "SLUB:" line each present exactly once on both
       sides BEFORE comparison scope (guard against window drift).
+  [18] F.6d ts contract (per side, golden-validated at all four
+      geometries): ts == 0.000000 through the era-1 pair (pre-
+      __use_tsc jiffies fallback), never zero again after the
+      tsc_enable_sched_clock epoch starts, and non-decreasing on the
+      boot CPU (region det..smp-bringup anchor; the golden's own
+      secondary-CPU records carry lower stamps — real multi-CPU
+      sched-clock behavior, out of the contract by evidence).
 
 Exit: 0 = all hard checks pass (VERDICT: DIFF-PASS), 1 = any failure,
 2 = usage error.
@@ -70,6 +80,9 @@ import re
 import sys
 
 PREFIX_RE = re.compile(r"^\[\s*\d+\.\d+\] ")
+
+# F.6d: the ts field capture (print_time's "[%5lu.%06lu]" + ' ').
+TS_PREFIX_RE = re.compile(r"^\[\s*(\d+)\.(\d{6})\] ")
 
 # M-B.37-F PCI device-line anchor ([5] cut, [6] window start).
 DEV_RE = re.compile(
@@ -147,6 +160,23 @@ def read_messages(path):
 def find_unique(msgs, prefix):
     idxs = [i for i, m in enumerate(msgs) if m.startswith(prefix)]
     return idxs
+
+
+def read_ts(path):
+    """F.6d: the protocol records WITH their timestamps — list of
+    (ts_usec, message_without_prefix) in stream order, over the lines
+    carrying the '[ts] ' prefix (non-prefixed lines are not part of
+    the ts contract and are skipped; alignment is by content anchor,
+    never by index)."""
+    recs = []
+    with open(path, "rb") as f:
+        for raw in f:
+            line = raw.decode("latin-1").rstrip("\r\n")
+            m = TS_PREFIX_RE.match(line)
+            if m:
+                ts = int(m[1]) * 1_000_000 + int(m[2])
+                recs.append((ts, line[m.end():].encode("latin-1")))
+    return recs
 
 
 def main():
@@ -1094,6 +1124,65 @@ def main():
                         f"!= detected {khz[name]} kHz"
                     )
                 break
+
+    # [18] the F.6d timestamp contract (validated against the golden
+    # itself, all four geometries): (a) every record through the
+    # era-1 pair (the `tsc: Detected` line) prints ts 0 — the
+    # pre-`__use_tsc` jiffies fallback (native_sched_clock == 0 with
+    # jiffies_64 == INITIAL_JIFFIES, timer.c:61), byte-shape
+    # '[    0.000000] '; (b) NO later record is zero — the enable
+    # starts a monotonic ns epoch (golden's first non-zero is the
+    # next line, 'last_pfn'); (c) the boot-CPU region (just after
+    # the pair through the record preceding 'smp: Bringing up
+    # secondary CPUs', anchor-excluded) is non-decreasing — after
+    # that anchor the golden's own secondary-CPU boot records carry
+    # lower stamps (a real multi-CPU sched-clock artifact, present
+    # identically at all four golden geometries), so cross-CPU
+    # ordering is deliberately OUT of the contract; and (d) at least
+    # one non-zero record exists (the enable leg truly ran).
+    for name, path in (("golden", args.golden), ("replacement", args.replacement)):
+        recs = read_ts(path)
+        det = [i for i, (_, b) in enumerate(recs)
+               if b.startswith(b"tsc: Detected ")]
+        smp = [i for i, (_, b) in enumerate(recs)
+               if b.startswith(b"smp: Bringing up secondary CPUs")]
+        if len(det) != 1:
+            fails.append(f"[18] {name}: Detected anchor count {len(det)}")
+            continue
+        det = det[0]
+        zeros_bad = [i for i in range(det + 1) if recs[i][0] != 0]
+        if zeros_bad:
+            fails.append(
+                f"[18] {name}: {len(zeros_bad)} non-zero ts at or before the "
+                f"era-1 pair (first at record {zeros_bad[0]}: {recs[zeros_bad[0]][0]} us)"
+            )
+        nz_bad = [i for i in range(det + 1, len(recs)) if recs[i][0] == 0]
+        if nz_bad:
+            fails.append(
+                f"[18] {name}: {len(nz_bad)} zero ts after the enable "
+                f"(first at record {nz_bad[0]})"
+            )
+        if len(recs) <= det + 1:
+            fails.append(
+                f"[18] {name}: stream ends at the era-1 pair "
+                f"({len(recs)} records) — no post-enable records"
+            )
+        if len(smp) == 1:
+            lo, hi = det + 1, smp[0]
+            seq = [t for t, _ in recs[lo:hi]]
+            drops = [(lo + i, seq[i - 1], seq[i]) for i in range(1, len(seq))
+                     if seq[i] < seq[i - 1]]
+            if drops:
+                fails.append(
+                    f"[18] {name}: boot-CPU ts decreases ({len(drops)}, "
+                    f"first {drops[0]})"
+                )
+            log(f"[18] {name}: zero-ts through era-1 pair (records 0..{det}), "
+                f"non-zero after, boot-CPU monotonic records {lo}..{hi - 1} "
+                f"({recs[det + 1][0]} us first non-zero, {seq[-1]} us last)")
+        else:
+            log(f"[18] {name}: zero/non-zero contract checked "
+                f"(smp anchor count {len(smp)} — monotonic region skipped)")
 
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"
     for f_ in fails:

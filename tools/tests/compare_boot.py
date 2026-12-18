@@ -37,8 +37,11 @@ Comparisons
          identity/metadata policy in the design doc).
        - Command line / RAM map header / every BIOS-e820 line: byte-exact
          (format, spacing, type names, order).
-       - CRLF termination and the "[    0.000000] " prefix on every
-         compared line (this slice: all messages early, ts = 0).
+       - CRLF termination on every protocol line; the exact
+         "[    0.000000] " prefix required on the golden-subset
+         records on BOTH sides (the pre-`__use_tsc` sched-clock
+         window, F.6d contract — later replacement records carry
+         real measured timestamps, gated by check_rcu_window [18]).
      Skipped (with note) for legacy raw-format captures.
 
 Verdict: DIFF-PASS (every check passes) / DIFF-FAIL (any mismatch).
@@ -294,7 +297,10 @@ def golden_protocol_subset(gbytes: bytes):
     The banner line may carry firmware text before the time prefix (the
     capture joins "Booting from ROM.."+escapes+first kernel record on one
     line), so the subset start uses a SEARCH for the prefix. Returns
-    (records, err) where records = list of (kind, body_without_cr).
+    (records, prefixes, err) where records = list of (kind,
+    body_without_cr) and prefixes[i] = record i's '[ts] ' prefix bytes
+    (firmware text before the prefix excluded — F.6d's zero-ts gate
+    needs it on the golden side too).
     """
     lines = gbytes.split(b"\n")
     start = None
@@ -303,8 +309,9 @@ def golden_protocol_subset(gbytes: bytes):
             start = i
             break
     if start is None:
-        return None, "no 'Linux version' protocol line found"
+        return None, None, "no 'Linux version' protocol line found"
     records = []
+    prefixes = []
     first = True
     for l in lines[start:]:
         l = _strip_cr(l)
@@ -313,12 +320,14 @@ def golden_protocol_subset(gbytes: bytes):
         m = PROTO_PREFIX.match(l)
         if m:
             body = l[m.end():]
+            prefixes.append(l[:m.end()])
         elif first:
             # first line: firmware text may precede the time prefix
             pm = PROTO_PREFIX_SEARCH.search(l)
             if pm is None:
                 break
             body = l[pm.end():]
+            prefixes.append(l[pm.start():pm.end()])
         else:
             break
         first = False
@@ -326,12 +335,19 @@ def golden_protocol_subset(gbytes: bytes):
         if kind == "other":
             break
         records.append((kind, body))
-    return records, None
+    return records, prefixes, None
 
 
-def replacement_protocol_records(rbytes: bytes):
-    """All protocol records of the replacement (the slice emits exactly
-    the compared subset). Returns (records, crlf_errors, ts_errors).
+def replacement_protocol_records(rbytes: bytes, early_ts_count: int = 0):
+    """All protocol records of the replacement. `early_ts_count` is the
+    golden's compared-subset record count: F.6d's contract is that the
+    FIRST `early_ts_count` records — the pre-`__use_tsc` window (all
+    golden records through the e820 table print exactly 0.000000,
+    tsc.c: the sched-clock enable is era-1, after the e820 prints) —
+    carry the exact '[    0.000000] ' prefix; LATER records carry real
+    sched_clock timestamps (measured values, non-comparable across
+    boots — the ts-column gates live in check_rcu_window [18]; only
+    the prefix SHAPE and CRLF discipline hold on them here).
 
     Firmware text may precede the time prefix on the FIRST protocol
     record: neither firmware nor the first kernel record emits a trailing
@@ -360,7 +376,7 @@ def replacement_protocol_records(rbytes: bytes):
         if not l.endswith(b"\r"):
             crlf_err += 1
         body_line_nocr = _strip_cr(body_line)
-        if not EARLY_TS.match(body_line_nocr):
+        if len(records) < early_ts_count and not EARLY_TS.match(body_line_nocr):
             ts_err += 1
         records.append((_classify(body_line_nocr[m.end():]), body_line_nocr[m.end():]))
     return records, crlf_err, ts_err
@@ -390,11 +406,12 @@ def parse_banner(body: bytes):
 def check_line_protocol(gbytes, rbytes, report, mode=None) -> bool:
     ok = True
     report.append("[6] line protocol (byte-exact subset; M-B.3+):")
-    g_records, g_err = golden_protocol_subset(gbytes)
+    g_records, g_prefixes, g_err = golden_protocol_subset(gbytes)
     if g_err:
         report.append(f"  FAIL golden protocol subset: {g_err}")
         return False
-    r_records, r_crlf, r_ts = replacement_protocol_records(rbytes)
+    r_records, r_crlf, r_ts = replacement_protocol_records(
+        rbytes, early_ts_count=len(g_records))
     if not r_records:
         if mode == "protocol":
             # Masking-class guard: text-mode parsing found protocol
@@ -418,18 +435,32 @@ def check_line_protocol(gbytes, rbytes, report, mode=None) -> bool:
             report.append(f"  FAIL {name}: empty protocol subset")
             return False
 
-    # replacement protocol lines: CRLF + early-timestamp discipline
+    # replacement protocol lines: CRLF + the pre-enable zero-ts
+    # discipline (F.6d migration: the exact '[    0.000000] ' prefix
+    # is required on the golden-subset records — the pre-`__use_tsc`
+    # window — on BOTH sides; later replacement records carry real
+    # sched_clock timestamps, gated by check_rcu_window [18]).
     if r_crlf:
         report.append(f"  FAIL replacement: {r_crlf} protocol line(s) not CRLF-terminated")
         ok = False
     else:
         report.append("  PASS replacement: all protocol lines CRLF-terminated")
+    g_ts = [i for i, pfx in enumerate(g_prefixes)
+            if not pfx.startswith(b"[    0.000000] ")]
+    if g_ts:
+        report.append(f"  FAIL golden: {len(g_ts)} subset record(s) without the"
+                      f" '[    0.000000] ' prefix (at {g_ts}) — the"
+                      " compared window is pre-sched-clock-enable by construction")
+        ok = False
     if r_ts:
-        report.append(f"  FAIL replacement: {r_ts} protocol line(s) without the"
-                      " '[    0.000000] ' early prefix (slice invariant)")
+        report.append(f"  FAIL replacement: {r_ts} subset-range protocol line(s) without"
+                      " the '[    0.000000] ' early-ts prefix (pre-enable window)")
         ok = False
     else:
-        report.append("  PASS replacement: all protocol lines carry '[    0.000000] '")
+        report.append(f"  PASS zero-ts contract: golden subset + the first"
+                      f" {len(g_records)} replacement protocol lines all carry"
+                      " '[    0.000000] ' (later lines are the F.6d measured-ts"
+                      " class — check_rcu_window [18])")
 
     # banner: version identity exact, metadata pattern-checked
     g_banner = [b for (k, b) in g_records if k == "banner"]
@@ -640,7 +671,7 @@ def _synth_protocol_replacement(gbytes: bytes, release=b"7.3.9",
                                 compiler=b"rustc 0.0-test", version=b"#1 test-ts"):
     """Synthesize an M-B.3-format replacement capture from the golden's
     protocol subset (banner metadata replaced; other lines byte-copied)."""
-    g_records, err = golden_protocol_subset(gbytes)
+    g_records, _, err = golden_protocol_subset(gbytes)
     assert err is None, err
     out = []
     for kind, body in g_records:
@@ -754,7 +785,7 @@ def self_test():
     # protocol block onto one line). Text-mode search still finds the
     # e820 content (mode=protocol), but no line-start records exist:
     # the masking guard in [6] must FAIL, not SKIP.
-    g_records2, err2 = golden_protocol_subset(gbytes)
+    g_records2, _, err2 = golden_protocol_subset(gbytes)
     assert err2 is None
     parts = []
     for kind, body in g_records2:

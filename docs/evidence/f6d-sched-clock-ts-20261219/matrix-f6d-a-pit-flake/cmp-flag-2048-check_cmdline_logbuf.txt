@@ -1,0 +1,4 @@
+FAIL [1] replacement: expected exactly 1 command-line echo, found 0
+FAIL [2] replacement: expected exactly 1 log-buffer stats line, found 0
+FAIL [3] replacement: expected exactly 1 setup_percpu announce, found 0
+VERDICT: DIFF-FAIL (3 hard-check failure(s); [/home/jeremy/ferrinux/tests/golden/reference-defconfig-boot.log | /tmp/opencode/matrix-f6d-a/logs/flag-2048.log])

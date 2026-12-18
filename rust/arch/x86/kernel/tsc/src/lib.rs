@@ -426,3 +426,169 @@ pub fn clocksource_tsc_early(must_verify_off: bool) -> Clocksource {
     cs.vdso_clock_mode = 1; // VDSO_CLOCKMODE_TSC (asm/vdso/clocksource.h)
     cs
 }
+
+// ===========================================================================
+// F.6d — sched_clock / cyc2ns (asm/timer.h:28-33 + tsc.c:52-257 +
+// 1492-1501).
+// ===========================================================================
+
+/// `NSEC_PER_MSEC` (include/linux/time64.h — 1000000).
+pub const NSEC_PER_MSEC: u32 = 1_000_000;
+
+/// `INITIAL_JIFFIES` (jiffies.h:316): `(unsigned long)(unsigned int)
+/// (-300*HZ)` — the 64-bit truncation to the u32 range kept; `jiffies_64`
+/// is statically initialized to it (kernel/time/timer.c:61), so the
+/// pre-tick value equals it and the `native_sched_clock` fallback
+/// (below) returns 0 exactly as the golden's all-`0.000000` prefix.
+pub const INITIAL_JIFFIES: u64 = (-300i64 * CONFIG_HZ as i64) as u32 as u64;
+
+/// `struct cyc2ns_data` (asm/timer.h:28-33 — the `cyc2ns.data[2]`
+/// payload, tsc.c:64).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Cyc2nsData {
+    /// `u32 cyc2ns_mul`.
+    pub cyc2ns_mul: u32,
+    /// `u32 cyc2ns_shift`.
+    pub cyc2ns_shift: u32,
+    /// `u64 cyc2ns_offset`.
+    pub cyc2ns_offset: u64,
+}
+
+impl Cyc2nsData {
+    /// The zeroed `seqcount_latch_init`-era table (a const form of
+    /// `Default::default()` for `SchedClock::new`).
+    pub const ZERO: Cyc2nsData =
+        Cyc2nsData { cyc2ns_mul: 0, cyc2ns_shift: 0, cyc2ns_offset: 0 };
+}
+
+/// `mul_u64_u32_shr` (include/linux/math64.h — the
+/// `CONFIG_ARCH_SUPPORTS_INT128` form compiled for x86_64):
+/// `(u64)(((unsigned __int128)a * mul) >> shift)` — the truncation
+/// above bit 63 is the C u64 cast (wrapping `as`).
+pub const fn mul_u64_u32_shr(a: u64, mul: u32, shift: u32) -> u64 {
+    ((a as u128 * mul as u128) >> shift) as u64
+}
+
+/// The per-cpu `struct cyc2ns` (tsc.c:63-66) for the boot era, plus
+/// the `__use_tsc` static key (tsc.c:52) it feeds.
+///
+/// The C double-buffer + `seqcount_latch_t` exists for concurrent
+/// readers across scale changes; `cyc2ns_init_boot_cpu` (:205-211)
+/// runs `seqcount_latch_init` (seq = 0, idx 0) followed by exactly
+/// ONE `__set_cyc2ns_scale` (:149-187) on the boot CPU with the arch
+/// invariant that boot-era writers hold `local_irq_save` and no other
+/// CPU runs. Under that invariant the latch degenerates: a reader
+/// always takes the even-index copy, and a latch write leaves both
+/// copies equal with the even copy current. That is the state
+/// transition modeled here (`set_cyc2ns_scale` writes BOTH copies and
+/// keeps the readable index at 0) — the CPU-hotplug/CPUPIN legs of
+/// `set_cyc2ns_scale` (the sched-clock re-register era, secondary-CPU
+/// scale changes) are the tracked F.6c/F.7+ extension; the `__set_
+/// cyc2ns_scale` math itself is shared.
+pub struct SchedClock {
+    /// `cyc2ns.data[2]` (equal after every boot-era latch write).
+    data: [Cyc2nsData; 2],
+    /// `seq & 1` — the reader's stable index (boot era: always 0).
+    idx: usize,
+    /// `__use_tsc` (tsc.c:52 `DEFINE_STATIC_KEY_FALSE_RO`).
+    use_tsc: bool,
+}
+
+impl SchedClock {
+    /// The `.bss` image: zeroed data, `use_tsc` OFF (the static key
+    /// false), idx 0 — `cyc2ns_init_boot_cpu`'s pre-state.
+    pub const fn new() -> Self {
+        SchedClock {
+            data: [Cyc2nsData::ZERO, Cyc2nsData::ZERO],
+            idx: 0,
+            use_tsc: false,
+        }
+    }
+}
+
+impl Default for SchedClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SchedClock {
+
+    /// `__cyc2ns_read` (tsc.c:82-96): the seqlock retry loop reduces
+    /// to copying the even-index copy under the boot-era invariant.
+    pub fn cyc2ns_read(&self) -> Cyc2nsData {
+        self.data[self.idx]
+    }
+
+    /// `__cycles_2_ns` (tsc.c:127-138): `ns = offset +
+    /// mul_u64_u32_shr(cyc, mul, shift)` — the `+` is u64 wrapping
+    /// exactly like C.
+    pub fn cycles_2_ns(&self, cyc: u64) -> u64 {
+        let d = self.cyc2ns_read();
+        d.cyc2ns_offset
+            .wrapping_add(mul_u64_u32_shr(cyc, d.cyc2ns_mul, d.cyc2ns_shift))
+    }
+
+    /// `__set_cyc2ns_scale` (tsc.c:149-187) for one CPU's table:
+    /// `ns_now = cycles_2_ns(tsc_now)` on the CURRENT table (the boot
+    /// first call: zeros → 0), `clocks_calc_mult_shift(khz,
+    /// NSEC_PER_MSEC, 0)`, the shift==32 → 31 clamp WITH `mul >>= 1`
+    /// (the arch_perf_update_userpage ≤31 contract, :171-175), then
+    /// `offset = ns_now - mul_u64_u32_shr(tsc_now, ...)` and the
+    /// latch write (see the struct doc: both copies, idx back to 0).
+    pub fn set_cyc2ns_scale(&mut self, khz: u64, tsc_now: u64) {
+        // ns_now = cycles_2_ns(tsc_now) on the CURRENT table (:155).
+        let ns_now = self.cycles_2_ns(tsc_now);
+        let (mut mul, mut shift) =
+            clocksource::clocks_calc_mult_shift(khz as u32, NSEC_PER_MSEC, 0);
+        if shift == 32 {
+            shift = 31;
+            mul >>= 1;
+        }
+        let data = Cyc2nsData {
+            cyc2ns_mul: mul,
+            cyc2ns_shift: shift,
+            cyc2ns_offset: ns_now.wrapping_sub(mul_u64_u32_shr(
+                tsc_now, mul, shift,
+            )),
+        };
+        // write_seqcount_latch_begin/…/end (tsc.c:181-186): both
+        // copies written, seq back to even.
+        self.data = [data, data];
+        self.idx = 0;
+    }
+
+    /// `cyc2ns_init_boot_cpu` (tsc.c:205-211): `seqcount_latch_init`
+    /// (the `new()` state) + `__set_cyc2ns_scale(tsc_khz, cpu,
+    /// rdtsc())`.
+    pub fn cyc2ns_init_boot_cpu(&mut self, tsc_khz: u64, tsc_now: u64) {
+        self.set_cyc2ns_scale(tsc_khz, tsc_now);
+    }
+
+    /// `tsc_enable_sched_clock`'s key leg (tsc.c:1492-1501:
+    /// `static_branch_enable(&__use_tsc)` AFTER the cyc2ns init; the
+    /// loops_per_jiffy/use_tsc_delay/tsc_adjust legs are the
+    /// caller's — the payload keeps those beside its own state).
+    pub fn enable_sched_clock_key(&mut self) {
+        self.use_tsc = true;
+    }
+
+    pub fn use_tsc(&self) -> bool {
+        self.use_tsc
+    }
+
+    /// `native_sched_clock` (tsc.c:237-257): with `__use_tsc` on,
+    /// `__cycles_2_ns(rdtsc())`; else the jiffies fallback
+    /// `(jiffies_64 - INITIAL_JIFFIES) * (1000000000 / HZ)` — u64
+    /// wrapping arithmetic (the C unsigned wrap) — which equals 0
+    /// pre-tick since `jiffies_64 == INITIAL_JIFFIES` (timer.c:61).
+    pub fn native_sched_clock(&self, tsc_now: u64, jiffies_64: u64) -> u64 {
+        if self.use_tsc {
+            self.cycles_2_ns(tsc_now)
+        } else {
+            jiffies_64
+                .wrapping_sub(INITIAL_JIFFIES)
+                .wrapping_mul(1_000_000_000 / CONFIG_HZ)
+        }
+    }
+}
