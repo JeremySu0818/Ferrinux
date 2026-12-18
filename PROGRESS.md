@@ -2963,6 +2963,30 @@
     site); then the deferred-window refresh (L118-130 hpet/calibration
     = timekeeping slice; L138-140/143-151 = smp/time slices; L119-120
     "Memory:" predecessors noted).
+    **M-B.28 (the setup_percpu announce) LANDED 2026-12-18**: golden
+    L93 emitted by mb28_setup_percpu_announce (flag-gated, immediately
+    before mb27; setup_percpu.c:111-118 + pr_fmt :26). Derived:
+    NR_CPUS=64 (config pin); nr_cpumask_bits = nr_cpu_ids via the
+    UNCONDITIONAL cpumask.h:79 alias (no CPUMASK_OFFSTACK branch in
+    this baseline — verified); nr_cpu_ids=4 (pinned VM); nr_node_ids=1
+    (setup_nr_node_ids mm_init.c:1710-1717). check_cmdline_logbuf.py
+    extended: hard-check [3] byte-identical + precedes the cmdline
+    echo. L94 "percpu: Embedded" stays the §8 image-specific deferral
+    (B-28-1). Boot matrix x8 (image 55e007e4) **20/20 DIFF-PASS**;
+    workspace 73, clippy baseline 8. Design §9. Evidence docs/
+    evidence/mb28-setup-percpu-20261218/. NEXT (in-window order):
+    **M-B.29 = golden L118-L121** (ACPI Core revision %08x constant;
+    hpet clocksource triple via the rust/clocksource core arithmetic —
+    mask 0xffffffff, hpet_rate 10 MHz pinned, the SAME
+    clocks_calc_max_nsecs that produced the verified jiffies triple →
+    19112604467; "APIC: Switch to symmetric I/O mode setup" + "..TIMER:
+    vector=0x30 apic1=0 pin1=2 apic2=-1 pin2=-1" constant legs).
+    DEFERRED (TSC-frequency-dependent — needs the frequency source
+    before derivation): L122 tsc-early triple, L123 BogoMIPS/lpj.
+    L124-130 (TLB entries/mitigations/FXSAVE) = CPUID/feature-flags
+    slice; L138-140 + L143-151 = smp bringup + perf + timer-migration
+    slice (secondary CPU bringup incl. the out-of-order ts
+    calibrate_delay_direct lines L147-149).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

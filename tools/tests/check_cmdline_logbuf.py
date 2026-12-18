@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""M-B.27 content-parity checker: the "Kernel command line:" echo +
-the printk log-buffer stats line (golden L95-L96; design note
-docs/design/boot-mid-window-slice.md §8).
+"""M-B.27/M-B.28 content-parity checker: the setup_percpu announce +
+the "Kernel command line:" echo + the printk log-buffer stats line
+(golden L93-L96; design note docs/design/boot-mid-window-slice.md §8
+and §9).
 
 These two lines sit BEFORE the SLUB->Memory window the
 check_rcu_window.py checker covers and BEFORE ... they are emitted by
@@ -17,6 +18,11 @@ side is the reference boot log. Equivalence policy (documented):
       Any other deviation is a hard failure.
   [2] "printk: log buffer data + meta data: ...": EXACTLY one on each
       side; BYTE-IDENTICAL after the timestamp prefix.
+  [3] (M-B.28 scope extension, design §9) "setup_percpu: NR_CPUS:..."
+      announce: EXACTLY one on each side; BYTE-IDENTICAL after the
+      timestamp prefix. The golden's "percpu: Embedded ..." line
+      between [3] and [1] is the documented image-specific deferral
+      and is NOT compared (anchor-based, not adjacency-based).
 
 Verdict: DIFF-PASS iff all hard checks pass; exit 0.
 """
@@ -29,6 +35,7 @@ PREFIX_RE = re.compile(r"^\[\s*\d+\.\d+\] ")
 
 CMDLINE_PREFIX = b"Kernel command line: "
 LOGBUF_PREFIX = b"printk: log buffer data + meta data: "
+SETUP_PREFIX = b"setup_percpu: "
 
 
 def read_messages(path):
@@ -116,6 +123,36 @@ def main():
         else:
             fails.append(
                 f"[2] golden {golden[gi[0]]!r} != replacement {repl[ri[0]]!r}"
+            )
+
+    # --- [3] the setup_percpu announce (M-B.28).
+    gi = find_unique(golden, SETUP_PREFIX)
+    ri = find_unique(repl, SETUP_PREFIX)
+    if len(gi) != 1:
+        fails.append(f"[3] golden: expected exactly 1 setup_percpu announce, found {len(gi)}")
+    if len(ri) != 1:
+        fails.append(f"[3] replacement: expected exactly 1 setup_percpu announce, found {len(ri)}")
+    if len(gi) == 1 and len(ri) == 1:
+        if golden[gi[0]] == repl[ri[0]]:
+            log(f"[3] setup_percpu announce byte-identical: {golden[gi[0]]!r}")
+        else:
+            fails.append(
+                f"[3] golden {golden[gi[0]]!r} != replacement {repl[ri[0]]!r}"
+            )
+        # The announce must PRECEDE the cmdline echo in each log (the
+        # golden's relative order — guards accidental payload
+        # placement drift).
+        ci_r = find_unique(repl, CMDLINE_PREFIX)
+        ci_g = find_unique(golden, CMDLINE_PREFIX)
+        if len(ci_r) == 1 and ri[0] >= ci_r[0]:
+            fails.append(
+                f"[3] replacement setup_percpu at {ri[0]} does not precede "
+                f"the cmdline echo at {ci_r[0]}"
+            )
+        if len(ci_g) == 1 and gi[0] >= ci_g[0]:
+            fails.append(
+                f"[3] golden setup_percpu at {gi[0]} does not precede the "
+                f"cmdline echo at {ci_g[0]} (fixture drift?)"
             )
 
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"

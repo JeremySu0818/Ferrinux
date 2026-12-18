@@ -447,3 +447,31 @@ RECORDED deferral (the mb18f3 comment) — comparing it would compare
 two different images' internals, not behavior; trigger: our per-cpu
 area reaches parity (the full .data/.bss rewrite), at which point the
 line becomes OUR own output.
+
+## 9. M-B.28 addendum — the setup_percpu announce (golden L93)
+
+Landed with this design (payload `mb28_setup_percpu_announce`, golden
+order: before the §8 window; real order identical — the x86
+`setup_per_cpu_areas` announce precedes the embedded-allocator line and
+init/main.c:1036). Checker: `check_cmdline_logbuf.py` scope extended
+with hard-check [3].
+
+### L93 — "setup_percpu: NR_CPUS:64 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1"
+
+`setup_per_cpu_areas` (arch/x86/kernel/setup_percpu.c:111-118; the
+`pr_fmt` = KBUILD_MODNAME = "setup_percpu: " at :26):
+- `NR_CPUS = 64` — CONFIG_NR_CPUS=64 pinned (defconfig);
+- `nr_cpumask_bits` = `nr_cpu_ids` — the UNCONDITIONAL alias in this
+  baseline (include/linux/cpumask.h:79 — no CPUMASK_OFFSTACK branch
+  anymore) = 4;
+- `nr_cpu_ids = 4` — the pinned VM (kernel/smp.c:1102 initial NR_CPUS,
+  x86 narrows from the ACPI tables; the mb24 cpu_ids / mb26 cpus pin);
+- `nr_node_ids = 1` — `setup_nr_node_ids` (mm/mm_init.c:1710-1717):
+  `find_last_bit(node_possible_map) + 1` — single-node VM (the mb9
+  NUMA-fallback model).
+
+CHECKER POLICY [3]: the line BYTE-IDENTICAL (prefix-stripped) both
+sides. BOUNDARY B-28-1: the embedded-allocator leg + the L94 "percpu:
+Embedded 53 pages/cpu s176920 ..." line — stays the §8 image-specific
+deferral (the static per-cpu area of THIS image differs; the mb18f3
+chunk geometry is ours).

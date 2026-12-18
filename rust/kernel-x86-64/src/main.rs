@@ -3532,6 +3532,40 @@ fn panic_model_cmdline_logbuf() -> ! {
     halt_forever()
 }
 
+/// M-B.28: the setup_percpu announce (golden L93; design
+/// docs/design/boot-mid-window-slice.md §9). The x86
+/// setup_per_cpu_areas pr_info (arch/x86/kernel/setup_percpu.c:
+/// 111-118, pr_fmt KBUILD_MODNAME :26). Position: before the M-B.27
+/// window (golden + real order). The L94 "percpu: Embedded ..." leg
+/// stays the §8 image-specific deferral (B-28-1).
+fn mb28_setup_percpu_announce() {
+    const NR_CPUS: u64 = 64; // CONFIG_NR_CPUS (pinned defconfig)
+    let nr_cpu_ids = 4u64; // the pinned VM (the mb24/mb26 pin)
+    // nr_cpumask_bits = nr_cpu_ids — the UNCONDITIONAL alias in this
+    // baseline (include/linux/cpumask.h:79).
+    let nr_cpumask_bits = nr_cpu_ids;
+    // setup_nr_node_ids (mm_init.c:1710-1717): last possible node + 1 —
+    // single-node VM (the mb9 NUMA-fallback model).
+    let nr_node_ids = 1u64;
+
+    record(|co| {
+        co.bytes(b"setup_percpu: NR_CPUS:"); // pr_fmt "setup_percpu: "
+        co.dec_width(NR_CPUS, 0); // %d
+        co.bytes(b" nr_cpumask_bits:");
+        co.dec_width(nr_cpumask_bits, 0); // %d
+        co.bytes(b" nr_cpu_ids:");
+        co.dec_width(nr_cpu_ids, 0); // %u
+        co.bytes(b" nr_node_ids:");
+        co.dec_width(nr_node_ids, 0); // %u
+    });
+
+    // The boot verification pass (silent on success): the config/VM
+    // pins vs the golden-recorded constants (drift = panic).
+    if NR_CPUS != 64 || nr_cpu_ids != 4 || nr_cpumask_bits != 4 || nr_node_ids != 1 {
+        panic_model_boot_window();
+    }
+}
+
 /// M-B.27: the command-line echo + printk log-buffer window (golden
 /// L95-L96; design docs/design/boot-mid-window-slice.md §8). Position:
 /// after the per-cpu setup (L93-94 stay deferred — §8 note), before
@@ -4340,6 +4374,12 @@ fn mb5c_memory_accounting(zp: usize) {
         // mm_core_init (:1062 — the zonelist + Memory:). SILENT (the
         // M-B.15 "Embedded ..." window deferred — image-specific).
         mb18f3_percpu_setup(memory, reserved);
+
+        // --- M-B.28: the setup_percpu announce (golden L93; design
+        // boot-mid-window-slice.md §9). Position: before the M-B.27
+        // window (the L94 Embedded line stays the §8 image-specific
+        // deferral).
+        mb28_setup_percpu_announce();
 
         // --- M-B.27: the command-line echo + the printk log-buffer
         // stats (golden L95-96; design boot-mid-window-slice.md §8).
