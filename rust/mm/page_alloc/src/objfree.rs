@@ -1192,6 +1192,68 @@ impl<'a> BuddyObjModel<'a> {
     // The counters (the Memory:-line carriers — F.3d consumes).
     // ------------------------------------------------------------------
 
+    /// `free_reserved_pages` (page_alloc.c:6543-6560) — the boot-
+    /// reserved page release: per-page `set_page_count(0)` +
+    /// `ClearPageReserved` (the `VM_WARN_ON_ONCE(!PageReserved)`
+    /// precondition materialized as a fail-loud error, and the
+    /// VM_WARN geometry legs) + the `adjust_managed_page_count`
+    /// fold (zone `managed_pages` + `totalram_pages` — page_zone of
+    /// the BASE page, the C fold site :6556). THE FREE-LIST INSERTION
+    /// (`__free_frozen_pages(page, order, FPI_NONE)`) belongs to the
+    /// runtime owner in the D21 split — the payload follows with the
+    /// alloc model's `free_page` (the recorded F.1 division; the
+    /// PGTY_buddy field of a RUNTIME-listed page lives in that world,
+    /// the object lists are the boot-free era's).
+    /// `setup_per_zone_lowmem_reserve()` (the third
+    /// `adjust_managed_page_count` fold) recomputes the lowmem
+    /// reserves — deferred with its first payload consumer (no
+    /// reader at this boot time; tracked).
+    pub fn free_reserved_pages(
+        &mut self,
+        pfn: u64,
+        order: u32,
+    ) -> Result<(), BuddyObjError> {
+        if order > MAX_PAGE_ORDER {
+            return Err(BuddyObjError::OrderRange { order });
+        }
+        let nr = 1u64 << order;
+        if pfn & (nr - 1) != 0 {
+            return Err(BuddyObjError::MisalignedFree { pfn, order });
+        }
+        // page_zone(base) — the zonenum off the REAL flags (the
+        // memmap_init attribution, re-pinned by the STATE GATE).
+        let zone = self.page(pfn)?.zonenum() as usize;
+        // Fail-loud ATOMICITY (deviation-vs-C leg note: C's
+        // VM_WARN_ON_ONCE is non-fatal and the loop continues; the
+        // model HALTS on the violation, so the legs are validated
+        // fully before ANY mutation — the halted boot never sees a
+        // partially released extent).
+        for i in 0..nr {
+            let page = self
+                .memmap
+                .page(pfn + i)
+                .ok_or(BuddyObjError::PfnOutOfRange { pfn: pfn + i })?;
+            if !page.is_reserved() {
+                return Err(BuddyObjError::Page(ObjError::NotReserved {
+                    pfn: pfn + i,
+                }));
+            }
+        }
+        for i in 0..nr {
+            // SAFETY-free: `page_mut` is the checked accessor (the
+            // &mut grant is the sole-accessor proof).
+            let page = self
+                .memmap
+                .page_mut(pfn + i)
+                .ok_or(BuddyObjError::PfnOutOfRange { pfn: pfn + i })?;
+            page.set_ref_count(0);
+            page.clear_reserved();
+        }
+        self.zones[zone].managed_pages += nr as i64;
+        self.totalram_pages += nr;
+        Ok(())
+    }
+
     /// `nr_free_pages()` (mm_inline.h — the global NR_FREE_PAGES
     /// fold over the zone vmstats).
     pub fn nr_free_pages(&self) -> u64 {

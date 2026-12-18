@@ -542,3 +542,70 @@ fn buddy_set_collision_on_live_state() {
         Err(buddy::ObjError::SetBuddyCollision)
     );
 }
+
+// ---------------------------------------------------------------------------
+// F.3d: free_reserved_pages — the boot-reserved release leg (the F.1
+// initrd release's object-world semantics, page_alloc.c:6543-6560).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn free_reserved_pages_state_and_folds() {
+    let memory = mem(&[(0, 16 << 20)]);
+    // An image-sized head reservation + an initrd-flavored 3-page
+    // reservation at the 8 MiB mark (pfns 2048..=2050).
+    let reserved = mem(&[(0, 64 << 10), (8 << 20, 3 << 12)]);
+    let mut f = boot(&memory, &reserved);
+    // The marking walk left them PG_reserved; the counters are the
+    // memblock_free_all fold — run it for the baseline.
+    let freed = f
+        .model
+        .memblock_free_all(&memory, &reserved, f.max_low)
+        .expect("free all");
+    assert_eq!(freed, f.model.totalram_pages(), "totalram fold");
+    let ram0 = f.model.totalram_pages();
+    for pfn in [2048u64, 2049, 2050] {
+        assert!(f.model.memmap.page(pfn).unwrap().is_reserved());
+    }
+    let z = f.model.memmap.page(2048).unwrap().zonenum() as usize;
+    let man0 = f.model.zones[z].managed_pages;
+    // The release legs (per-page): state transitions + the folds.
+    f.model.free_reserved_pages(2048, 0).expect("release 0");
+    f.model.free_reserved_pages(2049, 0).expect("release 1");
+    let p = f.model.memmap.page(2048).unwrap();
+    assert!(!p.is_reserved(), "ClearPageReserved");
+    assert_eq!(p.ref_count(), 0, "set_page_count(0)");
+    assert_eq!(f.model.totalram_pages(), ram0 + 2, "totalram fold");
+    assert_eq!(f.model.zones[z].managed_pages, man0 + 2, "managed");
+    // The double release fails loud (VM_WARN_ON_ONCE(!PageReserved)).
+    assert_eq!(
+        f.model.free_reserved_pages(2048, 0),
+        Err(BuddyObjError::Page(buddy::ObjError::NotReserved {
+            pfn: 2048
+        }))
+    );
+    // The geometry legs: misaligned order (VM_WARN_ON_ONCE
+    // !IS_ALIGNED) and order > MAX_PAGE_ORDER.
+    assert_eq!(
+        f.model.free_reserved_pages(2049, 1),
+        Err(BuddyObjError::MisalignedFree { pfn: 2049, order: 1 })
+    );
+    assert_eq!(
+        f.model.free_reserved_pages(0, 11),
+        Err(BuddyObjError::OrderRange { order: 11 })
+    );
+    // The order-1 leg over the aligned still-reserved pair… there is
+    // none left (the 3-page extent is 2 released + 1 single); an
+    // order-1 over 2050 (single reserved) hits the NotReserved leg
+    // on the SECOND page (the per-page walk).
+    assert_eq!(
+        f.model.free_reserved_pages(2050, 1),
+        Err(BuddyObjError::Page(buddy::ObjError::NotReserved {
+            pfn: 2051
+        }))
+    );
+    // The failed legs moved NOTHING — the fold AND the page state are
+    // untouched (the validate-then-mutate atomicity above).
+    assert!(f.model.memmap.page(2050).unwrap().is_reserved());
+    assert_eq!(f.model.totalram_pages(), ram0 + 2);
+    assert_eq!(f.model.zones[z].managed_pages, man0 + 2);
+}

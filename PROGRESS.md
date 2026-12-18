@@ -39,10 +39,16 @@
 > PMD_SIZE memmap block per present section, usemap pageblock flags,
 > section-backed PageArena, present-section state gate; 10 new host
 > tests; matrix f3c-a 20/20 image 24570501…; m4096 meminfo reserved
-> −32,740 K toward golden) LANDED 2026-12-19. F.3d (consumer
-> rewiring: nr_free_pages/totalram/managed live counters feeding the
-> Memory: line + zone lines re-earned from the object path) is the
-> next leg.** The historical M-B golden-window log below is the
+> −32,740 K toward golden) LANDED 2026-12-19, **F.3d (consumer
+> rewire: allocator seeded FROM the object free lists, count free-
+> model demoted to the F.3e-retired equivalence witness; pageblock
+> seed from the live usemap; the Memory: line reads the live
+> NR_FREE_PAGES/totalram (buddy-lists-only semantics pinned from
+> account_freepages); F.1's release performs the free_reserved_pages
+> object legs + folds; check_meminfo [5] contract migrated to the
+> buddy-era invariants; matrix f3d-b 20/20 image 81d7af10…)
+> LANDED 2026-12-19. F.3e (count free-path retirement) is the next
+> leg.** The historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
 

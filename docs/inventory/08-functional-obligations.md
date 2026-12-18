@@ -262,6 +262,60 @@ initialization; sequencing does not follow golden line order.
   consumption; m256/m512/m2048 reserved += exactly the 24 K section
   tables (no holes there — memmap totals equal); reg-boot logs
   byte-identical to f3b-a modulo the build stamp.
+  **F.3d LANDED 2026-12-19**: the CONSUMER REWIRE — the object path
+  becomes the PRODUCER and the counters become LIVE:
+  (1) the mb11 allocator seeding walks the OBJECT free lists
+  (per-cell, in the REAL intrusive-list order the F.3a oracle
+  triangle pins) — the count free-model loses its seeding sink
+  (Mb11SeedSink retired) and runs ONLY as the temporary equivalence
+  witness (the D21 cell/Σ gates now verify the OBJECT-SEEDED
+  allocator against result.counts; F.3e retires the witness);
+  (2) the alloc-model pageblock seed reads the LIVE USEMAP
+  (get_pageblock_migratetype — the C single-map state) gated
+  per-pageblock against the count fold (usemap-vs-count);
+  (3) the mem_init_print_info Memory: line (mm_init.c:2590-2594)
+  now reads the live counters: available = K(nr_free_pages()) = the
+  runtime owner's Σ-listed (the pinned account_freepages callers —
+  :883/:971-1006/:7903 — pin that C's NR_FREE_PAGES counts the
+  BUDDY LISTS ONLY: pcp adds/pops unaccounted, pcp→buddy accounts),
+  reserved = K(physpages − totalram_pages()), total = the real
+  region count; gates: object boot-fold equality (nr_free ==
+  totalram — no bump-leg has run at this site) + nr_free ≤ totalram
+  (a first smoke run CAUGHT the naive nr_free==Σ-listed expectation:
+  the SLUB-era windows hold 21 pages at mem_init — in C nr_free <
+  totalram there is the NORM, golden m4096 delta 1113 pages);
+  (4) the F.1 initrd release performs the free_reserved_pages object
+  legs (page_alloc.c:6543-6560: set_page_count(0) + ClearPageReserved
+  per page — a new ObjError::NotReserved fail-loud + validate-then-
+  mutate atomicity — + the adjust_managed_page_count fold: object-
+  model managed_pages + totalram_pages += 1 per page, gated to grow
+  by EXACTLY the released count; setup_per_zone_lowmem_reserve
+  deferred with its first consumer, tracked; the list insert stays
+  with the runtime owner per the D21 split, recorded). CHECK
+  CONTRACT MIGRATION (AGENTS.md: historical log-only contracts move
+  to the functional producers): tools/tests/check_meminfo.py check
+  [5] had hard-required the pre-buddy §3.5 complement identity
+  available+reserved==total on the replacement side — F.3d's live
+  counters break it BY C SEMANTICS (the golden's own delta proves
+  it), the matrix f3d-a run recorded the four expected failures;
+  the contract migrated (docstring + code) to the buddy-era
+  hard invariants (page-quantized figures, nr_free ≤ totalram,
+  deltas reported for both sides; historical delta==0 evidence
+  preserved in the archived f3*-a matrices). VERIFICATION: new host
+  test free_reserved_pages_state_and_folds (state transitions, the
+  folds, the NotReserved/misaligned/order-range fail-louds,
+  no-partial-mutation atomicity); workspace 581/0; buddy clippy 0;
+  payload clippy exactly the 8-baseline; matrix f3d-b 20/20 on
+  image 81d7af10bd7132e536f4020399736f35ccd20256f336217cc9cda51d310fb56b
+  (docs/evidence/f3d-live-counters-20261219/ — f3d-a kept as the
+  check-migration trigger record). OBSERVABLE DELTA: ONLY the
+  meminfo Memory: line ×4 geometries (available −92/−96K = the 21
+  runtime-held pages + the 2-3 unaligned-edge pages the freed-range
+  walk counts differently from the old phys−reserved∩mem formula;
+  reserved +8/12K the mirror) — the golden gap NARROWS (our golden
+  deltas 4452/5832…K vs our 92/96K — the remaining gap stays the
+  tracked reservation-model undercount); reg boots byte-identical
+  to f3c-a modulo the build stamp and the +1K text growth.
 - **F.4 — SLUB integration**: boot kmem_caches from buddy pages; the
   first real consumers are F.2's devkmsg + F.3's internals; dentry/
   inode/other cache windows (M-B.14) re-earned from real creation.

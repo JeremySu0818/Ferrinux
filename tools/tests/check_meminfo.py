@@ -25,11 +25,24 @@ docs/design/x86-memory-slice.md §3.4/§3.5/§4):
 
   REPORTED, NOT REQUIRED (documented model divergences):
     [5] available/reserved section figures: image-specific + reservation
-        model (no buddy overhead yet) — golden and replacement differ by
-        design (§3.4/§3.5). The replacement-side invariant
-        available + reserved == total MUST hold (our model); the golden
-        side will NOT satisfy it (buddy/allocative overhead) — that
-        difference is the recorded reason the figures are not hard-checked.
+        model — golden and replacement differ by design (§3.4/§3.5).
+        CONTRACT MIGRATION 2026-12-19 (F.3d, docs/inventory/08): the
+        figures became LIVE COUNTERS (mem_init_print_info:
+        available=K(nr_free_pages()) — the buddy-list sum;
+        reserved=K(physpages − totalram_pages())), so the exact
+        complement identity available+reserved==total (the pre-F.3d
+        §3.5 model invariant, hard-required on the replacement side
+        until then) no longer holds on EITHER side by C semantics —
+        the golden's own delta (e.g. 4452K at m4096 = 1113 pages of
+        allocations between memblock_free_all and mem_init) proves
+        it. The hard replacement-side checks became the buddy-era
+        invariants: all three figures page-quantized (multiples of
+        4K) and delta = total − available − reserved = the
+        managed-but-busy allocations >= 0 (C: nr_free <= totalram;
+        the payload's own boot gate pins the counter identities).
+        The historical pre-F.3d evidence (delta==0 runs) stays in
+        the archived matrices (docs/evidence/f3*-*/); deltas are now
+        REPORTED for both sides.
 
 Usage:
   check_meminfo.py --golden GOLDEN.log --replacement REPL.log [--report R]
@@ -157,22 +170,32 @@ def check_pair(golden_path, repl_path, fails, notes):
                     f"[4/{side}] total {total_k}K != e820-derived "
                     f"{pages} pages ({pages * 4}K)")
 
-    # [5] reported-not-required: available+reserved==total on the
-    # replacement side (model invariant); golden side reported.
-    if r_mm:
-        av, rs, tt = (int(r_mm.group(k)) for k in ("avail", "res", "total"))
-        if av + rs == tt:
-            print(f"  NOTE [5] replacement invariant available+reserved=="
-                  f"total holds: {av}K + {rs}K == {tt}K (pre-buddy model)")
+    # [5] F.3d migrated contract (see module docstring): hard
+    # buddy-era invariants on the replacement side (page-quantized
+    # figures; nr_free <= totalram), deltas REPORTED for both sides.
+    for side, mm in (("replacement", r_mm), ("golden", g_mm)):
+        if not mm:
+            continue
+        av, rs, tt = (int(mm.group(k)) for k in ("avail", "res", "total"))
+        delta = tt - av - rs
+        figs_ok = all(v % 4 == 0 for v in (av, rs, tt))
+        detail = (f"delta {delta}K = {delta // 4} pages busy-managed "
+                  f"(allocations since the boot free)")
+        if side == "golden":
+            notes.append(
+                f"[5/golden] available+reserved = {av + rs}K vs total "
+                f"{tt}K — {detail}; recorded divergence (§3.4/§3.5)")
+        elif not figs_ok:
+            fails.append(
+                f"[5] Memory: figures not page-quantized: {av}/{rs}/{tt}")
+        elif delta < 0:
+            fails.append(
+                f"[5] nr_free {av}K > totalram {tt - rs}K "
+                f"(delta {delta}K < 0)")
         else:
-            fails.append(f"[5] replacement invariant broken: {av}+{rs} != "
-                         f"{tt}")
-    if g_mm:
-        av, rs, tt = (int(g_mm.group(k)) for k in ("avail", "res", "total"))
-        notes.append(
-            f"[5] golden available+reserved = {av + rs}K vs total {tt}K "
-            f"(delta {tt - av - rs}K = buddy/allocative overhead not "
-            f"modeled pre-buddy — recorded divergence, §3.5)")
+            print(f"  PASS [5/replacement] {detail}, nr_free <= totalram, "
+                  f"figures page-quantized ({av}K/{rs}K/{tt}K; F.3d "
+                  f"live-counter contract)")
 
 
 def main():

@@ -132,6 +132,10 @@ pub enum ObjError {
     /// section of the freed block, SECTION 2 MiB > MAX_PAGE block 4 MiB
     /// … 128 MiB section > 4 MiB block — recorded).
     PfnOutOfRange { pfn: u64 },
+    /// `VM_WARN_ON_ONCE(!PageReserved)` (free_reserved_pages,
+    /// page_alloc.c:6551) — releasing a non-reserved page (a double
+    /// free of the reserved pool) fails loud.
+    NotReserved { pfn: u64 },
 }
 
 impl PageObj {

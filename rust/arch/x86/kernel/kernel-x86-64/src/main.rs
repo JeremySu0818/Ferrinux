@@ -706,44 +706,6 @@ extern "C" {
     static __per_cpu_end: u8;
 }
 
-/// M-B.11d-d: the ListSink seeding (the D21 reconciliation — the
-/// ListSink handoff). The boot free path's insert/delete events replay
-/// directly into the allocation model's lists (the mirror's ListLog
-/// pattern — the payload-side transcription; the Vec staging is
-/// host-only — the payload replays into the model's fixed arrays).
-/// The sink methods return () — the first failure is RECORDED (the
-/// bridge checks after the run; the sentinel fires — the fail-loud
-/// discipline; the post-failure events are skipped — the state is
-/// already inconsistent, the sentinel is the signal).
-struct Mb11SeedSink<'a> {
-    model: &'a mut buddy::BuddyAllocModel<{ buddy::ALLOC_LIST_CAP }>,
-    failed: Option<buddy::AllocError>,
-}
-
-impl buddy::ListSink for Mb11SeedSink<'_> {
-    fn inserted(&mut self, zone: usize, order: u32, mt: u8, pfn: u64) {
-        if self.failed.is_some() {
-            return;
-        }
-        if let Err(e) =
-            self.model.push_tail(zone, order as usize, mt as usize, pfn)
-        {
-            self.failed = Some(e);
-        }
-    }
-
-    fn deleted(&mut self, zone: usize, order: u32, mt: u8, pfn: u64) {
-        if self.failed.is_some() {
-            return;
-        }
-        if let Err(e) =
-            self.model.del_pfn(zone, order as usize, mt as usize, pfn)
-        {
-            self.failed = Some(e);
-        }
-    }
-}
-
 unsafe fn rd8(a: usize) -> u8 {
     (a as *const u8).read_volatile()
 }
@@ -2731,17 +2693,21 @@ fn mb10_zonelist_cluster(model: &Mb9ZoneModel) {
 /// over them.
 ///
 /// The buddy boot integration (M-B.11b free path + M-B.11d-d the D21
-/// handoff): the free path runs with the SEEDED sink (the Mb11SeedSink
-/// replays the insert/delete events into the allocation model's lists —
-/// the mirror's ListLog pattern, the payload-side transcription) + the
-/// full model prep (the zone ranges / the mobility gate / the pageblock
-/// mt map — the runtime-owner readiness; the LRU table is empty at
-/// boot — no consumer has run) + the D21 handoff verification (the
-/// per-cell lengths vs the free result's counts + the Σ listed vs
-/// total_freed). The free path's OWN conservation stays checked inside
-/// the run. SILENT on success (D17 — no direct golden print until the
-/// consumer units); violations halt via the sentinels (fail-loud,
-/// D16): panic_model_buddy_free_fail (the free side) /
+/// handoff, F.3d producer rewire): the OBJECT path runs the boot free
+/// (memblock_free_all over the real page objects) and the D21 seeding
+/// walks the OBJECT free lists into the allocation model's lists (the
+/// REAL intrusive-list order — the M-B.12c differential + the F.3a
+/// oracle triangle pin it) + the full model prep (the zone ranges /
+/// the mobility gate / the pageblock mt map seeded from the LIVE
+/// usemap, gated against the count fold — the runtime-owner
+/// readiness; the LRU table is empty at boot — no consumer has run) +
+/// the D21 handoff verification (the per-cell lengths vs the count
+/// witness's counts + the Σ listed vs total_freed). The count free-
+/// model run is the temporary equivalence WITNESS (no sink; the F.3e
+/// retirement target). The free path's OWN conservation stays checked
+/// inside the run. SILENT on success (D17 — no direct golden print
+/// until the consumer units); violations halt via the sentinels
+/// (fail-loud, D16): panic_model_buddy_free_fail (the free side) /
 /// panic_model_buddy_alloc_sink_fail + panic_model_buddy_alloc_
 /// conservation_* (the alloc side). The list-order reconstruction
 /// differential authority stays in the mirror tests (the M-B.11c-c
@@ -10447,6 +10413,14 @@ fn mb45f_initramfs_keyring_workingset(
     let model = unsafe {
         &mut *core::ptr::addr_of_mut!(MB11_ALLOC_MODEL)
     };
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (the MB11_OBJ static invariant — the mb11 window ran
+    // earlier in this boot; the never-dropped static).
+    let obj_model = unsafe {
+        &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
+            .cast::<buddy::BuddyObjModel<'static>>()
+    };
+    let obj_ram_before = obj_model.totalram_pages();
     let pre_total = mb12_listed_total(model);
     let start_pfn = begin_aligned >> 12; // PFN_UP (begin aligned)
     let end_pfn = end_aligned >> 12; // PFN_DOWN (end aligned)
@@ -10462,6 +10436,15 @@ fn mb45f_initramfs_keyring_workingset(
                 0x1000,
             );
         }
+        // The free_reserved_pages LEG on the REAL object page (C
+        // :6543-6558: set_page_count(0) + ClearPageReserved + the
+        // managed/totalram fold, page_zone off the page's own
+        // zonenum — before the list insert, matching the C leg
+        // order; the F.3d counter coherence: the object-model
+        // totalram grows exactly like the C global).
+        if let Err(err) = obj_model.free_reserved_pages(pfn, 0) {
+            panic_model_buddy_obj_fail(b"initrd-free-obj", err);
+        }
         if let Err(err) = model.free_page(pfn, 0, false) {
             panic_model_buddy_alloc_runtime_fail(err);
         }
@@ -10470,8 +10453,13 @@ fn mb45f_initramfs_keyring_workingset(
         // functional verification inspects actual state — the page
         // landed in the buddy (head or coalesced interior), Σ
         // listed grew by exactly one (conservation), the pcp is
-        // empty (the drain-1 pass-through structure):
+        // empty (the drain-1 pass-through structure), and the
+        // OBJECT page lost PG_RESERVED (the free_reserved_page
+        // transition, visible in the memmap):
         if !model.pfn_in_buddy(pfn) {
+            panic_model_initrd_free_state(pfn);
+        }
+        if obj_model.memmap.page(pfn).is_none_or(|p| p.is_reserved()) {
             panic_model_initrd_free_state(pfn);
         }
         mb12_conservation(model, 0, pre_total + freed);
@@ -10479,6 +10467,13 @@ fn mb45f_initramfs_keyring_workingset(
         pfn += 1;
     }
     if freed != want_pages {
+        panic_model_initramfs_keyring_workingset();
+    }
+    // The totalram-fold gate: the counter grew by EXACTLY the
+    // released count (adjust_managed_page_count(+1) per page, the
+    // C fold — the region-view gate (d) below stays the workingset
+    // consumer's pinned identity pair).
+    if obj_model.totalram_pages() != obj_ram_before + want_pages {
         panic_model_initramfs_keyring_workingset();
     }
 
@@ -11311,108 +11306,39 @@ fn mb11_buddy_free_path(
             zones: &zones,
         };
 
-        // The seeded run (the D21 handoff). The sink's reborrow ends
-        // at the block scope — alloc_model is usable for the prep
-        // below. The result materializes ~1.4 KiB on the boot stack
-        // (the 16 KiB budget — the M-B.11b peak 4496 B + the result +
-        // the sink frames ≈ 6 KiB, recorded; the boot matrix re-verifies).
-        let (result, sink_failed) = {
-            let mut sink =
-                Mb11SeedSink { model: &mut *alloc_model, failed: None };
-            let result = match free_model.run(&input, &mut sink) {
-                Ok(r) => r,
-                Err(err) => panic_model_buddy_free_fail(err),
-            };
-            (result, sink.failed)
+        // F.3d: the count free-model run — WITHOUT the seeding sink
+        // (the D21-era sink replay is RETIRED): the count model now
+        // runs ONLY as the temporary EQUIVALENCE WITNESS for the
+        // object path (the D21 cell/Σ gates below compare the
+        // OBJECT-SEEDED allocator against result.counts; docs/
+        // inventory/08 F.3e retires the witness). The result
+        // materializes ~1.4 KiB on the boot stack (the 16 KiB budget
+        // — the M-B.11b peak + the result frames, recorded; the boot
+        // matrix re-verifies).
+        let result = match free_model.run(&input, &mut buddy::NoopSink) {
+            Ok(r) => r,
+            Err(err) => panic_model_buddy_free_fail(err),
         };
-        // The sink's recorded failure (if any) — the sentinel fires
-        // BEFORE the prep (the state is inconsistent).
-        if let Some(err) = sink_failed {
-            panic_model_buddy_alloc_sink_fail(err);
-        }
 
-        // The full model prep (the runtime-owner readiness — D21).
-        // 1. The zone ranges (the same source the free model uses —
-        //    the boot-verified geometry; unpopulated zones get spanned
-        //    0 — the empty-zone state, the fail-loud guard precedent).
-        for zone in 0..buddy::MAX_NR_ZONES {
-            if let Err(err) = alloc_model.set_zone_range(
-                zone,
-                zone_model.zone_start[zone],
-                zone_model.zone_spanned[zone],
-            ) {
-                panic_model_buddy_alloc_sink_fail(err);
-            }
-        }
-        // 2. The mobility gate value (the free result — the
-        //    build_all_zonelists gate, page_alloc.c:6196-6199).
-        alloc_model.set_mobility_disabled(result.mobility_disabled);
-        // 2b. The boot pageset (M-B.12e — the static is new_zero()
-        //    (.bss), pcp all-zero; apply the D19 pageset at RUNTIME —
-        //    page_alloc.c:6080-6082 high_min=high_max=0 / batch=1, the
-        //    per_cpu_pages_init :6332-6352 runtime-state precedent).
-        //    MUST precede ANY pcp read: nr_pcp_free's `high < batch`
-        //    branch (:2801-2802) needs batch=1 for the drain-1 bound
-        //    (M-B.12a §3.11 resolution 2). The mb12 exercise (below,
-        //    flag-gated) is the first pcp reader — this prep is the
-        //    ordering guarantee.
-        alloc_model.init_boot_pageset();
-        // 3. The pageblock mt map (the memmap-walk product — seeded
-        //    WITHOUT the force, matching the walk timing where the
-        //    mobility flag is still 0; seed_pageblock_mt). The seed
-        //    covers every pageblock of the modelled space [0,
-        //    max_low_pfn) — the read semantics agree (unwritten → 0 on
-        //    BOTH sides). The bound: m4096 → ~2049 pageblocks <
-        //    PAGEBLOCK_MAP_CAP 4096 (the boot matrix is the empirical
-        //    test — the overflow fail-louds).
-        let mut pfn = 0u64;
-        while pfn < max_low_pfn {
-            if let Err(err) = alloc_model.seed_pageblock_mt(
-                pfn,
-                free_model.pageblock_mt_at(pfn),
-            ) {
-                panic_model_buddy_alloc_sink_fail(err);
-            }
-            pfn += buddy::PAGEBLOCK_NR_PAGES;
-        }
-
-        // The D21 handoff verification (fail-loud, D16/D17): the
-        // per-(zone, order, mt) cell lengths == the free result's
-        // counts AND Σ listed pages == total_freed.
-        let mut listed = 0u64;
-        for z in 0..buddy::MAX_NR_ZONES {
-            for o in 0..buddy::NR_PAGE_ORDERS {
-                for mt in 0..buddy::MIGRATE_TYPES {
-                    let len = alloc_model.len(z, o, mt) as u64;
-                    if len != result.counts[z][o][mt] {
-                        panic_model_buddy_alloc_conservation_cell(
-                            z, o, mt, len, result.counts[z][o][mt],
-                        );
-                    }
-                    listed += len << o;
-                }
-            }
-        }
-        if listed != result.total_freed {
-            panic_model_buddy_alloc_conservation_total(
-                listed, result.total_freed,
-            );
-        }
-
-        // F.3b: the OBJECT-PATH boot free (memblock_free_all over the
-        // REAL page objects — the MB11_OBJ_MODEL arena from the
-        // sparse_init site) + the OBJECT-vs-COUNT handoff gate. The
+        // F.3d: the OBJECT-PATH boot free (memblock_free_all over
+        // the REAL page objects — the MB11_OBJ_MODEL model over the
+        // sparse memmap from the sparse_init site) — now the
+        // PRODUCER that owns the allocator seeding (the walk step
+        // after this block). The OBJECT-vs-COUNT handoff gate: the
         // inputs are IDENTICAL for both models (same live memory /
-        // reserved / max_low_pfn — the memmap arena and the HASH
-        // reservations are in the reserved list for both), so the
-        // object model's final state must EQUAL the count model's
-        // result: per-(zone,order,mt) intrusive-list lengths (the
-        // strict walks — the link-level ground truth) ==
-        // result.counts, the Σ-listed and the NR_FREE_PAGES /
+        // reserved / max_low_pfn — the sparse memmap blocks and the
+        // HASH reservations are in the reserved list for both), so
+        // the object model's final state must EQUAL the count
+        // witness's result: per-(zone,order,mt) intrusive-list
+        // lengths (the strict walks — the link-level ground truth)
+        // == result.counts, the Σ-listed and the NR_FREE_PAGES /
         // totalram folds == total_freed, and the per-zone managed.
-        // (In C this pair IS the one allocator — the split is the
-        // Ferrinux model-state transition; the count free path
-        // retires with its consumers, docs/inventory/08 F.3e.)
+        // The object model's live counters ARE the global NR_FREE_
+        // PAGES / totalram_pages state the Memory: line consumes
+        // below (F.3d). (In C this pair IS the one allocator — the
+        // split is the Ferrinux model-state transition; the count
+        // free path retires with its consumers, docs/inventory/08
+        // F.3e.)
         let obj_model = &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
             .cast::<buddy::BuddyObjModel<'static>>();
         // The build_all_zonelists gate (the mb10-window value — the C
@@ -11650,6 +11576,127 @@ fn mb11_buddy_free_path(
                 pfn += 1;
             }
         }
+        // --- F.3d: the allocator seeding from the OBJECT free lists
+        // (the D21 handoff, object-path producer). The walk yields
+        // the pfns in the REAL intrusive-list order (the C per-cell
+        // order — the M-B.12c differential + the F.3a oracle
+        // triangle pin it byte-exactly); push_tail replays it into
+        // the runtime-owner lists (head == head, so the mb12
+        // exercise pops exactly what C pops). The seed-failure leg
+        // mirrors the retired Mb11SeedSink (record the first error;
+        // the sentinel fires before ANY allocator use).
+        let mut seed_failed: Option<buddy::AllocError> = None;
+        for z in 0..buddy::MAX_NR_ZONES {
+            for o in 0..buddy::NR_PAGE_ORDERS {
+                for mt in 0..buddy::MIGRATE_TYPES {
+                    if let Err(err) = obj_model.walk_free_list(
+                        z,
+                        o,
+                        mt,
+                        |pfn| {
+                            if let Err(e) =
+                                alloc_model.push_tail(z, o, mt, pfn)
+                            {
+                                if seed_failed.is_none() {
+                                    seed_failed = Some(e);
+                                }
+                            }
+                            Ok(())
+                        },
+                    ) {
+                        panic_model_buddy_obj_fail(b"seed-walk", err);
+                    }
+                }
+            }
+        }
+        if let Some(err) = seed_failed {
+            panic_model_buddy_alloc_sink_fail(err);
+        }
+
+        // The full model prep (the runtime-owner readiness — D21).
+        // 1. The zone ranges (the same source the free model uses —
+        //    the boot-verified geometry; unpopulated zones get spanned
+        //    0 — the empty-zone state, the fail-loud guard precedent).
+        for zone in 0..buddy::MAX_NR_ZONES {
+            if let Err(err) = alloc_model.set_zone_range(
+                zone,
+                zone_model.zone_start[zone],
+                zone_model.zone_spanned[zone],
+            ) {
+                panic_model_buddy_alloc_sink_fail(err);
+            }
+        }
+        // 2. The mobility gate value (the free result — the
+        //    build_all_zonelists gate, page_alloc.c:6196-6199).
+        alloc_model.set_mobility_disabled(result.mobility_disabled);
+        // 2b. The boot pageset (M-B.12e — the static is new_zero()
+        //    (.bss), pcp all-zero; apply the D19 pageset at RUNTIME —
+        //    page_alloc.c:6080-6082 high_min=high_max=0 / batch=1, the
+        //    per_cpu_pages_init :6332-6352 runtime-state precedent).
+        //    MUST precede ANY pcp read: nr_pcp_free's `high < batch`
+        //    branch (:2801-2802) needs batch=1 for the drain-1 bound
+        //    (M-B.12a §3.11 resolution 2). The mb12 exercise (below,
+        //    flag-gated) is the first pcp reader — this prep is the
+        //    ordering guarantee.
+        alloc_model.init_boot_pageset();
+        // 3. The pageblock mt map — F.3d: seeded from the LIVE
+        //    usemap (the object model's per-section pageblock_flags
+        //    — the C alloc-time get_pageblock_migratetype reads the
+        //    SAME usemap the free path's change_pageblock_range
+        //    updated; the seed covers every pageblock of the
+        //    modelled space [0, max_low_pfn) — the read semantics
+        //    agree (unwritten → 0 on BOTH sides). The gate pins the
+        //    usemap against the count witness's pageblock fold (the
+        //    equality the C single-map state guarantees). The bound:
+        //    m4096 → ~2049 pageblocks < PAGEBLOCK_MAP_CAP 4096 (the
+        //    boot matrix is the empirical test — the overflow
+        //    fail-louds).
+        let mut pfn = 0u64;
+        while pfn < max_low_pfn {
+            let usemap_mt = obj_model.pageblock_mt_at(pfn);
+            if let Err(err) =
+                alloc_model.seed_pageblock_mt(pfn, usemap_mt)
+            {
+                panic_model_buddy_alloc_sink_fail(err);
+            }
+            let count_mt = free_model.pageblock_mt_at(pfn);
+            if usemap_mt != count_mt {
+                panic_model_buddy_obj_gate(
+                    b"usemap-vs-count",
+                    usemap_mt as u64,
+                    count_mt as u64,
+                );
+            }
+            pfn += buddy::PAGEBLOCK_NR_PAGES;
+        }
+
+        // The D21 handoff verification (fail-loud, D16/D17): the
+        // per-(zone, order, mt) cell lengths of the OBJECT-SEEDED
+        // allocator == the count witness's counts AND Σ listed pages
+        // == total_freed (the object-vs-count equality now rides
+        // THROUGH the allocator — the lists were seeded from the
+        // object walk; the object-list-vs-count cells are gated in
+        // the block above).
+        let mut listed = 0u64;
+        for z in 0..buddy::MAX_NR_ZONES {
+            for o in 0..buddy::NR_PAGE_ORDERS {
+                for mt in 0..buddy::MIGRATE_TYPES {
+                    let len = alloc_model.len(z, o, mt) as u64;
+                    if len != result.counts[z][o][mt] {
+                        panic_model_buddy_alloc_conservation_cell(
+                            z, o, mt, len, result.counts[z][o][mt],
+                        );
+                    }
+                    listed += len << o;
+                }
+            }
+        }
+        if listed != result.total_freed {
+            panic_model_buddy_alloc_conservation_total(
+                listed, result.total_freed,
+            );
+        }
+
     }
 }
 
@@ -12286,16 +12333,57 @@ fn mb5c_memory_accounting(zp: usize) {
         mb12_allocator_exercise(&zone_model);
 
         // --- "Memory:" figures + line (mem_init_print_info,
-        // mm_init.c:2550-2598). Pre-buddy model (§3.5): total = physpages
-        // (real); reserved = pages(reserved ∩ memory) (our reservation
-        // model; excludes buddy overhead -> undercounts vs golden,
-        // recorded); available = total - reserved (modeled upper bound,
-        // unverified until buddy); image sizes = this payload's real
-        // section figures (image-specific, differ from golden per §3.4);
-        // cma = 0. K(x) = x << (PAGE_SHIFT-10) = x << 2.
+        // mm_init.c:2550-2598). F.3d: the LIVE-COUNTER era — the
+        // pinned formula: available = K(nr_free_pages()), total =
+        // K(physpages) (get_num_physpages — the real memory-region
+        // page count), reserved = K(physpages − totalram_pages() −
+        // totalcma_pages), cma = 0 (the slice fact).
+        // nr_free_pages() is the zone NR_FREE_PAGES stat, and the
+        // pinned account_freepages callers (:883/:971-1006/:7903 vs
+        // the pcp legs — pcp ADDS are unaccounted, pcp pops account
+        // nothing, pcp→buddy accounts) pin the semantics: it counts
+        // the BUDDY LISTS ONLY. The runtime owner (MB11_ALLOC_MODEL)
+        // IS the buddy-list holder at this point (the D21 handoff —
+        // seeded from the object lists at mb11, consumed since by
+        // the SLUB/vmalloc-era windows); its Σ-listed IS C's
+        // nr_free_pages here (the golden m4096 line proves the pair
+        // may differ: nr_free 1001863K-p < totalram — the runtime
+        // allocations between free_all and mem_init). totalram is
+        // the OBJECT model's boot fold (C: totalram only GROWS —
+        // free_reserved_pages — nothing between here and the F.1
+        // release). Gates: the object boot-fold equality (both
+        // counters still equal memblock_free_all's figure — no
+        // bump-leg has run) and nr_free <= totalram (C's invariant
+        // at mem_init). Image sizes = this payload's real section
+        // figures (image-specific, differ from golden per §3.4);
+        // K(x) = x << (PAGE_SHIFT-10) = x << 2.
         let physpages = memory.page_count();
-        let reserved_pages = reserved.intersect_page_count(memory);
-        let available_pages = physpages.saturating_sub(reserved_pages);
+        // SAFETY: single-threaded early boot, interrupts disabled,
+        // read-only borrow of the never-dropped statics (the
+        // MB11/MB5C static invariants — the post-mb11 stable state).
+        let memline_obj =
+            &*core::ptr::addr_of!(MB11_OBJ_MODEL)
+                .cast::<buddy::BuddyObjModel<'static>>();
+        let memline_alloc = &*core::ptr::addr_of!(MB11_ALLOC_MODEL);
+        let totalram_pages = memline_obj.totalram_pages();
+        if memline_obj.nr_free_pages() != totalram_pages {
+            panic_model_buddy_obj_gate(
+                b"memline-free-vs-ram",
+                memline_obj.nr_free_pages(),
+                totalram_pages,
+            );
+        }
+        let nr_free_pages = mb12_listed_total(memline_alloc);
+        if nr_free_pages > totalram_pages {
+            panic_model_buddy_obj_gate(
+                b"memline-free-ram-order",
+                nr_free_pages,
+                totalram_pages,
+            );
+        }
+        let reserved_pages =
+            physpages.saturating_sub(totalram_pages);
+        let available_pages = nr_free_pages;
         let codesize = (core::ptr::addr_of!(ferrinux_text_end) as u64) - image_start;
         let rosize = (core::ptr::addr_of!(ferrinux_rodata_end) as u64)
             - (core::ptr::addr_of!(ferrinux_rodata_start) as u64);
