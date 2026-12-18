@@ -611,6 +611,74 @@ static mut MB20_VA_STATE: vmalloc::VmapAreaState<4> =
 // consumers :2063/:2512/:2970 — the later vmalloc units).
 static mut MB20_VMAP_INITIALIZED: bool = false;
 
+// F.6a: the clocksource registry — the C file-statics of
+// kernel/time/clocksource.c (clocksource_list/watchdog_list/
+// curr_clocksource/watchdog/suspend_clocksource/finished_booting/
+// watchdog_running) + jiffies.c:48 cs_jiffies_registered, owned by the
+// crate's framework module; the payload's registration windows drive
+// the TRANSITIONS and render the returned events (crate = kernel
+// logic, payload = ConsoleOut — the established split). The .data
+// static (~1 KB non-zero const init — the MB20_VA_STATE precedent for
+// small states); single-shot boot; the addr_of_mut! accesses at the
+// window sites are the only references (the MB5A SAFETY precedent).
+static mut F6A_CS_REGISTRY: clocksource::framework::ClocksourceRegistry =
+    clocksource::framework::ClocksourceRegistry::new();
+
+/// F.6a renderer: one framework event to its console line — the two
+/// clocksource.c printers: the registration pr_info :1280-1281
+/// `"%s: mask: 0x%llx max_cycles: 0x%llx, max_idle_ns: %lld ns"` and
+/// the __clocksource_select :1157 `"Switched to clocksource %s"`
+/// (the `"clocksource: "` prefix is the file's pr_fmt KBUILD_MODNAME).
+fn render_cs_event(
+    co: &mut ConsoleOut,
+    ev: &clocksource::framework::CsEvent,
+) {
+    use clocksource::framework::CsEvent;
+    match ev {
+        CsEvent::Registration {
+            name,
+            mask,
+            max_cycles,
+            max_idle_ns,
+        } => {
+            co.bytes(b"clocksource: ");
+            co.bytes(name.as_bytes());
+            co.bytes(b": mask: ");
+            co.hashlx(*mask); // 0x%llx minimal
+            co.bytes(b" max_cycles: ");
+            co.hashlx(*max_cycles);
+            co.bytes(b", max_idle_ns: ");
+            // %lld — the C signed print; the boot-window values are
+            // positive, the negative leg kept faithful.
+            if *max_idle_ns < 0 {
+                co.byte(b'-');
+                co.dec_width(max_idle_ns.unsigned_abs(), 0);
+            } else {
+                co.dec_width(*max_idle_ns as u64, 0);
+            }
+            co.bytes(b" ns");
+        }
+        CsEvent::SwitchedTo { name } => {
+            co.bytes(b"clocksource: Switched to clocksource ");
+            co.bytes(name.as_bytes());
+        }
+    }
+}
+
+/// Boundary sentinel (B-F6A-1): a framework transition in the payload
+/// produced out-of-model observables — an unexpected event shape, a
+/// drift from the frozen golden registration values, or a registry
+/// state mismatch at a window gate.
+fn panic_model_cs_registry(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: clocksource registry ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
 // M-B.23a: the shrinker window's state — the mm/shrinker.c
 // `shrinker_list` head + the vmap-node shrinker object (the shrinker
 // crate's VALUE model: the C object's state in typed fields, the list
@@ -2158,6 +2226,62 @@ fn mb9_zone_model(memory: &memblock::RegionList, max_low_pfn: u64) -> Mb9ZoneMod
 }
 
 fn mb9_zone_cluster(memory: &memblock::RegionList, model: &Mb9ZoneModel) {
+    // F.6a: the refined-jiffies clocksource registration —
+    // register_refined_jiffies(PIT_TICK_RATE) (arch/x86/kernel/setup.c:
+    // 1283, setup_arch; golden L83 "clocksource: refined-jiffies: ..."
+    // at 0.029982, between the setup_arch prints and the free_area_init
+    // cluster below — the earliest golden-aligned stream position in
+    // this boot slice). A REAL transition into the F6A_CS_REGISTRY:
+    // the PIT mult leg (jiffies.c:86-96) + enqueue + the
+    // enqueue_watchdog no-flag leg (ineligible for the watchdog) + the
+    // find_best-NULL silent gate (clocksource.c:1090) — the event
+    // renders the line.
+    let mut cs_ev = clocksource::framework::CsEvents::default();
+    let cs_reg = unsafe { &mut *core::ptr::addr_of_mut!(F6A_CS_REGISTRY) };
+    cs_reg.register(
+        clocksource::jiffies::clocksource_refined_jiffies(),
+        1,
+        0,
+        &mut cs_ev,
+    );
+    // The golden drift gate (silent on success): exactly ONE event,
+    // the frozen refined-jiffies registration values (golden L83 +
+    // the hand-derived mult in the crate tests).
+    let refined_ok = matches!(
+        cs_ev.iter().next(),
+        Some(clocksource::framework::CsEvent::Registration {
+            mask: 0xffff_ffff,
+            max_cycles: 0xffff_ffff,
+            max_idle_ns: 1_910_969_940_391_419,
+            ..
+        })
+    ) && cs_ev.iter().count() == 1
+        && cs_ev
+            .iter()
+            .next()
+            .is_some_and(|e| match e {
+                clocksource::framework::CsEvent::Registration {
+                    name,
+                    ..
+                } => name.as_bytes() == b"refined-jiffies",
+                _ => false,
+            });
+    if !refined_ok {
+        panic_model_cs_registry(b"refined", cs_ev.iter().count() as u64);
+    }
+    if let Some(cs) = cs_reg.slot_view(b"refined-jiffies") {
+        if cs.mult != 255_961_088 || cs.shift != 8 || cs.maxadj != 28_155_719
+        {
+            panic_model_cs_registry(b"refined-mult", cs.mult as u64);
+        }
+    } else {
+        panic_model_cs_registry(b"refined-slot", 0);
+    }
+    for ev in cs_ev.iter() {
+        let ev = *ev;
+        record(move |co| render_cs_event(co, &ev));
+    }
+
     // Bindings keep the emission/walk code textually identical to the
     // pre-refactor body (the M-B.10b refactor hoists computation only —
     // the boot matrix is the regression gate).
@@ -3408,10 +3532,21 @@ fn mb24_start_kernel_window() {
     // big_cpu_lim.
     let srcu_big = nr_cpu_ids >= BIG_CPU_LIM;
 
-    // L115: the jiffies clocksource registration arithmetic (the
-    // rust/kernel/time/clocksource crate — clocksource.c:1009-1073/1280 +
-    // jiffies.c:32-40 + tick-internal.h:208-213).
-    let cs = clocksource::register_jiffies_clocksource();
+    // L115: the jiffies clocksource registration — F.6a: the
+    // framework's clocksource_default_clock (jiffies.c:63-71, the
+    // LAZY one-shot called from timekeeping_init timekeeping.c:2081)
+    // — a REAL transition into the F6A_CS_REGISTRY (the freq==0
+    // self-mult leg + enqueue + the enqueue_watchdog no-flag leg +
+    // the silent select gate) returning the Registration event that
+    // renders the line (the crate framework replaces the M-B.24
+    // compute-only register_jiffies_clocksource model; the golden
+    // values are the drift-gated pins below).
+    let mut cs_ev = clocksource::framework::CsEvents::default();
+    let cs_reg = unsafe { &mut *core::ptr::addr_of_mut!(F6A_CS_REGISTRY) };
+    cs_reg.default_clock(
+        clocksource::jiffies::clocksource_jiffies(),
+        &mut cs_ev,
+    );
 
     // One record() per message line (record() = the "[    0.000000] "
     // prefix + the text + the terminating newline — the kernel printk
@@ -3482,15 +3617,22 @@ fn mb24_start_kernel_window() {
             co.bytes(b"rcu: srcu_init: Setting srcu_struct sizes based on contention.");
         });
     }
-    record(|co| {
-        co.bytes(b"clocksource: jiffies: mask: ");
-        co.hashlx(cs.mask);
-        co.bytes(b" max_cycles: ");
-        co.hashlx(cs.max_cycles);
-        co.bytes(b", max_idle_ns: ");
-        co.dec_width(cs.max_idle_ns, 0);
-        co.bytes(b" ns");
-    });
+    // F.6a: the line renders from the framework's Registration event
+    // (the M-B.24 window's position; exactly one event expected — the
+    // silent-select gate keeps any Switched-to out of here, gated
+    // below).
+    if cs_ev.iter().count() != 1
+        || !matches!(
+            cs_ev.iter().next(),
+            Some(clocksource::framework::CsEvent::Registration { .. })
+        )
+    {
+        panic_model_cs_registry(b"jiffies-events", cs_ev.iter().count() as u64);
+    }
+    for ev in cs_ev.iter() {
+        let ev = *ev;
+        record(move |co| render_cs_event(co, &ev));
+    }
 
     // The boot verification pass (silent on success): the derived
     // quantities against the golden-recorded constants (L110 j=100;
@@ -3498,7 +3640,10 @@ fn mb24_start_kernel_window() {
     // mask/max_cycles/max_idle_ns; L114 the contention arm) — a drift
     // detector between the derivation inputs and the frozen goldens
     // (the record-vs-pins precedent; the byte-level oracle is the boot
-    // window's golden comparison).
+    // window's golden comparison). F.6a: the clocksource pins read the
+    // REAL registry slot (post-registration state) — the mult leg
+    // included.
+    let csj = cs_reg.slot_view(b"jiffies");
     if j != 100
         || shift != 2
         || lim != 1
@@ -3508,9 +3653,13 @@ fn mb24_start_kernel_window() {
         || total_nr_irqs != 456
         || prealloc != 16
         || srcu_big
-        || cs.mask != 0xffff_ffff
-        || cs.max_cycles != 0xffff_ffff
-        || cs.max_idle_ns != 1_911_260_446_275_000
+        || csj.is_none_or(|c| {
+            c.mask != 0xffff_ffff
+                || c.max_cycles != 0xffff_ffff
+                || c.max_idle_ns != 1_911_260_446_275_000
+                || c.mult != 256_000_000
+                || c.shift != 8
+        })
     {
         panic_model_boot_window();
     }
@@ -4028,30 +4177,34 @@ fn mb29_apic_hpet_window(zp: usize) {
         panic_model_apic_hpet_window();
     }
     let hpet_freq = FSEC_PER_SEC / HPET_PERIOD_FS; // :1019-1021 = 100 MHz
-    let cs = clocksource::register_hpet_clocksource(hpet_freq);
-    record(|co| {
-        // clocksource.c:1280-1281 (pr_fmt KBUILD_MODNAME): "%s: mask:
-        // 0x%llx max_cycles: 0x%llx, max_idle_ns: %lld ns".
-        co.bytes(b"clocksource: hpet: mask: 0x");
-        let mut nd = 1usize; // %llx — minimal significant digits
-        let mut x = cs.mask >> 4;
-        while x != 0 {
-            nd += 1;
-            x >>= 4;
-        }
-        co.hex(cs.mask, nd);
-        co.bytes(b" max_cycles: 0x");
-        let mut nd = 1usize;
-        let mut x = cs.max_cycles >> 4;
-        while x != 0 {
-            nd += 1;
-            x >>= 4;
-        }
-        co.hex(cs.max_cycles, nd);
-        co.bytes(b", max_idle_ns: ");
-        co.dec_width(cs.max_idle_ns, 0);
-        co.bytes(b" ns");
-    });
+    // F.6a: the framework registration — clocksource_register_hz
+    // (clocksource.c:1341-1345 → __clocksource_register_scale(cs,
+    // 1, freq)): the freq-path mult/shift derivation + the
+    // enqueue_watchdog CONTINUOUS leg (gains VALID_FOR_HRES) + the
+    // select_watchdog transition (hpet 250 becomes the watchdog: the
+    // highest CONTINUOUS non-MUST_VERIFY source) + the silent-select
+    // gate; the Registration event renders the line (replacing the
+    // M-B.29 compute-only model).
+    let mut cs_ev = clocksource::framework::CsEvents::default();
+    let cs_reg = unsafe { &mut *core::ptr::addr_of_mut!(F6A_CS_REGISTRY) };
+    cs_reg.register(
+        clocksource::devices::clocksource_hpet(),
+        1,
+        hpet_freq as u32,
+        &mut cs_ev,
+    );
+    if cs_ev.iter().count() != 1
+        || !matches!(
+            cs_ev.iter().next(),
+            Some(clocksource::framework::CsEvent::Registration { .. })
+        )
+    {
+        panic_model_apic_hpet_window();
+    }
+    for ev in cs_ev.iter() {
+        let ev = *ev;
+        record(move |co| render_cs_event(co, &ev));
+    }
 
     // --- L120: apic_intr_mode_init APIC_SYMMETRIC_IO
     // (arch/x86/kernel/apic/apic.c:1381; no pr_fmt in the file — the
@@ -4091,14 +4244,27 @@ fn mb29_apic_hpet_window(zp: usize) {
 
     // The boot verification pass (silent on success): the derived
     // values vs the golden-recorded constants (§10; drift = panic).
+    // F.6a: the clocksource pins read the REAL registry slot.
+    let csh = cs_reg.slot_view(b"hpet");
     if ACPI_CA_VERSION != 0x2026_0408
         || hpet_freq != 100_000_000
-        || cs.mult != 2_684_354_560
-        || cs.shift != 28
-        || cs.maxadj != 295_279_001
-        || cs.mask != 0xffff_ffff
-        || cs.max_cycles != 0xffff_ffff
-        || cs.max_idle_ns != 19_112_604_467
+        || csh.is_none_or(|c| {
+            c.mult != 2_684_354_560
+                || c.shift != 28
+                || c.maxadj != 295_279_001
+                || c.mask != 0xffff_ffff
+                || c.max_cycles != 0xffff_ffff
+                || c.max_idle_ns != 19_112_604_467
+        })
+        // The framework state the hpet registration produced (the
+        // select_watchdog golden: hpet 250 is the watchdog; the
+        // wd_list stays empty pre-tsc-early → watchdog off).
+        || cs_reg.watchdog_rating() != Some(250)
+        || cs_reg.wd_list_len() != 0
+        || cs_reg.watchdog_running()
+        || cs_reg.slot_flags_of(b"hpet")
+            & clocksource::framework::CLOCK_SOURCE_VALID_FOR_HRES
+            == 0
         || vector != 0x30
         || (apic1, pin1, apic2, pin2) != (0, 2, -1, -1)
     {
@@ -8276,6 +8442,30 @@ fn mb41f_hpet_cluster_window(zp: usize) {
         co.bytes(best.0);
     });
 
+    // F.6a: the registry state at this window's position (silent
+    // gates) — the three real registrations above (refined/jiffies at
+    // their windows, hpet here) must sit in the registry with the
+    // frozen order and watchdog state. NOTE (tracked, docs/inventory/
+    // 08 F.6): this Switched-to print is still the M-B.41f ratings
+    // model — the clocksource_done_booting()-driven select cannot
+    // produce it until the tsc-early registration (its 299 rating)
+    // lands with the F.6b TSC era (tsc_early_init needs the live TSC
+    // frequency); the list head among the REGISTERED sources is hpet
+    // (250), asserted below.
+    {
+        let reg = unsafe { &*core::ptr::addr_of!(F6A_CS_REGISTRY) };
+        if reg.list_len() != 3
+            || reg.watchdog_rating() != Some(250)
+            || reg.wd_list_len() != 0
+            || reg.watchdog_running()
+            || reg.current_csname().is_some()
+            || reg.suspend_rating().is_some()
+            || reg.finished_booting()
+        {
+            panic_model_cs_registry(b"state@mb41f", reg.list_len() as u64);
+        }
+    }
+
     // The acpi_parse_hpet printout (arch/x86/kernel/acpi/boot.c:938,
     // golden L66 at 0.027s — the HPET-table discovery line): the SAME
     // LIVE table facts (id = the table's hpet_number u32 at +36,
@@ -9566,31 +9756,48 @@ fn mb42f_pnp_resource_window(zp: usize) {
         }
     }
     // clocksource_register_hz(&clocksource_acpi_pm, PMTMR_TICKS_PER_SEC)
-    // — the clocksource crate's registration model (acpi_pm.c:245;
-    // PMTMR_TICKS_PER_SEC = 3579545, acpi_pmtmr.h:8); the line is the
-    // clocksource.c:1280-1281 printer, same as the HPET line.
-    let cs = clocksource::register_acpi_pm_clocksource(3_579_545);
-    record(|co| {
-        co.bytes(b"clocksource: acpi_pm: mask: 0x");
-        let mut nd = 1usize; // %llx — minimal significant digits
-        let mut x = cs.mask >> 4;
-        while x != 0 {
-            nd += 1;
-            x >>= 4;
-        }
-        co.hex(cs.mask, nd);
-        co.bytes(b" max_cycles: 0x");
-        let mut nd = 1usize;
-        let mut x = cs.max_cycles >> 4;
-        while x != 0 {
-            nd += 1;
-            x >>= 4;
-        }
-        co.hex(cs.max_cycles, nd);
-        co.bytes(b", max_idle_ns: ");
-        co.dec_width(cs.max_idle_ns, 0);
-        co.bytes(b" ns");
-    });
+    // — F.6a: the framework registration (acpi_pm.c:245;
+    // PMTMR_TICKS_PER_SEC = 3579545, acpi_pmtmr.h:8): the freq-path
+    // leg + the enqueue_watchdog CONTINUOUS leg + the select_watchdog
+    // NO-change (acpi_pm 200 < watchdog hpet 250) + the
+    // __clocksource_suspend_select NONSTOP-skip (acpi_pm has
+    // suspend/resume but NOT SUSPEND_NONSTOP — the pr_warn leg stays
+    // unreachable) + the select NO-switch (best tsc-early-era model
+    // aside, the registry head hpet 250 > 200 keeps curr
+    // consistent — pre-finished the select is silent anyway); the
+    // Registration event renders the line (replacing the M-B.42
+    // compute-only model).
+    let mut cs_ev = clocksource::framework::CsEvents::default();
+    let cs_reg = unsafe { &mut *core::ptr::addr_of_mut!(F6A_CS_REGISTRY) };
+    cs_reg.register(
+        clocksource::devices::clocksource_acpi_pm(),
+        1,
+        clocksource::devices::PMTMR_TICKS_PER_SEC,
+        &mut cs_ev,
+    );
+    if cs_ev.iter().count() != 1
+        || !matches!(
+            cs_ev.iter().next(),
+            Some(clocksource::framework::CsEvent::Registration {
+                mask: 0x00ff_ffff,
+                max_cycles: 0x00ff_ffff,
+                max_idle_ns: 2_085_701_024,
+                ..
+            })
+        )
+        || cs_reg.slot_view(b"acpi_pm").is_none_or(|c| {
+            c.mult != 2_343_484_437 || c.shift != 23 || c.maxadj != 257_783_288
+        })
+        || cs_reg.list_len() != 4
+        || cs_reg.watchdog_rating() != Some(250)
+        || cs_reg.suspend_rating().is_some()
+    {
+        panic_model_pnp_resource_window();
+    }
+    for ev in cs_ev.iter() {
+        let ev = *ev;
+        record(move |co| render_cs_event(co, &ev));
+    }
 
     // ============ leg 4: inet_init (PF_INET) ========================
     // "NET: Registered PF_INET protocol family" — inet_init's

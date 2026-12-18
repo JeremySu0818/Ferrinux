@@ -24,6 +24,13 @@
 #![forbid(unsafe_code)]
 #![no_std]
 
+// F.6a — the clocksource FRAMEWORK (registry, selection, watchdog
+// state) + the boot device clocksources. The M-B.24 calcs above are
+// the golden-proven arithmetic layer the framework reuses.
+pub mod devices;
+pub mod framework;
+pub mod jiffies;
+
 /// `CONFIG_HZ` (pinned reference .config: CONFIG_HZ=1000).
 pub const CONFIG_HZ: u32 = 1000;
 

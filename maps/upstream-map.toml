@@ -121,12 +121,12 @@ evidence = ["docs/design/concurrency-slice.md"]
 
 [[unit]]
 id = "crate-clocksource"
-upstream = ["kernel/time/clocksource.c", "drivers/clocksource/hpet.c (registration math)", "drivers/clocksource/acpi_pm.c (registration math)"]
-symbols = ["__clocksource_register", "__clocksource_update_freq_scale", "clocksource_register_hz", "clocksource_register_khz", "calc_max_idle_ns", "max_cycles (clocksource_max_calc_parts)", "register_acpi_pm_clocksource (mb42f pin)"]
-rust = ["rust/kernel/time/clocksource/src/lib.rs"]
-status = "implemented"
+upstream = ["kernel/time/clocksource.c", "kernel/time/jiffies.c", "arch/x86/kernel/hpet.c (clocksource_hpet static + registration)", "drivers/clocksource/acpi_pm.c (clocksource_acpi_pm static + registration)"]
+symbols = ["__clocksource_register", "__clocksource_update_freq_scale", "clocksource_register_hz", "clocksource_register_khz", "calc_max_idle_ns", "max_cycles (clocksource_max_calc_parts)", "register_acpi_pm_clocksource (mb42f pin)", "F.6a framework: clocksource_enqueue, __clocksource_register_scale, clocksource_update_max_deferment, clocksource_enqueue_watchdog, clocksource_select_watchdog, clocksource_find_best, __clocksource_select, clocksource_done_booting, __clocksource_suspend_select, clocksource_default_clock, register_refined_jiffies, clocksource_jiffies/refined_jiffies/clocksource_hpet/clocksource_acpi_pm statics"]
+rust = ["rust/kernel/time/clocksource/src/lib.rs", "rust/kernel/time/clocksource/src/framework.rs", "rust/kernel/time/clocksource/src/jiffies.rs", "rust/kernel/time/clocksource/src/devices.rs"]
+status = "implemented (F.6a: framework registry + device constructors; payload F6A_CS_REGISTRY transitions at the M-B.9-refined/M-B.24-jiffies/M-B.29-hpet/M-B.42-F-acpi_pm sites; Switched-to line migration pending the tsc-early leg — docs/inventory/08 F.6)"
 kconfig = ["CLOCKSOURCE_VALIDATE_LAST_CYCLE", "CONFIG_CLOCKSOURCE_MMIO legs pending"]
-evidence = ["rust/kernel/time/clocksource/tests/clocksource_tests.rs", "docs/design/boot-mid-window-slice.md §22 (hpet), §23 (acpi_pm)"]
+evidence = ["rust/kernel/time/clocksource/tests/clocksource_tests.rs", "rust/kernel/time/clocksource/tests/framework_tests.rs", "docs/design/boot-mid-window-slice.md §22 (hpet), §23 (acpi_pm)", "docs/evidence/f6a-clocksource-framework-20261219/"]
 
 [[unit]]
 id = "crate-rcu"

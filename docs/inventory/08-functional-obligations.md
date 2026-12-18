@@ -389,6 +389,48 @@ initialization; sequencing does not follow golden line order.
 - **F.6 — timekeeping/HPET/clocksource + timers** (rust/kernel/time):
   registration framework, jiffies tick, HPET device (live facts
   already preserved) — the M-B.41-F cluster re-earned.
+  **F.6a LANDED 2026-12-19** (clocksource FRAMEWORK + registry;
+  image e5996f9e…, matrix f6a-a 20/20, evidence
+  docs/evidence/f6a-clocksource-framework-20261219/):
+  `rust/kernel/time/clocksource/src/{framework,jiffies,devices}.rs`
+  — the C registry state machine (clocksource_enqueue :1205-1218
+  DESC-rating/ties-registration-order; __clocksource_register_scale
+  :1303-1340; __clocksource_update_freq_scale :1226-1284 with the
+  sec clamp + overflow loop + the update_max_deferment RE-DERIVATION
+  of max_cycles (the jiffies-family .max_cycles=10 initializer never
+  prints); enqueue_watchdog :705-718; select_watchdog :720-764;
+  find_best :1085-1107 NULL-pre-finished_booting SILENT gate;
+  __clocksource_select :1111-1160; done_booting :1187-1200 with the
+  `curr = clocksource_default_clock()` assignment;
+  __clocksource_suspend_select :840-858; jiffies.c:32-99 family
+  incl. the register_refined_jiffies PIT mult leg; hpet.c:852-859/
+  :1085; acpi_pm.c:96-104) — framework.rs 11 host tests incl. the
+  golden cross-checks (jiffies/hpet@100MHz/acpi_pm/refined line
+  values) + the enqueue-tie + silent-select + watchdog=hpet +
+  suspend-None + duplicate-name fail-loud gates. PAYLOAD REWIRE:
+  F6A_CS_REGISTRY .data static; the M-B.24 jiffies, M-B.29 hpet and
+  M-B.42-F acpi_pm print sites became framework TRANSITIONS whose
+  CsEvents render the (byte-identical) lines; registry STATE gates
+  at the hpet window (watchdog=250, wd_list empty, VALID_FOR_HRES)
+  + the M-B.41-F window (list_len 3, curr/suspend None, not yet
+  finished). COVERAGE GAP CLOSED: the refined-jiffies line (golden
+  L83) now emits from the REAL setup_arch-era registration
+  (register_refined_jiffies(PIT_TICK_RATE) replayed at the M-B.9
+  zone-window head — the earliest golden-aligned stream position;
+  mult 255961088 = the hand-derived C-formula value).
+  DEFERRED, tracked: (a) the Switched-to line at M-B.41-F remains
+  the ratings model — done_booting()-driven selection requires the
+  tsc-early registration (F.6b, its rating-299
+  clocksource_register_hz leg needs the LIVE TSC frequency: rdtsc +
+  PIT/CPUID calibration); (b) the timer-arm legs of
+  clocksource_start_watchdog (timer era F.7); (c) the
+  override_name leg stays payload-sentinel-gated (B-41-1); (d) the
+  suspend-clocksource pr_warn leg unreachable (no NONSTOP source).
+  Remaining coverage gaps for F.6b: tsc-early registration line
+  (golden L127, geometry-nondeterministic values → structural
+  verification class), "tsc: Fast TSC calibration using PIT" +
+  "Detected %.3f MHz", "Calibrating delay loop (skipped) ..
+  BogoMIPS (lpj=..)".
 - **F.7 — interrupt subsystem**: IDT programming, IOAPIC
   programming, vector allocator, irq domain — the M-B.29/38-F legs
   re-earned; enables interrupts-safe driver era.

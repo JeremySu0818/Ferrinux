@@ -1,0 +1,3 @@
+> [    0.000000] clocksource: refined-jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 1910969940391419 ns
+< [    0.000000] Memory: 4117712K/4193780K available (323K kernel code, 525K rwdata, 22K rodata, 0K init, 3148K bss, 75984K reserved, 0K cma-reserved)
+> [    0.000000] Memory: 4117700K/4193780K available (332K kernel code, 526K rwdata, 22K rodata, 0K init, 3148K bss, 75996K reserved, 0K cma-reserved)

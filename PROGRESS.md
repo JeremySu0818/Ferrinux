@@ -59,10 +59,28 @@
 > (workspace 581→572 = exact), corpus test migrated 1:1; matrix
 > f3e-b 20/20 image 7d8527b4…; bss −38K/code −5K/reserved −44K
 > ×4 = the released model reservation) LANDED 2026-12-19.** The
-> F.3 object era is COMPLETE (a–e). Next: the next dependency-ready
-> functional unit per docs/inventory/08 (F.2 printk log buffer — the
-> first non-mm unit in the dependency order — or the next mm-side
-> consumer as derived). ** The historical M-B golden-window log below is the
+> F.3 object era is COMPLETE (a–e). **F.6a (clocksource FRAMEWORK:
+> rust/kernel/time/clocksource/src/{framework,jiffies,devices}.rs —
+> the C registry state machine (rating-ordered enqueue with tie
+> order, register_scale/update_freq_scale with the sec clamp +
+> max_deferment RE-derivation of max_cycles, watchdog enqueue/
+> select, find_best NULL-gate = silent registrations pre-
+> finished_booting, __clocksource_select, done_booting's curr =
+> default_clock assignment, suspend-select NONSTOP-only), jiffies
+> family incl. the PIT refined mult 255961088, hpet/acpi_pm
+> statics; payload F6A_CS_REGISTRY — the M-B.9-refined/M-B.24/
+> M-B.29/M-B.42-F print sites became registry TRANSITIONS whose
+> events render the (byte-identical) lines; refined-jiffies golden
+> L83 coverage gap CLOSED from the functional path; M-B.41-F
+> Switched-to migration pending the tsc-early leg; +11 framework
+> tests workspace 583/0; matrix f6a-a 20/20 image e5996f9e…)
+> LANDED 2026-12-19.** Next: **F.6b — the TSC early era** (rdtsc +
+> PIT quick calibration → "tsc: Fast TSC calibration using PIT"/
+> "tsc: Detected %.3f MHz", the tsc-early rating-299 registration
+> (geometry-nondeterministic values → structural verification
+> class), delay-loop/BogoMIPS; then clocksource_done_booting()
+> replaces the M-B.41-F ratings model and the Switched-to line is
+> re-earned from the functional path). ** The historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
 
