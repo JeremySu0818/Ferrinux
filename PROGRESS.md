@@ -2821,10 +2821,32 @@
     per-cpu consumer boot-verified; the qnodes SLOWPATH wiring stays
     deferred — zero contention pre-smp_init, the golden slowpath runs
     0 times — trigger = the SMP/scheduler slice; recorded in
-    concurrency-slice.md). NEXT: the vmap-node shrinker unit
-    (vmalloc.c:5580-5588 + the shrinker subsystem primitives), then
-    the vfree/delayed_vfree_work body unit (unblocks the boundary
-    recorded in 18f.4c).
+    concurrency-slice.md).
+    **M-B.23a (the vmap-node shrinker) LANDED 2026-12-18
+    (97018b2)**: new crate rust/shrinker (struct shrinker 120 B — the
+    !MEMCG/!SHRINKER_DEBUG field set, all offsets pinned;
+    shrinker_alloc shrinker.c:690-747 + shrinker_register :751-772;
+    VALUE model per 19b item (i), forbid(unsafe_code)); payload
+    mb23a_vmap_node_shrinker (vmalloc.c:5580-5588 after mb20f, flag-
+    gated, silent + boot verification pass) — vmalloc_init now FULLY
+    MIRRORED (16c→18f.4b/c→19b.3→20f→23a; vmlist loop ≡ empty). THE
+    FIRST small-kmalloc boot consumers (kmalloc-128 + kmalloc-8 via
+    the kmalloc_slab decode). Boot matrix x8 DIFF-PASS (image
+    aa3d9d66 — reg x4 strict + flag x4 meminfo/zonemap); 4 host tests,
+    workspace 70 suites, clippy-0, no_std clean. Boundaries: reclaim
+    callback CALLS (panic models, 0 fires — VM reclaim slice), multi-
+    shrinker ForeignPrev (FS/dcache slice), kfree model (first kfree
+    consumer). Evidence docs/evidence/
+    mb23a-vmap-node-shrinker-20261218/. NEXT: the start_kernel MID-
+    WINDOW emission slice (golden defconfig L104-115 — Dynamic
+    Preempt: lazy + the rcu_init block + NR_IRQS + srcu_init +
+    clocksource jiffies; directly golden-observable, all primitives
+    exist; design note + site derivations in flight). Later golden-
+    order windows: L95-96 (Kernel command line / printk log buffer),
+    L116-117 (Console / printk ttyS0), L131-137 (pid_max/SELinux/VFS),
+    L141-142 (SRCU pair), L144-151 (smp bringup); the vfree/
+    delayed_vfree_work body unit stays queued (no boot-observable
+    vmalloc/vfree consumers yet).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
