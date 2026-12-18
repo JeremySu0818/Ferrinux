@@ -1,0 +1,19 @@
+== generate (frozen fragments + provenance from the pinned tree) ==
+  link_va: 3 hits, selected #1
+  merge_or_add_vmap_area: 2 hits, selected #1
+  drain_vmap_area_work: 2 hits, selected #1
+== corpus (hand scenarios + seeded fuzz) ==
+corpus: 2999 ops, 3070 lines
+== compile (frozen fragments + harness) ==
+NOTE: gcc warnings (recorded in gcc-warnings.txt):
+In file included from /home/jeremy/ferrinux/tools/oracle/va-alloc/oracle_main.c:627:
+/home/jeremy/ferrinux-ref/linux/mm/vmalloc.c: In function ‘free_vmap_area_noflush’:
+/home/jeremy/ferrinux-ref/linux/mm/vmalloc.c:2464:23: warning: unused variable ‘va_start’ [-Wunused-variable]
+ 2464 |         unsigned long va_start = va->va_start;
+      |                       ^~~~~~~~
+== run oracle (x8 determinism) ==
+oracle determinism: 8/8 identical
+== run Rust (x8 determinism) ==
+Rust determinism: 8/8 identical
+== byte-diff ==
+DIFF-PASS: 89503 dump lines byte-identical

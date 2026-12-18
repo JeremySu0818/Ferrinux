@@ -504,7 +504,12 @@ impl<const CAP: usize> Default for VaCache<CAP> {
 /// The fresh-object fields: the zalloc ZERO (the list pair (0, 0) ≡
 /// {NULL, NULL} — overwritten before any read; the flags/vm zero; the
 /// subtree zero) + the `va_start`/`va_end` store + the scalar sync.
-fn reset_area<const CAP: usize>(
+/// The M-B.22e finding: the ALLOC-PATH call sites are
+/// `kmem_cache_alloc[_node]` (NO zero — the reused object carries its
+/// previous life's fields, observable in the va-alloc dump's stale
+/// V-line ranges); ONLY this reset (the `vmap_init_free_space`
+/// zalloc shape) zeroes.
+pub fn reset_area<const CAP: usize>(
     areas: &mut [VmapArea],
     store: &mut VmapAugment<CAP>,
     id: u32,
@@ -540,13 +545,27 @@ pub struct Heap<'a, const CAP: usize, HT: HeadTable + ?Sized> {
 }
 
 impl<const CAP: usize, HT: HeadTable + ?Sized> Heap<'_, CAP, HT> {
-    /// `kmem_cache_alloc_node/_zalloc(vmap_area_cachep, ...)` — the
-    /// LIFO stack first, then the bump; the fail-knob arm (the
-    /// scripted NULL); exhaustion = fail-loud (the corpus-unreachable
-    /// — design §4). The field-store signature serves the gap-init
-    /// (`vmap_init_free_space`); the alloc-path callers pass (0, 0)
-    /// and set the fields themselves (the fresh-object zalloc state).
+    /// `kmem_cache_zalloc(vmap_area_cachep, ...)` — the zeroed shape
+    /// (`vmap_init_free_space` :5437 = the corpus S op; the scripted
+    /// seam inject). The alloc-path sites are [`Heap::alloc_raw`].
     pub fn alloc_va(&mut self, va_start: u64, va_end: u64) -> Option<u32> {
+        let id = self.cache_alloc()?;
+        reset_area(self.areas, self.store, id, va_start, va_end);
+        Some(id)
+    }
+
+    /// `kmem_cache_alloc`/`kmem_cache_alloc_node` (:1794/:1924/:2081 —
+    /// the alloc-path shape: NO zeroing, the reused object keeps its
+    /// previous life's fields; every consumer writes the fields it
+    /// reads before reading them — the M-B.22e differential pins this
+    /// observable through the stale V lines).
+    pub fn alloc_raw(&mut self) -> Option<u32> {
+        self.cache_alloc()
+    }
+
+    /// The shared cache mechanics: the fail knob, the LIFO-then-bump
+    /// id choice, the counters (fail-loud exhaustion).
+    fn cache_alloc(&mut self) -> Option<u32> {
         if self.cache.fail_knob > 0 {
             self.cache.fail_knob -= 1;
             if self.cache.fail_knob == 0 {
@@ -567,7 +586,6 @@ impl<const CAP: usize, HT: HeadTable + ?Sized> Heap<'_, CAP, HT> {
             id
         };
         self.cache.n_alloc += 1;
-        reset_area(self.areas, self.store, id, va_start, va_end);
         Some(id)
     }
 

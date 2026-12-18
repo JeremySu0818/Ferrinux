@@ -295,6 +295,13 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
         self.heap_free().alloc_va(va_start, va_end)
     }
 
+    /// `kmem_cache_alloc`/`kmem_cache_alloc_node` — the ALLOC-PATH
+    /// shape (:1794/:1924/:2081: NO zeroing — the object carries its
+    /// previous life's fields; M-B.22e).
+    pub fn alloc_raw(&mut self) -> Option<u32> {
+        self.heap_free().alloc_raw()
+    }
+
     /// `kmem_cache_free(vmap_area_cachep, va)` (the LIFO push).
     pub fn free_va(&mut self, id: u32) {
         self.heap_free().free_va(id)
@@ -751,8 +758,10 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
                 // :1790 — __this_cpu_xchg(ne_fit_preload_node, NULL).
                 let mut l = self.ne_fit_preload[cpu].take();
                 if l.is_none() {
-                    // :1809-1811 — the GFP_NOWAIT fallback.
-                    l = self.alloc_va(0, 0);
+                    // :1809-1811 — the GFP_NOWAIT fallback (the raw
+                    // NO-zero cache alloc — the fields below are the
+                    // writes; C leaves the object's `flags` stale).
+                    l = self.alloc_raw();
                     if l.is_none() {
                         return Err(ENOMEM); // :1811
                     }
@@ -848,8 +857,8 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
     pub fn preload_this_cpu_lock(&mut self, cpu: usize, _gfp: u32) {
         if self.ne_fit_preload[cpu].is_none() {
             // :1922-1924 — kmem_cache_alloc_node (best effort: the
-            // fail knob may NULL it).
-            let va = self.alloc_va(0, 0);
+            // fail knob may NULL it; the raw NO-zero shape).
+            let va = self.alloc_raw();
             if let Some(v) = va {
                 // :1927-1929 — try_cmpxchg(NULL → va): single-threaded
                 // the slot is still NULL → the store wins; a lost race
@@ -896,8 +905,9 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
         let (mut obj, vn_id) = self.node_alloc(cpu as u32, size, align, vstart, vend);
         let mut addr: Option<u64> = obj.map(|id| self.areas[id as usize].va_start); // *addr
         if obj.is_none() {
-            // :2081-2084 — the fresh kmem_cache_alloc_node.
-            obj = self.alloc_va(0, 0);
+            // :2081-2084 — the fresh kmem_cache_alloc_node (NO
+            // zeroing — the M-B.22e raw shape).
+            obj = self.alloc_raw();
             if obj.is_none() {
                 return Err(ENOMEM); // :2084
             }

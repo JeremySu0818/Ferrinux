@@ -1,0 +1,48 @@
+{
+  "unit": "M-B.22e",
+  "name": "va-alloc C-oracle differential (vmap_area allocation + lazy/purge/decay slice)",
+  "date": "2026-12-18",
+  "baseline": {
+    "tree": "/home/jeremy/ferrinux-ref/linux",
+    "revision": "v7.3.9 (pinned)",
+    "slice": "mm/vmalloc.c:947-2568 + include/linux/list.h additions",
+    "provenance": "provenance.json (generate_oracle.py fragment map)"
+  },
+  "toolchain": {
+    "gcc": "gcc (Debian) host, -std=gnu11 -O1 -g -Wall -DVMALLOC_START=0x10000000 -DVMALLOC_END=0x20000000",
+    "rust": "cargo test -p vmalloc --test va_alloc_oracle (host)",
+    "python": "python3 (generate_oracle.py, gen_corpus.py)"
+  },
+  "corpus": {
+    "hand_scenarios": 11,
+    "fuzz_seeds": 60,
+    "ops": "see corpus.txt (27 distinct op kinds)",
+    "constants": "CAP 64, NN 4, NC 4; VMALLOC 0x10000000..0x20000000; PAGE 0x1000; zone 65536"
+  },
+  "result": {
+    "diff_pass": true,
+    "dump_lines": 89503,
+    "oracle_determinism_runs": 8,
+    "rust_determinism_runs": 8,
+    "oracle_dump_sha256": "see dump-sha256.txt (identical hashes both sides)",
+    "gcc_warnings": ["unused variable va_start (frozen free_vmap_area_noflush fragment -Wno side effect; faithful)"]
+  },
+  "gates": {
+    "cargo_test_p_vmalloc": "green",
+    "cargo_test_workspace": "green",
+    "cargo_clippy_p_vmalloc_all_targets_no_deps": "0 warnings",
+    "cargo_check_p_kernel_x86_64_target_x86_64_unknown_none": "clean (pre-existing bad_asm_style note only)"
+  },
+  "model_changes": [
+    "rust/vmalloc/src/va_heap.rs: Heap::alloc_raw (no-zero kmem_cache_alloc[_node] shape, :1794/:1924/:2081) split from Heap::alloc_va (kmem_cache_zalloc :5437 shape); shared cache_alloc mechanics; reset_area made pub (zalloc shape)",
+    "rust/vmalloc/src/vmap_alloc.rs: VmapAlloc::alloc_raw wrapper; alloc_vmap_area fallback, preload_this_cpu_lock, va_clip GFP_NOWAIT fallback switched to alloc_raw (the differential's stale-field finding)"
+  ],
+  "recorded_divergences": [
+    "purge_fragmented_blocks_allcpus excluded (per-cpu-blocks subsystem; harness pcpu empty = provably inert)",
+    "WARN slot 4 merges :1840 + :1987 (the Rust warn_pool_sanity single latch)",
+    "WARN slot 6 (:1018) unreachable in the harness (node always valid); Rust prints 0",
+    "kasan_release_vmalloc_node extracted compile-only (KASAN_VMALLOC=n)",
+    "seam_inject never armed; printk_ratelimit=1 assumed",
+    "WARN_ONCE counters keyed on first-fire-per-reset (both sides)"
+  ]
+}
