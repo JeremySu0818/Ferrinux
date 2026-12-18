@@ -3072,6 +3072,43 @@
     FPU will use FXSAVE" (xstate.c:820 + the FXSR/XSAVE CPUID decode;
     the golden says FXSAVE — the guest leaf bits decide). L122-123
     tsc pair + L139-140 stay deferred (MSR-probe/tsc_khz domain).
+    **M-B.32 (the mitigations + FPU window) LANDED 2026-12-18**:
+    golden L126-L130 emitted by mb32_mitigations_fpu_window
+    (flag-gated, after mb30, before mb26 — golden + real order).
+    Mirrors cpu_select_mitigations (bugs.c:3281-3370) + fpu__init_
+    system_xstate (xstate.c:808-823): L126 cpu_print_attack_vectors
+    (attack_vectors[] kernel/cpu.c:3193-3198 — GUEST_* legs =
+    IS_ENABLED(CONFIG_KVM) = FALSE in the pinned config; smt AUTO
+    :3234); L127 SPECTRE_V2 bug SET (the AMD family-0xF whitelist row
+    carries no NO_SPECULATION/NO_SPECTRE_V2) + AUTO→!EIBRS(runtime
+    leaf 7 EDX.27 CLEAR)→RETPOLINE (MITIGATION_RETPOLINE=y); L128
+    SPECTRE_V1 AUTO (MITIGATION_SPECTRE_V1=y) string; L129 the
+    SpectreRSB RSB-filling line (select_rsb_mitigation RETPOLINE
+    case); L130 FPU(EDX.0) present + XSAVE(ECX.27) ABSENT + FXSR
+    (EDX.24) SET → "x87 FPU will use FXSAVE". Feature bits READ AT
+    RUNTIME via cpuid_leaf (leaf 0 vendor gate, leaf 1, leaf 7);
+    family-0xF + vendor gates fail loud (B-32-1, with the
+    mitigations=/spectre_v2=/nospectre_v1 cmdline token gates).
+    B-32-2 documented: the ARCH_CAP MSR merge leg of IBRS_ENHANCED
+    needs #GP-recovery infra (golden witnesses zero contribution;
+    same deferred domain as L122-123/L139-140). check_rcu_window.py
+    +5 anchors → 35-line sequence. Boot matrix x8 (image cd7ce71f)
+    **20/20 DIFF-PASS**; workspace green, clippy baseline 8. Design
+    §13. Evidence docs/evidence/mb32-mitigations-fpu-20261218/.
+    NEXT: **M-B.33 = golden L143-L151** the smpbringup slice — L143
+    "Timer migration: 1 hierarchy levels; 8 children per group; 1
+    crossnode level" (kernel/time/timer_migration.c
+    tm_hierarchy_init print — derive levels from nr_cpu_ids/node
+    topology), L144 "smp: Bringing up secondary CPUs ..." + L149
+    "smp: Brought up 1 node, 4 CPUs" (kernel/smp.c smp_init;
+    nodes/num_cpu_ids VM-pinned), L145 "smpboot: x86: Booting SMP
+    configuration:" + L146 ".... node  #0, CPUs:      #1 #2 #3"
+    (arch/x86/kernel/smpboot.c print_smp_config), L151 "Total of 4
+    processors activated (38112.37 BogoMIPS)" — the BogoMIPS value is
+    host/tsc-keyed (calibrate_delay) → likely FAIL-LOUD boundary or
+    documented deferral like L122-123; L147-L148 calibrate_delay_
+    direct drop lines same deferral domain. Derive the split from
+    baseline source; start with the four deterministic lines.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

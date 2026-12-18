@@ -688,3 +688,89 @@ requires the PMU MSR probe with #GP recovery
 (arch/x86/events/core.c:320-352 `msr_fail` + X86_FEATURE_HYPERVISOR)
 and L140 keys on the FPU/xstate layout — both belong to the
 MSR-probe/exception-domain slice together with the L122-123 tsc pair.
+
+## 13. M-B.32 addendum — the mitigations + FPU window (golden L126-L130)
+
+Landed with this design (payload `mb32_mitigations_fpu_window(zp)`,
+golden order: after the M-B.30 TLB pair, before the M-B.26 window —
+inside the SLUB→Memory window; `check_rcu_window.py` grows five
+anchors, the modeled sequence 30 → 35). Real order:
+`check_bugs → cpu_select_mitigations` (bugs.c:3281 — the
+select/update/apply choreography) then
+`fpu__init_system_xstate` (xstate.c:808-823) < the pid/vfs legs.
+Five print sites, all byte-identical across the four goldens.
+
+### Inputs (runtime CPUID + pinned config)
+
+- CONFIG pins (frozen defconfig; `docs/../builds/defconfig-…/.config`):
+  CPU_MITIGATIONS=y, MITIGATION_RETPOLINE=y, MITIGATION_SPECTRE_V1=y;
+  **CONFIG_KVM is NOT set**; the `mitigations=`/`spectre_v2=`/
+  `nospectre_v1` boot tokens are ABSENT (B-32-1: any of them on the
+  runtime cmdline rewrites this state machine — fail loud; token scan
+  = the mb27/mb29 pattern).
+- `attack_vectors[]` static (kernel/cpu.c:3193-3198): USER_KERNEL +
+  USER_USER true; GUEST_HOST/GUEST_GUEST = IS_ENABLED(CONFIG_KVM) =
+  FALSE (the golden prints only two vectors);
+  `smt_mitigations = SMT_MITIGATIONS_AUTO` (kernel/cpu.c:3234).
+- CPUID: leaf 0 vendor (AMD, §11 gate); leaf 0x1: signature
+  (§11 decode) + EDX bit 0 FPU + EDX bit 24 FXSR + ECX bit 27 XSAVE;
+  leaf 7 subleaf 0 EDX bit 27 (kernel feature word 7 bit 30
+  X86_FEATURE_IBRS_ENHANCED, cpufeatures.h:223).
+
+### L126 — "mitigations: Enabled attack vectors: user_kernel, user_user, SMT mitigations: auto"
+
+`cpu_print_attack_vectors` (bugs.c:151-175, pr_fmt "mitigations: "
+:149; call bugs.c:3301): the four `cpu_attack_vector_mitigated` legs
+(kernel/cpu.c:3200-3206 = `attack_vectors[v]`) + the
+`smt_mitigations` switch (AUTO leg "auto\n").
+
+### L127 — "Spectre V2 : Mitigation: Retpolines"
+
+`cpu_set_bug_bits` (common.c:1466-1489): the AMD family-0xF whitelist
+row (:1234) carries NO_MELTDOWN/NO_SSB/NO_L1TF/NO_MDS/NO_SWAPGS/
+NO_ITLB_MULTIHIT/NO_MMIO/NO_BHI — **no NO_SPECULATION and no
+NO_SPECTRE_V2** → SPECTRE_V1 + SPECTRE_V2 bugs SET.
+`spectre_v2_select_mitigation` (bugs.c, the AUTO leg):
+`should_mitigate_vuln(SPECTRE_V2)` (bugs.c:253-258 = USER_KERNEL ||
+GUEST_HOST = TRUE) → falls through to the FORCE body:
+`boot_cpu_has(X86_FEATURE_IBRS_ENHANCED)` FALSE on the runtime leaf
+→ `spectre_v2_select_retpoline()` = SPECTRE_V2_RETPOLINE
+(CONFIG_MITIGATION_RETPOLINE=y). Print
+`pr_info("%s\n", spectre_v2_strings[RETPOLINE])`
+("Spectre V2 : " pr_fmt zone :1632-2393, table :1899-1908) from
+`spectre_v2_update_mitigation` (:2235-2251, the
+`boot_cpu_has_bug(SPECTRE_V2)` gate).
+
+### L128 — "Spectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization"
+
+`spectre_v1_mitigation` static = AUTO (CONFIG_MITIGATION_SPECTRE_V1);
+`should_mitigate_vuln(SPECTRE_V1)` (bugs.c:250-251 = USER_KERNEL)
+TRUE → stays AUTO; `spectre_v1_apply_mitigation` prints
+`spectre_v1_strings[AUTO]` under the SPECTRE_V1-bug gate (pr_fmt
+"Spectre V1 : " zone :1016).
+
+### L129 — "Spectre V2 : Spectre v2 / SpectreRSB: Filling RSB on context switch and VMEXIT"
+
+`spectre_v2_apply_mitigation` (:2274+) → `spectre_v2_select_rsb_mitigation(RETPOLINE)`
+(:1989, the RETPOLINE/LFENCE/IBRS case :2024-2031) prints the
+RSB-filling line (same "Spectre V2 : " pr_fmt zone).
+
+### L130 — "x86/fpu: x87 FPU will use FXSAVE"
+
+`fpu__init_system_xstate` (xstate.c:808-823): FPU(EDX.0) present;
+XSAVE (ECX.27) ABSENT on the runtime leaf →
+`"x87 FPU will use %s"` with `FXSR(EDX.24) ? "FXSAVE" : "FSAVE"` —
+FXSR present → **FXSAVE** (the whole `"x86/fpu: "` prefix is in the
+format literal).
+
+### Boundary B-32-2 (documented): the ARCH_CAP MSR leg
+
+`X86_FEATURE_IBRS_ENHANCED` also merges from
+`MSR_IA32_ARCH_CAPABILITIES` (ARCH_CAP_IBRS_ALL) via the kernel's
+`rdmsrq_safe` extable path — the payload has NO #GP-recovery
+exception frame yet (same domain as the L139 PMU-probe and the
+L122-123 tsc pair, deferred). The model derives the EIBRS leg from
+the RUNTIME CPUID leaf-7 EDX bit 27 only; the pinned TCG VM's
+ARCH_CAP contribution is proven ZERO by the golden itself (an
+enhanced-IBRS CPU would print the EIBRS string instead) — the
+verification pass fails loud if the composed decision drifts.

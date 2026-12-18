@@ -14,17 +14,20 @@ the payload models no timekeeping, every record prints 0.000000):
 
   [1] Both logs contain the window: the consecutive protocol messages
       AFTER the "SLUB:" line and BEFORE the "Memory:" line. The
-      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 30
+      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 35
       lines: the golden L104-L115 twelve-line mid-window PLUS the
       M-B.25 pair L116-L117 — "Console: colour ..."/"printk: console
       [ttyS0] enabled" — PLUS the M-B.29 four-line window L118-L121
       (ACPI Core revision / clocksource hpet / APIC symmetric I/O /
       ..TIMER) PLUS the M-B.30 pair L124-L125 (Last level iTLB/dTLB
-      entries) PLUS the M-B.26 seven-line window L131-L137
+      entries) PLUS the M-B.32 five-line window L126-L130
+      (mitigations attack vectors / Spectre V2 Retpolines / Spectre
+      V1 / SpectreRSB RSB-filling / x87 FPU FXSAVE) PLUS the M-B.26
+      seven-line window L131-L137
       (pid_max / SELinux / Disk quotas / Dquot-cache / Mount-cache /
       Mountpoint-cache / nullfs) PLUS the M-B.31 line L138 (smpboot
       CPU0) PLUS the M-B.25 SRCU pair L141-L142;
-      the remaining golden lines L122-L123/L126-L130/L139-L140/
+      the remaining golden lines L122-L123/L139-L140/
       L143-L151 are
       RECORDED deferrals of later windows — see the design note). The
       golden-side lines of the sequence are LOCATED BY CONTENT ANCHORS
@@ -136,6 +139,11 @@ def main():
             (b"..TIMER: vector=", 1),
             (b"Last level iTLB entries: ", 1),
             (b"Last level dTLB entries: ", 1),
+            (b"mitigations: Enabled attack vectors: ", 1),
+            (b"Spectre V2 : Mitigation: ", 1),
+            (b"Spectre V1 : ", 1),
+            (b"Spectre V2 : Spectre v2 / SpectreRSB", 1),
+            (b"x86/fpu: x87 FPU will use ", 1),
             (b"pid_max: default: ", 1),
             (b"SELinux:  Initializing.", 1),
             (b"VFS: Disk quotas ", 1),

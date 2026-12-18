@@ -4073,6 +4073,174 @@ fn mb31_smpboot_cpu0() {
     }
 }
 
+/// M-B.32 boundary sentinel (design §13 B-32-1/2 — a
+/// `mitigations=`/`spectre_v2=`/`nospectre_v1` boot token rewrites the
+/// mitigation state machine; or the runtime leaf contradicts the
+/// pinned-model inputs the derivation requires (EIBRS set → the EIBRS
+/// line, XSAVE set → the XSAVE leg, FXSR/FPU absent → FSAVE/no-line);
+/// all OUT OF MODEL; never emitted on the golden path).
+fn panic_model_mitigations_fpu() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: mitigations/FPU window out of model");
+    });
+    halt_forever()
+}
+
+/// M-B.32: the mitigations + FPU window (golden L126-L130; design
+/// docs/design/boot-mid-window-slice.md §13). Mirrors the
+/// cpu_select_mitigations print choreography (bugs.c:3281-3370:
+/// print_attack_vectors → update_mitigation → v1_apply → v2_apply
+/// RSB) and fpu__init_system_xstate (xstate.c:808-823) under the
+/// pinned-config state-machine pins. Position: after the M-B.30 TLB
+/// pair, before the M-B.26 window (golden + real order).
+fn mb32_mitigations_fpu_window(zp: usize) {
+    // B-32-1: the state-machine boot gates (the mb27/mb29 scan).
+    let clp = unsafe {
+        rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+    };
+    let mut clbuf = [0u8; COMMAND_LINE_SIZE];
+    let mut clen = 0usize;
+    if clp != 0 {
+        while clen < COMMAND_LINE_SIZE {
+            let c = unsafe { rd8(clp as usize + clen) };
+            if c == 0 {
+                break;
+            }
+            clbuf[clen] = c;
+            clen += 1;
+        }
+    }
+    let cmdline = &clbuf[..clen];
+    const GATE_TOKENS: [&[u8]; 3] = [b"mitigations", b"spectre_v2=", b"nospectre_v1"];
+    for tok in GATE_TOKENS {
+        let mut i = 0;
+        while i + tok.len() <= cmdline.len() {
+            let at_token_start = i == 0 || cmdline[i - 1] == b' ';
+            if at_token_start && &cmdline[i..i + tok.len()] == tok {
+                panic_model_mitigations_fpu();
+            }
+            i += 1;
+        }
+    }
+
+    // The §11 AMD gate + the §11 signature decode (the whitelist leg
+    // keys on vendor+family).
+    let (_e0, b0, c0, d0) = cpuid_leaf(0);
+    let mut vendor_id = [0u8; 12];
+    vendor_id[0..4].copy_from_slice(&b0.to_le_bytes());
+    vendor_id[4..8].copy_from_slice(&d0.to_le_bytes());
+    vendor_id[8..12].copy_from_slice(&c0.to_le_bytes());
+    if &vendor_id != b"AuthenticAMD" {
+        panic_model_mitigations_fpu();
+    }
+    let sig = cpuid_leaf(1).0;
+    let base_family = (sig >> 8) & 0xf;
+    let family = if base_family == 0xf {
+        base_family + ((sig >> 20) & 0xff)
+    } else {
+        base_family
+    };
+    let (_e1, _b1, ecx1, edx1) = cpuid_leaf(1);
+    let feat_fpu = edx1 & 1 != 0; // X86_FEATURE_FPU (EDX.0)
+    let feat_fxsr = (edx1 >> 24) & 1 != 0; // X86_FEATURE_FXSR (EDX.24)
+    let feat_xsave = (ecx1 >> 27) & 1 != 0; // X86_FEATURE_XSAVE (ECX.27)
+    let (_e7, _b7, _c7, edx7) = cpuid_leaf(7); // subleaf 0
+    let feat_eibrs = (edx7 >> 27) & 1 != 0; // word 7 bit 30 (cpufeatures.h:223)
+
+    // cpu_set_bug_bits (common.c:1466-1489): the AMD family-0xF
+    // whitelist row (common.c:1234) carries NO NO_SPECULATION /
+    // NO_SPECTRE_V2 — any other family cannot be resolved against the
+    // rows here (VM drift).
+    if family != 0xf {
+        panic_model_mitigations_fpu();
+    }
+    let bug_spectre_v1 = true; // setup_force_cpu_bug(X86_BUG_SPECTRE_V1)
+    let bug_spectre_v2 = true; // setup_force_cpu_bug(X86_BUG_SPECTRE_V2)
+
+    // The pinned-config state inputs:
+    // attack_vectors[] (kernel/cpu.c:3193-3198, CONFIG_KVM unset),
+    // smt_mitigations AUTO (:3234), spectre_v1 AUTO
+    // (MITIGATION_SPECTRE_V1=y), MITIGATION_RETPOLINE=y.
+    const AV_USER_KERNEL: bool = true;
+    const AV_USER_USER: bool = true;
+    const AV_GUEST_HOST: bool = false; // IS_ENABLED(CONFIG_KVM) = n
+    const AV_GUEST_GUEST: bool = false;
+    let _ = (AV_USER_USER, AV_GUEST_GUEST); // documented inputs
+
+    // --- L126: cpu_print_attack_vectors (bugs.c:151-175).
+    record(|co| {
+        co.bytes(b"mitigations: Enabled attack vectors: ");
+        if AV_USER_KERNEL {
+            co.bytes(b"user_kernel, ");
+        }
+        if AV_USER_USER {
+            co.bytes(b"user_user, ");
+        }
+        if AV_GUEST_HOST {
+            co.bytes(b"guest_host, ");
+        }
+        if AV_GUEST_GUEST {
+            co.bytes(b"guest_guest, ");
+        }
+        co.bytes(b"SMT mitigations: auto"); // SMT_MITIGATIONS_AUTO
+    });
+
+    // --- The select leg (bugs.c spectre_v2_select_mitigation, AUTO):
+    // should_mitigate_vuln(SPECTRE_V2) = USER_KERNEL || GUEST_HOST
+    // -> FORCE: EIBRS? else retpoline (CONFIG_MITIGATION_RETPOLINE=y).
+    let v2_eibrs = bug_spectre_v2 && feat_eibrs;
+
+    // --- L127: spectre_v2_update_mitigation (:2235-2251).
+    if bug_spectre_v2 {
+        record(|co| {
+            co.bytes(b"Spectre V2 : "); // pr_fmt zone :1632
+            co.bytes(if v2_eibrs {
+                b"Mitigation: Enhanced / Automatic IBRS"
+            } else {
+                b"Mitigation: Retpolines"
+            });
+        });
+    }
+
+    // --- L128: spectre_v1_apply_mitigation (bug-gated; the AUTO
+    // string; pr_fmt "Spectre V1 : " zone :1016).
+    if bug_spectre_v1 {
+        record(|co| {
+            co.bytes(b"Spectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization");
+        });
+    }
+
+    // --- L129: spectre_v2_apply_mitigation -> select_rsb_mitigation
+    // (mode RETPOLINE leg, :2024-2031).
+    if bug_spectre_v2 && !v2_eibrs {
+        record(|co| {
+            co.bytes(b"Spectre V2 : Spectre v2 / SpectreRSB: Filling RSB on context switch and VMEXIT");
+        });
+    }
+
+    // --- L130: fpu__init_system_xstate (xstate.c:808-823).
+    if feat_fpu {
+        if !feat_xsave {
+            record(|co| {
+                co.bytes(b"x86/fpu: x87 FPU will use ");
+                co.bytes(if feat_fxsr { b"FXSAVE" } else { b"FSAVE" });
+            });
+        } else {
+            // The XSAVE leg (xstate.cpuid enumeration path, further
+            // prints) is OUT OF MODEL at this pin (B-32-1 drift).
+            panic_model_mitigations_fpu();
+        }
+    }
+
+    // The boot verification pass (silent on success): the composed
+    // decisions vs the golden constants (§13; drift = panic —
+    // incl. the ARCH_CAP-MSR-leg boundary B-32-2 surfacing as an
+    // unexpected EIBRS selection).
+    if family != 0xf || !feat_fpu || !feat_fxsr || feat_xsave || feat_eibrs {
+        panic_model_mitigations_fpu();
+    }
+}
+
 /// M-B.27: the command-line echo + printk log-buffer window (golden
 /// L95-L96; design docs/design/boot-mid-window-slice.md §8). Position:
 /// after the per-cpu setup (L93-94 stay deferred — §8 note), before
@@ -4954,6 +5122,13 @@ fn mb5c_memory_accounting(zp: usize) {
         // mirror; design boot-mid-window-slice.md §11). Golden order:
         // after the mb29 window, before the mb26 window.
         mb30_tlb_entries_window();
+
+        // --- M-B.32: the mitigations + FPU window (golden L126-130 —
+        // the cpu_select_mitigations print choreography +
+        // fpu__init_system_xstate under the pinned-config state
+        // machine; design boot-mid-window-slice.md §13). Golden order:
+        // after the mb30 TLB pair, before the mb26 window.
+        mb32_mitigations_fpu_window(zp);
 
         // --- M-B.26: the pid/security/vfs window (golden L131-137 —
         // pid_idr_init / selinux_init / dquot_cache_init / mnt_init
