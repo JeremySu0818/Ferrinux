@@ -47,7 +47,7 @@
 //! pinned by the `list_for_each_entry_reverse` semantics (include/linux/
 //! list.h:845-848 + `list_add` prepends to the head).
 
-use buddy::BuddyAllocModel;
+use buddy::BuddyObjModel;
 
 use crate::boot::calculate_alignment;
 use crate::cache::{
@@ -262,9 +262,9 @@ pub fn kmem_cache_sanity_check(_size: u32) -> Result<(), SlabError> {
 /// `align` is the effective alignment (`calculate_alignment(flags,
 /// args->align, object_size)` — `__kmem_cache_create_args`:386).
 #[allow(clippy::too_many_arguments)]
-fn create_cache<const CAP: usize>(
+fn create_cache(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     order_cfg: &OrderConfig,
     name: &'static str,
@@ -341,9 +341,9 @@ fn create_cache<const CAP: usize>(
 /// → panic`, else `pr_warn + NULL` (:396-406) — the corpus uses
 /// `SLAB_PANIC` + valid inputs → the success path.
 #[allow(clippy::too_many_arguments)]
-pub fn kmem_cache_create<const CAP: usize>(
+pub fn kmem_cache_create(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     order_cfg: &OrderConfig,
     name: &'static str,

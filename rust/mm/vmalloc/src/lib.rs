@@ -75,7 +75,7 @@
 //!   resolved); `spin_lock_init` = [`QSpinlock::new`] (the
 //!   `__ARCH_SPIN_LOCK_UNLOCKED` constant — qspinlock_types.h:49).
 
-use buddy::BuddyAllocModel;
+use buddy::BuddyObjModel;
 use slub::sheaf::{kmalloc_objs, SlubState, GFP_NOWAIT};
 use slub::slab::{SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 use spinlock::QSpinlock;
@@ -374,10 +374,10 @@ impl VmapState {
 /// SlabError propagation: the model fail-loud on the charging/buddy
 /// errors (the corpus produces none — the None outcome is the
 /// baseline's pr_err branch, step 2).
-pub fn vmap_init_nodes<const CAP: usize>(
+pub fn vmap_init_nodes(
     state: &mut VmapState,
     slub_state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     num_possible_cpus: u32,
 ) -> Result<(), SlabError> {

@@ -15,3 +15,8 @@ bench = false
 # → alloc_pages → buddy); the cache init runs over the seeded buddy
 # model (the M-B.11d-d D21 handoff).
 buddy = { path = "../page_alloc" }
+
+[dev-dependencies]
+# F.4d: the buddy object-model host fixtures (RegionList + the sparse
+# backing) for the re-anchored buddy fixtures.
+memblock = { path = "../memblock" }

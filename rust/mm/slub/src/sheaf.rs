@@ -60,7 +60,7 @@
 //!
 //! Every item cites the frozen baseline (v7.3.9 `d88db0afbbce`).
 
-use buddy::BuddyAllocModel;
+use buddy::BuddyObjModel;
 
 use crate::cache::{KmemCache, SLAB_KMALLOC, SIZEOF_VOID_P, SLAB_SHEAF_OBJECTS_OFFSET};
 use crate::geometry::{fls, get_order, MAX_PAGE_ORDER, PAGE_SIZE};
@@ -813,9 +813,9 @@ pub fn cache_snapshot(state: &SlubState, cache_id: u32) -> Result<KmemCache, Sla
 ///
 /// The model: all [`NR_POSSIBLE_CPUS`] entries (the init discipline —
 /// the alloc path uses [`BSP_CPU`]).
-pub fn init_percpu_sheaves<const CAP: usize>(
+pub fn init_percpu_sheaves(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
 ) -> Result<(), SlabError> {
@@ -867,9 +867,9 @@ pub fn init_percpu_sheaves<const CAP: usize>(
 /// abstracts the kmalloc'd sheaf memory (recorded: the sheaf pointer
 /// is internal; the charging path is the observable accounting). The
 /// `__GFP_ZERO` → the pool slot zero-init by construction (faithful).
-pub fn __alloc_empty_sheaf<const CAP: usize>(
+pub fn __alloc_empty_sheaf(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     gfp: u32,
@@ -931,9 +931,9 @@ pub fn __alloc_empty_sheaf<const CAP: usize>(
 ///    charging never carries DMA/RECLAIMABLE/ACCOUNT/NOFAIL/THISNODE/
 ///    COMP).
 /// 3. `__alloc_empty_sheaf(s, gfp, alloc_flags, s->sheaf_capacity)`.
-pub fn alloc_empty_sheaf<const CAP: usize>(
+pub fn alloc_empty_sheaf(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     gfp: u32,
@@ -958,9 +958,9 @@ pub fn alloc_empty_sheaf<const CAP: usize>(
 /// → size 0 — never fires in the flow); the `SLAB_FREE_NOLOCK` branch
 /// (dead — DEFAULT); `kfree(sheaf)` → the model: the pool slot release
 /// (the re-zero — recorded).
-pub fn free_empty_sheaf<const CAP: usize>(
+pub fn free_empty_sheaf(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     sheaf_id: u32,
 ) -> Result<(), SlabError> {
@@ -1001,9 +1001,9 @@ pub fn free_empty_sheaf<const CAP: usize>(
 /// `new_slab` failure (the buddy exhaustion) — outside the golden
 /// profile's buddy window. Modeled faithfully anyway (the differential
 /// test M-B.13d confirms).
-pub fn sheaf_flush_unused<const CAP: usize>(
+pub fn sheaf_flush_unused(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     cache_id: u32,
     sheaf_id: u32,
 ) -> Result<(), SlabError> {
@@ -1187,9 +1187,9 @@ pub fn build_detached_freelist(
 /// The model: the chain write = the index-space links (head-first —
 /// the take-order chain reversed; the tail's next = the old freelist
 /// head); the `slab_nid` ≡ 0.
-pub fn __slab_free<const CAP: usize>(
+pub fn __slab_free(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     df: DetachedFreelist,
 ) -> Result<(), SlabError> {
     let s = cache_snapshot(state, df.cache_id)?;
@@ -1322,9 +1322,9 @@ pub fn __slab_try_return_freelist(
 /// `kfence_free(df.freelist)` → continue (dead — kfence off);
 /// `__slab_free(df.s, df.slab, df.freelist, df.tail, df.cnt,
 /// _RET_IP_)`; `while (likely(size))`.
-pub fn __kmem_cache_free_bulk<const CAP: usize>(
+pub fn __kmem_cache_free_bulk(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     cache_id: u32,
     p: &mut [u64],
 ) -> Result<(), SlabError> {
@@ -1548,9 +1548,9 @@ pub fn get_from_partial(
 /// the observable state identical — recorded). The -ENOMEM → the
 /// [`REFILL_ENOMEM`] sentinel (the errno value untracked — the caller
 /// tests != 0 — recorded).
-pub fn refill_sheaf<const CAP: usize>(
+pub fn refill_sheaf(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     sheaf_id: u32,
@@ -1696,9 +1696,9 @@ pub fn __refill_objects_node(
 ///    slab, p + refilled, max - refilled, true)`; `refilled < min` →
 ///    retry.
 #[allow(clippy::too_many_arguments)]
-pub fn refill_objects<const CAP: usize>(
+pub fn refill_objects(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     p: &mut [u64],
@@ -1766,9 +1766,9 @@ pub fn refill_objects<const CAP: usize>(
 ///    (recorded).]
 /// 6. `pcs->main->size--`; the lock release; [stat(ALLOC_FASTPATH) —
 ///    dead].
-pub fn alloc_from_pcs<const CAP: usize>(
+pub fn alloc_from_pcs(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     gfp: u32,
@@ -1860,9 +1860,9 @@ pub fn alloc_from_pcs<const CAP: usize>(
 ///     barn_put_empty_sheaf` and the `main->size != 0` branches: DEAD
 ///     single-threaded (no concurrent fill between the unlock/relock —
 ///     recorded; the code shape modeled for fidelity).]
-pub fn __pcs_replace_empty_main<const CAP: usize>(
+pub fn __pcs_replace_empty_main(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     cpu: u32,
@@ -1990,9 +1990,9 @@ pub fn __pcs_replace_empty_main<const CAP: usize>(
 /// 3. `flags &= GFP_RECLAIM_MASK | GFP_CONSTRAINT_MASK` (the zone/
 ///    COMP/ZERO bits dropped — the summary decision).
 /// 4. `allocate_slab(s, flags, alloc_flags, node)` (c.1).
-pub fn new_slab<const CAP: usize>(
+pub fn new_slab(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     gfp: u32,
@@ -2046,9 +2046,9 @@ pub fn new_slab<const CAP: usize>(
 ///    object → return; the failure (the trylock-discard — dead
 ///    single-threaded) → `allow_spin` → retry `new_objects`; else NULL
 ///    (the endless-loop prevention).
-pub fn ___slab_alloc<const CAP: usize>(
+pub fn ___slab_alloc(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     gfp: u32,
@@ -2148,9 +2148,9 @@ pub fn ___slab_alloc<const CAP: usize>(
 /// The model computes the zeroing DECISION (the init flag + the
 /// zero_size) and records it; the differential compares the allocation
 /// STATE, not the object contents.
-pub fn slab_alloc_node<const CAP: usize>(
+pub fn slab_alloc_node(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     gfp: u32,
@@ -2181,9 +2181,9 @@ pub fn slab_alloc_node<const CAP: usize>(
 /// = s->object_size, alloc_flags = SLAB_ALLOC_DEFAULT}`;
 /// `ret = slab_alloc_node(s, gfpflags, NUMA_NO_NODE, &ac)`; [trace —
 /// dead].
-pub fn kmem_cache_alloc<const CAP: usize>(
+pub fn kmem_cache_alloc(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     gfp: u32,
@@ -2329,9 +2329,9 @@ pub fn alloc_from_pcs_bulk(
 /// 2. else: `i = refill_objects(s, p, flags, size, size)`; `i < size`
 ///    → error: `__kmem_cache_free_bulk(s, i, p)` + false; else
 ///    [stat(ALLOC_SLOWPATH) — dead] + true.
-pub fn __kmem_cache_alloc_bulk<const CAP: usize>(
+pub fn __kmem_cache_alloc_bulk(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     gfp: u32,
@@ -2367,9 +2367,9 @@ pub fn __kmem_cache_alloc_bulk<const CAP: usize>(
 /// 5. `slab_post_alloc_hook(s, flags, size, p, &ac)` ≡ true
 ///    (init = slab_want_init_on_alloc = false — INIT_ON_ALLOC off +
 ///    no __GFP_ZERO; kasan identity; MEMCG off — recorded).
-pub fn kmem_cache_alloc_bulk<const CAP: usize>(
+pub fn kmem_cache_alloc_bulk(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     gfp: u32,
@@ -2448,9 +2448,9 @@ pub fn kmem_cache_alloc_bulk<const CAP: usize>(
 ///    RECLAIMABLE — no `kmalloc_type` read); `__SetPageLargeKmalloc`
 ///    (:5443 — the [`crate::slab::LargeKmallocTable`]).
 /// 6. the kasan/kmemleak/kmsan hooks (:5446-5448) — dead (config off).
-pub fn kmalloc_large<const CAP: usize>(
+pub fn kmalloc_large(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     size: u32,
     gfp: u32,
@@ -2516,9 +2516,9 @@ pub fn kmalloc_large<const CAP: usize>(
 ///    kmalloc-cache self-recursion — recorded at
 ///    [`__alloc_empty_sheaf`]).
 /// 5. [kasan_kmalloc / trace — dead.]
-pub fn kmalloc_charge<const CAP: usize>(
+pub fn kmalloc_charge(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     size: u32,
     gfp: u32,
@@ -2571,9 +2571,9 @@ pub const fn size_mul(a: u32, b: u32) -> u32 {
 /// (mm/vmalloc.c:5472 — kmalloc_objs(*vn, n, GFP_NOWAIT)). Delegates
 /// to [`kmalloc_charge`] with the multiplied size.
 #[allow(clippy::too_many_arguments)]
-pub fn kmalloc_objs<const CAP: usize>(
+pub fn kmalloc_objs(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     obj_size: u32,
     count: u32,

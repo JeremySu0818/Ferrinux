@@ -18,7 +18,12 @@
 //!     artifact, not observable-stable);
 //!   - the per-scenario dumps concatenate in corpus order.
 
-use buddy::{BuddyAllocModel, MIGRATE_UNMOVABLE, ZONE_NORMAL};
+use buddy::{
+    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
+    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE,
+    ZONE_DMA,
+};
+use memblock::RegionList;
 use slub::free::{kmem_cache_free, kmem_cache_free_bulk};
 use slub::geometry::OrderConfig;
 use std::env;
@@ -28,12 +33,69 @@ use slub::init_chain::kmem_cache_init;
 use slub::ksize::ksize;
 use slub::sheaf::{kmem_cache_alloc, kmem_cache_alloc_bulk, SlubState, GFP_KERNEL};
 
-/// The host-test buddy instantiation (the M-B.11d-d TEST_CAP pattern).
-/// 128 — headroom over the corpus's max seed count (vs8 bdev = 87 seeds;
-/// the oracle's buddy is unbounded FIFO queues, the mirror's is a fixed
-/// pageblock array — the cap must >= the largest scenario's seed count).
-const TEST_CAP: usize = 128;
-type Model = BuddyAllocModel<TEST_CAP>;
+/// The host-test buddy instantiation (F.4d: the OBJECT model — the
+/// runtime-owner re-anchor; see the fixture below for the layout.
+/// The count model's TEST_CAP list-capacity concept is GONE: the
+/// object lists are intrusive (unbounded — the oracle's unbounded
+/// FIFO shape becomes the SAME shape, no mirror cap to size).
+type Model = BuddyObjModel<'static>;
+
+/// Synthetic stable zone-base identity address (the count-fixture
+/// convention — links are address-compared, never dereferenced; the
+/// arena blocks are REAL — leaked-heap sparse).
+const ZONE_BASE: u64 = 0x3000_0000_0000;
+const PMD_ALIGN: u64 = 2 << 20;
+
+/// The sparse host backing (the buddy dump-fixture pattern,
+/// DELIBERATELY duplicated per test file — witness independence).
+fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
+    let max_pfn = memory
+        .iter()
+        .map(|r| (r.base + r.size) >> 12)
+        .max()
+        .unwrap_or(0);
+    let nsec = max_pfn.div_ceil(PAGES_PER_SECTION).max(1);
+    let need = NR_SECTION_ROOTS * 8
+        + (nsec as usize + 4) * SECTION_MAP_SIZE as usize
+        + (nsec as usize) * 64
+        + 65536;
+    let mut backing = vec![0u64; need.div_ceil(8) + PMD_ALIGN as usize / 8];
+    let raw = backing.as_mut_ptr() as u64;
+    let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
+    std::mem::forget(backing);
+    // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
+    // slice and the bump cursor regions are disjoint; base is
+    // 2 MiB-aligned.
+    let roots = unsafe {
+        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
+    };
+    let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
+    let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
+    let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
+        cursor = (cursor + align - 1) & !(align - 1);
+        let a = cursor;
+        cursor += size;
+        a
+    };
+    let mut table = SectionTable::new(roots, memmaps);
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
+    table.sparse_init(memory, &mut alloc).expect("sparse_init");
+    table
+}
+
+/// The fixture zone's list length (the real intrusive walk).
+fn list_len(m: &Model, order: usize, mt: usize) -> usize {
+    let mut c = 0usize;
+    m.walk_free_list(ZONE_DMA, order, mt, |_| {
+        c += 1;
+        Ok(())
+    })
+    .unwrap();
+    c
+}
+
 
 /// M-B.13f.3 — the marker ctor (the inode cache's init_once analogue). The
 /// ctor is NOT called at creation (only at alloc); its PRESENCE is what the
@@ -277,14 +339,29 @@ fn cache_id_by_name(state: &SlubState, name: &str) -> u32 {
     panic!("cache not found: {name}");
 }
 
+/// The seeded model (F.4d: the object model over a 16 MiB
+/// single-ZONE_DMA layout, max_low = 0x1000; the mobility gate is
+/// FALSE (present 4096 >= PAGEBLOCK_NR_PAGES * MIGRATE_TYPES = 3072
+/// — the same fold the count fixture's default encoded). The seed
+/// pfns of this file are all < 4096 (the ZONE_DMA span).
+fn seeded_model() -> Model {
+    let mut memory = RegionList::new();
+    memory.add(0, 16 << 20).unwrap();
+    let spans = zone_spans(&memory, 0x1000);
+    let arena = PageArena::new(sparse_backing(&memory));
+    let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
+    m.memmap_init(&memory, 0x1000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000).unwrap();
+    m
+}
+
 fn run_scenario(recs: Vec<Rec>) -> String {
     std::thread::Builder::new()
         .stack_size(8 * 1024 * 1024)
         .spawn(move || {
-            let mut model = Model::new();
-            model.set_zone_range(ZONE_NORMAL, 0, 0x10000).unwrap();
+            let mut model = seeded_model();
             let mut state = SlubState::new();
-            let zonelist = [ZONE_NORMAL];
+            let zonelist = [ZONE_DMA];
             let mut banner = String::new();
             // the A/F runner state (the harness counterpart — the
             // LIFO allocation stack; the O records).
@@ -293,15 +370,17 @@ fn run_scenario(recs: Vec<Rec>) -> String {
             for rec in recs {
                 match rec {
                     Rec::Seed { pfn, order, mt } => {
+                        // The object seed (harness apply_initial_lists:
+                        // set_buddy_order + tail insert + accounting +
+                        // the pageblock-map coherence write).
                         model
-                            .push_tail(
-                                ZONE_NORMAL,
+                            .oracle_seed_buddy_block(
+                                ZONE_DMA,
                                 order as usize,
                                 mt as usize,
                                 pfn,
                             )
                             .unwrap();
-                        model.seed_pageblock_mt(pfn, mt as u8).unwrap();
                     }
                     Rec::Init => {
                         kmem_cache_init(
@@ -482,8 +561,8 @@ fn dump(state: &SlubState, model: &Model) -> String {
     d.push_str(&format!(
         "Q {} {} {}\n",
         state.table.len(),
-        model.len(ZONE_NORMAL, 0, MIGRATE_UNMOVABLE as usize),
-        model.len(ZONE_NORMAL, 1, MIGRATE_UNMOVABLE as usize),
+        list_len(model, 0, MIGRATE_UNMOVABLE as usize),
+        list_len(model, 1, MIGRATE_UNMOVABLE as usize),
     ));
 
     // V: the vmstat (unreclaimable/reclaimable bytes).

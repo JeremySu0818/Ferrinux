@@ -12,16 +12,70 @@
 //! SlubState 489 KB + the model exceed the default test stack — the
 //! 8 MB worker spawn; NOT a baseline behavior point).
 
-use buddy::{BuddyAllocModel, MIGRATE_UNMOVABLE, ZONE_NORMAL};
+use buddy::{
+    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
+    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE,
+    ZONE_DMA, ZONE_DMA32,
+};
+use memblock::RegionList;
 use slub::sheaf::SlubState;
 use vmalloc::{
     vmap_init_nodes, VmapState, MAX_VA_SIZE_PAGES, PR_ERR_ALLOC_ARRAY,
     SIZEOF_VMAP_NODE, VMAP_ZONE_SIZE, VMALLOC_NODES_CAP,
 };
 
-/// The host-test buddy instantiation (the sheaf_tests TEST_CAP pattern).
-const TEST_CAP: usize = 64;
-type Model = BuddyAllocModel<TEST_CAP>;
+/// The host-test buddy instantiation (F.4d: the OBJECT model — the
+/// runtime-owner re-anchor; see the fixture below for the layout.
+/// The count model's TEST_CAP list-capacity concept is GONE: the
+/// object lists are intrusive (unbounded — the oracle's unbounded
+/// FIFO shape becomes the SAME shape, no mirror cap to size).
+type Model = BuddyObjModel<'static>;
+
+/// Synthetic stable zone-base identity address (the count-fixture
+/// convention — links are address-compared, never dereferenced; the
+/// arena blocks are REAL — leaked-heap sparse).
+const ZONE_BASE: u64 = 0x3000_0000_0000;
+const PMD_ALIGN: u64 = 2 << 20;
+
+/// The sparse host backing (the buddy dump-fixture pattern,
+/// DELIBERATELY duplicated per test file — witness independence).
+fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
+    let max_pfn = memory
+        .iter()
+        .map(|r| (r.base + r.size) >> 12)
+        .max()
+        .unwrap_or(0);
+    let nsec = max_pfn.div_ceil(PAGES_PER_SECTION).max(1);
+    let need = NR_SECTION_ROOTS * 8
+        + (nsec as usize + 4) * SECTION_MAP_SIZE as usize
+        + (nsec as usize) * 64
+        + 65536;
+    let mut backing = vec![0u64; need.div_ceil(8) + PMD_ALIGN as usize / 8];
+    let raw = backing.as_mut_ptr() as u64;
+    let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
+    std::mem::forget(backing);
+    // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
+    // slice and the bump cursor regions are disjoint; base is
+    // 2 MiB-aligned.
+    let roots = unsafe {
+        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
+    };
+    let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
+    let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
+    let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
+        cursor = (cursor + align - 1) & !(align - 1);
+        let a = cursor;
+        cursor += size;
+        a
+    };
+    let mut table = SectionTable::new(roots, memmaps);
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
+    table.sparse_init(memory, &mut alloc).expect("sparse_init");
+    table
+}
+
 
 /// The 8 MB worker (the init_chain_tests run_chain precedent).
 fn with_stack(f: impl FnOnce() + Send + 'static) {
@@ -33,20 +87,46 @@ fn with_stack(f: impl FnOnce() + Send + 'static) {
         .unwrap();
 }
 
-/// The seeded model (the sheaf_tests pattern — the Normal zone only).
+/// The seeded model (F.4d: the object model over a 256 MiB layout —
+/// ZONE_DMA [0, 0x1000) + ZONE_DMA32 [0x1000, 0x10000); the mobility
+/// gate FALSE (present 65536 >= 3072). Seeds route by pfn (the
+/// `seed_zone` helper).
 fn seeded_model() -> Model {
-    let mut m = Model::new();
-    m.set_zone_range(ZONE_NORMAL, 0, 0x10000).unwrap();
+    let mut memory = RegionList::new();
+    memory.add(0, 256 << 20).unwrap();
+    let spans = zone_spans(&memory, 0x10000);
+    let arena = PageArena::new(sparse_backing(&memory));
+    let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
+    m.memmap_init(&memory, 0x10000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x10000).unwrap();
     m
 }
+
+/// The fixture zone of a pfn (the two-zone layout).
+fn seed_zone(pfn: u64) -> usize {
+    if pfn < 0x1000 {
+        ZONE_DMA
+    } else {
+        ZONE_DMA32
+    }
+}
+
+/// The fixture zonelist (the populated zones DESCENDING — the payload
+/// convention).
+const ZONELIST: [usize; 2] = [ZONE_DMA32, ZONE_DMA];
+
 
 /// Seed one block of `order` at `pfn` (the sheaf_tests seed_order —
 /// the pageblock mt seeded for the rmqueue migratetype read).
 fn seed_order(model: &mut Model, pfn: u64, order: usize) {
     model
-        .push_tail(ZONE_NORMAL, order, MIGRATE_UNMOVABLE as usize, pfn)
+        .oracle_seed_buddy_block(
+            seed_zone(pfn),
+            order,
+            MIGRATE_UNMOVABLE as usize,
+            pfn,
+        )
         .unwrap();
-    model.seed_pageblock_mt(pfn, MIGRATE_UNMOVABLE).unwrap();
 }
 
 /// The node-init state assertion (the :5484-5499 loop product — every
@@ -78,7 +158,7 @@ fn vn1_n_gate_no_expansion() {
         let mut state = VmapState::new();
         let mut slub_state = SlubState::new();
         let mut model = seeded_model();
-        let zonelist = [ZONE_NORMAL];
+        let zonelist = ZONELIST;
 
         // num_possible_cpus = 1 → n = clamp(1, 1, 128) = 1 → the n > 1
         // gate (:5469) FALSE → no kmalloc_objs → the defaults (:982-984)
@@ -118,7 +198,7 @@ fn vn2_n2_expansion_boundary() {
         let mut slub_state = SlubState::new();
         let mut model = seeded_model();
         seed_order(&mut model, 400, 2);
-        let zonelist = [ZONE_NORMAL];
+        let zonelist = ZONELIST;
 
         vmap_init_nodes(&mut state, &mut slub_state, &mut model, &zonelist, 2)
             .unwrap();
@@ -138,7 +218,7 @@ fn vn2_n2_expansion_boundary() {
 
 // ===========================================================================
 // VN3: the payload case (n = 4 — the golden's -smp 4): the product
-// 4×6272 = 25088 → order 3 → the o3 hit @500 (the LP3 derivation).
+// 4×6272 = 25088 → order 3 → the o3 hit @504 (the LP3 derivation — the object seed alignment guard rejects the count-era 500).
 // ===========================================================================
 
 #[test]
@@ -147,17 +227,17 @@ fn vn3_payload_n4() {
         let mut state = VmapState::new();
         let mut slub_state = SlubState::new();
         let mut model = seeded_model();
-        seed_order(&mut model, 500, 3);
-        let zonelist = [ZONE_NORMAL];
+        seed_order(&mut model, 504, 3);
+        let zonelist = ZONELIST;
 
         vmap_init_nodes(&mut state, &mut slub_state, &mut model, &zonelist, 4)
             .unwrap();
         assert!(state.allocated());
         assert_eq!(state.nr_vmap_nodes(), 4);
         assert_eq!(state.vmap_zone_size(), 65536, "(1 << 4) * PAGE_SIZE (:5474)");
-        assert_eq!(state.alloc_addr(), 500u64 << 12);
+        assert_eq!(state.alloc_addr(), 504u64 << 12);
         assert_eq!(slub_state.vmstat.unreclaimable_b, 4096u64 << 3);
-        assert_eq!(slub_state.large_kmalloc.range_at(0), Some((500, 8)));
+        assert_eq!(slub_state.large_kmalloc.range_at(0), Some((504, 8)));
         for i in 0..4 {
             assert_node_initialized(&state, i);
         }
@@ -178,7 +258,7 @@ fn vn4_pr_err_branch() {
         let mut slub_state = SlubState::new();
         let mut model = seeded_model();
         // NO supply seeded — the o3 request exhausts the walk → None.
-        let zonelist = [ZONE_NORMAL];
+        let zonelist = ZONELIST;
 
         vmap_init_nodes(&mut state, &mut slub_state, &mut model, &zonelist, 4)
             .unwrap();
@@ -210,7 +290,7 @@ fn vn5_clamp_max_128() {
         let mut slub_state = SlubState::new();
         let mut model = seeded_model();
         seed_order(&mut model, 0x1000, 8);
-        let zonelist = [ZONE_NORMAL];
+        let zonelist = ZONELIST;
 
         vmap_init_nodes(
             &mut state,
@@ -246,8 +326,8 @@ fn vn6_node_mapping() {
         let mut state = VmapState::new();
         let mut slub_state = SlubState::new();
         let mut model = seeded_model();
-        seed_order(&mut model, 500, 3);
-        let zonelist = [ZONE_NORMAL];
+        seed_order(&mut model, 504, 3);
+        let zonelist = ZONELIST;
         vmap_init_nodes(&mut state, &mut slub_state, &mut model, &zonelist, 4)
             .unwrap();
 
@@ -329,8 +409,8 @@ fn vn7_untouched_fields_static_zero() {
         let mut state = VmapState::new();
         let mut slub_state = SlubState::new();
         let mut model = seeded_model();
-        seed_order(&mut model, 500, 3);
-        let zonelist = [ZONE_NORMAL];
+        seed_order(&mut model, 504, 3);
+        let zonelist = ZONELIST;
         vmap_init_nodes(&mut state, &mut slub_state, &mut model, &zonelist, 4)
             .unwrap();
         let vn = state.node(0).unwrap();

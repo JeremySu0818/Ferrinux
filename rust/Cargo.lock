@@ -87,6 +87,7 @@ version = "0.0.0"
 dependencies = [
  "buddy",
  "list",
+ "memblock",
  "slub",
  "spinlock",
 ]
@@ -96,6 +97,7 @@ name = "slub"
 version = "0.0.0"
 dependencies = [
  "buddy",
+ "memblock",
 ]
 
 [[package]]
@@ -116,6 +118,7 @@ dependencies = [
  "buddy",
  "list",
  "llist",
+ "memblock",
  "rbtree",
  "slub",
  "spinlock",

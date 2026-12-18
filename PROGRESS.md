@@ -138,22 +138,43 @@
 > build-record-f4b.json; flag geometries 4/4/1/1 bounded PIT retries
 > — documented flake class) — evidence docs/evidence/
 > f4-buddy-obj-runtime-20261219/ + f4c-buddy-obj-alloc-oracle-
-> 20261219/) **LANDED 2026-12-19.** **F.4d IN PROGRESS (the
-> runtime-owner FLIP — scripts + 6 new frozen-free host cells
-> prepared: the MB11_ALLOC_MODEL static RETIRES from the payload,
-> every consumer re-anchored onto MB11_OBJ_MODEL; objfree gains the
-> :3000-3009 mt clamp + pub free_frozen_pages + the FULL
-> free_reserved_pages (the __free_frozen_pages :6556 leg) +
-> pfn_in_buddy; keyring dual-bookkeeping collapses; meminfo gate
-> contract MIGRATES (totalram boot-fold identity + nr_free<=totalram
-> + new Σ-listed==stat); slub/vmalloc/shrinker libs + 7 fixtures
-> re-anchored).** **Next dependency-ready: F.4d completion** (apply
-> the scripts, gates incl. buddy/free_frozen cells + slub-init +
-> buddy-alloc oracle re-earns, image + matrix f4-d), then F.7
-> (interrupts — which gates F.6c: the clockevents/tick era + the
-> sched_clock_running clamp layer both need the timer interrupt; a
-> clockevents framework without ticks would be state-only; design
-> notes docs/design/interrupt-subsystem-notes.md).** The
+> 20261219/) **LANDED 2026-12-19.** **F.4d (the runtime-owner FLIP —
+> the MB11_ALLOC_MODEL static RETIRED from the payload: the OBJECT
+> model is the SOLE buddy owner. objfree: the :3000-3010 mt clamp,
+> the pub free_frozen_pages entry (:2975-3020), the FULL
+> free_reserved_pages (the __free_frozen_pages :6556 leg — initrd
+> pages now REALLY enter the buddy), pfn_in_buddy (walk
+> containment — only the coalesced head carries PageBuddy); the D21
+> handoff block + 5 panic/decode helpers deleted (dead_code-
+> enumerated); all consumers re-anchored (slub/vmalloc/shrinker libs
+> + 7 fixtures, mb12 helpers → REAL walks, keyring dual-bookkeeping
+> collapsed to the single real transition with object-state gates);
+> meminfo gate contract MIGRATED (ownership-era free==totalram →
+> totalram boot-fold identity vs live memblock + nr_free<=totalram +
+> NEW Σ-listed==stat; printed nr_free = the object NR_FREE_PAGES
+> stat); +6 frozen-free host cells (buddy_objfree_f4d_tests — the
+> pcppages_bulk map re-read :1525 pinned: the commit clamp steers
+> only the PCP list; memmap-init MOVABLE default :1147); fixture
+> corrections: object-seed alignment guard rejected the count-era
+> pfn 500 → sheaf LP3 + vmalloc VN3/6/7 re-anchored to 504; gates:
+> workspace 623/0, buddy lib clippy 0, payload clippy EXACTLY 8,
+> buddy-alloc oracle DIFF-PASS 260 + OBJ-DIFF-PASS 260 with clamps
+> live, **slub-init oracle DIFF-PASS 1670 (the REAL kmem_cache_init
+> over the OBJECT buddy is C-byte-exact — the F.4 re-earn)**; smoke
+> m256: reserved −1428K/available +1428K/bss −1422K = the released
+> static (the f3e signature), totalram-fold gate PASSES live; final
+> matrix f4-d 20/20 on image 12d2e51168f7… (build-record-f4d.json;
+> flag geometries 4/1/2/1 bounded PIT retries) — evidence docs/
+> evidence/f4d-runtime-flip-20261219/) **LANDED 2026-12-19.** **The
+> F.4 SLUB-integration era is COMPLETE (a–d).** **Next
+> dependency-ready: F.7 — interrupts** (IDT programming + LAPIC
+> enable + vector allocator + IOAPIC domain + the check_timer
+> live-receipt leg — the M-B.29/38-F legs re-earned; which gates
+> F.6c: the clockevents/tick era + the sched_clock_running clamp
+> layer both need the timer interrupt; a clockevents framework
+> without ticks would be state-only; functional decomposition +
+> a/b/c sequencing DERIVED in docs/design/
+> interrupt-subsystem-notes.md from the pinned source).** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).

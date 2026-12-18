@@ -12,8 +12,11 @@
 //! pattern).
 
 use buddy::{
-    BuddyAllocModel, MIGRATE_UNMOVABLE, ZONE_DMA32, ZONE_NORMAL,
+    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
+    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE,
+    ZONE_DMA, ZONE_DMA32,
 };
+use memblock::RegionList;
 use slub::cache::{KmemCache, SLAB_RECLAIM_ACCOUNT};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
@@ -26,10 +29,69 @@ use slub::slab::{
     SLAB_ALLOC_NOLOCK, SLAB_CAP,
 };
 
-/// The host-test buddy instantiation (the M-B.11d-d TEST_CAP pattern —
-/// the payload runs ALLOC_LIST_CAP 1024).
-const TEST_CAP: usize = 64;
-type Model = BuddyAllocModel<TEST_CAP>;
+/// The host-test buddy instantiation (F.4d: the OBJECT model — the
+/// runtime-owner re-anchor; see the fixture below for the layout.
+/// The count model's TEST_CAP list-capacity concept is GONE: the
+/// object lists are intrusive (unbounded — the oracle's unbounded
+/// FIFO shape becomes the SAME shape, no mirror cap to size).
+type Model = BuddyObjModel<'static>;
+
+/// Synthetic stable zone-base identity address (the count-fixture
+/// convention — links are address-compared, never dereferenced; the
+/// arena blocks are REAL — leaked-heap sparse).
+const ZONE_BASE: u64 = 0x3000_0000_0000;
+const PMD_ALIGN: u64 = 2 << 20;
+
+/// The sparse host backing (the buddy dump-fixture pattern,
+/// DELIBERATELY duplicated per test file — witness independence).
+fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
+    let max_pfn = memory
+        .iter()
+        .map(|r| (r.base + r.size) >> 12)
+        .max()
+        .unwrap_or(0);
+    let nsec = max_pfn.div_ceil(PAGES_PER_SECTION).max(1);
+    let need = NR_SECTION_ROOTS * 8
+        + (nsec as usize + 4) * SECTION_MAP_SIZE as usize
+        + (nsec as usize) * 64
+        + 65536;
+    let mut backing = vec![0u64; need.div_ceil(8) + PMD_ALIGN as usize / 8];
+    let raw = backing.as_mut_ptr() as u64;
+    let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
+    std::mem::forget(backing);
+    // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
+    // slice and the bump cursor regions are disjoint; base is
+    // 2 MiB-aligned.
+    let roots = unsafe {
+        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
+    };
+    let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
+    let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
+    let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
+        cursor = (cursor + align - 1) & !(align - 1);
+        let a = cursor;
+        cursor += size;
+        a
+    };
+    let mut table = SectionTable::new(roots, memmaps);
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
+    table.sparse_init(memory, &mut alloc).expect("sparse_init");
+    table
+}
+
+/// The fixture zone's list (head-first — the real intrusive walk).
+fn list_pfns(m: &Model, zone: usize, order: usize, mt: usize) -> Vec<u64> {
+    let mut v = Vec::new();
+    m.walk_free_list(zone, order, mt, |pfn| {
+        v.push(pfn);
+        Ok(())
+    })
+    .unwrap();
+    v
+}
+
 
 /// The exact (order, objects) pack (the x field — oo_make derives the
 /// objects from a SIZE; the pins want exact counts).
@@ -61,14 +123,34 @@ fn test_cache(
     c
 }
 
-/// The seeded model (the zone spans for the free path's zone_of + the
-/// Normal/DMA32 zones).
+/// The seeded model (F.4d: the object model over a 256 MiB layout —
+/// ZONE_DMA [0, 0x1000) + ZONE_DMA32 [0x1000, 0x10000); the mobility
+/// gate FALSE (present 65536 >= 3072). Seeds route by pfn (the
+/// `seed_zone` helper).
 fn seeded_model() -> Model {
-    let mut m = Model::new();
-    m.set_zone_range(ZONE_NORMAL, 0, 0x10000).unwrap();
-    m.set_zone_range(ZONE_DMA32, 0x20000, 0x10000).unwrap();
+    let mut memory = RegionList::new();
+    memory.add(0, 256 << 20).unwrap();
+    let spans = zone_spans(&memory, 0x10000);
+    let arena = PageArena::new(sparse_backing(&memory));
+    let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
+    m.memmap_init(&memory, 0x10000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x10000).unwrap();
     m
 }
+
+/// The fixture zone of a pfn (the two-zone layout).
+fn seed_zone(pfn: u64) -> usize {
+    if pfn < 0x1000 {
+        ZONE_DMA
+    } else {
+        ZONE_DMA32
+    }
+}
+
+/// The fixture zonelist (the populated zones DESCENDING — the payload
+/// convention).
+const ZONELIST: [usize; 2] = [ZONE_DMA32, ZONE_DMA];
+
 
 // ===========================================================================
 // A1: the object addressing (slab_address + the object layout).
@@ -293,7 +375,9 @@ fn v1_slab_vmstat() {
 fn al1_allocate_slab_exact_order() {
     let mut model = seeded_model();
     // Seed ONE o2 block @100 (Normal, mt 0 UNMOVABLE).
-    model.push_tail(ZONE_NORMAL, 2, MIGRATE_UNMOVABLE as usize, 100).unwrap();
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 2, MIGRATE_UNMOVABLE as usize, 100)
+        .unwrap();
     let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     // A NORMAL-cache shape: allocflags GFP_COMP; oo (2, 8); min (0, 64).
@@ -306,7 +390,7 @@ fn al1_allocate_slab_exact_order() {
         oo(2, 8),
         oo(0, 64),
     );
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let alloc = allocate_slab(
         &mut model,
         &mut table,
@@ -345,8 +429,12 @@ fn al1_allocate_slab_exact_order() {
 fn al2_allocate_slab_order_fallback() {
     let mut model = seeded_model();
     // Seed ONLY o0 blocks (200, 201) — the o2 oo can't be satisfied.
-    model.push_tail(ZONE_NORMAL, 0, MIGRATE_UNMOVABLE as usize, 200).unwrap();
-    model.push_tail(ZONE_NORMAL, 0, MIGRATE_UNMOVABLE as usize, 201).unwrap();
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 200)
+        .unwrap();
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 201)
+        .unwrap();
     let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     let s = test_cache(
@@ -358,7 +446,7 @@ fn al2_allocate_slab_order_fallback() {
         oo(2, 8),
         oo(0, 64),
     );
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     // The oo (order 2) attempt fails (no o2+ block) → the min-order
     // fallback (oo = s->min = (0, 64); alloc_gfp = flags — the COMPOSED
     // flags, not the NOWARN/NORETRY version; the decode identical —
@@ -378,9 +466,8 @@ fn al2_allocate_slab_order_fallback() {
     )
     .unwrap()
     .expect("the min-order fallback succeeds");
-    // The o0 head = 200 (the push_tail order — 200 then 201; the list
-    // head = the FIRST pushed? NO — push_tail appends: the list =
-    // [200, 201]; the rmqueue head = 200).
+    // The o0 head = 200 (the oracle-seed TAIL-insert order — 200
+    // then 201: the list = [200, 201]; the rmqueue head = 200).
     assert_eq!(alloc, SlabAlloc { base_pfn: 200, order: 0, objects: 64 });
     let e = table.entry(table.find_by_pfn(200).unwrap()).unwrap();
     assert_eq!(e.order, 0, "the min order");
@@ -396,7 +483,7 @@ fn al3_allocate_slab_exhausted() {
     let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     let s = test_cache("t", 64, 64, 0, gfp::GFP_COMP, oo(0, 64), oo(0, 64));
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let alloc = allocate_slab(
         &mut model,
         &mut table,
@@ -516,13 +603,14 @@ fn f2_alloc_from_new_slab() {
 fn fr1_free_slab() {
     let mut model = seeded_model();
     // Seed ONE o0 block @300 (Normal, mt 0) + the pageblock mt.
-    model.push_tail(ZONE_NORMAL, 0, MIGRATE_UNMOVABLE as usize, 300).unwrap();
-    model.seed_pageblock_mt(300, MIGRATE_UNMOVABLE).unwrap();
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 300)
+        .unwrap();
     let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     let lists = NodeLists::new();
     let s = test_cache("t", 64, 64, 0, gfp::GFP_COMP, oo(0, 64), oo(0, 64));
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
 
     // Allocate the slab (o0 exact).
     let alloc = allocate_slab(
@@ -549,8 +637,11 @@ fn fr1_free_slab() {
     // The block returned to the buddy (the o0 Normal mt-0 list — the
     // boot pageset drains the commit immediately — the M-B.12d
     // structural bound); the pcp empty.
-    assert_eq!(model.list(ZONE_NORMAL, 0, MIGRATE_UNMOVABLE as usize), &[300]);
-    assert_eq!(model.pcp().count, 0, "the pcp drained");
+    assert_eq!(
+        list_pfns(&model, ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize),
+        vec![300]
+    );
+    assert_eq!(model.pcp.count, 0, "the pcp drained");
     // The side-table entry cleared (the tombstone).
     assert_eq!(table.len(), 0);
     assert_eq!(table.find_by_pfn(300), Err(SlabError::SlabNotFound(300)));
@@ -573,25 +664,32 @@ fn x1_alloc_flags_and_page_branch() {
     // alloc_slab_page — the canonical branch (allow_spin, NUMA_NO_NODE):
     // the gfp decode + the zonelist walk. Seed an o1 block; request o1.
     let mut model = seeded_model();
-    model.push_tail(ZONE_DMA32, 1, MIGRATE_UNMOVABLE as usize, 0x20010).unwrap();
+    model
+        .oracle_seed_buddy_block(
+            seed_zone(0x4010),
+            1,
+            MIGRATE_UNMOVABLE as usize,
+            0x4010,
+        )
+        .unwrap();
     let o1 = oo(1, 32);
     let page = alloc_slab_page(
         &mut model,
-        &[ZONE_DMA32, ZONE_NORMAL],
+        &ZONELIST,
         gfp::GFP_COMP, // the allocflags base (mt/zone decode: bits ≥ 4)
         NUMA_NO_NODE,
         &o1,
         true,
     )
     .unwrap();
-    assert_eq!(page, Some(0x20010), "the DMA32 o1 block");
+    assert_eq!(page, Some(0x4010), "the DMA32 o1 block");
 
     // The node boundary (fail-loud outside NUMA_NO_NODE/0 — single node).
     let o0 = oo(0, 64);
     assert_eq!(
-        alloc_slab_page(&mut model, &[ZONE_NORMAL], 0, 7, &o0, true),
+        alloc_slab_page(&mut model, &[ZONE_DMA], 0, 7, &o0, true),
         Err(SlabError::UnexpectedNode(7))
     );
     // node 0 accepted (single-node equivalent — the walk runs).
-    let _ = alloc_slab_page(&mut model, &[ZONE_NORMAL], 0, 0, &o0, true).unwrap();
+    let _ = alloc_slab_page(&mut model, &[ZONE_DMA], 0, 0, &o0, true).unwrap();
 }

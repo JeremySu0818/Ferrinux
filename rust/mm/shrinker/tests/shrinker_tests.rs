@@ -71,11 +71,63 @@ fn flags_constants() {
 // consumer — kmalloc-128 + kmalloc-8 through the model's decode).
 // ===========================================================================
 
-use buddy::{BuddyAllocModel, MIGRATE_UNMOVABLE, ZONE_NORMAL};
+use buddy::{
+    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
+    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE,
+    ZONE_DMA,
+};
+use memblock::RegionList;
 use slub::sheaf::SlubState;
 
-const TEST_CAP: usize = 64;
-type Model = BuddyAllocModel<TEST_CAP>;
+/// The host-test buddy instantiation (F.4d: the OBJECT model — the
+/// runtime-owner re-anchor; see seeded_model for the layout).
+type Model = BuddyObjModel<'static>;
+
+/// Synthetic stable zone-base identity address (the count-fixture
+/// convention — links are address-compared, never dereferenced; the
+/// arena blocks are REAL — leaked-heap sparse).
+const ZONE_BASE: u64 = 0x3000_0000_0000;
+const PMD_ALIGN: u64 = 2 << 20;
+
+/// The sparse host backing (the buddy dump-fixture pattern,
+/// DELIBERATELY duplicated per test file — witness independence).
+fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
+    let max_pfn = memory
+        .iter()
+        .map(|r| (r.base + r.size) >> 12)
+        .max()
+        .unwrap_or(0);
+    let nsec = max_pfn.div_ceil(PAGES_PER_SECTION).max(1);
+    let need = NR_SECTION_ROOTS * 8
+        + (nsec as usize + 4) * SECTION_MAP_SIZE as usize
+        + (nsec as usize) * 64
+        + 65536;
+    let mut backing = vec![0u64; need.div_ceil(8) + PMD_ALIGN as usize / 8];
+    let raw = backing.as_mut_ptr() as u64;
+    let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
+    std::mem::forget(backing);
+    // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
+    // slice and the bump cursor regions are disjoint; base is
+    // 2 MiB-aligned.
+    let roots = unsafe {
+        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
+    };
+    let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
+    let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
+    let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
+        cursor = (cursor + align - 1) & !(align - 1);
+        let a = cursor;
+        cursor += size;
+        a
+    };
+    let mut table = SectionTable::new(roots, memmaps);
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
+    table.sparse_init(memory, &mut alloc).expect("sparse_init");
+    table
+}
+
 
 fn with_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
@@ -86,18 +138,32 @@ fn with_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
         .unwrap()
 }
 
+/// The seeded model (F.4d: the object model over a 16 MiB
+/// single-ZONE_DMA layout, max_low = 0x1000; the mobility gate is
+/// FALSE (present 4096 >= PAGEBLOCK_NR_PAGES * MIGRATE_TYPES = 3072
+/// — the same fold the count fixture's default encoded). The seed
+/// pfns of this file are all < 4096 (the ZONE_DMA span).
 fn seeded_model() -> Model {
-    let mut m = Model::new();
-    m.set_zone_range(ZONE_NORMAL, 0, 0x10000).unwrap();
+    let mut memory = RegionList::new();
+    memory.add(0, 16 << 20).unwrap();
+    let spans = zone_spans(&memory, 0x1000);
+    let arena = PageArena::new(sparse_backing(&memory));
+    let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
+    m.memmap_init(&memory, 0x1000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000).unwrap();
     m
 }
 
 fn seed_o0(model: &mut Model, pfns: impl IntoIterator<Item = u64>) {
     for pfn in pfns {
         model
-            .push_tail(ZONE_NORMAL, 0, MIGRATE_UNMOVABLE as usize, pfn)
+            .oracle_seed_buddy_block(
+                ZONE_DMA,
+                0,
+                MIGRATE_UNMOVABLE as usize,
+                pfn,
+            )
             .unwrap();
-        model.seed_pageblock_mt(pfn, MIGRATE_UNMOVABLE).unwrap();
     }
 }
 
@@ -126,13 +192,17 @@ fn alloc_register_flow() {
         for i in 0..6u64 {
             let pfn = 2000 + 2 * i;
             model
-                .push_tail(ZONE_NORMAL, 1, MIGRATE_UNMOVABLE as usize, pfn)
+                .oracle_seed_buddy_block(
+                    ZONE_DMA,
+                    1,
+                    MIGRATE_UNMOVABLE as usize,
+                    pfn,
+                )
                 .unwrap();
-            model.seed_pageblock_mt(pfn, MIGRATE_UNMOVABLE).unwrap();
         }
         seed_o0(&mut model, 3000..3050u64);
         let mut state = SlubState::new();
-        let zonelist = [ZONE_NORMAL];
+        let zonelist = [ZONE_DMA];
         let mut banner = String::new();
         slub::init_chain::kmem_cache_init(&mut state, &mut model, &zonelist, &order_cfg(), &mut banner)
             .unwrap();

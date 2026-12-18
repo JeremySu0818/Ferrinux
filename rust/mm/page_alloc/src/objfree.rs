@@ -800,7 +800,7 @@ impl<'a> BuddyObjModel<'a> {
     // ------------------------------------------------------------------
 
     /// `page_zone(page)` — the REAL page-state read (flags zonenum).
-    fn page_zone(&self, pfn: u64) -> Result<usize, BuddyObjError> {
+    pub fn page_zone(&self, pfn: u64) -> Result<usize, BuddyObjError> {
         let z = self
             .memmap
             .page(pfn)
@@ -1329,7 +1329,41 @@ impl<'a> BuddyObjModel<'a> {
         }
         self.zones[zone].managed_pages += nr as i64;
         self.totalram_pages += nr;
-        Ok(())
+        // :6556 — `__free_frozen_pages(page, order, FPI_NONE)` (the
+        // F.4d runtime-owner leg: the real buddy free of the freshly
+        // unreserved pages — the pcp commit/drain at order <= 3, the
+        // __free_pages_ok direct path above).
+        self.free_frozen_pages(pfn, order)
+    }
+
+    /// Buddy-membership read over the REAL intrusive walks (the
+    /// PageBuddy analogue): `Ok(true)` when `pfn` is covered by any
+    /// free block — direct head or coalesced interior. The F.1
+    /// initrd-release functional gate asserts EVERY freed page
+    /// becomes discoverable here (AGENTS.md 2026-12-19: functional
+    /// verification inspects actual state, not just emitted bytes).
+    pub fn pfn_in_buddy(
+        &self,
+        pfn: u64,
+    ) -> Result<bool, BuddyObjError> {
+        for z in 0..MAX_NR_ZONES {
+            for o in 0..NR_PAGE_ORDERS {
+                for mt in 0..MIGRATE_TYPES {
+                    let mut found = false;
+                    let nr = 1u64 << o;
+                    self.walk_free_list(z, o, mt, |head| {
+                        if head <= pfn && pfn - head < nr {
+                            found = true;
+                        }
+                        Ok(())
+                    })?;
+                    if found {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// `nr_free_pages()` (mm_inline.h — the global NR_FREE_PAGES
@@ -1391,6 +1425,35 @@ impl<'a> BuddyObjModel<'a> {
         pindex / (MIGRATE_PCPTYPES as usize)
     }
 
+    /// `__free_frozen_pages` (page_alloc.c:2975-3020) — the frozen
+    /// free entry (the caller pre-sets the refcount; the live
+    /// consumer is `free_reserved_pages` :6556). The FPI_NOLOCK
+    /// llist leg is dead (single-threaded boot), pcp_spin_trylock
+    /// always succeeds (no lock in the model).
+    pub fn free_frozen_pages(
+        &mut self,
+        pfn: u64,
+        order: u32,
+    ) -> Result<(), BuddyObjError> {
+        let zone = self.page_zone(pfn)?;
+        if !self.pcp_allowed_order(order) {
+            // :2984-2987 — __free_pages_ok (the prepare is INSIDE —
+            // the single-prepare invariant across both branches).
+            return self.free_pages_ok(pfn, order, FPI_NONE);
+        }
+        // :3036 — the prepare (a false return SKIPS the free in C;
+        // the object's free_pages_prepare fail-louds on the invariant
+        // violations instead — the recorded collider convention).
+        self.free_pages_prepare(pfn, order)?;
+        let mut mt = self.get_pfnblock_migratetype(pfn);
+        if mt >= MIGRATE_PCPTYPES {
+            // :3000-3010 — the isolate branch DEAD (MEMORY_ISOLATION
+            // unset); HIGHATOMIC/CMA free as MOVABLE.
+            mt = MIGRATE_MOVABLE;
+        }
+        self.free_frozen_page_commit(zone, pfn, order, mt)
+    }
+
     /// `free_the_page` (`__free_pages` :5610-5657 fold, the M-B.12c
     /// boot-time reductions) — the runtime free entry for one
     /// single-dropped block. The object-visible single-drop guard: a
@@ -1419,7 +1482,14 @@ impl<'a> BuddyObjModel<'a> {
             // :2988 — the prepare BEFORE the commit (the frozen
             // ordering preserved).
             self.free_pages_prepare(pfn, order)?;
-            let mt = self.get_pfnblock_migratetype(pfn);
+            let mut mt = self.get_pfnblock_migratetype(pfn);
+            if mt >= MIGRATE_PCPTYPES {
+                // The :3000-3009 clamp: the isolate→free_one_page
+                // branch is DEAD (MEMORY_ISOLATION unset — the
+                // is_migrate_isolate idiom above), the HIGHATOMIC/CMA
+                // legs treat the block as MOVABLE.
+                mt = MIGRATE_MOVABLE;
+            }
             self.free_frozen_page_commit(zone, pfn, order, mt)?;
         } else {
             // The order > PAGE_ALLOC_COSTLY_ORDER direct path

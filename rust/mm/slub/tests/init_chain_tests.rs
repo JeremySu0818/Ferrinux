@@ -19,7 +19,12 @@
 //! S_k256_N_2 — the derivation in ic6's comments) + 6 o1 blocks @
 //! 2000, 2002, ..., 2010 (k512_N S1..6).
 
-use buddy::{BuddyAllocModel, MIGRATE_UNMOVABLE, ZONE_NORMAL};
+use buddy::{
+    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
+    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE,
+    ZONE_DMA,
+};
+use memblock::RegionList;
 use slub::boot::{self, EINVAL};
 use slub::cache::{calculate_min_partial, KmemCache, SLAB_CACHE_DMA,
                   SLAB_KMALLOC, SLAB_RECLAIM_ACCOUNT};
@@ -45,9 +50,67 @@ use slub::slab::{
     SLAB_ALLOC_DEFAULT,
 };
 
-/// The host-test buddy instantiation (the M-B.11d-d TEST_CAP pattern).
-const TEST_CAP: usize = 64;
-type Model = BuddyAllocModel<TEST_CAP>;
+/// The host-test buddy instantiation (F.4d: the OBJECT model — the
+/// runtime-owner re-anchor; the fixture is a 16 MiB single-zone (DMA)
+/// layout with real page objects; seeds live below pfn 4096).
+type Model = BuddyObjModel<'static>;
+
+/// Synthetic stable zone-base identity address (the count-fixture
+/// convention — links are address-compared, never dereferenced; the
+/// arena blocks are REAL — leaked-heap sparse).
+const ZONE_BASE: u64 = 0x3000_0000_0000;
+const PMD_ALIGN: u64 = 2 << 20;
+
+/// The sparse host backing (the buddy dump-fixture pattern,
+/// DELIBERATELY duplicated per test file — witness independence).
+fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
+    let max_pfn = memory
+        .iter()
+        .map(|r| (r.base + r.size) >> 12)
+        .max()
+        .unwrap_or(0);
+    let nsec = max_pfn.div_ceil(PAGES_PER_SECTION).max(1);
+    let need = NR_SECTION_ROOTS * 8
+        + (nsec as usize + 4) * SECTION_MAP_SIZE as usize
+        + (nsec as usize) * 64
+        + 65536;
+    let mut backing = vec![0u64; need.div_ceil(8) + PMD_ALIGN as usize / 8];
+    let raw = backing.as_mut_ptr() as u64;
+    let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
+    std::mem::forget(backing);
+    // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
+    // slice and the bump cursor regions are disjoint; base is
+    // 2 MiB-aligned.
+    let roots = unsafe {
+        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
+    };
+    let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
+    let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
+    let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
+        cursor = (cursor + align - 1) & !(align - 1);
+        let a = cursor;
+        cursor += size;
+        a
+    };
+    let mut table = SectionTable::new(roots, memmaps);
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
+    table.sparse_init(memory, &mut alloc).expect("sparse_init");
+    table
+}
+
+/// The fixture zone's list (head-first — the real intrusive walk).
+fn list_pfns(m: &Model, order: usize, mt: usize) -> Vec<u64> {
+    let mut v = Vec::new();
+    m.walk_free_list(ZONE_DMA, order, mt, |pfn| {
+        v.push(pfn);
+        Ok(())
+    })
+    .unwrap();
+    v
+}
+
 
 /// The reference boot `OrderConfig` (as the other test files).
 fn ref_order_cfg() -> OrderConfig {
@@ -60,10 +123,18 @@ fn ref_order_cfg() -> OrderConfig {
     }
 }
 
-/// The seeded model (the c.1 pattern).
+/// The seeded model (the c.1 pattern — F.4d: the object model over a
+/// 16 MiB single-ZONE_DMA layout, max_low = 0x1000; the mobility gate
+/// is FALSE (present 4096 >= PAGEBLOCK_NR_PAGES * MIGRATE_TYPES =
+/// 3072 — the same fold the count fixture's default encoded).
 fn seeded_model() -> Model {
-    let mut m = Model::new();
-    m.set_zone_range(ZONE_NORMAL, 0, 0x10000).unwrap();
+    let mut memory = RegionList::new();
+    memory.add(0, 16 << 20).unwrap();
+    let spans = zone_spans(&memory, 0x1000);
+    let arena = PageArena::new(sparse_backing(&memory));
+    let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
+    m.memmap_init(&memory, 0x1000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000).unwrap();
     m
 }
 
@@ -71,9 +142,13 @@ fn seeded_model() -> Model {
 fn seed_o0(model: &mut Model, pfns: impl IntoIterator<Item = u64>) {
     for pfn in pfns {
         model
-            .push_tail(ZONE_NORMAL, 0, MIGRATE_UNMOVABLE as usize, pfn)
+            .oracle_seed_buddy_block(
+                ZONE_DMA,
+                0,
+                MIGRATE_UNMOVABLE as usize,
+                pfn,
+            )
             .unwrap();
-        model.seed_pageblock_mt(pfn, MIGRATE_UNMOVABLE).unwrap();
     }
 }
 
@@ -85,9 +160,13 @@ fn seed_init_blocks(model: &mut Model) {
     for i in 0..6u64 {
         let pfn = 2000 + 2 * i;
         model
-            .push_tail(ZONE_NORMAL, 1, MIGRATE_UNMOVABLE as usize, pfn)
+            .oracle_seed_buddy_block(
+                ZONE_DMA,
+                1,
+                MIGRATE_UNMOVABLE as usize,
+                pfn,
+            )
             .unwrap();
-        model.seed_pageblock_mt(pfn, MIGRATE_UNMOVABLE).unwrap();
     }
 }
 
@@ -113,7 +192,7 @@ fn run_chain_inner() -> (Box<SlubState>, Box<Model>, String) {
     let mut model = seeded_model();
     seed_init_blocks(&mut model);
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let mut banner = String::new();
     kmem_cache_init(&mut state, &mut model, &zonelist, &ref_order_cfg(), &mut banner)
         .unwrap();
@@ -145,7 +224,7 @@ fn ic1_early_node_alloc() {
     seed_o0(&mut model, [1000u64]);
 
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     // The kmem_cache_node global cache (the geometry — 64/0x20010).
     let kn_id = add_boot_cache(&mut state, "kmem_cache_node", KMEM_CACHE_NODE_SIZE);
     state.kmem_cache_node_id = kn_id;
@@ -177,7 +256,7 @@ fn ic1_early_node_alloc() {
     assert_eq!(lists.total_objects, 64);
 
     // The buddy: the block consumed.
-    assert_eq!(model.len(ZONE_NORMAL, 0, MIGRATE_UNMOVABLE as usize), 0);
+    assert_eq!(list_pfns(&model, 0, MIGRATE_UNMOVABLE as usize).len(), 0);
 }
 
 // ===========================================================================
@@ -191,7 +270,7 @@ fn ic2_init_kmem_cache_nodes() {
     seed_o0(&mut model, [1000u64, 1001]);
 
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let kn_id = add_boot_cache(&mut state, "kmem_cache_node", KMEM_CACHE_NODE_SIZE);
     state.kmem_cache_node_id = kn_id;
     // The kn global sheaf init (the creation-tail counterpart — the
@@ -260,7 +339,7 @@ fn ic3_bootstrap() {
     let mut model = seeded_model();
     seed_o0(&mut model, [1000u64]);
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     // The STATIC cache (the geometry 200 → the stride 256 → 16
     // objects — the kmem_cache shape).
     let a = add_boot_cache(&mut state, "kmem_cache", BOOT_KMEM_CACHE_SIZE);
@@ -345,7 +424,7 @@ fn ic4_desc_zalloc_and_tail() {
     seed_o0(&mut model, [1000u64, 1001]);
 
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     // The kmem_cache global (the geometry 200 → the stride 256).
     let b = add_boot_cache(&mut state, "kmem_cache", BOOT_KMEM_CACHE_SIZE);
     state.kmem_cache_id = b;
@@ -532,8 +611,8 @@ fn ic6_full_chain_slabs() {
     let (state, model, _banner) = run_chain();
 
     // The buddy: both lists drained (9 o0 + 6 o1 consumed).
-    assert_eq!(model.len(ZONE_NORMAL, 0, MIGRATE_UNMOVABLE as usize), 0);
-    assert_eq!(model.len(ZONE_NORMAL, 1, MIGRATE_UNMOVABLE as usize), 0);
+    assert_eq!(list_pfns(&model, 0, MIGRATE_UNMOVABLE as usize).len(), 0);
+    assert_eq!(list_pfns(&model, 1, MIGRATE_UNMOVABLE as usize).len(), 0);
 
     // S_kn1 @ 1000 (the kmem_cache_node cache — id 3 after the
     // re-parent): the inuse 41 (obj0 the early node struct + obj1 the
@@ -796,7 +875,7 @@ fn ic8_zalloc_oom_panic() {
     // create_kmalloc_cache panic (slab_common.c:746-748).
     let mut model = seeded_model();
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     // The kmem_cache global (the geometry only — no blocks to back it).
     let b = add_boot_cache(&mut state, "kmem_cache", BOOT_KMEM_CACHE_SIZE);
     state.kmem_cache_id = b;
@@ -821,7 +900,7 @@ fn ic8_node_init_einval_panic() {
     let mut model = seeded_model();
     seed_o0(&mut model, [1000u64]);
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let b = add_boot_cache(&mut state, "kmem_cache", BOOT_KMEM_CACHE_SIZE);
     state.kmem_cache_id = b;
     let kn = add_boot_cache(&mut state, "kmem_cache_node", KMEM_CACHE_NODE_SIZE);
@@ -845,7 +924,7 @@ fn ic8_sheaf_enomem_surface() {
     let mut model = seeded_model();
     seed_o0(&mut model, [1000u64, 1001, 1002]);
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let b = add_boot_cache(&mut state, "kmem_cache", BOOT_KMEM_CACHE_SIZE);
     state.kmem_cache_id = b;
     let kn = add_boot_cache(&mut state, "kmem_cache_node", KMEM_CACHE_NODE_SIZE);
@@ -892,7 +971,7 @@ fn ic9_sub_units() {
     // the k64 barn slab (1002).
     seed_o0(&mut model, [1000u64, 1001, 1002]);
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let b = add_boot_cache(&mut state, "kmem_cache", BOOT_KMEM_CACHE_SIZE);
     state.kmem_cache_id = b;
     let kn = add_boot_cache(&mut state, "kmem_cache_node", KMEM_CACHE_NODE_SIZE);

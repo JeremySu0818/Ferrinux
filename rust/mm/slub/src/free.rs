@@ -61,7 +61,7 @@
 //!
 //! Every item cites the frozen baseline (v7.3.9 `d88db0afbbce`).
 
-use buddy::BuddyAllocModel;
+use buddy::BuddyObjModel;
 
 use crate::gfp;
 use crate::sheaf::{
@@ -193,9 +193,9 @@ pub fn can_free_to_pcs(state: &SlubState, slab_idx: usize) -> Result<bool, SlabE
 /// == `sheaf_capacity` 0 → the replace → the cache_has_sheaves gate →
 /// None → false (the slow path — faithful). The main RE-READ after the
 /// replace (the replace may swap — the c.2 convention).
-pub fn free_to_pcs<const CAP: usize>(
+pub fn free_to_pcs(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     object: u64,
@@ -273,9 +273,9 @@ pub fn free_to_pcs<const CAP: usize>(
 /// 8. `got_empty:` — the relock (false → `barn_put_empty_sheaf(barn,
 ///    empty)` + NULL — dead single-threaded, recorded);
 ///    `__pcs_install_empty_sheaf(s, pcs, empty, barn)`; return pcs.
-pub fn __pcs_replace_full_main<const CAP: usize>(
+pub fn __pcs_replace_full_main(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     cpu: usize,
@@ -397,9 +397,9 @@ pub fn __pcs_replace_full_main<const CAP: usize>(
 ///
 /// The model: the lock discipline recorded (the batch under the lock —
 /// the model's single-threaded sequence equivalent).
-pub fn __sheaf_flush_main_batch<const CAP: usize>(
+pub fn __sheaf_flush_main_batch(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     cache_id: u32,
 ) -> Result<u32, SlabError> {
     let main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
@@ -442,9 +442,9 @@ pub fn __sheaf_flush_main_batch<const CAP: usize>(
 /// path, out of slice — the M-B.13f.4c line-verified reachability,
 /// recorded). The mechanism modeled (the flush family completeness —
 /// `sheaf_try_flush_main` shares the batch).
-pub fn sheaf_flush_main<const CAP: usize>(
+pub fn sheaf_flush_main(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     cache_id: u32,
 ) -> Result<(), SlabError> {
     loop {
@@ -466,9 +466,9 @@ pub fn sheaf_flush_main<const CAP: usize>(
 /// true`; `remaining = __sheaf_flush_main_batch`; `while (remaining)`.
 /// NOTE: `ret = true` is set BEFORE the batch → the empty main returns
 /// true (the caller's contract — faithful).
-pub fn sheaf_try_flush_main<const CAP: usize>(
+pub fn sheaf_try_flush_main(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     cache_id: u32,
 ) -> Result<bool, SlabError> {
     // The trylock failure branch (return the initial false) — dead
@@ -505,9 +505,9 @@ pub fn sheaf_try_flush_main<const CAP: usize>(
 /// 4. else `__slab_free(s, slab, object, object, 1, addr)` (the
 ///    single-object chain — head = tail = object) + [stat(FREE_SLOWPATH)
 ///    — dead].
-pub fn slab_free<const CAP: usize>(
+pub fn slab_free(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     base_pfn: u64,
@@ -549,9 +549,9 @@ pub fn slab_free<const CAP: usize>(
 ///    mismatched free is a model violation — recorded).]
 /// 3. [trace_kmem_cache_free — dead.]
 /// 4. `slab_free(s, slab, x, _RET_IP_)`.
-pub fn kmem_cache_free<const CAP: usize>(
+pub fn kmem_cache_free(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
     object: u64,
@@ -716,9 +716,9 @@ pub fn __free_to_pcs_batch(
 /// 4. `remote_nr` → `__kmem_cache_free_bulk(s, remote_nr,
 ///    remote_objects)` + [stat(FREE_SLOWPATH) — dead] (the remote
 ///    objects last — the locality comment).
-pub fn free_to_pcs_bulk<const CAP: usize>(
+pub fn free_to_pcs_bulk(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     cache_id: u32,
     p: &mut [u64],
 ) -> Result<(), SlabError> {
@@ -821,9 +821,9 @@ pub fn slab_free_freelist_hook(
 /// geometries only). The code shape modeled faithfully (the hook +
 /// the `__slab_free` merge); the unit-test surface exercises it
 /// directly.
-pub fn slab_free_bulk<const CAP: usize>(
+pub fn slab_free_bulk(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     df: &mut DetachedFreelist,
 ) -> Result<(), SlabError> {
     // [1. the hooks — dead (the `p` array inert — recorded).]
@@ -852,9 +852,9 @@ pub fn slab_free_bulk<const CAP: usize>(
 /// The model: the sheaf branch ≡ the corpus path (every cache post-
 /// init has sheaves — recorded); the non-sheaf branch modeled
 /// faithfully (the `slab_free_bulk` reach note above).
-pub fn kmem_cache_free_bulk<const CAP: usize>(
+pub fn kmem_cache_free_bulk(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     cache_id: u32,
     p: &mut [u64],
 ) -> Result<(), SlabError> {

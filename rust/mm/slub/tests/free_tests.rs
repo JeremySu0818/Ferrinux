@@ -11,7 +11,12 @@
 //! 3949). The buddy interaction uses the seeded host model (the
 //! M-B.11d-d TEST_CAP 64 pattern).
 
-use buddy::{BuddyAllocModel, MIGRATE_UNMOVABLE, ZONE_NORMAL};
+use buddy::{
+    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
+    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE,
+    ZONE_DMA,
+};
+use memblock::RegionList;
 use slub::cache::{
     calculate_min_partial, KmemCache, SLAB_KMALLOC, SLAB_TYPESAFE_BY_RCU,
 };
@@ -34,9 +39,56 @@ use slub::slab::{
     SLAB_ALLOC_DEFAULT,
 };
 
-/// The host-test buddy instantiation (the M-B.11d-d TEST_CAP pattern).
-const TEST_CAP: usize = 64;
-type Model = BuddyAllocModel<TEST_CAP>;
+/// The host-test buddy instantiation (F.4d: the OBJECT model — the
+/// runtime-owner re-anchor; the fixture is a 16 MiB single-zone (DMA)
+/// layout with real page objects; pfns 0..0x1000, the seeds all live
+/// below 4096 (the fixture bound — fail-loud via the arena).
+type Model = BuddyObjModel<'static>;
+
+/// Synthetic stable zone-base identity address (the count-mirror
+/// fixture convention — links are address-compared, never
+/// dereferenced; the arena blocks are REAL — leaked-heap sparse).
+const ZONE_BASE: u64 = 0x3000_0000_0000;
+const PMD_ALIGN: u64 = 2 << 20;
+
+/// The sparse host backing (the buddy dump-fixture pattern,
+/// DELIBERATELY duplicated per test file — witness independence).
+fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
+    let max_pfn = memory
+        .iter()
+        .map(|r| (r.base + r.size) >> 12)
+        .max()
+        .unwrap_or(0);
+    let nsec = max_pfn.div_ceil(PAGES_PER_SECTION).max(1);
+    let need = NR_SECTION_ROOTS * 8
+        + (nsec as usize + 4) * SECTION_MAP_SIZE as usize
+        + (nsec as usize) * 64
+        + 65536;
+    let mut backing = vec![0u64; need.div_ceil(8) + PMD_ALIGN as usize / 8];
+    let raw = backing.as_mut_ptr() as u64;
+    let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
+    std::mem::forget(backing);
+    // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
+    // slice and the bump cursor regions are disjoint; base is
+    // 2 MiB-aligned.
+    let roots = unsafe {
+        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
+    };
+    let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
+    let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
+    let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
+        cursor = (cursor + align - 1) & !(align - 1);
+        let a = cursor;
+        cursor += size;
+        a
+    };
+    let mut table = SectionTable::new(roots, memmaps);
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
+    table.sparse_init(memory, &mut alloc).expect("sparse_init");
+    table
+}
 
 /// The exact (order, objects) pack (the c.1 pin pattern).
 fn oo(order: u32, objects: u32) -> KmemCacheOrderObjects {
@@ -71,26 +123,35 @@ fn test_cache(
     c
 }
 
-/// The seeded model (the c.1 pattern).
+/// The seeded model (the c.1 pattern — F.4d: the object model over a
+/// 16 MiB single-ZONE_DMA layout, max_low = 0x1000; the mobility gate
+/// is FALSE (present 4096 >= PAGEBLOCK_NR_PAGES * MIGRATE_TYPES =
+/// 3072 — the same fold the count fixture's default encoded).
 fn seeded_model() -> Model {
-    let mut m = Model::new();
-    m.set_zone_range(ZONE_NORMAL, 0, 0x10000).unwrap();
+    let mut memory = RegionList::new();
+    memory.add(0, 16 << 20).unwrap();
+    let spans = zone_spans(&memory, 0x1000);
+    let arena = PageArena::new(sparse_backing(&memory));
+    let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
+    m.memmap_init(&memory, 0x1000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000).unwrap();
     m
 }
 
-/// Seed n o0 blocks (Normal, mt 0) at the base pfn.
+/// Seed n o0 blocks (the fixture zone, mt UNMOVABLE) at the base pfn
+/// (the object `oracle_seed_buddy_block` — the harness
+/// apply_initial_lists: set_buddy_order + tail insert + accounting +
+/// the pageblock-map coherence write — no separate seed_pageblock_mt
+/// leg).
 fn seed_blocks(model: &mut Model, base: u64, n: usize) {
     for i in 0..n {
         model
-            .push_tail(
-                ZONE_NORMAL,
+            .oracle_seed_buddy_block(
+                ZONE_DMA,
                 0,
                 MIGRATE_UNMOVABLE as usize,
                 base + i as u64,
             )
-            .unwrap();
-        model
-            .seed_pageblock_mt(base + i as u64, MIGRATE_UNMOVABLE)
             .unwrap();
     }
 }
@@ -171,7 +232,7 @@ fn sf1_free_to_pcs_push() {
     let mut model = seeded_model();
     seed_blocks(&mut model, 900, 1);
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
     let main = setup_main(&mut state, a);
 
@@ -267,7 +328,7 @@ fn sf1_free_to_pcs_push() {
 fn sf2_install_empty_sheaf() {
     let mut model = seeded_model();
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
     state.barns[a as usize].allocated = true;
 
@@ -337,7 +398,7 @@ fn sf3_replace_full_main() {
     let mut model = seeded_model();
     seed_blocks(&mut model, 900, 3);
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let (a, b) = setup_ab(&mut state, &mut model, &zonelist);
 
     // Gate 1: capacity 0 → None.
@@ -493,7 +554,7 @@ fn sf4_slab_free_and_entry() {
     let mut model = seeded_model();
     seed_blocks(&mut model, 910, 1);
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let (a, b) = setup_ab(&mut state, &mut model, &zonelist);
     let main = setup_main(&mut state, a);
 
@@ -593,7 +654,7 @@ fn sf5_flush_family() {
     let mut model = seeded_model();
     seed_blocks(&mut model, 930, 1);
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
 
     // The capacity 40 (the test manipulation — the batch-32 exercise;
@@ -700,7 +761,7 @@ fn sf5_flush_family() {
 fn sf6_replace_full_try_flush() {
     let mut model = seeded_model();
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
 
     // Seed ONE block for A's slab — the charging (the B new_slab)
@@ -825,7 +886,7 @@ fn sf7_bulk_free_family() {
     seed_blocks(&mut model, 920, 1);
     seed_blocks(&mut model, 922, 1);
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let (a, b) = setup_ab(&mut state, &mut model, &zonelist);
     let main = setup_main(&mut state, a);
 
@@ -919,7 +980,7 @@ fn sf8_bulk_alloc_family() {
     let mut model = seeded_model();
     seed_blocks(&mut model, 921, 1);
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let (a, b) = setup_ab(&mut state, &mut model, &zonelist);
     let main = setup_main(&mut state, a);
 
@@ -988,7 +1049,7 @@ fn sf9_ksize_surface() {
     seed_blocks(&mut model, 930, 1);
     seed_blocks(&mut model, 931, 1);
     let mut state = SlubState::new();
-    let zonelist = [ZONE_NORMAL];
+    let zonelist = [ZONE_DMA];
     let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
 
     // The RCU cache (the relocated freeptr: stride 72 = 64 + 8;

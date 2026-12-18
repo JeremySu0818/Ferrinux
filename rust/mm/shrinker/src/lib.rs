@@ -233,9 +233,9 @@ pub enum ShrinkerRegisterError {
 /// Ok(None) = the C's NULL return (the caller's pr_err leg); the
 /// :743-746 `kfree(shrinker)` leg LEAKS in the model (the recorded
 /// gap).
-pub fn shrinker_alloc<const CAP: usize>(
+pub fn shrinker_alloc(
     state: &mut SlubState,
-    model: &mut buddy::BuddyAllocModel<CAP>,
+    model: &mut buddy::BuddyObjModel<'_>,
     zonelist: &[usize],
     flags: u32,
 ) -> Result<Option<Shrinker>, SlabError> {

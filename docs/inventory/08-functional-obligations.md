@@ -26,7 +26,7 @@ the 2026-12-19 policy these are UNIMPLEMENTED functionality).
 | M-B.5c/7 memblock (rust/mm/memblock) | F (subset) | RegionList add/remove/merge/find_in_range/alloc_range/phys_free + oracle | **ALLOCATOR INTEGRATION**: real consumers; initrd release must actually mutate reserved + hand pages to buddy (F.1 below); the `Memory:`/free figures must be read off live state |
 | M-B.8 reservation flows | F+integrated | probe-verified + oracle | — |
 | M-B.9/10 zone totals + zonelist echo | P | memblock-derived numbers, real ordering | real struct page/zone objects + a live allocator consuming zones (F.3) |
-| M-B.11/12 buddy boot free + runtime alloc/free core (rust/mm/page_alloc) | F+integrated (model state) | real PFN free-list transitions, pcp path, conservation gates, oracle corpus | F.3a OBJECT core + F.4a-c FULL object alloc/RUNTIME pcp free LANDED (object oracle dump leg OBJ-DIFF-PASS 260 — this file's F.4 entry); remaining: F.4d payload runtime-owner flip (in progress) + ALL future consumers; initrd pages enter buddy via the real free path (F.1, object leg completed in F.4d) |
+| M-B.11/12 buddy boot free + runtime alloc/free core (rust/mm/page_alloc) | F+integrated (model state) | real PFN free-list transitions, pcp path, conservation gates, oracle corpus | F.3a OBJECT core + F.4a-d FULL alloc/free surface as the SOLE payload runtime owner LANDED (object oracle dump legs OBJ-DIFF-PASS 260 + slub-init DIFF-PASS 1670 — this file's F.4 entry); remaining: ALL future consumers; initrd pages enter buddy via the real free path (F.1 — F.4d frozen-free leg) |
 | M-B.13b/13e SLUB (rust/mm/slub) | F+integrated (boot init chain — mb13e runs the REAL kmem_cache_init over the seeded buddy at the golden position; consumer-less) | oracle-verified alloc/free/new_slab + the 13e boot matrix | real consumers serving through the caches (F.4) |
 | M-B.21 xarray / M-B.22 vmap_area libs | F (library, unintegrated) | oracle differential | integration when consumers land |
 | M-B.14 cache windows (dentry/inode) | F+integrated | REAL memblock_alloc HASH_EARLY at the C position + verbatim sizing | later hash consumers (F.12 inet tables) |
@@ -393,17 +393,29 @@ initialization; sequencing does not follow golden line order.
   the real PageBuddy guard and real CHECK_AT_PREP reset), pinned
   byte-exact against the C oracle by the NEW object dump leg (260
   lines, OBJ-DIFF-PASS) while the count-model leg remains as the
-  historical triangle witness. **F.4d OUTSTANDING (in progress)**:
-  the payload runtime-owner FLIP — every MB11_ALLOC_MODEL consumer
-  (mb13e/mb16/mb16c/mb19b/mb23a/mb45f/mb12-exercise/meminfo) re-
-  anchored onto the resident MB11_OBJ_MODEL; the count model's D21
-  runtime-owner role RETIRES entirely (handoff walk deleted, keyring
-  dual-bookkeeping collapses to the single real transition, meminfo
-  consumes the object NR_FREE_PAGES stat + Σ-listed==stat gate — the
-  gate contract MIGRATES with recorded rationale, never weakened);
-  the slub/vmalloc/shrinker libs switch supplier parameters to
-  BuddyObjModel + their host fixtures to real-object layouts; the
-  slub-init oracle dump leg re-earned; own image + matrix gate.
+  historical triangle witness. **F.4d LANDED 2026-12-19** (the
+  runtime-owner FLIP, image 12d2e51168f7…, matrix f4-d 20/20,
+  evidence docs/evidence/f4d-runtime-flip-20261219/): the
+  MB11_ALLOC_MODEL static RETIRED from the payload entirely — the
+  buddy OBJECT model is the SOLE runtime owner: objfree gained the
+  :3000-3010 mt clamp, the pub free_frozen_pages entry (:2975-3020)
+  and the FULL free_reserved_pages body (the __free_frozen_pages
+  :6556 leg — the initrd pages now enter the buddy through the real
+  pcp/drain machine), pfn_in_buddy (walk containment over the REAL
+  intrusive lists); the slub/vmalloc/shrinker libs + 7 host fixtures
+  run on `&mut BuddyObjModel` (the slub-init oracle leg RE-EARNED:
+  DIFF-PASS 1670 — the REAL kmem_cache_init over the OBJECT buddy
+  reproduces C byte-exactly); the keyring dual-bookkeeping collapsed
+  to the single real transition with object-state gates; the meminfo
+  gate contract MIGRATED with recorded rationale, never weakened
+  (totalram boot-fold identity vs the live memblock view +
+  nr_free<=totalram + the NEW Σ-listed==stat gate; printed nr_free =
+  the object NR_FREE_PAGES stat — C's true read); +6 frozen-free
+  host cells pinning the C drain semantics (free_pcppages_bulk
+  re-reads the map :1525 — the commit clamp steers only the PCP
+  list; memmap-init MOVABLE pageblock default). The count model
+  stays the oracle-triangle witness (host tests only). The F.4 era
+  is COMPLETE (a-d).
 - **F.5 — initcall engine + linker-section table** (rust/kernel/
   init): real do_initcalls() levels; silent slots genuinely run their
   (short) functions; announcement windows are progressively replaced

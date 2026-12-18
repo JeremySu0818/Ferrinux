@@ -29,6 +29,9 @@ workqueue = { path = "../../kernel/workqueue" }
 xarray = { path = "../../lib/xarray" }
 
 [dev-dependencies]
+# F.4d: the buddy object-model host fixtures (RegionList +
+# the sparse backing) for the re-anchored buddy fixtures.
+memblock = { path = "../memblock" }
 # The layout tests reference the embedded primitive types directly.
 list = { path = "../../lib/list" }
 llist = { path = "../../lib/llist" }

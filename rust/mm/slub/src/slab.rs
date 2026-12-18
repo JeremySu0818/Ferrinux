@@ -13,7 +13,7 @@
 //!
 //! Every item cites the frozen baseline (v7.3.9 `d88db0afbbce`).
 
-use buddy::{AllocError, BuddyAllocModel};
+use buddy::{BuddyObjError, BuddyObjModel};
 
 use crate::cache::{KmemCache, SLAB_RECLAIM_ACCOUNT};
 use crate::geometry::{KmemCacheOrderObjects, PAGE_SHIFT, PAGE_SIZE};
@@ -78,7 +78,7 @@ pub const fn alloc_flags_allow_spinning(alloc_flags: u32) -> bool {
 pub enum SlabError {
     /// A buddy-model error passthrough (`get_page_from_freelist` /
     /// `free_page` — the model's internal invariants).
-    Buddy(AllocError),
+    Buddy(BuddyObjError),
     /// The side table reached [`SLAB_CAP`].
     SlabTableOverflow,
     /// The cache registry reached [`CACHE_CAP`].
@@ -171,8 +171,8 @@ pub enum SlabError {
     ZallocOom,
 }
 
-impl From<AllocError> for SlabError {
-    fn from(e: AllocError) -> Self {
+impl From<BuddyObjError> for SlabError {
+    fn from(e: BuddyObjError) -> Self {
         SlabError::Buddy(e)
     }
 }
@@ -939,8 +939,8 @@ pub struct SlabAlloc {
 /// outcome-equivalent, recorded). The `__SetPageSlab`/`page_slab`/
 /// pfmemalloc page-metadata steps → the caller's side-table entry
 /// (`allocate_slab`); pfmemalloc false (recorded).
-pub fn alloc_slab_page<const CAP: usize>(
-    model: &mut BuddyAllocModel<CAP>,
+pub fn alloc_slab_page(
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     flags: u32,
     node: i32,
@@ -993,8 +993,8 @@ pub fn alloc_slab_page<const CAP: usize>(
 /// used) or None (the allocation failed — the caller's min-order
 /// fallback is already inside; None = both attempts exhausted).
 #[allow(clippy::too_many_arguments)]
-pub fn allocate_slab<const CAP: usize>(
-    model: &mut BuddyAllocModel<CAP>,
+pub fn allocate_slab(
+    model: &mut BuddyObjModel<'_>,
     table: &mut SlabTable,
     vmstat: &mut SlabVmstat,
     cache_id: u32,
@@ -1138,8 +1138,8 @@ pub fn alloc_from_new_slab(
 /// recorded) + the vmstat unaccount + the buddy `free_page` (the
 /// W-convention `lru_marked = false` — the slab page was never on the
 /// LRU; the M-B.11d-b recorded payload convention).
-pub fn free_slab<const CAP: usize>(
-    model: &mut BuddyAllocModel<CAP>,
+pub fn free_slab(
+    model: &mut BuddyObjModel<'_>,
     table: &mut SlabTable,
     vmstat: &mut SlabVmstat,
     s: &KmemCache,
@@ -1157,7 +1157,7 @@ pub fn free_slab<const CAP: usize>(
     vmstat.unaccount(s, order);
 
     // free_frozen_pages → the model's free_page (the W convention).
-    model.free_page(base_pfn, order, false)?;
+    model.free_page(base_pfn, order)?;
 
     // The side-table entry clear (the tombstone).
     table.remove(idx)?;

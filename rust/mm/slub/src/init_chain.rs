@@ -91,7 +91,7 @@
 //!
 //! Every item cites the frozen baseline.
 
-use buddy::BuddyAllocModel;
+use buddy::BuddyObjModel;
 use core::fmt::Write;
 
 use crate::boot::{self, EINVAL};
@@ -204,9 +204,9 @@ pub const ENOMEM: i32 = 12;
 /// :8649 — the outcome-equivalent halt — recorded). Err
 /// [`SlabError::ZallocOom`] signals the NULL; the invariant-violation
 /// Errs propagate (the fail-loud discipline — recorded).
-pub fn desc_zalloc<const CAP: usize>(
+pub fn desc_zalloc(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
 ) -> Result<u32, SlabError> {
     // The kmem_cache global (fail-loud: CACHE_NONE → the baseline's
@@ -284,9 +284,9 @@ pub fn desc_zalloc<const CAP: usize>(
 /// (slab_common.c:734-736) / `create_kmalloc_cache`'s panic — the
 /// faithful-errno Errs → [`panic_creation`]; the invariant-violation
 /// Errs → propagate (the fail-loud discipline — recorded).
-pub fn do_kmem_cache_create_tail<const CAP: usize>(
+pub fn do_kmem_cache_create_tail(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
 ) -> Result<(), SlabError> {
@@ -348,9 +348,9 @@ pub fn do_kmem_cache_create_tail<const CAP: usize>(
 /// NULL — the slice discipline: the Err = the model violation —
 /// fail-loud; the None = the baseline NULL — the false collapse —
 /// recorded).
-pub fn init_kmem_cache_nodes<const CAP: usize>(
+pub fn init_kmem_cache_nodes(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
 ) -> Result<bool, SlabError> {
@@ -458,9 +458,9 @@ pub fn init_kmem_cache_nodes<const CAP: usize>(
 ///    the nr_partial++; "No locks need to be taken here as it has just
 ///    been initialized and there is no concurrent access" — :7891-7893
 ///    — the single-threaded ≡).
-pub fn early_kmem_cache_node_alloc<const CAP: usize>(
+pub fn early_kmem_cache_node_alloc(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     node: i32,
 ) -> Result<(), SlabError> {
@@ -556,9 +556,9 @@ pub fn early_kmem_cache_node_alloc<const CAP: usize>(
 ///    recorded).
 ///
 /// Returns the new descriptor's cache id (the baseline's `s` pointer).
-pub fn bootstrap<const CAP: usize>(
+pub fn bootstrap(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     static_id: u32,
 ) -> Result<u32, SlabError> {
@@ -668,9 +668,9 @@ fn panic_or_propagate(
 /// 4. `s->refcount = 1` (:753 — OUT OF SLICE: the merge/lifetime
 ///    counter — recorded — the same discipline as create_boot_cache's
 ///    refcount -1).
-pub fn create_kmalloc_cache<const CAP: usize>(
+pub fn create_kmalloc_cache(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     order_cfg: &OrderConfig,
     ty: KmallocCacheType,
@@ -724,9 +724,9 @@ pub fn create_kmalloc_cache<const CAP: usize>(
 /// 4. `if (idx != aligned_idx) kmalloc_caches[type][idx] =
 ///    kmalloc_caches[type][aligned_idx]` (:1027-1028 — the alias copy —
 ///    DEAD: idx == aligned_idx — recorded).
-pub fn new_kmalloc_cache<const CAP: usize>(
+pub fn new_kmalloc_cache(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     order_cfg: &OrderConfig,
     ty: KmallocCacheType,
@@ -758,9 +758,9 @@ pub fn new_kmalloc_cache<const CAP: usize>(
 /// 3. `slab_state = UP` (:1059-1060 — "Kmalloc array is now usable").
 /// 4. [CONFIG_SLAB_BUCKETS (:1062-1065): unset — the kmalloc_buckets
 ///    cache NOT created — recorded.]
-pub fn create_kmalloc_caches<const CAP: usize>(
+pub fn create_kmalloc_caches(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     order_cfg: &OrderConfig,
 ) -> Result<(), SlabError> {
@@ -810,9 +810,9 @@ pub fn create_kmalloc_caches<const CAP: usize>(
 ///    same outcome — recorded; the Err propagation: the model-violation
 ///    Errs — the slice fail-loud discipline — recorded).
 /// 7. `s->sheaf_capacity = capacity` (:8716).
-pub fn bootstrap_cache_sheaves<const CAP: usize>(
+pub fn bootstrap_cache_sheaves(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     cache_id: u32,
 ) -> Result<(), SlabError> {
@@ -889,9 +889,9 @@ pub fn bootstrap_cache_sheaves<const CAP: usize>(
 /// when caches are aliased"). The idx 0 slot: never created (the
 /// creation loop starts at 1 — slab_common.c:1045-1052) → NULL → skip
 /// (recorded). The type-major order = [`kmalloc::ALL_KMALLOC_TYPES`].
-pub fn bootstrap_kmalloc_sheaves<const CAP: usize>(
+pub fn bootstrap_kmalloc_sheaves(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
 ) -> Result<(), SlabError> {
     for ty in kmalloc::ALL_KMALLOC_TYPES {
@@ -955,9 +955,9 @@ pub fn bootstrap_kmalloc_sheaves<const CAP: usize>(
 ///     model: [`init::write_slub_banner`] to `w`; the inputs:
 ///     `cache_line_size()` 64, `slub_min_order` 0, `slub_max_order` 3,
 ///     `slub_min_objects` 0, `nr_cpu_ids` 4, `nr_node_ids` 1).
-pub fn kmem_cache_init<const CAP: usize, W: Write>(
+pub fn kmem_cache_init<W: Write>(
     state: &mut SlubState,
-    model: &mut BuddyAllocModel<CAP>,
+    model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
     order_cfg: &OrderConfig,
     w: &mut W,
