@@ -3188,6 +3188,58 @@
     acpi_os_initialize interface strings — exact literals). Derive
     from baseline source, split any host-variant legs, implement +
     extend checker [4] anchors.
+     **M-B.35 (the device-probe window) LANDED 2026-12-18**: golden
+     L162-L164/L170-L175 emitted by mb35_device_probe_window
+     (flag-gated, after mb34, golden order; 9 lines). ACPI walk
+     refactored into shared acpi_rsdp/acpi_root/acpi_find_table;
+     RUNTIME MCFG walk -> ECAM print pair with pci_mmconfig_alloc's
+     res = addr + PCI_MMCFG_BUS_OFFSET(bus) (bus<<20, pci_x86.h:193
+     - 1 MiB/bus; FIRST DRAFT used 256MiB/bus -> wrong res_end ->
+     the fail-loud e820-coverage sentinel self-caught it in smoke,
+     fixed + re-verified); %pR = hash010llx (mem_spec width-10);
+     the E820-check leg gated on dmi_bios_year()<2016 via a REAL
+     SMBIOS "_SM_" scan (F-segment anchor + header checksum +
+     type-0 string #3 year, absent -> -1) + e820 RESERVED(2)
+     coverage of [res_start,res_end] over the zeropage table; L164 =
+     the REAL pci_check_type1 port probe (new inl; CF8 readback +
+     sanity dword; dword ports proven by the reference boot);
+     kprobes OPTPROBES once-print; HugeTLB pair = string_get_size_2
+     mirror ("2.00 MiB", rounding[500,50,5]) + vmemmap 512*64-4096
+     = 28 KiB (sizeof(struct page)=64,
+     HUGETLB_VMEMMAP_RESERVE_SIZE=4096); _OSI triple from osi.c
+     static table order. B-35-1 tokens pci=/hugepages/osi=/memmap= +
+     MCFG/DMI/e820/conf1/composed-firmware gates. B-35-2
+     documented: L165-169 the five mtrr: lines = smp_changes_mask
+     per-AP MSR comparisons (generic.c:727-745) - cross-CPU,
+     single-context payload cannot; joins the MSR-probe/tsc deferred
+     family. checker [4] 7->16 anchors. Boot matrix x8 (image
+     e8f14f83) **20/20 DIFF-PASS**; workspace green (73), clippy
+     baseline 8. Design S16. Evidence docs/evidence/
+     mb35-device-probe-20261218/. NEXT: **M-B.36 = the post-AML-
+     tables window** (28 lines after end anchor "ACPI: 1 ACPI AML
+     tables" - verified: 27/28 byte-STABLE across all four goldens;
+     the memory-size-dependent lines are the q35 host-bridge _CRS
+     legs, one per golden: 32-bit window start =
+     round_up(ram_below_4g, 128MiB) [0x10000000/0x20000000/
+     0x80000000] ending 0xafffffff, 64-bit prefetch window a fixed
+     32G span above the top of RAM [0x100000000/0x180000000 ...] -
+     derive both at runtime from the e820 map/QEMU formula). Plan:
+     build the MINIMAL AML NAMESPACE PARSER (DSDT preamble/
+     namestring/scope/device/_HID/_CRS static-descriptor decode -
+     the infrastructure the whole ACPI device model needs) + FADT
+     walk + GPE enable count; deterministic first: L178 Interpreter
+     enabled (acpi_enable_subsystem), L180 Using IOAPIC
+     (acpi_irq_model via MADT), L181/182 the two host-bridge-usage
+     prints, L183 Enabled 2 GPEs (FADT GPE0 block), L184 PCI Root
+     Bridge [PCI0] (DSDT namespace PNP0A08) + the 6 root bus
+     resource lines; then the pci_bus device-probe lines (REAL ECAM/
+     conf1 config reads, BAR sizing) as the next unit; the four
+     _OSC-evaluation lines (platform mask [002a7eee], acpi
+     PNP0A08:00 supports/does-not-support/now-controls + OS native
+     features) need AML METHOD EXECUTION - derive an interpreter-
+     subset plan vs a documented deferral (never hardcoded) during
+     the milestone. Extend the checker with a NEW SECTION [5] over
+     this window (end anchor TBD from the stable segment).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

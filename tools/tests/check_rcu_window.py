@@ -215,16 +215,17 @@ def main():
                 log(f"[2] all {len(seq)} window messages byte-identical "
                     f"(tab bytes included)")
 
-    # [4] the post-Memory initcalls window (M-B.34; design §15). The
-    # golden side: messages after "Memory:" up to the end anchor
-    # "ACPI: 1 ACPI AML tables" (inclusive window end, exclusive
-    # slice), assembled by the 7 content anchors (the deferred
-    # wall-clock lines — "PM: RTC time:" + the "audit: type=2000"
-    # timestamp line — are NOT anchored, mirroring the mid-window
-    # deferral handling). The replacement side: ALL protocol messages
-    # after "Memory:" (the replacement emits nothing past the modeled
-    # sequence today — this is the strict current-state invariant, to
-    # be extended as later windows land).
+    # [4] the post-Memory initcalls window (M-B.34/M-B.35; design
+    # §15/§16). The golden side: messages after "Memory:" up to the
+    # end anchor "ACPI: 1 ACPI AML tables" (inclusive window end,
+    # exclusive slice), assembled by the content anchors (the
+    # 7 M-B.34 lines + the 9 M-B.35 device-probe lines; the deferred
+    # lines — "PM: RTC time:", the "audit: type=2000" timestamp line
+    # and the five mtrr: cross-CPU-MSR lines — are NOT anchored). The
+    # replacement side: ALL protocol messages after "Memory:" (the
+    # replacement emits nothing past the modeled sequence today —
+    # this is the strict current-state invariant, to be extended as
+    # later windows land).
     if bounds["golden"] is not None and bounds["replacement"] is not None:
         g2_end = find_unique(golden, b"ACPI: 1 ACPI AML tables")
         if len(g2_end) != 1 or g2_end[0] <= bounds["golden"][1]:
@@ -250,6 +251,12 @@ def main():
                 (b"audit: initializing netlink subsys ", 1),
                 (b"thermal_sys: Registered thermal governor ", 1),
                 (b"cpuidle: using governor ", 1),
+                (b"PCI: ECAM [mem 0xb0000000-0xbfffffff] (base", 1),
+                (b"PCI: ECAM [mem 0xb0000000-0xbfffffff] reserved as E820", 1),
+                (b"PCI: Using configuration type 1 for base access", 1),
+                (b"kprobes: kprobe jump-optimization is enabled", 1),
+                (b"HugeTLB: registered ", 2),
+                (b"ACPI: Added _OSI(Module Device)", 3),
             ]
             seq2 = []
             last2 = -1

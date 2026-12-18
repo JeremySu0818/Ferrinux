@@ -4330,9 +4330,10 @@ fn pad(co: &mut ConsoleOut, n: usize) {
 /// (num_possible_cpus == enabled == present == online at this pin,
 /// num_possible_nodes). All walk failures and the B-33-1 drift
 /// states are fail-loud (panic_model_smpbringup).
-fn acpi_topology() -> (usize, usize) {
-    // --- The RSDP (acpi_find_root_pointer mirror; legacy BIOS boot:
-    // no acpi_rsdp= (KEXEC-gated anyway), no EFI system table).
+/// The legacy RSDP (acpi_find_root_pointer mirror, tbxfroot.c; legacy
+/// BIOS boot: no acpi_rsdp= (KEXEC-gated anyway), no EFI system
+/// table). Returns the physical address; fail loud when absent.
+fn acpi_rsdp() -> usize {
     let mut rsdp = 0usize;
     let ebda = (unsafe { rd16(0x40E) } as usize) << 4; // ACPI_EBDA_PTR_LOCATION
     if ebda > 0x400 && ebda < 0xA0000 {
@@ -4346,10 +4347,21 @@ fn acpi_topology() -> (usize, usize) {
     if rsdp == 0 {
         panic_model_smpbringup();
     }
+    rsdp
+}
 
-    // --- The root table: revision >= 2 → XSDT (64-bit entries) else
-    // RSDT (acpi_table_rsdp layout, actbl.h; the checksum of a table
-    // over its header.length — acpi_tb_verify_checksum).
+/// The RSDT/XSDT root table (acpi_table_rsdp layout, actbl.h; the
+/// checksum over header.length — acpi_tb_verify_checksum).
+struct AcpiRoot {
+    addr: usize,
+    wide: bool,
+    len: usize,
+}
+
+fn acpi_root() -> AcpiRoot {
+    // --- The root table: revision >= 2 -> XSDT (64-bit entries) else
+    // RSDT.
+    let rsdp = acpi_rsdp();
     let rev = unsafe { rd8(rsdp + 15) };
     let rsdt = unsafe { rd32(rsdp + 16) } as usize;
     let xsdt = unsafe { rd64(rsdp + 24) } as usize;
@@ -4362,31 +4374,43 @@ fn acpi_topology() -> (usize, usize) {
     if rlen < 36 || acpi_checksum(root, rlen) != 0 {
         panic_model_smpbringup();
     }
+    AcpiRoot {
+        addr: root,
+        wide,
+        len: rlen,
+    }
+}
 
-    // --- Locate the MADT (required) + the SRAT (optional).
-    let mut madt = 0usize;
-    let mut srat = 0usize;
-    let step = if wide { 8 } else { 4 };
-    let mut e = root + 36;
-    while e + step <= root + rlen {
-        let tp = if wide {
+/// One root-table entry lookup by signature; 0 when absent
+/// (acpi_table_parse leg).
+fn acpi_find_table(root: &AcpiRoot, sig: &[u8; 4]) -> usize {
+    let step = if root.wide { 8 } else { 4 };
+    let mut e = root.addr + 36;
+    while e + step <= root.addr + root.len {
+        let tp = if root.wide {
             (unsafe { rd64(e) }) as usize
         } else {
             (unsafe { rd32(e) }) as usize
         };
         if tp != 0 {
-            let mut sig = [0u8; 4];
-            for (k, slot) in sig.iter_mut().enumerate() {
+            let mut t = [0u8; 4];
+            for (k, slot) in t.iter_mut().enumerate() {
                 *slot = unsafe { rd8(tp + k) };
             }
-            if sig == *b"APIC" {
-                madt = tp;
-            } else if sig == *b"SRAT" {
-                srat = tp;
+            if &t == sig {
+                return tp;
             }
         }
         e += step;
     }
+    0
+}
+
+fn acpi_topology() -> (usize, usize) {
+    let root = acpi_root();
+    // --- Locate the MADT (required) + the SRAT (optional).
+    let madt = acpi_find_table(&root, b"APIC");
+    let srat = acpi_find_table(&root, b"SRAT");
     if madt == 0 {
         panic_model_smpbringup();
     }
@@ -4805,6 +4829,469 @@ fn mb34_post_memory_window(zp: usize) {
     if ncpus != 4 || nnodes != 1 || psize != 2048 || fhash != 1024 {
         panic_model_postmemory_window();
     }
+}
+
+/// M-B.35 boundary sentinel (design §16 B-35-1 — the PCI/MCFG/conf1/
+/// hugetlb/osi state machine is pinned to this firmware + build
+/// regime: no MCFG table (the kernel runs without ECAM → the golden
+/// ECAM lines could not appear), a multi-entry MCFG, ECAM space NOT
+/// covered by a RESERVED e820 entry with a pre-2016 DMI BIOS year
+/// (the kernel disables mmconfig), a failing conf1 probe (the type-2
+/// leg would print differently), a >= 2016 DMI BIOS year (the kernel
+/// skips the E820-check print), the `pci=`/`hugepages`/`osi=`/
+/// `memmap=` boot tokens, or the composed ECAM state drifting from
+/// the pinned VM's firmware. All OUT OF MODEL; never emitted on the
+/// golden path).
+fn panic_model_device_probe() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: device-probe window out of model");
+    });
+    halt_forever()
+}
+
+unsafe fn inl(port: u16) -> u32 {
+    // DWORD port access (the serial size==1 caveat is device-specific;
+    // dword CF8/CFFC is proven by the REFERENCE boot itself:
+    // pci_check_type1 does inl(0xCF8) and pci_direct_conf1's ->read
+    // dword path did inl(0xCFC) on this exact VM — golden
+    // "Using configuration type 1" witnesses it). Named-register
+    // pattern per outb's note.
+    let v: u32;
+    asm!(
+        "in eax, dx",
+        in("dx") port,
+        out("eax") v,
+        options(nostack, preserves_flags),
+    );
+    v
+}
+
+/// dmi_get_bios_year (drivers/firmware/dmi_scan.c:405-414 via
+/// dmi_matches + dmi_system_year): the SMBIOS 32-bit entry point
+/// anchor "_SM_" in [0xF0000, 0x100000) step 16 (dmi_smbios3_present/
+/// dmi_present scan windows), header checksum over hdr_len, then the
+/// type-0 (BIOS Information) table's string #3 "MM/DD/YYYY" release
+/// date. -1 when absent (dmi_get_bios_year's -1 leg — which is
+/// < 2016, mirroring mmconfig-shared.c's condition exactly).
+fn dmi_bios_year() -> i64 {
+    // The SMBIOS anchor scan (dmi_present, dmi_scan.c:~465-500:
+    // 16-byte steps through the F-segment windows).
+    let mut ep = 0usize;
+    let mut base = 0xF0000usize;
+    while base < 0x100000 {
+        let mut sig = [0u8; 4];
+        for (k, slot) in sig.iter_mut().enumerate() {
+            *slot = unsafe { rd8(base + k) };
+        }
+        if &sig == b"_SM_" {
+            let hdr_len = unsafe { rd8(base + 5) } as usize;
+            let mut sum = 0u8;
+            for k in 0..hdr_len {
+                sum = sum.wrapping_add(unsafe { rd8(base + k) });
+            }
+            if sum == 0 {
+                ep = base;
+                break;
+            }
+        }
+        base += 16;
+    }
+    if ep == 0 {
+        return -1; // dmi_get_bios_year's !dmi_available leg
+    }
+    let table_addr = unsafe { rd32(ep + 16) } as usize; // 32-bit EP: table_address
+    let table_len = unsafe { rd16(ep + 22) } as usize; // image length (bound)
+    let mut cur = table_addr;
+    let mut scanned = 0usize;
+    while scanned < table_len.min(0x10000) {
+        let dtype = unsafe { rd8(cur) };
+        let dlen = unsafe { rd8(cur + 1) } as usize;
+        if dlen < 4 {
+            return -1; // malformed (dmi_walk's pr_err leg)
+        }
+        if dtype == 0 {
+            // BIOS Information: release-date = string #3 (offset 0x08).
+            let sidx = unsafe { rd8(cur + 8) };
+            if sidx == 0 {
+                return -1;
+            }
+            // Strings follow the formatted area: string #n = the
+            // (n-1)-th NUL-terminated string after cur + dlen.
+            let mut sp = cur + dlen;
+            let mut n = 1u8;
+            while n < sidx {
+                if unsafe { rd8(sp) } == 0 {
+                    return -1; // string area truncated
+                }
+                while unsafe { rd8(sp) } != 0 {
+                    sp += 1;
+                }
+                sp += 1;
+                n += 1;
+            }
+            // Read the string, take the trailing 4 digits.
+            let mut digits = [0u8; 32];
+            let mut nd = 0usize;
+            while nd < 32 {
+                let c = unsafe { rd8(sp + nd) };
+                if c == 0 {
+                    break;
+                }
+                digits[nd] = c;
+                nd += 1;
+            }
+            if nd < 4 {
+                return -1;
+            }
+            let mut year = 0i64;
+            for &c in &digits[(nd - 4)..nd] {
+                if !c.is_ascii_digit() {
+                    return -1;
+                }
+                year = year * 10 + (c - b'0') as i64;
+            }
+            return year;
+        }
+        // Skip the formatted area + the string area (terminated by
+        // an extra NUL after a non-empty string block — dmi_walk).
+        let mut p = cur + dlen;
+        if unsafe { rd8(p) } != 0 {
+            loop {
+                while unsafe { rd8(p) } != 0 {
+                    p += 1;
+                }
+                p += 1;
+                if unsafe { rd8(p) } == 0 {
+                    break;
+                }
+            }
+        }
+        scanned += p - cur + 1;
+        cur = p + 1;
+    }
+    -1 // no type-0 found (dmi_matches's early exit)
+}
+
+/// M-B.35: the device-probe window (golden L162-L164, L170-L175;
+/// design docs/design/boot-mid-window-slice.md §16). Nine print
+/// sites: the two MCFG/ECAM lines (RUNTIME ACPI table walk + the
+/// DMI-year-gated E820 check + the e820 coverage over the boot
+/// table), the REAL conf1 probe (pci_check_type1's port dance),
+/// the kprobes OPTPROBES announce, the HugeTLB report pair
+/// (string_get_size mirror + the vmemmap arithmetic) and the
+/// acpi_osi init table's three _OSI additions. DEFERRED
+/// (boundary B-35-2): golden L165-L169, the five `mtrr:` lines —
+/// mtrr_state_warn prints smp_changes_mask, accumulated by the
+/// per-AP MSR state comparisons during secondary-CPU sync
+/// (generic.c:727-745); the payload is single-context at this boot
+/// stage and has no AP MSR state to compare (same deferred family
+/// as the MSR-probe/tsc domain). Position: golden order between the
+/// cpuidle line and "ACPI: 1 ACPI AML tables".
+fn mb35_device_probe_window(zp: usize) {
+    // B-35-1: the state-machine boot gates (the token-scan pattern).
+    let clp = unsafe {
+        rd32(zp + ZP_CMD_LINE_PTR) as u64
+            | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+    };
+    let mut clbuf = [0u8; COMMAND_LINE_SIZE];
+    let mut clen = 0usize;
+    if clp != 0 {
+        while clen < COMMAND_LINE_SIZE {
+            let c = unsafe { rd8(clp as usize + clen) };
+            if c == 0 {
+                break;
+            }
+            clbuf[clen] = c;
+            clen += 1;
+        }
+    }
+    let cmdline = &clbuf[..clen];
+    const GATE_TOKENS: [&[u8]; 4] =
+        [b"pci=", b"hugepages", b"osi=", b"memmap="];
+    for tok in GATE_TOKENS {
+        let mut i = 0;
+        while i + tok.len() <= cmdline.len() {
+            let at_token_start = i == 0 || cmdline[i - 1] == b' ';
+            if at_token_start && &cmdline[i..i + tok.len()] == tok {
+                panic_model_device_probe();
+            }
+            i += 1;
+        }
+    }
+
+    // --- L162/L163: the MCFG walk (acpi_parse_mcfg, arch/x86/pci/
+    // mmconfig-shared.c:645+: struct acpi_table_mcfg = header 36 +
+    // reserved u64 → entries at 44; acpi_mcfg_allocation = address
+    // u64, segment u16, start/end bus u8 @+10/+11, length 16) then
+    // pci_mmconfig_add's res = [base, base + (end-start+1)*256*256*
+    // 4096 - 1] and the pr_info (mmconfig-shared.c:113, pr_fmt
+    // "PCI: "; %pR = the mem_spec width-10 form mirrored by
+    // hash010llx).
+    let root = acpi_root();
+    let mcfg = acpi_find_table(&root, b"MCFG");
+    if mcfg == 0 {
+        panic_model_device_probe(); // no MCFG → no ECAM lines in golden
+    }
+    let mlen = unsafe { rd32(mcfg + 4) } as usize;
+    if mlen < 44 || acpi_checksum(mcfg, mlen) != 0 {
+        panic_model_device_probe();
+    }
+    let nent = (mlen - 44) / 16;
+    if nent != 1 {
+        panic_model_device_probe(); // multi-segment MCFG: out of model
+    }
+    let e = mcfg + 44;
+    let base = unsafe { rd64(e) };
+    let segment = unsafe { rd16(e + 8) } as u64;
+    let start_bus = unsafe { rd8(e + 10) } as u64;
+    let end_bus = unsafe { rd8(e + 11) } as u64;
+    // pci_mmconfig_alloc (mmconfig-shared.c:89-91): res.start =
+    // addr + PCI_MMCFG_BUS_OFFSET(start), res.end = addr +
+    // PCI_MMCFG_BUS_OFFSET(end + 1) - 1, with
+    // PCI_MMCFG_BUS_OFFSET(bus) = bus << 20 (pci_x86.h:193 — 1 MiB
+    // per bus: 256 devfn x 4 KiB config space).
+    let res_start = base + (start_bus << 20);
+    let res_end = base + ((end_bus + 1) << 20) - 1;
+    record(|co| {
+        co.bytes(b"PCI: ECAM [mem ");
+        co.hash010llx(res_start);
+        co.bytes(b"-");
+        co.hash010llx(res_end);
+        co.bytes(b"] (base 0x");
+        // "%#lx": minimal lowercase hex (base field).
+        let mut nd = 1usize;
+        let mut x = base >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(base, nd);
+        co.bytes(b") for domain ");
+        co.hex(segment, 4); // %04x
+        co.bytes(b" [bus ");
+        co.hex(start_bus, 2); // %02x
+        co.bytes(b"-");
+        co.hex(end_bus, 2); // %02x
+        co.bytes(b"]");
+    });
+
+    // The E820-check leg (mmconfig-shared.c:525-545): taken when
+    // dmi_get_bios_year() < 2016 && raw_pci_ops; is_mmconf_reserved
+    // (e820__mapped_all) over the boot e820 table (type-2 RESERVED
+    // coverage of [base, res_end]) prints the "reserved as %s" line.
+    let year = dmi_bios_year();
+    if year >= 2016 {
+        // The kernel returns true WITHOUT the e820 check → no golden
+        // line → drift (fail loud, B-35-1).
+        panic_model_device_probe();
+    }
+    let n_e820 = unsafe { rd8(zp + ZP_E820_ENTRIES) } as usize;
+    let mut reserved_cover = false;
+    if n_e820 <= E820_MAX_ENTRIES_ZEROPAGE {
+        for i in 0..n_e820 {
+            let ent = zp + ZP_E820_TABLE + i * E820_ENTRY_SIZE;
+            let addr = unsafe { rd64(ent) };
+            let size = unsafe { rd64(ent + 8) };
+            let etype = unsafe { rd32(ent + 16) };
+            // e820__mapped_all (e820.c): e->addr <= start && end <=
+            // e->addr + e->size && type == E820_RESERVED(2), over
+            // [res_start, res_end].
+            if etype == 2 && addr <= res_start && res_end < addr + size {
+                reserved_cover = true;
+            }
+        }
+    }
+    if !reserved_cover {
+        // is_mmconf_reserved fails → mmconfig DISABLED → the golden
+        // ECAM usage could not exist (fail loud, B-35-1).
+        panic_model_device_probe();
+    }
+    record(|co| {
+        co.bytes(b"PCI: ECAM [mem ");
+        co.hash010llx(res_start);
+        co.bytes(b"-");
+        co.hash010llx(res_end);
+        co.bytes(b"] reserved as E820 entry");
+    });
+
+    // --- L164: the REAL conf1 probe (direct.c pci_check_type1
+    // :223-241: outb(0x01, 0xCFB); save/restore CF8; outl(0x80000000,
+    // CF8) + inl(CF8) readback + pci_sanity_check :200-220 (dev 0
+    // reg 0 dword not in {0xffffffff, 0, 0x0000ffff, 0xffff0000}))
+    // → pci_direct_init's print (:267). The type-2 leg and the
+    // PCI_HAS_IO_ECS extended-access print (pci_probe default OFF)
+    // are pinned away.
+    let conf1_ok = unsafe {
+        outb(0xCFB, 0x01);
+        let saved = inl(0xCF8);
+        outl(0xCF8, 0x8000_0000);
+        let mut works = inl(0xCF8) == 0x8000_0000;
+        if works {
+            outl(0xCF8, 0x8000_0000);
+            let x = inl(0xCFC);
+            works = x != 0xffff_ffff
+                && x != 0x0000_0000
+                && x != 0x0000_ffff
+                && x != 0xffff_0000;
+        }
+        outl(0xCF8, saved);
+        works
+    };
+    if !conf1_ok {
+        panic_model_device_probe(); // the type-2 probe leg: out of model
+    }
+    record(|co| {
+        co.bytes(b"PCI: Using configuration type 1 for base access");
+    });
+
+    // (L165-L169 the five mtrr: lines — B-35-2 deferral, above.)
+
+    // --- L170: init_optprobes (kernel/kprobes.c:2853-2865,
+    // subsys_initcall, CONFIG_OPTPROBES=y) → optimize_all_kprobes
+    // (:958-979: kprobes_allow_optimization starts false → prints
+    // once, no registered kprobes to kick).
+    record(|co| {
+        co.bytes(
+            b"kprobes: kprobe jump-optimization is enabled. \
+All kprobes are optimized if possible.",
+        );
+    });
+
+    // --- L171/L172: report_hugepages (mm/hugetlb.c:3727-3741) over
+    // the single default hstate (x86 HUGETLB_PAGE_ORDER = PMD_SIZE =
+    // order 9 = 2 MiB; no hugepages=/default_hugepagesz= tokens —
+    // the gate; the 1G gigantic hstate is only added by such tokens;
+    // nr_huge_pages boot default 0): string_get_size(2MiB, 1,
+    // STRING_UNITS_2) mirror (lib/string_helpers.c:40-135) +
+    // hugetlb_vmemmap_optimizable_size = pages_per_huge(512) *
+    // sizeof(struct page)(64, x86_64 defconfig layout) -
+    // HUGETLB_VMEMMAP_RESERVE_SIZE(4096) = 28672 → 28 (CONFIG_
+    // HUGETLB_PAGE_OPTIMIZE_VMEMMAP=y; is_power_of_2(64) ✓).
+    const HUETLB_ORDER: usize = 9; // x86 PMD_SIZE default hugepage
+    let hp_bytes = 1u64 << (12 + HUETLB_ORDER);
+    let mut sbuf = [0u8; 32];
+    let slen = string_get_size_2(hp_bytes, &mut sbuf);
+    record(|co| {
+        co.bytes(b"HugeTLB: registered ");
+        co.bytes(&sbuf[..slen]);
+        co.bytes(b" page size, pre-allocated ");
+        co.dec_width(0, 0); // h->nr_huge_pages = 0 (no boot param)
+        co.bytes(b" pages");
+    });
+    let vmemmap_free =
+        (1usize << HUETLB_ORDER) * 64 - 4096; // 28672
+    record(|co| {
+        co.bytes(b"HugeTLB: ");
+        co.dec_width((vmemmap_free / 1024) as u64, 0);
+        co.bytes(b" KiB vmemmap can be freed for a ");
+        co.bytes(&sbuf[..slen]);
+        co.bytes(b" page");
+    });
+
+    // --- L173-L175: the acpi_osi init table (drivers/acpi/osi.c:41-
+    // 46: the three static entries, all enable=true) → the
+    // acpi_install_interface loop (:195-216, pr_fmt "ACPI: ")
+    // prints each in table order.
+    record(|co| {
+        co.bytes(b"ACPI: Added _OSI(Module Device)");
+    });
+    record(|co| {
+        co.bytes(b"ACPI: Added _OSI(Processor Device)");
+    });
+    record(|co| {
+        co.bytes(b"ACPI: Added _OSI(Processor Aggregator Device)");
+    });
+
+    // Boot verification pass (silent on success): the composed
+    // firmware state vs the pinned VM golden (§16; drift = fail loud).
+    if base != 0xb000_0000
+        || segment != 0
+        || start_bus != 0
+        || end_bus != 0xff
+    {
+        panic_model_device_probe();
+    }
+}
+
+/// lib/string_helpers.c string_get_size(size, 1, STRING_UNITS_2)
+/// mirror (Napier's algorithm, :55-135): returns the formatted
+/// length into `buf` (e.g. "2.00 MiB"). blk_size == 1.
+fn string_get_size_2(size_in: u64, buf: &mut [u8; 32]) -> usize {
+    const UNITS_2: [&[u8]; 9] = [
+        b"B", b"KiB", b"MiB", b"GiB", b"TiB", b"PiB", b"EiB", b"ZiB", b"YiB",
+    ];
+    const ROUNDING: [u32; 3] = [500, 50, 5];
+    let mut out = 0usize;
+    let mut size = size_in;
+    let mut i = 0usize; // exponent
+    let mut remainder: u32 = 0;
+    if size == 0 {
+        // kernel `goto out` leg: "0" + " " + "" + "B".
+        buf[0] = b'0';
+        buf[1] = b' ';
+        buf[2] = b'B';
+        return 3;
+    }
+    // (blk_size == 1: the >>32 reduction loops never iterate.)
+    while size >= 1024 {
+        remainder = (size % 1024) as u32;
+        size /= 1024;
+        i += 1;
+    }
+    let mut j = 0usize;
+    let mut sf_cap = size;
+    while sf_cap * 10 < 1000 {
+        j += 1;
+        sf_cap *= 10;
+    }
+    remainder *= 1000;
+    remainder >>= 10;
+    remainder += ROUNDING[j.min(2)];
+    if remainder >= 1000 {
+        remainder -= 1000;
+        size += 1;
+    }
+    // "%u%s%s%s%s": size + tmp(".%03u" truncated to j+1 chars) + sep
+    // + unit + " (used)"?? — the hugetlb caller passes buf, 32: the
+    // snprintf is "%u%s%s%s%s" = size, tmp, "", unit, "" (the trailing
+    // args are the UNITS-specific extras) → e.g. "2.00 MiB".
+    let mut v = size;
+    let mut dtmp = [0u8; 24];
+    let mut nd = 0usize;
+    loop {
+        dtmp[nd] = b'0' + (v % 10) as u8;
+        nd += 1;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    while nd > 0 {
+        nd -= 1;
+        buf[out] = dtmp[nd];
+        out += 1;
+    }
+    if j > 0 {
+        buf[out] = b'.';
+        out += 1;
+        let r3 = [
+            b'0' + (remainder / 100) as u8,
+            b'0' + ((remainder / 10) % 10) as u8,
+            b'0' + (remainder % 10) as u8,
+        ];
+        for b in &r3[..j] {
+            buf[out] = *b;
+            out += 1;
+        }
+    }
+    buf[out] = b' ';
+    out += 1;
+    let unit = if i < UNITS_2.len() { UNITS_2[i] } else { b"UNK" };
+    for b in unit {
+        buf[out] = *b;
+        out += 1;
+    }
+    out
 }
 
 /// M-B.27: the command-line echo + printk log-buffer window (golden
@@ -5783,6 +6270,14 @@ fn mb5c_memory_accounting(zp: usize) {
         // boot-mid-window-slice.md §15; the L156 RTC + L159 audit-
         // timestamp lines are the B-34-2 wall-clock deferrals).
         mb34_post_memory_window(zp);
+
+        // --- M-B.35: the device-probe window (golden L162-L164,
+        // L170-L175 — MCFG/ECAM over the runtime ACPI walk + the
+        // DMI-year-gated E820 check, the real conf1 probe, kprobes
+        // OPTPROBES, HugeTLB report pair, acpi_osi _OSI triple;
+        // design boot-mid-window-slice.md §16; the L165-L169 mtrr
+        // quintet is the B-35-2 cross-CPU-MSR deferral).
+        mb35_device_probe_window(zp);
 
         // --- M-B.16b: the post-Memory: head cache window (design
         // §3.19): ptlock_cache_init + the pgtable/debug no-op records.

@@ -1,0 +1,11 @@
+[pair] golden      = tests/golden/reference-m4096-boot.log
+[pair] replacement = /home/jeremy/ferrinux-ref/qemu-logs/ferrinux-mb35-flag-4096-20261218T064946Z.log
+  PASS [1] RAMDISK content identical: RAMDISK: [mem 0x7ffcf000-0x7ffcffff]
+  PASS [2] Memory: format structure identical (field order + separators)
+  PASS [3] Memory: total identical: 4193780K (= 1048445 pages)
+  PASS [4/golden] total 4193780K == 1048445 pages derived from this log's own e820 map (page0 trim applied)
+  PASS [4/replacement] total 4193780K == 1048445 pages derived from this log's own e820 map (page0 trim applied)
+  NOTE [5] replacement invariant available+reserved==total holds: 4184676K + 9104K == 4193780K (pre-buddy model)
+  NOTE [5] golden available+reserved = 4189328K vs total 4193780K (delta 4452K = buddy/allocative overhead not modeled pre-buddy — recorded divergence, §3.5)
+
+VERDICT: DIFF-PASS (0 hard-check failure(s); checks [1]-[4] both sides)

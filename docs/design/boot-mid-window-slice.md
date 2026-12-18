@@ -970,3 +970,101 @@ and L159 "audit: type=2000 audit(1797473958.495:1): ..." (embeds the
 wall-clock xtime + the boot-time offset — goldens diverge in both
 fields). Not emitted, not verified, no hardcoding; same class as the
 calibration/tsc deferrals (§14 B-33-2).
+
+## 16. M-B.35 addendum — the device-probe window (golden L162-L164, L170-L175)
+
+Landed with this design (payload `mb35_device_probe_window(zp)`,
+golden order between the cpuidle line and "ACPI: 1 ACPI AML
+tables"; `check_rcu_window.py` section [4] grows nine modeled lines
+→ 16). The rsdp/root/entry walk is refactored into shared helpers
+(`acpi_rsdp` / `acpi_root` / `acpi_find_table`; `acpi_topology` now
+built on them).
+
+### L162 — "PCI: ECAM [mem 0xb0000000-0xbfffffff] (base 0xb0000000) for domain 0000 [bus 00-ff]"
+
+`acpi_parse_mcfg` (arch/x86/pci/mmconfig-shared.c:645+) →
+`pci_mmconfig_add` (:101-117, pr_fmt "PCI: "): the RUNTIME MCFG
+table (struct acpi_table_mcfg = header 36 + reserved u64 → entries
+at 44; acpi_mcfg_allocation: address u64, segment u16, start/end
+bus u8 at +10/+11, 16 bytes — multiple entries = B-35-1 drift) +
+`pci_mmconfig_alloc` (mmconfig-shared.c:89-91) res = [addr +
+PCI_MMCFG_BUS_OFFSET(start), addr + PCI_MMCFG_BUS_OFFSET(end + 1) - 1]
+with PCI_MMCFG_BUS_OFFSET(bus) = bus << 20 (arch/x86/include/asm/
+pci_x86.h:193 — 1 MiB per bus: 256 devfn x 4 KiB config space). The
+%pR form: lib/vsprintf.c resource_string
+mem_spec = SPECIAL|ZEROPAD width MEM_RSRC_PRINTK_SIZE = 10 ("0x" +
+8 digits min) = the payload hash010llx; "(base %#lx)" minimal hex;
+"%04x" segment, "%02x-%02x" buses.
+
+### L163 — "PCI: ECAM [...] reserved as E820 entry"
+
+The E820-check leg (mmconfig-shared.c:525-545): taken iff
+`dmi_get_bios_year() < 2016 && raw_pci_ops` (dmi_get_bios_year
+mirrored: the "_SM_" anchor scan over [0xF0000, 0x100000) step 16 +
+header checksum + the type-0 table string #3 "MM/DD/YYYY" trailing
+year; absent → **-1**, which is < 2016 — the kernel's own leg);
+`is_mmconf_reserved(e820__mapped_all)`: a boot-e820 entry with
+`addr <= res_start && res_end < addr+size && type == E820_RESERVED(2)`
+(e820__mapped_all). Coverage → the print; non-coverage → the kernel
+would disable mmconfig (drift) → fail loud. A >= 2016 year skips
+this print (drift vs the golden) → fail loud.
+
+### L164 — "PCI: Using configuration type 1 for base access"
+
+THE REAL PORT PROBE, mirroring pci_check_type1 (arch/x86/pci/
+direct.c:223-241): outb(0x01, 0xCFB), save CF8, outl(0x80000000,
+CF8), inl(CF8) readback, pci_sanity_check (:200-220: the dev0/reg0
+dword not in {0xffffffff, 0, 0x0000ffff, 0xffff0000}), restore CF8.
+Then pci_direct_init's printk (:267). dword CF8/CFC port access is
+proven by the reference boot itself (the golden line witnesses the
+inl paths — the size==1 QEMU caveat is serial-device-specific).
+Probe failure would take the type-2 leg (different print) → fail
+loud. The PCI_HAS_IO_ECS extended-access print stays pinned off
+(pci_probe default; golden has no "for extended access" line).
+
+### L165-L169 — the five `mtrr:` lines — BOUNDARY B-35-2 (deferral)
+
+`mtrr_state_warn` (generic.c:727-745) prints per `smp_changes_mask`
+(FIXED|VARIABLE|DEFTYPE bits) accumulated by the per-AP
+set_mtrr/mtrr_ap_init MSR-state comparisons during secondary-CPU
+sync — a CROSS-CPU MSR comparison the single-context payload cannot
+perform (no AP contexts exist at this boot stage; the same MSR/
+exception-infra domain as the deferred L122-123/L139-140). Not
+emitted; not verified; no hardcoding (the goldens are byte-stable
+here, but stability ≠ derivability at this stage).
+
+### L170 — "kprobes: kprobe jump-optimization is enabled. All kprobes are optimized if possible."
+
+`init_optprobes` (kernel/kprobes.c:2853-2865, subsys_initcall,
+CONFIG_OPTPROBES=y) → `optimize_all_kprobes` (:958-979):
+`kprobes_allow_optimization` starts false → the once-print.
+
+### L171/L172 — the HugeTLB report pair
+
+`report_hugepages` (mm/hugetlb.c:3727-3741) over the SINGLE default
+hstate — x86 HUGETLB_PAGE_ORDER = 9 (2 MiB; hugepages=/
+default_hugepagesz= tokens gate; the 1G gigantic hstate exists only
+with such params), `h->nr_huge_pages = 0` (no boot param).
+`string_get_size(huge_page_size, 1, STRING_UNITS_2)`
+(lib/string_helpers.c:40-141, Napier's algorithm; the payload
+`string_get_size_2` mirror incl. the rounding[500,50,5] + " B" legs)
+→ "2.00 MiB"; `hugetlb_vmemmap_optimizable_size`
+(hugetlb_vmemmap.h:34-48) = pages_per_huge(512) *
+sizeof(struct page)(64, x86_64 defconfig layout) -
+HUGETLB_VMEMMAP_RESERVE_SIZE(4096) = 28672 → 28 KiB
+(CONFIG_HUGETLB_PAGE_OPTIMIZE_VMEMMAP=y; is_power_of_2(64)).
+
+### L173-L175 — the three "ACPI: Added _OSI(...)" lines
+
+The `osi_setup_entries` static table (drivers/acpi/osi.c:41-46,
+all enable=true) → the install loop (:195-216, pr_fmt "ACPI: ")
+printing in table order (Module Device → Processor Device →
+Processor Aggregator Device); CONFIG_ACPI_OS/`osi=` tokens gate.
+
+### Boundary B-35-1 (fail loud)
+
+No/short/bad-checksum MCFG, multi-entry MCFG, DMI year >= 2016,
+no RESERVED e820 coverage of the ECAM range, conf1 probe failure,
+the `pci=`/`hugepages`/`osi=`/`memmap=` boot tokens, and the
+composed-firmware verification pass (ECAM base/segment/bus range vs
+the pinned VM).
