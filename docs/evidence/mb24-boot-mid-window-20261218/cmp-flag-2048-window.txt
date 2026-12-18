@@ -1,0 +1,18 @@
+[3] golden: SLUB line #94, Memory line #143, window span 48
+[3] replacement: SLUB line #38, Memory line #51, window span 12
+[1] replacement window: 12 line(s) (expected 12)
+[1] golden window: 48 line(s) between SLUB and Memory:
+[2] line  0: OK  b'Dynamic Preempt: lazy'
+[2] line  1: OK  b'rcu: Preemptible hierarchical RCU implementation.'
+[2] line  2: OK  b'rcu: \tRCU event tracing is enabled.'
+[2] line  3: OK  b'rcu: \tRCU restricting CPUs from NR_CPUS=64 to nr_cpu_ids=4.'
+[2] line  4: OK  b'\tTrampoline variant of Tasks RCU enabled.'
+[2] line  5: OK  b'\tTracing variant of Tasks RCU enabled.'
+[2] line  6: OK  b'rcu: RCU calculated value of scheduler-enlistment delay is 100 jiffies.'
+[2] line  7: OK  b'rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=4'
+[2] line  8: OK  b'RCU Tasks: Setting shift to 2 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=4.'
+[2] line  9: OK  b'NR_IRQS: 4352, nr_irqs: 456, preallocated irqs: 16'
+[2] line 10: OK  b'rcu: srcu_init: Setting srcu_struct sizes based on contention.'
+[2] line 11: OK  b'clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 1911260446275000 ns'
+[2] all 12 window messages byte-identical (tab bytes included)
+VERDICT: DIFF-PASS (0 hard-check failure(s); window [tests/golden/reference-defconfig-boot.log | /home/jeremy/ferrinux-ref/qemu-logs/ferrinux-mb24b-flag-2048-20261218T043922Z.log])

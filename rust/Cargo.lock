@@ -14,6 +14,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "clocksource"
+version = "0.0.0"
+
+[[package]]
 name = "decompress-gz"
 version = "0.0.0"
 
@@ -27,6 +31,7 @@ version = "0.0.0"
 dependencies = [
  "bootparam",
  "buddy",
+ "clocksource",
  "e820",
  "list",
  "memblock",

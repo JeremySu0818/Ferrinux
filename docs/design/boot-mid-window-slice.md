@@ -1,0 +1,197 @@
+# Boot mid-window slice — start_kernel L104–L115 (M-B.24 design)
+
+Frozen baseline: Linux v7.3.9 `d88db0afbbce` (all citations against the
+read-only reference checkout). Golden target: `tests/golden/
+reference-{defconfig,m256,m512}-boot.log` lines **104–115**
+(`reference-m4096` : 109–120) — the 12-line window verified
+byte-identical across all four goldens (message bodies after the
+timestamp prefix; `cmp` at design time). The window sits between the
+already-modeled SLUB banner (L103) and the Memory: line (L152, the M-B.5c
+window) in golden order; chronologically it is the start_kernel stretch
+`sched_init → rcu_init → init_IRQ → srcu_init → time_init`
+(init/main.c:1075/1095/1107/1111/1116 at the pinned baseline).
+
+## 1. The emission targets (exact bytes, message bodies)
+
+```
+L104 Dynamic Preempt: lazy
+L105 rcu: Preemptible hierarchical RCU implementation.
+L106 rcu: \tRCU event tracing is enabled.
+L107 rcu: \tRCU restricting CPUs from NR_CPUS=64 to nr_cpu_ids=4.
+L108 \tTrampoline variant of Tasks RCU enabled.
+L109 \tTracing variant of Tasks RCU enabled.
+L110 rcu: RCU calculated value of scheduler-enlistment delay is 100 jiffies.
+L111 rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=4
+L112 RCU Tasks: Setting shift to 2 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=4.
+L113 NR_IRQS: 4352, nr_irqs: 456, preallocated irqs: 16
+L114 rcu: srcu_init: Setting srcu_struct sizes based on contention.
+L115 clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 1911260446275000 ns
+```
+
+(`\t` = literal TAB; L108/109 bodies START with TAB and carry **no**
+`rcu: ` prefix — tasks.h is compiled into update.c, which defines no
+pr_fmt; L105–107/110/111/114 get `rcu: ` from tree.c/srcutree.c pr_fmt;
+L115 gets `clocksource: ` = KBUILD_MODNAME, clocksource.c:8.)
+
+## 2. Site map + derivations (pinned config: CONFIG_PREEMPT_DYNAMIC=y
+PREEMPT_LAZY=y PREEMPT_RCU=y RCU_TRACE=y TASKS_RCU=y TASKS_TRACE_RCU=y
+!TASKS_RUDE_RCU !RCU_BOOST !PROVE_RCU NR_CPUS=64 HZ=1000 RCU_FANOUT=64
+(default, 64-bit) RCU_FANOUT_LEAF=16 (default) !SRCU_SMALL X86_IO_APIC=y
+PCI_MSI=y; fixed VM: -smp 4 (nr_cpu_ids=4), q35 IOAPIC 24 pins,
+QEMU 11.1.4)
+
+### L104 — sched/core.c `__sched_dynamic_update` case `preempt_dynamic_lazy`
+- :8109 `pr_info("Dynamic Preempt: lazy\n")` (mode != mode gate :8108);
+  caller `preempt_dynamic_init` :8136-8148 → `IS_ENABLED(CONFIG_PREEMPT_LAZY)`
+  arm :8144, itself called from `sched_init` tail :9209. No cmdline
+  override (cmdline = `console=ttyS0 panic=-1`).
+
+### L105–L107 — tree_plugin.h `rcu_bootup_announce` (:121-126) +
+`rcu_bootup_announce_oddness` (:44-...)
+- L105 :124 (the `CONFIG_PREEMPT_RCU` variant of the announce).
+- L106 :48 (`IS_ENABLED(CONFIG_RCU_TRACE)`).
+- Between them the remaining oddness gates are all FALSE at the pinned
+  config (64-bit fanout default 64 → no "non-default" line;
+  `RCU_NUM_LVLS`=2 < 4; `RCU_FANOUT_LEAF==16`; boot `rcu_fanout_leaf`
+  untouched) — emitted conditionally in the payload model.
+- L107 :68 `nr_cpu_ids != NR_CPUS` → `"\tRCU restricting CPUs from
+  NR_CPUS=%d to nr_cpu_ids=%u.\n"` (4 ≠ 64).
+- rcupdate_announce_bootup_oddness (update.c:685-697) emits NOTHING here
+  (rcu_normal/rcu_expedited/stall defaults) then calls
+  rcu_tasks_bootup_oddness.
+
+### L108–L109 — tasks.h `rcu_tasks_bootup_oddness` (:695-719)
+- :709 `"\tTrampoline variant of Tasks RCU enabled.\n"` (CONFIG_TASKS_RCU);
+  :712 RUDE **absent** (config); :715 `"\tTracing variant of Tasks RCU
+  enabled.\n"` (CONFIG_TASKS_TRACE_RCU).
+
+### L110 — tree.c `adjust_jiffies_till_sched_qs` (:451-477) via
+`rcu_init_geometry` :4870 (called before the geometry print — golden
+order 110 < 111 confirms)
+- `RCU_JIFFIES_TILL_FORCE_QS = 1 + (HZ > 250) + (HZ > 500)` (tree.h:310)
+  = **3**; `RCU_JIFFIES_FQS_DIV = 256` (tree.h:314);
+  `d = 3 + 4/256 = 3` (:4865); first/next fqs defaults = d;
+  `j = 3 + 2*3 = 9 < HZ/10 + 4/256 = 100` → **j = 100** (:471-474).
+
+### L111 — tree.c `rcu_init_geometry` (:4873-4877)
+- gate `!(rcu_fanout_leaf == RCU_FANOUT_LEAF && nr_cpu_ids == NR_CPUS)`
+  → 4 ≠ 64 emits: `"Adjusting geometry for rcu_fanout_leaf=%d,
+  nr_cpu_ids=%u\n"` = (16, 4). (The tree-recomputation tail after the
+  print produces NO output — rcu_capacity loop + "RCU hierarchy" only
+  under `dump_tree`.)
+
+### L112 — tasks.h `cblist_init_generic` (:252-300) via
+`tasks_cblist_init_generic` (rcu_init tail; :1573-1585 — ONLY the
+trampoline flavor: the CONFIG_TASKS_RUDE arm is absent, and the TRACE
+flavor's cblist is NOT initialized here — the golden shows exactly one
+"Setting shift" line in the boot)
+- `rcu_task_enqueue_lim < 0` → lim=1, `rcu_task_cb_adjust=true` (:257-260);
+- the per-cpu loop over `for_each_possible_cpu` (0..=3) → `maxcpu=3`,
+  `rcu_task_cpu_ids = 4` (:284); lim stays 1 (1 ≤ 4);
+- `shift = ilog2(4/1) = 2`; `((4-1) >> 2) = 0 >= 1`? NO → no bump (:286-288);
+- :296 `"%s: Setting shift to %d and lim to %d rcu_task_cb_adjust=%d
+  rcu_task_cpu_ids=%d.\n"` with rtp->name = "RCU Tasks".
+- The `rtpcp_array = kzalloc_objs(...)` + `INIT_WORK`/`INIT_LIST_HEAD`
+  legs are NOT modeled (the cblist itself is Phase-3 RCU-internal state;
+  the window emits the print derived from the arithmetic only — boundary
+  B-24-2 below).
+
+### L113 — kernel/irq/irqdesc.c `early_irq_init` (:552-562)
+- `"NR_IRQS: %d, nr_irqs: %d, preallocated irqs: %d\n"` = (NR_IRQS,
+  total_nr_irqs, arch_probe_nr_irqs()).
+- `NR_IRQS` (irq_vectors.h:135-140, PCI_MSI&&IO_APIC):
+  `256 + max(64*NR_CPUS=4096, 32*MAX_IO_APICS=32*128=4096)` = **4352**
+  (apicdef.h:151-154 — x86_64 MAX_IO_APICS 128).
+- `arch_probe_nr_irqs` (arch/x86/kernel/apic/vector.c:717-741):
+  total = 4352 > `NR_VECTORS * nr_cpu_ids` = 1024 → total = 1024 (:721-722);
+  `nr = (gsi_top + nr_legacy_irqs()) + 8*nr_cpu_ids` = (24+16)+32 = 72;
+  PCI_MSI leg (:726-733): gsi_top(24) > NR_IRQS_LEGACY(16) →
+  `nr += gsi_top * 16` = 384 → **456** (456 < 1024 → total = 456);
+  return `legacy_pic->probe()` = **16** (legacy_pic.c default PIC — 16
+  i8259 lines; :741).
+- **gsi_top = 24** (io_apic.c:163,0 init; :2749-2750
+  `mp_register_ioapic` sets `gsi_top = gsi_end + 1`): the q35 MADT
+  IOAPIC's 24 pins (0..23) — a FIXED-VM environment constant (same class
+  as nr_cpu_ids=4: MADT/emulated-HW-derived, anchored by the golden's
+  ACPI INT_SRC_OVR/global_irq records; the payload does not parse the
+  MADT).
+- The desc-allocation loop + xarray legs after the print are NOT modeled
+  (boundary B-24-3).
+
+### L114 — srcutree.c `srcu_init` (:2086-2100)
+- `SRCU_SIZING_IS(SRCU_SIZING_AUTO)` (convert_to_big init :61, !SRCU_SMALL)
+  and `nr_cpu_ids (4) < big_cpu_lim (128, :65)` → :2096
+  `"srcu_init: Setting srcu_struct sizes based on contention.\n"`
+  (pr_fmt `rcu: `; `%s` = __func__). The `srcu_init_done = true` leg is
+  payload-state-free (flag noted, no consumer in the window).
+
+### L115 — clocksource.c `__clocksource_update_freq_scale` (:1280-1281)
+via `time_init → timekeeping_init → clocksource_default_clock`
+(timekeeping.c:2081, jiffies.c:63-70) — the FULL registration arithmetic
+is the new `rust/clocksource` crate (host-tested):
+- mask = CLOCKSOURCE_MASK(32) = 0xffffffff; mult = `TICK_NSEC << JIFFIES_SHIFT`
+  = 1_000_000 << 8 = **256000000**, shift = 8 (tick-internal.h:208-213);
+- maxadj = `mult*11/100` = **28160000** (clocksource.c:1009-1017, the
+  freq==0 leg still sets it — :1306);
+- max_cycles = `min(ULLONG_MAX/(mult+maxadj) = 64916751385, mask)` =
+  **0xffffffff**;
+- max_idle_ns = `((max_cycles*(mult-maxadj)) >> shift) >> 1` =
+  (0xffffffff × 227840000 >> 8) >> 1 = 3822520892550000 >> 1 =
+  **1911260446275000**;
+- format `"%s: mask: 0x%llx max_cycles: 0x%llx, max_idle_ns: %lld ns\n"`
+  (the clocksource-list-add/done legs after the print produce no output).
+
+## 3. Payload design
+
+`mb24_start_kernel_window()` in `rust/kernel-x86-64/src/main.rs`, called
+inside the `ferrinux.meminfo` gate immediately after `mb13e_slub_init`
+(the emission-position rule = golden order; the reg runs never reach it):
+
+- Inputs: the pinned config constants (module consts, each cited to the
+  reference `.config`/Kconfig), `nr_cpu_ids` =
+  `slub::init_chain::NR_CPU_IDS` (the MB13e-pinned environment constant —
+  single source), and the `rust/clocksource` crate for L115.
+- Every line is emitted through the SAME conditional gates as the C
+  (the false legs compile out to nothing at runtime) — the byte strings
+  are composed from DERIVED values (`dec_width`/`hashlx`), never pasted.
+- Boot verification pass (silent on success; the
+  `FERRINUX-PANIC-MODEL: boot window` sentinel): the derived quantities
+  (j, shift, lim, cpu_ids, NR_IRQS triple, max_idle_ns/max_cycles, the
+  srcu arm) are compared against the golden-recorded constants — a drift
+  detector between derivation inputs and the frozen goldens (the
+  established record-vs-pins pattern; the differential gate itself is the
+  byte comparison of §4).
+
+## 4. Verification plan
+
+1. Host: `rust/clocksource` tests (registration arithmetic vs golden
+   constants + both min() legs + shift table edges).
+2. New checker `tools/tests/check_rcu_window.py`: extracts the message
+   window between the SLUB line and the Memory: line on BOTH sides
+   (golden window = its first 12 lines, L104–115/L109–120; replacement =
+   its complete window), strips the timestamp prefixes, requires exactly
+   12 lines and byte-identical ordered bodies (TABs significant);
+   `VERDICT: DIFF-PASS` protocol.
+3. Boot matrix ×8 (reg ×4 strict compare_boot — unchanged bytes expected;
+   flag ×4 meminfo/zonemap PLUS the new window checker).
+
+## 5. Boundaries recorded
+
+- B-24-1: the window's MACHINERY is not modeled — only the emission
+  derivations. `sched_init`'s runqueue setup, `rcu_init`'s node tree/
+  geometry arrays, workqueue creations, `init_IRQ`'s irq_desc allocation,
+  `srcu_init`'s conversions, timekeeping init — each stays with its
+  later slice (SMP/scheduler, RCU-internals, IRQ, reclaim, time slices).
+- B-24-2: the tasks-flavor `rtpcp_array` allocations + cblist/INIT_WORK
+  init legs (the slub-allocation identity leg of `cblist_init_generic`)
+  — trigger: the RCU-tasks slice.
+- B-24-3: the `early_irq_init` desc loop (:564-580) + sparse-irq xarray —
+  trigger: the IRQ slice.
+- B-24-4: `gsi_top`/IOAPIC pin-count acquisition (MADT + IOAPIC MMIO
+  read) — currently a pinned environment constant; trigger: the ACPI
+  table-parsing slice.
+- B-24-5: the clocksource LIST machinery (registration into the list,
+  `clocksource_done_booting`, the later `hpet` registration + watchdog) —
+  trigger: the timekeeping slice (golden L118 "clocksource: hpet:" stays
+  unemitted until then; the window's checker compares the fixed 12-line
+  window only).

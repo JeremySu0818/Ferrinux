@@ -2881,6 +2881,236 @@ fn mb13e_slub_init(zone_model: &Mb9ZoneModel) {
     }
 }
 
+/// M-B.24: the start_kernel mid-window fail-loud sentinel (the boot-
+/// window verification path — a derived quantity drifting from the
+/// golden-recorded constants is a model violation; design
+/// docs/design/boot-mid-window-slice.md §3).
+fn panic_model_boot_window() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: boot window verification failed\n");
+    });
+    halt_forever()
+}
+
+/// M-B.24: the start_kernel MID WINDOW — golden defconfig lines
+/// 104-115 (m4096: 109-120; byte-identical across all four goldens):
+/// the `sched_init → rcu_init → init_IRQ → srcu_init → time_init`
+/// announce stretch (init/main.c:1075/1095/1107/1111/1116 at the pinned
+/// baseline). EVERY line is emitted through the C's own conditional
+/// gates with DERIVED values (the per-site map + formulas: design
+/// boot-mid-window-slice.md §2); the window's MACHINERY (rcu node tree,
+/// irq_desc allocation, timekeeping init, …) stays with its later slice
+/// (boundaries B-24-1..5 there). Flag-gated (silent on the reg runs);
+/// the boot verification pass pins the derived quantities against the
+/// golden-recorded constants.
+fn mb24_start_kernel_window() {
+    // The pinned reference-config constants (design §2 header; the
+    // reference .config + the Kconfig defaults).
+    const NR_CPUS: u64 = 64; // CONFIG_NR_CPUS=64
+    const RCU_FANOUT_LEAF: u64 = 16; // RCU_FANOUT_LEAF default (Kconfig)
+    const BIG_CPU_LIM: u64 = 128; // srcutree.c:65
+    const RCU_JIFFIES_FQS_DIV: u64 = 256; // tree.h:314
+    const NR_VECTORS: u64 = 256; // irq_vectors.h:108
+    const NR_IRQS_LEGACY: u64 = 16; // irq_vectors.h:130
+    const CPU_VECTOR_LIMIT: u64 = 64 * NR_CPUS; // irq_vectors.h:132
+    const IO_APIC_VECTOR_LIMIT: u64 = 32 * 128; // :133 + apicdef.h:154 (x86_64 MAX_IO_APICS)
+    const GSI_TOP: u64 = 24; // the q35 IOAPIC's pins 0..23 (io_apic.c:2749-2750 — a FIXED-VM environment constant, boundary B-24-4)
+
+    // nr_cpu_ids = 4 (the MB13e-pinned environment constant — single
+    // source; the golden setup_percpu line corroborates).
+    let nr_cpu_ids = slub::init_chain::NR_CPU_IDS as u64;
+
+    // L104: sched/core.c:8136-8148 preempt_dynamic_init → the
+    // CONFIG_PREEMPT_LAZY arm :8144 → __sched_dynamic_update's lazy case
+    // :8109 (no `preempt=` cmdline in the golden boot). The none/
+    // voluntary/full arms are the config-false legs.
+    const PREEMPT_LAZY_CFG: bool = true;
+    // L105/L106: tree_plugin.h:124/:48 gates.
+    const PREEMPT_RCU_CFG: bool = true; // CONFIG_PREEMPT_RCU=y
+    const RCU_TRACE_CFG: bool = true; // CONFIG_RCU_TRACE=y
+    // L108-L109: tasks.h:709/:712/:715 gates.
+    const TASKS_RCU_CFG: bool = true;
+    const TASKS_RUDE_CFG: bool = false; // !CONFIG_TASKS_RUDE_RCU
+    const TASKS_TRACE_CFG: bool = true;
+    // L111: the rcu_fanout_leaf boot parameter (untouched — the compile
+    // default) against the compile-time leaf.
+    const RCU_FANOUT_LEAF_BOOT: u64 = RCU_FANOUT_LEAF;
+
+    // L110 (tree.c:451-477 adjust_jiffies_till_sched_qs via
+    // rcu_init_geometry :4865-4870): RCU_JIFFIES_TILL_FORCE_QS =
+    // 1 + (HZ>250) + (HZ>500) (tree.h:310); d = till + cpu/FQS_DIV;
+    // j = first + 2*next = 3d; the HZ/10 + cpu/FQS_DIV lower bound.
+    let hz = clocksource::CONFIG_HZ as u64;
+    let till_force_qs =
+        1 + u64::from(hz > 250) + u64::from(hz > 500);
+    let d = till_force_qs + nr_cpu_ids / RCU_JIFFIES_FQS_DIV;
+    let mut j = d + 2 * d;
+    let j_bound = hz / 10 + nr_cpu_ids / RCU_JIFFIES_FQS_DIV;
+    if j < j_bound {
+        j = j_bound;
+    }
+
+    // L112 (tasks.h:257-300 cblist_init_generic, the TRAMPOLINE flavor
+    // only — tasks_cblist_init_generic :1573-1585 covers tasks + rude;
+    // the trace flavor's cblist is NOT initialized in rcu_init):
+    // enqueue_lim < 0 → lim = 1 with rcu_task_cb_adjust = true;
+    // rcu_task_cpu_ids = maxcpu + 1 over for_each_possible_cpu;
+    // shift = ilog2(cpu_ids/lim) with the >=lim bump test.
+    let lim = 1u64;
+    let cb_adjust = 1u64;
+    let cpu_ids = nr_cpu_ids;
+    let mut shift = 0u64;
+    {
+        let mut x = cpu_ids / lim;
+        while x > 1 {
+            shift += 1;
+            x >>= 1;
+        }
+    }
+    if ((cpu_ids - 1) >> shift) >= lim {
+        shift += 1;
+    }
+
+    // L113 (irqdesc.c:552-562 + vector.c:717-741): NR_IRQS =
+    // NR_VECTORS + max(CPU_VECTOR_LIMIT, IO_APIC_VECTOR_LIMIT) (the
+    // PCI_MSI && IO_APIC branch); total_nr_irqs = min(NR_IRQS,
+    // NR_VECTORS*nr_cpu_ids) then min(., gsi_top + nr_legacy + 8*cpu
+    // [+ gsi_top*16 when gsi_top > NR_IRQS_LEGACY]); preallocated =
+    // legacy_pic->probe() = 16.
+    let nr_irqs_const = NR_VECTORS
+        + if CPU_VECTOR_LIMIT > IO_APIC_VECTOR_LIMIT {
+            CPU_VECTOR_LIMIT
+        } else {
+            IO_APIC_VECTOR_LIMIT
+        };
+    let mut total_nr_irqs = nr_irqs_const;
+    if total_nr_irqs > NR_VECTORS * nr_cpu_ids {
+        total_nr_irqs = NR_VECTORS * nr_cpu_ids;
+    }
+    let mut nr_probe = (GSI_TOP + NR_IRQS_LEGACY) + 8 * nr_cpu_ids;
+    if GSI_TOP <= NR_IRQS_LEGACY {
+        nr_probe += 8 * nr_cpu_ids;
+    } else {
+        nr_probe += GSI_TOP * 16;
+    }
+    if nr_probe < total_nr_irqs {
+        total_nr_irqs = nr_probe;
+    }
+    let prealloc = NR_IRQS_LEGACY;
+
+    // L114 (srcutree.c:2086-2100): SRCU_SIZING_AUTO (the !SRCU_SMALL
+    // default, :61) → the big/contention selection on nr_cpu_ids vs
+    // big_cpu_lim.
+    let srcu_big = nr_cpu_ids >= BIG_CPU_LIM;
+
+    // L115: the jiffies clocksource registration arithmetic (the
+    // rust/clocksource crate — clocksource.c:1009-1073/1280 +
+    // jiffies.c:32-40 + tick-internal.h:208-213).
+    let cs = clocksource::register_jiffies_clocksource();
+
+    // One record() per message line (record() = the "[    0.000000] "
+    // prefix + the text + the terminating newline — the kernel printk
+    // per-line prefix; the C's \t bytes are part of the message bodies).
+    if PREEMPT_LAZY_CFG {
+        record(|co| co.bytes(b"Dynamic Preempt: lazy"));
+    }
+    if PREEMPT_RCU_CFG {
+        record(|co| co.bytes(b"rcu: Preemptible hierarchical RCU implementation."));
+    }
+    if RCU_TRACE_CFG {
+        record(|co| co.bytes(b"rcu: \tRCU event tracing is enabled."));
+    }
+    if nr_cpu_ids != NR_CPUS {
+        record(|co| {
+            co.bytes(b"rcu: \tRCU restricting CPUs from NR_CPUS=");
+            co.dec_width(NR_CPUS, 0);
+            co.bytes(b" to nr_cpu_ids=");
+            co.dec_width(nr_cpu_ids, 0);
+            co.bytes(b".");
+        });
+    }
+    if TASKS_RCU_CFG {
+        record(|co| co.bytes(b"\tTrampoline variant of Tasks RCU enabled."));
+    }
+    if TASKS_RUDE_CFG {
+        record(|co| co.bytes(b"\tRude variant of Tasks RCU enabled."));
+    }
+    if TASKS_TRACE_CFG {
+        record(|co| co.bytes(b"\tTracing variant of Tasks RCU enabled."));
+    }
+    record(|co| {
+        co.bytes(b"rcu: RCU calculated value of scheduler-enlistment delay is ");
+        co.dec_width(j, 0);
+        co.bytes(b" jiffies.");
+    });
+    if !(RCU_FANOUT_LEAF_BOOT == RCU_FANOUT_LEAF && nr_cpu_ids == NR_CPUS) {
+        record(|co| {
+            co.bytes(b"rcu: Adjusting geometry for rcu_fanout_leaf=");
+            co.dec_width(RCU_FANOUT_LEAF, 0);
+            co.bytes(b", nr_cpu_ids=");
+            co.dec_width(nr_cpu_ids, 0);
+        });
+    }
+    record(|co| {
+        co.bytes(b"RCU Tasks: Setting shift to ");
+        co.dec_width(shift, 0);
+        co.bytes(b" and lim to ");
+        co.dec_width(lim, 0);
+        co.bytes(b" rcu_task_cb_adjust=");
+        co.dec_width(cb_adjust, 0);
+        co.bytes(b" rcu_task_cpu_ids=");
+        co.dec_width(cpu_ids, 0);
+        co.bytes(b".");
+    });
+    record(|co| {
+        co.bytes(b"NR_IRQS: ");
+        co.dec_width(nr_irqs_const, 0);
+        co.bytes(b", nr_irqs: ");
+        co.dec_width(total_nr_irqs, 0);
+        co.bytes(b", preallocated irqs: ");
+        co.dec_width(prealloc, 0);
+    });
+    if srcu_big {
+        record(|co| co.bytes(b"rcu: srcu_init: Setting srcu_struct sizes to big."));
+    } else {
+        record(|co| {
+            co.bytes(b"rcu: srcu_init: Setting srcu_struct sizes based on contention.");
+        });
+    }
+    record(|co| {
+        co.bytes(b"clocksource: jiffies: mask: ");
+        co.hashlx(cs.mask);
+        co.bytes(b" max_cycles: ");
+        co.hashlx(cs.max_cycles);
+        co.bytes(b", max_idle_ns: ");
+        co.dec_width(cs.max_idle_ns, 0);
+        co.bytes(b" ns");
+    });
+
+    // The boot verification pass (silent on success): the derived
+    // quantities against the golden-recorded constants (L110 j=100;
+    // L112 shift=2 lim=1 adjust=1 cpu_ids=4; L113 4352/456/16; L115
+    // mask/max_cycles/max_idle_ns; L114 the contention arm) — a drift
+    // detector between the derivation inputs and the frozen goldens
+    // (the record-vs-pins precedent; the byte-level oracle is the boot
+    // window's golden comparison).
+    if j != 100
+        || shift != 2
+        || lim != 1
+        || cb_adjust != 1
+        || cpu_ids != 4
+        || nr_irqs_const != 4352
+        || total_nr_irqs != 456
+        || prealloc != 16
+        || srcu_big
+        || cs.mask != 0xffff_ffff
+        || cs.max_cycles != 0xffff_ffff
+        || cs.max_idle_ns != 1_911_260_446_275_000
+    {
+        panic_model_boot_window();
+    }
+}
+
 /// M-B.16b: the post-Memory: head cache window (design §3.19). The
 /// mm_core_init tail AFTER the Memory: emit — ptlock_cache_init
 /// (mm/memory.c:7803 — kmem_cache_create "page->ptl") over the
@@ -3616,6 +3846,15 @@ fn mb5c_memory_accounting(zp: usize) {
         // after the buddy seeding + before mb12/Memory: (the golden SLUB
         // 0.079371 < Memory: 0.626127).
         mb13e_slub_init(&zone_model);
+
+        // --- M-B.24: the start_kernel mid-window emission (golden
+        // L104-115 — the sched_init/rcu_init/init_IRQ/srcu_init/
+        // time_init announce stretch; design boot-mid-window-slice.md).
+        // Emission-position rule: golden order (SLUB L103 < window <
+        // Memory: L152); the window's machinery stays with its later
+        // slices. Flag-gated (this whole region is ferrinux.meminfo);
+        // silent on success; the verification pass is fail-loud.
+        mb24_start_kernel_window();
 
         // --- M-B.12d: the flag-boot runtime-free-path exercise
         // (design §3.11.2 d-d): the Q/W sequence over the seeded
