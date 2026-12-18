@@ -9477,6 +9477,302 @@ fn mb43f_net_hashes_window(nr_kernel_pages: u64, nr_all_pages: u64, zp: usize) {
     });
 }
 
+// --- M-B.44-F: the sunrpc/PCI-resources run (golden L273-L284) ------
+
+/// Boundary sentinel (B-44-1): any input outside the modeled run
+/// (pci=/nocrs cmdline shapes, a CLS mismatch, CLS bytes beyond the
+/// all-zero/one-value legs, nested secondary-bus hierarchies, a
+/// window list beyond the modeled array, secondary-bus populations
+/// beyond the empty legs).
+fn panic_model_rpc_pci_run() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: rpc/pci-resources run out of model");
+    });
+    halt_forever()
+}
+
+/// The sunrpc/PCI-resources run (design §25): golden L273-L284, the
+/// level-5 BASE tail plus the 5s SYNC entry. Leg 1: init_sunrpc
+/// (net/sunrpc/sunrpc_syms.c:92, fs_initcall :164) ->
+/// init_socket_xprt (net/sunrpc/xprtsock.c:3724-3736): the five
+/// xprt_register_transport prints (net/sunrpc/xprt.c:116) in pinned
+/// order with the pinned .name strings (xprtsock.c:3677-3713) —
+/// ANNOUNCEMENT MODEL (no sunrpc/RPC transport implementation
+/// follows here). Leg 2: pcibios_assign_resources
+/// (arch/x86/pci/i386.c:358-376, fs_initcall) ->
+/// pci_assign_unassigned_resources -> pci_bus_dump_resources
+/// (drivers/pci/setup-bus.c:2245, pci_bus_dump_res :1727-1739):
+/// the bus-0 resource list printed as "resource %d %pR" at indices
+/// PCI_BRIDGE_RESOURCE_NUM(4)+ (include/linux/pci.h:136 +
+/// pci_bus_resource_n drivers/pci/bus.c:78-91 — the fixed slots
+/// 0-3 are NULL on this use-CRS path: pci_bus_add_resource
+/// (drivers/pci/bus.c:64-76) list_add_tails into the ADDITIONAL
+/// list only), i.e. the very same post-coalesce _CRS window list
+/// the mb37f window printed as "root bus resource" lines (producers
+/// drivers/pci/probe.c:1091-1139 + the conf1 drop
+/// arch/x86/pci/acpi.c:495-513). Leg 3: pci_apply_final_quirks
+/// (drivers/pci/quirks.c:257-296, fs_initcall_sync :296 — the 5s
+/// SYNC run like the mb40f vgaarb 4s precedent): the
+/// pci_cache_line_size cmdline leg (:263-265, pci= gated) never
+/// taken; the for_each_pci_dev CLS-byte (config 0x0C) fold
+/// (:266-285 — the "CLS mismatch" print :281 has no golden
+/// counterpart -> sentinel); the final pr_info (:288-290)
+/// "PCI: CLS %u bytes, default %u" with cls = the fold (0 on this
+/// VM — every device reports CLS 0) and pci_dfl_cache_line_size
+/// (16) << 2 = 64.
+fn mb44f_rpc_pci_run(zp: usize) {
+    // B-44-1 cmdline gates: pci= carries the cls/cache_line_size
+    // and nocrs switches the window list to the legacy
+    // x86_pci_root_bus_resources set (the dump list would differ).
+    if cmdline_has(zp, b"pci=") || cmdline_has(zp, b"nocrs") {
+        panic_model_rpc_pci_run();
+    }
+
+    // ---- leg 1: init_sunrpc -> init_socket_xprt (ANNOUNCEMENT
+    // MODEL: the five xprt_register_transport prints only).
+    const XPRT_NAMES: [&[u8]; 5] = [
+        b"named UNIX socket",
+        b"udp",
+        b"tcp",
+        b"tcp-with-tls",
+        b"tcp NFSv4.1 backchannel",
+    ];
+    for name in XPRT_NAMES {
+        record(|co| {
+            co.bytes(b"RPC: Registered ");
+            co.bytes(name);
+            co.bytes(b" transport module.");
+        });
+    }
+
+    // ---- leg 2: the bus-0 dump. Re-derive the window list LIVE,
+    // mirroring the mb37f construction (the _CRS walk of the host
+    // bridge, the bus-descriptor skip, the conf1-port drop, the
+    // coalesce) — the same list, the mb37f "root bus resource"
+    // lines, now dumped at indices 4.. with the dump's filter.
+    let root = unsafe { &*core::ptr::addr_of!(MB36F_ROOT) };
+    if !root.ready || root.bus_start > 0xff {
+        panic_model_rpc_pci_run();
+    }
+    let domain = root.domain;
+    let bus_start = root.bus_start;
+    let ns: &aml::Namespace<'static> = unsafe { &*core::ptr::addr_of!(MB36F_NS) };
+    let mut pci0: Option<&str> = None;
+    for e in ns.iter() {
+        if e.kind != aml::Kind::Device {
+            continue;
+        }
+        if let Some(h) = mb38f_child(ns, e.path_str(), "_HID") {
+            if let Some(v) = h.int() {
+                let s = mb42f_eisa_id_str(v as u32);
+                if s == *b"PNP0A08" || s == *b"PNP0A03" {
+                    pci0 = Some(e.path_str());
+                    break;
+                }
+            }
+        }
+    }
+    let pci0 = match pci0 {
+        Some(p) => p,
+        None => panic_model_rpc_pci_run(),
+    };
+    let crs = match mb38f_child(ns, pci0, "_CRS") {
+        Some(x) if x.kind == aml::Kind::Buf => match x.buf() {
+            Some(b) => b,
+            None => panic_model_rpc_pci_run(),
+        },
+        _ => panic_model_rpc_pci_run(),
+    };
+    let rlist = match resources::walk_resources(crs) {
+        Ok(l) => l,
+        Err(_) => panic_model_rpc_pci_run(),
+    };
+
+    #[derive(Clone, Copy)]
+    struct Mb44fWin {
+        kind: resources::ResType,
+        start: u64,
+        end: u64,
+        window: bool,
+    }
+    let mut wins = [Mb44fWin {
+        kind: resources::ResType::Io,
+        start: 0,
+        end: 0,
+        window: false,
+    }; 16];
+    let mut nwin = 0usize;
+    for d in rlist.iter() {
+        if d.kind == resources::ResType::Bus {
+            continue; // the acpi_dev_get_resources type-mask leg
+        }
+        let end = d.min + d.len - 1;
+        if d.kind == resources::ResType::Io && d.min == 0xCF8 && end == 0xCFF {
+            continue; // resource_is_pcicfg_ioport (acpi.c:495-513)
+        }
+        if d.kind != resources::ResType::Io && d.kind != resources::ResType::Memory {
+            panic_model_rpc_pci_run(); // QNC/vendor descriptors
+        }
+        if nwin >= wins.len() {
+            panic_model_rpc_pci_run();
+        }
+        wins[nwin] = Mb44fWin {
+            kind: d.kind,
+            start: d.min,
+            end,
+            window: !d.consumer,
+        };
+        nwin += 1;
+    }
+    // probe.c "Coalesce contiguous windows" (the same model mb37f
+    // runs — the mb37f print above proves the firmware list carries
+    // no adjacency, but replay it faithfully).
+    loop {
+        let mut merged = false;
+        let mut i = 0usize;
+        while i + 1 < nwin {
+            if wins[i].kind == wins[i + 1].kind
+                && wins[i].window == wins[i + 1].window
+                && wins[i].end + 1 == wins[i + 1].start
+            {
+                wins[i + 1].start = wins[i].start;
+                wins.copy_within(i + 1..nwin, i);
+                nwin -= 1;
+                merged = true;
+                break;
+            }
+            i += 1;
+        }
+        if !merged {
+            break;
+        }
+    }
+
+    // The %pR number fields (identical to the mb37f pnum).
+    fn pnum44(co: &mut ConsoleOut, v: u64, min_digits: usize) {
+        co.bytes(b"0x");
+        let mut nd = 1usize;
+        let mut x = v >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(v, if nd < min_digits { min_digits } else { nd });
+    }
+    let mut idx = 4usize; // PCI_BRIDGE_RESOURCE_NUM (pci.h:136)
+    for w in &wins[..nwin] {
+        if w.end == 0 {
+            continue; // the pci_bus_dump_res filter (:1735)
+        }
+        record(|co| {
+            co.bytes(b"pci_bus ");
+            co.hex(domain, 4);
+            co.byte(b':');
+            co.hex(bus_start, 2);
+            co.bytes(b": resource ");
+            co.dec_width(idx as u64, 0); // %d
+            co.byte(b' ');
+            co.byte(b'[');
+            match w.kind {
+                resources::ResType::Io => {
+                    co.bytes(b"io  ");
+                    pnum44(co, w.start, 4);
+                    co.byte(b'-');
+                    pnum44(co, w.end, 4);
+                }
+                resources::ResType::Memory => {
+                    co.bytes(b"mem ");
+                    pnum44(co, w.start, 8);
+                    co.byte(b'-');
+                    pnum44(co, w.end, 8);
+                }
+                _ => unreachable!(),
+            }
+            if w.window {
+                co.bytes(b" window");
+            }
+            co.byte(b']');
+        });
+        idx += 1;
+    }
+
+    // ---- leg 3: pci_apply_final_quirks — the for_each_pci_dev
+    // CLS-byte fold over a FRESH conf1 walk (the mb40f walk shape,
+    // extended to the secondary ranges of any type-1 headers so the
+    // for_each_pci_dev device set is complete).
+    let bus0 = bus_start as u8;
+    let mut cls: u8 = 0; // the quirks.c u8 cls
+    for slot in 0..32u8 {
+        let base = slot << 3;
+        let mut f = 0usize;
+        loop {
+            let devfn = base + f as u8;
+            let l0 = unsafe { cfg_l(bus0, devfn, 0x00) };
+            let present = !matches!(
+                l0,
+                0xffff_ffff | 0x0000_0000 | 0x0000_ffff | 0xffff_0000
+            );
+            if !present {
+                if f == 0 {
+                    break;
+                }
+            } else {
+                let hdr = unsafe { cfg_b(bus0, devfn, 0x0e) };
+                if hdr & 0x7f == 0x01 {
+                    // type-1: the secondary range (a >1-level
+                    // hierarchy is out of this VM family's model —
+                    // secondary scans below only cover the empty
+                    // legs).
+                    let sec = unsafe { cfg_b(bus0, devfn, 0x19) };
+                    let sub = unsafe { cfg_b(bus0, devfn, 0x1a) };
+                    if sec != 0 && sub != 0 && sec <= sub {
+                        for b in sec..=sub {
+                            for s2 in 0..32u8 {
+                                let l0 = unsafe { cfg_l(b, s2 << 3, 0x00) };
+                                if matches!(
+                                    l0,
+                                    0xffff_ffff | 0x0000_0000 | 0x0000_ffff | 0xffff_0000
+                                ) {
+                                    continue;
+                                }
+                                // A populated secondary bus would
+                                // add devices the mb37f enumeration
+                                // never modeled.
+                                panic_model_rpc_pci_run();
+                            }
+                        }
+                    }
+                }
+                let tmp = unsafe { cfg_b(bus0, devfn, 0x0c) };
+                if cls == 0 {
+                    cls = tmp;
+                }
+                if tmp != 0 && cls != tmp {
+                    // the "CLS mismatch" leg (quirks.c:281-284) —
+                    // no golden counterpart.
+                    panic_model_rpc_pci_run();
+                }
+                let mf = (hdr & 0x80) != 0 || f > 0;
+                if f == 0 && !mf {
+                    break;
+                }
+            }
+            f += 1;
+            if f > 7 {
+                break;
+            }
+        }
+    }
+    // quirks.c:288-290 (the !pci_cache_line_size branch — the
+    // cmdline leg is gated): "PCI: CLS %u bytes, default %u".
+    record(|co| {
+        co.bytes(b"PCI: CLS ");
+        co.dec_width((cls as u64) << 2, 0); // %u
+        co.bytes(b" bytes, default ");
+        co.dec_width(16u64 << 2, 0); // pci_dfl_cache_line_size
+    });
+}
+
 /// lib/string_helpers.c string_get_size(size, 1, STRING_UNITS_2)
 /// mirror (Napier's algorithm, :55-135): returns the formatted
 /// length into `buf` (e.g. "2.00 MiB"). blk_size == 1.
@@ -10620,6 +10916,15 @@ fn mb5c_memory_accounting(zp: usize) {
         // snapshot, then the PF_UNIX announcement; design
         // boot-mid-window-slice.md §24).
         mb43f_net_hashes_window(hash_nr_kernel_pages, hash_nr_all_pages, zp);
+
+        // --- M-B.44-F: the sunrpc/PCI-resources run (golden
+        // L273-L284 — five RPC transport registration announcements
+        // (init_sunrpc/init_socket_xprt), the six bus-0 window dumps
+        // at indices 4..9 (pcibios_assign_resources ->
+        // pci_bus_dump_resources over the same live-coalesced _CRS
+        // list as mb37f) and the pci_apply_final_quirks CLS line;
+        // design boot-mid-window-slice.md §25).
+        mb44f_rpc_pci_run(zp);
 
         // --- M-B.16b: the post-Memory: head cache window (design
         // §3.19): ptlock_cache_init + the pgtable/debug no-op records.

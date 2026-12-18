@@ -3583,19 +3583,51 @@
      BYTE-EXACT x4 (each vs its own golden), [13] 4/4, [1]-[12]
      unaffected; workspace green (74 suites/544), kernel clippy 8
      (mb43f added ZERO new lints). Design S24. Evidence docs/
-     evidence/mb43f-net-hashes-20261218/. NEXT: **M-B.44-F = the
-     sunrpc/PCI-resources run (golden L273-L284: the five "RPC:
-     Registered ... transport module." lines — stable x4, producers
-     net/sunrpc/xprtsock.c xs_register_common via init_sunrpc (pin
-     the initcall slot from the mb39f table); then the pci_bus
-     0000:00 resource 4..9 [io/mem ... window] lines L278-L283 —
-     NOTE resource 7 DIFFERS on m256 (0x10000000 vs 0x80000000 —
-     memory-size-variable host-bridge window clamping, derive from
-     the frozen arch/x86/pci + drivers/pci/probe.c code — and
-     "PCI: CLS 0 bytes, default 64" L284); the cluster's producer
-     split must be pinned before choosing the window end; the
-     RPC/xprtsock registrations will be ANNOUNCEMENT MODELS (sunrpc
-     is a full subsystem, OPEN)). Also still open: L65/L67 gap lines.**
+     evidence/mb43f-net-hashes-20261218/. **M-B.44-F
+     (sunrpc/PCI-resources run) LANDED 2026-12-18**: golden
+     L273-L284 (12 lines; the level-5 BASE tail + the 5s SYNC entry;
+     resource-7 line memory-size-variable - per-config golden). Leg
+     1: init_sunrpc (sunrpc_syms.c:92 fs_initcall) ->
+     init_socket_xprt (xprtsock.c:3724-3736) -> five
+     xprt_register_transport prints (xprt.c:116, pinned names
+     :3677-3713) = ANNOUNCEMENT MODEL (sunrpc OPEN). Leg 2:
+     pcibios_assign_resources (arch/x86/pci/i386.c:358-376) ->
+     pci_bus_dump_resources (setup-bus.c:2245, pci_bus_dump_res
+     :1727-1739) over the LIVE _CRS-order window list (minus the bus
+     descriptor, minus resource_is_pcicfg_ioport acpi.c:495-513,
+     coalesced) printed at indices 4..9 = PCI_BRIDGE_RESOURCE_NUM
+     (pci.h:136 + pci_bus_resource_n bus.c:78-91 - use-CRS leaves
+     slots 0-3 NULL since pci_bus_add_resource list_add_tails only)
+     - the SAME list mb37f printed, re-derived LIVE per boot (m256's
+     0x10000000-0xafffffff golden leg proves the derivation). Leg 3:
+     pci_apply_final_quirks (quirks.c:257-296, fs_initcall_sync -
+     the 5s SYNC, vgaarb 4s precedent): fresh conf1 walk of the
+     complete bus-0 device set (mb40f walk shape + empty type-1
+     secondary ranges), CLS-byte 0x0C fold, "PCI: CLS 0 bytes,
+     default 64" (quirks.c:289). Sentinel B-44-1 (pci= / nocrs
+     tokens, CLS mismatch, populated secondary buses, nested
+     bridges, QNC/vendor kinds, >16 windows). Checker NEW [14];
+     boot matrix x8 (image 8bac561c) **20/20 DIFF-PASS**, window
+     BYTE-EXACT x4 (each vs its own golden), [14] 4/4, [1]-[13]
+     unaffected; clippy 8-baseline zero new lints; workspace green.
+     Design S25. Evidence docs/evidence/mb44f-rpc-pci-20261218/.
+     NEXT: **M-B.45-F = the initramfs/keyring/workingset cluster
+     (golden L285-L288: "Unpacking initramfs..." + "Freeing initrd
+     memory: 4K" (4K stable x4 - the ramdisk page count from the
+     zeropage ramdisk_start/end already modeled in the mb8 flows;
+     producers populate_rootfs rootfs_initcall + free_initrd - the
+     unpack itself is NOT implemented: ANNOUNCEMENT + a FUNCTIONAL
+     free-size leg; pin both slots from the mb39f table) +
+     "Initialise system trusted keyrings" (keyring_init -
+     announcement) + "workingset: timestamp_bits=56 (anon: 51)
+     max_order=19 bucket_order=0 (anon: 0)" - MEMORY-SIZE-VARIABLE:
+     max_order 16/17/19/20 across the four goldens = MAX_ORDER of
+     the zone model (mb9 data - derive the timestamp_bits/bucket
+     formulas from mm/workingset.c workingset_init + pin the
+     producer slot); the four lines are FOUR different producers -
+     pin each initcall slot and the 5s/6/6s/7 section split before
+     choosing the window end)** and the still-open L65/L67 gap
+     lines.**
   Phase 3.2 (decision recorded).
 - **2026-12-18 — SOURCE-TREE ALIGNMENT MIGRATION (mandatory architectural
   correction, AGENTS.md "Source architecture (permanent)") — DONE, gates
@@ -3651,7 +3683,11 @@
   golden L265-L272 byte-exact x4 (first memory-size-variable window —
   each boot vs its OWN golden), matrix 20/20 (image 00ab50da),
   checker [13], design S24, evidence mb43f-net-hashes-20261218.
-  NEXT: M-B.44-F (sunrpc/PCI-resources run, golden L273-L284; see
+  **M-B.44-F LANDED 2026-12-18**: golden L273-L284 byte-exact x4
+  (per-config golden — the m256 resource-7 leg), matrix 20/20
+  (image 8bac561c), checker [14], design S25, evidence
+  mb44f-rpc-pci-20261218. NEXT: M-B.45-F
+  (initramfs/keyring/workingset cluster, golden L285-L288; see
   NEXT note).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

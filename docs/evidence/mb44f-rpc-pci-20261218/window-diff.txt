@@ -1,0 +1,11 @@
+M-B.44-F window (golden L273-L284; resource-7 line memory-size-variable -> each boot vs its OWN golden) byte-diff, timestamps stripped
+flag-256 vs reference-m256: 12 lines vs golden 12 -> BYTE-EXACT
+flag-512 vs reference-m512: 12 lines vs golden 12 -> BYTE-EXACT
+flag-2048 vs reference-defconfig: 12 lines vs golden 12 -> BYTE-EXACT
+flag-4096 vs reference-m4096: 12 lines vs golden 12 -> BYTE-EXACT
+
+golden(m256) resource-7 line:
+  pci_bus 0000:00: resource 7 [mem 0x10000000-0xafffffff window]
+
+flag-256 resource-7 line:
+  pci_bus 0000:00: resource 7 [mem 0x10000000-0xafffffff window]

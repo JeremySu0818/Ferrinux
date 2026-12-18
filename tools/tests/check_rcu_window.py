@@ -813,6 +813,55 @@ def main():
                     log(f"[13] all {len(g13_window)} net-hashes-window "
                         f"messages byte-identical")
 
+    # [14] the M-B.44-F sunrpc/PCI-resources run (design §25): golden
+    # from the first "RPC: Registered ..." transport line through the
+    # "PCI: CLS ..." line (12 lines: 5 RPC transport announcements,
+    # the six bus-0 window dumps at indices 4..9 — NOTE resource 7
+    # differs on m256 (0x10000000-0xafffffff) so each boot is again
+    # compared against its OWN golden — plus the CLS fold line); the
+    # replacement side: same anchors (minus FERRINUX markers). The
+    # window list is re-derived LIVE (mb44f's _CRS walk).
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        def rpc_start(g):
+            return [i for i, m in enumerate(g)
+                    if m.startswith(b"RPC: Registered ")]
+
+        g14 = rpc_start(golden)
+        r14 = rpc_start(repl)
+        g14e = [i for i, m in enumerate(golden)
+                if m.startswith(b"PCI: CLS ")]
+        r14e = [i for i, m in enumerate(repl)
+                if m.startswith(b"PCI: CLS ")]
+        if not g14 or not r14 or len(g14e) != 1 or len(r14e) != 1 \
+                or g14e[0] < g14[0] or r14e[0] < r14[0]:
+            fails.append(
+                f"[14] anchors: golden {g14[:1]}/{g14e[:1]}, "
+                f"replacement {r14[:1]}/{r14e[:1]}"
+            )
+        else:
+            g14_window = golden[g14[0]:g14e[0] + 1]
+            r14_window = [
+                m for m in repl[r14[0]:r14e[0] + 1]
+                if not m.startswith(b"FERRINUX")
+            ]
+            if len(r14_window) != len(g14_window):
+                fails.append(
+                    f"[14] replacement window {len(r14_window)} lines, "
+                    f"golden {len(g14_window)}"
+                )
+            else:
+                mism14 = 0
+                for i in range(len(g14_window)):
+                    if g14_window[i] != r14_window[i]:
+                        mism14 += 1
+                        fails.append(
+                            f"[14] line {i}: golden {g14_window[i]!r} "
+                            f"!= replacement {r14_window[i]!r}"
+                        )
+                if mism14 == 0:
+                    log(f"[14] all {len(g14_window)} rpc/pci-run "
+                        f"messages byte-identical")
+
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"
     for f_ in fails:
         log("FAIL " + f_)

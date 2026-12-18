@@ -1887,3 +1887,81 @@ cleanup — 8-warning baseline preserved, zero new lints). Boot matrix
 anchor → PF_UNIX anchor, 8 lines): byte-identical on all four VMs
 (each against its OWN golden), [1]-[12] unaffected; workspace green
 (74 suites); gates in docs/evidence/mb43f-net-hashes-20261218/.
+
+## 25. M-B.44-F addendum — the sunrpc/PCI-resources run (golden L273-L284)
+
+### What the window is
+
+The 12-line run after the PF_UNIX line, closing the level-5 BASE
+section plus its first 5s SYNC entry (the vgaarb 4s precedent).
+Line 7 of the dump (resource 7) is memory-size-variable (m256 shows
+[mem 0x10000000-0xafffffff] — QEMU carves the PCI MMIO gap right
+above the RAM size), so the comparison is again per-config golden:
+
+```
+RPC: Registered named UNIX socket transport module.   init_socket_xprt (xprtsock.c:3729)
+RPC: Registered udp transport module.                 (:3730)
+RPC: Registered tcp transport module.                 (:3731)
+RPC: Registered tcp-with-tls transport module.        (:3732)
+RPC: Registered tcp NFSv4.1 backchannel transport module. (:3733)
+pci_bus 0000:00: resource 4 [io  0x0000-0x0cf7 window]     pci_bus_dump_res (setup-bus.c:1737)
+pci_bus 0000:00: resource 5 [io  0x0d00-0xffff window]     (same live-coalesced _CRS list
+pci_bus 0000:00: resource 6 [mem 0x000a0000-0x000bffff window]   as the mb37f "root bus
+pci_bus 0000:00: resource 7 [mem 0x80000000-0xafffffff window]    resource" lines)
+pci_bus 0000:00: resource 8 [mem 0xc0000000-0xfebfffff window]
+pci_bus 0000:00: resource 9 [mem 0x100000000-0x8ffffffff window]
+PCI: CLS 0 bytes, default 64                          pci_apply_final_quirks (quirks.c:289)
+```
+
+### Baseline chain
+
+Leg 1: `init_sunrpc` (sunrpc_syms.c:92, fs_initcall :164) →
+`init_socket_xprt` (xprtsock.c:3724-3736) → five
+`xprt_register_transport` prints (xprt.c:116, "RPC: Registered %s
+transport module.") with the pinned .name strings (:3677-3713).
+Leg 2: `pcibios_assign_resources` (arch/x86/pci/i386.c:358-376,
+fs_initcall) → `pci_assign_unassigned_resources` →
+`pci_bus_dump_resources`/`pci_bus_dump_res` (setup-bus.c:2245,
+:1727-1739): `pci_bus_for_each_resource(bus, res, i)`
+(include/linux/pci.h:1620-1630) walks the 4 fixed
+`PCI_BRIDGE_RESOURCE_NUM` slots then the ADDITIONAL list
+(pci_bus_resource_n, drivers/pci/bus.c:78-91) — on the use-CRS
+path `pci_bus_add_resource` (bus.c:64-76) only list_add_tails, so
+slots 0-3 are NULL (the dump's `!res || !res->end || !res->flags`
+filter skips them) and the list prints at indices 4.. in
+bridge->windows order = the _CRS-order list minus the bus
+descriptor minus `resource_is_pcicfg_ioport` (arch/x86/pci/acpi.c:
+:495-513) minus coalesced — the IDENTICAL list the mb37f window
+printed (re-derived LIVE in mb44f from the same host-bridge _CRS).
+Leg 3: `pci_apply_final_quirks` (quirks.c:257-296, fs_initcall_sync
+:296 — the 5s SYNC run): the `pci_cache_line_size` cmdline leg
+(:263-265) never taken (pci= gated); for_each_pci_dev CLS-byte
+(0x0C) fold (:266-285) — the "CLS mismatch" print has no golden
+counterpart (sentinel); final `pr_info("PCI: CLS %u bytes, default
+%u")` with the folded cls (0 on this VM family — every device
+reports CLS 0) and pci_dfl_cache_line_size 16<<2 = 64.
+
+### Classification & sentinels
+
+PARTIAL MODEL. FUNCTIONAL: the six window dumps (live _CRS walk +
+conf1 drop + coalesce replay, indices structurally derived) and the
+CLS line (fresh conf1 walk over the complete bus-0 device set — the
+mb40f walk shape extended to the type-1 headers' secondary ranges,
+whose populations beyond empty are sentinel-routed — with the
+quirks fold replayed). ANNOUNCEMENT MODEL: the five RPC transport
+lines (no sunrpc/RPC/XPTRE implementation — the whole sunrpc
+subsystem is an OPEN obligation). Sentinel **B-44-1**: cmdline
+tokens pci= / nocrs; any CLS mismatch; populated secondary buses;
+nested (bridge-behind-bridge) hierarchies; QNC/vendor _CRS
+descriptor kinds; window lists beyond 16.
+
+### Verification
+
+First flag-boot window BYTE-EXACT vs golden L273-L284. Final image
+sha `8bac561c…` (built once; smoke and matrix on the same image).
+Boot matrix ×8 → **20/20 DIFF-PASS**;
+check_rcu_window.py NEW [14] (RPC anchor → PCI: CLS anchor, 12
+lines): byte-identical on all four VMs (each vs its own golden —
+the m256 resource-7 leg exercised live), [1]-[13] unaffected.
+Gates: kernel clippy 8-warning baseline (zero new lints); workspace
+74 suites green (no crate changes this unit).

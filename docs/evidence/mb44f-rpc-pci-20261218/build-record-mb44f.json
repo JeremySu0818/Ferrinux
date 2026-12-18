@@ -1,0 +1,55 @@
+{
+  "milestone": "mb44f",
+  "layout": "compressed",
+  "image": "/home/jeremy/ferrinux/dist/ferrinux-mb1-x86_64.bin",
+  "image_sha256": "8bac561c863c8fd3c0ca9bc1050d07a5b7435faffb884668d9915c4b92d3159b",
+  "setup_bin_sha256": "b40268cbe42b7c07ed1290319c6147d4f7744df7f097c158b08b89ed2bb154b4",
+  "payload_bin_sha256": "ec0892256be002043de8da3caa0c224c461cd44657b864cca5b7a7ebd658b0d3",
+  "sizes": {
+    "setup_raw": 2298,
+    "setup_padded": 4096,
+    "payload": 880816,
+    "image": 112224
+  },
+  "setup_size_linker": 4096,
+  "setup_sects": 8,
+  "stub_size": 108128,
+  "stub_sha256": "6f563a0b0f141999451051a6bcf4ca02454c390f2a551d7077ae16b6f98995de",
+  "gz_size": 101837,
+  "gz_sha256": "9d078b356cd18d4079c442e872716af2bd6141a9380886ac73be8c287e8bbab3",
+  "payload_offset_field": 560,
+  "payload_length_field": 101837,
+  "init_size": 1069056,
+  "init_size_formula": {
+    "z_end": 151552,
+    "z_startup32": 0,
+    "z_ehead": 560,
+    "z_input_len": 101837,
+    "z_output_len": 880816
+  },
+  "tools": {
+    "gcc": "gcc (GCC) 16.2.1 20260810",
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27)"
+  },
+  "header_fields": [
+    "protocol:            0x020f",
+    "setup_sects field:   7 (total 8 sectors)",
+    "payload offset:      0x1000",
+    "payload length:      108128",
+    "syssize:             6758 paras (108128 bytes)",
+    "init_size:           1069056",
+    "code32_start:        0x100000",
+    "kernel_alignment:    0x200000",
+    "relocatable_kernel:  0",
+    "min_alignment:       21",
+    "xloadflags:          0x0001",
+    "cmdline_size:        2047",
+    "pref_address:        0x1000000",
+    "vid_mode:            0xffff",
+    "loadflags:           0x01",
+    "type_of_loader:      0x00"
+  ],
+  "baseline": "linux-stable-v7.3.9@d88db0afbbce",
+  "design": "docs/design/x86-boot-slice.md + docs/design/x86-compressed-boot.md"
+}
