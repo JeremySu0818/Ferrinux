@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #![no_std]
-#![forbid(unsafe_code)]
+// F.3a kept the crate fully safe; F.3b needs ONE in-place payload
+// constructor (`objfree::BuddyObjModel::init_in_place` — the ~7.6 KiB
+// model value cannot be a temporary on the 16 KiB boot stack), whose
+// raw writes are provably confined to a caller-pinned static slot.
+// The crate default stays `deny`; that one fn carries a documented
+// `allow` (reviewed: AGENTS unsafe-invariant rule); every other
+// module remains unsafe-free under `deny`.
+#![deny(unsafe_code)]
 
 //! Ferrinux in-tree Rust buddy-allocator subset.
 //!
@@ -84,4 +91,5 @@ pub use store::PageArena;
 pub use objfree::{
     BuddyObjError, BuddyObjModel, FreeArea, ListHead, ZoneObj, FPI_NONE,
     FPI_SKIP_REPORT_NOTIFY, FPI_TO_TAIL, MIGRATE_HIGHATOMIC,
+    PAGES_PER_SECTION,
 };

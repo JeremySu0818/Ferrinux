@@ -222,6 +222,12 @@ impl From<ObjError> for BuddyObjError {
     }
 }
 
+/// PAGES_PER_SECTION (mmzone.h:1962 + include/linux/sparsemem.h:27
+/// SECTION_SIZE_BITS 27) — the memmap/validity section granularity
+/// (the payload memmap-arena sizing and the `pfn_valid` section
+/// model).
+pub const PAGES_PER_SECTION: u64 = 1 << 15;
+
 /// The list-slot reference: an arena page or one zone free-list head.
 #[derive(Clone, Copy, Debug)]
 enum Slot {
@@ -273,36 +279,8 @@ impl<'a> BuddyObjModel<'a> {
         spans: &ZoneSpans,
         mobility_disabled: bool,
     ) -> Self {
-        let zone_size = core::mem::size_of::<ZoneObj>() as u64;
-        let fa_off = core::mem::offset_of!(ZoneObj, free_area) as u64;
-        let zones = core::array::from_fn(|z| {
-            let mut zone = ZoneObj {
-                zone_start_pfn: spans.zone_start[z],
-                spanned_pages: spans.zone_spanned[z],
-                present_pages: spans.zone_present[z],
-                managed_pages: 0,
-                nr_free_pages: 0,
-                nr_free_pages_blocks: 0,
-                nr_free_highatomic: 0,
-                initialized: spans.zone_spanned[z] != 0,
-                free_area: [FreeArea {
-                    free_list: [ListHead { next: 0, prev: 0 }; MIGRATE_TYPES],
-                    nr_free: 0,
-                }; NR_PAGE_ORDERS],
-            };
-            for (o, area) in zone.free_area.iter_mut().enumerate() {
-                for (mt, head) in area.free_list.iter_mut().enumerate() {
-                    let a = zone_base_addr
-                        + z as u64 * zone_size
-                        + fa_off
-                        + o as u64 * 72
-                        + mt as u64 * 16;
-                    head.next = a;
-                    head.prev = a;
-                }
-            }
-            zone
-        });
+        let zones =
+            core::array::from_fn(|z| Self::build_zone(z, spans, zone_base_addr));
         BuddyObjModel {
             zones,
             memmap,
@@ -315,6 +293,109 @@ impl<'a> BuddyObjModel<'a> {
             highest_memmap_pfn: 0,
             trylock_free_pages: [0; MAX_NR_ZONES],
             last_freed: 0,
+        }
+    }
+
+    /// Build ONE zone (the free_area_init_core INIT_LIST_HEAD loop —
+    /// the empty-list self-links carry the head address derived from
+    /// `zone_base_addr`). Shared by [`Self::new`] and
+    /// [`Self::init_in_place`].
+    fn build_zone(z: usize, spans: &ZoneSpans, zone_base_addr: u64) -> ZoneObj {
+        let zone_size = core::mem::size_of::<ZoneObj>() as u64;
+        let fa_off = core::mem::offset_of!(ZoneObj, free_area) as u64;
+        let mut zone = ZoneObj {
+            zone_start_pfn: spans.zone_start[z],
+            spanned_pages: spans.zone_spanned[z],
+            present_pages: spans.zone_present[z],
+            managed_pages: 0,
+            nr_free_pages: 0,
+            nr_free_pages_blocks: 0,
+            nr_free_highatomic: 0,
+            initialized: spans.zone_spanned[z] != 0,
+            free_area: [FreeArea {
+                free_list: [ListHead { next: 0, prev: 0 }; MIGRATE_TYPES],
+                nr_free: 0,
+            }; NR_PAGE_ORDERS],
+        };
+        for (o, area) in zone.free_area.iter_mut().enumerate() {
+            for (mt, head) in area.free_list.iter_mut().enumerate() {
+                let a = zone_base_addr
+                    + z as u64 * zone_size
+                    + fa_off
+                    + o as u64 * 72
+                    + mt as u64 * 16;
+                head.next = a;
+                head.prev = a;
+            }
+        }
+        zone
+    }
+
+    /// The PAYLOAD boot-site constructor: build the model IN PLACE at
+    /// `dst` (the whole value — the four zones + the 4 KiB pageblock
+    /// map — exceeds a safe boot-stack temporary, so no stack copy:
+    /// each zone is built in a small local and written, the byte
+    /// arrays are written with `write_bytes`). `zone_base_addr` is
+    /// DERIVED from `dst` — the identity address the zones array
+    /// lives at (the list links are pure address arithmetic, so the
+    /// value is self-consistent from the moment it exists; the
+    /// [`Self::zone_base_addr`] caller-pinned-stability contract is
+    /// discharged by the static `dst`).
+    ///
+    /// # Safety
+    /// * `dst` is valid for writing a `BuddyObjModel`, correctly
+    ///   aligned, and not concurrently accessed for the write
+    ///   duration (the payload's dedicated static + single-threaded
+    ///   early boot).
+    /// * `memmap` satisfies the [`PageArena`] caller-pinned-stability
+    ///   contract for at least the model's lifetime (the payload:
+    ///   memblock-RESERVED memory, never freed while the boot slice
+    ///   runs).
+    #[allow(unsafe_code)] // see the crate-level note (the single
+    // reviewed exception): the raw writes here are the payload
+    // static-slot in-place construction (boot-stack budget).
+    pub unsafe fn init_in_place(
+        dst: *mut BuddyObjModel<'a>,
+        memmap: PageArena<'a>,
+        spans: &ZoneSpans,
+        mobility_disabled: bool,
+    ) {
+        // SAFETY: the caller contract (dst valid, aligned for the
+        // type — hence for every field, `zones` included).
+        let zone_base_addr = unsafe {
+            (dst as *const u8)
+                .add(core::mem::offset_of!(BuddyObjModel<'a>, zones))
+                as u64
+        };
+        // SAFETY: the caller contract above; every field of the
+        // target is written exactly once below and the function
+        // performs NO read of the target before completion (the
+        // per-field `addr_of_mut!` place expressions only take
+        // addresses).
+        unsafe {
+            for z in 0..MAX_NR_ZONES {
+                let zone = Self::build_zone(z, spans, zone_base_addr);
+                core::ptr::addr_of_mut!((*dst).zones[z]).write(zone);
+            }
+            core::ptr::addr_of_mut!((*dst).memmap).write(memmap);
+            core::ptr::addr_of_mut!((*dst).node_id).write(0);
+            core::ptr::addr_of_mut!((*dst).zone_base_addr)
+                .write(zone_base_addr);
+            core::ptr::addr_of_mut!((*dst).pageblock_mt)
+                .cast::<u8>()
+                .write_bytes(0, PAGEBLOCK_MAP_CAP);
+            core::ptr::addr_of_mut!((*dst).pageblock_count).write(0);
+            core::ptr::addr_of_mut!((*dst).mobility_disabled)
+                .write(mobility_disabled);
+            core::ptr::addr_of_mut!((*dst).totalram_pages).write(0);
+            core::ptr::addr_of_mut!((*dst).highest_memmap_pfn).write(0);
+            core::ptr::addr_of_mut!((*dst).trylock_free_pages)
+                .cast::<u8>()
+                .write_bytes(
+                    0,
+                    MAX_NR_ZONES * core::mem::size_of::<u64>(),
+                );
+            core::ptr::addr_of_mut!((*dst).last_freed).write(0);
         }
     }
 
@@ -917,16 +998,23 @@ impl<'a> BuddyObjModel<'a> {
     /// The model `pfn_valid`: a pfn whose 128 MiB section overlaps a
     /// memory region (the memory_present section marking —
     /// sparse.c:172-191) and `pfn < max_pfn` (x86-64 pfn_valid bound).
-    fn pfn_valid(&self, pfn: u64, memory: &RegionList, max_pfn: u64) -> bool {
+    /// PUB for the F.3b payload state gates — the walk products
+    /// (initialized / reserved / zero page classes) are checked
+    /// against exactly this validity partition.
+    pub fn pfn_valid(
+        &self,
+        pfn: u64,
+        memory: &RegionList,
+        max_pfn: u64,
+    ) -> bool {
         if pfn >= max_pfn {
             return false;
         }
-        const PPS: u64 = 1 << 15; // PAGES_PER_SECTION (mmzone.h:1962 + sparsemem.h:27)
-        let sbase = pfn & !(PPS - 1);
+        let sbase = pfn & !(PAGES_PER_SECTION - 1);
         for r in memory.iter() {
             let rs = pfn_up(r.base);
             let re = pfn_down(r.base.wrapping_add(r.size));
-            if rs < sbase + PPS && re > sbase {
+            if rs < sbase + PAGES_PER_SECTION && re > sbase {
                 return true;
             }
         }

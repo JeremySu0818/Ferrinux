@@ -43,7 +43,7 @@ implementation in `status-map.json`; they are recorded as
 | setup.c reservation flows brk/data/bios/snb (M-B.8) | arch/x86/kernel/setup.c | FUNCTIONAL+INTEGRATED | probe-verified QEMU facts + oracle 20 scenarios |
 | zone/memmap totals + zone info echo (M-B.9) | mm/mm_init.c | PARTIAL MODEL | real memblock-derived numbers, no live struct-page/zone objects (buddy table is PFN-side, not shadowing struct pages) |
 | zonelist build echo (M-B.10) | mm/mm_init.c build_zonelists | PARTIAL MODEL | real order of nodes/zones from payload state; no live allocator consuming them at that point |
-| buddy allocator boot free path + runtime free (M-B.11/12) | mm/page_alloc.c | FUNCTIONAL+INTEGRATED (boot path) | real PFNs freed into the Rust free lists during payload boot; C-oracle DIFF-PASS incl. W/P semantics |
+| buddy allocator boot free path + runtime free (M-B.11/12) | mm/page_alloc.c | FUNCTIONAL+INTEGRATED (boot path; F.3b: real struct-page objects over a memblock-backed memmap live in payload boot — init walk + reserved marking + object free path with state/conservation gates) | real PFNs freed into the Rust free lists during payload boot; C-oracle DIFF-PASS incl. W/P semantics; F.3b boot gates (docs/inventory/08) |
 | SLUB core (M-B.13b) | mm/slub.c | FUNCTIONAL (library), NOT integrated | oracle-verified alloc/free/new_slab/chew; nothing allocates through it yet |
 | xarray (M-B.21) | lib/xarray.c | FUNCTIONAL (library), NOT integrated | oracle differential |
 | vmap_area allocator (M-B.22) | mm/vmalloc.c (vmap_area core) | FUNCTIONAL (library), NOT integrated | oracle DIFF-PASS; no live vmalloc consumers |

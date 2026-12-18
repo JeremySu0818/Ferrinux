@@ -561,6 +561,22 @@ static mut MB11_ALLOC_MODEL:
     buddy::BuddyAllocModel<{ buddy::ALLOC_LIST_CAP }> =
         buddy::BuddyAllocModel::new_zero();
 
+// F.3b static: the buddy OBJECT model over the memblock-backed memmap
+// arena (the LIVE struct-page state — the memmap_init walk at the
+// sparse_init site + memblock_free_all at the mb11 site; the F.3d
+// consumers read the counters). MaybeUninit (no const constructor:
+// the arena &'static mut slice exists only at runtime) + the in-place
+// `init_in_place` build (the ~7.6 KiB value exceeds the boot-stack
+// temporary budget). The arena BACKING is memblock-RESERVED memory
+// (its MB5C_RESERVED entry is never excised in the boot slice —
+// memblock_free_all skips reserved regions), so the 'static arena
+// references held here satisfy the PageArena caller-pinned-stability
+// contract; the static is never dropped (the arena identity addresses
+// embedded in the list links stay valid for the boot slice).
+static mut MB11_OBJ_MODEL:
+    core::mem::MaybeUninit<buddy::BuddyObjModel<'static>> =
+    core::mem::MaybeUninit::uninit();
+
 // M-B.13e: the SlubState .bss static (~470 KB — the const-fn init →
 // .bss NOLOAD; the single-shot boot; design §3.15 (ii)). The slab side
 // table + the sheaf pool + the node lists/barns/cache_sheaves.
@@ -1294,6 +1310,242 @@ fn panic_model_buddy_alloc_conservation_total(
         // boot — M-B.5d note); the halt IS the model.
         unsafe { asm!("hlt", options(nostack, nomem)) };
     }
+}
+
+/// Fail-loud model of the F.3b memmap-arena allocation exhaustion
+/// (the C analogue is the sparse-era memmap-alloc panic —
+/// sparse.c:307 "Failed to allocate memmap for section %lu"; the boot
+/// slice's single flat arena reports its size instead). Same sentinel
+/// pattern as every FERRINUX-PANIC-MODEL arm. DEVIATION trigger: the
+/// panic/console unit.
+fn panic_model_memmap_alloc_fail(size: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: memmap arena alloc failed size ");
+        co.dec_width(size, 0);
+        co.bytes(b"\n");
+    });
+    loop {
+        // SAFETY: hlt with no operands; interrupts are disabled (early
+        // boot — M-B.5d note); the halt IS the model.
+        unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
+/// Fail-loud model of a [`buddy::BuddyObjError`] on the F.3b payload
+/// path (the object model's live VM_BUG-collider products — the
+/// memmap walks, the free path, the gate walks).
+fn panic_model_buddy_obj_fail(
+    what: &'static [u8],
+    err: buddy::BuddyObjError,
+) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: buddy-object ");
+        co.bytes(what);
+        co.bytes(b": ");
+        match err {
+            buddy::BuddyObjError::Page(_) => {
+                co.bytes(b"page-object violation\n");
+            }
+            buddy::BuddyObjError::PfnOutOfRange { pfn } => {
+                co.bytes(b"pfn-out-of-range 0x");
+                co.hex(pfn, 16);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::ZoneUninitialized { zone } => {
+                co.bytes(b"zone-uninitialized ");
+                co.dec_width(zone as u64, 0);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::MisalignedFree { pfn, order } => {
+                co.bytes(b"misaligned-free pfn 0x");
+                co.hex(pfn, 16);
+                co.bytes(b" order ");
+                co.dec_width(order as u64, 0);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::BadRange { pfn, zone } => {
+                co.bytes(b"bad-range pfn 0x");
+                co.hex(pfn, 16);
+                co.bytes(b" zone ");
+                co.dec_width(zone as u64, 0);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::CorruptList { addr } => {
+                co.bytes(b"corrupt-list 0x");
+                co.hex(addr, 16);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::NotOnList { pfn } => {
+                co.bytes(b"not-on-list pfn 0x");
+                co.hex(pfn, 16);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::LlistDrain => {
+                co.bytes(b"llist-drain\n");
+            }
+            buddy::BuddyObjError::MigratetypeMismatch {
+                pfn,
+                expected,
+                found,
+            } => {
+                co.bytes(b"migratetype-mismatch pfn 0x");
+                co.hex(pfn, 16);
+                co.bytes(b" want ");
+                co.dec_width(expected as u64, 0);
+                co.bytes(b" got ");
+                co.dec_width(found as u64, 0);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::PageblockMapOverflow => {
+                co.bytes(b"pageblock-map-overflow\n");
+            }
+            buddy::BuddyObjError::FpiLeg(leg) => {
+                co.bytes(b"fpi-leg ");
+                co.dec_width(leg as u64, 0);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::OrderRange { order } => {
+                co.bytes(b"order-range ");
+                co.dec_width(order as u64, 0);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::OrderUnderflow { order } => {
+                co.bytes(b"order-underflow ");
+                co.dec_width(order as u64, 0);
+                co.bytes(b"\n");
+            }
+        }
+    });
+    loop {
+        // SAFETY: hlt with no operands; interrupts are disabled (early
+        // boot — M-B.5d note); the halt IS the model.
+        unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
+/// Fail-loud model of an F.3b OBJECT-vs-COUNT gate cell violation (the
+/// object model's (zone,order,mt) list length vs the free result's
+/// count — the D21 handoff gate's object twin).
+fn panic_model_buddy_obj_gate_cell(
+    z: usize,
+    o: usize,
+    mt: usize,
+    observed: u64,
+    expected: u64,
+) -> ! {
+    record(|co| {
+        co.bytes(
+            b"FERRINUX-PANIC-MODEL: buddy-object gate cell (",
+        );
+        co.dec_width(z as u64, 0);
+        co.bytes(b",");
+        co.dec_width(o as u64, 0);
+        co.bytes(b",");
+        co.dec_width(mt as u64, 0);
+        co.bytes(b") observed ");
+        co.dec_width(observed, 0);
+        co.bytes(b" expected ");
+        co.dec_width(expected, 0);
+        co.bytes(b"\n");
+    });
+    loop {
+        // SAFETY: hlt with no operands; interrupts are disabled (early
+        // boot — M-B.5d note); the halt IS the model.
+        unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
+/// Fail-loud model of an F.3b OBJECT-vs-COUNT gate total/counter
+/// violation (Σ-listed / NR_FREE_PAGES / totalram / managed vs the
+/// count model's figures).
+fn panic_model_buddy_obj_gate(
+    what: &'static [u8],
+    observed: u64,
+    expected: u64,
+) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: buddy-object gate ");
+        co.bytes(what);
+        co.bytes(b" observed ");
+        co.dec_width(observed, 0);
+        co.bytes(b" expected ");
+        co.dec_width(expected, 0);
+        co.bytes(b"\n");
+    });
+    loop {
+        // SAFETY: hlt with no operands; interrupts are disabled (early
+        // boot — M-B.5d note); the halt IS the model.
+        unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
+/// Fail-loud model of an F.3b page-STATE gate violation (the arena
+/// scan: an slot whose state disagrees with the memblock-derived
+/// expectation, or a reserved pfn found outside PG_reserved / as a
+/// buddy page after memblock_free_all).
+fn panic_model_f3b_gate(
+    what: &'static [u8],
+    pfn: u64,
+    a: u64,
+    b: u64,
+) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: memmap state gate ");
+        co.bytes(what);
+        co.bytes(b" pfn 0x");
+        co.hex(pfn, 16);
+        co.bytes(b" a ");
+        co.dec_width(a, 0);
+        co.bytes(b" b ");
+        co.dec_width(b, 0);
+        co.bytes(b"\n");
+    });
+    loop {
+        // SAFETY: hlt with no operands; interrupts are disabled (early
+        // boot — M-B.5d note); the halt IS the model.
+        unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
+/// The F.3b state-gate region-membership predicate: `pfn` lies in some
+/// region of `list`. BOUND MODES mirror the C walkers exactly: the
+/// RESERVED class test uses the memmap_init_reserved_pages bounds
+/// [PFN_DOWN(base), PFN_UP(end)) (mm_init.c/memblock.c round the
+/// partial tail PAGE IN — image_end is not page-aligned), while the
+/// MEMORY class test uses PFN_DOWN end (e820 regions are page-exact,
+/// and the region∩span walk clamps at PFN_DOWN). Recomputed
+/// INDEPENDENTLY of the object model for the gate's witness role.
+fn f3b_in_region_up(list: &memblock::RegionList, pfn: u64) -> bool {
+    for r in list.iter() {
+        let s = memblock::pfn_down(r.base);
+        let e = memblock::pfn_up(r.base.wrapping_add(r.size));
+        if pfn >= s && pfn < e {
+            return true;
+        }
+    }
+    false
+}
+
+fn f3b_in_region(list: &memblock::RegionList, pfn: u64) -> bool {
+    for r in list.iter() {
+        let s = memblock::pfn_down(r.base);
+        let e = memblock::pfn_down(r.base.wrapping_add(r.size));
+        if pfn >= s && pfn < e {
+            return true;
+        }
+    }
+    false
+}
+
+/// The F.3b state-gate zone attribution: the populated zone whose span
+/// contains `pfn` (the Mb9ZoneModel span chain — the same single
+/// source the memmap_init walk clamps against).
+fn f3b_zone_of(zm: &Mb9ZoneModel, pfn: u64) -> Option<usize> {
+    (0..MB9_MAX_NR_ZONES).find(|&z| {
+        zm.zone_spanned[z] != 0
+            && pfn >= zm.zone_start[z]
+            && pfn - zm.zone_start[z] < zm.zone_spanned[z]
+    })
 }
 
 /// The AllocError text (the shared sentinel-arm form — the M-B.12d
@@ -2244,8 +2496,14 @@ fn mb14_hash_sizing(
 fn mb14_vfs_caches_early(
     memory: &memblock::RegionList,
     reserved: &mut memblock::RegionList,
-) -> (u64, u64) {
-    let (nr_all_pages, nr_kernel_pages) = mb14_nr_kernel_pages(memory, reserved);
+    // The (nr_all_pages, nr_kernel_pages) sizing statics — computed
+    // at the FREE_AREA_INIT-TAIL site (the F.3b re-time of mm_init.c:
+    // 1856: calc_nr_kernel_pages runs inside free_area_init, BEFORE
+    // sparse_init's memmap allocation; the caller holds the pair from
+    // that point — the mm_init.c:260-261 __initdata statics).
+    nr_all_pages: u64,
+    nr_kernel_pages: u64,
+) {
 
     // --- dcache_init_early (dcache.c:3494-3516): scale 13, low 2.
     let (d_log2, d_size) = mb14_hash_sizing(nr_kernel_pages, nr_all_pages, 13, 2);
@@ -2284,11 +2542,10 @@ fn mb14_vfs_caches_early(
     });
     // The shift/mask side effects (dcache.c:3512/3514 — d_hash_shift =
     // 32 - log2qty; inode.c:2668-2669 — i_hash_shift/i_hash_mask —
-    // internal state, not boot-observable — recorded).
-    // The sizing input pair (the mm_init.c:260-261 __initdata statics —
-    // the LATER alloc_large_system_hash calls (mnt_init, M-B.26) use
-    // these SAME values; threaded for the mb26 reuse).
-    (nr_all_pages, nr_kernel_pages)
+    // internal state, not boot-observable — recorded). The sizing
+    // statics (the mm_init.c:260-261 __initdata pair) are the caller's
+    // (the mb9-site computation above) — the LATER
+    // alloc_large_system_hash calls (mnt_init, M-B.26) reuse them.
 }
 
 // ===========================================================================
@@ -11108,6 +11365,233 @@ fn mb11_buddy_free_path(
                 listed, result.total_freed,
             );
         }
+
+        // F.3b: the OBJECT-PATH boot free (memblock_free_all over the
+        // REAL page objects — the MB11_OBJ_MODEL arena from the
+        // sparse_init site) + the OBJECT-vs-COUNT handoff gate. The
+        // inputs are IDENTICAL for both models (same live memory /
+        // reserved / max_low_pfn — the memmap arena and the HASH
+        // reservations are in the reserved list for both), so the
+        // object model's final state must EQUAL the count model's
+        // result: per-(zone,order,mt) intrusive-list lengths (the
+        // strict walks — the link-level ground truth) ==
+        // result.counts, the Σ-listed and the NR_FREE_PAGES /
+        // totalram folds == total_freed, and the per-zone managed.
+        // (In C this pair IS the one allocator — the split is the
+        // Ferrinux model-state transition; the count free path
+        // retires with its consumers, docs/inventory/08 F.3e.)
+        let obj_model = &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
+            .cast::<buddy::BuddyObjModel<'static>>();
+        // The build_all_zonelists gate (the mb10-window value — the C
+        // order: the gate is set before memblock_free_all).
+        obj_model.mobility_disabled = result.mobility_disabled;
+        // C order (free_low_memory_core_early — memblock.c:2454): the
+        // memmap_init_reserved_pages __SetPageReserved walk runs
+        // FIRST inside memblock_free_all, over the FINAL reserved
+        // list — now carrying the memmap arena, the per-cpu chunk and
+        // the HASH tables alongside the early reservations (the
+        // pfn_up tail-page bound: memmap_init_reserved_range
+        // [PFN_DOWN, PFN_UP) ∩ valid).
+        if let Err(err) =
+            obj_model.memmap_init_reserved_pages(memory, reserved, max_low_pfn)
+        {
+            panic_model_buddy_obj_fail(b"memmap_init_reserved", err);
+        }
+        // The F.3b STATE GATE (the functional verification of the
+        // init walk + the marking walk — the REAL page objects, not a
+        // number): EVERY arena slot must hold the memblock-derived
+        // page state, recomputed here INDEPENDENTLY from the region
+        // lists (not from the model's structures). Class A (pfn
+        // valid, in a memory region): initialized (the INIT_LIST_HEAD
+        // self-links) + PG_reserved iff the pfn lies in a reserved
+        // region (the [PFN_DOWN, PFN_UP) bound — the arena's own
+        // struct pages land here, exactly the C memmap pages' state)
+        // + the flags zone-id == the containing span's zone (the
+        // memmap_init_range attribution — unambiguous for region
+        // pfns). Class B (pfn valid, a memory hole): the
+        // init_unavailable_range product — initialized + PG_reserved
+        // (its zone attribution is the first non-empty
+        // (region, zone) clamp after the hole — not re-derived here,
+        // recorded). Class C (everything else): untouched ZERO.
+        let gate_end = max_low_pfn.div_ceil(buddy::PAGES_PER_SECTION)
+            * buddy::PAGES_PER_SECTION;
+        let mut gate_pfn = 0u64;
+        while gate_pfn < gate_end {
+            let Some(page) = obj_model.memmap.page(gate_pfn) else {
+                panic_model_f3b_gate(b"arena-short", gate_pfn, 0, 0);
+            };
+            let valid = obj_model.pfn_valid(gate_pfn, memory, max_low_pfn);
+            if valid && f3b_in_region(memory, gate_pfn) {
+                let Some(z) = f3b_zone_of(zone_model, gate_pfn) else {
+                    panic_model_f3b_gate(b"zoneless-mem", gate_pfn, 0, 0);
+                };
+                let key = obj_model.memmap.list_key_of(gate_pfn);
+                if page.next != key || page.prev != key {
+                    panic_model_f3b_gate(
+                        b"uninit-slot",
+                        gate_pfn,
+                        z as u64,
+                        page.next,
+                    );
+                }
+                let in_res = f3b_in_region_up(reserved, gate_pfn);
+                if page.is_reserved() != in_res {
+                    panic_model_f3b_gate(
+                        b"reserved-mark",
+                        gate_pfn,
+                        page.flags,
+                        in_res as u64,
+                    );
+                }
+                if page.zone_id() != z as u64 {
+                    panic_model_f3b_gate(
+                        b"zone-id",
+                        gate_pfn,
+                        z as u64,
+                        page.zone_id(),
+                    );
+                }
+            } else if valid {
+                let key = obj_model.memmap.list_key_of(gate_pfn);
+                if page.next != key || !page.is_reserved() {
+                    panic_model_f3b_gate(b"hole-state", gate_pfn, 0, 0);
+                }
+            } else if page.flags
+                | page.next
+                | page.prev
+                | page.mapping
+                | page.index
+                | page.private
+                | (page.page_type as u64)
+                | (page.ref_count as u64)
+                | page._pad
+                != 0
+            {
+                panic_model_f3b_gate(b"dirty-zero-slot", gate_pfn, 0, 0);
+            }
+            gate_pfn += 1;
+        }
+        let obj_freed = match obj_model
+            .memblock_free_all(memory, reserved, max_low_pfn)
+        {
+            Ok(f) => f,
+            Err(err) => {
+                panic_model_buddy_obj_fail(b"memblock_free_all", err)
+            }
+        };
+        let mut obj_listed = 0u64;
+        for z in 0..buddy::MAX_NR_ZONES {
+            for o in 0..buddy::NR_PAGE_ORDERS {
+                for mt in 0..buddy::MIGRATE_TYPES {
+                    let mut len = 0u64;
+                    if let Err(err) = obj_model.walk_free_list(
+                        z,
+                        o,
+                        mt,
+                        |_| {
+                            len += 1;
+                            Ok(())
+                        },
+                    ) {
+                        panic_model_buddy_obj_fail(b"gate-walk", err);
+                    }
+                    if len != result.counts[z][o][mt] {
+                        panic_model_buddy_obj_gate_cell(
+                            z,
+                            o,
+                            mt,
+                            len,
+                            result.counts[z][o][mt],
+                        );
+                    }
+                    obj_listed += len << o;
+                }
+            }
+        }
+        if obj_freed != result.total_freed {
+            panic_model_buddy_obj_gate(
+                b"obj-total_freed",
+                obj_freed,
+                result.total_freed,
+            );
+        }
+        if obj_listed != result.total_freed {
+            panic_model_buddy_obj_gate(
+                b"obj-listed",
+                obj_listed,
+                result.total_freed,
+            );
+        }
+        if obj_model.nr_free_pages() != obj_listed {
+            panic_model_buddy_obj_gate(
+                b"obj-NR_FREE_PAGES",
+                obj_model.nr_free_pages(),
+                obj_listed,
+            );
+        }
+        if obj_model.totalram_pages() != obj_freed {
+            panic_model_buddy_obj_gate(
+                b"obj-totalram",
+                obj_model.totalram_pages(),
+                obj_freed,
+            );
+        }
+        for z in 0..buddy::MAX_NR_ZONES {
+            let obj_managed = obj_model.zones[z].managed_pages;
+            if obj_managed < 0 || obj_managed as u64 != result.managed[z] {
+                panic_model_buddy_obj_gate(
+                    b"obj-managed",
+                    obj_managed.max(0) as u64,
+                    result.managed[z],
+                );
+            }
+        }
+        // The POST-FREE page-state gate: every RESERVED-region pfn
+        // (valid ones — including the memmap arena itself) stayed
+        // PG_reserved and NEVER entered a buddy list (the C
+        // invariant: reserved pages never reach the free path; the
+        // arena's struct pages keeping PG_reserved is the same
+        // state the C memmap pages hold). The x86 pfn_valid bound
+        // uses max_low_pfn — the paging_init override makes
+        // max_low_pfn == max_pfn (setup.c:1069-1072 + init.c:799-803,
+        // the mb9 derivation above).
+        for r in reserved.iter() {
+            let s = memblock::pfn_down(r.base);
+            let e = memblock::pfn_up(
+                r.base.wrapping_add(r.size),
+            )
+            .min(max_low_pfn);
+            let mut pfn = s;
+            while pfn < e {
+                if obj_model.pfn_valid(pfn, memory, max_low_pfn) {
+                    let Some(page) = obj_model.memmap.page(pfn) else {
+                        panic_model_f3b_gate(
+                            b"arena-short",
+                            pfn,
+                            0,
+                            0,
+                        );
+                    };
+                    if !page.is_reserved() {
+                        panic_model_f3b_gate(
+                            b"res-lost",
+                            pfn,
+                            page.flags,
+                            page.page_type as u64,
+                        );
+                    }
+                    if page.is_buddy() {
+                        panic_model_f3b_gate(
+                            b"res-buddy",
+                            pfn,
+                            page.flags,
+                            page.private,
+                        );
+                    }
+                }
+                pfn += 1;
+            }
+        }
     }
 }
 
@@ -11469,6 +11953,141 @@ fn mb5c_memory_accounting(zp: usize) {
         let zone_model = mb9_zone_model(memory, max_low_pfn);
         mb9_zone_cluster(memory, &zone_model);
 
+        // --- F.3b (calc_nr_kernel_pages RE-TIME, mm_init.c:1856): the
+        // hash-sizing statics are computed at the END of
+        // free_area_init — BEFORE the memmap allocation below
+        // (mm_core_init_early: free_area_init THEN sparse_init THEN
+        // memmap_init — mm_init.c:2628-2635). The M-B.14 window
+        // consumed the pair LAZILY at its call site (which had already
+        // baked the per-cpu reservations in); F.3b pins the C timing
+        // so the memmap arena reservation below — like the hash-table
+        // allocations themselves — stays OUT of the sizing input. The
+        // four matrix geometries keep their golden power-of-two bins
+        // (verified per-boot against the pre-F.3b logs).
+        let (hash_nr_all_pages, hash_nr_kernel_pages) =
+            mb14_nr_kernel_pages(memory, reserved);
+
+        // --- F.3b: the payload memmap backing (mm_core_init_early —
+        // the sparse_init memmap allocation mm_init.c:2634 + the
+        // memmap_init walk :2635). The boot-slice FLAT
+        // SPARSEMEM_VMEMMAP arena (docs/inventory/08 F.3c lands the
+        // per-section split + the mem_section/usemap machinery): ONE
+        // memblock allocation covering FULL sections — [0,
+        // round_up(max_pfn, PAGES_PER_SECTION)) — the tail pages
+        // beyond max_pfn stay zero (sparsemem's section-rounded
+        // mem_map). ZERO-FILLED (the memblock_alloc_try_nid memset,
+        // memblock.c:1864 — fresh RAM is never assumed zero). The
+        // reservation enters the LIVE MB5C_RESERVED (the C memmap
+        // pages: never freed into the buddy, PG_reserved via the
+        // memmap_init_reserved_pages walk below) and POSITION-gates
+        // every later top-down allocator (per-cpu, the HASH tables,
+        // …) exactly as C's pre-percpu sparse_init does. The REAL
+        // init walk then runs: memmap_init (per-zone
+        // __init_single_page + the pageblock MOVABLE seeds + the
+        // init_unavailable_range holes) + the
+        // memmap_init_reserved_pages __SetPageReserved walk over the
+        // live reserved list.
+        let model_end = max_pfn
+            .div_ceil(buddy::PAGES_PER_SECTION)
+            * buddy::PAGES_PER_SECTION;
+        let arena_size = model_end * buddy::PAGE_OBJ_SIZE as u64;
+        // memblock_alloc(arena_size, PAGE_SIZE): the C per-section
+        // memmap blocks are PMD-granular (sparse-vmemmap — the F.3c
+        // era); the flat pfn→address translation needs only
+        // PAGE_SIZE alignment (the 64-byte/align-16 slots then all
+        // land properly aligned). CLAMPED to the payload's identity-
+        // mapped 4 GiB window (the M-B.6 stub page tables map exactly
+        // 4 GiB — the mb18f3_percpu `min(0x1_0000_0000)` precedent):
+        // unlike every earlier memblock "allocation" (pure bookkeep-
+        // ing), the arena is DEREFERENCED. DEVIATION (recorded): the
+        // C direct map covers ALL RAM by this point (init_mem_mapping
+        // runs in setup_arch), so the C memmap may sit above 4 GiB on
+        // q35's m4096 layout (max_pfn 6 GiB); the clamped arena
+        // places it in the top low-RAM free range instead — the
+        // observable consumption (the reserved total the free path
+        // skips) is identical; the payload's later mapping unit
+        // removes the clamp.
+        let arena_addr = memblock::alloc::alloc_range(
+            memory,
+            reserved,
+            arena_size,
+            4096,
+            0,
+            memblock::alloc::highest_region_end(memory)
+                .min(0x1_0000_0000),
+        );
+        if arena_addr == 0 {
+            // The C sparse-era analogue: panic("Failed to allocate
+            // memmap for section %lu") (sparse.c:307).
+            panic_model_memmap_alloc_fail(arena_size);
+        }
+        // SAFETY: single-threaded early boot, interrupts disabled,
+        // the sole accessor of the region (the memblock reservation
+        // above — nothing else can allocate or touch it; the
+        // MB5C/MB11 static invariants). The 'static arena contract
+        // (the PageArena caller-pinned stability): the backing is
+        // memblock-RESERVED memory — the MB5C_RESERVED entry is never
+        // excised while the boot slice runs — so the array stays at
+        // its identity address for the model's lifetime; the
+        // PAGE_SIZE-aligned allocation of 64-byte align-16 elements
+        // aligns every slot; the region lies inside the identity-
+        // mapped direct range (all memblock.memory is direct-mapped
+        // at boot); this is the ONLY slice ever built over it (it is
+        // moved into the never-dropped MB11_OBJ_MODEL static, read
+        // only through the static invariant).
+        // SAFETY: the write_bytes mirrors memblock.c:1864 (the
+        // memblock_alloc_try_nid memset); the invariants above
+        // (covered by the enclosing flow's unsafe block — same
+        // single-threaded early-boot contract as every raw access
+        // here).
+        let obj_model = {
+            core::ptr::write_bytes(
+                arena_addr as *mut buddy::PageObj,
+                0,
+                model_end as usize,
+            );
+            let pages = core::slice::from_raw_parts_mut(
+                arena_addr as *mut buddy::PageObj,
+                model_end as usize,
+            );
+            let obj_ptr = core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
+                .cast::<buddy::BuddyObjModel<'static>>();
+            buddy::BuddyObjModel::init_in_place(
+                obj_ptr,
+                buddy::PageArena {
+                    base_pfn: 0,
+                    base_addr: arena_addr,
+                    pages,
+                },
+                &buddy::ZoneSpans {
+                    zone_start: zone_model.zone_start,
+                    zone_spanned: zone_model.zone_spanned,
+                    zone_present: zone_model.zone_present,
+                },
+                // The mobility gate is FALSE at this site (C order:
+                // build_all_zonelists — the mb10 window — sets it
+                // AFTER memmap_init; memmap_init never reads it — the
+                // pre-build_all_zonelists pageblock seeds stay
+                // MOVABLE, objfree's memmap_init_range cites). The
+                // mb11 object free path applies the gate value before
+                // memblock_free_all.
+                false,
+            );
+            &mut *obj_ptr
+        };
+        if let Err(err) = obj_model.memmap_init(memory, max_pfn) {
+            panic_model_buddy_obj_fail(b"memmap_init", err);
+        }
+        // NOTE (C order): the __SetPageReserved walk
+        // (memmap_init_reserved_pages) is NOT run here — the pinned
+        // baseline runs it INSIDE memblock_free_all
+        // (free_low_memory_core_early — memblock.c:2454), over the
+        // FINAL reserved list, after every early memblock consumer
+        // (this arena, the per-cpu chunk, the HASH tables) reserved
+        // its extent. The F.3b state gate therefore runs at the mb11
+        // site between the marking walk and the free loop (see
+        // mb11_buddy_free_path).
+
         // --- M-B.18f.3: the per-cpu embed first-chunk flow (design
         // percpu-slice.md §7.3 f.3). Baseline position: setup_per_cpu_
         // areas (init/main.c:1031) — after mm_core_init_early (:1023 —
@@ -11496,10 +12115,17 @@ fn mb5c_memory_accounting(zp: usize) {
         // the zonelist window); golden m2048 0.063086/0.063349 — after
         // the mb9 zone cluster, before mb10). The +3MB memblock
         // reservation (the design §3.17 DECISION — modeled). The
-        // returned pair = the mm_init.c:260-261 sizing statics (the
-        // mb26 Mount-cache sizing input).
-        let (hash_nr_all_pages, hash_nr_kernel_pages) =
-            mb14_vfs_caches_early(memory, reserved);
+        // sizing pair is the F.3b-re-timed free_area_init-tail
+        // computation (mm_init.c:1856 — the mm_init.c:260-261 sizing
+        // statics, the mb26 Mount-cache sizing input) — computed at
+        // the mb9 site ABOVE (before the memmap arena reservation —
+        // the C sparse_init-runs-later order).
+        mb14_vfs_caches_early(
+            memory,
+            reserved,
+            hash_nr_all_pages,
+            hash_nr_kernel_pages,
+        );
 
         // --- M-B.10: the zonelist window (design §3.9 D12/D13): after the
         // zone cluster, before Memory: (golden order ×4 — mm_core_init

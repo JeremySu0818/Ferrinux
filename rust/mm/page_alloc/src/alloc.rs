@@ -19,7 +19,8 @@
 //! # The D21 representation (the layering resolution)
 //!
 //! The allocation core is KERNEL LOGIC → it lives in the library,
-//! no_std + forbid(unsafe_code), with a FIXED-CAPACITY block-list store
+//! no_std + deny(unsafe_code) for this module (unsafe-free), with a
+//! FIXED-CAPACITY block-list store
 //! (the [`crate::free::BuddyFreeModel`] fixed-array precedent — NOT
 //! Vec). The per-(zone, order, mt) lists are fixed arrays (LIST ORDER
 //! index 0 = HEAD); overflow fails loud (the RANGE_INDEX_CAP

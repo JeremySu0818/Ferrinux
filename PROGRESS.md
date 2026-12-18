@@ -26,12 +26,16 @@
 > memmap_init/reserved/memblock_free_all walks — oracle TRIANGLE
 > C-oracle==count==object 558 lines; layout oracle build
 > /home/jeremy/ferrinux-ref/builds/btf-20261218T135138Z) LANDED
-> 2026-12-19 (matrix f3a-a 20/20 image 3df4faa0…, boot path
-> unchanged — dead code until F.3b). F.3b (payload memmap backing:
-> memblock-allocated arena + real init walk) is the next leg.** The
-> historical M-B golden-window log below is the compatibility surface
-> built so far, not a completion measure (see docs/inventory/07 + 08
-> for honest functional classification).
+> 2026-12-19 (matrix f3a-a 20/20 image 3df4faa0…). F.3b (payload
+> memmap backing: memblock-allocated arena at the sparse_init site,
+> REAL memmap_init + reserved-marking walks at the C
+> free_low_memory_core_early order, object memblock_free_all with
+> full-arena STATE + object-vs-count + post-free gates LIVE in the
+> boot; matrix f3b-a 20/20 image 9e31b05c…) LANDED 2026-12-19. F.3c
+> (sparse mem_section/usemap + per-section memmap allocation) is the
+> next leg.** The historical M-B golden-window log below is the
+> compatibility surface built so far, not a completion measure (see
+> docs/inventory/07 + 08 for honest functional classification).
 
 - **Phase**: 2 in progress. Phase 0 (bootstrap/provenance/inventory) and
   Phase 1 core (reference build + golden capture + harness validation) are
@@ -7501,3 +7505,46 @@ of size/config, hand-derivation-pinnable):
   PageReserved marking against live MB5C_RESERVED, then F.3d
   rewires nr_free_pages/totalram into the Memory: line + re-earns
   the mb12 gates from the object path.
+
+### 2026-12-19 — F.3b LANDED: the payload memmap backing (real struct-page objects live in the boot)
+
+- Boot-flow wiring (mb5c): (1) the hash-sizing pair (calc_nr_kernel_
+  pages) RE-TIMED to the free_area_init TAIL (mm_init.c:1856 — the C
+  order vs sparse_init; mb14_vfs_caches_early now takes the pair);
+  (2) the FLAT VMEMMAP ARENA — one memblock_alloc at the sparse_init
+  position (round_up(max_pfn,PAGES_PER_SECTION)×64B, PAGE_SIZE align,
+  memset per memblock.c:1864) into the LIVE MB5C_RESERVED (the C
+  memmap pages: never freed, PG_reserved at the free_all marking
+  walk); (3) BuddyObjModel::init_in_place into the new never-dropped
+  MB11_OBJ_MODEL static (no 7.6 KiB stack temp; buddy crate now
+  deny(unsafe_code) + ONE reviewed allow — the AGENTS invariant
+  documented on the fn); (4) memmap_init at mm_core_init_early:2635;
+  (5) at the mb11 site: memmap_init_reserved_pages over the FINAL
+  reserved list (the pinned C runs it inside memblock_free_all —
+  free_low_memory_core_early, memblock.c:2454) + the STATE GATE +
+  the object memblock_free_all + OBJECT-vs-COUNT gates + the
+  post-free reserved-never-buddy scan.
+- Gates caught two REAL bugs pre-green: (a) the reserved-membership
+  predicate's tail-page bound (pfn_down vs C pfn_up — image_end is
+  not page-aligned); (b) the marking-walk TIMING (an early probe at
+  the sparse site failed on the per-cpu page — the pinned C marks
+  reserved inside memblock_free_all). The FIRST smoke also FAULTED
+  silently: the q35 m4096 top region ends at 6 GiB while the payload
+  stub page tables map exactly 4 GiB → arena clamped to
+  `min(0x1_0000_0000)` (the mb18f3_percpu precedent; deviation
+  recorded: the C direct map covers all RAM).
+- Observable delta ×4 geometries: ONLY the Memory: line (reserved +=
+  exactly the arena 4/8/32/96 MiB — toward golden's memmap
+  consumption; structural contract). All other windows byte-identical
+  (hash sizes ×4, zones, zonelist, SLUB).
+- Gates: workspace 570/0; buddy clippy 0; payload clippy 8-baseline;
+  matrix f3b-a 20/20 on image 9e31b05ce8e1… Evidence
+  docs/evidence/f3b-payload-memmap-20261219/. Inventories 07/08 +
+  maps/upstream-map.toml updated.
+- NEXT (F.3c, dependency-ready): the sparse mem_section/usemap
+  structures + per-section memmap allocation (memory_present /
+  sparse_init per-section memblock allocations vs the live reserved
+  list), replacing the single flat arena allocation while keeping the
+  flat pfn→address translation; then F.3d (the Memory: line + mb9/
+  mb12 consumers re-earned from the object counters) and F.3e (count
+  free-path retirement).
