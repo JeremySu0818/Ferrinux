@@ -89,9 +89,9 @@ initialization; sequencing does not follow golden line order.
   golden byte via ordering+formatting. **DEFAULT-BOOT LEG LANDED
   2026-12-19**: crate `rust/kernel/printk` (ring bootstrap/reserve/
   commit/read-side + vprintk_store/record_print_text/print_time/
-  suppress/console flush + setup_log_buf decision functions; 13 host
-  tests incl. the data-less blocker fallback and ring-wrap suffix
-  invariants); all 216 payload record() sites flow through
+  suppress/console flush + setup_log_buf decision functions; 14 host
+  tests incl. the data-less blocker fallback, ring-wrap suffix
+  invariants and the upstream ringbuffer-KUnit data-integrity port); all 216 payload record() sites flow through
   vprintk_store + the synchronous boot-console flush; the "[    0.
   000000] " prefix is produced by record_print_text at read time;
   mb27 stats line reads usage_stats() off the LIVE ring; matrix f2-a

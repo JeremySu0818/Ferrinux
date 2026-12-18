@@ -57,7 +57,7 @@ produce every boot-log line.
   tracked F.2 follow-up; the crate-side add_to_rb machinery is host-
   verified).
 
-## Host tests (rust/kernel/printk/tests/ringbuffer.rs — 13)
+## Host tests (rust/kernel/printk/tests/ringbuffer.rs — 14)
 
 layout_pins; bootstrap_invariants; usage_stats_match_golden
 (262144 + 917504 = 1179648); store_read_transcript_and_order (seq 0..,
@@ -72,9 +72,16 @@ PREFIX_ONCE (default-level mapping 8→4, one prefix per line, newline
 re-added exactly once); resize_decisions (add_cpu 1/4→None, 70→
 2^20; log_buf_len= legs incl. the 2G cap); resize_copy_via_add_to_rb;
 next_reserve_seq_tracks_reservations; console_prefix_uses_record_-
-TIMESTAMP.
+TIMESTAMP; plus upstream_prbtest_data_integrity_single_threaded —
+the pinned tree's ringbuffer KUnit data-integrity test
+(kernel/printk/printk_ringbuffer_kunit_test.c) ported to single-
+threaded semantics: 500 variable-size `size|char*|NUL` records
+through a 16-desc/512-byte ring with the C tolerated-reservation-
+failure handling, reader verifying every readable record's content
+(size field, NUL at recorded offset, repeating character) with
+strictly ascending seq.
 
-Workspace totals: 77 suites, 559 tests passed / 0 failed.
+Workspace totals: 77 suites, 560 tests passed / 0 failed.
 
 ## Boot gates (image sha256 ab0fd8181e3ee38998cb9e2ef3cbc8b2fa99b21f5d80f35918b32cf4a03030b7)
 

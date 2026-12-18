@@ -3866,7 +3866,8 @@
   record_print_text/print_time at console-read time (216 call sites
   unchanged); mb27 L96 reads usage_stats() off the LIVE ring + the
   real log_buf_add_cpu(4) no-resize decision (hand-derived arithmetic
-  deleted). 13 new host tests; workspace 77 suites/559; payload clippy
+  deleted). 14 new host tests (incl. the upstream ringbuffer-KUnit
+  data-integrity port); workspace 77 suites/560; payload clippy
   exactly the 8-baseline; image ab0fd818…; smoke defconfig DIFF-PASS
   [1]-[16]; matrix f2-a 20/20 (window [2] check_cmdline_logbuf re-
   earned from the functional producer). Evidence docs/evidence/

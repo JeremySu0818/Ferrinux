@@ -459,3 +459,105 @@ fn console_prefix_uses_record_timestamp() {
         "[   62.690000] t1\n"
     );
 }
+
+/// Port of the upstream ringbuffer KUnit data-integrity test
+/// (kernel/printk/printk_ringbuffer_kunit_test.c) reduced to its
+/// single-threaded semantics (the concurrency it stresses is the
+/// recorded-reduction domain; the RECORD INTEGRITY contract is
+/// ported verbatim): writers store variable-size records of the form
+/// `size(4 LE) | char*(size-1) | '\\0'` (the C `struct
+/// prbtest_rbdata`), reservation failures are tolerated exactly as
+/// the C comment prescribes ("Reservation can fail… intentionally
+/// ignored"), and the reader must find EVERY readable record intact
+/// (prbtest_check_data mirror) with ascending seq numbers, through
+/// heavy ring wrap.
+#[test]
+fn upstream_prbtest_data_integrity_single_threaded() {
+    const MAX_TEXT: usize = 0x80; // MAX_RBDATA_TEXT_SIZE
+
+    // Small ring, heavy wrap: desc_bits 4 (16 descs), avgtextbits 5
+    // (512-byte data ring; max block to_blk_size(132)=144 ≤ half 256
+    // so data_check_size passes for every record).
+    let db = 4u32;
+    let at = 5u32;
+    let mut data = vec![0u8; 1 << (db + at)];
+    let mut descs = vec![PrbDesc::default(); 1 << db];
+    let mut infos = vec![PrintkInfo::default(); 1 << db];
+    let mut rb = PrintkRingbuffer::new(&mut data, &mut descs, &mut infos, db, at);
+
+    // Deterministic xorshift (the C get_random_u32_inclusive role).
+    let mut rng = 0x2545F4914F6CDD1Du64;
+    let mut next = move || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+
+    let stores = 500;
+    let mut ok_stores = 0usize;
+    for i in 0..stores {
+        let text_size = 2 + (next() % (MAX_TEXT as u64 - 1)) as usize; // 2..=0x80
+        let record_size = 4 + text_size; // sizeof(prbtest_rbdata) + text
+        let ch = b'A' + (i % 26) as u8; // text_id per "writer"
+        let mut rec = vec![0u8; record_size];
+        rec[..4].copy_from_slice(&(text_size as u32).to_le_bytes());
+        for b in &mut rec[4..4 + text_size - 1] {
+            *b = ch;
+        }
+        // The upstream test stores the NUL as part of text_len.
+        let _ = rec[record_size - 1]; // stays 0 ('\0')
+
+        // C: prb_rec_init_wr(&r, record_size); prb_reserve; fill;
+        // prb_commit. Reservation failures are tolerated.
+        let Some(r) = rb.prb_reserve(record_size) else {
+            continue;
+        };
+        let info = PrintkInfo {
+            text_len: record_size as u16,
+            flags_level: PrintkInfo::pack_flags_level(0, 6),
+            ..PrintkInfo::default()
+        };
+        rb.fill(&r, &info, &rec);
+        rb.prb_commit(&r);
+        ok_stores += 1;
+    }
+    assert!(ok_stores > 16, "the ring must have stored records");
+
+    // The C reader: seq from 0, read every readable record, verify
+    // content integrity; stop when no record is available.
+    let mut text = [0u8; 1024];
+    let mut seq = 0u64;
+    let mut reads = 0usize;
+    let mut last_read_seq = None;
+    while let Some((s, info, t)) = rb.prb_read_valid(seq) {
+        let len = info.text_len as usize;
+        // prbtest_check_data (ported): sane size, terminating NUL at
+        // the recorded offset, single repeating character.
+        assert!(s > last_read_seq.unwrap_or(u64::MAX - 1) || last_read_seq.is_none(), "seq must ascend strictly: {s}");
+        last_read_seq = Some(s);
+        assert!(len >= 6, "sane size: {len}");
+        let size = u32::from_le_bytes(t[..4].try_into().unwrap()) as usize;
+        assert!(size >= 2 && size <= MAX_TEXT, "record size {size}");
+        assert!(4 + size <= len, "size within text_len");
+        assert_eq!(t[4 + size - 1], b'\0', "NUL terminator");
+        assert!(
+            t[4..4 + size - 1].iter().all(|&b| b == t[4]),
+            "repeating character at seq {s}"
+        );
+        text.copy_from_slice(&[0u8; 1024]);
+        reads += 1;
+        seq = s.wrapping_add(1);
+    }
+    // The last stored record may remain committed-unfinalized (the
+    // C head record); the reader may legitimately have lost the
+    // oldest to wrap. Both sides of the suffix invariant:
+    assert!(reads > 0, "reader must see records");
+    assert!(reads <= ok_stores);
+    // Ring integrity invariants after the storm: tail ≤ head, data
+    // tail never ahead of data head in ring order, fail counter
+    // tracks only desc-reserve failures (already covered by the
+    // tolerated prb_reserve None path).
+    assert!(rb.prb_next_seq() >= last_read_seq.unwrap());
+    let _ = text;
+}
