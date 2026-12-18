@@ -6,6 +6,18 @@
 
 ## Current resume state
 
+> **EXECUTION POINTER (2026-12-19)**: functional-first track per AGENTS.md
+> "Functional-first enforcement" — plan + audit in
+> `docs/inventory/08-functional-obligations.md` (units F.1..F.12,
+> dependency-ordered from the pinned start_kernel call graph). Golden
+> log windows remain byte-exact regression gates but are NOT the
+> roadmap; no new announcement-only units land. **F.1 (real initrd
+> release: memblock phys_free on the live reserved list + buddy free +
+> state-derived totals) is the active unit.** The historical M-B
+> golden-window log below is the compatibility surface built so far,
+> not a completion measure (see docs/inventory/07 + 08 for honest
+> functional classification).
+
 - **Phase**: 2 in progress. Phase 0 (bootstrap/provenance/inventory) and
   Phase 1 core (reference build + golden capture + harness validation) are
   **done**. Phase 2: **M-B.1 (x86_64 boot slice) ACHIEVED 2026-12-17**;
@@ -3712,20 +3724,20 @@
      smoke), [16] 4/4, [1]-[15] unaffected; clippy 8-baseline zero
      new lints; workspace 74/544 green. Design S27. Evidence
      docs/evidence/mb46f-level6-devicerun-20261218/.
-     NEXT: **M-B.47-F = the loop/GSI/ahci-ata cluster + net-driver
-     banners (golden L306+: "loop: module loaded" (loop_init -
-     built-in banner), "ACPI: \_SB_.GSIA: Enabled at IRQ 16" (the
-     PNP0C0F GSI link driver - LIVE-derivable from the modeled
-     MADT/IOAPIC + the MB36F_NS link devices already walked in
-     debug46: GSIA UID 16 ... GSIH UID 23), the ahci 0000:00:1f.2
-     AHCI/ports/flags trio + "scsi hostN: ahci" x6 + "ataN: SATA
-     max UDMA/133 abar m4096@0xfebd5000 port ... irq 24 lpm-pol 1"
-     x6 (libata over the LIVE PCI BAR5 + AHCI capability reads -
-     a FUNCTIONAL candidate: the ahci MMIO BAR is LIVE-readable),
-     the e100/e1000/e1000e banner pairs (announcement) + "ACPI:
-     \_SB_.GSIG: Enabled at IRQ 22" + the e1000e interrupt-
-     throttling line** - PIN the producer slots from System.map,
-     classify per producer, keep the L65/L67 gap notes.**
+      ~~NEXT: M-B.47-F (loop/GSI/ahci-ata + net-driver banners,
+      golden L306+)~~ **SUPERSEDED 2026-12-19 by the functional-first
+      enforcement (AGENTS.md)**: that window is announcement-only work
+      (ahci/scsi/e1000e banners await their real subsystems — F.7/F.9/
+      F.12 in docs/inventory/08-functional-obligations.md). It was NOT
+      implemented; the live hardware facts a temporary debug probe had
+      derived before the policy landed (bus-0 inventory, AHCI
+      CAP/VER/CAP2/PORTS_IMPL, the full 128-entry live
+      \_SB_.PCI0.PRTA routing table, producer source pins) are
+      preserved in docs/evidence/functional-track-foundation-20261219/
+      so the future functional units do not re-derive them. Execution
+      switched to the dependency-ordered functional track; it starts
+      at F.1 (real initrd release over the integrated
+      memblock+buddy state).**
   Phase 3.2 (decision recorded).
 - **2026-12-18 — SOURCE-TREE ALIGNMENT MIGRATION (mandatory architectural
   correction, AGENTS.md "Source architecture (permanent)") — DONE, gates
@@ -3791,8 +3803,39 @@
   **M-B.46-F LANDED 2026-12-18**: golden L289-L305 byte-exact
   (17-line level-6 device run, window config-invariant), matrix
   20/20 (image e3c00624), checker [16], design S27, evidence
-  mb46f-level6-devicerun-20261218. NEXT: M-B.47-F (loop/GSI/
-  ahci-ata + net banners, golden L306+; see NEXT note).
+  mb46f-level6-devicerun-20261218. ~~NEXT: M-B.47-F~~ **SUPERSEDED
+  2026-12-19 — functional-first track (see the 2026-12-19 entry and
+  docs/inventory/08-functional-obligations.md)**.
+- **2026-12-19 — FUNCTIONAL-FIRST CORRECTION (permanent policy, AGENTS.md
+  "Functional-first enforcement") — DONE**: the M-B.43-F..46-F units were
+  audited against the new rules and confirmed to contain prohibited
+  compute-for-log models (initrd page counts without freeing pages;
+  hash-table sizing without allocation; registration banners without
+  registration). Consequences landed same day: (1) AGENTS.md gained the
+  enforcement section + an acceptance clause (announcement models count
+  as unimplemented functionality); (2) the in-flight M-B.47-F golden
+  window (L306+ loop/GSI/ahci/scsi/e1000e cluster) was CANCELLED before
+  implementation — no announcement-only unit is landed anymore; its
+  derived live-hardware facts are preserved as evidence
+  (docs/evidence/functional-track-foundation-20261219/: bus-0 table,
+  AHCI CAP=0xc0141f05/VER=0x10000/CAP2=0/PORTS_IMPL=0 → fabricated
+  port_map 0x3f, full 128-entry live PRTA decode, producer source pins,
+  the temporary debug-probe source); (3) the full announcement/partial
+  audit + dependency-ordered FUNCTIONAL TRACK F.1..F.12 landed in
+  docs/inventory/08-functional-obligations.md with the verification
+  migration contract (golden windows stay byte-exact, are re-earned
+  from functional producers, synthetic derivations deleted only after
+  re-earning); (4) sequencing is now derived from the pinned
+  start_kernel() call graph, not the golden log. **F.1 IN FLIGHT**
+  (real initrd release): memblock phys_free of the live MB5C_RESERVED
+  initrd extent + per-page buddy free into the integrated MB11 model,
+  the "Freeing initrd memory:" line and the totalram contribution read
+  off ACTUAL state deltas (manual `+initrd_pages` arithmetic removed),
+  buddy-membership + conservation assertions in the payload sentinel,
+  buddy/memblock host tests. Gates to re-run at landing: workspace
+  tests, clippy 8-baseline, xtask build, smoke 2048, full boot matrix
+  ([1]-[16] all byte-exact — window [15] = golden L285-L288 is this
+  unit's regression gate).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):

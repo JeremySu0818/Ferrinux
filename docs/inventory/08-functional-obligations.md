@@ -1,0 +1,127 @@
+# Functional Obligations Inventory (08) — adopted 2026-12-19
+
+Basis: AGENTS.md "Functional-first enforcement" (2026-12-19). This file
+audits every announcement-only / compute-for-log / partial model that
+landed up to M-B.46-F against the enforcement rules, records the
+outstanding FUNCTIONAL obligation behind each, and defines the
+dependency-ordered functional track that will discharge them. The
+per-unit detail of what was derived and how remains in
+docs/inventory/07-implementation-classification.md; the golden windows
+remain active regression gates (AGENTS.md: they are preserved and
+re-earned from the functional path, never weakened).
+
+## Audit verdicts (summary)
+
+Classes below follow AGENTS.md: **F** = functional (real operations),
+**P** = partial (real sub-operations, shadowed lifecycle missing),
+**A** = announcement/compute-for-log (message production only — under
+the 2026-12-19 policy these are UNIMPLEMENTED functionality).
+
+| Unit | Class | What is REAL today | Outstanding functional obligation (upstream) |
+|---|---|---|---|
+| M-B.1/2/3 head+zeropage+early print | F+integrated | head_64 subset, page tables, early UART | (continue widening) |
+| M-B.4/6b/6c decompress stub+piggy+gzip | F+integrated | real in-place decompress/relocate, byte-exact | — |
+| M-B.5a e820 (rust/e820) | F+integrated | full C-oracle-differential processing of the live map | — |
+| M-B.5b sanitize_boot_params | F+integrated | live boot_params mutation | — |
+| M-B.5c/7 memblock (rust/mm/memblock) | F (subset) | RegionList add/remove/merge/find_in_range/alloc_range/phys_free + oracle | **ALLOCATOR INTEGRATION**: real consumers; initrd release must actually mutate reserved + hand pages to buddy (F.1 below); the `Memory:`/free figures must be read off live state |
+| M-B.8 reservation flows | F+integrated | probe-verified + oracle | — |
+| M-B.9/10 zone totals + zonelist echo | P | memblock-derived numbers, real ordering | real struct page/zone objects + a live allocator consuming zones (F.3) |
+| M-B.11/12 buddy boot free + runtime alloc/free core (rust/mm/page_alloc) | F+integrated (model state) | real PFN free-list transitions, pcp path, conservation gates, oracle corpus | page-objects era (struct page backing) + ALL future consumers; initrd pages enter buddy via the real free path (F.1) |
+| M-B.13b SLUB (rust/mm/slub) | F (library, unintegrated) | oracle-verified alloc/free/new_slab | integration: real kmem_caches serving real consumers (F.4) |
+| M-B.21 xarray / M-B.22 vmap_area libs | F (library, unintegrated) | oracle differential | integration when consumers land |
+| M-B.14/16b/16c/19b.3/20f cache+pgtable windows | A | size math over real page totals | real kmem_cache creation + real table allocation (F.4); hash-table lines are LATER consumers (F.12 inet tables) |
+| M-B.18f percpu announce | P | link-time section facts | real setup_per_cpu_areas |
+| M-B.24 sched/rcu/IRQ announces | A | — | sched_init/rcu_init/IRQ subsystem (F.6/F.7) |
+| M-B.25 console pair + serial | A (early-serial F since M-B.3) | real 16550 early output | real console/register_console + tty core (F.9) |
+| M-B.25/26 srcu+pid/security/vfs windows | A | — | pidns/security/vfs lifecycles |
+| M-B.27 cmdline echo + logbuf stats | echo F; stats A | live command line | **printk ringbuffer** must own these stats + message levels (F.2) |
+| M-B.28 percpu announce | A | — | (F.8 percpu) |
+| M-B.29 ACPI/HPET/APIC window | A (MADT walk F) | MADT enumeration, checksums | real LAPIC enable + IOAPIC programming (F.7) |
+| M-B.30 TLB pair | A (cpuid walker F) | cpuid 0x18 walk | cpuinfo/cacheinfo real state |
+| M-B.31 CPU0 announce | A | — | boot_cpu_data lifecycle |
+| M-B.32 mitigations+FPU | A (probe F) | cpuid feature words + XGETBV | fpu init + mitigation selection |
+| M-B.33 smpbringup | A (MADT enum F) | LAPIC enumeration | real secondary bringup (paging/IDT/TSS) (F.10) |
+| M-B.34 post-Memory initcalls | A (SMBIOS scan F, RTC read real) | SMBIOS scanner, CMOS read | real initcall ENGINE (F.5 — prerequisite for every driver-era line) + rtc/audit |
+| M-B.35 device-probe window | A (ECAM/conf1 probes F) | MCFG math, CF8 probe | real PCI enumeration objects (F.9) |
+| M-B.36-F ACPI tables/namespace window | P | acpi-parse crate: RSDP/root walk, FADT, AML namespace parse, _CRS decode, MADT | ACPI SUBSYSTEM: namespace objects, refcounts, tables lifecycle (F.8) — the crate stays, the lifecycle must become real |
+| M-B.37-F PCI enumeration window | P | real conf1 traffic incl. BAR sizing | real pci_dev/pci_bus object model (F.9) |
+| M-B.38-F interrupt-link window | P | AML _STA/_CRS/_DIS eval subset + PIRQRC writes (real MMIO/config writes!) | pci_link object model + irq routing (F.7/F.8/F.9) |
+| M-B.39-F level-4 initcall window | P/A split | e820 RAM-buffer resource lines FUNCTIONAL; iommu facts config-derived | SCSI/USB/pps/ptp/ALSA/NetLabel subsystems; iommu default-domain |
+| M-B.40-F vgaarb | P (device lines F) | live conf1 walk + PCI_COMMAND read | vgaarb arbitration state machine + misc device |
+| M-B.41-F HPET cluster | P (content LIVE) | live HPET table+MMIO reads; clocksource crate registration math | real clocksource/clockevent framework (F.6) |
+| M-B.42-F pnp resource window | P/A | DRAC claim, pnpacpi 251-id table vs LIVE ids, acpi_pm clocksource (F crate), IRQ-4 override chain | pnp device model; inet/socket (AF_INET) |
+| M-B.43-F net-hashes | A | sizing math (correct but log-serving) | REAL hash tables (F.12): allocate/init ehash/bhash/iden... and the socket layer; PF_UNIX announce |
+| M-B.44-F rpc/pci run | 5 lines A; dump+CLS P/F | LIVE bus-0 window dump + CLS fold (real conf1) | sunrpc transport registration objects (F.12+); resource tree insertion |
+| M-B.45-F initramfs/keyring/workingset | unpack A; **initrd-free A→F in flight (F.1)**; keyring A; workingset sizing A-for-totalram-real-after-F.1 | zeropage extent reads | (F.1: memblock remove + buddy free + state-derived line); initramfs cpio unpack; keyring subsystem; workingset refault |
+| M-B.46-F level-6 device run | 10 lines A; button pair P; serial pair P | FADT synthesis DECISION + naming; pnpacpi walk replay + LIVE _CRS/io/irq + 16550A live probe | NFS idmap/keyring keys, 9p, asymmetric keys, bsg, elevators, nvram, drm bus-type: each a real subsystem; input/button subsystems; tty/serial core + uart core; initcall engine (F.5) owning the ORDER |
+| (cancelled) M-B.47-F golden window | n/a — NOT implemented | — | the ahci/ata/scsi/loop lines await their real subsystems; live facts preserved in docs/evidence/functional-track-foundation-20261219/ |
+
+Standing facts: every A-line above is recorded as `output_derivation`
+evidence in status-map terms; NONE counts toward subsystem completion.
+No golden window's regression will be removed without first re-earning
+it from the functional producer (AGENTS.md migration rule).
+
+## Functional track (dependency-ordered, from the pinned call graph)
+
+The order below is derived from start_kernel()'s actual call graph in
+the pinned v7.3.9 plus the concrete dependency edges above. Boot-log
+lines are only produced by these units as a side effect of real
+initialization; sequencing does not follow golden line order.
+
+- **F.1 — memblock allocator integration + real initrd release**
+  (rust/mm/memblock + rust/mm/page_alloc + arch/x86 glue): real
+  consumers of memblock_alloc/phys_free; the initrd extent is removed
+  from the LIVE reserved list and its pages are freed through the
+  integrated buddy free path (pcp+buddy), with the golden free-size
+  line derived from the ACTUAL state deltas; totalram read off live
+  memblock state. (Started 2026-12-19 — this unit.)
+- **F.2 — printk log buffer** (rust/kernel/printk): the real ring
+  buffer (prb subset), loglevel filtering, console flush ordering;
+  payload messages become printk() calls with real severities; M-B.27
+  logbuf-stats contract migrates to the real producer; preserves every
+  golden byte via ordering+formatting.
+- **F.3 — struct page / zones / free_area real objects**
+  (rust/mm/page_alloc + rust/mm/sparse): replace pfn-side shadow with
+  per-page state; managed/totalram become real counters; buddy model
+  consumes page objects; mem_init figures from real state.
+- **F.4 — SLUB integration**: boot kmem_caches from buddy pages; the
+  first real consumers are F.2's devkmsg + F.3's internals; dentry/
+  inode/other cache windows (M-B.14) re-earned from real creation.
+- **F.5 — initcall engine + linker-section table** (rust/kernel/
+  init): real do_initcalls() levels; silent slots genuinely run their
+  (short) functions; announcement windows are progressively replaced
+  by real registered initcalls printing only after real success.
+- **F.6 — timekeeping/HPET/clocksource + timers** (rust/kernel/time):
+  registration framework, jiffies tick, HPET device (live facts
+  already preserved) — the M-B.41-F cluster re-earned.
+- **F.7 — interrupt subsystem**: IDT programming, IOAPIC
+  programming, vector allocator, irq domain — the M-B.29/38-F legs
+  re-earned; enables interrupts-safe driver era.
+- **F.8 — device/driver model core** (rust/drivers/base):
+  kobject/kset/class/bus/driver/device, probe/bind lifecycle —
+  prerequisite for the device-era announcement replacements.
+- **F.9 — PCI subsystem objects** (rust/drivers/pci): pci_dev/
+  pci_bus/resource objects over the EXISTING conf1 layer; BAR
+  assignment real; vgaarb + enumeration windows re-earned.
+- **F.10 — ACPI subsystem core** (rust/drivers/acpi): namespace
+  objects over the existing acpi-parse crate, tables lifecycle,
+  events/SCI, processor; pnpacpi/glue/button lines re-earned.
+- **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
+  lifecycle, the M-B.46-F serial pair re-earned from a real port
+  probe+registration.
+- **F.12 — block + net cores** (rust/block, rust/net): gendisk/elevator
+  objects; socket/AF_INET/AF_UNIX; the hash-table windows re-earned
+  from REAL table allocations; sunrpc/NFS objects.
+  (Sub-sequenced internally as the units land.)
+
+## Migration contract (verification)
+
+For each F unit: (1) host/oracle differential tests of the data
+structure and algorithms; (2) boot-time STATE assertions (payload
+sentinel gates verify real state — ownership, list membership,
+counters — with fail-loud panics, not message matching); (3) the
+existing golden windows stay byte-exact throughout (the functional
+producer must reproduce every line, including failure-path
+conditions); (4) only after a window is re-earned from the producer
+is its synthetic derivation deleted; historical evidence for the
+synthetic era remains in docs/evidence/.
