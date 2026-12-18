@@ -4406,6 +4406,67 @@ fn acpi_find_table(root: &AcpiRoot, sig: &[u8; 4]) -> usize {
     0
 }
 
+/// TEMPORARY DEV TOOL for the M-B.36 parser work (NOT a baseline
+/// behavior, NOT part of the verified emission path): gated by
+/// `ferrinux.dump36`, hex-dumps every root-table entry so the DSDT/
+/// FACP bytes of the pinned VM can be decoded OFFLINE on the host.
+/// Removed once the runtime parser lands.
+fn mb36_debug_dump_tables(zp: usize) {
+    if !cmdline_has(zp, b"ferrinux.dump36") {
+        return;
+    }
+    let root = acpi_root();
+    let step = if root.wide { 8 } else { 4 };
+    let mut e = root.addr + 36;
+    while e + step <= root.addr + root.len {
+        let tp = if root.wide {
+            (unsafe { rd64(e) }) as usize
+        } else {
+            (unsafe { rd32(e) }) as usize
+        };
+        if tp != 0 {
+            dump_table_hex(tp);
+        }
+        e += step;
+    }
+    // The DSDT is referenced by the FADT (acpi_tb_parse_root_table:
+    // FADT.rev>=2 X_DSDT @+140 wins over the legacy DSDT @+36).
+    let fadt = acpi_find_table(&root, b"FACP");
+    if fadt != 0 {
+        let mut dsdt = unsafe { rd32(fadt + 36) } as usize;
+        if unsafe { rd8(fadt + 8) } >= 2 {
+            let x = unsafe { rd64(fadt + 140) } as usize;
+            if x != 0 {
+                dsdt = x;
+            }
+        }
+        if dsdt != 0 {
+            dump_table_hex(dsdt);
+        }
+    }
+}
+
+fn dump_table_hex(tp: usize) {
+    let tlen = unsafe { rd32(tp + 4) } as usize;
+    let mut off = 0usize;
+    while off < tlen {
+        let n = core::cmp::min(24, tlen - off);
+        record(|co| {
+            co.bytes(b"FERRINUX-DUMP ");
+            for k in 0..4 {
+                co.byte(unsafe { rd8(tp + k) });
+            }
+            co.byte(b' ');
+            co.hex(off as u64, 6);
+            co.byte(b' ');
+            for k in 0..n {
+                co.hex(unsafe { rd8(tp + off + k) } as u64, 2);
+            }
+        });
+        off += n;
+    }
+}
+
 fn acpi_topology() -> (usize, usize) {
     let root = acpi_root();
     // --- Locate the MADT (required) + the SRAT (optional).
@@ -5918,6 +5979,7 @@ fn mb12_allocator_exercise(zone_model: &Mb9ZoneModel) {
 /// early protocol output; a no-op without the `ferrinux.meminfo` flag (the
 /// M-B.3/M-B.5a/M-B.5b boots are the regression gate).
 fn mb5c_memory_accounting(zp: usize) {
+    mb36_debug_dump_tables(zp);
     if !cmdline_has(zp, b"ferrinux.meminfo") {
         return;
     }
