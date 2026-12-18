@@ -98,3 +98,20 @@ fn set_locked() {
     l.set_locked();
     assert_eq!(l.read(), 0x101);
 }
+/// M-B.18f.4b: `spin_lock_init` (spinlock.h:336-340 — the !DEBUG_
+/// SPINLOCK leg: `*(_lock) = __SPIN_LOCK_UNLOCKED(_lock)` → the whole
+/// 4-byte spinlock_t = val 0, qspinlock_types.h:49). The store test:
+/// queued_spin_trylock leaves val = _Q_LOCKED_VAL (1); the re-init
+/// writes 0 back.
+#[test]
+fn spin_lock_init_writes_unlocked() {
+    let l = spinlock::QSpinlock::new();
+    assert!(l.queued_spin_trylock());
+    assert_eq!(l.read(), 1);
+    l.spin_lock_init();
+    assert_eq!(l.read(), 0);
+    // Idempotent on the fresh state (the vbq loop leg — vmalloc.c:
+    // 5547 over zeroed per-cpu storage: the store is inert).
+    l.spin_lock_init();
+    assert_eq!(l.read(), 0);
+}

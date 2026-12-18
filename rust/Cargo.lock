@@ -33,7 +33,12 @@ dependencies = [
  "slub",
  "spinlock",
  "vmalloc",
+ "workqueue",
 ]
+
+[[package]]
+name = "list"
+version = "0.0.0"
 
 [[package]]
 name = "llist"
@@ -74,9 +79,20 @@ name = "vmalloc"
 version = "0.0.0"
 dependencies = [
  "buddy",
+ "list",
+ "llist",
  "rbtree",
  "slub",
  "spinlock",
+ "workqueue",
+ "xarray",
+]
+
+[[package]]
+name = "workqueue"
+version = "0.0.0"
+dependencies = [
+ "list",
 ]
 
 [[package]]

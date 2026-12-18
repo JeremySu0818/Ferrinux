@@ -740,11 +740,11 @@ impl<const CAP: usize> Default for VmapAreaState<CAP> {
 // payload places these as zero-filled templates in its .data..percpu
 // section (link.ld); the C counterparts are the DEFINE_PER_CPU
 // declarations with EMPTY initializers (zero bytes), initialized at
-// runtime by the vbq loop body (vmalloc.c:5542-5552 — the loop BODY
-// stays blocked on the llist/workqueue/xarray primitives; recorded).
-// The layouts below are layout-faithful to the frozen C (sizes/offsets
-// host-tested in tests/percpu_var_tests.rs); the semantic fields land
-// with the loop body (f.4+).
+// runtime by the vbq loop body (vmalloc.c:5542-5552 — LANDED
+// M-B.18f.4b/c: the spinlock/list/llist/workqueue/xarray primitives
+// embedded below; the loop consumer is the payload's
+// mb18f4_vbq_init). The layouts below are layout-faithful to the
+// frozen C (sizes/offsets host-tested in tests/percpu_var_tests.rs).
 // ===========================================================================
 
 /// `struct vmap_block_queue` (vmalloc.c:2609-2619) — 40 bytes, align 8
@@ -757,12 +757,13 @@ impl<const CAP: usize> Default for VmapAreaState<CAP> {
 ///   include/asm-generic/qspinlock_types.h:14-44; !CONFIG_DEBUG_SPINLOCK
 ///   / !CONFIG_DEBUG_LOCK_ALLOC — defconfig :5310/:5314).
 /// - `_pad` 4..8 — the gap before list_head (align 8).
-/// - `free` :2611 — struct list_head = 16 B (two pointers, list.h; the
-///   C's INIT_LIST_HEAD (vbq loop :5548) overwrites before any read —
-///   the zeroed template ≡ the C's zeroed static).
+/// - `free` :2611 — struct list_head = 16 B (two pointers, list.h —
+///   the list crate; the C's INIT_LIST_HEAD (vbq loop :5548)
+///   initializes the self-link at runtime — the zeroed template ≡ the
+///   C's zeroed static).
 /// - `vmap_blocks` :2618 — struct xarray = 16 B (xarray.h:300-305:
-///   xa_lock 4 + xa_flags 4 + xa_head 8). The XARRAY PRIMITIVE is
-///   deferred (the loop body xa_init :5552) — layout-only fields.
+///   xa_lock 4 + xa_flags 4 + xa_head 8) — the xarray crate
+///   (M-B.18f.4b: the loop body xa_init :5552 lands on this type).
 #[repr(C, align(8))]
 pub struct VmapBlockQueue {
     /// spinlock_t lock (vmalloc.c:2610).
@@ -770,14 +771,10 @@ pub struct VmapBlockQueue {
     /// The pad before list_head (align 8; never read — the C's implicit
     /// struct padding).
     _pad: u32,
-    /// struct list_head free (vmalloc.c:2611) — next/prev.
-    pub free_next: u64,
-    pub free_prev: u64,
-    /// struct xarray vmap_blocks (vmalloc.c:2618; xarray.h:300-305):
-    /// xa_lock/xa_flags/xa_head — the xarray primitive deferred.
-    pub xa_lock: QSpinlock,
-    pub xa_flags: u32,
-    pub xa_head: u64,
+    /// struct list_head free (vmalloc.c:2611).
+    pub free: list::ListHead,
+    /// struct xarray vmap_blocks (vmalloc.c:2618; xarray.h:300-305).
+    pub vmap_blocks: xarray::XArray,
 }
 
 impl VmapBlockQueue {
@@ -787,11 +784,8 @@ impl VmapBlockQueue {
         Self {
             lock: QSpinlock::new(),
             _pad: 0,
-            free_next: 0,
-            free_prev: 0,
-            xa_lock: QSpinlock::new(),
-            xa_flags: 0,
-            xa_head: 0,
+            free: list::ListHead::new(),
+            vmap_blocks: xarray::XArray::new(),
         }
     }
 }
@@ -807,23 +801,19 @@ impl Default for VmapBlockQueue {
 ///
 /// Field layout (the C field order):
 ///
-/// - `list` :90 — struct llist_head = 8 B (llist.h:56-58: one pointer).
-///   The LLIST PRIMITIVE is deferred (the loop body init_llist_head
-///   :5550) — layout-only field.
+/// - `list` :90 — struct llist_head = 8 B (llist.h:56-58: one pointer)
+///   — the llist crate (M-B.18f.4b: the loop body init_llist_head
+///   :5550 lands on this type).
 /// - `wq` :91 — struct work_struct = 32 B (workqueue_types.h:16-23:
 ///   atomic_long_t data 8 + list_head entry 16 + work_func_t func 8;
-///   !CONFIG_LOCKDEP). The WORKQUEUE PRIMITIVE is deferred (the loop
-///   body INIT_WORK :5551) — layout-only fields.
+///   !CONFIG_LOCKDEP) — the workqueue crate (M-B.18f.4b: the loop body
+///   INIT_WORK :5551 lands on this type).
 #[repr(C, align(8))]
 pub struct VfreeDeferred {
-    /// struct llist_head list (vmalloc.c:90; llist.h:56-58) — first.
-    pub list_first: u64,
-    /// struct work_struct wq (vmalloc.c:91; workqueue_types.h:16-23) —
-    /// data/entry/func.
-    pub wq_data: u64,
-    pub wq_entry_next: u64,
-    pub wq_entry_prev: u64,
-    pub wq_func: u64,
+    /// struct llist_head list (vmalloc.c:90; llist.h:56-58).
+    pub list: llist::LlistHead,
+    /// struct work_struct wq (vmalloc.c:91; workqueue_types.h:16-23).
+    pub wq: workqueue::Work,
 }
 
 impl VfreeDeferred {
@@ -831,11 +821,8 @@ impl VfreeDeferred {
     /// (zero bytes; the loop body :5549-5551 initializes at runtime).
     pub const fn new() -> Self {
         Self {
-            list_first: 0,
-            wq_data: 0,
-            wq_entry_next: 0,
-            wq_entry_prev: 0,
-            wq_func: 0,
+            list: llist::LlistHead::new(),
+            wq: workqueue::Work::new(),
         }
     }
 }

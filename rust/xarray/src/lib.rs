@@ -248,8 +248,10 @@ impl XArray {
     /// QSpinlock::new is already unlocked — val 0) + xa_flags = flags +
     /// xa_head = NULL.
     pub fn init_flags(&self, flags: u32) {
-        // spin_lock_init(&xa->xa_lock) — the QSpinlock::new() is the
-        // unlocked state (val 0); no re-init needed for a fresh array.
+        // spin_lock_init(&xa->xa_lock) (spinlock.h:336) — performed as
+        // the store (M-B.18f.4b: the C performs it unconditionally;
+        // inert on already-zeroed storage, observable nowhere else).
+        self.xa_lock.spin_lock_init();
         self.xa_flags.store(flags, Ordering::Relaxed);
         self.xa_head.store(0, Ordering::Relaxed);
     }

@@ -1,0 +1,14 @@
+[package]
+name = "list"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust doubly-linked list (list_head) subset (M-B.18f.4b-era; baseline-semantics mirror of include/linux/list.h — the vbq free list + every list_head consumer)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# The list is a foundational primitive (no deps) — the llist precedent.

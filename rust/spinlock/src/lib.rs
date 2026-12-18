@@ -106,6 +106,17 @@ impl QSpinlock {
         }
     }
 
+    /// `spin_lock_init` (spinlock.h:336-340, the !CONFIG_DEBUG_SPINLOCK
+    /// leg): `*(_lock) = __SPIN_LOCK_UNLOCKED(_lock)` — the WHOLE
+    /// spinlock_t (lockdep off: the 4-byte raw_spinlock only — no
+    /// dep_map) assigned the unlocked image `__ARCH_SPIN_LOCK_UNLOCKED`
+    /// (qspinlock_types.h:49 — val = ATOMIC_INIT(0)). The
+    /// `spinlock_check` leg is a typecheck no-op. (M-B.18f.4b — the
+    /// vbq loop's `spin_lock_init(&vbq->lock)` leg, vmalloc.c:5547.)
+    pub fn spin_lock_init(&self) {
+        self.val.store(0, Ordering::Relaxed);
+    }
+
     /// `atomic_read(&lock->val)` — the raw 32-bit word (relaxed; the
     /// callers apply the orderings they need).
     pub fn read(&self) -> u32 {

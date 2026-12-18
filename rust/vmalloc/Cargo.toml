@@ -21,3 +21,17 @@ spinlock = { path = "../spinlock" }
 # __merge_or_add/insert_vmap_area_augment) composes the rbtree core +
 # the augmented layer (M-B.20b/c) — the free-space unlock.
 rbtree = { path = "../rbtree" }
+# M-B.18f.4b: the vbq/vfree per-cpu layout types embed the primitives
+# the loop body (vmalloc.c:5546-5552) initializes.
+list = { path = "../list" }
+llist = { path = "../llist" }
+workqueue = { path = "../workqueue" }
+xarray = { path = "../xarray" }
+
+[dev-dependencies]
+# The layout tests reference the embedded primitive types directly.
+list = { path = "../list" }
+llist = { path = "../llist" }
+workqueue = { path = "../workqueue" }
+xarray = { path = "../xarray" }
+spinlock = { path = "../spinlock" }

@@ -220,7 +220,13 @@ the CPU→node span; QEMU -smp 4 single node → FALSE) → **EMBED**
   deferred above; trigger = the first dynamic per-cpu allocation).
 - **f.4+**: the consumers — the qspinlock MCS slowpath qnodes
   (M-B.17b inc 2 — unblocked by f.3) + the vbq loop body (with
-  llist/workqueue/xarray).
+  llist/workqueue/xarray). **LANDED (M-B.18f.4b/c, 2026-12-18 —
+  docs/evidence/mb18f4-vbq-loop-20261218/)**: the vbq loop body = the
+  payload's mb18f4_vbq_init (the spinlock/list/llist/workqueue/xarray
+  primitives; the new `rust/list` + `rust/workqueue` crates; the
+  delayed_vfree_work handler boundary = the vfree unit — panic-model
+  sentinel, recorded). The qnodes SLOWPATH consumer = the M-B.17c
+  payload spinlock consumer (NEXT).
 
 The M-B.15 percpu WINDOW/print stays DEFERRED (image-specific —
 open item (iv)); the runtime flow computes the same figures the
