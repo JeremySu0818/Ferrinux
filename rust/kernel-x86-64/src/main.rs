@@ -3744,6 +3744,170 @@ fn mb29_apic_hpet_window(zp: usize) {
     }
 }
 
+/// CPUID leaf query — the payload mirror of the kernel's
+/// `native_cpuid` (arch/x86/include/asm/cpuid/api.h:26, raw asm):
+/// the CPU-interface instruction itself, architecture-mandated.
+/// SAFETY: CPUID is architecturally side-effect-free; unsupported
+/// leaves return the max-leaf clamped (all-zero) result, which the
+/// callers branch on exactly as the kernel does.
+fn cpuid_leaf(index: u32) -> (u32, u32, u32, u32) {
+    let a: u32;
+    let c: u32;
+    let d: u32;
+    // SAFETY: see above. rbx is LLVM-reserved on x86_64 (cannot be an
+    // asm operand), so the xchg dance swaps it out to a general
+    // register across `cpuid` and restores it — the FULL 64-bit xchg,
+    // so every bit of the incoming rbx comes back (a 32-bit xchg
+    // would zero-extend and drop the upper half). cpuid writes EBX and
+    // architecturally zeroes its upper 32 bits, so the captured
+    // general register's low half is the leaf EBX result. Semantics
+    // match the kernel's native_cpuid(&eax,&ebx,&ecx,&edx).
+    let b64: u64;
+    unsafe {
+        asm!(
+            "xchg {0}, rbx",
+            "cpuid",
+            "xchg {0}, rbx",
+            inout(reg) 0u64 => b64,
+            inlateout("eax") index => a,
+            lateout("ecx") c,
+            lateout("edx") d,
+        );
+    }
+    (a, b64 as u32, c, d)
+}
+
+/// M-B.30 boundary sentinel (design §11 B-30-1 — the runtime CPUID
+/// vendor is not AuthenticAMD, so `get_cpu_vendor` would select a
+/// different/NULL `c_detect_tlb` leg and both lines would print a
+/// different (or zero) sextet, or the derived sextet drifts from the
+/// golden's QEMU-qemu64-leaf values — platform drift, fail loud;
+/// never emitted on the golden path).
+fn panic_model_cpu_tlb() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: CPU TLB window out of model");
+    });
+    halt_forever()
+}
+
+/// M-B.30: the last-level TLB entries pair (golden L124-L125; design
+/// docs/design/boot-mid-window-slice.md §11). Re-runs the baseline's
+/// runtime CPUID queries and `cpu_detect_tlb_amd`'s exact branch
+/// structure (amd.c:1205-1253) at boot — no pasted constants.
+/// Position: after the M-B.29 window, before the M-B.26 window
+/// (golden order; real order: BSP identify_cpu's cpu_detect_tlb,
+/// common.c:903-916).
+fn mb30_tlb_entries_window() {
+    // Vendor gate (get_cpu_vendor, common.c:920-942; leaf 0x0
+    // ebx++edx++ecx vs amd_cpu_dev .c_ident).
+    let (_e0, b0, c0, d0) = cpuid_leaf(0);
+    let mut vendor = [0u8; 12];
+    vendor[0..4].copy_from_slice(&b0.to_le_bytes());
+    vendor[4..8].copy_from_slice(&d0.to_le_bytes());
+    vendor[8..12].copy_from_slice(&c0.to_le_bytes());
+    if &vendor != b"AuthenticAMD" {
+        panic_model_cpu_tlb();
+    }
+
+    // c->x86 / c->x86_model (leaf 0x1 signature; __x86_family/
+    // __x86_model, arch/x86/lib/cpu.c:8-25).
+    let sig = cpuid_leaf(1).0;
+    let base_family = (sig >> 8) & 0xf;
+    let family = if base_family == 0xf {
+        base_family + ((sig >> 20) & 0xff)
+    } else {
+        base_family
+    };
+    let base_model = (sig >> 4) & 0xf;
+    let model = if family >= 6 {
+        base_model | (((sig >> 16) & 0xf) << 4)
+    } else {
+        base_model
+    };
+
+    // c->extended_cpuid_level (common.c:1061-1062).
+    let e8 = cpuid_leaf(0x8000_0000).0;
+    let ext_level = if (e8 & 0xffff_0000) == 0x8000_0000 {
+        e8
+    } else {
+        0
+    };
+
+    // cpu_detect_tlb_amd (amd.c:1205-1253) — the six statics start
+    // 0 (the C's early returns leave them 0 and cpu_detect_tlb
+    // prints them anyway).
+    let (mut lli_4k, mut lli_2m, mut lli_4m) = (0u32, 0u32, 0u32);
+    let (mut lld_4k, mut lld_2m, mut lld_4m) = (0u32, 0u32, 0u32);
+    let lld_1g = 0u32; // the AMD leg never writes tlb_lld_1g (:1253)
+    if family >= 0xf && ext_level >= 0x8000_0006 {
+        // :1213 cpuid(0x80000006, &eax, &ebx, &ecx, &edx) — ecx/edx
+        // feed nothing in this leg (the C's dead variables).
+        let (mut eax, ebx, _c, _d) = cpuid_leaf(0x8000_0006);
+        let mut mask: u32 = 0xfff; // :1207
+        lld_4k = (ebx >> 16) & mask; // :1215
+        lli_4k = ebx & mask; // :1216
+        if family == 0xf {
+            // :1222-1224 — the C reloads all four variables with the
+            // leaf-5 values (THE SAME VARIABLES, so the leaf-6 eax no
+            // longer flows into the 2M/4M legs — preserved here); the
+            // C's dead ebx/ecx/edx stores are elided (no observable
+            // difference, no dead-store lint).
+            eax = cpuid_leaf(0x8000_0005).0;
+            mask = 0xff;
+        }
+        // :1227-1231
+        lld_2m = if ((eax >> 16) & mask) == 0 {
+            (cpuid_leaf(0x8000_0005).0 >> 16) & 0xff
+        } else {
+            (eax >> 16) & mask
+        };
+        // :1233-1234 "a 4M entry uses two 2M entries"
+        lld_4m = lld_2m >> 1;
+        // :1236-1246
+        lli_2m = if (eax & mask) == 0 {
+            if family == 0x15 && model <= 0x1f {
+                1024 // Erratum 658 (:1240-1241)
+            } else {
+                cpuid_leaf(0x8000_0005).0 & 0xff
+            }
+        } else {
+            eax & mask
+        };
+        // :1248
+        lli_4m = lli_2m >> 1;
+    }
+
+    // cpu_detect_tlb's unconditional prints (common.c:910-914, %d).
+    record(|co| {
+        co.bytes(b"Last level iTLB entries: 4KB ");
+        co.dec_width(lli_4k as u64, 0);
+        co.bytes(b", 2MB ");
+        co.dec_width(lli_2m as u64, 0);
+        co.bytes(b", 4MB ");
+        co.dec_width(lli_4m as u64, 0);
+    });
+    record(|co| {
+        co.bytes(b"Last level dTLB entries: 4KB ");
+        co.dec_width(lld_4k as u64, 0);
+        co.bytes(b", 2MB ");
+        co.dec_width(lld_2m as u64, 0);
+        co.bytes(b", 4MB ");
+        co.dec_width(lld_4m as u64, 0);
+        co.bytes(b", 1GB ");
+        co.dec_width(lld_1g as u64, 0);
+    });
+
+    // The boot verification pass (silent on success): the derived
+    // sextet vs the golden constants (the QEMU qemu64 CPUID leaves
+    // are model constants of the pinned VM — drift = panic).
+    if family != 0xf
+        || (lli_4k, lli_2m, lli_4m) != (512, 255, 127)
+        || (lld_4k, lld_2m, lld_4m, lld_1g) != (512, 255, 127, 0)
+    {
+        panic_model_cpu_tlb();
+    }
+}
+
 /// M-B.27: the command-line echo + printk log-buffer window (golden
 /// L95-L96; design docs/design/boot-mid-window-slice.md §8). Position:
 /// after the per-cpu setup (L93-94 stay deferred — §8 note), before
@@ -4619,6 +4783,12 @@ fn mb5c_memory_accounting(zp: usize) {
         // check_timer; design boot-mid-window-slice.md §10). Golden
         // order: after the mb25 console pair, before the mb26 window.
         mb29_apic_hpet_window(zp);
+
+        // --- M-B.30: the last-level TLB entries pair (golden
+        // L124-125 — runtime CPUID + the cpu_detect_tlb_amd branch
+        // mirror; design boot-mid-window-slice.md §11). Golden order:
+        // after the mb29 window, before the mb26 window.
+        mb30_tlb_entries_window();
 
         // --- M-B.26: the pid/security/vfs window (golden L131-137 —
         // pid_idr_init / selinux_init / dquot_cache_init / mnt_init

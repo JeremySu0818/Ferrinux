@@ -14,15 +14,17 @@ the payload models no timekeeping, every record prints 0.000000):
 
   [1] Both logs contain the window: the consecutive protocol messages
       AFTER the "SLUB:" line and BEFORE the "Memory:" line. The
-      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 27
+      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 29
       lines: the golden L104-L115 twelve-line mid-window PLUS the
       M-B.25 pair L116-L117 — "Console: colour ..."/"printk: console
       [ttyS0] enabled" — PLUS the M-B.29 four-line window L118-L121
       (ACPI Core revision / clocksource hpet / APIC symmetric I/O /
-      ..TIMER) PLUS the M-B.26 seven-line window L131-L137
+      ..TIMER) PLUS the M-B.30 pair L124-L125 (Last level iTLB/dTLB
+      entries) PLUS the M-B.26 seven-line window L131-L137
       (pid_max / SELinux / Disk quotas / Dquot-cache / Mount-cache /
       Mountpoint-cache / nullfs) PLUS the M-B.25 SRCU pair L141-L142;
-      the remaining golden lines L122-L130/L138-L140/L143-L151 are
+      the remaining golden lines L122-L123/L126-L130/L138-L140/
+      L143-L151 are
       RECORDED deferrals of later windows — see the design note). The
       golden-side lines of the sequence are LOCATED BY CONTENT ANCHORS
       inside the golden window (first 12 after SLUB; then the unique
@@ -131,6 +133,8 @@ def main():
             (b"clocksource: hpet: ", 1),
             (b"APIC: Switch to symmetric I/O mode setup", 1),
             (b"..TIMER: vector=", 1),
+            (b"Last level iTLB entries: ", 1),
+            (b"Last level dTLB entries: ", 1),
             (b"pid_max: default: ", 1),
             (b"SELinux:  Initializing.", 1),
             (b"VFS: Disk quotas ", 1),

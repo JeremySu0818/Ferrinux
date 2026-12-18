@@ -3021,6 +3021,32 @@
     model/stepping + brand string 0x80000002-4 — runtime CPUID,
     "AMD QEMU Virtual CPU version 2.5+ (family: 0xf, model: 0x6b,
     stepping: 0x1)") + Performance Events line; then L143-151.
+    **M-B.30 (the last-level TLB entries pair) LANDED 2026-12-18**:
+    golden L124-L125 emitted by mb30_tlb_entries_window (flag-gated,
+    after mb29, before mb26 — golden order). FULLY runtime-derived:
+    cpuid_leaf (the payload's first inline cpuid — native_cpuid
+    mirror, cpuid/api.h:26; LLVM reserved-rbx restored via the full
+    64-bit xchg dance) + the cpu_detect_tlb_amd branch mirror
+    (amd.c:1205-1253: vendor gate, __x86_family/__x86_model decode
+    arch/x86/lib/cpu.c:8-25, extended_cpuid_level leg common.c:1061,
+    leaf-6 512/512, family-0F leaf-5 SAME-variable reload before the
+    2M legs — the subtle C dataflow preserved, dead stores elided,
+    4M = 2M>>1, 1GB never written = 0). Zero pasted constants;
+    derived sextet = golden (512/255/127 + 512/255/127/0) byte-exact
+    + the silent verification pass re-checks it. B-30-1 vendor-drift
+    fail loud. check_rcu_window.py +2 anchors → 29-line sequence.
+    Boot matrix x8 (image 491082d7) **20/20 DIFF-PASS**; workspace
+    green, clippy baseline 8. Design §11. Evidence docs/
+    evidence/mb30-tlb-entries-20261218/. NEXT (in-window order):
+    L126-L130 (mitigations line L126 bugs.c:153 pr_cont chain +
+    Spectre V2 Retpolines L127 + Spectre V1 L128 (bugs.c:1029 table)
+    + SpectreRSB L129 (:2027) + "x86/fpu: x87 FPU will use FXSAVE"
+    L130 xstate.c:820) = the CPU-feature/CONFIG decode slice — the
+    biggest remaining in-window block; the L122-123 TSC pair stays
+    deferred (tsc_khz source). Then the smpboot L138-140 slice
+    (CPU0 brand via CPUID 0x80000002-4 + family/model/stepping —
+    runtime CPUID; Performance Events virtualization leg) emitted
+    between mb26 and mb25_srcu.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

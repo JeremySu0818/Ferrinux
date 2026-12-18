@@ -582,3 +582,60 @@ the `printk: console [` and `pid_max: default:` anchors):
 symmetric I/O mode setup`, `..TIMER: vector=` — the assembled golden
 sequence is now 12 (mid) + 11 (existing anchors) + 4 (new) = 27 lines,
 byte-compared against the replacement SLUB→Memory window.
+
+## 11. M-B.30 addendum — the last-level TLB entries pair (golden L124-L125)
+
+Landed with this design (payload `mb30_tlb_entries_window`, golden
+order: after the M-B.29 window, before the M-B.26 window; the two
+lines stay INSIDE the SLUB→Memory window — `check_rcu_window.py`
+grows two more anchors, the modeled sequence 27 → 29). The lines
+carry nonzero golden timestamps — the rcu-window content checker is
+the detector; they are byte-identical across all four goldens.
+
+### L124/L125 — "Last level iTLB entries: 4KB 512, 2MB 255, 4MB 127" / "Last level dTLB entries: 4KB 512, 2MB 255, 4MB 127, 1GB 0"
+
+`cpu_detect_tlb` (arch/x86/kernel/cpu/common.c:903-916, called from
+the BSP `identify_cpu` — ONE pair in the golden) calls
+`this_cpu->c_detect_tlb` then prints both lines UNCONDITIONALLY
+(`%d` of the six `tlb_ll*` u16 statics :897-902 + the never-touched
+`tlb_lld_1g`). AMD path `cpu_detect_tlb_amd` (amd.c:1205-1253,
+amd_cpu_dev :1274) — the payload RE-RUNS THE SAME RUNTIME CPUID
+QUERIES AND THE SAME BRANCH STRUCTURE at boot (no pasted constants):
+
+- vendor gate: `get_cpu_vendor` (common.c:920-942, leaf 0x0
+  ebx++edx++ecx vs `amd_cpu_dev .c_ident "AuthenticAMD"`) selects the
+  AMD `c_detect_tlb`; B-30-1: any other vendor = platform drift —
+  fail loud (the Intel leaf-0x18 slice is out of model here).
+- `c->x86`/`c->x86_model`: leaf 0x1 signature EAX decoded by
+  `__x86_family`/`__x86_model` (arch/x86/lib/cpu.c:8-25 — family
+  `base==0xf ? base+(eax>>20)&0xff : base`; model
+  `family>=6 ? base_model|ext_model<<4 : base_model`); the C's
+  `c->x86 < 0xf` early return (zeros printed) is mirrored.
+- `c->extended_cpuid_level` (common.c:1061-1062):
+  `eax = cpuid(0x80000000); (eax & 0xffff0000) == 0x80000000 ? eax :
+  0`; the `< 0x80000006` early return mirrored.
+- `cpuid(0x80000006)`: `tlb_lld_4k = (ebx>>16)&0xfff; tlb_lli_4k =
+  ebx&0xfff` (the QEMU qemu64 leaf → 512/512 = the golden "4KB 512").
+- family-0xF leg: `cpuid(0x80000005, &eax, &ebx, &ecx, &edx)` —
+  THE SAME eax/ebx C VARIABLES are reloaded (the leaf-6 values do NOT
+  flow into the 2M/4M legs — mirrored exactly, `mask = 0xff`).
+- dTLB 2M: `!((eax>>16)&mask) ? (cpuid_eax(0x80000005)>>16)&0xff :
+  (eax>>16)&mask`; 4M: `lld_2m >> 1` ("a 4M entry uses two 2M
+  entries"); iTLB 2M: `!(eax&mask) ? (family==0x15 && model<=0x1f ?
+  1024 /*Erratum 658*/ : cpuid(5).eax&0xff) : eax&mask`; 4M:
+  `lli_2m >> 1`; `tlb_lld_1g` stays 0 (the AMD leg never writes it —
+  the golden "1GB 0"). The golden's 255/127 both sides = the leaf-5
+  EAX bits 23:16 & 7:0 reading 0xff on the pinned VM (the mirror
+  picks whichever leg the RUNTIME values select).
+- `INVLPGB` leg (amd.c:1251-1252) produces no output — out of scope.
+
+The CPUID leaf query is the payload's first `asm!` cpuid
+(`cpuid_leaf`) — the unavoidable CPU-interface instruction (the
+kernel's own `native_cpuid` is raw asm, arch/x86/include/asm/cpuid/
+api.h:26 — no C logic delegated; E-001 inventory unchanged: inline
+architecture instructions inside Rust units are not exceptions, they
+ARE the Rust implementation of the instruction wrapper).
+
+Verification pass: the derived sextet vs the golden constants
+(512/255/127 + 512/255/127/0) — drift panics (the QEMU qemu64 CPUID
+leaves are model constants of the pinned VM, like the MADT pins).
