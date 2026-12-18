@@ -2728,17 +2728,38 @@
     **PAYLOAD boot matrix ×8 ALL DIFF-PASS** (image
     96ed1369…01c; reg ×4 strict 7/7 + flag ×4 meminfo[1-4]+zonemap;
     8/8 RAN-TO-END, 0 panic markers; evidence `docs/evidence/
-    mb22b-va-allocator-substrate-20261218/`). NEXT: **M-B.22c** (the
-    allocation path — `is_within_this_va`/`find_vmap_lowest_match` +
-    rollback walk + `classify_va_fit_type`/`va_clip`/`va_alloc`/
-    `__alloc_vmap_area` + `preload_this_cpu_lock` + `alloc_vmap_area`
-    (retry+overflow+notifier seams) + `free_vmap_area`) — crate-only
-    (allocator ∉ payload graph), host battery + brute-force cross-check
-    every state. Then 22d (the lazy/purge/decay choreography + find
-    cycles + the scripted drain step), 22e (the va-alloc oracle
+    mb22b-va-allocator-substrate-20261218/`). **M-B.22c (the
+    allocation path) LANDED 2026-12-18 (fd7bbd9)**: the augmented
+    search (`find_vmap_lowest_match` + the rollback walk with the
+    `vstart = va_start+1` shift :1639), the fit/split family
+    (`va_clip` NE-preload + GFP_NOWAIT fallback, `va_alloc` −ERANGE),
+    `__alloc_vmap_area` + the adjust rule :1873 — observable ONLY via
+    descent pruning (the self-match never consults length; pinned
+    with a crafted left-subtree geometry) — `alloc_vmap_area`
+    (validation/EBUSY/node fast path/retry/overflow seam/notifier/
+    BUG_ON trio; a node pool-miss STILL returns the encoded vn_id
+    :2022) + `free_vmap_area` = busy unlink +
+    `merge_or_add_vmap_area_augment`. TWO model-bugs caught by the
+    fuzz: the merge wrapper's trailing `augment_tree_propagate_from`
+    restore :1549-1558 (merges mutate an IN-TREE sibling) and the
+    alloc field-store SCALAR-MIRROR sync (C augment reads live
+    va_size; the scalar slot must track the :2124 stores — LIFO slot
+    reuse exposed it). Seam: `reclaim_seam_count` + `seam_inject`
+    gated by `seam_inject_at` + the `notifier_freed` one-shot + the
+    cond_resched/pr_warn counters. 17 new tests (`va_alloc_tests.rs`
+    — the 600-op FUZZ runs the exact lowest-match brute-force
+    cross-check + full-state invariants in EVERY state). vmalloc 54,
+    workspace 492, clippy 0, no_std clean; crate-only, no boot gate.
+    NEXT: **M-B.22d** (the lazy/purge/decay choreography:
+    `free_vmap_area_noflush` :2461, `lazy_max_pages` :2205,
+    `reclaim_list_global` :2219, `decay_va_pool_node` :2240,
+    `purge_vmap_node` :2319, `__purge_vmap_area_lazy` :2364 lazy-swap
+    + clamp, `find_vmap_area`/`find_unlink_vmap_area` node cycles
+    :2508/:2545, the drain/reclaim entries + the scripted
+    `va_drain_step` seam), then 22e (the va-alloc C-oracle
     differential ×8), the vbq loop body (M-B.18f.4, needs the
     `xa_insert` mirror), the M-B.17c payload spinlock consumer, the
-    shrinker unit.
+    vmap-node shrinker unit.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
@@ -6119,6 +6140,20 @@ of size/config, hand-derivation-pinnable):
   --no-deps 0; no_std clean; boot matrix ×8 (the payload links the
   crate — the +96 B static absorbed into padding). Evidence docs/
   evidence/mb22b-va-allocator-substrate-20261218/.
+
+### 2026-12-18 — M-B.22c LANDED: the vmap_area allocation path (the search + split + alloc + free)
+
+- Scope: `find_vmap_lowest_match` (+ rollback), the fit/clip family,
+  `__alloc_vmap_area` (+ the adjust-rule pin geometry),
+  `alloc_vmap_area` (+ the 22c seams), `free_vmap_area`; the 17-test
+  battery with the brute-force lowest-match cross-check fuzz.
+- Process win: the FUZZ + invariant harness caught BOTH real
+  model-bugs (the merge propagate restore; the field-store scalar
+  mirror) — the design §7 "cross-check every state" guard paying for
+  itself within its first run.
+- Baseline-contract discoveries: the adjust rule is observable only
+  through descent pruning; `node_alloc` returns the ENCODED vn_id even
+  on a pool miss; the merge keeps the SIBLING object (C :1494-1499).
 
 ## Blockers / risks
 

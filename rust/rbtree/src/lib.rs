@@ -263,6 +263,21 @@ impl<const CAP: usize> RbTree<CAP> {
         id_of(self.root)
     }
 
+    /// The direct root store (`WRITE_ONCE(root.rb_node, …)` — the
+    /// vmalloc.c `__purge_vmap_area_lazy` lazy-swap :2392). The node
+    /// side metadata stays deliberately stale: the C abandons the
+    /// lazy topology this way and the areas re-enter trees through
+    /// `rb_link_node` (the per-container link arrays make the stale
+    /// metadata unreachable — same as the C single `rb_node`'s stale
+    /// window).
+    pub fn set_root(&mut self, id: u32) {
+        self.root = if id == NODE_NONE {
+            ADDR_NONE
+        } else {
+            addr(id)
+        };
+    }
+
     // -----------------------------------------------------------------------
     // The node state (the consumer's slots — rbtree.h:31-34, 91-96).
     // -----------------------------------------------------------------------

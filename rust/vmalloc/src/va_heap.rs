@@ -119,6 +119,10 @@ pub struct VaHeads<const NN: usize> {
     pub decay: HeadSlot,
     /// The LOCAL transient head.
     pub local: HeadSlot,
+    /// The TMP transient head (the `decay_va_pool_node` per-pool
+    /// `tmp_list` :2250 — the third sequential-scratch list; decay
+    /// runs one pool at a time so a single slot suffices).
+    pub tmp: HeadSlot,
 }
 
 impl<const NN: usize> VaHeads<NN> {
@@ -146,6 +150,10 @@ impl<const NN: usize> VaHeads<NN> {
     pub const fn local_idx() -> u32 {
         Self::decay_idx() + 1
     }
+    /// The TMP transient index.
+    pub const fn tmp_idx() -> u32 {
+        Self::local_idx() + 1
+    }
 }
 
 impl<const NN: usize> VaHeads<NN> {
@@ -161,6 +169,7 @@ impl<const NN: usize> VaHeads<NN> {
             pool: [[HeadSlot::init(0); crate::MAX_VA_SIZE_PAGES]; NN],
             decay: HeadSlot::init(0),
             local: HeadSlot::init(0),
+            tmp: HeadSlot::init(0),
         };
         let mut n = 0;
         while n < NN {
@@ -176,6 +185,7 @@ impl<const NN: usize> VaHeads<NN> {
         }
         h.decay = HeadSlot::init(head_ref(Self::decay_idx()));
         h.local = HeadSlot::init(head_ref(Self::local_idx()));
+        h.tmp = HeadSlot::init(head_ref(Self::tmp_idx()));
         h
     }
 }
@@ -215,9 +225,11 @@ impl<const NN: usize> VaHeads<NN> {
             &self.pool[k / crate::MAX_VA_SIZE_PAGES][k % crate::MAX_VA_SIZE_PAGES]
         } else if idx as u32 == Self::decay_idx() {
             &self.decay
-        } else {
-            assert!(idx as u32 == Self::local_idx(), "head index {idx} out of range");
+        } else if idx as u32 == Self::local_idx() {
             &self.local
+        } else {
+            assert!(idx as u32 == Self::tmp_idx(), "head index {idx} out of range");
+            &self.tmp
         }
     }
     fn slot_mut_bounded(s: &mut Self, idx: usize) -> &mut HeadSlot {
@@ -235,9 +247,11 @@ impl<const NN: usize> VaHeads<NN> {
             4
         } else if idx as u32 == Self::decay_idx() {
             5
-        } else {
-            assert!(idx as u32 == Self::local_idx(), "head index {idx} out of range");
+        } else if idx as u32 == Self::local_idx() {
             6
+        } else {
+            assert!(idx as u32 == Self::tmp_idx(), "head index {idx} out of range");
+            7
         };
         match st {
             0 => &mut s.free,
@@ -249,7 +263,8 @@ impl<const NN: usize> VaHeads<NN> {
                 &mut s.pool[k / crate::MAX_VA_SIZE_PAGES][k % crate::MAX_VA_SIZE_PAGES]
             }
             5 => &mut s.decay,
-            _ => &mut s.local,
+            6 => &mut s.local,
+            _ => &mut s.tmp,
         }
     }
 }

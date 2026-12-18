@@ -147,6 +147,21 @@ pub struct VmapAlloc<const CAP: usize, const NN: usize, const NC: usize> {
     pub pr_warn_count: u64,
     /// The `flush_tlb_kernel_range` no-op seam (counted — 22d).
     pub tlb_flush_count: u64,
+
+    // -- the 22d lazy/purge model (the workqueue is the scripted
+    // seam — design §5) --
+    /// The scripted `cpu_online_mask` (the `num_online_cpus()` input
+    /// for `lazy_max_pages` :2210).
+    pub online_mask: u64,
+    /// `schedule_work(&drain_vmap_work)` (:2490) — the queued-ness of
+    /// the coalescing work item (a re-schedule of a pending item is
+    /// the C no-op).
+    pub drain_pending: bool,
+    /// The effective `drain_vmap_work` enqueues (pending transitions).
+    pub drain_schedule_count: u64,
+    /// The `free_vmap_area_noflush` `WARN_ON_ONCE(!list_empty(&va->list))`
+    /// (:2471).
+    pub warn_lazy_busy: WarnOnce,
 }
 
 impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> {
@@ -197,6 +212,13 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
             cond_resched_count: 0,
             pr_warn_count: 0,
             tlb_flush_count: 0,
+            online_mask: 0xff,
+            drain_pending: false,
+            drain_schedule_count: 0,
+            warn_lazy_busy: WarnOnce {
+                fired: false,
+                count: 0,
+            },
         }
     }
 
@@ -259,6 +281,11 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
     /// The DECAY-transient head ref.
     pub fn decay_head() -> u32 {
         va_heap::head_ref(VaHeads::<NN>::decay_idx())
+    }
+
+    /// The TMP-transient head ref (the decay per-pool scratch).
+    pub fn tmp_head() -> u32 {
+        va_heap::head_ref(VaHeads::<NN>::tmp_idx())
     }
 
     /// `kmem_cache_alloc_node(vmap_area_cachep, ...)` on the shared
@@ -923,8 +950,11 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
             }
             if !purged {
                 // :2147-2151 — reclaim_and_purge_vmap_areas (the 22d
-                // body; the seam counter + the scripted inject).
+                // body — the REAL choreography; the counter stays the
+                // observable; the scripted inject adds a hole the
+                // scripted lazy state may not contain).
                 self.reclaim_seam_count += 1;
+                self.reclaim_and_purge_vmap_areas();
                 if self.reclaim_seam_count == self.seam_inject_at {
                     if let Some((s, e)) = self.seam_inject.take() {
                         let id = self
@@ -1008,6 +1038,401 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
         while x != NODE_NONE {
             f(x);
             x = self.lazy[n].next(x);
+        }
+    }
+
+    /// Node `n`'s `purge_list` walk (head → tail ids).
+    pub fn walk_purge_list(&self, n: usize, f: &mut dyn FnMut(u32)) {
+        va_heap::list_walk(&self.areas[..], &self.heads, Self::purge_head(n), f);
+    }
+
+    /// The count of a head-ref's list (the test/verifier surface).
+    pub fn list_len_head(&self, href: u32) -> usize {
+        let mut c = 0usize;
+        va_heap::list_walk(&self.areas[..], &self.heads, href, &mut |_| c += 1);
+        c
+    }
+
+    fn tree_len<F: Fn(&Self) -> &RbTree<CAP>>(&self, pick: F) -> usize {
+        let mut c = 0usize;
+        let mut n = pick(self).first();
+        while n != NODE_NONE {
+            c += 1;
+            n = pick(self).next(n);
+        }
+        c
+    }
+
+    /// The global free tree's node count.
+    pub fn free_tree_len(&self) -> usize {
+        self.tree_len(|s| &s.free_tree)
+    }
+
+    /// Node `n`'s busy tree count.
+    pub fn busy_tree_len(&self, n: usize) -> usize {
+        self.tree_len(move |s| &s.busy[n])
+    }
+
+    /// Node `n`'s lazy tree count.
+    pub fn lazy_tree_len(&self, n: usize) -> usize {
+        self.tree_len(move |s| &s.lazy[n])
+    }
+}
+
+// ===========================================================================
+// M-B.22d — the lazy/purge/decay choreography (design §6: the noflush
+// free + the drain/purge entries + the scripted workqueue seam)
+// ===========================================================================
+
+/// `fls` (bitops: the 1-based index of the highest set bit; 0 → 0).
+pub const fn fls64(x: u64) -> u64 {
+    if x == 0 {
+        0
+    } else {
+        64 - x.leading_zeros() as u64
+    }
+}
+
+impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> {
+    /// `num_online_cpus()` over the scripted `cpu_online_mask`.
+    pub fn num_online_cpus(&self) -> u64 {
+        self.online_mask.count_ones() as u64
+    }
+
+    /// `lazy_max_pages()` (:2205-2211): `fls(num_online_cpus()) *
+    /// (32MB / PAGE_SIZE)` = `fls(n) * 8192`.
+    pub fn lazy_max_pages(&self) -> u64 {
+        fls64(self.num_online_cpus()) * (32 * 1024 * 1024 / PAGE_SIZE)
+    }
+
+    /// `free_vmap_area_noflush(va)` (:2461-2492 — the list-busy
+    /// WARN_ON_ONCE (:2471-2472) + the `vmap_lazy_nr`
+    /// add_return_relaxed (:2475-2476) + the vn_id/addr node routing
+    /// (:2480-2481) + the NON-augmented lazy `insert_vmap_area`
+    /// (:2483-2485) + the `nr_lazy > nr_lazy_max` →
+    /// `schedule_work(&drain_vmap_work)` (:2489-2491 — the scripted
+    /// coalescing item: the pending flag + the effective-enqueue
+    /// counter).
+    pub fn free_vmap_area_noflush(&mut self, id: u32) {
+        // :2471-2472 — WARN_ON_ONCE(!list_empty(&va->list)) + return:
+        // the area's own link must be the self-init.
+        if self.areas[id as usize].list_next != id {
+            self.warn_lazy_busy.hit();
+            return;
+        }
+        let nr_lazy_max = self.lazy_max_pages() as i64;
+        // :2467 — `decode_vn_id(va->flags)` takes the unsigned int
+        // PARAMETER: the u64 flags TRUNCATE.
+        let vn_id = self.decode_vn_id(self.areas[id as usize].flags as u32);
+        // :2475-2476 — the pages add_return.
+        let nr_pages = self.va_size(id) >> 12; // PAGE_SHIFT = 12
+        self.vmap_lazy_nr += nr_pages as i64;
+        let nr_lazy = self.vmap_lazy_nr;
+        // :2480-2481 — the encoded-node preference.
+        let n = if self.is_vn_id_valid(vn_id) {
+            self.id_to_node(vn_id)
+        } else {
+            self.addr_to_node(self.areas[id as usize].va_start)
+        };
+        // :2483-2485 — insert_vmap_area(va, &vn->lazy.root,
+        // &vn->lazy.head) — the plain (NON-augmented) insert.
+        va_heap::insert_vmap_area(&mut self.heap_lazy(n), id, Self::lazy_head(n));
+        // :2489-2491 — the trace is a no-op; the threshold leg:
+        // schedule_work on the COALESCING item.
+        if nr_lazy > nr_lazy_max && !self.drain_pending {
+            // schedule_work on the COALESCING item: a re-schedule of
+            // a pending item is the C no-op.
+            self.drain_pending = true;
+            self.drain_schedule_count += 1;
+        }
+    }
+
+    /// `reclaim_list_global(head)` (:2218-2233 — the
+    /// `list_for_each_entry_safe` whose body MOVES each entry to the
+    /// global heap: the `n` capture BEFORE the move (the C's safe
+    /// iteration). The augmented wrapper per entry (:2230-2231).
+    pub fn reclaim_list_global(&mut self, head: u32) {
+        if va_heap::list_empty(&self.heads, head) {
+            return; // :2224-2226
+        }
+        let mut cur = va_heap::list_first_entry(&self.heads, head);
+        while let Some(id) = cur {
+            let nx = self.areas[id as usize].list_next;
+            let nx = if nx == head { None } else { Some(nx) };
+            if let Some(v) =
+                va_heap::merge_or_add(&mut self.heap_free(), id, Self::free_head(), true)
+            {
+                va_heap::augment_tree_propagate_from(&mut self.free_tree, &mut self.store, v);
+            }
+            cur = nx;
+        }
+    }
+
+    /// `decay_va_pool_node(vn, full_decay)` (:2236-2294 — per pool:
+    /// the empty skip; the `list_replace_init` DETACH to the TMP
+    /// scratch (the pool_lock no-op); the `len/0` bookkeeping; the
+    /// ~25% left-objects decay (`n_decay >>= 2` unless full); the
+    /// NON-augmented `merge_or_add` to the DECAY scratch list; the
+    /// partial re-attach; then `reclaim_list_global(&decay_list)`).
+    pub fn decay_va_pool_node(&mut self, n: usize, full_decay: bool) {
+        // The C's fresh `decay_root`/`decay_list` per call (:2244-
+        // :2245): the scratch tree root reset + the decay head init.
+        self.scratch.set_root(NODE_NONE);
+        va_heap::init_head(&mut self.heads, Self::decay_head());
+        let tmp = Self::tmp_head();
+        for i in 0..crate::MAX_VA_SIZE_PAGES {
+            let ph = Self::pool_head(n, i);
+            if va_heap::list_empty(&self.heads, ph) {
+                continue; // :2256-2258
+            }
+            // :2261-2263 — detach the pool.
+            va_heap::list_replace_init(&mut self.areas[..], &mut self.heads, ph, tmp);
+            let mut pool_len = self.pool_len[n][i];
+            let mut n_decay = pool_len;
+            self.pool_len[n][i] = 0; // :2266 WRITE_ONCE(len, 0)
+                                     // :2269-2271 — decay ~25% out of the LEFT objects.
+            if !full_decay {
+                n_decay >>= 2;
+            }
+            pool_len -= n_decay;
+            // :2274-2278 — list_for_each_entry_safe over tmp_list,
+            // `if (!n_decay--) break` = exactly n_decay entries.
+            let mut cnt = n_decay;
+            let mut cur = va_heap::list_first_entry(&self.heads, tmp);
+            while cnt > 0 {
+                let Some(id) = cur else { break }; // the len≡walk
+                                                   // invariant: unreachable
+                                                   // in a sane state.
+                let nx = self.areas[id as usize].list_next;
+                let nx = if nx == tmp { None } else { Some(nx) };
+                va_heap::list_del_init(&mut self.areas[..], &mut self.heads, id); // :2275
+                va_heap::merge_or_add(&mut self.heap_scratch(), id, Self::decay_head(), false); // :2276
+                cur = nx;
+                cnt -= 1;
+            }
+            // :2284-2291 — re-attach the remainder (the pool cannot
+            // be repopulated meanwhile: the sequential model).
+            if !va_heap::list_empty(&self.heads, tmp) {
+                va_heap::list_replace_init(&mut self.areas[..], &mut self.heads, tmp, ph);
+                self.pool_len[n][i] = pool_len; // :2288
+            }
+        }
+        // :2293 — move the decayed areas to the global heap.
+        self.reclaim_list_global(Self::decay_head());
+    }
+
+    /// `purge_vmap_node(vn)` (:2319-2356 — the `kasan_release_
+    /// vmalloc_node` leg is KASAN_VMALLOC-gated = compile-dead at the
+    /// reference config (design §3); the `nr_purged = 0` reset; the
+    /// purge_list walk: del_init + the truncated `decode_vn_id` +
+    /// the lazy-pages count + the pool-return gate (`is_vn_id_valid
+    /// && !skip_populate && node_pool_add_va` :2341-2344) else the
+    /// `list_add` to the local list; the `vmap_lazy_nr` sub;
+    /// `reclaim_list_global`).
+    pub fn purge_vmap_node(&mut self, n: usize) {
+        self.nr_purged[n] = 0; // :2327
+        va_heap::init_head(&mut self.heads, Self::local_head()); // LIST_HEAD(local_list) :2323
+        let ph = Self::purge_head(n);
+        let mut nr_purged_pages = 0u64;
+        let mut cur = va_heap::list_first_entry(&self.heads, ph);
+        while let Some(id) = cur {
+            let nx = self.areas[id as usize].list_next;
+            let nx = if nx == ph { None } else { Some(nx) };
+            let nr = self.va_size(id) >> 12; // :2332
+            let vn_id = self.decode_vn_id(self.areas[id as usize].flags as u32); // :2333
+            va_heap::list_del_init(&mut self.areas[..], &mut self.heads, id); // :2335
+            nr_purged_pages += nr;
+            self.nr_purged[n] += 1;
+            if self.is_vn_id_valid(vn_id) && !self.skip_populate[n] && self.node_pool_add_va(n, id)
+            {
+                cur = nx; // :2341-2344 — recycled into the pool.
+                continue;
+            }
+            // :2346-2347 — "Go back to global."
+            va_heap::list_add(&mut self.areas[..], &mut self.heads, id, Self::local_head());
+            cur = nx;
+        }
+        // :2350 — atomic_long_sub(nr_purged_pages, &vmap_lazy_nr).
+        self.vmap_lazy_nr -= nr_purged_pages as i64;
+        // :2352 — reclaim_list_global(&local_list).
+        self.reclaim_list_global(Self::local_head());
+    }
+
+    /// `__purge_vmap_area_lazy(start, end, full_pool_decay)`
+    /// (:2361-2435). The workqueue seam (design §5): the
+    /// `schedule_work_on`/`schedule_work` defers and the `flush_work`
+    /// drain run the work SEQUENTIALLY in ascending node-id order —
+    /// the pass split (helpers-deferred vs. inline) is the faithful,
+    /// observable execution ORDER (pool recycles + merge order). The
+    /// `flush_tlb_kernel_range` is the counted no-op; the cpumask
+    /// bits are the node ids (the C's `cpumask_set_cpu(node_to_id(
+    /// vn))` :2393).
+    pub fn __purge_vmap_area_lazy(&mut self, mut start: u64, mut end: u64, full: bool) -> bool {
+        // :2377 — lockdep_assert_held(&vmap_purge_lock): the single-
+        // threaded model, recorded.
+        assert!(
+            self.online_mask != 0,
+            "num_online_cpus() == 0 is unreachable in the C"
+        );
+        let lmp = self.lazy_max_pages();
+        let mut purge_mask = 0u64; // the static cpumask purge_nodes
+        for i in 0..self.nr_vmap_nodes as usize {
+            va_heap::init_head(&mut self.heads, Self::purge_head(i)); // :2381
+            self.skip_populate[i] = full; // :2382
+            self.decay_va_pool_node(i, full); // :2383
+            if self.lazy[i].is_empty_root() {
+                continue; // :2385-2386
+            }
+            // :2388-2391 — the lazy SWAP (the root WRITE_ONCE + the
+            // list_replace_init; the node-side metadata stale BY
+            // DESIGN).
+            self.lazy[i].set_root(NODE_NONE);
+            va_heap::list_replace_init(
+                &mut self.areas[..],
+                &mut self.heads,
+                Self::lazy_head(i),
+                Self::purge_head(i),
+            );
+            // :2393-2397 — the [start, end) clamp from the FIRST and
+            // LAST purge_list entries.
+            let f = va_heap::list_first_entry(&self.heads, Self::purge_head(i))
+                .expect("the just-swapped purge list is non-empty");
+            let l = va_heap::list_last_entry(&self.heads, Self::purge_head(i))
+                .expect("the just-swapped purge list is non-empty");
+            start = start.min(self.areas[f as usize].va_start);
+            end = end.max(self.areas[l as usize].va_end);
+            purge_mask |= 1u64 << self.node_to_id(i); // :2393
+        }
+        let nr_purge_nodes = purge_mask.count_ones() as u64;
+        let mut nr_purged_areas = 0u64;
+        if nr_purge_nodes > 0 {
+            self.tlb_flush_count += 1; // :2399 flush_tlb_kernel_range
+            // :2402-2403 — the helper count: clamp(lazy_nr / lmp,
+            // 1, nr_purge_nodes) - 1.
+            let helpers = (self.vmap_lazy_nr as u64) / lmp;
+            let mut helpers = helpers.max(1).min(nr_purge_nodes) - 1;
+            let mut deferred = 0u64;
+            // :2405-2422 — for_each_cpu ascending: the helpers budget
+            // defers to the workqueue, the rest runs INLINE.
+            let mut m = purge_mask;
+            let mut i = 0usize;
+            while m != 0 {
+                if m & 1 != 0 {
+                    if helpers > 0 {
+                        // :2409-2416 — INIT_WORK + schedule_work_on/
+                        // schedule_work (the online leg is the model
+                        // no-op: sequential execution).
+                        deferred |= 1 << i;
+                        helpers -= 1;
+                    } else {
+                        // :2417-2421 — func = NULL + the direct call.
+                        self.purge_vmap_node(i);
+                        nr_purged_areas += self.nr_purged[i];
+                    }
+                }
+                m >>= 1;
+                i += 1;
+            }
+            // :2424-2431 — the flush_work loop: ascending.
+            let mut m = purge_mask;
+            let mut i = 0usize;
+            while m != 0 {
+                if m & 1 != 0 && (deferred >> i) & 1 != 0 {
+                    // :2427-2429 — flush_work + the nr_purged collect.
+                    self.purge_vmap_node(i);
+                    nr_purged_areas += self.nr_purged[i];
+                }
+                m >>= 1;
+                i += 1;
+            }
+        }
+        // :2433 — trace_purge_vmap_area_lazy: the no-op.
+        nr_purged_areas > 0
+    }
+
+    /// `reclaim_and_purge_vmap_areas()` (:2440-2447 — the
+    /// `purge_fragmented_blocks_allcpus()` leg is the
+    /// KASAN_VMALLOC-gated per-cpu-blocks machinery: compile-dead at
+    /// the reference config (KASAN=n) — recorded). The full-decay
+    /// entry.
+    pub fn reclaim_and_purge_vmap_areas(&mut self) -> bool {
+        self.__purge_vmap_area_lazy(u64::MAX, 0, true)
+    }
+
+    /// `drain_vmap_area_work()` (:2449-2454 — the `drain_vmap_work`
+    /// work item body: the PARTIAL-decay entry.
+    pub fn drain_vmap_area_work(&mut self) -> bool {
+        self.__purge_vmap_area_lazy(u64::MAX, 0, false)
+    }
+
+    /// The SCRIPTED workqueue step (design §5): run the pending
+    /// `drain_vmap_work` (clearing the queued flag — the workqueue
+    /// clears the pending bit at execution start) or the direct
+    /// reclaim entry.
+    pub fn va_drain_step(&mut self, full_pool_decay: bool) -> bool {
+        self.drain_pending = false;
+        if full_pool_decay {
+            self.reclaim_and_purge_vmap_areas()
+        } else {
+            self.drain_vmap_area_work()
+        }
+    }
+
+    /// `__find_vmap_area(addr, &vn->busy.root)` (:1096-1116 — the
+    /// plain range descent; the kasan tag reset is a no-op).
+    pub fn find_vmap_area_in_node(&self, addr: u64, n: usize) -> Option<u32> {
+        let mut node = self.busy[n].root();
+        while node != NODE_NONE {
+            let a = &self.areas[node as usize];
+            if addr < a.va_start {
+                node = self.busy[n].child(node, true);
+            } else if addr >= a.va_end {
+                node = self.busy[n].child(node, false);
+            } else {
+                return Some(node);
+            }
+        }
+        None
+    }
+
+    /// `find_vmap_area(addr)` (:2508-2543 — the !vmap_initialized
+    /// guard + the DESCENDING wrap-around node cycle
+    /// `i = (i + nr - 1) % nr` from `j = addr_to_node_id(addr)`).
+    pub fn find_vmap_area(&self, addr: u64) -> Option<u32> {
+        if !self.vmap_initialized {
+            return None; // :2512-2514
+        }
+        let nr = self.nr_vmap_nodes;
+        let j = self.addr_to_node_id(addr);
+        let mut i = j;
+        loop {
+            if let Some(va) = self.find_vmap_area_in_node(addr, i) {
+                return Some(va);
+            }
+            i = (i + nr as usize - 1) % nr as usize;
+            if i == j {
+                return None; // the cycle completed
+            }
+        }
+    }
+
+    /// `find_unlink_vmap_area(addr)` (:2545-2568 — the same cycle +
+    /// the NON-augmented busy `unlink_va` on the hit; NO
+    /// vmap_initialized check — the caller guarantees it, like the
+    /// C).
+    pub fn find_unlink_vmap_area(&mut self, addr: u64) -> Option<u32> {
+        let nr = self.nr_vmap_nodes;
+        let j = self.addr_to_node_id(addr);
+        let mut i = j;
+        loop {
+            if let Some(va) = self.find_vmap_area_in_node(addr, i) {
+                va_heap::unlink_va_impl(&mut self.heap_busy(i), va, false); // :2559-2560
+                return Some(va);
+            }
+            i = (i + nr as usize - 1) % nr as usize;
+            if i == j {
+                return None;
+            }
         }
     }
 }
