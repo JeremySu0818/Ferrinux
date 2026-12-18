@@ -198,6 +198,15 @@ FRAGMENTS = [
     ("xa_wrappers", "span",
      "void *xa_load(struct xarray *xa, unsigned long index)", 0,
      XA_C, "EXPORT_SYMBOL(xa_store);", "__xa_store"),
+    # x.5 (M-B.18f.4a): the cmpxchg/insert family
+    # (xarray.c:1746-1826: the forward decl, __xa_cmpxchg, the
+    # __xa_cmpxchg_raw DEFINITION (the two-anchor occurrences are
+    # disambiguated by the span starting at the forward decl — the
+    # definition falls inside), __xa_insert). The xa_cmpxchg/
+    # xa_insert callers are the frozen xarray.h inlines (wholefile).
+    ("xa_cmpxchg_insert", "span",
+     "static inline void *__xa_cmpxchg_raw(struct xarray *xa, unsigned long index,", 0,
+     XA_C, "EXPORT_SYMBOL(__xa_insert);", "__xa_insert"),
 ]
 
 # Synthetic completions for span fragments cut inside a conditional

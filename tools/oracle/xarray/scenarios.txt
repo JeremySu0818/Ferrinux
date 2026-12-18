@@ -192,3 +192,59 @@ L 0
 L 4096
 G
 G
+
+# scenario x5-insert-matrix (x.5: insert/cmpxchg semantics matrix)
+N 4
+I 3 7
+I 3 9
+M 3 7 8
+M 3 7 9
+M 3 8 8
+L 3
+I 5 -1
+L 5
+I 5 4
+M 5 -1 6
+L 5
+M 5 -1 -1
+L 5
+
+# scenario x5-insert-nomem (the __xas_nomem legs through cmpxchg:
+# F n = the next n cache allocs fail; deep empty-tree stores need one
+# node + the refill -> F 2 exhausts both)
+N 4
+F 2
+I 64 5
+L 64
+F 2
+M 64 -1 6
+L 64
+F 0
+I 64 5
+L 64
+F 3
+I 8200 5
+L 8200
+F 0
+I 8200 5
+I 8200 7
+
+# scenario x5-cmpxchg-geom (deep paths, erase-via-cmpxchg, TRACK_FREE)
+N 16
+S 1000 11
+S 100000 22
+I 100000 33
+I 70000 44
+M 1000 -1 12
+M 1000 12 13
+M 70000 44 -1
+L 70000
+L 100000
+X 4
+S 12 -1
+I 12 5
+M 12 5 6
+M 9 -1 5
+I 1000 -1
+L 1000
+L 9

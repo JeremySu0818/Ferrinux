@@ -544,6 +544,7 @@ static void kmem_cache_free(struct kmem_cache *c, void *p)
 #include "frag_rt_node_rcu_free.h"
 #include "frag_xa_core.h"
 #include "frag_xa_wrappers.h"
+#include "frag_xa_cmpxchg_insert.h"
 
 /* ---- the scripted GP step (the xa_gp_step mirror; header cites) ---- */
 
@@ -780,6 +781,22 @@ int main(int argc, char **argv)
 			g_fail_next = (int)a;
 		} else if (strcmp(op, "G") == 0) {
 			ret = gp_step();
+		} else if (strcmp(op, "I") == 0) {
+			/* x.5: xa_insert(idx, val|-1 == NULL) */
+			void *e = (b == -1) ? NULL : xa_mk_value(
+					(unsigned long)b);
+			ret = (long long)xa_insert(&g_xa,
+					(unsigned long)a, e, GFP_KERNEL);
+		} else if (strcmp(op, "M") == 0) {
+			/* x.5: xa_cmpxchg(idx, old, new); -1 = NULL */
+			void *o = (b == -1) ? NULL : xa_mk_value(
+					(unsigned long)b);
+			void *e = (c == -1) ? NULL : xa_mk_value(
+					(unsigned long)c);
+			ret = (long long)(unsigned long)
+				xa_cmpxchg(&g_xa, (unsigned long)a, o, e,
+					   GFP_KERNEL);
+			ret_entry = 1;
 		} else {
 			fprintf(stderr, "unknown op: %s\n", op);
 			return 1;

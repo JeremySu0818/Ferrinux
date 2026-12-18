@@ -727,3 +727,108 @@ fn xas_destroy_frees_without_grace_period() {
         assert!(rcu_data_this_cpu().cblist.head.is_null()); // no GP needed
     }
 }
+
+// ---------------------------------------------------------------------------
+// x.5 (M-B.18f.4a): the cmpxchg/insert family
+// (lib/xarray.c:1746-1826 + xarray.h:692/:778). Hand-derived from the
+// frozen baseline; the C oracle (tools/oracle/xarray, ops I/M) pins the
+// same semantics byte-exactly.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn insert_matrix() {
+    let _g = begin(8);
+    let xa = XArray::new();
+    unsafe {
+        // Fresh insert (direct-root value): 0.
+        assert_eq!(xa_insert(&xa, 3, xa_mk_value(7), GFP_KERNEL), 0);
+        assert_eq!(xa_load(&xa, 3), xa_mk_value(7));
+        // Duplicate: the raw cmpxchg sees curr != NULL -> -EBUSY.
+        assert_eq!(xa_insert(&xa, 3, xa_mk_value(9), GFP_KERNEL), -16);
+        assert_eq!(xa_load(&xa, 3), xa_mk_value(7));
+        // Insert NULL stores a ZERO_ENTRY (the reserve shape): the
+        // load reads NULL, the NEXT insert is -EBUSY anyway.
+        assert_eq!(xa_insert(&xa, 5, 0, GFP_KERNEL), 0);
+        assert_eq!(xa_load(&xa, 5), 0); // zero_to_null view
+        assert_eq!(xa_insert(&xa, 5, xa_mk_value(4), GFP_KERNEL), -16);
+        // cmpxchg against the reserved slot: raw curr = ZERO_ENTRY
+        // != old(NULL) -> NO store; __xa_cmpxchg's xa_zero_to_null
+        // converts the RETURN to NULL (the false-success quirk — but
+        // the slot is unchanged: the next insert still EBUSYs).
+        assert_eq!(xa_cmpxchg(&xa, 5, 0, xa_mk_value(6), GFP_KERNEL), 0);
+        assert_eq!(xa_insert(&xa, 5, xa_mk_value(6), GFP_KERNEL), -16);
+    }
+}
+
+#[test]
+fn cmpxchg_matrix() {
+    let _g = begin(8);
+    let xa = XArray::new();
+    unsafe {
+        assert_eq!(xa_store(&xa, 3, xa_mk_value(8), GFP_KERNEL), 0);
+        // Match: returns the OLD, stores the new.
+        assert_eq!(xa_cmpxchg(&xa, 3, xa_mk_value(8), xa_mk_value(9), GFP_KERNEL),
+                   xa_mk_value(8));
+        assert_eq!(xa_load(&xa, 3), xa_mk_value(9));
+        // Mismatch: returns the CURRENT, no store.
+        assert_eq!(xa_cmpxchg(&xa, 3, xa_mk_value(8), xa_mk_value(7), GFP_KERNEL),
+                   xa_mk_value(9));
+        assert_eq!(xa_load(&xa, 3), xa_mk_value(9));
+        // No-op swap (old == new == curr): the store re-runs
+        // (identity), returns old.
+        assert_eq!(xa_cmpxchg(&xa, 3, xa_mk_value(9), xa_mk_value(9), GFP_KERNEL),
+                   xa_mk_value(9));
+        // cmpxchg-to-NULL ERASES (no ZERO_ENTRY substitution unlike
+        // __xa_store's track-free leg): the node frees, the head
+        // shrinks to NULL.
+        assert_eq!(xa_cmpxchg(&xa, 3, xa_mk_value(9), 0, GFP_KERNEL),
+                   xa_mk_value(9));
+        assert_eq!(xa_load(&xa, 3), 0);
+        assert!(xa.xa_head.load(core::sync::atomic::Ordering::Relaxed) == 0);
+    }
+}
+
+#[test]
+fn insert_enomem_legs() {
+    let _g = begin(8);
+    let xa = XArray::new();
+    unsafe {
+        // The match-leg store at 64 (empty tree) needs one node:
+        // the create fails (1), the __xas_nomem refill fails (2),
+        // the loop exits with the xas error -> xas_result ->
+        // __xa_insert decodes xa_err = -12.
+        node_cache().fail_next = 2;
+        assert_eq!(xa_insert(&xa, 64, xa_mk_value(5), GFP_KERNEL), -12);
+        assert_eq!(xa_load(&xa, 64), 0);
+        assert_eq!(node_cache().n_fail, 2);
+        // The MISMATCH leg never allocates: the armed knob stays
+        // untouched (no consumption).
+        assert_eq!(
+            xa_cmpxchg(&xa, 64, xa_mk_value(5), xa_mk_value(6), GFP_KERNEL),
+            0
+        );
+        assert_eq!(node_cache().n_fail, 2);
+        // Disarm: the same insert now succeeds.
+        node_cache().fail_next = 0;
+        assert_eq!(xa_insert(&xa, 64, xa_mk_value(5), GFP_KERNEL), 0);
+        assert_eq!(xa_load(&xa, 64), xa_mk_value(5));
+    }
+}
+
+#[test]
+fn cmpxchg_track_free_legs() {
+    let _g = begin(8);
+    let xa = XArray::new();
+    xa.xa_flags
+        .store(XA_FLAGS_TRACK_FREE, core::sync::atomic::Ordering::Relaxed);
+    unsafe {
+        // track-free: the store NULL -> ZERO_ENTRY substitution.
+        assert_eq!(xa_store(&xa, 9, 0, GFP_KERNEL), 0);
+        // insert onto the reserved slot: -EBUSY (curr ZERO != NULL).
+        assert_eq!(xa_insert(&xa, 9, xa_mk_value(5), GFP_KERNEL), -16);
+        // The cmpxchg NULL->value FREE_MARK-clear leg (entry &&
+        // !curr with track-free): the deep index builds the path.
+        assert_eq!(xa_cmpxchg(&xa, 70000, 0, xa_mk_value(4), GFP_KERNEL), 0);
+        assert_eq!(xa_load(&xa, 70000), xa_mk_value(4));
+    }
+}

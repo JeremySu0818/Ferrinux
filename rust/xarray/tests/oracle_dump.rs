@@ -192,6 +192,25 @@ impl Runner {
             }
             "F" => node_cache().fail_next = a as i32,
             "G" => ret = unsafe { xa_gp_step(&mut self.gp_seq) },
+            "I" => {
+                let entry = if b == -1 { 0 } else { xa_mk_value(b as u64) };
+                // The C ret is the sign-extended int (the %llx /
+                // {:x} identity).
+                ret = unsafe { xa_insert(&self.xa, a, entry, GFP_KERNEL) }
+                    as i64 as u64;
+            }
+            "M" => {
+                let old = if b == -1 { 0 } else { xa_mk_value(b as u64) };
+                let entry = if toks.get(2).copied().unwrap_or(0) == -1 {
+                    0
+                } else {
+                    xa_mk_value(c)
+                };
+                ret = unsafe {
+                    xa_cmpxchg(&self.xa, a, old, entry, GFP_KERNEL)
+                };
+                ret_entry = true;
+            }
             other => panic!("unknown op {other}"),
         }
         self.dump_state(op, ret, ret_entry);

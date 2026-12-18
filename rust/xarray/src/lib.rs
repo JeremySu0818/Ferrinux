@@ -897,10 +897,13 @@ pub const XA_RCU_FREE: u64 = 1;
 /// (8) = 24. The container_of base for radix_tree_node_rcu_free.
 pub const XA_NODE_RCU_HEAD_OFFSET: usize = 24;
 
-/// `-ENOMEM` / `-EINVAL` (errno.h:13/:23 — the 4.9-era values carried
+/// `-ENOMEM` / `-EINVAL` / `-EBUSY` (errno.h:13/:23/:16 — the 4.9-era
+/// values carried
 /// by the baseline).
 pub const ENOMEM_ERR: i64 = -12;
 pub const EINVAL_ERR: i64 = -22;
+/// `-EBUSY` (the x.5 `xa_insert` busy leg).
+pub const EBUSY_ERR: i64 = -16;
 
 /// `xa_track_free` (xarray.c:57-60): `xa->xa_flags &
 /// XA_FLAGS_TRACK_FREE`.
@@ -2243,6 +2246,135 @@ pub unsafe fn xa_store(
 ) -> u64 {
     // xa_lock(xa) / xa_unlock(xa) — the no-op model.
     __xa_store(xa, index, entry, gfp)
+}
+
+// ---------------------------------------------------------------------------
+// The cmpxchg/insert family (lib/xarray.c:1746-1826, x.5 /
+// M-B.18f.4a). The xa_lock/xa_unlock legs are the no-op model; the
+// WARN_ON_ONCE legs' counters live in the oracle model (the 21d
+// precedent).
+// ---------------------------------------------------------------------------
+
+/// `__xa_cmpxchg_raw` (xarray.c:1775-1797): the advanced-entry
+/// rejection (the WARN leg — the modelled return), the
+/// load/compare/store, the track-free FREE_MARK clear on the
+/// NULL→entry transition, the `__xas_nomem` retry loop + the
+/// xas_result. NO zero-substitution for `entry` (unlike the store —
+/// a cmpxchg-to-NULL ERASES; the C asymmetry, pinned by the
+/// x5-cmpxchg scenarios).
+///
+/// # Safety
+///
+/// The section's node-validity invariants (through the store).
+pub unsafe fn __xa_cmpxchg_raw(
+    xa: &XArray,
+    index: u64,
+    old: u64,
+    entry: u64,
+    gfp: u32,
+) -> u64 {
+    let mut xas = XaState::new(xa, index);
+    let mut curr;
+
+    if xa_is_advanced(entry) {
+        // WARN_ON_ONCE(xa_is_advanced(entry)); return XA_ERROR(-EINVAL)
+        return xa_mk_internal(EINVAL_ERR as u64);
+    }
+
+    loop {
+        curr = xas.load();
+        if curr == old {
+            xas.store(entry);
+            if xa_track_free(xa) && entry != 0 && curr == 0 {
+                xas.clear_mark(XA_FREE_MARK);
+            }
+        }
+        if !xas.nomem_internal(gfp) {
+            break;
+        }
+    }
+
+    xas.result(curr)
+}
+
+/// `__xa_cmpxchg` (xarray.c:1764-1773): the raw cmpxchg through
+/// `xa_zero_to_null` (the reserved-entry view: a zero entry reads
+/// NULL — the caller's success test then sees a FALSE success on a
+/// reserved slot; faithful, the x5-insert-matrix pins it).
+///
+/// # Safety
+///
+/// As [`__xa_cmpxchg_raw`].
+pub unsafe fn __xa_cmpxchg(
+    xa: &XArray,
+    index: u64,
+    old: u64,
+    entry: u64,
+    gfp: u32,
+) -> u64 {
+    xa_zero_to_null(__xa_cmpxchg_raw(xa, index, old, entry, gfp))
+}
+
+/// `xa_cmpxchg` (xarray.h:692-704): the xa_lock-wrapped __xa_cmpxchg
+/// (the `might_alloc` leg is a no-op here).
+///
+/// # Safety
+///
+/// As [`__xa_cmpxchg_raw`].
+pub unsafe fn xa_cmpxchg(
+    xa: &XArray,
+    index: u64,
+    old: u64,
+    entry: u64,
+    gfp: u32,
+) -> u64 {
+    // xa_lock(xa) / xa_unlock(xa) — the no-op model.
+    __xa_cmpxchg(xa, index, old, entry, gfp)
+}
+
+/// `__xa_insert` (xarray.c:1812-1825): the NULL→ZERO_ENTRY
+/// substitution, the raw cmpxchg against a NULL old, the
+/// `0 | -EBUSY | xa_err` decode (the reserved-entry EBUSY, the
+/// ENOMEM passthrough).
+///
+/// # Safety
+///
+/// As [`__xa_cmpxchg_raw`].
+pub unsafe fn __xa_insert(
+    xa: &XArray,
+    index: u64,
+    entry: u64,
+    gfp: u32,
+) -> i32 {
+    let mut entry = entry;
+    if entry == 0 {
+        entry = XA_ZERO_ENTRY;
+    }
+    let curr = __xa_cmpxchg_raw(xa, index, 0, entry, gfp);
+    let errno = xa_err(curr);
+    if errno != 0 {
+        return errno;
+    }
+    if curr != 0 {
+        EBUSY_ERR as i32
+    } else {
+        0
+    }
+}
+
+/// `xa_insert` (xarray.h:778-789): the xa_lock-wrapped __xa_insert.
+///
+/// # Safety
+///
+/// As [`__xa_cmpxchg_raw`].
+pub unsafe fn xa_insert(
+    xa: &XArray,
+    index: u64,
+    entry: u64,
+    gfp: u32,
+) -> i32 {
+    // xa_lock(xa) / xa_unlock(xa) — the no-op model.
+    __xa_insert(xa, index, entry, gfp)
 }
 
 // ---------------------------------------------------------------------------
