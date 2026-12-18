@@ -60,6 +60,7 @@ members = [
     "arch/x86/kernel/tsc",
     "arch/x86/kernel/apic",
     "arch/x86/kernel/idt",
+    "arch/x86/kernel/i8259",
     "mm/memblock",
     "mm/page_alloc",
     "mm/slub",

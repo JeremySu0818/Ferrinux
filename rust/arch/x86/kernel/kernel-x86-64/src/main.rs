@@ -89,6 +89,12 @@ use e820::{
 // conversion; the golden L176-L195 window's functional producer).
 use acpi_parse::{aml, fadt, resources, tables};
 
+// F.7a/F.7b substrate access traits (bring the trait methods into
+// scope for the F7aLapic/F7bIoApic/F7bPicPorts port adapters below).
+use apic::ioapic::IoApicAccess;
+use apic::ApicAccess;
+use i8259::PicPortIo;
+
 // ===========================================================================
 // Boot assembly (E-001 exception; constants verified against baseline v7.3.9)
 // ===========================================================================
@@ -498,6 +504,527 @@ fn f7a_setup_local_apic() {
             (u64::from(rb_lvt0) << 32) | u64::from(rb_lvt1),
         );
     }
+
+    // F.7b consumers (check_timer's LVT0 rewrite, end_local_APIC_setup)
+    // reuse the decoded base rather than re-walking the MADT.
+    unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(F7A_LAPIC_BASE), base as u64) };
+}
+
+/// The MADT LAPIC base latched by [`f7a_setup_local_apic`].
+static mut F7A_LAPIC_BASE: u64 = 0;
+
+fn f7a_lapic_base() -> usize {
+    let b = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(F7A_LAPIC_BASE)) };
+    if b == 0 {
+        panic_model_irq_substrate(b"lapic-base-unlatched", 0);
+    }
+    b as usize
+}
+
+// ===========================================================================
+// F.7b-LIVE — the IOAPIC probe (upstream acpi_boot_init, setup.c:1241),
+// the vector-matrix boot replay (init_IRQ's native_init_IRQ →
+// lapic_assign_system_vectors, vector.c:774-799) and the live
+// apic_bsp_setup/setup_IO_APIC/check_timer legs inside the mb29
+// window. State-verified only: NO new boot lines (the ..TIMER line is
+// RE-EARNED from the live decode, retiring the announce constants).
+// ===========================================================================
+
+/// The live MP tables (golden single-IOAPIC family; the slot bounds
+/// are payload boundaries — overflow returns an `IoApicError` and the
+/// probe panics, never silently dropping a device).
+static mut F7B_TABLES: apic::ioapic::MpTables<2, 32> = apic::ioapic::MpTables::new();
+
+/// The boot CPU's `vector_matrix` (vector.c:45; allocated by
+/// arch_early_irq_init at :816 as
+/// `irq_alloc_matrix(NR_VECTORS, FIRST_EXTERNAL_VECTOR,
+/// FIRST_SYSTEM_VECTOR)` — FIRST_SYSTEM_VECTOR =
+/// POSTED_MSI_NOTIFICATION_VECTOR = 0xEB with CONFIG_X86_LOCAL_APIC
+/// and CONFIG_X86_POSTED_MSI unset, irq_vectors.h:106-113). The
+/// <4, 4> shape mirrors the differential harness (nr_cpu_ids = 4).
+static mut F7B_MATRIX: irq_matrix::IrqMatrix<4, 4> =
+    irq_matrix::IrqMatrix::new(256, 0x20, 0xeb);
+
+/// The 8259A `legacy_pic` state (rust/arch/x86/kernel/i8259).
+static mut F7B_PIC: i8259::Pic8259 = i8259::Pic8259::new();
+
+/// The window-mediated IOAPIC MMIO (the `native_io_apic_read`/
+/// `io_apic_write` pair, io_apic.c:272-287: index @+0x00, data
+/// window @+0x10, EOI @+0x20) over the identity-mapped page (the
+/// shared F.7a WB-vs-UC-fixmap recorded deviation).
+struct F7bIoApic {
+    base: usize,
+}
+
+impl apic::ioapic::IoApicAccess for F7bIoApic {
+    fn read_reg(&mut self, reg: u8) -> u32 {
+        unsafe {
+            wr32(self.base, reg as u32);
+            rd32(self.base + 0x10)
+        }
+    }
+    fn write_reg(&mut self, reg: u8, value: u32) {
+        unsafe {
+            wr32(self.base, reg as u32);
+            wr32(self.base + 0x10, value);
+        }
+    }
+    fn eoi(&mut self, vector: u32) {
+        unsafe { wr32(self.base + 0x20, vector) };
+    }
+}
+
+/// `outb_pic`/`inb` + the PIT-derived `udelay` (channel 0 free-runs
+/// at 1.193182 MHz from the BIOS mode-3 setup; counting LSB deltas
+/// across port-0x40 reads yields an ≥-at-least wait, ≤1 tick coarse
+/// plus at most one 214.5 µs wrap — the upstream `udelay(100)` in
+/// init_8259A is a settle wait, so over-shooting by <1 ms is
+/// behavior-safe; TSC calibration has not run yet at this position).
+struct F7bPicPorts;
+
+impl i8259::PicPortIo for F7bPicPorts {
+    fn outb(&mut self, port: u16, v: u8) {
+        unsafe { outb(port, v) };
+    }
+    fn inb(&mut self, port: u16) -> u8 {
+        unsafe { inb_masked(port) }
+    }
+    fn udelay(&mut self, us: u32) {
+        const PIT_HZ_PER_KHZ: u32 = 1193; // 1.193182 ticks per µs
+        let target = us * PIT_HZ_PER_KHZ / 1000;
+        let mut acc = 0u32;
+        let mut last = unsafe { inb_masked(0x40) };
+        let mut spins = 0u32;
+        while acc < target {
+            let now = unsafe { inb_masked(0x40) };
+            acc += (last.wrapping_sub(now)) as u32; // ch0 counts DOWN
+            last = now;
+            spins += 1;
+            if spins > 4_000_000 {
+                // A dead PIT ch0 decode — out of model, never a
+                // skipped wait.
+                panic_model_irq_substrate(b"pit-udelay", u64::from(acc));
+            }
+        }
+    }
+}
+
+/// The IOAPIC probe + MP-table decode over the RUNTIME MADT (the
+/// acpi_boot_init legs: acpi_parse_ioapic boot.c:467-492 →
+/// mp_register_ioapic io_apic.c:2672; acpi_parse_int_src_ovr
+/// boot.c:526-569 → mp_override_legacy_irq boot.c:372-403 →
+/// mp_register_ioapic_irq boot.c:439-466 (mp_save_irq dedup,
+/// io_apic.c:200-217); acpi_parse_nmi_src boot.c:571-585 is a
+/// NO-OP upstream — NMI entries never reach mp_irqs).
+///
+/// Era note (recorded deviation of POSITION): upstream runs this in
+/// setup_arch (golden L65 era, "IOAPIC[0]: apic_id 0, version 32,
+/// address 0xfec00000, GSI 0-23"); the payload does not yet cover
+/// that window, so this state-only step (the golden path emits
+/// nothing here) runs at the first position that CONSUMES the
+/// result: the mb24 window's nr_irqs derivation (early_irq_init +
+/// arch_probe_nr_irqs, vector.c:717-741 reads `gsi_top`).
+fn f7b_ioapic_probe() {
+    let madt = {
+        let root = acpi_root();
+        acpi_find_table(&root, b"APIC")
+    };
+    if madt == 0 {
+        panic_model_irq_substrate(b"madt", 0);
+    }
+    let mlen = unsafe { rd32(madt + 4) } as usize;
+    if mlen < 44 || acpi_checksum(madt, mlen) != 0 {
+        panic_model_irq_substrate(b"madt-checksum", mlen as u64);
+    }
+
+    let tables = unsafe { &mut *core::ptr::addr_of_mut!(F7B_TABLES) };
+    // boot.c:1124 — the ISA bus is marked not-PCI once by the ACPI
+    // MADT walk (the find_isa_irq_* guard).
+    tables.isa_bus_not_pci = true;
+
+    let mut e = madt + 44;
+    while e + 2 <= madt + mlen {
+        let t = unsafe { rd8(e) };
+        let l = unsafe { rd8(e + 1) } as usize;
+        if l < 2 || e + l > madt + mlen {
+            panic_model_irq_substrate(b"madt-entry-len", l as u64); // BAD_MADT_ENTRY
+        }
+        match t {
+            1 if l >= 12 => {
+                // ACPI_MADT_TYPE_IO_APIC: id @+2, address @+4,
+                // gsi_base @+8 (struct acpi_madt_io_apic).
+                let id = unsafe { rd8(e + 2) };
+                let address = unsafe { rd32(e + 4) };
+                let gsi_base = unsafe { rd32(e + 8) };
+                let mut io = F7bIoApic {
+                    base: address as usize,
+                };
+                if let Err(err) = tables.mp_register_ioapic(&mut io, id, address, gsi_base) {
+                    panic_model_irq_substrate(b"ioapic-register", err as u64);
+                }
+            }
+            2 if l >= 10 => {
+                // ACPI_MADT_TYPE_INTERRUPT_SOURCE_OVERRIDE
+                // (struct acpi_madt_interrupt_override, actbl2.h:1336-
+                // 1342, entry length 10): bus @+2 (0 = ISA), source_irq
+                // @+3, global_irq u32 @+4, inti_flags u16 @+8 — the
+                // live QEMU MADT bytes dumped in the f7b-live debug
+                // boot match this layout exactly (e.g.
+                // `02 0a 00 05 05 00 00 00 0d 00` = 5→5 high level).
+                let source = unsafe { rd8(e + 3) } as u32;
+                let gsi = unsafe { rd32(e + 4) };
+                let flags = unsafe { rd16(e + 8) } as u32;
+                let _polarity = flags & 0x3;
+                let _trigger = (flags >> 2) & 0x3; // recorded: the
+                // mp_save_irq dedup fields beyond our MpIrq model;
+                // no find_isa_irq_*/enable_IO_APIC leg consumes them.
+                // Both the SCI arm (acpi_sci_ioapic_setup) and the
+                // generic arm end in mp_override_legacy_irq for
+                // legacy sources; the payload models the generic
+                // arm and gates the golden source set below.
+                if source >= 16 {
+                    panic_model_irq_substrate(b"ovr-source", u64::from(source));
+                }
+                // mp_register_ioapic_irq: resolve the GSI to an
+                // ioapic pin (mp_find_ioapic /
+                // mp_find_ioapic_pin).
+                let (idx, pin) = match f7b_gsi_lookup(gsi as usize) {
+                    Some(v) => v,
+                    None => panic_model_irq_substrate(b"ovr-gsi", u64::from(gsi)),
+                };
+                let dstapic = tables.ioapics[idx].id;
+                if tables
+                    .mp_register_irq(apic::ioapic::MpIrq {
+                        srcbus: apic::ioapic::MP_ISA_BUS,
+                        srcbusirq: source as u8,
+                        dstapic,
+                        dstirq: pin as u8,
+                        irqtype: apic::ioapic::MP_INT,
+                    })
+                    .is_err()
+                {
+                    panic_model_irq_substrate(b"irq-sources-full", u64::from(gsi));
+                }
+            }
+            7 => {
+                // ACPI_MADT_TYPE_NMI_SOURCE — upstream's parse is a
+                // literal no-op ("TBD: Support nimsrc entries?"),
+                // reproduced: decoded-and-ignored, never registered.
+            }
+            _ => {
+                // LAPIC (0) / LAPIC_NMI (3) / IO_SAPIC families /
+                // x2APIC (9/10) — the processor topology is the
+                // acpi_topology era's live decode; x2apic would
+                // reroute the whole APIC model and is caught there
+                // (acpi_topology panics on types 9/10).
+            }
+        }
+        e += l;
+    }
+
+    // The golden-environment verification pass (silent on success —
+    // the drift detector the retired announce constants carried, now
+    // over REAL state; a different VM shape = explicit out-of-model,
+    // never a silently adjusted line):
+    //   one IOAPIC id 0 @ 0xFEC00000, 24 entries, version 0x20,
+    //   gsi_top 24; five overrides 0→2, 5→5, 9→9, 10→10, 11→11
+    //   (golden MADT lines "ACPI: INT_SRC_OVR ...").
+    if tables.nr_ioapics != 1
+        || tables.gsi_top != 24
+        || unsafe {
+            let t0 = &(*core::ptr::addr_of!(F7B_TABLES)).ioapics[0];
+            (t0.id, t0.address, t0.gsi_base, t0.gsi_end, t0.nr_entries, t0.apicver)
+                != (0, 0xFEC0_0000, 0, 23, 24, 0x20)
+        }
+        || tables.mp_irq_entries != 5
+    {
+        panic_model_irq_substrate(
+            b"ioapic-golden",
+            (u64::from(tables.nr_ioapics as u32) << 32) | u64::from(tables.gsi_top),
+        );
+    }
+    for (i, (src, pin)) in [(0u8, 2u8), (5, 5), (9, 9), (10, 10), (11, 11)]
+        .iter()
+        .enumerate()
+    {
+        let irq = tables.mp_irqs[i];
+        if irq.srcbusirq != *src
+            || irq.dstirq != *pin
+            || irq.dstapic != 0
+            || irq.irqtype != apic::ioapic::MP_INT
+            || irq.srcbus != apic::ioapic::MP_ISA_BUS
+        {
+            panic_model_irq_substrate(b"ovr-golden", i as u64);
+        }
+    }
+}
+
+/// `mp_find_ioapic` + `mp_find_ioapic_pin` for a GSI inside the live
+/// registered ranges (returns (ioapic INDEX, pin)).
+fn f7b_gsi_lookup(gsi: usize) -> Option<(usize, usize)> {
+    let t = unsafe { &*core::ptr::addr_of!(F7B_TABLES) };
+    for i in 0..t.nr_ioapics {
+        let cfg = &t.ioapics[i];
+        if gsi >= cfg.gsi_base as usize && gsi <= cfg.gsi_end as usize {
+            return Some((i, gsi - cfg.gsi_base as usize));
+        }
+    }
+    None
+}
+
+/// `native_init_IRQ`'s `lapic_assign_system_vectors()`
+/// (vector.c:774-799, irqinit.c:107) over the live port: the 32
+/// system vectors from the idt-crate table data (SINGLE SOURCE —
+/// `idt::system_vector_bits` is derived from the DEF_IDTS/IA32_IDTS/
+/// APIC_IDTS tables, which the idt crate's own cross-check cell ties
+/// to the generated oracle provenance), the `ISA_IRQ_VECTOR(2)`
+/// cascade, `irq_matrix_online`, then `irq_matrix_assign` for the
+/// 15 non-cascade legacy vectors. The arch_early_irq_init
+/// allocation itself (vector.c:816) is the static initializer of
+/// [`F7B_MATRIX`]. Silent on success (the matrix ops print nothing
+/// upstream — the reserve/pr_warn legs are the overflow arms, and
+/// the port latches them by name for the differential).
+fn f7b_matrix_boot_assign() {
+    let m = unsafe { &mut *core::ptr::addr_of_mut!(F7B_MATRIX) };
+    let sysbits = idt::system_vector_bits();
+    let mut nsys = 0u32;
+    idt::for_each_system_vector(&sysbits, |v| {
+        nsys += 1;
+        m.assign_system(0, v, false);
+    });
+    m.assign_system(0, apic::apicdef::isa_irq_vector(i8259::PIC_CASCADE_IR) as usize, false);
+    m.online(0);
+    for i in 0..16u32 {
+        if i != i8259::PIC_CASCADE_IR {
+            m.assign(0, apic::apicdef::isa_irq_vector(i) as usize);
+        }
+    }
+    // State gates (the irq-matrix boot_replay_geometry cell pins
+    // these exact values as what the corpus boot prefix — the C
+    // oracle side — produces):
+    if nsys != 32
+        || m.systembits_inalloc != 2
+        || m.allocated(0) != 15
+        || m.available(0, false) != 186
+    {
+        panic_model_irq_substrate(
+            b"matrix-boot",
+            (u64::from(nsys) << 32) | u64::from(m.systembits_inalloc),
+        );
+    }
+    if m.maps[0].alloc_map()[0] != 0xFFFB_0000_0000_0000 {
+        panic_model_irq_substrate(b"matrix-boot-amap", m.maps[0].alloc_map()[0] as u64);
+    }
+}
+
+/// The legacy-pin vector reservations the differential corpus pins
+/// between the matrix boot replay and check_timer
+/// (out/boot_scenarios.txt: "setup_IO_APIC_irqs pin mappings: 15
+/// reserves (pin 2/cascade -EINVAL, io_apic.c:971-978)") — the 16
+/// legacy descriptor bindings MINUS the -EINVAL-refused cascade pin,
+/// each an `irq_matrix_reserve()` on the live allocator, with the
+/// pin resolution coming from the LIVE mp_irqs override decode
+/// (identity otherwise — the acpi isa_irq_to_gsi semantics,
+/// boot.c:452-457). Recorded: the full
+/// setup_IO_APIC_irqs → alloc_isa_irq_from_domain machinery is
+/// F.7b-live-2; the reservation TRANSITIONS are the corpus-pinned
+/// model at this pin, and the gate re-anchors when the domain legs
+/// land.
+fn f7b_matrix_isa_reserves() {
+    let m = unsafe { &mut *core::ptr::addr_of_mut!(F7B_MATRIX) };
+    for irq in 0..16u32 {
+        if irq == i8259::PIC_CASCADE_IR {
+            // pin_2_irq's cascade -EINVAL (io_apic.c:971-978): no
+            // vector-domain request is ever issued for it.
+            continue;
+        }
+        // Resolve the pin (override or identity) and check it lands
+        // in the live registered GSI space.
+        let gsi = f7b_isa_irq_to_gsi(irq);
+        if f7b_gsi_lookup(gsi as usize).is_none() {
+            panic_model_irq_substrate(b"isa-pin-gsi", u64::from(gsi));
+        }
+        m.reserve();
+    }
+    let r = m.reserved();
+    if r != 15 || m.available(0, false) != 186 {
+        panic_model_irq_substrate(
+            b"matrix-resv",
+            (u64::from(r) << 32) | u64::from(m.available(0, false)),
+        );
+    }
+}
+
+/// The acpi isa_irq_to_gsi resolution: an mp_INT override maps
+/// `bus_irq` to its GSI (boot.c:452-457 keeps the override, and the
+/// identity default for the rest).
+fn f7b_isa_irq_to_gsi(irq: u32) -> u32 {
+    let t = unsafe { &*core::ptr::addr_of!(F7B_TABLES) };
+    for i in 0..t.mp_irq_entries {
+        let e = t.mp_irqs[i];
+        if e.irqtype == apic::ioapic::MP_INT && e.srcbusirq as u32 == irq {
+            // GSI = ioapic gsi_base + dstirq pin.
+            if let Some(idx) = t.ioapic_index_by_id(e.dstapic) {
+                return t.ioapics[idx].gsi_base + e.dstirq as u32;
+            }
+        }
+    }
+    irq
+}
+
+/// `enable_IO_APIC` (io_apic.c:1272-1320): the ExtINT RTE scan, the
+/// MP-table fallback + disagree legs (every non-golden discovery is
+/// explicit out-of-model — the virtual-wire consumers are the
+/// recorded F.8 legs) and `clear_IO_APIC`'s mask-all sweep with the
+/// per-pin read-back state gate.
+fn f7b_enable_io_apic() {
+    let tables = unsafe { &mut *core::ptr::addr_of_mut!(F7B_TABLES) };
+    let address = tables.ioapics[0].address as usize;
+    let mut io = F7bIoApic { base: address };
+    let disc = match tables.enable_io_apic(&mut io) {
+        Ok(d) => d,
+        Err(err) => panic_model_irq_substrate(b"clear-ioapic", err as u64),
+    };
+    match disc {
+        apic::ioapic::I8259Discovery::None => {}
+        apic::ioapic::I8259Discovery::HardwareExtint { pin, apic } => {
+            panic_model_irq_substrate(b"i8259-hw-extint", ((pin as u64) << 32) | apic as u64)
+        }
+        apic::ioapic::I8259Discovery::MpTableExtint { pin, apic: _ } => {
+            panic_model_irq_substrate(b"i8259-mp-extint", pin as u64)
+        }
+        apic::ioapic::I8259Discovery::Disagree => {
+            panic_model_irq_substrate(b"i8259-disagree", 0)
+        }
+    }
+    // The golden ioapic_i8259 = { -1, -1 } (io_apic.c:1270): set only
+    // by a discovery, which the match above already excluded —
+    // asserted anyway as the state gate.
+    if (tables.ioapic_i8259_pin, tables.ioapic_i8259_apic) != (-1, -1) {
+        panic_model_irq_substrate(
+            b"i8259-state",
+            ((tables.ioapic_i8259_pin as u64) << 32) | tables.ioapic_i8259_apic as u64,
+        );
+    }
+    // post-clear_IO_APIC hardware state: every RTE reads back masked
+    // with vector 0 (clear_IO_APIC_pin's final mask_entry).
+    for pin in 0..24u8 {
+        let (lo, hi) = io.read_entry(pin);
+        if lo != apic::ioapic::RTE_MASKED || hi != 0 {
+            panic_model_irq_substrate(
+                b"rte-clear",
+                (u64::from(pin) << 32) | u64::from(lo),
+            );
+        }
+    }
+}
+
+/// `end_local_APIC_setup` (apic.c:1650-1667; the 64-bit reduction to
+/// lapic_setup_esr is documented in the apic crate): the golden
+/// clean controller keeps ESR at 0 across the enable; a pending
+/// APIC hardware error is out-of-model detection, never a masked
+/// success (the LVTERR read-back verifies the ERROR_APIC_VECTOR
+/// write).
+fn f7b_end_local_apic_setup() {
+    let mut lapic = F7aLapic {
+        base: f7a_lapic_base(),
+    };
+    let st = apic::end_local_apic_setup(&mut lapic);
+    if st.esr_before != 0
+        || st.esr_after != 0
+        || st.lvterr != apic::apicdef::ERROR_APIC_VECTOR
+    {
+        panic_model_irq_substrate(
+            b"esr",
+            (u64::from(st.esr_before) << 32) | u64::from(st.esr_after),
+        );
+    }
+}
+
+/// `check_timer` (io_apic.c:2049-2085), the prologue through the
+/// ..TIMER inputs: the real `legacy_pic->mask(0)` + LVT0 ExtINT
+/// rewrite + `legacy_pic->init(1)` port programs (with read-back
+/// gates), then the live pin/vector decode feeding the golden line.
+///
+/// Boundary (recorded, F.7c): the legs BEYOND the print —
+/// find_irq_entry/irq_is_level RTE unmask, the irq_domain
+/// deactivate/activate and the `timer_irq_works()` receipt — need
+/// the live-interrupt era (first `sti`, jiffies advance, the
+/// clockevent objects behind the `global_clock_event` gate which the
+/// pinned HPET arms of this window stand in for until F.6c); the
+/// payload stops exactly where the golden log's check_timer output
+/// stops (the direct pin1 path prints nothing further upstream —
+/// timer_irq_works succeeding is silent).
+fn f7b_check_timer() -> (i64, i64, i64, i64, u64) {
+    // legacy_pic->mask(0) (io_apic.c:2064; i8259.c:59-71).
+    let pic = unsafe { &mut *core::ptr::addr_of_mut!(F7B_PIC) };
+    let mut ports = F7bPicPorts;
+    pic.mask_irq(&mut ports, 0);
+
+    // apic_write(APIC_LVT0, APIC_LVT_MASKED | APIC_DM_EXTINT)
+    // (:2073 — the virtual wire OFF, overwriting F.7a's
+    // setup_local_APIC LVT0; the read-back gate verifies).
+    let mut lapic = F7aLapic {
+        base: f7a_lapic_base(),
+    };
+    lapic.write(
+        apic::apicdef::APIC_LVT0,
+        apic::apicdef::APIC_LVT_MASKED | apic::apicdef::APIC_DM_EXTINT,
+    );
+    let rb = lapic.read(apic::apicdef::APIC_LVT0);
+    if rb != apic::apicdef::APIC_LVT_MASKED | apic::apicdef::APIC_DM_EXTINT {
+        panic_model_irq_substrate(b"lvt0-extint", u64::from(rb));
+    }
+
+    // legacy_pic->init(1) (:2075 → init_8259A(auto_eoi=1),
+    // i8259.c:262-306): the full ICW re-program with AEOI. Read-back
+    // gate: both IMRs end fully masked (the restore writes 0xff;
+    // interrupts stay `cli` — the PIC cannot have latched anything).
+    pic.init_8259a(&mut ports, true);
+    if ports.inb(0x21) != 0xff || ports.inb(0xa1) != 0xff {
+        panic_model_irq_substrate(
+            b"pic-imr",
+            (u64::from(ports.inb(0x21)) << 8) | u64::from(ports.inb(0xa1)),
+        );
+    }
+
+    // pin1/apic1 through the live mp_irqs decode; apic2/pin2 = the
+    // live ioapic_i8259 (the raw values — upstream PRINTS before the
+    // pin2==−1 fixup, io_apic.c:2080-2087).
+    let tables = unsafe { &*core::ptr::addr_of!(F7B_TABLES) };
+    let pin1 = tables.find_isa_irq_pin(0, apic::ioapic::MP_INT);
+    let apic1 = tables.find_isa_irq_apic(0, apic::ioapic::MP_INT);
+    let pin2 = tables.ioapic_i8259_pin;
+    let apic2 = tables.ioapic_i8259_apic;
+
+    // cfg->vector for IRQ0: the legacy direct assignment
+    // ISA_IRQ_VECTOR(0) (init_IRQ's per_cpu(vector_irq) table +
+    // vector_configure_legacy — the full derivation with call cites
+    // in docs/design/interrupt-subsystem-notes.md §F.7b). Cross-
+    // gate: the matrix must ACTUALLY hold the allocation (the boot
+    // replay assigned it; word 0 of the cpu-0 alloc map, bit 0x30).
+    let vector = u64::from(apic::apicdef::isa_irq_vector(0));
+    {
+        let m = unsafe { &*core::ptr::addr_of!(F7B_MATRIX) };
+        if m.maps[0].alloc_map()[0] >> 48 & 1 != 1 {
+            panic_model_irq_substrate(b"timer-vector-unalloc", vector);
+        }
+    }
+
+    // The golden path is pin1 != -1 (the ExtINT-fallback and panic
+    // legs B-29-4 stay unreachable here — a missing timer override
+    // reroutes the whole era).
+    if pin1 == -1 {
+        panic_model_irq_substrate(b"timer-no-pin", 0);
+    }
+
+    (
+        i64::from(apic1),
+        i64::from(pin1),
+        i64::from(apic2),
+        i64::from(pin2),
+        vector,
+    )
 }
 
 // ===========================================================================
@@ -3676,7 +4203,12 @@ fn mb24_start_kernel_window() {
     const NR_IRQS_LEGACY: u64 = 16; // irq_vectors.h:130
     const CPU_VECTOR_LIMIT: u64 = 64 * NR_CPUS; // irq_vectors.h:132
     const IO_APIC_VECTOR_LIMIT: u64 = 32 * 128; // :133 + apicdef.h:154 (x86_64 MAX_IO_APICS)
-    const GSI_TOP: u64 = 24; // the q35 IOAPIC's pins 0..23 (io_apic.c:2749-2750 — a FIXED-VM environment constant, boundary B-24-4)
+    // F.7b-LIVE: gsi_top comes from the LIVE IOAPIC probe (upstream
+    // `u32 gsi_top`, io_apic.c:163, raised by mp_register_ioapic at
+    // :2749-2750 during the setup_arch acpi_boot_init walk). The
+    // probe's golden verification pass pins 24 and panics on any
+    // drift — the fixed-VM constant of boundary B-24-4 is retired.
+    let gsi_top = u64::from(unsafe { (*core::ptr::addr_of!(F7B_TABLES)).gsi_top });
 
     // nr_cpu_ids = 4 (the MB13e-pinned environment constant — single
     // source; the golden setup_percpu line corroborates).
@@ -3749,11 +4281,11 @@ fn mb24_start_kernel_window() {
     if total_nr_irqs > NR_VECTORS * nr_cpu_ids {
         total_nr_irqs = NR_VECTORS * nr_cpu_ids;
     }
-    let mut nr_probe = (GSI_TOP + NR_IRQS_LEGACY) + 8 * nr_cpu_ids;
-    if GSI_TOP <= NR_IRQS_LEGACY {
+    let mut nr_probe = (gsi_top + NR_IRQS_LEGACY) + 8 * nr_cpu_ids;
+    if gsi_top <= NR_IRQS_LEGACY {
         nr_probe += 8 * nr_cpu_ids;
     } else {
-        nr_probe += GSI_TOP * 16;
+        nr_probe += gsi_top * 16;
     }
     if nr_probe < total_nr_irqs {
         total_nr_irqs = nr_probe;
@@ -3843,6 +4375,15 @@ fn mb24_start_kernel_window() {
         co.bytes(b", preallocated irqs: ");
         co.dec_width(prealloc, 0);
     });
+
+    // F.7b-LIVE: the init_IRQ-era vector-matrix boot replay
+    // (native_init_IRQ → lapic_assign_system_vectors, start_kernel
+    // :1107 — the very next statement after the early_irq_init
+    // NR_IRQS line printed above). Silent on success; the state
+    // gates (systembits_inalloc / allocated / available / the AMAP
+    // word) are inside.
+    f7b_matrix_boot_assign();
+
     if srcu_big {
         record(|co| co.bytes(b"rcu: srcu_init: Setting srcu_struct sizes to big."));
     } else {
@@ -4452,23 +4993,39 @@ fn mb29_apic_hpet_window(zp: usize) {
     // (apic_intr_mode_init, apic.c:1381) and check_timer's "..TIMER:"
     // line below (io_apic.c:2049 via setup_IO_APIC :2292). State/
     // readback verified inside (SVR/TASKPRI/LDR/LVT0/LVT1); no new
-    // log lines. enable_IO_APIC/end_local_APIC_setup/setup_IO_APIC +
-    // the ..TIMER re-earn from LIVE IOAPIC/vector state are F.7b.
+    // log lines.
     f7a_setup_local_apic();
+
+    // F.7b-LIVE: the rest of apic_bsp_setup (apic.c:2344-2356) in
+    // call order — connect_bsp_APIC (:2344) is a NO-OP on this
+    // baseline (its whole body is #ifdef CONFIG_X86_32,
+    // apic.c:2211-2227):
+    f7b_enable_io_apic(); // enable_IO_APIC (apic.c:2349, io_apic.c:1272)
+    f7b_end_local_apic_setup(); // end_local_APIC_setup (apic.c:2350, :1650)
+    // setup_IO_APIC (apic.c:2352, io_apic.c:2272): the "ENABLING
+    // IO-APIC IRQs" leg is apic_pr_verbose (not emitted at this
+    // loglevel); the legacy-pin vector reservations run here (see
+    // the fn doc — the domain-object legs mp_irqdomain_create /
+    // setup_ioapic_ids / sync_Arb_IDs / setup_IO_APIC_irqs /
+    // init_IO_APIC_traps are the recorded F.7b-live-2 legs).
+    f7b_matrix_isa_reserves();
 
     // --- L121: check_timer (io_apic.c:2085, from setup_IO_APIC
     // :2291-2292 under nr_legacy_irqs(); gated on the global_clock_event
-    // the L119 leg installs). vector = the boot legacy assignment
-    // ISA_IRQ_VECTOR(0) (asm/irq_vectors.h:36,44; irqinit.c:80-88,
-    // vector.c:526); pin1/apic1 = the QEMU q35 MADT ISA-IRQ0 → GSI 2
-    // override read by find_isa_irq_pin/find_isa_irq_apic
-    // (io_apic.c:635-663, ioapic 0 gsi_base 0); apic2/pin2 =
-    // ioapic_i8259 { -1, -1 } (io_apic.c:1270 — set only by an
-    // mp_ExtINT source, absent from the QEMU MADT). pin1 != -1 (the
-    // ExtINT-fallback/panic legs B-29-4 stay unreachable).
-    const FIRST_EXTERNAL_VECTOR: u64 = 0x20; // irq_vectors.h:36
-    let vector = (FIRST_EXTERNAL_VECTOR + 16) & !15; // ISA_IRQ_VECTOR(0) :44 (irq=0)
-    let (apic1, pin1, apic2, pin2) = (0i64, 2i64, -1i64, -1i64); // MADT pins
+    // the L119 leg installs — the clockevent OBJECT is the recorded
+    // F.6c contract, the pinned HPET capability arms above stand in).
+    // F.7b-LIVE: every field now derives from LIVE state — the port-
+    // programmed legs run inside (legacy_pic->mask(0), the LVT0
+    // ExtINT rewrite, legacy_pic->init(1), each with a hardware
+    // read-back gate); pin1/apic1 from the live mp_irqs decode
+    // (find_isa_irq_pin/find_isa_irq_apic, io_apic.c:635-663, golden
+    // override 0→2); apic2/pin2 = the live ioapic_i8259, which the
+    // enable_IO_APIC scan proved { -1, -1 } (io_apic.c:1270); vector
+    // = the legacy direct assignment ISA_IRQ_VECTOR(0), cross-gated
+    // against the live matrix allocation. The announce-era constants
+    // are retired; pin1 != -1 is gated (ExtINT-fallback legs B-29-4
+    // stay unreachable).
+    let (apic1, pin1, apic2, pin2, vector) = f7b_check_timer();
     record(|co| {
         co.bytes(b"..TIMER: vector=0x");
         const HEXU: &[u8; 16] = b"0123456789ABCDEF"; // %02X
@@ -4483,6 +5040,12 @@ fn mb29_apic_hpet_window(zp: usize) {
         co.bytes(b" pin2=");
         console_signed(co, pin2);
     });
+
+    // apic_bsp_setup's final leg, lapic_update_legacy_vectors
+    // (vector.c:755-772): returns early while nr_ioapics > 0 — the
+    // probe's golden pass pins the LIVE count at 1, so the
+    // PIC-reroute loop is not this machine's path (the
+    // no-IOAPIC world is already boundary-refused at the probe).
 
     // The boot verification pass (silent on success): the derived
     // values vs the golden-recorded constants (§10; drift = panic).
@@ -13158,6 +13721,15 @@ fn mb5c_memory_accounting(zp: usize) {
         // after the buddy seeding + before mb12/Memory: (the golden SLUB
         // 0.079371 < Memory: 0.626127).
         mb13e_slub_init(&zone_model);
+
+        // F.7b: the IOAPIC probe + MP-table decode (upstream's
+        // acpi_boot_init — setup.c:1241; the golden L65-era "IOAPIC[0]"
+        // window is not yet payload-covered, so this state-only step
+        // sits at its first CONSUMER position: the mb24 window reads
+        // the live gsi_top in the early_irq_init/arch_probe_nr_irqs
+        // derivation, vector.c:717-741). Real MMIO VER probes;
+        // golden-drift = panic, never a silently adjusted line.
+        f7b_ioapic_probe();
 
         // --- M-B.24: the start_kernel mid-window emission (golden
         // L104-115 — the sched_init/rcu_init/init_IRQ/srcu_init/

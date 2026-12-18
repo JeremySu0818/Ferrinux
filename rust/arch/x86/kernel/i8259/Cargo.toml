@@ -1,0 +1,8 @@
+[package]
+name = "i8259"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-2.0-only"
+
+[dependencies]
+apic = { path = "../apic" }

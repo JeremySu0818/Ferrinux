@@ -114,8 +114,10 @@ the new check [TIMER line] checker if needed).
 - The MADT walk already decodes interrupt source overrides
   (main.rs :9468-9509 — dstapic/dstirq) — pin1=2 decode infra is
   REUSABLE for find_isa_irq_pin.
-- **F.7b vector=0x30 DERIVED FROM SOURCE (2026-12-19, harness still
-  due as differential PROOF)**: `ISA_IRQ_VECTOR(irq) = ((0x20+16)
+- **F.7b vector=0x30 DERIVED FROM SOURCE (2026-12-19; the harness
+  PROOF landed with F.7b-PARTIAL + the `boot_replay_geometry` cell —
+  the boot-prefix corpus replay is oracle-DIFF-PASS and the payload's
+  live boot gates pin the same figures)**: `ISA_IRQ_VECTOR(irq) = ((0x20+16)
   &~15) + irq = 0x30 + irq` (irq_vectors.h:44 — NOT 0x20+irq!). The
   timer's vector is the DIRECT legacy assignment of
   `vector_configure_legacy()` (vector.c:521-539):
@@ -159,6 +161,24 @@ the new check [TIMER line] checker if needed).
   ..TIMER line is re-earned from the LIVE matrix allocation (the
   F.4d-style consumer flip: the announce-era vector constant and
   the hardcoded apic1/pin1 pair retire).
+  **STATUS (F.7b-LIVE, 2026-12-19): the flip EXECUTED.** Legs (1) and
+  (3) are live: the payload's boot replay consumes the idt-crate
+  table data (single source for the 32 system vectors), its state
+  gates compare against the values the boot_replay_geometry cell pins
+  from the oracle corpus (systembits_inalloc 2, allocated 15,
+  available 186, AMAP word 0xFFFB000000000000), and the ..TIMER
+  line's vector/pin/apic fields all derive from LIVE matrix/mp_irqs/
+  LAPIC state — announce constants retired. The runtime MADT decode
+  also pinned a FACT the earlier design pass had wrong: QEMU q35
+  emits the INT_SRC_OVR subtables in the LEGACY 10-byte layout
+  (struct acpi_madt_interrupt_override: bus @+2, source_irq @+3,
+  global_irq u32 @+4, inti_flags u16 @+8 — actbl2.h:1336-1342; the
+  live bytes `02 0a 00 05 05 00 00 00 0d 00` = 5→5 high level);
+  reading source_irq at @+2 decodes the BUS byte, not the ISA IRQ —
+  caught by the probe's golden verification pass (ovr-golden i=1)
+  before any log line could mask it. The optional stage-(2) ftrace
+  confirmation leg was NOT run (the DIFF-PASS corpus is the carried
+  evidence).
 - **system_vectors corpus provenance (for the harness generator)**:
   the bitmap is `DECLARE_BITMAP(system_vectors, NR_VECTORS)`
   (traps.c:84), bits set ONLY by `idt_setup_from_table(...,

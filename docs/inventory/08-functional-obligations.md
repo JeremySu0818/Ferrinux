@@ -37,7 +37,7 @@ the 2026-12-19 policy these are UNIMPLEMENTED functionality).
 | M-B.25/26 srcu+pid/security/vfs windows | A | — | pidns/security/vfs lifecycles |
 | M-B.27 cmdline echo + logbuf stats | echo F; **stats F — F.2 LANDED 2026-12-19** (usage_stats off the live ring; evidence f2-printk-logbuffer-20261219/) | live command line | per-message severity pins (F.2 outstanding) |
 | M-B.28 percpu announce | A | — | (F.8 percpu) |
-| M-B.29 ACPI/HPET/APIC window | A (MADT walk F) | MADT enumeration, checksums | IOAPIC probe/RTE + check_timer live receipt (F.7b/F.7c); LAPIC enable + IDT substrate LANDED F.7a 2026-12-19 |
+| M-B.29 ACPI/HPET/APIC window | A (MADT walk F) | MADT enumeration, checksums | check_timer post-print live receipt + timer_irq_works (F.7c); LAPIC enable + IDT substrate LANDED F.7a; IOAPIC probe (live MADT/MMIO) + enable_IO_APIC RTE mask + check_timer prologue + ..TIMER re-earned from LIVE matrix/mp_irq state LANDED F.7b-LIVE 2026-12-19 (announce constants retired) |
 | M-B.30 TLB pair | A (cpuid walker F) | cpuid 0x18 walk | cpuinfo/cacheinfo real state |
 | M-B.31 CPU0 announce | A | — | boot_cpu_data lifecycle |
 | M-B.32 mitigations+FPU | A (probe F) | cpuid feature words + XGETBV | fpu init + mitigation selection |
@@ -566,13 +566,37 @@ initialization; sequencing does not follow golden line order.
   rust/lib/bitmap) with the whole-file C differential
   (tools/oracle/irq-matrix run.sh: 280-line state dump byte-identical
   C vs Rust x8, derived boot-replay corpus, warn-multiset gate).
-  Remaining for F.7b: IOAPIC probe/RTE + the live payload matrix
-  wiring + the M-B.29/38-F ..TIMER re-earn from live matrix state
-  (the vector=0x30 CALL-SEQUENCE DERIVATION is done (design note);
-  the announce-era vector/pin constants retire with the flip), F.7c
-  (first sti + timer_irq_works jiffies-4 receipt + IST stacks +
-  per-vector stubs → gates the F.6c tick era). Enables interrupt-
-  safe driver era.
+  **F.7b-LIVE LANDED 2026-12-19** (evidence
+  docs/evidence/f7b-live-20261219/): the IOAPIC probe over the RUNTIME
+  MADT (mp_register_ioapic VER decode via the MMIO window, the five
+  golden INT_SRC_OVRs decoded through the legacy 10-byte entry layout
+  bus@2/source@3/gsi@4/flags u16@8 — QEMU-live bytes captured and
+  matched; NMI entries never registered per boot.c:571-585; golden
+  drift = panic) at the first-consumer position feeding the LIVE
+  gsi_top into the mb24 nr_irqs derivation; the init_IRQ-era vector-
+  matrix boot replay (32 system vectors from the idt-crate table data
+  as SINGLE source + cascade + online + 15 legacy assigns, state
+  gates systembits_inalloc=2/allocated=15/available=186 + AMAP
+  0xFFFB000000000000 pinned by the irq-matrix boot_replay_geometry
+  cell to the oracle corpus); the setup_IO_APIC-era 15 ISA-pin
+  irq_matrix_reserve transitions (cascade -EINVAL skipped, pins from
+  the LIVE override decode); enable_IO_APIC (ExtINT scan,
+  ioapic_i8259={-1,-1} state gate, clear_IO_APIC mask-all + per-pin
+  RTE readback); end_local_APIC_setup=lapic_setup_esr (ESR/LVTERR
+  readback); check_timer prologue LIVE (mask(0), LVT0 ExtINT rewrite,
+  init(1) with IMR readback, live find_isa_irq_pin/apic, vector
+  cross-gated against the live alloc map) — the ..TIMER line is RE-
+  EARNED from live state and the announce constants are RETIRED. The
+  8259A legs (mask_8259A_irq, init_8259A) are the golden-ACPI-boot
+  subset; enable/unmask/mask_and_ack + the full legacy_pic ops table
+  are the F.7c+ tracked obligations. Recorded deferrals (F.7b-live-2):
+  mp_irqdomain_create/setup_ioapic_ids/sync_Arb_IDs/
+  setup_IO_APIC_irqs/init_IO_APIC_traps (the domain-object legs — the
+  reserve TRANSITIONS are the corpus-pinned model at this pin and the
+  gate re-anchors when the domain legs land). Remaining: F.7c (first
+  sti + timer_irq_works jiffies-4 receipt + the check_timer post-
+  print RTE-unmask/domain legs + IST stacks + per-vector stubs →
+  gates the F.6c tick era). Enables interrupt-safe driver era.
 - **F.8 — device/driver model core** (rust/drivers/base):
   kobject/kset/class/bus/driver/device, probe/bind lifecycle —
   prerequisite for the device-era announcement replacements.

@@ -1,0 +1,11 @@
+MATRIX f7b-live pass=20 fail=0 (of 20)
+(run_matrix.sh label f7b-live, image 52a49c9c7ec5…, 2026-12-19; raw QEMU logs under /home/jeremy/ferrinux-ref/qemu-logs/ mxb-f7b-live-* )
+
+reg256 attempts=1 final=reached-model
+flag256 attempts=1 final=reached-model
+reg512 attempts=1 final=reached-model
+flag512 attempts=2 final=reached-model
+reg2048 attempts=1 final=reached-model
+flag2048 attempts=2 final=reached-model
+reg4096 attempts=1 final=reached-model
+flag4096 attempts=1 final=reached-model

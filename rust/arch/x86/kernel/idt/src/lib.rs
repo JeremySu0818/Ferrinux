@@ -223,3 +223,160 @@ pub unsafe fn sidt(out: &mut IdtPtr) {
     // `nomem`/`readonly` are NOT claimed; no flags are touched.
     core::arch::asm!("sidt [{}]", in(reg) out, options(preserves_flags));
 }
+
+// ===========================================================================
+// F.7b — the upstream IDT table DATA (arch/x86/kernel/idt.c def_idts /
+// ia32_idt / apic_idts) under the reference .config, and the
+// `system_vectors` derivation they feed.
+//
+// Call-graph authority: `system_vectors` (traps.c DECLARE_BITMAP) has
+// EXACTLY three setters — the idt_setup_from_table(sys = true) calls
+// for def_idts (idt.c:237), ia32_idt (idt.c:240, the IA32_EMULATION
+// leg) and apic_idts (idt.c:299). arch_early_irq_init's
+// lapic_assign_system_vectors (via native_init_IRQ, irqinit.c:107)
+// replays the bitmap into the vector matrix. These tables are the
+// payload's SINGLE SOURCE for that set: no duplicated vector list
+// lives anywhere else.
+//
+// This data does NOT (yet) change the F.7a gate install (the uniform
+// two-stub IDT is the recorded F.7c/F.8 upgrade contract); it is the
+// membership data the matrix boot replay consumes.
+// ===========================================================================
+
+/// `struct idt_data` reduced to the table-visible fields (the handler
+/// symbol is F.7c's stub-dispatch concern).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdtDes {
+    /// `vector` (the trapnr.h `X86_TRAP_*` or `asm/irq_vectors.h`
+    /// constant, value pinned in the item comment).
+    pub vector: u16,
+    /// Gate type: `GATE_INTERRUPT` / `GATE_TRAP` (the INTG/ISTG vs
+    /// SYSG macro arms).
+    pub typ: u16,
+    /// DPL (INTG/ISTG: 0; SYSG: 3).
+    pub dpl: u16,
+    /// `ist_index` (IST_INDEX_* per page_64_types.h:27-31; 0 = none
+    /// for INTG/SYSG).
+    pub ist: u16,
+}
+
+/// `IST_INDEX_DF` (page_64_types.h:27).
+pub const IST_INDEX_DF: u16 = 0;
+/// `IST_INDEX_NMI` (page_64_types.h:28).
+pub const IST_INDEX_NMI: u16 = 1;
+/// `IST_INDEX_DB` (page_64_types.h:29).
+pub const IST_INDEX_DB: u16 = 2;
+/// `IST_INDEX_MCE` (page_64_types.h:30).
+pub const IST_INDEX_MCE: u16 = 3;
+
+/// The `INTG(trap, handler)` arm.
+const fn intg(vector: u16) -> IdtDes {
+    IdtDes {
+        vector,
+        typ: GATE_INTERRUPT,
+        dpl: 0,
+        ist: 0,
+    }
+}
+
+/// The `ISTG(trap, handler, ist)` arm.
+const fn istg(vector: u16, ist: u16) -> IdtDes {
+    IdtDes {
+        vector,
+        typ: GATE_INTERRUPT,
+        dpl: 0,
+        ist,
+    }
+}
+
+/// The `SYSG(trap, handler)` arm (GATE_TRAP, DPL3).
+const fn sysg(vector: u16) -> IdtDes {
+    IdtDes {
+        vector,
+        typ: GATE_TRAP,
+        dpl: 3,
+        ist: 0,
+    }
+}
+
+/// `def_idts[]` (idt.c:83-127) under CONFIG_X86_MCE=y,
+/// CONFIG_X86_CET=y, CONFIG_AMD_MEM_ENCRYPT unset; upstream table
+/// ORDER preserved. Trapnr values (asm/trapnr.h): DE 0, DB 1, NMI 2,
+/// OF 4, BR 5, UD 6, NM 7, DF 8, OLD_MF 9, TS 10, NP 11, SS 12,
+/// GP 13, SPURIOUS 15, MF 16, AC 17, MC 18, XF 19, CP 21.
+pub const DEF_IDTS: &[IdtDes] = &[
+    intg(0x00),                // X86_TRAP_DE
+    istg(0x02, IST_INDEX_NMI), // X86_TRAP_NMI
+    intg(0x05),                // X86_TRAP_BR
+    intg(0x06),                // X86_TRAP_UD
+    intg(0x07),                // X86_TRAP_NM
+    intg(0x09),                // X86_TRAP_OLD_MF
+    intg(0x0a),                // X86_TRAP_TS
+    intg(0x0b),                // X86_TRAP_NP
+    intg(0x0c),                // X86_TRAP_SS
+    intg(0x0d),                // X86_TRAP_GP
+    intg(0x0f),                // X86_TRAP_SPURIOUS
+    intg(0x10),                // X86_TRAP_MF
+    intg(0x11),                // X86_TRAP_AC
+    intg(0x13),                // X86_TRAP_XF
+    istg(0x08, IST_INDEX_DF),  // X86_TRAP_DF (64-bit arm)
+    istg(0x01, IST_INDEX_DB),  // X86_TRAP_DB
+    istg(0x12, IST_INDEX_MCE), // X86_TRAP_MC (CONFIG_X86_MCE)
+    intg(0x15),                // X86_TRAP_CP (CONFIG_X86_CET)
+    sysg(0x04),                // X86_TRAP_OF
+];
+
+/// `ia32_idt[]` (idt.c:129-135) under CONFIG_IA32_EMULATION=y:
+/// `SYSG(IA32_SYSCALL_VECTOR = 0x80, asm_int80_emulation)`.
+pub const IA32_IDTS: &[IdtDes] = &[sysg(0x80)];
+
+/// `apic_idts[]` (idt.c:140-186) under the reference .config
+/// (SMP=y, THERMAL=y, MCE_THRESHOLD=y, MCE_AMD=y, LOCAL_APIC=y,
+/// IRQ_WORK=y, KVM unset, GUEST_PERF_EVENTS unset, POSTED_MSI
+/// unset); upstream table ORDER preserved. Vector values
+/// (irq_vectors.h:54-100): RESCHEDULE 0xfd, CALL_FUNCTION 0xfc,
+/// CALL_FUNCTION_SINGLE 0xfb, REBOOT 0xf8, THERMAL 0xfa, THRESHOLD
+/// 0xf9, DEFERRED_ERROR 0xf4, LOCAL_TIMER 0xec, X86_PLATFORM_IPI
+/// 0xf7, IRQ_WORK 0xf6, SPURIOUS 0xff, ERROR 0xfe.
+pub const APIC_IDTS: &[IdtDes] = &[
+    intg(0xfd), // RESCHEDULE_VECTOR
+    intg(0xfc), // CALL_FUNCTION_VECTOR
+    intg(0xfb), // CALL_FUNCTION_SINGLE_VECTOR
+    intg(0xf8), // REBOOT_VECTOR
+    intg(0xfa), // THERMAL_APIC_VECTOR
+    intg(0xf9), // THRESHOLD_APIC_VECTOR
+    intg(0xf4), // DEFERRED_ERROR_VECTOR
+    intg(0xec), // LOCAL_TIMER_VECTOR
+    intg(0xf7), // X86_PLATFORM_IPI_VECTOR
+    intg(0xf6), // IRQ_WORK_VECTOR
+    intg(0xff), // SPURIOUS_APIC_VECTOR
+    intg(0xfe), // ERROR_APIC_VECTOR
+];
+
+/// The `system_vectors` bitmap (NR_VECTORS bits, little word order):
+/// the vector set installed through the three sys=true
+/// `idt_setup_from_table` calls (idt.c:237/:240/:299) — exactly the
+/// `for_each_set_bit(vector, system_vectors, NR_VECTORS)` domain of
+/// `lapic_assign_system_vectors()` (vector.c:774-799).
+pub fn system_vector_bits() -> [u64; NR_VECTORS / 64] {
+    let mut bits = [0u64; NR_VECTORS / 64];
+    for table in [DEF_IDTS, IA32_IDTS, APIC_IDTS] {
+        for d in table {
+            bits[(d.vector as usize) / 64] |= 1u64 << (d.vector as usize % 64);
+        }
+    }
+    bits
+}
+
+/// Iterate the set bits of a [`system_vector_bits`] bitmap in
+/// ascending order (the C `for_each_set_bit`).
+pub fn for_each_system_vector<F: FnMut(usize)>(bits: &[u64; NR_VECTORS / 64], mut f: F) {
+    for (wi, &word) in bits.iter().enumerate() {
+        let mut w = word;
+        while w != 0 {
+            let b = w.trailing_zeros() as usize;
+            f(wi * 64 + b);
+            w &= w - 1;
+        }
+    }
+}

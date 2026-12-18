@@ -225,14 +225,45 @@
 > compared too); 24 new host cells (11 bitmap + 12 matrix semantics +
 > 1 corpus differential) → workspace **661/0**; new-crate clippy 0,
 > new files fmt-clean. The F.7a tree fa57ae2 verified STANDALONE
-> 637/0 in an isolated worktree. **Next dependency-ready: F.7b-LIVE**
-> — the IOAPIC MMIO probe + RTE programming, the live payload matrix
-> (dynamic allocs taking lowest-free from 0x20 through the port), and
-> the ..TIMER line RE-EARNED from the live `cfg->vector` + live MADT
-> pins (retiring the announce-era vector/apic/pin constants), on its
-> own image + matrix f7-b gate; then F.7c (first `sti` +
-> the timer_irq_works jiffies+4 receipt → gates the F.6c tick
-> era).** The
+> 637/0 in an isolated worktree. **F.7b-LIVE (the IOAPIC probe + LIVE
+> vector-matrix replay + the ..TIMER RE-EARN) LANDED 2026-12-19**:
+> the apic crate's NEW ioapic module (mp_register_ioapic with the
+> MMIO-window VER decode, the legacy-10-byte MADT override layout
+> bus@2/source_irq@3/gsi u32@4/flags u16@8 pinned from LIVE raw bytes
+> — actbl2.h:1336-1342; the probe's golden-shape gate caught a
+> real decode bug FAIL-LOUD on the first live boot, evidence
+> archived), the NEW rust/arch/x86/kernel/i8259 crate
+> (mask_8259A_irq + init_8259A + the byte-view cached masks — the
+> golden-ACPI-boot subset, enable/unmask/mask_and_ack tracked F.7c+),
+> the idt crate's system-vector table data feeding
+> `f7b_matrix_boot_assign` as the SINGLE source (32 assign_system +
+> cascade + online + 15 legacy assigns, state gates
+> systembits_inalloc=2/allocated=15/available=186 + AMAP
+> 0xFFFB000000000000 = the boot_replay_geometry cell's corpus-pinned
+> figures), the LIVE gsi_top into the mb24 nr_irqs derivation
+> (B-24-4 constant retired), the 15 setup_IO_APIC-era
+> irq_matrix_reserve transitions (cascade -EINVAL skipped, pins from
+> the LIVE mp_irqs decode), enable_IO_APIC (ExtINT scan,
+> ioapic_i8259={-1,-1} gate, clear_IO_APIC + 24-pin RTE read-back),
+> end_local_APIC_setup=lapic_setup_esr (ESR/LVTERR read-back) and the
+> check_timer prologue LIVE (mask(0), LVT0 ExtINT rewrite, init(1)
+> with IMR read-back, PIT-derived udelay, live find_isa_irq_pin/apic,
+> vector cross-gated against the live alloc map) — the ..TIMER line's
+> EVERY field now derives from live state and the announce constants
+> are RETIRED. +20 host cells (12 ioapic + 4 i8259 + 3 idt + 1
+> boot-geometry) → workspace **681/0**; lib-crate clippy 0, payload
+> binary EXACTLY the 8-baseline; image 52a49c9c7ec5…
+> (dist/build-record-f7b-live.json); **matrix f7b-live 20/20**
+> (flag geometries 1/2/2/1 bounded PIT retries) — evidence docs/
+> evidence/f7b-live-20261219/. Recorded deferrals (F.7b-live-2): the
+> irq_domain object machinery (mp_irqdomain_create/setup_ioapic_ids/
+> sync_Arb_IDs/setup_IO_APIC_irqs/init_IO_APIC_traps — the reserve
+> TRANSITIONS are the corpus-pinned model at this pin; the gate
+> re-anchors when the domain legs land). **Next dependency-ready:
+> F.7c** — the first `sti` + the check_timer POST-print legs (RTE
+> unmask, the irq_domain activate, the timer_irq_works jiffies+4
+> receipt) + IST stacks/per-vector stubs → gates the F.6c tick
+> era.** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).

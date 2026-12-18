@@ -38,6 +38,13 @@ name = "e820"
 version = "0.0.0"
 
 [[package]]
+name = "i8259"
+version = "0.0.0"
+dependencies = [
+ "apic",
+]
+
+[[package]]
 name = "idt"
 version = "0.0.0"
 
@@ -58,7 +65,9 @@ dependencies = [
  "buddy",
  "clocksource",
  "e820",
+ "i8259",
  "idt",
+ "irq-matrix",
  "list",
  "memblock",
  "percpu",

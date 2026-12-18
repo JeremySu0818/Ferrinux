@@ -58,10 +58,14 @@
 //! entry is WB by the boot PD, upstream maps the LAPIC through the
 //! UC fixmap; QEMU/KVM force MMIO semantics regardless of guest PAT).
 
+/// The I/O-APIC substrate (F.7b): the MP tables, the register-window
+/// access, and the enable_IO_APIC/clear_IO_APIC/mp_register_ioapic/
+/// find_isa_irq_* legs of arch/x86/kernel/apic/io_apic.c.
+pub mod ioapic;
+
 /// Register offsets + bit definitions — frozen
 /// `arch/x86/include/asm/apicdef.h` (v7.3.9, line cites inline).
 pub mod apicdef {
-
     /// `APIC_DEFAULT_PHYS_BASE` (apicdef.h:19) — the fallback LAPIC
     /// page when the MADT supplies nothing usable.
     pub const APIC_DEFAULT_PHYS_BASE: usize = 0xfee0_0000;
@@ -80,6 +84,7 @@ pub mod apicdef {
     pub const APIC_DFR_FLAT: u32 = 0xffff_ffff; // apicdef.h:59
     pub const APIC_ISR: u16 = 0x100; // apicdef.h:64
     pub const APIC_ISR_NR: usize = 8; // apicdef.h:65 (8 × 32-bit regs)
+    pub const APIC_ESR: u16 = 0x280; // apicdef.h:68
     pub const APIC_IRR: u16 = 0x180; // apicdef.h:72 (0x100 + 0x80)
     pub const APIC_LVTT: u16 = 0x320; // apicdef.h:103
     pub const APIC_LVT0: u16 = 0x350; // apicdef.h:106
@@ -103,6 +108,14 @@ pub mod apicdef {
     pub const SPURIOUS_APIC_VECTOR: u32 = 0xff;
     /// `ERROR_APIC_VECTOR` (irq_vectors.h:62) — F.7b's LVTERR leg.
     pub const ERROR_APIC_VECTOR: u32 = 0xfe;
+    /// `FIRST_EXTERNAL_VECTOR` (irq_vectors.h:36).
+    pub const FIRST_EXTERNAL_VECTOR: u32 = 0x20;
+
+    /// `ISA_IRQ_VECTOR(irq)` (irq_vectors.h:44):
+    /// `((FIRST_EXTERNAL_VECTOR + 16) & ~15) + irq` — base 0x30.
+    pub const fn isa_irq_vector(irq: u32) -> u32 {
+        ((FIRST_EXTERNAL_VECTOR + 16) & !15) + irq
+    }
 
     /// The `APIC_LDR` logical-id placement — `SET_APIC_LOGICAL_ID`
     /// (apicdef.h: `((x) << 24)`).
@@ -330,4 +343,65 @@ pub fn setup_local_apic<A: ApicAccess + ?Sized>(
 /// LVTERR leg consumer.
 pub fn lapic_get_maxlvt<A: ApicAccess + ?Sized>(apic: &mut A) -> u32 {
     get_apic_maxlvt(apic.read(APIC_LVR))
+}
+
+/// The outcome of `end_local_APIC_setup()` (apic.c:1650-1667) on the
+/// 64-bit configuration: `lapic_setup_esr()` (:1396-1432) plus the
+/// two legs that compile OUT on x86_64 — the APIC_LVTT mask block
+/// (`#ifdef CONFIG_X86_32`, :1653-1662) and `apic_pm_activate()`
+/// (the empty 64-bit form, :2552). The `lapic_is_integrated()` and
+/// `apic->disable_esr` early-return legs (both pr_info) are pinned
+/// absent at this baseline (integrated 64-bit LAPIC,
+/// `disable_esr = 0`), so the ESR sequence always runs.
+pub struct EndLocalApic {
+    /// `oldvalue` — the first ESR read (pre-enable).
+    pub esr_before: u32,
+    /// `value` — the post-enable ESR read; the golden VM's clean
+    /// controller keeps it at 0.
+    pub esr_after: u32,
+    /// The LVTERR register read-back (must be `ERROR_APIC_VECTOR`).
+    pub lvterr: u32,
+    /// The maxlvt (>3 gate for the Pentium erratum 3AP ESR clears).
+    pub maxlvt: u32,
+}
+
+/// `lapic_setup_esr()` (apic.c:1396-1432): the erratum-3AP clears,
+/// the `ERROR_APIC_VECTOR` LVTERR enable ("enables sending errors"),
+/// and the before/after ESR reads. Upstream prints only on
+/// `value != oldvalue` (pr_verbose — silent on the golden VM).
+pub fn lapic_setup_esr<A: ApicAccess + ?Sized>(apic: &mut A) -> EndLocalApic {
+    let maxlvt = lapic_get_maxlvt(apic);
+    if maxlvt > 3 {
+        /* Due to the Pentium erratum 3AP. */
+        apic.write(APIC_ESR, 0);
+    }
+    let esr_before = apic.read(APIC_ESR);
+
+    // "enables sending errors"
+    apic.write(APIC_LVTERR, ERROR_APIC_VECTOR);
+
+    // "spec says clear errors after enabling vector."
+    if maxlvt > 3 {
+        apic.write(APIC_ESR, 0);
+    }
+    let esr_after = apic.read(APIC_ESR);
+    // Verification readback (NOT an upstream read — upstream never
+    // re-reads LVTERR here; the payload's state-gate pattern
+    // established in F.7a verifies the write against the register
+    // file. A pure read, no side effects).
+    let lvterr = apic.read(APIC_LVTERR);
+    EndLocalApic {
+        esr_before,
+        esr_after,
+        lvterr,
+        maxlvt,
+    }
+}
+
+/// `end_local_APIC_setup()` (apic.c:1650-1667) — see [`EndLocalApic`]
+/// for the x86_64 reduction.
+pub fn end_local_apic_setup<A: ApicAccess + ?Sized>(apic: &mut A) -> EndLocalApic {
+    // No hardware leg remains besides lapic_setup_esr() on this
+    // baseline (see the struct docs).
+    lapic_setup_esr(apic)
 }
