@@ -417,3 +417,32 @@ fn highest_region_end_model_bound() {
     assert_eq!(highest_region_end(&golden_memory()), 0x7ffdf000);
     assert_eq!(highest_region_end(&RegionList::new()), 0);
 }
+#[test]
+fn phys_free_returns_the_extent_to_free_space() {
+    // F.1 (2026-12-19) — the payload's managed-count identity gate
+    // (mb45f: base_after == base_before + freed) rests on this
+    // contract: after memblock_remove_range the extent is genuinely
+    // back in the free space — a find over exactly the extent window
+    // goes 0 (no space) -> the window base (the whole 4 KiB found),
+    // and the list's byte total shrinks by exactly the requested
+    // size (the delta the payload asserts).
+    let mut mem = RegionList::new();
+    mem.add(0, 0x8000_0000).unwrap(); // the -m 2048 RAM region
+    let mut res = RegionList::new();
+    res.add(0, 0x1_0000).unwrap(); // 64K low
+    res.add(0x7ffcf000, 0x1000).unwrap(); // the RAMDISK entry
+    // Reserved: the exact window yields nothing.
+    assert_eq!(
+        find_range_top_down(&mem, &res, 0x7ffcf000, 0x7ffd0000, 0x1000, 0x1000),
+        0
+    );
+    let before: u64 = res.iter().map(|r| r.size).sum();
+    phys_free(&mut res, 0x7ffcf000, 0x1000);
+    let after: u64 = res.iter().map(|r| r.size).sum();
+    assert_eq!(before - after, 0x1000, "the byte delta is exact");
+    assert_eq!(
+        find_range_top_down(&mem, &res, 0x7ffcf000, 0x7ffd0000, 0x1000, 0x1000),
+        0x7ffcf000,
+        "the extent is allocatable space again"
+    );
+}

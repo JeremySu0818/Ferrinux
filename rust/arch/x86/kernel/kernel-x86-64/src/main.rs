@@ -9789,6 +9789,21 @@ fn panic_model_initramfs_keyring_workingset() -> ! {
     halt_forever()
 }
 
+/// Fail-loud model of an F.1 initrd-free STATE violation: the
+/// runtime owner accepted an order-0 free for `pfn` but the page is
+/// NOT discoverable in any buddy free list (head or coalesced
+/// interior) — the release did not actually happen, so the
+/// "Freeing initrd memory:" line would be a lie (AGENTS.md
+/// 2026-12-19 functional verification: state, not bytes).
+fn panic_model_initrd_free_state(pfn: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: initrd free pfn ");
+        co.dec_width(pfn, 0);
+        co.bytes(b" not in buddy");
+    });
+    halt_forever()
+}
+
 /// memblock_free_all (mm/memblock.c:2494-2504) base snapshot:
 /// free_low_memory_core_early() = the sum over the
 /// for_each_free_mem_range walk of the (memory minus reserved)
@@ -9797,12 +9812,15 @@ fn panic_model_initramfs_keyring_workingset() -> ! {
 /// the figure there; the only boot-time grower before
 /// workingset_init is the initrd free (free_reserved_pages ->
 /// adjust_managed_page_count -> totalram_pages_add, page_alloc.c:
-/// 6524-6529), which the caller adds separately from the free-size
-/// leg. The model sums the CURRENT reserved-list state (the real
-/// figure is the memblock_free_all-time state); the drift is the
-/// initcall-time memblock allocations plus the recorded
-/// reservation-model undercount, bounded far inside every fls
-/// bucket at this VM family's four geometries (design §26).
+/// 6556) — from F.1 (2026-12-19) the caller invokes this AFTER the
+/// real memblock_remove_range excision, so the grower is already IN
+/// the returned figure (no separate add; the identity gate in
+/// mb45f pins base_after == base_before + freed). The model sums
+/// the CURRENT reserved-list state (the real figure is the
+/// memblock_free_all-time state); the drift is the initcall-time
+/// memblock allocations plus the recorded reservation-model
+/// undercount, bounded far inside every fls bucket at this VM
+/// family's four geometries (design §26).
 fn mb45f_totalram_base(memory: &memblock::RegionList, reserved: &memblock::RegionList) -> u64 {
     let pfn_up = |a: u64| (a + 0xfff) >> 12; // PFN_UP
     let pfn_down = |a: u64| a >> 12; // PFN_DOWN
@@ -9851,19 +9869,20 @@ fn mb45f_totalram_base(memory: &memblock::RegionList, reserved: &memblock::Regio
 /// cpio unpack / rootfs population; the initramfs subsystem is an
 /// OPEN obligation). Line 2: do_populate_rootfs (:750-781) ->
 /// free_initrd_mem(initrd_start, initrd_end) — the x86 STRONG
-/// override (arch/x86/mm/init.c:984-996):
-/// free_init_pages("initrd", start, PAGE_ALIGN(end)) (page-aligned
-/// both ends) -> free_reserved_area(.., "initrd") ->
-/// __free_reserved_area's whole-page count, printing "Freeing %s
-/// memory: %ldK" (mm/memblock.c:905-932, :959) — FUNCTIONAL over
-/// the live zeropage ramdisk extent (get_ramdisk_image/
-/// get_ramdisk_size, setup.c:296-317; initrd_start =
-/// ramdisk_image + PAGE_OFFSET, initrd_end = start + ramdisk_size,
-/// setup.c reserve_initrd :364-385 mapped-leg; CONFIG_BOOT_CONFIG
-/// off so initrd_mem_end stays 0, init/main.c:335 — no bootconfig
-/// restore). Line 3: system_trusted_keyring_init
-/// (certs/system_keyring.c:228 pr_notice) — ANNOUNCEMENT MODEL
-/// (no keyring subsystem). Line 4: workingset_init
+/// override (arch/x86/mm/init.c:984-996): free_init_pages("initrd",
+/// start, PAGE_ALIGN(end)) -> free_reserved_area -> memblock_-
+/// remove_range (the live MB5C_RESERVED excision) + the per-page
+/// poison + order-0 free into the seeded MB11_ALLOC_MODEL — F.1
+/// FUNCTIONAL (2026-12-19): real list mutation, real buddy state,
+/// the print derived from the ACTUAL free-loop count (the live
+/// zeropage ramdisk extent, get_ramdisk_image/get_ramdisk_size,
+/// setup.c:296-317; initrd_start = ramdisk_image + PAGE_OFFSET,
+/// initrd_end = start + ramdisk_size, setup.c reserve_initrd
+/// :364-385 mapped-leg; CONFIG_BOOT_CONFIG off so initrd_mem_end
+/// stays 0, init/main.c:335 — no bootconfig restore). Line 3:
+/// system_trusted_keyring_init (certs/system_keyring.c:228
+/// pr_notice) — ANNOUNCEMENT MODEL (no keyring subsystem). Line 4:
+/// workingset_init
 /// (mm/workingset.c:792-841, module_init -> level 6):
 /// timestamp_bits = BITS_PER_LONG - EVICTION_SHIFT with
 /// EVICTION_SHIFT = (BITS_PER_LONG - BITS_PER_XA_VALUE) +
@@ -9880,7 +9899,7 @@ fn mb45f_totalram_base(memory: &memblock::RegionList, reserved: &memblock::Regio
 /// machinery; the workingset subsystem is an OPEN obligation).
 fn mb45f_initramfs_keyring_workingset(
     memory: &memblock::RegionList,
-    reserved: &memblock::RegionList,
+    reserved: &mut memblock::RegionList,
     zp: usize,
 ) {
     // B-45-1 cmdline gates: retain_initrd / keepinitrd skip the
@@ -9912,26 +9931,156 @@ fn mb45f_initramfs_keyring_workingset(
         co.bytes(b"Unpacking initramfs...");
     });
 
-    // ---- line 2: free_initrd_mem(initrd_start, initrd_end) ->
-    // the x86 STRONG override (arch/x86/mm/init.c:984-996):
-    // free_init_pages("initrd", start, PAGE_ALIGN(end)) (both
-    // boundaries page-aligned in free_init_pages) ->
-    // free_reserved_area(.., "initrd") -> __free_reserved_area's
-    // whole-page count -> the memblock.c:959 print (the
-    // `if (pages && s)` guard). The ramdisk extent is the live
-    // zeropage geometry (the mb5c "RAMDISK:" line prints the same
-    // img..PAGE_ALIGN(img+size) pair byte-for-byte in every VM).
+    // ---- line 2: populate_rootfs -> free_initrd_mem(initrd_start,
+    // initrd_end) — the F.1 FUNCTIONAL release (2026-12-19
+    // functional track, docs/inventory/08). The x86 STRONG override
+    // (arch/x86/mm/init.c:984-996) -> free_init_pages("initrd",
+    // start, PAGE_ALIGN(end)) (init.c:897-938: the aligned-boundary
+    // pair, the begin >= end silent leg, the !debug_pagealloc
+    // branch) -> free_reserved_area("initrd") (mm/memblock.c:930-
+    // 961): (a) CONFIG_ARCH_KEEP_MEMBLOCK (arch/x86/Kconfig select
+    // :1874, =y in the reference build) -> memblock_remove_range
+    // over memblock.reserved — the REAL excision of the RAMDISK
+    // extent from the live MB5C_RESERVED list (the entry is exactly
+    // [img, PAGE_ALIGN(img+size)) — head_64 reserve_initrd — so the
+    // list's byte total must shrink by exactly the requested size;
+    // fail-loud otherwise); (b) __free_reserved_area (memblock.c:
+    // 897-932) over for_each_valid_pfn(PFN_UP(start),
+    // PFN_DOWN(end)): the POISON_FREE_INITMEM (0xcc — include/
+    // linux/poison.h:50) memset of the direct-map page (free_init_-
+    // pages passes the poison byte unconditionally; the stub
+    // identity map covers [0, 4GiB) — M-B.6 D4/D10 — and every
+    // golden ramdisk extent is 0xffcf000/0x1ffcf000/0x7ffcf000-
+    // class) then free_reserved_page -> free_reserved_pages (page_
+    // alloc.c:6543-6558): set_page_count(0) + ClearPageReserved +
+    // adjust_managed_page_count(+1) + __free_frozen_pages(page, 0,
+    // FPI_NONE) — modeled as the integrated order-0 free into the
+    // seeded MB11_ALLOC_MODEL runtime owner (the pcp commit +
+    // drain-1 path; these are the pages' FIRST freelist entries:
+    // they were reserved at boot-free time — M-B.11 — matching the
+    // upstream timeline); (c) the print `if (pages && s)
+    // pr_info("Freeing %s memory: %ldK")` (memblock.c:957-959) from
+    // the ACTUAL free-loop count. The set_memory_nx/rw pair
+    // (init.c:929-930) is EXPLICIT OUT-OF-MODEL: the page-table
+    // era owns __set_memory_attributes, the payload's stub mapping
+    // is never re-protected, and the pair is unobservable on every
+    // golden surface (tracked in docs/inventory/08).
     let begin_aligned = (rd_img >> 12) << 12; // round_down
     let end_aligned = (rd_img + rd_size + 0xfff) & !0xfff; // PAGE_ALIGN
-    let initrd_pages = end_aligned.saturating_sub(begin_aligned) >> 12;
-    if initrd_pages == 0 {
-        // free_init_pages' zero-length leg prints nothing - the
-        // golden run has the line, so that is out of model.
+    if rd_img != begin_aligned {
+        // free_init_pages :899-907 — an unaligned begin is a WARN +
+        // corrected geometry; every loader in scope page-aligns the
+        // ramdisk image (the four golden RAMDISK lines are 4K-
+        // aligned).
         panic_model_initramfs_keyring_workingset();
     }
+    if begin_aligned >= end_aligned {
+        // free_init_pages :909-910 zero-length leg — upstream
+        // returns silently (no print); the golden run HAS the line:
+        // out of model.
+        panic_model_initramfs_keyring_workingset();
+    }
+    let want_pages = (end_aligned - begin_aligned) >> 12;
+
+    // The managed-count identity pair (gate (d) below): the memory-
+    // minus-reserved base BEFORE the excision.
+    let base_before = mb45f_totalram_base(memory, reserved);
+
+    // (a) memblock_remove_range(&memblock.reserved, begin, size) —
+    // the live list loses the extent.
+    let res_before: u64 = reserved.iter().map(|r| r.size).sum();
+    memblock::alloc::phys_free(
+        reserved,
+        begin_aligned,
+        end_aligned - begin_aligned,
+    );
+    let res_after: u64 = reserved.iter().map(|r| r.size).sum();
+    if res_after > res_before
+        || res_before - res_after != end_aligned - begin_aligned
+    {
+        // The RAMDISK entry no longer covered the requested extent
+        // exactly (geometry drift / a second consumer) — the whole
+        // free-size leg would be a lie.
+        panic_model_initramfs_keyring_workingset();
+    }
+
+    // (b) the poison + order-0 free loop (the for_each_valid_pfn
+    // body; the flat memory model — every pfn in a RAMDISK extent
+    // is valid: the memblock.memory coverage invariant, the same
+    // fact mb5c's RAMDISK: line print rests on).
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (the MB11 static invariants — the mb11 seeding ran
+    // earlier in this same gated chain); the write targets the
+    // identity-mapped direct address of the page being freed
+    // (stub identity map covers [0, 4GiB), the golden ramdisk
+    // extents are all below 2GiB+delta).
+    let model = unsafe {
+        &mut *core::ptr::addr_of_mut!(MB11_ALLOC_MODEL)
+    };
+    let pre_total = mb12_listed_total(model);
+    let start_pfn = begin_aligned >> 12; // PFN_UP (begin aligned)
+    let end_pfn = end_aligned >> 12; // PFN_DOWN (end aligned)
+    let mut freed = 0u64;
+    let mut pfn = start_pfn;
+    while pfn < end_pfn {
+        // The __free_reserved_area memset BEFORE free_reserved_page
+        // (:919-931 — the POISON_FREE_INITMEM fill).
+        unsafe {
+            core::ptr::write_bytes(
+                (pfn << 12) as *mut u8,
+                0xcc,
+                0x1000,
+            );
+        }
+        if let Err(err) = model.free_page(pfn, 0, false) {
+            panic_model_buddy_alloc_runtime_fail(err);
+        }
+        freed += 1;
+        // The STATE gates after EVERY free (AGENTS.md 2026-12-19:
+        // functional verification inspects actual state — the page
+        // landed in the buddy (head or coalesced interior), Σ
+        // listed grew by exactly one (conservation), the pcp is
+        // empty (the drain-1 pass-through structure):
+        if !model.pfn_in_buddy(pfn) {
+            panic_model_initrd_free_state(pfn);
+        }
+        mb12_conservation(model, 0, pre_total + freed);
+        mb12_pcp_structure(model);
+        pfn += 1;
+    }
+    if freed != want_pages {
+        panic_model_initramfs_keyring_workingset();
+    }
+
+    // The REUSABILITY probe — the freed extent is allocatable
+    // THROUGH THE ALLOCATOR (the pages' raison d'etre): one order-0
+    // pop from the (zone, mt) cell the free entered
+    // (rmqueue_smallest — the __rmqueue_smallest analogue the mb12
+    // pins exercise) + return it, closing net-zero on the
+    // conservation gate. Payload-side VERIFICATION, not upstream
+    // activity (populate_rootfs allocates nothing here) — it never
+    // logs.
+    let zone = match model.zone_of(start_pfn) {
+        Ok(z) => z,
+        Err(err) => panic_model_buddy_alloc_runtime_fail(err),
+    };
+    let mt = model.get_pfnblock_migratetype(start_pfn);
+    let probe = match model.rmqueue_smallest(zone, 0, mt) {
+        Ok(Some(p)) => p,
+        Ok(None) => panic_model_buddy_alloc_runtime_exhausted(
+            b"initrd", 0,
+        ),
+        Err(err) => panic_model_buddy_alloc_runtime_fail(err),
+    };
+    if let Err(err) = model.free_page(probe, 0, false) {
+        panic_model_buddy_alloc_runtime_fail(err);
+    }
+    mb12_conservation(model, 0, pre_total + freed);
+    mb12_pcp_structure(model);
+
     record(|co| {
         co.bytes(b"Freeing initrd memory: ");
-        co.dec_width(initrd_pages << 2, 0); // K(pages)
+        co.dec_width(freed << 2, 0); // K(pages) — the ACTUAL count
         co.bytes(b"K");
     });
 
@@ -9942,10 +10091,15 @@ fn mb45f_initramfs_keyring_workingset(
     });
 
     // ---- line 4: workingset_init sizing (FUNCTIONAL model over
-    // the pinned build constants + the memory model).
-    let base = mb45f_totalram_base(memory, reserved);
-    let totalram = base + initrd_pages; // page_alloc.c:6524-6529
-    if totalram == 0 {
+    // the pinned build constants + the memory model). The totalram
+    // reads off the LIVE post-excision lists (gate (d): the
+    // memblock view must have grown by exactly want_pages — the
+    // buddy-side mirror of adjust_managed_page_count(+1) per freed
+    // page, page_alloc.c:6556 — the two views may never diverge;
+    // the golden 16/17/19/20 max_order legs stay pinned by
+    // construction).
+    let totalram = mb45f_totalram_base(memory, reserved);
+    if totalram != base_before + want_pages || totalram == 0 {
         panic_model_initramfs_keyring_workingset();
     }
     let max_order = 64u32 - (totalram - 1).leading_zeros(); // fls_long
@@ -11451,13 +11605,16 @@ fn mb5c_memory_accounting(zp: usize) {
         // design boot-mid-window-slice.md §25).
         mb44f_rpc_pci_run(zp);
 
-        // --- M-B.45-F: the initramfs/keyring/workingset run (golden
-        // L285-L288 — the rootfs-level populate_rootfs unpack
-        // announcement + the FUNCTIONAL initrd free-size leg over
-        // the live zeropage ramdisk extent, the keyring
-        // announcement, and the FUNCTIONAL workingset sizing model
-        // over the memblock_free_all totalram snapshot plus the
-        // freed initrd pages; design boot-mid-window-slice.md §26).
+        // --- M-B.45-F / F.1: the initramfs/keyring/workingset run
+        // (golden L285-L288 — the rootfs-level populate_rootfs
+        // unpack announcement + the F.1 FUNCTIONAL initrd release
+        // (live memblock_remove_range over MB5C_RESERVED + the
+        // per-page poison + order-0 buddy free into MB11_ALLOC_MODEL
+        // + membership/conservation/pcp/reuse state gates, the print
+        // from the ACTUAL loop count), the keyring announcement, and
+        // the FUNCTIONAL workingset sizing model over the LIVE post-
+        // excision totalram (identity-gated); design
+        // boot-mid-window-slice.md §26 + docs/inventory/08 F.1).
         mb45f_initramfs_keyring_workingset(memory, reserved, zp);
 
         // --- M-B.46-F: the level-6 device-initcall run (golden

@@ -1,0 +1,11 @@
+[pair] golden      = /home/jeremy/ferrinux/tests/golden/reference-m256-boot.log
+[pair] replacement = /tmp/opencode/matrix-f1-a/logs/flag-256.log
+  PASS [1] RAMDISK content identical: RAMDISK: [mem 0x0ffcf000-0x0ffcffff]
+  PASS [2] Memory: format structure identical (field order + separators)
+  PASS [3] Memory: total identical: 261620K (= 65405 pages)
+  PASS [4/golden] total 261620K == 65405 pages derived from this log's own e820 map (page0 trim applied)
+  PASS [4/replacement] total 261620K == 65405 pages derived from this log's own e820 map (page0 trim applied)
+  NOTE [5] replacement invariant available+reserved==total holds: 258072K + 3548K == 261620K (pre-buddy model)
+  NOTE [5] golden available+reserved = 258336K vs total 261620K (delta 3284K = buddy/allocative overhead not modeled pre-buddy — recorded divergence, §3.5)
+
+VERDICT: DIFF-PASS (0 hard-check failure(s); checks [1]-[4] both sides)

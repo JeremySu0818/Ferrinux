@@ -2062,3 +2062,78 @@ fn compaction_drain_one_identical() {
     assert_eq!(df, true, "new: drain-1 bound holds");
     assert_eq!(lz, &[600], "the o0 list = [600] (P1 derivation)");
 }
+
+// ---------------------------------------------------------------------------
+// F.1 (2026-12-19 functional track) — the initrd release contract.
+// free_reserved_pages (page_alloc.c:6543-6558, order 0) per page:
+// set_page_count(0) + ClearPageReserved + __free_frozen_pages(page, 0,
+// FPI_NONE) — the model's free_page(pfn, 0, lru=false). The initrd pages
+// were RESERVED at boot-free time (M-B.11): this free is their first
+// freelist entry. The payload's mb45f legs (AGENTS.md 2026-12-19: the
+// functional gate inspects STATE) pin here as the host contract.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn initrd_free_membership_coalescing_and_reuse() {
+    let mut m = BuddyAllocModel::new();
+    m.set_zone_range(Z, 0, 4096).unwrap();
+    // One pageblock [2048, 2560) MOVABLE — the extent lives there.
+    m.seed_pageblock_mt(2048, MIGRATE_MOVABLE).unwrap();
+
+    // The extent: 4 contiguous pages, pageblock-aligned run (the
+    // coalescing to ONE o2 block is the deterministic expectation —
+    // the merge pair order is pinned by expand/free precedents).
+    let extent = [2048u64, 2049, 2050, 2051];
+    let listed_sum = |m: &BuddyAllocModel| -> u64 {
+        let mut s = 0u64;
+        for z in 0..MAX_NR_ZONES {
+            for o in 0..NR_PAGE_ORDERS {
+                for mt in 0..MIGRATE_TYPES {
+                    s += (m.len(z, o, mt) as u64) << o;
+                }
+            }
+        }
+        s
+    };
+
+    for (i, &p) in extent.iter().enumerate() {
+        assert!(!m.pfn_in_buddy(p), "reserved at boot: {p} not free yet");
+        m.free_page(p, 0, false).unwrap();
+        // Gate 1 (payload panic_model_initrd_free_state): the freed
+        // page is discoverable — head or coalesced interior.
+        assert!(m.pfn_in_buddy(p), "freed page {p} entered the buddy");
+        // Gate 2 (mb12_conservation): Σ listed == freed-so-far.
+        assert_eq!(listed_sum(&m), (i as u64) + 1, "conservation at {p}");
+        // Gate 3 (mb12_pcp_structure): the drain-1 pass-through.
+        assert_pcp_drained(&m);
+    }
+    // The coalescing result: ONE o2 block at the aligned base, the
+    // lower lists emptied by the merges.
+    assert_eq!(m.list(Z, 2, MT_M), &[2048], "4-run coalesced to o2");
+    assert_eq!(m.len(Z, 0, MT_M), 0);
+    assert_eq!(m.len(Z, 1, MT_M), 0);
+
+    // Gate 4 (the payload reusability probe): the cell ALLOCATES —
+    // rmqueue_smallest pops from this exact cell. The head of the o2
+    // list is 2048; expand(2048, 0, 2) allocates the low half and
+    // re-adds 2050 (o1) + 2049 (o0) to the heads (the P1 order —
+    // expand_o2_to_o0's pinned shape).
+    let pop = m.rmqueue_smallest(Z, 0, MIGRATE_MOVABLE).unwrap();
+    assert_eq!(pop, Some(2048));
+    assert!(extent.contains(&pop.unwrap()));
+    assert_eq!(m.list(Z, 1, MT_M), &[2050]);
+    assert_eq!(m.list(Z, 0, MT_M), &[2049]);
+    // ...and returns it (net-zero — the payload's probe close): the
+    // two low-order halves re-merge up to the original o2 block.
+    m.free_page(2048, 0, false).unwrap();
+    assert_eq!(m.list(Z, 2, MT_M), &[2048], "the probe round-trip closes");
+    assert_eq!(listed_sum(&m), 4, "conservation net-zero");
+    assert_pcp_drained(&m);
+
+    // The double-free guard (the FreeOnFreePage leg): a second free
+    // of an already-buddy page fails loud, never silently corrupts.
+    assert_eq!(
+        m.free_page(2048, 0, false),
+        Err(AllocError::FreeOnFreePage)
+    );
+}

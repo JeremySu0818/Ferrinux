@@ -1140,6 +1140,16 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         false
     }
 
+    /// Public buddy-membership read over the scan above (the
+    /// PageBuddy analogue): `true` when `pfn` is covered by any free
+    /// block — direct head or coalesced interior. The F.1 initrd-
+    /// release functional gate asserts EVERY freed page becomes
+    /// discoverable here (AGENTS.md 2026-12-19: functional
+    /// verification inspects actual state, not just emitted bytes).
+    pub fn pfn_in_buddy(&self, pfn: u64) -> bool {
+        self.pfn_in_free_block(pfn)
+    }
+
     /// `mark_page_lru` — the consumer-driven PageLRU transition (the
     /// page-state table's write side; design §3.10 M-B.11d refinement
     /// point 3). The baseline setter: `folio_add_lru` → `lru_add` →
@@ -1962,8 +1972,11 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
     /// set_zone_range`] — the boot-verified geometry); the unpopulated
     /// zones (spanned = 0) contribute nothing (the free model's zone_of
     /// precedent — free.rs :589-604). Fail-loud outside every span
-    /// ([`AllocError::ZoneOutOfRange`]).
-    fn zone_of(&self, pfn: u64) -> Result<usize, AllocError> {
+    /// ([`AllocError::ZoneOutOfRange`]). Public since F.1: the
+    /// payload's initrd-release reusability probe targets the zone
+    /// the freed extent entered (AGENTS.md 2026-12-19 functional
+    /// verification).
+    pub fn zone_of(&self, pfn: u64) -> Result<usize, AllocError> {
         for i in 0..MAX_NR_ZONES {
             if self.zone_spanned[i] == 0 {
                 continue;

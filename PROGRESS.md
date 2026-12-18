@@ -12,11 +12,12 @@
 > dependency-ordered from the pinned start_kernel call graph). Golden
 > log windows remain byte-exact regression gates but are NOT the
 > roadmap; no new announcement-only units land. **F.1 (real initrd
-> release: memblock phys_free on the live reserved list + buddy free +
-> state-derived totals) is the active unit.** The historical M-B
-> golden-window log below is the compatibility surface built so far,
-> not a completion measure (see docs/inventory/07 + 08 for honest
-> functional classification).
+> release) LANDED 2026-12-19** (image 0fc57af1…, matrix f1-a 20/20,
+> evidence docs/evidence/f1-initrd-release-20261219/). **F.2 (printk
+> log buffer — rust/kernel/printk) is the active unit.** The
+> historical M-B golden-window log below is the compatibility surface
+> built so far, not a completion measure (see docs/inventory/07 + 08
+> for honest functional classification).
 
 - **Phase**: 2 in progress. Phase 0 (bootstrap/provenance/inventory) and
   Phase 1 core (reference build + golden capture + harness validation) are
@@ -3826,16 +3827,24 @@
   migration contract (golden windows stay byte-exact, are re-earned
   from functional producers, synthetic derivations deleted only after
   re-earning); (4) sequencing is now derived from the pinned
-  start_kernel() call graph, not the golden log. **F.1 IN FLIGHT**
-  (real initrd release): memblock phys_free of the live MB5C_RESERVED
-  initrd extent + per-page buddy free into the integrated MB11 model,
-  the "Freeing initrd memory:" line and the totalram contribution read
-  off ACTUAL state deltas (manual `+initrd_pages` arithmetic removed),
-  buddy-membership + conservation assertions in the payload sentinel,
-  buddy/memblock host tests. Gates to re-run at landing: workspace
-  tests, clippy 8-baseline, xtask build, smoke 2048, full boot matrix
-  ([1]-[16] all byte-exact — window [15] = golden L285-L288 is this
-  unit's regression gate).
+  start_kernel() call graph, not the golden log. **F.1 LANDED
+  2026-12-19** (real initrd release): memblock phys_free of the live
+  MB5C_RESERVED initrd extent + the POISON_FREE_INITMEM per-page
+  write + per-page order-0 buddy free into the integrated MB11 model,
+  the "Freeing initrd memory:" line + the totalram contribution read
+  off ACTUAL state (manual `+initrd_pages` arithmetic removed behind
+  the identity gate base_after == base_before + freed), buddy-
+  membership/conservation/pcp/reuse-probe state gates in the payload,
+  2 new host contracts (buddy initrd_free round-trip; memblock extent
+  → free-space delta). Image 0fc57af1…, smoke defconfig DIFF-PASS
+  [1]-[16], matrix f1-a 20/20 (window [15] re-earned from the
+  functional producer), clippy 8-baseline, workspace 74/546. Evidence
+  docs/evidence/f1-initrd-release-20261219/. NEXT: **F.2 — the printk
+  log buffer** (rust/kernel/printk: real prb-subset ring buffer,
+  loglevel filter, console flush ordering; payload messages become
+  printk() calls with real severities; the M-B.27 logbuf-stats
+  verification contract migrates to the real producer with the
+  historical evidence preserved).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):

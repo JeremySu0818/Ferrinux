@@ -52,7 +52,7 @@ the 2026-12-19 policy these are UNIMPLEMENTED functionality).
 | M-B.42-F pnp resource window | P/A | DRAC claim, pnpacpi 251-id table vs LIVE ids, acpi_pm clocksource (F crate), IRQ-4 override chain | pnp device model; inet/socket (AF_INET) |
 | M-B.43-F net-hashes | A | sizing math (correct but log-serving) | REAL hash tables (F.12): allocate/init ehash/bhash/iden... and the socket layer; PF_UNIX announce |
 | M-B.44-F rpc/pci run | 5 lines A; dump+CLS P/F | LIVE bus-0 window dump + CLS fold (real conf1) | sunrpc transport registration objects (F.12+); resource tree insertion |
-| M-B.45-F initramfs/keyring/workingset | unpack A; **initrd-free A→F in flight (F.1)**; keyring A; workingset sizing A-for-totalram-real-after-F.1 | zeropage extent reads | (F.1: memblock remove + buddy free + state-derived line); initramfs cpio unpack; keyring subsystem; workingset refault |
+| M-B.45-F initramfs/keyring/workingset | unpack A; **initrd-free F — F.1 LANDED 2026-12-19** (live memblock excision + poison + integrated buddy free + state gates; evidence f1-initrd-release-20261219/); keyring A; workingset sizing A (totalram now read off the live post-free state) | zeropage extent reads | initramfs cpio unpack; keyring subsystem; workingset refault |
 | M-B.46-F level-6 device run | 10 lines A; button pair P; serial pair P | FADT synthesis DECISION + naming; pnpacpi walk replay + LIVE _CRS/io/irq + 16550A live probe | NFS idmap/keyring keys, 9p, asymmetric keys, bsg, elevators, nvram, drm bus-type: each a real subsystem; input/button subsystems; tty/serial core + uart core; initcall engine (F.5) owning the ORDER |
 | (cancelled) M-B.47-F golden window | n/a — NOT implemented | — | the ahci/ata/scsi/loop lines await their real subsystems; live facts preserved in docs/evidence/functional-track-foundation-20261219/ |
 
@@ -74,7 +74,14 @@ initialization; sequencing does not follow golden line order.
   from the LIVE reserved list and its pages are freed through the
   integrated buddy free path (pcp+buddy), with the golden free-size
   line derived from the ACTUAL state deltas; totalram read off live
-  memblock state. (Started 2026-12-19 — this unit.)
+  memblock state. **LANDED 2026-12-19**: image 0fc57af1…, matrix
+  f1-a 20/20, window [15] re-earned from the functional producer,
+  host contracts initrd_free_membership_coalescing_and_reuse +
+  phys_free_returns_the_extent_to_free_space, evidence
+  docs/evidence/f1-initrd-release-20261219/. Remaining F.1-adjacent
+  obligation: further memblock_alloc/phys_free CONSUMERS arrive with
+  F.2+ (each real allocation enters the live lists at its upstream
+  site).
 - **F.2 — printk log buffer** (rust/kernel/printk): the real ring
   buffer (prb subset), loglevel filtering, console flush ordering;
   payload messages become printk() calls with real severities; M-B.27
