@@ -3611,23 +3611,71 @@
      BYTE-EXACT x4 (each vs its own golden), [14] 4/4, [1]-[13]
      unaffected; clippy 8-baseline zero new lints; workspace green.
      Design S25. Evidence docs/evidence/mb44f-rpc-pci-20261218/.
-     NEXT: **M-B.45-F = the initramfs/keyring/workingset cluster
-     (golden L285-L288: "Unpacking initramfs..." + "Freeing initrd
-     memory: 4K" (4K stable x4 - the ramdisk page count from the
-     zeropage ramdisk_start/end already modeled in the mb8 flows;
-     producers populate_rootfs rootfs_initcall + free_initrd - the
-     unpack itself is NOT implemented: ANNOUNCEMENT + a FUNCTIONAL
-     free-size leg; pin both slots from the mb39f table) +
-     "Initialise system trusted keyrings" (keyring_init -
-     announcement) + "workingset: timestamp_bits=56 (anon: 51)
-     max_order=19 bucket_order=0 (anon: 0)" - MEMORY-SIZE-VARIABLE:
-     max_order 16/17/19/20 across the four goldens = MAX_ORDER of
-     the zone model (mb9 data - derive the timestamp_bits/bucket
-     formulas from mm/workingset.c workingset_init + pin the
-     producer slot); the four lines are FOUR different producers -
-     pin each initcall slot and the 5s/6/6s/7 section split before
-     choosing the window end)** and the still-open L65/L67 gap
-     lines.**
+     **M-B.45-F (initramfs/keyring/workingset run) LANDED
+     2026-12-18**: golden L285-L288 (4 lines; the rootfs-level
+     initcall entry + the first two level-6 BASE producers, slots
+     pinned from the reference System.map; the workingset line
+     memory-size-variable - per-config golden). Line 1:
+     populate_rootfs (init/initramfs.c:802-808 rootfs_initcall) ->
+     unpack_initramfs (:734, BLK_DEV_RAM-off leg) "Unpacking
+     initramfs..." = ANNOUNCEMENT MODEL (cpio unpack OPEN). Line 2:
+     do_populate_rootfs -> free_initrd_mem - the x86 STRONG
+     override (arch/x86/mm/init.c:984-996) free_init_pages("initrd",
+     start, PAGE_ALIGN(end)) -> free_reserved_area -> memblock.c:
+     959 "Freeing initrd memory: 4K" = FUNCTIONAL over the LIVE
+     zeropage ramdisk extent (get_ramdisk_image/size setup.c:
+     296-317 - the 1697-byte fixture with PAGE_ALIGN'd end = 1 page
+     = 4K; BOOT_CONFIG off -> initrd_mem_end 0). Line 3:
+     system_trusted_keyring_init (certs/system_keyring.c:228) =
+     ANNOUNCEMENT MODEL (keyring subsystem OPEN). Line 4:
+     workingset_init (mm/workingset.c:792-841 module_init -> level
+     6) "workingset: timestamp_bits=56 (anon: 51) max_order=N
+     bucket_order=0 (anon: 0)" = FUNCTIONAL sizing: EVICTION_SHIFT
+     8 = (64-BITS_PER_XA_VALUE 63)+WORKINGSET_SHIFT 1+NODES_SHIFT 6
+     (CONFIG_NODES_SHIFT=6)+MEM_CGROUP_ID_SHIFT 0 (CONFIG_MEMCG
+     off) -> 56; +SWAP_COUNT_SHIFT 5 (SWP_TB_FLAGS_BITS) -> 51;
+     max_order = fls_long(totalram_pages()-1) over the
+     memblock_free_all free-range snapshot (memory-minus-reserved
+     PFN-aligned sums) + the freed initrd pages (adjust_managed_
+     page_count -> totalram_pages_add, page_alloc.c:6524-6529);
+     bucket_order[] 0. Sentinel B-45-1 (retain_initrd / keepinitrd
+     / initramfs_async= / noinitrd tokens, missing/zero ramdisk,
+     zero-whole-page extent, zero totalram; totalram snapshot
+     modeled from the CURRENT reserved state - fls bucket proven
+     identical at all four geometries). Checker NEW [15]; boot
+     matrix x8 (image ef416fa3) **20/20 DIFF-PASS**, window
+     BYTE-EXACT x4 (each vs its own golden; the 16/17/19/20
+     max_order legs derived LIVE), [15] 4/4, [1]-[14] unaffected;
+     clippy 8-baseline zero new lints; workspace 74/544 green.
+     Design S26. Evidence docs/evidence/mb45f-initramfs-workingset-20261218/.
+     NEXT: **M-B.46-F = the level-6 device-initcall cluster
+     (golden L289+: "NFS: Registering the id_resolver key type" +
+     "Key type id_resolver registered" + "Key type id_legacy
+     registered" (net/sunrpc auth_guid id_resolver key init -
+     announcement) + "nfs4filelayout_init/nfs4flexfilelayout_init
+     NFSv4 Layout Driver Registering..." (NFS client layout
+     announcements) + "9p: Installing v9fs 9p2000 file system
+     support" (fs init announce) + "Key type asymmetric registered"
+     + "Asymmetric key parser 'x509' registered" (asymmetric_keys
+     announce) + "Block layer SCSI generic (bsg) driver version 0.4
+     loaded (major 251)" (bsg init - the major number is a
+     register_blkdev allocation fact - derive it from the modeled
+     blk major-id model or pin it) + "io scheduler mq-deadline
+     registered" + "io scheduler kyber registered" (block elevator
+     registration announces) + "input: Power Button as
+     /devices/platform/LNXPWRBN:00/input/input0" + "ACPI: button:
+     Power Button [PWRF]" (acpi button driver over the modeled ACPI
+     namespace - FUNCTIONAL device-binding leg possible from the
+     MB36F_NS walk) + "Serial: 8250/16550 driver, 4 ports, IRQ
+     sharing enabled" + "00:03: ttyS0 I/O:0x3f8 (irq = 4, base_baud
+     = 115200) is a 16550A" (8250 driver over the known early-
+     console port + the ACPI COM2 device legs)); PIN every producer
+     slot from the frozen System.map (level-6 BASE section, the
+     mb39f decode) INCLUDING the entries with no golden output,
+     pin the level-6 to 6s SYNC and 7 boundaries before choosing
+     the window end, and keep the per-producer classification
+     (ANNOUNCEMENT vs FUNCTIONAL) explicit** and the still-open
+     L65/L67 gap lines.**
   Phase 3.2 (decision recorded).
 - **2026-12-18 — SOURCE-TREE ALIGNMENT MIGRATION (mandatory architectural
   correction, AGENTS.md "Source architecture (permanent)") — DONE, gates
@@ -3686,8 +3734,11 @@
   **M-B.44-F LANDED 2026-12-18**: golden L273-L284 byte-exact x4
   (per-config golden — the m256 resource-7 leg), matrix 20/20
   (image 8bac561c), checker [14], design S25, evidence
-  mb44f-rpc-pci-20261218. NEXT: M-B.45-F
-  (initramfs/keyring/workingset cluster, golden L285-L288; see
+  mb44f-rpc-pci-20261218. **M-B.45-F LANDED 2026-12-18**: golden
+  L285-L288 byte-exact x4 (per-config golden — the 16/17/19/20
+  max_order legs), matrix 20/20 (image ef416fa3), checker [15],
+  design S26, evidence mb45f-initramfs-workingset-20261218. NEXT:
+  M-B.46-F (level-6 device-initcall cluster, golden L289+; see
   NEXT note).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

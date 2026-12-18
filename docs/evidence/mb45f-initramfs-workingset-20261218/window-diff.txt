@@ -1,0 +1,11 @@
+M-B.45-F window (golden L285-L288; workingset max_order line memory-size-variable -> each boot vs its OWN golden) byte-diff, timestamps stripped
+flag-256 vs reference-m256: 4 lines vs golden 4 -> BYTE-EXACT
+flag-512 vs reference-m512: 4 lines vs golden 4 -> BYTE-EXACT
+flag-2048 vs reference-defconfig: 4 lines vs golden 4 -> BYTE-EXACT
+flag-4096 vs reference-m4096: 4 lines vs golden 4 -> BYTE-EXACT
+
+workingset lines (ours per config):
+  flag-256: workingset: timestamp_bits=56 (anon: 51) max_order=16 bucket_order=0 (anon: 0)
+  flag-512: workingset: timestamp_bits=56 (anon: 51) max_order=17 bucket_order=0 (anon: 0)
+  flag-2048: workingset: timestamp_bits=56 (anon: 51) max_order=19 bucket_order=0 (anon: 0)
+  flag-4096: workingset: timestamp_bits=56 (anon: 51) max_order=20 bucket_order=0 (anon: 0)

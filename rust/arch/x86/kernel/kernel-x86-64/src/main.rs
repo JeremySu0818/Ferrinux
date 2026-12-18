@@ -9773,6 +9773,205 @@ fn mb44f_rpc_pci_run(zp: usize) {
     });
 }
 
+// --- M-B.45-F: the initramfs/keyring/workingset run (golden L285-L288) --
+
+/// Boundary sentinel (B-45-1): any input outside the modeled run
+/// (a missing/zero ramdisk, a ramdisk extent covering no full page,
+/// the retain_initrd / keepinitrd / initramfs_async= / noinitrd
+/// cmdline switches, a zero totalram, or a free-range list that
+/// cannot yield the totalram snapshot).
+fn panic_model_initramfs_keyring_workingset() -> ! {
+    record(|co| {
+        co.bytes(
+            b"FERRINUX-PANIC-MODEL: initramfs/keyring/workingset run out of model",
+        );
+    });
+    halt_forever()
+}
+
+/// memblock_free_all (mm/memblock.c:2494-2504) base snapshot:
+/// free_low_memory_core_early() = the sum over the
+/// for_each_free_mem_range walk of the (memory minus reserved)
+/// free ranges of PFN_DOWN(end) - PFN_UP(start) (__free_memory_core
+/// page-alignment; memblock.c). totalram_pages_add(pages) freezes
+/// the figure there; the only boot-time grower before
+/// workingset_init is the initrd free (free_reserved_pages ->
+/// adjust_managed_page_count -> totalram_pages_add, page_alloc.c:
+/// 6524-6529), which the caller adds separately from the free-size
+/// leg. The model sums the CURRENT reserved-list state (the real
+/// figure is the memblock_free_all-time state); the drift is the
+/// initcall-time memblock allocations plus the recorded
+/// reservation-model undercount, bounded far inside every fls
+/// bucket at this VM family's four geometries (design §26).
+fn mb45f_totalram_base(memory: &memblock::RegionList, reserved: &memblock::RegionList) -> u64 {
+    let pfn_up = |a: u64| (a + 0xfff) >> 12; // PFN_UP
+    let pfn_down = |a: u64| a >> 12; // PFN_DOWN
+    let mut total = 0u64;
+    for m in memory.iter() {
+        let mut cur = m.base;
+        let end = m.end();
+        // The reserved list is sorted and non-overlapping (the
+        // memblock invariant the RegionList mirror maintains).
+        for r in reserved.iter() {
+            if r.end() <= cur {
+                continue;
+            }
+            if r.base >= end {
+                break;
+            }
+            if r.base > cur {
+                let seg_end = r.base.min(end);
+                if pfn_up(cur) < pfn_down(seg_end) {
+                    total += pfn_down(seg_end) - pfn_up(cur);
+                }
+            }
+            cur = cur.max(r.end());
+            if cur >= end {
+                break;
+            }
+        }
+        if cur < end && pfn_up(cur) < pfn_down(end) {
+            total += pfn_down(end) - pfn_up(cur);
+        }
+    }
+    total
+}
+
+/// The initramfs/keyring/workingset run (design §26): golden
+/// L285-L288, the rootfs-level initcall entry plus the first two
+/// level-6 BASE producers (slots pinned from the reference
+/// System.map: __initcall__kmod_initramfs__699_808_populate_rootfs
+/// rootfs @ffffffff837036b8, __initcall__kmod_system_keyring__
+/// 271_263_system_trusted_keyring_init6 @ffffffff83703780,
+/// __initcall__kmod_workingset__785_841_workingset_init6
+/// @ffffffff83703794). Line 1: populate_rootfs (init/initramfs.c:
+/// 802-808, rootfs_initcall) schedules do_populate_rootfs ->
+/// unpack_initramfs (:722-747): with CONFIG_BLK_DEV_RAM off the
+/// "Unpacking initramfs..." print (:734) — ANNOUNCEMENT MODEL (no
+/// cpio unpack / rootfs population; the initramfs subsystem is an
+/// OPEN obligation). Line 2: do_populate_rootfs (:750-781) ->
+/// free_initrd_mem(initrd_start, initrd_end) — the x86 STRONG
+/// override (arch/x86/mm/init.c:984-996):
+/// free_init_pages("initrd", start, PAGE_ALIGN(end)) (page-aligned
+/// both ends) -> free_reserved_area(.., "initrd") ->
+/// __free_reserved_area's whole-page count, printing "Freeing %s
+/// memory: %ldK" (mm/memblock.c:905-932, :959) — FUNCTIONAL over
+/// the live zeropage ramdisk extent (get_ramdisk_image/
+/// get_ramdisk_size, setup.c:296-317; initrd_start =
+/// ramdisk_image + PAGE_OFFSET, initrd_end = start + ramdisk_size,
+/// setup.c reserve_initrd :364-385 mapped-leg; CONFIG_BOOT_CONFIG
+/// off so initrd_mem_end stays 0, init/main.c:335 — no bootconfig
+/// restore). Line 3: system_trusted_keyring_init
+/// (certs/system_keyring.c:228 pr_notice) — ANNOUNCEMENT MODEL
+/// (no keyring subsystem). Line 4: workingset_init
+/// (mm/workingset.c:792-841, module_init -> level 6):
+/// timestamp_bits = BITS_PER_LONG - EVICTION_SHIFT with
+/// EVICTION_SHIFT = (BITS_PER_LONG - BITS_PER_XA_VALUE) +
+/// WORKINGSET_SHIFT + NODES_SHIFT + MEM_CGROUP_ID_SHIFT = 1 + 1 +
+/// 6 (CONFIG_NODES_SHIFT=6) + 0 (CONFIG_MEMCG off) = 8 -> 56;
+/// EVICTION_SHIFT_ANON = EVICTION_SHIFT + SWAP_COUNT_SHIFT,
+/// SWAP_COUNT_SHIFT = SWP_TB_FLAGS_BITS = min(5, 64 -
+/// SWP_TB_PFN_BITS) = 5 (mm/swap_table.h:71) -> 51; max_order =
+/// fls_long(totalram_pages() - 1) over the mb45f_totalram_base
+/// snapshot plus the initrd pages just freed (the
+/// MEMORY-SIZE-VARIABLE leg: 16/17/19/20 across the four
+/// goldens); bucket_order[] stay 0 (max_order never exceeds 56 /
+/// 51) — FUNCTIONAL sizing model (no shadow-entry refault
+/// machinery; the workingset subsystem is an OPEN obligation).
+fn mb45f_initramfs_keyring_workingset(
+    memory: &memblock::RegionList,
+    reserved: &memblock::RegionList,
+    zp: usize,
+) {
+    // B-45-1 cmdline gates: retain_initrd / keepinitrd skip the
+    // free entirely (initramfs.c:766-771 — sysfs export instead,
+    // no golden counterpart); initramfs_async= switches the
+    // populate work off the pinned async scheduling; noinitrd
+    // disables the initrd consumer path (do_mounts_initrd.c:23).
+    for tok in [
+        b"retain_initrd".as_slice(),
+        b"keepinitrd".as_slice(),
+        b"initramfs_async=".as_slice(),
+        b"noinitrd".as_slice(),
+    ] {
+        if cmdline_has(zp, tok) {
+            panic_model_initramfs_keyring_workingset();
+        }
+    }
+
+    // ---- line 1: populate_rootfs -> unpack_initramfs
+    // (ANNOUNCEMENT MODEL; the initrd presence itself is a model
+    // precondition — with initrd_start = 0 unpack_initramfs
+    // returns before the print and the whole run shape breaks).
+    let rd_img = unsafe { get_ramdisk_image(zp) };
+    let rd_size = unsafe { get_ramdisk_size(zp) };
+    if rd_img == 0 || rd_size == 0 {
+        panic_model_initramfs_keyring_workingset();
+    }
+    record(|co| {
+        co.bytes(b"Unpacking initramfs...");
+    });
+
+    // ---- line 2: free_initrd_mem(initrd_start, initrd_end) ->
+    // the x86 STRONG override (arch/x86/mm/init.c:984-996):
+    // free_init_pages("initrd", start, PAGE_ALIGN(end)) (both
+    // boundaries page-aligned in free_init_pages) ->
+    // free_reserved_area(.., "initrd") -> __free_reserved_area's
+    // whole-page count -> the memblock.c:959 print (the
+    // `if (pages && s)` guard). The ramdisk extent is the live
+    // zeropage geometry (the mb5c "RAMDISK:" line prints the same
+    // img..PAGE_ALIGN(img+size) pair byte-for-byte in every VM).
+    let begin_aligned = (rd_img >> 12) << 12; // round_down
+    let end_aligned = (rd_img + rd_size + 0xfff) & !0xfff; // PAGE_ALIGN
+    let initrd_pages = end_aligned.saturating_sub(begin_aligned) >> 12;
+    if initrd_pages == 0 {
+        // free_init_pages' zero-length leg prints nothing - the
+        // golden run has the line, so that is out of model.
+        panic_model_initramfs_keyring_workingset();
+    }
+    record(|co| {
+        co.bytes(b"Freeing initrd memory: ");
+        co.dec_width(initrd_pages << 2, 0); // K(pages)
+        co.bytes(b"K");
+    });
+
+    // ---- line 3: system_trusted_keyring_init (ANNOUNCEMENT
+    // MODEL — the keyring subsystem is an OPEN obligation).
+    record(|co| {
+        co.bytes(b"Initialise system trusted keyrings");
+    });
+
+    // ---- line 4: workingset_init sizing (FUNCTIONAL model over
+    // the pinned build constants + the memory model).
+    let base = mb45f_totalram_base(memory, reserved);
+    let totalram = base + initrd_pages; // page_alloc.c:6524-6529
+    if totalram == 0 {
+        panic_model_initramfs_keyring_workingset();
+    }
+    let max_order = 64u32 - (totalram - 1).leading_zeros(); // fls_long
+    // EVICTION_SHIFT = (BITS_PER_LONG - BITS_PER_XA_VALUE)(1) +
+    // WORKINGSET_SHIFT(1) + NODES_SHIFT(6, CONFIG_NODES_SHIFT=6) +
+    // MEM_CGROUP_ID_SHIFT(0, CONFIG_MEMCG off) = 8; +5 from
+    // SWAP_COUNT_SHIFT (SWP_TB_FLAGS_BITS = 5).
+    let timestamp_bits: u32 = 64 - (1 + 1 + 6);
+    let timestamp_bits_anon: u32 = timestamp_bits - 5;
+    let bucket_file = max_order.saturating_sub(timestamp_bits);
+    let bucket_anon = max_order.saturating_sub(timestamp_bits_anon);
+    record(|co| {
+        co.bytes(b"workingset: timestamp_bits=");
+        co.dec_width(timestamp_bits as u64, 0); // %d
+        co.bytes(b" (anon: ");
+        co.dec_width(timestamp_bits_anon as u64, 0); // %d
+        co.bytes(b") max_order=");
+        co.dec_width(max_order as u64, 0); // %d
+        co.bytes(b" bucket_order=");
+        co.dec_width(bucket_file as u64, 0); // %u
+        co.bytes(b" (anon: ");
+        co.dec_width(bucket_anon as u64, 0); // %d
+        co.byte(b')');
+    });
+}
+
 /// lib/string_helpers.c string_get_size(size, 1, STRING_UNITS_2)
 /// mirror (Napier's algorithm, :55-135): returns the formatted
 /// length into `buf` (e.g. "2.00 MiB"). blk_size == 1.
@@ -10925,6 +11124,15 @@ fn mb5c_memory_accounting(zp: usize) {
         // list as mb37f) and the pci_apply_final_quirks CLS line;
         // design boot-mid-window-slice.md §25).
         mb44f_rpc_pci_run(zp);
+
+        // --- M-B.45-F: the initramfs/keyring/workingset run (golden
+        // L285-L288 — the rootfs-level populate_rootfs unpack
+        // announcement + the FUNCTIONAL initrd free-size leg over
+        // the live zeropage ramdisk extent, the keyring
+        // announcement, and the FUNCTIONAL workingset sizing model
+        // over the memblock_free_all totalram snapshot plus the
+        // freed initrd pages; design boot-mid-window-slice.md §26).
+        mb45f_initramfs_keyring_workingset(memory, reserved, zp);
 
         // --- M-B.16b: the post-Memory: head cache window (design
         // §3.19): ptlock_cache_init + the pgtable/debug no-op records.

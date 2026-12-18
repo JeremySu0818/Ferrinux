@@ -1965,3 +1965,99 @@ lines): byte-identical on all four VMs (each vs its own golden —
 the m256 resource-7 leg exercised live), [1]-[13] unaffected.
 Gates: kernel clippy 8-warning baseline (zero new lints); workspace
 74 suites green (no crate changes this unit).
+
+## 26. M-B.45-F addendum — the initramfs/keyring/workingset run (golden L285-L288)
+
+### What the window is
+
+The 4-line run closing the level-5/5s section: the rootfs-level
+initcall entry plus the first two level-6 BASE producers (slots
+pinned from the reference initcall table:
+`__initcall__kmod_initramfs__699_808_populate_rootfsrootfs`
+@ffffffff837036b8, `__initcall__kmod_system_keyring__271_263_system
+_trusted_keyring_init6` @ffffffff83703780, `__initcall__kmod_work
+ingset__785_841_workingset_init6` @ffffffff83703794). Line 4 is
+memory-size-variable (max_order 16/17/19/20 across the four
+configs), so every boot is compared against its OWN golden:
+
+```
+Unpacking initramfs...                            unpack_initramfs (init/initramfs.c:734)
+Freeing initrd memory: 4K                         free_initrd_mem -> free_reserved_area("initrd") (arch/x86/mm/init.c:984, mm/memblock.c:959)
+Initialise system trusted keyrings                system_trusted_keyring_init (certs/system_keyring.c:228)
+workingset: timestamp_bits=56 (anon: 51) max_order=19 bucket_order=0 (anon: 0)   workingset_init (mm/workingset.c:820)
+```
+
+### Baseline chain
+
+populate_rootfs (init/initramfs.c:802-808, rootfs_initcall — the
+rootfs table sits between the level-5/5s section and the level-6
+BASE loop, matching the golden adjacency) async-schedules
+do_populate_rootfs (:750-781): unpack_initramfs (:722-747) prints
+"Unpacking initramfs..." (:734 — the CONFIG_BLK_DEV_RAM-off,
+CONFIG_INITRAMFS_FORCE-off leg) then unpacks the initrd;
+do_populate_rootfs frees the initrd via free_initrd_mem — the x86
+STRONG override (arch/x86/mm/init.c:984-996)
+`free_init_pages("initrd", start, PAGE_ALIGN(end))` — page-aligning
+BOTH boundaries — then free_reserved_area(.., "initrd") →
+__free_reserved_area whole-page count → pr_info("Freeing %s memory:
+%ldK") under `if (pages && s)` (mm/memblock.c:905-932, :959). The
+ramdisk geometry comes from get_ramdisk_image/get_ramdisk_size
+(setup.c:296-317; the live zeropage reads 0x7ffcf000/0x6a1-style
+unaligned-end extents — the PAGE_ALIGN'd end is exactly what makes
+the reference print 4K for the 1697-byte fixture; the mb5c
+"RAMDISK:" line prints the same img..PAGE_ALIGN(img+size) pair and
+is byte-identical to golden in all four VMs). CONFIG_BOOT_CONFIG is
+off so initrd_mem_end stays 0 (init/main.c:335) — no bootconfig
+restore. system_trusted_keyring_init (certs/system_keyring.c:228
+pr_notice, level 6). workingset_init (mm/workingset.c:792-841,
+module_init → level 6): timestamp_bits = BITS_PER_LONG −
+EVICTION_SHIFT with EVICTION_SHIFT = (BITS_PER_LONG −
+BITS_PER_XA_VALUE)(1) + WORKINGSET_SHIFT(1) + NODES_SHIFT(6,
+CONFIG_NODES_SHIFT=6) + MEM_CGROUP_ID_SHIFT(0, CONFIG_MEMCG off) =
+8 → 56; EVICTION_SHIFT_ANON = EVICTION_SHIFT + SWAP_COUNT_SHIFT
+(SWP_TB_FLAGS_BITS = min(5, 64 − SWP_TB_PFN_BITS) = 5,
+mm/swap_table.h:71) = 13 → 51; max_order = fls_long(totalram_pages()
+− 1); bucket_order[] stay 0 (max_order never exceeds 56/51).
+totalram_pages is frozen at memblock_free_all (mm/memblock.c:
+2494-2504 free_low_memory_core_early + totalram_pages_add); the
+only boot-time grower before workingset_init is the initrd free
+itself (free_reserved_pages → adjust_managed_page_count →
+totalram_pages_add, mm/page_alloc.c:6524-6529) — the model adds
+exactly those pages.
+
+### Classification & sentinels
+
+PARTIAL MODEL. FUNCTIONAL: the free-size leg (live zeropage
+ramdisk extent + the x86 PAGE_ALIGN/free_reserved_area page
+arithmetic) and the workingset sizing leg (fls_long over the
+memblock memory-minus-reserved free-range snapshot plus the freed
+initrd pages, with the pinned build constants — the 16/17/19/20
+legs prove the memory-size-variable derivation). ANNOUNCEMENT
+MODEL: "Unpacking initramfs..." (no cpio unpack / rootfs
+population — the initramfs subsystem is a binding OPEN obligation),
+"Initialise system trusted keyrings" (no keyring subsystem — OPEN)
+and the workingset line's machinery (no shadow-entry refault list —
+OPEN). Snapshot caveat: totalram is summed from the CURRENT modeled
+reserved list (the real figure is the memblock_free_all-time state;
+the drift — initcall-time memblock allocations plus the recorded
+reservation-model undercount — stays far inside every fls bucket at
+this VM family's geometries; e.g. the 2048 VM base 522603 vs the
+bucket bound 524288 with the golden reserved figure 19931 pages
+giving real totalram 504226 — the fls bucket 19 is identical).
+Sentinel **B-45-1**: the retain_initrd / keepinitrd (skip the free,
+sysfs leg instead), initramfs_async= (non-default scheduling) and
+noinitrd (do_mounts_initrd.c:23) cmdline tokens; a missing/zero
+ramdisk; a ramdisk extent spanning zero whole pages (the
+zero-length free_init_pages leg prints nothing — the run shape
+breaks); a zero totalram.
+
+### Verification
+
+First flag-boot window BYTE-EXACT vs golden L285-L288 (final image
+sha `ef416fa3…`, built once; smoke and matrix on the same image).
+Boot matrix ×8 → **20/20 DIFF-PASS**; check_rcu_window.py NEW [15]
+("Unpacking initramfs..." anchor → "workingset: timestamp_bits="
+anchor, 4 lines): byte-identical on all four VMs (each vs its own
+golden — the 16/17/19/20 max_order legs exercised live), [1]-[14]
+unaffected. Gates: kernel clippy 8-warning baseline (zero new
+lints); workspace 74 suites green (no crate changes this unit).

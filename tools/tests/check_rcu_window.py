@@ -862,6 +862,56 @@ def main():
                     log(f"[14] all {len(g14_window)} rpc/pci-run "
                         f"messages byte-identical")
 
+    # [15] the M-B.45-F initramfs/keyring/workingset run (design
+    # §26): golden from the "Unpacking initramfs..." line through
+    # the "workingset: timestamp_bits=" line (4 lines: the rootfs-
+    # level populate_rootfs unpack announcement, the initrd free-
+    # size line, the system-keyring announcement and the workingset
+    # sizing line — NOTE max_order is memory-size-variable
+    # (16/17/19/20 across the configs) so each boot is again
+    # compared against its OWN golden); the replacement side: same
+    # anchors (minus FERRINUX markers).
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        def unpack_start(g):
+            return [i for i, m in enumerate(g)
+                    if m.startswith(b"Unpacking initramfs...")]
+
+        g15 = unpack_start(golden)
+        r15 = unpack_start(repl)
+        g15e = [i for i, m in enumerate(golden)
+                if m.startswith(b"workingset: timestamp_bits=")]
+        r15e = [i for i, m in enumerate(repl)
+                if m.startswith(b"workingset: timestamp_bits=")]
+        if not g15 or not r15 or len(g15e) != 1 or len(r15e) != 1 \
+                or g15e[0] < g15[0] or r15e[0] < r15[0]:
+            fails.append(
+                f"[15] anchors: golden {g15[:1]}/{g15e[:1]}, "
+                f"replacement {r15[:1]}/{r15e[:1]}"
+            )
+        else:
+            g15_window = golden[g15[0]:g15e[0] + 1]
+            r15_window = [
+                m for m in repl[r15[0]:r15e[0] + 1]
+                if not m.startswith(b"FERRINUX")
+            ]
+            if len(r15_window) != len(g15_window):
+                fails.append(
+                    f"[15] replacement window {len(r15_window)} lines, "
+                    f"golden {len(g15_window)}"
+                )
+            else:
+                mism15 = 0
+                for i in range(len(g15_window)):
+                    if g15_window[i] != r15_window[i]:
+                        mism15 += 1
+                        fails.append(
+                            f"[15] line {i}: golden {g15_window[i]!r} "
+                            f"!= replacement {r15_window[i]!r}"
+                        )
+                if mism15 == 0:
+                    log(f"[15] all {len(g15_window)} initramfs/"
+                        f"keyring/workingset messages byte-identical")
+
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"
     for f_ in fails:
         log("FAIL " + f_)
