@@ -679,6 +679,44 @@ fn panic_model_cs_registry(what: &'static [u8], detail: u64) -> ! {
     halt_forever()
 }
 
+// F.6b: the TSC era's tsc.c file-statics (cpu_khz, tsc_khz, lpj_fine,
+// the check_system_tsc_reliable outputs) + the era-1 CPUID identity
+// the later eras re-read (vendor/hypervisor/level — recorded per the
+// M-B.30 pattern of caching the live identity at its first read).
+// All-zero const init → .bss (the M-B.12d footprint precedent); the
+// era functions are the only accessors (the MB5A SAFETY pattern).
+struct F6bTscState {
+    /// era-1 ran and `determine_cpu_tsc_frequencies` succeeded
+    /// (tsc_khz != 0) — by construction true whenever the later
+    /// eras run (their failure legs sentinel at era-1).
+    early_ok: bool,
+    /// vendor == GenuineIntel (native_calibrate_tsc / cpu_khz_from_
+    /// cpuid / unsynchronized_tsc / detect_art vendor legs).
+    is_intel: bool,
+    /// X86_FEATURE_HYPERVISOR (CPUID 1.ECX[31]) — the detect_art
+    /// VM gate.
+    has_hypervisor: bool,
+    /// CPUID 0.EAX (the 0x15/0x16 leaf gates).
+    cpuid_level: u32,
+    cpu_khz: u64,
+    tsc_khz: u64,
+    lpj_fine: u64,
+    /// the tsc_early MUST_VERIFY-clear condition
+    /// (quad || reliable).
+    must_verify_off: bool,
+}
+
+static mut F6B_TSC: F6bTscState = F6bTscState {
+    early_ok: false,
+    is_intel: false,
+    has_hypervisor: false,
+    cpuid_level: 0,
+    cpu_khz: 0,
+    tsc_khz: 0,
+    lpj_fine: 0,
+    must_verify_off: false,
+};
+
 // M-B.23a: the shrinker window's state — the mm/shrinker.c
 // `shrinker_list` head + the vmap-node shrinker object (the shrinker
 // crate's VALUE model: the C object's state in typed fields, the list
@@ -4272,6 +4310,414 @@ fn mb29_apic_hpet_window(zp: usize) {
     }
 }
 
+// ===========================================================================
+// F.6b: the TSC eras — rust/arch/x86/kernel/tsc (arch/x86/kernel/tsc.c +
+// tsc_msr.c mirror). Three golden positions, all on the frozen C call
+// graph (the crate's module header carries the line-pinned derivation):
+//
+//   era 1  tsc_early_init (tsc.c:1503-1516), called DIRECTLY from
+//          setup_arch (setup.c:1021 — after dmi_setup, before
+//          trim_bios_range): golden L31-32 ("tsc: Fast TSC calibration
+//          using PIT" + "tsc: Detected %lu.%03lu MHz processor").
+//          Payload position: immediately before the mb9 first
+//          last_pfn print (the DMI prints are an uncovered golden
+//          gap; the e820-table→last_pfn gap placement matches the
+//          golden relative order).
+//   era 2  tsc_init (tsc.c:1518-1561) — NOT the older kernels'
+//          device_initcall: in this baseline x86_late_time_init
+//          (arch/x86/kernel/time.c:67-87, the late_time_init hook
+//          init/main.c:1166) calls it right after timer_init +
+//          intr_mode_init, i.e. INSIDE the mb29 window's own era —
+//          the golden stream (..TIMER 0.227 < tsc-early 0.232 <
+//          iTLB 0.236) confirms it. Payload position: after the
+//          mb29 window: the framework registration renders golden
+//          L127 with the LIVE PIT-calibrated frequency (the
+//          max_cycles/max_idle_ns bytes are host-frequency bound —
+//          the tsc-crate host test re-earns the golden-host
+//          constants byte-exact; the boot gate is structural).
+//   era 3  calibrate_delay (init/calibrate.c:278-322), start_kernel's
+//          call right after late_time_init (init/main.c:1168-1169):
+//          the lpj_fine "skipped" leg → golden L128.
+//
+// The golden era is the qemu64 (AuthenticAMD) VM family: BOTH Intel
+// CPUID calibrators return 0 (vendor gate), the tsc_msr.c Atom table
+// never matches, and the LIVE quick PIT calibration produces the
+// frequency — the golden's own L31 "Fast TSC calibration using PIT"
+// is the proof this leg succeeds there. Silent internal legs
+// (recorded, no observables here): tsc_enable_sched_clock's
+// sched_clock/cyc2ns state and use_tsc_delay (F.6d timestamp-era
+// consumers), the x86_platform.calibrate_cpu switch,
+// cyc2ns_init_secondary_cpus, enable_sched_clock_irqtime, the
+// loops_per_jiffy global, and the is_early_uv_system /
+// snp_secure_tsc_init legs (UV hub MMIO / SEV-SNP CC state — never
+// on this VM family). All divergence legs sentinel B-F6B-1.
+// ===========================================================================
+
+/// The quick PIT calibration's port/TSC provider (the C inb/outb/
+/// get_cycles over the payload port-I/O asm; the C `local_irq_save`
+/// context is inherent — the payload runs early-boot interrupts-off).
+struct F6bPitIo;
+
+impl tsc::PitAccess for F6bPitIo {
+    fn inb(&mut self, port: u16) -> u8 {
+        unsafe { inb_masked(port) }
+    }
+    fn outb(&mut self, port: u16, val: u8) {
+        unsafe { outb(port, val) }
+    }
+    fn tsc(&mut self) -> u64 {
+        unsafe { rdtsc() }
+    }
+}
+
+/// B-F6B-1 boundary sentinel: a TSC-era input or outcome outside the
+/// modeled golden-era chain. Legs: `tsc_early_khz=`/`tsc=`/`lpj=`
+/// (the early_param + watchdog/forced-freq + preset_lpj legs), a
+/// non-Intel/AMD vendor, a missing TSC feature (the era would print
+/// nothing — the golden has the lines; platform drift, the B-30-1
+/// precedent), the Intel CPUID 0x15/0x16 calibrator legs, an
+/// Atom-table VFM match (the RDMSR legs), a failing quick PIT, a
+/// `cpu_khz != tsc_khz` divergence (the frozen C's second
+/// `Detected … MHz TSC` print carries NO trailing newline
+/// — tsc.c:1476-1479 — a stream shape no golden shows), the
+/// unsynchronized-TSC leg (mark_tsc_unstable + NO tsc-early
+/// registration), a nonzero TSC_ADJUST bootval (the adjusted-TSC
+/// bookkeeping feeding the F.6c sync era), and a detect_art-
+/// forceable configuration (the ART capability leg).
+fn panic_model_tsc_era(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: tsc era ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// Zero-padded decimal (`%0*lu`; `ConsoleOut::dec_width` is the
+/// `%*lu` space-padding twin).
+fn dec_pad0(co: &mut ConsoleOut, v: u64, width: usize) {
+    let mut n = 1usize;
+    let mut x = v / 10;
+    while x != 0 {
+        n += 1;
+        x /= 10;
+    }
+    for _ in n..width {
+        co.byte(b'0');
+    }
+    co.dec_width(v, 0);
+}
+
+/// Era 1 — `tsc_early_init` (see the section header).
+fn f6b_tsc_early_era(zp: usize) {
+    // --- Out-of-model command-line legs (B-F6B-1).
+    for (i, tok) in [b"tsc_early_khz=".as_slice(), b"tsc=", b"lpj="]
+        .iter()
+        .enumerate()
+    {
+        if cmdline_has(zp, tok) {
+            panic_model_tsc_era(b"cmdline", i as u64);
+        }
+    }
+    // --- The LIVE CPUID identity (the era's calibration leg
+    // selection is 100% CPUID-driven; the M-B.30 runtime-identity
+    // pattern).
+    let (level, vebx, vecx, redx) = cpuid_leaf(0);
+    let mut vendor = [0u8; 12];
+    vendor[0..4].copy_from_slice(&vebx.to_le_bytes());
+    vendor[4..8].copy_from_slice(&redx.to_le_bytes());
+    vendor[8..12].copy_from_slice(&vecx.to_le_bytes());
+    let is_intel = vendor == *b"GenuineIntel";
+    let is_amd = vendor == *b"AuthenticAMD";
+    if !is_intel && !is_amd {
+        panic_model_tsc_era(b"vendor", 0);
+    }
+    let (a1, _b1, c1, d1) = cpuid_leaf(1);
+    // X86_FEATURE_TSC (0*32+4 = CPUID 1.EDX[4]) — the tsc_early_init
+    // gate (:1505-1506).
+    if d1 & tsc::FEAT_TSC == 0 {
+        panic_model_tsc_era(b"no-tsc", d1 as u64);
+    }
+    // X86_FEATURE_HYPERVISOR (4*32+31 = CPUID 1.ECX[31]) — the
+    // detect_art VM gate (era 2).
+    let has_hypervisor = c1 & (1 << 31) != 0;
+    // The family/model decode (the early_cpu_init leg of
+    // cpu/common.c) → VFM (cpu_device_id.h: vendor<<16 | family<<8 |
+    // model with X86_VENDOR_INTEL 0 / X86_VENDOR_AMD 1).
+    let fam0 = a1 & 0xf;
+    let mut model = (a1 >> 4) & 0xf;
+    let (ext_model, ext_fam) = if fam0 == 0xf {
+        (((a1 >> 12) & 0xf), ((a1 >> 20) & 0xff))
+    } else {
+        (0, 0)
+    };
+    let family = fam0 + ext_fam;
+    if family == 6 || family == 0xf {
+        model += ext_model << 4;
+    }
+    let vfm = ((is_amd as u32) << 16) | (family << 8) | model;
+    // --- cpu_khz = native_calibrate_cpu_early (:899-911) LIVE: the
+    // leaf-0x16 leg (Intel-only), the tsc_msr.c VFM table (checked
+    // BEFORE any RDMSR, tsc_msr.c:165-168), then the quick PIT.
+    let l16 = if level >= tsc::CPUID_LEAF_FREQ {
+        cpuid_leaf(tsc::CPUID_LEAF_FREQ).0
+    } else {
+        0
+    };
+    if tsc::cpu_khz_from_cpuid(is_intel, level, l16) != 0 {
+        panic_model_tsc_era(b"leaf16-leg", 1);
+    }
+    if tsc::tsc_msr_vfm_match(vfm) {
+        panic_model_tsc_era(b"msr-leg", vfm as u64);
+    }
+    // The leaf-0x15 inputs are pre-read here too (a side-effect-free
+    // CPUID read; the C evaluates calibrate_tsc AFTER the PIT — the
+    // pre-read only feeds this sentinel, never a print order).
+    let (l15a, l15b, l15c) = if level >= tsc::CPUID_LEAF_TSC {
+        let (a, b, c, _) = cpuid_subleaf(tsc::CPUID_LEAF_TSC, 0);
+        (a, b, c)
+    } else {
+        (0, 0, 0)
+    };
+    let khz15 = tsc::native_calibrate_tsc(
+        is_intel,
+        level,
+        l15a,
+        l15b,
+        l15c,
+        l16,
+        vfm == tsc::VFM_INTEL_ATOM_GOLDMONT_D,
+    );
+    if khz15 != 0 {
+        panic_model_tsc_era(b"leaf15-leg", khz15);
+    }
+    // The quick PIT calibration LIVE (tsc.c:556-647 over the real
+    // QEMU PIT channel 2 + the TSC — the golden-era producer).
+    let cpu_khz = match tsc::quick_pit_calibrate(&mut F6bPitIo) {
+        tsc::QuickPit::Calibrated(khz) => {
+            // pr_info "Fast TSC calibration using PIT" (:644).
+            record(|co| co.bytes(b"tsc: Fast TSC calibration using PIT"));
+            khz
+        }
+        tsc::QuickPit::Failed => {
+            // The C would pr_info "Fast TSC calibration failed"
+            // (:625) and the era would fall to the silent
+            // tsc_khz==0 chain — the golden's L31/L32 absent:
+            // platform drift (the fail print stays unrendered).
+            panic_model_tsc_era(b"pit-fail", 0);
+        }
+    };
+    // --- tsc_khz = x86_platform.calibrate_tsc() (the gated-0 leg)
+    // + the determine sanity block (tsc crate).
+    let (cpu_khz, tsc_khz) =
+        match tsc::determine_cpu_tsc_frequencies(cpu_khz, 0, 0) {
+            Some(v) => v,
+            None => panic_model_tsc_era(b"khz-none", 0),
+        };
+    if cpu_khz != tsc_khz {
+        // The second-line leg (see the sentinel header).
+        panic_model_tsc_era(b"cpu-ne-tsc", cpu_khz ^ tsc_khz);
+    }
+    record(|co| {
+        co.bytes(b"tsc: Detected "); // pr_fmt KBUILD_MODNAME (:2)
+        co.dec_width(cpu_khz / tsc::KHZ, 0); // %lu
+        co.byte(b'.');
+        dec_pad0(co, cpu_khz % tsc::KHZ, 3); // %03lu
+        co.bytes(b" MHz processor");
+    });
+    // --- tsc_enable_sched_clock (:1491-1501): the
+    // loops_per_jiffy/cyc2ns/__use_tsc internal legs (see the
+    // section header) + tsc_store_and_check_tsc_adjust LIVE
+    // (tsc_sync.c:157-180): silent without TSC_ADJUST (:162-164);
+    // with the capability, the RDMSR 0x3B bootval — a nonzero value
+    // is the adjusted-TSC bookkeeping feeding the F.6c sync era
+    // (this era prints nothing either way; the sentinel is the
+    // honest out-of-model detector).
+    let ebx7 = cpuid_subleaf(7, 0).1;
+    if ebx7 & tsc::FEAT_TSC_ADJUST != 0 {
+        let bootval = unsafe { rdmsr_leg(0x3b) }; // MSR_IA32_TSC_ADJUST
+        if bootval != 0 {
+            panic_model_tsc_era(b"tsc-adjust", bootval);
+        }
+    }
+    unsafe {
+        let st = &mut *core::ptr::addr_of_mut!(F6B_TSC);
+        st.early_ok = true;
+        st.is_intel = is_intel;
+        st.has_hypervisor = has_hypervisor;
+        st.cpuid_level = level;
+        st.cpu_khz = cpu_khz;
+        st.tsc_khz = tsc_khz;
+        st.lpj_fine = tsc::get_loops_per_jiffy(tsc_khz);
+    }
+}
+
+/// Era 2 — `tsc_init` (see the section header).
+fn f6b_tsc_init_era() {
+    // --- The tsc.c:1520 TSC gate and the :1536 !tsc_khz RETRY leg
+    // (pit_hpet_ptimer_calibrate_cpu): era-1's sentinels make both
+    // unreachable (early_ok by construction — the gate is a
+    // construction assertion, not a live leg).
+    let (tsc_khz, is_intel) = {
+        let st = unsafe { &*core::ptr::addr_of!(F6B_TSC) };
+        if !st.early_ok || st.tsc_khz == 0 || st.cpu_khz != st.tsc_khz {
+            panic_model_tsc_era(b"era2-no-early", 0);
+        }
+        (st.tsc_khz, st.is_intel)
+    };
+    // (The x86_platform.calibrate_cpu switch,
+    // cyc2ns_init_secondary_cpus and enable_sched_clock_irqtime are
+    // the recorded internal legs.) lpj_fine: derived at era 1
+    // (get_loops_per_jiffy — :1550 runs the same expression).
+    // --- check_system_tsc_reliable (:1218-1248) over the LIVE
+    // feature words.
+    let ext_max = cpuid_leaf(0x8000_0000).0;
+    let edx87 = if ext_max >= 0x8000_0007 {
+        cpuid_leaf(0x8000_0007).3
+    } else {
+        0
+    };
+    let ebx7 = cpuid_subleaf(7, 0).1;
+    // topology_max_packages() = 1: the golden VM family is a single
+    // QEMU package (the smp=4 vCPUs are cores of one package —
+    // recorded pin; a multi-package box would need the leaf-0x1F/
+    // legacy topology walk, out of model here).
+    let rel = tsc::check_system_tsc_reliable(edx87, ebx7, 1);
+    // unsynchronized_tsc (:1254-1282; the apic_is_clustered_box leg:
+    // the Summit extended-mode APIC check — never on q35, recorded
+    // false). tsc_unstable: every setter leg sentinel'd upstream.
+    if tsc::unsynchronized_tsc(
+        true,
+        false,
+        edx87,
+        rel.clocksource_reliable,
+        is_intel,
+        1,
+    ) {
+        // mark_tsc_unstable("TSCs unsynchronized") + return — the
+        // tsc-early registration (golden L127) would be ABSENT.
+        panic_model_tsc_era(b"unsync", edx87 as u64);
+    }
+    // tsc_watchdog: the tsc= leg is sentinel'd (AUTO);
+    // tsc_disable_clocksource_watchdog (:1210-1216, tsc_watchdog !=
+    // ON) runs from the quad (:1247) or the :1556-1558 reliable
+    // leg → the tsc-early MUST_VERIFY-clear condition.
+    let must_verify_off = rel.watchdog_disabled || rel.clocksource_reliable;
+    // --- clocksource_register_khz(&clocksource_tsc_early, tsc_khz)
+    // (:1559; include/linux/clocksource.h:281-284 → scale 1000,
+    // freq = khz): the REAL F.6a framework transition — the freq
+    // path derives mult/shift/maxadj (exercising the mask64 sec-600
+    // clamp + the clocks_calc_max_nsecs overflow-bound leg), the
+    // enqueue places tsc-early at the list head (299), the
+    // enqueue_watchdog MUST_VERIFY leg joins the wd_list + starts
+    // the watchdog (running), select stays SILENT (pre-
+    // finished_booting — the find_best gate), suspend_select skips
+    // (no SUSPEND_NONSTOP). The Registration event renders golden
+    // L127 (live values; see the section header for the byte-
+    // exactness contract).
+    let cs = tsc::clocksource_tsc_early(must_verify_off);
+    let mut cs_ev = clocksource::framework::CsEvents::default();
+    let cs_reg = unsafe { &mut *core::ptr::addr_of_mut!(F6A_CS_REGISTRY) };
+    cs_reg.register(cs, 1000, tsc_khz as u32, &mut cs_ev);
+    // The boot verification pass (silent on success): the event
+    // shape + the REAL registry state (the golden-era must_verify
+    // variant is the watchdog-member one; the must_verify_off
+    // variant promotes tsc-early itself to watchdog 299).
+    {
+        use clocksource::framework::{
+            CsEvent, CLOCK_SOURCE_MUST_VERIFY, CLOCK_SOURCE_VALID_FOR_HRES,
+        };
+        let ev_ok = cs_ev.iter().count() == 1
+            && matches!(
+                cs_ev.iter().next(),
+                Some(CsEvent::Registration {
+                    name,
+                    mask: 0xffff_ffff_ffff_ffff,
+                    ..
+                }) if name.as_bytes() == b"tsc-early"
+            );
+        let flags = cs_reg.slot_flags_of(b"tsc-early");
+        let slot_ok = cs_reg.slot_view(b"tsc-early").is_some_and(|c| {
+            c.freq_khz == tsc_khz
+                && c.mult != 0
+                && c.maxadj != 0
+                && c.max_idle_ns > 0
+                && c.max_cycles > 0
+                && c.max_cycles <= c.mask
+        });
+        let mv = if must_verify_off { 0 } else { CLOCK_SOURCE_MUST_VERIFY };
+        if !ev_ok
+            || !slot_ok
+            || flags & CLOCK_SOURCE_MUST_VERIFY != mv
+            || (flags & CLOCK_SOURCE_VALID_FOR_HRES != 0) != must_verify_off
+            || cs_reg.list_len() != 4
+            || cs_reg.wd_list_len() != if must_verify_off { 0 } else { 1 }
+            || cs_reg.watchdog_running() != !must_verify_off
+            || cs_reg.watchdog_rating()
+                != Some(if must_verify_off { 299 } else { 250 })
+            || cs_reg.suspend_rating().is_some()
+            || cs_reg.current_csname().is_some()
+            || cs_reg.finished_booting()
+        {
+            panic_model_cs_registry(
+                b"state@tsc-early",
+                cs_reg.list_len() as u64,
+            );
+        }
+    }
+    for ev in cs_ev.iter() {
+        let ev = *ev;
+        record(move |co| render_cs_event(co, &ev));
+    }
+    // --- detect_art (:1067-1095): silent returns on cpuid_level <
+    // 0x15, the HYPERVISOR bit (set on every QEMU — always the
+    // return here), !NONSTOP_TSC or !TSC_ADJUST; a configuration
+    // passing all gates would force X86_FEATURE_ART (an RDMSR + the
+    // F.6c hpet-clockevents consumer) — out of model.
+    {
+        let st = unsafe { &*core::ptr::addr_of!(F6B_TSC) };
+        if st.cpuid_level >= tsc::CPUID_LEAF_TSC
+            && !st.has_hypervisor
+            && edx87 & tsc::FEAT_NONSTOP_TSC != 0
+            && ebx7 & tsc::FEAT_TSC_ADJUST != 0
+        {
+            panic_model_tsc_era(b"art-leg", 0);
+        }
+    }
+    unsafe {
+        let st = &mut *core::ptr::addr_of_mut!(F6B_TSC);
+        st.must_verify_off = must_verify_off;
+    }
+}
+
+/// Era 3 — `calibrate_delay` (init/calibrate.c:278-322), start_kernel
+/// calls it right after late_time_init (init/main.c:1168-1169) —
+/// golden L128. The boot CPU's first call: per_cpu
+/// cpu_loops_per_jiffy UNSET, preset_lpj sentinel'd (lpj=), so the
+/// `(!printed && lpj_fine)` leg runs; calibrate_delay_direct/converge
+/// stay unreachable while lpj_fine != 0.
+fn f6b_calibrate_delay_era() {
+    let lpj = unsafe { (*core::ptr::addr_of!(F6B_TSC)).lpj_fine };
+    if lpj == 0 {
+        panic_model_tsc_era(b"lpj-fine-zero", 0);
+    }
+    let (bogo, frac) = tsc::bogo_split(lpj); // %lu.%02lu (:313-315)
+    record(|co| {
+        co.bytes(
+            b"Calibrating delay loop (skipped), value calculated using timer frequency.. ",
+        );
+        co.dec_width(bogo, 0);
+        co.byte(b'.');
+        dec_pad0(co, frac, 2);
+        co.bytes(b" BogoMIPS (lpj=");
+        co.dec_width(lpj, 0);
+        co.byte(b')');
+    });
+    // loops_per_jiffy = lpj (the global delay-loop state; the
+    // udelay/ndelay consumers are the F.7 era — recorded internal).
+}
+
 /// CPUID leaf query — the payload mirror of the kernel's
 /// `native_cpuid` (arch/x86/include/asm/cpuid/api.h:26, raw asm):
 /// the CPU-interface instruction itself, architecture-mandated.
@@ -4303,6 +4749,63 @@ fn cpuid_leaf(index: u32) -> (u32, u32, u32, u32) {
         );
     }
     (a, b64 as u32, c, d)
+}
+
+/// CPUID leaf query WITH an ECX sub-leaf input — the payload mirror
+/// of `native_cpuid(index, subleaf, ...)` (cpuid/api.h): the
+/// `cpuid_leaf` above leaves ECX undefined at entry (fine for the
+/// ECX-invariant leaves); the F.6b leaf 0x15 and leaf 7 legs require
+/// the explicit sub-leaf 0. Same xchg-rbx pattern (see cpuid_leaf).
+fn cpuid_subleaf(index: u32, subleaf: u32) -> (u32, u32, u32, u32) {
+    let a: u32;
+    let c: u32;
+    let d: u32;
+    let b64: u64;
+    unsafe {
+        asm!(
+            "xchg {0}, rbx",
+            "cpuid",
+            "xchg {0}, rbx",
+            inout(reg) 0u64 => b64,
+            inlateout("eax") index => a,
+            inlateout("ecx") subleaf => c,
+            lateout("edx") d,
+        );
+    }
+    (a, b64 as u32, c, d)
+}
+
+/// `rdtsc` (asm/tsc.h) — the raw time-counter read of the quick PIT
+/// calibration and the tsc clocksource. No `nomem`: the conservative
+/// memory-clobber model keeps it ordered against the port-I/O asm
+/// (the C relies on the same inb-serialization ordering).
+unsafe fn rdtsc() -> u64 {
+    let lo: u32;
+    let hi: u32;
+    asm!(
+        "rdtsc",
+        lateout("eax") lo,
+        lateout("edx") hi,
+        options(nostack),
+    );
+    ((hi as u64) << 32) | lo as u64
+}
+
+/// `rdmsr` (asm/msr.h) — used ONLY behind a CPUID capability gate
+/// (the F.6b TSC_ADJUST leg: MSR 0x3B is emulated wherever
+/// CPUID 7.0.EBX[1] is set; a GP here is a platform lie → the QEMU
+/// triple-fault timeout is the honest failure signal).
+unsafe fn rdmsr_leg(msr: u32) -> u64 {
+    let lo: u32;
+    let hi: u32;
+    asm!(
+        "rdmsr",
+        in("ecx") msr,
+        lateout("eax") lo,
+        lateout("edx") hi,
+        options(nostack),
+    );
+    ((hi as u64) << 32) | lo as u64
 }
 
 /// M-B.30 boundary sentinel (design §11 B-30-1 — the runtime CPUID
@@ -8422,48 +8925,70 @@ fn mb41f_hpet_cluster_window(zp: usize) {
     }
 
     // --- L258: clocksource_done_booting -> clocksource_select().
-    // Ratings from the frozen tree (see the header); the registration
-    // set at this point is exactly the four lines already in the
-    // covered prefix (L80/L115/L119/L122), so tsc-early (299) wins.
-    const CS_RATINGS: [(&[u8], u32); 4] = [
-        (b"jiffies", 1),
-        (b"refined-jiffies", 2),
-        (b"hpet", 250),
-        (b"tsc-early", 299),
-    ];
-    let mut best = CS_RATINGS[0];
-    for cs in CS_RATINGS[1..].iter() {
-        if cs.1 > best.1 {
-            best = *cs;
-        }
-    }
-    record(|co| {
-        co.bytes(b"clocksource: Switched to clocksource ");
-        co.bytes(best.0);
-    });
-
-    // F.6a: the registry state at this window's position (silent
-    // gates) — the three real registrations above (refined/jiffies at
-    // their windows, hpet here) must sit in the registry with the
-    // frozen order and watchdog state. NOTE (tracked, docs/inventory/
-    // 08 F.6): this Switched-to print is still the M-B.41f ratings
-    // model — the clocksource_done_booting()-driven select cannot
-    // produce it until the tsc-early registration (its 299 rating)
-    // lands with the F.6b TSC era (tsc_early_init needs the live TSC
-    // frequency); the list head among the REGISTERED sources is hpet
-    // (250), asserted below.
+    // F.6b: the REAL framework transition (migrating this print
+    // from the M-B.41f ratings model — the docs/inventory/08
+    // functional obligation, re-earned from the functional path
+    // now that the tsc-early registration (era 2) lands the 299
+    // rating). clocksource_done_booting (kernel/time/clocksource.c:
+    // 1187-1200): curr_clocksource = clocksource_default_clock() —
+    // jiffies' lazy one-shot already registered (the mb24 window),
+    // so this is the slot lookup with NO print; finished_booting =
+    // true; then the FIRST real __clocksource_select(false):
+    // find_best = the list head tsc-early (299, enabled) != curr
+    // (jiffies) -> exactly one SwitchedTo event; the watchdog
+    // state is unchanged (wd_list non-empty precludes the stop
+    // leg when must_verify holds; the must_verify_off variant has
+    // an empty wd_list AND watchdog_running false, so its stop leg
+    // no-ops too).
+    let must_verify_off =
+        unsafe { (*core::ptr::addr_of!(F6B_TSC)).must_verify_off };
     {
         let reg = unsafe { &*core::ptr::addr_of!(F6A_CS_REGISTRY) };
-        if reg.list_len() != 3
-            || reg.watchdog_rating() != Some(250)
-            || reg.wd_list_len() != 0
-            || reg.watchdog_running()
+        // The state era 2 left (same conditional as the era-2 gate:
+        // the golden-era must_verify variant, or a must_verify_off
+        // machine's self-watchdog variant).
+        if reg.list_len() != 4
+            || reg.watchdog_rating()
+                != Some(if must_verify_off { 299 } else { 250 })
+            || reg.wd_list_len() != if must_verify_off { 0 } else { 1 }
+            || reg.watchdog_running() != !must_verify_off
             || reg.current_csname().is_some()
             || reg.suspend_rating().is_some()
             || reg.finished_booting()
         {
-            panic_model_cs_registry(b"state@mb41f", reg.list_len() as u64);
+            panic_model_cs_registry(b"pre@mb41f", reg.list_len() as u64);
         }
+    }
+    let mut db_ev = clocksource::framework::CsEvents::default();
+    unsafe {
+        (*core::ptr::addr_of_mut!(F6A_CS_REGISTRY))
+            .done_booting(clocksource::jiffies::clocksource_jiffies(), &mut db_ev);
+    }
+    {
+        let reg = unsafe { &*core::ptr::addr_of!(F6A_CS_REGISTRY) };
+        if db_ev.iter().count() != 1
+            || !matches!(
+                db_ev.iter().next(),
+                Some(clocksource::framework::CsEvent::SwitchedTo { name })
+                    if name.as_bytes() == b"tsc-early"
+            )
+            || !reg.finished_booting()
+            || reg
+                .current_csname()
+                .is_none_or(|n| n.as_bytes() != b"tsc-early")
+            || reg.watchdog_rating()
+                != Some(if must_verify_off { 299 } else { 250 })
+            || reg.suspend_rating().is_some()
+        {
+            panic_model_cs_registry(
+                b"post@mb41f",
+                db_ev.iter().count() as u64,
+            );
+        }
+    }
+    for ev in db_ev.iter() {
+        let ev = *ev;
+        record(move |co| render_cs_event(co, &ev));
     }
 
     // The acpi_parse_hpet printout (arch/x86/kernel/acpi/boot.c:938,
@@ -9762,10 +10287,10 @@ fn mb42f_pnp_resource_window(zp: usize) {
     // NO-change (acpi_pm 200 < watchdog hpet 250) + the
     // __clocksource_suspend_select NONSTOP-skip (acpi_pm has
     // suspend/resume but NOT SUSPEND_NONSTOP — the pr_warn leg stays
-    // unreachable) + the select NO-switch (best tsc-early-era model
-    // aside, the registry head hpet 250 > 200 keeps curr
-    // consistent — pre-finished the select is silent anyway); the
-    // Registration event renders the line (replacing the M-B.42
+    // unreachable) + the select NO-switch (F.6b: curr is the REAL
+    // tsc-early (299) from M-B.41-F's done_booting, still the list
+    // head over the 200-rating acpi_pm — find_best == curr, silent);
+    // the Registration event renders the line (replacing the M-B.42
     // compute-only model).
     let mut cs_ev = clocksource::framework::CsEvents::default();
     let cs_reg = unsafe { &mut *core::ptr::addr_of_mut!(F6A_CS_REGISTRY) };
@@ -9788,8 +10313,23 @@ fn mb42f_pnp_resource_window(zp: usize) {
         || cs_reg.slot_view(b"acpi_pm").is_none_or(|c| {
             c.mult != 2_343_484_437 || c.shift != 23 || c.maxadj != 257_783_288
         })
-        || cs_reg.list_len() != 4
-        || cs_reg.watchdog_rating() != Some(250)
+        // F.6b: the post-done_booting registry (jiffies,
+        // refined-jiffies, hpet, tsc-early + acpi_pm = 5; curr is
+        // the REAL tsc-early from M-B.41-F's done_booting — the
+        // acpi_pm 200 select is silent, head unchanged).
+        || cs_reg.list_len() != 5
+        || cs_reg.watchdog_rating()
+            != Some(if unsafe {
+                (*core::ptr::addr_of!(F6B_TSC)).must_verify_off
+            } {
+                299
+            } else {
+                250
+            })
+        || !cs_reg.finished_booting()
+        || cs_reg
+            .current_csname()
+            .is_none_or(|n| n.as_bytes() != b"tsc-early")
         || cs_reg.suspend_rating().is_some()
     {
         panic_model_pnp_resource_window();
@@ -12087,6 +12627,13 @@ fn mb5c_memory_accounting(zp: usize) {
         // D4/D10; trigger: the page-table unit reconciles reservation
         // semantics explicitly).
 
+        // --- F.6b era 1: tsc_early_init (setup.c:1021 — after
+        // dmi_setup, BEFORE trim_bios_range; nothing prints between
+        // them): the LIVE quick PIT calibration + the golden L31-32
+        // pair, positioned before the first last_pfn print (see the
+        // section header).
+        f6b_tsc_early_era(zp);
+
         // --- trim_bios_range (setup.c:1031, BEFORE ingestion) ---
         let kernel_table = &mut *core::ptr::addr_of_mut!(MB5A_KERNEL_TABLE);
         let kernel_nr = &mut *core::ptr::addr_of_mut!(MB5A_KERNEL_NR);
@@ -12434,6 +12981,17 @@ fn mb5c_memory_accounting(zp: usize) {
         // check_timer; design boot-mid-window-slice.md §10). Golden
         // order: after the mb25 console pair, before the mb26 window.
         mb29_apic_hpet_window(zp);
+
+        // --- F.6b eras 2+3: tsc_init (x86_late_time_init's tsc_init
+        // call, time.c:83 — same function as the mb29 window's hpet
+        // registration and check_timer legs) and calibrate_delay
+        // (init/main.c:1169, the very next start_kernel statement):
+        // the framework tsc-early registration (golden L127) + the
+        // lpj_fine BogoMIPS line (golden L128). C order AND golden
+        // stream order (..TIMER 0.227 < tsc-early 0.232 < delay
+        // 0.233 < iTLB 0.236).
+        f6b_tsc_init_era();
+        f6b_calibrate_delay_era();
 
         // --- M-B.30: the last-level TLB entries pair (golden
         // L124-125 — runtime CPUID + the cpu_detect_tlb_amd branch

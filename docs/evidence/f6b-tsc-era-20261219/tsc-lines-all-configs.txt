@@ -1,0 +1,20 @@
+25:[    0.000000] tsc: Fast TSC calibration using PIT
+26:[    0.000000] tsc: Detected 3686.257 MHz processor
+72:[    0.000000] clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a453f748bc, max_idle_ns: 881591063060 ns
+73:[    0.000000] Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.51 BogoMIPS (lpj=3686257)
+190:[    0.000000] clocksource: Switched to clocksource tsc-early
+25:[    0.000000] tsc: Fast TSC calibration using PIT
+26:[    0.000000] tsc: Detected 3686.182 MHz processor
+72:[    0.000000] clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a44b2d77fd, max_idle_ns: 881591110104 ns
+73:[    0.000000] Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.36 BogoMIPS (lpj=3686182)
+190:[    0.000000] clocksource: Switched to clocksource tsc-early
+25:[    0.000000] tsc: Fast TSC calibration using PIT
+26:[    0.000000] tsc: Detected 3686.222 MHz processor
+72:[    0.000000] clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a44fd48940, max_idle_ns: 881590521895 ns
+73:[    0.000000] Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.44 BogoMIPS (lpj=3686222)
+190:[    0.000000] clocksource: Switched to clocksource tsc-early
+26:[    0.000000] tsc: Fast TSC calibration using PIT
+27:[    0.000000] tsc: Detected 3686.274 MHz processor
+75:[    0.000000] clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a45608aa68, max_idle_ns: 881590898361 ns
+76:[    0.000000] Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.54 BogoMIPS (lpj=3686274)
+193:[    0.000000] clocksource: Switched to clocksource tsc-early

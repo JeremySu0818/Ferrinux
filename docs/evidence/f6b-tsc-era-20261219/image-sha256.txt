@@ -1,0 +1,1 @@
+sha256 391e829c2f5a2d6586f13492761726f7b6e8b3107e43184eee98b0d2fcd6b661  dist/ferrinux-mb1-x86_64.bin (f6b-a build)

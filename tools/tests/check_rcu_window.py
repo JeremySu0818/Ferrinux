@@ -14,12 +14,15 @@ the payload models no timekeeping, every record prints 0.000000):
 
   [1] Both logs contain the window: the consecutive protocol messages
       AFTER the "SLUB:" line and BEFORE the "Memory:" line. The
-      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 40
+      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 42
       lines: the golden L104-L115 twelve-line mid-window PLUS the
       M-B.25 pair L116-L117 — "Console: colour ..."/"printk: console
       [ttyS0] enabled" — PLUS the M-B.29 four-line window L118-L121
       (ACPI Core revision / clocksource hpet / APIC symmetric I/O /
-      ..TIMER) PLUS the M-B.30 pair L124-L125 (Last level iTLB/dTLB
+      ..TIMER) PLUS the F.6b pair L127-L128 (clocksource tsc-early
+      registration + calibrate_delay lpj_fine "skipped" leg —
+      STRUCTURALLY compared, see [2]) PLUS the M-B.30 pair L124-L125
+      (Last level iTLB/dTLB
       entries) PLUS the M-B.32 five-line window L126-L130
       (mitigations attack vectors / Spectre V2 Retpolines / Spectre
       V1 / SpectreRSB RSB-filling / x87 FPU FXSAVE) PLUS the M-B.26
@@ -43,7 +46,17 @@ the payload models no timekeeping, every record prints 0.000000):
   [2] The replacement window must match the assembled golden sequence
       BYTE-IDENTICALLY in order, after stripping only the
       "[    0.000000] " timestamp prefix (TAB bytes inside/leading the
-      message bodies are significant and compared).
+      message bodies are significant and compared). EXCEPT the two
+      F.6b host-measured lines (tsc-early registration, delay loop):
+      they carry the PIT-calibrated TSC frequency, which is measured
+      fresh per boot (ppm-level spread — the golden records
+      3686.233 MHz, the same golden host's payload boot measured
+      3686.27x); these are shape-checked on BOTH sides plus
+      internally cross-checked (BogoMIPS formula, lpj == the detected
+      kHz at HZ=1000) — see [17]; the framework formulas' BYTE-exact
+      golden-L127 reproduction at the golden host's frequency lives
+      in the rust tsc crate's host test
+      (tsc_early_registration_matches_golden_l127).
   [3] Cross-side invariants: the window-terminating "Memory:" line and
       window-introducing "SLUB:" line each present exactly once on both
       sides BEFORE comparison scope (guard against window drift).
@@ -65,6 +78,51 @@ DEV_RE = re.compile(
 )
 
 MID_WINDOW_LEN = 12
+
+# F.6b host-measured line shapes ([2] structural comparison, [17]).
+# The tsc-early registration line: mask is CLOCKSOURCE_MASK(64)
+# (tsc.c:1158-1160 identity — byte-pinned); max_cycles/max_idle_ns
+# are derived from the LIVE PIT-calibrated frequency (framework
+# formulas, golden-proven; their byte-exact golden-L127 values at the
+# golden host's 3686233 kHz are re-earned by the rust tsc crate's
+# tsc_early_registration_matches_golden_l127 host test).
+TSC_EARLY_RE = re.compile(
+    rb"^clocksource: tsc-early: mask: 0xffffffffffffffff "
+    rb"max_cycles: 0x([0-9a-f]+), max_idle_ns: (\d+) ns$"
+)
+# The calibrate_delay lpj_fine leg (init/calibrate.c:294-296 +
+# :313-316): "%lu.%02lu BogoMIPS (lpj=%lu)" with bogo = lpj/(500000/HZ)
+# and frac = (lpj/(5000/HZ)) % 100.
+DELAY_RE = re.compile(
+    rb"^Calibrating delay loop \(skipped\), value calculated using "
+    rb"timer frequency\.\. (\d+)\.(\d{2}) BogoMIPS \(lpj=(\d+)\)$"
+)
+# The era-1 "Detected %lu.%03lu MHz processor" (tsc.c:1469-1471).
+DETECTED_RE = re.compile(
+    rb"^tsc: Detected (\d+)\.(\d{3}) MHz processor$"
+)
+
+
+def host_measured_issues(line):
+    """Shape + internal-consistency checks for the two F.6b
+    window lines carrying the host-measured TSC frequency (which
+    cannot byte-match across boots: the PIT calibration measures
+    fresh each time, ppm-level spread)."""
+    errs = []
+    if line.startswith(b"clocksource: tsc-early:"):
+        if not TSC_EARLY_RE.match(line):
+            errs.append(f"tsc-early registration shape {line!r}")
+    else:
+        m = DELAY_RE.match(line)
+        if not m:
+            errs.append(f"delay-loop line shape {line!r}")
+        else:
+            bogo, frac, lpj = int(m[1]), int(m[2]), int(m[3])
+            if bogo != lpj // 500:  # lpj/(500000/HZ), HZ=1000
+                errs.append(f"bogo {bogo} != lpj {lpj}//500")
+            if frac != (lpj // 5) % 100:  # (lpj/(5000/HZ))%100
+                errs.append(f"bogo-frac {frac} != ({lpj}//5)%100")
+    return errs
 
 
 def read_messages(path):
@@ -147,6 +205,8 @@ def main():
             (b"clocksource: hpet: ", 1),
             (b"APIC: Switch to symmetric I/O mode setup", 1),
             (b"..TIMER: vector=", 1),
+            (b"clocksource: tsc-early: mask: ", 1),
+            (b"Calibrating delay loop (skipped), value calculated using timer frequency", 1),
             (b"Last level iTLB entries: ", 1),
             (b"Last level dTLB entries: ", 1),
             (b"mitigations: Enabled attack vectors: ", 1),
@@ -171,6 +231,14 @@ def main():
         ]
         last_anchor = MID_WINDOW_LEN - 1
         seq = list(mid)
+        # F.6b: the two host-measured lines are STRUCTURALLY
+        # compared (see [2] and the helper) — their seq positions.
+        structural_anchors = (
+            b"clocksource: tsc-early: mask: ",
+            b"Calibrating delay loop (skipped), value calculated "
+            b"using timer frequency",
+        )
+        struct_idx = set()
         anchor_ok = True
         for prefix, take in anchors:
             hits = [i for i, m in enumerate(g_window) if m.startswith(prefix)]
@@ -190,6 +258,8 @@ def main():
                 anchor_ok = False
                 continue
             last_anchor = i + take - 1
+            if prefix in structural_anchors:
+                struct_idx.update(range(len(seq), len(seq) + take))
             seq.extend(g_window[i:i + take])
         log(f"[1] golden window: {len(g_window)} line(s); modeled sequence "
             f"assembled: {len(mid)} + " +
@@ -205,11 +275,25 @@ def main():
         log(f"[1] replacement window: {len(r_window)} line(s) "
             f"(expected {len(seq)})")
 
-        # [2] byte-identical, in order.
+        # [2] byte-identical, in order (the F.6b host-measured pair
+        # shape-checked per [2]'s policy).
         if anchor_ok and len(r_window) == len(seq):
             mism = 0
             for i in range(len(seq)):
-                if seq[i] != r_window[i]:
+                if i in struct_idx:
+                    errs = host_measured_issues(seq[i])
+                    errs += host_measured_issues(r_window[i])
+                    if errs:
+                        mism += 1
+                        for e in errs:
+                            fails.append(f"[2] window line {i}: {e}")
+                    else:
+                        log(
+                            f"[2] line {i:2d}: OK  host-measured "
+                            f"(structural)  golden {seq[i]!r} "
+                            f"replacement {r_window[i]!r}"
+                        )
+                elif seq[i] != r_window[i]:
                     mism += 1
                     fails.append(
                         f"[2] window line {i}: golden {seq[i]!r} != "
@@ -218,8 +302,11 @@ def main():
                 else:
                     log(f"[2] line {i:2d}: OK  {seq[i]!r}")
             if mism == 0:
-                log(f"[2] all {len(seq)} window messages byte-identical "
-                    f"(tab bytes included)")
+                log(
+                    f"[2] all {len(seq)} window messages match "
+                    f"({len(struct_idx)} structural host-measured lines; "
+                    f"byte-identical, tab bytes included, for the rest)"
+                )
 
     # [4] the post-Memory initcalls window (M-B.34/M-B.35; design
     # §15/§16). The golden side: messages after "Memory:" up to the
@@ -955,6 +1042,58 @@ def main():
                 if mism16 == 0:
                     log(f"[16] all {len(g16_window)} level-6 device-run "
                         f"messages byte-identical")
+
+    # [17] the F.6b era-1 pair (golden L31-L32 — the tsc_early_init
+    # window, far BEFORE this checker's SLUB→Memory span, checked
+    # here as the checker that owns the TSC-era contract): "Fast TSC
+    # calibration using PIT" is byte-stable (byte-compared); the
+    # "Detected %lu.%03lu MHz processor" line carries the
+    # host-measured frequency (shape-compared per side) and must
+    # equal the side's own delay-loop lpj (get_loops_per_jiffy at
+    # HZ=1000 is the identity: lpj = tsc_khz*1000/HZ).
+    khz = {}
+    for name, msgs in (("golden", golden), ("replacement", repl)):
+        cal = [i for i, m in enumerate(msgs)
+               if m == b"tsc: Fast TSC calibration using PIT"]
+        det = [i for i, m in enumerate(msgs)
+               if m.startswith(b"tsc: Detected ")]
+        if len(cal) != 1 or len(det) != 1 or not (cal[0] < det[0]):
+            fails.append(
+                f"[17] {name}: era-1 pair missing/dup/out-of-order "
+                f"(cal {len(cal)}, det {len(det)})"
+            )
+            continue
+        m = DETECTED_RE.match(msgs[det[0]])
+        if not m:
+            fails.append(f"[17] {name}: Detected shape {msgs[det[0]]!r}")
+            continue
+        khz[name] = int(m[1]) * 1000 + int(m[2])
+        log(f"[17] {name}: calibration line exact; detected "
+            f"{khz[name]} kHz")
+    if "golden" in khz and "replacement" in khz:
+        # The byte-stable leg compared across sides.
+        g_cal = next(m for m in golden if m.startswith(b"tsc: Fast TSC"))
+        r_cal = next(m for m in repl if m.startswith(b"tsc: Fast TSC"))
+        if g_cal != r_cal:
+            fails.append(
+                f"[17] calibration line differs: golden {g_cal!r} != "
+                f"replacement {r_cal!r}"
+            )
+    # lpj == the side's own detected khz (HZ=1000 identity).
+    for name, msgs in (("golden", golden), ("replacement", repl)):
+        if name not in khz:
+            continue
+        for m0 in msgs:
+            if m0.startswith(
+                b"Calibrating delay loop (skipped), value calculated"
+            ):
+                md = DELAY_RE.match(m0)
+                if md and int(md[3]) != khz[name]:
+                    fails.append(
+                        f"[17] {name}: delay-loop lpj {md[3].decode()} "
+                        f"!= detected {khz[name]} kHz"
+                    )
+                break
 
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"
     for f_ in fails:

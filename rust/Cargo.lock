@@ -45,6 +45,7 @@ dependencies = [
  "shrinker",
  "slub",
  "spinlock",
+ "tsc",
  "vmalloc",
  "workqueue",
 ]
@@ -100,6 +101,13 @@ dependencies = [
 [[package]]
 name = "spinlock"
 version = "0.0.0"
+
+[[package]]
+name = "tsc"
+version = "0.0.0"
+dependencies = [
+ "clocksource",
+]
 
 [[package]]
 name = "vmalloc"

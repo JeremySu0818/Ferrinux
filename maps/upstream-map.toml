@@ -124,9 +124,18 @@ id = "crate-clocksource"
 upstream = ["kernel/time/clocksource.c", "kernel/time/jiffies.c", "arch/x86/kernel/hpet.c (clocksource_hpet static + registration)", "drivers/clocksource/acpi_pm.c (clocksource_acpi_pm static + registration)"]
 symbols = ["__clocksource_register", "__clocksource_update_freq_scale", "clocksource_register_hz", "clocksource_register_khz", "calc_max_idle_ns", "max_cycles (clocksource_max_calc_parts)", "register_acpi_pm_clocksource (mb42f pin)", "F.6a framework: clocksource_enqueue, __clocksource_register_scale, clocksource_update_max_deferment, clocksource_enqueue_watchdog, clocksource_select_watchdog, clocksource_find_best, __clocksource_select, clocksource_done_booting, __clocksource_suspend_select, clocksource_default_clock, register_refined_jiffies, clocksource_jiffies/refined_jiffies/clocksource_hpet/clocksource_acpi_pm statics"]
 rust = ["rust/kernel/time/clocksource/src/lib.rs", "rust/kernel/time/clocksource/src/framework.rs", "rust/kernel/time/clocksource/src/jiffies.rs", "rust/kernel/time/clocksource/src/devices.rs"]
-status = "implemented (F.6a: framework registry + device constructors; payload F6A_CS_REGISTRY transitions at the M-B.9-refined/M-B.24-jiffies/M-B.29-hpet/M-B.42-F-acpi_pm sites; Switched-to line migration pending the tsc-early leg — docs/inventory/08 F.6)"
+status = "implemented (F.6a framework registry + device constructors + F.6b: payload F6A_CS_REGISTRY transitions at the M-B.9-refined/M-B.24-jiffies/M-B.29-hpet/M-B.42-F-acpi_pm sites AND the M-B.41-F done_booting Switched-to transition fed by the tsc-early registration — see crate-tsc)"
 kconfig = ["CLOCKSOURCE_VALIDATE_LAST_CYCLE", "CONFIG_CLOCKSOURCE_MMIO legs pending"]
 evidence = ["rust/kernel/time/clocksource/tests/clocksource_tests.rs", "rust/kernel/time/clocksource/tests/framework_tests.rs", "docs/design/boot-mid-window-slice.md §22 (hpet), §23 (acpi_pm)", "docs/evidence/f6a-clocksource-framework-20261219/"]
+
+[[unit]]
+id = "crate-tsc"
+upstream = ["arch/x86/kernel/tsc.c", "arch/x86/kernel/tsc_msr.c (tsc_msr_cpu_ids VFM table + cpu_khz_from_msr)", "arch/x86/kernel/tsc_sync.c:157 (tsc_store_and_check_tsc_adjust gate)", "arch/x86/kernel/setup.c:1021 (tsc_early_init call site)", "arch/x86/kernel/time.c:67-87 (x86_late_time_init → tsc_init)", "init/main.c:1166-1169 (late_time_init + calibrate_delay)", "init/calibrate.c:278-322 (calibrate_delay legs + bogo split)", "arch/x86/include/asm/cpufeatures.h (TSC feature words)", "arch/x86/include/asm/intel-family.h + cpu_device_id.h (VFM encode)"]
+symbols = ["quick_pit_calibrate", "pit_verify_msb", "pit_expect_msb", "cpu_khz_from_cpuid", "cpu_khz_from_msr (VFM table leg)", "native_calibrate_tsc", "native_calibrate_cpu_early", "determine_cpu_tsc_frequencies", "get_loops_per_jiffy", "check_system_tsc_reliable", "tsc_disable_clocksource_watchdog (flag-clear leg)", "unsynchronized_tsc", "tsc_early_flags", "clocksource_tsc_early static", "calibrate_delay bogo split (init/calibrate.c:313-316)", "MAX_QUICK_PIT_ITERATIONS"]
+rust = ["rust/arch/x86/kernel/tsc/src/lib.rs", "rust/arch/x86/kernel/kernel-x86-64/src/main.rs (f6b_tsc_early_era / f6b_tsc_init_era / f6b_calibrate_delay_era / F6B_TSC / F6bPitIo / B-F6B-1)"]
+status = "implemented (F.6b: the golden-era PIT-calibration chain LIVE on the matrix VMs; the clocksource_register_khz(tsc-early) leg is a real framework transition; runtime legs — enable/resume/mark_unstable/tick_stable, sched_clock/cyc2ns (F.6d), TSC sync/ART, nonzero TSC_ADJUST bookkeeping, multi-package topology walk, UV/SNP — tracked in docs/inventory/08 F.6)"
+kconfig = ["CONFIG_HZ=1000 (pinned reference .config)", "CONFIG_SMP apic_is_clustered_box leg recorded-false for q35"]
+evidence = ["rust/arch/x86/kernel/tsc/tests/tsc_tests.rs (incl. the golden-L127 byte-exact cross-check at 3686233 kHz)", "docs/evidence/f6b-tsc-era-20261219/", "tools/tests/check_rcu_window.py ([1] 42-line window, structural pair, [17])"]
 
 [[unit]]
 id = "crate-rcu"

@@ -47,6 +47,10 @@ workqueue = { path = "../../../../kernel/workqueue" }
 shrinker = { path = "../../../../mm/shrinker" }
 # M-B.24: the jiffies clocksource registration arithmetic (rust/clocksource).
 clocksource = { path = "../../../../kernel/time/clocksource" }
+# F.6b: the x86 TSC era (arch/x86/kernel/tsc.c + tsc_msr.c mirror;
+# rust/arch/x86/kernel/tsc) — quick PIT calibration, the CPUID/MSR
+# frequency legs, the tsc_init decision tables, clocksource_tsc_early.
+tsc = { path = "../tsc" }
 # F.2: the printk log buffer (kernel/printk/printk_ringbuffer.c +
 # printk.c mirror; rust/kernel/printk) — the static log ring every
 # record() now stores into, with the console read/format/flush path

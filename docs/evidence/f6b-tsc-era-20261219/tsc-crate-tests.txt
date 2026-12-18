@@ -1,0 +1,24 @@
+     Running tests/tsc_tests.rs (target/debug/deps/tsc_tests-076ce98f39a9ea19)
+
+running 10 tests
+test bogo_and_lpj_golden_leg ... ok
+test cpuid_freq_legs_gates ... ok
+test tsc_early_registration_matches_golden_l127 ... ok
+test tsc_init_decision_tables ... ok
+test max_quick_pit_iterations ... ok
+test tsc_early_static_identity ... ok
+test stuck_pit_fails ... ok
+test frequency_sanity_block ... ok
+test quick_pit_recovers_the_true_frequency ... ok
+test too_slow_pit_fails ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests tsc
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+rustc 1.99.1 (58cf8f9c3 2026-10-13)

@@ -74,13 +74,32 @@
 > L83 coverage gap CLOSED from the functional path; M-B.41-F
 > Switched-to migration pending the tsc-early leg; +11 framework
 > tests workspace 583/0; matrix f6a-a 20/20 image e5996f9e…)
-> LANDED 2026-12-19.** Next: **F.6b — the TSC early era** (rdtsc +
-> PIT quick calibration → "tsc: Fast TSC calibration using PIT"/
-> "tsc: Detected %.3f MHz", the tsc-early rating-299 registration
-> (geometry-nondeterministic values → structural verification
-> class), delay-loop/BogoMIPS; then clocksource_done_booting()
-> replaces the M-B.41-F ratings model and the Switched-to line is
-> re-earned from the functional path). ** The historical M-B golden-window log below is the
+> LANDED 2026-12-19.** **F.6b (the TSC eras: rust/arch/x86/kernel/tsc —
+> quick_pit_calibrate FULL protocol LIVE on the matrix VMs (3686.274
+> MHz measured vs golden-host 3686.233 — measured-quantity class),
+> the Intel CPUID/MSR legs gated, the determine sanity block, golden
+> L31-32 era-1 at setup.c:1021 position; the call-graph correction:
+> tsc_init runs in x86_late_time_init (time.c:83), NOT device_initcall
+> — eras 2+3 at their TRUE C positions between mb29 and mb30; the
+> clocksource_register_khz(tsc-early) REAL framework registration
+> (golden L127 byte-exact reproduction at golden-host khz lives in
+> the crate test — first mask64 sec-600 clamp + overflow-bound
+> clocks_calc_max_nsecs exercise); calibrate_delay lpj_fine leg →
+> L128; the M-B.41-F Switched-to ratings model RETIRED — now the
+> done_booting() transition, line byte-identical; M-B.42-F gate
+> list 5/curr/finished; B-F6B-1 sentinel; check_rcu_window window
+> 40→42 with the two host-measured lines structurally compared +
+> new [17] era-1 pair check (documented migration, nothing
+> weakened); crate 10 tests, workspace 593/0, clippy all baselines;
+> matrix f6b-a 20/20 image 391e829c…) LANDED 2026-12-19.** Next:
+> **F.6c — the clockevents/tick era** (the TIMER vector + hpet
+> clockevents + the jiffies counter tick — the M-B.24 "..TIMER"
+> neighborhood re-earned from the functional path; clocksource
+> watchdog timer arm F.7-linked) then **F.6d — real printk
+> timestamps** (sched_clock/cyc2ns from the landed TSC state → the
+> F.2 real-timestamp tail: boot-log timestamps become genuine
+> instead of 0.000000; the golden ts-column comparison contract
+> gets defined there). ** The historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
 

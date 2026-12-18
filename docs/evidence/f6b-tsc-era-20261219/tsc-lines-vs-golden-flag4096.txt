@@ -1,0 +1,11 @@
+< tsc: Detected 3686.233 MHz processor
+> tsc: Detected 3686.274 MHz processor
+< clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a4510955e7, max_idle_ns: 881590788554 ns
+< Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.46 BogoMIPS (lpj=3686233)
+> clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a45608aa68, max_idle_ns: 881590898361 ns
+> Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.54 BogoMIPS (lpj=3686274)
+< rcu: 	Max phase no-delay instances is 400.
+< calibrate_delay_direct() dropping max bogoMips estimate 3 = 9732998
+< calibrate_delay_direct() dropping max bogoMips estimate 1 = 8842902
+< calibrate_delay_direct() dropping max bogoMips estimate 4 = 6379849
+< smpboot: Total of 4 processors activated (32165.96 BogoMIPS)
