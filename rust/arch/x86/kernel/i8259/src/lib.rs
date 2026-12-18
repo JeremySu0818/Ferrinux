@@ -87,6 +87,28 @@ impl Pic8259 {
         }
     }
 
+    /// `i8259A_irq_pending(irq)` (i8259.c:98-110): the REAL IRR poll
+    /// — `inb(PIC_MASTER_CMD) & (1 << irq)` on the command port
+    /// (`PIC_SLAVE_CMD` shifted for irqs 8-15), not a cached value.
+    /// The `raw_spin_lock_irqsave(&i8259A_lock, …)` bracket is
+    /// structural at this pin (single boot thread, callers at IF=0).
+    /// This leg is reached from `startup_ioapic_irq`
+    /// (io_apic.c:1564-1577) on later enable paths — NOT on the
+    /// F.7c boot slice (docs/design/f7c-first-live-irq-notes.md
+    /// step 3 correction: `irq_startup` for IRQ0 ran with the
+    /// `no_irq_chip`); ported + host-tested for completeness of the
+    /// `legacy_pic` object.
+    pub fn irq_pending<P: PicPortIo + ?Sized>(&self, pic: &mut P, irq: u32) -> bool {
+        // Upstream text literally: `unsigned int mask = 1<<irq;`
+        // then the slave half masks `mask >> 8` (i.e. `1<<(irq-8)`).
+        let mask = 1u32 << irq;
+        if irq < 8 {
+            u32::from(pic.inb(PIC_MASTER_CMD)) & mask != 0
+        } else {
+            u32::from(pic.inb(PIC_SLAVE_CMD)) & (mask >> 8) != 0
+        }
+    }
+
     /// `cached_master_mask` = `__byte(0, cached_irq_mask)`
     /// (i8259.h:11).
     pub const fn cached_master_mask(&self) -> u8 {

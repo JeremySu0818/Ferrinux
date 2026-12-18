@@ -1,0 +1,15 @@
+[package]
+name = "x86-hpet"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux x86 HPET driver legs (counterpart of arch/x86/kernel/hpet.c hpet_enable + the ch0 legacy clockevent, pinned v7.3.9; F.7c)"
+publish=false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+clockevents = { path = "../../../../kernel/time/clockevents" }
+clocksource = { path = "../../../../kernel/time/clocksource" }

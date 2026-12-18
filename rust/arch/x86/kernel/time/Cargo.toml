@@ -1,0 +1,15 @@
+[package]
+name = "x86-time"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux x86 legacy timer glue (counterpart of arch/x86/kernel/time.c global_clock_event/timer_interrupt/hpet_time_init, pinned v7.3.9; F.7c)"
+publish=false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+clockevents = { path = "../../../../kernel/time/clockevents" }
+irq-core = { path = "../../../../kernel/irq/core" }

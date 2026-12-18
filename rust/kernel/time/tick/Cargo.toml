@@ -1,0 +1,16 @@
+[package]
+name = "tick"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux tick device layer (counterpart of kernel/time/tick-common.c + the tick-broadcast registration state, pinned v7.3.9; F.7c)"
+publish=false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+clockevents = { path = "../clockevents" }
+clocksource = { path = "../clocksource" }
+time-timer = { path = "../timer" }

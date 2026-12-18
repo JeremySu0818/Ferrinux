@@ -77,6 +77,11 @@ pub trait IoApicAccess {
     /// `io_apic_eoi(apic, vector)` — the direct +0x20 write.
     fn eoi(&mut self, vector: u32);
 
+    /// The `io_apic_sync` dummy `readl(&io_apic->data)` (io_apic.c:
+    /// 394-400) — a bare data-window read with NO index write
+    /// (posting sync after an IOAPIC write).
+    fn data_read(&mut self);
+
     /// `__ioapic_read_entry` (io_apic.c:289-297).
     fn read_entry(&mut self, pin: u8) -> (u32, u32) {
         let lo = self.read_reg(IOAPIC_RTE_BASE + 2 * pin);
@@ -136,6 +141,17 @@ impl RouteEntry {
         w1: RTE_MASKED,
         w2: 0,
     };
+
+    /// `data->entry.masked = masked` — the struct-bit write of
+    /// `io_apic_modify_irq` (io_apic.c:381) carried by every
+    /// subsequent entry rewrite.
+    pub fn set_masked(&mut self, masked: bool) {
+        if masked {
+            self.w1 |= RTE_MASKED;
+        } else {
+            self.w1 &= !RTE_MASKED;
+        }
+    }
 }
 
 /// One registered I/O APIC — the fields of `struct io_apic`
@@ -177,7 +193,35 @@ pub struct MpIrq {
     pub dstirq: u8,
     /// `irqtype` (`MP_INT`/`MP_EXTINT`/`MP_NMI`).
     pub irqtype: u8,
+    /// `irqflag` — the MP trigger/polarity encoding (mpspec_def.h:
+    /// 131-141: polarity bits 0-1, trigger bits 2-3). The ACPI MADT
+    /// override leg builds it as `(trigger << 2) | polarity` from
+    /// the raw `inti_flags` (acpi/boot.c:454); QEMU's timer override
+    /// carries 0x0000 = `conforms to bus spec` (DEFAULT/DEFAULT).
+    pub irqflag: u16,
 }
+
+/// `MP_IRQPOL_MASK` (mpspec_def.h:135).
+pub const MP_IRQPOL_MASK: u16 = 0x3;
+/// `MP_IRQPOL_DEFAULT` (mpspec_def.h:131).
+pub const MP_IRQPOL_DEFAULT: u16 = 0x0;
+/// `MP_IRQPOL_ACTIVE_HIGH` (mpspec_def.h:132).
+pub const MP_IRQPOL_ACTIVE_HIGH: u16 = 0x1;
+/// `MP_IRQPOL_RESERVED` (mpspec_def.h:133).
+pub const MP_IRQPOL_RESERVED: u16 = 0x2;
+/// `MP_IRQPOL_ACTIVE_LOW` (mpspec_def.h:134).
+pub const MP_IRQPOL_ACTIVE_LOW: u16 = 0x3;
+
+/// `MP_IRQTRIG_MASK` (mpspec_def.h:141).
+pub const MP_IRQTRIG_MASK: u16 = 0xc;
+/// `MP_IRQTRIG_DEFAULT` (mpspec_def.h:137).
+pub const MP_IRQTRIG_DEFAULT: u16 = 0x0;
+/// `MP_IRQTRIG_EDGE` (mpspec_def.h:138).
+pub const MP_IRQTRIG_EDGE: u16 = 0x4;
+/// `MP_IRQTRIG_RESERVED` (mpspec_def.h:139).
+pub const MP_IRQTRIG_RESERVED: u16 = 0x8;
+/// `MP_IRQTRIG_LEVEL` (mpspec_def.h:140).
+pub const MP_IRQTRIG_LEVEL: u16 = 0xc;
 
 /// The failure modes of the IOAPIC boot legs (each one an explicit
 /// out-of-model boundary for the payload — never a masked success).
@@ -273,6 +317,7 @@ impl<const NIO: usize, const NIR: usize> MpTables<NIO, NIR> {
                 dstapic: 0,
                 dstirq: 0,
                 irqtype: 0,
+                irqflag: 0,
             }; NIR],
             mp_irq_entries: 0,
             isa_bus_not_pci: false,
@@ -421,6 +466,50 @@ impl<const NIO: usize, const NIR: usize> MpTables<NIO, NIR> {
         -1
     }
 
+    /// `irq_active_low(idx)` (io_apic.c:673-697): the
+    /// `MP_IRQPOL_MASK` decode over `mp_irqs[idx].irqflag`; the
+    /// DEFAULT leg is `!test_bit(bus, mp_bus_not_pci)` (PCI defaults
+    /// low-active, [E]ISA high-active). The RESERVED leg's pr_warn
+    /// "IOAPIC: Invalid polarity: 2, defaulting to low\n" surfaces
+    /// through the returned warning flag (the payload formats it).
+    ///
+    /// Returns `(active_low, warn_reserved_polarity)`.
+    #[must_use]
+    pub fn irq_active_low(&self, idx: usize) -> (bool, bool) {
+        let e = self.mp_irqs[idx];
+        let bus_pci = !(e.srcbus == MP_ISA_BUS && self.isa_bus_not_pci);
+        match e.irqflag & MP_IRQPOL_MASK {
+            // "Conforms to spec, ie. bus-type dependent polarity."
+            MP_IRQPOL_DEFAULT => (bus_pci, false),
+            MP_IRQPOL_ACTIVE_HIGH => (false, false),
+            // RESERVED falls through to ACTIVE_LOW (upstream
+            // fallthrough) with the warning.
+            MP_IRQPOL_RESERVED => (true, true),
+            _ => (true, false),
+        }
+    }
+
+    /// `irq_is_level(idx)` (io_apic.c:737-757): the
+    /// `MP_IRQTRIG_MASK` decode; the DEFAULT leg is
+    /// `!test_bit(bus, mp_bus_not_pci)` + `eisa_irq_is_level` —
+    /// `CONFIG_EISA` is NOT set in the pinned config, so the stub
+    /// (io_apic.c:731-735, "return level") is the exact leg here.
+    /// The RESERVED leg's pr_warn "IOAPIC: Invalid trigger mode 2
+    /// defaulting to level\n" surfaces through the warning flag.
+    ///
+    /// Returns `(is_level, warn_reserved_trigger)`.
+    #[must_use]
+    pub fn irq_is_level(&self, idx: usize) -> (bool, bool) {
+        let e = self.mp_irqs[idx];
+        let bus_pci = !(e.srcbus == MP_ISA_BUS && self.isa_bus_not_pci);
+        match e.irqflag & MP_IRQTRIG_MASK {
+            MP_IRQTRIG_DEFAULT => (bus_pci, false),
+            MP_IRQTRIG_EDGE => (false, false),
+            MP_IRQTRIG_RESERVED => (true, true),
+            _ => (true, false),
+        }
+    }
+
     /// `enable_IO_APIC` (io_apic.c:1272-1320) up to (and including)
     /// `clear_IO_APIC`: the ExtINT RTE scan over every pin of every
     /// ioapic, the MP-table fallback + the two disagree legs, then the
@@ -564,5 +653,237 @@ impl<const NIO: usize, const NIR: usize> MpTables<NIO, NIR> {
             return Err(IoApicError::IrrStuck);
         }
         Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// F.7c: the `mp_chip_data` object + the activate/deactivate RTE legs
+// (io_apic.c:93-100, 2843-2951) — the minimal domain-driver slice the
+// check_timer de/activate pair consumes (docs/design/
+// f7c-first-live-irq-notes.md step 4/5; the full irq_domain machinery
+// stays the recorded F.7b-live-2 obligation).
+// ---------------------------------------------------------------------------
+
+/// `entry.dest_mode_logical` (bit 11 of w1, io_apic.h:63).
+pub const RTE_DEST_MODE_LOGICAL: u32 = 1 << 11;
+/// `entry.active_low` (bit 13 of w1, io_apic.h:65).
+pub const RTE_ACTIVE_LOW: u32 = 1 << 13;
+/// `destid_0_7` — the destination in bits 24-31 of w2 (io_apic.h:72,
+/// the physical `dest` field of the high word).
+pub const RTE_DEST_SHIFT: u32 = 24;
+
+impl RouteEntry {
+    /// `entry.dest_mode_logical`.
+    #[must_use]
+    pub const fn dest_mode_logical(self) -> bool {
+        self.w1 & RTE_DEST_MODE_LOGICAL != 0
+    }
+    /// `entry.active_low`.
+    #[must_use]
+    pub const fn active_low(self) -> bool {
+        self.w1 & RTE_ACTIVE_LOW != 0
+    }
+    /// `destid_0_7` (w2 bits 24-31).
+    #[must_use]
+    pub const fn dest(self) -> u32 {
+        (self.w2 >> RTE_DEST_SHIFT) & 0xff
+    }
+    /// Assemble the `{ vector, delivery_mode, dest_mode_logical,
+    /// active_low, is_level, masked, dest }` entry (`w1`/`w2`
+    /// encoding per io_apic.h:58-73; every other field is
+    /// zero/reserved at these write sites).
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub const fn assemble(
+        vector: u32,
+        delivery_mode: u32,
+        dest_mode_logical: bool,
+        active_low: bool,
+        is_level: bool,
+        masked: bool,
+        dest: u32,
+    ) -> Self {
+        let mut w1 = vector & RTE_VECTOR_MASK;
+        w1 |= (delivery_mode & 0x7) << RTE_DELIVERY_MODE_SHIFT;
+        if dest_mode_logical {
+            w1 |= RTE_DEST_MODE_LOGICAL;
+        }
+        if active_low {
+            w1 |= RTE_ACTIVE_LOW;
+        }
+        if is_level {
+            w1 |= RTE_LEVEL;
+        }
+        if masked {
+            w1 |= RTE_MASKED;
+        }
+        Self {
+            w1,
+            w2: (dest & 0xff) << RTE_DEST_SHIFT,
+        }
+    }
+}
+
+/// `struct mp_chip_data` (io_apic.c:93-100). The `irq_2_pin` list is
+/// the fixed-slot mirror (`add_pin_to_irq_node` appends; the
+/// MAX-4-slot bound per chip data is a loud boundary — a QEMU pin
+/// count never exceeds it and duplicates are rejected like
+/// upstream's "Don't allow duplicates" :343-347).
+#[derive(Clone, Copy, Debug)]
+pub struct MpChipData {
+    /// `entry` — the pre-configured RTE (`mp_preconfigure_entry`),
+    /// then the routing fields (`ioapic_setup_msg_from_msi`).
+    pub entry: RouteEntry,
+    /// `is_level`.
+    pub is_level: bool,
+    /// `active_low`.
+    pub active_low: bool,
+    /// `isa_irq`.
+    pub isa_irq: bool,
+    /// `count`.
+    pub count: u32,
+    /// `irq_2_pin` entries as `{ ioapic INDEX, pin }` pairs.
+    pub pins: [(usize, u8); 4],
+    /// `irq_2_pin` length.
+    pub n_pins: usize,
+}
+
+/// `add_pin_to_irq_node` (io_apic.c:339-368) reduced: append the
+/// `{ apic, pin }`, rejecting duplicates (upstream's "Don't allow
+/// duplicates") and reporting the fixed-slot bound as the `false`
+/// out-of-model boundary.
+impl MpChipData {
+    /// Fresh chip data for an ISA pin (the virq0/pin2 shape).
+    #[must_use]
+    pub const fn new(isa_irq: bool) -> Self {
+        Self {
+            entry: RouteEntry { w1: 0, w2: 0 },
+            is_level: false,
+            active_low: false,
+            isa_irq,
+            count: 0,
+            pins: [(0, 0); 4],
+            n_pins: 0,
+        }
+    }
+
+    /// `add_pin_to_irq_node` (+ the `data->count++` of the
+    /// `mp_map_pin_to_irq` alloc leg happens at the CALLER,
+    /// io_apic.c:867-868, where the alloc bookkeeping lives).
+    pub fn add_pin(&mut self, apic: usize, pin: u8) -> bool {
+        for &(a, p) in &self.pins[..self.n_pins] {
+            if a == apic && p == pin {
+                return true; // "Don't allow duplicates" — upstream
+                             // returns the existing entry (true).
+            }
+        }
+        if self.n_pins >= self.pins.len() {
+            return false; // loud slot bound
+        }
+        self.pins[self.n_pins] = (apic, pin);
+        self.n_pins += 1;
+        true
+    }
+
+    /// `mp_irqdomain_get_attr` (io_apic.c:2818-2833, the
+    /// `info->ioapic.valid` leg — the MP-table/ACPI override attrs
+    /// resolved by the caller through `__acpi_get_override_irq`).
+    pub fn set_attr(&mut self, is_level: bool, active_low: bool) {
+        self.is_level = is_level;
+        self.active_low = active_low;
+    }
+
+    /// `mp_preconfigure_entry` (io_apic.c:2843-2856): zero the entry,
+    /// copy the trigger/polarity bits and set
+    /// `masked = is_level` — "Mask level triggered irqs. Edge
+    /// triggered irqs are masked by the irq core code in case they
+    /// fire." The entry is NOT written here ("just preconfigured …
+    /// This happens later during activation").
+    pub fn preconfigure_entry(&mut self) {
+        self.entry = RouteEntry::assemble(
+            0,
+            0,
+            false,
+            self.active_low,
+            self.is_level,
+            self.is_level,
+            0,
+        );
+    }
+
+    /// `ioapic_setup_msg_from_msi` (io_apic.c:2046-2082) for the
+    /// x86 vector-domain parent: `irq_chip_compose_msi_msg` yields
+    /// the `{ vector, delivery_mode, dest_mode_logical, ir bits,
+    /// dest }` routing from the `irq_cfg` — the legacy fixed
+    /// assignment supplies these directly (vector from the reserved
+    /// cfg, Fixed delivery, physical, dest 0).
+    pub fn setup_msg_routing(&mut self, vector: u32, dest: u32) {
+        // "Real vector / Delivery mode (for DMAR/IR all 0)" — fixed
+        // delivery mode 0; "Destination mode or DMAR/IR index bit
+        // 15" — physical (0); "DMAR/IR: 1, 0 for all other modes" —
+        // 0; `ir_index_0_14` = 0 in the virtual (non-IR) mode.
+        let e = &mut self.entry;
+        // Rewrite w1's routing bits while KEEPING the preconfigured
+        // is_level/active_low/masked bits (the C writes the fields
+        // individually into the same entry).
+        let keep = e.w1 & (RTE_LEVEL | RTE_ACTIVE_LOW | RTE_MASKED);
+        e.w1 = (e.w1 & !0xffff) | (vector & RTE_VECTOR_MASK) | keep;
+        e.w2 = (dest & 0xff) << RTE_DEST_SHIFT;
+    }
+}
+
+/// `mp_irqdomain_activate` (io_apic.c:2933-2937, the
+/// `guard(raw_spinlock_irqsave)(&ioapic_lock)` is structural) →
+/// `ioapic_configure_entry` (io_apic.c:2084-2093): write the chip
+/// data's full entry to EVERY irq_2_pin pin via
+/// `__ioapic_write_entry` (HIGH word first — the `write_entry`
+/// contract). Returns `false` only via the fixed-slot boundary
+/// (never in the golden family).
+pub fn mp_irqdomain_activate<A: IoApicAccess + ?Sized>(io: &mut A, data: &MpChipData) -> bool {
+    for &(apic, pin) in &data.pins[..data.n_pins] {
+        let _ = apic; // single-ioapic window: the caller's `A` is the
+                      // pin's ioapic accessor (q35 golden: one).
+        io.write_entry(pin, data.entry.w1, data.entry.w2);
+    }
+    true
+}
+
+/// `mp_irqdomain_deactivate` (io_apic.c:2940-2945) →
+/// `ioapic_mask_entry` (io_apic.c:321-331): the masked-only entry,
+/// LOW word FIRST ("When we mask an IO APIC routing entry, we need
+/// to write the low word first, in order to set the mask bit before
+/// we change the high bits!").
+pub fn mp_irqdomain_deactivate<A: IoApicAccess + ?Sized>(io: &mut A, data: &MpChipData) {
+    for &(apic, pin) in &data.pins[..data.n_pins] {
+        let _ = apic;
+        io.write_reg(IOAPIC_RTE_BASE + 2 * pin, RTE_MASKED);
+        io.write_reg(IOAPIC_RTE_BASE + 2 * pin + 1, 0);
+    }
+}
+
+/// `io_apic_modify_irq(data, masked, final)` (io_apic.c:376-390):
+/// set `data->entry.masked` (the software entry carries the bit into
+/// every later rewrite), then per `irq_2_pin` entry write the LOW
+/// word straight through the window (`io_apic_write(apic,
+/// 0x10 + 2*pin, data->entry.w1)` — single write, no high word, no
+/// read-modify-write), then run the `final` leg per pin
+/// (`io_apic_sync`: the dummy data-port read, io_apic.c:394-400).
+/// `mask_ioapic_irq`/`unmask_ioapic_irq` run with the sync
+/// (`io_apic_sync`); `__unmask_ioapic` — the `startup_ioapic_irq`
+/// leg — passes NULL (no sync).
+pub fn io_apic_modify_irq<A: IoApicAccess + ?Sized>(
+    io: &mut A,
+    data: &mut MpChipData,
+    masked: bool,
+    sync: bool,
+) {
+    data.entry.set_masked(masked);
+    for &(apic, pin) in &data.pins[..data.n_pins] {
+        let _ = apic; // single-ioapic window: the caller's `A` is the
+                      // pin's ioapic accessor (q35 golden: one).
+        io.write_reg(IOAPIC_RTE_BASE + 2 * pin, data.entry.w1);
+        if sync {
+            io.data_read();
+        }
     }
 }

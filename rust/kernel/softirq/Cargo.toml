@@ -1,0 +1,11 @@
+[package]
+name = "softirq"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux softirq-pending core (counterpart of the kernel/softirq.c pending-mask legs consumed by irq_exit, v7.3.9; F.7c)"
+publish=false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

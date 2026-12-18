@@ -259,11 +259,63 @@
 > irq_domain object machinery (mp_irqdomain_create/setup_ioapic_ids/
 > sync_Arb_IDs/setup_IO_APIC_irqs/init_IO_APIC_traps — the reserve
 > TRANSITIONS are the corpus-pinned model at this pin; the gate
-> re-anchors when the domain legs land). **Next dependency-ready:
-> F.7c** — the first `sti` + the check_timer POST-print legs (RTE
-> unmask, the irq_domain activate, the timer_irq_works jiffies+4
-> receipt) + IST stacks/per-vector stubs → gates the F.6c tick
-> era.** The
+> re-anchors when the domain legs land). **F.7c-LIVE (the FIRST LIVE
+> interrupts) LANDED 2026-12-19**: the payload runs REAL hardware
+> interrupts from check_timer onward — LIVE `hpet_enable` over the
+> runtime ACPI HPET table + MMIO (freq/ID/channels/cfg all LIVE: the
+> QEMU capability-period stand-in RETIRED, the golden hpet
+> `max_idle_ns: 19112604467` re-earns the 100 MHz derivation) + the
+> legacy-route `HPET_CFG` leg with read-back + ch0
+> clockevents_config_and_register (mult 429496730/shift 32, deltas
+> 1920/21474836451 ns, the FULL periodic program 100000 cycles =
+> 1 ms @ 100 MHz both-CMP + counter restart) + the REAL
+> `tick_handle_periodic` binding + `global_clock_event` (check_timer's
+> top gate now a live state check); `setup_default_timer_irq` over
+> the NEW rust/kernel/irq/core crate (fresh-action startup against the
+> REAL `no_irq_chip` noop_ret, check_irq_resend fresh-!PENDING 0,
+> IRQS_STARTED/ACTIVATED gates); the mp_irqdomain_alloc CHIP slice at
+> the pre-check_timer position (MpChipData attr/preconfigure/
+> irq_2_pin + ioapic_chip/handle_edge_irq); the check_timer POST-
+> PRINT cycle — edge pin (level-unmask arm correctly NOT taken),
+> `mp_irqdomain_deactivate` + RTE masked read-back,
+> `vector_irq[0x30]=desc0`, `setup_msg_routing` +
+> `mp_irqdomain_activate` + field-by-field RTE read-back, and
+> `timer_irq_works`: the boot slice's FIRST `sti`, TSC-capped pause,
+> the `time_after(JIFFIES_64, t1+4)` RECEIPT on the real counter
+> consumed through the live pipeline + STRICTLY-GREW state gate, out:
+> `sti` + rflags.IF read-back; the IDT device/spurious ranges moved to
+> REAL packed per-vector stubs (`f7c_irq_entries_start` 8-byte stride
+> + `f7c_spurious_entries_start`, pt_regs 15-push + vector-in-ORIG_RAX
+> glue, `f7a_idt_ret` retired, per-range gate verification via
+> `f7c_gate_target`); jiffies_64 MIGRATED to the new
+> rust/kernel/time/timer crate (F6D static retired). NEW crates also:
+> clockevents/tick/softirq/x86-hpet/x86-time/x86-irq (+ioapic
+> modify_irq/sync/data_read extensions). ..TIMER..tsc-early adjacency
+> re-earned with ZERO new lines; later windows run IF=1 under live
+> ticks byte-identically. All new-crate clippy 0, payload clippy
+> EXACTLY the 8-baseline (two
+> transient new sites fixed at source, not budgeted); image
+> 976e735aaa25… (dist/build-record-f7c.json; a pre-fmt 5142d1aa…
+> build passed the identical suite — both runs archived);
+> **matrix f7c-live-b
+> 20/20** (flag geometries 2/2/1/1 bounded PIT retries, all flakes
+> archived) — evidence docs/evidence/f7c-live-20261219/, design
+> docs/design/f7c-first-live-irq-notes.md. Tracked (never faked): the
+> ExtINT/virtual-wire fallback LADDER + full mp_irqdomain_* objects
+> (F.7b-live-2), check_irq_resend actuation, update_wall_time/
+> update_process_times/profile_tick, __do_softirq body,
+> calc_global_load, spurious pr_emerg legs, IST stacks + 0x00-0x1F
+> halt intermediates, pit_timer_init world. +46 host cells this era
+> (9 irq-core flow + 8 clockevents + 8 x86-hpet + 7 apic f7c_rte + 3
+> x86-time + 3 time-timer + 2 tick + 2 x86-irq + 2 softirq + 2
+> i8259-pending → workspace **727/0**, the last +1 being this
+> session's `modify_irq_mask_unmask_legs` cell). **Next
+> dependency-ready:
+> the F.6c tick era + F.7b-live-2 domain legs** (with live interrupts
+> landed, the timekeeping `update_wall_time` + xtime objects and the
+> ioapic `mp_irqdomain_create`/`setup_IO_APIC_irqs`/
+> `init_IO_APIC_traps`/`setup_ioapic_ids`/`sync_Arb_IDs` objects are
+> the next dependency-ready functional units).** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).

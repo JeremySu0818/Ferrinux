@@ -1,0 +1,11 @@
+[package]
+name = "irq-core"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux generic IRQ layer (counterpart of kernel/irq/{chip,manage,handle,irqdesc,kstat}.c subsets, v7.3.9 — irq_desc, edge flow, startup/activate state machine, action chains; F.7c)"
+publish=false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

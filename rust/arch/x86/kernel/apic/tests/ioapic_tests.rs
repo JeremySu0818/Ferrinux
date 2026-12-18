@@ -28,6 +28,8 @@ struct MockIoapic {
     writes: Vec<(u8, u32)>,
     /// Log of direct EOI writes.
     eois: Vec<u32>,
+    /// Count of `io_apic_sync` dummy data-window reads.
+    data_reads: usize,
     /// When set, every RTE READ also shows the remote-IRR bit (the
     /// `IrrStuck` leg).
     sticky_irr: bool,
@@ -42,6 +44,7 @@ impl MockIoapic {
             rte: vec![RTE_MASKED; 24],  // masked, vector 0
             writes: Vec::new(),
             eois: Vec::new(),
+            data_reads: 0,
             sticky_irr: false,
         }
     }
@@ -79,6 +82,9 @@ impl IoApicAccess for MockIoapic {
     fn eoi(&mut self, vector: u32) {
         self.eois.push(vector);
     }
+    fn data_read(&mut self) {
+        self.data_reads += 1;
+    }
 }
 
 fn q35_tables() -> MpTables<8, 16> {
@@ -95,6 +101,10 @@ fn q35_tables() -> MpTables<8, 16> {
             dstapic: 0,
             dstirq: gsi,
             irqtype: MP_INT,
+            // The live MADT `inti_flags` (f7b-live debug dump): the
+            // timer override 0→2 conforms (0x0000); the rest are
+            // active-high level = `(trigger 3) << 2 | polarity 1`.
+            irqflag: if src == 0 { 0x0 } else { 0x000d },
         })
         .unwrap();
     }
@@ -143,6 +153,7 @@ fn dead_register_probe() {
         }
         fn write_reg(&mut self, _r: u8, _v: u32) {}
         fn eoi(&mut self, _v: u32) {}
+        fn data_read(&mut self) {}
     }
     let mut io = Dead(MockIoapic::q35());
     let mut t = MpTables::<8, 16>::new();
@@ -225,6 +236,7 @@ fn enable_mp_table_extint_and_disagree_legs() {
         dstapic: 0,
         dstirq: 2,
         irqtype: MP_EXTINT,
+        irqflag: 0x0,
     })
     .unwrap();
     assert_eq!(
@@ -245,6 +257,7 @@ fn enable_mp_table_extint_and_disagree_legs() {
         dstapic: 0,
         dstirq: 2,
         irqtype: MP_EXTINT,
+        irqflag: 0x0,
     })
     .unwrap();
     assert_eq!(t.enable_io_apic(&mut io).unwrap(), I8259Discovery::Disagree);

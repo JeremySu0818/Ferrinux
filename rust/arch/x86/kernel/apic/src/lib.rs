@@ -405,3 +405,75 @@ pub fn end_local_apic_setup<A: ApicAccess + ?Sized>(apic: &mut A) -> EndLocalApi
     // baseline (see the struct docs).
     lapic_setup_esr(apic)
 }
+
+// ---------------------------------------------------------------------------
+// F.7c: `handle_spurious_interrupt` (apic.c:2110-2146) — the shared
+// body of the `spurious_interrupt` (vector from the IDT gate) and
+// `spurious_vector` (0xFF) entries; the F.7a IDT contract routes
+// vectors 0xEC-0xFF here (docs/design/f7c-first-live-irq-notes.md).
+// `irq_stat_inc_and_enable(IRQ_COUNT_SPURIOUS)` is the real counter
+// leg (`spurious_count` is the payload's per-cpu `__irq_stat`
+// slot); the three `pr_info` legs surface as `SpuriousEvent` for the
+// caller's byte-exact formatter. `trace_spurious_apic_entry/exit`
+// are compile-time-absent ftrace legs (recorded).
+// ---------------------------------------------------------------------------
+
+/// One print leg of `handle_spurious_interrupt` (the payload formats
+/// byte-exactly: `"Spurious APIC interrupt (vector 0xFF) on CPU#%d,
+/// should never happen.\n"` / `"Spurious interrupt (vector 0x%02x)
+/// on CPU#%d. Acked\n"` / `"Spurious interrupt (vector 0x%02x) on
+/// CPU#%d. Not pending!\n"`, apic.c:2126-2143).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SpuriousEvent {
+    /// `vector == SPURIOUS_APIC_VECTOR` — NO EOI ("If this is a
+    /// spurious interrupt then do not acknowledge", :2122-2124).
+    SpuriousVector {
+        /// `smp_processor_id()`.
+        cpu: usize,
+    },
+    /// ISR bit set — `pr_info(… "Acked")` + `apic_eoi()`.
+    Acked {
+        /// The vector.
+        vector: u32,
+        /// `smp_processor_id()`.
+        cpu: usize,
+    },
+    /// Not in ISR — `pr_info(… "Not pending!")`, no EOI.
+    NotPending {
+        /// The vector.
+        vector: u32,
+        /// `smp_processor_id()`.
+        cpu: usize,
+    },
+}
+
+/// `handle_spurious_interrupt(vector)` (apic.c:2113-2147) for the
+/// single boot CPU. The `apic_read(APIC_ISR + ((vector & ~0x1f)
+/// >> 1))` ISR word check is real hardware state.
+pub fn handle_spurious_interrupt<A: ApicAccess + ?Sized>(
+    apic: &mut A,
+    vector: u32,
+    cpu: usize,
+    spurious_count: &mut u64,
+    event: &mut dyn FnMut(SpuriousEvent),
+) {
+    // `irq_stat_inc_and_enable(IRQ_COUNT_SPURIOUS)` (:2119) — the
+    // per-cpu counter leg (the "enable" part is the resume path's
+    // check; single-boot era).
+    *spurious_count += 1;
+
+    if vector == crate::apicdef::SPURIOUS_APIC_VECTOR {
+        event(SpuriousEvent::SpuriousVector { cpu });
+        return; // `goto out` — no acknowledge
+    }
+
+    // "If it is a vectored one, verify it's set in the ISR. If set,
+    // acknowledge it." (:2133-2135)
+    let v = apic.read(crate::apicdef::APIC_ISR + ((vector & !0x1f) >> 1) as u16);
+    if v & (1 << (vector & 0x1f)) != 0 {
+        event(SpuriousEvent::Acked { vector, cpu });
+        apic.eoi();
+    } else {
+        event(SpuriousEvent::NotPending { vector, cpu });
+    }
+}

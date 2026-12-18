@@ -1,0 +1,15 @@
+[package]
+name = "x86-irq"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux x86 device-interrupt entry (counterpart of arch/x86/kernel/irq.c common_interrupt/vector_irq/__irq_regs + irq_enter/exit legs, v7.3.9; F.7c)"
+publish=false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+irq-core = { path = "../../../../kernel/irq/core" }
+softirq = { path = "../../../../kernel/softirq" }

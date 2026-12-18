@@ -37,7 +37,7 @@ the 2026-12-19 policy these are UNIMPLEMENTED functionality).
 | M-B.25/26 srcu+pid/security/vfs windows | A | — | pidns/security/vfs lifecycles |
 | M-B.27 cmdline echo + logbuf stats | echo F; **stats F — F.2 LANDED 2026-12-19** (usage_stats off the live ring; evidence f2-printk-logbuffer-20261219/) | live command line | per-message severity pins (F.2 outstanding) |
 | M-B.28 percpu announce | A | — | (F.8 percpu) |
-| M-B.29 ACPI/HPET/APIC window | A (MADT walk F) | MADT enumeration, checksums | check_timer post-print live receipt + timer_irq_works (F.7c); LAPIC enable + IDT substrate LANDED F.7a; IOAPIC probe (live MADT/MMIO) + enable_IO_APIC RTE mask + check_timer prologue + ..TIMER re-earned from LIVE matrix/mp_irq state LANDED F.7b-LIVE 2026-12-19 (announce constants retired) |
+| M-B.29 ACPI/HPET/APIC window | A (MADT walk F) | MADT enumeration, checksums | check_timer post-print live receipt + timer_irq_works (first sti + jiffies receipt) + LIVE hpet_enable + legacy clockevent + setup_default_timer_irq LANDED F.7c 2026-12-19 (evidence f7c-live-20261219/; QEMU capability-period stand-in retired); LAPIC enable + IDT substrate LANDED F.7a; IOAPIC probe (live MADT/MMIO) + enable_IO_APIC RTE mask + check_timer prologue + ..TIMER re-earned from LIVE matrix/mp_irq state LANDED F.7b-LIVE 2026-12-19 (announce constants retired) |
 | M-B.30 TLB pair | A (cpuid walker F) | cpuid 0x18 walk | cpuinfo/cacheinfo real state |
 | M-B.31 CPU0 announce | A | — | boot_cpu_data lifecycle |
 | M-B.32 mitigations+FPU | A (probe F) | cpuid feature words + XGETBV | fpu init + mitigation selection |
@@ -593,10 +593,48 @@ initialization; sequencing does not follow golden line order.
   mp_irqdomain_create/setup_ioapic_ids/sync_Arb_IDs/
   setup_IO_APIC_irqs/init_IO_APIC_traps (the domain-object legs — the
   reserve TRANSITIONS are the corpus-pinned model at this pin and the
-  gate re-anchors when the domain legs land). Remaining: F.7c (first
-  sti + timer_irq_works jiffies-4 receipt + the check_timer post-
-  print RTE-unmask/domain legs + IST stacks + per-vector stubs →
-  gates the F.6c tick era). Enables interrupt-safe driver era.
+  gate re-anchors when the domain legs land). **F.7c-LIVE LANDED
+  2026-12-19** (evidence docs/evidence/f7c-live-20261219/, design
+  docs/design/f7c-first-live-irq-notes.md): the FIRST LIVE
+  interrupts. (a) LIVE hpet_enable over the runtime ACPI HPET table
+  + MMIO (freq/ID/channels/cfg sanitized from LIVE reads — the
+  pinned QEMU capability-period stand-in RETIRED; the golden
+  max_idle_ns triple re-earns the 100 MHz derivation) + the clock-
+  source registration unchanged; (b) hpet_legacy_clockevent_register
+  (FORCE-periodic legacy leg, HPET_CFG |= LEGACY with read-back) +
+  clockevents_config_and_register → the real PERIODIC program
+  (delta=100000 cycles @100 MHz, both CMP writes) + the REAL
+  tick_handle_periodic binding + the REAL global_clock_event
+  install (check_timer's top gate is now a live state check);
+  (c) setup_default_timer_irq: request_irq over the new irq-core
+  crate — fresh-action startup against the REAL no_irq_chip
+  (noop_ret), check_irq_resend fresh-!PENDING 0, IRQS_STARTED/
+  ACTIVATED state gates; (d) the mp_irqdomain_alloc CHIP slice for
+  virq0/pin2 (MpChipData attr/preconfigure/irq_2_pin, ioapic_chip +
+  handle_edge_irq install) at the pre-check_timer position;
+  (e) check_timer POST-PRINT legs: irq_is_level EDGE (the level
+  unmask arm correctly not taken), mp_irqdomain_deactivate (RTE
+  masked read-back), vector_irq[0x30]=desc0, ioapic_configure_entry
+  via setup_msg_routing + mp_irqdomain_activate (field-by-field RTE
+  read-back), timer_irq_works (the boot slice's FIRST sti, TSC-
+  capped pause, time_after(jiffies, t1+4) on the real JIFFIES_64
+  with a STRICTLY-GREW state gate) + out: sti with rflags.IF read-
+  back; (f) the IDT device/spurious ranges moved to the REAL packed
+  per-vector stubs (0x20-0xEB → f7c_irq_entry, 0xEC-0xFF → the
+  spurious sentinel) — L121..L122 adjacency re-earned with zero new
+  lines, later windows run under live ticks (IF=1) with byte-
+  identical output. Remaining tracked legs (NEVER faked): the
+  ExtINT/virtual-wire/unmask-8259A fallback LADDER + the full
+  mp_irqdomain_* domain objects (F.7b-live-2, sentinel-guarded),
+  check_irq_resend sw-resend actuation, update_wall_time,
+  update_process_times, profile_tick, hrtimers/nohz, __do_softirq
+  body (pending check live, nonzero = loud), calc_global_load,
+  spurious_interrupt pr_emerg ISR legs, IST stacks + the 0x00-0x1F
+  halt intermediates (die era), delay_without_tsc fallback (TSC-
+  gated: the PIT udelay stays where upstream's TSC key is not yet
+  on), pit_timer_init fallback world (sentinel at the hpet_enable
+  Err leg). Gates the F.6c tick era. Enables interrupt-safe driver
+  era.
 - **F.8 — device/driver model core** (rust/drivers/base):
   kobject/kset/class/bus/driver/device, probe/bind lifecycle —
   prerequisite for the device-era announcement replacements.

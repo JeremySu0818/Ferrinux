@@ -26,6 +26,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "clockevents"
+version = "0.0.0"
+dependencies = [
+ "clocksource",
+]
+
+[[package]]
 name = "clocksource"
 version = "0.0.0"
 
@@ -49,6 +56,10 @@ name = "idt"
 version = "0.0.0"
 
 [[package]]
+name = "irq-core"
+version = "0.0.0"
+
+[[package]]
 name = "irq-matrix"
 version = "0.0.0"
 dependencies = [
@@ -63,10 +74,12 @@ dependencies = [
  "apic",
  "bootparam",
  "buddy",
+ "clockevents",
  "clocksource",
  "e820",
  "i8259",
  "idt",
+ "irq-core",
  "irq-matrix",
  "list",
  "memblock",
@@ -74,10 +87,16 @@ dependencies = [
  "printk",
  "shrinker",
  "slub",
+ "softirq",
  "spinlock",
+ "tick",
+ "time-timer",
  "tsc",
  "vmalloc",
  "workqueue",
+ "x86-hpet",
+ "x86-irq",
+ "x86-time",
 ]
 
 [[package]]
@@ -131,8 +150,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "softirq"
+version = "0.0.0"
+
+[[package]]
 name = "spinlock"
 version = "0.0.0"
+
+[[package]]
+name = "tick"
+version = "0.0.0"
+dependencies = [
+ "clockevents",
+ "clocksource",
+ "time-timer",
+]
+
+[[package]]
+name = "time-timer"
+version = "0.0.0"
+dependencies = [
+ "clocksource",
+]
 
 [[package]]
 name = "tsc"
@@ -161,6 +200,30 @@ name = "workqueue"
 version = "0.0.0"
 dependencies = [
  "list",
+]
+
+[[package]]
+name = "x86-hpet"
+version = "0.0.0"
+dependencies = [
+ "clockevents",
+ "clocksource",
+]
+
+[[package]]
+name = "x86-irq"
+version = "0.0.0"
+dependencies = [
+ "irq-core",
+ "softirq",
+]
+
+[[package]]
+name = "x86-time"
+version = "0.0.0"
+dependencies = [
+ "clockevents",
+ "irq-core",
 ]
 
 [[package]]

@@ -1,0 +1,31 @@
+warning: doc list item overindented
+warning: doc list item overindented
+warning: doc list item overindented
+warning: doc list item overindented
+warning: doc list item overindented
+warning: doc list item overindented
+warning: doc list item overindented
+warning: you should consider adding a `Default` implementation for `UpdateScratch`
+warning: the loop variable `i` is only used to index `entries`
+warning: the loop variable `i` is used to index `entries`
+warning: this looks like you are swapping elements of `scratch.cps` manually
+warning: `e820` (lib) generated 11 warnings (run `cargo clippy --fix --lib -p e820 -- ` to apply 1 suggestion)
+warning: the loop variable `i` is used to index `bp`
+warning: `bootparam` (lib) generated 1 warning
+warning: avoid using `.att_syntax`, prefer using `options(att_syntax)` instead
+   --> arch/x86/kernel/kernel-x86-64/src/main.rs:102:17
+warning: this operation has no effect
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:1767:14
+warning: doc list item without indentation
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:2373:9
+warning: doc list item without indentation
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:2374:9
+warning: manual `!RangeInclusive::contains` implementation
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:3170:12
+warning: manual `!RangeInclusive::contains` implementation
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:3264:12
+warning: the loop variable `i` is only used to index `table`
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:3371:14
+warning: the loop variable `i` is used to index `zone_movable_pfn`
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:3755:14
+warning: `kernel-x86-64` (bin "ferrinux-x86-64") generated 8 warnings (run `cargo clippy --fix --bin "ferrinux-x86-64" -p kernel-x86-64 -- ` to apply 3 suggestions)

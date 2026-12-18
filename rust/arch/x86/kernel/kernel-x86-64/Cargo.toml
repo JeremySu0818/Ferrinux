@@ -59,6 +59,20 @@ apic = { path = "../apic" }
 idt = { path = "../idt" }
 i8259 = { path = "../i8259" }
 irq-matrix = { path = "../../../../kernel/irq/matrix" }
+# F.7c: the first live-interrupt era — the generic irq layer
+# (kernel/irq mirror), the x86 common-interrupt entry
+# (arch/x86/kernel/irq.c), the softirq pending state
+# (kernel/softirq.c exit leg), the timekeeping trio
+# (kernel/time/{timer,clockevents,tick}.c) and the x86 HPET/time
+# boards (arch/x86/kernel/{hpet,time}.c).
+irq-core = { path = "../../../../kernel/irq/core" }
+softirq = { path = "../../../../kernel/softirq" }
+x86-irq = { path = "../irq" }
+time-timer = { path = "../../../../kernel/time/timer" }
+clockevents = { path = "../../../../kernel/time/clockevents" }
+tick = { path = "../../../../kernel/time/tick" }
+x86-hpet = { path = "../hpet" }
+x86-time = { path = "../time" }
 # F.2: the printk log buffer (kernel/printk/printk_ringbuffer.c +
 # printk.c mirror; rust/kernel/printk) — the static log ring every
 # record() now stores into, with the console read/format/flush path

@@ -1,0 +1,14 @@
+[package]
+name = "clockevents"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux clock event device framework (counterpart of kernel/time/clockevents.c, pinned v7.3.9; F.7c)"
+publish=false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+clocksource = { path = "../clocksource" }

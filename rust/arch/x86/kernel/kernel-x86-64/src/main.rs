@@ -306,23 +306,31 @@ boot_stack:
 boot_stack_top:
 "#);
 
-// ---- F.7a: the IDT entry stubs (the gate TARGETS) ----
-// The payload installs a real 256-gate IDT (f7a_idt_install) but keeps
-// `cli` for the whole boot slice, so these stubs are NEVER taken in
-// this era; they are the honest substrate the F.7c timer receipt
-// consumes. Two stubs (upstream's per-vector idt_data array of
-// distinct asm_* entry points lands with the trap/IRQ dispatch
-// milestones F.8/F.7c — recorded contract in
-// docs/design/interrupt-subsystem-notes.md):
+// ---- F.7a/F.7c: the IDT entry stubs (the gate TARGETS) ----
+// The payload installs a real 256-gate IDT (f7a_idt_install). Three
+// target families (the F.7a contract, upgraded at F.7c per
+// docs/design/f7c-first-live-irq-notes.md):
 //   f7a_idt_fatal — exception range 0x00-0x1F: a deterministic halt.
 //       The upstream die()/panic for an unhandled kernel exception is
 //       the trap_init era; a NOT-present gate today triple-faults, and
 //       an iretq-throwing #PF gate would livelock on the faulting
 //       instruction — the halt is the honest intermediate.
-//   f7a_idt_ret   — device range 0x20-0xFF: interrupts push no vector
-//       or error code, so `iretq` is the complete, correct return
-//       (drops-and-returns). The LAPIC EOI + dispatch legs land with
-//       the first REAL interrupt receipt (F.7c).
+//   f7c_irq_entries_start — the device range 0x20-0xEB: the payload
+//       `irq_entries_start` (upstream's packed stub table,
+//       entry_64.S/idtentry.h: one 8-byte IDT_ALIGN stub per vector,
+//       `.byte 0x6a, vector` + jmp to the common entry). The common
+//       entry builds the real pt_regs frame (vector in the
+//       error-code/ORIG_RAX slot at offset 120, the 15 GP registers
+//       per the asm/desc.h `struct pt_regs` order r15@0 … di@112) and
+//       calls the Rust `f7c_irq_entry(regs, vector)` →
+//       `x86_irq::common_interrupt`. Handler execution uses the
+//       interrupted boot stack (upstream `run_irq_on_irqstack_cond`
+//       IS-stack switching is the later trap-era leg; recorded
+//       deviation — the HARDIRQ depth state is real).
+//   f7c_spurious_entries_start — 0xEC-0xFF: the `spurious_entries_
+//       start` block → `f7c_spurious_entry` → the apic crate's
+//       `handle_spurious_interrupt` (count + ISR-verified EOI; the
+//       payload sentinels any delivery — never on the golden path).
 core::arch::global_asm!(
     r#"
     .text
@@ -332,9 +340,119 @@ f7a_idt_fatal:
     cli
 1:  hlt
     jmp 1b
+
     .balign 16
-    .globl f7a_idt_ret
-f7a_idt_ret:
+    .globl f7c_irq_entries_start
+f7c_irq_entries_start:
+    .set f7c_vec, 0x20
+    .rept 0xEC - 0x20
+    .balign 8
+    .byte 0x6a            /* pushq $vector (imm8) */
+    .byte f7c_vec
+    jmp f7c_irq_common
+    .set f7c_vec, f7c_vec + 1
+    .endr
+
+    .balign 16
+    .globl f7c_spurious_entries_start
+f7c_spurious_entries_start:
+    .set f7c_vec, 0xEC
+    .rept 0x100 - 0xEC
+    .balign 8
+    .byte 0x6a
+    .byte f7c_vec
+    jmp f7c_spurious_common
+    .set f7c_vec, f7c_vec + 1
+    .endr
+
+    /* The common device entry: pt_regs build + the Rust glue.
+       The vector was pushed by the stub; it lands in the
+       ORIG_RAX slot (regs+120) exactly as upstream's idtentry
+       puts it. rbp carries the frame base across the call (the
+       Rust call needs the stack 16-byte aligned). INTEL syntax
+       per the crate header (global_asm! default). */
+    .balign 16
+f7c_irq_common:
+    push rdi
+    push rsi
+    push rdx
+    push rcx
+    push rax
+    push r8
+    push r9
+    push r10
+    push r11
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbp, rsp
+    mov rdi, rsp
+    mov rsi, [rsp+120]
+    and rsp, -16
+    call f7c_irq_entry
+    mov rsp, rbp
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rax
+    pop rcx
+    pop rdx
+    pop rsi
+    pop rdi
+    add rsp, 8            /* drop the vector (ORIG_RAX slot) */
+    iretq
+
+    /* The spurious/system-vector entry: same frame, the apic
+       crate's spurious dispatch. */
+    .balign 16
+f7c_spurious_common:
+    push rdi
+    push rsi
+    push rdx
+    push rcx
+    push rax
+    push r8
+    push r9
+    push r10
+    push r11
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbp, rsp
+    mov rdi, rsp
+    mov rsi, [rsp+120]
+    and rsp, -16
+    call f7c_spurious_entry
+    mov rsp, rbp
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rax
+    pop rcx
+    pop rdx
+    pop rsi
+    pop rdi
+    add rsp, 8
     iretq
 "#
 );
@@ -342,8 +460,27 @@ f7a_idt_ret:
 extern "C" {
     /// The exception-range stub (0x00-0x1F gates).
     static f7a_idt_fatal: u8;
-    /// The device-range stub (0x20-0xFF gates).
-    static f7a_idt_ret: u8;
+    /// The F.7c packed device-stub table (0x20-0xEB gates, 8-byte
+    /// stride, entry `v` at `start + 8*(v - 0x20)`).
+    static f7c_irq_entries_start: u8;
+    /// The F.7c packed spurious-stub table (0xEC-0xFF gates).
+    static f7c_spurious_entries_start: u8;
+}
+
+/// The gate TARGET for vector `v` at the F.7c era (the three
+/// families above; also the `f7a_idt_install` verification pin).
+fn f7c_gate_target(v: usize) -> u64 {
+    let fatal = core::ptr::addr_of!(f7a_idt_fatal) as u64;
+    if v < 0x20 {
+        return fatal;
+    }
+    if v < 0xEC {
+        let base = core::ptr::addr_of!(f7c_irq_entries_start) as u64;
+        base + ((v - 0x20) * 8) as u64
+    } else {
+        let base = core::ptr::addr_of!(f7c_spurious_entries_start) as u64;
+        base + ((v - 0xEC) * 8) as u64
+    }
 }
 
 // ===========================================================================
@@ -395,15 +532,16 @@ fn f7a_idt_install() {
     // global_asm block).
     unsafe {
         let table = &mut *core::ptr::addr_of_mut!(IDT_TABLE);
-        let fatal = core::ptr::addr_of!(f7a_idt_fatal) as u64;
-        let ret = core::ptr::addr_of!(f7a_idt_ret) as u64;
         for v in 0..idt::NR_VECTORS {
-            // The F.7a gate contract (design note): every vector gets
+            // The F.7c gate contract (design note): every vector gets
             // a PRESENT DPL0 interrupt gate (upstream's per-vector
             // TRAP-vs-INTERRUPT types, DPL3 legs and IST fields are
             // observable only when a vector is taken — never in this
-            // era) onto the honest F.7a stub for its range.
-            let func = if v < 0x20 { fatal } else { ret };
+            // era) onto the entry stub for its range (the F.7a
+            // `f7a_idt_ret` device-range intermediate RETIRED at the
+            // F.7c IDT upgrade — the packed irq/spurious stub tables
+            // above).
+            let func = f7c_gate_target(v);
             table.set_gate(v, func, idt::GATE_INTERRUPT, 0, 0);
         }
         let want = idt::IdtPtr::for_table(&*table);
@@ -414,11 +552,11 @@ fn f7a_idt_install() {
             panic_model_irq_substrate(b"sidt", got.base);
         }
         // The table state itself: every gate present, segment
-        // __KERNEL_CS, the two stub targets, IST 0 everywhere.
+        // __KERNEL_CS, the entry-stub targets, IST 0 everywhere.
         let t = &*core::ptr::addr_of!(IDT_TABLE);
         for v in 0..idt::NR_VECTORS {
             let g = &t.gates[v];
-            let expect = if v < 0x20 { fatal } else { ret };
+            let expect = f7c_gate_target(v);
             if !g.present()
                 || g.gate_segment() != idt::KERNEL_CS
                 || g.offset() != expect
@@ -572,6 +710,10 @@ impl apic::ioapic::IoApicAccess for F7bIoApic {
     fn eoi(&mut self, vector: u32) {
         unsafe { wr32(self.base + 0x20, vector) };
     }
+    fn data_read(&mut self) {
+        // `io_apic_sync`: the bare data-window readl (no index).
+        unsafe { rd32(self.base + 0x10) };
+    }
 }
 
 /// `outb_pic`/`inb` + the PIT-derived `udelay` (channel 0 free-runs
@@ -674,10 +816,16 @@ fn f7b_ioapic_probe() {
                 let source = unsafe { rd8(e + 3) } as u32;
                 let gsi = unsafe { rd32(e + 4) };
                 let flags = unsafe { rd16(e + 8) } as u32;
-                let _polarity = flags & 0x3;
-                let _trigger = (flags >> 2) & 0x3; // recorded: the
-                // mp_save_irq dedup fields beyond our MpIrq model;
-                // no find_isa_irq_*/enable_IO_APIC leg consumes them.
+                // mp_register_ioapic_irq (boot.c:456):
+                // `mp_irq.irqflag = (trigger << 2) | polarity` with
+                // the RAW decoded 2-bit fields (boot.c:544-545 legs:
+                // `inti_flags & POLARITY_MASK`, `(inti_flags &
+                // TRIGGER_MASK) >> 2`). The MP encoding (mpspec_def.h:
+                // 131-141) is the same bit layout — polarity bits 0-1,
+                // trigger bits 2-3 — so the nibble carries straight
+                // through. QEMU timer override 0→2: 0x0 (conforms);
+                // the 5/9/10/11 overrides: 0xd (level, active-high).
+                let irqflag = (((flags >> 2) & 0x3) << 2 | (flags & 0x3)) as u16;
                 // Both the SCI arm (acpi_sci_ioapic_setup) and the
                 // generic arm end in mp_override_legacy_irq for
                 // legacy sources; the payload models the generic
@@ -700,6 +848,7 @@ fn f7b_ioapic_probe() {
                         dstapic,
                         dstirq: pin as u8,
                         irqtype: apic::ioapic::MP_INT,
+                        irqflag,
                     })
                     .is_err()
                 {
@@ -942,20 +1091,23 @@ fn f7b_end_local_apic_setup() {
 }
 
 /// `check_timer` (io_apic.c:2049-2085), the prologue through the
-/// ..TIMER inputs: the real `legacy_pic->mask(0)` + LVT0 ExtINT
-/// rewrite + `legacy_pic->init(1)` port programs (with read-back
-/// gates), then the live pin/vector decode feeding the golden line.
-///
-/// Boundary (recorded, F.7c): the legs BEYOND the print —
-/// find_irq_entry/irq_is_level RTE unmask, the irq_domain
-/// deactivate/activate and the `timer_irq_works()` receipt — need
-/// the live-interrupt era (first `sti`, jiffies advance, the
-/// clockevent objects behind the `global_clock_event` gate which the
-/// pinned HPET arms of this window stand in for until F.6c); the
-/// payload stops exactly where the golden log's check_timer output
-/// stops (the direct pin1 path prints nothing further upstream —
-/// timer_irq_works succeeding is silent).
+/// ..TIMER inputs: the REAL `!global_clock_event` gate (F.7c: the
+/// clockevent object is live), the real `legacy_pic->mask(0)` +
+/// LVT0 ExtINT rewrite + `legacy_pic->init(1)` port programs (with
+/// read-back gates), then the live pin/vector decode feeding the
+/// golden line. The POST-print legs (io_apic.c:2097-2125) run in
+/// the mb29 window after the print (F.7c — the first `sti` inside
+/// `timer_irq_works`; the direct pin1 path prints nothing further
+/// upstream, so L121..L122 adjacency is the regression gate).
 fn f7b_check_timer() -> (i64, i64, i64, i64, u64) {
+    // `if (!global_clock_event) return;` (io_apic.c:2053) — a REAL
+    // state check since F.7c (the L119 leg installs the object; a
+    // NULL here would drop L121 entirely, so on the golden family
+    // this is a can't-happen gate).
+    if x86_time::global_clock_event_is_null() {
+        panic_model_apic_hpet_window();
+    }
+
     // legacy_pic->mask(0) (io_apic.c:2064; i8259.c:59-71).
     let pic = unsafe { &mut *core::ptr::addr_of_mut!(F7B_PIC) };
     let mut ports = F7bPicPorts;
@@ -1025,6 +1177,518 @@ fn f7b_check_timer() -> (i64, i64, i64, i64, u64) {
         i64::from(pin2),
         vector,
     )
+}
+
+// ===========================================================================
+// F.7c — the first live interrupts (docs/design/f7c-first-live-irq-notes.md).
+// The dispatch objects (the payload counterparts of the upstream
+// file-scope statics the mb29 window's legs install and the IDT entry
+// above consumes): the `vector_irq[]` table, desc0 + the timer
+// action, the `mp_chip_data` chip half for virq0/pin2, the legacy
+// HPET clockevent device, the tick layer (the tick crate's own
+// `TICK_LAYER` boot-CPU instance), the `jiffies_64` counter (the
+// time-timer crate's `JIFFIES_64`, initialized at the rust_main
+// head) and the `hpet_legacy_int_enabled`/`global_clock_event`
+// state (the x86-time crate statics). Interrupts become LIVE inside
+// `f7c_timer_irq_works` (the boot slice's first `sti`) and stay live
+// for every later window (upstream's own state from check_timer's
+// `out:`).
+// ===========================================================================
+
+/// `vector_irq[]` (the boot-CPU slot) — the desc dispatch registry
+/// is the single [`F7C_TIMER_DESC`] (index 0), the era's only
+/// installed vector is 0x30 (check_timer's activate leg,
+/// `assign_vector_locked` vector.c:191).
+static mut F7C_VECTOR_TABLE: x86_irq::VectorTable = x86_irq::VectorTable::new();
+
+/// The boot CPU's `__softirq_pending` (the `irq_exit` decision
+/// read — `__do_softirq` actuation is a tracked obligation, so a
+/// nonzero mask surfaces loudly through the crate's OutOfModel).
+static mut F7C_SOFTIRQ: softirq::SoftIrqState = softirq::SoftIrqState::new();
+
+/// `spurious_counts()` (the apic stat counter the spurious entry
+/// advances before the (unported) print/recovery legs).
+static mut F7C_SPURIOUS_COUNT: u64 = 0;
+
+/// `no_timer_check` (io_apic.c:1467 `__initdata` — set by the
+/// `no_timer_check` cmdline `__setup` token; never set on the
+/// golden family).
+static mut F7C_NO_TIMER_CHECK: bool = false;
+
+/// The timer desc (`irq_desc[0]` of the legacy boot array;
+/// `desc_common_init` fresh state: `depth = 1` + `IRQD_IRQ_DISABLED`
+/// over the `no_irq_chip`, irqdesc.c:106-140).
+static mut F7C_TIMER_DESC: irq_core::IrqDesc<apic::ioapic::MpChipData> =
+    irq_core::IrqDesc::new(0, &F7C_NO_IRQ_CHIP);
+
+/// `struct irq_chip no_irq_chip` (kernel/irq/dummychip.c:39-47):
+/// name "none", `.irq_startup = noop_ret`, no mask/unmask/eoi slots;
+/// `.irq_ack = ack_bad` is unreachable in this era (the desc's
+/// `handle_irq` is still `None` = `handle_bad_irq`, so no flow ever
+/// acks through this chip — the `None` slot is the honest model of
+/// "never taken", the vector entry would report it OutOfModel).
+static F7C_NO_IRQ_CHIP: irq_core::IrqChip<apic::ioapic::MpChipData> = irq_core::IrqChip {
+    name: b"none",
+    irq_startup: Some(f7c_noop_ret),
+    irq_mask: None,
+    irq_unmask: None,
+    irq_ack: None,
+    irq_eoi: None,
+};
+
+/// `noop_ret` (dummychip.c:30-33).
+fn f7c_noop_ret(_data: &mut apic::ioapic::MpChipData) -> u32 {
+    0
+}
+
+/// `struct irq_chip ioapic_chip` (io_apic.c:1853-1867) — the slice
+/// this era consumes: `.irq_startup = startup_ioapic_irq`,
+/// `.irq_mask = mask_ioapic_irq`, `.irq_unmask = unmask_ioapic_irq`,
+/// `.irq_ack = irq_chip_ack_parent` (chained into the LAPIC EOI at
+/// handler ENTRY for edge, vector.c:1014-1025). `.irq_eoi`
+/// (`ioapic_ack_level`) is the LEVEL flow leg — the golden timer
+/// pin is edge (io_apic.c:858 binds `handle_edge_irq`), so the slot
+/// is not this desc's path (the level descs arrive with the
+/// F.7b-live-2 full domain machinery).
+static F7C_IOAPIC_CHIP: irq_core::IrqChip<apic::ioapic::MpChipData> = irq_core::IrqChip {
+    name: b"IO-APIC",
+    irq_startup: Some(f7c_startup_ioapic_irq),
+    irq_mask: Some(f7c_mask_ioapic_irq),
+    irq_unmask: Some(f7c_unmask_ioapic_irq),
+    irq_ack: Some(f7c_apic_ack_parent),
+    irq_eoi: None,
+};
+
+/// The live IOAPIC MMIO accessor (the MADT-decoded base, single
+/// golden ioapic 0 @ 0xFEC00000).
+fn f7c_io() -> F7bIoApic {
+    let base = unsafe { (*core::ptr::addr_of!(F7B_TABLES)).ioapics[0].address };
+    F7bIoApic {
+        base: base as usize,
+    }
+}
+
+/// `startup_ioapic_irq` (io_apic.c:1564-1577): legacy `mask(irq)` +
+/// the `legacy_pic->irq_pending` IRR poll + `__unmask_ioapic` (no
+/// sync). Recorded deviation: the chip-callback signature carries
+/// only the chip data, and the era's ONLY `MpChipData` bearer is
+/// the virq0 timer desc, so the legacy irq number is the
+/// `nr_legacy_irqs`-bounded constant 0 here (the multi-desc
+/// generalization rides the F.7b-live-2 domain machinery). NEVER
+/// CALLED in the golden boot: `irq_startup` for IRQ0 ran against
+/// the `no_irq_chip` at request time and has no later call site
+/// (design note step-3 correction).
+fn f7c_startup_ioapic_irq(data: &mut apic::ioapic::MpChipData) -> u32 {
+    let mut was_pending = 0u32;
+    let pic = unsafe { &mut *core::ptr::addr_of_mut!(F7B_PIC) };
+    pic.mask_irq(&mut F7bPicPorts, 0);
+    if pic.irq_pending(&mut F7bPicPorts, 0) {
+        was_pending = 1;
+    }
+    apic::ioapic::io_apic_modify_irq(&mut f7c_io(), data, false, false);
+    was_pending
+}
+
+/// `mask_ioapic_irq` (io_apic.c:402-408): `io_apic_modify_irq(data,
+/// true, &io_apic_sync)` — mask set WITH the sync leg.
+fn f7c_mask_ioapic_irq(data: &mut apic::ioapic::MpChipData) {
+    apic::ioapic::io_apic_modify_irq(&mut f7c_io(), data, true, true);
+}
+
+/// `unmask_ioapic_irq` (io_apic.c:410-416) → `__unmask_ioapic`:
+/// mask clear, final leg NULL (NO sync).
+fn f7c_unmask_ioapic_irq(data: &mut apic::ioapic::MpChipData) {
+    apic::ioapic::io_apic_modify_irq(&mut f7c_io(), data, false, false);
+}
+
+/// `irq_chip_ack_parent` (io_apic_chip `.irq_ack`) → the vector
+/// chip's `apic_ack_edge` → `apic_ack_irq` → `apic_eoi()`.
+fn f7c_apic_ack_parent(_data: &mut apic::ioapic::MpChipData) {
+    f7c_eoi();
+}
+
+/// `apic_eoi()`: the LAPIC EOI write (0 to offset 0xB0).
+fn f7c_eoi() {
+    let mut lapic = F7aLapic {
+        base: f7a_lapic_base(),
+    };
+    lapic.write(apic::apicdef::APIC_EOI, 0);
+}
+
+/// `struct irqaction irqaction` for `request_irq(0, timer_interrupt,
+/// IRQF_NOBALANCING|IRQF_IRQPOLL|IRQF_TIMER, "timer", NULL)`
+/// (time.c:44-55): `action->dev_id` is the C `NULL` (0).
+static mut F7C_TIMER_ACTION: irq_core::IrqAction = irq_core::IrqAction {
+    handler: x86_time::timer_interrupt,
+    name: b"timer",
+    flags: x86_time::TIMER_IRQ_FLAGS,
+    irq: 0,
+    dev_id: 0,
+    next: None,
+};
+
+// ---- The IDT entry glue (asm → the crate dispatch) ------------------------
+
+/// The device-vector entry (`f7c_irq_common` →
+/// `x86_irq::common_interrupt` → `call_irq_handler` over
+/// [`F7C_VECTOR_TABLE`]). `regs` is the asm-built pt_regs frame
+/// token (the `__irq_regs` leg stores it — no consumer reads the
+/// frame in this era); vector per the packed stub push.
+#[no_mangle]
+unsafe extern "C" fn f7c_irq_entry(regs: usize, vector: u64) {
+    let vector = vector as u32;
+    let table = unsafe { &mut *core::ptr::addr_of_mut!(F7C_VECTOR_TABLE) };
+    // SAFETY: the crate reads the mask only (no raise sites in this
+    // era); single boot CPU serializes every writer.
+    let softirq = unsafe { &*core::ptr::addr_of!(F7C_SOFTIRQ) };
+    let outcome = x86_irq::common_interrupt(
+        table,
+        vector,
+        regs,
+        0, // smp_processor_id() — the boot CPU era
+        &mut |idx| {
+            if idx == 0 {
+                // SAFETY: the entry path is the only other owner of
+                // the desc in this single-CPU, non-reentrant era
+                // (vectors mask their own source while handled).
+                Some(unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_DESC) })
+            } else {
+                None
+            }
+        },
+        &mut f7c_eoi,
+        &mut |cpu, vector| {
+            // `pr_emerg_ratelimited("No irq handler for %d.%u\n",
+            // smp_processor_id(), vector)` (irq.c call_irq_handler)
+            // — byte-exact text; the payload-wide pr_info level
+            // convention applies (printk era tracked in F.2) and
+            // the ratelimit state degrades to every-occurrence
+            // (never repeats on any modeled path). The line CANNOT
+            // appear in a passing boot diff — loud by construction.
+            record(|co| {
+                co.bytes(b"No irq handler for ");
+                console_signed(co, i64::try_from(cpu).unwrap_or(i64::MAX));
+                co.byte(b'.');
+                co.dec_width(u64::from(vector), 0);
+            });
+        },
+        softirq,
+    );
+    match outcome {
+        x86_irq::Outcome::Handled
+        | x86_irq::Outcome::NoHandler { .. }
+        | x86_irq::Outcome::ShutdownCleared { .. } => {}
+        x86_irq::Outcome::OutOfModel { reason, detail } => {
+            panic_model_irq_substrate(reason, detail)
+        }
+    }
+}
+
+/// The system/spurious-vector entry (`f7c_spurious_common` →
+/// `apic::handle_spurious_interrupt`: the real counter + the
+/// ISR-verified EOI leg). The upstream `spurious_interrupt()`
+/// pr_emerg/recovery legs beyond count+EOI are a tracked obligation,
+/// so ANY delivery in this era is explicit out-of-model detection —
+/// never a masked pass, and never on the golden path.
+#[no_mangle]
+unsafe extern "C" fn f7c_spurious_entry(_regs: usize, vector: u64) {
+    let count = unsafe { &mut *core::ptr::addr_of_mut!(F7C_SPURIOUS_COUNT) };
+    let mut lapic = F7aLapic {
+        base: f7a_lapic_base(),
+    };
+    apic::handle_spurious_interrupt(
+        &mut lapic,
+        vector as u32,
+        0,
+        count,
+        &mut |ev| {
+            let _ = ev; // (event detail stays for the print era)
+            panic_model_irq_substrate(b"spurious-delivered", vector)
+        },
+    );
+}
+
+// ---- The HPET MMIO + clockevent backend ----------------------------------
+
+/// The ACPI HPET table MMIO base (latched by the mb29 window from
+/// the live table; the identity-mapped first-4GiB boot mapping —
+/// the recorded F.7a WB-vs-UC-fixmap deviation).
+static mut F7C_HPET_BASE: u64 = 0;
+
+fn f7c_hpet_base_usize() -> usize {
+    let b = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(F7C_HPET_BASE)) };
+    if b == 0 {
+        panic_model_irq_substrate(b"hpet-base-unlatched", 0);
+    }
+    b as usize
+}
+
+/// The `hpet_readl/hpet_writel` provider + the era's `udelay` (the
+/// PIT ch0 delta wait proven at F.7b — TSC-counted waits belong to
+/// the post-calibration eras, and every HPET udelay call site here
+/// runs pre-`sti`) + `rdtsc`.
+struct F7cHpet;
+
+impl x86_hpet::HpetAccess for F7cHpet {
+    fn readl(&mut self, offset: u32) -> u32 {
+        unsafe { rd32(f7c_hpet_base_usize() + offset as usize) }
+    }
+    fn writel(&mut self, value: u32, offset: u32) {
+        unsafe { wr32(f7c_hpet_base_usize() + offset as usize, value) }
+    }
+    fn udelay(&mut self, us: u32) {
+        use i8259::PicPortIo;
+        F7bPicPorts.udelay(us);
+    }
+    fn rdtsc(&mut self) -> u64 {
+        unsafe { rdtsc() }
+    }
+}
+
+/// The `hpet_clockevents` legacy channel-0 device (hpet.c:51).
+static mut F7C_HPET_EVT: clockevents::ClockEventDevice = clockevents::ClockEventDevice::new();
+
+/// The clockevent backend thunks — the `struct hpet_dev`
+/// `container_of` legs (the device's `backend_idx` is the channel;
+/// the single HPET window).
+fn f7c_ce_set_state_periodic(dev: &mut clockevents::ClockEventDevice) -> i32 {
+    x86_hpet::clkevt_set_state_periodic(
+        &mut F7cHpet,
+        dev.backend_idx,
+        dev.mult,
+        dev.shift,
+    )
+}
+fn f7c_ce_set_state_oneshot(dev: &mut clockevents::ClockEventDevice) -> i32 {
+    x86_hpet::clkevt_set_state_oneshot(&mut F7cHpet, dev.backend_idx)
+}
+fn f7c_ce_set_state_shutdown(dev: &mut clockevents::ClockEventDevice) -> i32 {
+    x86_hpet::clkevt_set_state_shutdown(&mut F7cHpet, dev.backend_idx)
+}
+fn f7c_ce_set_next_event(delta: u32, dev: &mut clockevents::ClockEventDevice) -> i32 {
+    x86_hpet::clkevt_set_next_event(&mut F7cHpet, dev.backend_idx, delta)
+}
+
+// ---- The tick layer glue ---------------------------------------------------
+
+/// `tick_handle_periodic(dev)` — the REAL binding installed by
+/// `tick_set_periodic_handler(dev, false, tick_handle_periodic)`
+/// (tick-broadcast.c:527-533), reached from every timer tick through
+/// `timer_interrupt → global_clock_event->event_handler`. Runs on
+/// the boot stack inside the IRQ entry (the IS-stack leg is a
+/// recorded trap-era deviation).
+fn f7c_tick_handle_periodic(dev: &mut clockevents::ClockEventDevice) {
+    let layer = tick::tick_layer();
+    let rc = tick::tick_handle_periodic_core(
+        dev,
+        0, // smp_processor_id()
+        layer,
+        f7c_tick_handle_periodic, // the `!= tick_handle_periodic` hijack pin
+        &mut f7c_ktime_get,
+        &mut f7c_valid_for_hres,
+        &mut f7c_ce_warn_oob,
+    );
+    if rc != 0 {
+        panic_model_irq_substrate(b"tick-handle-periodic", u64::try_from(rc).unwrap_or(u64::MAX));
+    }
+}
+
+/// The `ktime_get()` input leg: the timekeeping epoch is not up yet
+/// (RECORDED obligation, docs/inventory/08); the frozen value is
+/// never consumed while the device state stays PERIODIC (the tick
+/// crate's no-reprogram equality gate pins that for this era).
+fn f7c_ktime_get() -> clockevents::Ktime {
+    0
+}
+
+/// `timekeeping_valid_for_hres()`: the current timekeeping clock is
+/// the jiffies clocksource (not hres-valid) until the timekeeping
+/// switch eras; the call sites are the oneshot catch-up loop,
+/// unreachable in the golden PERIODIC family.
+fn f7c_valid_for_hres() -> bool {
+    false
+}
+
+/// The clockevents `warn` legs (`WARN_ON`s that print): none fires
+/// on the golden family — a hit reroutes the whole era, so it is an
+/// explicit out-of-model, never a silent pass.
+fn f7c_ce_warn_oob(_warn: clockevents::CeWarn) {
+    panic_model_irq_substrate(b"ce-warn", 0);
+}
+
+/// The `tick_check_new_device` side of the clockevents↔tick call
+/// cycle (the crates may not mutually depend; the trait is the
+/// payload's seam). The lists are the clockevents crate's own
+/// upstream-file-scope globals — the SAME ones
+/// `clockevents_register_device` just enqueued the device on.
+struct F7cTickControl;
+
+impl clockevents::TickControl for F7cTickControl {
+    fn tick_check_new_device(&mut self, newdev: &mut clockevents::ClockEventDevice) {
+        let layer = tick::tick_layer();
+        let (devices, released) = clockevents::clockevent_lists();
+        let rc = tick::tick_check_new_device_core(
+            newdev,
+            0, // the boot CPU
+            layer,
+            devices,
+            released,
+            f7c_tick_handle_periodic, // tick_set_periodic_handler's binding
+            &mut f7c_ktime_get,
+            &mut f7c_ce_warn_oob,
+            &mut |irq: i32, _mask: clockevents::Cpumask| {
+                // `tick_setup_device`'s `irq_set_affinity` leg — the
+                // broadcast/replacement worlds only; the golden
+                // first-binding never reaches it.
+                panic_model_irq_substrate(
+                    b"tick-set-affinity",
+                    u64::try_from(irq).unwrap_or(u64::MAX),
+                )
+            },
+            &|_irq: i32| false, // no affinity-actuating chip this era
+        );
+        if rc != 0 {
+            panic_model_irq_substrate(b"tick-check-new-device", u64::try_from(rc).unwrap_or(u64::MAX));
+        }
+    }
+}
+
+// ---- sti/cli + the timer receipt ------------------------------------------
+
+/// `local_irq_enable()` — the boot slice's first `sti` lives in
+/// `f7c_timer_irq_works`; every use is state-gated via IF readback.
+unsafe fn f7c_sti() {
+    core::arch::asm!("sti", options(nostack));
+}
+
+/// `local_irq_disable()`.
+unsafe fn f7c_cli() {
+    core::arch::asm!("cli", options(nostack, preserves_flags));
+}
+
+/// The live `rflags.IF` read (pushfq/pop) — the gate at every
+/// sti/cli transition.
+fn f7c_irqs_enabled() -> bool {
+    let f: u64;
+    // SAFETY: pushfq/pop pair on the boot stack; flags register is
+    // restored by the pop itself, memory untouched.
+    unsafe {
+        core::arch::asm!("pushfq", "pop {}", out(reg) f, options(preserves_flags));
+    }
+    f & (1 << 9) != 0 // X86_EFLAGS_IF
+}
+
+/// `native_pause()` (the delay spin's hint).
+fn f7c_pause() {
+    // SAFETY: a pure hint instruction.
+    unsafe { core::arch::asm!("pause", options(nomem, nostack)) };
+}
+
+/// `jiffies_64` (volatile: the tick handler on this CPU advances it
+/// between every boot-code instruction once interrupts are live).
+fn f7c_jiffies() -> u64 {
+    // SAFETY: single-writer (the tick handler) reader-worst case is
+    // a torn-free aligned 64-bit read.
+    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(time_timer::JIFFIES_64)) }
+}
+
+/// `delay_with_tsc()` (io_apic.c:1475-1494): rdtsc-start, then
+/// `do { pause; now = rdtsc(); } while ((now - start) <
+/// 40000000000ULL / HZ && time_before_eq(jiffies, end))` — the
+/// TSC-frequency-agnostic cap (4 GHz ≈ 10 jiffies at the exit, the
+/// jiffies exit at ≥ 5 ticks) WITH interrupts live.
+fn f7c_delay_with_tsc() {
+    let end = f7c_jiffies().wrapping_add(4);
+    let start = unsafe { rdtsc() };
+    // 40_000_000_000 TSC cycles / HZ (HZ = 1000 pinned from the
+    // reference .config, the clocksource crate's constant).
+    const TSC_WAIT_CYCLES: u64 = 40_000_000_000 / clocksource::CONFIG_HZ as u64;
+    loop {
+        f7c_pause();
+        let now = unsafe { rdtsc() };
+        if now.wrapping_sub(start) >= TSC_WAIT_CYCLES {
+            break;
+        }
+        if !time_timer::time_before_eq(f7c_jiffies() as i64, end as i64) {
+            break;
+        }
+    }
+}
+
+/// `timer_irq_works()` (io_apic.c:1519-1546): `t1 = jiffies`;
+/// `no_timer_check` returns 1 BEFORE the sti; `local_irq_enable()`
+/// — the boot slice's FIRST `sti`; the TSC delay spin;
+/// `local_irq_disable()`; the receipt is `time_after(jiffies,
+/// t1 + 4)` on the REAL counter advanced through the vector-0x30
+/// pipeline (HPET ch0 periodic + residual PIT edges → IOAPIC pin 2 →
+/// `handle_edge_irq` → EOI/EOI-chain → `timer_interrupt` →
+/// `tick_handle_periodic → tick_periodic → do_timer(1) →
+/// jiffies_64 += 1`). The `delay_without_tsc` pre-TSC band leg
+/// (io_apic.c:1522-1541) needs `__delay`/loops_per_jiffy —
+/// unreachable here (the F.6b era-1 PIT calibration gate proves the
+/// TSC) and a tracked obligation for TSC-less machines.
+fn f7c_timer_irq_works() -> bool {
+    let t1 = f7c_jiffies();
+    // SAFETY: written once by the mb29 cmdline scan before any read.
+    if unsafe { core::ptr::read_volatile(core::ptr::addr_of!(F7C_NO_TIMER_CHECK)) } {
+        return true;
+    }
+    // SAFETY: the payload's first `sti` (design note step 6).
+    unsafe { f7c_sti() };
+    if !f7c_irqs_enabled() {
+        panic_model_irq_substrate(b"sti-if", 0);
+    }
+    f7c_delay_with_tsc();
+    // SAFETY: upstream's local_irq_disable before the receipt read.
+    unsafe { f7c_cli() };
+    if f7c_irqs_enabled() {
+        panic_model_irq_substrate(b"cli-if", 1);
+    }
+    // Did jiffies advance? (time_after: the wrap-safe i64
+    // difference at the INITIAL_JIFFIES era.)
+    time_timer::time_after(f7c_jiffies() as i64, t1.wrapping_add(4) as i64)
+}
+
+/// The `mp_chip_data` binding half of `mp_irqdomain_alloc`
+/// (io_apic.c:840-867) for the legacy timer: the attr from the LIVE
+/// MP override decode, the preconfigure entry (masks LEVEL only —
+/// the golden edge pin stays unmasked, io_apic.c:2843-2856), the
+/// `irq_2_pin` entry and the chip/handler install (`ioapic_chip` +
+/// `handle_edge_irq` for `!is_level`, io_apic.c:858). The REST of
+/// the domain machinery (`mp_irqdomain_create`, the vector-domain
+/// objects, the per-pin descs) is the recorded F.7b-live-2 leg;
+/// this is the minimal real slice the check_timer de/activate legs
+/// and the live edge flow consume.
+fn f7c_bind_timer_chip() {
+    let gsi = f7b_isa_irq_to_gsi(0);
+    let (io_idx, pin) = match f7b_gsi_lookup(gsi as usize) {
+        Some(v) => v,
+        None => panic_model_irq_substrate(b"timer-gsi", u64::from(gsi)),
+    };
+    let tables = unsafe { &*core::ptr::addr_of!(F7B_TABLES) };
+    let idx = tables.find_irq_entry(io_idx, pin as u8, apic::ioapic::MP_INT);
+    if idx < 0 {
+        panic_model_irq_substrate(b"timer-mp-entry", u64::from(gsi));
+    }
+    let (is_level, lvl_warn) = tables.irq_is_level(idx as usize);
+    let (active_low, pol_warn) = tables.irq_active_low(idx as usize);
+    if lvl_warn || pol_warn {
+        // The RESERVED-flags pr_warn legs (io_apic.c:718-757): never
+        // the golden MADT — explicit out-of-model.
+        panic_model_irq_substrate(b"mp-flags-reserved", u64::from(idx as u32));
+    }
+    let mut data = apic::ioapic::MpChipData::new(true); // isa_irq (MP_ISA_BUS src)
+    data.set_attr(is_level, active_low);
+    data.preconfigure_entry();
+    if !data.add_pin(io_idx, pin as u8) {
+        panic_model_irq_substrate(b"timer-add-pin", u64::from(pin as u8));
+    }
+    // SAFETY: pre-`sti` single-threaded boot era; the desc has no
+    // other owner until check_timer installs the vector.
+    let desc = unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_DESC) };
+    desc.chip_data = Some(data);
+    desc.chip = &F7C_IOAPIC_CHIP;
+    desc.handle = Some(irq_core::chip::handle_edge_irq);
 }
 
 // ===========================================================================
@@ -1920,12 +2584,13 @@ fn prb_usage_stats() -> (usize, usize) {
 /// The boot CPU's `struct cyc2ns` + `__use_tsc` static key (the tsc
 /// crate's `SchedClock` model; `.bss` zero image = `new()`).
 static mut F6D_SCHED: tsc::SchedClock = tsc::SchedClock::new();
-/// `jiffies_64` (kernel/time/timer.c:61 statically INITIAL_JIFFIES).
-/// The payload has no timer tick yet (F.7), so it stays at its
-/// initial value and the `native_sched_clock` jiffies fallback is
-/// exactly 0 — the golden's all-`0.000000` prefix through L32. The
-/// .bss-zero + entry init is the M-B.12d statics precedent.
-static mut F6D_JIFFIES_64: u64 = 0;
+// `jiffies_64` — the time-timer crate's `JIFFIES_64` IS the
+// payload's counter since F.7c (the tick handler's `do_timer(1)`
+// advances it once the timer receipt era runs; the F6D-era local
+// static retired into it). Before the first tick it stays at
+// INITIAL_JIFFIES, so the `native_sched_clock` jiffies fallback is
+// exactly 0 — the golden's all-`0.000000` prefix through L32.
+// The .bss-zero + entry init is the M-B.12d statics precedent.
 
 /// The C link-time init of `jiffies_64`, executed once at the
 /// rust_main head (BEFORE any record(): a record before this would
@@ -1933,11 +2598,13 @@ static mut F6D_JIFFIES_64: u64 = 0;
 /// happens, the init sits beside prb_static_init).
 fn f6d_sched_statics_init() {
     // SAFETY: single-threaded boot, runs exactly once at entry
-    // before the first record(); every later reader is read-only.
+    // before the first record(); the F.7c tick handler is the only
+    // later writer, and it runs after interrupts go live
+    // (mb29 — strictly after this init).
     unsafe {
         core::ptr::write_volatile(
-            core::ptr::addr_of_mut!(F6D_JIFFIES_64),
-            tsc::INITIAL_JIFFIES,
+            core::ptr::addr_of_mut!(time_timer::JIFFIES_64),
+            time_timer::INITIAL_JIFFIES,
         );
     }
 }
@@ -1951,12 +2618,16 @@ fn sched_clock_now() -> u64 {
     // ts-bearing record can observe the key — the golden's own
     // L31-32 zero-ts prints sit before that enable exactly like
     // the payload's era-1 prints do). rdtsc: the F.6b helper.
+    // JIFFIES_64: volatile — from the F.7c receipt era the tick
+    // handler advances it between boot-code instructions (the
+    // value only feeds the collapsed fallback, which the TSC
+    // sched-clock key being ON ignores).
     unsafe {
         let tsc_now = rdtsc();
         let sc = &*core::ptr::addr_of!(F6D_SCHED);
         sc.native_sched_clock(
             tsc_now,
-            core::ptr::read_volatile(core::ptr::addr_of!(F6D_JIFFIES_64)),
+            core::ptr::read_volatile(core::ptr::addr_of!(time_timer::JIFFIES_64)),
         )
     }
 }
@@ -4904,13 +5575,18 @@ fn mb29_apic_hpet_window(zp: usize) {
     let cmdline = &clbuf[..clen];
     // Token-start prefix scan (the mb27 pattern) — B-29-1/2/3: any of
     // these disables or reroutes one of the four legs.
-    const GATE_TOKENS: [&[u8]; 6] = [
+    // F.7c adds `disable_timer_pin_1` (the check_timer post-receipt
+    // `clear_IO_APIC_pin` leg, io_apic.c:2117-2118: any value > 0
+    // silences the timer pin after the receipt — a different
+    // post-..TIMER IRQ world).
+    const GATE_TOKENS: [&[u8]; 7] = [
         b"acpi=off",
         b"acpi_noirq",
         b"hpet=disable",
         b"nohpet",
         b"noapic",
         b"nolapic",
+        b"disable_timer_pin_1",
     ];
     for tok in GATE_TOKENS {
         let mut i = 0;
@@ -4918,6 +5594,29 @@ fn mb29_apic_hpet_window(zp: usize) {
             let at_token_start = i == 0 || cmdline[i - 1] == b' ';
             if at_token_start && &cmdline[i..i + tok.len()] == tok {
                 panic_model_apic_hpet_window();
+            }
+            i += 1;
+        }
+    }
+    // F.7c: the `no_timer_check` DOCUMENTED escape (io_apic.c:1467-
+    // 1474 `__setup`) — it is NOT a boundary: `timer_irq_works`
+    // returns 1 before the first `sti` (the receipt is skipped), the
+    // check_timer `out:` still enables interrupts. Set the flag
+    // faithfully; never present on the golden family.
+    {
+        let tok: &[u8] = b"no_timer_check";
+        let mut i = 0;
+        while i + tok.len() <= cmdline.len() {
+            let at_token_start = i == 0 || cmdline[i - 1] == b' ';
+            if at_token_start && &cmdline[i..i + tok.len()] == tok {
+                // SAFETY: the flag's only other reader
+                // (f7c_timer_irq_works) runs later in this window.
+                unsafe {
+                    core::ptr::write_volatile(
+                        core::ptr::addr_of_mut!(F7C_NO_TIMER_CHECK),
+                        true,
+                    );
+                }
             }
             i += 1;
         }
@@ -4933,24 +5632,79 @@ fn mb29_apic_hpet_window(zp: usize) {
         co.hex(ACPI_CA_VERSION, 8); // %08x
     });
 
-    // --- L119: hpet_enable (arch/x86/kernel/hpet.c:1015-1021 sane
-    // range + freq derivation, :1085 clocksource_register_hz) →
-    // __clocksource_update_freq_scale freq!=0 leg (rust/kernel/time/clocksource —
+    // --- L119: hpet_time_init (time.c:57-65) → hpet_enable
+    // (hpet.c:991-1101) over the RUNTIME ACPI HPET table + the MMIO
+    // window (F.7c: the pinned QEMU capability period RETIRED — the
+    // freq, ID, channel table and cfg sanitizations are LIVE reads;
+    // the golden-derived verification pass below re-earns every
+    // constant from them). The freq feeds the
+    // clocksource_register_hz leg (:1085 →
+    // __clocksource_update_freq_scale, rust/kernel/time/clocksource —
     // the same verified clocks_calc_max_nsecs core as the L115
-    // jiffies triple). PLATFORM PIN: the QEMU HPET capability period
-    // = 10 ns = 10^7 fs (hw/timer/hpet.c HPET_CLK_PERIOD) → a 100 MHz
-    // counter.
-    const FSEC_PER_SEC: u64 = 1_000_000_000_000_000; // include/vdso/time64.h:13
-    const HPET_PERIOD_FS: u64 = 10_000_000; // the QEMU capability pin
-    const HPET_MIN_PERIOD: u64 = 100_000; // asm/hpet.h:62
-    const HPET_MAX_PERIOD: u64 = 100_000_000; // asm/hpet.h:57
-    if HPET_PERIOD_FS < HPET_MIN_PERIOD || HPET_PERIOD_FS > HPET_MAX_PERIOD {
-        // hpet_enable bails -> no hpet clocksource/clockevent: L119
-        // ABSENT and check_timer's !global_clock_event gate drops
-        // L121 — the "no HPET" leg is out of model (B-29-2/4).
-        panic_model_apic_hpet_window();
+    // jiffies triple).
+    let hpet_table = {
+        let root = acpi_root();
+        let addr = acpi_find_table(&root, b"HPET");
+        if addr == 0 {
+            None
+        } else {
+            let tlen = unsafe { rd32(addr + 4) } as usize;
+            let mut bytes = [0u8; 56];
+            if tlen >= 56 {
+                for (i, b) in bytes.iter_mut().enumerate() {
+                    *b = unsafe { rd8(addr + i) };
+                }
+            }
+            x86_hpet::AcpiHpetTable::parse(&bytes)
+        }
+    };
+    // is_hpet_capable (hpet.c:129-132): `!boot_hpet_disable &&
+    // hpet_address` — the disable tokens are the GATE scan above,
+    // the address leg is the ACPI probe's publication (a valid MEM
+    // space address from the table). pc10_damaged: the MWAIT PC10
+    // errata leaves (CPUID leaf absent on the golden family,
+    // hpet.c:923-946 — recorded input).
+    let hpet_addr = hpet_table
+        .filter(|t| t.space_id == x86_hpet::ACPI_SPACE_MEM && t.address != 0)
+        .map(|t| t.address);
+    // hpet_set_mapping: the identity-mapped first-4GiB boot window
+    // (the recorded F.7a WB-vs-UC deviation) always covers it.
+    let hpet_inputs = x86_hpet::EnableInputs {
+        capable: hpet_addr.is_some(),
+        pc10_damaged: false,
+        mapped: hpet_addr.is_some(),
+    };
+    if let Some(addr) = hpet_addr {
+        // SAFETY: single writer, before any F7cHpet accessor.
+        unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(F7C_HPET_BASE), addr) };
     }
-    let hpet_freq = FSEC_PER_SEC / HPET_PERIOD_FS; // :1019-1021 = 100 MHz
+    let hpet_init = match x86_hpet::hpet_enable(
+        &mut F7cHpet,
+        &hpet_inputs,
+        &mut |w| match w {
+            x86_hpet::HpetWarn::CfgInvalid => panic_model_irq_substrate(b"hpet-cfg-invalid", 0),
+            x86_hpet::HpetWarn::NotCounting => panic_model_irq_substrate(b"hpet-not-counting", 0),
+            x86_hpet::HpetWarn::GlobalUnknownBits(b) => {
+                panic_model_irq_substrate(b"hpet-global-unknown", u64::from(b))
+            }
+            x86_hpet::HpetWarn::ChannelUnknownBits(i, b) => panic_model_irq_substrate(
+                b"hpet-chan-unknown",
+                (u64::try_from(i).unwrap_or(u64::MAX) << 32) | u64::from(b),
+            ),
+            x86_hpet::HpetWarn::AllocationFailed => panic_model_irq_substrate(b"hpet-alloc", 0),
+        },
+    ) {
+        Ok(init) => init,
+        Err(_fail) => {
+            // The goto out_nohpet legs: L119 ABSENT and check_timer's
+            // now-REAL `!global_clock_event` gate drops L121 — the
+            // "no HPET" (and the unported `pit_timer_init`) world is
+            // out of model (B-29-2/4 lineage).
+            panic_model_apic_hpet_window()
+        }
+    };
+    let hpet_freq = hpet_init.freq; // hpet.c:1019-1021 (LIVE period)
+
     // F.6a: the framework registration — clocksource_register_hz
     // (clocksource.c:1341-1345 → __clocksource_register_scale(cs,
     // 1, freq)): the freq-path mult/shift derivation + the
@@ -4978,6 +5732,154 @@ fn mb29_apic_hpet_window(zp: usize) {
     for ev in cs_ev.iter() {
         let ev = *ev;
         record(move |co| render_cs_event(co, &ev));
+    }
+
+    // --- hpet_legacy_clockevent_register(hpet_base.channels + 0)
+    // (hpet.c:1094 → :430-471), still inside the hpet_enable era.
+    if !hpet_init.legacy {
+        // !HPET_ID_LEGSUP (hpet.c:1088-1092): no legacy clockevent —
+        // global_clock_event stays NULL and L121 vanishes (B-29-4
+        // lineage).
+        panic_model_apic_hpet_window();
+    }
+    {
+        let ch0 = hpet_init.channels[0];
+        let evt = unsafe { &mut *core::ptr::addr_of_mut!(F7C_HPET_EVT) };
+        // hpet_init_clockevent(hc, 50) (hpet.c:407-428: rating, irq,
+        // name, cpumask, the oneshot trio, the `boot_cfg &
+        // HPET_TN_PERIODIC` capability leg) + the recorded
+        // "Legacy horrors and sins from the past" FORCE leg
+        // (:431-463: features |= PERIODIC + set_state_periodic
+        // UNCONDITIONALLY — QEMU advertises neither bit; that is
+        // precisely why the leg exists).
+        x86_hpet::legacy_clockevent_setup(
+            evt,
+            0, // hc->cpu — the boot CPU (hpet.c:437)
+            ch0.irq,
+            ch0.boot_cfg,
+            0, // backend slot: the single HPET window
+            Some(f7c_ce_set_state_periodic),
+            Some(f7c_ce_set_state_oneshot),
+            Some(f7c_ce_set_next_event),
+            Some(f7c_ce_set_state_shutdown),
+        );
+        // "Start HPET legacy interrupts" (hpet.c:465-466): the REAL
+        // HPET_CFG |= HPET_CFG_LEGACY write + the
+        // hpet_legacy_int_enabled state transition.
+        if !x86_hpet::enable_legacy_int(&mut F7cHpet) {
+            panic_model_apic_hpet_window();
+        }
+        x86_time::enable_legacy_int_state();
+        if x86_hpet::HpetAccess::readl(&mut F7cHpet, x86_hpet::HPET_CFG)
+            & x86_hpet::HPET_CFG_LEGACY
+            == 0
+        {
+            // Read-back gate: the legacy route is live.
+            panic_model_irq_substrate(b"hpet-legacy-route", 0);
+        }
+        // clockevents_config_and_register(&hc->evt, hpet_freq,
+        // HPET_MIN_PROG_DELTA, 0x7FFFFFFF) (hpet.c:468-469 →
+        // clockevents.c:562-571): the INVERTED-direction mult/shift
+        // (429496730/32 at 100 MHz), cev_delta2ns min/max (1920 ns /
+        // 21474836451 ns), then clockevents_register_device →
+        // DETACHED → cpumask boot CPU → list → tick_check_new_device
+        // → tick_setup_device (tick_do_timer_cpu, PERIODIC mode, the
+        // REAL tick_handle_periodic binding) → clockevents_switch_
+        // state(PERIODIC) → hpet_clkevt_set_state_periodic's FULL
+        // program (delta = 100000 cycles = 1 ms @ 100 MHz, BOTH CMP
+        // writes, the counter restart).
+        let mut tc = F7cTickControl;
+        let rc = clockevents::clockevents_config_and_register(
+            evt,
+            hpet_freq as u32,
+            x86_hpet::HPET_MIN_PROG_DELTA,
+            x86_hpet::HPET_LEGACY_MAX_DELTA,
+            &mut tc,
+            0,
+            1, // cpu_possible_mask = the boot CPU (this era)
+            &mut f7c_ce_warn_oob,
+        );
+        // The state gates (silent on success; the clockevents +
+        // tick + hpet crate host cells pin every value as what the
+        // sequence produces).
+        if rc != 0
+            || !evt.is_periodic()
+            || evt.mult != 429_496_730
+            || evt.shift != 32
+            || evt.min_delta_ns != 1920
+            || evt.max_delta_ns != 21_474_836_451
+            || !evt.list_attached
+            || match evt.event_handler {
+                Some(h) => !core::ptr::fn_addr_eq(
+                    h,
+                    f7c_tick_handle_periodic as clockevents::CeHandler,
+                ),
+                None => true,
+            }
+            || tick::tick_layer().do_timer_cpu != 0
+            || evt.name != b"hpet"
+        {
+            panic_model_irq_substrate(
+                b"hpet-clkevt",
+                (u64::from(evt.mult) << 32) | u64::from(evt.shift),
+            );
+        }
+        // global_clock_event = &hc->evt (hpet.c:470) — the REAL
+        // object behind check_timer's top gate from here on.
+        // SAFETY: a static device, live for the era (upstream
+        // identical).
+        unsafe { x86_time::set_global_clock_event(core::ptr::addr_of_mut!(F7C_HPET_EVT)) };
+        if x86_time::global_clock_event_is_null() {
+            panic_model_irq_substrate(b"global-clock-event", 0);
+        }
+    }
+
+    // --- setup_default_timer_irq (time.c:44-55; hpet_time_init's
+    // else leg — upstream runs this BEFORE intr_mode_init, i.e. the
+    // desc carries the no_irq_chip through request_irq and the ioapic
+    // chip only arrives with setup_IO_APIC's alloc-era bind below):
+    // `request_irq(0, timer_interrupt,
+    // IRQF_NOBALANCING|IRQF_IRQPOLL|IRQF_TIMER, "timer")`. The fresh
+    // action's `__setup_irq` slice is the crate's
+    // setup_irq_first_action: activate (the legacy PRE-MAP leg — no
+    // domain is bound yet, so __irq_domain_activate_irq runs NO
+    // domain ops and just sets IRQD_ACTIVATED, irqdomain.c:1978-
+    // 2015), the istate/irqd scrub, NO_BALANCING and the IMMEDIATE
+    // `irq_startup(desc, IRQ_RESEND, IRQ_START_COND)` (7.3.9 has no
+    // NEEDS_STARTUP deferral) against the then-current `no_irq_chip`
+    // (noop_ret; check_irq_resend's fresh-!PENDING leg returns 0 —
+    // the pinned resend.c:122-150 boot case).
+    {
+        // SAFETY: pre-`sti` boot era, sole owner.
+        let desc = unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_DESC) };
+        desc.action = Some(unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_ACTION) });
+        let (warn_not_activated, chip_startup) = irq_core::manage::setup_irq_first_action(
+            desc,
+            |d| {
+                d.state |= irq_core::irqd::ACTIVATED;
+                true
+            },
+        );
+        // A request failure would print "Failed to register legacy
+        // timer interrupt" (time.c:53) — an impossible-but-loud leg:
+        // that line is not on the golden path, so it can only ever
+        // be a sentinel here, never a silent continue.
+        if warn_not_activated || chip_startup != 0 || !desc.is_started() || !desc.is_activated()
+        {
+            panic_model_irq_substrate(
+                b"timer-irq-startup",
+                (u64::from(warn_not_activated) << 32) | u64::from(chip_startup),
+            );
+        }
+        if desc.irq_disabled()
+            || desc.state & irq_core::irqd::NO_BALANCING == 0
+            || desc
+                .action
+                .as_ref()
+                .is_none_or(|a| a.flags != x86_time::TIMER_IRQ_FLAGS)
+        {
+            panic_model_irq_substrate(b"timer-irq-state", u64::from(desc.state));
+        }
     }
 
     // --- L120: apic_intr_mode_init APIC_SYMMETRIC_IO
@@ -5010,10 +5912,20 @@ fn mb29_apic_hpet_window(zp: usize) {
     // init_IO_APIC_traps are the recorded F.7b-live-2 legs).
     f7b_matrix_isa_reserves();
 
+    // F.7c (step-4 leg): the mp_irqdomain_alloc CHIP slice for
+    // virq0/pin2 (io_apic.c:840-867 + the preconfigure/attr legs,
+    // :2843-2856) — attr from the LIVE MP decode, `irq_2_pin`, and
+    // the `ioapic_chip` + `handle_edge_irq` install for the edge pin
+    // (io_apic.c:858). Upstream runs this inside setup_IO_APIC
+    // BEFORE check_timer (which reads `irq_data->chip_data` at its
+    // top); the domain-object machinery around it stays the recorded
+    // F.7b-live-2 leg.
+    f7c_bind_timer_chip();
+
     // --- L121: check_timer (io_apic.c:2085, from setup_IO_APIC
-    // :2291-2292 under nr_legacy_irqs(); gated on the global_clock_event
-    // the L119 leg installs — the clockevent OBJECT is the recorded
-    // F.6c contract, the pinned HPET capability arms above stand in).
+    // :2291-2292 under nr_legacy_irqs(); gated on the REAL
+    // global_clock_event the L119 leg installs — the F.6c stand-in
+    // RETIRED at F.7c).
     // F.7b-LIVE: every field now derives from LIVE state — the port-
     // programmed legs run inside (legacy_pic->mask(0), the LVT0
     // ExtINT rewrite, legacy_pic->init(1), each with a hardware
@@ -5024,7 +5936,9 @@ fn mb29_apic_hpet_window(zp: usize) {
     // = the legacy direct assignment ISA_IRQ_VECTOR(0), cross-gated
     // against the live matrix allocation. The announce-era constants
     // are retired; pin1 != -1 is gated (ExtINT-fallback legs B-29-4
-    // stay unreachable).
+    // stay unreachable). The POST-print legs (find_irq_entry/
+    // irq_is_level, the de/activate RTE cycle, the vector_irq
+    // install and timer_irq_works) run below the print (F.7c).
     let (apic1, pin1, apic2, pin2, vector) = f7b_check_timer();
     record(|co| {
         co.bytes(b"..TIMER: vector=0x");
@@ -5046,6 +5960,131 @@ fn mb29_apic_hpet_window(zp: usize) {
     // probe's golden pass pins the LIVE count at 1, so the
     // PIC-reroute loop is not this machine's path (the
     // no-IOAPIC world is already boundary-refused at the probe).
+
+    // --- check_timer's POST-PRINT legs (F.7c, io_apic.c:2097-2125).
+    // The golden path took the `pin1 != -1` arm (gated in
+    // f7b_check_timer) with `no_pin1 = 0`.
+    {
+        let tables = unsafe { &*core::ptr::addr_of!(F7B_TABLES) };
+        // "Ok, does IRQ0 through the IOAPIC work?" — for EDGE the
+        // entry is already unmasked (`mp_preconfigure_entry` masks
+        // LEVEL only, io_apic.c:2843-2856), so only a level timer
+        // takes `unmask_ioapic_irq` (:2100-2110).
+        let idx = tables.find_irq_entry(0, pin1 as u8, apic::ioapic::MP_INT);
+        if idx == -1 {
+            panic_model_irq_substrate(b"timer-mp-entry", u64::from(pin1 as u32));
+        }
+        let (is_level, warned) = tables.irq_is_level(idx as usize);
+        if warned {
+            panic_model_irq_substrate(b"mp-trig-reserved", u64::from(idx as u32));
+        }
+        if is_level {
+            // SAFETY: sole owner until the vector installs below.
+            let desc = unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_DESC) };
+            match desc.chip_data.as_mut() {
+                Some(data) => apic::ioapic::io_apic_modify_irq(&mut f7c_io(), data, false, false),
+                None => panic_model_irq_substrate(b"timer-chipdata", 0),
+            }
+        }
+    }
+    // `irq_domain_deactivate_irq(irq_data)` (:2113) →
+    // `mp_irqdomain_deactivate` → `ioapic_mask_entry(0, 2)`: the
+    // masked-only entry, LOW word FIRST (io_apic.c:321-331,
+    // :2940-2945) + the hardware read-back gate.
+    {
+        let desc = unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_DESC) };
+        let data = match desc.chip_data.as_mut() {
+            Some(d) => d,
+            None => panic_model_irq_substrate(b"timer-chipdata", 1),
+        };
+        apic::ioapic::mp_irqdomain_deactivate(&mut f7c_io(), data);
+    }
+    {
+        let mut io = f7c_io();
+        let (lo, hi) = io.read_entry(pin1 as u8);
+        if lo != apic::ioapic::RTE_MASKED || hi != 0 {
+            panic_model_irq_substrate(
+                b"rte-deactivate",
+                (u64::from(pin1 as u32) << 32) | u64::from(lo),
+            );
+        }
+    }
+    // The VECTOR-domain side of the activate below: the
+    // `assign_vector_locked` dispatch-slot install (vector.c:191) —
+    // `vector_irq[0x30] = desc0` (the matrix ALLOCATION of 0x30 is
+    // the F.7b boot-replay leg, cross-gated in f7b_check_timer; the
+    // legacy vector-domain activate itself is the state-checked
+    // no-op, vector.c:381-389/:461 — the slot survives the
+    // deactivate above untouched).
+    unsafe { (*core::ptr::addr_of_mut!(F7C_VECTOR_TABLE)).install(vector as usize, 0) };
+    // `irq_domain_activate_irq(irq_data, false)` (:2114) →
+    // `ioapic_configure_entry` (io_apic.c:2888-2901):
+    // `ioapic_setup_msg_from_msi` fills {vector, Fixed, phys dest 0,
+    // ir 0} from the parent vector domain onto the preconfigured
+    // trigger/polarity bits, then `__ioapic_write_entry` per
+    // `irq_2_pin` entry, HIGH word FIRST. Pin 2 is EDGE, so the RTE
+    // lands UNMASKED (the preconfigure leg masked nothing).
+    {
+        let desc = unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_DESC) };
+        let data = match desc.chip_data.as_mut() {
+            Some(d) => d,
+            None => panic_model_irq_substrate(b"timer-chipdata", 2),
+        };
+        data.setup_msg_routing(vector as u32, 0);
+        if !apic::ioapic::mp_irqdomain_activate(&mut f7c_io(), data) {
+            panic_model_irq_substrate(b"mp-activate", 0);
+        }
+    }
+    // The activate-time RTE read-back gate: {vector, Fixed,
+    // physical, dest 0, edge, high, UNMASKED} — the state the live
+    // `handle_edge_irq` flow depends on. (QEMU keeps IRR outside the
+    // RTE register, so the compare is exact — the F.7b
+    // post-clear_IO_APIC read-back precedent.)
+    {
+        let mut io = f7c_io();
+        let (lo, hi) = io.read_entry(pin1 as u8);
+        let want = apic::ioapic::RouteEntry { w1: lo, w2: hi };
+        if want.vector() != vector as u32
+            || want.delivery_mode() != 0
+            || want.dest_mode_logical()
+            || want.active_low()
+            || want.is_level()
+            || want.masked()
+            || want.dest() != 0
+        {
+            panic_model_irq_substrate(
+                b"rte-activate",
+                (u64::from(lo) << 32) | u64::from(hi),
+            );
+        }
+    }
+    // `timer_irq_works()` (io_apic.c:1519-1546): the boot slice's
+    // FIRST `sti`, the TSC-capped pause spin, and the
+    // `time_after(jiffies, t1 + 4)` RECEIPT on the real
+    // jiffies_64 — consumed through the live pipeline (HPET ch0
+    // periodic + residual PIT pin2 edges → vector 0x30 →
+    // handle_edge_irq → ack-chain EOI → timer_interrupt →
+    // global_clock_event->event_handler = tick_handle_periodic →
+    // tick_periodic → do_timer(1)). On failure upstream runs the
+    // 8259A / virtual-wire / ExtINT fallback LADDER and panics
+    // (:2125-2190) — recorded unported legs (design note "Explicitly
+    // NOT"); the golden family never gets here, so this is explicit
+    // out-of-model with the receipt inputs as detail.
+    if !f7c_timer_irq_works() {
+        panic_model_irq_substrate(b"timer-irq-not-working", f7c_jiffies());
+    }
+    // `if (disable_timer_pin_1 > 0) clear_IO_APIC_pin(0, pin1)`
+    // (:2116-2118): the parameter is 0 (its token is a GATE above) —
+    // the leg is NOT taken, matching the golden.
+    // `out: local_irq_enable()` (:2188-2189) — interrupts stay LIVE
+    // for tsc_init and every later window (the golden's own state;
+    // the PIT is NOT stopped in this era — its residual pin2 edges
+    // share the tick stream upstream too).
+    // SAFETY: the check_timer `out:` leg (IF read-back-gated).
+    unsafe { f7c_sti() };
+    if !f7c_irqs_enabled() {
+        panic_model_irq_substrate(b"out-sti-if", 0);
+    }
 
     // The boot verification pass (silent on success): the derived
     // values vs the golden-recorded constants (§10; drift = panic).
