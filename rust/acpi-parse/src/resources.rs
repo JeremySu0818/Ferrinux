@@ -1,0 +1,216 @@
+//! ResourceTemplate descriptor decode (Resource MANifest buffer walk).
+//!
+//! Mirrors the baseline consumer chain for host-bridge `_CRS`:
+//! `acpi_walk_resources` (rsxface) + the AML descriptor layouts the
+//! QEMU 11.1.4 AmlBuilder emits and `acpi_dev_get_resources`
+//! (drivers/... acpi_dev_resource_* path) converts into struct
+//! resource. Descriptor headers:
+//!
+//! - small items: byte0 = (type << 3) | data_len (type 0x08 = Word
+//!   Address Space via 0x47 = 0b01000_111 with len 7: 0x47, dec,
+//!   min16, max16, alignment8, length8 — QEMU aml_io writer);
+//! - large items: byte0 = type | 0x80, byte1..2 = data length LE16.
+//!   WordAddressSpace 0x88: {usage_type, flags, type_specific,
+//!   gran16, min16, max16, trans16, len16} (QEMU aml_word_as_desc);
+//!   DWord 0x87 (32-bit fields, QEMU aml_dword_as_desc, len 23);
+//!   QWord 0x8A (64-bit fields, len 43);
+//! - Memory32Fixed 0x86 {flags, base32, len32};
+//! - EndTag 0x78/0x79 {len} (+ optional PID — QEMU writes 0x79 0x00).
+//!
+//! Address-space `type` byte (QEMU AmlResourceType / spec):
+//! 0 = Memory, 1 = IO (legacy word/dword space), 2 = Bus.
+
+use super::{le16, le32, AcpiErr, AcpiResult};
+
+/// Address-space type (QEMU aml_as_desc_header first byte / spec
+/// ResourceType field: 0 Memory 1 IO 2 Bus).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ResType {
+    Memory,
+    Io,
+    Bus,
+}
+
+/// A decoded descriptor (window bounds normalized: [min, min+len-1];
+/// `max` retained for diagnostics — the baseline consumer uses min+len).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ResDesc {
+    pub kind: ResType,
+    pub min: u64,
+    pub len: u64,
+    /// Producer vs consumer flag (WordSpace info bit0; io flag byte
+    /// bit0=1 means "consumer" is NOT how QEMU writes it — this bit is
+    /// recorded verbatim from info.flags bit0 for consumers needing it).
+    pub consumer: bool,
+    /// 64-bit-capable address leg (QWord): consumer-side MEM64 flag.
+    pub wide: bool,
+    // Memory window cacheable/prefetch hint not modeled in this slice
+    // (not needed by the M-B.36-F consumers; descriptors carrying
+    // unmodeled flags are still decoded, never dropped).
+}
+
+/// Decode a full ResourceTemplate payload (the buffer data bytes).
+/// Stops at EndTag; fails loud on truncation/unknown descriptors
+/// (baseline: acpi_walk_resources AE_AML_* on malformed lists).
+pub fn walk_resources(data: &[u8]) -> AcpiResult<ResList> {
+    let mut out = ResList::new();
+    let mut i = 0usize;
+    loop {
+        if i >= data.len() {
+            // No EndTag reached (acpi_walk_resources: AE_AML_NO_RESOURCE_END_TAG
+            // family — fail loud here).
+            return Err(AcpiErr::AmlTruncated);
+        }
+        let b0 = data[i];
+        if b0 & 0x80 == 0 {
+            // Small item: type = b0>>3, data bytes = b0 & 7.
+            let small_type = b0 >> 3;
+            let dlen = (b0 & 7) as usize;
+            if i + 1 + dlen > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            if small_type == 0x0F {
+                // EndTag (0x78 / QEMU's 0x79 form): baseline
+                // acpi_walk_resources stops here and requires it to
+                // be last (AE_AML_NO_RESOURCE_END_TAG otherwise).
+                if i + 1 + dlen != data.len() {
+                    return Err(AcpiErr::AmlPackageLimit);
+                }
+                return Ok(out);
+            }
+            match b0 {
+                0x47 => {
+                    // Word Address Space (IO): info, min16, max16, aln, len
+                    let min = le16(data, i + 2)? as u64;
+                    let len = data[i + 7] as u64;
+                    out.push(ResDesc {
+                        kind: ResType::Io,
+                        min,
+                        len,
+                        consumer: data[i + 1] & 1 == 0,
+                        wide: false,
+                    })?;
+                }
+                0x22 => {
+                    // IRQ2 (2-byte mask) — recorded as an Io-classified
+                    // pin resource? NO: the baseline maps it to
+                    // IORESOURCE_IRQ. This slice's consumers never see
+                    // one in host-bridge _CRS; reject loudly instead of
+                    // misclassifying.
+                    return Err(AcpiErr::AmlBadOpcode(0x22));
+                }
+                _ => {
+                    let _ = small_type;
+                    return Err(AcpiErr::AmlBadOpcode(b0 as u16));
+                }
+            }
+            i += 1 + dlen; // small format: 1 header byte + dlen data
+        } else {
+            // Large item.
+            if i + 3 > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            let dlen = le16(data, i + 1)? as usize;
+            if i + 3 + dlen > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            match b0 {
+                0x86 => {
+                    // Memory32Fixed: flags, base32, len32 (8 bytes).
+                    if dlen < 8 {
+                        return Err(AcpiErr::AmlTruncated);
+                    }
+                    let base = le32(data, i + 4)? as u64;
+                    let len = le32(data, i + 8)? as u64;
+                    out.push(ResDesc {
+                        kind: ResType::Memory,
+                        min: base,
+                        len,
+                        consumer: data[i + 3] & 1 == 1,
+                        wide: false,
+                    })?;
+                }
+                0x87 | 0x88 | 0x8A => {
+                    // Word/DWord/QWord Address Space:
+                    // {type, flags, type_specific, gran, min, max,
+                    //  trans, len} with w = 2/4/8.
+                    if dlen < 6 {
+                        return Err(AcpiErr::AmlTruncated);
+                    }
+                    let w = if b0 == 0x88 { 2 } else if b0 == 0x87 { 4 } else { 8 };
+                    let need = 6usize + 5 * w;
+                    if dlen + 3 < need {
+                        return Err(AcpiErr::AmlTruncated);
+                    }
+                    let rtype = data[i + 3];
+                    let info = data[i + 4];
+                    let j = i + 6; // skip gran at i+6? layout: i+3 type, i+4 flags, i+5 tsf, i+6.. gran
+                    let gran_off = j;
+                    let min_off = gran_off + w;
+                    let len_off = min_off + 3 * w;
+                    let rd = |off: usize| -> AcpiResult<u64> {
+                        Ok(match w {
+                            2 => le16(data, off)? as u64,
+                            4 => le32(data, off)? as u64,
+                            _ => {
+                                let mut a = [0u8; 8];
+                                a.copy_from_slice(&data[off..off + 8]);
+                                u64::from_le_bytes(a)
+                            }
+                        })
+                    };
+                    let _ = rd(gran_off)?; // granularity (recorded, unused here)
+                    let min = rd(min_off)?;
+                    let len = rd(len_off)?;
+                    let kind = match rtype {
+                        0 => ResType::Memory,
+                        1 => ResType::Io,
+                        2 => ResType::Bus,
+                        _ => return Err(AcpiErr::AmlBadOpcode(b0 as u16)),
+                    };
+                    out.push(ResDesc {
+                        kind,
+                        min,
+                        len,
+                        consumer: info & 1 == 1,
+                        wide: b0 == 0x8A,
+                    })?;
+                }
+                _ => return Err(AcpiErr::AmlBadOpcode(b0 as u16)),
+            }
+            i += 3 + dlen;
+        }
+    }
+}
+
+/// Fixed-capacity descriptor list (fail-loud overflow).
+pub struct ResList {
+    pub descs: [ResDesc; 16],
+    pub count: usize,
+}
+
+impl ResList {
+    fn new() -> Self {
+        ResList {
+            descs: [ResDesc {
+                kind: ResType::Memory,
+                min: 0,
+                len: 0,
+                consumer: false,
+                wide: false,
+            }; 16],
+            count: 0,
+        }
+    }
+    fn push(&mut self, d: ResDesc) -> AcpiResult<()> {
+        if self.count >= self.descs.len() {
+            return Err(AcpiErr::AmlPackageLimit);
+        }
+        self.descs[self.count] = d;
+        self.count += 1;
+        Ok(())
+    }
+    pub fn iter(&self) -> core::slice::Iter<'_, ResDesc> {
+        self.descs[..self.count].iter()
+    }
+}

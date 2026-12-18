@@ -1068,3 +1068,122 @@ no RESERVED e820 coverage of the ECAM range, conf1 probe failure,
 the `pci=`/`hugepages`/`osi=`/`memmap=` boot tokens, and the
 composed-firmware verification pass (ECAM base/segment/bus range vs
 the pinned VM).
+
+## 17. M-B.36-F addendum — the ACPI-load / namespace / PCI-root window
+(golden L176, L178-L184, L188-L195)
+
+FUNCTIONAL-FIRST unit (AGENTS.md 2026-12-18 discipline): the payload
+`mb36f_acpi_window(zp)` emits the window from a LIVE parse of the
+VM's firmware through the in-tree `rust/acpi-parse` crate — every
+printed value is a parsed input or a baseline-algorithm computation;
+no table constants, no golden constants, no size formulas. The crate
+mirror sites: `tbxfroot.c` (RSDP scan/validation), `tbutils.c`
+(root-table walk; FADT special-casing), `tbfadt.c` +
+`include/acpi/actbl.h` (conversion; offsets compiled via offsetof —
+see the crate's offset-pin tests), `psargs.c`/`psloop.c`
+(namespace builder: PkgLength widths — 1-byte bits[5:0], multi-byte
+byte0 bits[3:0] with byte k at bit 8k-4 — PkgLength covering itself
+excluding the opcode, ACPI-1.0 strings without a length field when
+table revision < 2, ACPICA's Field-object attach-to-region rule and
+NamedField-as-node with the pkg-length bit width), `rsaddr.c`/
+`rsmisc.c` (descriptor → internal conversions; the 1BITFLAG moves),
+`resource.c`/`vsprintf.c` consumers mirrored on the payload side.
+
+### Line-by-line producers
+
+* **L176** — `tbxfload.c::acpi_load_tables` `tables_loaded`: the
+  DSDT (`FADT.Xdsdt` with the `acpi_tb_select_address` supersession)
+  plus every root-list SSDT/PSDT/OSDT that validates; each is
+  actually namespace-parsed here (`acpi_ns_load_table` mirror), any
+  failure is the `tables_failed` leg that deletes the golden line
+  (sentinel, never a silent different count).
+* **L178** — `bus.c::acpi_bus_init` (pr_info after the load chain).
+* **L179** — `sleep.c::acpi_sleep_init` supported string: S0 fixed;
+  S1-S3 via `acpi_sleep_suspend_setup`'s loop, S4 the hibernate
+  leg, S5 the power-off leg — each `acpi_get_sleep_type_data`
+  (`hwxface.c:335`): the ROOT `_Sx_` object is a Package with
+  `count >= 1` (count 0 → AE_AML_PACKAGE_LIMIT) whose first two
+  elements are Integers (`AE_AML_OPERAND_TYPE` otherwise).
+  `acpi_sleep_state_supported`'s reduced-hardware conjunct is inert
+  for non-reduced FADTs (gated).
+* **L180** — `bus.c::acpi_bus_init_irq` (bus.c:1244) over the
+  x86 `acpi_irq_model`: IOAPIC iff the MADT entry walk
+  (`arch/x86/kernel/acpi/boot.c` registration leg) yields ≥ 1
+  IOAPIC entry; PIC/NMI/etc. legs are out of model.
+* **L181/L182** — `arch/x86/pci/acpi.c::pci_acpi_crs_quirks`
+  (:198): `year = dmi_get_bios_year()` (the mb35 SMBIOS mirror);
+  `iomem_resource.end = (1 << phys_bits) - 1` (CPUID
+  0x80000008 EAX[7:0], `setup.c`); `year∈[0,2008) && end ≤
+  0xffffffff` → !use_crs; `year >= 2023` → !use_e820; dmi quirk
+  table (vendor/board matches — QEMU never matches) and the
+  `pci=` user legs (token-gated). Golden prints Using/Using; any
+  other combination prints "Ignoring" — sentinel.
+* **L183** — `evgpeblk.c::acpi_ev_initialize_gpe_block`: iterate the
+  GPE0 block's indices (`gpe0_count` = (byte_len/2)·8 with the
+  X-GAS bit_width supersession), enable each index having a
+  `_GPE._Exx` or `_Lxx` method (NAMESPACE lookup — the registers are
+  never read on this path), then
+  `ACPI_INFO(("Enabled %u GPEs in block %02X to %02X", count, 0,
+  gpe0_count-1))` — `%02X` uppercase (evgpeblk.c:490).
+* **L184** — `acpi_pci_root_add`: the bridge is the namespace node
+  whose `_HID` equals `EisaId("PNP0A08")` = `0x080ad041` (the
+  golden's own `acpi PNP0A08:00` witness), name = its NameSeg,
+  domain = `_SEG` (absent → 0), bus range = the `_CRS` bus-number
+  descriptor's min..min+len-1 (SeaBIOS writes max consistently).
+* **L188** — `probe.c::pci_register_host_bridge` pr_info leg
+  (x86's `pci_create_root_bus(NULL, ...)`) with
+  `bus->number = bridge->busnr = secondary.start`.
+* **L189-L195** — `acpi_pci_probe_root_resources`
+  (`drivers/acpi/pci_root.c:892`: `acpi_dev_get_resources` over the
+  `_CRS` ResourceTemplate buffer + the
+  `IORESOURCE_IO|MEM|MEM_8AND16BIT` = 0x310 type mask dropping the
+  bus descriptor; `acpi_pci_root_remap_iospace` is inert on x86 —
+  no `PCI_IOBASE`) → x86 `pci_acpi_root_prepare_resources`
+  use_crs leg dropping `resource_is_pcicfg_ioport`
+  (`[io 0xCF8-0xCFF]`; the `!use_crs` leg prints "host bridge
+  window ... (ignored)" + e820-derived windows — out of model) →
+  `acpi_pci_root_validate_resources` (clip/"not CPU addressable"/
+  `resource_union` expansion legs = sentinels) →
+  `pci_create_root_bus` → `pci_register_host_bridge` coalesce
+  (`res->flags != next->flags || offset` skip; `end+1 == start`
+  merge) → per-entry `dev_info "root bus resource %pR%s"` with
+  `offset==0 → addr=""`, the bus range appended LAST by
+  `pci_add_resource` (`probe.c` `pci_acpi_root_create` — its print
+  carries no WINDOW suffix: `root->secondary.flags` is
+  IORESOURCE_BUS only). `%pR` = `lib/vsprintf.c::resource_string`:
+  `io  ` + `%#06x`-form (min 4 digits), `mem ` + `%#010x`-form
+  (min 8), `bus ` + `%02x` plain, numbers EXPAND past the widths
+  (the qword windows print 9 digits), and " window" iff
+  IORESOURCE_WINDOW — set by `acpi_decode_space` iff
+  `producer_consumer == ACPI_PRODUCER`, and **ACPI_PRODUCER is
+  0x00** (`acrestyp.h:114`, the `rsaddr.c:185` 1BITFLAG move copies
+  the info byte's bit 0 raw): info bit0 == 0 → producer → "window"
+  (all SeaBIOS large descriptors carry 0x00/0x0C).
+
+### Boundaries
+
+B-36-1 (fail loud, never emitted on the golden path): the
+`acpi=`/`pci=`/`noapic`/`noacpi` boot tokens; bad FADT/DSDT/SSDT/
+root-table checksums; reduced-hardware FADT; missing DSDT; SSDT
+namespace-parse failure; missing/bad MADT or zero IOAPIC entries;
+populated GPE1 block (a second "Enabled ... GPEs" pair); `_Exx` AND
+`_Lxx` for one GPE; DMI-year/phys_bits combinations printing
+"Ignoring"; `_CRS` parse failure or a METHOD `_CRS`; root bridges
+count != 1; windows clipped/non-addressable/overlapping; domain or
+bus values exceeding the `%04x`/`%02x` widths.
+
+B-36-2 (documented deferral — the AML interpreter domain, NOT
+emitted): **L177** `ACPI: \_SB_: platform _OSC: OS support mask
+[002a7eee]`, **L185-L187** the `acpi PNP0A08:00: _OSC:` supports/
+does-not-support/now-controls trio, **L196** `acpi PNP0A08:00: OS
+native features: ...` — all require executing the `_OSC` methods
+(interpreter + operation regions). The checker [5] assembles the
+window around them (they are NOT anchored); the classification doc
+carries the per-line integration obligations.
+
+Verification: crate tests (12) diff the parse against FOUR live-VM
+fixtures (DSDT+FADT per size, capture provenance recorded);
+namespace totals reconciled against an independent offline walker;
+boot matrix ×8 → checker [5] 16/16 byte-identical per size while
+the resource windows DIFFER across the four VMs (functional
+derivation demonstrated under firmware variation).

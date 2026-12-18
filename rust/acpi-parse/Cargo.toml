@@ -1,0 +1,13 @@
+[package]
+name = "acpi-parse"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust ACPI table + AML namespace + resource-descriptor parser (M-B.36-F; baseline-semantics mirror of drivers/acpi/acpica/{psargs.c,amlcode.h,restype.h} + drivers/acpi/tables.c + the acpi_dev_get_resources descriptor decode; functional-first slice — table validation, root-table walk, FADT/MADT facts, static AML namespace parse, ResourceTemplate decode)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]

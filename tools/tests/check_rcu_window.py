@@ -217,15 +217,15 @@ def main():
 
     # [4] the post-Memory initcalls window (M-B.34/M-B.35; design
     # §15/§16). The golden side: messages after "Memory:" up to the
-    # end anchor "ACPI: 1 ACPI AML tables" (inclusive window end,
-    # exclusive slice), assembled by the content anchors (the
-    # 7 M-B.34 lines + the 9 M-B.35 device-probe lines; the deferred
-    # lines — "PM: RTC time:", the "audit: type=2000" timestamp line
-    # and the five mtrr: cross-CPU-MSR lines — are NOT anchored). The
-    # replacement side: ALL protocol messages after "Memory:" (the
-    # replacement emits nothing past the modeled sequence today —
-    # this is the strict current-state invariant, to be extended as
-    # later windows land).
+    # end anchor "ACPI: 1 ACPI AML tables" (exclusive slice at BOTH
+    # ends since M-B.36-F — the replacement now emits that anchor and
+    # the section [5] window after it), assembled by the content
+    # anchors (the 7 M-B.34 lines + the 9 M-B.35 device-probe lines;
+    # the deferred lines — "PM: RTC time:", the "audit: type=2000"
+    # timestamp line and the five mtrr: cross-CPU-MSR lines — are NOT
+    # anchored). The replacement side: protocol messages after
+    # "Memory:" CUT AT the replacement's own "ACPI: 1 ACPI AML
+    # tables" anchor (the [5] window covers from there on).
     if bounds["golden"] is not None and bounds["replacement"] is not None:
         g2_end = find_unique(golden, b"ACPI: 1 ACPI AML tables")
         if len(g2_end) != 1 or g2_end[0] <= bounds["golden"][1]:
@@ -239,10 +239,18 @@ def main():
             # baseline messages: exclude them from the tail (they are
             # timestamped, so the raw-line FERRINUX filter above does
             # not catch them).
-            r2_window = [
-                m for m in repl[bounds["replacement"][1] + 1:]
-                if not m.startswith(b"FERRINUX")
-            ]
+            r2_cut = find_unique(repl, b"ACPI: 1 ACPI AML tables")
+            if len(r2_cut) != 1:
+                fails.append(
+                    "[4] replacement 'ACPI: 1 ACPI AML tables' cut "
+                    f"anchor hits {r2_cut} — [4] tail comparison skipped"
+                )
+                r2_window = []
+            else:
+                r2_window = [
+                    m for m in repl[bounds["replacement"][1] + 1:r2_cut[0]]
+                    if not m.startswith(b"FERRINUX")
+                ]
             post_anchors = [
                 (b"devtmpfs: initialized", 1),
                 (b"posixtimers hash table entries: ", 1),
@@ -304,6 +312,111 @@ def main():
                 if mism2 == 0:
                     log(f"[4] all {len(seq2)} post-Memory messages "
                         f"byte-identical (replacement tail == sequence)")
+
+    # [5] the M-B.36-F ACPI table-load / namespace / PCI-root window
+    # (design §17). Golden side: from "ACPI: 1 ACPI AML tables"
+    # (inclusive) through the LAST "pci_bus ...: root bus resource"
+    # line (inclusive), assembled by content anchors — the three
+    # deferred `_OSC`-family lines inside the span (the `\_SB_`
+    # platform support mask, the `acpi PNP0A08:00: _OSC:` trio) are
+    # NOT anchored; L196 (`OS native features`) and everything after
+    # is outside the window. Replacement side: ALL protocol messages
+    # from the anchor to the end, minus FERRINUX markers — the
+    # replacement emits nothing past the modeled sequence yet (the
+    # same strict current-state invariant as [4]).
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        g176 = find_unique(golden, b"ACPI: 1 ACPI AML tables")
+        r176 = find_unique(repl, b"ACPI: 1 ACPI AML tables")
+        if (len(g176) != 1 or len(r176) != 1
+                or g176[0] <= bounds["golden"][1]
+                or r176[0] <= bounds["replacement"][1]):
+            fails.append(
+                f"[5] 'ACPI: 1 ACPI AML tables' anchor: golden hits "
+                f"{g176}, replacement hits {r176}"
+            )
+        else:
+            res_prefix = b"pci_bus 0000:00: root bus resource"
+            g5 = golden[g176[0]:]
+            res_hits = [i for i, m in enumerate(g5)
+                        if m.startswith(res_prefix)]
+            if len(res_hits) != 7:
+                fails.append(
+                    f"[5] golden root-bus-resource lines: expected 7, "
+                    f"found {len(res_hits)}"
+                )
+            else:
+                g5_window = g5[:res_hits[-1] + 1]
+                anchors5 = [
+                    (b"ACPI: 1 ACPI AML tables successfully acquired "
+                     b"and loaded", 1),
+                    (b"ACPI: Interpreter enabled", 1),
+                    (b"ACPI: PM: (supports ", 1),
+                    (b"ACPI: Using IOAPIC for interrupt routing", 1),
+                    (b"PCI: Using host bridge windows from ACPI; if "
+                     b'necessary, use "pci=nocrs" and report a bug', 1),
+                    (b"PCI: Using E820 reservations for host bridge "
+                     b"windows", 1),
+                    (b"ACPI: Enabled ", 1),
+                    (b"ACPI: PCI Root Bridge [", 1),
+                    (b"PCI host bridge to bus ", 1),
+                    (res_prefix, 7),
+                ]
+                seq5 = []
+                last5 = -1
+                anchor5_ok = True
+                for prefix, take in anchors5:
+                    hits = [i for i, m in enumerate(g5_window)
+                            if m.startswith(prefix)]
+                    if len(hits) != take or (
+                            take > 1 and hits != list(
+                                range(hits[0], hits[0] + take))):
+                        fails.append(
+                            f"[5] golden anchor {prefix!r}: expected "
+                            f"{take} consecutive hit(s), found "
+                            f"{len(hits)} at {hits}"
+                        )
+                        anchor5_ok = False
+                        continue
+                    i = hits[0]
+                    if i <= last5:
+                        fails.append(
+                            f"[5] golden anchor {prefix!r} at {i} not "
+                            f"strictly after the previous modeled line "
+                            f"({last5})"
+                        )
+                        anchor5_ok = False
+                        continue
+                    last5 = i + take - 1
+                    seq5.extend(g5_window[i:i + take])
+                log(f"[5] golden ACPI window: {len(g5_window)} line(s); "
+                    f"modeled sequence: "
+                    + " + ".join(str(t) for _, t in anchors5)
+                    + f" = {len(seq5)}" if anchor5_ok
+                    else "[5] golden anchor assembly failed")
+
+                r5_window = [
+                    m for m in repl[r176[0]:]
+                    if not m.startswith(b"FERRINUX")
+                ]
+                if len(r5_window) != len(seq5):
+                    fails.append(
+                        f"[5] replacement ACPI window has "
+                        f"{len(r5_window)} lines, expected {len(seq5)}"
+                    )
+                elif anchor5_ok:
+                    mism5 = 0
+                    for i in range(len(seq5)):
+                        if seq5[i] != r5_window[i]:
+                            mism5 += 1
+                            fails.append(
+                                f"[5] ACPI line {i}: golden "
+                                f"{seq5[i]!r} != replacement "
+                                f"{r5_window[i]!r}"
+                            )
+                    if mism5 == 0:
+                        log(f"[5] all {len(seq5)} ACPI-window messages "
+                            f"byte-identical (replacement tail == "
+                            f"sequence)")
 
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"
     for f_ in fails:

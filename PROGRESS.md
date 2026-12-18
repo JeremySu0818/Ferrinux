@@ -3248,6 +3248,70 @@
      AmlBuilder + frozen-tree acpi_ps_get_next_package_length
      4-bit-byte0 PkgLength semantics); no size formulas or constants;
      _OSC lines stay deferred pending AML interpreter.**
+     **M-B.36-F (ACPI-load/namespace/PCI-root window) LANDED
+     2026-12-18**: golden L176 + L178-L184 + L188-L195 (16 modeled
+     lines; the resource-window line set is SIZE-dependent -
+     0x10000000/0x20000000/0x80000000 32-bit starts, qword
+     0x100000000.../0x180000000... - ALL parsed from EACH boot's
+     live _CRS: no formulas, no constants). New crate
+     **rust/acpi-parse** (no_std, deny(warnings); 12 differential
+     host tests vs FOUR live-VM DSDT+FADT fixtures with capture
+     provenance): tbxfroot RSDP scan/validation, root-table walk +
+     FADD special-casing, tbfadt conversion (offsets COMPILED from
+     the frozen tree's actbl.h offsetof, not memorized),
+     psargs/psloop namespace builder (PkgLength widths incl the
+     byte0-bits[3:0] multi-byte encoding, ACPI-1.0 strings at
+     rev<2, ACPICA Field-attach + NamedField-node semantics),
+     rsaddr/rsmisc resource-descriptor decode, hwxface _Sx_
+     validity; namespace reconciled against an independent offline
+     walker (279 entries; per-kind totals identical across all 4
+     sizes). Payload mb36f_acpi_window(zp) (flag-gated, after
+     mb35): tables_loaded (DSDT + checksum-valid SSDT/PSDT/OSDT,
+     each ACTUALLY namespace-parsed into the live flat namespace);
+     sleep mask from root _S1_.._S5_ Packages (hwxface count/
+     integer-element tests); MADT IOAPIC entry count -> "Using
+     IOAPIC"; crs/e820 legs from the real DMI year + CPUID
+     0x80000008 phys_bits (iomem_resource.end); GPE count from a
+     namespace \_GPE._Exx/_Lxx scan bounded by the FADT gpe0_count
+     (GAS-bit_width/legacy-length supersession), %02X uppercase;
+     root bridge = node with _HID int 0x080ad041 (EisaId
+     "PNP0A08", witnessed by golden's own L185) + _SEG + the _CRS
+     bus window; resources = _CRS order minus bus (0x310 type
+     mask) minus cf8 (resource_is_pcicfg_ioport), validate legs
+     (non-addressable/union = panic), coalesce contiguous (same
+     flags, end+1==start), bus appended LAST; %pR mirror =
+     lib/vsprintf resource_string (io min-4/mem min-8 digits
+     EXPANDING past 32-bit, bus plain, " window" iff info bit0 ==
+     ACPI_PRODUCER = 0x00 per acrestyp.h:114 + the rsaddr.c:185
+     1BITFLAG move - NOT the informal "1=producer" reading).
+     B-36-1 fail-loud gates (tokens acpi=/pci=/noapic/noacpi,
+     bad checksums, reduced-hw, missing DSDT, SSDT parse failure,
+     no MADT/IOAPIC, GPE1 populated, _E+_L collision, "Ignoring"
+     year combos, _CRS errors, root != 1, overlap/non-addressable
+     windows, domain/bus width overflow). B-36-2 DEFERRED pending
+     the AML interpreter (NOT emitted, per-line obligations in
+     the classification doc): L177 platform _OSC mask, L185-L187
+     acpi PNP0A08:00 _OSC trio, L196 OS native features. Checker
+     check_rcu_window.py: [4] tail cut at the L176 anchor; NEW
+     [5] 16-line anchor-assembled window (the 7 resource lines
+     anchored as consecutive-run take=7). Removed the TEMP
+     ferrinux.dump36 table dumper (fixture extraction tool,
+     superseded by the runtime parser). Boot matrix x8 (image
+     c1fee6cd) **20/20 DIFF-PASS** - the [5] windows are
+     byte-identical per size while DIFFERING across VMs, proving
+     the functional derivation; workspace green (73 suites +
+     acpi-parse 12/12), kernel clippy at the 8-warning baseline,
+     x86_64-unknown-none check clean. Classification: **PARTIAL
+     MODEL** - derivations functional over live tables, but the
+     AML interpreter, _OSC negotiation and the real
+     pci_host_bridge/pci_bus lifecycle behind L178/L179/L184-195
+     remain the binding integration obligations (M-B.37-F+).
+     Design S17. Evidence docs/evidence/
+     mb36f-acpi-window-20261218/. NEXT: **M-B.37-F = the
+     functional PCI host-bridge + bus-0 enumeration unit** (real
+     ECAM/conf1 config reads, BAR sizing, the L196+ device-line
+     family; pin the next stable golden window across the four
+     goldens before starting).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
@@ -3345,6 +3409,11 @@ recorded DIFF-PASS/test facts stand unchanged):**
    (vfs-caches, start_kernel, console/srcu/pid/vfs announces,
    cmdline+logbuf, percpu, ACPI/HPET/APIC, TLB, smpboot, mitigations/
    FPU, smpbringup, post-Memory initcalls, device-probe window).
+   M-B.36-F (2026-12-18) re-earns its DIFF-PASS from a FUNCTIONAL
+   parse path (rust/acpi-parse over live firmware tables) and is
+   classified PARTIAL MODEL, not announce: the remaining shadowing
+   is the AML interpreter + pci_host_bridge lifecycle, not the
+   value derivation.
    Their byte-exact DIFF-PASS results verify the OUTPUT DERIVATION
    from live firmware/hardware inputs, and several embed FUNCTIONAL
    probe sub-parts (cpuid, XGETBV, MADT walk, SMBIOS scan, MCFG/ECAM,
@@ -3360,12 +3429,15 @@ recorded DIFF-PASS/test facts stand unchanged):**
    existing ANNOUNCE windows remain as compatibility harnesses and are
    DELETED (derivation replaced by the functional producer) exactly
    when their subsystem lands, with the byte-exact DIFF-PASS re-earned
-   from the functional path in the same unit. In particular M-B.36
-   (renumbered **M-B.36-F**) is executed as the functional ACPI-table/
-   AML-namespace/resource parse unit (L178-196 derived ONLY from a
-   live parse of the real DSDT/FADT/MADT — no formulas or constants),
-   and M-B.37-F as the functional PCI host-bridge + bus-0 enumeration
-   unit (real ECAM/config reads producing the device lines).
+   from the functional path in the same unit. M-B.36 (renumbered
+   **M-B.36-F**) LANDED 2026-12-18 as the functional ACPI-table/
+   AML-namespace/resource parse unit (L176/L178-L184/L188-L195
+   derived ONLY from a live parse of the real DSDT/FADT/MADT — no
+   formulas or constants; the four `_OSC`-family lines L177/
+   L185-L187/L196 stay deferred pending the AML interpreter), and
+   M-B.37-F follows as the functional PCI host-bridge + bus-0
+   enumeration unit (real ECAM/config reads producing the device
+   lines).
 
 ## Work log (chronological)
 

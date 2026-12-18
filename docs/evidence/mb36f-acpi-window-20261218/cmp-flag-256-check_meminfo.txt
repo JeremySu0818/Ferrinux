@@ -1,0 +1,4 @@
+golden=tests/golden/reference-m256-boot.log
+replacement=/home/jeremy/ferrinux-ref/qemu-logs/ferrinux-mb36f-flag-256-20261218T080858Z.log
+NOTE [5] golden available+reserved = 258336K vs total 261620K (delta 3284K = buddy/allocative overhead not modeled pre-buddy — recorded divergence, §3.5)
+VERDICT DIFF-PASS

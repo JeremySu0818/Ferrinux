@@ -50,5 +50,9 @@ clocksource = { path = "../clocksource" }
 # M-B.18f.4b: the shrinker_list head (rust/list — the payload holds
 # the typed head + the C-identity links).
 list = { path = "../list" }
+# M-B.36-F: the ACPI table/AML/resource parser (tbxfroot/tbutils/
+# psargs/psloop/rsxface/resource.c mirror; rust/acpi-parse) — the
+# golden L176-L195 window's functional producer.
+acpi-parse = { path = "../acpi-parse" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.

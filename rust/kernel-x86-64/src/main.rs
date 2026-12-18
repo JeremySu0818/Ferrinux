@@ -83,6 +83,12 @@ use e820::{
     E820_MAX_ENTRIES, E820_MAX_ENTRIES_ZEROPAGE,
 };
 
+// M-B.36-F: the ACPI table/AML parser (rust/acpi-parse — Rust mirror of
+// the tbxfroot.c/tbutils.c table path, the psargs.c/psloop.c namespace
+// builder, the rsmisc/rsaddr resource walker and the tbfadt.c FADT
+// conversion; the golden L176-L195 window's functional producer).
+use acpi_parse::{aml, fadt, resources, tables};
+
 // ===========================================================================
 // Boot assembly (E-001 exception; constants verified against baseline v7.3.9)
 // ===========================================================================
@@ -4406,67 +4412,6 @@ fn acpi_find_table(root: &AcpiRoot, sig: &[u8; 4]) -> usize {
     0
 }
 
-/// TEMPORARY DEV TOOL for the M-B.36 parser work (NOT a baseline
-/// behavior, NOT part of the verified emission path): gated by
-/// `ferrinux.dump36`, hex-dumps every root-table entry so the DSDT/
-/// FACP bytes of the pinned VM can be decoded OFFLINE on the host.
-/// Removed once the runtime parser lands.
-fn mb36_debug_dump_tables(zp: usize) {
-    if !cmdline_has(zp, b"ferrinux.dump36") {
-        return;
-    }
-    let root = acpi_root();
-    let step = if root.wide { 8 } else { 4 };
-    let mut e = root.addr + 36;
-    while e + step <= root.addr + root.len {
-        let tp = if root.wide {
-            (unsafe { rd64(e) }) as usize
-        } else {
-            (unsafe { rd32(e) }) as usize
-        };
-        if tp != 0 {
-            dump_table_hex(tp);
-        }
-        e += step;
-    }
-    // The DSDT is referenced by the FADT (acpi_tb_parse_root_table:
-    // FADT.rev>=2 X_DSDT @+140 wins over the legacy DSDT @+36).
-    let fadt = acpi_find_table(&root, b"FACP");
-    if fadt != 0 {
-        let mut dsdt = unsafe { rd32(fadt + 36) } as usize;
-        if unsafe { rd8(fadt + 8) } >= 2 {
-            let x = unsafe { rd64(fadt + 140) } as usize;
-            if x != 0 {
-                dsdt = x;
-            }
-        }
-        if dsdt != 0 {
-            dump_table_hex(dsdt);
-        }
-    }
-}
-
-fn dump_table_hex(tp: usize) {
-    let tlen = unsafe { rd32(tp + 4) } as usize;
-    let mut off = 0usize;
-    while off < tlen {
-        let n = core::cmp::min(24, tlen - off);
-        record(|co| {
-            co.bytes(b"FERRINUX-DUMP ");
-            for k in 0..4 {
-                co.byte(unsafe { rd8(tp + k) });
-            }
-            co.byte(b' ');
-            co.hex(off as u64, 6);
-            co.byte(b' ');
-            for k in 0..n {
-                co.hex(unsafe { rd8(tp + off + k) } as u64, 2);
-            }
-        });
-        off += n;
-    }
-}
-
 fn acpi_topology() -> (usize, usize) {
     let root = acpi_root();
     // --- Locate the MADT (required) + the SRAT (optional).
@@ -4910,6 +4855,27 @@ fn panic_model_device_probe() -> ! {
     halt_forever()
 }
 
+/// M-B.36-F boundary sentinel (design §17 B-36-1 — the ACPI-load /
+/// namespace / PCI-root window is pinned to this firmware + build
+/// regime: an `acpi=`/`pci=`/`noapic`/`noacpi` boot token switching an
+/// IRQ-model/crs/e820 leg, a bad FADT/DSDT/SSDT/root-table checksum,
+/// FADT reduced-hardware or a missing DSDT, an SSDT/PSDT/OSDT
+/// namespace failure (the baseline then prints NO "acquired and
+/// loaded" line at all), a MADT without IOAPIC entries (the "Using
+/// PIC" leg), a populated GPE1 block (a second "Enabled ... GPEs"
+/// line pair), an _Exx AND _Lxx method on one GPE, a DMI-year/
+/// phys_bits combination printing "Ignoring" (the golden is
+/// Using/Using), a _CRS parse failure, zero or multiple PNP0A08
+/// roots, a _CRS window that is not CPU-addressable or overlaps
+/// another (the validate/union print legs), or a bus range wider
+/// than 00-ff. All OUT OF MODEL; never emitted on the golden path).
+fn panic_model_acpi_window() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: acpi/pci-root window out of model");
+    });
+    halt_forever()
+}
+
 unsafe fn inl(port: u16) -> u32 {
     // DWORD port access (the serial size==1 caveat is device-specific;
     // dword CF8/CFFC is proven by the REFERENCE boot itself:
@@ -5272,6 +5238,624 @@ All kprobes are optimized if possible.",
     {
         panic_model_device_probe();
     }
+}
+
+/// M-B.36-F flat namespace (the parsed AML object list). Every `raw`
+/// borrow targets the identity-mapped firmware AML image (see the
+/// `phys` safety note in `mb36f_acpi_window`), hence `'static`; the
+/// const constructor means nothing runs at boot to build it.
+static mut MB36F_NS: aml::Namespace<'static> = aml::Namespace::new();
+
+/// M-B.36-F: the ACPI table-load / namespace / PCI-root window
+/// (golden L176, L178-L184, L188-L195; design
+/// docs/design/boot-mid-window-slice.md §17). FUNCTIONAL unit: every
+/// printed value is derived AT RUNTIME from the real firmware bytes
+/// through the in-tree `acpi-parse` crate (the Rust mirror of the
+/// tbxfroot.c RSDP scan, the tbutils.c root-table walk +
+/// acpi_tb_convert_fadt, the psargs/psloop namespace builder, the
+/// rsaddr/rs_misc resource-descriptor conversions,
+/// hwxface.c::acpi_get_sleep_type_data's validity tests,
+/// evgpeblk.c::acpi_ev_initialize_gpe_block's method scan,
+/// arch/x86/pci/acpi.c's pci_acpi_crs_quirks/
+/// pci_acpi_root_prepare_resources/acpi_pci_root_validate_resources
+/// and drivers/pci/probe.c's coalesce + %pR print path) — no table
+/// constants, no golden constants. Per-line producers:
+///
+/// * L176 `ACPI: %u ACPI AML tables successfully acquired and loaded`
+///   — tbxfload.c::acpi_load_tables tables_loaded: the DSDT plus every
+///   checksum-valid SSDT/PSDT/OSDT root entry, each ACTUALLY
+///   namespace-parsed here into the live flat namespace (any parse
+///   failure is the tables_failed leg which deletes the golden line —
+///   sentinel B-36-1).
+/// * L178 `ACPI: Interpreter enabled` — bus.c::acpi_bus_init (only
+///   reached when every load above succeeded).
+/// * L179 `ACPI: PM: (supports ...)` — sleep.c::acpi_sleep_init's
+///   supported string: S0 always; S1-S3 (acpi_sleep_suspend_setup's
+///   loop), S4 (hibernate leg), S5 each iff
+///   acpi_get_sleep_type_data succeeds — hwxface.c:335: the ROOT
+///   `_Sx_` NAME is a Package with count >= 1 whose first two
+///   elements are Integers (count 0 fails AE_AML_PACKAGE_LIMIT).
+/// * L180 `ACPI: Using IOAPIC for interrupt routing` — bus.c::
+///   acpi_bus_init_irq on the MADT-derived acpi_irq_model: IOAPIC iff
+///   the MADT entry walk finds an IOAPIC entry (boot.c::
+///   acpi_parse_ioapic registration).
+/// * L181/L182 — pci_acpi_crs_quirks: dmi_get_bios_year (the
+///   dmi_bios_year mirror) + iomem_resource.end = (1 << phys_bits) - 1
+///   (CPUID 0x80000008 EAX[7:0], setup.c) + the year>=2023 e820 leg;
+///   the golden is Using/Using (any other combination prints
+///   "Ignoring" — sentinel).
+/// * L183 `ACPI: Enabled %u GPEs in block %02X to %02X` — evgpeblk.c:
+///   490: every GPE0-block index (gpe0_count from the FADT GAS/legacy
+///   length via fadt.rs::gpe0_count) that HAS a `_GPE._Exx`/`_Lxx`
+///   method — a namespace-derived count, exactly like the baseline
+///   (it never reads the GPE registers here); `%02X` uppercase.
+/// * L184 `ACPI: PCI Root Bridge [%s] (domain %04x [bus %02x-%02x])` —
+///   acpi_pci_root_add: the root is the namespace node whose `_HID`
+///   equals EisaId("PNP0A08") = 0x080ad041 (the golden's deferred
+///   `acpi PNP0A08:00: _OSC:` line witnesses the decode), the domain
+///   comes from `_SEG` (absent -> 0), the bus range from the `_CRS`
+///   bus-number descriptor.
+/// * L188 `PCI host bridge to bus %04x:%02x` — probe.c::
+///   pci_register_host_bridge's pr_info leg (x86 passes parent NULL).
+/// * L189-L195 `pci_bus %04x:%02x: root bus resource %pR%s` —
+///   acpi_pci_probe_root_resources (acpi_dev_get_resources over the
+///   REAL `_CRS` ResourceTemplate buffer, the IORESOURCE_IO|MEM|
+///   MEM_8AND16BIT = 0x310 type mask dropping the bus descriptor) +
+///   the x86 use_crs leg dropping 0xCF8-0xCFF (resource_is_-
+///   pcicfg_ioport) + validate_resources addressability +
+///   no-pairwise-overlap (panic if any print leg would fire) +
+///   probe.c's contiguous-window coalesce + the bus range appended
+///   LAST by pci_add_resource. The `%pR` mirror is
+///   lib/vsprintf.c::resource_string: `io  `+`0x`%04 (min 4 digits),
+///   `mem `+`0x`%08 (min 8), `bus `%02 (plain), numbers EXPAND past
+///   their widths (the qword windows), and ` window` prints iff
+///   acpi_decode_space set IORESOURCE_WINDOW — iff the info byte's
+///   bit0 equals ACPI_PRODUCER, which is 0x00 (acrestyp.h:114 — the
+///   inverse of the informal "1 = producer" reading; the rsaddr.c
+///   1BITFLAG move stores bit0 raw).
+///
+/// B-36-2 deferrals (NOT emitted; the window checker anchors around
+/// them): L177 (the `\_SB_` platform `_OSC` support mask), L185-L187
+/// (`acpi PNP0A08:00: _OSC:` control trio) and L196 (`OS native
+/// features`) — all require the AML interpreter executing `_OSC`
+/// (docs/inventory/07-implementation-classification.md keeps them
+/// deferred pending the interpreter unit).
+fn mb36f_acpi_window(zp: usize) {
+    use aml::Kind;
+
+    // ---- B-36-1: the state-machine boot gates (token scan; each
+    // token switches an IRQ-model/crs/e820 leg out from under the
+    // golden's Using/Using + IOAPIC pins).
+    let clp = unsafe {
+        rd32(zp + ZP_CMD_LINE_PTR) as u64
+            | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+    };
+    let mut clbuf = [0u8; COMMAND_LINE_SIZE];
+    let mut clen = 0usize;
+    if clp != 0 {
+        while clen < COMMAND_LINE_SIZE {
+            let c = unsafe { rd8(clp as usize + clen) };
+            if c == 0 {
+                break;
+            }
+            clbuf[clen] = c;
+            clen += 1;
+        }
+    }
+    let cmdline = &clbuf[..clen];
+    const GATE_TOKENS: [&[u8]; 4] =
+        [b"acpi=", b"pci=", b"noapic", b"noacpi"];
+    for tok in GATE_TOKENS {
+        let mut i = 0;
+        while i + tok.len() <= cmdline.len() {
+            let at_token_start = i == 0 || cmdline[i - 1] == b' ';
+            if at_token_start && &cmdline[i..i + tok.len()] == tok {
+                panic_model_acpi_window();
+            }
+            i += 1;
+        }
+    }
+
+    // Firmware-image views. SAFETY: the payload executes on identity-
+    // mapped physical memory and its boot page tables map the whole
+    // firmware/low-RAM window — every rd8/rd32/rd64 ACPI walk above
+    // (M-B.33 RSDP/MADT, M-B.35 MCFG, this unit's FACP walk) already
+    // dereferences exactly these addresses; addr/len are each
+    // table's own declared header span.
+    let phys = |addr: usize, len: usize| -> &'static [u8] {
+        unsafe { core::slice::from_raw_parts(addr as *const u8, len) }
+    };
+
+    let ns: &mut aml::Namespace<'static> =
+        unsafe { &mut *core::ptr::addr_of_mut!(MB36F_NS) };
+
+    let root = acpi_root();
+
+    // ---- FADT (tbutils.c install + acpi_tb_convert_fadt mirrored by
+    // acpi-parse's fadt.rs, offsets compiled from the frozen tree).
+    let fadt_addr = acpi_find_table(&root, b"FACP");
+    if fadt_addr == 0 {
+        panic_model_acpi_window();
+    }
+    let fadt_len = unsafe { rd32(fadt_addr + 4) } as usize;
+    let fadt_slice = phys(fadt_addr, fadt_len);
+    let fadt = match fadt::Fadt::parse(fadt_slice) {
+        Ok(f) => f,
+        Err(_) => panic_model_acpi_window(),
+    };
+    // The golden's FADT legs: valid checksum, legacy (non-reduced)
+    // hardware (reduced flips acpi_sleep_state_supported AND the
+    // SCI/IRQ model), a DSDT, and a sized GPE0 block (a GPE1 block
+    // would print a SECOND "Enabled ... GPEs" line).
+    if !fadt.header_checksum_ok
+        || fadt.reduced_hardware
+        || fadt.dsdt_address == 0
+        || fadt.gpe0_blk == 0
+        || fadt.gpe0_blk_len == 0
+        || fadt.gpe0_count() > 0x100
+    {
+        panic_model_acpi_window();
+    }
+    if fadt_slice[fadt::GPE1_BLK_LEN] != 0
+        || (fadt::XGPE1 + 12 <= fadt_len && {
+            let mut a = [0u8; 8];
+            a.copy_from_slice(&fadt_slice[fadt::XGPE1 + 4..fadt::XGPE1 + 12]);
+            u64::from_le_bytes(a) != 0
+        })
+    {
+        panic_model_acpi_window();
+    }
+
+    // ---- The AML table loads (acpi_tb_load_namespace): the DSDT
+    // then every SSDT/PSDT/OSDT root entry; each is namespace-parsed
+    // here (acpi_ns_load_table). A checksum/parse failure changes or
+    // DELETES the golden L176 (tables_failed) -> sentinel, never a
+    // silently different count.
+    let dsdt_addr = fadt.dsdt_address as usize;
+    let dsdt_len = unsafe { rd32(dsdt_addr + 4) } as usize;
+    let dsdt = phys(dsdt_addr, dsdt_len);
+    if dsdt.len() < 36 || &dsdt[..4] != b"DSDT" || !acpi_parse::checksum_ok(dsdt) {
+        panic_model_acpi_window();
+    }
+    if aml::parse_namespace(&dsdt[36..], dsdt[8], ns).is_err() {
+        panic_model_acpi_window();
+    }
+    let mut tables_loaded = 1usize;
+
+    let root_bytes = phys(root.addr, root.len);
+    let tlist = match tables::walk_root(root_bytes, root.wide, |a| {
+        Some(phys(a as usize, 36))
+    }) {
+        Ok(t) => t,
+        Err(_) => panic_model_acpi_window(),
+    };
+    for i in 0..tlist.count {
+        let t = tlist.entries[i];
+        if &t.sig != b"SSDT" && &t.sig != b"PSDT" && &t.sig != b"OSDT" {
+            continue;
+        }
+        let body = phys(t.address as usize, t.length as usize);
+        if body.len() < 36 || !acpi_parse::checksum_ok(body) {
+            panic_model_acpi_window();
+        }
+        if aml::parse_namespace(&body[36..], body[8], ns).is_err() {
+            panic_model_acpi_window();
+        }
+        tables_loaded += 1;
+    }
+
+    // ---- L176.
+    record(|co| {
+        co.bytes(b"ACPI: ");
+        co.dec_width(tables_loaded as u64, 0);
+        co.bytes(b" ACPI AML tables successfully acquired and loaded");
+    });
+
+    // ---- L178.
+    record(|co| {
+        co.bytes(b"ACPI: Interpreter enabled");
+    });
+
+    // ---- L179 (sleep.c sleep_states -> the supported string; S1-S3
+    // via acpi_sleep_suspend_setup's loop, S4 the hibernate leg, S5
+    // the power-off leg — all one acpi_get_sleep_type_data test).
+    let dsdt_rev = dsdt[8];
+    let mut sleep_ok = [false; 6];
+    sleep_ok[0] = true; // sleep.c: sleep_states[ACPI_STATE_S0] = 1
+    const SX: [&str; 5] = ["_S1_", "_S2_", "_S3_", "_S4_", "_S5_"];
+    for (i, name) in SX.iter().enumerate() {
+        if let Some(e) = ns.find(name) {
+            if e.kind != Kind::Pkg {
+                continue; // AE_TYPE (not a Package object)
+            }
+            if let Some(pkg) = e.pkg() {
+                let n = pkg.len();
+                if n == 0 {
+                    continue; // AE_AML_PACKAGE_LIMIT
+                }
+                let mut ok = true;
+                for (k, el) in pkg.elements(dsdt_rev).enumerate() {
+                    if k >= 2 {
+                        break; // hwxface validates elements [0..2] only
+                    }
+                    if !matches!(el, Ok(aml::Elem::Int(_))) {
+                        ok = false; // AE_AML_OPERAND_TYPE
+                        break;
+                    }
+                }
+                sleep_ok[i + 1] = ok;
+            }
+        }
+    }
+    record(|co| {
+        co.bytes(b"ACPI: PM: (supports");
+        for (i, ok) in sleep_ok.iter().enumerate() {
+            if *ok {
+                co.byte(b' ');
+                co.byte(b'S');
+                co.byte(b'0' + i as u8);
+            }
+        }
+        co.bytes(b")");
+    });
+
+    // ---- L180 (acpi_irq_model from the MADT walk; IOAPIC iff an
+    // IOAPIC entry registered — boot.c::acpi_parse_ioapic).
+    let madt = acpi_find_table(&root, b"APIC");
+    if madt == 0 {
+        panic_model_acpi_window();
+    }
+    let mlen = unsafe { rd32(madt + 4) } as usize;
+    if mlen < 44 || acpi_checksum(madt, mlen) != 0 {
+        panic_model_acpi_window();
+    }
+    let mut n_ioapic = 0usize;
+    let mut e = madt + 44;
+    while e + 2 <= madt + mlen {
+        let t = unsafe { rd8(e) };
+        let l = unsafe { rd8(e + 1) } as usize;
+        if l < 2 || e + l > madt + mlen {
+            panic_model_acpi_window(); // BAD_MADT_ENTRY
+        }
+        if t == 2 {
+            n_ioapic += 1;
+        }
+        e += l;
+    }
+    if n_ioapic == 0 {
+        panic_model_acpi_window(); // the "Using PIC" leg
+    }
+    record(|co| {
+        co.bytes(b"ACPI: Using IOAPIC for interrupt routing");
+    });
+
+    // ---- L181/L182 (pci_acpi_crs_quirks; iomem_resource.end from
+    // setup.c's phys_bits; the pci= user-precedence legs are gated
+    // above, and dmi_check_system(pci_crs_quirks) needs vendor/board
+    // strings this VM's firmware never matches — the mb35 DMI
+    // precedent).
+    let year = dmi_bios_year();
+    let (eax, _, _, _) = cpuid_leaf(0x80000008);
+    let phys_bits = eax & 0xff;
+    if phys_bits == 0 || phys_bits >= 64 {
+        panic_model_acpi_window();
+    }
+    let iomem_end: u64 = (1u64 << phys_bits) - 1;
+    let use_crs = !((0i64..2008i64).contains(&year) && iomem_end <= 0xffff_ffff);
+    let use_e820 = year < 2023;
+    if !use_crs || !use_e820 {
+        panic_model_acpi_window(); // the golden prints Using/Using
+    }
+    record(|co| {
+        co.bytes(b"PCI: Using host bridge windows from ACPI; if necessary, use \"pci=nocrs\" and report a bug");
+    });
+    record(|co| {
+        co.bytes(b"PCI: Using E820 reservations for host bridge windows");
+    });
+
+    // ---- L183 (evgpeblk.c::acpi_ev_initialize_gpe_block: the block's
+    // GPE indices with a _GPE method; base 0; %02X uppercase).
+    let gpe0_count = fadt.gpe0_count();
+    let mut gpe_nums = [0u16; 64];
+    let mut n_gpe = 0usize;
+    for ent in ns.iter() {
+        if ent.kind != Kind::Method {
+            continue;
+        }
+        let p = ent.path_str();
+        let seg = match p.strip_prefix("_GPE.") {
+            Some(s) if s.len() == 4 && p.len() == 9 => s,
+            _ => continue,
+        };
+        // _Exx / _Lxx (ACPICA looks these names up per GPE index;
+        // anything else under _GPE is not a GPE method).
+        let segb = seg.as_bytes();
+        if segb[0] != b'_' || (segb[1] != b'E' && segb[1] != b'L') {
+            continue;
+        }
+        let nib = |c: u8| -> Option<u16> {
+            match c {
+                b'0'..=b'9' => Some((c - b'0') as u16),
+                b'A'..=b'F' => Some((c - b'A' + 10) as u16),
+                _ => None,
+            }
+        };
+        let num = match (nib(segb[2]), nib(segb[3])) {
+            (Some(a), Some(b)) => a * 16 + b,
+            _ => continue,
+        };
+        if num as usize >= gpe0_count {
+            continue; // outside the block: acpi_ev never consults it
+        }
+        if n_gpe >= gpe_nums.len() {
+            panic_model_acpi_window();
+        }
+        if gpe_nums[..n_gpe].contains(&num) {
+            panic_model_acpi_window(); // _E AND _L for one GPE
+        }
+        gpe_nums[n_gpe] = num;
+        n_gpe += 1;
+    }
+    if n_gpe > 0 {
+        record(|co| {
+            co.bytes(b"ACPI: Enabled ");
+            co.dec_width(n_gpe as u64, 0);
+            co.bytes(b" GPEs in block 00 to ");
+            // %02X uppercase, zero-padded (gpe0_count <= 0x100 pinned).
+            const HEXU: &[u8; 16] = b"0123456789ABCDEF";
+            let v = (gpe0_count - 1) as u32;
+            co.byte(HEXU[((v >> 4) & 0xf) as usize]);
+            co.byte(HEXU[(v & 0xf) as usize]);
+        });
+    }
+
+    // ---- The PCI root bridge (acpi_pci_root_add match).
+    const HID_PNP0A08: u64 = 0x080a_d041; // EisaId("PNP0A08")
+    let mut rb: Option<&aml::NsEntry> = None;
+    for ent in ns.iter() {
+        if ent.kind != Kind::Int || ent.int() != Some(HID_PNP0A08) {
+            continue;
+        }
+        if !ent.path_str().ends_with("._HID") {
+            continue;
+        }
+        if rb.is_some() {
+            panic_model_acpi_window(); // multiple root bridges
+        }
+        rb = Some(ent);
+    }
+    let rb = match rb {
+        Some(r) => r,
+        None => panic_model_acpi_window(),
+    };
+    let rb_full = &rb.path_str()[..rb.path_str().len() - "._HID".len()];
+    match ns.find(rb_full) {
+        Some(p) if p.kind == Kind::Scope || p.kind == Kind::Device => {}
+        _ => panic_model_acpi_window(),
+    }
+    let rb_name = match rb_full.rfind('.') {
+        Some(i) => &rb_full[i + 1..],
+        None => rb_full,
+    };
+
+    // _SEG (absent -> domain 0).
+    let mut domain = 0u64;
+    let mut pbuf = [0u8; 96];
+    if rb_full.len() + 5 > pbuf.len() {
+        panic_model_acpi_window();
+    }
+    pbuf[..rb_full.len()].copy_from_slice(rb_full.as_bytes());
+    pbuf[rb_full.len()..rb_full.len() + 5].copy_from_slice(b"._SEG");
+    let plen = rb_full.len() + 5;
+    let seg_path = match core::str::from_utf8(&pbuf[..plen]) {
+        Ok(s) => s,
+        Err(_) => panic_model_acpi_window(), // paths are AML name chars
+    };
+    if let Some(seg) = ns.find(seg_path) {
+        match seg.int() {
+            Some(v) => domain = v,
+            None => panic_model_acpi_window(),
+        }
+    }
+    if domain > 0xffff {
+        panic_model_acpi_window(); // %04x would widen
+    }
+
+    // _CRS (the NAME-buffer object; a METHOD _CRS needs the
+    // interpreter -> out of model).
+    pbuf[..rb_full.len()].copy_from_slice(rb_full.as_bytes());
+    pbuf[rb_full.len()..plen].copy_from_slice(b"._CRS");
+    let crs_path = match core::str::from_utf8(&pbuf[..plen]) {
+        Ok(s) => s,
+        Err(_) => panic_model_acpi_window(),
+    };
+    let crs_buf = match ns.find(crs_path).and_then(|ent| ent.buf()) {
+        Some(b) => b,
+        None => panic_model_acpi_window(),
+    };
+    let rlist = match resources::walk_resources(crs_buf) {
+        Ok(l) => l,
+        Err(_) => panic_model_acpi_window(), // "failed to parse _CRS"
+    };
+
+    // The bus-number window -> root->secondary.
+    let mut bus: Option<resources::ResDesc> = None;
+    for d in rlist.iter() {
+        if d.kind == resources::ResType::Bus {
+            if bus.is_some() {
+                panic_model_acpi_window(); // multi-bus-window root
+            }
+            bus = Some(*d);
+        }
+    }
+    let bus = match bus {
+        Some(b) => b,
+        None => panic_model_acpi_window(), // no bus window: "PCI BUS" fallback leg
+    };
+    let bus_start = bus.min;
+    let bus_end = bus.min + bus.len - 1;
+    if bus_start > 0xff || bus_end > 0xff {
+        panic_model_acpi_window(); // %02x would widen
+    }
+
+    // ---- L184.
+    record(|co| {
+        co.bytes(b"ACPI: PCI Root Bridge [");
+        co.bytes(rb_name.as_bytes());
+        co.bytes(b"] (domain ");
+        co.hex(domain, 4);
+        co.bytes(b" [bus ");
+        co.hex(bus_start, 2);
+        co.byte(b'-');
+        co.hex(bus_end, 2);
+        co.bytes(b"])");
+    });
+
+    // ---- L188.
+    record(|co| {
+        co.bytes(b"PCI host bridge to bus ");
+        co.hex(domain, 4);
+        co.byte(b':');
+        co.hex(bus_start, 2);
+    });
+
+    // ---- L189-L195: the window list in _CRS order (no sort on this
+    // path), minus the bus descriptor (the 0x310 filter) minus the
+    // pcicfg ports, coalesced, with the bus appended last.
+    #[derive(Clone, Copy)]
+    struct Win {
+        kind: resources::ResType,
+        start: u64,
+        end: u64,
+        window: bool,
+    }
+    let mut wins = [Win {
+        kind: resources::ResType::Io,
+        start: 0,
+        end: 0,
+        window: false,
+    }; 16];
+    let mut nwin = 0usize;
+    for d in rlist.iter() {
+        if d.kind == resources::ResType::Bus {
+            continue; // the acpi_dev_get_resources type-mask leg
+        }
+        let end = d.min + d.len - 1;
+        if d.kind == resources::ResType::Io && d.min == 0xCF8 && end == 0xCFF {
+            continue; // resource_is_pcicfg_ioport
+        }
+        // acpi_pci_root_validate_resources: the "not CPU
+        // addressable" clip/drop legs.
+        let root_end =
+            if d.kind == resources::ResType::Io { 0xffff } else { iomem_end };
+        if end > root_end || end <= d.min {
+            panic_model_acpi_window();
+        }
+        if nwin >= wins.len() {
+            panic_model_acpi_window();
+        }
+        wins[nwin] = Win {
+            kind: d.kind,
+            start: d.min,
+            end,
+            window: !d.consumer, // acpi_decode_space: producer = WINDOW
+        };
+        nwin += 1;
+    }
+    // resource_union legs (the "expanded to ... ignored" prints).
+    for i in 0..nwin {
+        for j in (i + 1)..nwin {
+            if wins[i].kind == wins[j].kind
+                && wins[i].start <= wins[j].end
+                && wins[j].start <= wins[i].end
+            {
+                panic_model_acpi_window();
+            }
+        }
+    }
+    // probe.c "Coalesce contiguous windows": same flags, end+1 ==
+    // start -> merge into the next (flags here = kind + the WINDOW
+    // bit; the crate pins this firmware's caching fields at their
+    // SeaBIOS values, which never straddle an adjacency).
+    loop {
+        let mut merged = false;
+        let mut i = 0usize;
+        while i + 1 < nwin {
+            if wins[i].kind == wins[i + 1].kind
+                && wins[i].window == wins[i + 1].window
+                && wins[i].end + 1 == wins[i + 1].start
+            {
+                wins[i + 1].start = wins[i].start;
+                wins.copy_within(i + 1..nwin, i);
+                nwin -= 1;
+                merged = true;
+                break;
+            }
+            i += 1;
+        }
+        if !merged {
+            break;
+        }
+    }
+
+    // The %pR number fields (lib/vsprintf number(): the SPECIAL "0x"
+    // prefix is inside the ZEROPAD field width; wider values expand).
+    fn pnum(co: &mut ConsoleOut, v: u64, min_digits: usize) {
+        co.bytes(b"0x");
+        let mut nd = 1usize;
+        let mut x = v >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(v, if nd < min_digits { min_digits } else { nd });
+    }
+    fn bus_prefix(co: &mut ConsoleOut, domain: u64, bus_start: u64) {
+        co.bytes(b"pci_bus ");
+        co.hex(domain, 4);
+        co.byte(b':');
+        co.hex(bus_start, 2);
+        co.bytes(b": root bus resource ");
+    }
+    for w in &wins[..nwin] {
+        record(|co| {
+            bus_prefix(co, domain, bus_start);
+            co.byte(b'[');
+            match w.kind {
+                resources::ResType::Io => {
+                    co.bytes(b"io  ");
+                    pnum(co, w.start, 4);
+                    co.byte(b'-');
+                    pnum(co, w.end, 4);
+                    if w.window {
+                        co.bytes(b" window");
+                    }
+                }
+                resources::ResType::Memory => {
+                    co.bytes(b"mem ");
+                    pnum(co, w.start, 8);
+                    co.byte(b'-');
+                    pnum(co, w.end, 8);
+                    if w.window {
+                        co.bytes(b" window");
+                    }
+                }
+                resources::ResType::Bus => panic_model_acpi_window(),
+            }
+            co.byte(b']');
+        });
+    }
+    // pci_add_resource appended root->secondary last; probe.c's print
+    // carries no window suffix for it (its flags are IORESOURCE_BUS
+    // only, NOT the _CRS producer bit).
+    record(|co| {
+        bus_prefix(co, domain, bus_start);
+        co.bytes(b"[bus ");
+        co.hex(bus_start, 2);
+        co.byte(b'-');
+        co.hex(bus_end, 2);
+        co.byte(b']');
+    });
 }
 
 /// lib/string_helpers.c string_get_size(size, 1, STRING_UNITS_2)
@@ -5979,7 +6563,6 @@ fn mb12_allocator_exercise(zone_model: &Mb9ZoneModel) {
 /// early protocol output; a no-op without the `ferrinux.meminfo` flag (the
 /// M-B.3/M-B.5a/M-B.5b boots are the regression gate).
 fn mb5c_memory_accounting(zp: usize) {
-    mb36_debug_dump_tables(zp);
     if !cmdline_has(zp, b"ferrinux.meminfo") {
         return;
     }
@@ -6340,6 +6923,16 @@ fn mb5c_memory_accounting(zp: usize) {
         // design boot-mid-window-slice.md §16; the L165-L169 mtrr
         // quintet is the B-35-2 cross-CPU-MSR deferral).
         mb35_device_probe_window(zp);
+
+        // --- M-B.36-F: the ACPI table-load / namespace / PCI-root
+        // window (golden L176, L178-L184, L188-L195 — the FUNCTIONAL
+        // acpi-parse production of the AML table count, sleep-state
+        // support, GPE enable count, root-bridge identity and the
+        // _CRS-derived root bus resource list, all from live firmware
+        // bytes; design boot-mid-window-slice.md §17; the L177 +
+        // L185-L187 + L196 _OSC lines are the B-36-2 interpreter
+        // deferral).
+        mb36f_acpi_window(zp);
 
         // --- M-B.16b: the post-Memory: head cache window (design
         // §3.19): ptlock_cache_init + the pgtable/debug no-op records.
