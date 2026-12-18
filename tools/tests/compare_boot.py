@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Differential boot-log comparison: golden (baseline) vs replacement.
 
 Compares baseline-observable early-boot facts between a golden capture

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """M-B.17b.2d qspinlock oracle generator — extracts the baseline
 queued-spinlock fragments used by the slowpath oracle harness from the
 FROZEN reference tree.

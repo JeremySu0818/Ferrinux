@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.8 reservation-flows oracle differential (Rust side): parses the
 //! SHARED scenario corpus (tools/oracle/reservation-flows/scenarios.txt)
 //! and runs every scenario through the memblock crate's region list + a

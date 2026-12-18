@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """M-B.13d.1 SLUB init-chain oracle generator — extracts the baseline
 fragments used by the init-chain oracle harness from the FROZEN
 reference tree.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13b — the SLUB cache-descriptor pins (design §3.12): the
 //! slab_flags reference-config bit layout + the alignment helpers +
 //! the cache-args defaults. Hand-derived FIRST (the derive-first

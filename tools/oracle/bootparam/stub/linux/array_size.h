@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Stub linux/array_size.h for the M-B.5b bootparam oracle harness.
  *
  * The REAL sanitize_boot_params (arch/x86/include/asm/bootparam_utils.h)

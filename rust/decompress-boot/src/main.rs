@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.6b: decompressor boot stub — the compressed-layout image payload.
 //!
 //! Design note: `docs/design/x86-compressed-boot.md` (decisions D1-D12).

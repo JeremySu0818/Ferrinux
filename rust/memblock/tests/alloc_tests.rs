@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! Host-side tests for the memblock ALLOCATION subset (M-B.7). Design note:
 //! docs/design/x86-memory-slice.md §3.6.
 //!

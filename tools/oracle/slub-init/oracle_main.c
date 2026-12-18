@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* M-B.13d.1 SLUB init-chain oracle harness.
  *
  * Compiles the UNMODIFIED frozen fragments (out/oracle_generated.c,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.20b — the rbtree core pins (design rbtree-slice.md). The
 //! expected values are HAND-DERIVED from the frozen baseline
 //! (v7.3.9 `d88db0afbbce`): lib/rbtree.c (__rb_insert :84-220 the

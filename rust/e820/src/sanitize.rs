@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! e820 sanitize/merge — mirror of `e820__update_table`
 //! (arch/x86/kernel/e820.c:344-446), `cpcompare` (:309-325) and
 //! `e820_type_mergeable` (:329-342).

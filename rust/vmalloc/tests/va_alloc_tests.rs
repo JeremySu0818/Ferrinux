@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.22c host battery: the vmap_area ALLOCATION path —
 //! find_vmap_lowest_match (:1586-1648), the fit/clip family
 //! (:1698-1846), __alloc_vmap_area (:1855-1888), alloc_vmap_area

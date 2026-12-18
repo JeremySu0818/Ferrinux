@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* M-B.11b buddy boot-free-path oracle harness — TEST-ONLY tooling
  * (AGENTS.md: differential experiments using the original as oracle;
  * nothing here enters the kernel build).

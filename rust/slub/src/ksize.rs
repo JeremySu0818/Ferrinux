@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13f.4b — the size-query surface (design §3.16): `slab_ksize`/
 //! `__ksize`/`ksize` (the frozen baseline `mm/slub.c` :6728-6815).
 //!

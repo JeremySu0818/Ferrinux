@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.5c host tests for the e820 trim primitives (rust/e820/src/trim.rs).
 //!
 //! Verifies `range_update` / `range_remove` case-by-case and the composed

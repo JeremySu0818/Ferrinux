@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* M-B.5b bootparam oracle harness — runs the SHARED scenario corpus
  * (scenarios.txt) through the UNMODIFIED frozen-tree
  * sanitize_boot_params (arch/x86/include/asm/bootparam_utils.h:38-96,

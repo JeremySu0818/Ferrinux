@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.20e Rust side of the va-wrapper differential: parses the
 //! SHARED scenario corpus (tools/oracle/va-wrapper/scenarios.txt) and
 //! runs every scenario through the vmalloc crate's wrapper family

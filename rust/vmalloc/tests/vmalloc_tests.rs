@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.19b.2 — the vmap_init_nodes flow pins (design §3.19 M-B.19).
 //! The expected values are HAND-DERIVED from the frozen baseline
 //! (v7.3.9 `d88db0afbbce`): `mm/vmalloc.c` (vmap_init_nodes :5449-5500,

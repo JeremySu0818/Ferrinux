@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13b — the kmalloc bucket geometry + the kmalloc cache creation
 //! geometry (design §3.12).
 //!

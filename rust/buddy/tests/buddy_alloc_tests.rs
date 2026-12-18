@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.11c-b piece (1) unit pins — the allocation core's
 //! smallest-fit/expand (design §3.10 D21/D22 + the M-B.11c-a
 //! refinement). The HAND DERIVATIONS (the frozen cites:

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13c.4 — the init-chain wiring (`kmem_cache_init` assembly —
 //! design §3.13, the c.2/c.3 refinement's remainder).
 //!

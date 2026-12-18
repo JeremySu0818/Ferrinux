@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! Allocation subset — M-B.7 (design note `docs/design/x86-memory-slice.md`
 //! §3.6). Mirrors the memblock allocation chain that `relocate_initrd`
 //! (arch/x86/kernel/setup.c:319-347) exercises in the baseline:

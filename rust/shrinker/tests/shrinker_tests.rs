@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.23a shrinker-subset host tests — the struct layouts (hand-derived
 //! from the frozen baseline v7.3.9 `d88db0afbbce`: include/linux/shrinker.h:
 //! 82-123, completion.h, swait.h:43-46, refcount.h, types.h rcu_head —

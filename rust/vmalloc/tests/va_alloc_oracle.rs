@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.22e Rust side of the va-alloc differential: interprets the
 //! SHARED op corpus (tools/oracle/va-alloc/gen_corpus.py) through the
 //! `VmapAlloc` model (the frozen C choreography of vmalloc.c:947-2568

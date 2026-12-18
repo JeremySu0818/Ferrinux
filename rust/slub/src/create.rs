@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13f.2 — the `kmem_cache_create` path (the consumer-facing cache
 //! creation API + the slab merging).
 //!

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.5a host tests — rust/e820.
 //!
 //! Two layers:

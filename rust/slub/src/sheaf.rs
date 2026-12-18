@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13c.2 — the sheaf layer + the alloc path + the free core the
 //! alloc path calls (design §3.13).
 //!

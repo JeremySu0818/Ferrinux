@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """M-B.20e corpus generator — the LCG family (r1/r2) of scenarios.txt.
 
 The recurrence + seed MIRROR the rbtree-aug gen_corpus EXACTLY (the

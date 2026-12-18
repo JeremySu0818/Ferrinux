@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! Append-side e820 operations — mirror of e820.c:165-188 and :449-473.
 
 use crate::types::E820Entry;

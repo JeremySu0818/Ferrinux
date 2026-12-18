@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.11b buddy boot-free-path oracle differential (Rust side): parses
 //! the SHARED scenario corpus (tools/oracle/buddy-free/scenarios.txt)
 //! and runs every scenario through the [`buddy`] free-path model,

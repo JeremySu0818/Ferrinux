@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.18f.3 — the embed first-chunk flow arithmetic pins (design
 //! percpu-slice.md §7.3 f.3). The expected values are HAND-DERIVED
 //! from the frozen baseline (v7.3.9 `d88db0afbbce`): pcpu_embed_first_

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Stub linux/types.h for the M-B.5b bootparam (sanitize_boot_params)
  * oracle harness.
  *

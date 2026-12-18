@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 // Ferrinux x86_64 kernel payload — M-B.1..M-B.3 boot slice.
 //
 // Structure (docs/design/x86-boot-slice.md, exception E-001):

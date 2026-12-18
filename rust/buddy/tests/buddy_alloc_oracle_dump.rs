@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.11c-c buddy ALLOCATION-path oracle differential (Rust side):
 //! parses the SHARED scenario corpus (tools/oracle/buddy-alloc/
 //! scenarios.txt) and runs every scenario through the [`buddy`]

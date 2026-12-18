@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.11b buddy boot-free-path unit pins — the HAND DERIVATIONS from
 //! tools/oracle/buddy-free/scenarios.txt (the derivations are pinned
 //! there FIRST; the C oracle dump is the authority — the M-B.9c/M-B.10c

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """M-B.9c zone/memmap oracle generator — extracts the baseline fragments
 used by the oracle harness from the FROZEN reference tree.
 

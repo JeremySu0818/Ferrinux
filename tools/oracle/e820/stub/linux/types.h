@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Stub linux/types.h for the M-B.5a e820 oracle harness.
  *
  * The oracle compiles UNMODIFIED frozen-tree sources (lib/sort.c and

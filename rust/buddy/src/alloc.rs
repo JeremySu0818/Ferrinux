@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.11c allocation core — baseline-semantics mirror (design §3.10
 //! D21/D22 + the M-B.11c-a refinement).
 //!

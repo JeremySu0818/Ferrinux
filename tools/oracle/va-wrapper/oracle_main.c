@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* M-B.20e va-wrapper oracle harness — 2026-12-17.
  *
  * Environment copies + the corpus runner for the vmap_area wrapper

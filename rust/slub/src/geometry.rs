@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13b — the SLUB slab geometry core (design §3.12).
 //!
 //! The slab order-selection core: the object/slab geometry helpers,

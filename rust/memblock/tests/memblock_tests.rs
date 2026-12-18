@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! Host-side differential + edge-case tests for the memblock subset
 //! (M-B.5c). Design note: docs/design/x86-memory-slice.md §3.5/§4.
 //!

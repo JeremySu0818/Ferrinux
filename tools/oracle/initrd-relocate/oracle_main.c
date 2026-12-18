@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* M-B.7c initrd-relocate oracle harness — runs the SHARED scenario
  * corpus (scenarios.txt) through the UNMODIFIED frozen-baseline
  * fragments (oracle_generated.c, produced by generate_oracle.py from

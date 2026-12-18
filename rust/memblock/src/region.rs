@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! Region-list model — a faithful subset of the baseline `memblock`
 //! region machinery (`mm/memblock.c`, frozen tree v7.3.9
 //! `d88db0afbbce`).

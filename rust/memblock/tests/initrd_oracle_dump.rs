@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.7c Rust side of the initrd-relocate differential: parses the
 //! SHARED scenario corpus (tools/oracle/initrd-relocate/scenarios.txt)
 //! and runs every scenario through the memblock crate's allocation

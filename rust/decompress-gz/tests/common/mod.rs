@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 // Test fixtures for decompress-gz — GENERATED 2026-12-17 by host tooling
 // (python3 zlib/gzip modules, mtime=0; hand-built streams verified via
 // zlib raw decompress as noted per fixture). Regenerate with the same

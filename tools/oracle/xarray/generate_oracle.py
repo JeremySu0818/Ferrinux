@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """M-B.21d xarray mutation-slice oracle generator — extracts the
 baseline mutation core (xas_create/expand/store/delete/shrink/free +
 the xa_load/xa_erase/xa_store wrappers), the radix_tree_node_rcu_free

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13b — the SLUB init-chain geometry + the "SLUB:" banner
 //! (design §3.12).
 //!

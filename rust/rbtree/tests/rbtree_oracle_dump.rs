@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.20d Rust side of the rbtree-aug differential: parses the
 //! SHARED scenario corpus (tools/oracle/rbtree-aug/scenarios.txt) and
 //! runs every scenario through the rbtree crate primitives + the

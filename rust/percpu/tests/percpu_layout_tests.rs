@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.18b per-cpu layout/offset host unit tests (design
 //! percpu-slice.md §4). The payload case (4 cpus, single group, upa=4,
 //! unit_size=524288 — the M-B.15 §3.18 sizing) + the derived invariant

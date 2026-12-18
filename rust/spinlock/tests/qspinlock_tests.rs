@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.17b qspinlock host unit tests — the FAST PATH (the
 //! single-threaded/uncontended path exercised by the early-boot
 //! payload; design concurrency-slice.md §7). The MCS slowpath (multi-

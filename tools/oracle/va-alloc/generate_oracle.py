@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """M-B.22e va-alloc oracle generator — extracts the baseline fragments
 the allocation/lazy/purge differential compiles, from the FROZEN
 reference tree: the rbtree core/augmented layer + the list.h inlines +

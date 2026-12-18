@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.5b host tests — rust/bootparam (sanitize_boot_params mirror).
 //!
 //! Two layers (same pattern as rust/e820):

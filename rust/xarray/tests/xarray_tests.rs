@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.17b-era xarray foundation host unit tests — the entry encoding,
 //! the struct models, and the init (design concurrency-slice.md §7).
 //!

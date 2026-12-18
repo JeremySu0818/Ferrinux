@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13c.1 — the GFP bit constants (design §3.13).
 //!
 //! The `gfp_t` bit positions + the masks the slab allocation path

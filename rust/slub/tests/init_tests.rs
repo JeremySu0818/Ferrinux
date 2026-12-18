@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13b — the "SLUB:" banner + cache-line + slub-tunable pins
 //! (design §3.12). Hand-derived from the frozen baseline
 //! (v7.3.9 `d88db0afbbce`): `arch/x86/include/asm/cache.h`

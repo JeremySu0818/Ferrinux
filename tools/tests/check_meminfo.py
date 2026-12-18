@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """M-B.5c content-parity checker: RAMDISK: / Memory: lines.
 
 The boot protocol comparator (compare_boot.py) covers the EARLY protocol

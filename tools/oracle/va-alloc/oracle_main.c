@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* M-B.22e va-alloc oracle harness — 2026-12-18.
  *
  * Environment copies + the corpus runner for the FULL vmap_area

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! Composition mirror of `e820__memory_setup_default`
 //! (arch/x86/kernel/e820.c:1234-1265).
 //!

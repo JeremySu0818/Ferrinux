@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Stub linux/sort.h for the M-B.5a e820 oracle harness.
  *
  * Mirrors the frozen tree's include/linux/sort.h PUBLIC API exactly

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.17b increment 2c — the MCS slowpath contention simulation
 //! (design concurrency-slice.md §7). The multi-threaded host test:
 //! NTHREADS cpus contending on one qspinlock — the MCS queuing

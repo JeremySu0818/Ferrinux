@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13f.2 — the create/merge path unit tests (the pure functions:
 //! the merge masks, the unmergeability gates, the merge walk + the
 //! alias adjustments). The full `kmem_cache_create` (the descriptor

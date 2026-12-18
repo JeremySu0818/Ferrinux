@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13c.2 — the sheaf-layer + alloc-path pins (design §3.13). The
 //! expected values are HAND-DERIVED from the frozen baseline
 //! (v7.3.9 `d88db0afbbce`): `mm/slub.c` (init_percpu_sheaves :7804-

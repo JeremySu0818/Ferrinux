@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13b — the boot-cache creation geometry (design §3.12).
 //!
 //! `calculate_alignment` (the object-alignment computation — the

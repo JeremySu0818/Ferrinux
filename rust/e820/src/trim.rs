@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! e820 table-modification primitives + the x86 `trim_bios_range` boot step.
 //!
 //! Baseline mirrors (frozen tree v7.3.9 `d88db0afbbce`):

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! Legacy fallback map — mirror of the no-e820 branch of
 //! `e820__memory_setup_default` (arch/x86/kernel/e820.c:1244-1259).
 //!

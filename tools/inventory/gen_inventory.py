@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Ferrinux baseline coverage inventory generator.
 
 Walks the pinned upstream reference checkout and emits a source-derived

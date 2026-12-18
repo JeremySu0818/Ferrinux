@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Stub linux/sched.h for the M-B.5a e820 oracle harness.
  *
  * lib/sort.c includes <linux/sched.h> mid-file (sort.c:189) and calls

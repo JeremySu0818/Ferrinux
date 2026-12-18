@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """M-B.21c RCU callback-slice oracle generator — extracts the baseline
 segcblist + call_rcu-enqueue fragments from the FROZEN reference tree.
 

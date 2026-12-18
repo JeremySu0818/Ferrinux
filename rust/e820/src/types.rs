@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! Core e820 types — mirror of the baseline uapi/kernel definitions.
 //!
 //! Citations (frozen tree, v7.3.9 `d88db0afbbce`):

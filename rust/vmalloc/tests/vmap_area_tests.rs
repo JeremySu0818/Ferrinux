@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.20e pins — the vmap_area wrapper family (VM1-VM9; design
 //! rbtree-slice.md §5/§7). The expected structures HAND-DERIVED from
 //! the frozen C first (vmalloc.c:1198-1243 find_va_links / :1245-1261

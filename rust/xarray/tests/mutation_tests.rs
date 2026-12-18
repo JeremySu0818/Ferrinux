@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.21d x.4 mutation-path host tests — the xas_store/xas_create/
 //! xas_delete_node/xas_free_nodes/xas_shrink/xa_erase/xa_store mirror
 //! (lib/xarray.c:254-961/:1632-1742 + radix-tree.c:290-305).

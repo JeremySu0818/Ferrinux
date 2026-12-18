@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.22d host battery: the lazy/purge/decay choreography —
 //! free_vmap_area_noflush (:2461-2492), lazy_max_pages (:2205-2211),
 //! reclaim_list_global (:2218-2233), decay_va_pool_node (:2236-2294),

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.22b — the vmap_area heap substrate (design
 //! `docs/design/vmap-area-allocator.md` §4).
 //!

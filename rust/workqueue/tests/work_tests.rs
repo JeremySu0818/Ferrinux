@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.18f.4b workqueue-primitive host tests — the Work layout + the
 //! WORK_STRUCT_NO_POOL derivation + the INIT_WORK stores. Expected
 //! values HAND-DERIVED from the frozen baseline (v7.3.9

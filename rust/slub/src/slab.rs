@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13c.1 — the slab allocation core (design §3.13).
 //!
 //! The pfn-level slab model (§3.12 point 7 + §3.13 point 8): the slab

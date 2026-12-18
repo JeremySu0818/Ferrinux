@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13c.3 — the pcs-level free path (design §3.13).
 //!
 //! The single-object free flow of the sheaf era (the frozen baseline

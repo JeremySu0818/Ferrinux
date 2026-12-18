@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13b — the SLUB slab geometry pins (design §3.12).
 //!
 //! Hand-derivations FIRST (the M-B.9c/B4-B8/M-B.11c precedent): each

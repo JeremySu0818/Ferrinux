@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13c.1 — the GFP bit-constant pins (design §3.13). Hand-derived
 //! from the frozen baseline (v7.3.9 `d88db0afbbce`): the `enum` in
 //! `include/linux/gfp_types.h:26-59` (the reference config —

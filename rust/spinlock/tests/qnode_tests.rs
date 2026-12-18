@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.17b increment 2a — the qnode models + the tail arithmetic pins
 //! (design concurrency-slice.md §7). The expected values are
 //! HAND-DERIVED from the frozen baseline (v7.3.9 `d88db0afbbce`):

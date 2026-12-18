@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13d — the SLUB oracle differential (Rust side): parses the
 //! SHARED scenario corpus (tools/oracle/slub-init/scenarios.txt) and
 //! runs every scenario through the [`slub`] init chain (the M-B.13c

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """M-B.22e corpus: the hand scenarios + the seeded fuzz driving the
 va-alloc differential (shared op language with oracle_main.c and
 rust/vmalloc/tests/va_alloc_oracle.rs).

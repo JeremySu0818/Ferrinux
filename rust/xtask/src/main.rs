@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 // Ferrinux xtask — build orchestration and image verification tooling.
 //
 // This is BUILD TOOLING (AGENTS.md-permitted format), not kernel logic.

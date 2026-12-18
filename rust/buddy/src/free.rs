@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.11b boot free path — baseline-semantics mirror.
 //!
 //! Frozen citations (all line-verified against the frozen tree

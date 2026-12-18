@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13b — the SLUB cache descriptor + the slab_flags + the
 //! alignment helpers (design §3.12).
 //!

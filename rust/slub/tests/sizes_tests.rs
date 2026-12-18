@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.13b — the cache-geometry pins (design §3.12):
 //! `calculate_sheaf_capacity` (S1-S3) + `calculate_sizes` (Z1-Z9). The
 //! expected values are HAND-DERIVED from the frozen baseline

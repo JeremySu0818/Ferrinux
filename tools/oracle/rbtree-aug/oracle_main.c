@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* M-B.20d rbtree-aug oracle harness — 2026-12-17.
  *
  * Environment copies + the payload mirror + the corpus runner. The

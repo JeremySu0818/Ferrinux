@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* M-B.5a e820 oracle harness — runs the SHARED scenario corpus
  * (scenarios.txt) through the UNMODIFIED frozen-baseline e820.c
  * fragments (oracle_generated.c, produced by generate_oracle.py from

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.9c zone/memmap oracle differential (Rust side): parses the
 //! SHARED scenario corpus (tools/oracle/zone-memmap/scenarios.txt) and
 //! runs every scenario through a clearly-labeled mirror of the zone/

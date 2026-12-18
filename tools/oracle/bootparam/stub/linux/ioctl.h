@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Stub linux/ioctl.h for the M-B.5b bootparam oracle harness.
  *
  * include/uapi/linux/apm_bios.h:133 includes <linux/ioctl.h> and uses

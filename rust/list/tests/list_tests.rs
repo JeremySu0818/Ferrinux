@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.18f.4b list-primitive host tests — the ListHead layout + the
 //! INIT_LIST_HEAD self-link. Expected values HAND-DERIVED from the
 //! frozen baseline (v7.3.9 `d88db0afbbce`, include/linux/types.h:206-

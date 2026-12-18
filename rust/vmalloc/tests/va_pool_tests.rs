@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.22b host battery: the vmap_area allocator substrate — the
 //! vn_id codecs (vmalloc.c:1029-1067), the pool family (:1932-2029)
 //! and the list-op semantics (list.h). Hand-derived pins from the

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! M-B.22 — the vmap_area allocator (design
 //! `docs/design/vmap-area-allocator.md`).
 //!
