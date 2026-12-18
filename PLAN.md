@@ -37,8 +37,10 @@ ferrinux/
     inventory/         generated baseline coverage inventory (docs/inventory/README.md)
     design/            per-slice design notes (derived from baseline source)
     exceptions.md      audited non-Rust exceptions register
-  tools/               versioned tooling (inventory, harnesses)
-  rust/                Rust workspace (kernel implementation)
+  tools/               versioned tooling (xtask build orchestration, inventory, harnesses)
+  arch/ mm/ kernel/ lib/ drivers/  Rust workspace: kernel implementation in the
+                       upstream-mirrored hierarchy (maps/upstream-map.toml)
+  rust/                RESERVED for Rust-specific infrastructure only
   tests/               differential/integration test harness (host-side tooling)
 ```
 

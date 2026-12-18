@@ -1,9 +1,9 @@
 # M-B.7c initrd-relocate oracle differential — 2026-12-17
 
 Evidence for the initrd relocate branch (payload hard path, M-B.7b;
-`rust/kernel-x86-64/src/main.rs` `mb5c_memory_accounting` +
+`arch/x86/kernel/kernel-x86-64/src/main.rs` `mb5c_memory_accounting` +
 `panic_model_no_ramdisk_room`) and the memblock allocation primitives
-(M-B.7a, `rust/memblock/src/alloc.rs`): the **C-oracle differential**
+(M-B.7a, `mm/memblock/src/alloc.rs`): the **C-oracle differential**
 leg of the dual-oracle verification strategy (design note
 `docs/design/x86-memory-slice.md` §3.6).
 
@@ -38,7 +38,7 @@ leg of the dual-oracle verification strategy (design note
 3. **Run** — the oracle processes the shared scenario corpus
    (`scenarios.txt`, 18 scenarios) → `out/oracle-dump.txt`.
 4. **Rust side** — `cargo test -p memblock scenario_corpus_differential_dump`
-   (`rust/memblock/tests/initrd_oracle_dump.rs`) runs the SAME corpus
+   (`mm/memblock/tests/initrd_oracle_dump.rs`) runs the SAME corpus
    through the memblock crate primitives + a clearly-labeled mirror of
    the frozen control flow → `out/rust-dump.txt` (via
    `FERRINUX_MEMBLOCK_DUMP`, absolute path — cargo test's CWD is the
@@ -143,9 +143,9 @@ identical fragments instead of the correct excision result). The C
 oracle was correct. `remove` was rewritten as a faithful two-phase
 port of the baseline (`memblock_isolate_range` split dance incl. the
 `idx--` reprocess + descending `memblock_remove_region`,
-memblock.c:812-870/:364-379/:872-885 — `rust/memblock/src/region.rs`),
+memblock.c:812-870/:364-379/:872-885 — `mm/memblock/src/region.rs`),
 and the scenario was pinned as the regression test
-`remove_split_clobber_regression` (`rust/memblock/tests/memblock_tests.rs`).
+`remove_split_clobber_regression` (`mm/memblock/tests/memblock_tests.rs`).
 `remove` is now fallible (`Result<(), MemblockError>` — the fixed-array
 NoRoom bound, add() precedent); `phys_free` discards the Result the
 same way the baseline caller does (setup.c:389). Post-fix: 18/18

@@ -1,7 +1,7 @@
 # M-B.21c — the RCU callback-slice oracle differential
 
 The C-oracle differential for the Rust RCU callback-queuing mirror
-(`rust/rcu/`, M-B.21a–21c; design `docs/design/rcu-callback-slice.md`):
+(`kernel/rcu/`, M-B.21a–21c; design `docs/design/rcu-callback-slice.md`):
 the frozen baseline `kernel/rcu/rcu_segcblist.c` +
 `include/linux/rcu_segcblist.h` + `kernel/rcu/rcu_segcblist.h`
 (whole-file, `#include` lines stripped) + the `kernel/rcu/tree.c`
@@ -59,7 +59,7 @@ Every op line emits: `O <i> <op> <n_cbs> <seglen0..3> <enabled>
 WARN model: per-site ONCE statics persist globally across scenarios
 while the harness counter resets per scenario — sites 0 =
 `__call_rcu_common !func`, 1 = `disable !empty`, 2 = `disable n_cbs`;
-the mirror interpreter (rust/rcu/tests/oracle_dump.rs) models the same
+the mirror interpreter (kernel/rcu/tests/oracle_dump.rs) models the same
 bitmask semantics.
 
 ## Files

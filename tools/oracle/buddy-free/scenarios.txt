@@ -1,5 +1,5 @@
 # M-B.11b buddy boot-free-path oracle corpus (shared with the Rust
-# side: rust/buddy/tests/buddy_free_oracle_dump.rs).
+# side: mm/page_alloc/tests/buddy_free_oracle_dump.rs).
 #
 # Grammar (oracle_main.c is authoritative for the semantics):
 #   S <name> buddy        scenario start

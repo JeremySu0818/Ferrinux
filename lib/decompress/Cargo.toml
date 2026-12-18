@@ -1,0 +1,14 @@
+[package]
+name = "decompress-gz"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust gzip/DEFLATE decompressor (M-B.4; RFC 1951/1952, baseline-semantics mirror of lib/decompress_inflate.c)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+# NOTE: [profile.release] lives at the workspace root (Cargo.toml);
+# cargo ignores profiles in non-root members. Tests run via the host
+# default dev profile (unwinding) — integration tests under tests/.

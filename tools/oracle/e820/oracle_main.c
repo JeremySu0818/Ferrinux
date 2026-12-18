@@ -3,7 +3,7 @@
  * (scenarios.txt) through the UNMODIFIED frozen-baseline e820.c
  * fragments (oracle_generated.c, produced by generate_oracle.py from
  * /home/jeremy/ferrinux-ref/linux) + the real lib/sort.c, and emits the
- * canonical dump that rust/e820/tests/e820_tests.rs must match
+ * canonical dump that arch/x86/kernel/e820/tests/e820_tests.rs must match
  * byte-for-byte (run.sh diffs them).
  *
  * TEST-ONLY tooling: the stub headers (under stub/linux/) replace the
@@ -11,7 +11,7 @@
  * kernel (AGENTS.md: kernel logic in Rust; C here is the differential
  * oracle).
  *
- * Semantics mirrored from the Rust side (rust/e820):
+ * Semantics mirrored from the Rust side (arch/x86/kernel/e820):
  *  - append: reset table (nr=0, zeroed); append_e820_table(boot_arr,
  *    boot_nr); R: 0->ok, -ENOENT->enoent, -EINVAL->einval; captured
  *    pr_err messages -> M (concatenated, len:hex).
@@ -35,7 +35,7 @@
  *
  * Corpus discipline (trim kinds): keep table headroom (cap 320) — the
  * __e820__range_add table-full pr_err path is not exercised by these
- * kinds (rust/e820/src/trim.rs documents the same invariant; a
+ * kinds (arch/x86/kernel/e820/src/trim.rs documents the same invariant; a
  * table-full scenario would diverge by construction and the differential
  * would catch it).
  */
@@ -133,7 +133,7 @@ static void oracle_pr_err(const char *fmt, ...)
  * (include/vdso/page.h:13; arch/Kconfig:1393); the reference defconfig
  * build sets CONFIG_PAGE_SHIFT=12 (builds/defconfig-20261217T021654Z/
  * .config:872 + include/generated/autoconf.h:21). Same values as
- * rust/e820/src/trim.rs (each pinned to its own citation). */
+ * arch/x86/kernel/e820/src/trim.rs (each pinned to its own citation). */
 #define BIOS_BEGIN		0x000a0000
 #define BIOS_END		0x00100000
 #define PAGE_SIZE		(1UL << 12)

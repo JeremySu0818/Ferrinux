@@ -1,0 +1,14 @@
+[package]
+name = "e820"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust e820 memory-map processing (M-B.5a; baseline-semantics mirror of arch/x86/kernel/e820.c early-boot subset)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+# NOTE: [profile.release] lives at the workspace root (Cargo.toml);
+# cargo ignores profiles in non-root members. Tests run via the host
+# default dev profile (unwinding) — integration tests under tests/.

@@ -1,7 +1,7 @@
 # M-B.17b.2d — the qspinlock slowpath oracle differential
 
 The C-oracle differential for the Rust qspinlock mirror
-(`rust/spinlock/`, M-B.17b increments 1–2c): the frozen baseline
+(`kernel/locking/spinlock/`, M-B.17b increments 1–2c): the frozen baseline
 queued-spinlock (layout + constants + fast path + ACTIVE
 `_Q_PENDING_BITS == 8` helpers + MCS arch hooks + per-cpu qnodes +
 pv no-ops + `queued_spin_lock_slowpath`, kernel/locking/qspinlock.c +
@@ -55,4 +55,4 @@ lock->locked_pending, _Q_LOCKED_VAL)`), and the two-RMW window (bits
 (observed as the s2 gauge maxcs == 2, ~50% of pre-fix runs; the C
 oracle's frozen store never shows it). The mirror now uses a
 single-word CAS loop (indivisible; see the doc-comment in
-`rust/spinlock/src/lib.rs`).
+`kernel/locking/spinlock/src/lib.rs`).

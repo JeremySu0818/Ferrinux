@@ -4,7 +4,7 @@ Compile-only probes recording the exact assembler behavior of rustc 1.99.1
 (stable) `global_asm!`/`asm!` for target `x86_64-unknown-none`, on which the
 M-B.1 boot slice depends. These are NOT runtime tests; the `.log` files are
 the raw evidence, and the findings are baked into
-`rust/kernel-x86-64/src/main.rs` (header syntax note). Re-run the probes
+`arch/x86/kernel/kernel-x86-64/src/main.rs` (header syntax note). Re-run the probes
 after any toolchain upgrade before trusting the recorded findings.
 
 ## Probe 1: `intel-syntax-probe.rs` (+ `.log`)

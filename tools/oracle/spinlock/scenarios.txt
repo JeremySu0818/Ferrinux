@@ -1,6 +1,6 @@
 # M-B.17b.2d qspinlock oracle corpus (the S/.../T grammar — the
 # buddy/slub-init precedent; oracle_main.c's main is authoritative for
-# semantics; the Rust mirror (rust/spinlock/tests/oracle_dump.rs)
+# semantics; the Rust mirror (kernel/locking/spinlock/tests/oracle_dump.rs)
 # interprets the SAME file).
 #
 # GRAMMAR:

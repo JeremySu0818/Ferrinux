@@ -1,0 +1,14 @@
+PRE-MIGRATION (HEAD 3711f40 + uncommitted clocksource/debug):
+  cargo test --workspace: 75 suites ok / 548 passed / 0 failed
+  clippy -p kernel-x86-64 --release: 8 warnings (gate)
+  clippy workspace (others): 21 warnings
+  xtask build image: d686397b5b15def35226135c2253fa74c8b4d7bfe3f5f355e5983a63d14e60bc
+  boot matrix: 20/20
+  (test raw grep capture failed to match formatting; counts verified by rerun)
+POST-MIGRATION:
+  cargo test --workspace: 75 suites ok / 548 passed / 0 failed
+  clippy -p kernel-x86-64 --release: 8 warnings
+  clippy workspace (others): 21 warnings
+  xtask build image: 3059e150f6045c1cd0054e48d12837acdcded4d30d74fb9e8cb8cca3d6065955 (date metadata differs by design)
+  boot matrix: 20/20 (identical verdicts)
+  oracle bootparam re-run from new root: DIFF-PASS

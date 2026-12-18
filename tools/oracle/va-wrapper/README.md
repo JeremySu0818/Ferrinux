@@ -1,6 +1,6 @@
 # M-B.20e va-wrapper oracle differential — 2026-12-17
 
-Evidence for the vmap_area wrapper family (M-B.20e.1, `rust/vmalloc/
+Evidence for the vmap_area wrapper family (M-B.20e.1, `mm/vmalloc/
 src/lib.rs` — find_va_links/__link_va/__unlink_va/__merge_or_add/
 insert_vmap_area_augment/vmap_init_free_space + the list model): the
 **C-oracle differential** leg (design `docs/design/rbtree-slice.md`

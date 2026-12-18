@@ -1,0 +1,324 @@
+# Ferrinux upstream ↔ Rust ↔ evidence mapping (machine-readable).
+#
+# Purpose (AGENTS.md "Upstream synchronization"): every Rust
+# implementation unit maps to the pinned upstream source it mirrors, the
+# symbols/config it covers, its verification evidence, and its honest
+# implementation status. Upstream stable patches touching `upstream`
+# paths must be traced to the `rust` units + `evidence` here.
+#
+# Conventions:
+#   id            stable unit id (also the git-log milestone tag family)
+#   upstream      paths under /home/jeremy/ferrinux-ref/linux
+#                 (pinned linux-stable v7.3.9 @ d88db0afbbce)
+#   rust          repo paths (post 2026-12-18 alignment; pre-alignment
+#                 paths in [[path_move]])
+#   status        implemented | partial-model | announcement-model |
+#                 unverified  (NEVER claim more; see AGENTS.md)
+#   deviations    tracked simplifications (file:line where recorded)
+#   kconfig       baseline Kconfig symbols whose semantics the unit is
+#                 accountable for (mapping NOT yet enforced by a Kconfig
+#                 engine — see docs/inventory notes)
+#
+# This file covers CRATE/UNIT boundaries. Per-boot-window symbol detail
+# lives in docs/inventory/07-implementation-classification.md (unit rows)
+# and docs/design/boot-mid-window-slice.md (sections), cross-referenced
+# below via `windows_ref`.
+
+schema = "ferrinux-upstream-map/1"
+pinned_upstream = "linux-stable v7.3.9 d88db0afbbce"
+ref_tree = "/home/jeremy/ferrinux-ref/linux"
+
+# ---------------------------------------------------------------- crates
+
+[[unit]]
+id = "crate-kernel-x86-64"
+desc = "monolithic payload: boot entry, setup_arch/start_kernel orchestration, boot-log windows"
+upstream = ["arch/x86/kernel/head_64.S", "arch/x86/kernel/setup.c", "init/main.c", "arch/x86/kernel/vmlinux.lds.S", "drivers/acpi/scan.c", "drivers/pci/probe.c", "arch/x86/kernel/e820.c"]
+symbols = ["startup_64", "x86_64_start_kernel", "start_kernel", "setup_arch", "rest_init"]
+rust = ["arch/x86/kernel/kernel-x86-64/src/main.rs", "arch/x86/kernel/kernel-x86-64/link.ld"]
+status = "partial-model"
+deviations = ["link.ld replaces vmlinux.lds.S (asm/linker exception E-002)", "single crate until arch-neutral split (tracked: maps/README.md 'payload split plan')"]
+kconfig = ["CONFIG_X86_64", "CONFIG_SMP", "CONFIG_ACPI", "CONFIG_PCI", "CONFIG_MEMBLOCK"]
+evidence = ["docs/evidence/", "dist/build-record-mb*.json", "tests/golden/"]
+windows_ref = ["docs/design/boot-mid-window-slice.md", "docs/inventory/07-implementation-classification.md"]
+
+[[unit]]
+id = "crate-xtask"
+desc = "build orchestration + image assembly + verifier (host tooling; no upstream code equivalent — replaces kbuild/Makefile portions, exception inventory)"
+upstream = ["arch/x86/boot/Makefile", "arch/x86/boot/compressed/Makefile", "arch/x86/tools/relocs.c", "scripts/piggy"]
+rust = ["tools/xtask/src/main.rs"]
+status = "implemented"
+kconfig = []
+evidence = ["docs/design/x86-boot-slice.md", "docs/design/x86-compressed-boot.md"]
+
+[[unit]]
+id = "crate-e820"
+upstream = ["arch/x86/kernel/e820.c"]
+symbols = ["e820__memory_add", "e820__range_remove", "e820__range_add", "e820__update_table", "e820__print_table", "e820__reserved", "e820__nr_range", "e820__mapped_any"]
+rust = ["arch/x86/kernel/e820/src/"]
+status = "implemented"
+kconfig = ["CONFIG_X86 (e820.c is arch/x86-only; X86_32 legs not yet exercised)"]
+evidence = ["tools/oracle/e820/", "docs/evidence/mb5c-trim-oracle-20261217/", "docs/evidence/mb8-reservation-flows-20261217/"]
+
+[[unit]]
+id = "crate-bootparam"
+upstream = ["arch/x86/include/asm/bootparam_utils.h", "arch/x86/include/uapi/asm/bootparam.h", "arch/x86/kernel/setup.c:sanitize_boot_params"]
+symbols = ["sanitize_boot_params", "boot_params", "setup_header"]
+rust = ["arch/x86/kernel/bootparam/src/lib.rs"]
+status = "implemented"
+evidence = ["tools/oracle/bootparam/", "docs/evidence/ (M-B.5b)"]
+
+[[unit]]
+id = "crate-memblock"
+upstream = ["mm/memblock.c"]
+symbols = ["memblock_add", "memblock_remove", "memblock_reserve", "memblock_free", "memblock_find_in_range", "__next_free_memblock", "memblock_memory_size", "memblock_allocated_pages"]
+rust = ["mm/memblock/src/"]
+status = "implemented"
+kconfig = ["CONFIG_ARCH_KEEP_MEMBLOCK"]
+evidence = ["docs/evidence/mb5c-trim-oracle-20261217/", "docs/evidence/mb8-reservation-flows-20261217/", "docs/evidence/zone-memmap", "tools/oracle/reservation-flows/", "tools/oracle/zone-memmap/", "tools/oracle/initrd-relocate/"]
+
+[[unit]]
+id = "crate-buddy"
+upstream = ["mm/page_alloc.c", "mm/memblock.c:free_area_init chain"]
+symbols = ["free_area_init", "memblock_free_all", "free_one_page", "buddy splitting/coalescing boot path"]
+rust = ["mm/page_alloc/src/"]
+status = "partial-model"
+deviations = ["boot-free path only; pageblock/PCP/migration order-2+ paths unimplemented (inventory 07 rows)"]
+kconfig = ["CONFIG_FLATMEM", "CONFIG_SPARSEMEM_VMEMPO=n leg pending"]
+evidence = ["tools/oracle/buddy-alloc/", "tools/oracle/buddy-free/", "docs/design/buddy-skeleton-notes.md"]
+
+[[unit]]
+id = "crate-slub"
+upstream = ["mm/slub.c"]
+symbols = ["kmem_cache_init", "new_slab", "setup_object boot path"]
+rust = ["mm/slub/src/"]
+status = "partial-model"
+evidence = ["tools/oracle/slub-init/", "docs/design/x86-memory-slice.md §3.14-3.15"]
+
+[[unit]]
+id = "crate-vmalloc"
+upstream = ["mm/vmalloc.c"]
+symbols = ["vmap_area_list", "vmap_area_lock rbtree", "va_color allocation family", "percpu_var setup"]
+rust = ["mm/vmalloc/src/"]
+status = "partial-model"
+evidence = ["tools/oracle/va-alloc/", "tools/oracle/va-wrapper/", "docs/design/vmap-area-allocator.md"]
+
+[[unit]]
+id = "crate-percpu"
+upstream = ["mm/percpu.c", "mm/percpu-ida.c"]
+symbols = ["pcpu_setup_first_chunk", "pcpu_get_free_chunk", "embedding allocator"]
+rust = ["mm/percpu/src/"]
+status = "partial-model"
+evidence = ["docs/design/percpu-slice.md", "docs/evidence/mb18f*/"]
+
+[[unit]]
+id = "crate-shrinker"
+upstream = ["mm/shrinker.c"]
+symbols = ["shrinker registration/list model (boot-visible subset)"]
+rust = ["mm/shrinker/src/"]
+status = "partial-model"
+evidence = ["docs/design/concurrency-slice.md"]
+
+[[unit]]
+id = "crate-clocksource"
+upstream = ["kernel/time/clocksource.c", "drivers/clocksource/hpet.c (registration math)", "drivers/clocksource/acpi_pm.c (registration math)"]
+symbols = ["__clocksource_register", "__clocksource_update_freq_scale", "clocksource_register_hz", "clocksource_register_khz", "calc_max_idle_ns", "max_cycles (clocksource_max_calc_parts)"]
+rust = ["kernel/time/clocksource/src/lib.rs"]
+status = "implemented"
+kconfig = ["CLOCKSOURCE_VALIDATE_LAST_CYCLE", "CONFIG_CLOCKSOURCE_MMIO legs pending"]
+evidence = ["kernel/time/clocksource/tests/clocksource_tests.rs", "docs/design/boot-mid-window-slice.md §22 (hpet), §23 (acpi_pm)"]
+
+[[unit]]
+id = "crate-rcu"
+upstream = ["kernel/rcu/tree.c", "kernel/rcu/tree_plugin.h"]
+symbols = ["rcu_start_this_gp", "call_rcu → rcu_segcblist enqueue boot subset"]
+rust = ["kernel/rcu/src/"]
+status = "partial-model"
+evidence = ["tools/oracle/rcu/", "docs/design/rcu-callback-slice.md"]
+
+[[unit]]
+id = "crate-workqueue"
+upstream = ["kernel/workqueue.c"]
+symbols = ["pwq/ pool_workqueue accounting subset", "apply_workqueue_attrs (boot-visible)"]
+rust = ["kernel/workqueue/src/"]
+status = "partial-model"
+evidence = ["docs/design/concurrency-slice.md"]
+
+[[unit]]
+id = "crate-spinlock"
+upstream = ["kernel/locking/spinlock.c", "include/linux/spinlock.h"]
+symbols = ["_raw_spin_lock", "lockup detector-free native path"]
+rust = ["kernel/locking/spinlock/src/lib.rs"]
+status = "implemented"
+kconfig = ["CONFIG_PARAVIRT_SPINLOCK=n leg only"]
+evidence = ["tools/oracle/spinlock/"]
+
+[[unit]]
+id = "crate-rbtree"
+upstream = ["lib/rbtree.c"]
+symbols = ["__rb_insert_color", "augmented callbacks (rcu_needs_cpu-free subset)"]
+rust = ["lib/rbtree/src/lib.rs"]
+status = "implemented"
+evidence = ["tools/oracle/rbtree-aug/", "docs/design/rbtree-slice.md"]
+
+[[unit]]
+id = "crate-llist"
+upstream = ["lib/llist.c"]
+symbols = ["llist_add", "llist_del_all"]
+rust = ["lib/llist/src/lib.rs"]
+status = "implemented"
+evidence = ["docs/design/concurrency-slice.md"]
+
+[[unit]]
+id = "crate-xarray"
+upstream = ["lib/xarray.c"]
+symbols = ["xa_store", "xa_erase", "xas-family boot subset"]
+rust = ["lib/xarray/src/"]
+status = "partial-model"
+evidence = ["tools/oracle/xarray/"]
+
+[[unit]]
+id = "crate-list"
+upstream = ["include/linux/list.h"]
+symbols = ["list_add", "list_del", "list_for_each*"]
+rust = ["lib/list/src/lib.rs"]
+status = "implemented"
+evidence = ["docs/design/concurrency-slice.md"]
+
+[[unit]]
+id = "crate-decompress-gz"
+upstream = ["lib/decompress_inflate.c", "lib/inflate.c", "lib/zlib_inflate/*"]
+symbols = ["gzip_inflate", "inflate (DEFLATE)", "crc32"]
+rust = ["lib/decompress/src/"]
+status = "implemented"
+evidence = ["docs/design/x86-boot-slice.md (M-B.4 differential vs C zlib)"]
+
+[[unit]]
+id = "crate-acpi-parse"
+upstream = ["drivers/acpi/tables.c", "drivers/acpi/acpica/ns* .c", "drivers/acpi/acpica/ds* .c", "drivers/acpi/acpica/rs* .c", "drivers/acpi/acpica/ex* .c"]
+symbols = ["acpi_parse_entries", "namespace build (static subset)", "_CRS resource walk", "acpi_ut_eisa decode"]
+rust = ["drivers/acpi/acpi-parse/src/"]
+status = "partial-model"
+deviations = ["static/AML-constant evaluation only; no control-method execution (tracked M-B.3x+)"]
+kconfig = ["CONFIG_ACPI", "CONFIG_ACPI_TABLE_UPGRADE pending"]
+evidence = ["tests/fixtures/acpi/PROVENANCE.md", "docs/design/boot-mid-window-slice.md §16-§22"]
+
+[[unit]]
+id = "block-setup"
+desc = "16/32-bit setup block: asm + linker script (exception E-001 — NOT Rust; justified in docs/exceptions.md)"
+upstream = ["arch/x86/boot/setup.ld", "arch/x86/realmode/rm/head.S", "arch/x86/realmode/rm/header.S"]
+rust = ["arch/x86/boot/setup.S", "arch/x86/boot/setup.ld"]
+status = "implemented"
+evidence = ["docs/design/x86-boot-slice.md", "docs/exceptions.md"]
+
+[[unit]]
+id = "crate-decompress-boot"
+desc = "compressed-layout boot stub (standalone crate; head + startup32/64 + decompress invoke; piggy_gen generated)"
+upstream = ["arch/x86/boot/compressed/head_64.S", "arch/x86/boot/compressed/mkpiggy.c", "arch/x86/boot/compressed/misc.c (decompress path)"]
+symbols = ["startup_32", "startup_64", "extract_kernel", "decompress_params"]
+rust = ["arch/x86/boot/compressed/src/main.rs"]
+status = "partial-model"
+deviations = ["early console/kaslr/5-level-lookup legs not implemented (safe at pinned layout; sentinel-gated)"]
+evidence = ["docs/design/x86-compressed-boot.md", "dist/build-record-mb6*.json"]
+
+# -------------------------------------------------- 2026-12-18 path moves
+# (upstream-alignment migration; old path -> new path; content preserved
+# byte-exactly except path-dependency + fixture-relative fixes recorded
+# in docs/design/source-tree-alignment.md)
+
+[[path_move]]
+date = "2026-12-18"
+old = "rust/xtask"
+new = "tools/xtask"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/kernel-x86-64"
+new = "arch/x86/kernel/kernel-x86-64"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/e820"
+new = "arch/x86/kernel/e820"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/bootparam"
+new = "arch/x86/kernel/bootparam"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/boot-x86_64 (setup.S|setup.ld)"
+new = "arch/x86/boot/setup.S|setup.ld"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/decompress-boot"
+new = "arch/x86/boot/compressed"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/memblock"
+new = "mm/memblock"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/buddy"
+new = "mm/page_alloc (crate name unchanged: buddy)"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/slub"
+new = "mm/slub"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/vmalloc"
+new = "mm/vmalloc"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/percpu"
+new = "mm/percpu"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/shrinker"
+new = "mm/shrinker"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/clocksource"
+new = "kernel/time/clocksource"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/rcu"
+new = "kernel/rcu"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/workqueue"
+new = "kernel/workqueue"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/spinlock"
+new = "kernel/locking/spinlock"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/rbtree"
+new = "lib/rbtree"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/llist"
+new = "lib/llist"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/xarray"
+new = "lib/xarray"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/list"
+new = "lib/list"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/decompress-gz"
+new = "lib/decompress (crate name unchanged: decompress-gz)"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/acpi-parse"
+new = "drivers/acpi/acpi-parse"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/Cargo.toml|Cargo.lock"
+new = "Cargo.toml|Cargo.lock (workspace root moved to repo root)"
+[[path_move]]
+date = "2026-12-18"
+old = "rust/build/ | rust/dist/"
+new = "build/ | dist/ (repo root)"

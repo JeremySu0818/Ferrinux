@@ -69,7 +69,7 @@ host gzip — build tooling).
 - Consumption: misc.c:341-342 `extern unsigned int input_len, output_len;`
   + `extern unsigned char input_data[]`; `__decompress(input_data,
   input_len, NULL, NULL, outbuf, output_len, NULL, error)`
-  (misc.c:354-355) — RAW-DEFLATE semantics per M-B.4 (rust/decompress-gz
+  (misc.c:354-355) — RAW-DEFLATE semantics per M-B.4 (lib/decompress
   mirrors lib/decompress_inflate.c; trailer never enforced — the 4-byte
   ISIZE tail + CRC ride along harmlessly inside input_len).
 
@@ -196,7 +196,7 @@ Milestone artifacts: a **compressed-layout image** becomes the default
 dist artifact; the uncompressed layout stays buildable (regression
 differential). Sub-unit names M-B.6a/b/c (§3).
 
-- **D1 — Stub crate `rust/decompress-boot/`** (new, no_std): the image
+- **D1 — Stub crate `arch/x86/boot/compressed/`** (new, no_std): the image
   payload at 0x100000. Reuses the M-B.1-proven entry mechanics
   (entry32 GDT/segments/stack/LM-check → PAE → 6-page identity page
   tables covering [0, 4 GiB) → CR3/EFER.LME/CR0 0x80050033 → 64-bit
@@ -240,7 +240,7 @@ differential). Sub-unit names M-B.6a/b/c (§3).
   deviation #10: the slice payload never accesses ≥ 4 GiB (e820 comes
   from the low zeropage); -m 4096 covered by boot evidence.
 - **D5 — Stub mirrors extract_kernel's zeropage-observable effects only**:
-  `sanitize_boot_params` (reuse rust/bootparam — the baseline decompressor
+  `sanitize_boot_params` (reuse arch/x86/kernel/bootparam — the baseline decompressor
   sanitizes at misc.c:417; idempotent with the payload's own sanitize,
   proven M-B.5b) + `hdr.loadflags &= ~KASLR_FLAG` (misc.c:413-414;
   KASLR_FLAG = 1<<1). Deferred with records (deviation #4): RSDP get
@@ -320,13 +320,13 @@ differential). Sub-unit names M-B.6a/b/c (§3).
   relink (PAYLOAD_BASE) + xtask compressed assembly/header patching +
   layout flag + ABI asserts parameterized. Host tests: (1) image-level
   round-trip — extract the blob from the built image at the header's
-  payload_offset, decompress with rust/decompress-gz → byte-exact
+  payload_offset, decompress with lib/decompress → byte-exact
   payload.bin; (2) trailer/length semantics (input_len = file size,
   output_len = trailing u32); (3) INIT_SIZE formula unit test vs the
   reference arithmetic (§1.3: 46,231,552); (4) header assembly asserts
   (field-by-field vs §1.3/D8); (5) uncompressed layout regression build.
   — **ACHIEVED 2026-12-17** (`f3bb585`, smoke-verified): stub crate
-  `rust/decompress-boot/` (standalone); piggy gen; gzip -n -f -9;
+  `arch/x86/boot/compressed/` (standalone); piggy gen; gzip -n -f -9;
   payload relink via `--defsym` (link.ld base-relative 0x200 anchor
   bug found+fixed); `--layout` flag; INIT_SIZE formula + 4 unit tests
   (reference arithmetic exact); record-JSON generator defect found+fixed

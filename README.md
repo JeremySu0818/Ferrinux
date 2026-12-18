@@ -35,7 +35,8 @@ golden capture + comparison harness) are complete. Phase 2 (milestone
 implementation) is in progress: milestones **M-B.1 through M-B.23a** have
 landed, each verified individually before commit.
 
-What is implemented today (all in Rust, `rust/`):
+What is implemented today (all in Rust, in the upstream-aligned tree:
+`arch/`, `mm/`, `kernel/`, `lib/`, `drivers/` — see `maps/upstream-map.toml`):
 
 - **x86_64 boot slice:** the 16-bit→32-bit→64-bit boot-protocol entry
   (asm exception, documented), zeropage/e820/cmdline consumption, the
@@ -52,7 +53,7 @@ What is implemented today (all in Rust, `rust/`):
   `shrinker` value model — each a standalone crate with host tests.
 - 19 crates, ~52k lines of Rust, 70 host-test suites green.
 
-What this means concretely: the built image (`rust/dist/`) boots under a
+What this means concretely: the built image (`dist/`) boots under a
 fixed QEMU recipe, replays the modeled boot window, prints golden-identical
 early-boot protocol lines, runs a fixed initramfs fixture and shuts down.
 Everything beyond the modeled window is not reached yet. The
@@ -72,7 +73,7 @@ applicable gates pass. A successful build or boot is never claimed as proof
 of equivalence — the gates below are the claims.
 
 1. **Hand-derived host tests** — layouts/constants cited line-by-line to
-   the frozen baseline (`cargo test --workspace` in `rust/`).
+   the frozen baseline (`cargo test --workspace` at the repo root).
 2. **C-reference oracle differentials** — where the unit has observable
    algorithmic output (buddy, SLUB, xarray, RCU, rbtree, e820, …), a C
    program built against the frozen baseline algorithm and the Rust model
@@ -94,7 +95,7 @@ of equivalence — the gates below are the claims.
 
 Requirements: a recent stable Rust toolchain with the `x86_64-unknown-none`
 target (rustup), GNU binutils/`ld.lld`-compatible linker setup as driven by
-`rust/xtask`, QEMU ≥ 11.x (`q35`, `isa-debug-exit`), Python 3, GCC (for the
+`tools/xtask`, QEMU ≥ 11.x (`q35`, `isa-debug-exit`), Python 3, GCC (for the
 C oracles). The exact reference environment (gcc 16.2.1, QEMU 11.1.4, …) is
 recorded in `docs/reference-builds.md` and in each
 `docs/evidence/*/build-record-*.json`.
@@ -116,7 +117,7 @@ at it):
 
 ```sh
 tools/qemu/run_kernel.sh \
-  --kernel rust/dist/ferrinux-mb1-x86_64.bin \
+  --kernel dist/ferrinux-mb1-x86_64.bin \
   --memory 2048 --tag myboot \
   --append "console=ttyS0 panic=-1" \
   --marker "FERRINUX-MB5A: done"
@@ -165,7 +166,7 @@ tooling.
 ## Licensing and attribution
 
 - Ferrinux sources are **GPL-2.0-only** (`LICENSE`; SPDX headers on all
-  `rust/` and `tools/` sources). This mirrors the baseline's license:
+  Rust/asm/tooling sources). This mirrors the baseline's license:
   Linux v7.3.9 is GPL-2.0-only.
 - Ferrinux is a clean-room-in-Rust *reimplementation driven by the
   baseline as specification*: no upstream C source files are vendored or
@@ -183,8 +184,9 @@ tooling.
 |---|---|
 | `AGENTS.md` | binding mission rules |
 | `PROGRESS.md` | work ledger + resume state |
-| `rust/` | the Rust kernel crates + `xtask` build tooling |
-| `tools/` | QEMU runner, differential checkers, C oracles, inventory |
+| `arch/`, `mm/`, `kernel/`, `lib/`, `drivers/` | the Rust kernel crates + setup block (upstream-mirrored layout) |
+| `tools/` | `xtask` build orchestration, QEMU runner, differential checkers, C oracles, inventory |
+| `maps/` | machine-readable upstream ↔ Rust ↔ evidence mapping |
 | `tests/golden/` | recorded reference boots (+ meta) used by the gate |
 | `docs/design/` | per-slice design analyses (baseline-cited) |
 | `docs/evidence/` | per-unit verification artifacts (logs, verdicts, records) |

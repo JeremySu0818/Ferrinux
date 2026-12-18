@@ -160,16 +160,16 @@ splits this layer as asm interface code + `-m16` C logic. Decision:
 
 ### Components
 
-1. `rust/boot-x86_64/` — setup block: header fields (Rust `repr(C)` const
+1. `arch/x86/boot/` — setup block: header fields (Rust `repr(C)` const
    builders in xtask verified against `setup_header` layout), `.code16`
    stubs, `.code32`/long-mode stubs, zeropage/data buffers, custom linker
    script mirroring setup.ld constraints (ASSERTs reproduced as xtask checks).
-2. `rust/kernel-x86-64/` — payload crate (x86_64-unknown-none, no_std,
+2. `arch/x86/kernel/kernel-x86-64/` — payload crate (x86_64-unknown-none, no_std,
    panic=abort): offset-0 `.code32` entry stub → long mode → Rust 64-bit
    entry (zeropage in %rsi/%esi) → early console + boot-parameter
    processing (M-B.2/M-B.3) → controlled stop marker (first slice), then
    memory-management bridge (M-B.5).
-3. `rust/xtask/` — image assembler + verifier (Rust build tooling):
+3. `tools/xtask/` — image assembler + verifier (Rust build tooling):
    combines setup.bin + payload into bzImage-form image; computes/patches
    syssize, setup_sects field, init_size, payload_offset/length; enforces
    baseline layout ASSERTs (hdr@0x1f1, _end ≤ 0x8000, setup_sects ∈ [5,64],
@@ -206,9 +206,9 @@ splits this layer as asm interface code + `-m16` C logic. Decision:
 - **M-B.1** boot sector + setup header + real-mode stubs + PM/long-mode
   landing + Rust 64-bit entry reached; image loads via `qemu -kernel`
   (loader acceptance = header/protocol/size fields correct).
-  — **ACHIEVED 2026-12-17**: image `rust/dist/ferrinux-mb1-x86_64.bin`
+  — **ACHIEVED 2026-12-17**: image `dist/ferrinux-mb1-x86_64.bin`
   (sha256 `b9af9fef67b23eff382c4df54ff9954a9490827d0d2ac5377b069f6f1963a38f`;
-  record `rust/dist/build-record-mb1.json`); QEMU `-kernel` acceptance +
+  record `dist/build-record-mb1.json`); QEMU `-kernel` acceptance +
   header patching verified from the guest side (protocol/type_of_loader/
   loadflags/cmdline/ramdisk visible through the zeropage); Rust 64-bit
   entry reached; zeropage observed (hdr/cmdline/ramdisk/alt_mem_k/
@@ -238,7 +238,7 @@ splits this layer as asm interface code + `-m16` C logic. Decision:
   golden's exact conditions; capture `tests/golden/ferrinux-mb2-boot.log`
   + `.meta`; report `docs/evidence/mb2-diff-20261217/report.txt`; image
   sha256 `0b386bf8c4ed8a681f4731c398c5e8a8f6dacf34625f49f0bba21842838ac98f`
-  (record `rust/dist/build-record-mb2.json`). Not yet compared (later
+  (record `dist/build-record-mb2.json`). Not yet compared (later
   milestones): full e820 sanitize/merge pipeline (M-B.5 memory slice),
   console-output parity (M-B.3).
 - **M-B.3** early console (16550 @ ttyS0 defaults) matching baseline early
@@ -262,7 +262,7 @@ splits this layer as asm interface code + `-m16` C logic. Decision:
   (compare_boot.py check [6] + masking guard + 9-check self-test).
   Verdict **DIFF-PASS** vs the golden under its exact conditions:
   image sha256 `dd4140367096388994294b989c01b39ff13550119b5907b39048aa25008a0789`
-  (record `rust/dist/build-record-mb3.json`); capture
+  (record `dist/build-record-mb3.json`); capture
   `tests/golden/ferrinux-mb3-boot.log{,.meta}`; report
   `docs/evidence/mb3-diff-20261217/report.txt`. Two payload/tool defects
   found and fixed inside this unit (CR-only record terminators; tool
@@ -279,7 +279,7 @@ splits this layer as asm interface code + `-m16` C logic. Decision:
 - **M-B.4** compression decision + implementation (or documented deviation).
   — **DECISION RECORDED + DECOMPRESSOR IMPLEMENTED & DIFFERENTIALLY TESTED
   2026-12-17** (boot integration deferred, deviation explicit):
-  - **Decision: in-tree pure-Rust decompressor** — `rust/decompress-gz/`
+  - **Decision: in-tree pure-Rust decompressor** — `lib/decompress/`
     (no_std lib; original implementation from RFC 1951 (DEFLATE) +
     RFC 1952 (gzip container) plus the baseline's observed behavior).
     **Vendored-crate option rejected**: the baseline's own precedent is
@@ -343,13 +343,13 @@ splits this layer as asm interface code + `-m16` C logic. Decision:
   identity — `Linux version 7.3.9 ...` banner, UTS_RELEASE `7.3.9`
   (uname-visible ABI contract; consistent with the setup.S
   kernel_version string decision). Payload const
-  `UTS_RELEASE_IDENTITY` in `rust/kernel-x86-64/src/main.rs`.
+  `UTS_RELEASE_IDENTITY` in `arch/x86/kernel/kernel-x86-64/src/main.rs`.
 - **Build metadata fields are TRUE, not baseline-copied**: by@host
   (build user/host), compiler identification (`rustc <v>; setup-block:
   gcc <v>, GNU ld <v>` — kernel logic is Rust; the setup block is the
   E-001 assembly exception), and build timestamp (`LC_ALL=C date`,
   matching the baseline UTS_VERSION timestamp style, init/Makefile:57).
-  Injected by xtask into `rust/kernel-x86-64/src/build_info_gen.rs`
+  Injected by xtask into `arch/x86/kernel/kernel-x86-64/src/build_info_gen.rs`
   (gitignored; regenerated every build; rustc dep-info tracks the
   `include!`). A build.rs was rejected deliberately: RUSTFLAGS carries
   `-C link-arg=-T<link.ld>`, which would corrupt the host build script's

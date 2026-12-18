@@ -7,7 +7,7 @@
  *
  * The determinism model is the 21c one: a CONCRETE op script, a
  * single thread, byte-exact state dumps; the Rust side
- * (rust/xarray/tests/oracle_dump.rs) replays the identical script
+ * (lib/xarray/tests/oracle_dump.rs) replays the identical script
  * through the mirror; run.sh diffs the dumps (x8 repeats).
  *
  * ENVIRONMENT MODEL (21c entries copied verbatim from
@@ -21,7 +21,7 @@
  *    allocations), the fail_next countdown + exhaustion returning
  *    NULL (the deterministic ENOMEM knob), and the n_alloc/n_free/
  *    n_fail counters. This is the exact mirror of the Rust
- *    XaNodeCache (rust/xarray/src/lib.rs, the radix_tree_node_cachep
+ *    XaNodeCache (lib/xarray/src/lib.rs, the radix_tree_node_cachep
  *    model section); the list_lru argument is ignored on both sides
  *    (no list_lru wiring at this phase). The zeroing invariant: the
  *    rebuild zeroes the pool; the frozen radix_tree_node_rcu_free

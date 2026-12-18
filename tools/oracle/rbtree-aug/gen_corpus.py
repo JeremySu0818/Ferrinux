@@ -3,7 +3,7 @@
 """M-B.20d corpus generator — the LCG family (R1/R2) of scenarios.txt.
 
 The recurrence + seed + draw rules MIRROR the Rust AT6 suite EXACTLY
-(rust/rbtree/tests/rbtree_tests.rs `Lcg`: s = s*1664525 + 1013904223
+(lib/rbtree/tests/rbtree_tests.rs `Lcg`: s = s*1664525 + 1013904223
 mod 2^32, seed 0xA1D7_0001; R1 = the AT6c insert phase — 20 distinct
 keys in [1, 10000), draw-and-skip duplicates; R2 = the FULL AT6c
 sequence — the same insert stream then the erase loop

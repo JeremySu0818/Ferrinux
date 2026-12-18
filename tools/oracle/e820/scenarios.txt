@@ -1,4 +1,4 @@
-# e820 scenario corpus — SHARED by the Rust tests (rust/e820/tests/)
+# e820 scenario corpus — SHARED by the Rust tests (arch/x86/kernel/e820/tests/)
 # and the frozen-baseline C oracle (tools/oracle/e820/). Single source
 # of truth for the M-B.5a differential: both harnesses parse this file,
 # run every scenario through their implementation, and emit the same
@@ -44,7 +44,7 @@
 #
 #   Corpus discipline (trim kinds): keep table headroom (cap 320) — the
 #   __e820__range_add table-full pr_err path is NOT exercised by these
-#   kinds (rust/e820/src/trim.rs documents the same invariant; a
+#   kinds (arch/x86/kernel/e820/src/trim.rs documents the same invariant; a
 #   table-full scenario would make the C dump's M line diverge from the
 #   Rust side by construction — the differential catches it).
 #

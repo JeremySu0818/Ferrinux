@@ -6,7 +6,7 @@
  * get_ramdisk_* flow from arch/x86/kernel/setup.c, pfn_range_is_mapped
  * from arch/x86/mm/init.c, and the memblock region/allocation core from
  * mm/memblock.c + include/linux/memblock.h inlines), and emits the
- * canonical dump that rust/memblock/tests/initrd_oracle_dump.rs must
+ * canonical dump that mm/memblock/tests/initrd_oracle_dump.rs must
  * match byte-for-byte (run.sh diffs them).
  *
  * TEST-ONLY tooling: the kernel environment below (stubs + harness
@@ -37,7 +37,7 @@
  *    (memblock.c:547-550 refuses to merge differing flags/nodes) is an
  *    internal artifact — every observable of this flow (page counts,
  *    printed lines, allocation addresses) is grouping-invariant
- *    (rust/memblock/src/region.rs doc; the slice collapses flags,
+ *    (mm/memblock/src/region.rs doc; the slice collapses flags,
  *    recorded). Union coverage is the flag-invariant canonical form.
  *
  * Corpus discipline: the region lists stay FAR below INIT_MEMBLOCK_

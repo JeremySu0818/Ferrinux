@@ -58,7 +58,7 @@ echo "== run oracle =="
 
 echo "== run Rust side =="
 (
-  cd "$HERE/../../../rust"
+  cd "$HERE/../../.."
   FERRINUX_BOOTPARAM_DUMP="$OUT/rust-dump.txt" \
     cargo test -q -p bootparam sanitize_scenario_corpus_differential_dump 2>&1 | tail -3
 )

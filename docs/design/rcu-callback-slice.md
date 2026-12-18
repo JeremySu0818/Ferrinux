@@ -109,7 +109,7 @@ requires rcu_state). The mirror implements enqueue + the state-machine
 API (`advance`, `accelerate`, extract/insert — used by the GP slice to
 mutate the cblist) so the GP slice plugs in without changing this one.
 
-## 4. Mirror plan (rust/rcu)
+## 4. Mirror plan (kernel/rcu)
 
 - `RcuHead` {next: Option<NonNull>, func: fn(*mut)} — layout pin.
 - `RcuCblist` {head, tail: *mut *mut…, len: i64} + the 3 .c fns.
@@ -136,7 +136,7 @@ mutate the cblist) so the GP slice plugs in without changing this one.
 ## 5. Increments (execution order — my decomposition)
 
 - **21a (this)**: design + pin set (file exists ⇒ done).
-- **21b**: rust/rcu crate — types + RcuCblist + full SegCbList mirror
+- **21b**: kernel/rcu crate — types + RcuCblist + full SegCbList mirror
   + hand-derived layout pins + unit tests (init/enqueue/entrain/
   advance/accelerate/extract/insert/merge + invariant sweeps).
 - **21c**: per-cpu RcuData + call_rcu enqueue path + the C-oracle

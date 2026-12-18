@@ -90,19 +90,19 @@ structure needs study before committing to a decomposition).
 - M-B.18a: this scoping note. **LANDED** (commit 254479e).
 - M-B.18b: the per-cpu layout/offset computation (the unit offsets +
   unit size; host tests vs the golden sizing figures). **LANDED**
-  (commit f05df72 — rust/percpu, 6 tests).
+  (commit f05df72 — mm/percpu, 6 tests).
 - M-B.18c: the per-cpu ACCESS offset (per_cpu_offset = delta +
   unit_off, setup_percpu.c:163-165). **LANDED** (commit cd63b3c —
   7 tests).
 - M-B.18d: the allocator SIZING (pcpu_build_alloc_info :2836-2933 —
   the upa/unit_size/size_sum producer feeding M-B.18b; the max_upa
-  while-loop + the upa wastage loop). **LANDED** (rust/percpu
+  while-loop + the upa wastage loop). **LANDED** (mm/percpu
   `build_alloc_info`; 10 tests; reproduces the M-B.15 §3.18 golden
   figures — size_sum 217088 = 53 pages, dyn 31976, upa 4, unit_size
   524288 — + the full sizing→layout→access pipeline).
 - M-B.18e: the consumer-facing ACCESS API (per_cpu_ptr / this_cpu_ptr
   — the qspinlock slowpath qnodes + vmalloc_init vbq access).
-  **LANDED** (rust/percpu; 11 tests — the address computation).
+  **LANDED** (mm/percpu; 11 tests — the address computation).
   **The per-cpu slice's host-testable modelable content is COMPLETE**
   (sizing → groups/offsets → access offset → access API). The
   remaining pieces — pcpu_embed_first_chunk's real allocation +
@@ -223,7 +223,7 @@ the CPU→node span; QEMU -smp 4 single node → FALSE) → **EMBED**
   llist/workqueue/xarray). **LANDED (M-B.18f.4b/c, 2026-12-18 —
   docs/evidence/mb18f4-vbq-loop-20261218/)**: the vbq loop body = the
   payload's mb18f4_vbq_init (the spinlock/list/llist/workqueue/xarray
-  primitives; the new `rust/list` + `rust/workqueue` crates; the
+  primitives; the new `lib/list` + `kernel/workqueue` crates; the
   delayed_vfree_work handler boundary = the vfree unit — panic-model
   sentinel, recorded). The qnodes SLOWPATH consumer = the M-B.17c
   payload spinlock consumer (NEXT).

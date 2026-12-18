@@ -1,7 +1,7 @@
 # M-B.5b bootparam sanitize oracle differential — 2026-12-17
 
 Evidence for the zeropage (`boot_params`) processing crate
-(`rust/bootparam/`, M-B.5b): the C-oracle differential leg. Design
+(`arch/x86/kernel/bootparam/`, M-B.5b): the C-oracle differential leg. Design
 note: `docs/design/x86-memory-slice.md` §3.1/§4 (M-B.5b).
 
 ## What this directory is

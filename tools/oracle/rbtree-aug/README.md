@@ -1,7 +1,7 @@
 # M-B.20d rbtree-aug oracle differential — 2026-12-17
 
 Evidence for the rbtree slice's core + augmented layer (M-B.20b/c,
-`rust/rbtree/src/lib.rs`): the **C-oracle differential** leg of the
+`lib/rbtree/src/lib.rs`): the **C-oracle differential** leg of the
 dual-oracle verification strategy (design note
 `docs/design/rbtree-slice.md` §6). lib/rbtree.c is SELF-CONTAINED —
 the ideal oracle target (the M-B.11/13 pattern).

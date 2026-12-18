@@ -1,7 +1,0 @@
-[build]
-target = "x86_64-unknown-none"
-
-# NOTE: link flags (custom linker script path, static relocation model,
-# panic=abort, -n) are passed by rust/xtask via RUSTFLAGS with absolute
-# paths — relative -T paths are cwd-dependent and rejected as fragile.
-# Stable rustc only; no unstable features.

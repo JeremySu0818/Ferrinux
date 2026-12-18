@@ -1,5 +1,5 @@
 # qemu: QEMU emulator version 11.1.4
-# kernel: rust/dist/ferrinux-mb1-x86_64.bin (143047c7e42ea08ba19c723eac4179dd6e6afa72f736d8d221c9ae01fe2b159c)
+# kernel: dist/ferrinux-mb1-x86_64.bin (143047c7e42ea08ba19c723eac4179dd6e6afa72f736d8d221c9ae01fe2b159c)
 # initramfs: /home/jeremy/ferrinux-ref/initramfs-test.cpio.gz
 # machine=q35 cpu=qemu64 mem=2048M smp=4
 # append: console=ttyS0 panic=-1 ferrinux.meminfo

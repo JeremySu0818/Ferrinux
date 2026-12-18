@@ -13,7 +13,7 @@
  * algorithmic core; everything here is a harness copy with citations
  * (design boundary, README.md).
  *
- * Constants (shared with rust/vmalloc/tests/va_alloc_oracle.rs and
+ * Constants (shared with mm/vmalloc/tests/va_alloc_oracle.rs and
  * gen_corpus.py): CAP 64, NN 4 nodes, NC 4 cpus; VMALLOC_START/END
  * via -D from run.sh.
  */

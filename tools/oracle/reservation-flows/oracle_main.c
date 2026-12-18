@@ -8,7 +8,7 @@
  * /home/jeremy/ferrinux-ref/linux, v7.3.9 d88db0afbbce) against this
  * harness environment, runs the shared scenario corpus
  * (scenarios.txt) through the four setup.c reservation flows, and emits
- * the canonical dump the Rust side (rust/memblock/tests/
+ * the canonical dump the Rust side (mm/memblock/tests/
  * reservation_flows_oracle_dump.rs) must match byte-for-byte.
  *
  * DESIGN BOUNDARY (design note docs/design/x86-memory-slice.md §3.7):

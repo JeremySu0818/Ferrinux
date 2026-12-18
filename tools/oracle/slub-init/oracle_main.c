@@ -5,7 +5,7 @@
  * #included below) over the reference config (linux-stable v7.3.9
  * d88db0afbbce), runs the shared scenario corpus, and emits the
  * K/L/N/H/R/O/V/Q dump records for the byte-diff against the Rust
- * mirror (rust/slub/). Design: docs/design/x86-memory-slice.md §3.14.
+ * mirror (mm/slub/). Design: docs/design/x86-memory-slice.md §3.14.
  *
  * DESIGN BOUNDARY: only FUNCTIONS are frozen fragments (the generator
  * extracts them verbatim). Structs/enums/macros/trivial environment are

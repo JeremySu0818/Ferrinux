@@ -1,5 +1,5 @@
 # bootparam sanitize scenario corpus — SHARED by the Rust tests
-# (rust/bootparam/tests/) and the frozen-baseline C oracle
+# (arch/x86/kernel/bootparam/tests/) and the frozen-baseline C oracle
 # (tools/oracle/bootparam/). The oracle runs the REAL sanitize_boot_params
 # (arch/x86/include/asm/bootparam_utils.h) on the REAL struct boot_params;
 # both sides dump the full 4096-byte result per scenario (hex) for

@@ -1,6 +1,6 @@
 # M-B.5a e820 oracle differential — 2026-12-17 (extended M-B.5c)
 
-Evidence for the e820 processing crate (`rust/e820/`, M-B.5a) and the
+Evidence for the e820 processing crate (`arch/x86/kernel/e820/`, M-B.5a) and the
 M-B.5c trim primitives: the **C-oracle differential** leg of the
 dual-oracle verification strategy (design note
 `docs/design/x86-memory-slice.md` §4/§5/§6).
@@ -43,7 +43,7 @@ dual-oracle verification strategy (design note
    update/remove branches, sequential multi-ops, overflow clamp, filter
    semantics; corpus discipline documented in the header) is shared: the
    oracle (real baseline C + real lib/sort.c) and the Rust tests
-   (`rust/e820/tests/e820_tests.rs`, via `FERRINUX_E820_DUMP`) each emit
+   (`arch/x86/kernel/e820/tests/e820_tests.rs`, via `FERRINUX_E820_DUMP`) each emit
    a canonical dump.
 4. **Diff** — `out/oracle-dump.txt` vs `out/rust-dump.txt`.
 
@@ -64,7 +64,7 @@ dual-oracle verification strategy (design note
 - **M-B.5c (trim extension)**: **DIFF-PASS: 928 dump lines identical
   (53 scenarios)** — the REAL frozen `e820.c` trim fragments + the REAL
   `setup.c` `trim_bios_range` composition vs the Rust mirror
-  (`rust/e820/src/trim.rs`). Empirically validates the append-during-
+  (`arch/x86/kernel/e820/src/trim.rs`). Empirically validates the append-during-
   iteration equivalence argument (appended portions re-visited but
   always skipped). Evidence:
   `docs/evidence/mb5c-trim-oracle-20261217/` (run log + both dumps +
@@ -84,7 +84,7 @@ side, not the Rust side:
   only suppresses the OCTAL prefix), field_width -= 2 for the prefix
   (:490-495) regardless of value.
 - The kernel is the specification. The Rust formatter
-  (`rust/e820/src/append.rs format_table_full`) mirrors the KERNEL
+  (`arch/x86/kernel/e820/src/append.rs format_table_full`) mirrors the KERNEL
   (`0x00000000` for zero); the Rust-only literal test
   (`table_full_message_literals`) pins the behavior, hand-computed from
   vsprintf.c.

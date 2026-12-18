@@ -4,7 +4,7 @@ Differential experiment for the Ferrinux buddy-allocator unit (design
 `docs/design/x86-memory-slice.md` §3.10, M-B.11b): the baseline
 **boot free path** (`memblock_free_all` → … → `__free_one_page`
 insert+coalesce) executed over a hand-derived scenario corpus, with
-the Rust side (`rust/buddy/`) required to produce a byte-identical
+the Rust side (`mm/page_alloc/`) required to produce a byte-identical
 dump.
 
 ## Run

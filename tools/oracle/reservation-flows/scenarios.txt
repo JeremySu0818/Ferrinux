@@ -1,5 +1,5 @@
 # M-B.8 reservation-flows oracle corpus (shared with the Rust side:
-# rust/memblock/tests/reservation_flows_oracle_dump.rs).
+# mm/memblock/tests/reservation_flows_oracle_dump.rs).
 #
 # Grammar (oracle_main.c is authoritative for the semantics):
 #   S <name> flows        scenario start

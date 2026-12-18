@@ -11,7 +11,7 @@ is part of the acceptance criteria.
 
 ## E-001 — x86_64 real-mode boot interface stubs (approved, minimal)
 
-- **Location**: `rust/boot-x86_64/` (created: `setup.S` + `setup.ld`). Payload-side 32/64-bit mode-switch stubs: `rust/kernel-x86-64/src/main.rs`
+- **Location**: `arch/x86/boot/` (created: `setup.S` + `setup.ld`). Payload-side 32/64-bit mode-switch stubs: `arch/x86/kernel/kernel-x86-64/src/main.rs`
   (`global_asm!`).
 - **Format**: GNU-as syntax assembly (`.code16`/`.code32`/`.code64` blocks)
   for the setup block, assembled by binutils as invoked by `xtask`;
@@ -44,7 +44,7 @@ is part of the acceptance criteria.
   M-B.1 (2026-12-17): stubs proven end-to-end under the fixed QEMU
   conditions (verdict RAN-TO-END; capture
   `tests/golden/ferrinux-mb1-boot.log`); component sizes in
-  `rust/dist/build-record-mb1.json`; debug record
+  `dist/build-record-mb1.json`; debug record
   `docs/evidence/mb1-boot-debug-20261217/`.
   M-B.2 (2026-12-17): e820 collection corrected to the 20-byte packed
   uapi stride/width (baseline arch/x86/boot/memory.c:22/28) — the M-B.1
@@ -61,7 +61,7 @@ is part of the acceptance criteria.
   via `docs/inventory/06-build-artifacts.md`. No Ferrinux exception yet.
 - Linker scripts: baseline `.lds`/setup.ld equivalents — Ferrinux will use
   Rust-authored linker scripts (tooling category); registered when created.
-- Build tooling: `rust/xtask` (Rust), inventory/test scripts (Python/shell —
+- Build tooling: `tools/xtask` (Rust), inventory/test scripts (Python/shell —
   tooling category, not kernel logic).
 
 ## Status

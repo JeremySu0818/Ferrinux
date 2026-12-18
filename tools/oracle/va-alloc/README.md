@@ -2,7 +2,7 @@
 
 Differential between the FROZEN upstream C (`/home/jeremy/ferrinux-ref/linux`
 = pinned v7.3.9, `mm/vmalloc.c` lines 947–2568 + `include/linux/list.h`
-additions) and the Rust model `rust/vmalloc/src/vmap_alloc.rs`
+additions) and the Rust model `mm/vmalloc/src/vmap_alloc.rs`
 (`VmapAlloc<64,4,4>`). The C side runs the REAL bodies of the slice;
 everything around them is a scripted seam. The Rust side is the model,
 driven over the SAME op corpus; the per-op state dumps are compared
@@ -23,7 +23,7 @@ BYTE-FOR-BYTE, ×8 determinism on both sides.
   ops interpreter (with the lifecycle guards) and the state dump.
 - `gen_corpus.py` — 11 hand scenarios + 60 seeded fuzz scenarios (the
   shared op language; also replayed by
-  `rust/vmalloc/tests/va_alloc_oracle.rs`).
+  `mm/vmalloc/tests/va_alloc_oracle.rs`).
 - `run.sh` — the pipeline + the ×8 determinism + the byte-diff.
 
 ## The slice boundary (what runs as REAL C)

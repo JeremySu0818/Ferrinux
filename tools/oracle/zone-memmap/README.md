@@ -3,7 +3,7 @@
 Differential experiment (AGENTS.md: the original implementation defines
 the specification): the **frozen v7.3.9 C fragments** drive the zone/
 memmap computation chain over a shared scenario corpus; the **Rust side**
-(`rust/memblock/tests/zone_memmap_oracle_dump.rs`) mirrors the same flow
+(`mm/memblock/tests/zone_memmap_oracle_dump.rs`) mirrors the same flow
 and must match byte-for-byte. Design: `docs/design/x86-memory-slice.md`
 §3.8 (M-B.9a analysis); boot-level evidence: M-B.9b (zonemap byte-exact
 ×4 configs) in `docs/evidence/mb9-zone-memmap-20261217/`.

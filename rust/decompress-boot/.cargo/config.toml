@@ -1,6 +1,0 @@
-[build]
-target = "x86_64-unknown-none"
-
-# NOTE: link flags (custom linker script path, static relocation model,
-# panic=abort, -n) are passed by rust/xtask via RUSTFLAGS with absolute
-# paths — same pattern as kernel-x86-64/.cargo/config.toml.

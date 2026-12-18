@@ -1,0 +1,15 @@
+[package]
+name = "workqueue"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust workqueue (work_struct) subset (M-B.18f.4b-era; baseline-semantics mirror of include/linux/workqueue_types.h + the workqueue.h init macros — the vfree_deferred wq INIT_WORK)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# The work_struct's entry is a list_head (INIT_LIST_HEAD leg).
+list = { path = "../../lib/list" }

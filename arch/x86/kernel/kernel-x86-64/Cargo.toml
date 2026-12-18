@@ -1,0 +1,58 @@
+[package]
+name = "kernel-x86-64"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux x86_64 kernel payload (M-B.1 boot slice)"
+publish = false
+
+[[bin]]
+name = "ferrinux-x86-64"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+# M-B.5a: e820 memory-map processing (baseline-semantics mirror of the
+# arch/x86/kernel/e820.c early-boot subset; rust/e820).
+e820 = { path = "../e820" }
+# M-B.5b: zeropage (boot_params) processing — sanitize_boot_params
+# mirror (arch/x86/include/asm/bootparam_utils.h; rust/bootparam).
+bootparam = { path = "../bootparam" }
+# M-B.5c: memblock subset — region-list model + e820__memblock_setup
+# ingestion bridge (mm/memblock.c mirror; rust/memblock).
+memblock = { path = "../../../../mm/memblock" }
+# M-B.11b: buddy boot-free-path model (mm/page_alloc.c + memblock.c
+# free chain mirror; rust/buddy — design §3.10).
+buddy = { path = "../../../../mm/page_alloc" }
+# M-B.13e: the SLUB slab allocator (mm/slub.c mirror; rust/slub) —
+# the init chain (kmem_cache_init) over the seeded buddy model + the
+# "SLUB:" banner (design §3.15).
+slub = { path = "../../../../mm/slub" }
+# M-B.19b.3: the vmalloc node layer (mm/vmalloc.c mirror; rust/vmalloc
+# — design §3.19 M-B.19): vmap_init_nodes over the large-kmalloc path.
+vmalloc = { path = "../../../../mm/vmalloc" }
+# M-B.18f.3: the per-cpu allocator arithmetic (mm/percpu.c mirror;
+# rust/percpu — design percpu-slice.md §7.3 f.3): the sizing/layout/
+# embed-flow pipeline + the delta producer (the f.4 consumers: the
+# qspinlock qnodes / the vbq loop).
+percpu = { path = "../../../../mm/percpu" }
+# M-B.17b inc 2c: the qspinlock (the MCS slowpath's qnodes per-cpu
+# variable — rust/spinlock; design concurrency-slice.md §7).
+spinlock = { path = "../../../../kernel/locking/spinlock" }
+# M-B.18f.4c: the vbq loop body — the workqueue Work type carries the
+# delayed_vfree_work model function pointer (rust/workqueue).
+workqueue = { path = "../../../../kernel/workqueue" }
+# M-B.23a: the vmap-node shrinker (mm/shrinker.c alloc/register mirror;
+# rust/shrinker) — the vmalloc_init tail consumer.
+shrinker = { path = "../../../../mm/shrinker" }
+# M-B.24: the jiffies clocksource registration arithmetic (rust/clocksource).
+clocksource = { path = "../../../../kernel/time/clocksource" }
+# M-B.18f.4b: the shrinker_list head (rust/list — the payload holds
+# the typed head + the C-identity links).
+list = { path = "../../../../lib/list" }
+# M-B.36-F: the ACPI table/AML/resource parser (tbxfroot/tbutils/
+# psargs/psloop/rsxface/resource.c mirror; rust/acpi-parse) — the
+# golden L176-L195 window's functional producer.
+acpi-parse = { path = "../../../../drivers/acpi/acpi-parse" }
+# NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
+# cargo ignores profiles in non-root members.

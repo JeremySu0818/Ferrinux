@@ -1,0 +1,17 @@
+[package]
+name = "slub"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust SLUB slab-allocator subset (M-B.13; baseline-semantics mirror of the slab geometry + cache init + per-CPU sheaf allocation used by the x86 early-boot memory flow)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# M-B.13: the slab pages come from the buddy allocator (alloc_slab_page
+# → alloc_pages → buddy); the cache init runs over the seeded buddy
+# model (the M-B.11d-d D21 handoff).
+buddy = { path = "../page_alloc" }

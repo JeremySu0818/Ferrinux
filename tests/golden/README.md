@@ -30,7 +30,7 @@ then copy log+meta here (and record the new conditions).
 - `ferrinux-mb2-boot.log` (+ `.meta`) — **replacement-side** differential
   capture, NOT a baseline reference (2026-12-17): M-B.2 image (sha256
   `0b386bf8c4ed8a681f4731c398c5e8a8f6dacf34625f49f0bba21842838ac98f`,
-  record `rust/dist/build-record-mb2.json`) under the **golden's exact
+  record `dist/build-record-mb2.json`) under the **golden's exact
   conditions** (append `console=ttyS0 panic=-1`, no `quiet`); verdict
   RAN-TO-END. Compared with `reference-defconfig-boot.log` by
   `tools/tests/compare_boot.py`: **DIFF-PASS** — conditions equivalence,
@@ -40,7 +40,7 @@ then copy log+meta here (and record the new conditions).
 - `ferrinux-mb3-boot.log` (+ `.meta`) — **replacement-side** differential
   capture, NOT a baseline reference (2026-12-17): M-B.3 image (sha256
   `dd4140367096388994294b989c01b39ff13550119b5907b39048aa25008a0789`,
-  record `rust/dist/build-record-mb3.json`) under the **golden's exact
+  record `dist/build-record-mb3.json`) under the **golden's exact
   conditions**; verdict RAN-TO-END. The payload now emits the baseline
   early-output *protocol* (banner / Command line / RAM-map / BIOS-e820
   records, `[    0.000000] ` prefixes, CRLF). Compared by
@@ -50,9 +50,9 @@ then copy log+meta here (and record the new conditions).
 - `ferrinux-mb5a-boot.log` (+ `.meta`) — **replacement-side** differential
   capture, NOT a baseline reference (2026-12-17): M-B.5a image (sha256
   `e6557b3be846c31c5b2c9ff70d99477afe75ed60563d13c73b40d15e5c74d641`,
-  record `rust/dist/build-record-mb5a.json`) under the **golden's exact
+  record `dist/build-record-mb5a.json`) under the **golden's exact
   conditions**; verdict RAN-TO-END. The payload now runs the real e820
-  sanitize pipeline (rust/e820: append + fallback + update_table mirror)
+  sanitize pipeline (arch/x86/kernel/e820: append + fallback + update_table mirror)
   before printing the RAM map, with the baseline's `who` label as line
   prefix. M-B.3 strict DIFF-PASS maintained (sanitized == raw on QEMU's
   clean map, as predicted). Reports:
@@ -72,9 +72,9 @@ then copy log+meta here (and record the new conditions).
   differential capture, NOT a baseline reference (2026-12-17): M-B.5b
   image (sha256
   `66ae10f2105b00f869bd3e219b2fe1d9d5f8efb4026c99bb67949d8fdb329722`,
-  record `rust/dist/build-record-mb5b.json`) under the **golden's exact
+  record `dist/build-record-mb5b.json`) under the **golden's exact
   conditions**; verdict RAN-TO-END. The payload now runs the real
-  `sanitize_boot_params` rebuild (rust/bootparam; the M-B.2 fail-loud
+  `sanitize_boot_params` rebuild (arch/x86/kernel/bootparam; the M-B.2 fail-loud
   sentinel check retired — tracked deviation #1 resolved) before the
   protocol output; no-op on QEMU's spec-compliant zeropage (sentinel
   == 0), protocol parity maintained. Report:
@@ -87,7 +87,7 @@ then copy log+meta here (and record the new conditions).
 - `ferrinux-mb5c-reg.log` (+ `.meta`) — **replacement-side** capture, NOT
   a baseline reference (2026-12-17): M-B.5c image (sha256
   `7837d37b9ccefef6c70f772ab8ab7f956c8d9ac712c4916cf7c3ba9278f4973b`,
-  record `rust/dist/build-record-mb5c.json`) under the **golden's exact
+  record `dist/build-record-mb5c.json`) under the **golden's exact
   conditions** (append `console=ttyS0 panic=-1`, NO `ferrinux.meminfo`
   flag — the regression gate); verdict RAN-TO-END; strict
   **DIFF-PASS** (14 e820 protocol lines byte-exact; zero RAMDISK/Memory:
@@ -107,7 +107,7 @@ then copy log+meta here (and record the new conditions).
 - `ferrinux-mb6c-comp-2048.log` (+ `.meta`) — **replacement-side**
   capture, NOT a baseline reference (2026-12-17): M-B.6c compressed-layout
   image (sha256 `e10d0a538ff0493feb2afa1e703399f5be4ee356e9c6791f52390fa296866ac0`,
-  record `rust/dist/build-record-mb6c.json`; stub at 0x100000 + piggy
+  record `dist/build-record-mb6c.json`; stub at 0x100000 + piggy
   payload, payload relinked at 0x1000000) under the **golden's exact
   conditions**; verdict RAN-TO-END; strict **DIFF-PASS** — conditions
   equivalence (7/7 meta fields), 9/9 e820 entries, 5/5 gaps, banner +
@@ -129,7 +129,7 @@ then copy log+meta here (and record the new conditions).
   capture, NOT a baseline reference (2026-12-17): M-B.6c **uncompressed**
   regression image (sha256
   `cf46cca31845d8e4c3572537fba9badde33e739da4adb9fd43605f2a47f02c8d`,
-  record `rust/dist/build-record-mb6c-uncompressed.json`; payload.bin
+  record `dist/build-record-mb6c-uncompressed.json`; payload.bin
   direct at 0x1000, no stub/piggy) under the **golden's exact
   conditions**; verdict RAN-TO-END; strict **DIFF-PASS** (conditions
   7/7, e820 9/9 + gaps 5/5, all 14 protocol lines byte-exact). The

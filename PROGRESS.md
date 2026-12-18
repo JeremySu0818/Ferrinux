@@ -3542,6 +3542,28 @@
      (MADT)", "CPU topo:") as candidates for a follow-up gap-closure
      unit before starting.**
   Phase 3.2 (decision recorded).
+- **2026-12-18 — SOURCE-TREE ALIGNMENT MIGRATION (mandatory architectural
+  correction, AGENTS.md "Source architecture (permanent)") — DONE, gates
+  IDENTICAL pre/post**: Cargo workspace moved to repo root; every crate
+  relocated into the upstream-mirrored hierarchy
+  (`arch/x86/kernel/kernel-x86-64|e820|bootparam`, `arch/x86/boot/
+  setup.S+setup.ld`, `arch/x86/boot/compressed`, `mm/{memblock,page_alloc
+  (pkg buddy),slub,vmalloc,percpu,shrinker}`, `kernel/{time/clocksource,
+  rcu,workqueue,locking/spinlock}`, `lib/{rbtree,llist,xarray,list,
+  decompress (pkg decompress-gz)}`, `drivers/acpi/acpi-parse`,
+  `tools/xtask`); `rust/` now RESERVED (README only); artifacts at root
+  `build/` + `dist/` (records still versioned). Full old→new table:
+  `maps/upstream-map.toml` `[[path_move]]`; decisions + accident/recovery:
+  `docs/design/source-tree-alignment.md`; gates:
+  `docs/evidence/tree-alignment-20261218/` (75 suites/548 pass both sides,
+  clippy 8+21 both sides, boot matrix 20/20 both sides, oracle re-run
+  DIFF-PASS). **HISTORICAL PATH NOTICE**: every `rust/...` path in
+  PROGRESS.md, design notes, evidence READMEs and inventory rows written
+  before 2026-12-18 is a HISTORICAL path; current paths per the move
+  table. M-B.42-F investigation (all window producers pinned; see the
+  NEXT block) is COMPLETE; `clocksource::register_acpi_pm_clocksource` +
+  golden test landed in kernel/time/clocksource (uncommitted at
+  migration time; 8/8 crate tests).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):
@@ -7062,3 +7084,30 @@ of size/config, hand-derivation-pinnable):
   x86_64-unknown-none check clean. The model change is boot-relevant
   only in code size; no payload semantic shift (the alloc_raw/reset
   split mirrors the C exactly — no new statics).
+
+### 2026-12-18 — SOURCE-TREE ALIGNMENT LANDED: upstream-mirrored hierarchy + workspace at repo root
+
+- Mandatory architectural correction executed as a pure relocation:
+  141+ renames (git history preserved; --follow works), 21 crates +
+  setup block + build/dist artifacts moved into arch/x86/…, mm/,
+  kernel/…, lib/, drivers/acpi/, tools/xtask; root Cargo.toml +
+  Cargo.lock; rust/ reserved (README). No crate merged/split; no empty
+  dirs; no placeholders.
+- Mechanical fixes: 42 path deps recomputed (os.path.relpath),
+  xtask Ctx/workspace_root 2-up resolution, fixture-constant
+  re-depthing (acpi-parse/bootparam/e820/spinlock tests, eval38
+  default), 14 oracle run.sh workspace refs, .gitignore pins,
+  live-doc path rewrite; FROZEN history (docs/evidence/**, historical
+  PROGRESS rows, publish-audit) intentionally untouched.
+- Accident recovered transparently: kernel-x86-64/Cargo.toml truncated
+  by the dep-rewrite script's aborted first pass → restored byte-
+  identical from the staged git blob; see design note.
+- Gates IDENTICAL pre/post: workspace 75 suites/548 pass/0 fail;
+  clippy kernel 8, others 21; xtask build OK (header verify PASS);
+  boot matrix 256/512/2048/4096 × reg/flag = 20/20; bootparam oracle
+  DIFF-PASS re-run from new root. Evidence: docs/evidence/
+  tree-alignment-20261218/. Mapping: maps/upstream-map.toml (+
+  maps/README.md maintenance rules). AGENTS.md: permanent "Source
+  architecture" section appended.
+- Resumed the functional mission same-turn: M-B.42-F (PnP resource
+  window) implementation is next against the new paths.
