@@ -46,7 +46,7 @@ impl Runner {
 
     fn list_walk(&self) -> Vec<u32> {
         let mut out = Vec::new();
-        let mut cur = self.s.head_next;
+        let mut cur = self.s.head.next;
         while cur != LIST_HEAD {
             out.push(cur);
             assert!(out.len() <= CAP, "the list cycle (fail-loud)");
@@ -123,12 +123,12 @@ impl Runner {
         // The list/tree length + the sentinel consistency.
         assert_eq!(walk.len(), inorder.len(), "the list/tree length");
         assert_eq!(
-            self.s.head_next,
+            self.s.head.next,
             *walk.first().unwrap_or(&LIST_HEAD),
             "the head_next"
         );
         assert_eq!(
-            self.s.head_prev,
+            self.s.head.prev,
             *walk.last().unwrap_or(&LIST_HEAD),
             "the head_prev"
         );

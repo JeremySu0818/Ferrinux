@@ -79,6 +79,14 @@ use slub::sheaf::{kmalloc_objs, SlubState, GFP_NOWAIT};
 use slub::slab::{SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 use spinlock::QSpinlock;
 
+/// The M-B.22b vmap_area heap substrate (the multi-container
+/// wrapper-family generalization — design vmap-area-allocator.md §4).
+pub mod va_heap;
+
+/// The M-B.22 vmap_area allocator (the pool family / search+split /
+/// lazy+purge — design vmap-area-allocator.md).
+pub mod vmap_alloc;
+
 /// `MAX_VA_SIZE_PAGES` (mm/vmalloc.c:947) — the size-segregated pool
 /// depth (the power-of-two page-size classes).
 pub const MAX_VA_SIZE_PAGES: usize = 256;
@@ -473,15 +481,22 @@ pub enum VaLinks {
 }
 
 /// `struct vmap_area` (vmalloc.h:71-89) — the slice's fields:
-/// va_start :72 / va_end :73 / the list node :76 (the model: the ids;
-/// the raw zeroed state (0, 0) ≡ the C's {NULL, NULL} — list_add
-/// overwrites before any read) / subtree_max_size :85 (the store —
-/// the representation decision above). The rb node ↔ the rbtree
-/// crate's node id (the bijection).
+/// va_start :72 / va_end :73 / flags :74 (the `va_flags|vn_id`
+/// composite — the M-B.22b node-identity home) / `vm` :71 (the
+/// `struct vm_struct *` — the binding pass-through, 0 = NULL) / the
+/// list node :76 (the model: the ids; the raw zeroed state (0, 0) ≡
+/// the C's {NULL, NULL} — list_add overwrites before any read) /
+/// subtree_max_size :85 (the store — the representation decision
+/// above). The rb node ↔ the rbtree crate's node id (the bijection).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VmapArea {
     pub va_start: u64,
     pub va_end: u64,
+    /// `flags` (vmalloc.h:74 — the M-B.22 `encode_vn_id` composite;
+    /// the 20e-era records never set it — the zalloc zero).
+    pub flags: u64,
+    /// `vm` (vmalloc.h:71 — the binding home; 0 = NULL).
+    pub vm: u64,
     pub list_next: u32,
     pub list_prev: u32,
 }
@@ -492,6 +507,8 @@ impl VmapArea {
         Self {
             va_start: 0,
             va_end: 0,
+            flags: 0,
+            vm: 0,
             list_next: 0,
             list_prev: 0,
         }
@@ -557,7 +574,11 @@ impl<const CAP: usize> RbAugment for VmapAugment<CAP> {
 /// The free-space state: the tree + the augment store + the area pool,
 /// the list head sentinel, the alloc/free bookkeeping, the WARN
 /// counters. CAP = the pool bound (the fail-loud exhaustion — the
-/// corpus-unreachable, design §5).
+/// corpus-unreachable, design §5). M-B.22b: the wrapper family now
+/// lives in [`va_heap`] (the multi-container generalization — design
+/// vmap-area-allocator.md §4.2); this class is its single-head caller
+/// (head = the `free_vmap_area_list` sentinel), verified by the
+/// re-run of the frozen M-B.20e.2 oracle.
 pub struct VmapAreaState<const CAP: usize> {
     /// The topology (the rbtree crate — the free_vmap_area_root
     /// analogue).
@@ -568,13 +589,10 @@ pub struct VmapAreaState<const CAP: usize> {
     pub areas: [VmapArea; CAP],
     /// The head sentinel (the free_vmap_area_list analogue —
     /// self-linked: next = prev = LIST_HEAD).
-    pub head_next: u32,
-    pub head_prev: u32,
-    /// The next bump slot (the alloc).
-    pub used: u32,
-    /// The free stack (the kmem_cache_free model — LIFO recorded).
-    free: [u32; CAP],
-    free_len: u32,
+    pub head: va_heap::HeadSlot,
+    /// The cache (the bump + LIFO + counters — the M-B.22b extraction;
+    /// the fail knob is unused in this window-class, never armed).
+    pub cache: va_heap::VaCache<CAP>,
     /// The overlap WARN counter (vmalloc.c:1234).
     pub warn_overlap: u32,
     /// The __unlink_va WARN_ON counter (vmalloc.c:1322).
@@ -589,13 +607,24 @@ impl<const CAP: usize> VmapAreaState<CAP> {
             tree: RbTree::new(),
             store: VmapAugment::new(),
             areas: [VmapArea::new(); CAP],
-            head_next: LIST_HEAD,
-            head_prev: LIST_HEAD,
-            used: 0,
-            free: [0; CAP],
-            free_len: 0,
+            head: va_heap::HeadSlot::init(LIST_HEAD),
+            cache: va_heap::VaCache::new(),
             warn_overlap: 0,
             warn_unlink_empty: 0,
+        }
+    }
+
+    /// The [`va_heap::Heap`] parts-bag for this container (the
+    /// disjoint-field reborrow — the single-head table).
+    fn heap(&mut self) -> va_heap::Heap<'_, CAP, va_heap::HeadSlot> {
+        va_heap::Heap {
+            tree: &mut self.tree,
+            areas: &mut self.areas[..],
+            store: &mut self.store,
+            ht: &mut self.head,
+            cache: &mut self.cache,
+            warn_overlap: &mut self.warn_overlap,
+            warn_unlink_empty: &mut self.warn_unlink_empty,
         }
     }
 
@@ -603,266 +632,47 @@ impl<const CAP: usize> VmapAreaState<CAP> {
 
     /// `kmem_cache_zalloc(vmap_area_cachep, GFP_NOWAIT)` (:5422/:5437)
     /// — the free stack first, then the bump; exhaustion = fail-loud
-    /// (the WARN_ON_ONCE(!free) branch — design §5 recorded).
+    /// (the WARN_ON_ONCE(!free) branch — design §5 recorded). The
+    /// fail knob never fires in this class (never armed).
     pub fn alloc_va(&mut self, va_start: u64, va_end: u64) -> u32 {
-        let id = if self.free_len > 0 {
-            self.free_len -= 1;
-            self.free[self.free_len as usize]
-        } else {
-            assert!(
-                self.used < CAP as u32,
-                "the vmap_area pool exhaustion (the corpus-unreachable — design §5)"
-            );
-            let id = self.used;
-            self.used += 1;
-            id
-        };
-        let a = &mut self.areas[id as usize];
-        a.va_start = va_start;
-        a.va_end = va_end;
-        // The zalloc zero: the list fields (0, 0) ≡ {NULL, NULL}
-        // (list_add overwrites before any read); subtree = 0 (the
-        // store — the zalloc zero).
-        a.list_next = 0;
-        a.list_prev = 0;
-        self.store.subtree[id as usize] = 0;
-        self.sync_scalar(id);
-        id
+        self.heap()
+            .alloc_va(va_start, va_end)
+            .expect("the fail knob is never armed here")
     }
 
-    /// `kmem_cache_free(vmap_area_cachep, va)` (:1496/:1527) — the
-    /// LIFO free stack (the slub per-cpu freelist reduction —
-    /// recorded).
-    fn free_va(&mut self, id: u32) {
-        self.free[self.free_len as usize] = id;
-        self.free_len += 1;
-    }
+    // (kmem_cache_free now lives in va_heap::Heap::free_va — called
+    // by va_heap::merge_or_add for the absorbed siblings.)
 
-    /// The scalar mirror sync (the va_size = va_end - va_start —
-    /// vmalloc.c:1071-1074; the sync points: alloc + the merge field
-    /// changes — the representation decision above).
-    fn sync_scalar(&mut self, id: u32) {
-        let a = &self.areas[id as usize];
-        self.store.scalar[id as usize] = a.va_end - a.va_start;
-    }
-
-    // -- the list ops (the kernel list.h semantics) --
-
-    /// `list_add(new, head)` = `__list_add(new, head, head->next)`
-    /// (list.h:189-193/:165-176 — the C's write order: next->prev,
-    /// new->next, new->prev, prev->next; the head = the LIST_HEAD
-    /// sentinel or an area's list node).
-    fn list_add(&mut self, new: u32, head: u32) {
-        let next = if head == LIST_HEAD {
-            self.head_next
-        } else {
-            self.areas[head as usize].list_next
-        };
-        if next == LIST_HEAD {
-            self.head_prev = new;
-        } else {
-            self.areas[next as usize].list_prev = new;
-        }
-        self.areas[new as usize].list_next = next;
-        self.areas[new as usize].list_prev = head;
-        if head == LIST_HEAD {
-            self.head_next = new;
-        } else {
-            self.areas[head as usize].list_next = new;
-        }
-    }
-
-    /// `list_del_init(entry)` (list.h:331-335 — __list_del_entry +
-    /// INIT_LIST_HEAD self-link; the __unlink_va :1331).
-    fn list_del_init(&mut self, e: u32) {
-        let p = self.areas[e as usize].list_prev;
-        let n = self.areas[e as usize].list_next;
-        if p == LIST_HEAD {
-            self.head_next = n;
-        } else {
-            self.areas[p as usize].list_next = n;
-        }
-        if n == LIST_HEAD {
-            self.head_prev = p;
-        } else {
-            self.areas[n as usize].list_prev = p;
-        }
-        self.areas[e as usize].list_next = e;
-        self.areas[e as usize].list_prev = e;
-    }
-
-    // -- the wrapper family (vmalloc.c) --
+    // -- the list ops + the wrapper family (the va_heap delegations —
+    // the vmalloc.c citations live at the generic definitions) --
 
     /// `find_va_links` (:1198-1243 — the range-comparison descent +
     /// the overlap check). `from` = NODE_NONE → the root path; else
-    /// the from-slot path (:1212-1214 — the C dereferences `from`;
-    /// the model fails loud on NONE).
+    /// the from-slot path.
     pub fn find_va_links(&self, id: u32, from: u32) -> VaLinks {
-        let mut n = if from == NODE_NONE {
-            self.tree.root()
-        } else {
-            assert!(from != NODE_NONE, "find_va_links: from NONE (the C UB)");
-            from
-        };
-        if from == NODE_NONE && n == NODE_NONE {
-            return VaLinks::Root; // :1208-1211
-        }
-        // The do-while (:1221-1239) — the last node + the last
-        // direction (the C's link slot ↔ the (parent, left) pair);
-        // the loop body assigns both before any exit.
-        let mut last: u32;
-        let mut last_dir: bool;
-        loop {
-            last = n;
-            let tmp = &self.areas[last as usize];
-            let va = &self.areas[id as usize];
-            if va.va_end <= tmp.va_start {
-                n = self.tree.child(last, true);
-                last_dir = true;
-            } else if va.va_start >= tmp.va_end {
-                n = self.tree.child(last, false);
-                last_dir = false;
-            } else {
-                return VaLinks::Overlap; // :1233-1238
-            }
-            if n == NODE_NONE {
-                break;
-            }
-        }
-        // :1241-1242 — *parent = the last node; the link = the slot.
-        VaLinks::Slot(last, last_dir)
+        va_heap::find_va_links(&self.tree, &self.areas[..], id, from)
     }
 
-    /// `get_va_next_sibling` (:1245-1261 — the C NULL ⟺ parent NONE;
-    /// the right slot → the parent's list->next; the left slot → the
-    /// parent's own list node).
+    /// `get_va_next_sibling` (:1245-1261).
     pub fn get_va_next_sibling(&self, parent: u32, left: bool) -> Option<u32> {
-        if parent == NODE_NONE {
-            return None; // :1250-1257
-        }
-        Some(if left {
-            parent
-        } else {
-            self.areas[parent as usize].list_next
-        })
-    }
-
-    /// `__link_va` (:1263-1301 — the future-prev head computation
-    /// :1272-1276 + the rb_link_node/insert :1278-1297 + the list_add
-    /// :1300 "Address-sort this list").
-    fn link_va(&mut self, id: u32, parent: u32, left: bool, head: u32, augment: bool) {
-        // The head computation (:1272-1276): parent NONE → the
-        // caller's head; the left slot → the parent's list->prev; the
-        // right slot → the parent's own list node.
-        let list_head = if parent == NODE_NONE {
-            head
-        } else if left {
-            self.areas[parent as usize].list_prev
-        } else {
-            parent
-        };
-        // The insert (:1278-1297).
-        self.tree.link_node(id, parent, left); // rb_link_node :1279
-        if augment {
-            self.tree.insert_augmented(id, &mut self.store); // :1292-1293
-            self.store.subtree[id as usize] = 0; // :1294
-        } else {
-            self.tree.insert_color(id); // :1296
-        }
-        // :1300 — list_add(&va->list, head).
-        self.list_add(id, list_head);
+        va_heap::get_va_next_sibling(&self.areas[..], parent, left)
     }
 
     /// `unlink_va` (:1335-1339 — the non-augmented) +
     /// `unlink_va_augment` (:1341-1345 — the augmented; the corpus's
     /// U op).
     pub fn unlink_va(&mut self, id: u32) {
-        self.unlink_va_internal(id, false);
+        va_heap::unlink_va_impl(&mut self.heap(), id, false);
     }
 
     pub fn unlink_va_augment(&mut self, id: u32) {
-        self.unlink_va_internal(id, true);
+        va_heap::unlink_va_impl(&mut self.heap(), id, true);
     }
 
-    /// `__unlink_va` (:1319-1333 — the WARN_ON empty guard + the
-    /// erase + the list_del_init :1331 + the RB_CLEAR_NODE :1332).
-    fn unlink_va_internal(&mut self, id: u32, augment: bool) {
-        if self.tree.is_empty_node(id) {
-            // WARN_ON(RB_EMPTY_NODE) (:1322-1323) — record + the C's
-            // early return.
-            self.warn_unlink_empty += 1;
-            return;
-        }
-        if augment {
-            self.tree.erase_augmented(id, &mut self.store); // :1326-1327
-        } else {
-            self.tree.erase(id);
-        }
-        self.list_del_init(id); // :1331
-        self.tree.clear_node(id); // :1332
-    }
-
-    /// `__merge_or_add_vmap_area` (:1458-1540 — the forward coalescing
-    /// :1490-1502 + the backward :1511-1533 + the insert :1535-1537).
-    /// The C's NULL (the overlap) → None; the returned area = the C's
-    /// `va` (the fresh or the merged sibling).
+    /// `__merge_or_add_vmap_area` (:1458-1540) — the
+    /// free_vmap_area_list head.
     pub fn merge_or_add(&mut self, id: u32, augment: bool) -> Option<u32> {
-        // :1472-1474.
-        let (parent, left) = match self.find_va_links(id, NODE_NONE) {
-            VaLinks::Root => (NODE_NONE, false),
-            VaLinks::Slot(p, l) => (p, l),
-            VaLinks::Overlap => {
-                self.warn_overlap += 1; // :1234 (the caller's WARN)
-                return None;
-            }
-        };
-        let mut merged = false;
-        let mut va = id;
-        // :1479-1481 — next == NULL → goto insert.
-        if let Some(next) = self.get_va_next_sibling(parent, left) {
-            // The forward coalescing (:1490-1502).
-            if next != LIST_HEAD {
-                let sibling = next;
-                if self.areas[sibling as usize].va_start == self.areas[va as usize].va_end {
-                    self.areas[sibling as usize].va_start = self.areas[va as usize].va_start;
-                    self.sync_scalar(sibling);
-                    self.free_va(va); // :1496
-                    va = sibling; // :1499
-                    merged = true; // :1500
-                }
-            }
-            // The backward coalescing (:1511-1533) — next->prev !=
-            // head (the C dereferences next — valid: the sentinel or
-            // an area node).
-            let np = if next == LIST_HEAD {
-                self.head_prev
-            } else {
-                self.areas[next as usize].list_prev
-            };
-            if np != LIST_HEAD {
-                let sibling2 = np;
-                if self.areas[sibling2 as usize].va_end == self.areas[va as usize].va_start {
-                    // The va_end capture BEFORE the unlink+free (the
-                    // C's order: :1522 unlink → :1524 extend → :1527
-                    // free).
-                    let va_end = self.areas[va as usize].va_end;
-                    if merged {
-                        self.unlink_va_internal(va, augment); // :1521-1522
-                    }
-                    self.areas[sibling2 as usize].va_end = va_end; // :1524
-                    self.sync_scalar(sibling2);
-                    self.free_va(va); // :1527
-                    va = sibling2; // :1530
-                    merged = true; // :1531
-                }
-            }
-        }
-        // :1535-1537 — insert (the head = the state's sentinel — the
-        // slice's head is always free_vmap_area_list, recorded).
-        if !merged {
-            self.link_va(va, parent, left, LIST_HEAD, augment);
-        }
-        Some(va)
+        va_heap::merge_or_add(&mut self.heap(), id, LIST_HEAD, augment)
     }
 
     /// `merge_or_add_vmap_area` (:1542-1547 — the non-augmented).
@@ -878,41 +688,19 @@ impl<const CAP: usize> VmapAreaState<CAP> {
         Some(va)
     }
 
-    /// `augment_tree_propagate_from` (:1401-1414 — the propagate
-    /// :1409; the DEBUG check :1411-1413 compile-dead — design §3).
+    /// `augment_tree_propagate_from` (:1401-1414).
     pub fn augment_tree_propagate_from(&mut self, id: u32) {
-        self.tree.propagate_augmented(&mut self.store, id, NODE_NONE);
+        va_heap::augment_tree_propagate_from(&mut self.tree, &mut self.store, id);
     }
 
     /// `insert_vmap_area` (:1416-1426 — the non-augmented).
     pub fn insert_vmap_area(&mut self, id: u32) {
-        match self.find_va_links(id, NODE_NONE) {
-            VaLinks::Root => self.link_va(id, NODE_NONE, false, LIST_HEAD, false),
-            VaLinks::Slot(p, l) => self.link_va(id, p, l, LIST_HEAD, false),
-            VaLinks::Overlap => self.warn_overlap += 1,
-        }
+        va_heap::insert_vmap_area(&mut self.heap(), id, LIST_HEAD);
     }
 
-    /// `insert_vmap_area_augment` (:1428-1445 — the from-slot variant
-    /// :1436-1437 + the root path :1438-1439 + the link/propagate
-    /// :1441-1444).
+    /// `insert_vmap_area_augment` (:1428-1445).
     pub fn insert_vmap_area_augment(&mut self, id: u32, from: u32) {
-        let links = if from != NODE_NONE {
-            self.find_va_links(id, from)
-        } else {
-            self.find_va_links(id, NODE_NONE)
-        };
-        match links {
-            VaLinks::Root => {
-                self.link_va(id, NODE_NONE, false, LIST_HEAD, true);
-                self.augment_tree_propagate_from(id); // :1443
-            }
-            VaLinks::Slot(p, l) => {
-                self.link_va(id, p, l, LIST_HEAD, true);
-                self.augment_tree_propagate_from(id); // :1443
-            }
-            VaLinks::Overlap => self.warn_overlap += 1,
-        }
+        va_heap::insert_vmap_area_augment(&mut self.heap(), id, from, LIST_HEAD);
     }
 
     /// `vmap_init_free_space` (:5407-5447 — the vmlist gap loop

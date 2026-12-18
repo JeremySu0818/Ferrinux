@@ -21,7 +21,7 @@ type S = VmapAreaState<CAP>;
 /// The list walk (head→tail — the pub fields; fail-loud cycle guard).
 fn walk(s: &S) -> Vec<u32> {
     let mut out = Vec::new();
-    let mut cur = s.head_next;
+    let mut cur = s.head.next;
     while cur != LIST_HEAD {
         out.push(cur);
         assert!(out.len() <= CAP, "the list cycle (fail-loud)");
@@ -104,8 +104,8 @@ fn vm3_link_va_list_order() {
     }
     // ids: 0 = 10-20 (root), 1 = 5-8, 2 = 25-30.
     assert_eq!(walk(&s), vec![1, 0, 2], "the ascending list");
-    assert_eq!(s.head_next, 1);
-    assert_eq!(s.head_prev, 2);
+    assert_eq!(s.head.next, 1);
+    assert_eq!(s.head.prev, 2);
     assert_eq!((s.areas[1].list_prev, s.areas[1].list_next), (LIST_HEAD, 0));
     assert_eq!((s.areas[0].list_prev, s.areas[0].list_next), (1, 2));
     assert_eq!((s.areas[2].list_prev, s.areas[2].list_next), (0, LIST_HEAD));
@@ -222,7 +222,7 @@ fn vm6_both_sides_coalesce() {
 fn vm7_vmap_init_free_space() {
     let mut s = S::new();
     s.vmap_init_free_space(&[]);
-    assert_eq!(s.used, 1, "the single zalloc");
+    assert_eq!(s.cache.used, 1, "the single zalloc");
     let root = s.tree.root();
     assert_eq!((s.areas[root as usize].va_start, s.areas[root as usize].va_end), (1, u64::MAX));
     assert_eq!(s.store.scalar[root as usize], u64::MAX - 1, "va_size");

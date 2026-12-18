@@ -2680,9 +2680,65 @@
     (mutation 13 incl. the corrected pins), workspace 459 green,
     clippy 0 (xarray --all-targets + rcu), no_std clean; PAYLOAD-
     UNTOUCHED (xarray ∉ payload dep graph — crate-only, rbtree/llist/
-    rcu precedent, no boot gate). NEXT: the M-B.17c payload spinlock
-    consumer, the workqueue/vmalloc-vbq loop (x.4 unblocks the vbq
-    xarray part), and the per-cpu/.data compaction follow-up.
+    rcu precedent, no boot gate).
+    **M-B.22a (the vmap_area-allocator design) + M-B.22b (the
+    substrate + pool family) LANDED 2026-12-18**: design note
+    `docs/design/vmap-area-allocator.md` (the mm/vmalloc.c v7.3.9 pool
+    allocator landscape :904-2560; the reference-config pins — KASAN/
+    DEBUG_VM unset, `DEBUG_AUGMENT_LOWEST_MATCH_CHECK` literal 0 :891,
+    the gfp enum ending at ZEROTAGS=23 with `___GFP_NOLOCKDEP`=0 :96,
+    `GFP_RECLAIM_MASK` mm/internal.h:146 = bits {5,6,7,10,11,13,14,15,
+    16,17,19}; the model = ONE vmap_area arena shared across
+    containers (a C vmap_area is in exactly one at a time — the design
+    §4.2 single-subtree-home argument) + the (tree, head)-parameterized
+    wrapper family + the `VaHeads` bit-31 head-ref table + the scripted
+    seams §5 (cpu parameter, no-op qspinlocks, WARN/BUG counters, the
+    workqueue/TLB/notifier steps landing in 22d); the decomposition
+    22b/22c/22d/22e + the oracle plan). M-B.22b implementation:
+    `rust/vmalloc/src/va_heap.rs` (the list.h op set — add/add_tail/
+    del_entry/del_init/move_tail/replace/replace_init/empty/first/last,
+    the C write orders preserved; the `HeadTable` trait + `HeadSlot`
+    (single, ≡ the legacy `LIST_HEAD` sentinel) + `VaHeads<NN>` (the
+    global/busy/lazy/purge/256×pool/transient index scheme); the
+    `VaCache` (bump + LIFO + the 21d-style fail knob making the ENOMEM
+    legs reachable + the counters); the generic `find_va_links`/
+    `get_va_next_sibling`/`__link_va`/`__unlink_va`/`__merge_or_add`/
+    `augment_tree_propagate_from`/`insert_vmap_area{,_augment}` over a
+    `Heap` parts-bag) + the **VmapAreaState DELEGATION REFACTOR**
+    (gate: the frozen va-wrapper oracle **re-run DIFF-PASS 670 lines
+    byte-identical** — the refactor is behavior-preserving) + `VmapArea`
+    widened with `flags` (vmalloc.h:74 — the vn_id composite) + `vm`
+    (:71) (payload-touched: MB20_VA_STATE 256→352 B .data, nm-verified;
+    payload file size UNCHANGED 614568 — padding absorbed) +
+    `rust/vmalloc/src/vmap_alloc.rs` (`VmapAlloc<CAP,NN,NC>`: the vn_id
+    codecs :1029-1067 incl. the encode-WARN + the decode UINT_MAX-wrap
+    NO-warn leg, `va_size` :1071, the node geometry :993-1006,
+    `size_to_pool_idx` :1932 incl. the size-0 underflow,
+    `node_pool_add_va` :1943 (head-insert + len), `node_pool_del_va`
+    :1961 (aligned+sane pop, the list_move_tail rotation, the 3 err
+    WARN legs entry-STAYS), `node_alloc` :2004 (the vmalloc-bounds/
+    single-node fallback → vn 0 UN-encoded vs the pool-miss ENCODED
+    return, `cpu % nr` via the seam)). 16 NEW host tests
+    (`tests/va_pool_tests.rs`: codec round-trips + wrap/invalid, pool
+    boundaries + underflow, LIFO order, hand-pinned 3-cycle rotation,
+    the 3 sanity legs, node_alloc routing/encoding, the head-table
+    index disjointness, the list-op walks, the fail knob + LIFO reuse,
+    a 400-op fuzz len≡walk) — **vmalloc 37, workspace 475 green**;
+    clippy 0 (`-p vmalloc --all-targets --no-deps`), no_std clean;
+    **PAYLOAD boot matrix ×8 ALL DIFF-PASS** (image
+    96ed1369…01c; reg ×4 strict 7/7 + flag ×4 meminfo[1-4]+zonemap;
+    8/8 RAN-TO-END, 0 panic markers; evidence `docs/evidence/
+    mb22b-va-allocator-substrate-20261218/`). NEXT: **M-B.22c** (the
+    allocation path — `is_within_this_va`/`find_vmap_lowest_match` +
+    rollback walk + `classify_va_fit_type`/`va_clip`/`va_alloc`/
+    `__alloc_vmap_area` + `preload_this_cpu_lock` + `alloc_vmap_area`
+    (retry+overflow+notifier seams) + `free_vmap_area`) — crate-only
+    (allocator ∉ payload graph), host battery + brute-force cross-check
+    every state. Then 22d (the lazy/purge/decay choreography + find
+    cycles + the scripted drain step), 22e (the va-alloc oracle
+    differential ×8), the vbq loop body (M-B.18f.4, needs the
+    `xa_insert` mirror), the M-B.17c payload spinlock consumer, the
+    shrinker unit.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
@@ -6037,6 +6093,32 @@ of size/config, hand-derivation-pinnable):
 - Debug method recorded: a one-line SHRINK fprintf in a /tmp copy of
   the generated fragment localized the aggregate-bit divergence in
   one run (frozen tree + out/ never edited).
+
+### 2026-12-18 — M-B.22a + M-B.22b LANDED: the vmap_area-allocator design + the substrate/pool-family slice
+
+- Scope: the design note (`docs/design/vmap-area-allocator.md`, the
+  M-B.22 decomposition + pins + seams + oracle plan — the follow-up to
+  the 21d NEXT: the vbq loop's vmap_area-allocator dependency) and
+  22b: the `va_heap` substrate (the list.h ops, the `HeadTable`/
+  `HeadSlot`/`VaHeads` head model, the `VaCache` + fail knob, the
+  generic wrapper family), the `VmapAreaState` delegation refactor
+  (oracle-gated: **670 lines byte-identical re-run**), the `VmapArea`
+  field widening (flags/vm — the payload boot matrix ×8 covers it),
+  and `VmapAlloc`'s vn_id codecs + node geometry + pool family +
+  node_alloc.
+- The key design call: the wrapper family lands ONCE (no duplication)
+  parameterized by (tree, head); the oracle-proven class keeps its
+  public API and delegates — the frozen oracle is the refactor's
+  behavior gate (cheap, decisive).
+- Borrow-architecture note: the `Heap` parts-bag pattern makes
+  merge_or_add's cache-frees expressible without the
+  disjointness-across-methods dance; the single no_std rewrite
+  avoided a thread_local detour (caught in review, replaced before
+  compile).
+- Gates: cargo test -p vmalloc 37 (16 new); workspace 475; clippy
+  --no-deps 0; no_std clean; boot matrix ×8 (the payload links the
+  crate — the +96 B static absorbed into padding). Evidence docs/
+  evidence/mb22b-va-allocator-substrate-20261218/.
 
 ## Blockers / risks
 
