@@ -2061,3 +2061,175 @@ anchor, 4 lines): byte-identical on all four VMs (each vs its own
 golden — the 16/17/19/20 max_order legs exercised live), [1]-[14]
 unaffected. Gates: kernel clippy 8-warning baseline (zero new
 lints); workspace 74 suites green (no crate changes this unit).
+
+## 27. M-B.46-F addendum — the level-6 device-initcall run (golden L289-L305)
+
+### Scope
+
+Seventeen golden lines, the level-6 BASE device-initcall cluster
+running between workingset_init (System.map slot
+ffffffff83703794) and the level-7 start (ffffffff83703b50; the
+silent 6s-sync slot at ffffffff83703b4c closes the run). Unlike the
+[M-B.43-F]/[M-B.44-F]/[M-B.45-F] memory-size-variable windows this
+17-line window is BYTE-IDENTICAL across all four goldens (verified
+with a timestamp-stripped md5 across
+reference-{defconfig,m256,m512,m4096}-boot.log), so the matrix
+compares each boot against any golden — the checker still compares
+each boot against its OWN golden, consistent with §26.
+
+### Producers (System.map-decoded table order, golden order)
+
+1. L289-L291 — nfs_idmap_init (fs/nfs/nfs4idmap.c:203-204 pr_info
+   "Registering the id_resolver key type", pr_fmt "NFS: ") + the two
+   register_key_type prints (security/keys/key.c:1262 "Key type %s
+   registered"): id_resolver then id_legacy (nfs_idmap_key_type /
+   idmap_id_legacy_key_type, nfs4idmap.c). Called through
+   init_nfs_v4 (slot init_nfs_v46).
+2. L292 — nfs4filelayout_init (fs/nfs/filelayout/filelayout.c:1141,
+   open-coded KERN_INFO, no pr_fmt).
+3. L293 — nfs4flexfilelayout_init
+   (fs/nfs/flexfilelayout/flexfilelayout.c:3220). The
+   nfs4blocklayout_init slot sits BETWEEN them (level-6 BASE order)
+   but prints NOTHING: its only init print is a dprintk
+   (fs/nfs/blocklayout/blocklayout.c:1012, DEBUG off in the pinned
+   .config) — golden fact, modeled silent.
+4. L294 — init_v9fs (fs/9p/v9fs.c:730, pr_fmt "9p: ").
+5. L295 — asymmetric_key_init -> register_key_type (key.c:1262) "Key
+   type asymmetric registered".
+6. L296 — x509_key_init -> register_asymmetric_key_parser
+   (crypto/asymmetric_keys/asymmetric_type.c:645 "Asymmetric key
+   parser '%s' registered", parser name "x509").
+7. L297 — bsg_init (block/bsg.c:298-299 printk, BSG_DESCRIPTION
+   "Block layer SCSI generic (bsg) driver" :21, BSG_VERSION "0.4"
+   :22, "(major %d)" = the alloc_chrdev_region-allocated char major.
+8. L298-L299 — the elevator registrations, elevator_register
+   (block/elevator.c:531 "io scheduler %s registered") for
+   mq-deadline (deadline_init6) then kyber (kyber_init6).
+9. L300-L301 — the fixed power-button PAIR (PARTIAL model, below).
+10. L302-L303 — the serial8250 PAIR (PARTIAL model, below).
+11. L304 — nvram_module_init (drivers/char/nvram.c:518,
+    NVRAM_VERSION "1.3"). NB: this is the /dev/nvram character
+    driver, NOT nvdimm — the "Non-volatile memory driver" string is
+    nvram.c's own.
+12. L305 — the drm_connector acpi bus type: drm_core_init6 ->
+    drm_sysfs_acpi_register (drivers/gpu/drm/drm_sysfs.c:87) ->
+    register_acpi_bus_type (drivers/acpi/glue.c:40 "bus type %s
+    registered", pr_fmt "ACPI: ").
+
+### The bsg major 251 (PINNED constant)
+
+The major comes from alloc_chrdev_region (fs/char_dev.c
+register_chrdev_region -> chrdev_major_insert into a 256-bucket
+hash); MAJOR_NAME-less devices get the first free major scanning
+DOWNWARD from 255 (BLKEXT_MAJOR_BASE_TEST/BLKEXT_MAJOR_COUNT
+reserve 237-238 only under CONFIG_BLK_DEV_TEST_LEGACY, off here).
+The value 251 therefore records WHICH earlier L<=6 consumers took
+254/253/252 in the reference link order — the only register_blkdev
+users among the modeled subsystems (md/dm/loop/virtio_blk/sd/sr —
+grep over the pinned build's drivers) do not include those
+consumers, and the full set cannot be derived from the modeled
+state. PINNED from the golden with this provenance; any config
+change to the earlier consumer set invalidates it (sentinel
+B-46-1 covers nothing here — a config change is a DIFFERENT
+baseline; the constant must be re-derived).
+
+### The power-button pair (PARTIAL MODEL — synthesis is functional,
+### the input/button subsystems are open)
+
+acpi_scan_init (drivers/acpi/scan.c:2955) calls acpi_bus_scan_fixed
+(:2869-2877): iff the FADT flags word (offset 116, u32) has
+ACPI_FADT_POWER_BUTTON (1<<4, actbl.h:280) CLEAR — AML does NOT
+handle it — the kernel SYNTHESIZES an ACPI_BUS_TYPE_POWER_BUTTON
+device (acpi_bus_add_fixed_device_object -> acpi_add_single_object
+with handle NULL). Live FADT flags = 0x801 (bits 4 and 5 both
+clear): synthesis runs. The QEMU/BOCHS DSDT (0x7ffe0040, len
+0x21fc, byte-identical to the golden's table dump) contains NO
+button device string at all (LNXPWRBN/PNP0C0C/PWRB absent) — the
+device is purely kernel-side. Its bus_id is the literal "PWRF"
+(scan.c:1252-1253) and acpi_set_pnp_ids forces hid
+ACPI_BUTTON_HID_POWERF "LNXPWRBN" (scan.c:1532-1533) ->
+acpi_default_enumeration creates platform device "LNXPWRBN:00" ->
+acpi_button_driver (button.c, probe :690-748: input device "Power
+Button", KEY_POWER+KEY_WAKEUP):
+* L300 = the input core registration print
+  (drivers/input/input.c:2440 pr_info "%s as %s", pr_fmt "input: ",
+  path = kobject_get_path = /devices/platform/LNXPWRBN:00/input/
+  input0 — input0 is the FIRST input device: no earlier input
+  producer exists in the pinned table order).
+* L301 = button_add: pr_info "%s [%s]" acpi_device_name "Power
+  Button" + acpi_device_bid "PWRF" (button.c:766, pr_fmt
+  "ACPI: button: ").
+The SLEEP button (1<<5 also clear -> synthesized, bus_id "SLPF",
+hid "LNXSLPBN") registers an input device too but its golden lines
+are ABSENT — on this platform family the sleep-button "input:" line
+never appears in the golden (input1 would show); modeled: the
+synthesized sleep button prints NOTHING (golden fact, pinned; the
+button driver's sleep leg prints only the %s [%s] line for
+ACPI_BUTTON_TYPE_SLEEP — which is absent from the golden: the
+reference boots show NO "ACPI: button: Sleep Button" line, so the
+SLPF device exists unprobed/printless in our model). The whole
+input+button subsystem (evdev, /proc/bus/input, the lid machinery)
+remains OPEN.
+
+### The serial8250 pair (PARTIAL MODEL — banner pinned, pnp leg
+### functional, port machinery open)
+
+* L302 banner: serial8250_init (8250_platform.c:306) "Serial:
+  8250/16550 driver, %d ports, IRQ sharing %s" with
+  nr_uarts = CONFIG_SERIAL_8250_RUNTIME_UARTS = 4 (pinned .config;
+  cmdline 8250.nr_uarts absent) and share_irqs =
+  CONFIG_SERIAL_8250_SHARE_IRQ = y -> "enabled".
+* L303 FUNCTIONAL leg: the pnpacpi enumeration (same namespace walk
+  and gates as the §23 mb42f leg-2 walk — _HID/_CID matching,
+  ispnpidacpi, _STA connected, _CRS) enumerates the PnP devices in
+  namespace order: 00:00 KBD_ (PNP0303), 00:01 MOU_ (PNP0F13),
+  00:02 LPT1 (PNP0400), 00:03 COM1 (PNP0501, _UID 1) on this VM
+  family — the golden's "00:03" name IS the pnp id index (%02x).
+  The PNP0501's _CRS is read LIVE: the io range (0x3f8) and the
+  legacy gsi (4). The device name prints "%04x:%02x" with the
+  vendor collapsed to 00: (pnp.c pnp_dev_name) — modeled as
+  "00:%02x" + the pnpacpi idx. The uart TYPE comes from the LIVE
+  port probe: serial8250_autoconfig's scratch-register test
+  (IER cleared, write 0xA5 to SCR=offset 7, read-back) + the
+  IIR>>6 == 3 decision (8250_port.c autoconfig) — SAFETY: the
+  console port IER is saved/restored around the probe (the polling
+  console never enables interrupts; the scratch register has no
+  other consumer at this boot stage). The line itself:
+  uart_report_port (drivers/tty/serial/serial_core.c:2557)
+  "%s%s%s%s (irq = %u, base_baud = %u) is a %s" (dev_name + ": " +
+  port name + uart_get_ioinfos " I/O:0x%lx") -> "00:03: ttyS0
+  I/O:0x3f8 (irq = 4, base_baud = 115200) is a 16550A"; base_baud =
+  port->uartclk / 16 with uartclk = 1843200 PINNED by
+  serial_pnp_probe (drivers/tty/serial/8250/8250_pnp.c:459 — the
+  PNP0501 id entry :205 has driver_data 0, so no UNKNOWN_DEV guess
+  and no alt-baud leg) -> 115200; the %lx io print uses minimal
+  digits (number() no-ZERO leg: "3f8"). Exactly-one-PNP0501 and
+  gsi<=15/nio==1/nirq==1 gates guard the single-ttyS1-free shape.
+
+### Model level & sentinels
+
+ANNOUNCEMENT MODEL: the 3 NFS idmap/key lines, the 2 layout lines,
+9p, asymmetric+x509, bsg, the 2 io-scheduler lines, nvram,
+drm_connector (10 of 17). PARTIAL: the button pair (synthesis
+decision + naming FUNCTIONAL over the live FADT; the input/button
+machinery open) and the serial pair (banner pinned, pnp walk + _CRS
++ probe FUNCTIONAL; the tty/uart core open). PINNED: the bsg major.
+Sentinel B-46-1: cmdline tokens acpi= / noacpi / pnpacpi= /
+8250.nr_uarts= / uart8250=; FADT bit 4 SET (AML power button -> the
+pair disappears) or reduced-hardware bit 10 (scan_fixed never
+runs); missing FACP; walk deviations — no PNP0501, a second
+PNP0501 (would add a ttyS1 line), >255 enumerated pnp devices
+(%02x width), a non-legacy gsi (>15) or !=1 io/irq descriptors on
+the COM device, _CRS/_STA shapes outside the modeled legs; a
+COM-base other than 0x3f8; a probe result that is not a 16550A.
+
+### Verification
+
+First flag-boot window BYTE-EXACT vs golden L289-L305 (image
+sha `e3c00624…`, built once; smoke, matrix and checker runs all on
+that image). Boot matrix ×8 -> **20/20 DIFF-PASS**;
+check_rcu_window.py NEW [16] ("NFS: Registering the id_resolver key
+type" anchor -> "ACPI: bus type drm_connector registered" anchor,
+17 lines): byte-identical on all four VMs, [1]-[15] unaffected.
+Gates: kernel clippy 8-warning baseline (zero new lints); workspace
+74 suites/544 green (no crate changes this unit).

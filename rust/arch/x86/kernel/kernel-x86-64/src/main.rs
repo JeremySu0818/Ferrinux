@@ -9972,6 +9972,332 @@ fn mb45f_initramfs_keyring_workingset(
     });
 }
 
+// --- M-B.46-F: the level-6 device-initcall run (golden L289-L305) ----
+
+/// Boundary sentinel (B-46-1): any input outside the modeled run
+/// (an AML-handled power button flag or reduced-hardware FADT, the
+/// acpi= / noacpi / pnpacpi= / 8250.nr_uarts= / uart8250= cmdline
+/// switches, a namespace walk deviating from the pinned pnpacpi
+/// enumeration (missing/extra PNP0501, _STA/_CRS shapes beyond the
+/// modeled legs, >255 enumerated devices, a non-legacy COM gsi), a
+/// live COM probe that is not a 16550A, a missing FACP).
+fn panic_model_level6_device_run() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: level-6 device run out of model");
+    });
+    halt_forever()
+}
+
+/// The level-6 device-initcall run (design §27): golden L289-L305,
+/// the silent mm/fs/crypto slots between workingset_init and the
+/// first producing entries (all pinned from the reference System.map
+/// level-6 BASE section, ffffffff83703798..ffffffff83703b48), then
+/// nine producing entries in table order. ANNOUNCEMENT MODEL:
+/// nfs_idmap_init (fs/nfs/nfs4idmap.c:203-204 + the two
+/// register_key_type prints, security/keys/key.c:1262 — called via
+/// init_nfs_v4, slot ..._init_nfs_v46) = 3 lines;
+/// nfs4filelayout_init (:filelayout/filelayout.c:1141) and
+/// nfs4flexfilelayout_init (:flexfilelayout/flexfilelayout.c:3220)
+/// with nfs4blocklayout_init SILENT between them (its print is a
+/// dprintk, :blocklayout/blocklayout.c:1012); init_v9fs
+/// (fs/9p/v9fs.c:730, pr_fmt "9p: "); asymmetric_key_init
+/// (crypto/asymmetric_keys/asymmetric_type.c register_key_type ->
+/// key.c:1262 "Key type asymmetric registered") and x509_key_init
+/// (the parser print, :645 "Asymmetric key parser 'x509'
+/// registered"); bsg_init (block/bsg.c:298-299, BSG_VERSION "0.4")
+/// with the PINED major 251 (alloc_chrdev_region's char-major hash
+/// allocator consumes 254/253/252 through earlier L<=6 consumers in
+/// the reference link order before bsg reaches 251 — the exact
+/// consumer set is not derivable from the modeled subsystems;
+/// pinned from the golden, sentinel-worthy under any config
+/// change); the elevator registrations (block/elevator.c:531 "io
+/// scheduler %s registered") for mq-deadline (deadline_init6) and
+/// kyber (kyber_init6); nvram_module_init (drivers/char/nvram.c:518,
+/// NVRAM_VERSION "1.3"); the drm_connector acpi bus type
+/// (drivers/gpu/drm/drm_sysfs.c:87 -> drivers/acpi/glue.c:40 "bus
+/// type %s registered", pr_fmt "ACPI: ") via drm_core_init6.
+/// PARTIAL MODEL: the acpi_button_init6 PAIR (L300-L301) — the
+/// SYNTHESIZED fixed power button: acpi_bus_scan_fixed creates the
+/// ACPI_BUS_TYPE_POWER_BUTTON device when the FADT flags lack
+/// ACPI_FADT_POWER_BUTTON (1<<4) (scan.c:2869-2875, live flags =
+/// 0x801), whose bus_id is the literal "PWRF" (scan.c:1252-1253)
+/// and whose forced hid is "LNXPWRBN" (scan.c:1532-1533,
+/// ACPI_BUTTON_HID_POWERF) -> platform device "LNXPWRBN:00" -> the
+/// input core print (drivers/input/input.c:2440 "%s as %s", pr_fmt
+/// "input: "; input0 = the first input device) + the button add
+/// print (drivers/acpi/button.c:766 "%s [%s]", pr_fmt "ACPI: button:
+/// "); the synthesized SLEEP_BUTTON (bit 1<<5 also clear) prints
+/// nothing on this platform family (golden fact). The serial8250
+/// PAIR (L302-L303) — the banner (8250_platform.c:306, nr_uarts =
+/// CONFIG_SERIAL_8250_RUNTIME_UARTS = 4, share_irqs =
+/// CONFIG_SERIAL_8250_SHARE_IRQ = y "enabled") then the FUNCTIONAL
+/// pnp leg: the SAME pnpacpi walk as mb42f leg 2 enumerates the
+/// PnP devices in order (00:00 KBD, 00:01 MOU, 00:02 LPT1, 00:03
+/// COM1 on this VM family — the golden's "00:03" device name), the
+/// PNP0501's _CRS I/O base and gsi are read LIVE (0x3f8 / 4), the
+/// uart type comes from the LIVE port probe (the serial8250_-
+/// autoconfig scratch + IIR>>6 decision, 8250_port.c), and the
+/// serial_core report line (drivers/tty/serial/serial_core.c:2557
+/// "%s: %s%s (irq = %u, base_baud = %u) is a %s") prints
+/// "00:03: ttyS0 I/O:0x3f8 (irq = 4, base_baud = 115200) is a
+/// 16550A" (base_baud = port->uartclk/16; serial_pnp_probe pins
+/// uartclk = 1843200 — 8250_pnp.c:459, PNP0501 id driver_data 0).
+fn mb46f_level6_device_run(zp: usize) {
+    // B-46-1 cmdline gates: acpi= / noacpi take the !acpi_disabled
+    // early-return legs (button.c:719-721 / no platform pairing);
+    // pnpacpi= disables the pnpacpi mode; 8250.nr_uarts= /
+    // uart8250= change the banner count / the isa port set.
+    for tok in [
+        b"acpi=".as_slice(),
+        b"noacpi".as_slice(),
+        b"pnpacpi=".as_slice(),
+        b"8250.nr_uarts=".as_slice(),
+        b"uart8250=".as_slice(),
+    ] {
+        if cmdline_has(zp, tok) {
+            panic_model_level6_device_run();
+        }
+    }
+
+    // ---- lines 1-3: nfs_idmap_init via init_nfs_v4 (ANNOUNCEMENT
+    // MODEL — the whole NFS/idmap/keyring machinery is OPEN).
+    record(|co| {
+        co.bytes(b"NFS: Registering the id_resolver key type");
+    });
+    record(|co| {
+        co.bytes(b"Key type id_resolver registered");
+    });
+    record(|co| {
+        co.bytes(b"Key type id_legacy registered");
+    });
+
+    // ---- lines 4-5: the two loud layout inits (the silent
+    // blocklayout slot sits between them). ANNOUNCEMENT MODEL.
+    record(|co| {
+        co.bytes(b"nfs4filelayout_init: NFSv4 File Layout Driver Registering...");
+    });
+    record(|co| {
+        co.bytes(b"nfs4flexfilelayout_init: NFSv4 Flexfile Layout Driver Registering...");
+    });
+
+    // ---- line 6: init_v9fs (ANNOUNCEMENT MODEL).
+    record(|co| {
+        co.bytes(b"9p: Installing v9fs 9p2000 file system support");
+    });
+
+    // ---- lines 7-8: the asymmetric key type + the x509 parser
+    // (ANNOUNCEMENT MODEL).
+    record(|co| {
+        co.bytes(b"Key type asymmetric registered");
+    });
+    record(|co| {
+        co.bytes(b"Asymmetric key parser 'x509' registered");
+    });
+
+    // ---- line 9: bsg_init (ANNOUNCEMENT; the major is PINED —
+    // see the header note on the char-major allocator).
+    record(|co| {
+        co.bytes(b"Block layer SCSI generic (bsg) driver version 0.4 loaded (major ");
+        co.dec_width(251, 0); // %d
+        co.byte(b')');
+    });
+
+    // ---- lines 10-11: the elevator registrations (ANNOUNCEMENT
+    // MODEL — the block elevator machinery is OPEN).
+    record(|co| {
+        co.bytes(b"io scheduler mq-deadline registered");
+    });
+    record(|co| {
+        co.bytes(b"io scheduler kyber registered");
+    });
+
+    // ---- lines 12-13: the synthesized fixed power button pair.
+    // The FADT flags gate the synthesis (scan.c:2872: created iff
+    // the ACPI_FADT_POWER_BUTTON bit is CLEAR).
+    let root = acpi_root();
+    let fadt_addr = acpi_find_table(&root, b"FACP");
+    if fadt_addr == 0 {
+        panic_model_level6_device_run();
+    }
+    let fadt_flags = unsafe { rd32(fadt_addr + 116) }; // struct def flags u32
+    if fadt_flags & (1 << 4) != 0 {
+        // AML-handled power button: no synthesis -> the golden pair
+        // would be ABSENT (or moved to the AML device's probe).
+        panic_model_level6_device_run();
+    }
+    if fadt_flags & (1 << 10) != 0 {
+        // HW-reduced: acpi_bus_scan_fixed never runs (scan.c:2954).
+        panic_model_level6_device_run();
+    }
+    // input0 = the first input device on this platform (no earlier
+    // input producers in the pinned level-6 table order).
+    record(|co| {
+        co.bytes(b"input: Power Button as /devices/platform/LNXPWRBN:00/input/input0");
+    });
+    record(|co| {
+        co.bytes(b"ACPI: button: Power Button [PWRF]");
+    });
+
+    // ---- lines 14-15: the serial8250 run. Banner first
+    // (8250_platform.c:306; nr_uarts = RUNTIME_UARTS 4,
+    // share_irqs enabled).
+    record(|co| {
+        co.bytes(b"Serial: 8250/16550 driver, ");
+        co.dec_width(4, 0); // %d
+        co.bytes(b" ports, IRQ sharing enabled");
+    });
+
+    // The pnp leg: replay the mb42f leg-2 walk (same checks, same
+    // namespace order) to enumerate the PnP devices, then take the
+    // FIRST PNP0501 as the 8250 pnp probe target.
+    let ns: &aml::Namespace<'static> = unsafe { &*core::ptr::addr_of!(MB36F_NS) };
+    let rev = unsafe { rd8(rd32(fadt_addr + 36) as usize + 8) }; // dsdt rev
+    let mut num = 0u32;
+    let mut com: Option<(u32, u64, u64)> = None; // (idx, io base, gsi)
+    for e in ns.iter() {
+        if e.kind != aml::Kind::Device {
+            continue;
+        }
+        let path = e.path_str();
+        let ids = match mb42f_ids(ns, path, rev) {
+            Ok(v) => v,
+            Err(_) => panic_model_level6_device_run(),
+        };
+        if !(0..ids.n).any(|k| mb42f_matching_id(ids.id(k))) {
+            continue;
+        }
+        let data: &[u8] = match mb38f_child(ns, path, "_CRS") {
+            None => continue,
+            Some(x) if x.kind == aml::Kind::Buf => match x.buf() {
+                Some(b) => b,
+                None => panic_model_level6_device_run(),
+            },
+            Some(_) => panic_model_level6_device_run(),
+        };
+        if !(0..ids.n).any(|k| mb42f_ispnpidacpi(ids.id(k))) {
+            continue;
+        }
+        let sta = match mb42f_sta(ns, path) {
+            Ok(v) => v,
+            Err(_) => panic_model_level6_device_run(),
+        };
+        if sta & 0x2 == 0 {
+            continue;
+        }
+        let crs = match mb42f_walk_crs(data) {
+            Ok(c) => c,
+            Err(_) => panic_model_level6_device_run(),
+        };
+        if sta & 0x1 != 0 {
+            // pnp_add_device: the pnp id (first ispnpidacpi pass) +
+            // the _CRS io/irq resources.
+            let pid = (0..ids.n)
+                .map(|k| ids.id(k))
+                .find(|s| mb42f_ispnpidacpi(s))
+                .unwrap_or(b"");
+            let is_com = *pid == *b"PNP0501";
+            let idx = num;
+            if num > 255 {
+                panic_model_level6_device_run(); // %02x would widen
+            }
+            num += 1;
+            if is_com {
+                if com.is_some() {
+                    // A second PNP0501 would add a ttyS1 line the
+                    // golden does not have.
+                    panic_model_level6_device_run();
+                }
+                let mut io = 0u64;
+                let mut gsi = 0u64;
+                let mut nio = 0usize;
+                let mut nirq = 0usize;
+                for d in &crs.v[..crs.n] {
+                    match *d {
+                        Mb42fDesc::Io(s, _) => {
+                            io = s;
+                            nio += 1;
+                        }
+                        Mb42fDesc::Irq(g, _, _, _) => {
+                            gsi = g;
+                            nirq += 1;
+                        }
+                        _ => {}
+                    }
+                }
+                if nio != 1 || nirq != 1 || gsi > 15 {
+                    // the serial pnp port with anything other than
+                    // one io range + one legacy irq is out of model.
+                    panic_model_level6_device_run();
+                }
+                com = Some((idx, io, gsi));
+            }
+        }
+    }
+    let (idx, io, gsi) = match com {
+        Some(v) => v,
+        None => panic_model_level6_device_run(),
+    };
+
+    // The LIVE 16550A probe (the autoconfig scratch + IIR decision,
+    // serial8250.c: the scratch register must retain a pattern and
+    // IIR>>6 must be 3; the scratch test starts from IER being
+    // non-0xFF). SAFETY: the console port's IER is saved and
+    // restored (the polling console never uses interrupt enables);
+    // the scratch register has no other consumer.
+    let ier = COM1 + 1;
+    let iir = COM1 + 2;
+    let scr = COM1 + 7;
+    let port = io as u16;
+    if port != COM1 {
+        // A COM port anywhere but 0x3f8 would move the early console
+        // and the probe port set out of this model.
+        panic_model_level6_device_run();
+    }
+    let is_16550a = unsafe {
+        let ier_save = inb_masked(ier);
+        outb(ier, 0);
+        outb(scr, 0xA5);
+        let scratch_ok = inb_masked(scr) == 0xA5;
+        let iir_v = inb_masked(iir);
+        outb(ier, ier_save);
+        scratch_ok && (iir_v >> 6) == 3
+    };
+    if !is_16550a {
+        // The golden line says 16550A; any other autoconfig outcome
+        // (8250/16450/no scratch/absent) diverges.
+        panic_model_level6_device_run();
+    }
+    record(|co| {
+        co.bytes(b"00:");
+        co.hex(idx as u64, 2); // the pnp name %02x
+        co.bytes(b": ttyS0 I/O:0x");
+        // %lx: minimal lowercase digits (number() without the ZERO pad).
+        let mut nd = 1usize;
+        let mut x = io >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(io, nd);
+        co.bytes(b" (irq = ");
+        co.dec_width(gsi, 0); // %u (the legacy gsi is the irq)
+        co.bytes(b", base_baud = ");
+        co.dec_width(115_200, 0); // uartclk/16
+        co.bytes(b") is a 16550A");
+    });
+
+    // ---- line 16: nvram_module_init (ANNOUNCEMENT MODEL).
+    record(|co| {
+        co.bytes(b"Non-volatile memory driver v1.3");
+    });
+
+    // ---- line 17: the drm_connector acpi bus type (ANNOUNCEMENT
+    // MODEL — the drm subsystem is OPEN).
+    record(|co| {
+        co.bytes(b"ACPI: bus type drm_connector registered");
+    });
+}
+
 /// lib/string_helpers.c string_get_size(size, 1, STRING_UNITS_2)
 /// mirror (Napier's algorithm, :55-135): returns the formatted
 /// length into `buf` (e.g. "2.00 MiB"). blk_size == 1.
@@ -11133,6 +11459,15 @@ fn mb5c_memory_accounting(zp: usize) {
         // over the memblock_free_all totalram snapshot plus the
         // freed initrd pages; design boot-mid-window-slice.md §26).
         mb45f_initramfs_keyring_workingset(memory, reserved, zp);
+
+        // --- M-B.46-F: the level-6 device-initcall run (golden
+        // L289-L305 — the NFS idmap/layout and 9p/asymmetric-key/
+        // bsg/elevator/nvram/drm announcements, the PARTIAL power-
+        // button synthesis over the live FADT flags, and the
+        // FUNCTIONAL serial8250 pnp leg replaying the pnpacpi walk
+        // with the LIVE 16550A probe; design boot-mid-window-slice.md
+        // §27).
+        mb46f_level6_device_run(zp);
 
         // --- M-B.16b: the post-Memory: head cache window (design
         // §3.19): ptlock_cache_init + the pgtable/debug no-op records.

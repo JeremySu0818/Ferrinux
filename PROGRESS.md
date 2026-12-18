@@ -3676,6 +3676,56 @@
      the window end, and keep the per-producer classification
      (ANNOUNCEMENT vs FUNCTIONAL) explicit** and the still-open
      L65/L67 gap lines.**
+     **M-B.46-F (level-6 device-initcall run) LANDED 2026-12-18**:
+     golden L289-L305 (17 lines; the level-6 BASE device-initcall
+     cluster between workingset_init ffffffff83703794 and the
+     level-7 start ffffffff83703b50; window BYTE-IDENTICAL across
+     all four goldens - md5-verified). ANNOUNCEMENT MODEL (10
+     lines): NFS idmap + id_resolver/id_legacy key types
+     (nfs4idmap.c:203 -> key.c:1262 via init_nfs_v46), filelayout/
+     flexfilelayout prints (filelayout.c:1141, flexfilelayout.c:
+     3220) with blocklayout init SILENT (dprintk-only, :1012),
+     9p (v9fs.c:730), asymmetric+x509 (asymmetric_type.c:645), bsg
+     (bsg.c:298, **major 251 PINNED** - alloc_chrdev_region down-
+     ward-hash artifact, consumer set NOT derivable from modeled
+     subsystems, re-derivation duty recorded), elevators (eleva-
+     tor.c:531), nvram.c:518 v1.3 (the /dev/nvram char driver),
+     drm_connector acpi bus (drm_sysfs.c:87 -> glue.c:40). PARTIAL
+     (7 lines): the POWER-BUTTON pair - synthesis decision +
+     naming FUNCTIONAL (acpi_bus_scan_fixed iff FADT flags bit4
+     CLEAR, live 0x801 + DSDT proven button-free by raw-table byte
+     scan; bus_id "PWRF" scan.c:1252, hid "LNXPWRBN" :1532 ->
+     LNXPWRBN:00 -> input0 print input.c:2440 + button.c:766; the
+     synthesized SLEEP button prints NOTHING - golden fact); the
+     SERIAL pair - banner PINNED (RUNTIME_UARTS 4, SHARE_IRQ y) +
+     FUNCTIONAL pnp leg: mb42f leg-2 pnpacpi walk re-run (live
+     order KBD/MOU/LPT1/COM1 -> golden "00:03"), PNP0501 _CRS io
+     (0x3f8) + gsi (4) LIVE, 16550A from the LIVE scratch+IIR>>6
+     probe (IER save/restore), base_baud = uartclk/16 (uartclk
+     1843200 pinned 8250_pnp.c:459), uart_report_port serial_core.
+     c:2557 with %lx minimal digits. Sentinel B-46-1 (acpi= /
+     noacpi / pnpacpi= / 8250.nr_uarts= / uart8250= tokens, FADT
+     bit4 SET or reduced-hw bit10, missing FACP, no/second PNP0501,
+     >255 pnp devices, non-legacy gsi, !=1 io/irq legs, COM base !=
+     0x3f8, non-16550A probe). Checker NEW [16]; boot matrix x8
+     (image e3c00624, matrix mb46f-b), window BYTE-EXACT (2048
+     smoke), [16] 4/4, [1]-[15] unaffected; clippy 8-baseline zero
+     new lints; workspace 74/544 green. Design S27. Evidence
+     docs/evidence/mb46f-level6-devicerun-20261218/.
+     NEXT: **M-B.47-F = the loop/GSI/ahci-ata cluster + net-driver
+     banners (golden L306+: "loop: module loaded" (loop_init -
+     built-in banner), "ACPI: \_SB_.GSIA: Enabled at IRQ 16" (the
+     PNP0C0F GSI link driver - LIVE-derivable from the modeled
+     MADT/IOAPIC + the MB36F_NS link devices already walked in
+     debug46: GSIA UID 16 ... GSIH UID 23), the ahci 0000:00:1f.2
+     AHCI/ports/flags trio + "scsi hostN: ahci" x6 + "ataN: SATA
+     max UDMA/133 abar m4096@0xfebd5000 port ... irq 24 lpm-pol 1"
+     x6 (libata over the LIVE PCI BAR5 + AHCI capability reads -
+     a FUNCTIONAL candidate: the ahci MMIO BAR is LIVE-readable),
+     the e100/e1000/e1000e banner pairs (announcement) + "ACPI:
+     \_SB_.GSIG: Enabled at IRQ 22" + the e1000e interrupt-
+     throttling line** - PIN the producer slots from System.map,
+     classify per producer, keep the L65/L67 gap notes.**
   Phase 3.2 (decision recorded).
 - **2026-12-18 — SOURCE-TREE ALIGNMENT MIGRATION (mandatory architectural
   correction, AGENTS.md "Source architecture (permanent)") — DONE, gates
@@ -3737,9 +3787,12 @@
   mb44f-rpc-pci-20261218. **M-B.45-F LANDED 2026-12-18**: golden
   L285-L288 byte-exact x4 (per-config golden — the 16/17/19/20
   max_order legs), matrix 20/20 (image ef416fa3), checker [15],
-  design S26, evidence mb45f-initramfs-workingset-20261218. NEXT:
-  M-B.46-F (level-6 device-initcall cluster, golden L289+; see
-  NEXT note).
+  design S26, evidence mb45f-initramfs-workingset-20261218.
+  **M-B.46-F LANDED 2026-12-18**: golden L289-L305 byte-exact
+  (17-line level-6 device run, window config-invariant), matrix
+  20/20 (image e3c00624), checker [16], design S27, evidence
+  mb46f-level6-devicerun-20261218. NEXT: M-B.47-F (loop/GSI/
+  ahci-ata + net banners, golden L306+; see NEXT note).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):

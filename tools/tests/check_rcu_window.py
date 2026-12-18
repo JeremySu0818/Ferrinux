@@ -912,6 +912,50 @@ def main():
                     log(f"[15] all {len(g15_window)} initramfs/"
                         f"keyring/workingset messages byte-identical")
 
+    # [16] the M-B.46-F level-6 device-initcall run (design §27):
+    # golden "NFS: Registering the id_resolver key type" through
+    # "ACPI: bus type drm_connector registered" (17 lines, byte-
+    # identical across all four configs); the replacement side: same
+    # anchors (minus FERRINUX markers).
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        g16 = [i for i, m in enumerate(golden)
+               if m.startswith(b"NFS: Registering the id_resolver key type")]
+        r16 = [i for i, m in enumerate(repl)
+               if m.startswith(b"NFS: Registering the id_resolver key type")]
+        g16e = [i for i, m in enumerate(golden)
+                if m.startswith(b"ACPI: bus type drm_connector registered")]
+        r16e = [i for i, m in enumerate(repl)
+                if m.startswith(b"ACPI: bus type drm_connector registered")]
+        if not g16 or not r16 or len(g16e) != 1 or len(r16e) != 1 \
+                or g16e[0] < g16[0] or r16e[0] < r16[0]:
+            fails.append(
+                f"[16] anchors: golden {g16[:1]}/{g16e[:1]}, "
+                f"replacement {r16[:1]}/{r16e[:1]}"
+            )
+        else:
+            g16_window = golden[g16[0]:g16e[0] + 1]
+            r16_window = [
+                m for m in repl[r16[0]:r16e[0] + 1]
+                if not m.startswith(b"FERRINUX")
+            ]
+            if len(r16_window) != len(g16_window):
+                fails.append(
+                    f"[16] replacement window {len(r16_window)} lines, "
+                    f"golden {len(g16_window)}"
+                )
+            else:
+                mism16 = 0
+                for i in range(len(g16_window)):
+                    if g16_window[i] != r16_window[i]:
+                        mism16 += 1
+                        fails.append(
+                            f"[16] line {i}: golden {g16_window[i]!r} "
+                            f"!= replacement {r16_window[i]!r}"
+                        )
+                if mism16 == 0:
+                    log(f"[16] all {len(g16_window)} level-6 device-run "
+                        f"messages byte-identical")
+
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"
     for f_ in fails:
         log("FAIL " + f_)
