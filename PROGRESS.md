@@ -2882,6 +2882,37 @@
     VFS/dquot/hash-table derivations) and L94-96 (percpu Embedded =
     image-specific policy + Kernel command line echo + printk log
     buffer arithmetic).
+    **M-B.25 (the announce pair window) LANDED 2026-12-18**: golden
+    L116-117 ("Console: colour VGA+ 80x25" + "printk: console [ttyS0]
+    enabled") + L141-142 (the srcu_bootup_announce pair, phase=400
+    derived from 2*USEC_PER_SEC/HZ/5 clamped) emitted by
+    mb25_console_srcu_announce (flag-gated, after mb24, before
+    Memory:). THE SCREEN_INFO PROVENANCE BLOCKER RESOLVED: the
+    golden's si values are NOT loader-filled — the baseline fills
+    them in its own real-mode set_video() (main.c:174-175 →
+    store_mode_params x2 INT10 AH=03/0F + BIOS-data 0x44a/0x484/0x485
+    + probe_cards(0)→vga_probe INT10 AX=1200/1A00 → ega_bx+isVGA →
+    set_mode(NORMAL_VGA)→vga_set_basic_mode + force_x/y=80/25 →
+    vid_mode 0x0f00-then-0xffff + store #2). setup.S now mirrors
+    that path in the E-001 asm domain (store_mode_params/vga_probe/
+    set_basic_mode; first attempt c467e570 failed loud on all-zero
+    si exactly as designed — that failure drove the analysis); the
+    payload vgacon chain (vgacon.c:188-322 branch model) reads the
+    RUNTIME si. check_rcu_window.py extended to the anchor-assembled
+    16-line modeled sequence (mid-12 + console pair + SRCU pair).
+    Boot matrix x8 (image 2ecfe4a2, setup b40268cb) 16/16 DIFF-PASS
+    (reg x4 strict + flag x4 meminfo/zonemap + window x4 byte-exact);
+    workspace 73 suites, clippy baseline 8, no_std check clean.
+    Design §6 (full citations + boundaries B-25-1..3 + closed
+    set_video deviation + open vesa/edid/save_screen legs). Evidence
+    docs/evidence/mb25-announce-pair-20261218/. NEXT: L131-137
+    (pid_max: default/minimum kernel/pid.c:829 + SELinux Initializing
+    hooks.c:7968 + dquot 6.6.0/nr_hash dquot.c:2951/2977 + Mount-
+    cache/Mountpoint-cache namespace.c:6512-6519 via the existing
+    alloc_large_system_hash model + nullfs :6471); then L95-96
+    (Kernel command line echo init/main.c + printk log-buffer
+    arithmetic printk.c:1145 — pin prb_desc/printk_info sizes) and
+    L94 (percpu Embedded — image-specific policy decision).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

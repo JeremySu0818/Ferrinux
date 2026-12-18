@@ -2892,6 +2892,42 @@ fn panic_model_boot_window() -> ! {
     halt_forever()
 }
 
+/// M-B.25 boundary sentinel (design §6 B-25-1/B-25-2 — the vgacon
+/// no_vga/dummy_con selection, a foreign console= target, or a screen_
+/// info/phase drift from the golden conditions is a model violation;
+/// the golden boots pin all inputs). The zeropage screen_info inputs
+/// are echoed (hex) — a fail-loud diagnostic, never emitted on the
+/// golden path.
+fn panic_model_console_desc(
+    mode: u64,
+    cols: u64,
+    ega_bx: u64,
+    lines: u64,
+    isvga: u64,
+    con: Option<u64>,
+) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: console/srcu announce out of model");
+        co.bytes(b" si[mode=");
+        co.hex(mode, 2);
+        co.bytes(b" cols=");
+        co.hex(cols, 2);
+        co.bytes(b" bx=");
+        co.hex(ega_bx, 4);
+        co.bytes(b" lines=");
+        co.hex(lines, 2);
+        co.bytes(b" vga=");
+        co.hex(isvga, 2);
+        co.bytes(b" con=");
+        match con {
+            Some(i) => co.hex(i, 2),
+            None => co.bytes(b"none"),
+        }
+        co.byte(b']');
+    });
+    halt_forever()
+}
+
 /// M-B.24: the start_kernel MID WINDOW — golden defconfig lines
 /// 104-115 (m4096: 109-120; byte-identical across all four goldens):
 /// the `sched_init → rcu_init → init_IRQ → srcu_init → time_init`
@@ -3108,6 +3144,199 @@ fn mb24_start_kernel_window() {
         || cs.max_idle_ns != 1_911_260_446_275_000
     {
         panic_model_boot_window();
+    }
+}
+
+/// M-B.25: the announce pair window — golden L116-117 + L141-142
+/// (design docs/design/boot-mid-window-slice.md §6). L116 is the
+/// vgacon/vt console description (vgacon_startup's display_desc branch
+/// chain over the RUNTIME zeropage screen_info — drivers/video/console/
+/// vgacon.c:184-369 + the vt.c:3904-3907 pr_info), L117 the register_
+/// console enabled line for the console= preferred console (kernel/
+/// printk/printk.c:4219 con_printk + kernel/printk/internal.h:17-21 —
+/// nbcon → no "legacy " prefix, non-boot → no "boot" prefix; the name/
+/// index from the console=ttyS<N> cmdline token), L141-142 the
+/// srcu_bootup_announce pair (kernel/rcu/srcutree.c:2071-2082 — the
+/// hierarchical announce + the derived default srcu_max_nodelay_phase
+/// = clamp(2*USEC_PER_SEC/HZ/SRCU_DEFAULT_RETRY_CHECK_DELAY, 3, 1000),
+/// :616-644). Golden-order position: after the M-B.24 window (L115),
+/// before the Memory: emit (L152).
+fn mb25_console_srcu_announce(zp: usize) {
+    // The screen_info field offsets (include/uapi/linux/screen_info.h
+    // :12-23; screen_info at boot_params offset 0 — bootparam.h:117).
+    const SI_ORIG_VIDEO_MODE: usize = 0x06; // u8
+    const SI_ORIG_VIDEO_COLS: usize = 0x07; // u8
+    const SI_ORIG_VIDEO_EGA_BX: usize = 0x0a; // u16
+    const SI_ORIG_VIDEO_LINES: usize = 0x0e; // u8
+    const SI_ORIG_VIDEO_ISVGA: usize = 0x0f; // u8
+    const VIDEO_TYPE_VLFB: u64 = 0x23; // screen_info.h:36
+    const VIDEO_TYPE_EFI: u64 = 0x70; // screen_info.h:69
+
+    // SAFETY: the zeropage is mapped and readable at zp (the M-B.2
+    // invariant — same accessors as cmdline_has/mb5c).
+    let (mode, cols, ega_bx, lines, isvga) = unsafe {
+        (
+            rd8(zp + SI_ORIG_VIDEO_MODE) as u64,
+            rd8(zp + SI_ORIG_VIDEO_COLS) as u64,
+            rd16(zp + SI_ORIG_VIDEO_EGA_BX) as u64,
+            rd8(zp + SI_ORIG_VIDEO_LINES) as u64,
+            rd8(zp + SI_ORIG_VIDEO_ISVGA) as u64,
+        )
+    };
+
+    // The vgacon_startup branch chain (vgacon.c:188-198 the no_vga
+    // gates, :203-214 the mode gates, :220-322 the description
+    // selection). no_vga here = the dummy_con path — the golden boots
+    // register vgacon (the L116 "Console: colour VGA+ ..." line); a
+    // no_vga selection is a condition drift → fail loud (boundary: the
+    // dummy_con description, the post-branch VGA register probes —
+    // design §6 B-25-1).
+    let no_vga = isvga == VIDEO_TYPE_VLFB
+        || isvga == VIDEO_TYPE_EFI
+        || cols == 0
+        || lines == 0
+        || mode == 0x0D
+        || mode == 0x0E
+        || mode == 0x10
+        || mode == 0x12
+        || mode == 0x6A;
+    if no_vga {
+        panic_model_console_desc(mode, cols, ega_bx, lines, isvga, None);
+    }
+    let mono = mode == 7; // :220 (vga_can_do_color stays false)
+    // The display_desc selection (:226/:248 mono; :259-284 colour; the
+    // :319 *CGA leg is ega_bx == 0x10 color).
+    let desc: &[u8] = if mono {
+        if (ega_bx & 0xff) != 0x10 {
+            b"EGA+" // :232
+        } else {
+            b"*MDA" // :248
+        }
+    } else if (ega_bx & 0xff) != 0x10 {
+        if isvga != 0 {
+            b"VGA+" // :283
+        } else {
+            b"EGA" // :273
+        }
+    } else {
+        b"*CGA" // :319
+    };
+
+    // The console= preferred console (the enabled line prints ONLY for
+    // it — an unmatched registered console like the vt "tty0" prints
+    // nothing; the golden golden bootargs = "console=ttyS0"). Scan the
+    // cmdline for "console=ttyS<idx>" (the M-B.3 cmdline accessor
+    // pattern). An unparseable/foreign console= target is out of the
+    // model (boundary B-25-2: other console drivers, keep_bootcon, the
+    // SPLIT registration legs).
+    let clp = unsafe {
+        rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+    };
+    let mut clbuf = [0u8; COMMAND_LINE_SIZE];
+    let mut clen = 0usize;
+    if clp != 0 {
+        while clen < COMMAND_LINE_SIZE {
+            let c = unsafe { rd8(clp as usize + clen) };
+            if c == 0 {
+                break;
+            }
+            clbuf[clen] = c;
+            clen += 1;
+        }
+    }
+    let cmdline = &clbuf[..clen];
+    // Token-boundary search for "console=ttyS" + the decimal index.
+    const CONS: &[u8] = b"console=ttyS";
+    let mut con_idx: Option<u64> = None;
+    let mut i = 0;
+    while i + CONS.len() <= cmdline.len() {
+        let at_token_start = i == 0 || cmdline[i - 1] == b' ';
+        if at_token_start && &cmdline[i..i + CONS.len()] == CONS {
+            let mut j = i + CONS.len();
+            let mut idx = 0u64;
+            let mut nd = 0;
+            while j < cmdline.len() && cmdline[j].is_ascii_digit() {
+                idx = idx * 10 + (cmdline[j] - b'0') as u64;
+                nd += 1;
+                j += 1;
+            }
+            if nd > 0 && (j == cmdline.len() || cmdline[j] == b' ') {
+                con_idx = Some(idx);
+            }
+            break;
+        }
+        i += 1;
+    }
+    // A foreign console= token (console= with a non-ttyS target) is a
+    // model gap — fail loud rather than emit wrong bytes.
+    if con_idx.is_none() {
+        let mut k = 0;
+        while k < cmdline.len() {
+            if (k == 0 || cmdline[k - 1] == b' ')
+                && cmdline.len() - k >= 8
+                && &cmdline[k..k + 8] == b"console="
+            {
+                panic_model_console_desc(mode, cols, ega_bx, lines, isvga, None);
+            }
+            k += 1;
+        }
+    }
+
+    // The srcu_bootup_announce derivation (srcutree.c:616-644 + :2071-
+    // 2082): phase = clamp(2*USEC_PER_SEC/HZ/RETRY_CHECK_DELAY, LO, HI);
+    // the three "non-default" lines compare against the same defaults
+    // the boot holds (all equal → no emission; the defaults as
+    // constants, the non-default bootargs are the golden's absence).
+    const USEC_PER_SEC: u64 = 1_000_000;
+    const SRCU_RETRY_CHECK_DELAY: u64 = 5; // :616
+    let hz = clocksource::CONFIG_HZ as u64;
+    let adjusted = 2 * USEC_PER_SEC / hz / SRCU_RETRY_CHECK_DELAY; // :635-636
+    // SRCU_UL_CLAMP(adjusted, LO=3, HI=1000) (:624-641).
+    let phase = adjusted.clamp(3, 1000);
+
+    record(|co| {
+        co.bytes(b"Console: ");
+        co.bytes(if mono { b"mono" } else { b"colour" }); // vt.c:3905
+        co.byte(b' ');
+        co.bytes(desc);
+        co.byte(b' ');
+        co.dec_width(cols, 0); // vc_cols (vgacon_init: vga_video_num_columns)
+        co.byte(b'x');
+        co.dec_width(lines, 0);
+    });
+    if let Some(idx) = con_idx {
+        record(|co| {
+            // internal.h:17-21 (nbcon → no "legacy ", not boot) + the
+            // printk.c pr_fmt "printk: " + con->name/index + "enabled".
+            co.bytes(b"printk: console [ttyS");
+            co.dec_width(idx, 0);
+            co.bytes(b"] enabled");
+        });
+    }
+    // srcu_bootup_announce (srcutree.c:2071-2082; the CONFIG_TINY_SRCU
+    // alternative lives in srcutiny.c — the config pins the tree leg).
+    record(|co| co.bytes(b"rcu: Hierarchical SRCU implementation."));
+    record(|co| {
+        co.bytes(b"rcu: \tMax phase no-delay instances is ");
+        co.dec_width(phase, 0);
+        co.byte(b'.');
+    });
+
+    // The boot verification pass (silent on success): the fixed-VM
+    // conditions the golden captures pin (std-vga text mode: not the
+    // mono 7 / not the 16-color list; ega_bx low != 0x10; isVGA set
+    // and not VLFB/EFI; 80x25; console=ttyS0; the phase default) —
+    // drift between the derivation inputs and the frozen goldens fails
+    // loud (the record-vs-pins precedent).
+    if mono
+        || isvga == 0
+        || (ega_bx & 0xff) == 0x10
+        || cols != 80
+        || lines != 25
+        || con_idx != Some(0)
+        || phase != 400
+    {
+        panic_model_console_desc(mode, cols, ega_bx, lines, isvga, con_idx);
     }
 }
 
@@ -3855,6 +4084,13 @@ fn mb5c_memory_accounting(zp: usize) {
         // slices. Flag-gated (this whole region is ferrinux.meminfo);
         // silent on success; the verification pass is fail-loud.
         mb24_start_kernel_window();
+
+        // --- M-B.25: the announce pair window (golden L116-117 +
+        // L141-142 — the vgacon console description, the console=
+        // ttyS0 enabled line, the srcu_bootup_announce pair; design
+        // boot-mid-window-slice.md §6). Golden order: L115 < L116/117
+        // < L141/142 < Memory: L152. Flag-gated; fail-loud sentinels.
+        mb25_console_srcu_announce(zp);
 
         // --- M-B.12d: the flag-boot runtime-free-path exercise
         // (design §3.11.2 d-d): the Q/W sequence over the seeded

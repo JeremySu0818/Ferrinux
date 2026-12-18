@@ -362,8 +362,52 @@ start_of_setup:
  *                               with the CPUID slice
  *   query_apm_bios/query_edd -> not enabled in baseline defconfig
  *                               (CONFIG_X86_APM_BOOT/CONFIG_EDD unset)
- *   set_video                -> headless serial harness; video slice later
  * ===================================================================== */
+
+/* ---- set_video (main.c:174-175; video.c:317-342) — the vid_mode ==
+ * NORMAL_VGA (0xffff, header.S:6 SVGA_MODE_VAL) path. THIS is where the
+ * baseline's zeropage screen_info orig_video_* fields come from on the
+ * QEMU -kernel boot (NOT the loader: QEMU's fw_cfg boot_params blob
+ * leaves them zero; the zeropage we hand the payload is the setup bss
+ * copy per pm.c:88 — exactly the baseline's &boot_params + ds<<4).
+ * Sequence (baseline order):
+ *   store_mode_params() call #1 — video.c:61-96 (adapter global is 0 ==
+ *     ADAPTER_CGA at this point, so the lines leg takes the `? 25 :`
+ *     arm — C video.c:87, reproduced via video_adapter, not hardcoded);
+ *   save_screen() — video.c:109-121: VRAM snapshot into the setup heap
+ *     (heap machinery, M-B.1 deviation: no heap consumers; the saved
+ *     bytes are only written back by restore_screen, whose leg is
+ *     inert here — see the note after call #2);
+ *   probe_cards(0) — video-mode.c:31-48: the only safe card is video_vga
+ *     (video-bios.c:123 unsafe=1; the VESA card's probe enumerates mode
+ *     lists into the heap and writes no console-relevant screen_info
+ *     field — M-B.1 deviation, noted below);
+ *   set_mode(0xffff) — video-mode.c:145-173: NORMAL_VGA -> VIDEO_80x25
+ *     (video.h:40 0x0f00), raw_set_mode matches video_vga mode list entry
+ *     {VIDEO_80x25, 80, 25} (video-vga.c:18) -> vga_set_mode
+ *     (video-vga.c:189-204): vga_set_basic_mode() + force_x=80/force_y=25;
+ *     then hdr.vid_mode = real_mode (0x0f00), and back in set_video
+ *     hdr.vid_mode = mode (0xffff — the post-loop store, reproduced both
+ *     for zeropage-byte fidelity);
+ *   vesa_store_edid() — M-B.1 deviation (EDID block leg; the VESA card is
+ *     never chosen for vid_mode=NORMAL_VGA);
+ *   store_mode_params() call #2 — video.c:340 (adapter==ADAPTER_VGA leg:
+ *     lines = BIOS 0x484+1; force_x/force_y override both);
+ *   do_restore=1 -> restore_screen() — video.c:236+: early-returns on
+ *     !saved.data (the heap snapshot was not taken) — inert on this path.
+ */
+	call	store_mode_params
+	call	vga_probe
+	call	set_basic_mode
+	movw	$80, video_force_x		/* vga_set_mode: mode->x */
+	movw	$25, video_force_y		/* vga_set_mode: mode->y */
+	movw	$0x0f00, zp_boot_params + ZP_HDR_OFF + 0x09 /* set_mode:
+						 * hdr.vid_mode = real_mode
+						 * (VIDEO_80x25, video.h:40;
+						 * vid_mode = hdr+0x09) */
+	movw	$0xffff, zp_boot_params + ZP_HDR_OFF + 0x09 /* set_video
+						 * post-loop store */
+	call	store_mode_params
 
 /* ---- go_to_protected_mode (pm.c:88-118) ---- */
 
@@ -634,6 +678,183 @@ detect_memory_88:
 	ret
 
 /* =====================================================================
+ * store_mode_params (video.c:61-96) — text-mode leg (graphic_mode == 0;
+ * the VESA graphics path is unreachable for vid_mode=NORMAL_VGA). All
+ * BIOS-data-area reads are absolute segment 0 per set_fs(0) (video.c:82).
+ * The three INT 10h queries follow the initregs glovebox discipline
+ * (regs.c:1-24 + bioscall.S: segments re-established after each call —
+ * the baseline bioscall saves/restores DS..GS around every INT).
+ * ===================================================================== */
+store_mode_params:
+	pushw	%bx
+	pushw	%cx
+	pushw	%dx
+
+	/* store_cursor_position (video.c:22-38): ah=03, page bh=0 */
+	bios_zero
+	movb	$0x03, %ah
+	pushw	%ds
+	pushw	%es
+	int	$0x10
+	popw	%es
+	popw	%ds
+	movb	%dl, zp_boot_params + ZP_SCREEN_INFO + 0x00	/* orig_x */
+	movb	%dh, zp_boot_params + ZP_SCREEN_INFO + 0x01	/* orig_y */
+	/* NOCURSOR flag: (ch & 0x20) || ((ch & 0x1f) > (cl & 0x1f)) */
+	testb	$0x20, %ch
+	jnz	.Lsmp_nocursor
+	movzbl	%ch, %eax
+	andl	$0x1f, %eax
+	movzbl	%cl, %ecx
+	andl	$0x1f, %ecx
+	cmpl	%ecx, %eax
+	jbe	.Lsmp_cursor_done
+.Lsmp_nocursor:
+	orb	$0x01, zp_boot_params + ZP_SCREEN_INFO + 0x08 /* VIDEO_
+						 * FLAGS_NOCURSOR :71 */
+.Lsmp_cursor_done:
+
+	/* store_video_mode (video.c:40-53): ah=0f; "not all BIOSes are
+	 * clean with respect to the top bit" (:50 comment) */
+	bios_zero
+	movb	$0x0f, %ah
+	pushw	%ds
+	pushw	%es
+	int	$0x10
+	popw	%es
+	popw	%ds
+	andb	$0x7f, %al
+	movb	%al, zp_boot_params + ZP_SCREEN_INFO + 0x06 /* orig_video_mode */
+	movzbl	%bh, %eax
+	movw	%ax, zp_boot_params + ZP_SCREEN_INFO + 0x04 /* orig_video_page */
+
+	/* set_fs(0) + font size (video.c:82-84): rdfs16(0x485) */
+	xorw	%ax, %ax
+	movw	%ax, %fs
+	movw	%fs:0x485, %ax
+	movw	%ax, zp_boot_params + ZP_SCREEN_INFO + 0x10 /* orig_video_points */
+
+	/* cols (video.c:86,89-90,94): x = rdfs16(0x44a); force_x override;
+	 * u8 truncation on store (screen_info.h:17) */
+	movzwl	%fs:0x44a, %eax
+	movzwl	video_force_x, %ecx
+	testl	%ecx, %ecx
+	jz	.Lsmp_cols
+	movl	%ecx, %eax
+.Lsmp_cols:
+	movb	%al, zp_boot_params + ZP_SCREEN_INFO + 0x07 /* orig_video_cols */
+
+	/* lines (video.c:87,91-92,95): y = (adapter == ADAPTER_CGA) ? 25 :
+	 * rdfs8(0x484)+1 (BIOS stores rows-1); force_y override */
+	cmpb	$0, video_adapter		/* ADAPTER_CGA (video.h:87) */
+	jne	.Lsmp_lines_bios
+	movl	$25, %eax
+	jmp	.Lsmp_lines_force
+.Lsmp_lines_bios:
+	movzbl	%fs:0x484, %eax
+	incl	%eax
+.Lsmp_lines_force:
+	movzwl	video_force_y, %ecx
+	testl	%ecx, %ecx
+	jz	.Lsmp_lines
+	movl	%ecx, %eax
+.Lsmp_lines:
+	movb	%al, zp_boot_params + ZP_SCREEN_INFO + 0x0e /* orig_video_lines */
+
+	popw	%dx
+	popw	%cx
+	popw	%bx
+	ret
+
+/* =====================================================================
+ * vga_probe (video-vga.c:232-279) — the safe-card half of probe_cards(0)
+ * (video-mode.c:31-48). INT 10h AX=1200 BL=10 (EGA/VGA check): the
+ * returned BX is stored verbatim as orig_video_ega_bx (:256); BL
+ * unchanged (0x10) => MDA/CGA/HGC (adapter=CGA). Else INT 10h AX=1A00
+ * (VGA check): AL==0x1a => adapter=VGA + orig_video_isVGA=1 (:261-268);
+ * else adapter=EGA. The heap mode-list legs (video_vga.modes/card_name,
+ * :277-278) are mode-menu scratch with no zeropage effect — M-B.1
+ * deviation, noted at the call site.
+ * ===================================================================== */
+vga_probe:
+	pushw	%bx
+
+	bios_zero
+	movw	$0x1200, %ax
+	movb	$0x10, %bl
+	pushw	%ds
+	pushw	%es
+	int	$0x10
+	popw	%es
+	popw	%ds
+	movw	%bx, zp_boot_params + ZP_SCREEN_INFO + 0x0a /* orig_video_ega_bx */
+	cmpb	$0x10, %bl
+	je	.Lvp_cga
+
+	bios_zero
+	movw	$0x1a00, %ax
+	pushw	%ds
+	pushw	%es
+	int	$0x10
+	popw	%es
+	popw	%ds
+	cmpb	$0x1a, %al
+	jne	.Lvp_ega
+	movb	$2, video_adapter		/* ADAPTER_VGA (video.h:89) */
+	movb	$1, zp_boot_params + ZP_SCREEN_INFO + 0x0f /* isVGA=1 (NOT
+						 * VIDEO_TYPE_* — the bare
+						 * 1 of the real-mode ABI) */
+	jmp	.Lvp_out
+.Lvp_ega:
+	movb	$1, video_adapter		/* ADAPTER_EGA */
+	jmp	.Lvp_out
+.Lvp_cga:
+	movb	$0, video_adapter		/* ADAPTER_CGA */
+.Lvp_out:
+	popw	%bx
+	ret
+
+/* =====================================================================
+ * set_basic_mode (video-vga.c:39-58) — vga_set_mode's first leg for the
+ * VIDEO_80x25 entry (video-vga.c:199-201: `case VIDEO_80x25: break`, the
+ * only executed arm for vid_mode=NORMAL_VGA). Query the current mode
+ * (AX=0F00); anything but text 3/7 is forced to 3; set it (AH=00). The
+ * returned mode is unused on this path (vga_set_mode discards it;
+ * real_mode comes from the mode-list entry). do_restore=1 (:56) only
+ * arms restore_screen, which early-returns on !saved.data (the heap
+ * snapshot leg — deviation note at the call site).
+ * ===================================================================== */
+set_basic_mode:
+	pushw	%bx
+	pushw	%dx
+
+	bios_zero
+	movw	$0x0f00, %ax
+	pushw	%ds
+	pushw	%es
+	int	$0x10
+	popw	%es
+	popw	%ds
+	movb	%al, %dl
+	cmpb	$3, %dl
+	je	.Lsbm_set
+	cmpb	$7, %dl
+	je	.Lsbm_set
+	movb	$3, %dl
+.Lsbm_set:
+	bios_zero
+	movb	%dl, %al
+	pushw	%ds
+	pushw	%es
+	int	$0x10
+	popw	%es
+	popw	%ds
+
+	popw	%dx
+	popw	%bx
+	ret
+
+/* =====================================================================
  * enable_a20 (a20.c:128-163): returns %eax = 0 ok / nonzero failure.
  * Cascade per loop (up to A20_ENABLE_LOOPS):
  *   1. a20_test_short — already enabled?
@@ -880,6 +1101,15 @@ kbc_err:
 e820_count:
 	.fill	2, 1, 0
 heap_end_sym:
+	.fill	2, 1, 0
+	.balign	2
+video_adapter:
+	.fill	1, 1, 0			/* video-mode.c:25 int adapter (0 =
+					 * ADAPTER_CGA initial value) */
+video_force_x:
+	.fill	2, 1, 0			/* video-mode.c:26 (vga_set_mode
+					 * sets 80 before store call #2) */
+video_force_y:
 	.fill	2, 1, 0
 /* __bss_start / __bss_end / _end are provided by the linker script
  * (rust/boot-x86_64/setup.ld), mirroring baseline setup.ld:56-61. */

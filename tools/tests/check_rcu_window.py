@@ -14,11 +14,19 @@ the payload models no timekeeping, every record prints 0.000000):
 
   [1] Both logs contain the window: the consecutive protocol messages
       AFTER the "SLUB:" line and BEFORE the "Memory:" line. The
-      REPLACEMENT window must be exactly 12 lines (all not-yet-emitted
-      golden lines L116-L151 — console enable, VFS, smp bringup, ... —
-      are RECORDED deferrals of later windows; see the design note).
-  [2] The golden window's FIRST 12 lines must match the replacement
-      window BYTE-IDENTICALLY in order, after stripping only the
+      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 16
+      lines: the golden L104-L115 twelve-line mid-window PLUS the
+      M-B.25 pair L116-L117 — "Console: colour ..."/"printk: console
+      [ttyS0] enabled" — PLUS the M-B.25 SRCU pair L141-L142; the
+      remaining golden lines L118-L140/L143-L151 are RECORDED deferrals
+      of later windows — see the design note). The golden-side lines of
+      the sequence are LOCATED BY CONTENT ANCHORS inside the golden
+      window (first 12 after SLUB; then the unique "Console: colour ",
+      "printk: console [", "rcu: Hierarchical SRCU" messages + the
+      line following the SRCU announce) — the anchors select, the
+      comparison stays byte-exact.
+  [2] The replacement window must match the assembled golden sequence
+      BYTE-IDENTICALLY in order, after stripping only the
       "[    0.000000] " timestamp prefix (TAB bytes inside/leading the
       message bodies are significant and compared).
   [3] Cross-side invariants: the window-terminating "Memory:" line and
@@ -35,7 +43,7 @@ import sys
 
 PREFIX_RE = re.compile(r"^\[\s*\d+\.\d+\] ")
 
-WINDOW_LEN = 12
+MID_WINDOW_LEN = 12
 
 
 def read_messages(path):
@@ -98,41 +106,72 @@ def main():
             f"{(mem[0] - slub[0] - 1) if slub and mem and mem[0] > slub[0] else '-'}"
         )
 
-    if all(v is not None for v in bounds.values()) or (
-        bounds["golden"] is not None and bounds["replacement"] is not None
-    ):
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
         g_window = golden[bounds["golden"][0] + 1:bounds["golden"][1]]
         r_window = repl[bounds["replacement"][0] + 1:bounds["replacement"][1]]
 
-        # [1] the replacement window is exactly 12 lines.
-        if len(r_window) != WINDOW_LEN:
-            fails.append(
-                f"[1] replacement window has {len(r_window)} lines, "
-                f"expected {WINDOW_LEN}"
-            )
-        log(f"[1] replacement window: {len(r_window)} line(s) "
-            f"(expected {WINDOW_LEN})")
-        if len(g_window) < WINDOW_LEN:
+        # Assemble the golden's modeled sequence (design §6): the
+        # MID-WINDOW block (first 12) + the two M-B.25 pair lines + the
+        # SRCU announce pair, located by content anchors.
+        mid = g_window[:MID_WINDOW_LEN]
+        if len(g_window) < MID_WINDOW_LEN:
             fails.append(
                 f"[1] golden window has only {len(g_window)} lines before "
-                f"Memory: (expected >= {WINDOW_LEN})"
+                f"Memory: (expected >= {MID_WINDOW_LEN})"
             )
-        log(f"[1] golden window: {len(g_window)} line(s) between SLUB and Memory:")
+        anchors = [
+            (b"Console: colour", 1),
+            (b"printk: console [", 1),
+            (b"rcu: Hierarchical SRCU", 2),
+        ]
+        seq = list(mid)
+        anchor_ok = True
+        for prefix, take in anchors:
+            hits = [i for i, m in enumerate(g_window) if m.startswith(prefix)]
+            if len(hits) != 1:
+                fails.append(
+                    f"[1] golden anchor {prefix!r}: expected exactly 1 hit "
+                    f"in the window, found {len(hits)}"
+                )
+                anchor_ok = False
+                continue
+            i = hits[0]
+            if i < MID_WINDOW_LEN:
+                fails.append(
+                    f"[1] golden anchor {prefix!r} at {i} overlaps the "
+                    f"mid-window block"
+                )
+                anchor_ok = False
+                continue
+            seq.extend(g_window[i:i + take])
+        log(f"[1] golden window: {len(g_window)} line(s); modeled sequence "
+            f"assembled: {len(mid)} + " +
+            " + ".join(str(t) for _, t in anchors) +
+            f" = {len(seq)}" if anchor_ok else "[1] anchor assembly failed")
 
-        # [2] byte-identical first 12.
-        if len(g_window) >= WINDOW_LEN and len(r_window) == WINDOW_LEN:
+        # [1] the replacement window must be exactly the sequence length.
+        if len(r_window) != len(seq):
+            fails.append(
+                f"[1] replacement window has {len(r_window)} lines, "
+                f"expected {len(seq)}"
+            )
+        log(f"[1] replacement window: {len(r_window)} line(s) "
+            f"(expected {len(seq)})")
+
+        # [2] byte-identical, in order.
+        if anchor_ok and len(r_window) == len(seq):
             mism = 0
-            for i in range(WINDOW_LEN):
-                if g_window[i] != r_window[i]:
+            for i in range(len(seq)):
+                if seq[i] != r_window[i]:
                     mism += 1
                     fails.append(
-                        f"[2] window line {i}: golden {g_window[i]!r} != "
+                        f"[2] window line {i}: golden {seq[i]!r} != "
                         f"replacement {r_window[i]!r}"
                     )
                 else:
-                    log(f"[2] line {i:2d}: OK  {g_window[i]!r}")
+                    log(f"[2] line {i:2d}: OK  {seq[i]!r}")
             if mism == 0:
-                log(f"[2] all {WINDOW_LEN} window messages byte-identical "
+                log(f"[2] all {len(seq)} window messages byte-identical "
                     f"(tab bytes included)")
 
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"

@@ -195,3 +195,99 @@ inside the `ferrinux.meminfo` gate immediately after `mb13e_slub_init`
   trigger: the timekeeping slice (golden L118 "clocksource: hpet:" stays
   unemitted until then; the window's checker compares the fixed 12-line
   window only).
+
+## 6. M-B.25 addendum — the announce pair window (golden L116-L117 + L141-L142)
+
+Landed with this design (payload `mb25_console_srcu_announce`, golden
+order: after the §1 twelve-line window, before the Memory: line; the
+checker `check_rcu_window.py` now assembles the golden's MODELLED
+sequence by content anchors — mid-12 + `Console: colour ` + `printk:
+console [` + `rcu: Hierarchical SRCU`(+next) — and byte-compares the
+complete replacement window).
+
+### L116 — "Console: colour VGA+ 80x25"
+
+Print site drivers/tty/vt/vt.c:3904-3907
+`pr_info("Console: %s %s %dx%d\n", vc->vc_can_do_color ? "colour" :
+"mono", display_desc, vc->vc_cols, vc->vc_rows)`; `display_desc` = the
+return of `vgacon_startup()` (drivers/video/console/vgacon.c:184-369):
+- no_vga gates: `isVGA == VIDEO_TYPE_VLFB(0x23) || == VIDEO_TYPE_EFI
+  (0x70)` (:188-190, screen_info.h:36/69), `orig_video_lines == 0 ||
+  orig_video_cols == 0` (:203-205), `orig_video_mode ∈ {0x0D,0x0E,0x10,
+  0x12,0x6A}` (:208-213);
+- `mode == 7` → mono branch (`vga_can_do_color` stays false):
+  `(ega_bx & 0xff) != 0x10` → `"EGA+"` (:232) else `"*MDA"` (:248);
+- else colour (`vga_can_do_color = true`, :257): `(ega_bx&0xff) !=
+  0x10` → `isVGA ? "VGA+" (:283) : "EGA" (:273)`; else `"*CGA"` (:319);
+- `vc_cols/vc_rows` = `vga_video_num_{columns,lines}` = the zeropage's
+  `orig_video_{cols,lines}` (:216-217 + vgacon_init).
+ALL inputs are the RUNTIME zeropage `screen_info` (offsets +0x06 mode,
++0x07 cols, +0x0a ega_bx u16, +0x0e lines, +0x0f isVGA —
+include/uapi/linux/screen_info.h:12-23; boot_params offset 0).
+PROVENANCE (resolved 2026-12-18): the loader does NOT fill these —
+QEMU's fw_cfg boot_params blob leaves the video fields zero, and the
+zeropage handed to the payload is the setup-block bss copy (pm.c:88
+`&boot_params + (ds() << 4)`; ours: setup.S `zp_boot_params`). The
+baseline fills them in its own REAL-MODE setup code — main.c:174-175
+`set_video()` → video.c:317-342: `store_mode_params()` ×2 (INT 10h
+AH=03 cursor/flags, AH=0F mode+page, BIOS-data 0x485 points, 0x44a
+cols, 0x484+1 lines, force_x/force_y legs) + `probe_cards(0)` →
+`vga_probe()` (video-vga.c:232-279: INT 10h AX=1200 BL=10 → ega_bx
+verbatim + adapter select; AX=1A00 AL==0x1a → isVGA=1) +
+`set_mode(NORMAL_VGA→VIDEO_80x25)` → `vga_set_basic_mode()`
+(video-vga.c:39-58: mode query/set 3|7) with force_x=80/force_y=25
+(video-vga.c:199-201). The M-B.25 landing mirrors that path in the
+E-001 setup.S asm domain (`store_mode_params`/`vga_probe`/
+`set_basic_mode` + the vid_mode double store 0x0f00→0xffff); SeaBIOS/
+SeaVGABIOS state on the pinned QEMU 11.1.4 q35 machine then yields the
+golden's runtime values (mode 0x03, 80×25, SeaVGABIOS BX, isVGA 1)
+through the SAME queries the baseline performed — nothing pasted.
+payload READS them and runs the modeled chain, with a boot-verification
+pass pinning the golden-VM conditions (not-mono, isVGA set and not
+VLFB/EFI, ega_bx low ≠ 0x10, 80×25) — drift fails loud.
+M-B.1-era tracked setup deviations CLOSED by this landing:
+`set_video -> video slice later` (superseded). Staying open (documented
+at the call site): `vesa_probe()` mode-list heap enumeration +
+`vesa_store_edid()` (no console-relevant screen_info writes on this
+path — the VESA card is never chosen for vid_mode=NORMAL_VGA; the
+VIDEO_TYPE_VLFB store is in vesa_set_mode, unreachable) and the
+`save_screen()/restore_screen()` VRAM-snapshot legs (setup-heap
+machinery; restore_screen early-returns on !saved.data, video.c:247).
+BOUNDARY B-25-1: the no_vga/dummy_con path,
+the post-branch VGA port probes (:331+, which can still fail out in C)
+and the vc screen-buffer legs — the payload fails loud there; trigger:
+a real-console slice.
+
+### L117 — "printk: console [ttyS0] enabled"
+
+Print site kernel/printk/printk.c:4219 `con_printk(KERN_INFO, newcon,
+"enabled\n")` in register_console's "now registered" tail; the format
+kernel/printk/internal.h:17-21 `pr_fmt("%s%sconsole [%s%d] " fmt)` +
+printk.c pr_fmt `printk: `: CON_NBCON set (6.6+ serial nbcon
+registration) → NO `"legacy "` prefix (golden byte-confirmed); not
+CON_BOOT → no `"boot"` prefix; `con->name` = `"ttyS"`, `con->index` =
+the `console=ttyS<idx>` token index (add_preferred_console → the
+serial8250_console match; the payload scans the cmdline for the token
++ decimal index itself). The line prints ONLY for the console=
+preferred console — vt `tty0` registers UNMATCHED (no enabled line;
+golden byte-confirmed: exactly one "console [" line in the window).
+BOUNDARY B-25-2: foreign `console=` targets (fail loud), keep_bootcon,
+boot-console retirement, SPLIT registration — trigger: the tty/printk
+slices.
+
+### L141-L142 — the srcu_bootup_announce pair
+
+`early_initcall(srcu_bootup_announce)` (kernel/rcu/srcutree.c:2083):
+- :2071 `pr_info("Hierarchical SRCU implementation.\n")` — unconditional
+  in the TREE-SRCU file (the CONFIG_TINY_SRCU alternative announce lives
+  in srcutiny.c; the config pins the tree leg);
+- the three "Non-default ..." lines compare boot defaults against the
+  same constants → no emission (golden-confirmed);
+- :2080 `pr_info("\tMax phase no-delay instances is %lu.\n",
+  srcu_max_nodelay_phase)` with the DERIVED default (srcutree.c:616-644):
+  `ADJUSTED = 2*USEC_PER_SEC/HZ/SRCU_DEFAULT_RETRY_CHECK_DELAY` =
+  2·10⁶/1000/5 = **400**; `SRCU_UL_CLAMP(400, 3, 1000)` = 400 ✓ golden.
+Chronology note: the pair is an early_initcall (~0.4057 in the golden,
+after the not-yet-emitted smpboot lines 138-140); golden-ORDER
+placement is the payload's emission rule (ts=0 policy §4). BOUNDARY
+B-25-3: the initcall stage itself — trigger: the initcalls slice.
