@@ -85,16 +85,24 @@ pub enum Kind {
 }
 
 /// A recorded namespace entry. `raw` borrows the AML image (Buf
-/// payload bytes / Pkg term after the PkgLength; empty otherwise).
+/// payload bytes / Pkg term after the PkgLength / Method body term
+/// list after the flags byte / OperationRegion [space, addr, length]
+/// payload / NamedField's owning Field-block region namestring; empty
+/// otherwise).
 /// `aux`: NamedField bit width in bits for `Kind::Field` entries
-/// (acpi_ps_create_field/NamedField pkg-length-encoded width); 0 for
-/// every other kind.
+/// (acpi_ps_create_field/NamedField pkg-length-encoded width); the
+/// MethodFlags byte (arg count in low 3 bits) for `Kind::Method`; the
+/// OperationRegion AddressRange constant for `Kind::Region`; 0
+/// otherwise. `aux2`: NamedField bit offset (bits) from its region
+/// base for `Kind::Field` entries (sum of preceding NamedField +
+/// ReservedField widths, per the fieldlist walk); 0 otherwise.
 #[derive(Clone, Copy)]
 pub struct NsEntry<'a> {
     pub path_len: usize,
     pub path: [u8; PATH_CAPACITY],
     pub kind: Kind,
     pub aux: u64,
+    pub aux2: u64,
     pub raw: &'a [u8],
 }
 
@@ -140,6 +148,40 @@ impl<'a> NsEntry<'a> {
             _ => None,
         }
     }
+
+    /// Method flags byte (arg count = low 3 bits) + body term-list
+    /// bytes for a Kind::Method entry.
+    pub fn method(&self) -> Option<(u8, &'a [u8])> {
+        match self.kind {
+            Kind::Method => Some((self.aux as u8, self.raw)),
+            _ => None,
+        }
+    }
+
+    /// (space_id, address, length) for a Kind::Region entry recorded
+    /// with the [space, addr const, len const] payload.
+    pub fn region_info(&self) -> Option<(u8, u64, u64)> {
+        match self.kind {
+            Kind::Region => {
+                let space = *self.raw.first()?;
+                let mut j = 1usize;
+                let addr = read_const(self.raw, &mut j).ok()?;
+                let len = read_const(self.raw, &mut j).ok()?;
+                Some((space, addr, len))
+            }
+            _ => None,
+        }
+    }
+
+    /// (region namestring bytes, bit offset from region base, bit
+    /// width) for a NamedField entry (Kind::Field with a recorded
+    /// region name; the Field-block node carries an empty raw).
+    pub fn field_info(&self) -> Option<(&'a [u8], u64, u64)> {
+        match self.kind {
+            Kind::Field if !self.raw.is_empty() => Some((self.raw, self.aux2, self.aux)),
+            _ => None,
+        }
+    }
 }
 
 /// Fixed-capacity flat namespace (payload-safe; no allocator).
@@ -164,6 +206,7 @@ impl<'a> Namespace<'a> {
                 path: [0; PATH_CAPACITY],
                 kind: Kind::Scope,
                 aux: 0,
+                aux2: 0,
                 raw: &[],
             }; NS_CAPACITY],
             count: 0,
@@ -209,7 +252,7 @@ impl<'a> Namespace<'a> {
         n
     }
 
-    fn push(&mut self, path: &[u8], kind: Kind, aux: u64, raw: &'a [u8]) -> AcpiResult<()> {
+    fn push(&mut self, path: &[u8], kind: Kind, aux: u64, aux2: u64, raw: &'a [u8]) -> AcpiResult<()> {
         if self.count >= NS_CAPACITY {
             return Err(AcpiErr::AmlPackageLimit);
         }
@@ -223,6 +266,7 @@ impl<'a> Namespace<'a> {
             path: p,
             kind,
             aux,
+            aux2,
             raw,
         };
         self.count += 1;
@@ -589,7 +633,10 @@ fn join_path(
 /// assumed — QEMU AmlBuilder omits it, ACPICA accepts length-bound).
 /// NamedFields become namespace nodes in ACPICA
 /// (acpi_ps_create_field_named_field); recorded at the enclosing
-/// scope path with the bit-width in `aux`.
+/// scope path with the bit-width in `aux`, the bit offset from the
+/// region base (accumulated NamedField + ReservedField widths, as
+/// ACPICA's BitOffset accumulation) in `aux2`, and the owning Field
+/// block's region namestring bytes in `raw`.
 fn fieldlist<'a>(
     b: &[u8],
     i: &mut usize,
@@ -597,13 +644,17 @@ fn fieldlist<'a>(
     ns: &mut Namespace<'a>,
     path: &[u8; PATH_CAPACITY],
     plen: usize,
+    region_name: &'a [u8],
 ) -> AcpiResult<()> {
+    let mut bit_off = 0u64;
     while *i < end {
         match b[*i] {
             0x00 => {
-                // ReservedField
+                // ReservedField: contributes to the bit offset.
                 *i += 1;
-                let (after, _) = pkg_len_at(b, *i)?;
+                let at = *i;
+                let (after, endw) = pkg_len_at(b, at)?;
+                bit_off += (endw - at) as u64;
                 *i = after;
             }
             0x01 => *i += 3, // AccessField
@@ -638,7 +689,8 @@ fn fieldlist<'a>(
                 }
                 fp[n..n + 4].copy_from_slice(&seg);
                 n += 4;
-                ns.push(&fp[..n], Kind::Field, width, &[])?;
+                ns.push(&fp[..n], Kind::Field, width, bit_off, region_name)?;
+                bit_off += width;
             }
             c => return Err(AcpiErr::AmlBadOpcode(c as u16)),
         }
@@ -705,7 +757,7 @@ fn term<'a>(
         let (segs, nseg, rooted, parents) = name_segments(raw);
         let saved = *plen;
         join_path(path, plen, &segs, nseg, rooted, parents)?;
-        ns.push(&path[..*plen], kind, 0, &[])?;
+        ns.push(&path[..*plen], kind, 0, 0, &[])?;
         match op {
             op::PROCESSOR => {
                 // ProcID Byte, Address Dword, AccessWidth Byte.
@@ -742,9 +794,9 @@ fn term<'a>(
             *i += 1; // MethodFlags (arg count; named ArgList unused by this firmware)
             let saved = *plen;
             join_path(path, plen, &segs, nseg, rooted, parents)?;
-            ns.push(&path[..*plen], Kind::Method, 0, &[])?;
+            ns.push(&path[..*plen], Kind::Method, b[*i - 1] as u64, 0, &b[*i..end])?;
             *plen = saved;
-            *i = end; // body opaque
+            *i = end; // body retained (raw); evaluation is the consumer's job
             Ok(())
         }
         op::NAME => {
@@ -784,14 +836,14 @@ fn term<'a>(
             };
             let saved = *plen;
             join_path(path, plen, &segs, nseg, rooted, parents)?;
-            ns.push(&path[..*plen], kind, 0, val)?;
+            ns.push(&path[..*plen], kind, 0, 0, val)?;
             *plen = saved;
             Ok(())
         }
         op::ALIAS => {
             namestring(b, i)?;
             namestring(b, i)?;
-            ns.push(&path[..*plen], Kind::Alias, 0, &[])?;
+            ns.push(&path[..*plen], Kind::Alias, 0, 0, &[])?;
             Ok(())
         }
         op::EXTERNAL => {
@@ -815,12 +867,19 @@ fn term<'a>(
             if *i >= b.len() {
                 return Err(AcpiErr::AmlTruncated);
             }
+            let payload_at = *i;
             *i += 1; // RegionSpace
-            read_const(b, i)?; // Address
-            read_const(b, i)?; // Length
+            let addr = read_const(b, i)?; // AddressRange (const form)
+            read_const(b, i)?; // RegionLength (const form; kept in raw)
             let saved = *plen;
             join_path(path, plen, &segs, nseg, rooted, parents)?;
-            ns.push(&path[..*plen], Kind::Region, 0, &[])?;
+            ns.push(
+                &path[..*plen],
+                Kind::Region,
+                addr,
+                0,
+                &b[payload_at..*i],
+            )?;
             *plen = saved;
             Ok(())
         }
@@ -852,7 +911,7 @@ fn term<'a>(
                     *i += 1; // FieldFlags
                 }
             }
-            fieldlist(b, i, end, ns, path, *plen)?;
+            fieldlist(b, i, end, ns, path, *plen, raw)?;
             *i = end; // length-bound list; baseline skips to pkg end
             let saved = *plen;
             join_path(path, plen, &segs, nseg, rooted, parents)?;
@@ -860,7 +919,7 @@ fn term<'a>(
             // node (no duplicate entry); only a standalone Field
             // creates its own node.
             if !ns.exists(&path[..*plen]) {
-                ns.push(&path[..*plen], Kind::Field, 0, &[])?;
+                ns.push(&path[..*plen], Kind::Field, 0, 0, &[])?;
             }
             *plen = saved;
             Ok(())

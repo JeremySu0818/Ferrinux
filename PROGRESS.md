@@ -3369,6 +3369,59 @@
      + MADT interrupt-source overrides; re-pin golden stability
      across the four goldens first, the link set may size-gate on
      _PRS/dma resources).**
+     **M-B.38-F (ACPI PCI interrupt-link window) LANDED 2026-12-18**:
+     golden L217-L232 (16 lines, re-pinned: byte-identical across all
+     four goldens; tail anchor "iommu: Default domain type:") emitted
+     by mb38f_interrupt_link_window() after mb37f. THE FIRST UNIT
+     RUNNING FIRMWARE AML: a pinned evaluator subset executes the live
+     DSDT's _STA/_CRS/_DIS programs - LNKA-H IRQs derive from
+     IQCR(PRQx)/IQST(PRQx) method CALLS (AML encodes a call as
+     NameString immediately followed by the arg) whose PRQx operands
+     are 8-bit PCI_Config fields of OperationRegion PCI0.SF8_.PIRQ
+     (LPC 00:1f.0 _ADR 0x001F0000, offset 0x60, E-H behind a 32-bit
+     ReservedField) read through the SAME conf1 port sequence as
+     M-B.37-F (evrgnini device/function=_ADR, bus = root _BBN-or-0
+     checked vs MB36F_ROOT); _DIS executes the real
+     BitOr(PRQx,0x80,PRQx) PIRQRC disable-bit WRITE. GSIA-H: static
+     _CRS ExtIRQ decode (no _STA => 0xF default, bus.c:87-91).
+     Baseline legs mirrored: acpi_bus_get_status default, !present
+     skip, get_current walk = resources::first_link_irq
+     (record-first/validate-whole; mask->lowest bit; ExtIRQ
+     interrupts[0]; blanks pass; none => still prints IRQ 0;
+     malformed => fail loud), UNCONDITIONAL configured-print (result
+     ignored, acpi_strict=0), disabled-line iff !enabled, _DIS eval,
+     bid trailing-_ trim. Region namestring = MultiNamePrefix 2f +
+     SegCount + NameSegs resolved by the acpi_ns_lookup scope-chain
+     walk. Two first-draft bugs caught pre-landing by a HOST
+     EVALUATOR REPLICA with per-Err-site line tracing
+     (acpi-parse/examples/eval38.rs, untracked dev tool) after a TEMP
+     ferrinux.link38dbg stage instrument localized the first smoke
+     failure to LNKA._STA: (a) MultiName SegCount byte not skipped ->
+     region NameSegs misaligned; (b) Return(Buffer) leaked the
+     callee's buffer-slot index past the callee frame death -> empty
+     _CRS. Both fixed + verified on the replica; instruments removed.
+     Crate: acpi-parse NsEntry.method()/region_info()/field_info()
+     retained payloads + resources::first_link_irq + 4 new tests (16
+     total). Checker: [6] replacement tail re-cut at the first link
+     anchor, NEW [7] window (first link line .. before "iommu: Default
+     domain type:") byte-exact vs the replacement tail. Boot matrix x8
+     (image e92c9a79) **20/20 DIFF-PASS**, [7] 16/16 byte-identical on
+     all four VMs (LNK 10,10,11,11,10,10,11,11 from the VM's live
+     PIRQRC registers; GSI 16..23), [6] unaffected; workspace green
+     (75 suites), kernel clippy 8-warning baseline. Classification
+     **PARTIAL MODEL** - window values FUNCTIONAL (live AML subset +
+     live conf1), while the full ACPICA interpreter, ACPI scan/bus
+     lifecycle and pci_link irq-creation/routing (_SRS/_PRS usage,
+     acpi_penalize_smi_irq) remain binding obligations. Design S19.
+     Evidence docs/evidence/mb38f-interrupt-link-20261218/. NEXT:
+     **M-B.39-F = re-pin the next golden window after L232: the
+     "iommu: Default domain type: Translated" + "iommu: DMA domain
+     TLB invalidation policy: lazy mode" pair (L233-L234) plus the
+     stable span that follows (SCSI subsystem initialized, ACPI: bus
+     type USB registered, ...) - derive the producer chain from the
+     frozen tree (drivers/iommu/ default-domain-type + policy
+     selection) and re-pin golden stability across the four goldens
+     before starting.**
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

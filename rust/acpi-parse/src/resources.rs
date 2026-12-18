@@ -183,6 +183,103 @@ pub fn walk_resources(data: &[u8]) -> AcpiResult<ResList> {
     }
 }
 
+/// First active IRQ over a ResourceTemplate buffer — the
+/// `acpi_pci_link_check_current` (drivers/acpi/pci_link.c) consumer of
+/// an `acpi_walk_resources` walk, mirrored: START/END_DEPENDENT and
+/// every other non-IRQ descriptor pass (the callback's AE_OK arms),
+/// blank (count==0 / mask==0) IRQ descriptors pass, the FIRST
+/// descriptor with a non-empty IRQ list wins (AE_CTRL_TERMINATE);
+/// EndTag terminates with 0 (the baseline leaves *irq=0 → the caller
+/// still prints "for IRQ 0"). EndTag must terminate the buffer;
+/// malformed/unknown-length descriptors fail loud.
+pub fn first_link_irq(data: &[u8]) -> AcpiResult<u32> {
+    // The baseline decodes the ENTIRE descriptor list
+    // (acpi_rs_create_resource_list) before acpi_walk_resources runs
+    // the callback, so a malformed buffer fails even when an IRQ
+    // descriptor preceded the defect: record the first IRQ and
+    // terminate only at a valid trailing EndTag.
+    let mut first: Option<u32> = None;
+    let mut i = 0usize;
+    loop {
+        if i >= data.len() {
+            // No EndTag (acpi_walk_resources AE_AML_NO_RESOURCE_END_TAG
+            // family — fail loud here, same posture as walk_resources).
+            return Err(AcpiErr::AmlTruncated);
+        }
+        let b0 = data[i];
+        if b0 & 0x80 == 0 {
+            // Small item: type = b0>>3, data bytes = b0 & 7.
+            let small_type = b0 >> 3;
+            let dlen = (b0 & 7) as usize;
+            if i + 1 + dlen > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            if small_type == 0x0F {
+                // EndTag: stops the walk; must be last.
+                if i + 1 + dlen != data.len() {
+                    return Err(AcpiErr::AmlPackageLimit);
+                }
+                return Ok(first.unwrap_or(0));
+            }
+            if small_type == 0x04 {
+                // Interrupt Mask descriptor (ACPI_RESOURCE_NAME_IRQ):
+                // u16 irq_mask at +1 (+ optional flags). ACPICA's
+                // bitmask conversion fills interrupts[] from bit 0
+                // upward → interrupts[0] = lowest set bit.
+                if dlen < 2 {
+                    return Err(AcpiErr::AmlTruncated);
+                }
+                let mask = le16(data, i + 1)?;
+                if mask != 0 {
+                    first = first.or(Some(mask.trailing_zeros()));
+                }
+                // "Blank _CRS IRQ resource" → AE_OK continue.
+            }
+            // START_DEPENDENT / END_DEPENDENT / small address space /
+            // DMA etc.: default arm → AE_OK continue.
+            i += 1 + dlen;
+        } else {
+            // Large item.
+            if i + 3 > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            let dlen = le16(data, i + 1)? as usize;
+            if i + 3 + dlen > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            if b0 == 0x89 {
+                // Extended IRQ (AML_RESOURCE_EXTENDED_IRQ): the
+                // aml_resource_extended_irq payload is flags(u8),
+                // interrupt_count(u8), then u32×count interrupts
+                // (amlresrc.h:261-269 — no reserved/link byte absent
+                // an optional resource_source, size = 2 + 4n).
+                if dlen < 2 {
+                    return Err(AcpiErr::AmlTruncated);
+                }
+                let count = data[i + 4] as usize;
+                if dlen < 2 + 4 * count {
+                    // count overruns the descriptor: the baseline
+                    // decode posture for this is undefined — fail loud
+                    // rather than read across descriptor boundaries.
+                    return Err(AcpiErr::AmlTruncated);
+                }
+                if count > 0 {
+                    // interrupts[0] — the check_current leg.
+                    first = first.or(Some(le32(data, i + 5)?));
+                }
+                // "Blank _CRS EXT IRQ resource" → AE_OK continue.
+            } else if b0 == 0x82 {
+                // Large EndTag form: stops the walk; must be last.
+                if i + 3 + dlen != data.len() {
+                    return Err(AcpiErr::AmlPackageLimit);
+                }
+                return Ok(first.unwrap_or(0));
+            }
+            i += 3 + dlen;
+        }
+    }
+}
+
 /// Fixed-capacity descriptor list (fail-loud overflow).
 pub struct ResList {
     pub descs: [ResDesc; 16],

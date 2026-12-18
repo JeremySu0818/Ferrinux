@@ -1291,3 +1291,105 @@ capture of the first-draft CF8 encoding bug (devfn<<11 → only slot 0
 answered; isolated with the slot-1 liveness re-probe BEFORE any
 writes had run, which also exonerated the BAR-sizing writes) is the
 unit's fail-loud trail.
+
+## 19. M-B.38-F addendum — the ACPI PCI interrupt-link window (golden L217-L232)
+
+The sixteen `ACPI: PCI: Interrupt link %s configured for IRQ %d`
+lines, byte-identical across all four goldens, produced by
+drivers/acpi/pci_link.c: the scan handler bound to `_HID` "PNP0C0F"
+(link_device_ids) runs `acpi_pci_link_add` per device in namespace
+DFS order (16 devices here: LNKA-LNKH, GSIA-GSIH — DSDT order, which
+is the golden order). Per device acpi_bus_attach first evaluates
+`_STA` (acpi_bus_get_status: AE_NOT_FOUND defaults to
+PRESENT|ENABLED|RUNNING|FUNCTIONING = 0xF, bus.c:87-91; `!present`
+skips the device entirely — no lines). add() then runs
+`acpi_pci_link_get_possible` (_PRS; debug-only output — nothing
+observable, never fails the add), `acpi_pci_link_get_current`
+(`acpi_strict` is 0 at boot so its _STA leg is skipped;
+`acpi_walk_resources(_CRS)` + `acpi_pci_link_check_current` take the
+FIRST non-blank IRQ/ExtIRQ descriptor's `interrupts[0]`), prints the
+"configured for IRQ %d" line UNCONDITIONALLY (the return value is
+ignored — a failed get_current still prints `link->irq.active` = 0),
+prints "Interrupt link %s disabled" iff `!status.enabled`, and ends
+with `acpi_evaluate_object(handle, "_DIS")` — real hardware: for the
+LNK family the _DIS body is `BitOr (PRQx, 0x80, PRQx)`, i.e. the
+PIRQRC[x] config-register disable-bit write. The printed name is
+acpi_device_bid: the NameSeg with trailing '_' trimmed
+(acpi_device_get_busid: `for (i = 3; i > 1; ...)`, e.g. "SF8_"→"SF8"
+but "LNKA" unchanged).
+
+Firmware side (decoded byte-exactly from the fixture DSDTs by the
+acpi-parse crate; verified on every boot's live namespace): each LNK
+link is `Device (LNKx) { Name(_HID, EisaId("PNP0C0F")),
+_STA = Method(0){ Return(IQST(PRQx)) }, _CRS = Method(0){
+Return(IQCR(PRQx)) }, _DIS = Method(0){ BitOr(PRQx,0x80,PRQx) },
+_SRS = Method(1){...}, _PRS = static ExtIRQ{5,10,11} }`; the GSIs
+share `_HID` PNP0C0F with STATIC `_CRS`/`_PRS` ExtIRQ descriptors
+(GSIs 16..23) and NO `_STA` (=0xF default, hence never "disabled").
+PRQx are 8-bit ByteAcc NamedFields of OperationRegion
+`PCI0.SF8_.PIRQ` (PCI_Config, `_ADR` 0x001F0000 → LPC device 00:1f.0,
+offset 0x60, length 0xc — PIRQRC[A:H]; E-H sit behind a 32-bit
+ReservedField at 0x68) declared at `_SB_` scope, so the fields land
+at `_SB_.PRQA..PRQH`. `IQST(v)` = `If(BitAnd(0x80, v)){ Return(9) }
+Return(11)` (bit7 = the disable bit; the golden shows 11 → enabled);
+`IQCR(v)` builds a 11-byte ExtIRQ resource template
+`89 06 00 09 01 [irq u32] 79 00` in a local Buffer PRR0, writes
+`BitAnd(v, 0x0f)` into the CreateDWordField PRRI at byte 5 and
+Returns the buffer. AML calls encode as NameString immediately
+followed by the argument NameSeg (no delimiter) — the fixture bodies
+`a4 49 51 53 54 50 52 51 41` are `Return (IQST (PRQA))`.
+
+Implementation (main.rs, after mb37f_pci_enumeration_window in the
+flag-gated mid-window section): a pinned AML-evaluation subset
+exactly covering these bodies — constants (Zero/One/Byte/Word/DWord/
+QWord/Ones), Arg0, local Name (Buffer/int), CreateDWord/Word/ByteField
+views, Store (incl. NULL target), BitAnd/BitOr (own Target SuperName,
+NULL `00` allowed), If, Return, NameSeg terms resolving to locals
+(buffer/view/int), namespace Method calls (depth ≤ 2, 1-arg) and
+NamedField reads/writes. NamedField access resolves the owning
+OperationRegion with the ACPICA scope-chain name search (current
+scope, then each parent) and mirrors
+`acpi_ev_pci_config_region_setup` (device/function from the parent
+DEVICE's `_ADR`, bus from the root-bridge ancestor `_HID`
+PNP0A03/PNP0A08's `_BBN` — absent = 0, cross-checked against the
+M-B.36-F MB36F_ROOT facts) and `acpi_os_read/write_pci_configuration`
+→ raw_pci_read/write → the SAME conf1 port sequence as M-B.37-F, so
+the IRQ numbers and the _DIS writes are the live VM's own register
+state. Returned Buffers are materialized into the CALLER's frame
+(ACPICA returns the buffer object; the callee's locals die).
+Descriptor decode is `resources::first_link_irq` (acpi-parse):
+record-first + validate-whole (the baseline builds the resource list
+before acpi_walk_resources runs, so a malformed buffer fails even
+when an IRQ appeared earlier), small IRQ mask → lowest set bit,
+ExtIRQ `interrupts[0]`, blanks pass, no IRQ ⇒ 0 (still prints
+"for IRQ 0"), missing/non-trailing EndTag or count overrun ⇒ fail
+loud. Anything outside the pinned program shapes ⇒ sentinel B-38-1
+`FERRINUX-PANIC-MODEL: interrupt-link window out of model`.
+
+Classification: PARTIAL MODEL — the window's values are FUNCTIONAL
+(live AML evaluation + live conf1 traffic through the baseline's own
+addressing chain), while the full ACPICA interpreter, ACPI scan/bus
+lifecycle, link routing (pci_link.c irq creation,
+acpi_penalize_smi_irq) and _SRS/_PRS usage remain obligations.
+
+### Verification
+
+check_rcu_window.py: [6] replacement tail re-cut at the first
+"ACPI: PCI: Interrupt link" anchor; new [7] compares the golden span
+(first link line → before "iommu: Default domain type:") against the
+replacement tail byte-exactly. Boot matrix ×8 → 20/20 DIFF-PASS
+(image sha256 e92c9a79…, record build-record-mb38f.json; logs/ and
+cmp-*.txt in docs/evidence/mb38f-interrupt-link-20261218/); [7] 16
+lines byte-identical on all four VMs, [6] unaffected (still 20).
+Crate side: 4 new acpi-parse tests (bodies retained verbatim, PIRQ
+region + PRQx geometry, GSI _CRS/_PRS first-IRQ across all four
+fixtures, first_link_irq semantics incl. fail-loud legs). Debug
+trail (fail-loud in action): two first-draft bugs — (a) the
+MultiNamePrefix count byte was not skipped before the NameSegs,
+misaligning the PIRQ region name and failing `_STA` first (host-side
+replica of the evaluator with per-Err-site line tracing,
+rust/acpi-parse/examples/eval38.rs, pinpointed it in one iteration);
+(b) `Return(Buffer)` leaked the CALLEE's buffer slot index into the
+caller after the callee frame died, yielding an empty _CRS buffer —
+caught by the same replica printing `len 0`. Both fixed; instrument
+ferrinux.link38dbg removed before landing.

@@ -8,7 +8,7 @@
 
 use acpi_parse::aml::{self, Elem, Kind, Namespace};
 use acpi_parse::fadt::Fadt;
-use acpi_parse::resources::{walk_resources, ResType};
+use acpi_parse::resources::{first_link_irq, walk_resources, ResType};
 use acpi_parse::tables;
 use acpi_parse::{checksum_ok, AcpiErr};
 
@@ -451,4 +451,123 @@ fn string_rev2_form() {
     // rev 1: NUL terminated, no length.
     let s1 = [0x0Du8, b'A', b'C', b'P', b'I', 0];
     assert_eq!(decode_string(&s1, 1), Some(&b"ACPI"[..]));
+}
+
+// ---- M-B.38-F: ACPI PCI interrupt-link window --------------------------
+// The L217-L234 producers (drivers/acpi/pci_link.c acpi_pci_link_add):
+// per link device _HID PNP0C0F the "configured" IRQ is the first
+// interrupt of the evaluated _CRS; the LNK family builds it live from
+// the PIRQRC PCI_Config register via the IQCR( )/IQST( ) methods.
+
+#[test]
+fn link_method_bodies_retained_verbatim() {
+    let ns = parse_size(2048);
+    let (flags, iqst) = ns.find("_SB_.IQST").expect("IQST").method().expect("body");
+    assert_eq!(flags & 7, 1, "IQST takes Arg0");
+    // If(BitAnd(0x80, Arg0, null)) { Return(9) } Return(11)
+    assert_eq!(
+        iqst,
+        &[0xa0u8, 0x09, 0x7b, 0x0a, 0x80, 0x68, 0x00, 0xa4, 0x0a, 0x09, 0xa4, 0x0a, 0x0b][..]
+    );
+    let (flags, iqcr) = ns.find("_SB_.IQCR").expect("IQCR").method().expect("body");
+    assert_eq!(flags & 7, 1, "IQCR takes Arg0");
+    // Name(PRR0, Buffer(){ExtIRQ template w/ placeholder IRQ dword})
+    assert_eq!(&iqcr[..20], &[
+        0x08, b'P', b'R', b'R', b'0', //  Name PRR0
+        0x11, 0x0e, 0x0a, 0x0b, //        Buffer, pkglen 14, size 11
+        0x89, 0x06, 0x00, 0x09, 0x01, 0x00, 0x00, 0x00, 0x00, 0x79, 0x00
+    ][..]);
+    // CreateDWordField(PRR0, 5, PRRI); Store(BitAnd(Arg0, 0x0f, null), PRRI); Return(PRR0)
+    assert_eq!(&iqcr[20..31], &[
+        0x8a, b'P', b'R', b'R', b'0', 0x0a, 0x05, b'P', b'R', b'R', b'I'
+    ][..]);
+    assert_eq!(&iqcr[31..41], &[
+        0x70, 0x7b, 0x68, 0x0a, 0x0f, 0x00, b'P', b'R', b'R', b'I'
+    ][..]);
+    assert_eq!(&iqcr[41..], &[0xa4, b'P', b'R', b'R', b'0'][..]);
+    // Call legs: Return(IQST(PRQx)) / Return(IQCR(PRQx)) — AML calls
+    // are NameString followed directly by the arg NameSeg.
+    let sta = ns.find("_SB_.LNKA._STA").expect("LNKA._STA").method().expect("body").1;
+    assert_eq!(sta, &[0xa4, b'I', b'Q', b'S', b'T', b'P', b'R', b'Q', b'A'][..]);
+    let crs = ns.find("_SB_.LNKA._CRS").expect("LNKA._CRS").method().expect("body").1;
+    assert_eq!(crs, &[0xa4, b'I', b'Q', b'C', b'R', b'P', b'R', b'Q', b'A'][..]);
+    // _DIS: BitOr(PRQA, 0x80, PRQA) — the config-write side effect
+    // acpi_pci_link_add runs (acpi_evaluate_object "_DIS").
+    let dis = ns.find("_SB_.LNKA._DIS").expect("LNKA._DIS").method().expect("body").1;
+    assert_eq!(dis, &[0x7d, b'P', b'R', b'Q', b'A', 0x0a, 0x80, b'P', b'R', b'Q', b'A'][..]);
+    // _SRS: CreateDWordField(Arg0, 5, PRRI); Store(PRRI, PRQA).
+    let srs = ns.find("_SB_.LNKA._SRS").expect("LNKA._SRS").method().expect("body").1;
+    assert_eq!(srs, &[
+        0x8a, 0x68, 0x0a, 0x05, b'P', b'R', b'R', b'I',
+        0x70, b'P', b'R', b'R', b'I', b'P', b'R', b'Q', b'A'
+    ][..]);
+}
+
+#[test]
+fn pirq_region_and_prq_fields() {
+    let ns = parse_size(2048);
+    let reg = ns.find("_SB_.PCI0.SF8_.PIRQ").expect("PIRQ region");
+    assert_eq!(
+        reg.region_info(),
+        Some((2, 0x60, 0xc)),
+        "PCI_Config @ LPC(1f.0) offset 0x60, 12 bytes"
+    );
+    let offs = [0u64, 8, 16, 24, 64, 72, 80, 88]; // ReservedField 32 between D and E
+    for (i, name) in ["PRQA", "PRQB", "PRQC", "PRQD", "PRQE", "PRQF", "PRQG", "PRQH"]
+        .iter()
+        .enumerate()
+    {
+        let p = format!("_SB_.{name}");
+        let (region, off, width) = ns.find(&p).expect("PRQ field").field_info().expect("geometry");
+        assert_eq!(width, 8, "{name} bit width");
+        assert_eq!(off, offs[i], "{name} bit offset");
+        assert_eq!(
+            region,
+            &[0x2fu8, 0x03, b'P', b'C', b'I', b'0', b'S', b'F', b'8', b'_', b'P', b'I', b'R', b'Q'][..],
+            "{name}: MultiName PCI0.SF8_.PIRQ"
+        );
+    }
+}
+
+#[test]
+fn link_crs_and_prs_first_irq() {
+    for m in [256u32, 512, 2048, 4096] {
+        let ns = parse_size(m);
+        // GSI links: static _CRS ExtIRQ buffers — golden L226-L233.
+        for (i, name) in ["GSIA", "GSIB", "GSIC", "GSID", "GSIE", "GSIF", "GSIG", "GSIH"]
+            .iter()
+            .enumerate()
+        {
+            let p = format!("_SB_.{name}._CRS");
+            let irq = first_link_irq(ns.find(&p).expect("GSI _CRS").buf().expect("buf")).expect("walk");
+            assert_eq!(irq, 16 + i as u32, "golden {name} configured IRQ");
+        }
+        // LNK _PRS: the possible set {5,10,11} (debug-only in the
+        // baseline; pins the multi-IRQ descriptor decode).
+        let prs = ns.find("_SB_.LNKA._PRS").expect("_PRS").buf().expect("buf");
+        assert_eq!(first_link_irq(prs).expect("walk"), 5);
+    }
+}
+
+#[test]
+fn first_link_irq_semantics() {
+    // Blank small IRQ (mask 0) passes; the ExtIRQ below is first-set.
+    let b = [0x22u8, 0x00, 0x00, 0x89, 0x06, 0x00, 0x09, 0x01, 20, 0, 0, 0, 0x79, 0x00];
+    assert_eq!(first_link_irq(&b).expect("walk"), 20);
+    // Small IRQ mask 0x0c00 → lowest bit 10 terminates the walk.
+    let b = [0x22u8, 0x00, 0x0c, 0x22, 0x00, 0x03, 0x79, 0x00];
+    assert_eq!(first_link_irq(&b).expect("walk"), 10);
+    // START_DEPENDENT passes; count==0 ExtIRQ blank passes; mask 0x0800 → 11.
+    let b = [
+        0x30u8, 0x01, 0x00, 0x89, 0x06, 0x00, 0x09, 0x00, 0x60, 0, 0, 0, 0x23, 0x00, 0x08, 0x03,
+        0x28, 0x00, 0x79, 0x00,
+    ];
+    assert_eq!(first_link_irq(&b).expect("walk"), 11);
+    // EndTag with no IRQ → 0 (the baseline still prints "for IRQ 0").
+    assert_eq!(first_link_irq(&[0x79u8, 0x00]).expect("walk"), 0);
+    // Fail-loud legs: missing EndTag, EndTag not last, ext-irq count
+    // overrunning the descriptor length.
+    assert!(first_link_irq(&[0x89, 0x06, 0x00, 0x09, 0x01, 1, 0, 0, 0]).is_err());
+    assert!(first_link_irq(&[0x79, 0x00, 0x79, 0x00]).is_err());
+    assert!(first_link_irq(&[0x89, 0x06, 0x00, 0x09, 0x02, 1, 0, 0, 0, 0x79, 0x00]).is_err());
 }

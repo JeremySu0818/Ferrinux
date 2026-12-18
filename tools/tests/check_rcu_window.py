@@ -436,9 +436,10 @@ def main():
     # %04x:%02x:%02x.%d: [%04x:%04x] type") through the line before
     # the first "ACPI: PCI: Interrupt link" (the 20-line L197-L216
     # block, byte-identical across all four goldens); the replacement
-    # side: everything from its first device line to the end (minus
-    # FERRINUX markers) — the same strict current-state invariant as
-    # [4]/[5]. The device lines themselves are FUNCTIONAL (real conf1
+    # side: everything from its first device line through the line
+    # before its first "ACPI: PCI: Interrupt link" (minus FERRINUX
+    # markers) — the same strict current-state invariant as [4]/[5].
+    # The device lines themselves are FUNCTIONAL (real conf1
     # config reads), so the window content varies with the VM's
     # firmware, like [5]'s resource lines.
     if bounds["golden"] is not None and bounds["replacement"] is not None:
@@ -453,8 +454,13 @@ def main():
             )
         else:
             g6_window = golden[g6[0]:g_link[0]]
+            # Replacement tail now ends at the first "ACPI: PCI:
+            # Interrupt link" line (the M-B.38-F window, section [7]).
+            r_link = [i for i, m in enumerate(repl)
+                      if m.startswith(b"ACPI: PCI: Interrupt link")]
+            r6_end = r_link[0] if r_link else len(repl)
             r6_window = [
-                m for m in repl[r6i[0]:] if not m.startswith(b"FERRINUX")
+                m for m in repl[r6i[0]:r6_end] if not m.startswith(b"FERRINUX")
             ]
             if len(r6_window) != len(g6_window):
                 fails.append(
@@ -472,6 +478,53 @@ def main():
                         )
                 if mism6 == 0:
                     log(f"[6] all {len(g6_window)} PCI-enumeration "
+                        f"messages byte-identical")
+
+    # [7] the M-B.38-F ACPI PCI interrupt-link window (design §19):
+    # golden from the first "ACPI: PCI: Interrupt link" line through
+    # the line before "iommu: Default domain type:" (the 16-line
+    # L217-L232 block, byte-identical across all four goldens:
+    # LNKA-H = 10,10,11,11,10,10,11,11 built live from the PIRQRC
+    # PCI_Config registers through the IQCR()/IQST() AML programs,
+    # GSIA-H = 16..23 from the static _CRS ExtIRQ descriptors); the
+    # replacement side: everything from its first interrupt-link line
+    # to the end (minus FERRINUX markers) — the same strict
+    # current-state invariant as [4]/[5]/[6]. The LNK IRQs are
+    # FUNCTIONAL (live conf1 reads of the VM's own routing
+    # registers), like [6]'s device lines.
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        g7 = [i for i, m in enumerate(golden)
+              if m.startswith(b"ACPI: PCI: Interrupt link")]
+        r7i = [i for i, m in enumerate(repl)
+               if m.startswith(b"ACPI: PCI: Interrupt link")]
+        g_iommu = [i for i, m in enumerate(golden)
+                   if m.startswith(b"iommu: Default domain type:")]
+        if not g7 or not r7i or not g_iommu or g_iommu[0] <= g7[0]:
+            fails.append(
+                f"[7] anchors: golden link {g7[:1]}, iommu {g_iommu[:1]}, "
+                f"replacement link {r7i[:1]}"
+            )
+        else:
+            g7_window = golden[g7[0]:g_iommu[0]]
+            r7_window = [
+                m for m in repl[r7i[0]:] if not m.startswith(b"FERRINUX")
+            ]
+            if len(r7_window) != len(g7_window):
+                fails.append(
+                    f"[7] replacement window {len(r7_window)} lines, "
+                    f"golden {len(g7_window)}"
+                )
+            else:
+                mism7 = 0
+                for i in range(len(g7_window)):
+                    if g7_window[i] != r7_window[i]:
+                        mism7 += 1
+                        fails.append(
+                            f"[7] line {i}: golden {g7_window[i]!r} != "
+                            f"replacement {r7_window[i]!r}"
+                        )
+                if mism7 == 0:
+                    log(f"[7] all {len(g7_window)} interrupt-link "
                         f"messages byte-identical")
 
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"
