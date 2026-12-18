@@ -108,17 +108,52 @@
 > f6d-e 20/20 on the tree-identical image 5593f35d…
 > (build-record-f6d-final.json; code-identical earlier build
 > c7e23d72… passed f6d-c 20/20), evidence docs/evidence/
-> f6d-sched-clock-ts-20261219/) LANDED 2026-12-19.** **Next
-> dependency-ready: F.4 — SLUB integration** (the payload SLUB era
-> is the M-B.13e PARTIAL — supplier re-anchor onto the F.3 OBJECT
-> free_area (the D21 alloc-side model retires when its consumers
-> land), Memory:/available figures absorb the real slab consumption
-> toward golden (the `Memory:` producer is page_alloc_init_late
-> mm_init.c:2267, well AFTER kmem_cache_init mm_init.c:2670 — the
-> consumption IS in the golden numbers); then F.7 (interrupts —
-> which gates F.6c: the clockevents/tick era + the
+> f6d-sched-clock-ts-20261219/) LANDED 2026-12-19.** **F.4a-c (the
+> buddy OBJECT alloc core + the RUNTIME pcp free chain + the object
+> alloc-oracle leg: objalloc.rs — the FULL alloc chain over the real
+> page objects (get_page_from_free_area :886, expand :1734,
+> rmqueue_smallest :1921, find_suitable_fallback :2292, rmqueue_steal
+> :2454, try_to_claim FULL+PARTIAL :2324 + straddle/mobility gates,
+> prep_move :2007 + __move_freepages_block :1974 + move_to_free_list
+> :832, the pcp-dispatch :3418 leg, rmqueue_buddy/dispatch/rmqueue/
+> get_page_from_freelist, gfp_migratetype/gfp_zone; the corpus-seed
+> oracle_seed_buddy_block = apply_initial_lists :2663 with the
+> COHERENCE CONVENTION pageblock-map := record mt — EMPIRICALLY
+> observable-neutral on the six non-MOVABLE I-record scenarios);
+> objfree RUNTIME free (free_page = the ___free_pages :5610 entry
+> with the REAL PageBuddy double-free guard + the REAL
+> free_pages_prepare CHECK_AT_PREP reset + the pcp commit/drain B1
+> machine — the object model now OWNS a `pcp: PcpState` — + the
+> order>3 direct path; new BuddyObjError variants rendered
+> exhaustively by the payload sentinel); +16 host cells
+> (buddy_objalloc_tests — unbounded-merge round trip, :3418 halving
+> via the full rmqueue dispatch, direct-path bypass, real-LRU clear,
+> double-free guard); the NEW third alloc-dump leg
+> (buddy_obj_alloc_oracle_dump.rs, 23 scenarios through the OBJECT
+> chain, real intrusive dump order + real marks + real P records):
+> **DIFF-PASS 260 (C == count) AND OBJ-DIFF-PASS 260 (C == OBJECT)**
+> — the count leg stays as the historical triangle witness; buddy
+> 148/148, workspace 616/0, clippy baselines; matrix f4-a 20/20
+> (image 191a5c1b…) + FINAL matrix f4-b 20/20 (image a42decd0…,
+> build-record-f4b.json; flag geometries 4/4/1/1 bounded PIT retries
+> — documented flake class) — evidence docs/evidence/
+> f4-buddy-obj-runtime-20261219/ + f4c-buddy-obj-alloc-oracle-
+> 20261219/) **LANDED 2026-12-19.** **F.4d IN PROGRESS (the
+> runtime-owner FLIP — scripts + 6 new frozen-free host cells
+> prepared: the MB11_ALLOC_MODEL static RETIRES from the payload,
+> every consumer re-anchored onto MB11_OBJ_MODEL; objfree gains the
+> :3000-3009 mt clamp + pub free_frozen_pages + the FULL
+> free_reserved_pages (the __free_frozen_pages :6556 leg) +
+> pfn_in_buddy; keyring dual-bookkeeping collapses; meminfo gate
+> contract MIGRATES (totalram boot-fold identity + nr_free<=totalram
+> + new Σ-listed==stat); slub/vmalloc/shrinker libs + 7 fixtures
+> re-anchored).** **Next dependency-ready: F.4d completion** (apply
+> the scripts, gates incl. buddy/free_frozen cells + slub-init +
+> buddy-alloc oracle re-earns, image + matrix f4-d), then F.7
+> (interrupts — which gates F.6c: the clockevents/tick era + the
 > sched_clock_running clamp layer both need the timer interrupt; a
-> clockevents framework without ticks would be state-only).** The
+> clockevents framework without ticks would be state-only; design
+> notes docs/design/interrupt-subsystem-notes.md).** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).

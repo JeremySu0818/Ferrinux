@@ -70,6 +70,7 @@
 pub mod alloc;
 pub mod free;
 pub mod obj;
+pub mod objalloc;
 pub mod objfree;
 pub mod sparse;
 pub mod store;
@@ -90,7 +91,7 @@ pub use alloc::{
 pub use obj::{
     PageObj, ObjError, LIST_POISON1, LIST_POISON2, NODES_MASK,
     NODES_PGSHIFT, PAGE_FLAGS_CHECK_AT_PREP, PAGE_OBJ_SIZE, PAGE_TYPE_NONE,
-    PGTY_BUDDY, PG_RESERVED, ZONEID_MASK, ZONEID_PGSHIFT, ZONES_MASK,
+    PGTY_BUDDY, PG_LRU, PG_RESERVED, ZONEID_MASK, ZONEID_PGSHIFT, ZONES_MASK,
     ZONES_PGSHIFT,
 };
 

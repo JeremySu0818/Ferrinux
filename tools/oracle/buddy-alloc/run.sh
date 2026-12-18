@@ -24,6 +24,11 @@
 #      the package dir) -> out/rust-dump.txt.
 #   5. Byte-diff the two dumps. Any mismatch = FAIL (exit 1); the raw
 #      dumps + provenance are kept for evidence.
+#   6. (F.4c) cargo test runs the OBJECT-model side over the SAME
+#      corpus (FERRINUX_BUDDYOBJALLOC_DUMP -> out/obj-dump.txt): the
+#      alloc chain over REAL page objects (objalloc) + the runtime
+#      free (objfree F.4b) + the REAL intrusive list walk dump order;
+#      byte-diff vs the oracle (out/obj-diff.txt).
 #
 # Environment:
 #   FERRINUX_REF_LINUX  frozen tree root (default
@@ -91,11 +96,29 @@ echo "== run Rust side =="
       grep -E "^running|^test |test result"
 )
 
+echo "== run Rust side (object model — F.4c) =="
+(
+  cd "$HERE/../../../rust"
+  # Same target-filter discipline (the dump tests share the test name).
+  FERRINUX_BUDDYOBJALLOC_DUMP="$OUT/obj-dump.txt" \
+    cargo test -q -p buddy --test buddy_obj_alloc_oracle_dump 2>&1 |
+      grep -E "^running|^test |test result"
+)
+
 echo "== diff =="
 if diff -u "$OUT/oracle-dump.txt" "$OUT/rust-dump.txt" > "$OUT/diff.txt"; then
   echo "DIFF-PASS: $(wc -l < "$OUT/oracle-dump.txt") dump lines identical"
 else
   echo "DIFF-FAIL: see $OUT/diff.txt"
   head -40 "$OUT/diff.txt"
+  exit 1
+fi
+
+echo "== diff (object model vs oracle — F.4c) =="
+if diff -u "$OUT/oracle-dump.txt" "$OUT/obj-dump.txt" > "$OUT/obj-diff.txt"; then
+  echo "OBJ-DIFF-PASS: $(wc -l < "$OUT/oracle-dump.txt") dump lines identical (C == object model)"
+else
+  echo "OBJ-DIFF-FAIL: see $OUT/obj-diff.txt"
+  head -40 "$OUT/obj-diff.txt"
   exit 1
 fi

@@ -125,14 +125,14 @@ pub const PAGE_ALLOC_COSTLY_ORDER: u32 = 3;
 /// the gfp mobility bits. The ___GFP_MOVABLE / ___GFP_RECLAIMABLE bit
 /// positions (gfp_types.h:30-31 enum — bits 3, 4) are pinned by the
 /// BUILD_BUG_ONs (page_alloc.h:313-317).
-const GFP_MOVABLE_MASK: u32 = 0x18;
-const GFP_MOVABLE_SHIFT: u32 = 3;
+pub(crate) const GFP_MOVABLE_MASK: u32 = 0x18;
+pub(crate) const GFP_MOVABLE_SHIFT: u32 = 3;
 
 /// GFP_ZONEMASK (gfp_types.h:110 — `__GFP_DMA | __GFP_HIGHMEM |
 /// __GFP_DMA32 | __GFP_MOVABLE` = BIT(0)|BIT(1)|BIT(2)|BIT(3) = 0xF).
 /// gfp_zone (gfp.h:134-143) indexes the GFP_ZONE_TABLE (:106-115) by
 /// `gfp & GFP_ZONEMASK`.
-const GFP_ZONEMASK: u32 = 0xF;
+pub(crate) const GFP_ZONEMASK: u32 = 0xF;
 
 // ---------------------------------------------------------------------------
 // M-B.12b constants — the runtime free path (the pcp pageset).
@@ -150,7 +150,7 @@ const NR_LOWORDER_PCP_LISTS: usize =
 /// NR_PCP_LISTS (mmzone.h:829 — `NR_LOWORDER_PCP_LISTS + NR_PCP_THP`
 /// = 12 + 0 = 12). The THP lists (:824-826 — the pmd-order slots) are
 /// dead (THP unset).
-const NR_PCP_LISTS: usize = NR_LOWORDER_PCP_LISTS + NR_PCP_THP;
+pub(crate) const NR_PCP_LISTS: usize = NR_LOWORDER_PCP_LISTS + NR_PCP_THP;
 
 /// PCPF_PREV_FREE_HIGH_ORDER (mmzone.h:843 — BIT(0)) +
 /// PCPF_FREE_HIGH_BATCH (:844 — BIT(1)) — the pcp flags (u8, protected
@@ -163,14 +163,14 @@ const NR_PCP_LISTS: usize = NR_LOWORDER_PCP_LISTS + NR_PCP_THP;
 /// throughout the slice (the `!FREE_HIGH_BATCH ||` condition
 /// short-circuits TRUE — recorded; the cache-info setup is out of
 /// slice — no CPU-topology unit yet).
-const PCPF_PREV_FREE_HIGH_ORDER: u8 = 0b1;
-const PCPF_FREE_HIGH_BATCH: u8 = 0b10;
+pub(crate) const PCPF_PREV_FREE_HIGH_ORDER: u8 = 0b1;
+pub(crate) const PCPF_FREE_HIGH_BATCH: u8 = 0b10;
 
 /// CONFIG_PCP_BATCH_SCALE_MAX (the reference config
 /// defconfig-20261217T021654Z/.config — `=5`; mm/Kconfig:710). The
 /// slice configuration pin (the shift in the free_high to_free bound +
 /// the free_count threshold — :2902/:2911).
-const PCP_BATCH_SCALE_MAX: usize = 5;
+pub(crate) const PCP_BATCH_SCALE_MAX: usize = 5;
 
 /// PCP_LIST_CAP — the model's per-pcp-list capacity. The structural
 /// bound under the boot pageset (the D19 free-side pass-through —
@@ -184,7 +184,7 @@ const PCP_BATCH_SCALE_MAX: usize = 5;
 /// pageset-tuning trigger (sysctl/pcp_batch_init scaling — a future
 /// unit makes pageset tuning observable) recorded: the model grows
 /// then (the harness's lists are real kernel lists — unbounded).
-const PCP_LIST_CAP: usize = 1;
+pub(crate) const PCP_LIST_CAP: usize = 1;
 
 /// The boot pageset values (page_alloc.c:6080-6082 BOOT_PAGESET_HIGH
 /// 0 / BOOT_PAGESET_BATCH 1 + per_cpu_pages_init :6332-6352 — the
@@ -192,8 +192,8 @@ const PCP_LIST_CAP: usize = 1;
 /// harness_pcp_init). The D19/D21 pass-through: high_min = high_max =
 /// 0 → nr_pcp_high's clamp([0,0]) = 0 → the `!high` early return;
 /// batch = 1 → nr_pcp_free's `high < batch` branch returns 1.
-const BOOT_PAGESET_HIGH: usize = 0;
-const BOOT_PAGESET_BATCH: usize = 1;
+pub(crate) const BOOT_PAGESET_HIGH: usize = 0;
+pub(crate) const BOOT_PAGESET_BATCH: usize = 1;
 
 // ---------------------------------------------------------------------------
 // Errors (fail-loud — D16/D21).
@@ -252,7 +252,7 @@ pub enum AllocError {
 /// `[MIGRATE_RECLAIMABLE] = { MIGRATE_UNMOVABLE, MIGRATE_MOVABLE }`.
 /// Indexed [start_mt][0..MIGRATE_PCPTYPES-1] (the PCPTYPES-1 = 2
 /// fallbacks per PCP type).
-const FALLBACKS: [[u8; MIGRATE_PCPTYPES as usize - 1]; MIGRATE_PCPTYPES as usize] = [
+pub(crate) const FALLBACKS: [[u8; MIGRATE_PCPTYPES as usize - 1]; MIGRATE_PCPTYPES as usize] = [
     // UNMOVABLE -> { RECLAIMABLE, MOVABLE }
     [MIGRATE_RECLAIMABLE, MIGRATE_MOVABLE],
     // MOVABLE -> { RECLAIMABLE, UNMOVABLE }

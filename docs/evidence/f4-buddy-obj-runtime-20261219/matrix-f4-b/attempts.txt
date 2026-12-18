@@ -1,0 +1,8 @@
+reg256 attempts=1 final=reached-model
+flag256 attempts=4 final=reached-model
+reg512 attempts=1 final=reached-model
+flag512 attempts=4 final=reached-model
+reg2048 attempts=1 final=reached-model
+flag2048 attempts=1 final=reached-model
+reg4096 attempts=1 final=reached-model
+flag4096 attempts=1 final=reached-model

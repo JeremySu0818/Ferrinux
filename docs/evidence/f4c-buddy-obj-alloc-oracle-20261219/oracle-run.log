@@ -1,0 +1,124 @@
+== toolchain ==
+gcc (GCC) 16.2.1 20260810
+cargo 1.99.1 (5f94df478 2026-08-27)
+reference tree: /home/jeremy/ferrinux-ref/linux
+d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5
+== generate oracle fragments ==
+generated /tmp/opencode/f4c-evidence-run2/oracle_generated.c: 98 fragments (54 free + 35 alloc)
+  totalram_pages_add: include/linux/mm.h:70-73 sha256=e87e052f9b979ae7
+  populated_zone: include/linux/mmzone.h:1711-1714 sha256=e638db8fd6c78236
+  zone_to_nid: include/linux/mmzone.h:1717-1720 sha256=a49558011e506359
+  valid_section: include/linux/mmzone.h:2132-2135 sha256=31f39637d5d5bb92
+  early_section: include/linux/mmzone.h:2137-2140 sha256=5898a88a790c7b2b
+  first_valid_pfn: include/linux/mmzone.h:2295-2317 sha256=a2198c5297389314
+  next_valid_pfn: include/linux/mmzone.h:2319-2337 sha256=8b5e35d9c7154aa0
+  migratetype_is_mergeable: include/linux/mmzone.h:175-178 sha256=aaa73c8961c35969
+  memblock_get_region_node: include/linux/memblock.h:371-374 sha256=638fc7fdb0ed1fc4
+  buddy_order: mm/page_alloc.h:111-115 sha256=6d05ea21d7b4a12a
+  page_is_buddy: mm/page_alloc.h:143-162 sha256=9e2ce58a7ff20ecf
+  __find_buddy_pfn: mm/page_alloc.h:181-185 sha256=e84a1a5c6c113bf6
+  find_buddy_page_pfn: mm/page_alloc.h:201-214 sha256=e366e274c5a4f402
+  get_pageblock_bitmap: mm/page_alloc.c:335-343 sha256=6c841528b0007718
+  pfn_to_bitidx: mm/page_alloc.c:345-353 sha256=85c67c92f45848e7
+  get_pfnblock_bitmap_bitidx: mm/page_alloc.c:360-379 sha256=411dd8507a328633
+  __get_pfnblock_flags_mask: mm/page_alloc.c:391-407 sha256=03e6a98047b3b85a
+  get_pfnblock_migratetype: mm/page_alloc.c:441-454 sha256=8a777bf114c6ac16
+  __set_pfnblock_flags_mask: mm/page_alloc.c:464-479 sha256=f1197afd9b302491
+  set_pageblock_migratetype: mm/page_alloc.c:526-546 sha256=4e162f7624f00d39
+  init_pageblock_migratetype: mm/page_alloc.c:548-572 sha256=3423bf52f8801ba1
+  task_capc: mm/page_alloc.c:734-742 sha256=4a0db638c6b14966
+  compaction_capture: mm/page_alloc.c:744-773 sha256=9420514593b37b8a
+  account_freepages: mm/page_alloc.c:789-804 sha256=5ba39cec136584a8
+  set_buddy_order: mm/page_alloc.c:727-731 sha256=f740b78bd411703c
+  __add_to_free_list: mm/page_alloc.c:807-826 sha256=01db0bff6503078f
+  __del_page_from_free_list: mm/page_alloc.c:857-877 sha256=3e1af44c1668b074
+  change_pageblock_range: mm/page_alloc.c:918-927 sha256=ee987ff21260089d
+  buddy_merge_likely: mm/page_alloc.c:901-916 sha256=b458be701db3aa73
+  __free_one_page: mm/page_alloc.c:953-1041 sha256=d169271dff6989be
+  split_large_buddy: mm/page_alloc.c:1537-1558 sha256=a882cdcc3462b67e
+  add_page_to_zone_llist: mm/page_alloc.c:1560-1567 sha256=c9404f19a713e381
+  free_one_page: mm/page_alloc.c:1569-1605 sha256=6ec5937764d0aafd
+  __free_pages_ok: mm/page_alloc.c:1607-1615 sha256=17e3ef76b919f821
+  __free_pages_core: mm/page_alloc.c:1617-1666 sha256=e9753a7c73244534
+  should_skip_region: mm/memblock.c:1207-1246 sha256=30cf2abe497dfeaf
+  __next_mem_range: mm/memblock.c:1274-1346 sha256=f1a7bc7b68d33b61
+  __next_mem_pfn_range: mm/memblock.c:1446-1474 sha256=d0a5347ee2c8a382
+  memblock_start_of_DRAM: mm/memblock.c:1966-1969 sha256=eef4a89eed2df466
+  zone_init_free_lists: mm/mm_init.c:1357-1371 sha256=3e32a329786d1fb4
+  init_currently_empty_zone: mm/mm_init.c:1373-1393 sha256=68f4758f80adf683
+  init_unavailable_range: mm/mm_init.c:820-836 sha256=de9b06a9498b181a
+  memmap_init_range: mm/mm_init.c:847-913 sha256=de8036a6a656cb22
+  memmap_init_zone_range: mm/mm_init.c:915-938 sha256=30700020134f416e
+  memmap_init: mm/mm_init.c:940-975 sha256=038a0d665d881ebc
+  memblock_free_pages: mm/mm_init.c:2409-2426 sha256=c8fac279a7011417
+  free_unused_memmap: mm/memblock.c:2280-2327 sha256=c7460eabfab7b426
+  __free_pages_memory: mm/memblock.c:2329-2353 sha256=0736854f5667af1a
+  __free_memory_core: mm/memblock.c:2355-2370 sha256=92ee970222740d62
+  reset_node_managed_pages: mm/memblock.c:2470-2476 sha256=7250a853651b6583
+  free_low_memory_core_early: mm/memblock.c:2446-2466 sha256=044b03b6fa1416bd
+  reset_all_zones_managed_pages: mm/memblock.c:2478-2489 sha256=2fbca2c57f8daf19
+  memblock_free_all: mm/memblock.c:2494-2504 sha256=93d8e5921ac7506c
+  arch_zone_limits_init: arch/x86/mm/init.c:999-1011 sha256=39cc780688ab775b
+  zone_end_pfn: include/linux/mmzone.h:1222-1225 sha256=88b5719d1aed0c25
+  wmark_pages: include/linux/mmzone.h:1182-1186 sha256=f7b5d678738eebe4
+  high_wmark_pages: include/linux/mmzone.h:1198-1201 sha256=b00f313b006037bb
+  zone_spans_pfn: include/linux/mmzone.h:1227-1230 sha256=89e9e92b289a9182
+  free_area_empty: mm/page_alloc.h:301-304 sha256=721493513504b615
+  gfp_migratetype: mm/page_alloc.h:310-324 sha256=928023a2b83bd0c6
+  gfp_zone: include/linux/gfp.h:134-143 sha256=6576b3e093cbd8d5
+  order_to_pindex: mm/page_alloc.c:655-665 sha256=2a5145b01999380d
+  pcp_allowed_order: mm/page_alloc.c:679-688 sha256=51c4123bf9823896
+  move_to_free_list: mm/page_alloc.c:833-855 sha256=07731f7130d1eec5
+  del_page_from_free_list: mm/page_alloc.c:879-884 sha256=6c02cd057a0befc1
+  get_page_from_free_area: mm/page_alloc.c:886-891 sha256=3b32939e1533ffb6
+  expand: mm/page_alloc.c:1734-1760 sha256=4b7739cff9b3fa87
+  page_del_and_expand: mm/page_alloc.c:1762-1771 sha256=7c72e95f91aa1ec4
+  __rmqueue_smallest: mm/page_alloc.c:1920-1944 sha256=ffedb1618093ab2f
+  __move_freepages_block: mm/page_alloc.c:1974-2005 sha256=85f49da6c819d45c
+  prep_move_freepages_block: mm/page_alloc.c:2007-2055 sha256=2ac0bd394597d8e5
+  move_freepages_block: mm/page_alloc.c:2057-2071 sha256=bd29f73aaaae99eb
+  boost_watermark: mm/page_alloc.c:2195-2237 sha256=0990a1ef24925a7d
+  should_try_claim_block: mm/page_alloc.c:2244-2284 sha256=d49b4c2d3ce84562
+  find_suitable_fallback: mm/page_alloc.c:2292-2315 sha256=62c1e244493918f2
+  try_to_claim_block: mm/page_alloc.c:2324-2389 sha256=b5bcad25dd3a64f8
+  __rmqueue_claim: mm/page_alloc.c:2399-2448 sha256=3dd7ec390f3770a2
+  __rmqueue_steal: mm/page_alloc.c:2454-2479 sha256=0e5a03025a64ae7a
+  __rmqueue: mm/page_alloc.c:2492-2555 sha256=e7f0b77d1bd181eb
+  rmqueue_bulk: mm/page_alloc.c:2562-2597 sha256=d95b2e282bdef15b
+  rmqueue_buddy: mm/page_alloc.c:3247-3301 sha256=30ca7e7e11431977
+  nr_pcp_alloc: mm/page_alloc.c:3303-3351 sha256=d62823f1db04e311
+  __rmqueue_pcplist: mm/page_alloc.c:3354-3397 sha256=3d9ae924872dea50
+  rmqueue_pcplist: mm/page_alloc.c:3400-3427 sha256=3da8e808964adc60
+  rmqueue: mm/page_alloc.c:3440-3469 sha256=33592cc5714d4c68
+  __zone_watermark_unusable_free: mm/page_alloc.c:3600-3619 sha256=52486580e2340090
+  __zone_watermark_ok: mm/page_alloc.c:3627-3703 sha256=31504a75a2aab7f0
+  zone_watermark_ok: mm/page_alloc.c:3705-3710 sha256=62faaa1ac129cf6a
+  zone_watermark_fast: mm/page_alloc.c:3712-3755 sha256=64e938133b0a7ecc
+  put_page_testzero: include/linux/mm.h:1848-1852 sha256=9b59fe6c32ca319f
+  set_page_refcounted: mm/internal.h:691-696 sha256=d550aae093495d7a
+  pindex_to_order: mm/page_alloc.c:667-677 sha256=0c3cb71cd8a6c920
+  nr_pcp_high: mm/page_alloc.c:2816-2862 sha256=6e97554e4c06dd46
+  nr_pcp_free: mm/page_alloc.c:2791-2814 sha256=927d00755a8e019f
+  free_pcppages_bulk: mm/page_alloc.c:1486-1534 sha256=72ee109285383488
+  free_frozen_page_commit: mm/page_alloc.c:2871-2971 sha256=444085aeb785a380
+  __free_frozen_pages: mm/page_alloc.c:2976-3022 sha256=1528adcbc2d880a3
+  ___free_pages: mm/page_alloc.c:5610-5633 sha256=2fa8f8632ab6742b
+occurrence selections (anchor matched >1 line):
+  zone_to_nid: 2 hits, selected #0
+  memblock_get_region_node: 2 hits, selected #0
+  task_capc: 2 hits, selected #0
+  compaction_capture: 2 hits, selected #0
+  __free_pages_ok: 2 hits, selected #1
+== compile (frozen fragments + harness) ==
+== run oracle ==
+buddy-alloc oracle: 23 scenarios -> /tmp/opencode/f4c-evidence-run2/oracle-dump.txt
+== run Rust side ==
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+== run Rust side (object model — F.4c) ==
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+== diff ==
+DIFF-PASS: 260 dump lines identical
+== diff (object model vs oracle — F.4c) ==
+OBJ-DIFF-PASS: 260 dump lines identical (C == object model)

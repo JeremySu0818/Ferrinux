@@ -1521,6 +1521,42 @@ fn panic_model_buddy_obj_fail(
                 co.dec_width(leg as u64, 0);
                 co.bytes(b"\n");
             }
+            // The oracle-corpus entry guards (F.4a seeding/X-marks —
+            // their ONLY producers are test-only calls, unreachable on
+            // the payload path; rendered for exhaustiveness honesty).
+            buddy::BuddyObjError::MarkOnBuddy { pfn } => {
+                co.bytes(b"mark-on-buddy pfn 0x");
+                co.hex(pfn, 16);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::MarkLruDup { pfn } => {
+                co.bytes(b"mark-lru-dup pfn 0x");
+                co.hex(pfn, 16);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::MarkOnReserved { pfn } => {
+                co.bytes(b"mark-on-reserved pfn 0x");
+                co.hex(pfn, 16);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::SeedListed { pfn } => {
+                co.bytes(b"seed-listed pfn 0x");
+                co.hex(pfn, 16);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::SeedReserved { pfn } => {
+                co.bytes(b"seed-reserved pfn 0x");
+                co.hex(pfn, 16);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::FreeOnFreePage { pfn } => {
+                co.bytes(b"free-on-free-page pfn 0x");
+                co.hex(pfn, 16);
+                co.bytes(b"\n");
+            }
+            buddy::BuddyObjError::PcpOverflow => {
+                co.bytes(b"pcp-overflow\n");
+            }
             buddy::BuddyObjError::OrderRange { order } => {
                 co.bytes(b"order-range ");
                 co.dec_width(order as u64, 0);
