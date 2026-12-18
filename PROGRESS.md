@@ -2804,11 +2804,22 @@
     sides; the reserved-ZERO_ENTRY false-success quirk + the
     cmpxchg-to-NULL erase asymmetry + the nomem-refill + the
     TRACK_FREE mark leg pinned; 4 hand-derived host tests; xarray
-    41 tests, clippy-0, no_std clean. NEXT: M-B.18f.4b/c (the vbq
-    loop body in the payload: the INIT_WORK/work_struct shape + the
-    vmap_init per-cpu loop :5542-5551 + the boot consumer), the
-    M-B.17c payload spinlock consumer, the vmap-node shrinker
-    unit.
+    41 tests, clippy-0, no_std clean.
+    **M-B.18f.4b/c (the vbq loop body) LANDED 2026-12-18
+    (11ba724)**: new primitive crates rust/list (ListHead/
+    INIT_LIST_HEAD) + rust/workqueue (Work/INIT_WORK — WORK_DATA_INIT
+    = 0xFFFFFE00000); spinlock spin_lock_init; xarray xa_init spin
+    leg; the vmalloc layout types embed the real primitives; payload
+    mb18f4_vbq_init (five stores/cpu over the embed chunk + the boot
+    verification pass; the delayed_vfree_work panic-model POINTER —
+    handler boundary = the vfree unit). Boot matrix x8 DIFF-PASS
+    (image d7358ccf — reg x4 strict + flag x4 meminfo/zonemap), 7
+    new host tests, workspace 68 suites, clippy-0, no_std clean.
+    Evidence docs/evidence/mb18f4-vbq-loop-20261218/. NEXT: the
+    M-B.17c payload spinlock consumer (the qnodes slowpath consumer
+    — f.4's remaining leg), the vmap-node shrinker unit
+    (vmalloc.c:5580-5588), then the vfree/delayed_vfree_work body
+    unit (unblocks the boundary recorded in 18f.4c).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
