@@ -18,8 +18,9 @@
 //! pageblock map.
 
 use buddy::{
-    zone_spans, BuddyObjModel, PageArena, PageObj, MIGRATE_TYPES,
-    NR_PAGE_ORDERS, PAGEBLOCK_NR_PAGES, MAX_NR_ZONES, ZONE_MOVABLE,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable,
+    MIGRATE_TYPES, NR_PAGE_ORDERS, NR_SECTION_ROOTS, PAGEBLOCK_NR_PAGES,
+    PAGES_PER_SECTION, MAX_NR_ZONES, SECTION_MAP_SIZE, ZONE_MOVABLE,
 };
 use memblock::RegionList;
 use std::env;
@@ -27,13 +28,56 @@ use std::fs;
 
 /// sparsemem.h:28 (SECTION_SIZE_BITS 27) -> PFN_SECTION_SHIFT 15;
 /// mmzone.h:1962 PAGES_PER_SECTION.
-const PAGES_PER_SECTION: u64 = 1 << 15;
 /// page_alloc.c:246-261 zone_names (the reference-config members).
 const ZONE_NAMES: [&str; MAX_NR_ZONES] = ["DMA", "DMA32", "Normal", "Movable"];
 
-/// Synthetic stable zone-base / arena-base identity addresses.
-const ARENA_BASE: u64 = 0x2000_0000_0000;
+/// Synthetic stable zone-base identity address (list heads are
+/// address-compared, never dereferenced; the F.3c arena blocks are
+/// REAL — the fixture below runs the sparse walks over leaked heap).
 const ZONE_BASE: u64 = 0x3000_0000_0000;
+const PMD_ALIGN: u64 = 2 << 20;
+
+/// The F.3c sparse fixture (same shape as buddy_obj_tests — the
+/// legs stay INDEPENDENT witnesses by deliberate duplication): the
+/// real `memblocks_present` + `sparse_init` walks over a leaked
+/// zeroed backing (root table + usemaps + one PMD memmap block per
+/// present section — real identity addresses).
+fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
+    let max_pfn = memory
+        .iter()
+        .map(|r| (r.base + r.size) >> 12)
+        .max()
+        .unwrap_or(0);
+    let nsec = max_pfn.div_ceil(PAGES_PER_SECTION).max(1);
+    let need = NR_SECTION_ROOTS * 8
+        + (nsec as usize + 4) * SECTION_MAP_SIZE as usize
+        + (nsec as usize) * 64
+        + 65536;
+    let mut backing = vec![0u64; need.div_ceil(8) + PMD_ALIGN as usize / 8];
+    let raw = backing.as_mut_ptr() as u64;
+    let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
+    std::mem::forget(backing);
+    // SAFETY (test): leaked buffer, sized `need + 2 MiB` (base ≤
+    // raw + 2 MiB); the roots slice and the bump cursor regions are
+    // disjoint; base is 2 MiB-aligned.
+    let roots = unsafe {
+        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
+    };
+    let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
+    let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
+    let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
+        cursor = (cursor + align - 1) & !(align - 1);
+        let a = cursor;
+        cursor += size;
+        a
+    };
+    let mut table = SectionTable::new(roots, memmaps);
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
+    table.sparse_init(memory, &mut alloc).expect("sparse_init");
+    table
+}
 
 #[derive(Default)]
 struct Scenario {
@@ -124,21 +168,16 @@ fn run_scenario(sc: &Scenario) -> String {
 
     let spans = zone_spans(&memory, max_low);
     let model_end = (max_pfn + PAGES_PER_SECTION - 1) & !(PAGES_PER_SECTION - 1);
-    let mut pages = vec![PageObj::default(); model_end as usize];
     let mobility_disabled =
         spans.zone_present.iter().sum::<u64>() < 512 * MIGRATE_TYPES as u64;
-    let arena = PageArena {
-        base_pfn: 0,
-        base_addr: ARENA_BASE,
-        pages: pages.as_mut_slice(),
-    };
+    let arena = PageArena::new(sparse_backing(&memory));
     let mut model =
         BuddyObjModel::new(ZONE_BASE, arena, &spans, mobility_disabled);
     model
         .memmap_init(&memory, max_pfn)
         .unwrap_or_else(|e| panic!("{}: memmap_init: {e:?}", sc.name));
     model
-        .memmap_init_reserved_pages(&memory, &reserved, max_pfn)
+        .memmap_init_reserved_pages(&reserved, max_pfn)
         .unwrap_or_else(|e| panic!("{}: reserved: {e:?}", sc.name));
     let total = model
         .memblock_free_all(&memory, &reserved, max_low)

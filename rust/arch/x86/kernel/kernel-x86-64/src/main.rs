@@ -561,21 +561,34 @@ static mut MB11_ALLOC_MODEL:
     buddy::BuddyAllocModel<{ buddy::ALLOC_LIST_CAP }> =
         buddy::BuddyAllocModel::new_zero();
 
-// F.3b static: the buddy OBJECT model over the memblock-backed memmap
-// arena (the LIVE struct-page state — the memmap_init walk at the
-// sparse_init site + memblock_free_all at the mb11 site; the F.3d
-// consumers read the counters). MaybeUninit (no const constructor:
-// the arena &'static mut slice exists only at runtime) + the in-place
-// `init_in_place` build (the ~7.6 KiB value exceeds the boot-stack
-// temporary budget). The arena BACKING is memblock-RESERVED memory
-// (its MB5C_RESERVED entry is never excised in the boot slice —
-// memblock_free_all skips reserved regions), so the 'static arena
-// references held here satisfy the PageArena caller-pinned-stability
-// contract; the static is never dropped (the arena identity addresses
-// embedded in the list links stay valid for the boot slice).
+// F.3b/F.3c static: the buddy OBJECT model over the SPARSEMEM
+// section-backed memmap (the LIVE struct-page state — the sparse
+// walks + memmap_init at the sparse_init site + memblock_free_all at
+// the mb11 site; the F.3d consumers read the counters). MaybeUninit
+// (no const constructor: the section table borrows runtime memblock
+// allocations) + the in-place `init_in_place` build (the model value
+// exceeds the boot-stack temporary budget). The memmap/section-table
+// BACKINGS are memblock-RESERVED memory (their MB5C_RESERVED entries
+// are never excised in the boot slice — memblock_free_all skips
+// reserved regions), so the 'static references held here satisfy the
+// PageArena caller-pinned-stability contract; the static is never
+// dropped (the identity addresses embedded in the list links stay
+// valid for the boot slice).
 static mut MB11_OBJ_MODEL:
     core::mem::MaybeUninit<buddy::BuddyObjModel<'static>> =
     core::mem::MaybeUninit::uninit();
+
+// F.3c statics: the reverse-translation registry (the boot-slice
+// replacement for C's flat-vmemmap page_to_pfn arithmetic — see
+// buddy::sparse; 256 spans = a 32 GiB max_pfn footprint, the bound
+// fail-louds as SparseError::SpanRegistryFull) + the
+// `memmap_boot_pages_add` fold (the C memstats.nr_memmap_pages boot
+// counter — the F.3d Memory:-line consumer). The registry lives in
+// .bss (the image reservation covers it — zero memblock-consumption
+// delta vs C's zero such registry).
+static mut F3C_MEMMAP_SPANS: [buddy::MemmapSpan; 256] =
+    [buddy::MemmapSpan::ZERO; 256];
+static mut F3C_MEMMAP_BOOT_PAGES: u64 = 0;
 
 // M-B.13e: the SlubState .bss static (~470 KB — the const-fn init →
 // .bss NOLOAD; the single-shot boot; design §3.15 (ii)). The slab side
@@ -1312,16 +1325,21 @@ fn panic_model_buddy_alloc_conservation_total(
     }
 }
 
-/// Fail-loud model of the F.3b memmap-arena allocation exhaustion
-/// (the C analogue is the sparse-era memmap-alloc panic —
-/// sparse.c:307 "Failed to allocate memmap for section %lu"; the boot
-/// slice's single flat arena reports its size instead). Same sentinel
-/// pattern as every FERRINUX-PANIC-MODEL arm. DEVIATION trigger: the
-/// panic/console unit.
-fn panic_model_memmap_alloc_fail(size: u64) -> ! {
+/// Fail-loud sentinel of the F.3c sparse-walk allocation panics —
+/// the C analogues are sparse.c's three panic sites: the root-chunk
+/// `panic("%s: Failed to allocate %lu bytes nid=%d")`
+/// (sparse_index_alloc :74-77), `panic("Failed to allocate usemap
+/// for node %d")` (sparse_init_nid :287) and `panic("Failed to
+/// allocate memmap for section %lu")` (:307). The boot slice reports
+/// the walk leg + the detail (index/usemap: the count; section: the
+/// pnum). Same sentinel pattern as every FERRINUX-PANIC-MODEL arm.
+/// DEVIATION trigger: the panic/console unit.
+fn panic_model_sparse_fail(what: &'static [u8], detail: u64) -> ! {
     record(|co| {
-        co.bytes(b"FERRINUX-PANIC-MODEL: memmap arena alloc failed size ");
-        co.dec_width(size, 0);
+        co.bytes(b"FERRINUX-PANIC-MODEL: sparse ");
+        co.bytes(what);
+        co.bytes(b" failed ");
+        co.dec_width(detail, 0);
         co.bytes(b"\n");
     });
     loop {
@@ -1396,9 +1414,6 @@ fn panic_model_buddy_obj_fail(
                 co.dec_width(found as u64, 0);
                 co.bytes(b"\n");
             }
-            buddy::BuddyObjError::PageblockMapOverflow => {
-                co.bytes(b"pageblock-map-overflow\n");
-            }
             buddy::BuddyObjError::FpiLeg(leg) => {
                 co.bytes(b"fpi-leg ");
                 co.dec_width(leg as u64, 0);
@@ -1420,6 +1435,24 @@ fn panic_model_buddy_obj_fail(
         // SAFETY: hlt with no operands; interrupts are disabled (early
         // boot — M-B.5d note); the halt IS the model.
         unsafe { asm!("hlt", options(nostack, nomem)) };
+    }
+}
+
+/// The F.3c sentinel detail word for a [`buddy::SparseError`]: the
+/// C panic-site argument (index/memmap legs: the pnum; usemap: the
+/// node count; the boot-slice-only legs — the registry bound, the
+/// coded-map bound, the walk-contract violations — report their
+/// bound or index).
+fn f3c_err_detail(err: &buddy::SparseError) -> u64 {
+    match err {
+        buddy::SparseError::IndexAllocFail { pnum }
+        | buddy::SparseError::MemmapAllocFail { pnum }
+        | buddy::SparseError::MissingSection { pnum }
+        | buddy::SparseError::NoUsage { pnum } => *pnum,
+        buddy::SparseError::UsageAllocFail { count } => *count,
+        buddy::SparseError::CodedMapOverflow { coded, .. } => *coded,
+        buddy::SparseError::SpanRegistryFull { cap } => *cap as u64,
+        buddy::SparseError::NoPresentSections => 0,
     }
 }
 
@@ -11388,88 +11421,113 @@ fn mb11_buddy_free_path(
         // C order (free_low_memory_core_early — memblock.c:2454): the
         // memmap_init_reserved_pages __SetPageReserved walk runs
         // FIRST inside memblock_free_all, over the FINAL reserved
-        // list — now carrying the memmap arena, the per-cpu chunk and
-        // the HASH tables alongside the early reservations (the
-        // pfn_up tail-page bound: memmap_init_reserved_range
-        // [PFN_DOWN, PFN_UP) ∩ valid).
+        // list — now carrying the sparse memmap blocks + section
+        // tables, the per-cpu chunk and the HASH tables alongside the
+        // early reservations (the pfn_up tail-page bound:
+        // memmap_init_reserved_range [PFN_DOWN, PFN_UP) ∩ valid).
         if let Err(err) =
-            obj_model.memmap_init_reserved_pages(memory, reserved, max_low_pfn)
+            obj_model.memmap_init_reserved_pages(reserved, max_low_pfn)
         {
             panic_model_buddy_obj_fail(b"memmap_init_reserved", err);
         }
-        // The F.3b STATE GATE (the functional verification of the
-        // init walk + the marking walk — the REAL page objects, not a
-        // number): EVERY arena slot must hold the memblock-derived
-        // page state, recomputed here INDEPENDENTLY from the region
-        // lists (not from the model's structures). Class A (pfn
-        // valid, in a memory region): initialized (the INIT_LIST_HEAD
-        // self-links) + PG_reserved iff the pfn lies in a reserved
-        // region (the [PFN_DOWN, PFN_UP) bound — the arena's own
-        // struct pages land here, exactly the C memmap pages' state)
-        // + the flags zone-id == the containing span's zone (the
-        // memmap_init_range attribution — unambiguous for region
-        // pfns). Class B (pfn valid, a memory hole): the
-        // init_unavailable_range product — initialized + PG_reserved
-        // (its zone attribution is the first non-empty
-        // (region, zone) clamp after the hole — not re-derived here,
-        // recorded). Class C (everything else): untouched ZERO.
+        // The F.3c STATE GATE (the functional verification of the
+        // sparse walks + the init walk + the marking walk — the REAL
+        // page objects, not a number): EVERY pfn of EVERY PRESENT
+        // section must hold the memblock-derived page state,
+        // recomputed here INDEPENDENTLY from the region lists (not
+        // from the model's structures). Class A (pfn valid, in a
+        // memory region): initialized (the INIT_LIST_HEAD self-links)
+        // + PG_reserved iff the pfn lies in a reserved region (the
+        // [PFN_DOWN, PFN_UP) bound — the section's own struct pages
+        // land here, exactly the C memmap pages' state) + the flags
+        // zone-id == the containing span's zone (the memmap_init_range
+        // attribution — unambiguous for region pfns). Class B (pfn
+        // valid, a memory hole): the init_unavailable_range product —
+        // initialized + PG_reserved (its zone attribution is the first
+        // non-empty (region, zone) clamp after the hole — not
+        // re-derived here, recorded). Class C (everything else):
+        // untouched ZERO. F.3c scopes the walk to the sections the
+        // sparse table backs: the F.3b flat arena made absent-section
+        // pfns ZERO slots; the sparse era has NO struct page there
+        // (Class C now lives only inside present sections — the
+        // beyond-max_pfn tails and the hole sections are honestly
+        // unbacked, which IS the upstream state).
         let gate_end = max_low_pfn.div_ceil(buddy::PAGES_PER_SECTION)
             * buddy::PAGES_PER_SECTION;
-        let mut gate_pfn = 0u64;
-        while gate_pfn < gate_end {
-            let Some(page) = obj_model.memmap.page(gate_pfn) else {
-                panic_model_f3b_gate(b"arena-short", gate_pfn, 0, 0);
-            };
-            let valid = obj_model.pfn_valid(gate_pfn, memory, max_low_pfn);
-            if valid && f3b_in_region(memory, gate_pfn) {
-                let Some(z) = f3b_zone_of(zone_model, gate_pfn) else {
-                    panic_model_f3b_gate(b"zoneless-mem", gate_pfn, 0, 0);
+        let mut pnum_opt = obj_model.memmap.table.next_present(0);
+        while let Some(pnum) = pnum_opt {
+            let sect_base = pnum << buddy::PFN_SECTION_SHIFT;
+            let sect_end = sect_base + buddy::PAGES_PER_SECTION;
+            let mut gate_pfn = sect_base;
+            while gate_pfn < sect_end {
+                let Some(page) = obj_model.memmap.page(gate_pfn) else {
+                    panic_model_f3b_gate(
+                        b"section-short",
+                        gate_pfn,
+                        pnum,
+                        0,
+                    );
                 };
-                let key = obj_model.memmap.list_key_of(gate_pfn);
-                if page.next != key || page.prev != key {
-                    panic_model_f3b_gate(
-                        b"uninit-slot",
-                        gate_pfn,
-                        z as u64,
-                        page.next,
-                    );
+                let valid = obj_model.pfn_valid(gate_pfn, max_low_pfn);
+                if valid && f3b_in_region(memory, gate_pfn) {
+                    let Some(z) = f3b_zone_of(zone_model, gate_pfn) else {
+                        panic_model_f3b_gate(
+                            b"zoneless-mem",
+                            gate_pfn,
+                            0,
+                            0,
+                        );
+                    };
+                    let key = obj_model.memmap.list_key_of(gate_pfn);
+                    if page.next != key || page.prev != key {
+                        panic_model_f3b_gate(
+                            b"uninit-slot",
+                            gate_pfn,
+                            z as u64,
+                            page.next,
+                        );
+                    }
+                    let in_res = f3b_in_region_up(reserved, gate_pfn);
+                    if page.is_reserved() != in_res {
+                        panic_model_f3b_gate(
+                            b"reserved-mark",
+                            gate_pfn,
+                            page.flags,
+                            in_res as u64,
+                        );
+                    }
+                    if page.zone_id() != z as u64 {
+                        panic_model_f3b_gate(
+                            b"zone-id",
+                            gate_pfn,
+                            z as u64,
+                            page.zone_id(),
+                        );
+                    }
+                } else if valid {
+                    let key = obj_model.memmap.list_key_of(gate_pfn);
+                    if page.next != key || !page.is_reserved() {
+                        panic_model_f3b_gate(b"hole-state", gate_pfn, 0, 0);
+                    }
+                } else if page.flags
+                    | page.next
+                    | page.prev
+                    | page.mapping
+                    | page.index
+                    | page.private
+                    | (page.page_type as u64)
+                    | (page.ref_count as u64)
+                    | page._pad
+                    != 0
+                {
+                    panic_model_f3b_gate(b"dirty-zero-slot", gate_pfn, 0, 0);
                 }
-                let in_res = f3b_in_region_up(reserved, gate_pfn);
-                if page.is_reserved() != in_res {
-                    panic_model_f3b_gate(
-                        b"reserved-mark",
-                        gate_pfn,
-                        page.flags,
-                        in_res as u64,
-                    );
-                }
-                if page.zone_id() != z as u64 {
-                    panic_model_f3b_gate(
-                        b"zone-id",
-                        gate_pfn,
-                        z as u64,
-                        page.zone_id(),
-                    );
-                }
-            } else if valid {
-                let key = obj_model.memmap.list_key_of(gate_pfn);
-                if page.next != key || !page.is_reserved() {
-                    panic_model_f3b_gate(b"hole-state", gate_pfn, 0, 0);
-                }
-            } else if page.flags
-                | page.next
-                | page.prev
-                | page.mapping
-                | page.index
-                | page.private
-                | (page.page_type as u64)
-                | (page.ref_count as u64)
-                | page._pad
-                != 0
-            {
-                panic_model_f3b_gate(b"dirty-zero-slot", gate_pfn, 0, 0);
+                gate_pfn += 1;
             }
-            gate_pfn += 1;
+            if sect_end >= gate_end {
+                break;
+            }
+            pnum_opt = obj_model.memmap.table.next_present(pnum + 1);
         }
         let obj_freed = match obj_model
             .memblock_free_all(memory, reserved, max_low_pfn)
@@ -11563,10 +11621,10 @@ fn mb11_buddy_free_path(
             .min(max_low_pfn);
             let mut pfn = s;
             while pfn < e {
-                if obj_model.pfn_valid(pfn, memory, max_low_pfn) {
+                if obj_model.pfn_valid(pfn, max_low_pfn) {
                     let Some(page) = obj_model.memmap.page(pfn) else {
                         panic_model_f3b_gate(
-                            b"arena-short",
+                            b"section-short",
                             pfn,
                             0,
                             0,
@@ -11967,98 +12025,104 @@ fn mb5c_memory_accounting(zp: usize) {
         let (hash_nr_all_pages, hash_nr_kernel_pages) =
             mb14_nr_kernel_pages(memory, reserved);
 
-        // --- F.3b: the payload memmap backing (mm_core_init_early —
-        // the sparse_init memmap allocation mm_init.c:2634 + the
-        // memmap_init walk :2635). The boot-slice FLAT
-        // SPARSEMEM_VMEMMAP arena (docs/inventory/08 F.3c lands the
-        // per-section split + the mem_section/usemap machinery): ONE
-        // memblock allocation covering FULL sections — [0,
-        // round_up(max_pfn, PAGES_PER_SECTION)) — the tail pages
-        // beyond max_pfn stay zero (sparsemem's section-rounded
-        // mem_map). ZERO-FILLED (the memblock_alloc_try_nid memset,
-        // memblock.c:1864 — fresh RAM is never assumed zero). The
-        // reservation enters the LIVE MB5C_RESERVED (the C memmap
-        // pages: never freed into the buddy, PG_reserved via the
-        // memmap_init_reserved_pages walk below) and POSITION-gates
+        // --- F.3c: the payload SPARSEMEM era (mm_core_init_early —
+        // the sparse_init memmap machinery mm_init.c:2634 + the
+        // memmap_init walk :2635). The REAL SPARSEMEM_EXTREME flow
+        // (buddy::sparse mirrors mm/sparse.c + the x86
+        // vmemmap_populate_hugepages block shape, init_64.c): the
+        // mem_section root table (sparse.c:203-209 — allocated here
+        // at the memblocks_present position), the sparse_index_init
+        // chunks, memory_present marking over the memblock memory
+        // list, the node usemap buffer (mem_section_usage_size = 56
+        // B/section), ONE PMD_SIZE memmap block per PRESENT section
+        // (memmap_alloc: size = align = 2 MiB, min __pa(
+        // MAX_DMA_ADDRESS) = 16 MiB — the RAW variant upstream; the
+        // callback below zero-fills EVERY allocation, mirroring the
+        // memblock.c:1864 memset for the non-raw ones and defending
+        // the state gate's zero expectation for the raw ones —
+        // recorded), sparse_init_one_section (the coded
+        // section_mem_map + SECTION_IS_EARLY | HAS_MEM_MAP) and
+        // sparse_init_subsection_map. This REPLACES the F.3b single
+        // flat arena, which over-allocated the HOLE sections (q35
+        // m4096: 96 MiB where the real sparse era consumes 32 x 2
+        // MiB + ~21 KiB of tables). The allocations join the LIVE
+        // MB5C_RESERVED (the C memmap pages: never freed into the
+        // buddy, PG_reserved via the marking walk) and POSITION-gate
         // every later top-down allocator (per-cpu, the HASH tables,
-        // …) exactly as C's pre-percpu sparse_init does. The REAL
-        // init walk then runs: memmap_init (per-zone
-        // __init_single_page + the pageblock MOVABLE seeds + the
-        // init_unavailable_range holes) + the
-        // memmap_init_reserved_pages __SetPageReserved walk over the
-        // live reserved list.
-        let model_end = max_pfn
-            .div_ceil(buddy::PAGES_PER_SECTION)
-            * buddy::PAGES_PER_SECTION;
-        let arena_size = model_end * buddy::PAGE_OBJ_SIZE as u64;
-        // memblock_alloc(arena_size, PAGE_SIZE): the C per-section
-        // memmap blocks are PMD-granular (sparse-vmemmap — the F.3c
-        // era); the flat pfn→address translation needs only
-        // PAGE_SIZE alignment (the 64-byte/align-16 slots then all
-        // land properly aligned). CLAMPED to the payload's identity-
-        // mapped 4 GiB window (the M-B.6 stub page tables map exactly
-        // 4 GiB — the mb18f3_percpu `min(0x1_0000_0000)` precedent):
-        // unlike every earlier memblock "allocation" (pure bookkeep-
-        // ing), the arena is DEREFERENCED. DEVIATION (recorded): the
-        // C direct map covers ALL RAM by this point (init_mem_mapping
-        // runs in setup_arch), so the C memmap may sit above 4 GiB on
-        // q35's m4096 layout (max_pfn 6 GiB); the clamped arena
-        // places it in the top low-RAM free range instead — the
-        // observable consumption (the reserved total the free path
-        // skips) is identical; the payload's later mapping unit
-        // removes the clamp.
-        let arena_addr = memblock::alloc::alloc_range(
-            memory,
-            reserved,
-            arena_size,
-            4096,
-            0,
-            memblock::alloc::highest_region_end(memory)
-                .min(0x1_0000_0000),
-        );
-        if arena_addr == 0 {
-            // The C sparse-era analogue: panic("Failed to allocate
-            // memmap for section %lu") (sparse.c:307).
-            panic_model_memmap_alloc_fail(arena_size);
+        // …) exactly as C's pre-percpu sparse_init does. CLAMPED to
+        // the payload's identity-mapped 4 GiB window (the M-B.6 stub
+        // page tables — the mb18f3_percpu / F.3b-arena precedent;
+        // the C direct map covers ALL RAM, so the C memmap blocks
+        // may sit above 4 GiB on the q35 m4096 layout — the
+        // consumption is identical either way, the payload mapping
+        // unit removes the clamp — recorded).
+        let f3c_bound = memblock::alloc::highest_region_end(memory)
+            .min(0x1_0000_0000);
+        let mut f3c_alloc = |size: u64, align: u64, min: u64| -> u64 {
+            let a = memblock::alloc::alloc_range(
+                memory, reserved, size, align, min, f3c_bound,
+            );
+            if a != 0 {
+                // SAFETY (enclosing unsafe block — the single-
+                // threaded early-boot contract): the just-RESERVED
+                // exclusive extent (the sole accessor); the zero-fill
+                // mirrors memblock.c:1864 and the recorded
+                // raw-variant defensive zero.
+                core::ptr::write_bytes(a as *mut u8, 0, size as usize);
+            }
+            a
+        };
+        // The root table (C: memblock_alloc_or_panic inside
+        // memblocks_present, sparse.c:203-209, align
+        // 1<<INTERNODE_CACHE_SHIFT = 64).
+        let roots_addr =
+            f3c_alloc((buddy::NR_SECTION_ROOTS * 8) as u64, 64, 0);
+        if roots_addr == 0 {
+            panic_model_sparse_fail(b"root-table", 0);
         }
-        // SAFETY: single-threaded early boot, interrupts disabled,
-        // the sole accessor of the region (the memblock reservation
-        // above — nothing else can allocate or touch it; the
-        // MB5C/MB11 static invariants). The 'static arena contract
-        // (the PageArena caller-pinned stability): the backing is
-        // memblock-RESERVED memory — the MB5C_RESERVED entry is never
-        // excised while the boot slice runs — so the array stays at
-        // its identity address for the model's lifetime; the
-        // PAGE_SIZE-aligned allocation of 64-byte align-16 elements
-        // aligns every slot; the region lies inside the identity-
-        // mapped direct range (all memblock.memory is direct-mapped
-        // at boot); this is the ONLY slice ever built over it (it is
-        // moved into the never-dropped MB11_OBJ_MODEL static, read
-        // only through the static invariant).
-        // SAFETY: the write_bytes mirrors memblock.c:1864 (the
-        // memblock_alloc_try_nid memset); the invariants above
-        // (covered by the enclosing flow's unsafe block — same
-        // single-threaded early-boot contract as every raw access
-        // here).
+        // SAFETY: the memblock-RESERVED extent above is never excised
+        // while the boot slice runs (the caller-pinned-stability
+        // contract for every identity address the table hands out);
+        // NR_SECTION_ROOTS * 8 bytes, 8-byte aligned; single-threaded
+        // early boot with no other accessor (the MB5C/MB11 static
+        // invariants — this slice is the sole route and it MOVES into
+        // the never-dropped MB11_OBJ_MODEL static).
+        let roots = core::slice::from_raw_parts_mut(
+            roots_addr as *mut u64,
+            buddy::NR_SECTION_ROOTS,
+        );
+        // SAFETY (enclosing unsafe block — the single-threaded
+        // early-boot contract): the never-dropped .bss static has no
+        // other accessor (the sole registry route).
+        let f3c_memmaps = &mut *core::ptr::addr_of_mut!(F3C_MEMMAP_SPANS);
+        let mut f3c_table = buddy::SectionTable::new(roots, f3c_memmaps);
+        if let Err(err) = f3c_table.memblocks_present(memory, &mut f3c_alloc)
+        {
+            panic_model_sparse_fail(b"present", f3c_err_detail(&err));
+        }
+        match f3c_table.sparse_init(memory, &mut f3c_alloc) {
+            Ok(stats) => {
+                // The memmap_boot_pages_add fold (sparse.c:309-310 —
+                // C memstats.nr_memmap_pages; the F.3d Memory: line
+                // consumes the counter, the consumption itself is the
+                // memblock bookkeeping above). SAFETY (enclosing
+                // unsafe block — single-threaded early boot): the
+                // never-dropped .bss static, sole accessor.
+                core::ptr::addr_of_mut!(F3C_MEMMAP_BOOT_PAGES)
+                    .write(stats.memmap_boot_pages);
+            }
+            Err(err) => {
+                panic_model_sparse_fail(b"sparse-init", f3c_err_detail(&err))
+            }
+        }
+        // SAFETY: the write above pairs with the never-dropped static;
+        // single-threaded early boot (as every raw access here).
         let obj_model = {
-            core::ptr::write_bytes(
-                arena_addr as *mut buddy::PageObj,
-                0,
-                model_end as usize,
-            );
-            let pages = core::slice::from_raw_parts_mut(
-                arena_addr as *mut buddy::PageObj,
-                model_end as usize,
-            );
             let obj_ptr = core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
                 .cast::<buddy::BuddyObjModel<'static>>();
             buddy::BuddyObjModel::init_in_place(
                 obj_ptr,
-                buddy::PageArena {
-                    base_pfn: 0,
-                    base_addr: arena_addr,
-                    pages,
-                },
+                buddy::PageArena::new(f3c_table),
                 &buddy::ZoneSpans {
                     zone_start: zone_model.zone_start,
                     zone_spanned: zone_model.zone_spanned,

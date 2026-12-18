@@ -98,14 +98,26 @@
 //!   names (C needs no hint — a page's links only ever reference its
 //!   own list; the merge/del call sites pass the buddy's ACTUAL
 //!   insertion mt, mirroring the C `buddy_mt` usage).
-//! - The pageblock mt map reuses the count model's usemap-model
-//!   representation (the section-usemap semantics recorded there).
+//! - F.3c: the pageblock mt map IS the C usemap — the per-section
+//!   `usage->pageblock_flags` 4-bit fields ([`crate::sparse`],
+//!   page_alloc.c:335-470); the D16-bounded flat `[u8; CAP]` map that
+//!   the F.3a first cut reused from the count model is retired.
+//!
+//! # F.3c — sparse section backing
+//!
+//! The memmap is no longer one flat arena: [`crate::sparse`] builds
+//! the EXTREME `mem_section` table (root table + chunks), marks
+//! sections present from the memblock memory list, allocates one
+//! PMD_SIZE memmap block per present section and folds the encoded
+//! `section_mem_map` + usemap exactly as `sparse_init_nid` does. The
+//! model's `pfn_valid` is the table's `section_present` (+ the x86
+//! `pfn < max_pfn` bound) — the same partition the F.3b region-
+//! overlap witness computed.
 
 use crate::free::{
     migratetype_is_mergeable, FreeRangeWalk, ZoneSpans, MAX_NR_ZONES,
     MAX_PAGE_ORDER, MIGRATE_MOVABLE, MIGRATE_PCPTYPES, MIGRATE_TYPES,
-    NR_PAGE_ORDERS, PAGEBLOCK_MAP_CAP, PAGEBLOCK_NR_PAGES,
-    PAGEBLOCK_ORDER, ZONE_MOVABLE,
+    NR_PAGE_ORDERS, PAGEBLOCK_NR_PAGES, PAGEBLOCK_ORDER, ZONE_MOVABLE,
 };
 use crate::obj::{
     PageObj, ObjError, PAGE_FLAGS_CHECK_AT_PREP, PAGE_TYPE_NONE,
@@ -205,8 +217,6 @@ pub enum BuddyObjError {
     /// `VM_WARN_ONCE(get_pageblock_migratetype(page) != migratetype)`
     /// (the add/del guards — LIVE as an error).
     MigratetypeMismatch { pfn: u64, expected: u8, found: u8 },
-    /// A pageblock map write past the capacity (the D16 bound).
-    PageblockMapOverflow,
     /// An unimplemented FPI leg (FPI_NOLOCK/FPI_PREPARED).
     FpiLeg(u32),
     /// order > MAX_PAGE_ORDER.
@@ -223,10 +233,11 @@ impl From<ObjError> for BuddyObjError {
 }
 
 /// PAGES_PER_SECTION (mmzone.h:1962 + include/linux/sparsemem.h:27
-/// SECTION_SIZE_BITS 27) — the memmap/validity section granularity
-/// (the payload memmap-arena sizing and the `pfn_valid` section
-/// model).
-pub const PAGES_PER_SECTION: u64 = 1 << 15;
+/// SECTION_SIZE_BITS 27) — the memmap/validity section granularity.
+/// F.3c: the definition moved to [`crate::sparse`] (the upstream
+/// sparsemem.h home); re-exported for the payload memmap sizing and
+/// the historical import paths.
+pub use crate::sparse::PAGES_PER_SECTION;
 
 /// The list-slot reference: an arena page or one zone free-list head.
 #[derive(Clone, Copy, Debug)]
@@ -246,10 +257,6 @@ pub struct BuddyObjModel<'a> {
     /// values stored in the list links. CALLER-PINNED STABILITY (the
     /// PageArena base_addr contract; the payload uses a static).
     zone_base_addr: u64,
-    /// The pageblock migratetype map (the usemap model — the same
-    /// D16-bounded representation as the count model).
-    pageblock_mt: [u8; PAGEBLOCK_MAP_CAP],
-    pageblock_count: usize,
     /// The build_all_zonelists mobility gate (the
     /// change_pageblock_range force input — the count model's
     /// derivation).
@@ -286,8 +293,6 @@ impl<'a> BuddyObjModel<'a> {
             memmap,
             node_id: 0,
             zone_base_addr,
-            pageblock_mt: [0; PAGEBLOCK_MAP_CAP],
-            pageblock_count: 0,
             mobility_disabled,
             totalram_pages: 0,
             highest_memmap_pfn: 0,
@@ -381,10 +386,6 @@ impl<'a> BuddyObjModel<'a> {
             core::ptr::addr_of_mut!((*dst).node_id).write(0);
             core::ptr::addr_of_mut!((*dst).zone_base_addr)
                 .write(zone_base_addr);
-            core::ptr::addr_of_mut!((*dst).pageblock_mt)
-                .cast::<u8>()
-                .write_bytes(0, PAGEBLOCK_MAP_CAP);
-            core::ptr::addr_of_mut!((*dst).pageblock_count).write(0);
             core::ptr::addr_of_mut!((*dst).mobility_disabled)
                 .write(mobility_disabled);
             core::ptr::addr_of_mut!((*dst).totalram_pages).write(0);
@@ -531,29 +532,23 @@ impl<'a> BuddyObjModel<'a> {
     }
 
     // ------------------------------------------------------------------
-    // The pageblock migratetype map (the usemap model).
+    // The pageblock migratetype map — the section USEMAP
+    // (usage->pageblock_flags, page_alloc.c:335-470; F.3c — this
+    // replaced the count model's flat [u8; CAP] map).
     // ------------------------------------------------------------------
 
     fn set_pageblock_mt(&mut self, pfn: u64, mt: u8) -> Result<(), BuddyObjError> {
-        let idx = (pfn >> PAGEBLOCK_ORDER) as usize;
-        if idx >= PAGEBLOCK_MAP_CAP {
-            return Err(BuddyObjError::PageblockMapOverflow);
-        }
-        self.pageblock_mt[idx] = mt & 0b111;
-        if idx + 1 > self.pageblock_count {
-            self.pageblock_count = idx + 1;
-        }
-        Ok(())
+        self.memmap
+            .table
+            .set_pageblock_migratetype(pfn, mt)
+            .map_err(|_| BuddyObjError::PfnOutOfRange { pfn })
     }
 
-    /// `get_pfnblock_migratetype` (page_alloc.c:441-454).
+    /// `get_pfnblock_migratetype` (page_alloc.c:441-454). Unmapped
+    /// sections read 0 (the old flat map's unwritten semantics — a
+    /// C-world access never reaches them).
     pub fn get_pfnblock_migratetype(&self, pfn: u64) -> u8 {
-        let idx = (pfn >> PAGEBLOCK_ORDER) as usize;
-        if idx >= self.pageblock_count {
-            0
-        } else {
-            self.pageblock_mt[idx] & 0b111
-        }
+        self.memmap.table.get_pageblock_migratetype(pfn)
     }
 
     /// The final pageblock mt at `pfn` (the U-line carrier — the count
@@ -995,36 +990,23 @@ impl<'a> BuddyObjModel<'a> {
     // memblock.c — the module citations).
     // ------------------------------------------------------------------
 
-    /// The model `pfn_valid`: a pfn whose 128 MiB section overlaps a
-    /// memory region (the memory_present section marking —
-    /// sparse.c:172-191) and `pfn < max_pfn` (x86-64 pfn_valid bound).
-    /// PUB for the F.3b payload state gates — the walk products
-    /// (initialized / reserved / zero page classes) are checked
-    /// against exactly this validity partition.
-    pub fn pfn_valid(
-        &self,
-        pfn: u64,
-        memory: &RegionList,
-        max_pfn: u64,
-    ) -> bool {
-        if pfn >= max_pfn {
-            return false;
-        }
-        let sbase = pfn & !(PAGES_PER_SECTION - 1);
-        for r in memory.iter() {
-            let rs = pfn_up(r.base);
-            let re = pfn_down(r.base.wrapping_add(r.size));
-            if rs < sbase + PAGES_PER_SECTION && re > sbase {
-                return true;
-            }
-        }
-        false
+    /// The model `pfn_valid` (x86-64): the SPARSEMEM section table's
+    /// `section_present` (SECTION_MARKED_PRESENT — set by
+    /// `memory_present` over the memblock memory list, sparse.c:
+    /// 175-196) ∧ `pfn < max_pfn` (the x86 bound). The same
+    /// partition the F.3b region-overlap witness computed — the
+    /// table IS that marking now. PUB for the payload state gates —
+    /// the walk products (initialized / reserved / zero page
+    /// classes) are checked against exactly this validity partition.
+    pub fn pfn_valid(&self, pfn: u64, max_pfn: u64) -> bool {
+        pfn < max_pfn && self.memmap.table.section_present_pfn(pfn)
     }
 
     /// `memmap_init` (mm_init.c:940-963) + `memmap_init_zone_range`
     /// (:915-938) + `memmap_init_range` (:847-913) + the hole
-    /// `init_unavailable_range` (:568-583). The arena spans [0,
-    /// max_pfn) (the boot-slice mem_map).
+    /// `init_unavailable_range` (:568-583). Every written pfn is in a
+    /// PRESENT section (region ∩ zone, or valid holes) — the section
+    /// table backs exactly those (F.3c).
     pub fn memmap_init(
         &mut self,
         memory: &RegionList,
@@ -1056,7 +1038,7 @@ impl<'a> BuddyObjModel<'a> {
                 }
                 self.memmap_init_range(lo, hi, j)?;
                 if hole_pfn < lo {
-                    self.init_unavailable_range(hole_pfn, lo, j, memory, max_pfn)?;
+                    self.init_unavailable_range(hole_pfn, lo, j, max_pfn)?;
                 }
                 hole_pfn = hi;
             }
@@ -1099,12 +1081,11 @@ impl<'a> BuddyObjModel<'a> {
         spfn: u64,
         epfn: u64,
         zone: usize,
-        memory: &RegionList,
         max_pfn: u64,
     ) -> Result<(), BuddyObjError> {
         let mut pfn = spfn;
         while pfn < epfn {
-            if self.pfn_valid(pfn, memory, max_pfn) {
+            if self.pfn_valid(pfn, max_pfn) {
                 let self_key = self.memmap.list_key_of(pfn);
                 let page = self
                     .memmap
@@ -1122,7 +1103,6 @@ impl<'a> BuddyObjModel<'a> {
     /// reserved-region valid-pfn `__SetPageReserved` walk.
     pub fn memmap_init_reserved_pages(
         &mut self,
-        memory: &RegionList,
         reserved: &RegionList,
         max_pfn: u64,
     ) -> Result<(), BuddyObjError> {
@@ -1131,7 +1111,7 @@ impl<'a> BuddyObjModel<'a> {
             let epfn = pfn_up(r.base.wrapping_add(r.size));
             let mut pfn = spfn;
             while pfn < epfn {
-                if self.pfn_valid(pfn, memory, max_pfn) {
+                if self.pfn_valid(pfn, max_pfn) {
                     let page = self
                         .memmap
                         .page_mut(pfn)
@@ -1154,8 +1134,8 @@ impl<'a> BuddyObjModel<'a> {
         max_low_pfn: u64,
     ) -> Result<u64, BuddyObjError> {
         // free_unused_memmap: SPARSEMEM_VMEMMAP → early return
-        // (mm_init.c:2283-2286) — the model IS the VMEMMAP flat
-        // translation (crate::store).
+        // (mm_init.c:2283-2286) — the per-section blocks ARE the
+        // VMEMMAP memmap (crate::store + crate::sparse).
         // reset_all_zones_managed_pages: the fresh-model equivalent.
         // memblock_clear_kho_scratch_only: no KHO scratch (the flat-
         // flag model — recorded).

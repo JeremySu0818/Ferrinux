@@ -6,18 +6,20 @@
 
 use buddy::{
     zone_spans, BuddyFreeInput, BuddyFreeError, BuddyFreeModel, ListSink,
-    PageArena, PageObj, BuddyObjError, BuddyObjModel, MIGRATE_MOVABLE,
-    MIGRATE_TYPES, NR_PAGE_ORDERS, PAGE_OBJ_SIZE, PAGE_TYPE_NONE,
-    PG_RESERVED, FPI_NONE, MAX_NR_ZONES,
+    MemmapSpan, PageArena, PageObj, BuddyObjError, BuddyObjModel,
+    SectionTable, MIGRATE_MOVABLE, MIGRATE_TYPES, NR_PAGE_ORDERS,
+    NR_SECTION_ROOTS, PAGE_OBJ_SIZE, PAGE_TYPE_NONE, PG_RESERVED,
+    PAGES_PER_SECTION, FPI_NONE, MAX_NR_ZONES, SECTION_MAP_SIZE,
 };
 use memblock::RegionList;
 
-/// Synthetic stable bases (the identity-address carriers — the tests
-/// never dereference them).
-const ARENA_BASE: u64 = 0x2000_0000_0000;
+/// Synthetic stable zone-base identity address (the list heads are
+/// never dereferenced — only address-compared). The F.3c arena
+/// addresses are REAL (the sparse fixture below derefs the struct
+/// pages).
 const ZONE_BASE: u64 = 0x3000_0000_0000;
 
-const PAGES_PER_SECTION: u64 = 1 << 15;
+const PMD_ALIGN: u64 = 2 << 20;
 
 // ---------------------------------------------------------------------------
 // Scenario scaffolding.
@@ -29,39 +31,76 @@ struct Fixture<'a> {
     max_low: u64,
 }
 
-/// The boot-init sequence the object model mirrors: memmap_init ->
-/// memmap_init_reserved_pages (the arena spans [0,
-/// round_up(max_pfn, PAGES_PER_SECTION)) — the C mem_map covers FULL
-/// sections; the tail-init coverage argument of the count model).
-fn boot<'a>(
-    memory: &RegionList,
-    reserved: &RegionList,
-    pages: &'a mut Vec<PageObj>,
-) -> Fixture<'a> {
+/// The F.3c sparse fixture: run the REAL sparse walks
+/// (`memblocks_present` + `sparse_init`) with a heap-backed
+/// allocation callback over a leaked ZEROED buffer — the identity
+/// addresses are real (the arena struct pages get dereferenced, the
+/// same caller-pinned-stability contract the payload satisfies via
+/// memblock reservations). The C-era backing layout: root table +
+/// chunks + usemaps + one PMD block per present section.
+fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
+    let max_pfn = memory
+        .iter()
+        .map(|r| (r.base + r.size) >> 12)
+        .max()
+        .unwrap_or(0);
+    let nsec = max_pfn.div_ceil(PAGES_PER_SECTION).max(1);
+    // Root table + usemaps + per-section PMD blocks + 2 MiB-align
+    // slack + margin.
+    let need = NR_SECTION_ROOTS * 8
+        + (nsec as usize + 4) * SECTION_MAP_SIZE as usize
+        + (nsec as usize) * 64
+        + 65536;
+    let mut backing = vec![0u64; need.div_ceil(8) + PMD_ALIGN as usize / 8];
+    let raw = backing.as_mut_ptr() as u64;
+    let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
+    std::mem::forget(backing); // the identity addresses live forever
+    // SAFETY (test): `backing` is leaked so [base, base + need)
+    // (sized above, inside the buffer — base ≤ raw + PMD_ALIGN) is
+    // exclusively owned here; the roots slice covers exactly the
+    // root-table region and the bump cursor starts beyond it (no
+    // aliasing); base is 2 MiB-aligned so every 2 MiB/64-aligned
+    // allocation lands aligned.
+    let roots =
+        unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
+    let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
+    let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
+    let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
+        cursor = (cursor + align - 1) & !(align - 1);
+        let a = cursor;
+        cursor += size;
+        a
+    };
+    let mut table = SectionTable::new(roots, memmaps);
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
+    table.sparse_init(memory, &mut alloc).expect("sparse_init");
+    table
+}
+
+/// The boot-init sequence the object model mirrors: sparse_init (via
+/// the fixture above) -> memmap_init -> memmap_init_reserved_pages
+/// (the C order, mm_init.c:2634-2635 + the memblock.c:2454 marking
+/// leg).
+fn boot(memory: &RegionList, reserved: &RegionList) -> Fixture<'static> {
     let max_pfn = memory
         .iter()
         .map(|r| (r.base + r.size) >> 12)
         .max()
         .unwrap_or(0);
     let max_low = max_pfn;
-    let model_end = max_pfn.div_ceil(PAGES_PER_SECTION) * PAGES_PER_SECTION;
-    pages.clear();
-    pages.resize(model_end as usize, PageObj::default());
     let spans = zone_spans(memory, max_low);
     let mobility_disabled =
         spans.zone_present.iter().sum::<u64>() < 512 * 4;
-    let arena = PageArena {
-        base_pfn: 0,
-        base_addr: ARENA_BASE,
-        pages: pages.as_mut_slice(),
-    };
+    let arena = PageArena::new(sparse_backing(memory));
     let mut model =
         BuddyObjModel::new(ZONE_BASE, arena, &spans, mobility_disabled);
     model
         .memmap_init(memory, max_pfn)
         .expect("memmap_init");
     model
-        .memmap_init_reserved_pages(memory, reserved, max_pfn)
+        .memmap_init_reserved_pages(reserved, max_pfn)
         .expect("reserved marking");
     Fixture {
         model,
@@ -159,8 +198,7 @@ fn page_state_semantics() {
 fn boot_free_16mb_all_free() {
     let memory = mem(&[(0, 16 << 20)]);
     let reserved = RegionList::new();
-    let mut pages = Vec::new();
-    let mut fx = boot(&memory, &reserved, &mut pages);
+    let mut fx = boot(&memory, &reserved);
     let freed = fx
         .model
         .memblock_free_all(&memory, &reserved, fx.max_low)
@@ -270,8 +308,7 @@ fn differential_scenario(name: &str, mr: &[(u64, u64)], br: &[(u64, u64)]) {
     };
 
     // The object model.
-    let mut pages = Vec::new();
-    let mut fx = boot(&memory, &reserved, &mut pages);
+    let mut fx = boot(&memory, &reserved);
     let freed = fx
         .model
         .memblock_free_all(&memory, &reserved, max_pfn)
@@ -373,8 +410,7 @@ fn differential_count_vs_object_corpus() {
 fn fpi_none_merge_likely_tail() {
     let memory = mem(&[(0, 0x3C * 4096), (0x100 * 4096, 0xC * 4096)]);
     let reserved = mem(&[(0x10 * 4096, 0x10 * 4096)]);
-    let mut pages = Vec::new();
-    let mut fx = boot(&memory, &reserved, &mut pages);
+    let mut fx = boot(&memory, &reserved);
     fx.model
         .memblock_free_all(&memory, &reserved, fx.max_low)
         .expect("free_all");
@@ -416,8 +452,7 @@ fn fpi_none_merge_likely_tail() {
 fn fpi_none_merge_unlikely_head() {
     let memory = mem(&[(0, 0xC * 4096), (0x20 * 4096, 0xC * 4096)]);
     let reserved = RegionList::new();
-    let mut pages = Vec::new();
-    let mut fx = boot(&memory, &reserved, &mut pages);
+    let mut fx = boot(&memory, &reserved);
     fx.model
         .memblock_free_all(&memory, &reserved, fx.max_low)
         .expect("free_all");
@@ -451,8 +486,7 @@ fn fpi_none_merge_unlikely_head() {
 fn hole_and_reserved_page_states() {
     let memory = mem(&[(0, 16 << 20), (48 << 20, 16 << 20)]);
     let reserved = mem(&[(0, 512 * 1024)]);
-    let mut pages = Vec::new();
-    let mut fx = boot(&memory, &reserved, &mut pages);
+    let mut fx = boot(&memory, &reserved);
     // BEFORE free_all: the kernel pages are reserved with refcount 1.
     let k = fx.model.memmap.page(0x40).unwrap();
     assert!(k.is_reserved());
@@ -485,8 +519,7 @@ fn hole_and_reserved_page_states() {
 fn corrupt_list_detected() {
     let memory = mem(&[(0, 16 << 20)]);
     let reserved = RegionList::new();
-    let mut pages = Vec::new();
-    let mut fx = boot(&memory, &reserved, &mut pages);
+    let mut fx = boot(&memory, &reserved);
     fx.model
         .memblock_free_all(&memory, &reserved, fx.max_low)
         .expect("free_all");

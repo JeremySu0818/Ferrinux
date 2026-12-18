@@ -31,8 +31,17 @@
 > REAL memmap_init + reserved-marking walks at the C
 > free_low_memory_core_early order, object memblock_free_all with
 > full-arena STATE + object-vs-count + post-free gates LIVE in the
-> boot; matrix f3b-a 20/20 image 9e31b05c…) LANDED 2026-12-19. F.3c
-> (sparse mem_section/usemap + per-section memmap allocation) is the
+> boot; matrix f3b-a 20/20 image 9e31b05c…) LANDED 2026-12-19. **F.3c
+> (SPARSEMEM section era: rust/mm/page_alloc/src/sparse.rs —
+> DWARF-pinned mem_section/mem_section_usage (56 B/section),
+> EXTREME root/chunk tables, memory_present/memblocks_present/
+> sparse_init walks through the LIVE memblock allocator, one
+> PMD_SIZE memmap block per present section, usemap pageblock flags,
+> section-backed PageArena, present-section state gate; 10 new host
+> tests; matrix f3c-a 20/20 image 24570501…; m4096 meminfo reserved
+> −32,740 K toward golden) LANDED 2026-12-19. F.3d (consumer
+> rewiring: nr_free_pages/totalram/managed live counters feeding the
+> Memory: line + zone lines re-earned from the object path) is the
 > next leg.** The historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
