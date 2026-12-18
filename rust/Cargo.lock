@@ -28,8 +28,10 @@ dependencies = [
  "bootparam",
  "buddy",
  "e820",
+ "list",
  "memblock",
  "percpu",
+ "shrinker",
  "slub",
  "spinlock",
  "vmalloc",
@@ -62,6 +64,16 @@ version = "0.0.0"
 [[package]]
 name = "rcu"
 version = "0.0.0"
+
+[[package]]
+name = "shrinker"
+version = "0.0.0"
+dependencies = [
+ "buddy",
+ "list",
+ "slub",
+ "spinlock",
+]
 
 [[package]]
 name = "slub"

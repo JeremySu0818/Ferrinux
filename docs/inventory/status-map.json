@@ -157,7 +157,8 @@
     "rust/vmalloc/",
     "rust/percpu/",
     "rust/rbtree/",
-    "tools/oracle/va-alloc/"
+    "tools/oracle/va-alloc/",
+    "rust/shrinker/"
    ],
    "evidence": [
     "docs/evidence/mb5c-memblock-20261217/",
@@ -173,7 +174,8 @@
     "tests/golden/ferrinux-mb5c-flag-m4096.meta",
     "docs/evidence/mb7-initrd-relocate-20261217/",
     "docs/evidence/mb18f4-vbq-loop-20261218/",
-    "docs/evidence/mb22e-va-alloc-oracle-20261218/"
+    "docs/evidence/mb22e-va-alloc-oracle-20261218/",
+    "docs/evidence/mb23a-vmap-node-shrinker-20261218/"
    ],
    "notes": "M-B.5c 2026-12-17: rust/memblock = faithful SUBSET of mm/memblock.c for the x86 early-boot flow (sorted region list + e820__memblock_setup ingestion bridge; 18 host tests incl. golden physpages 524157 exact; NO allocator, no resize/NUMA/movable-node/flags/memblock_alloc \u2014 out-of-slice recorded, design note x86-memory-slice.md \u00a73.5). Remainder of mm/ not started. M-B.7a 2026-12-17: allocation primitives added (rust/memblock/src/alloc.rs \u2014 FreeRangesRev literal transcription of __next_mem_range_rev, top-down find, alloc_range, phys_free, highest_region_end, range_is_mapped_model; 21 tests, design x86-memory-slice.md \u00a73.6). M-B.7c 2026-12-17: RegionList::remove rewritten as two-phase port of memblock_isolate_range + descending memblock_remove_region (the differential CAUGHT the single-pass clobber-on-split defect; now Result<(), MemblockError>; +remove_split_clobber_regression); C-oracle differential leg tools/oracle/initrd-relocate/ DIFF-PASS 159 dump lines / 18 scenarios (41 crate tests green). Evidence docs/evidence/mb7-initrd-relocate-20261217/."
   },

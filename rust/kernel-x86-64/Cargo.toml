@@ -42,5 +42,11 @@ spinlock = { path = "../spinlock" }
 # M-B.18f.4c: the vbq loop body — the workqueue Work type carries the
 # delayed_vfree_work model function pointer (rust/workqueue).
 workqueue = { path = "../workqueue" }
+# M-B.23a: the vmap-node shrinker (mm/shrinker.c alloc/register mirror;
+# rust/shrinker) — the vmalloc_init tail consumer.
+shrinker = { path = "../shrinker" }
+# M-B.18f.4b: the shrinker_list head (rust/list — the payload holds
+# the typed head + the C-identity links).
+list = { path = "../list" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.

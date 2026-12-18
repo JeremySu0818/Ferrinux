@@ -581,6 +581,25 @@ static mut MB20_VA_STATE: vmalloc::VmapAreaState<4> =
 // consumers :2063/:2512/:2970 — the later vmalloc units).
 static mut MB20_VMAP_INITIALIZED: bool = false;
 
+// M-B.23a: the shrinker window's state — the mm/shrinker.c
+// `shrinker_list` head + the vmap-node shrinker object (the shrinker
+// crate's VALUE model: the C object's state in typed fields, the list
+// links carrying the C's pointer identities — the 19b item (i)
+// precedent) + the vmalloc.c:5531 `vmap_node_shrinker` presence flag.
+// The head self-links at the window (a Rust const cannot
+// self-reference — the C's static LIST_HEAD).
+struct Mb23aShrinkerState {
+    shrinker: shrinker::Shrinker,
+    head: list::ListHead,
+    registered: bool,
+}
+
+static mut MB23A_SHRINKER_STATE: Mb23aShrinkerState = Mb23aShrinkerState {
+    shrinker: shrinker::Shrinker::new(),
+    head: list::ListHead::new(),
+    registered: false,
+};
+
 // M-B.18f.2: the first per-cpu variables — the vmalloc_init tail's
 // per-cpu state (design percpu-slice.md §7.3 f.2). The C counterparts:
 // DEFINE_PER_CPU(struct vmap_block_queue, vmap_block_queue)
@@ -2478,6 +2497,140 @@ fn panic_model_vbq_init() -> ! {
     halt_forever()
 }
 
+/// M-B.23a boundary: `vmap_node_shrink_count` / `vmap_node_shrink_scan`
+/// (vmalloc.c:5503/:5518 — the vbq xarray scan + the free-block purge).
+/// The vmalloc_init tail (:5586-5587) only STORES these pointers in the
+/// shrinker object; the RECLAIM machinery that would CALL them
+/// (shrink_slab — the shrinker.c work queue) never runs in the boot
+/// slice (the golden boots run zero invocations). Payload: the panic
+/// models (the repo precedent — no fake bodies).
+unsafe extern "C" fn vmap_node_shrink_count_model(_s: *mut u8, _sc: *mut u8) -> u64 {
+    panic_model_vmap_node_shrink()
+}
+
+unsafe extern "C" fn vmap_node_shrink_scan_model(_s: *mut u8, _sc: *mut u8) -> u64 {
+    panic_model_vmap_node_shrink()
+}
+
+/// M-B.23a: the shrinker-callback model sentinel (UNREACHABLE — no
+/// reclaim runs pre-VM-reclaim-slice).
+fn panic_model_vmap_node_shrink() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: vmap_node_shrink fired\n");
+    });
+    halt_forever()
+}
+
+/// M-B.23a: the shrinker-register fail-loud sentinel (the model-
+/// violation path — the NotAllocated/ForeignPrev legs are structurally
+/// unreachable at the single vmap-node registration site, and a
+/// verification mismatch is a model violation).
+fn panic_model_shrinker_register() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: shrinker register failed\n");
+    });
+    halt_forever()
+}
+
+/// M-B.23a: the vmalloc_init tail — the vmap-node shrinker
+/// (mm/vmalloc.c:5580-5588, the LAST leg of vmalloc_init after
+/// vmap_initialized = true (:5578 — mb20f)). The flow:
+/// `shrinker_alloc(0, "vmap-node")` (:5580 — on NULL the pr_err leg
+/// :5581-5584 emits "Failed to allocate vmap-node shrinker!" and
+/// RETURNS (the vmalloc_init tail is skipped — the golden shows the
+/// success path, so the payload emits nothing and continues); the
+/// callback stores (:5586-5587 — the panic-model pointers, the reclaim
+/// slice owns the bodies); `shrinker_register` (:5588). The model
+/// state (the shrinker.c `shrinker_list` + the vmalloc.c:5531 static)
+/// lives in MB23A_SHRINKER_STATE; the boot verification pass pins
+/// every field the flow wrote. SILENT on success.
+fn mb23a_vmap_node_shrinker(zone_model: &Mb9ZoneModel) {
+    // The zonelist (the populated zones DESCENDING — the mb13e/mb16c
+    // construction).
+    let mut zl = [0usize; MB9_MAX_NR_ZONES];
+    let mut nzl = 0;
+    for i in (0..MB9_MAX_NR_ZONES).rev() {
+        if zone_model.zone_present[i] > 0 {
+            zl[nzl] = i;
+            nzl += 1;
+        }
+    }
+    let zonelist = &zl[..nzl];
+
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (the MB11/MB13E/MB23A static invariants — the mb13e
+    // handoff).
+    unsafe {
+        let model = &mut *core::ptr::addr_of_mut!(MB11_ALLOC_MODEL);
+        let state = &mut *core::ptr::addr_of_mut!(MB13E_SLUB_STATE);
+        let s = &mut *core::ptr::addr_of_mut!(MB23A_SHRINKER_STATE);
+
+        // The shrinker_list head — the C's statically self-linked
+        // LIST_HEAD(shrinker_list) (shrinker.c); a Rust const cannot
+        // self-reference → the self-link is established at first use
+        // (no consumer reads the list before this window — the first
+        // shrinker registration in the boot).
+        let head_addr = core::ptr::addr_of_mut!(s.head) as u64;
+        if s.head.next == 0 {
+            s.head.next = head_addr;
+            s.head.prev = head_addr;
+        }
+
+        // shrinker_alloc(0, "vmap-node") (:5580).
+        let mut sh = match shrinker::shrinker_alloc(state, model, zonelist, 0) {
+            Ok(Some(sh)) => sh,
+            Ok(None) | Err(_) => {
+                // :5581-5584 — pr_err("Failed to allocate vmap-node
+                // shrinker!\n") + return (the golden shows success —
+                // this leg is the unreachable failure-fidelity path,
+                // the 19b pr_err precedent).
+                record(|co| {
+                    co.bytes(b"Failed to allocate vmap-node shrinker!\n");
+                });
+                return;
+            }
+        };
+
+        // The callback stores (:5586-5587 — the model pointers).
+        sh.count_objects = vmap_node_shrink_count_model as *const () as u64;
+        sh.scan_objects = vmap_node_shrink_scan_model as *const () as u64;
+
+        // shrinker_register (:5588).
+        if shrinker::shrinker_register(&mut sh, &mut s.head, head_addr).is_err() {
+            panic_model_shrinker_register();
+        }
+        s.shrinker = sh;
+        s.registered = true;
+
+        // The boot verification pass (silent on success).
+        let sh = &s.shrinker;
+        if !s.registered
+            || sh.flags != shrinker::SHRINKER_ALLOCATED | shrinker::SHRINKER_REGISTERED
+            || sh.seeks != shrinker::DEFAULT_SEEKS
+            || sh.batch != 0
+            || sh.refcount != 1
+            || sh.alloc_addr == 0
+            || sh.nr_deferred == 0
+            || sh.nr_deferred == sh.alloc_addr
+            || sh.rcu.next != 0
+            || sh.rcu.func != 0
+            || sh.private_data != 0
+            || sh.list_next != head_addr
+            || sh.list_prev != head_addr
+            || s.head.next != sh.list_addr()
+            || s.head.prev != sh.list_addr()
+            || sh.done.done != 0
+            || sh.done.wait.lock_val != 0
+            || sh.done.wait.task_list_next != sh.task_list_addr()
+            || sh.done.wait.task_list_prev != sh.task_list_addr()
+            || sh.count_objects != vmap_node_shrink_count_model as *const () as u64
+            || sh.scan_objects != vmap_node_shrink_scan_model as *const () as u64
+        {
+            panic_model_shrinker_register();
+        }
+    }
+}
+
 /// M-B.18f.2: the per-cpu section sanity check — the static_size
 /// precondition precursor (percpu.c:2600 `PCPU_SETUP_BUG_ON(!ai->
 /// static_size)` under CONFIG_SMP + :2601 offset_in_page
@@ -2802,13 +2955,12 @@ fn mb16_pgtable_head_window(zone_model: &Mb9ZoneModel) {
 /// __rb_parent_color 8 + rb_right 8 + rb_left 8; list 16 = next 8 +
 /// prev 8; the union = max(unsigned long, pointer) = 8). align =
 /// __alignof__ = 8 (the KMEM_CACHE `.align` field — distinct from the
-/// ptlock align 0). THE REST OF vmalloc_init IS DEFERRED (design §3.19
-/// decomposition): vmap_init_nodes (kmalloc_objs — not in the crate),
-/// vmap_init_free_space (rbtree), the per-cpu vmap_block_queue/
-/// vfree_deferred (spinlock/workqueue/xarray), the vmap-node shrinker —
-/// all blocked on the concurrency/data-structure primitives (Phase 3.2
-/// item 2). SILENT — no new output; the fail-loud panic on a SLAB_PANIC
-/// violation is the empirical test.
+/// ptlock align 0). THE REST OF vmalloc_init LANDED since: the per-cpu
+/// vbq loop (M-B.18f.4b/c), vmap_init_nodes (M-B.19b.3),
+/// vmap_init_free_space + vmap_initialized (M-B.20f) and the vmap-node
+/// shrinker (M-B.23a — mb23a_vmap_node_shrinker; design §3.19 +
+/// rbtree-slice.md §5). SILENT — no new output; the fail-loud panic on
+/// a SLAB_PANIC violation is the empirical test.
 fn mb16c_vmalloc_init(zone_model: &Mb9ZoneModel) {
     // SAFETY: single-threaded early boot, interrupts disabled, sole
     // accessor (the MB11/MB13E static invariants — the mb13e handoff).
@@ -2863,8 +3015,9 @@ fn mb16c_vmalloc_init(zone_model: &Mb9ZoneModel) {
         // M-B.20f (mb20_vmalloc_free_space — the :5577/:5578 calls;
         // design rbtree-slice.md §5). The per-cpu vbq+vfree loop
         // (:5542-5552): LANDED M-B.18f.4b/c (mb18f4_vbq_init). The
-        // shrinker (:5580-5588): DEFERRED (the shrinker unit — trigger
-        // recorded).
+        // shrinker (:5580-5588): LANDED M-B.23a (mb23a_vmap_node_
+        // shrinker — the rust/shrinker crate). vmalloc_init is now
+        // FULLY mirrored in the payload.
     }
 }
 
@@ -3551,6 +3704,14 @@ fn mb5c_memory_accounting(zp: usize) {
         // augmented insert of [1, ULONG_MAX) (the vmlist ≡ empty) +
         // vmap_initialized = true (:5578). Flag-gated + silent.
         mb20_vmalloc_free_space();
+
+        // --- M-B.23a: the vmalloc_init tail — the vmap-node shrinker
+        // (mm/vmalloc.c:5580-5588). AFTER mb20f (the :5580 leg follows
+        // vmap_initialized = true :5578). The shrinker_alloc + the
+        // callback stores + shrinker_register over the slub model
+        // (the first small-kmalloc consumers) + the boot verification.
+        // Flag-gated + silent on success.
+        mb23a_vmap_node_shrinker(&zone_model);
     }
 }
 

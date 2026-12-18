@@ -1,0 +1,27 @@
+[package]
+name = "shrinker"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust shrinker registration subset (M-B.23a-era; baseline-semantics mirror of include/linux/shrinker.h + mm/shrinker.c alloc/register — the vmap-node shrinker)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# The shrinker object's list linkage is a list_head (list_add_tail_rcu);
+# the completion's wait-leg lock is a raw_spinlock (init_swait_queue_head).
+list = { path = "../list" }
+spinlock = { path = "../spinlock" }
+# The two allocations (kzalloc_obj(struct shrinker) + the nr_deferred
+# array) ride the SLUB kmalloc path.
+slub = { path = "../slub" }
+# BuddyAllocModel is the kmalloc path's allocator parameter.
+buddy = { path = "../buddy" }
+
+[dev-dependencies]
+buddy = { path = "../buddy" }
+slub = { path = "../slub" }
+list = { path = "../list" }
