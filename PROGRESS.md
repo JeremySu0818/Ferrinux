@@ -2750,16 +2750,37 @@
     — the 600-op FUZZ runs the exact lowest-match brute-force
     cross-check + full-state invariants in EVERY state). vmalloc 54,
     workspace 492, clippy 0, no_std clean; crate-only, no boot gate.
-    NEXT: **M-B.22d** (the lazy/purge/decay choreography:
-    `free_vmap_area_noflush` :2461, `lazy_max_pages` :2205,
-    `reclaim_list_global` :2219, `decay_va_pool_node` :2240,
-    `purge_vmap_node` :2319, `__purge_vmap_area_lazy` :2364 lazy-swap
-    + clamp, `find_vmap_area`/`find_unlink_vmap_area` node cycles
-    :2508/:2545, the drain/reclaim entries + the scripted
-    `va_drain_step` seam), then 22e (the va-alloc C-oracle
-    differential ×8), the vbq loop body (M-B.18f.4, needs the
-    `xa_insert` mirror), the M-B.17c payload spinlock consumer, the
-    vmap-node shrinker unit.
+    **M-B.22d (the lazy/purge/decay choreography) LANDED 2026-12-18
+    (88809dc)**: `free_vmap_area_noflush` (WARN leg + the TRUNCATED
+    `decode_vn_id(va->flags)` + the encoded-vn-vs-addr routing + the
+    coalescing drain-schedule seam), `lazy_max_pages`
+    (`fls(num_online_cpus())*8192`, scripted `online_mask`),
+    `reclaim_list_global` — the C's `list_add`-splice semantics leave
+    the DECAY/LOCAL transient heads DANGLING (faithful; re-INIT at
+    entry, so they are not observables — caught while the fuzz's
+    "transients empty" invariant failed), `decay_va_pool_node` (~25%
+    left-objects partial decay + full + re-attach + the TMP
+    `VaHeads` slot), `purge_vmap_node` (pool-recycle gate: valid vn +
+    `!skip_populate` + `size ≤ 256` pages), `__purge_vmap_area_lazy`
+    (the lazy-swap via the NEW `RbTree::set_root` = the
+    `WRITE_ONCE(root.rb_node, NULL)` :2392, the [start,end) clamp,
+    the helper-budget inline/deferred TWO-PASS execution ORDER as the
+    workqueue seam), the descending-wrap `find_vmap_area`/
+    `find_unlink_vmap_area` node cycles, the `va_drain_step` scripted
+    entry; the 22c overflow seam now calls the REAL body. The payload
+    LINKS rbtree/VaHeads → payload shifted (`init_size` +1) → FULL
+    boot matrix ×8 ALL DIFF-PASS (image 2eab5f6e; reg strict ×4 +
+    flag meminfo/zonemap ×4, 8/8 ran-to-end, 0 panic markers).
+    15 new tests (`va_lazy_tests.rs` incl. the 400-op fuzz with the
+    `vmap_lazy_nr ≡ lazy+purge pages` bracket invariant). vmalloc 69,
+    workspace 507, clippy 0, no_std clean. NEXT: **M-B.22e** (the
+    `tools/oracle/va-alloc` C-oracle differential ×8: frozen fragments
+    from the 22c/22d function set + the kmem_cache LIFO/fail-knob
+    fake matching the Rust ids + the scripted seams + the dump =
+    arena table + free/busy/lazy DFS + pool contents + counters),
+    then the vbq loop body (M-B.18f.4, needs the `xa_insert` mirror),
+    the M-B.17c payload spinlock consumer, the vmap-node shrinker
+    unit.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
@@ -6154,6 +6175,24 @@ of size/config, hand-derivation-pinnable):
 - Baseline-contract discoveries: the adjust rule is observable only
   through descent pruning; `node_alloc` returns the ENCODED vn_id even
   on a pool miss; the merge keeps the SIBLING object (C :1494-1499).
+
+### 2026-12-18 — M-B.22d LANDED: the lazy/purge/decay choreography (+ 22c progress-log entry)
+
+- Scope: the noflush-free → lazy → drain/purge → decay/pool-recycle
+  → global-reclaim pipeline + the find cycles + the scripted
+  workqueue seam; the 22c overflow seam upgraded to the REAL body.
+- Process win #2: the fuzz invariant suite (the lazy_nr accounting
+  bracket + membership uniqueness) plus the transient-head assertion
+  led to a genuine BASELINE reading: C's `reclaim_list_global` splices
+  entries out with `list_add` and leaves the source list head
+  DANGLING (locals going out of scope) — the model mirrors it via
+  entry re-INIT rather than pretending emptiness.
+- Gate discipline: the "crate-only, no boot gate" claim was CHECKED
+  (image hash comparison) — the rbtree `set_root`/`VaHeads` changes
+  DID link into the payload (init_size 0xb60d→0xb60e), so the FULL
+  ×8 matrix ran and passed. The comparison method (gzip-mtime noise)
+  required decompressing/byte-reading the init_size field, not raw
+  image hashes.
 
 ## Blockers / risks
 
