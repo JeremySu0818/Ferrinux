@@ -58,6 +58,12 @@ import sys
 
 PREFIX_RE = re.compile(r"^\[\s*\d+\.\d+\] ")
 
+# M-B.37-F PCI device-line anchor ([5] cut, [6] window start).
+DEV_RE = re.compile(
+    rb"^pci [0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]: "
+    rb"\[[0-9a-f]{4}:[0-9a-f]{4}\] type "
+)
+
 MID_WINDOW_LEN = 12
 
 
@@ -394,10 +400,17 @@ def main():
                     + f" = {len(seq5)}" if anchor5_ok
                     else "[5] golden anchor assembly failed")
 
-                r5_window = [
+                # The replacement tail is CUT at the first PCI device
+                # line (M-B.37-F extends the stream past the root
+                # window; section [6] owns from there).
+                dev_re = DEV_RE
+                r_tail = [
                     m for m in repl[r176[0]:]
                     if not m.startswith(b"FERRINUX")
                 ]
+                r_dev = [i for i, m in enumerate(r_tail)
+                         if dev_re.match(m)]
+                r5_window = r_tail[:r_dev[0]] if r_dev else r_tail
                 if len(r5_window) != len(seq5):
                     fails.append(
                         f"[5] replacement ACPI window has "
@@ -417,6 +430,49 @@ def main():
                         log(f"[5] all {len(seq5)} ACPI-window messages "
                             f"byte-identical (replacement tail == "
                             f"sequence)")
+
+    # [6] the M-B.37-F PCI host-bridge / bus-0 enumeration window
+    # (design §18): golden from the FIRST device line ("pci
+    # %04x:%02x:%02x.%d: [%04x:%04x] type") through the line before
+    # the first "ACPI: PCI: Interrupt link" (the 20-line L197-L216
+    # block, byte-identical across all four goldens); the replacement
+    # side: everything from its first device line to the end (minus
+    # FERRINUX markers) — the same strict current-state invariant as
+    # [4]/[5]. The device lines themselves are FUNCTIONAL (real conf1
+    # config reads), so the window content varies with the VM's
+    # firmware, like [5]'s resource lines.
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        g6 = [i for i, m in enumerate(golden) if dev_re.match(m)]
+        r6i = [i for i, m in enumerate(repl) if dev_re.match(m)]
+        g_link = [i for i, m in enumerate(golden)
+                  if m.startswith(b"ACPI: PCI: Interrupt link")]
+        if not g6 or not r6i or not g_link or g_link[0] <= g6[0]:
+            fails.append(
+                f"[6] anchors: golden dev {g6[:1]}, link {g_link[:1]}, "
+                f"replacement dev {r6i[:1]}"
+            )
+        else:
+            g6_window = golden[g6[0]:g_link[0]]
+            r6_window = [
+                m for m in repl[r6i[0]:] if not m.startswith(b"FERRINUX")
+            ]
+            if len(r6_window) != len(g6_window):
+                fails.append(
+                    f"[6] replacement window {len(r6_window)} lines, "
+                    f"golden {len(g6_window)}"
+                )
+            else:
+                mism6 = 0
+                for i in range(len(g6_window)):
+                    if g6_window[i] != r6_window[i]:
+                        mism6 += 1
+                        fails.append(
+                            f"[6] line {i}: golden {g6_window[i]!r} != "
+                            f"replacement {r6_window[i]!r}"
+                        )
+                if mism6 == 0:
+                    log(f"[6] all {len(g6_window)} PCI-enumeration "
+                        f"messages byte-identical")
 
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"
     for f_ in fails:

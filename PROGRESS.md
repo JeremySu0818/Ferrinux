@@ -3312,6 +3312,63 @@
      ECAM/conf1 config reads, BAR sizing, the L196+ device-line
      family; pin the next stable golden window across the four
      goldens before starting).
+     **M-B.37-F (PCI host-bridge/bus-0 enumeration window) LANDED
+     2026-12-18**: golden L197-L216 (20 lines; re-pinned first: the
+     span between the OS-native-features anchor and the last
+     1f.3-BAR4 line is byte-identical across all four goldens -
+     SeaBIOS pins device BARs low, RAM-size independent) emitted by
+     mb37f_pci_enumeration_window() (flag-gated, after mb36f). THE
+     FIRST UNIT DRIVING REAL HARDWARE CONFIG TRAFFIC: conf1
+     accessors mirror direct.c pci_conf1_read/write incl.
+     PCI_CONF1_ADDRESS bus<<16 | devfn<<8 | reg&~3 (direct.c:18-19 -
+     the FIRST DRAFT used devfn<<11, which aliases device N to 8N on
+     the wire: only slot 0 answered; isolated in ONE smoke boot by a
+     TEMP slot-1-liveness re-probe (ffffffff BEFORE any writes,
+     exonerating the BAR-sizing sequence instantly) + the window
+     diff; fixed, instrument removed, note pinned at conf1_entry).
+     Walk: pci_scan_slot/next_fn (root: 32 slots, MFD rule,
+     hypervisor_isolated false), presence
+     pci_bus_generic_read_dev_vendor_id absent-set {~0,0,0xffff,
+     0xffff0000} (RRS 0x0001 sentinel); device line probe.c:2094
+     with the set_pcie_port_type cap walk (PCI_FIND_NEXT_CAP TTL 48,
+     break pos<64/ALIGN_DOWN4/id 0xff) for the 11-entry PCIe type-
+     string table (00:02.0 = cap 0x10 flags>>4=9 RCIEP);
+     pci_read_bases sizing (decode disable, per-BAR read-mask-read-
+     restore, ROM 0xFFFF0000) + __pci_read_base (possible-error
+     zeroing, decode_bar bit0/bit3/type-0b10, masks io 0xfffc
+     (IO_SPACE_LIMIT) mem fffffff0, pci_size, upper half consumed
+     only when the lower SURVIVES with MEM_64 - the return reads
+     res->flags AFTER the fail clear), %pR suffixes 64bit/pref in
+     vsprintf order; the video shadow line (fixup.c:394 CLASS shift
+     8, vga_default NULL leg, PCI_COMMAND gate, pci_disable_rom
+     side-effect, fixed [mem 0x000c0000-0x000dffff]); Extended Tags
+     (DevCap bit5 + DevCtl bit8 clear, incl. the WRITE);
+     quirk_ich7_lpc 13-id set incl. ICH9_8 2918: ACPI_CNTL 0x44 bit
+     0x80 -> PMBASE 0x40/128 "ICH6 ACPI/GPIO/TCO" via
+     quirk_io_region (WORD mask, zero silent, claim parent = the
+     M-B.36-F merged root IO windows via the new MB36F_ROOT stash,
+     else "can't claim" sentinel); GPIO + 4x generic-decode bits
+     read live (all 0 here). B-37-1 sentinels: RRS, non-normal
+     header on bus 0, class 060400-on-hdr0, pci_size fail (FW_BUG
+     leg), BAR5 MEM_64 (stdbars[6] over-read), unclaimed quirk
+     region. Checker: DEV_RE device-line anchor, [5] replacement
+     tail cut at the first device line, NEW [6] window (first device
+     line .. before "ACPI: PCI: Interrupt link") byte-exact vs the
+     replacement tail. Boot matrix x8 (image ce4c18d6) **20/20
+     DIFF-PASS**, [6] 20/20 byte-identical on all four VMs, [5]
+     unaffected; workspace green (75 suites), clippy 8-warning
+     baseline. Classification **PARTIAL MODEL** - the observable
+     window is COMPLETE (no B-37-2 deferrals inside L197-L216), but
+     the pci_dev/pci_bus object lifecycle, resource-tree insertion/
+     assignment, pci_init_capabilities legs and vgaarb behind it
+     remain binding integration obligations. Design S18. Evidence
+     docs/evidence/mb37f-pci-enumeration-20261218/. NEXT: **M-B.38-F
+     = the ACPI PCI interrupt-link window (golden L217-L234, the 16
+     "ACPI: PCI: Interrupt link ... configured for IRQ" lines:
+     DSDT link devices' _CRS/_PRS from the live acpi-parse namespace
+     + MADT interrupt-source overrides; re-pin golden stability
+     across the four goldens first, the link set may size-gate on
+     _PRS/dma resources).**
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

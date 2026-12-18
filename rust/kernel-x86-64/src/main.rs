@@ -5798,6 +5798,26 @@ fn mb36f_acpi_window(zp: usize) {
         }
     }
 
+    // Stash the root-bridge facts (merged IO windows = the
+    // pci_claim_resource parents the M-B.37-F quirk_io_region leg
+    // needs; a >8 IO-window root is out of the window's model).
+    {
+        let st = unsafe { &mut *core::ptr::addr_of_mut!(MB36F_ROOT) };
+        st.ready = true;
+        st.domain = domain;
+        st.bus_start = bus_start;
+        st.nio = 0;
+        for w in &wins[..nwin] {
+            if w.kind == resources::ResType::Io {
+                if st.nio == st.io.len() {
+                    panic_model_acpi_window();
+                }
+                st.io[st.nio] = (w.start, w.end);
+                st.nio += 1;
+            }
+        }
+    }
+
     // The %pR number fields (lib/vsprintf number(): the SPECIAL "0x"
     // prefix is inside the ZEROPAD field width; wider values expand).
     fn pnum(co: &mut ConsoleOut, v: u64, min_digits: usize) {
@@ -5856,6 +5876,567 @@ fn mb36f_acpi_window(zp: usize) {
         co.hex(bus_end, 2);
         co.byte(b']');
     });
+}
+
+// ===========================================================================
+// M-B.37-F: the functional PCI host-bridge / bus-0 enumeration window
+// (golden L197-L216 — device lines, BAR/ROM sizing lines, Extended
+// Tags, the video ROM-shadow fixup and the ICH LPC quirks, ALL from
+// REAL conf1 config-space reads/writes of the live VM).
+// ===========================================================================
+
+/// Root-bridge facts stashed by M-B.36-F: the merged root IO windows
+/// are the pci_claim_resource parents for the quirk_io_region leg.
+struct Mb36fRoot {
+    ready: bool,
+    domain: u64,
+    bus_start: u64,
+    io: [(u64, u64); 8],
+    nio: usize,
+}
+static mut MB36F_ROOT: Mb36fRoot = Mb36fRoot {
+    ready: false,
+    domain: 0,
+    bus_start: 0,
+    io: [(0, 0); 8],
+    nio: 0,
+};
+
+/// conf1 config accessors — the arch/x86/pci/direct.c pci_conf1_read
+/// (:20-40) / pci_conf1_write (:42-66) mirror: outl the 0x80000000-
+/// enabled (bus<<16 | devfn<<8 | reg&~3) entry to 0xCF8, then the
+/// size-exact access to 0xCFC + (reg & (size-1)). The VM's dword
+/// port access is proven by the M-B.35 pci_check_type1 probe; the
+/// golden's "Using configuration type 1 for base access" witnesses
+/// that THESE ops are what the reference boot used for this scan.
+const PCI_CONF1_ADDRESS: u16 = 0xcf8;
+const PCI_CONF1_DATA: u16 = 0xcfc;
+
+unsafe fn conf1_entry(bus: u8, devfn: u8, reg: u8) -> u32 {
+    // PCI_CONF1_ADDRESS (direct.c:18-19): devfn SHIFTED 8 (device 15:11,
+    // function 10:8) — NOT 11 (a 2026-12-18 first-draft slip: devfn<<11
+    // aliases slot N to device 8N on the wire, silently blanking every
+    // device but slot 0; the fail-loud re-probe of the golden's
+    // std VGA caught it in smoke).
+    0x8000_0000u32
+        | ((bus as u32) << 16)
+        | ((devfn as u32) << 8)
+        | (reg as u32 & 0xfc)
+}
+
+unsafe fn cfg_l(bus: u8, devfn: u8, reg: u8) -> u32 {
+    outl(PCI_CONF1_ADDRESS, conf1_entry(bus, devfn, reg));
+    inl(PCI_CONF1_DATA)
+}
+unsafe fn cfg_w(bus: u8, devfn: u8, reg: u8) -> u16 {
+    outl(PCI_CONF1_ADDRESS, conf1_entry(bus, devfn, reg));
+    inw(PCI_CONF1_DATA + (reg & 2) as u16)
+}
+unsafe fn cfg_b(bus: u8, devfn: u8, reg: u8) -> u8 {
+    outl(PCI_CONF1_ADDRESS, conf1_entry(bus, devfn, reg));
+    inb_masked(PCI_CONF1_DATA + (reg & 3) as u16)
+}
+unsafe fn cfg_l_w(bus: u8, devfn: u8, reg: u8, val: u32) {
+    outl(PCI_CONF1_ADDRESS, conf1_entry(bus, devfn, reg));
+    outl(PCI_CONF1_DATA, val);
+}
+unsafe fn cfg_w_w(bus: u8, devfn: u8, reg: u8, val: u16) {
+    outl(PCI_CONF1_ADDRESS, conf1_entry(bus, devfn, reg));
+    outw(PCI_CONF1_DATA + (reg & 2) as u16, val);
+}
+
+unsafe fn outw(port: u16, val: u16) {
+    asm!(
+        "out dx, ax",
+        in("dx") port,
+        in("ax") val,
+        options(nostack, preserves_flags),
+    );
+}
+
+fn panic_model_pci_enum_window() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: pci-enumeration window out of model");
+    });
+    halt_forever()
+}
+
+/// pci_size (drivers/pci/probe.c, the BAR sizing decode) mirror.
+fn pci_size_m(base: u64, maxbase: u64, mask: u64) -> u64 {
+    let mut size = mask & maxbase;
+    if size == 0 {
+        return 0;
+    }
+    size &= !(size - 1);
+    if base == maxbase && ((base | (size - 1)) & mask) != mask {
+        return 0;
+    }
+    size
+}
+
+/// The %pR number fields for the device resources (identical rules
+/// to the M-B.36-F printer; nested to keep the two self-contained).
+fn pnum_dev(co: &mut ConsoleOut, v: u64, min_digits: usize) {
+    co.bytes(b"0x");
+    let mut nd = 1usize;
+    let mut x = v >> 4;
+    while x != 0 {
+        nd += 1;
+        x >>= 4;
+    }
+    co.hex(v, if nd < min_digits { min_digits } else { nd });
+}
+
+/// The "pci %04x:%02x:%02x.%d: " device-name prefix
+/// (dev_set_name "%04x:%02x:%02x.%d" + the "pci" subsystem prefix).
+fn dev_prefix(co: &mut ConsoleOut, domain: u64, bus: u8, devfn: u8) {
+    co.bytes(b"pci ");
+    co.hex(domain, 4);
+    co.byte(b':');
+    co.hex(bus as u64, 2);
+    co.byte(b':');
+    co.hex((devfn >> 3) as u64, 2);
+    co.byte(b'.');
+    co.byte(b'0' + (devfn & 7));
+    co.bytes(b": ");
+}
+
+/// __pci_bus_find_cap_start + the PCI_FIND_NEXT_CAP walk
+/// (drivers/pci/pci.c:431-477, drivers/pci/pci.h:139-173,
+/// PCI_FIND_CAP_TTL = 48) for one capability id.
+unsafe fn find_cap(bus: u8, devfn: u8, cap: u8) -> u8 {
+    let status = cfg_w(bus, devfn, 0x06);
+    if status & 0x0010 == 0 {
+        // PCI_STATUS_CAP_LIST clear.
+        return 0;
+    }
+    // __pci_bus_find_cap_start: normal/bridge headers start at 0x34
+    // (cardbus 0x10 is out of model: non-normal headers gate below).
+    let mut pos = cfg_b(bus, devfn, 0x34);
+    let mut ttl = 48i32; // PCI_FIND_CAP_TTL
+    while ttl > 0 {
+        ttl -= 1;
+        if pos < 64 {
+            // PCI_STD_HEADER_SIZEOF
+            break;
+        }
+        pos &= !3; // ALIGN_DOWN(__pos, 4)
+        let ent = cfg_w(bus, devfn, pos);
+        let id = (ent & 0xff) as u8;
+        if id == 0xff {
+            break;
+        }
+        if id == cap {
+            return pos;
+        }
+        pos = (ent >> 8) as u8; // PCI_CAP_LIST_NEXT_MASK
+    }
+    0
+}
+
+/// DECLARE_PCI_FIXUP_HEADER device ids routed to quirk_ich7_lpc
+/// (drivers/pci/quirks.c:1003-1016; PCI_VENDOR_ID_INTEL).
+const ICH7_LPC_DEVS: [u16; 13] = [
+    0x27b8, 0x27b9, 0x27bd, 0x2810, 0x2811, 0x2812, 0x2814, 0x2815, 0x2912,
+    0x2914, 0x2916, 0x2918, 0x3a16,
+];
+
+/// One present function: the pci_setup_device print sequence (device
+/// line then pci_read_bases/__pci_read_base), then the
+/// pci_device_add pci_configure_device leg (Extended Tags) and the
+/// pci_fixup_device(pci_fixup_header) legs observable on this VM
+/// (pci_fixup_video, quirk_ich7_lpc). Returns dev->multifunction.
+unsafe fn mb37f_scan_one(
+    bus: u8,
+    devfn: u8,
+    l0: u32,
+    domain: u64,
+) -> bool {
+    let vendor = (l0 & 0xffff) as u16;
+    let device = ((l0 >> 16) & 0xffff) as u16;
+    let class_l = cfg_l(bus, devfn, 0x08);
+    let class24 = class_l >> 8; // dev->class (upper 3 bytes)
+    let hdr = cfg_b(bus, devfn, 0x0E);
+    let hdr_type = hdr & 0x7f;
+    let multifunction = hdr & 0x80 != 0;
+    if hdr_type != 0 {
+        // A bridge/CardBus header on bus 0 would print bridge windows
+        // and scan the child bus: the golden's VM has none.
+        panic_model_pci_enum_window();
+    }
+    if class24 == 0x060400 {
+        // pci_setup_device "goto bad" — the "ignoring class ..."
+        // discard leg after the device line: out of model.
+        panic_model_pci_enum_window();
+    }
+
+    // set_pcie_port_type (BEFORE the device-line print): PCI_CAP_ID_EXP.
+    let pcie_cap = find_cap(bus, devfn, 0x10);
+
+    // ---- pci_setup_device :2094 device line.
+    record(|co| {
+        dev_prefix(co, domain, bus, devfn);
+        co.byte(b'[');
+        co.hex(vendor as u64, 4);
+        co.byte(b':');
+        co.hex(device as u64, 4);
+        co.bytes(b"] type ");
+        co.hex(hdr_type as u64, 2);
+        co.bytes(b" class ");
+        pnum_dev(co, class24 as u64, 6);
+        co.byte(b' ');
+        if pcie_cap != 0 {
+            let flags = cfg_w(bus, devfn, pcie_cap + 2);
+            let ptype = ((flags >> 4) & 0xf) as usize;
+            const PCIE_STR: [&[u8]; 11] = [
+                b"PCIe Endpoint",
+                b"PCIe Legacy Endpoint",
+                b"PCIe unknown",
+                b"PCIe unknown",
+                b"PCIe Root Port",
+                b"PCIe Switch Upstream Port",
+                b"PCIe Switch Downstream Port",
+                b"PCIe to PCI/PCI-X bridge",
+                b"PCI/PCI-X to PCIe bridge",
+                b"PCIe Root Complex Integrated Endpoint",
+                b"PCIe Root Complex Event Collector",
+            ];
+            co.bytes(if ptype < PCIE_STR.len() {
+                PCIE_STR[ptype]
+            } else {
+                b"PCIe unknown"
+            });
+        } else {
+            // hdr_type != 0 gated above; PCI_HEADER_TYPE_NORMAL only.
+            co.bytes(b"conventional PCI endpoint");
+        }
+    });
+
+    // ---- pci_read_bases(dev, PCI_STD_NUM_BARS, PCI_ROM_ADDRESS).
+    // The sizing loop with the decode-disable around it (the golden
+    // VM's BARs keep their SeaBIOS addresses; every write is
+    // read-modify-restored exactly as the baseline does).
+    let cmd = cfg_w(bus, devfn, 0x04);
+    if cmd & 0x3 != 0 {
+        cfg_w_w(bus, devfn, 0x04, cmd & !0x3); // PCI_COMMAND_DECODE_ENABLE
+    }
+    let mut orig = [0u32; 6];
+    let mut sizes = [0u32; 6];
+    for i in 0..6usize {
+        let reg = 0x10 + 4 * i as u8;
+        orig[i] = cfg_l(bus, devfn, reg);
+        cfg_l_w(bus, devfn, reg, 0xffff_ffff);
+        sizes[i] = cfg_l(bus, devfn, reg);
+        cfg_l_w(bus, devfn, reg, orig[i]);
+    }
+    let rom_reg = 0x30u8;
+    let rom_orig = cfg_l(bus, devfn, rom_reg);
+    cfg_l_w(bus, devfn, rom_reg, 0xffff_0000); // PCI_ROM_ADDRESS_MASK
+    let rom_sz = cfg_l(bus, devfn, rom_reg);
+    cfg_l_w(bus, devfn, rom_reg, rom_orig);
+    if cmd & 0x3 != 0 {
+        cfg_w_w(bus, devfn, 0x04, cmd);
+    }
+
+    // The __pci_read_base prints ("BAR %d" / "ROM" + %pR), in loop
+    // order with the 64-bit upper halves consumed.
+    let mut pos = 0usize;
+    while pos < 6 {
+        let reg = 0x10 + 4 * pos as u8;
+        let mut l = cfg_l(bus, devfn, reg);
+        let mut sz = sizes[pos];
+        if sz == 0xffff_ffff {
+            sz = 0; // PCI_POSSIBLE_ERROR(sz)
+        }
+        if l == 0xffff_ffff {
+            l = 0;
+        }
+        let io = l & 1 != 0; // decode_bar
+        let pref = !io && l & 8 != 0;
+        let mem64 = !io && (l & 6) == 4;
+        let (l64, sz64, mask) = if io {
+            (
+                (l & !3) as u64,
+                (sz & !3) as u64,
+                0xfffcu64, // PCI_BASE_ADDRESS_IO_MASK & IO_SPACE_LIMIT
+            )
+        } else {
+            (
+                (l & 0xffff_fff0) as u64,
+                (sz & 0xffff_fff0) as u64,
+                0xffff_fff0u64,
+            )
+        };
+        let mut l64 = l64;
+        let mut sz64 = sz64;
+        let mut mask = mask;
+        if mem64 {
+            if pos + 1 >= 6 {
+                // The kernel would read stdbars[6] OOB: cannot happen
+                // on this firmware.
+                panic_model_pci_enum_window();
+            }
+            let lhi = cfg_l(bus, devfn, 0x10 + 4 * (pos + 1) as u8);
+            let shi = sizes[pos + 1];
+            l64 |= (lhi as u64) << 32;
+            sz64 |= (shi as u64) << 32;
+            mask |= !0u64 << 32;
+        }
+        let mut printed = false;
+        if sz64 != 0 {
+            // pci_size failure is the baseline's "%s: invalid; can't
+            // size" FW_BUG print — a drift, never emitted here.
+            let size = pci_size_m(l64, sz64, mask);
+            if size == 0 {
+                panic_model_pci_enum_window();
+            }
+            let start = l64;
+            let end = l64 + size - 1;
+            record(|co| {
+                dev_prefix(co, domain, bus, devfn);
+                co.bytes(b"BAR ");
+                co.dec_width(pos as u64, 0);
+                co.byte(b' ');
+                co.byte(b'[');
+                if io {
+                    co.bytes(b"io  ");
+                    pnum_dev(co, start, 4);
+                    co.byte(b'-');
+                    pnum_dev(co, end, 4);
+                } else {
+                    co.bytes(b"mem ");
+                    pnum_dev(co, start, 8);
+                    co.byte(b'-');
+                    pnum_dev(co, end, 8);
+                }
+                if mem64 {
+                    co.bytes(b" 64bit");
+                }
+                if pref {
+                    co.bytes(b" pref");
+                }
+                co.byte(b']');
+            });
+            printed = true;
+        }
+        // The loop consumes the upper half only when the lower half's
+        // resource SURVIVED with the MEM_64 flag (__pci_read_base's
+        // return value reads res->flags AFTER the fail-leg clear).
+        pos += if printed && mem64 { 2 } else { 1 };
+    }
+
+    // The ROM resource (flags MEM|PREFETCH|READONLY|SIZEALIGN; the
+    // enable bit does not gate the print).
+    let rl = if rom_orig == 0xffff_ffff {
+        0 // PCI_POSSIBLE_ERROR(l)
+    } else {
+        rom_orig
+    };
+    let rsz = if rom_sz == 0xffff_ffff {
+        0
+    } else {
+        rom_sz & 0xffff_0000
+    };
+    if rsz != 0 {
+        let size = pci_size_m((rl & 0xffff_0000) as u64, rsz as u64, 0xffff_0000);
+        if size == 0 {
+            panic_model_pci_enum_window();
+        }
+        record(|co| {
+            dev_prefix(co, domain, bus, devfn);
+            co.bytes(b"ROM [mem ");
+            pnum_dev(co, (rl & 0xffff_0000) as u64, 8);
+            co.byte(b'-');
+            pnum_dev(co, (rl & 0xffff_0000) as u64 + size - 1, 8);
+            co.bytes(b" pref]");
+        });
+    }
+
+    // ---- pci_device_add: pci_configure_device →
+    // pci_configure_extended_tags (probe.c:2279). host->no_ext_tags
+    // is false on this host (the quirks setting it are AMD/Samsung
+    // legs; the golden's PNP0A08/8086:29c0 bridge matches none).
+    if pcie_cap != 0 {
+        let devcap = cfg_l(bus, devfn, pcie_cap + 4); // PCI_EXP_DEVCAP
+        if devcap & 0x20 != 0 {
+            // PCI_EXP_DEVCAP_EXT_TAG
+            let devctl = cfg_w(bus, devfn, pcie_cap + 8); // PCI_EXP_DEVCTL
+            if devctl & 0x0100 == 0 {
+                // PCI_EXP_DEVCTL_EXT_TAG
+                record(|co| {
+                    dev_prefix(co, domain, bus, devfn);
+                    co.bytes(b"enabling Extended Tags");
+                });
+                cfg_w_w(
+                    bus,
+                    devfn,
+                    pcie_cap + 8,
+                    devctl | 0x0100,
+                );
+            }
+        }
+    }
+
+    // ---- pci_fixup_device(pci_fixup_header) legs with observable
+    // output: pci_fixup_video (arch/x86/pci/fixup.c:394,
+    // CLASS_HEADER shift 8 == PCI_CLASS_DISPLAY_VGA; the
+    // vga_default_device() disjunct is NULL at this early scan on
+    // this VM — the golden prints the line) and quirk_ich7_lpc.
+    if class24 >> 8 == 0x0300 {
+        let cmd = cfg_w(bus, devfn, 0x04);
+        if cmd & 0x3 != 0 {
+            // pci_disable_rom (side effect, as the baseline).
+            let roml = cfg_l(bus, devfn, rom_reg);
+            cfg_l_w(bus, devfn, rom_reg, roml & !1);
+            record(|co| {
+                dev_prefix(co, domain, bus, devfn);
+                co.bytes(b"Video device with shadowed ROM at [mem ");
+                pnum_dev(co, 0x000c_0000, 8);
+                co.byte(b'-');
+                pnum_dev(co, 0x000c_0000 + 0x2_0000 - 1, 8);
+                co.byte(b']');
+            });
+        }
+    }
+    if vendor == 0x8086 && ICH7_LPC_DEVS.contains(&device) {
+        mb37f_ich_lpc_quirks(bus, devfn, domain);
+    }
+    multifunction
+}
+
+/// quirk_ich6_lpc_acpi_gpio + the ICH7 generic decodes
+/// (drivers/pci/quirks.c:910-1016): the ICH_ACPI_CNTL 0x44 bit
+/// 0x80 → PMBASE 0x40/128, the ICH6_GPIO_CNTL 0x4c bit 0x10 →
+/// GPIOBASE 0x48/64 (both via quirk_io_region: config WORD, masked,
+/// zero → silent, pci_claim_resource success or a "can't claim"
+/// drift → sentinel), then the four generic-decode dwords.
+unsafe fn mb37f_ich_lpc_quirks(bus: u8, devfn: u8, domain: u64) {
+    // The claim parents: the merged root IO windows (M-B.36-F).
+    let root = unsafe { &*core::ptr::addr_of!(MB36F_ROOT) };
+    if !root.ready {
+        panic_model_pci_enum_window();
+    }
+    fn quirk_io_region(
+        bus: u8,
+        devfn: u8,
+        domain: u64,
+        port_reg: u8,
+        size: u32,
+        name: &[u8],
+    ) {
+        let mut region = unsafe { cfg_w(bus, devfn, port_reg) } as u32;
+        region &= !(size - 1);
+        if region == 0 {
+            return;
+        }
+        let end = region + size - 1;
+        // pci_claim_resource: a containing root-bus IO window parent,
+        // else the baseline's "can't claim" prints instead (drift).
+        let claimed = unsafe {
+            let r = &*core::ptr::addr_of!(MB36F_ROOT);
+            r.io[..r.nio]
+                .iter()
+                .any(|&(s, e)| s <= region as u64 && end as u64 <= e)
+        };
+        if !claimed {
+            panic_model_pci_enum_window();
+        }
+        record(|co| {
+            dev_prefix(co, domain, bus, devfn);
+            co.bytes(b"quirk: [io  ");
+            pnum_dev(co, region as u64, 4);
+            co.byte(b'-');
+            pnum_dev(co, end as u64, 4);
+            co.bytes(b"] claimed by ");
+            co.bytes(name);
+        });
+    }
+    if cfg_b(bus, devfn, 0x44) & 0x80 != 0 {
+        // ICH6_ACPI_EN
+        quirk_io_region(
+            bus,
+            devfn,
+            domain,
+            0x40, // ICH_PMBASE
+            128,
+            b"ICH6 ACPI/GPIO/TCO",
+        );
+    }
+    if cfg_b(bus, devfn, 0x4c) & 0x10 != 0 {
+        // ICH6_GPIO_EN
+        quirk_io_region(bus, devfn, domain, 0x48, 64, b"ICH6 GPIO");
+    }
+    const DECODES: [(u8, &[u8]); 4] = [
+        (0x84, b"ICH7 LPC Generic IO decode 1"),
+        (0x88, b"ICH7 LPC Generic IO decode 2"),
+        (0x8c, b"ICH7 LPC Generic IO decode 3"),
+        (0x90, b"ICH7 LPC Generic IO decode 4"),
+    ];
+    for (reg, name) in DECODES {
+        let val = cfg_l(bus, devfn, reg);
+        if val & 1 == 0 {
+            continue;
+        }
+        let base = val & 0xfffc;
+        let mut mask = (val >> 16) & 0xfc;
+        mask |= 3;
+        record(|co| {
+            dev_prefix(co, domain, bus, devfn);
+            co.bytes(name);
+            co.bytes(b" PIO at ");
+            co.hex(base as u64, 4);
+            co.bytes(b" (mask ");
+            co.hex(mask as u64, 4);
+            co.byte(b')');
+        });
+    }
+}
+
+/// The bus-0 walk: pci_scan_child_bus → pci_scan_slot with the
+/// next_fn function rule and the pci_bus_generic_read_dev_vendor_id
+/// presence test (probe.c:2575-2600 — absent == dword 0 in
+/// {0xffffffff, 0, 0x0000ffff, 0xffff0000}; the RRS vendor 0x0001
+/// timeout leg is out of model). only_one_child = 0 on the root
+/// bus, hypervisor_isolated_pci_functions = false on x86 (fn 0
+/// absent ends the slot), pci_ari_enabled = 0 (bus->self NULL).
+fn mb37f_pci_enumeration_window() {
+    let root = unsafe { &*core::ptr::addr_of!(MB36F_ROOT) };
+    if !root.ready || root.bus_start > 0xff {
+        panic_model_pci_enum_window();
+    }
+    let domain = root.domain;
+    let bus = root.bus_start as u8;
+    for slot in 0..32u8 {
+        let base = slot << 3;
+        let mut f = 0usize;
+        loop {
+            let devfn = base + f as u8;
+            let l0 = unsafe { cfg_l(bus, devfn, 0x00) };
+            if l0 & 0xffff == 0x0001 {
+                panic_model_pci_enum_window(); // pci_bus_wait_rrs leg
+            }
+            let present = !matches!(
+                l0,
+                0xffff_ffff | 0x0000_0000 | 0x0000_ffff | 0xffff_0000
+            );
+            if !present {
+                if f == 0 {
+                    break; // !hypervisor_isolated_pci_functions
+                }
+            } else {
+                let mf =
+                    unsafe { mb37f_scan_one(bus, devfn, l0, domain) }
+                        || f > 0; // scan_slot forces multifunction for fn > 0
+                if f == 0 && !mf {
+                    break; // next_fn: !multifunction after fn 0
+                }
+            }
+            f += 1;
+            if f > 7 {
+                break; // next_fn: fn >= 7
+            }
+        }
+    }
 }
 
 /// lib/string_helpers.c string_get_size(size, 1, STRING_UNITS_2)
@@ -6933,6 +7514,17 @@ fn mb5c_memory_accounting(zp: usize) {
         // L185-L187 + L196 _OSC lines are the B-36-2 interpreter
         // deferral).
         mb36f_acpi_window(zp);
+
+        // --- M-B.37-F: the functional PCI host-bridge / bus-0
+        // enumeration window (golden L197-L216 — the six device
+        // lines, the BAR/ROM sizing lines, Extended Tags, the video
+        // ROM-shadow fixup and the ICH6/7 LPC quirks, all from REAL
+        // conf1 config-space read/sizing/write traffic against the
+        // live VM (drivers/pci/probe.c pci_setup_device/
+        // pci_read_bases/__pci_read_base + pci_device_add
+        // pci_configure_extended_tags + the pci_fixup_header
+        // observable legs; design boot-mid-window-slice.md §18).
+        mb37f_pci_enumeration_window();
 
         // --- M-B.16b: the post-Memory: head cache window (design
         // §3.19): ptlock_cache_init + the pgtable/debug no-op records.

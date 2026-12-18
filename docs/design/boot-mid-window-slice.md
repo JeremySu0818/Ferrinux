@@ -1187,3 +1187,107 @@ namespace totals reconciled against an independent offline walker;
 boot matrix ×8 → checker [5] 16/16 byte-identical per size while
 the resource windows DIFFER across the four VMs (functional
 derivation demonstrated under firmware variation).
+
+## 18. M-B.37-F addendum — the PCI host-bridge / bus-0 enumeration
+window (golden L197-L216)
+
+FUNCTIONAL-FIRST unit: the payload `mb37f_pci_enumeration_window()`
+walks bus 0 with REAL conf1 config traffic (the golden's own
+"Using configuration type 1 for base access" witnesses the same
+mechanism) and emits the window from what the live VM answers. The
+20-line window is byte-identical across all four goldens (SeaBIOS
+pins device BARs low, independent of RAM size); the window was
+re-pinned before starting (diff of the four goldens between the
+"OS native features" anchor and the last "1f.3: BAR 4" line: zero
+delta, 21 lines including the deferred B-36-2 anchor line).
+
+### Config mechanism
+
+`arch/x86/pci/direct.c` `pci_conf1_read/:20-40`/`pci_conf1_write` +
+`PCI_CONF1_ADDRESS` (:18-19): CF8 entry
+`0x80000000 | bus<<16 | devfn<<8 | reg&0xFC` (the `>>` byte-lane
+form `0xF00<<16` leg is dead under the window's reg≤0xFF accesses),
+then the size-exact access at CFC + (reg & (size-1)). First-draft
+deviation `devfn<<11` recorded in the evidence README + code comment.
+
+### The walk (probe.c)
+
+`pci_scan_child_bus`→`pci_scan_slot` (root bus: `only_one_child`
+= 0, `hypervisor_isolated_pci_functions` false, `pci_ari_enabled`
+false → 32 slots, next_fn rule: fn>7 stop; `dev && !multifunction`
+stop; fn0 absent stops the slot, fn>0 absent continues). Presence:
+`pci_bus_generic_read_dev_vendor_id` :2575 — dword 0 ∈ {~0, 0,
+0x0000ffff, 0xffff0000} ⇒ absent; RRS vendor 0x0001 (the
+`pci_bus_wait_rrs` timeout family) = sentinel B-37-1.
+
+Per function, in baseline print order:
+1. `pci_setup_device` :2094 — `pci_info(dev, "[%04x:%04x] type %02x
+   class %#08x %s\n", vendor, device, hdr_type, class,
+   pci_type_str(dev))`; class = dword 0x08 >> 8; hdr = byte 0x0E &
+   0x7f; the type string needs `set_pcie_port_type` (runs before the
+   print): `pci_find_capability(PCI_CAP_ID_EXP)` =
+   `__pci_bus_find_cap_start` (status word 0x06 CAP_LIST bit 4,
+   start byte 0x34) + the `PCI_FIND_NEXT_CAP` walk (TTL 48, break on
+   pos < 64, ALIGN_DOWN 4, id 0xff break, next = ent>>8). pcie:
+   the 11-entry string table indexed (cap word @+2)>>4)&0xf; else
+   hdr-based (normal → "conventional PCI endpoint"; a non-normal
+   header on bus 0 = sentinel: bridge prints + child-bus scan).
+2. `pci_read_bases(dev, 6, PCI_ROM_ADDRESS)` :325 — PCI_COMMAND
+   decode-disable if any of IO|MEM set; `__pci_size_bars` per BAR
+   (read orig, write ~0, read size, write orig; ROM uses the
+   0xFFFF0000 mask); restore COMMAND; then `__pci_read_base`
+   :200-327 per BAR with a RE-READ of the restored BAR value:
+   possible-error zeroing of sz/l; `decode_bar` :117 (bit0→IO, bit3
+   →PREFETCH, type-bits 0b10→MEM_64); masks IO `~3 &
+   IO_SPACE_LIMIT(0xffff)` = 0xfffc, mem `0xFFFFFFF0`, ROM
+   `0xFFFF0000`; 64-bit: fold dword@+4 (+sizes[1], mask |= ~0<<32);
+   `!sz64` → fail (no print); `pci_size` :150 (0 = the FW_BUG
+   "can't size" print = sentinel); print `"%s %pR\n"` =
+   `pci_resource_name` ("BAR 0".."BAR 5"/"ROM") + the %pR print
+   (mb36f printer + suffixes " 64bit"/" pref" in vsprintf order).
+   Loop consumption: the upper half is skipped only when the lower
+   half's resource SURVIVED with MEM_64 (the return reads res->flags
+   AFTER the fail-leg `res->flags = 0`). ROM resource pre-flags
+   MEM|PREFETCH|READONLY|SIZEALIGN (→ the print always carries
+   " pref"); the ROM-enable bit sets only IORESOURCE_ROM_ENABLE
+   (no print effect).
+3. `pci_device_add` :2732 → `pci_configure_device` →
+   `pci_configure_extended_tags` :2279 (per-device output sits after
+   the device's BAR lines): gate `pci_is_pcie`, DevCap (cap+0x04)
+   bit `PCI_EXP_DEVCAP_EXT_TAG` 0x20, `!host->no_ext_tags`
+   (quirk_amd/… legs, 8086:29c0 ∉ — golden VM), then DevCtl
+   (cap+0x08) bit 0x0100 clear ⇒ "enabling Extended Tags" + the
+   read-modify-set WRITE.
+4. `pci_fixup_device(pci_fixup_header)` :2752, observable legs only:
+   * `pci_fixup_video` (arch/x86/pci/fixup.c:340-398,
+     CLASS_HEADER, class 0x0300, class_shift 8; the VGA-routing
+     walk is vacuous on the root bus; `vga_default_device()` NULL
+     at this stage — vgaarb unimplemented, golden prints the line):
+     PCI_COMMAND & (IO|MEM) ⇒ `pci_disable_rom` side effect (ROM
+     BAR bit0 cleared), res := [0xC0000, 0xC0000+0x20000-1]
+     MEM|ROM_SHADOW|PCI_FIXED (no suffixes in %pR) ⇒ "Video device
+     with shadowed ROM at %pR".
+   * `quirk_ich7_lpc` (quirks.c:990-1016 — the 13-id table incl.
+     ICH9_8 0x2918 = this VM's LPC): `ich6_lpc_acpi_gpio` (byte
+     0x44 & 0x80 ⇒ quirk_io_region(0x40, 128, "ICH6 ACPI/GPIO/TCO");
+     byte 0x4c & 0x10 ⇒ (0x48, 64, "ICH6 GPIO") — both read live;
+     this VM: ACPI bit set, GPIO bit clear) + the four
+     `ich7_lpc_generic_decode` dwords (bit0 gate, "%s PIO at %04x
+     (mask %04x)" base=val&0xfffc, mask=(val>>16)&0xfc|3 — all four
+     bits 0 on this VM). `quirk_io_region` :659-687: config WORD,
+     `&= ~(size-1)`, 0 ⇒ silent, else parent claim among the
+     root-bus resources (the M-B.36-F merged IO windows; failure ⇒
+     the baseline's "can't claim" prints = sentinel B-37-1) ⇒
+     "quirk: %pR claimed by %s".
+
+### Verification
+
+check_rcu_window.py [5] replacement tail cut at the first
+device-line anchor (`DEV_RE`); new [6] compares the golden span
+(first device line → before "ACPI: PCI: Interrupt link") against the
+replacement tail byte-exactly. Boot matrix ×8 → 20/20 DIFF-PASS,
+[6] 20/20 byte-identical on all four VMs; [5] unaffected. The debug
+capture of the first-draft CF8 encoding bug (devfn<<11 → only slot 0
+answered; isolated with the slot-1 liveness re-probe BEFORE any
+writes had run, which also exonerated the BAR-sizing writes) is the
+unit's fail-loud trail.
