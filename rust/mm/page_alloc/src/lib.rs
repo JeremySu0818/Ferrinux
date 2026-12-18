@@ -20,6 +20,22 @@
 //! transient positional index; the full block lists live oracle-side
 //! and mirror-side via the [`free::ListSink`] events).
 //!
+//! # F.3a — the OBJECT track (docs/inventory/08)
+//!
+//! [`obj`] mirrors `struct page` itself (the DWARF-pinned 64-byte
+//! layout + the page flags/page_type/refcount semantics), [`store`]
+//! is the flat mem_map arena (the SPARSEMEM_VMEMMAP address
+//! translation), and [`objfree`] is the buddy allocator OVER THE REAL
+//! PAGE OBJECTS: ZoneObj free areas with intrusive list_heads
+//! threaded through the arena, PageBuddy/private-order state, the
+//! real NR_FREE_PAGES/managed/totalram counters, the memmap_init +
+//! reserved-marking page walks and the `memblock_free_all` free chain.
+//! The count model ([`free`]) remains the LIVE payload path until the
+//! F.3 units rewire the consumers; the object model is proven
+//! equivalent on the SHARED oracle corpus
+//! (tests/buddy_obj_oracle_dump.rs — the third side of the byte-diff
+//! triangle) plus its own differential tests.
+//!
 //! # Recorded out-of-slice simplifications (design §3.10 D16/D20)
 //!
 //! - The per-page struct-page state (PageReserved/refcount effects of
@@ -38,6 +54,9 @@
 
 pub mod alloc;
 pub mod free;
+pub mod obj;
+pub mod objfree;
+pub mod store;
 
 pub use free::{
     boot_free_path_check, BuddyFreeError, BuddyFreeInput, BuddyFreeModel,
@@ -51,4 +70,18 @@ pub use free::{
 pub use alloc::{
     AllocContext, AllocError, BuddyAllocModel, FallbackResult, PcpState,
     RmqueueMode, ALLOC_LIST_CAP, ALLOC_NOFRAGMENT, PAGE_ALLOC_COSTLY_ORDER,
+};
+
+pub use obj::{
+    PageObj, ObjError, LIST_POISON1, LIST_POISON2, NODES_MASK,
+    NODES_PGSHIFT, PAGE_FLAGS_CHECK_AT_PREP, PAGE_OBJ_SIZE, PAGE_TYPE_NONE,
+    PGTY_BUDDY, PG_RESERVED, ZONEID_MASK, ZONEID_PGSHIFT, ZONES_MASK,
+    ZONES_PGSHIFT,
+};
+
+pub use store::PageArena;
+
+pub use objfree::{
+    BuddyObjError, BuddyObjModel, FreeArea, ListHead, ZoneObj, FPI_NONE,
+    FPI_SKIP_REPORT_NOTIFY, FPI_TO_TAIL, MIGRATE_HIGHATOMIC,
 };

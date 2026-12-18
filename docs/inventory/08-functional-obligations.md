@@ -26,7 +26,7 @@ the 2026-12-19 policy these are UNIMPLEMENTED functionality).
 | M-B.5c/7 memblock (rust/mm/memblock) | F (subset) | RegionList add/remove/merge/find_in_range/alloc_range/phys_free + oracle | **ALLOCATOR INTEGRATION**: real consumers; initrd release must actually mutate reserved + hand pages to buddy (F.1 below); the `Memory:`/free figures must be read off live state |
 | M-B.8 reservation flows | F+integrated | probe-verified + oracle | — |
 | M-B.9/10 zone totals + zonelist echo | P | memblock-derived numbers, real ordering | real struct page/zone objects + a live allocator consuming zones (F.3) |
-| M-B.11/12 buddy boot free + runtime alloc/free core (rust/mm/page_alloc) | F+integrated (model state) | real PFN free-list transitions, pcp path, conservation gates, oracle corpus | page-objects era (struct page backing) + ALL future consumers; initrd pages enter buddy via the real free path (F.1) |
+| M-B.11/12 buddy boot free + runtime alloc/free core (rust/mm/page_alloc) | F+integrated (model state) | real PFN free-list transitions, pcp path, conservation gates, oracle corpus | F.3a OBJECT core LANDED (struct-page/intrusive-list mirror, oracle triangle — this file's F.3 entry); remaining: payload wiring (F.3b/F.3d) + ALL future consumers; initrd pages enter buddy via the real free path (F.1) |
 | M-B.13b SLUB (rust/mm/slub) | F (library, unintegrated) | oracle-verified alloc/free/new_slab | integration: real kmem_caches serving real consumers (F.4) |
 | M-B.21 xarray / M-B.22 vmap_area libs | F (library, unintegrated) | oracle differential | integration when consumers land |
 | M-B.14/16b/16c/19b.3/20f cache+pgtable windows | A | size math over real page totals | real kmem_cache creation + real table allocation (F.4); hash-table lines are LATER consumers (F.12 inet tables) |
@@ -108,6 +108,46 @@ initialization; sequencing does not follow golden line order.
   (rust/mm/page_alloc + rust/mm/sparse): replace pfn-side shadow with
   per-page state; managed/totalram become real counters; buddy model
   consumes page objects; mem_init figures from real state.
+  Sub-sequence (derived 2026-12-18 from the mm_core_init_early/
+  mm_core_init call graph): F.3a object core (struct-page mirror +
+  memmap arena + Zone/free_area/intrusive lists + buddy core + the
+  memmap_init/reserved-marking/memblock_free_all walks) → F.3b
+  payload memmap backing (memblock-allocated arena, real
+  __init_single_page walk, PageReserved marking re-earned) → F.3c
+  sparse mem_section/usemap structures + per-section memmap
+  allocation (memory_present/sparse_init) → F.3d consumer rewiring
+  (nr_free_pages/totalram_pages/managed become the LIVE counters
+  feeding the Memory: line + the mb9 zone lines re-earned; mb12
+  gates re-earned from the object path) → F.3e count-model free-path
+  retirement once fully superseded (the alloc-side model retires with
+  its consumers).
+  **F.3a LANDED 2026-12-19**: `rust/mm/page_alloc/src/{obj,store,
+  objfree}.rs` — the DWARF-pinned 64-byte struct page (layout
+  extracted from a reference-.config DEBUG_INFO build
+  /home/jeremy/ferrinux-ref/builds/btf-20261218T135138Z: flags@0,
+  buddy_list@8/16, mapping@24, index@32, private@40, page_type@48,
+  _refcount@52, align 16; free_area 72; ZONE bits 56..57, NODE
+  58..63, PGTY_buddy 0xf0<<24, CHECK_AT_PREP 0x3fffff); flat
+  SPARSEMEM_VMEMMAP arena; BuddyObjModel with real intrusive lists
+  (link values = the C &page->buddy_list field addresses), the
+  full merge loop (page_is_buddy checks LIVE, buddy_pfn carrier,
+  buddy_merge_likely, the accounted/bare del split exactly as C),
+  the __free_pages_prepare non-debug effect subset,
+  __free_pages_core, memmap_init + init_unavailable_range (the
+  pfn_valid section model), memmap_init_reserved_pages,
+  memblock_free_all with the max_low clamp; NR_FREE_PAGES/managed/
+  totalram/NR_FREE_PAGES_BLOCKS/nr_free_highatomic/highest_memmap_pfn
+  counters. VERIFICATION: the oracle TRIANGLE —
+  tools/oracle/buddy-free/run.sh now diffs C oracle == count model
+  == OBJECT model byte-for-byte (558 lines, 8 scenarios); 9 object-
+  core host tests (layout pins, page-state semantics incl. the
+  VM_BUG colliders, 16 MiB pinned free case, the object-vs-count
+  per-cell list-ORDER differential over 7 geometries, hole/reserved
+  page states, both buddy_merge_likely FPI_NONE legs, the corrupt-
+  list guard); workspace 570/0; payload clippy exactly the 8-
+  baseline (no payload code change); matrix f3a-a 20/20 on image
+  3df4faa0… (the object core is dead code in the payload until
+  F.3b — the boot path is UNCHANGED).
 - **F.4 — SLUB integration**: boot kmem_caches from buddy pages; the
   first real consumers are F.2's devkmsg + F.3's internals; dentry/
   inode/other cache windows (M-B.14) re-earned from real creation.

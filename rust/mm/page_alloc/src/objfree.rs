@@ -1,0 +1,1157 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! F.3a: the buddy allocator over REAL page objects — the zone /
+//! free_area / intrusive-list core + the boot free path and the
+//! struct-page init walk (mm/page_alloc.c + mm/mm_init.c +
+//! mm/memblock.c + mm/page_alloc.h + include/linux/list.h — frozen
+//! tree v7.3.9 `d88db0afbbce`).
+//!
+//! This is the object-level replacement of the D16 count model
+//! ([`crate::free`]): the per-(zone, order, mt) COUNTS + the transient
+//! positional index are replaced by the C data structures themselves —
+//! [`ZoneObj`] free areas with intrusive list_heads threaded through
+//! the [`PageArena`] memmap, PageBuddy/page-private order state on the
+//! pages, and the real NR_FREE_PAGES / managed / totalram counters.
+//!
+//! # Frozen cites
+//!
+//! - [`ZoneObj`] / [`FreeArea`]: mmzone.h struct zone (the boot-slice
+//!   members) + struct free_area (DWARF pin: 72 B — free_list
+//!   [MIGRATE_TYPES] @ 0 + nr_free @ 64; gdb on the reference-.config
+//!   build btf-20261218T135138Z).
+//! - The list ops: list.h __list_add (the WRITE_ONCE order), list_add,
+//!   list_add_tail, list_del (__list_del_entry + the LIST_POISON
+//!   writes).
+//! - The accounting: `account_freepages` (page_alloc.c:789-804 — the
+//!   is_migrate_isolate gate false (MEMORY_ISOLATION unset), the CMA
+//!   leg dead, the HIGHATOMIC (= MIGRATE_PCPTYPES = 3, mmzone.h:122)
+//!   counter leg LIVE).
+//! - `__add_to_free_list` (:807-830 — nr_free++ + the
+//!   NR_FREE_PAGES_BLOCKS order gate); `__del_page_from_free_list`
+//!   (:857-878 — list_del + __ClearPageBuddy + private 0 + nr_free-- +
+//!   the blocks counter).
+//! - `__free_one_page` (:953-1041): the merge loop with
+//!   `find_buddy_page_pfn` (page_alloc.h:201-214) + `page_is_buddy`
+//!   (:143-161 — PageBuddy + buddy_order + zone-id) + the pageblock
+//!   merge guard (:988-999, `migratetype_is_mergeable`) +
+//!   `change_pageblock_range` (:918-927); done_merging: the loop's
+//!   last `buddy_pfn` (init 0, :959) + `set_buddy_order` (:727-731) +
+//!   the to_tail decision (FPI_TO_TAIL / is_shuffle_order false
+//!   (SHUFFLE unset) / `buddy_merge_likely` (:903-916 — the parent's
+//!   order+1 buddy: PageBuddy + order + zone-id)) +
+//!   `__add_to_free_list`.
+//! - `free_one_page` (:1569-1605): the lock leg (single-thread —
+//!   elided), the trylock_free_pages llist drain (EMPTY at boot — the
+//!   LIVE check), `split_large_buddy` (:1537-1558 — the pageblock-
+//!   order cap + the per-piece mt read; the zone comes from the chunk
+//!   HEAD (`page_zone(page)` at `__free_pages_ok` :1611 — the MAX_
+//!   ORDER block never crosses a 4 KiB-aligned zone limit: chunks are
+//!   self-aligned and the limits (16 MiB = 2^12 pfns, 4 GiB = 2^20
+//!   pfns) are multiples of every chunk size — the same alignment
+//!   argument the count model records).
+//! - `__free_pages_ok` (:1607-1616) → `__free_pages_prepare`
+//!   (:1331-1476 — the non-debug effect subset: the tail `flags &=
+//!   ~PAGE_FLAGS_CHECK_AT_PREP` loop (:1400-1425), the page_type reset
+//!   (:1418-1421), the head flag mask + `private = 0` (:1427-1434);
+//!   the is_check_pages_enabled / HWPoison legs dead (DEBUG_VM/
+//!   MEMORY_FAILURE unset) — recorded).
+//! - `__free_pages_core` (:1617-1665 — the MEMINIT_EARLY leg: the
+//!   per-page ClearPageReserved + count 0, the `managed_pages += nr`
+//!   restore (:1648), then `__free_pages_ok(FPI_TO_TAIL)`; the
+//!   unaccepted-memory leg dead).
+//! - The memmap init: `memmap_init` (mm_init.c:940-963) +
+//!   `memmap_init_zone_range` (:915-938 — the clamp + the persistent
+//!   hole_pfn) + `memmap_init_range` (:847-913 — DEFERRED unset: every
+//!   pfn gets `__init_single_page`; the pageblock-aligned
+//!   `init_pageblock_migratetype(MIGRATE_MOVABLE)`) +
+//!   `init_unavailable_range` (:568-583 — valid pfns get
+//!   `__init_single_page` + `__SetPageReserved`).
+//! - The reserved marking: `memmap_init_reserved_pages`
+//!   (memblock.c:2424-2459 — the NOMAP-region leg + the node-id
+//!   re-set loop are no-ops for the flat-flag region model (recorded);
+//!   the reserved walk: `memmap_init_reserved_range` (:2380-2400) =
+//!   valid-pfn `__SetPageReserved` (the init_deferred_page leg dead —
+//!   DEFERRED unset)).
+//! - `memblock_free_all` (memblock.c:2494-2503): `free_unused_memmap`
+//!   early-returns under SPARSEMEM_VMEMMAP (:2283-2286 — the model IS
+//!   the VMEMMAP flat translation, [`crate::store`]);
+//!   reset_all_zones_managed_pages (the fresh-model equivalent — the
+//!   managed counters start at 0 and the free path restores them);
+//!   `free_low_memory_core_early` (:2461-2479 — the
+//!   memblock_clear_hotplug no-op (no hotplug-flagged regions in the
+//!   flat-flag model — recorded), the free-range walk →
+//!   `__free_memory_core` (:2351-2370 — the HIGHMEM-unset max_low_pfn
+//!   clamp LIVE) → `__free_pages_memory` (:2329-2349 — the chunk
+//!   decomposition)); `totalram_pages_add(pages)` (:2502).
+//!
+//! # Recorded reductions (single-thread boot; F.2 discipline —
+//! consistency CHECKS stay LIVE)
+//!
+//! - zone->lock spin acquire/release: elided (no other CPUs at boot).
+//! - compaction_capture: capc NULL at boot → false.
+//!   page_reporting_notify_free: PAGE_REPORTING unset → no-op.
+//! - page_is_guard: DEBUG_PAGEALLOC unset → false (the guard-merge leg
+//!   dead). No compound pages at boot (PG_head never set) — the
+//!   compound branches dead.
+//! - `page_zone(page)` reads the REAL page flags (zonenum).
+//! - List slots hold IDENTITY ADDRESSES; a slot behind a head
+//!   reference is resolved against the head of the list the operation
+//!   names (C needs no hint — a page's links only ever reference its
+//!   own list; the merge/del call sites pass the buddy's ACTUAL
+//!   insertion mt, mirroring the C `buddy_mt` usage).
+//! - The pageblock mt map reuses the count model's usemap-model
+//!   representation (the section-usemap semantics recorded there).
+
+use crate::free::{
+    migratetype_is_mergeable, FreeRangeWalk, ZoneSpans, MAX_NR_ZONES,
+    MAX_PAGE_ORDER, MIGRATE_MOVABLE, MIGRATE_PCPTYPES, MIGRATE_TYPES,
+    NR_PAGE_ORDERS, PAGEBLOCK_MAP_CAP, PAGEBLOCK_NR_PAGES,
+    PAGEBLOCK_ORDER, ZONE_MOVABLE,
+};
+use crate::obj::{
+    PageObj, ObjError, PAGE_FLAGS_CHECK_AT_PREP, PAGE_TYPE_NONE,
+};
+use crate::store::PageArena;
+use memblock::{pfn_down, pfn_up, RegionList};
+
+/// mmzone.h struct free_area (the DWARF pin at the module head).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FreeArea {
+    pub free_list: [ListHead; MIGRATE_TYPES],
+    pub nr_free: u64,
+}
+
+/// include/linux/list.h struct list_head (the sentinel form inside a
+/// FreeArea; the page-embedded form lives in PageObj::next/prev).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ListHead {
+    pub next: u64,
+    pub prev: u64,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<FreeArea>() == 72);
+    assert!(core::mem::offset_of!(FreeArea, free_list) == 0);
+    assert!(core::mem::offset_of!(FreeArea, nr_free) == 64);
+    assert!(core::mem::size_of::<ListHead>() == 16);
+};
+
+/// The boot-slice `struct zone` members (mmzone.h; the watermark/
+/// pageset/lock members are the consumer-era domain — tracked).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ZoneObj {
+    /// mmzone.h zone_start_pfn.
+    pub zone_start_pfn: u64,
+    /// mmzone.h spanned_pages.
+    pub spanned_pages: u64,
+    /// mmzone.h present_pages.
+    pub present_pages: u64,
+    /// mmzone.h managed_pages (atomic_long — the plain i64 under the
+    /// single-thread reduction).
+    pub managed_pages: i64,
+    /// The NR_FREE_PAGES zone vmstat (zone_page_state fold).
+    pub nr_free_pages: i64,
+    /// The NR_FREE_PAGES_BLOCKS vmstat (the add/del order gates —
+    /// no boot-slice reader yet, carried for the consumer era).
+    pub nr_free_pages_blocks: i64,
+    /// zone->nr_free_highatomic (account_freepages HIGHATOMIC leg).
+    pub nr_free_highatomic: i64,
+    /// zone->initialized (the __free_one_page VM_BUG_ON input — LIVE).
+    pub initialized: bool,
+    /// mmzone.h struct free_area free_area[MAX_PAGE_ORDERS].
+    pub free_area: [FreeArea; NR_PAGE_ORDERS],
+}
+
+/// mmzone.h:122 MIGRATE_HIGHATOMIC (= MIGRATE_PCPTYPES, CMA unset).
+pub const MIGRATE_HIGHATOMIC: u8 = MIGRATE_PCPTYPES;
+
+/// FPI flags (page_alloc.c:69-98 — the modeled subset; FPI_NOLOCK (1
+/// << 2) and FPI_PREPARED (1 << 3) are the runtime-era legs — the
+/// fail-loud [`BuddyObjError::FpiLeg`] guards them).
+pub const FPI_NONE: u32 = 0;
+pub const FPI_SKIP_REPORT_NOTIFY: u32 = 1 << 0;
+pub const FPI_TO_TAIL: u32 = 1 << 1;
+const FPI_NOLOCK: u32 = 1 << 2;
+const FPI_PREPARED: u32 = 1 << 3;
+
+/// The fail-loud errors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuddyObjError {
+    /// A page-object operation violation (the live VM_BUG colliders).
+    Page(ObjError),
+    /// A pfn outside the memmap arena reached a page/zone operation
+    /// (the validity argument bounds every legitimate read — this is
+    /// its LIVE carrier).
+    PfnOutOfRange { pfn: u64 },
+    /// `VM_BUG_ON(!zone_is_initialized)` (page_alloc.c:968).
+    ZoneUninitialized { zone: usize },
+    /// `VM_BUG_ON_PAGE(pfn & ((1 << order) - 1))` (page_alloc.c:971).
+    MisalignedFree { pfn: u64, order: u32 },
+    /// `VM_BUG_ON_PAGE(bad_range(zone, page))` (page_alloc.c:972) —
+    /// the span-containment leg (the present sub-legs are DEBUG-only —
+    /// recorded).
+    BadRange { pfn: u64, zone: usize },
+    /// A list walk reached an address that is neither the list head
+    /// nor an arena page (the LIST_POISON catcher domain — LIVE).
+    CorruptList { addr: u64 },
+    /// The free path found a page to delete from a list whose state
+    /// denies list membership (fail-loud).
+    NotOnList { pfn: u64 },
+    /// The zone trylock_free_pages llist with content (the FPI_NOLOCK
+    /// runtime leg — never at boot; fail-loud).
+    LlistDrain,
+    /// `VM_WARN_ONCE(get_pageblock_migratetype(page) != migratetype)`
+    /// (the add/del guards — LIVE as an error).
+    MigratetypeMismatch { pfn: u64, expected: u8, found: u8 },
+    /// A pageblock map write past the capacity (the D16 bound).
+    PageblockMapOverflow,
+    /// An unimplemented FPI leg (FPI_NOLOCK/FPI_PREPARED).
+    FpiLeg(u32),
+    /// order > MAX_PAGE_ORDER.
+    OrderRange { order: u32 },
+    /// A pageblock-order subtraction underflow (caller discipline —
+    /// change_pageblock_range is order >= pageblock_order only).
+    OrderUnderflow { order: u32 },
+}
+
+impl From<ObjError> for BuddyObjError {
+    fn from(e: ObjError) -> Self {
+        BuddyObjError::Page(e)
+    }
+}
+
+/// The list-slot reference: an arena page or one zone free-list head.
+#[derive(Clone, Copy, Debug)]
+enum Slot {
+    Page(u64),
+    Head(usize, usize, u8),
+}
+
+/// The buddy allocator over real page objects (see the module
+/// documentation).
+pub struct BuddyObjModel<'a> {
+    pub zones: [ZoneObj; MAX_NR_ZONES],
+    pub memmap: PageArena<'a>,
+    /// The node id (the single-node boot slice).
+    pub node_id: u64,
+    /// The identity address of `zones[0]` — the C `struct zone *`
+    /// values stored in the list links. CALLER-PINNED STABILITY (the
+    /// PageArena base_addr contract; the payload uses a static).
+    zone_base_addr: u64,
+    /// The pageblock migratetype map (the usemap model — the same
+    /// D16-bounded representation as the count model).
+    pageblock_mt: [u8; PAGEBLOCK_MAP_CAP],
+    pageblock_count: usize,
+    /// The build_all_zonelists mobility gate (the
+    /// change_pageblock_range force input — the count model's
+    /// derivation).
+    pub mobility_disabled: bool,
+    /// `totalram_pages()` (the memblock_free_all fold).
+    pub totalram_pages: u64,
+    /// mm_init.c:127 `highest_memmap_pfn`.
+    pub highest_memmap_pfn: u64,
+    /// The zone trylock_free_pages llist heads (free_one_page's drain
+    /// input — always EMPTY at boot; the LIVE check carrier).
+    trylock_free_pages: [u64; MAX_NR_ZONES],
+    /// The pages freed by the LAST [`Self::memblock_free_all`] run.
+    pub last_freed: u64,
+}
+
+impl<'a> BuddyObjModel<'a> {
+    /// The model over an arena. `zone_base_addr` is the STABLE
+    /// identity address of the zones array (see the field docs — the
+    /// links hold these addresses). The free-list heads are
+    /// INIT_LIST_HEAD-ed (free_area_init_core's INIT_LIST_HEAD loop —
+    /// the empty-list self-links carry the head ADDRESSES exactly as
+    /// C). `spans` are the node-clamped zone spans (the payload: the
+    /// Mb9ZoneModel; the mirror: [`crate::free::zone_spans`]).
+    pub fn new(
+        zone_base_addr: u64,
+        memmap: PageArena<'a>,
+        spans: &ZoneSpans,
+        mobility_disabled: bool,
+    ) -> Self {
+        let zone_size = core::mem::size_of::<ZoneObj>() as u64;
+        let fa_off = core::mem::offset_of!(ZoneObj, free_area) as u64;
+        let zones = core::array::from_fn(|z| {
+            let mut zone = ZoneObj {
+                zone_start_pfn: spans.zone_start[z],
+                spanned_pages: spans.zone_spanned[z],
+                present_pages: spans.zone_present[z],
+                managed_pages: 0,
+                nr_free_pages: 0,
+                nr_free_pages_blocks: 0,
+                nr_free_highatomic: 0,
+                initialized: spans.zone_spanned[z] != 0,
+                free_area: [FreeArea {
+                    free_list: [ListHead { next: 0, prev: 0 }; MIGRATE_TYPES],
+                    nr_free: 0,
+                }; NR_PAGE_ORDERS],
+            };
+            for (o, area) in zone.free_area.iter_mut().enumerate() {
+                for (mt, head) in area.free_list.iter_mut().enumerate() {
+                    let a = zone_base_addr
+                        + z as u64 * zone_size
+                        + fa_off
+                        + o as u64 * 72
+                        + mt as u64 * 16;
+                    head.next = a;
+                    head.prev = a;
+                }
+            }
+            zone
+        });
+        BuddyObjModel {
+            zones,
+            memmap,
+            node_id: 0,
+            zone_base_addr,
+            pageblock_mt: [0; PAGEBLOCK_MAP_CAP],
+            pageblock_count: 0,
+            mobility_disabled,
+            totalram_pages: 0,
+            highest_memmap_pfn: 0,
+            trylock_free_pages: [0; MAX_NR_ZONES],
+            last_freed: 0,
+        }
+    }
+
+    /// The identity address of the `free_list[mt]` head of
+    /// (zone, order) — the C `&area->free_list[mt]`.
+    fn head_addr(&self, zone: usize, order: usize, mt: usize) -> u64 {
+        self.zone_base_addr
+            + zone as u64 * core::mem::size_of::<ZoneObj>() as u64
+            + core::mem::offset_of!(ZoneObj, free_area) as u64
+            + order as u64 * 72
+            + mt as u64 * 16
+    }
+
+    // ------------------------------------------------------------------
+    // The slot accessors.
+    // ------------------------------------------------------------------
+
+    /// The link VALUE identifying a slot — the C `&list_head` address:
+    /// `&page->buddy_list` (= page + 8) for pages, the head address
+    /// for sentinels.
+    fn slot_key(&self, s: Slot) -> u64 {
+        match s {
+            Slot::Page(pfn) => self.memmap.list_key_of(pfn),
+            Slot::Head(z, o, mt) => self.head_addr(z, o, mt as usize),
+        }
+    }
+
+    fn read_next(&self, s: Slot) -> u64 {
+        match s {
+            Slot::Page(pfn) => self
+                .memmap
+                .page(pfn)
+                .map(|p| p.next)
+                .unwrap_or(crate::obj::LIST_POISON1),
+            Slot::Head(z, o, mt) => self.zones[z].free_area[o].free_list[mt as usize].next,
+        }
+    }
+
+    fn read_prev(&self, s: Slot) -> u64 {
+        match s {
+            Slot::Page(pfn) => self
+                .memmap
+                .page(pfn)
+                .map(|p| p.prev)
+                .unwrap_or(crate::obj::LIST_POISON2),
+            Slot::Head(z, o, mt) => self.zones[z].free_area[o].free_list[mt as usize].prev,
+        }
+    }
+
+    fn write_next(&mut self, s: Slot, v: u64) {
+        match s {
+            Slot::Page(pfn) => {
+                if let Some(p) = self.memmap.page_mut(pfn) {
+                    p.next = v;
+                }
+            }
+            Slot::Head(z, o, mt) => {
+                self.zones[z].free_area[o].free_list[mt as usize].next = v
+            }
+        }
+    }
+
+    fn write_prev(&mut self, s: Slot, v: u64) {
+        match s {
+            Slot::Page(pfn) => {
+                if let Some(p) = self.memmap.page_mut(pfn) {
+                    p.prev = v;
+                }
+            }
+            Slot::Head(z, o, mt) => {
+                self.zones[z].free_area[o].free_list[mt as usize].prev = v
+            }
+        }
+    }
+
+    /// Resolve a stored link address into a slot. `head` is the head
+    /// of the list the operation names (the recorded C deviation): an
+    /// address equal to the head resolves to it; otherwise the arena
+    /// resolves it to a page; anything else is corruption (LIVE).
+    fn resolve_slot(&self, addr: u64, head: Slot) -> Result<Slot, BuddyObjError> {
+        if matches!(head, Slot::Head(..)) && addr == self.slot_key(head) {
+            return Ok(head);
+        }
+        match self.memmap.pfn_of_list_key(addr) {
+            Some(pfn) => Ok(Slot::Page(pfn)),
+            None => Err(BuddyObjError::CorruptList { addr }),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // The list.h primitives (the WRITE_ONCE order preserved — the
+    // single-thread reduction is value-equivalent).
+    // ------------------------------------------------------------------
+
+    /// `__list_add(new, prev, next)`.
+    fn list_add_slots(&mut self, new: Slot, prev: Slot, next: Slot) {
+        let new_key = self.slot_key(new);
+        let next_key = self.slot_key(next);
+        let prev_key = self.slot_key(prev);
+        self.write_prev(next, new_key);
+        self.write_next(new, next_key);
+        self.write_prev(new, prev_key);
+        self.write_next(prev, new_key);
+    }
+
+    /// `list_add(new, head)`.
+    fn list_add(&mut self, new: Slot, head: Slot) -> Result<(), BuddyObjError> {
+        let next = self.resolve_slot(self.read_next(head), head)?;
+        self.list_add_slots(new, head, next);
+        Ok(())
+    }
+
+    /// `list_add_tail(new, head)`.
+    fn list_add_tail(&mut self, new: Slot, head: Slot) -> Result<(), BuddyObjError> {
+        let prev = self.resolve_slot(self.read_prev(head), head)?;
+        self.list_add_slots(new, prev, head);
+        Ok(())
+    }
+
+    /// `list_del(entry)` (the __list_del_entry links + the POISON
+    /// writes; the __list_del_entry_valid catcher is the LIVE
+    /// resolve_slot).
+    fn list_del(&mut self, entry: Slot, head: Slot) -> Result<(), BuddyObjError> {
+        let next_addr = self.read_next(entry);
+        let prev_addr = self.read_prev(entry);
+        let next = self.resolve_slot(next_addr, head)?;
+        let prev = self.resolve_slot(prev_addr, head)?;
+        self.write_prev(next, prev_addr);
+        self.write_next(prev, next_addr);
+        self.write_next(entry, crate::obj::LIST_POISON1);
+        self.write_prev(entry, crate::obj::LIST_POISON2);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // The pageblock migratetype map (the usemap model).
+    // ------------------------------------------------------------------
+
+    fn set_pageblock_mt(&mut self, pfn: u64, mt: u8) -> Result<(), BuddyObjError> {
+        let idx = (pfn >> PAGEBLOCK_ORDER) as usize;
+        if idx >= PAGEBLOCK_MAP_CAP {
+            return Err(BuddyObjError::PageblockMapOverflow);
+        }
+        self.pageblock_mt[idx] = mt & 0b111;
+        if idx + 1 > self.pageblock_count {
+            self.pageblock_count = idx + 1;
+        }
+        Ok(())
+    }
+
+    /// `get_pfnblock_migratetype` (page_alloc.c:441-454).
+    pub fn get_pfnblock_migratetype(&self, pfn: u64) -> u8 {
+        let idx = (pfn >> PAGEBLOCK_ORDER) as usize;
+        if idx >= self.pageblock_count {
+            0
+        } else {
+            self.pageblock_mt[idx] & 0b111
+        }
+    }
+
+    /// The final pageblock mt at `pfn` (the U-line carrier — the count
+    /// model's accessor).
+    pub fn pageblock_mt_at(&self, pfn: u64) -> u8 {
+        self.get_pfnblock_migratetype(pfn)
+    }
+
+    /// `change_pageblock_range` (page_alloc.c:918-927 + the
+    /// set_pageblock_migratetype mobility force — the count model's
+    /// representation).
+    fn change_pageblock_range(
+        &mut self,
+        buddy_pfn: u64,
+        order: u32,
+        mt: u8,
+    ) -> Result<(), BuddyObjError> {
+        if order < PAGEBLOCK_ORDER {
+            return Err(BuddyObjError::OrderUnderflow { order });
+        }
+        let nr_pageblocks = 1u64 << (order - PAGEBLOCK_ORDER);
+        let mut pfn = buddy_pfn;
+        for _ in 0..nr_pageblocks {
+            let mut mt = mt;
+            if self.mobility_disabled && mt < MIGRATE_PCPTYPES {
+                mt = crate::free::MIGRATE_UNMOVABLE;
+            }
+            self.set_pageblock_mt(pfn, mt)?;
+            pfn += PAGEBLOCK_NR_PAGES;
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // The vmstat accounting + the free-list membership ops.
+    // ------------------------------------------------------------------
+
+    /// `account_freepages` (page_alloc.c:789-804).
+    fn account_freepages(&mut self, zone: usize, nr: i64, mt: u8) {
+        // is_migrate_isolate: MEMORY_ISOLATION unset → false (dead).
+        self.zones[zone].nr_free_pages += nr;
+        // is_migrate_cma: CMA unset → false (dead).
+        if mt == MIGRATE_HIGHATOMIC {
+            self.zones[zone].nr_free_highatomic += nr;
+        }
+    }
+
+    /// `__add_to_free_list` (page_alloc.c:807-830).
+    fn add_to_free_list(
+        &mut self,
+        pfn: u64,
+        zone: usize,
+        order: usize,
+        mt: u8,
+        tail: bool,
+    ) -> Result<(), BuddyObjError> {
+        let found = self.get_pfnblock_migratetype(pfn);
+        if found != mt {
+            return Err(BuddyObjError::MigratetypeMismatch { pfn, expected: mt, found });
+        }
+        let head = Slot::Head(zone, order, mt);
+        let new = Slot::Page(pfn);
+        if tail {
+            self.list_add_tail(new, head)?;
+        } else {
+            self.list_add(new, head)?;
+        }
+        self.zones[zone].free_area[order].nr_free += 1;
+        if order as u32 >= PAGEBLOCK_ORDER {
+            // !is_migrate_isolate — always true (recorded).
+            self.zones[zone].nr_free_pages_blocks += 1i64 << order;
+        }
+        Ok(())
+    }
+
+    /// `__del_page_from_free_list` (page_alloc.c:857-878).
+    fn del_page_from_free_list(
+        &mut self,
+        pfn: u64,
+        zone: usize,
+        order: usize,
+        mt: u8,
+    ) -> Result<(), BuddyObjError> {
+        let found = self.get_pfnblock_migratetype(pfn);
+        if found != mt {
+            return Err(BuddyObjError::MigratetypeMismatch { pfn, expected: mt, found });
+        }
+        // page_reported → __ClearPageReported: PAGE_REPORTING unset →
+        // never reported (recorded).
+        self.list_del(Slot::Page(pfn), Slot::Head(zone, order, mt))?;
+        let page = self
+            .memmap
+            .page_mut(pfn)
+            .ok_or(BuddyObjError::PfnOutOfRange { pfn })?;
+        page.clear_buddy()?;
+        page.set_page_private(0);
+        self.zones[zone].free_area[order].nr_free -= 1;
+        if order as u32 >= PAGEBLOCK_ORDER {
+            self.zones[zone].nr_free_pages_blocks -= 1i64 << order;
+        }
+        Ok(())
+    }
+
+    /// The ACCOUNTED `del_page_from_free_list`
+    /// (page_alloc.c:880-886 = the internal del + the NR_FREE_PAGES
+    /// unaccount) — the removal leg the rmqueue paths use (the
+    /// rmqueue_smallest body `list_entry + del_page_from_free_list`
+    /// lands whole with the alloc-consumer unit; this is the real
+    /// C operation, exposed for the free/re-free sequences).
+    pub fn del_page_from_free_list_accounted(
+        &mut self,
+        pfn: u64,
+        zone: usize,
+        order: usize,
+        mt: u8,
+    ) -> Result<(), BuddyObjError> {
+        self.del_page_from_free_list(pfn, zone, order, mt)?;
+        self.account_freepages(zone, -(1i64 << order), mt);
+        Ok(())
+    }
+
+    /// Walk a free list in LIST ORDER (head-first), visiting each
+    /// block's pfn — the STRICT integrity walk (every non-head
+    /// address must resolve to an arena page; LIVE corruption +
+    /// cycle guards).
+    pub fn walk_free_list(
+        &self,
+        zone: usize,
+        order: usize,
+        mt: usize,
+        mut visit: impl FnMut(u64) -> Result<(), BuddyObjError>,
+    ) -> Result<(), BuddyObjError> {
+        let head = Slot::Head(zone, order, mt as u8);
+        let head_addr = self.slot_key(head);
+        let mut addr = self.read_next(head);
+        // The cycle guard: the area's nr_free bounds the list length
+        // (the LIVE counter — a corrupt cycle would trip it).
+        let mut budget = self.zones[zone].free_area[order].nr_free + 1;
+        while addr != head_addr {
+            budget -= 1;
+            if budget == 0 {
+                return Err(BuddyObjError::CorruptList { addr });
+            }
+            let pfn = match self.memmap.pfn_of_list_key(addr) {
+                Some(p) => p,
+                None => return Err(BuddyObjError::CorruptList { addr }),
+            };
+            visit(pfn)?;
+            addr = match self.memmap.page(pfn) {
+                Some(p) => p.next,
+                None => return Err(BuddyObjError::CorruptList { addr }),
+            };
+        }
+        Ok(())
+    }
+
+    /// The per-(zone, order, mt) list length (the walk — INDEPENDENT
+    /// of the area counters).
+    pub fn free_list_len(&self, zone: usize, order: usize, mt: usize) -> usize {
+        let mut n = 0usize;
+        self.walk_free_list(zone, order, mt, |_| {
+            n += 1;
+            Ok(())
+        })
+        .expect("free list walk");
+        n
+    }
+
+    // ------------------------------------------------------------------
+    // The zone/pfn helpers.
+    // ------------------------------------------------------------------
+
+    /// `page_zone(page)` — the REAL page-state read (flags zonenum).
+    fn page_zone(&self, pfn: u64) -> Result<usize, BuddyObjError> {
+        let z = self
+            .memmap
+            .page(pfn)
+            .ok_or(BuddyObjError::PfnOutOfRange { pfn })?
+            .zonenum();
+        if z >= MAX_NR_ZONES as u64 {
+            return Err(BuddyObjError::PfnOutOfRange { pfn });
+        }
+        Ok(z as usize)
+    }
+
+    fn page(&self, pfn: u64) -> Result<&PageObj, BuddyObjError> {
+        self.memmap.page(pfn).ok_or(BuddyObjError::PfnOutOfRange { pfn })
+    }
+
+    // ------------------------------------------------------------------
+    // The buddy core.
+    // ------------------------------------------------------------------
+
+    /// `__free_one_page` (page_alloc.c:953-1041).
+    fn free_one_page_core(
+        &mut self,
+        mut pfn: u64,
+        zone: usize,
+        mut order: u32,
+        mt: u8,
+        fpi: u32,
+    ) -> Result<(), BuddyObjError> {
+        if !self.zones[zone].initialized {
+            return Err(BuddyObjError::ZoneUninitialized { zone });
+        }
+        if order > MAX_PAGE_ORDER {
+            return Err(BuddyObjError::OrderRange { order });
+        }
+        if pfn & ((1u64 << order) - 1) != 0 {
+            return Err(BuddyObjError::MisalignedFree { pfn, order });
+        }
+        {
+            let z = &self.zones[zone];
+            if pfn < z.zone_start_pfn || pfn >= z.zone_start_pfn + z.spanned_pages {
+                return Err(BuddyObjError::BadRange { pfn, zone });
+            }
+        }
+
+        self.account_freepages(zone, 1i64 << order, mt);
+
+        // The loop's last-computed buddy (C init 0 — :959).
+        let mut buddy_pfn = 0u64;
+        while order < MAX_PAGE_ORDER {
+            let mut buddy_mt = mt;
+            // compaction_capture: capc NULL at boot → false.
+
+            buddy_pfn = pfn ^ (1u64 << order); // __find_buddy_pfn
+            // find_buddy_page_pfn + page_is_buddy — the arena bound is
+            // the validity argument's LIVE carrier.
+            let buddy = self
+                .memmap
+                .page(buddy_pfn)
+                .ok_or(BuddyObjError::PfnOutOfRange { pfn: buddy_pfn })?;
+            if !buddy.is_buddy() {
+                break; // page_is_guard false (DEBUG_PAGEALLOC unset)
+            }
+            if buddy.buddy_order() != order as u64 {
+                break;
+            }
+            if self.page(pfn)?.zone_id() != buddy.zone_id() {
+                break;
+            }
+            if order >= PAGEBLOCK_ORDER {
+                buddy_mt = self.get_pfnblock_migratetype(buddy_pfn);
+                if mt != buddy_mt
+                    && !(migratetype_is_mergeable(mt)
+                        && migratetype_is_mergeable(buddy_mt))
+                {
+                    break;
+                }
+            }
+            // The buddy leaves its OWN list (the insertion mt). The
+            // BARE __del_page_from_free_list: the NR_FREE_PAGES total
+            // was accounted ONCE for the block at the loop top
+            // (page_alloc.c:975) and merges do not change the page
+            // total — only the list membership (the accounted
+            // del_page_from_free_list is the rmqueue path's entry).
+            self.del_page_from_free_list(
+                buddy_pfn,
+                zone,
+                order as usize,
+                buddy_mt,
+            )?;
+            if buddy_mt != mt {
+                self.change_pageblock_range(buddy_pfn, order, mt)?;
+            }
+            let combined = buddy_pfn & pfn;
+            pfn = combined;
+            order += 1;
+        }
+
+        // done_merging (:1026).
+        let page = self
+            .memmap
+            .page_mut(pfn)
+            .ok_or(BuddyObjError::PfnOutOfRange { pfn })?;
+        page.set_buddy_order(order as u64)?;
+
+        let mut to_tail = fpi & FPI_TO_TAIL != 0;
+        if !to_tail {
+            // is_shuffle_order: SHUFFLE_PAGE_ALLOCATOR unset → false.
+            to_tail = self.buddy_merge_likely(pfn, buddy_pfn, order)?;
+        }
+        self.add_to_free_list(pfn, zone, order as usize, mt, to_tail)?;
+        // page_reporting_notify_free: PAGE_REPORTING unset → no-op.
+        Ok(())
+    }
+
+    /// `buddy_merge_likely` (page_alloc.c:903-916) — given the loop's
+    /// final (pfn, buddy_pfn, order): the parent block's order+1 buddy
+    /// must be a matching buddy (PageBuddy + same order + same zone
+    /// id).
+    fn buddy_merge_likely(
+        &self,
+        pfn: u64,
+        buddy_pfn: u64,
+        order: u32,
+    ) -> Result<bool, BuddyObjError> {
+        if order >= MAX_PAGE_ORDER - 1 {
+            return Ok(false);
+        }
+        let higher_pfn = buddy_pfn & pfn;
+        let higher_buddy_pfn = higher_pfn ^ (1u64 << (order + 1));
+        let higher = self.page(higher_pfn)?;
+        let hb = match self.memmap.page(higher_buddy_pfn) {
+            Some(p) => p,
+            // The C never bounds-checks (the validity argument); the
+            // arena miss means "no buddy here" — the loop just failed
+            // for the same reason and broke, so this case implies a
+            // buddy of the parent block ABOVE the loop's reach:
+            // unreachable at boot. Treat as no-buddy (the C's NULL).
+            None => return Ok(false),
+        };
+        if !hb.is_buddy() || hb.buddy_order() != (order + 1) as u64 {
+            return Ok(false);
+        }
+        if higher.zone_id() != hb.zone_id() {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// `free_one_page` (page_alloc.c:1569-1605) — the lock leg elided
+    /// (single-thread), the llist drain LIVE-checked empty, the
+    /// FPI_NOLOCK/FPI_PREPARED legs fail loud.
+    fn free_one_page(
+        &mut self,
+        zone: usize,
+        pfn: u64,
+        order: u32,
+        fpi: u32,
+    ) -> Result<(), BuddyObjError> {
+        if fpi & (FPI_NOLOCK | FPI_PREPARED) != 0 {
+            return Err(BuddyObjError::FpiLeg(fpi));
+        }
+        if self.trylock_free_pages.iter().any(|h| *h != 0) {
+            return Err(BuddyObjError::LlistDrain);
+        }
+        self.split_large_buddy(zone, pfn, order, fpi)
+    }
+
+    /// `split_large_buddy` (page_alloc.c:1537-1558).
+    fn split_large_buddy(
+        &mut self,
+        zone: usize,
+        mut pfn: u64,
+        mut order: u32,
+        fpi: u32,
+    ) -> Result<(), BuddyObjError> {
+        let end = pfn + (1u64 << order);
+        if order > PAGEBLOCK_ORDER {
+            order = PAGEBLOCK_ORDER;
+        }
+        loop {
+            let mt = self.get_pfnblock_migratetype(pfn);
+            self.free_one_page_core(pfn, zone, order, mt, fpi)?;
+            pfn += 1u64 << order;
+            if pfn == end {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// `__free_pages_prepare` (page_alloc.c:1331-1476) — the LIVE
+    /// effect subset (the module citations); always true (the
+    /// HWPoison early-exit is dead — MEMORY_FAILURE unset).
+    fn free_pages_prepare(
+        &mut self,
+        pfn: u64,
+        order: u32,
+    ) -> Result<bool, BuddyObjError> {
+        let nr = 1u64 << order;
+        if order > 0 {
+            for i in 1..nr {
+                let p = self
+                    .memmap
+                    .page_mut(pfn + i)
+                    .ok_or(BuddyObjError::PfnOutOfRange { pfn: pfn + i })?;
+                p.flags &= !PAGE_FLAGS_CHECK_AT_PREP;
+            }
+        }
+        let head = self
+            .memmap
+            .page_mut(pfn)
+            .ok_or(BuddyObjError::PfnOutOfRange { pfn })?;
+        // folio_test_anon false (no anon pages at boot); the
+        // page_has_type reset (:1418-1421):
+        if head.page_type != PAGE_TYPE_NONE {
+            head.page_type = PAGE_TYPE_NONE;
+        }
+        // page_cpupid_reset_last: LAST_CPUPID width 0 → dead.
+        head.prep_free_flags();
+        Ok(true)
+    }
+
+    /// `__free_pages_ok` (page_alloc.c:1607-1616). The runtime-era
+    /// free entry (FPI flags as given; the boot path reaches it via
+    /// [`Self::free_pages_core`]).
+    pub fn free_pages_ok(
+        &mut self,
+        pfn: u64,
+        order: u32,
+        fpi: u32,
+    ) -> Result<(), BuddyObjError> {
+        let zone = self.page_zone(pfn)?;
+        if self.free_pages_prepare(pfn, order)? {
+            self.free_one_page(zone, pfn, order, fpi)?;
+        }
+        Ok(())
+    }
+
+    /// `__free_pages_core` (page_alloc.c:1617-1665 — the MEMINIT_EARLY
+    /// leg).
+    pub fn free_pages_core(
+        &mut self,
+        pfn: u64,
+        order: u32,
+    ) -> Result<(), BuddyObjError> {
+        let nr = 1u64 << order;
+        for i in 0..nr {
+            let p = self
+                .memmap
+                .page_mut(pfn + i)
+                .ok_or(BuddyObjError::PfnOutOfRange { pfn: pfn + i })?;
+            p.clear_reserved();
+            p.set_ref_count(0);
+        }
+        let zone = self.page_zone(pfn)?;
+        // atomic_long_add(nr_pages, &page_zone(page)->managed_pages)
+        // (:1648).
+        self.zones[zone].managed_pages += nr as i64;
+        // page_contains_unaccepted: UNACCEPTED_MEMORY unset → false.
+        self.free_pages_ok(pfn, order, FPI_TO_TAIL)
+    }
+
+    // ------------------------------------------------------------------
+    // The memmap init walk + the reserved marking (mm_init.c /
+    // memblock.c — the module citations).
+    // ------------------------------------------------------------------
+
+    /// The model `pfn_valid`: a pfn whose 128 MiB section overlaps a
+    /// memory region (the memory_present section marking —
+    /// sparse.c:172-191) and `pfn < max_pfn` (x86-64 pfn_valid bound).
+    fn pfn_valid(&self, pfn: u64, memory: &RegionList, max_pfn: u64) -> bool {
+        if pfn >= max_pfn {
+            return false;
+        }
+        const PPS: u64 = 1 << 15; // PAGES_PER_SECTION (mmzone.h:1962 + sparsemem.h:27)
+        let sbase = pfn & !(PPS - 1);
+        for r in memory.iter() {
+            let rs = pfn_up(r.base);
+            let re = pfn_down(r.base.wrapping_add(r.size));
+            if rs < sbase + PPS && re > sbase {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// `memmap_init` (mm_init.c:940-963) + `memmap_init_zone_range`
+    /// (:915-938) + `memmap_init_range` (:847-913) + the hole
+    /// `init_unavailable_range` (:568-583). The arena spans [0,
+    /// max_pfn) (the boot-slice mem_map).
+    pub fn memmap_init(
+        &mut self,
+        memory: &RegionList,
+        max_pfn: u64,
+    ) -> Result<(), BuddyObjError> {
+        let mut hole_pfn = 0u64;
+        for r in memory.iter() {
+            let rs = pfn_up(r.base);
+            let re = pfn_down(r.base.wrapping_add(r.size));
+            if rs >= re {
+                continue; // __next_mem_pfn_range skip
+            }
+            for j in 0..MAX_NR_ZONES {
+                if j == ZONE_MOVABLE {
+                    continue; // empty pre-userconfig (the movable_zone
+                    // leg; the payload boot slice: ZONE_MOVABLE is
+                    // never populated — spans 0 — the guard is the
+                    // populated_zone skip below, kept for clarity)
+                }
+                if self.zones[j].present_pages == 0 {
+                    continue; // populated_zone
+                }
+                let zstart = self.zones[j].zone_start_pfn;
+                let zend = zstart + self.zones[j].spanned_pages;
+                let lo = rs.max(zstart);
+                let hi = re.min(zend);
+                if lo >= hi {
+                    continue; // the clamp's empty leg
+                }
+                self.memmap_init_range(lo, hi, j)?;
+                if hole_pfn < lo {
+                    self.init_unavailable_range(hole_pfn, lo, j, memory, max_pfn)?;
+                }
+                hole_pfn = hi;
+            }
+        }
+        Ok(())
+    }
+
+    fn memmap_init_range(
+        &mut self,
+        start: u64,
+        end: u64,
+        zone: usize,
+    ) -> Result<(), BuddyObjError> {
+        if end - 1 > self.highest_memmap_pfn {
+            self.highest_memmap_pfn = end - 1;
+        }
+        let mut pfn = start;
+        while pfn < end {
+            let self_key = self.memmap.list_key_of(pfn);
+            let page = self
+                .memmap
+                .page_mut(pfn)
+                .ok_or(BuddyObjError::PfnOutOfRange { pfn })?;
+            // defer_init: DEFERRED_STRUCT_PAGE_INIT unset → the
+            // MEMINIT_EARLY loop never breaks (:923-929).
+            page.init_single_page(pfn, zone as u64, self.node_id, self_key);
+            if pfn.is_multiple_of(PAGEBLOCK_NR_PAGES) {
+                // init_pageblock_migratetype(page, MIGRATE_MOVABLE,
+                // false) (page_alloc.c:548-572) — the mobility flag 0
+                // pre-build_all_zonelists keeps MOVABLE.
+                self.set_pageblock_mt(pfn, MIGRATE_MOVABLE)?;
+            }
+            pfn += 1;
+        }
+        Ok(())
+    }
+
+    fn init_unavailable_range(
+        &mut self,
+        spfn: u64,
+        epfn: u64,
+        zone: usize,
+        memory: &RegionList,
+        max_pfn: u64,
+    ) -> Result<(), BuddyObjError> {
+        let mut pfn = spfn;
+        while pfn < epfn {
+            if self.pfn_valid(pfn, memory, max_pfn) {
+                let self_key = self.memmap.list_key_of(pfn);
+                let page = self
+                    .memmap
+                    .page_mut(pfn)
+                    .ok_or(BuddyObjError::PfnOutOfRange { pfn })?;
+                page.init_single_page(pfn, zone as u64, self.node_id, self_key);
+                page.set_reserved();
+            }
+            pfn += 1;
+        }
+        Ok(())
+    }
+
+    /// `memmap_init_reserved_pages` (memblock.c:2424-2459) — the
+    /// reserved-region valid-pfn `__SetPageReserved` walk.
+    pub fn memmap_init_reserved_pages(
+        &mut self,
+        memory: &RegionList,
+        reserved: &RegionList,
+        max_pfn: u64,
+    ) -> Result<(), BuddyObjError> {
+        for r in reserved.iter() {
+            let spfn = pfn_down(r.base);
+            let epfn = pfn_up(r.base.wrapping_add(r.size));
+            let mut pfn = spfn;
+            while pfn < epfn {
+                if self.pfn_valid(pfn, memory, max_pfn) {
+                    let page = self
+                        .memmap
+                        .page_mut(pfn)
+                        .ok_or(BuddyObjError::PfnOutOfRange { pfn })?;
+                    page.set_reserved();
+                }
+                pfn += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// `memblock_free_all` (memblock.c:2494-2503 — the module
+    /// citations). RETURNS the freed count and stores it in
+    /// `last_freed`.
+    pub fn memblock_free_all(
+        &mut self,
+        memory: &RegionList,
+        reserved: &RegionList,
+        max_low_pfn: u64,
+    ) -> Result<u64, BuddyObjError> {
+        // free_unused_memmap: SPARSEMEM_VMEMMAP → early return
+        // (mm_init.c:2283-2286) — the model IS the VMEMMAP flat
+        // translation (crate::store).
+        // reset_all_zones_managed_pages: the fresh-model equivalent.
+        // memblock_clear_kho_scratch_only: no KHO scratch (the flat-
+        // flag model — recorded).
+        let mut count = 0u64;
+        for (start, end) in FreeRangeWalk::new(memory, reserved) {
+            count += self.free_memory_core(start, end, max_low_pfn)?;
+        }
+        self.totalram_pages += count;
+        self.last_freed = count;
+        Ok(count)
+    }
+
+    /// `__free_memory_core` (memblock.c:2351-2370).
+    fn free_memory_core(
+        &mut self,
+        start: u64,
+        end: u64,
+        max_low_pfn: u64,
+    ) -> Result<u64, BuddyObjError> {
+        let start_pfn = pfn_up(start);
+        let mut end_pfn = pfn_down(end);
+        if end_pfn > max_low_pfn {
+            end_pfn = max_low_pfn; // HIGHMEM unset — the LIVE clamp
+        }
+        if start_pfn >= end_pfn {
+            return Ok(0);
+        }
+        self.free_pages_memory(start_pfn, end_pfn)?;
+        Ok(end_pfn - start_pfn)
+    }
+
+    /// `__free_pages_memory` (memblock.c:2329-2349).
+    fn free_pages_memory(
+        &mut self,
+        mut start: u64,
+        end: u64,
+    ) -> Result<(), BuddyObjError> {
+        while start < end {
+            let mut order = if start == 0 {
+                MAX_PAGE_ORDER
+            } else {
+                MAX_PAGE_ORDER.min(start.trailing_zeros())
+            };
+            while start + (1u64 << order) > end {
+                order -= 1;
+            }
+            self.free_pages_core(start, order)?;
+            start += 1u64 << order;
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // The counters (the Memory:-line carriers — F.3d consumes).
+    // ------------------------------------------------------------------
+
+    /// `nr_free_pages()` (mm_inline.h — the global NR_FREE_PAGES
+    /// fold over the zone vmstats).
+    pub fn nr_free_pages(&self) -> u64 {
+        self.zones.iter().map(|z| z.nr_free_pages as u64).sum()
+    }
+
+    /// `totalram_pages()` (the mm.h fold).
+    pub fn totalram_pages(&self) -> u64 {
+        self.totalram_pages
+    }
+
+    /// The listed-pages total across all free lists (the conservation
+    /// carrier — INDEPENDENT of the counters: every list entry
+    /// contributes 1 << order by the walk).
+    pub fn listed_page_total(&self) -> Result<u64, BuddyObjError> {
+        let mut total = 0u64;
+        for z in 0..MAX_NR_ZONES {
+            for o in 0..NR_PAGE_ORDERS {
+                for mt in 0..MIGRATE_TYPES {
+                    let mut n = 0u64;
+                    self.walk_free_list(z, o, mt, |_| {
+                        n += 1;
+                        Ok(())
+                    })?;
+                    total += n << o;
+                }
+            }
+        }
+        Ok(total)
+    }
+}

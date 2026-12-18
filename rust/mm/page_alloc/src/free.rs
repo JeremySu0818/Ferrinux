@@ -917,7 +917,7 @@ impl BuddyFreeModel {
 }
 
 /// `migratetype_is_mergeable` (mmzone.h:175-178 — mt < MIGRATE_PCPTYPES).
-fn migratetype_is_mergeable(mt: u8) -> bool {
+pub(crate) fn migratetype_is_mergeable(mt: u8) -> bool {
     mt < MIGRATE_PCPTYPES
 }
 

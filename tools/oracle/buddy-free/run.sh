@@ -73,17 +73,23 @@ echo "== run Rust side =="
   # --test target filter (NOT the test name: the dump tests share the
   # name scenario_corpus_differential_dump — a name filter would run
   # BOTH and the last writer would clobber the shared dump path;
-  # reservation-flows hardening precedent).
+  # reservation-flows hardening precedent). TWO targets in one cargo
+  # invocation is allowed; each writes its own env-named dump.
   FERRINUX_BUDDYFREE_DUMP="$OUT/rust-dump.txt" \
-    cargo test -q -p buddy --test buddy_free_oracle_dump 2>&1 |
+  FERRINUX_BUDDYOBJ_DUMP="$OUT/rust-obj-dump.txt" \
+    cargo test -q -p buddy --test buddy_free_oracle_dump \
+               --test buddy_obj_oracle_dump 2>&1 |
       grep -E "^running|^test |test result"
 )
 
 echo "== diff =="
-if diff -u "$OUT/oracle-dump.txt" "$OUT/rust-dump.txt" > "$OUT/diff.txt"; then
-  echo "DIFF-PASS: $(wc -l < "$OUT/oracle-dump.txt") dump lines identical"
+# The triangle (F.3a): C oracle vs the count model vs the OBJECT
+# model over the same corpus.
+if diff -u "$OUT/oracle-dump.txt" "$OUT/rust-dump.txt" > "$OUT/diff.txt" \
+   && diff -u "$OUT/oracle-dump.txt" "$OUT/rust-obj-dump.txt" > "$OUT/diff-obj.txt"; then
+  echo "DIFF-PASS: $(wc -l < "$OUT/oracle-dump.txt") dump lines identical (oracle == count == object)"
 else
-  echo "DIFF-FAIL: see $OUT/diff.txt"
-  head -40 "$OUT/diff.txt"
+  echo "DIFF-FAIL: see $OUT/diff.txt / $OUT/diff-obj.txt"
+  head -40 "$OUT/diff.txt" "$OUT/diff-obj.txt" 2>/dev/null
   exit 1
 fi
