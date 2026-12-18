@@ -1,0 +1,4 @@
+[3] golden: SLUB line #94, Memory line #143, window span 48
+[3] replacement: SLUB line #-, Memory line #-, window span -
+FAIL [3] replacement: window delimiters not exactly one each in order (SLUB at [], Memory at [])
+VERDICT: DIFF-FAIL (1 hard-check failure(s); window [/home/jeremy/ferrinux/tests/golden/reference-defconfig-boot.log | /tmp/opencode/matrix-f3e-a/logs/flag-2048.log])

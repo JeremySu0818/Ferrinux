@@ -15,11 +15,14 @@
 //!     mt) list state (the harness inserts list_add_tail in the given
 //!     head-first order — the mirror's push_tail in the same order
 //!     reproduces it: the model's Vec[0] IS the list head);
-//!   - layout-back: the boot free path (the M-B.11b [`BuddyFreeModel`]
-//!     chain — the same frozen chain the C oracle runs) produces the
-//!     lists; the mirror seeds the alloc model from the [`ListSink`]
-//!     log (the D21 block-list representation reconciliation — the
-//!     M-B.11d payload bridge is the same transcription).
+//!   - layout-back: the boot free path OVER REAL PAGE OBJECTS (the
+//!     F.3e re-anchor — was the retired count model + the ListSink
+//!     log; the OBJECT walk carries the real intrusive list order —
+//!     the buddy_obj_oracle_dump C↔object triangle pins it, and the
+//!     F.3d payload bridge seeds the same way) produces the lists;
+//!     the mirror seeds the alloc model from the object walk (the
+//!     D21 block-list representation reconciliation — the M-B.11d
+//!     payload bridge is the same transcription).
 //!
 //! The mirror enforces the cheap I-record checks (order alignment,
 //! zone span, list capacity — fail-loud); the Reserved/zone-mismatch/
@@ -33,9 +36,10 @@
 //! harness records the walk's out_zone — same value).
 
 use buddy::{
-    zone_spans, AllocContext, BuddyFreeInput, BuddyFreeModel,
-    ListSink, MAX_NR_ZONES, MIGRATE_MOVABLE, MIGRATE_TYPES, NR_PAGE_ORDERS,
-    PAGEBLOCK_NR_PAGES, ZONE_MOVABLE,
+    zone_spans, AllocContext, BuddyObjModel, MemmapSpan, PageArena,
+    SectionTable, MAX_NR_ZONES, MIGRATE_MOVABLE, MIGRATE_TYPES,
+    NR_PAGE_ORDERS, NR_SECTION_ROOTS, PAGEBLOCK_NR_PAGES, PAGES_PER_SECTION,
+    SECTION_MAP_SIZE, ZONE_MOVABLE,
 };
 
 /// The host-test instantiation (the M-B.11d-d const-generic CAP —
@@ -235,42 +239,56 @@ fn parse_scenarios(path: &str) -> Vec<Scenario> {
 }
 
 // ---------------------------------------------------------------------------
-// The list-order sink (the layout-back family's free-path log → the
-// alloc model's seed; the buddy-free mirror's ListLog pattern).
+// The sparse fixture (the F.3e layout-back seed producer — the
+// buddy_obj_oracle_dump pattern, legs INDEPENDENT by deliberate
+// duplication): real memblocks_present + sparse_init walks over a
+// leaked zeroed backing (root table + usemaps + one PMD memmap block
+// per present section — real identity addresses); the object free
+// path runs over it and the intrusive-list walks seed the alloc
+// model.
 // ---------------------------------------------------------------------------
 
-struct ListLog {
-    /// Per-(zone, order, mt) list, LIST ORDER (head first).
-    lists: Vec<Vec<u64>>,
-}
+/// Synthetic stable zone-base identity address (list heads are
+/// address-compared, never dereferenced; the arena blocks are REAL —
+/// the fixture below runs the sparse walks over leaked heap).
+const ZONE_BASE: u64 = 0x3000_0000_0000;
+const PMD_ALIGN: u64 = 2 << 20;
 
-fn list_idx(zone: usize, order: u32, mt: u8) -> usize {
-    (zone * NR_PAGE_ORDERS + order as usize) * MIGRATE_TYPES + mt as usize
-}
-
-impl ListLog {
-    fn new() -> Self {
-        ListLog {
-            lists: vec![
-                Vec::new();
-                MAX_NR_ZONES * NR_PAGE_ORDERS * MIGRATE_TYPES
-            ],
-        }
-    }
-}
-
-impl ListSink for ListLog {
-    fn inserted(&mut self, zone: usize, order: u32, mt: u8, pfn: u64) {
-        self.lists[list_idx(zone, order, mt)].push(pfn);
-    }
-    fn deleted(&mut self, zone: usize, order: u32, mt: u8, pfn: u64) {
-        let v = &mut self.lists[list_idx(zone, order, mt)];
-        let pos = v
-            .iter()
-            .position(|&x| x == pfn)
-            .unwrap_or_else(|| panic!("deleted {pfn:#x} not in its list"));
-        v.remove(pos);
-    }
+fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
+    let max_pfn = memory
+        .iter()
+        .map(|r| (r.base + r.size) >> 12)
+        .max()
+        .unwrap_or(0);
+    let nsec = max_pfn.div_ceil(PAGES_PER_SECTION).max(1);
+    let need = NR_SECTION_ROOTS * 8
+        + (nsec as usize + 4) * SECTION_MAP_SIZE as usize
+        + (nsec as usize) * 64
+        + 65536;
+    let mut backing = vec![0u64; need.div_ceil(8) + PMD_ALIGN as usize / 8];
+    let raw = backing.as_mut_ptr() as u64;
+    let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
+    std::mem::forget(backing);
+    // SAFETY (test): leaked buffer, sized `need + 2 MiB` (base ≤
+    // raw + 2 MiB); the roots slice and the bump cursor regions are
+    // disjoint; base is 2 MiB-aligned.
+    let roots = unsafe {
+        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
+    };
+    let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
+    let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
+    let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
+        cursor = (cursor + align - 1) & !(align - 1);
+        let a = cursor;
+        cursor += size;
+        a
+    };
+    let mut table = SectionTable::new(roots, memmaps);
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
+    table.sparse_init(memory, &mut alloc).expect("sparse_init");
+    table
 }
 
 // ---------------------------------------------------------------------------
@@ -367,14 +385,13 @@ fn run_scenario(sc: &Scenario) -> String {
     }
     // The mobility gate (the build_all_zonelists product — page_alloc.c
     // :6196-6199 — vm_total < PAGEBLOCK_NR_PAGES * MIGRATE_TYPES → the
-    // flag; the free model's gate — free.rs :527-530). The
+    // flag — the shared `mobility_disabled_from_present` fold). The
     // set_pageblock_migratetype force (the claim writes + the free
     // path's change_pageblock_range) reads it — the harness carries it
     // in BOTH families (run_layout step 4 — AFTER the memmap walk).
-    let vm_total: u64 = zones.zone_present.iter().sum();
-    model.set_mobility_disabled(
-        vm_total < PAGEBLOCK_NR_PAGES * MIGRATE_TYPES as u64,
-    );
+    let mobility_disabled =
+        buddy::mobility_disabled_from_present(&zones.zone_present);
+    model.set_mobility_disabled(mobility_disabled);
 
     // The initial state: the boot free path (layout-back — D22 family
     // 1) or the I records (synthetic — D22 family 2).
@@ -412,38 +429,56 @@ fn run_scenario(sc: &Scenario) -> String {
         }
         pre_total = sum_listed(&model);
     } else {
-        // Layout-back: the boot free path (the M-B.11b frozen chain —
-        // the same chain the C oracle runs) + the ListSink seed (the
-        // D21 block-list reconciliation — the M-B.11d payload bridge
-        // is the same transcription).
+        // Layout-back: the boot free path OVER REAL PAGE OBJECTS
+        // (the F.3e re-anchor — was the retired count model + the
+        // ListSink replay) + the object-walk seed (the D21 block-list
+        // reconciliation — the F.3d payload bridge's walk-in-list-
+        // order seeding is the same transcription; the object-vs-C
+        // byte triangle in buddy_obj_oracle_dump pins that this order
+        // is the C oracle's list order).
         assert!(!sc.memory.is_empty(),
             "{}: layout-back scenario needs an R layout", sc.name);
-        let input = BuddyFreeInput {
-            memory: &memory,
-            reserved: &reserved,
-            max_low_pfn: max_low,
-            zones: &zones,
-        };
-        let mut freemodel = BuddyFreeModel::new();
-        let mut log = ListLog::new();
-        let result = freemodel
-            .run(&input, &mut log)
-            .unwrap_or_else(|e| panic!("{}: free model fail-loud: {e:?}", sc.name));
+        let arena = PageArena::new(sparse_backing(&memory));
+        let mut obj = BuddyObjModel::new(
+            ZONE_BASE,
+            arena,
+            &zones,
+            mobility_disabled,
+        );
+        obj.memmap_init(&memory, max_pfn)
+            .unwrap_or_else(|e| panic!("{}: memmap_init: {e:?}", sc.name));
+        obj.memmap_init_reserved_pages(&reserved, max_pfn)
+            .unwrap_or_else(|e| panic!("{}: reserved: {e:?}", sc.name));
+        let freed = obj
+            .memblock_free_all(&memory, &reserved, max_low)
+            .unwrap_or_else(|e| {
+                panic!("{}: object free path fail-loud: {e:?}", sc.name)
+            });
         for zone in 0..MAX_NR_ZONES {
             for order in 0..NR_PAGE_ORDERS {
                 for mt in 0..MIGRATE_TYPES {
-                    for &pfn in &log.lists[list_idx(zone, order as u32, mt as u8)] {
-                        model
-                            .push_tail(zone, order, mt, pfn)
-                            .unwrap_or_else(|e| {
-                                panic!("{}: seed ({zone},{order},{mt},{pfn:#x}): {e:?}",
-                                       sc.name)
-                            });
+                    if let Err(e) = obj.walk_free_list(
+                        zone,
+                        order,
+                        mt,
+                        |pfn| {
+                            model.push_tail(zone, order, mt, pfn).unwrap_or_else(
+                                |e| {
+                                    panic!(
+                                        "{}: seed ({zone},{order},{mt},{pfn:#x}): {e:?}",
+                                        sc.name
+                                    )
+                                },
+                            );
+                            Ok(())
+                        },
+                    ) {
+                        panic!("{}: object walk: {e:?}", sc.name);
                     }
                 }
             }
         }
-        pre_total = result.total_freed;
+        pre_total = freed;
         debug_assert_eq!(pre_total, sum_listed(&model),
             "{}: free-path conservation", sc.name);
     }

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! F.3a object-core host tests: layout pins, page-state semantics,
-//! the boot free path over REAL struct pages, the object-vs-count
-//! model differential (the D16 replacement contract), the FPI/head-
-//! tail decision legs, and the fail-loud guards.
+//! the boot free path over REAL struct pages, the corpus state-
+//! coherence invariants (F.3e-migrated from the retired count-model
+//! differential), the FPI/head-tail decision legs, and the fail-loud
+//! guards.
 
 use buddy::{
-    zone_spans, BuddyFreeInput, BuddyFreeError, BuddyFreeModel, ListSink,
-    MemmapSpan, PageArena, PageObj, BuddyObjError, BuddyObjModel,
+    zone_spans, MemmapSpan, PageArena, PageObj, BuddyObjError, BuddyObjModel,
     SectionTable, MIGRATE_MOVABLE, MIGRATE_TYPES, NR_PAGE_ORDERS,
     NR_SECTION_ROOTS, PAGE_OBJ_SIZE, PAGE_TYPE_NONE, PG_RESERVED,
     PAGES_PER_SECTION, FPI_NONE, MAX_NR_ZONES, SECTION_MAP_SIZE,
@@ -27,7 +27,6 @@ const PMD_ALIGN: u64 = 2 << 20;
 
 struct Fixture<'a> {
     model: BuddyObjModel<'a>,
-    max_pfn: u64,
     max_low: u64,
 }
 
@@ -92,7 +91,7 @@ fn boot(memory: &RegionList, reserved: &RegionList) -> Fixture<'static> {
     let max_low = max_pfn;
     let spans = zone_spans(memory, max_low);
     let mobility_disabled =
-        spans.zone_present.iter().sum::<u64>() < 512 * 4;
+        buddy::mobility_disabled_from_present(&spans.zone_present);
     let arena = PageArena::new(sparse_backing(memory));
     let mut model =
         BuddyObjModel::new(ZONE_BASE, arena, &spans, mobility_disabled);
@@ -102,11 +101,7 @@ fn boot(memory: &RegionList, reserved: &RegionList) -> Fixture<'static> {
     model
         .memmap_init_reserved_pages(reserved, max_pfn)
         .expect("reserved marking");
-    Fixture {
-        model,
-        max_pfn,
-        max_low,
-    }
+    Fixture { model, max_low }
 }
 
 fn mem(res: &[(u64, u64)]) -> RegionList {
@@ -236,48 +231,22 @@ fn boot_free_16mb_all_free() {
 }
 
 // ---------------------------------------------------------------------------
-// 4. The object-vs-count differential (the D16 replacement contract).
+// 4. The boot-free corpus (object-path state invariants).
+//
+// F.3e (docs/inventory/08): this section was the OBJECT-vs-COUNT
+// differential (the D16 replacement contract, the count model as
+// witness). The count model is RETIRED — the byte-level equivalence
+// contract for these corpus shapes now lives on the OBJECT-vs-C
+// triangle (tests/buddy_obj_oracle_dump.rs vs the shared oracle
+// corpus); what stays here is the corpus-driven state coherence of
+// the object path itself (walk lengths vs the live counters). The
+// historical count-vs-object evidence stays in git history and the
+// F.3b/F.3c evidence bundles.
 // ---------------------------------------------------------------------------
 
-struct ListLog {
-    lists: Vec<Vec<u64>>,
-}
-
-fn lidx(z: usize, o: u32, mt: u8) -> usize {
-    (z * NR_PAGE_ORDERS + o as usize) * MIGRATE_TYPES + mt as usize
-}
-
-impl ListLog {
-    fn new() -> Self {
-        ListLog {
-            lists: vec![
-                Vec::new();
-                MAX_NR_ZONES * NR_PAGE_ORDERS * MIGRATE_TYPES
-            ],
-        }
-    }
-}
-
-impl ListSink for ListLog {
-    fn inserted(&mut self, zone: usize, order: u32, mt: u8, pfn: u64) {
-        self.lists[lidx(zone, order, mt)].push(pfn);
-    }
-    fn deleted(&mut self, zone: usize, order: u32, mt: u8, pfn: u64) {
-        let v = &mut self.lists[lidx(zone, order, mt)];
-        let pos = v
-            .iter()
-            .position(|&x| x == pfn)
-            .unwrap_or_else(|| panic!("deleted {pfn:#x} not in its list"));
-        v.remove(pos);
-    }
-}
-
-fn differential_scenario(name: &str, mr: &[(u64, u64)], br: &[(u64, u64)]) {
+fn object_free_scenario(name: &str, mr: &[(u64, u64)], br: &[(u64, u64)]) {
     let memory = mem(mr);
     let reserved = mem(br);
-
-    // The count model (the LIVE payload path — ListSink replay of the
-    // chronological TAIL inserts + the positional deletes).
     let mut max_pfn = 0u64;
     for r in memory.iter() {
         let e = (r.base + r.size) >> 12;
@@ -285,47 +254,21 @@ fn differential_scenario(name: &str, mr: &[(u64, u64)], br: &[(u64, u64)]) {
             max_pfn = e;
         }
     }
-    let spans = zone_spans(&memory, max_pfn);
-    let input = BuddyFreeInput {
-        memory: &memory,
-        reserved: &reserved,
-        max_low_pfn: max_pfn,
-        zones: &spans,
-    };
-    let mut count_model = BuddyFreeModel::new();
-    let mut log = ListLog::new();
-    let res: Result<buddy::BuddyFreeResult, BuddyFreeError> =
-        count_model.run(&input, &mut log);
-    let cres = match res {
-        Ok(r) => r,
-        Err(e) => {
-            // A count-model fail-loud (e.g. the RANGE_INDEX bound)
-            // must be matched by the object model succeeding where
-            // the bound does not apply — the corpus scenarios stay
-            // in range; anything out of range is a test bug.
-            panic!("{name}: count model fail-loud: {e:?}")
-        }
-    };
 
-    // The object model.
     let mut fx = boot(&memory, &reserved);
     let freed = fx
         .model
         .memblock_free_all(&memory, &reserved, max_pfn)
         .expect("obj free_all");
+    assert!(freed > 0, "{name}: nothing freed");
 
-    // Total + managed equality.
-    assert_eq!(freed, cres.total_freed, "{name}: total freed");
-    for z in 0..MAX_NR_ZONES {
-        assert_eq!(
-            fx.model.zones[z].managed_pages as u64, cres.managed[z],
-            "{name}: managed zone {z}"
-        );
-    }
-    // The per-cell list SEQUENCES (the object walk vs the replayed
-    // chronological order) + the nr_free counters.
+    // State coherence: the per-(zone, order) intrusive walks vs the
+    // LIVE free_area.nr_free counters (each counter must describe
+    // its own lists — the C single-walk coherence the payload gates
+    // re-earn live at mb11).
     for z in 0..MAX_NR_ZONES {
         for o in 0..NR_PAGE_ORDERS {
+            let mut cell = 0usize;
             for mt in 0..MIGRATE_TYPES {
                 let mut v = Vec::new();
                 fx.model
@@ -334,57 +277,77 @@ fn differential_scenario(name: &str, mr: &[(u64, u64)], br: &[(u64, u64)]) {
                         Ok(())
                     })
                     .unwrap();
+                // No pfn appears twice in one cell's walk.
+                let mut sorted = v.clone();
+                sorted.sort_unstable();
+                sorted.dedup();
                 assert_eq!(
-                    v, log.lists[lidx(z, o as u32, mt as u8)],
-                    "{name}: cell {z}/{o}/{mt} list order"
+                    v.len(),
+                    sorted.len(),
+                    "{name}: cell {z}/{o}/{mt} repeat"
                 );
-                assert_eq!(
-                    fx.model.zones[z].free_area[o].nr_free as usize,
-                    (0..MIGRATE_TYPES)
-                        .map(|m2| log.lists[lidx(z, o as u32, m2 as u8)].len())
-                        .sum::<usize>(),
-                    "{name}: cell {z}/{o} nr_free"
-                );
+                cell += v.len();
             }
+            assert_eq!(
+                cell,
+                fx.model.zones[z].free_area[o].nr_free as usize,
+                "{name}: cell {z}/{o} nr_free vs walks"
+            );
         }
     }
-    // Conservation on the object side.
-    assert_eq!(fx.model.listed_page_total().unwrap(), freed, "{name}: listed");
+
+    // Counter coherence: listed == NR_FREE_PAGES == totalram ==
+    // freed; Σ per-zone managed == freed (the boot fold — no bump
+    // leg has run in this fixture).
+    assert_eq!(
+        fx.model.listed_page_total().unwrap(),
+        freed,
+        "{name}: listed"
+    );
     assert_eq!(fx.model.nr_free_pages(), freed, "{name}: NR_FREE_PAGES");
     assert_eq!(fx.model.totalram_pages(), freed, "{name}: totalram");
+    let mut managed_sum = 0u64;
+    for z in 0..MAX_NR_ZONES {
+        assert!(
+            fx.model.zones[z].managed_pages >= 0,
+            "{name}: negative managed zone {z}"
+        );
+        managed_sum += fx.model.zones[z].managed_pages as u64;
+    }
+    assert_eq!(managed_sum, freed, "{name}: Σ managed");
 }
 
 #[test]
-fn differential_count_vs_object_corpus() {
+fn object_free_corpus() {
     // The oracle-corpus shapes (mirroring scenarios.txt) + the
     // two-zone/hole/fragmentation extensions.
-    differential_scenario("b1-tiny-256", &[(0x100000, 0x100000)], &[]);
-    differential_scenario(
+    object_free_scenario("b1-tiny-256", &[(0x100000, 0x100000)], &[]);
+    object_free_scenario(
         "b2-fragmented",
         &[(0, 64 << 20)],
         &[(0, 1 << 20), (0x10000, 0x20000)],
     );
-    differential_scenario(
+    object_free_scenario(
         "b4-max-low-clamp",
         &[(0, 6 << 20)],
         &[(0, 1 << 20)],
     );
-    differential_scenario(
+    object_free_scenario(
         "hole-in-section",
         &[(0, 16 << 20), (48 << 20, 16 << 20)],
         &[(0, 512 << 10)],
     );
-    differential_scenario(
+    object_free_scenario(
         "two-zone-cross",
         &[(0, 64 << 20)],
         &[(8 << 20, 1 << 20)], // straddles... 8M-9M < 16M DMA limit
     );
-    differential_scenario(
+    object_free_scenario(
         "dma32-normal",
         &[(0, 640 << 20)], // crosses the 4 GiB? no — 640M stays DMA32
         &[(0, 2 << 20)],
     );
-    differential_scenario(
+    object_free_scenario(
         "fine-frag",
         &[(0, 32 << 20)],
         &[

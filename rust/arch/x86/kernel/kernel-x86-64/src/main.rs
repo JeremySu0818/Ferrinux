@@ -130,7 +130,7 @@ cs_reloaded:
     # head_32.S:80-88 — the IDENTICAL primitive: cld already set at
     # :102, xor eax, edi = __bss_start, ecx = (__bss_stop -
     # __bss_start) >> 2, rep stosl). The payload's .bss statics
-    # (MB11_BUDDY_MODEL et al.) must NOT rely on the bootloader's /
+    # (MB11_ALLOC_MODEL et al.) must NOT rely on the bootloader's /
     # QEMU's zeroed RAM — the baseline clears .bss explicitly, so we
     # do too (the M-B.12d footprint finding's "latent-benign by
     # layout luck" reliance RESOLVED: .bss init is now
@@ -526,18 +526,12 @@ static mut MB5A_SCRATCH: UpdateScratch = UpdateScratch::new();
 static mut MB5C_MEMORY: memblock::RegionList = memblock::RegionList::new();
 static mut MB5C_RESERVED: memblock::RegionList = memblock::RegionList::new();
 
-// M-B.11b static: the buddy boot-free-path model (design §3.10 D16).
-// STATIC (not stack): the 4 KiB boot stack (boot-x86_64/setup.S:252)
-// rules out stack locals for the 2048-entry range index + 4096-entry
-// pageblock map (~37 KiB); the MB5C_MEMORY precedent.
-static mut MB11_BUDDY_MODEL: buddy::BuddyFreeModel = buddy::BuddyFreeModel::new();
-
 // M-B.11d-d static: the buddy ALLOCATION model (design §3.10 D21 —
 // the runtime owner; the D16 OPEN POINT resolution: the const-generic
 // CAP = ALLOC_LIST_CAP 1024 — the boot-matrix bound, the m4096 o10
 // ~768 / 4 GiB-per-4 MiB theoretical maximum). STATIC (not stack):
 // ~1.4 MiB (the lists 1408·CAP bytes + the pageblock maps) — the
-// MB11_BUDDY_MODEL precedent ×100. The .bss extent is covered by the
+// MB5C_MEMORY precedent ×100. The .bss extent is covered by the
 // image reservation (link.ld: ferrinux_image_end follows .bss — the
 // model region is never freed into the buddy).
 //
@@ -554,9 +548,9 @@ static mut MB11_BUDDY_MODEL: buddy::BuddyFreeModel = buddy::BuddyFreeModel::new(
 // :6332-6352). The oracle/mirror/host tests keep `new()` (unchanged).
 //
 // The payload does NOT run boot-time allocations (D21): the seeded
-// model is the consumer-era handoff (the ListSink replay + the full
-// prep + the per-cell conservation — mb11_buddy_free_path); the
-// mb12_allocator_exercise is the flag-gated runtime-owner test.
+// model is the consumer-era handoff (the OBJECT free-list seeding +
+// the full prep + the per-cell conservation — mb11_buddy_free_path);
+// the mb12_allocator_exercise is the flag-gated runtime-owner test.
 static mut MB11_ALLOC_MODEL:
     buddy::BuddyAllocModel<{ buddy::ALLOC_LIST_CAP }> =
         buddy::BuddyAllocModel::new_zero();
@@ -1175,54 +1169,10 @@ fn panic_model_no_ramdisk_room(ramdisk_size: u64) -> ! {
     }
 }
 
-/// Fail-loud model of a buddy boot-free-path conservation violation
-/// (design §3.10 D16 — the model's invariants are the conservation
-/// checks; a violation means the transcription diverged from the
-/// baseline). Same sentinel pattern as panic_model_no_ramdisk_room
-/// (the slice has no panic/console infrastructure — M-B.5d decision:
-/// exception-safe units later): distinctive marker + HALT. DEVIATION
-/// trigger: the panic/console unit replaces this with the real panic()
-/// path.
-fn panic_model_buddy_free_fail(err: buddy::BuddyFreeError) -> ! {
-    record(|co| {
-        co.bytes(b"FERRINUX-PANIC-MODEL: buddy free-path ");
-        match err {
-            buddy::BuddyFreeError::RangeIndexOverflow => {
-                co.bytes(b"range index overflow\n");
-            }
-            buddy::BuddyFreeError::PageblockMapOverflow => {
-                co.bytes(b"pageblock map overflow\n");
-            }
-            buddy::BuddyFreeError::ZoneUndefined { pfn } => {
-                co.bytes(b"zone undefined pfn 0x");
-                co.hex(pfn, 16);
-                co.bytes(b"\n");
-            }
-            buddy::BuddyFreeError::Conservation {
-                what,
-                observed,
-                total,
-            } => {
-                co.bytes(b"conservation FAIL (");
-                co.bytes(what.as_bytes());
-                co.bytes(b"): observed ");
-                co.dec_width(observed, 0);
-                co.bytes(b" != total ");
-                co.dec_width(total, 0);
-                co.bytes(b"\n");
-            }
-        }
-    });
-    loop {
-        // SAFETY: hlt with no operands; interrupts are disabled (early
-        // boot — M-B.5d note); the halt IS the model.
-        unsafe { asm!("hlt", options(nostack, nomem)) };
-    }
-}
-
 /// Fail-loud model of an M-B.11d-d alloc-seed sink violation (the D21
 /// handoff replay: the push_tail/del_pfn failure). Same sentinel
-/// pattern as panic_model_buddy_free_fail (distinctive marker + HALT).
+/// pattern as the other FERRINUX-PANIC-MODEL sentinels (distinctive
+/// marker + HALT).
 /// DEVIATION trigger: the panic/console unit replaces this with the
 /// real panic() path.
 fn panic_model_buddy_alloc_sink_fail(err: buddy::AllocError) -> ! {
@@ -1238,9 +1188,11 @@ fn panic_model_buddy_alloc_sink_fail(err: buddy::AllocError) -> ! {
 }
 
 /// Fail-loud model of an M-B.11d-d alloc-seed conservation violation
-/// (the D21 handoff verification: the per-cell lengths vs the free
-/// result's counts; the Σ listed vs total_freed). Same sentinel
-/// pattern. DEVIATION trigger: the panic/console unit.
+/// (the D21 handoff verification: the per-(zone,order) Σ-mt mirror
+/// lengths vs the OBJECT model's live free_area.nr_free — the F.3e
+/// semantics, was the count witness's counts; the Σ listed vs the
+/// object NR_FREE_PAGES). Same sentinel pattern. DEVIATION trigger:
+/// the panic/console unit.
 fn panic_model_buddy_alloc_conservation_cell(
     z: usize,
     o: usize,
@@ -1418,9 +1370,11 @@ fn f3c_err_detail(err: &buddy::SparseError) -> u64 {
     }
 }
 
-/// Fail-loud model of an F.3b OBJECT-vs-COUNT gate cell violation (the
-/// object model's (zone,order,mt) list length vs the free result's
-/// count — the D21 handoff gate's object twin).
+/// Fail-loud model of a boot-free conservation gate cell violation:
+/// the object model's per-(zone,order) Σ-mt intrusive walk length vs
+/// the LIVE free_area.nr_free (the F.3e semantics — was the
+/// OBJECT-vs-COUNT gate; the sentinel's mt prints MIGRATE_TYPES as
+/// the aggregate marker; the D21 handoff gate's object twin).
 fn panic_model_buddy_obj_gate_cell(
     z: usize,
     o: usize,
@@ -2707,7 +2661,7 @@ fn mb10_zonelist_cluster(model: &Mb9ZoneModel) {
 /// retirement target). The free path's OWN conservation stays checked
 /// inside the run. SILENT on success (D17 — no direct golden print
 /// until the consumer units); violations halt via the sentinels
-/// (fail-loud, D16): panic_model_buddy_free_fail (the free side) /
+/// (fail-loud, D16): panic_model_buddy_obj_fail (the free side) /
 /// panic_model_buddy_alloc_sink_fail + panic_model_buddy_alloc_
 /// conservation_* (the alloc side). The list-order reconstruction
 /// differential authority stays in the mirror tests (the M-B.11c-c
@@ -11291,59 +11245,40 @@ fn mb11_buddy_free_path(
     // SAFETY: single-threaded early boot, interrupts disabled, sole
     // accessor (the MB5C/MB11 static invariants).
     unsafe {
-        let free_model = &mut *core::ptr::addr_of_mut!(MB11_BUDDY_MODEL);
         let alloc_model =
             &mut *core::ptr::addr_of_mut!(MB11_ALLOC_MODEL);
-        let zones = buddy::ZoneSpans {
-            zone_start: zone_model.zone_start,
-            zone_spanned: zone_model.zone_spanned,
-            zone_present: zone_model.zone_present,
-        };
-        let input = buddy::BuddyFreeInput {
-            memory,
-            reserved,
-            max_low_pfn,
-            zones: &zones,
-        };
 
-        // F.3d: the count free-model run — WITHOUT the seeding sink
-        // (the D21-era sink replay is RETIRED): the count model now
-        // runs ONLY as the temporary EQUIVALENCE WITNESS for the
-        // object path (the D21 cell/Σ gates below compare the
-        // OBJECT-SEEDED allocator against result.counts; docs/
-        // inventory/08 F.3e retires the witness). The result
-        // materializes ~1.4 KiB on the boot stack (the 16 KiB budget
-        // — the M-B.11b peak + the result frames, recorded; the boot
-        // matrix re-verifies).
-        let result = match free_model.run(&input, &mut buddy::NoopSink) {
-            Ok(r) => r,
-            Err(err) => panic_model_buddy_free_fail(err),
-        };
+        // F.3e: the count free-model (MB11_BUDDY_MODEL) is RETIRED —
+        // the OBJECT PATH below IS the boot free (memblock_free_all
+        // over the real page objects). The build_all_zonelists
+        // mobility gate (page_alloc.c:6196-6199 — vm_total_pages =
+        // Σ zone present pages vs PAGEBLOCK_NR_PAGES ×
+        // MIGRATE_TYPES; the F.3a-era fold the count model computed
+        // verbatim) is computed HERE from the mb9 zone geometry —
+        // the C position: after memmap_init (mm_core_init_early),
+        // before memblock_free_all (mm_core_init).
 
-        // F.3d: the OBJECT-PATH boot free (memblock_free_all over
-        // the REAL page objects — the MB11_OBJ_MODEL model over the
-        // sparse memmap from the sparse_init site) — now the
-        // PRODUCER that owns the allocator seeding (the walk step
-        // after this block). The OBJECT-vs-COUNT handoff gate: the
-        // inputs are IDENTICAL for both models (same live memory /
-        // reserved / max_low_pfn — the sparse memmap blocks and the
-        // HASH reservations are in the reserved list for both), so
-        // the object model's final state must EQUAL the count
-        // witness's result: per-(zone,order,mt) intrusive-list
-        // lengths (the strict walks — the link-level ground truth)
-        // == result.counts, the Σ-listed and the NR_FREE_PAGES /
-        // totalram folds == total_freed, and the per-zone managed.
-        // The object model's live counters ARE the global NR_FREE_
-        // PAGES / totalram_pages state the Memory: line consumes
-        // below (F.3d). (In C this pair IS the one allocator — the
-        // split is the Ferrinux model-state transition; the count
-        // free path retires with its consumers, docs/inventory/08
-        // F.3e.)
+        // F.3d/F.3e: the OBJECT-PATH boot free (memblock_free_all
+        // over the REAL page objects — the MB11_OBJ_MODEL model over
+        // the sparse memmap from the sparse_init site) — THE
+        // PRODUCER of the boot free state, owning the allocator
+        // seeding (the walk step after this block). The conservation
+        // gates: the per-(zone,order) Σ-mt intrusive-list lengths
+        // (strict walks) vs the LIVE free_area.nr_free counters (the
+        // C per-order counters — across migratetypes), the
+        // Σ-listed vs the NR_FREE_PAGES fold, the object
+        // totalram_pages fold == the freed count, and Σ per-zone
+        // managed == totalram (the counter-coherence legs — the
+        // C single-walk state). The object model's live counters ARE
+        // the global NR_FREE_PAGES / totalram_pages state the
+        // Memory: line consumes below (F.3d).
         let obj_model = &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
             .cast::<buddy::BuddyObjModel<'static>>();
         // The build_all_zonelists gate (the mb10-window value — the C
         // order: the gate is set before memblock_free_all).
-        obj_model.mobility_disabled = result.mobility_disabled;
+        let mobility_disabled =
+            buddy::mobility_disabled_from_present(&zone_model.zone_present);
+        obj_model.mobility_disabled = mobility_disabled;
         // C order (free_low_memory_core_early — memblock.c:2454): the
         // memmap_init_reserved_pages __SetPageReserved walk runs
         // FIRST inside memblock_free_all, over the FINAL reserved
@@ -11466,6 +11401,20 @@ fn mb11_buddy_free_path(
         let mut obj_listed = 0u64;
         for z in 0..buddy::MAX_NR_ZONES {
             for o in 0..buddy::NR_PAGE_ORDERS {
+                // The walk vs the LIVE free_area.nr_free (the C
+                // counter must describe its OWN lists — the F.3e
+                // re-anchor: was the count witness's cell count).
+                // FREE_AREA[ORDER].NR_FREE IS PER-(ZONE, ORDER) — the
+                // __add_to_free_list/:822 area->nr_free++ (area =
+                // &zone->free_area[order], only the free_list
+                // subscript takes the mt) + the
+                // __del_page_from_free_list/:873 nr_free-- account
+                // across ALL migratetypes, so the comparison is Σ_MT. The cell sentinel prints
+                // mt == MIGRATE_TYPES as the aggregate marker
+                // (f3e-a matrix re-earned this: the first per-mt
+                // comparison FALSELY fired at (0,0,1) — the DMA
+                // order-0 page lives in a different mt cell).
+                let mut cell_len = 0u64;
                 for mt in 0..buddy::MIGRATE_TYPES {
                     let mut len = 0u64;
                     if let Err(err) = obj_model.walk_free_list(
@@ -11479,38 +11428,25 @@ fn mb11_buddy_free_path(
                     ) {
                         panic_model_buddy_obj_fail(b"gate-walk", err);
                     }
-                    if len != result.counts[z][o][mt] {
-                        panic_model_buddy_obj_gate_cell(
-                            z,
-                            o,
-                            mt,
-                            len,
-                            result.counts[z][o][mt],
-                        );
-                    }
+                    cell_len += len;
                     obj_listed += len << o;
+                }
+                if cell_len != obj_model.zones[z].free_area[o].nr_free {
+                    panic_model_buddy_obj_gate_cell(
+                        z,
+                        o,
+                        buddy::MIGRATE_TYPES,
+                        cell_len,
+                        obj_model.zones[z].free_area[o].nr_free,
+                    );
                 }
             }
         }
-        if obj_freed != result.total_freed {
-            panic_model_buddy_obj_gate(
-                b"obj-total_freed",
-                obj_freed,
-                result.total_freed,
-            );
-        }
-        if obj_listed != result.total_freed {
-            panic_model_buddy_obj_gate(
-                b"obj-listed",
-                obj_listed,
-                result.total_freed,
-            );
-        }
-        if obj_model.nr_free_pages() != obj_listed {
+        if obj_listed != obj_model.nr_free_pages() {
             panic_model_buddy_obj_gate(
                 b"obj-NR_FREE_PAGES",
-                obj_model.nr_free_pages(),
                 obj_listed,
+                obj_model.nr_free_pages(),
             );
         }
         if obj_model.totalram_pages() != obj_freed {
@@ -11520,15 +11456,27 @@ fn mb11_buddy_free_path(
                 obj_freed,
             );
         }
+        let mut managed_sum = 0u64;
         for z in 0..buddy::MAX_NR_ZONES {
             let obj_managed = obj_model.zones[z].managed_pages;
-            if obj_managed < 0 || obj_managed as u64 != result.managed[z] {
+            if obj_managed < 0 {
                 panic_model_buddy_obj_gate(
-                    b"obj-managed",
+                    b"obj-managed-neg",
                     obj_managed.max(0) as u64,
-                    result.managed[z],
+                    0,
                 );
             }
+            managed_sum += obj_managed as u64;
+        }
+        // Σ per-zone managed == totalram (adjust_managed_page_count
+        // / the __free_pages_core managed fold run in lockstep in C
+        // — the coherence of the model's own counter pair).
+        if managed_sum != obj_model.totalram_pages() {
+            panic_model_buddy_obj_gate(
+                b"obj-managed-sum",
+                managed_sum,
+                obj_model.totalram_pages(),
+            );
         }
         // The POST-FREE page-state gate: every RESERVED-region pfn
         // (valid ones — including the memmap arena itself) stayed
@@ -11626,9 +11574,10 @@ fn mb11_buddy_free_path(
                 panic_model_buddy_alloc_sink_fail(err);
             }
         }
-        // 2. The mobility gate value (the free result — the
-        //    build_all_zonelists gate, page_alloc.c:6196-6199).
-        alloc_model.set_mobility_disabled(result.mobility_disabled);
+        // 2. The mobility gate value (the build_all_zonelists gate,
+        //    page_alloc.c:6196-6199 — the F.3e span-fold computed
+        //    above, shared with the object model).
+        alloc_model.set_mobility_disabled(mobility_disabled);
         // 2b. The boot pageset (M-B.12e — the static is new_zero()
         //    (.bss), pcp all-zero; apply the D19 pageset at RUNTIME —
         //    page_alloc.c:6080-6082 high_min=high_max=0 / batch=1, the
@@ -11645,10 +11594,10 @@ fn mb11_buddy_free_path(
         //    SAME usemap the free path's change_pageblock_range
         //    updated; the seed covers every pageblock of the
         //    modelled space [0, max_low_pfn) — the read semantics
-        //    agree (unwritten → 0 on BOTH sides). The gate pins the
-        //    usemap against the count witness's pageblock fold (the
-        //    equality the C single-map state guarantees). The bound:
-        //    m4096 → ~2049 pageblocks < PAGEBLOCK_MAP_CAP 4096 (the
+        //    agree (unwritten → 0 on BOTH sides). The F.3e count-
+        //    map witness is retired: the usemap IS the single C map
+        //    (its per-cell state is gated by the object conservation
+        //    walks above). The bound: m4096 → ~2049 pageblocks < PAGEBLOCK_MAP_CAP 4096 (the
         //    boot matrix is the empirical test — the overflow
         //    fail-louds).
         let mut pfn = 0u64;
@@ -11659,41 +11608,39 @@ fn mb11_buddy_free_path(
             {
                 panic_model_buddy_alloc_sink_fail(err);
             }
-            let count_mt = free_model.pageblock_mt_at(pfn);
-            if usemap_mt != count_mt {
-                panic_model_buddy_obj_gate(
-                    b"usemap-vs-count",
-                    usemap_mt as u64,
-                    count_mt as u64,
-                );
-            }
             pfn += buddy::PAGEBLOCK_NR_PAGES;
         }
 
         // The D21 handoff verification (fail-loud, D16/D17): the
-        // per-(zone, order, mt) cell lengths of the OBJECT-SEEDED
-        // allocator == the count witness's counts AND Σ listed pages
-        // == total_freed (the object-vs-count equality now rides
-        // THROUGH the allocator — the lists were seeded from the
-        // object walk; the object-list-vs-count cells are gated in
-        // the block above).
+        // per-(zone, order) Σ-mt cell lengths of the OBJECT-SEEDED
+        // allocator == the OBJECT model's LIVE free_area.nr_free
+        // (per-(zone,order) across migratetypes — the same counter
+        // semantics as the object gate above) AND Σ listed pages ==
+        // the object NR_FREE_PAGES fold.
         let mut listed = 0u64;
         for z in 0..buddy::MAX_NR_ZONES {
             for o in 0..buddy::NR_PAGE_ORDERS {
+                let mut cell_len = 0u64;
                 for mt in 0..buddy::MIGRATE_TYPES {
                     let len = alloc_model.len(z, o, mt) as u64;
-                    if len != result.counts[z][o][mt] {
-                        panic_model_buddy_alloc_conservation_cell(
-                            z, o, mt, len, result.counts[z][o][mt],
-                        );
-                    }
+                    cell_len += len;
                     listed += len << o;
+                }
+                if cell_len != obj_model.zones[z].free_area[o].nr_free {
+                    panic_model_buddy_alloc_conservation_cell(
+                        z,
+                        o,
+                        buddy::MIGRATE_TYPES,
+                        cell_len,
+                        obj_model.zones[z].free_area[o].nr_free,
+                    );
                 }
             }
         }
-        if listed != result.total_freed {
+        if listed != obj_model.nr_free_pages() {
             panic_model_buddy_alloc_conservation_total(
-                listed, result.total_freed,
+                listed,
+                obj_model.nr_free_pages(),
             );
         }
 

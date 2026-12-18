@@ -316,6 +316,68 @@ initialization; sequencing does not follow golden line order.
   deltas 4452/5832…K vs our 92/96K — the remaining gap stays the
   tracked reservation-model undercount); reg boots byte-identical
   to f3c-a modulo the build stamp and the +1K text growth.
+  **F.3e LANDED 2026-12-19**: the COUNT FREE-PATH RETIREMENT — the
+  M-B.11b count model (BuddyFreeModel + the ListSink/NoopSink replay
+  layering + boot_free_path_check + the D16 RANGE_INDEX_CAP
+  positional index + the ffs64 transcription +
+  panic_model_buddy_free_fail + the MB11_BUDDY_MODEL static ~37 KiB)
+  is DELETED — the OBJECT PATH is the SOLE boot free (F.3d made it
+  the producer; with the F.3c usemap the sole pageblock map there was
+  no witness left to replace it). The gate re-anchors: (1) the
+  build_all_zonelists mobility fold (page_alloc.c:6196-6199) moved
+  verbatim into the NEW shared `buddy::mobility_disabled_from_present`
+  (free.rs) — mb11 computes it from the mb9 zone geometry at the C
+  position (after memmap_init, before memblock_free_all) and hands it
+  to BOTH models (previously the count run's output field); (2) the
+  object conservation gates compare the intrusive walks vs the LIVE
+  free_area.nr_free counters + Σ-listed vs the live NR_FREE_PAGES +
+  Σ per-zone managed == totalram (was: walks vs result.counts, Σ vs
+  total_freed, managed vs result.managed — the witness). COUNTER
+  SEMANTICS RE-LEARNED THE HARD WAY: the FIRST re-anchor compared
+  the PER-(zone,order,mt) walk lengths vs nr_free — matrix f3e-a
+  HALTED at `buddy-object gate cell (0,0,1) observed 0 expected 1`
+  (the gate working as designed); the frozen tree re-derivation
+  (__add_to_free_list :822 `area->nr_free++` with area =
+  &zone->free_area[order] — only the free_list subscript takes the
+  mt; __del_page_from_free_list :873 the mirror) pins nr_free as the
+  PER-(ZONE,ORDER) Σ-mt counter — both cell gates fixed to Σ_MT (the
+  sentinel prints mt == MIGRATE_TYPES as the aggregate marker)
+  BEFORE any commit; f3e-a (12/20) kept as the trigger record,
+  f3e-b the final gate; (3) the
+  alloc-model D21 handoff gates compare the mirror's cell lengths vs
+  the OBJECT's live cells (same re-anchor); (4) the usemap-vs-count
+  pageblock gate DELETED (the usemap IS C's single map — its state is
+  gated by the object conservation walks that consume it). TEST
+  MIGRATIONS (contract moves, no weakening): buddy_free_tests.rs (8
+  count pins) + buddy_free_oracle_dump.rs (the count dump leg)
+  deleted WITH the model — their byte-exactness contract was carried
+  forward by the F.3a/F.3b obj↔C triangle, which RE-EARNED the free
+  corpus THIS UNIT (buddy-free run.sh is now the TWO-WAY oracle ↔
+  object diff); the object-vs-count corpus test migrated 1:1 to
+  object_free_corpus (same 7 shapes — now asserting the OBJECT's own
+  state coherence: per-cell walk lengths == nr_free, no in-list
+  repeats, listed == nr_free == totalram == freed, Σ managed ==
+  freed); the buddy-alloc oracle dump's layout-back seeding
+  re-anchored from the count ListSink replay to the OBJECT model
+  (its own independent sparse fixture — the deliberate leg-
+  duplication pattern) — RE-EARNED byte-exact against the alloc
+  oracle THIS UNIT (the object-seeded lists reproduce the C boot-free
+  list order for every alloc scenario, as the F.3d payload seeding
+  does). lib.rs exports trimmed (RANGE_INDEX_CAP orphaned, deleted);
+  stale ListSink/count-precedent doc comments migrated across
+  alloc.rs/obj tests/main.rs. VERIFICATION: buddy lib clippy 0;
+  payload clippy exactly the 8-baseline; e820/bootparam baselines
+  unchanged; workspace 572/0 (−9 = exactly the two retired count-
+  model test files: 8 pins + 1 dump; the corpus test migrated 1:1);
+  buddy-free oracle DIFF-PASS (oracle == object, 558 lines);
+  buddy-alloc oracle DIFF-PASS (260 lines); matrix f3e-b 20/20 on
+  image 7d8527b4d4f871ee3fb44b9eb7718b2f2e40406a1a6d7024232087bbc01efdf1
+  (reg boots byte-identical to f3d-b; the ONLY flag delta is the
+  Memory: line class: bss −38K = the retired static, code −5K,
+  reserved −44K/available +44K exactly ×4 = the released image
+  reservation pages — the busy-managed delta stays the 21-page F.3d
+  contract; matrix-f3e-a kept as the counter-semantics trigger
+  record) — docs/evidence/f3e-count-retirement-20261219/.
 - **F.4 — SLUB integration**: boot kmem_caches from buddy pages; the
   first real consumers are F.2's devkmsg + F.3's internals; dentry/
   inode/other cache windows (M-B.14) re-earned from real creation.

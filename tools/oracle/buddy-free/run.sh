@@ -1,6 +1,12 @@
 #!/bin/bash
 # M-B.11b buddy boot-free-path oracle differential runner.
 #
+# F.3e (docs/inventory/08): the COUNT-model Rust dump leg
+# (buddy_free_oracle_dump — the BuddyFreeModel mirror) was RETIRED
+# with the count model. This leg now diffs the C free-path oracle
+# against the OBJECT-model dump (buddy_obj_oracle_dump) — the live
+# Rust witness of the boot free chain.
+#
 # Pipeline:
 #   1. generate_oracle.py extracts the page_alloc.c/page_alloc.h/
 #      memblock.c/mm_init.c/mmzone.h/mm.h/init.c fragments from the
@@ -14,9 +20,9 @@
 #   3. The oracle runs the shared scenario corpus -> out/oracle-dump.txt
 #      (B/Z/U/F/T records — the conservation invariants are checked
 #      inside run_scenario; a violation aborts loudly).
-#   4. cargo test runs the Rust side over the SAME corpus
-#      (FERRINUX_BUDDYFREE_DUMP, absolute path — cargo test's CWD is
-#      the package dir) -> out/rust-dump.txt.
+#   4. cargo test runs the OBJECT-model Rust side over the SAME corpus
+#      (FERRINUX_BUDDYOBJ_DUMP, absolute path — cargo test's CWD is
+#      the package dir) -> out/rust-obj-dump.txt.
 #   5. Byte-diff the two dumps. Any mismatch = FAIL (exit 1); the raw
 #      dumps + provenance are kept for evidence.
 #
@@ -33,7 +39,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 REF="${FERRINUX_REF_LINUX:-/home/jeremy/ferrinux-ref/linux}"
 OUT="${1:-$HERE/out}"
 mkdir -p "$OUT"
-# Absolute path: the Rust side receives it via FERRINUX_BUDDYFREE_DUMP
+# Absolute path: the Rust side receives it via FERRINUX_BUDDYOBJ_DUMP
 # while cargo test runs with the package dir as CWD.
 OUT="$(cd "$OUT" && pwd)"
 
@@ -70,26 +76,24 @@ echo "== run oracle =="
 echo "== run Rust side =="
 (
   cd "$HERE/../../../rust"
-  # --test target filter (NOT the test name: the dump tests share the
-  # name scenario_corpus_differential_dump — a name filter would run
-  # BOTH and the last writer would clobber the shared dump path;
-  # reservation-flows hardening precedent). TWO targets in one cargo
-  # invocation is allowed; each writes its own env-named dump.
-  FERRINUX_BUDDYFREE_DUMP="$OUT/rust-dump.txt" \
+  # F.3e: the COUNT-model dump target (buddy_free_oracle_dump) was
+  # RETIRED with the count model (docs/inventory/08). The Rust-side
+  # witness for this chain is now the OBJECT dump — the byte-level
+  # C↔Rust triangle leg for the boot free path.
   FERRINUX_BUDDYOBJ_DUMP="$OUT/rust-obj-dump.txt" \
-    cargo test -q -p buddy --test buddy_free_oracle_dump \
-               --test buddy_obj_oracle_dump 2>&1 |
+    cargo test -q -p buddy --test buddy_obj_oracle_dump 2>&1 |
       grep -E "^running|^test |test result"
 )
 
 echo "== diff =="
-# The triangle (F.3a): C oracle vs the count model vs the OBJECT
-# model over the same corpus.
-if diff -u "$OUT/oracle-dump.txt" "$OUT/rust-dump.txt" > "$OUT/diff.txt" \
-   && diff -u "$OUT/oracle-dump.txt" "$OUT/rust-obj-dump.txt" > "$OUT/diff-obj.txt"; then
-  echo "DIFF-PASS: $(wc -l < "$OUT/oracle-dump.txt") dump lines identical (oracle == count == object)"
+# The triangle (F.3e): C oracle vs the OBJECT model over the same
+# corpus (the third count-model side was retired; the historical
+# three-way DIFF-PASS evidence — oracle == count == object — lives in
+# the F.3b/F.3c evidence bundles + git history).
+if diff -u "$OUT/oracle-dump.txt" "$OUT/rust-obj-dump.txt" > "$OUT/diff.txt"; then
+  echo "DIFF-PASS: $(wc -l < "$OUT/oracle-dump.txt") dump lines identical (oracle == object)"
 else
-  echo "DIFF-FAIL: see $OUT/diff.txt / $OUT/diff-obj.txt"
-  head -40 "$OUT/diff.txt" "$OUT/diff-obj.txt" 2>/dev/null
+  echo "DIFF-FAIL: see $OUT/diff.txt"
+  head -40 "$OUT/diff.txt"
   exit 1
 fi

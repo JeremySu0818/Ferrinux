@@ -1,0 +1,8 @@
+[pair] golden      = /home/jeremy/ferrinux/tests/golden/reference-m512-boot.log
+[pair] replacement = /tmp/opencode/matrix-f3e-a/logs/flag-512.log
+  PASS [1] RAMDISK content identical: RAMDISK: [mem 0x1ffcf000-0x1ffcffff]
+  PASS [4/golden] total 523764K == 130941 pages derived from this log's own e820 map (page0 trim applied)
+  NOTE [5/golden] available+reserved = 519840K vs total 523764K — delta 3924K = 981 pages busy-managed (allocations since the boot free); recorded divergence (§3.4/§3.5)
+  FAIL replacement Memory:: line not found
+
+VERDICT: DIFF-FAIL (1 hard-check failure(s); checks [1]-[4] both sides)

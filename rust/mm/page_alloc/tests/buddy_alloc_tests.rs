@@ -443,7 +443,8 @@ fn pageblock_mt_read_beyond_range_is_zero() {
     let mut m = BuddyAllocModel::new();
     m.set_pageblock_migratetype(512, MIGRATE_MOVABLE).unwrap(); // idx 1
     // A pfn beyond the written range (pageblock_mt_count) reads the
-    // initial 0 (the BuddyFreeModel precedent).
+    // initial 0 (the unwritten-pageblock zero default — the C
+    // usemap's zero-page semantics).
     assert_eq!(m.get_pfnblock_migratetype(2560), 0);
     assert_eq!(m.get_pfnblock_migratetype(512), MIGRATE_MOVABLE);
 }
@@ -1500,12 +1501,15 @@ fn claim_partial_survives_lru_counters() {
 }
 
 // ===========================================================================
-// M-B.11d-d — del_pfn (the ListSink replay side — the payload bridge's
-// deleted events; the mirror's ListLog pattern). The HAND DERIVATIONS
-// (the frozen cites: the __free_one_page merge loop's
-// __del_page_from_free_list side — the coalescing removes the buddy
-// block from its order list, free.rs's sink.deleted emit :854; the
-// LIST ORDER survives a mid-list removal — the left shift).
+// M-B.11d-d — del_pfn (the alloc model's own merge-removal side).
+// F.3e wording migration: was "the ListSink replay side" — the count
+// model's deleted events are retired with it; the model's del_pfn
+// stays the __del_page_from_free_list mirror for the runtime free's
+// coalescing buddy. The HAND DERIVATIONS (the frozen cites: the
+// __del_page_from_free_list side of the __free_one_page merge loop
+// — page_alloc.c:857-877 list_del — the coalescing removes the buddy
+// block from its order list; the LIST ORDER survives a mid-list
+// removal — the left shift).
 // ===========================================================================
 
 #[test]

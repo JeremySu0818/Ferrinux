@@ -7,6 +7,13 @@ insert+coalesce) executed over a hand-derived scenario corpus, with
 the Rust side (`mm/page_alloc/`) required to produce a byte-identical
 dump.
 
+F.3e (docs/inventory/08): the Rust witness is the OBJECT-model dump
+(`buddy_obj_oracle_dump` — the real-page free path, the live payload
+path). The count-model leg (`buddy_free_oracle_dump` over the retired
+`BuddyFreeModel`) was retired with the model; the historical
+three-way (oracle == count == object) evidence lives in
+`docs/evidence/f3*-*/` and git history.
+
 ## Run
 
 ```sh
@@ -16,7 +23,7 @@ dump.
 Environment: `FERRINUX_REF_LINUX` (frozen tree root, default
 `/home/jeremy/ferrinux-ref/linux`). Outputs land in `out/`:
 `oracle_generated.c` + `provenance.json` (fragment extraction record),
-`oracle-dump.txt`, `rust-dump.txt`, `diff.txt`.
+`oracle-dump.txt`, `rust-obj-dump.txt`, `diff.txt`.
 
 ## What is frozen vs harness
 

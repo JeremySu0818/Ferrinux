@@ -16,17 +16,22 @@
 //! (`mm/page_alloc.c`, `mm/memblock.c`, `mm/mm_init.c` — frozen tree
 //! v7.3.9 `d88db0afbbce`), used by the x86 early-boot memory flow.
 //!
-//! # What is mirrored (M-B.11b — the boot free path)
+//! # What is mirrored (F.3e — the boot free path IS the object path)
 //!
-//! [`free`] mirrors the `memblock_free_all` chain end-to-end over the
-//! payload's memblock region model: the free-range walk (memory minus
-//! reserved — the `__next_mem_range` lockstep intersection), the
-//! `__free_memory_core` clamp, the `__free_pages_memory` chunk
-//! decomposition, the `split_large_buddy` pageblock cap, and the
-//! `__free_one_page` insert+coalesce core — with the design §3.10 D16
-//! representation (per-(zone, order, mt) counts + the per-range
-//! transient positional index; the full block lists live oracle-side
-//! and mirror-side via the [`free::ListSink`] events).
+//! [`objfree`] is the boot `memblock_free_all` over the REAL page
+//! objects: the free-range walk over the payload's memblock region
+//! model (memory minus reserved — the `__next_mem_range` lockstep
+//! intersection, [`free::FreeRangeWalk`]), the `__free_memory_core`
+//! clamp, the `__free_pages_memory` chunk decomposition, the
+//! `split_large_buddy` pageblock cap and the `__free_one_page`
+//! insert+coalesce core — threaded as intrusive list_heads through the
+//! sparse memmap with the real section-usemap pageblock fields,
+//! PageBuddy/private-order state and the live NR_FREE_PAGES/managed/
+//! totalram counters. The M-B.11b COUNT model (`BuddyFreeModel` +
+//! the `ListSink` replay, design §3.10 D16) was RETIRED at F.3e with
+//! its last consumer; what [`free`] keeps is what every path shares:
+//! the frozen constants, the [`free::zone_spans`] zone-geometry
+//! mirror and the [`free::mobility_disabled_from_present`] gate.
 //!
 //! # F.3a — the OBJECT track (docs/inventory/08)
 //!
@@ -41,11 +46,10 @@
 //! section usemap pageblock fields, PageBuddy/private-order state,
 //! the real NR_FREE_PAGES/managed/totalram counters, the
 //! memmap_init + reserved-marking page walks and the
-//! `memblock_free_all` free chain. The count model ([`free`])
-//! remains the LIVE payload path until the F.3 units rewire the
-//! consumers; the object model is proven equivalent on the SHARED
-//! oracle corpus (tests/buddy_obj_oracle_dump.rs — the third side of
-//! the byte-diff triangle) plus its own differential tests.
+//! `memblock_free_all` free chain. The object path is the LIVE
+//! payload boot free since F.3e; it was proven equivalent on the
+//! SHARED oracle corpus (tests/buddy_obj_oracle_dump.rs — the third
+//! side of the byte-diff triangle) plus its own differential tests.
 //!
 //! # Recorded out-of-slice simplifications (design §3.10 D16/D20)
 //!
@@ -71,12 +75,11 @@ pub mod sparse;
 pub mod store;
 
 pub use free::{
-    boot_free_path_check, BuddyFreeError, BuddyFreeInput, BuddyFreeModel,
-    BuddyFreeResult, FreeRangeWalk, ListSink, NoopSink, ZoneSpans,
-    zone_spans, MAX_NR_ZONES, MIGRATE_MOVABLE, MIGRATE_PCPTYPES,
-    MIGRATE_RECLAIMABLE, MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS,
-    PAGEBLOCK_MAP_CAP, PAGEBLOCK_NR_PAGES, PAGEBLOCK_ORDER, RANGE_INDEX_CAP,
-    ZONE_DMA, ZONE_DMA32, ZONE_MOVABLE, ZONE_NORMAL,
+    mobility_disabled_from_present, FreeRangeWalk, ZoneSpans, zone_spans,
+    MAX_NR_ZONES, MIGRATE_MOVABLE, MIGRATE_PCPTYPES, MIGRATE_RECLAIMABLE,
+    MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS, PAGEBLOCK_MAP_CAP,
+    PAGEBLOCK_NR_PAGES, PAGEBLOCK_ORDER, ZONE_DMA, ZONE_DMA32, ZONE_MOVABLE,
+    ZONE_NORMAL,
 };
 
 pub use alloc::{

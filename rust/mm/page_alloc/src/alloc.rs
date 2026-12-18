@@ -20,21 +20,19 @@
 //!
 //! The allocation core is KERNEL LOGIC → it lives in the library,
 //! no_std + deny(unsafe_code) for this module (unsafe-free), with a
-//! FIXED-CAPACITY block-list store
-//! (the [`crate::free::BuddyFreeModel`] fixed-array precedent — NOT
-//! Vec). The per-(zone, order, mt) lists are fixed arrays (LIST ORDER
-//! index 0 = HEAD); overflow fails loud (the RANGE_INDEX_CAP
-//! precedent). The CAPACITY is a CONST GENERIC (`BuddyAllocModel<
+//! FIXED-CAPACITY block-list store (fixed arrays — the slice payload
+//! has no heap; LIST ORDER index 0 = HEAD). The CAPACITY is a CONST
+//! GENERIC (`BuddyAllocModel<
 //! CAP>` — the M-B.11d-d D16 OPEN POINT resolution: [`ALLOC_LIST_CAP`]
 //! = 1024 is the PAYLOAD configuration's capacity — the boot-matrix
 //! bound; the host tests instantiate a smaller CAP (64 — the
 //! M-B.11c footprint; capacity does not affect behavior below the
 //! bound, and the 1.4 MB CAP-1024 model overflows the 2 MiB libtest
 //! stack). The HOST bridge (tests/) populates the lists from the
-//! free-path ListSink output, runs the alloc sequence; the payload
-//! bridge (M-B.11d-d) instantiates `BuddyAllocModel<ALLOC_LIST_CAP>`
-//! as a static and seeds it from the boot free path's ListSink events
-//! (the D21 reconciliation).
+//! OBJECT free-path walks (`objfree` list order), runs the alloc
+//! sequence; the payload bridge (M-B.11d-d) instantiates
+//! `BuddyAllocModel<ALLOC_LIST_CAP>` as a static and seeds it from
+//! the object free lists (F.3d — the D21 reconciliation).
 //!
 //! # Piece (1) scope (the M-B.11c-b decomposition)
 //!
@@ -92,10 +90,10 @@ use crate::free::{
 ///   M-B.11b precedent); the Memory: section figures move (the §3.4
 ///   image-specific class; the reg comparison covers the early
 ///   protocol block only — the Memory: line is the flag-boot opt-in;
-///   the check_meminfo hard checks [1]-[4] + the replacement-side
-///   available+reserved == total identity hold).
+///   the check_meminfo hard checks [1]-[4] + the F.3d buddy-era
+///   replacement-side invariants hold).
 ///
-/// Overflow FAILS LOUD (the RANGE_INDEX_CAP precedent) — the
+/// Overflow FAILS LOUD (the `PAGEBLOCK_MAP_CAP` precedent) — the
 /// corpus-sized M-B.11c states (≪ CAP) are behavior-neutral under
 /// the raise (the 17-scenario oracle DIFF-PASS re-verifies).
 pub const ALLOC_LIST_CAP: usize = 1024;
@@ -479,10 +477,11 @@ pub struct BuddyAllocModel<const CAP: usize> {
     /// lens[zone][order][mt] — the list length.
     lens: [[[usize; MIGRATE_TYPES]; NR_PAGE_ORDERS]; MAX_NR_ZONES],
     /// `page_group_by_mobility_disabled` (the build_all_zonelists
-    /// gate product — page_alloc.c:6196-6199; the free-path model's
-    /// BuddyFreeResult carries it). should_try_claim_block reads it
+    /// gate product — page_alloc.c:6196-6199; the shared
+    /// [`crate::free::mobility_disabled_from_present`] fold computes
+    /// it). should_try_claim_block reads it
     /// (:2273-2274); set_pageblock_migratetype's force reads it
-    /// (:526-529); the bridge sets it from the free-path result.
+    /// (:526-529); the bridge sets it from the zone geometry.
     mobility_disabled: bool,
     /// The pageblock migratetype map (the SPARSEMEM section usemap —
     /// `__set_pfnblock_flags_mask` page_alloc.c:464-479 over the 3-bit
@@ -491,7 +490,7 @@ pub struct BuddyAllocModel<const CAP: usize> {
     /// walk product); the claim paths write it (change_pageblock_range
     /// :918-927 / set_pageblock_migratetype :524-546). `pageblock_mt_
     /// count` = the highest written index + 1 (reads beyond → the
-    /// initial 0 = UNMOVABLE — the BuddyFreeModel precedent).
+    /// initial 0 = UNMOVABLE — the C usemap's zero pages).
     pageblock_mt: [u8; PAGEBLOCK_MAP_CAP],
     pageblock_mt_count: usize,
     /// The per-pageblock LRU counter (the page-state table —
@@ -536,8 +535,8 @@ impl<const CAP: usize> Default for BuddyAllocModel<CAP> {
 }
 
 impl<const CAP: usize> BuddyAllocModel<CAP> {
-    /// Const zero-init (the static/Box pattern — the BuddyFreeModel
-    /// precedent).
+    /// Const zero-init (the static/Box pattern — the M-B.11b
+    /// count-model-era precedent, surviving its F.3e retirement).
     pub const fn new() -> Self {
         BuddyAllocModel {
             lists: [[[[0u64; CAP]; MIGRATE_TYPES]; NR_PAGE_ORDERS]; MAX_NR_ZONES],
@@ -591,7 +590,8 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
     }
 
     /// Set the `page_group_by_mobility_disabled` flag (the bridge sets
-    /// it from the free-path BuddyFreeResult — page_alloc.c:6196-6199).
+    /// it from [`crate::free::mobility_disabled_from_present`] —
+    /// page_alloc.c:6196-6199).
     pub fn set_mobility_disabled(&mut self, disabled: bool) {
         self.mobility_disabled = disabled;
     }
@@ -602,7 +602,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
     /// `get_pfnblock_migratetype` (page_alloc.c:441-454 — the 3-bit
     /// PAGEBLOCK_MIGRATETYPE_MASK read over the usemap model); a pfn
     /// beyond the written range reads the initial 0 (UNMOVABLE — the
-    /// BuddyFreeModel precedent).
+    /// C usemap's zero pages).
     pub fn get_pfnblock_migratetype(&self, pfn: u64) -> u8 {
         let idx = (pfn >> PAGEBLOCK_ORDER) as usize;
         if idx >= self.pageblock_mt_count {
@@ -655,8 +655,8 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         Ok(())
     }
 
-    /// Seed the pageblock mt at `pfn` (the bridge copies the free-path
-    /// model's map — `BuddyFreeModel::pageblock_mt_at` — without the
+    /// Seed the pageblock mt at `pfn` (the bridge copies the LIVE
+    /// usemap — the object model's `pageblock_mt_at` — without the
     /// force, matching the memmap-walk write timing where the mobility
     /// flag is still 0). Returns the post-write mt.
     pub fn seed_pageblock_mt(&mut self, pfn: u64, mt: u8) -> Result<(), AllocError> {
@@ -702,16 +702,15 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
     }
 
     /// Remove the pfn from list (zone, order, mt) — the value search +
-    /// left shift (the LIST ORDER preserved; the del_head sibling). The
-    /// M-B.11d-d payload bridge's ListSink replay side: the boot free
-    /// path's coalescing emits `deleted` events for the blocks the
-    /// merge removes from their order lists (the frozen chain's
-    /// __del_page_from_free_list side — free.rs's sink.deleted emit
-    /// :854 — the __free_one_page merge loop); the bridge replays the
-    /// event stream into the model's lists (the mirror's ListLog
-    /// pattern — the payload-side transcription). Fail-loud when the
-    /// pfn is not in its list ([`AllocError::NotListed`] — the replay
-    /// discipline; the mirror's ListLog.deleted panic analogue).
+    /// left shift (the LIST ORDER preserved; the del_head sibling).
+    /// The runtime-free side of the model (M-B.12b — the F.3e wording
+    /// migration: was the retired count model's ListSink-replay
+    /// role): mirrors the frozen chain's `__del_page_from_free_list`
+    /// (page_alloc.c:857-877 — list_del) on the __free_one_page merge
+    /// loop, where the coalescing removes the buddy from its order
+    /// list (the boot seeding now walks the OBJECT model's real
+    /// lists — F.3d). Fail-loud when the pfn is not in its list
+    /// ([`AllocError::NotListed`]).
     pub fn del_pfn(
         &mut self,
         zone: usize,

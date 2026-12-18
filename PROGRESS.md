@@ -47,8 +47,22 @@
 > account_freepages); F.1's release performs the free_reserved_pages
 > object legs + folds; check_meminfo [5] contract migrated to the
 > buddy-era invariants; matrix f3d-b 20/20 image 81d7af10…)
-> LANDED 2026-12-19. F.3e (count free-path retirement) is the next
-> leg.** The historical M-B golden-window log below is the
+> LANDED 2026-12-19, **F.3e (count free-path retirement: BuddyFreeModel
+> + ListSink + boot_free_path_check + MB11_BUDDY_MODEL DELETED — the
+> object path is the SOLE boot free; mobility fold re-homed to
+> buddy::mobility_disabled_from_present; object+D21 cell gates
+> re-anchored to the LIVE free_area.nr_free (per-zone-order Σ-mt —
+> the f3e-a matrix halt re-taught that semantics from :822/:873;
+> trigger record preserved); buddy-free oracle leg now the two-way
+> C↔object DIFF-PASS 558 lines, alloc-oracle layout-back re-anchored
+> to object seeding DIFF-PASS 260 lines; 2 count-test files retired
+> (workspace 581→572 = exact), corpus test migrated 1:1; matrix
+> f3e-b 20/20 image 7d8527b4…; bss −38K/code −5K/reserved −44K
+> ×4 = the released model reservation) LANDED 2026-12-19.** The
+> F.3 object era is COMPLETE (a–e). Next: the next dependency-ready
+> functional unit per docs/inventory/08 (F.2 printk log buffer — the
+> first non-mm unit in the dependency order — or the next mm-side
+> consumer as derived). ** The historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
 
