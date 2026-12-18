@@ -11,6 +11,10 @@ name = "apic"
 version = "0.0.0"
 
 [[package]]
+name = "bitmap"
+version = "0.0.0"
+
+[[package]]
 name = "bootparam"
 version = "0.0.0"
 
@@ -36,6 +40,13 @@ version = "0.0.0"
 [[package]]
 name = "idt"
 version = "0.0.0"
+
+[[package]]
+name = "irq-matrix"
+version = "0.0.0"
+dependencies = [
+ "bitmap",
+]
 
 [[package]]
 name = "kernel-x86-64"

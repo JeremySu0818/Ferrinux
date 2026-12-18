@@ -1,0 +1,13 @@
+[package]
+name = "bitmap"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust bitmap/cpumask bitops (counterpart of include/linux/bitmap.h + lib/bitmap.c + include/linux/find.h + include/linux/cpumask.h for the operations the in-tree kernel code consumes; F.7b introduced the irq_matrix surface)"
+publish=false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]

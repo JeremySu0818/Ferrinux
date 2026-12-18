@@ -203,15 +203,34 @@
 > IRQ0 at descriptor allocation, and lapic_assign_system_vectors
 > pre-assigns the 0x30..0x3f matrix bits with the 0x32 cascade
 > SYSTEM-marked; dynamic device allocations take lowest-free from
-> 0x20 (docs/design/interrupt-subsystem-notes.md §F.7b). **Next
-> dependency-ready: F.7b** — the irq_matrix port
-> (kernel/irq/matrix.c, 519 lines; C differential harness under
-> tools/oracle/irq-matrix: whole-file-frozen compile + host shims,
-> buddy-oracle precedent, boot-replay corpus DERIVED from idt.c +
-> irq_vectors.h + trapnr.h under the reference .config), the IOAPIC
-> MMIO probe + RTE programming, and the ..TIMER line RE-EARNED from
-> the live matrix allocation + live MADT pins (retiring the
-> announce-era vector/apic/pin constants); then F.7c (first `sti` +
+> 0x20 (docs/design/interrupt-subsystem-notes.md §F.7b). **F.7b-PARTIAL
+> (the irq_matrix PORT + whole-file C differential) LANDED 2026-12-19**:
+> NEW crates rust/lib/bitmap (generic bitmap/cpumask mirror —
+> __bitmap_or/andnot/set, BITMAP_LAST_WORD_MASK, the bounded
+> find.h searches; the semantics cells caught a real lib bug the
+> corpus could not reach: upstream's `-(nbits)` is the ARITHMETIC
+> negation, `!nbits == -nbits-1`) + rust/kernel/irq/matrix (in-place
+> const-generic `IrqMatrix<CPUS, WORDS>`, per-site latched
+> `warn_on_once!` seam, u32 counters wrapping exactly like upstream's
+> `unsigned int`); harness tools/oracle/irq-matrix compiles the FROZEN
+> matrix.c as ONE TU against a host shim (README fidelity table,
+> provenance.json; the boot-replay corpus is DERIVED from idt.c +
+> irq_vectors.h + trapnr.h under the reference .config — 32 system
+> vectors, no constants) and replays the 126-op corpus on both sides:
+> **run.sh DIFF-PASS — 280 dump lines BYTE-IDENTICAL C vs Rust, x8
+> repeats each side**, WARN stderr multiset pinned to
+> expected-warns.txt (the assign :332×2/:334 + free :429×2/:432
+> reject legs = 4 distinct sites, asserted per-site-BY-NAME in the
+> port's own differential test; empty-mask -EINVAL + -ENOSPC legs now
+> compared too); 24 new host cells (11 bitmap + 12 matrix semantics +
+> 1 corpus differential) → workspace **661/0**; new-crate clippy 0,
+> new files fmt-clean. The F.7a tree fa57ae2 verified STANDALONE
+> 637/0 in an isolated worktree. **Next dependency-ready: F.7b-LIVE**
+> — the IOAPIC MMIO probe + RTE programming, the live payload matrix
+> (dynamic allocs taking lowest-free from 0x20 through the port), and
+> the ..TIMER line RE-EARNED from the live `cfg->vector` + live MADT
+> pins (retiring the announce-era vector/apic/pin constants), on its
+> own image + matrix f7-b gate; then F.7c (first `sti` +
 > the timer_irq_works jiffies+4 receipt → gates the F.6c tick
 > era).** The
 > historical M-B golden-window log below is the

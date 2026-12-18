@@ -1,0 +1,120 @@
+# F.7b irq_matrix oracle corpus — STATIC families (run AFTER the
+# generated boot_scenarios replay; run.sh concatenates in that order
+# into corpus.txt, which BOTH the C oracle and the Rust port replay).
+#
+# State is CONTINUOUS from the boot replay (geometry there: system_map
+# = 32 boot vectors, cpu0 online, 15 legacy assigns at 0x30..0x3f minus
+# the 0x32 cascade bit, 15 reserves, systembits_inalloc = 2).
+#
+# Order is deliberate: legs that need free vectors come BEFORE the
+# exhaustion leg; the legs that deliberately trip upstream's
+# WARN_ON_ONCE reject paths come last. WARN/stderr text is NOT part of
+# the compared dump — only the state folds and the returned values are.
+#
+# Ops (identical grammar on both sides; decimals; masks = hex bits):
+#   cpus N | alloc_matrix bits start end | assign_system V [replace=1]
+#   online | offline | assign V | reserve | remove_reserved
+#   reserve_managed MASK | remove_managed MASK
+#   alloc RESERVED MASK | alloc_managed MASK | alloc_until_enospc RESERVED MASK
+#   free V CPU [MANAGED] | available CPUDOWN | allocated CPUDOWN | reserved
+#   dump
+
+# --- (1) reserve bookkeeping (the x86_vector_alloc_irqs/teardown leg)
+reserve
+reserve
+remove_reserved
+available 0
+available 1
+allocated 0
+allocated 1
+reserved
+dump
+
+# --- (2) the first DYNAMIC allocations: lowest-free from 0x20 (the
+# device-era cursor; 0x30.. stay boot-assigned)
+alloc 0 f
+alloc 0 f
+dump
+
+# --- (3) free + exact reuse (matrix_alloc_area restarts at
+# m->alloc_start every call, so the freed bit comes straight back)
+free 32 0 0
+alloc 0 f
+dump
+
+# --- (4) reserved=1 flag leg (same bit choice; global_reserved bookkeeping)
+alloc 1 f
+free 33 0 0
+alloc 1 f
+dump
+
+# --- (5) managed reservations across the 4-cpu mask (reserve_managed
+# reserves one bit PER CPU in each cpumap; alloc_managed picks the best
+# cpu by managed - managed_allocated)
+reserve_managed f
+reserve_managed 3
+alloc_managed f
+free 32 0 1
+alloc_managed f
+alloc_managed 3
+remove_managed c
+available 0
+dump
+
+# --- (6) offline/online re-accounting (cpu0 only: irq_matrix_online/
+# offline/assign act on this_cpu, which is cpu0 in a host replay —
+# multi-cpu online is out of scope, see harness README)
+offline
+alloc 0 f
+available 0
+available 1
+allocated 0
+online
+available 0
+alloc 0 f
+dump
+
+# --- (7) assign_system replace=1 (the lapic_assign_legacy_vector
+# PIC-fallback leg: an already-allocated bit is moved into the system
+# map; systembits_inalloc bookkeeping). replace=0 is a boot-only form
+# upstream guards with BUG_ON(m->online_maps && !replace), so only the
+# replace=1 leg is replayable here.
+assign_system 32 replace=1
+available 0
+dump
+
+# --- (8) exhaustion + recovery (alloc window 0x20..0xea; system bits
+# and 0x32/0x80 are skipped; global_available hits 0, then a free +
+# alloc re-earns the lowest-free bit)
+alloc_until_enospc 0 f
+available 0
+reserved
+dump
+free 33 0 0
+alloc 0 f
+dump
+
+# --- (9) deliberate upstream reject paths on a full matrix (the
+# -ENOSPC/-EINVAL returns and the WARN_ON_ONCE-guarded no-ops; the
+# reject legs themselves must not move state)
+reserve_managed 3
+alloc_managed 1
+free 40 0 0
+# irq_matrix_free() reject legs (matrix.c:429 + :432, each
+# `if (WARN_ON_ONCE(...)) return;`). Bit 40 was just
+# freed above, 250 is >= alloc_end (0xeb = 235), 30 is < alloc_start
+# (0x20 = 32): all three must return without moving state.
+free 40 0 0
+free 250 0 0
+free 30 0 0
+# cpumask_empty() -EINVAL legs (matrix.c:298-299 alloc_managed,
+# matrix.c:393-394 alloc — empty mask returns -EINVAL before any scan)
+alloc 0 0
+alloc_managed 0
+# irq_matrix_assign() reject legs (matrix.c:332 + :334): 250 and 30 are
+# outside [alloc_start, alloc_end); 48 is still marked from family (8)
+# so test_and_set_bit returns true.
+assign 250
+assign 30
+assign 48
+dump

@@ -561,11 +561,15 @@ initialization; sequencing does not follow golden line order.
   boot-CPU setup_local_APIC over real MMIO with readback/SIDT/gate
   STATE gates (no new log lines; both existing APIC lines byte-
   identical); upstream trap-dispatch/IST/per-vector-stub = recorded
-  F.7c/F.8 upgrade contract, sti never executed. Remaining: F.7b
-  (irq_matrix port + C differential harness + IOAPIC probe/RTE + the
-  M-B.29/38-F ..TIMER re-earn from live matrix state — the
-  vector=0x30 CALL-SEQUENCE DERIVATION is done (design note); the
-  announce-era vector/pin constants retire with the flip), F.7c
+  F.7c/F.8 upgrade contract, sti never executed. **F.7b-PARTIAL
+  LANDED 2026-12-19**: the irq_matrix PORT (rust/kernel/irq/matrix +
+  rust/lib/bitmap) with the whole-file C differential
+  (tools/oracle/irq-matrix run.sh: 280-line state dump byte-identical
+  C vs Rust x8, derived boot-replay corpus, warn-multiset gate).
+  Remaining for F.7b: IOAPIC probe/RTE + the live payload matrix
+  wiring + the M-B.29/38-F ..TIMER re-earn from live matrix state
+  (the vector=0x30 CALL-SEQUENCE DERIVATION is done (design note);
+  the announce-era vector/pin constants retire with the flip), F.7c
   (first sti + timer_irq_works jiffies-4 receipt + IST stacks +
   per-vector stubs → gates the F.6c tick era). Enables interrupt-
   safe driver era.

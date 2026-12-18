@@ -364,6 +364,22 @@ rust = ["rust/arch/x86/kernel/idt/src/lib.rs", "rust/arch/x86/kernel/kernel-x86-
 status = "implemented (F.7a substrate: gate encoding + 256-gate table + lidt/sidt + the install with per-gate state gates + SIDT readback; IST=0 and both stubs honest-intermediate — upstream trap dispatch/IST/per-vector stubs are the recorded F.7c/F.8 upgrade contract; the payload still never executes sti)"
 evidence = ["rust/arch/x86/kernel/idt/tests/idt_gate_tests.rs (6 cells incl. the golden 16-byte LE gate image)", "docs/evidence/f7a-irq-substrate-20261219/"]
 
+[[unit]]
+id = "crate-bitmap"
+upstream = ["lib/bitmap.c:246 (__bitmap_or), :268 (__bitmap_andnot), :373 (__bitmap_set), :431 (bitmap_find_next_zero_area)", "include/linux/bitmap.h:51 (andnot direction), :217/:237", "include/linux/find.h:58 (find_next_bit), :177 (find_next_zero_bit)", "include/linux/bitops.h:11 (BITS_TO_LONGS)", "include/asm-generic/bitops/generic-non-atomic.h (test/set/clear/test_and_*)", "include/linux/cpumask.h:380 (for_each_cpu), :847 (cpumask_empty)"]
+symbols = ["__bitmap_or", "__bitmap_andnot", "__bitmap_set", "bitmap_find_next_zero_area", "find_next_bit", "find_next_zero_bit", "test_bit", "set_bit", "clear_bit", "test_and_set_bit", "test_and_clear_bit", "for_each_cpu", "cpumask_empty"]
+rust = ["rust/lib/bitmap/src/lib.rs"]
+status = "implemented (the generic layer the irq_matrix port consumes; recorded representation deviation: the nr_cpumask_bits/nr_cpu_ids iteration bound is an explicit ncpus argument, no globals; BITMAP_LAST_WORD_MASK pinned through bitmap_andnot — the cells caught and fixed an off-by-one where the bitwise ! was used for upstream's arithmetic -nbits)"
+evidence = ["rust/lib/bitmap/tests/semantics.rs (11 cells)", "tools/oracle/irq-matrix (the ops are exercised through the whole-file matrix differential)"]
+
+[[unit]]
+id = "crate-irq-matrix"
+upstream = ["kernel/irq/matrix.c (whole file: irq_alloc_matrix, online/offline, matrix_alloc_area, matrix_find_best_cpu(_managed), assign_system, reserve/remove_managed, alloc_managed, assign, reserve/remove_reserved, alloc, free, available, reserved, allocated; the CONFIG_GENERIC_IRQ_DEBUGFS block is the recorded unported leg)"]
+symbols = ["irq_alloc_matrix", "irq_matrix_online", "irq_matrix_offline", "irq_matrix_assign_system", "irq_matrix_reserve_managed", "irq_matrix_remove_managed", "irq_matrix_alloc_managed", "irq_matrix_assign", "irq_matrix_reserve", "irq_matrix_remove_reserved", "irq_matrix_alloc", "irq_matrix_free", "irq_matrix_available", "irq_matrix_reserved", "irq_matrix_allocated"]
+rust = ["rust/kernel/irq/matrix/src/lib.rs"]
+status = "implemented + differential-verified (F.7b-PARTIAL: the port's whole-file state replay is BYTE-IDENTICAL to the compiled frozen C over the derived 126-op corpus x8 repeats; u32 wrap semantics preserved; WARN_ON_ONCE seam = per-site latches (deferred print is the recorded difference — the condition-driven control flow is identical); the LIVE payload wiring (IOAPIC era + ..TIMER re-earn) is F.7b-live, tracked in docs/inventory/08 F.7; the CONFIG_GENERIC_IRQ_DEBUGFS irq_matrix_debug_show reporter is NOT ported here — tracked obligation, not dropped)"
+evidence = ["tools/oracle/irq-matrix/ (harness + README fidelity table + expected-warns.txt + provenance.json)", "rust/kernel/irq/matrix/tests/oracle_dump.rs (the Rust side of the differential; SKIPs loudly only when no generated corpus exists)", "rust/kernel/irq/matrix/tests/semantics.rs (12 state cells)"]
+
 [[path_move]]
 date = "2026-12-18b"
 old = "arch/ (whole tree)"

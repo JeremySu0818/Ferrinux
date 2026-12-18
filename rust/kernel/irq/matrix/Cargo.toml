@@ -1,0 +1,14 @@
+[package]
+name = "irq-matrix"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust vector-matrix interrupt allocator (counterpart of kernel/irq/matrix.c v7.3.9 — the x86 vector allocator's backend; F.7b; differential oracle tools/oracle/irq-matrix)"
+publish=false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+bitmap = { path = "../../../lib/bitmap" }

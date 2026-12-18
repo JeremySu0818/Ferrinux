@@ -71,6 +71,8 @@ members = [
     "kernel/workqueue",
     "kernel/locking/spinlock",
     "kernel/printk",
+    "kernel/irq/matrix",
+    "lib/bitmap",
     "lib/rbtree",
     "lib/llist",
     "lib/xarray",
