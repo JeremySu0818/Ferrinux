@@ -2847,6 +2847,41 @@
     L141-142 (SRCU pair), L144-151 (smp bringup); the vfree/
     delayed_vfree_work body unit stays queued (no boot-observable
     vmalloc/vfree consumers yet).
+    **PUBLICATION 2026-12-18**: the repository is now PUBLIC at
+    github.com/JeremySu0818/Ferrinux (authorized). Pre-push audit
+    (worktree + ALL 181 revisions): zero secret/token/key patterns; no
+    binaries tracked; PII limited to the maintainer's own git identity +
+    build-machine identifiers inside byte-exact golden fixtures
+    (retained — redaction breaks the differential evidence chain).
+    Added: LICENSE (GPL-2.0-only, text verbatim from the pinned
+    upstream LICENSES/preferred/GPL-2.0), SPDX headers on all 120
+    rust/tools sources (gates re-verified post-change), README.md
+    (mission/honest status/verification/build/limitations), and
+    docs/publish-audit-20261218.md (the full audit record). origin/main
+    tracking established; commits push as they land.
+    **M-B.24 (the start_kernel mid-window) LANDED 2026-12-18
+    (eac3c35)**: golden L104-115 window (Dynamic Preempt: lazy + the
+    rcu_init announce block + NR_IRQS triple + srcu_init arm + jiffies
+    clocksource triple) emitted by mb24_start_kernel_window (flag-
+    gated, golden order after mb13e) with every value DERIVED (design
+    boot-mid-window-slice.md §2 — enlistment j=100 formula, tasks
+    shift/lim ilog2, arch_probe_nr_irqs clamp chain with the pinned
+    q35 gsi_top=24, the clocksource.c registration arithmetic); new
+    crate rust/clocksource (5 host tests pinning the golden triple);
+    new checker tools/tests/check_rcu_window.py. Boot matrix x8
+    (image 8c6dbadd) 20/20 DIFF-PASS (reg x4 strict + flag x4
+    meminfo/zonemap + window x4 byte-exact incl. TABs); verification
+    pass 0 fires; workspace 73 suites, clippy baseline. First-run
+    per-record prefix defect caught pre-gate and fixed. Boundaries
+    B-24-1..5 recorded. NEXT: the announce pair window (golden
+    L116-117 "Console: colour VGA+ 80x25" + "printk: console [ttyS0]
+    enabled" from zeropage screen_info + the console= parse; L141-142
+    the srcu_bootup_announce pair "Hierarchical SRCU implementation."
+    + "Max phase no-delay instances is 400." — pure config constants),
+    inserted before the Memory: emit; then L131-137 (pid_max/SELinux/
+    VFS/dquot/hash-table derivations) and L94-96 (percpu Embedded =
+    image-specific policy + Kernel command line echo + printk log
+    buffer arithmetic).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
