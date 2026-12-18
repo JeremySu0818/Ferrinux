@@ -32,12 +32,17 @@ reg/flag × 256/512/2048/4096 (the boot matrix).
    (0xF0) = ENABLE|spurious_vec; LVT0 (0x370) = MASKED|EXTINT
    (check_timer does this itself :2078); LVT1, timer LVT (0x380)
    masked until the clockevent era (F.6c).
-3. **Vector allocator** (arch/x86/kernel/irq.c + vector.c):
-   `used_vectors` bitmap (3×256), system vectors FIRST_SYSTEM_VECTOR
-   (=0x30) up; `assign_vector_locked` for each registered irq;
-   cfg per irq (vector, mask). The golden `vector=0x30` is the
-   FIRST allocated system vector for IRQ 0 — an ALLOCATION-ORDER
-   fidelity requirement, not a constant.
+3. **Vector allocator** (arch/x86/kernel/apic/vector.c +
+   **lib/irq_matrix.c** — 7.3.9 uses the IRQ-MATRIX allocator, NOT
+   the legacy per-CPU vector_irq tables; design-note correction
+   from source 2026-12-19): `assign_vector_locked` (vector.c:240)
+   → `irq_matrix_alloc[_managed]` over the per-CPU matrices; the
+   golden `vector=0x30` for IRQ 0 is a MATRIX first-allocation-order
+   fact (matrix alloc_pos / bits allocated from
+   matrix->first_system_vector upward) — derive `vector=0x30`
+   EMPIRICALLY-AGAINST-SOURCE (matrix init + first alloc path),
+   never hardcode. cfg per irq (vector, prev_vector,
+   prev_cpu); vector_lock per matrix.
 4. **sparse IRQ + irq_desc** (kernel/irq/irqdesc.c): the NR_IRQS
    formula already derived must become REAL descriptor objects
    (irq_desc array + irq_data + per-irq chip_data);
@@ -96,16 +101,102 @@ the new check [TIMER line] checker if needed).
 
 ## Risks / open facts to verify at landing
 
-- IDT currently loaded: **RESOLVED (2026-12-19 recon)** — the
-  payload NEVER loads an IDT (no lidt anywhere in rust/arch; setup.S
-  :110/:240 `cli` and interrupts stay disabled for the whole boot
-  slice). The CPU still runs on the BIOS-loaded IDT → a proper
-  64-bit IDT is a HARD prerequisite before any `sti` (F.7a).
+- IDT currently loaded: **RESOLVED + LANDED (F.7a, 2026-12-19)** —
+  setup.S loaded a NULL IDTR (pm.c:67-70 `lidtl idt_desc_null`,
+  setup.S :447-450) and the payload never loaded a real one; F.7a
+  now installs the 256-gate table at the top of `rust_main` (gates
+  + SIDT state-gated) and `halt_forever` still hangs on `cli`.
 - MSR primitives: `rdmsr_leg` (main.rs:4894) exists (EFER/KVM-clock
-  era); a runtime `wrmsr` wrapper must be added next to it.
+  era); a runtime `wrmsr` wrapper must be added next to it — the
+  boot-CPU xAPIC path needs NO APICBASE MSR leg (upstream touches
+  0x1B only in `apic_force_enable`/resume/secondary paths — never
+  on the golden clean boot; recorded).
 - The MADT walk already decodes interrupt source overrides
   (main.rs :9468-9509 — dstapic/dstirq) — pin1=2 decode infra is
   REUSABLE for find_isa_irq_pin.
+- **F.7b vector=0x30 DERIVED FROM SOURCE (2026-12-19, harness still
+  due as differential PROOF)**: `ISA_IRQ_VECTOR(irq) = ((0x20+16)
+  &~15) + irq = 0x30 + irq` (irq_vectors.h:44 — NOT 0x20+irq!). The
+  timer's vector is the DIRECT legacy assignment of
+  `vector_configure_legacy()` (vector.c:521-539):
+  `apicd->vector = ISA_IRQ_VECTOR(virq); apicd->cpu = 0;` run for
+  the 16 legacy descs at x86_vector_alloc_irqs — IRQ0 → **0x30**,
+  no alloc-cursor involved. Consistency with the allocator is
+  established by `lapic_assign_system_vectors()` (vector.c:773-799,
+  arch_early_irq_init leg — irqinit.c:107): (a) every
+  `system_vectors` bit via `irq_matrix_assign_system` (:779;
+  includes X86_TRAP_VC=0x2d INSIDE the alloc window →
+  systembits_inalloc++); (b) cascade
+  `lapic_assign_legacy_vector(PIC_CASCADE_IR)` :782 → 0x32 marked
+  SYSTEM; (c) `irq_matrix_online` (:785); (d)
+  `irq_matrix_assign(vector_matrix, ISA_IRQ_VECTOR(i))` for i !=
+  cascade (:788-796) — **15 concrete matrix allocations at
+  0x30,0x31,0x33..0x3f**, so dynamic (device/MSI) allocations take
+  the lowest free from **0x20** (system-cursor fact: 0x2d skipped
+  via system_map) while the legacy range stays secured for the
+  direct-configured cfg vectors — the observed golden geometry
+  (timer 0x30; devices 0x20+) falls out with no constants.
+  Matrix geometry: `irq_alloc_matrix(NR_VECTORS, 0x20,
+  FIRST_SYSTEM_VECTOR=POSTED_MSI=0xeb)` (vector.c:816 +
+  irq_vectors.h:105/111). check_timer prints `cfg->vector` BEFORE
+  its deactivate/re-activate pair (io_apic.c:2068-2070 +
+  :2095-2097); the re-activation of the LEGACY-configured IRQ0
+  keeps ISA_IRQ_VECTOR(0) via the same path (the payload's mb29
+  comment already cites vector.c:526 + irqinit.c:80-88).
+- **F.7b VERIFICATION PLAN**: (1) a C DIFFERENTIAL HARNESS compiling
+  the REAL kernel/irq/matrix.c (buddy-oracle pattern) replaying the
+  source-derived sequence (assign_system system_vectors + cascade +
+  online + 15 assigns + the timer alloc + subsequent era allocs) →
+  dump; (2) an optional CONFIRMATION leg on the real reference
+  kernel: /home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z
+  (bzImage + vmlinux present, CONFIG_FTRACE=y) booted with
+  `trace_event=irq_matrix` + a dedicated ftrace-dump initramfs
+  fixture (a NEW fixture — the shared golden fixture stays
+  untouched), dumping /sys/kernel/debug/tracing/trace (the events
+  carry call-stacks) — the trace must show the same call order and
+  vector 0x30; (3) the Rust `irq-matrix` port (rust/kernel/irq/
+  matrix/) reproduces the harness dump byte-exactly, and the
+  ..TIMER line is re-earned from the LIVE matrix allocation (the
+  F.4d-style consumer flip: the announce-era vector constant and
+  the hardcoded apic1/pin1 pair retire).
+- **system_vectors corpus provenance (for the harness generator)**:
+  the bitmap is `DECLARE_BITMAP(system_vectors, NR_VECTORS)`
+  (traps.c:84), bits set ONLY by `idt_setup_from_table(...,
+  sys=true)` (idt.c:197-210) from `def_idts` (idt.c:237, via
+  idt_setup_traps — trap vectors incl. X86_TRAP_VC=0x2d which is
+  INSIDE the alloc window and bumps systembits_inalloc) and
+  `apic_idts` (idt.c:299, via idt_setup_apic_and_irq_gates —
+  RESCHED 0xfd/CALL_FUNC 0xfc/CFS 0xfb/REBOOT 0xf8/THERMAL
+  0xfa/THRESHOLD 0xf9/DEFERRED 0xf4 (AMD)/LOCAL_TIMER 0xec/
+  X86_PLATFORM_IPI 0xf7/POSTED_INTR trio 0xf2-0xf0 (KVM)/
+  PERF_GUEST_MEDIATED_PMI 0xf5 (GUEST_PERF_EVENTS)/IRQ_WORK
+  0xf6/SPURIOUS 0xff/ERROR 0xfe/POSTED_MSI 0xeb) — membership
+  CONFIG-driven: the harness generator MUST parse the REFERENCE
+  .config (buddy-alloc parse_ref_config precedent) for
+  CONFIG_SMP/X86_THERMAL_VECTOR/X86_MCE_THRESHOLD/X86_MCE_AMD/
+  KVM/GUEST_PERF_EVENTS/IRQ_WORK/X86_POSTED_MSI. ORDER:
+  trap_init-idt_setup_traps precedes init_IRQ →
+  lapic_assign_system_vectors (irqinit.c:107); idt_setup_apic-
+  and_irq-gates runs inside apic_intr_mode_init BEFORE
+  apic_bsp_setup — both tables' bits are in system_vectors at
+  lapic_assign time. Matrix boot-path legs read for the port:
+  irq_alloc_matrix/online/offline/assign_system/assign/reserve/
+  remove_reserved/reserve_managed/remove_managed/alloc/
+  alloc_managed/free (debug_show EXCLUDED — seq_file);
+  cpumask/percpu/tracepoints shimmed in the harness (spinlock
+  oracle precedent: scenarios.txt corpus + both sides interpret +
+  byte-diff).
+- **check_timer leg facts (io_apic.c:2049-2135, line-verified)**:
+  entry gate `if (!global_clock_event) return` (the L119
+  clocksource install); `local_irq_disable(); legacy_pic->mask(0);
+  apic_write(APIC_LVT0, APIC_LVT_MASKED | APIC_DM_EXTINT);
+  legacy_pic->init(1)` BEFORE the print; find_isa_irq_pin(0,
+  mp_INT)/find_isa_irq_apic + ioapic_i8259 {pin,apic}; the
+  deactivate/activate pair precedes `timer_irq_works()` (the
+  receipt: jiffies t1+4 proof via local_irq_enable + delay —
+  F.7c); `setup_IO_APIC` order (io_apic.c:2277-2295):
+  mp_irqdomain_create × N → setup_ioapic_ids → sync_Arb_IDs →
+  setup_IO_APIC_irqs → init_IO_APIC_traps → check_timer.
 - The matrix boots halt at the model endpoint; enabling
   interrupts mid-window means the PIT/TICK interrupts fire DURING
   the remaining boot — the record() timestamps shift (kvmclock

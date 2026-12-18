@@ -7,6 +7,10 @@ name = "acpi-parse"
 version = "0.0.0"
 
 [[package]]
+name = "apic"
+version = "0.0.0"
+
+[[package]]
 name = "bootparam"
 version = "0.0.0"
 
@@ -30,14 +34,20 @@ name = "e820"
 version = "0.0.0"
 
 [[package]]
+name = "idt"
+version = "0.0.0"
+
+[[package]]
 name = "kernel-x86-64"
 version = "0.0.0"
 dependencies = [
  "acpi-parse",
+ "apic",
  "bootparam",
  "buddy",
  "clocksource",
  "e820",
+ "idt",
  "list",
  "memblock",
  "percpu",

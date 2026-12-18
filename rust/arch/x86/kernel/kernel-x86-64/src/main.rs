@@ -300,6 +300,206 @@ boot_stack:
 boot_stack_top:
 "#);
 
+// ---- F.7a: the IDT entry stubs (the gate TARGETS) ----
+// The payload installs a real 256-gate IDT (f7a_idt_install) but keeps
+// `cli` for the whole boot slice, so these stubs are NEVER taken in
+// this era; they are the honest substrate the F.7c timer receipt
+// consumes. Two stubs (upstream's per-vector idt_data array of
+// distinct asm_* entry points lands with the trap/IRQ dispatch
+// milestones F.8/F.7c — recorded contract in
+// docs/design/interrupt-subsystem-notes.md):
+//   f7a_idt_fatal — exception range 0x00-0x1F: a deterministic halt.
+//       The upstream die()/panic for an unhandled kernel exception is
+//       the trap_init era; a NOT-present gate today triple-faults, and
+//       an iretq-throwing #PF gate would livelock on the faulting
+//       instruction — the halt is the honest intermediate.
+//   f7a_idt_ret   — device range 0x20-0xFF: interrupts push no vector
+//       or error code, so `iretq` is the complete, correct return
+//       (drops-and-returns). The LAPIC EOI + dispatch legs land with
+//       the first REAL interrupt receipt (F.7c).
+core::arch::global_asm!(
+    r#"
+    .text
+    .balign 16
+    .globl f7a_idt_fatal
+f7a_idt_fatal:
+    cli
+1:  hlt
+    jmp 1b
+    .balign 16
+    .globl f7a_idt_ret
+f7a_idt_ret:
+    iretq
+"#
+);
+
+extern "C" {
+    /// The exception-range stub (0x00-0x1F gates).
+    static f7a_idt_fatal: u8;
+    /// The device-range stub (0x20-0xFF gates).
+    static f7a_idt_ret: u8;
+}
+
+// ===========================================================================
+// F.7a — the interrupt substrate: the 256-gate IDT install (the
+// upstream `idt_table` + `load_current_idt`, entry_64.S/desc.h) and
+// the boot-CPU `setup_local_APIC()` (apic.c:1509-1642) at the exact
+// apic_bsp_setup position (apic.c:2347 — between the "APIC: Switch to
+// symmetric I/O mode setup" print, apic.c:1381, and check_timer's
+// "..TIMER:" line, io_apic.c:2049 via setup_IO_APIC :2292). No new
+// boot lines: the substrate is verified by the readback state gates
+// below (SIDT/SVR/TASKPRI/LDR/DFR/LVT0/LVT1), never by log presence.
+// Interrupts stay `cli` for the whole slice (unchanged); F.7c is the
+// first `sti` and upgrades the gates per the recorded contract.
+// ===========================================================================
+
+/// The payload `idt_table` (C: `gate_desc idt_table[NR_VECTORS]`,
+/// page-aligned; the 4 KiB lives in .bss).
+static mut IDT_TABLE: idt::IdtTable = idt::IdtTable::new();
+
+/// Boundary sentinel (B-F7A-1): the IDT/LAPIC substrate produced
+/// out-of-model state — a MADT LAPIC address outside the identity-
+/// mapped window, a post-setup register readback disagreeing with the
+/// value the setup machine wrote, a stale ISR/IRR (the C "APIC:
+/// Stale ISR/IRR" pr_warn legs — never on the clean golden VMs, so
+/// an explicit out-of-model detection, never a masked success), or a
+/// SIDT that does not match the table just loaded.
+fn panic_model_irq_substrate(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: irq substrate ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// Install the 256-gate IDT over [`IDT_TABLE`] (the F.7a substrate
+/// contract above) and verify it through SIDT. Upstream position:
+/// the trap_init()/idt_setup_* era in start_kernel — no observable
+/// output exists for the IDT, so the install rides at the very top of
+/// `rust_main`, before any subsystem could fault.
+fn f7a_idt_install() {
+    // SAFETY: single-threaded, preemption-inherent boot era; IDT_TABLE
+    // is a sole-owner static; the lidt operand points at the table
+    // (live, 16-byte aligned, limit 256*16-1) and stays installed
+    // with the process; interrupts remain disabled for the entire
+    // slice so no gate is ever fetched through an interrupt (hardware
+    // exceptions would only ever reach the halt stubs — see the
+    // global_asm block).
+    unsafe {
+        let table = &mut *core::ptr::addr_of_mut!(IDT_TABLE);
+        let fatal = core::ptr::addr_of!(f7a_idt_fatal) as u64;
+        let ret = core::ptr::addr_of!(f7a_idt_ret) as u64;
+        for v in 0..idt::NR_VECTORS {
+            // The F.7a gate contract (design note): every vector gets
+            // a PRESENT DPL0 interrupt gate (upstream's per-vector
+            // TRAP-vs-INTERRUPT types, DPL3 legs and IST fields are
+            // observable only when a vector is taken — never in this
+            // era) onto the honest F.7a stub for its range.
+            let func = if v < 0x20 { fatal } else { ret };
+            table.set_gate(v, func, idt::GATE_INTERRUPT, 0, 0);
+        }
+        let want = idt::IdtPtr::for_table(&*table);
+        idt::lidt(&want);
+        let mut got = idt::IdtPtr::default();
+        idt::sidt(&mut got);
+        if (got.limit, got.base) != (want.limit, want.base) {
+            panic_model_irq_substrate(b"sidt", got.base);
+        }
+        // The table state itself: every gate present, segment
+        // __KERNEL_CS, the two stub targets, IST 0 everywhere.
+        let t = &*core::ptr::addr_of!(IDT_TABLE);
+        for v in 0..idt::NR_VECTORS {
+            let g = &t.gates[v];
+            let expect = if v < 0x20 { fatal } else { ret };
+            if !g.present()
+                || g.gate_segment() != idt::KERNEL_CS
+                || g.offset() != expect
+                || g.bits & 0x7 != 0
+            {
+                panic_model_irq_substrate(b"gate", v as u64);
+            }
+        }
+    }
+}
+
+/// The `apic_read`/`apic_write` provider over the identity-mapped
+/// LAPIC page (boot PD 2 MiB entry, recorded WB-vs-UCfixmap
+/// deviation in the apic crate header; QEMU/KVM force MMIO
+/// semantics). The base comes from the MADT (struct acpi_table_madt:
+/// header 36 + address u32, the payload's own MADT walk convention).
+struct F7aLapic {
+    base: usize,
+}
+
+impl apic::ApicAccess for F7aLapic {
+    fn read(&mut self, reg: u16) -> u32 {
+        unsafe { rd32(self.base + reg as usize) }
+    }
+    fn write(&mut self, reg: u16, val: u32) {
+        unsafe { wr32(self.base + reg as usize, val) }
+    }
+}
+
+/// The boot-CPU LAPIC enable: the MADT base decode, the REAL
+/// `setup_local_APIC()` (apic crate) and the readback state gates.
+fn f7a_setup_local_apic() {
+    // The MADT LAPIC address (mp_find_lapic_addr leg; the golden QEMU
+    // MADT carries 0xfee00000). Out-of-model detection: no MADT (the
+    // smpbringup era already panics later — this path must not fake
+    // success), a zero/unaligned page, or a base outside the boot PD
+    // 4 GiB identity window.
+    let madt = {
+        let root = acpi_root();
+        acpi_find_table(&root, b"APIC")
+    };
+    if madt == 0 {
+        panic_model_irq_substrate(b"madt", 0);
+    }
+    let base = unsafe { rd32(madt + 36) } as usize;
+    if base == 0 || base & 0xfff != 0 || base + 0x1000 > 0x1_0000_0000 {
+        panic_model_irq_substrate(b"lapic-base", base as u64);
+    }
+    let mut lapic = F7aLapic { base };
+
+    let st = apic::setup_local_apic(&mut lapic, &apic::LocalApicInit::bsp_default());
+
+    // Stale-ISR/IRR (the C pr_warn legs): clean on every golden VM —
+    // explicit out-of-model detection here, never a masked success.
+    if st.isr_stale() || st.irr_stale() {
+        panic_model_irq_substrate(b"stale-irr", u64::from(st.lvt0));
+    }
+
+    // Readback gates: what the hardware now says must match what the
+    // upstream-derived machine wrote (the FIRST real MMIO in the
+    // payload — these gates are its differential evidence at boot).
+    // SAFETY: the reads ride the same identity-mapped page.
+    let rb_svr = unsafe { rd32(base + apic::apicdef::APIC_SPIV as usize) };
+    let rb_tpr = unsafe { rd32(base + apic::apicdef::APIC_TASKPRI as usize) };
+    let rb_ldr = unsafe { rd32(base + apic::apicdef::APIC_LDR as usize) };
+    let rb_lvt0 = unsafe { rd32(base + apic::apicdef::APIC_LVT0 as usize) };
+    let rb_lvt1 = unsafe { rd32(base + apic::apicdef::APIC_LVT1 as usize) };
+    if rb_svr & apic::apicdef::APIC_SPIV_APIC_ENABLED == 0
+        || rb_svr & apic::apicdef::APIC_VECTOR_MASK
+            != apic::apicdef::SPURIOUS_APIC_VECTOR
+    {
+        panic_model_irq_substrate(b"svr", u64::from(rb_svr));
+    }
+    if rb_tpr & 0xff != st.taskpri & 0xff {
+        panic_model_irq_substrate(b"tpr", u64::from(rb_tpr));
+    }
+    if rb_ldr & apic::apicdef::APIC_LDR_MASK != st.ldr & apic::apicdef::APIC_LDR_MASK {
+        panic_model_irq_substrate(b"ldr", u64::from(rb_ldr));
+    }
+    if rb_lvt0 != st.lvt0 || rb_lvt1 != st.lvt1 {
+        panic_model_irq_substrate(
+            b"lvt",
+            (u64::from(rb_lvt0) << 32) | u64::from(rb_lvt1),
+        );
+    }
+}
+
 // ===========================================================================
 // Port I/O (register-constraint patterns proven by tests/initramfs/init.rs
 // and the tests/asm-syntax probes; Intel syntax, no symbol operands)
@@ -826,8 +1026,8 @@ fn uart_drain() {
 
 fn halt_forever() -> ! {
     // Interrupts are disabled at every call site (entry32/entry64 `cli`;
-    // M-B.1 installs no IDT and never enables interrupts), so HLT hangs
-    // permanently. The Rust loop is a safety net should control ever
+    // F.7a installs the real 256-gate IDT but the payload still never
+    // executes `sti`, so HLT hangs permanently). The Rust loop is a safety net should control ever
     // return; no asm labels are needed (label syntax inside asm!
     // templates is a duplication hazard when inlined twice).
     loop {
@@ -4246,6 +4446,15 @@ fn mb29_apic_hpet_window(zp: usize) {
     record(|co| {
         co.bytes(b"APIC: Switch to symmetric I/O mode setup");
     });
+
+    // F.7a: apic_bsp_setup's REAL setup_local_APIC() (apic.c:2347)
+    // — the boot-CPU LAPIC enable sits exactly between this print
+    // (apic_intr_mode_init, apic.c:1381) and check_timer's "..TIMER:"
+    // line below (io_apic.c:2049 via setup_IO_APIC :2292). State/
+    // readback verified inside (SVR/TASKPRI/LDR/LVT0/LVT1); no new
+    // log lines. enable_IO_APIC/end_local_APIC_setup/setup_IO_APIC +
+    // the ..TIMER re-earn from LIVE IOAPIC/vector state are F.7b.
+    f7a_setup_local_apic();
 
     // --- L121: check_timer (io_apic.c:2085, from setup_IO_APIC
     // :2291-2292 under nr_legacy_irqs(); gated on the global_clock_event
@@ -13328,6 +13537,14 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // F.6d: the C link-time jiffies_64 = INITIAL_JIFFIES static init
     // (timer.c:61) before the first record() stamps a fallback ts.
     f6d_sched_statics_init();
+
+    // F.7a: the 256-gate IDT install (the upstream trap_init/idt_setup_*
+    // era's substrate — the BIOS-era NULL IDT loaded by setup.S
+    // (pm.c:67-70 lidtl idt_desc_null) is REPLACED here by the real
+    // table). No boot observables exist for the IDT anywhere in the
+    // golden, so the position is the upstream one in spirit: before
+    // every consumer. Interrupts remain disabled for the whole slice.
+    f7a_idt_install();
 
     // M-B.5b: zeropage sanitize rebuild — the baseline's
     // sanitize_boot_params (arch/x86/include/asm/bootparam_utils.h:38-96;

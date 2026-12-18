@@ -18,6 +18,11 @@
 #   arch/x86/kernel/e820/           arch/x86/kernel/e820.c mirror
 #   arch/x86/kernel/bootparam/      arch/x86/include/asm/bootparam_utils.h
 #       (sanitize_boot_params) + uapi/asm/bootparam.h zeropage model
+#   arch/x86/kernel/tsc/            arch/x86/kernel/tsc.c + tsc_msr.c
+#   arch/x86/kernel/apic/           arch/x86/kernel/apic/ (LAPIC setup_local_APIC)
+#       + asm/apicdef.h constants
+#   arch/x86/kernel/idt/            asm/desc.h + desc_defs.h IDT gate model
+#       (gate_struct, idt_ptr, pack_gate)
 #   arch/x86/boot/setup.S|setup.ld  setup block (NOT a crate; xtask builds
 #       via gcc/as + ld + objcopy, mirroring arch/x86/boot/Makefile's
 #       setup.elf/setup.bin rule; exception E-001)
@@ -53,6 +58,8 @@ members = [
     "arch/x86/kernel/e820",
     "arch/x86/kernel/bootparam",
     "arch/x86/kernel/tsc",
+    "arch/x86/kernel/apic",
+    "arch/x86/kernel/idt",
     "mm/memblock",
     "mm/page_alloc",
     "mm/slub",

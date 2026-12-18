@@ -51,6 +51,10 @@ clocksource = { path = "../../../../kernel/time/clocksource" }
 # rust/arch/x86/kernel/tsc) — quick PIT calibration, the CPUID/MSR
 # frequency legs, the tsc_init decision tables, clocksource_tsc_early.
 tsc = { path = "../tsc" }
+# F.7a: the LAPIC substrate (arch/x86/kernel/apic mirror: setup_local_APIC
+# + apicdef constants) and the IDT gate model (asm/desc.h gate_struct).
+apic = { path = "../apic" }
+idt = { path = "../idt" }
 # F.2: the printk log buffer (kernel/printk/printk_ringbuffer.c +
 # printk.c mirror; rust/kernel/printk) — the static log ring every
 # record() now stores into, with the console read/format/flush path

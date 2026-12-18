@@ -37,7 +37,7 @@ the 2026-12-19 policy these are UNIMPLEMENTED functionality).
 | M-B.25/26 srcu+pid/security/vfs windows | A | — | pidns/security/vfs lifecycles |
 | M-B.27 cmdline echo + logbuf stats | echo F; **stats F — F.2 LANDED 2026-12-19** (usage_stats off the live ring; evidence f2-printk-logbuffer-20261219/) | live command line | per-message severity pins (F.2 outstanding) |
 | M-B.28 percpu announce | A | — | (F.8 percpu) |
-| M-B.29 ACPI/HPET/APIC window | A (MADT walk F) | MADT enumeration, checksums | real LAPIC enable + IOAPIC programming (F.7) |
+| M-B.29 ACPI/HPET/APIC window | A (MADT walk F) | MADT enumeration, checksums | IOAPIC probe/RTE + check_timer live receipt (F.7b/F.7c); LAPIC enable + IDT substrate LANDED F.7a 2026-12-19 |
 | M-B.30 TLB pair | A (cpuid walker F) | cpuid 0x18 walk | cpuinfo/cacheinfo real state |
 | M-B.31 CPU0 announce | A | — | boot_cpu_data lifecycle |
 | M-B.32 mitigations+FPU | A (probe F) | cpuid feature words + XGETBV | fpu init + mitigation selection |
@@ -556,9 +556,19 @@ initialization; sequencing does not follow golden line order.
   hotplug/PM-frequency re-scales (set_cyc2ns_scale cpumask legs —
   math shared, pinned by the continuity test), and the
   use_tsc_delay key consumer (delay era).
-- **F.7 — interrupt subsystem**: IDT programming, IOAPIC
-  programming, vector allocator, irq domain — the M-B.29/38-F legs
-  re-earned; enables interrupts-safe driver era.
+- **F.7 — interrupt subsystem**: **F.7a LANDED 2026-12-19** (evidence
+  docs/evidence/f7a-irq-substrate-20261219/): real IDT install +
+  boot-CPU setup_local_APIC over real MMIO with readback/SIDT/gate
+  STATE gates (no new log lines; both existing APIC lines byte-
+  identical); upstream trap-dispatch/IST/per-vector-stub = recorded
+  F.7c/F.8 upgrade contract, sti never executed. Remaining: F.7b
+  (irq_matrix port + C differential harness + IOAPIC probe/RTE + the
+  M-B.29/38-F ..TIMER re-earn from live matrix state — the
+  vector=0x30 CALL-SEQUENCE DERIVATION is done (design note); the
+  announce-era vector/pin constants retire with the flip), F.7c
+  (first sti + timer_irq_works jiffies-4 receipt + IST stacks +
+  per-vector stubs → gates the F.6c tick era). Enables interrupt-
+  safe driver era.
 - **F.8 — device/driver model core** (rust/drivers/base):
   kobject/kset/class/bus/driver/device, probe/bind lifecycle —
   prerequisite for the device-era announcement replacements.

@@ -348,6 +348,22 @@ new = "build/ | dist/ (repo root)"
 # manifest) lives under rust/, mirroring upstream top-level boundaries there.
 # tools/xtask stays project-level. rust/rust/ mirrors upstream's rust/.
 
+[[unit]]
+id = "crate-apic"
+upstream = ["arch/x86/kernel/apic/apic.c:1509-1642 (setup_local_APIC) + :1445-1473 (apic_check_and_eoi_isr/apic_clear_isr) + :84 (apic_extnmi default) + :2342-2357 (apic_bsp_setup order)", "arch/x86/kernel/apic/apic_common.c:34-42 (default_init_apic_ldr)", "arch/x86/include/asm/apicdef.h (register offsets + bits)", "arch/x86/include/asm/irq_vectors.h:54/62 (SPURIOUS/ERROR vectors)"]
+symbols = ["setup_local_APIC", "apic_clear_isr", "apic_check_and_eoi_isr", "default_init_apic_ldr", "lapic_get_maxlvt"]
+rust = ["rust/arch/x86/kernel/apic/src/lib.rs", "rust/arch/x86/kernel/kernel-x86-64/src/main.rs (F7aLapic / f7a_setup_local_apic / B-F7A-1, mb29-window call site per the apic_bsp_setup position)"]
+status = "implemented (F.7a: the boot-CPU xAPIC setup_local_APIC LIVE on the matrix VMs — MMIO writes + SVR/TASKPRI/LDR/LVT0/LVT1 readback gates; the 0x1B MSR legs (apic_force_enable/resume/secondary) and x2apic/IR ladder are NOT on the golden clean-boot path — recorded; IOAPIC + end_local_APIC_setup + check_timer are F.7b, tracked in docs/inventory/08 F.7)"
+evidence = ["rust/arch/x86/kernel/apic/tests/apic_setup_tests.rs (8 cells: golden sequence order, ExtINT/NMI branch legs, EOI-per-bit, FOCUS carry, LVR decode)", "docs/evidence/f7a-irq-substrate-20261219/"]
+
+[[unit]]
+id = "crate-idt"
+upstream = ["arch/x86/include/asm/desc_defs.h:120-125/134-145 (idt_bits, gate_struct) + :90-95 (gate types)", "arch/x86/include/asm/desc.h:63-67 (idt_ptr) + :78-98 (pack_gate) + :406-435 (init_idt_data/idt_init_desc)", "arch/x86/include/asm/segment.h:135/:170 (__KERNEL_CS)", "arch/x86/entry/entry_64.S (idt_table)"]
+symbols = ["pack_gate", "idt_init_desc", "gate_offset", "native_load_idt", "native_store_idt"]
+rust = ["rust/arch/x86/kernel/idt/src/lib.rs", "rust/arch/x86/kernel/kernel-x86-64/src/main.rs (IDT_TABLE / f7a_idt_install / f7a_idt_fatal / f7a_idt_ret stubs)"]
+status = "implemented (F.7a substrate: gate encoding + 256-gate table + lidt/sidt + the install with per-gate state gates + SIDT readback; IST=0 and both stubs honest-intermediate — upstream trap dispatch/IST/per-vector stubs are the recorded F.7c/F.8 upgrade contract; the payload still never executes sti)"
+evidence = ["rust/arch/x86/kernel/idt/tests/idt_gate_tests.rs (6 cells incl. the golden 16-byte LE gate image)", "docs/evidence/f7a-irq-substrate-20261219/"]
+
 [[path_move]]
 date = "2026-12-18b"
 old = "arch/ (whole tree)"

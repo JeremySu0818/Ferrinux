@@ -1,0 +1,22 @@
+
+rust/target/x86_64-unknown-none/release/ferrinux-x86-64:     file format elf64-x86-64
+
+
+Disassembly of section .text:
+
+0000000001000230 <f7a_idt_fatal>:
+ 1000230:	fa                   	cli
+ 1000231:	f4                   	hlt
+ 1000232:	eb fd                	jmp    1000231 <f7a_idt_fatal+0x1>
+ 1000234:	66 2e 0f 1f 84 00 00 	cs nopw 0x0(%rax,%rax,1)
+ 100023b:	00 00 00 
+ 100023e:	66 90                	xchg   %ax,%ax
+
+0000000001000240 <f7a_idt_ret>:
+ 1000240:	48 cf                	iretq
+ 1000242:	cc                   	int3
+ 1000243:	cc                   	int3
+ 1000244:	cc                   	int3
+ 1000245:	cc                   	int3
+ 1000246:	cc                   	int3
+ 1000247:	cc                   	int3

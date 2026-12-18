@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#![no_std]
+//! F.7a — the Local APIC (LAPIC) register substrate + the boot-CPU
+//! `setup_local_APIC()` state machine (`arch/x86/kernel/apic/apic.c`).
+//!
+//! Frozen v7.3.9 `d88db0afbbce` — all cites line-verified 2026-12-19.
+//!
+//! Scope: the boot-CPU (BSP) **xAPIC** path of `setup_local_APIC()`
+//! (apic.c:1509-1642) as it executes on the pinned golden VM family
+//! (q35, ACPI-configured APIC_SYMMETRIC_IO, integrated LAPIC, 64-bit):
+//!
+//! 1. soft-disable: `value = apic_read(APIC_SPIV) & ~APIC_SPIV_APIC_ENABLED;
+//!    apic_write(APIC_SPIV, value)` (apic.c:1534-1536);
+//! 2. `apic->init_apic_ldr()` = `default_init_apic_ldr()`
+//!    (apic_common.c:34-42): DFR ← APIC_DFR_FLAT, LDR logical id ←
+//!    `SET_APIC_LOGICAL_ID(1UL << smp_processor_id())` (bits 24-31);
+//! 3. `APIC_TASKPRI`: clear `APIC_TPRI_MASK`, set `0x10`
+//!    (apic.c:1554-1557 — the initial task priority);
+//! 4. `apic_clear_isr()` (apic.c:1456-1469): `apic_check_and_eoi_isr()`
+//!    (:1445-1473 — read the 8 ISR regs, one EOI per set bit, re-read;
+//!    stale ISR/IRR are the "APIC: Stale ISR/IRR: %256pb" `pr_warn`
+//!    legs) — reported through [`LocalApicState`] for the caller's
+//!    print/out-of-model decision (never silently dropped);
+//! 5. enable: `value = apic_read(APIC_SPIV) & ~APIC_VECTOR_MASK;
+//!    value |= APIC_SPIV_APIC_ENABLED | SPURIOUS_APIC_VECTOR;
+//!    apic_write(APIC_SPIV, value)` (apic.c:1596-1604; the
+//!    `APIC_SPIV_FOCUS_DISABLED` clear is CONFIG_X86_32-only);
+//! 6. `perf_events_lapic_init()` (apic.c:1606 → events/core.c:1773-
+//!    1781): a boot-time NO-OP here — `x86_pmu_initialized()` is false
+//!    at this point in `start_kernel` (PMU init is a later initcall),
+//!    so LVTPC is untouched on the golden path (recorded);
+//! 7. LVT0 (ExtINT): `value = apic_read(APIC_LVT0) & APIC_LVT_MASKED;
+//!    if (!cpu && (pic_mode || !value || ioapic_is_disabled)) value =
+//!    APIC_DM_EXTINT; else value = APIC_DM_EXTINT | APIC_LVT_MASKED`
+//!    (apic.c:1612-1620);
+//! 8. LVT1 (NMI): `if ((!cpu && apic_extnmi != APIC_EXTNMI_NONE) ||
+//!    apic_extnmi == APIC_EXTNMI_ALL) value = APIC_DM_NMI; else value
+//!    = APIC_DM_NMI | APIC_LVT_MASKED`; the `APIC_LVT_LEVEL_TRIGGER`
+//!    addition is `!lapic_is_integrated()` — never on x86-64 (the
+//!    frozen `APIC_INTEGRATED(x)` is `1` on 64-bit, apicdef.h:36-38);
+//!    `apic_extnmi` is `APIC_EXTNMI_BSP` by default (apic.c:84) → the
+//!    golden BSP writes UNMASKED `APIC_DM_NMI` (apic.c:1632-1641).
+//!
+//! Deliberately OUT of this call (upstream structure, not omission):
+//! the `apic_is_disabled` early return (apic.c:1516-1519 — never on
+//! this VM family; the caller detects it from the MADT/CPUID leg), the
+//! CONFIG_X86_32 ESR-clear block, and everything in
+//! `end_local_APIC_setup()` (ESR/`lapic_setup_esr`, the 32-bit LVTT
+//! mask, `apic_pm_activate`), `enable_IO_APIC()` / `setup_IO_APIC()` /
+//! `check_timer()` and the x2apic `enable_IR_x2apic()` ladder — all
+//! F.7b (the IOAPIC + vector-allocation era) territory.
+//!
+//! The MMIO access rides the [`ApicAccess`] trait (the tsc crate's
+//! `PitAccess` pattern): the host tests run a full register-file mock;
+//! the payload implements it with volatile 32-bit accesses over the
+//! identity-mapped LAPIC page (the boot page tables cover the full
+//! low 4 GiB with 2 MiB pages — recorded attribute deviation: the
+//! entry is WB by the boot PD, upstream maps the LAPIC through the
+//! UC fixmap; QEMU/KVM force MMIO semantics regardless of guest PAT).
+
+/// Register offsets + bit definitions — frozen
+/// `arch/x86/include/asm/apicdef.h` (v7.3.9, line cites inline).
+pub mod apicdef {
+
+    /// `APIC_DEFAULT_PHYS_BASE` (apicdef.h:19) — the fallback LAPIC
+    /// page when the MADT supplies nothing usable.
+    pub const APIC_DEFAULT_PHYS_BASE: usize = 0xfee0_0000;
+
+    pub const APIC_ID: u16 = 0x20; // apicdef.h:27
+    pub const APIC_LVR: u16 = 0x30; // apicdef.h:29
+    pub const APIC_TASKPRI: u16 = 0x80; // apicdef.h:44
+    pub const APIC_TPRI_MASK: u32 = 0xff; // apicdef.h:45
+    pub const APIC_EOI: u16 = 0xb0; // apicdef.h:49
+    pub const APIC_SPIV: u16 = 0xf0; // apicdef.h:60
+    pub const APIC_SPIV_FOCUS_DISABLED: u32 = 1 << 9; // apicdef.h:62
+    pub const APIC_SPIV_APIC_ENABLED: u32 = 1 << 8; // apicdef.h:63
+    pub const APIC_LDR: u16 = 0xd0; // apicdef.h:52
+    pub const APIC_LDR_MASK: u32 = 0xff << 24; // apicdef.h:53
+    pub const APIC_DFR: u16 = 0xe0; // apicdef.h:57
+    pub const APIC_DFR_FLAT: u32 = 0xffff_ffff; // apicdef.h:59
+    pub const APIC_ISR: u16 = 0x100; // apicdef.h:64
+    pub const APIC_ISR_NR: usize = 8; // apicdef.h:65 (8 × 32-bit regs)
+    pub const APIC_IRR: u16 = 0x180; // apicdef.h:72 (0x100 + 0x80)
+    pub const APIC_LVTT: u16 = 0x320; // apicdef.h:103
+    pub const APIC_LVT0: u16 = 0x350; // apicdef.h:106
+    pub const APIC_LVTPC: u16 = 0x340; // apicdef.h:105
+    pub const APIC_LVT1: u16 = 0x360; // apicdef.h:121
+    pub const APIC_LVTERR: u16 = 0x370; // apicdef.h:122
+
+    /// `APIC_DM_FIXED` (apicdef.h:26 via 0): delivery-mode field
+    /// bits 8-10.
+    pub const APIC_DM_FIXED: u32 = 0x000;
+    /// `APIC_DM_NMI` (apicdef.h:95).
+    pub const APIC_DM_NMI: u32 = 0x00400;
+    /// `APIC_DM_EXTINT` (apicdef.h:98).
+    pub const APIC_DM_EXTINT: u32 = 0x00700;
+    /// `APIC_LVT_MASKED` (apicdef.h:110).
+    pub const APIC_LVT_MASKED: u32 = 1 << 16;
+    /// `APIC_VECTOR_MASK` (apicdef.h:99).
+    pub const APIC_VECTOR_MASK: u32 = 0x000ff;
+
+    /// `SPURIOUS_APIC_VECTOR` (arch/x86/include/asm/irq_vectors.h:54).
+    pub const SPURIOUS_APIC_VECTOR: u32 = 0xff;
+    /// `ERROR_APIC_VECTOR` (irq_vectors.h:62) — F.7b's LVTERR leg.
+    pub const ERROR_APIC_VECTOR: u32 = 0xfe;
+
+    /// The `APIC_LDR` logical-id placement — `SET_APIC_LOGICAL_ID`
+    /// (apicdef.h: `((x) << 24)`).
+    pub const fn set_apic_logical_id(x: u32) -> u32 {
+        x << 24
+    }
+
+    /// `GET_APIC_VERSION` (apicdef.h:31).
+    pub const fn get_apic_version(lvr: u32) -> u32 {
+        lvr & 0xff
+    }
+
+    /// `GET_APIC_MAXLVT` (apicdef.h:32).
+    pub const fn get_apic_maxlvt(lvr: u32) -> u32 {
+        (lvr >> 16) & 0xff
+    }
+}
+
+use apicdef::*;
+
+/// The LAPIC register access provider (the C `apic_read`/`apic_write`
+/// over the fixmap — here over the payload's identity-mapped LAPIC
+/// page; a register-file mock on the host).
+pub trait ApicAccess {
+    /// `apic_read(reg)`.
+    fn read(&mut self, reg: u16) -> u32;
+    /// `apic_write(reg, val)`.
+    fn write(&mut self, reg: u16, val: u32);
+    /// `apic_eoi()` — `apic_write(APIC_EOI, APIC_EOI_ACK)` (apic.h,
+    /// `APIC_EOI_ACK = 0` apicdef.h:50).
+    fn eoi(&mut self) {
+        self.write(APIC_EOI, 0);
+    }
+}
+
+/// `enum apic_extnmi` (apic.c:82); the frozen default is
+/// `APIC_EXTNMI_BSP` (apic.c:84) — `apic_noextnmi`/`apic_extnmi=`
+/// cmdline legs (apic.c:2689-2693) are OUT OF MODEL for the payload
+/// (the golden boots no such option).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ExtNmi {
+    /// `APIC_EXTNMI_NONE`
+    None,
+    /// `APIC_EXTNMI_BSP` (the default)
+    Bsp,
+    /// `APIC_EXTNMI_ALL`
+    All,
+}
+
+/// The `setup_local_APIC()` input configuration (the globals the C
+/// function reads).
+pub struct LocalApicInit {
+    /// `smp_processor_id()` — the boot CPU is 0 throughout this
+    /// slice (single-CPU boot era; the secondary `apic_ap_setup()`
+    /// re-entry is the CPU bring-up era).
+    pub cpu: usize,
+    /// `pic_mode` — 32-bit-only concept, false on this path.
+    pub pic_mode: bool,
+    /// `ioapic_is_disabled` (io_apic.c) — false on the golden VMs.
+    pub ioapic_is_disabled: bool,
+    /// `apic_extnmi` (apic.c:84).
+    pub extnmi: ExtNmi,
+}
+
+impl LocalApicInit {
+    /// The golden boot-CPU configuration: BSP, no pic_mode, IOAPIC
+    /// enabled, `apic_extnmi == APIC_EXTNMI_BSP` (the frozen default).
+    pub const fn bsp_default() -> Self {
+        LocalApicInit {
+            cpu: 0,
+            pic_mode: false,
+            ioapic_is_disabled: false,
+            extnmi: ExtNmi::Bsp,
+        }
+    }
+}
+
+/// The `setup_local_APIC()` result state — every value the C function
+/// composed, PLUS the readbacks the payload's substrate gate verifies
+/// against (the C relies on the hardware; we verify). The stale-ISR /
+/// stale-IRR maps carry the "APIC: Stale ISR/IRR: %256pb" trigger
+/// evidence (the golden never has them; a non-empty map is an
+/// explicitly-detected out-of-model condition, never a silent pass).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct LocalApicState {
+    /// The step-1 SPIV soft-disable value (ENABLED bit cleared).
+    pub spiv_soft_off: u32,
+    /// The DFR value written (always APIC_DFR_FLAT here).
+    pub dfr: u32,
+    /// The LDR value written (logical id `1 << cpu` at bits 24-31,
+    /// the lower bits preserved from the read).
+    pub ldr: u32,
+    /// The TASKPRI value written (`0x10` on the golden path).
+    pub taskpri: u32,
+    /// The 8 ISR registers as re-read after the EOI sweep
+    /// (all zero = the "not stale" leg).
+    pub isr_after_eoi: [u32; APIC_ISR_NR],
+    /// The 8 IRR registers (apic_clear_isr's stale-IRR check).
+    pub irr: [u32; APIC_ISR_NR],
+    /// The final SPIV value written (`ENABLED | SPURIOUS_APIC_VECTOR`,
+    /// the FOCUS bit whatever the hardware had).
+    pub svr: u32,
+    /// `apic_read(APIC_LVT0) & APIC_LVT_MASKED` as the C branch
+    /// condition read it (pre-write).
+    pub lvt0_pre_mask: u32,
+    /// The LVT0 value written (ExtINT, masked or not per the branch).
+    pub lvt0: u32,
+    /// True when the ExtINT leg took the UNMASKED branch
+    /// (`cpu == 0 && (pic_mode || !pre_mask || ioapic_disabled)`).
+    pub extint_enabled: bool,
+    /// The LVT1 value written (DM_NMI, masked per `extnmi`).
+    pub lvt1: u32,
+}
+
+impl LocalApicState {
+    /// The stale-ISR map (the C `bitmap_empty(isr.map, APIC_IR_BITS)`
+    /// leg) — true when any EOI-sweep ISR bit survived.
+    pub fn isr_stale(&self) -> bool {
+        self.isr_after_eoi.iter().any(|&r| r != 0)
+    }
+    /// The stale-IRR map (the C `bitmap_empty` leg after the ISR
+    /// sweep).
+    pub fn irr_stale(&self) -> bool {
+        self.irr.iter().any(|&r| r != 0)
+    }
+}
+
+/// The C `for_each_set_bit(bit, isr.map, APIC_IR_BITS) apic_eoi()`
+/// — the EOI count equals the number of set ISR bits.
+fn popcount_regs(regs: &[u32; APIC_ISR_NR]) -> u32 {
+    regs.iter().map(|r| r.count_ones()).sum()
+}
+
+/// `setup_local_APIC()` (apic.c:1509-1642) for the boot-CPU xAPIC
+/// configuration documented on the module header. Every hardware
+/// read rides the [`ApicAccess`] provider; the function is pure with
+/// respect to it (fully host-testable).
+///
+/// NOT implemented (faithful to the golden path, NOT silent): the
+/// `apic_is_disabled` early return (the caller gates it), `apic->setup`
+/// (the genapic hooks are no-ops for the flat 64-bit `xapic_apic` in
+/// this configuration), the CONFIG_X86_32 legs, `perf_events_lapic_init`
+/// (a no-op here — module header step 6) and `cmci_recheck`
+/// (CONFIG_X86_MCE_INTEL, apic.c:1675-1678 — outside the frozen
+/// golden config's reachability at this pin; recorded in
+/// docs/design/interrupt-subsystem-notes.md).
+pub fn setup_local_apic<A: ApicAccess + ?Sized>(
+    apic: &mut A,
+    init: &LocalApicInit,
+) -> LocalApicState {
+    // Step 1 (apic.c:1534-1536): soft-disable the APIC interface.
+    let spiv_off = apic.read(APIC_SPIV) & !APIC_SPIV_APIC_ENABLED;
+    apic.write(APIC_SPIV, spiv_off);
+
+    // Step 2: default_init_apic_ldr (apic_common.c:34-42).
+    apic.write(APIC_DFR, APIC_DFR_FLAT);
+    let ldr =
+        (apic.read(APIC_LDR) & !APIC_LDR_MASK) | set_apic_logical_id(1u32 << (init.cpu as u32));
+    apic.write(APIC_LDR, ldr);
+
+    // Step 3 (apic.c:1554-1557): task priority 0x10.
+    let taskpri = (apic.read(APIC_TASKPRI) & !APIC_TPRI_MASK) | 0x10;
+    apic.write(APIC_TASKPRI, taskpri);
+
+    // Step 4: apic_clear_isr (apic.c:1456-1469) with
+    // apic_check_and_eoi_isr (:1445-1473).
+    let mut isr = [0u32; APIC_ISR_NR];
+    for (i, r) in isr.iter_mut().enumerate() {
+        *r = apic.read(APIC_ISR + (i as u16) * 0x10);
+    }
+    let eois = popcount_regs(&isr);
+    if eois > 0 {
+        for _ in 0..eois {
+            apic.eoi();
+        }
+        for (i, r) in isr.iter_mut().enumerate() {
+            *r = apic.read(APIC_ISR + (i as u16) * 0x10);
+        }
+    }
+    let mut irr = [0u32; APIC_ISR_NR];
+    for (i, r) in irr.iter_mut().enumerate() {
+        *r = apic.read(APIC_IRR + (i as u16) * 0x10);
+    }
+
+    // Step 5 (apic.c:1596-1604): enable with the spurious vector.
+    let svr =
+        (apic.read(APIC_SPIV) & !APIC_VECTOR_MASK) | APIC_SPIV_APIC_ENABLED | SPURIOUS_APIC_VECTOR;
+    apic.write(APIC_SPIV, svr);
+
+    // Step 7 (apic.c:1612-1620): LVT0 ExtINT.
+    let lvt0_pre = apic.read(APIC_LVT0) & APIC_LVT_MASKED;
+    let extint_enabled =
+        init.cpu == 0 && (init.pic_mode || lvt0_pre == 0 || init.ioapic_is_disabled);
+    let lvt0 = if extint_enabled {
+        APIC_DM_EXTINT
+    } else {
+        APIC_DM_EXTINT | APIC_LVT_MASKED
+    };
+    apic.write(APIC_LVT0, lvt0);
+
+    // Step 8 (apic.c:1632-1641): LVT1 NMI (integrated → no level bit).
+    let lvt1 = if (init.cpu == 0 && init.extnmi != ExtNmi::None) || init.extnmi == ExtNmi::All {
+        APIC_DM_NMI
+    } else {
+        APIC_DM_NMI | APIC_LVT_MASKED
+    };
+    apic.write(APIC_LVT1, lvt1);
+
+    LocalApicState {
+        spiv_soft_off: spiv_off,
+        dfr: APIC_DFR_FLAT,
+        ldr,
+        taskpri,
+        isr_after_eoi: isr,
+        irr,
+        svr,
+        lvt0_pre_mask: lvt0_pre,
+        lvt0,
+        extint_enabled,
+        lvt1,
+    }
+}
+
+/// `lapic_get_maxlvt()` (apic.h) — the max-LVT count from LVR; F.7b's
+/// LVTERR leg consumer.
+pub fn lapic_get_maxlvt<A: ApicAccess + ?Sized>(apic: &mut A) -> u32 {
+    get_apic_maxlvt(apic.read(APIC_LVR))
+}

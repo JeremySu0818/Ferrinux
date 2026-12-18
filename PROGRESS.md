@@ -166,15 +166,54 @@
 > matrix f4-d 20/20 on image 12d2e51168f7… (build-record-f4d.json;
 > flag geometries 4/1/2/1 bounded PIT retries) — evidence docs/
 > evidence/f4d-runtime-flip-20261219/) **LANDED 2026-12-19.** **The
-> F.4 SLUB-integration era is COMPLETE (a–d).** **Next
-> dependency-ready: F.7 — interrupts** (IDT programming + LAPIC
-> enable + vector allocator + IOAPIC domain + the check_timer
-> live-receipt leg — the M-B.29/38-F legs re-earned; which gates
-> F.6c: the clockevents/tick era + the sched_clock_running clamp
-> layer both need the timer interrupt; a clockevents framework
-> without ticks would be state-only; functional decomposition +
-> a/b/c sequencing DERIVED in docs/design/
-> interrupt-subsystem-notes.md from the pinned source).** The
+> F.4 SLUB-integration era is COMPLETE (a–d).** **F.7a (the interrupt
+> SUBSTRATE) LANDED 2026-12-19** — NEW crates
+> rust/arch/x86/kernel/apic (the full boot-CPU setup_local_APIC state
+> machine per apic.c:1509-1642: SPIV soft-disable → flat LDR/DFR →
+> TASKPRI 0x10 → clear_ISR with EOI-per-bit → SPIV enable|SPURIOUS →
+> LVT0 ExtINT branch → LVT1 NMI branch (apic_extnmi == BSP default →
+> UNMASKED on the BSP), apicdef constants, the ApicAccess seam) +
+> rust/arch/x86/kernel/idt (gate_struct/idt_ptr/pack_gate per
+> desc_defs.h + desc.h, __KERNEL_CS = 0x10) + the REAL 256-gate IDT
+> install at rust_main top (two honest-intermediate linked stubs: the
+> exception range cli/hlt-halts, the device range completes and
+> `iretq`s; DPL0 interrupt gates, IST 0 — the upstream trap/IST/per-
+> vector dispatch is the RECORDED F.7c/F.8 upgrade contract; `sti`
+> still NEVER executed) + THE FIRST REAL MMIO IN THE PAYLOAD (the
+> MADT-decoded LAPIC page over the identity-mapped boot PD; the
+> WB-vs-upstream-UC-fixmap deviation recorded). Position =
+> apic_bsp_setup's own (apic.c:2347 — between the two existing APIC
+> lines, both still byte-identical). VERIFICATION = STATE GATES with
+> ZERO new log lines: SIDT limit+base + all-256-gate present/segment/
+> target/IST assertions + LIVE LAPIC readbacks (SVR ENABLED|0xff,
+> TASKPRI 0x10, LDR 1<<cpu, LVT0/LVT1 exact); a stale ISR/IRR map is
+> an explicit B-F7A-1 out-of-model detection. Host 637/0 (+8 apic
+> golden-sequence/branch/EOI/FOCUS/LVR cells, +6 idt encoding cells
+> incl. the golden 16-byte LE gate image); new-crate clippy 0, payload
+> clippy EXACTLY the 8-baseline; image 7e116c06d884…
+> (dist/build-record-f7a.json); smoke m256 0 sentinels with the
+> readback gates passing LIVE, figures moved ONLY by the substrate
+> footprint (code +4K, bss +4K = the IDT table, reserved +8K /
+> available −8K), all four flag-checkers rc=0; ELF stub bytes verified
+> (`48 cf` = iretq); evidence docs/evidence/
+> f7a-irq-substrate-20261219/ (matrix f7-a 20/20, flag geometries
+> 1/3/2/5 bounded PIT retries). **The ..TIMER `vector=0x30` is now
+> DERIVED, not assumed** — vector_configure_legacy assigns
+> ISA_IRQ_VECTOR(0) = 0x30 (ISA_IRQ_VECTOR = 0x30+irq) DIRECTLY to
+> IRQ0 at descriptor allocation, and lapic_assign_system_vectors
+> pre-assigns the 0x30..0x3f matrix bits with the 0x32 cascade
+> SYSTEM-marked; dynamic device allocations take lowest-free from
+> 0x20 (docs/design/interrupt-subsystem-notes.md §F.7b). **Next
+> dependency-ready: F.7b** — the irq_matrix port
+> (kernel/irq/matrix.c, 519 lines; C differential harness under
+> tools/oracle/irq-matrix: whole-file-frozen compile + host shims,
+> buddy-oracle precedent, boot-replay corpus DERIVED from idt.c +
+> irq_vectors.h + trapnr.h under the reference .config), the IOAPIC
+> MMIO probe + RTE programming, and the ..TIMER line RE-EARNED from
+> the live matrix allocation + live MADT pins (retiring the
+> announce-era vector/apic/pin constants); then F.7c (first `sti` +
+> the timer_irq_works jiffies+4 receipt → gates the F.6c tick
+> era).** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
