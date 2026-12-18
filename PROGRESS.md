@@ -2816,10 +2816,15 @@
     (image d7358ccf — reg x4 strict + flag x4 meminfo/zonemap), 7
     new host tests, workspace 68 suites, clippy-0, no_std clean.
     Evidence docs/evidence/mb18f4-vbq-loop-20261218/. NEXT: the
-    M-B.17c payload spinlock consumer (the qnodes slowpath consumer
-    — f.4's remaining leg), the vmap-node shrinker unit
-    (vmalloc.c:5580-5588), then the vfree/delayed_vfree_work body
-    unit (unblocks the boundary recorded in 18f.4c).
+    Evidence docs/evidence/mb18f4-vbq-loop-20261218/. M-B.17c
+    RESOLVED via 18f.4b/c (spin_lock_init exposed + the vbq->lock
+    per-cpu consumer boot-verified; the qnodes SLOWPATH wiring stays
+    deferred — zero contention pre-smp_init, the golden slowpath runs
+    0 times — trigger = the SMP/scheduler slice; recorded in
+    concurrency-slice.md). NEXT: the vmap-node shrinker unit
+    (vmalloc.c:5580-5588 + the shrinker subsystem primitives), then
+    the vfree/delayed_vfree_work body unit (unblocks the boundary
+    recorded in 18f.4c).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

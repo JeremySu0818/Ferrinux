@@ -182,7 +182,17 @@ trigger (the slice does NOT complete vmalloc_init alone).
     recorded). NEXT: **2d** (the oracle — the C differential).
 - M-B.17c: the payload integration hook (the spin_lock_init primitive
   exposed; the vmalloc_init per-cpu consumer — gated on the data-
-  structure/workqueue primitives).
+  structure/workqueue primitives). **RESOLVED via M-B.18f.4b/c
+  2026-12-18 (11ba724 — docs/evidence/mb18f4-vbq-loop-20261218/)**:
+  the spin_lock_init primitive is exposed (spinlock crate — the
+  spinlock.h:336 leg) and consumed per-cpu (vbq->lock — vmalloc.c:
+  5547, boot-verified ×4 configs). The SlowpathContext qnodes runtime
+  wiring STAYS deferred: the queued_spin_lock_slowpath runs only
+  under CONTENTION — the baseline early boot (pre-smp_init, payload
+  scope) queues zero times (the golden boots execute the slowpath 0
+  times; the paths are covered by the 2c contention host tests + the
+  2d C-oracle DIFF-PASS). Trigger: the first contended consumer (the
+  SMP bring-up / scheduler slice).
 - **The llist primitive LANDED 2026-12-17** (rust/llist — include/linux/
   llist.h 317 LOC + lib/llist.c): the LlistHead/LlistNode (8 B each —
   llist.h:56-62) + the operations (init_llist_head :71-74 /
