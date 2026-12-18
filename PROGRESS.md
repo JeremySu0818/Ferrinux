@@ -2796,9 +2796,19 @@
     subsystem, harness-inert), WARN slot 4 merges :1840+:1987, slot 6
     (:1018) unreachable. vmalloc + workspace + clippy-0 + kernel
     no_std check all green. Evidence `docs/evidence/
-    mb22e-va-alloc-oracle-20261218/`. NEXT: the vbq loop body
-    (M-B.18f.4, needs the `xa_insert` mirror), the M-B.17c payload
-    spinlock consumer, the vmap-node shrinker unit.
+    mb22e-va-alloc-oracle-20261218/`.
+    **M-B.18f.4a (xarray x.5: cmpxchg/insert) LANDED 2026-12-18
+    (0b197ac)**: `__xa_cmpxchg_raw`/`__xa_cmpxchg`/`xa_cmpxchg` +
+    `__xa_insert`/`xa_insert` mirrored; the xarray oracle extended
+    (ops I/M, 42 fragments): 21410 lines byte-identical x8 both
+    sides; the reserved-ZERO_ENTRY false-success quirk + the
+    cmpxchg-to-NULL erase asymmetry + the nomem-refill + the
+    TRACK_FREE mark leg pinned; 4 hand-derived host tests; xarray
+    41 tests, clippy-0, no_std clean. NEXT: M-B.18f.4b/c (the vbq
+    loop body in the payload: the INIT_WORK/work_struct shape + the
+    vmap_init per-cpu loop :5542-5551 + the boot consumer), the
+    M-B.17c payload spinlock consumer, the vmap-node shrinker
+    unit.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
