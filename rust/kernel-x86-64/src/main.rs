@@ -3908,6 +3908,171 @@ fn mb30_tlb_entries_window() {
     }
 }
 
+/// M-B.31 boundary sentinel (design §12 B-31-1 — the runtime CPUID
+/// vendor is not AuthenticAMD, `extended_cpuid_level < 0x80000004`
+/// (the brand leaves absent → the C's "%d86" leg — VM-model drift),
+/// or the derived family/model/stepping/brand drift from the golden's
+/// pinned-QEMU values — fail loud; never emitted on the golden path).
+fn panic_model_smpboot_cpu0() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: smpboot CPU0 window out of model");
+    });
+    halt_forever()
+}
+
+/// The C `isspace()` set (the trim leg of `get_model_name`).
+fn c_isspace(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
+/// `strstr(haystack, needle)` (the vendor-suppression test leg).
+fn c_strstr(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return needle.is_empty();
+    }
+    for i in 0..=haystack.len() - needle.len() {
+        if &haystack[i..i + needle.len()] == needle {
+            return true;
+        }
+    }
+    false
+}
+
+/// M-B.31: the smpboot CPU0 announce (golden L138; design
+/// docs/design/boot-mid-window-slice.md §12). `native_smp_prepare_cpus`
+/// "CPU0: " (smpboot.c:1242, pr_fmt :40) + `print_cpu_info`
+/// (common.c ~:864-890) over the RUNTIME CPUID brand (get_model_name
+/// :827-856 — same leaves, same trim) and the §11 signature decode.
+/// Position: after the M-B.26 window, before the M-B.25 SRCU pair
+/// (golden order).
+fn mb31_smpboot_cpu0() {
+    // The §11 vendor gate (self-contained; amd_cpu_dev .c_vendor "AMD"
+    // / .c_ident "AuthenticAMD").
+    let (_e0, b0, c0, d0) = cpuid_leaf(0);
+    let mut vendor_id = [0u8; 12];
+    vendor_id[0..4].copy_from_slice(&b0.to_le_bytes());
+    vendor_id[4..8].copy_from_slice(&d0.to_le_bytes());
+    vendor_id[8..12].copy_from_slice(&c0.to_le_bytes());
+    if &vendor_id != b"AuthenticAMD" {
+        panic_model_smpboot_cpu0();
+    }
+
+    // Leaf 0x1 signature: c->x86 / c->x86_model (lib/cpu.c:8-25) +
+    // c->x86_stepping (cpu_detect common.c:961, leaf bitfield).
+    let sig = cpuid_leaf(1).0;
+    let base_family = (sig >> 8) & 0xf;
+    let family = if base_family == 0xf {
+        base_family + ((sig >> 20) & 0xff)
+    } else {
+        base_family
+    };
+    let base_model = (sig >> 4) & 0xf;
+    let model = if family >= 6 {
+        base_model | (((sig >> 16) & 0xf) << 4)
+    } else {
+        base_model
+    };
+    let stepping = sig & 0xf;
+    let cpuid_level = cpuid_leaf(0).0 as i32; // cpu_detect: max std leaf
+
+    // get_model_name (common.c:827-856) — B-31-1 gate, then the three
+    // brand leaves into x86_model_id and the exact trim.
+    let e8 = cpuid_leaf(0x8000_0000).0;
+    let ext_level = if (e8 & 0xffff_0000) == 0x8000_0000 {
+        e8
+    } else {
+        0
+    };
+    if ext_level < 0x8000_0004 {
+        panic_model_smpboot_cpu0(); // the "%d86" leg = VM-model drift
+    }
+    let mut id = [0u8; 49]; // x86_model_id[64]; 48 bytes + NUL used
+    for (i, leaf) in [0x8000_0002u32, 0x8000_0003, 0x8000_0004]
+        .iter()
+        .enumerate()
+    {
+        let (a, b, c, d) = cpuid_leaf(*leaf);
+        for (j, w) in [a, b, c, d].iter().enumerate() {
+            id[i * 16 + j * 4..i * 16 + j * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+    }
+    id[48] = 0;
+    let mut p = 0usize;
+    while id[p] == b' ' {
+        p += 1;
+    }
+    let (mut q, mut s) = (0usize, 0usize);
+    while id[p] != 0 {
+        if !c_isspace(id[p]) {
+            s = q;
+        }
+        id[q] = id[p];
+        p += 1;
+        q += 1;
+    }
+    let brand_len = if id[0] == 0 { 0 } else { s + 1 }; // *(s+1)='\0'
+    let brand = &id[..brand_len];
+
+    // print_cpu_info: the vendor prefix only when the brand does NOT
+    // already contain "AMD" (strstr); else the "%d86" leg.
+    record(|co| {
+        co.bytes(b"smpboot: CPU0: "); // pr_fmt KBUILD_MODNAME + :1242
+        if brand_len > 0 {
+            if !c_strstr(brand, b"AMD") {
+                co.bytes(b"AMD "); // this_cpu->c_vendor
+            }
+            co.bytes(brand);
+        } else {
+            co.dec_width(family as u64, 0); // pr_cont("%d86", c->x86)
+            co.bytes(b"86");
+        }
+        co.bytes(b" (family: 0x"); // pr_cont(" (family: 0x%x, model: 0x%x")
+        let mut nd = 1usize;
+        let mut x = family >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(family as u64, nd);
+        co.bytes(b", model: 0x");
+        let mut nd = 1usize;
+        let mut x = model >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(model as u64, nd);
+        // pr_cont(", stepping: 0x%x)\n" | ")\n" — the stepping ||
+        // cpuid_level >= 0 guard (common.c print_cpu_info).
+        if stepping != 0 || cpuid_level >= 0 {
+            co.bytes(b", stepping: 0x");
+            let mut nd = 1usize;
+            let mut x = stepping >> 4;
+            while x != 0 {
+                nd += 1;
+                x >>= 4;
+            }
+            co.hex(stepping as u64, nd);
+        }
+        co.byte(b')');
+    });
+
+    // The boot verification pass (silent on success): the derived
+    // identity vs the golden's pinned-QEMU constants (drift = panic).
+    // NOTE (golden anatomy): the leaf brand is "QEMU Virtual CPU
+    // version 2.5+" (29 bytes, NUL-padded) — the golden line's leading
+    // "AMD " is print_cpu_info's VENDOR PREFIX (strstr(brand,"AMD")
+    // fails on the raw brand), not brand content; the payload
+    // reproduces the same composition (above).
+    if family != 0xf
+        || model != 0x6b
+        || stepping != 0x1
+        || brand != b"QEMU Virtual CPU version 2.5+"
+    {
+        panic_model_smpboot_cpu0();
+    }
+}
+
 /// M-B.27: the command-line echo + printk log-buffer window (golden
 /// L95-L96; design docs/design/boot-mid-window-slice.md §8). Position:
 /// after the per-cpu setup (L93-94 stay deferred — §8 note), before
@@ -4800,6 +4965,12 @@ fn mb5c_memory_accounting(zp: usize) {
             hash_nr_all_pages,
             zp,
         );
+
+        // --- M-B.31: the smpboot CPU0 announce (golden L138 — the
+        // runtime CPUID brand via the get_model_name mirror + the
+        // signature decode; design boot-mid-window-slice.md §12).
+        // Golden order: after the mb26 window, before the SRCU pair.
+        mb31_smpboot_cpu0();
 
         // --- M-B.25 (split): the srcu_bootup_announce pair (golden
         // L141-142; design §6). Golden order: after the M-B.26 window.

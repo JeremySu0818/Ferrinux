@@ -14,7 +14,7 @@ the payload models no timekeeping, every record prints 0.000000):
 
   [1] Both logs contain the window: the consecutive protocol messages
       AFTER the "SLUB:" line and BEFORE the "Memory:" line. The
-      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 29
+      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 30
       lines: the golden L104-L115 twelve-line mid-window PLUS the
       M-B.25 pair L116-L117 — "Console: colour ..."/"printk: console
       [ttyS0] enabled" — PLUS the M-B.29 four-line window L118-L121
@@ -22,8 +22,9 @@ the payload models no timekeeping, every record prints 0.000000):
       ..TIMER) PLUS the M-B.30 pair L124-L125 (Last level iTLB/dTLB
       entries) PLUS the M-B.26 seven-line window L131-L137
       (pid_max / SELinux / Disk quotas / Dquot-cache / Mount-cache /
-      Mountpoint-cache / nullfs) PLUS the M-B.25 SRCU pair L141-L142;
-      the remaining golden lines L122-L123/L126-L130/L138-L140/
+      Mountpoint-cache / nullfs) PLUS the M-B.31 line L138 (smpboot
+      CPU0) PLUS the M-B.25 SRCU pair L141-L142;
+      the remaining golden lines L122-L123/L126-L130/L139-L140/
       L143-L151 are
       RECORDED deferrals of later windows — see the design note). The
       golden-side lines of the sequence are LOCATED BY CONTENT ANCHORS
@@ -142,6 +143,7 @@ def main():
             (b"Mount-cache hash table entries: ", 1),
             (b"Mountpoint-cache hash table entries: ", 1),
             (b"VFS: Finished mounting rootfs on nullfs", 1),
+            (b"smpboot: CPU0: ", 1),
             (b"rcu: Hierarchical SRCU", 2),
         ]
         last_anchor = MID_WINDOW_LEN - 1

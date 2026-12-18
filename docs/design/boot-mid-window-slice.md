@@ -639,3 +639,52 @@ ARE the Rust implementation of the instruction wrapper).
 Verification pass: the derived sextet vs the golden constants
 (512/255/127 + 512/255/127/0) — drift panics (the QEMU qemu64 CPUID
 leaves are model constants of the pinned VM, like the MADT pins).
+
+## 12. M-B.31 addendum — the smpboot CPU0 announce (golden L138)
+
+Landed with this design (payload `mb31_smpboot_cpu0`, golden order:
+after the M-B.26 window (L131-137), before the M-B.25 SRCU pair
+(L141-142); inside the SLUB→Memory window — `check_rcu_window.py`
+grows one anchor, the modeled sequence 29 → 30).
+
+### L138 — "smpboot: CPU0: AMD QEMU Virtual CPU version 2.5+ (family: 0xf, model: 0x6b, stepping: 0x1)"
+
+`native_smp_prepare_cpus` (arch/x86/kernel/smpboot.c:1220) prints
+`pr_info("CPU0: ")` (:1242, pr_fmt KBUILD_MODNAME "smpboot: " :40 —
+the APIC_SYMMETRIC_IO leg, the same mode gate as L120) then
+`print_cpu_info(&cpu_data(0))` (common.c ~:864-890):
+
+- `vendor = this_cpu->c_vendor` = "AMD" (amd_cpu_dev — already
+  established by the §11 `AuthenticAMD` gate); the QEMU brand leaves
+  carry "QEMU Virtual CPU version 2.5+" (29 bytes, NUL-padded — NO
+  "AMD" — verified from the runtime leaves), so `strstr(model_id,
+  "AMD")` FAILS and the vendor prefix "AMD " is PREPENDED (the
+  golden line's leading "AMD " is print_cpu_info's composition, not
+  brand content — mirrored exactly, substring test on the RUNTIME
+  brand);
+- `c->x86_model_id`: `get_model_name` (common.c:827-856, identify_cpu
+  :2018 "Default name") — gate `extended_cpuid_level >= 0x80000004`
+  (§10 derivation), CPUID 0x80000002/3/4 × 16 bytes = 48 bytes + NUL,
+  then the exact whitespace trim (skip leading spaces; copy,
+  remembering the last non-whitespace index `s`; `*(s+1) = '\0'`) —
+  the payload re-reads the SAME leaves and applies the SAME trim
+  (no pasted brand string);
+- `pr_cont(" (family: 0x%x, model: 0x%x", c->x86, c->x86_model)` —
+  the §11 `__x86_family`/`__x86_model` decode (lib/cpu.c:8-25) =
+  0xf / 0x6b; `c->x86_stepping = sig & 0xf` (lib/cpu.c:39-42) = 0x1;
+  the `stepping || cpuid_level >= 0` guard (true here — leaf 0x0
+  present) takes the ", stepping: 0x%x)\n" leg;
+- `%x` lowercase minimal digits.
+
+Boundaries B-31-1: `extended_cpuid_level < 0x80000004` (no brand →
+the C prints "%d86" instead — VM-model drift fail loud); the vendor
+prefix leg stays FAITHFUL (runtime substring test), as do the
+whitespace-trim semantics — a brand change in a future QEMU would
+flow through unchanged.
+
+The L139 "Performance Events:" + L140 "signal: max sigframe size:"
+lines follow at golden L139-140 — RECORDED DEFERRAL: the L139 leg
+requires the PMU MSR probe with #GP recovery
+(arch/x86/events/core.c:320-352 `msr_fail` + X86_FEATURE_HYPERVISOR)
+and L140 keys on the FPU/xstate layout — both belong to the
+MSR-probe/exception-domain slice together with the L122-123 tsc pair.

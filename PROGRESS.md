@@ -3047,6 +3047,31 @@
     (CPU0 brand via CPUID 0x80000002-4 + family/model/stepping —
     runtime CPUID; Performance Events virtualization leg) emitted
     between mb26 and mb25_srcu.
+    **M-B.31 (the smpboot CPU0 announce) LANDED 2026-12-18**: golden
+    L138 emitted by mb31_smpboot_cpu0 (flag-gated, after mb26, before
+    mb25_srcu — golden order). Runtime-derived: get_model_name mirror
+    (CPUID 0x80000002-4 + the exact trim) — the pinned-QEMU brand is
+    "QEMU Virtual CPU version 2.5+" (29 bytes, NO "AMD"; the golden's
+    leading "AMD " is print_cpu_info's VENDOR PREFIX leg, strstr
+    fails on the raw brand → c_vendor "AMD " prepended — anatomy
+    proven by the runtime BRANDRAW leaf dump, see evidence README
+    debug trace) + the lib/cpu.c family/model/stepping decode →
+    0xf/0x6b/0x1 + the stepping||cpuid_level guard. First attempt
+    self-caught via its own verification pass (wrong verification
+    constant; the golden line never mismatched). B-31-1 no-brand
+    VM-drift fail loud. check_rcu_window.py +1 anchor → 30-line
+    sequence. Boot matrix x8 (image e39cc9d6) **20/20 DIFF-PASS**;
+    workspace green, clippy baseline 8. Design §12. Evidence docs/
+    evidence/mb31-smpboot-cpu0-20261218/. NEXT: **M-B.32 = golden
+    L126-L130** the mitigations+FPU slice — L126
+    cpu_print_attack_vectors (bugs.c:151-175: the 4
+    cpu_attack_vector_mitigated legs + the smt_mitigations state),
+    L127 Spectre V2 Retpolines (CONFIG_RETPOLINE + the AMD
+    select_spectre_v2 leg), L128 Spectre V1 (bugs.c:1029 state
+    table), L129 SpectreRSB RSB-filling (:2027), L130 "x86/fpu: x87
+    FPU will use FXSAVE" (xstate.c:820 + the FXSR/XSAVE CPUID decode;
+    the golden says FXSAVE — the guest leaf bits decide). L122-123
+    tsc pair + L139-140 stay deferred (MSR-probe/tsc_khz domain).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
