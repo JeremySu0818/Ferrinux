@@ -44,7 +44,7 @@ implementation in `status-map.json`; they are recorded as
 | zone/memmap totals + zone info echo (M-B.9) | mm/mm_init.c | PARTIAL MODEL | real memblock-derived numbers, no live struct-page/zone objects (buddy table is PFN-side, not shadowing struct pages) |
 | zonelist build echo (M-B.10) | mm/mm_init.c build_zonelists | PARTIAL MODEL | real order of nodes/zones from payload state; no live allocator consuming them at that point |
 | buddy allocator boot free path + runtime free (M-B.11/12) | mm/page_alloc.c | FUNCTIONAL+INTEGRATED (boot path; F.3b/F.3c/F.3d: real struct-page objects over a SPARSEMEM section-backed memmap live in payload boot — sparse walks + init walk + reserved marking + object free path OWNS the allocator seeding; the Memory: line reads the LIVE NR_FREE_PAGES/totalram counters; F.1's release performs the free_reserved_pages object legs + folds; F.3e: the count free-path model RETIRED — the object path is the sole boot-free implementation, the mobility fold re-homed to free::mobility_disabled_from_present) | real PFNs freed into the Rust free lists during payload boot; C-oracle DIFF-PASS incl. W/P semantics (buddy-free leg now the two-way C↔object triangle); F.3b/F.3c/F.3d/F.3e boot gates (docs/inventory/08) |
-| SLUB core (M-B.13b) | mm/slub.c | FUNCTIONAL (library), NOT integrated | oracle-verified alloc/free/new_slab/chew; nothing allocates through it yet |
+| SLUB core (M-B.13b/13e) | mm/slub.c | FUNCTIONAL+INTEGRATED (boot init chain; M-B.13e: kmem_cache_init REAL chain — boot kmem_cache bootstrap, 39 kmalloc caches, sheaves, banner — running over the SEEDED buddy model at the golden position; M-B.19b.1 large-kmalloc) | oracle-verified alloc/free/new_slab/chew + the 13e boot matrix; remaining: real consumers (F.4) + the single-allocator merge with the object lists |
 | xarray (M-B.21) | lib/xarray.c | FUNCTIONAL (library), NOT integrated | oracle differential |
 | vmap_area allocator (M-B.22) | mm/vmalloc.c (vmap_area core) | FUNCTIONAL (library), NOT integrated | oracle DIFF-PASS; no live vmalloc consumers |
 
@@ -59,7 +59,7 @@ sub-parts where noted). Integration obligations below are binding.
 
 | Unit (payload fn) | Window | Class | FUNCTIONAL sub-parts | Integration obligation |
 |---|---|---|---|---|
-| M-B.14 mb14_vfs_caches_early | dentry/inode/etc hash sizes | ANNOUNCE MODEL | size math mirrors mm_init early counts over real page totals | must be produced by real kmem_cache creation once SLUB integrates |
+| M-B.14 mb14_vfs_caches_early | dentry/inode hash tables | FUNCTIONAL+INTEGRATED (dentry/inode: REAL memblock_alloc HASH_EARLY reservations at the C position — the reserved list carries them into the free path (F.3b witnesses); sizing verbatim alloc_large_system_hash) | the LATER hash windows (mount-cache/PID-ehash/…) await their real consumers (F.12) |
 | M-B.16b/16c, 19b.3, 20f (pgtable-head/vmalloc-init windows) | post-Memory: vmalloc stats | PARTIAL MODEL | figures derived from the payload's LIVE vmap_area/vmap states (FUNCTIONAL libraries, see above) | become real once a real vmalloc/pagetable path maps real pages |
 | M-B.18f (percpu section check, vbq init) | percpu announce cluster | PARTIAL MODEL | percpu link-time section facts are real | real setup_per_cpu_areas |
 | M-B.24 start_kernel mid-window | scheduler/rcu/IRQ announces | ANNOUNCE MODEL | — | real sched_init/rcu_init/init_IRQ |

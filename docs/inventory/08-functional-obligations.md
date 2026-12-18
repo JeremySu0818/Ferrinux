@@ -27,9 +27,10 @@ the 2026-12-19 policy these are UNIMPLEMENTED functionality).
 | M-B.8 reservation flows | F+integrated | probe-verified + oracle | — |
 | M-B.9/10 zone totals + zonelist echo | P | memblock-derived numbers, real ordering | real struct page/zone objects + a live allocator consuming zones (F.3) |
 | M-B.11/12 buddy boot free + runtime alloc/free core (rust/mm/page_alloc) | F+integrated (model state) | real PFN free-list transitions, pcp path, conservation gates, oracle corpus | F.3a OBJECT core LANDED (struct-page/intrusive-list mirror, oracle triangle — this file's F.3 entry); remaining: payload wiring (F.3b/F.3d) + ALL future consumers; initrd pages enter buddy via the real free path (F.1) |
-| M-B.13b SLUB (rust/mm/slub) | F (library, unintegrated) | oracle-verified alloc/free/new_slab | integration: real kmem_caches serving real consumers (F.4) |
+| M-B.13b/13e SLUB (rust/mm/slub) | F+integrated (boot init chain — mb13e runs the REAL kmem_cache_init over the seeded buddy at the golden position; consumer-less) | oracle-verified alloc/free/new_slab + the 13e boot matrix | real consumers serving through the caches (F.4) |
 | M-B.21 xarray / M-B.22 vmap_area libs | F (library, unintegrated) | oracle differential | integration when consumers land |
-| M-B.14/16b/16c/19b.3/20f cache+pgtable windows | A | size math over real page totals | real kmem_cache creation + real table allocation (F.4); hash-table lines are LATER consumers (F.12 inet tables) |
+| M-B.14 cache windows (dentry/inode) | F+integrated | REAL memblock_alloc HASH_EARLY at the C position + verbatim sizing | later hash consumers (F.12 inet tables) |
+| M-B.16b/16c/19b.3/20f pgtable windows | A | size math over real page totals | real table allocation with their subsystems (F.6+/F.9) |
 | M-B.18f percpu announce | P | link-time section facts | real setup_per_cpu_areas |
 | M-B.24 sched/rcu/IRQ announces | A | — | sched_init/rcu_init/IRQ subsystem (F.6/F.7) |
 | M-B.25 console pair + serial | A (early-serial F since M-B.3) | real 16550 early output | real console/register_console + tty core (F.9) |
