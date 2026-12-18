@@ -4241,6 +4241,377 @@ fn mb32_mitigations_fpu_window(zp: usize) {
     }
 }
 
+/// M-B.33 boundary sentinel (design §14 B-33-1 — the legacy RSDP walk
+/// cannot establish the pinned topology (EBDA + 0xE0000-window RSDP
+/// missing/checksum-invalid, RSDT/XSDT or MADT missing or malformed,
+/// no LAPIC entries, disabled/hot-pluggable or x2apic processor
+/// entries, non-identity APIC enumeration, > NR_CPUS(64) CPUs, an
+/// SRAT with more than one proximity domain or missing cpu
+/// affinities); or a `nr_cpus=`/`maxcpus=`/`possible_cpus=`/`nosmp`
+/// boot token rewrote the topology state machine; or the composed
+/// state drifted from the pinned VM. All OUT OF MODEL; never emitted
+/// on the golden path).
+fn panic_model_smpbringup() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: smpbringup window out of model");
+    });
+    halt_forever()
+}
+
+/// ACPI checksum (acpi_ut_checksum, drivers/acpi/acpica/utcksum.c): the
+/// 8-bit sum over `len` bytes must be 0 for a valid table.
+fn acpi_checksum(addr: usize, len: usize) -> u8 {
+    let mut sum = 0u8;
+    for i in 0..len {
+        sum = sum.wrapping_add(unsafe { rd8(addr + i) });
+    }
+    sum
+}
+
+/// The tbxfroot.c RSDP scan over one window (step ACPI_RSDP_SCAN_STEP
+/// = 16, signature "RSD PTR ", acpi_tb_validate_rsdp: the 20-byte v1
+/// checksum + the 36-byte extended checksum when revision >= 2;
+/// acconfig.h:150-173). Returns the physical address, 0 on miss.
+fn scan_rsdp(base: usize, len: usize) -> usize {
+    let mut off = 0usize;
+    while off + 36 <= len {
+        let a = base + off;
+        let mut sig = [0u8; 8];
+        for (k, slot) in sig.iter_mut().enumerate() {
+            *slot = unsafe { rd8(a + k) };
+        }
+        if sig == *b"RSD PTR "
+            && acpi_checksum(a, 20) == 0
+            && (unsafe { rd8(a + 15) } < 2 || acpi_checksum(a, 36) == 0)
+        {
+            return a;
+        }
+        off += 16;
+    }
+    0
+}
+
+/// include/linux/math.h num_digits (decimal digits of a non-negative
+/// value; 0 prints as one digit).
+fn num_digits(mut n: u64) -> usize {
+    let mut d = 1;
+    while {
+        n /= 10;
+        n != 0
+    } {
+        d += 1;
+    }
+    d
+}
+
+/// kernel/.../math.h __order_base_2: n > 1 ? fls(n-1) : 0.
+fn order_base_2(n: usize) -> usize {
+    if n > 1 {
+        u64::BITS as usize - ((n - 1) as u64).leading_zeros() as usize
+    } else {
+        0
+    }
+}
+
+/// kernel.h DIV_ROUND_UP.
+fn div_round_up(x: usize, d: usize) -> usize {
+    x.div_ceil(d)
+}
+
+const SPACES: &[u8; 16] = b"                ";
+
+fn pad(co: &mut ConsoleOut, n: usize) {
+    co.bytes(&SPACES[..n]);
+}
+
+/// M-B.33: the smpbringup window (golden L143, L144-L146, L150;
+/// design docs/design/boot-mid-window-slice.md §14). Mirrors
+/// tmigr_init (kernel/time/timer_migration.c:2110-2177, the
+/// cpulvl/nodelvl estimate), smp_init (kernel/smp.c:1116-1132 —
+/// "Bringing up secondary CPUs ..." + "Brought up %d node%s, %d
+/// CPU%s" with str_plural) and the announce_cpu() leg of the
+/// secondary bringup (arch/x86/kernel/smpboot.c:954-990 — "x86:
+/// Booting SMP configuration:", ".... node %*s#%d, CPUs:  ", the
+/// width+1 BSP padding, "%*s#%d" per secondary). TOPOLOGY INPUTS ARE
+/// RUNTIME: the legacy RSDP walk (acpi_find_root_pointer,
+/// drivers/acpi/acpica/tbxfroot.c — EBDA segment ptr @0x40E <<4 then
+/// [0xE0000, 0x100000), step 16), the RSDT/XSDT entries, the MADT
+/// LAPIC enumeration (acpi_parse_lapic + acpi_is_processor_usable,
+/// arch/x86/kernel/acpi/boot.c:229-288) and the optional SRAT
+/// (drivers/acpi/numa/srat.c single-domain pin). Deferred legs
+/// (boundary B-33-2, the calibration/tsc domain): the
+/// calibrate_delay_direct() drop lines + "Total of %d processors
+/// activated (%lu.%02lu BogoMIPS)" (smpboot.c) — the four goldens
+/// themselves disagree (38112.37/31446.54/34505.41/32165.96).
+/// Position: after the mb25 SRCU pair, before "Memory:" (golden +
+/// real order: tmigr_init is an early_initcall before smp_init; the
+/// announce lines ride the bringup inside smp_init).
+fn mb33_smpbringup_window(zp: usize) {
+    // B-33-1a: the topology state-machine boot gates (the mb27/mb29/
+    // mb32 token-scan pattern; nr_cpus=/maxcpus= rewrite setup_max_
+    // cpus, possible_cpus= the possible map, nosmp forces UP).
+    let clp = unsafe {
+        rd32(zp + ZP_CMD_LINE_PTR) as u64
+            | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+    };
+    let mut clbuf = [0u8; COMMAND_LINE_SIZE];
+    let mut clen = 0usize;
+    if clp != 0 {
+        while clen < COMMAND_LINE_SIZE {
+            let c = unsafe { rd8(clp as usize + clen) };
+            if c == 0 {
+                break;
+            }
+            clbuf[clen] = c;
+            clen += 1;
+        }
+    }
+    let cmdline = &clbuf[..clen];
+    const GATE_TOKENS: [&[u8]; 4] =
+        [b"nr_cpus", b"maxcpus", b"possible_cpus", b"nosmp"];
+    for tok in GATE_TOKENS {
+        let mut i = 0;
+        while i + tok.len() <= cmdline.len() {
+            let at_token_start = i == 0 || cmdline[i - 1] == b' ';
+            if at_token_start && &cmdline[i..i + tok.len()] == tok {
+                panic_model_smpbringup();
+            }
+            i += 1;
+        }
+    }
+
+    // --- The RSDP (acpi_find_root_pointer mirror; legacy BIOS boot:
+    // no acpi_rsdp= (KEXEC-gated anyway), no EFI system table).
+    let mut rsdp = 0usize;
+    let ebda = (unsafe { rd16(0x40E) } as usize) << 4; // ACPI_EBDA_PTR_LOCATION
+    if ebda > 0x400 && ebda < 0xA0000 {
+        // ACPI_EBDA_WINDOW_SIZE = 1024, clamped at 0xA0000.
+        rsdp = scan_rsdp(ebda, core::cmp::min(1024, 0xA0000 - ebda));
+    }
+    if rsdp == 0 {
+        // ACPI_HI_RSDP_WINDOW_BASE/SIZE (acconfig.h:153-154).
+        rsdp = scan_rsdp(0xE0000, 0x20000);
+    }
+    if rsdp == 0 {
+        panic_model_smpbringup();
+    }
+
+    // --- The root table: revision >= 2 → XSDT (64-bit entries) else
+    // RSDT (acpi_table_rsdp layout, actbl.h; the checksum of a table
+    // over its header.length — acpi_tb_verify_checksum).
+    let rev = unsafe { rd8(rsdp + 15) };
+    let rsdt = unsafe { rd32(rsdp + 16) } as usize;
+    let xsdt = unsafe { rd64(rsdp + 24) } as usize;
+    let wide = rev >= 2 && xsdt != 0;
+    let root = if wide { xsdt } else { rsdt };
+    if root == 0 {
+        panic_model_smpbringup();
+    }
+    let rlen = unsafe { rd32(root + 4) } as usize;
+    if rlen < 36 || acpi_checksum(root, rlen) != 0 {
+        panic_model_smpbringup();
+    }
+
+    // --- Locate the MADT (required) + the SRAT (optional).
+    let mut madt = 0usize;
+    let mut srat = 0usize;
+    let step = if wide { 8 } else { 4 };
+    let mut e = root + 36;
+    while e + step <= root + rlen {
+        let tp = if wide {
+            (unsafe { rd64(e) }) as usize
+        } else {
+            (unsafe { rd32(e) }) as usize
+        };
+        if tp != 0 {
+            let mut sig = [0u8; 4];
+            for (k, slot) in sig.iter_mut().enumerate() {
+                *slot = unsafe { rd8(tp + k) };
+            }
+            if sig == *b"APIC" {
+                madt = tp;
+            } else if sig == *b"SRAT" {
+                srat = tp;
+            }
+        }
+        e += step;
+    }
+    if madt == 0 {
+        panic_model_smpbringup();
+    }
+
+    // --- The MADT processor enumeration (struct acpi_table_madt:
+    // header 36 + address u32 + flags u32 → entries at 44;
+    // acpi_madt_local_apic: type, length, id @+2? NO — processor_id
+    // @+2, apic id @+3, flags u32 @+4, length 8; the id==0xff skip +
+    // acpi_is_processor_usable + the enabled registration,
+    // boot.c:236-288). The pinned QEMU MADT enumerates identity
+    // (cpu k ↔ apic id k, BSP = entry 0 = cpu0 — the kernel's
+    // topology_register_apic assigns cpu ids in registration order
+    // with the BSP first).
+    let mlen = unsafe { rd32(madt + 4) } as usize;
+    if mlen < 44 || acpi_checksum(madt, mlen) != 0 {
+        panic_model_smpbringup();
+    }
+    let mut ncpus = 0usize;
+    let mut e = madt + 44;
+    while e + 2 <= madt + mlen {
+        let t = unsafe { rd8(e) };
+        let l = unsafe { rd8(e + 1) } as usize;
+        if l < 2 || e + l > madt + mlen {
+            panic_model_smpbringup(); // BAD_MADT_ENTRY
+        }
+        if t == 0 && l >= 8 {
+            // ACPI_MADT_TYPE_LOCAL_APIC
+            let apic = unsafe { rd8(e + 3) };
+            let flags = unsafe { rd32(e + 4) };
+            if apic != 0xff {
+                // BAD_APICID skip (boot.c:269-271).
+                if flags & 1 == 0 {
+                    // Disabled/hot-pluggable LAPIC entry: shifts
+                    // possible vs online (acpi_is_processor_usable's
+                    // guest leg) — OUT OF MODEL at this pin.
+                    panic_model_smpbringup();
+                }
+                if ncpus >= 64 || apic as usize != ncpus {
+                    // NR_CPUS pin + the identity-enumeration pin.
+                    panic_model_smpbringup();
+                }
+                ncpus += 1;
+            }
+        } else if t == 9 || t == 10 {
+            // ACPI_MADT_TYPE_LOCAL_X2APIC(_NMI): the x2apic parse leg
+            // (boot.c:246-290) — OUT OF MODEL at this pin.
+            panic_model_smpbringup();
+        }
+        e += l;
+    }
+    if ncpus == 0 {
+        panic_model_smpbringup(); // has_lapic_cpus = false → !ACPI path
+    }
+
+    // --- The SRAT single-domain pin (drivers/acpi/numa/srat.c: the
+    // cpu/memory affinity proximity domains build numa_nodes_parsed;
+    // no SRAT → the single default node). struct acpi_table_srat:
+    // header 36 + table_revision u32 + reserved u64 → entries at 48;
+    // proximity domain at entry offset +2 for types 0/1.
+    if srat != 0 {
+        let slen = unsafe { rd32(srat + 4) } as usize;
+        if slen < 48 || acpi_checksum(srat, slen) != 0 {
+            panic_model_smpbringup();
+        }
+        let mut domains = 0u32;
+        let mut cpu_aff = 0usize;
+        let mut e = srat + 48;
+        while e + 2 <= srat + slen {
+            let t = unsafe { rd8(e) };
+            let l = unsafe { rd8(e + 1) } as usize;
+            if l < 2 || e + l > srat + slen {
+                panic_model_smpbringup();
+            }
+            if t == 2 {
+                panic_model_smpbringup(); // x2apic affinity leg
+            }
+            if (t == 0 || t == 1) && l >= 6 {
+                let dom = unsafe { rd32(e + 2) };
+                if dom >= 32 {
+                    panic_model_smpbringup(); // domain window overflow
+                }
+                domains |= 1 << dom;
+                if t == 0 {
+                    cpu_aff += 1;
+                }
+            }
+            e += l;
+        }
+        // exactly one proximity domain (domain 0), one cpu affinity per
+        // enumerated LAPIC — else the multi-node derivation is out of
+        // model (B-33-1).
+        if domains != 1 || cpu_aff != ncpus {
+            panic_model_smpbringup();
+        }
+    }
+    let nnodes = 1usize; // the pinned single-node VM (SRAT: gated above)
+
+    // --- L143: tmigr_init (timer_migration.c:2110-2162). ncpus ==
+    // num_possible_cpus() here (no hotplug slots: possible == present
+    // == online at this pin); the UP leg prints nothing (:2121-2122).
+    if ncpus != 1 {
+        const TMIGR_CHILDREN_PER_GROUP: usize = 8; // timer_migration.h:6
+        let shift = TMIGR_CHILDREN_PER_GROUP.ilog2() as usize; // ilog2(8) = 3
+        let cpus_per_node = div_round_up(ncpus, nnodes);
+        let cpulvl = div_round_up(order_base_2(cpus_per_node), shift);
+        let nodelvl = div_round_up(order_base_2(nnodes), shift);
+        record(|co| {
+            co.bytes(b"Timer migration: ");
+            co.dec_width((cpulvl + nodelvl) as u64, 0);
+            co.bytes(b" hierarchy levels; ");
+            co.dec_width(TMIGR_CHILDREN_PER_GROUP as u64, 0);
+            co.bytes(b" children per group; ");
+            co.dec_width(cpulvl as u64, 0);
+            co.bytes(b" crossnode level");
+        });
+    }
+
+    // --- L144: smp_init (kernel/smp.c:1123; pr_fmt KBUILD_MODNAME
+    // ": " = "smp: ").
+    record(|co| {
+        co.bytes(b"smp: Bringing up secondary CPUs ...");
+    });
+
+    // --- L145/L146: announce_cpu (smpboot.c:954-990) during
+    // bringup_nonboot_cpus (ascending secondary cpu ids; the BSP is
+    // never announced — its column is the width+1 padding;
+    // width = num_digits(num_possible_cpus()) + 1, node_width =
+    // num_digits(num_possible_nodes()) + 1 — the single node prints
+    // with the first secondary, all padding legs composed).
+    record(|co| {
+        co.bytes(b"smpboot: x86: Booting SMP configuration:");
+    });
+    if ncpus > 1 {
+        let width = num_digits(ncpus as u64) + 1;
+        let node_width = num_digits(nnodes as u64) + 1;
+        record(|co| {
+            co.bytes(b".... node ");
+            pad(co, node_width - num_digits(0)); // %*s before "#0"
+            co.bytes(b"#0");
+            co.bytes(b", CPUs:  ");
+            pad(co, width + 1); // the BSP padding leg
+            for cpu in 1..ncpus {
+                pad(co, width - num_digits(cpu as u64)); // %*s#%d
+                co.bytes(b"#");
+                co.dec_width(cpu as u64, 0);
+            }
+        });
+    }
+
+    // --- L150: smp_init's completion (kernel/smp.c:1129-1131,
+    // num_online_nodes()/num_online_cpus() = the full set at this
+    // pin; str_plural(n) = "s" for n > 1).
+    record(|co| {
+        co.bytes(b"smp: Brought up ");
+        co.dec_width(nnodes as u64, 0);
+        co.bytes(b" node");
+        if nnodes > 1 {
+            co.bytes(b"s");
+        }
+        co.bytes(b", ");
+        co.dec_width(ncpus as u64, 0);
+        co.bytes(b" CPU");
+        if ncpus > 1 {
+            co.bytes(b"s");
+        }
+    });
+
+    // Boot verification pass (silent on success): the composed state
+    // vs the pinned-VM golden (§14 — 4 identity-enumerated CPUs, 1
+    // node; drift = the walk or the VM moved: fail loud). The
+    // deferred calibration legs (B-33-2) are NOT verified nor emitted.
+    if ncpus != 4 || nnodes != 1 {
+        panic_model_smpbringup();
+    }
+}
+
 /// M-B.27: the command-line echo + printk log-buffer window (golden
 /// L95-L96; design docs/design/boot-mid-window-slice.md §8). Position:
 /// after the per-cpu setup (L93-94 stay deferred — §8 note), before
@@ -5150,6 +5521,14 @@ fn mb5c_memory_accounting(zp: usize) {
         // --- M-B.25 (split): the srcu_bootup_announce pair (golden
         // L141-142; design §6). Golden order: after the M-B.26 window.
         mb25_srcu_announce();
+
+        // --- M-B.33: the smpbringup window (golden L143, L144-146,
+        // L150 — tmigr_init + smp_init + announce_cpu over the
+        // RUNTIME-enumerated ACPI topology; design
+        // boot-mid-window-slice.md §14). Golden order: after the SRCU
+        // pair, before "Memory:" (the L147-149 calibrate drops + L151
+        // BogoMIPS legs are the B-33-2 deferred calibration domain).
+        mb33_smpbringup_window(zp);
 
         // --- M-B.12d: the flag-boot runtime-free-path exercise
         // (design §3.11.2 d-d): the Q/W sequence over the seeded

@@ -774,3 +774,95 @@ the RUNTIME CPUID leaf-7 EDX bit 27 only; the pinned TCG VM's
 ARCH_CAP contribution is proven ZERO by the golden itself (an
 enhanced-IBRS CPU would print the EIBRS string instead) — the
 verification pass fails loud if the composed decision drifts.
+
+## 14. M-B.33 addendum — the smpbringup window (golden L143, L144-L146, L150)
+
+Landed with this design (payload `mb33_smpbringup_window(zp)`, golden
+order: after the M-B.25 SRCU pair L141-L142, before "Memory:" L152;
+`check_rcu_window.py` grows five anchors, the modeled sequence
+35 → 40). Real order: `tmigr_init` (early_initcall,
+kernel/time/timer_migration.c:2110) < `smp_init` (init/main.c;
+kernel/smp.c:1116 — "Bringing up secondary CPUs ..." then
+`bringup_nonboot_cpus` (the announce_cpu legs) then "Brought up ...").
+
+### Topology inputs — RUNTIME-ENUMERATED (no pinned cpu count)
+
+* **RSDP** (acpi_find_root_pointer, drivers/acpi/acpica/tbxfroot.c):
+  EBDA segment `*(u16*)0x40E << 4` (ACPI_EBDA_PTR_LOCATION,
+  acconfig.h:150), window MIN(1024, 0xA0000-pa) when pa in
+  (0x400, 0xA0000), then the HI window [0xE0000, 0x20000 bytes);
+  step 16; validate "RSD PTR " + the 20-byte checksum + (rev >= 2 →
+  36-byte extended checksum) (acpi_tb_validate_rsdp).
+* **Root table**: rev >= 2 && xsdt != 0 → XSDT (u64 entries @rsdp+24)
+  else RSDT (u32 @rsdp+16); header.length + full checksum; entries
+  from +36 → locate "APIC" (required) + "SRAT" (optional).
+* **MADT** (struct acpi_table_madt, actbl2.h:1258 — entries start at
+  44): the type-0 LAPIC entries (acpi_madt_local_apic: apic id +3,
+  flags +4) minus the id==0xff skip, with the ENABLED bit required —
+  DISABLED-but-usable entries (acpi_is_processor_usable's guest leg,
+  boot.c:229-244: !X86_HYPER_NATIVE makes Enabled=0 entries POSSIBLE
+  for QEMU hotplug) or x2apic (type 9) entries are B-33-1 drift;
+  identity enumeration pinned (cpu k ↔ apic id k: the kernel's
+  topology_register_apic assigns cpu ids in registration order with
+  the BSP first — the QEMU MADT is identity).
+* **SRAT** (if present; struct acpi_table_srat, actbl3.h:183 —
+  entries at 48): the type-0/1 proximity domains (offset +2); EXACTLY
+  one domain (domain 0) and one cpu affinity per LAPIC required
+  (multi-node = B-33-1 drift; the domain bitmask caps at 32).
+* No cpu-count constant is pinned: `ncpus` is the MADT count at every
+  arithmetic site (tmigr levels, announce widths, the CPU%s counts).
+
+### L143 — "Timer migration: 1 hierarchy levels; 8 children per group; 1 crossnode level"
+
+`tmigr_init` (:2110-2162): the UP leg prints nothing; else
+`cpulvl = DIV_ROUND_UP(order_base_2(DIV_ROUND_UP(ncpus, nnodes)),
+ilog2(TMIGR_CHILDREN_PER_GROUP=8)=3)`,
+`nodelvl = DIV_ROUND_UP(order_base_2(nnodes), 3)`, levels =
+cpulvl+nodelvl, crossnode = cpulvl. At the pin (4 cpus, 1 node):
+ob2(4)=2 → cpulvl=1; ob2(1)=0 → nodelvl=0 ✓. TMIGR_CHILDREN_PER_GROUP
+(kernel/time/timer_migration.h:6) is a build constant (like
+NR_CPUS), not a topology input.
+
+### L144 + L150 — "smp: Bringing up secondary CPUs ..." / "smp: Brought up 1 node, 4 CPUs"
+
+smp_init (kernel/smp.c:1123 + :1129-1131, pr_fmt KBUILD_MODNAME
+"smp: "): the completion prints num_online_nodes()/num_online_cpus()
+with str_plural (string choices.h: "s" iff > 1); at this pin
+possible == present == online (no hotplug slots — enforced by the
+B-33-1 disabled-entry gate).
+
+### L145 + L146 — "smpboot: x86: Booting SMP configuration:" / ".... node  #0, CPUs:      #1 #2 #3"
+
+NOT print_smp_config — `announce_cpu` (arch/x86/kernel/smpboot.c:954,
+the system_state < SYSTEM_RUNNING branch; call :1039 in the per-cpu
+bringup): first secondary prints "x86: Booting SMP configuration:"
+(smpboot.c pr_fmt); then `printk(KERN_INFO ".... node %*s#%d, CPUs:  ",
+node_width - num_digits(node), " ", node)` with node_width =
+num_digits(num_possible_nodes())+1 = 2 → ONE pad space ("node  #0");
+then the BSP leg prints only the `%*s` padding `width + 1` (3 spaces,
+width = num_digits(num_possible_cpus())+1 = 2); each secondary
+`pr_cont("%*s#%d", width - num_digits(cpu), " ", cpu)` in ASCENDING
+cpu id (bringup_nonboot_cpus) → ", CPUs:  " + 3 + " #1" + " #2" +
+" #3" = the golden's six spaces before "#1" ✓ byte-composed.
+
+### Boundary B-33-1 (fail loud): the RSDP walk or the state machine
+
+The walk failures (no RSDP/checksum, no MADT, BAD_MADT_ENTRY,
+disabled/x2apic LAPIC entries, non-identity APIC enumeration,
+ncpus > NR_CPUS(64), multi-domain or incomplete SRAT) + the
+`nr_cpus=`/`maxcpus=`/`possible_cpus=`/`nosmp` cmdline tokens (they
+rewrite setup_max_cpus/possible/online — the count legs above) + the
+boot verification pass (ncpus == 4, the pinned VM). Never emitted on
+the golden path.
+
+### Boundary B-33-2 (documented deferral): the calibration domain
+
+The L147-L149 `calibrate_delay_direct() dropping ... bogoMips
+estimate` lines (init/calibrate.c — per-possible-CPU delayed-calib
+estimates, count AND values run-variant) + L151 "smpboot: Total of
+%d processors activated (%lu.%02lu BogoMIPS)" (smpboot.c
+`smp_cpus_done` — the sum of per-cpu loops_per_jiffy). The FOUR
+GOLDENS THEMSELVES DISAGREE (38112.37 / 31446.54 / 34505.41 /
+32165.96; drop-line count 2-3 with different estimates) → the same
+host-timing/tsc_khz domain as the deferred L122-L123 + L139-L140.
+Not emitted; not verified; no hardcoding.

@@ -3109,6 +3109,46 @@
     documented deferral like L122-123; L147-L148 calibrate_delay_
     direct drop lines same deferral domain. Derive the split from
     baseline source; start with the four deterministic lines.
+    **M-B.33 (the smpbringup window) LANDED 2026-12-18**: golden
+    L143/L144-L146/L150 emitted by mb33_smpbringup_window
+    (flag-gated, after mb25_srcu, before Memory — golden order).
+    FIRST RUNTIME-ENUMERATED-TOPOLOGY window: legacy RSDP walk
+    (tbxfroot mirror: EBDA *(u16*)0x40E<<4 + [0xE0000,0x20000), step
+    16, 20/36-byte checksums) → XSDT → MADT LAPIC enumeration
+    (acpi_parse_lapic legs; 4 CPUs identity-pinned; SRAT
+    single-domain pin → 1 node). L143 tmigr_init arithmetic
+    (cpulvl=DIV_ROUND_UP(order_base_2(4),3)=1, nodelvl=0); L144/L150
+    smp_init prints + str_plural; L145/L146 the announce_cpu leg
+    (node_width/width padding legs compose the six spaces before #1
+    byte-exactly — NOT print_smp_config). B-33-1 fail-loud: walk
+    failures, disabled/x2apic entries, non-identity APICs, multi-node
+    SRAT, nr_cpus=/maxcpus=/possible_cpus=/nosmp tokens,
+    verification pass 4/1. B-33-2 documented: the calibrate drops
+    L147-L149 + BogoMIPS L151 — goldens DISAGREE among themselves
+    (38112.37/31446.54/34505.41/32165.96) → shared calibration/
+    timing-deferral domain. check_rcu_window.py +5 anchors → 40-line
+    sequence. Boot matrix x8 (image d039c651) **20/20 DIFF-PASS**;
+    workspace green (73), clippy baseline 8. Design §14. Evidence
+    docs/evidence/mb33-smpbringup-20261218/. NEXT: **M-B.34 = the
+    post-Memory slice golden L153+** — L153 "devtmpfs: initialized"
+    (fs/devtmpfs.c — deterministic), L154 posixtimers hash table
+    entries (posix-cpu-timers.c: hash table sizing — derive from
+    nr_cpu_ids: 2048/order 3/32768 linear), L155 futex hash table
+    entries (kernel/futex/core.c futex_hashsize: 1024/65536 bytes on
+    1 NUMA nodes/64 KiB linear — derive from nr_cpu_ids + nodes),
+    L156 PM: RTC time (wall-clock → NONDETERMINISTIC, deferral),
+    L157 NET: Registered PF_NETLINK/PF_ROUTE (net/ core family
+    registration order), L158-159 audit (audit=0 default:
+    "initializing netlink subsys (disabled)" + the state=initialized
+    line carries a wall-clock timestamp → split: L158 deterministic,
+    L159 deferred or emitted WITHOUT timestamp? line anatomy: the
+    audit timestamp is the record's own stamp field… verify which
+    field carries it). Check golden-stability across the four goldens
+    FIRST for every candidate, derive from baseline source (kernel/
+    posix-cpu-timers.c posix_cpu_timers_init, kernel/futex/core.c
+    futex_init, net/socket.c net_hotinit/protocol registration,
+    kernel/audit.c audit_init), split deterministic vs host-variant,
+    then implement.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

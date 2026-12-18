@@ -14,7 +14,7 @@ the payload models no timekeeping, every record prints 0.000000):
 
   [1] Both logs contain the window: the consecutive protocol messages
       AFTER the "SLUB:" line and BEFORE the "Memory:" line. The
-      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 35
+      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 40
       lines: the golden L104-L115 twelve-line mid-window PLUS the
       M-B.25 pair L116-L117 — "Console: colour ..."/"printk: console
       [ttyS0] enabled" — PLUS the M-B.29 four-line window L118-L121
@@ -26,9 +26,13 @@ the payload models no timekeeping, every record prints 0.000000):
       seven-line window L131-L137
       (pid_max / SELinux / Disk quotas / Dquot-cache / Mount-cache /
       Mountpoint-cache / nullfs) PLUS the M-B.31 line L138 (smpboot
-      CPU0) PLUS the M-B.25 SRCU pair L141-L142;
-      the remaining golden lines L122-L123/L139-L140/
-      L143-L151 are
+      CPU0) PLUS the M-B.25 SRCU pair L141-L142 PLUS the M-B.33
+      five-line smpbringup window L143/L144-L146/L150 (Timer
+      migration / smp Bringing up / smpboot Booting SMP configuration
+      / .... node / smp Brought up);
+      the remaining golden lines L122-L123/L139-L140 plus the
+      calibrate_delay_direct drops + the "Total of ... BogoMIPS"
+      line of the L143-L151 block are
       RECORDED deferrals of later windows — see the design note). The
       golden-side lines of the sequence are LOCATED BY CONTENT ANCHORS
       inside the golden window (first 12 after SLUB; then the unique
@@ -153,6 +157,11 @@ def main():
             (b"VFS: Finished mounting rootfs on nullfs", 1),
             (b"smpboot: CPU0: ", 1),
             (b"rcu: Hierarchical SRCU", 2),
+            (b"Timer migration: ", 1),
+            (b"smp: Bringing up secondary CPUs", 1),
+            (b"smpboot: x86: Booting SMP configuration:", 1),
+            (b".... node", 1),
+            (b"smp: Brought up", 1),
         ]
         last_anchor = MID_WINDOW_LEN - 1
         seq = list(mid)
