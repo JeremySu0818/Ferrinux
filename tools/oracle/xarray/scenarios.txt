@@ -14,7 +14,7 @@
 #                           + extract + invoke; ret = invoked count)
 #   L <idx>                 xa_load(idx)
 # The dump after every op is defined in oracle_main.c (byte-identical
-# emitter on the Rust side: lib/xarray/tests/oracle_dump.rs).
+# emitter on the Rust side: rust/lib/xarray/tests/oracle_dump.rs).
 
 # scenario root-direct
 N 4

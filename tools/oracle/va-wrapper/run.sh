@@ -53,7 +53,7 @@ echo "== run oracle =="
 
 echo "== run Rust side =="
 (
-  cd "$HERE/../../.."
+  cd "$HERE/../../../rust"
   FERRINUX_VA_DUMP="$OUT/rust-dump.txt" \
     cargo test -q -p vmalloc --test va_oracle_dump 2>&1 |
       grep -E "^running|^test |test result"

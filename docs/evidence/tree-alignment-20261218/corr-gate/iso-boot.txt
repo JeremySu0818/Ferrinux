@@ -1,0 +1,4 @@
+[run_kernel] kernel:    /tmp/opencode/wt-corr/dist/ferrinux-mb1-x86_64.bin
+[run_kernel] initramfs: /home/jeremy/ferrinux-ref/initramfs-test.cpio.gz
+[run_kernel] log:       /home/jeremy/ferrinux-ref/qemu-logs/isocorr-reg2048-20261218T111514Z.log
+[run_kernel] VERDICT: AMBIGUOUS (qemu exit 99 without completion marker)

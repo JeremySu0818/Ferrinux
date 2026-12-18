@@ -396,7 +396,7 @@ Second-level directory breakdown for the major subsystem trees.
 | `kernel/module` | 19 | 8,044 |
 | `kernel/power` | 21 | 12,725 |
 | `kernel/printk` | 14 | 11,301 |
-| `kernel/rcu` | 21 | 26,324 |
+| `rust/kernel/rcu` | 21 | 26,324 |
 | `kernel/sched` | 54 | 78,083 |
 | `kernel/time` | 45 | 28,576 |
 | `kernel/trace` | 176 | 110,645 |

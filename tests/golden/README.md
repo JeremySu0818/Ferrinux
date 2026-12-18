@@ -52,7 +52,7 @@ then copy log+meta here (and record the new conditions).
   `e6557b3be846c31c5b2c9ff70d99477afe75ed60563d13c73b40d15e5c74d641`,
   record `dist/build-record-mb5a.json`) under the **golden's exact
   conditions**; verdict RAN-TO-END. The payload now runs the real e820
-  sanitize pipeline (arch/x86/kernel/e820: append + fallback + update_table mirror)
+  sanitize pipeline (rust/arch/x86/kernel/e820: append + fallback + update_table mirror)
   before printing the RAM map, with the baseline's `who` label as line
   prefix. M-B.3 strict DIFF-PASS maintained (sanitized == raw on QEMU's
   clean map, as predicted). Reports:
@@ -74,7 +74,7 @@ then copy log+meta here (and record the new conditions).
   `66ae10f2105b00f869bd3e219b2fe1d9d5f8efb4026c99bb67949d8fdb329722`,
   record `dist/build-record-mb5b.json`) under the **golden's exact
   conditions**; verdict RAN-TO-END. The payload now runs the real
-  `sanitize_boot_params` rebuild (arch/x86/kernel/bootparam; the M-B.2 fail-loud
+  `sanitize_boot_params` rebuild (rust/arch/x86/kernel/bootparam; the M-B.2 fail-loud
   sentinel check retired — tracked deviation #1 resolved) before the
   protocol output; no-op on QEMU's spec-compliant zeropage (sentinel
   == 0), protocol parity maintained. Report:

@@ -6,16 +6,16 @@
       "baseline_files": 18683,
       "baseline_lines": 4864074,
       "impl_paths": [
-        "arch/x86/boot/",
-        "arch/x86/kernel/kernel-x86-64/",
+        "rust/arch/x86/boot/",
+        "rust/arch/x86/kernel/kernel-x86-64/",
         "tools/xtask/",
-        "lib/decompress/",
-        "arch/x86/kernel/e820/",
+        "rust/lib/decompress/",
+        "rust/arch/x86/kernel/e820/",
         "tools/oracle/e820/",
-        "arch/x86/kernel/bootparam/",
+        "rust/arch/x86/kernel/bootparam/",
         "tools/oracle/bootparam/",
-        "mm/memblock/",
-        "arch/x86/boot/compressed/",
+        "rust/mm/memblock/",
+        "rust/arch/x86/boot/compressed/",
         "tools/oracle/initrd-relocate/"
       ],
       "evidence": [
@@ -167,14 +167,14 @@
       "baseline_files": 206,
       "baseline_lines": 233164,
       "impl_paths": [
-        "mm/memblock/",
-        "mm/page_alloc/",
-        "mm/slub/",
-        "mm/vmalloc/",
-        "mm/percpu/",
-        "lib/rbtree/",
+        "rust/mm/memblock/",
+        "rust/mm/page_alloc/",
+        "rust/mm/slub/",
+        "rust/mm/vmalloc/",
+        "rust/mm/percpu/",
+        "rust/lib/rbtree/",
         "tools/oracle/va-alloc/",
-        "mm/shrinker/"
+        "rust/mm/shrinker/"
       ],
       "evidence": [
         "docs/evidence/mb5c-memblock-20261217/",
@@ -215,10 +215,10 @@
       "baseline_files": 746,
       "baseline_lines": 584002,
       "impl_paths": [
-        "kernel/locking/spinlock/",
-        "kernel/rcu/",
+        "rust/kernel/locking/spinlock/",
+        "rust/kernel/rcu/",
         "tools/oracle/spinlock/",
-        "kernel/time/clocksource/",
+        "rust/kernel/time/clocksource/",
         "tools/tests/check_rcu_window.py"
       ],
       "evidence": [
@@ -239,10 +239,10 @@
       "baseline_files": 914,
       "baseline_lines": 352174,
       "impl_paths": [
-        "lib/xarray/",
-        "lib/llist/",
-        "lib/list/",
-        "kernel/workqueue/",
+        "rust/lib/xarray/",
+        "rust/lib/llist/",
+        "rust/lib/list/",
+        "rust/kernel/workqueue/",
         "tools/oracle/xarray/"
       ],
       "evidence": [

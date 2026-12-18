@@ -10,6 +10,6 @@ checksum (sum & 0xff == 0), proving byte-exact capture. DSDT creator
 BXPC / rev 1 (ACPI-1.0 string encoding: no length prefix).
 
 These are firmware data captures used ONLY as test inputs for
-drivers/acpi/acpi-parse host tests; they are not linked into the kernel and
+rust/drivers/acpi/acpi-parse host tests; they are not linked into the kernel and
 carry no code. Memory sizes 256/512/2048/4096 correspond to the four
 golden configurations (the -4096 golden maps to the m4096 capture).

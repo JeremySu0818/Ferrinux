@@ -164,7 +164,7 @@ splits this layer as asm interface code + `-m16` C logic. Decision:
    builders in xtask verified against `setup_header` layout), `.code16`
    stubs, `.code32`/long-mode stubs, zeropage/data buffers, custom linker
    script mirroring setup.ld constraints (ASSERTs reproduced as xtask checks).
-2. `arch/x86/kernel/kernel-x86-64/` — payload crate (x86_64-unknown-none, no_std,
+2. `rust/arch/x86/kernel/kernel-x86-64/` — payload crate (x86_64-unknown-none, no_std,
    panic=abort): offset-0 `.code32` entry stub → long mode → Rust 64-bit
    entry (zeropage in %rsi/%esi) → early console + boot-parameter
    processing (M-B.2/M-B.3) → controlled stop marker (first slice), then
@@ -343,13 +343,13 @@ splits this layer as asm interface code + `-m16` C logic. Decision:
   identity — `Linux version 7.3.9 ...` banner, UTS_RELEASE `7.3.9`
   (uname-visible ABI contract; consistent with the setup.S
   kernel_version string decision). Payload const
-  `UTS_RELEASE_IDENTITY` in `arch/x86/kernel/kernel-x86-64/src/main.rs`.
+  `UTS_RELEASE_IDENTITY` in `rust/arch/x86/kernel/kernel-x86-64/src/main.rs`.
 - **Build metadata fields are TRUE, not baseline-copied**: by@host
   (build user/host), compiler identification (`rustc <v>; setup-block:
   gcc <v>, GNU ld <v>` — kernel logic is Rust; the setup block is the
   E-001 assembly exception), and build timestamp (`LC_ALL=C date`,
   matching the baseline UTS_VERSION timestamp style, init/Makefile:57).
-  Injected by xtask into `arch/x86/kernel/kernel-x86-64/src/build_info_gen.rs`
+  Injected by xtask into `rust/arch/x86/kernel/kernel-x86-64/src/build_info_gen.rs`
   (gitignored; regenerated every build; rustc dep-info tracks the
   `include!`). A build.rs was rejected deliberately: RUSTFLAGS carries
   `-C link-arg=-T<link.ld>`, which would corrupt the host build script's

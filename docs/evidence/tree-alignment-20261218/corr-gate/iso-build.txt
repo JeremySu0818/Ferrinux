@@ -1,0 +1,102 @@
+   Compiling decompress-gz v0.0.0 (/tmp/opencode/wt-corr/rust/lib/decompress)
+   Compiling xtask v0.0.0 (/tmp/opencode/wt-corr/tools/xtask)
+    Finished `release` profile [optimized] target(s) in 0.82s
+     Running `target/release/xtask build`
+[xtask] assemble setup block (gcc -m16, baseline kbuild pattern): cd "/tmp/opencode/wt-corr/rust/arch/x86/boot" && "gcc" "-m16" "-c" "/tmp/opencode/wt-corr/rust/arch/x86/boot/setup.S" "-o" "/tmp/opencode/wt-corr/build/setup.o"
+[xtask] stderr: /tmp/cciOSxWP.s: Assembler messages:
+/tmp/opencode/wt-corr/rust/arch/x86/boot/setup.S:1026: Warning: ignoring changed section attributes for .data
+[xtask] link setup block: "ld" "-m" "elf_i386" "-z" "noexecstack" "-T" "/tmp/opencode/wt-corr/rust/arch/x86/boot/setup.ld" "-o" "/tmp/opencode/wt-corr/build/setup.elf" "/tmp/opencode/wt-corr/build/setup.o"
+[xtask] stderr: /usr/bin/ld: warning: /tmp/opencode/wt-corr/build/setup.elf has a LOAD segment with RWX permissions
+[xtask] objcopy setup block -> raw binary: "objcopy" "-O" "binary" "/tmp/opencode/wt-corr/build/setup.elf" "/tmp/opencode/wt-corr/build/setup.bin"
+[xtask] nm /tmp/opencode/wt-corr/build/setup.elf: "nm" "/tmp/opencode/wt-corr/build/setup.elf"
+[xtask] nm /tmp/opencode/wt-corr/build/setup.elf: "nm" "/tmp/opencode/wt-corr/build/setup.elf"
+[xtask] nm /tmp/opencode/wt-corr/build/setup.elf: "nm" "/tmp/opencode/wt-corr/build/setup.elf"
+[xtask] nm /tmp/opencode/wt-corr/build/setup.elf: "nm" "/tmp/opencode/wt-corr/build/setup.elf"
+   Compiling e820 v0.0.0 (/tmp/opencode/wt-corr/rust/arch/x86/kernel/e820)
+   Compiling spinlock v0.0.0 (/tmp/opencode/wt-corr/rust/kernel/locking/spinlock)
+   Compiling list v0.0.0 (/tmp/opencode/wt-corr/rust/lib/list)
+   Compiling rcu v0.0.0 (/tmp/opencode/wt-corr/rust/kernel/rcu)
+   Compiling rbtree v0.0.0 (/tmp/opencode/wt-corr/rust/lib/rbtree)
+   Compiling llist v0.0.0 (/tmp/opencode/wt-corr/rust/lib/llist)
+   Compiling clocksource v0.0.0 (/tmp/opencode/wt-corr/rust/kernel/time/clocksource)
+   Compiling bootparam v0.0.0 (/tmp/opencode/wt-corr/rust/arch/x86/kernel/bootparam)
+   Compiling acpi-parse v0.0.0 (/tmp/opencode/wt-corr/rust/drivers/acpi/acpi-parse)
+   Compiling percpu v0.0.0 (/tmp/opencode/wt-corr/rust/mm/percpu)
+   Compiling workqueue v0.0.0 (/tmp/opencode/wt-corr/rust/kernel/workqueue)
+   Compiling memblock v0.0.0 (/tmp/opencode/wt-corr/rust/mm/memblock)
+   Compiling xarray v0.0.0 (/tmp/opencode/wt-corr/rust/lib/xarray)
+   Compiling buddy v0.0.0 (/tmp/opencode/wt-corr/rust/mm/page_alloc)
+   Compiling slub v0.0.0 (/tmp/opencode/wt-corr/rust/mm/slub)
+   Compiling vmalloc v0.0.0 (/tmp/opencode/wt-corr/rust/mm/vmalloc)
+   Compiling shrinker v0.0.0 (/tmp/opencode/wt-corr/rust/mm/shrinker)
+   Compiling kernel-x86-64 v0.0.0 (/tmp/opencode/wt-corr/rust/arch/x86/kernel/kernel-x86-64)
+warning: avoid using `.att_syntax`, prefer using `options(att_syntax)` instead
+  --> arch/x86/kernel/kernel-x86-64/src/main.rs:96:17
+   |
+96 | # Syntax note: `.att_syntax` is REQUIRED here — see the crate header. Under
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(bad_asm_style)]` on by default
+
+warning: `kernel-x86-64` (bin "ferrinux-x86-64") generated 1 warning
+    Finished `release` profile [optimized] target(s) in 6.43s
+[xtask] objcopy payload -> raw binary: "objcopy" "-O" "binary" "/tmp/opencode/wt-corr/rust/target/x86_64-unknown-none/release/ferrinux-x86-64" "/tmp/opencode/wt-corr/build/payload.bin"
+[xtask] nm /tmp/opencode/wt-corr/rust/target/x86_64-unknown-none/release/ferrinux-x86-64: "nm" "/tmp/opencode/wt-corr/rust/target/x86_64-unknown-none/release/ferrinux-x86-64"
+[xtask] nm /tmp/opencode/wt-corr/rust/target/x86_64-unknown-none/release/ferrinux-x86-64: "nm" "/tmp/opencode/wt-corr/rust/target/x86_64-unknown-none/release/ferrinux-x86-64"
+[xtask] readelf -S payload: "readelf" "-S" "--wide" "/tmp/opencode/wt-corr/rust/target/x86_64-unknown-none/release/ferrinux-x86-64"
+[xtask] ABI layout ok: entry32@0x1000000 (size 0xe4 <= 0x200), entry64@0x1000200
+   Compiling decompress-gz v0.0.0 (/tmp/opencode/wt-corr/rust/lib/decompress)
+   Compiling bootparam v0.0.0 (/tmp/opencode/wt-corr/rust/arch/x86/kernel/bootparam)
+   Compiling decompress-boot v0.0.0 (/tmp/opencode/wt-corr/rust/arch/x86/boot/compressed)
+warning: avoid using `.att_syntax`, prefer using `options(att_syntax)` instead
+  --> src/piggy_gen.rs:10:5
+   |
+10 |     .att_syntax
+   |     ^^^^^^^^^^^
+   |
+   = note: `#[warn(bad_asm_style)]` on by default
+
+warning: avoid using `.att_syntax`, prefer using `options(att_syntax)` instead
+   --> src/main.rs:103:5
+    |
+103 |     .att_syntax
+    |     ^^^^^^^^^^^
+
+warning: `decompress-boot` (bin "decompress-boot") generated 2 warnings
+    Finished `release` profile [optimized] target(s) in 0.37s
+[xtask] objcopy stub -> raw binary: "objcopy" "-O" "binary" "/tmp/opencode/wt-corr/rust/arch/x86/boot/compressed/target/x86_64-unknown-none/release/decompress-boot" "/tmp/opencode/wt-corr/build/stub.bin"
+[xtask] nm /tmp/opencode/wt-corr/rust/arch/x86/boot/compressed/target/x86_64-unknown-none/release/decompress-boot: "nm" "/tmp/opencode/wt-corr/rust/arch/x86/boot/compressed/target/x86_64-unknown-none/release/decompress-boot"
+[xtask] nm /tmp/opencode/wt-corr/rust/arch/x86/boot/compressed/target/x86_64-unknown-none/release/decompress-boot: "nm" "/tmp/opencode/wt-corr/rust/arch/x86/boot/compressed/target/x86_64-unknown-none/release/decompress-boot"
+[xtask] nm /tmp/opencode/wt-corr/rust/arch/x86/boot/compressed/target/x86_64-unknown-none/release/decompress-boot: "nm" "/tmp/opencode/wt-corr/rust/arch/x86/boot/compressed/target/x86_64-unknown-none/release/decompress-boot"
+[xtask] nm /tmp/opencode/wt-corr/rust/arch/x86/boot/compressed/target/x86_64-unknown-none/release/decompress-boot: "nm" "/tmp/opencode/wt-corr/rust/arch/x86/boot/compressed/target/x86_64-unknown-none/release/decompress-boot"
+[xtask] nm /tmp/opencode/wt-corr/rust/arch/x86/boot/compressed/target/x86_64-unknown-none/release/decompress-boot: "nm" "/tmp/opencode/wt-corr/rust/arch/x86/boot/compressed/target/x86_64-unknown-none/release/decompress-boot"
+[xtask] nm /tmp/opencode/wt-corr/rust/arch/x86/boot/compressed/target/x86_64-unknown-none/release/decompress-boot: "nm" "/tmp/opencode/wt-corr/rust/arch/x86/boot/compressed/target/x86_64-unknown-none/release/decompress-boot"
+[xtask] readelf -S stub: "readelf" "-S" "--wide" "/tmp/opencode/wt-corr/rust/arch/x86/boot/compressed/target/x86_64-unknown-none/release/decompress-boot"
+[xtask] stub ABI ok: entry32@0x100000 (size 0xd1 <= 0x200), entry64@0x100200, input_data@0x100230
+[xtask] sha256 /tmp/opencode/wt-corr/build/payload.bin: "sha256sum" "/tmp/opencode/wt-corr/build/payload.bin"
+[xtask] sha256 /tmp/opencode/wt-corr/build/stub.bin: "sha256sum" "/tmp/opencode/wt-corr/build/stub.bin"
+[xtask] sha256 /tmp/opencode/wt-corr/build/payload.bin.gz: "sha256sum" "/tmp/opencode/wt-corr/build/payload.bin.gz"
+[xtask] image round-trip: blob@image+0x1230 (89154 B) -> 839856 B byte-exact vs payload.bin
+[xtask] sha256 /tmp/opencode/wt-corr/dist/ferrinux-mb1-x86_64.bin: "sha256sum" "/tmp/opencode/wt-corr/dist/ferrinux-mb1-x86_64.bin"
+[xtask] sha256 /tmp/opencode/wt-corr/build/setup.bin: "sha256sum" "/tmp/opencode/wt-corr/build/setup.bin"
+[xtask] image: /tmp/opencode/wt-corr/dist/ferrinux-mb1-x86_64.bin
+[xtask] record: /tmp/opencode/wt-corr/dist/build-record.json
+protocol:            0x020f
+setup_sects field:   7 (total 8 sectors)
+payload offset:      0x1000
+payload length:      95456
+syssize:             5966 paras (95456 bytes)
+init_size:           1028096
+code32_start:        0x100000
+kernel_alignment:    0x200000
+relocatable_kernel:  0
+min_alignment:       21
+xloadflags:          0x0001
+cmdline_size:        2047
+pref_address:        0x1000000
+vid_mode:            0xffff
+loadflags:           0x01
+type_of_loader:      0x00
+
+[xtask] sha256 /tmp/opencode/wt-corr/dist/ferrinux-mb1-x86_64.bin: "sha256sum" "/tmp/opencode/wt-corr/dist/ferrinux-mb1-x86_64.bin"
+image sha256: 8b08cc59d8a9beb1a216de37f0b94fc2fddfb304d906f4af912164df83662fea

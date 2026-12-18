@@ -13,7 +13,7 @@
  * §3.10 D22 family 1) OR hand-built initial lists (I records, the
  * synthetic-list family, D22 family 2) — then the allocation sequence
  * (Q records) through the frozen rmqueue chain, and emits the canonical
- * dump the Rust side (mm/page_alloc/tests/buddy_alloc_oracle_dump.rs) must
+ * dump the Rust side (rust/mm/page_alloc/tests/buddy_alloc_oracle_dump.rs) must
  * match byte-for-byte (run.sh diffs them).
  *
  * PROVENANCE: the harness environment (structs/macros/stubs below) is

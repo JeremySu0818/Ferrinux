@@ -85,14 +85,14 @@ The concurrency-primitive dependency order (derived from source):
 2. **spinlock (qspinlock)** — THE FIRST SUB-UNIT (M-B.17). The locking
    foundation; the vmalloc_init unlock (spin_lock_init for the per-cpu
    vbq). Bounded core (~817 LOC qspinlock + the x86 arch hooks) → a
-   `kernel/locking/spinlock` crate (library, host unit tests — the slub/buddy
+   `rust/kernel/locking/spinlock` crate (library, host unit tests — the slub/buddy
    pattern), integrated into the payload when a consumer lands (the
    vmalloc_init per-cpu init).
 3. mutex/rwlock/semaphore — higher-level locks (later sub-units; built
    on the spinlock).
 4. RCU — read-copy-update (later sub-unit).
 
-**The first sub-unit (M-B.17)**: the `kernel/locking/spinlock` crate — the
+**The first sub-unit (M-B.17)**: the `rust/kernel/locking/spinlock` crate — the
 qspinlock core model (the arch_spinlock_t 4-byte union + the
 queued_spin_lock acquire/release + the memory orderings) over the
 defconfig core (no lockdep/debug), with host unit tests (the
@@ -118,7 +118,7 @@ trigger (the slice does NOT complete vmalloc_init alone).
 
 ## 6. Verification strategy (slice-level)
 
-1. **Rust host tests** (the `kernel/locking/spinlock` crate): the lock/unlock
+1. **Rust host tests** (the `rust/kernel/locking/spinlock` crate): the lock/unlock
    semantics, the memory-ordering invariants, the 4-byte qspinlock
    layout, the single-CPU no-contention path + the multi-CPU contention
    path (the queued handoff) — crafted-input matrices.
@@ -138,7 +138,7 @@ trigger (the slice does NOT complete vmalloc_init alone).
 
 - M-B.17a: this design analysis (the slice scope + the first sub-unit).
   **LANDED 2026-12-17** (commit 08d169f).
-- M-B.17b: the `kernel/locking/spinlock` crate — the qspinlock core (the
+- M-B.17b: the `rust/kernel/locking/spinlock` crate — the qspinlock core (the
   arch_spinlock_t layout + the queued_spin_lock acquire/release + the
   memory orderings) + host unit tests. **INCREMENT 1 LANDED
   2026-12-17** (commit cbae020): the crate scaffold (no_std lib +
@@ -193,7 +193,7 @@ trigger (the slice does NOT complete vmalloc_init alone).
   times; the paths are covered by the 2c contention host tests + the
   2d C-oracle DIFF-PASS). Trigger: the first contended consumer (the
   SMP bring-up / scheduler slice).
-- **The llist primitive LANDED 2026-12-17** (lib/llist — include/linux/
+- **The llist primitive LANDED 2026-12-17** (rust/lib/llist — include/linux/
   llist.h 317 LOC + lib/llist.c): the LlistHead/LlistNode (8 B each —
   llist.h:56-62) + the operations (init_llist_head :71-74 /
   init_llist_node :84-87 / llist_on_list :98-101 / llist_empty :216-
@@ -206,7 +206,7 @@ trigger (the slice does NOT complete vmalloc_init alone).
   node addresses as u64). The payload integration (the vfree_deferred
   list vmalloc.c:5550): deferred (the vbq loop — blocked on
   workqueue/xarray).
-- **The xarray FOUNDATION (x.1) LANDED 2026-12-17** (lib/xarray —
+- **The xarray FOUNDATION (x.1) LANDED 2026-12-17** (rust/lib/xarray —
   include/linux/xarray.h 1915 LOC + lib/xarray.c 2486 LOC): the
   constants (XA_CHUNK_SHIFT 6/SIZE 64/MASK 63 — BASE_SMALL unset;
   XA_MAX_MARKS 3/XA_MARK_LONGS 1; XA_ZERO_ENTRY 1030/RETRY 1026;
@@ -220,7 +220,7 @@ trigger (the slice does NOT complete vmalloc_init alone).
   11 host tests (xarray_tests.rs) + clippy 0. The tagged-pointer model
   (entries as u64 — the llist raw-pointer precedent). The tree ops are
   the later sub-units (x.2 traversal / x.3 mutation / x.4 API).
-- **The xarray xas TRAVERSAL (x.2) LANDED 2026-12-17** (lib/xarray):
+- **The xarray xas TRAVERSAL (x.2) LANDED 2026-12-17** (rust/lib/xarray):
   the XaState model (xarray.h:1354-1365 — 56 B, offsets pinned) +
   XA_STATE/XA_STATE_ORDER + the read-path traversal (xas_start
   xarray.c:182-203 / xas_descend :204-220 / xas_load :237-251 +
@@ -230,7 +230,7 @@ trigger (the slice does NOT complete vmalloc_init alone).
   XAS_RESTART + 7 host tests (the single-entry/empty/two-level/sibling
   trees + the helpers) + clippy 0. The node derefs are the unsafe (the
   caller's invariant).
-- **The xarray READ-PATH API (x.3) LANDED 2026-12-17** (lib/xarray):
+- **The xarray READ-PATH API (x.3) LANDED 2026-12-17** (rust/lib/xarray):
   xa_load xarray.c:1617-1630 + xas_find :1396-1444 + xas_move_index/
   xas_next_offset :156-167 + xa_parent xarray.h:1240-1245 + xas_not_node
   :1488-1491 + the rcu_read_lock/unlock no-ops (rcupdate.h:110-120 —

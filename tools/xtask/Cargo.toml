@@ -14,4 +14,4 @@ path = "src/main.rs"
 # (extract the blob from the assembled image, gunzip, compare vs
 # payload.bin). Host-side use of the no_std crate (same as its host
 # tests, M-B.4).
-decompress-gz = { path = "../../lib/decompress" }
+decompress-gz = { path = "../../rust/lib/decompress" }

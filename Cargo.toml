@@ -1,85 +1,23 @@
-# Ferrinux — upstream-aligned Cargo workspace root.
+# Ferrinux — project-level workspace (repo root).
 #
-# Source hierarchy mirrors the pinned upstream Linux v7.3.9 tree
-# (docs/design/source-tree-alignment.md; machine-readable mapping in
-# maps/upstream-map.toml). Cargo MEMBERS are crate boundaries derived
-# from compilation/safety needs, NOT one-per-subsystem: the monolithic
-# payload (arch/x86/kernel/kernel-x86-64) links the subsystem crates.
+# The KERNEL source tree lives under rust/ (its own Cargo workspace:
+# rust/Cargo.toml + rust/Cargo.lock, upstream-mirrored hierarchy
+# rust/arch/ rust/mm/ rust/kernel/ rust/lib/ rust/drivers/ — see
+# AGENTS.md "Source architecture (permanent)" and
+# docs/design/source-tree-alignment.md).
 #
-# Layout (upstream boundary -> crate):
-#   arch/x86/kernel/kernel-x86-64/  monolithic kernel payload crate
-#       (no_std, x86_64-unknown-none; entry + setup_arch + start_kernel
-#       orchestration; future split: arch-neutral crates + thin init/)
-#   arch/x86/kernel/e820/           arch/x86/kernel/e820.c mirror
-#   arch/x86/kernel/bootparam/      arch/x86/include/asm/bootparam_utils.h
-#       (sanitize_boot_params) + uapi/asm/bootparam.h zeropage model
-#   arch/x86/boot/setup.S|setup.ld  setup block (NOT a crate; xtask builds
-#       via gcc/as + ld + objcopy, mirroring arch/x86/boot/Makefile's
-#       setup.elf/setup.bin rule; exception E-001)
-#   arch/x86/boot/compressed/       decompressor boot stub (STANDALONE —
-#       excluded below; src/piggy_gen.rs is xtask-generated per build)
-#   mm/memblock/                    mm/memblock.c
-#   mm/page_alloc/ (pkg "buddy")    mm/page_alloc.c (buddy boot paths)
-#   mm/slub/                        mm/slub.c
-#   mm/vmalloc/                     mm/vmalloc.c
-#   mm/percpu/                      mm/percpu.c (+ percpu-ida.c)
-#   mm/shrinker/                    mm/shrinker.c
-#   kernel/time/clocksource/        kernel/time/clocksource.c
-#   kernel/rcu/                     kernel/rcu/tree*.c (+ tiny)
-#   kernel/workqueue/               kernel/workqueue.c
-#   kernel/locking/spinlock/        kernel/locking/spinlock.c
-#   lib/rbtree/                     lib/rbtree.c
-#   lib/llist/                      lib/llist.c
-#   lib/xarray/                     lib/xarray.c
-#   lib/list/                       include/linux/list.h model
-#   lib/decompress/ (pkg
-#     "decompress-gz")               lib/decompress*.c + inflate
-#   drivers/acpi/acpi-parse/        drivers/acpi/tables.c + ACPICA
-#       namespace/resource subset
-#   tools/xtask/                    build orchestration + image verify
-#   rust/                           RESERVED for genuinely Rust-specific
-#       infrastructure/abstractions (currently none).
-#
-# Build: cargo run -p xtask --release -- build   (from the repo root)
+# This root workspace holds ONLY the project-level engineering
+# tooling. Cargo, rustc and Rust-native tooling are internal build
+# machinery; the externally observable Linux build/config/module/
+# install interfaces live with the kernel tree under rust/ as the
+# mission requires (still open work).
 [workspace]
-members = [
-    "tools/xtask",
-    "arch/x86/kernel/kernel-x86-64",
-    "arch/x86/kernel/e820",
-    "arch/x86/kernel/bootparam",
-    "mm/memblock",
-    "mm/page_alloc",
-    "mm/slub",
-    "mm/vmalloc",
-    "mm/percpu",
-    "mm/shrinker",
-    "kernel/time/clocksource",
-    "kernel/rcu",
-    "kernel/workqueue",
-    "kernel/locking/spinlock",
-    "lib/rbtree",
-    "lib/llist",
-    "lib/xarray",
-    "lib/list",
-    "lib/decompress",
-    "drivers/acpi/acpi-parse",
-]
-# arch/x86/boot/compressed (M-B.6b) is STANDALONE (like the setup block):
-# its src/piggy_gen.rs is xtask-generated per build (absolute blob path +
-# lengths), so workspace-wide cargo invocations must not try to compile it.
-# xtask builds it in its own directory with its own RUSTFLAGS.
-exclude = ["arch/x86/boot/compressed"]
+members = ["tools/xtask"]
+# The standalone decompressor-stub crate (excluded from the kernel
+# workspace too) must not be pulled into either workspace; its
+# path-dep on rust/lib/decompress resolves against the kernel ws.
+exclude = ["rust/arch/x86/boot/compressed"]
 resolver = "2"
 
 [profile.release]
 opt-level = 2
-panic = "abort"
-debug = false
-lto = true
-
-# NOTE: the workspace `panic = "abort"` above applies to kernel payload
-# builds. lib/decompress's test harness needs unwinding: run its tests with
-# the default dev profile (`cargo test -p decompress-gz`); for a release
-# run (faster baseline differential), override on the command line:
-#   CARGO_PROFILE_RELEASE_PANIC=unwind cargo test --release -p decompress-gz
-# (cargo forbids `panic` in package-specific profiles.)

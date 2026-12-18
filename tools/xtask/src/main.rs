@@ -27,29 +27,31 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 struct Ctx {
-    boot_dir: PathBuf,   // arch/x86/boot (setup.S + setup.ld, upstream home)
-    payload_dir: PathBuf, // arch/x86/kernel/kernel-x86-64
-    stub_dir: PathBuf,   // arch/x86/boot/compressed (M-B.6b; STANDALONE crate)
+    boot_dir: PathBuf,   // rust/arch/x86/boot (setup.S + setup.ld, upstream home)
+    payload_dir: PathBuf, // rust/arch/x86/kernel/kernel-x86-64
+    stub_dir: PathBuf,   // rust/arch/x86/boot/compressed (M-B.6b; STANDALONE crate)
     build_dir: PathBuf,   // <repo root>/build (intermediates)
     dist_dir: PathBuf,    // <repo root>/dist (outputs + records)
 }
 
 impl Ctx {
     fn new() -> Self {
-        // CARGO_MANIFEST_DIR = tools/xtask -> repo root is two levels up
-        // (upstream-aligned workspace root, docs/design/source-tree-alignment.md).
+        // CARGO_MANIFEST_DIR = tools/xtask -> repo (project) root is two
+        // levels up; the KERNEL source tree lives under <root>/rust
+        // (its own Cargo workspace; docs/design/source-tree-alignment.md).
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let workspace = manifest
+        let root = manifest
             .parent()
             .and_then(|p| p.parent())
             .unwrap()
             .to_path_buf();
+        let kernel = root.join("rust");
         Ctx {
-            boot_dir: workspace.join("arch/x86/boot"),
-            payload_dir: workspace.join("arch/x86/kernel/kernel-x86-64"),
-            stub_dir: workspace.join("arch/x86/boot/compressed"),
-            build_dir: workspace.join("build"),
-            dist_dir: workspace.join("dist"),
+            boot_dir: kernel.join("arch/x86/boot"),
+            payload_dir: kernel.join("arch/x86/kernel/kernel-x86-64"),
+            stub_dir: kernel.join("arch/x86/boot/compressed"),
+            build_dir: root.join("build"),
+            dist_dir: root.join("dist"),
         }
     }
 }
@@ -261,14 +263,15 @@ fn build_payload(ctx: &Ctx, base: u64) -> PathBuf {
         eprintln!("[xtask] payload build FAILED");
         std::process::exit(1);
     }
-    // Cargo workspace: artifacts land in the WORKSPACE root target dir
-    // (<repo root>/target/), not the member crate's directory. The payload crate's
-    // .cargo/config.toml pins build.target = x86_64-unknown-none; xtask also
-    // passes it explicitly (CLI wins; consistent value either way).
+    // The KERNEL Cargo workspace (rust/) puts artifacts in ITS target
+    // dir (rust/target/), not the member crate's directory. The payload
+    // crate's .cargo/config.toml pins build.target =
+    // x86_64-unknown-none; xtask also passes it explicitly (CLI wins).
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(|p| p.parent())
-        .expect("workspace root");
+        .map(|r| r.join("rust"))
+        .expect("kernel workspace root");
     let elf = workspace_root.join("target/x86_64-unknown-none/release/ferrinux-x86-64");
     assert!(elf.is_file(), "payload ELF missing: {}", elf.display());
     let bin = ctx.build_dir.join("payload.bin");

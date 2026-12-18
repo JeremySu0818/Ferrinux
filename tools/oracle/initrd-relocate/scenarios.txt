@@ -1,5 +1,5 @@
 # initrd-relocate scenario corpus — SHARED by the Rust dump test
-# (mm/memblock/tests/initrd_oracle_dump.rs) and the frozen-baseline C
+# (rust/mm/memblock/tests/initrd_oracle_dump.rs) and the frozen-baseline C
 # oracle (tools/oracle/initrd-relocate/). Single source of truth for the
 # M-B.7c differential: both harnesses parse this file, run every scenario
 # through their implementation, and emit the same canonical dump for byte

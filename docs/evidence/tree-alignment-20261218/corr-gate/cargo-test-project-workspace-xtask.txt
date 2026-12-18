@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running unittests src/main.rs (target/debug/deps/xtask-f660e290ebb0b334)
+
+running 4 tests
+test tests::init_size_reference_arithmetic ... ok
+test tests::init_size_small_case_hand_computed ... ok
+test tests::pagealign_matches_kernel_semantics ... ok
+test tests::init_size_vo_wins_when_blob_incompressible ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -3564,6 +3564,32 @@
   NEXT block) is COMPLETE; `clocksource::register_acpi_pm_clocksource` +
   golden test landed in kernel/time/clocksource (uncommitted at
   migration time; 8/8 crate tests).
+- **2026-12-18b — SOURCE-TREE PLACEMENT CORRECTION (same day, before
+  migration-1 landed) — DONE**: `rust/` IS the kernel source-tree root
+  (AGENTS.md corrected, updated not appended): `rust/arch/ rust/mm/
+  rust/kernel/ rust/lib/ rust/drivers/` + kernel workspace
+  `rust/Cargo.toml|Cargo.lock`; repo root = project (docs, maps, tests,
+  tools/xtask; root Cargo.toml = project workspace containing ONLY
+  tools/xtask; `rust/rust/` mirrors upstream's own rust/ dir — still
+  reserved/empty); future kernel-native Kconfig/Kbuild/Makefile/install
+  interfaces belong under rust/. 139 git renames; xtask Ctx resolves
+  project root + join("rust"); kernel ELF artifacts under rust/target/;
+  root+kernel Cargo.lock both versioned; standalone-stub workspace
+  exclusion now required at BOTH manifests (Cargo "member of the wrong
+  workspace" otherwise — caught by the build gate, fixed same-turn);
+  oracle harnesses cd `../../../rust`; fixture relative depths +1;
+  guarded 47-file path rewrite + status-map impl_paths + full
+  [[path_move]] 2026-12-18b chain. Gates IDENTICAL: tests 74+1 suites/
+  544+4 pass (split across the two workspaces by design; same totals),
+  clippy per-crate unchanged (payload 8; e820 11 + decompress-gz 7 +
+  xtask 2 — historical "21" was a line-count variant, raw 20 at
+  d3216c9 too, verified on a scratch worktree), xtask build OK from
+  root (image d880e737…), boot matrix 20/20, bootparam oracle
+  DIFF-PASS. Evidence: docs/evidence/tree-alignment-20261218/
+  corr-gate/; correction record: docs/design/source-tree-alignment.md
+  "Correction 2026-12-18b". Uncommitted functional work (clocksource
+  acpi_pm +58/+17) deliberately excluded from the migration commit —
+  lands with M-B.42-F. M-B.42-F implementation resumes same turn.
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):

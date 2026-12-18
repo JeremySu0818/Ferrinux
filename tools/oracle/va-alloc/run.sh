@@ -18,7 +18,7 @@ set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/out"
 REF="${FERRINUX_REF_LINUX:-/home/jeremy/ferrinux-ref/linux}"
-RUST_DIR="$(cd "$HERE/../../.." && pwd)"
+RUST_DIR="$(cd "$HERE/../../../rust" && pwd)"
 
 # Shared constants (oracle_main.c ORACLE_* / the Rust test / the corpus
 # generator): VMALLOC window 256MiB at 0x10000000.

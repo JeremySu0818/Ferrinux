@@ -9,7 +9,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/out"
 REF="${FERRINUX_REF:-/home/jeremy/ferrinux-ref/linux}"
 CONFIG="${FERRINUX_CONFIG:-/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z/.config}"
-RUST_DIR="$(cd "$HERE/../../.." && pwd)"
+RUST_DIR="$(cd "$HERE/../../../rust" && pwd)"
 
 mkdir -p "$OUT"
 rm -f "$OUT"/*.h "$OUT"/*.txt "$OUT"/*.json "$OUT"/oracle_bin 2>/dev/null || true

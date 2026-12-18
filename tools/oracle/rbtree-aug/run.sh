@@ -55,7 +55,7 @@ echo "== run oracle =="
 
 echo "== run Rust side =="
 (
-  cd "$HERE/../../.."
+  cd "$HERE/../../../rust"
   # --test target filter (the dump test lives in its own target).
   FERRINUX_RBTREE_DUMP="$OUT/rust-dump.txt" \
     cargo test -q -p rbtree --test rbtree_oracle_dump 2>&1 |

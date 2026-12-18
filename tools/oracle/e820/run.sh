@@ -54,7 +54,7 @@ echo "== run oracle =="
 
 echo "== run Rust side =="
 (
-  cd "$HERE/../../.."
+  cd "$HERE/../../../rust"
   FERRINUX_E820_DUMP="$OUT/rust-dump.txt" \
     cargo test -q -p e820 scenario_corpus_differential_dump 2>&1 | tail -3
 )

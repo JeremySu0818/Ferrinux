@@ -66,7 +66,7 @@ echo "== run oracle =="
 
 echo "== run Rust side =="
 (
-  cd "$HERE/../../.."
+  cd "$HERE/../../../rust"
   FERRINUX_SPINLOCK_DUMP="$OUT/rust-dump.txt" \
     cargo test -q -p spinlock --test oracle_dump 2>&1 |
       grep -E "^running|^test |test result"
@@ -76,7 +76,7 @@ echo "== repeat determinism check (oracle x8 + rust x8) =="
 for rep in 2 3 4 5 6 7 8; do
   "$OUT/oracle" "$HERE/scenarios.txt" "$OUT/oracle-dump-$rep.txt"
   (
-    cd "$HERE/../../.."
+    cd "$HERE/../../../rust"
     FERRINUX_SPINLOCK_DUMP="$OUT/rust-dump-$rep.txt" \
       cargo test -q -p spinlock --test oracle_dump >/dev/null 2>&1
   )

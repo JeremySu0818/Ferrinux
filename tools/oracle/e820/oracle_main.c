@@ -11,7 +11,7 @@
  * kernel (AGENTS.md: kernel logic in Rust; C here is the differential
  * oracle).
  *
- * Semantics mirrored from the Rust side (arch/x86/kernel/e820):
+ * Semantics mirrored from the Rust side (rust/arch/x86/kernel/e820):
  *  - append: reset table (nr=0, zeroed); append_e820_table(boot_arr,
  *    boot_nr); R: 0->ok, -ENOENT->enoent, -EINVAL->einval; captured
  *    pr_err messages -> M (concatenated, len:hex).

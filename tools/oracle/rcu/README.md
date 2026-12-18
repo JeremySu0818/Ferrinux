@@ -59,7 +59,7 @@ Every op line emits: `O <i> <op> <n_cbs> <seglen0..3> <enabled>
 WARN model: per-site ONCE statics persist globally across scenarios
 while the harness counter resets per scenario — sites 0 =
 `__call_rcu_common !func`, 1 = `disable !empty`, 2 = `disable n_cbs`;
-the mirror interpreter (kernel/rcu/tests/oracle_dump.rs) models the same
+the mirror interpreter (rust/kernel/rcu/tests/oracle_dump.rs) models the same
 bitmask semantics.
 
 ## Files

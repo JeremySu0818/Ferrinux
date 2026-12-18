@@ -2,7 +2,7 @@
 #
 # GRAMMAR (one op per line; '#' lines are comments/scenario markers;
 # every op is followed by an O/K dump record from BOTH sides — see
-# oracle_main.c for the C driver and kernel/rcu/tests/oracle_dump.rs for
+# oracle_main.c for the C driver and rust/kernel/rcu/tests/oracle_dump.rs for
 # the mirror interpreter; the fuzz scenarios are expanded concretely by
 # generate_oracle.py):
 #

@@ -81,7 +81,7 @@ echo "== run oracle =="
 
 echo "== run Rust side =="
 (
-  cd "$HERE/../../.."
+  cd "$HERE/../../../rust"
   # --test target filter (NOT the test name: the dump tests share the
   # name scenario_corpus_differential_dump — a name filter would run
   # BOTH and the last writer would clobber the shared dump path;

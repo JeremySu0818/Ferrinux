@@ -11,7 +11,7 @@ is part of the acceptance criteria.
 
 ## E-001 — x86_64 real-mode boot interface stubs (approved, minimal)
 
-- **Location**: `arch/x86/boot/` (created: `setup.S` + `setup.ld`). Payload-side 32/64-bit mode-switch stubs: `arch/x86/kernel/kernel-x86-64/src/main.rs`
+- **Location**: `arch/x86/boot/` (created: `setup.S` + `setup.ld`). Payload-side 32/64-bit mode-switch stubs: `rust/arch/x86/kernel/kernel-x86-64/src/main.rs`
   (`global_asm!`).
 - **Format**: GNU-as syntax assembly (`.code16`/`.code32`/`.code64` blocks)
   for the setup block, assembled by binutils as invoked by `xtask`;

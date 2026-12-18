@@ -128,7 +128,7 @@ flavor's cblist is NOT initialized here — the golden shows exactly one
 ### L115 — clocksource.c `__clocksource_update_freq_scale` (:1280-1281)
 via `time_init → timekeeping_init → clocksource_default_clock`
 (timekeeping.c:2081, jiffies.c:63-70) — the FULL registration arithmetic
-is the new `kernel/time/clocksource` crate (host-tested):
+is the new `rust/kernel/time/clocksource` crate (host-tested):
 - mask = CLOCKSOURCE_MASK(32) = 0xffffffff; mult = `TICK_NSEC << JIFFIES_SHIFT`
   = 1_000_000 << 8 = **256000000**, shift = 8 (tick-internal.h:208-213);
 - maxadj = `mult*11/100` = **28160000** (clocksource.c:1009-1017, the
@@ -143,14 +143,14 @@ is the new `kernel/time/clocksource` crate (host-tested):
 
 ## 3. Payload design
 
-`mb24_start_kernel_window()` in `arch/x86/kernel/kernel-x86-64/src/main.rs`, called
+`mb24_start_kernel_window()` in `rust/arch/x86/kernel/kernel-x86-64/src/main.rs`, called
 inside the `ferrinux.meminfo` gate immediately after `mb13e_slub_init`
 (the emission-position rule = golden order; the reg runs never reach it):
 
 - Inputs: the pinned config constants (module consts, each cited to the
   reference `.config`/Kconfig), `nr_cpu_ids` =
   `slub::init_chain::NR_CPU_IDS` (the MB13e-pinned environment constant —
-  single source), and the `kernel/time/clocksource` crate for L115.
+  single source), and the `rust/kernel/time/clocksource` crate for L115.
 - Every line is emitted through the SAME conditional gates as the C
   (the false legs compile out to nothing at runtime) — the byte strings
   are composed from DERIVED values (`dec_width`/`hashlx`), never pasted.
@@ -164,7 +164,7 @@ inside the `ferrinux.meminfo` gate immediately after `mb13e_slub_init`
 
 ## 4. Verification plan
 
-1. Host: `kernel/time/clocksource` tests (registration arithmetic vs golden
+1. Host: `rust/kernel/time/clocksource` tests (registration arithmetic vs golden
    constants + both min() legs + shift table edges).
 2. New checker `tools/tests/check_rcu_window.py`: extracts the message
    window between the SLUB line and the Memory: line on BOTH sides
@@ -1074,7 +1074,7 @@ the pinned VM).
 
 FUNCTIONAL-FIRST unit (AGENTS.md 2026-12-18 discipline): the payload
 `mb36f_acpi_window(zp)` emits the window from a LIVE parse of the
-VM's firmware through the in-tree `drivers/acpi/acpi-parse` crate — every
+VM's firmware through the in-tree `rust/drivers/acpi/acpi-parse` crate — every
 printed value is a parsed input or a baseline-algorithm computation;
 no table constants, no golden constants, no size formulas. The crate
 mirror sites: `tbxfroot.c` (RSDP scan/validation), `tbutils.c`
@@ -1388,7 +1388,7 @@ trail (fail-loud in action): two first-draft bugs — (a) the
 MultiNamePrefix count byte was not skipped before the NameSegs,
 misaligning the PIRQ region name and failing `_STA` first (host-side
 replica of the evaluator with per-Err-site line tracing,
-drivers/acpi/acpi-parse/examples/eval38.rs, pinpointed it in one iteration);
+rust/drivers/acpi/acpi-parse/examples/eval38.rs, pinpointed it in one iteration);
 (b) `Return(Buffer)` leaked the CALLEE's buffer slot index into the
 caller after the callee frame died, yielding an empty _CRS buffer —
 caught by the same replica printing `len 0`. Both fixed; instrument

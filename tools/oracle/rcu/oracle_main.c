@@ -8,7 +8,7 @@
  * The determinism model here is SIMPLE (unlike the spinlock oracle's
  * rendezvous): the corpus is a CONCRETE op script, the system is
  * single-threaded, so every state dump is byte-exact by construction.
- * The Rust side (kernel/rcu/tests/oracle_dump.rs) replays the identical
+ * The Rust side (rust/kernel/rcu/tests/oracle_dump.rs) replays the identical
  * script through the mirror; run.sh diffs the dumps (x8 repeats).
  *
  * ENVIRONMENT MODEL (each entry cites the baseline it models):

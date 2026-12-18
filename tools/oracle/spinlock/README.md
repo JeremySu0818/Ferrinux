@@ -55,4 +55,4 @@ lock->locked_pending, _Q_LOCKED_VAL)`), and the two-RMW window (bits
 (observed as the s2 gauge maxcs == 2, ~50% of pre-fix runs; the C
 oracle's frozen store never shows it). The mirror now uses a
 single-word CAS loop (indivisible; see the doc-comment in
-`kernel/locking/spinlock/src/lib.rs`).
+`rust/kernel/locking/spinlock/src/lib.rs`).

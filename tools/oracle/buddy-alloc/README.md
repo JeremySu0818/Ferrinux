@@ -9,7 +9,7 @@ runtime FREE path (§3.11.2, M-B.12c): the baseline **allocation path**
 and the **runtime free path** (`___free_pages` → `__free_frozen_pages`
 → the pcp commit/drain OR the direct path — M-B.12c) executed over the
 hand-derived scenario corpus, with the Rust side
-(`mm/page_alloc/tests/buddy_alloc_oracle_dump.rs`) required to produce a
+(`rust/mm/page_alloc/tests/buddy_alloc_oracle_dump.rs`) required to produce a
 byte-identical dump. This is the AUTHORITY for the M-B.11c-b
 allocation core (the M-B.9c/B4-B8/M-B.11b precedent).
 

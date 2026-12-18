@@ -38,9 +38,11 @@ ferrinux/
     design/            per-slice design notes (derived from baseline source)
     exceptions.md      audited non-Rust exceptions register
   tools/               versioned tooling (xtask build orchestration, inventory, harnesses)
-  arch/ mm/ kernel/ lib/ drivers/  Rust workspace: kernel implementation in the
-                       upstream-mirrored hierarchy (maps/upstream-map.toml)
-  rust/                RESERVED for Rust-specific infrastructure only
+  rust/                THE KERNEL SOURCE TREE (Cargo workspace root): kernel
+                       implementation in the upstream-mirrored hierarchy
+                       rust/arch/ rust/mm/ rust/kernel/ rust/lib/
+                       rust/drivers/ (maps/upstream-map.toml); rust/rust/
+                       reserved for Rust-specific kernel infrastructure
   tests/               differential/integration test harness (host-side tooling)
 ```
 

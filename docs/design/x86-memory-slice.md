@@ -20,14 +20,14 @@ task model (Phase 3.3+).
 
 ## 2. Current payload inventory (verified state entering M-B.5)
 
-- `arch/x86/boot/setup.S`: constructs the zeropage in bss (4096 bytes,
+- `rust/arch/x86/boot/setup.S`: constructs the zeropage in bss (4096 bytes,
   zeroed; header.S:591-597 mirror), copies the 123-byte `struct setup_header`
   from block+0x1f1 into zeropage+0x1f1 (the boot-spec "clean boot_params
   buffer" contract — the sentinel at 0x1ef is NOT inside the copied region,
   so it stays 0 for spec-compliant loaders; QEMU verified: sentinel == 0).
   e820 consumed at the packed 20-byte uapi stride (bootparam.h:159;
   e820.c `BUILD_BUG_ON(sizeof(struct boot_e820_entry) != 20)` at :1279).
-- `arch/x86/kernel/kernel-x86-64/src/main.rs`: M-B.3 early-output protocol (banner →
+- `rust/arch/x86/kernel/kernel-x86-64/src/main.rs`: M-B.3 early-output protocol (banner →
   Command line → RAM map header → raw BIOS-e820 table with gap synthesis).
   **Tracked deviation #1**: sentinel *fail-loud* check instead of the
   baseline's sanitize rebuild. **Tracked deviation #2**: prints the RAW
@@ -378,7 +378,7 @@ reserve_initrd (setup.c:363-390)
 │   │       │        MEMBLOCK_RSRV_KERN) → done; __memblock_reserve =
 │   │       │        memblock_add_range(&memblock.reserved, ...)
 │   │       │        (memblock.c:1007-1016) — the region-list add already
-│   │       │        mirrored by mm/memblock RegionList::add
+│   │       │        mirrored by rust/mm/memblock RegionList::add
 │   │       ├─ NUMA fallback skipped: numa_valid_node(NUMA_NO_NODE) == false
 │   │       │        (memblock.c:1590-1596)
 │   │       ├─ MIRROR retry skipped: flags == MEMBLOCK_NONE (1598-1603)
@@ -408,7 +408,7 @@ reserve_initrd (setup.c:363-390)
          (setup.c:389; memblock.c:988-1005 — early boot (!slab_is_available):
          memblock_remove_range(&memblock.reserved, base, size) = isolate
          (split at boundaries, memblock.c:812-870) + remove contained
-         regions (:872-885) — mirrored by mm/memblock RegionList::remove)
+         regions (:872-885) — mirrored by rust/mm/memblock RegionList::remove)
 ```
 
 **Ordering facts.** `init_mem_mapping()` (setup.c:1138, comment :1068 "need
@@ -484,7 +484,7 @@ the top of the highest RAM region (exclusive end).
    (custom loader required — same class as the M-B.5b non-compliant-loader
    differential).
 
-**Sub-unit plan.** M-B.7a: this analysis + mm/memblock allocation
+**Sub-unit plan.** M-B.7a: this analysis + rust/mm/memblock allocation
 primitives (free-range iteration, top-down find, alloc_range, phys_free via
 the existing `remove`) + host tests. M-B.7b: payload hard-path integration +
 boot regression gates. M-B.7c: C-oracle leg + evidence + docs + ledger.
@@ -1546,7 +1546,7 @@ __free_pages_core-early/__free_pages_ok/free_one_page/
 split_large_buddy/__free_one_page/find_buddy_page_pfn/__add_to_free_
 list/__del_page_from_free_list/zone_init_free_lists over a layout
 corpus → free-list-state dump differential). **M-B.11b DONE
-(2026-12-17)** — mm/page_alloc + tools/oracle/buddy-free (54 frozen
+(2026-12-17)** — rust/mm/page_alloc + tools/oracle/buddy-free (54 frozen
 fragments, 8-scenario corpus, DIFF-PASS 558 dump lines) + payload
 integration (mb11_buddy_free_path; silent on success D17; fail-loud
 conservation sentinel) + boot matrix 8/8 (the model conservation
@@ -1845,7 +1845,7 @@ The implementation decisions (the unit pattern: hand-derivations
 FIRST, pins after):
 
 1. **The W entry** — `BuddyAllocModel::free_page(pfn, order,
-   lru_marked)` (mm/page_alloc/src/alloc.rs): the chain transcription
+   lru_marked)` (rust/mm/page_alloc/src/alloc.rs): the chain transcription
    `___free_pages` :5610 (the single drop — the W record IS the
    put_page_testzero; the fail-loud check = the pfn-in-free-block
    scan — `FreeOnFreePage`, the new AllocError variant) →
@@ -3624,7 +3624,7 @@ analysis, per the §3.17/§3.18 accumulation pattern.)
 
 **The chain (line-verified, mm/mm_init.c:2670-2690)**:
 - :2670 kmem_cache_init — ALREADY MODELED (mb13e_slub_init; design
-  §3.15; the SLUB crate mm/slub + the "SLUB:" banner).
+  §3.15; the SLUB crate rust/mm/slub + the "SLUB:" banner).
 - :2677 ptlock_cache_init (mm/memory.c:7803):
   `page_ptl_cachep = kmem_cache_create("page->ptl",
   sizeof(spinlock_t), 0, SLAB_PANIC, NULL)` — a single
@@ -3660,7 +3660,7 @@ chain. Recorded as covered (no new unit).
 
 **The SLUB-crate API for the cache-creation units**:
 kmem_cache_create<const CAP>(state, model, zonelist, order_cfg,
-name, object_size, args, flags) (mm/slub/src/create.rs:343) —
+name, object_size, args, flags) (rust/mm/slub/src/create.rs:343) —
 ptlock_cache_init maps directly (name "page->ptl", object_size
 sizeof(spinlock_t), flags SLAB_PANIC). KMEM_CACHE(vmap_area,
 SLAB_PANIC) expands to __kmem_cache_create_args("vmap_area",
@@ -3669,7 +3669,7 @@ SLAB_PANIC) (include/linux/slab.h:496) — the M-B.16c input (the
 struct size = open item (ii)).
 
 **Placement + verification**: the new window lands at the END of
-mb5c_memory_accounting (arch/x86/kernel/kernel-x86-64/src/main.rs), AFTER the
+mb5c_memory_accounting (rust/arch/x86/kernel/kernel-x86-64/src/main.rs), AFTER the
 Memory: emit (:2830), flag-gated like mb13e/mb12 (flag ×4 boots
 exercise it; reg ×4 unchanged — the strict-protocol regression gate
 holds). Silent mechanism → NO new output → the boot matrix stays
@@ -3736,7 +3736,7 @@ mb16c-vmalloc-area-cache-20261217/):
 
 **M-B.19 (the vmalloc_init continuation — decomposition recorded
 2026-12-17, M-B.19a landed)**: the kmalloc_objs primitive (M-B.19a —
-mm/slub sheaf.rs; size_mul + kmalloc_objs → kmalloc_charge) lands
+rust/mm/slub sheaf.rs; size_mul + kmalloc_objs → kmalloc_charge) lands
 the first unlock piece. **The structural finding that sizes the
 continuation** (the probe — tools/reference/vmalloc_struct_sizes.sh,
 the M-B.13f.3 recipe; compile-time _Static_asserts prove the branch):
@@ -3766,7 +3766,7 @@ kfree/__ksize back-off consumers out of slice; the mechanism lands
 with the allocator).
 **Decomposition**: b.1 the slub large-kmalloc path (DONE — LP1-LP4
 pins; SH2/KM2 pins updated to the large-path outcomes) → b.2 the
-mm/vmalloc crate (the vmap_node model + the vmap_init_nodes flow:
+rust/mm/vmalloc crate (the vmap_node model + the vmap_init_nodes flow:
 the n-gate/clamp, the globals vmap_nodes/nr_vmap_nodes/vmap_zone_size
 (the single-node defaults :982-984 — nr=1/zone=1), the
 for_each_vmap_node init loop :5484-5499 (busy/lazy RB_ROOT +
@@ -3948,7 +3948,7 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   lines / 53 scenarios; evidence
   `docs/evidence/mb5c-trim-oracle-20261217/`.
 - LANDED M-B.7 (2026-12-17): initrd relocate branch (§3.6) — M-B.7a
-  allocation primitives (mm/memblock/src/alloc.rs), M-B.7b payload
+  allocation primitives (rust/mm/memblock/src/alloc.rs), M-B.7b payload
   hard-path integration (mb5c_memory_accounting relocate branch +
   panic_model_no_ramdisk_room; boot regression easy-path DIFF-PASS x2),
   M-B.7c C-oracle differential (tools/oracle/initrd-relocate/, 34 frozen
@@ -4014,7 +4014,7 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   boot-evidence configs at oracle level — m4096 attribution trap; six
   edges: mid-holes, section-aligned end, above-4G P2 ZERO edge + count-0
   hole, ACPI inclusion, limit-clamp+break, DMA/DMA32 boundary-crossing)
-  vs the Rust mirror `mm/memblock/tests/zone_memmap_oracle_dump.rs`:
+  vs the Rust mirror `rust/mm/memblock/tests/zone_memmap_oracle_dump.rs`:
   **DIFF-PASS 198 dump lines, 10/10 scenarios** first full run.
   First-pass hand-derivation slips (S1-S4 region-2 overlap; S8 node
   start 0x100) caught by the cross-check — derivations corrected with
@@ -4085,7 +4085,7 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   COSTLY_ORDER 3) + the M-B.11b verify-list. Sub-units: M-B.11b boot
   free path (payload + oracle), M-B.11c allocation core (payload +
   oracle), M-B.11d consumer-integration prep.
-- LANDED M-B.11b (2026-12-17): buddy boot free path — mm/page_alloc
+- LANDED M-B.11b (2026-12-17): buddy boot free path — rust/mm/page_alloc
   crate (FreeRangeWalk = __next_mem_range lockstep; zone_spans
   transcription; the frozen free chain __free_memory_core →
   __free_pages_memory → memblock_free_pages → __free_pages_core →
@@ -4120,7 +4120,7 @@ would be unverifiable dead weight. Tracked in status-map, not silent.
   `docs/evidence/mb11-buddy-free-20261217/`.
 - LANDED M-B.11c (2026-12-17): buddy allocation core — the D21/D22
   design (§3.10 refinements 2026-12-17) implemented + differentially
-  verified. **M-B.11c-b the Rust allocation core** (mm/page_alloc/src/
+  verified. **M-B.11c-b the Rust allocation core** (rust/mm/page_alloc/src/
   alloc.rs — 12 sub-pieces, 74 hand-derived pins): the per-(zone,
   order, mt) BLOCK LISTS representation (D21 — ALLOC_LIST_CAP=64 fixed
   capacity; the list order head-first; expand adds the upper halves to

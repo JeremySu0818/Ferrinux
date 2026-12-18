@@ -1,0 +1,243 @@
+    Checking e820 v0.0.0 (/home/jeremy/ferrinux/rust/arch/x86/kernel/e820)
+    Checking list v0.0.0 (/home/jeremy/ferrinux/rust/lib/list)
+    Checking spinlock v0.0.0 (/home/jeremy/ferrinux/rust/kernel/locking/spinlock)
+    Checking rcu v0.0.0 (/home/jeremy/ferrinux/rust/kernel/rcu)
+    Checking llist v0.0.0 (/home/jeremy/ferrinux/rust/lib/llist)
+    Checking rbtree v0.0.0 (/home/jeremy/ferrinux/rust/lib/rbtree)
+    Checking clocksource v0.0.0 (/home/jeremy/ferrinux/rust/kernel/time/clocksource)
+    Checking percpu v0.0.0 (/home/jeremy/ferrinux/rust/mm/percpu)
+    Checking bootparam v0.0.0 (/home/jeremy/ferrinux/rust/arch/x86/kernel/bootparam)
+    Checking acpi-parse v0.0.0 (/home/jeremy/ferrinux/rust/drivers/acpi/acpi-parse)
+warning: the loop variable `i` is used to index `bp`
+   --> arch/x86/kernel/bootparam/src/lib.rs:135:14
+    |
+135 |     for i in 0..BOOT_PARAMS_SIZE {
+    |              ^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#needless_range_loop
+    = note: `#[warn(clippy::needless_range_loop)]` on by default
+help: consider using an iterator and enumerate()
+    |
+135 -     for i in 0..BOOT_PARAMS_SIZE {
+135 +     for (i, <item>) in bp.iter_mut().enumerate().take(BOOT_PARAMS_SIZE) {
+    |
+
+warning: `bootparam` (lib) generated 1 warning
+    Checking workqueue v0.0.0 (/home/jeremy/ferrinux/rust/kernel/workqueue)
+warning: doc list item overindented
+  --> arch/x86/kernel/e820/src/lib.rs:12:5
+   |
+12 | //!                     and `append_e820_table` (e820.c:449-473)
+   |     ^^^^^^^^^^^^^^^^^^^^ help: try using `  ` (2 spaces)
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#doc_overindented_list_items
+   = note: `#[warn(clippy::doc_overindented_list_items)]` on by default
+
+warning: doc list item overindented
+  --> arch/x86/kernel/e820/src/lib.rs:14:5
+   |
+14 | //!                     `cpcompare` (e820.c:309-325) and
+   |     ^^^^^^^^^^^^^^^^^^^^ help: try using `  ` (2 spaces)
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#doc_overindented_list_items
+
+warning: doc list item overindented
+  --> arch/x86/kernel/e820/src/lib.rs:15:5
+   |
+15 | //!                     `e820_type_mergeable` (e820.c:329-342)
+   |     ^^^^^^^^^^^^^^^^^^^^ help: try using `  ` (2 spaces)
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#doc_overindented_list_items
+
+warning: doc list item overindented
+  --> arch/x86/kernel/e820/src/lib.rs:17:5
+   |
+17 | //!                     `e820__memory_setup_default` (e820.c:1244-1259)
+   |     ^^^^^^^^^^^^^^^^^^^^ help: try using `  ` (2 spaces)
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#doc_overindented_list_items
+
+warning: doc list item overindented
+  --> arch/x86/kernel/e820/src/lib.rs:19:5
+   |
+19 | //!                     (e820.c:1234-1265), minus the kexec/firmware table
+   |     ^^^^^^^^^^^^^^^^^^^^ help: try using `  ` (2 spaces)
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#doc_overindented_list_items
+
+warning: doc list item overindented
+  --> arch/x86/kernel/e820/src/lib.rs:20:5
+   |
+20 | //!                     copies and the print (the payload's protocol layer
+   |     ^^^^^^^^^^^^^^^^^^^^ help: try using `  ` (2 spaces)
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#doc_overindented_list_items
+
+warning: doc list item overindented
+  --> arch/x86/kernel/e820/src/lib.rs:21:5
+   |
+21 | //!                     prints; see docs/design/x86-memory-slice.md §3.2).
+   |     ^^^^^^^^^^^^^^^^^^^^ help: try using `  ` (2 spaces)
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#doc_overindented_list_items
+
+warning: you should consider adding a `Default` implementation for `UpdateScratch`
+  --> arch/x86/kernel/e820/src/sanitize.rs:74:5
+   |
+74 | /     pub const fn new() -> Self {
+75 | |         Self {
+76 | |             cps: [Cp { addr: 0, entry_idx: 0 }; 2 * E820_MAX_ENTRIES],
+77 | |             overlap: [0; E820_MAX_ENTRIES],
+...  |
+80 | |     }
+   | |_____^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#new_without_default
+   = note: `#[warn(clippy::new_without_default)]` on by default
+help: try adding this
+   |
+81 ~ }
+82 + 
+83 + impl Default for UpdateScratch {
+84 +     fn default() -> Self {
+85 +         Self::new()
+86 +     }
+87 + }
+   |
+
+warning: the loop variable `i` is only used to index `entries`
+   --> arch/x86/kernel/e820/src/sanitize.rs:155:14
+    |
+155 |     for i in 0..nr as usize {
+    |              ^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#needless_range_loop
+    = note: `#[warn(clippy::needless_range_loop)]` on by default
+help: consider using an iterator
+    |
+155 -     for i in 0..nr as usize {
+155 +     for <item> in entries.iter().take(nr as usize) {
+    |
+
+warning: the loop variable `i` is used to index `entries`
+   --> arch/x86/kernel/e820/src/sanitize.rs:166:14
+    |
+166 |     for i in 0..nr as usize {
+    |              ^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#needless_range_loop
+help: consider using an iterator and enumerate()
+    |
+166 -     for i in 0..nr as usize {
+166 +     for (i, <item>) in entries.iter().enumerate().take(nr as usize) {
+    |
+
+warning: this looks like you are swapping elements of `scratch.cps` manually
+   --> arch/x86/kernel/e820/src/sanitize.rs:189:13
+    |
+189 | /             let tmp = scratch.cps[j - 1];
+190 | |             scratch.cps[j - 1] = scratch.cps[j];
+191 | |             scratch.cps[j] = tmp;
+    | |_________________________________^ help: try: `scratch.cps.swap(j - 1, j);`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#manual_swap
+    = note: `#[warn(clippy::manual_swap)]` on by default
+
+    Checking xarray v0.0.0 (/home/jeremy/ferrinux/rust/lib/xarray)
+warning: `e820` (lib) generated 11 warnings (run `cargo clippy --fix --lib -p e820 -- ` to apply 1 suggestion)
+    Checking memblock v0.0.0 (/home/jeremy/ferrinux/rust/mm/memblock)
+    Checking buddy v0.0.0 (/home/jeremy/ferrinux/rust/mm/page_alloc)
+    Checking slub v0.0.0 (/home/jeremy/ferrinux/rust/mm/slub)
+    Checking shrinker v0.0.0 (/home/jeremy/ferrinux/rust/mm/shrinker)
+    Checking vmalloc v0.0.0 (/home/jeremy/ferrinux/rust/mm/vmalloc)
+    Checking kernel-x86-64 v0.0.0 (/home/jeremy/ferrinux/rust/arch/x86/kernel/kernel-x86-64)
+warning: avoid using `.att_syntax`, prefer using `options(att_syntax)` instead
+  --> arch/x86/kernel/kernel-x86-64/src/main.rs:96:17
+   |
+96 | # Syntax note: `.att_syntax` is REQUIRED here — see the crate header. Under
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(bad_asm_style)]` on by default
+
+warning: this operation has no effect
+   --> arch/x86/kernel/kernel-x86-64/src/main.rs:376:14
+    |
+376 |         outb(COM1 + 0, 0x01); // divisor low 1 => 115200 baud
+    |              ^^^^^^^^ help: consider reducing it to: `COM1`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#identity_op
+    = note: `#[warn(clippy::identity_op)]` on by default
+
+warning: doc list item without indentation
+   --> arch/x86/kernel/kernel-x86-64/src/main.rs:863:9
+    |
+863 |     /// including the prefix; wider values emit all their digits — the same
+    |         ^
+    |
+    = help: if this is supposed to be its own paragraph, add a blank line
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#doc_lazy_continuation
+    = note: `#[warn(clippy::doc_lazy_continuation)]` on by default
+help: indent this line
+    |
+863 |     ///   including the prefix; wider values emit all their digits — the same
+    |         ++
+
+warning: doc list item without indentation
+   --> arch/x86/kernel/kernel-x86-64/src/main.rs:864:9
+    |
+864 |     /// minimum-width semantics as hash010llx above).
+    |         ^
+    |
+    = help: if this is supposed to be its own paragraph, add a blank line
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#doc_lazy_continuation
+help: indent this line
+    |
+864 |     ///   minimum-width semantics as hash010llx above).
+    |         ++
+
+warning: manual `!RangeInclusive::contains` implementation
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:1329:12
+     |
+1329 |         if bios_start < 0x20000 || bios_start > 0x9f000 {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: use: `!(0x20000..=0x9f000).contains(&bios_start)`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#manual_range_contains
+     = note: `#[warn(clippy::manual_range_contains)]` on by default
+
+warning: manual `!RangeInclusive::contains` implementation
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:1423:12
+     |
+1423 |         if bios_start < 0x20000 || bios_start > 0x9f000 {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: use: `!(0x20000..=0x9f000).contains(&bios_start)`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#manual_range_contains
+
+warning: the loop variable `i` is only used to index `table`
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:1530:14
+     |
+1530 |     for i in 0..nr {
+     |              ^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#needless_range_loop
+     = note: `#[warn(clippy::needless_range_loop)]` on by default
+help: consider using an iterator
+     |
+1530 -     for i in 0..nr {
+1530 +     for <item> in table.iter().take(nr) {
+     |
+
+warning: the loop variable `i` is used to index `zone_movable_pfn`
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:1858:14
+     |
+1858 |     for i in 0..MB9_MAX_NUMNODES {
+     |              ^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#needless_range_loop
+help: consider using an iterator and enumerate()
+     |
+1858 -     for i in 0..MB9_MAX_NUMNODES {
+1858 +     for (i, <item>) in zone_movable_pfn.iter().enumerate().take(MB9_MAX_NUMNODES) {
+     |
+
+warning: `kernel-x86-64` (bin "ferrinux-x86-64") generated 8 warnings (run `cargo clippy --fix --bin "ferrinux-x86-64" -p kernel-x86-64 -- ` to apply 3 suggestions)
+    Finished `release` profile [optimized] target(s) in 0.55s

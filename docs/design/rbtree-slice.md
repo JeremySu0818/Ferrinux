@@ -137,7 +137,7 @@ cache has supply post-mb16c; fail-loud recorded). The shrinker
 ## 7. Decomposition (each = one commit)
 
 - M-B.20a: this design analysis.
-- M-B.20b: lib/rbtree crate — the core (rb_node/rb_root/color types
+- M-B.20b: rust/lib/rbtree crate — the core (rb_node/rb_root/color types
   + __rb_insert + the erase family + rb_next/prev/first/last +
   rb_replace_node + the postorder iterators + rb_link_node) + the
   hand-derived pins.

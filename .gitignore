@@ -3,12 +3,12 @@
 target/
 
 # xtask-generated payload source (true build metadata, M-B.3 banner)
-arch/x86/kernel/kernel-x86-64/src/build_info_gen.rs
+rust/arch/x86/kernel/kernel-x86-64/src/build_info_gen.rs
 
 # xtask-generated piggy source (compressed blob path + lengths, M-B.6b;
 # mkpiggy mirror — design x86-compressed-boot.md D9). The stub's
 # Cargo.lock IS committed (reproducibility; path-only deps).
-arch/x86/boot/compressed/src/piggy_gen.rs
+rust/arch/x86/boot/compressed/src/piggy_gen.rs
 
 # Ferrinux rust build intermediates + image binaries (rebuildable);
 # build RECORDS (json) are versioned evidence and kept.

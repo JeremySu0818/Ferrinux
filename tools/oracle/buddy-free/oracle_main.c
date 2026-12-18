@@ -8,7 +8,7 @@
  * /home/jeremy/ferrinux-ref/linux, v7.3.9 d88db0afbbce) against this
  * harness environment, runs the shared scenario corpus
  * (scenarios.txt) through the boot free-path chain, and emits the
- * canonical dump the Rust side (mm/page_alloc/tests/buddy_free_oracle_dump.rs)
+ * canonical dump the Rust side (rust/mm/page_alloc/tests/buddy_free_oracle_dump.rs)
  * must match byte-for-byte (run.sh diffs them).
  *
  * DESIGN BOUNDARY (design docs/design/x86-memory-slice.md §3.10):

@@ -4,7 +4,7 @@
  * sanitize_boot_params (arch/x86/include/asm/bootparam_utils.h:38-96,
  * included verbatim) operating on the REAL struct boot_params
  * (arch/x86/include/uapi/asm/bootparam.h), and dumps the full
- * 4096-byte result per scenario. The Rust side (arch/x86/kernel/bootparam tests,
+ * 4096-byte result per scenario. The Rust side (rust/arch/x86/kernel/bootparam tests,
  * FERRINUX_BOOTPARAM_DUMP) must match byte-for-byte (run.sh diffs).
  *
  * TEST-ONLY tooling: stub headers (stub/linux/) replace the kernel

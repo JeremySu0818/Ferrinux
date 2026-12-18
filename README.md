@@ -36,7 +36,8 @@ implementation) is in progress: milestones **M-B.1 through M-B.23a** have
 landed, each verified individually before commit.
 
 What is implemented today (all in Rust, in the upstream-aligned tree:
-`arch/`, `mm/`, `kernel/`, `lib/`, `drivers/` — see `maps/upstream-map.toml`):
+`rust/arch/`, `rust/mm/`, `rust/kernel/`, `rust/lib/`, `rust/drivers/` — see
+`maps/upstream-map.toml`):
 
 - **x86_64 boot slice:** the 16-bit→32-bit→64-bit boot-protocol entry
   (asm exception, documented), zeropage/e820/cmdline consumption, the
@@ -184,7 +185,7 @@ tooling.
 |---|---|
 | `AGENTS.md` | binding mission rules |
 | `PROGRESS.md` | work ledger + resume state |
-| `arch/`, `mm/`, `kernel/`, `lib/`, `drivers/` | the Rust kernel crates + setup block (upstream-mirrored layout) |
+| `rust/` | the KERNEL SOURCE TREE: Cargo workspace with the Rust kernel crates + setup block in the upstream-mirrored layout (`rust/arch/`, `rust/mm/`, `rust/kernel/`, `rust/lib/`, `rust/drivers/`; `rust/rust/` reserved for Rust-specific kernel infrastructure) |
 | `tools/` | `xtask` build orchestration, QEMU runner, differential checkers, C oracles, inventory |
 | `maps/` | machine-readable upstream ↔ Rust ↔ evidence mapping |
 | `tests/golden/` | recorded reference boots (+ meta) used by the gate |

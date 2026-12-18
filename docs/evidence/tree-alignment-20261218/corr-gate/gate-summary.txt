@@ -1,0 +1,5 @@
+xtask build from repo root (project ws) -> dist/ferrinux-mb1-x86_64.bin sha256 d880e7377104f17d882d435170b441f0687cf22997e859c1fdc3e038e05393a8
+clippy per-crate (corrected tree): kernel-x86-64 8 | e820 11 | decompress-gz 7 | xtask 2
+clippy per-crate (d3216c9 worktree rerun + clocksource overlay): e820 11 | decompress-gz 7 | xtask 2 (payload 8 unchanged)
+matrix corr2: 20/20 (reg compare_boot x4 + checkers x16); oracle bootparam DIFF-PASS 12 lines
+committed-tree isolation (scratch worktree @ d871e0f): kernel ws cargo test 74 suites/543 pass/0 fail (clocksource at committed content = 1 fewer test than worktree state); xtask build EXIT=0 image 8b08cc59d8a9beb1…; reg-2048 boot compare vs golden-defconfig: VERDICT DIFF-PASS (iso-test.txt/iso-build.txt/iso-boot.txt here)

@@ -34,7 +34,7 @@ required permanently by the AGENTS.md architecture section.
 
 ## Payload split plan
 
-`arch/x86/kernel/kernel-x86-64` is deliberately monolithic today (the
+`rust/arch/x86/kernel/kernel-x86-64` is deliberately monolithic today (the
 kernel is monolithic). As subsystems reach functional depth, the plan
 is: arch-neutral logic moves to its upstream-directory crate (mm/, lib/,
 kernel/, drivers/…), the payload keeps entry + start_kernel
@@ -42,3 +42,15 @@ orchestration, and a future `init/` home for `start_kernel` proper is
 evaluated when the first cross-arch concern lands. Every such move gets
 its own `[[path_move]]` row + a functional gate, exactly like the
 2026-12-18 migration (docs/design/source-tree-alignment.md).
+
+## Correction 2026-12-18b (kernel tree under rust/)
+
+The `rust = [...]` path lists in `upstream-map.toml` unit rows now
+point into the KERNEL SOURCE TREE at `rust/` (rust/arch/, rust/mm/,
+rust/kernel/, rust/lib/, rust/drivers/ — AGENTS.md "Source
+architecture (permanent)"; docs/design/source-tree-alignment.md
+"Correction 2026-12-18b"). Both same-day relocations are recorded as
+`[[path_move]]` rows dated `2026-12-18` (rust/<crate> → repo-root
+<area>/) and `2026-12-18b` (repo-root <area>/ → rust/<area>/); resolve
+any historical path by following the chain in date order. Evidence
+files keep their historical paths; they are never rewritten.
