@@ -62,6 +62,7 @@ members = [
     "kernel/rcu",
     "kernel/workqueue",
     "kernel/locking/spinlock",
+    "kernel/printk",
     "lib/rbtree",
     "lib/llist",
     "lib/xarray",

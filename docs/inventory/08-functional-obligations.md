@@ -34,7 +34,7 @@ the 2026-12-19 policy these are UNIMPLEMENTED functionality).
 | M-B.24 sched/rcu/IRQ announces | A | — | sched_init/rcu_init/IRQ subsystem (F.6/F.7) |
 | M-B.25 console pair + serial | A (early-serial F since M-B.3) | real 16550 early output | real console/register_console + tty core (F.9) |
 | M-B.25/26 srcu+pid/security/vfs windows | A | — | pidns/security/vfs lifecycles |
-| M-B.27 cmdline echo + logbuf stats | echo F; stats A | live command line | **printk ringbuffer** must own these stats + message levels (F.2) |
+| M-B.27 cmdline echo + logbuf stats | echo F; **stats F — F.2 LANDED 2026-12-19** (usage_stats off the live ring; evidence f2-printk-logbuffer-20261219/) | live command line | per-message severity pins (F.2 outstanding) |
 | M-B.28 percpu announce | A | — | (F.8 percpu) |
 | M-B.29 ACPI/HPET/APIC window | A (MADT walk F) | MADT enumeration, checksums | real LAPIC enable + IOAPIC programming (F.7) |
 | M-B.30 TLB pair | A (cpuid walker F) | cpuid 0x18 walk | cpuinfo/cacheinfo real state |
@@ -86,7 +86,24 @@ initialization; sequencing does not follow golden line order.
   buffer (prb subset), loglevel filtering, console flush ordering;
   payload messages become printk() calls with real severities; M-B.27
   logbuf-stats contract migrates to the real producer; preserves every
-  golden byte via ordering+formatting.
+  golden byte via ordering+formatting. **DEFAULT-BOOT LEG LANDED
+  2026-12-19**: crate `rust/kernel/printk` (ring bootstrap/reserve/
+  commit/read-side + vprintk_store/record_print_text/print_time/
+  suppress/console flush + setup_log_buf decision functions; 13 host
+  tests incl. the data-less blocker fallback and ring-wrap suffix
+  invariants); all 216 payload record() sites flow through
+  vprintk_store + the synchronous boot-console flush; the "[    0.
+  000000] " prefix is produced by record_print_text at read time;
+  mb27 stats line reads usage_stats() off the LIVE ring; matrix f2-a
+  20/20, image ab0fd818…, evidence docs/evidence/f2-printk-logbuffer-
+  20261219/. Outstanding F.2 obligations (tracked): LOG_CONT merge
+  family (desc_reopen_last/prb_reserve_in_last/data_realloc — lands
+  with the first cont consumer); per-message severity pins (payload
+  default KERN_INFO until producers map pr_* levels); dynamic-ring
+  resize wiring (`log_buf_len=` / log_buf_add_cpu crossing →
+  memblock_alloc consumers; add_to_rb host-verified); per-message
+  local_clock timestamps (with F.6 timekeeping); multi-console/
+  deferred flush machinery (registers with F.6+/console drivers).
 - **F.3 — struct page / zones / free_area real objects**
   (rust/mm/page_alloc + rust/mm/sparse): replace pfn-side shadow with
   per-page state; managed/totalram become real counters; buddy model

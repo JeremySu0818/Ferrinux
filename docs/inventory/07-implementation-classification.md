@@ -65,7 +65,7 @@ sub-parts where noted). Integration obligations below are binding.
 | M-B.24 start_kernel mid-window | scheduler/rcu/IRQ announces | ANNOUNCE MODEL | — | real sched_init/rcu_init/init_IRQ |
 | M-B.25 console announce pair | console [ttyS0] lines | ANNOUNCE MODEL (early-serial output itself is FUNCTIONAL since M-B.3) | real 16550 driver path | real console/register_console lifecycle |
 | M-B.25/26 srcu + pid/security/vfs windows | L131-L142 | ANNOUNCE MODEL | — | real pid/vfs/security init lifecycle |
-| M-B.27 mb27_cmdline_logbuf | Kernel command line echo + logbuf stats | cmdline echo FUNCTIONAL (live command line); logbuf stats ANNOUNCE MODEL | live zeropage cmdline | real printk ringbuffer must produce the stats |
+| M-B.27 mb27_cmdline_logbuf | Kernel command line echo + logbuf stats | cmdline echo FUNCTIONAL (live command line); logbuf stats FUNCTIONAL (F.2 LANDED 2026-12-19: usage_stats() off the LIVE printk ring + real log_buf_add_cpu decision; every message now stored+read through rust/kernel/printk) | live zeropage cmdline | severity pins + resize legs tracked in 08 F.2 |
 | M-B.28 setup_percpu announce | L93 | ANNOUNCE MODEL | — | real percpu stats |
 | M-B.29 ACPI/HPET/APIC window | L118-121 | ANNOUNCE MODEL; MADT walk + table checksums FUNCTIONAL | MADT enumeration | real LAPIC enable + IOAPIC programming |
 | M-B.30 TLB entries pair | L124-125 | ANNOUNCE MODEL; cpuid 0x18 walker FUNCTIONAL | cpuid leaf walker | real cpu cacheinfo/tlb init |

@@ -14,7 +14,13 @@
 > roadmap; no new announcement-only units land. **F.1 (real initrd
 > release) LANDED 2026-12-19** (image 0fc57af1…, matrix f1-a 20/20,
 > evidence docs/evidence/f1-initrd-release-20261219/). **F.2 (printk
-> log buffer — rust/kernel/printk) is the active unit.** The
+> log buffer — rust/kernel/printk) DEFAULT-BOOT LEG LANDED 2026-12-19**
+> (crate + all 216 record() sites through vprintk_store/console flush;
+> mb27 stats from the live ring; image ab0fd818…, matrix f2-a 20/20,
+> evidence docs/evidence/f2-printk-logbuffer-20261219/; outstanding
+> F.2 tails tracked in 08: LOG_CONT family, severity pins, dynamic-ring
+> resize wiring, real timestamps with F.6). **F.3 (struct page / zones
+> / free_area real objects) is the active unit.** The
 > historical M-B golden-window log below is the compatibility surface
 > built so far, not a completion measure (see docs/inventory/07 + 08
 > for honest functional classification).
@@ -3839,12 +3845,36 @@
   → free-space delta). Image 0fc57af1…, smoke defconfig DIFF-PASS
   [1]-[16], matrix f1-a 20/20 (window [15] re-earned from the
   functional producer), clippy 8-baseline, workspace 74/546. Evidence
-  docs/evidence/f1-initrd-release-20261219/. NEXT: **F.2 — the printk
-  log buffer** (rust/kernel/printk: real prb-subset ring buffer,
-  loglevel filter, console flush ordering; payload messages become
-  printk() calls with real severities; the M-B.27 logbuf-stats
-  verification contract migrates to the real producer with the
-  historical evidence preserved).
+  docs/evidence/f1-initrd-release-20261219/. **F.2 LANDED 2026-12-19
+  (default-boot leg)**: new crate `rust/kernel/printk` — the pinned
+  v7.3.9 printk ringbuffer (bootstrap `_DEFINE_PRINTKRB` facts,
+  desc/data reserve+push_tail state machine incl. the reserved-
+  descriptor blocker semantics, prb_reserve/commit/read-side +
+  catch-up loops, usage_stats, add_to_rb) + the printk.c store/console
+  slice (vprintk_store newline/level/facility fill, record_print_text
+  with exact C truncation arithmetic, print_time, suppress filter, the
+  single-CON_PRINTBUFFER-console legacy_direct flush, log_buf_add_cpu/
+  log_buf_len_update); `#[repr(C)]` layout pins prb_desc=24 /
+  printk_info=88 (packed flags:5|level:3 byte, dev_info at 24 — the
+  917504 meta contract); recorded single-thread reductions documented
+  in the crate header (LOG_CONT merge family explicitly out-of-model,
+  tracked). Payload: the static ring mirrors the C `__log_buf` statics
+  (1.18MB .bss); prb_static_init at rust_main entry; ConsoleOut became
+  the record-text builder (vscnprintf-cap semantics; CR machine moved
+  to SerialCr); record() → printk_emit = vprintk_store + synchronous
+  boot-console flush — the "[    0.000000] " prefix now produced by
+  record_print_text/print_time at console-read time (216 call sites
+  unchanged); mb27 L96 reads usage_stats() off the LIVE ring + the
+  real log_buf_add_cpu(4) no-resize decision (hand-derived arithmetic
+  deleted). 13 new host tests; workspace 77 suites/559; payload clippy
+  exactly the 8-baseline; image ab0fd818…; smoke defconfig DIFF-PASS
+  [1]-[16]; matrix f2-a 20/20 (window [2] check_cmdline_logbuf re-
+  earned from the functional producer). Evidence docs/evidence/
+  f2-printk-logbuffer-20261219/. NEXT: **F.3 — struct page / zones /
+  free_area real objects** (rust/mm/page_alloc + rust/mm/sparse:
+  replace the pfn-side shadow with per-page state; managed/totalram
+  become real counters; the buddy model consumes page objects;
+  mem_init figures from real state).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
   `linux-7.3.9.tar.xz`. Provenance **fully verified** (`docs/provenance.md`):

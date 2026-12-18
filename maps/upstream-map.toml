@@ -221,6 +221,17 @@ status = "partial-model"
 deviations = ["early console/kaslr/5-level-lookup legs not implemented (safe at pinned layout; sentinel-gated)"]
 evidence = ["docs/design/x86-compressed-boot.md", "dist/build-record-mb6*.json"]
 
+[[unit]]
+id = "crate-printk"
+desc = "F.2: printk ringbuffer + store/console slice (default-boot leg)"
+upstream = ["kernel/printk/printk_ringbuffer.c", "kernel/printk/printk_ringbuffer.h", "kernel/printk/printk.c (vprintk_store, record_print_text/info_print_prefix/print_time, suppress_message_printing, setup_log_buf decision fns, print_log_buf_usage_stats, add_to_rb)"]
+symbols = ["prb_init", "prb_reserve", "prb_commit", "prb_final_commit", "prb_read", "_prb_read_valid", "prb_first_seq", "prb_next_seq", "desc_reserve", "data_alloc", "data_push_tail", "vprintk_store", "record_print_text", "print_time", "suppress_message_printing", "log_buf_add_cpu", "log_buf_len_update", "add_to_rb"]
+rust = ["rust/kernel/printk/src/"]
+status = "partial-model"
+deviations = ["single-thread boot reductions (cmpxchg→success path, barriers→no-op) recorded in the crate header; LOG_CONT merge family (desc_reopen_last/prb_reserve_in_last/data_realloc) + truncate_msg + KERN prefix parse (payload builders) + dynamic-ring resize wiring + multi-console/deferred flush OUT OF MODEL (08 F.2 tracked)"]
+kconfig = ["CONFIG_LOG_BUF_SHIFT=18", "CONFIG_LOG_CPU_MAX_BUF_SHIFT=12", "CONFIG_PRINTK_TIME=y", "CONFIG_PRINTK_CALLER unset", "CONFIG_CONSOLE_LOGLEVEL_DEFAULT=7", "CONFIG_MESSAGE_LOGLEVEL_DEFAULT=4"]
+evidence = ["docs/evidence/f2-printk-logbuffer-20261219/", "rust/kernel/printk/tests/"]
+
 # -------------------------------------------------- 2026-12-18 path moves
 # (upstream-alignment migration; old path -> new path; content preserved
 # byte-exactly except path-dependency + fixture-relative fixes recorded

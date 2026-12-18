@@ -800,16 +800,29 @@ const UTS_RELEASE_IDENTITY: &str = "7.3.9";
 /// Console output with the baseline 8250 console write semantics
 /// (8250_port.c __serial8250_console_fifo_write): '\r' before each '\n'
 /// unless the previous character written was '\r' (cr_sent).
+///
+/// F.2: ConsoleOut is the RECORD-TEXT BUILDER (the writer's vscnprintf
+/// target). The bytes accumulate into a LOG_LINE_MAX buffer (the C
+/// reserve cap semantics: the message text beyond the cap is dropped,
+/// as vscnprintf does at the reserve bound); record() then stores the
+/// message into the static log ring and the console WRITE path
+/// (SerialCr) emits it with the timestamp prefix that
+/// record_print_text produces on the read side. The timestamp prefix
+/// is NOT part of the message (printk.c: it is produced per line at
+/// console-read time).
 struct ConsoleOut {
-    cr_sent: bool,
+    buf: [u8; printk::LOG_LINE_MAX],
+    len: usize,
 }
 
-impl ConsoleOut {
-    fn byte(&mut self, b: u8) {
-        self.bytes(&[b]);
-    }
+/// The console write callback of the single boot console (the 8250
+/// driver's output leg, 8250_port.c __serial8250_console_fifo_write):
+/// the CR-insert state machine runs over each formatted write, with
+/// `cr_sent` starting false per call (the C local).
+struct SerialCr;
 
-    fn bytes(&mut self, s: &[u8]) {
+impl printk::ConsoleWrite for SerialCr {
+    fn write(&mut self, s: &[u8]) {
         // Exact mirror of the baseline state machine
         // (8250_port.c __serial8250_console_fifo_write): on the CR-insert
         // branch the source pointer does NOT advance — the '\n' itself is
@@ -818,18 +831,46 @@ impl ConsoleOut {
         // here, dropping every LF (records terminated CR-only; the whole
         // protocol block collapsed onto one log line — caught by the
         // differential run, fixed 2026-12-17).
+        let mut cr_sent = false;
         let mut i = 0;
         while i < s.len() {
-            if s[i] == b'\n' && !self.cr_sent {
+            if s[i] == b'\n' && !cr_sent {
                 serial_putc(b'\r');
-                self.cr_sent = true;
+                cr_sent = true;
                 // no advance: the '\n' emits next iteration
             } else {
                 serial_putc(s[i]);
                 i += 1;
-                self.cr_sent = false;
+                cr_sent = false;
             }
         }
+    }
+}
+
+impl ConsoleOut {
+    fn new() -> Self {
+        ConsoleOut { buf: [0; printk::LOG_LINE_MAX], len: 0 }
+    }
+
+    fn byte(&mut self, b: u8) {
+        // The reserve-cap truncation semantics (vscnprintf at the
+        // reserve bound): bytes past the record-text cap are dropped.
+        if self.len < self.buf.len() {
+            self.buf[self.len] = b;
+            self.len += 1;
+        }
+    }
+
+    fn bytes(&mut self, s: &[u8]) {
+        for &b in s {
+            self.byte(b);
+        }
+    }
+
+    /// The built record text (the writer's vscnprintf result before
+    /// the store strips the trailing newline).
+    fn msg(&self) -> &[u8] {
+        &self.buf[..self.len]
     }
 
     /// Zero-padded lowercase hex, `digits` nibbles (baseline e820 ranges
@@ -926,20 +967,119 @@ impl ConsoleOut {
     }
 }
 
-/// One early-boot record in baseline format: time prefix + text + CRLF.
-/// The body streams through the same ConsoleOut state machine (the
-/// baseline hands prefix+text+newline to one console write call; no '\n'
-/// occurs before the record end, so streaming is byte-equivalent).
+/// One boot message: the record builders produce the message TEXT
+/// (no timestamp prefix — the console read side produces that), and
+/// the store→flush path runs the real printk ring (F.2):
+/// vprintk_store (the trailing newline → LOG_NEWLINE) + the
+/// vprintk_emit legacy_direct console flush (record_print_text adds
+/// one prefix per line and re-adds the trailing newline; the SerialCr
+/// write emits the CRLFs). All payload producers are pr_info-shaped
+/// (level 6 < console_loglevel 7 prints; the per-message level pins
+/// are a tracked follow-up in docs/inventory/08 F.2).
 fn record(text: impl FnOnce(&mut ConsoleOut)) {
-    let mut co = ConsoleOut { cr_sent: false };
-    co.byte(b'[');
-    co.dec_width(0, 5); // seconds, width 5 (ts = 0: no timekeeping yet)
-    co.byte(b'.');
-    co.hex(0, 6); // microseconds, zero-padded
-    co.byte(b']');
-    co.byte(b' ');
+    let mut co = ConsoleOut::new();
     text(&mut co);
     co.byte(b'\n');
+    printk_emit(co.msg(), printk::KERN_INFO);
+}
+
+// ===========================================================================
+// F.2: the static log ring (printk.c:519 `_DEFINE_PRINTKRB
+// (printk_rb_static, CONFIG_LOG_BUF_SHIFT - PRB_AVGBITS, PRB_AVGBITS,
+// &__log_buf[0])` + the CONFIG_PRINTK buffer statics :486-508). The
+// buffers live in .bss exactly like the baseline's `static char
+// __log_buf[__LOG_BUF_LEN]`; the ring VIEW is bootstrapped once at
+// entry (the C link-time bootstrap, same values) into PRB, and the
+// boot-console reader state lives beside it (register_console's
+// con->seq = 0 for the CON_PRINTBUFFER boot console).
+// ===========================================================================
+
+static mut PRB_DATA: [u8; printk::LOG_BUF_LEN] = [0; printk::LOG_BUF_LEN];
+static mut PRB_DESCS: [printk::PrbDesc; 1 << printk::STATIC_DESC_BITS] =
+    [printk::PrbDesc::ZERO; 1 << printk::STATIC_DESC_BITS];
+static mut PRB_INFOS: [printk::PrintkInfo; 1 << printk::STATIC_DESC_BITS] =
+    [printk::PrintkInfo::ZERO; 1 << printk::STATIC_DESC_BITS];
+/// The live ring (bootstrapped by prb_static_init at entry, before
+/// any record(); the Option guards exactly-once initialization).
+static mut PRB: Option<printk::PrintkRingbuffer<'static>> = None;
+/// The single boot console's reader state (`con->seq`/`con->dropped`).
+static mut PRB_CON_SEQ: u64 = 0;
+static mut PRB_CON_DROPPED: u64 = 0;
+
+/// Bootstrap the static ring view (the C link-time `_DEFINE_PRINTKRB`
+/// bootstrap executed once at entry — identical state: `prb_init`'s
+/// bootstrap in the crate). Runs before the first record() consumer.
+fn prb_static_init() {
+    // SAFETY: single-threaded boot with interrupts disabled; this
+    // runs exactly once at the rust_main head. Every later access to
+    // the ring statics flows through PRB (printk_emit /
+    // prb_usage_stats), so the exclusive views created here are the
+    // only ones that ever coexist.
+    unsafe {
+        let data = core::slice::from_raw_parts_mut(
+            core::ptr::addr_of_mut!(PRB_DATA) as *mut u8,
+            printk::LOG_BUF_LEN,
+        );
+        let descs = core::slice::from_raw_parts_mut(
+            core::ptr::addr_of_mut!(PRB_DESCS) as *mut printk::PrbDesc,
+            1 << printk::STATIC_DESC_BITS,
+        );
+        let infos = core::slice::from_raw_parts_mut(
+            core::ptr::addr_of_mut!(PRB_INFOS) as *mut printk::PrintkInfo,
+            1 << printk::STATIC_DESC_BITS,
+        );
+        let prb = printk::PrintkRingbuffer::new(
+            data,
+            descs,
+            infos,
+            printk::STATIC_DESC_BITS,
+            printk::PRB_AVGBITS,
+        );
+        PRB = Some(prb);
+    }
+}
+
+/// vprintk_emit for one complete-line record: store into the live
+/// ring, then flush the boot console synchronously (the C
+/// legacy_direct console_unlock shape; the boot console never
+/// blocks). `ts_nsec` 0: the payload has no timekeeping yet — the
+/// same boot-era state the pre-F.2 hardcoded "[    0.000000]" prefix
+/// captured, now produced by print_time over the stored timestamp.
+fn printk_emit(text: &[u8], level: u8) {
+    // SAFETY: the single ring access path (see prb_static_init);
+    // builders never record() from inside a record (no reentrancy),
+    // single-threaded, interrupts disabled.
+    unsafe {
+        let prb = (*core::ptr::addr_of_mut!(PRB))
+            .as_mut()
+            .expect("prb_static_init ran at entry");
+        // The store failure (full rings in both dimensions) drops the
+        // record exactly like the C `goto out`; the boot corpus is
+        // orders of magnitude below the ring capacity.
+        let _ =
+            printk::vprintk_store(prb, 0, level, 0, 0, text);
+        let mut con = printk::Console {
+            seq: PRB_CON_SEQ,
+            dropped: PRB_CON_DROPPED,
+            writer: SerialCr,
+        };
+        printk::console_flush(prb, &mut con, &printk::LogConsoleCfg::default());
+        PRB_CON_SEQ = con.seq;
+        PRB_CON_DROPPED = con.dropped;
+    }
+}
+
+/// print_log_buf_usage_stats's source figures read off the LIVE ring
+/// (the L96 leg of mb27).
+fn prb_usage_stats() -> (usize, usize) {
+    // SAFETY: read-only view of the ring head state between stores
+    // (the printk_emit access discipline; single-threaded).
+    unsafe {
+        (*core::ptr::addr_of!(PRB))
+            .as_ref()
+            .expect("prb_static_init ran at entry")
+            .usage_stats()
+    }
 }
 
 // ===========================================================================
@@ -10593,40 +10733,35 @@ fn mb27_cmdline_logbuf(zp: usize) {
         co.bytes(cmdline);
     });
 
-    // --- L96: setup_log_buf(0) (init/main.c:1058) default env →
-    // print_log_buf_usage_stats (printk.c:1139-1147; §8 derivation).
-    const LOG_BUF_SHIFT: u32 = 18; // pinned defconfig
-    const LOG_CPU_MAX_BUF_SHIFT: u32 = 12; // pinned defconfig
-    const PRB_AVGBITS: u32 = 5; // printk.c:514
-    const PRB_DESC_SIZE: u64 = 24; // state_var 8 + blk_lpos 2*8 (ringbuffer.h:56-69)
-    const PRINTK_INFO_SIZE: u64 = 88; // seq/ts 16 + text_len 2 + fac 1 + bits 1 + pad 2
-                                      // + caller_id 4 + dev_info (16+48) (ringbuffer.h:18-33,
-                                      // dev_printk.h:24-29; CONFIG_PRINTK_EXECUTION_CTX unset)
-    let num_possible_cpus = 4u64; // the pinned VM (the mb24/mb26 pin)
-
-    let data = 1u64 << LOG_BUF_SHIFT; // __LOG_BUF_LEN (u32 log_buf_len, :507)
-    // log_buf_add_cpu (printk.c:1074-1105): (cpus-1) << MAX_BUF_SHIFT
-    // <= __LOG_BUF_LEN/2 → NO resize (crossing the gate = the unmodeled
-    // resize + pr_info trio → B-27 fail loud).
-    let cpu_extra = (num_possible_cpus - 1) << LOG_CPU_MAX_BUF_SHIFT;
-    if cpu_extra > data / 2 {
+    // --- L96: setup_log_buf(0) (init/main.c:1058) — the FUNCTIONAL
+    // path (F.2): the real log_buf_add_cpu() decision (printk.c:1074-
+    // 1105) over the pinned VM's possible-CPU count against the live
+    // static ring; the reference default env takes the no-resize `out:`
+    // leg → print_log_buf_usage_stats (printk.c:1139-1147) reading the
+    // LIVE ring's figures (descs_count = log_buf_len >> PRB_AVGBITS;
+    // meta = descs_count * (sizeof(prb_desc) + sizeof(printk_info))).
+    let num_possible_cpus = 4usize; // the pinned VM (the mb24/mb26 pin)
+    if printk::log_buf_add_cpu(num_possible_cpus).is_some() {
+        // C would memblock_alloc the dynamic ring, prb_init onto it and
+        // copy every record (B-27-2: the dynamic-ring rebind is a
+        // tracked F.2 follow-up — the resize decision + add_to_rb
+        // machinery are host-verified in the crate).
         panic_model_cmdline_logbuf();
     }
-    let descs_count = data >> PRB_AVGBITS;
-    let meta = descs_count * (PRB_DESC_SIZE + PRINTK_INFO_SIZE);
+    let (data, meta) = prb_usage_stats();
     let total = data + meta;
     record(|co| {
         // pr_fmt "printk: " + "log buffer data + meta data: %u + %zu = %zu bytes".
         co.bytes(b"printk: log buffer data + meta data: ");
-        co.dec_width(data, 0);
+        co.dec_width(data as u64, 0);
         co.bytes(b" + ");
-        co.dec_width(meta, 0);
+        co.dec_width(meta as u64, 0);
         co.bytes(b" = ");
-        co.dec_width(total, 0);
+        co.dec_width(total as u64, 0);
         co.bytes(b" bytes");
     });
 
-    // The boot verification pass (silent on success): the config-derived
+    // The boot verification pass (silent on success): the LIVE ring's
     // figures against the golden-recorded constants (the §8 arithmetic;
     // environment-invariant at the pinned VM).
     if data != 262144 || meta != 917504 || total != 1179648 {
@@ -11681,6 +11816,11 @@ fn mb5c_memory_accounting(zp: usize) {
 #[no_mangle]
 pub extern "C" fn rust_main(zp: usize) -> ! {
     serial_init();
+
+    // F.2: bootstrap the static log ring view before ANY message can
+    // flow (the C link-time _DEFINE_PRINTKRB state; the banner at the
+    // head of the start_kernel protocol block is the first consumer).
+    prb_static_init();
 
     // M-B.5b: zeropage sanitize rebuild — the baseline's
     // sanitize_boot_params (arch/x86/include/asm/bootparam_utils.h:38-96;

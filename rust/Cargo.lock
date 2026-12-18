@@ -41,6 +41,7 @@ dependencies = [
  "list",
  "memblock",
  "percpu",
+ "printk",
  "shrinker",
  "slub",
  "spinlock",
@@ -65,6 +66,10 @@ dependencies = [
 
 [[package]]
 name = "percpu"
+version = "0.0.0"
+
+[[package]]
+name = "printk"
 version = "0.0.0"
 
 [[package]]

@@ -47,6 +47,11 @@ workqueue = { path = "../../../../kernel/workqueue" }
 shrinker = { path = "../../../../mm/shrinker" }
 # M-B.24: the jiffies clocksource registration arithmetic (rust/clocksource).
 clocksource = { path = "../../../../kernel/time/clocksource" }
+# F.2: the printk log buffer (kernel/printk/printk_ringbuffer.c +
+# printk.c mirror; rust/kernel/printk) — the static log ring every
+# record() now stores into, with the console read/format/flush path
+# producing the boot-log lines.
+printk = { path = "../../../../kernel/printk" }
 # M-B.18f.4b: the shrinker_list head (rust/list — the payload holds
 # the typed head + the C-identity links).
 list = { path = "../../../../lib/list" }
