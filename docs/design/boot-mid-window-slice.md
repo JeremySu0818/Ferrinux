@@ -1552,3 +1552,97 @@ anchor; new [9] compares the golden 4-line window against the
 replacement tail byte-exactly. Boot matrix ×8 (image sha256
 6d79e9ed…, build-record-mb40f.json) → **20/20 DIFF-PASS**, [9] 4/4
 byte-identical on all four VMs; [6]-[8] unaffected.
+
+## 22. M-B.41-F addendum — the HPET cluster + the boot clocksource switch (golden L255-L258, plus the L66 gap line)
+
+The five lines `hpet: 3 channels of 0 reserved for per-cpu timers` /
+`hpet0: at MMIO 0xfed00000, IRQs 2, 8, 0` / `hpet0: 3 comparators,
+64-bit 100.000000 MHz counter` / `clocksource: Switched to clocksource
+tsc-early` — byte-identical across all four goldens — plus the
+pre-existing coverage gap `ACPI: HPET id: 0x8086a201 base: 0xfed00000`
+(golden L66; never emitted by any earlier window, never compared by
+any checker section).
+
+### Producers (reference initcall table again)
+
+The vmlinux.unstripped .init.data decode places `hpet_late_init` in
+the LEVEL-5 BASE section as the 2nd entry (`hpet_late_init5` @
+ffffffff837035a8) and `clocksource_done_booting` at
+ffffffff837035bc — every level-5 entry between them (init_amd_nbs,
+amd_smn_init, iomem_init_inode, irq_proc_init) prints nothing on this
+VM family. This confirms the build's source-macro → table-section
+map: `fs_initcall` → level 5 (like subsys_initcall → level-4 base and
+subsys_initcall_sync → the 4s SYNC run; §21's "level-5 SYNC"
+description of vga_arb_device_init is corrected to the **4s**
+section — the emitted ORDER was and remains correct; the code
+comment is fixed in this unit).
+
+`hpet_late_init` (arch/x86/kernel/hpet.c:1119, CONFIG_HPET=y +
+CONFIG_HPET_EMULATE_RTC=y): hpet_select_device_channel (ch0 → DEVICE;
+ch1 LEGACY from hpet_enable) → hpet_select_clockevents (silent unless
+!hpet_msi_disable && !boot_cpu_has(ARAT); candidates = UNUSED channels
+ch2.. with TN_FSB_CAP in their boot cfg; none → `pr_info "%d channels
+of %d" (nr_channels, 0)`) → hpet_reserve_platform_timers →
+`hpet_alloc` (drivers/char/hpet.c:806) printing the two `hpet0:`
+lines — hd_irq = {HPET_LEGACY_8254 2, HPET_LEGACY_RTC 8, ch>=2 =
+hc->irq = Tn_INT_ROUTE_CNF bits} — then nr_clockevents == 0 returns
+before the cpuhp states. The char device's OWN `hpet_init` (L6 table
+slot) merely registers /dev/hpet + the PNP0103 platform driver: the
+hpet0: lines exist only because of this path. `clocksource_done_
+booting` runs the first real clocksource_select(): best of the four
+already-registered clocksources by rating (jiffies 1,
+refined-jiffies 1+1, hpet 250, **tsc-early 299**) → the single switch
+line; "tsc" (300) only registers at init_tsc_clocksource6 and acpi_pm
+AFTER done_booting in the level-5 table (golden L263) — hence never a
+second switch.
+
+### LIVE facts
+
+acpi_root()+acpi_find_table("HPET") (GAS space_id check mirrors
+acpi_parse_hpet boot.c:902; base = rd64(table+44)); general
+capabilities rd64(base) → comparators ((cap>>8)&0x1f)+1, period_fs
+(cap>>32, MHz via the hpet_alloc rounding (10^15+period/2)/period
+then /1e6 %u.%06u), 64-bitness (cap & 0x2000); per-channel
+HPET_Tn_CFG(i) reads (route bits + FSB_CAP candidate test); the
+HPET_CFG global-enable leg executes LIVE (rd64 + conditional wr64
+counter-reset/enable at +0x10/+0xf0 — new wr64 helper); ARAT via
+LIVE CPUID 0x80000007.EDX[9]; the L66 line re-uses the same table
+walk (id = rd32(table+36)).
+
+### Bug found by this unit: decompressor boot-stack overflow
+
+The first smoke stalled silently at the HPET MMIO read; `-d int`
+showed #PF at 0xfed00000 (CR2), triple-fault through the null IDT.
+The live CR3 is the **decompress-boot stub's** page tables (0x118000;
+the stub builds them and jumps to the payload — the payload never
+reloads its own copy). A full dump of the 4th PD page showed entries
+0-334 intact and entries ~335-511 smashed with stack-frame values:
+the stub's `stub_boot_stack` (4 KiB, M-B.6b) sits directly above the
+6 .pgtable pages and the decompressor's deep frames overflowed it by
+~4 KiB, destroying the identity mappings of [3.65, 4) GiB — where the
+HPET (0xfed00000) lives. No earlier unit ever touched that range, so
+the corruption was latent since the first compressed build. Fix:
+stub_boot_stack 4 KiB → **16 KiB = BOOT_STACK_SIZE (asm/boot.h:36)**,
+the baseline value our stub had deviated from. Verified by the byte-
+exact second smoke (first-smoke-class after the fix).
+
+### Classification & sentinels
+
+PARTIAL MODEL. FUNCTIONAL: the whole window derives from LIVE
+ACPI/MMIO/CPUID reads (device facts, not constants). PINNED OUT by
+sentinel B-41-1: clocksource=/tsc=/hpet= cmdline tokens, ARAT set,
+non-MEM GAS, absent HPET table, out-of-range period (whole-window
+absent leg), <2 or >8 comparators, any FSB-capable candidate
+("of N≠0"). The L66 line closes the acpi_parse_hpet coverage gap;
+neighboring lines L65 "ACPI: Using ACPI (MADT)…" and the L67+ "CPU
+topo:" run remain OPEN GAPS for the smp-boot/MADT window owners
+(recorded, unclaimed).
+
+### Verification
+
+check_rcu_window.py: [9] replacement tail re-cut at the "hpet: "
+anchor; NEW [10] (4-line cluster) and [11] (L66 one-liner). Boot
+matrix ×8 (image sha256 80ef80e0…, build-record-mb41f.json) →
+**20/20 DIFF-PASS**; [10] and [11] byte-identical on all four VMs;
+[1]-[9] unaffected. Kernel clippy 8-warning baseline; workspace 75
+suites green.

@@ -727,6 +727,9 @@ unsafe fn rd32(a: usize) -> u32 {
 unsafe fn rd64(a: usize) -> u64 {
     (a as *const u64).read_volatile()
 }
+unsafe fn wr64(a: usize, v: u64) {
+    (a as *mut u64).write_volatile(v)
+}
 
 // UART drain before exiting (mirrors tests/initramfs/init.rs rationale:
 // QEMU exit can truncate pending chardev output; observed in the first
@@ -7533,10 +7536,11 @@ fn mb39f_l4_initcall_window(zp: usize) {
 // vgaarb lines for the boot VGA device; design §21).
 //
 // Baseline producer (frozen tree drivers/pci/vgaarb.c):
-// vga_arb_device_init (subsys_initcall_sync — the level-5 SYNC
-// section, which runs after the level-5 base initcalls; the golden
-// shows no observable output between the M-B.39-F e820 tail and this
-// cluster). Chain: misc_register(/dev/vga_arbiter, silent) +
+// vga_arb_device_init (subsys_initcall_sync — in THIS build the
+// __initcall4s SYNC run gathered right before __initcall5_start
+// (System.map: ...vga_arb_device_init4s), executed after the level-4
+// base section; the golden shows no observable output between the
+// M-B.39-F e820 tail and this cluster). Chain: misc_register(/dev/vga_arbiter, silent) +
 // bus_register_notifier (silent) → pci_get_subsys(ANY_ID…) over the
 // global device list (= the bus-0 scan order) → pci_is_vga
 // (class>>8 == PCI_CLASS_DISPLAY_VGA 0x0300, or NOT_DEFINED_VGA
@@ -7687,6 +7691,263 @@ fn mb40f_vgaarb_window() {
     }
     record(|co| {
         co.bytes(b"vgaarb: loaded");
+    });
+}
+
+// ===========================================================================
+// M-B.41-F: the HPET cluster + the boot clocksource switch (golden
+// L255-L258; design §22).
+//
+// Producers, pinned from the reference build's OWN initcall table
+// (vmlinux.unstripped .init.data, 4-byte relative encodings): the
+// first three lines are hpet_late_init — fs_initcall in source, which
+// THIS v7.3.9 places in the LEVEL-5 base section as the 2nd entry
+// (...hpet_late_init5 @ ffffffff837035a8, right after the silent
+// nmi_warning_debugfs5); the fourth line is clocksource_done_booting
+// (...clocksource_done_booting5 @ ffffffff837035bc — every level-5
+// entry between them (init_amd_nbs, amd_smn_init, iomem_init_inode,
+// irq_proc_init) prints nothing on this VM family). The
+// fs_initcall -> level-5 placement is the same macro-level quirk
+// already recorded for subsys_initcall (-> level 4 base, M-B.39-F) and
+// subsys_initcall_sync (-> the 4s SYNC run, M-B.40-F).
+//
+// hpet_late_init (arch/x86/kernel/hpet.c:1119), on top of the
+// M-B.29-F hpet_enable facts (HPET enabled, CONFIG_HPET=y,
+// CONFIG_HPET_EMULATE_RTC=y):
+//   1. hpet_select_device_channel: ch0 UNUSED -> HPET_MODE_DEVICE.
+//      (hpet_enable had already set ch1 -> LEGACY, EMULATE_RTC=y.)
+//   2. hpet_select_clockevents: runs only when !hpet_msi_disable
+//      (no hpet= token — sentinel) and !boot_cpu_has(X86_FEATURE_
+//      ARAT) — LIVE CPUID 0x80000007.EDX[9] check; hpet_create_-
+//      irq_domain must succeed (its failure leg erases the line);
+//      clockevent candidates = channels still UNUSED after step 1
+//      (ch2.. here) whose LIVE per-channel config (base + 0x100 +
+//      0x20*i) has TN_FSB_CAP (0x8000); the q35 HPET has none, so
+//      pr_info "%d channels of %d reserved for per-cpu timers"
+//      prints (nr_channels, 0). Any candidate flips the count ->
+//      sentinel B-41-1.
+//   3. hpet_reserve_platform_timers -> hpet_alloc (drivers/char/
+//      hpet.c:806). This is the ONLY boot path that prints the two
+//      hpet0: lines — the char device's own hpet_init (L6 table
+//      slot, device_initcall in source) merely registers /dev/hpet +
+//      the PNP0103 platform driver. hd_irq = {HPET_LEGACY_8254 2,
+//      HPET_LEGACY_RTC 8, ch i>=2 = hc->irq = the LIVE Tn_INT_ROUTE_
+//      CNF bits (cfg >> 8) & 0xf}; "hpet0: at MMIO 0x%lx, IRQ%s" +
+//      "%s %u" per channel (str_plural), base = the ACPI HPET table
+//      GAS address (LIVE acpi_find_table walk); then "%u comparators,
+//      %d-bit %u.%06u MHz counter" from the LIVE 64-bit general-
+//      capabilities word at base+0: comparators = ((cap >> 8) &
+//      0x1f) + 1 (hpet_enable's channels use the SAME field, so the
+//      ntimer agreement check is structural), %d-bit from cap &
+//      HPET_COUNTER_SIZE_MASK (0x2000; include/linux/hpet.h:51),
+//      MHz = do_div rounding (10^15 + period/2) / period with
+//      period_fs = cap >> 32. Then the (mcfg & ENABLE) == 0 leg runs
+//      LIVE (counter reset at +0xf0 + global enable at +0x10; the
+//      q35 BIOS already enabled it, so typically no write).
+//   4. nr_clockevents == 0 -> early return (no cpuhp states).
+//
+// clocksource_done_booting (kernel/time/clocksource.c): curr =
+// clocksource_default_clock() (the jiffies fallback), finished_booting,
+// then the FIRST real clocksource_select(): best of the clocksources
+// registered at this point — exactly the four already in the covered
+// prefix: jiffies rating 1 (jiffies.c:34), refined-jiffies 1+1
+// (rating++ at jiffies.c:83), hpet 250 (hpet.c:854), tsc-early 299
+// (tsc.c:1157). "tsc" (300) registers only at device_initcall
+// (init_tsc_clocksource6) and acpi_pm AFTER done_booting in the SAME
+// level-5 table slot (init_acpi_pm_clocksource5 @ ffffffff83703684,
+// golden L263) — so the single boot switch lands on tsc-early.
+//
+// Sentinels B-41-1: clocksource= / tsc= / hpet= cmdline tokens (the
+// override and hpet=verbose print legs), ARAT set (the line-1
+// suppressor), non-memory GAS / absent HPET table / counter period
+// outside [HPET_MIN_PERIOD, HPET_MAX_PERIOD] (the hpet_enable
+// out_nohpet leg would erase the whole window), fewer than 2
+// comparators (the EMULATE_RTC leg in hpet_enable), and any
+// FSB-capable candidate channel. The hpet=disable / nohpet legs
+// stay behind the M-B.29-F GATE_TOKENS.
+// ===========================================================================
+
+/// HPET-window out-of-model sentinel (B-41-1).
+fn panic_model_hpet_window() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: hpet window out of model");
+    });
+    halt_forever()
+}
+
+/// Emit the golden L255-L258 window (see the header comment).
+fn mb41f_hpet_cluster_window(zp: usize) {
+    // --- Out-of-model command-line legs (B-41-1).
+    let toks: [&[u8]; 3] = [b"clocksource=", b"tsc=", b"hpet="];
+    for tok in toks {
+        if cmdline_has(zp, tok) {
+            panic_model_hpet_window();
+        }
+    }
+    // hpet_select_clockevents early-return leg: X86_FEATURE_ARAT =
+    // CPUID 0x80000007.EDX[9] (arch/x86/kernel/process.c legacy).
+    let (_a, _b, _c, d7) = cpuid_leaf(0x8000_0007);
+    if d7 & (1 << 9) != 0 {
+        panic_model_hpet_window();
+    }
+
+    // --- LIVE ACPI HPET table (hpet_address = the GAS base).
+    let root = acpi_root();
+    let hpet_tab = acpi_find_table(&root, b"HPET");
+    if hpet_tab == 0 {
+        panic_model_hpet_window();
+    }
+    // Baseline validation is ONLY the space_id leg
+    // (acpi_parse_hpet, arch/x86/kernel/acpi/boot.c:902-906: non-MEM
+    // GAS pr_warns and leaves hpet_address 0 -> whole window absent).
+    if unsafe { rd8(hpet_tab + 40) } != 0 {
+        panic_model_hpet_window();
+    }
+    let base = unsafe { rd64(hpet_tab + 44) } as usize;
+    if base == 0 || base + 0x500 > 0x1_0000_0000 {
+        // outside the stub identity map [0, 4 GiB) — out of model.
+        panic_model_hpet_window();
+    }
+
+    // --- LIVE general capabilities (hpet_readl(HPET_ID/PERIOD)).
+    let cap = unsafe { rd64(base) };
+    let comparators = ((cap >> 8) & 0x1f) + 1; // HPET_ID_NUMBER == NUM_TIM_CAP
+    if !(2..=8).contains(&comparators) {
+        // the EMULATE_RTC channels<2 leg, and a sanity bound on the
+        // IRQ list (fixed stack below).
+        panic_model_hpet_window();
+    }
+    let period_fs = (cap >> 32) & 0xffff_ffff;
+    if !(100_000..=100_000_000).contains(&period_fs) {
+        // hpet_enable's HPET_MIN/MAX_PERIOD out_nohpet leg: the whole
+        // window would be absent.
+        panic_model_hpet_window();
+    }
+
+    // --- LIVE per-channel configs: FSB_CAP candidates (ch2..: ch0 is
+    // the /dev/hpet channel, ch1 the RTC one) and ch>=2 route bits.
+    let mut hd_irq = [0u32; 8];
+    hd_irq[0] = 2; // HPET_LEGACY_8254 (asm/hpet.h:41)
+    hd_irq[1] = 8; // HPET_LEGACY_RTC (asm/hpet.h:42)
+    let n = comparators as usize;
+    for (i, irq) in hd_irq[..n].iter_mut().enumerate() {
+        let cfg = unsafe { rd32(base + 0x100 + i * 0x20) }; // HPET_Tn_CFG(i)
+        if i >= 2 {
+            *irq = (cfg >> 8) & 0xf; // Tn_INT_ROUTE_CNF == hc->irq
+            if cfg & 0x8000 != 0 {
+                // HPET_TN_FSB_CAP (asm/hpet.h:53): hpet_select_clockevents
+                // would reserve a channel -> "of N" with N != 0.
+                panic_model_hpet_window();
+            }
+        }
+    }
+
+    // --- L255: hpet_select_clockevents tail ("of 0": LIVE, no
+    // FSB-capable candidates survived the checks above).
+    record(|co| {
+        co.bytes(b"hpet: ");
+        co.dec_width(comparators, 0);
+        co.bytes(b" channels of 0 reserved for per-cpu timers");
+    });
+
+    // --- L256: hpet_alloc "hpet0: at MMIO 0x%lx, IRQ%s" + "%s %u".
+    record(|co| {
+        co.bytes(b"hpet0: at MMIO 0x");
+        let mut nd = 1usize; // %lx: minimal significant digits
+        let mut x = base as u64 >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(base as u64, nd);
+        co.bytes(if n > 1 { b", IRQs" } else { b", IRQ" }); // str_plural
+        for (i, irq) in hd_irq[..n].iter().enumerate() {
+            co.bytes(if i > 0 { b", " } else { b" " });
+            co.dec_width(*irq as u64, 0);
+        }
+    });
+
+    // --- L257: hpet_alloc "%u comparators, %d-bit %u.%06u MHz".
+    let mut tick_hz = 1_000_000_000_000_000u64 + period_fs / 2; // round
+    tick_hz /= period_fs; // drivers/char/hpet.c:867-871 do_div
+    let mhz = tick_hz / 1_000_000;
+    let mhz_rem = tick_hz % 1_000_000;
+    record(|co| {
+        co.bytes(b"hpet0: ");
+        co.dec_width(comparators, 0);
+        co.bytes(if cap & 0x2000 != 0 {
+            b" comparators, 64-bit " // HPET_COUNTER_SIZE_MASK
+        } else {
+            b" comparators, 32-bit "
+        });
+        co.dec_width(mhz, 0);
+        co.bytes(b".");
+        // %06u: the remainder is < 10^6 — six zero-padded digits.
+        let mut scale = 100_000u64;
+        while scale > 0 {
+            co.byte(b'0' + (mhz_rem / scale % 10) as u8);
+            scale /= 10;
+        }
+        co.bytes(b" MHz counter");
+    });
+
+    // The (mcfg & HPET_ENABLE_CNF) == 0 leg: counter reset + global
+    // enable, LIVE on the real block (the q35 BIOS leaves it enabled;
+    // the leg preserves the baseline's register side effects).
+    let mcfg = unsafe { rd64(base + 0x10) }; // HPET_CFG
+    if mcfg & 1 == 0 {
+        unsafe {
+            wr64(base + 0xf0, 0); // HPET_COUNTER
+            wr64(base + 0x10, mcfg | 1);
+        }
+    }
+
+    // --- L258: clocksource_done_booting -> clocksource_select().
+    // Ratings from the frozen tree (see the header); the registration
+    // set at this point is exactly the four lines already in the
+    // covered prefix (L80/L115/L119/L122), so tsc-early (299) wins.
+    const CS_RATINGS: [(&[u8], u32); 4] = [
+        (b"jiffies", 1),
+        (b"refined-jiffies", 2),
+        (b"hpet", 250),
+        (b"tsc-early", 299),
+    ];
+    let mut best = CS_RATINGS[0];
+    for cs in CS_RATINGS[1..].iter() {
+        if cs.1 > best.1 {
+            best = *cs;
+        }
+    }
+    record(|co| {
+        co.bytes(b"clocksource: Switched to clocksource ");
+        co.bytes(best.0);
+    });
+
+    // The acpi_parse_hpet printout (arch/x86/kernel/acpi/boot.c:938,
+    // golden L66 at 0.027s — the HPET-table discovery line): the SAME
+    // LIVE table facts (id = the table's hpet_number u32 at +36,
+    // base = the GAS address), replayed after the window chain
+    // because this slice's boot stream is window-sequential; the
+    // checker pairs it as its own one-line window (gap closure
+    // recorded in design §22).
+    record(|co| {
+        let id = unsafe { rd32(hpet_tab + 36) };
+        co.bytes(b"ACPI: HPET id: 0x");
+        let mut nd = 1usize; // %#x: minimal significant digits
+        let mut x = (id >> 4) as u64;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(id as u64, nd);
+        co.bytes(b" base: 0x");
+        let mut nd = 1usize; // %#lx
+        let mut x = (base as u64) >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(base as u64, nd);
     });
 }
 
@@ -8803,6 +9064,14 @@ fn mb5c_memory_accounting(zp: usize) {
         // vga_arb_device_init single-device path; design
         // boot-mid-window-slice.md §21).
         mb40f_vgaarb_window();
+
+        // --- M-B.41-F: the HPET cluster + the boot clocksource
+        // switch (golden L255-L258 — hpet_late_init + clocksource_-
+        // done_booting, both in the level-5 base section of the
+        // reference initcall table; the HPET facts are LIVE ACPI
+        // HPET-table + MMIO capability/config reads plus a LIVE
+        // ARAT cpuid check; design boot-mid-window-slice.md §22).
+        mb41f_hpet_cluster_window(zp);
 
         // --- M-B.16b: the post-Memory: head cache window (design
         // §3.19): ptlock_cache_init + the pgtable/debug no-op records.

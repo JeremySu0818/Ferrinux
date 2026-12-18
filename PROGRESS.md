@@ -3497,6 +3497,50 @@
      whether the MMIO/IRQ/MHz facts require LIVE HPET MMIO reads
      (GHET header + comparator period probe) vs pinned constants,
      and re-derive the 4-golden stability span before starting.**
+     **M-B.41-F (HPET cluster + boot clocksource switch) LANDED
+     2026-12-18**: golden L255-L258 (4 lines byte-identical x4) PLUS
+     the pre-existing golden-L66 coverage gap "ACPI: HPET id:
+     0x8086a201 base: 0xfed00000" (acpi_parse_hpet; never emitted by
+     any earlier window - closed here as the same producer's output).
+     Producers pinned from the reference initcall table: hpet_late_-
+     init5 + clocksource_done_booting5 in the LEVEL-5 BASE section
+     (this build maps source fs_initcall -> level 5; vgaarb's section
+     wording corrected to the 4s SYNC run - order unaffected).
+     Content FULLY LIVE: ACPI HPET table via acpi_find_table (GAS
+     space_id check mirrors boot.c:902, base +44, id +36), rd64
+     general capabilities (comparators, period_fs -> MHz with the
+     hpet_alloc rounding, 64-bit bit), rd32 Tn_CFG(i) route bits +
+     FSB_CAP candidate test, LIVE conditional HPET_CFG global-enable
+     write (new wr64 helper), CPUID 0x80000007 EDX[9] ARAT gate,
+     ratings-table decision (tsc-early 299 > hpet 250 >
+     refined-jiffies 2 > jiffies 1). BOOT-INFRASTRUCTURE BUG found:
+     first smoke = silent triple-fault #PF at 0xfed00000 - the live
+     CR3 is the DECOMPRESS-BOOT STUB's page tables at 0x118000 and
+     the stub's 4 KiB stub_boot_stack (directly above the 6 .pgtable
+     pages) had overflowed ~4 KiB into the last PD page, destroying
+     the identity mappings of [3.65,4) GiB - latent since the first
+     compressed build (no prior unit touched that range); fixed to
+     the baseline BOOT_STACK_SIZE 16 KiB (asm/boot.h:36); second
+     smoke byte-exact. Checker: [9] tail re-cut, NEW [10] (4-line
+     cluster) + [11] (L66 one-liner). Boot matrix x8 (image 80ef80e0)
+     **20/20 DIFF-PASS**, [10]/[11] 4/4 on all four VMs; workspace
+     green (75 suites), kernel clippy 8. Design S22. Evidence docs/
+     evidence/mb41f-hpet-20261218/. NEXT: **M-B.42-F = the PnP
+     resource window (golden L259-L264: "acpi PNP0C01:00: Reserved
+     [mem 0xb0000000-0xbfffffff]", "pnp: PnP ACPI init", "ACPI: IRQ 4
+     override to edge(!), high(!)", "pnp: PnP ACPI: found 4 devices",
+     "clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff,
+     max_idle_ns: 2085701024 ns", "NET: Registered PF_INET protocol
+     family" - producers acpi_reserve_motherboard_resources5,
+     pnpacpi_init5 (D28D0000:00 + PNP0C01/PNP0C02/PNP0B00/PNP0C01
+     device scan - LIVE PNP0C02 resource walks from the DSDT are
+     feasible via the MB36F namespace), init_acpi_pm_clocksource5
+     (acpi PM blk via FACP, LIVE port reads + the clocksource rating
+     arithmetic already in rust/clocksource) and inet_init5 - pin
+     each line to its table slot, re-derive the 4-golden stability
+     span, and NOTE the still-open L65/L67 gaps ("ACPI: Using ACPI
+     (MADT)", "CPU topo:") as candidates for a follow-up gap-closure
+     unit before starting.**
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

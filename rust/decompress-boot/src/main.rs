@@ -260,11 +260,16 @@ stub_gdtr32:
 stub_pgtable:
     .fill   6 * 4096, 1, 0
 
-# ---- Boot stack (4 KiB) ----
+# ---- Boot stack (16 KiB — BOOT_STACK_SIZE 0x4000 for x86_64,
+# asm/boot.h:36; the M-B.6b 4 KiB deviation overflowed into the
+# .pgtable page below it (found by M-B.41-F: the decompressor's deep
+# frames smashed the last 177 PD entries, i.e. the [3.65, 4) GiB
+# identity mappings, silently for every unit that never touched that
+# range). ----
     .section .boot_bss, "aw", @nobits
     .balign 16
 stub_boot_stack:
-    .fill   4096, 1, 0
+    .fill   16 * 1024, 1, 0
     .globl  stub_boot_stack_top
 stub_boot_stack_top:
 "#);

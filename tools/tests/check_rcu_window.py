@@ -597,9 +597,9 @@ def main():
     # from the "...: vgaarb: setting as boot VGA device" line through
     # "vgaarb: loaded" (4 lines, byte-identical across all four
     # goldens); the replacement side: from its vgaarb cluster start
-    # to the end (minus FERRINUX markers). Device identity, class
-    # match and the owns=io+mem string are LIVE (fresh conf1 walk +
-    # PCI_COMMAND read in mb40f_vgaarb_window).
+    # to the HPET cluster (section [10]; minus FERRINUX markers).
+    # Device identity, class match and the owns=io+mem string are
+    # LIVE (fresh conf1 walk + PCI_COMMAND read in
     if bounds["golden"] is not None and bounds["replacement"] is not None:
         def vga_start(g):
             return [i for i, m in enumerate(g)
@@ -615,8 +615,13 @@ def main():
             )
         else:
             g9_window = golden[g9[0]:g9e[0] + 1]
+            # Replacement tail ends at the HPET cluster (section [10]).
+            r_hpet = [i for i, m in enumerate(repl)
+                      if m.startswith(b"hpet: ")]
+            r9_end = r_hpet[0] if r_hpet else len(repl)
             r9_window = [
-                m for m in repl[r9[0]:] if not m.startswith(b"FERRINUX")
+                m for m in repl[r9[0]:r9_end]
+                if not m.startswith(b"FERRINUX")
             ]
             if len(r9_window) != len(g9_window):
                 fails.append(
@@ -635,6 +640,73 @@ def main():
                 if mism9 == 0:
                     log(f"[9] all {len(g9_window)} vgaarb-window "
                         f"messages byte-identical")
+
+    # [10] the M-B.41-F HPET cluster (design §22): golden from the
+    # "hpet: 3 channels of 0 reserved for per-cpu timers" line
+    # through "clocksource: Switched to clocksource tsc-early" (4
+    # lines, byte-identical across all four goldens); the replacement
+    # side: from its "hpet: " line to the "ACPI: HPET id:" line
+    # (exclusive, minus FERRINUX markers). The comparator count, the
+    # MMIO base, the MHz figure and the IRQ routes are LIVE (ACPI
+    # HPET-table walk + MMIO capability/config reads in
+    # mb41f_hpet_cluster_window).
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        g10 = [i for i, m in enumerate(golden)
+               if m.startswith(b"hpet: ")]
+        r10 = [i for i, m in enumerate(repl) if m.startswith(b"hpet: ")]
+        g10e = [i for i, m in enumerate(golden)
+                if m == b"clocksource: Switched to clocksource tsc-early"]
+        r10e = [i for i, m in enumerate(repl)
+                if m.startswith(b"ACPI: HPET id: ")]
+        if not g10 or not r10 or not g10e or g10e[0] < g10[0] \
+                or not r10e or r10e[0] < r10[0]:
+            fails.append(
+                f"[10] anchors: golden {g10[:1]}/{g10e[:1]}, "
+                f"replacement {r10[:1]}/{r10e[:1]}"
+            )
+        else:
+            g10_window = golden[g10[0]:g10e[0] + 1]
+            r10_window = [
+                m for m in repl[r10[0]:r10e[0]]
+                if not m.startswith(b"FERRINUX")
+            ]
+            if len(r10_window) != len(g10_window):
+                fails.append(
+                    f"[10] replacement window {len(r10_window)} lines, "
+                    f"golden {len(g10_window)}"
+                )
+            else:
+                mism10 = 0
+                for i in range(len(g10_window)):
+                    if g10_window[i] != r10_window[i]:
+                        mism10 += 1
+                        fails.append(
+                            f"[10] line {i}: golden {g10_window[i]!r} "
+                            f"!= replacement {r10_window[i]!r}"
+                        )
+                if mism10 == 0:
+                    log(f"[10] all {len(g10_window)} hpet-window "
+                        f"messages byte-identical")
+
+    # [11] the M-B.41-F HPET-table discovery line (golden L66
+    # "ACPI: HPET id: 0x%08x base: 0x%lx", acpi_parse_hpet — a
+    # pre-existing coverage gap closed by this unit; single
+    # occurrence in each stream, both sides LIVE from the ACPI HPET
+    # table walk).
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        g11 = [m for m in golden if m.startswith(b"ACPI: HPET id: ")]
+        r11 = [m for m in repl if m.startswith(b"ACPI: HPET id: ")]
+        if len(g11) != 1 or len(r11) != 1:
+            fails.append(
+                f"[11] occurrences: golden {len(g11)}, "
+                f"replacement {len(r11)}"
+            )
+        elif g11[0] != r11[0]:
+            fails.append(
+                f"[11] golden {g11[0]!r} != replacement {r11[0]!r}"
+            )
+        else:
+            log("[11] HPET id/base line byte-identical")
 
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"
     for f_ in fails:
