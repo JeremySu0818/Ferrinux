@@ -3240,6 +3240,14 @@
      subset plan vs a documented deferral (never hardcoded) during
      the milestone. Extend the checker with a NEW SECTION [5] over
      this window (end anchor TBD from the stable segment).
+     **POLICY CORRECTION 2026-12-18 (AGENTS.md discipline amendment):
+     this unit executes as M-B.36-F — FUNCTIONAL-FIRST: the window is
+     derived only from a live AML namespace parse + static _CRS
+     resource decode of the VM's real DSDT/FADT/MADT inside the
+     payload (grammar fully decoded 2026-12-18 vs QEMU 11.1.4
+     AmlBuilder + frozen-tree acpi_ps_get_next_package_length
+     4-bit-byte0 PkgLength semantics); no size formulas or constants;
+     _OSC lines stay deferred pending AML interpreter.**
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
@@ -3308,6 +3316,56 @@ Every work-unit entry below must carry one or more of:
 - `diff-pass` — differential check vs baseline passed under equivalent conditions
 - `unverified` — implemented/compiled but not yet differentially verified (never count as done)
 - `inventory` — source-derived coverage data (generator + output paths)
+
+## Status classification — 2026-12-18 reclassification correction
+
+Per the permanent AGENTS.md Execution-discipline amendment (2026-12-18):
+functional subsystem behavior and its observable output are implemented
+**together**; announcement-only models never substitute for subsystem
+initialization/operation; work order follows real source dependencies,
+not golden-log order. Four explicit classes — FUNCTIONAL, PARTIAL
+MODEL, ANNOUNCE MODEL, INTEGRATED — are defined, and every component
+mapped, in `docs/inventory/07-implementation-classification.md`
+(referenced from `status-map.json` / `00-overview.md`).
+
+**Reclassification of the ledger (correction, not a scope change — all
+recorded DIFF-PASS/test facts stand unchanged):**
+
+1. Genuinely FUNCTIONAL (oracle/probe-verified real implementations;
+   boot/integration status as recorded): boot protocol/head/early
+   print (M-B.1..3), compressed boot + DEFLATE (M-B.4/6), e820
+   (M-B.5a), sanitize (M-B.5b), memblock incl. allocation primitives
+   (M-B.5c/7), setup reservation flows (M-B.8), buddy boot-free +
+   runtime-free paths (M-B.11/12); FUNCTIONAL-but-not-yet-consumed
+   libraries: SLUB (M-B.13), xarray (M-B.21), vmap_area (M-B.22).
+2. PARTIAL MODELS: zone/memmap + zonelist windows (M-B.9/10),
+   vmalloc-stat windows (M-B.16/19/20) — real derived math over live
+   payload state, no live subsystem behind them.
+3. ANNOUNCE MODELS: the boot-log window units M-B.14..M-B.35
+   (vfs-caches, start_kernel, console/srcu/pid/vfs announces,
+   cmdline+logbuf, percpu, ACPI/HPET/APIC, TLB, smpboot, mitigations/
+   FPU, smpbringup, post-Memory initcalls, device-probe window).
+   Their byte-exact DIFF-PASS results verify the OUTPUT DERIVATION
+   from live firmware/hardware inputs, and several embed FUNCTIONAL
+   probe sub-parts (cpuid, XGETBV, MADT walk, SMBIOS scan, MCFG/ECAM,
+   conf1 probe) — but the shadowed subsystems (IDT, CPU init, SMP
+   bringup, timers, RTC, audit, MTRR, kprobes, hugetlb, PCI device
+   model) are NOT implemented, so NO window unit counts as subsystem
+   completion in the inventory. Where a window unit was described as
+   "LANDED", that means "byte-exact output window landed", not
+   "subsystem done"; the binding integration obligations are listed
+   per-unit in the classification doc.
+4. From 2026-12-18 forward every new unit is FUNCTIONAL-FIRST: the
+   line(s) it emits are produced by the subsystem actually running;
+   existing ANNOUNCE windows remain as compatibility harnesses and are
+   DELETED (derivation replaced by the functional producer) exactly
+   when their subsystem lands, with the byte-exact DIFF-PASS re-earned
+   from the functional path in the same unit. In particular M-B.36
+   (renumbered **M-B.36-F**) is executed as the functional ACPI-table/
+   AML-namespace/resource parse unit (L178-196 derived ONLY from a
+   live parse of the real DSDT/FADT/MADT — no formulas or constants),
+   and M-B.37-F as the functional PCI host-bridge + bus-0 enumeration
+   unit (real ECAM/config reads producing the device lines).
 
 ## Work log (chronological)
 

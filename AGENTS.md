@@ -46,6 +46,12 @@ Rewrite the complete upstream Linux kernel in Rust while preserving the behavior
 - Proactively use web search, upstream Linux source code, official documentation, architecture specifications, mailing lists, and relevant patches to resolve technical uncertainty and blockers. Verify external information against the pinned reference revision.
 - Implementation difficulty is not a stopping condition. Even when a subsystem is exceptionally complex, unfamiliar, or time-consuming, persist through the difficulty. Decompose the problem, research, experiment, implement, debug, and iterate until it is resolved. Do not abandon, defer, simplify, or narrow required functionality merely because it is difficult.
 - Avoid repetitive reasoning and tool-call anticipation loops. Once sufficient evidence supports an actionable decision, execute the corresponding tool call immediately. If an approach repeatedly fails, investigate alternatives rather than repeating the same reasoning.
+- Functional subsystem behavior and its corresponding observable output, including boot logs, must be implemented together as coherent engineering units.
+- Preserve upstream logging semantics, message contents, ordering, formatting, severity, conditional emission, and failure-path behavior. Logging compatibility remains mandatory.
+- Do not implement announcement-only models as substitutes for actual subsystem initialization or operation. Initialization messages must reflect genuine subsystem state and behavior.
+- Derive implementation order from the pinned upstream source and actual subsystem dependencies, not merely the order of messages in the golden boot log.
+- Each work unit must integrate functional implementation, corresponding logging, error handling, and applicable differential verification. Do not systematically postpone logging or functional behavior to a separate future pass.
+- Explicitly distinguish functional implementation, partial behavioral models, announcement-only models, and verified subsystem integration.
 
 ## Acceptance
 A completion claim requires a complete baseline coverage inventory, implemented Rust kernel logic, audited exceptions, reproducible builds, passing applicable unchanged tests and differential checks, documented ABI compatibility, no known unresolved behavioral mismatches, and explicit reporting of any untested hardware/configuration or remaining uncertainty. Any unimplemented baseline functionality or known mismatch prevents a full completion claim. Do not substitute a smaller target for the original mission.

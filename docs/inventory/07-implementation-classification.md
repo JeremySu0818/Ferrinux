@@ -1,0 +1,85 @@
+# Implementation Classification Inventory (07)
+
+Status taxonomy per AGENTS.md "Execution discipline" (added 2026-12-18):
+every component is explicitly classified as one of —
+
+- **FUNCTIONAL** — real Rust implementation of the baseline logic,
+  operating for real (reads real inputs, mutates real state, real
+  error paths), verified by C-oracle differential and/or hardware
+  probe. Logging emitted by it reflects genuine subsystem state.
+- **PARTIAL MODEL** — faithful computation of a *subset* of baseline
+  behavior (usually early-boot math over the payload's own region
+  tables) whose outputs feed emission, but the baseline data
+  structures / lifecycle it shadows are not themselves live in the
+  kernel's sense.
+- **ANNOUNCE MODEL** — code whose purpose is to emit baseline
+  observable output (boot-log lines) from derived inputs while the
+  corresponding subsystem (its initialization, operation, and
+  failure paths) is NOT implemented. Byte-exact DIFF-PASS against
+  the golden proves the *derivation*, not the subsystem.
+- **INTEGRATED** — a FUNCTIONAL component wired into the boot flow
+  such that later components consume its real state (not a copy).
+
+Anything beyond PARTIAL MODEL counts toward subsystem completion only
+when INTEGRATED. ANNOUNCE MODEL units never count as subsystem
+implementation in `status-map.json`; they are recorded as
+`output_derivation` evidence.
+
+## Component classification (2026-12-18 review)
+
+### Boot protocol / image (arch/x86 boot)
+| Component | Baseline | Class | Notes |
+|---|---|---|---|
+| startup_64/head + zeropage consumption + early print protocol (M-B.1/2/3) | arch/x86/kernel/head_64.S, head64.c, early serial | FUNCTIONAL+INTEGRATED | real CR3/identmap bring-up subset, real UART out, real zeropage fields |
+| Compressed-boot stub + piggy + gzip DEFLATE (M-B.4/6b/6c) | lib/decompress_inflate.c (via decompress), compressed/head.S | FUNCTIONAL+INTEGRATED | payload image genuinely decompressed+relocated at boot; 45,580,128-byte golden-payload byte-exact differential |
+| boot protocol banner/RAM-map/e820 echo (M-B.3) | setup.c printf paths | FUNCTIONAL+INTEGRATED | emitted from the live zeropage/e820 the payload actually received |
+| sanitize_boot_params (M-B.5b) | arch/x86/kernel/setup.c | FUNCTIONAL+INTEGRATED | real mutation of the live boot_params |
+
+### Memory management
+| Component | Baseline | Class | Notes |
+|---|---|---|---|
+| rust/e820 e820__* processing (M-B.5a) | arch/x86/kernel/e820.c | FUNCTIONAL+INTEGRATED | C-oracle 842-line differential; payload operates on the real map |
+| rust/memblock incl. allocation primitives + relocate_initrd branch (M-B.5c/7) | mm/memblock.c | FUNCTIONAL (subset) | RegionList manages the payload's real regions; hard relocate path oracle-only |
+| setup.c reservation flows brk/data/bios/snb (M-B.8) | arch/x86/kernel/setup.c | FUNCTIONAL+INTEGRATED | probe-verified QEMU facts + oracle 20 scenarios |
+| zone/memmap totals + zone info echo (M-B.9) | mm/mm_init.c | PARTIAL MODEL | real memblock-derived numbers, no live struct-page/zone objects (buddy table is PFN-side, not shadowing struct pages) |
+| zonelist build echo (M-B.10) | mm/mm_init.c build_zonelists | PARTIAL MODEL | real order of nodes/zones from payload state; no live allocator consuming them at that point |
+| buddy allocator boot free path + runtime free (M-B.11/12) | mm/page_alloc.c | FUNCTIONAL+INTEGRATED (boot path) | real PFNs freed into the Rust free lists during payload boot; C-oracle DIFF-PASS incl. W/P semantics |
+| SLUB core (M-B.13b) | mm/slub.c | FUNCTIONAL (library), NOT integrated | oracle-verified alloc/free/new_slab/chew; nothing allocates through it yet |
+| xarray (M-B.21) | lib/xarray.c | FUNCTIONAL (library), NOT integrated | oracle differential |
+| vmap_area allocator (M-B.22) | mm/vmalloc.c (vmap_area core) | FUNCTIONAL (library), NOT integrated | oracle DIFF-PASS; no live vmalloc consumers |
+
+### Boot-log window units (early subsystem announcement windows)
+These units achieve byte-exact golden DIFF-PASS for line *windows* by
+deriving fields from genuine firmware/hardware inputs (cpuid, MSRs,
+zeropage, SMBIOS, ACPI tables, e820, config-port probes) — but the
+shadowed subsystems (IDT/CPU feature activation, SMP bringup, timer
+calibration, RTC, audit, MTRR, kprobes, hugetlb, PCI device model)
+are **not implemented**. Class: **ANNOUNCE MODEL** (with FUNCTIONAL
+sub-parts where noted). Integration obligations below are binding.
+
+| Unit (payload fn) | Window | Class | FUNCTIONAL sub-parts | Integration obligation |
+|---|---|---|---|---|
+| M-B.14 mb14_vfs_caches_early | dentry/inode/etc hash sizes | ANNOUNCE MODEL | size math mirrors mm_init early counts over real page totals | must be produced by real kmem_cache creation once SLUB integrates |
+| M-B.16b/16c, 19b.3, 20f (pgtable-head/vmalloc-init windows) | post-Memory: vmalloc stats | PARTIAL MODEL | figures derived from the payload's LIVE vmap_area/vmap states (FUNCTIONAL libraries, see above) | become real once a real vmalloc/pagetable path maps real pages |
+| M-B.18f (percpu section check, vbq init) | percpu announce cluster | PARTIAL MODEL | percpu link-time section facts are real | real setup_per_cpu_areas |
+| M-B.24 start_kernel mid-window | scheduler/rcu/IRQ announces | ANNOUNCE MODEL | — | real sched_init/rcu_init/init_IRQ |
+| M-B.25 console announce pair | console [ttyS0] lines | ANNOUNCE MODEL (early-serial output itself is FUNCTIONAL since M-B.3) | real 16550 driver path | real console/register_console lifecycle |
+| M-B.25/26 srcu + pid/security/vfs windows | L131-L142 | ANNOUNCE MODEL | — | real pid/vfs/security init lifecycle |
+| M-B.27 mb27_cmdline_logbuf | Kernel command line echo + logbuf stats | cmdline echo FUNCTIONAL (live command line); logbuf stats ANNOUNCE MODEL | live zeropage cmdline | real printk ringbuffer must produce the stats |
+| M-B.28 setup_percpu announce | L93 | ANNOUNCE MODEL | — | real percpu stats |
+| M-B.29 ACPI/HPET/APIC window | L118-121 | ANNOUNCE MODEL; MADT walk + table checksums FUNCTIONAL | MADT enumeration | real LAPIC enable + IOAPIC programming |
+| M-B.30 TLB entries pair | L124-125 | ANNOUNCE MODEL; cpuid 0x18 walker FUNCTIONAL | cpuid leaf walker | real cpu cacheinfo/tlb init |
+| M-B.31 smpboot CPU0 announce | L138 | ANNOUNCE MODEL | — | real boot_cpu_data lifecycle |
+| M-B.32 mitigations+FPU window | L126-130 | ANNOUNCE MODEL; cpuid feature-word + XGETBV probe FUNCTIONAL | feature-word computation | real fpu init + mitigations selection |
+| M-B.33 smpbringup window | L143-150 | ANNOUNCE MODEL; MADT LAPIC enumeration FUNCTIONAL | MADT enumeration | real secondary CPU bringup (paging/IDT/TSS) |
+| M-B.34 post-Memory initcalls window | L153-161 | ANNOUNCE MODEL; SMBIOS F-segment scanner + DMI-year FUNCTIONAL; RTC CMOS read real | SMBIOS scanner | real initcall engine + rtc/audit subsystems |
+| M-B.35 mb35_device_probe_window | L162-164/L170-175 | ANNOUNCE MODEL; MCFG/ECAM walk + pci_check_type1 conf1 probe + DMI year FUNCTIONAL | ECAM resource math (pci_x86.h:193), CF8 probe | real PCI enumeration (M-B.37-F) produces device lines from actual config reads; mmconfig line reflects a live mapping |
+| M-B.36-F (in progress) | L178-196 | **FUNCTIONAL-FIRST policy** | AML namespace parser + static _CRS decoder grammar decoded + offline walker verified against live DSDT dumps (QEMU 11.1.4 AmlBuilder encoding) | window derived ONLY from the live parse of real DSDT/FADT (no formulas/constants); _OSC lines deferred pending AML interpreter |
+
+## Permanent rule (per AGENTS.md 2026-12-18)
+New units are implemented FUNCTIONAL-FIRST with their logging. An
+ANNOUNCE MODEL window may only be added when its subsystem is a
+strictly later dependency, must be labeled here at creation, and must
+be REPLACED (its derivation deleted) when the functional subsystem
+lands — with the byte-exact golden DIFF-PASS re-earned from the
+functional path before removal is committed.
