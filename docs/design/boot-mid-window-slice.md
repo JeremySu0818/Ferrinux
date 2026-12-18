@@ -291,3 +291,86 @@ Chronology note: the pair is an early_initcall (~0.4057 in the golden,
 after the not-yet-emitted smpboot lines 138-140); golden-ORDER
 placement is the payload's emission rule (ts=0 policy §4). BOUNDARY
 B-25-3: the initcall stage itself — trigger: the initcalls slice.
+
+## 7. M-B.26 addendum — the pid/security/vfs window (golden L131-L137)
+
+Landed with this design (payload `mb26_pid_security_vfs_window`, golden
+order: after the §6 console pair, before the SRCU pair; the checker
+`check_rcu_window.py` assembles the now-23-line modeled sequence). The
+window is also the REAL start_kernel order
+(init/main.c:1173 `pid_idr_init` < :1182 `security_init` < :1185
+`vfs_caches_init` → dcache.c:3561-3572 `dquot_cache_init` before
+`mnt_init` → namespace.c:6512/:6517 the hash tables before
+`init_mount_tree` (:6534, the nullfs print at :6471)) — emission order
+= golden order either way (the §4 policy unchanged).
+
+### L131 — "pid_max: default: 32768 minimum: 301"
+
+`pid_idr_init` (kernel/pid.c:823-831, called init/main.c:1173):
+`init_pid_ns.pid_max = min(pid_max_max, max(init_pid_ns.pid_max,
+PIDS_PER_CPU_DEFAULT * num_possible_cpus()))`;
+`pid_max_min = max(pid_max_min, PIDS_PER_CPU_MIN *
+num_possible_cpus())`. Inputs: `.pid_max = PID_MAX_DEFAULT = 0x8000`
+(kernel/pid.c:79 + threads.h:28 — CONFIG_BASE_SMALL unset, pinned);
+`pid_max_max = PID_MAX_LIMIT = 4 MiB` (pid.c:64 + threads.h:33-35,
+sizeof(long)>4); `pid_max_min = RESERVED_PIDS + 1 = 301` (pid.c:63 +
+include/linux/pid.h:49 300); `PIDS_PER_CPU_DEFAULT = 1024`,
+`PIDS_PER_CPU_MIN = 8` (threads.h:43-44); num_possible_cpus = 4 (the
+pinned SMP=4 VM — the mb24 cpu_ids pin). 32768 = min(4M, max(32768,
+4096)); 301 = max(301, 32). The print pid.c:829 `%u/%u`.
+
+### L132 — "SELinux:  Initializing." (two spaces)
+
+`selinux_init` (hooks.c:7964-7968) — the unconditional first `pr_info`;
+reached from `security_init()` (init/main.c:1182) via the LSM
+`.init = selinux_init` (hooks.c:8042). CONFIG_SECURITY_SELINUX=y
+(pinned; the file compiles into vmlinux only then). BOUNDARY B-26-1: the disabled/goto-out legs after the
+print (later security slice) — the line itself is unconditional.
+
+### L133-L134 — quotas announce + dquot hash
+
+`dquot_cache_init` (dquot.c:2946+, called from `vfs_caches_init`
+dcache.c:3569; CONFIG_QUOTA=y pinned): :2951
+`printk(KERN_NOTICE "VFS: Disk quotas %s\n", __DQUOT_VERSION__)` —
+`"dquot_6.6.0"` (uapi/linux/quota.h:38); :2971-2977 `nr_hash =
+PAGE_SIZE / sizeof(struct hlist_head)` = 4096/8 = 512 → `ilog2`
+roundtrip (power-of-two no-op) → pr_info "%ld (%ld bytes)" with
+PAGE_SIZE. BOUNDARY B-26-2: the "dquot" kmem_cache_create + the
+PAGE_SIZE kmalloc + percpu counters + the "dquota-cache" shrinker
+(:2953-2990) — the slab/shrinker state machines stay with their slices
+(boot-unobservable here).
+
+### L135-L136 — Mount-cache / Mountpoint-cache
+
+`mnt_init` (namespace.c:6512-6519): `alloc_large_system_hash("Mount-
+cache"/"Mountpoint-cache", sizeof(struct hlist_head) = 8,
+mhash_entries/mp_hash_entries = 0 (auto), scaleup 19, HASH_ZERO,
+..., 0, 0)` — the SAME sizing function mb14 already models
+(mm_init.c:2325-2371); the bucketsize 8 matches (hlist_head = one
+pointer); the low_limit/high_limit args are 0 (NOT dentry's 2).
+Sizing input = the mm_init.c:260-261 `static __initdata
+nr_kernel_pages/nr_all_pages` set ONCE by `calc_nr_kernel_pages` —
+identical values to the dentry/inode calls, THREADED from mb14's
+computation (the memblock state at the mb26 point is irrelevant).
+Print :2398-2402 — the `alloc_pages_exact` branch (not HASH_EARLY,
+order <= MAX_PAGE_ORDER, !hashdist single node) → `virt = false` →
+"linear" ✓ golden. The buddy consumption is NOT added to the memblock
+model (no memblock delta; the Memory: available figures stay in the
+§3.5 reported-not-required bucket). BOUNDARY B-26-3: `mhash_entries=`
+/ `mphash_entries=` boot overrides (__setup namespace.c:49-61) — a
+`mhash_entries=`/`mphash_entries=` token in the cmdline fails loud.
+
+### L137 — "VFS: Finished mounting rootfs on nullfs"
+
+`init_mount_tree` (namespace.c:6434+, the print at :6471 — after the
+nullfs vfs_kern_mount + mount_rootfs_on_nullfs; unconditional in
+v7.3.9's mount code). BOUNDARY B-26-4: the mount machinery itself
+(vfs_kern_mount/init_mnt_ns — the fs slice); the line is the only
+boot-log trace in this window.
+
+Verification pass (boot, silent on success): pid_max/minimum =
+32768/301, dquot nr_hash = 512 (environment-invariant derivations);
+the mount entries are memory-size-dependent (golden 512/1024/4096/
+8192 across the matrix) — their drift detector is the byte-exact
+window comparison itself (the sizing model is mb14's, already
+gate-validated at four geometries).

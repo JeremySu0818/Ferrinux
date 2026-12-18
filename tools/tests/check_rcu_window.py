@@ -14,17 +14,20 @@ the payload models no timekeeping, every record prints 0.000000):
 
   [1] Both logs contain the window: the consecutive protocol messages
       AFTER the "SLUB:" line and BEFORE the "Memory:" line. The
-      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 16
+      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 23
       lines: the golden L104-L115 twelve-line mid-window PLUS the
       M-B.25 pair L116-L117 — "Console: colour ..."/"printk: console
-      [ttyS0] enabled" — PLUS the M-B.25 SRCU pair L141-L142; the
-      remaining golden lines L118-L140/L143-L151 are RECORDED deferrals
-      of later windows — see the design note). The golden-side lines of
-      the sequence are LOCATED BY CONTENT ANCHORS inside the golden
-      window (first 12 after SLUB; then the unique "Console: colour ",
-      "printk: console [", "rcu: Hierarchical SRCU" messages + the
-      line following the SRCU announce) — the anchors select, the
-      comparison stays byte-exact.
+      [ttyS0] enabled" — PLUS the M-B.26 seven-line window L131-L137
+      (pid_max / SELinux / Disk quotas / Dquot-cache / Mount-cache /
+      Mountpoint-cache / nullfs) PLUS the M-B.25 SRCU pair L141-L142;
+      the remaining golden lines L118-L130/L138-L140/L143-L151 are
+      RECORDED deferrals of later windows — see the design note). The
+      golden-side lines of the sequence are LOCATED BY CONTENT ANCHORS
+      inside the golden window (first 12 after SLUB; then the unique
+      anchor prefixes of each later pair/window line, in order, plus
+      the line following the SRCU announce) — the anchors select, the
+      comparison stays byte-exact, and the anchor ORDER must be
+      strictly increasing (the modeled sequence's order).
   [2] The replacement window must match the assembled golden sequence
       BYTE-IDENTICALLY in order, after stripping only the
       "[    0.000000] " timestamp prefix (TAB bytes inside/leading the
@@ -122,8 +125,16 @@ def main():
         anchors = [
             (b"Console: colour", 1),
             (b"printk: console [", 1),
+            (b"pid_max: default: ", 1),
+            (b"SELinux:  Initializing.", 1),
+            (b"VFS: Disk quotas ", 1),
+            (b"VFS: Dquot-cache hash table entries: ", 1),
+            (b"Mount-cache hash table entries: ", 1),
+            (b"Mountpoint-cache hash table entries: ", 1),
+            (b"VFS: Finished mounting rootfs on nullfs", 1),
             (b"rcu: Hierarchical SRCU", 2),
         ]
+        last_anchor = MID_WINDOW_LEN - 1
         seq = list(mid)
         anchor_ok = True
         for prefix, take in anchors:
@@ -136,13 +147,14 @@ def main():
                 anchor_ok = False
                 continue
             i = hits[0]
-            if i < MID_WINDOW_LEN:
+            if i <= last_anchor:
                 fails.append(
-                    f"[1] golden anchor {prefix!r} at {i} overlaps the "
-                    f"mid-window block"
+                    f"[1] golden anchor {prefix!r} at {i} overlaps an "
+                    f"earlier modeled block (last at {last_anchor})"
                 )
                 anchor_ok = False
                 continue
+            last_anchor = i + take - 1
             seq.extend(g_window[i:i + take])
         log(f"[1] golden window: {len(g_window)} line(s); modeled sequence "
             f"assembled: {len(mid)} + " +

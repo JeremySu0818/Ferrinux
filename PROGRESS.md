@@ -2913,6 +2913,32 @@
     (Kernel command line echo init/main.c + printk log-buffer
     arithmetic printk.c:1145 — pin prb_desc/printk_info sizes) and
     L94 (percpu Embedded — image-specific policy decision).
+    **M-B.26 (the pid/security/vfs window) LANDED 2026-12-18**: golden
+    L131-137 (pid_max default/minimum — derived min/max chain with the
+    PIDS_PER_CPU 1024/8 this baseline + RESERVED_PIDS+1=301 + SMP=4 pin;
+    SELinux "Initializing." via security_init LSM .init; dquot_6.6.0 +
+    nr_hash 4096/8=512; Mount-/Mountpoint-cache via the mb14
+    alloc_large_system_hash model at scale 19 low 0 with the EARLY
+    nr_kernel_pages/nr_all_pages statics THREADED from mb14 (memory-
+    scaled 512/1024/4096/8192 all derived); nullfs announce) emitted
+    between the M-B.25 pair and SRCU pair (golden order = real
+    start_kernel order init/main.c:1173/:1182/:1185). mb25 split into
+    mb25_console_announce + mb25_srcu_announce for the interleave; mb14
+    returns the sizing pair. Window checker grew to the 23-line
+    anchor-assembled sequence (anchor order enforced). hash-entries
+    boot-override tokens (mhash/mphash/dhash/ihash_entries=, namespace
+    .c:49-61, dcache.c:3492, inode.c:2649) fail loud (B-26-3). Boot
+    matrix x8 (image 8d27deb6) 16/16 DIFF-PASS; synthetic checker
+    validation x4 pre-gate; workspace 73, clippy baseline 8, no_std
+    clean. Design §7 (citations + config pins + boundaries B-26-1..4).
+    Evidence docs/evidence/mb26-pid-security-vfs-20261218/. NEXT:
+    L95-96 (Kernel command line echo + printk log-buffer data+meta
+    arithmetic — pin LOG_BUF_LEN + prb_desc/printk_info sizes) and the
+    L94 percpu Embedded decision (image-specific: chunk geometry
+    follows THIS image's per-cpu areas — likely stays a documented
+    deferral with the setup_percpu line L93); then the deferred-window
+    map refresh (L118-130 hpet/calibration, L138-140 smpboot, L143-151
+    — timekeeping/SMP slices).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

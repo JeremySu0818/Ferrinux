@@ -2089,7 +2089,10 @@ fn mb14_hash_sizing(
 /// the top-down slice shape (M-B.7 precedent — recorded). The
 /// failure → panic("Failed to allocate %s hash table\n") (:2394-2395)
 /// — fail-loud model.
-fn mb14_vfs_caches_early(memory: &memblock::RegionList, reserved: &mut memblock::RegionList) {
+fn mb14_vfs_caches_early(
+    memory: &memblock::RegionList,
+    reserved: &mut memblock::RegionList,
+) -> (u64, u64) {
     let (nr_all_pages, nr_kernel_pages) = mb14_nr_kernel_pages(memory, reserved);
 
     // --- dcache_init_early (dcache.c:3494-3516): scale 13, low 2.
@@ -2130,6 +2133,10 @@ fn mb14_vfs_caches_early(memory: &memblock::RegionList, reserved: &mut memblock:
     // The shift/mask side effects (dcache.c:3512/3514 — d_hash_shift =
     // 32 - log2qty; inode.c:2668-2669 — i_hash_shift/i_hash_mask —
     // internal state, not boot-observable — recorded).
+    // The sizing input pair (the mm_init.c:260-261 __initdata statics —
+    // the LATER alloc_large_system_hash calls (mnt_init, M-B.26) use
+    // these SAME values; threaded for the mb26 reuse).
+    (nr_all_pages, nr_kernel_pages)
 }
 
 // ===========================================================================
@@ -3147,21 +3154,18 @@ fn mb24_start_kernel_window() {
     }
 }
 
-/// M-B.25: the announce pair window — golden L116-117 + L141-142
-/// (design docs/design/boot-mid-window-slice.md §6). L116 is the
-/// vgacon/vt console description (vgacon_startup's display_desc branch
-/// chain over the RUNTIME zeropage screen_info — drivers/video/console/
-/// vgacon.c:184-369 + the vt.c:3904-3907 pr_info), L117 the register_
-/// console enabled line for the console= preferred console (kernel/
-/// printk/printk.c:4219 con_printk + kernel/printk/internal.h:17-21 —
-/// nbcon → no "legacy " prefix, non-boot → no "boot" prefix; the name/
-/// index from the console=ttyS<N> cmdline token), L141-142 the
-/// srcu_bootup_announce pair (kernel/rcu/srcutree.c:2071-2082 — the
-/// hierarchical announce + the derived default srcu_max_nodelay_phase
-/// = clamp(2*USEC_PER_SEC/HZ/SRCU_DEFAULT_RETRY_CHECK_DELAY, 3, 1000),
-/// :616-644). Golden-order position: after the M-B.24 window (L115),
-/// before the Memory: emit (L152).
-fn mb25_console_srcu_announce(zp: usize) {
+/// M-B.25: the console announce pair (golden L116-117; design
+/// docs/design/boot-mid-window-slice.md §6). L116 is the vgacon/vt
+/// console description (vgacon_startup's display_desc branch chain over
+/// the RUNTIME zeropage screen_info — drivers/video/console/vgacon.c:
+/// 184-369 + the vt.c:3904-3907 pr_info), L117 the register_console
+/// enabled line for the console= preferred console (kernel/printk/
+/// printk.c:4219 con_printk + kernel/printk/internal.h:17-21 — nbcon →
+/// no "legacy " prefix, non-boot → no "boot" prefix; the name/index
+/// from the console=ttyS<N> cmdline token). Golden-order position:
+/// after the M-B.24 window (L115), before the M-B.26 window; the SRCU
+/// pair (L141-142) moved to mb25_srcu_announce (M-B.26 ordering).
+fn mb25_console_announce(zp: usize) {
     // The screen_info field offsets (include/uapi/linux/screen_info.h
     // :12-23; screen_info at boot_params offset 0 — bootparam.h:117).
     const SI_ORIG_VIDEO_MODE: usize = 0x06; // u8
@@ -3282,18 +3286,6 @@ fn mb25_console_srcu_announce(zp: usize) {
         }
     }
 
-    // The srcu_bootup_announce derivation (srcutree.c:616-644 + :2071-
-    // 2082): phase = clamp(2*USEC_PER_SEC/HZ/RETRY_CHECK_DELAY, LO, HI);
-    // the three "non-default" lines compare against the same defaults
-    // the boot holds (all equal → no emission; the defaults as
-    // constants, the non-default bootargs are the golden's absence).
-    const USEC_PER_SEC: u64 = 1_000_000;
-    const SRCU_RETRY_CHECK_DELAY: u64 = 5; // :616
-    let hz = clocksource::CONFIG_HZ as u64;
-    let adjusted = 2 * USEC_PER_SEC / hz / SRCU_RETRY_CHECK_DELAY; // :635-636
-    // SRCU_UL_CLAMP(adjusted, LO=3, HI=1000) (:624-641).
-    let phase = adjusted.clamp(3, 1000);
-
     record(|co| {
         co.bytes(b"Console: ");
         co.bytes(if mono { b"mono" } else { b"colour" }); // vt.c:3905
@@ -3313,6 +3305,43 @@ fn mb25_console_srcu_announce(zp: usize) {
             co.bytes(b"] enabled");
         });
     }
+
+    // The boot verification pass (silent on success): the fixed-VM
+    // conditions the golden captures pin (std-vga text mode: not the
+    // mono 7 / not the 16-color list; ega_bx low != 0x10; isVGA set
+    // and not VLFB/EFI; 80x25; console=ttyS0) — drift between the
+    // derivation inputs and the frozen goldens fails loud (the
+    // record-vs-pins precedent).
+    if mono
+        || isvga == 0
+        || (ega_bx & 0xff) == 0x10
+        || cols != 80
+        || lines != 25
+        || con_idx != Some(0)
+    {
+        panic_model_console_desc(mode, cols, ega_bx, lines, isvga, con_idx);
+    }
+}
+
+/// M-B.25 (split at M-B.26): the srcu_bootup_announce pair (golden
+/// L141-142; design §6) — kernel/rcu/srcutree.c:2071-2082: the
+/// hierarchical announce + the derived default srcu_max_nodelay_phase
+/// = clamp(2*USEC_PER_SEC/HZ/SRCU_DEFAULT_RETRY_CHECK_DELAY, 3, 1000)
+/// (:616-644). Golden-order position: after the M-B.26 window, before
+/// the Memory: emit (L152).
+fn mb25_srcu_announce() {
+    // The srcu_bootup_announce derivation (srcutree.c:616-644 + :2071-
+    // 2082): phase = clamp(2*USEC_PER_SEC/HZ/RETRY_CHECK_DELAY, LO, HI);
+    // the three "non-default" lines compare against the same defaults
+    // the boot holds (all equal → no emission; the defaults as
+    // constants, the non-default bootargs are the golden's absence).
+    const USEC_PER_SEC: u64 = 1_000_000;
+    const SRCU_RETRY_CHECK_DELAY: u64 = 5; // :616
+    let hz = clocksource::CONFIG_HZ as u64;
+    let adjusted = 2 * USEC_PER_SEC / hz / SRCU_RETRY_CHECK_DELAY; // :635-636
+    // SRCU_UL_CLAMP(adjusted, LO=3, HI=1000) (:624-641).
+    let phase = adjusted.clamp(3, 1000);
+
     // srcu_bootup_announce (srcutree.c:2071-2082; the CONFIG_TINY_SRCU
     // alternative lives in srcutiny.c — the config pins the tree leg).
     record(|co| co.bytes(b"rcu: Hierarchical SRCU implementation."));
@@ -3322,21 +3351,171 @@ fn mb25_console_srcu_announce(zp: usize) {
         co.byte(b'.');
     });
 
-    // The boot verification pass (silent on success): the fixed-VM
-    // conditions the golden captures pin (std-vga text mode: not the
-    // mono 7 / not the 16-color list; ega_bx low != 0x10; isVGA set
-    // and not VLFB/EFI; 80x25; console=ttyS0; the phase default) —
-    // drift between the derivation inputs and the frozen goldens fails
-    // loud (the record-vs-pins precedent).
-    if mono
-        || isvga == 0
-        || (ega_bx & 0xff) == 0x10
-        || cols != 80
-        || lines != 25
-        || con_idx != Some(0)
-        || phase != 400
-    {
-        panic_model_console_desc(mode, cols, ega_bx, lines, isvga, con_idx);
+    // The boot verification pass (silent on success): the derived phase
+    // against the golden-recorded 400 (the pin is on the OUTPUT of the
+    // clamp chain — the inputs HZ/5 are config constants; drift fails
+    // loud).
+    if phase != 400 {
+        panic_model_console_desc(0, 0, 0, 0, 0, None);
+    }
+}
+
+/// M-B.26 boundary sentinel (design §7 B-26-3 — an mhash_entries= /
+/// mphash_entries= / dhash_entries= / ihash_entries= boot override
+/// retargets the auto-sizing inputs out of the model; fail loud rather
+/// than emit wrong bytes). Never emitted on the golden path.
+fn panic_model_hash_override() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: hash-entries boot override out of model");
+    });
+    halt_forever()
+}
+
+/// M-B.26 boundary sentinel (design §7 — a derived quantity of the
+/// pid/security/vfs window drifting from the environment-invariant
+/// golden values is a model violation; the mount-table sizes are
+/// memory-size-dependent and their detector is the window byte
+/// comparison itself). Never emitted on the golden path.
+fn panic_model_vfs_window() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: pid/security/vfs window verification failed");
+    });
+    halt_forever()
+}
+
+/// M-B.26: the pid/security/vfs window (golden L131-L137; design
+/// docs/design/boot-mid-window-slice.md §7). Golden order — which is
+/// ALSO the real start_kernel order (init/main.c:1173 pid_idr_init <
+/// :1182 security_init < :1185 vfs_caches_init → dcache.c:3561-3572
+/// dquot_cache_init < mnt_init → namespace.c:6512/:6517 hash tables <
+/// init_mount_tree :6534 → the nullfs print :6471). Position: after
+/// the M-B.25 console pair, before the SRCU pair. The (nr_all_pages,
+/// nr_kernel_pages) pair is the mm_init.c:260-261 __initdata statics —
+/// the SAME sizing input alloc_large_system_hash used for the mb14
+/// tables (threaded, not recomputed: the memblock state here is
+/// irrelevant to the C).
+fn mb26_pid_security_vfs_window(nr_kernel_pages: u64, nr_all_pages: u64, zp: usize) {
+    // --- pid_idr_init (kernel/pid.c:823-831; call init/main.c:1173).
+    const PID_MAX_DEFAULT: u64 = 0x8000; // threads.h:28 (CONFIG_BASE_SMALL unset — pinned)
+    const PID_MAX_LIMIT: u64 = 4 * 1024 * 1024; // threads.h:33-35 (sizeof(long) > 4)
+    const PIDS_PER_CPU_DEFAULT: u64 = 1024; // threads.h:43
+    const PIDS_PER_CPU_MIN: u64 = 8; // threads.h:44
+    const RESERVED_PIDS: u64 = 300; // include/linux/pid.h:49
+    let num_possible_cpus = 4u64; // the pinned SMP=4 VM (the mb24 cpu_ids pin)
+
+    // pid.c:72-79 .pid_max = PID_MAX_DEFAULT; :63-64 the initial
+    // pid_max_min/pid_max_max.
+    let init_pid_max = PID_MAX_DEFAULT;
+    let init_pid_max_min = RESERVED_PIDS + 1;
+    let pid_max_max = PID_MAX_LIMIT;
+    // :825-826 / :827-828 (min/max over the cpu-scaled floors).
+    let pid_max = pid_max_max.min(init_pid_max.max(PIDS_PER_CPU_DEFAULT * num_possible_cpus));
+    let pid_max_min = init_pid_max_min.max(PIDS_PER_CPU_MIN * num_possible_cpus);
+    record(|co| {
+        co.bytes(b"pid_max: default: ");
+        co.dec_width(pid_max, 0); // pid.c:829 "%u ... %u"
+        co.bytes(b" minimum: ");
+        co.dec_width(pid_max_min, 0);
+    });
+
+    // --- security_init (init/main.c:1182) → the LSM .init =
+    // selinux_init (hooks.c:8042): the unconditional first pr_info
+    // (hooks.c:7968; the two-space gap is the baseline bytes).
+    // CONFIG_SECURITY_SELINUX=y pinned (§7).
+    record(|co| co.bytes(b"SELinux:  Initializing."));
+
+    // --- dquot_cache_init (dquot.c:2946+, called dcache.c:3569;
+    // CONFIG_QUOTA=y pinned). :2951 KERN_NOTICE "VFS: Disk quotas %s"
+    // with __DQUOT_VERSION__ "dquot_6.6.0" (uapi/linux/quota.h:38).
+    record(|co| co.bytes(b"VFS: Disk quotas dquot_6.6.0"));
+    // :2971-2977: nr_hash = PAGE_SIZE / sizeof(struct hlist_head) —
+    // hlist_head is a single pointer = 8 (linux/types.h) — 4096/8 =
+    // 512; the ilog2 roundtrip (dq_hash_bits) is a power-of-two no-op;
+    // the print carries PAGE_SIZE.
+    let nr_hash0 = 4096u64 / 8;
+    let nr_hash = 1u64 << mb14_ilog2(nr_hash0); // :2972-2974
+    record(|co| {
+        co.bytes(b"VFS: Dquot-cache hash table entries: ");
+        co.dec_width(nr_hash, 0); // "%ld (%ld bytes)" — PAGE_SIZE
+        co.bytes(b" (");
+        co.dec_width(4096, 0);
+        co.bytes(b" bytes)");
+    });
+
+    // The hash-entries boot overrides (mhash_entries= namespace.c:54,
+    // mphash_entries= :61 — and the dentry/inode siblings dhash_entries=
+    // dcache.c:3492, ihash_entries= inode.c:2649, guarding the mb14
+    // inputs too): any token-start occurrence retargets numentries
+    // outside the auto-sizing model → fail loud (B-26-3).
+    // SAFETY: the zeropage cmdline read (the mb25 accessor pattern).
+    let clp = unsafe {
+        rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+    };
+    let mut clbuf = [0u8; COMMAND_LINE_SIZE];
+    let mut clen = 0usize;
+    if clp != 0 {
+        while clen < COMMAND_LINE_SIZE {
+            let c = unsafe { rd8(clp as usize + clen) };
+            if c == 0 {
+                break;
+            }
+            clbuf[clen] = c;
+            clen += 1;
+        }
+    }
+    let cmdline = &clbuf[..clen];
+    const OVERRIDES: [&[u8]; 4] = [
+        b"mhash_entries=",
+        b"mphash_entries=",
+        b"dhash_entries=",
+        b"ihash_entries=",
+    ];
+    for tok in OVERRIDES {
+        let mut i = 0;
+        while i + tok.len() <= cmdline.len() {
+            let at_token_start = i == 0 || cmdline[i - 1] == b' ';
+            if at_token_start && &cmdline[i..i + tok.len()] == tok {
+                panic_model_hash_override();
+            }
+            i += 1;
+        }
+    }
+
+    // --- mnt_init (namespace.c:6512-6519): Mount-cache THEN
+    // Mountpoint-cache — both alloc_large_system_hash("...", 8 /*
+    // sizeof(struct hlist_head) */, 0, 19, HASH_ZERO, ..., 0, 0); the
+    // mb14 sizing model (mm_init.c:2325-2371) with scale 19, low 0,
+    // bucketsize 8 (identical units); the alloc_pages_exact branch
+    // (not HASH_EARLY, order <= MAX_PAGE_ORDER, !hashdist) → the
+    // "linear" suffix (mm_init.c:2398-2402). The buddy consumption is
+    // NOT a memblock delta — the Memory: figures stay in the §3.5
+    // reported bucket (§7).
+    for name in [b"Mount-cache".as_slice(), b"Mountpoint-cache".as_slice()] {
+        let (log2qty, size) = mb14_hash_sizing(nr_kernel_pages, nr_all_pages, 19, 0);
+        let entries = 1u64 << log2qty; // "%ld" — 1UL << log2qty
+        let order = mb14_get_order(size);
+        record(|co| {
+            co.bytes(name);
+            co.bytes(b" hash table entries: ");
+            co.dec_width(entries, 0);
+            co.bytes(b" (order: ");
+            co.dec_width(order as u64, 0);
+            co.bytes(b", ");
+            co.dec_width(size, 0);
+            co.bytes(b" bytes, linear)");
+        });
+    }
+
+    // --- init_mount_tree (namespace.c:6434+ via mnt_init :6534): the
+    // unconditional nullfs announce (:6471).
+    record(|co| co.bytes(b"VFS: Finished mounting rootfs on nullfs"));
+
+    // The boot verification pass (silent on success): the environment-
+    // invariant derivations vs the golden-recorded constants (pid
+    // 32768/301, dquot 512); the mount sizes are memory-size-dependent
+    // — their detector is the window byte comparison (§7).
+    if pid_max != 32768 || pid_max_min != 301 || nr_hash != 512 {
+        panic_model_vfs_window();
     }
 }
 
@@ -4053,8 +4232,11 @@ fn mb5c_memory_accounting(zp: usize) {
         // BETWEEN mm_core_init_early (:1023) and mm_core_init (:1062 —
         // the zonelist window); golden m2048 0.063086/0.063349 — after
         // the mb9 zone cluster, before mb10). The +3MB memblock
-        // reservation (the design §3.17 DECISION — modeled).
-        mb14_vfs_caches_early(memory, reserved);
+        // reservation (the design §3.17 DECISION — modeled). The
+        // returned pair = the mm_init.c:260-261 sizing statics (the
+        // mb26 Mount-cache sizing input).
+        let (hash_nr_all_pages, hash_nr_kernel_pages) =
+            mb14_vfs_caches_early(memory, reserved);
 
         // --- M-B.10: the zonelist window (design §3.9 D12/D13): after the
         // zone cluster, before Memory: (golden order ×4 — mm_core_init
@@ -4085,12 +4267,27 @@ fn mb5c_memory_accounting(zp: usize) {
         // silent on success; the verification pass is fail-loud.
         mb24_start_kernel_window();
 
-        // --- M-B.25: the announce pair window (golden L116-117 +
-        // L141-142 — the vgacon console description, the console=
-        // ttyS0 enabled line, the srcu_bootup_announce pair; design
-        // boot-mid-window-slice.md §6). Golden order: L115 < L116/117
-        // < L141/142 < Memory: L152. Flag-gated; fail-loud sentinels.
-        mb25_console_srcu_announce(zp);
+        // --- M-B.25: the console announce pair (golden L116-117 — the
+        // vgacon console description + the console= ttyS0 enabled line;
+        // design boot-mid-window-slice.md §6). Golden order: L115 <
+        // L116/117 < L131-137 < L141/142 < Memory: L152. Flag-gated;
+        // fail-loud sentinels.
+        mb25_console_announce(zp);
+
+        // --- M-B.26: the pid/security/vfs window (golden L131-137 —
+        // pid_idr_init / selinux_init / dquot_cache_init / mnt_init
+        // hash tables / init_mount_tree nullfs; design
+        // boot-mid-window-slice.md §7 — also the real start_kernel
+        // order). Sizing reuses the mb14 statics (threaded above).
+        mb26_pid_security_vfs_window(
+            hash_nr_kernel_pages,
+            hash_nr_all_pages,
+            zp,
+        );
+
+        // --- M-B.25 (split): the srcu_bootup_announce pair (golden
+        // L141-142; design §6). Golden order: after the M-B.26 window.
+        mb25_srcu_announce();
 
         // --- M-B.12d: the flag-boot runtime-free-path exercise
         // (design §3.11.2 d-d): the Q/W sequence over the seeded
