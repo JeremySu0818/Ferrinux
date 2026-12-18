@@ -28,7 +28,7 @@
 
 use crate::va_heap::{self, VaCache, VaHeads};
 use crate::{VmapArea, VmapAugment};
-use rbtree::RbTree;
+use rbtree::{NODE_NONE, RbTree};
 
 /// `PAGE_SIZE` (the allocator's unit).
 pub const PAGE_SIZE: u64 = 4096;
@@ -123,6 +123,30 @@ pub struct VmapAlloc<const CAP: usize, const NN: usize, const NC: usize> {
     pub warn_decode: WarnOnce,
     /// The `node_pool_del_va` sanity WARN_ON_ONCE (:1984).
     pub warn_pool_sanity: WarnOnce,
+
+    // -- the 22c seam counters + scripted inputs (design §5) --
+    /// The `reclaim_and_purge_vmap_areas` SEAM calls (the 22d body
+    /// swaps in; the counter is the 22c observable).
+    pub reclaim_seam_count: u64,
+    /// The seam's scripted "the purge freed a hole": one injected
+    /// free area (start, end) created on the (counted) seam call whose
+    /// index equals `seam_inject_at` (None = the purge freed nothing).
+    pub seam_inject: Option<(u64, u64)>,
+    /// The 1-based seam call the inject arms (default 1; the notifier
+    /// recovery leg scripts the inject on the SECOND overflow).
+    pub seam_inject_at: u64,
+    /// The `blocking_notifier_call_chain(&vmap_notify_list)` scripted
+    /// `freed` (consumed once per overflow leg).
+    pub notifier_freed: i64,
+    /// The notifier calls.
+    pub notifier_count: u64,
+    /// The `cond_resched()` no-op seam (counted).
+    pub cond_resched_count: u64,
+    /// The overflow `pr_warn` leg (:2165-2167 — the ratelimit assumed
+    /// TRUE, the default; recorded).
+    pub pr_warn_count: u64,
+    /// The `flush_tlb_kernel_range` no-op seam (counted — 22d).
+    pub tlb_flush_count: u64,
 }
 
 impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> {
@@ -165,6 +189,14 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
                 fired: false,
                 count: 0,
             },
+            reclaim_seam_count: 0,
+            seam_inject: None,
+            seam_inject_at: 1,
+            notifier_freed: 0,
+            notifier_count: 0,
+            cond_resched_count: 0,
+            pr_warn_count: 0,
+            tlb_flush_count: 0,
         }
     }
 
@@ -460,5 +492,522 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
         let mut c = 0usize;
         self.walk_pool(n, i, &mut |_| c += 1);
         c
+    }
+}
+
+// ===========================================================================
+// M-B.22c — the allocation path (design §6: the search + split + the
+// global-heap allocation + the busy insertion + free_vmap_area)
+// ===========================================================================
+
+/// `ENOENT` (asm-generic/errno-base.h:6).
+pub const ENOENT: u64 = 2;
+/// `ENOMEM` (:9).
+pub const ENOMEM: u64 = 12;
+/// `EBUSY` (:16).
+pub const EBUSY: u64 = 16;
+/// `EINVAL` (:22).
+pub const EINVAL: u64 = 22;
+/// `ERANGE` (errno.h:82).
+pub const ERANGE: u64 = 34;
+
+/// `__GFP_DIRECT_RECLAIM` (gfp_types.h:253 composition, bit 10).
+pub const __GFP_DIRECT_RECLAIM: u32 = 1 << 10;
+/// `__GFP_KSWAPD_RECLAIM` (bit 11).
+pub const __GFP_KSWAPD_RECLAIM: u32 = 1 << 11;
+/// `__GFP_HIGH` (bit 5).
+pub const __GFP_HIGH: u32 = 1 << 5;
+/// `__GFP_IO` (bit 6).
+pub const __GFP_IO: u32 = 1 << 6;
+/// `__GFP_FS` (bit 7).
+pub const __GFP_FS: u32 = 1 << 7;
+/// `__GFP_NOWARN` (bit 13).
+pub const __GFP_NOWARN: u32 = 1 << 13;
+/// `__GFP_RETRY_MAYFAIL` (bit 14).
+pub const __GFP_RETRY_MAYFAIL: u32 = 1 << 14;
+/// `__GFP_NOFAIL` (bit 15).
+pub const __GFP_NOFAIL: u32 = 1 << 15;
+/// `__GFP_NORETRY` (bit 16).
+pub const __GFP_NORETRY: u32 = 1 << 16;
+/// `__GFP_MEMALLOC` (bit 17).
+pub const __GFP_MEMALLOC: u32 = 1 << 17;
+/// `__GFP_NOMEMALLOC` (bit 19).
+pub const __GFP_NOMEMALLOC: u32 = 1 << 19;
+
+/// `GFP_RECLAIM_MASK` (mm/internal.h:146-150):
+/// `__GFP_RECLAIM|HIGH|IO|FS|NOWARN|RETRY_MAYFAIL|NOFAIL|NORETRY|
+/// MEMALLOC|NOMEMALLOC|NOLOCKDEP` — `___GFP_NOLOCKDEP` is 0 at this
+/// config (gfp_types.h:96, LOCKDEP=n — the pins table).
+pub const GFP_RECLAIM_MASK: u32 = __GFP_RECLAIM
+    | __GFP_HIGH
+    | __GFP_IO
+    | __GFP_FS
+    | __GFP_NOWARN
+    | __GFP_RETRY_MAYFAIL
+    | __GFP_NOFAIL
+    | __GFP_NORETRY
+    | __GFP_MEMALLOC
+    | __GFP_NOMEMALLOC;
+/// `__GFP_RECLAIM` (gfp_types.h:253).
+pub const __GFP_RECLAIM: u32 = __GFP_DIRECT_RECLAIM | __GFP_KSWAPD_RECLAIM;
+/// `GFP_KERNEL` (gfp_types.h:371 — the blocking corpus gfp).
+pub const GFP_KERNEL: u32 = __GFP_RECLAIM | __GFP_IO | __GFP_FS;
+/// `GFP_NOWAIT` (gfp_types.h:373 — the NE-split fallback gfp).
+pub const GFP_NOWAIT: u32 = __GFP_KSWAPD_RECLAIM | __GFP_NOWARN;
+
+/// `gfpflags_allow_blocking(gfp)` (gfp.h:20-23): `!!(gfp &
+/// __GFP_DIRECT_RECLAIM)`.
+pub const fn gfpflags_allow_blocking(gfp: u32) -> bool {
+    gfp & __GFP_DIRECT_RECLAIM != 0
+}
+
+/// `is_power_of_2` (math.h:311 — `x && !(x & (x - 1))`).
+pub const fn is_power_of_2(x: u64) -> bool {
+    x != 0 && x & (x - 1) == 0
+}
+
+/// `ALIGN(x, a)` (align.h:32 — `(x + a - 1) & ~(a - 1)`, the C's
+/// unsigned wrap).
+pub const fn align_up(x: u64, a: u64) -> u64 {
+    x.wrapping_add(a - 1) & !(a - 1)
+}
+
+/// `enum fit_type` (:1688-1696).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FitType {
+    /// :1689.
+    NothingFit = 0,
+    /// Full fit :1690.
+    FlFit = 1,
+    /// Left edge :1691.
+    LeFit = 2,
+    /// Right edge :1692.
+    ReFit = 3,
+    /// No edge :1693.
+    NeFit = 4,
+}
+
+impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> {
+    // -- the augmented search (:1560-1648) --
+
+    /// `is_within_this_va` (:1560-1577 — the ALIGN start + the
+    /// overflow guard + the `<= va_end` test).
+    pub fn is_within_this_va(&self, va: u32, size: u64, align: u64, vstart: u64) -> bool {
+        let a = &self.areas[va as usize];
+        let nva = if a.va_start > vstart {
+            align_up(a.va_start, align)
+        } else {
+            align_up(vstart, align)
+        };
+        // :1572-1574 — the wrap + the "below vstart" guards.
+        if nva.wrapping_add(size) < nva || nva < vstart {
+            return false;
+        }
+        nva.wrapping_add(size) <= a.va_end
+    }
+
+    /// `get_subtree_max_size` (:1076-1084 — `rb_entry_safe`: the None
+    /// node → 0).
+    pub fn get_subtree_max_size(&self, id: u32) -> u64 {
+        if id == NODE_NONE {
+            0
+        } else {
+            self.store.subtree[id as usize]
+        }
+    }
+
+    /// `find_vmap_lowest_match` (:1586-1648 — the augmented descent:
+    /// the left-subtree rule, the self-match, the right-subtree rule,
+    /// else the rb_parent ROLLBACK walk with the `vstart =
+    /// va_start + 1` forward shift :1639). The global free tree.
+    pub fn find_vmap_lowest_match(
+        &self,
+        size: u64,
+        align: u64,
+        mut vstart: u64,
+        adjust_search_size: bool,
+    ) -> Option<u32> {
+        // :1597 — the adjusted search length.
+        let length = if adjust_search_size {
+            size.wrapping_add(align).wrapping_sub(1)
+        } else {
+            size
+        };
+        let mut node = self.free_tree.root();
+        while node != NODE_NONE {
+            let va = node;
+            if self.get_subtree_max_size(self.free_tree.child(va, true)) >= length
+                && vstart < self.areas[va as usize].va_start
+            {
+                // :1603-1606.
+                node = self.free_tree.child(va, true);
+            } else {
+                if self.is_within_this_va(va, size, align, vstart) {
+                    return Some(va); // :1609-1610
+                }
+                if self.get_subtree_max_size(self.free_tree.child(va, false)) >= length {
+                    // :1615-1618.
+                    node = self.free_tree.child(va, false);
+                    continue;
+                }
+                // :1626-1644 — the rollback.
+                let mut p = self.free_tree.parent(va);
+                loop {
+                    if p == NODE_NONE {
+                        node = NODE_NONE; // the C's `while ((node =
+                                          // rb_parent(node)))` exit
+                        break;
+                    }
+                    if self.is_within_this_va(p, size, align, vstart) {
+                        return Some(p); // :1628-1629
+                    }
+                    if self.get_subtree_max_size(self.free_tree.child(p, false)) >= length
+                        && vstart <= self.areas[p as usize].va_start
+                    {
+                        vstart = self.areas[p as usize].va_start.wrapping_add(1); // :1639
+                        node = self.free_tree.child(p, false); // :1640
+                        break;
+                    }
+                    p = self.free_tree.parent(p);
+                }
+            }
+        }
+        None // :1648
+    }
+
+    // -- the fit/split family (:1698-1888) --
+
+    /// `classify_va_fit_type` (:1698-1722).
+    pub fn classify_va_fit_type(&self, va: u32, nva_start: u64, size: u64) -> FitType {
+        let a = &self.areas[va as usize];
+        // :1705-1708 — the within check (wrapping like the C).
+        if nva_start < a.va_start || nva_start.wrapping_add(size) > a.va_end {
+            return FitType::NothingFit;
+        }
+        if a.va_start == nva_start {
+            if a.va_end == nva_start + size {
+                FitType::FlFit
+            } else {
+                FitType::LeFit
+            }
+        } else if a.va_end == nva_start + size {
+            FitType::ReFit
+        } else {
+            FitType::NeFit
+        }
+    }
+
+    /// `va_clip` (:1725-1822 — the FL unlink+free; the LE/RE field
+    /// shrink; the NE per-cpu preload `__this_cpu_xchg` :1790 + the
+    /// GFP_NOWAIT fallback :1809-1811 + the two-area build; then the
+    /// propagate :1816 + the `insert_vmap_area_augment(lva,
+    /// &va->rb_node, …)` :1818-1819). The global free tree.
+    pub fn va_clip(&mut self, cpu: usize, va: u32, nva_start: u64, size: u64) -> Result<(), u64> {
+        let ftype = self.classify_va_fit_type(va, nva_start, size);
+        let mut lva: Option<u32> = None;
+        match ftype {
+            FitType::FlFit => {
+                // :1738-1741 — unlink + kmem_cache_free (no field
+                // change, no propagate).
+                va_heap::unlink_va_impl(&mut self.heap_free(), va, true);
+                self.free_va(va);
+            }
+            FitType::LeFit => {
+                self.areas[va as usize].va_start += size; // :1749
+                va_heap::sync_scalar(&self.areas[..], &mut self.store, va);
+            }
+            FitType::ReFit => {
+                self.areas[va as usize].va_end = nva_start; // :1758
+                va_heap::sync_scalar(&self.areas[..], &mut self.store, va);
+            }
+            FitType::NeFit => {
+                // :1790 — __this_cpu_xchg(ne_fit_preload_node, NULL).
+                let mut l = self.ne_fit_preload[cpu].take();
+                if l.is_none() {
+                    // :1809-1811 — the GFP_NOWAIT fallback.
+                    l = self.alloc_va(0, 0);
+                    if l.is_none() {
+                        return Err(ENOMEM); // :1811
+                    }
+                }
+                let lv = l.unwrap();
+                let old_start = self.areas[va as usize].va_start;
+                self.areas[lv as usize].va_start = old_start; // :1816-1817
+                self.areas[lv as usize].va_end = nva_start;
+                va_heap::sync_scalar(&self.areas[..], &mut self.store, lv);
+                self.areas[va as usize].va_start = nva_start + size; // :1820
+                va_heap::sync_scalar(&self.areas[..], &mut self.store, va);
+                lva = Some(lv);
+            }
+            FitType::NothingFit => return Err(EINVAL), // :1823-1824
+        }
+        if ftype != FitType::FlFit {
+            // :1826-1829.
+            va_heap::augment_tree_propagate_from(&mut self.free_tree, &mut self.store, va);
+            if let Some(l) = lva {
+                va_heap::insert_vmap_area_augment(
+                    &mut self.heap_free(),
+                    l,
+                    va,
+                    Self::free_head(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// `va_alloc` (:1825-1846 — the ALIGN position, the `+size >
+    /// vend` −ERANGE (the plain unsigned compare, like the C), the
+    /// va_clip + the `WARN_ON_ONCE(ret != -ENOMEM)` leg :1840).
+    pub fn va_alloc(
+        &mut self,
+        cpu: usize,
+        va: u32,
+        size: u64,
+        align: u64,
+        vstart: u64,
+        vend: u64,
+    ) -> Result<u64, u64> {
+        let a = &self.areas[va as usize];
+        let nva = if a.va_start > vstart {
+            align_up(a.va_start, align)
+        } else {
+            align_up(vstart, align)
+        };
+        if nva.wrapping_add(size) > vend {
+            return Err(ERANGE); // :1837-1838
+        }
+        match self.va_clip(cpu, va, nva, size) {
+            Ok(()) => Ok(nva),
+            Err(e) => {
+                if e != ENOMEM {
+                    // :1840 — WARN_ON_ONCE(ret != -ENOMEM) (a model
+                    // impossibility: the fit was verified by the
+                    // search; the counter guards it).
+                    self.warn_pool_sanity.hit();
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// `__alloc_vmap_area` (:1855-1888 — the `adjust_search_size`
+    /// rule :1873-1874: false iff `align <= PAGE_SIZE || (align >
+    /// PAGE_SIZE && (vend - vstart) == size)`).
+    pub fn __alloc_vmap_area(
+        &mut self,
+        cpu: usize,
+        size: u64,
+        align: u64,
+        vstart: u64,
+        vend: u64,
+    ) -> Result<u64, u64> {
+        let mut adjust = true;
+        if align <= PAGE_SIZE || (align > PAGE_SIZE && vend.wrapping_sub(vstart) == size) {
+            adjust = false; // :1873-1874
+        }
+        let va = match self.find_vmap_lowest_match(size, align, vstart, adjust) {
+            Some(va) => va,
+            None => return Err(ENOENT), // :1877-1878
+        };
+        self.va_alloc(cpu, va, size, align, vstart, vend)
+        // :1882-1884 — the DEBUG_AUGMENT check leg is compile-dead
+        // (the literal 0 :891 — design §3).
+    }
+
+    /// `preload_this_cpu_lock(lock, gfp, node)` (:1911-1930 — the
+    /// best-effort `ne_fit_preload_node` fill; the single-threaded
+    /// `__this_cpu_try_cmpxchg` cannot lose).
+    pub fn preload_this_cpu_lock(&mut self, cpu: usize, _gfp: u32) {
+        if self.ne_fit_preload[cpu].is_none() {
+            // :1922-1924 — kmem_cache_alloc_node (best effort: the
+            // fail knob may NULL it).
+            let va = self.alloc_va(0, 0);
+            if let Some(v) = va {
+                // :1927-1929 — try_cmpxchg(NULL → va): single-threaded
+                // the slot is still NULL → the store wins; a lost race
+                // would kmem_cache_free (the counter model: never).
+                self.ne_fit_preload[cpu] = Some(v);
+            }
+        }
+        // :1926/:1930 — the spin_lock/spin_unlock no-op seam (the
+        // free_vmap_area_lock).
+    }
+
+    /// `alloc_vmap_area(size, align, vstart, vend, node, gfp,
+    /// va_flags, vm)` (:2045-2172). The `node`/`vm` C parameters: the
+    /// NUMA node is the single-node model (the cache is node-less) and
+    /// the `vm` binding lands with the vm_struct layer (the area's
+    /// `vm` home stays 0 — recorded). The `cpu` seam (the per-cpu
+    /// preload + `node_alloc`'s `smp_processor_id`). The overflow leg:
+    /// ONE `reclaim_and_purge_vmap_areas` seam (the scripted inject
+    /// models its effect), then the `vmap_notify_list` scripted
+    /// `freed`, then the pr_warn leg + `out_free_va` −EBUSY.
+    #[allow(clippy::too_many_arguments)] // the C signature :2045-2052 verbatim
+    pub fn alloc_vmap_area(
+        &mut self,
+        cpu: usize,
+        size: u64,
+        align: u64,
+        vstart: u64,
+        vend: u64,
+        gfp: u32,
+        va_flags: u64,
+    ) -> Result<u32, u64> {
+        // :2060-2062 — the validation.
+        if size == 0 || size & (PAGE_SIZE - 1) != 0 || !is_power_of_2(align) {
+            return Err(EINVAL);
+        }
+        if !self.vmap_initialized {
+            return Err(EBUSY); // :2064-2065
+        }
+        let gfp = gfp & GFP_RECLAIM_MASK; // :2067
+        let allow_block = gfpflags_allow_blocking(gfp); // :2068
+                                                        // :2069 might_sleep_if — the recorded no-op.
+
+        // :2079 — the node fast path.
+        let (mut obj, vn_id) = self.node_alloc(cpu as u32, size, align, vstart, vend);
+        let mut addr: Option<u64> = obj.map(|id| self.areas[id as usize].va_start); // *addr
+        if obj.is_none() {
+            // :2081-2084 — the fresh kmem_cache_alloc_node.
+            obj = self.alloc_va(0, 0);
+            if obj.is_none() {
+                return Err(ENOMEM); // :2084
+            }
+            // :2086-2088 kmemleak_scan_area — the recorded no-op.
+        }
+        let obj = obj.unwrap();
+        let mut purged = false;
+
+        loop {
+            // :2091-2104 — the retry body (when *addr is an error).
+            if addr.is_none() {
+                self.preload_this_cpu_lock(cpu, gfp); // :2093
+                addr = self.__alloc_vmap_area(cpu, size, align, vstart, vend).ok(); // :2094-2095
+                // :2095 spin_unlock — the no-op seam.
+                if allow_block {
+                    self.cond_resched_count += 1; // :2102-2103
+                }
+            }
+            if let Some(a) = addr {
+                // :2122-2127 — the field stores.
+                self.areas[obj as usize].va_start = a;
+                self.areas[obj as usize].va_end = a.wrapping_add(size);
+                self.areas[obj as usize].vm = 0;
+                self.areas[obj as usize].flags = va_flags | vn_id as u64;
+                // The mirror sync (the 20e.1 representation decision):
+                // the C augment callbacks read live va_size, so the
+                // model's scalar slot must track the field stores
+                // BEFORE any later augmented tree op reads them (the
+                // free-path merge insert was the fuzz-cought reader).
+                va_heap::sync_scalar(&self.areas[..], &mut self.store, obj);
+                let n = self.addr_to_node(a); // :2135
+                // :2137-2139 — the busy insert (the spin no-op).
+                va_heap::insert_vmap_area(&mut self.heap_busy(n), obj, Self::busy_head(n));
+                // :2141-2143 — the BUG_ON trio (fail-loud panics: a
+                // model violation — the corpus must never fire one).
+                assert!(a & (align - 1) == 0, "BUG_ON(!IS_ALIGNED)");
+                assert!(a >= vstart, "BUG_ON(va_start < vstart)");
+                assert!(
+                    self.areas[obj as usize].va_end <= vend,
+                    "BUG_ON(va_end > vend)"
+                );
+                // :2145-2149 — kasan_populate_vmalloc = 0 (KASAN=n).
+                return Ok(obj);
+            }
+            // :2151-2172 — the error legs.
+            if !allow_block {
+                // :2158-2162 — out_free_va (no reclaim possible).
+                self.free_va(obj);
+                return Err(EBUSY);
+            }
+            if !purged {
+                // :2147-2151 — reclaim_and_purge_vmap_areas (the 22d
+                // body; the seam counter + the scripted inject).
+                self.reclaim_seam_count += 1;
+                if self.reclaim_seam_count == self.seam_inject_at {
+                    if let Some((s, e)) = self.seam_inject.take() {
+                        let id = self
+                            .alloc_va(s, e)
+                            .expect("the seam inject needs a free slot");
+                        va_heap::insert_vmap_area_augment(
+                            &mut self.heap_free(),
+                            id,
+                            NODE_NONE,
+                            Self::free_head(),
+                        );
+                    }
+                }
+                purged = true;
+                continue; // goto retry
+            }
+            // :2153-2158 — the notifier.
+            let freed = self.notifier_freed;
+            self.notifier_count += 1;
+            self.notifier_freed = 0;
+            if freed > 0 {
+                purged = false; // :2157
+                continue; // goto retry
+            }
+            if gfp & __GFP_NOWARN == 0 {
+                self.pr_warn_count += 1; // :2160-2162 (the ratelimit
+                                          // assumed true — the default)
+            }
+            self.free_va(obj); // out_free_va :2170
+            return Err(EBUSY); // :2171
+        }
+    }
+
+    /// `free_vmap_area(va)` (:1893-1909 — the busy unlink (NON-
+    /// augmented) + the global `merge_or_add_vmap_area_augment`
+    /// (:1549-1558 = `__merge_or_add_vmap_area` + the trailing
+    /// `augment_tree_propagate_from(va)` — the merge mutates an
+    /// IN-TREE sibling's fields, so the propagate is the restore).
+    pub fn free_vmap_area(&mut self, id: u32) {
+        let n = self.addr_to_node(self.areas[id as usize].va_start); // :1894
+        // :1899-1901 — the busy unlink.
+        va_heap::unlink_va_impl(&mut self.heap_busy(n), id, false);
+        // :1905-1907 — the global merge.
+        if let Some(v) = va_heap::merge_or_add(&mut self.heap_free(), id, Self::free_head(), true)
+        {
+            va_heap::augment_tree_propagate_from(&mut self.free_tree, &mut self.store, v);
+        }
+    }
+
+    /// A test/window helper mirroring the `vmap_init_free_space`
+    /// final-gap leg (:5436-5446): a fresh area + the augmented root
+    /// insert. The seeded areas join the GLOBAL free heap only.
+    pub fn seed_free_area(&mut self, s: u64, e: u64) -> u32 {
+        let id = self.alloc_va(s, e).expect("the seed needs a free slot");
+        va_heap::insert_vmap_area_augment(&mut self.heap_free(), id, NODE_NONE, Self::free_head());
+        id
+    }
+
+    /// The global free tree's in-order walk (the test/verifier
+    /// surface).
+    pub fn walk_free_tree(&self, f: &mut dyn FnMut(u32)) {
+        let mut n = self.free_tree.first();
+        while n != NODE_NONE {
+            f(n);
+            n = self.free_tree.next(n);
+        }
+    }
+
+    /// Node `n`'s busy-tree in-order walk.
+    pub fn walk_busy_tree(&self, n: usize, f: &mut dyn FnMut(u32)) {
+        let mut x = self.busy[n].first();
+        while x != NODE_NONE {
+            f(x);
+            x = self.busy[n].next(x);
+        }
+    }
+
+    /// Node `n`'s lazy-tree in-order walk.
+    pub fn walk_lazy_tree(&self, n: usize, f: &mut dyn FnMut(u32)) {
+        let mut x = self.lazy[n].first();
+        while x != NODE_NONE {
+            f(x);
+            x = self.lazy[n].next(x);
+        }
     }
 }
