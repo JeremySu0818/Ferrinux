@@ -866,3 +866,107 @@ GOLDENS THEMSELVES DISAGREE (38112.37 / 31446.54 / 34505.41 /
 32165.96; drop-line count 2-3 with different estimates) → the same
 host-timing/tsc_khz domain as the deferred L122-L123 + L139-L140.
 Not emitted; not verified; no hardcoding.
+
+## 15. M-B.34 addendum — the post-Memory initcalls window (golden L153-L155, L157-L158, L160-L161)
+
+Landed with this design (payload `mb34_post_memory_window(zp)`,
+emitted immediately after "Memory:" L152; `check_rcu_window.py`
+gains section **[4]** — the post-Memory window [Memory → "ACPI: 1
+ACPI AML tables"], golden-side assembled by 7 anchors, the
+replacement side asserted as the ENTIRE post-Memory tail). The MB33
+ACPI walk is refactored into the shared `acpi_topology()`.
+
+### Inputs
+
+* Topology: `acpi_topology()` (runtime, §14): ncpus=4, nnodes=1.
+* Config pins (frozen defconfig): BASE_SMALL unset; NUMA=y;
+  MAX_PAGE_ORDER=10 (mmzone.h:31, no ARCH_FORCE_MAX_ORDER);
+  DEVTMPFS=y; NET=y; AUDIT=y (AUDITSYSCALL=y does NOT default
+  audit_enabled on); THERMAL_GOV_STEP_WISE=y with FAIR_SHARE /
+  USER_SPACE / BANG_BANG "is not set"; CPU_IDLE_GOV_MENU=y (LADDER,
+  TEO "is not set"; GOV_HALTPOLL=y but rating-gated below).
+
+### L153 — "devtmpfs: initialized"
+
+`devtmpfs_init` (drivers/base/devtmpfs.c:532, pr_fmt "devtmpfs: ";
+CONFIG_DEVTMPFS=y). The late timestamp is the kthread mount
+scheduling, not a data dependency — emission follows golden order.
+
+### L154 — "posixtimers hash table entries: 2048 (order: 3, 32768 bytes, linear)"
+
+`posixtimer_init` (kernel/time/posix-timers.c:1555, core_initcall):
+size = roundup_pow_of_two(512 * num_possible_cpus()) = 2048
+(BASE_SMALL unset); `alloc_large_system_hash` (mm/mm_init.c:2308)
+with EXPLICIT numentries and low_limit == high_limit == size: the
+adaptive nr_kernel_pages/scale legs are NOT taken; max = high_limit
+→ entries == size == 2048; bucketsize = sizeof({spinlock_t;
+struct hlist_head;}) = 16 → bytes = 32768, order = get_order = 3;
+`hashdist`: HASHDIST_DEFAULT = IS_ENABLED(CONFIG_64BIT) = true
+(memblock.h:603) BUT `fixup_hashdist()` (mm_init.c:671, CONFIG_NUMA)
+clears it when num_node_state(N_MEMORY) == 1 (nnodes == 1 here!) →
+the alloc_pages_exact branch → "linear".
+
+### L155 — "futex hash table entries: 1024 (65536 bytes on 1 NUMA nodes, total 64 KiB, linear)."
+
+`futex_init` (kernel/futex/core.c:2095, core_initcall): hashsize =
+roundup_pow_of_two(max(4, 256 * ncpus / nnodes)) = 1024; bucketsize
+= sizeof(struct futex_hash_bucket {atomic_t; spinlock_t; struct
+plist_head;} ____cacheline_aligned_in_smp) = 64; size = 65536 (the
+per-node "%lu bytes"); order = 4 ≤ MAX_PAGE_ORDER → "linear";
+"total %lu KiB" = size * nnodes / 1024 = 64; trailing '.' in the
+literal (futex.c:2140).
+
+### L157 — "NET: Registered PF_NETLINK/PF_ROUTE protocol family"
+
+`netlink_proto_init` (net/netlink/af_netlink.c:2965, core_initcall)
+→ `sock_register` (net/socket.c) pr_info("NET: Registered %s
+protocol family\n", pf_family_names[ops->family]) with
+pf_family_names[PF_NETLINK] = "PF_NETLINK/PF_ROUTE"
+(net/socket.c:193). (PF_UNIX/PF_LOCAL registers later — golden L272,
+a later window.)
+
+### L158 — "audit: initializing netlink subsys (disabled)"
+
+`audit_init` (kernel/audit.c:1737, postcore_initcall :1773):
+str_enabled_disabled(audit_default), the static
+`audit_default = AUDIT_OFF` (audit.c:82) — only `audit=` (audit_setup
+early_param :1782-1787) flips it; the B-34-1 token gate proves
+absence → "disabled". (audit_initialized == AUDIT_DISABLED would
+skip the print entirely — also an audit=0 leg.)
+
+### L160 — "thermal_sys: Registered thermal governor 'step_wise'"
+
+`thermal_register_governors` loop (drivers/thermal/thermal_core.c:
+185-200, pr_fmt KBUILD_MODNAME "thermal_sys: ") over the governor
+table — the frozen defconfig enables ONLY step_wise → one print.
+
+### L161 — "cpuidle: using governor menu"
+
+`init_menu` (drivers/cpuidle/governors/menu.c:539, postcore_initcall;
+the governors Makefile link order ladder,menu,teo,haltpoll with
+LADDER/TEO unset → menu first among enabled) →
+`cpuidle_register_governor` (drivers/cpuidle/governor.c:79-102):
+`!cpuidle_curr_governor` → `cpuidle_switch_governor` →
+pr_info("cpuidle: using governor %s\n") (:70). haltpoll (init gated
+by kvm_para_available(); rating 9 < menu's 20) never switches →
+single print. The initcall-order consistency check: golden order
+audit (postcore, kernel/) → thermal (postcore, drivers/thermal) →
+cpuidle (postcore, drivers/cpuidle) matches the vmlinux link order.
+
+### Boundary B-34-1 (fail loud): the state-machine boot gates
+
+`audit=` (flips disabled→enabled AND audit_initialized),
+`hashdist=` (alloc_large_system_hash vmalloc leg),
+`futex_hashsize=` (the explicit-size override), `cpuidle` (the
+`cpuidle=`/`cpuidle.governor=`/`cpuidle_off` family — governor
+selection). Plus the boot verification pass: composed sizing (2048 /
+1024 entries) vs the pinned VM.
+
+### Boundary B-34-2 (documented deferral): the wall-clock domain
+
+Golden L156 "PM: RTC time: 02:19:19, date: 2026-12-17" (an RTC
+readout — goldens show 02:19:19 / 04:27:26 / 03:09:19 / 03:09:21)
+and L159 "audit: type=2000 audit(1797473958.495:1): ..." (embeds the
+wall-clock xtime + the boot-time offset — goldens diverge in both
+fields). Not emitted, not verified, no hardcoding; same class as the
+calibration/tsc deferrals (§14 B-33-2).

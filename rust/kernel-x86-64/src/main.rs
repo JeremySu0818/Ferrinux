@@ -4324,62 +4324,13 @@ fn pad(co: &mut ConsoleOut, n: usize) {
     co.bytes(&SPACES[..n]);
 }
 
-/// M-B.33: the smpbringup window (golden L143, L144-L146, L150;
-/// design docs/design/boot-mid-window-slice.md §14). Mirrors
-/// tmigr_init (kernel/time/timer_migration.c:2110-2177, the
-/// cpulvl/nodelvl estimate), smp_init (kernel/smp.c:1116-1132 —
-/// "Bringing up secondary CPUs ..." + "Brought up %d node%s, %d
-/// CPU%s" with str_plural) and the announce_cpu() leg of the
-/// secondary bringup (arch/x86/kernel/smpboot.c:954-990 — "x86:
-/// Booting SMP configuration:", ".... node %*s#%d, CPUs:  ", the
-/// width+1 BSP padding, "%*s#%d" per secondary). TOPOLOGY INPUTS ARE
-/// RUNTIME: the legacy RSDP walk (acpi_find_root_pointer,
-/// drivers/acpi/acpica/tbxfroot.c — EBDA segment ptr @0x40E <<4 then
-/// [0xE0000, 0x100000), step 16), the RSDT/XSDT entries, the MADT
-/// LAPIC enumeration (acpi_parse_lapic + acpi_is_processor_usable,
-/// arch/x86/kernel/acpi/boot.c:229-288) and the optional SRAT
-/// (drivers/acpi/numa/srat.c single-domain pin). Deferred legs
-/// (boundary B-33-2, the calibration/tsc domain): the
-/// calibrate_delay_direct() drop lines + "Total of %d processors
-/// activated (%lu.%02lu BogoMIPS)" (smpboot.c) — the four goldens
-/// themselves disagree (38112.37/31446.54/34505.41/32165.96).
-/// Position: after the mb25 SRCU pair, before "Memory:" (golden +
-/// real order: tmigr_init is an early_initcall before smp_init; the
-/// announce lines ride the bringup inside smp_init).
-fn mb33_smpbringup_window(zp: usize) {
-    // B-33-1a: the topology state-machine boot gates (the mb27/mb29/
-    // mb32 token-scan pattern; nr_cpus=/maxcpus= rewrite setup_max_
-    // cpus, possible_cpus= the possible map, nosmp forces UP).
-    let clp = unsafe {
-        rd32(zp + ZP_CMD_LINE_PTR) as u64
-            | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
-    };
-    let mut clbuf = [0u8; COMMAND_LINE_SIZE];
-    let mut clen = 0usize;
-    if clp != 0 {
-        while clen < COMMAND_LINE_SIZE {
-            let c = unsafe { rd8(clp as usize + clen) };
-            if c == 0 {
-                break;
-            }
-            clbuf[clen] = c;
-            clen += 1;
-        }
-    }
-    let cmdline = &clbuf[..clen];
-    const GATE_TOKENS: [&[u8]; 4] =
-        [b"nr_cpus", b"maxcpus", b"possible_cpus", b"nosmp"];
-    for tok in GATE_TOKENS {
-        let mut i = 0;
-        while i + tok.len() <= cmdline.len() {
-            let at_token_start = i == 0 || cmdline[i - 1] == b' ';
-            if at_token_start && &cmdline[i..i + tok.len()] == tok {
-                panic_model_smpbringup();
-            }
-            i += 1;
-        }
-    }
-
+/// M-B.33/M-B.34 shared: the RUNTIME ACPI topology walk — legacy
+/// RSDP scan (acpi_find_root_pointer mirror) → RSDT/XSDT → MADT LAPIC
+/// enumeration → optional SRAT single-domain pin. Returns
+/// (num_possible_cpus == enabled == present == online at this pin,
+/// num_possible_nodes). All walk failures and the B-33-1 drift
+/// states are fail-loud (panic_model_smpbringup).
+fn acpi_topology() -> (usize, usize) {
     // --- The RSDP (acpi_find_root_pointer mirror; legacy BIOS boot:
     // no acpi_rsdp= (KEXEC-gated anyway), no EFI system table).
     let mut rsdp = 0usize;
@@ -4442,9 +4393,8 @@ fn mb33_smpbringup_window(zp: usize) {
 
     // --- The MADT processor enumeration (struct acpi_table_madt:
     // header 36 + address u32 + flags u32 → entries at 44;
-    // acpi_madt_local_apic: type, length, id @+2? NO — processor_id
-    // @+2, apic id @+3, flags u32 @+4, length 8; the id==0xff skip +
-    // acpi_is_processor_usable + the enabled registration,
+    // acpi_madt_local_apic: processor_id @+2, apic id @+3, flags u32
+    // @+4, length 8; the id==0xff skip + the ENABLED registration,
     // boot.c:236-288). The pinned QEMU MADT enumerates identity
     // (cpu k ↔ apic id k, BSP = entry 0 = cpu0 — the kernel's
     // topology_register_apic assigns cpu ids in registration order
@@ -4533,6 +4483,67 @@ fn mb33_smpbringup_window(zp: usize) {
     }
     let nnodes = 1usize; // the pinned single-node VM (SRAT: gated above)
 
+    (ncpus, nnodes)
+}
+
+/// M-B.33: the smpbringup window (golden L143, L144-L146, L150;
+/// design docs/design/boot-mid-window-slice.md §14). Mirrors
+/// tmigr_init (kernel/time/timer_migration.c:2110-2177, the
+/// cpulvl/nodelvl estimate), smp_init (kernel/smp.c:1116-1132 —
+/// "Bringing up secondary CPUs ..." + "Brought up %d node%s, %d
+/// CPU%s" with str_plural) and the announce_cpu() leg of the
+/// secondary bringup (arch/x86/kernel/smpboot.c:954-990 — "x86:
+/// Booting SMP configuration:", ".... node %*s#%d, CPUs:  ", the
+/// width+1 BSP padding, "%*s#%d" per secondary). TOPOLOGY INPUTS ARE
+/// RUNTIME: the legacy RSDP walk (acpi_find_root_pointer,
+/// drivers/acpi/acpica/tbxfroot.c — EBDA segment ptr @0x40E <<4 then
+/// [0xE0000, 0x100000), step 16), the RSDT/XSDT entries, the MADT
+/// LAPIC enumeration (acpi_parse_lapic + acpi_is_processor_usable,
+/// arch/x86/kernel/acpi/boot.c:229-288) and the optional SRAT
+/// (drivers/acpi/numa/srat.c single-domain pin). Deferred legs
+/// (boundary B-33-2, the calibration/tsc domain): the
+/// calibrate_delay_direct() drop lines + "Total of %d processors
+/// activated (%lu.%02lu BogoMIPS)" (smpboot.c) — the four goldens
+/// themselves disagree (38112.37/31446.54/34505.41/32165.96).
+/// Position: after the mb25 SRCU pair, before "Memory:" (golden +
+/// real order: tmigr_init is an early_initcall before smp_init; the
+/// announce lines ride the bringup inside smp_init).
+fn mb33_smpbringup_window(zp: usize) {
+    // B-33-1a: the topology state-machine boot gates (the mb27/mb29/
+    // mb32 token-scan pattern; nr_cpus=/maxcpus= rewrite setup_max_
+    // cpus, possible_cpus= the possible map, nosmp forces UP).
+    let clp = unsafe {
+        rd32(zp + ZP_CMD_LINE_PTR) as u64
+            | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+    };
+    let mut clbuf = [0u8; COMMAND_LINE_SIZE];
+    let mut clen = 0usize;
+    if clp != 0 {
+        while clen < COMMAND_LINE_SIZE {
+            let c = unsafe { rd8(clp as usize + clen) };
+            if c == 0 {
+                break;
+            }
+            clbuf[clen] = c;
+            clen += 1;
+        }
+    }
+    let cmdline = &clbuf[..clen];
+    const GATE_TOKENS: [&[u8]; 4] =
+        [b"nr_cpus", b"maxcpus", b"possible_cpus", b"nosmp"];
+    for tok in GATE_TOKENS {
+        let mut i = 0;
+        while i + tok.len() <= cmdline.len() {
+            let at_token_start = i == 0 || cmdline[i - 1] == b' ';
+            if at_token_start && &cmdline[i..i + tok.len()] == tok {
+                panic_model_smpbringup();
+            }
+            i += 1;
+        }
+    }
+
+    let (ncpus, nnodes) = acpi_topology();
+
     // --- L143: tmigr_init (timer_migration.c:2110-2162). ncpus ==
     // num_possible_cpus() here (no hotplug slots: possible == present
     // == online at this pin); the UP leg prints nothing (:2121-2122).
@@ -4609,6 +4620,190 @@ fn mb33_smpbringup_window(zp: usize) {
     // deferred calibration legs (B-33-2) are NOT verified nor emitted.
     if ncpus != 4 || nnodes != 1 {
         panic_model_smpbringup();
+    }
+}
+
+/// M-B.34 boundary sentinel (design §15 B-34-1 — the hash-size /
+/// subsys state machine is pinned to this build + topology regime: a
+/// `audit=`/`hashdist=`/`futex_hashsize=`/`cpuidle` boot token (they
+/// rewrite the audit_default, vmalloc-vs-linear and hash-size /
+/// governor legs), the composed state drifting from the pinned VM,
+/// or the sizing arithmetic leaving the explicit-numentries regime.
+/// All OUT OF MODEL; never emitted on the golden path).
+fn panic_model_postmemory_window() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: post-Memory window out of model");
+    });
+    halt_forever()
+}
+
+/// get_order(): ilog2 of the page count rounded up to a power of two
+/// (PAGE_SHIFT 12; mm.h).
+fn page_order(bytes: usize) -> usize {
+    bytes.next_power_of_two().max(1 << 12).trailing_zeros() as usize - 12
+}
+
+/// M-B.34: the post-Memory initcalls window (golden L153-L155,
+/// L157-L158, L160-L161; design docs/design/boot-mid-window-slice.md
+/// §15). Seven print sites over the RUNTIME topology (acpi_topology)
+/// and the frozen defconfig (value pins quoted at each site). Deferred
+/// (boundary B-34-2, the wall-clock domain): golden L156 "PM: RTC
+/// time: HH:MM:SS, date: YYYY-MM-DD" (an RTC readout — the four
+/// goldens differ: 02:19:19/04:27:26/03:09:19/03:09:21) and L159
+/// "audit: type=2000 audit(1797473958.495:1): state=initialized
+/// audit_enabled=0 res=1" (the record embeds the wall-clock
+/// timestamp plus boot-time offset — also golden-divergent).
+/// Position: immediately after "Memory:" (golden order L152 → L153).
+fn mb34_post_memory_window(zp: usize) {
+    // B-34-1: the state-machine boot gates (the mb27/mb29/mb32/mb33
+    // token-scan pattern).
+    let clp = unsafe {
+        rd32(zp + ZP_CMD_LINE_PTR) as u64
+            | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+    };
+    let mut clbuf = [0u8; COMMAND_LINE_SIZE];
+    let mut clen = 0usize;
+    if clp != 0 {
+        while clen < COMMAND_LINE_SIZE {
+            let c = unsafe { rd8(clp as usize + clen) };
+            if c == 0 {
+                break;
+            }
+            clbuf[clen] = c;
+            clen += 1;
+        }
+    }
+    let cmdline = &clbuf[..clen];
+    const GATE_TOKENS: [&[u8]; 4] =
+        [b"audit=", b"hashdist", b"futex_hashsize", b"cpuidle"];
+    for tok in GATE_TOKENS {
+        let mut i = 0;
+        while i + tok.len() <= cmdline.len() {
+            let at_token_start = i == 0 || cmdline[i - 1] == b' ';
+            if at_token_start && &cmdline[i..i + tok.len()] == tok {
+                panic_model_postmemory_window();
+            }
+            i += 1;
+        }
+    }
+
+    // Hash-sizing inputs: the runtime topology (shared M-B.33 walk).
+    let (ncpus, nnodes) = acpi_topology();
+
+    // --- L153: devtmpfs_init (drivers/base/devtmpfs.c:532, pr_fmt
+    // "devtmpfs: ", CONFIG_DEVTMPFS=y — driver_init() spawn; the
+    // print leg is unconditional on the mount success path).
+    record(|co| {
+        co.bytes(b"devtmpfs: initialized");
+    });
+
+    // --- L154: posixtimer_init (kernel/time/posix-timers.c:1555,
+    // core_initcall): size = roundup_pow_of_two(512 *
+    // num_possible_cpus()) (CONFIG_BASE_SMALL unset → the 512-small
+    // leg is dead); alloc_large_system_hash (mm/mm_init.c:2308) with
+    // EXPLICIT numentries and low_limit == high_limit == size → the
+    // adaptive nr_kernel_pages/scale legs are NOT taken, max =
+    // high_limit → entries == size; bucketsize =
+    // sizeof(struct { spinlock_t; struct hlist_head; }) = 16;
+    // hashdist = HASHDIST_DEFAULT = IS_ENABLED(CONFIG_64BIT) = 1 but
+    // fixup_hashdist() (mm_init.c:671, CONFIG_NUMA=y) clears it for
+    // a single N_MEMORY node → the alloc_pages_exact "linear" leg
+    // (order 3 ≤ MAX_PAGE_ORDER 10, mmzone.h:31).
+    const MAX_PAGE_ORDER: usize = 10; // mmzone.h:31 (no ARCH_FORCE_MAX_ORDER)
+    let psize = (512usize * ncpus).next_power_of_two();
+    let pbytes = psize * 16;
+    let porder = page_order(pbytes);
+    let hashdist = nnodes > 1; // the fixup_hashdist() single-node leg
+    record(|co| {
+        co.bytes(b"posixtimers hash table entries: ");
+        co.dec_width(psize as u64, 0);
+        co.bytes(b" (order: ");
+        co.dec_width(porder as u64, 0);
+        co.bytes(b", ");
+        co.dec_width(pbytes as u64, 0);
+        co.bytes(b" bytes, ");
+        co.bytes(if porder > MAX_PAGE_ORDER || hashdist {
+            b"vmalloc"
+        } else {
+            b"linear"
+        });
+        co.bytes(b")");
+    });
+
+    // --- L155: futex_init (kernel/futex/core.c:2095, core_initcall):
+    // hashsize = roundup_pow_of_two(max(4, 256 * num_possible_cpus()
+    // / num_possible_nodes())) (BASE_SMALL unset → the 16 leg dead);
+    // bucketsize = sizeof(struct futex_hash_bucket { atomic_t;
+    // spinlock_t; struct plist_head; } ____cacheline_aligned_in_smp)
+    // = 64; per-node alloc_pages_exact_nid (order ≤ MAX_PAGE_ORDER)
+    // → "linear"; "%lu bytes" = the per-node size, "total %lu KiB" =
+    // size * num_possible_nodes() / 1024.
+    let mut fhash = 256usize * ncpus / nnodes;
+    if fhash < 4 {
+        fhash = 4;
+    }
+    fhash = fhash.next_power_of_two();
+    let fbytes = fhash * 64;
+    let forder = page_order(fbytes);
+    record(|co| {
+        co.bytes(b"futex hash table entries: ");
+        co.dec_width(fhash as u64, 0);
+        co.bytes(b" (");
+        co.dec_width(fbytes as u64, 0);
+        co.bytes(b" bytes on ");
+        co.dec_width(nnodes as u64, 0);
+        co.bytes(b" NUMA nodes, total ");
+        co.dec_width((fbytes * nnodes / 1024) as u64, 0);
+        co.bytes(b" KiB, ");
+        co.bytes(if forder > MAX_PAGE_ORDER { b"vmalloc" } else { b"linear" });
+        co.bytes(b").");
+    });
+
+    // --- L157: netlink_proto_init (net/netlink/af_netlink.c:2965,
+    // core_initcall) → sock_register (net/socket.c:1614) prints
+    // "NET: Registered %s protocol family" with
+    // pf_family_names[PF_NETLINK] = "PF_NETLINK/PF_ROUTE"
+    // (net/socket.c:193).
+    record(|co| {
+        co.bytes(b"NET: Registered PF_NETLINK/PF_ROUTE protocol family");
+    });
+
+    // --- L158: audit_init (kernel/audit.c:1737, postcore_initcall
+    // :1773, CONFIG_AUDIT=y): str_enabled_disabled(audit_default)
+    // with the static audit_default = AUDIT_OFF (audit.c:82) — the
+    // token gate above proves no `audit=` parameter set it →
+    // "disabled" (CONFIG_AUDITSYSCALL=y does NOT default it on).
+    record(|co| {
+        co.bytes(b"audit: initializing netlink subsys (disabled)");
+    });
+
+    // --- L160: thermal_register_governors (drivers/thermal/
+    // thermal_core.c:185-200, pr_fmt KBUILD_MODNAME "thermal_sys: ")
+    // — the frozen defconfig's governor table holds ONLY step_wise
+    // (CONFIG_THERMAL_GOV_STEP_WISE=y; FAIR_SHARE/USER_SPACE/
+    // BANG_BANG "is not set") → the single announce print.
+    record(|co| {
+        co.bytes(b"thermal_sys: Registered thermal governor 'step_wise'");
+    });
+
+    // --- L161: init_menu (drivers/cpuidle/governors/menu.c:539,
+    // postcore_initcall; the governors Makefile link order
+    // ladder,menu,teo,haltpoll with LADDER/TEO unset → menu registers
+    // FIRST among the enabled governors) → cpuidle_register_governor
+    // (drivers/cpuidle/governor.c:79-102: no current governor →
+    // cpuidle_switch_governor) → pr_info("cpuidle: using governor
+    // %s\n", "menu") (governor.c:70). haltpoll (rating 9 < menu 20,
+    // kvm_para_available()-gated at init_haltpoll) never takes over
+    // the switch → no second print.
+    record(|co| {
+        co.bytes(b"cpuidle: using governor menu");
+    });
+
+    // Boot verification pass (silent on success): the composed state
+    // vs the pinned VM golden (§15 — 4 cpus, 1 node, the 2048/1024
+    // sizing results; drift = fail loud).
+    if ncpus != 4 || nnodes != 1 || psize != 2048 || fhash != 1024 {
+        panic_model_postmemory_window();
     }
 }
 
@@ -5580,6 +5775,14 @@ fn mb5c_memory_accounting(zp: usize) {
             co.dec_width(0, 0); // K(totalcma_pages) = 0
             co.bytes(b"K cma-reserved)");
         });
+
+        // --- M-B.34: the post-Memory initcalls window (golden
+        // L153-L155/L157-L158/L160-L161 — devtmpfs, posixtimers +
+        // futex hash sizing over the runtime topology, netlink +
+        // audit + thermal + cpuidle governor announces; design
+        // boot-mid-window-slice.md §15; the L156 RTC + L159 audit-
+        // timestamp lines are the B-34-2 wall-clock deferrals).
+        mb34_post_memory_window(zp);
 
         // --- M-B.16b: the post-Memory: head cache window (design
         // §3.19): ptlock_cache_init + the pgtable/debug no-op records.

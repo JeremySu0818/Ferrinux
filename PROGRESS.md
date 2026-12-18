@@ -3149,6 +3149,45 @@
     futex_init, net/socket.c net_hotinit/protocol registration,
     kernel/audit.c audit_init), split deterministic vs host-variant,
     then implement.
+    **M-B.34 (the post-Memory initcalls window) LANDED 2026-12-18**:
+    golden L153-L155/L157-L158/L160-L161 emitted by
+    mb34_post_memory_window (flag-gated, immediately after Memory —
+    golden order). Reuses the ACPI walk (refactored into shared
+    acpi_topology()): posixtimers 2048/order3/32768/linear (explicit
+    numentries 512*ncpus + low==high leg + fixup_hashdist()
+    single-N_MEMORY-node → linear); futex 1024/65536/1-node/64KiB/
+    linear (256*ncpus/nnodes + cacheline-64 bucket + order ≤ MAX_
+    PAGE_ORDER 10); netlink PF_NETLINK/PF_ROUTE via pf_family_names;
+    audit "(disabled)" = static audit_default AUDIT_OFF leg (AUDIT-
+    SYSCALL does not default it on); thermal step_wise single-table;
+    cpuidle menu = postcore link-order first + rating 20 vs haltpoll
+    9. B-34-1 tokens audit=/hashdist=/futex_hashsize=/cpuidle +
+    composed-sizing verification. B-34-2 documented: L156 RTC + L159
+    audit-2000 wall-clock lines (goldens diverge) join the deferred
+    domain. check_rcu_window.py NEW SECTION [4]: post-Memory window
+    [Memory → "ACPI: 1 ACPI AML tables"], 7 anchors, replacement
+    tail == sequence (strict); first draft self-caught the
+    timestamped FERRINUX marker counted as a tail line (fixed). Boot
+    matrix x8 (image 97857ac8) **20/20 DIFF-PASS**; workspace green
+    (73), clippy baseline 8. Design §15. Evidence docs/evidence/
+    mb34-postmemory-20261218/. NEXT: **M-B.35 = golden L162-L175**
+    the PCI/MTRR/kprobes/HugeTLB/_OSI slice (all lines verified
+    byte-STABLE across the four goldens): L162-163 PCI: ECAM (MCFG
+    ACPI table runtime walk — extends acpi_topology precedent:
+    ECAM base 0xb0000000 size 0x10000000 domain 0000 bus 00-ff +
+    the E820-reserved check leg), L164 "PCI: Using configuration
+    type 1 for base access" (arch/x86/pci/direct.c probe leg),
+    L165-169 the five mtrr: lines (arch/x86/kernel/cpu/mtrr/
+    main.c mtrr_ap_init/generic state consistency prints — derive
+    the QEMU-CPU inconsistent-MTRR legs), L170 kprobes:
+    jump-optimization (CONFIG_KPROBES_ON_FTRACE leg,
+    kernel/kprobes.c init_kprobes?), L171-172 HugeTLB (registered
+    2.00 MiB + 28 KiB vmemmap — mm/hugetlb.c hstate init:
+    hugepage shifts from config + hugetlb_vmemmap sizes), L173-175
+    the three ACPI: Added _OSI(...) lines (drivers/acpi/osl.c
+    acpi_os_initialize interface strings — exact literals). Derive
+    from baseline source, split any host-variant legs, implement +
+    extend checker [4] anchors.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

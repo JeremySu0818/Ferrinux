@@ -215,6 +215,89 @@ def main():
                 log(f"[2] all {len(seq)} window messages byte-identical "
                     f"(tab bytes included)")
 
+    # [4] the post-Memory initcalls window (M-B.34; design §15). The
+    # golden side: messages after "Memory:" up to the end anchor
+    # "ACPI: 1 ACPI AML tables" (inclusive window end, exclusive
+    # slice), assembled by the 7 content anchors (the deferred
+    # wall-clock lines — "PM: RTC time:" + the "audit: type=2000"
+    # timestamp line — are NOT anchored, mirroring the mid-window
+    # deferral handling). The replacement side: ALL protocol messages
+    # after "Memory:" (the replacement emits nothing past the modeled
+    # sequence today — this is the strict current-state invariant, to
+    # be extended as later windows land).
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        g2_end = find_unique(golden, b"ACPI: 1 ACPI AML tables")
+        if len(g2_end) != 1 or g2_end[0] <= bounds["golden"][1]:
+            fails.append(
+                "[4] golden post-Memory end anchor 'ACPI: 1 ACPI AML "
+                f"tables' not exactly one after Memory (hits {g2_end})"
+            )
+        else:
+            g2_window = golden[bounds["golden"][1] + 1:g2_end[0]]
+            # The payload's marker/sentinel protocol lines are not
+            # baseline messages: exclude them from the tail (they are
+            # timestamped, so the raw-line FERRINUX filter above does
+            # not catch them).
+            r2_window = [
+                m for m in repl[bounds["replacement"][1] + 1:]
+                if not m.startswith(b"FERRINUX")
+            ]
+            post_anchors = [
+                (b"devtmpfs: initialized", 1),
+                (b"posixtimers hash table entries: ", 1),
+                (b"futex hash table entries: ", 1),
+                (b"NET: Registered PF_NETLINK/PF_ROUTE", 1),
+                (b"audit: initializing netlink subsys ", 1),
+                (b"thermal_sys: Registered thermal governor ", 1),
+                (b"cpuidle: using governor ", 1),
+            ]
+            seq2 = []
+            last2 = -1
+            anchor2_ok = True
+            for prefix, take in post_anchors:
+                hits = [i for i, m in enumerate(g2_window)
+                        if m.startswith(prefix)]
+                if len(hits) != 1:
+                    fails.append(
+                        f"[4] golden anchor {prefix!r}: expected exactly 1 "
+                        f"hit in the post-Memory window, found {len(hits)}"
+                    )
+                    anchor2_ok = False
+                    continue
+                i = hits[0]
+                if i <= last2:
+                    fails.append(
+                        f"[4] golden anchor {prefix!r} at {i} not strictly "
+                        f"after the previous modeled line ({last2})"
+                    )
+                    anchor2_ok = False
+                    continue
+                last2 = i + take - 1
+                seq2.extend(g2_window[i:i + take])
+            log(f"[4] golden post-Memory window: {len(g2_window)} line(s); "
+                f"modeled sequence: " +
+                " + ".join(str(t) for _, t in post_anchors) +
+                f" = {len(seq2)}" if anchor2_ok
+                else "[4] post-Memory anchor assembly failed")
+
+            if len(r2_window) != len(seq2):
+                fails.append(
+                    f"[4] replacement post-Memory window has "
+                    f"{len(r2_window)} lines, expected {len(seq2)}"
+                )
+            elif anchor2_ok:
+                mism2 = 0
+                for i in range(len(seq2)):
+                    if seq2[i] != r2_window[i]:
+                        mism2 += 1
+                        fails.append(
+                            f"[4] post-Memory line {i}: golden {seq2[i]!r} "
+                            f"!= replacement {r2_window[i]!r}"
+                        )
+                if mism2 == 0:
+                    log(f"[4] all {len(seq2)} post-Memory messages "
+                        f"byte-identical (replacement tail == sequence)")
+
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"
     for f_ in fails:
         log("FAIL " + f_)
