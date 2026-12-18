@@ -2773,14 +2773,32 @@
     flag meminfo/zonemap ×4, 8/8 ran-to-end, 0 panic markers).
     15 new tests (`va_lazy_tests.rs` incl. the 400-op fuzz with the
     `vmap_lazy_nr ≡ lazy+purge pages` bracket invariant). vmalloc 69,
-    workspace 507, clippy 0, no_std clean. NEXT: **M-B.22e** (the
-    `tools/oracle/va-alloc` C-oracle differential ×8: frozen fragments
-    from the 22c/22d function set + the kmem_cache LIFO/fail-knob
-    fake matching the Rust ids + the scripted seams + the dump =
-    arena table + free/busy/lazy DFS + pool contents + counters),
-    then the vbq loop body (M-B.18f.4, needs the `xa_insert` mirror),
-    the M-B.17c payload spinlock consumer, the vmap-node shrinker
-    unit.
+    workspace 507, clippy 0, no_std clean.
+    **M-B.22e (the va-alloc C-oracle differential) LANDED 2026-12-18
+    (55f715d)**: `tools/oracle/va-alloc/` runs the WHOLE slice
+    (vmalloc.c:947-2568: the wrap/augment family, search/fit/clip/
+    alloc/free, node/pool/preload, the 22d lazy/purge/decay
+    choreography) as REAL frozen C behind `#line` anchors (WARN table
+    keyed on original lines; unregistered WARN = abort) against a
+    scripted-seam harness (workqueue coalescing, cpumask, notifier,
+    the exact-LIFO/knob fake `kmem_cache`, KASAN=n shapes); a shared
+    3000+-op corpus (11 hand scenarios + 60 seeded fuzz, lifecycle
+    container GUARDS making mis-ordered ops two-sided `= skip`) drives
+    the C oracle AND a Rust `VmapAlloc<64,4,4>` interpreter emitting
+    the identical per-op state dump (arena/FT/BT/L*/PL/LP/V/CS/CA/NE/
+    GN/ON/WM/SC/NP/SK). DIFF-PASS: 89,503 lines byte-identical, x8
+    determinism both sides. Model finding (fixed the faithful
+    direction): the slice's cache sites are `kmem_cache_alloc[_node]`
+    - NO zeroing (:1794/:1924/:2081; only :5437 zallocs) ->
+    `Heap::alloc_raw` split from `alloc_va`; the stale-field V lines
+    now match (WARN_ONCE dump counters key on first-fire-per-reset).
+    Recorded: `purge_fragmented_blocks_allcpus` excluded (pcpu-blocks
+    subsystem, harness-inert), WARN slot 4 merges :1840+:1987, slot 6
+    (:1018) unreachable. vmalloc + workspace + clippy-0 + kernel
+    no_std check all green. Evidence `docs/evidence/
+    mb22e-va-alloc-oracle-20261218/`. NEXT: the vbq loop body
+    (M-B.18f.4, needs the `xa_insert` mirror), the M-B.17c payload
+    spinlock consumer, the vmap-node shrinker unit.
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
@@ -6206,3 +6224,41 @@ of size/config, hand-derivation-pinnable):
 - `/home/jeremy/ferrinux-ref/linux` — immutable reference checkout (v7.3.9)
 - `/home/jeremy/ferrinux-ref/linux-7.3.9.tar.xz` — official tarball
 - `/home/jeremy/ferrinux-ref/sha256sums.asc` — kernel.org published checksums
+### 2026-12-18 — M-B.22e LANDED: the va-alloc C-oracle differential (the full vmap_area slice, DIFF-PASS)
+
+- Scope: the largest frozen-C oracle to date — 30 functions of
+  vmalloc.c:947-2568 (the wrapper/augment family, the search/fit/clip/
+  alloc/free path, the node/pool/preload layer, AND the 22d lazy/
+  purge/decay choreography incl. the harness-COPY of
+  `reclaim_and_purge_vmap_areas` with the excluded pcpu-blocks leg
+  proven inert) vs the Rust `VmapAlloc` model over a shared
+  3028-op corpus (11 hand scenarios + 60 seeds), 89,503 dump lines
+  byte-identical, ×8 deterministic each side. The dump is the FULL
+  observable state: the four tree classes (preorder, subtree scalars),
+  five list classes + pool contents, per-object V lines (container +
+  start/end/flags incl. STALE fields), the cache (stack + counters),
+  the preload slots, the seven WARN slots, the seam/counter block,
+  the per-node purged/skip flags.
+- The lifecycle GUARD pattern (an op acts only on its precondition
+  container; a mis-ordered op = two-sided `= skip`) kept the corpus
+  inside faithful C without dropping any real code path — the
+  guards themselves are differential-validated (247 skips).
+- Findings fixed IN THE MODEL: (1) the alloc-path cache calls are
+  NON-zeroing `kmem_cache_alloc[_node]` — the Rust model reset every
+  alloc (invisible until stale-field V lines); now `Heap::alloc_raw`
+  (raw) vs `alloc_va` (zalloc) with the three call sites switched —
+  the 239 stale-field hunks went to zero in one step; (2) WARN_ONCE
+  counters are keyed on first-fire-per-reset (dump-side latch);
+  (3) the harness `cpu_online_mask` must be a POINTER (the C passes
+  the kernel symbol by value as `const struct cpumask *`).
+- Harness engineering worth reusing: `#line <start>` for per-fragment
+  line-number fidelity (the WARN table keys = original lines, an
+  unregistered site ABORTS); occurrence-selected anchors for the
+  duplicate static/inline pairs (`rb_insert_augmented` #1 etc.);
+  per-cpu vars as arrays indexed by the op-supplied
+  `raw_smp_processor_id()`.
+- Gates: vmalloc suite green (incl. the new `va_alloc_oracle` env-skip
+  test), workspace green, clippy --no-deps 0, kernel-x86-64
+  x86_64-unknown-none check clean. The model change is boot-relevant
+  only in code size; no payload semantic shift (the alloc_raw/reset
+  split mirrors the C exactly — no new statics).
