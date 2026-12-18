@@ -3519,6 +3519,120 @@ fn mb26_pid_security_vfs_window(nr_kernel_pages: u64, nr_all_pages: u64, zp: usi
     }
 }
 
+/// M-B.27 boundary sentinel (design §8 B-27-1/B-27-2 — a cmdline over
+/// the 998-char wrap threshold engages the unmodeled space-splitting
+/// loop, a log_buf_len= boot override resizes the ring, or the
+/// log_buf_add_cpu cpu_extra arithmetic crosses the resize gate and
+/// takes the unmodeled resize/pr_info trio — all fail loud; never
+/// emitted on the golden path).
+fn panic_model_cmdline_logbuf() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: cmdline/log-buffer window out of model");
+    });
+    halt_forever()
+}
+
+/// M-B.27: the command-line echo + printk log-buffer window (golden
+/// L95-L96; design docs/design/boot-mid-window-slice.md §8). Position:
+/// after the per-cpu setup (L93-94 stay deferred — §8 note), before
+/// the mb14 Dentry/Inode window; real order init/main.c:1036
+/// print_kernel_cmdline + :1058 setup_log_buf(0) < :1059
+/// vfs_caches_init_early — the golden order.
+fn mb27_cmdline_logbuf(zp: usize) {
+    // SAFETY: the zeropage cmdline read (the mb25/mb26 accessor
+    // pattern).
+    let clp = unsafe {
+        rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+    };
+    let mut clbuf = [0u8; COMMAND_LINE_SIZE];
+    let mut clen = 0usize;
+    if clp != 0 {
+        while clen < COMMAND_LINE_SIZE {
+            let c = unsafe { rd8(clp as usize + clen) };
+            if c == 0 {
+                break;
+            }
+            clbuf[clen] = c;
+            clen += 1;
+        }
+    }
+    let cmdline = &clbuf[..clen];
+
+    // A log_buf_len= override resizes the ring outside the default-env
+    // derivation (B-27-2).
+    const LBL: &[u8] = b"log_buf_len=";
+    {
+        let mut i = 0;
+        while i + LBL.len() <= cmdline.len() {
+            let at_token_start = i == 0 || cmdline[i - 1] == b' ';
+            if at_token_start && &cmdline[i..i + LBL.len()] == LBL {
+                panic_model_cmdline_logbuf();
+            }
+            i += 1;
+        }
+    }
+
+    // --- L95: print_kernel_cmdline (init/main.c:904-990, call :1036).
+    // saved_command_line = extra_command_line "" + boot_command_line ""
+    // (CONFIG_CMDLINE_BOOL unset) + the loader cmdline
+    // (setup_command_line :627-660) = the zeropage cmdline verbatim.
+    // Single pr_notice leg while len <= IDEAL_CMDLINE_LEN =
+    // CONFIG_CMDLINE_LOG_WRAP_IDEAL_LEN(1021) - prefix(23) = 998;
+    // beyond it the wrap loop is out of model (B-27-1).
+    const KCP: &[u8] = b"Kernel command line: "; // 21 bytes =
+                                                 // KERNEL_CMDLINE_PREFIX_LEN
+    const IDEAL_CMDLINE_LEN: usize = 1021 - KCP.len(); // IDEAL_CMDLINE_LEN
+                                                       // = 1021 - 21 = 1000
+                                                       // (init/main.c:911-913)
+    if clen > IDEAL_CMDLINE_LEN {
+        panic_model_cmdline_logbuf();
+    }
+    record(|co| {
+        co.bytes(KCP);
+        co.bytes(cmdline);
+    });
+
+    // --- L96: setup_log_buf(0) (init/main.c:1058) default env →
+    // print_log_buf_usage_stats (printk.c:1139-1147; §8 derivation).
+    const LOG_BUF_SHIFT: u32 = 18; // pinned defconfig
+    const LOG_CPU_MAX_BUF_SHIFT: u32 = 12; // pinned defconfig
+    const PRB_AVGBITS: u32 = 5; // printk.c:514
+    const PRB_DESC_SIZE: u64 = 24; // state_var 8 + blk_lpos 2*8 (ringbuffer.h:56-69)
+    const PRINTK_INFO_SIZE: u64 = 88; // seq/ts 16 + text_len 2 + fac 1 + bits 1 + pad 2
+                                      // + caller_id 4 + dev_info (16+48) (ringbuffer.h:18-33,
+                                      // dev_printk.h:24-29; CONFIG_PRINTK_EXECUTION_CTX unset)
+    let num_possible_cpus = 4u64; // the pinned VM (the mb24/mb26 pin)
+
+    let data = 1u64 << LOG_BUF_SHIFT; // __LOG_BUF_LEN (u32 log_buf_len, :507)
+    // log_buf_add_cpu (printk.c:1074-1105): (cpus-1) << MAX_BUF_SHIFT
+    // <= __LOG_BUF_LEN/2 → NO resize (crossing the gate = the unmodeled
+    // resize + pr_info trio → B-27 fail loud).
+    let cpu_extra = (num_possible_cpus - 1) << LOG_CPU_MAX_BUF_SHIFT;
+    if cpu_extra > data / 2 {
+        panic_model_cmdline_logbuf();
+    }
+    let descs_count = data >> PRB_AVGBITS;
+    let meta = descs_count * (PRB_DESC_SIZE + PRINTK_INFO_SIZE);
+    let total = data + meta;
+    record(|co| {
+        // pr_fmt "printk: " + "log buffer data + meta data: %u + %zu = %zu bytes".
+        co.bytes(b"printk: log buffer data + meta data: ");
+        co.dec_width(data, 0);
+        co.bytes(b" + ");
+        co.dec_width(meta, 0);
+        co.bytes(b" = ");
+        co.dec_width(total, 0);
+        co.bytes(b" bytes");
+    });
+
+    // The boot verification pass (silent on success): the config-derived
+    // figures against the golden-recorded constants (the §8 arithmetic;
+    // environment-invariant at the pinned VM).
+    if data != 262144 || meta != 917504 || total != 1179648 {
+        panic_model_cmdline_logbuf();
+    }
+}
+
 /// M-B.16b: the post-Memory: head cache window (design §3.19). The
 /// mm_core_init tail AFTER the Memory: emit — ptlock_cache_init
 /// (mm/memory.c:7803 — kmem_cache_create "page->ptl") over the
@@ -4226,6 +4340,13 @@ fn mb5c_memory_accounting(zp: usize) {
         // mm_core_init (:1062 — the zonelist + Memory:). SILENT (the
         // M-B.15 "Embedded ..." window deferred — image-specific).
         mb18f3_percpu_setup(memory, reserved);
+
+        // --- M-B.27: the command-line echo + the printk log-buffer
+        // stats (golden L95-96; design boot-mid-window-slice.md §8).
+        // Position: after the per-cpu setup (the L93-94 lines stay a
+        // recorded deferral — §8), before the mb14 window; real order
+        // init/main.c:1036/:1058 < :1059 (golden order identical).
+        mb27_cmdline_logbuf(zp);
 
         // --- M-B.14: the vfs-caches-early window (design §3.17): the
         // Dentry/Inode hash prints (vfs_caches_init_early — main.c:1059,

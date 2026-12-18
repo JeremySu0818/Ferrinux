@@ -374,3 +374,76 @@ the mount entries are memory-size-dependent (golden 512/1024/4096/
 8192 across the matrix) — their drift detector is the byte-exact
 window comparison itself (the sizing model is mb14's, already
 gate-validated at four geometries).
+
+## 8. M-B.27 addendum — the cmdline echo + printk log-buffer window (golden L95-L96)
+
+Landed with this design (payload `mb27_cmdline_logbuf`, golden order:
+after the per-cpu setup (L93-94 — see the L94 deferral below), before
+the M-B.14 Dentry/Inode window; real order init/main.c:1036
+`print_kernel_cmdline(saved_command_line)` + :1058 `setup_log_buf(0)`
+< :1059 `vfs_caches_init_early` — identical to the golden order). New
+checker `tools/tests/check_cmdline_logbuf.py` (these two lines sit
+BEFORE the SLUB→Memory window — the rcu-window checker cannot see
+them).
+
+### L95 — "Kernel command line: console=ttyS0 panic=-1"
+
+`print_kernel_cmdline` (init/main.c:904-990, call :1036): a single
+`pr_notice(KERNEL_CMDLINE_PREFIX "%s")` when the cmdline length <=
+IDEAL_CMDLINE_LEN = CONFIG_CMDLINE_LOG_WRAP_IDEAL_LEN(1021) - 23 =
+**998** (wrapping legs = B-27-1: a cmdline > 998 chars engages the
+space-splitting loop — OUT OF MODEL, fail loud). The string
+`saved_command_line` (init/main.c:627-660 `setup_command_line`):
+extra_command_line (empty on the PC path) + boot_command_line
+(CONFIG_CMDLINE_BOOL unset → "") + the loader cmdline — i.e. the
+RUNTIME zeropage cmdline bytes verbatim (the same bytes the early
+"Command line:" line echoes — already strict-compared by
+compare_boot). CHECKER POLICY [1]: the replacement's line = the
+golden's tokens + trailing `ferrinux.*` instrumentation tokens (the
+flag token is OURS — appended by the boot runner; the golden tokens
+must match position-for-position, and every extra token must start
+with "ferrinux.").
+
+### L96 — "printk: log buffer data + meta data: 262144 + 917504 = 1179648 bytes"
+
+`setup_log_buf(0)` (init/main.c:1058) → default env: `log_buf ==
+__log_buf`, `new_log_buf_len == 0` (no `log_buf_len=` boot parameter —
+token = B-27-2, fail loud) → `log_buf_add_cpu()` (printk.c:1074-1105):
+cpu_extra = (num_possible_cpus()-1) << CONFIG_LOG_CPU_MAX_BUF_SHIFT(12)
+= 3*4096 = 12288 <= __LOG_BUF_LEN/2 = 131072 → NO resize (the resize
+pr_info trio never fires; the model fails loud if the cpu_extra
+arithmetic ever crosses the gate) → `out:` →
+`print_log_buf_usage_stats()` (printk.c:1139-1147):
+
+    data = __LOG_BUF_LEN = 1 << CONFIG_LOG_BUF_SHIFT = 1 << 18 = 262144
+    descs_count = data >> PRB_AVGBITS(5) (printk.c:514) = 8192
+    meta = descs_count * (sizeof(struct prb_desc) + sizeof(struct printk_info))
+         = 8192 * (24 + 88) = 8192 * 112 = 917504
+    total = 262144 + 917504 = 1179648
+
+  * `prb_desc` (printk_ringbuffer.h:66-69) = `atomic_long_t` 8 +
+    `prb_data_blk_lpos` (:56-59) 2*8 = **24**;
+  * `printk_info` (:18-33) = seq 8 + ts_nsec 8 + text_len 2 + facility
+    1 + flags/level bits 1 + pad 2 + caller_id 4 + `dev_printk_info`
+    (dev_printk.h:24-29: subsystem 16 + device 48 = 64) = **88**
+    (CONFIG_PRINTK_EXECUTION_CTX unset — pinned).
+  * `pr_info` → the "printk: " pr_fmt prefix; CHECKER POLICY [2]: the
+    line BYTE-IDENTICAL (prefix-stripped) both sides.
+
+The default path performs NO memblock allocation (the `new_log_buf_len`
+resize legs do — unreachable; the static ring lives in .bss → the
+Memory: accounting is unaffected by this unit — verified: the meminfo
+hard checks unchanged).
+
+### L93-L94 position note
+
+L93 "setup_percpu: NR_CPUS:64 nr_cpumask_bits:4 nr_cpu_ids:4
+nr_node_ids:1" is FULLY derivable (config NR_CPUS=64 + the pinned 4-
+cpu/1-node VM) — a next-window candidate; L94 "percpu: Embedded 53
+pages/cpu s176920 r8192 d31976 u524288" is IMAGE-SPECIFIC (the static
+per-cpu area of the baseline's own data — percpu-modify.c
+`pcpu_embed` follows the compiled image, not the ABI): stays a
+RECORDED deferral (the mb18f3 comment) — comparing it would compare
+two different images' internals, not behavior; trigger: our per-cpu
+area reaches parity (the full .data/.bss rewrite), at which point the
+line becomes OUR own output.

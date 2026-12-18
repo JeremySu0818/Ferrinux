@@ -2939,6 +2939,30 @@
     deferral with the setup_percpu line L93); then the deferred-window
     map refresh (L118-130 hpet/calibration, L138-140 smpboot, L143-151
     — timekeeping/SMP slices).
+    **M-B.27 (cmdline echo + log-buffer window) LANDED 2026-12-18**:
+    golden L95-96 emitted by mb27_cmdline_logbuf (flag-gated, after
+    mb18f3, before mb14 — golden order = real init/main.c:1036/:1058
+    < :1059). L95: saved_command_line = runtime zeropage cmdline
+    verbatim (CONFIG_CMDLINE_BOOL/BOOT_CONFIG unset pins); wrap
+    threshold IDEAL=998 derived from CONFIG_CMDLINE_LOG_WRAP_IDEAL_LEN
+    1021 (B-27-1 fail loud). L96: 262144 (1<<18) + 917504 (descs
+    262144>>5 = 8192 x (prb_desc 24 + printk_info 88 — struct-derived,
+    dev_printk_info 16+48)) = 1179648; log_buf_add_cpu gate derived
+    (3<<12 = 12288 <= 131072 → no resize; crossing it = B-27 fail
+    loud); log_buf_len= override fail loud (B-27-2). NEW checker
+    check_cmdline_logbuf.py ([1] token policy: golden tokens position-
+    exact + trailing ferrinux.* extras only; [2] byte-identical). Boot
+    matrix x8 (image 496b8198) **20/20 DIFF-PASS** (reg x4 + flag x4 x
+    {meminfo,zonemap,rcu_window,cmdline_logbuf}); workspace 73, clippy
+    baseline 8, no_std clean. Design §8 (+ the L93-L94 position note:
+    L93 setup_percpu line = derivable NEXT; L94 percpu Embedded stays
+    IMAGE-SPECIFIC deferral — comparing it compares two images'
+    internals). Evidence docs/evidence/mb27-cmdline-logbuf-20261218/.
+    NEXT: the setup_percpu line (golden L93 — NR_CPUS:64/
+    nr_cpumask_bits:4/nr_cpu_ids:4/nr_node_ids:1 derivation + print
+    site); then the deferred-window refresh (L118-130 hpet/calibration
+    = timekeeping slice; L138-140/143-151 = smp/time slices; L119-120
+    "Memory:" predecessors noted).
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball
