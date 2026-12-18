@@ -541,8 +541,9 @@ def main():
     # byte-identical across the four goldens, plus the per-VM e820
     # RAM-buffer lines derived from each VM's live e820 table via
     # e820__reserve_resources_late); the replacement side: everything
-    # from its "iommu: Default domain type:" line to the end (minus
-    # FERRINUX markers) — the same strict current-state invariant as
+    # from its "iommu: Default domain type:" line through the line
+    # before the vgaarb cluster (minus FERRINUX markers) — the same
+    # strict current-state invariant as
     # [4]-[7].
     L4_PREFIXES = (
         b"iommu: ", b"SCSI subsystem initialized",
@@ -566,8 +567,13 @@ def main():
                    and golden[g8_end].startswith(L4_PREFIXES)):
                 g8_end += 1
             g8_window = golden[g8[0]:g8_end]
+            # Replacement tail ends at the vgaarb cluster (section [9]).
+            r_vga = [i for i, m in enumerate(repl)
+                     if b"vgaarb: setting as boot VGA device" in m]
+            r8_end = r_vga[0] if r_vga else len(repl)
             r8_window = [
-                m for m in repl[r8i[0]:] if not m.startswith(b"FERRINUX")
+                m for m in repl[r8i[0]:r8_end]
+                if not m.startswith(b"FERRINUX")
             ]
             if len(r8_window) != len(g8_window):
                 fails.append(
@@ -585,6 +591,49 @@ def main():
                         )
                 if mism8 == 0:
                     log(f"[8] all {len(g8_window)} l4-initcall-window "
+                        f"messages byte-identical")
+
+    # [9] the M-B.40-F VGA-arbitration window (design §21): golden
+    # from the "...: vgaarb: setting as boot VGA device" line through
+    # "vgaarb: loaded" (4 lines, byte-identical across all four
+    # goldens); the replacement side: from its vgaarb cluster start
+    # to the end (minus FERRINUX markers). Device identity, class
+    # match and the owns=io+mem string are LIVE (fresh conf1 walk +
+    # PCI_COMMAND read in mb40f_vgaarb_window).
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        def vga_start(g):
+            return [i for i, m in enumerate(g)
+                    if b"vgaarb: setting as boot VGA device" in m]
+
+        g9 = vga_start(golden)
+        r9 = vga_start(repl)
+        g9e = [i for i, m in enumerate(golden) if m == b"vgaarb: loaded"]
+        if not g9 or not r9 or not g9e or g9e[0] < g9[0]:
+            fails.append(
+                f"[9] anchors: golden {g9[:1]}/{g9e[:1]}, "
+                f"replacement {r9[:1]}"
+            )
+        else:
+            g9_window = golden[g9[0]:g9e[0] + 1]
+            r9_window = [
+                m for m in repl[r9[0]:] if not m.startswith(b"FERRINUX")
+            ]
+            if len(r9_window) != len(g9_window):
+                fails.append(
+                    f"[9] replacement window {len(r9_window)} lines, "
+                    f"golden {len(g9_window)}"
+                )
+            else:
+                mism9 = 0
+                for i in range(len(g9_window)):
+                    if g9_window[i] != r9_window[i]:
+                        mism9 += 1
+                        fails.append(
+                            f"[9] line {i}: golden {g9_window[i]!r} != "
+                            f"replacement {r9_window[i]!r}"
+                        )
+                if mism9 == 0:
+                    log(f"[9] all {len(g9_window)} vgaarb-window "
                         f"messages byte-identical")
 
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"

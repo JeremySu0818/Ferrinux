@@ -3463,6 +3463,40 @@
      level + the device-attach chain from the SAME System.map decode
      and re-derive stability across the four goldens before
      starting.**
+     **M-B.40-F (VGA-arbitration window) LANDED 2026-12-18**: golden
+     L251-L254 (4 lines byte-identical across all four goldens) = the
+     vgaarb cluster from vga_arb_device_init - a
+     subsys_initcall_sync in this v7.3.9 (level-5 SYNC section; the
+     golden prints nothing between the L4 tail and it). FULLY
+     FUNCTIONAL DEVICE LINES: the boot VGA device is found by a
+     FRESH conf1 bus-0 re-walk (M-B.37-F presence set + next_fn
+     rules; pci_is_vga = cfg_l(0x08)>>16 in {0x0300, 0x0001},
+     pci.h:794), the owns=io+mem string derives from a LIVE
+     PCI_COMMAND word read, and the boot-device/bridge-sharing legs
+     mirror drivers/pci/vgaarb.c:63-825 (LEGACY leg selection, empty-
+     list "bridge control possible", vga_iostate_to_str legacy
+     mask). Sentinel B-40-1 pins out multi-VGA arbitration +
+     non-legacy boot-device paths. Debug trail: first draft compared
+     cfg_l(0x08)>>8 (0x030000) against 0x0300 - no VGA match, smoke
+     printed only "vgaarb: loaded"; fixed to >>16, second smoke
+     byte-exact. Checker: [8] tail re-cut at the vgaarb anchor, NEW
+     [9] window byte-exact vs the replacement tail. Boot matrix x8
+     (image 6d79e9ed) **20/20 DIFF-PASS**, [9] 4/4 on all four VMs,
+     [6]-[8] unaffected; workspace green (75 suites), kernel clippy
+     8-warning baseline. Design S21. Evidence docs/evidence/mb40f-
+     vgaarb-20261218/. NEXT: **M-B.41-F = the HPET +
+     clocksource-switch cluster (golden L255-L258: "hpet: 3 channels
+     of 0 reserved for per-cpu timers", "hpet0: at MMIO 0xfed00000,
+     IRQs 2, 8, 0", "hpet0: 3 comparators, 64-bit 100.000000 MHz
+     counter", "clocksource: Switched to clocksource tsc-early") -
+     pin the producer chain in arch/x86/kernel/hpet.c (+ the
+     hpet_enable/HPET_PROBE timing and the clocksource selection
+     owner), determine WHICH initcall level carries the hpet prints
+     in the reference System.map (they land AFTER vgaarb's L5s sync
+     section - candidates: late_initcall hpet/probe paths), derive
+     whether the MMIO/IRQ/MHz facts require LIVE HPET MMIO reads
+     (GHET header + comparator period probe) vs pinned constants,
+     and re-derive the 4-golden stability span before starting.**
   Phase 3.2 (decision recorded).
 - **Baseline**: Linux stable **v7.3.9**, commit `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
   (tag object `a4f8e73382b6758ab356bb445ba5c7a509889f1b`), official kernel.org tarball

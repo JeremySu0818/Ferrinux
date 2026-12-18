@@ -1498,3 +1498,57 @@ byte-identical on all four VMs; [6]/[7] unaffected. No debug trail —
 the first smoke boot landed byte-exact on all 19 printed lines at the
 2048 VM (both e820 RAM-buffer values derived), which the ×8 matrix
 then confirmed per config.
+
+## 21. M-B.40-F addendum — the VGA-arbitration window (golden L251-L254)
+
+The four lines `pci 0000:00:01.0: vgaarb: setting as boot VGA device`
+/ `bridge control possible` / `VGA device added:
+decodes=io+mem,owns=io+mem,locks=none` / `vgaarb: loaded` —
+byte-identical across the four goldens (same SeaBIOS std-VGA device
+[1234:1111] class 0x030000 at slot 1 on every VM), produced by
+`vga_arb_device_init` — `subsys_initcall_sync` in this v7.3.9
+(drivers/pci/vgaarb.c): the level-5 SYNC section (the linker gathers
+`.initcall5s` right after the level-5 base entries; between the
+M-B.39-F level-4 tail and this cluster the golden prints nothing).
+
+Chain: `misc_register(&vga_arb_device)` + `bus_register_notifier`
+(silent) → `pci_get_subsys(ANY_ID…)` over the global device list (=
+the M-B.37-F bus-0 scan order) → `pci_is_vga` (class>>8 == 0x0300 or
+the legacy 0x0001; include/linux/pci.h:794) →
+`vga_arbiter_add_pci_device` (vgaarb.c:726-825): decodes = all four
+resource bits; `PCI_COMMAND` LIVE read → owns = LEGACY_IO if
+cmd&IO, LEGACY_MEM if cmd&MEM; the ancestor-bridge BRIDGE_CONTROL
+forwarding walk is vacuous here (root bus only, `bus->self == NULL`);
+`vga_is_boot_device` (vgaarb.c:600-662) selects the device through
+the LEGACY leg (`owns == VGA_RSRC_LEGACY_MASK`, first device, empty
+"(overriding previous)" suffix) — dev_info "setting as boot VGA
+device" + `vga_set_default_device`; `vga_arbiter_check_bridge_sharing`
+on the empty `vga_list` → "bridge control possible" (vgaarb.c:681-
+684); `list_add_tail` + "VGA device added: decodes=%s,owns=%s,
+locks=%s" with `vga_iostate_to_str` (vgaarb.c:63-77: legacy-bits mask
+→ 3 "io+mem" 1 "io" 2 "mem" else "none"). pr_info "loaded" closes.
+
+The payload (`mb40f_vgaarb_window`) RE-WALKS bus 0 through the
+conf1 sequence (MB.37-F presence set + next_fn rules; the VGA-class
+test is `cfg_l(0x08) >> 16` = class hi<<8|sub) and derives the owns
+string from a LIVE `PCI_COMMAND` word read, so the device identity
+and both `decodes=`/`owns=` strings are per-VM facts. Debug trail:
+the first draft compared `cfg_l(0x08) >> 8` (0x030000) against 0x0300
+— no device matched and only "vgaarb: loaded" printed; one smoke boot
+localized it (device lines absent) and the shift fix landed
+byte-exact on the next smoke.
+
+Classification: PARTIAL MODEL. FUNCTIONAL: the whole device-line set
+(live walk + live COMMAND read + baseline decision legs). Pinned out
+⇒ sentinel B-40-1: multi-VGA arbitration (override/integrated-gpu
+legs), non-legacy boot-device selection, RRS vendor 0x0001. Shadow
+obligations: /dev/vga_arbiter misc device, the PCI bus notifier, the
+arbitration state machine + lock counts (later windows/clients).
+
+### Verification
+
+check_rcu_window.py: [8] replacement tail re-cut at the vgaarb
+anchor; new [9] compares the golden 4-line window against the
+replacement tail byte-exactly. Boot matrix ×8 (image sha256
+6d79e9ed…, build-record-mb40f.json) → **20/20 DIFF-PASS**, [9] 4/4
+byte-identical on all four VMs; [6]-[8] unaffected.
