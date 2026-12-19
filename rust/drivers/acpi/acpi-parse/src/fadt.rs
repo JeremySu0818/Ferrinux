@@ -45,6 +45,14 @@ pub const GPE1_BLK_LEN: usize = 0x5D;
 /// struct acpi_table_fadt.gpe1_base (u8): the GPE number offset of
 /// block 1 (evgpeinit.c:151 passes it as gpe_block_base_number).
 pub const GPE1_BASE: usize = 0x5E;
+/// `struct acpi_table_fadt.day_alarm/month_alarm/century` (u8s,
+/// actbl.h) — the rtc_cmos era's inputs (rtc-cmos.c:884-897: the
+/// day/mon alarm flags + the century CMOS register ADDRESS; the
+/// LIVE q35 fixture carries century = 50 = its CMOS_CENTURY
+/// register index, which the golden's `y3k` print leg proves).
+pub const DAY_ALARM: usize = 0x6A;
+pub const MONTH_ALARM: usize = 0x6B;
+pub const CENTURY: usize = 0x6C;
 pub const BOOT_FLAGS: usize = 0x6D;
 pub const FLAGS: usize = 0x70;
 pub const XFACTS: usize = 0x84;
@@ -99,6 +107,22 @@ pub struct Fadt {
     /// FADT carries a usable sleep_control GAS (drives the modern
     /// sleep path; absence selects the legacy PM1_CNT path).
     pub has_sleep_control: bool,
+
+    // ---- F.14 rtc_cmos-era fields (acpi_cmos_wake_setup inputs,
+    // rtc-cmos.c:884-897).
+    /// `.day_alarm` / `.month_alarm` (u8 @0x6A/0x6B): nonzero =
+    /// alarm supports day/month rollover (clamped >=128→0 in the
+    /// probe). LIVE q35 fixture: both 0 → "alarms up to one day".
+    pub day_alarm: u8,
+    pub month_alarm: u8,
+    /// `acpi_gbl_FADT.century` (RAW length-gated copy, ACPICA
+    /// semantics). The consumers add their own gates:
+    /// `acpi_cmos_wake_setup` uses it directly (rtc-cmos.c:890);
+    /// `mc146818_get_time` only under `tbl->revision >=
+    /// FADT2_REVISION_ID` (rtc-mc146818-lib.c:131). LIVE q35
+    /// fixture: revision 0x42, byte 50 (QEMU's CMOS_CENTURY
+    /// register) — the golden `y3k` leg proves nonzero.
+    pub century: u8,
 
     // ---- F.13 event-subsystem fields (post acpi_tb_convert_fadt /
     // acpi_tb_setup_fadt_registers semantics, tbfadt.c).
@@ -303,6 +327,21 @@ impl Fadt {
             reduced_hardware: le32(fadt, FLAGS)? & (1 << 20) != 0,
             has_sleep_control: SLEEP_CONTROL + 8 <= table_len as usize
                 && gas_addr(fadt, SLEEP_CONTROL)? != 0,
+            day_alarm: if DAY_ALARM < table_len as usize {
+                fadt[DAY_ALARM]
+            } else {
+                0
+            },
+            month_alarm: if MONTH_ALARM < table_len as usize {
+                fadt[MONTH_ALARM]
+            } else {
+                0
+            },
+            century: if CENTURY < table_len as usize {
+                fadt[CENTURY]
+            } else {
+                0
+            },
         })
     }
 

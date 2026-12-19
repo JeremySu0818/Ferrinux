@@ -1,0 +1,15 @@
+[package]
+name = "rtc-core"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux RTC subsystem core + the cmos (rtc-cmos.c) driver logic (counterpart of the drivers/rtc subsets pinned v7.3.9: the rtc_class + rtc_device registry, acpi_cmos_wake_setup, cmos_do_probe's decision legs; the LIVE port sequences run through the payload's CMOS seam, the IRQ/fixed-event/resource legs through the payload's live layers)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+acpi-parse = { path = "../acpi/acpi-parse" }
+base = { package = "drivers-base", path = "../base" }

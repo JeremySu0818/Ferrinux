@@ -99,6 +99,10 @@ acpi-parse = { path = "../../../../drivers/acpi/acpi-parse" }
 # fixed-event/GPE/SCI legs + drivers/acpi/osl.c interrupt install;
 # rust/drivers/acpi/acpica) — the SCI/PM1/GPE runtime producer.
 acpi-acpica = { path = "../../../../drivers/acpi/acpica" }
+# F.14a: the rtc class/core + the rtc_cmos (mc146818) driver decision
+# legs (drivers/rtc mirror; rust/drivers/rtc) — the golden
+# "rtc_cmos PNP0B00:00" trio's functional producer.
+rtc-core = { path = "../../../../drivers/rtc" }
 # F.10b: the input core + the ACPI button driver (rust/drivers/input,
 # rust/drivers/acpi/button) — the fixed power/sleep button probe chain.
 input = { path = "../../../../drivers/input" }

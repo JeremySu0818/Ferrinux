@@ -32,6 +32,12 @@ pub struct BitRegInfo {
     pub access_bit_mask: u16,
 }
 
+/// The RT_CLOCK PM1 STS/EN bit (aclocal.h `ACPI_BITMASK_RT_CLOCK`
+/// = bit10 = 0x0400; the utglobal.c:150-160 RTC entries below).
+/// F.14a's `acpi_rtc_event_setup` net-zero gate reads PM1e with
+/// this mask.
+pub const RTC_STATUS_BIT: u16 = 0x0400;
+
 /// `acpi_gbl_bit_register_info` (utglobal.c:100-167) — the
 /// positions/masks are the pinned aclocal.h values: PM1 STS/EN
 /// TIMER bit0 (0x0001), GLOBAL_LOCK bit5 (0x0020), POWER_BUTTON
@@ -179,7 +185,7 @@ pub const FIXED_EVENTS: [FixedEventInfo; ACPI_NUM_FIXED_EVENTS] = [
     FixedEventInfo {
         status_bitreg: BITREG_RT_CLOCK_STATUS,
         enable_bitreg: BITREG_RT_CLOCK_ENABLE,
-        status_bit_mask: 0x0400,
-        enable_bit_mask: 0x0400,
+        status_bit_mask: RTC_STATUS_BIT,
+        enable_bit_mask: RTC_STATUS_BIT,
     },
 ];

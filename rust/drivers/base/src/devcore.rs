@@ -116,6 +116,33 @@ impl DeviceModel {
         (did, err)
     }
 
+    /// ≙ `device_init_wakeup(dev, enable)` (pm_wakeup.h:234-243):
+    /// the enable leg = `device_set_wakeup_capable(dev, true)`
+    /// (`dev->power.can_wakeup`) + `device_wakeup_enable`
+    /// (power/wakeup.c:325-345: the `!can_wakeup → -EINVAL` gate,
+    /// then the `dev_name(dev)`-named wakeup_source registered and
+    /// attached — the wakeup_source OBJECT's sysfs/debugfs/event
+    /// legs are the recorded PM-era obligation, inventory 08); the
+    /// disable leg = `device_wakeup_disable` (detach + unregister)
+    /// + capable(false). First consumer: rtc_cmos wake_setup
+    ///   ("RTC always wakes from S1/S2/S3", rtc-cmos.c:895-897).
+    pub fn device_init_wakeup(&mut self, did: Did, enable: bool) -> i32 {
+        if self.dev(did).is_none() {
+            return EINVAL;
+        }
+        let d = &mut self.devices[did as usize];
+        d.can_wakeup = enable; // device_set_wakeup_capable
+        if enable {
+            if d.wakeup_ws {
+                return -17; // -EEXIST (device_wakeup_attach :308-311)
+            }
+            d.wakeup_ws = true; // wakeup_source_register + attach
+        } else {
+            d.wakeup_ws = false; // device_wakeup_disable
+        }
+        0
+    }
+
     /// ≙ `device_add()` (core.c:3645-3850).
     pub fn device_add(&mut self, tab: &mut KobjectTable, did: Did) -> i32 {
         let mut error: i32;

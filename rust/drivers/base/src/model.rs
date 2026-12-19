@@ -237,6 +237,17 @@ pub struct DeviceRec {
     /// ≙ `dev->release` set (root_device_release core.c:4338; a
     /// device with NO release takes the WARN leg of device_release).
     pub has_dev_release: bool,
+    /// ≙ `dev->power.can_wakeup` (device_set_wakeup_capable,
+    /// power/common.c) — set by `device_init_wakeup`
+    /// (pm_wakeup.h:234; the rtc_cmos wake_setup leg).
+    pub can_wakeup: bool,
+    /// ≙ `dev->power.wakeup` attached (device_wakeup_enable,
+    /// power/wakeup.c:325-345: wakeup_source_register under
+    /// `dev_name(dev)` + device_wakeup_attach). The wakeup_source
+    /// OBJECT (sysfs/debugfs visibility, event accounting) is a
+    /// recorded PM-era obligation; the attach is the state edge the
+    /// boot-era gates consult.
+    pub wakeup_ws: bool,
     /// ≙ `p->klist_children` (this device's children list).
     pub child_head: Did,
     pub child_tail: Did,
@@ -426,6 +437,8 @@ const ZERO_DEV: DeviceRec = DeviceRec {
     nres: 0,
     res: [BLANK_PRES; MAX_DEV_RES],
     has_dev_release: false,
+    can_wakeup: false,
+    wakeup_ws: false,
     child_head: NONE,
     child_tail: NONE,
     kn_par_next: NONE,

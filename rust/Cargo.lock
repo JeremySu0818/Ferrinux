@@ -155,6 +155,7 @@ dependencies = [
  "pnp",
  "printk",
  "resource",
+ "rtc-core",
  "shrinker",
  "slub",
  "softirq",
@@ -224,6 +225,14 @@ version = "0.0.0"
 [[package]]
 name = "resource"
 version = "0.0.0"
+
+[[package]]
+name = "rtc-core"
+version = "0.0.0"
+dependencies = [
+ "acpi-parse",
+ "drivers-base",
+]
 
 [[package]]
 name = "shrinker"

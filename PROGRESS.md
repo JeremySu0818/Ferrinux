@@ -44,9 +44,47 @@ acpi-acpica event core + REAL enable/fixed-events/global-lock/GPE/
 SCI-request chain (L178+L183 re-earned, button PM1e D-6 re-route,
 LIVE PM1/GPE/desc-9 endstate gates); F.13c sleep-init hwxface +
 acpi_sleep_init cell (L179 re-earned from the LIVE sleep_states[],
-three sys-off FIRMWARE registry entries, s4 FACS sig capture).
+three sys-off FIRMWARE registry entries, s4 FACS sig capture);
+F.14a rtc-core crate + hpet rtc_emul + REAL rtc_cmos probe (the
+L341/L343/L344 trio, nested LIVE rtc0 ioport claim, HPET-T1 RTC
+emulation single delivery on LIVE IRQ8, PM1 RTC fixed-event
+net-zero).
 
 **Just landed (2026-12-20 snapshot):**
+- F.14a LANDED (matrix f14a1 **20/20**; evidence `docs/evidence/
+  f14a-rtc-cmos/`): the rtc_cmos golden trio is FUNCTIONAL. New
+  crate `rtc-core` (rust/drivers/rtc: class.c/core.c/dev.c
+  RtcCore allocate/register legs + rtc-cmos.c decision legs —
+  wake_setup/clamps/address_space/nvram_size/cmos_no_alarm/
+  alarm_offset_max/use_hpet_alarm/read_alarm_decode+AlarmPrint,
+  11 cells) + new module `x86_hpet::rtc_emul` (hpet.c:1180-1465
+  CONFIG_HPET_EMULATE_RTC, 7 cells; the flags==0 reinit
+  self-caps the boot window to a SINGLE silent IRQ8 delivery;
+  UIE/AIE/PIE accumulation Err(()) fail-loud = the /dev/rtc-era
+  seam) + base `device_init_wakeup` (can_wakeup+wakeup_ws) +
+  `resource::rename_region` + `RtcPio::cmos_write`. Payload:
+  probe SPLIT phase1/phase2 = print interposition ONLY (the C
+  kworker-vs-init-thread input1 interleaving; legs keep upstream
+  order within each phase); LIVE request_region nests the rtc0
+  claim (renamed) inside the F.10c PNP0B00:00 entry with flags
+  IO|BUSY (censuses unaffected — direct-children only); the
+  rtc_lock cli bracket programs REG_A←0x26 + cmos_irq_disable +
+  the LIVE 24H gate; HPET T1 one-shot ~16 ms ahead +
+  request_irq(8, hpet_rtc_interrupt, 0, "rtc0") via the real
+  activation path (RTE read-back); the alarm read runs LIVE via
+  mc146818_avoid_uip (day_alrm 0 ⇒ day/month skipped);
+  acpi_rtc_event_setup = install+clear+disable with the PM1e RTC
+  bit net-zero asserted by live read-back; L344 rendered from
+  live state (y3k from the LIVE FADT century@108=50 — the
+  FADT2_REVISION_ID=3 correction, actbl.h:267, and the raw
+  length-gated parse + consumer rev>=3 gate recorded). Endstate
+  gates ×6 groups (driver/core state, rtc0 device + wakeup,
+  resource tree, desc-8 action, fixed-event slot, HPET emul
+  fired<=1 lifecycle). Workspace **1004/0**; trio byte-exact vs
+  golden; RECORDED ABSENCES: cdev core/chrdev MAJOR, nvmem
+  provider, procfs driver/rtc, hctosys, wakeup_source OBJECT
+  (PM-era), suspend/resume/shutdown ops, /dev/rtc fops runtime,
+  button-era device_init_wakeup migration.
 - F.13c LANDED (this commit; matrix f13c1; evidence
   `docs/evidence/f13c-sleep-init/`): `acpi_sleep_init` FUNCTIONAL
   at C's bus.c:1429 position. Crate `acpi-acpica/hwxface.rs` =
@@ -4808,3 +4846,69 @@ synthesis in the acpi window).
   `docs/evidence/f13c-sleep-init/`; maps `f13c-acpi-sleep-init`
   unit; inventory 08 F.13c flipped (F.13d dispatch EXEC +
   tables/processor/acpi-glue OPEN).
+
+### 2026-12-20 — F.14a LANDED: rtc_cmos golden trio FUNCTIONAL (L341/L343/L344, HPET-T1 RTC emulation, matrix f14a1)
+
+Closes the golden `rtc_cmos PNP0B00:00` family (the trio + the
+LIVE IRQ8 era) — the F.14 track opener.
+
+- New crate `rtc-core` (rust/drivers/rtc): class.c:481-493 +
+  core.c/dev.c allocate-register legs (RtcCore: ida, 2-digit
+  `rtc%d` render, defaults incl. max_user_freq 64, ENOSPC cap at
+  RTC_DEV_MAX=16 (dev.c:21), mark_registered, feature_alarm/-
+  correction per class.c:404-409 — cmos ops have set_alarm, NO
+  set_offset) + rtc-cmos.c decision legs (wake_setup over the
+  decoded FADT, clamp_alarm, address_space 256 for 0x70-0x77,
+  nvram_size = address_space-14 = 242, is_valid_irq own macro
+  (:103), cmos_no_alarm, alarm_offset_max (SECS_PER_MONTH=28d
+  (:1037) vs SECS_PER_DAY-1), use_hpet_alarm, read_alarm_decode
+  + AlarmPrint byte-exact). 11 host cells.
+- New module `x86_hpet::rtc_emul` (hpet.c:1180-1465
+  CONFIG_HPET_EMULATE_RTC): the file-static state (flags/
+  default_delta/pie_delta/pie_limit/irq_handler),
+  set_periodic_freq (freq>64 pie_delta select — an inverted
+  select was caught by the cells: pie_delta ONLY when PIE set
+  AND pie_limit==0), timer_init (lazy 64 Hz delta, one-shot
+  cmp ~16 ms ahead), mask/set bit, register_irq_handler,
+  timer_reinit (flags==0 ⇒ DISABLE the channel — the boot
+  window's SINGLE self-capping delivery), rtc_interrupt (the
+  UIE/AIE/PIE accumulation legs = Err(()) fail-loud, the
+  /dev/rtc-era seam). 7 cells; F.7c's 8 still pass.
+- Payload split (print interposition ONLY, section docs):
+  slot1 `f14a_rtc_init` + driver_register (ACPI_CMOS_RTC_IDS
+  bind of PNP0B00:00) + probe PHASE 1 (EBUSY once-only, LIVE
+  request_region nested claim, wake_setup + clamps,
+  devm_rtc_allocate_device, alarm_offset_max, rename_region,
+  L341) after f11c_render_core_events; slot2 PHASE 2 (does_rtc-
+  Work 1 s LIVE probe, rtc_lock cli bracket (irq_freq 1024,
+  hpet_set_periodic_freq over the LIVE evt mult/shift,
+  REG_A←0x26, cmos_irq_disable REG_B RMW + hpet_mask, REG_C
+  read), LIVE 24H gate, hpet_rtc_timer_init, request_irq(8,
+  hpet_rtc_interrupt, 0, "rtc0") via the f11c precedent pair +
+  setup_irq_first_action + RTE read-back, ops install,
+  __devm_rtc_register_device (LIVE alarm read via avoid_uip,
+  device_add, L343), set_offset_nsec 5e8, nvram 242,
+  acpi_rtc_event_setup install+clear+disable with the PM1e
+  net-zero LIVE read-back gate, L344 from live state) after
+  the atkbd NEVTS gate before psmouse. Endstate gates ×6 groups
+  incl. fired<=1 + T1 CFG lifecycle.
+- Support crates: base device_init_wakeup (+can_wakeup/
+  wakeup_ws; button-era migration RECORDED), resource
+  rename_region, x86-time RtcPio::cmos_write (+FakeCmos),
+  acpi-parse fadt F.14 fields (RAW length-gated) + the
+  FADT2_REVISION_ID=3 (actbl.h:267, NOT 4 — mispin corrected)
+  century findings: F.6c call site now decodes the LIVE FADT
+  (rev@8>=3, tlen>108, byte@108=50) — the y3k leg is LIVE;
+  acpica bitregs RTC_STATUS_BIT named const.
+- Verification: spot f14a-spot2 RAN-TO-END, trio byte-exact vs
+  golden (sorted-diff clean), family order exact, zero
+  sentinels; census non-impact proven (direct-children
+  enumeration, nested entry deeper — gated in endstate (3));
+  workspace **1004/0** (986+11+7) incl. the new
+  fadt_f14_fields_are_raw_length_gated + fixture pins; clippy
+  exactly-8 baseline + all touched crates 0; fmt clean on
+  touched files (remaining rustfmt diffs verified PRE-EXISTING
+  at HEAD on untouched lines); matrix f14a1 (20/20) on image
+  `42daf8fe…`; evidence `docs/evidence/f14a-rtc-cmos/`; maps
+  `f14a-rtc-cmos` unit (60); inventory 08 F.14a entry + the
+  recorded obligations.

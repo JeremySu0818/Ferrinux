@@ -99,6 +99,7 @@ members = [
     "drivers/acpi/button",
     "drivers/acpi/acpica",
     "drivers/tty",
+    "drivers/rtc",
 ]
 # arch/x86/boot/compressed (M-B.6b) is STANDALONE (like the setup block):
 # its src/piggy_gen.rs is xtask-generated per build (absolute blob path +

@@ -1125,6 +1125,58 @@ initialization; sequencing does not follow golden line order.
     OPEN in F.10: GPE dispatch runtime (F.13d), tables
     lifecycle, processor, acpi glue (acpi_bus_type/LNXSYSTM:00).
     The input core's serio consumers LANDED with F.11c.
+- **F.14 — rtc class/core + rtc_cmos (mc146818)** (rust/drivers/rtc
+  + arch/x86 hpet rtc_emul): the golden `rtc_cmos PNP0B00:00` trio
+  and the RTC runtime.
+  - **F.14a LANDED 2026-12-20** (matrix f14a1; evidence
+    `docs/evidence/f14a-rtc-cmos/`): FUNCTIONAL — `rtc_init`
+    (class_register rtc_class + chrdev region state), the
+    `platform_driver_probe(cmos_platform_driver)` binding of the
+    F.10a PNP0B00:00 device via the live ACPI_CMOS_RTC_IDS leg,
+    and `cmos_do_probe` split phase1/phase2 (print interposition
+    ONLY, the C kworker-vs-init-thread input1 interleaving; every
+    leg upstream-ordered within its phase): the LIVE
+    request_region→nested rtc0 claim + rename_region over
+    F9_RES_TREE, acpi_cmos_wake_setup over the LIVE decoded FADT
+    (S4 bit7, day/mon alarm bytes @0x6A/6B, century @108=50 raw
+    length-gated, rev>=3 gate re-verified: FADT2_REVISION_ID=3,
+    actbl.h:267), device_init_wakeup (base devcore can_wakeup+
+    wakeup_ws; L341 renders), the mc146818_does_rtc_work 1 s UIP
+    probe, the rtc_lock cli bracket (irq_freq=1024,
+    hpet_set_periodic_freq over the LIVE channel-0 mult/shift,
+    REG_A←0x26, cmos_irq_disable REG_B RMW + hpet_mask, REG_C
+    read), the LIVE 24H gate, hpet_rtc_timer_init (HPET T1
+    one-shot ~16 ms ahead), hpet_register_irq_handler,
+    request_irq(8, hpet_rtc_interrupt, 0, "rtc0") through the
+    real activation/startup path (RTE read-back gate), the
+    __devm_rtc_register_device legs (LIVE alarm read via
+    mc146818_avoid_uip, alarm_offset_max select, rtc_initialize-
+    Alarm state, device_add, L343), the post-register
+    set_offset_nsec=5e8, nvram_size 242, acpi_rtc_event_setup
+    (install+clear+disable → PM1e RTC bit net-zero asserted via
+    live read-back), L344 rendered from live state. New crate
+    `rtc-core` (class.c/core.c/dev.c/rtc-cmos.c decision legs, 11
+    host cells); new module `x86_hpet::rtc_emul` (hpet.c:1180-
+    1465 CONFIG_HPET_EMULATE_RTC: the single self-capping IRQ8
+    delivery — reinit DISABLES T1 when hpet_rtc_flags==0 —
+    UIE/AIE/PIE accumulation legs Err(()) fail-loud; 7 cells).
+    Payload endstate gates ×6 groups (driver/core state, device-
+    model rtc0+wakeup, resource-tree nested rtc0 flags
+    IO|BUSY under PNP0B00:00, desc-8 action identity/flags/state,
+    fixed-event slot installed-enabled-false + PM1 status W1C'd,
+    HPET emul state + fired<=1 lifecycle). RECORDED ABSENCES
+    (never falsely reported): the cdev core (chrdev MAJOR
+    UNOBSERVABLE, dev_dbg-only — the bsg-251 pin stays separate),
+    nvmem PROVIDER registration (the size leg is live), procfs
+    /proc/driver/rtc, hctosys (config unset on this family),
+    the wakeup_source OBJECT behind device_wakeup_enable
+    (sysfs/debugfs/event legs = PM-era), suspend/resume/shutdown
+    ops, the rtc_dev fops/ioctl runtime (/dev/rtc era: the
+    UIE/AIE/PIE accumulation → rtc_update_irq dispatch seam —
+    the crate's Err(()) legs are the fail-loud boundaries), and
+    the button-era device_init_wakeup MIGRATION (the button
+    driver's recorded-absent wakeup state should move onto the
+    new base leg — a later PM unit).
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.

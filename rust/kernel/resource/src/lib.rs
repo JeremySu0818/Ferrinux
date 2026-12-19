@@ -326,6 +326,14 @@ impl ResourceTree {
         s.name_len = n as u8;
     }
 
+    /// ≙ `rename_region()` (`p->name = new_name` — the C leg is a
+    /// plain pointer swap): the rtc_cmos claim renamed to the rtc
+    /// device name (rtc-cmos.c:1064 `rename_region(ports,
+    /// dev_name(&cmos_rtc.rtc->dev))`).
+    pub fn rename_region(&mut self, rid: Rid, new_name: &[u8]) {
+        self.set_name(rid, new_name);
+    }
+
     /// ≙ `__request_resource()` (:189-215). Returns the conflict
     /// slot (≙ non-NULL return) or NIL on success (≙ NULL):
     /// out-of-root (three guards :194-199), a child overlapping the

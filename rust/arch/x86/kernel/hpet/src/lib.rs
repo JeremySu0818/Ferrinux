@@ -43,6 +43,10 @@
 
 use clocksource::{CONFIG_HZ, NSEC_PER_SEC};
 
+/// The `CONFIG_HPET_EMULATE_RTC` subset (hpet.c:1180-1465) used by
+/// the rtc_cmos era (F.14a).
+pub mod rtc_emul;
+
 /// `HPET_MMAP_SIZE` (asm/hpet.h:12).
 pub const HPET_MMAP_SIZE: u32 = 1024;
 
@@ -56,6 +60,10 @@ pub const HPET_CFG: u32 = 0x010;
 pub const HPET_STATUS: u32 = 0x020;
 /// `HPET_COUNTER` (asm/hpet.h:18).
 pub const HPET_COUNTER: u32 = 0x0f0;
+/// `HPET_T1_CFG` / `HPET_T1_CMP` (asm/hpet.h:24-25) — the RTC
+/// emulation channel (hpet.c CONFIG_HPET_EMULATE_RTC).
+pub const HPET_T1_CFG: u32 = 0x120;
+pub const HPET_T1_CMP: u32 = 0x128;
 
 /// `HPET_Tn_CFG(n)` (asm/hpet.h:20).
 #[must_use]

@@ -2638,6 +2638,14 @@ impl x86_time::rtc::RtcPio for F6cRtcPio {
             inb_masked(x86_time::rtc::RTC_PORT_DATA)
         }
     }
+    fn cmos_write(&mut self, val: u8, addr: u8) {
+        // `rtc_cmos_write` (arch/x86/kernel/rtc.c:92-101) — the
+        // F.14a REG_A/REG_B program (same pinned-bridge note).
+        unsafe {
+            outb(x86_time::rtc::RTC_PORT_INDEX, addr);
+            outb(x86_time::rtc::RTC_PORT_DATA, val);
+        }
+    }
     fn udelay(&mut self, us: u32) {
         i8259::PicPortIo::udelay(&mut F7bPicPorts, us);
     }
@@ -5675,18 +5683,47 @@ fn mb24_start_kernel_window() {
     // the weak default): the x86 RTC wall read through the pinned
     // `x86_platform.get_wallclock` = `mach_get_cmos_time`
     // (arch/x86/kernel/rtc.c:56, x86_init.c:152; the pinned config's
-    // CONFIG_PM_TRACE unset → the `pm_trace_rtc_valid()` true stub,
-    // and the golden QEMU FADT carries century offset 0 → the
-    // century CMOS read leg is inert), and
+    // CONFIG_PM_TRACE unset → the `pm_trace_rtc_valid()` true stub;
+    // the century leg decodes the LIVE FADT — C's timekeeping_init
+    // runs after setup_arch's acpi_boot_table_init installs the
+    // FADT, so the decode carries century = 50 on this fixture
+    // family: the F.14 finding, kernel packed-struct CENTURY @108;
+    // the golden's rtc_cmos `y3k` leg proves it), and
     // `boot_offset = ns_to_timespec64(local_clock())` (the payload's
     // collapsed sched-clock read). C's print order inside
     // timekeeping_init puts any RTC/warn lines BEFORE the
     // clocksource_default_clock line (L115, rendered just below —
     // the golden reaches neither warn).
+    // SAFETY: the read-only RSDP/FACP walk (the M-B.33 era's own
+    // pattern; the identity-mapped low/BIOS window); F6C's single
+    // boot thread.
+    let f6c_century = {
+        let root = acpi_root();
+        match acpi_find_table(&root, b"FACP") {
+            0 => None,
+            fadt => {
+                // `acpi_gbl_FADT.header.revision >=
+                // FADT2_REVISION_ID (= 3, actbl.h:267) &&
+                // acpi_gbl_FADT.century` (rtc-mc146818-lib.c:
+                // 131-133); LIVE fixture: header revision 3, byte
+                // @108 = 50 -> the century CMOS read leg is LIVE.
+                let rev = unsafe { rd8(fadt + 8) };
+                let tlen = unsafe { rd32(fadt + 4) };
+                if rev >= 3 && tlen > 108 {
+                    match unsafe { rd8(fadt + 108) } {
+                        0 => None,
+                        c => Some(c),
+                    }
+                } else {
+                    None
+                }
+            }
+        }
+    };
     let f6c_wall = x86_time::rtc::read_persistent_clock64(
         &mut F6cRtcPio,
-        true, // pm_trace_rtc_valid() — include/linux/pm-trace.h:34 stub
-        None, // acpi_gbl_FADT.century == 0 (rtc-mc146818-lib.c:127 decode)
+        true,        // pm_trace_rtc_valid() — include/linux/pm-trace.h:34 stub
+        f6c_century, // rtc-mc146818-lib.c:127-133 decode (LIVE 50)
     );
     if f6c_wall.read_failed {
         // mach_get_cmos_time's pr_err (rtc.c:70); the wall stays 0
@@ -18604,6 +18641,36 @@ fn f11c_i8042_serio_run(zp: usize) {
     // golden slot.
     f11c_render_core_events();
 
+    // ---- F.14a slot 1: `rtc_init` (class.c:493 subsys_initcall —
+    // SILENT, the class+chrdev state, see `f14a_rtc_init`) THEN
+    // `platform_driver_probe(&cmos_platform_driver,
+    // cmos_platform_probe)` (rtc-cmos.c:1521): the driver binds the
+    // F.10a PNP0B00:00 platform device through the
+    // ACPI_CMOS_RTC_IDS acpi leg; the probe trampoline runs
+    // `cmos_platform_probe` + `cmos_do_probe` UP TO the wake line
+    // (golden L341 renders inside), then SUSPENDS — the model's
+    // single-thread reordering of the two C threads' OUTPUT only
+    // (C's cmos probe continues while the atkbd kworker prints
+    // input1; every cmos leg stays in upstream order within its
+    // cell — section docs).
+    f14a_rtc_init();
+    {
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        let (vid, err) = base::drv::driver_register(model, tab, &F14A_CMOS_DRIVER);
+        if vid == base::model::NONE || err != 0 {
+            panic_model_f14a_rtc(b"driver-register", u64::from(err as u32));
+        }
+        // `__platform_driver_probe`'s binding check
+        // (platform.c:1078-1083): no bound device ⇒ C -ENODEV +
+        // unregister (golden LACKS the pair of probe-failure
+        // prints) — the fixture carries PNP0B00:00, so a missing
+        // bind is a broken premise.
+        if model.drivers[vid as usize].bound_head == base::model::NONE {
+            panic_model_f14a_rtc(b"not-bound", 0);
+        }
+    }
+
     // ---- atkbd_init THEN psmouse_init (the Makefile-order pair):
     // driver_register → driver_attach over the two unbound ports.
     // atkbd binds KBD (input1, the L348-class print rendered from
@@ -18630,6 +18697,16 @@ fn f11c_i8042_serio_run(zp: usize) {
     if akn != 0 {
         panic_model_f11c_family(b"atkbd-events", akn as u64);
     }
+
+    // ---- F.14a slot 2: the cmos probe RESUMES after the input1
+    // print (the C kworker interposition, see slot 1): the LIVE
+    // mc146818_does_rtc_work, the REG_A freq program, the
+    // cmos_irq_disable RMW, the 24H gate, the HPET RTC emulation
+    // arm, `request_irq(8, hpet_rtc_interrupt, 0, "rtc0")`, the
+    // `__devm_rtc_register_device` legs (golden L343 renders
+    // inside) and the alarms classification (L344).
+    f14a_cmos_probe_phase2();
+
     {
         let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
         let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
@@ -18766,6 +18843,1032 @@ fn f11c_i8042_serio_run(zp: usize) {
             assert!(desc.is_started() && desc.is_activated());
             assert!(!desc.irq_masked() && !desc.irq_disabled());
             assert_eq!(desc.depth, 0);
+        }
+    }
+    // F.14a endstate gates: the functional state behind golden
+    // L341-L344 (driver/core/device-model/resource-tree/desc-8/
+    // fixed-event/HPET-emulation state; the RTC IRQ8 delivery is
+    // timed against the psmouse ladder and may legitimately have
+    // fired once or not yet — both states are gated).
+    f14a_rtc_endstate();
+}
+
+// ===== F.14a: the rtc_cmos golden trio (golden L341-L344) ==========
+//
+// `rtc_init` (class.c subsys_initcall: class_register + the
+// chrdev region) and `cmos_init` (module_init →
+// `platform_driver_probe(&cmos_platform_driver,
+// cmos_platform_probe)`) over the crate stack
+// (`rtc_core::{core,cmos}`, `x86_hpet::rtc_emul`, the base class/
+// device/resource/irq layers, `acpi_acpica::evevent`) and the LIVE
+// CMOS seam (`x86_time::rtc::RtcPio` via `F6cRtcPio`).
+//
+// PRINT INTERPOSITION (the only reordering, and it is OUTPUT only):
+// in C the cmos probe runs on the init thread while the atkbd
+// driver's async probe prints input1 concurrently; the golden
+// interleaves them L341(wake) → L342(input1) → L343(rtc0) →
+// L344(alarms). The payload models this by SUSPENDING the cmos
+// probe at the wake line (phase 1, inside the
+// `platform_driver_probe` driver_register leg) and RESUMING after
+// the input1 render (phase 2). Every leg keeps its upstream order
+// within its own phase; the split point sits in the probe's
+// print-free middle (between `device_init_wakeup` and
+// `mc146818_does_rtc_work`), which touches nothing the atkbd
+// ladder reads.
+//
+// HPET RTC emulation (CONFIG_HPET_EMULATE_RTC — the golden's
+// `hpet irqs` leg): `hpet_set_periodic_freq(1024)` +
+// `hpet_rtc_timer_init` ARM HPET channel 1 (one-shot, cmp ~16 ms
+// ahead) and `request_irq(8, hpet_rtc_interrupt, 0, "rtc0")`
+// unmasks IOAPIC pin 8 through the real startup path. The firing
+// (a SINGLE one: `hpet_rtc_timer_reinit` DISABLES the channel the
+// first time because `hpet_rtc_flags` stays 0 all boot) lands in
+// `f14a_irq_rtc0` → the crate's `rtc_interrupt` — silent
+// `IRQ_HANDLED`, exactly like the reference's single untraced
+// event. The UIE/AIE/PIE accumulation legs (mc146818_get_time +
+// the RTC-core `rtc_update_irq` dispatch) are the ioctl-era seam:
+// `Err(())` from the crate → fail-loud here, never a fake.
+//
+// Explicit OUT-OF-MODEL seams (recorded, never falsely reported):
+// the cdev core (chrdev MAJOR UNOBSERVABLE — dev_dbg only; the bsg
+// major-251 pin stays as the separate pinned model), nvmem
+// provider registration (the SIZE computation feeds the golden
+// print and runs; the provider core is a later unit), procfs
+// `/proc/driver/rtc`, hctosys (the pinned family's golden lacks
+// the line), the wakeup_source OBJECT behind `device_wakeup_enable`
+// (the attach state is real; sysfs/debugfs legs are PM-era), the
+// suspend/resume/shutdown ops and the `rtc_dev` fops runtime.
+
+/// The model's `cmos_rtc` singleton (rtc-cmos.c:149).
+///
+/// SAFETY: single boot thread; the probe trampoline is the sole
+/// phase-1 writer, phase 2 continues it, the endstate gate reads.
+static mut F14A_CMOS: rtc_core::cmos::CmosDriver = rtc_core::cmos::CmosDriver::NEW;
+
+/// The model's RTC core (the `rtc_ida` device table + class/chrdev
+/// state, drivers/rtc/{class.c,core.c,dev.c}).
+static mut F14A_CORE: rtc_core::core::RtcCore = rtc_core::core::RtcCore::NEW;
+
+/// The CONFIG_HPET_EMULATE_RTC state (arch/x86/kernel/hpet.c
+/// :1210-1217 file-statics).
+static mut F14A_HPET_RTC: x86_hpet::rtc_emul::HpetRtcEmul = x86_hpet::rtc_emul::HpetRtcEmul::NEW;
+
+/// `hpet_rtc_interrupt` delivery count (0 or 1 — see the section
+/// docs); written ONLY in the IRQ8 gate context.
+static mut F14A_HPET_FIRED: u32 = 0;
+
+/// The `cmos_rtc.rtc->dev` (the C `struct device` behind
+/// `dev_set_name("rtc0")`) — the base device model's did, captured
+/// at the allocate leg (the request_irq `dev_id`, C's
+/// `cmos_rtc.rtc` pointer slot).
+static mut F14A_RTC_DEV: base::model::Did = base::model::NONE;
+
+/// Phase-1 completion flag for the probe split (section docs).
+static mut F14A_PHASE1_DONE: bool = false;
+
+/// ≙ `struct platform_driver cmos_platform_driver`
+/// (rtc-cmos.c:1501-1509) as `__platform_driver_probe` leaves it:
+/// `.driver.name = driver_name`, `.driver.acpi_match_table =
+/// ACPI_PTR(acpi_cmos_rtc_ids)` (the ACPI_CMOS_RTC_IDS leg), and
+/// `suppress_bind_attrs = true` (set by `__platform_driver_probe`,
+/// platform.c:1068); `.probe` is the `cmos_platform_probe`
+/// trampoline (the `drv->probe = probe` leg, :1071).
+static F14A_CMOS_DRIVER: base::model::DriverType = base::model::DriverType {
+    name: rtc_core::cmos::DRIVER_NAME,
+    bus: &base::platform::PLATFORM_BUS_TYPE,
+    dd_probe: None,
+    dd_remove: None,
+    probe: Some(f14a_cmos_platform_probe),
+    remove: None,
+    ids: &[],
+    acpi_ids: Some(&rtc_core::cmos::CMOS_RTC_ACPI_IDS),
+    suppress_bind_attrs: true,
+};
+
+/// ≙ `struct irqaction` for `request_irq(8, hpet_rtc_interrupt, 0,
+/// "rtc0", cmos_rtc.rtc)` (rtc-cmos.c:1123-1124). NO IRQF_SHARED —
+/// the C call passes flags 0.
+static mut F14A_RTC_ACTION: irq_core::IrqAction = irq_core::IrqAction {
+    handler: f14a_irq_rtc0,
+    name: b"rtc0",
+    flags: 0,
+    irq: 8,
+    dev_id: 0,
+    next: None,
+};
+
+/// The handler-slot identity for the ACPI RTC fixed event
+/// (`acpi_install_fixed_event_handler(ACPI_EVENT_RTC, rtc_handler,
+/// dev)`, rtc-cmos.c:815). Slots 1 (button) and 2 (global lock)
+/// are the earlier eras' ids; 3 is fresh.
+const F14A_RTC_FIXED_HANDLER_ID: u8 = 3;
+
+/// `panic` sentinel for the F.14a family (the era-boundary shape
+/// of `panic_model_f11c_family`).
+fn panic_model_f14a_rtc(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: rtc_cmos family ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// `rtc_init` (class.c:481-493, subsys_initcall): the REAL
+/// `class_register(&rtc_class)` over the base class core +
+/// `rtc_dev_init` (dev.c:569-576, the
+/// `alloc_chrdev_region(&rtc_devt, 0, RTC_DEV_MAX, "rtc")` leg).
+/// Both legs are PRINT-FREE, so this cell's placement inside the
+/// modeled window (before the L6 family it serves) is the only
+/// ordering the golden can observe; it precedes the probe. The
+/// allocated chrdev MAJOR is UNOBSERVABLE on the golden family
+/// (it flows only through `rtc_dev_prepare`'s `rtc->dev.devt` into
+/// dev_dbg lines) — recorded state, never an asserted number (the
+/// bsg major-251 line remains the separate PINED model documented
+/// at its render site).
+fn f14a_rtc_init() {
+    {
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        let err = base::class::class_register(model, tab, &rtc_core::core::RTC_CLASS);
+        if err != 0 {
+            panic_model_f14a_rtc(b"class-register", u64::from(err as u32));
+        }
+    }
+    // SAFETY: sole writer (this cell runs once before any reader).
+    let core_rtc = unsafe { &mut *core::ptr::addr_of_mut!(F14A_CORE) };
+    core_rtc.class_registered = true; // :485
+    core_rtc.chrdev_region = true; // dev.c:573 (major recorded-unasserted, above)
+}
+
+/// The `cmos_platform_probe` trampoline (rtc-cmos.c:1451-1473):
+/// `platform_get_resource(pdev, IORESOURCE_IO, 0)` +
+/// `platform_get_irq_optional(pdev, 0)` over the F.10c-attached
+/// device resources, then `cmos_do_probe`. `cmos_of_init` is the
+/// devicetree leg — ABSENT on this ACPI family (recorded, the
+/// pinned config builds it only under CONFIG_OF; the golden family
+/// carries no OF node).
+fn f14a_cmos_platform_probe(
+    model: &mut base::model::DeviceModel,
+    tab: &mut kobject::KobjectTable,
+    did: base::model::Did,
+) -> i32 {
+    let mut io: Option<(u64, u64)> = None;
+    let mut irq: i32 = -1;
+    {
+        let rec = &model.devices[did as usize];
+        for r in rec.res[..rec.nres as usize].iter() {
+            if io.is_none() && r.flags & resource::IORESOURCE_IO != 0 {
+                io = Some((r.start, r.end));
+            } else if irq < 0 && r.flags & resource::IORESOURCE_IRQ != 0 {
+                irq = r.start as i32;
+            }
+        }
+    }
+    if irq < 0 {
+        // C's x86 fallback (:1464-1470 `if (nr_legacy_irqs()) irq =
+        // RTC_IRQ`) would re-derive 8 — but the fixture's PNP0B00
+        // _CRS CARRIES the irq resource (the F.10c conversion), so
+        // arriving here means the scan window diverged: loud.
+        panic_model_f14a_rtc(b"no-irq-res", 0);
+    }
+    let (pstart, pend) = match io {
+        Some(r) => r,
+        // cmos_do_probe(dev, NULL, ..) ⇒ -ENODEV, no golden lines —
+        // the fixture always carries the 0x70-0x77 io resource.
+        None => panic_model_f14a_rtc(b"no-io-res", 0),
+    };
+    f14a_cmos_do_probe_phase1(model, tab, did, pstart, pend, irq)
+}
+
+/// `cmos_do_probe` (rtc-cmos.c:963+) PART 1 — the legs through
+/// `acpi_cmos_wake_setup` + the FADT clamps + `devm_rtc_allocate_
+/// device` + the `alarm_offset_max` select + `rename_region`
+/// (which observes the just-set "rtc0" name — the ida naming at
+/// ALLOCATE time is upstream behavior, core.c `dev_set_name`). The
+/// wake line renders here (golden L341).
+fn f14a_cmos_do_probe_phase1(
+    model: &mut base::model::DeviceModel,
+    tab: &mut kobject::KobjectTable,
+    did: base::model::Did,
+    pstart: u64,
+    pend: u64,
+    irq: i32,
+) -> i32 {
+    // "there can be only one ..." (:979-981).
+    if unsafe { (*core::ptr::addr_of!(F14A_CMOS)).dev } != rtc_core::cmos::CmosDriver::NULL {
+        return -16; // -EBUSY (never on this family: one platform device)
+    }
+
+    // `request_region(ports->start, resource_size(ports),
+    // driver_name)` on the LIVE ioport_resource (:990-992): the
+    // crate's `__request_region` descends into the non-BUSY
+    // PNP0B00:00 firmware claim (the F.10c entry) exactly like C's
+    // conflict loop, inheriting `resource_type(parent)|BUSY`.
+    let ioport_root = unsafe { *core::ptr::addr_of!(F9_IOPORT_ROOT) };
+    let rid = {
+        let tree = unsafe { &mut *core::ptr::addr_of_mut!(F9_RES_TREE) };
+        tree.__request_region(
+            ioport_root,
+            pstart,
+            pend - pstart + 1,
+            rtc_core::cmos::DRIVER_NAME,
+            0, // request_region passes flags 0 in this tree's ioport.h:372
+        )
+    };
+    if rid == resource::NIL {
+        // -EBUSY + the `i/o registers already in use` dev_dbg: the
+        // fixture's ONLY claimant is this driver — a conflict here
+        // means the tree diverged.
+        panic_model_f14a_rtc(b"request-region", pstart);
+    }
+
+    // The NVRAM address-space heuristic (:1015-1028): x86 ⇒
+    // can_bank2 (RTC_PORT defined); the 0x70-0x77 span ⇒ 256.
+    let address_space = rtc_core::cmos::address_space(pstart, pend);
+
+    // `info` (dev_get_platdata) is NULL on the ACPI platform
+    // device ⇒ `acpi_cmos_wake_setup(dev)` (:1044).
+    let root = acpi_root();
+    let fadt_addr = acpi_find_table(&root, b"FACP");
+    if fadt_addr == 0 {
+        panic_model_f14a_rtc(b"no-fadt", 0);
+    }
+    let flen = unsafe { rd32(fadt_addr + 4) } as usize;
+    // SAFETY: the firmware-window note of the mb36f ACPI walk
+    // (identity-mapped low RAM, the table's own declared span).
+    let fslice: &'static [u8] =
+        unsafe { core::slice::from_raw_parts(fadt_addr as *const u8, flen) };
+    let fadt = match acpi_parse::fadt::Fadt::parse(fslice) {
+        Ok(f) => f,
+        Err(_) => panic_model_f14a_rtc(b"fadt-parse", 0),
+    };
+    // `use_acpi_alarm_quirks()` (rtc-cmos.c:850-871): the DMI table
+    // — no q35/this-family entry (recorded; `use_acpi_alarm` stays
+    // false, the module param default). The wake_setup legs:
+    let w = rtc_core::cmos::wake_setup(&fadt);
+
+    // The dev_info prefix: `<driver name> <device name>: `.
+    let dev_name = {
+        let rec = &model.devices[did as usize];
+        (rec.pname, rec.pname_len as usize)
+    };
+    if w.print_s4 {
+        // `if (acpi_gbl_FADT.flags & ACPI_FADT_S4_RTC_WAKE) dev_info
+        // (dev, "RTC can wake from S4\n")` (rtc-cmos.c:893-894) —
+        // golden L341.
+        record(move |co| {
+            co.bytes(rtc_core::cmos::DRIVER_NAME);
+            co.byte(b' ');
+            co.bytes(&dev_name.0[..dev_name.1]);
+            co.bytes(b": RTC can wake from S4");
+        });
+    }
+
+    // `device_init_wakeup(dev, true)` — UNCONDITIONAL (:895-897
+    // "RTC always wakes from S1/S2/S3, and often S4/STD"): the
+    // can_wakeup + wakeup-source-attach state (base devcore; the
+    // wakeup_source OBJECT's sysfs legs are the PM-era obligation).
+    if model.device_init_wakeup(did, true) != 0 {
+        panic_model_f14a_rtc(b"init-wakeup", 0);
+    }
+
+    // The `>= 128 → 0` clamps (:1040-1048) + the driver state.
+    {
+        // SAFETY: sole phase-1 writer (the static's note).
+        let cmos = unsafe { &mut *core::ptr::addr_of_mut!(F14A_CMOS) };
+        cmos.dev = did as usize;
+        cmos.irq = irq;
+        cmos.iomem_rid = rid as usize;
+        cmos.address_space = address_space;
+        cmos.day_alrm = rtc_core::cmos::clamp_alarm(w.day_alrm);
+        cmos.mon_alrm = rtc_core::cmos::clamp_alarm(w.mon_alrm);
+        cmos.century = rtc_core::cmos::clamp_alarm(w.century);
+    }
+
+    // `devm_rtc_allocate_device(dev)` (:1052-1057): the ida id +
+    // the `rtc%d` dev_set_name at ALLOCATE time (core.c — this is
+    // what rename_region observes below) + `rtc_allocate_device`'s
+    // device_initialize (defaults live in `RtcDevice::allocate`) +
+    // the base device's initialize with the rtc_class/parent links.
+    let idx = {
+        let core_rtc = unsafe { &mut *core::ptr::addr_of_mut!(F14A_CORE) };
+        match core_rtc.allocate(true) {
+            Ok(i) => i,
+            Err(e) => panic_model_f14a_rtc(b"ida-alloc", u64::from(e as u32)),
+        }
+    };
+    unsafe { (*core::ptr::addr_of_mut!(F14A_CMOS)).rtc_idx = idx };
+    let mut nm = [0u8; 8];
+    let nlen = {
+        let core_rtc = unsafe { &*core::ptr::addr_of!(F14A_CORE) };
+        let n = core_rtc.devices[idx].name_len as usize;
+        nm[..n].copy_from_slice(&core_rtc.devices[idx].name[..n]);
+        n
+    };
+    {
+        let rdid = model.device_initialize(
+            tab,
+            &base::devcore::DeviceInit {
+                name: Some(&nm[..nlen]), // dev_set_name("rtc%d") — folded into the init leg
+                parent: did,             // rtc->dev.parent = the platform device
+                bus: None,               // class device (no bus)
+                class: Some(&rtc_core::core::RTC_CLASS),
+                platform: None,
+                has_release: true, // rtc_device_release (core.c:213)
+                id: 0,
+                kobj_parent: kobject::NIL,
+                offline: false,
+                offline_disabled: false,
+            },
+        );
+        if rdid == base::model::NONE {
+            panic_model_f14a_rtc(b"dev-init", 0); // C: the -ENOMEM put_device legs
+        }
+        unsafe { *core::ptr::addr_of_mut!(F14A_RTC_DEV) = rdid };
+    }
+
+    // `alarm_offset_max` (:1059-1064).
+    unsafe {
+        let core_rtc = &mut *core::ptr::addr_of_mut!(F14A_CORE);
+        let cmos = &*core::ptr::addr_of!(F14A_CMOS);
+        core_rtc.devices[idx].alarm_offset_max =
+            rtc_core::cmos::alarm_offset_max(cmos.mon_alrm, cmos.day_alrm);
+    }
+
+    // `rename_region(ports, dev_name(&cmos_rtc.rtc->dev))` (:1066)
+    // — "rtc_cmos" ⇒ "rtc0" on the LIVE tree entry.
+    {
+        let tree = unsafe { &mut *core::ptr::addr_of_mut!(F9_RES_TREE) };
+        tree.rename_region(rid, &nm[..nlen]);
+    }
+
+    unsafe { *core::ptr::addr_of_mut!(F14A_PHASE1_DONE) = true };
+    // The probe SUSPENDS at the print-free middle (section docs):
+    // the remaining legs continue in `f14a_cmos_probe_phase2`.
+    // The model's really_probe sees success here; C's own probe
+    // return value lands through the phase-2 gates (any phase-2
+    // failure is a panic, so the bound device's success is
+    // equivalent on this family).
+    0
+}
+
+/// The LIVE alarm-read callback state (rtc-cmos.c's
+/// `cmos_read_alarm_callback_param`: the callback's captures).
+struct F14aAlarmCb {
+    sec: u8,
+    min: u8,
+    hour: u8,
+    ctrl: u8,
+}
+
+/// The cmos probe RESUMPTION (golden L343/L344 render inside):
+/// `mc146818_does_rtc_work` → the `spin_lock_irq(&rtc_lock)`
+/// bracket (the freq program + `cmos_irq_disable` + the control
+/// read) → the 24H gate → `hpet_rtc_timer_init` →
+/// `hpet_register_irq_handler` → `request_irq(8, ...)` → the ops
+/// install → the `__devm_rtc_register_device` legs (the LIVE alarm
+/// read, the device add, the L343 print) → the post-register
+/// `set_offset_nsec` → the NVRAM size → `acpi_rtc_event_setup` →
+/// the alarms classification print (L344).
+fn f14a_cmos_probe_phase2() {
+    use x86_time::rtc::RtcPio;
+    if !unsafe { *core::ptr::addr_of!(F14A_PHASE1_DONE) } {
+        panic_model_f14a_rtc(b"phase-order", 0);
+    }
+    let (idx, iomem_rid, mon_alrm, day_alrm) = unsafe {
+        let cmos = &*core::ptr::addr_of!(F14A_CMOS);
+        (
+            cmos.rtc_idx,
+            cmos.iomem_rid as u32,
+            cmos.mon_alrm,
+            cmos.day_alrm,
+        )
+    };
+    let _ = iomem_rid; // the claim identity — endstate-gated via the tree
+
+    // `mc146818_does_rtc_work()` (:1068-1073): the LIVE 1000 ms
+    // UIP-window probe. A FALSE leg prints `broken or not
+    // accessible` + -ENXIO — the golden lacks it, so false is a
+    // fixture-premise panic.
+    if !x86_time::rtc::mc146818_does_rtc_work(&mut F6cRtcPio) {
+        panic_model_f14a_rtc(b"does-rtc-work", 0);
+    }
+
+    let hpet_enabled = unsafe { *core::ptr::addr_of!(F7C_HPET_BASE) } != 0;
+    // `use_hpet_alarm()` (rtc-cmos.c:196-199) — the golden's
+    // `hpet irqs` leg requires TRUE (the F.6-era HPET is enabled
+    // on this family; a FALSE leg would swap in the RAW
+    // `cmos_interrupt` handler — loud boundary).
+    let hpet_alarm = rtc_core::cmos::use_hpet_alarm(hpet_enabled, false);
+    if !hpet_alarm {
+        panic_model_f14a_rtc(b"hpet-alarm", 0);
+    }
+    let (evt_mult, evt_shift) = unsafe {
+        let evt = &*core::ptr::addr_of!(F7C_HPET_EVT);
+        (evt.mult, evt.shift)
+    };
+
+    // `spin_lock_irq(&rtc_lock)` (:1075) — the boot-era bracket
+    // (IF is live here; every leg below is C's under-rtc_lock set).
+    if !f7c_irqs_enabled() {
+        panic_model_f14a_rtc(b"irq-bracket-pre", 0);
+    }
+    // SAFETY: the boot-era irqsave pair (the F.7c transition gates
+    // establish the IF discipline at every other bracket).
+    unsafe { f7c_cli() };
+    if f7c_irqs_enabled() {
+        panic_model_f14a_rtc(b"irq-bracket-cli", 0);
+    }
+    // `!(flags & CMOS_RTC_FLAGS_NOFREQ)` (flags 0 — no pdata):
+    // `cmos_rtc.rtc->irq_freq = 1024` + the LIVE HPET freq program
+    // + `CMOS_WRITE(RTC_REF_CLCK_32KHZ | 0x06, RTC_FREQ_SELECT)`
+    // (:1085-1089).
+    unsafe {
+        let core_rtc = &mut *core::ptr::addr_of_mut!(F14A_CORE);
+        core_rtc.devices[idx].irq_freq = 1024;
+    }
+    if rtc_core::cmos::use_hpet_alarm(hpet_enabled, false) {
+        // `hpet_set_periodic_freq(cmos_rtc.rtc->irq_freq)` — the
+        // 1024 > 64 leg computes `hpet_pie_delta` from the channel-0
+        // event's mult/shift (hpet.c:1361-1382).
+        let e = unsafe { &mut *core::ptr::addr_of_mut!(F14A_HPET_RTC) };
+        if e.set_periodic_freq(true, 1024, evt_mult, evt_shift) != Ok(1) {
+            panic_model_f14a_rtc(b"hpet-set-freq", 0);
+        }
+    }
+    {
+        let mut pio = F6cRtcPio;
+        pio.cmos_write(
+            rtc_core::cmos::FREQ_WRITE_VAL,
+            x86_time::rtc::RTC_FREQ_SELECT,
+        );
+    }
+    // `cmos_irq_disable(&cmos_rtc, RTC_PIE | RTC_AIE | UIE)`
+    // (:1094-1096, gated `is_valid_irq(rtc_irq)` — TRUE, irq 8):
+    // the REG_B RMW, the HPET emulation mask (its flags==0 leg
+    // DISABLES the still-unarmed T1 channel — a same-value CFG
+    // write, identical in C), the `cmos_use_acpi_alarm()` wake_off
+    // leg (FALSE — gated, recorded), then `cmos_checkintr`'s
+    // RTC_INTR_FLAGS read (`use_hpet_alarm()` ⇒ early return).
+    let rtc_control;
+    {
+        let mut pio = F6cRtcPio;
+        if !(rtc_core::cmos::is_valid_irq(8)) {
+            panic_model_f14a_rtc(b"is-valid-irq", 0);
+        }
+        let mask = rtc_core::cmos::RTC_PIE | rtc_core::cmos::RTC_AIE | rtc_core::cmos::RTC_UIE;
+        let mut ctrl = pio.cmos_read(x86_time::rtc::RTC_CONTROL);
+        ctrl &= !mask;
+        pio.cmos_write(ctrl, x86_time::rtc::RTC_CONTROL);
+        {
+            let e = unsafe { &mut *core::ptr::addr_of_mut!(F14A_HPET_RTC) };
+            if e.mask_rtc_irq_bit(true, &mut F7cHpet, u32::from(mask)) != 1 {
+                panic_model_f14a_rtc(b"hpet-mask", 0);
+            }
+        }
+        if rtc_core::cmos::RTC_AIE & mask != 0 {
+            // `(mask & RTC_AIE) && cmos_use_acpi_alarm()` — the
+            // acpi-alarm wake_off leg: `cmos_use_acpi_alarm()` is
+            // FALSE (the quirks gate above), so C takes nothing.
+        }
+        let _intr = pio.cmos_read(rtc_core::cmos::RTC_REG_C); // cmos_checkintr
+        rtc_control = pio.cmos_read(x86_time::rtc::RTC_CONTROL);
+    }
+    // `spin_unlock_irq(&rtc_lock)` (:1100).
+    unsafe { f7c_sti() };
+    if !f7c_irqs_enabled() {
+        panic_model_f14a_rtc(b"irq-bracket-sti", 0);
+    }
+
+    // `is_valid_irq(rtc_irq) && !(rtc_control & RTC_24H)`
+    // (:1102-1106): the `only 24-hr supported` + -ENXIO leg — the
+    // golden reached the registration lines, so the LIVE REG_B
+    // MUST carry 24H.
+    if rtc_control & rtc_core::cmos::RTC_24H == 0 {
+        panic_model_f14a_rtc(b"only-24hr", u64::from(rtc_control));
+    }
+
+    // `if (use_hpet_alarm()) hpet_rtc_timer_init();` (:1108-1109):
+    // the lazy default_delta from the channel-0 mult/shift and the
+    // LIVE one-shot arm of HPET channel 1 (~16 ms ahead). C runs
+    // its own `local_irq_save` inside hpet_rtc_timer_init — the
+    // bracket reproduces it.
+    unsafe { f7c_cli() };
+    {
+        let e = unsafe { &mut *core::ptr::addr_of_mut!(F14A_HPET_RTC) };
+        if e.timer_init(true, &mut F7cHpet, evt_mult, evt_shift) != Ok(1) {
+            panic_model_f14a_rtc(b"hpet-timer-init", 0);
+        }
+    }
+    unsafe { f7c_sti() };
+
+    // `if (is_valid_irq(rtc_irq))` (:1111+): the HPET handler
+    // identity + `hpet_register_irq_handler(cmos_interrupt)` +
+    // `request_irq(rtc_irq, hpet_rtc_interrupt, 0, dev_name(...),
+    // cmos_rtc.rtc)`.
+    {
+        let e = unsafe { &mut *core::ptr::addr_of_mut!(F14A_HPET_RTC) };
+        if e.register_irq_handler(true, x86_hpet::rtc_emul::RtcIrqHandler::CmosInterrupt) != 0 {
+            // -ENODEV/-EBUSY: C's `hpet_register_irq_handler failed
+            // in rtc_init()` warn + cleanup1 — the golden lacks it.
+            panic_model_f14a_rtc(b"hpet-register-handler", 0);
+        }
+        unsafe { (*core::ptr::addr_of_mut!(F14A_CMOS)).hpet_registered = true };
+    }
+    f14a_request_irq(8);
+
+    // `cmos_rtc.rtc->ops = &cmos_rtc_ops` (:1137).
+    unsafe {
+        let core_rtc = &mut *core::ptr::addr_of_mut!(F14A_CORE);
+        core_rtc.devices[idx].ops_set = true;
+    }
+
+    // `devm_rtc_register_device` → `__devm_rtc_register_device`
+    // (class.c:395-438) — see the leg-by-leg below.
+    {
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+
+        // `!rtc->ops` ⇒ -EINVAL (class.c:399-402) — set above.
+        // `!ops->set_alarm` clears RTC_FEATURE_ALARM;
+        // `ops->set_offset` SETS CORRECTION (class.c:404-409): the
+        // cmos ops have set_alarm and NO set_offset.
+        unsafe {
+            let core_rtc = &mut *core::ptr::addr_of_mut!(F14A_CORE);
+            core_rtc.devices[idx].feature_alarm = rtc_core::cmos::OPS_HAS_SET_ALARM;
+            core_rtc.devices[idx].feature_correction = rtc_core::cmos::OPS_HAS_SET_OFFSET;
+        }
+        // `rtc->owner` (module) + `rtc_device_get_offset` (the
+        // nvmem-backed override-offset read — no provider ⇒ the
+        // silent -ENODEV leg; recorded honest absence, the state
+        // stays zeroed) — no modeled edges.
+
+        // `__rtc_read_alarm` → `cmos_read_alarm` (:325-402) — the
+        // LIVE alarm read through `mc146818_avoid_UIP(cb, 10, p)`.
+        // day_alrm == 0 (the fixture FADT) ⇒ the callback skips the
+        // day/month registers, the decode leaves them -1.
+        let mut cb = F14aAlarmCb {
+            sec: 0,
+            min: 0,
+            hour: 0,
+            ctrl: 0,
+        };
+        {
+            let rep = x86_time::rtc::mc146818_avoid_uip(
+                &mut F6cRtcPio,
+                |pio: &mut _, _seconds, p: &mut F14aAlarmCb| {
+                    p.sec = pio.cmos_read(rtc_core::cmos::RTC_SECONDS_ALARM);
+                    p.min = pio.cmos_read(rtc_core::cmos::RTC_MINUTES_ALARM);
+                    p.hour = pio.cmos_read(rtc_core::cmos::RTC_HOURS_ALARM);
+                    p.ctrl = pio.cmos_read(x86_time::rtc::RTC_CONTROL);
+                },
+                10,
+                &mut cb,
+            );
+            if !rep.found {
+                // C: -EIO ⇒ the read fails, `rtc_initialize_alarm`
+                // is SKIPPED and nothing prints — the golden family
+                // always finds the window (the F.6c precedent); a
+                // miss means the CMOS diverged: loud.
+                panic_model_f14a_rtc(b"alarm-uip", 0);
+            }
+        }
+        let alarm = match rtc_core::cmos::read_alarm_decode(
+            rtc_core::cmos::cmos_no_alarm(rtc_core::cmos::is_valid_irq(8), false),
+            cb.ctrl,
+            day_alrm,
+            mon_alrm,
+            cb.sec,
+            cb.min,
+            cb.hour,
+            None,
+            None,
+        ) {
+            Ok(a) => a,
+            Err(e) => panic_model_f14a_rtc(b"alarm-decode", u64::from(e as u32)),
+        };
+        // `rtc_initialize_alarm(rtc, &alrm)` (class.c:413-416):
+        // with `enabled` false (AIE was cleared by cmos_irq_disable
+        // above) the alarm timer stays IDLE — pure state. An
+        // ENABLED boot alarm would arm the timer machine
+        // (`rtc_timer_enqueue`), which is the /dev/rtc-era seam:
+        // loud, never silent.
+        unsafe {
+            let core_rtc = &mut *core::ptr::addr_of_mut!(F14A_CORE);
+            core_rtc.devices[idx].alarm_hw_valid = true;
+            core_rtc.devices[idx].alarm_enabled_hw = alarm.enabled;
+        }
+        if alarm.enabled {
+            panic_model_f14a_rtc(b"alarm-enabled-at-boot", 0);
+        }
+
+        // `rtc_dev_prepare` (dev.c:548-559): `rtc->dev.devt =
+        // MKDEV(MAJOR(rtc_devt), rtc->id)` — the UNOBSERVABLE
+        // chrdev major (see `f14a_rtc_init`); `cdev_init` state —
+        // the cdev core is the recorded absence.
+
+        // `cdev_device_add(&rtc->char_dev, &rtc->dev)` (class.c:420
+        // — the DEVICE half runs LIVE here; the cdev half is the
+        // recorded absence, its failure `dev_warn` leg the golden
+        // lacks).
+        let rdid = unsafe { *core::ptr::addr_of!(F14A_RTC_DEV) };
+        if model.device_add(tab, rdid) != 0 {
+            panic_model_f14a_rtc(b"dev-add", 0);
+        }
+
+        // `rtc_proc_add_device` — no procfs in this window
+        // (recorded honest absence).
+
+        // class.c:429-433 `dev_info(rtc->dev.parent, "registered
+        // as %s\n", dev_name(&rtc->dev))` — golden L343 — and the
+        // state edge (`mark_registered` = the successful cdev +
+        // device_add + the print's own record).
+        unsafe {
+            let core_rtc = &mut *core::ptr::addr_of_mut!(F14A_CORE);
+            core_rtc.mark_registered(idx);
+        }
+        let nm = unsafe { (*core::ptr::addr_of!(F14A_CORE)).name(idx) };
+        {
+            let rec = &model.devices[did_of_cmos() as usize];
+            let dn = (rec.pname, rec.pname_len as usize);
+            let mut namebuf = [0u8; 8];
+            let nl = nm.len().min(8);
+            namebuf[..nl].copy_from_slice(&nm[..nl]);
+            record(move |co| {
+                co.bytes(rtc_core::cmos::DRIVER_NAME);
+                co.byte(b' ');
+                co.bytes(&dn.0[..dn.1]);
+                co.bytes(b": registered as ");
+                co.bytes(&namebuf[..nl]);
+            });
+        }
+    }
+
+    // hctosys: `CONFIG_RTC_HCTOSYS_DEVICE` — the pinned family's
+    // golden carries NO hctosys line (the config is unset;
+    // class.c:435-437 would print it right after `registered as`).
+
+    // `cmos_rtc.rtc->set_offset_nsec = NSEC_PER_SEC / 2` (:1143 —
+    // "Set the sync offset for the periodic 11min update correct")
+    // — the POST-REGISTER overwrite of the allocate-time default.
+    unsafe {
+        let core_rtc = &mut *core::ptr::addr_of_mut!(F14A_CORE);
+        core_rtc.devices[idx].set_offset_nsec = 1_000_000_000 / 2;
+    }
+
+    // `nvmem_cfg.size = address_space - NVRAM_OFFSET` (:1145) —
+    // the golden's `242 bytes nvram`; the `devm_rtc_nvmem_register`
+    // provider leg is the recorded nvmem-core absence (the size
+    // computation itself is LIVE state feeding the print below).
+    let nvram_bytes = {
+        let cmos = unsafe { &*core::ptr::addr_of!(F14A_CMOS) };
+        rtc_core::cmos::nvram_size(cmos.address_space)
+    };
+
+    // `if (!info) acpi_rtc_event_setup(dev)` (:1151-1153): the
+    // REAL `acpi_install_fixed_event_handler(ACPI_EVENT_RTC,
+    // rtc_handler, dev)` (which itself CLEARS + ENABLES the event,
+    // evxface.c:614-616) followed by the rtc-cmos-specific
+    // `acpi_clear_event` + `acpi_disable_event` (rtc-cmos.c:817-
+    // 822: "the Fixed_RTC event should be disabled. Only when the
+    // RTC alarm is set will it be enabled") — net: slot installed,
+    // status W1C'd, enable bit CLEAR. The rtc_handler body
+    // (`pm_wakeup_event(dev, 0)`) is the fixed-event dispatch era —
+    // the slot identity is the boot-era edge.
+    {
+        let pm1 = unsafe { &*core::ptr::addr_of!(F13_PM1) };
+        let table = unsafe { &mut *core::ptr::addr_of_mut!(F10B_FIXED_EVENTS) };
+        let ev = acpi_acpica::bitregs::ACPI_EVENT_RTC;
+        let pre_en = acpi_acpica::hw::register_read(
+            &mut F13Ports,
+            pm1,
+            acpi_acpica::bitregs::REG_PM1_ENABLE,
+        );
+        if acpi_acpica::evevent::install_fixed_event_handler(
+            &mut F13Ports,
+            pm1,
+            table,
+            ev,
+            F14A_RTC_FIXED_HANDLER_ID,
+        )
+        .is_err()
+        {
+            // The `Could not enable fixed event` WARNING + handler
+            // removal: the golden reached the alarms print (past
+            // this), so a failure here is out of model.
+            panic_model_f14a_rtc(b"fixed-install", 0);
+        }
+        if acpi_acpica::evevent::clear_event(&mut F13Ports, pm1, ev).is_err() {
+            panic_model_f14a_rtc(b"fixed-clear", 0);
+        }
+        if acpi_acpica::evevent::disable_event(&mut F13Ports, pm1, ev).is_err() {
+            panic_model_f14a_rtc(b"fixed-disable", 0);
+        }
+        table.slots[ev as usize].enabled = false;
+        // The net-zero gate: the RTC enable bit (0x0400 — the
+        // utglobal.c RTC_ENABLE position) ends CLEAR and the rest
+        // of PM1e is UNDISTURBED (the install's own enable was
+        // undone by the disable leg).
+        let post_en = acpi_acpica::hw::register_read(
+            &mut F13Ports,
+            pm1,
+            acpi_acpica::bitregs::REG_PM1_ENABLE,
+        );
+        if post_en & u64::from(acpi_acpica::bitregs::RTC_STATUS_BIT) != 0
+            || (post_en & !u64::from(acpi_acpica::bitregs::RTC_STATUS_BIT))
+                != (pre_en & !u64::from(acpi_acpica::bitregs::RTC_STATUS_BIT))
+        {
+            panic_model_f14a_rtc(b"pm1e-net", post_en);
+        }
+    }
+
+    // The `dev_info(dev, "%s%s, %d bytes nvram%s\n", ...)` print
+    // (rtc-cmos.c:1155-1163) rendered from LIVE model state —
+    // golden L344 `alarms up to one day, y3k, 242 bytes nvram,
+    // hpet irqs`.
+    {
+        let cmos = unsafe { &*core::ptr::addr_of!(F14A_CMOS) };
+        let ap = rtc_core::cmos::AlarmPrint {
+            no_alarm: rtc_core::cmos::cmos_no_alarm(rtc_core::cmos::is_valid_irq(cmos.irq), false),
+            mon_alrm: cmos.mon_alrm,
+            day_alrm: cmos.day_alrm,
+            century: cmos.century,
+            nvram_bytes,
+            hpet: rtc_core::cmos::use_hpet_alarm(hpet_enabled, false),
+        };
+        let mut buf = [0u8; 96];
+        let n = ap.write(&mut buf);
+        let rec = &model_of_cmos_driver_name();
+        let dn = *rec;
+        record(move |co| {
+            co.bytes(rtc_core::cmos::DRIVER_NAME);
+            co.byte(b' ');
+            co.bytes(&dn.pname[..dn.pname_len as usize]);
+            co.bytes(b": ");
+            co.bytes(&buf[..n]);
+        });
+    }
+}
+
+/// The platform device (`cmos_rtc.dev`) for the phase-2 renders.
+fn did_of_cmos() -> base::model::Did {
+    unsafe { (*core::ptr::addr_of!(F14A_CMOS)).dev as base::model::Did }
+}
+
+/// Borrow helper for the platform device's dev_info prefix bytes.
+fn model_of_cmos_driver_name() -> &'static base::model::DeviceRec {
+    let model = unsafe { &*core::ptr::addr_of!(F8B_MODEL) };
+    &model.devices[did_of_cmos() as usize]
+}
+
+/// `request_irq(8, hpet_rtc_interrupt, 0, "rtc0", cmos_rtc.rtc)`
+/// — the era's clone of the `__setup_irq` first-action model
+/// (`f11c_request_irq` is the structural precedent): the fresh
+/// action, the parent-then-own-domain `irq_activate` (the legacy
+/// identity pair), then `irq_startup(desc, IRQ_RESEND,
+/// IRQ_START_COND)` → `startup_ioapic_irq` (the FIRST unmask of
+/// pin 8 — from here the armed HPET T1 can deliver), and the RTE
+/// read-back gate.
+fn f14a_request_irq(irq: u32) {
+    if irq != 8 {
+        panic_model_f14a_rtc(b"request-irq-set", u64::from(irq));
+    }
+    let desc = f7b_desc(irq as usize);
+    if desc.action.is_some() || desc.is_started() {
+        panic_model_f14a_rtc(b"request-nonfresh", u64::from(irq));
+    }
+    if (desc.istate & (irq_core::istate::PENDING | irq_core::istate::REPLAY)) != 0 {
+        panic_model_f14a_rtc(b"request-istate", u64::from(desc.istate));
+    }
+    // SAFETY: the action static's boot-era ownership (the rtc_cmos
+    // driver is its sole holder; `next` stays None).
+    let act: &'static mut irq_core::IrqAction = unsafe {
+        let a = &mut *core::ptr::addr_of_mut!(F14A_RTC_ACTION);
+        a.dev_id = *core::ptr::addr_of!(F14A_RTC_DEV) as usize;
+        a
+    };
+    desc.action = Some(act);
+    // C's `request_irq` passes flags 0 — the NO_TRIGGER/PERCPU/
+    // NO_AUTOEN arms stay unexercised, `irq_startup` follows.
+    let (warn, startup) = irq_core::manage::setup_irq_first_action(desc, 0, |d| {
+        irq_core::manage::irq_domain_activate(d, Some(f11c_vector_activate), Some(f11c_mp_activate))
+    });
+    let _ = startup; // the pinned `__setup_irq` discards it (the f11c note)
+    if warn {
+        panic_model_f14a_rtc(b"request-warn-not-activated", u64::from(irq));
+    }
+    if !desc.is_started()
+        || !desc.is_activated()
+        || desc.irq_masked()
+        || desc.irq_disabled()
+        || desc.depth != 0
+    {
+        panic_model_f14a_rtc(b"request-state", u64::from(desc.state));
+    }
+    {
+        let apicd = unsafe { &(*core::ptr::addr_of!(F7B_APICD))[irq as usize] };
+        let mut io = f7c_io();
+        let (lo, hi) = io.read_entry(irq as u8);
+        let want = apic::ioapic::RouteEntry { w1: lo, w2: hi };
+        if want.vector() != apicd.hw_cfg_vector as u32
+            || want.delivery_mode() != 0
+            || want.dest_mode_logical()
+            || want.active_low()
+            || want.is_level()
+            || want.masked()
+            || want.dest() != 0
+        {
+            panic_model_f14a_rtc(b"rte-request", (u64::from(lo) << 32) | u64::from(hi));
+        }
+    }
+}
+
+/// `hpet_rtc_interrupt` (hpet.c:1415-1466) as the payload's
+/// `irq_handler_t` for desc 8: the crate's boot-era body (the
+/// `hpet_rtc_timer_reinit` — whose flags==0 leg DISABLES the
+/// channel, capping the family at a single delivery — then the
+/// silent `IRQ_HANDLED`). The Err leg is the UIE/AIE/PIE runtime
+/// seam (the section docs): fail-loud, never a fabricated
+/// `rtc_update_irq` dispatch.
+fn f14a_irq_rtc0(_irq: u32, _dev_id: usize) -> irq_core::IrqRet {
+    // SAFETY: interrupt context; the counter's sole writer (IF is
+    // off in-gate — no race with the era thread's HPET legs, which
+    // run under the cli brackets above).
+    unsafe {
+        *core::ptr::addr_of_mut!(F14A_HPET_FIRED) += 1;
+        let e = &mut *core::ptr::addr_of_mut!(F14A_HPET_RTC);
+        match e.rtc_interrupt(&mut F7cHpet) {
+            Ok(_) => irq_core::IrqRet::Handled,
+            Err(()) => panic_model_f14a_rtc(b"rtc-interrupt-runtime", 0),
+        }
+    }
+}
+
+/// The F.14a endstate gates — the functional proof behind the
+/// three golden lines (state, ownership, side effects; never just
+/// the log).
+fn f14a_rtc_endstate() {
+    use x86_hpet::HpetAccess;
+    // (1) The driver singleton + the rtc core device state.
+    {
+        let cmos = unsafe { &*core::ptr::addr_of!(F14A_CMOS) };
+        assert!(cmos.dev != rtc_core::cmos::CmosDriver::NULL, "cmos_rtc.dev");
+        assert_eq!(cmos.irq, 8, "cmos_rtc.irq (PNP0B00 _CRS)");
+        assert!(
+            cmos.iomem_rid != rtc_core::cmos::CmosDriver::NULL,
+            "cmos_rtc.iomem"
+        );
+        assert_eq!(cmos.address_space, 256, "the NVRAM heuristic");
+        assert_eq!((cmos.day_alrm, cmos.mon_alrm), (0, 0), "FADT alarm flags");
+        assert_eq!(cmos.century, 50, "FADT century (the y3k leg)");
+        assert_eq!(cmos.rtc_idx, 0, "ida id");
+        assert!(cmos.hpet_registered, "hpet_registered");
+
+        let core_rtc = unsafe { &*core::ptr::addr_of!(F14A_CORE) };
+        assert!(core_rtc.class_registered, "rtc_class");
+        assert!(core_rtc.chrdev_region, "rtc chrdev region");
+        let d = &core_rtc.devices[0];
+        assert!(d.used && d.initialized && d.registered && d.cdev_added);
+        assert_eq!(core_rtc.name(0), b"rtc0");
+        assert_eq!(d.alarm_offset_max, rtc_core::core::SECS_PER_DAY - 1);
+        assert_eq!(d.irq_freq, 1024, "the probe's 1024 Hz override");
+        assert_eq!(d.max_user_freq, 64, "the allocate default");
+        assert_eq!(
+            d.set_offset_nsec, 500_000_000,
+            "the post-register 11-min offset"
+        );
+        assert!(d.ops_set, "cmos_rtc_ops");
+        assert!(d.feature_alarm, "ops->set_alarm keeps RTC_FEATURE_ALARM");
+        assert!(!d.feature_correction, "no ops->set_offset");
+        assert!(
+            d.alarm_hw_valid && !d.alarm_enabled_hw,
+            "the boot alarm read"
+        );
+    }
+    // (2) The device model: the rtc0 class device + the platform
+    // device's wakeup state.
+    {
+        let model = unsafe { &*core::ptr::addr_of!(F8B_MODEL) };
+        let rdid = unsafe { *core::ptr::addr_of!(F14A_RTC_DEV) };
+        let rd = &model.devices[rdid as usize];
+        assert!(
+            rd.kobj != kobject::NIL && rd.p_live && !rd.dead,
+            "rtc0 device state"
+        );
+        assert_eq!(
+            rd.class.map(|c| c.name),
+            Some(rtc_core::core::RTC_CLASS_NAME),
+            "rtc_class link"
+        );
+        let pdid = did_of_cmos();
+        assert_eq!(rd.parent, pdid, "rtc0 hangs under PNP0B00:00");
+        let pd = &model.devices[pdid as usize];
+        assert!(
+            pd.can_wakeup && pd.wakeup_ws,
+            "device_init_wakeup(dev, true)"
+        );
+    }
+    // (3) The ioport tree: the rtc0 child NESTED under the
+    // PNP0B00:00 firmware claim, flags = type(parent)|BUSY.
+    {
+        let tree = unsafe { &*core::ptr::addr_of!(F9_RES_TREE) };
+        let pnp_rid = unsafe { (*core::ptr::addr_of!(F14A_CMOS)).iomem_rid as u32 };
+        // The claim itself: the nested entry.
+        assert_eq!(tree.name(pnp_rid), b"rtc0", "rename_region landed");
+        let (s, e) = (
+            tree.slot(pnp_rid).unwrap().start,
+            tree.slot(pnp_rid).unwrap().end,
+        );
+        assert_eq!((s, e), (0x70, 0x77), "the 8-port claim");
+        assert_eq!(
+            tree.slot(pnp_rid).unwrap().flags,
+            resource::IORESOURCE_IO | resource::IORESOURCE_BUSY,
+            "__request_region_locked :1325-1326 flags"
+        );
+        let parent_rid = tree.parent(pnp_rid);
+        assert_eq!(
+            tree.name(parent_rid),
+            b"PNP0B00:00",
+            "descends into the firmware claim"
+        );
+        // The rtc0 entry has NO children (nothing else claims the
+        // RTC ports this boot).
+        assert_eq!(tree.child(pnp_rid), resource::NIL, "rtc0 childless");
+    }
+    // (4) desc 8: the real `rtc0` action with the HPET handler
+    // identity, started/activated/unmasked/depth 0.
+    {
+        let desc = unsafe { &(*core::ptr::addr_of!(F7B_DESCS))[8usize] };
+        let act = desc.action.as_ref().expect("rtc0 action");
+        assert_eq!(act.name, b"rtc0");
+        assert_eq!(
+            act.handler as usize, f14a_irq_rtc0 as fn(u32, usize) -> irq_core::IrqRet as usize,
+            "the HPET RTC emulation handler identity (use_hpet_alarm)"
+        );
+        assert_eq!(act.flags, 0, "request_irq flags 0");
+        assert_eq!(act.irq, 8);
+        assert!(desc.is_started() && desc.is_activated());
+        assert!(!desc.irq_masked() && !desc.irq_disabled());
+        assert_eq!(desc.depth, 0);
+    }
+    // (5) The ACPI RTC fixed event: slot installed with the rtc id,
+    // ENABLED false (the clear+disable net), and the live PM1
+    // status RTC bit W1C'd clear.
+    {
+        let table = unsafe { &*core::ptr::addr_of!(F10B_FIXED_EVENTS) };
+        let slot = &table.slots[acpi_acpica::bitregs::ACPI_EVENT_RTC as usize];
+        assert!(slot.installed && slot.handler_id == F14A_RTC_FIXED_HANDLER_ID);
+        assert!(!slot.enabled, "acpi_rtc_event_setup's clear+disable net");
+        let pm1 = unsafe { &*core::ptr::addr_of!(F13_PM1) };
+        let sts = acpi_acpica::hw::register_read(
+            &mut F13Ports,
+            pm1,
+            acpi_acpica::bitregs::REG_PM1_STATUS,
+        );
+        assert_eq!(
+            sts & u64::from(acpi_acpica::bitregs::RTC_STATUS_BIT),
+            0,
+            "the W1C'd RTC status bit"
+        );
+    }
+    // (6) The HPET RTC emulation: the registered handler slot, the
+    // lazy delta/freq state, the flags==0 invariants, and the
+    // at-most-single-firing channel lifecycle (armed OR
+    // self-disabled; never two).
+    {
+        let fired = unsafe { *core::ptr::addr_of!(F14A_HPET_FIRED) };
+        let e = unsafe { &*core::ptr::addr_of!(F14A_HPET_RTC) };
+        assert_eq!(
+            e.irq_handler,
+            Some(x86_hpet::rtc_emul::RtcIrqHandler::CmosInterrupt)
+        );
+        assert_eq!(e.flags, 0, "no enable bit ever set this boot");
+        assert_ne!(e.default_delta, 0, "the lazy 64 Hz delta");
+        assert_ne!(e.pie_delta, 0, "hpet_set_periodic_freq(1024)");
+        assert_eq!(e.pie_limit, 0, "the >64 freq leg");
+        assert_eq!(
+            e.lost_ints_total, 0,
+            "the `Lost %d RTC interrupts` leg never fires"
+        );
+        assert!(
+            fired <= 1,
+            "the single self-capping delivery (fired={fired})"
+        );
+        let t1cfg = F7cHpet.readl(x86_hpet::HPET_T1_CFG);
+        if fired == 1 {
+            assert_eq!(
+                t1cfg & x86_hpet::HPET_TN_ENABLE,
+                0,
+                "reinit disabled the channel"
+            );
+        } else {
+            assert_ne!(
+                t1cfg & x86_hpet::HPET_TN_ENABLE,
+                0,
+                "still armed at the gate"
+            );
         }
     }
 }

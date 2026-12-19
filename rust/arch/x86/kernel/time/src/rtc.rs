@@ -38,10 +38,13 @@
 //!   (zeroed timespec, rtc.c:64-67) is a live parameter, not dead.
 //! * The ACPI century leg's FADT decode (`header.revision >=
 //!   FADT2_REVISION_ID && acpi_gbl_FADT.century`,
-//!   rtc-mc146818-lib.c:127-133) is the payload's (ACPI state); it
-//!   hands the century CMOS register address (or `None` — the golden
-//!   QEMU FADT offset is 0) and the CMOS READ itself happens inside
-//!   the callback exactly like the C.
+//!   rtc-mc146818-lib.c:131-133) is the payload's (ACPI state); it
+//!   hands the century CMOS register address (the LIVE q35 fixture
+//!   carries 50 = QEMU's CMOS_CENTURY register — the F.14 finding:
+//!   an early model misread the CENTURY at the ACPI-spec offset
+//!   instead of the kernel packed struct's @108; the golden's
+//!   rtc_cmos `y3k` leg proves it nonzero) and the CMOS READ itself
+//!   happens inside the callback exactly like the C.
 //! * `udelay(UIP_RECHECK_DELAY)` runs through the injected
 //!   [`RtcPio::udelay`] (the payload's PIT-derived delay).
 //! * The `pr_warn` slow-read leg (rtc-mc146818-lib.c:77-79) is
@@ -112,6 +115,10 @@ pub trait RtcPio {
     /// `outb(addr, RTC_PORT(0)); val = inb(RTC_PORT(1));` (the
     /// 32-bit-only `lock_cmos_prefix/suffix` are no-ops on x86-64).
     fn cmos_read(&mut self, addr: u8) -> u8;
+    /// `rtc_cmos_write(val, addr)` (:92-101): `outb(addr,
+    /// RTC_PORT(0)); outb(val, RTC_PORT(1));` — the rtc_cmos probe's
+    /// REG_A/REG_B write legs (F.14a).
+    fn cmos_write(&mut self, val: u8, addr: u8);
     /// `udelay(us)` — the payload's PIT channel-0-derived delay.
     fn udelay(&mut self, us: u32);
 }
@@ -276,8 +283,8 @@ pub fn rtc_tm_to_time64(tm: &RtcTime) -> i64 {
 /// (drivers/rtc/rtc-mc146818-lib.c:156-196) with the
 /// `mc146818_get_time_callback` register capture (:110-138).
 /// `fadt_century_addr` is the century CMOS register address the
-/// payload decoded from the FADT (`None` on the golden QEMU family,
-/// whose FADT century offset is 0 → century 0).
+/// payload decoded from the FADT (`None` iff the FADT revision < 4
+/// or the byte is 0; the LIVE q35 fixture decodes 50 — F.14).
 pub fn mc146818_get_time(
     pio: &mut impl RtcPio,
     timeout_ms: i32,

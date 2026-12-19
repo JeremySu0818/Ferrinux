@@ -247,6 +247,43 @@ fn fadt_fixture_pins() {
     assert!(!f.reduced_hardware);
     // Table is exactly 0xF4: no sleep_control GAS -> legacy PM1_CNT.
     assert!(!f.has_sleep_control);
+    // F.14a fields on the LIVE q35 fixture (actbl.h offsets):
+    // day/month alarm flags ZERO (=> cmos day_alrm/mon_alrm 0,
+    // alarm_offset_max = SECS_PER_DAY-1, the read_alarm day/month
+    // skip leg) and century byte @0x6C = 50 = the CMOS_CENTURY
+    // register ADDRESS the F.6c decode consumes (rev 3 >=
+    // FADT2_REVISION_ID=3 gate satisfied by the pinned revision
+    // above).
+    assert_eq!(f.day_alarm, 0);
+    assert_eq!(f.month_alarm, 0);
+    assert_eq!(f.century, 50);
+}
+
+#[test]
+fn fadt_f14_fields_are_raw_length_gated() {
+    // ACPICA `acpi_tb_parse_fadt` copies the FADT by declared
+    // length: bytes BEYOND the table are never read; the
+    // rev>=3 consumer gate (rtc-mc146818-lib.c:131-133) lives
+    // downstream, NOT in the parse. A table ending at 0x6C must
+    // leave century 0 even though the backing buffer carries a
+    // nonzero byte there.
+    let mut t = vec![0u8; 0x114];
+    t[..4].copy_from_slice(b"FACP");
+    t[4..8].copy_from_slice(&0x6Cu32.to_le_bytes()); // len ends AT 0x6C
+    t[8] = 3;
+    t[0x6A] = 1; // day_alarm inside the span
+    t[0x6B] = 1; // month_alarm inside the span
+    t[0x6C] = 0x32; // century OUTSIDE the span
+    let f = Fadt::parse(&t).unwrap();
+    assert_eq!(f.day_alarm, 1);
+    assert_eq!(f.month_alarm, 1);
+    assert_eq!(f.century, 0, "byte at 0x6C is NOT within a 0x6C-long table");
+    // Full-length copy is raw: rev<3 does NOT zero it (the gate
+    // is the consumer's).
+    t[4..8].copy_from_slice(&0x114u32.to_le_bytes());
+    t[8] = 2;
+    let f = Fadt::parse(&t).unwrap();
+    assert_eq!(f.century, 0x32);
 }
 
 #[test]

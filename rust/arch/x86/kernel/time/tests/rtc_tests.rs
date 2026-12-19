@@ -74,6 +74,9 @@ impl RtcPio for FakeCmos {
         }
         self.regs[addr as usize]
     }
+    fn cmos_write(&mut self, val: u8, addr: u8) {
+        self.regs[addr as usize] = val;
+    }
     fn udelay(&mut self, us: u32) {
         self.udelays.push(us);
     }
