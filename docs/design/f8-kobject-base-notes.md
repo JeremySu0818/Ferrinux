@@ -270,3 +270,77 @@ Engine legs to implement LIVE (cite: line):
   upstream-exact (host cell asserts the full-sequence 11-object/
   5-kset shape + zero flags; the payload gate asserts the same
   endstate + events()==0 live).
+
+## 8. F.8b-ii/iii device-core implementation addendum (landed 2026-12-19)
+
+* Model (rust/drivers/base/src/model.rs): fixed slot arrays
+  DeviceModel { devices: 128, buses: 24, classes: 24, drivers: 48 }
+  with Did/Bid/Cid/Vid handles mirroring the subsys_private
+  lifecycles. DeviceRec holds `bus`/`class` as Option<&'static
+  BusType/ClassType> — faithful to dev->bus being a raw bus_type
+  pointer (bus_to_subsys's pr_err -EINVAL "no private" leg keys on
+  it; ours is a recorded unmodeled-lookup micro-deviation).
+* klists: intrusive next/prev slot pairs PLUS explicit `kn_*_att`
+  bool flags. Rationale: upstream klist_node_attached() compares
+  n_node.n_next against the list head — a SOLE member is
+  distinguishable from a detached node because the head is a
+  separate object; NONE-sentinels alone cannot express that (bug
+  found by the host cells: sole-member devices looked detached).
+* klist ref-holding fidelity: klist_devices (bus), class->p->klist_
+  devices and the parent children-list hold a device kref
+  (klist_add_tail klist_get); klist_drivers (bus) and the driver
+  probes/bound lists are klist_init(NULL get, NULL put) — hold NO
+  refs (driver.c/bus.c pins). The persistent bus-subsys refs from
+  bus_add_device/bus_add_driver are real kobject_get/put on the bus
+  subsys kobject (sp->subsys.kobj), gate-visible in the refcounts.
+* ktype release bridges (model.rs): DEVICE/BUS/CLASS/DRIVER/
+  CLASS_DIR ktypes free their model slot + kobject slot via the
+  documented KobjectTable::owner invariant (`owner: *mut ()` set by
+  wire_owner to F8B_MODEL before any such ktype exists; static
+  outlives every consumer). device_release dispatch: has_release
+  -> free, else PRINT_DEV_NO_RELEASE ("device '%s': does not have
+  a release() function attached" — upstream LEAKS there; our slot
+  model frees, recorded micro-deviation).
+* uevent outcomes pinned live at boot (all silent, no stream):
+  bus subsys kobjects ADD SET (bus_uevent_filter passes BUS_KTYPE);
+  plain no-bus/no-class devices (faux root, platform_bus) ADD
+  DROPPED (device_uevent_filter core.c:2673-2686); per-bus
+  "devices"/"drivers" ksets ADD DROPPED (KSET_KTYPE fails the bus
+  filter); driver kobjects ADD SET (drivers_kset has no filter);
+  registry ksets unchanged (-EINVAL walk).
+* get_device_parent tail (core.c:3376-3378): no-class/no-parent
+  devices fall to NULL glue -> kobject_add kset fallback parents on
+  devices_kset (+2 refs: kset_get + parent get). Glue dirs: reuse
+  scan by parent == class_kobj (kobject_get on hit) else
+  class_dir_create_and_add named after the class; cleanup_glue_dir
+  `if kref-1==0 -> kobject_del; kobject_put`. kobject_has_children
+  is always false (sd NULL, §4 kernfs absence) — cleanup_glue_dir
+  behaves identically upstream in this model window; recorded.
+* DriverType split: `dd_probe/dd_remove` ≙ device_driver.probe/.
+  remove (the GENERIC fallbacks: call_driver_probe dd.c:626-628,
+  __device_release_driver dd.c:1352-1355, and the subject of the
+  needs-updating pr_warn driver.c:161-166) vs `probe/remove` ≙ the
+  bus-specific driver-struct ops read by platform_bus_probe/
+  auxiliary_bus_probe. Platform drivers leave dd_* NULL — the
+  warning never fires for them (upstream-exact), and the
+  host cell pins that.
+* device_add failure chain: ANY error falls through name_error
+  p_live=false (kfree(dev->p) ≙ our p_live flag); kobject_add
+  EEXIST = (parent,name) collision; put_device-on-failure is the
+  caller contract — platform_device_register/root_device_register
+  do it internally (root returns (NONE, err)). device_initialize
+  sets kobj.kset = devices_kset and the callers apply dev_set_name.
+* Console prints from device-core failure legs (pr_err/WARN/dev_err
+  subjects) land in a DeviceModel.prints ring (kinds 1-11); the
+  payload gate asserts print_count == 0 at the endstate — any
+  golden-stream divergence from these legs halts loudly instead of
+  silently printing.
+* Recorded obligations (08-functional-obligations): async probe
+  machine + deferred-probe list + device links + devres + PM (driver
+ _allows_async_probing modeled false — no async callers exist in
+  this window); faux_device_create machinery (faux_bus_probe/
+  remove = explicit panic legs; UNREACHABLE here: the faux root
+  device is bus-less in 7.3.9 — roots bus removed upstream);
+  DEVID_AUTO naming + platform resource insertion; bus_to_subsys/
+  class_to_subsys transient kset-find legs (persistent refs ARE
+  modeled at their acquisition sites).

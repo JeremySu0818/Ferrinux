@@ -400,15 +400,54 @@
 > at the init/main.c:1470 position; image d67a8d5232db…, matrix
 > **f8b-base 20/20**; evidence docs/evidence/f8b-driver-init-
 > 20261219/) LANDED 2026-12-19.**
-> **Next dependency-ready: F.8b-ii — the device/driver core** in
-> rust/drivers/base (subsys_private, bus_register, class_register,
-> driver_register/bus_add_driver, device_initialize/device_add/
-> device_register/put_device, the driver_match_device + probe
-> machine, device_ktype/bus_ktype uevent-filter wiring,
-> root_device_register), then F.8b-iii (platform_bus device +
-> platform_bus_type + faux/auxiliary at their exact sequence slots)
-> and F.8c (cpu devices, smp era); continue the window migrations as
-> subsystems land (F.9/F.10/F.11/F.12).** The
+> **F.8b-ii/iii (device/driver core + platform/faux/auxiliary at
+> their exact init.c:35-38 slots: model/devcore/bus/class/drv/dd/
+> platform/faux/auxiliary modules + kobject extensions, 14 new host
+> cells, payload gates 23-objs/14-ksets + the device-core endstate
+> gate set, print-ring gate) LANDED 2026-12-19. Verification path:
+> first matrix f8b-probe 16/20 FAIL -> boot-stack-overflow REGRESSION
+> root-caused (gdb watermark 12304/16384 = 75% at the first tick;
+> GLOBAL_CLOCK_EVENT clobbered -> #GP storm; all 4 flag boots hung)
+> + fixed (#[inline(never)] on the f8b/f8a/f5 era fns + boot_stack
+> 16->32 KiB RECORDED DEVIATION for the unified payload stack;
+> post-fix watermark 12176/32768 = 37% at first tick); then a
+> live-evidence gate fix (per-bus drivers-kset refcount: faux = 3 —
+> faux_driver's priv kobject takes the kset-as-parent + kobj_kset_join
+> pair per faux.c:247 + bus.c:776-779 + kobject.c:227-233; the LIVE
+> state was correct, the gate expected 1). Matrix f8b-stack **20/20
+> DIFF-PASS** on image 93e59033… (milestone f8b4). Evidence
+> docs/evidence/f8b-probe-20261219/ (regression record incl. raw
+> matrix-f8b-probe + matrix-f8b-stack artifacts). KNOWN HARNESS
+> WEAKNESS (recorded, strengthening is a pre-f8c decision):
+> run_matrix.sh boot_model = "not pit-fail" so HUNG boots
+> mis-label as reached-model; cmp verdicts remain the real gate.**
+> **F.8c (the /sys/devices/system subsystems: subsys_system_register
+> + memory/node/cpu/container at the init.c:39-42 slots) — BASE
+> CRATE + HOST VERIFICATION COMPLETE (uncommitted worktree): rust/
+> drivers/base/src/{subsys,memory,nodedev,cpudev,container}.rs +
+> model/devcore extensions (BusType.dev_name, DeviceRec id/offline/
+> offline_disabled, BusRec.dev_root, memories/node_devices/cpus
+> tables, sections_per_block, %s%u dev_name leg, get_device_parent
+> dev_root branch, print kinds 12-19) + tests/system_tests.rs 10/10;
+> drivers-base 30/30, workspace 824/0, base clippy 0, fmt clean.
+> PAYLOAD WIRED in /tmp/opencode/main-f8c-worktree.rs (17166 lines;
+> four init calls over LIVE boot state: MB11 sparse next_present
+> walk, MB5C_MEMORY, acpi_topology pin, F.3 PopulatedZone true-index
+> model, panic-leg halts, 7-bus want table + klist walks,
+> devices_kset membership plan, system_kobj 1+4, dev_root wiring).
+> RESUME F.8c: (1) cp /tmp/opencode/main-f8c-worktree.rs ->
+> rust/arch/x86/kernel/kernel-x86-64/src/main.rs; (2) RE-APPLY the
+> three fixes the backup PREDATES: #[inline(never)] x3
+> (f8b_driver_init/f8a_ksysfs_init/f5_run_initcalls), boot_stack
+> .fill 0x4000->0x8000 (copy the asm comment block + fill from
+> `git show HEAD:...main.rs`), and the per-bus drivers-kset gate fix
+> (the F.8c child-kset loop still hardcodes 1u32 for BOTH child
+> ksets — extend want_bus with faux=3, others=1 drivers-kset refs);
+> (3) fmt + payload clippy EXACTLY the 8 baseline sites; (4) build
+> `cargo run -q -p xtask -- build --record build-record-f8c1.json
+> --milestone f8c1` + matrix f8c; (5) evidence docs/evidence/
+> f8c-system-20261219/ (skeleton ready), maps F.8c status -> LIVE,
+> 08 wording, commit the F.8c unit.** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
@@ -8266,3 +8305,57 @@ of size/config, hand-derivation-pinnable):
   device_add/device_register/put_device, the driver_match_device +
   probe machine, DEVICE_KTYPE/device_uevent_filter + bus_ktype/
   bus_uevent_filter wiring, root_device_register.
+
+### 2026-12-19 — F.8b-ii/iii: device/driver core + platform/faux/auxiliary buses LIVE — LANDED (matrix f8b-stack 20/20)
+
+- Scope: the device-core members of driver_init at their exact
+  init.c:35-38 slots on the LIVE boot state — bus_register/
+  class_register/driver_register + subsys_private +
+  device_initialize/device_add/device_register/put_device + the
+  full match/probe/bind machine + device/bus uevent filters +
+  platform_bus device + platform_bus_type + faux_bus_init (root
+  device + bus + faux_driver) + auxiliary_bus_init, in
+  rust/drivers/base {model,devcore,bus,class,drv,dd,platform,faux,
+  auxiliary}.rs with rust/lib/kobject extensions (owner release ctx,
+  alloc_kobject, kset_create_with, kset_alloc_bare, free_kset_rec).
+  14 new devcore host cells (30 total drivers-base).
+- Payload f8b_driver_init: registry gate 23 objs/14 ksets +
+  device-core endstate gates (bus_kset trio shapes + ADD-live,
+  per-bus devices/drivers ksets ADD-dropped, devices_kset plain
+  pair + flags, faux drivers-kset membership, model shape 2/3/0/1)
+  + print-ring gate; divergence HALTS.
+- REGRESSION + FIX (first live execution of the gates): matrix
+  f8b-probe (image 3c32ed62) 16/20 — the 4 failing legs were the
+  per-geometry check_rcu_window checks (4 flag boots HUNG at the
+  tick chain: gdb watermark peak 12304 B of the 16 KiB boot_stack
+  at the FIRST tick (75%), stack under-ran its floor into
+  GLOBAL_CLOCK_EVENT -> #GP storm). Fix: #[inline(never)] on
+  f8b_driver_init/f8a_ksysfs_init/f5_run_initcalls + boot_stack
+  0x4000->0x8000 RECORDED DEVIATION (unified payload stack vs the
+  baseline boot_stack+init_stack sequence; post-fix watermark
+  12176/32768 = 37% at first tick). Full record
+  docs/evidence/f8b-probe-20261219/README.md (raw artifacts of
+  BOTH matrix runs preserved in that directory).
+- LIVE-EVIDENCE GATE FIX: the child-kset gate expected refcount 1
+  for every bus's drivers kset; the FAUX kset is 3 upstream —
+  driver_register(&faux_driver) (faux.c:247) -> bus_add_driver
+  sets priv->kobj.kset = drivers_kset with parent NULL
+  (bus.c:776-779) -> kobject_add_internal takes BOTH the
+  kset-as-parent reference and the kobj_kset_join/kset_get
+  reference (kobject.c:227-233). Live was right; gate corrected to
+  per-bus refs [faux 3, platform 1, auxiliary 1]. Cross-checks:
+  devices_kset want 6 (+2-pair x2) and faux subsys 4 (incl. the
+  bus_add_driver persistent bus ref) live-PASS as derived.
+- Verification: matrix f8b-stack on image
+  93e59033a18b9024bf837d633dc5190336414411a6fda2a8cf04abcdca92a58a
+  (milestone f8b4) = 20/20 DIFF-PASS, all 8 boots first-attempt;
+  workspace 824/0; drivers-base clippy 0; payload clippy EXACTLY
+  the 8 baseline sites; fmt-clean.
+- HARNESS NOTE (tracked): run_matrix.sh boot_model treats
+  "not pit-fail" as reached-model, so HUNG boots mis-label as
+  reached-model in attempts.txt — the cmp VERDICT lines remain the
+  binding checks; strengthen boot_model (MB5A sentinel) BEFORE the
+  f8c matrix (strengthening only; never weaken).
+- NEXT: F.8c (see execution pointer): restore
+  /tmp/opencode/main-f8c-worktree.rs over main.rs, re-apply the 3
+  stack/gate fixes it predates, build f8c1, matrix f8c, commit.
