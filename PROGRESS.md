@@ -501,13 +501,21 @@
 > MIGRATED 16→21 anchored lines (the f9c1 matrix's 4 failures WERE
 > that model shift, zero behavioral mismatches — every other check
 > green; f9c1b re-earned 20/20); image e2ad1929…; 11 host cells;
-> evidence docs/evidence/f9c1-osc-20261219/. NEXT: **F.9c-2 =
-> pci_link objects** (#17: real link objects over the namespace
-> PNP0C0F devices — _PRS/_CRS via the evaluator extended per
-> f9-pci-notes §11: method calls, Name-decls, CreateDWordField,
-> Field-over-OpRegion region-op hook; retires the WHOLE mb38f ad-
-> hoc evaluator in the entry crate), F.9c-3 =
-> vgaarb objects (#18; retires mb40f), then F.10-F.12 per
+> evidence docs/evidence/f9c1-osc-20261219/. **F.9c-2 — ACPI
+> pci_link objects (#17) — LANDED 2026-12-19** (crate 5d31e79 +
+> payload half): link.rs pci_link.c object mirror over the LIVE
+> parsed DSDT (the check_possible hole-quirk + intra-add() order via
+> add_prepare/render/add_finish), exec.rs extended (NameString
+> calls, frame-local buffers, CreateDWordField, Field R/W via
+> PirqCfgOps=conf1), IQST/IQCR executed LIVE (IRQs + _DIS bit7
+> read-back are VM facts), 16-link host census = golden L217-L232;
+> THE WHOLE mb38f ad-hoc evaluator (~700 lines) retired. Matrix
+> **f9c2 20/20** image 2b020d66…; evidence
+> docs/evidence/f9c2-links-20261219/. **F.9c-3 crate half LANDED**
+> (a5ee6d6: rust/drivers/pci/src/vgaarb.rs + 8 cells, clippy 0).
+> NEXT: **F.9c-3 payload half** — render golden #18 (L251-L254)
+> from vgaarb objects over the MB37F tree + state gates, retire the
+> mb40f window; then F.10-F.12 per
 > inventory 08.** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see

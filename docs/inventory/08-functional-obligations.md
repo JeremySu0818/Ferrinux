@@ -898,7 +898,38 @@ initialization; sequencing does not follow golden line order.
       evidence docs/evidence/f9c1-osc-20261219/. All four -m sizes
       render the L176-L198 window byte-exact (incl. the five new
       lines).
-    - F.9c-2 pci_link (#17) and F.9c-3 vgaarb (#18) remain open.
+    - **F.9c-2 — ACPI pci_link objects (#17)**: **LANDED 2026-12-19**
+      (crate half `5d31e79` + payload half, this commit): `link.rs`
+      produces the 16 PNP0C0F link OBJECTS from the LIVE parsed DSDT
+      (scan-time `_STA` w/ 15 default + !present skip, `check_-
+      possible`-faithful `_PRS` walk incl. the fill-at-raw-index
+      continue-on-zero hole quirk, strict-0 `get_current`, the
+      add()-internal order print→list_add_tail→`_DIS`-status-ignored
+      via add_prepare/render/add_finish); `exec.rs` extended per
+      f9-pci-notes §11 (NameString calls argc=flags&7, frame-local
+      Name/Buffer decls, CreateDWordField byte-offsets, namespace
+      Field R/W through caller RegionOps = conf1 `PirqCfgOps`,
+      NullName-target And/Or); IQST/IQCR execute LIVE against the
+      00:1f.0 PIRQRC registers so all 8 LNKA-H IRQs and the 8 `_DIS`
+      bit7 RMWs are VM facts (read-back-gated). 4 host cells on all
+      FOUR live fixtures incl. the 16-link census = golden
+      L217-L232 + region-access census (24 reads/8 writes); crate
+      30/30, clippy 0 both targets. THE WHOLE mb38f ad-hoc
+      evaluator (~700 lines) DELETED with it — sentinel now wraps
+      genuine AML errors + object gates only. Matrix **f9c2 20/20**
+      on image 2b020d66…; evidence
+      docs/evidence/f9c2-links-20261219/.
+    - **F.9c-3 — vgaarb objects (#18)**: crate half **LANDED**
+      2026-12-19 (`a5ee6d6`: `rust/drivers/pci/src/vgaarb.rs`
+      objects + add-chain + check_bridge_sharing NULL-bridge
+      semantics + boot-device legs with explicit OutOfModel for the
+      ACPI integrated/discrete legs; 8 host cells, clippy 0 both
+      targets). Payload half OPEN: render L251-L254 from the
+      objects over the MB37F enumerated tree (live PCI_COMMAND +
+      class filter) + state gates (default device, decodes/owns/
+      locks, vga_count) and retire the mb40f window (its re-walk +
+      pinned-out multi-VGA posture replaced by the real object
+      machine).
 - **F.10 — ACPI subsystem core** (rust/drivers/acpi): namespace
   objects over the existing acpi-parse crate, tables lifecycle,
   events/SCI, processor; pnpacpi/glue/button lines re-earned.
