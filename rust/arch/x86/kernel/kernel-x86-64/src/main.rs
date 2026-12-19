@@ -5948,6 +5948,17 @@ fn mb25_console_announce(zp: usize) {
             co.dec_width(idx, 0);
             co.bytes(b"] enabled");
         });
+        // F.11a state witness: this line's producer IS the console
+        // registry leg (`register_console` success, internal.h
+        // serial8250_console_boot at the console_init era). The
+        // level-6 serial run consumes it as the `uart_console_
+        // registered()` inputs (uart_configure_port's
+        // `port->cons && !console_is_registered(port->cons)` leg —
+        // FALSE on the golden family, the second "console [ttyS0]
+        // enabled" ABSENT) — never a hardcoded true.
+        // SAFETY: single boot thread; this window is the sole writer,
+        // the mb46f era the sole reader (see the static's note).
+        unsafe { core::ptr::addr_of_mut!(F11_TTYS_CONSOLE_LINE).write(idx as i32) };
     }
 
     // The boot verification pass (silent on success): the fixed-VM
@@ -11458,16 +11469,18 @@ extern "C" {
 // F.9b-2: the level-2 (postcore) cells. The reference table order is
 // `...pcibus_class_init2 @ ffffffff8370334c` BEFORE
 // `...pci_driver_init2 @ ffffffff83703350` (System.map, defconfig
-// build 20261217T021654Z — probe.o links before pci-driver.o): the
-// payload's single object preserves this input order within
-// `.initcall2.init` and the cell-decode gates in
-// f5_run_postcore_initcalls PIN it live.
+// build 20261217T021654Z — probe.o links before pci-driver.o);
+// F.11a adds `...tty_class_init2 @ ffffffff83703358` THIRD
+// (tty_io.o links after pci-driver.o). The payload's single object
+// preserves this input order within `.initcall2.init` and the
+// cell-decode gates in f5_run_postcore_initcalls PIN it live.
 core::arch::global_asm!(
     r#"
     .section ".initcall2.init", "a"
     .balign 4
     .long f5_pcibus_class_init - .
     .long f5_pci_driver_init - .
+    .long f5_tty_class_init - .
     "#
 );
 
@@ -11497,6 +11510,54 @@ fn f5_pci_driver_init() -> i32 {
     let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
     let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
     pci::probe::pci_driver_init(model, tab)
+}
+
+// F.11a: the level-4 (subsys) cell. The reference table's `subsys`
+// section holds pnp_init4 @ ffffffff837034cc among many silent
+// legs the baseline link order places there; the payload carries
+// ONLY the legs its later windows consume through the driver model
+// (the acpi_init4 namespace scan is the mb36f window's, already
+// executed at this position; the remaining subsys entries register
+// no object any modeled window consumes), pinned by the level-4
+// span-shape gate in f5_run_initcalls.
+core::arch::global_asm!(
+    r#"
+    .section ".initcall4.init", "a"
+    .balign 4
+    .long f5_pnp_init - .
+    "#
+);
+
+/// The REAL `tty_class_init()` (drivers/tty/tty_io.c:3545
+/// `postcore_initcall` == level 2; tty_io.c:3529-3544) as the THIRD
+/// level-2 cell: `class_create("tty")` → the base class registry
+/// (class_register over the F.8b class core). Silent upstream;
+/// returns the C 0. The tty era's consumers (the level-6
+/// `uart_register_driver`/`tty_register_device` legs) REQUIRE the
+/// class — the mb46f serial run's endstate gate proves it landed.
+#[no_mangle]
+fn f5_tty_class_init() -> i32 {
+    // SAFETY: as f5_pcibus_class_init (the f8b walk completed; the
+    // mb46f serial era is the only later consumer).
+    let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+    let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+    drivers_tty::tty_io::tty_class_init(model, tab)
+}
+
+/// The REAL `pnp_init()` (drivers/pnp/core.c:213-218,
+/// `subsys_initcall` == level 4) as the level-4 cell:
+/// `bus_register(&pnp_bus_type)` over the payload's BusType shim
+/// (the F.10b trampoline pattern — the pnp match/probe legs are the
+/// f11_pnp_bus_* fns below; the `.p` subsys pointer and the
+/// `.shutdown` leg are recorded absent crate-side). Silent upstream;
+/// returns the C 0. The mb42f leg-2 pnp device registrations and the
+/// level-6 serial pnp driver REQUIRE this bus registered first.
+#[no_mangle]
+fn f5_pnp_init() -> i32 {
+    // SAFETY: as f5_pcibus_class_init.
+    let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+    let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+    base::bus::bus_register(model, tab, &F11_PNP_BUS)
 }
 
 // F.5b: the hpet_late_init cell — emitted BEFORE the
@@ -11823,6 +11884,10 @@ fn f5_initcall_name(f: init::InitcallFn) -> Option<&'static str> {
         Some("pcibus_class_init")
     } else if f as *const () == f5_pci_driver_init as *const () {
         Some("pci_driver_init")
+    } else if f as *const () == f5_tty_class_init as *const () {
+        Some("tty_class_init")
+    } else if f as *const () == f5_pnp_init as *const () {
+        Some("pnp_init")
     } else {
         None
     }
@@ -13010,6 +13075,11 @@ fn f5_run_postcore_initcalls(zp: usize) {
     let want1 = init::initcall_to_entry(cell1, f5_pci_driver_init);
     // SAFETY: as cell0; the level-2 span-shape gate below bounds it.
     let got1 = unsafe { *cell1 };
+    // F.11a: the third level-2 cell, tty_class_init @ ...3358.
+    let cell2 = cell0.wrapping_add(2);
+    let want2 = init::initcall_to_entry(cell2, f5_tty_class_init);
+    // SAFETY: as cell0; the level-2 span-shape gate below bounds it.
+    let got2 = unsafe { *cell2 };
 
     let levels03: [&[init::InitcallEntry]; 4] = [
         f5_initcall_span(
@@ -13035,14 +13105,15 @@ fn f5_run_postcore_initcalls(zp: usize) {
     }
 
     // Boot-verification gates: the level-2 section holds EXACTLY the
-    // two pinned cells in reference order; every other section this
-    // half walks is empty (the whole table holds exactly four cells
-    // — the two here plus the two fs cells); the run entered
-    // exactly two callees (or skipped them through REAL blacklist
-    // hits) with no failures and no IF/preempt imbalance; and the
-    // registrations SURVIVED the legs: the pci_bus_type bus and the
-    // pci_bus class are live in the driver model the mb36f/mb37f
-    // windows register through.
+    // three pinned cells in reference order; every other section this
+    // half walks is empty (the whole table holds exactly six cells —
+    // the three here, the one subsys cell and the two fs cells); the
+    // run entered exactly three callees (or skipped them through REAL
+    // blacklist hits) with no failures and no IF/preempt imbalance;
+    // and the registrations SURVIVED the legs: the pci_bus_type bus
+    // and the pci_bus class are live in the driver model the
+    // mb36f/mb37f windows register through, and the tty class (F.11a)
+    // is live for the mb46f serial era.
     let cells = (core::ptr::addr_of!(__initcall_end) as usize
         - core::ptr::addr_of!(__initcall_start) as usize)
         / core::mem::size_of::<init::InitcallEntry>();
@@ -13051,19 +13122,25 @@ fn f5_run_postcore_initcalls(zp: usize) {
         | (rep.blacklisted as u64) << 8
         | rep.failed as u64;
     let l2_live = model_pci_objects_live();
+    let l2_tty_live = model_tty_class_live();
     if got0 != want0
         || got1 != want1
-        || levels03[2].len() != 2
+        || got2 != want2
+        || levels03[2].len() != 3
         || levels03[0].len() + levels03[1].len() + levels03[3].len() != 0
-        || cells != 4
-        || rep.calls + rep.blacklisted != 2
+        || cells != 6
+        || rep.calls + rep.blacklisted != 3
         || rep.failed != 0
         || rep.irq_imbalance != 0
         || rep.preempt_imbalance != 0
         || !l2_live
+        || !l2_tty_live
     {
         if !l2_live {
             code |= 1u64 << 63;
+        }
+        if !l2_tty_live {
+            code |= 1u64 << 62;
         }
         panic_model_initcall(b"postcore-endstate", code);
     }
@@ -13083,6 +13160,19 @@ fn model_pci_objects_live() -> bool {
         && model
             .class_to_subsys(tab, Some(&pci::probe::PCIBUS_CLASS))
             .is_some()
+}
+
+/// F.11a: the postcore walk's tty endstate — `tty_class_init`'s
+/// `class_create("tty")` really landed (the level-6 serial era's
+/// `tty_register_driver`/ttyS-device legs depend on it).
+fn model_tty_class_live() -> bool {
+    // SAFETY: read-only view; the sole writer context as above.
+    let model = unsafe { &*core::ptr::addr_of!(F8B_MODEL) };
+    // SAFETY: as above.
+    let tab = unsafe { &*core::ptr::addr_of!(F8A_KOBTAB) };
+    model
+        .class_to_subsys(tab, Some(&drivers_tty::tty_io::TTY_CLASS))
+        .is_some()
 }
 
 /// The engine run at this boot-stream position: the
@@ -13162,6 +13252,14 @@ fn f5_run_initcalls(zp: usize) {
     let want0 = init::initcall_to_entry(cell0, f5_hpet_late_init);
     // SAFETY: aligned i32 read of the linker-provided first fs cell.
     let got0 = unsafe { *cell0 };
+    // F.11a: the level-4 span's single pinned cell (pnp_init4 — the
+    // reference subsys section's only driver-model leg this boot's
+    // later windows consume; see the cell block's note).
+    let s0 = core::ptr::addr_of!(__initcall4_start);
+    let swant = init::initcall_to_entry(s0, f5_pnp_init);
+    // SAFETY: aligned i32 read; the level-4 span-shape gate below
+    // bounds it.
+    let sgot = unsafe { *s0 };
 
     let mut rep = init::EngineReport::default();
     for (k, table) in levels47.iter().enumerate() {
@@ -13171,13 +13269,14 @@ fn f5_run_initcalls(zp: usize) {
     // Boot-verification gates: the fs section holds EXACTLY the two
     // registered cells, fs-ordered hpet_late_init ->
     // clocksource_done_booting (later windows' initcalls join in their
-    // own units); the EARLY section is empty; the levels 4/6/7
-    // sections this half walks are empty and the WHOLE table holds
-    // exactly four cells (the two level-2 cells pinned by
-    // f5_run_postcore_initcalls plus these two); and this run entered
-    // exactly two callees — or skipped them through REAL blacklist
-    // hits, the live legs above — which returned 0 with no IF/preempt
-    // imbalance.
+    // own units); the SUBSYS section holds EXACTLY the one F.11a cell
+    // (pnp_init); the EARLY section is empty; the levels 6/7 sections
+    // this half walks are empty and the WHOLE table holds exactly six
+    // cells (the three level-2 cells pinned by
+    // f5_run_postcore_initcalls, this one and the two fs cells); and
+    // this run entered exactly three callees — or skipped them through
+    // REAL blacklist hits, the live legs above — which returned 0 with
+    // no IF/preempt imbalance.
     let cells = (core::ptr::addr_of!(__initcall_end) as usize
         - core::ptr::addr_of!(__initcall_start) as usize)
         / core::mem::size_of::<init::InitcallEntry>();
@@ -13192,18 +13291,30 @@ fn f5_run_initcalls(zp: usize) {
     } else {
         (0, 1) // force a mismatch; the cells term reports it
     };
+    // F.11a: `bus_register(&pnp_bus_type)` SURVIVED the subsys leg
+    // (the mb42f leg-2 pnp device registrations and the level-6
+    // serial pnp driver register through it).
+    let l4_pnp_live = {
+        // SAFETY: read-only view; the sole writer context is between
+        // owners here.
+        let model = unsafe { &*core::ptr::addr_of!(F8B_MODEL) };
+        model.bus_is_registered(&F11_PNP_BUS)
+    };
 
     if got0 != want0
         || got1 != want1
+        || sgot != swant
         || levels47[1].len() != 2
-        || levels47[0].len() + levels47[2].len() + levels47[3].len() != 0
-        || cells != 4
+        || levels47[0].len() != 1
+        || levels47[2].len() + levels47[3].len() != 0
+        || cells != 6
         || early_rep.calls != 0
         || early_rep.blacklisted != 0
-        || rep.calls + rep.blacklisted != 2
+        || rep.calls + rep.blacklisted != 3
         || rep.failed != 0
         || rep.irq_imbalance != 0
         || rep.preempt_imbalance != 0
+        || !l4_pnp_live
     {
         panic_model_initcall(
             b"table-endstate",
@@ -13281,8 +13392,11 @@ struct Mb42fPnpState {
     bus: pnp::PnpBus,
 }
 // SAFETY: written once by mb42f_pnp_resource_window (this boot,
-// before any read); the type is POD (no interior mutability) and the
-// payload is single-CPU at these initcall levels.
+// before any read); F.11a: the level-6 pnp probe UPDATES the per-dev
+// status/driver_bound/capabilities/drvdata fields in place (the
+// pnp core's device states — probe is the sole writer at that era,
+// one update per matched device). The type is POD (no interior
+// mutability) and the payload is single-CPU at these initcall levels.
 static mut MB42F_PNP: Mb42fPnpState = Mb42fPnpState {
     ready: false,
     bus: pnp::PnpBus::new(),
@@ -13340,6 +13454,21 @@ impl resources::IrqOverridePolicy for Mb42fIrqPolicy<'_> {
             // programming — out of model (B-42-1), never a silent
             // skip.
             _ => panic_model_pnp_resource_window(),
+        }
+    }
+    fn register_gsi(&self, gsi: u32) -> Option<u64> {
+        // acpi_register_gsi (resource.c:792 in
+        // acpi_dev_get_irqresource): with acpi_irq_model ==
+        // IO-APIC this maps the gsi through the mptable-programmed
+        // pin model — for the ISA-routed gsids that is the
+        // identity map onto hwirq `gsi` (the very pins
+        // override_irq reads above). Gsis beyond the 16-pin legacy
+        // window have no programmed pin in this fixture family —
+        // fail loud rather than invent an allocation.
+        if gsi < 16 {
+            Some(u64::from(gsi))
+        } else {
+            panic_model_pnp_resource_window()
         }
     }
 }
@@ -13837,59 +13966,20 @@ fn mb42f_pnp_resource_window(zp: usize) {
         panic_model_pnp_resource_window();
     }
 
-    // ---- The iomem busy-region model for the claim leg's
-    // request_mem_region (resource.c __request_region only fails
-    // against BUSY regions — the non-busy containers of the e820
-    // device regions and the PCI host windows are nested through). At
-    // fs_initcall time the model set is the root-bridge _CRS MEM
-    // windows, the IOAPIC 4 KiB windows (ioapic_insert_resources) and
-    // the HPET MMIO block; MMCONFIG insertion is late_initcall
-    // (mmconfig-shared.c:744-776), AFTER this window, and the ECAM
-    // e820 device region is non-busy (e820.c:1137-1146 skips it) —
-    // which is why the golden's 0xb0000000 reservation succeeds.
-    let mut busy = [(0u64, 0u64); 16];
-    let mut nbusy = 0usize;
-    let busy_push = |s: u64, e: u64, busy: &mut [(u64, u64); 16], n: &mut usize| {
-        if *n == busy.len() {
-            panic_model_pnp_resource_window();
-        }
-        busy[*n] = (s, e);
-        *n += 1;
-    };
-    // The host bridge (primary _HID PNP0A08/PNP0A03 — this
-    // firmware's is PNP0A08, decoded live 0x00080ad041) from the
-    // scan set.
-    let pci0 = match set
-        .iter()
-        .find(|d| d.ids.hid() == b"PNP0A08".as_slice() || d.ids.hid() == b"PNP0A03".as_slice())
-    {
-        Some(d) => d.path,
-        None => panic_model_pnp_resource_window(),
-    };
-    match mb38f_child(ns, pci0, "_CRS") {
-        Some(x) if x.kind == aml::Kind::Buf => match x.buf() {
-            Some(b) => match resources::walk_resources(b) {
-                Ok(list) => {
-                    for w in list.iter() {
-                        if w.kind == resources::ResType::Memory {
-                            busy_push(w.min, w.min + w.len - 1, &mut busy, &mut nbusy);
-                        }
-                    }
-                }
-                Err(_) => panic_model_pnp_resource_window(),
-            },
-            None => panic_model_pnp_resource_window(),
-        },
-        _ => panic_model_pnp_resource_window(),
-    }
-    for io in ios[..nio].iter() {
-        busy_push(io.addr, io.addr + 0x3ff, &mut busy, &mut nbusy);
-    }
-    let hpet_addr = acpi_find_table(&root, b"HPET");
-    if hpet_addr != 0 {
-        let base = unsafe { rd64(hpet_addr + 0x2C) }; // GAS .address
-        busy_push(base, base + 0x3ff, &mut busy, &mut nbusy);
-    }
+    // ---- The claim leg's conflict state is the LIVE tree (F.10c):
+    // the enum loop above inserted the platform devices' _CRS
+    // resources through platform_device_add's real
+    // insert_resource legs (PCI0's windows, the RTC/FWCFG ioport
+    // pairs, the HPET MMIO block), so __request_region's
+    // descend-past-non-busy leg sees the same containers upstream
+    // does. The IOAPIC 4 KiB windows (ioapic_insert_resources) and
+    // the e820 System-RAM entries remain unmodeled tree inserts
+    // (recorded deltas, docs/inventory/08) — the e820 device region
+    // hosting 0xb0000000 is NON-busy upstream (e820.c:1137-1146
+    // skips it) and the PCI host windows are non-busy containers,
+    // which is why the golden's 0xb0000000 reservation succeeds
+    // either way. MMCONFIG insertion is late_initcall
+    // (mmconfig-shared.c:744-776), AFTER this window.
 
     // The x86 override-policy inputs (mp_irqs + the LIVE io-apic
     // set + acpi_int_src_ovr + the Zen gate): both legs' _CRS walks
@@ -14011,35 +14101,81 @@ fn mb42f_pnp_resource_window(zp: usize) {
         }
         // _CRS (the fixed objects: handle == NULL, no namespace
         // child -- and upstream skips the walk for them by
-        // device_type anyway).
-        match mb38f_child(ns, d.path, "_CRS") {
-            None => {}
-            Some(x) if x.kind == aml::Kind::Buf => match x.buf() {
-                Some(b) => match resources::walk_pnp_crs(b, &policy) {
-                    Err(_) => continue, // count < 0 -> -ENODATA -> no pdev
-                    Ok(list) => {
-                        if list.nwarn != 0 {
-                            panic_model_pnp_resource_window();
+        // device_type anyway). F.10c: the REAL
+        // acpi_dev_get_resources conversion (acpi_platform.c:
+        // 181-201's walk runs ONLY for device_type ==
+        // ACPI_BUS_TYPE_DEVICE) feeding pdevinfo.res.
+        let mut list = resources::DevResList::new();
+        if d.device_type == devices::BUS_TYPE_DEVICE {
+            match mb38f_child(ns, d.path, "_CRS") {
+                None => {}
+                Some(x) if x.kind == aml::Kind::Buf => match x.buf() {
+                    Some(b) => match resources::acpi_dev_resources(b, &policy) {
+                        Err(_) => continue, // count < 0 -> -ENODATA -> no pdev
+                        Ok(l) => {
+                            if l.nwarn != 0 {
+                                // A derived override warning would
+                                // print a second "ACPI: IRQ ..."
+                                // line the goldens do not carry.
+                                panic_model_pnp_resource_window();
+                            }
+                            list = l;
                         }
-                    }
+                    },
+                    None => panic_model_pnp_resource_window(),
                 },
-                None => panic_model_pnp_resource_window(),
-            },
-            Some(_) => panic_model_pnp_resource_window(), // Method _CRS
+                Some(_) => panic_model_pnp_resource_window(), // Method _CRS
+            }
+            // acpi_platform_adjust_resources (acpi_platform.c:
+            // 74-110) runs before the pdevinfo copy; its merge leg
+            // renders a "%pR expanded due to overlap" dev_info the
+            // goldens do not carry -> a nonzero merge count is the
+            // sentinel.
+            let mut cnt = list.nres;
+            if resources::adjust_resources(&mut list.res, &mut cnt) != 0 {
+                panic_model_pnp_resource_window();
+            }
+            list.nres = cnt;
         }
         if (0..d.ids.n).any(|k| d.ids.id(k) == b"SMB0001".as_slice())
             && mb38f_child(ns, d.path, "_CRS").is_some()
         {
             continue; // SMB0001 with _CRS -> -EINVAL (ALLOW_WO_RESOURCES)
         }
+        // pdevinfo.res[] (acpi_platform.c:197-202 copies each
+        // list entry) — bridged to the platform init descriptor;
+        // capacity beyond the model's MAX_DEV_RES is a fail-loud
+        // sentinel (upstream kmallocs the array).
+        if list.nres > base::model::MAX_DEV_RES {
+            panic_model_pnp_resource_window();
+        }
+        let mut init_res = [base::platform::PlatResDesc {
+            start: 0,
+            end: 0,
+            flags: 0,
+        }; base::model::MAX_DEV_RES];
+        for (dst, src) in init_res.iter_mut().zip(list.res.iter()).take(list.nres) {
+            *dst = base::platform::PlatResDesc {
+                start: src.start,
+                end: src.end,
+                flags: src.flags,
+            };
+        }
+        let tree = unsafe { &mut *core::ptr::addr_of_mut!(F9_RES_TREE) };
+        let iomem_root = tree.iomem_root; // created in the mb35 window
+        let ioport_root = unsafe { *core::ptr::addr_of!(F9_IOPORT_ROOT) };
         let (_did, err) = base::platform::platform_device_register(
             model,
             tab,
+            tree,
+            iomem_root,
+            ioport_root,
             &base::platform::PlatformDeviceInit {
                 pname: d.dev_name_str(),
                 id: None,                  // PLATFORM_DEVID_NONE (the name is verbatim)
                 parent: base::model::NONE, // -> &platform_bus
                 companion: Some(d.ids.id(0)),
+                res: &init_res[..list.nres],
             },
         );
         if err != 0 {
@@ -14096,7 +14232,9 @@ fn mb42f_pnp_resource_window(zp: usize) {
             continue;
         }
         // acpi_scan_claim_resources: acpi_dev_get_resources(_CRS);
-        // count <= 0 → return before any dev_info output.
+        // count <= 0 → return before any dev_info output. F.10c:
+        // the SAME generic converter as the enum leg above (this is
+        // the consumer the pnpacpi walker never was).
         let data: &[u8] = match mb38f_child(ns, d.path, "_CRS") {
             None => continue, // !acpi_has_method → get_resources = 0
             Some(x) if x.kind == aml::Kind::Buf => match x.buf() {
@@ -14105,23 +14243,34 @@ fn mb42f_pnp_resource_window(zp: usize) {
             },
             Some(_) => panic_model_pnp_resource_window(), // Method _CRS
         };
-        let list = match resources::walk_pnp_crs(data, &policy) {
+        let list = match resources::acpi_dev_resources(data, &policy) {
             Ok(l) => l,
-            Err(_) => panic_model_pnp_resource_window(),
+            Err(_) => panic_model_pnp_resource_window(), // count < 0: return, silent
         };
+        if list.nwarn != 0 {
+            // the claim point's override-warning position: not in
+            // the goldens' fixture set.
+            panic_model_pnp_resource_window();
+        }
         if list.nres == 0 {
             continue; // count 0
         }
-        for r in list.res_iter() {
-            match r.kind {
-                resources::PnpResKind::Io => {
+        let tree = unsafe { &mut *core::ptr::addr_of_mut!(F9_RES_TREE) };
+        let iomem_root = tree.iomem_root;
+        for r in list.iter() {
+            // :2722 skip disabled/invalid; the generic converter
+            // already DROPPED disabled mem/io/window entries (its
+            // acpi_dev_resource_* return-false legs) — the check
+            // stays for the IRQ legs, which DO carry DISABLED.
+            if r.flags & resource::IORESOURCE_DISABLED != 0 || r.end < r.start {
+                continue;
+            }
+            match resource::resource_type(r.flags) {
+                resource::IORESOURCE_IO => {
                     let (s, e) = (r.start, r.end);
-                    if e < s {
-                        continue; // res->end < res->start skip
-                    }
                     if s < 0x100 {
                         // The PNP-system-driver "standard PC
-                        // hardware" skip (scan.c:2729-2741).
+                        // hardware" skip (scan.c:2729-2734).
                         record(|co| {
                             co.bytes(b"acpi ");
                             co.bytes(d.dev_name_str());
@@ -14137,41 +14286,205 @@ fn mb42f_pnp_resource_window(zp: usize) {
                     // in the goldens' fixture set → out of model.
                     panic_model_pnp_resource_window();
                 }
-                resources::PnpResKind::Mem => {
-                    let (s, e) = (r.start, r.end);
-                    if e < s {
-                        continue;
+                resource::IORESOURCE_MEM => {
+                    // The unmodeled IOAPIC busy windows (ioapic_insert_-
+                    // resources — a recorded tree-insert delta) must
+                    // not collide with a modeled claim: upstream
+                    // would print "Could not reserve" against the
+                    // BUSY pin window while our tree (without that
+                    // insert) would not. The fixture's 0xFEC00000-class
+                    // windows never overlap a system-dev MEM range —
+                    // verified here, not assumed.
+                    for io in ios[..nio].iter() {
+                        if io.addr <= r.end && r.start <= io.addr + 0x3ff {
+                            panic_model_pnp_resource_window();
+                        }
                     }
-                    let conflict = busy.iter().take(nbusy).any(|(bs, be)| s <= *be && *bs <= e);
+                    // request_mem_region(start, size, dev_name) —
+                    // the LIVE __request_region against iomem_root
+                    // (:2737). Success keeps the region in the tree
+                    // with BUSY cleared (:2743); failure leaves no
+                    // slot behind (__request_region :1389-1391
+                    // free-on-failure).
+                    let rid = tree.__request_region(
+                        iomem_root,
+                        r.start,
+                        r.end.wrapping_sub(r.start).wrapping_add(1),
+                        d.dev_name_str(), // regionid = kstrdup(dev_name) (:2714)
+                        0,
+                    );
+                    if rid != resource::NIL {
+                        tree.slots[rid as usize].flags &= !resource::IORESOURCE_BUSY;
+                        // :2743
+                    }
                     record(|co| {
                         co.bytes(b"acpi ");
                         co.bytes(d.dev_name_str());
-                        co.bytes(if conflict {
-                            b": Could not reserve [mem "
+                        co.bytes(if rid != resource::NIL {
+                            b": Reserved [mem " // dev_info "Reserved %pR" (:2744)
                         } else {
-                            b": Reserved [mem "
+                            b": Could not reserve [mem " // :2752
                         });
-                        pnum_dev(co, s, 8);
+                        pnum_dev(co, r.start, 8);
                         co.byte(b'-');
-                        pnum_dev(co, e, 8);
+                        pnum_dev(co, r.end, 8);
                         co.byte(b']');
                     });
-                    if !conflict {
-                        busy_push(s, e, &mut busy, &mut nbusy);
-                    }
                 }
                 // The claim loop's non-IO/MEM legs: BUS/DMA entries
-                // are counted, never claimed.
-                resources::PnpResKind::Bus | resources::PnpResKind::Dma => {}
-                resources::PnpResKind::Irq => {
+                // are counted, never claimed (:2738-2740 continue).
+                resource::IORESOURCE_BUS | resource::IORESOURCE_DMA => {}
+                resource::IORESOURCE_IRQ => {
                     // The list build would run the override check from
                     // the CLAIM point (a second possible override
                     // line position): not in the goldens' fixture set
                     // → out of model.
                     panic_model_pnp_resource_window();
                 }
+                _ => panic_model_pnp_resource_window(),
             }
         }
+    }
+
+    // ---- F.10c endstate gate: the LIVE tree after the enum-leg
+    // insertions + the claim leg — the fixture family's exact
+    // ioport/iomem child census, sibling order, names, flags and
+    // the conf1 absorption. The per-fixture window bounds are
+    // derived from the LIVE e820 map (the QEMU q35 placement
+    // rule: the below-4G PCI MEM window starts at the first
+    // address after the below-4G System RAM footprint AND its
+    // contiguous BIOS-reserved tail — exactly where the e820
+    // table goes to a GAP; this equals min(configured RAM, 2G)
+    // for the fixture family. The naive usable-RAM-total sum is
+    // NOT that value: it misses the reservation and the fixed
+    // low holes (matrix f10c 2026-12-19: flag256/512/2048
+    // gate-panicked, 4096 passed only because its total exceeds
+    // the 2G cap). The above-4G window sits at 4G + above-4G
+    // RAM, 32 GiB long.)
+    {
+        let tree = unsafe { &*core::ptr::addr_of!(F9_RES_TREE) };
+        let ioport_root = unsafe { *core::ptr::addr_of!(F9_IOPORT_ROOT) };
+        if tree.events() != 0 {
+            panic_model_pnp_resource_window(); // sticky misuse bits must be clean
+        }
+        let kernel_table = unsafe { &*core::ptr::addr_of!(MB5A_KERNEL_TABLE) };
+        // The exclusive top of the below-4G System RAM entries
+        // (the table is e820-sorted; the last such entry is the
+        // big one) and the above-4G RAM total for the 64-bit
+        // window bound.
+        let mut ram_top: u64 = 0;
+        let mut ram_above4g: u64 = 0;
+        for e in kernel_table.iter() {
+            if e.r#type == e820::E820_TYPE_RAM {
+                if e.addr < 0x1_0000_0000 {
+                    ram_top = e.addr + e.size;
+                } else {
+                    ram_above4g += e.size;
+                }
+            }
+        }
+        if ram_top == 0 || ram_top >= 0x1_0000_0000 {
+            panic_model_pnp_resource_window(); // e820 out of model
+        }
+        // Walk the sorted entries contiguous to the RAM top (the
+        // reserved ACPI-tables tail at the below-4G RAM end)
+        // until the map goes to a GAP: that gap address is the
+        // below-4G PCI MEM window start in the fixtures' DSDT.
+        let mut mem_lo: u64 = ram_top;
+        for e in kernel_table.iter() {
+            if e.addr >= 0x1_0000_0000 {
+                break;
+            }
+            if e.addr == mem_lo {
+                mem_lo += e.size;
+            }
+        }
+        let q_lo: u64 = 0x1_0000_0000 + ram_above4g;
+        let q_hi: u64 = q_lo + 0x8_0000_0000 - 1;
+        let io16 = resource::IORESOURCE_IO | resource::IORESOURCE_IO_16BIT_ADDR;
+        let io_win = io16 | resource::IORESOURCE_WINDOW;
+        let mem_win = resource::IORESOURCE_MEM
+            | resource::IORESOURCE_MEM_WRITEABLE
+            | resource::IORESOURCE_WINDOW;
+        let mem_only = resource::IORESOURCE_MEM;
+        let check = |parent: resource::Rid, expect: &[(u64, u64, u64, &[u8])]| {
+            let mut n = 0usize;
+            let mut rid = tree.child(parent);
+            while rid != resource::NIL {
+                if n == expect.len() {
+                    panic_model_pnp_resource_window(); // extra child
+                }
+                let sl = &tree.slots[rid as usize];
+                let (es, ee, ef, en) = expect[n];
+                if sl.start != es || sl.end != ee || sl.flags != ef || tree.name(rid) != en {
+                    panic_model_pnp_resource_window();
+                }
+                n += 1;
+                rid = sl.sibling;
+            }
+            if n != expect.len() {
+                panic_model_pnp_resource_window(); // missing child
+            }
+        };
+        // ioport: the three PCI0 IO entries (start-sorted) — the
+        // conf1 consumer ABSORBED the PCI-era busy "PCI conf1",
+        // the RTC/FWCFG pairs nest in the [0x0-0xCF7] window.
+        let mut io_children = [resource::NIL; 3];
+        {
+            let mut rid = tree.child(ioport_root);
+            for slot in io_children.iter_mut() {
+                if rid == resource::NIL {
+                    panic_model_pnp_resource_window();
+                }
+                *slot = rid;
+                rid = tree.sibling(rid);
+            }
+            if rid != resource::NIL {
+                panic_model_pnp_resource_window();
+            }
+        }
+        check(
+            ioport_root,
+            &[
+                (0x0, 0xCF7, io_win, b"PNP0A08:00"),
+                (0xCF8, 0xCFF, io16, b"PNP0A08:00"),
+                (0xD00, 0xFFFF, io_win, b"PNP0A08:00"),
+            ],
+        );
+        check(
+            io_children[0],
+            &[
+                (0x70, 0x77, io16, b"PNP0B00:00"),
+                (0x510, 0x51B, io16, b"QEMU0002:00"),
+            ],
+        );
+        check(
+            io_children[1],
+            &[(
+                0xCF8,
+                0xCFF,
+                resource::IORESOURCE_IO | resource::IORESOURCE_BUSY,
+                b"PCI conf1",
+            )],
+        );
+        // iomem: the four PCI0 windows + the claim-leg DRAC region
+        // (flags derived from the iomem root at __request_region
+        // time — plain MEM, BUSY cleared at scan.c:2743) + the HPET
+        // MMIO (outside the PCI windows — the local APIC/HPET region
+        // is excluded from the host-bridge _CRS, so it lands at the
+        // root, as upstream).
+        let mem_root = tree.iomem_root;
+        check(
+            mem_root,
+            &[
+                (0xA_0000, 0xB_FFFF, mem_win, b"PNP0A08:00"),
+                (mem_lo, 0xAFFF_FFFF, mem_win, b"PNP0A08:00"),
+                (0xB000_0000, 0xBFFF_FFFF, mem_only, b"PNP0C01:00"),
+                (0xC000_0000, 0xFEBF_FFFF, mem_win, b"PNP0A08:00"),
+                (0xFED0_0000, 0xFED0_03FF, mem_only, b"PNP0103:00"),
+                (q_lo, q_hi, mem_win, b"PNP0A08:00"),
+            ],
+        );
     }
 
     // ============ leg 2: pnpacpi_init ===============================
@@ -14212,6 +14525,58 @@ fn mb42f_pnp_resource_window(zp: usize) {
         co.dec_width(bus.n as u64, 0);
         co.bytes(b" devices");
     });
+    // F.11a: `pnp_device_add`'s device-model half (core.c, the
+    // device_register inside pnpacpi's add path): each enumerated
+    // object becomes a base device on the (level-4-registered) pnp
+    // bus, named `dev_set_name("%02x:%02x", protocol->number,
+    // dev->number)` (core.c:147 — the pnpacpi protocol number is 0,
+    // the golden "00:03" name) with NO parent (pnp_alloc_dev never
+    // sets one; the acpi companion link is the fwnode leg, recorded
+    // absent). Silent. `bus_probe_device` finds the bus's driver list
+    // empty at this level — the serial pnp driver only arrives at
+    // level 6 (the autoprobe there binds 00:03). The Did lands on the
+    // crate object (upstream's pnp->dev pointer; the level-6 probe
+    // parents the ttyS0 device and names the report from it).
+    {
+        // SAFETY: the driver-model owners' notes (single boot thread;
+        // the f8b wiring long done; the serial era is a later
+        // consumer).
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        for d in bus.devs[..bus.n].iter_mut() {
+            if d.number > 255 {
+                // %02x would widen past the composed name shape.
+                panic_model_pnp_resource_window();
+            }
+            let mut nm = [0u8; 5]; // "00:NN"
+            nm[0] = b'0';
+            nm[1] = b'0';
+            nm[2] = b':';
+            const HEXD: &[u8; 16] = b"0123456789abcdef";
+            nm[3] = HEXD[(d.number >> 4) & 0xf];
+            nm[4] = HEXD[d.number & 0xf];
+            let did = model.device_initialize(
+                tab,
+                &base::devcore::DeviceInit {
+                    name: Some(&nm),
+                    parent: base::model::NONE,
+                    bus: Some(&F11_PNP_BUS),
+                    class: None,
+                    platform: None,
+                    has_release: false,
+                    id: d.number as u32,
+                    kobj_parent: kobject::NIL,
+                    offline: false,
+                    offline_disabled: false,
+                },
+            );
+            if did == base::model::NONE || model.device_add(tab, did) != 0 {
+                panic_model_pnp_resource_window();
+            }
+            d.did = did;
+            d.status = pnp::PNP_READY; // pnp_alloc_dev's zero state
+        }
+    }
     // The registered pnp objects persist for the later consumers
     // (upstream's pnp core list outlives pnpacpi_init; the level-6
     // serial8250 pnp probe reads THIS registry — the driver match on
@@ -15403,6 +15768,307 @@ fn f10b_acpi_button_probe(
     0
 }
 
+// --- F.11a: the serial8250 era state (drivers/tty over the base
+// driver core + the pnp driver-core shim) -------------------------
+
+/// ≙ `struct bus_type pnp_bus_type` (drivers/pnp/core.c) — the
+/// payload BusType shim (the F.10b trampoline pattern): the match
+/// leg ≙ `pnp_bus_match` (driver.c:171-179, the `to_pnp_driver`
+/// id_table walk) and the probe leg ≙ `pnp_bus_probe`/
+/// `pnp_device_probe` (driver.c:82-124) over the crate's pure
+/// core.c/driver.c logic. Registered by the level-4 `pnp_init` cell
+/// (core.c:218, System.map `...pnp_init4`). The `.p`/`.shutdown`/
+/// uevent legs: recorded absent.
+static F11_PNP_BUS: base::model::BusType = base::model::BusType {
+    name: b"pnp",
+    dev_name: None,
+    match_fn: Some(f11_pnp_bus_match),
+    probe: Some(f11_pnp_bus_probe),
+    remove: None,
+    driver_override: false,
+};
+
+/// ≙ `static struct pnp_driver serial_pnp_driver` (8250_pnp.c:
+/// `.driver.name = "serial"`, `.id_table = pnp_built_in_serial_
+/// table` — the crate's full PNP_DEV_TABLE, read through the typed
+/// downcast below rather than the base DriverType `ids` field,
+/// `.probe = serial_pnp_probe` — reached DIRECTLY from
+/// f11_pnp_bus_probe, the recorded ops-vtable deviation, design §4).
+static F11_SERIAL_PNP_DRIVER: base::model::DriverType = base::model::DriverType {
+    name: b"serial",
+    bus: &F11_PNP_BUS,
+    dd_probe: None,
+    dd_remove: None,
+    probe: None, // (the C vtable field lives in the direct call)
+    remove: None,
+    ids: &[],
+    acpi_ids: None,
+    suppress_bind_attrs: false,
+};
+
+/// ≙ `static struct platform_driver serial8250_isa_driver`
+/// (8250_platform.c:338 `platform_driver_register`): `.driver.name
+/// = "serial8250"`, `.id_table` (the one "serial8250" row — the
+/// platform_match id leg binds the legacy device), `.probe =
+/// serial8250_probe` — the SILENT no-platdata/no-companion leg
+/// (design §2 step 11; the RSCV0003 acpi_match_table matches
+/// nothing on this family).
+static F11_ISA_SERIAL_DRIVER: base::model::DriverType = base::model::DriverType {
+    name: b"serial8250",
+    bus: &base::platform::PLATFORM_BUS_TYPE,
+    dd_probe: None,
+    dd_remove: None,
+    probe: Some(f11_isa_serial_probe),
+    remove: None,
+    ids: &[b"serial8250"],
+    acpi_ids: None,
+    suppress_bind_attrs: false,
+};
+
+/// The console-registry witness: the LINE of the ttyS boot console
+/// whose registration the console-desc window renders ("printk:
+/// console [ttyS0] enabled", golden L122 — the producer site
+/// writes it). -1 until that window runs; the mb46f serial era
+/// consumes it as the `uart_console_registered()` inputs (design §4
+/// "state produced at the early site", never a hardcoded true).
+///
+/// SAFETY: single boot thread; the console-desc window is the sole
+/// writer, the mb46f window the sole reader.
+static mut F11_TTYS_CONSOLE_LINE: i32 = -1;
+
+/// The era's singletons: the tty core driver table (`TTY_MAJOR`
+/// drivers), the 8250 core (`serial8250_ports[]` + nr_uarts +
+/// share_irqs + serial8250_isa_devs) and the uart driver
+/// (`serial8250_reg` + `uart_state[UART_NR]`).
+///
+/// SAFETY: single-CPU initcall era; the writers are the mb46f
+/// window body and its driver-core callbacks (the pnp/isa probes —
+/// the F10B_BUTTONS/F10B_INPUT pattern), each a disjoint step of the
+/// run; no allocation, POD statics.
+static mut F11_TTY_CORE: drivers_tty::tty_io::TtyCore = drivers_tty::tty_io::TtyCore::new();
+static mut F11_8250_CORE: drivers_tty::serial8250_core::U8250Core =
+    drivers_tty::serial8250_core::U8250Core::new();
+static mut F11_UART_DRV: drivers_tty::serial_core::UartDriver =
+    drivers_tty::serial_core::UartDriver::new();
+
+/// The hardware access seam (design §4): the payload's `PortIo` is
+/// the REAL byte port access (the inb_masked/outb pair the early
+/// console and the ACPI PM-timer legs also use). The autoconfig
+/// sequence (§3) only ever reads/writes the eight-byte register
+/// block of the port under probe — and the IER is saved/restored by
+/// the sequence itself on the live console port.
+struct F11PortIo;
+
+impl drivers_tty::serial8250_port::PortIo for F11PortIo {
+    fn in8(&mut self, addr: u16) -> u8 {
+        // SAFETY: addr is iobase + reg<8 for the probed port
+        // (0x3f8/0x2f8/0x3e8/0x2e8, the region-claimed ranges);
+        // byte-sized access (the inb_masked note).
+        unsafe { inb_masked(addr) }
+    }
+    fn out8(&mut self, addr: u16, val: u8) {
+        // SAFETY: as in8; the writes are the §3 sequence (IER
+        // existence test with restore, LCR/FCR/MCR/SCR within the
+        // probed block).
+        unsafe { outb(addr, val) }
+    }
+}
+
+/// Render a crate `SerialEvent` byte-exactly at the level-6 slot —
+/// the golden pair (L309 banner, L310 report). The events arrive in
+/// production order (the banner from `serial8250_init_head`, the
+/// report from inside the pnp probe), so the render preserves the
+/// golden order without a queue.
+fn f11_render_serial_event(ev: drivers_tty::serial_core::SerialEvent) {
+    use drivers_tty::serial_core::SerialEvent as E;
+    match ev {
+        E::Banner { ports, sharing } => record(|co| {
+            co.bytes(b"Serial: 8250/16550 driver, ");
+            co.dec_width(u64::from(ports), 0); // %d
+            co.bytes(if sharing {
+                b" ports, IRQ sharing enabled"
+            } else {
+                b" ports, IRQ sharing disabled"
+            });
+        }),
+        E::Report {
+            dev_name,
+            dlen,
+            name,
+            nlen,
+            iotype,
+            iobase,
+            irq,
+            base_baud,
+            ty_name,
+            tlen,
+        } => {
+            // The uart_get_ioinfos UPIO_PORT arm is the only
+            // modeled shape (the MMIO/HUB6 arms never reach an
+            // event here).
+            if iotype != drivers_tty::serial_core::UPIO_PORT {
+                panic_model_level6_device_run();
+            }
+            record(move |co| {
+                // pr_info("%s%s%s%s (irq = %u, base_baud = %u) is a
+                // %s"): dev_name + ": " + name + " I/O:0x%lx" …
+                co.bytes(&dev_name[..dlen as usize]);
+                co.bytes(b": ");
+                co.bytes(&name[..nlen as usize]);
+                co.bytes(b" I/O:0x");
+                // %lx: minimal lowercase digits (number() without
+                // the ZERO pad).
+                let mut nd = 1usize;
+                let mut x = iobase >> 4;
+                while x != 0 {
+                    nd += 1;
+                    x >>= 4;
+                }
+                co.hex(iobase, nd);
+                co.bytes(b" (irq = ");
+                co.dec_width(u64::from(irq), 0); // %u
+                co.bytes(b", base_baud = ");
+                co.dec_width(u64::from(base_baud), 0); // %u
+                co.bytes(b") is a ");
+                co.bytes(&ty_name[..tlen as usize]);
+            });
+        }
+    }
+}
+
+/// The `pnp_bus_match` leg (driver.c:171-179): the `to_pnp_driver`
+/// downcast — the payload registers exactly one pnp driver struct
+/// (F11_SERIAL_PNP_DRIVER) — then `match_device` (driver.c:44-58:
+/// the driver id_table walk over the device id list,
+/// `compare_pnp_id`'s 'X'-wildcard arms included) against the
+/// crate's full table.
+fn f11_pnp_bus_match(
+    model: &base::model::DeviceModel,
+    did: base::model::Did,
+    vid: base::model::Vid,
+) -> i32 {
+    let is_serial = match model.drv(vid).and_then(|v| v.ty) {
+        Some(t) => core::ptr::eq(t, &F11_SERIAL_PNP_DRIVER),
+        None => false,
+    };
+    if !is_serial {
+        return 0;
+    }
+    // SAFETY: read-only here (the static's note).
+    let st = unsafe { &*core::ptr::addr_of!(MB42F_PNP) };
+    match st.bus.devs[..st.bus.n].iter().find(|d| d.did == did) {
+        Some(d) if pnp::match_device(drivers_tty::serial8250_pnp::PNP_DEV_TABLE, d).is_some() => 1,
+        _ => 0,
+    }
+}
+
+/// The `pnp_bus_probe`/`pnp_device_probe` legs (driver.c:82-124,
+/// reached through the bus vtable from `call_driver_probe`): the
+/// `to_pnp_dev`/`to_pnp_driver` downcast (`really_probe` has set
+/// `dev->driver` — dd.c:681), the `dev->active` gate (the fixture's
+/// four devices are all enabled via _STA — a `!active` match would
+/// need the `pnp_activate_dev`/`_SRS` leg: the design §5 sentinel),
+/// then the `serial_pnp_probe` vtable call (the recorded direct-
+/// call deviation) and the `pnp_dev->driver = drv` state write.
+/// The probe's Report event renders INSIDE the call (the golden
+/// line's slot).
+fn f11_pnp_bus_probe(
+    model: &mut base::model::DeviceModel,
+    tab: &mut kobject::KobjectTable,
+    did: base::model::Did,
+) -> i32 {
+    match model.drv(model.dev(did).map_or(base::model::NONE, |d| d.driver)) {
+        Some(v)
+            if v.ty
+                .is_some_and(|t| core::ptr::eq(t, &F11_SERIAL_PNP_DRIVER)) => {}
+        _ => panic_model_level6_device_run(), // a non-serial pnp driver never registers
+    }
+    // SAFETY: the single-writer probe era (the static's note); the
+    // per-object update below is the sole mutation at this level.
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(MB42F_PNP) };
+    let idx = match st.bus.devs[..st.bus.n].iter().position(|d| d.did == did) {
+        Some(i) => i,
+        None => panic_model_level6_device_run(), // a pnp bus device without its object
+    };
+    let mut dev = st.bus.devs[idx];
+    if !dev.active {
+        // pnp_activate_dev needs _SRS/PNP_CONFIGURABLE — absent
+        // (design §5): never fake the activate.
+        panic_model_level6_device_run();
+    }
+    // pnp_device_attach (driver.c:60-70): PNP_READY -> PNP_ATTACHED.
+    if pnp::pnp_device_attach(&mut dev) != 0 {
+        panic_model_level6_device_run();
+    }
+    // The matched table row: re-derive the driver_data flags exactly
+    // as the C `match_device` returns them to the probe (the match
+    // leg already passed).
+    let ti = match pnp::match_device(drivers_tty::serial8250_pnp::PNP_DEV_TABLE, &dev) {
+        Some(i) => i,
+        None => panic_model_level6_device_run(),
+    };
+    let flags = drivers_tty::serial8250_pnp::PNP_DEV_TABLE[ti].1;
+    // The `serial_pnp_probe` chain (8250_pnp.c:434-490) over the
+    // era statics: the template build, `uart_read_port_properties`
+    // (the pnp_irq GSI-identity leg), `serial8250_register_8250_
+    // port` → the uart-core registration, the LIVE `autoconfig` on
+    // the real port, the Report event, and the PNP_CONSOLE/drvdata
+    // object writes on `dev`. A fixture-family probe NEVER fails —
+    // every TtyErr arm is a design §5 out-of-model shape, decided
+    // LOUD here (UNKNOWN_DEV/CIR_PORT/… are never silently skipped).
+    if f11_serial_pnp_probe(model, tab, &mut dev, flags).is_err() {
+        panic_model_level6_device_run();
+    }
+    dev.driver_bound = true; // pnp_device_probe's `pnp_dev->driver = drv`
+    st.bus.devs[idx] = dev; // persist the object state (the static's note)
+    0
+}
+
+/// The direct-call reach into the crate's `serial_pnp_probe` (the
+/// serial_pnp_driver.probe vtable field — see the driver's note).
+fn f11_serial_pnp_probe(
+    model: &mut base::model::DeviceModel,
+    tab: &mut kobject::KobjectTable,
+    dev: &mut pnp::PnpDev,
+    flags: u32,
+) -> Result<u32, drivers_tty::TtyErr> {
+    // SAFETY: the era statics, disjoint (the statics' notes); the
+    // resource tree/ioport root are the F.9 owners — the mb46f body
+    // holds no borrow at this moment (the driver_register call
+    // carries only the model/table owners).
+    let u8250 = unsafe { &mut *core::ptr::addr_of_mut!(F11_8250_CORE) };
+    let drv = unsafe { &mut *core::ptr::addr_of_mut!(F11_UART_DRV) };
+    let tty = unsafe { &mut *core::ptr::addr_of_mut!(F11_TTY_CORE) };
+    let tree = unsafe { &mut *core::ptr::addr_of_mut!(F9_RES_TREE) };
+    let ioport_root = unsafe { *core::ptr::addr_of!(F9_IOPORT_ROOT) };
+    let mut io = F11PortIo;
+    drivers_tty::serial8250_pnp::serial_pnp_probe(
+        u8250,
+        drv,
+        tty,
+        model,
+        tab,
+        tree,
+        ioport_root,
+        dev,
+        flags,
+        &mut io,
+        &mut f11_render_serial_event,
+    )
+}
+
+/// The SILENT `serial8250_probe` (8250_platform.c:210-228): the
+/// legacy device carries no platdata and no acpi companion, so the
+/// probe returns 0 with no output — the platform-era bind is pure
+/// driver-core state (design §2 step 11).
+fn f11_isa_serial_probe(
+    _model: &mut base::model::DeviceModel,
+    _tab: &mut kobject::KobjectTable,
+    _did: base::model::Did,
+) -> i32 {
+    0
+}
+
 /// Boundary sentinel (B-46-1): any input outside the modeled run
 /// (the acpi= / noacpi / pnpacpi= / 8250.nr_uarts= / uart8250=
 /// cmdline switches, a namespace walk deviating from the pinned
@@ -15627,116 +16293,304 @@ fn mb46f_level6_device_run(zp: usize) {
         }
     }
 
-    // ---- lines 14-15: the serial8250 run. Banner first
-    // (8250_platform.c:306; nr_uarts = RUNTIME_UARTS 4,
-    // share_irqs enabled).
-    record(|co| {
-        co.bytes(b"Serial: 8250/16550 driver, ");
-        co.dec_width(4, 0); // %d
-        co.bytes(b" ports, IRQ sharing enabled");
-    });
-
-    // The pnp leg: the serial8250 pnp driver probes the PNP0501
-    // device registered by pnpacpi_init (the mb42f window) —
-    // upstream's pnp core registry persists between the fs_initcall
-    // add pass and this device_initcall probe (the pnp_bus_type id
-    // match); the object carries the number and the _CRS-derived
-    // io/irq resources.
-    let pnp_state = unsafe { &*core::ptr::addr_of!(MB42F_PNP) };
-    if !pnp_state.ready {
-        panic_model_level6_device_run();
-    }
-    let mut com: Option<(u32, u64, u64)> = None; // (number, io base, gsi)
-    for d in pnp_state.bus.iter() {
-        // The driver match is on the device's dev_id — pnpacpi's
-        // pnpacpi_get_id, stored as ids[0] on the crate object.
-        if d.nids == 0 || d.id(0) != b"PNP0501".as_slice() {
-            continue;
-        }
-        if d.number > 255 {
-            panic_model_level6_device_run(); // %02x would widen
-        }
-        if com.is_some() {
-            // A second PNP0501 would add a ttyS1 line the
-            // golden does not have.
+    // ---- lines 14-15: the serial8250 run (F.11a: the REAL chain,
+    // design docs/design/f11-serial-8250.md §2 — this replaces the
+    // M-B.46-F banner-pin + abbreviated scratch-probe PARTIAL
+    // model). serial8250_init (8250_platform.c:297-357): the isa
+    // DFNS seeding, the BANNER from the live nr_uarts/share_irqs,
+    // and uart_register_driver (head); then serial8250_pnp_init's
+    // pnp driver registration, whose autoprobe walk matches the
+    // four fixture pnp devices against the crate's id table (only
+    // 00:03 PNP0501 hits), attaches it and runs serial_pnp_probe —
+    // the LIVE autoconfig on 0x3f8 renders the report line INSIDE
+    // this call (golden L310); then the legacy "serial8250"
+    // platform device, serial8250_register_ports (slot 0 skipped —
+    // its port.dev is the pnp object; slots 1-3 run their real
+    // probes on the EMPTY QEMU ports, go UNKNOWN, release their
+    // claims and stay SILENT behind the type != PORT_UNKNOWN gate);
+    // then the silent isa platform driver.
+    {
+        // SAFETY: the era statics, disjoint (the statics' notes);
+        // the console witness was written by the console-desc
+        // window (its note).
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        let cons = unsafe { *core::ptr::addr_of!(F11_TTYS_CONSOLE_LINE) };
+        if cons != 0 {
+            // No ttyS0 console registration witness (or a foreign
+            // console line): the golden family registers
+            // [ttyS0] early (L122) — design §5 sentinel.
             panic_model_level6_device_run();
         }
-        let mut io = 0u64;
-        let mut gsi = 0u64;
-        let mut nio = 0usize;
-        let mut nirq = 0usize;
-        for r in &d.res[..d.nres] {
-            match r.kind {
-                resources::PnpResKind::Io => {
-                    io = r.start;
-                    nio += 1;
-                }
-                resources::PnpResKind::Irq if !r.disabled => {
-                    gsi = r.gsi as u64;
-                    nirq += 1;
-                }
-                _ => {}
+        let drv = unsafe { &mut *core::ptr::addr_of_mut!(F11_UART_DRV) };
+        drv.cons_line = 0; // the console witness IS line 0 here
+        drv.console_registered = true; // from the witness above
+        if drivers_tty::serial8250_core::serial8250_init_head(
+            unsafe { &mut *core::ptr::addr_of_mut!(F11_8250_CORE) },
+            drv,
+            unsafe { &mut *core::ptr::addr_of_mut!(F11_TTY_CORE) },
+            model,
+            tab,
+            &mut f11_render_serial_event,
+        )
+        .is_err()
+        {
+            panic_model_level6_device_run();
+        }
+    }
+    // serial8250_pnp_init (8250_pnp.c:529-532) →
+    // pnp_register_driver (pnp/driver.c:294-302, driver.name
+    // "serial"): driver_register → bus_add_driver → the AUTO-probe
+    // driver_attach over the pnp bus (the devices precede the
+    // driver). f11_pnp_bus_match runs for every fixture object
+    // (KBD_/MOU_/LPT1 MISS — the PNP050X wildcard rows capture
+    // nothing else); the 00:03 match probes through f11_pnp_bus_
+    // probe and the Report renders at this slot (golden L310
+    // between the banner and the nvram line — the f9c1-era window
+    // checker pins the bytes).
+    let (svid, serr) = {
+        // SAFETY: the model/table owners' notes.
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        base::drv::driver_register(model, tab, &F11_SERIAL_PNP_DRIVER)
+    };
+    if serr != 0 || svid == base::model::NONE {
+        panic_model_level6_device_run();
+    }
+    // The legacy platform device (8250_platform.c:326-334):
+    // platform_device_alloc("serial8250", PLAT8250_DEV_LEGACY) —
+    // the C id -1 composes the name WITHOUT a suffix (the model's
+    // `id: None` arm, platform.c:786-812) — zero resources (the
+    // F.10c resource loop runs empty).
+    let (isa_did, perr) = {
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        let tree = unsafe { &mut *core::ptr::addr_of_mut!(F9_RES_TREE) };
+        let iomem_root = tree.iomem_root;
+        let ioport_root = unsafe { *core::ptr::addr_of!(F9_IOPORT_ROOT) };
+        base::platform::platform_device_register(
+            model,
+            tab,
+            tree,
+            iomem_root,
+            ioport_root,
+            &base::platform::PlatformDeviceInit {
+                pname: b"serial8250",
+                id: None,                  // PLATFORM_DEVID_NONE
+                parent: base::model::NONE, // -> &platform_bus
+                companion: None,
+                res: &[],
+            },
+        )
+    };
+    if perr != 0 {
+        panic_model_level6_device_run();
+    }
+    // SAFETY: single writer (the static's note).
+    unsafe { (*core::ptr::addr_of_mut!(F11_8250_CORE)).isa_devs = isa_did };
+    // serial8250_register_ports (8250_platform.c:368-389, the
+    // tail): slots 1-3 get dev = the legacy device and run
+    // uart_add_one_port → request_region(0x2f8/0x3e8/0x2e8) → the
+    // autoconfig IER-existence test (and slot 3's MSR loopback leg)
+    // against the UNASSIGNED QEMU ports (reads 0) → PORT_UNKNOWN →
+    // release_region → SILENT. Zero events from this leg is part of
+    // the gate below.
+    {
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        let u8250 = unsafe { &mut *core::ptr::addr_of_mut!(F11_8250_CORE) };
+        let drv = unsafe { &mut *core::ptr::addr_of_mut!(F11_UART_DRV) };
+        let tty = unsafe { &mut *core::ptr::addr_of_mut!(F11_TTY_CORE) };
+        let tree = unsafe { &mut *core::ptr::addr_of_mut!(F9_RES_TREE) };
+        let ioport_root = unsafe { *core::ptr::addr_of!(F9_IOPORT_ROOT) };
+        let mut io = F11PortIo;
+        if drivers_tty::serial8250_core::serial8250_init_tail(
+            u8250,
+            drv,
+            tty,
+            model,
+            tab,
+            tree,
+            ioport_root,
+            &mut io,
+            &mut f11_render_serial_event,
+        )
+        .is_err()
+        {
+            panic_model_level6_device_run();
+        }
+    }
+    // The isa platform driver (:338): platform_match's id leg binds
+    // the legacy device to serial8250_isa_driver, the probe goes
+    // SILENT (no platdata/no companion) — driver-core state only.
+    let (ivid, ierr) = {
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        base::drv::driver_register(model, tab, &F11_ISA_SERIAL_DRIVER)
+    };
+    if ierr != 0 || ivid == base::model::NONE {
+        panic_model_level6_device_run();
+    }
+
+    // ============ F.11a endstate gates (functional state — design
+    // §4; the log pair alone would prove nothing) ============
+    {
+        // SAFETY: read-only views; every writer above completed.
+        let model = unsafe { &*core::ptr::addr_of!(F8B_MODEL) };
+        let tab = unsafe { &*core::ptr::addr_of!(F8A_KOBTAB) };
+        let u8250 = unsafe { &*core::ptr::addr_of!(F11_8250_CORE) };
+        let drv = unsafe { &*core::ptr::addr_of!(F11_UART_DRV) };
+        let tty = unsafe { &*core::ptr::addr_of!(F11_TTY_CORE) };
+        use drivers_tty::serial8250_core::NR_UARTS_INIT;
+        use drivers_tty::serial_core as sc;
+        let bad = || panic_model_level6_device_run();
+
+        // The pnp-probed slot 0: the full uart_port endstate.
+        let p0 = &u8250.ports[0].port;
+        if u8250.nr_uarts != NR_UARTS_INIT
+            || u8250.isa_devs != isa_did
+            || u8250.ports[0].capabilities != drivers_tty::serial8250_port::UART_CAP_FIFO
+            || p0.ty != sc::PORT_16550A
+            || p0.uartclk != 1_843_200
+            || p0.irq != 4
+            || p0.iobase != 0x3F8
+            || p0.fifosize != 16
+            || p0.line != 0
+            || p0.minor != 64
+            || !p0.cons
+            || p0.flags & sc::UPF_DEAD != 0
+            || p0.name_str() != b"ttyS0"
+            || p0.region == resource::NIL
+            || p0.tty_dev == base::model::NONE
+        {
+            bad();
+        }
+        // The port belongs to the pnp object, NOT the isa device
+        // (the ordering fact behind the "00:03:" report prefix).
+        let st = unsafe { &*core::ptr::addr_of!(MB42F_PNP) };
+        let pnp03 = match st.bus.devs[..st.bus.n].iter().find(|d| d.driver_bound) {
+            Some(d) => d,
+            None => panic_model_level6_device_run(),
+        };
+        if st.bus.devs[..st.bus.n]
+            .iter()
+            .filter(|d| d.driver_bound)
+            .count()
+            != 1
+            || pnp03.did != p0.dev
+            || pnp03.status != pnp::PNP_ATTACHED
+            || pnp03.drvdata != 0
+            || pnp03.capabilities & pnp::PNP_CONSOLE == 0
+        {
+            bad();
+        }
+        // The uart_state link (state 0 ↔ slot 0) and pm ON.
+        if drv.state[0].line != 0
+            || drv.state[0].refcount != 1
+            || !drv.state[0].console
+            || drv.state[0].pm_state != sc::UART_PM_STATE_ON
+        {
+            bad();
+        }
+        // Slots 1-3: UNKNOWN, claimed-then-RELEASED (region NIL),
+        // owned by the legacy device, silent.
+        for i in 1..4usize {
+            let p = &u8250.ports[i].port;
+            if p.ty != sc::PORT_UNKNOWN
+                || p.dev != isa_did
+                || p.region != resource::NIL
+                || drv.state[i].line != i as u32
+                || drv.state[i].pm_state != sc::UART_PM_STATE_UNDEFINED
+            {
+                bad();
             }
         }
-        if nio != 1 || nirq != 1 || gsi > 15 {
-            // the serial pnp port with anything other than
-            // one io range + one legacy irq is out of model.
-            panic_model_level6_device_run();
+        // The tty core: exactly the one registered ttyS driver
+        // (major 5, minor base 64 — the tty_register_driver legs).
+        if tty.drv.iter().filter(|d| d.registered).count() != 1
+            || !tty.drv[0].registered
+            || tty.drv[0].major != 5
+            || tty.drv[0].minor_start != 64
+            || tty.drv[0].name_str() != b"ttyS"
+        {
+            bad();
         }
-        com = Some((d.number as u32, io, gsi));
-    }
-    let (idx, io, gsi) = match com {
-        Some(v) => v,
-        None => panic_model_level6_device_run(),
-    };
-
-    // The LIVE 16550A probe (the autoconfig scratch + IIR decision,
-    // serial8250.c: the scratch register must retain a pattern and
-    // IIR>>6 must be 3; the scratch test starts from IER being
-    // non-0xFF). SAFETY: the console port's IER is saved and
-    // restored (the polling console never uses interrupt enables);
-    // the scratch register has no other consumer.
-    let ier = COM1 + 1;
-    let iir = COM1 + 2;
-    let scr = COM1 + 7;
-    let port = io as u16;
-    if port != COM1 {
-        // A COM port anywhere but 0x3f8 would move the early console
-        // and the probe port set out of this model.
-        panic_model_level6_device_run();
-    }
-    let is_16550a = unsafe {
-        let ier_save = inb_masked(ier);
-        outb(ier, 0);
-        outb(scr, 0xA5);
-        let scratch_ok = inb_masked(scr) == 0xA5;
-        let iir_v = inb_masked(iir);
-        outb(ier, ier_save);
-        scratch_ok && (iir_v >> 6) == 3
-    };
-    if !is_16550a {
-        // The golden line says 16550A; any other autoconfig outcome
-        // (8250/16450/no scratch/absent) diverges.
-        panic_model_level6_device_run();
-    }
-    record(|co| {
-        co.bytes(b"00:");
-        co.hex(idx as u64, 2); // the pnp name %02x
-        co.bytes(b": ttyS0 I/O:0x");
-        // %lx: minimal lowercase digits (number() without the ZERO pad).
-        let mut nd = 1usize;
-        let mut x = io >> 4;
-        while x != 0 {
-            nd += 1;
-            x >>= 4;
+        // The ttyS0 class device (parented to the pnp object,
+        // class "tty").
+        {
+            let dv = match model.dev(p0.tty_dev) {
+                Some(dv) => *dv,
+                None => panic_model_level6_device_run(),
+            };
+            if tab.name(model.dev_kobj(p0.tty_dev)) != b"ttyS0"
+                || dv.parent != p0.dev
+                || !dv.p_live
+                || dv.dead
+            {
+                bad();
+            }
         }
-        co.hex(io, nd);
-        co.bytes(b" (irq = ");
-        co.dec_width(gsi, 0); // %u (the legacy gsi is the irq)
-        co.bytes(b", base_baud = ");
-        co.dec_width(115_200, 0); // uartclk/16
-        co.bytes(b") is a 16550A");
-    });
+        // The isa legacy device: named, bound to the isa driver.
+        {
+            let dv = match model.dev(isa_did) {
+                Some(dv) => *dv,
+                None => panic_model_level6_device_run(),
+            };
+            if &dv.pname[..dv.pname_len as usize] != b"serial8250" || dv.driver == base::model::NONE
+            {
+                bad();
+            }
+        }
+        // The ioport census: the PCI0 [0x0000-0x0CF7] window holds
+        // EXACTLY the RTC, the surviving serial claim (IO|BUSY,
+        // "serial" — the only 8250 claim left; the three empty-port
+        // claims were released) and FWCFG.
+        {
+            let tree = unsafe { &*core::ptr::addr_of!(F9_RES_TREE) };
+            let iop = unsafe { *core::ptr::addr_of!(F9_IOPORT_ROOT) };
+            let io16 = resource::IORESOURCE_IO | resource::IORESOURCE_IO_16BIT_ADDR;
+            let mut win = resource::NIL;
+            let mut rid = tree.child(iop);
+            while rid != resource::NIL {
+                let sl = &tree.slots[rid as usize];
+                if sl.start == 0 && sl.end == 0x0CF7 {
+                    win = rid;
+                    break;
+                }
+                rid = sl.sibling;
+            }
+            if win == resource::NIL {
+                bad();
+            }
+            let want: [(u64, u64, u64, &[u8]); 3] = [
+                (0x70, 0x77, io16, b"PNP0B00:00"),
+                (
+                    0x3F8,
+                    0x3FF,
+                    resource::IORESOURCE_IO | resource::IORESOURCE_BUSY,
+                    b"serial",
+                ),
+                (0x510, 0x51B, io16, b"QEMU0002:00"),
+            ];
+            let mut n = 0usize;
+            let mut rid = tree.child(win);
+            while rid != resource::NIL && n < want.len() {
+                let sl = &tree.slots[rid as usize];
+                if sl.start != want[n].0
+                    || sl.end != want[n].1
+                    || sl.flags != want[n].2
+                    || tree.name(rid) != want[n].3
+                {
+                    bad();
+                }
+                n += 1;
+                rid = sl.sibling;
+            }
+            if n != want.len() || rid != resource::NIL {
+                bad();
+            }
+        }
+    }
 
     // ---- line 16: nvram_module_init (ANNOUNCEMENT MODEL).
     record(|co| {

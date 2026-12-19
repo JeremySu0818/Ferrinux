@@ -103,6 +103,10 @@ acpi-button = { path = "../../../../drivers/acpi/button" }
 # (drivers/pnp/{core.c,pnpacpi/core.c} mirror; rust/drivers/pnp) —
 # the golden #19 "pnp: PnP ACPI" window's functional producer.
 pnp = { path = "../../../../drivers/pnp" }
+# F.11a: the tty core + tty class, the uart serial core and the
+# 8250/16550 driver (drivers/tty mirror; rust/drivers/tty) — the
+# level-6 serial pair's functional producer.
+drivers-tty = { path = "../../../../drivers/tty" }
 # F.9a: the resource tree core (kernel/resource.c mirror;
 # rust/kernel/resource) — ioport_resource/iomem_resource roots +
 # the request/insert/release machine the PCI legs consume.

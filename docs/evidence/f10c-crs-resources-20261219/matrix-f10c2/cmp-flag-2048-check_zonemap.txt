@@ -1,0 +1,30 @@
+Traceback (most recent call last):
+  File "/home/jeremy/ferrinux/tools/tests/check_zonemap.py", line 210, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/home/jeremy/ferrinux/tools/tests/check_zonemap.py", line 159, in main
+    args = ap.parse_args()
+  File "/usr/lib/python3.14/argparse.py", line 2008, in parse_args
+    args, argv = self.parse_known_args(args, namespace)
+                 ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/argparse.py", line 2018, in parse_known_args
+    return self._parse_known_args2(args, namespace, intermixed=False)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/argparse.py", line 2047, in _parse_known_args2
+    namespace, args = self._parse_known_args(args, namespace, intermixed)
+                      ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/argparse.py", line 2298, in _parse_known_args
+    start_index = consume_optional(start_index)
+  File "/usr/lib/python3.14/argparse.py", line 2222, in consume_optional
+    take_action(action, args, option_string)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/argparse.py", line 2108, in take_action
+    argument_values = self._get_values(action, argument_strings)
+  File "/usr/lib/python3.14/argparse.py", line 2624, in _get_values
+    value = self._get_value(action, arg_string)
+  File "/usr/lib/python3.14/argparse.py", line 2656, in _get_value
+    result = type_func(arg_string)
+  File "/home/jeremy/ferrinux/tools/tests/check_zonemap.py", line 157, in <lambda>
+    ap.add_argument("--replacement", required=True, type=lambda p: open(p, "rb"))
+                                                                   ~~~~^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/opencode/matrix-f10c2/logs/flag-2048.log'

@@ -1,0 +1,13 @@
+[pair] golden      = /home/jeremy/ferrinux/tests/golden/reference-defconfig-boot.log
+[pair] replacement = /tmp/opencode/matrix-f10c2/logs/flag-2048.log
+Traceback (most recent call last):
+  File "/home/jeremy/ferrinux/tools/tests/check_meminfo.py", line 231, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/home/jeremy/ferrinux/tools/tests/check_meminfo.py", line 211, in main
+    check_pair(args.golden, args.replacement, fails, notes)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/jeremy/ferrinux/tools/tests/check_meminfo.py", line 115, in check_pair
+    r = open(repl_path, "rb").read()
+        ~~~~^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/opencode/matrix-f10c2/logs/flag-2048.log'

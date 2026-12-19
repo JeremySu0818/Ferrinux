@@ -1,0 +1,10 @@
+Traceback (most recent call last):
+  File "/home/jeremy/ferrinux/tools/tests/check_cmdline_logbuf.py", line 170, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/home/jeremy/ferrinux/tools/tests/check_cmdline_logbuf.py", line 77, in main
+    repl = read_messages(args.replacement)
+  File "/home/jeremy/ferrinux/tools/tests/check_cmdline_logbuf.py", line 44, in read_messages
+    with open(path, "rb") as f:
+         ~~~~^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/opencode/matrix-f10c2/logs/flag-2048.log'

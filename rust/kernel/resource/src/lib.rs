@@ -81,6 +81,22 @@ pub const IORESOURCE_BITS: u64 = 0x0000_00ff;
 pub const IORESOURCE_ROM_ENABLE: u64 = 1 << 0; // ioport.h:121 (same bit as PCI_ROM_ADDRESS_ENABLE)
 pub const IORESOURCE_ROM_SHADOW: u64 = 1 << 1; // ioport.h:122
 pub const IORESOURCE_PCI_FIXED: u64 = 1 << 4; // ioport.h:125
+                                              // IORESOURCE_BITS members — the PnP IRQ subtypes (ioport.h:77-84;
+                                              // the bits are type-relative: they overlay the PCI ROM bits).
+pub const IORESOURCE_IRQ_HIGHEDGE: u64 = 1 << 0; // ioport.h:78
+pub const IORESOURCE_IRQ_LOWEDGE: u64 = 1 << 1; // ioport.h:79
+pub const IORESOURCE_IRQ_HIGHLEVEL: u64 = 1 << 2; // ioport.h:80
+pub const IORESOURCE_IRQ_LOWLEVEL: u64 = 1 << 3; // ioport.h:81
+pub const IORESOURCE_IRQ_SHAREABLE: u64 = 1 << 4; // ioport.h:82
+pub const IORESOURCE_IRQ_OPTIONAL: u64 = 1 << 5; // ioport.h:83
+pub const IORESOURCE_IRQ_WAKECAPABLE: u64 = 1 << 6; // ioport.h:84
+                                                    // IORESOURCE_BITS members — the PnP memory/IO subtypes
+                                                    // (ioport.h:102-118; acpi_dev_memresource_flags /
+                                                    // acpi_dev_ioresource_flags write these, drivers/acpi/resource.c
+                                                    // :73-163).
+pub const IORESOURCE_MEM_WRITEABLE: u64 = 1 << 0; // ioport.h:103 (dup: IORESOURCE_READONLY)
+pub const IORESOURCE_IO_16BIT_ADDR: u64 = 1 << 0; // ioport.h:116
+pub const IORESOURCE_IO_SPARSE: u64 = 1 << 2; // ioport.h:118
 pub const IORESOURCE_TYPE_BITS: u64 = 0x0000_1f00;
 pub const IORESOURCE_IO: u64 = 0x0000_0100;
 pub const IORESOURCE_MEM: u64 = 0x0000_0200;

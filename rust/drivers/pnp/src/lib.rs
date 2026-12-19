@@ -105,6 +105,20 @@ pub struct PnpDev {
     /// `dev->resources` (the `_CRS` walk output, consumer order).
     pub res: [PnpRes; MAX_PNP_RES],
     pub nres: usize,
+    /// The BASE device-model identity (driver.c era, F.11a): the
+    /// `pnp_register_device`'s `device_add` Did on the pnp bus,
+    /// `dev_set_name("%02x:%02x")`. u32::MAX = not registered
+    /// (the pnpacpi-init era precedes it — the payload leg-2 wires
+    /// the actual Did).
+    pub did: u32,
+    /// `dev->status` — `PNP_READY`/`PNP_ATTACHED`
+    /// (include/linux/pnp.h:355-356; `pnp_device_attach/_detach`).
+    pub status: u16,
+    /// `dev->driver` (`pnp_device_probe` :108-111).
+    pub driver_bound: bool,
+    /// `pnp_set_drvdata`/`pnp_get_drvdata` — the serial probe
+    /// stores the uart line (8250_pnp.c:488).
+    pub drvdata: i32,
 }
 
 impl PnpDev {
@@ -129,6 +143,10 @@ impl PnpDev {
                 disabled: false,
             }; MAX_PNP_RES],
             nres: 0,
+            did: u32::MAX,
+            status: PNP_READY,
+            driver_bound: false,
+            drvdata: 0,
         }
     }
     pub fn name_str(&self) -> &[u8] {
@@ -360,4 +378,135 @@ pub fn pnpacpi_add_devices(
         out.n += 1;
     }
     Ok(())
+}
+
+// =====================================================================
+// drivers/pnp/driver.c — device-id matching + attach state (F.11a).
+//
+// The bus/driver OBJECT plumbing (bus_register of `pnp_bus_type`,
+// driver_register/driver_attach over the base core) runs in the
+// payload through the base crate's machinery (the F.10b trampoline
+// pattern: BusType/DriverType statics with payload shims reading the
+// MB42F_PNP registry — the base crate stays pnp-unaware); this
+// module carries the pure pnp-side decision logic line-faithfully.
+// =====================================================================
+
+/// `PNP_READY`/`PNP_ATTACHED` (include/linux/pnp.h:355-356).
+pub const PNP_READY: u16 = 0x0000;
+pub const PNP_ATTACHED: u16 = 0x0001;
+
+/// `PNP_CONSOLE` (pnp.h:307) — set by `serial_pnp_probe` for a
+/// uart that is the kernel console.
+pub const PNP_CONSOLE: u8 = 0x0020;
+
+/// `compare_func` (driver.c:16-27): the LAST 4 chars (3..7) with
+/// the `'X'` wildcard and `toupper`. A device id shorter than 7
+/// reads its missing tail as 0 (C `strlen`-terminated semantics —
+/// `'\0'` matches nothing, never the wildcard's char arms).
+fn compare_func(ida: &[u8], idb: &[u8]) -> bool {
+    let byte = |id: &[u8], i: usize| -> u8 { *id.get(i).unwrap_or(&0) };
+    for i in 3..7 {
+        let a = byte(ida, i);
+        let b = byte(idb, i);
+        if a != b'X' && b != b'X' && !a.eq_ignore_ascii_case(&b) {
+            return false;
+        }
+    }
+    true
+}
+
+/// `compare_pnp_id` (driver.c:29-42): the `strlen(id) != 7` and
+/// NULL legs fold into the type; `ANYDEVS` short-circuits; else the
+/// device id-list walk (3-byte `memcmp` fast path + `compare_func`).
+pub fn compare_pnp_id(dev: &PnpDev, id: &[u8]) -> bool {
+    if id.len() != 7 {
+        return false;
+    }
+    if id == b"ANYDEVS" {
+        return true;
+    }
+    for i in 0..dev.nids {
+        let pos = dev.id(i);
+        if pos.len() < 3 {
+            continue; // `memcmp(pos->id, id, 3)` over a shorter id
+                      // can never equal (NUL arm).
+        }
+        if pos[..3] == id[..3] && compare_func(pos, id) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `match_device` (driver.c:44-58): the driver id_table walk over
+/// the device id list; returns the matching entry's index (the
+/// `driver_data` lives with the caller's table).
+pub fn match_device(table: &[(&[u8; 7], u32)], dev: &PnpDev) -> Option<usize> {
+    table.iter().position(|(id, _)| compare_pnp_id(dev, *id))
+}
+
+/// `pnp_bus_match` (driver.c:171-179).
+pub fn pnp_bus_match(table: &[(&[u8; 7], u32)], dev: &PnpDev) -> bool {
+    match_device(table, dev).is_some()
+}
+
+/// `pnp_device_attach` (driver.c:60-70): READY ⇒ ATTACHED, else
+/// `-EBUSY` (the pnp_lock critical section is the recorded
+/// single-threaded boot era).
+pub fn pnp_device_attach(dev: &mut PnpDev) -> i32 {
+    if dev.status != PNP_READY {
+        return -16; // -EBUSY
+    }
+    dev.status = PNP_ATTACHED;
+    0
+}
+
+/// `pnp_device_detach` (driver.c:72-78).
+pub fn pnp_device_detach(dev: &mut PnpDev) {
+    if dev.status == PNP_ATTACHED {
+        dev.status = PNP_READY;
+    }
+}
+
+/// `pnp_port_valid(dev, index)` (core.c: the `port` resource list,
+/// INDEX-th): the nth non-disabled Io resource in consumer order
+/// (the `_CRS` walk keeps C's `pnp_check_port`-free `list_for_each`
+/// enumeration over `dev->resources.port`).
+pub fn pnp_port_index(dev: &PnpDev, index: usize) -> Option<usize> {
+    let mut n = 0usize;
+    for (i, r) in dev.res[..dev.nres].iter().enumerate() {
+        if r.kind == acpi_parse::resources::PnpResKind::Io && !r.disabled {
+            if n == index {
+                return Some(i);
+            }
+            n += 1;
+        }
+    }
+    None
+}
+
+/// `pnp_port_start(dev, index)` (interface.c): the resource start.
+pub fn pnp_port_start(dev: &PnpDev, index: usize) -> Option<u64> {
+    pnp_port_index(dev, index).map(|i| dev.res[i].start)
+}
+
+/// `pnp_irq(dev, index)` (interface.c:237-255 via
+/// `pnp_irq_valid`): the nth non-disabled Irq resource's GSI, or
+/// `-ENXIO` (interface.c's `return -ENXIO` when the list is short —
+/// `serial_pnp_probe`'s "no interrupt → fall back to polling" arm).
+/// The GSI reaches the uart through the x86 `acpi_register_gsi`
+/// identity for ISA gsids (<16, the payload policy already pins
+/// this); a >= 16 GSI is the explicit out-of-model arm of the
+/// caller.
+pub fn pnp_irq(dev: &PnpDev, index: usize) -> Result<u32, i32> {
+    let mut n = 0usize;
+    for r in dev.res[..dev.nres].iter() {
+        if r.kind == acpi_parse::resources::PnpResKind::Irq && !r.disabled {
+            if n == index {
+                return Ok(r.gsi);
+            }
+            n += 1;
+        }
+    }
+    Err(-6) // -ENXIO
 }

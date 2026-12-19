@@ -12,3 +12,4 @@ bench = false
 
 [dependencies]
 kobject = { path = "../../lib/kobject" }
+resource = { path = "../../kernel/resource" }

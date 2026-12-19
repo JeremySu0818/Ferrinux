@@ -10,11 +10,15 @@ dependencies = [
  "drivers-base",
  "input",
  "kobject",
+ "resource",
 ]
 
 [[package]]
 name = "acpi-parse"
 version = "0.0.0"
+dependencies = [
+ "resource",
+]
 
 [[package]]
 name = "apic"
@@ -59,6 +63,18 @@ name = "drivers-base"
 version = "0.0.0"
 dependencies = [
  "kobject",
+ "resource",
+]
+
+[[package]]
+name = "drivers-tty"
+version = "0.0.0"
+dependencies = [
+ "acpi-parse",
+ "drivers-base",
+ "kobject",
+ "pnp",
+ "resource",
 ]
 
 [[package]]
@@ -111,6 +127,7 @@ dependencies = [
  "clockevents",
  "clocksource",
  "drivers-base",
+ "drivers-tty",
  "e820",
  "i8259",
  "idt",

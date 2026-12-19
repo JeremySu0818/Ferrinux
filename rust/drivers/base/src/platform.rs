@@ -179,6 +179,12 @@ pub struct PlatformDeviceInit<'a> {
     /// ≙ `dev->parent`; NONE takes `&platform_bus` (platform.c:
     /// 780-781).
     pub parent: Did,
+    /// ≙ `pdevinfo.res`/`pdevinfo.num_resources` — the entries
+    /// `platform_device_alloc(name, id)` sizes the flexible
+    /// `pdev->resource[]` array with and `platform_device_add`
+    /// claims (platform.c:806-826). Empty ≙ `num_resources == 0`
+    /// (the golden #20 buttons' `pdevinfo`).
+    pub res: &'a [PlatResDesc],
     /// ≙ `pdevinfo.fwnode` (platform_device_register_full,
     /// platform.c) — the ACPI companion's first hardware id (fed by
     /// acpi_create_platform_device's `acpi_fwnode_handle(adev)`);
@@ -186,16 +192,39 @@ pub struct PlatformDeviceInit<'a> {
     pub companion: Option<&'a [u8]>,
 }
 
-/// ≙ `platform_device_add()` (platform.c:775-830) MINUS the
-/// resource-insertion loop (resource model — recorded, no in-tree
-/// consumer in this window) — followed by device_register
-/// (platform_device_register, platform.c:955-964: add; on failure
-/// platform_device_put -> put_device).
+/// ≙ one `pdevinfo.res[]` entry as handed to `platform_device_add`:
+/// the `struct resource` subset a `_CRS` conversion produces
+/// (`acpi_create_platform_device`'s copy, acpi_platform.c:178-191);
+/// upstream's `r->name` is NULL until :808-809 fills it with
+/// dev_name, so no name is carried.
+#[derive(Clone, Copy)]
+pub struct PlatResDesc {
+    pub start: u64,
+    pub end: u64,
+    pub flags: u64,
+}
+
+/// ≙ `platform_device_add()` (platform.c:775-830) including the
+/// resource-insertion loop (:806-826 against the LIVE tree) —
+/// followed by device_add (platform_device_register, platform.c:
+/// 955-964: add; on failure platform_device_put -> put_device).
+/// `iomem_root`/`ioport_root` are the tree's two global roots the
+/// type routing (:811-820) sends mem/io entries to.
 pub fn platform_device_register(
     model: &mut DeviceModel,
     tab: &mut KobjectTable,
+    tree: &mut resource::ResourceTree,
+    iomem_root: resource::Rid,
+    ioport_root: resource::Rid,
     init: &PlatformDeviceInit,
 ) -> (Did, i32) {
+    // resource-array capacity ≙ the `kzalloc(struct_size(pdev,
+    // resource, num))` failure leg of platform_device_alloc
+    // (loud -ENOMEM posture, BEFORE device_initialize as the C
+    // alloc precedes it).
+    if init.res.len() > MAX_DEV_RES {
+        return (NONE, ENOMEM);
+    }
     // name composition (:786-812)
     let mut buf = [0u8; kobject::NAME_MAX];
     let nlen = match init.id {
@@ -259,9 +288,82 @@ pub fn platform_device_register(
     if let Some(h) = init.companion {
         model.set_acpi_companion(did, h);
     }
+    // ≙ platform_device_add's resource loop (:806-826): fill the
+    // name (:808-809 — the tree slot's name IS dev_name, the
+    // composed `buf[..nlen]`), route by resource_type (:811-820 —
+    // pdevinfo entries carry no parent), insert into the LIVE tree
+    // (:822). On claim failure upstream dev_errs "failed to claim
+    // resource %d: %pR", releases the already-inserted resources
+    // (:835-841) and skips device_add; the caller's
+    // platform_device_put then releases the device — mirrored here
+    // as the -EBUSY return + put_device (the caller renders the
+    // dev_err from the error).
+    let mut inserted = [resource::NIL; MAX_DEV_RES];
+    let mut nin = 0usize;
+    for (idx, r) in init.res.iter().enumerate() {
+        let root = match resource::resource_type(r.flags) {
+            resource::IORESOURCE_MEM => iomem_root,
+            resource::IORESOURCE_IO => ioport_root,
+            _ => resource::NIL, // :812-816 — BUS & friends get no parent
+        };
+        let mut rid = resource::NIL;
+        if root != resource::NIL {
+            rid = tree.new_resource(
+                r.start,
+                r.end,
+                &buf[..nlen], // r->name = dev_name(dev) (:808-809)
+                r.flags,
+                resource::IORES_DESC_NONE,
+            );
+            if rid == resource::NIL {
+                // slot-pool exhaustion — no C analogue here (the
+                // array is embedded in the pdev); the model's
+                // loud -ENOMEM posture, unwinding like :835-841.
+                release_inserted(tree, &inserted, nin);
+                model.put_device(tab, did);
+                return (did, ENOMEM);
+            }
+            if tree.insert_resource(root, rid) != 0 {
+                tree.free_resource(rid); // the failed entry never linked
+                release_inserted(tree, &inserted, nin); // :836-841 `while (i--)`
+                model.put_device(tab, did); // :959 platform_device_put
+                return (did, EBUSY);
+            }
+            inserted[nin] = rid;
+            nin += 1;
+        }
+        let d = &mut model.devices[did as usize];
+        d.res[idx] = PlatResRec {
+            start: r.start,
+            end: r.end,
+            flags: r.flags,
+            tree_rid: rid,
+        };
+        d.nres = init.res.len() as u8;
+    }
     let err = model.device_add(tab, did);
     if err != 0 {
+        // device_add failure also lands on the :835-841 unwind
+        // (`goto failed`) before the caller's platform_device_put.
+        release_inserted(tree, &inserted, nin);
         model.put_device(tab, did); // platform_device_put's put_device
     }
     (did, err)
+}
+
+/// ≙ the `platform_device_add` `failed:` release walk
+/// (platform.c:836-841: `while (i--) if (r->parent)
+/// release_resource(r)`) — the slot itself then returns to the
+/// pool (the C kfree of the pdev array is the model's
+/// free_resource).
+fn release_inserted(tree: &mut resource::ResourceTree, inserted: &[resource::Rid], nin: usize) {
+    let mut i = nin;
+    while i > 0 {
+        i -= 1;
+        let rid = inserted[i];
+        if rid != resource::NIL {
+            tree.release_resource(rid);
+            tree.free_resource(rid);
+        }
+    }
 }

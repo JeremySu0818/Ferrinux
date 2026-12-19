@@ -1,0 +1,18 @@
+[package]
+name = "drivers-tty"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux tty core + serial core + 8250 family (counterpart of drivers/tty/{tty_io.c,tty_port.c}, drivers/tty/serial/{serial_core.c,serial_port.c} and drivers/tty/serial/8250/{8250_core.c,8250_port.c,8250_platform.c,8250_pnp.c} subsets, pinned v7.3.9; F.11a — serial8250_init, the serial pnp driver probe, uart_add_one_port/uart_configure_port and the real autoconfig port probe producing the golden serial pair)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+base = { package = "drivers-base", path = "../base" }
+pnp = { path = "../pnp" }
+acpi-parse = { path = "../acpi/acpi-parse" }
+kobject = { path = "../../lib/kobject" }
+resource = { path = "../../kernel/resource" }

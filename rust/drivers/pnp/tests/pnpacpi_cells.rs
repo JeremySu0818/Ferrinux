@@ -105,6 +105,13 @@ impl IrqOverridePolicy for Q35Policy {
             None // no mp entry: the override is silently skipped
         }
     }
+    fn register_gsi(&self, gsi: u32) -> Option<u64> {
+        if gsi < 16 {
+            Some(u64::from(gsi)) // 8259-routed identity map (mp_INT)
+        } else {
+            panic!("out-of-model acpi_register_gsi gsi {gsi}: the q35 fixture's _CRS IRQs are ISA-routed only")
+        }
+    }
 }
 
 /// The golden #19 differential cell: the full `pnpacpi_init` add

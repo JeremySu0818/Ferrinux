@@ -1002,19 +1002,95 @@ initialization; sequencing does not follow golden line order.
     scan-handler SUBSYSTEM devices (their objects are consumed,
     not platform-enumerated — the container_subsys/LNXCPU/pci_link
     device bodies), the pdevinfo .res resource ATTACHMENT (device
-    created resource-less; F.10 resource-model obligation),
+    created resource-less; F.10 resource-model obligation —
+    RESOLVED by F.10c below),
     physical-node attach (PCI/processor companions), EC opregion
     registration, device_init_wakeup (pure PM state), the PM1
     event-enable REGISTER WRITE of acpi_enable_event (lands with
     the events/SCI runtime), _DEP deferred-probe machinery, the
     video bus device, button remove/init sysfs legs, the input
-    core's handlers/multiprotocol legs. STILL OPEN in F.10: SCI/
+    core's handlers/multiprotocol legs.
+- **F.10c — `_CRS` → `struct resource` conversion + platform-device
+    resource attachment + tree claims (golden L259 re-earned from
+    the real tree) — LANDED 2026-12-19** (this commit; the F.10
+    resource-model obligation closing F.10b's recorded pdevinfo
+    .res delta): acpi-parse resources.rs gains the generic-device
+    converter `acpi_dev_resources` (≙ `__acpi_dev_get_resources` +
+    the acpi_dev_process_resource table: memory/io/address_space/
+    interrupt legs, wire layouts pinned to drivers/acpi/acpica/
+    amlresrc.h + aclocal.h:1126-1137 and the LIVE fixture dumps —
+    small-IO bounds from `min + address_length - 1`
+    (acpi_dev_get_ioresource), address-space flags incl. the
+    producer bit0→IORESOURCE_WINDOW + translation-offset legs,
+    granularity==0xfff⇒DECODE_10, caching==3⇒PREFETCH,
+    write_protect⇒IORESOURCE_MEM_WRITEABLE, sparse bit5,
+    IRQ-per-mask-bit through the policy's NEW `register_gsi` leg
+    (x86 IO-APIC identity for ISA gsids; ≥16 fail-loud) with the
+    valid_IRQ/irqresource_disabled COUNTED leg, DISABLED mem/io/
+    address drops vs DISABLED-IRQ keep, and the fixture-absent
+    descriptor shapes (0x81-0x85/0x89/0x8B/0x8C+) FAIL-LOUD —
+    notably the LARGE 0x82 is GenericRegister, NOT an EndTag: the
+    frozen walk_pnp_crs 0x82-EndTag convention is deliberately NOT
+    reproduced, devres tests pin it); `adjust_resources`
+    (acpi_platform_adjust_resources crossing-union); the resource
+    crate gains the PnP IRQ/mem/io subtype constants; base crate
+    `platform_device_add`'s REAL resource loop (name=dev_name fill,
+    iomem/ioport root routing by resource_type, `insert_resource`
+    against the LIVE tree with the conf1 ABSORPTION, the
+    :835-841 unwind + -EBUSY, MAX_DEV_RES≙kzalloc -ENOMEM),
+    DeviceRec .nres/.res stores with tree links (BUS/IRQ entries
+    counted, never inserted); payload mb42f: the enum loop converts
+    each DEVICE-type object's _CRS through the real chain (nwarn/
+    adjust-merge/capacity sentinels) and registers with resources,
+    leg 1 (acpi_scan_claim_resources) runs the SAME converter +
+    the real `__request_region` against the LIVE iomem root with
+    the scan.c:2743 BUSY-clear (the golden "acpi PNP0C01:00:
+    Reserved [mem 0xb0000000-0xbfffffff]" line now prints from a
+    genuine claim; the ad-hoc busy-seed model is DELETED), and a
+    full tree endstate gate (ioport/iomem censuses, nesting,
+    names, flags, conf1 absorption, events()==0; window bounds
+    derived from the LIVE e820 RAM totals). Host cells:
+    acpi-parse/tests/resources_devres.rs (4: per-mib expected
+    tables for all 5 resource-bearing namespace devices decoded
+    INDEPENDENTLY of the converter, adjust-noop, out-of-model
+    shapes, disabled-IRQ leg) + drivers-base/tests/
+    platform_res_tests.rs (4: fixture endstate incl. absorption +
+    DeviceRec stores, -EBUSY rollback, resource-less unchanged,
+    capacity ENOMEM). RECORDED UNMODELED: the e820 System-RAM/ACPI
+    tree inserts and ioapic_insert_resources (a CLAIM-COLLISION
+    sentinel guards DRAC vs the IOAPIC windows; the DRAC success
+    holds either way — the ECAM/e820 device region is non-busy and
+    MMCONFIG insertion is late_initcall), the "%pR expanded due to
+    overlap" dev_info renderer (merge>0 sentinel), the
+    "failed to claim resource %d" dev_err renderer (no fixture
+    leg), IO-claims ≥ 0x100, and the fixture-absent descriptor
+    decoders. STILL OPEN in F.10: SCI/
     PM1 event RUNTIME (acpi_ev_* dispatch, GPEs), tables lifecycle,
     processor, acpi glue (acpi_bus_type/LNXSYSTM:00), the input
     core's serio consumers (F.11 keyboard/mouse pair).
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.
+  - **F.11a LANDED 2026-12-19** (matrix f11a1 **20/20**; evidence
+    `docs/evidence/f11a-serial-8250-20261219/`): the full
+    level-6 chain is FUNCTIONAL — tty_class/pnp bus initcall cells,
+    pnp base-device registry, driver match/attach, serial_pnp_probe
+    + LIVE autoconfig over real ports, 8250 registration, resource
+    claims, ttyS0 device, silent isa slots, banner+report events;
+    endstate gates in-payload + 6 host cells. Design corrections
+    applied (configure-time MCR 0; QEMU offset-4 alias; pnp devices
+    parentless).
+    RECORDED UNMODELED (F.11a, per design §6): serial_base bus
+    objects + runtime PM, tty cdev/devtmpfs + all ldisc/open/read/
+    write runtime paths, univ8250_console lifecycle (the early
+    "console [ttyS0] enabled" line stays the F.2-era producer —
+    F.11b re-earns it from the console-driver chain), autoconfig_-
+    8250 deep scratch legs, autoconfig_irq (provably unreachable),
+    rsa probe_regs leg, uart_config rows past RSA, 8250 PCI/LPSS/
+    MID/EXAR/MOXA/PERICOM sub-drivers (silent module inits; fixture
+    has no matching hardware), pnp root objects, suspend/resume/
+    remove. OPEN next: F.11b console-driver lifecycle + the i8042
+    serio pair (keyboard/mouse announces).
 - **F.12 — block + net cores** (rust/block, rust/net): gendisk/elevator
   objects; socket/AF_INET/AF_UNIX; the hash-table windows re-earned
   from REAL table allocations; sunrpc/NFS objects.

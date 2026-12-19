@@ -15,3 +15,6 @@ acpi-parse = { path = "../acpi-parse" }
 base = { package = "drivers-base", path = "../../base" }
 input = { path = "../../input" }
 kobject = { path = "../../../lib/kobject" }
+
+[dev-dependencies]
+resource = { path = "../../../kernel/resource" }

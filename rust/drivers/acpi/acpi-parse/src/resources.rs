@@ -20,7 +20,14 @@
 //! Address-space `type` byte (QEMU AmlResourceType / spec):
 //! 0 = Memory, 1 = IO (legacy word/dword space), 2 = Bus.
 
-use super::{le16, le32, AcpiErr, AcpiResult};
+use super::{le16, le32, le64, AcpiErr, AcpiResult};
+use resource::{
+    IORESOURCE_BUS, IORESOURCE_DISABLED, IORESOURCE_IO, IORESOURCE_IO_16BIT_ADDR,
+    IORESOURCE_IO_SPARSE, IORESOURCE_IRQ, IORESOURCE_IRQ_HIGHEDGE, IORESOURCE_IRQ_HIGHLEVEL,
+    IORESOURCE_IRQ_LOWEDGE, IORESOURCE_IRQ_LOWLEVEL, IORESOURCE_IRQ_SHAREABLE,
+    IORESOURCE_IRQ_WAKECAPABLE, IORESOURCE_MEM, IORESOURCE_MEM_WRITEABLE, IORESOURCE_PREFETCH,
+    IORESOURCE_TYPE_BITS, IORESOURCE_UNSET, IORESOURCE_WINDOW,
+};
 
 /// Address-space type (QEMU aml_as_desc_header first byte / spec
 /// ResourceType field: 0 Memory 1 IO 2 Bus).
@@ -519,6 +526,14 @@ pub trait IrqOverridePolicy {
     /// error legs (no ioapic / pin / mp_INT entry → override
     /// silently skipped).
     fn override_irq(&self, gsi: u32) -> Option<(bool, bool)>;
+    /// `acpi_register_gsi(&dev, gsi, triggering, polarity)`
+    /// (resource.c:792 acpi_dev_get_irqresource): `Some(irq)` the
+    /// mapped irq, `None` = the < 0 error legs (the
+    /// irqresource_disabled path). The model is the legacy
+    /// identity map the IO-APIC pin programming gives for the
+    /// 8259-routed gsids; gsids outside the implemented pin model
+    /// are out-of-model (the consumers fail loud).
+    fn register_gsi(&self, gsi: u32) -> Option<u64>;
 }
 
 /// `valid_IRQ` (resource.c, the IO-APIC-model leg; the
@@ -849,4 +864,525 @@ pub fn walk_pnp_crs(data: &[u8], policy: &dyn IrqOverridePolicy) -> AcpiResult<P
             i += 3 + dlen;
         }
     }
+}
+
+// =========================================================================
+// F.10c: `acpi_dev_get_resources()` — the generic-device `_CRS` →
+// `struct resource` conversion (drivers/acpi/resource.c:910-977
+// acpi_dev_process_resource/__acpi_dev_get_resources + the
+// converters acpi_dev_resource_memory :107-139,
+// acpi_dev_resource_io :166-201, acpi_dev_resource_address_space
+// /acpi_decode_space :184-330, acpi_dev_resource_interrupt
+// :828-870 with acpi_dev_get_irqresource :761-807). Wire layouts
+// are pinned to drivers/acpi/acpica/amlresrc.h and the LIVE
+// fixtures — the same byte shapes walk_pnp_crs above verified.
+// Descriptor kinds that convert upstream but never occur in this
+// fixture family (Memory24 0x81, GenericRegister 0x82,
+// WordBusNumber 0x83, Vendor 0x84, Memory32 0x85, ExtInterrupt
+// 0x89, ExtAddressSpace 0x8B, GPIO 0x8C, …) FAIL LOUD — the
+// upstream legs exist but the byte decoding is unverified here.
+// (Wire codes per drivers/acpi/acpica/aclocal.h:1126-1137.)
+//
+// Consumer differences vs walk_pnp_crs (the pnpacpi consumer):
+//  - the IO legs build `min + address_length - 1`
+//    (acpi_dev_get_ioresource), not the [min, max] fields;
+//  - address-space entries carry the full flag set (wire
+//    Consumer/Producer bit 0: 0 ⇒ ACPI_PRODUCER ⇒ translation
+//    offset added to min/max + IORESOURCE_WINDOW; _MTR caching
+//    ==ACPI_PREFETCHABLE_MEMORY(3) ⇒ PREFETCH; granularity 0xfff
+//    ⇒ 10-bit decode else IORESOURCE_IO_16BIT_ADDR; io
+//    translation_type bit 5 set ⇒ IORESOURCE_IO_SPARSE; memory
+//    write_protect bit 0 ==ACPI_READ_WRITE_MEMORY(1) ⇒
+//    IORESOURCE_MEM_WRITEABLE), and BusNumber entries ARE
+//    produced (they count in pdev->resource[];
+//    platform_device_add just never inserts them);
+//  - IORESOURCE_DISABLED memory/io/address results are NOT
+//    counted (acpi_dev_resource_* return false); IRQ results ARE
+//    (acpi_dev_resource_interrupt returns true for the valid
+//    index regardless, so irqresource_disabled entries count);
+//  - IRQ legs run acpi_register_gsi through the policy's
+//    register_gsi leg (None ≙ the < 0 error leg ⇒
+//    irqresource_disabled);
+//  - unconvertible descriptors fall through AE_OK upstream
+//    (they produce no entry); here the fixture-known shapes
+//    convert, DMA/dependent-range markers skip silently and the
+//    fixture-absent shapes error as stated above.
+// =========================================================================
+
+// drivers/acpi/acpica/amlresrc.h + include/acpi/acrestyp.h values.
+const ACPI_EDGE_SENSITIVE: u8 = 1; // acrestyp.h:59 (LEVEL = 0)
+const ACPI_ACTIVE_LOW: u8 = 1; // acrestyp.h:64 (HIGH = 0)
+const ACPI_SHARED: u8 = 1; // acrestyp.h:70 (EXCLUSIVE = 0)
+const ACPI_WAKE_CAPABLE: u8 = 1; // acrestyp.h:75
+const ACPI_DECODE_16: u8 = 1; // acrestyp.h:50 (DECODE_10 = 0)
+const ACPI_SPARSE_TRANSLATION: u8 = 1; // acrestyp.h:44
+const ACPI_READ_WRITE_MEMORY: u8 = 1; // acrestyp.h:23
+const ACPI_PREFETCHABLE_MEMORY: u8 = 3; // acrestyp.h:28
+const ACPI_PRODUCER: u8 = 0; // acrestyp.h:114 (wire Consumer/Producer bit: 0 = producer)
+
+/// `struct resource` subset (start/end/flags) — list entries are
+/// exactly what `acpi_create_platform_device` copies into
+/// `pdevinfo.res` (acpi_platform.c:178-191); upstream's `name` is
+/// NULL (resource_list_create_entry(NULL, 0), resource.c:891-906)
+/// and platform_device_add fills it with dev_name (platform.c:
+/// 809-810), so no name field is carried here.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DevRes {
+    pub start: u64,
+    pub end: u64,
+    pub flags: u64,
+}
+
+const DEV_RES_BLANK: DevRes = DevRes {
+    start: 0,
+    end: 0,
+    flags: 0,
+};
+
+/// The list + the override warnings (fixed capacity, fail-loud
+/// overflow — the PnpCrsList posture).
+pub struct DevResList {
+    pub res: [DevRes; 16],
+    pub nres: usize,
+    pub warns: [IrqWarn; 8],
+    pub nwarn: usize,
+}
+
+impl DevResList {
+    pub const fn new() -> Self {
+        DevResList {
+            res: [DEV_RES_BLANK; 16],
+            nres: 0,
+            warns: [IrqWarn {
+                gsi: 0,
+                level: false,
+                low: false,
+                trig_mark: false,
+                pol_mark: false,
+            }; 8],
+            nwarn: 0,
+        }
+    }
+    fn push_res(&mut self, r: DevRes) -> AcpiResult<()> {
+        if self.nres == self.res.len() {
+            return Err(AcpiErr::DevIdsLimit); // capacity — explicit
+        }
+        self.res[self.nres] = r;
+        self.nres += 1;
+        Ok(())
+    }
+    fn push_warn(&mut self, w: IrqWarn) -> AcpiResult<()> {
+        if self.nwarn == self.warns.len() {
+            return Err(AcpiErr::DevIdsLimit);
+        }
+        self.warns[self.nwarn] = w;
+        self.nwarn += 1;
+        Ok(())
+    }
+    pub fn iter(&self) -> core::slice::Iter<'_, DevRes> {
+        self.res[..self.nres].iter()
+    }
+}
+
+impl Default for DevResList {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// `resource_type()` (ioport.h) for the flag bits this consumer
+/// routes on.
+#[inline]
+pub const fn resource_type(flags: u64) -> u64 {
+    flags & IORESOURCE_TYPE_BITS
+}
+
+/// `acpi_dev_resource_len_valid()` (resource.c:52-70): the `io`
+/// argument only selects the pr_debug text — the condition is
+/// identical.
+fn res_len_valid(start: u64, end: u64, len: u64) -> bool {
+    let reslen = end.wrapping_sub(start).wrapping_add(1);
+    len != 0 && reslen != 0 && start <= end
+}
+
+/// `acpi_dev_memresource_flags()` (resource.c:73-83).
+fn memresource_flags(start: u64, end: u64, len: u64, write_protect: u8) -> u64 {
+    let mut flags = IORESOURCE_MEM;
+    if !res_len_valid(start, end, len) {
+        flags |= IORESOURCE_DISABLED | IORESOURCE_UNSET;
+    }
+    if write_protect == ACPI_READ_WRITE_MEMORY {
+        flags |= IORESOURCE_MEM_WRITEABLE;
+    }
+    flags
+}
+
+/// `acpi_dev_ioresource_flags()` (resource.c:141-156) with the
+/// x86 `acpi_iospace_resource_valid` (`res->end < 0x10003`,
+/// resource.c:24-28).
+fn ioresource_flags(start: u64, end: u64, len: u64, io_decode: u8, translation_type: u8) -> u64 {
+    let mut flags = IORESOURCE_IO;
+    if !res_len_valid(start, end, len) {
+        flags |= IORESOURCE_DISABLED | IORESOURCE_UNSET;
+    }
+    if end >= 0x10003 {
+        flags |= IORESOURCE_DISABLED | IORESOURCE_UNSET;
+    }
+    if io_decode == ACPI_DECODE_16 {
+        flags |= IORESOURCE_IO_16BIT_ADDR;
+    }
+    if translation_type == ACPI_SPARSE_TRANSLATION {
+        flags |= IORESOURCE_IO_SPARSE;
+    }
+    flags
+}
+
+/// `acpi_dev_irq_flags()` (resource.c:342-360).
+fn dev_irq_flags(triggering: u8, polarity: u8, shareable: u8, wake_capable: u8) -> u64 {
+    let mut flags = if triggering == 0 {
+        // ACPI_LEVEL_SENSITIVE
+        if polarity == ACPI_ACTIVE_LOW {
+            IORESOURCE_IRQ_LOWLEVEL
+        } else {
+            IORESOURCE_IRQ_HIGHLEVEL
+        }
+    } else if polarity == ACPI_ACTIVE_LOW {
+        IORESOURCE_IRQ_LOWEDGE
+    } else {
+        IORESOURCE_IRQ_HIGHEDGE
+    };
+    if shareable == ACPI_SHARED {
+        flags |= IORESOURCE_IRQ_SHAREABLE;
+    }
+    if wake_capable == ACPI_WAKE_CAPABLE {
+        flags |= IORESOURCE_IRQ_WAKECAPABLE;
+    }
+    flags | IORESOURCE_IRQ
+}
+
+/// `irqresource_disabled()` (ioport.h:455-460) — note the `|=`:
+/// on the register-failure leg the irq flags set earlier STAY.
+fn irq_disabled(start: u64, prev_flags: u64) -> DevRes {
+    DevRes {
+        start,
+        end: start,
+        flags: prev_flags | IORESOURCE_IRQ | IORESOURCE_DISABLED | IORESOURCE_UNSET,
+    }
+}
+
+/// `acpi_dev_get_irqresource()` (resource.c:761-807) for the
+/// legacy IRQ()/IRQNoFlags() descriptors (`check_override = true`
+/// per acpi_dev_resource_interrupt:845-850).
+fn get_irqresource(
+    out: &mut DevResList,
+    policy: &dyn IrqOverridePolicy,
+    gsi: u32,
+    mut triggering: u8,
+    mut polarity: u8,
+    shareable: u8,
+    wake_capable: u8,
+) -> AcpiResult<()> {
+    if !valid_irq(gsi) {
+        return out.push_res(irq_disabled(u64::from(gsi), 0));
+    }
+    if dev_irq_override(gsi, triggering, polarity, shareable, policy) {
+        if let Some((level, low)) = policy.override_irq(gsi) {
+            let ntrig: u8 = if level { 0 } else { 1 };
+            let npol: u8 = if low { 1 } else { 0 };
+            if triggering != ntrig || polarity != npol {
+                out.push_warn(IrqWarn {
+                    gsi,
+                    level,
+                    low,
+                    trig_mark: ntrig != triggering,
+                    pol_mark: npol != polarity,
+                })?;
+                triggering = ntrig;
+                polarity = npol;
+            }
+        }
+    }
+    let flags = dev_irq_flags(triggering, polarity, shareable, wake_capable);
+    match policy.register_gsi(gsi) {
+        Some(irq) => out.push_res(DevRes {
+            start: irq,
+            end: irq,
+            flags,
+        }),
+        None => out.push_res(irq_disabled(u64::from(gsi), flags)), // acpi_register_gsi < 0
+    }
+}
+
+/// The `_CRS` buffer → `struct resource` list
+/// (≙ `__acpi_dev_get_resources(adev, list, NULL, NULL,
+/// METHOD_NAME__CRS)` with the acpi_dev_process_resource
+/// conversion table; the caller supplies the buffer only when the
+/// device HAS the method — !acpi_has_method ⇒ count 0,
+/// resource.c:957).
+pub fn acpi_dev_resources(data: &[u8], policy: &dyn IrqOverridePolicy) -> AcpiResult<DevResList> {
+    let mut out = DevResList::new();
+    let mut i = 0usize;
+    loop {
+        if i >= data.len() {
+            return Err(AcpiErr::AmlTruncated); // no EndTag
+        }
+        let b0 = data[i];
+        if b0 & 0x80 == 0 {
+            let small_type = b0 >> 3;
+            let dlen = (b0 & 7) as usize;
+            if i + 1 + dlen > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            if small_type == 0x0F {
+                if i + 1 + dlen != data.len() {
+                    return Err(AcpiErr::AmlPackageLimit);
+                }
+                return Ok(out);
+            }
+            match small_type {
+                0x04 | 0x05 => {
+                    // IRQ (mask16 [+flags byte when dlen >= 3]) /
+                    // IRQNoFlags — the rsirq.c bit legs (triggering
+                    // 0, polarity 3, sharing 4, wake 5) and the
+                    // ACPICA no-flags defaults (EDGE/HIGH/
+                    // EXCLUSIVE/WAKE = 1,0,0,0, rsirq.c:20-64).
+                    if dlen < 2 {
+                        return Err(AcpiErr::AmlTruncated);
+                    }
+                    let (trig, pol, share, wake) = if dlen >= 3 {
+                        let fl = data[i + 3];
+                        (fl & 1, (fl >> 3) & 1, (fl >> 4) & 1, (fl >> 5) & 1)
+                    } else {
+                        (ACPI_EDGE_SENSITIVE, 0u8, 0u8, 0u8)
+                    };
+                    let mask = le16(data, i + 1)? as u32;
+                    for bit in 0..16u32 {
+                        if mask & (1u32 << bit) == 0 {
+                            continue;
+                        }
+                        get_irqresource(&mut out, policy, bit, trig, pol, share, wake)?;
+                    }
+                }
+                0x08 => {
+                    // Small IO (aml_resource_io): flags@1 (bit 0 =
+                    // decode: 1 = ACPI_DECODE_16), min16@2,
+                    // max16@4 (unused — the LENGTH drives the
+                    // bounds), alignment@6, address_length8@7
+                    // (acpi_dev_get_ioresource:158-163,
+                    // amlresrc.h:145-151).
+                    if dlen < 7 {
+                        return Err(AcpiErr::AmlTruncated);
+                    }
+                    let io_decode = data[i + 1] & 1;
+                    let min = u64::from(le16(data, i + 2)?);
+                    let len = u64::from(data[i + 7]);
+                    let end = min.wrapping_add(len).wrapping_sub(1);
+                    out.push_res(DevRes {
+                        start: min,
+                        end,
+                        flags: ioresource_flags(min, end, len, io_decode, 0),
+                    })?;
+                }
+                0x0A => {
+                    // FixedIO (aml_resource_fixed_io: address16@1,
+                    // address_length8@3; acpi_dev_resource_io uses
+                    // ACPI_DECODE_10 for this leg, resource.c:
+                    // 190-195).
+                    if dlen < 3 {
+                        return Err(AcpiErr::AmlTruncated);
+                    }
+                    let addr = u64::from(le16(data, i + 1)?);
+                    let len = u64::from(data[i + 3]);
+                    let end = addr.wrapping_add(len).wrapping_sub(1);
+                    out.push_res(DevRes {
+                        start: addr,
+                        end,
+                        flags: ioresource_flags(addr, end, len, 0, 0),
+                    })?;
+                }
+                // 0x01/0x02/0x03 dependent-range markers and 0x09
+                // FixedDMA produce no entries upstream (the
+                // conversion table has no arm — the walk simply
+                // continues); DMA small (0x04-vs-0x05 handled
+                // above is IRQ per the pinned wire codes) likewise.
+                _ => {}
+            }
+            i += 1 + dlen;
+        } else {
+            if i + 3 > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            let dlen = le16(data, i + 1)? as usize;
+            if i + 3 + dlen > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            match b0 {
+                0x86 => {
+                    // FixedMemory32 (aml_resource_fixed_memory32):
+                    // flags@3 (bit 0 write_protect), address32@4,
+                    // address_length32@8.
+                    if dlen < 9 {
+                        return Err(AcpiErr::AmlTruncated);
+                    }
+                    let wp = data[i + 3] & 1;
+                    let base = u64::from(le32(data, i + 4)?);
+                    let len = u64::from(le32(data, i + 8)?);
+                    let end = base.wrapping_add(len).wrapping_sub(1);
+                    let flags = memresource_flags(base, end, len, wp);
+                    if flags & IORESOURCE_DISABLED == 0 {
+                        out.push_res(DevRes {
+                            start: base,
+                            end,
+                            flags,
+                        })?;
+                    }
+                }
+                0x87 | 0x88 | 0x8A => {
+                    // DWord/Word/QWord Address Space
+                    // (aml_resource_address + w-wide fields):
+                    // resource_type@3, flags@4 (bit 0: 0 =
+                    // PRODUCER per acrestyp.h:114 + rsaddr.c:185),
+                    // specific_flags@5, then granularity/min/max/
+                    // translation/length each w bytes from @6.
+                    let w = if b0 == 0x88 {
+                        2usize
+                    } else if b0 == 0x87 {
+                        4
+                    } else {
+                        8
+                    };
+                    if dlen < 5 * w + 3 {
+                        return Err(AcpiErr::AmlTruncated);
+                    }
+                    let rd = |off: usize| -> AcpiResult<u64> {
+                        Ok(match w {
+                            2 => u64::from(le16(data, off)?),
+                            4 => u64::from(le32(data, off)?),
+                            _ => le64(data, off)?,
+                        })
+                    };
+                    let rtype = data[i + 3];
+                    let producer = data[i + 4] & 1 == ACPI_PRODUCER;
+                    let spec = data[i + 5];
+                    let gran = rd(i + 6)?;
+                    let min0 = rd(i + 6 + w)?;
+                    let max0 = rd(i + 6 + 2 * w)?;
+                    let trans = rd(i + 6 + 3 * w)?;
+                    let len = rd(i + 6 + 4 * w)?;
+                    // acpi_decode_space:193-263: producers add the
+                    // translation offset; consumers ignore it (the
+                    // pr_debug leg).
+                    let offset = if producer { trans } else { 0 };
+                    let start = min0.wrapping_add(offset);
+                    let end = max0.wrapping_add(offset);
+                    let mut flags = match rtype {
+                        0 => {
+                            // ACPI_MEMORY_RANGE: memresource flags
+                            // + PREFETCH on caching == 3
+                            // (acpi_decode_space:246-252).
+                            let mut f = memresource_flags(start, end, len, spec & 1);
+                            if (spec >> 1) & 3 == ACPI_PREFETCHABLE_MEMORY {
+                                f |= IORESOURCE_PREFETCH;
+                            }
+                            f
+                        }
+                        1 => {
+                            // ACPI_IO_RANGE: ioresource flags with
+                            // the granularity-derived decode and
+                            // the translation_type bit-5 sparse
+                            // leg (acpi_decode_space:253-258,
+                            // rsaddr.c:243-254).
+                            let iodec = if gran == 0xfff { 0 } else { ACPI_DECODE_16 };
+                            let tt = (spec >> 5) & 1;
+                            ioresource_flags(start, end, len, iodec, tt)
+                        }
+                        2 => IORESOURCE_BUS, // ACPI_BUS_NUMBER_RANGE :259-261
+                        _ => 0,              // default: false — no entry
+                    };
+                    if rtype > 2 {
+                        i += 3 + dlen;
+                        continue;
+                    }
+                    if producer {
+                        flags |= IORESOURCE_WINDOW; // :263-264
+                    }
+                    if flags & IORESOURCE_DISABLED == 0 {
+                        out.push_res(DevRes { start, end, flags })?;
+                    }
+                }
+                // The EndTag is the SMALL 0x0F form only — the ACPICA
+                // walk terminates on ACPI_RESOURCE_NAME_END_TAG 0x78
+                // (aclocal.h:1120); a LARGE 0x82 is GenericRegister
+                // (aclocal.h:1127), which the upstream conversion
+                // table does not list (no entry produced; the walk
+                // would CONTINUE). Absent from the fixture family
+                // entirely -> fail loud rather than mis-decode.
+                // Everything else that converts upstream (Memory24
+                // 0x81, GenericRegister 0x82, WordBusNumber 0x83,
+                // Vendor 0x84, Memory32 0x85, ExtInterrupt 0x89,
+                // ExtAddressSpace 0x8B, GPIO & friends 0x8C+; codes
+                // per aclocal.h:1126-1137): the fixture family NEVER
+                // contains them — fail loud rather than mis-decode
+                // unverified bytes.
+                _ => return Err(AcpiErr::AmlBadOpcode(b0 as u16)),
+            }
+            i += 3 + dlen;
+        }
+    }
+}
+
+/// `acpi_platform_adjust_resources` (acpi_platform.c:74-110):
+/// CROSSING same-type io/mem overlaps would make the tree
+/// insertion fail down the road, so upstream unions them into one
+/// entry and ELIMINATES the earlier one (`dev_info("%pR expanded
+/// due to overlap")` — the containment and type-mismatch legs
+/// keep both entries). Operates in place on the first `*count`
+/// entries; returns the number of merges performed (0 on the whole
+/// fixture family — the caller sentinels on more, the dev_info
+/// renderer being unmodeled).
+pub fn adjust_resources(res: &mut [DevRes], count: &mut usize) -> usize {
+    let res_type = |r: &DevRes| resource_type(r.flags);
+    // resource_overlaps (ioport.h: resource.c callers): inclusive
+    // interval overlap; IORESOURCE_UNSET entries never reach here
+    // (the DISABLED legs above already dropped them).
+    let overlaps = |a: &DevRes, b: &DevRes| a.start <= b.end && b.start <= a.end;
+    // __resource_contains_unbound (ioport.h:316-323): same type +
+    // full containment.
+    let contains =
+        |a: &DevRes, b: &DevRes| res_type(a) == res_type(b) && a.start <= b.start && a.end >= b.end;
+    let mut out: [DevRes; 16] = [DEV_RES_BLANK; 16];
+    let mut n = 0usize;
+    let mut merged = 0usize;
+    for &entry in res.iter().take(*count) {
+        let mut cur = entry;
+        let mut j = 0usize;
+        while j < n {
+            let r = out[j];
+            if contains(&r, &cur)
+                || contains(&cur, &r)
+                || res_type(&r) != res_type(&cur)
+                || !overlaps(&r, &cur)
+            {
+                j += 1;
+                continue;
+            }
+            // resource_union(new, r, new) (ioport.h:349-357):
+            // bounds only (flags NOT merged).
+            cur = DevRes {
+                start: cur.start.min(r.start),
+                end: cur.end.max(r.end),
+                flags: cur.flags,
+            };
+            out.copy_within(j + 1..n, j);
+            n -= 1;
+            merged += 1;
+        }
+        out[n] = cur;
+        n += 1;
+    }
+    for (dst, src) in res.iter_mut().zip(out.iter()) {
+        *dst = *src;
+    }
+    *count = n;
+    merged
 }

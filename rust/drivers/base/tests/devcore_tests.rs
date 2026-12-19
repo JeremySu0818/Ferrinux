@@ -100,6 +100,10 @@ struct World {
     tab: KobjectTable,
     reg: BaseRegistry,
     model: DeviceModel,
+    /// The live resource tree (the payload's ioport/iomem roots are
+    /// created in its own boot window; these cells never insert, so
+    /// the roots stay NIL).
+    tree: resource::ResourceTree,
 }
 
 impl World {
@@ -108,6 +112,7 @@ impl World {
             tab: KobjectTable::NEW,
             reg: BaseRegistry::NEW,
             model: DeviceModel::NEW,
+            tree: resource::ResourceTree::NEW,
         });
         DeviceModel::wire_owner(&mut w.tab, &mut w.model);
         assert_eq!(drivers_base::devices_init(&mut w.tab, &mut w.reg), 0);
@@ -319,8 +324,16 @@ fn f8b_platform_bus_init_and_devices() {
         id: None,
         parent: NONE, // defaults to platform_bus
         companion: None,
+        res: &[],
     };
-    let (did, err) = platform_device_register(&mut w.model, &mut w.tab, &pinit);
+    let (did, err) = platform_device_register(
+        &mut w.model,
+        &mut w.tab,
+        &mut w.tree,
+        resource::NIL,
+        resource::NIL,
+        &pinit,
+    );
     assert_eq!(err, 0);
     let dk = w.model.dev_kobj(did);
     assert_eq!(w.tab.name(dk), b"testled");
@@ -352,8 +365,16 @@ fn f8b_platform_match_and_bind() {
         id: Some(3),
         parent: NONE,
         companion: None,
+        res: &[],
     };
-    let (did, err) = platform_device_register(&mut w.model, &mut w.tab, &pinit);
+    let (did, err) = platform_device_register(
+        &mut w.model,
+        &mut w.tab,
+        &mut w.tree,
+        resource::NIL,
+        resource::NIL,
+        &pinit,
+    );
     assert_eq!(err, 0);
     assert_eq!(w.tab.name(w.model.dev_kobj(did)), b"testled.3");
     assert_eq!(probes(), 0); // no drivers yet
@@ -426,8 +447,16 @@ fn f10b_platform_match_acpi_companion_leg() {
         id: None,
         parent: NONE,
         companion: Some(b"LNXPWRBN"),
+        res: &[],
     };
-    let (did, err) = platform_device_register(&mut w.model, &mut w.tab, &pinit);
+    let (did, err) = platform_device_register(
+        &mut w.model,
+        &mut w.tab,
+        &mut w.tree,
+        resource::NIL,
+        resource::NIL,
+        &pinit,
+    );
     assert_eq!(err, 0);
     assert_eq!(w.tab.name(w.model.dev_kobj(did)), b"LNXPWRBN:00");
     let d = w.model.dev(did).unwrap();
@@ -467,8 +496,16 @@ fn f10b_platform_match_acpi_companion_leg() {
         id: None,
         parent: NONE,
         companion: None,
+        res: &[],
     };
-    let (did2, err) = platform_device_register(&mut w.model, &mut w.tab, &p2);
+    let (did2, err) = platform_device_register(
+        &mut w.model,
+        &mut w.tab,
+        &mut w.tree,
+        resource::NIL,
+        resource::NIL,
+        &p2,
+    );
     assert_eq!(err, 0);
     assert_eq!(w.model.dev(did2).unwrap().acpi_hid_len, 0);
     let namehit = make_drv_acpi(b"plain", &PLATFORM_BUS_TYPE, &[], &[b"LNXSLPBN"]);
@@ -493,8 +530,16 @@ fn f8b_platform_driver_before_device() {
         id: None,
         parent: NONE,
         companion: None,
+        res: &[],
     };
-    let (did, err) = platform_device_register(&mut w.model, &mut w.tab, &pinit);
+    let (did, err) = platform_device_register(
+        &mut w.model,
+        &mut w.tab,
+        &mut w.tree,
+        resource::NIL,
+        resource::NIL,
+        &pinit,
+    );
     assert_eq!(err, 0);
     // device_add -> bus_probe_device -> __device_attach -> bound.
     assert_eq!(probes(), 1);
@@ -562,8 +607,16 @@ fn f8b_driver_override_leg() {
         id: None,
         parent: NONE,
         companion: None,
+        res: &[],
     };
-    let (did, _) = platform_device_register(&mut w.model, &mut w.tab, &pinit);
+    let (did, _) = platform_device_register(
+        &mut w.model,
+        &mut w.tab,
+        &mut w.tree,
+        resource::NIL,
+        resource::NIL,
+        &pinit,
+    );
     assert_eq!(w.model.dev(did).unwrap().driver, NONE);
     w.model.device_set_driver_override(did, b"special");
     // Re-walk via device_driver_attach is the sysfs-bind era; the
@@ -864,11 +917,15 @@ fn f8b_device_release_via_put_removes_everything() {
     let (did, _) = platform_device_register(
         &mut w.model,
         &mut w.tab,
+        &mut w.tree,
+        resource::NIL,
+        resource::NIL,
         &PlatformDeviceInit {
             pname: b"rmtest",
             id: None,
             parent: NONE,
             companion: None,
+            res: &[],
         },
     );
     assert_eq!(w.model.dev(did).unwrap().driver, vid); // bound

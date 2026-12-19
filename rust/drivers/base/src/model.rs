@@ -135,6 +135,36 @@ pub type ProbeFn = fn(&mut DeviceModel, &mut KobjectTable, Did) -> i32;
 /// ≙ `void (*remove)(struct device *)` / bus->remove half.
 pub type RemoveFn = fn(&mut DeviceModel, &mut KobjectTable, Did);
 
+/// Model cap for `pdev->num_resources` — the largest fixture
+/// consumer is the PNP0A08 host bridge at 8 entries (Bus + IO
+/// windows + MEM windows). Larger arrays take the
+/// `platform_device_alloc`-style -ENOMEM leg in
+/// `platform_device_register` (the C `kzalloc(struct_size(pdev,
+/// resource, num))` failure posture).
+pub const MAX_DEV_RES: usize = 8;
+
+/// ≙ one `struct resource` in `pdev->resource[]` as retained by
+/// the platform layer: start/end/flags are the copied entry
+/// (acpi_platform.c:178-191), `tree_rid` the live tree slot once
+/// `insert_resource` linked it (platform.c:822) — NIL ≙
+/// `r->parent == NULL` (the :812-820 routing legs never insert
+/// non-mem/io types; the tree slot carries the dev_name filled at
+/// :808-809, so no name is duplicated here).
+#[derive(Clone, Copy)]
+pub struct PlatResRec {
+    pub start: u64,
+    pub end: u64,
+    pub flags: u64,
+    pub tree_rid: resource::Rid,
+}
+
+const BLANK_PRES: PlatResRec = PlatResRec {
+    start: 0,
+    end: 0,
+    flags: 0,
+    tree_rid: resource::NIL,
+};
+
 /// One device (≙ `struct device` + its `struct device_private`;
 /// the kref lives on the kobject slot).
 #[derive(Clone, Copy)]
@@ -197,6 +227,13 @@ pub struct DeviceRec {
     /// (bus.c:1009) needs no modeled state.
     pub acpi_hid_len: u8,
     pub acpi_hid: [u8; kobject::NAME_MAX],
+    /// ≙ `pdev->num_resources` + `pdev->resource[]` — filled ONLY
+    /// by `platform_device_add`'s resource loop (platform.c:
+    /// 806-826) from `PlatformDeviceInit::res`; every other device
+    /// keeps the blank entries (upstream: `pdev->num_resources
+    /// == 0`).
+    pub nres: u8,
+    pub res: [PlatResRec; MAX_DEV_RES],
     /// ≙ `dev->release` set (root_device_release core.c:4338; a
     /// device with NO release takes the WARN leg of device_release).
     pub has_dev_release: bool,
@@ -386,6 +423,8 @@ const ZERO_DEV: DeviceRec = DeviceRec {
     override_name: [0; kobject::NAME_MAX],
     acpi_hid_len: 0,
     acpi_hid: [0; kobject::NAME_MAX],
+    nres: 0,
+    res: [BLANK_PRES; MAX_DEV_RES],
     has_dev_release: false,
     child_head: NONE,
     child_tail: NONE,

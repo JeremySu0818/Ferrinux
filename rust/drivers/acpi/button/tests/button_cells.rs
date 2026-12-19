@@ -21,6 +21,9 @@ struct World {
     input: InputCore,
     buttons: ButtonCore,
     events: FixedEventTable,
+    /// Live resource tree (the buttons' `pdevinfo.res` is empty, so
+    /// the roots stay NIL — the platform resource loop never runs).
+    tree: resource::ResourceTree,
 }
 
 impl World {
@@ -32,6 +35,7 @@ impl World {
             input: InputCore::new(),
             buttons: ButtonCore::new(),
             events: FixedEventTable::NEW,
+            tree: resource::ResourceTree::NEW,
         });
         DeviceModel::wire_owner(&mut w.tab, &mut w.model);
         assert_eq!(base::devices_init(&mut w.tab, &mut w._reg), 0);
@@ -54,11 +58,15 @@ impl World {
         let (did, err) = platform_device_register(
             &mut self.model,
             &mut self.tab,
+            &mut self.tree,
+            resource::NIL,
+            resource::NIL,
             &PlatformDeviceInit {
                 pname: name,
                 id: None,
                 parent: NONE,
                 companion: Some(companion),
+                res: &[],
             },
         );
         assert_eq!(err, 0, "pdev {name:?}");
