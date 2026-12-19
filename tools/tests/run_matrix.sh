@@ -44,6 +44,21 @@ boot_model() {
             cp "$log" "$OUT/logs/attempts/$name.try$attempt.log"
             continue
         fi
+        # Hardening (2026-12-19, f8b-probe lesson): "not pit-fail" is
+        # NOT proof the boot reached the model end — the boot-stack
+        # overflow HUNG four flag boots and this ledger still labelled
+        # them reached-model (only the cmp verdicts caught it).
+        # Require the end-of-boot sentinel; a missing one is a
+        # hang/truncation (NEVER a flake — no retry, the log is
+        # returned so the cmp checkers fail loudly on the truncated
+        # stream). Strengthening only: every legitimate model boot in
+        # this era ends with the MB5A line (see f8b-stack / f8c2 logs).
+        if ! grep -q "FERRINUX-MB5A: done, requesting orderly shutdown" "$log"; then
+            cp "$log" "$OUT/logs/attempts/$name.try$attempt.log"
+            echo "$name attempts=$tries final=no-completion-sentinel" >> "$OUT/attempts.txt"
+            echo "$log"
+            return 1
+        fi
         echo "$name attempts=$tries final=reached-model" >> "$OUT/attempts.txt"
         echo "$log"
         return 0
