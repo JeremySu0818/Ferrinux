@@ -1,0 +1,182 @@
+# F.8 — device/driver model core (design derivation)
+
+Pinned reference: `/home/jeremy/ferrinux-ref/linux` v7.3.9
+(defconfig build `/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z`,
+CONFIG_SYSFS=y :4614, CONFIG_HOTPLUG_CPU=y :505, CONFIG_SYSFS_SYSCALL
+unset :256; struct layouts DWARF-pinned from
+`/home/jeremy/ferrinux-ref/builds/btf-20261218T135138Z/vmlinux`).
+Scope per docs/inventory/08 F.8: kobject/kset/class/bus/driver/device,
+probe/bind lifecycle — the prerequisite for the device-era
+announcement-window replacements (pnp F.10, PCI F.9, tty F.11,
+net F.12 consumers).
+
+## 1. The position in boot (line-verified)
+
+`do_basic_setup()` (init/main.c:1485-1493 region): `cpuset_init_smp;
+ksysfs_init; driver_init; init_irq_proc; do_ctors; do_initcalls` —
+so the driver-model init runs AFTER the payload's current engine
+position's predecessors and BEFORE `do_initcalls()` (the F.5
+engine call site). `driver_init` (drivers/base/init.c:22-46) order:
+`bdi_init(&noop_backing_dev_info); devtmpfs_init(); devices_init();
+buses_init(); classes_init(); firmware_init(); hypervisor_init();
+faux_bus_init(); of_core_init(); software_node_init();
+platform_bus_init(); auxiliary_bus_init(); memory_dev_init();
+node_dev_init(); cpu_dev_init(); container_dev_init();`.
+`ksysfs_init` (kernel/ksysfs.c) runs BEFORE driver_init and creates
+`kernel_kobj = kobject_create_and_add("kernel", NULL)` + the
+attribute groups — the kobject core's FIRST boot consumer (all legs
+sysfs-visible only, zero boot-log output).
+
+## 2. The kobject core (lib/kobject.c) — F.8a
+
+Layouts (pahole): `struct kobject` 64 B {name 0, entry(list_head) 8,
+parent 24, kset 32, ktype 40, sd(kernfs_node*) 48, kref 56(4),
+state bitfield@60: initialized/in_sysfs/add_uevent_sent/
+remove_uevent_sent/uevent_suppress}; `struct kset` 96 B {list 0,
+list_lock 16, kobj 24, uevent_ops 88}; `struct kobj_type` 48 B
+{release, sysfs_ops, default_groups, child_ns_type, namespace,
+get_ownership}.
+
+Engine legs to implement LIVE (cite: line):
+* `kobject_init_internal` (:197-208): kref_init=1, INIT_LIST_HEAD
+  (entry), the three state flags cleared, state_initialized=1.
+* `kobject_init` (:333-358): NULL-kobj / NULL-ktype error prints +
+  re-init pr_err+dump_stack (payload: state-machine legs live, the
+  dump_stack stand-in recorded); sets ktype.
+* `kobject_set_name_vargs` (:264-300): kvasprintf_const; the
+  `strchr(s,'/')` → kstrdup + `strreplace '/'→'!'` leg; the
+  `kobj->name && !fmt` early-0; kfree_const(old).
+* `kobject_add` (:410-434): uninitialized → pr_err + **-EINVAL**;
+  `kobject_add_varg` (:360-372) = set_name + parent + add_internal.
+* `kobject_add_internal` (:210-253): empty-name WARN → -EINVAL;
+  `parent = kobject_get(kobj->parent)` (ref TAKEN); kset fallback
+  parent (:229-235: `if (!parent) parent = kobject_get(&kset->kobj)`);
+  `kobj_kset_join` (:174-184: kset_get + list_add_tail under
+  list_lock) THEN `kobj->parent = parent`; `create_dir(kobj)` —
+  error → kobj_kset_leave + kobject_put(parent) + parent=NULL +
+  noisy -EEXIST pr_err variant; success → `state_in_sysfs = 1`.
+* `create_dir` (:67-105): sysfs_create_dir_ns + default_groups +
+  sysfs_get(sd) + ns enable — see §4 sysfs deviation (the payload
+  models THIS leg's lifecycle state, not the kernfs nodes).
+* `kobject_get/put` (:709-806 region): kref_get / kref_put →
+  `kobject_release` (:709-727, non-delayed: CONFIG_DEBUG_KOBJECT_RELEASE
+  unset in the pinned config — verify) → `kobject_cleanup`
+  (:663-702): auto `__kobject_del` ONLY when state_in_sysfs (else
+  parent-ref drop is SKIPPED — ":680-686 avoid dropping the parent
+  reference unnecessarily"); `t->release(kobj)` call; kfree_const
+  (name); kobject_put(parent).
+* `kobject_del/__kobject_del` (:585-640): kobj_kset_leave (:186-195
+  list_del_init + kset_put), remove_dir leg, state_in_sysfs=0.
+* `kobject_create_and_add` (:789-806): kzalloc + kobject_init +
+  kobject_add (failure → kobject_put frees).
+* `kset_init/kset_register/kset_unregister` (:812-832, :861-888,
+  :890-900): kset_init = kobject_init_internal + INIT_LIST_HEAD +
+  spin_lock_init; kset_register = ktype check + kset_init +
+  kobject_add_internal (+name kfree on err) + `kobject_uevent(&k->
+  kobj, KOBJ_ADD)` (uevent leg → §4); kset_unregister = kobject_del +
+  kobject_put.
+* `kset_find_obj` (:908-930): list walk under list_lock, name match →
+  `kobject_get_unless_zero` (zero-refcount objects NOT resurrected).
+
+## 3. Decomposition (dependency order)
+
+* **F.8a — the kobject core** → new crate `rust/lib/kobject` (package
+  `kobject`; upstream `lib/kobject.c` 1:1 dir boundary; deps: `list`
+  (existing list_head model)). Everything in §2 + `kobject_rename`?
+  (no boot consumer pre-F.8b — defer with a recorded note),
+  `kobject_get_path/get_kobj_path_length` (:108-172 — used by uevent
+  and devtmpfs; host-testable pure logic, land in F.8a).
+  Host verification: state-machine differential cells (add/get/put/
+  del refcount + parent-ref transfer + kset membership order +
+  find_obj unless-zero + name '/'→'!' + error legs) + a C-oracle
+  transcript port (synthesize the reference behaviour table from the
+  C source semantics).
+  Payload integration: `ksysfs_init` runs at the kernel_init_freeable
+  position (zero stream output; boot gates assert the LIVE kernel_kobj
+  state: name "kernel", parent NULL, refcount, initialized) — the
+  kobject core becomes LOAD-BEARING for the later sysfs eras; its
+  attribute-group legs (sysfs_create_group kernel_attr_group...) stay
+  in the §4 sysfs record until the fs era.
+* **F.8b — driver-model foundation** → crate `rust/drivers/base`
+  (upstream drivers/base/): `subsys_create`/`kset_create`
+  (drivers/base/class.c:125-196 region, bus.c, core.c), `buses_init`
+  (bus.c:605-630: subsys_create("buses")+subsys_create("firmware")+
+  class_to_subsys glue), `classes_init` (class.c:745-755:
+  class_kset = subsys_create("classes")), `devices_init`
+  (core.c:2745-2760 region: devices_kset =
+  kset_create_and_add("devices",NULL,firmware_kobj) +
+  delay_probe kset), `platform_bus_init` (platform.c:1298-1315:
+  bus_register(&platform_bus_type) + platform_wq), `bus_register`
+  (bus.c:497-560: kset/subsys/private "drivers" kset +
+  kobject_add(&b->subsys.kobj,"buses") + CONFIG_NET netlink notifiers
+  — recorded absent until F.12), `class_register`,
+  `driver_register`/`bus_add_driver`/`driver_attach` +
+  `device_add`/`device_register` + the match/probe state machine
+  (`driver_match_device` — of/dev_id/acpi match order,
+  `__driver_probe_device` → `drv->probe`), the `dev_set_name`
+  varargs chain, `put_device`/`kobject_put(dev->p)` + release,
+  `bus_notify`/`device_init_call` legs. The uevent legs
+  (`device_add` → kobject_uevent KOBJ_ADD; kset_register) land as
+  STATE flags with the send recorded §4.
+  Consumers at landing: the FIRST real driver-core consumers are the
+  F.9/F.10 device windows; the payload's `driver_init` sequence runs
+  at the stream position (zero output; end-state gates: bus/class/
+  kset registry shape — buses: platform/faux/auxiliary/pci(held for
+  F.9)/..., classes: the pinned set).
+* **F.8c — CPU devices** (CONFIG_HOTPLUG_CPU=y: the cpu online path's
+  `cpu_device_create` — register_cpu + cpu_dev_init) ties into the
+  payload's smpbringup era (currently announcement-only, M-B.33) —
+  sequenced AFTER F.8b, adjacent to the smp era re-earn.
+
+## 4. Recorded deviations (F.8a scope)
+
+* **kernfs/sysfs nodes ABSENT**: the payload has no VFS/kernfs yet —
+  the `create_dir`/`remove_dir` legs create NO nodes; `kobj->sd`
+  stays NULL. The LIFECYCLE STATE that C derives from those legs
+  (`state_in_sysfs`, the default_groups existence checks, the
+  auto-cleanup branch in `kobject_cleanup`) IS modelled faithfully so
+  the object state machine behaves as upstream; sysfs attribute files,
+  `sysfs_create_group(s)`, `kernfs` hashprocs, `sysfs_enable_ns` are
+  explicitly NOT implemented (honest absence — nothing in this boot
+  era mounts or reads sysfs; the fs/VFS era re-earns them). This is a
+  RECORDED representation deviation, tracked here and in 08; it is
+  NOT counted as sysfs-compatible.
+* `kobject_uevent`/netlink broadcast (kset_register KOBJ_ADD,
+  device_add later): the net core (F.12) is absent; upstream pre-net
+  uevents with no listener socket are silent drops — the payload
+  models the STATE flags (`state_add_uevent_sent` per
+  kobject_uevent.c:594/:494 send-success semantics — exact
+  placement verified at implementation) and records the netlink send
+  absent.
+* Allocation: `kobject_create_and_add`/`kset_create` use
+  `kzalloc(GFP_KERNEL)` — the payload allocates from the boot slab /
+  memblock backing available at this era (same substitution the
+  existing payload objects use; recorded at the call sites).
+  `kvasprintf_const` name formatting → the payload's fmt-into-slab
+  equivalent (names are heap-owned like C's, freed via the
+  `kfree_const` leg).
+* `dump_stack_lvl` companions on the misuse pr_errs: the print
+  payload-legs exist but stack unwinding is out of model (recorded;
+  these legs never fire in golden — the payload's misuse paths are
+  loud sentinels, never silent).
+* `kobject_namespace`/`child_ns_type`/`get_ownership` (net/user ns):
+  the CONFIG_NET ns glue is F.12 territory — legs land as the
+  init-namespace no-op EXCEPT where they change ownership values
+  sysfs would display (sysfs absent → nothing observes; recorded).
+
+## 5. Verification plan
+
+* Host: `rust/lib/kobject/tests/kobject_tests.rs` — layout pins
+  (size/offset via transmute checks are NOT portable to host: the
+  LAYOUT gate stays payload-side or is dropped — decide at
+  implementation: pin via const_assert on the payload target crate),
+  add/get/put lifecycle refcounts + parent ref transfer + auto-del
+  branch both ways, kset join/leave list order (list_add_tail) +
+  kset_get/put, kset_find_obj unless-zero, name legs incl. '/'→'!',
+  empty-name -EINVAL, uninitialized -EINVAL, create_and_add + del +
+  put full cycle (release fn called, name freed, parent put).
+* Payload: ksysfs_init at its position; kernel_kobj end-state gate
+  (name/parent/refcount/state); the boot stream MUST be
+  byte-identical (zero new output) — matrix f8a re-earn.
+* Maps: new `[[unit]] crate-lib-kobject`; 08 F.8 gains the F.8a
+  LANDED paragraph with the sysfs record.
