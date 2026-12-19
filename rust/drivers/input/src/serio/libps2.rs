@@ -118,20 +118,68 @@ pub const fn ps2_is_keyboard_id(id_byte: u8) -> bool {
 /// normalization). `flags` is read `read_volatile` — the loop
 /// itself runs outside the pause windows, exactly where the ISR
 /// may mutate the device (the waitqueue wake in C).
-fn wait_flag<O: ChipOps>(dev: &Ps2Dev, mask: u32, timeout_j: u64) -> u64 {
+/// ISR-shared field accessors — the `flags`/`nak`/`cmdcnt`/
+/// `cmdbuf` slots the interrupt-dispatch path (`ps2_interrupt` and
+/// its handlers) mutates while IF=1, i.e. exactly across the
+/// `serio_continue_rx` windows this module's process-context legs
+/// open. A plain load through the `&mut Ps2Dev` reference would be
+/// CACHED by the compiler against the ISR's memory writes (Rust's
+/// exclusive-reference semantics legally assume no other writer —
+/// the live-boot f11c trace showed every command failing with the
+/// stale `nak = 1` classification while the wire bytes were all
+/// present), so every access after a continue_rx window goes
+/// through these volatile pairs. Plain stores BEFORE the windows
+/// stay plain: a store must land in memory before the next
+/// `read_volatile` observes it.
+#[inline]
+fn v_flags(dev: &mut Ps2Dev) -> u32 {
+    // SAFETY: the field slot is the documented ISR-shared state
+    // (module Concurrency note); single boot CPU, so the volatile
+    // access itself never races an instruction-slice of the ISR.
+    unsafe { core::ptr::read_volatile(core::ptr::from_ref(&dev.flags)) }
+}
+
+#[inline]
+fn v_flags_set(dev: &mut Ps2Dev, bits: u32) {
+    let v = v_flags(dev) | bits;
+    // SAFETY: as the read.
+    unsafe { core::ptr::write_volatile(core::ptr::from_mut(&mut dev.flags), v) }
+}
+
+#[inline]
+fn v_flags_clr(dev: &mut Ps2Dev, bits: u32) {
+    let v = v_flags(dev) & !bits;
+    // SAFETY: as the read.
+    unsafe { core::ptr::write_volatile(core::ptr::from_mut(&mut dev.flags), v) }
+}
+
+#[inline]
+fn v_nak(dev: &mut Ps2Dev) -> u8 {
+    // SAFETY: as v_flags.
+    unsafe { core::ptr::read_volatile(core::ptr::from_ref(&dev.nak)) }
+}
+
+#[inline]
+fn v_cmdcnt(dev: &mut Ps2Dev) -> u8 {
+    // SAFETY: as v_flags.
+    unsafe { core::ptr::read_volatile(core::ptr::from_ref(&dev.cmdcnt)) }
+}
+
+#[inline]
+fn v_cmdbuf(dev: &mut Ps2Dev, i: usize) -> u8 {
+    // SAFETY: as v_flags.
+    unsafe { core::ptr::read_volatile(core::ptr::from_ref(&dev.cmdbuf[i])) }
+}
+
+fn wait_flag<O: ChipOps>(dev: &mut Ps2Dev, mask: u32, timeout_j: u64) -> u64 {
     if timeout_j == 0 {
         // wait_event_timeout(.., 0) still evaluates the condition
         // once (C) — then reports expiry.
-        let f = unsafe { core::ptr::read_volatile(core::ptr::from_ref(&dev.flags)) };
-        return if f & mask == 0 { 1 } else { 0 };
+        return if v_flags(dev) & mask == 0 { 1 } else { 0 };
     }
     let deadline = O::jiffies().wrapping_add(timeout_j);
     loop {
-        // SAFETY: the field is a kernel-global style slot; the ISR
-        // mutates it only while IF=1 and this loop never holds the
-        // pause token (see module Concurrency note).
-        let f = unsafe { core::ptr::read_volatile(core::ptr::from_ref(&dev.flags)) };
-        if f & mask == 0 {
+        if v_flags(dev) & mask == 0 {
             let now = O::jiffies();
             return if deadline > now { deadline - now } else { 1 };
         }
@@ -158,7 +206,7 @@ pub fn ps2_do_sendbyte<O: ChipOps>(
     let mut error: i32;
     loop {
         dev.nak = 1;
-        dev.flags |= PS2_FLAG_ACK;
+        v_flags_set(dev, PS2_FLAG_ACK);
 
         O::irq_restore(*tok); // serio_continue_rx
 
@@ -174,7 +222,7 @@ pub fn ps2_do_sendbyte<O: ChipOps>(
 
         // :68 `while (ps2dev->nak == PS2_RET_NAK && ++attempt <
         // max_attempts)`
-        if dev.nak == PS2_RET_NAK {
+        if v_nak(dev) == PS2_RET_NAK {
             attempt += 1;
             if attempt < max_attempts {
                 continue;
@@ -183,11 +231,11 @@ pub fn ps2_do_sendbyte<O: ChipOps>(
         break;
     }
 
-    dev.flags &= !PS2_FLAG_ACK;
+    v_flags_clr(dev, PS2_FLAG_ACK);
 
     if error == 0 {
         // :75-87: the nak classification.
-        error = match dev.nak {
+        error = match v_nak(dev) {
             0 => 0,
             PS2_RET_NAK => -11, // -EAGAIN
             PS2_RET_ERR => -71, // -EPROTO
@@ -218,15 +266,19 @@ fn ps2_adjust_timeout(dev: &mut Ps2Dev, command: u32, timeout_j: u64) -> u64 {
             }
         }
         PS2_CMD_GETID => {
+            // The cmdbuf bytes arrive via the ISR — volatile load
+            // (the v_* note); one load feeds both legs, as C's two
+            // plain re-reads see the same memory.
+            let id_hi = v_cmdbuf(dev, 1);
             // :228-234: the single-byte "mouse-as-keyboard" leg.
-            if dev.cmdbuf[1] == 0xaa {
+            if id_hi == 0xaa {
                 dev.flags = 0;
                 timeout = 0;
             }
             // :239-244: not a keyboard behind the port — kill the
             // command NOW (this is the doomed atkbd-AUX
             // fast-fail, design §2.3).
-            if !ps2_is_keyboard_id(dev.cmdbuf[1]) {
+            if !ps2_is_keyboard_id(id_hi) {
                 dev.flags = 0;
                 dev.cmdcnt = 0;
                 timeout = 0;
@@ -306,7 +358,7 @@ pub fn ps2_command<O: ChipOps>(
     });
     timeout = wait_flag::<O>(dev, PS2_FLAG_CMD1, timeout);
 
-    if dev.cmdcnt != 0 && (dev.flags & PS2_FLAG_CMD1) == 0 {
+    if v_cmdcnt(dev) != 0 && (v_flags(dev) & PS2_FLAG_CMD1) == 0 {
         timeout = {
             // The C adjust leg re-takes the port lock for its
             // mutations; bracket identically.
@@ -322,11 +374,12 @@ pub fn ps2_command<O: ChipOps>(
 
     if let Some(p) = param.as_mut() {
         for (j, slot) in p.iter_mut().enumerate().take(receive) {
-            *slot = dev.cmdbuf[receive - 1 - j];
+            *slot = v_cmdbuf(dev, receive - 1 - j);
         }
     }
 
-    if dev.cmdcnt != 0 && (command != PS2_CMD_RESET_BAT || dev.cmdcnt != 1) {
+    let cmdcnt = v_cmdcnt(dev);
+    if cmdcnt != 0 && (command != PS2_CMD_RESET_BAT || cmdcnt != 1) {
         O::irq_restore(tok);
         dev.flags = 0;
         return Err(-71); // -EPROTO

@@ -141,11 +141,16 @@ fn f10a_pnpacpi_add_chain() {
 
         // Add order = namespace DFS: KBD_, MOU_, LPT1, COM1 (golden
         // L261's IRQ-4 leg sits inside this window, during COM1).
+        // The NAME column is the `pnp->name` = `acpi_device_bid`
+        // value AFTER `acpi_device_get_busid`'s trailing-underscore
+        // cleanup (scan.c:1266-1271): the AML-padded "KBD_"/"MOU_"
+        // recover "KBD"/"MOU" — the very strings the golden i8042
+        // line prints ("[PNP0303:KBD,PNP0f13:MOU]").
         type ResRow = (PnpResKind, u64, u32);
         type ExpectRow<'a> = (&'a str, &'a str, &'a [ResRow]);
         let expect: [ExpectRow; 4] = [
             (
-                "KBD_",
+                "KBD",
                 "PNP0303",
                 &[
                     (PnpResKind::Io, 0x60, 0),
@@ -153,7 +158,7 @@ fn f10a_pnpacpi_add_chain() {
                     (PnpResKind::Irq, 1, 1),
                 ],
             ),
-            ("MOU_", "PNP0F13", &[(PnpResKind::Irq, 12, 12)]),
+            ("MOU", "PNP0F13", &[(PnpResKind::Irq, 12, 12)]),
             (
                 "LPT1",
                 "PNP0400",

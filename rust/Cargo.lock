@@ -101,8 +101,11 @@ version = "0.0.0"
 name = "input"
 version = "0.0.0"
 dependencies = [
+ "acpi-parse",
  "drivers-base",
  "kobject",
+ "pnp",
+ "resource",
 ]
 
 [[package]]

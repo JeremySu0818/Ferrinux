@@ -192,7 +192,15 @@ pub const EBUSY: i32 = 16;
 /// `check_irq_resend(desc, false)` (chip.c:303 — upstream discards
 /// the return, reproduced).
 ///
-/// Returns `(warn_not_activated, chip_startup_value)`.
+/// Returns `(warn_not_activated, chip_startup_value)`. BOTH values
+/// are DISCARDED by the pinned callers (`manage.c:795` in
+/// `enable_irq`, `manage.c:1771-1773` in `__setup_irq` — no error
+/// path in this revision); they are surfaced for the payload's
+/// out-of-model sentinels only. F.11c differential: the i8042 AUX
+/// request's `startup_ioapic_irq` returns was_pending = 1 (the
+/// check_aux delivery-test IRQ12 pulse edge-latches the 8259 slave
+/// IRR; IMR 0xff means it is never serviced) and the golden boot
+/// proceeds — the value is genuinely unobserved upstream.
 pub fn irq_startup<D: 'static>(desc: &mut IrqDesc<D>, resend: bool, _force: bool) -> (bool, u32) {
     desc.depth = 0;
     let mut warn = false;

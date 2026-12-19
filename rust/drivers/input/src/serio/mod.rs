@@ -9,4 +9,5 @@
 
 pub mod bus;
 pub mod i8042;
+pub mod i8042_pnp;
 pub mod libps2;

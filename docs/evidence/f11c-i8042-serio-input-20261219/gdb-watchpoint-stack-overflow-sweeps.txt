@@ -1,0 +1,19 @@
+0x000000000000fff0 in ?? ()
+Hardware watchpoint 1: *(unsigned long *)0x1321998
+[W] val=-300000 rip=(void (*)()) 0x1069fc4 <rust_main+1572>
+[W] val=0 rip=(void (*)()) 0x10a8a9c <memset+60>
+[W] val=50 rip=(void (*)()) 0x10924c4 <printk::console_flush::<ferrinux_x86_64::SerialCr>+1636>
+[W] val=12850 rip=(void (*)()) 0x10924f0 <printk::console_flush::<ferrinux_x86_64::SerialCr>+1680>
+[W] val=3355186 rip=(void (*)()) 0x10924c4 <printk::console_flush::<ferrinux_x86_64::SerialCr>+1636>
+[W] val=858993202 rip=(void (*)()) 0x10924f0 <printk::console_flush::<ferrinux_x86_64::SerialCr>+1680>
+[W] val=858993202 rip=(void (*)()) 0x10924c4 <printk::console_flush::<ferrinux_x86_64::SerialCr>+1636>
+[W] val=858993202 rip=(void (*)()) 0x10924f0 <printk::console_flush::<ferrinux_x86_64::SerialCr>+1680>
+[W] val=858993202 rip=(void (*)()) 0x10924c4 <printk::console_flush::<ferrinux_x86_64::SerialCr>+1636>
+[W] val=858993202 rip=(void (*)()) 0x10924f0 <printk::console_flush::<ferrinux_x86_64::SerialCr>+1680>
+[W] val=0 rip=(void (*)()) 0x10a8a9c <memset+60>
+[W] val=4 rip=(void (*)()) 0x106d6ea <acpi_parse::exec::walk+10>
+[W] val=0 rip=(void (*)()) 0x1000945 <f7c_irq_common+5>
+[W] val=18114256 rip=(void (*)()) 0x1072053 <acpi_parse::exec::ns_field_addr+483>
+Cannot execute this command while the target is running.
+Use the "interrupt" command to stop the target
+and then try again.

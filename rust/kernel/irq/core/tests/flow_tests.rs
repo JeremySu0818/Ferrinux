@@ -461,7 +461,7 @@ fn setup_irq_first_action_shape() {
     d.istate = istate::AUTODETECT | istate::SPURIOUS_DISABLED | istate::ONESHOT | istate::WAITING;
     d.action = Some(fresh_action());
 
-    let (warn, _ret) = setup_irq_first_action(&mut d, |desc| {
+    let (warn, _ret) = setup_irq_first_action(&mut d, 0x15A00, |desc| {
         irq_domain_activate::<TData>(desc, None, None)
     });
     assert!(!warn, "activated by the same section before startup");
@@ -474,6 +474,29 @@ fn setup_irq_first_action_shape() {
     // chip_data is None in this era → the startup callback is the
     // upstream noop_ret (no ops); the fresh PENDING-free resend
     // returned 0 without touching istate (asserted via istate==0).
+    drain();
+
+    // The flags generalization (F.11c): a fresh action requesting
+    // with IRQF_SHARED ONLY (the i8042 port-request shape) must NOT
+    // gain IRQD_NO_BALANCING, and must auto-start like any fresh
+    // legacy irq.
+    let mut d2 = era_desc(&NO_IRQ);
+    d2.depth = 1;
+    d2.state = irqd::IRQ_DISABLED | irqd::IRQ_MASKED;
+    d2.handle = None;
+    d2.action = Some(fresh_action());
+    let (warn2, _ret2) = setup_irq_first_action(&mut d2, irq_core::irqf::SHARED, |desc| {
+        irq_domain_activate::<TData>(desc, None, None)
+    });
+    assert!(!warn2);
+    assert_eq!(d2.state & irqd::ACTIVATED, irqd::ACTIVATED);
+    assert_eq!(
+        d2.state & irqd::NO_BALANCING,
+        0,
+        "SHARED must not set NO_BALANCING"
+    );
+    assert_eq!(d2.state & irqd::IRQ_STARTED, irqd::IRQ_STARTED);
+    assert_eq!(d2.depth, 0);
     drain();
 }
 

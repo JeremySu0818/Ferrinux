@@ -50,7 +50,7 @@ pub mod handle;
 pub mod manage;
 
 pub use chip::IrqChip;
-pub use desc::{FlowHandler, IrqAction, IrqDesc, IrqRet};
+pub use desc::{irqf, FlowHandler, IrqAction, IrqDesc, IrqRet};
 
 /// The pinned golden family's CPU count (`rcu_task_cpu_ids=4`,
 /// `smp=4`) — the `kstat_irqs` slot bound (see the module docs).

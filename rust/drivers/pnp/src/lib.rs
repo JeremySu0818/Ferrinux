@@ -326,10 +326,13 @@ pub fn pnpacpi_add_devices(
         // dynamic_status/removable: no fixture device carries
         // _OST/_RMV-driven flags at this point ⇒ no WRITE/REMOVABLE.
         // (7) dev->name = acpi_device_bid (core.c:251) — the
-        // pnp.bus_id ("KBD_"/"MOU_"/"LPT1"/"COM1" on this fixture
-        // family), NOT the "%s:%02x" dev name; pnp core names the
-        // struct device "%02x:%02x" from the protocol/number pair
-        // (core.c:147) so this human field is not console-observable.
+        // pnp.bus_id ("KBD"/"MOU"/"LPT1"/"COM1" on this fixture
+        // family, i.e. the AML-padded "KBD_"/"MOU_" names AFTER
+        // scan.c:1266-1271's underscore cleanup), NOT the
+        // "%s:%02x" dev name; pnp core names the struct device
+        // "%02x:%02x" from the protocol/number pair (core.c:147) so
+        // this human field is console-observable ONLY through the
+        // i8042 PNP controller line.
         let bid = d.bus_id_str();
         if bid.len() > PNP_NAME_BYTES - 1 {
             return Err(AcpiErr::DevIdsLimit); // strscpy truncation guard

@@ -287,7 +287,7 @@ gdtr32:
 early_pgtable:
     .fill   6 * 4096, 1, 0
 
-# ---- Boot stack (32 KiB — RECORDED DEVIATION: 2x BOOT_STACK_SIZE) ----
+# ---- Boot stack (64 KiB — RECORDED DEVIATION: 4x BOOT_STACK_SIZE) ----
 # M-B.11b established the 16 KiB baseline pin (boot.h:36). F.8b-ii/iii
 # MEASURED (gdb stack-watermark, -m 2048 ferrinux.meminfo, 2026-12-19):
 # peak 12304 B / 16384 (75%) at the FIRST periodic-tick entry — the
@@ -304,6 +304,18 @@ early_pgtable:
 # Frame-size reduction (#[inline(never)] on the era fns) landed WITH
 # this change; the watermark is re-measured per matrix. Deviation
 # recorded in docs/inventory + PROGRESS.
+# F.11c (2026-12-19) RE-INCIDENCE + 4x bump: a JIFFIES_64 hardware
+# watchpoint (gdb+QEMU) caught IRQ-entry pushes and console-flush
+# sweeps landing 40 B..20 KiB below the 32 KiB floor at the F.11c
+# window's peak, clobbering jiffies (boot hangs after the serio lines).
+# Root cause A (fixed at the object, NOT by this bump):
+# mb42f_pnp_resource_window's ~66 KiB frame — the 40 KiB
+# devices::DeviceSet and the HidCounters table are static storage now
+# (MB42F_SCANSET/MB42F_COUNTERS, mirroring the baseline's slab objects,
+# never C stack locals). Root cause B (this bump): the unified-stack
+# peak with the F.11c payload windows + live-IRQ pt_regs chains
+# measurably exceeds 32 KiB at deep flush moments; 4x until the frame
+# budget lands, same honest-capacity rationale as the 2x note.
 # Baseline: arch/x86/include/asm/boot.h:36-37 (CONFIG_X86_64 branch:
 # BOOT_STACK_SIZE 0x4000) + head_64.S:527-530 (the decompressor's
 # boot_stack — the SAME stack startup_32 :119 and startup_64 :338 run
@@ -318,7 +330,7 @@ early_pgtable:
     .section .boot_bss, "aw", @nobits
     .balign 16
 boot_stack:
-    .fill   0x8000, 1, 0
+    .fill   0x10000, 1, 0
     .globl  boot_stack_top
 boot_stack_top:
 "#
@@ -1500,13 +1512,18 @@ fn f7c_io() -> F7bIoApic {
 /// `startup_ioapic_irq` (io_apic.c:1564-1577): legacy `mask(irq)` +
 /// the `legacy_pic->irq_pending` IRR poll + `__unmask_ioapic` (no
 /// sync), on the `irq_data`-carrying callback shape (the era's descs
-/// are all < nr_legacy_irqs, so upstream's `disable_8259A_irq`
-/// collapse leg is the plain PIC mask). NEVER CALLED in the golden
-/// boot: `irq_startup` for IRQ0 ran on the XT-PIC-bound desc
+/// are all < nr_legacy_irqs(), so upstream's `disable_8259A_irq`
+/// collapse leg is the plain PIC mask). NOT reached in the F.7c
+/// era: `irq_startup` for IRQ0 ran on the XT-PIC-bound desc
 /// (`init_ISA_irqs` precedes `time_init`, the corrected era-2 chip
 /// timeline) and the ioapic-chip bind lands AFTER request time in
 /// `setup_IO_APIC_irqs`, leaving no `irq_startup` call site for any
-/// desc in this era.
+/// desc THEN. F.11c is the callback's FIRST golden call site: the
+/// i8042 port requests (`f11c_request_irq`) start descs 1/12 on
+/// this chip. Differential fact (2026-12-19 boot probe): the AUX
+/// pair's startup sees slave IRR bit 4 edge-latched by the check_aux
+/// delivery-test pulse (was_pending = 1) — the golden tolerates it
+/// because `__setup_irq` discards this return (manage.c:1771-1773).
 fn f7c_startup_ioapic_irq(desc: &mut irq_core::IrqDesc<apic::ioapic::MpChipData>) -> u32 {
     let mut was_pending = 0u32;
     // SAFETY: single boot thread; no other F7B_PIC owner is live
@@ -6677,7 +6694,7 @@ fn mb29_apic_hpet_window(zp: usize) {
         let desc = f7b_desc(0);
         desc.action = Some(unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_ACTION) });
         let (warn_not_activated, chip_startup) =
-            irq_core::manage::setup_irq_first_action(desc, |d| {
+            irq_core::manage::setup_irq_first_action(desc, x86_time::TIMER_IRQ_FLAGS, |d| {
                 d.state |= irq_core::irqd::ACTIVATED;
                 true
             });
@@ -13635,10 +13652,17 @@ static mut MB42F_PNP: Mb42fPnpState = Mb42fPnpState {
 /// hardware id and this table the rest of the object state
 /// (device_type, bus id, dev_name) — the level-6 button probe
 /// looks its object up by the platform device's name. Written
-/// once by mb42f_pnp_resource_window (after the scan passes and
-/// leg 2's walk), read read-only afterwards; single writer, POD
+/// once IN PLACE by mb42f_pnp_resource_window (the window fills the
+/// static directly — a 40 KiB stack local next to it once overflowed
+/// the boot stack), read-only afterwards; single writer, POD
 /// (the same discipline as MB42F_PNP).
 static mut MB42F_SCANSET: devices::DeviceSet<'static> = devices::DeviceSet::new();
+
+/// F.10b: the `acpi_bus_id_list` instance-counter table
+/// (devices::HidCounters) threaded through the namespace DFS and
+/// acpi_bus_scan_fixed. Static for the same boot-stack reason as
+/// MB42F_SCANSET; dead after this window (no later reader).
+static mut MB42F_COUNTERS: devices::HidCounters = devices::HidCounters::new();
 
 /// The payload's `acpi_parse::resources::IrqOverridePolicy` — the
 /// x86-side inputs of acpi_dev_get_irqresource's override chain,
@@ -14154,12 +14178,22 @@ fn mb42f_pnp_resource_window(zp: usize) {
     let mut ops = PirqCfgOps {
         bus: mroot.bus_start as u8,
     };
-    let mut set = devices::DeviceSet::new();
+    // The 40 KiB DeviceSet and the HidCounters table cannot live on
+    // the boot stack: this function's frame used to reach ~66 KiB and
+    // spill past the bottom of boot_stack into the .bss objects below
+    // it (a latent overflow since this window landed; a JIFFIES_64
+    // hardware watchpoint caught its memcpy when the F.11c statics
+    // moved into the blast window). Both objects are static storage
+    // now: `set` IS MB42F_SCANSET, populated in place (same
+    // single-writer-then-read-only discipline, just without the bulk
+    // stack-to-static copy), and the counters table joins it next to
+    // the static it feeds.
+    let set = unsafe { &mut *core::ptr::addr_of_mut!(MB42F_SCANSET) };
     // F.10b: the acpi_bus_id_list instance counters are SHARED
     // between the namespace DFS and acpi_bus_scan_fixed
     // (devices::HidCounters) — one table threaded through both.
-    let mut counters = devices::HidCounters::new();
-    if devices::enumerate_devices(ns, rev, &mut ops, &mut counters, &mut set).is_err() {
+    let counters = unsafe { &mut *core::ptr::addr_of_mut!(MB42F_COUNTERS) };
+    if devices::enumerate_devices(ns, rev, &mut ops, counters, set).is_err() {
         panic_model_pnp_resource_window();
     }
 
@@ -14177,7 +14211,7 @@ fn mb42f_pnp_resource_window(zp: usize) {
     if fadt.flags & fadt::FADT_POWER_BUTTON != 0 {
         panic_model_pnp_resource_window();
     }
-    if devices::add_fixed_device(&mut set, &mut counters, devices::FixedButton::Power).is_err() {
+    if devices::add_fixed_device(set, counters, devices::FixedButton::Power).is_err() {
         panic_model_pnp_resource_window();
     }
     // The fixture FADT flags carry ACPI_FADT_SLEEP_BUTTON SET (no
@@ -14187,7 +14221,7 @@ fn mb42f_pnp_resource_window(zp: usize) {
     // the level-6 button slot, a golden divergence caught by the
     // boot matrix, not papered over by a sentinel.
     if fadt.flags & fadt::FADT_SLEEP_BUTTON == 0
-        && devices::add_fixed_device(&mut set, &mut counters, devices::FixedButton::Sleep).is_err()
+        && devices::add_fixed_device(set, counters, devices::FixedButton::Sleep).is_err()
     {
         panic_model_pnp_resource_window();
     }
@@ -14723,7 +14757,7 @@ fn mb42f_pnp_resource_window(zp: usize) {
     // (upstream prints inside acpi_dev_get_irqresource, between the
     // init and found printks, in add order).
     let mut bus = pnp::PnpBus::new();
-    let add = pnp::pnpacpi_add_devices(ns, &mut ops, &policy, &set, &mut bus, &mut |w| {
+    let add = pnp::pnpacpi_add_devices(ns, &mut ops, &policy, &*set, &mut bus, &mut |w| {
         record(|co| {
             co.bytes(b"ACPI: IRQ ");
             co.dec_width(u64::from(w.gsi), 0);
@@ -14814,13 +14848,10 @@ fn mb42f_pnp_resource_window(zp: usize) {
         st.bus = bus;
         st.ready = true;
     }
-    // SAFETY: single writer at this initcall level, read-only
-    // afterwards (the static's note). F.10b: the scan objects
-    // outlive the window for the level-6 button probe (upstream's
-    // acpi_device objects are global).
-    unsafe {
-        core::ptr::write(core::ptr::addr_of_mut!(MB42F_SCANSET), set);
-    }
+    // The scan objects outlive the window for the level-6 button
+    // probe (upstream's acpi_device objects are global): `set` IS
+    // MB42F_SCANSET (the static's single-writer note covers the
+    // in-place fill above; there is no separate publication step).
 
     // ============ leg 3: init_acpi_pm_clocksource ===================
     // pmtmr_ioport (acpi_pm.c:37) — the FADT pm_timer_blk X GAS, live
@@ -16178,17 +16209,26 @@ fn f11_pnp_bus_match(
     did: base::model::Did,
     vid: base::model::Vid,
 ) -> i32 {
-    let is_serial = match model.drv(vid).and_then(|v| v.ty) {
-        Some(t) => core::ptr::eq(t, &F11_SERIAL_PNP_DRIVER),
-        None => false,
+    let ty = match model.drv(vid).and_then(|v| v.ty) {
+        Some(t) => t,
+        None => return 0,
     };
-    if !is_serial {
+    // F.11c: the i8042 PNP drivers join the one pnp-driver family
+    // this bus downcasts (i8042-acpipnpio.h:1573/:1600 register
+    // tables over the same pnp bus as `serial_pnp_driver`).
+    let table: &[(&[u8; 7], u32)] = if core::ptr::eq(ty, &F11_SERIAL_PNP_DRIVER) {
+        drivers_tty::serial8250_pnp::PNP_DEV_TABLE
+    } else if core::ptr::eq(ty, &F11C_PNP_KBD_DRIVER) {
+        input::serio::i8042_pnp::PNP_KBD_DEVIDS
+    } else if core::ptr::eq(ty, &F11C_PNP_AUX_DRIVER) {
+        input::serio::i8042_pnp::PNP_AUX_DEVIDS
+    } else {
         return 0;
-    }
+    };
     // SAFETY: read-only here (the static's note).
     let st = unsafe { &*core::ptr::addr_of!(MB42F_PNP) };
     match st.bus.devs[..st.bus.n].iter().find(|d| d.did == did) {
-        Some(d) if pnp::match_device(drivers_tty::serial8250_pnp::PNP_DEV_TABLE, d).is_some() => 1,
+        Some(d) if pnp::match_device(table, d).is_some() => 1,
         _ => 0,
     }
 }
@@ -16208,12 +16248,13 @@ fn f11_pnp_bus_probe(
     tab: &mut kobject::KobjectTable,
     did: base::model::Did,
 ) -> i32 {
-    match model.drv(model.dev(did).map_or(base::model::NONE, |d| d.driver)) {
-        Some(v)
-            if v.ty
-                .is_some_and(|t| core::ptr::eq(t, &F11_SERIAL_PNP_DRIVER)) => {}
-        _ => panic_model_level6_device_run(), // a non-serial pnp driver never registers
-    }
+    let ty = match model.drv(model.dev(did).map_or(base::model::NONE, |d| d.driver)) {
+        Some(v) => match v.ty {
+            Some(t) => t,
+            None => panic_model_level6_device_run(),
+        },
+        _ => panic_model_level6_device_run(), // no driver bound at really_probe
+    };
     // SAFETY: the single-writer probe era (the static's note); the
     // per-object update below is the sole mutation at this level.
     let st = unsafe { &mut *core::ptr::addr_of_mut!(MB42F_PNP) };
@@ -16230,6 +16271,38 @@ fn f11_pnp_bus_probe(
     // pnp_device_attach (driver.c:60-70): PNP_READY -> PNP_ATTACHED.
     if pnp::pnp_device_attach(&mut dev) != 0 {
         panic_model_level6_device_run();
+    }
+    // F.11c: the `i8042 kbd`/`i8042 aux` probe legs
+    // (i8042-acpipnpio.h:1510-1557) — the pure resource/name/irq
+    // harvest into the crate's PNP state (both C probes return 0
+    // unconditionally; there is no failure leg to model). The
+    // golden-family 00:00/00:01 objects.
+    let f11c_table: Option<&[(&[u8; 7], u32)]> = if core::ptr::eq(ty, &F11C_PNP_KBD_DRIVER) {
+        Some(input::serio::i8042_pnp::PNP_KBD_DEVIDS)
+    } else if core::ptr::eq(ty, &F11C_PNP_AUX_DRIVER) {
+        Some(input::serio::i8042_pnp::PNP_AUX_DEVIDS)
+    } else {
+        None
+    };
+    if let Some(table) = f11c_table {
+        let ti = match pnp::match_device(table, &dev) {
+            Some(i) => i,
+            None => panic_model_level6_device_run(), // match said yes, probe says no
+        };
+        // The MATCHED table row feeds the `i8042_pnp_*_name`
+        // scnprintf (the golden's `PNP0f13` case-spelling).
+        let row: &[u8] = table[ti].0;
+        if core::ptr::eq(ty, &F11C_PNP_KBD_DRIVER) {
+            input::serio::i8042_pnp::pnp_kbd_probe(&dev, row);
+        } else {
+            input::serio::i8042_pnp::pnp_aux_probe(&dev, row);
+        }
+        dev.driver_bound = true; // pnp_device_probe's `pnp_dev->driver = drv`
+        st.bus.devs[idx] = dev;
+        return 0;
+    }
+    if !core::ptr::eq(ty, &F11_SERIAL_PNP_DRIVER) {
+        panic_model_level6_device_run(); // an unmodeled pnp driver never registers
     }
     // The matched table row: re-derive the driver_data flags exactly
     // as the C `match_device` returns them to the probe (the match
@@ -16298,6 +16371,998 @@ fn f11_isa_serial_probe(
     _did: base::model::Did,
 ) -> i32 {
     0
+}
+
+// ===== F.11c: the i8042/serio/ps2 family (golden L338-L348) =========
+//
+// The device_initcall trio `i8042_init` + `atkbd_init` + `psmouse_init`
+// (plus the `subsys_initcall` serio bus registration) over the crate
+// stack (`drivers/input/serio`, `keyboard/atkbd`, `mouse/psmouse-base`
+// and friends) and the F.7b/F.7c live IRQ substrate: the PNP probe
+// harvests 0x60/0x64 + irqs 1/12 (the L338 line), the platform probe
+// runs the controller ladder with the REAL chip legs (`F11cIo`: live
+// port IO, cli/sti-IF tokens, real request/free_irq over the IOAPIC-
+// bound descs with the F.11c vector-domain `activate_reserved` leg),
+// the serio ports print (L339/340), then atkbd (input1 + the doomed
+// AUX attempt consuming input2) and psmouse IMEX (input3) complete
+// the family. Design: docs/design/f11c-i8042-serio.md; the wire
+// contract is the QEMU 11.1.4 evidence set proven by the crate's
+// mega host cell.
+//
+/// ≙ `struct bus_type serio_bus` (serio.c:978-990) — the payload
+/// registration (the crate's `serio_bus_match` is the C `.match`,
+/// and `.probe` is the crate's driver-tag-dispatching
+/// `serio_bus_probe` monomorphized over the payload chip ops).
+static F11C_SERIO_BUS: base::model::BusType = base::model::BusType {
+    name: b"serio",
+    dev_name: None,
+    match_fn: Some(input::serio::bus::serio_bus_match),
+    probe: Some(input::serio::i8042::serio_bus_probe::<F11cIo>),
+    remove: None,
+    driver_override: false,
+};
+
+/// ≙ `static struct serio_driver atkbd_driver` (atkbd.c:1404-1410,
+/// `.driver.name = "atkbd"`, `.id_table = atkbd_serio_ids`
+/// :1382-1402 — the four rows packed as the crate's
+/// `[type, proto, id, extra]`, SERIO_8042 / SERIO_8042_XL /
+/// SERIO_RS232+PROTO_SER / the terminator).
+static F11C_ATKBD_DRIVER: base::model::DriverType = base::model::DriverType {
+    name: b"atkbd",
+    bus: &F11C_SERIO_BUS,
+    dd_probe: None,
+    dd_remove: None,
+    probe: None,
+    remove: None,
+    ids: &[
+        &[0x01, 0xff, 0xff, 0xff], // SERIO_8042
+        &[0x06, 0xff, 0xff, 0xff], // SERIO_8042_XL
+        &[0x02, 0x22, 0xff, 0xff], // SERIO_RS232 + SERIO_PS2SER
+        &[0, 0, 0, 0],
+    ],
+    acpi_ids: None,
+    suppress_bind_attrs: false,
+};
+
+/// ≙ `static struct serio_driver psmouse_driver`
+/// (psmouse-base.c:1749-1755, `.id_table = psmouse_serio_ids`
+/// :1733-1747: SERIO_8042 + SERIO_PS_PSTHRU — NO XL row, the golden
+/// asymmetry that keeps the XLATE keyboard port keyboard-only).
+static F11C_PSMOUSE_DRIVER: base::model::DriverType = base::model::DriverType {
+    name: b"psmouse",
+    bus: &F11C_SERIO_BUS,
+    dd_probe: None,
+    dd_remove: None,
+    probe: None,
+    remove: None,
+    ids: &[
+        &[0x01, 0xff, 0xff, 0xff], // SERIO_8042
+        &[0x05, 0xff, 0xff, 0xff], // SERIO_PS_PSTHRU
+        &[0, 0, 0, 0],
+    ],
+    acpi_ids: None,
+    suppress_bind_attrs: false,
+};
+
+/// ≙ `i8042_pnp_kbd_driver` (i8042-acpipnpio.h:1578-1586, `.name =
+/// "i8042 kbd"`, `.id_table = pnp_kbd_devids` — the table is read
+/// through the identity downcast in `f11_pnp_bus_match`, the same
+/// pattern as `F11_SERIAL_PNP_DRIVER`).
+static F11C_PNP_KBD_DRIVER: base::model::DriverType = base::model::DriverType {
+    name: b"i8042 kbd",
+    bus: &F11_PNP_BUS,
+    dd_probe: None,
+    dd_remove: None,
+    probe: None,
+    remove: None,
+    ids: &[],
+    acpi_ids: None,
+    suppress_bind_attrs: true, // :1584
+};
+
+/// ≙ `i8042_pnp_aux_driver` (:1588-1596, `.name = "i8042 aux"`).
+static F11C_PNP_AUX_DRIVER: base::model::DriverType = base::model::DriverType {
+    name: b"i8042 aux",
+    bus: &F11_PNP_BUS,
+    dd_probe: None,
+    dd_remove: None,
+    probe: None,
+    remove: None,
+    ids: &[],
+    acpi_ids: None,
+    suppress_bind_attrs: true,
+};
+
+/// ≙ `static struct platform_driver i8042_driver` (i8042.c:1589-
+/// 1598): `.driver.name = "i8042"`, NO `.id_table` — platform_match
+/// falls through to the driver-name leg (platform.c:1457, the base
+/// core's empty-`ids` arm), `.probe = i8042_probe` reached through
+/// the trampoline below.
+static F11C_I8042_DRIVER: base::model::DriverType = base::model::DriverType {
+    name: b"i8042",
+    bus: &base::platform::PLATFORM_BUS_TYPE,
+    dd_probe: None,
+    dd_remove: None,
+    probe: Some(f11c_i8042_platform_probe),
+    remove: None,
+    ids: &[],
+    acpi_ids: None,
+    suppress_bind_attrs: false,
+};
+
+/// The `platform_device_add` did (the C `i8042_platform_device`
+/// pointer, the request_irq `dev_id`): captured by the probe
+/// trampoline (C's pdev is allocated before the add — the same
+/// availability window).
+///
+/// SAFETY: single boot thread; written once by the probe leg before
+/// any `f11c_request_irq` reads it.
+static mut F11C_PDEV: base::model::Did = base::model::NONE;
+
+/// `struct irqaction` × 3 for the `request_irq(irq, handler,
+/// IRQF_SHARED, "i8042", i8042_platform_device)` legs
+/// (i8042-acpipnpio.h:1272-1283 `i8042_request_irq`): the KBD port
+/// (irq 1, `i8042_interrupt`), the AUX real handler (irq 12,
+/// `i8042_interrupt`) and the check_aux delivery-test variant
+/// (`i8042_aux_test_irq`) — the three C `request_irq` calls install
+/// three distinct `struct irqaction` objects (the AUX test's action
+/// is `free_irq`'d and replaced).
+static mut F11C_KBD_ACTION: irq_core::IrqAction = irq_core::IrqAction {
+    handler: f11c_irq_i8042,
+    name: b"i8042",
+    flags: irq_core::irqf::SHARED,
+    irq: 1,
+    dev_id: 0,
+    next: None,
+};
+static mut F11C_AUX_ACTION: irq_core::IrqAction = irq_core::IrqAction {
+    handler: f11c_irq_i8042,
+    name: b"i8042",
+    flags: irq_core::irqf::SHARED,
+    irq: 12,
+    dev_id: 0,
+    next: None,
+};
+static mut F11C_AUX_TEST_ACTION: irq_core::IrqAction = irq_core::IrqAction {
+    handler: f11c_irq_aux_test,
+    name: b"i8042",
+    flags: irq_core::irqf::SHARED,
+    irq: 12,
+    dev_id: 0,
+    next: None,
+};
+/// `i8042_interrupt` (i8042.c:603-610) as the payload's
+/// `irq_handler_t`: the SHARED delivery core (the same
+/// `i8042::interrupt` body the host cells pump). Re-entrancy:
+/// `handle_data`'s internal `irq_save` runs INSIDE the interrupt
+/// gate (IF already 0) — the token model makes the nested
+/// save/restore inert, exactly as C's `spin_lock_irqsave` under
+/// `__handle_irq_event_percpu`.
+fn f11c_irq_i8042(_irq: u32, _dev_id: usize) -> irq_core::IrqRet {
+    if input::serio::i8042::interrupt::<F11cIo>() {
+        irq_core::IrqRet::Handled
+    } else {
+        irq_core::IrqRet::None_
+    }
+}
+
+/// `i8042_aux_test_irq` (i8042.c:733-750): the check_aux delivery-
+/// test ISR (sets the crate's `aux_test_complete` on the 0xa5 D3
+/// echo with STR_AUXDATA).
+fn f11c_irq_aux_test(_irq: u32, _dev_id: usize) -> irq_core::IrqRet {
+    if input::serio::i8042::aux_test_irq::<F11cIo>() {
+        irq_core::IrqRet::Handled
+    } else {
+        irq_core::IrqRet::None_
+    }
+}
+
+/// The family's out-of-model sentinel: every leg here has a pinned
+/// golden outcome; any divergence halts loudly (never a masked
+/// success).
+fn panic_model_f11c_family(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: i8042 family ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// The `irq_activate` → parent-domain op (`x86_vector_activate`'s
+/// has_reserved arm → `x86_vector_activate_reserved`, the F.11c
+/// vector.c leg): the legacy identity `pins[0].1` indexes the
+/// payload's per-irq `F7B_APICD` table (the vector-domain data, the
+/// `F7B_APICD` pattern).
+fn f11c_vector_activate(data: &mut apic::ioapic::MpChipData) -> bool {
+    let irq = data.pins[0].1 as usize;
+    // SAFETY: the era owners' notes (single boot thread).
+    let apicd = unsafe { &mut (*core::ptr::addr_of_mut!(F7B_APICD))[irq] };
+    let matrix = unsafe { &mut *core::ptr::addr_of_mut!(F7B_MATRIX) };
+    let vtable = unsafe { &mut *core::ptr::addr_of_mut!(F7C_VECTOR_TABLE) };
+    // Err → false → the crate's `irq_activate failed` panic leg.
+    apic::vector::x86_vector_activate_reserved(irq as u32, apicd, matrix, vtable).is_ok()
+}
+
+/// The `irq_activate` → own-domain op (`mp_irqdomain_activate` →
+/// `ioapic_configure_entry` + `ioapic_setup_msg_from_msi`): the msg
+/// fields come from the vector domain's freshly updated hw config —
+/// the same `setup_msg_routing(hw_cfg_vector, 0)` assembly as the
+/// F.7c timer activation (the parent-first order makes the vector
+/// assignment precede this leg).
+fn f11c_mp_activate(data: &mut apic::ioapic::MpChipData) -> bool {
+    let irq = data.pins[0].1 as usize;
+    // SAFETY: read-only here (the era owners' notes).
+    let apicd = unsafe { &(*core::ptr::addr_of!(F7B_APICD))[irq] };
+    data.setup_msg_routing(apicd.hw_cfg_vector as u32, 0);
+    apic::ioapic::mp_irqdomain_activate(&mut f7c_io(), data)
+}
+
+/// `mp_irqdomain_deactivate` (io_apic.c:2903-2912): `ioapic_mask_
+/// entry` per `irq_2_pin` entry (the crate masks every pin entry).
+fn f11c_mp_deactivate(data: &mut apic::ioapic::MpChipData) {
+    apic::ioapic::mp_irqdomain_deactivate(&mut f7c_io(), data);
+}
+
+/// `x86_vector_deactivate` (vector.c:381-403) for the legacy family:
+/// the `!managed && !can_reserve` and `has_reserved` early returns
+/// (a re-activated-then-freed pair always arrives with
+/// can_reserve = true, has_reserved = false); then
+/// `clear_irq_vector` (the SHUTDOWN slot mark + matrix free) and the
+/// `reserve_irq_vector_locked` re-reservation restoring the sioai
+/// end-state (host cell `free_cycle_reuses_the_released_vector`).
+fn f11c_vector_deactivate(data: &mut apic::ioapic::MpChipData) {
+    let irq = data.pins[0].1 as usize;
+    // SAFETY: the era owners' notes.
+    let apicd = unsafe { &mut (*core::ptr::addr_of_mut!(F7B_APICD))[irq] };
+    if !apicd.can_reserve {
+        // The managed shape does not exist on this family (module
+        // docs of apic::vector) — reaching here is a broken premise.
+        panic_model_f11c_family(b"vec-deact-pinned", u64::from(irq as u32));
+    }
+    if apicd.has_reserved {
+        return; // :393-394 "nothing to do"
+    }
+    let matrix = unsafe { &mut *core::ptr::addr_of_mut!(F7B_MATRIX) };
+    let vtable = unsafe { &mut *core::ptr::addr_of_mut!(F7C_VECTOR_TABLE) };
+    apic::vector::clear_irq_vector(apicd, matrix, vtable);
+    let mut irqd_can_reserve = true; // IRQD_CAN_RESERVE stays set
+    apic::vector::reserve_irq_vector_locked(apicd, &mut irqd_can_reserve, matrix);
+}
+
+/// `request_irq(irq, handler, IRQF_SHARED, "i8042",
+/// i8042_platform_device)` (i8042-acpipnpio.h `i8042_request_irq`)
+/// over the crate's `__setup_irq` first-action model: the fresh
+/// action, `irq_activate` = `irq_domain_activate` (parent vector
+/// domain first — the F.11c `x86_vector_activate_reserved` leg —
+/// then the ioapic `mp_irqdomain_activate`), the flags legs (SHARED
+/// carries none of the panic arms), then `irq_startup(desc,
+/// IRQ_RESEND, IRQ_START_COND)` → `startup_ioapic_irq` (the PIC
+/// mask + IRR poll + RTE unmask — F.11c is its FIRST golden call
+/// site, the F.7c-era `NEVER CALLED` note superseded).
+fn f11c_request_irq(irq: u32, aux_test: bool) -> i32 {
+    if irq != 1 && irq != 12 {
+        panic_model_f11c_family(b"request-irq-set", u64::from(irq));
+    }
+    let desc = f7b_desc(irq as usize);
+    // A fresh action only: a second SHARED action on the same desc
+    // (`__setup_irq`'s `shared` path) never occurs on this family.
+    if desc.action.is_some() || desc.is_started() {
+        panic_model_f11c_family(b"request-nonfresh", u64::from(irq));
+    }
+    if (desc.istate & (irq_core::istate::PENDING | irq_core::istate::REPLAY)) != 0 {
+        // The flow handler never reached the SW_RESEND queue the
+        // model lacks (a stale flag at REQUEST time means it
+        // did) — loud.
+        panic_model_f11c_family(b"request-istate", u64::from(desc.istate));
+    }
+    let pdev = unsafe { *core::ptr::addr_of!(F11C_PDEV) } as usize;
+    // SAFETY: the action statics' boot-era ownership (the i8042
+    // driver is their sole holder; `next` stays None).
+    let act: &'static mut irq_core::IrqAction = unsafe {
+        if aux_test {
+            let a = &mut *core::ptr::addr_of_mut!(F11C_AUX_TEST_ACTION);
+            a.dev_id = pdev;
+            a
+        } else if irq == 1 {
+            let a = &mut *core::ptr::addr_of_mut!(F11C_KBD_ACTION);
+            a.dev_id = pdev;
+            a
+        } else {
+            let a = &mut *core::ptr::addr_of_mut!(F11C_AUX_ACTION);
+            a.dev_id = pdev;
+            a
+        }
+    };
+    desc.action = Some(act);
+    let (warn, startup) =
+        irq_core::manage::setup_irq_first_action(desc, irq_core::irqf::SHARED, |d| {
+            input_serio_domain_activate(d)
+        });
+    // `warn` is C's `WARN_ON_ONCE(!irqd_is_activated)` (chip.c:259):
+    // a splat the golden log does NOT contain, so a set flag here is
+    // a broken activation premise — loud. The chip startup value
+    // (`was_pending` from `startup_ioapic_irq`) is DISCARDED by the
+    // pinned `__setup_irq` (manage.c:1771-1773 calls `irq_startup`
+    // with no error path — the "Failed to start up" arm exists only
+    // in older kernels; verified 2026-12-19 against the pinned
+    // tree). Differential evidence for the aux pair: the check_aux
+    // delivery-test IRQ12 pulse edge-latches the 8259 slave IRR bit
+    // 4 (QEMU 11.1.4 edge semantics; the slave IMR is 0xff, so the
+    // latch is never serviced/cleared); the golden C boot runs the
+    // SAME ladder and its real AUX request succeeded — proving the
+    // golden's `startup_ioapic_irq` returned the same 1 and C
+    // ignored it (probe-verified on this boot: sirr=0x10 at ctr
+    // 0x70). `startup` stays observed for the state gates below.
+    let _ = startup;
+    if warn {
+        panic_model_f11c_family(b"request-warn-not-activated", u64::from(irq));
+    }
+    if !desc.is_started()
+        || !desc.is_activated()
+        || desc.irq_masked()
+        || desc.irq_disabled()
+        || desc.depth != 0
+    {
+        panic_model_f11c_family(b"request-state", u64::from(desc.state));
+    }
+    // The activation RTE read-back gate (the F.7c timer precedent):
+    // pin `irq` (the legacy identity mapping) carries the fresh
+    // vector, edge, unmasked, physical dest 0.
+    {
+        let apicd = unsafe { &(*core::ptr::addr_of!(F7B_APICD))[irq as usize] };
+        let mut io = f7c_io();
+        let (lo, hi) = io.read_entry(irq as u8);
+        let want = apic::ioapic::RouteEntry { w1: lo, w2: hi };
+        if want.vector() != apicd.hw_cfg_vector as u32
+            || want.delivery_mode() != 0
+            || want.dest_mode_logical()
+            || want.active_low()
+            || want.is_level()
+            || want.masked()
+            || want.dest() != 0
+        {
+            panic_model_f11c_family(b"rte-request", (u64::from(lo) << 32) | u64::from(hi));
+        }
+    }
+    0
+}
+
+/// `irq_activate`'s `irq_domain_activate_irq(irq_data, false)` for
+/// the i8042 descs (the closure body of [`f11c_request_irq`], named
+/// to keep the closure a thin call).
+fn input_serio_domain_activate(d: &mut irq_core::IrqDesc<apic::ioapic::MpChipData>) -> bool {
+    irq_core::manage::irq_domain_activate(d, Some(f11c_vector_activate), Some(f11c_mp_activate))
+}
+
+/// `free_irq(irq, i8042_platform_device)` (manage.c:2034 +
+/// `__free_irq`): sole-action removal, `irq_shutdown` (the ioapic
+/// chip has NO `.irq_shutdown`/`.irq_disable` → `__irq_disable
+/// (mask=true)`: set DISABLED, `mask_irq` (RTE mask + MASKED),
+/// depth++, clear STARTED), then the `!desc->action` tail
+/// `irq_domain_deactivate_irq` (manage.c:1985-1996 — the own-domain
+/// `ioapic_mask_entry` then the vector domain's `clear_irq_vector` +
+/// re-reservation). `irq_settings_clr_disable_unlazy` (NO_LAZY) and
+/// the `chip_bus_lock`/procfs legs are state-only honest absences.
+fn f11c_free_irq(irq: u32) {
+    if irq != 1 && irq != 12 {
+        panic_model_f11c_family(b"free-irq-set", u64::from(irq));
+    }
+    let desc = f7b_desc(irq as usize);
+    if desc.action.is_none() {
+        // `WARN(1, "Trying to free already-free IRQ %d")` — C would
+        // print and return NULL; the crate's pairing contract makes
+        // this a broken premise, loud.
+        panic_model_f11c_family(b"free-already-free", u64::from(irq));
+    }
+    desc.action = None;
+    if (desc.istate & (irq_core::istate::PENDING | irq_core::istate::REPLAY)) != 0 {
+        // `clear_irq_resend` (resend.c:85-90) = hlist_del_init of a
+        // NEVER-ENQUEUED node (no SW_RESEND queue in the model):
+        // a flagged desc means the queue leg is genuinely reached —
+        // out of model, never a silent flag scrub.
+        panic_model_f11c_family(b"free-istate", u64::from(desc.istate));
+    }
+    // irq_shutdown (manage.c:326-345):
+    if desc.is_started() {
+        desc.depth += 1;
+        // `__irq_disable(desc, true)` (chip.c:361-375): not yet
+        // disabled → set DISABLED, no `.irq_disable` → mask_irq.
+        if !desc.irq_disabled() {
+            desc.state |= irq_core::irqd::IRQ_DISABLED;
+        }
+        irq_core::chip::mask_irq(desc);
+        desc.state &= !irq_core::irqd::IRQ_STARTED;
+    }
+    // The last-action deactivate tail (own op first, then the
+    // vector domain):
+    irq_core::manage::irq_domain_deactivate(
+        desc,
+        Some(f11c_mp_deactivate),
+        Some(f11c_vector_deactivate),
+    );
+    if desc.is_started()
+        || desc.is_activated()
+        || !desc.irq_masked()
+        || !desc.irq_disabled()
+        || desc.depth != 1
+    {
+        panic_model_f11c_family(b"free-state", u64::from(desc.state));
+    }
+    // The RTE read-back after deactivate: MASKED again (the aux-
+    // test teardown leaves the pin masked between the two requests).
+    {
+        let mut io = f7c_io();
+        let (lo, _hi) = io.read_entry(irq as u8);
+        if lo & apic::ioapic::RTE_MASKED == 0 {
+            panic_model_f11c_family(b"rte-free", u64::from(lo));
+        }
+    }
+}
+
+/// The chip access seam (design §4): the REAL controller legs.
+/// The `inb`/`outb` pair is the byte-port primitive (the i8042
+/// protocol pacing — the IBF/OBF handshakes — lives in the crate's
+/// `wait_write`/`wait_read`, mirroring C's `wait_until_sent`, so
+/// the raw `outb` here matches C's `outb()` calls exactly).
+/// `irq_save`/`irq_restore` carry the rflags.IF token: inside the
+/// ISR thunks IF is already clear (the interrupt gate), so the
+/// nested token is 0 and the restore correctly never `sti`s.
+/// `poll_wait` is the bare `pause` spin: under IF=0 (the command
+/// windows) QEMU latches OBF for the status poll to see; under
+/// IF=1 (the libps2 `wait_flag` completions) progress comes from
+/// the REAL IRQ1/IRQ12 flows feeding the same crate delivery core.
+/// `sleep_ms` is the boot-era jiffies spin (`msleep` with the tick
+/// live; the crate only reaches it in process context).
+struct F11cIo;
+
+impl input::ChipOps for F11cIo {
+    fn inb(port: u16) -> u8 {
+        // SAFETY: byte access to the 0x60/0x64 controller ports
+        // (the i8042 protocol addresses; the `inb_masked` note).
+        unsafe { inb_masked(port) }
+    }
+
+    fn outb(port: u16, val: u8) {
+        // SAFETY: as inb; the IBF handshake precedes every call
+        // (the crate's wait_write contract).
+        unsafe { outb(port, val) }
+    }
+
+    fn irq_save() -> usize {
+        let tok = f7c_irqs_enabled() as usize;
+        // SAFETY: `cli` (the f7c_cli note).
+        unsafe { f7c_cli() };
+        tok
+    }
+
+    fn irq_restore(saved: usize) {
+        if saved != 0 {
+            // SAFETY: only when the token proves IF was set
+            // (`native_irq_restore` semantics).
+            unsafe { f7c_sti() };
+        }
+    }
+
+    fn jiffies() -> u64 {
+        f7c_jiffies()
+    }
+
+    fn poll_wait() {
+        f7c_pause();
+    }
+
+    fn sleep_ms(ms: u64) {
+        // The boot-era `msleep`: the live tick (HZ = 1000 →
+        // 1 tick per ms) advances `jiffies_64`.
+        let end = f7c_jiffies().wrapping_add(ms);
+        while time_timer::time_before_eq(f7c_jiffies() as i64, end as i64) {
+            f7c_pause();
+        }
+    }
+
+    fn request_irq(irq: u32, aux_test: bool) -> i32 {
+        f11c_request_irq(irq, aux_test)
+    }
+
+    fn free_irq(irq: u32) {
+        f11c_free_irq(irq)
+    }
+}
+
+/// The `i8042_driver.probe` trampoline (i8042.c `i8042_probe` → the
+/// crate's full ladder): the did is captured as `F11C_PDEV` first
+/// (the request legs' `dev_id`, C's pdev-pointer identity).
+fn f11c_i8042_platform_probe(
+    model: &mut base::model::DeviceModel,
+    tab: &mut kobject::KobjectTable,
+    did: base::model::Did,
+) -> i32 {
+    // SAFETY: the F11C_PDEV note.
+    unsafe { *core::ptr::addr_of_mut!(F11C_PDEV) = did };
+    input::serio::i8042::probe::<F11cIo>(model, tab, did)
+}
+
+/// Render one crate `I8042Event` byte-exactly (the i8042.c pr_fmt
+/// "i8042: " family + the `serio: ` registration line + the PNP
+/// legs from i8042-acpipnpio.h). Failure texts are the pinned
+/// upstream strings (cites at each arm); NONE of the failure arms
+/// can fire on the golden family — they render faithfully here so a
+/// divergent boot DIFFS like C would, never via a silent drop.
+fn f11c_render_i8042_event(e: input::serio::i8042::I8042Event) {
+    use input::serio::i8042::I8042Event as E;
+    match e {
+        E::SerioPort {
+            name,
+            name_len,
+            irq,
+        } => record(move |co| {
+            // i8042.c:1414-1418 `serio: %s at %#lx,%#lx irq %d`
+            // (the constants I8042_DATA_REG/I8042_COMMAND_REG).
+            co.bytes(b"serio: ");
+            co.bytes(&name[..name_len]);
+            co.bytes(b" at ");
+            co.hashlx(0x60);
+            co.byte(b',');
+            co.hashlx(0x64);
+            co.bytes(b" irq ");
+            co.dec_width(u64::from(irq), 0);
+        }),
+        E::WarnKeylock => record(|co| {
+            co.bytes(b"i8042: Warning: Keylock active"); // i8042.c:1029
+        }),
+        E::WarnAuxDisable => {
+            // i8042.c:852-853 (the pair, one event).
+            record(|co| {
+                co.bytes(
+                    b"i8042: Failed to disable AUX port, but continuing anyway... Is this a SiS?",
+                );
+            });
+            record(|co| {
+                co.bytes(
+                    b"i8042: If AUX port is really absent please use the 'i8042.noaux' option",
+                );
+            });
+        }
+        E::ErrEnablePort { kbd } => record(move |co| {
+            co.bytes(b"i8042: Failed to enable "); // :625 / :644
+            co.bytes(if kbd { b"KBD port" } else { b"AUX port" });
+        }),
+        E::CtrClose { kbd, reactivate } => record(move |co| {
+            // :397 pr_warn / :404 pr_err, port_name = "KBD"/"AUX".
+            co.bytes(if reactivate {
+                b"i8042: Can't reactivate "
+            } else {
+                b"i8042: Can't write CTR while closing "
+            });
+            co.bytes(if kbd { b"KBD" } else { b"AUX" });
+            co.bytes(b" port");
+        }),
+        E::PortAddFailed {
+            name,
+            name_len,
+            err,
+        } => record(move |co| {
+            // serio.c device_add failure shape (the event's name
+            // slot carries both string legs).
+            co.bytes(b"serio: device_add() failed for ");
+            co.bytes(&name[..name_len]);
+            co.bytes(b" (");
+            co.bytes(&name[..name_len]);
+            co.bytes(b"), error: ");
+            console_signed(co, i64::from(err));
+        }),
+        E::PnpController {
+            kbd_name,
+            kbd_len,
+            aux_name,
+            aux_len,
+            data_reg,
+            command_reg,
+            kbd_irq,
+            aux_irq,
+            both,
+        } => record(move |co| {
+            // i8042-acpipnpio.h:1672-1677 `PNP: PS/2 Controller
+            // [%s%s%s] at %#x,%#x irq %s%s%s` (+ the i8042: pr_fmt).
+            co.bytes(b"i8042: PNP: PS/2 Controller [");
+            co.bytes(&kbd_name[..kbd_len]);
+            if both {
+                co.byte(b',');
+            }
+            co.bytes(&aux_name[..aux_len]);
+            co.bytes(b"] at ");
+            co.hashlx(u64::from(data_reg));
+            co.byte(b',');
+            co.hashlx(u64::from(command_reg));
+            co.bytes(b" irq ");
+            if kbd_len > 0 {
+                co.dec_width(u64::from(kbd_irq), 0);
+            }
+            if both {
+                co.byte(b',');
+            }
+            if aux_len > 0 {
+                co.dec_width(u64::from(aux_irq), 0);
+            }
+        }),
+        E::PnpNoController => record(|co| {
+            co.bytes(b"i8042: PNP: No PS/2 controller found."); // :1651
+        }),
+        E::PnpProbingDirect => record(|co| {
+            co.bytes(b"i8042: Probing ports directly."); // :1660
+        }),
+        E::PnpWarnInvalid { data, reg, def } => record(move |co| {
+            // :1690/:1700.
+            co.bytes(b"i8042: PNP: PS/2 controller has invalid ");
+            co.bytes(if data {
+                b"data port "
+            } else {
+                b"command port "
+            });
+            co.hashlx(u64::from(reg));
+            co.bytes(b"; using default ");
+            co.hashlx(u64::from(def));
+        }),
+        E::PnpWarnNoKbdIrq { def } => record(move |co| {
+            co.bytes(b"i8042: PNP: PS/2 controller doesn't have KBD irq; using default ");
+            co.dec_width(u64::from(def), 0);
+        }),
+        E::PnpWarnAuxDisabled => record(|co| {
+            co.bytes(b"i8042: PNP: PS/2 appears to have AUX port disabled, if this is incorrect please boot with i8042.nopnp");
+        }),
+        E::PnpWarnNoAuxIrq { def } => record(move |co| {
+            co.bytes(b"i8042: PNP: PS/2 controller doesn't have AUX irq; using default ");
+            co.dec_width(u64::from(def), 0);
+        }),
+    }
+}
+
+/// Render + drain the payload input core's `Registered` events at
+/// this slot (the F10b input.c:2440-2443 `%s as %s` renderer
+/// reused for the family's L348/L311-class lines — one core, one
+/// render shape, one numbering).
+fn f11c_render_input_events() {
+    // SAFETY: single writer (the static's note).
+    let input = unsafe { &*core::ptr::addr_of!(F10B_INPUT) };
+    for i in 0..input.nevts {
+        let input::InputEvent::Registered {
+            name,
+            name_len,
+            path,
+            path_len,
+        } = input.events[i];
+        record(move |co| {
+            co.bytes(b"input: ");
+            co.bytes(&name[..name_len]);
+            co.bytes(b" as ");
+            co.bytes(&path[..path_len]);
+        });
+    }
+    // SAFETY: single writer (the static's note).
+    unsafe { (*core::ptr::addr_of_mut!(F10B_INPUT)).drain_events() };
+}
+
+/// Drain + render the i8042 module's event channel.
+fn f11c_render_core_events() {
+    // SAFETY: single writer (the crate module-global discipline).
+    unsafe {
+        let core = &mut *core::ptr::addr_of_mut!(input::serio::i8042::I8042);
+        for i in 0..core.nevts {
+            f11c_render_i8042_event(core.events[i]);
+        }
+        core.nevts = 0;
+    }
+}
+
+/// The family cell: the golden L338-L348 producers in C initcall
+/// order (see the design doc §3 walk; the atkbd/psmouse driver
+/// registrations follow the i8042 platform probe per the
+/// drivers/input/Makefile link order — keyboard/ before mouse/ is
+/// what makes input1 = atkbd and the doomed-AUX gap at input2).
+fn f11c_i8042_serio_run(zp: usize) {
+    // Out-of-model sentinels: the i8042 module parameters (the
+    // quirks/defaults walk is pinned to the no-params family; the
+    // DMI quirk table is the docs/inventory/08 obligation).
+    if cmdline_has(zp, b"i8042.") {
+        panic_model_f11c_family(b"cmdline-params", 0);
+    }
+
+    // ---- serio_init (serio.c:992-1004, subsys_initcall): the
+    // silent bus_register lands inside this cell (no golden line;
+    // the F.11a pnp bus precedent).
+    let err = {
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        base::bus::bus_register(model, tab, &F11C_SERIO_BUS)
+    };
+    if err != 0 {
+        panic_model_f11c_family(b"serio-bus", u64::from(err as u32));
+    }
+    input::serio::bus::bind_bus(&F11C_SERIO_BUS);
+    // The crate bindings (set-once boot era): the SAME input core
+    // the F.10b class era used (one numbering: input0 = Power
+    // Button, 1 = atkbd, 2 = the doomed AUX alloc, 3 = psmouse)
+    // + the payload jiffies + the two serio driver identities.
+    // SAFETY: the bind_input/bind_jiffies set-once notes.
+    unsafe { input::bind_input(&mut *core::ptr::addr_of_mut!(F10B_INPUT)) };
+    input::bind_jiffies(f7c_jiffies);
+    if input::serio::i8042::bind_serio_driver(&F11C_ATKBD_DRIVER, input::serio::bus::DrvTag::Atkbd)
+        .is_err()
+        || input::serio::i8042::bind_serio_driver(
+            &F11C_PSMOUSE_DRIVER,
+            input::serio::bus::DrvTag::Psmouse,
+        )
+        .is_err()
+    {
+        panic_model_f11c_family(b"bind-serio-driver", 0);
+    }
+
+    // ---- i8042_platform_init (acpipnpio.h:1796-1866): the irq
+    // defaults (1/12) are the crate I8042 fields' initial values;
+    // i8042_check_quirks is the no-QEMU-entry defaults state
+    // (recorded); the pr_debug quirks print is off (golden fact);
+    // then i8042_pnp_init (:1627-1726). C STORES the
+    // pnp_register_driver errors (only the `*_registered`
+    // bookkeeping consumed them, never an exit) — modeled: proceed
+    // to i8042_pnp_finish either way; the probes ran INSIDE the
+    // registrations (the pnp bus autoprobe, f11_pnp_bus_match/probe
+    // driver-identity dispatch).
+    {
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        let (_vid, _e1) = base::drv::driver_register(model, tab, &F11C_PNP_KBD_DRIVER);
+    }
+    {
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        let (_vid, _e2) = base::drv::driver_register(model, tab, &F11C_PNP_AUX_DRIVER);
+    }
+    if input::serio::i8042_pnp::pnp_init_finish() != 0 {
+        panic_model_f11c_family(b"pnp-finish", 0);
+    }
+    input::serio::i8042_pnp::drain_events(f11c_render_i8042_event);
+
+    // The two dead commands (acpipnpio.h:1862-1866): the A20 GATE
+    // 0x10d1 + SMM null 0x00ff run BEFORE `i8042_present = true`
+    // (:1620 — i8042.c) so `i8042_command` (-1 when !present)
+    // fails them both and the results are discarded (the crate
+    // enforces the same gate; the -1 gate below PROVES present was
+    // still false here).
+    {
+        let mut a20 = [0xdfu8, 0, 0, 0];
+        if input::serio::i8042::i8042_command::<F11cIo>(&mut a20, 0x10d1) != -1 {
+            panic_model_f11c_family(b"a20-present-early", 0);
+        }
+        let mut null = [0u8, 0, 0, 0];
+        if input::serio::i8042::i8042_command::<F11cIo>(&mut null, 0x00ff) != -1 {
+            panic_model_f11c_family(b"smm-present-early", 0);
+        }
+    }
+
+    // ---- i8042_controller_check (i8042.c:931-938): the flush; the
+    // "No controller found" -ENODEV leg would ABORT the family —
+    // loud here (the golden family has the controller). Sets
+    // `i8042_present` (crate `init_controller_check`).
+    if input::serio::i8042::init_controller_check::<F11cIo>() != 0 {
+        f11c_render_core_events();
+        panic_model_f11c_family(b"controller-check", 0);
+    }
+
+    // ---- platform_driver_register(&i8042_driver) THEN
+    // platform_device_add (i8042.c:1622-1634 — driver BEFORE
+    // device: the device's `device_add` autoprobe fires the probe;
+    // base dd `bus_probe_device` → `device_initial_probe`, bus.rs:
+    // 227, the autoprobe flag set at bus_register, bus.c:978).
+    {
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        let (vid, err) = base::drv::driver_register(model, tab, &F11C_I8042_DRIVER);
+        if err != 0 || vid == base::model::NONE {
+            panic_model_f11c_family(b"i8042-plat-driver", u64::from(err as u32));
+        }
+    }
+    {
+        // The C `platform_device_alloc("i8042", -1)`: name verbatim
+        // (PLATFORM_DEVID_NONE), parent platform_bus, NO resources
+        // (C attaches none; the legacy iobases are the driver's own
+        // constants).
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        let tree = unsafe { &mut *core::ptr::addr_of_mut!(F9_RES_TREE) };
+        let iomem_root = tree.iomem_root;
+        let ioport_root = unsafe { *core::ptr::addr_of!(F9_IOPORT_ROOT) };
+        let (_did, err) = base::platform::platform_device_register(
+            model,
+            tab,
+            tree,
+            iomem_root,
+            ioport_root,
+            &base::platform::PlatformDeviceInit {
+                pname: b"i8042",
+                id: None,
+                parent: base::model::NONE,
+                companion: None,
+                res: &[],
+            },
+        );
+        // C only fails the initcall on the REGISTER error (the probe
+        // error legs print their own lines — the render above and
+        // the state gates below catch every divergent path).
+        if err != 0 {
+            panic_model_f11c_family(b"i8042-plat-dev", u64::from(err as u32));
+        }
+    }
+    // The L339/L340 `serio:` prints (i8042_register_ports, port
+    // order KBD then AUX) + any controller-leg events, at this
+    // golden slot.
+    f11c_render_core_events();
+
+    // ---- atkbd_init THEN psmouse_init (the Makefile-order pair):
+    // driver_register → driver_attach over the two unbound ports.
+    // atkbd binds KBD (input1, the L348-class print rendered from
+    // the core events at this slot) and its doomed AUX attempt
+    // consumes input2 (ps2_is_keyboard_id(0x00) rejects the mouse
+    // answer, the libps2 non-keyboard fast fail, the serio_close
+    // CTR 41→43 pair). psmouse then binds AUX (IMEX ladder,
+    // input3). Probe failures do NOT fail the registration
+    // (driver.c really_probe error path).
+    {
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        let (vid, err) = base::drv::driver_register(model, tab, &F11C_ATKBD_DRIVER);
+        if vid == base::model::NONE || err != 0 {
+            panic_model_f11c_family(b"atkbd-register", u64::from(err as u32));
+        }
+    }
+    f11c_render_input_events();
+    // The atkbd event channel renders NOTHING on the healthy path
+    // (all variants are warn/err prints the golden lacks) — zero
+    // events is the gate; a nonzero count means the wire diverged.
+    // SAFETY: single writer (the crate static's note).
+    let akn = unsafe { *core::ptr::addr_of!(input::keyboard::atkbd::ATKBD_NEVTS) };
+    if akn != 0 {
+        panic_model_f11c_family(b"atkbd-events", akn as u64);
+    }
+    {
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        let (vid, err) = base::drv::driver_register(model, tab, &F11C_PSMOUSE_DRIVER);
+        if vid == base::model::NONE || err != 0 {
+            panic_model_f11c_family(b"psmouse-register", u64::from(err as u32));
+        }
+    }
+    f11c_render_input_events();
+    if unsafe { *core::ptr::addr_of!(input::mouse::psmouse_base::PSMOUSE_NEVTS) } != 0 {
+        panic_model_f11c_family(b"psmouse-events", 0);
+    }
+    // `bus_register_notifier(&serio_bus, i8042_kbd_bind_notifier)`
+    // + `panic_blink = i8042_panic_blink` (i8042.c:1636-1637): the
+    // kbd-rebind-on-driver-bind notifier feeds only the panic-
+    // blink/deferred-rescan machinery — recorded honest absence
+    // (docs/inventory/08), no observable boot-family effect.
+
+    // ---- Endstate gates (the functional proof behind the five
+    // rendered lines; the same asserts as the crate mega cell).
+    {
+        // SAFETY: read-only gates over the crate module globals
+        // (all writers completed above, single boot thread).
+        let core = unsafe { &*core::ptr::addr_of!(input::serio::i8042::I8042) };
+        assert!(core.present);
+        assert_eq!(core.initial_ctr, 0x61, "QEMU boot CTR");
+        assert_eq!(core.ctr, 0x43, "post-setup CTR (doomed-AUX close included)");
+        assert!(!core.direct);
+        assert!(!core.mux_present);
+        assert!(core.kbd_irq_registered && core.aux_irq_registered);
+        assert_eq!(core.kbd_irq, 1);
+        assert_eq!(core.aux_irq, 12);
+        assert_eq!(&core.kbd_firmware[..core.kbd_fw_len], b"PNP: PNP0303");
+        assert_eq!(&core.aux_firmware[..core.aux_fw_len], b"PNP: PNP0F13");
+
+        let pnpst = unsafe { &*core::ptr::addr_of!(input::serio::i8042_pnp::I8042_PNP) };
+        assert_eq!(pnpst.data_reg, 0x60);
+        assert_eq!(pnpst.command_reg, 0x64);
+        assert_eq!(pnpst.kbd_devices, 1);
+        assert_eq!(pnpst.aux_devices, 1);
+        assert_eq!(&pnpst.kbd_name[..pnpst.kbd_name_len], b"PNP0303:KBD");
+        assert_eq!(&pnpst.aux_name[..pnpst.aux_name_len], b"PNP0f13:MOU");
+
+        let kbd_idx = core.ports[input::serio::i8042::I8042_KBD_PORT_NO].serio;
+        let aux_idx = core.ports[input::serio::i8042::I8042_AUX_PORT_NO].serio;
+        assert_eq!(input::serio::bus::serio_port(kbd_idx).unwrap().number, 0);
+        assert_eq!(input::serio::bus::serio_port(aux_idx).unwrap().number, 1);
+        assert_eq!(
+            input::serio::bus::serio_port(kbd_idx).unwrap().id.ty,
+            input::serio::bus::SERIO_8042_XL
+        );
+        assert_eq!(
+            input::serio::bus::serio_port(aux_idx).unwrap().id.ty,
+            input::serio::bus::SERIO_8042
+        );
+        assert_eq!(
+            input::serio::bus::drv_tag(kbd_idx),
+            input::serio::bus::DrvTag::Atkbd
+        );
+        assert_eq!(
+            input::serio::bus::drv_tag(aux_idx),
+            input::serio::bus::DrvTag::Psmouse
+        );
+        assert!(
+            core.ports[input::serio::i8042::I8042_KBD_PORT_NO].driver_bound
+                && core.ports[input::serio::i8042::I8042_AUX_PORT_NO].driver_bound
+        );
+
+        let ak = unsafe { &*core::ptr::addr_of!(input::keyboard::atkbd::ATKBD) };
+        let kbd_slot = ak.iter().position(|a| a.used).expect("atkbd slot");
+        assert_eq!(ak[kbd_slot].id, 0xab41);
+        assert!(ak[kbd_slot].translated);
+
+        let pm = unsafe { &*core::ptr::addr_of!(input::mouse::psmouse_base::PSMOUSE) };
+        let mouse_slot = pm.iter().position(|p| p.used).expect("psmouse slot");
+        assert_eq!(
+            pm[mouse_slot].protocol,
+            input::mouse::psmouse_base::Proto::Imex
+        );
+        assert_eq!(pm[mouse_slot].pktsize, 4);
+        assert_eq!(
+            pm[mouse_slot].state,
+            input::mouse::psmouse_base::PSMOUSE_ACTIVATED
+        );
+        assert_eq!(
+            &pm[mouse_slot].devname[..pm[mouse_slot].devname_len],
+            b"ImExPS/2 Generic Explorer Mouse"
+        );
+
+        let ic = unsafe { &*core::ptr::addr_of!(F10B_INPUT) };
+        let live = ic.devs.iter().filter(|d| d.used).count();
+        assert_eq!(live, 3, "Power Button + atkbd + psmouse live");
+        let kbd_dev = ic
+            .devs
+            .iter()
+            .find(|d| d.used && d.name[..d.name_len] == b"AT Translated Set 2 keyboard"[..])
+            .expect("kbd input dev");
+        assert_eq!(kbd_dev.number, 1, "golden input1");
+        assert_eq!(kbd_dev.bustype, input::BUS_I8042);
+        assert_eq!(kbd_dev.vendor, 0x0001);
+        assert_eq!(kbd_dev.product, 1, "translated -> product 1");
+        assert_eq!(kbd_dev.version, 0xab41);
+        let mouse_dev = ic
+            .devs
+            .iter()
+            .find(|d| d.used && d.name[..d.name_len] == b"ImExPS/2 Generic Explorer Mouse"[..])
+            .expect("mouse input dev");
+        assert_eq!(mouse_dev.number, 3, "the input2 gap: golden input3");
+        assert_eq!(mouse_dev.bustype, input::BUS_I8042);
+        assert_eq!(mouse_dev.vendor, 0x0002);
+        assert_eq!(mouse_dev.product, 6, "IMEX product 6");
+    }
+    {
+        // The live desc endstate: both ports carry their real
+        // `i8042` action (the aux-test action was freed and
+        // replaced), started/activated/unmasked/depth 0.
+        for (irq, want_handler) in [
+            (1usize, f11c_irq_i8042 as fn(u32, usize) -> irq_core::IrqRet),
+            (
+                12usize,
+                f11c_irq_i8042 as fn(u32, usize) -> irq_core::IrqRet,
+            ),
+        ] {
+            let desc = unsafe { &(*core::ptr::addr_of!(F7B_DESCS))[irq] };
+            let act = desc.action.as_ref().expect("i8042 action");
+            assert_eq!(act.name, b"i8042");
+            assert_eq!(act.handler as usize, want_handler as usize);
+            assert_eq!(act.flags, irq_core::irqf::SHARED);
+            assert_eq!(
+                act.irq,
+                u32::try_from(irq).unwrap(),
+                "the crate's request legs pin the irq"
+            );
+            assert!(desc.is_started() && desc.is_activated());
+            assert!(!desc.irq_masked() && !desc.irq_disabled());
+            assert_eq!(desc.depth, 0);
+        }
+    }
 }
 
 /// Boundary sentinel (B-46-1): any input outside the modeled run
@@ -18340,6 +19405,19 @@ fn mb5c_memory_accounting(zp: usize) {
         // with the LIVE 16550A probe; design boot-mid-window-slice.md
         // §27).
         mb46f_level6_device_run(zp);
+
+        // --- F.11c: the i8042/serio/ps2 family (golden L338-L348 —
+        // the PNP PS/2 controller harvest, the serio port pair, the
+        // atkbd (input1 + doomed-AUX input2 gap) and psmouse-IMEX
+        // (input3) binds; the live chip legs run on the F.7b/F.7c
+        // IRQ substrate (real port IO, IF-token critical sections,
+        // request/free_irq over the IO-APIC descs with the F.11c
+        // vector activate_reserved leg). The five golden family
+        // lines append after the level-6 window as the documented
+        // gap region (inter-driver interleave of OTHER subsystems
+        // lands with their own units; the window checker pins the
+        // five lines' bytes and order); design f11c-i8042-serio.md.
+        f11c_i8042_serio_run(zp);
 
         // --- M-B.16b: the post-Memory: head cache window (design
         // §3.19): ptlock_cache_init + the pgtable/debug no-op records.

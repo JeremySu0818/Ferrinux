@@ -33,8 +33,10 @@
 //! single-boot-CPU-dead here — `apic_chip_data` carries no such
 //! state because nothing upstream can set it before secondary-CPU
 //! and affinity-setter eras; `chip_data_update`'s `vector_irq` slot
-//! write only occurs on real (re)allocations, which none of the
-//! legs modeled here perform on the golden family.
+//! write runs only on real (re)allocations — the FIRST such leg on
+//! the golden family is [`x86_vector_activate_reserved`] (the
+//! i8042-era first-action activate of the setup_IO_APIC realloc
+//! descs, F.11c).
 
 use crate::apicdef::isa_irq_vector;
 use irq_matrix::{Cpumask, IrqMatrix, MatrixError};
@@ -267,4 +269,94 @@ pub fn x86_vector_activate_pinned<const C: usize, const W: usize>(
         return Err(MatrixError::NoSpace);
     }
     Ok(())
+}
+
+/// `x86_vector_activate` (:461-482) for the RESERVED descs — the
+/// setup_IO_APIC realloc family (can_reserve + has_reserved, NOT
+/// managed) reaching a first-action activate (`reserve == false`, so
+/// the `vector_assign_managed_shutdown` arm at :474-475 is skipped):
+/// `activate_reserved` (:405-422) → `assign_irq_vector_any_locked`
+/// (:287-315) → `assign_vector_locked` (:240-269) → the REAL
+/// `irq_matrix_alloc` (reserved bookkeeping: the differential
+/// `alloc 1 f` scenario leg) → `chip_data_update` (:150-193) — the
+/// FIRST real (re)allocation on the golden family (the i8042 port
+/// requests for descs 1/12, era F.11c), which is what performs the
+/// `vector_irq` slot write the module docs recorded as absent.
+///
+/// Attempt structure identical to [`x86_vector_activate_pinned`]
+/// (attempt 1: the empty node∩affinity mask refused with `-EINVAL`,
+/// zero change; attempt 2: `affmsk ∩ cpu_online_mask` = `{cpu0}`) —
+/// but here `apicd->vector == 0` (cleared by `clear_irq_vector` in
+/// the realloc arm), so `assign_vector_locked` takes the full
+/// allocation path instead of the early-return. The slot write is
+/// gated by `BUG_ON(!IS_ERR_OR_NULL(vector_irq[cpu][newvec]))`
+/// (:190): a slot holding a live desc (>= 0, not this virq) is the
+/// loud arm, never a silent overwrite.
+///
+/// The `apic_update_irq_cfg` leg's `apic_update_vector` is the
+/// xAPIC no-op (`apic->update_vector` is NULL on `apic_bsp` — only
+/// hv_apic installs it, apic.h:473-477; recorded absence), and the
+/// effective-affinity update is `cpumask_of(cpu0)` state the model
+/// carries in `apicd.cpu` (honest absence — no consumer).
+///
+/// `activate_reserved`'s tail clears `has_reserved` (:412) and keeps
+/// `can_reserve` (the `!irqd_can_reserve` reset at :420-421 is false
+/// — the desc's `IRQD_CAN_RESERVE` is set); a `-ENOSPC` from the
+/// allocation returns it unmodified (upstream keeps the reservation,
+/// :411 `if (!ret)`).
+///
+/// Returns the assigned vector (the caller feeds it to
+/// `ioapic_setup_msg_from_msi` through `setup_msg_routing`).
+pub fn x86_vector_activate_reserved<const C: usize, const W: usize>(
+    virq: u32,
+    apicd: &mut ApicChipData,
+    matrix: &mut IrqMatrix<C, W>,
+    vtable: &mut VectorTable,
+) -> Result<usize, MatrixError> {
+    // :472-478 dispatch: this function models ONLY the has_reserved
+    // arm; reaching it with the pinned or managed shape means the
+    // caller misread its apicd.
+    if !apicd.can_reserve || !apicd.has_reserved {
+        return Err(MatrixError::Invalid);
+    }
+    // Attempt 1 (:293-298): empty node∩affinity mask — refused, zero
+    // state change (the era-2 FEXPR-verified mask geometry).
+    let empty = Cpumask::<W>::new();
+    let (total_b, resv_b) = (matrix.total_allocated, matrix.reserved());
+    match matrix.alloc(&empty, apicd.has_reserved) {
+        Err(MatrixError::Invalid)
+            if matrix.total_allocated == total_b && matrix.reserved() == resv_b => {}
+        _ => return Err(MatrixError::NoSpace),
+    }
+    // Attempt 2 (:300-303): affmsk ∩ online = {cpu0}.
+    // assign_vector_locked's early return (:255-257) requires a
+    // live vector — the realloc family has vector == 0, so a
+    // non-zero apicd here is the unmodeled move machinery.
+    if apicd.vector != 0 {
+        return Err(MatrixError::NoSpace);
+    }
+    let mut online = Cpumask::<W>::new();
+    online.set_cpu(0, true);
+    let alloc = matrix.alloc(&online, apicd.has_reserved)?;
+    // chip_data_update (:150-193): `prev_vector = 0` (:167) and the
+    // `!apicd->vector` jump to setnew (:168) — no move, no
+    // apic_free_vector (apicd->vector == 0 gated above); the
+    // BUG_ON slot gate (:190) — checked AFTER the allocation, as in
+    // C (upstream BUGs on a live slot with the bit already taken,
+    // so this arm reports the error WITHOUT rollback: the payload
+    // halts execution there anyway); then the slot write (:191).
+    let slot = vtable.get(alloc.bit);
+    if slot >= 0 && slot as usize != virq as usize {
+        return Err(MatrixError::NoSpace); // a live desc owns the slot — loud
+    }
+    apicd.vector = alloc.bit;
+    apicd.cpu = alloc.cpu;
+    vtable.install(alloc.bit, virq as i16);
+    // apic_update_irq_cfg (:129-142): hw config (dest =
+    // calc_dest_apicid(cpu0) = 0, the recorded representation).
+    apicd.hw_cfg_vector = alloc.bit;
+    apicd.hw_cfg_dest_apicid = 0;
+    // activate_reserved tail (:411-422).
+    apicd.has_reserved = false;
+    Ok(alloc.bit)
 }

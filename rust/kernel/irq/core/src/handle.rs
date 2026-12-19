@@ -3,7 +3,7 @@
 
 use crate::chip::combine;
 use crate::desc::{wakeup_to_handled, IrqDesc, IrqRet};
-use crate::{istate, irqd};
+use crate::{irqd, istate};
 
 /// `handle_irq_event(desc)` (handle.c:199-213): clear
 /// `IRQS_PENDING`; set `IRQD_IRQ_INPROGRESS`; (the raw-spinlock

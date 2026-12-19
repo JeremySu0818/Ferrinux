@@ -34,61 +34,62 @@ pci_link objects, F.9c-3 vgaarb; F.10a scan device objects + pnpacpi,
 F.10b fixed power-button pair (input + acpi/button crates), F.10c
 `_CRS`->struct resource conversion + platform attachment + LIVE tree
 claims; F.11a real tty/serial-core + 8250 + pnp-driver chain; F.11b
-real console registry + univ8250 console lifecycle (CON_INITCALL walk).
+real console registry + univ8250 console lifecycle (CON_INITCALL
+walk); F.11c i8042/serio/libps2/atkbd/psmouse over LIVE IRQ1/IRQ12
+(the five-line golden family + the input1/input3 pair).
 
-**Just landed (2026-12-19 late-evening snapshot):**
-- F.11b LANDED: the golden L122 "printk: console [ttyS0] enabled"
-  line is re-earned from the REAL producer — new
-  `rust/kernel/printk/src/console.rs` (console_setup/
-  __add_preferred_console/register_console + the Enabled event,
-  13 host cells), init-crate `do_console_initcalls` (the
-  CON_INITCALL direct walk), the tty crate's univ8250 console trio
-  + isa DO_ONCE latch + uart_set_options + the full termios program
-  + ldisc/n_tty_init (8 f11b host cells incl. the EXACT 7-write
-  register ledger and cflag 0xCBD / LCR 0x13 / divisor 12 —
-  design-draft corrections), the payload `.con_initcall` link.ld
-  mirror + ONE cell `f6_univ8250_console_init` + console= census ->
-  real console_setup -> walk -> event render + registry/port/ldisc/
-  LIVE-0x3f8 endstate gates (panic codes 0x1101..0x1118), the mb46f
-  witness re-anchored to the registry, and the F11_TTYS_CONSOLE_LINE
-  model witness RETIRED. Golden L121 (con_init) STAYS the M-B.25
-  model at the con_init cell's walk position — recorded OPEN as
-  **F.VT** (inventory 08). Spot boots 4096/256 + all four
-  comparators green; matrix **f11b1 `pass=20 fail=0 (of 20)`**
-  (one pit-class retry flag256; evidence
-  `docs/evidence/f11b-console-lifecycle-20261219/`).
-- Current image sha256 `cde08391c66807a1856dba7094055af7efc4f078d784356c7bc30bdf7dba75e1`
-  (F.11b); record `docs/evidence/f11b-console-lifecycle-20261219/build-record-f11b.json`.
-- Earlier same day: F.10c gate fix (e820 GAP-walk `mem_lo`) + F.11a
-  (matrix f11a1 20/20) at image `e5086b7c...` — COMMITTED (51e2baa,
-  ce92ee5 incl. the prior recompression).
-- F.11b + the F.VT obligation record are COMMITTED this turn; HEAD
-  clean. Next: begin the dependency-ready unit below.
+**Just landed (2026-12-20 snapshot):**
+- F.11c LANDED: the golden family [PNP0303:KBD,PNP0f13:MOU] + the
+  two `serio:` port lines + `input: AT Translated Set 2 keyboard as
+  /devices/platform/i8042/serio0/input/input1` (probe id 0xab41) +
+  `input: ImExPS/2 Generic Explorer Mouse as
+  /devices/platform/i8042/serio1/input/input3` (IM Ex protocol, id 4,
+  pktsize 4, the input2 gap from the doomed atkbd-AUX attempt) are
+  FUNCTIONAL end-to-end: the input crate's serio bus + i8042
+  controller + i8042_pnp + libps2 + atkbd + psmouse_base (+7 vendor
+  detect modules) drive the REAL QEMU 8042 under LIVE IRQ1/IRQ12
+  delivery (crate ISR cores as real irq_chip actions), with the
+  golden CTR trajectory, the 102-leg mouse ladder, fail-loud family
+  sentinels and endstate gates (matrix f11c1 **20/20**, one
+  pit-class retry; evidence `docs/evidence/f11c-i8042-serio-input-20261219/`).
+  Three ROOT CAUSES landed with the unit: (1) `libps2` ISR-shared
+  fields required volatile accessors (compiler-cached stale `nak`
+  made every ps2_command fail -EIO — live-boot-only failure);
+  (2) `mb42f_pnp_resource_window`'s ~66 KiB stack frame (the 40 KiB
+  `devices::DeviceSet` + `HidCounters` as locals) overflowed the
+  boot stack into .bss — both are statics now (`MB42F_SCANSET`
+  in-place, `MB42F_COUNTERS` new; `HidCounters::new` const);
+  (3) the unified boot stack 32→64 KiB (4x BOOT_STACK_SIZE recorded
+  deviation, incident rationale in the asm block; frame-budget
+  reduction is an OPEN cross-cutting obligation in inventory 08).
+  The two stack incidents were root-caused with QEMU `-S` + gdb
+  hardware watchpoints on `JIFFIES_64` (transcripts in the evidence
+  dir). Supporting generalizations: irq-core SHARED-action flags,
+  apic `x86_vector_activate_reserved`, acpi-parse busid fix +
+  `i8042_pnp` migration into the input crate.
+- Current image sha256 `bd2a900be80165a35d586b284e1a24d647e9508e71773965bf21c4925d1aea46`
+  (F.11c); record `docs/evidence/f11c-i8042-serio-input-20261219/build-record-f11c.json`.
+- F.11b (matrix f11b1 20/20) + F.11a + F.10c gate fix are COMMITTED
+  (see the work log); F.11c + the boot-stack deviation record + the
+  maps entry land in THIS commit.
 
 **Next dependency-ready tasks (inventory 08):**
-1. **F.11c — i8042/serio pair** (golden defconfig L338-340 + L342 +
-   L348): i8042-acpipnpio pnp-kbd/aux drivers (probe legs
-   :1510-1556/:1541-1556, id tables, dev-link print :1672),
-   i8042_controller_check + i8042_probe (controller init, setup_aux/
-   setup_kbd port probes over the LIVE QEMU 8042), the
-   `serio: %s at %#lx,%#lx irq %d` print (i8042.c:1414), serio bus +
-   port registration (serio%lu naming :479), atkbd probe/connect
-   (L342 "AT Translated Set 2 keyboard" via the input core
-   registration print) and psmouse (L348 "ImExPS/2 Generic Explorer
-   Mouse" — QEMU F2-ID 3 ⇒ ExplorerPS/2). Design doc first.
-2. F.10 remainder - SCI/PM1 event RUNTIME (acpi_ev_* dispatch, GPEs,
-   the PM1 enable-register write), tables lifecycle, processor, acpi
-   glue (acpi_bus_type/LNXSYSTM:00).
-3. The nvram/drm announcement lines in the mb46f window.
-4. F.12 block + net cores (hash-table windows re-earned from REAL
+1. **F.10 remainder — SCI/PM1 event RUNTIME + ACPI glue**: the real
+   `acpi_irq` request_irq over the FADT SCI GSI (osl.c:72/593-605
+   acpi_sci_irq legs), PM1 enable-register programming, the
+   tables lifecycle, processor objects, acpi_bus_type/LNXSYSTM:00.
+   F.11c closed the PS/2 side of the pnp scan; the SCI side stays.
+2. The nvram/drm announcement lines in the mb46f window.
+3. F.12 block + net cores (hash-table windows re-earned from REAL
    table allocations; gendisk/socket objects).
-5. F.VT (VT layer + vgacon — re-earn golden L121; scheduled after
+4. F.VT (VT layer + vgacon — re-earn golden L121; scheduled after
    the F.11 family per dependency order).
 
 **Standing gates / recorded debt:** payload clippy EXACTLY the 8
-baseline sites (main.rs 103, 2285, 3003, 3004, 3785, 3871, 3978,
-4359); touched crates clippy 0 (lib + `--all-targets`) + fmt clean;
-workspace `cargo test` green (937 results at the F.11b snapshot);
+baseline sites (main.rs 103, 2302, 3020, 3021, 3802, 3888, 3995,
+4376 at the F.11c snapshot); touched crates clippy 0 (lib +
+`--all-targets`) + fmt clean; workspace `cargo test` green (946
+results at the F.11c snapshot);
 payload-touching changes pass the 20-boot matrix via
 `tools/tests/run_matrix.sh` (launch in BACKGROUND without a foreground
 timeout); NEVER rebuild `dist/*.bin` while a matrix runs; documented
@@ -4496,3 +4497,62 @@ of size/config, hand-derivation-pinnable):
   pair from the real chain, all four model comparators rc=0; image
   e5086b7c…; evidence `docs/evidence/f11a-serial-8250-20261219/`;
   matrix **f11a1** verdict recorded there on completion.
+
+### 2026-12-20 — F.11c LANDED: i8042/serio/libps2 + atkbd/psmouse over LIVE IRQ1/IRQ12 (golden family L338-348, matrix f11c1 20/20)
+
+- Crate (b77e225 + this unit's payload): `rust/drivers/input`
+  `serio/{mod,bus,i8042,i8042_pnp,libps2}.rs` + `keyboard/atkbd.rs`
+  + `mouse/psmouse_base.rs` + 7 vendor detect modules — the thin
+  v7.3.9 serio model (register-time `serio%lu` numbering,
+  pointer-identity driver binding, synchronous add_port), the full
+  i8042 controller leg map (wait/flush/command/ports/check_aux/
+  selftest/init/setup_{aux,kbd}/register_ports), libps2's command
+  state machine (`ps2_adjust_timeout`, RESET_BAT tolerance), the
+  atkbd 0xfa-ab-41 probe + connect, psmouse's 102-leg ladder with
+  the IM Ex winner. `i8042_pnp` (the PNP0303/PNP0f13 driver pair)
+  migrated from the pnp crate into input (pnp kept driver.c logic).
+  Input-core fixes this unit forced (host cells):
+  `input_get_disposition` in `input_event` (STATE slots, value-2
+  bypass input.c:239-242, value-gated EV_REL :267, EV_KEY dedup),
+  atkbd repeat keybit→STATE (atkbd.c:539), REL_WHEEL 0x08, the
+  setup_aux mux-junction polarity (i8042.c:719-743).
+- Payload: the F.11c window (PNP kbd/aux driver_register pair + the
+  platform i8042 driver + serio bus_register + atkbd/psmouse
+  driver_register over the two ports) with REAL IRQ1/IRQ12 actions
+  (shared i8042 ISR + aux-test ISR as irq_core actions, RTE
+  programming via the vector core incl. new
+  `x86_vector_activate_reserved`), family endstate gates (CTR 0x43,
+  driver tags, ids, packet sizes, input numbering incl. the input2
+  gap, LIVE port readbacks) — all fail-loud (panic codes f11c-*).
+  Golden five family pairs byte-exact (check_rcu_window [19]).
+- ROOT CAUSE 1 (functional, live-boot-only): libps2 ISR-shared
+  fields (`flags`/`nak`/`cmdcnt`/`cmdbuf`) must be read through
+  volatile accessors — plain `&mut` bindings let the compiler cache
+  them across interrupt windows: every `ps2_command` returned -EIO
+  on a stale NAK while the wire bytes all arrived (io-ring proof).
+  The wait loop became `wait_flag(&mut)` + the `v_*` accessor set;
+  the `aux_test_complete` loop audited (already volatile).
+- ROOT CAUSE 2+3 (boot infrastructure): a JIFFIES_64 HARDWARE
+  WATCHPOINT (QEMU `-S` + gdb, transcripts in the evidence dir)
+  caught (a) `mb42f_pnp_resource_window`'s ~66 KiB stack frame —
+  the 40 KiB `devices::DeviceSet` + `HidCounters` materialized as
+  stack locals — memcpy-spilling zeros across the .bss objects
+  below `boot_stack` incl. `JIFFIES_64` (latent since mb42f landed;
+  victim chosen by layout luck; frozen jiffies hung every
+  `wait_flag` deadline); fixed AT THE OBJECT: `MB42F_SCANSET`
+  filled IN PLACE (bulk stack→static `ptr::write` removed) +
+  `MB42F_COUNTERS` static + `HidCounters::new` const; and (b) the
+  unified boot stack still breaching its 32 KiB floor at deep
+  flush+IRQ moments (IRQ-entry pushes ON the watchword): 32→64 KiB,
+  4x the baseline BOOT_STACK_SIZE, full incident rationale in the
+  asm block; the frame-budget reduction is now an OPEN obligation
+  (inventory 08 "Cross-cutting").
+- Verification: host cells (`rust/drivers/input/tests/
+  f11c_serio_ps2.rs` mega boot-sequence cell vs the pinned QEMU
+  11.1.4 contract + `i8042_pnp_cells.rs`), apic f11c_vector_tests,
+  irq-core flow_tests, acpi-parse/pnp migrations green; workspace
+  946/0; payload clippy exactly-8; touched crates clippy 0 + fmt
+  clean; final image ZERO probe lines; spot boots 2048 clean +
+  matrix **f11c1 20/20** (flag2048 attempts=3, pit-class flake);
+  image `bd2a900b…`; evidence
+  `docs/evidence/f11c-i8042-serio-input-20261219/`.

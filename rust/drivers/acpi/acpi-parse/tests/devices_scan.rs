@@ -77,6 +77,28 @@ impl RegionOps for LiveRegs {
     }
 }
 
+/// Independent transcription of `acpi_get_name(ACPI_SINGLE_NAME)` +
+/// the `acpi_device_get_busid` default leg's underscore cleanup
+/// (scan.c:1235-1272): the 4-byte AML name (fixture segments are
+/// stored padded), then `for (i = 3; i > 1; i--)` popping at most
+/// two trailing '_' bytes. Deliberately separate from the model's
+/// implementation so the census pins the model against C, not
+/// against itself.
+fn c_bus_id(path: &str) -> String {
+    let seg = path.rsplit('.').next().unwrap();
+    let mut buf = seg.as_bytes().to_vec();
+    buf.resize(4, b'_'); // AML name padding (fixture segments are already 4)
+    let mut len = 4usize;
+    for i in (2..=3).rev() {
+        if buf[i] == b'_' {
+            len = i;
+        } else {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&buf[..len]).into_owned()
+}
+
 /// The 35-row census (path, bid, scan-time _STA, ids) — identical on
 /// all four fixture sizes (verified offline: the sizes only vary
 /// memory-device entries, none of which is a namespace Device here).
@@ -149,7 +171,7 @@ fn f10a_enumeration_census_all_sizes() {
             assert_eq!(d.dev_name_str(), bid.as_bytes(), "{mib}: {path} dev name",);
             assert_eq!(
                 d.bus_id_str(),
-                path.rsplit('.').next().unwrap().as_bytes(),
+                c_bus_id(path).as_bytes(),
                 "{mib}: {path} bus id (SINGLE_NAME)",
             );
             assert_eq!(

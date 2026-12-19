@@ -246,7 +246,10 @@ impl Default for HidCounters {
 }
 
 impl HidCounters {
-    pub fn new() -> Self {
+    /// `const` so the payload can keep the table out of the boot
+    /// stack's reach (static storage; a 1.5 KiB frame local next to
+    /// the 40 KiB DeviceSet was part of a boot-stack overflow).
+    pub const fn new() -> Self {
         HidCounters {
             keys: [[0; ID_BYTES]; MAX_DEVICES],
             lens: [0; MAX_DEVICES],
@@ -448,8 +451,21 @@ pub fn enumerate_devices<'n, 'a>(
             Some(k) => &path[k + 1..],
             None => path,
         };
-        let bl = seg.len().min(BID_BYTES);
+        let mut bl = seg.len().min(BID_BYTES);
         out.devs[i].bus_id[..bl].copy_from_slice(&seg.as_bytes()[..bl]);
+        // "Clean up trailing underscores (if any)" (scan.c:1266-1271):
+        // C walks `for (i = 3; i > 1; i--)` over the 4-byte
+        // SINGLE_NAME buffer — it pops AT MOST the last TWO '_' bytes
+        // (the walk stops at the first non-underscore and never
+        // touches indices 0/1). AML pads short names with trailing
+        // underscores, so the fixture's "KBD_"/"MOU_" recover their
+        // golden bus ids "KBD"/"MOU" here (the i8042 PNP controller
+        // line prints them).
+        let mut strips = 0usize;
+        while bl >= 3 && strips < 2 && out.devs[i].bus_id[bl - 1] == b'_' {
+            bl -= 1;
+            strips += 1;
+        }
         out.devs[i].bus_id_len = bl;
         out.devs[i].device_type = BUS_TYPE_DEVICE;
         out.n += 1;

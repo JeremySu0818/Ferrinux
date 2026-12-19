@@ -1,0 +1,33 @@
+0x000000000000fff0 in ?? ()
+Hardware watchpoint 1: *(unsigned long *)0x1318f88
+
+Thread 1 hit Hardware watchpoint 1: *(unsigned long *)0x1318f88
+
+Old value = 4294667353
+New value = 0
+0x00000000010a0be6 in memcpy ()
+
+=== CORRUPT WRITE HIT ===
+0x1318f88 <_RNvCs65MIkTvr9PQ_10time_timer10JIFFIES_64>:	0x0000000000000000
+memcpy + 38 in section .text
+#0  0x00000000010a0be6 in memcpy ()
+#1  0x0000000001050204 in ferrinux_x86_64::mb42f_pnp_resource_window ()
+#2  0x0000000000000000 in ?? ()
+rip            0x10a0be6           0x10a0be6 <memcpy+38>
+rax            0x13186b8           20022968
+rbx            0xe                 14
+rcx            0x0                 0
+rdx            0x5000              20480
+rsi            0x13184e8           20022504
+rdi            0x131d6b8           20043448
+rbp            0x1310c60           0x1310c60 <ferrinux_x86_64::PRB_INFOS+687584>
+rsp            0x13102a8           0x13102a8 <ferrinux_x86_64::PRB_INFOS+685096>
+   0x10a0bd6 <memcpy+22>:	shl    $0xa4,%ebx
+   0x10a0bd9 <memcpy+25>:	sub    %r8,%rdx
+   0x10a0bdc <memcpy+28>:	mov    %rdx,%rcx
+   0x10a0bdf <memcpy+31>:	shr    $0x3,%rcx
+   0x10a0be3 <memcpy+35>:	rep movsq (%rsi),(%rdi)
+=> 0x10a0be6 <memcpy+38>:	and    $0x7,%edx
+   0x10a0be9 <memcpy+41>:	mov    %rdx,%rcx
+   0x10a0bec <memcpy+44>:	rep movsb (%rsi),(%rdi)
+[Inferior 1 (process 1) detached]

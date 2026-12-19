@@ -5,8 +5,8 @@
 
 use crate::chip::irq_startup;
 use crate::desc::IrqDesc;
-use crate::istate;
 use crate::irqd;
+use crate::istate;
 
 /// The `irq_activate(desc)` leg (chip.c:292-299 →
 /// `irq_domain_activate_irq(d, false)`, irqdomain.c:2007-2015) for
@@ -80,11 +80,16 @@ pub fn irq_domain_deactivate<D: 'static>(
     }
 }
 
-/// The `__setup_irq` fresh-action section consumed by
-/// `setup_default_timer_irq` (manage.c:1720-1788):
-/// `irq_activate`; clear `IRQS_AUTODETECT|SPURIOUS_DISABLED|
-/// ONESHOT|WAITING`; `irqd_clear(IRQ_INPROGRESS)`;
-/// `IRQF_NOBALANCING → irqd_set(NO_BALANCING)`; then
+/// The `__setup_irq` fresh-action section (`!shared` arm,
+/// manage.c:1722-1788) consumed by `setup_default_timer_irq` and the
+/// i8042 port requests: `irq_activate`; clear `IRQS_AUTODETECT|
+/// SPURIOUS_DISABLED|ONESHOT|WAITING`; `irqd_clear(
+/// IRQ_INPROGRESS)`; the per-flag legs of `new->flags` (currently
+/// only `IRQF_NOBALANCING → irqd_set(NO_BALANCING)`
+/// manage.c:1765-1769 — `IRQF_TRIGGER_MASK` selects
+/// `__irq_set_trigger` and `IRQF_ONESHOT`/`IRQF_PERCPU` mark their
+/// own state: none of those are set by the golden-era requesters, so
+/// reaching them here is out of model and panics); then
 /// `irq_startup(desc, IRQ_RESEND, IRQ_START_COND)` (auto-enable:
 /// `irq_settings_can_autoenable` is true for a fresh legacy irq —
 /// the `else` `depth = 1` leg is not taken).
@@ -96,6 +101,7 @@ pub fn irq_domain_deactivate<D: 'static>(
 /// Returns `(warn_not_activated, chip_startup_value)`.
 pub fn setup_irq_first_action<D: 'static>(
     desc: &mut IrqDesc<D>,
+    flags: u32,
     activate: impl FnOnce(&mut IrqDesc<D>) -> bool,
 ) -> (bool, u32) {
     if !activate(desc) {
@@ -105,20 +111,42 @@ pub fn setup_irq_first_action<D: 'static>(
         panic!("irq_activate failed for a fresh action (out of model)");
     }
 
-    desc.istate &= !(istate::AUTODETECT
-        | istate::SPURIOUS_DISABLED
-        | istate::ONESHOT
-        | istate::WAITING);
+    desc.istate &=
+        !(istate::AUTODETECT | istate::SPURIOUS_DISABLED | istate::ONESHOT | istate::WAITING);
     desc.state &= !irqd::IRQ_INPROGRESS;
 
-    // The `IRQF_*` effects of THIS request
-    // (flags = IRQF_NOBALANCING | IRQF_IRQPOLL | IRQF_TIMER):
-    // NOBALANCING → IRQD_NO_BALANCING (manage.c:1765-1769).
-    // IRQF_TIMER's own `irq_settings_set_no_debug`/NO_SUSPEND legs
-    // (irqd / istate markers) are handled by the caller passing the
-    // flags it registered with — see x86-time's
-    // `setup_default_timer_irq`.
-    desc.state |= irqd::NO_BALANCING;
+    // The per-flag legs of `new->flags` (manage.c:1724-1769). None
+    // of the golden-era requesters (timer:
+    // NOBALANCING|IRQPOLL|TIMER; i8042: SHARED) exercise the trigger,
+    // PERCPU or NO_AUTOEN arms — reaching them is an explicit
+    // out-of-model boundary, never a silent skip:
+    if flags
+        & (crate::irqf::TRIGGER_RISING
+            | crate::irqf::TRIGGER_FALLING
+            | crate::irqf::TRIGGER_HIGH
+            | crate::irqf::TRIGGER_LOW)
+        != 0
+    {
+        panic!("IRQF_TRIGGER_MASK fresh-action `__irq_set_trigger` leg (out of model)");
+    }
+    if flags & crate::irqf::PERCPU != 0 {
+        panic!("IRQF_PERCPU fresh-action leg (out of model)");
+    }
+    if flags & crate::irqf::NO_AUTOEN != 0 {
+        panic!("IRQF_NO_AUTOEN fresh-action leg (out of model)");
+    }
+    // `IRQF_ONESHOT → desc->istate |= IRQS_ONESHOT` (:1761-1762).
+    if flags & crate::irqf::ONESHOT != 0 {
+        desc.istate |= istate::ONESHOT;
+    }
+    // "Exclude IRQ from balancing if requested" (:1765-1769):
+    // NOBALANCING → IRQD_NO_BALANCING. IRQF_TIMER's own
+    // `irq_settings_set_no_debug`/NO_SUSPEND legs (irqd / istate
+    // markers) are handled by the caller passing the flags it
+    // registered with — see x86-time's `setup_default_timer_irq`.
+    if flags & crate::irqf::NOBALANCING != 0 {
+        desc.state |= irqd::NO_BALANCING;
+    }
 
     irq_startup(desc, crate::IRQ_RESEND, crate::IRQ_START_COND)
 }

@@ -70,6 +70,12 @@ owned by check [18]):
       boot CPU (region det..smp-bringup anchor; the golden's own
       secondary-CPU records carry lower stamps — real multi-CPU
       sched-clock behavior, out of the contract by evidence).
+   [19] F.11c i8042/serio family GAP-REGION contract (golden L338-
+       L348 interleaved with not-yet-ported subsystems): the five
+       family lines each present exactly once per side and byte-
+       identical, relative order preserved across sides, and NO
+       '/input/input2' line (the doomed atkbd-AUX attempt consumes
+       the golden's input2 index without registering a device).
 
 Exit: 0 = all hard checks pass (VERDICT: DIFF-PASS), 1 = any failure,
 2 = usage error.
@@ -1197,6 +1203,58 @@ def main():
         else:
             log(f"[18] {name}: zero/non-zero contract checked "
                 f"(smp anchor count {len(smp)} — monotonic region skipped)")
+
+    # [19] the F.11c i8042/serio/ps2 family (golden L338-L348
+    # defconfig-class): the five family lines are INTERLEAVED in the
+    # golden with other subsystems' announcements (rtc_cmos,
+    # i801_smbus, device-mapper, hid — units not yet ported), while
+    # the replacement emits them as the documented GAP REGION right
+    # after the level-6 window ([16]'s tail). Contract (gap-region,
+    # NOT a contiguous-window compare): each family line present
+    # EXACTLY once on BOTH sides and byte-identical after the
+    # timestamp strip; the five occurrences' relative order identical
+    # across the sides (self-validated on the golden); and the
+    # input-numbering gap: NO line names `/input/input2` — the
+    # golden's input2 index is consumed by atkbd's doomed AUX-port
+    # attempt (ps2_is_keyboard_id rejects the mouse answer, no device
+    # registers), so a replacement input2 means the keyboard/mouse
+    # numbering diverged.
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        fam = [
+            b"i8042: PNP: PS/2 Controller [PNP0303:KBD,PNP0f13:MOU]"
+            b" at 0x60,0x64 irq 1,12",
+            b"serio: i8042 KBD port at 0x60,0x64 irq 1",
+            b"serio: i8042 AUX port at 0x60,0x64 irq 12",
+            b"input: AT Translated Set 2 keyboard as"
+            b" /devices/platform/i8042/serio0/input/input1",
+            b"input: ImExPS/2 Generic Explorer Mouse as"
+            b" /devices/platform/i8042/serio1/input/input3",
+        ]
+        gi, ri = [], []
+        for line in fam:
+            gk = [i for i, m in enumerate(golden) if m == line]
+            rk = [i for i, m in enumerate(repl) if m == line]
+            if len(gk) != 1 or len(rk) != 1:
+                fails.append(
+                    f"[19] {line!r}: golden x{len(gk)}, "
+                    f"replacement x{len(rk)}"
+                )
+            else:
+                gi.append(gk[0])
+                ri.append(rk[0])
+        if len(gi) == len(fam):
+            if gi != sorted(gi) or ri != sorted(ri):
+                fails.append(
+                    f"[19] family order broken (golden {gi}, "
+                    f"replacement {ri})"
+                )
+            else:
+                log("[19] all 5 i8042-family lines byte-identical, "
+                    "in order (gap region after the level-6 window)")
+        for name, msgs in (("golden", golden), ("replacement", repl)):
+            bad = [m for m in msgs if b"/input/input2" in m]
+            if bad:
+                fails.append(f"[19] {name}: input2 appears ({bad[0]!r})")
 
     verdict = "DIFF-PASS" if not fails else "DIFF-FAIL"
     for f_ in fails:

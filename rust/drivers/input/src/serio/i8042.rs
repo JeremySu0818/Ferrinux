@@ -128,7 +128,7 @@ pub const EBUSY: i32 = -16;
 /// platform-init cell (BEFORE `i8042_probe` creates the ports),
 /// exactly where the C PNP probe runs; `psmouse_matches_pnp_id`
 /// is the consumer.
-const FIRMWARE_BYTES: usize = 40;
+pub const FIRMWARE_BYTES: usize = 40;
 
 /// One `struct i8042_port` (mux-less era: `mux` is pinned -1 by
 /// the module-doc contract; the field records it).
@@ -184,6 +184,39 @@ pub enum I8042Event {
         name_len: usize,
         err: i32,
     },
+    /// `i8042: PNP: PS/2 Controller [%s%s%s] at %#x,%#x irq %s%s%s`
+    /// (i8042-acpipnpio.h:1672-1677). `both` selects the two
+    /// comma legs; a zero-length name / zero irq means that half
+    /// was absent (its irq_str was never built).
+    PnpController {
+        kbd_name: [u8; 32],
+        kbd_len: usize,
+        aux_name: [u8; 32],
+        aux_len: usize,
+        data_reg: u32,
+        command_reg: u32,
+        kbd_irq: u32,
+        aux_irq: u32,
+        both: bool,
+    },
+    /// `i8042: PNP: No PS/2 controller found.` (:1651).
+    PnpNoController,
+    /// `i8042: Probing ports directly.` (:1660).
+    PnpProbingDirect,
+    /// `i8042: PNP: PS/2 controller has invalid data port %#x;
+    /// using default %#x` / the command-port twin (:1690/:1700).
+    PnpWarnInvalid { data: bool, reg: u32, def: u32 },
+    /// `i8042: PNP: PS/2 controller doesn't have KBD irq; using
+    /// default %d` (:1708).
+    PnpWarnNoKbdIrq { def: u32 },
+    /// `i8042: PNP: PS/2 appears to have AUX port disabled, if
+    /// this is incorrect please boot with i8042.nopnp` (:1713) —
+    /// the `i8042_noaux = true` flip behind it is the crate's
+    /// explicit out-of-model (see i8042_pnp).
+    PnpWarnAuxDisabled,
+    /// `i8042: PNP: PS/2 controller doesn't have AUX irq; using
+    /// default %d` (:1717).
+    PnpWarnNoAuxIrq { def: u32 },
 }
 
 /// The `i8042.c` file-scope state.
@@ -194,6 +227,12 @@ pub struct I8042Core {
     pub initial_ctr: u8,
     pub direct: bool,
     pub mux_present: bool,
+    /// `i8042_kbd_irq`/`i8042_aux_irq` (i8042.c:123-124): seeded
+    /// `I8042_MAP_IRQ(1)`/`(12)` by `i8042_platform_init`
+    /// (i8042-acpipnpio.h:1815-1816), re-assigned from the PNP
+    /// resources at `i8042_pnp_init`'s tail (:1725-1726).
+    pub kbd_irq: u32,
+    pub aux_irq: u32,
     pub kbd_irq_registered: bool,
     pub aux_irq_registered: bool,
     /// `i8042_aux_irq_delivered` completion + `i8042_irq_being_
@@ -220,6 +259,8 @@ impl I8042Core {
             initial_ctr: 0,
             direct: false,
             mux_present: false,
+            kbd_irq: I8042_KBD_IRQ,
+            aux_irq: I8042_AUX_IRQ,
             kbd_irq_registered: false,
             aux_irq_registered: false,
             aux_test_complete: false,
@@ -681,7 +722,7 @@ fn check_aux<O: ChipOps>() -> i32 {
         // "Without LOOP command we can't test AUX IRQ delivery.
         // Assume the port is working and hope we are right."
         retval = 0;
-    } else if O::request_irq(I8042_AUX_IRQ, true) == 0 {
+    } else if O::request_irq(unsafe { (*core::ptr::addr_of!(I8042)).aux_irq }, true) == 0 {
         // :883-887
         irq_registered = true;
         if enable_aux_port::<O>() == 0 {
@@ -736,7 +777,7 @@ fn check_aux<O: ChipOps>() -> i32 {
         retval = -1;
     }
     if irq_registered {
-        O::free_irq(I8042_AUX_IRQ);
+        O::free_irq(unsafe { (*core::ptr::addr_of!(I8042)).aux_irq });
     }
     retval
 }
@@ -884,7 +925,7 @@ fn create_kbd_port(
     unsafe {
         let core = &mut *core::ptr::addr_of_mut!(I8042);
         core.ports[I8042_KBD_PORT_NO].serio = idx;
-        core.ports[I8042_KBD_PORT_NO].irq = I8042_KBD_IRQ;
+        core.ports[I8042_KBD_PORT_NO].irq = core.kbd_irq;
     }
     Ok(())
 }
@@ -932,7 +973,7 @@ fn create_aux_port(
     unsafe {
         let core = &mut *core::ptr::addr_of_mut!(I8042);
         core.ports[I8042_AUX_PORT_NO].serio = idx;
-        core.ports[I8042_AUX_PORT_NO].irq = I8042_AUX_IRQ;
+        core.ports[I8042_AUX_PORT_NO].irq = core.aux_irq;
         core.ports[I8042_AUX_PORT_NO].mux = -1;
     }
     Ok(())
@@ -1020,12 +1061,13 @@ fn setup_aux<O: ChipOps>(model: &mut DeviceModel, tab: &mut KobjectTable, parent
         mux_unsupported()
     }
 
-    if O::request_irq(I8042_AUX_IRQ, false) != 0 {
+    let aux_irq = unsafe { (*core::ptr::addr_of!(I8042)).aux_irq };
+    if O::request_irq(aux_irq, false) != 0 {
         free_aux_ports(); // err_free_ports
         return EBUSY;
     }
     if enable_aux_port::<O>() != 0 {
-        O::free_irq(I8042_AUX_IRQ); // err_free_irq
+        O::free_irq(aux_irq); // err_free_irq
         free_aux_ports();
         return EIO;
     }
@@ -1044,15 +1086,16 @@ fn i8042_nomux() -> bool {
 
 /// `i8042_setup_kbd` (:1487-1513).
 fn setup_kbd<O: ChipOps>(model: &mut DeviceModel, tab: &mut KobjectTable, parent: Did) -> i32 {
+    let kbd_irq = unsafe { (*core::ptr::addr_of!(I8042)).kbd_irq };
     if create_kbd_port(model, tab, parent).is_err() {
         return ENOMEM;
     }
-    if O::request_irq(I8042_KBD_IRQ, false) != 0 {
+    if O::request_irq(kbd_irq, false) != 0 {
         free_kbd_port();
         return EIO;
     }
     if enable_kbd_port::<O>() != 0 {
-        O::free_irq(I8042_KBD_IRQ);
+        O::free_irq(kbd_irq);
         free_kbd_port();
         return EIO;
     }
@@ -1149,11 +1192,11 @@ fn out_fail<O: ChipOps>(_model: &mut DeviceModel, _tab: &mut KobjectTable) {
     unsafe {
         let core = &mut *core::ptr::addr_of_mut!(I8042);
         if core.aux_irq_registered {
-            O::free_irq(I8042_AUX_IRQ);
+            O::free_irq(core.aux_irq);
             core.aux_irq_registered = false;
         }
         if core.kbd_irq_registered {
-            O::free_irq(I8042_KBD_IRQ);
+            O::free_irq(core.kbd_irq);
             core.kbd_irq_registered = false;
         }
     }

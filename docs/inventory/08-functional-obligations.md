@@ -1128,8 +1128,11 @@ initialization; sequencing does not follow golden line order.
     :1672, i8042_register_ports print i8042.c:1414, serio bus,
     atkbd/psmouse probe over the LIVE controller, input
     registration) and **F.VT** (NEW obligation below).
-  - **F.11c — i8042/serio/libps2/atkbd/psmouse (WIP 2026-12-20:
-    crate + host cells landed; payload wiring + matrix pending)**.
+  - **F.11c — i8042/serio/libps2/atkbd/psmouse — LANDED
+    2026-12-20** (matrix f11c1 **20/20**, one pit-class retry;
+    evidence `docs/evidence/f11c-i8042-serio-input-20261219/`;
+    design `docs/design/f11c-i8042-serio.md` + pinned QEMU wire
+    contract `docs/evidence/f11c-qemu-contract-20261219/`).
     rust/drivers/input crate: serio bus (thin v7.3.9 model: the
     register-time `serio%lu` numbering, pointer-identity driver
     binding — `bind_serio_driver`/`DrvTag` — `serio_bus_match/
@@ -1186,6 +1189,34 @@ initialization; sequencing does not follow golden line order.
   objects; socket/AF_INET/AF_UNIX; the hash-table windows re-earned
   from REAL table allocations; sunrpc/NFS objects.
   (Sub-sequenced internally as the units land.)
+
+## Cross-cutting obligations (landed fixes + their follow-ups)
+
+- **Boot-stack capacity vs frame budget** (payload entry crate).
+  The unified boot stack is 4x the baseline's 16 KiB BOOT_STACK_SIZE
+  (asm/boot.h:36; comment block in `main.rs`) — a RECORDED
+  DEVIATION, re-raised 2026-12-19 from 2x after a JIFFIES_64
+  hardware-watchpoint incident (QEMU+gdb: IRQ-entry pushes and
+  console-flush sweeps landing below the 32 KiB floor; evidence
+  `docs/evidence/f11c-i8042-serio-input-20261219/`). The same
+  incident's root cause A (mb42f's ~66 KiB frame: the 40 KiB
+  `devices::DeviceSet` + `HidCounters` as stack locals) was fixed
+  AT THE OBJECT — both are statics now (`MB42F_SCANSET` filled in
+  place, `MB42F_COUNTERS`), mirroring the baseline's slab objects.
+  OPEN obligation: reduce per-window stack frames (the largest
+  current singles are the 4 KiB mb5c/mb36f/f8b scratch frames and
+  the 3.2 KiB console-flush + slub internals) and re-measure the
+  watermark toward the baseline capacity; every new window must
+  keep multi-KB tables in static storage, never stack locals.
+- **ISR-shared state needs volatile accessors** (input crate,
+  `serio/libps2.rs`): fields mutated by the live-IRQ delivery core
+  and polled by process-context wait loops (`flags`/`nak`/`cmdcnt`
+  /`cmdbuf`) are read ONLY through the `v_*` volatile accessors —
+  plain `&mut` bindings let the compiler cache them across the
+  interrupt window (live-boot root cause: every `ps2_command`
+  failed -EIO on a stale `nak` while the wire bytes all arrived).
+  The `aux_test_complete` loop already read volatile (audited
+  2026-12-19). Any future ISR-shared field follows this discipline.
 
 ## Migration contract (verification)
 
