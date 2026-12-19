@@ -28,6 +28,8 @@
 //! * `dev_id` is the era's `void *`-as-token (irq-core convention).
 #![no_std]
 
+pub mod rtc;
+
 use clockevents::ClockEventDevice;
 use irq_core::desc::IrqRet;
 
@@ -83,9 +85,8 @@ pub fn hpet_legacy_int_enabled() -> bool {
 /// `setup_default_timer_irq`'s flag set (time.c:45):
 /// `IRQF_NOBALANCING | IRQF_IRQPOLL | IRQF_TIMER`. The `IRQF_*`
 /// constants live with irq-core (include/linux/interrupt.h:31-90).
-pub const TIMER_IRQ_FLAGS: u32 = irq_core::desc::irqf::NOBALANCING
-    | irq_core::desc::irqf::IRQPOLL
-    | irq_core::desc::irqf::TIMER;
+pub const TIMER_IRQ_FLAGS: u32 =
+    irq_core::desc::irqf::NOBALANCING | irq_core::desc::irqf::IRQPOLL | irq_core::desc::irqf::TIMER;
 
 /// `timer_interrupt(irq, dev_id)` (time.c:37-41):
 /// `global_clock_event->event_handler(global_clock_event);

@@ -30,6 +30,7 @@ static HANDLER_CALLS: [AtomicUsize; 4] = [
     AtomicUsize::new(0),
 ];
 static AFF_CALLS: AtomicUsize = AtomicUsize::new(0);
+static WALL_UPDATES: AtomicUsize = AtomicUsize::new(0);
 
 fn idx(dev: &ClockEventDevice) -> usize {
     dev.backend_idx.min(3)
@@ -143,6 +144,7 @@ fn golden_tick_era_sequence() {
     // do_timer leg advances jiffies + tick_next_period, then the
     // `!clockevent_state_oneshot` early return (no re-program).
     let j0 = jiff();
+    let w0 = WALL_UPDATES.load(Ordering::SeqCst);
     let r = tick_handle_periodic_core(
         &mut hpet,
         0,
@@ -150,17 +152,36 @@ fn golden_tick_era_sequence() {
         glue_a,
         now,
         &mut || false,
+        &mut || {
+            WALL_UPDATES.fetch_add(1, Ordering::SeqCst);
+        },
         &mut warnsink(),
     );
     assert_eq!(r, 0);
     assert_eq!(jiff(), j0 + 1, "do_timer(1) ran");
+    assert_eq!(
+        WALL_UPDATES.load(Ordering::SeqCst),
+        w0 + 1,
+        "update_wall_time() ran once at tick-common.c:99"
+    );
     assert_eq!(layer.next_period, EPOCH + TICK_NSEC as i64);
     assert_eq!(
         PERIODIC_CALLS[0].load(Ordering::SeqCst),
         1,
         "periodic-state handle never re-programs"
     );
-    tick_handle_periodic_core(&mut hpet, 0, &mut layer, glue_a, now, &mut || false, &mut warnsink());
+    tick_handle_periodic_core(
+        &mut hpet,
+        0,
+        &mut layer,
+        glue_a,
+        now,
+        &mut || false,
+        &mut || {
+            WALL_UPDATES.fetch_add(1, Ordering::SeqCst);
+        },
+        &mut warnsink(),
+    );
     assert_eq!(jiff(), j0 + 2);
     assert_eq!(layer.next_period, EPOCH + 2 * TICK_NSEC as i64);
 
@@ -168,7 +189,18 @@ fn golden_tick_era_sequence() {
     // (the CONFIG_TICK_ONESHOT update_process_times→hrtimer leg)
     // returns AFTER the periodic work without touching the device.
     hpet.event_handler = Some(glue_b);
-    tick_handle_periodic_core(&mut hpet, 0, &mut layer, glue_a, now, &mut || false, &mut warnsink());
+    tick_handle_periodic_core(
+        &mut hpet,
+        0,
+        &mut layer,
+        glue_a,
+        now,
+        &mut || false,
+        &mut || {
+            WALL_UPDATES.fetch_add(1, Ordering::SeqCst);
+        },
+        &mut warnsink(),
+    );
     assert_eq!(
         jiff(),
         j0 + 3,

@@ -1,0 +1,67 @@
+[3] golden: SLUB line #94, Memory line #143, window span 48
+[3] replacement: SLUB line #44, Memory line #87, window span 42
+[1] golden window: 48 line(s); modeled sequence assembled: 12 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 1 + 1 + 1 = 42
+[1] replacement window: 42 line(s) (expected 42)
+[2] line  0: OK  b'Dynamic Preempt: lazy'
+[2] line  1: OK  b'rcu: Preemptible hierarchical RCU implementation.'
+[2] line  2: OK  b'rcu: \tRCU event tracing is enabled.'
+[2] line  3: OK  b'rcu: \tRCU restricting CPUs from NR_CPUS=64 to nr_cpu_ids=4.'
+[2] line  4: OK  b'\tTrampoline variant of Tasks RCU enabled.'
+[2] line  5: OK  b'\tTracing variant of Tasks RCU enabled.'
+[2] line  6: OK  b'rcu: RCU calculated value of scheduler-enlistment delay is 100 jiffies.'
+[2] line  7: OK  b'rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=4'
+[2] line  8: OK  b'RCU Tasks: Setting shift to 2 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=4.'
+[2] line  9: OK  b'NR_IRQS: 4352, nr_irqs: 456, preallocated irqs: 16'
+[2] line 10: OK  b'rcu: srcu_init: Setting srcu_struct sizes based on contention.'
+[2] line 11: OK  b'clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 1911260446275000 ns'
+[2] line 12: OK  b'Console: colour VGA+ 80x25'
+[2] line 13: OK  b'printk: console [ttyS0] enabled'
+[2] line 14: OK  b'ACPI: Core revision 20260408'
+[2] line 15: OK  b'clocksource: hpet: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604467 ns'
+[2] line 16: OK  b'APIC: Switch to symmetric I/O mode setup'
+[2] line 17: OK  b'..TIMER: vector=0x30 apic1=0 pin1=2 apic2=-1 pin2=-1'
+[2] line 18: OK  host-measured (structural)  golden b'clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a44d6af144, max_idle_ns: 881590859137 ns' replacement b'clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a45346d321, max_idle_ns: 881590537582 ns'
+[2] line 19: OK  host-measured (structural)  golden b'Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.40 BogoMIPS (lpj=3686202)' replacement b'Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.50 BogoMIPS (lpj=3686252)'
+[2] line 20: OK  b'Last level iTLB entries: 4KB 512, 2MB 255, 4MB 127'
+[2] line 21: OK  b'Last level dTLB entries: 4KB 512, 2MB 255, 4MB 127, 1GB 0'
+[2] line 22: OK  b'mitigations: Enabled attack vectors: user_kernel, user_user, SMT mitigations: auto'
+[2] line 23: OK  b'Spectre V2 : Mitigation: Retpolines'
+[2] line 24: OK  b'Spectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization'
+[2] line 25: OK  b'Spectre V2 : Spectre v2 / SpectreRSB: Filling RSB on context switch and VMEXIT'
+[2] line 26: OK  b'x86/fpu: x87 FPU will use FXSAVE'
+[2] line 27: OK  b'pid_max: default: 32768 minimum: 301'
+[2] line 28: OK  b'SELinux:  Initializing.'
+[2] line 29: OK  b'VFS: Disk quotas dquot_6.6.0'
+[2] line 30: OK  b'VFS: Dquot-cache hash table entries: 512 (4096 bytes)'
+[2] line 31: OK  b'Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)'
+[2] line 32: OK  b'Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)'
+[2] line 33: OK  b'VFS: Finished mounting rootfs on nullfs'
+[2] line 34: OK  b'smpboot: CPU0: AMD QEMU Virtual CPU version 2.5+ (family: 0xf, model: 0x6b, stepping: 0x1)'
+[2] line 35: OK  b'rcu: Hierarchical SRCU implementation.'
+[2] line 36: OK  b'rcu: \tMax phase no-delay instances is 400.'
+[2] line 37: OK  b'Timer migration: 1 hierarchy levels; 8 children per group; 1 crossnode level'
+[2] line 38: OK  b'smp: Bringing up secondary CPUs ...'
+[2] line 39: OK  b'smpboot: x86: Booting SMP configuration:'
+[2] line 40: OK  b'.... node  #0, CPUs:      #1 #2 #3'
+[2] line 41: OK  b'smp: Brought up 1 node, 4 CPUs'
+[2] all 42 window messages match (2 structural host-measured lines; byte-identical, tab bytes included, for the rest)
+[4] golden post-Memory window: 23 line(s); modeled sequence: 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 3 = 16
+[4] all 16 post-Memory messages byte-identical (replacement tail == sequence)
+[5] golden ACPI window: 20 line(s); modeled sequence: 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 7 = 16
+[5] all 16 ACPI-window messages byte-identical (replacement tail == sequence)
+[6] all 20 PCI-enumeration messages byte-identical
+[7] all 16 interrupt-link messages byte-identical
+[8] all 18 l4-initcall-window messages byte-identical
+[9] all 4 vgaarb-window messages byte-identical
+[10] all 4 hpet-window messages byte-identical
+[11] HPET id/base line byte-identical
+[12] all 6 pnp-window messages byte-identical
+[13] all 8 net-hashes-window messages byte-identical
+[14] all 12 rpc/pci-run messages byte-identical
+[15] all 4 initramfs/keyring/workingset messages byte-identical
+[16] all 17 level-6 device-run messages byte-identical
+[17] golden: calibration line exact; detected 3686202 kHz
+[17] replacement: calibration line exact; detected 3686252 kHz
+[18] golden: zero-ts through era-1 pair (records 0..22), non-zero after, boot-CPU monotonic records 23..134 (3750 us first non-zero, 389103 us last)
+[18] replacement: zero-ts through era-1 pair (records 0..17), non-zero after, boot-CPU monotonic records 18..82 (320 us first non-zero, 64634 us last)
+VERDICT: DIFF-PASS (0 hard-check failure(s); window [/home/jeremy/ferrinux/tests/golden/reference-m256-boot.log | /tmp/opencode/matrix-f6c-timekeeping/logs/flag-256.log])

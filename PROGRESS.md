@@ -360,9 +360,20 @@
 > IO-APIC chip timeline (init_ISA_irqs pre-bind, REAL PIC unmask at
 > timer startup); the check_timer-post `x86_vector_activate` pinned
 > pair; `ioapic_initialized=1`; the reserve + CHIP-slice stand-ins
-> RETIRED). **Next dependency-ready: the F.6c tick era** (the
-> timekeeping `update_wall_time` + xtime objects on the now-live
-> tick stream).** The
+> RETIRED). **F.6c (timekeeping CORE + RTC + tick seam) LANDED
+> 2026-12-19** (see the ledger entry below; workspace **767/0** =
+> +16 timekeeping + 8 x86-rtc cells; image 0f33611d68a3…, matrix
+> **f6c-timekeeping 20/20**; evidence docs/evidence/
+> f6c-timekeeping-20261219/): new crate rust/kernel/time/
+> timekeeping (tk_core + NTP boot subset — 16 cells), x86-time
+> `rtc.rs` (mc146818 chain + mktime64 — 8 cells), the
+> tick-common.c:99 `update_wall_time` RECORDED obligation RETIRED
+> via the tick-crate callback seam, the L115-window REAL
+> timekeeping_init (jiffies bind, live exactness gates) and the
+> L258-window REAL change_clocksource rebase onto tsc-early.
+> **Next dependency-ready: the F.5 initcall engine** (rust/kernel/
+> init — real do_initcalls() levels; the done_booting fs_initcall
+> is the first table-executed initcall).** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
@@ -7932,3 +7943,90 @@ of size/config, hand-derivation-pinnable):
   at the done_booting select (timekeeping_notify/change_clocksource),
   tick_periodic's update_wall_time callback seam, then the matrix
   re-earn.
+
+### 2026-12-19 — F.6c: timekeeping core + RTC persistent clock + tick seam — LANDED
+
+- New crate rust/kernel/time/timekeeping (dep: clocksource;
+  `src/lib.rs` + `src/ntp.rs`): the frozen kernel/time/
+  timekeeping.c boot core — TkCore/TkFast/TkReadBase state models,
+  tkd_basic_setup, tk_setup_internals (derivation + rebind shift
+  conversion + cs_was_changed_seq), timekeeping_forward_now
+  (max_cycles chunking), timekeeping_adjust + apply_adjustment
+  (maxadj-warn/mult-overflow/nsec-underflow legs),
+  logarithmic_accumulation + accumulate_nsecs_to_secs (+
+  second_overflow hook), __timekeeping_advance (TK_ADV_TICK early
+  return, ilog2/maxshift clamp), timekeeping_update_from_shadow
+  (+ tk_fast latch publishes + clock_was_set_seq), timekeeping_init
+  (InitReport validation arms), update_wall_time (AdvReport = the
+  clock_was_set_delayed schedule_work ENQUEUED model),
+  change_clocksource/timekeeping_notify, readers (ktime_get/
+  with_offset/raw/coarse/boottime/real/getboottime64/
+  valid_for_hres); ntp.rs = NtpData boot subset (ntp_init/
+  ntp_clear/ntp_update_frequency boot tick_length,
+  second_overflow full leap TIME_/STA_ machine + time_adjust
+  drain trio + offset_chunk SHIFT_PLL; MAXPHASE/MAXFREQ/
+  MAX_TICKADJ(_SCALED)/USER_TICK_USEC pinned from timex.h/ntp.c).
+  16 host cells incl. the EXACT jiffies-clock tick sequence
+  (1002-tick second roll), init clamp-polarity arms (wall < boot),
+  the clock-swap forward/rebase cell, and the readers-consistency
+  sweep — 16/16.
+- x86-time `src/rtc.rs`: mach_get_cmos_time → mc146818_get_time →
+  mc146818_avoid_UIP (RTC_SECONDS pre-UIP store + revalidate +
+  post-callback UIP/seconds rechecks, UIP_RECHECK_DELAY 100 us,
+  ms timeout, ≥100 ms slow-pr_warn report leg), RtcPio injected
+  0x70/0x71 pair + udelay, RTC_ALWAYS_BCD-forced BCD decode,
+  ACPI-century (address-parameterized CMOS read)/year≤69/mon--
+  legs, bcd2bin, mktime64 (kernel/time/time.c:461 with the
+  `mon -= 2; year -= 1` u32-wrap semantics), rtc_tm_to_time64
+  (drivers/rtc/lib.c:180), mc146818_does_rtc_work; the FALSE
+  pm_trace and read-failed legs live. 8 host cells (BCD constants,
+  mktime64 known epochs + Jan/Feb/leap/2038/2106, happy decode
+  with the 11-read port-traffic pin, UIP-retry + seconds-glitch
+  legs, timeout -ETIMEDOUT, century fold, mach_get_cmos_time all
+  arms) — 8/8. Set-direction (mach_set_cmos_time/mc146818_set_
+  time/update_persistent_clock64) honestly ABSENT (sync_hw_clock
+  GENERIC_CMOS_UPDATE work era — recorded).
+- TICK SEAM: tick_periodic/tick_handle_periodic_core gained the
+  `update_wall_time: &mut dyn FnMut()` parameter — the
+  tick-common.c:99 leg is REAL now (RECORDED obligation retired
+  in the crate docs + inventory-08 F.7c tracked-legs list);
+  tick_setup_tests WALL_UPDATES once-per-tick assertion added.
+- PAYLOAD: F6C_TK/F6C_NTP/F6C_CLOCK_WAS_SET_WORK/F6C_CS_SWITCHED/
+  F6C_EXPECT_MULT statics + panic_model_timekeeping sentinel +
+  F6cRtcPio (outb/inb_masked + PIT ch0 udelay — free-running at
+  the era position); L115 window = REAL timekeeping_init: RTC
+  wall (pm_trace=true, FADT-century=None golden pins), boot_offset
+  = ns_to_timespec64(sched_clock_now()), clock = the REAL registry
+  jiffies slot at the live counter read, C print-order preserved
+  (warn legs before L115), live geometry gate re-earning the host
+  pins (mult 256_000_000, shift 8, cycle_interval 1,
+  xtime_interval 256_000_000, ntp_error 0, offs_real = -wtm,
+  xtime_sec = wall); L258 window = framework done_booting switch
+  + REAL change_clocksource (forward jiffies at live read,
+  rebase onto slot_view(tsc-early) at live rdtsc, TK_UPDATE_ALL,
+  IF-save/restore bracket = the C raw_spin_lock_irqsave,
+  timekeeping_notify BEFORE the SwitchedTo print per
+  clocksource.c:1156) with rebase geometry gates (both tkrs'
+  cycle_last = new read, slot-derived cycle_interval/xtime_interval,
+  ntp_error re-zeroed); f6c_ticker_read dispatch (jiffies pre /
+  rdtsc post-switch — the recorded read-dispatch deviation);
+  f6c_update_wall_time per-tick gate INSIDE the IRQ path:
+  ntp_error EXACTLY 0 + multiplier == published slot (both boot
+  clocks structurally exact), adjust warn/overflow/underflow legs
+  = loud sentinels; clock_was_set_delayed → enqueued-bit state;
+  f7c_ktime_get/f7c_valid_for_hres rewired from frozen-0/false
+  placeholders to the live timekeeper (era consumers unchanged:
+  PERIODIC-equality gate).
+- Gates: host workspace **767/0** (743 + 16 timekeeping + 8 rtc);
+  timekeeping/x86-time/tick clippy 0 all-targets (incl. the
+  timekeeping crate getting #![no_std] for the payload target);
+  payload clippy EXACTLY the 8 pre-existing sites; fmt-clean
+  touched files. Image 0f33611d68a37d18cb39091b34bc515c80fd28e
+  23a867594036afbed719cea55 (milestone f6c). BOOT MATRIX 20/20
+  (docs/evidence/f6c-timekeeping-20261219/matrix-f6c-timekeeping/).
+- NEXT: **F.5 — initcall engine + linker-section table**
+  (rust/kernel/init): real do_initcalls() levels; the
+  clocksource_done_booting fs_initcall (L258) is the natural first
+  REAL registered initcall run through the table; announcement
+  windows progressively replaced by real registered initcalls
+  printing only after real success.
