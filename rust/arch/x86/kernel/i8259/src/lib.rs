@@ -95,9 +95,11 @@ impl Pic8259 {
     /// This leg is reached from `startup_ioapic_irq`
     /// (io_apic.c:1564-1577) on later enable paths — NOT on the
     /// F.7c boot slice (docs/design/f7c-first-live-irq-notes.md
-    /// step 3 correction: `irq_startup` for IRQ0 ran with the
-    /// `no_irq_chip`); ported + host-tested for completeness of the
-    /// `legacy_pic` object.
+    /// step 3 correction: `irq_startup` for IRQ0 ran the chip
+    /// callbacks — corrected in the F.7b-live-2 era-2 analysis to the
+    /// no_irq→XT-PIC→IO-APIC timeline, i.e. the XT-PIC `irq_unmask`
+    /// on the `irq_enable` leg, not `irq_startup`); ported +
+    /// host-tested for completeness of the `legacy_pic` object.
     pub fn irq_pending<P: PicPortIo + ?Sized>(&self, pic: &mut P, irq: u32) -> bool {
         // Upstream text literally: `unsigned int mask = 1<<irq;`
         // then the slave half masks `mask >> 8` (i.e. `1<<(irq-8)`).
@@ -127,6 +129,24 @@ impl Pic8259 {
     pub fn mask_irq<P: PicPortIo + ?Sized>(&mut self, pic: &mut P, irq: u32) {
         let mask = 1u32 << irq;
         self.cached_irq_mask |= mask;
+        if irq & 8 != 0 {
+            pic.outb(PIC_SLAVE_IMR, self.cached_slave_mask());
+        } else {
+            pic.outb(PIC_MASTER_IMR, self.cached_master_mask());
+        }
+    }
+
+    /// `unmask_8259A_irq(irq)` (i8259.c:78-88) — the AND-NOT cached
+    /// update and the same cached-byte-OUT write. Reached from the
+    /// `i8259A_chip.irq_unmask` (`enable_8259A_irq`, i8259.c:92-95)
+    /// chip callback on the F.7b-live-2 startup leg: `init_ISA_irqs`
+    /// (irqinit.c:54-74) binds XT-PIC to every legacy desc BEFORE
+    /// `setup_default_timer_irq`'s `request_irq(0, …)` →
+    /// `irq_startup` → `irq_enable` → `unmask_irq` runs it for
+    /// IRQ0 (the corrected no_irq→XT-PIC→IO-APIC chip timeline).
+    pub fn unmask_irq<P: PicPortIo + ?Sized>(&mut self, pic: &mut P, irq: u32) {
+        let mask = !(1u32 << irq);
+        self.cached_irq_mask &= mask;
         if irq & 8 != 0 {
             pic.outb(PIC_SLAVE_IMR, self.cached_slave_mask());
         } else {

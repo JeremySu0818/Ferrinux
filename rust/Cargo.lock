@@ -9,6 +9,10 @@ version = "0.0.0"
 [[package]]
 name = "apic"
 version = "0.0.0"
+dependencies = [
+ "irq-matrix",
+ "x86-irq",
+]
 
 [[package]]
 name = "bitmap"

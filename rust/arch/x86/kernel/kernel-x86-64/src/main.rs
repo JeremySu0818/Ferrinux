@@ -79,8 +79,8 @@ use core::panic::PanicInfo;
 // docs/design/x86-memory-slice.md §3.2/§4; differential verification:
 // tools/oracle/e820/ DIFF-PASS 842 lines + rust/arch/x86/kernel/e820 tests).
 use e820::{
-    memory_setup_default, E820Entry, UpdateScratch, E820_ENTRY_SIZE,
-    E820_MAX_ENTRIES, E820_MAX_ENTRIES_ZEROPAGE,
+    memory_setup_default, E820Entry, UpdateScratch, E820_ENTRY_SIZE, E820_MAX_ENTRIES,
+    E820_MAX_ENTRIES_ZEROPAGE,
 };
 
 // M-B.36-F: the ACPI table/AML parser (rust/drivers/acpi/acpi-parse — Rust mirror of
@@ -98,7 +98,8 @@ use i8259::PicPortIo;
 // ===========================================================================
 // Boot assembly (E-001 exception; constants verified against baseline v7.3.9)
 // ===========================================================================
-core::arch::global_asm!(r#"
+core::arch::global_asm!(
+    r#"
 # Syntax note: `.att_syntax` is REQUIRED here — see the crate header. Under
 # rustc's default Intel parsing, bare symbols become memory operands, which
 # silently corrupts every address immediate below (probe-verified).
@@ -304,7 +305,8 @@ boot_stack:
     .fill   0x4000, 1, 0
     .globl  boot_stack_top
 boot_stack_top:
-"#);
+"#
+);
 
 // ---- F.7a/F.7c: the IDT entry stubs (the gate TARGETS) ----
 // The payload installs a real 256-gate IDT (f7a_idt_install). Three
@@ -625,8 +627,7 @@ fn f7a_setup_local_apic() {
     let rb_lvt0 = unsafe { rd32(base + apic::apicdef::APIC_LVT0 as usize) };
     let rb_lvt1 = unsafe { rd32(base + apic::apicdef::APIC_LVT1 as usize) };
     if rb_svr & apic::apicdef::APIC_SPIV_APIC_ENABLED == 0
-        || rb_svr & apic::apicdef::APIC_VECTOR_MASK
-            != apic::apicdef::SPURIOUS_APIC_VECTOR
+        || rb_svr & apic::apicdef::APIC_VECTOR_MASK != apic::apicdef::SPURIOUS_APIC_VECTOR
     {
         panic_model_irq_substrate(b"svr", u64::from(rb_svr));
     }
@@ -637,10 +638,7 @@ fn f7a_setup_local_apic() {
         panic_model_irq_substrate(b"ldr", u64::from(rb_ldr));
     }
     if rb_lvt0 != st.lvt0 || rb_lvt1 != st.lvt1 {
-        panic_model_irq_substrate(
-            b"lvt",
-            (u64::from(rb_lvt0) << 32) | u64::from(rb_lvt1),
-        );
+        panic_model_irq_substrate(b"lvt", (u64::from(rb_lvt0) << 32) | u64::from(rb_lvt1));
     }
 
     // F.7b consumers (check_timer's LVT0 rewrite, end_local_APIC_setup)
@@ -680,11 +678,101 @@ static mut F7B_TABLES: apic::ioapic::MpTables<2, 32> = apic::ioapic::MpTables::n
 /// POSTED_MSI_NOTIFICATION_VECTOR = 0xEB with CONFIG_X86_LOCAL_APIC
 /// and CONFIG_X86_POSTED_MSI unset, irq_vectors.h:106-113). The
 /// <4, 4> shape mirrors the differential harness (nr_cpu_ids = 4).
-static mut F7B_MATRIX: irq_matrix::IrqMatrix<4, 4> =
-    irq_matrix::IrqMatrix::new(256, 0x20, 0xeb);
+static mut F7B_MATRIX: irq_matrix::IrqMatrix<4, 4> = irq_matrix::IrqMatrix::new(256, 0x20, 0xeb);
 
 /// The 8259A `legacy_pic` state (rust/arch/x86/kernel/i8259).
 static mut F7B_PIC: i8259::Pic8259 = i8259::Pic8259::new();
+
+/// The sixteen preallocated legacy `irq_desc[]` entries
+/// (`early_irq_init`/`desc_set_defaults`, irqdesc.c:120-140:
+/// `depth = 1`, `IRQD_IRQ_DISABLED|IRQD_IRQ_MASKED` over the
+/// `no_irq_chip`) — the F.7c single-desc model generalized to the
+/// full legacy array the init_ISA_irqs/setup_IO_APIC eras bind
+/// (desc0 is the timer desc, `F7C_TIMER_DESC`'s successor).
+static mut F7B_DESCS: [irq_core::IrqDesc<apic::ioapic::MpChipData>; 16] = [
+    const { irq_core::IrqDesc::new(0, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(1, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(2, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(3, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(4, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(5, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(6, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(7, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(8, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(9, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(10, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(11, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(12, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(13, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(14, &F7C_NO_IRQ_CHIP) },
+    const { irq_core::IrqDesc::new(15, &F7C_NO_IRQ_CHIP) },
+];
+
+/// `irq_desc[irq]` (the legacy preallocated array entry).
+///
+/// # Safety
+/// Single boot thread serializes every owner in this era; the array
+/// is a `static mut` by the payload's whole-kernel static-instance
+/// convention.
+fn f7b_desc(irq: usize) -> &'static mut irq_core::IrqDesc<apic::ioapic::MpChipData> {
+    // SAFETY: as documented on the array.
+    unsafe { &mut (*core::ptr::addr_of_mut!(F7B_DESCS))[irq] }
+}
+
+/// The sixteen vector-domain `apic_chip_data` objects
+/// (`alloc_apic_chip_data`'s kzalloc counterparts, vector.c:111-118)
+/// — the `irq_cfg(irq)` reads of `init_IO_APIC_traps`
+/// (io_apic.c:1880-1900) consume `hw_cfg_vector`. The array position
+/// mirrors the desc; the two-level `irq_data` chain (vector domain
+/// then ioapic domain on the SAME desc) is the recorded
+/// representation collapse.
+static mut F7B_APICD: [apic::vector::ApicChipData; 16] =
+    [const { apic::vector::ApicChipData::new() }; 16];
+
+/// `disable_8259A_irq` (i8259.c:68-73): `mask_8259A_irq(data->irq)`
+/// — the `i8259A_chip.irq_mask`/`.irq_disable` arm (the reduced
+/// `IrqChip` has one mask slot; upstream keeps both, never
+/// observably different here).
+fn f7b_disable_8259a_irq(desc: &mut irq_core::IrqDesc<apic::ioapic::MpChipData>) {
+    // SAFETY: single boot thread; the chip callbacks run with the
+    // irq off (IF=0 or masked sources) and no other F7B_PIC owner
+    // is live inside them.
+    let pic = unsafe { &mut *core::ptr::addr_of_mut!(F7B_PIC) };
+    pic.mask_irq(&mut F7bPicPorts, desc.irq);
+}
+
+/// `enable_8259A_irq` (i8259.c:92-95): `unmask_8259A_irq(data->irq)`
+/// — the `i8259A_chip.irq_unmask` arm. Boot-relevant run: the
+/// `setup_default_timer_irq` `request_irq(0,…)` → `irq_startup` →
+/// `irq_enable` → `unmask_irq` leg on the XT-PIC-bound desc0
+/// (`init_ISA_irqs` precedes `time_init`, irqinit.c:54-74).
+fn f7b_enable_8259a_irq(desc: &mut irq_core::IrqDesc<apic::ioapic::MpChipData>) {
+    // SAFETY: as on f7b_disable_8259a_irq.
+    let pic = unsafe { &mut *core::ptr::addr_of_mut!(F7B_PIC) };
+    pic.unmask_irq(&mut F7bPicPorts, desc.irq);
+}
+
+/// `struct irq_chip i8259A_chip` (i8259.c:~320: name "XT-PIC",
+/// `.irq_mask = disable_8259A_irq`, `.irq_disable =
+/// disable_8259A_irq` (collapsed into `.irq_mask`, see above),
+/// `.irq_unmask = enable_8259A_irq`, `.irq_mask_ack =
+/// mask_and_ack_8259A`) — bound to EVERY legacy desc by
+/// `init_ISA_irqs` (irqinit.c:54-74, `legacy_pic->chip` with
+/// `default_legacy_pic`, i8259.c:432-443). No `.irq_startup`/
+/// `.irq_ack`/`.irq_eoi`; `.irq_mask_ack` carries the
+/// not-expressible combined-ack marker (never reached: the level
+/// flow bound here never dispatches in this era — vectors
+/// 0x31-0x3f are never delivered with `sti` still ahead and the
+/// cascade never fires).
+static F7B_XTPIC_CHIP: irq_core::IrqChip<apic::ioapic::MpChipData> = irq_core::IrqChip {
+    name: b"XT-PIC",
+    irq_startup: None,
+    irq_mask: Some(f7b_disable_8259a_irq),
+    irq_unmask: Some(f7b_enable_8259a_irq),
+    irq_ack: None,
+    irq_eoi: None,
+    has_irq_mask_ack: true,
+};
 
 /// The window-mediated IOAPIC MMIO (the `native_io_apic_read`/
 /// `io_apic_write` pair, io_apic.c:272-287: index @+0x00, data
@@ -854,6 +942,13 @@ fn f7b_ioapic_probe() {
                 {
                     panic_model_irq_substrate(b"irq-sources-full", u64::from(gsi));
                 }
+                // The `isa_irq_to_gsi[]` bookkeeping of
+                // `mp_override_legacy_irq` (boot.c:399-401): a
+                // colliding identity GSI slot is INVALIDated (the
+                // 0→2 timer override kills line 2 — THE mechanism
+                // that keeps the cascade out of the identity pass and
+                // out of every later pin mapping).
+                tables.mp_override_legacy_irq_map(source, gsi);
             }
             7 => {
                 // ACPI_MADT_TYPE_NMI_SOURCE — upstream's parse is a
@@ -871,40 +966,112 @@ fn f7b_ioapic_probe() {
         e += l;
     }
 
+    // `mp_config_acpi_legacy_irqs` (acpi/boot.c:1113-1178, run from
+    // `acpi_parse_madt_ioapic_entries` :1236 AFTER the INT_SRC_OVR
+    // pass): register an identity `mp_irqs` entry (irqflag 0
+    // "Conforming") for every ISA line whose `acpi_isa_irq_to_gsi`
+    // resolves and no override claims (`pr_debug "ACPI: IRQ%d used by
+    // override"` arms stay silent at this loglevel). On the golden
+    // QEMU shape this adds isa 1,3,4,6,7,8,12-15 (10 entries; the
+    // instrumented reference's FEXPR idx 5..14) to the 5 MADT
+    // entries.
+    if tables.mp_config_acpi_legacy_irqs().is_err() {
+        panic_model_irq_substrate(b"legacy-irqs-full", tables.mp_irq_entries as u64);
+    }
+    // `acpi_set_irq_model_ioapic` (boot.c:756-762, run at :1303 once
+    // the ioapic parse succeeded): `acpi_ioapic = 1` — the guard that
+    // kills `native_init_IRQ`'s cascade `request_irq(2, …)`
+    // (irqinit.c:107-111, hence desc2 has NO action on golden) and
+    // `setup_ioapic_ids_from_mpc`'s early return (io_apic.c:1451).
+    tables.acpi_ioapic = true;
+
     // The golden-environment verification pass (silent on success —
     // the drift detector the retired announce constants carried, now
     // over REAL state; a different VM shape = explicit out-of-model,
     // never a silently adjusted line):
     //   one IOAPIC id 0 @ 0xFEC00000, 24 entries, version 0x20,
-    //   gsi_top 24; five overrides 0→2, 5→5, 9→9, 10→10, 11→11
-    //   (golden MADT lines "ACPI: INT_SRC_OVR ...").
+    //   gsi_top 24; fifteen mp_INT entries — the five overrides
+    //   0→2, 5→5, 9→9, 10→10, 11→11 first (MADT order), then the ten
+    //   identity lines in ISA ascending order.
     if tables.nr_ioapics != 1
         || tables.gsi_top != 24
         || unsafe {
             let t0 = &(*core::ptr::addr_of!(F7B_TABLES)).ioapics[0];
-            (t0.id, t0.address, t0.gsi_base, t0.gsi_end, t0.nr_entries, t0.apicver)
-                != (0, 0xFEC0_0000, 0, 23, 24, 0x20)
+            (
+                t0.id,
+                t0.address,
+                t0.gsi_base,
+                t0.gsi_end,
+                t0.nr_entries,
+                t0.apicver,
+            ) != (0, 0xFEC0_0000, 0, 23, 24, 0x20)
         }
-        || tables.mp_irq_entries != 5
+        || tables.mp_irq_entries != 15
     {
         panic_model_irq_substrate(
             b"ioapic-golden",
             (u64::from(tables.nr_ioapics as u32) << 32) | u64::from(tables.gsi_top),
         );
     }
-    for (i, (src, pin)) in [(0u8, 2u8), (5, 5), (9, 9), (10, 10), (11, 11)]
-        .iter()
-        .enumerate()
-    {
+    // `(srcbusirq, pin, irqflag)` in registration order (the FEXPR
+    // pin→idx map of the era-2 experiment: pin1→5, pin2→0, pin3→6,
+    // pin4→7, pin5→1, pin6→8, pin7→9, pin8→10, pin9→2, pin10→3,
+    // pin11→4, pin12..15→11..14): the 0→2 timer override is
+    // "conforming" (0x0, the golden ..TIMER pin2 is EDGE), the four
+    // LEVEL overrides carry 0xd, the identities 0x0.
+    let expect: [(u8, u8, u16); 15] = [
+        (0, 2, 0x0),
+        (5, 5, 0xd),
+        (9, 9, 0xd),
+        (10, 10, 0xd),
+        (11, 11, 0xd),
+        (1, 1, 0x0),
+        (3, 3, 0x0),
+        (4, 4, 0x0),
+        (6, 6, 0x0),
+        (7, 7, 0x0),
+        (8, 8, 0x0),
+        (12, 12, 0x0),
+        (13, 13, 0x0),
+        (14, 14, 0x0),
+        (15, 15, 0x0),
+    ];
+    for (i, (src, pin, flag)) in expect.iter().enumerate() {
         let irq = tables.mp_irqs[i];
         if irq.srcbusirq != *src
             || irq.dstirq != *pin
+            || irq.irqflag != *flag
             || irq.dstapic != 0
             || irq.irqtype != apic::ioapic::MP_INT
             || irq.srcbus != apic::ioapic::MP_ISA_BUS
         {
             panic_model_irq_substrate(b"ovr-golden", i as u64);
         }
+    }
+    // The `isa_irq_to_gsi[]` end state (the boot.c:399-401
+    // bookkeeping): slot 0 → 2 (the override), slot 2 INVALIDated by
+    // the collision, every other slot still identity (the 5/9/10/11
+    // overrides invalidate-and-reassign their own slot, a no-op).
+    let gsi_end: [u32; 16] = [
+        2,
+        1,
+        apic::ioapic::INVALID_ACPI_IRQ,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+    ];
+    if tables.isa_irq_to_gsi != gsi_end {
+        panic_model_irq_substrate(b"isa-gsi-state", u64::from(tables.isa_irq_to_gsi[2]));
     }
 }
 
@@ -941,7 +1108,11 @@ fn f7b_matrix_boot_assign() {
         nsys += 1;
         m.assign_system(0, v, false);
     });
-    m.assign_system(0, apic::apicdef::isa_irq_vector(i8259::PIC_CASCADE_IR) as usize, false);
+    m.assign_system(
+        0,
+        apic::apicdef::isa_irq_vector(i8259::PIC_CASCADE_IR) as usize,
+        false,
+    );
     m.online(0);
     for i in 0..16u32 {
         if i != i8259::PIC_CASCADE_IR {
@@ -966,59 +1137,97 @@ fn f7b_matrix_boot_assign() {
     }
 }
 
-/// The legacy-pin vector reservations the differential corpus pins
-/// between the matrix boot replay and check_timer
-/// (out/boot_scenarios.txt: "setup_IO_APIC_irqs pin mappings: 15
-/// reserves (pin 2/cascade -EINVAL, io_apic.c:971-978)") — the 16
-/// legacy descriptor bindings MINUS the -EINVAL-refused cascade pin,
-/// each an `irq_matrix_reserve()` on the live allocator, with the
-/// pin resolution coming from the LIVE mp_irqs override decode
-/// (identity otherwise — the acpi isa_irq_to_gsi semantics,
-/// boot.c:452-457). Recorded: the full
-/// setup_IO_APIC_irqs → alloc_isa_irq_from_domain machinery is
-/// F.7b-live-2; the reservation TRANSITIONS are the corpus-pinned
-/// model at this pin, and the gate re-anchors when the domain legs
-/// land.
-fn f7b_matrix_isa_reserves() {
-    let m = unsafe { &mut *core::ptr::addr_of_mut!(F7B_MATRIX) };
-    for irq in 0..16u32 {
-        if irq == i8259::PIC_CASCADE_IR {
-            // pin_2_irq's cascade -EINVAL (io_apic.c:971-978): no
-            // vector-domain request is ever issued for it.
-            continue;
+/// The `init_IRQ` legs (irqinit.c:76-93) at its start_kernel
+/// position — the vector prefill, then `native_init_IRQ`'s
+/// `pre_vector_init` (x86_init.c:85) running `init_ISA_irqs`
+/// (irqinit.c:54-74) — immediately before the `native_init_IRQ`
+/// `lapic_assign_system_vectors` replay
+/// ([`f7b_matrix_boot_assign`], which the F.7b era already placed
+/// right after the `early_irq_init` NR_IRQS line):
+///
+/// * the PREFILL (irqinit.c:83-88):
+///   `per_cpu(vector_irq, 0)[ISA_IRQ_VECTOR(i)] = irq_to_desc(i)`
+///   over the 16 legacy irqs — the `vector_irq` slots the era-2
+///   experiment's pinned virq0 (`vconf virq=0 vec=30 act=1`) and
+///   `init_IO_APIC_traps` observations ride on;
+/// * `init_ISA_irqs`: `init_bsp_APIC()` is the EMPTY inline on
+///   64-bit (asm/apic.h:191 — recorded no-op);
+///   `legacy_pic->init(0)` = `init_8259A(auto_eoi=0)`
+///   (i8259.c:349-400) with the IMR read-back gate; then
+///   `irq_set_chip_and_handler(i, legacy_pic->chip, handle_level_irq)`
+///   + `irq_set_status_flags(i, IRQ_LEVEL)` for all 16 descs —
+///     `default_legacy_pic.chip = &i8259A_chip` (i8259.c:432-443)
+///     name "XT-PIC", flow chip.c:689-702. This is the desc chip
+///     timeline no_irq→XT-PIC→IO-APIC superseding the F.7c-era
+///     `no_irq_chip`-through-`request_irq` model.
+///
+/// The `native_init_IRQ` cascade arm (`if (!acpi_ioapic &&
+/// !of_ioapic && nr_legacy_irqs()) request_irq(2, no_action, …)`
+/// irqinit.c:107-111) is NOT this family's path: the probe set
+/// `acpi_ioapic` (its gate is asserted here), so desc2 carries NO
+/// action — the era-2 FEXPR `traploop irq=2 cfgvec=-1 chip=XT-PIC`
+/// confirms the cascade's honest absence (a non-ACPI irq model would
+/// need the cascade request landed here: explicit out-of-model).
+fn f7b_init_irq() {
+    // The vector prefill (irqinit.c:83-88).
+    {
+        let table = unsafe { &mut *core::ptr::addr_of_mut!(F7C_VECTOR_TABLE) };
+        for i in 0..16u32 {
+            table.install(apic::apicdef::isa_irq_vector(i) as usize, i as i16);
         }
-        // Resolve the pin (override or identity) and check it lands
-        // in the live registered GSI space.
-        let gsi = f7b_isa_irq_to_gsi(irq);
-        if f7b_gsi_lookup(gsi as usize).is_none() {
-            panic_model_irq_substrate(b"isa-pin-gsi", u64::from(gsi));
-        }
-        m.reserve();
-    }
-    let r = m.reserved();
-    if r != 15 || m.available(0, false) != 186 {
-        panic_model_irq_substrate(
-            b"matrix-resv",
-            (u64::from(r) << 32) | u64::from(m.available(0, false)),
-        );
-    }
-}
-
-/// The acpi isa_irq_to_gsi resolution: an mp_INT override maps
-/// `bus_irq` to its GSI (boot.c:452-457 keeps the override, and the
-/// identity default for the rest).
-fn f7b_isa_irq_to_gsi(irq: u32) -> u32 {
-    let t = unsafe { &*core::ptr::addr_of!(F7B_TABLES) };
-    for i in 0..t.mp_irq_entries {
-        let e = t.mp_irqs[i];
-        if e.irqtype == apic::ioapic::MP_INT && e.srcbusirq as u32 == irq {
-            // GSI = ioapic gsi_base + dstirq pin.
-            if let Some(idx) = t.ioapic_index_by_id(e.dstapic) {
-                return t.ioapics[idx].gsi_base + e.dstirq as u32;
+        // State gate: all 16 legacy slots map to their desc (the
+        // `VECTOR_UNUSED` static initialiser keeps every other slot
+        // non-dispatching, x86-irq crate cells pin the table shape).
+        for i in 0..16usize {
+            if table.get(apic::apicdef::isa_irq_vector(i as u32) as usize) != i as i16 {
+                panic_model_irq_substrate(b"irq-prefill", i as u64);
             }
         }
     }
-    irq
+    if !unsafe { (*core::ptr::addr_of!(F7B_TABLES)).acpi_ioapic } {
+        panic_model_irq_substrate(b"cascade-leg", 0);
+    }
+    // `init_bsp_APIC()` — empty inline on 64-bit (asm/apic.h:191).
+    // `legacy_pic->init(0)` (irqinit.c:67 → i8259.c:349-400 with
+    // auto_eoi = 0). Read-back gate: both IMRs fully masked — the
+    // cached mask is still the static `0xffff` (nothing has masked
+    // or unmasked anything yet) and the ICW sequence ends with the
+    // cached 0xff/0xff restore; the machine is `cli` here, so the
+    // PIC cannot have latched anything.
+    {
+        let pic = unsafe { &mut *core::ptr::addr_of_mut!(F7B_PIC) };
+        let mut ports = F7bPicPorts;
+        pic.init_8259a(&mut ports, false);
+        if ports.inb(0x21) != 0xff || ports.inb(0xa1) != 0xff {
+            panic_model_irq_substrate(
+                b"pic-imr-init0",
+                (u64::from(ports.inb(0x21)) << 8) | u64::from(ports.inb(0xa1)),
+            );
+        }
+    }
+    // `for (i = 0; i < nr_legacy_irqs(); i++)`
+    // `irq_set_chip_and_handler` + `irq_set_status_flags(i,
+    // IRQ_LEVEL)` (irqinit.c:69-73, nr_legacy_irqs() = 16 while the
+    // default legacy_pic is in effect).
+    for i in 0..16usize {
+        let desc = f7b_desc(i);
+        desc.chip = &F7B_XTPIC_CHIP;
+        desc.handle = Some(irq_core::chip::handle_level_irq);
+        desc.state |= irq_core::irqd::LEVEL;
+        // State gate: the binds took effect on the fresh descs
+        // (`depth = 1`, DISABLED|MASKED, irqdesc.c:131-134; no
+        // chip_data — the PIC callbacks run off `irq_data->irq`).
+        if desc.chip.name != b"XT-PIC"
+            || desc.handle.is_none()
+            || desc.state & irq_core::irqd::LEVEL == 0
+            || !desc.irq_disabled()
+            || !desc.irq_masked()
+            || desc.depth != 1
+            || desc.chip_data.is_some()
+        {
+            panic_model_irq_substrate(b"xtpic-bind", i as u64);
+        }
+    }
 }
 
 /// `enable_IO_APIC` (io_apic.c:1272-1320): the ExtINT RTE scan, the
@@ -1042,9 +1251,7 @@ fn f7b_enable_io_apic() {
         apic::ioapic::I8259Discovery::MpTableExtint { pin, apic: _ } => {
             panic_model_irq_substrate(b"i8259-mp-extint", pin as u64)
         }
-        apic::ioapic::I8259Discovery::Disagree => {
-            panic_model_irq_substrate(b"i8259-disagree", 0)
-        }
+        apic::ioapic::I8259Discovery::Disagree => panic_model_irq_substrate(b"i8259-disagree", 0),
     }
     // The golden ioapic_i8259 = { -1, -1 } (io_apic.c:1270): set only
     // by a discovery, which the match above already excluded —
@@ -1060,10 +1267,7 @@ fn f7b_enable_io_apic() {
     for pin in 0..24u8 {
         let (lo, hi) = io.read_entry(pin);
         if lo != apic::ioapic::RTE_MASKED || hi != 0 {
-            panic_model_irq_substrate(
-                b"rte-clear",
-                (u64::from(pin) << 32) | u64::from(lo),
-            );
+            panic_model_irq_substrate(b"rte-clear", (u64::from(pin) << 32) | u64::from(lo));
         }
     }
 }
@@ -1079,10 +1283,7 @@ fn f7b_end_local_apic_setup() {
         base: f7a_lapic_base(),
     };
     let st = apic::end_local_apic_setup(&mut lapic);
-    if st.esr_before != 0
-        || st.esr_after != 0
-        || st.lvterr != apic::apicdef::ERROR_APIC_VECTOR
-    {
+    if st.esr_before != 0 || st.esr_after != 0 || st.lvterr != apic::apicdef::ERROR_APIC_VECTOR {
         panic_model_irq_substrate(
             b"esr",
             (u64::from(st.esr_before) << 32) | u64::from(st.esr_after),
@@ -1195,10 +1396,15 @@ fn f7b_check_timer() -> (i64, i64, i64, i64, u64) {
 // `out:`).
 // ===========================================================================
 
-/// `vector_irq[]` (the boot-CPU slot) — the desc dispatch registry
-/// is the single [`F7C_TIMER_DESC`] (index 0), the era's only
-/// installed vector is 0x30 (check_timer's activate leg,
-/// `assign_vector_locked` vector.c:191).
+/// `vector_irq[]` (the boot-CPU slot, the pinned
+/// `DEFINE_PER_CPU(vector_irq_t, vector_irq)` all-`VECTOR_UNUSED`
+/// initializer, irqinit.c:49-51). `init_IRQ` PREFILLS the 16 legacy
+/// vectors `ISA_IRQ_VECTOR(0..15)` → descs 0..15
+/// (irqinit.c:83-88 — installed by `f7b_init_irq`), so the dispatch
+/// registry is the full [`F7B_DESCS`] array; check_timer-era
+/// `assign_vector_locked` installs would rewrite single slots
+/// (vector.c:191 — the timer 0x30 slot is pinned and keeps its
+/// prefill, the era-2 finding).
 static mut F7C_VECTOR_TABLE: x86_irq::VectorTable = x86_irq::VectorTable::new();
 
 /// The boot CPU's `__softirq_pending` (the `irq_exit` decision
@@ -1215,12 +1421,6 @@ static mut F7C_SPURIOUS_COUNT: u64 = 0;
 /// golden family).
 static mut F7C_NO_TIMER_CHECK: bool = false;
 
-/// The timer desc (`irq_desc[0]` of the legacy boot array;
-/// `desc_common_init` fresh state: `depth = 1` + `IRQD_IRQ_DISABLED`
-/// over the `no_irq_chip`, irqdesc.c:106-140).
-static mut F7C_TIMER_DESC: irq_core::IrqDesc<apic::ioapic::MpChipData> =
-    irq_core::IrqDesc::new(0, &F7C_NO_IRQ_CHIP);
-
 /// `struct irq_chip no_irq_chip` (kernel/irq/dummychip.c:39-47):
 /// name "none", `.irq_startup = noop_ret`, no mask/unmask/eoi slots;
 /// `.irq_ack = ack_bad` is unreachable in this era (the desc's
@@ -1234,10 +1434,11 @@ static F7C_NO_IRQ_CHIP: irq_core::IrqChip<apic::ioapic::MpChipData> = irq_core::
     irq_unmask: None,
     irq_ack: None,
     irq_eoi: None,
+    has_irq_mask_ack: false,
 };
 
 /// `noop_ret` (dummychip.c:30-33).
-fn f7c_noop_ret(_data: &mut apic::ioapic::MpChipData) -> u32 {
+fn f7c_noop_ret(_desc: &mut irq_core::IrqDesc<apic::ioapic::MpChipData>) -> u32 {
     0
 }
 
@@ -1246,18 +1447,30 @@ fn f7c_noop_ret(_data: &mut apic::ioapic::MpChipData) -> u32 {
 /// `.irq_mask = mask_ioapic_irq`, `.irq_unmask = unmask_ioapic_irq`,
 /// `.irq_ack = irq_chip_ack_parent` (chained into the LAPIC EOI at
 /// handler ENTRY for edge, vector.c:1014-1025). `.irq_eoi`
-/// (`ioapic_ack_level`) is the LEVEL flow leg — the golden timer
-/// pin is edge (io_apic.c:858 binds `handle_edge_irq`), so the slot
-/// is not this desc's path (the level descs arrive with the
-/// F.7b-live-2 full domain machinery).
+/// (`ioapic_ack_level`, io_apic.c:1858) is the LEVEL flow tail
+/// (`handle_fasteoi_irq` → `cond_eoi_irq`/`cond_unmask_eoi_irq` →
+/// `chip->irq_eoi`, chip.c:704-778). It is UNREACHABLE on the golden
+/// family before device activation — the four LEVEL pins' RTEs stay
+/// masked from `clear_IO_APIC` through the era, so their descs never
+/// dispatch — and the `ioapic_ack_level` body (mask-bit-clear entry
+/// write + remote-IRR legs) is a recorded unported leg. Bound as a
+/// LOUD sentinel: any execution means the reachability premise is
+/// false — explicit out-of-model, never a silent skip and never a
+/// faked EOI.
 static F7C_IOAPIC_CHIP: irq_core::IrqChip<apic::ioapic::MpChipData> = irq_core::IrqChip {
     name: b"IO-APIC",
     irq_startup: Some(f7c_startup_ioapic_irq),
     irq_mask: Some(f7c_mask_ioapic_irq),
     irq_unmask: Some(f7c_unmask_ioapic_irq),
     irq_ack: Some(f7c_apic_ack_parent),
-    irq_eoi: None,
+    irq_eoi: Some(f7c_ioapic_ack_level_oob),
+    has_irq_mask_ack: false,
 };
+
+/// `ioapic_ack_level` sentinel (see [`F7C_IOAPIC_CHIP`]).
+fn f7c_ioapic_ack_level_oob(_desc: &mut irq_core::IrqDesc<apic::ioapic::MpChipData>) {
+    panic_model_irq_substrate(b"ioapic-ack-level", 0);
+}
 
 /// The live IOAPIC MMIO accessor (the MADT-decoded base, single
 /// golden ioapic 0 @ 0xFEC00000).
@@ -1270,40 +1483,54 @@ fn f7c_io() -> F7bIoApic {
 
 /// `startup_ioapic_irq` (io_apic.c:1564-1577): legacy `mask(irq)` +
 /// the `legacy_pic->irq_pending` IRR poll + `__unmask_ioapic` (no
-/// sync). Recorded deviation: the chip-callback signature carries
-/// only the chip data, and the era's ONLY `MpChipData` bearer is
-/// the virq0 timer desc, so the legacy irq number is the
-/// `nr_legacy_irqs`-bounded constant 0 here (the multi-desc
-/// generalization rides the F.7b-live-2 domain machinery). NEVER
-/// CALLED in the golden boot: `irq_startup` for IRQ0 ran against
-/// the `no_irq_chip` at request time and has no later call site
-/// (design note step-3 correction).
-fn f7c_startup_ioapic_irq(data: &mut apic::ioapic::MpChipData) -> u32 {
+/// sync), on the `irq_data`-carrying callback shape (the era's descs
+/// are all < nr_legacy_irqs, so upstream's `disable_8259A_irq`
+/// collapse leg is the plain PIC mask). NEVER CALLED in the golden
+/// boot: `irq_startup` for IRQ0 ran on the XT-PIC-bound desc
+/// (`init_ISA_irqs` precedes `time_init`, the corrected era-2 chip
+/// timeline) and the ioapic-chip bind lands AFTER request time in
+/// `setup_IO_APIC_irqs`, leaving no `irq_startup` call site for any
+/// desc in this era.
+fn f7c_startup_ioapic_irq(desc: &mut irq_core::IrqDesc<apic::ioapic::MpChipData>) -> u32 {
     let mut was_pending = 0u32;
+    // SAFETY: single boot thread; no other F7B_PIC owner is live
+    // inside a chip callback.
     let pic = unsafe { &mut *core::ptr::addr_of_mut!(F7B_PIC) };
-    pic.mask_irq(&mut F7bPicPorts, 0);
-    if pic.irq_pending(&mut F7bPicPorts, 0) {
+    pic.mask_irq(&mut F7bPicPorts, desc.irq);
+    if pic.irq_pending(&mut F7bPicPorts, desc.irq) {
         was_pending = 1;
     }
-    apic::ioapic::io_apic_modify_irq(&mut f7c_io(), data, false, false);
+    match desc.chip_data.as_mut() {
+        Some(data) => apic::ioapic::io_apic_modify_irq(&mut f7c_io(), data, false, false),
+        // Upstream dereferences `data->entry` unconditionally here;
+        // a chip callback arriving WITHOUT chip data means the
+        // `mp_irqdomain_alloc` bind premise broke — loud.
+        None => panic_model_irq_substrate(b"chipdata-startup", u64::from(desc.irq)),
+    }
     was_pending
 }
 
 /// `mask_ioapic_irq` (io_apic.c:402-408): `io_apic_modify_irq(data,
 /// true, &io_apic_sync)` — mask set WITH the sync leg.
-fn f7c_mask_ioapic_irq(data: &mut apic::ioapic::MpChipData) {
-    apic::ioapic::io_apic_modify_irq(&mut f7c_io(), data, true, true);
+fn f7c_mask_ioapic_irq(desc: &mut irq_core::IrqDesc<apic::ioapic::MpChipData>) {
+    match desc.chip_data.as_mut() {
+        Some(data) => apic::ioapic::io_apic_modify_irq(&mut f7c_io(), data, true, true),
+        None => panic_model_irq_substrate(b"chipdata-mask", u64::from(desc.irq)),
+    }
 }
 
 /// `unmask_ioapic_irq` (io_apic.c:410-416) → `__unmask_ioapic`:
 /// mask clear, final leg NULL (NO sync).
-fn f7c_unmask_ioapic_irq(data: &mut apic::ioapic::MpChipData) {
-    apic::ioapic::io_apic_modify_irq(&mut f7c_io(), data, false, false);
+fn f7c_unmask_ioapic_irq(desc: &mut irq_core::IrqDesc<apic::ioapic::MpChipData>) {
+    match desc.chip_data.as_mut() {
+        Some(data) => apic::ioapic::io_apic_modify_irq(&mut f7c_io(), data, false, false),
+        None => panic_model_irq_substrate(b"chipdata-unmask", u64::from(desc.irq)),
+    }
 }
 
 /// `irq_chip_ack_parent` (io_apic_chip `.irq_ack`) → the vector
 /// chip's `apic_ack_edge` → `apic_ack_irq` → `apic_eoi()`.
-fn f7c_apic_ack_parent(_data: &mut apic::ioapic::MpChipData) {
+fn f7c_apic_ack_parent(_desc: &mut irq_core::IrqDesc<apic::ioapic::MpChipData>) {
     f7c_eoi();
 }
 
@@ -1347,11 +1574,15 @@ unsafe extern "C" fn f7c_irq_entry(regs: usize, vector: u64) {
         regs,
         0, // smp_processor_id() — the boot CPU era
         &mut |idx| {
-            if idx == 0 {
+            // `vector_irq[vector]` slot → `irq_desc[idx]`: the
+            // installed slots are the 16 legacy descs (the init_IRQ
+            // prefill); the negative markers (`VECTOR_UNUSED`,
+            // `VECTOR_SHUTDOWN`) never dispatch a desc.
+            if (0..16).contains(&idx) {
                 // SAFETY: the entry path is the only other owner of
-                // the desc in this single-CPU, non-reentrant era
+                // the descs in this single-CPU, non-reentrant era
                 // (vectors mask their own source while handled).
-                Some(unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_DESC) })
+                Some(f7b_desc(idx as usize))
             } else {
                 None
             }
@@ -1396,16 +1627,10 @@ unsafe extern "C" fn f7c_spurious_entry(_regs: usize, vector: u64) {
     let mut lapic = F7aLapic {
         base: f7a_lapic_base(),
     };
-    apic::handle_spurious_interrupt(
-        &mut lapic,
-        vector as u32,
-        0,
-        count,
-        &mut |ev| {
-            let _ = ev; // (event detail stays for the print era)
-            panic_model_irq_substrate(b"spurious-delivered", vector)
-        },
-    );
+    apic::handle_spurious_interrupt(&mut lapic, vector as u32, 0, count, &mut |ev| {
+        let _ = ev; // (event detail stays for the print era)
+        panic_model_irq_substrate(b"spurious-delivered", vector)
+    });
 }
 
 // ---- The HPET MMIO + clockevent backend ----------------------------------
@@ -1452,12 +1677,7 @@ static mut F7C_HPET_EVT: clockevents::ClockEventDevice = clockevents::ClockEvent
 /// `container_of` legs (the device's `backend_idx` is the channel;
 /// the single HPET window).
 fn f7c_ce_set_state_periodic(dev: &mut clockevents::ClockEventDevice) -> i32 {
-    x86_hpet::clkevt_set_state_periodic(
-        &mut F7cHpet,
-        dev.backend_idx,
-        dev.mult,
-        dev.shift,
-    )
+    x86_hpet::clkevt_set_state_periodic(&mut F7cHpet, dev.backend_idx, dev.mult, dev.shift)
 }
 fn f7c_ce_set_state_oneshot(dev: &mut clockevents::ClockEventDevice) -> i32 {
     x86_hpet::clkevt_set_state_oneshot(&mut F7cHpet, dev.backend_idx)
@@ -1489,7 +1709,10 @@ fn f7c_tick_handle_periodic(dev: &mut clockevents::ClockEventDevice) {
         &mut f7c_ce_warn_oob,
     );
     if rc != 0 {
-        panic_model_irq_substrate(b"tick-handle-periodic", u64::try_from(rc).unwrap_or(u64::MAX));
+        panic_model_irq_substrate(
+            b"tick-handle-periodic",
+            u64::try_from(rc).unwrap_or(u64::MAX),
+        );
     }
 }
 
@@ -1548,7 +1771,10 @@ impl clockevents::TickControl for F7cTickControl {
             &|_irq: i32| false, // no affinity-actuating chip this era
         );
         if rc != 0 {
-            panic_model_irq_substrate(b"tick-check-new-device", u64::try_from(rc).unwrap_or(u64::MAX));
+            panic_model_irq_substrate(
+                b"tick-check-new-device",
+                u64::try_from(rc).unwrap_or(u64::MAX),
+            );
         }
     }
 }
@@ -1649,46 +1875,312 @@ fn f7c_timer_irq_works() -> bool {
     time_timer::time_after(f7c_jiffies() as i64, t1.wrapping_add(4) as i64)
 }
 
-/// The `mp_chip_data` binding half of `mp_irqdomain_alloc`
-/// (io_apic.c:840-867) for the legacy timer: the attr from the LIVE
-/// MP override decode, the preconfigure entry (masks LEVEL only —
-/// the golden edge pin stays unmasked, io_apic.c:2843-2856), the
-/// `irq_2_pin` entry and the chip/handler install (`ioapic_chip` +
-/// `handle_edge_irq` for `!is_level`, io_apic.c:858). The REST of
-/// the domain machinery (`mp_irqdomain_create`, the vector-domain
-/// objects, the per-pin descs) is the recorded F.7b-live-2 leg;
-/// this is the minimal real slice the check_timer de/activate legs
-/// and the live edge flow consume.
-fn f7c_bind_timer_chip() {
-    let gsi = f7b_isa_irq_to_gsi(0);
-    let (io_idx, pin) = match f7b_gsi_lookup(gsi as usize) {
-        Some(v) => v,
-        None => panic_model_irq_substrate(b"timer-gsi", u64::from(gsi)),
+/// The `boot_cpu_data.x86_vendor`/`x86_family` decode `modern_apic()`
+/// (apic.c:202-213) consumes: the CPUID leaf-0 vendor identity (the
+/// EBX/EDX/ECX `cpu_dev_id` order, cpuid/api.h) and the leaf-1 EAX
+/// family display (`family = eax>>8 & 0xf; if (family == 0xf)
+/// family += (eax>>20) & 0xff` — the `early_cpu_init` computation,
+/// arch/x86/kernel/cpu/common.c). The golden qemu64:
+/// "AuthenticAMD" family 0xf — the golden's own
+/// `smpboot: CPU0: AMD QEMU Virtual CPU … (family: 0xf, …)` line.
+fn f7b_cpu_vendor_family() -> (apic::CpuVendor, u8) {
+    let (_max_leaf, ebx, ecx, edx) = cpuid_leaf(0);
+    let mut sig = [0u8; 12];
+    sig[0..4].copy_from_slice(&ebx.to_le_bytes());
+    sig[4..8].copy_from_slice(&edx.to_le_bytes());
+    sig[8..12].copy_from_slice(&ecx.to_le_bytes());
+    let vendor = match &sig {
+        b"GenuineIntel" => apic::CpuVendor::Intel,
+        b"AuthenticAMD" => apic::CpuVendor::Amd,
+        b"HygonGenuine" => apic::CpuVendor::Hygon,
+        _ => apic::CpuVendor::Other,
     };
-    let tables = unsafe { &*core::ptr::addr_of!(F7B_TABLES) };
-    let idx = tables.find_irq_entry(io_idx, pin as u8, apic::ioapic::MP_INT);
-    if idx < 0 {
-        panic_model_irq_substrate(b"timer-mp-entry", u64::from(gsi));
+    let (eax, _ebx, _ecx, _edx) = cpuid_leaf(1);
+    let base = ((eax >> 8) & 0xf) as u8;
+    let family = if base == 0xf {
+        base.saturating_add(((eax >> 20) & 0xff) as u8)
+    } else {
+        base
+    };
+    (vendor, family)
+}
+
+/// `setup_IO_APIC` (io_apic.c:2273-2295) — the FULL live legs in
+/// call order (position: `apic_bsp_setup` apic.c:2352, between
+/// `enable_IO_APIC`/`end_local_APIC_setup` and `check_timer`). This
+/// retires BOTH superseded models: the F.7b corpus-pinned
+/// `f7b_matrix_isa_reserves` reservation stand-in and the F.7c
+/// single-desc `f7c_bind_timer_chip` chip-bind stand-in. Every
+/// transition below is the era-2 instrumented-reference
+/// observation (docs/evidence/
+/// f7b-live2-era2-experiment-20261219/README.md findings 1-4).
+fn f7b_setup_io_apic() {
+    let tables = unsafe { &mut *core::ptr::addr_of_mut!(F7B_TABLES) };
+
+    // :2275 `if (ioapic_is_disabled || !nr_ioapics) return;` — the
+    // probe verified one ioapic; `noapic` (ioapic_is_disabled) is
+    // refused upstream of this whole window by the
+    // `apic_intr_mode_init` symmetric-I/O selection. State gate on
+    // the count rather than re-deriving:
+    if tables.nr_ioapics != 1 {
+        panic_model_irq_substrate(b"sioapic-ioapics", tables.nr_ioapics as u64);
     }
-    let (is_level, lvl_warn) = tables.irq_is_level(idx as usize);
-    let (active_low, pol_warn) = tables.irq_active_low(idx as usize);
-    if lvl_warn || pol_warn {
-        // The RESERVED-flags pr_warn legs (io_apic.c:718-757): never
-        // the golden MADT — explicit out-of-model.
-        panic_model_irq_substrate(b"mp-flags-reserved", u64::from(idx as u32));
+
+    // :2279 `io_apic_irqs = nr_legacy_irqs() ? ~PIC_IRQS : ~0UL`
+    // (`PIC_IRQS = 1UL << PIC_CASCADE_IR`, :2209): every bit but
+    // the cascade — the mask the `IO_APIC_IRQ()` gate of
+    // `init_IO_APIC_traps` below consumes (why irq2 never reaches
+    // the `make_8259A_irq` ladder).
+    tables.setup_io_apic_irq_mask(16);
+    if tables.io_apic_irqs != !(1u64 << apic::ioapic::PIC_CASCADE_IR) {
+        panic_model_irq_substrate(b"ioapic-irqs", tables.io_apic_irqs);
     }
-    let mut data = apic::ioapic::MpChipData::new(true); // isa_irq (MP_ISA_BUS src)
-    data.set_attr(is_level, active_low);
-    data.preconfigure_entry();
-    if !data.add_pin(io_idx, pin as u8) {
-        panic_model_irq_substrate(b"timer-add-pin", u64::from(pin as u8));
+
+    // :2281-2282 `for_each_ioapic(ioapic)
+    // BUG_ON(mp_irqdomain_create(ioapic));` (the `apic_pr_verbose`
+    // legs emit nothing at this loglevel). The LEGACY cfg came from
+    // the probe's `mp_register_ioapic`; the observable transition
+    // is the `ioapic_dynirq_base = max(base, gsi_end + 1)` raise
+    // (:2252-2254) = 24 on the golden 24-pin ioapic, plus the
+    // created-domain marker (the fwnode/fwspec objects are the
+    // crate's recorded representation).
+    if tables.mp_irqdomain_create(0).is_err() {
+        panic_model_irq_substrate(b"irqdomain-create", 0);
     }
-    // SAFETY: pre-`sti` single-threaded boot era; the desc has no
-    // other owner until check_timer installs the vector.
-    let desc = unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_DESC) };
-    desc.chip_data = Some(data);
-    desc.chip = &F7C_IOAPIC_CHIP;
-    desc.handle = Some(irq_core::chip::handle_edge_irq);
+    if !tables.ioapics[0].irqdomain_created || tables.ioapic_dynirq_base != 24 {
+        panic_model_irq_substrate(b"dynirq-base", u64::from(tables.ioapic_dynirq_base));
+    }
+
+    // :2285 `x86_init.mpparse.setup_ioapic_ids()` =
+    // `setup_ioapic_ids_from_mpc` (io_apic.c:1450-1461): the FIRST
+    // gate `if (acpi_ioapic) return;` is TRUE on this ACPI family
+    // (the probe set it) — a DEAD leg, as is the second gate
+    // (`!(x86_vendor == INTEL) || APIC_XAPIC(boot_cpu_apic_version)`:
+    // AMD-family qemu64 AND xAPIC VER 0x14, both true). Had the
+    // first gate been false, the leg itself (phys_id_present_map,
+    // the `pr_err(FW_BUG …)` fixups, `panic("Max APIC ID
+    // exceeded!")`) is unported: explicit out-of-model, never a
+    // silently skipped MPC-id fixup.
+    if !tables.acpi_ioapic {
+        panic_model_irq_substrate(b"setup-ioapic-ids", 0);
+    }
+
+    // :2287 `sync_Arb_IDs()` (apic.c:1232-1249) through `modern_apic()`
+    // (apic.c:202-213) on LIVE decodes: CPUID leaf 0 vendor + leaf 1
+    // family display (golden qemu64: AMD family 0xf) and the LAPIC
+    // version from the LIVE LVR read (QEMU vLAPIC LVR 0x00050014 →
+    // version 0x14). `modern_apic` is therefore TRUE by BOTH arms
+    // the golden family can hit → the leg early-returns with ZERO
+    // ICR traffic (the crate implements the wait +
+    // `APIC_DEST_ALLINC|APIC_INT_LEVELTRIG|APIC_DM_INIT` broadcast
+    // for first-generation parts; taking it here would mean the
+    // platform diverged from the golden family — sentinel). The
+    // pre-experiment design-note "VER 0x10 ⇒ the leg runs" claim is
+    // superseded by the era-2 analysis.
+    let (vendor, family) = f7b_cpu_vendor_family();
+    let mut lapic = F7aLapic {
+        base: f7a_lapic_base(),
+    };
+    let lapic_ver = apic::apicdef::get_apic_version(lapic.read(apic::apicdef::APIC_LVR));
+    let modern = apic::modern_apic(vendor, family, lapic_ver);
+    match apic::sync_arb_ids(&mut lapic, modern) {
+        Ok(apic::SyncArbOutcome::SkippedModern) => {}
+        Ok(apic::SyncArbOutcome::IcrBroadcast) => {
+            panic_model_irq_substrate(b"sync-arb-icr", u64::from(lapic_ver))
+        }
+        Err(stuck) => panic_model_irq_substrate(b"sync-arb-icr-busy", u64::from(stuck)),
+    }
+
+    // :2288 `setup_IO_APIC_irqs()` (io_apic.c:1126-1142): per pin
+    // `find_irq_entry`, unconnected pins take the silent
+    // `apic_pr_verbose("apic %d pin %d not connected")` arm (golden
+    // pins 0 and 16-23), connected pins `pin_2_irq(…,
+    // IOAPIC_MAP_ALLOC)` → `mp_map_pin_to_irq` legacy branch (the
+    // cascade `-EINVAL` refusal is unreachable on this family: the
+    // 0→2 override INVALIDated line 2 in `isa_irq_to_gsi[]`, and
+    // `pin_2_irq_legacy` carries the guard for other shapes) →
+    // `alloc_isa_irq_from_domain` (:925-951) → parent-first
+    // `__irq_domain_alloc_irqs`: the VECTOR domain's
+    // `x86_vector_alloc_legacy` (crate) — virq0 PINNED (FEXPR
+    // `vconf virq=0 vec=30 act=1`, ZERO matrix ops) vs the 14
+    // identity `free(legacy bit)` + `reserve()` pairs — then
+    // `mp_irqdomain_alloc` (:2855-2909) + `data->count++`
+    // (:999-1001) + `mp_register_handler` (:845-860) +
+    // `legacy_pic->mask(virq)` (:2901-2903). The MpChipData is
+    // assembled LOCALLY (attr/add_pin/preconfigure/count are pure
+    // in-memory legs upstream also runs before anything can
+    // observe them — the sole hardware side effect in this whole
+    // arm is the PIC mask) and installed once, then the
+    // chip/handler/LEVEL bind and the mask.
+    let mut nmap = 0u32;
+    let mut nlevel = 0u32;
+    let nr_pins = tables.ioapics[0].nr_entries;
+    for pin in 0..nr_pins {
+        let map = match tables.pin_2_irq_legacy(0, pin as u8) {
+            Ok(Some(m)) => m,
+            Ok(None) => continue, // the verbose "not connected" arm
+            Err(err) => panic_model_irq_substrate(b"pin2irq", err as u64),
+        };
+        if map.trig_warn || map.pol_warn {
+            // The `MP_IRQTRIG_RESERVED`/`MP_IRQPOL_RESERVED`
+            // pr_warn arms (io_apic.c:721-757) — never the golden
+            // MADT: explicit out-of-model, never a defaulting pass.
+            panic_model_irq_substrate(b"mp-flags-reserved", u64::from(pin));
+        }
+        let virq = map.virq as usize;
+        let desc = f7b_desc(virq);
+        // First-touch state gate: the pin→virq map is injective on
+        // the golden family, so every leg below sees only the
+        // init_ISA_irqs bind.
+        if desc.chip.name != b"XT-PIC" || desc.chip_data.is_some() {
+            panic_model_irq_substrate(b"pin-desc-state", virq as u64);
+        }
+        // The vector-domain leg (`x86_vector_alloc_irqs` LEGACY arm
+        // vector.c:599-607 + `assign_irq_vector_policy` :314-325).
+        let mut can_reserve = desc.state & irq_core::irqd::CAN_RESERVE != 0;
+        let activated = desc.is_activated(); // virq0 ONLY (setup_default_timer_irq)
+        let apicd = unsafe { &mut (*core::ptr::addr_of_mut!(F7B_APICD))[virq] };
+        let outcome = apic::vector::x86_vector_alloc_legacy(
+            map.virq,
+            activated,
+            apicd,
+            &mut can_reserve,
+            unsafe { &mut *core::ptr::addr_of_mut!(F7B_MATRIX) },
+            unsafe { &mut *core::ptr::addr_of_mut!(F7C_VECTOR_TABLE) },
+        );
+        if can_reserve {
+            desc.state |= irq_core::irqd::CAN_RESERVE;
+        }
+        // era-2 observation: exactly virq0 is PINNED (`act=1`), the
+        // 14 others realloc — a split divergence means the
+        // ACTIVATED/chip timeline broke.
+        if (virq == 0) == outcome.realloc {
+            panic_model_irq_substrate(b"vconf-split", virq as u64);
+        }
+        // The ioapic-domain leg (`mp_irqdomain_alloc`, assembled
+        // locally as documented above).
+        let mut data = apic::ioapic::MpChipData::new(true); // `data->isa_irq = true` :947
+        data.set_attr(map.is_level, map.active_low); // `mp_irqdomain_get_attr` :2818-2830
+        if !data.add_pin(0, pin as u8) {
+            panic_model_irq_substrate(b"pin-add-pin", u64::from(pin));
+        }
+        data.preconfigure_entry(); // :2843-2854 — in-memory RTE, masks LEVEL only
+        data.count = 1; // `data->count++` (:1000, single pin per desc)
+        desc.chip = &F7C_IOAPIC_CHIP; // :2864-2865 (parent IS the vector domain here)
+        desc.chip_data = Some(data);
+        // `mp_register_handler(virq, data->is_level)` (:845-860):
+        // LEVEL → IRQ_LEVEL set + `handle_fasteoi_irq`; EDGE →
+        // IRQ_LEVEL CLEARED (the init_ISA_irqs flag dies here for
+        // edge pins) + `handle_edge_irq`.
+        if map.is_level {
+            desc.state |= irq_core::irqd::LEVEL;
+            desc.handle = Some(irq_core::chip::handle_fasteoi_irq);
+            nlevel += 1;
+        } else {
+            desc.state &= !irq_core::irqd::LEVEL;
+            desc.handle = Some(irq_core::chip::handle_edge_irq);
+        }
+        // `legacy_pic->mask(virq)` (:2901-2903, `virq <
+        // nr_legacy_irqs()` true for all 15): the cached-idempotent
+        // OUT writes are the real ones (all lines already masked
+        // since `init_8259A(0)`).
+        {
+            let pic = unsafe { &mut *core::ptr::addr_of_mut!(F7B_PIC) };
+            pic.mask_irq(&mut F7bPicPorts, map.virq);
+        }
+        nmap += 1;
+    }
+
+    // The era-2 FOLD gates (`post_sioai`, the era-2 experiment's
+    // dump point): 15 pins mapped (11 EDGE + 4 LEVEL overrides),
+    // reserved 14 (every realloc arm), cpu0 allocated = available =
+    // the single pinned 0x30, and the allocation map word down to
+    // just bit 0x30.
+    {
+        let m = unsafe { &*core::ptr::addr_of!(F7B_MATRIX) };
+        if nmap != 15
+            || nlevel != 4
+            || m.reserved() != 14
+            || m.total_allocated != 1
+            || m.allocated(0) != 1
+            || m.available(0, false) != 200
+            || m.systembits_inalloc != 2
+            || m.maps[0].alloc_map()[0] != 0x0001_0000_0000_0000
+        {
+            panic_model_irq_substrate(b"sioai-fold", (u64::from(nmap) << 32) | u64::from(nlevel));
+        }
+    }
+
+    // :2290 `init_IO_APIC_traps()` (io_apic.c:1880-1900):
+    // `for_each_active_irq` over the 16 preallocated legacy descs,
+    // gate `IO_APIC_IRQ(irq) && cfg && !cfg->vector`. The era-2
+    // FEXPR shows ZERO `TRAPFIRE`: the 15 mapped descs all carry
+    // `cfg->vector` = 0x30 (virq0, pinned) or 0xEF
+    // (`MANAGED_IRQ_SHUTDOWN_VECTOR`, set by
+    // `vector_assign_managed_shutdown` at the end of every
+    // reservation — the reason `make_8259A_irq` never runs on this
+    // family), and irq2 short-circuits at `IO_APIC_IRQ` (cascade
+    // bit cleared from `io_apic_irqs`) with no cfg at all
+    // (`cfgvec=-1`). Reaching the body would enter the
+    // `make_8259A_irq`/`lapic_assign_legacy_vector` ladder — a
+    // recorded unported leg: sentinel, never a masked success.
+    for irq in 0..16u32 {
+        let apicd = unsafe { &(*core::ptr::addr_of!(F7B_APICD))[irq as usize] };
+        let cfg_present = apicd.vector != 0 || apicd.hw_cfg_vector != 0;
+        if tables.io_apic_irq(irq) && cfg_present && apicd.hw_cfg_vector == 0 {
+            panic_model_irq_substrate(b"trapfire", u64::from(irq));
+        }
+    }
+    // The end-state asserts against the era-2 `traploop` snapshots
+    // (per-irq chip name + cfg vector): irq2 is STILL XT-PIC with
+    // no chip_data (the honest cascade absence — the acpi_ioapic-
+    // guarded `request_irq(2, "cascade", …)` of native_init_IRQ
+    // never ran, and no pin maps line 2), the 15 mapped descs are
+    // IO-APIC-bound with cfg vectors 0x30 (virq0) / 0xEF (×14).
+    for irq in 0..16usize {
+        let desc = unsafe { &(*core::ptr::addr_of!(F7B_DESCS))[irq] };
+        let apicd = unsafe { &(*core::ptr::addr_of!(F7B_APICD))[irq] };
+        let (want_chip, want_cfg, want_data): (&[u8], usize, bool) = if irq == 2 {
+            (b"XT-PIC", 0, false)
+        } else {
+            (b"IO-APIC", if irq == 0 { 0x30 } else { 0xEF }, true)
+        };
+        if desc.chip.name != want_chip
+            || apicd.hw_cfg_vector != want_cfg
+            || desc.chip_data.is_some() != want_data
+        {
+            panic_model_irq_substrate(
+                b"traploop-state",
+                (u64::from(irq as u32) << 32) | u64::from(apicd.hw_cfg_vector as u32),
+            );
+        }
+    }
+    // The `vector_irq[]` slot end state: the init_IRQ prefill minus
+    // the 14 `clear_irq_vector` `VECTOR_SHUTDOWN` marks
+    // (vector.c:365) — 0x30 stays pinned to desc0, 0x32 keeps
+    // desc2 (the cascade vector is never cleared, never dispatched),
+    // the other 14 slots are SHUTDOWN.
+    {
+        let table = unsafe { &*core::ptr::addr_of!(F7C_VECTOR_TABLE) };
+        for v in 0..16usize {
+            let slot = table.get(apic::apicdef::isa_irq_vector(v as u32) as usize);
+            let want: i16 = match v {
+                0 => 0,
+                2 => 2,
+                _ => x86_irq::VECTOR_SHUTDOWN,
+            };
+            if slot != want {
+                panic_model_irq_substrate(
+                    b"slot-end",
+                    (u64::from(v as u32) << 32) | u64::from(slot as u32),
+                );
+            }
+        }
+    }
+    // :2291-2292 `if (nr_legacy_irqs()) check_timer();` — the inline
+    // block below (nr_legacy_irqs() = 16 on this family); :2294
+    // `ioapic_initialized = 1;` runs AFTER check_timer returns and
+    // is set there.
 }
 
 // ===========================================================================
@@ -1812,13 +2304,13 @@ fn serial_puts(s: &str) {
 // consumers: hdr facts, ramdisk, legacy-mem lines; M-B.5b retired the
 // sentinel consumer — rust/arch/x86/kernel/bootparam::SENTINEL_OFFSET owns 0x1ef now).
 
-const ZP_EXT_CMD_LINE_PTR: usize = 0x0c8;  // bootparam.h:130
-const ZP_E820_ENTRIES: usize = 0x1e8;      // bootparam.h:137
-const ZP_CMD_LINE_PTR: usize = 0x228;      // hdr+0x37
-const ZP_E820_TABLE: usize = 0x2d0;        // bootparam.h:159
-// M-B.5a fallback inputs (e820.c:1247-1251): alt_mem_k (bootparam.h:135)
-// and screen_info.ext_mem_k (__u16 at screen_info+0x02,
-// include/uapi/linux/screen_info.h:14; screen_info at bootparam.h:117).
+const ZP_EXT_CMD_LINE_PTR: usize = 0x0c8; // bootparam.h:130
+const ZP_E820_ENTRIES: usize = 0x1e8; // bootparam.h:137
+const ZP_CMD_LINE_PTR: usize = 0x228; // hdr+0x37
+const ZP_E820_TABLE: usize = 0x2d0; // bootparam.h:159
+                                    // M-B.5a fallback inputs (e820.c:1247-1251): alt_mem_k (bootparam.h:135)
+                                    // and screen_info.ext_mem_k (__u16 at screen_info+0x02,
+                                    // include/uapi/linux/screen_info.h:14; screen_info at bootparam.h:117).
 const ZP_ALT_MEM_K: usize = 0x1e0;
 const ZP_SCREEN_INFO_EXT_MEM_K: usize = 0x002;
 
@@ -1903,11 +2395,17 @@ fn e820_type_name(t: u32) -> Option<&'static str> {
 // e820_table_init, 320 entries under the reference defconfig), and the
 // update sweep scratch (e820.c:304-307: change_point_list,
 // overlap_list, new_entries).
-static mut MB5A_BOOT_TABLE: [E820Entry; E820_MAX_ENTRIES_ZEROPAGE] =
-    [E820Entry { addr: 0, size: 0, r#type: 0 }; E820_MAX_ENTRIES_ZEROPAGE];
+static mut MB5A_BOOT_TABLE: [E820Entry; E820_MAX_ENTRIES_ZEROPAGE] = [E820Entry {
+    addr: 0,
+    size: 0,
+    r#type: 0,
+}; E820_MAX_ENTRIES_ZEROPAGE];
 static mut MB5A_KERNEL_NR: u32 = 0;
-static mut MB5A_KERNEL_TABLE: [E820Entry; E820_MAX_ENTRIES] =
-    [E820Entry { addr: 0, size: 0, r#type: 0 }; E820_MAX_ENTRIES];
+static mut MB5A_KERNEL_TABLE: [E820Entry; E820_MAX_ENTRIES] = [E820Entry {
+    addr: 0,
+    size: 0,
+    r#type: 0,
+}; E820_MAX_ENTRIES];
 static mut MB5A_SCRATCH: UpdateScratch = UpdateScratch::new();
 
 // M-B.5c statics: the memblock region lists (design note §4). `memory` +
@@ -1938,8 +2436,7 @@ static mut MB5C_RESERVED: memblock::RegionList = memblock::RegionList::new();
 // PageArena caller-pinned-stability contract; the static is never
 // dropped (the identity addresses embedded in the list links stay
 // valid for the boot slice).
-static mut MB11_OBJ_MODEL:
-    core::mem::MaybeUninit<buddy::BuddyObjModel<'static>> =
+static mut MB11_OBJ_MODEL: core::mem::MaybeUninit<buddy::BuddyObjModel<'static>> =
     core::mem::MaybeUninit::uninit();
 
 // F.3c statics: the reverse-translation registry (the boot-slice
@@ -1950,15 +2447,13 @@ static mut MB11_OBJ_MODEL:
 // counter — the F.3d Memory:-line consumer). The registry lives in
 // .bss (the image reservation covers it — zero memblock-consumption
 // delta vs C's zero such registry).
-static mut F3C_MEMMAP_SPANS: [buddy::MemmapSpan; 256] =
-    [buddy::MemmapSpan::ZERO; 256];
+static mut F3C_MEMMAP_SPANS: [buddy::MemmapSpan; 256] = [buddy::MemmapSpan::ZERO; 256];
 static mut F3C_MEMMAP_BOOT_PAGES: u64 = 0;
 
 // M-B.13e: the SlubState .bss static (~470 KB — the const-fn init →
 // .bss NOLOAD; the single-shot boot; design §3.15 (ii)). The slab side
 // table + the sheaf pool + the node lists/barns/cache_sheaves.
-static mut MB13E_SLUB_STATE: slub::sheaf::SlubState =
-    slub::sheaf::SlubState::new();
+static mut MB13E_SLUB_STATE: slub::sheaf::SlubState = slub::sheaf::SlubState::new();
 
 // M-B.19b.3: the VmapState .bss static (~532 KB — new_zero() all-zero
 // const init → .bss NOLOAD; the :983-984 defaults (nr=1/zone=1) are
@@ -1973,8 +2468,7 @@ static mut MB19B_VMAP_STATE: vmalloc::VmapState = vmalloc::VmapState::new_zero()
 // the M-B.12d .data-bloat concern is the 532 KB class, not this); the
 // single-shot boot. CAP = 4 (the headroom over the single insert —
 // the payload's vmlist ≡ empty, design §5).
-static mut MB20_VA_STATE: vmalloc::VmapAreaState<4> =
-    vmalloc::VmapAreaState::new();
+static mut MB20_VA_STATE: vmalloc::VmapAreaState<4> = vmalloc::VmapAreaState::new();
 
 // M-B.20f: the vmap_initialized flag (vmalloc.c:895 — the
 // __read_mostly static; :5578 — set AFTER vmap_init_free_space; the
@@ -1999,10 +2493,7 @@ static mut F6A_CS_REGISTRY: clocksource::framework::ClocksourceRegistry =
 /// `"%s: mask: 0x%llx max_cycles: 0x%llx, max_idle_ns: %lld ns"` and
 /// the __clocksource_select :1157 `"Switched to clocksource %s"`
 /// (the `"clocksource: "` prefix is the file's pr_fmt KBUILD_MODNAME).
-fn render_cs_event(
-    co: &mut ConsoleOut,
-    ev: &clocksource::framework::CsEvent,
-) {
+fn render_cs_event(co: &mut ConsoleOut, ev: &clocksource::framework::CsEvent) {
     use clocksource::framework::CsEvent;
     match ev {
         CsEvent::Registration {
@@ -2125,12 +2616,10 @@ static mut MB23A_SHRINKER_STATE: Mb23aShrinkerState = Mb23aShrinkerState {
 // (immutable static — the C's per-cpu variables are the template
 // image; the runtime instances live in the embedded chunk).
 #[link_section = ".data..percpu"]
-static MB18F_VMAP_BLOCK_QUEUE: vmalloc::VmapBlockQueue =
-    vmalloc::VmapBlockQueue::new();
+static MB18F_VMAP_BLOCK_QUEUE: vmalloc::VmapBlockQueue = vmalloc::VmapBlockQueue::new();
 
 #[link_section = ".data..percpu"]
-static MB18F_VFREE_DEFERRED: vmalloc::VfreeDeferred =
-    vmalloc::VfreeDeferred::new();
+static MB18F_VFREE_DEFERRED: vmalloc::VfreeDeferred = vmalloc::VfreeDeferred::new();
 
 /// M-B.17b inc 2c: the qnodes per-cpu variable — the qspinlock slowpath's
 /// MCS nodes (qspinlock.c:80 DEFINE_PER_CPU_ALIGNED(struct qnode,
@@ -2315,7 +2804,10 @@ impl printk::ConsoleWrite for SerialCr {
 
 impl ConsoleOut {
     fn new() -> Self {
-        ConsoleOut { buf: [0; printk::LOG_LINE_MAX], len: 0 }
+        ConsoleOut {
+            buf: [0; printk::LOG_LINE_MAX],
+            len: 0,
+        }
     }
 
     fn byte(&mut self, b: u8) {
@@ -2530,8 +3022,7 @@ fn printk_emit(text: &[u8], level: u8, ts_nsec: u64) {
         // The store failure (full rings in both dimensions) drops the
         // record exactly like the C `goto out`; the boot corpus is
         // orders of magnitude below the ring capacity.
-        let _ =
-            printk::vprintk_store(prb, 0, level, ts_nsec, 0, text);
+        let _ = printk::vprintk_store(prb, 0, level, ts_nsec, 0, text);
         let mut con = printk::Console {
             seq: PRB_CON_SEQ,
             dropped: PRB_CON_DROPPED,
@@ -2664,12 +3155,10 @@ fn page_align(x: u64) -> u64 {
 /// fields. The `phys_initrd_*` fallback is 0 in this slice (never set —
 /// recorded). SAFETY: reads the zeropage at `zp`.
 unsafe fn get_ramdisk_image(zp: usize) -> u64 {
-    (rd32(zp + ZP_HDR_RAMDISK_IMAGE) as u64)
-        | ((rd32(zp + ZP_EXT_RAMDISK_IMAGE) as u64) << 32)
+    (rd32(zp + ZP_HDR_RAMDISK_IMAGE) as u64) | ((rd32(zp + ZP_EXT_RAMDISK_IMAGE) as u64) << 32)
 }
 unsafe fn get_ramdisk_size(zp: usize) -> u64 {
-    (rd32(zp + ZP_HDR_RAMDISK_SIZE) as u64)
-        | ((rd32(zp + ZP_EXT_RAMDISK_SIZE) as u64) << 32)
+    (rd32(zp + ZP_HDR_RAMDISK_SIZE) as u64) | ((rd32(zp + ZP_EXT_RAMDISK_SIZE) as u64) << 32)
 }
 
 /// Scan the kernel command line for a flag substring. The baseline parses
@@ -2720,9 +3209,7 @@ fn cmdline_has(zp: usize, flag: &[u8]) -> bool {
 /// precedent (retired-when-real-mechanism-lands pattern).
 fn panic_model_no_ramdisk_room(ramdisk_size: u64) -> ! {
     record(|co| {
-        co.bytes(
-            b"FERRINUX-PANIC-MODEL: Cannot find place for new RAMDISK of size ",
-        );
+        co.bytes(b"FERRINUX-PANIC-MODEL: Cannot find place for new RAMDISK of size ");
         co.dec_width(ramdisk_size, 0);
         co.bytes(b"\n");
     });
@@ -2761,10 +3248,7 @@ fn panic_model_sparse_fail(what: &'static [u8], detail: u64) -> ! {
 /// Fail-loud model of a [`buddy::BuddyObjError`] on the F.3b payload
 /// path (the object model's live VM_BUG-collider products — the
 /// memmap walks, the free path, the gate walks).
-fn panic_model_buddy_obj_fail(
-    what: &'static [u8],
-    err: buddy::BuddyObjError,
-) -> ! {
+fn panic_model_buddy_obj_fail(what: &'static [u8], err: buddy::BuddyObjError) -> ! {
     record(|co| {
         co.bytes(b"FERRINUX-PANIC-MODEL: buddy-object ");
         co.bytes(what);
@@ -2914,9 +3398,7 @@ fn panic_model_buddy_obj_gate_cell(
     expected: u64,
 ) -> ! {
     record(|co| {
-        co.bytes(
-            b"FERRINUX-PANIC-MODEL: buddy-object gate cell (",
-        );
+        co.bytes(b"FERRINUX-PANIC-MODEL: buddy-object gate cell (");
         co.dec_width(z as u64, 0);
         co.bytes(b",");
         co.dec_width(o as u64, 0);
@@ -2938,11 +3420,7 @@ fn panic_model_buddy_obj_gate_cell(
 /// Fail-loud model of an F.3b OBJECT-vs-COUNT gate total/counter
 /// violation (Σ-listed / NR_FREE_PAGES / totalram / managed vs the
 /// count model's figures).
-fn panic_model_buddy_obj_gate(
-    what: &'static [u8],
-    observed: u64,
-    expected: u64,
-) -> ! {
+fn panic_model_buddy_obj_gate(what: &'static [u8], observed: u64, expected: u64) -> ! {
     record(|co| {
         co.bytes(b"FERRINUX-PANIC-MODEL: buddy-object gate ");
         co.bytes(what);
@@ -2963,12 +3441,7 @@ fn panic_model_buddy_obj_gate(
 /// scan: an slot whose state disagrees with the memblock-derived
 /// expectation, or a reserved pfn found outside PG_reserved / as a
 /// buddy page after memblock_free_all).
-fn panic_model_f3b_gate(
-    what: &'static [u8],
-    pfn: u64,
-    a: u64,
-    b: u64,
-) -> ! {
+fn panic_model_f3b_gate(what: &'static [u8], pfn: u64, a: u64, b: u64) -> ! {
     record(|co| {
         co.bytes(b"FERRINUX-PANIC-MODEL: memmap state gate ");
         co.bytes(what);
@@ -3051,11 +3524,7 @@ fn panic_model_buddy_alloc_runtime_exhausted(tag: &'static [u8], order: u32) -> 
 /// violation (the D22 invariant: Σ listed + Σ allocated == pre_total
 /// after EVERY Q/W — the corpus-side backstop transplanted to the
 /// real geometries). Same sentinel pattern.
-fn panic_model_buddy_alloc_runtime_conservation(
-    listed: u64,
-    allocated: u64,
-    expected: u64,
-) -> ! {
+fn panic_model_buddy_alloc_runtime_conservation(listed: u64, allocated: u64, expected: u64) -> ! {
     record(|co| {
         co.bytes(b"FERRINUX-PANIC-MODEL: buddy runtime conservation: listed ");
         co.dec_width(listed, 0);
@@ -3195,16 +3664,8 @@ fn mb8_reserve_bios_regions(zp: usize, reserved: &mut memblock::RegionList) {
 /// PCI config mechanism: direct.c pci_conf1_read (:20-40) — 0xCF8
 /// address write + 0xCFC data read (word accesses for vendor/device,
 /// mirroring read_pci_config_16's inw form).
-const SNB_IDS: [u16; 7] = [
-    0x0102, 0x0112, 0x0122, 0x0106, 0x0116, 0x0126, 0x010a,
-];
-const SNB_BAD_PAGES: [u64; 5] = [
-    0x20050000,
-    0x20110000,
-    0x20130000,
-    0x20138000,
-    0x40004000,
-];
+const SNB_IDS: [u16; 7] = [0x0102, 0x0112, 0x0122, 0x0106, 0x0116, 0x0126, 0x010a];
+const SNB_BAD_PAGES: [u64; 5] = [0x20050000, 0x20110000, 0x20130000, 0x20138000, 0x40004000];
 
 fn mb8_trim_snb_memory(reserved: &mut memblock::RegionList) {
     // SAFETY: PCI config ports (0xCF8/0xCFC — QEMU supports word/dword
@@ -3413,7 +3874,9 @@ fn mb9_print_last_pfn(last_pfn: u64) {
 fn mb9_section_present(memory: &memblock::RegionList, sec: u64) -> bool {
     let s = (sec << MB9_SECTION_SHIFT) << 12; // section start byte
     let e = s + (MB9_PAGES_PER_SECTION << 12);
-    memory.iter().any(|r| r.base < e && r.base.wrapping_add(r.size) > s)
+    memory
+        .iter()
+        .any(|r| r.base < e && r.base.wrapping_add(r.size) > s)
 }
 
 /// __highest_present_section_nr: the highest section intersecting memory
@@ -3685,22 +4148,17 @@ fn mb9_zone_cluster(memory: &memblock::RegionList, model: &Mb9ZoneModel) {
             ..
         })
     ) && cs_ev.iter().count() == 1
-        && cs_ev
-            .iter()
-            .next()
-            .is_some_and(|e| match e {
-                clocksource::framework::CsEvent::Registration {
-                    name,
-                    ..
-                } => name.as_bytes() == b"refined-jiffies",
-                _ => false,
-            });
+        && cs_ev.iter().next().is_some_and(|e| match e {
+            clocksource::framework::CsEvent::Registration { name, .. } => {
+                name.as_bytes() == b"refined-jiffies"
+            }
+            _ => false,
+        });
     if !refined_ok {
         panic_model_cs_registry(b"refined", cs_ev.iter().count() as u64);
     }
     if let Some(cs) = cs_reg.slot_view(b"refined-jiffies") {
-        if cs.mult != 255_961_088 || cs.shift != 8 || cs.maxadj != 28_155_719
-        {
+        if cs.mult != 255_961_088 || cs.shift != 8 || cs.maxadj != 28_155_719 {
             panic_model_cs_registry(b"refined-mult", cs.mult as u64);
         }
     } else {
@@ -3855,8 +4313,7 @@ fn mb9_zone_cluster(memory: &memblock::RegionList, model: &Mb9ZoneModel) {
     }
     // Trailing hole (:968-976): the SPARSEMEM branch (the FLATMEM branch
     // is config-excluded — SPARSEMEM=y).
-    let trailing_end =
-        (last_end + MB9_PAGES_PER_SECTION - 1) & !(MB9_PAGES_PER_SECTION - 1);
+    let trailing_end = (last_end + MB9_PAGES_PER_SECTION - 1) & !(MB9_PAGES_PER_SECTION - 1);
     if hole_pfn < trailing_end {
         mb9_emit_unavailable(memory, hole_pfn, trailing_end, zone_id, nid);
     }
@@ -4006,12 +4463,11 @@ fn mb14_vfs_caches_early(
     nr_all_pages: u64,
     nr_kernel_pages: u64,
 ) {
-
     // --- dcache_init_early (dcache.c:3494-3516): scale 13, low 2.
     let (d_log2, d_size) = mb14_hash_sizing(nr_kernel_pages, nr_all_pages, 13, 2);
     let d_entries = 1u64 << d_log2; // :2398 — 1UL << log2qty (%ld).
     let d_order = mb14_get_order(d_size); // :2398 — get_order(size) (%d).
-    // :2372-2374 — memblock_alloc(d_size, SMP_CACHE_BYTES = 64).
+                                          // :2372-2374 — memblock_alloc(d_size, SMP_CACHE_BYTES = 64).
     let bound = memblock::alloc::highest_region_end(memory);
     if memblock::alloc::alloc_range(memory, reserved, d_size, 64, 0, bound) == 0 {
         panic!("Failed to allocate Dentry cache hash table");
@@ -4147,12 +4603,11 @@ fn mb10_zonelist_cluster(model: &Mb9ZoneModel) {
 
     // --- mobility gate (:6196-6199): strict `<` against
     // pageblock_nr_pages * MIGRATE_TYPES = 512 * 4 = 2048.
-    let mobility_disabled =
-        if vm_total_pages < MB10_PAGEBLOCK_NR_PAGES * MB10_MIGRATE_TYPES {
-            1
-        } else {
-            0
-        };
+    let mobility_disabled = if vm_total_pages < MB10_PAGEBLOCK_NR_PAGES * MB10_MIGRATE_TYPES {
+        1
+    } else {
+        0
+    };
 
     // --- print 2 (:6201-6203): "Built %u zonelists, mobility grouping
     // %s.  Total pages: %ld\n" — TWO spaces after "grouping %s." (format
@@ -4162,7 +4617,11 @@ fn mb10_zonelist_cluster(model: &Mb9ZoneModel) {
         co.bytes(b"Built ");
         co.dec_width(1, 0); // %u — nr_online_nodes
         co.bytes(b" zonelists, mobility grouping ");
-        co.bytes(if mobility_disabled == 0 { b"on" } else { b"off" });
+        co.bytes(if mobility_disabled == 0 {
+            b"on"
+        } else {
+            b"off"
+        });
         co.bytes(b".  Total pages: ");
         co.dec_width(vm_total_pages, 0); // %ld (positive — unsigned digits identical)
     });
@@ -4265,9 +4724,7 @@ fn panic_model_slub_init_fail(_err: slub::slab::SlabError) -> ! {
 /// violation — the fail-loud discipline).
 fn panic_model_vmalloc_init_fail(_err: slub::slab::SlabError) -> ! {
     record(|co| {
-        co.bytes(
-            b"FERRINUX-PANIC-MODEL: vmalloc init failed (vmap_init_nodes)\n",
-        );
+        co.bytes(b"FERRINUX-PANIC-MODEL: vmalloc init failed (vmap_init_nodes)\n");
     });
     halt_forever()
 }
@@ -4354,19 +4811,21 @@ fn mb18f4_vbq_init() {
 
         for cpu in 0..num_possible {
             // vbq = &per_cpu(vmap_block_queue, i) (:5546).
-            let vbq = state
-                .layout
-                .per_cpu_ptr(core::ptr::addr_of!(MB18F_VMAP_BLOCK_QUEUE), state.delta, cpu)
-                as *mut vmalloc::VmapBlockQueue;
+            let vbq = state.layout.per_cpu_ptr(
+                core::ptr::addr_of!(MB18F_VMAP_BLOCK_QUEUE),
+                state.delta,
+                cpu,
+            ) as *mut vmalloc::VmapBlockQueue;
             // spin_lock_init(&vbq->lock) (:5547 — val := 0).
             (*vbq).lock.spin_lock_init();
             // INIT_LIST_HEAD(&vbq->free) (:5548 — the self-link).
             (*vbq).free.init();
             // p = &per_cpu(vfree_deferred, i) (:5549).
-            let p = state
-                .layout
-                .per_cpu_ptr(core::ptr::addr_of!(MB18F_VFREE_DEFERRED), state.delta, cpu)
-                as *mut vmalloc::VfreeDeferred;
+            let p = state.layout.per_cpu_ptr(
+                core::ptr::addr_of!(MB18F_VFREE_DEFERRED),
+                state.delta,
+                cpu,
+            ) as *mut vmalloc::VfreeDeferred;
             // init_llist_head(&p->list) (:5550 — first := NULL).
             (*p).list.init();
             // INIT_WORK(&p->wq, delayed_vfree_work) (:5551 — data :=
@@ -4380,14 +4839,16 @@ fn mb18f4_vbq_init() {
         // The boot verification pass — the loop's stores re-read and
         // pinned (silent on success).
         for cpu in 0..num_possible {
-            let vbq = state
-                .layout
-                .per_cpu_ptr(core::ptr::addr_of!(MB18F_VMAP_BLOCK_QUEUE), state.delta, cpu)
-                as *mut vmalloc::VmapBlockQueue;
-            let p = state
-                .layout
-                .per_cpu_ptr(core::ptr::addr_of!(MB18F_VFREE_DEFERRED), state.delta, cpu)
-                as *mut vmalloc::VfreeDeferred;
+            let vbq = state.layout.per_cpu_ptr(
+                core::ptr::addr_of!(MB18F_VMAP_BLOCK_QUEUE),
+                state.delta,
+                cpu,
+            ) as *mut vmalloc::VmapBlockQueue;
+            let p = state.layout.per_cpu_ptr(
+                core::ptr::addr_of!(MB18F_VFREE_DEFERRED),
+                state.delta,
+                cpu,
+            ) as *mut vmalloc::VfreeDeferred;
             let free_addr = core::ptr::addr_of_mut!((*vbq).free) as u64;
             let entry_addr = core::ptr::addr_of_mut!((*p).wq.entry) as u64;
             let ord = core::sync::atomic::Ordering::Relaxed;
@@ -4484,8 +4945,8 @@ fn mb23a_vmap_node_shrinker(zone_model: &Mb9ZoneModel) {
     // accessor (the MB11/MB13E/MB23A static invariants — the mb13e
     // handoff).
     unsafe {
-        let model = &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
-            .cast::<buddy::BuddyObjModel<'static>>();
+        let model =
+            &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>();
         let state = &mut *core::ptr::addr_of_mut!(MB13E_SLUB_STATE);
         let s = &mut *core::ptr::addr_of_mut!(MB23A_SHRINKER_STATE);
 
@@ -4660,26 +5121,15 @@ fn mb18f3_percpu_setup(memory: &memblock::RegionList, reserved: &mut memblock::R
     // group span = nr_units * unit_size (:3063).
     let group_span = ai.nr_units as u64 * ai.unit_size; // 2097152
     let goal = 0x100_0000; // __pa(MAX_DMA_ADDRESS) = 16MB (dma.h:74/:84 + page_64.h __phys_addr_nodebug)
-    let ptr = memblock::alloc::alloc_range(
-        memory,
-        reserved,
-        group_span,
-        atom_size,
-        goal,
-        bound,
-    );
+    let ptr = memblock::alloc::alloc_range(memory, reserved, group_span, atom_size, goal, bound);
     if ptr == 0 {
         panic_model_percpu_setup(); // the -ENOMEM path (:3064-3066)
     }
     let areas_arr = [ptr]; // the single group
     let base = percpu::embed_base(&areas_arr); // = ptr (single group)
     let highest_group = percpu::embed_highest_group(&areas_arr); // 0 (:3052-3074)
-    let _max_distance = percpu::embed_max_distance(
-        &areas_arr,
-        highest_group,
-        ai.unit_size,
-        ai.nr_units,
-    ); // :3076-3077 — the VMALLOC_TOTAL warning (:3080) inert (recorded).
+    let _max_distance =
+        percpu::embed_max_distance(&areas_arr, highest_group, ai.unit_size, ai.nr_units); // :3076-3077 — the VMALLOC_TOTAL warning (:3080) inert (recorded).
 
     // The unit loop (:3095-3108): copy the static template + free the
     // unused tail.
@@ -4707,20 +5157,13 @@ fn mb18f3_percpu_setup(memory: &memblock::RegionList, reserved: &mut memblock::R
 
     // pcpu_setup_first_chunk(ai, base) (:3120 → :2573-2742).
     // The sanity checks (:2598-2613) — fail-loud.
-    if !percpu::setup_sanity_ok(
-        &ai,
-        static_size,
-        reserved_size,
-        per_cpu_start,
-        base,
-    ) {
+    if !percpu::setup_sanity_ok(&ai, static_size, reserved_size, per_cpu_start, base) {
         panic_model_percpu_setup();
     }
     // The layout (the M-B.18b compute — :2628-2660; base_offset = 0
     // single group → unit_off[cpu] = cpu * unit_size).
     let group_map = [0u32; 4];
-    let layout =
-        percpu::PerCpuLayout::compute(&group_map, num_possible, ai.upa, ai.unit_size);
+    let layout = percpu::PerCpuLayout::compute(&group_map, num_possible, ai.upa, ai.unit_size);
     // pcpu_base_addr = base (:2741); delta = base - __per_cpu_start
     // (setup_percpu.c:163).
     let delta = percpu::embed_delta(base, per_cpu_start);
@@ -4730,14 +5173,12 @@ fn mb18f3_percpu_setup(memory: &memblock::RegionList, reserved: &mut memblock::R
     // cpu * unit_size (the M-B.18c per_cpu_ptr; the unit instance).
     let template_off = core::ptr::addr_of!(MB18F_VFREE_DEFERRED) as u64 - per_cpu_start;
     for cpu in 0..num_possible {
-        let p = unsafe {
-            layout.per_cpu_ptr(
-                core::ptr::addr_of!(MB18F_VFREE_DEFERRED),
-                delta,
-                cpu,
-            )
-        } as u64;
-        if p != base.wrapping_add(template_off).wrapping_add(cpu as u64 * ai.unit_size) {
+        let p = unsafe { layout.per_cpu_ptr(core::ptr::addr_of!(MB18F_VFREE_DEFERRED), delta, cpu) }
+            as u64;
+        if p != base
+            .wrapping_add(template_off)
+            .wrapping_add(cpu as u64 * ai.unit_size)
+        {
             panic_model_percpu_setup();
         }
     }
@@ -4779,8 +5220,8 @@ fn mb13e_slub_init(zone_model: &Mb9ZoneModel) {
     // SAFETY: single-threaded early boot, interrupts disabled, sole
     // accessor (the MB11/MB5C static invariants).
     unsafe {
-        let model = &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
-            .cast::<buddy::BuddyObjModel<'static>>();
+        let model =
+            &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>();
         let state = &mut *core::ptr::addr_of_mut!(MB13E_SLUB_STATE);
         let order_cfg = slub::geometry::OrderConfig {
             min_order: slub::init::SLUB_MIN_ORDER,
@@ -4789,14 +5230,13 @@ fn mb13e_slub_init(zone_model: &Mb9ZoneModel) {
             nr_present_cpus: slub::init_chain::NR_CPU_IDS,
             nr_cpu_ids: slub::init_chain::NR_CPU_IDS,
         };
-        let mut banner = Mb13eBannerBuf { buf: [0; 128], len: 0 };
-        if let Err(err) = slub::init_chain::kmem_cache_init(
-            state,
-            model,
-            zonelist,
-            &order_cfg,
-            &mut banner,
-        ) {
+        let mut banner = Mb13eBannerBuf {
+            buf: [0; 128],
+            len: 0,
+        };
+        if let Err(err) =
+            slub::init_chain::kmem_cache_init(state, model, zonelist, &order_cfg, &mut banner)
+        {
             panic_model_slub_init_fail(err);
         }
         // The banner emission (the ts=0 slice invariant — record();
@@ -4874,11 +5314,11 @@ fn mb24_start_kernel_window() {
     const NR_IRQS_LEGACY: u64 = 16; // irq_vectors.h:130
     const CPU_VECTOR_LIMIT: u64 = 64 * NR_CPUS; // irq_vectors.h:132
     const IO_APIC_VECTOR_LIMIT: u64 = 32 * 128; // :133 + apicdef.h:154 (x86_64 MAX_IO_APICS)
-    // F.7b-LIVE: gsi_top comes from the LIVE IOAPIC probe (upstream
-    // `u32 gsi_top`, io_apic.c:163, raised by mp_register_ioapic at
-    // :2749-2750 during the setup_arch acpi_boot_init walk). The
-    // probe's golden verification pass pins 24 and panics on any
-    // drift — the fixed-VM constant of boundary B-24-4 is retired.
+                                                // F.7b-LIVE: gsi_top comes from the LIVE IOAPIC probe (upstream
+                                                // `u32 gsi_top`, io_apic.c:163, raised by mp_register_ioapic at
+                                                // :2749-2750 during the setup_arch acpi_boot_init walk). The
+                                                // probe's golden verification pass pins 24 and panics on any
+                                                // drift — the fixed-VM constant of boundary B-24-4 is retired.
     let gsi_top = u64::from(unsafe { (*core::ptr::addr_of!(F7B_TABLES)).gsi_top });
 
     // nr_cpu_ids = 4 (the MB13e-pinned environment constant — single
@@ -4893,7 +5333,7 @@ fn mb24_start_kernel_window() {
     // L105/L106: tree_plugin.h:124/:48 gates.
     const PREEMPT_RCU_CFG: bool = true; // CONFIG_PREEMPT_RCU=y
     const RCU_TRACE_CFG: bool = true; // CONFIG_RCU_TRACE=y
-    // L108-L109: tasks.h:709/:712/:715 gates.
+                                      // L108-L109: tasks.h:709/:712/:715 gates.
     const TASKS_RCU_CFG: bool = true;
     const TASKS_RUDE_CFG: bool = false; // !CONFIG_TASKS_RUDE_RCU
     const TASKS_TRACE_CFG: bool = true;
@@ -4906,8 +5346,7 @@ fn mb24_start_kernel_window() {
     // 1 + (HZ>250) + (HZ>500) (tree.h:310); d = till + cpu/FQS_DIV;
     // j = first + 2*next = 3d; the HZ/10 + cpu/FQS_DIV lower bound.
     let hz = clocksource::CONFIG_HZ as u64;
-    let till_force_qs =
-        1 + u64::from(hz > 250) + u64::from(hz > 500);
+    let till_force_qs = 1 + u64::from(hz > 250) + u64::from(hz > 500);
     let d = till_force_qs + nr_cpu_ids / RCU_JIFFIES_FQS_DIV;
     let mut j = d + 2 * d;
     let j_bound = hz / 10 + nr_cpu_ids / RCU_JIFFIES_FQS_DIV;
@@ -4979,10 +5418,7 @@ fn mb24_start_kernel_window() {
     // values are the drift-gated pins below).
     let mut cs_ev = clocksource::framework::CsEvents::default();
     let cs_reg = unsafe { &mut *core::ptr::addr_of_mut!(F6A_CS_REGISTRY) };
-    cs_reg.default_clock(
-        clocksource::jiffies::clocksource_jiffies(),
-        &mut cs_ev,
-    );
+    cs_reg.default_clock(clocksource::jiffies::clocksource_jiffies(), &mut cs_ev);
 
     // One record() per message line (record() = the "[    0.000000] "
     // prefix + the text + the terminating newline — the kernel printk
@@ -5046,6 +5482,15 @@ fn mb24_start_kernel_window() {
         co.bytes(b", preallocated irqs: ");
         co.dec_width(prealloc, 0);
     });
+
+    // F.7b-live-2: the `init_IRQ` legs proper — the 16-vector
+    // prefill (irqinit.c:83-88) and `pre_vector_init` =
+    // `init_ISA_irqs` (init_8259A(0) + XT-PIC/handle_level_irq/
+    // IRQ_LEVEL over all 16 legacy descs) — run BEFORE
+    // native_init_IRQ's `lapic_assign_system_vectors` replay.
+    // Silent on success (state gates inside); the desc chip
+    // timeline no_irq→XT-PIC→IO-APIC starts here.
+    f7b_init_irq();
 
     // F.7b-LIVE: the init_IRQ-era vector-matrix boot replay
     // (native_init_IRQ → lapic_assign_system_vectors, start_kernel
@@ -5164,8 +5609,8 @@ fn mb25_console_announce(zp: usize) {
         panic_model_console_desc(mode, cols, ega_bx, lines, isvga, None);
     }
     let mono = mode == 7; // :220 (vga_can_do_color stays false)
-    // The display_desc selection (:226/:248 mono; :259-284 colour; the
-    // :319 *CGA leg is ega_bx == 0x10 color).
+                          // The display_desc selection (:226/:248 mono; :259-284 colour; the
+                          // :319 *CGA leg is ega_bx == 0x10 color).
     let desc: &[u8] = if mono {
         if (ega_bx & 0xff) != 0x10 {
             b"EGA+" // :232
@@ -5295,7 +5740,7 @@ fn mb25_srcu_announce() {
     const SRCU_RETRY_CHECK_DELAY: u64 = 5; // :616
     let hz = clocksource::CONFIG_HZ as u64;
     let adjusted = 2 * USEC_PER_SEC / hz / SRCU_RETRY_CHECK_DELAY; // :635-636
-    // SRCU_UL_CLAMP(adjusted, LO=3, HI=1000) (:624-641).
+                                                                   // SRCU_UL_CLAMP(adjusted, LO=3, HI=1000) (:624-641).
     let phase = adjusted.clamp(3, 1000);
 
     // srcu_bootup_announce (srcutree.c:2071-2082; the CONFIG_TINY_SRCU
@@ -5497,8 +5942,8 @@ fn panic_model_cmdline_logbuf() -> ! {
 fn mb28_setup_percpu_announce() {
     const NR_CPUS: u64 = 64; // CONFIG_NR_CPUS (pinned defconfig)
     let nr_cpu_ids = 4u64; // the pinned VM (the mb24/mb26 pin)
-    // nr_cpumask_bits = nr_cpu_ids — the UNCONDITIONAL alias in this
-    // baseline (include/linux/cpumask.h:79).
+                           // nr_cpumask_bits = nr_cpu_ids — the UNCONDITIONAL alias in this
+                           // baseline (include/linux/cpumask.h:79).
     let nr_cpumask_bits = nr_cpu_ids;
     // setup_nr_node_ids (mm_init.c:1710-1717): last possible node + 1 —
     // single-node VM (the mb9 NUMA-fallback model).
@@ -5612,10 +6057,7 @@ fn mb29_apic_hpet_window(zp: usize) {
                 // SAFETY: the flag's only other reader
                 // (f7c_timer_irq_works) runs later in this window.
                 unsafe {
-                    core::ptr::write_volatile(
-                        core::ptr::addr_of_mut!(F7C_NO_TIMER_CHECK),
-                        true,
-                    );
+                    core::ptr::write_volatile(core::ptr::addr_of_mut!(F7C_NO_TIMER_CHECK), true);
                 }
             }
             i += 1;
@@ -5678,22 +6120,18 @@ fn mb29_apic_hpet_window(zp: usize) {
         // SAFETY: single writer, before any F7cHpet accessor.
         unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(F7C_HPET_BASE), addr) };
     }
-    let hpet_init = match x86_hpet::hpet_enable(
-        &mut F7cHpet,
-        &hpet_inputs,
-        &mut |w| match w {
-            x86_hpet::HpetWarn::CfgInvalid => panic_model_irq_substrate(b"hpet-cfg-invalid", 0),
-            x86_hpet::HpetWarn::NotCounting => panic_model_irq_substrate(b"hpet-not-counting", 0),
-            x86_hpet::HpetWarn::GlobalUnknownBits(b) => {
-                panic_model_irq_substrate(b"hpet-global-unknown", u64::from(b))
-            }
-            x86_hpet::HpetWarn::ChannelUnknownBits(i, b) => panic_model_irq_substrate(
-                b"hpet-chan-unknown",
-                (u64::try_from(i).unwrap_or(u64::MAX) << 32) | u64::from(b),
-            ),
-            x86_hpet::HpetWarn::AllocationFailed => panic_model_irq_substrate(b"hpet-alloc", 0),
-        },
-    ) {
+    let hpet_init = match x86_hpet::hpet_enable(&mut F7cHpet, &hpet_inputs, &mut |w| match w {
+        x86_hpet::HpetWarn::CfgInvalid => panic_model_irq_substrate(b"hpet-cfg-invalid", 0),
+        x86_hpet::HpetWarn::NotCounting => panic_model_irq_substrate(b"hpet-not-counting", 0),
+        x86_hpet::HpetWarn::GlobalUnknownBits(b) => {
+            panic_model_irq_substrate(b"hpet-global-unknown", u64::from(b))
+        }
+        x86_hpet::HpetWarn::ChannelUnknownBits(i, b) => panic_model_irq_substrate(
+            b"hpet-chan-unknown",
+            (u64::try_from(i).unwrap_or(u64::MAX) << 32) | u64::from(b),
+        ),
+        x86_hpet::HpetWarn::AllocationFailed => panic_model_irq_substrate(b"hpet-alloc", 0),
+    }) {
         Ok(init) => init,
         Err(_fail) => {
             // The goto out_nohpet legs: L119 ABSENT and check_timer's
@@ -5770,8 +6208,7 @@ fn mb29_apic_hpet_window(zp: usize) {
             panic_model_apic_hpet_window();
         }
         x86_time::enable_legacy_int_state();
-        if x86_hpet::HpetAccess::readl(&mut F7cHpet, x86_hpet::HPET_CFG)
-            & x86_hpet::HPET_CFG_LEGACY
+        if x86_hpet::HpetAccess::readl(&mut F7cHpet, x86_hpet::HPET_CFG) & x86_hpet::HPET_CFG_LEGACY
             == 0
         {
             // Read-back gate: the legacy route is live.
@@ -5810,10 +6247,9 @@ fn mb29_apic_hpet_window(zp: usize) {
             || evt.max_delta_ns != 21_474_836_451
             || !evt.list_attached
             || match evt.event_handler {
-                Some(h) => !core::ptr::fn_addr_eq(
-                    h,
-                    f7c_tick_handle_periodic as clockevents::CeHandler,
-                ),
+                Some(h) => {
+                    !core::ptr::fn_addr_eq(h, f7c_tick_handle_periodic as clockevents::CeHandler)
+                }
                 None => true,
             }
             || tick::tick_layer().do_timer_cpu != 0
@@ -5835,9 +6271,10 @@ fn mb29_apic_hpet_window(zp: usize) {
     }
 
     // --- setup_default_timer_irq (time.c:44-55; hpet_time_init's
-    // else leg — upstream runs this BEFORE intr_mode_init, i.e. the
-    // desc carries the no_irq_chip through request_irq and the ioapic
-    // chip only arrives with setup_IO_APIC's alloc-era bind below):
+    // else leg — upstream runs this BEFORE intr_mode_init; the
+    // desc is XT-PIC-bound by then (`init_ISA_irqs` preceded
+    // `time_init`) and the ioapic chip only arrives with
+    // `setup_IO_APIC_irqs`' alloc-era bind below):
     // `request_irq(0, timer_interrupt,
     // IRQF_NOBALANCING|IRQF_IRQPOLL|IRQF_TIMER, "timer")`. The fresh
     // action's `__setup_irq` slice is the crate's
@@ -5846,26 +6283,25 @@ fn mb29_apic_hpet_window(zp: usize) {
     // domain ops and just sets IRQD_ACTIVATED, irqdomain.c:1978-
     // 2015), the istate/irqd scrub, NO_BALANCING and the IMMEDIATE
     // `irq_startup(desc, IRQ_RESEND, IRQ_START_COND)` (7.3.9 has no
-    // NEEDS_STARTUP deferral) against the then-current `no_irq_chip`
-    // (noop_ret; check_irq_resend's fresh-!PENDING leg returns 0 —
-    // the pinned resend.c:122-150 boot case).
+    // NEEDS_STARTUP deferral) against the then-current XT-PIC chip
+    // (no `.irq_startup` → the `irq_enable`/`unmask_irq` legs — see
+    // the gates below; check_irq_resend's level-desc arm returns
+    // -EINVAL DISCARDED at chip.c:303, the pinned resend.c:122-135
+    // boot case).
     {
         // SAFETY: pre-`sti` boot era, sole owner.
-        let desc = unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_DESC) };
+        let desc = f7b_desc(0);
         desc.action = Some(unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_ACTION) });
-        let (warn_not_activated, chip_startup) = irq_core::manage::setup_irq_first_action(
-            desc,
-            |d| {
+        let (warn_not_activated, chip_startup) =
+            irq_core::manage::setup_irq_first_action(desc, |d| {
                 d.state |= irq_core::irqd::ACTIVATED;
                 true
-            },
-        );
+            });
         // A request failure would print "Failed to register legacy
         // timer interrupt" (time.c:53) — an impossible-but-loud leg:
         // that line is not on the golden path, so it can only ever
         // be a sentinel here, never a silent continue.
-        if warn_not_activated || chip_startup != 0 || !desc.is_started() || !desc.is_activated()
-        {
+        if warn_not_activated || chip_startup != 0 || !desc.is_started() || !desc.is_activated() {
             panic_model_irq_substrate(
                 b"timer-irq-startup",
                 (u64::from(warn_not_activated) << 32) | u64::from(chip_startup),
@@ -5879,6 +6315,29 @@ fn mb29_apic_hpet_window(zp: usize) {
                 .is_none_or(|a| a.flags != x86_time::TIMER_IRQ_FLAGS)
         {
             panic_model_irq_substrate(b"timer-irq-state", u64::from(desc.state));
+        }
+        // The era-2 chip timeline (the F.7c `no_irq_chip`-through-
+        // request model, corrected): desc0 is XT-PIC at request
+        // time, so `__irq_startup` (chip.c:254-272) does NOT take
+        // the `chip->irq_startup` branch — it runs `irq_enable`
+        // (chip.c:239-252): the disabled branch clears DISABLED,
+        // `i8259A_chip` has no `.irq_enable` so `unmask_irq`
+        // (chip.c:443-453) runs `enable_8259A_irq(0)`
+        // (i8259.c:92-95) — a REAL PIC unmask port write, master
+        // IMR bit 0 cleared — and clears MASKED. All three
+        // transitions are state- AND hardware-visible:
+        if desc.irq_masked() {
+            panic_model_irq_substrate(b"timer-startup-masked", u64::from(desc.state));
+        }
+        {
+            let pic = unsafe { &*core::ptr::addr_of!(F7B_PIC) };
+            let mut ports = F7bPicPorts;
+            if pic.cached_irq_mask != 0xfffe || u32::from(ports.inb(0x21)) != 0xfe {
+                panic_model_irq_substrate(
+                    b"pic-unmask-irq0",
+                    (u64::from(pic.cached_irq_mask) << 16) | u64::from(ports.inb(0x21)),
+                );
+            }
         }
     }
 
@@ -5904,23 +6363,20 @@ fn mb29_apic_hpet_window(zp: usize) {
     // apic.c:2211-2227):
     f7b_enable_io_apic(); // enable_IO_APIC (apic.c:2349, io_apic.c:1272)
     f7b_end_local_apic_setup(); // end_local_APIC_setup (apic.c:2350, :1650)
-    // setup_IO_APIC (apic.c:2352, io_apic.c:2272): the "ENABLING
-    // IO-APIC IRQs" leg is apic_pr_verbose (not emitted at this
-    // loglevel); the legacy-pin vector reservations run here (see
-    // the fn doc — the domain-object legs mp_irqdomain_create /
-    // setup_ioapic_ids / sync_Arb_IDs / setup_IO_APIC_irqs /
-    // init_IO_APIC_traps are the recorded F.7b-live-2 legs).
-    f7b_matrix_isa_reserves();
-
-    // F.7c (step-4 leg): the mp_irqdomain_alloc CHIP slice for
-    // virq0/pin2 (io_apic.c:840-867 + the preconfigure/attr legs,
-    // :2843-2856) — attr from the LIVE MP decode, `irq_2_pin`, and
-    // the `ioapic_chip` + `handle_edge_irq` install for the edge pin
-    // (io_apic.c:858). Upstream runs this inside setup_IO_APIC
-    // BEFORE check_timer (which reads `irq_data->chip_data` at its
-    // top); the domain-object machinery around it stays the recorded
-    // F.7b-live-2 leg.
-    f7c_bind_timer_chip();
+                                // setup_IO_APIC (apic.c:2352, io_apic.c:2272): the FULL live
+                                // orchestration — io_apic_irqs mask, mp_irqdomain_create, the
+                                // acpi_ioapic-gated (dead on this family) setup_ioapic_ids, the
+                                // modern_apic-gated (dead) sync_Arb_IDs, the 15-pin
+                                // setup_IO_APIC_irqs chain (vector domain + mp_irqdomain_alloc
+                                // + mp_register_handler + legacy_pic->mask), and
+                                // init_IO_APIC_traps with its zero-fire gate. The
+                                // "ENABLING IO-APIC IRQs" + "Init IO_APIC IRQs" legs are
+                                // apic_pr_verbose (not emitted at this loglevel). This retires
+                                // the corpus-pinned reservation model and the F.7c single-desc
+                                // chip-bind stand-in; check_timer (the inline block below) is
+                                // setup_IO_APIC's LAST leg, and `ioapic_initialized = 1`
+                                // (:2294) is set after it.
+    f7b_setup_io_apic();
 
     // --- L121: check_timer (io_apic.c:2085, from setup_IO_APIC
     // :2291-2292 under nr_legacy_irqs(); gated on the REAL
@@ -5980,7 +6436,7 @@ fn mb29_apic_hpet_window(zp: usize) {
         }
         if is_level {
             // SAFETY: sole owner until the vector installs below.
-            let desc = unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_DESC) };
+            let desc = f7b_desc(0);
             match desc.chip_data.as_mut() {
                 Some(data) => apic::ioapic::io_apic_modify_irq(&mut f7c_io(), data, false, false),
                 None => panic_model_irq_substrate(b"timer-chipdata", 0),
@@ -5992,7 +6448,7 @@ fn mb29_apic_hpet_window(zp: usize) {
     // masked-only entry, LOW word FIRST (io_apic.c:321-331,
     // :2940-2945) + the hardware read-back gate.
     {
-        let desc = unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_DESC) };
+        let desc = f7b_desc(0);
         let data = match desc.chip_data.as_mut() {
             Some(d) => d,
             None => panic_model_irq_substrate(b"timer-chipdata", 1),
@@ -6009,14 +6465,43 @@ fn mb29_apic_hpet_window(zp: usize) {
             );
         }
     }
-    // The VECTOR-domain side of the activate below: the
-    // `assign_vector_locked` dispatch-slot install (vector.c:191) —
-    // `vector_irq[0x30] = desc0` (the matrix ALLOCATION of 0x30 is
-    // the F.7b boot-replay leg, cross-gated in f7b_check_timer; the
-    // legacy vector-domain activate itself is the state-checked
-    // no-op, vector.c:381-389/:461 — the slot survives the
-    // deactivate above untouched).
-    unsafe { (*core::ptr::addr_of_mut!(F7C_VECTOR_TABLE)).install(vector as usize, 0) };
+    // The VECTOR-domain side of `irq_domain_activate_irq` (:2114 →
+    // `x86_vector_activate`, vector.c:461-482): the era-2 FEXPR
+    // observed the pair of `assign_irq_vector_any_locked` attempts
+    // (the empty node∩affinity mask getting `-EINVAL` from
+    // `irq_matrix_alloc` with ZERO state change — the return is
+    // DISCARDED at :473 — then the `assign_vector_locked`
+    // early-return on `{cpu0}` ∋ pinned cpu0), and `vector_irq[]`
+    // keeps the `init_IRQ` prefill (irqinit.c:86-87: the 0x30 slot
+    // is desc0 from here on, NO new install — the F.7c-era
+    // slot-install model is superseded; the crate's
+    // `x86_vector_activate_pinned` reproduces both attempts).
+    {
+        let apicd0 = unsafe { &(*core::ptr::addr_of!(F7B_APICD))[0] };
+        // The pinned desc must carry NO reservation (it took the
+        // PINNED `vector_configure_legacy` arm):
+        if apicd0.can_reserve || apicd0.has_reserved || apicd0.vector != 0x30 {
+            panic_model_irq_substrate(b"vec-act-pre", u64::from(apicd0.hw_cfg_vector as u32));
+        }
+        let m = unsafe { &mut *core::ptr::addr_of_mut!(F7B_MATRIX) };
+        let (alloc_b, avail_b, resv_b) = (m.allocated(0), m.available(0, false), m.reserved());
+        if let Err(err) = apic::vector::x86_vector_activate_pinned(apicd0, m) {
+            panic_model_irq_substrate(b"vec-activate", err as u64);
+        }
+        // ZERO-change gates (era-2 finding 5: the failed `malloc`
+        // mutates nothing): the folds and the pinned slot survive.
+        if m.allocated(0) != alloc_b
+            || m.available(0, false) != avail_b
+            || m.reserved() != resv_b
+            || m.maps[0].alloc_map()[0] != 0x0001_0000_0000_0000
+            || unsafe { (*core::ptr::addr_of!(F7C_VECTOR_TABLE)).get(0x30) } != 0
+        {
+            panic_model_irq_substrate(
+                b"vec-act-zero",
+                (u64::from(m.reserved()) << 32) | u64::from(m.allocated(0)),
+            );
+        }
+    }
     // `irq_domain_activate_irq(irq_data, false)` (:2114) →
     // `ioapic_configure_entry` (io_apic.c:2888-2901):
     // `ioapic_setup_msg_from_msi` fills {vector, Fixed, phys dest 0,
@@ -6025,7 +6510,7 @@ fn mb29_apic_hpet_window(zp: usize) {
     // `irq_2_pin` entry, HIGH word FIRST. Pin 2 is EDGE, so the RTE
     // lands UNMASKED (the preconfigure leg masked nothing).
     {
-        let desc = unsafe { &mut *core::ptr::addr_of_mut!(F7C_TIMER_DESC) };
+        let desc = f7b_desc(0);
         let data = match desc.chip_data.as_mut() {
             Some(d) => d,
             None => panic_model_irq_substrate(b"timer-chipdata", 2),
@@ -6052,10 +6537,7 @@ fn mb29_apic_hpet_window(zp: usize) {
             || want.masked()
             || want.dest() != 0
         {
-            panic_model_irq_substrate(
-                b"rte-activate",
-                (u64::from(lo) << 32) | u64::from(hi),
-            );
+            panic_model_irq_substrate(b"rte-activate", (u64::from(lo) << 32) | u64::from(hi));
         }
     }
     // `timer_irq_works()` (io_apic.c:1519-1546): the boot slice's
@@ -6084,6 +6566,13 @@ fn mb29_apic_hpet_window(zp: usize) {
     unsafe { f7c_sti() };
     if !f7c_irqs_enabled() {
         panic_model_irq_substrate(b"out-sti-if", 0);
+    }
+    // `setup_IO_APIC` :2294 — `ioapic_initialized = 1;` runs after
+    // `check_timer()` (the last leg), consumed by
+    // `alloc_irq_from_domain`'s gsi-reservation arm (io_apic.c:895)
+    // and the hotplug discriminator (:2674) in later eras.
+    unsafe {
+        (*core::ptr::addr_of_mut!(F7B_TABLES)).ioapic_initialized = true;
     }
 
     // The boot verification pass (silent on success): the derived
@@ -6256,8 +6745,7 @@ fn f6b_tsc_early_era(zp: usize) {
     // :1694) and `notsc`
     // (mark_tsc_unstable("boot parameter notsc") — tsc.c:305-309 —
     // a stream with no tsc-early registration, unlike the golden).
-    for (i, tok) in [b"printk.time".as_slice(), b"notsc"].iter().enumerate()
-    {
+    for (i, tok) in [b"printk.time".as_slice(), b"notsc"].iter().enumerate() {
         if cmdline_has(zp, tok) {
             panic_model_sched_clock(b"cmdline", i as u64);
         }
@@ -6393,11 +6881,10 @@ fn f6b_tsc_early_era(zp: usize) {
     };
     // --- tsc_khz = x86_platform.calibrate_tsc() (the gated-0 leg)
     // + the determine sanity block (tsc crate).
-    let (cpu_khz, tsc_khz) =
-        match tsc::determine_cpu_tsc_frequencies(cpu_khz, 0, 0) {
-            Some(v) => v,
-            None => panic_model_tsc_era(b"khz-none", 0),
-        };
+    let (cpu_khz, tsc_khz) = match tsc::determine_cpu_tsc_frequencies(cpu_khz, 0, 0) {
+        Some(v) => v,
+        None => panic_model_tsc_era(b"khz-none", 0),
+    };
     if cpu_khz != tsc_khz {
         // The second-line leg (see the sentinel header).
         panic_model_tsc_era(b"cpu-ne-tsc", cpu_khz ^ tsc_khz);
@@ -6494,14 +6981,7 @@ fn f6b_tsc_init_era() {
     // unsynchronized_tsc (:1254-1282; the apic_is_clustered_box leg:
     // the Summit extended-mode APIC check — never on q35, recorded
     // false). tsc_unstable: every setter leg sentinel'd upstream.
-    if tsc::unsynchronized_tsc(
-        true,
-        false,
-        edx87,
-        rel.clocksource_reliable,
-        is_intel,
-        1,
-    ) {
+    if tsc::unsynchronized_tsc(true, false, edx87, rel.clocksource_reliable, is_intel, 1) {
         // mark_tsc_unstable("TSCs unsynchronized") + return — the
         // tsc-early registration (golden L127) would be ABSENT.
         panic_model_tsc_era(b"unsync", edx87 as u64);
@@ -6553,7 +7033,11 @@ fn f6b_tsc_init_era() {
                 && c.max_cycles > 0
                 && c.max_cycles <= c.mask
         });
-        let mv = if must_verify_off { 0 } else { CLOCK_SOURCE_MUST_VERIFY };
+        let mv = if must_verify_off {
+            0
+        } else {
+            CLOCK_SOURCE_MUST_VERIFY
+        };
         if !ev_ok
             || !slot_ok
             || flags & CLOCK_SOURCE_MUST_VERIFY != mv
@@ -6561,16 +7045,12 @@ fn f6b_tsc_init_era() {
             || cs_reg.list_len() != 4
             || cs_reg.wd_list_len() != if must_verify_off { 0 } else { 1 }
             || cs_reg.watchdog_running() != !must_verify_off
-            || cs_reg.watchdog_rating()
-                != Some(if must_verify_off { 299 } else { 250 })
+            || cs_reg.watchdog_rating() != Some(if must_verify_off { 299 } else { 250 })
             || cs_reg.suspend_rating().is_some()
             || cs_reg.current_csname().is_some()
             || cs_reg.finished_booting()
         {
-            panic_model_cs_registry(
-                b"state@tsc-early",
-                cs_reg.list_len() as u64,
-            );
+            panic_model_cs_registry(b"state@tsc-early", cs_reg.list_len() as u64);
         }
     }
     for ev in cs_ev.iter() {
@@ -6611,9 +7091,7 @@ fn f6b_calibrate_delay_era() {
     }
     let (bogo, frac) = tsc::bogo_split(lpj); // %lu.%02lu (:313-315)
     record(|co| {
-        co.bytes(
-            b"Calibrating delay loop (skipped), value calculated using timer frequency.. ",
-        );
+        co.bytes(b"Calibrating delay loop (skipped), value calculated using timer frequency.. ");
         co.dec_width(bogo, 0);
         co.byte(b'.');
         dec_pad0(co, frac, 2);
@@ -7152,7 +7630,9 @@ fn mb32_mitigations_fpu_window(zp: usize) {
     // (mode RETPOLINE leg, :2024-2031).
     if bug_spectre_v2 && !v2_eibrs {
         record(|co| {
-            co.bytes(b"Spectre V2 : Spectre v2 / SpectreRSB: Filling RSB on context switch and VMEXIT");
+            co.bytes(
+                b"Spectre V2 : Spectre v2 / SpectreRSB: Filling RSB on context switch and VMEXIT",
+            );
         });
     }
 
@@ -7475,8 +7955,7 @@ fn mb33_smpbringup_window(zp: usize) {
     // mb32 token-scan pattern; nr_cpus=/maxcpus= rewrite setup_max_
     // cpus, possible_cpus= the possible map, nosmp forces UP).
     let clp = unsafe {
-        rd32(zp + ZP_CMD_LINE_PTR) as u64
-            | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+        rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
     };
     let mut clbuf = [0u8; COMMAND_LINE_SIZE];
     let mut clen = 0usize;
@@ -7491,8 +7970,7 @@ fn mb33_smpbringup_window(zp: usize) {
         }
     }
     let cmdline = &clbuf[..clen];
-    const GATE_TOKENS: [&[u8]; 4] =
-        [b"nr_cpus", b"maxcpus", b"possible_cpus", b"nosmp"];
+    const GATE_TOKENS: [&[u8]; 4] = [b"nr_cpus", b"maxcpus", b"possible_cpus", b"nosmp"];
     for tok in GATE_TOKENS {
         let mut i = 0;
         while i + tok.len() <= cmdline.len() {
@@ -7620,8 +8098,7 @@ fn mb34_post_memory_window(zp: usize) {
     // B-34-1: the state-machine boot gates (the mb27/mb29/mb32/mb33
     // token-scan pattern).
     let clp = unsafe {
-        rd32(zp + ZP_CMD_LINE_PTR) as u64
-            | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+        rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
     };
     let mut clbuf = [0u8; COMMAND_LINE_SIZE];
     let mut clen = 0usize;
@@ -7636,8 +8113,7 @@ fn mb34_post_memory_window(zp: usize) {
         }
     }
     let cmdline = &clbuf[..clen];
-    const GATE_TOKENS: [&[u8]; 4] =
-        [b"audit=", b"hashdist", b"futex_hashsize", b"cpuidle"];
+    const GATE_TOKENS: [&[u8]; 4] = [b"audit=", b"hashdist", b"futex_hashsize", b"cpuidle"];
     for tok in GATE_TOKENS {
         let mut i = 0;
         while i + tok.len() <= cmdline.len() {
@@ -7717,7 +8193,11 @@ fn mb34_post_memory_window(zp: usize) {
         co.bytes(b" NUMA nodes, total ");
         co.dec_width((fbytes * nnodes / 1024) as u64, 0);
         co.bytes(b" KiB, ");
-        co.bytes(if forder > MAX_PAGE_ORDER { b"vmalloc" } else { b"linear" });
+        co.bytes(if forder > MAX_PAGE_ORDER {
+            b"vmalloc"
+        } else {
+            b"linear"
+        });
         co.bytes(b").");
     });
 
@@ -7949,8 +8429,7 @@ fn dmi_bios_year() -> i64 {
 fn mb35_device_probe_window(zp: usize) {
     // B-35-1: the state-machine boot gates (the token-scan pattern).
     let clp = unsafe {
-        rd32(zp + ZP_CMD_LINE_PTR) as u64
-            | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+        rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
     };
     let mut clbuf = [0u8; COMMAND_LINE_SIZE];
     let mut clen = 0usize;
@@ -7965,8 +8444,7 @@ fn mb35_device_probe_window(zp: usize) {
         }
     }
     let cmdline = &clbuf[..clen];
-    const GATE_TOKENS: [&[u8]; 4] =
-        [b"pci=", b"hugepages", b"osi=", b"memmap="];
+    const GATE_TOKENS: [&[u8]; 4] = [b"pci=", b"hugepages", b"osi=", b"memmap="];
     for tok in GATE_TOKENS {
         let mut i = 0;
         while i + tok.len() <= cmdline.len() {
@@ -8088,10 +8566,7 @@ fn mb35_device_probe_window(zp: usize) {
         if works {
             outl(0xCF8, 0x8000_0000);
             let x = inl(0xCFC);
-            works = x != 0xffff_ffff
-                && x != 0x0000_0000
-                && x != 0x0000_ffff
-                && x != 0xffff_0000;
+            works = x != 0xffff_ffff && x != 0x0000_0000 && x != 0x0000_ffff && x != 0xffff_0000;
         }
         outl(0xCF8, saved);
         works
@@ -8137,8 +8612,7 @@ All kprobes are optimized if possible.",
         co.dec_width(0, 0); // h->nr_huge_pages = 0 (no boot param)
         co.bytes(b" pages");
     });
-    let vmemmap_free =
-        (1usize << HUETLB_ORDER) * 64 - 4096; // 28672
+    let vmemmap_free = (1usize << HUETLB_ORDER) * 64 - 4096; // 28672
     record(|co| {
         co.bytes(b"HugeTLB: ");
         co.dec_width((vmemmap_free / 1024) as u64, 0);
@@ -8163,11 +8637,7 @@ All kprobes are optimized if possible.",
 
     // Boot verification pass (silent on success): the composed
     // firmware state vs the pinned VM golden (§16; drift = fail loud).
-    if base != 0xb000_0000
-        || segment != 0
-        || start_bus != 0
-        || end_bus != 0xff
-    {
+    if base != 0xb000_0000 || segment != 0 || start_bus != 0 || end_bus != 0xff {
         panic_model_device_probe();
     }
 }
@@ -8259,8 +8729,7 @@ fn mb36f_acpi_window(zp: usize) {
     // token switches an IRQ-model/crs/e820 leg out from under the
     // golden's Using/Using + IOAPIC pins).
     let clp = unsafe {
-        rd32(zp + ZP_CMD_LINE_PTR) as u64
-            | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+        rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
     };
     let mut clbuf = [0u8; COMMAND_LINE_SIZE];
     let mut clen = 0usize;
@@ -8275,8 +8744,7 @@ fn mb36f_acpi_window(zp: usize) {
         }
     }
     let cmdline = &clbuf[..clen];
-    const GATE_TOKENS: [&[u8]; 4] =
-        [b"acpi=", b"pci=", b"noapic", b"noacpi"];
+    const GATE_TOKENS: [&[u8]; 4] = [b"acpi=", b"pci=", b"noapic", b"noacpi"];
     for tok in GATE_TOKENS {
         let mut i = 0;
         while i + tok.len() <= cmdline.len() {
@@ -8298,8 +8766,7 @@ fn mb36f_acpi_window(zp: usize) {
         unsafe { core::slice::from_raw_parts(addr as *const u8, len) }
     };
 
-    let ns: &mut aml::Namespace<'static> =
-        unsafe { &mut *core::ptr::addr_of_mut!(MB36F_NS) };
+    let ns: &mut aml::Namespace<'static> = unsafe { &mut *core::ptr::addr_of_mut!(MB36F_NS) };
 
     let root = acpi_root();
 
@@ -8355,9 +8822,7 @@ fn mb36f_acpi_window(zp: usize) {
     let mut tables_loaded = 1usize;
 
     let root_bytes = phys(root.addr, root.len);
-    let tlist = match tables::walk_root(root_bytes, root.wide, |a| {
-        Some(phys(a as usize, 36))
-    }) {
+    let tlist = match tables::walk_root(root_bytes, root.wide, |a| Some(phys(a as usize, 36))) {
         Ok(t) => t,
         Err(_) => panic_model_acpi_window(),
     };
@@ -8678,8 +9143,11 @@ fn mb36f_acpi_window(zp: usize) {
         }
         // acpi_pci_root_validate_resources: the "not CPU
         // addressable" clip/drop legs.
-        let root_end =
-            if d.kind == resources::ResType::Io { 0xffff } else { iomem_end };
+        let root_end = if d.kind == resources::ResType::Io {
+            0xffff
+        } else {
+            iomem_end
+        };
         if end > root_end || end <= d.min {
             panic_model_acpi_window();
         }
@@ -8850,10 +9318,7 @@ unsafe fn conf1_entry(bus: u8, devfn: u8, reg: u8) -> u32 {
     // aliases slot N to device 8N on the wire, silently blanking every
     // device but slot 0; the fail-loud re-probe of the golden's
     // std VGA caught it in smoke).
-    0x8000_0000u32
-        | ((bus as u32) << 16)
-        | ((devfn as u32) << 8)
-        | (reg as u32 & 0xfc)
+    0x8000_0000u32 | ((bus as u32) << 16) | ((devfn as u32) << 8) | (reg as u32 & 0xfc)
 }
 
 unsafe fn cfg_l(bus: u8, devfn: u8, reg: u8) -> u32 {
@@ -8973,8 +9438,8 @@ unsafe fn find_cap(bus: u8, devfn: u8, cap: u8) -> u8 {
 /// DECLARE_PCI_FIXUP_HEADER device ids routed to quirk_ich7_lpc
 /// (drivers/pci/quirks.c:1003-1016; PCI_VENDOR_ID_INTEL).
 const ICH7_LPC_DEVS: [u16; 13] = [
-    0x27b8, 0x27b9, 0x27bd, 0x2810, 0x2811, 0x2812, 0x2814, 0x2815, 0x2912,
-    0x2914, 0x2916, 0x2918, 0x3a16,
+    0x27b8, 0x27b9, 0x27bd, 0x2810, 0x2811, 0x2812, 0x2814, 0x2815, 0x2912, 0x2914, 0x2916, 0x2918,
+    0x3a16,
 ];
 
 /// One present function: the pci_setup_device print sequence (device
@@ -8982,12 +9447,7 @@ const ICH7_LPC_DEVS: [u16; 13] = [
 /// pci_device_add pci_configure_device leg (Extended Tags) and the
 /// pci_fixup_device(pci_fixup_header) legs observable on this VM
 /// (pci_fixup_video, quirk_ich7_lpc). Returns dev->multifunction.
-unsafe fn mb37f_scan_one(
-    bus: u8,
-    devfn: u8,
-    l0: u32,
-    domain: u64,
-) -> bool {
+unsafe fn mb37f_scan_one(bus: u8, devfn: u8, l0: u32, domain: u64) -> bool {
     let vendor = (l0 & 0xffff) as u16;
     let device = ((l0 >> 16) & 0xffff) as u16;
     let class_l = cfg_l(bus, devfn, 0x08);
@@ -9203,12 +9663,7 @@ unsafe fn mb37f_scan_one(
                     dev_prefix(co, domain, bus, devfn);
                     co.bytes(b"enabling Extended Tags");
                 });
-                cfg_w_w(
-                    bus,
-                    devfn,
-                    pcie_cap + 8,
-                    devctl | 0x0100,
-                );
+                cfg_w_w(bus, devfn, pcie_cap + 8, devctl | 0x0100);
             }
         }
     }
@@ -9252,14 +9707,7 @@ unsafe fn mb37f_ich_lpc_quirks(bus: u8, devfn: u8, domain: u64) {
     if !root.ready {
         panic_model_pci_enum_window();
     }
-    fn quirk_io_region(
-        bus: u8,
-        devfn: u8,
-        domain: u64,
-        port_reg: u8,
-        size: u32,
-        name: &[u8],
-    ) {
+    fn quirk_io_region(bus: u8, devfn: u8, domain: u64, port_reg: u8, size: u32, name: &[u8]) {
         let mut region = unsafe { cfg_w(bus, devfn, port_reg) } as u32;
         region &= !(size - 1);
         if region == 0 {
@@ -9351,18 +9799,13 @@ fn mb37f_pci_enumeration_window() {
             if l0 & 0xffff == 0x0001 {
                 panic_model_pci_enum_window(); // pci_bus_wait_rrs leg
             }
-            let present = !matches!(
-                l0,
-                0xffff_ffff | 0x0000_0000 | 0x0000_ffff | 0xffff_0000
-            );
+            let present = !matches!(l0, 0xffff_ffff | 0x0000_0000 | 0x0000_ffff | 0xffff_0000);
             if !present {
                 if f == 0 {
                     break; // !hypervisor_isolated_pci_functions
                 }
             } else {
-                let mf =
-                    unsafe { mb37f_scan_one(bus, devfn, l0, domain) }
-                        || f > 0; // scan_slot forces multifunction for fn > 0
+                let mf = unsafe { mb37f_scan_one(bus, devfn, l0, domain) } || f > 0; // scan_slot forces multifunction for fn > 0
                 if f == 0 && !mf {
                     break; // next_fn: !multifunction after fn 0
                 }
@@ -9480,9 +9923,16 @@ impl Mb38fEnv {
             arg,
             depth,
             nbuf: 0,
-            bufs: [Mb38fBuf { data: [0; 24], len: 0 }; 2],
+            bufs: [Mb38fBuf {
+                data: [0; 24],
+                len: 0,
+            }; 2],
             nview: 0,
-            views: [Mb38fView { buf: 0, off: 0, width: 0 }; 2],
+            views: [Mb38fView {
+                buf: 0,
+                off: 0,
+                width: 0,
+            }; 2],
             nint: 0,
             ints: [0; 2],
             nnames: 0,
@@ -9662,8 +10112,7 @@ fn mb38f_field_reg<'a>(
                 *jbuf.get_mut(n).ok_or(())? = b'.';
                 n += 1;
             }
-            jbuf
-                .get_mut(n..n + 4)
+            jbuf.get_mut(n..n + 4)
                 .ok_or(())?
                 .copy_from_slice(region_raw.get(j + 4 * s..j + 4 * s + 4).ok_or(())?);
             n += 4;
@@ -9782,29 +10231,17 @@ unsafe fn mb38f_eval_term<'a>(
             Ok(Mb38fV::Int(v as u64))
         }
         0x0B => {
-            let w: [u8; 2] = b
-                .get(c.i..c.i + 2)
-                .ok_or(())?
-                .try_into()
-                .map_err(|_| ())?;
+            let w: [u8; 2] = b.get(c.i..c.i + 2).ok_or(())?.try_into().map_err(|_| ())?;
             c.i += 2;
             Ok(Mb38fV::Int(u16::from_le_bytes(w) as u64))
         }
         0x0C => {
-            let w: [u8; 4] = b
-                .get(c.i..c.i + 4)
-                .ok_or(())?
-                .try_into()
-                .map_err(|_| ())?;
+            let w: [u8; 4] = b.get(c.i..c.i + 4).ok_or(())?.try_into().map_err(|_| ())?;
             c.i += 4;
             Ok(Mb38fV::Int(u32::from_le_bytes(w) as u64))
         }
         0x0E => {
-            let w: [u8; 8] = b
-                .get(c.i..c.i + 8)
-                .ok_or(())?
-                .try_into()
-                .map_err(|_| ())?;
+            let w: [u8; 8] = b.get(c.i..c.i + 8).ok_or(())?.try_into().map_err(|_| ())?;
             c.i += 8;
             Ok(Mb38fV::Int(u64::from_le_bytes(w)))
         }
@@ -9899,15 +10336,13 @@ unsafe fn mb38f_eval_term<'a>(
                         None => Err(()), // operand without a return object
                     }
                 }
-                None => {
-                    match mb38f_by_seg(ns, &seg, aml::Kind::Field)? {
-                        Some(f) => {
-                            let r = mb38f_field_reg(ns, f, bus)?;
-                            Ok(Mb38fV::Int(mb38f_reg_read(&r)))
-                        }
-                        None => Err(()),
+                None => match mb38f_by_seg(ns, &seg, aml::Kind::Field)? {
+                    Some(f) => {
+                        let r = mb38f_field_reg(ns, f, bus)?;
+                        Ok(Mb38fV::Int(mb38f_reg_read(&r)))
                     }
-                }
+                    None => Err(()),
+                },
             }
         }
         _ => Err(()),
@@ -9920,12 +10355,11 @@ fn mb38f_seg(c: &mut Mb38fCur<'_>) -> Result<[u8; 4], ()> {
     if !mb38f_name_char(at) {
         return Err(());
     }
-    let rest: [u8; 3] = c
-        .b
-        .get(c.i + 1..c.i + 4)
-        .ok_or(())?
-        .try_into()
-        .map_err(|_| ())?;
+    let rest: [u8; 3] =
+        c.b.get(c.i + 1..c.i + 4)
+            .ok_or(())?
+            .try_into()
+            .map_err(|_| ())?;
     let seg = [at, rest[0], rest[1], rest[2]];
     c.i += 4;
     Ok(seg)
@@ -10003,7 +10437,10 @@ unsafe fn mb38f_eval_body<'a>(
                         if bend > b.len() || bend < c.i {
                             return Err(());
                         }
-                        let mut nb = Mb38fBuf { data: [0; 24], len: size as usize };
+                        let mut nb = Mb38fBuf {
+                            data: [0; 24],
+                            len: size as usize,
+                        };
                         let avail = (bend - c.i).min(size as usize);
                         nb.data[..avail].copy_from_slice(b.get(c.i..c.i + avail).ok_or(())?);
                         c.i = bend;
@@ -10038,13 +10475,22 @@ unsafe fn mb38f_eval_body<'a>(
                     Mb38fV::Int(v) => v,
                     _ => return Err(()),
                 };
-                let width = if op == 0x8a { 32 } else if op == 0x8b { 16 } else { 8 };
+                let width = if op == 0x8a {
+                    32
+                } else if op == 0x8b {
+                    16
+                } else {
+                    8
+                };
                 let seg = mb38f_seg(c)?;
                 if env.nview >= env.views.len() || off > 24 {
                     return Err(());
                 }
-                env.views[env.nview] =
-                    Mb38fView { buf: bidx, off: off as u32, width };
+                env.views[env.nview] = Mb38fView {
+                    buf: bidx,
+                    off: off as u32,
+                    width,
+                };
                 env.bind(seg, 2, env.nview)?;
                 env.nview += 1;
             }
@@ -10252,9 +10698,7 @@ fn mb38f_interrupt_link_window() {
         // add() end: acpi_evaluate_object(handle, "_DIS") — the
         // BitOr(PRQx, 0x80, PRQx) PIRQRC write (GSI links: empty
         // method = no-op).
-        if let Some(d) =
-            mb38f_child(ns, path, "_DIS").filter(|d| d.kind == aml::Kind::Method)
-        {
+        if let Some(d) = mb38f_child(ns, path, "_DIS").filter(|d| d.kind == aml::Kind::Method) {
             if unsafe { mb38f_eval_method(ns, d, bus) }.is_err() {
                 panic_model_pci_link_window();
             }
@@ -10585,10 +11029,7 @@ fn mb40f_vgaarb_window() {
             if l0 & 0xffff == 0x0001 {
                 panic_model_vgaarb_window(); // RRS leg
             }
-            let present = !matches!(
-                l0,
-                0xffff_ffff | 0x0000_0000 | 0x0000_ffff | 0xffff_0000
-            );
+            let present = !matches!(l0, 0xffff_ffff | 0x0000_0000 | 0x0000_ffff | 0xffff_0000);
             if !present {
                 if f == 0 {
                     break;
@@ -10606,8 +11047,7 @@ fn mb40f_vgaarb_window() {
                     }
                     mb40f_vga_add_device(domain, bus, devfn);
                 }
-                let mf = (unsafe { cfg_b(bus, devfn, 0x0e) }) & 0x80 != 0
-                    || f > 0;
+                let mf = (unsafe { cfg_b(bus, devfn, 0x0e) }) & 0x80 != 0 || f > 0;
                 if f == 0 && !mf {
                     break;
                 }
@@ -10847,16 +11287,14 @@ fn mb41f_hpet_cluster_window(zp: usize) {
     // leg when must_verify holds; the must_verify_off variant has
     // an empty wd_list AND watchdog_running false, so its stop leg
     // no-ops too).
-    let must_verify_off =
-        unsafe { (*core::ptr::addr_of!(F6B_TSC)).must_verify_off };
+    let must_verify_off = unsafe { (*core::ptr::addr_of!(F6B_TSC)).must_verify_off };
     {
         let reg = unsafe { &*core::ptr::addr_of!(F6A_CS_REGISTRY) };
         // The state era 2 left (same conditional as the era-2 gate:
         // the golden-era must_verify variant, or a must_verify_off
         // machine's self-watchdog variant).
         if reg.list_len() != 4
-            || reg.watchdog_rating()
-                != Some(if must_verify_off { 299 } else { 250 })
+            || reg.watchdog_rating() != Some(if must_verify_off { 299 } else { 250 })
             || reg.wd_list_len() != if must_verify_off { 0 } else { 1 }
             || reg.watchdog_running() != !must_verify_off
             || reg.current_csname().is_some()
@@ -10883,14 +11321,10 @@ fn mb41f_hpet_cluster_window(zp: usize) {
             || reg
                 .current_csname()
                 .is_none_or(|n| n.as_bytes() != b"tsc-early")
-            || reg.watchdog_rating()
-                != Some(if must_verify_off { 299 } else { 250 })
+            || reg.watchdog_rating() != Some(if must_verify_off { 299 } else { 250 })
             || reg.suspend_rating().is_some()
         {
-            panic_model_cs_registry(
-                b"post@mb41f",
-                db_ev.iter().count() as u64,
-            );
+            panic_model_cs_registry(b"post@mb41f", db_ev.iter().count() as u64);
         }
     }
     for ev in db_ev.iter() {
@@ -10970,42 +11404,38 @@ fn mb41f_hpet_cluster_window(zp: usize) {
 /// embedded verbatim (251 ids; the acpi_pnp scan-handler match table
 /// consumed by acpi_pnp_match/matching_id).
 const MB42F_PNP_ACPI_IDS: [&[u8; 7]; 251] = [
-    b"PNP0600", b"PNP0700", b"IFX0101", b"IFX0102", b"PNP0C31", b"ATM1200", b"BCM0101",
-    b"BCM0102", b"NSC1200", b"ICO0102", b"ASB16fd", b"AZT3001", b"CDC0001", b"CSC0001",
-    b"CSC000f", b"CSC0101", b"CTL7001", b"CTL7002", b"CTL7005", b"ENS2020", b"ESS0001",
-    b"ESS0005", b"ESS6880", b"IBM0012", b"OPT0001", b"YMH0006", b"YMH0022", b"PNPb02f",
-    b"PNP0300", b"PNP0301", b"PNP0302", b"PNP0303", b"PNP0304", b"PNP0305", b"PNP0306",
-    b"PNP0309", b"PNP030a", b"PNP030b", b"PNP0320", b"PNP0343", b"PNP0344", b"PNP0345",
-    b"CPQA0D7", b"AUI0200", b"FJC6000", b"FJC6001", b"PNP0f03", b"PNP0f0b", b"PNP0f0e",
-    b"PNP0f12", b"PNP0f13", b"PNP0f19", b"PNP0f1c", b"SYN0801", b"AVM0900", b"MSM0c24",
-    b"ADS7183", b"MFRad13", b"ENE0100", b"ENE0200", b"ENE0201", b"ENE0202", b"FIT0002",
-    b"ITE8704", b"ITE8713", b"ITE8708", b"ITE8709", b"WEC0530", b"NTN0530", b"WEC1022",
-    b"WEC0517", b"WEC0518", b"TCM5090", b"TCM5091", b"TCM5094", b"TCM5095", b"TCM5098",
-    b"PNP80f7", b"PNP80f8", b"NSC6001", b"HWPC224", b"IBM0071", b"SMCf010", b"PNP0400",
-    b"PNP0401", b"APP000B", b"NIC1900", b"NIC2400", b"NIC2500", b"NIC2600", b"NIC2700",
-    b"AAC000F", b"ADC0001", b"ADC0002", b"AEI0250", b"AEI1240", b"AKY1021", b"ALI5123",
-    b"AZT4001", b"BDP3336", b"BRI0A49", b"BRI1400", b"BRI3400", b"CPI4050", b"CTL3001",
-    b"CTL3011", b"DAV0336", b"DMB1032", b"DMB2001", b"ETT0002", b"FUJ0202", b"FUJ0205",
-    b"FUJ0206", b"FUJ0209", b"GVC000F", b"GVC0303", b"HAY0001", b"HAY000C", b"HAY000D",
-    b"HAY5670", b"HAY5674", b"HAY5675", b"HAYF000", b"HAYF001", b"IBM0033", b"PNP4972",
-    b"IXDC801", b"IXDC901", b"IXDD801", b"IXDD901", b"IXDF401", b"IXDF801", b"IXDF901",
-    b"KOR4522", b"KORF661", b"LAS4040", b"LAS4540", b"LAS5440", b"MNP0281", b"MNP0336",
-    b"MNP0339", b"MNP0342", b"MNP0500", b"MNP0501", b"MNP0502", b"MOT1105", b"MOT1111",
-    b"MOT1114", b"MOT1115", b"MOT1190", b"MOT1501", b"MOT1502", b"MOT1505", b"MOT1509",
-    b"MOT150A", b"MOT150F", b"MOT1510", b"MOT1550", b"MOT1560", b"MOT1580", b"MOT15B0",
-    b"MOT15F0", b"MVX00A1", b"MVX00F2", b"nEC8241", b"PMC2430", b"PNP0500", b"PNP0501",
-    b"PNPC000", b"PNPC001", b"PNPC031", b"PNPC032", b"PNPC100", b"PNPC101", b"PNPC102",
-    b"PNPC103", b"PNPC104", b"PNPC105", b"PNPC106", b"PNPC107", b"PNPC108", b"PNPC109",
-    b"PNPC10A", b"PNPC10B", b"PNPC10C", b"PNPC10D", b"PNPC10E", b"PNPC10F", b"PNP2000",
-    b"ROK0030", b"ROK0100", b"ROK4120", b"ROK4920", b"RSS00A0", b"RSS0262", b"RSS0250",
-    b"SUP1310", b"SUP1381", b"SUP1421", b"SUP1590", b"SUP1620", b"SUP1760", b"SUP2171",
-    b"TEX0011", b"UAC000F", b"USR0000", b"USR0002", b"USR0004", b"USR0006", b"USR0007",
-    b"USR0009", b"USR2002", b"USR2070", b"USR2080", b"USR3031", b"USR3050", b"USR3070",
-    b"USR3080", b"USR3090", b"USR9100", b"USR9160", b"USR9170", b"USR9180", b"USR9190",
-    b"WACFXXX", b"FPI2002", b"FUJ02B2", b"FUJ02B3", b"FUJ02B4", b"FUJ02B6", b"FUJ02B7",
-    b"FUJ02B8", b"FUJ02B9", b"FUJ02BC", b"FUJ02E5", b"FUJ02E6", b"FUJ02E7", b"FUJ02E9",
-    b"LTS0001", b"WCI0003", b"NSC0800", b"PNPb006", b"CSC0100", b"CSC0103", b"CSC0110",
-    b"CSC0000", b"GIM0100", b"ESS1869", b"ESS1879", b"YMH0021", b"NMX2210",
+    b"PNP0600", b"PNP0700", b"IFX0101", b"IFX0102", b"PNP0C31", b"ATM1200", b"BCM0101", b"BCM0102",
+    b"NSC1200", b"ICO0102", b"ASB16fd", b"AZT3001", b"CDC0001", b"CSC0001", b"CSC000f", b"CSC0101",
+    b"CTL7001", b"CTL7002", b"CTL7005", b"ENS2020", b"ESS0001", b"ESS0005", b"ESS6880", b"IBM0012",
+    b"OPT0001", b"YMH0006", b"YMH0022", b"PNPb02f", b"PNP0300", b"PNP0301", b"PNP0302", b"PNP0303",
+    b"PNP0304", b"PNP0305", b"PNP0306", b"PNP0309", b"PNP030a", b"PNP030b", b"PNP0320", b"PNP0343",
+    b"PNP0344", b"PNP0345", b"CPQA0D7", b"AUI0200", b"FJC6000", b"FJC6001", b"PNP0f03", b"PNP0f0b",
+    b"PNP0f0e", b"PNP0f12", b"PNP0f13", b"PNP0f19", b"PNP0f1c", b"SYN0801", b"AVM0900", b"MSM0c24",
+    b"ADS7183", b"MFRad13", b"ENE0100", b"ENE0200", b"ENE0201", b"ENE0202", b"FIT0002", b"ITE8704",
+    b"ITE8713", b"ITE8708", b"ITE8709", b"WEC0530", b"NTN0530", b"WEC1022", b"WEC0517", b"WEC0518",
+    b"TCM5090", b"TCM5091", b"TCM5094", b"TCM5095", b"TCM5098", b"PNP80f7", b"PNP80f8", b"NSC6001",
+    b"HWPC224", b"IBM0071", b"SMCf010", b"PNP0400", b"PNP0401", b"APP000B", b"NIC1900", b"NIC2400",
+    b"NIC2500", b"NIC2600", b"NIC2700", b"AAC000F", b"ADC0001", b"ADC0002", b"AEI0250", b"AEI1240",
+    b"AKY1021", b"ALI5123", b"AZT4001", b"BDP3336", b"BRI0A49", b"BRI1400", b"BRI3400", b"CPI4050",
+    b"CTL3001", b"CTL3011", b"DAV0336", b"DMB1032", b"DMB2001", b"ETT0002", b"FUJ0202", b"FUJ0205",
+    b"FUJ0206", b"FUJ0209", b"GVC000F", b"GVC0303", b"HAY0001", b"HAY000C", b"HAY000D", b"HAY5670",
+    b"HAY5674", b"HAY5675", b"HAYF000", b"HAYF001", b"IBM0033", b"PNP4972", b"IXDC801", b"IXDC901",
+    b"IXDD801", b"IXDD901", b"IXDF401", b"IXDF801", b"IXDF901", b"KOR4522", b"KORF661", b"LAS4040",
+    b"LAS4540", b"LAS5440", b"MNP0281", b"MNP0336", b"MNP0339", b"MNP0342", b"MNP0500", b"MNP0501",
+    b"MNP0502", b"MOT1105", b"MOT1111", b"MOT1114", b"MOT1115", b"MOT1190", b"MOT1501", b"MOT1502",
+    b"MOT1505", b"MOT1509", b"MOT150A", b"MOT150F", b"MOT1510", b"MOT1550", b"MOT1560", b"MOT1580",
+    b"MOT15B0", b"MOT15F0", b"MVX00A1", b"MVX00F2", b"nEC8241", b"PMC2430", b"PNP0500", b"PNP0501",
+    b"PNPC000", b"PNPC001", b"PNPC031", b"PNPC032", b"PNPC100", b"PNPC101", b"PNPC102", b"PNPC103",
+    b"PNPC104", b"PNPC105", b"PNPC106", b"PNPC107", b"PNPC108", b"PNPC109", b"PNPC10A", b"PNPC10B",
+    b"PNPC10C", b"PNPC10D", b"PNPC10E", b"PNPC10F", b"PNP2000", b"ROK0030", b"ROK0100", b"ROK4120",
+    b"ROK4920", b"RSS00A0", b"RSS0262", b"RSS0250", b"SUP1310", b"SUP1381", b"SUP1421", b"SUP1590",
+    b"SUP1620", b"SUP1760", b"SUP2171", b"TEX0011", b"UAC000F", b"USR0000", b"USR0002", b"USR0004",
+    b"USR0006", b"USR0007", b"USR0009", b"USR2002", b"USR2070", b"USR2080", b"USR3031", b"USR3050",
+    b"USR3070", b"USR3080", b"USR3090", b"USR9100", b"USR9160", b"USR9170", b"USR9180", b"USR9190",
+    b"WACFXXX", b"FPI2002", b"FUJ02B2", b"FUJ02B3", b"FUJ02B4", b"FUJ02B6", b"FUJ02B7", b"FUJ02B8",
+    b"FUJ02B9", b"FUJ02BC", b"FUJ02E5", b"FUJ02E6", b"FUJ02E7", b"FUJ02E9", b"LTS0001", b"WCI0003",
+    b"NSC0800", b"PNPb006", b"CSC0100", b"CSC0103", b"CSC0110", b"CSC0000", b"GIM0100", b"ESS1869",
+    b"ESS1879", b"YMH0021", b"NMX2210",
 ];
 
 /// Boundary sentinel (B-42-1): any input outside the modeled pnp window
@@ -11511,8 +11941,8 @@ fn mb42f_irq_leg(
     nio: usize,
 ) {
     let _ = share; // only consulted by the DMI override_table below
-    // valid_IRQ (resource.c:23): invalid gsis become disabled
-    // resources (counted, never printed).
+                   // valid_IRQ (resource.c:23): invalid gsis become disabled
+                   // resources (counted, never printed).
     if gsi == 0 || gsi == 2 {
         return;
     }
@@ -11522,8 +11952,7 @@ fn mb42f_irq_leg(
     // irq1_edge_low_force_override — Intel ATOM and ASUSTeK DMI
     // tables) — this VM's QEMU board strings match none, so the
     // generic x86 policy decides.
-    let gate =
-        (gsi != 1 && gsi != 12) || int_src_ovr[gsi as usize] || !zen;
+    let gate = (gsi != 1 && gsi != 12) || int_src_ovr[gsi as usize] || !zen;
     if !gate {
         return;
     }
@@ -11559,7 +11988,11 @@ fn mb42f_irq_leg(
     record(|co| {
         co.bytes(b"ACPI: IRQ ");
         co.dec_width(gsi, 0);
-        co.bytes(if t { b" override to level" } else { b" override to edge" });
+        co.bytes(if t {
+            b" override to level"
+        } else {
+            b" override to edge"
+        });
         if trig_c != trig {
             co.bytes(b"(!)");
         }
@@ -11768,38 +12201,37 @@ fn mb42f_pnp_resource_window(zp: usize) {
         })
     };
     // mp_override_legacy_irq (boot.c:370-407).
-    let override_legacy =
-        |mp: &mut Mb42fMp,
-         ios: &[Mb42fIoapic; 4],
-         nio: usize,
-         isa: &mut [u32; 16],
-         bus_irq: u8,
-         polarity: u8,
-         mut trigger: u8,
-         gsi: u32|
-         -> Result<(), ()> {
-            // The buggy-timer fix (boot.c:384-386).
-            if bus_irq == 0 && trigger == 3 {
-                trigger = 1;
-            }
-            reg_ioapic_irq(mp, ios, nio, bus_irq, polarity, trigger, gsi)?;
-            // Reset the default identity mapping (boot.c:396-401).
-            if gsi < 16 && isa[gsi as usize] == gsi {
-                isa[gsi as usize] = INVALID_ACPI_IRQ;
-            }
-            isa[bus_irq as usize] = gsi;
-            Ok(())
-        };
+    let override_legacy = |mp: &mut Mb42fMp,
+                           ios: &[Mb42fIoapic; 4],
+                           nio: usize,
+                           isa: &mut [u32; 16],
+                           bus_irq: u8,
+                           polarity: u8,
+                           mut trigger: u8,
+                           gsi: u32|
+     -> Result<(), ()> {
+        // The buggy-timer fix (boot.c:384-386).
+        if bus_irq == 0 && trigger == 3 {
+            trigger = 1;
+        }
+        reg_ioapic_irq(mp, ios, nio, bus_irq, polarity, trigger, gsi)?;
+        // Reset the default identity mapping (boot.c:396-401).
+        if gsi < 16 && isa[gsi as usize] == gsi {
+            isa[gsi as usize] = INVALID_ACPI_IRQ;
+        }
+        isa[bus_irq as usize] = gsi;
+        Ok(())
+    };
     // acpi_sci_ioapic_setup (boot.c:496-531): the 0→3 "conforming SCI
     // is level/low" bumps; acpi_sci_flags stays 0 (acpi_sci= gated).
     let sci_setup = |mp: &mut Mb42fMp,
-                         ios: &[Mb42fIoapic; 4],
-                         nio: usize,
-                         isa: &mut [u32; 16],
-                         bus_irq: u8,
-                         mut polarity: u8,
-                         mut trigger: u8,
-                         gsi: u32|
+                     ios: &[Mb42fIoapic; 4],
+                     nio: usize,
+                     isa: &mut [u32; 16],
+                     bus_irq: u8,
+                     mut polarity: u8,
+                     mut trigger: u8,
+                     gsi: u32|
      -> Result<(), ()> {
         if trigger == 0 {
             trigger = 3;
@@ -11834,9 +12266,7 @@ fn mb42f_pnp_resource_window(zp: usize) {
         // The SCI fallback (boot.c:1229-1233): no OVR covered the FADT
         // sci_interrupt, "pretend we got one so we can set the SCI
         // flags".
-        if sci_setup(&mut mp, &ios, nio, &mut isa, sci as u8, 0, 0, sci as u32)
-            .is_err()
-        {
+        if sci_setup(&mut mp, &ios, nio, &mut isa, sci as u8, 0, 0, sci as u32).is_err() {
             panic_model_pnp_resource_window();
         }
     }
@@ -12120,17 +12550,7 @@ fn mb42f_pnp_resource_window(zp: usize) {
         if sta & 0x1 != 0 {
             for d in &crs.v[..crs.n] {
                 if let Mb42fDesc::Irq(gsi, trig, pol, share) = *d {
-                    mb42f_irq_leg(
-                        gsi,
-                        trig,
-                        pol,
-                        share,
-                        &int_src_ovr,
-                        zen,
-                        &mp,
-                        &ios,
-                        nio,
-                    );
+                    mb42f_irq_leg(gsi, trig, pol, share, &int_src_ovr, zen, &mp, &ios, nio);
                 }
             }
         }
@@ -12326,7 +12746,14 @@ fn mb43f_hash_sizing(
     if numentries.wrapping_mul(bucketsize) < 4096 {
         numentries = 4096 / bucketsize;
     }
-    mb43f_hash_common(nr_kernel_pages, nr_all_pages, bucketsize, numentries, low_limit, high_limit)
+    mb43f_hash_common(
+        nr_kernel_pages,
+        nr_all_pages,
+        bucketsize,
+        numentries,
+        low_limit,
+        high_limit,
+    )
 }
 
 /// The common tail of alloc_large_system_hash for a CALLER-SUPPLIED
@@ -12436,26 +12863,36 @@ fn mb43f_net_hashes_window(nr_kernel_pages: u64, nr_all_pages: u64, zp: usize) {
     mb43f_hash_line(b"IP idents", idents_l2, idents_size);
 
     // tcp_init -> inet_hashinfo2_init "tcp_listen_portaddr_hash".
-    let (l2, sz) =
-        mb43f_hash_sizing(nr_kernel_pages, nr_all_pages, 16, 21, 0, 64 * 1024);
+    let (l2, sz) = mb43f_hash_sizing(nr_kernel_pages, nr_all_pages, 16, 21, 0, 64 * 1024);
     mb43f_hash_line(b"tcp_listen_portaddr_hash", l2, sz);
 
     // inet_hashinfo2_init "Table-perturb" (caller numentries = fixed
     // 65536 = 1 << CONFIG_INET_TABLE_PERTURB_ORDER, low = high = same).
-    let (l2, sz) =
-        mb43f_hash_common(nr_kernel_pages, nr_all_pages, 4, 1u64 << 16, 1u64 << 16, 1u64 << 16);
+    let (l2, sz) = mb43f_hash_common(
+        nr_kernel_pages,
+        nr_all_pages,
+        4,
+        1u64 << 16,
+        1u64 << 16,
+        1u64 << 16,
+    );
     mb43f_hash_line(b"Table-perturb", l2, sz);
 
     // "TCP established" (ehash): the AUTO-sizing leg.
-    let (e_l2, e_size) =
-        mb43f_hash_sizing(nr_kernel_pages, nr_all_pages, 8, 17, 0, 512 * 1024);
+    let (e_l2, e_size) = mb43f_hash_sizing(nr_kernel_pages, nr_all_pages, 8, 17, 0, 512 * 1024);
     mb43f_hash_line(b"TCP established", e_l2, e_size);
     let ehash_mask = (1u64 << e_l2) - 1; // :2400 — *_hash_mask
 
     // "TCP bind" (bhash): CALLER numentries = ehash_mask + 1
     // (tcp.c:3779), bucketsize 32, high 64K.
-    let (b_l2, b_size) =
-        mb43f_hash_common(nr_kernel_pages, nr_all_pages, 32, ehash_mask + 1, 0, 64 * 1024);
+    let (b_l2, b_size) = mb43f_hash_common(
+        nr_kernel_pages,
+        nr_all_pages,
+        32,
+        ehash_mask + 1,
+        0,
+        64 * 1024,
+    );
     mb43f_hash_line(b"TCP bind", b_l2, b_size);
     let bhash_size = 1u64 << b_l2; // tcp.c:5389 — 1U << (the shift out)
 
@@ -12469,8 +12906,7 @@ fn mb43f_net_hashes_window(nr_kernel_pages: u64, nr_all_pages: u64, zp: usize) {
     });
 
     // udp_init -> udp_table_init "UDP" (udp.c:3705-3720).
-    let (u_l2, u_size) =
-        mb43f_hash_sizing(nr_kernel_pages, nr_all_pages, 64, 21, 256, 65536);
+    let (u_l2, u_size) = mb43f_hash_sizing(nr_kernel_pages, nr_all_pages, 64, 21, 256, 65536);
     mb43f_hash_line(b"UDP", u_l2, u_size);
 
     // af_unix_init's sock_register print (socket.c:3352) —
@@ -12712,10 +13148,7 @@ fn mb44f_rpc_pci_run(zp: usize) {
         loop {
             let devfn = base + f as u8;
             let l0 = unsafe { cfg_l(bus0, devfn, 0x00) };
-            let present = !matches!(
-                l0,
-                0xffff_ffff | 0x0000_0000 | 0x0000_ffff | 0xffff_0000
-            );
+            let present = !matches!(l0, 0xffff_ffff | 0x0000_0000 | 0x0000_ffff | 0xffff_0000);
             if !present {
                 if f == 0 {
                     break;
@@ -12786,9 +13219,7 @@ fn mb44f_rpc_pci_run(zp: usize) {
 /// cannot yield the totalram snapshot).
 fn panic_model_initramfs_keyring_workingset() -> ! {
     record(|co| {
-        co.bytes(
-            b"FERRINUX-PANIC-MODEL: initramfs/keyring/workingset run out of model",
-        );
+        co.bytes(b"FERRINUX-PANIC-MODEL: initramfs/keyring/workingset run out of model");
     });
     halt_forever()
 }
@@ -12994,15 +13425,9 @@ fn mb45f_initramfs_keyring_workingset(
     // (a) memblock_remove_range(&memblock.reserved, begin, size) —
     // the live list loses the extent.
     let res_before: u64 = reserved.iter().map(|r| r.size).sum();
-    memblock::alloc::phys_free(
-        reserved,
-        begin_aligned,
-        end_aligned - begin_aligned,
-    );
+    memblock::alloc::phys_free(reserved, begin_aligned, end_aligned - begin_aligned);
     let res_after: u64 = reserved.iter().map(|r| r.size).sum();
-    if res_after > res_before
-        || res_before - res_after != end_aligned - begin_aligned
-    {
+    if res_after > res_before || res_before - res_after != end_aligned - begin_aligned {
         // The RAMDISK entry no longer covered the requested extent
         // exactly (geometry drift / a second consumer) — the whole
         // free-size leg would be a lie.
@@ -13026,8 +13451,7 @@ fn mb45f_initramfs_keyring_workingset(
     // MB11_ALLOC_MODEL dual-fetch is GONE; every state gate below
     // reads the real buddy.
     let obj_model = unsafe {
-        &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
-            .cast::<buddy::BuddyObjModel<'static>>()
+        &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>()
     };
     let obj_ram_before = obj_model.totalram_pages();
     let pre_total = mb12_listed_total(obj_model);
@@ -13039,11 +13463,7 @@ fn mb45f_initramfs_keyring_workingset(
         // The __free_reserved_area memset BEFORE free_reserved_page
         // (:919-931 — the POISON_FREE_INITMEM fill).
         unsafe {
-            core::ptr::write_bytes(
-                (pfn << 12) as *mut u8,
-                0xcc,
-                0x1000,
-            );
+            core::ptr::write_bytes((pfn << 12) as *mut u8, 0xcc, 0x1000);
         }
         // The FULL free_reserved_pages on the REAL object page (C
         // :6543-6558: set_page_count(0) + ClearPageReserved + the
@@ -13068,10 +13488,7 @@ fn mb45f_initramfs_keyring_workingset(
         match obj_model.pfn_in_buddy(pfn) {
             Ok(true) => {}
             Ok(false) => panic_model_initrd_free_state(pfn),
-            Err(err) => panic_model_buddy_obj_fail(
-                b"initrd-free-state",
-                err,
-            ),
+            Err(err) => panic_model_buddy_obj_fail(b"initrd-free-state", err),
         }
         if obj_model.memmap.page(pfn).is_none_or(|p| p.is_reserved()) {
             panic_model_initrd_free_state(pfn);
@@ -13101,21 +13518,13 @@ fn mb45f_initramfs_keyring_workingset(
     // logs.
     let zone = match obj_model.page_zone(start_pfn) {
         Ok(z) => z,
-        Err(err) => panic_model_buddy_obj_fail(
-            b"initrd-probe-zone",
-            err,
-        ),
+        Err(err) => panic_model_buddy_obj_fail(b"initrd-probe-zone", err),
     };
     let mt = obj_model.get_pfnblock_migratetype(start_pfn);
     let probe = match obj_model.rmqueue_smallest(zone, 0, mt) {
         Ok(Some(p)) => p,
-        Ok(None) => panic_model_buddy_alloc_runtime_exhausted(
-            b"initrd", 0,
-        ),
-        Err(err) => panic_model_buddy_obj_fail(
-            b"initrd-probe-alloc",
-            err,
-        ),
+        Ok(None) => panic_model_buddy_alloc_runtime_exhausted(b"initrd", 0),
+        Err(err) => panic_model_buddy_obj_fail(b"initrd-probe-alloc", err),
     };
     if let Err(err) = obj_model.free_page(probe, 0) {
         panic_model_buddy_obj_fail(b"initrd-probe-free", err);
@@ -13148,10 +13557,10 @@ fn mb45f_initramfs_keyring_workingset(
         panic_model_initramfs_keyring_workingset();
     }
     let max_order = 64u32 - (totalram - 1).leading_zeros(); // fls_long
-    // EVICTION_SHIFT = (BITS_PER_LONG - BITS_PER_XA_VALUE)(1) +
-    // WORKINGSET_SHIFT(1) + NODES_SHIFT(6, CONFIG_NODES_SHIFT=6) +
-    // MEM_CGROUP_ID_SHIFT(0, CONFIG_MEMCG off) = 8; +5 from
-    // SWAP_COUNT_SHIFT (SWP_TB_FLAGS_BITS = 5).
+                                                            // EVICTION_SHIFT = (BITS_PER_LONG - BITS_PER_XA_VALUE)(1) +
+                                                            // WORKINGSET_SHIFT(1) + NODES_SHIFT(6, CONFIG_NODES_SHIFT=6) +
+                                                            // MEM_CGROUP_ID_SHIFT(0, CONFIG_MEMCG off) = 8; +5 from
+                                                            // SWAP_COUNT_SHIFT (SWP_TB_FLAGS_BITS = 5).
     let timestamp_bits: u32 = 64 - (1 + 1 + 6);
     let timestamp_bits_anon: u32 = timestamp_bits - 5;
     let bucket_file = max_order.saturating_sub(timestamp_bits);
@@ -13570,7 +13979,11 @@ fn string_get_size_2(size_in: u64, buf: &mut [u8; 32]) -> usize {
     }
     buf[out] = b' ';
     out += 1;
-    let unit = if i < UNITS_2.len() { UNITS_2[i] } else { b"UNK" };
+    let unit = if i < UNITS_2.len() {
+        UNITS_2[i]
+    } else {
+        b"UNK"
+    };
     for b in unit {
         buf[out] = *b;
         out += 1;
@@ -13692,8 +14105,8 @@ fn mb16_pgtable_head_window(zone_model: &Mb9ZoneModel) {
     // SAFETY: single-threaded early boot, interrupts disabled, sole
     // accessor (the MB11/MB13E static invariants — the mb13e handoff).
     unsafe {
-        let model = &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
-            .cast::<buddy::BuddyObjModel<'static>>();
+        let model =
+            &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>();
         let state = &mut *core::ptr::addr_of_mut!(MB13E_SLUB_STATE);
 
         // The zonelist: the populated zones DESCENDING (the mb13e/mb12
@@ -13760,8 +14173,8 @@ fn mb16c_vmalloc_init(zone_model: &Mb9ZoneModel) {
     // SAFETY: single-threaded early boot, interrupts disabled, sole
     // accessor (the MB11/MB13E static invariants — the mb13e handoff).
     unsafe {
-        let model = &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
-            .cast::<buddy::BuddyObjModel<'static>>();
+        let model =
+            &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>();
         let state = &mut *core::ptr::addr_of_mut!(MB13E_SLUB_STATE);
 
         // The zonelist: the populated zones DESCENDING (the mb13e/mb12/
@@ -13835,8 +14248,8 @@ fn mb19b_vmalloc_init(zone_model: &Mb9ZoneModel) {
     // accessor (the MB11/MB13E/MB19B static invariants — the mb13e
     // handoff).
     unsafe {
-        let model = &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
-            .cast::<buddy::BuddyObjModel<'static>>();
+        let model =
+            &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>();
         let slub_state = &mut *core::ptr::addr_of_mut!(MB13E_SLUB_STATE);
         let vmap_state = &mut *core::ptr::addr_of_mut!(MB19B_VMAP_STATE);
         // The runtime defaults (the :983-984 globals — the new_zero()
@@ -13914,7 +14327,6 @@ fn mb11_buddy_free_path(
     // SAFETY: single-threaded early boot, interrupts disabled, sole
     // accessor (the MB5C/MB11 static invariants).
     unsafe {
-
         // F.3e: the count free-model (MB11_BUDDY_MODEL) is RETIRED —
         // the OBJECT PATH below IS the boot free (memblock_free_all
         // over the real page objects). The build_all_zonelists
@@ -13939,12 +14351,11 @@ fn mb11_buddy_free_path(
         // C single-walk state). The object model's live counters ARE
         // the global NR_FREE_PAGES / totalram_pages state the
         // Memory: line consumes below (F.3d).
-        let obj_model = &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
-            .cast::<buddy::BuddyObjModel<'static>>();
+        let obj_model =
+            &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>();
         // The build_all_zonelists gate (the mb10-window value — the C
         // order: the gate is set before memblock_free_all).
-        let mobility_disabled =
-            buddy::mobility_disabled_from_present(&zone_model.zone_present);
+        let mobility_disabled = buddy::mobility_disabled_from_present(&zone_model.zone_present);
         obj_model.mobility_disabled = mobility_disabled;
         // C order (free_low_memory_core_early — memblock.c:2454): the
         // memmap_init_reserved_pages __SetPageReserved walk runs
@@ -13953,9 +14364,7 @@ fn mb11_buddy_free_path(
         // tables, the per-cpu chunk and the HASH tables alongside the
         // early reservations (the pfn_up tail-page bound:
         // memmap_init_reserved_range [PFN_DOWN, PFN_UP) ∩ valid).
-        if let Err(err) =
-            obj_model.memmap_init_reserved_pages(reserved, max_low_pfn)
-        {
+        if let Err(err) = obj_model.memmap_init_reserved_pages(reserved, max_low_pfn) {
             panic_model_buddy_obj_fail(b"memmap_init_reserved", err);
         }
         // The F.3c STATE GATE (the functional verification of the
@@ -13980,8 +14389,7 @@ fn mb11_buddy_free_path(
         // (Class C now lives only inside present sections — the
         // beyond-max_pfn tails and the hole sections are honestly
         // unbacked, which IS the upstream state).
-        let gate_end = max_low_pfn.div_ceil(buddy::PAGES_PER_SECTION)
-            * buddy::PAGES_PER_SECTION;
+        let gate_end = max_low_pfn.div_ceil(buddy::PAGES_PER_SECTION) * buddy::PAGES_PER_SECTION;
         let mut pnum_opt = obj_model.memmap.table.next_present(0);
         while let Some(pnum) = pnum_opt {
             let sect_base = pnum << buddy::PFN_SECTION_SHIFT;
@@ -13989,48 +14397,23 @@ fn mb11_buddy_free_path(
             let mut gate_pfn = sect_base;
             while gate_pfn < sect_end {
                 let Some(page) = obj_model.memmap.page(gate_pfn) else {
-                    panic_model_f3b_gate(
-                        b"section-short",
-                        gate_pfn,
-                        pnum,
-                        0,
-                    );
+                    panic_model_f3b_gate(b"section-short", gate_pfn, pnum, 0);
                 };
                 let valid = obj_model.pfn_valid(gate_pfn, max_low_pfn);
                 if valid && f3b_in_region(memory, gate_pfn) {
                     let Some(z) = f3b_zone_of(zone_model, gate_pfn) else {
-                        panic_model_f3b_gate(
-                            b"zoneless-mem",
-                            gate_pfn,
-                            0,
-                            0,
-                        );
+                        panic_model_f3b_gate(b"zoneless-mem", gate_pfn, 0, 0);
                     };
                     let key = obj_model.memmap.list_key_of(gate_pfn);
                     if page.next != key || page.prev != key {
-                        panic_model_f3b_gate(
-                            b"uninit-slot",
-                            gate_pfn,
-                            z as u64,
-                            page.next,
-                        );
+                        panic_model_f3b_gate(b"uninit-slot", gate_pfn, z as u64, page.next);
                     }
                     let in_res = f3b_in_region_up(reserved, gate_pfn);
                     if page.is_reserved() != in_res {
-                        panic_model_f3b_gate(
-                            b"reserved-mark",
-                            gate_pfn,
-                            page.flags,
-                            in_res as u64,
-                        );
+                        panic_model_f3b_gate(b"reserved-mark", gate_pfn, page.flags, in_res as u64);
                     }
                     if page.zone_id() != z as u64 {
-                        panic_model_f3b_gate(
-                            b"zone-id",
-                            gate_pfn,
-                            z as u64,
-                            page.zone_id(),
-                        );
+                        panic_model_f3b_gate(b"zone-id", gate_pfn, z as u64, page.zone_id());
                     }
                 } else if valid {
                     let key = obj_model.memmap.list_key_of(gate_pfn);
@@ -14057,13 +14440,9 @@ fn mb11_buddy_free_path(
             }
             pnum_opt = obj_model.memmap.table.next_present(pnum + 1);
         }
-        let obj_freed = match obj_model
-            .memblock_free_all(memory, reserved, max_low_pfn)
-        {
+        let obj_freed = match obj_model.memblock_free_all(memory, reserved, max_low_pfn) {
             Ok(f) => f,
-            Err(err) => {
-                panic_model_buddy_obj_fail(b"memblock_free_all", err)
-            }
+            Err(err) => panic_model_buddy_obj_fail(b"memblock_free_all", err),
         };
         let mut obj_listed = 0u64;
         for z in 0..buddy::MAX_NR_ZONES {
@@ -14084,15 +14463,10 @@ fn mb11_buddy_free_path(
                 let mut cell_len = 0u64;
                 for mt in 0..buddy::MIGRATE_TYPES {
                     let mut len = 0u64;
-                    if let Err(err) = obj_model.walk_free_list(
-                        z,
-                        o,
-                        mt,
-                        |_| {
-                            len += 1;
-                            Ok(())
-                        },
-                    ) {
+                    if let Err(err) = obj_model.walk_free_list(z, o, mt, |_| {
+                        len += 1;
+                        Ok(())
+                    }) {
                         panic_model_buddy_obj_fail(b"gate-walk", err);
                     }
                     cell_len += len;
@@ -14110,28 +14484,16 @@ fn mb11_buddy_free_path(
             }
         }
         if obj_listed != obj_model.nr_free_pages() {
-            panic_model_buddy_obj_gate(
-                b"obj-NR_FREE_PAGES",
-                obj_listed,
-                obj_model.nr_free_pages(),
-            );
+            panic_model_buddy_obj_gate(b"obj-NR_FREE_PAGES", obj_listed, obj_model.nr_free_pages());
         }
         if obj_model.totalram_pages() != obj_freed {
-            panic_model_buddy_obj_gate(
-                b"obj-totalram",
-                obj_model.totalram_pages(),
-                obj_freed,
-            );
+            panic_model_buddy_obj_gate(b"obj-totalram", obj_model.totalram_pages(), obj_freed);
         }
         let mut managed_sum = 0u64;
         for z in 0..buddy::MAX_NR_ZONES {
             let obj_managed = obj_model.zones[z].managed_pages;
             if obj_managed < 0 {
-                panic_model_buddy_obj_gate(
-                    b"obj-managed-neg",
-                    obj_managed.max(0) as u64,
-                    0,
-                );
+                panic_model_buddy_obj_gate(b"obj-managed-neg", obj_managed.max(0) as u64, 0);
             }
             managed_sum += obj_managed as u64;
         }
@@ -14139,11 +14501,7 @@ fn mb11_buddy_free_path(
         // / the __free_pages_core managed fold run in lockstep in C
         // — the coherence of the model's own counter pair).
         if managed_sum != obj_model.totalram_pages() {
-            panic_model_buddy_obj_gate(
-                b"obj-managed-sum",
-                managed_sum,
-                obj_model.totalram_pages(),
-            );
+            panic_model_buddy_obj_gate(b"obj-managed-sum", managed_sum, obj_model.totalram_pages());
         }
         // The POST-FREE page-state gate: every RESERVED-region pfn
         // (valid ones — including the memmap arena itself) stayed
@@ -14156,36 +14514,18 @@ fn mb11_buddy_free_path(
         // the mb9 derivation above).
         for r in reserved.iter() {
             let s = memblock::pfn_down(r.base);
-            let e = memblock::pfn_up(
-                r.base.wrapping_add(r.size),
-            )
-            .min(max_low_pfn);
+            let e = memblock::pfn_up(r.base.wrapping_add(r.size)).min(max_low_pfn);
             let mut pfn = s;
             while pfn < e {
                 if obj_model.pfn_valid(pfn, max_low_pfn) {
                     let Some(page) = obj_model.memmap.page(pfn) else {
-                        panic_model_f3b_gate(
-                            b"section-short",
-                            pfn,
-                            0,
-                            0,
-                        );
+                        panic_model_f3b_gate(b"section-short", pfn, 0, 0);
                     };
                     if !page.is_reserved() {
-                        panic_model_f3b_gate(
-                            b"res-lost",
-                            pfn,
-                            page.flags,
-                            page.page_type as u64,
-                        );
+                        panic_model_f3b_gate(b"res-lost", pfn, page.flags, page.page_type as u64);
                     }
                     if page.is_buddy() {
-                        panic_model_f3b_gate(
-                            b"res-buddy",
-                            pfn,
-                            page.flags,
-                            page.private,
-                        );
+                        panic_model_f3b_gate(b"res-buddy", pfn, page.flags, page.private);
                     }
                 }
                 pfn += 1;
@@ -14198,7 +14538,6 @@ fn mb11_buddy_free_path(
         // runtime owner, no mirror to keep coherent. The counter
         // coherence gates above (obj-free-pages / obj-totalram /
         // obj-managed-sum) are the live invariants.)
-
     }
 }
 
@@ -14219,9 +14558,7 @@ fn mb11_buddy_free_path(
 fn mb12_listed_total(model: &buddy::BuddyObjModel<'_>) -> u64 {
     match model.listed_page_total() {
         Ok(n) => n,
-        Err(err) => {
-            panic_model_buddy_obj_fail(b"mb12-listed-walk", err)
-        }
+        Err(err) => panic_model_buddy_obj_fail(b"mb12-listed-walk", err),
     }
 }
 
@@ -14248,11 +14585,7 @@ fn mb12_q(
 
 /// One W record: the runtime free (the lru_marked = false — no
 /// consumer has run; the M-B.11d-b recorded payload convention).
-fn mb12_w(
-    model: &mut buddy::BuddyObjModel<'_>,
-    pfn: u64,
-    order: u32,
-) {
+fn mb12_w(model: &mut buddy::BuddyObjModel<'_>, pfn: u64, order: u32) {
     if let Err(err) = model.free_page(pfn, order) {
         panic_model_buddy_obj_fail(b"mb12-w", err);
     }
@@ -14260,16 +14593,10 @@ fn mb12_w(
 
 /// The conservation check (the D22 invariant after EVERY Q/W: Σ
 /// listed + Σ allocated == pre_total — the corpus-side backstop).
-fn mb12_conservation(
-    model: &buddy::BuddyObjModel<'_>,
-    allocated: u64,
-    pre_total: u64,
-) {
+fn mb12_conservation(model: &buddy::BuddyObjModel<'_>, allocated: u64, pre_total: u64) {
     let listed = mb12_listed_total(model);
     if listed + allocated != pre_total {
-        panic_model_buddy_alloc_runtime_conservation(
-            listed, allocated, pre_total,
-        );
+        panic_model_buddy_alloc_runtime_conservation(listed, allocated, pre_total);
     }
 }
 
@@ -14297,8 +14624,8 @@ fn mb12_allocator_exercise(zone_model: &Mb9ZoneModel) {
     // SAFETY: single-threaded early boot, interrupts disabled, sole
     // accessor (the MB11 static invariants).
     unsafe {
-        let model = &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
-            .cast::<buddy::BuddyObjModel<'static>>();
+        let model =
+            &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>();
 
         // The pre-exercise total (the seeded state — Σ listed).
         let pre_total = mb12_listed_total(model);
@@ -14366,9 +14693,7 @@ fn mb12_allocator_exercise(zone_model: &Mb9ZoneModel) {
         // runtime-owner shape) + the allocated drain.
         let listed = mb12_listed_total(model);
         if listed != pre_total || sum_allocated != 0 {
-            panic_model_buddy_alloc_runtime_conservation(
-                listed, sum_allocated, pre_total,
-            );
+            panic_model_buddy_alloc_runtime_conservation(listed, sum_allocated, pre_total);
         }
     }
 }
@@ -14470,8 +14795,7 @@ fn mb5c_memory_accounting(zp: usize) {
 
         // --- e820__memblock_setup ingestion (e820.c:1288-1348) ---
         let nr = *kernel_nr as usize;
-        let _ =
-            memblock::ingest_e820_table(&kernel_table[..nr], &mut *memory, &mut *reserved);
+        let _ = memblock::ingest_e820_table(&kernel_table[..nr], &mut *memory, &mut *reserved);
 
         // --- "RAMDISK:" line (reserve_initrd, setup.c:373-374) ---
         if has_initrd {
@@ -14497,10 +14821,10 @@ fn mb5c_memory_accounting(zp: usize) {
             if !mapped {
                 // relocate_initrd (setup.c:319-347)
                 let area_size = page_align(ramdisk_size); // :324
-                // Allocation bound model: PFN_PHYS(max_pfn_mapped) = the
-                // exclusive end of the highest memory region (decision 2;
-                // init.c:510 code-authoritative max, the setup.c:64-65
-                // "above 4 GB" comment stale).
+                                                          // Allocation bound model: PFN_PHYS(max_pfn_mapped) = the
+                                                          // exclusive end of the highest memory region (decision 2;
+                                                          // init.c:510 code-authoritative max, the setup.c:64-65
+                                                          // "above 4 GB" comment stale).
                 let bound = memblock::alloc::highest_region_end(memory);
                 let relocated = memblock::alloc::alloc_range(
                     memory,
@@ -14543,11 +14867,7 @@ fn mb5c_memory_accounting(zp: usize) {
                 // memblock_phys_free of the OLD initrd reservation
                 // (:389; memblock.c:988-1005 early-boot branch =
                 // memblock_remove_range on the reserved list).
-                memblock::alloc::phys_free(
-                    reserved,
-                    ramdisk_image,
-                    ramdisk_end - ramdisk_image,
-                );
+                memblock::alloc::phys_free(reserved, ramdisk_image, ramdisk_end - ramdisk_image);
             }
         }
 
@@ -14572,8 +14892,7 @@ fn mb5c_memory_accounting(zp: usize) {
         // allocations themselves — stays OUT of the sizing input. The
         // four matrix geometries keep their golden power-of-two bins
         // (verified per-boot against the pre-F.3b logs).
-        let (hash_nr_all_pages, hash_nr_kernel_pages) =
-            mb14_nr_kernel_pages(memory, reserved);
+        let (hash_nr_all_pages, hash_nr_kernel_pages) = mb14_nr_kernel_pages(memory, reserved);
 
         // --- F.3c: the payload SPARSEMEM era (mm_core_init_early —
         // the sparse_init memmap machinery mm_init.c:2634 + the
@@ -14606,12 +14925,9 @@ fn mb5c_memory_accounting(zp: usize) {
         // may sit above 4 GiB on the q35 m4096 layout — the
         // consumption is identical either way, the payload mapping
         // unit removes the clamp — recorded).
-        let f3c_bound = memblock::alloc::highest_region_end(memory)
-            .min(0x1_0000_0000);
+        let f3c_bound = memblock::alloc::highest_region_end(memory).min(0x1_0000_0000);
         let mut f3c_alloc = |size: u64, align: u64, min: u64| -> u64 {
-            let a = memblock::alloc::alloc_range(
-                memory, reserved, size, align, min, f3c_bound,
-            );
+            let a = memblock::alloc::alloc_range(memory, reserved, size, align, min, f3c_bound);
             if a != 0 {
                 // SAFETY (enclosing unsafe block — the single-
                 // threaded early-boot contract): the just-RESERVED
@@ -14625,8 +14941,7 @@ fn mb5c_memory_accounting(zp: usize) {
         // The root table (C: memblock_alloc_or_panic inside
         // memblocks_present, sparse.c:203-209, align
         // 1<<INTERNODE_CACHE_SHIFT = 64).
-        let roots_addr =
-            f3c_alloc((buddy::NR_SECTION_ROOTS * 8) as u64, 64, 0);
+        let roots_addr = f3c_alloc((buddy::NR_SECTION_ROOTS * 8) as u64, 64, 0);
         if roots_addr == 0 {
             panic_model_sparse_fail(b"root-table", 0);
         }
@@ -14637,17 +14952,14 @@ fn mb5c_memory_accounting(zp: usize) {
         // early boot with no other accessor (the MB5C/MB11 static
         // invariants — this slice is the sole route and it MOVES into
         // the never-dropped MB11_OBJ_MODEL static).
-        let roots = core::slice::from_raw_parts_mut(
-            roots_addr as *mut u64,
-            buddy::NR_SECTION_ROOTS,
-        );
+        let roots =
+            core::slice::from_raw_parts_mut(roots_addr as *mut u64, buddy::NR_SECTION_ROOTS);
         // SAFETY (enclosing unsafe block — the single-threaded
         // early-boot contract): the never-dropped .bss static has no
         // other accessor (the sole registry route).
         let f3c_memmaps = &mut *core::ptr::addr_of_mut!(F3C_MEMMAP_SPANS);
         let mut f3c_table = buddy::SectionTable::new(roots, f3c_memmaps);
-        if let Err(err) = f3c_table.memblocks_present(memory, &mut f3c_alloc)
-        {
+        if let Err(err) = f3c_table.memblocks_present(memory, &mut f3c_alloc) {
             panic_model_sparse_fail(b"present", f3c_err_detail(&err));
         }
         match f3c_table.sparse_init(memory, &mut f3c_alloc) {
@@ -14658,18 +14970,15 @@ fn mb5c_memory_accounting(zp: usize) {
                 // memblock bookkeeping above). SAFETY (enclosing
                 // unsafe block — single-threaded early boot): the
                 // never-dropped .bss static, sole accessor.
-                core::ptr::addr_of_mut!(F3C_MEMMAP_BOOT_PAGES)
-                    .write(stats.memmap_boot_pages);
+                core::ptr::addr_of_mut!(F3C_MEMMAP_BOOT_PAGES).write(stats.memmap_boot_pages);
             }
-            Err(err) => {
-                panic_model_sparse_fail(b"sparse-init", f3c_err_detail(&err))
-            }
+            Err(err) => panic_model_sparse_fail(b"sparse-init", f3c_err_detail(&err)),
         }
         // SAFETY: the write above pairs with the never-dropped static;
         // single-threaded early boot (as every raw access here).
         let obj_model = {
-            let obj_ptr = core::ptr::addr_of_mut!(MB11_OBJ_MODEL)
-                .cast::<buddy::BuddyObjModel<'static>>();
+            let obj_ptr =
+                core::ptr::addr_of_mut!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>();
             buddy::BuddyObjModel::init_in_place(
                 obj_ptr,
                 buddy::PageArena::new(f3c_table),
@@ -14734,12 +15043,7 @@ fn mb5c_memory_accounting(zp: usize) {
         // statics, the mb26 Mount-cache sizing input) — computed at
         // the mb9 site ABOVE (before the memmap arena reservation —
         // the C sparse_init-runs-later order).
-        mb14_vfs_caches_early(
-            memory,
-            reserved,
-            hash_nr_all_pages,
-            hash_nr_kernel_pages,
-        );
+        mb14_vfs_caches_early(memory, reserved, hash_nr_all_pages, hash_nr_kernel_pages);
 
         // --- M-B.10: the zonelist window (design §3.9 D12/D13): after the
         // zone cluster, before Memory: (golden order ×4 — mm_core_init
@@ -14822,11 +15126,7 @@ fn mb5c_memory_accounting(zp: usize) {
         // hash tables / init_mount_tree nullfs; design
         // boot-mid-window-slice.md §7 — also the real start_kernel
         // order). Sizing reuses the mb14 statics (threaded above).
-        mb26_pid_security_vfs_window(
-            hash_nr_kernel_pages,
-            hash_nr_all_pages,
-            zp,
-        );
+        mb26_pid_security_vfs_window(hash_nr_kernel_pages, hash_nr_all_pages, zp);
 
         // --- M-B.31: the smpboot CPU0 announce (golden L138 — the
         // runtime CPUID brand via the get_model_name mirror + the
@@ -14893,41 +15193,24 @@ fn mb5c_memory_accounting(zp: usize) {
         // read-only borrow of the never-dropped statics (the
         // MB11/MB5C static invariants — the post-mb11 stable state).
         let memline_obj =
-            &*core::ptr::addr_of!(MB11_OBJ_MODEL)
-                .cast::<buddy::BuddyObjModel<'static>>();
+            &*core::ptr::addr_of!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>();
         let totalram_pages = memline_obj.totalram_pages();
         let memline_base = mb45f_totalram_base(memory, reserved);
         if totalram_pages != memline_base {
-            panic_model_buddy_obj_gate(
-                b"memline-totalram-fold",
-                totalram_pages,
-                memline_base,
-            );
+            panic_model_buddy_obj_gate(b"memline-totalram-fold", totalram_pages, memline_base);
         }
         let nr_free_pages = memline_obj.nr_free_pages();
         if nr_free_pages > totalram_pages {
-            panic_model_buddy_obj_gate(
-                b"memline-free-ram-order",
-                nr_free_pages,
-                totalram_pages,
-            );
+            panic_model_buddy_obj_gate(b"memline-free-ram-order", nr_free_pages, totalram_pages);
         }
         let memline_listed = match memline_obj.listed_page_total() {
             Ok(n) => n,
-            Err(err) => panic_model_buddy_obj_fail(
-                b"memline-listed-walk",
-                err,
-            ),
+            Err(err) => panic_model_buddy_obj_fail(b"memline-listed-walk", err),
         };
         if memline_listed != nr_free_pages {
-            panic_model_buddy_obj_gate(
-                b"memline-listed-vs-stat",
-                memline_listed,
-                nr_free_pages,
-            );
+            panic_model_buddy_obj_gate(b"memline-listed-vs-stat", memline_listed, nr_free_pages);
         }
-        let reserved_pages =
-            physpages.saturating_sub(totalram_pages);
+        let reserved_pages = physpages.saturating_sub(totalram_pages);
         let available_pages = nr_free_pages;
         let codesize = (core::ptr::addr_of!(ferrinux_text_end) as u64) - image_start;
         let rosize = (core::ptr::addr_of!(ferrinux_rodata_end) as u64)
@@ -15176,8 +15459,7 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // SAFETY: zp points at the 4096-byte zeropage constructed by
     // setup.S (bss, sole accessor here, single-threaded, interrupts
     // disabled); the cast + deref are the only access.
-    let zp_bytes =
-        unsafe { &mut *(zp as *mut [u8; bootparam::BOOT_PARAMS_SIZE]) };
+    let zp_bytes = unsafe { &mut *(zp as *mut [u8; bootparam::BOOT_PARAMS_SIZE]) };
     bootparam::sanitize(zp_bytes);
 
     // No hdr magic/version validation: the baseline kernel performs none
@@ -15214,8 +15496,7 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
         //    (ext_cmd_line_ptr << 32); bounded by COMMAND_LINE_SIZE;
         //    NUL-terminated string prints like the baseline's %s;
         //    ptr == 0 => boot_command_line stays zeroed => empty.
-        let clp = rd32(zp + ZP_CMD_LINE_PTR) as u64
-            | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32;
+        let clp = rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32;
         record(|co| {
             co.bytes(b"Command line: ");
             if clp != 0 {

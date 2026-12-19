@@ -56,23 +56,35 @@ setup_IO_APIC position (io_apic.c:2272-2295):
    port = evaluate the gate live, body = recorded-unexecuted (its
    ID-fixup/phys_id_present_map legs exist for MPC-table machines).
 4. sync_Arb_IDs (apic.c:1232-1248): gate
-   `modern_apic() || vendor==AMD`; modern_apic() Intel path =
-   lapic_get_version() >= 0x14 (:202-213, GET_APIC_VERSION over the
-   live LAPIC VER). QEMU vLAPIC VER = 0x10 ⇒ gate FALSE ⇒ the leg
-   RUNS: apic_wait_icr_idle() + ICR write
-   DEST_ALLINC|INT_LEVELTRIG|DM_INIT. NOT a silent leg — implement
-   the live VER read + the real ICR wait+write (INIT broadcast;
-   KVM delivers; golden does the identical write — differential
-   = identical state). apic_pr_debug silent.
+   `modern_apic() || vendor==AMD`. **Correction (implementation
+   era): the earlier "QEMU vLAPIC VER = 0x10 ⇒ gate FALSE ⇒ leg RUNS"
+   reading was wrong on both arms.** The live LVR on this family is
+   `0x0005_0014` (`GET_APIC_VERSION` = 0x14, so `modern_apic()`
+   (:202-213) is TRUE via the version arm) AND the golden CPU is
+   qemu64 — AMD family 0xf (golden `smpboot: CPU0: AMD QEMU Virtual
+   CPU … (family: 0xf …)`), so `boot_cpu_data.x86_vendor ==
+   X86_VENDOR_AMD` independently returns at :1238-1239. The leg is
+   DEAD on every golden boot: zero ICR traffic. The crate still
+   implements the full first-generation body (bounded
+   `apic_wait_icr_idle` + the `APIC_DEST_ALLINC | APIC_INT_LEVELTRIG
+   | APIC_DM_INIT` = 0x88500 broadcast, apicdef.h:79/85/96, verified
+   against apic.c:1247) with the live `modern=true` returning
+   `SkippedModern` — the `sync_arb_ids_live_leg_is_skipped_and_the_
+   dead_leg_is_faithful` cell pins both. apic_pr_debug silent.
 5. setup_IO_APIC_irqs (:1126-1142): for each ioapic pin 0..maxredtbl:
    idx = find_irq_entry(ioapic, pin, mp_INT); idx<0 → VERBOSE "apic %d
    pin %d not connected" (loglevel-gated; on golden pin0 + pins 16..23
    are the nine not-connected pins); else
    pin_2_irq(idx, ioapic, pin, ioapic?0:IOAPIC_MAP_ALLOC).
-   **Platform fact (experiment): the SeaBIOS MP table carries SIXTEEN
-   mp_INT entries — isa0→gsi2 (idx0) + identity isa1..isa15 → same-
-   numbered pins (table order 0,5,9,10,11,1,3,4,6,7,8,12,13,14,15;
-   confirmed via sioai idx prints).** Fifteen pins map (pin1..pin15);
+   **Platform fact (experiment): the SeaBIOS MP table carries
+   FIFTEEN mp_INT entries (the era-2 README's "SIXTEEN" is a prose
+   typo, corrected there with a dated note; the raw `sioai` prints
+   top out at `pin=15 idx=14`) — isa0→gsi2 (idx0) + identity
+   isa1..isa15 → same-numbered pins (table order
+   0,5,9,10,11,1,3,4,6,7,8,12,13,14,15; provenance = the five MADT
+   INT_SRC_OVRs + the ten `mp_config_acpi_legacy_irqs` identity
+   entries, boot.c:1113-1178; confirmed via sioai idx prints).**
+   Fifteen pins map (pin1..pin15);
    pin2 uses the isa0 override entry (find_irq_entry first-match; the
    cascade isa2 is never reached — trap snapshot shows irq2 chip=XT-PIC
    cfg=NULL). Chain per pin (FEXPR: `sioai` → `mmpin gsi=N pin=N ->
@@ -96,13 +108,21 @@ setup_IO_APIC position (io_apic.c:2272-2295):
    - **the 14 identity virqs** — `vconf act=0`: apicd->vector is
      PRE-SET to 0x30+virq at :526 so the ELSE leg's
      `clear_irq_vector` (:351-377) FREES the era-1 bit
-     (`mfree bit=3x` → `irq_matrix_free(cpu0, 0x30+virq)`), then
+     (`mfree bit=3x` → `irq_matrix_free(cpu0, 0x30+virq)` + the
+     `vector_irq[0x30+virq] = VECTOR_SHUTDOWN` slot mark), then
      `assign_irq_vector_policy` (:314-325) → `reserve_irq_vector` →
-     `reserve_irq_vector_locked` (:217-227: `irq_matrix_reserve` +
-     can_reserve/has_reserved) → `vector_assign_managed_shutdown` →
-     `chip_data_update(irqd, 0xEF=MANAGED_IRQ_SHUTDOWN_VECTOR, cpu0)`
-     (:150-193/:135; sets `hw_irq_cfg.vector=0xEF`,
-     `vector_irq[cpu0][0xEF]=desc`, ZERO matrix ops).
+     `vector_assign_managed_shutdown` (:195-201 via
+     `reserve_irq_vector_locked` :217-227: `irq_matrix_reserve` +
+     can_reserve/has_reserved + `apic_update_irq_cfg(irqd,
+     MANAGED_IRQ_SHUTDOWN_VECTOR, cpumask_first(cpu_online_mask))`)
+     — sets ONLY `hw_irq_cfg.vector = 0xEF` / `hw_irq_cfg.dest_apicid`,
+     ZERO matrix ops and **NO `vector_irq` slot write** — that write
+     lives in `chip_data_update` (:150-193), which this leg does NOT
+     run; the pre-implementation "0xEF slot write ×14" note is
+     superseded (the era-2 vector_irq end state is 0x30→desc0 from
+     the init_IRQ prefill, 0x32→desc2 never cleared/dispatched, the
+     fourteen freed legacy slots VECTOR_SHUTDOWN from
+     `clear_irq_vector`).
      Then `mp_irqdomain_alloc` (:2857-2913, = the F.7c CHIP slice:
      MpChipData, ioapic_chip bind, add_pin, mp_preconfigure_entry,
      mp_register_handler, legacy_pic->mask(virq), verbose
@@ -153,9 +173,10 @@ setup_IO_APIC position (io_apic.c:2272-2295):
 - lapic_update_legacy_vectors (vector.c:754-774): EARLY RETURN while
   nr_ioapics > 0 — confirmed NOT the golden path (zero mass 0x3x
   prints in the era-2 window).
-- modern_apic() (apic.c:202-213): Intel path = lapic_get_version()
-  >= 0x14 — LIVE read decides whether sync_Arb_IDs executes the ICR
-  INIT broadcast on the golden VMs.
+- modern_apic() (apic.c:202-213): AMD family >= 0xf, Hygon, or
+  lapic_get_version() >= 0x14. The golden family satisfies TWO arms
+  (qemu64 = AMD family 0xf; live LVR version 0x14), so
+  `sync_Arb_IDs` is a dead leg there — see the corrected section 4.
 
 ## Gate re-anchor — RESOLVED (corpus + cells updated)
 
@@ -177,11 +198,15 @@ gate must move from the old {15/15/186} figures to these.
   end-state after setup_IO_APIC: irq0 IO-APIC vec 0x30; irq
   1,3..15 IO-APIC vec 0xEF (reserve, can_reserve); irq2 XT-PIC
   (early-pool, untouched) — NOT i8259A (the traps leg never fires).
-- The four… (correction: FOURTEEN) reserve-state descs carry
-  vector_irq[cpu0][0xEF] = desc entries (vector-ironic side effect of
-  vector_assign_managed_shutdown — model it, harmless: 0xEF is the
-  MANAGED_IRQ_SHUTDOWN sentinel slot; F.7c's idt/vector_irq model
-  should account for the 0xEF slot write ×14 + vector_irq[0][0x30]).
+- **Correction (implementation era):** NO `vector_irq[cpu0][0xEF]`
+  slot writes occur — `vector_assign_managed_shutdown` is
+  `apic_update_irq_cfg` only (the slot write is `chip_data_update`'s,
+  never reached on these legs; the era-2 FEXPR observed
+  `vector_irq[0xEF]` untouched). The vector_irq end state is:
+  0x30→desc0 (the init_IRQ prefill, surviving because the pinned
+  arm performs no clear), 0x32→desc2 (the cascade's prefill slot,
+  never cleared nor dispatched on the ACPI boot), the fourteen freed
+  legacy slots VECTOR_SHUTDOWN (from `clear_irq_vector`).
 - sync_Arb_IDs REAL INIT ICR broadcast (wait_icr_idle + ICR write):
   needs the ICR MMIO legs (new: apic crate ICR accessors).
 - mp_irqdomain_free/remove never runs on golden (no teardown era).
@@ -190,3 +215,40 @@ gate must move from the old {15/15/186} figures to these.
   (word0 0x2fffff vs corpus 0x2fbff7 — deltas below alloc_start, zero
   impact on any compared fold); corpus derivation to be widened in a
   corpus-maintenance pass.
+
+## Implementation-era corrections (2026-12-19, this unit landing)
+
+- **Chip timeline (supersedes the F.7c "no_irq_chip through
+  request_irq" model)**: `init_ISA_irqs` (irqinit.c:54-74, run by
+  `pre_vector_init` BEFORE `native_init_IRQ` and before `time_init`)
+  binds `i8259A_chip` (name "XT-PIC") + `handle_level_irq` +
+  IRQ_LEVEL to ALL 16 legacy descs. So at `setup_default_timer_irq`'s
+  `request_irq(0, …)` desc0 is XT-PIC: `__irq_startup` (chip.c:254-
+  272) takes the no-`.irq_startup` branch → `irq_enable` →
+  `unmask_irq` → `enable_8259A_irq(0)` — a REAL PIC unmask port
+  write (cached 0xffff→0xfffe, master IMR byte 0xfe), then
+  `mp_irqdomain_alloc`'s pin2 leg swaps in the IO-APIC chip. The
+  payload gates this at `timer-startup-masked` + `pic-unmask-irq0`.
+  Fresh descs additionally carry `IRQD_IRQ_MASKED` alongside
+  DISABLED (irqdesc.c:131-134) — what makes the unmask branch
+  reachable (the `IrqDesc::new` model was corrected accordingly).
+- **Flows**: `mp_register_handler` (io_apic.c:858) binds
+  `handle_edge_irq` for edge pins and `handle_fasteoi_irq` for the
+  LEVEL pins (the four golden 0xd overrides get fasteoi — bound-and-
+  unrun in this era; exercised in the irq-core `flow_tests`
+  `fasteoi_flow_eoi_tail` cell). The `i8259A_chip` combined
+  `.irq_mask_ack` is inexpressible in the `IrqChip` shape and is
+  carried as the `has_irq_mask_ack` presence marker: any flow leg
+  reaching it returns the loud `FlowOutOfModel::MaskAckCombined`
+  (never a silent mask/ack degradation) — the level-flow
+  `mask_ack_combined_is_loud` cell pins this.
+- `IrqChip` callbacks take the DESC (`fn(&mut IrqDesc<D>)`,
+  mirroring upstream's `fn(struct irq_data *)`), retiring the F.7c
+  era's chip-data-constant workaround for the PIC legs (which need
+  only the irq number).
+- The check_timer-post vector activate is the crate's
+  `x86_vector_activate_pinned` (the FEXPR pair: empty-mask attempt
+  with the DISCARDED -EINVAL at :473 + the `assign_vector_locked`
+  early-return) replacing the old "slot install at check_timer"
+  model; `ioapic_initialized = 1` (io_apic.c:2294) lands AFTER
+  check_timer in the payload.

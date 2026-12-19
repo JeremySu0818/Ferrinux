@@ -22,8 +22,8 @@ use irq_core::chip::IrqChip;
 use irq_core::desc::IrqDesc;
 use softirq::SoftIrqState;
 use x86_irq::{
-    common_interrupt, hardirq_depth, in_hardirq, irq_enter_ctx, irq_exit_ctx, Outcome,
-    VectorTable, VECTOR_SHUTDOWN,
+    common_interrupt, hardirq_depth, in_hardirq, irq_enter_ctx, irq_exit_ctx, Outcome, VectorTable,
+    VECTOR_SHUTDOWN,
 };
 
 static CHIP: IrqChip<()> = IrqChip {
@@ -33,6 +33,7 @@ static CHIP: IrqChip<()> = IrqChip {
     irq_unmask: None,
     irq_ack: None,
     irq_eoi: None,
+    has_irq_mask_ack: false,
 };
 
 static EOIS: AtomicUsize = AtomicUsize::new(0);
@@ -103,7 +104,16 @@ fn entry_dispatch_legs() {
     EOIS.store(0, Ordering::SeqCst);
     PRINTS.store(0, Ordering::SeqCst);
     let old = x86_irq::set_irq_regs(0xAA00);
-    let out = common_interrupt(&mut table, 0x30, 0xBEEF, 0, &mut desc_of, eoi, print, &softirq);
+    let out = common_interrupt(
+        &mut table,
+        0x30,
+        0xBEEF,
+        0,
+        &mut desc_of,
+        eoi,
+        print,
+        &softirq,
+    );
     assert_eq!(out, Outcome::Handled);
     assert_eq!(EOIS.load(Ordering::SeqCst), 0, "handled irq: no entry EOI");
     assert_eq!(PRINTS.load(Ordering::SeqCst), 0);
@@ -112,7 +122,11 @@ fn entry_dispatch_legs() {
         0xBEEF,
         "the handler observed the entry's pt_regs token"
     );
-    assert_eq!(x86_irq::get_irq_regs(), 0xAA00, "regs restored (old = {old})");
+    assert_eq!(
+        x86_irq::get_irq_regs(),
+        0xAA00,
+        "regs restored (old = {old})"
+    );
     assert_eq!(hardirq_depth(), 0, "enter/exit nested back to 0");
     assert!(!in_hardirq());
 
@@ -197,8 +211,15 @@ fn out_unused<'r>(
     let out = common_interrupt(table, vector, 0, 3, desc_of, eoi, print, softirq);
     assert_eq!(out, Outcome::NoHandler { vector });
     assert_eq!(EOIS.load(Ordering::SeqCst), before + 1, "entry EOI ran");
-    assert_eq!(PRINTS.load(Ordering::SeqCst), 1, "pr_emerg_ratelimited leg ran");
-    assert_eq!(LAST_PRINT.load(Ordering::SeqCst), (3 << 16) | vector as usize);
+    assert_eq!(
+        PRINTS.load(Ordering::SeqCst),
+        1,
+        "pr_emerg_ratelimited leg ran"
+    );
+    assert_eq!(
+        LAST_PRINT.load(Ordering::SeqCst),
+        (3 << 16) | vector as usize
+    );
     // `out_unused` also primes leg (c): mark 0x41 SHUTDOWN.
     table.slots[0x41] = VECTOR_SHUTDOWN;
 }

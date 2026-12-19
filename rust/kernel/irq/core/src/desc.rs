@@ -131,19 +131,24 @@ pub mod irqf {
 }
 
 impl<D: 'static> IrqDesc<D> {
-    /// The `early_irq_init`/`desc_common_init` + `init_desc` initial
-    /// state of a preallocated legacy irq (`irqdesc.c:106-140`):
-    /// no action, `depth = 1` with `IRQD_IRQ_DISABLED` set
-    /// (`:130-131`), the `handle_bad_irq` flow (`None` here),
-    /// zeroed kstat — `chip: &no_irq_chip` is supplied by the
-    /// caller's default chip table.
+    /// The `early_irq_init`/`desc_set_defaults` + `init_desc` initial
+    /// state of a preallocated legacy irq (`irqdesc.c:120-140`):
+    /// no action, `depth = 1` with BOTH `IRQD_IRQ_DISABLED` and
+    /// `IRQD_IRQ_MASKED` set (`:131-134`), the `handle_bad_irq` flow
+    /// (`None` here), zeroed kstat — `chip: &no_irq_chip` is supplied
+    /// by the caller's default chip table. The MASKED bit matters on
+    /// the startup leg: `unmask_irq`'s early return keys on it, so
+    /// the fresh `irq_startup` (check_timer-era `request_irq` shape)
+    /// takes the chip `irq_unmask` callback ONLY when the desc
+    /// really carries the masked state (the F.7b-live-2 era-2
+    /// correction of the F.7c-era MASKED-less model).
     #[must_use]
     pub const fn new(irq: u32, chip: &'static IrqChip<D>) -> Self {
         Self {
             irq,
             istate: 0,
             depth: 1,
-            state: irqd::IRQ_DISABLED,
+            state: irqd::IRQ_DISABLED | irqd::IRQ_MASKED,
             handle: None,
             chip,
             chip_data: None,
@@ -153,7 +158,6 @@ impl<D: 'static> IrqDesc<D> {
             lock_held: false,
         }
     }
-
 
     /// `irqd_irq_disabled(irqd)` (`irqd->state_flags &
     /// IRQD_IRQ_DISABLED`).

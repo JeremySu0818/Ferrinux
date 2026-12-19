@@ -591,7 +591,8 @@ initialization; sequencing does not follow golden line order.
   subset; enable/unmask/mask_and_ack + the full legacy_pic ops table
   are the F.7c+ tracked obligations. Recorded deferrals (F.7b-live-2):
   mp_irqdomain_create/setup_ioapic_ids/sync_Arb_IDs/
-  setup_IO_APIC_irqs/init_IO_APIC_traps (the domain-object legs). The
+  setup_IO_APIC_irqs/init_IO_APIC_traps (the domain-object legs) — ALL LANDED 2026-12-19, see the
+  F.7b-live-2 LANDED block below. The
   F.7b-era corpus reserve model was RETIRED 2026-12-19 by the
   instrumented-reference experiment
   (docs/evidence/f7b-live2-era2-experiment-20261219/): the golden
@@ -602,7 +603,7 @@ initialization; sequencing does not follow golden line order.
   boot_replay_geometry + semantics boot_era cells are re-anchored to
   the dump-point folds {allocated=1, available=200, reserved=14,
   systembits=2, amap=0x0001000000000000}, and the payload F7B_MATRIX
-  gate re-anchors with the domain legs. Open corpus-derivation
+  gate re-anchored WITH the domain legs (LANDED, below). Open corpus-derivation
   follow-up (no fold impact): live system_map word0 carries system
   bits for vectors 3/14/20 that the idt.c-parsed corpus list lacks
   (both below alloc_start=0x20). **F.7c-LIVE LANDED
@@ -637,7 +638,9 @@ initialization; sequencing does not follow golden line order.
   lines, later windows run under live ticks (IF=1) with byte-
   identical output. Remaining tracked legs (NEVER faked): the
   ExtINT/virtual-wire/unmask-8259A fallback LADDER + the full
-  mp_irqdomain_* domain objects (F.7b-live-2, sentinel-guarded),
+  mp_irqdomain dynamic-era objects — alloc_irq_from_domain's
+  gsi path, mp_register_gsi, mp_irqdomain_free/remove (F.7b-live-2 LANDED the
+  static setup_IO_APIC chain; the dynamic legs sentinel-guarded),
   check_irq_resend sw-resend actuation, update_wall_time,
   update_process_times, profile_tick, hrtimers/nohz, __do_softirq
   body (pending check live, nonzero = loud), calc_global_load,
@@ -647,6 +650,56 @@ initialization; sequencing does not follow golden line order.
   on), pit_timer_init fallback world (sentinel at the hpet_enable
   Err leg). Gates the F.6c tick era. Enables interrupt-safe driver
   era.
+- **F.7b-live-2 LANDED 2026-12-19** (evidence
+  docs/evidence/f7b-live2-20261219/, design
+  docs/design/f7b-live2-ioapic-irqdomain-notes.md with the
+  implementation-era corrections; era-2 ground truth
+  docs/evidence/f7b-live2-era2-experiment-20261219/ incl. the
+  FIFTEEN-entry correction note): the REAL `setup_IO_APIC`
+  irq_domain legs run LIVE over the live IrqMatrix, RETIRING the
+  F.7b-era corpus-pinned reserve model (`f7b_matrix_isa_reserves`)
+  and the F.7c `f7c_bind_timer_chip` CHIP-slice stand-in. (a) The
+  probe runs the full ACPI-MP layer: five MADT INT_SRC_OVRs +
+  `mp_override_legacy_irq`'s `isa_irq_to_gsi` INVALIDation (the 0→2
+  override INVALIDates identity line 2 — the cascade's honest absence,
+  `acpi_ioapic` also killing the `request_irq(2)` arm and
+  `setup_ioapic_ids_from_mpc`) + `mp_config_acpi_legacy_irqs` → the
+  golden FIFTEEN-entry `mp_irqs` + the `isa_irq_to_gsi` end state,
+  all boot-state-gated. (b) `setup_IO_APIC`: `io_apic_irqs = ~PIC_IRQS`
+  + `mp_irqdomain_create` (`ioapic_dynirq_base` 24) + the acpi_ioapic-
+  DEAD `setup_ioapic_ids` gate + the modern_apic-DEAD `sync_Arb_IDs`
+  gate (golden LVR VER 0x14 AND AMD family 0xf — the pre-implementation
+  "VER 0x10" reading corrected; the crate carries the full dead-arm
+  ICR body) + the 24-pin `setup_IO_APIC_irqs` loop through the new
+  apic-crate vector legs: virq0 PINNED at 0x30 zero-op (act=1) + the
+  fourteen identity pins `vector_configure_legacy`/`clear_irq_vector`
+  free + `reserve_irq_vector_locked` (sioai fold gates
+  {allocated=1, available=200, reserved=14} LIVE), per-pin MpChipData/
+  ioapic_chip/handler/`legacy_pic->mask` bind chain, the traploop
+  gates proving `init_IO_APIC_traps` a TRUE no-op via the 0xEF hw-cfg,
+  the `vector_irq` end-state gates (0x30→desc0 prefill survives,
+  0x32→desc2 never cleared, fourteen slots VECTOR_SHUTDOWN). (c) The
+  corrected CHIP timeline: `init_IRQ` prefill + `init_ISA_irqs` bind
+  XT-PIC + `handle_level_irq` + IRQ_LEVEL to all 16 descs BEFORE
+  `time_init`, so `setup_default_timer_irq`'s startup takes
+  `irq_enable`→`unmask_irq`→`enable_8259A_irq(0)` — a REAL PIC port
+  write (cached 0xfffe, master IMR 0xfe, `pic-unmask-irq0` gate);
+  fresh descs carry DISABLED|MASKED (irqdesc.c:131-134). (d) The
+  check_timer-post `x86_vector_activate` pinned pair (discarded
+  -EINVAL empty-mask attempt + the `assign_vector_locked`
+  early-return, ZERO-change gated) and `ioapic_initialized = 1` after
+  check_timer. irq-core: `IrqChip` callbacks take the desc
+  (irq_data shape), `has_irq_mask_ack` + the loud
+  `FlowOutOfModel::MaskAckCombined` gate (mask_and_ack_8259A never
+  silently degraded), `handle_level_irq` + `handle_fasteoi_irq`
+  landed with flow cells. Host cells: apic f7b_live2_tests (10),
+  irq-core flow_tests (+5 → 14), i8259 pic_tests (+1 → 5); boot
+  matrix re-earned 20/20. Remaining tracked (NEVER faked): the
+  `alloc_irq_from_domain` dynamic-gsi/`mp_register_gsi` path,
+  `mp_irqdomain_free/remove`, the vector-move machinery
+  (prev_vector/move_in_progress/is_managed), `chip_data_update`'s
+  reallocation `vector_irq` slot write, affinity/managed-alloc
+  consumers.
 - **F.8 — device/driver model core** (rust/drivers/base):
   kobject/kset/class/bus/driver/device, probe/bind lifecycle —
   prerequisite for the device-era announcement replacements.

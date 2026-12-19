@@ -89,3 +89,34 @@ fn imr_readback_semantics_match_the_view() {
     assert_eq!(pic.cached_master_mask(), 0xff);
     assert_eq!(pic.cached_slave_mask(), 0xff);
 }
+
+/// `unmask_8259A_irq(0)` (i8259.c:78-88) — the F.7b-live-2 startup
+/// leg: `init_ISA_irqs` (irqinit.c:54-74) binds the XT-PIC to the
+/// legacy descs BEFORE `setup_default_timer_irq`'s
+/// `request_irq(0, …)`, so `irq_startup` → `irq_enable` →
+/// `unmask_irq` → `enable_8259A_irq(0)` runs a REAL PIC unmask
+/// (chip.c:443-453 → i8259.c:92-95): the cached AND-NOT and the
+/// cached-byte OUT — master IMR 0xff → 0xfe, cached 0xffff →
+/// 0xfffe (the payload's `pic-unmask-irq0` gate values).
+#[test]
+fn unmask_irq_clears_cached_bit_and_writes_imr() {
+    let mut pic = Pic8259::new();
+    let mut rec = Recorder { ops: Vec::new() };
+    pic.unmask_irq(&mut rec, 0); // the timer startup leg
+    assert_eq!(rec.ops, vec![Op::Out(0x21, 0xfe)]);
+    assert_eq!(pic.cached_irq_mask, 0xfffe);
+    assert_eq!(pic.cached_master_mask(), 0xfe);
+
+    // Round-trip with mask (the check_timer prologue mask(0) shape):
+    // masking re-sets the cached bit and re-writes 0xff.
+    pic.mask_irq(&mut rec, 0);
+    assert_eq!(rec.ops, vec![Op::Out(0x21, 0xfe), Op::Out(0x21, 0xff)]);
+    assert_eq!(pic.cached_irq_mask, 0xffff);
+
+    // A slave irq routes to the slave IMR (state-shape fidelity;
+    // the golden startup only unmasks 0).
+    let mut rec = Recorder { ops: Vec::new() };
+    pic.unmask_irq(&mut rec, 13);
+    assert_eq!(rec.ops, vec![Op::Out(0xa1, 0xdf)]);
+    assert_eq!(pic.cached_irq_mask, 0xdfff);
+}

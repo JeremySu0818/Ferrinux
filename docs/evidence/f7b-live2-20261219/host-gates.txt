@@ -1,0 +1,13 @@
+# host gate transcript — F.7b-live-2 (2026-12-19, fmt-clean source)
+
+## cargo test --workspace (rust/)
+TOTAL passed=743 failed=0 across 120 result blocks
+
+## clippy (touched crates, --all-targets, cold cache after fmt)
+irq-core: 0 warning/error lines
+apic: 0 warning/error lines
+i8259: 0 warning/error lines
+x86-irq: 0 warning/error lines
+
+## payload clippy (--target x86_64-unknown-none)
+warning: `kernel-x86-64` (bin "ferrinux-x86-64") generated 8 warnings (run `cargo clippy --fix --bin "ferrinux-x86-64" -p kernel-x86-64 -- ` to apply 3 suggestions)

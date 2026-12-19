@@ -62,6 +62,7 @@
 /// access, and the enable_IO_APIC/clear_IO_APIC/mp_register_ioapic/
 /// find_isa_irq_* legs of arch/x86/kernel/apic/io_apic.c.
 pub mod ioapic;
+pub mod vector;
 
 /// Register offsets + bit definitions — frozen
 /// `arch/x86/include/asm/apicdef.h` (v7.3.9, line cites inline).
@@ -95,6 +96,21 @@ pub mod apicdef {
     /// `APIC_DM_FIXED` (apicdef.h:26 via 0): delivery-mode field
     /// bits 8-10.
     pub const APIC_DM_FIXED: u32 = 0x000;
+    /// `APIC_DM_INIT` (apicdef.h:96).
+    pub const APIC_DM_INIT: u32 = 0x00500;
+    /// `APIC_ICR` (apicdef.h:77).
+    pub const APIC_ICR: u16 = 0x300;
+    /// `APIC_ICR2` (apicdef.h:100) — the high word (destination;
+    /// unused by the golden family's all-include ICR write, which
+    /// carries the shorthand in the low word).
+    pub const APIC_ICR2: u16 = 0x310;
+    /// `APIC_ICR_BUSY` (apicdef.h:85) — the DeliveryStatus bit the
+    /// ICR-idle waits poll.
+    pub const APIC_ICR_BUSY: u32 = 0x01000;
+    /// `APIC_DEST_ALLINC` (apicdef.h:79) — all-including-self.
+    pub const APIC_DEST_ALLINC: u32 = 0x80000;
+    /// `APIC_INT_LEVELTRIG` (apicdef.h:85 via 0x08000).
+    pub const APIC_INT_LEVELTRIG: u32 = 0x08000;
     /// `APIC_DM_NMI` (apicdef.h:95).
     pub const APIC_DM_NMI: u32 = 0x00400;
     /// `APIC_DM_EXTINT` (apicdef.h:98).
@@ -343,6 +359,84 @@ pub fn setup_local_apic<A: ApicAccess + ?Sized>(
 /// LVTERR leg consumer.
 pub fn lapic_get_maxlvt<A: ApicAccess + ?Sized>(apic: &mut A) -> u32 {
     get_apic_maxlvt(apic.read(APIC_LVR))
+}
+
+/// `boot_cpu_data.x86_vendor` values consumed by `modern_apic()`
+/// (apic.c:202-213) — the CPUID leaf-0 vendor identity as decoded by
+/// the caller (leaf 0 EBX/EDX/ECX). `Other` covers every vendor the
+/// golden families do not hit; `Unknown` makes the caller's decode
+/// failure loud (a sentinel) rather than silently non-AMD.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CpuVendor {
+    /// `X86_VENDOR_INTEL` ("GenuineIntel").
+    Intel,
+    /// `X86_VENDOR_AMD` ("AuthenticAMD") — the golden q35 family
+    /// (qemu64 IS an AMD-family CPU: the golden boot line `smpboot:
+    /// CPU0: AMD QEMU Virtual CPU ... (family: 0xf ...)`).
+    Amd,
+    /// `X86_VENDOR_HYGON` ("HygonGenuine").
+    Hygon,
+    /// Any other decoded vendor — neither modern_apic arm applies.
+    Other,
+}
+
+/// `modern_apic()` (apic.c:202-213): AMD with family `>= 0xf`,
+/// Hygon, or `lapic_get_version() >= 0x14`. The live LAPIC version
+/// comes from the caller's `get_apic_version(apic.read(APIC_LVR))`
+/// (the recorded QEMU vLAPIC LVR is `0x0005_0014`, i.e. version
+/// 0x14 — so BOTH arms the golden family can take already return
+/// true, making `sync_Arb_IDs` a dead leg — the
+/// pre-experiment "VER 0x10 ⇒ leg runs" note in docs/design/
+/// f7b-live2-ioapic-irqdomain-notes.md is superseded).
+#[must_use]
+pub const fn modern_apic(vendor: CpuVendor, x86_family: u8, lapic_version: u32) -> bool {
+    matches!(vendor, CpuVendor::Amd) && x86_family >= 0xf
+        || matches!(vendor, CpuVendor::Hygon)
+        || lapic_version >= 0x14
+}
+
+/// The `sync_Arb_IDs()` (apic.c:1232-1249) outcome.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SyncArbOutcome {
+    /// `modern_apic() || vendor == AMD` — the golden family takes
+    /// this return at :1238-1239; no ICR traffic.
+    SkippedModern,
+    /// The leg RAN: the ICR-idle wait plus the
+    /// `APIC_DEST_ALLINC | APIC_INT_LEVELTRIG | APIC_DM_INIT`
+    /// broadcast write at :1247 (first-generation APICs only).
+    IcrBroadcast,
+}
+
+/// `sync_Arb_IDs()` (apic.c:1232-1249) + the `apic_wait_icr_idle`
+/// it enters (apic.h:458-462 → `apic->wait_icr_idle` → the native
+/// loop until `APIC_ICR`'s `APIC_ICR_BUSY` clears, with the 0x20000
+/// spin bound of the `safe_apic_wait_icr_idle` shape). The bounded
+/// wait reports `Err(false)` — upstream's unbounded spin is a hang,
+/// the payload reports it as an explicit out-of-model boundary.
+/// `apic_pr_debug` is silent at this loglevel (recorded).
+pub fn sync_arb_ids<A: ApicAccess + ?Sized>(
+    apic: &mut A,
+    modern: bool,
+) -> Result<SyncArbOutcome, bool> {
+    if modern {
+        return Ok(SyncArbOutcome::SkippedModern);
+    }
+    // apic_wait_icr_idle (:1244).
+    let mut idle = false;
+    for _ in 0..0x20000u32 {
+        if apic.read(APIC_ICR) & APIC_ICR_BUSY == 0 {
+            idle = true;
+            break;
+        }
+    }
+    if !idle {
+        return Err(false);
+    }
+    apic.write(
+        APIC_ICR,
+        APIC_DEST_ALLINC | APIC_INT_LEVELTRIG | APIC_DM_INIT,
+    );
+    Ok(SyncArbOutcome::IcrBroadcast)
 }
 
 /// The outcome of `end_local_APIC_setup()` (apic.c:1650-1667) on the

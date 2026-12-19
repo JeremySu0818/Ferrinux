@@ -309,12 +309,14 @@
 > INSTRUMENTED-REFERENCE BOOT (scratch tree copy + FEXPR prints, def-
 > config build, RAN-TO-END — not by static reading), resolving the
 > make_8259A/BUG_ON paradox. Ground truth: SeaBIOS MP table has
-> SIXTEEN mp_INT entries (isa0→gsi2 + identity isa1..isa15, NOT
-> five); io_apic_irqs = ~PIC_IRQS = ~0x4; virq0 arrives ACTIVATED at
+> FIFTEEN mp_INT entries (isa0→gsi2 + identity isa1..isa15, NOT
+> five; the README's “SIXTEEN” was a prose typo, corrected in place); io_apic_irqs = ~PIC_IRQS = ~0x4; virq0 arrives ACTIVATED at
 > vector_configure_legacy (PINNED 0x30, zero matrix ops); the
 > fourteen identity pins each clear_irq_vector-free their legacy
-> vector + take one irq_matrix_reserve (chip_data_update sets
-> hw_irq_cfg.vector = 0xEF MANAGED_IRQ_SHUTDOWN, zero matrix ops);
+> vector + take one irq_matrix_reserve (vector_assign_managed_shutdown
+> sets hw_irq_cfg.vector = 0xEF via apic_update_irq_cfg, zero matrix
+> ops, NO vector_irq slot write — the landing corrected the
+> chip_data_update attribution in this paragraph);
 > init_IO_APIC_traps is a TRUE NO-OP (the !cfg->vector gate is false
 > on every pin — zero make_8259A_irq). Dump-point folds {allocated=1,
 > available=200, reserved=14, systembits=2, amap=0x0001000000000000}
@@ -327,27 +329,40 @@
 > alloc_start). FEXPR also pinned the POST-`..TIMER` failed
 > assign_vector_locked(virq0) → irq_matrix_alloc -EINVAL (empty mask,
 > zero state change) the payload's check_timer post-print legs must
-> reproduce. The payload F7B_MATRIX gate re-anchors from {15/15/186}
-> to these folds WHEN the domain legs land (next dependency-ready
-> unit). Tree-wide `cargo fmt --check` drift verified PRE-EXISTING on
+> reproduce. The payload F7B_MATRIX gate re-anchored from {15/15/186}
+> to these folds WITH the domain-leg landing below. Tree-wide `cargo fmt --check` drift verified PRE-EXISTING on
 > HEAD (800+ hunks in untouched bootparam/e820/tsc/slub/vmalloc/
 > main.rs; prior fmt gates were crate-scoped) — sweep at image-record
 > time, not mid-unit. Tracked (never faked): the
-> ExtINT/virtual-wire fallback LADDER + full mp_irqdomain_* objects
-> (F.7b-live-2), check_irq_resend actuation, update_wall_time/
+> ExtINT/virtual-wire fallback LADDER + the dynamic-era mp_irqdomain
+> objects (alloc_irq_from_domain gsi path, mp_register_gsi, free/
+> remove — the static F.7b-live-2 chain LANDED, see below),
+> check_irq_resend actuation, update_wall_time/
 > update_process_times/profile_tick, __do_softirq body,
 > calc_global_load, spurious pr_emerg legs, IST stacks + 0x00-0x1F
 > halt intermediates, pit_timer_init world. +46 host cells this era
 > (9 irq-core flow + 8 clockevents + 8 x86-hpet + 7 apic f7c_rte + 3
 > x86-time + 3 time-timer + 2 tick + 2 x86-irq + 2 softirq + 2
-> i8259-pending → workspace **727/0**, the last +1 being this
-> session's `modify_irq_mask_unmask_legs` cell). **Next
-> dependency-ready:
-> the F.6c tick era + F.7b-live-2 domain legs** (with live interrupts
-> landed, the timekeeping `update_wall_time` + xtime objects and the
-> ioapic `mp_irqdomain_create`/`setup_IO_APIC_irqs`/
-> `init_IO_APIC_traps`/`setup_ioapic_ids`/`sync_Arb_IDs` objects are
-> the next dependency-ready functional units).** The
+> i8259-pending → workspace 727/0, the last +1 being this
+> session's `modify_irq_mask_unmask_legs` cell). **F.7b-live-2
+> DOMAIN LEGS LANDED 2026-12-19** (see the ledger entry below;
+> workspace **743/0** = +10 apic `f7b_live2_tests` + 5 irq-core
+> flow cells + 1 i8259 unmask cell; image 6193d6dabb32…, matrix
+> **f7b-live2 20/20**; evidence docs/evidence/f7b-live2-20261219/):
+> the REAL `setup_IO_APIC` irq_domain chain now runs LIVE over the
+> live matrix (probe → 15-entry mp_irqs + isa_irq_to_gsi INVALIDation;
+> `io_apic_irqs=~0x4`; `mp_irqdomain_create` dynirq_base 24; the
+> acpi_ioapic-dead `setup_ioapic_ids` + modern_apic-DEAD
+> `sync_Arb_IDs` gates (golden LVR VER 0x14 + AMD family 0xf — the
+> “VER 0x10” reading corrected); 15-pin `setup_IO_APIC_irqs` through
+> the new `apic::vector` legs with the era-2 folds + traploop +
+> vector_irq end-state gates LIVE; the corrected no_irq→XT-PIC→
+> IO-APIC chip timeline (init_ISA_irqs pre-bind, REAL PIC unmask at
+> timer startup); the check_timer-post `x86_vector_activate` pinned
+> pair; `ioapic_initialized=1`; the reserve + CHIP-slice stand-ins
+> RETIRED). **Next dependency-ready: the F.6c tick era** (the
+> timekeeping `update_wall_time` + xtime objects on the now-live
+> tick stream).** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
@@ -7863,3 +7878,57 @@ of size/config, hand-derivation-pinnable):
   flat pfn→address translation; then F.3d (the Memory: line + mb9/
   mb12 consumers re-earned from the object counters) and F.3e (count
   free-path retirement).
+
+### 2026-12-19 — F.7b-live-2 LANDED: the REAL setup_IO_APIC irq_domain legs over the live IrqMatrix
+
+- Era-2 ground truth (instrumented-reference FEXPR boot, docs/
+  evidence/f7b-live2-era2-experiment-20261219/) DROVE the unit; three
+  prior assumptions corrected in-record: FIFTEEN mp_INT entries (the
+  era-2 README "SIXTEEN" prose typo carries a dated correction; raw
+  prints max pin=15 idx=14), `sync_Arb_IDs` is DEAD on this family
+  (golden LVR VER 0x14 AND AMD family 0xf ⇒ modern_apic TRUE both
+  arms, zero ICR traffic — the crate still carries the complete
+  dead-arm body incl. the verified 0x88500 ICR word), and
+  `vector_assign_managed_shutdown` sets ONLY hw_irq_cfg (NO
+  chip_data_update, NO 0xEF slot writes; the 14 VECTOR_SHUTDOWN slots
+  come from the shutdown path, not trapfire writes).
+- LIVE legs (state, gated at boot): full mp_irqs probe bookkeeping
+  (isa_irq_to_gsi + 0→2 INVALIDATE + 10 identity appends + pin→entry
+  bijection); `f7b_init_irq` (16-slot vector_irq prefill +
+  init_ISA_irqs: XT-PIC chip + handle_level_irq bind over all 16
+  descs, fresh desc DISABLED|MASKED, cascade arm gate-REFUSED);
+  `setup_default_timer_irq` REAL PIC unmask (cached_irq_mask 0xfffe +
+  master IMR 0xfe read-back, check_irq_resend -EINVAL leg);
+  `f7b_setup_io_apic` complete (io_apic_irqs=~PIC_IRQS, dynirq_base
+  24, setup_ioapic_ids + setup_ioapic_ids_from_mpc dead-gates, the
+  24-pin setup_IO_APIC_irqs loop over the new apic::vector legs —
+  per-pin pin_2_irq attrs/is_level, vector alloc fold deltas +
+  {allocated=1,available=200,reserved=14} + AMAP bit-48, the
+  mp_irqdomain_alloc bind chain, vector_irq end-state gates 0x30→
+  desc0/0x32→desc2/14×VECTOR_SHUTDOWN, init_IO_APIC_traps proven a
+  TRUE no-op); check_timer-post `x86_vector_activate_pinned` pair
+  (empty-mask -EINVAL zero-change + assign_vector_locked early-return)
+  replacing the F.7c slot-install model; ioapic_initialized after
+  check_timer's out:.
+- RETIREMENTS (no stand-ins survive): f7b_matrix_isa_reserves +
+  f7c_bind_timer_chip deleted; F7C_TIMER_DESC → F7B_DESCS[16];
+  isa_irq moved into MpChipData (the MP domain's chip_data).
+  irq-core era-2 migration: IrqChip callbacks take the DESC;
+  FlowOutOfModel::MaskAckCombined loud gate; handle_level_irq +
+  handle_fasteoi_irq landed; i8259 unmask_irq live.
+- Gates: host workspace 743/0 (727 + 10 apic f7b_live2_tests + 5
+  irq-core flow_tests + 1 i8259 pic_tests — the era-2 cell replays
+  the frozen oracle corpus through the REAL crate functions);
+  touched-crate clippy 0 (cold cache); payload clippy EXACTLY the 8
+  pre-existing sites; fmt-clean touched files. Image 6193d6dabb32c2
+  a37cfa004254398afce9ec845ae4731bb11e914d5ad4b12249 (milestone
+  f7b-live2). BOOT MATRIX 20/20 (docs/evidence/f7b-live2-20261219/
+  matrix-f7b-live2/, attempts.txt pit-flake-only).
+- NEXT (F.6c, dependency-ready, design note docs/design/
+  f6c-timekeeping-tick-notes.md): the timekeeping core over the live
+  tick stream — new crate under rust/kernel/time/, timekeeping_init +
+  tk_setup_internals + __timekeeping_advance accumulation + NTP boot
+  subset + RTC persistent read + the jiffies→tsc-early clock-swap leg
+  at the done_booting select (timekeeping_notify/change_clocksource),
+  tick_periodic's update_wall_time callback seam, then the matrix
+  re-earn.

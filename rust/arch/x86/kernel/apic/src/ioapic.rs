@@ -174,6 +174,16 @@ pub struct MpIoapic {
     /// `mp_config.apicver` — `io_apic_get_version` (io_apic.c:2482-2490:
     /// `VER & 0xff`; the `>= 0x20` test gates `__eoi_ioapic_pin`).
     pub apicver: u8,
+    /// `ip->irqdomain_cfg.type` (io_apic.h `enum ioapic_domain_type`):
+    /// the ACPI `mp_register_ioapic` leg registers with
+    /// `IOAPIC_DOMAIN_LEGACY` (ioapic_domain_cfg, acpi/boot.c);
+    /// `IOAPIC_DOMAIN_INVALID` (`false` here) makes
+    /// `mp_irqdomain_create` a no-op (io_apic.c:2220-2222).
+    pub domain_legacy: bool,
+    /// `ip->irqdomain` non-NULL after `mp_irqdomain_create` succeeded
+    /// (io_apic.c:2245) — the domain-object state the golden family
+    /// carries from setup_IO_APIC onward.
+    pub irqdomain_created: bool,
 }
 
 /// One MP interrupt entry — `struct mpc_config_interrupt` as built by
@@ -288,7 +298,38 @@ pub struct MpTables<const NIO: usize, const NIR: usize> {
     pub ioapic_i8259_pin: i32,
     /// (the `.apic` half — the IOAPIC INDEX, not id).
     pub ioapic_i8259_apic: i32,
+    /// `static unsigned long io_apic_irqs` (io_apic.c:249; set by
+    /// `setup_IO_APIC` :2279, consumes the `IO_APIC_IRQ()` gate,
+    /// io_apic.h:125). Zero before setup — every `IO_APIC_IRQ(irq<16)`
+    /// is false until then, exactly like upstream's static.
+    pub io_apic_irqs: u64,
+    /// `ioapic_dynirq_base` (io_apic.h; raised by
+    /// `mp_irqdomain_create`'s LEGACY/STRICT arm to
+    /// `gsi_cfg->gsi_end + 1`, io_apic.c:2252-2254).
+    pub ioapic_dynirq_base: u32,
+    /// `ioapic_initialized` (io_apic.c:103 — set at the end of
+    /// `setup_IO_APIC` :2294; consumed by `alloc_irq_from_domain`'s
+    /// gsi-reservation leg :895).
+    pub ioapic_initialized: bool,
+    /// `static u32 isa_irq_to_gsi[NR_IRQS_LEGACY]` (acpi/boot.c:104-106
+    /// — identity initialiser; `mp_override_legacy_irq` :399-401
+    /// overrides the bus_irq entry and INVALIDs a colliding identity
+    /// GSI entry; consumed by `acpi_isa_irq_to_gsi` :664 and
+    /// `mp_config_acpi_legacy_irqs` :1138).
+    pub isa_irq_to_gsi: [u32; 16],
+    /// `static int acpi_ioapic` (acpi/boot.c — set by
+    /// `acpi_set_irq_model_ioapic` :756-762, run from the
+    /// `acpi_boot_init` MADT walk :1303 after
+    /// `acpi_parse_madt_ioapic_entries` succeeds). Consumers in this
+    /// era: `native_init_IRQ`'s cascade `request_irq(2, …)` guard
+    /// (irqinit.c:107 — FALSE on the golden ACPI family, so NO
+    /// cascade action is ever registered for desc2) and
+    /// `setup_ioapic_ids_from_mpc`'s early return (io_apic.c:1451).
+    pub acpi_ioapic: bool,
 }
+
+/// `INVALID_ACPI_IRQ` (acpi/boot.c:63 — `~0` sentinel).
+pub const INVALID_ACPI_IRQ: u32 = u32::MAX;
 
 impl<const NIO: usize, const NIR: usize> Default for MpTables<NIO, NIR> {
     fn default() -> Self {
@@ -298,8 +339,15 @@ impl<const NIO: usize, const NIR: usize> Default for MpTables<NIO, NIR> {
 
 impl<const NIO: usize, const NIR: usize> MpTables<NIO, NIR> {
     /// The empty tables: `ioapic_i8259 = { -1, -1 }` is upstream's
-    /// initializer.
+    /// initializer, and `isa_irq_to_gsi[]` the identity table
+    /// (boot.c:104-106).
     pub const fn new() -> Self {
+        let mut isa_irq_to_gsi = [0u32; 16];
+        let mut i = 0;
+        while i < 16 {
+            isa_irq_to_gsi[i] = i as u32;
+            i += 1;
+        }
         Self {
             ioapics: [MpIoapic {
                 id: 0,
@@ -308,6 +356,8 @@ impl<const NIO: usize, const NIR: usize> MpTables<NIO, NIR> {
                 gsi_end: 0,
                 nr_entries: 0,
                 apicver: 0,
+                domain_legacy: false,
+                irqdomain_created: false,
             }; NIO],
             nr_ioapics: 0,
             gsi_top: 0,
@@ -323,6 +373,11 @@ impl<const NIO: usize, const NIR: usize> MpTables<NIO, NIR> {
             isa_bus_not_pci: false,
             ioapic_i8259_pin: -1,
             ioapic_i8259_apic: -1,
+            io_apic_irqs: 0,
+            ioapic_dynirq_base: 0,
+            ioapic_initialized: false,
+            isa_irq_to_gsi,
+            acpi_ioapic: false,
         }
     }
 
@@ -384,6 +439,10 @@ impl<const NIO: usize, const NIR: usize> MpTables<NIO, NIR> {
             gsi_end,
             nr_entries: entries,
             apicver,
+            // boot.c registers every ACPI-probed ioapic with the
+            // LEGACY domain cfg (ioapic_domain_cfg in acpi/boot.c).
+            domain_legacy: true,
+            irqdomain_created: false,
         };
         if gsi_end >= self.gsi_top {
             self.gsi_top = gsi_end + 1; // :2749-2750
@@ -405,6 +464,189 @@ impl<const NIO: usize, const NIR: usize> MpTables<NIO, NIR> {
         self.mp_irqs[self.mp_irq_entries] = irq;
         self.mp_irq_entries += 1;
         Ok(())
+    }
+
+    /// The `isa_irq_to_gsi[]` bookkeeping of `mp_override_legacy_irq`
+    /// (acpi/boot.c:399-401): a GSI that is ALSO an identity legacy
+    /// line gets INVALIDed (otherwise `acpi_isa_irq_to_gsi` would
+    /// find two entries for the same GSI), then the bus_irq entry
+    /// takes the override GSI. The QEMU timer override 0→2 is the
+    /// interesting case: it INVALIDs line 2 — the mechanism that
+    /// makes the cascade `acpi_isa_irq_to_gsi(2)` fail and no ISA-2
+    /// `mp_irqs` entry is ever registered.
+    pub fn mp_override_legacy_irq_map(&mut self, bus_irq: u32, gsi: u32) {
+        if gsi < 16 && self.isa_irq_to_gsi[gsi as usize] == gsi {
+            self.isa_irq_to_gsi[gsi as usize] = INVALID_ACPI_IRQ;
+        }
+        if bus_irq < 16 {
+            self.isa_irq_to_gsi[bus_irq as usize] = gsi;
+        }
+    }
+
+    /// `acpi_isa_irq_to_gsi` (acpi/boot.c:664-673): the ISA line's
+    /// GSI from the (override-maintained) identity table, or `None`
+    /// for `INVALID_ACPI_IRQ`/out-of-range lines.
+    #[must_use]
+    pub fn acpi_isa_irq_to_gsi(&self, isa_irq: u32) -> Option<u32> {
+        if isa_irq < 16 && self.isa_irq_to_gsi[isa_irq as usize] != INVALID_ACPI_IRQ {
+            Some(self.isa_irq_to_gsi[isa_irq as usize])
+        } else {
+            None
+        }
+    }
+
+    /// `mp_find_ioapic` + `mp_find_ioapic_pin` for a GSI inside the
+    /// registered ranges — `(ioapic INDEX, pin)`.
+    #[must_use]
+    pub fn mp_find_ioapic_pin(&self, gsi: u32) -> Option<(usize, u32)> {
+        for i in 0..self.nr_ioapics {
+            let cfg = &self.ioapics[i];
+            if gsi >= cfg.gsi_base && gsi <= cfg.gsi_end {
+                return Some((i, gsi - cfg.gsi_base));
+            }
+        }
+        None
+    }
+
+    /// `mp_config_acpi_legacy_irqs` (acpi/boot.c:1113-1178, run from
+    /// `acpi_parse_madt_ioapic_entries` :1236 AFTER the INT_SRC_OVR
+    /// pass): for each ISA line whose `acpi_isa_irq_to_gsi` resolves,
+    /// register an identity `mp_irqs` entry (`irqflag = 0`
+    /// "Conforming") UNLESS a line or pin is already claimed by an
+    /// override (`pr_debug "ACPI: IRQ%d used by override"` — silent
+    /// at this loglevel, `continue`). The cascade is skipped because
+    /// the 0→2 override INVALIDated line 2. This leg accounts for
+    /// the ten identity entries (isa 1,3,4,6,7,8,12-15) the
+    /// instrumented-reference experiment observed (docs/evidence/
+    /// f7b-live2-era2-experiment-20261219/).
+    pub fn mp_config_acpi_legacy_irqs(&mut self) -> Result<(), IoApicError> {
+        for i in 0..16u32 {
+            let gsi = match self.acpi_isa_irq_to_gsi(i) {
+                Some(g) => g,
+                None => continue, // boot.c:1138 `continue`
+            };
+            let (ioapic_idx, pin) = match self.mp_find_ioapic_pin(gsi) {
+                Some(v) => v,
+                None => continue, // :1143-1145 mp_find_ioapic < 0
+            };
+            let dstapic = self.ioapics[ioapic_idx].id;
+            // :1150-1165: a line ALREADY mapped (by srcbusirq or by
+            // the same dstapic/dstirq pair) is "used by override".
+            let mut used = false;
+            for idx in 0..self.mp_irq_entries {
+                let e = self.mp_irqs[idx];
+                if (e.srcbus == MP_ISA_BUS && e.srcbusirq as u32 == i)
+                    || (e.dstapic == dstapic && e.dstirq as u32 == pin)
+                {
+                    used = true;
+                    break;
+                }
+            }
+            if used {
+                continue;
+            }
+            self.mp_register_irq(MpIrq {
+                srcbus: MP_ISA_BUS,
+                srcbusirq: i as u8,
+                dstapic,
+                dstirq: pin as u8,
+                irqtype: MP_INT,
+                irqflag: 0, // :1169 `irqflag = 0; /* Conforming */`
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The `setup_IO_APIC` :2279 mask arm:
+    /// `io_apic_irqs = nr_legacy_irqs() ? ~PIC_IRQS : ~0UL` with
+    /// `PIC_IRQS = 1UL << PIC_CASCADE_IR` (io_apic.c:2209).
+    pub fn setup_io_apic_irq_mask(&mut self, nr_legacy_irqs: u32) {
+        self.io_apic_irqs = if nr_legacy_irqs != 0 {
+            !(1u64 << PIC_CASCADE_IR)
+        } else {
+            u64::MAX
+        };
+    }
+
+    /// `IO_APIC_IRQ(x)` (io_apic.h:125:
+    /// `((x) >= 16) || ((1<<(x)) & io_apic_irqs)`).
+    #[must_use]
+    pub fn io_apic_irq(&self, irq: u32) -> bool {
+        irq >= 16 || (irq < 64 && (1u64 << irq) & self.io_apic_irqs != 0)
+    }
+
+    /// `mp_irqdomain_create` (io_apic.c:2211-2256) for the ioapic's
+    /// LEGACY cfg: fwnode "IO-APIC" named-id + the `mpc_ioapic_id`
+    /// fwspec are the recorded representation collapse (single
+    /// golden ioapic, the VECTOR parent domain is always present at
+    /// this position — the matrix crate IS the vector domain); the
+    /// observable state is `ip->irqdomain` created + the LEGACY/
+    /// STRICT `ioapic_dynirq_base = max(base, gsi_end + 1)` raise
+    /// (:2252-2254). `Err(IoApicError::DeadRegister)` models the
+    /// -ENODEV/-ENOMEM arms the `BUG_ON(mp_irqdomain_create())` at
+    /// :2282-2283 makes fatal — never reachable on the golden shape.
+    pub fn mp_irqdomain_create(&mut self, ioapic: usize) -> Result<(), IoApicError> {
+        let cfg = &self.ioapics[ioapic];
+        if !cfg.domain_legacy {
+            // cfg->type == IOAPIC_DOMAIN_INVALID → return 0 (:2220).
+            return Ok(());
+        }
+        let gsi_end = cfg.gsi_end;
+        self.ioapics[ioapic].irqdomain_created = true;
+        if gsi_end + 1 > self.ioapic_dynirq_base {
+            self.ioapic_dynirq_base = gsi_end + 1;
+        }
+        Ok(())
+    }
+
+    /// The legacy-branch mapping legs of `pin_2_irq` (:1004-1042) +
+    /// `mp_map_pin_to_irq` (:952-1001) for ONE ioapic pin: the
+    /// `find_irq_entry` scan, the `mp_irqs[idx].dstirq != pin`
+    /// "broken BIOS or MPTABLE parser" check (:1009-1011, pr_err on
+    /// golden — modeled as the `DeadRegister` fatal here because the
+    /// payload can only continue into undefined routing), the
+    /// `srcbus`-not-PCI legacy arm with `virq = srcbusirq`, and the
+    /// cascade `-EINVAL` refusal (:971-978, unreachable on this
+    /// family: the 0→2 override means no ISA-2 entry ever exists).
+    /// `Ok(None)` is the "apic %d pin %d not connected" verbose leg
+    /// (idx < 0). Trigger/polarity come from the entry via the
+    /// existing `irq_is_level`/`irq_active_low` decoders (the
+    /// reserved-flag warnings travel in the flags so the caller can
+    /// keep its explicit-out-of-model leg).
+    pub fn pin_2_irq_legacy(
+        &self,
+        ioapic: usize,
+        pin: u8,
+    ) -> Result<Option<LegacyPinMap>, IoApicError> {
+        let idx = self.find_irq_entry(ioapic, pin, MP_INT);
+        if idx < 0 {
+            return Ok(None);
+        }
+        if self.mp_irqs[idx as usize].dstirq != pin {
+            return Err(IoApicError::DeadRegister);
+        }
+        let e = self.mp_irqs[idx as usize];
+        if e.srcbus != MP_ISA_BUS || !self.isa_bus_not_pci {
+            // NOT the legacy arm (PCI-source entry) — outside this
+            // era's setup_IO_APIC_irqs scope (mp_register_gsi era).
+            return Ok(None);
+        }
+        let virq = u32::from(e.srcbusirq);
+        if virq == PIC_CASCADE_IR {
+            return Err(IoApicError::GsiRangeOverlap); // models -EINVAL
+        }
+        let (is_level, trig_warn) = self.irq_is_level(idx as usize);
+        let (active_low, pol_warn) = self.irq_active_low(idx as usize);
+        let gsi = self.ioapics[ioapic].gsi_base + u32::from(pin); // mp_pin_to_gsi
+        Ok(Some(LegacyPinMap {
+            virq,
+            gsi,
+            idx: idx as usize,
+            is_level,
+            trig_warn,
+            active_low,
+            pol_warn,
+        }))
     }
 
     /// `find_isa_irq_pin` (io_apic.c:635-647): the first `mp_irqs`
@@ -886,4 +1128,30 @@ pub fn io_apic_modify_irq<A: IoApicAccess + ?Sized>(
             io.data_read();
         }
     }
+}
+
+/// `PIC_CASCADE_IR` (include/linux/i8259.h:4 = 2) — the ioapic-side
+/// mirror (io_apic.c uses it for `PIC_IRQS` :2209 and the cascade
+/// refusals in `mp_map_pin_to_irq` :971-978).
+pub const PIC_CASCADE_IR: u32 = 2;
+
+/// The resolved legacy-pin mapping of `setup_IO_APIC_irqs`'
+/// pin → `find_irq_entry` → `pin_2_irq` → `mp_map_pin_to_irq`
+/// legacy branch.
+#[derive(Clone, Copy, Debug)]
+pub struct LegacyPinMap {
+    /// `mp_map_pin_to_irq`'s legacy `irq` = `mp_irqs[idx].srcbusirq`.
+    pub virq: u32,
+    /// `mp_pin_to_gsi(ioapic, pin)`.
+    pub gsi: u32,
+    /// The `find_irq_entry` index into `mp_irqs`.
+    pub idx: usize,
+    /// `irq_is_level(idx)` (io_apic.c:740-760).
+    pub is_level: bool,
+    /// The `MP_IRQTRIG_RESERVED` pr_warn flag (never golden).
+    pub trig_warn: bool,
+    /// `irq_active_low(idx)` (io_apic.c:673-692).
+    pub active_low: bool,
+    /// The `MP_IRQPOL_RESERVED` pr_warn flag (never golden).
+    pub pol_warn: bool,
 }

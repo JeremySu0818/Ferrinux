@@ -31,6 +31,14 @@ Findings (all directly printed; timestamps in the log):
    (`traploop irq=2 ioai=0 cfgvec=-1 chip=XT-PIC`). This SUPERSEDES
    the "5 MP_INT entries" paragraph in
    `docs/design/f7b-live2-ioapic-irqdomain-notes.md`.
+   *Correction 2026-12-19*: "SIXTEEN" above is a prose typo — the
+   table holds FIFTEEN mp_INT entries (idx 0..14, as this very
+   paragraph's enumeration lists: 1 override + 10 + 4 = 15, and the
+   raw `sioai` scan tops out at `pin=15 idx=14`). The five-MADT-
+   override + ten-identity `mp_config_acpi_legacy_irqs` derivation
+   (boot.c:1113-1178) also yields 15; the payload probe gate and the
+   `golden_probe_builds_the_fifteen_entry_mp_irqs` crate cell pin
+   the count at 15.
 2. **era-1 verified**: `lapic_assign_system_vectors` leaves
    `total=15 cpu0 alloc=15 avail=186 gresv=0 sysbits=2
    amap=0xfffb000000000000` — exactly the F.7b boot-replay era-1
