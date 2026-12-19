@@ -103,6 +103,7 @@ dependencies = [
  "memblock",
  "pci",
  "percpu",
+ "pnp",
  "printk",
  "resource",
  "shrinker",

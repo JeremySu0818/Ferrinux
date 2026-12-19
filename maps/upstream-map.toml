@@ -541,6 +541,22 @@ rust = ["rust/arch/x86/kernel/irq/src/lib.rs", "rust/arch/x86/kernel/kernel-x86-
 status = "implemented (F.7c LIVE: real hardware vectors land on the payload's packed stubs and run the real dispatch — desc-0 timer chain + EOI; NoHandler prints the byte-exact pr_emerg_ratelimited text (loud, cannot pass a diff); spurious delivery = explicit sentinel (the full pr_emerg ISR-recovery legs are tracked); the per-vector IST/irqentry state machines are the recorded later-era legs)"
 evidence = ["rust/arch/x86/kernel/irq/tests/entry_tests.rs (2 cells: entry dispatch legs (vector_irq lookup, handler ordering, NoHandler) + irq_enter/irq_exit pairing)", "docs/evidence/f7c-live-20261219/"]
 
+[[unit]]
+id = "crate-acpi-scan"
+upstream = ["drivers/acpi/scan.c:1388 (acpi_device_hid), :1459-1500 (device->pnp.ids: _HID then _CID, acpi_get_object_info), :1554-1596 (acpi_device_add BUS-ID \"<hid>:%02x\" per-HID ida), :2308-2340 (acpi_scan_system_dev_list exact-match PNP0C01/PNP0C02), :2702-2759 (acpi_scan_claim_resources: Skipped [io ]<0x100 / Reserved Could-not-reserve [mem ]), :2764-2781 (acpi_reserve_motherboard_resources fs_initcall)", "drivers/acpi/acpi_pnp.c:104-341 (acpi_pnp_device_ids 251-id table + matching_id + acpi_pnp_match)", "drivers/acpi/resource.c:720-800 (acpi_dev_irq_override override_table + generic x86 gate, acpi_dev_get_irqresource override chain + ACPI: IRQ pr_warn), :23 (valid_IRQ)", "drivers/acpi/bus.c:87-95 (acpi_bus_get_status: _STA default 0xF, Method evaluation)", "drivers/acpi/acpica/exutils.c:289 (acpi_ex_eisa_id_to_string)", "drivers/acpi/acpica/amlcode.h + exmisc.c:156-175 + exlogopus.c (LOr/LAnd/LGreater/LLess, ShiftLeft/ShiftRight >=64-count-zero)", "drivers/acpi/acpica/dsfield.c + exfield.c (SystemMemory OperationRegion/NamedField access)", "include/linux/acpi.h (acpi_walk_namespace / acpi_get_devices namespace preorder DFS order)"]
+symbols = ["acpi_bus_scan DFS (namespace_device_dfs)", "struct acpi_device scan slice (devices::AcpiDevice)", "acpi_bus_get_status (devices::bus_get_status, Method _STA via exec)", "acpi_set_pnp_ids (devices::device_ids)", "acpi_ex_eisa_id_to_string (devices::eisa_id_to_string)", "matching_id/acpi_pnp_match (pnpids::matching_id/acpi_is_pnp_device)", "acpi_dev_get_irqresource chain (resources::walk_pnp_crs + IrqOverridePolicy + IrqWarn)", "RegionOps::sys_mem_read (SystemMemory fields)", "acpi_scan_claim_resources (payload mb42f leg 1 over the scan set)"]
+rust = ["rust/drivers/acpi/acpi-parse/src/devices.rs", "rust/drivers/acpi/acpi-parse/src/pnpids.rs", "rust/drivers/acpi/acpi-parse/src/resources.rs (walk_pnp_crs section)", "rust/drivers/acpi/acpi-parse/src/exec.rs (sys_mem regions + 6 operators)", "rust/drivers/acpi/acpi-parse/src/aml.rs (scope re-entry node identity)"]
+status = "implemented (F.10a: scan objects + Method _STA evaluation + BUS-ID assignment + ids + pnp id-table + pnp-consumer CRS walk + override chain; ACPICA scope re-entry keeps one node (fixture namespace 279->267, pinned in tests/parse.rs))"
+evidence = ["rust/drivers/acpi/acpi-parse/tests/devices_scan.rs (5 cells: 35-row census all four fixture sizes, DFS order, Method _STA incl. VEND=0 negative leg, EISA decode, no duplicate visits)", "docs/design/source-tree-alignment.md (crate layout)"]
+
+[[unit]]
+id = "crate-pnp"
+upstream = ["drivers/pnp/core.c:131-158 (pnp_alloc_dev, dev_set_name \"%02x:%02x\"), :190 (pnp_add_device), pnp_register_protocol numbering", "drivers/pnp/pnpacpi/core.c:29-43 (ispnpidacpi), :199-208 (pnpacpi_get_id), :210-293 (pnpacpi_add_device gate order 1-12), :297-312 (pnpacpi_init found %d)", "include/linux/pnp.h:302-306 (PNP_READ/WRITE/DISABLE/CONFIGURABLE/REMOVABLE)"]
+symbols = ["pnpacpi_add_devices", "PnpDev", "PnpBus", "ispnpidacpi", "PNP_* capabilities", "PNPACPI_PROTOCOL_NUMBER"]
+rust = ["rust/drivers/pnp/src/lib.rs"]
+status = "implemented (F.10a: the pnpacpi add pass over the scan set with the in-walk override-warning sink; found-count = successful adds; no pnp-driver match/probe legs yet (level-6 consumes the registry objects directly — the pnp_bus_type match model lands with the serial pnp driver re-earn))"
+evidence = ["rust/drivers/pnp/tests/pnpacpi_cells.rs (2 cells: golden #19 found-4 per-device state + single IRQ-4 warning; ispnpiacpi forms)", "docs/evidence/f10a-pnpacpi-20261219/"]
+
 [[path_move]]
 date = "2026-12-18b"
 old = "arch/ (whole tree)"

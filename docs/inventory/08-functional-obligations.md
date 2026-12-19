@@ -941,6 +941,31 @@ initialization; sequencing does not follow golden line order.
 - **F.10 — ACPI subsystem core** (rust/drivers/acpi): namespace
   objects over the existing acpi-parse crate, tables lifecycle,
   events/SCI, processor; pnpacpi/glue/button lines re-earned.
+  - **F.10a — scan device objects + pnpacpi objects (golden #19) —
+    LANDED 2026-12-19** (crate `62195fd` + payload half this commit):
+    acpi-parse devices.rs (namespace DFS = acpi_walk_namespace order,
+    Method `_STA` evaluated through the interpreter — LNKA-H
+    IQST/conf1 + HPET VEND/PRD_/SystemMemory, ids,
+    acpi_ex_eisa_id_to_string, per-HID BUS-ID ida), pnpids.rs
+    (251-id acpi_pnp table + matching_id), resources.rs
+    walk_pnp_crs (pnpacpi rsparser consumer + the
+    acpi_dev_get_irqresource override chain behind an
+    `IrqOverridePolicy` the payload backs with the LIVE mp_irqs/
+    io-apic/INT_SRC_OVR/Zen model), exec.rs SystemMemory regions +
+    LAnd/LOr/LGreater/LLess + ShiftLeft/ShiftRight, aml.rs ACPICA
+    node identity (scope re-entry 279→267, pinned). New
+    `drivers/pnp` crate: PnpDev/PnpBus + ispnpiacpi +
+    pnpacpi_add_devices (gate order 1-12, in-walk warning sink).
+    Payload: golden #19 (L259-L262) re-earned — leg 1 claims from
+    the scan-set objects (bid from acpi_device_add), leg 2 from
+    pnpacpi_add_devices; the registry persists for the level-6
+    serial8250 pnp probe (its ad-hoc replay DELETED, as were the
+    mb42f ids/_STA/CRS-walker/matching_id/ispnpidacpi/irq_leg
+    helpers ≈620 lines). 7 host cells pin the census + golden #19
+    differentially. STILL OPEN in F.10: pnp *driver* match/probe
+    objects (the 8250 pnp driver re-earn, F.11), button/input pair
+    (#20, F.10b), tables lifecycle/events/SCI/processor, acpi
+    glue.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.

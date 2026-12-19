@@ -521,9 +521,24 @@
 > zeropage framebuffer ⇒ firmware-default sentinel), endstate gates
 > incl. FRESH PCI_COMMAND re-read; the old mb40f ad-hoc window
 > DELETED. Matrix **f9c3 20/20** image be434b43…; evidence
-> docs/evidence/f9c3-vgaarb-20261219/. NEXT: **F.10 — ACPI
-> subsystem core** (namespace objects over acpi-parse, tables
-> lifecycle, events/SCI, processor; pnpacpi/glue/button re-earned)
+> docs/evidence/f9c3-vgaarb-20261219/. **F.10a — scan device
+> objects + pnpacpi (golden #19) — LANDED 2026-12-19** (crate
+> 62195fd + payload half, this commit): acpi-parse devices.rs
+> (namespace DFS, Method _STA via the interpreter incl. HPET
+> SystemMemory VEND/PRD_), pnpids 251-id table, walk_pnp_crs +
+> IrqOverridePolicy (payload backs it with the LIVE mp/ioapic/
+> INT_SRC_OVR/Zen model), exec SystemMemory + 6 operators, aml
+> scope-node identity (279→267 pinned); new drivers/pnp crate
+> (PnpDev/PnpBus/pnpacpi_add_devices, in-walk IRQ-warn sink);
+> payload golden #19 (L259-L262) re-earned from the machine — leg1
+> claims from scan objects, leg2 from pnpacpi_add_devices, pnp
+> registry PERSISTS for the level-6 serial probe (its ad-hoc replay
+> + ≈620 lines of mb42f helpers DELETED). 7 host cells (35-row
+> census, found-4 + IRQ-4 warn, VEND=0 negative leg). Matrix
+> **f10a 20/20** image 5a212600…; evidence
+> docs/evidence/f10a-pnpacpi-20261219/. NEXT: **F.10b —
+> button/input pair (#20 golden L300-L301) + deeper ACPI lifecycle
+> (events, tables), pnp driver match with the F.11 serial re-earn**
 > per inventory 08.** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see

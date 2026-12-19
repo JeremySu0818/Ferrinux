@@ -95,6 +95,10 @@ list = { path = "../../../../lib/list" }
 # psargs/psloop/rsxface/resource.c mirror; rust/acpi-parse) — the
 # golden L176-L195 window's functional producer.
 acpi-parse = { path = "../../../../drivers/acpi/acpi-parse" }
+# F.10a: the PnP core objects + the pnpacpi protocol driver
+# (drivers/pnp/{core.c,pnpacpi/core.c} mirror; rust/drivers/pnp) —
+# the golden #19 "pnp: PnP ACPI" window's functional producer.
+pnp = { path = "../../../../drivers/pnp" }
 # F.9a: the resource tree core (kernel/resource.c mirror;
 # rust/kernel/resource) — ioport_resource/iomem_resource roots +
 # the request/insert/release machine the PCI legs consume.
