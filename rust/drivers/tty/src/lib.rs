@@ -28,6 +28,12 @@
 //! - `serial8250_pnp`: the full `pnp_dev_table` (8250_pnp.c:28+,
 //!   151 entries with `driver_data` flags) and `serial_pnp_probe`
 //!   (:434-490).
+//! - `vt` + `vgacon` (F.VT): the `con_init` CON_INITCALL slice
+//!   (drivers/tty/vt/vt.c:3849-3915 + the vc init/csi_J/redraw
+//!   legs) and drivers/video/console/vgacon.c: the startup probe/
+//!   palette legs, the cursor CR ledgers, switch/save_screen/
+//!   set_origin/set_palette — upstream dir mapping recorded in
+//!   maps/upstream-map.toml (design docs/design/fvt-vt-console.md).
 //!
 //! The golden pair is emitted as `SerialEvent`s drained and
 //! rendered by the payload at the level-6 slot:
@@ -62,6 +68,8 @@ pub mod serial8250_pnp;
 pub mod serial8250_port;
 pub mod serial_core;
 pub mod tty_io;
+pub mod vgacon;
+pub mod vt;
 
 /// Crate-level errors: every one is an EXPLICIT out-of-model or
 /// capacity condition (functional-first: never a fake success).

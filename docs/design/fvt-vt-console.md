@@ -89,7 +89,7 @@ the `mod_timer(&console_timer, ...)` leg (:3882-3885) is DEAD
   vga_hardscroll_user_enable` (module default TRUE per
   :110-118 — verify at implement time), font height =
   screen_info.orig_video_points (LIVE), scan_lines = font*lines,
-  xres = cols*9 (VGA_FONTWIDTH), yres = scan_lines.
+  xres = cols*VGA_FONTWIDTH (8 — vgacon.c:63), yres = scan_lines.
 - return "VGA+".
 
 ### 4.2 con_init (vt.c:3849-3913) — the golden slice
@@ -115,13 +115,18 @@ the `mod_timer(&console_timer, ...)` leg (:3882-3885) is DEAD
   + vc_init(vc, 0 || !con_save_screen → do_clear=FALSE because
   vga_con HAS con_save_screen).
 - fg_console=0; master_display_fg = vc (:3897-3898).
-- set_origin(vc) (:901-913 → vgacon_set_origin: CR 0x0C/0x0D read,
-  origin = (lo|hi<<8)<<1 clamp ≤ vram_size-size_row; vgacon_
-  update_origin/visible_origin (:120-175 model arithmetic); the
-  CRtc write via vgacon_set_mem_top (:0x0C/0x0D out).
-- save_screen(vc) (:915-955; do_clear path) →
-  vgacon_save_screen (:478-489: REAL scr_readw copy from 0xB8000
-  into the shadow when vc_size_row*rows ≤ vga_vram_size).
+- set_origin(vc) (:901-913 → vgacon_set_origin :1105-1113: NO CR
+  reads in v7.3.9 — origin = visible_origin = vga_vram_base, then
+  vga_set_mem_top write_vga(12,0); vga_rolled_over = 0; returns
+  TRUE. vc layer then: visible_origin=origin,
+  scr_end=origin+screenbuf_size, vc_pos=origin+size_row·y+2x).
+  NOTE: inside vc_init the vc is NOT yet visible (master_
+  display_fg assigned only after the loop) → the con_set_origin
+  leg is skipped there and origin = the SHADOW; the first DEVICE
+  leg is the explicit set_origin below.
+- save_screen(vc) (:915-921) → vgacon_save_screen (:1116-1135:
+  FIRST-call hack state.x/y = LIVE si->orig_x/orig_y; REAL
+  scr_memcpyw shadow ← VRAM min(screenbuf_size, vga_vram_size)).
 - gotoxy(vc, vc->state.x, vc->state.y) (:1430-1457): STATE-ONLY —
   clamps + vc_pos recompute; NO device leg (R-2).
 - csi_J(vc, CSI_J_CURSOR_TO_END) (:1537-1575): uni-scrollback
@@ -314,7 +319,7 @@ is STATE-ONLY (clamps + recomputes vc_pos; NO device leg).
 `set_cursor` (vt.c:887-899) gate chain: con_is_fg && !blanked &&
 mode != KD_GRAPHICS && vc_deccm (= global_cursor_default, set by
 vgacon_init :408-410 from LIVE `vga_si->flags &
-VIDEO_FLAGS_NOCURSOR` (screen_info flags @+0x14;
+VIDEO_FLAGS_NOCURSOR` (screen_info flags @+0x08 — u8;
 VIDEO_FLAGS_NOCURSOR = 1<<0, screen_info.h:71) — QEMU family → 1);
 `add_softcursor` (:843+) is VRAM-inert without CUR_SW.
 CUR_UNDERLINE (cur_default, reset_terminal :2301) with
@@ -330,8 +335,8 @@ vc_screenbuf, min(vc_screenbuf_size, vga_vram_size))` — REAL 2000×
 u16 VRAM WRITES restoring the boot content that save_screen
 copied out (see ledger below — this lands AFTER csi_J cleared
 VRAM, so the golden visible screen ends as the BOOT content);
-the doresize check: x=cols*9, y=rows*cell_height vs startup's
-vgacon_xres=orig_video_cols*9 / vgacon_yres=vga_scan_lines —
+the doresize check: x=cols*8, y=rows*cell_height vs startup's
+vgacon_xres=orig_video_cols*8 / vgacon_yres=vga_scan_lines —
 LIVE-EQUAL on the pinned SeaBIOS family → vgacon_doresize NOT
 executed (recorded; doresize stays runtime-unmodeled). Returns
 FALSE → redraw_screen SKIPS its do_update_region leg
