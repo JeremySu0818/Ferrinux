@@ -9230,12 +9230,14 @@ static mut MB36F_USE_E820: bool = true;
 ///   sentinel B-36-1).
 /// * L178 `ACPI: Interpreter enabled` — bus.c::acpi_bus_init (only
 ///   reached when every load above succeeded).
-/// * L179 `ACPI: PM: (supports ...)` — sleep.c::acpi_sleep_init's
-///   supported string: S0 always; S1-S3 (acpi_sleep_suspend_setup's
-///   loop), S4 (hibernate leg), S5 each iff
-///   acpi_get_sleep_type_data succeeds — hwxface.c:335: the ROOT
-///   `_Sx_` NAME is a Package with count >= 1 whose first two
-///   elements are Integers (count 0 fails AE_AML_PACKAGE_LIMIT).
+/// * L179 `ACPI: PM: (supports ...)` — printed by the F.13c
+///   `f13c_acpi_sleep_init` cell (bus.c:1429, right after the
+///   L178 print): `sleep_states[]` (sleep.c:94) filled by the
+///   suspend/hibernate/S5 legs over the LIVE namespace's `_Sx_`
+///   packages through `acpi_get_sleep_type_data` (hwxface.c:335:
+///   NOT_FOUND optional; count 0 ⇒ AE_AML_PACKAGE_LIMIT; element
+///   type gate on [0..2]) — the string renders from the LIVE
+///   array, the old mb36f synthesis retired (F.13c LANDED).
 /// * L180 `ACPI: Using IOAPIC for interrupt routing` — bus.c::
 ///   acpi_bus_init_irq on the MADT-derived acpi_irq_model: IOAPIC iff
 ///   the MADT entry walk finds an IOAPIC entry (boot.c::
@@ -9770,48 +9772,20 @@ fn mb36f_acpi_window(zp: usize) {
         co.bytes(b"ACPI: Interpreter enabled");
     });
 
-    // ---- L179 (sleep.c sleep_states -> the supported string; S1-S3
-    // via acpi_sleep_suspend_setup's loop, S4 the hibernate leg, S5
-    // the power-off leg — all one acpi_get_sleep_type_data test).
+    // ---- L179 (bus.c:1429 `acpi_sleep_init()` right after the
+    // :1426 print above): F.13c — the REAL sleep-init cell (the
+    // F.13 section): dmi check, sleep_states legs over the LIVE
+    // namespace's `\_Sx_` packages (hwxface.rs), the three S5
+    // sys-off registry entries, the ops/syscore/notifier installs,
+    // this print rendered from the LIVE `sleep_states[]`, and the
+    // §5 endstate gates. (Retires the mb36f synthetic
+    // supported-string; the window position is C's call order.)
     let dsdt_rev = dsdt[8];
-    let mut sleep_ok = [false; 6];
-    sleep_ok[0] = true; // sleep.c: sleep_states[ACPI_STATE_S0] = 1
-    const SX: [&str; 5] = ["_S1_", "_S2_", "_S3_", "_S4_", "_S5_"];
-    for (i, name) in SX.iter().enumerate() {
-        if let Some(e) = ns.find(name) {
-            if e.kind != Kind::Pkg {
-                continue; // AE_TYPE (not a Package object)
-            }
-            if let Some(pkg) = e.pkg() {
-                let n = pkg.len();
-                if n == 0 {
-                    continue; // AE_AML_PACKAGE_LIMIT
-                }
-                let mut ok = true;
-                for (k, el) in pkg.elements(dsdt_rev).enumerate() {
-                    if k >= 2 {
-                        break; // hwxface validates elements [0..2] only
-                    }
-                    if !matches!(el, Ok(aml::Elem::Int(_))) {
-                        ok = false; // AE_AML_OPERAND_TYPE
-                        break;
-                    }
-                }
-                sleep_ok[i + 1] = ok;
-            }
-        }
-    }
-    record(|co| {
-        co.bytes(b"ACPI: PM: (supports");
-        for (i, ok) in sleep_ok.iter().enumerate() {
-            if *ok {
-                co.byte(b' ');
-                co.byte(b'S');
-                co.byte(b'0' + i as u8);
-            }
-        }
-        co.bytes(b")");
-    });
+    // SAFETY: the single boot thread — the F13C_* statics and the
+    // FACS capture are exclusively this cell's here; `ns` borrows
+    // the identity-mapped firmware AML (the window's `'static`
+    // note); dsdt_rev is the DSDT's own revision byte.
+    unsafe { f13c_acpi_sleep_init(&*ns, dsdt_rev) };
 
     // ---- L180 (acpi_irq_model from the MADT walk; IOAPIC iff an
     // IOAPIC entry registered — boot.c::acpi_parse_ioapic).
@@ -17668,6 +17642,74 @@ static mut F13_SCI_ACTION: irq_core::IrqAction = irq_core::IrqAction {
     next: None,
 };
 
+/// F.13c: a `kernel/reboot.c` `struct sys_off_handler` registry
+/// entry (mode, priority, handler identity) as inserted by
+/// `register_sys_off_handler`. C keeps the list priority-sorted;
+/// all three FIRMWARE entries share `SYS_OFF_PRIO_FIRMWARE`, so
+/// the registration order IS the `do_sys_off_handlers` walk order.
+#[derive(Clone, Copy)]
+struct SysOffEntry {
+    name: &'static str,
+    mode: u8,
+    prio: u32,
+}
+
+/// `enum sys_off_mode` members (include/linux/reboot.h:94-114)
+/// used by the sleep-init S5 legs, and `SYS_OFF_PRIO_FIRMWARE`
+/// (reboot.h:90).
+const SYS_OFF_MODE_POWER_OFF_PREPARE: u8 = 0;
+const SYS_OFF_MODE_POWER_OFF: u8 = 1;
+const SYS_OFF_MODE_RESTART_PREPARE: u8 = 2;
+const SYS_OFF_PRIO_FIRMWARE: u32 = 224;
+
+/// sleep.c state (F.13c). `sleep_states[ACPI_S_STATE_COUNT]`
+/// (sleep.c:94) — the LIVE array the L179 supported-string loop
+/// (sleep.c:1136-1144) renders from; filled ONLY by the
+/// `f13c_acpi_sleep_init` legs.
+static mut F13C_SLEEP_STATES: [u8; acpi_acpica::hwxface::ACPI_S_STATE_COUNT] =
+    [0; acpi_acpica::hwxface::ACPI_S_STATE_COUNT];
+/// The SLP_TYPa/b captures per supported state (`acpi_get_sleep_
+/// type_data`'s return values; the fixture pins S3=(1,1) S4=(2,2)
+/// S5=(0,0) — probe capture + all four fixture DSDTs, host cell
+/// `sleep_type_validity_table_live_fixtures`). Consumers: the
+/// sleep-ENTRY runtime (later PM era) — honest absence this era.
+static mut F13C_SLEEP_TYPES: [(u8, u8); acpi_acpica::hwxface::ACPI_S_STATE_COUNT] =
+    [(0, 0); acpi_acpica::hwxface::ACPI_S_STATE_COUNT];
+/// `acpi_no_s5` (sleep.c:86-94): the S5-unsupported leg.
+static mut F13C_NO_S5: bool = false;
+/// `acpi_nvs_nosave_s3()` (sleep.c's dmi_check calling
+/// kernel/power/hibernate.c's setter on `dmi_get_bios_year() >=
+/// 2012`): state mirror; the NVS-save consumer is the hibernate
+/// runtime.
+static mut F13C_NVS_NOSAVE_S3: bool = false;
+/// `suspend_set_ops(&acpi_suspend_ops)` (sleep.c:875-877, the
+/// current ops — `old_suspend_ordering` false), `s2idle_set_ops(
+/// &acpi_s2idle_ops)` (acpi_s2idle_setup) and `hibernation_set_ops(
+/// &acpi_hibernation_ops)` (sleep.c:1056-1057): the PM-core ops
+/// installs; the ops RUNTIMES are the suspend/hibernate era.
+static mut F13C_SUSPEND_OPS: bool = false;
+static mut F13C_S2IDLE_OPS: bool = false;
+static mut F13C_HIBERNATE_OPS: bool = false;
+/// `register_syscore(&acpi_sleep_syscore_ops)` (sleep.c:797-802)
+/// and `register_reboot_notifier(&tts_notifier)` (sleep.c:1149):
+/// the syscore-ops / reboot-notifier list entries (their runtimes
+/// are the suspend/shutdown eras).
+static mut F13C_SYSCORE: bool = false;
+static mut F13C_TTS_NOTIFIER: bool = false;
+/// `s4_hardware_signature` (sleep.c:934): the FACS word captured
+/// through the `acpi_check_s4_hw_signature = -1` leg (sleep.c:1058
+/// — nonzero default, so the leg runs); the `> 0`
+/// `swsusp_hardware_signature` leg NEVER runs (config default).
+/// Consumer: the S4-resume signature-mismatch warning.
+static mut F13C_S4_HW_SIG: u32 = 0;
+/// The sys-off registry (see `SysOffEntry`).
+static mut F13C_SYS_OFF: [SysOffEntry; 4] = [SysOffEntry {
+    name: "",
+    mode: 0,
+    prio: 0,
+}; 4];
+static mut F13C_SYS_OFF_N: usize = 0;
+
 /// The F.13 out-of-model sentinel (every leg has a pinned golden
 /// outcome; any divergence halts loudly, never a masked success).
 fn panic_model_f13_acpi_events(what: &'static [u8], detail: u64) -> ! {
@@ -17678,6 +17720,212 @@ fn panic_model_f13_acpi_events(what: &'static [u8], detail: u64) -> ! {
         co.hashlx(detail);
     });
     halt_forever()
+}
+
+/// F.13c: `acpi_sleep_init` (sleep.c:1103-1150, CONFIG_ACPI_SLEEP/
+/// SUSPEND/HIBERNATION all =y in the pinned defconfig family),
+/// called at the bus.c:1426→:1429 position (right after the L178
+/// `Interpreter enabled` print) and printing L179 `ACPI: PM:
+/// (supports …)` from the REAL `F13C_SLEEP_STATES` — retiring the
+/// mb36f synthetic producer. Every leg mirrors the pinned source;
+/// the §5 endstate gates fail loud on any fixture divergence.
+unsafe fn f13c_acpi_sleep_init(ns: &acpi_parse::aml::Namespace<'static>, dsdt_rev: u8) {
+    // `acpi_sleep_dmi_check` (sleep.c:1088-1096):
+    // `dmi_get_bios_year() >= 2012 → acpi_nvs_nosave_s3()`; then
+    // `dmi_check_system(acpisleep_dmi_table)` — the fixture's
+    // SeaBIOS/QEMU identity (the mb35 DMI census) matches NONE of
+    // the table's entries (old-suspend-ordering laptops, the
+    // Quark reduced-hw board, the S4-signature quirks), so
+    // `old_suspend_ordering` (sleep.c:149) stays false and the
+    // `*_ops_old` selects NEVER run.
+    if dmi_bios_year() >= 2012 {
+        F13C_NVS_NOSAVE_S3 = true;
+    }
+
+    // sleep.c:1110: `sleep_states[ACPI_STATE_S0] = 1`.
+    F13C_SLEEP_STATES[0] = 1;
+
+    // `acpi_sleep_syscore_init()` (sleep.c:797-802):
+    // register_syscore(&acpi_sleep_syscore_ops) — the syscore_ops
+    // list entry (suspend_late/resume/shutdown legs = PM runtime).
+    F13C_SYSCORE = true;
+
+    // `acpi_sleep_suspend_setup` (sleep.c:864-880, CONFIG_SUSPEND):
+    // the S1..S3 `acpi_sleep_state_supported` loop, then
+    // suspend_set_ops iff any state (current ops —
+    // `old_suspend_ordering` false), then acpi_s2idle_setup.
+    let mut suspend_ops_needed = false;
+    for state in 1..=3u8 {
+        if f13c_sleep_state_supported(state, ns, dsdt_rev) {
+            F13C_SLEEP_STATES[state as usize] = 1;
+            suspend_ops_needed = true;
+        }
+    }
+    if suspend_ops_needed {
+        F13C_SUSPEND_OPS = true;
+    }
+    // `acpi_s2idle_setup()` (sleep.c:~850): s2idle_set_ops(
+    // &acpi_s2idle_ops) — unconditional inside this CONFIG block.
+    F13C_S2IDLE_OPS = true;
+
+    // `acpi_sleep_hibernate_setup` (sleep.c:1051-1082,
+    // CONFIG_HIBERNATION): the `_S4` leg.
+    if f13c_sleep_state_supported(4, ns, dsdt_rev) {
+        F13C_HIBERNATE_OPS = true; // hibernation_set_ops (current ops)
+        F13C_SLEEP_STATES[4] = 1;
+        // `acpi_check_s4_hw_signature` = -1 (sleep.c:932): the
+        // `if (!acpi_check_s4_hw_signature) return;` guard does
+        // NOT fire; `acpi_get_table(ACPI_SIG_FACS, 1, &facs)`
+        // finds the phase-2-initialised FACS (the F.13b capture —
+        // the same table object C's table-state lookup returns):
+        // `s4_hardware_signature = facs->hardware_signature`
+        // (FACS+8, actbl.h:165; CAP[0] IS that word).
+        F13C_S4_HW_SIG = F13_FACS_CAP[0];
+        // The `> 0` swsusp_hardware_signature leg: never (the
+        // config default is -1).
+    }
+
+    // The S5 leg (sleep.c:1113-1134): the three firmware sys-off
+    // registrations ("Windows uses S5 for reboot, so some BIOSes
+    // depend on it to perform proper reboot" — the third), else
+    // `acpi_no_s5 = true`.
+    if f13c_sleep_state_supported(5, ns, dsdt_rev) {
+        F13C_SLEEP_STATES[5] = 1;
+        f13c_register_sys_off(SYS_OFF_MODE_POWER_OFF_PREPARE, "acpi_power_off_prepare");
+        f13c_register_sys_off(SYS_OFF_MODE_POWER_OFF, "acpi_power_off");
+        f13c_register_sys_off(SYS_OFF_MODE_RESTART_PREPARE, "acpi_power_off_prepare");
+    } else {
+        F13C_NO_S5 = true;
+    }
+
+    // `pr_info("(supports%s)\n", supported)` (sleep.c:1136-1144):
+    // the supported string is the `sleep_states[]` loop VERBATIM
+    // — rendered from the LIVE array, not a synthesized table.
+    let states = &*core::ptr::addr_of!(F13C_SLEEP_STATES);
+    record(|co| {
+        co.bytes(b"ACPI: PM: (supports");
+        for (i, &ok) in states.iter().enumerate() {
+            if ok != 0 {
+                co.byte(b' ');
+                co.byte(b'S');
+                co.byte(b'0' + i as u8);
+            }
+        }
+        co.bytes(b")");
+    });
+
+    // `register_reboot_notifier(&tts_notifier)` (sleep.c:1145-1149):
+    // the reboot-notifier entry (its _TTS runtime is the shutdown
+    // era).
+    F13C_TTS_NOTIFIER = true;
+
+    // ---- §5 endstate gates (LIVE firmware contract, fail loud):
+    // sleep_states == {S0,S3,S4,S5} exactly (the SeaBIOS fixture
+    // family; any other valid-state set means a different golden
+    // `(supports …)` line — out of model, never silently new).
+    let mut bits = 0u64;
+    for (i, &ok) in states.iter().enumerate() {
+        if ok != 0 {
+            bits |= 1 << i;
+        }
+    }
+    if bits != (1 | 1 << 3 | 1 << 4 | 1 << 5) || F13C_NO_S5 {
+        panic_model_f13_acpi_events(b"sleep-states", bits | ((F13C_NO_S5 as u64) << 32));
+    }
+    // The sys-off registry: EXACTLY the three firmware entries, in
+    // C's registration order (sleep.c:1117-1132).
+    if F13C_SYS_OFF_N != 3 {
+        panic_model_f13_acpi_events(b"sys-off-count", F13C_SYS_OFF_N as u64);
+    }
+    const WANT: [(&[u8], u8); 3] = [
+        (b"acpi_power_off_prepare", SYS_OFF_MODE_POWER_OFF_PREPARE),
+        (b"acpi_power_off", SYS_OFF_MODE_POWER_OFF),
+        (b"acpi_power_off_prepare", SYS_OFF_MODE_RESTART_PREPARE),
+    ];
+    let reg = &*core::ptr::addr_of!(F13C_SYS_OFF);
+    for (i, (name, mode)) in WANT.iter().enumerate() {
+        let e = &reg[i];
+        if e.mode != *mode || e.prio != SYS_OFF_PRIO_FIRMWARE || e.name.as_bytes() != *name {
+            panic_model_f13_acpi_events(
+                b"sys-off-entry",
+                i as u64 | ((e.mode as u64) << 8) | ((e.prio as u64) << 16),
+            );
+        }
+    }
+    // The ops/syscore/notifier legs all landed.
+    if !(F13C_SUSPEND_OPS
+        && F13C_S2IDLE_OPS
+        && F13C_HIBERNATE_OPS
+        && F13C_SYSCORE
+        && F13C_TTS_NOTIFIER)
+    {
+        panic_model_f13_acpi_events(b"sleep-ops", 0);
+    }
+    // The fixture-pinned SLP_TYP table (derivation: host cell
+    // `sleep_type_validity_table_live_fixtures`).
+    let types = &*core::ptr::addr_of!(F13C_SLEEP_TYPES);
+    if types[3] != (1, 1) || types[4] != (2, 2) || types[5] != (0, 0) {
+        panic_model_f13_acpi_events(
+            b"sleep-types",
+            (types[3].0 as u64) << 40
+                | (types[3].1 as u64) << 32
+                | (types[4].0 as u64) << 24
+                | (types[4].1 as u64) << 16
+                | (types[5].0 as u64) << 8
+                | types[5].1 as u64,
+        );
+    }
+    // s4-capture integrity: the mirrored word equals the LIVE FACS
+    // `hardware_signature` (actbl.h:165).
+    if F13C_S4_HW_SIG != (unsafe { rd32(F13_FACS_ADDR as usize + 8) }) {
+        panic_model_f13_acpi_events(b"s4-sig", u64::from(F13C_S4_HW_SIG));
+    }
+}
+
+/// `acpi_sleep_state_supported` (sleep.c:87-95): the
+/// `acpi_get_sleep_type_data` STATUS is the only gate —
+/// `acpi_gbl_reduced_hardware` is false for this family (the
+/// window's FADT gate panics on reduced hardware already), so the
+/// reduced-hw disjunct is never consulted (D-4 class).
+unsafe fn f13c_sleep_state_supported(
+    state: u8,
+    ns: &acpi_parse::aml::Namespace<'static>,
+    dsdt_rev: u8,
+) -> bool {
+    match acpi_acpica::hwxface::get_sleep_type_data(state, ns, dsdt_rev) {
+        Ok((a, b)) => {
+            F13C_SLEEP_TYPES[state as usize] = (a, b);
+            true
+        }
+        // C treats EVERY failure as "not supported" (the
+        // `ACPI_SUCCESS` test): AE_NOT_FOUND (optional, no
+        // warning), AE_AML_PACKAGE_LIMIT, AE_AML_OPERAND_TYPE.
+        Err(acpi_acpica::AStatus::NotExist)
+        | Err(acpi_acpica::AStatus::Limit)
+        | Err(acpi_acpica::AStatus::OperandType) => false,
+        // BadParameter (a loop-bound tripwire) and OutOfModel
+        // (impossible post-load: same decoder, same bytes) are
+        // out-of-model — never a silently-swallowed false.
+        Err(status) => panic_model_f13_acpi_events(b"sleep-supported", status as u64),
+    }
+}
+
+/// `register_sys_off_handler` (kernel/reboot.c): the registry
+/// append. C's insertion cannot fail here (-ENOMEM only), so the
+/// capacity tripwire is the sole loud path.
+unsafe fn f13c_register_sys_off(mode: u8, name: &'static str) {
+    let n = core::ptr::addr_of_mut!(F13C_SYS_OFF_N);
+    let arr = core::ptr::addr_of_mut!(F13C_SYS_OFF);
+    let i = *n;
+    if i >= (*arr).len() {
+        panic_model_f13_acpi_events(b"sys-off-cap", i as u64);
+    }
+    (*arr)[i] = SysOffEntry {
+        name,
+        mode,
+        prio: SYS_OFF_PRIO_FIRMWARE,
+    };
+    *n = i + 1;
 }
 
 /// The `acpi_hw_read_port`/`acpi_hw_write_port` leg (hwvalid.c):

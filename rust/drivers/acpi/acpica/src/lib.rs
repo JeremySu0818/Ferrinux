@@ -25,6 +25,7 @@ pub mod evgpe;
 pub mod evgpeinit;
 pub mod evsci;
 pub mod hw;
+pub mod hwxface;
 pub mod osl;
 
 /// `ACPI_INTERRUPT_NOT_HANDLED` / `ACPI_INTERRUPT_HANDLED`
@@ -45,6 +46,10 @@ pub enum AStatus {
     NoMemory,
     NotExist,
     Limit,
+    /// `AE_AML_OPERAND_TYPE` (hwxface.rs; a non-Integer package
+    /// element / non-Package `\_Sx_` object — a graceful C failure,
+    /// the state simply is not supported).
+    OperandType,
     /// "While decoding _Lxx/_Exx methods"-class walk failure (an
     /// unmodelled namespace shape — the payload fail-louds).
     OutOfModel,

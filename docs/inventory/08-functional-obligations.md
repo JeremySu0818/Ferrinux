@@ -1093,8 +1093,36 @@ initialization; sequencing does not follow golden line order.
     EXEC dispatch = F.13d (seams fail loud, boot-provably
     unreachable: status ∧ enable == 0), D-4 PM1b/GPE1 legs compiled
     never-taken, D-5 FACS s4 words captured without consumers.
-    STILL OPEN in F.10: F.13c (sleep-init \/_Sx + L179 re-earn +
-    sys-off registry), GPE dispatch runtime (F.13d), tables
+    **F.13c — sleep-init (acpi_sleep_init: \\_Sx validity →
+    sleep_states + L179 re-earn + the sys-off registry legs) —
+    LANDED 2026-12-20** (this commit; matrix f13c1). Crate
+    `acpi-acpica/hwxface.rs` (`acpi_get_sleep_type_data` — the
+    `\_Sx_` Package validity switch: NOT_FOUND optional /
+    non-Package OPERAND_TYPE / count-0 PACKAGE_LIMIT / Integer
+    gates on elements [0..2] / single-DWORD (v, v>>8);
+    `SLEEP_STATE_NAMES` = utglobal.c:25-33) + payload cell
+    `f13c_acpi_sleep_init` at C's bus.c:1429 position (right
+    after the L178 print, retiring the mb36f synthetic L179):
+    the dmi-check legs (fixture year 2018 ⇒ acpi_nvs_nosave_s3
+    mirror; acpisleep_dmi_table matches none ⇒ old_suspend_
+    ordering stays false), sleep_states[S0]=1, syscore register,
+    the S1..S3 suspend_setup loop (+suspend_set_ops, +s2idle
+    set_ops), the S4 hibernate leg (+hibernation_set_ops, the
+    acpi_check_s4_hw_signature=-1 FACS `hardware_signature`
+    capture fed by the F.13b D-5 word), the S5 leg's THREE
+    `register_sys_off_handler` registry entries (POWER_OFF_
+    PREPARE/POWER_OFF/RESTART_PREPARE @SYS_OFF_PRIO_FIRMWARE,
+    identities `acpi_power_off_prepare`/`acpi_power_off`), and
+    the L179 print rendered from the LIVE `sleep_states[]` +
+    the tts_notifier registration. LIVE gates (panic_model_f13_
+    acpi_events): sleep-states=={S0,S3,S4,S5}, sys-off registry
+    exact, sleep-ops legs, sleep-types==(S3 1,1; S4 2,2; S5 0,0
+    from the four fixture DSDTs + probe), s4-sig==live FACS
+    word. RECORDED: the ops/sys-off/tts RUNTIMES (suspend,
+    power-off dispatch, \\_TTS eval) = the shutdown/PM eras
+    (honest absence — registry+state modelled, no fake success);
+    reduced-hw disjunct never-taken (full-HW FADT gate). STILL
+    OPEN in F.10: GPE dispatch runtime (F.13d), tables
     lifecycle, processor, acpi glue (acpi_bus_type/LNXSYSTM:00).
     The input core's serio consumers LANDED with F.11c.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console

@@ -42,10 +42,37 @@ drivers-tty vt/vgacon con_init crate + REAL con_init as the FIRST
 NoMatch, LIVE vga+ ioport claim + device endstate gates); F.13a/b
 acpi-acpica event core + REAL enable/fixed-events/global-lock/GPE/
 SCI-request chain (L178+L183 re-earned, button PM1e D-6 re-route,
-LIVE PM1/GPE/desc-9 endstate gates).
+LIVE PM1/GPE/desc-9 endstate gates); F.13c sleep-init hwxface +
+acpi_sleep_init cell (L179 re-earned from the LIVE sleep_states[],
+three sys-off FIRMWARE registry entries, s4 FACS sig capture).
 
 **Just landed (2026-12-20 snapshot):**
-- F.13a/b LANDED (this commit; matrix f13a2 **20/20**; evidence
+- F.13c LANDED (this commit; matrix f13c1; evidence
+  `docs/evidence/f13c-sleep-init/`): `acpi_sleep_init` FUNCTIONAL
+  at C's bus.c:1429 position. Crate `acpi-acpica/hwxface.rs` =
+  `acpi_get_sleep_type_data` (hwxface.c:335-444 switch over the
+  LIVE flat namespace: NOT_FOUND optional / non-Pkg OPERAND_TYPE /
+  count-0 PACKAGE_LIMIT / Integer gate on elements [0..2] only /
+  single-DWORD (v, v>>8); `SLEEP_STATE_NAMES` utglobal.c:25-33;
+  `AStatus::OperandType` added) + payload `f13c_acpi_sleep_init`
+  (dmi-check legs — fixture year >= 2012 sets the acpi_nvs_nosave_
+  s3 mirror, acpisleep_dmi_table matches nothing so old_suspend_
+  ordering stays false; sleep_states[S0]=1 + syscore + the S1..S3
+  suspend_setup loop (+suspend/s2idle ops) + the S4 hibernate leg
+  (+hibernate ops + the check_s4_hw_signature=-1 FACS
+  hardware_signature capture from the F.13b D-5 word) + the S5
+  leg's three register_sys_off_handler registry entries + L179
+  printed from the LIVE sleep_states[] + tts_notifier). LIVE
+  endstate gates sleep-states/sys-off-count/sys-off-entry/sleep-
+  ops/sleep-types (S3 (1,1) S4 (2,2) S5 (0,0) — all four fixture
+  DSDTs + probe-pinned)/s4-sig. 7 host cells incl. the live
+  fixture validity table ×4 mibs. The mb36f synthetic L179
+  producer RETIRED; L176-L196 byte-identical on 3 spot boots.
+  RECORDED: ops/sys-off/tts runtimes = shutdown/PM eras (honest
+  absence). STAYS OPEN: **F.13d** (GPE/fixed DISPATCH_METHOD EXEC
+  over the fail-loud seams) + tables lifecycle + processor + acpi
+  glue.
+- F.13a/b LANDED (matrix f13a2 **20/20**; evidence
   `docs/evidence/f13-sci-pm1-gpe/`): the ACPI
   event RUNTIME is FUNCTIONAL. Payload seams: `F13Ports`
   (AcpiIo: 8/16-bit SystemIO only, D-4 widths fail loud),
@@ -71,10 +98,9 @@ LIVE PM1/GPE/desc-9 endstate gates).
   GLOBAL|POWER 0x0120, STS==seed-minus-W1Cs with the 0x0001 TIMER
   survivor, GPE 0x06 differential, sci_count==0). L176–L196
   byte-identical; the enum-corrected `fixed_events.rs` + extended
-  `fadt.rs` serve the derivation. STAYS OPEN: **F.13c** (sleep-
-  init `\_Sx` validity → L179 re-earn + the three `
-  register_sys_off_handler` legs + syscore/suspend/hibernate
-  setup) and F.13d (GPE/fixed dispatch EXEC runtime).
+  `fadt.rs` serve the derivation. F.13c LANDED next (this
+  snapshot, below); STAYS OPEN: F.13d (GPE/fixed dispatch EXEC
+  runtime).
 - F.VTb+F.VTc LANDED: golden L116 `Console: colour VGA+ 80x25` is
   re-earned from the REAL `vt.c:3904` pr_info site inside the REAL
   `con_init` running as the FIRST `.con_initcall` cell (f7, link
@@ -107,36 +133,32 @@ LIVE PM1/GPE/desc-9 endstate gates).
   STAYS OPEN: the vt RUNTIME layer (vc_allocate/con_open/
   con_install, console_timer, selection/SAK, runtime
   con_switch/scroll, vt_ioctl, font ops + doresize, dummy_con).
-- Current image sha256 `107041e9e65846d9570d1718278a4367be70bd8320cc023ba1943560903ca8d4`
-  (F.13a/b); record `docs/evidence/f13-sci-pm1-gpe/build-record-f13a2.json`
-  (prior: `cd795b72…` F.VTc).
+- Current image sha256 `87ba4b9008eb76f202852db2785e175f7fedcdd2dee2a7e66b9d45f4efac7334`
+  (F.13c); record `docs/evidence/f13c-sleep-init/build-record-f13c1.json`
+  (prior: `107041e9…` F.13a/b).
 - F.11c (matrix f11c1 20/20, evidence
   `docs/evidence/f11c-i8042-serio-input-20261219/`) is COMMITTED
   (`3d50057`); the boot-stack 64 KiB deviation + frame-budget
   obligation ride with it.
 
 **Next dependency-ready tasks (inventory 08):**
-1. **F.13c — sleep-init + sys-off registry** (design
-   `docs/design/f13-acpi-sci-pm1-gpe.md` §3: `acpi_sleep_init`
-   legs — the `acpi_get_sleep_type_data`/hwxface.c:335 `\_Sx`
-   Package validity already drives the mb36 L179 derivation;
-   re-earn the print from a real sleep-init cell: sleep_states[]
-   state + `acpi_sleep_syscore_init`/`suspend_setup`/
-   `hibernate_setup` state legs + the three S5
-   `register_sys_off_handler` registry entries (POWER_OFF_
-   PREPARE/POWER_OFF/RESTART_PREPARE @ SYS_OFF_PRIO_FIRMWARE,
-   the FACS s4 words D-5 capture feeds) + retire the mb36 L179
-   synthesis; then F.13d (GPE/fixed DISPATCH_METHOD EXEC over the
-   fail-loud seams) and the remaining golden-stream families
-   (ahci/ata/e1000e/rtc_cmos GSIA/GSIG PCI-driver era, nvram/drm
-   lines, F.12 block + net cores).
-2. vt RUNTIME layer follow-ups (per the F.VT inventory flip above).
+1. F.13d — GPE/fixed DISPATCH_METHOD EXEC runtime over the
+   fail-loud seams (evsci dispatch → GPE method EXEC via the
+   interpreter; boot-invisible on the golden family — the SCI
+   never fires — so verification is host-cell + differential
+   focused, NOT a log window; design §1/§7 D-2).
+2. The remaining golden-stream families (derivable from the
+   pinned source + current model): the ahci/ata/e1000e/rtc_cmos
+   GSIA/GSIG PCI-driver era, the nvram/drm announcement lines,
+   F.12 block + net cores (hash-table windows re-earned from
+   REAL table allocations; gendisk/socket objects).
+3. vt RUNTIME layer follow-ups (per the F.VT inventory flip above).
 
 **Standing gates / recorded debt:** payload clippy EXACTLY the 8
 baseline sites (main.rs 103, 2302, 3020, 3021, 3802, 3888, 3995,
-4376 — re-verified at the F.13a/b snapshot); touched crates clippy 0 (lib +
-`--all-targets`) + fmt clean; workspace `cargo test` green (979
-results at the F.13a/b snapshot);
+4376 — re-verified at the F.13c snapshot); touched crates clippy 0 (lib +
+`--all-targets`) + fmt clean; workspace `cargo test` green (986
+results at the F.13c snapshot);
 payload-touching changes pass the 20-boot matrix via
 `tools/tests/run_matrix.sh` (launch in BACKGROUND without a foreground
 timeout); NEVER rebuild `dist/*.bin` while a matrix runs; documented
@@ -4728,3 +4750,61 @@ for the enable/fixed/GPE-create/SCI-request scope (design
   logs, build records, matrix.out/attempts/cmp-*/logs, README
   gate map); maps `f13-acpi-sci-pm1-gpe` unit; inventory 08
   F.13a/b flipped (F.13c sleep-init + F.13d dispatch EXEC OPEN).
+
+### 2026-12-20 — F.13c LANDED: acpi_sleep_init FUNCTIONAL (L179 re-earned from the LIVE sleep_states[], matrix f13c1 20/20)
+
+Closes the F.13c obligation (design §3/§4/§5; the last L-line
+synthesis in the acpi window).
+
+- Crate slice `acpi-acpica/src/hwxface.rs` = `acpi_get_sleep_
+  type_data` (hwxface.c:335-444) over the LIVE flat namespace:
+  the `\_Sx_` Name-object evaluation IS the entry lookup (C's
+  acpi_ns_evaluate on a Name returns the object — no interpreter
+  on this path); the full switch: BadParameter (>ACPI_S_STATES_
+  MAX), NotExist (AE_NOT_FOUND — "the _Sx states are optional"
+  yet the status is still RETURNED so supported() is false),
+  OperandType (non-Package / non-Integer element — new
+  `AStatus::OperandType`), Limit (count-0 PACKAGE_LIMIT), the
+  single-DWORD (v, v>>8) and dual (e0, e1) forms with the type
+  gate on [0..2] ONLY. `SLEEP_STATE_NAMES` = utglobal.c:25-33
+  (root-scope keys drop the `\` per the flat-namespace path
+  convention). AML fact pinned on the way: PkgLength covers the
+  length byte + content (fixture `12 06 04 01 01 00 00`), and
+  `DWordData = 0x0C` (AML_DWORD_OP, amlcode.h:23) — an early
+  synthetic-cell mistake caught by the host cells, never the
+  crate.
+- 7 host cells (`tests/hwxface_cells.rs`): the validity table on
+  ALL FOUR live fixture DSDTs (S0/S1/S2 NOT_FOUND; S3 Ok((1,1));
+  S4 Ok((2,2)); S5 Ok((0,0)) — the Zero-element shape), state
+  bounds, single-DWORD, empty-pkg LIMIT, non-Pkg OPERAND_TYPE,
+  element-type gates (incl. the element[2]-never-validated leg),
+  Zero-is-Integer. Workspace 979→**986**.
+- Payload cell `f13c_acpi_sleep_init` at C's bus.c:1429 position
+  (right after the L178 print — the window's call order): the
+  pinned legs + F13C_* state (sleep_states[6], sleep_types[6],
+  no_s5, nvs_nosave_s3, suspend/s2idle/hibernate-ops installs,
+  syscore, tts-notifier, s4_hardware_signature from the F.13b
+  FACS CAP[0], the 4-slot sys-off registry (mode, 224, identity)
+  + registration order). L179 renders from the LIVE array (the
+  sleep.c:1136-1144 loop verbatim); the mb36f synthetic producer
+  is RETIRED. Seven fail-loud endstate gates (sleep-states
+  {S0,S3,S4,S5}, sys-off count/entry exactness, sleep-ops, the
+  fixture-pinned sleep-types table, s4-sig capture integrity,
+  sleep-supported never-swallowed statuses, sys-off-cap).
+- Fixture/DMI legs recorded honestly: BIOS-year>=2012 sets the
+  acpi_nvs_nosave_s3 mirror; acpisleep_dmi_table matches no
+  fixture identity ⇒ old_suspend_ordering stays false and the
+  `*_ops_old` selects never run; reduced-hw disjunct never
+  evaluates (the window's FADT reduced gate). The ops/sys-off/
+  tts RUNTIMES = shutdown/PM eras (state modelled, no fake
+  success — registry entries + installs are the boot-era objects
+  C creates; the walks are shutdown-era consumers).
+- Verification: spot f13cspot2 = the sanctioned `tsc era
+  pit-fail` class (pre-ACPI, kept); f13cspot3 ×3 full boots zero
+  sentinels with L176–L196 byte-identical (21-line region);
+  matrix **f13c1 pass=20 fail=0** (flag256 one pit-class retry)
+  on image `87ba4b90…`; payload clippy exactly-8, acpi-acpica
+  clippy 0 + fmt, workspace **986/0**; evidence
+  `docs/evidence/f13c-sleep-init/`; maps `f13c-acpi-sleep-init`
+  unit; inventory 08 F.13c flipped (F.13d dispatch EXEC +
+  tables/processor/acpi-glue OPEN).

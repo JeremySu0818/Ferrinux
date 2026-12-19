@@ -1,0 +1,56 @@
+{
+  "milestone": "f13c1",
+  "layout": "compressed",
+  "image": "/home/jeremy/ferrinux/dist/ferrinux-mb1-x86_64.bin",
+  "image_sha256": "87ba4b9008eb76f202852db2785e175f7fedcdd2dee2a7e66b9d45f4efac7334",
+  "setup_bin_sha256": "b40268cbe42b7c07ed1290319c6147d4f7744df7f097c158b08b89ed2bb154b4",
+  "payload_bin_sha256": "11a3c8ff8a7867f1ac7252e4f1c6c4771b869017375d5ed04321f05a32480336",
+  "sizes": {
+    "setup_raw": 2298,
+    "setup_padded": 4096,
+    "payload": 1503408,
+    "image": 324544
+  },
+  "setup_size_linker": 4096,
+  "setup_sects": 8,
+  "stub_size": 320448,
+  "stub_sha256": "a831e0b94d331b13af7456ded0ceaaa2b1f441dc8885a95bdbcc20d7eb6665d2",
+  "gz_size": 314159,
+  "gz_sha256": "68ce7411a29fb4e76be8893377437101a64baeea69a45fddef3a7722d3936504",
+  "payload_offset_field": 560,
+  "payload_length_field": 314159,
+  "init_size": 1691648,
+  "init_size_formula": {
+    "z_end": 364544,
+    "z_startup32": 0,
+    "z_ehead": 560,
+    "z_input_len": 314159,
+    "z_output_len": 1503408
+  },
+  "tools": {
+    "gcc": "gcc (GCC) 16.2.1 20260810",
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27)"
+  },
+  "header_fields": [
+    "protocol:            0x020f",
+    "setup_sects field:   7 (total 8 sectors)",
+    "payload offset:      0x1000",
+    "payload length:      320448",
+    "syssize:             20028 paras (320448 bytes)",
+    "init_size:           1691648",
+    "code32_start:        0x100000",
+    "kernel_alignment:    0x200000",
+    "relocatable_kernel:  0",
+    "min_alignment:       21",
+    "xloadflags:          0x0001",
+    "cmdline_size:        2047",
+    "pref_address:        0x1000000",
+    "vid_mode:            0xffff",
+    "loadflags:           0x01",
+    "type_of_loader:      0x00"
+  ],
+  "baseline": "linux-stable-v7.3.9@d88db0afbbce",
+  "design": "docs/design/x86-boot-slice.md + docs/design/x86-compressed-boot.md",
+  "notes": "F.13c sleep-init: crate hwxface.rs (acpi_get_sleep_type_data) + payload f13c_acpi_sleep_init cell (sleep_states/sys-off registry/ops/syscore/tts legs + L179 re-earned from the LIVE array) + 7 host cells (4 live-fixture validity tables + synthetic switch)."
+}
