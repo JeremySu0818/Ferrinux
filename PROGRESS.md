@@ -438,22 +438,30 @@
 > memory.c:172/:806). Matrix **f8c2 20/20 DIFF-PASS** on image
 > 22e7479d… (milestone f8c3). Evidence
 > docs/evidence/f8c-system-20261219/ (incl. the f8c regression
-> record). KNOWN HARNESS TASK (pre-F.9 matrices): strengthen
-> run_matrix.sh boot_model with the `FERRINUX-MB5A: done` sentinel
-> (hung boots currently mis-label reached-model — f8b-probe lesson;
-> strengthening only, never weaken). NEXT: **F.9 — PCI subsystem
-> objects** (rust/drivers/pci): pci_dev/pci_bus/resource objects
-> over the EXISTING conf1 layer (conf1_entry + mb37f/mb40f/mb44f
-> announcement models are the M-B.37/38/44-F functional-obligation
-> targets); call-graph anchors being derived from pinned source:
-> pci_subsys_init (legacy.c:62) -> x86_init.pci.init ->
-> pci_arch_init chain, pci_direct_init type-1 (direct.c:264-275),
-> MMCFG/ECAM (mmconfig-shared.c:113/:489), acpi_pci_root_add ->
-> pci_acpi_scan_root -> pci_create_root_bus (probe.c:3239),
-> pci_scan_child_bus + BAR sizing, host bridge windows from
-> _CRS/E820 (acpi.c:237/:247); vgaarb + enumeration windows to be
-> RE-EARNED from the real objects — design notes
-> docs/design/f9-pci-notes.md to write before implementation.** The
+> record). HARNESS TASK DONE (67edc5b: boot_model now requires
+> the FERRINUX-MB5A completion sentinel — hung boots can no
+> longer mis-label reached-model). F.9 DESIGN DONE (3cb907a:
+> docs/design/f9-pci-notes.md producer anchor map + object model
+> + F.9a/b/c decomposition). **F.9a — resource core — LANDED
+> 2026-12-19: rust/kernel/resource (workspace member); the
+> kernel/resource.c tree machine (request/insert/release,
+> __insert_resource descent/absorb/partial-bad, request_region
+> busy-marker + window-descent, release_region descend-past-
+> container) transcribed leg-by-line with pinned citations;
+> 17 host differential cells, crate clippy 0 all-targets, fmt
+> clean, workspace 841/0. No boot surface yet (F.9b consumes
+> it); evidence docs/evidence/f9a-resource-20261219/.** NEXT:
+> **F.9b — pci objects + scan** (rust/drivers/pci): raw_pci_ops
+> over the existing conf1 layer, pci_create_root_bus with REAL
+> host-bridge/bus kobjects through the F.8 model + root-bus
+> resources into the LIVE resource tree, pci_scan_child_bus ->
+> pci_setup_device + BAR/ROM decode into resource entries — the
+> mb37f announcement window stays as the byte-exact regression
+> gate until object-driven emission is diff-identical, then the
+> synthetic emits retire (M-B.37-F). Open questions to resolve
+> from pinned source FIRST: docs/design/f9-pci-notes.md §5
+> (pci_bus_add_resource window-suffix rule, probe.c print set on
+> q35 geometry, ECAM/conf1 #1-#3 object sequencing).** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
@@ -8410,3 +8418,35 @@ of size/config, hand-derivation-pinnable):
   implementation replacing the mb37f/mb40f/mb44f announcement
   models; pre-F.9 harness task: boot_model MB5A-sentinel
   strengthening (never weaken).
+
+### 2026-12-19 — F.9a: resource core (rust/kernel/resource) LANDED (host-verified, no boot surface)
+
+- Scope: the kernel/resource.c tree core + ioport.h representation
+  as a ResourceTree slot table: __request_resource (three
+  out-of-root guards, sorted insert, conflict), __release_resource
+  (release_child=true plain-unlink vs false child re-home splice),
+  __release_child_resources (recursive unlink + [0,size-1] reset
+  keeping flags), __insert_resource (containment descent
+  `for(;; parent = first)`, exact-match break, first==parent
+  conflict, first==new WARN event, "Partial overlap? Bad" scan,
+  child re-home), __request_region_locked (BUSY|type|ext derived
+  from parent, desc inheritance, descend-past-non-busy, iomem
+  device-private event, muxed CONDITION detection + honest -EBUSY),
+  __request_region/__release_region (alloc/free, (holder,
+  is_child) **p link model, descend-past-container, exact-busy
+  match, nonexistent-resource event). Constants pinned
+  ioport.h:37-75 + desc enum :136-147.
+- Two first-live-execution fixes (same lesson class as F.8c gate
+  fixes): (1) errno constants were defined NEGATIVE while the code
+  negates at call sites -> +EBUSY/+EINVAL double-negation;
+  (2) __release_region's **p needs the child-link flag (a
+  sibling-only holder model mis-splices the :1438 descent).
+  Tests caught both; final expectation adjustments were the
+  freed-slot read (slot() -> None) and bool-assert clippy hygiene.
+- Verification: 17/17 cells, crate clippy 0 all-targets, fmt 0,
+  workspace 841/0 (824 + 17). dist/ untouched (no payload change);
+  f8c2 22e7479d remains the boot regression state. maps
+  crate-kernel-resource unit entry, 08 F.9a LANDED row, evidence
+  docs/evidence/f9a-resource-20261219/.
+- NEXT: F.9b per f9-pci-notes.md §4 (resolve §5 open questions
+  from pinned source first), then F.9c.

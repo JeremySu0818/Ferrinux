@@ -1,0 +1,15 @@
+[package]
+name = "resource"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux I/O resource tree (counterpart of kernel/resource.c tree core + include/linux/ioport.h representation, pinned v7.3.9; F.9a)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# Foundational tree core (no deps) — the kobject precedent. The
+# resource_lock regions are single-CPU boot-ordered (recorded).

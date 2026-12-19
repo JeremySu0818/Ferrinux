@@ -824,6 +824,19 @@ initialization; sequencing does not follow golden line order.
 - **F.9 — PCI subsystem objects** (rust/drivers/pci): pci_dev/
   pci_bus/resource objects over the EXISTING conf1 layer; BAR
   assignment real; vgaarb + enumeration windows re-earned.
+  - **F.9a — resource core** (rust/kernel/resource): **LANDED
+    2026-12-19** (host-verified: 17 differential cells over the
+    pinned kernel/resource.c tree semantics — request/insert/
+    release incl. the __release_resource release_child semantics,
+    __insert_resource descent/absorb/partial-bad legs, the
+    request_region busy-marker + window-descent machine; crate
+    clippy 0 all targets, workspace 841/0). No boot surface yet:
+    consumed by F.9b/c. Recorded pending legs: find_next_resource/
+    walk family, __adjust_resource, expand_to_fit (CXL),
+    release_mem_region_adjustable, muxed retry (condition-
+    detected), procfs seq.
+  - **F.9b — pci objects + scan** and **F.9c — ACPI host-bridge
+    leg + quirks + vgaarb** per docs/design/f9-pci-notes.md §4.
 - **F.10 — ACPI subsystem core** (rust/drivers/acpi): namespace
   objects over the existing acpi-parse crate, tables lifecycle,
   events/SCI, processor; pnpacpi/glue/button lines re-earned.
