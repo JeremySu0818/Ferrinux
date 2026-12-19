@@ -60,6 +60,10 @@ name = "idt"
 version = "0.0.0"
 
 [[package]]
+name = "init"
+version = "0.0.0"
+
+[[package]]
 name = "irq-core"
 version = "0.0.0"
 
@@ -83,6 +87,7 @@ dependencies = [
  "e820",
  "i8259",
  "idt",
+ "init",
  "irq-core",
  "irq-matrix",
  "list",

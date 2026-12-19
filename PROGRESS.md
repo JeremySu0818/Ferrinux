@@ -371,9 +371,20 @@
 > via the tick-crate callback seam, the L115-window REAL
 > timekeeping_init (jiffies bind, live exactness gates) and the
 > L258-window REAL change_clocksource rebase onto tsc-early.
-> **Next dependency-ready: the F.5 initcall engine** (rust/kernel/
-> init — real do_initcalls() levels; the done_booting fs_initcall
-> is the first table-executed initcall).** The
+> **F.5 (initcall engine + PREL32 linker table) LANDED 2026-12-19**
+> (see the ledger entry below; workspace **777/0** = +10 init cells;
+> image cb0bff388c94…, matrix **f5-initcall 20/20**; evidence
+> docs/evidence/f5-initcall-20261219/): new crate rust/kernel/init
+> (do_one_initcall/do_initcall_level/do_initcalls/do_pre_smp_initcalls
+> + blacklist legs); link.ld INIT_CALLS mirror; the L258 window body
+> IS now the registered `.initcall5.init` clocksource_done_booting
+> fs_initcall — its SwitchedTo print comes out of the engine walk
+> with live cell-encoding/endstate gates.**
+> **Next dependency-ready: F.5b — migrate `hpet_late_init` (an fs
+> level-5 entry that the reference table orders BEFORE
+> clocksource_done_booting) into the engine table**, then continue the
+> announcement-window migrations as their subsystems land
+> (F.8/F.9/F.10/F.12).** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
@@ -8030,3 +8041,72 @@ of size/config, hand-derivation-pinnable):
   REAL registered initcall run through the table; announcement
   windows progressively replaced by real registered initcalls
   printing only after real success.
+
+### 2026-12-19 — F.5: initcall engine + linker-section PREL32 table — LANDED
+
+- New crate rust/kernel/init (`src/lib.rs`, no_std, no deps): the
+  frozen init/main.c initcall subset — `initcall_from_entry` ==
+  `offset_to_ptr` (compiler.h:261-264) with the SIGNED wrapping-add
+  of the PREL32 cell (`typedef int initcall_entry_t`, x86-64
+  CONFIG_HAVE_ARCH_PREL32_RELOCATIONS, init.h:113-117) + the
+  `initcall_to_entry` (`.long fn - .`) encoder; `do_one_initcall`
+  (:1365-1393) with the LIVE blacklist -EPERM leg (list_empty FAST
+  PATH before any symbolization :1267-1268 + the strcmp membership
+  loop :1279-1285), the preempt_count imbalance + `preempt_count_set`
+  restore (:1378-1381), the `irqs_disabled()` -> `local_irq_enable()`
+  leg (:1382-1385) and the `msgbuf[0]` WARN CONDITION as a report
+  (the console render lives with the caller); `Blacklist` fixed-list
+  substitute + `parse_blacklist_entries` reproducing the strsep loop
+  semantics (empty tokens KEPT — `if (str_entry)` is a non-NULL
+  test); `do_initcall_level` (parse_args hook BEFORE the walk per
+  :1430-1438) + `do_initcalls` (levels pure..late, LEVEL_NAMES pin)
+  + `do_pre_smp_initcalls` = the EARLY section (:1476-1483 — NOT
+  level 0, the design-note correction). Recorded absent: tracepoints,
+  add_latent_entropy, kallsyms symbolization (a payload name_of
+  substitute covers exactly the registered fns), memblock blacklist
+  storage, the C per-level cmdline kzalloc/strcpy scratch. 10 host
+  cells (PREL32 round-trip incl. signed words + injectivity,
+  level-order + names + parse-before-walk, early-only walk, -EPERM
+  with callee-not-entered, fast-path zero-symbolization, IF-imbalance
+  live restore, msgbuf byte order "preemption imbalance disabled
+  interrupts ", silent nonzero ret, comma-split incl. empties +
+  capacity count) — 10/10.
+- link.ld: the `.initcall` output block — the full INIT_CALLS mirror
+  (vmlinux.lds.h:945-963: __initcall_start + early, levels 0..5, the
+  ROOTFS sub-level INSIDE the level-5 span, 6, 7, __initcall_end;
+  all KEEP patterns; ALIGN(8)); dedicated block after .text (the
+  payload has no .init segment — recorded layout deviation, cells
+  r-x and read-only at runtime).
+- PAYLOAD: clocksource_done_booting registered as the REAL fs_initcall
+  — `#[no_mangle] f5_clocksource_done_booting` holds the ENTIRE L258
+  window body (pre-gates, the F.6a done_booting/select, the F.6c
+  change_clocksource IF bracket, the SwitchedTo render loop — the
+  print now fires INSIDE the table walk after real success) + the
+  `global_asm!` `.section ".initcall5.init"; .balign 4; .long fn - .`
+  cell (gcc non-LTO form :255-261, stub==fn identity :246-248; fs ==
+  LEVEL 5 per init.h:303 — the design note's initial `.initcall6.init`
+  slip corrected against the reference vmlinux `...done_booting5`
+  evidence); extern "C" table bounds + span slices; f5_run_initcalls
+  runs do_pre_smp_initcalls then do_initcalls at the window position;
+  the blacklist scans the saved cmdline (word boundary + engine comma
+  split; fixed static list; bare-param/capacity = loud sentinels;
+  timing deviation recorded); f5_render_warn = the :1386 WARN site;
+  BOOT GATES: the emitted cell WORD re-derived via initcall_to_entry
+  and compared BEFORE the call, table cell count == 1, early section
+  empty, calls + blacklisted == 1, failed 0, no imbalance.
+- Linked-table proof: nm __initcall_start == __initcall5_start ==
+  0x1067e50, single cell, __initcall6_start == __initcall_end ==
+  0x1067e54; the payload.bin word decodes onto
+  f5_clocksource_done_booting (0x1049d40).
+- Gates: host workspace **777/0** (767 + 10 init); init clippy 0
+  (host --all-targets + as the payload dep); payload clippy EXACTLY
+  the 8 pre-existing main.rs sites; fmt-clean touched files. Image
+  cb0bff388c94a7c587e803c9e7040ae4e80a134875bd44cca7513cb537836a07
+  (milestone f5). BOOT MATRIX 20/20
+  (docs/evidence/f5-initcall-20261219/matrix-f5-initcall/; flag-256
+  pit-flake 2 attempts).
+- NEXT: **F.5b — migrate `hpet_late_init` into the table** (its
+  fs-level cell precedes done_booting's in the reference build
+  (hpet_late_init5 @ ffffffff837035a8 < ...done_booting5 @ ...35bc),
+  so the L255-L257 lines move INTO the engine walk in stream order;
+  the multi-cell fs span gets exercised end-to-end).

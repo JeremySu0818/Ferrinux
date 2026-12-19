@@ -77,6 +77,10 @@ x86-time = { path = "../time" }
 # rust/kernel/time/timekeeping) — tk_core + the boot-era NTP subset;
 # the x86 RTC wall-clock read legs live in x86-time's rtc module.
 timekeeping = { path = "../../../../kernel/time/timekeeping" }
+# F.5: the initcall engine (init/main.c initcall subset mirror;
+# rust/kernel/init) — do_pre_smp_initcalls/do_initcalls over the
+# link.ld INIT_CALLS mirror table.
+init = { path = "../../../../kernel/init" }
 # F.2: the printk log buffer (kernel/printk/printk_ringbuffer.c +
 # printk.c mirror; rust/kernel/printk) — the static log ring every
 # record() now stores into, with the console read/format/flush path

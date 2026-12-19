@@ -1,0 +1,13 @@
+[package]
+name = "init"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux initcall engine (counterpart of the init/main.c initcall subset + include/linux/init.h entry encoding, pinned v7.3.9; F.5)"
+publish=false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]

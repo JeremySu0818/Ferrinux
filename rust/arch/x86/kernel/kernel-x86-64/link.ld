@@ -52,6 +52,55 @@ SECTIONS
 	}
 
 	ferrinux_text_end = .;
+
+	/* F.5: the initcall table — the INIT_CALLS mirror
+	 * (include/asm-generic/vmlinux.lds.h:945-963). The cell order and
+	 * symbols are the C script's: early, then per level the base +
+	 * `s` (sync) sections; INIT_CALLS_LEVEL(rootfs) sits BETWEEN
+	 * levels 5 and 6, so the rootfs cells fall inside the level-5
+	 * span (the C initcall_levels[] table, init/main.c:1395-1406,
+	 * bounds level 5 at __initcall6_start — the engine walks them
+	 * in the fs pass). Upstream places INIT_CALLS inside the init
+	 * segment; the payload has no .init section — this dedicated
+	 * block directly after .text is the recorded layout deviation
+	 * (cells are read-only at runtime either way; ALIGN(8) mirrors
+	 * the 8-byte cell alignment the init.data placement gives
+	 * them). KEEP survives the payload's --gc-sections. */
+	. = ALIGN(8);
+	.initcall : {
+		__initcall_start = .;
+		KEEP(*(.initcallearly.init))
+		__initcall0_start = .;
+		KEEP(*(.initcall0.init))
+		KEEP(*(.initcall0s.init))
+		__initcall1_start = .;
+		KEEP(*(.initcall1.init))
+		KEEP(*(.initcall1s.init))
+		__initcall2_start = .;
+		KEEP(*(.initcall2.init))
+		KEEP(*(.initcall2s.init))
+		__initcall3_start = .;
+		KEEP(*(.initcall3.init))
+		KEEP(*(.initcall3s.init))
+		__initcall4_start = .;
+		KEEP(*(.initcall4.init))
+		KEEP(*(.initcall4s.init))
+		__initcall5_start = .;
+		KEEP(*(.initcall5.init))
+		KEEP(*(.initcall5s.init))
+		__initcallrootfs_start = .;
+		KEEP(*(.initcallrootfs.init))
+		KEEP(*(.initcallrootfss.init))
+		__initcall6_start = .;
+		KEEP(*(.initcall6.init))
+		KEEP(*(.initcall6s.init))
+		__initcall7_start = .;
+		KEEP(*(.initcall7.init))
+		KEEP(*(.initcall7s.init))
+		__initcall_end = .;
+		. = ALIGN(16);
+	}
+
 	ferrinux_rodata_start = .;
 	.rodata : {
 		*(.rodata .rodata.*)
