@@ -89,6 +89,7 @@ members = [
     "lib/xarray",
     "lib/list",
     "lib/kobject",
+    "drivers/base",
     "lib/decompress",
     "drivers/acpi/acpi-parse",
 ]

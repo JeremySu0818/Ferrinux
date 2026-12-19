@@ -82,6 +82,7 @@ timekeeping = { path = "../../../../kernel/time/timekeeping" }
 # link.ld INIT_CALLS mirror table.
 init = { path = "../../../../kernel/init" }
 kobject = { path = "../../../../lib/kobject" }
+base = { package = "drivers-base", path = "../../../../drivers/base" }
 # F.2: the printk log buffer (kernel/printk/printk_ringbuffer.c +
 # printk.c mirror; rust/kernel/printk) — the static log ring every
 # record() now stores into, with the console read/format/flush path

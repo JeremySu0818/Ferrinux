@@ -394,15 +394,21 @@
 > docs/design/f8-kobject-base-notes.md §4+§6; image
 > 48912ac376b4…, matrix **f8a-kobject 20/20**; evidence
 > docs/evidence/f8a-kobject-20261219/) LANDED 2026-12-19.**
-> **Next dependency-ready: F.8b — the driver-model foundation**
-> (crate rust/drivers/base: the pinned driver_init sequence
-> drivers/base/init.c:22-46 — devices_init core.c:4216-4243,
-> buses_init bus.c:1487-1502, classes_init class.c:648-654,
-> platform_bus_init platform.c:1613-1628 incl. device_register
-> (&platform_bus) + bus_register(&platform_bus_type), the
-> subsys_private machinery + match/probe machine) then F.8c (cpu
-> devices, smp era); continue the window migrations as subsystems
-> land (F.9/F.10/F.11/F.12).** The
+> **F.8b-i (driver-model registry: crate rust/drivers-base — the
+> kset/kobject-level driver_init members devices/buses/classes/
+> firmware/hypervisor/swnode with the 11-object/5-kset registry gate
+> at the init/main.c:1470 position; image d67a8d5232db…, matrix
+> **f8b-base 20/20**; evidence docs/evidence/f8b-driver-init-
+> 20261219/) LANDED 2026-12-19.**
+> **Next dependency-ready: F.8b-ii — the device/driver core** in
+> rust/drivers/base (subsys_private, bus_register, class_register,
+> driver_register/bus_add_driver, device_initialize/device_add/
+> device_register/put_device, the driver_match_device + probe
+> machine, device_ktype/bus_ktype uevent-filter wiring,
+> root_device_register), then F.8b-iii (platform_bus device +
+> platform_bus_type + faux/auxiliary at their exact sequence slots)
+> and F.8c (cpu devices, smp era); continue the window migrations as
+> subsystems land (F.9/F.10/F.11/F.12).** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
@@ -8222,3 +8228,41 @@ of size/config, hand-derivation-pinnable):
   — the subsys_private + bus_register/class_register/driver_register
   + device_add match/probe machine. (Design note §3's older
   line-cites are superseded by these 7.3.9 positions.)
+
+### 2026-12-19 — F.8b-i: driver-model registry (driver_init kobject-level members) LIVE — LANDED
+
+- New crate `rust/drivers/base` (pkg drivers-base, dep kobject):
+  BaseRegistry (drivers/base globals) + the six pinned kobject-level
+  driver_init members with exact legs — devices_init (core.c:4216-
+  4243, devices_kset + dev/block/char + the goto-rollback chain;
+  device_link_wq recorded pending), buses_init (bus.c:1487-1502,
+  bus_kset + system_kset-on-devices_kobj + the kset_unregister
+  rollback + the pinned misnomer pr_err render text), classes_init
+  (class.c:648-654), firmware_init (firmware.c:20-27 — firmware_kobj
+  NULL-parented, the 7.3.9 shape), hypervisor_init (hypervisor.c:
+  18-24), software_node_init (swnode.c:1218-1223, swnode_kset on
+  kernel_kobj, the void-fn pr_err-continue leg).
+- Payload f8b_driver_init at the EXACT sequence position (ksysfs
+  :1469 -> driver_init :1470 -> do_initcalls :1473 == f8a/f8b/f5
+  order); pending members keep their sequence slots (bdi, devtmpfs
+  [golden L153 stays with its window until the fs era], faux
+  faux.c:236, platform platform.c:1613, auxiliary, memory/node/cpu/
+  container -> F.8b-ii/iii + F.8c); of_core_init COMPILED OUT
+  (CONFIG_OF unset, defconfig :1682) — honest absence. Gate: the
+  11-object/5-kset registry endstate (names/parents/refcounts —
+  dev=3 parent transfers, devices_kobj=2, kernel_kobj=2 via
+  swnode), in_sysfs, zero uevent flags (all registration uevents
+  take the real no-kset -EINVAL leg, kobject_uevent.c:504-510),
+  events()==0; C failure prints render before a gate halt.
+- Gates: host drivers-base 6/6; workspace 800/0; kobject+
+  drivers-base clippy 0; payload clippy EXACTLY the 8 pre-existing
+  sites; fmt-clean. Image d67a8d5232db8700b190572dc1f8ec6eaafb03485f4142a154d059a0531ef38d
+  (milestone f8b). BOOT MATRIX 20/20
+  (docs/evidence/f8b-driver-init-20261219/matrix-f8b-base/; reg-256
+  pit-flake 2 attempts). 239-line stream unchanged.
+- NEXT: F.8b-ii — the device/driver core in rust/drivers/base:
+  subsys_private, bus_register (bus.c:497+ — verify pinned lines),
+  class_register, driver_register/bus_add_driver, device_initialize/
+  device_add/device_register/put_device, the driver_match_device +
+  probe machine, DEVICE_KTYPE/device_uevent_filter + bus_ktype/
+  bus_uevent_filter wiring, root_device_register.
