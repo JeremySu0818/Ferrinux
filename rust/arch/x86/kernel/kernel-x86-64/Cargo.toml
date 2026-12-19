@@ -95,5 +95,12 @@ list = { path = "../../../../lib/list" }
 # psargs/psloop/rsxface/resource.c mirror; rust/acpi-parse) — the
 # golden L176-L195 window's functional producer.
 acpi-parse = { path = "../../../../drivers/acpi/acpi-parse" }
+# F.9a: the resource tree core (kernel/resource.c mirror;
+# rust/kernel/resource) — ioport_resource/iomem_resource roots +
+# the request/insert/release machine the PCI legs consume.
+resource = { path = "../../../../kernel/resource" }
+# F.9b-1: the PCI access layer (arch/x86/pci mirror; rust/drivers/pci)
+# — conf1/conf2 raw ops, the ECAM table and the pci_arch_init chain.
+pci = { path = "../../../../drivers/pci" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.
