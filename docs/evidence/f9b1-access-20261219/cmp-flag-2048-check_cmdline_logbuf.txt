@@ -1,0 +1,4 @@
+[1] cmdline echo: golden tokens [b'console=ttyS0', b'panic=-1'] matched; replacement extras [b'ferrinux.meminfo'] (instrumentation only)
+[2] log-buffer stats byte-identical: b'printk: log buffer data + meta data: 262144 + 917504 = 1179648 bytes'
+[3] setup_percpu announce byte-identical: b'setup_percpu: NR_CPUS:64 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1'
+VERDICT: DIFF-PASS (0 hard-check failure(s); [/home/jeremy/ferrinux/tests/golden/reference-defconfig-boot.log | /tmp/opencode/matrix-f9b1/logs/flag-2048.log])

@@ -450,18 +450,40 @@
 > container) transcribed leg-by-line with pinned citations;
 > 17 host differential cells, crate clippy 0 all-targets, fmt
 > clean, workspace 841/0. No boot surface yet (F.9b consumes
-> it); evidence docs/evidence/f9a-resource-20261219/.** NEXT:
-> **F.9b — pci objects + scan** (rust/drivers/pci): raw_pci_ops
-> over the existing conf1 layer, pci_create_root_bus with REAL
-> host-bridge/bus kobjects through the F.8 model + root-bus
-> resources into the LIVE resource tree, pci_scan_child_bus ->
-> pci_setup_device + BAR/ROM decode into resource entries — the
-> mb37f announcement window stays as the byte-exact regression
-> gate until object-driven emission is diff-identical, then the
-> synthetic emits retire (M-B.37-F). Open questions to resolve
-> from pinned source FIRST: docs/design/f9-pci-notes.md §5
-> (pci_bus_add_resource window-suffix rule, probe.c print set on
-> q35 geometry, ECAM/conf1 #1-#3 object sequencing).** The
+> it); evidence docs/evidence/f9a-resource-20261219/.** F.9
+> split by design: F.9b-1 access layer / F.9b-2 objects+scan /
+> F.9c ACPI-leg (f9-pci-notes §4 REVISED 2026-12-19: golden
+> interleave VERIFIED — quirks #14/#16 + ext-tags #15 fire
+> per-device inside pci_device_add, so F.9b-2 covers #8-#16 as
+> one unit). **F.9b-1 — PCI access layer — LANDED 2026-12-19**
+> (crate 9a5dc2d + payload wiring): rust/drivers/pci conf1/conf2
+> raw ops + guards, sanity/type1/type2 checks, direct_probe with
+> REAL request_region on the LIVE ioport_resource (F.9a tree
+> roots ioport/iomem created in the mb35 window), ECAM sorted
+> table/parse/valid-entry/reserved-shrink/reject/arch-init chain,
+> pci_arch_init (init.c:11-47) + pcbios $PCI-scan leg; payload
+> renders golden #1-#3 from the crate print ring (the 3-print
+> ring-shape gate REPLACED the old year>=2016 panic; $PCI scan +
+> nent bounds panic-gate out-of-model legs; e820 predicate mirrors
+> __e820__mapped_all e820.c:111-143); end-state gates assert ops
+> selectors/port_cf9_safe/pcibios_last_bus/region-vs-live-MCFG/
+> ioport conf1 child/event bits. Matrix **f9b1 20/20** on image
+> 54b866cc…; 14 crate differential cells; payload clippy exactly
+> 8 baseline sites; workspace 855/0. Evidence
+> docs/evidence/f9b1-access-20261219/. §5 open questions
+> Q2/Q3/Q5/Q6 RESOLVED (f9-pci-notes §7). NEXT: **F.9b-2 — pci
+> objects + scan (#8-#16)** — anchors line-verified in
+> docs/design/f9-pci-notes.md §6: pci_create_root_bus
+> (probe.c:1239)+register_host_bridge (:995, #8 :1077-1080,
+> window loop #9 :1141) with REAL kobjects through the F.8 model
+> (F8B_MODEL/F8A_KOBTAB), scan machine (:3090/:2872/:2786/:2604),
+> pci_setup_device :2025 + BAR/ROM decode :200-322 (reuse
+> pci_size_m), per-device configure/fixups (#15 :2279/#14
+> fixup.c:354/#16 quirks.c:910+659), BAR claims via
+> pcibios_resource_survey_bus (pci_root.c:739 → i386.c:378) +
+> pci_claim_resource (setup-res.c:136) into the LIVE tree —
+> replacing the mb37f announcement legs #8-#16, then matrix
+> again.** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).

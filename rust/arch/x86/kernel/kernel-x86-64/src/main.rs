@@ -8691,14 +8691,20 @@ fn mb35_device_probe_window(zp: usize) {
         }
     }
 
-    // --- L162/L163: the MCFG walk (acpi_parse_mcfg, arch/x86/pci/
-    // mmconfig-shared.c:645+: struct acpi_table_mcfg = header 36 +
-    // reserved u64 → entries at 44; acpi_mcfg_allocation = address
-    // u64, segment u16, start/end bus u8 @+10/+11, length 16) then
-    // pci_mmconfig_add's res = [base, base + (end-start+1)*256*256*
-    // 4096 - 1] and the pr_info (mmconfig-shared.c:113, pr_fmt
-    // "PCI: "; %pR = the mem_spec width-10 form mirrored by
-    // hash010llx).
+    // --- L162/L163/L164: the F.9b-1 PCI access layer. The live
+    // MCFG table (struct acpi_table_mcfg: header 36 + reserved u64
+    // → 16-byte acpi_mcfg_allocation entries at +44: address u64,
+    // segment u16, start/end bus u8 @+10/+11) is collected and fed
+    // to pci::pci_arch_init (arch/x86/pci/init.c:11-47): the REAL
+    // conf1 probe (pci_direct_probe → pci_check_type1's port dance
+    // + pci_sanity_check + request_region("PCI conf1") on the LIVE
+    // ioport_resource), pci_mmcfg_early_init (pci_parse_mcfg :630-
+    // 656 + acpi_mcfg_valid_entry :601-616 + the DMI-year-gated
+    // E820 is_mmconf_reserved leg :515-580 over
+    // e820__mapped_all), the pcbios leg (the $PCI scan below) and
+    // pci_direct_init's "Using configuration type %d" print. The
+    // golden's three lines render from the crate's print ring; any
+    // other ring shape is drift (fail loud, B-35-1).
     let root = acpi_root();
     let mcfg = acpi_find_table(&root, b"MCFG");
     if mcfg == 0 {
@@ -8709,109 +8715,217 @@ fn mb35_device_probe_window(zp: usize) {
         panic_model_device_probe();
     }
     let nent = (mlen - 44) / 16;
-    if nent != 1 {
-        panic_model_device_probe(); // multi-segment MCFG: out of model
-    }
-    let e = mcfg + 44;
-    let base = unsafe { rd64(e) };
-    let segment = unsafe { rd16(e + 8) } as u64;
-    let start_bus = unsafe { rd8(e + 10) } as u64;
-    let end_bus = unsafe { rd8(e + 11) } as u64;
-    // pci_mmconfig_alloc (mmconfig-shared.c:89-91): res.start =
-    // addr + PCI_MMCFG_BUS_OFFSET(start), res.end = addr +
-    // PCI_MMCFG_BUS_OFFSET(end + 1) - 1, with
-    // PCI_MMCFG_BUS_OFFSET(bus) = bus << 20 (pci_x86.h:193 — 1 MiB
-    // per bus: 256 devfn x 4 KiB config space).
-    let res_start = base + (start_bus << 20);
-    let res_end = base + ((end_bus + 1) << 20) - 1;
-    record(|co| {
-        co.bytes(b"PCI: ECAM [mem ");
-        co.hash010llx(res_start);
-        co.bytes(b"-");
-        co.hash010llx(res_end);
-        co.bytes(b"] (base 0x");
-        // "%#lx": minimal lowercase hex (base field).
-        let mut nd = 1usize;
-        let mut x = base >> 4;
-        while x != 0 {
-            nd += 1;
-            x >>= 4;
-        }
-        co.hex(base, nd);
-        co.bytes(b") for domain ");
-        co.hex(segment, 4); // %04x
-        co.bytes(b" [bus ");
-        co.hex(start_bus, 2); // %02x
-        co.bytes(b"-");
-        co.hex(end_bus, 2); // %02x
-        co.bytes(b"]");
-    });
-
-    // The E820-check leg (mmconfig-shared.c:525-545): taken when
-    // dmi_get_bios_year() < 2016 && raw_pci_ops; is_mmconf_reserved
-    // (e820__mapped_all) over the boot e820 table (type-2 RESERVED
-    // coverage of [base, res_end]) prints the "reserved as %s" line.
-    let year = dmi_bios_year();
-    if year >= 2016 {
-        // The kernel returns true WITHOUT the e820 check → no golden
-        // line → drift (fail loud, B-35-1).
+    if nent == 0 || nent > 8 {
+        // empty MCFG (the crate's McfgNoEntries leg prints a line
+        // the golden lacks) or more entries than the crate's
+        // NREGION=8: out of model either way.
         panic_model_device_probe();
     }
-    let n_e820 = unsafe { rd8(zp + ZP_E820_ENTRIES) } as usize;
-    let mut reserved_cover = false;
-    if n_e820 <= E820_MAX_ENTRIES_ZEROPAGE {
-        for i in 0..n_e820 {
-            let ent = zp + ZP_E820_TABLE + i * E820_ENTRY_SIZE;
-            let addr = unsafe { rd64(ent) };
-            let size = unsafe { rd64(ent + 8) };
-            let etype = unsafe { rd32(ent + 16) };
-            // e820__mapped_all (e820.c): e->addr <= start && end <=
-            // e->addr + e->size && type == E820_RESERVED(2), over
-            // [res_start, res_end].
-            if etype == 2 && addr <= res_start && res_end < addr + size {
-                reserved_cover = true;
+    let mut mcfg_entries = [pci::McfgEntry {
+        address: 0,
+        pci_segment: 0,
+        start_bus: 0,
+        end_bus: 0,
+    }; 8];
+    for (i, slot) in mcfg_entries.iter_mut().take(nent).enumerate() {
+        let e = mcfg + 44 + i * 16;
+        *slot = pci::McfgEntry {
+            address: unsafe { rd64(e) },
+            pci_segment: unsafe { rd16(e + 8) },
+            start_bus: unsafe { rd8(e + 10) },
+            end_bus: unsafe { rd8(e + 11) },
+        };
+    }
+    // acpi_mcfg_valid_entry facts from the live header (:601-616):
+    // oem_id "SGI" (struct acpi_table_header: revision u8 @8,
+    // oem_id[6] @10).
+    let oem_sgi = unsafe { (rd8(mcfg + 10), rd8(mcfg + 11), rd8(mcfg + 12)) } == (b'S', b'G', b'I');
+    let header_revision = unsafe { rd8(mcfg + 8) } as u32;
+
+    // pci_find_bios (arch/x86/pci/pcbios.c): the $PCI BIOS32
+    // signature scan, 16-byte steps through 0xE0000..0xFFFFF with
+    // the BIOS32 checksum validation. SeaBIOS/q35 has no BIOS32 PCI
+    // service (golden: conf1 selected, pci_bios_present false); a
+    // genuine entry would switch raw_pci_ops to the pcbios ops the
+    // probe model does not implement → out of model (fail loud).
+    let mut bios_found = false;
+    let mut l = 0xE0000usize;
+    while l < 0x100000 {
+        if unsafe { rd32(l) } == u32::from_le_bytes(*b"$PCI") {
+            let sum_len = (unsafe { rd8(l + 14) } as usize + 1) * 16;
+            let mut sum = 0u8;
+            for k in 0..sum_len {
+                sum = sum.wrapping_add(unsafe { rd8(l + k) });
+            }
+            if sum == 0 {
+                bios_found = true;
+                break;
             }
         }
+        l += 16;
     }
-    if !reserved_cover {
-        // is_mmconf_reserved fails → mmconfig DISABLED → the golden
-        // ECAM usage could not exist (fail loud, B-35-1).
-        panic_model_device_probe();
+    if bios_found {
+        panic_model_device_probe(); // the pcbios raw ops: out of model
     }
-    record(|co| {
-        co.bytes(b"PCI: ECAM [mem ");
-        co.hash010llx(res_start);
-        co.bytes(b"-");
-        co.hash010llx(res_end);
-        co.bytes(b"] reserved as E820 entry");
-    });
 
-    // --- L164: the REAL conf1 probe (direct.c pci_check_type1
-    // :223-241: outb(0x01, 0xCFB); save/restore CF8; outl(0x80000000,
-    // CF8) + inl(CF8) readback + pci_sanity_check :200-220 (dev 0
-    // reg 0 dword not in {0xffffffff, 0, 0x0000ffff, 0xffff0000}))
-    // → pci_direct_init's print (:267). The type-2 leg and the
-    // PCI_HAS_IO_ECS extended-access print (pci_probe default OFF)
-    // are pinned away.
-    let conf1_ok = unsafe {
-        outb(0xCFB, 0x01);
-        let saved = inl(0xCF8);
-        outl(0xCF8, 0x8000_0000);
-        let mut works = inl(0xCF8) == 0x8000_0000;
-        if works {
-            outl(0xCF8, 0x8000_0000);
-            let x = inl(0xCFC);
-            works = x != 0xffff_ffff && x != 0x0000_0000 && x != 0x0000_ffff && x != 0xffff_0000;
-        }
-        outl(0xCF8, saved);
-        works
+    // The resource roots upstream creates at compile time
+    // (ioport_resource/iomem_resource, kernel/resource.c:35-48) —
+    // instantiated here as the conf1 request_region lands on the
+    // live ioport root.
+    let io = pci::PciIo {
+        rin: pci_io_in,
+        rout: pci_io_out,
     };
-    if !conf1_ok {
-        panic_model_device_probe(); // the type-2 probe leg: out of model
+    // SAFETY: addr_of write per the payload static convention.
+    unsafe { core::ptr::addr_of_mut!(PCI_E820_ZP).write(zp) };
+    let year = dmi_bios_year(); // -1 when no SMBIOS (dmi_get_bios_year)
+    let (t, tree) = f9_pci_state();
+    let ioport_root = tree.new_resource(
+        0,
+        0xffff,
+        b"PCI IO",
+        resource::IORESOURCE_IO,
+        resource::IORES_DESC_NONE,
+    );
+    let iomem_root = tree.new_resource(
+        0,
+        u64::MAX,
+        b"PCI mem",
+        resource::IORESOURCE_MEM,
+        resource::IORES_DESC_NONE,
+    );
+    tree.iomem_root = iomem_root; // the __request_resource :1338 global
+    let typ = pci::pci_arch_init(
+        t,
+        tree,
+        pci::ArchInit {
+            io: &io,
+            ioport_root,
+            bios_year: year as i32,
+            is_e820_reserved: pci_e820_reserved,
+            mcfg_entries: &mcfg_entries[..nent],
+            oem_sgi,
+            header_revision,
+            bios_found: false, // the scan above: a genuine $PCI panics
+        },
+    );
+
+    // The golden lines L162-L164, rendered from the ring in
+    // upstream emission order (L162 pci_mmconfig_add :113, L163
+    // is_mmconf_reserved :486-489 + the :540 method string, L164
+    // pci_direct_init :267). The exact ring shape IS the model's
+    // gate: a >= 2016 DMI year (the E820 leg skipped), a conf2/
+    // type-2 probe, the PCI_HAS_IO_ECS extended line and the
+    // Fatal-no-config line all land here as drift and fail loud.
+    if t.nprints() != 3 {
+        panic_model_device_probe(); // ring-shape drift (year/type-2/ECS legs)
     }
-    record(|co| {
-        co.bytes(b"PCI: Using configuration type 1 for base access");
-    });
+    match (t.prints()[0], t.prints()[1], t.prints()[2]) {
+        (
+            Some(pci::PciPrint::EcamAdded(a)),
+            Some(pci::PciPrint::EcamReservedAs(r, meth)),
+            Some(pci::PciPrint::DirectInitType(sel)),
+        ) => {
+            assert_eq!(meth, pci::ReservedMethod::E820Entry, ":540 E820 leg");
+            assert_eq!(
+                (a.res_start, a.res_end),
+                (r.res_start, r.res_end),
+                "no shrink"
+            );
+            // L162 (mmconfig-shared.c:113, %pR width-10 via
+            // hash010llx, %#llx minimal hex, %04x/%02x fixed).
+            record(|co| {
+                co.bytes(b"PCI: ECAM [mem ");
+                co.hash010llx(a.res_start);
+                co.bytes(b"-");
+                co.hash010llx(a.res_end);
+                co.bytes(b"] (base 0x");
+                let mut nd = 1usize;
+                let mut x = a.address >> 4;
+                while x != 0 {
+                    nd += 1;
+                    x >>= 4;
+                }
+                co.hex(a.address, nd);
+                co.bytes(b") for domain ");
+                co.hex(a.segment as u64, 4);
+                co.bytes(b" [bus ");
+                co.hex(a.start_bus as u64, 2);
+                co.bytes(b"-");
+                co.hex(a.end_bus as u64, 2);
+                co.bytes(b"]");
+            });
+            // L163 (is_mmconf_reserved :486-489 + :540).
+            record(|co| {
+                co.bytes(b"PCI: ECAM [mem ");
+                co.hash010llx(r.res_start);
+                co.bytes(b"-");
+                co.hash010llx(r.res_end);
+                co.bytes(b"] reserved as ");
+                co.bytes(meth.as_bytes());
+            });
+            // L164 (direct.c:267-268, "type %d" from the probe).
+            record(|co| {
+                co.bytes(b"PCI: Using configuration type ");
+                co.bytes([b'0' + sel].as_slice());
+                co.bytes(b" for base access");
+            });
+            assert_eq!(sel, 1, "golden: conf1 (type 1) selected");
+            assert_eq!(typ, 1, "pci_arch_init returns the probe type");
+        }
+        _ => panic_model_device_probe(), // out-of-model print shape
+    }
+
+    // End-state inspection (a functional check is never the print
+    // ring alone): the ECAM objects vs the LIVE MCFG table, the ops
+    // selectors, the probe facts and the LIVE ioport_resource
+    // children.
+    assert_eq!(t.raw_pci_ops, pci::RawOps::Conf1, "direct.c:294");
+    assert_eq!(t.raw_pci_ext_ops, pci::RawOps::Mmcfg, "mmcfg :694");
+    assert!(t.port_cf9_safe, "direct.c:292");
+    assert!(!t.known_bridge, ":340-372 legacy probe table empty");
+    assert!(!t.pci_bios_present, "no $PCI on SeaBIOS");
+    assert!(t.msi_default_domain, "init.c:30-33 default domain");
+    assert!(!t.mmcfg_arch_init_failed, "mmconfig_64.c:133-145 mapped");
+    let max_bus = mcfg_entries[..nent]
+        .iter()
+        .map(|e| e.end_bus as i32)
+        .max()
+        .unwrap();
+    assert_eq!(t.pcibios_last_bus, max_bus, ":690-693 last bus");
+    assert_eq!(t.nregions(), nent, "one ECAM region per MCFG entry");
+    for (r, e) in t.regions[..nent].iter().zip(&mcfg_entries[..nent]) {
+        assert!(r.used);
+        assert_eq!(
+            (r.address, r.segment, r.start_bus, r.end_bus),
+            (e.address, e.pci_segment, e.start_bus, e.end_bus),
+            "sorted list == live MCFG (single segment)"
+        );
+        // pci_mmconfig_alloc :89-91 (PCI_MMCFG_BUS_OFFSET = bus<<20):
+        assert_eq!(r.res_start, e.address + ((e.start_bus as u64) << 20));
+        assert_eq!(r.res_end, e.address + (((e.end_bus as u64) + 1) << 20) - 1);
+        assert!(r.mapped, "arch-map leg ran");
+    }
+    assert_eq!(t.events(), 0, "no out-of-model PCI events");
+    assert_eq!(tree.events(), 0, "no resource misuse legs");
+    // The conf1 probe's request_region(0xCF8, 8, "PCI conf1")
+    // (direct.c:287) is the only ioport_resource child this boot:
+    // exactly [(0xCF8, 0xCFF, "PCI conf1")].
+    let mut n_ioport_children = 0usize;
+    let mut crid = tree.child(ioport_root);
+    while crid != resource::NIL {
+        let rec = tree.slot(crid).unwrap();
+        assert_eq!((rec.start, rec.end), (0xCF8, 0xCFF));
+        assert_eq!(tree.name(crid), b"PCI conf1");
+        n_ioport_children += 1;
+        crid = tree.sibling(crid);
+    }
+    assert_eq!(n_ioport_children, 1, "ioport_resource children");
+    assert_eq!(
+        tree.child(iomem_root),
+        resource::NIL,
+        "ECAM iomem insert is the late_initcall leg (out of this era)"
+    );
 
     // (L165-L169 the five mtrr: lines — B-35-2 deferral, above.)
 
@@ -8871,8 +8985,14 @@ All kprobes are optimized if possible.",
     });
 
     // Boot verification pass (silent on success): the composed
-    // firmware state vs the pinned VM golden (§16; drift = fail loud).
-    if base != 0xb000_0000 || segment != 0 || start_bus != 0 || end_bus != 0xff {
+    // firmware state vs the pinned VM golden (§16; drift = fail
+    // loud) — now over the parsed MCFG entries that fed the crate
+    // (the region-field gates above prove the objects match).
+    if mcfg_entries[0].address != 0xb000_0000
+        || mcfg_entries[0].pci_segment != 0
+        || mcfg_entries[0].start_bus != 0
+        || mcfg_entries[0].end_bus != 0xff
+    {
         panic_model_device_probe();
     }
 }
@@ -12051,6 +12171,104 @@ static mut F8B_REGISTRY: base::BaseRegistry = base::BaseRegistry::NEW;
 /// `KobjectTable::owner` invariant: set by wire_owner before any of
 /// those ktypes exists, and this static outlives every consumer).
 static mut F8B_MODEL: base::model::DeviceModel = base::model::DeviceModel::NEW;
+
+/// F.9b-1: the PCI access-layer table (`pci_mmcfg_list`, the
+/// `raw_pci_ops`/`raw_pci_ext_ops` selectors, `pcibios_last_bus`,
+/// the print ring) — rust/drivers/pci over the LIVE conf1 ports and
+/// the live MCFG table.
+///
+/// # Safety
+/// Single boot thread serializes every owner in this era; the
+/// whole-kernel static-instance convention (the `f7b_desc` note).
+static mut F9_PCI_TABLE: pci::PciTable = pci::PciTable::NEW;
+
+/// F.9a: the payload resource tree — `ioport_resource` +
+/// `iomem_resource` (kernel/resource.c:35-48) created in the mb35
+/// window; the conf1 probe's `request_region` lands on the live
+/// ioport root. Safety: as `F9_PCI_TABLE`.
+static mut F9_RES_TREE: resource::ResourceTree = resource::ResourceTree::NEW;
+
+/// The zeropage pointer captured for [`pci_e820_reserved`] (the
+/// model-era E820 table read — same table the pre-F.9 leg used).
+static mut PCI_E820_ZP: usize = 0;
+
+/// Mutable accessors for the two PCI-era whole-kernel instances.
+///
+/// # Safety
+/// Single boot thread; see the static notes.
+fn f9_pci_state() -> (
+    &'static mut pci::PciTable,
+    &'static mut resource::ResourceTree,
+) {
+    // SAFETY: as documented on the statics.
+    unsafe {
+        (
+            &mut (*core::ptr::addr_of_mut!(F9_PCI_TABLE)),
+            &mut (*core::ptr::addr_of_mut!(F9_RES_TREE)),
+        )
+    }
+}
+
+/// The [`pci::PciIo`] read backend over the real `in` port helpers.
+fn pci_io_in(port: u16, len: u8) -> u32 {
+    // SAFETY: port I/O at boot with the access sizes upstream uses
+    // (conf1 read/write are dword-only, :36-63; byte at 0xCFB).
+    unsafe {
+        match len {
+            1 => inb_masked(port) as u32,
+            2 => inw(port) as u32,
+            4 => inl(port),
+            _ => 0xffff_ffff, // upstream ins/outs never ask (recorded)
+        }
+    }
+}
+
+/// The [`pci::PciIo`] write backend over the real `out` helpers.
+fn pci_io_out(port: u16, len: u8, val: u32) {
+    // SAFETY: as pci_io_in.
+    unsafe {
+        match len {
+            1 => outb(port, val as u8),
+            2 => outw(port, val as u16),
+            4 => outl(port, val),
+            _ => {}
+        }
+    }
+}
+
+/// `e820__mapped_all(start, end, E820_RESERVED)` over the boot
+/// zeropage table — the [`__e820__mapped_all`] walk (e820.c:
+/// 111-143: per-entry type filter, the overlap skip, the
+/// prefix-coverage `start` advance, full-coverage true). The
+/// predicate is a plain `fn` pointer (no captures), so the zp comes
+/// from [`PCI_E820_ZP`] captured at window start.
+///
+/// [`__e820__mapped_all`]: ../../../../../docs/design/f9-pci-notes.md
+fn pci_e820_reserved(start: u64, end: u64) -> bool {
+    let zp = unsafe { core::ptr::addr_of!(PCI_E820_ZP).read() }; // set at window start
+    let n = unsafe { rd8(zp + ZP_E820_ENTRIES) } as usize; // SAFETY: live zp
+    if n > E820_MAX_ENTRIES_ZEROPAGE {
+        return false; // table beyond zeropage capacity: no coverage claim
+    }
+    let mut start = start;
+    for idx in 0..n {
+        let ent = zp + ZP_E820_TABLE + idx * E820_ENTRY_SIZE;
+        let (addr, size, etype) = unsafe { (rd64(ent), rd64(ent + 8), rd32(ent + 16)) }; // SAFETY: idx < capacity
+        if etype != 2 {
+            continue; // :118 type && entry->type != type
+        }
+        if addr >= end || addr + size <= start {
+            continue; // :121-122 no overlap
+        }
+        if addr <= start {
+            start = addr + size; // :130-131 advance past the prefix entry
+        }
+        if start >= end {
+            return true; // :136-137 fully covered
+        }
+    }
+    false // :141 return NULL
+}
 
 /// Gate sentinel: the driver-model registry diverged (never in a
 /// healthy boot).

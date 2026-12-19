@@ -99,19 +99,28 @@ order; the payload currently models that ordering in mb37f.
   the tree, insert/request/conflict legs incl. IORESOURCE_UNSET,
   %pR-compatible fields) + host tests vs the C semantics. No boot
   surface yet (consumed by F.9b).
-- F.9b — pci core objects + scan: access layer as raw_pci_ops
-  objects, pci_create_root_bus (#8-#9 with real kobjects
-  registered through the F.8 model), pci_scan_child_bus ->
-  pci_setup_device (#11-#13) incl. BAR resources into the
-  resource tree; #1/#2/#3 as mmconfig/conf1 objects (MCFG-driven,
-  E820-reserved check against MB5C_RESERVED); host tests +
-  payload integration at the SAME stream positions (the
-  announcement window REMAINS as the byte-exact gate, fed from
-  the real objects; synthetic emit deleted only after the diff
-  proves object-driven emission identical).
+- F.9b-1 — access layer (SPLIT OF F.9b; LANDED 2026-12-19,
+  `9a5dc2d` + payload wiring): conf1/conf2 raw ops + ECAM table +
+  pci_arch_init + pcbios leg, payload-integrated in the mb35
+  window (golden #1-#3 re-earned, matrix f9b1 20/20).
+- F.9b-2 — pci core objects + scan (REVISED 2026-12-19 after
+  extracting the golden interleave from matrix-f9b1/logs/
+  flag-2048.log L121-148): covers #8-#16 as ONE unit — the
+  quirk/configure prints (#14 pci_fixup_video at
+  pci_fixup_device(pci_fixup_header), #15 ext tags at
+  pci_configure_device, #16 quirk_ich7_lpc) fire PER-DEVICE
+  inside pci_device_add, i.e. interleaved with the per-device
+  #11-#13 lines; the announcement window cannot be split at the
+  device boundary, so quirks #14/#16 + ext tags #15 moved from
+  the F.9c list to here. pci_create_root_bus (#8-#9 with real
+  kobjects through the F.8 model), pci_scan_child_bus_extend ->
+  pci_scan_slot -> pci_setup_device (#11-#13) incl. BAR
+  resources + claims (pcibios_resource_survey_bus via
+  pci_claim_resource, silent KERN_DEBUG legs) + the
+  pcibios_resource_survey_bus tree inserts.
 - F.9c — host-bridge ACPI leg (#4-#7, #10, #17: crs/e820 windows
   from the acpi-parse data + the root-bridge registration +
-  pci_link configured-for lines), quirks (#14-#16), vgaarb (#18)
+  pci_link configured-for lines), vgaarb (#18)
   re-earned from the registered class-0300 device.
 - Each sub-unit: gates re-anchor onto the LIVE object state
   (host cells + payload endstate gates), matrix re-run 20/20 on
@@ -137,3 +146,105 @@ order; the payload currently models that ordering in mb37f.
 6. Where pci_scan_root_bus "pci_bus %04x:%02x: card bus max..."
    etc. — CONFIRM none of the intermediate probe.c prints fire on
    this geometry (the golden is the arbiter: window lines only).
+   RESOLVED (2026-12-19, probe.c read): dev_dbg-only lines
+   ("scanning bus" :3099, "fixups for bus" :3116) + KERN_DEBUG
+   pcibios_resource_survey_bus "Allocating resources"
+   (i386.c:380) — below console_loglevel, absent from golden.
+
+## 6. F.9b-2 verified anchors (line-checked 2026-12-19)
+
+- `pci_create_root_bus` probe.c:1239-1264 (thin: alloc_host_bridge
+  :686, dev.parent, list_splice_init(resources→windows), sysdata,
+  busnr, ops, register_host_bridge); golden #8 prints via the
+  `!parent` pr_info leg at :1080 (acpi_pci_root_add passes parent
+  NULL, pci_root.c:1045) — NO device prefix.
+- `pci_register_host_bridge` :995-1160: alloc_bus :1009;
+  bus->number=busn_res.start=busnr :1018; pci_find_bus dup :1028;
+  bridge dev_set_name "pci%04x:%02x" :1036; windows spliced off
+  :1044; device_add(bridge) :1045; bus dev.class=pcibus_class,
+  dev.parent=bridge :1060-1061; bus dev_set_name "%04x:%02x"
+  :1063; device_register(bus) :1066; #8 :1077-1080; coalesce loop
+  :1089-1106 (zeroed-marker release); initial-resources loop
+  :1109-1144: IORESOURCE_BUS → pci_bus_insert_busn_res else
+  pci_bus_add_resource (LIST APPEND ONLY, bus.c:64-76), offset-
+  addr suffix (q35: no " (bus address ...)" legs), #9 print
+  :1141; pci_root_buses add :1148-1150.
+- Scan: pci_scan_child_bus_extend :3090 (slot loop :3102-3103,
+  pcibios_fixup_bus :3117, bridge legs silent on q35 bus0 — no
+  hdr-type-1 devices); pci_scan_slot :2872 (fn0-bail, next_fn
+  :2824 multifunction-only); pci_scan_single_device :2786
+  (pci_get_slot dedup → scan_device → pci_device_add);
+  pci_scan_device :2604 (read_dev_vendor_id :2575 POSSIBLE_ERROR/
+  0/0xffff/0xffff0000 bail; alloc :2506; vendor/device split
+  :2616-2617; setup_device :2620).
+- `pci_setup_device` :2025-2100+: hdr_type byte read :1922 →
+  FIELD_GET :2038; dev_set_name "%04x:%02x:%02x.%d" :2064; class
+  dword :1892 → dev->revision/dev->class :2070-2071; cfg_size
+  :2075; fixup_early :2088; #11 print :2094-2096 + pci_type_str
+  :1978-2013 (conventional endpoints; 00:02.0 = "PCIe Root
+  Complex Integrated Endpoint" via pci_is_pcie+pcie_type).
+- BARs: pci_read_bases :325 (cmd-decode disable :341-346,
+  __pci_size_stdbars pre-read sizing, ROM :349, restore :352-354;
+  header-0 call :2118 (6 BARs + PCI_ROM_ADDRESS));
+  __pci_read_base :200-322: res->name=pci_name :209, POSSIBLE-
+  ERROR guards :219-229, decode_bar :231, IO/MEM masks :234-240,
+  64-bit merge :250-256, pci_size :262 (mirror EXISTS as
+  pci_size_m), !sz64 → fail :259-260/:263-265, fail: flags=0
+  :316-317, identity
+  bus_to_resource round-trip check :291-314, #12/#13 print
+  :319-321 `if (res->flags) pci_info("%s %pR")`; res_name table
+  pci.c:813 ("BAR 0".."BAR 5", "ROM").
+- Claims: pcibios_resource_survey_bus i386.c:378 (KERN_DEBUG line
+  + allocate_bus_resources :236 + allocate_resources
+  :310-324 called :384-385 + rom :388) called from acpi_pci_root chain
+  pci_root.c:739; pcibios_allocate_dev_resources i386.c:252-312
+  (r->parent skip, !r->start skip, cmd-IO/MEM disabled gate,
+  pass==disabled → pci_claim_resource; claim-fail → save fw addr
+  + start=0 reassign-pending; ROM-ENABLE turn-off :313-326);
+  pci_claim_resource setup-res.c:136 (UNSET print leg,
+  ROM_SHADOW silent-skip :152, pci_find_parent_resource root
+  pick, request_resource_conflict — inserts dev->resource[idx]
+  ITSELF into the live tree (r->parent set)).
+- device_add: pci_device_add :2732-2784 — pci_configure_device
+  :2458 FIRST (:2736; pci_configure_extended_tags :2279-2325
+  called :2461: pci_is_pcie && DEVCAP EXT_TAG && !host->no_ext_-
+  tags && !(ctl&EXT_TAG) → #15 print :2319 + set), fixup_header
+  :2753 (pci_fixup_device quirks.c:202 section walk; FIXUP_CLASS
+  header entries: pci_fixup_video fixup.c:354-401 (DECLARE
+  :399-400) — vga_default_device()==NULL-early leg, cmd-decode
+  set → disable_rom, release parent if claimed, res :=
+  [0xC0000,0xDFFFF] MEM|ROM_SHADOW|PCI_FIXED, #14 print :394;
+  quirk_ich7_lpc quirks.c:994-1004 (ICH8 registrations
+  :1008-1012 incl 0x2918) → ich6_lpc_acpi_gpio :910 (byte 0x44 &
+  0x80 → quirk_io_region(0x40, 128, resno 8, "ICH6 ACPI/GPIO/TCO")
+  :659-688: word read, ~(size-1) mask, 0-skip, res name=pci_name
+  flags=IO, pci_claim_resource success → #16 print); list_add
+  bus_list :2764; device_add :2774 (F.8 model consumer).
+- Golden interleave (flag-2048.log L129-148, VERIFIED): per-
+  device blocks in devnr order 00:00.0(#11 only), 00:01.0(#11,
+  BAR0 pref, BAR2, ROM, #14), 00:02.0(#11 PCIe-RCIEP, BAR0-3,
+  ROM, #15), 00:1f.0(#11, #16 — NO BAR lines: BARs unset),
+  00:1f.2(#11, BAR4, BAR5), 00:1f.3(#11, BAR4). The 7 root-bus
+  resources of #9 order: [io 0x0000-0x0cf7] [io 0x0d00-0xffff]
+  [mem 0x000a0000-0x000bffff] [mem 0x80000000-0xafffffff]
+  [mem 0xc0000000-0xfebfffff] [mem 0x100000000-0x8ffffffff]
+  [bus 00-ff] (last — secondary leg appended in
+  acpi_pci_root_add pci_root.c, all window-flagged except bus).
+
+## 7. §5 resolutions (from the F.9b-1 pinned reading)
+
+- Q2 RESOLVED: x86_init.pci.arch_init is NULL on the PC subarch
+  (arch/x86/kernel/x86_init.c:111-115) → pcbios stays 1 →
+  pci_pcbios_init runs SILENTLY (no $PCI on SeaBIOS: pci_bios_-
+  present false) and pci_direct_init runs from init.c:46.
+- Q3 RESOLVED: the " window" suffix on #9 comes from
+  IORESOURCE_WINDOW through %pR (lib/vsprintf.c:1142), set by the
+  acpi-side resource producers (F.9c crs leg) — NOT by
+  pci_bus_add_resource, which is a pure list append
+  (drivers/pci/bus.c:64-76). Global-tree insertion for the root
+  windows is NOT done by that path (pcibios_*_allocate* legs
+  only; root windows themselves stay un-inserted in this era).
+- Q5 RESOLVED: pci_mmcfg_late_insert_resources (mmconfig-shared.c
+  :744-776, late_initcall) is the ONLY iomem insert for ECAM;
+  outside the model era, honestly uninserted at model end
+  (payload gate asserts iomem child list empty).

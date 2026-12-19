@@ -835,8 +835,24 @@ initialization; sequencing does not follow golden line order.
     walk family, __adjust_resource, expand_to_fit (CXL),
     release_mem_region_adjustable, muxed retry (condition-
     detected), procfs seq.
-  - **F.9b — pci objects + scan** and **F.9c — ACPI host-bridge
-    leg + quirks + vgaarb** per docs/design/f9-pci-notes.md §4.
+  - **F.9b-1 — pci access layer** (rust/drivers/pci access half:
+    conf1/conf2 raw ops + ECAM table + pci_arch_init chain):
+    **LANDED 2026-12-19** (crate `9a5dc2d` + payload wiring; boot
+    matrix f9b1 20/20 on image 54b866cc… — golden lines #1-#3
+    (ECAM add / reserved-as-E820 / type-1) re-earned from the live
+    objects + end-state gates (ops selectors, port_cf9_safe,
+    pcibios_last_bus, per-region MCFG match + bus-offset math,
+    ioport_resource conf1 child, event bits zero); 14 host
+    differential cells; crate clippy 0; workspace 855/0. Evidence
+    docs/evidence/f9b1-access-20261219/. Pending legs panic/event-
+    gated: conf2/type-2, $PCI pcbios ops, PCI_HAS_IO_ECS line,
+    above-4GB/multi-segment MCFG, late iomem insert).
+  - **F.9b-2 — pci objects + scan** (probe.c host-bridge/bus/dev
+    objects + scan + BAR claims; golden #8-#16 — per-device
+    interleaving VERIFIED from flag-2048.log: the quirks #14/#15/
+    #16 fire inside pci_device_add and must land with the scan
+    leg) and **F.9c — ACPI host-bridge leg + links + vgaarb**
+    (#4-#7, #10, #17, #18) per docs/design/f9-pci-notes.md §4.
 - **F.10 — ACPI subsystem core** (rust/drivers/acpi): namespace
   objects over the existing acpi-parse crate, tables lifecycle,
   events/SCI, processor; pnpacpi/glue/button lines re-earned.
