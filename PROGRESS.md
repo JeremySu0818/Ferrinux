@@ -36,60 +36,74 @@ F.10b fixed power-button pair (input + acpi/button crates), F.10c
 claims; F.11a real tty/serial-core + 8250 + pnp-driver chain; F.11b
 real console registry + univ8250 console lifecycle (CON_INITCALL
 walk); F.11c i8042/serio/libps2/atkbd/psmouse over LIVE IRQ1/IRQ12
-(the five-line golden family + the input1/input3 pair).
+(the five-line golden family + the input1/input3 pair); F.VTb+F.VTc
+drivers-tty vt/vgacon con_init crate + REAL con_init as the FIRST
+.con_initcall payload cell (L116 re-earned, silent vt_console_driver
+NoMatch, LIVE vga+ ioport claim + device endstate gates).
 
 **Just landed (2026-12-20 snapshot):**
-- F.11c LANDED: the golden family [PNP0303:KBD,PNP0f13:MOU] + the
-  two `serio:` port lines + `input: AT Translated Set 2 keyboard as
-  /devices/platform/i8042/serio0/input/input1` (probe id 0xab41) +
-  `input: ImExPS/2 Generic Explorer Mouse as
-  /devices/platform/i8042/serio1/input/input3` (IM Ex protocol, id 4,
-  pktsize 4, the input2 gap from the doomed atkbd-AUX attempt) are
-  FUNCTIONAL end-to-end: the input crate's serio bus + i8042
-  controller + i8042_pnp + libps2 + atkbd + psmouse_base (+7 vendor
-  detect modules) drive the REAL QEMU 8042 under LIVE IRQ1/IRQ12
-  delivery (crate ISR cores as real irq_chip actions), with the
-  golden CTR trajectory, the 102-leg mouse ladder, fail-loud family
-  sentinels and endstate gates (matrix f11c1 **20/20**, one
-  pit-class retry; evidence `docs/evidence/f11c-i8042-serio-input-20261219/`).
-  Three ROOT CAUSES landed with the unit: (1) `libps2` ISR-shared
-  fields required volatile accessors (compiler-cached stale `nak`
-  made every ps2_command fail -EIO — live-boot-only failure);
-  (2) `mb42f_pnp_resource_window`'s ~66 KiB stack frame (the 40 KiB
-  `devices::DeviceSet` + `HidCounters` as locals) overflowed the
-  boot stack into .bss — both are statics now (`MB42F_SCANSET`
-  in-place, `MB42F_COUNTERS` new; `HidCounters::new` const);
-  (3) the unified boot stack 32→64 KiB (4x BOOT_STACK_SIZE recorded
-  deviation, incident rationale in the asm block; frame-budget
-  reduction is an OPEN cross-cutting obligation in inventory 08).
-  The two stack incidents were root-caused with QEMU `-S` + gdb
-  hardware watchpoints on `JIFFIES_64` (transcripts in the evidence
-  dir). Supporting generalizations: irq-core SHARED-action flags,
-  apic `x86_vector_activate_reserved`, acpi-parse busid fix +
-  `i8042_pnp` migration into the input crate.
-- Current image sha256 `bd2a900be80165a35d586b284e1a24d647e9508e71773965bf21c4925d1aea46`
-  (F.11c); record `docs/evidence/f11c-i8042-serio-input-20261219/build-record-f11c.json`.
-- F.11b (matrix f11b1 20/20) + F.11a + F.10c gate fix are COMMITTED
-  (see the work log); F.11c + the boot-stack deviation record + the
-  maps entry land in THIS commit.
+- F.VTb+F.VTc LANDED: golden L116 `Console: colour VGA+ 80x25` is
+  re-earned from the REAL `vt.c:3904` pr_info site inside the REAL
+  `con_init` running as the FIRST `.con_initcall` cell (f7, link
+  order = vt.o before 8250_core.o). The crate (`rust/drivers/tty`
+  `vt.rs`+`vgacon.rs`, 7 host cells, exact 8240-op con_init device
+  ledger over an emulated std-VGA) drives the LIVE QEMU VGA:
+  efi-gated `vgacon_register_screen` install leg reading the LIVE
+  zeropage screen_info, the full startup register dance, the
+  save_screen VRAM→shadow copy, do_clear, set_origin, the cursor
+  RMW with the SeaBIOS 0x0A/0x0B residue CAPTURED (0x0D/0x0E, never
+  assumed), and the "vga+" `request_resource` (STATIC
+  `flags=IORESOURCE_IO` — NOT request_region; gate 0x1206 caught
+  the first mistake) claiming 0x3C0-0x3DF on the LIVE ioport tree
+  (F.9 roots instantiation moved to the console era as the first
+  live claim; re-homed under the PCI0 window by the crate's
+  __insert_resource containment leg exactly as C).
+  `register_console(&vt_console_driver)` is the golden SILENT
+  NoMatch no-op on console=ttyS0 (name "tty" vs "ttyS": the VT
+  console NEVER enters the registry — registry n==0 after f7, n==1
+  at the F.11b gate; gate 0x1233 caught `Console::new`'s all-true
+  fn-presence defaults; the printk cell
+  `vt_console_driver_nomatch_is_silent_noop` pins it). The modeled
+  no_vga/desc/record chains in mb25 are RETIRED. Endstate gates
+  0x1201-0x1247: LIVE CR 0C/0D=0 + 0E/0F=pos_word + 0A/0B
+  residue-masked readbacks, VRAM[0..4000)==shadow, vt/vga object
+  endstate, ioport census +vga+ (3 censuses updated). Matrix fvt1
+  **20/20** (flag256 two pit-class retries); evidence
+  `docs/evidence/fvt-vt-console-payload/` (incl. the live-state
+  probe capture); design `docs/design/fvt-vt-console.md`.
+  STAYS OPEN: the vt RUNTIME layer (vc_allocate/con_open/
+  con_install, console_timer, selection/SAK, runtime
+  con_switch/scroll, vt_ioctl, font ops + doresize, dummy_con).
+- Current image sha256 `cd795b7243b4c140e6ebf472c83c3038282cddee6aa39e9c944ab3e6c921cfc2`
+  (F.VTc); record `docs/evidence/fvt-vt-console-payload/build-record-fvt1.json`.
+- F.11c (matrix f11c1 20/20, evidence
+  `docs/evidence/f11c-i8042-serio-input-20261219/`) is COMMITTED
+  (`3d50057`); the boot-stack 64 KiB deviation + frame-budget
+  obligation ride with it.
 
 **Next dependency-ready tasks (inventory 08):**
 1. **F.10 remainder — SCI/PM1 event RUNTIME + ACPI glue**: the real
    `acpi_irq` request_irq over the FADT SCI GSI (osl.c:72/593-605
-   acpi_sci_irq legs), PM1 enable-register programming, the
-   tables lifecycle, processor objects, acpi_bus_type/LNXSYSTM:00.
-   F.11c closed the PS/2 side of the pnp scan; the SCI side stays.
+   acpi_sci_irq legs), PM1 enable-register programming, the GPE
+   runtime (acpi_ev_*: fixed-event init, gpe block + _Lxx/_Exx
+   DISPATCH_METHOD association, CAN_WAKE via _PRW,
+   acpi_update_all_gpes → LIVE GPE0 enable-byte writes — re-earning
+   the L183 "Enabled 2 GPEs" from a real enable count),
+   acpi_enable() SCI_EN on LIVE PM1a_CNT, the tables lifecycle,
+   processor objects, acpi_bus_type/LNXSYSTM:00. Chain fully
+   sourced 2026-12-20 (bus.c acpi_init/acpi_subsystem_init/
+   utxfinit.c acpi_enable_subsystem/evevent.c/evgpeblk.c/evxfgpe.c/
+   evgpeinit.c/scan.c:2934).
 2. The nvram/drm announcement lines in the mb46f window.
 3. F.12 block + net cores (hash-table windows re-earned from REAL
    table allocations; gendisk/socket objects).
-4. F.VT (VT layer + vgacon — re-earn golden L121; scheduled after
-   the F.11 family per dependency order).
+4. vt RUNTIME layer follow-ups (per the F.VT inventory flip above).
 
 **Standing gates / recorded debt:** payload clippy EXACTLY the 8
 baseline sites (main.rs 103, 2302, 3020, 3021, 3802, 3888, 3995,
-4376 at the F.11c snapshot); touched crates clippy 0 (lib +
-`--all-targets`) + fmt clean; workspace `cargo test` green (946
-results at the F.11c snapshot);
+4376 — re-verified at the F.VTc snapshot); touched crates clippy 0 (lib +
+`--all-targets`) + fmt clean; workspace `cargo test` green (954
+results at the F.VTc snapshot);
 payload-touching changes pass the 20-boot matrix via
 `tools/tests/run_matrix.sh` (launch in BACKGROUND without a foreground
 timeout); NEVER rebuild `dist/*.bin` while a matrix runs; documented
@@ -4556,3 +4570,69 @@ of size/config, hand-derivation-pinnable):
   matrix **f11c1 20/20** (flag2048 attempts=3, pit-class flake);
   image `bd2a900b…`; evidence
   `docs/evidence/f11c-i8042-serio-input-20261219/`.
+
+### 2026-12-20 — F.VT con_init arc LANDED: F.VTa design (`ff42cb1`) + F.VTb crate (`543c8fc`) + F.VTc payload (this commit) — golden L116 re-earned from the REAL vt.c:3904 pr_info (matrix fvt1 20/20)
+- Scope (design `docs/design/fvt-vt-console.md`, R-1..R-5 resolved
+  in §10): the vt `con_init` (vt.c:3849-3913, CON_INITCALL :3915)
+  with its `vgacon_startup` register dance, the efi-gated
+  `vgacon_register_screen` install leg (setup.c:1263-1267 reading
+  the LIVE zeropage screen_info + efi_loader_signature EL32/EL64
+  gate @zp+0x1c0), `vc_init`+`do_clear`, `set_origin`, the
+  `vt_console_driver` `register_console` leg and the L116/L121-era
+  `Console: colour VGA+ 80x25` print — replacing the M-B.25
+  state-gated model producers.
+- F.VTb (crate `543c8fc`): `rust/drivers/tty/src/{vt.rs,vgacon.rs}`
+  upstream-aligned bodies (con_init/vc_init/do_update_region/
+  build_attr/set_cursor + vgacon startup/save_screen/switch/
+  set_origin/set_cursor_size/cursor arms/putcs-EMPTY, `write_vga`
+  wire order mirrored byte-exactly) with the `VgaIo` device seam;
+  7 host cells (`tests/fvt_vt_vgacon.rs`) pin the EXACT device
+  ledgers (startup 16+33+64 ops, TOTAL 8240-op con_init ledger,
+  boot-origin window, cursor memo, do_update_region run walk).
+  Design corrections re-earned from source: VGA_FONTWIDTH=8;
+  v7.3.9 `vgacon_set_origin` reads NO CRs; do_update_region
+  per-line attrib reload + transition re-read OUTSIDE the p>q
+  guard; DAC entries are `entry*3`-indexed; `cur_default =
+  CUR_UNDERLINE` (=2).
+- F.VTc (payload, this commit): f7_vt_con_init as the FIRST
+  `.con_initcall` cell (2-cell section, golden f7-then-f6 order);
+  the FvtVgaIo adapter (LIVE 0x3D4/0x3D5/0x3C0-0x3DF/0xB8000, the
+  vga+ ioport `request_resource` — STATIC IORESOURCE_IO resource,
+  NOT request_region, the 0x1206 gate caught the first mistake —
+  LAST_CR tracking, and the FIRST 0x0A/0x0B read capturing the
+  SeaBIOS cursor residue 0x0D/0x0E); the silent
+  `register_console` NoMatch leg (gate 0x1233 caught
+  `Console::new`'s all-true defaults — `has_match:false` pinned by
+  the new printk cell `vt_console_driver_nomatch_is_silent_noop`);
+  `f9_ensure_resource_roots` (ioport/iomem root instantiation
+  MOVED from mb35 to the mb25 prologue — the f7 claim is the first
+  LIVE ioport claim; vga+ later re-homed under PCI0 by the
+  resource crate's `__insert_resource` containment leg, C
+  resource.c:947-968); mb25 retired the modeled desc/record/no_vga
+  chains (census/walk legs preserved); the walk gate now expects
+  2 cells/rets [0,0]; three ioport censuses updated (+vga+:
+  mb35 [vga+,conf1], ACPI io_children[0] RTC+vga++FWCFG, serial
+  era 4 entries); `fvt_vt_endstate_gates` codes 0x1201-0x1247
+  (LIVE CR 0C/0D=0 + 0E/0F=pos_word + 0A/0B vs the CAPTURED
+  residue, VRAM[0..4000)==model shadow, vt object endstate fg/
+  master_display_fg/cursor_type, ioport census n==1 vga+, registry
+  n==0 after f7 / n==1 at the F.11b gate).
+- Live-fixture facts captured (throwaway probe, evidence
+  `docs/evidence/fvt-vt-console-payload/spot-boot-with-live-probe.log`):
+  SeaBIOS CR 0A/0B residue 0x0D/0x0E; si orig_x=orig_y=0,
+  points=16, mode=00, ega_bx=0x0003, isVGA=01; VRAM seed word
+  0x0720. The design doc §5.7/§6 correction: on console=ttyS0 the
+  VT console NEVER enters the console registry (printk.c:3926-
+  3927/:3947 -ENOENT → :4140-4145 `goto unlock`) — the first
+  draft's "2 consoles" endstate was WRONG per the pinned C.
+- Verification: workspace **954/0**; drivers-tty + printk clippy 0,
+  touched files fmt clean; payload clippy exactly the 8 baseline
+  sites; spot boot fvt-spot5 (249 lines, 0 sentinels, MB5A done,
+  L116 byte-exact ADJACENT to `printk: console [ttyS0] enabled`
+  per golden L116→L117); matrix **fvt1 20/20** (flag256 2
+  pit-class retries only); image `cd795b72…`; evidence
+  `docs/evidence/fvt-vt-console-payload/` (README, probe capture +
+  excerpt, matrix.out, attempts, cmp-*, logs+attempts,
+  build-record-fvt1.json); maps `fvt-vt-console` unit + f11b tail
+  update; inventory 08 F.VT flipped (con_init slice LANDED, vt
+  RUNTIME layer OPEN).

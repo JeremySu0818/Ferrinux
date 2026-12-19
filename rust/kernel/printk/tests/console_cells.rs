@@ -219,6 +219,44 @@ fn register_console_no_match_rejects() {
     assert!(events.is_empty());
 }
 
+/// F.VTc: the EXACT golden `register_console(&vt_console_driver)`
+/// shape (vt.c:3540-3548: name "tty", index -1, flags
+/// CON_PRINTBUFFER, .setup/.device present, NO .match) against the
+/// family's real console=ttyS0 cmdline entry — the default-matching
+/// strcmp leg (:3926-3927) continues past "ttyS", try_enable returns
+/// -ENOENT and the VT console is silently NOT registered. This is
+/// the payload f7 cell's expected path.
+#[test]
+fn vt_console_driver_nomatch_is_silent_noop() {
+    let mut reg = ConsoleRegistry::new();
+    console_setup(&mut reg, b"ttyS0", true).unwrap();
+    let vt_console = Console {
+        has_setup: true,  // .setup = vt_console_setup
+        has_device: true, // .device = vt_console_device
+        has_match: false, // NO .match — default matching only
+        ..Console::new(b"tty", -1, CON_PRINTBUFFER)
+    };
+    let mut events = Vec::new();
+    let mut setup = |_co: &mut Console, _o: Option<&[u8]>| -> i32 {
+        panic!("setup must not run for a name-mismatched entry");
+    };
+    let mut m = |_c: &Console, _e: &ConsoleCmdline| MatchOutcome::NotMatched;
+    let mut hooks = RegHooks {
+        con_match: &mut m,
+        setup: &mut setup,
+    };
+    assert_eq!(
+        register_console(&mut reg, vt_console, &mut hooks, &mut |e| events.push(e)),
+        Err(ConsoleErr::NoMatch)
+    );
+    assert_eq!(reg.n, 0); // C: goto unlock, the VT console never enters the list
+    assert!(events.is_empty());
+    // The cmdline census is untouched (the f6 leg still sees its
+    // ttyS0 entry after the f7 no-op).
+    assert_eq!(reg.n_cmdline, 1);
+    assert_eq!(reg.cmdline[0].name_str(), TTY_S);
+}
+
 #[test]
 fn register_console_setup_error_rejects() {
     let mut reg = ConsoleRegistry::new();

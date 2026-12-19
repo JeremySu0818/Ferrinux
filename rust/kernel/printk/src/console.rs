@@ -98,9 +98,13 @@ pub enum ConsoleErr {
     /// register bootconsole" leg :4088-4092) — fixture-absent.
     LateBootconsoleNotModeled,
     /// `register_console` completed with no preferred-console match
-    /// (C: the console is silently NOT registered, :4140-4145): a
-    /// real occurrence on this family would mean a diverged match
-    /// chain.
+    /// (C: the console is silently NOT registered, :4140-4145). Two
+    /// legitimate golden occurrences: a fixture drift for the
+    /// console= target itself (the f6 ttyS0 leg must always match),
+    /// and the EXPECTED silent no-op of `register_console(&vt_console_driver)`
+    /// (vt.c:3911) on a `console=ttyS0` family (name "tty" never
+    /// matches the "ttyS" cmdline entry —
+    /// try_enable_preferred_console returns -ENOENT, printk.c:3947).
     NoMatch,
     /// `preferred_console >= 0` yet `try_enable_*` matched nothing
     /// for the only console of the fixture family — the golden
@@ -593,8 +597,9 @@ pub fn register_console(
             return Err(ConsoleErr::UnpreferredNotModeled);
         }
         // :4140-4145: err ⇒ nbcon_free + goto unlock — NOT
-        // registered, silent in C. On this family it means a
-        // diverged match chain.
+        // registered, silent in C (the vt_console_driver no-op on a
+        // console=ttyS0 family; a diverged match chain for the
+        // console= target itself).
         return Err(ConsoleErr::NoMatch);
     }
     // 6. bootcon ⇒ clear CON_PRINTBUFFER (:4153-4157): fixture has

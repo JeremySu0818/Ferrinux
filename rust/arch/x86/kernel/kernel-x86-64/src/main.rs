@@ -5816,16 +5816,20 @@ fn mb24_start_kernel_window() {
 }
 
 /// M-B.25: the console announce pair (golden L116-117; design
-/// docs/design/boot-mid-window-slice.md §6). L116 is the vgacon/vt
-/// console description (vgacon_startup's display_desc branch chain over
-/// the RUNTIME zeropage screen_info — drivers/video/console/vgacon.c:
-/// 184-369 + the vt.c:3904-3907 pr_info), L117 the register_console
-/// enabled line for the console= preferred console (kernel/printk/
-/// printk.c:4219 con_printk + kernel/printk/internal.h:17-21 — nbcon →
-/// no "legacy " prefix, non-boot → no "boot" prefix; the name/index
-/// from the console=ttyS<N> cmdline token). Golden-order position:
-/// after the M-B.24 window (L115), before the M-B.26 window; the SRCU
-/// pair (L141-142) moved to mb25_srcu_announce (M-B.26 ordering).
+/// docs/design/boot-mid-window-slice.md §6 + docs/design/
+/// fvt-vt-console.md). L116 is the REAL `con_init()` (vt.c:3849-3913)
+/// FIRST `.con_initcall` cell — the f7 cell runs the crate con_init
+/// over the LIVE zeropage screen_info (install leg below, the
+/// efi-gated `vgacon_register_screen` of arch/x86/kernel/setup.c:
+/// 1263-1267, placed at its first consumer per the silent-leg
+/// precedent) + the LIVE VGA device, and renders the vt.c:3904-3907
+/// pr_info at the real site; L117 the register_console enabled line
+/// for the console= preferred console (kernel/printk/printk.c:4219
+/// con_printk + kernel/printk/internal.h:17-21 — nbcon → no "legacy "
+/// prefix, non-boot → no "boot" prefix; the name/index from the
+/// console=ttyS<N> cmdline token). Golden-order position: after the
+/// M-B.24 window (L115), before the M-B.26 window; the SRCU pair
+/// (L141-142) moved to mb25_srcu_announce (M-B.26 ordering).
 fn mb25_console_announce(zp: usize) {
     // The screen_info field offsets (include/uapi/linux/screen_info.h
     // :12-23; screen_info at boot_params offset 0 — bootparam.h:117).
@@ -5834,8 +5838,6 @@ fn mb25_console_announce(zp: usize) {
     const SI_ORIG_VIDEO_EGA_BX: usize = 0x0a; // u16
     const SI_ORIG_VIDEO_LINES: usize = 0x0e; // u8
     const SI_ORIG_VIDEO_ISVGA: usize = 0x0f; // u8
-    const VIDEO_TYPE_VLFB: u64 = 0x23; // screen_info.h:36
-    const VIDEO_TYPE_EFI: u64 = 0x70; // screen_info.h:69
 
     // SAFETY: the zeropage is mapped and readable at zp (the M-B.2
     // invariant — same accessors as cmdline_has/mb5c).
@@ -5849,43 +5851,14 @@ fn mb25_console_announce(zp: usize) {
         )
     };
 
-    // The vgacon_startup branch chain (vgacon.c:188-198 the no_vga
-    // gates, :203-214 the mode gates, :220-322 the description
-    // selection). no_vga here = the dummy_con path — the golden boots
-    // register vgacon (the L116 "Console: colour VGA+ ..." line); a
-    // no_vga selection is a condition drift → fail loud (boundary: the
-    // dummy_con description, the post-branch VGA register probes —
-    // design §6 B-25-1).
-    let no_vga = isvga == VIDEO_TYPE_VLFB
-        || isvga == VIDEO_TYPE_EFI
-        || cols == 0
-        || lines == 0
-        || mode == 0x0D
-        || mode == 0x0E
-        || mode == 0x10
-        || mode == 0x12
-        || mode == 0x6A;
-    if no_vga {
-        panic_model_console_desc(mode, cols, ega_bx, lines, isvga, None);
-    }
+    // F.VTc: the retired modeled no_vga/desc chains (the vgacon.c
+    // :188-198/:203-214 refusal gates + the :220-322 display_desc
+    // selection) are now the REAL `vgacon_startup` inside the f7
+    // cell — its refusals surface as the 0x121x sentinels and its
+    // description renders from the crate's ConInitLine. `mono`
+    // stays for the boot verification pass at the foot of this
+    // function (the pinned fixed-VM conditions).
     let mono = mode == 7; // :220 (vga_can_do_color stays false)
-                          // The display_desc selection (:226/:248 mono; :259-284 colour; the
-                          // :319 *CGA leg is ega_bx == 0x10 color).
-    let desc: &[u8] = if mono {
-        if (ega_bx & 0xff) != 0x10 {
-            b"EGA+" // :232
-        } else {
-            b"*MDA" // :248
-        }
-    } else if (ega_bx & 0xff) != 0x10 {
-        if isvga != 0 {
-            b"VGA+" // :283
-        } else {
-            b"EGA" // :273
-        }
-    } else {
-        b"*CGA" // :319
-    };
 
     // The console= preferred-console census. C runs the
     // `__setup("console=")` handler `console_setup` (printk.c:2626)
@@ -5966,16 +5939,65 @@ fn mb25_console_announce(zp: usize) {
         con_idx = Some(e.index as u64);
     }
 
-    record(|co| {
-        co.bytes(b"Console: ");
-        co.bytes(if mono { b"mono" } else { b"colour" }); // vt.c:3905
-        co.byte(b' ');
-        co.bytes(desc);
-        co.byte(b' ');
-        co.dec_width(cols, 0); // vc_cols (vgacon_init: vga_video_num_columns)
-        co.byte(b'x');
-        co.dec_width(lines, 0);
-    });
+    // F.VTc: the retired modeled "Console:" record (the old L116
+    // announcement) is replaced by the REAL vt.c:3904-3907 pr_info
+    // site inside the f7 cell of the walk below.
+
+    // ---- F.VTc: the vgacon INSTALL leg — C's setup_arch
+    // `if (!efi_enabled(EFI_BOOT) || efi_mem_type(0xa0000) !=
+    // EFI_CONVENTIONAL_MEMORY) vgacon_register_screen(...)`
+    // (arch/x86/kernel/setup.c:1263-1267) feeding the
+    // `parse_boot_params` copy of boot_params.screen_info
+    // (setup.c:531-534). This SILENT state-only leg sits at its
+    // first CONSUMER position (the f7 cell in the walk below) —
+    // the f7b_ioapic_probe / console_setup placement precedent.
+    // The LIVE zeropage screen_info is handed over (NEVER
+    // synthesized); the LIVE efi_loader_signature gate fails loud
+    // on an EFI boot (the efi_mem_type(0xa0000) leg is out of
+    // model). The leg installs vga_con's ScreenInfo AND arms
+    // `conswitchp` (vt.c:128 — C's conswitchp install for
+    // CONFIG_VGA_CONSOLE is the same setup_arch-era decision).
+    {
+        const SI_ORIG_X: usize = 0x00; // u8
+        const SI_ORIG_Y: usize = 0x01; // u16 (screen_info.h)
+        const SI_ORIG_POINTS: usize = 0x10; // u16
+                                            // bootparam.h:117 — efi_info @0x1c0, efi_loader_signature is
+                                            // its first __u32.
+        const ZP_EFI_INFO: usize = 0x1c0;
+        // asm/efi.h:29-30.
+        const EFI32_LOADER_SIGNATURE: u32 = u32::from_le_bytes(*b"EL32");
+        const EFI64_LOADER_SIGNATURE: u32 = u32::from_le_bytes(*b"EL64");
+        // The resource roots stand ready before this era's walk (the
+        // f7 cell's "vga+" claim is the first live ioport_resource
+        // claim — see the fn's note).
+        f9_ensure_resource_roots();
+        // SAFETY: the zeropage is mapped and readable at zp (the
+        // M-B.2 invariant).
+        let sig = unsafe { rd32(zp + ZP_EFI_INFO) };
+        if sig == EFI32_LOADER_SIGNATURE || sig == EFI64_LOADER_SIGNATURE {
+            // efi_enabled(EFI_BOOT): the efi_mem_type(0xa0000)
+            // decision is out of model (design §6 S-3) — fail loud,
+            // never assume the SeaBIOS arm.
+            panic_fvt_vt_console(0x1221);
+        }
+        // SAFETY: single boot thread; the FVT statics' notes (this
+        // leg is their first writer, the f7 cell the second).
+        let vga = unsafe { &mut *core::ptr::addr_of_mut!(FVT_VGA) };
+        let si = drivers_tty::vgacon::ScreenInfo {
+            orig_x: unsafe { rd8(zp + SI_ORIG_X) },
+            orig_y: unsafe { rd16(zp + SI_ORIG_Y) },
+            orig_video_mode: mode as u8,
+            orig_video_cols: cols as u8,
+            flags: unsafe { rd8(zp + 0x08) },
+            orig_video_ega_bx: ega_bx as u16,
+            orig_video_lines: lines as u8,
+            orig_video_isvga: isvga as u8,
+            orig_video_points: unsafe { rd16(zp + SI_ORIG_POINTS) },
+        };
+        drivers_tty::vgacon::register_screen(vga, si);
+        let vt = unsafe { &mut *core::ptr::addr_of_mut!(FVT_VT) };
+        vt.conswitchp = Some(drivers_tty::vt::DrvTag::Vga);
+    }
     // ---- F.11b: console_init() (printk.c:4412-4438) through the
     // init crate + the functional end-state gates (design
     // docs/design/f11b-console-lifecycle.md §2/§5). The L122 line is
@@ -5985,10 +6007,10 @@ fn mb25_console_announce(zp: usize) {
     // tty host cells). The CONFIG_NULL_TTY_DEFAULT_CONSOLE leg
     // (:4415-4417) is OFF in this config AND console_set_on_cmdline
     // is set. The n_tty_init leg (:4421) precedes the CON_INITCALL
-    // walk in C; the modeled con_init cell's print (L121, above)
-    // stands at that cell's WALK position, so the silent n_tty leg
-    // runs here immediately before the real walk (recorded ordering
-    // deviation of a silent leg).
+    // walk in C, so the silent n_tty leg runs here immediately
+    // before the real walk (recorded ordering deviation of a silent
+    // leg); the walk's first cell, the REAL con_init (F.VTc),
+    // prints the golden L116 at its vt.c:3904 site.
     {
         // SAFETY: the F11_TTY_CORE note (the ldisc table gains entry
         // 0; the level-6 era is the next writer).
@@ -6001,22 +6023,23 @@ fn mb25_console_announce(zp: usize) {
     }
     {
         // The CON_INITCALL span (the link.ld `.con_initcall` block):
-        // the cell-decode gate pins the EXACT one-cell shape (the
-        // univ8250 console_initcall; the con_init cell is the
-        // recorded modeled leg, F.VT) BEFORE the walk, and the walk
-        // (the init crate's direct-call loop — this walk bypasses
-        // do_one_initcall, :4428-4437) executes it.
+        // the cell-decode gate pins the EXACT two-cell shape (the
+        // REAL con_init FIRST per link order — vt.o before
+        // 8250_core.o — then univ8250_console_init) BEFORE the walk,
+        // and the walk (the init crate's direct-call loop — this
+        // walk bypasses do_one_initcall, :4428-4437) executes them.
         let section = f5_initcall_span(
             core::ptr::addr_of!(__con_initcall_start),
             core::ptr::addr_of!(__con_initcall_end),
         );
-        if section.len() != 1
-            || section[0] != init::initcall_to_entry(&section[0], f6_univ8250_console_init)
+        if section.len() != 2
+            || section[0] != init::initcall_to_entry(&section[0], f7_vt_con_init)
+            || section[1] != init::initcall_to_entry(&section[1], f6_univ8250_console_init)
         {
             panic_f11b_console_lifecycle(0x1102);
         }
         let report = init::do_console_initcalls(section);
-        if report.n != 1 || report.rets[0] != 0 {
+        if report.n != 2 || report.rets[0] != 0 || report.rets[1] != 0 {
             panic_f11b_console_lifecycle(0x1103);
         }
     }
@@ -8936,8 +8959,10 @@ fn mb35_device_probe_window(zp: usize) {
 
     // The resource roots upstream creates at compile time
     // (ioport_resource/iomem_resource, kernel/resource.c:35-48) —
-    // instantiated here as the conf1 request_region lands on the
-    // live ioport root.
+    // instantiated at the CONSOLE era by f9_ensure_resource_roots
+    // (F.VTc moved the creation earlier: the f7 cell's "vga+" claim
+    // is now the FIRST live ioport_resource claim). Consume the
+    // statics; a NIL here means the init leg did not run.
     let io = pci::PciIo {
         rin: pci_io_in,
         rout: pci_io_out,
@@ -8946,23 +8971,10 @@ fn mb35_device_probe_window(zp: usize) {
     unsafe { core::ptr::addr_of_mut!(PCI_E820_ZP).write(zp) };
     let year = dmi_bios_year(); // -1 when no SMBIOS (dmi_get_bios_year)
     let (t, tree) = f9_pci_state();
-    let ioport_root = tree.new_resource(
-        0,
-        0xffff,
-        b"PCI IO",
-        resource::IORESOURCE_IO,
-        resource::IORES_DESC_NONE,
-    );
-    // SAFETY: addr_of write per the payload static convention.
-    unsafe { core::ptr::addr_of_mut!(F9_IOPORT_ROOT).write(ioport_root) };
-    let iomem_root = tree.new_resource(
-        0,
-        u64::MAX,
-        b"PCI mem",
-        resource::IORESOURCE_MEM,
-        resource::IORES_DESC_NONE,
-    );
-    tree.iomem_root = iomem_root; // the __request_resource :1338 global
+    let ioport_root = unsafe { *core::ptr::addr_of!(F9_IOPORT_ROOT) };
+    if ioport_root == resource::NIL || tree.iomem_root == resource::NIL {
+        panic_model_device_probe(); // the F.VTc roots init did not run
+    }
     let typ = pci::pci_arch_init(
         t,
         tree,
@@ -9077,20 +9089,35 @@ fn mb35_device_probe_window(zp: usize) {
     assert_eq!(t.events(), 0, "no out-of-model PCI events");
     assert_eq!(tree.events(), 0, "no resource misuse legs");
     // The conf1 probe's request_region(0xCF8, 8, "PCI conf1")
-    // (direct.c:287) is the only ioport_resource child this boot:
-    // exactly [(0xCF8, 0xCFF, "PCI conf1")].
+    // (direct.c:287) is the SECOND ioport_resource child this boot
+    // (F.VTc): the f7 cell's "vga+" request_resource (vgacon.c:275-285)
+    // is the first — exactly [(0x3C0, 0x3DF, "vga+"), (0xCF8, 0xCFF,
+    // "PCI conf1")] address-sorted.
     let mut n_ioport_children = 0usize;
+    let want_ioport: [(u64, u64, &[u8]); 2] =
+        [(0x3C0, 0x3DF, b"vga+"), (0xCF8, 0xCFF, b"PCI conf1")];
     let mut crid = tree.child(ioport_root);
-    while crid != resource::NIL {
+    while crid != resource::NIL && n_ioport_children < want_ioport.len() {
         let rec = tree.slot(crid).unwrap();
-        assert_eq!((rec.start, rec.end), (0xCF8, 0xCFF));
-        assert_eq!(tree.name(crid), b"PCI conf1");
+        assert_eq!(
+            (rec.start, rec.end),
+            (
+                want_ioport[n_ioport_children].0,
+                want_ioport[n_ioport_children].1
+            )
+        );
+        assert_eq!(tree.name(crid), want_ioport[n_ioport_children].2);
         n_ioport_children += 1;
         crid = tree.sibling(crid);
     }
-    assert_eq!(n_ioport_children, 1, "ioport_resource children");
     assert_eq!(
-        tree.child(iomem_root),
+        n_ioport_children,
+        want_ioport.len(),
+        "ioport_resource children"
+    );
+    assert_eq!(crid, resource::NIL, "ioport_resource children");
+    assert_eq!(
+        tree.child(tree.iomem_root),
         resource::NIL,
         "ECAM iomem insert is the late_initcall leg (out of this era)"
     );
@@ -11713,23 +11740,355 @@ fn f5_pnp_init() -> i32 {
 }
 
 // ===========================================================================
-// F.11b: the CON_INITCALL cell (the console_init walk,
+// F.11b + F.VT: the CON_INITCALL cells (the console_init walk,
 // kernel/printk/printk.c:4428-4437). The payload's
-// `.con_initcall.init` holds EXACTLY ONE cell —
+// `.con_initcall.init` holds the TWO upstream cells in link order:
+// con_init (vt.c:3849-3913, `console_initcall` :3915) FIRST —
+// vt.o links before drivers/tty/serial/8250/8250_core.o, and the
+// reference table places the vt cell first — and
 // univ8250_console_init (8250_core.c:535-543, the
-// `console_initcall` :543). The second upstream cell, con_init
-// (vt.c:3915), is the recorded MODELED producer of golden L121 in
-// mb25_console_announce (open functional obligation F.VT,
-// docs/inventory/08); the reference table places the vt cell first
-// (link order), and the modeled print stands at that walk position.
+// `console_initcall` :543) second. F.VTc replaced the recorded
+// MODELED producer of golden L116 with the REAL con_init cell
+// (docs/design/fvt-vt-console.md).
 // ===========================================================================
 core::arch::global_asm!(
     r#"
     .section ".con_initcall.init", "a"
     .balign 4
+    .long f7_vt_con_init - .
     .long f6_univ8250_console_init - .
     "#
 );
+
+/// F.VTc payload gates (design docs/design/fvt-vt-console.md §6): a
+/// con_init refusal, a registry/ioport/CRTC/VRAM/object endstate
+/// divergence from the pinned golden family is a model violation;
+/// never emitted on the golden path.
+///   0x1205 the live ioport root is absent (roots init did not run)
+///   0x1206 the "vga+" request_region hit a conflict
+///   0x1211-0x1214 the four ConInitErr variants
+///   0x1221 an EFI-boot zeropage at the setup_arch efi gate
+///   0x1231 register_console(&vt_console_driver) took a non-NoMatch path
+///   0x1232 the registry grew during the f7 cell
+///   0x1241/0x1242 the live CR 0C/0D / 0E/0F readbacks
+///   0x1243 the live CR 0A/0B readback vs the captured first-read residue
+///   0x1244 the adapter never saw the first 0x0A/0x0B reads
+///   0x1245 the live VRAM != the model screen shadow
+///   0x1246 the vt/vga object endstate
+///   0x1247 the ioport_resource child census at the console era
+fn panic_fvt_vt_console(code: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: fvt vt console gate ");
+        co.hex(code, 4);
+    });
+    halt_forever()
+}
+
+/// The F.VTc [`drivers_tty::vgacon::VgaIo`] adapter over the LIVE
+/// legacy-VGA substrate: byte/word port IO (the proven `inb_masked`/
+/// `outb`/`outw` register-constraint templates), the 16-bit
+/// scr_readw/scr_writew on the identity-mapped 0xB8000 text window
+/// (the boot mapping is a 4 GiB identity window), and the
+/// request_region claims landing on the LIVE ioport_resource.
+/// The adapter also tracks the CRTC index register so the FIRST
+/// 0x0A/0x0B data reads — the live SeaBIOS-era cursor-register
+/// residue, never assumed — are captured for the endstate gate.
+struct FvtVgaIo;
+
+impl drivers_tty::vgacon::VgaIo for FvtVgaIo {
+    fn in8(&mut self, addr: u16) -> u8 {
+        // SAFETY: byte reads of legacy VGA ports in the f7 console
+        // era (single boot thread, no console port sharing: the
+        // serial console is 0x3f8). The QEMU size==1 read rule (the
+        // inb_masked note) is satisfied by construction.
+        let v = unsafe { inb_masked(addr) };
+        if addr == 0x3D5 {
+            // SAFETY: single-thread statics (the F11 statics note).
+            let cr = unsafe { *core::ptr::addr_of!(FVT_LAST_CR) };
+            unsafe {
+                if cr == 0x0A && !core::ptr::addr_of!(FVT_RES0A_SEEN).read() {
+                    core::ptr::addr_of_mut!(FVT_RES0A).write(v);
+                    core::ptr::addr_of_mut!(FVT_RES0A_SEEN).write(true);
+                } else if cr == 0x0B && !core::ptr::addr_of!(FVT_RES0B_SEEN).read() {
+                    core::ptr::addr_of_mut!(FVT_RES0B).write(v);
+                    core::ptr::addr_of_mut!(FVT_RES0B_SEEN).write(true);
+                }
+            }
+        }
+        v
+    }
+
+    fn out8(&mut self, addr: u16, val: u8) {
+        if addr == 0x3D4 {
+            // SAFETY: single-thread static.
+            unsafe { core::ptr::addr_of_mut!(FVT_LAST_CR).write(val) };
+        }
+        // SAFETY: legacy VGA writes in the f7 era (the outb note).
+        unsafe { outb(addr, val) }
+    }
+
+    fn out16(&mut self, addr: u16, val: u16) {
+        // write_vga's CR access is an outw on the CRTC INDEX port
+        // with the register select in the value's LOW byte (vgacon.c
+        // :126-131 — reproduced, not "fixed"): track the select.
+        if addr == 0x3D4 {
+            // SAFETY: single-thread static.
+            unsafe { core::ptr::addr_of_mut!(FVT_LAST_CR).write(val as u8) };
+        }
+        // SAFETY: as out8 (the outw template, 0x3D4-only).
+        unsafe { outw(addr, val) }
+    }
+
+    fn vram_rd16(&mut self, off: usize) -> u16 {
+        // SAFETY: the 0xB8000 text window inside the 4 GiB identity
+        // boot mapping; 16-bit access matches the C scr_readw.
+        unsafe { core::ptr::read_volatile((0xB8000 + off) as *const u16) }
+    }
+
+    fn vram_wr16(&mut self, off: usize, val: u16) {
+        // SAFETY: as vram_rd16 (the csi_J fill and the switch
+        // restore are the only writers this era).
+        unsafe { core::ptr::write_volatile((0xB8000 + off) as *mut u16, val) }
+    }
+
+    fn claim_ioport(&mut self, name: &[u8], start: u16, end: u16) {
+        // C's claim legs are the STATIC vga_console_resource
+        // { name, flags = IORESOURCE_IO, 0x3C0-0x3DF } through
+        // `request_resource(&ioport_resource, ...)` (vgacon.c:
+        // 275-285) — NOT request_region: NO IORESOURCE_BUSY, no
+        // busy-split. The claim lands on the LIVE ioport_resource
+        // (F9 roots, created before this era by
+        // f9_ensure_resource_roots). C ignores the return value;
+        // here a conflict (-EBUSY) is unambiguous family drift →
+        // fail loud.
+        let tree = unsafe { &mut *core::ptr::addr_of_mut!(F9_RES_TREE) };
+        let iop = unsafe { *core::ptr::addr_of!(F9_IOPORT_ROOT) };
+        if iop == resource::NIL {
+            panic_fvt_vt_console(0x1205);
+        }
+        let rid = tree.new_resource(
+            start as u64,
+            end as u64,
+            name,
+            resource::IORESOURCE_IO,
+            resource::IORES_DESC_NONE,
+        );
+        if tree.request_resource(iop, rid) != 0 {
+            panic_fvt_vt_console(0x1206);
+        }
+    }
+}
+
+/// The REAL `con_init()` (vt.c:3849-3913, `console_initcall` :3915)
+/// as the FIRST `.con_initcall` cell: the crate con_init body over
+/// the payload statics (the LIVE screen_info handed in by the
+/// setup_arch-era install leg at the head of `mb25_console_announce`,
+/// the LIVE VGA device through `FvtVgaIo`). The golden L116 line
+/// renders from the REAL pr_info site (vt.c:3904-3907 — the crate
+/// returns the pr_info payload, the payload renders it HERE, never a
+/// side-channel re-derivation), then :3911 `register_console(&
+/// vt_console_driver)` runs on the REAL registry: on the
+/// console=ttyS0 family the name "tty" never matches the "ttyS"
+/// cmdline entry, try_enable_preferred_console returns -ENOENT and
+/// the VT console is SILENTLY not registered (the crate's
+/// `ConsoleErr::NoMatch` with the registry untouched — pinned by the
+/// printk host cell `vt_console_driver_nomatch_is_silent_noop`).
+/// Returns the C 0.
+#[no_mangle]
+fn f7_vt_con_init() -> i32 {
+    // SAFETY: single boot thread at the console_init era; the FVT
+    // statics' notes — this cell is their ONLY writer; the install
+    // leg (register_screen + conswitchp) ran before the walk.
+    let vt = unsafe { &mut *core::ptr::addr_of_mut!(FVT_VT) };
+    let vga = unsafe { &mut *core::ptr::addr_of_mut!(FVT_VGA) };
+    let mut io = FvtVgaIo;
+    let line = match drivers_tty::vt::con_init(vt, vga, &mut io) {
+        Ok(l) => l,
+        // Design S-1/S-2: every con_init refusal (no conswitchp —
+        // the silent C `dummy_con` fallback is out of model; a
+        // startup refusal — the LIVE geometry is the golden family;
+        // shadow capacity) is family drift → fail loud, never a
+        // printed success.
+        Err(e) => panic_fvt_vt_console(match e {
+            drivers_tty::vt::ConInitErr::ConsWithpMissing => 0x1211,
+            drivers_tty::vt::ConInitErr::NotVgaCon => 0x1212,
+            drivers_tty::vt::ConInitErr::Startup(_) => 0x1213,
+            drivers_tty::vt::ConInitErr::ShadowCapacity { .. } => 0x1214,
+        }),
+    };
+    // The golden-family pin BEFORE the print (the final boot
+    // verification pass in mb25_console_announce stays as the
+    // second gate): a non-golden family never emits the L116 bytes.
+    if !line.can_do_color || line.desc != b"VGA+" || line.cols != 80 || line.rows != 25 {
+        panic_fvt_vt_console(0x1202);
+    }
+    // The REAL vt.c:3904-3907 `pr_info("Console: %s %s %dx%d")`
+    // site (the golden L116).
+    record(|co| {
+        co.bytes(b"Console: ");
+        co.bytes(b"colour"); // vc_can_do_color (pinned true above)
+        co.byte(b' ');
+        co.bytes(line.desc);
+        co.byte(b' ');
+        co.dec_width(line.cols as u64, 0);
+        co.byte(b'x');
+        co.dec_width(line.rows as u64, 0);
+    });
+    // :3910 console_unlock (the payload token, F.11b precedent) and
+    // :3911 the REAL register_console(&vt_console_driver) —
+    // vt.c:3540-3548: name "tty", index -1, flags CON_PRINTBUFFER,
+    // .setup/.device present, NO .match (the hook pair below is
+    // unreachable for this console; calling either is a crate
+    // divergence → panic).
+    {
+        // SAFETY: single boot thread; the F11_CONSOLE_REGISTRY note
+        // (the f6 cell is the next, later writer).
+        let reg = unsafe { &mut *core::ptr::addr_of_mut!(F11_CONSOLE_REGISTRY) };
+        let vtcon = printk::console::Console {
+            has_setup: true,  // .setup = vt_console_setup
+            has_device: true, // .device = vt_console_device
+            has_match: false, // NO .match — default matching only
+            ..printk::console::Console::new(b"tty", -1, printk::console::CON_PRINTBUFFER)
+        };
+        let mut m = |_c: &printk::console::Console, _e: &printk::console::ConsoleCmdline| {
+            panic_fvt_vt_console(0x1233)
+        };
+        let mut s = |_co: &mut printk::console::Console, _o: Option<&[u8]>| -> i32 {
+            panic_fvt_vt_console(0x1234)
+        };
+        let mut hooks = printk::console::RegHooks {
+            con_match: &mut m,
+            setup: &mut s,
+        };
+        match printk::console::register_console(reg, vtcon, &mut hooks, &mut |_| {}) {
+            // The golden silent no-op (see the cell doc above).
+            Err(printk::console::ConsoleErr::NoMatch) => {}
+            _ => panic_fvt_vt_console(0x1231),
+        }
+        if reg.n != 0 {
+            panic_fvt_vt_console(0x1232);
+        }
+    }
+    fvt_vt_endstate_gates();
+    0
+}
+
+/// The f7 functional endstate gates (design §8 — the ACTUAL live
+/// device state, the model objects and the live ioport tree; log
+/// bytes alone never suffice). The CRTC readbacks ride the same
+/// 0x3D4/0x3D5 index-data pair the driver used.
+fn fvt_vt_endstate_gates() {
+    // SAFETY: single boot thread; all f7 writes complete (the cell
+    // runs to here); the FVT/F9 statics' notes; the LIVE VGA device
+    // is unowned this era (no other console writer exists — the
+    // console= target is ttyS0).
+    unsafe {
+        outb(0x3D4, 0x0C);
+        let c0c = inb_masked(0x3D5);
+        outb(0x3D4, 0x0D);
+        let c0d = inb_masked(0x3D5);
+        // vgacon_set_origin (v7.3.9, design R-3) rewrote the CRTC
+        // start address to 0.
+        if (c0c, c0d) != (0, 0) {
+            panic_fvt_vt_console(0x1241);
+        }
+        // CR 0E/0F: the cursor position word (vgacon_update_curxy:
+        // 80 * orig_y + orig_x over the LIVE zeropage pair).
+        let si = match core::ptr::addr_of!(FVT_VGA).read().si {
+            Some(si) => si,
+            None => panic_fvt_vt_console(0x1242),
+        };
+        let pos = 80usize * (si.orig_y as usize) + (si.orig_x as usize);
+        outb(0x3D4, 0x0E);
+        let c0e = inb_masked(0x3D5);
+        outb(0x3D4, 0x0F);
+        let c0f = inb_masked(0x3D5);
+        if (c0e, c0f) != ((pos >> 8) as u8, (pos & 0xFF) as u8) {
+            panic_fvt_vt_console(0x1242);
+        }
+        // CR 0A/0B: the CUR_UNDERLINE shape (13, 14) over the
+        // SeaBIOS-era upper-bit residue captured by the adapter
+        // (vgacon.c:498-499 keeps bits 7-6 / 7-5).
+        if !core::ptr::addr_of!(FVT_RES0A_SEEN).read()
+            || !core::ptr::addr_of!(FVT_RES0B_SEEN).read()
+        {
+            panic_fvt_vt_console(0x1244);
+        }
+        let res0a = core::ptr::addr_of!(FVT_RES0A).read();
+        let res0b = core::ptr::addr_of!(FVT_RES0B).read();
+        outb(0x3D4, 0x0A);
+        let c0a = inb_masked(0x3D5);
+        outb(0x3D4, 0x0B);
+        let c0b = inb_masked(0x3D5);
+        if c0a != (res0a & 0xC0) | 13 || c0b != (res0b & 0xE0) | 14 {
+            panic_fvt_vt_console(0x1243);
+        }
+        // VRAM == the model screen shadow: vgacon_switch restored
+        // the save_screen content, and nothing else writes this
+        // window (console=ttyS0).
+        let vt = &*core::ptr::addr_of!(FVT_VT);
+        for w in 0..2000usize {
+            let v = core::ptr::read_volatile((0xB8000 + w * 2) as *const u16);
+            if v != vt.vc.vc_screenbuf[w] {
+                panic_fvt_vt_console(0x1245);
+            }
+        }
+    }
+    // The object endstate (the vt core tables + the vgacon state).
+    let vt = unsafe { &*core::ptr::addr_of!(FVT_VT) };
+    let vga = unsafe { &*core::ptr::addr_of!(FVT_VGA) };
+    use drivers_tty::vt::DrvTag;
+    if !(vt.fg_console == 0
+        && vt.master_display_fg == Some(0)
+        && vt.con_driver_map[0] == Some(DrvTag::Vga)
+        && vt.registered[0].con == Some(DrvTag::Vga)
+        && vt.registered[0].desc == b"VGA+"
+        && vt.vc.vc_cols == 80
+        && vt.vc.vc_rows == 25
+        && vt.vc.vc_size_row == 160
+        && vt.vc.vc_cursor_type == drivers_tty::vt::CUR_DEFAULT)
+    {
+        panic_fvt_vt_console(0x1246);
+    }
+    if !(vga.startup_done
+        && vga.can_do_color
+        && vga.video_type == drivers_tty::vgacon::VIDEO_TYPE_VGAC
+        && vga.port_reg == 0x3D4
+        && vga.cursor_lastfrom == 13
+        && vga.cursor_lastto == 14)
+    {
+        panic_fvt_vt_console(0x1246);
+    }
+    // The ioport census AT THIS ERA: exactly the "vga+" claim (the
+    // conf1 leg is the later F.9 era, and the mb35 gate sees the
+    // pair).
+    {
+        let tree = unsafe { &*core::ptr::addr_of!(F9_RES_TREE) };
+        let iop = unsafe { *core::ptr::addr_of!(F9_IOPORT_ROOT) };
+        if iop == resource::NIL {
+            panic_fvt_vt_console(0x1205);
+        }
+        let mut n = 0usize;
+        let mut rid = tree.child(iop);
+        while rid != resource::NIL {
+            if n != 0 {
+                panic_fvt_vt_console(0x1247);
+            }
+            let rec = tree.slot(rid).unwrap();
+            if (rec.start, rec.end) != (0x3C0, 0x3DF)
+                || tree.name(rid) != b"vga+"
+                || rec.flags != resource::IORESOURCE_IO
+            {
+                panic_fvt_vt_console(0x1247);
+            }
+            n += 1;
+            rid = tree.sibling(rid);
+        }
+        if n != 1 {
+            panic_fvt_vt_console(0x1247);
+        }
+    }
+}
 
 /// The REAL `univ8250_console_init()` (8250_core.c:535-543) as the
 /// payload's CON_INITCALL cell: the crate trio over the payload
@@ -12431,6 +12790,41 @@ fn f9_pci_state() -> (
             &mut (*core::ptr::addr_of_mut!(F9_RES_TREE)),
         )
     }
+}
+
+/// Instantiate the two compile-time resource roots
+/// (ioport_resource/iomem_resource, kernel/resource.c:35-48) in the
+/// payload tree. C has them as statics; the payload materializes
+/// them before the FIRST live claim — since F.VTc that is the f7
+/// con_init cell's `request_resource(&ioport_resource, "vga+"
+/// 0x3C0-0x3DF)` (vgacon.c:275-285), so `mb25_console_announce`
+/// calls this immediately
+/// before its walk (previously the mb35 conf1 leg was the first
+/// claimer and instantiated them there). Idempotent; the ids land in
+/// [`F9_IOPORT_ROOT`] and `tree.iomem_root` (the
+/// `__request_resource` :1338 global).
+fn f9_ensure_resource_roots() {
+    let (_, tree) = f9_pci_state();
+    if unsafe { *core::ptr::addr_of!(F9_IOPORT_ROOT) } != resource::NIL {
+        return;
+    }
+    let ioport_root = tree.new_resource(
+        0,
+        0xffff,
+        b"PCI IO",
+        resource::IORESOURCE_IO,
+        resource::IORES_DESC_NONE,
+    );
+    // SAFETY: addr_of write per the payload static convention.
+    unsafe { core::ptr::addr_of_mut!(F9_IOPORT_ROOT).write(ioport_root) };
+    let iomem_root = tree.new_resource(
+        0,
+        u64::MAX,
+        b"PCI mem",
+        resource::IORESOURCE_MEM,
+        resource::IORES_DESC_NONE,
+    );
+    tree.iomem_root = iomem_root;
 }
 
 /// Mutable access to the F.9b-2 PCI object universe
@@ -14688,7 +15082,9 @@ fn mb42f_pnp_resource_window(zp: usize) {
         };
         // ioport: the three PCI0 IO entries (start-sorted) — the
         // conf1 consumer ABSORBED the PCI-era busy "PCI conf1",
-        // the RTC/FWCFG pairs nest in the [0x0-0xCF7] window.
+        // the RTC/FWCFG pairs nest in the [0x0-0xCF7] window, and
+        // that window's insertion RE-HOMED the console-era "vga+"
+        // claim (insert_resource :947-968 containment leg) into it.
         let mut io_children = [resource::NIL; 3];
         {
             let mut rid = tree.child(ioport_root);
@@ -14715,6 +15111,7 @@ fn mb42f_pnp_resource_window(zp: usize) {
             io_children[0],
             &[
                 (0x70, 0x77, io16, b"PNP0B00:00"),
+                (0x3C0, 0x3DF, resource::IORESOURCE_IO, b"vga+"),
                 (0x510, 0x51B, io16, b"QEMU0002:00"),
             ],
         );
@@ -16087,7 +16484,10 @@ static F11_ISA_SERIAL_DRIVER: base::model::DriverType = base::model::DriverType 
 /// `have_nbcon_console` globals (kernel/printk/printk.c; the printk
 /// crate's `ConsoleRegistry`). F.11b (design
 /// f11b-console-lifecycle.md §3): written at the console-init era by
-/// the mb25 window's `console_setup` census and the
+/// the mb25 window's `console_setup` census, the
+/// `f7_vt_con_init` cell's `register_console(&vt_console_driver)`
+/// (the golden NoMatch silent no-op — the registry is untouched, but
+/// the call is this era's too) and the
 /// `f6_univ8250_console_init` cell's `register_console`; READ by the
 /// mb46f serial era as the `uart_console_registered()` inputs.
 /// REPLACES the retired F11_TTYS_CONSOLE_LINE announcement witness
@@ -16112,6 +16512,34 @@ static mut F11_8250_CORE: drivers_tty::serial8250_core::U8250Core =
     drivers_tty::serial8250_core::U8250Core::new();
 static mut F11_UART_DRV: drivers_tty::serial_core::UartDriver =
     drivers_tty::serial_core::UartDriver::new();
+
+/// F.VTc: the era's vt core (`vt_cons[0]`'s state through the
+/// single-master-display model, the con_driver tables) and vgacon
+/// state (`vga_video_type` .. `vga_cursor_last*`, vgacon.c file
+/// scope). The install leg (mb25's `fvt_register_screen`) seeds the
+/// LIVE zeropage screen_info; the f7 cell runs con_init.
+///
+/// SAFETY: single boot thread; the install leg writes FVT_VGA/FVT_VT
+/// once, the f7 cell is the sole later writer (design §5.1 records
+/// the static-storage deviation for the one vc_data this config
+/// allocates).
+static mut FVT_VT: drivers_tty::vt::VtCore = drivers_tty::vt::VtCore::new();
+static mut FVT_VGA: drivers_tty::vgacon::VgaCon = drivers_tty::vgacon::VgaCon::new();
+
+/// The `FvtVgaIo` CRTC-index mirror (the 0x3D4 write side) and the
+/// captured FIRST 0x0A/0x0B CRTC data reads — the LIVE SeaBIOS-era
+/// cursor-register residue that vgacon_set_cursor_size's read-
+/// modify-write preserves bits 7-6/7-5 into the endstate (the
+/// endstate gate masks against these captured values; the residue is
+/// NEVER assumed).
+///
+/// SAFETY: single boot thread; only FvtVgaIo and the f7 endstate
+/// gate touch these.
+static mut FVT_LAST_CR: u8 = 0xFF;
+static mut FVT_RES0A: u8 = 0;
+static mut FVT_RES0B: u8 = 0;
+static mut FVT_RES0A_SEEN: bool = false;
+static mut FVT_RES0B_SEEN: bool = false;
 
 /// The hardware access seam (design §4): the payload's `PortIo` is
 /// the REAL byte port access (the inb_masked/outb pair the early
@@ -17854,9 +18282,10 @@ fn mb46f_level6_device_run(zp: usize) {
             }
         }
         // The ioport census: the PCI0 [0x0000-0x0CF7] window holds
-        // EXACTLY the RTC, the surviving serial claim (IO|BUSY,
-        // "serial" — the only 8250 claim left; the three empty-port
-        // claims were released) and FWCFG.
+        // EXACTLY the RTC, the console-era "vga+" claim (re-homed
+        // by the window insertion), the surviving serial claim
+        // (IO|BUSY, "serial" — the only 8250 claim left; the three
+        // empty-port claims were released) and FWCFG.
         {
             let tree = unsafe { &*core::ptr::addr_of!(F9_RES_TREE) };
             let iop = unsafe { *core::ptr::addr_of!(F9_IOPORT_ROOT) };
@@ -17874,8 +18303,9 @@ fn mb46f_level6_device_run(zp: usize) {
             if win == resource::NIL {
                 bad();
             }
-            let want: [(u64, u64, u64, &[u8]); 3] = [
+            let want: [(u64, u64, u64, &[u8]); 4] = [
                 (0x70, 0x77, io16, b"PNP0B00:00"),
+                (0x3C0, 0x3DF, resource::IORESOURCE_IO, b"vga+"),
                 (
                     0x3F8,
                     0x3FF,

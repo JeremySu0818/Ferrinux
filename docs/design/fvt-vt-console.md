@@ -193,11 +193,21 @@ covered.
 6. workqueue legs (SAK_work, the console-blank timer): recorded
    absent; the objects are inert state, the INIT_WORK is modeled
    as "pending=false" (never enqueued on the golden path).
-7. vt_console_driver: registered via the REAL
-   printk::console::register_console into F11_CONSOLE_REGISTRY;
-   console= ttyS0 ≠ vt ⇒ stays CONS_INITIALIZED-not-enabled (the
-   registry legs pinned by F.11b cells; golden prints NOTHING —
-   endstate STATE gate on the registry).
+7. vt_console_driver: passed to the REAL
+   printk::console::register_console (F11_CONSOLE_REGISTRY) at the
+   f7 cell — but on the console=ttyS0 family the name "tty" NEVER
+   matches the "ttyS" cmdline entry (try_enable_preferred_console
+   default matching, printk.c:3926-3927, returns -ENOENT :3947) and
+   register_console takes `goto unlock` (:4140-4145): the VT console
+   is SILENTLY NOT REGISTERED (the crate returns
+   ConsoleErr::NoMatch with the registry untouched — the golden
+   expected path, pinned by the printk host cell
+   vt_console_driver_nomatch_is_silent_noop). Endstate STATE gates:
+   registry n==0 immediately after the f7 leg, n==1 (ttyS0) at the
+   F.11b 0x1110 gate. [Corrected 2026-12-20: the first draft of this
+   section claimed the VT console enters the registry
+   CONS_INITIALIZED-not-enabled — WRONG per the pinned C; §6's
+   "2 consoles" gate wording corrected with it.]
 8. The `.con_initcall` section gains the `f7_vt_con_init` cell
    BEFORE the univ8250 cell (link order = vt.o-before-8250_core.o
    = the golden print order); `mb25_console_announce` RETIRES its
@@ -216,8 +226,9 @@ S-3 screen_info drift from the VGA+ branch (desc != "VGA+",
    contract — values remain LIVE inputs, never synthesized).
 S-4 any port-write outside the pinned register ledger (device-model
    cell asserts the EXACT sequence, QEMU-probe pinned).
-S-5 registry drift: vt console registered-but-not-enabled
-   invariant; the ttyS0 enabled console unchanged.
+S-5 registry drift: the vt console must NEVER enter the registry
+   on this family (the corrected §5.7 NoMatch no-op); the ttyS0
+   enabled console unchanged.
 S-6 walk-order drift: `Console:` line must come from the f7 cell
    BEFORE the ttyS0 con_printk (the checker section pins order).
 Endstate gates (panic codes 0x12xx): registered_con_driver[0]
@@ -226,8 +237,9 @@ master_display_fg, vc state (80x25, origin, pos, cursor size),
 CR 0x0C/0x0D/0x0E/0x0F LIVE readback == the model origin/cursor,
 cursor-size MISC bits, the shadow buffer == the csi_J-cleared
 erase-char fill, the VRAM first-row bytes == the shadow (post
-do_update_region), console registry (2 consoles: vt CONS_INIT
-not-enabled + ttyS enabled).
+do_update_region), console registry: n==0 immediately after the f7
+NoMatch leg, n==1 (ttyS0 ONLY — the VT console never enters the
+list on this family) at the post-walk F.11b gate.
 
 ## 7. Research items (resolve BEFORE/DURING implement, cites first)
 
@@ -260,8 +272,14 @@ R-5 the con_driver `CON_DRIVER_FLAG_INIT` consumer legs
    checkers unchanged (the line itself is in window [12]-era
    regions — the historical windows already cover the line; no
    new window opens).
-4. gdb spot: the QEMU CR 0x0C/0x0D origin + 0x0E/0x0F cursor
-   readbacks vs the model (endstate gates already assert them).
+4. Live readback gates (gdb was proven impossible for VGA IO
+   inspection — see the abandoned SeaBIOS-probe attempts): the
+   f7 cell's own endstate gates read the CR 0x0C/0x0D/0x0E/0x0F
+   pair + 0x0A/0x0B cursor shapes OFF THE LIVE DEVICE
+   (0x3D4/0x3D5) and compare against the model endstate, with
+   the SeaBIOS-era 0x0A/0x0B residue CAPTURED from the first
+   RMW reads (never assumed), plus VRAM[0..4000) == the model
+   shadow (0x1241-0x1247).
 5. Payload clippy exactly-8; input/tty/printk/apic/matrix gates.
 
 ## 9. Sequencing
@@ -269,12 +287,24 @@ R-5 the con_driver `CON_DRIVER_FLAG_INIT` consumer legs
 F.VTa: R-1..R-5 research → addendum §10. LANDED (this revision).
 F.VTb: vt crate module (vt.rs + vgacon.rs in rust/drivers/tty,
    upstream dir mapping recorded in maps/upstream-map.toml) +
-   host cells.
+   host cells. LANDED 2026-12-20 (`543c8fc`, 7/7 host cells,
+   workspace 953 green).
 F.VTc: payload: the f7_vt_con_init cell + walk-order +
    mb25_console_announce retirement (census/walk legs preserved) +
-   endstate gates + registry integration.
-F.VTd: matrix + evidence + inventory flip (the F.VT obligation
-   closes for the con_init slice; the vt runtime layer stays OPEN).
+   endstate gates + registry integration. LANDED 2026-12-20:
+   spot boot byte-exact L116 at the real pr_info site; TWO fixes
+   re-earned from the live substrate (documented in
+   docs/evidence/fvt-vt-console-payload/README.md): the claim is
+   request_resource with the STATIC IORESOURCE_IO resource (gate
+   0x1206 caught a request_region/IORESOURCE_BUSY mistake), and
+   vt_console_driver carries NO .match (gate 0x1233 caught
+   Console::new's all-true defaults).
+F.VTd: matrix + evidence + inventory flip. IN PROGRESS: matrix
+   fvt1 (image cd795b7243b4c140…, record
+   docs/evidence/fvt-vt-console-payload/build-record-fvt1.json);
+   inventory 08 + maps/upstream-map.toml updated in this unit
+   (the F.VT obligation closes for the con_init slice; the vt
+   runtime layer stays OPEN).
 
 ## 10. F.VTa research addendum (resolved 2026-12-20, all cites
 line-verified against /home/jeremy/ferrinux-ref/linux @ d88db0afb)

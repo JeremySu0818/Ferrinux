@@ -395,7 +395,9 @@ impl Default for VtCore {
 }
 
 impl VtCore {
-    pub fn new() -> Self {
+    /// const so the payload can declare its `vt_core` static inline
+    /// (the F.11 statics precedent; `VcData::zeroed` is already const).
+    pub const fn new() -> Self {
         VtCore {
             conswitchp: None,
             registered: [ConDriver {

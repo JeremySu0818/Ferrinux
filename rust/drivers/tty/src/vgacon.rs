@@ -102,10 +102,10 @@ pub const DEFAULT_BLU: [u8; 16] = [
 /// the `setup_arch`-era register leg — never synthesized.
 #[derive(Clone, Copy, Debug)]
 pub struct ScreenInfo {
-    /// `orig_x` @+0x00.
+    /// `orig_x` @+0x00 (`unsigned char`).
     pub orig_x: u8,
-    /// `orig_y` @+0x01.
-    pub orig_y: u8,
+    /// `orig_y` @+0x01 (`unsigned short` — u16 in C).
+    pub orig_y: u16,
     /// `orig_video_mode` @+0x06.
     pub orig_video_mode: u8,
     /// `orig_video_cols` @+0x07.

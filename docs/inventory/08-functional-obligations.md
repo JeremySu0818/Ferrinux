@@ -33,7 +33,7 @@ the 2026-12-19 policy these are UNIMPLEMENTED functionality).
 | M-B.16b/16c/19b.3/20f pgtable windows | A | size math over real page totals | real table allocation with their subsystems (F.6+/F.9) |
 | M-B.18f percpu announce | P | link-time section facts | real setup_per_cpu_areas |
 | M-B.24 sched/rcu/IRQ announces | A | — | sched_init/rcu_init/IRQ subsystem (F.6/F.7) |
-| M-B.25 console pair + serial | **F — F.11b LANDED 2026-12-19** (registry console_setup/register_console + univ8250 CON_INITCALL chain; L122 re-earned from the producer; matrix f11b1 20/20; evidence f11b-console-lifecycle-20261219/) | real console registry + 8250 console program on LIVE ports | L121 con_init/vgacon (F.VT), vt layer lifecycle, nbcon threads |
+| M-B.25 console pair + serial | **F — F.11b LANDED 2026-12-19 + F.VT con_init slice LANDED 2026-12-20** (registry console_setup/register_console + univ8250 CON_INITCALL chain; L122 re-earned from the producer; REAL con_init f7 cell re-earning L121 + the silent vt_console_driver NoMatch + LIVE vgacon device endstate gates; matrix f11b1/fvt1; evidence f11b-console-lifecycle-20261219/ + fvt-vt-console-payload/) | real console registry + 8250 console program on LIVE ports + real vt/vgacon con_init device state | vt layer lifecycle runtime, nbcon threads |
 | M-B.25/26 srcu+pid/security/vfs windows | A | — | pidns/security/vfs lifecycles |
 | M-B.27 cmdline echo + logbuf stats | echo F; **stats F — F.2 LANDED 2026-12-19** (usage_stats off the live ring; evidence f2-printk-logbuffer-20261219/) | live command line | per-message severity pins (F.2 outstanding) |
 | M-B.28 percpu announce | A | — | (F.8 percpu) |
@@ -1177,14 +1177,27 @@ initialization; sequencing does not follow golden line order.
     param non-defaults (direct/noloop/reset/… — defaults modeled),
     the raw KBD/AUX /dev/*/ioports access path, serio bus sysfs
     rebind/reprobe.
-- **F.VT — VT layer** (drivers/tty/vt): `con_init` (vt.c:3849,
-  console_initcall :3915) — the vgacon_startup register dance
-  (0x3D4/0x3C0), vc_data + screen-buffer allocation, the L121
-  `Console: colour VGA+ 80x25` re-earn, con2fb/console unlock
-  legs. Golden L121's producer is the M-B.25 screen_info MODEL
-  (state-gated); it stays until this unit re-earns it; no new
-  synthesis was added by F.11b (the model print stands at the
-  con_init cell's WALK position — recorded deviation while open).
+- **F.VT — VT layer** (drivers/tty/vt): **con_init slice LANDED
+  2026-12-20** (F.VTb crate `543c8fc`: rust/drivers/tty
+  {vt.rs,vgacon.rs} upstream-aligned bodies + 7 host cells with the
+  exact 8240-op con_init device ledger; F.VTc payload: the REAL
+  `con_init` as the FIRST `.con_initcall` cell (f7), the efi-gated
+  LIVE-zeropage `vgacon_register_screen` install leg, the REAL
+  `register_console(&vt_console_driver)` silent NoMatch no-op, the
+  "vga+" request_resource claim on the LIVE ioport tree (static
+  resource flags=IO — request_resource, NOT request_region; the
+  F.9 roots instantiation moved to the console era as the first
+  live claim), the L116 re-earned from the REAL vt.c:3904 pr_info
+  site, the modeled no_vga/desc/record chains RETIRED, and the
+  functional endstate gates (LIVE CR 0C/0D/0E/0F + 0A/0B-vs-captured
+  residue, VRAM==shadow, vt/vga objects, ioport census; codes
+  0x1201-0x1247). Evidence docs/evidence/
+  fvt-vt-console-payload/ + fvt-vt-console-crate (F.VTb); matrix
+  fvt1. STAYS OPEN (vt runtime layer): vc_allocate/con_open/
+  con_install, the console_timer blank/restore legs, selection/SAK
+  workqueues, runtime con_switch/con_scroll/vc_scrollback,
+  vt_ioctl/ioctl keyboard legs, font ops + vgacon_doresize, the
+  dummy_con fallback arms, con_close/release_mem.
 - **F.12 — block + net cores** (rust/block, rust/net): gendisk/elevator
   objects; socket/AF_INET/AF_UNIX; the hash-table windows re-earned
   from REAL table allocations; sunrpc/NFS objects.
