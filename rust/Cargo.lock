@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "acpi-acpica"
+version = "0.0.0"
+dependencies = [
+ "acpi-parse",
+]
+
+[[package]]
 name = "acpi-button"
 version = "0.0.0"
 dependencies = [

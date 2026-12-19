@@ -1,0 +1,14 @@
+[package]
+name = "acpi-acpica"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux ACPI event/hardware subsystem core (counterpart of the drivers/acpi/acpica + drivers/acpi/osl.c subsets pinned v7.3.9; F.13a/b — acpi_enable mode transition, PM1 bit-register plumbing, fixed-event init/detect, FADT GPE block create/_Lxx/_Exx association/update_all_gpes, the SCI handler install + osl acpi_irq legs; GPE method EXEC dispatch is F.13d)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+acpi-parse = { path = "../acpi-parse" }

@@ -1,0 +1,59 @@
+//! Ferrinux ACPI event/hardware subsystem core — the pinned-v7.3.9
+//! counterparts of `drivers/acpi/acpica/{evxfevnt,hwacpi,hwxface,
+//! hwregs,hwgpe,evevent,evgpe,evgpeblk,evgpeinit,evsci}.c` plus the
+//! `drivers/acpi/osl.c` SCI-install legs (`acpi_os_install/remove_
+//! interrupt_handler`, `acpi_irq`, `acpi_sci_irq`).
+//!
+//! Design: `docs/design/f13-acpi-sci-pm1-gpe.md`. All state models
+//! are `no_std`, allocation-free (fixed-capacity arrays sized above
+//! the LIVE q35 fixture needs) and driven through the [`hw::AcpiIo`]
+//! device seam so host tests pin the exact I/O ledgers; the payload
+//! supplies the real port operations and the live IRQ layer.
+//!
+//! Explicit OUT-OF-MODEL seams (fail-loud, never silent):
+//! - GPE DISPATCH_METHOD runtime EXEC (`_E01`/`_E02` method bodies)
+//!   — the detect legs are real, the dispatch sink fail-louds (F.13d).
+//! - PM1b / GPE1 hardware (fixture-absent: legs compile, never taken).
+//! - `acpi_hw_reduce`/mode LEGACY transitions (boot goes TO ACPI only).
+
+#![no_std]
+#![warn(clippy::all)]
+
+pub mod bitregs;
+pub mod evevent;
+pub mod evgpe;
+pub mod evgpeinit;
+pub mod evsci;
+pub mod hw;
+pub mod osl;
+
+/// `ACPI_INTERRUPT_NOT_HANDLED` / `ACPI_INTERRUPT_HANDLED`
+/// (include/acpi/acenv.h: 0/1).
+pub const ACPI_INTERRUPT_NOT_HANDLED: u32 = 0;
+pub const ACPI_INTERRUPT_HANDLED: u32 = 1;
+
+/// ACPICA status codes this crate surfaces at its seams (subset of
+/// `ACPI_STATUS`; each site documents the pinned origin).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AStatus {
+    Ok,
+    Support,
+    NoHwResponse,
+    Already,
+    NotAcquired,
+    BadParameter,
+    NoMemory,
+    NotExist,
+    Limit,
+    /// "While decoding _Lxx/_Exx methods"-class walk failure (an
+    /// unmodelled namespace shape — the payload fail-louds).
+    OutOfModel,
+}
+
+impl AStatus {
+    pub fn is_ok(self) -> bool {
+        matches!(self, AStatus::Ok)
+    }
+}
+
+pub type AResult<T = ()> = Result<T, AStatus>;

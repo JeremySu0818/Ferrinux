@@ -344,7 +344,11 @@ fn f10b_fixed_event_table() {
     }
     t.install(ACPI_EVENT_POWER_BUTTON, 1).unwrap();
     t.install(ACPI_EVENT_SLEEP_BUTTON, 1).unwrap();
-    assert!(t.slots[0].installed && t.slots[0].enabled && t.slots[0].handler_id == 1);
+    // (F.13a enum re-pin: POWER=2, SLEEP=3 per actypes.h:721-727 —
+    // the slot binds to the EVENT ID, not table order.)
+    assert!(t.slots[ACPI_EVENT_POWER_BUTTON as usize].installed
+        && t.slots[ACPI_EVENT_POWER_BUTTON as usize].enabled
+        && t.slots[ACPI_EVENT_POWER_BUTTON as usize].handler_id == 1);
     assert_eq!(
         t.install(ACPI_EVENT_POWER_BUTTON, 1),
         Err(FixedEventError::AlreadyExists)
@@ -354,7 +358,7 @@ fn f10b_fixed_event_table() {
         Err(FixedEventError::BadParameter)
     );
     t.remove(ACPI_EVENT_POWER_BUTTON).unwrap();
-    assert!(!t.slots[0].installed);
+    assert!(!t.slots[ACPI_EVENT_POWER_BUTTON as usize].installed);
     assert_eq!(
         t.remove(ACPI_EVENT_POWER_BUTTON),
         Err(FixedEventError::NotInstalled)

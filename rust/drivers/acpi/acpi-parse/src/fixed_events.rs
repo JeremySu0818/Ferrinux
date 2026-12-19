@@ -22,12 +22,20 @@
 //!   handler identity; the PM1e I/O access lands with the SCI
 //!   dispatch era that consumes it.
 
-/// `enum acpi_fixed_event_type` (include/acpi/actbl.h —
-/// ACPI_EVENT_POWER_BUTTON = 0, ACPI_EVENT_SLEEP_BUTTON = 1;
-/// `ACPI_NUM_FIXED_EVENTS = 5` per acpixf.h: Power, Sleep,
-/// Graphics, Lid, Wake-on-LAN).
-pub const ACPI_EVENT_POWER_BUTTON: u32 = 0;
-pub const ACPI_EVENT_SLEEP_BUTTON: u32 = 1;
+/// `enum acpi_fixed_event_type` (include/acpi/actypes.h:721-728,
+/// verified against the pinned tree): `ACPI_EVENT_PMTIMER = 0,
+/// ACPI_EVENT_GLOBAL = 1, ACPI_EVENT_POWER_BUTTON = 2,
+/// ACPI_EVENT_SLEEP_BUTTON = 3, ACPI_EVENT_RTC = 4,
+/// ACPI_EVENT_MAX = ACPI_EVENT_RTC, ACPI_NUM_FIXED_EVENTS =
+/// ACPI_EVENT_MAX + 1 = 5`. (The F.10b note here previously claimed
+/// a Power/Sleep/… ordering — a latent mispin, corrected with
+/// F.13a: the button slots bind to indices 2/3 and their enable
+/// bits (0x0100/0x0200, utglobal.c:168-191) bind to the real PM1e
+/// positions once the enable routes through `acpi-acpica`'s
+/// `write_bit_register`. `bitregs.rs` carries the same constants in
+/// the ACPICA crate.)
+pub const ACPI_EVENT_POWER_BUTTON: u32 = 2;
+pub const ACPI_EVENT_SLEEP_BUTTON: u32 = 3;
 pub const ACPI_NUM_FIXED_EVENTS: usize = 5;
 
 /// One `struct acpi_fixed_event_handler` slot: the handler identity
