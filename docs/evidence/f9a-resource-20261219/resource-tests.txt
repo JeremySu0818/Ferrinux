@@ -1,0 +1,21 @@
+test _release_resource_einval_legs ... ok
+test insert_absorbs_child_re_homed ... ok
+test insert_out_of_parent_returns_parent_conflict ... ok
+test release_child_resources_resets_ranges ... ok
+test release_region_exact_and_gone ... ok
+test remove_resource_rehomes_children_up ... ok
+test insert_exact_match_break_nests ... ok
+test insert_partial_overlap_bad ... ok
+test request_out_of_root_three_legs ... ok
+test request_region_muxed_condition_detected ... ok
+test insert_duplicate_insertion_event ... ok
+test insert_containment_descend_nests_under_child ... ok
+test resource_size_unsigned_wrap ... ok
+test request_region_iomem_devpriv_event ... ok
+test request_sorted_insert_and_conflict ... ok
+test request_region_window_descent_and_markers ... ok
+test release_resource_unlinks_subtree_plain ... ok
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
+workspace-total passed=841 failed=0
