@@ -95,6 +95,10 @@ list = { path = "../../../../lib/list" }
 # psargs/psloop/rsxface/resource.c mirror; rust/acpi-parse) — the
 # golden L176-L195 window's functional producer.
 acpi-parse = { path = "../../../../drivers/acpi/acpi-parse" }
+# F.13a/b: the ACPICA boot-era event core (drivers/acpi/acpica PM1/
+# fixed-event/GPE/SCI legs + drivers/acpi/osl.c interrupt install;
+# rust/drivers/acpi/acpica) — the SCI/PM1/GPE runtime producer.
+acpi-acpica = { path = "../../../../drivers/acpi/acpica" }
 # F.10b: the input core + the ACPI button driver (rust/drivers/input,
 # rust/drivers/acpi/button) — the fixed power/sleep button probe chain.
 input = { path = "../../../../drivers/input" }

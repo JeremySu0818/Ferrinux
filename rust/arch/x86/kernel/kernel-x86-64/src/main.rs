@@ -9448,6 +9448,242 @@ fn mb36f_acpi_window(zp: usize) {
         co.bytes(b" ACPI AML tables successfully acquired and loaded");
     });
 
+    // ---- F.13a/b: `acpi_enable_subsystem(ACPI_NO_ACPI_ENABLE)`
+    // (bus.c:1391, utxfinit.c:110-190) phase 2 over the acpi-acpica
+    // crate: FACS map → `acpi_ev_initialize_events` (fixed-event
+    // disables, then the GPE0 block create + root-scope method
+    // walk) → `acpi_ev_install_xrupt_handlers` (SCI request, global
+    // lock). SILENT on the golden path; the L178 print below is the
+    // functional gate for the whole chain (design §1/§5).
+    {
+        use acpi_acpica::{evevent, evgpeinit, evsci, hw, osl};
+        let pm1 = hw::pm1_gas_from_fadt(&fadt);
+        let mut io = F13Ports;
+
+        // a. `acpi_tb_initialize_facs` (tbutils.c:34): the 32-bit
+        // legacy address wins (`acpi_gbl_use32_bit_facs_addresses`
+        // default TRUE, acpixf.h:176), Xfacs only when it is zero;
+        // the map is the validation (signature + length). C then
+        // continues even unmapped ("There was already an error
+        // msg") — but the fixture family (all four SeaBIOS shapes)
+        // ALWAYS has a valid FACS, so absence/invalidity here is a
+        // firmware contract break, loud.
+        let facs32 = u64::from(u32::from_le_bytes([
+            fadt_slice[fadt::FACS_ADDR],
+            fadt_slice[fadt::FACS_ADDR + 1],
+            fadt_slice[fadt::FACS_ADDR + 2],
+            fadt_slice[fadt::FACS_ADDR + 3],
+        ]));
+        let xfacs = if fadt_len >= fadt::XFACTS + 8 {
+            u64::from_le_bytes([
+                fadt_slice[fadt::XFACTS],
+                fadt_slice[fadt::XFACTS + 1],
+                fadt_slice[fadt::XFACTS + 2],
+                fadt_slice[fadt::XFACTS + 3],
+                fadt_slice[fadt::XFACTS + 4],
+                fadt_slice[fadt::XFACTS + 5],
+                fadt_slice[fadt::XFACTS + 6],
+                fadt_slice[fadt::XFACTS + 7],
+            ])
+        } else {
+            0
+        };
+        let facs_addr = if facs32 != 0 { facs32 } else { xfacs };
+        if facs_addr == 0 || facs_addr > 0xffff_ffff_ffff {
+            panic_model_f13_acpi_events(b"facs-absent", facs_addr);
+        }
+        // SAFETY: the firmware-window note above; a FACS is 64
+        // bytes at a FADT-declared address.
+        let facs_sig = unsafe { rd32(facs_addr as usize) };
+        let facs_len = unsafe { rd32(facs_addr as usize + 4) };
+        if facs_sig != u32::from_le_bytes(*b"FACS") || facs_len < 64 {
+            panic_model_f13_acpi_events(b"facs-invalid", u64::from(facs_len));
+        }
+        // SAFETY: the era statics' notes; the single boot thread.
+        unsafe {
+            *core::ptr::addr_of_mut!(F13_FACS_ADDR) = facs_addr;
+            *core::ptr::addr_of_mut!(F13_FACS_LEN) = facs_len;
+            *core::ptr::addr_of_mut!(F13_FACS_CAP) = [
+                rd32(facs_addr as usize + 8),
+                rd32(facs_addr as usize + 12),
+                rd32(facs_addr as usize + 16),
+            ];
+        }
+
+        // b1. `acpi_ev_initialize_events` (evevent.c:34) half 1:
+        // the five fixed-event disables — real PM1 ENABLE
+        // read-modify-writes clearing TIMER/GLOBAL/POWER/SLEEP/RTC
+        // (the F10B_FIXED_EVENTS slots are the untouched
+        // `FixedEventTable::NEW` state fixed-init requires; the
+        // button era installs later).
+        let fixed = unsafe { &mut *core::ptr::addr_of_mut!(F10B_FIXED_EVENTS) };
+        if let Err(status) = evevent::fixed_event_initialize(&mut io, &pm1) {
+            panic_model_f13_acpi_events(b"fixed-init", status as u64);
+        }
+
+        // b2. `acpi_ev_gpe_initialize` (evgpeinit.c:56): the FADT
+        // GPE0 block create (the 16-write disable-and-clear
+        // ledger) then the ROOT-SCOPE method walk — C looks up the
+        // 4-char namesegs of EVERY namespace method (it does NOT
+        // restrict to the \_GPE scope; the old mb36 `_GPE.`-prefix
+        // restriction was a model artifact, dropped per design §1).
+        // (The last segment lives in the STATIC MB36F_NS entry
+        // bytes — identity-mapped storage, never rewritten after
+        // the loads above — so extending the reference to
+        // 'static is sound; the buffer itself is a static so the
+        // fixture's ~20 METHODS (every `_STA` included) cost the
+        // window frame nothing.)
+        let method_buf = unsafe { &mut *core::ptr::addr_of_mut!(F13_METHOD_BUF) };
+        let mut n_methods = 0usize;
+        for ent in ns.iter() {
+            if ent.kind != Kind::Method {
+                continue;
+            }
+            let p = ent.path_str();
+            let Some(seg) = p.rsplit('.').next() else {
+                continue;
+            };
+            let seg = seg.as_bytes();
+            if seg.len() != 4 {
+                continue;
+            }
+            let name: &'static [u8; 4] = unsafe { &*(seg.as_ptr() as *const [u8; 4]) };
+            if n_methods >= method_buf.len() {
+                panic_model_f13_acpi_events(b"method-cap", n_methods as u64);
+            }
+            method_buf[n_methods] = name;
+            n_methods += 1;
+        }
+        let methods = &method_buf[..n_methods];
+        let gpe_info = evgpeinit::FadtGpeInfo {
+            gpe0_addr: fadt.gpe0_blk,
+            gpe0_len: u32::from(fadt.gpe0_blk_len),
+            gpe0_space_id: fadt.gpe0_space_id,
+            gpe1_addr: fadt.gpe1_blk,
+            gpe1_len: u32::from(fadt.gpe1_blk_len),
+            gpe1_base: fadt.gpe1_base,
+            gpe1_space_id: fadt.gpe1_space_id,
+            sci_interrupt: u32::from(fadt.sci_interrupt),
+            // `acpi_gbl_osi_data == ACPI_OSI_WIN_XP` is FALSE: the
+            // fixture never queries "Windows 2001/XP" — and a true
+            // value would fail the GPE0 io-validate (protected-
+            // port) leg, i.e. the successful create IS the gate.
+            osi_win_xp: false,
+        };
+        let gpe_st = unsafe { &mut *core::ptr::addr_of_mut!(F13_GPE_STATE) };
+        let gi = evgpeinit::create_fadt_gpe_blocks(&mut io, gpe_st, &gpe_info, methods);
+        if gi.create_error != [false, false] {
+            panic_model_f13_acpi_events(
+                b"gpe-create",
+                u64::from(gi.create_error[0] as u32) | (u64::from(gi.create_error[1] as u32) << 1),
+            );
+        }
+        if gi.gpe1_overlap_error || gi.created[1].is_some() {
+            // GPE1 is pinned absent by the FADT gate above.
+            panic_model_f13_acpi_events(b"gpe1-leg", 0);
+        }
+        if gi.created[0].is_none() {
+            panic_model_f13_acpi_events(b"gpe0-absent", 0);
+        }
+
+        // c. `acpi_ev_install_xrupt_handlers` (evevent.c:80): the
+        // SCI handler (osl.c:563 → the f13_sci_setup_irq request
+        // over desc 9) THEN the global-lock handler (evglock.c:33
+        // — `acpi_gbl_use_global_lock` default TRUE ⇒ a REAL PM1e
+        // GLOBAL_LOCK enable with read-back; the pinned C leaves
+        // the lock "not present" only on AE_NO_HARDWARE_RESPONSE).
+        if fadt.sci_interrupt != 9 {
+            panic_model_f13_acpi_events(b"sci-gsi", u64::from(fadt.sci_interrupt));
+        }
+        let osl_state = unsafe { &mut *core::ptr::addr_of_mut!(F13_OSL) };
+        match evsci::install_sci_handler(u32::from(fadt.sci_interrupt), osl_state, &mut F13SciOps) {
+            Ok(osl::InstallSciOutcome::Installed(_)) => {}
+            // C prints `pr_err("SCI (ACPI GSI %d) not registered")`
+            // (absent from the golden) or fails AE_NOT_ACQUIRED
+            // ("allocation failed", likewise) — both loud here.
+            Ok(osl::InstallSciOutcome::GsiNotRegistered) => {
+                panic_model_f13_acpi_events(b"sci-gsi-unregistered", 0);
+            }
+            Err(status) => panic_model_f13_acpi_events(b"sci-install", status as u64),
+        }
+        let xrupt = unsafe { &mut *core::ptr::addr_of_mut!(F13_XRUPT) };
+        if let Err(status) =
+            evevent::init_global_lock_handler(&mut io, &pm1, fixed, &mut xrupt.global_lock)
+        {
+            panic_model_f13_acpi_events(b"gl-init", status as u64);
+        }
+        xrupt.events_initialized = true; // acpi_gbl_events_initialized
+
+        // The post-enable_subsystem state gates (design §5, the
+        // functional counterparts of the L178 print): ACPI mode,
+        // the SCI action live on desc 9 with acpi_sci_irq, the
+        // global lock present, the block modelled + its live
+        // enable bytes == the freshly cleared model state (the
+        // create ledger disabled every register; enabling only
+        // happens in the scan-era `acpi_update_all_gpes` below),
+        // and the PM1 ENABLE register == the GLOBAL bit alone.
+        if hw::hw_get_mode(&mut io, &pm1, fadt.smi_command) != hw::SysMode::Acpi {
+            panic_model_f13_acpi_events(b"l178-mode", 0);
+        }
+        if !osl_state.handler_installed
+            || !osl_state.context_set
+            || osl_state.acpi_sci_irq != u32::from(fadt.sci_interrupt)
+        {
+            panic_model_f13_acpi_events(b"l178-sci", u64::from(osl_state.acpi_sci_irq));
+        }
+        let desc9 = unsafe { &(*core::ptr::addr_of!(F7B_DESCS))[9] };
+        let Some(act) = desc9.action.as_deref() else {
+            panic_model_f13_acpi_events(b"l178-action", 0);
+        };
+        if act.name != b"acpi" || act.irq != 9 {
+            panic_model_f13_acpi_events(b"l178-action-name", 0);
+        }
+        if !desc9.is_started() || !desc9.is_activated() || desc9.irq_masked() {
+            panic_model_f13_acpi_events(b"l178-desc9", u64::from(desc9.state));
+        }
+        if !xrupt.global_lock.initialized || !xrupt.global_lock.present {
+            panic_model_f13_acpi_events(b"l178-gl", 0);
+        }
+        let pm1en = hw::register_read(&mut io, &pm1, acpi_acpica::bitregs::REG_PM1_ENABLE);
+        {
+            // DIFFERENTIAL: the live ENABLE register must equal the
+            // OR of the `enable_bit_mask`s of the ENABLED slots in
+            // the fixed-event table (utglobal.c:168 table) — here
+            // that is the global lock alone.
+            let mut want = 0u64;
+            for (i, slot) in fixed.slots.iter().enumerate() {
+                if slot.installed && slot.enabled {
+                    want |= u64::from(acpi_acpica::bitregs::FIXED_EVENTS[i].enable_bit_mask);
+                }
+            }
+            if pm1en != want || xrupt.global_lock.present != ((pm1en & 0x0020) != 0) {
+                panic_model_f13_acpi_events(b"pm1en-post-init", pm1en);
+            }
+        }
+        let blk = &gpe_st.blocks[gi.created[0].unwrap()];
+        if blk.in_use && blk.initialized
+            || blk.register_count * acpi_acpica::evgpe::ACPI_GPE_REGISTER_WIDTH
+                != usize::try_from(gpe_st.current_gpe_count).unwrap_or(0)
+        {
+            panic_model_f13_acpi_events(b"gpe-create-state", 0);
+        }
+        for i in 0..blk.register_count {
+            let en = match acpi_acpica::hw::gpe_read(
+                &mut io,
+                blk.registers[i].enable_address.address,
+                blk.registers[i].enable_address.space_id,
+            ) {
+                Ok(v) => v,
+                Err(_) => {
+                    panic_model_f13_acpi_events(b"gpe-en-read", u64::try_from(i).unwrap_or(0))
+                }
+            };
+            if en != blk.registers[i].enable_for_run {
+                panic_model_f13_acpi_events(b"gpe-en-diff", u64::from(en));
+            }
+        }
+    }
+
     // ---- L177 (acpi_bus_osc_negotiate_platform_control, bus.c:455-
     // 520): the platform feature mask is config-derived (reference
     // .config: ACPI_PROCESSOR/-THERMAL/-BATTERY/-PRMT/-CPPC_LIB,
@@ -9508,7 +9744,28 @@ fn mb36f_acpi_window(zp: usize) {
         }
     }
 
-    // ---- L178.
+    // ---- L178 (bus.c:1426 `pr_info("Interpreter enabled")`) —
+    // F.13a RE-EARNED: the print site now stands on the functional
+    // gate that the enable_subsystem chain above SUCCEEDED (the
+    // upstream print is only reached when every leg before it
+    // returned AE_OK); the per-state asserts run inside the F.13b
+    // block, this is the last-line witness re-read at the print.
+    {
+        use acpi_acpica::hw;
+        let pm1 = hw::pm1_gas_from_fadt(&fadt);
+        let osl_state = unsafe { &*core::ptr::addr_of!(F13_OSL) };
+        let xrupt = unsafe { &*core::ptr::addr_of!(F13_XRUPT) };
+        let gpe_st = unsafe { &*core::ptr::addr_of!(F13_GPE_STATE) };
+        if hw::hw_get_mode(&mut F13Ports, &pm1, fadt.smi_command) != hw::SysMode::Acpi
+            || !osl_state.handler_installed
+            || !acpi_acpica::osl::acpi_sci_irq_valid(osl_state.acpi_sci_irq)
+            || !xrupt.events_initialized
+            || !xrupt.global_lock.initialized
+            || !gpe_st.blocks[0].in_use
+        {
+            panic_model_f13_acpi_events(b"l178-print-gate", 0);
+        }
+    }
     record(|co| {
         co.bytes(b"ACPI: Interpreter enabled");
     });
@@ -9627,60 +9884,99 @@ fn mb36f_acpi_window(zp: usize) {
         co.bytes(b" E820 reservations for host bridge windows");
     });
 
-    // ---- L183 (evgpeblk.c::acpi_ev_initialize_gpe_block: the block's
-    // GPE indices with a _GPE method; base 0; %02X uppercase).
-    let gpe0_count = fadt.gpe0_count();
-    let mut gpe_nums = [0u16; 64];
-    let mut n_gpe = 0usize;
-    for ent in ns.iter() {
-        if ent.kind != Kind::Method {
-            continue;
-        }
-        let p = ent.path_str();
-        let seg = match p.strip_prefix("_GPE.") {
-            Some(s) if s.len() == 4 && p.len() == 9 => s,
-            _ => continue,
-        };
-        // _Exx / _Lxx (ACPICA looks these names up per GPE index;
-        // anything else under _GPE is not a GPE method).
-        let segb = seg.as_bytes();
-        if segb[0] != b'_' || (segb[1] != b'E' && segb[1] != b'L') {
-            continue;
-        }
-        let nib = |c: u8| -> Option<u16> {
-            match c {
-                b'0'..=b'9' => Some((c - b'0') as u16),
-                b'A'..=b'F' => Some((c - b'A' + 10) as u16),
-                _ => None,
-            }
-        };
-        let num = match (nib(segb[2]), nib(segb[3])) {
-            (Some(a), Some(b)) => a * 16 + b,
-            _ => continue,
-        };
-        if num as usize >= gpe0_count {
-            continue; // outside the block: acpi_ev never consults it
-        }
-        if n_gpe >= gpe_nums.len() {
-            panic_model_acpi_window();
-        }
-        if gpe_nums[..n_gpe].contains(&num) {
-            panic_model_acpi_window(); // _E AND _L for one GPE
-        }
-        gpe_nums[n_gpe] = num;
-        n_gpe += 1;
-    }
-    if n_gpe > 0 {
-        record(|co| {
-            co.bytes(b"ACPI: Enabled ");
-            co.dec_width(n_gpe as u64, 0);
-            co.bytes(b" GPEs in block 00 to ");
-            // %02X uppercase, zero-padded (gpe0_count <= 0x100 pinned).
-            const HEXU: &[u8; 16] = b"0123456789ABCDEF";
-            let v = (gpe0_count - 1) as u32;
-            co.byte(HEXU[((v >> 4) & 0xf) as usize]);
-            co.byte(HEXU[(v & 0xf) as usize]);
+    // ---- L183 — F.13b RE-EARNED (acpi_scan_init's
+    // `acpi_update_all_gpes`, scan.c:2934 → evgpeblk.c:490's
+    // per-block ACPI_INFO): the FUNCTIONAL producer. The pinned
+    // `acpi_gpe_apply_masked_gpes` before it walks the masked-GPE
+    // list — empty on this family (`acpi_mask_gpe` has no boot
+    // caller; the model carries no masked-GPE state, the honest
+    // no-op). The call runs the REAL enable RMWs (the DISPATCH_
+    // METHOD ∧ !CAN_WAKE auto-enables — CAN_WAKE is never set at
+    // boot: `acpi_setup_gpe_for_repair`/`acpi_setup_gpe_for_wake`
+    // have no boot caller in this tree) and then, because both
+    // `_E01`/`_E02` are EDGE, the polling `acpi_ev_gpe_detect`
+    // leg reads every enabled register's status (all provably 0 —
+    // the dispatch seam below fail-louds if the live fixture ever
+    // says otherwise, the D-2 boundary). The old namespace-count
+    // synthesis retires with this slice.
+    {
+        use acpi_acpica::{evgpe, hw};
+        let st = unsafe { &mut *core::ptr::addr_of_mut!(F13_GPE_STATE) };
+        let res = evgpe::update_all_gpes(&mut F13Ports, st, |_, _, _, gpe| {
+            panic_model_f13_acpi_events(b"gpe-dispatch", u64::from(gpe))
         });
+        if res.skipped_latch || res.block_outcomes[1] != (0, false) {
+            panic_model_f13_acpi_events(b"update-all-shape", 0);
+        }
+        let (enabled, polling) = res.block_outcomes[0];
+        if !st.all_gpes_initialized || !st.blocks[0].initialized || !polling {
+            panic_model_f13_acpi_events(b"update-all-state", 0);
+        }
+        if enabled > 0 {
+            let blk = &st.blocks[0];
+            if !res.detect_polled {
+                panic_model_f13_acpi_events(b"polling-leg", 0);
+            }
+            // The §5 endstate: every live GPE enable byte equals
+            // the model's enable_for_run, every status byte is 0
+            // (and the model's signal counter stayed 0 — nothing
+            // dispatched).
+            for i in 0..blk.register_count {
+                let en = match hw::gpe_read(
+                    &mut F13Ports,
+                    blk.registers[i].enable_address.address,
+                    blk.registers[i].enable_address.space_id,
+                ) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        panic_model_f13_acpi_events(b"gpe-en-read", u64::try_from(i).unwrap_or(0))
+                    }
+                };
+                let sts = match hw::gpe_read(
+                    &mut F13Ports,
+                    blk.registers[i].status_address.address,
+                    blk.registers[i].status_address.space_id,
+                ) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        panic_model_f13_acpi_events(b"gpe-sts-read", u64::try_from(i).unwrap_or(0))
+                    }
+                };
+                if en != blk.registers[i].enable_for_run
+                    || sts != 0
+                    || blk.registers[i].enable_for_wake != 0
+                {
+                    panic_model_f13_acpi_events(
+                        b"gpe-endstate",
+                        (u64::from(en) << 8) | u64::from(sts),
+                    );
+                }
+            }
+            if st.gpe_signal_count != 0 {
+                panic_model_f13_acpi_events(b"gpe-signal", 0);
+            }
+            record(|co| {
+                co.bytes(b"ACPI: Enabled ");
+                co.dec_width(enabled as u64, 0);
+                co.bytes(b" GPEs in block ");
+                // `%02X` uppercase from the BLOCK model (base =
+                // block_base_number, end = base + gpe_count - 1 —
+                // evgpeblk.c:490 renders the gpe_block fields).
+                const HEXU: &[u8; 16] = b"0123456789ABCDEF";
+                let base = u32::from(blk.block_base_number);
+                let end = u32::from(blk.block_base_number) + u32::from(blk.gpe_count) - 1;
+                if end > 0xff {
+                    panic_model_f13_acpi_events(b"gpe-print-width", u64::from(end));
+                }
+                for (k, v) in [base, end].iter().enumerate() {
+                    if k == 1 {
+                        co.bytes(b" to ");
+                    }
+                    co.byte(HEXU[((v >> 4) & 0xf) as usize]);
+                    co.byte(HEXU[(v & 0xf) as usize]);
+                }
+            });
+        }
     }
 
     // ---- The PCI root bridge (acpi_pci_root_add match).
@@ -10414,7 +10710,6 @@ unsafe fn outw(port: u16, val: u16) {
         options(nostack, preserves_flags),
     );
 }
-
 
 fn panic_model_pci_enum_window() -> ! {
     record(|co| {
@@ -16374,6 +16669,32 @@ fn f10b_acpi_button_probe(
     if acpi_button::acpi_button_probe(&mut ctx, model, tab, did, &adev).is_err() {
         panic_model_level6_device_run();
     }
+    // F.13a D-6 re-route: the REAL PM1e legs of the fixed-event
+    // install (`acpi_install_fixed_event_handler` → acpi_clear_
+    // event + acpi_enable_event with read-back, evxface.c:584-638).
+    // The crate's probe ran the slot bookkeeping (button.c:610-618
+    // semantics into F10B_FIXED_EVENTS); the hardware transition
+    // happens HERE, over the live PM1 registers. C maps a failed
+    // read-back to the "Could not enable … event" WARNING + slot
+    // rollback + probe failure — the QEMU piix4 bit provably sticks
+    // (golden endstate PM1e 0x0120), so a failure means the live
+    // state diverged: fail loud, never a half-installed button.
+    {
+        use acpi_acpica::evevent;
+        let event = if a.device_type == devices::BUS_TYPE_POWER_BUTTON {
+            acpi_parse::fixed_events::ACPI_EVENT_POWER_BUTTON
+        } else {
+            acpi_parse::fixed_events::ACPI_EVENT_SLEEP_BUTTON
+        };
+        let pm1 = unsafe { &*core::ptr::addr_of!(F13_PM1) };
+        let mut io = F13Ports;
+        if let Err(status) = evevent::clear_event(&mut io, pm1, event) {
+            panic_model_f13_acpi_events(b"btn-clear", status as u64);
+        }
+        if let Err(status) = evevent::enable_event(&mut io, pm1, event) {
+            panic_model_f13_acpi_events(b"btn-enable", status as u64);
+        }
+    }
     // Render the input core's registration print (input.c:2440-
     // 2443 `pr_info("%s as %s")` + the `input: ` pr_fmt): the L300
     // class of line, with the kobject path the crate computed.
@@ -17230,6 +17551,413 @@ fn f11c_free_irq(irq: u32) {
     }
 }
 
+// --- F.13: the ACPI SCI / PM1 / GPE runtime era (docs/design/
+// f13-acpi-sci-pm1-gpe.md). The acpi-acpica crate carries the
+// pinned logic (drivers/acpi/acpica + osl.c); the payload supplies
+// the hardware seams (ports + the F.7/F.11c IRQ layer), the era
+// statics (the ACPICA globals) and the fail-loud gates. ----------
+
+/// `acpi_gbl_xpm1a_status/enable/control_block` + the (fixture-
+/// absent) pm1b set — written ONCE by [`f13a_acpi_subsystem_init`]
+/// from the live FADT through `hw::pm1_gas_from_fadt`, read by the
+/// SCI handler, the button-enable glue and the endstate gates.
+static mut F13_PM1: acpi_acpica::hw::Pm1Gas = acpi_acpica::hw::Pm1Gas {
+    sts_a: acpi_acpica::hw::Gas {
+        space_id: 0,
+        bit_width: 0,
+        address: 0,
+    },
+    en_a: acpi_acpica::hw::Gas {
+        space_id: 0,
+        bit_width: 0,
+        address: 0,
+    },
+    cnt_a: acpi_acpica::hw::Gas {
+        space_id: 0,
+        bit_width: 0,
+        address: 0,
+    },
+    sts_b: acpi_acpica::hw::Gas {
+        space_id: 0,
+        bit_width: 0,
+        address: 0,
+    },
+    en_b: acpi_acpica::hw::Gas {
+        space_id: 0,
+        bit_width: 0,
+        address: 0,
+    },
+    cnt_b: acpi_acpica::hw::Gas {
+        space_id: 0,
+        bit_width: 0,
+        address: 0,
+    },
+};
+
+/// The PM1a_STS read at the enable cell (the FIRST STS touch,
+/// before any W1C write can land) — the endstate gate proves the
+/// firmware's status seed survived the era's W1C legs.
+static mut F13_STS_SEED: u64 = 0;
+
+/// The namesegs the root-scope `match_gpe_method` walk is handed
+/// (EVERY namespace METHOD, walk order — the fixture's ~20 _STA
+/// methods included; the crate filters the `_[LE]xx` decode).
+/// Written once by the mb36f window's F.13b block.
+static mut F13_METHOD_BUF: [&[u8; 4]; 128] = [b"    "; 128];
+
+/// `acpi_gbl_FACS` (the `acpi_tb_initialize_facs` map): the table
+/// address (0 = unmapped), its declared length, and the D-5
+/// capture words (Hardware Signature @8, Firmware Waking Vector
+/// @12, Global Lock @16) — read-only this era (the consumers are
+/// the sleep/shutdown eras).
+static mut F13_FACS_ADDR: u64 = 0;
+static mut F13_FACS_LEN: u32 = 0;
+static mut F13_FACS_CAP: [u32; 3] = [0; 3];
+
+/// `acpi_gbl_gpe_*`: the GPE block model (blocks, current_gpe_count
+/// = `acpi_current_gpe_count`, all_gpes_initialized =
+/// `acpi_gbl_all_gpes_initialized`, gpe_signal_count = C's
+/// `acpi_gpe_count`).
+static mut F13_GPE_STATE: acpi_acpica::evgpe::GpeState = acpi_acpica::evgpe::GpeState::NEW;
+
+/// `acpi_sci_irq` + `acpi_irq_handler`/`acpi_irq_context`
+/// (osl.c:72/:92-93).
+static mut F13_OSL: acpi_acpica::osl::OslSciState = acpi_acpica::osl::OslSciState {
+    acpi_sci_irq: acpi_acpica::osl::INVALID_ACPI_IRQ,
+    handler_installed: false,
+    context_set: false,
+};
+
+/// `acpi_sci_count` + the (boot-empty) `acpi_gbl_sci_handler_list`.
+static mut F13_SCI_CORE: acpi_acpica::evsci::SciCore = acpi_acpica::evsci::SciCore {
+    sci_count: 0,
+    host_sci_handlers: 0,
+};
+
+/// The fixed-event dispatch counters (`acpi_fixed_event_count[]` —
+/// the per-event `handler ? count++` witness; the handlers
+/// themselves are the F.10b slot identities in F10B_FIXED_EVENTS).
+static mut F13_FIXED_COUNTERS: acpi_acpica::evevent::FixedEventCounters =
+    acpi_acpica::evevent::FixedEventCounters {
+        counts: [0; acpi_parse::fixed_events::ACPI_NUM_FIXED_EVENTS],
+    };
+
+/// `acpi_gbl_global_lock_present` + `acpi_gbl_events_initialized`
+/// (evglock.c / evevent.c).
+static mut F13_XRUPT: acpi_acpica::evevent::XruptHandlers = acpi_acpica::evevent::XruptHandlers {
+    global_lock: acpi_acpica::evevent::GlobalLock {
+        initialized: false,
+        present: false,
+    },
+    events_initialized: false,
+};
+
+/// The `request_threaded_irq(9, …, "acpi", acpi_irq)` action
+/// (osl.c:590): the SHARED|ONESHOT flag set is KEPT (the pinned
+/// flags), the forced-thread PRIMARY lands as the primary handler
+/// (recorded deviation D-1, the F.11c precedent — no kthreads
+/// this era); `dev_id` ≙ the `acpi_irq` token (the model's
+/// single-handler identity — C's `free_irq` pairing has no boot
+/// caller).
+static mut F13_SCI_ACTION: irq_core::IrqAction = irq_core::IrqAction {
+    handler: f13_irq_sci,
+    name: b"acpi",
+    flags: irq_core::irqf::SHARED | irq_core::irqf::ONESHOT,
+    irq: 9,
+    dev_id: 0,
+    next: None,
+};
+
+/// The F.13 out-of-model sentinel (every leg has a pinned golden
+/// outcome; any divergence halts loudly, never a masked success).
+fn panic_model_f13_acpi_events(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: acpi events ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// The `acpi_hw_read_port`/`acpi_hw_write_port` leg (hwvalid.c):
+/// SystemIO ports at the byte/word widths the pinned PM1/GPE GAS
+/// set can carry. MMIO register GAS and 32/64-bit widths compile
+/// but NEVER run on this family (recorded deviation D-4 — the
+/// q35/piix4 fixture is 16-bit PM1 + byte GPEs); reaching them is
+/// explicit out-of-model, never a truncated pass.
+struct F13Ports;
+
+impl acpi_acpica::hw::AcpiIo for F13Ports {
+    fn read(&mut self, gas: &acpi_acpica::hw::Gas) -> u64 {
+        if gas.space_id != acpi_acpica::hw::SPACE_SYSTEM_IO || gas.address > u16::MAX as u64 {
+            panic_model_f13_acpi_events(b"mmio-seam", gas.address);
+        }
+        let port = gas.address as u16;
+        match gas.bit_width {
+            16 => u64::from(unsafe { inw(port) }),
+            8 => u64::from(unsafe { inb_masked(port) }),
+            w => panic_model_f13_acpi_events(b"io-read-width", u64::from(w)),
+        }
+    }
+
+    fn write(&mut self, gas: &acpi_acpica::hw::Gas, value: u64) {
+        if gas.space_id != acpi_acpica::hw::SPACE_SYSTEM_IO || gas.address > u16::MAX as u64 {
+            panic_model_f13_acpi_events(b"mmio-seam", gas.address);
+        }
+        let port = gas.address as u16;
+        match gas.bit_width {
+            // SAFETY: byte/word writes to the FADT-declared PM1/GPE
+            // ports and the SMI command port (the `outb`/`outw`
+            // named-register notes; the piix4 devices QEMU models
+            // at exactly these addresses).
+            16 => unsafe { outw(port, value as u16) },
+            8 => unsafe { outb(port, value as u8) },
+            w => panic_model_f13_acpi_events(b"io-write-width", u64::from(w)),
+        }
+    }
+}
+
+/// `acpi_gsi_to_irq` (drivers/acpi/irq.c → `mp_pin_to_irq` →
+/// `irq_find_mapping` over the IOAPIC domain): the F.7b
+/// `setup_IO_APIC_irqs` mapping IS this family's gsi→irq map —
+/// the `pin_2_irq_legacy` lookup plus the desc-level `irq_2_pin`
+/// witness (the MpChipData pin entry the era installed).
+struct F13SciOps;
+
+impl acpi_acpica::osl::SciIrqOps for F13SciOps {
+    fn acpi_gsi_to_irq(&mut self, gsi: u32) -> Option<u32> {
+        let tables = unsafe { &*core::ptr::addr_of!(F7B_TABLES) };
+        let map = match tables.pin_2_irq_legacy(0, gsi as u8) {
+            Ok(Some(m)) => m,
+            _ => return None, // the verbose "not connected" arm ⇒ C's <0
+        };
+        if map.gsi != gsi {
+            // Not the single-IOAPIC identity GSI (a second ioapic
+            // window): out of this family — treated as unregistered
+            // would print the osl pr_err, so fail loud instead.
+            panic_model_f13_acpi_events(b"gsi-map-shape", u64::from(gsi));
+        }
+        let desc = f7b_desc(map.virq as usize);
+        if desc.chip.name != b"IO-APIC" {
+            panic_model_f13_acpi_events(b"gsi-chip", u64::from(gsi));
+        }
+        let data = desc.chip_data.as_ref()?;
+        if data.n_pins != 1 || data.pins[0] != (0, gsi as u8) {
+            panic_model_f13_acpi_events(b"gsi-pins", u64::from(gsi));
+        }
+        Some(map.virq)
+    }
+
+    fn request_sci_irq(&mut self, irq: u32) -> bool {
+        f13_sci_setup_irq(irq) == 0
+    }
+
+    fn free_sci_irq(&mut self, irq: u32) {
+        // `acpi_os_remove_interrupt_handler` has NO boot-era caller
+        // (the shutdown/module paths); reaching it means the era
+        // contract broke — loud, never a silent unmap.
+        panic_model_f13_acpi_events(b"free-irq", u64::from(irq))
+    }
+}
+
+/// `acpi_ev_sci_xrupt_handler` as the payload's `irq_handler_t`
+/// (the D-1 primary-delivery model): the crate's evsci core over
+/// the era statics. The D-2 dispatch seams (fixed-event handler
+/// EXEC, GPE method EXEC) fail loud — the boot fixture provably
+/// has `status ∧ enable == 0` for every fixed event (PM1e
+/// 0x0120 vs the 0x0001 seed) and GPE status bytes 0, so a reach
+/// means the live state diverged from the pinned capture.
+fn f13_irq_sci(_irq: u32, _dev_id: usize) -> irq_core::IrqRet {
+    use acpi_acpica::evsci;
+    // SAFETY: single-CPU dispatch era; these statics' sole writers
+    // are the enable cell (F13_PM1), the mb36f window (the states)
+    // and this handler (the counters).
+    let pm1 = unsafe { &*core::ptr::addr_of!(F13_PM1) };
+    let fixed_table = unsafe { &*core::ptr::addr_of!(F10B_FIXED_EVENTS) };
+    let handled = unsafe {
+        evsci::sci_xrupt_handler(
+            &mut F13Ports,
+            pm1,
+            fixed_table,
+            &mut *core::ptr::addr_of_mut!(F13_FIXED_COUNTERS),
+            &mut *core::ptr::addr_of_mut!(F13_GPE_STATE),
+            &mut *core::ptr::addr_of_mut!(F13_SCI_CORE),
+            |ev| panic_model_f13_acpi_events(b"sci-fixed-dispatch", u64::from(ev)),
+            |_, _, _, gpe| panic_model_f13_acpi_events(b"sci-gpe-dispatch", u64::from(gpe)),
+        )
+    };
+    if handled & acpi_acpica::ACPI_INTERRUPT_HANDLED != 0 {
+        irq_core::IrqRet::Handled
+    } else {
+        irq_core::IrqRet::None_
+    }
+}
+
+/// `request_threaded_irq(9, NULL, acpi_irq, IRQF_SHARED |
+/// IRQF_ONESHOT, "acpi", acpi_irq)` over the crate's
+/// `__setup_irq` first-action model — the F.11c `f11c_request_irq`
+/// shape with the SCI-specific state: desc 9 arrived from the F.7b
+/// pin loop with the MP/ACPI pin attrs (LEVEL, per the fixture's
+/// level-high pin 9), the reserved shutdown vector and CAN_RESERVE,
+/// so activation is the same legacy-family pair [`f11c_vector_
+/// activate`] + [`f11c_mp_activate`] and the RTE read-back gate
+/// expects LEVEL (not the i8042 edge pair).
+fn f13_sci_setup_irq(irq: u32) -> i32 {
+    if irq != 9 {
+        // The fixture family pins `acpi_gbl_FADT.sci_interrupt` to
+        // GSI 9 (probe capture); any other GSI leaves the F.7b
+        // legacy pin model — out of model, loud.
+        panic_model_f13_acpi_events(b"sci-irq-set", u64::from(irq));
+    }
+    let desc = f7b_desc(irq as usize);
+    if desc.action.is_some() || desc.is_started() {
+        panic_model_f13_acpi_events(b"sci-nonfresh", u64::from(desc.state));
+    }
+    if (desc.istate & (irq_core::istate::PENDING | irq_core::istate::REPLAY)) != 0 {
+        panic_model_f13_acpi_events(b"sci-istate", u64::from(desc.istate));
+    }
+    if desc.state & irq_core::irqd::LEVEL == 0 {
+        // Pin 9's LEVEL attr comes from the F.7b `mp_irqdomain_
+        // alloc` walk (irq_is_level on the MP entry) — a missing
+        // flag means that pinned attr diverged.
+        panic_model_f13_acpi_events(b"sci-level", u64::from(desc.state));
+    }
+    // SAFETY: the action static's boot-era ownership (the osl SCI
+    // handler is its sole holder; `next` stays None — C's shared
+    // list has no second action on this family).
+    let act: &'static mut irq_core::IrqAction =
+        unsafe { &mut *core::ptr::addr_of_mut!(F13_SCI_ACTION) };
+    desc.action = Some(act);
+    let (warn, startup) = irq_core::manage::setup_irq_first_action(
+        desc,
+        irq_core::irqf::SHARED | irq_core::irqf::ONESHOT,
+        |d| {
+            irq_core::manage::irq_domain_activate(
+                d,
+                Some(f11c_vector_activate),
+                Some(f11c_mp_activate),
+            )
+        },
+    );
+    let _ = startup; // C discards `irq_startup`'s return (manage.c:1771)
+    if warn {
+        panic_model_f13_acpi_events(b"sci-warn-not-activated", 0);
+    }
+    if !desc.is_started()
+        || !desc.is_activated()
+        || desc.irq_masked()
+        || desc.irq_disabled()
+        || desc.depth != 0
+        || desc.istate & irq_core::istate::ONESHOT == 0
+    {
+        panic_model_f13_acpi_events(b"sci-state", u64::from(desc.state));
+    }
+    // The activation RTE read-back gate: pin 9 (the legacy identity
+    // map) carries the fresh vector, LEVEL, active-HIGH (the
+    // fixture's pin-9 polarity), unmasked, physical dest 0.
+    {
+        let apicd = unsafe { &(*core::ptr::addr_of!(F7B_APICD))[irq as usize] };
+        let mut io = f7c_io();
+        let (lo, hi) = io.read_entry(irq as u8);
+        let want = apic::ioapic::RouteEntry { w1: lo, w2: hi };
+        if want.vector() != apicd.hw_cfg_vector as u32
+            || want.delivery_mode() != 0
+            || want.dest_mode_logical()
+            || want.active_low()
+            || !want.is_level()
+            || want.masked()
+            || want.dest() != 0
+        {
+            panic_model_f13_acpi_events(b"sci-rte", (u64::from(lo) << 32) | u64::from(hi));
+        }
+    }
+    0
+}
+
+/// F.13a phase 1 ≙ `acpi_subsystem_init` (bus.c:1335, the C
+/// `start_kernel`-era position per design §1): the
+/// `acpi_enable_subsystem(~ACPI_NO_ACPI_ENABLE)` call whose ONLY
+/// executed leg is `acpi_enable()` (utxfinit.c:139 — FACS/events/
+/// handlers all NO-flagged in this phase). SILENT on the golden
+/// path: the LIVE SCI_EN seed is 0 (probe CNT=0000) so the
+/// transition leg runs (SMI write + the sanity loop confirming at
+/// retry 0 — any slower and C's "Platform took…" WARNING would
+/// enter the stream); every other outcome is fail-loud.
+fn f13a_acpi_subsystem_init() {
+    use acpi_acpica::hw;
+
+    let root = acpi_root();
+    let fadt_addr = acpi_find_table(&root, b"FACP");
+    if fadt_addr == 0 {
+        panic_model_f13_acpi_events(b"no-fadt", 0);
+    }
+    let flen = unsafe { rd32(fadt_addr + 4) } as usize;
+    // SAFETY: the firmware-window note of `mb36f_acpi_window`
+    // (identity-mapped low RAM, the table's own declared span).
+    let fslice: &'static [u8] =
+        unsafe { core::slice::from_raw_parts(fadt_addr as *const u8, flen) };
+    let fadt = match fadt::Fadt::parse(fslice) {
+        Ok(f) => f,
+        Err(_) => panic_model_f13_acpi_events(b"fadt-parse", 0),
+    };
+    if !fadt.header_checksum_ok || fadt.reduced_hardware {
+        // The golden family is legacy-hardware with a valid FACP
+        // (the mb36f window re-checks the full gate set).
+        panic_model_f13_acpi_events(b"fadt-flags", 0);
+    }
+    let pm1 = hw::pm1_gas_from_fadt(&fadt);
+    // SAFETY: the sole writer (this cell runs once, before every
+    // reader — the static's note).
+    unsafe { *core::ptr::addr_of_mut!(F13_PM1) = pm1 };
+
+    // The PM1a_STS seed capture BEFORE any W1C write lands (a read
+    // never disturbs a W1C register; the endstate gate proves the
+    // seed survived the era's W1C legs).
+    unsafe {
+        *core::ptr::addr_of_mut!(F13_STS_SEED) =
+            hw::register_read(&mut F13Ports, &pm1, acpi_acpica::bitregs::REG_PM1_STATUS)
+    };
+
+    if fadt.sci_interrupt != 9 {
+        panic_model_f13_acpi_events(b"sci-gsi", u64::from(fadt.sci_interrupt));
+    }
+    // `acpi_enable` (evxfevnt.c:31) with the legacy `acpi_hw_set_mode`
+    // (hwacpi.c:36): the PRESERVED-masked CNT write, the SMI command
+    // (FADT.acpi_enable @ SMI_CMD), then the 30000×100us sanity
+    // loop. `stall` never runs on the byte contract (a retry means
+    // TransitionedSlow or NoHwResponse — both fail-loud below).
+    let both_zero = fadt.acpi_enable == 0 && fadt.acpi_disable == 0;
+    let mut stall = |_: u64| {};
+    match hw::acpi_enable(
+        &mut F13Ports,
+        &pm1,
+        fadt.smi_command,
+        fadt.acpi_enable,
+        both_zero,
+        &mut stall,
+    ) {
+        Ok(hw::AcpiEnableOutcome::Transitioned) => {}
+        Ok(hw::AcpiEnableOutcome::Already) => {
+            // SCI_EN was set pre-transition: NO transition io ran,
+            // C would continue SILENTLY, but the probe-pinned
+            // family never has it — the byte contract is unknown
+            // for this shape, loud.
+            panic_model_f13_acpi_events(b"enable-already", 0);
+        }
+        Ok(hw::AcpiEnableOutcome::TransitionedSlow(retry)) => {
+            // C's "Platform took >…usec in transition to Ready"
+            // WARNING is not in the golden.
+            panic_model_f13_acpi_events(b"enable-slow", u64::from(retry));
+        }
+        Err(status) => panic_model_f13_acpi_events(b"enable-fail", status as u64),
+    }
+    // The §5 endstate: SCI_EN reads back set.
+    if hw::hw_get_mode(&mut F13Ports, &pm1, fadt.smi_command) != hw::SysMode::Acpi {
+        panic_model_f13_acpi_events(b"sci-en-readback", 0);
+    }
+}
+
 /// The chip access seam (design §4): the REAL controller legs.
 /// The `inb`/`outb` pair is the byte-port primitive (the i8042
 /// protocol pacing — the IBF/OBF handshakes — lives in the crate's
@@ -18003,6 +18731,111 @@ fn mb46f_level6_device_run(zp: usize) {
             || fev.slots[acpi_parse::fixed_events::ACPI_EVENT_SLEEP_BUTTON as usize].installed
         {
             panic_model_level6_device_run();
+        }
+        // F.13a/b endstate gates (design §5) at the post-button
+        // point — the LAST writer to the PM1/GPE state is this
+        // probe, so the live registers must now show the COMPLETE
+        // era endstate (differential vs the model tables).
+        {
+            let pm1 = unsafe { &*core::ptr::addr_of!(F13_PM1) };
+            let mut io = F13Ports;
+            // SCI_EN set (PM1_CNT bit0 — the same read `acpi_hw_
+            // get_mode` performs; the WRITEONLY mask does not
+            // cover bit0).
+            let cnt =
+                acpi_acpica::hw::register_read(&mut io, pm1, acpi_acpica::bitregs::REG_PM1_CONTROL);
+            if cnt & 1 == 0 {
+                panic_model_f13_acpi_events(b"end-sci-en", cnt);
+            }
+            // PM1e == GLOBAL(0x20) | POWER(0x100) derived FROM
+            // the fixed-event table, and PM1a_STS shows the boot
+            // seed minus exactly the W1C bits the era wrote
+            // (GLOBAL_LOCK_STATUS, POWER_BUTTON_STATUS) — the
+            // fixture's 0x0001 TIMER seed survives.
+            let pm1en =
+                acpi_acpica::hw::register_read(&mut io, pm1, acpi_acpica::bitregs::REG_PM1_ENABLE);
+            let mut want_en = 0u64;
+            for (i, slot) in fev.slots.iter().enumerate() {
+                if slot.installed && slot.enabled {
+                    want_en |= u64::from(acpi_acpica::bitregs::FIXED_EVENTS[i].enable_bit_mask);
+                }
+            }
+            let pm1sts =
+                acpi_acpica::hw::register_read(&mut io, pm1, acpi_acpica::bitregs::REG_PM1_STATUS);
+            let seed = unsafe { *core::ptr::addr_of!(F13_STS_SEED) };
+            let cleared = u64::from(
+                acpi_acpica::bitregs::FIXED_EVENTS
+                    [acpi_acpica::bitregs::ACPI_EVENT_GLOBAL as usize]
+                    .status_bit_mask
+                    | acpi_acpica::bitregs::FIXED_EVENTS
+                        [acpi_parse::fixed_events::ACPI_EVENT_POWER_BUTTON as usize]
+                        .status_bit_mask,
+            );
+            if pm1en != want_en || pm1sts != (seed & !cleared & !0x0800) {
+                panic_model_f13_acpi_events(b"end-pm1", (pm1en << 32) | pm1sts);
+            }
+            // SCI: acpi_sci_irq + the desc 9 action + zero SCIs
+            // fired through the golden boot.
+            let osl_state = unsafe { &*core::ptr::addr_of!(F13_OSL) };
+            if osl_state.acpi_sci_irq != 9 || !osl_state.handler_installed {
+                panic_model_f13_acpi_events(b"end-sci-irq", u64::from(osl_state.acpi_sci_irq));
+            }
+            let desc9 = unsafe { &(*core::ptr::addr_of!(F7B_DESCS))[9] };
+            if desc9.action.is_none()
+                || !desc9.is_started()
+                || !desc9.is_activated()
+                || desc9.irq_masked()
+                || desc9.irq_disabled()
+                || desc9.depth != 0
+            {
+                panic_model_f13_acpi_events(b"end-desc9", u64::from(desc9.state));
+            }
+            if unsafe { (*core::ptr::addr_of!(F13_SCI_CORE)).sci_count != 0 } {
+                // The golden boot fires NO SCI; a nonzero count
+                // means an event the byte contract cannot contain.
+                panic_model_f13_acpi_events(b"end-sci-count", 0);
+            }
+            // GPE endstate (differs vs the model): EN bytes match
+            // enable_for_run exactly (0x06 in reg0 for the fixture
+            // — derived, not pinned here), status all 0.
+            let st = unsafe { &*core::ptr::addr_of!(F13_GPE_STATE) };
+            let blk = &st.blocks[0];
+            for i in 0..blk.register_count {
+                let en = match acpi_acpica::hw::gpe_read(
+                    &mut io,
+                    blk.registers[i].enable_address.address,
+                    blk.registers[i].enable_address.space_id,
+                ) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        panic_model_f13_acpi_events(b"end-gpe-en", u64::try_from(i).unwrap_or(0))
+                    }
+                };
+                let sts = match acpi_acpica::hw::gpe_read(
+                    &mut io,
+                    blk.registers[i].status_address.address,
+                    blk.registers[i].status_address.space_id,
+                ) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        panic_model_f13_acpi_events(b"end-gpe-sts", u64::try_from(i).unwrap_or(0))
+                    }
+                };
+                if en != blk.registers[i].enable_for_run || sts != 0 {
+                    panic_model_f13_acpi_events(b"end-gpe", (u64::from(en) << 8) | u64::from(sts));
+                }
+            }
+            if !st.all_gpes_initialized || !st.blocks[0].initialized {
+                panic_model_f13_acpi_events(b"end-gpe-state", 0);
+            }
+            // Fixed-event dispatch counters: zero (nothing ever
+            // dispatched — `status ∧ enable == 0` throughout).
+            let fc = unsafe { &*core::ptr::addr_of!(F13_FIXED_COUNTERS) };
+            if fc.counts.iter().any(|&c| c != 0)
+                || unsafe { (*core::ptr::addr_of!(F13_GPE_STATE)).gpe_signal_count } != 0
+            {
+                panic_model_f13_acpi_events(b"end-dispatch", 0);
+            }
         }
         // The button binds the window's platform device (the
         // companion leg that drove the match).
@@ -19727,6 +20560,17 @@ fn mb5c_memory_accounting(zp: usize) {
         // quintet is the B-35-2 cross-CPU-MSR deferral).
         mb35_device_probe_window(zp);
 
+        // --- F.13a phase 1 (silent, BEFORE the acpi_init window):
+        // `acpi_subsystem_init`'s `acpi_enable_subsystem(~
+        // ACPI_NO_ACPI_ENABLE)` — the ONLY leg is `acpi_enable()`
+        // (the design §1 position; upstream reaches it from the
+        // start_kernel era, necessarily before subsys_initcall
+        // acpi_init = the window below). The LIVE transition writes
+        // SMI_CMD(0xB2)=FADT.acpi_enable(0x02); QEMU piix4 sets
+        // SCI_EN, confirmed at sanity-retry 0 (silent — the golden
+        // has no "Platform took…" WARNING).
+        f13a_acpi_subsystem_init();
+
         // --- M-B.36-F: the ACPI table-load / namespace / PCI-root
         // window (golden L176, L178-L184, L188-L195 — the FUNCTIONAL
         // acpi-parse production of the AML table count, sleep-state
@@ -19734,7 +20578,9 @@ fn mb5c_memory_accounting(zp: usize) {
         // _CRS-derived root bus resource list, all from live firmware
         // bytes; design boot-mid-window-slice.md §17; the L177 +
         // L185-L187 + L196 _OSC lines are the B-36-2 interpreter
-        // deferral).
+        // deferral; since F.13a/b the window additionally runs the
+        // enable_subsystem phase-2 + scan-era GPE-enable legs, docs/
+        // design/f13-acpi-sci-pm1-gpe.md).
         mb36f_acpi_window(zp);
 
         // --- M-B.37-F: the functional PCI host-bridge / bus-0

@@ -39,9 +39,42 @@ walk); F.11c i8042/serio/libps2/atkbd/psmouse over LIVE IRQ1/IRQ12
 (the five-line golden family + the input1/input3 pair); F.VTb+F.VTc
 drivers-tty vt/vgacon con_init crate + REAL con_init as the FIRST
 .con_initcall payload cell (L116 re-earned, silent vt_console_driver
-NoMatch, LIVE vga+ ioport claim + device endstate gates).
+NoMatch, LIVE vga+ ioport claim + device endstate gates); F.13a/b
+acpi-acpica event core + REAL enable/fixed-events/global-lock/GPE/
+SCI-request chain (L178+L183 re-earned, button PM1e D-6 re-route,
+LIVE PM1/GPE/desc-9 endstate gates).
 
 **Just landed (2026-12-20 snapshot):**
+- F.13a/b LANDED (this commit; matrix f13a2 **20/20**; evidence
+  `docs/evidence/f13-sci-pm1-gpe/`): the ACPI
+  event RUNTIME is FUNCTIONAL. Payload seams: `F13Ports`
+  (AcpiIo: 8/16-bit SystemIO only, D-4 widths fail loud),
+  `F13SciOps` (acpi_gsi_to_irq over the F.7b `pin_2_irq_legacy` +
+  `irq_2_pin` witness; the desc-9 "acpi" SHARED|ONESHOT request
+  `f13_sci_setup_irq` reusing the legacy-family activation pair,
+  the pin-9 RTE gate asserting LEVEL/active-HIGH per the fixture
+  polarity), `f13_irq_sci` → the crate evsci core (D-2 dispatch
+  seams fail loud, boot-provably unreachable). Cells: the silent
+  `f13a_acpi_subsystem_init` enable leg (SMI_CMD 0xB2=0x02,
+  sanity-retry 0, SCI_EN readback), the window's
+  `acpi_enable_subsystem` phase 2 (FACS map + capture, the REAL
+  5-event fixed disable sweep, the GPE0 create 16-write ledger +
+  ROOT-SCOPE method walk — every nameseg, `_STA` methods included,
+  the spot-boot sentinel f13spot1 pinned that shape —, the SCI
+  install with osl legs, the global-lock PM1e enable), the L178
+  print re-earned behind the functional gate, the scan-era
+  `acpi_update_all_gpes` printing L183 from the BLOCK model with
+  the enable-RMW + 16-reading polling legs and the EN/STS-vs-
+  `enable_for_run` differential, the F.10b button trampoline's
+  D-6 re-route (`clear_event` + `enable_event` read-back), and
+  the post-button endstate gates (SCI_EN=1, PM1e==table-derived
+  GLOBAL|POWER 0x0120, STS==seed-minus-W1Cs with the 0x0001 TIMER
+  survivor, GPE 0x06 differential, sci_count==0). L176–L196
+  byte-identical; the enum-corrected `fixed_events.rs` + extended
+  `fadt.rs` serve the derivation. STAYS OPEN: **F.13c** (sleep-
+  init `\_Sx` validity → L179 re-earn + the three `
+  register_sys_off_handler` legs + syscore/suspend/hibernate
+  setup) and F.13d (GPE/fixed dispatch EXEC runtime).
 - F.VTb+F.VTc LANDED: golden L116 `Console: colour VGA+ 80x25` is
   re-earned from the REAL `vt.c:3904` pr_info site inside the REAL
   `con_init` running as the FIRST `.con_initcall` cell (f7, link
@@ -74,34 +107,36 @@ NoMatch, LIVE vga+ ioport claim + device endstate gates).
   STAYS OPEN: the vt RUNTIME layer (vc_allocate/con_open/
   con_install, console_timer, selection/SAK, runtime
   con_switch/scroll, vt_ioctl, font ops + doresize, dummy_con).
-- Current image sha256 `cd795b7243b4c140e6ebf472c83c3038282cddee6aa39e9c944ab3e6c921cfc2`
-  (F.VTc); record `docs/evidence/fvt-vt-console-payload/build-record-fvt1.json`.
+- Current image sha256 `107041e9e65846d9570d1718278a4367be70bd8320cc023ba1943560903ca8d4`
+  (F.13a/b); record `docs/evidence/f13-sci-pm1-gpe/build-record-f13a2.json`
+  (prior: `cd795b72…` F.VTc).
 - F.11c (matrix f11c1 20/20, evidence
   `docs/evidence/f11c-i8042-serio-input-20261219/`) is COMMITTED
   (`3d50057`); the boot-stack 64 KiB deviation + frame-budget
   obligation ride with it.
 
 **Next dependency-ready tasks (inventory 08):**
-1. **F.13 (F.10 remainder) — SCI/PM1/GPE runtime — DESIGN LANDED
-   2026-12-20** (`docs/design/f13-acpi-sci-pm1-gpe.md` + fixture
-   probe `docs/evidence/f13-sci-pm1-gpe/`): implement F.13a
-   (acpi-acpica crate hw/fixed-event core + acpi_enable SCI_EN
-   transition + SCI `request_irq("acpi")` on LIVE IRQ9 + L178
-   re-earn + the fixed_events.rs enum correction), F.13b (GPE
-   create/walk/enable/polling + L183 re-earn), F.13c (sleep-init
-   \/_Sx + L179 re-earn + sys-off registry). The CAN_WAKE
-   question RESOLVED: no boot caller of acpi_setup_gpe_for_wake
-   in v7.3.9 — the L183 count is the DISPATCH_METHOD count.
-2. The nvram/drm announcement lines in the mb46f window.
-3. F.12 block + net cores (hash-table windows re-earned from REAL
-   table allocations; gendisk/socket objects).
-4. vt RUNTIME layer follow-ups (per the F.VT inventory flip above).
+1. **F.13c — sleep-init + sys-off registry** (design
+   `docs/design/f13-acpi-sci-pm1-gpe.md` §3: `acpi_sleep_init`
+   legs — the `acpi_get_sleep_type_data`/hwxface.c:335 `\_Sx`
+   Package validity already drives the mb36 L179 derivation;
+   re-earn the print from a real sleep-init cell: sleep_states[]
+   state + `acpi_sleep_syscore_init`/`suspend_setup`/
+   `hibernate_setup` state legs + the three S5
+   `register_sys_off_handler` registry entries (POWER_OFF_
+   PREPARE/POWER_OFF/RESTART_PREPARE @ SYS_OFF_PRIO_FIRMWARE,
+   the FACS s4 words D-5 capture feeds) + retire the mb36 L179
+   synthesis; then F.13d (GPE/fixed DISPATCH_METHOD EXEC over the
+   fail-loud seams) and the remaining golden-stream families
+   (ahci/ata/e1000e/rtc_cmos GSIA/GSIG PCI-driver era, nvram/drm
+   lines, F.12 block + net cores).
+2. vt RUNTIME layer follow-ups (per the F.VT inventory flip above).
 
 **Standing gates / recorded debt:** payload clippy EXACTLY the 8
 baseline sites (main.rs 103, 2302, 3020, 3021, 3802, 3888, 3995,
-4376 — re-verified at the F.VTc snapshot); touched crates clippy 0 (lib +
-`--all-targets`) + fmt clean; workspace `cargo test` green (954
-results at the F.VTc snapshot);
+4376 — re-verified at the F.13a/b snapshot); touched crates clippy 0 (lib +
+`--all-targets`) + fmt clean; workspace `cargo test` green (979
+results at the F.13a/b snapshot);
 payload-touching changes pass the 20-boot matrix via
 `tools/tests/run_matrix.sh` (launch in BACKGROUND without a foreground
 timeout); NEVER rebuild `dist/*.bin` while a matrix runs; documented
@@ -4634,3 +4669,62 @@ of size/config, hand-derivation-pinnable):
   build-record-fvt1.json); maps `fvt-vt-console` unit + f11b tail
   update; inventory 08 F.VT flipped (con_init slice LANDED, vt
   RUNTIME layer OPEN).
+
+### 2026-12-20 — F.13a/b LANDED: ACPI SCI/PM1/GPE runtime FUNCTIONAL (L178+L183 re-earned, matrix f13a2)
+
+Closes the "STILL OPEN in F.10: SCI/PM1 event RUNTIME" obligation
+for the enable/fixed/GPE-create/SCI-request scope (design
+`docs/design/f13-acpi-sci-pm1-gpe.md`; the crate core landed
+`814053d` with 25 host cells, the design `dbb1ced`).
+
+- Position mapping (pinned utxfinit.c:110-194 leg order): the
+  silent `f13a_acpi_subsystem_init` (bus.c:1343
+  `acpi_enable_subsystem(~ACPI_NO_ACPI_ENABLE)` = acpi_enable
+  ONLY) runs BEFORE the acpi-init window; the window's F.13b
+  block runs bus.c:1391 phase 2 (FACS map → fixed disables →
+  GPE create + ROOT-SCOPE method walk → SCI install → global
+  lock → events_initialized); L178 now stands behind the
+  functional gate; the scan-era `acpi_update_all_gpes` (scan.c:
+  2934) renders L183 from the BLOCK model; the F.10b button
+  trampoline gained the D-6 `clear_event`+`enable_event` PM1e
+  read-back legs; the post-button endstate gates pin the design
+  §5 live endstates (SCI_EN=1; PM1e == the OR of the table's
+  ENABLED-slot `enable_bit_mask`s = GLOBAL|POWER 0x0120; PM1sts
+  == the captured seed minus exactly the era's W1C bits — the
+  0x0001 TIMER survivor; every GPE enable byte == its
+  `enable_for_run` with status 0; desc 9 "acpi" SHARED|ONESHOT
+  started+activated unmasked; `acpi_sci_irq == 9`;
+  sci_count == 0; fixed+GPE dispatch counters 0).
+- The SCI request (`f13_sci_setup_irq`) reuses the F.11c legacy-
+  family activation pair on desc 9 (the F.7b pin-9 attrs: LEVEL
+  from the MP entry — pre-gated — and the reserved 0xEF vector);
+  the RTE gate expects pin-9's LEVEL/active-HIGH polarity (the
+  deliberate contrast with the i8042 edge pair).
+  `acpi_gsi_to_irq` = the live `pin_2_irq_legacy` lookup + the
+  `irq_2_pin` chip-data witness; GSI≠9 fails loud (the fixture
+  pins SCI to 9; other GSIs leave the legacy pin model).
+- FACS: 32-bit-address-first per `acpi_gbl_use32_bit_facs_
+  addresses` default TRUE (acpixf.h:176), signature+length
+  validation, D-5 capture words (HwSig/WakeVec/GlobalLock) with
+  zero consumers this era (honest absence).
+- Live lesson (f13spot1): the match walk receives EVERY
+  namespace METHOD (the ~20 `_STA` devices in the SeaBIOS
+  fixture) — the first cut's 16-slot stack array tripped the
+  shape sentinel (kept as evidence); the fix is a 128-entry
+  STATIC table + the confirmed-retired `_GPE.`-prefix artifact.
+- Design-correction detail: the crate's `evgpe`/`hw` modules map
+  MANY-TO-ONE over upstream evgpeblk.c+evgpeutil.c+evgpe.c+
+  hwgpe.c (recorded in maps); `GpeState::NEW` added as a const
+  constructor for the payload's allocation-free static.
+- Verification: workspace **979/0**; acpi-acpica/acpi-parse
+  clippy 0, payload clippy exactly-8 maintained (a 9th
+  `redundant_static_lifetimes` site introduced mid-unit was
+  fixed, the image rebuilt → matrix re-run f13a2 on the
+  committed artifact `107041e9…`); spot f13spot2 full boot zero
+  sentinels with the L176–L196 region byte-identical to the
+  defconfig golden (21-line manual check + 12 window DIFF-PASS
+  verdicts); matrix **f13a2 MATRIX pass=20 fail=0**; evidence
+  `docs/evidence/f13-sci-pm1-gpe/` (probe capture, both spot
+  logs, build records, matrix.out/attempts/cmp-*/logs, README
+  gate map); maps `f13-acpi-sci-pm1-gpe` unit; inventory 08
+  F.13a/b flipped (F.13c sleep-init + F.13d dispatch EXEC OPEN).

@@ -130,6 +130,7 @@ dependencies = [
 name = "kernel-x86-64"
 version = "0.0.0"
 dependencies = [
+ "acpi-acpica",
  "acpi-button",
  "acpi-parse",
  "apic",

@@ -143,6 +143,56 @@ pub struct GpeState {
     pub gpe_signal_count: u32,
 }
 
+impl GpeState {
+    /// Const fresh state (the same content `Default` produces) so
+    /// the payload can hold the whole `acpi_gbl_gpe_*` model in one
+    /// `static mut` without a boot-time constructor.
+    pub const NEW: GpeState = {
+        const REG: GpeRegisterInfo = GpeRegisterInfo {
+            base_gpe_number: 0,
+            status_address: GpeAddress {
+                address: 0,
+                space_id: 0,
+            },
+            enable_address: GpeAddress {
+                address: 0,
+                space_id: 0,
+            },
+            enable_for_run: 0,
+            enable_for_wake: 0,
+            mask_for_run: 0,
+            enable_mask: 0,
+        };
+        const EVT: GpeEventInfo = GpeEventInfo {
+            gpe_number: 0,
+            reg_index: 0,
+            flags: 0,
+            runtime_count: 0,
+            disable_for_dispatch: false,
+            has_method: false,
+            method_name: [0; 4],
+        };
+        const BLOCK: GpeBlockInfo = GpeBlockInfo {
+            in_use: false,
+            address: 0,
+            space_id: 0,
+            gpe_count: 0,
+            register_count: 0,
+            block_base_number: 0,
+            initialized: false,
+            interrupt_number: 0,
+            registers: [REG; MAX_REGISTERS_PER_BLOCK],
+            events: [EVT; MAX_REGISTERS_PER_BLOCK * ACPI_GPE_REGISTER_WIDTH],
+        };
+        GpeState {
+            blocks: [BLOCK; MAX_BLOCKS],
+            current_gpe_count: 0,
+            all_gpes_initialized: false,
+            gpe_signal_count: 0,
+        }
+    };
+}
+
 /// The `acpi_ev_create_gpe_block` inputs (gpe_device node: the FADT
 /// pseudo-device `acpi_gbl_fadt_gpe_device` — name-only model).
 pub struct CreateGpeBlock<'a> {

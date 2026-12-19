@@ -1064,15 +1064,39 @@ initialization; sequencing does not follow golden line order.
     overlap" dev_info renderer (merge>0 sentinel), the
     "failed to claim resource %d" dev_err renderer (no fixture
     leg), IO-claims ≥ 0x100, and the fixture-absent descriptor
-    decoders. STILL OPEN in F.10: SCI/
-    PM1 event RUNTIME (acpi_ev_* dispatch, GPEs) — SEQUENCED as
-    F.13 (design docs/design/f13-acpi-sci-pm1-gpe.md, 2026-12-20:
-    boot chain fully pinned incl. the two enable_subsystem halves,
-    the tbfadt PM1 split math, the GPE root-scope method walk,
-    the \/_Sx sleep-package contract; live fixture facts captured
-    docs/evidence/f13-sci-pm1-gpe/), tables lifecycle,
-    processor, acpi glue (acpi_bus_type/LNXSYSTM:00). The input
-    core's serio consumers LANDED with F.11c.
+    decoders. **F.13a/b — ACPI SCI/PM1/GPE runtime (enable + fixed
+    events + global lock + GPE create/walk/enable/polling + SCI
+    request) — LANDED 2026-12-20** (this commit; design
+    docs/design/f13-acpi-sci-pm1-gpe.md: boot chain fully pinned
+    incl. the two enable_subsystem halves, the tbfadt PM1 split
+    math, the GPE root-scope method walk, the \/_Sx sleep-package
+    contract; live fixture facts captured
+    docs/evidence/f13-sci-pm1-gpe/). Crate `acpi-acpica`
+    (rust/drivers/acpi/acpica: hw/bitregs/evevent/evgpe/evgpeinit/
+    evsci/osl — the evgpeblk+evgpeutil+hwgpe legs map MANY-TO-ONE
+    into evgpe/hw) + payload (enable cell at the acpi_subsystem_
+    init position; phase-2 FACS+fixed-init+GPE-create/ROOT-walk+
+    SCI-request-on-desc-9+global-lock inside the acpi-init window;
+    scan-era acpi_update_all_gpes with the L183 print RE-EARNED
+    from the block model; the L178 "Interpreter enabled" print
+    re-earned behind the functional enable_subsystem gate; the
+    F.10b button trampoline re-routed to the REAL acpi_clear_event
+    + acpi_enable_event PM1e legs — D-6; the post-button LIVE
+    endstate gates PM1_CNT SCI_EN=1, PM1e==GLOBAL|POWER from the
+    table, STS seed preserved, GPE EN/STS differential, desc9 "acpi"
+    action level-high RTE, sci_count==0). The C root walk hands
+    EVERY namespace METHOD (all _STA included) to the match decode
+    — the old mb36 `_GPE.`-prefix restriction retired as a model
+    artifact (spot boot f13spot1 pinned the fix). RECORDED
+    DEVIATIONS (design §7): D-1 threaded handler as primary
+    (F.11c precedent, flags keep SHARED|ONESHOT), D-2 GPE method
+    EXEC dispatch = F.13d (seams fail loud, boot-provably
+    unreachable: status ∧ enable == 0), D-4 PM1b/GPE1 legs compiled
+    never-taken, D-5 FACS s4 words captured without consumers.
+    STILL OPEN in F.10: F.13c (sleep-init \/_Sx + L179 re-earn +
+    sys-off registry), GPE dispatch runtime (F.13d), tables
+    lifecycle, processor, acpi glue (acpi_bus_type/LNXSYSTM:00).
+    The input core's serio consumers LANDED with F.11c.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.
