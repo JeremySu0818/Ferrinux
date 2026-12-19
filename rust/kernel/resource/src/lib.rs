@@ -77,6 +77,10 @@ const EINVAL: i32 = 22;
 // these flags to userspace in the resource sysfs file, so don't
 // move them").
 pub const IORESOURCE_BITS: u64 = 0x0000_00ff;
+// IORESOURCE_BITS members (ioport.h:121-125) — the PCI ROM legs.
+pub const IORESOURCE_ROM_ENABLE: u64 = 1 << 0; // ioport.h:121 (same bit as PCI_ROM_ADDRESS_ENABLE)
+pub const IORESOURCE_ROM_SHADOW: u64 = 1 << 1; // ioport.h:122
+pub const IORESOURCE_PCI_FIXED: u64 = 1 << 4; // ioport.h:125
 pub const IORESOURCE_TYPE_BITS: u64 = 0x0000_1f00;
 pub const IORESOURCE_IO: u64 = 0x0000_0100;
 pub const IORESOURCE_MEM: u64 = 0x0000_0200;
@@ -273,6 +277,27 @@ impl ResourceTree {
         self.slots[rid as usize].desc = desc;
         self.set_name(rid, name);
         rid
+    }
+
+    /// ≙ `resource_set_range()` (ioport.h) / the inline
+    /// `res->start = ..; res->end = ..` field legs (probe.c
+    /// `__pci_read_base` fill + fail/unset zeroing, i386.c claim
+    /// zeroing). In this representation the slot IS the resource,
+    /// so upstream's direct field writes are explicit setters; the
+    /// F.9b-2 callers use them only on UNLINKED slots (fill before
+    /// claim, zero after failed claim, ROM-flag off on
+    /// unregistered resources) — never on a linked tree member
+    /// outside upstream's own field-write legs.
+    pub fn set_range(&mut self, rid: Rid, start: u64, end: u64) {
+        let s = &mut self.slots[rid as usize];
+        s.start = start;
+        s.end = end;
+    }
+
+    /// ≙ the `res->flags = ..` / `res->flags &= ~..` field legs
+    /// (same safety note as [`ResourceTree::set_range`]).
+    pub fn set_flags(&mut self, rid: Rid, flags: u64) {
+        self.slots[rid as usize].flags = flags;
     }
 
     /// Copy `name` into the slot (truncation beyond NAME_MAX is the

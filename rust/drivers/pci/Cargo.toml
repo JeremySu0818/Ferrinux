@@ -12,3 +12,5 @@ bench = false
 
 [dependencies]
 resource = { path = "../../kernel/resource" }
+base = { package = "drivers-base", path = "../base" }
+kobject = { path = "../../lib/kobject" }
