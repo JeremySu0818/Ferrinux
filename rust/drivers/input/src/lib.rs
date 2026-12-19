@@ -39,13 +39,130 @@
 #![deny(warnings)]
 #![no_std]
 
+pub mod keyboard;
+pub mod mouse;
+pub mod serio;
+
 use base::class::class_register;
 use base::devcore::DeviceInit;
 use base::model::{ClassType, DeviceModel, Did, NONE};
 use kobject::{KobjectTable, PATH_BUF};
 
+/// The environment seam the F.11c stack (serio/libps2/i8042/atkbd/
+/// psmouse) executes against. The payload instantiates this over
+/// live PIO, the IF flag, the live jiffies counter, the busy-poll
+/// wait idiom and the IRQ core (the timer-leg `setup_irq_first_-
+/// action` precedent); the host differential tests instantiate it
+/// over the pinned QEMU 11.1.4 i8042/PS/2 device model (docs/
+/// evidence/f11c-qemu-contract-20261219/). One code path, two
+/// monomorphizations — no behavioral fork between them.
+pub trait ChipOps {
+    /// `inb()`.
+    fn inb(port: u16) -> u8;
+    /// `outb()`.
+    fn outb(port: u16, val: u8);
+    /// `spin_lock_irqsave` on the era's single local CPU: returns
+    /// the opaque saved-IF token (C `unsigned long flags`). The
+    /// `serio->lock` / `i8042_lock` guards map to save/restore
+    /// pairs (single-CPU boot era).
+    fn irq_save() -> usize;
+    /// `spin_unlock_irqrestore(flags)`.
+    fn irq_restore(saved: usize);
+    /// `get_jiffies_64()`.
+    fn jiffies() -> u64;
+    /// One busy-wait iteration of the `wait_event_timeout` poll
+    /// loops of this era (the payload spins; the host model
+    /// advances the virtual clock and pumps the controller's
+    /// output byte through the SAME interrupt-path core the live
+    /// IRQ1/IRQ12 flows enter — the delivery code path is shared).
+    fn poll_wait();
+    /// `msleep(ms)` / the `udelay` pacing legs (payload: busy
+    /// poll; host model: virtual time).
+    fn sleep_ms(ms: u64);
+    /// `request_irq(irq, handler, IRQF_SHARED, "i8042", pdev)`.
+    /// `aux_test` selects the `i8042_aux_test_irq` handler (the
+    /// check_aux delivery test leg) over `i8042_interrupt`.
+    fn request_irq(irq: u32, aux_test: bool) -> i32;
+    /// `free_irq(irq, pdev)`.
+    fn free_irq(irq: u32);
+}
+
+/// The `input.c` file-scope core (`input_dev_list`/`input_no`/
+/// the values pipeline). The payload binds its `F10B_INPUT`
+/// static here (the `bus::bind_bus` precedent) so the F.11c
+/// driver modules reach the SAME core the F.10b cells render
+/// (one core, one numbering sequence: input0 = buttons,
+/// input1 = atkbd, input2 = the doomed atkbd-AUX alloc,
+/// input3 = psmouse — the golden numbering).
+static mut INPUT: *mut InputCore = core::ptr::null_mut();
+
+/// Install the payload's input core (called once before the
+/// driver initcall cells).
+///
+/// # Safety
+/// Set-once, single boot CPU, before any driver binding.
+pub fn bind_input(core: &'static mut InputCore) {
+    // SAFETY: as documented (set-once boot era).
+    unsafe {
+        INPUT = core as *mut InputCore;
+    }
+}
+
+/// The bound core (panic sentinel on ordering violation — never
+/// a silently-skipped registration).
+///
+/// # Safety
+/// [`bind_input`] precedes every access; single boot CPU; ISR-
+/// path callers (the atkbd/psmouse receive legs) run with IF=1,
+/// never concurrently with the process-context command legs.
+#[allow(static_mut_refs)]
+pub fn input_core() -> &'static mut InputCore {
+    // SAFETY: as documented.
+    unsafe {
+        if INPUT.is_null() {
+            panic!("input: core not bound before driver use");
+        }
+        &mut *INPUT
+    }
+}
+
 /// ≙ `struct class input_class` (input.c, name "input").
 pub static INPUT_CLASS: ClassType = ClassType { name: b"input" };
+
+/// The 64-bit `jiffies` source for the legs that are NOT
+/// `ChipOps`-generic — the ISR-era receive paths (the atkbd
+/// Toshiba multiple-keypress workaround reads `jiffies` outside
+/// any command context). The payload installs a reader of the
+/// live counter (the `clocksource` crate's `jiffies_64`); the
+/// host tests install their virtual clock.
+static mut JIFFIES_FN: Option<fn() -> u64> = None;
+
+/// Install the jiffies reader (called once at driver-init wiring,
+/// the `bind_input`/`bind_bus` precedent).
+///
+/// # Safety
+/// Set-once, single boot CPU, before any driver receives bytes.
+pub fn bind_jiffies(f: fn() -> u64) {
+    // SAFETY: as documented (set-once boot era).
+    unsafe {
+        JIFFIES_FN = Some(f);
+    }
+}
+
+/// `jiffies` (the 64-bit boot clock). The panic is the ordering
+/// sentinel — an ISR receive leg can never silently fabricate a
+/// timestamp.
+pub fn jiffies() -> u64 {
+    // SAFETY: `bind_jiffies` precedes every receive-path access
+    // (the driver cells bind before registering drivers, hence
+    // before any port can carry a bound driver).
+    unsafe {
+        match JIFFIES_FN {
+            Some(f) => f(),
+            None => panic!("input: jiffies source not bound before ISR-path use"),
+        }
+    }
+}
 
 /// `input_init`'s modeled leg: `class_register(&input_class)`
 /// (input.c, subsys_initcall). Silent.
@@ -57,15 +174,59 @@ pub fn input_init(model: &mut DeviceModel, tab: &mut KobjectTable) -> i32 {
 /// :308): `__set_bit(EV_KEY, evbit); __set_bit(code, keybit)`.
 pub const EV_SYN: u32 = 0; // uapi/linux/input-event-codes.h:39
 pub const EV_KEY: u32 = 1; // :40
+pub const EV_REL: u32 = 2; // :41
+pub const EV_MSC: u32 = 3; // :42
 pub const KEY_POWER: u32 = 116; // input-event-codes.h:192
 pub const KEY_SLEEP: u32 = 142; // :221
 pub const KEY_WAKEUP: u32 = 143; // :222
+/// `KEY_HANGEUL` / `KEY_HANJA` (:199, :201 — the atkbd forced-
+/// release pair, top KEY_* reachability for the widened keybit).
+pub const KEY_HANGEUL: u32 = 122;
+pub const KEY_HANJA: u32 = 123;
 /// `BUS_HOST` (uapi/linux/input.h:270) — button.c:744.
 pub const BUS_HOST: u16 = 0x19;
+/// `BUS_I8042` (uapi/linux/input.h:259) — atkbd/psmouse
+/// `input_dev->id.bustype`.
+pub const BUS_I8042: u16 = 0x11;
+/// `EV_LED` / `EV_REP` (uapi/linux/input-event-codes.h:45, :48).
+pub const EV_LED: u32 = 0x11;
+pub const EV_REP: u32 = 0x20;
+/// `MSC_RAW` / `MSC_SCAN` (uapi/linux/input-event-codes.h:
+/// 615, :616).
+pub const MSC_RAW: u32 = 3;
+pub const MSC_SCAN: u32 = 4;
+/// `INPUT_PROP_POINTER` / `INPUT_PROP_POINTING_STICK`
+/// (uapi/linux/input.h:241, :242).
+pub const INPUT_PROP_POINTER: u32 = 0;
+pub const INPUT_PROP_POINTING_STICK: u32 = 1;
+/// `BTN_*` (uapi/linux/input-event-codes.h:119-123).
+pub const BTN_LEFT: u32 = 0x110;
+pub const BTN_RIGHT: u32 = 0x111;
+pub const BTN_MIDDLE: u32 = 0x112;
+pub const BTN_SIDE: u32 = 0x113;
+pub const BTN_EXTRA: u32 = 0x114;
+/// `LED_NUML/LED_CAPSL/LED_SCROLLL` (uapi/linux/input-event-codes.h:
+/// 525, :527, :526 — the atkbd `ledbit` trio).
+pub const LED_NUML: u32 = 1;
+pub const LED_CAPSL: u32 = 2;
+pub const LED_SCROLLL: u32 = 3;
+/// `REL_X/REL_Y/REL_WHEEL/REL_HWHEEL` (input-event-codes.h:
+/// 844-852).
+pub const REL_X: u32 = 0x00;
+pub const REL_Y: u32 = 0x01;
+pub const REL_WHEEL: u32 = 0x08;
+pub const REL_HWHEEL: u32 = 0x06;
+
+/// The F.11c-era event-code space widened per the drivers'
+/// declarations: KEY_HANGEUL (688) is the top defconfig-reachable
+/// code (atkbd_set_keycode_table) → 12 words cover the uapi KEY_*
+/// space; REL_*/MSC_* fit 2.
+const CODE_WORDS: usize = 12;
+const SMALL_WORDS: usize = 2;
 
 /// One `struct input_dev` (the fields this era reads; the ev/key
-/// bitmasks are 256-bit wide — the uapi KEY_* space this era uses
-/// tops out at 143).
+/// bitmasks widened at F.11c for the psmouse REL_*/BTN_* and the
+/// atkbd translated keymap declarations).
 #[derive(Clone, Copy)]
 pub struct InputDev {
     pub used: bool,
@@ -76,11 +237,32 @@ pub struct InputDev {
     pub phys: [u8; PHYS_BYTES],
     pub phys_len: usize,
     pub evbit: [u64; 4],
-    pub keybit: [u64; 4],
+    pub keybit: [u64; CODE_WORDS],
+    /// `input->key[BITS_TO_LONGS(KEY_CNT)]` (input.h:184) — the
+    /// KEY_* STATE slots consumed by `input_get_disposition`
+    /// (input.c:244-247) and atkbd's repeat ternary (atkbd.c:539).
+    pub key: [u64; CODE_WORDS],
+    /// `input->relbit` (psmouse protocol legs).
+    pub relbit: [u64; SMALL_WORDS],
+    /// `input->mscbit` (atkbd_set_device_attrs: softraw era =
+    /// `BIT_MASK(MSC_SCAN)`).
+    pub mscbit: [u64; SMALL_WORDS],
+    /// `input->propbit` (`INPUT_PROP_POINTER` — psmouse_apply_
+    /// defaults).
+    pub propbit: [u64; 1],
+    /// `input->ledbit` (atkbd_set_device_attrs `write` leg).
+    pub ledbit: [u64; 1],
+    /// `input->rep[REP_DELAY/REP_PERIOD]` (atkbd_set_device_attrs
+    /// `!softrepeat` leg: 250/33).
+    pub rep: [i32; 2],
     /// `input->id.bustype` / `input->id.product` (button.c:744-745:
     /// BUS_HOST / the button_type byte).
     pub bustype: u16,
     pub product: u16,
+    /// `input->id.vendor` / `input->id.version` (atkbd:
+    /// 0x0001/atkbd->id; psmouse: 0x0002/psmouse->model).
+    pub vendor: u16,
+    pub version: u16,
     /// the `dev_set_name("input%lu")` number (from `input_no`).
     pub number: u32,
     /// ≙ `input->dev.parent` (the devm wrapper's assignment).
@@ -98,9 +280,17 @@ const NO_INPUT: InputDev = InputDev {
     phys: [0; PHYS_BYTES],
     phys_len: 0,
     evbit: [0; 4],
-    keybit: [0; 4],
+    keybit: [0; CODE_WORDS],
+    key: [0; CODE_WORDS],
+    relbit: [0; SMALL_WORDS],
+    mscbit: [0; SMALL_WORDS],
+    propbit: [0; 1],
+    ledbit: [0; 1],
+    rep: [0; 2],
     bustype: 0,
     product: 0,
+    vendor: 0,
+    version: 0,
     number: 0,
     parent: NONE,
     dev: NONE,
@@ -124,6 +314,20 @@ pub enum InputEvent {
     },
 }
 
+/// One `struct input_value` (uapi input.h: `__u16 type, code;
+/// __s32 value`) in the `input_event` -> values-array pipeline.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct InputValue {
+    pub ev: u32,
+    pub code: u32,
+    pub value: i32,
+}
+
+/// The F.11c-era values pipeline capacity (upstream `INPUT_MAX_
+/// EVENTS` batching; the atkbd/psmouse per-packet batches are
+/// far below this).
+const NVALS: usize = 16;
+
 /// The `input.c` file-scope state this era consumes: the
 /// `input_no` counter, the `input_dev_list` (fixed array) and the
 /// ordered print-event queue (the vgaarb render pattern).
@@ -134,6 +338,17 @@ pub struct InputCore {
     pub devs: [InputDev; NINPUT],
     pub nevts: usize,
     pub events: [InputEvent; NINPUT],
+    /// The `input_handle_event` values accumulation (input.c
+    /// `dev->vals`): entries since the last EV_SYN flush.
+    pub vals: [InputValue; NVALS],
+    pub nvals: usize,
+    /// The batch content of the LAST `input_pass_values` leg (the
+    /// flush dispatch itself is the no-handler honest absence —
+    /// `input_handler_list` is empty this era — but the batch is
+    /// genuine subsystem state and the differential tests read
+    /// it).
+    pub last_flush: [InputValue; NVALS],
+    pub last_flush_n: usize,
 }
 
 impl Default for InputCore {
@@ -141,6 +356,12 @@ impl Default for InputCore {
         Self::new()
     }
 }
+
+const NO_VAL: InputValue = InputValue {
+    ev: 0,
+    code: 0,
+    value: 0,
+};
 
 impl InputCore {
     pub const fn new() -> Self {
@@ -154,6 +375,10 @@ impl InputCore {
                 path: [0; PATH_BUF],
                 path_len: 0,
             }; NINPUT],
+            vals: [NO_VAL; NVALS],
+            nvals: 0,
+            last_flush: [NO_VAL; NVALS],
+            last_flush_n: 0,
         }
     }
 
@@ -229,9 +454,17 @@ pub fn devm_input_allocate_device(
         phys: [0; PHYS_BYTES],
         phys_len: 0,
         evbit: [0; 4],
-        keybit: [0; 4],
+        keybit: [0; CODE_WORDS],
+        key: [0; CODE_WORDS],
+        relbit: [0; SMALL_WORDS],
+        mscbit: [0; SMALL_WORDS],
+        propbit: [0; 1],
+        ledbit: [0; 1],
+        rep: [0; 2],
         bustype: 0,
         product: 0,
+        vendor: 0,
+        version: 0,
         number,
         parent,
         dev: did,
@@ -240,18 +473,34 @@ pub fn devm_input_allocate_device(
     Ok(idx)
 }
 
-/// ≙ `input_set_capability(dev, EV_KEY, code)`.
+/// ≙ `input_set_capability(dev, ev, code)`.
 pub fn input_set_capability(d: &mut InputDev, ev: u32, code: u32) {
     set_bit(&mut d.evbit, ev);
     if ev == EV_KEY {
         set_bit(&mut d.keybit, code);
+    } else if ev == EV_REL {
+        set_bit(&mut d.relbit, code);
+    } else if ev == EV_MSC {
+        set_bit(&mut d.mscbit, code);
     }
 }
 
-fn set_bit(w: &mut [u64; 4], b: u32) {
+pub(crate) fn set_bit(w: &mut [u64], b: u32) {
     let (i, m) = ((b >> 6) as usize, 1u64 << (b & 63));
     if i < w.len() {
         w[i] |= m;
+    }
+}
+
+pub(crate) fn test_bit(w: &[u64], b: u32) -> bool {
+    let (i, m) = ((b >> 6) as usize, 1u64 << (b & 63));
+    i < w.len() && w[i] & m != 0
+}
+
+pub(crate) fn clear_bit(w: &mut [u64], b: u32) {
+    let (i, m) = ((b >> 6) as usize, 1u64 << (b & 63));
+    if i < w.len() {
+        w[i] &= !m;
     }
 }
 
@@ -268,6 +517,111 @@ pub fn input_set_phys(d: &mut InputDev, phys: &[u8]) {
     let n = phys.len().min(PHYS_BYTES);
     d.phys[..n].copy_from_slice(&phys[..n]);
     d.phys_len = n;
+}
+
+/// `input_report_key(dev, code, value)` (include/linux/input.h:
+/// `input_event(dev, EV_KEY, code, !!value)`).
+pub fn input_report_key(core: &mut InputCore, idx: usize, code: u32, value: i32) {
+    let _ = input_event(core, idx, EV_KEY, code, i32::from(value != 0));
+}
+
+/// `input_report_rel(dev, code, value)` (`input_event(dev, EV_REL,
+/// code, value)`).
+pub fn input_report_rel(core: &mut InputCore, idx: usize, code: u32, value: i32) {
+    let _ = input_event(core, idx, EV_REL, code, value);
+}
+
+/// `input_sync(dev)` (`input_event(dev, EV_SYN, SYN_REPORT, 0)`).
+pub fn input_sync(core: &mut InputCore, idx: usize) {
+    let _ = input_event(core, idx, EV_SYN, 0, 0);
+}
+
+/// `input_event()` + `input_get_disposition` (input.c:209-285):
+/// the EV_KEY `dev->key` state-slot filter (a value 0/1 event
+/// whose slot state doesn't change is IGNOREd — silent,
+/// `-EINVAL`-free), the value-2 auto-repeat bypass (input.c:
+/// 239-242: passes with no state update), and the `value`-gated
+/// EV_REL leg (:267: zero-valued REL events are IGNOREd);
+/// `EV_SYN` flushes the values batch (`input_pass_values` — the
+/// `input_handler_list` is EMPTY this era, so the dispatch is the
+/// honest no-op leg while the batch itself lands in `last_flush`);
+/// events whose EV_* bit is absent from `evbit` or whose code bit
+/// is absent from the type's bitmap are IGNOREd (`-EINVAL`-free
+/// in C — e.g. the atkbd softraw-era `EV_MSC/MSC_RAW` reports,
+/// `mscbit = BIT(MSC_SCAN)` only; the `Err(-22)` return keeps the
+/// model-misuse distinction for unsupported codes).
+pub fn input_event(
+    core: &mut InputCore,
+    idx: usize,
+    ev: u32,
+    code: u32,
+    value: i32,
+) -> Result<(), i32> {
+    match core.devs.get(idx) {
+        Some(d) if d.used => {}
+        _ => return Err(-22), // -EINVAL (model misuse ≙ no device)
+    }
+    if ev == EV_SYN {
+        // input_event -> flush path: pass (no handlers) + reset.
+        core.last_flush_n = core.nvals;
+        core.last_flush[..core.nvals].copy_from_slice(&core.vals[..core.nvals]);
+        core.nvals = 0;
+        return Ok(());
+    }
+    let (ev_ok, keybit_ok, relbit_ok, mscbit_ok, key_down) = {
+        let d = &core.devs[idx];
+        (
+            test_bit(&d.evbit, ev),
+            test_bit(&d.keybit, code),
+            test_bit(&d.relbit, code),
+            test_bit(&d.mscbit, code),
+            test_bit(&d.key, code),
+        )
+    };
+    if !ev_ok {
+        return Err(-22); // -EINVAL (the handle_event filter)
+    }
+    let pass = match ev {
+        EV_KEY => {
+            if !keybit_ok {
+                return Err(-22);
+            }
+            if value == 2 {
+                true // auto-repeat bypasses state updates
+            } else if key_down != (value != 0) {
+                if value != 0 {
+                    set_bit(&mut core.devs[idx].key, code);
+                } else {
+                    clear_bit(&mut core.devs[idx].key, code);
+                }
+                true
+            } else {
+                false // duplicate state: INPUT_IGNORE_EVENT
+            }
+        }
+        EV_REL => {
+            if !relbit_ok {
+                return Err(-22);
+            }
+            value != 0
+        }
+        EV_MSC => {
+            if !mscbit_ok {
+                return Err(-22);
+            }
+            true // PASS_TO_ALL
+        }
+        EV_SYN => false,
+        _ => false, // EV_REP/EV_LED codes: no in-kernel sender this era
+    };
+    if !pass {
+        return Ok(()); // INPUT_IGNORE_EVENT (C's input_event: 0)
+    }
+    if core.nvals < NVALS {
+        core.vals[core.nvals] = InputValue { ev, code, value };
+        core.nvals += 1;
+    }
+    Ok(())
 }
 
 /// `input_register_device(dev)` (input.c:2395+): the EV_SYN set,
@@ -349,12 +703,14 @@ fn format_input_no(n: u32, buf: &mut [u8; 14]) -> &[u8] {
 }
 
 impl InputDev {
-    pub fn keyset(&self) -> &[u64; 4] {
+    pub fn keyset(&self) -> &[u64; CODE_WORDS] {
         &self.keybit
     }
     pub fn has_key(&self, code: u32) -> bool {
-        let (i, m) = ((code >> 6) as usize, 1u64 << (code & 63));
-        i < 4 && self.keybit[i] & m != 0
+        test_bit(&self.keybit, code)
+    }
+    pub fn has_rel(&self, code: u32) -> bool {
+        test_bit(&self.relbit, code)
     }
     pub fn name_str(&self) -> &[u8] {
         &self.name[..self.name_len]
