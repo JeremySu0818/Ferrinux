@@ -12,7 +12,10 @@ use acpi_parse::resources::{first_link_irq, walk_resources, ResType};
 use acpi_parse::tables;
 use acpi_parse::{checksum_ok, AcpiErr};
 
-const FIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../tests/fixtures/acpi/");
+const FIX: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../../tests/fixtures/acpi/"
+);
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!("{FIX}{name}")).expect("fixture present")
@@ -86,7 +89,9 @@ fn namespace_count_and_structure_all_sizes() {
         // Field objects attach to the existing region node (no
         // duplicate), and NamedFields carry their bit widths.
         assert_eq!(
-            ns.iter().filter(|e| e.path_str() == "_SB_.PCI0.PCST").count(),
+            ns.iter()
+                .filter(|e| e.path_str() == "_SB_.PCI0.PCST")
+                .count(),
             1,
             "Field(PRST) attaches to region, no dup node"
         );
@@ -121,8 +126,14 @@ fn pci_host_bridge_ids() {
     assert_eq!(hid.str_val(1), Some(&b"ACPI0006"[..]));
     // Legacy devices under PCI0.SF8_ (isa bridge children).
     assert_eq!(ns.find("_SB_.PCI0.S00_._ADR").unwrap().int(), Some(0));
-    assert_eq!(ns.find("_SB_.PCI0.SF8_.COM1._HID").unwrap().int(), Some(17158209));
-    assert_eq!(ns.find("_SB_.PCI0.SF8_.KBD_._HID").unwrap().int(), Some(50581569));
+    assert_eq!(
+        ns.find("_SB_.PCI0.SF8_.COM1._HID").unwrap().int(),
+        Some(17158209)
+    );
+    assert_eq!(
+        ns.find("_SB_.PCI0.SF8_.KBD_._HID").unwrap().int(),
+        Some(50581569)
+    );
     assert_eq!(ns.find("_SB_.HPET._HID").unwrap().int(), Some(50450497));
     assert_eq!(ns.find("_SB_.GSIA._HID").unwrap().int(), Some(252497985));
 }
@@ -276,9 +287,13 @@ fn fadt_offset_pins_synthetic() {
     assert!(f.has_sleep_control);
     // Zero X fields fall back to the legacy 32-bit values
     // (acpi_tb_select_address).
-    for (off, is_gas) in
-        [(0x8cusize, false), (0x94, true), (0xac, true), (0xd0, true), (0xdc, true)]
-    {
+    for (off, is_gas) in [
+        (0x8cusize, false),
+        (0x94, true),
+        (0xac, true),
+        (0xd0, true),
+        (0xdc, true),
+    ] {
         let s = off + if is_gas { 4 } else { 0 };
         for k in s..s + 8 {
             t[k] = 0;
@@ -306,7 +321,9 @@ fn rsdp_rsdt_walk_synthetic() {
     let mk_table = |mem: &mut Vec<u8>, off: usize, sig: &[u8; 4], len: u32| {
         mem[off..off + 4].copy_from_slice(sig);
         mem[off + 4..off + 8].copy_from_slice(&len.to_le_bytes());
-        let sum: u8 = mem[off..off + len as usize].iter().fold(0u8, |a, b| a.wrapping_add(*b));
+        let sum: u8 = mem[off..off + len as usize]
+            .iter()
+            .fold(0u8, |a, b| a.wrapping_add(*b));
         mem[off + 8] = sum.wrapping_neg();
     };
     mk_table(&mut mem, 0x200, b"DSDT", 36);
@@ -317,7 +334,9 @@ fn rsdp_rsdt_walk_synthetic() {
     mem[0x104..0x108].copy_from_slice(&44u32.to_le_bytes());
     mem[0x124..0x128].copy_from_slice(&dsdt_addr.to_le_bytes());
     mem[0x128..0x12c].copy_from_slice(&facp_addr.to_le_bytes());
-    let sum: u8 = mem[0x100..0x12c].iter().fold(0u8, |a, b| a.wrapping_add(*b));
+    let sum: u8 = mem[0x100..0x12c]
+        .iter()
+        .fold(0u8, |a, b| a.wrapping_add(*b));
     mem[0x109] = sum.wrapping_neg();
 
     // RSDP at 0x40 (16-byte boundary).
@@ -327,7 +346,7 @@ fn rsdp_rsdt_walk_synthetic() {
     mem[r + 16..r + 20].copy_from_slice(&rsdt_addr.to_le_bytes());
     mem[r + 20..r + 24].copy_from_slice(&36u32.to_le_bytes());
     mem[r + 24..r + 32].copy_from_slice(&(rsdt_addr as u64).to_le_bytes()); // xsdt = same table for the stub
-    // checksum1 over 20, ext checksum over 36.
+                                                                            // checksum1 over 20, ext checksum over 36.
     mem[r + 8] = 0;
     let c1: u8 = mem[r..r + 20].iter().fold(0u8, |a, b| a.wrapping_add(*b));
     mem[r + 8] = c1.wrapping_neg();
@@ -419,8 +438,12 @@ fn pkglen_encoding_matches_acpica() {
     // 1-byte form: Name(PKG1) then 0x12 with pkglen = 3 (self 1 +
     // count 1 + One 1).
     let mut ns = Namespace::new();
-    aml::parse_namespace(&[0x08, b'P', b'K', b'G', b'1', 0x12, 0x03, 0x01, 0x01], 1, &mut ns)
-        .expect("1-byte pkglen");
+    aml::parse_namespace(
+        &[0x08, b'P', b'K', b'G', b'1', 0x12, 0x03, 0x01, 0x01],
+        1,
+        &mut ns,
+    )
+    .expect("1-byte pkglen");
     assert_eq!(ns.find("PKG1").unwrap().pkg().unwrap().len(), 1);
     // 2-byte form: bc=1, mask 0x0F: value 4 encoded as [0x44, 0x00]
     // (4 = self 2 + count 1 + One 1; end = pkg_start + 4).
@@ -472,35 +495,72 @@ fn link_method_bodies_retained_verbatim() {
     let (flags, iqcr) = ns.find("_SB_.IQCR").expect("IQCR").method().expect("body");
     assert_eq!(flags & 7, 1, "IQCR takes Arg0");
     // Name(PRR0, Buffer(){ExtIRQ template w/ placeholder IRQ dword})
-    assert_eq!(&iqcr[..20], &[
-        0x08, b'P', b'R', b'R', b'0', //  Name PRR0
-        0x11, 0x0e, 0x0a, 0x0b, //        Buffer, pkglen 14, size 11
-        0x89, 0x06, 0x00, 0x09, 0x01, 0x00, 0x00, 0x00, 0x00, 0x79, 0x00
-    ][..]);
+    assert_eq!(
+        &iqcr[..20],
+        &[
+            0x08, b'P', b'R', b'R', b'0', //  Name PRR0
+            0x11, 0x0e, 0x0a, 0x0b, //        Buffer, pkglen 14, size 11
+            0x89, 0x06, 0x00, 0x09, 0x01, 0x00, 0x00, 0x00, 0x00, 0x79, 0x00
+        ][..]
+    );
     // CreateDWordField(PRR0, 5, PRRI); Store(BitAnd(Arg0, 0x0f, null), PRRI); Return(PRR0)
-    assert_eq!(&iqcr[20..31], &[
-        0x8a, b'P', b'R', b'R', b'0', 0x0a, 0x05, b'P', b'R', b'R', b'I'
-    ][..]);
-    assert_eq!(&iqcr[31..41], &[
-        0x70, 0x7b, 0x68, 0x0a, 0x0f, 0x00, b'P', b'R', b'R', b'I'
-    ][..]);
+    assert_eq!(
+        &iqcr[20..31],
+        &[0x8a, b'P', b'R', b'R', b'0', 0x0a, 0x05, b'P', b'R', b'R', b'I'][..]
+    );
+    assert_eq!(
+        &iqcr[31..41],
+        &[0x70, 0x7b, 0x68, 0x0a, 0x0f, 0x00, b'P', b'R', b'R', b'I'][..]
+    );
     assert_eq!(&iqcr[41..], &[0xa4, b'P', b'R', b'R', b'0'][..]);
     // Call legs: Return(IQST(PRQx)) / Return(IQCR(PRQx)) — AML calls
     // are NameString followed directly by the arg NameSeg.
-    let sta = ns.find("_SB_.LNKA._STA").expect("LNKA._STA").method().expect("body").1;
-    assert_eq!(sta, &[0xa4, b'I', b'Q', b'S', b'T', b'P', b'R', b'Q', b'A'][..]);
-    let crs = ns.find("_SB_.LNKA._CRS").expect("LNKA._CRS").method().expect("body").1;
-    assert_eq!(crs, &[0xa4, b'I', b'Q', b'C', b'R', b'P', b'R', b'Q', b'A'][..]);
+    let sta = ns
+        .find("_SB_.LNKA._STA")
+        .expect("LNKA._STA")
+        .method()
+        .expect("body")
+        .1;
+    assert_eq!(
+        sta,
+        &[0xa4, b'I', b'Q', b'S', b'T', b'P', b'R', b'Q', b'A'][..]
+    );
+    let crs = ns
+        .find("_SB_.LNKA._CRS")
+        .expect("LNKA._CRS")
+        .method()
+        .expect("body")
+        .1;
+    assert_eq!(
+        crs,
+        &[0xa4, b'I', b'Q', b'C', b'R', b'P', b'R', b'Q', b'A'][..]
+    );
     // _DIS: BitOr(PRQA, 0x80, PRQA) — the config-write side effect
     // acpi_pci_link_add runs (acpi_evaluate_object "_DIS").
-    let dis = ns.find("_SB_.LNKA._DIS").expect("LNKA._DIS").method().expect("body").1;
-    assert_eq!(dis, &[0x7d, b'P', b'R', b'Q', b'A', 0x0a, 0x80, b'P', b'R', b'Q', b'A'][..]);
+    let dis = ns
+        .find("_SB_.LNKA._DIS")
+        .expect("LNKA._DIS")
+        .method()
+        .expect("body")
+        .1;
+    assert_eq!(
+        dis,
+        &[0x7d, b'P', b'R', b'Q', b'A', 0x0a, 0x80, b'P', b'R', b'Q', b'A'][..]
+    );
     // _SRS: CreateDWordField(Arg0, 5, PRRI); Store(PRRI, PRQA).
-    let srs = ns.find("_SB_.LNKA._SRS").expect("LNKA._SRS").method().expect("body").1;
-    assert_eq!(srs, &[
-        0x8a, 0x68, 0x0a, 0x05, b'P', b'R', b'R', b'I',
-        0x70, b'P', b'R', b'R', b'I', b'P', b'R', b'Q', b'A'
-    ][..]);
+    let srs = ns
+        .find("_SB_.LNKA._SRS")
+        .expect("LNKA._SRS")
+        .method()
+        .expect("body")
+        .1;
+    assert_eq!(
+        srs,
+        &[
+            0x8a, 0x68, 0x0a, 0x05, b'P', b'R', b'R', b'I', 0x70, b'P', b'R', b'R', b'I', b'P',
+            b'R', b'Q', b'A'
+        ][..]
+    );
 }
 
 #[test]
@@ -513,17 +573,26 @@ fn pirq_region_and_prq_fields() {
         "PCI_Config @ LPC(1f.0) offset 0x60, 12 bytes"
     );
     let offs = [0u64, 8, 16, 24, 64, 72, 80, 88]; // ReservedField 32 between D and E
-    for (i, name) in ["PRQA", "PRQB", "PRQC", "PRQD", "PRQE", "PRQF", "PRQG", "PRQH"]
-        .iter()
-        .enumerate()
+    for (i, name) in [
+        "PRQA", "PRQB", "PRQC", "PRQD", "PRQE", "PRQF", "PRQG", "PRQH",
+    ]
+    .iter()
+    .enumerate()
     {
         let p = format!("_SB_.{name}");
-        let (region, off, width) = ns.find(&p).expect("PRQ field").field_info().expect("geometry");
+        let (region, off, width) = ns
+            .find(&p)
+            .expect("PRQ field")
+            .field_info()
+            .expect("geometry");
         assert_eq!(width, 8, "{name} bit width");
         assert_eq!(off, offs[i], "{name} bit offset");
         assert_eq!(
             region,
-            &[0x2fu8, 0x03, b'P', b'C', b'I', b'0', b'S', b'F', b'8', b'_', b'P', b'I', b'R', b'Q'][..],
+            &[
+                0x2fu8, 0x03, b'P', b'C', b'I', b'0', b'S', b'F', b'8', b'_', b'P', b'I', b'R',
+                b'Q'
+            ][..],
             "{name}: MultiName PCI0.SF8_.PIRQ"
         );
     }
@@ -534,12 +603,15 @@ fn link_crs_and_prs_first_irq() {
     for m in [256u32, 512, 2048, 4096] {
         let ns = parse_size(m);
         // GSI links: static _CRS ExtIRQ buffers — golden L226-L233.
-        for (i, name) in ["GSIA", "GSIB", "GSIC", "GSID", "GSIE", "GSIF", "GSIG", "GSIH"]
-            .iter()
-            .enumerate()
+        for (i, name) in [
+            "GSIA", "GSIB", "GSIC", "GSID", "GSIE", "GSIF", "GSIG", "GSIH",
+        ]
+        .iter()
+        .enumerate()
         {
             let p = format!("_SB_.{name}._CRS");
-            let irq = first_link_irq(ns.find(&p).expect("GSI _CRS").buf().expect("buf")).expect("walk");
+            let irq =
+                first_link_irq(ns.find(&p).expect("GSI _CRS").buf().expect("buf")).expect("walk");
             assert_eq!(irq, 16 + i as u32, "golden {name} configured IRQ");
         }
         // LNK _PRS: the possible set {5,10,11} (debug-only in the
@@ -552,7 +624,9 @@ fn link_crs_and_prs_first_irq() {
 #[test]
 fn first_link_irq_semantics() {
     // Blank small IRQ (mask 0) passes; the ExtIRQ below is first-set.
-    let b = [0x22u8, 0x00, 0x00, 0x89, 0x06, 0x00, 0x09, 0x01, 20, 0, 0, 0, 0x79, 0x00];
+    let b = [
+        0x22u8, 0x00, 0x00, 0x89, 0x06, 0x00, 0x09, 0x01, 20, 0, 0, 0, 0x79, 0x00,
+    ];
     assert_eq!(first_link_irq(&b).expect("walk"), 20);
     // Small IRQ mask 0x0c00 → lowest bit 10 terminates the walk.
     let b = [0x22u8, 0x00, 0x0c, 0x22, 0x00, 0x03, 0x79, 0x00];

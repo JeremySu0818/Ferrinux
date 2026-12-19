@@ -35,7 +35,9 @@
 #![deny(warnings)]
 
 pub mod aml;
+pub mod exec;
 pub mod fadt;
+pub mod osc;
 pub mod resources;
 pub mod tables;
 
@@ -69,6 +71,18 @@ pub enum AcpiErr {
     /// Buffer declared a non-constant size object (AE_AML_OPERAND_TYPE
     /// family in the BufferOp argument path).
     AmlBadBufferSize,
+    /// Operand class mismatch in an evaluated method (AE_AML_OPERAND_
+    /// TYPE in acpi_ex_*, exec.rs: buffer in integer context, mixed
+    /// LEqual classes, Store of a Buffer where the set stores
+    /// integers).
+    AmlOperandType,
+    /// Local variable / method-scope name referenced before its first
+    /// Store (AE_AML_UNINITIALIZED_LOCAL / AE_NOT_FOUND for CDW*
+    /// before CreateDWordField).
+    AmlNotInit,
+    /// The method ran to its end without executing a Return
+    /// (AE_AML_NO_RETURN_VALUE, psparse).
+    AmlNoReturnValue,
 }
 
 pub type AcpiResult<T> = core::result::Result<T, AcpiErr>;
@@ -95,7 +109,12 @@ pub(crate) fn le32(b: &[u8], off: usize) -> AcpiResult<u32> {
     if off + 4 > b.len() {
         return Err(AcpiErr::AmlTruncated);
     }
-    Ok(u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]]))
+    Ok(u32::from_le_bytes([
+        b[off],
+        b[off + 1],
+        b[off + 2],
+        b[off + 3],
+    ]))
 }
 
 pub(crate) fn le64(b: &[u8], off: usize) -> AcpiResult<u64> {

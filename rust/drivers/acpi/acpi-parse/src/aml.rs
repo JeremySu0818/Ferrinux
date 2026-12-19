@@ -233,7 +233,12 @@ impl<'a> Namespace<'a> {
     /// Entries whose final segment equals `last`, located under
     /// `parent` ("" = root). Copies up to `out.len()` hits; count
     /// returned.
-    pub fn find_children<'b>(&'b self, parent: &str, last: &str, out: &mut [&'b NsEntry<'a>]) -> usize {
+    pub fn find_children<'b>(
+        &'b self,
+        parent: &str,
+        last: &str,
+        out: &mut [&'b NsEntry<'a>],
+    ) -> usize {
         let mut n = 0;
         for e in self.iter() {
             let p = e.path_str();
@@ -252,7 +257,14 @@ impl<'a> Namespace<'a> {
         n
     }
 
-    fn push(&mut self, path: &[u8], kind: Kind, aux: u64, aux2: u64, raw: &'a [u8]) -> AcpiResult<()> {
+    fn push(
+        &mut self,
+        path: &[u8],
+        kind: Kind,
+        aux: u64,
+        aux2: u64,
+        raw: &'a [u8],
+    ) -> AcpiResult<()> {
         if self.count >= NS_CAPACITY {
             return Err(AcpiErr::AmlPackageLimit);
         }
@@ -345,7 +357,7 @@ impl<'a> Iterator for ElemIter<'a> {
     }
 }
 
-fn peek_op(b: &[u8], i: usize) -> AcpiResult<u16> {
+pub(crate) fn peek_op(b: &[u8], i: usize) -> AcpiResult<u16> {
     if i >= b.len() {
         return Err(AcpiErr::AmlTruncated);
     }
@@ -382,7 +394,7 @@ fn pkg_len_at(b: &[u8], at: usize) -> AcpiResult<(usize, usize)> {
 }
 
 /// Consume pkglen at `*i`; return content end.
-fn pkg_end(b: &[u8], i: &mut usize) -> AcpiResult<usize> {
+pub(crate) fn pkg_end(b: &[u8], i: &mut usize) -> AcpiResult<usize> {
     let (after, end) = pkg_len_at(b, *i)?;
     if end > b.len() || end < after {
         return Err(AcpiErr::AmlPackageLimit);
@@ -458,7 +470,7 @@ fn string_total(rev: u8, rest: &[u8]) -> Option<usize> {
 
 /// Consume a constant data object (Zero/One/Ones/Byte/Word/DWord/
 /// QWord) at `*i`.
-fn read_const(b: &[u8], i: &mut usize) -> AcpiResult<u64> {
+pub(crate) fn read_const(b: &[u8], i: &mut usize) -> AcpiResult<u64> {
     let op = peek_op(b, *i)?;
     *i += if op > 0xFF { 2 } else { 1 };
     let (v, w) = match op {
@@ -520,7 +532,7 @@ fn read_data_object<'a>(b: &'a [u8], i: &mut usize, rev: u8) -> AcpiResult<Elem<
 }
 
 /// Parse a NameString at `*i`, advance past it, return its raw bytes.
-fn namestring<'a>(b: &'a [u8], i: &mut usize) -> AcpiResult<&'a [u8]> {
+pub(crate) fn namestring<'a>(b: &'a [u8], i: &mut usize) -> AcpiResult<&'a [u8]> {
     let start = *i;
     while *i < b.len() && (b[*i] == 0x5C || b[*i] == 0x5E) {
         *i += 1;
@@ -547,7 +559,7 @@ fn namestring<'a>(b: &'a [u8], i: &mut usize) -> AcpiResult<&'a [u8]> {
 }
 
 /// Split a raw namestring into (segments<=4, rooted, parent-count).
-fn name_segments(raw: &[u8]) -> ([[u8; 4]; 4], usize, bool, usize) {
+pub(crate) fn name_segments(raw: &[u8]) -> ([[u8; 4]; 4], usize, bool, usize) {
     let mut rooted = false;
     let mut parents = 0usize;
     let mut j = 0usize;
@@ -794,7 +806,13 @@ fn term<'a>(
             *i += 1; // MethodFlags (arg count; named ArgList unused by this firmware)
             let saved = *plen;
             join_path(path, plen, &segs, nseg, rooted, parents)?;
-            ns.push(&path[..*plen], Kind::Method, b[*i - 1] as u64, 0, &b[*i..end])?;
+            ns.push(
+                &path[..*plen],
+                Kind::Method,
+                b[*i - 1] as u64,
+                0,
+                &b[*i..end],
+            )?;
             *plen = saved;
             *i = end; // body retained (raw); evaluation is the consumer's job
             Ok(())
@@ -873,13 +891,7 @@ fn term<'a>(
             read_const(b, i)?; // RegionLength (const form; kept in raw)
             let saved = *plen;
             join_path(path, plen, &segs, nseg, rooted, parents)?;
-            ns.push(
-                &path[..*plen],
-                Kind::Region,
-                addr,
-                0,
-                &b[payload_at..*i],
-            )?;
+            ns.push(&path[..*plen], Kind::Region, addr, 0, &b[payload_at..*i])?;
             *plen = saved;
             Ok(())
         }

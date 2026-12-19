@@ -137,7 +137,13 @@ pub fn walk_resources(data: &[u8]) -> AcpiResult<ResList> {
                     if dlen < 6 {
                         return Err(AcpiErr::AmlTruncated);
                     }
-                    let w = if b0 == 0x88 { 2 } else if b0 == 0x87 { 4 } else { 8 };
+                    let w = if b0 == 0x88 {
+                        2
+                    } else if b0 == 0x87 {
+                        4
+                    } else {
+                        8
+                    };
                     let need = 6usize + 5 * w;
                     if dlen + 3 < need {
                         return Err(AcpiErr::AmlTruncated);

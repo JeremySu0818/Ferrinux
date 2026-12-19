@@ -23,7 +23,11 @@ fn main() {
         }
         let mut line = format!("{p:<44} {:?}", e.kind);
         if let Some((flags, body)) = e.method() {
-            line.push_str(&format!(" flags={flags:#04x} body[{}]= {}", body.len(), hex(body)));
+            line.push_str(&format!(
+                " flags={flags:#04x} body[{}]= {}",
+                body.len(),
+                hex(body)
+            ));
         }
         if let Some((space, addr, len)) = e.region_info() {
             line.push_str(&format!(" space={space} addr={addr:#x} len={len:#x}"));
@@ -34,7 +38,10 @@ fn main() {
                 String::from_utf8_lossy(region)
             ));
         }
-        if !e.raw.is_empty() && e.method().is_none() && e.region_info().is_none() && e.field_info().is_none()
+        if !e.raw.is_empty()
+            && e.method().is_none()
+            && e.region_info().is_none()
+            && e.field_info().is_none()
         {
             line.push_str(&format!(" raw={}", hex(e.raw)));
         }

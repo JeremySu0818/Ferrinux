@@ -162,6 +162,9 @@ impl VecRef {
         Ok(())
     }
     pub fn find(&self, sig: &[u8; 4]) -> Option<TableRef> {
-        self.entries[..self.count].iter().find(|t| &t.sig == sig).copied()
+        self.entries[..self.count]
+            .iter()
+            .find(|t| &t.sig == sig)
+            .copied()
     }
 }
