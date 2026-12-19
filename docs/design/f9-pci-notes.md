@@ -513,3 +513,83 @@ mask/ExtIRQ/blank/hole/terminate legs.
 
 
 
+
+## 12. F.9c-3 vgaarb implementation map (line-verified 2026-12-19)
+
+Pinned producer: drivers/pci/vgaarb.c.
+
+- vga_arb_device_init :1520-1543 (subsys_initcall_sync; in THIS
+  build System.map puts it in the __initcall4s SYNC run gathered
+  right before __initcall5_start — the golden places the four lines
+  between the M-B.39-F e820 tail and the HPET cluster): silent
+  misc_register + bus_register_notifier, then the pci_get_subsys
+  walk over the global device list with the pci_is_vga filter, then
+  pr_info "loaded" (file pr_fmt "vgaarb: ").
+- pci_is_vga (include/linux/pci.h:794-802): pdev->class >> 8 ==
+  PCI_CLASS_DISPLAY_VGA 0x0300 or PCI_CLASS_NOT_DEFINED_VGA 0x0001.
+  PciDevRec.class already IS dev->class (24-bit), so the payload
+  pair is (class >> 8) & 0xffff.
+- vga_arbiter_add_pci_device :736-819 IN ORDER:
+  vgadev_find duplicate (BUG_ON leg → VgaErr::Duplicate),
+  decodes = LEGACY_IO|LEGACY_MEM|NORMAL_IO|NORMAL_MEM (:764-765),
+  vga_decode_count++ (:768), owns from the LIVE PCI_COMMAND IO/MEM
+  enables (:774-778), the bridge-forwarding walk (:780-794: every
+  ancestor bus->self's PCI_BRIDGE_CONTROL (0x3e) bit 0x08 CLEAR
+  zeroes owns — leaf-first, breaks at the first blocker),
+  vga_is_boot_device → "setting as boot VGA device%s" +
+  vga_set_default_device (:796-801, the suffix
+  " (overriding previous)" reads the PREVIOUS default), then
+  vga_arbiter_check_bridge_sharing (:803 → :674-729; the vgadev is
+  NOT yet on the list, so the empty-list leg reads vga_count), then
+  the flag print inside check_bridge_sharing (:725-728
+  "bridge control possible" / "no bridge control possible"), THEN
+  list_add_tail + vga_count++ + "VGA device added:
+  decodes=%s,owns=%s,locks=%s" (:806-811).
+- check_bridge_sharing hierarchy walk (:687-723): walks `while
+  (new_bus)` INCLUDING the root bus whose new_bridge is NULL — the
+  NULL==NULL pointer-equality leg marks every root-hanging
+  registered device NOT bridge_has_one_vga (the second root-bus VGA
+  therefore prints "bridge control possible" for ITSELF — checked
+  before list_add — while clearing the FIRST device's flag). The
+  model reproduces this as the ancestor chain plus one trailing
+  None pass (host cell second_root_vga_keeps_default_and_loses_
+  bridge_flag).
+- vga_is_boot_device :587-663 legs in source order: an incumbent
+  is_firmware_default device rejects every later candidate
+  (:596-603); is_firmware_default (x86: == sysfb primary display)
+  accepts (:605-608); an incumbent with owns==LEGACY_MASK rejects
+  (:617-624); self owns==LEGACY_MASK accepts (:626-628); the rest
+  is the integrated/discrete-GPU arbitration (:630-659) requiring
+  acpi_dev_is_video_device — OUT OF MODEL: VgaErr::OutOfModel,
+  never a fabricated choice.
+- vga_iostate_to_str :63-76 masks to LEGACY_IO|LEGACY_MEM only:
+  3→"io+mem" 1→"io" 2→"mem" else "none".
+
+Payload composition (main.rs mb40f rewrite):
+- pci::vgaarb::add_pci_device runs per candidate over
+  F9_PCI_OBJECTS dev_order (= the bus->devices scan order the
+  pci_get_subsys walk iterates); anc = [] (root bus; census gate
+  hdr_type == 0 for all six records), is_firmware_default = false
+  behind the zeropage gate below.
+- VgaConf1 implements VgaCfg over the raw conf1 accessors:
+  command = word@0x04, bridge_control = word@0x3e. The q35 fixture
+  never reads 0x3e (empty ancestor chains) — pinned out-of-model,
+  not skipped.
+- Firmware-default gate: vga_is_firmware_default compares
+  screen_info_pci_dev(&sysfb_primary_display.screen). A firmware
+  framebuffer in the zeropage (orig_video_isVGA ∈ {0x23 VLFB, 0x70
+  EFI} at +0x0f, or lfb_base ≠ 0 at +0x18) makes that comparison
+  live (aperture→device resolution needs the sysfb walk) ⇒ sentinel
+  B-40-1. Text-mode screen_info ⇒ no firmware default for ANY
+  candidate — the modeled legs cover the walk.
+- Events render in machine-recorded order with dev_prefix + literal
+  "vgaarb: "; "vgaarb: loaded" closes.
+- Endstate gates: count == 1, decode_count == 1, nevts == 3,
+  default device devfn 0x08 (golden 0000:00:01.0) on the root
+  domain/bus, registered && !is_firmware_default &&
+  bridge_has_one_vga, decodes == 0x0f, locks == 0, owns ==
+  LEGACY_MASK, and a FRESH conf1 PCI_COMMAND re-read still shows
+  IO|MEM (owns re-earned, not replayed).
+- The old mb40f ad-hoc window (bus re-walk, pinned-out multi-VGA
+  posture, local iostate strings) is fully replaced by the crate
+  object machine; the crate half landed a5ee6d6 with 8 host cells.

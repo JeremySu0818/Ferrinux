@@ -11040,39 +11040,44 @@ fn mb39f_l4_initcall_window(zp: usize) {
 // base section; the golden shows no observable output between the
 // M-B.39-F e820 tail and this cluster). Chain: misc_register(/dev/vga_arbiter, silent) +
 // bus_register_notifier (silent) → pci_get_subsys(ANY_ID…) over the
-// global device list (= the bus-0 scan order) → pci_is_vga
-// (class>>8 == PCI_CLASS_DISPLAY_VGA 0x0300, or NOT_DEFINED_VGA
-// 0x0001; include/linux/pci.h:794) → vga_arbiter_add_pci_device
-// (vgaarb.c:726-825):
-//   * decodes = all four legacy+normal resource bits (default);
-//     vga_iostate_to_str (vgaarb.c:63-77) masks to LEGACY_IO|MEM:
-//     3→"io+mem" 1→"io" 2→"mem" 0→"none".
-//   * PCI_COMMAND LIVE read: cmd&IO → owns LEGACY_IO, cmd&MEM →
-//     owns LEGACY_MEM.
-//   * bridge-forwarding walk: every ancestor bus->self's
-//     PCI_BRIDGE_CONTROL bit VGA unset ⇒ owns=0. All devices here
-//     hang off the root bus (single-root MB36F fact; the MB.37-F
-//     walk found no bridges) ⇒ bus->self NULL ⇒ owns preserved.
-//   * vga_is_boot_device (vgaarb.c:600-662): first device (no
-//     default yet, no firmware default on this VM) with
-//     owns == LEGACY_MASK ⇒ true via the LEGACY leg →
-//     dev_info "setting as boot VGA device" (empty suffix: no
-//     previous default) + vga_set_default_device.
-//   * vga_arbiter_check_bridge_sharing: vga_list empty → dev_info
-//     "bridge control possible" (vgaarb.c:681-684).
-//   * list_add_tail then dev_info "VGA device added:
-//     decodes=%s,owns=%s,locks=%s" (locks 0 → "none").
-// pr_info "loaded" closes the init.
+// ENUMERATED device list → pci_is_vga (class>>8 ==
+// PCI_CLASS_DISPLAY_VGA 0x0300, or NOT_DEFINED_VGA 0x0001;
+// include/linux/pci.h:794-802) → vga_arbiter_add_pci_device
+// (vgaarb.c:736-819: decodes default, LIVE-PCI_COMMAND owns, the
+// bridge-forwarding zeroing walk, vga_is_boot_device :587-663 →
+// "setting as boot VGA device%s" + set-default, check_bridge_sharing
+// :674-729, list_add_tail + "VGA device added: …") → pr_info
+// "loaded" (:1541).
 //
-// The payload re-walks bus 0 with the MB.37-F conf1 sequence (the
-// same presence set + next_fn rules), so the device identity, the
-// class match, the PCI_COMMAND-derived owns string and the boot
-// decision are LIVE facts of each VM. Multi-VGA arbitration (the
-// override/integrated-gpu legs) and the non-legacy boot-device legs
-// are PINNED OUT — exactly one VGA device with both decode bits on
-// this VM family; deviations ⇒ sentinel B-40-1. The /dev/vga_arbiter
-// misc device, the bus notifier and the arbitration state machine
-// are shadow obligations (unobservable in this window).
+// Implementation (F.9c-3): the pci::vgaarb OBJECT machine
+// (rust/drivers/pci/src/vgaarb.rs, landed a5ee6d6, host cells
+// tests/vgaarb_tests.rs) runs over the MB.37-F enumerated table
+// (F9_PCI_OBJECTS; dev_order = the bus->devices scan order the
+// pci_get_subsys walk iterates):
+//   * pci_is_vga filter on the PciDevRec.class (24-bit dev->class →
+//     the 16-bit pair = class >> 8);
+//   * owns derived from LIVE conf1 PCI_COMMAND reads through
+//     VgaConf1; the bridge-forwarding leg is present in the machine
+//     but inert here (every device hangs off the root bus — the
+//     MB.37-F census: all six records header type 0, gated);
+//   * the vga_is_boot_device legs + check_bridge_sharing (root-bus
+//     NULL-bridge pass semantics) run inside add_pci_device and
+//     emit the console lines as ORDERED events
+//     (:796-801 → :683/:725-728 → :806-811);
+//   * the firmware-default leg: vga_is_firmware_default (:566-573)
+//     compares sysfb_primary_display's PCI device — a firmware
+//     framebuffer in the zeropage (isVGA VLFB 0x23/EFI 0x70 or
+//     lfb_base ≠ 0) would make that comparison live ⇒ EXPLICIT
+//     out-of-model; a text-mode screen_info ⇒ no firmware default,
+//     every candidate takes the modeled legs.
+//
+// Pinned-out posture of this VM family (golden-witnessed): exactly
+// ONE VGA device (0000:00:01.0), PCI_COMMAND IO|MEM set at boot,
+// root bus only, text-mode screen_info. The object machine models
+// multi-device adds and bridge hierarchies (host cells); deviations
+// from the pinned endstate ⇒ sentinel B-40-1. The /dev/vga_arbiter
+// misc device, the bus notifier and the arbitration ioctls remain
+// shadow obligations (unobservable in this window).
 // ===========================================================================
 
 /// VGA-window out-of-model sentinel (B-40-1).
@@ -11083,109 +11088,164 @@ fn panic_model_vgaarb_window() -> ! {
     halt_forever()
 }
 
-/// vga_iostate_to_str (drivers/pci/vgaarb.c:63-77): only the two
-/// legacy bits survive the mask.
-fn mb40f_iostate_str(iostate: u32) -> &'static [u8] {
-    match iostate & 0x03 {
-        0x03 => b"io+mem",
-        0x01 => b"io",
-        0x02 => b"mem",
-        _ => b"none",
-    }
-}
+/// `pci::vgaarb::VgaCfg` over the LIVE conf1 accessors (the same
+/// raw ports the MB.37-F scan and the F.9c-2 link window run on).
+struct VgaConf1;
 
-/// vga_arbiter_add_pci_device (vgaarb.c:726-825), single-device path.
-fn mb40f_vga_add_device(domain: u64, bus: u8, devfn: u8) {
-    // owns from the LIVE PCI_COMMAND (vgaarb.c:776-781).
-    let cmd = unsafe { cfg_w(bus, devfn, 0x04) };
-    let mut owns = 0u32;
-    if cmd & 0x0001 != 0 {
-        owns |= 0x01; // PCI_COMMAND_IO → VGA_RSRC_LEGACY_IO
+impl pci::vgaarb::VgaCfg for VgaConf1 {
+    fn command(&mut self, bus: u8, devfn: u8) -> u16 {
+        // SAFETY: the conf1 ports are live (F.9b-1 selector pin);
+        // bus/devfn come from the MB.37-F enumeration census.
+        unsafe { cfg_w(bus, devfn, 0x04) } // PCI_COMMAND
     }
-    if cmd & 0x0002 != 0 {
-        owns |= 0x02; // PCI_COMMAND_MEMORY → VGA_RSRC_LEGACY_MEM
+    fn bridge_control(&mut self, bus: u8, devfn: u8) -> u16 {
+        // SAFETY: as above; only reached with a non-empty ancestor
+        // chain (header-type-1 device — none in this fixture, the
+        // census gate below).
+        unsafe { cfg_w(bus, devfn, 0x3e) } // PCI_BRIDGE_CONTROL
     }
-    // (bridge-forwarding walk: root bus only, bus->self NULL — no
-    // BRIDGE_CONTROL reads, owns preserved.)
-    // vga_is_boot_device legacy leg (the firmware-default leg is
-    // byte-identical here: first device, empty suffix): a non-legacy
-    // selection would enter the integrated/discrete-gpu arbitration
-    // legs — pinned out.
-    if owns != 0x03 {
-        panic_model_vgaarb_window();
-    }
-    record(|co| {
-        dev_prefix(co, domain, bus, devfn);
-        co.bytes(b"vgaarb: setting as boot VGA device");
-    });
-    // vga_arbiter_check_bridge_sharing on an empty vga_list.
-    record(|co| {
-        dev_prefix(co, domain, bus, devfn);
-        co.bytes(b"vgaarb: bridge control possible");
-    });
-    record(|co| {
-        dev_prefix(co, domain, bus, devfn);
-        co.bytes(b"vgaarb: VGA device added: decodes=");
-        co.bytes(mb40f_iostate_str(0x0f)); // all four bits, legacy-masked
-        co.bytes(b",owns=");
-        co.bytes(mb40f_iostate_str(owns));
-        co.bytes(b",locks=");
-        co.bytes(mb40f_iostate_str(0));
-    });
 }
 
 /// Emit the golden L251-L254 window (see the header comment).
-fn mb40f_vgaarb_window() {
+fn mb40f_vgaarb_window(zp: usize) {
+    // screen_info field offsets (include/uapi/linux/screen_info.h).
+    const SI_ORIG_VIDEO_ISVGA: usize = 0x0f; // u8 (:23)
+    const SI_LFB_BASE: usize = 0x18; // u32 (:30)
+    const VIDEO_TYPE_VLFB: u8 = 0x23; // (:36)
+    const VIDEO_TYPE_EFI: u8 = 0x70; // (:69)
+
     let root = unsafe { &*core::ptr::addr_of!(MB36F_ROOT) };
     if !root.ready || root.bus_start > 0xff {
         panic_model_vgaarb_window();
     }
     let domain = root.domain;
     let bus = root.bus_start as u8;
-    // pci_get_subsys order = the device list = the bus-0 scan order
-    // (same walk as mb37f_pci_enumeration_window).
-    let mut nvga = 0usize;
-    for slot in 0..32u8 {
-        let base = slot << 3;
-        let mut f = 0usize;
-        loop {
-            let devfn = base + f as u8;
-            let l0 = unsafe { cfg_l(bus, devfn, 0x00) };
-            if l0 & 0xffff == 0x0001 {
-                panic_model_vgaarb_window(); // RRS leg
-            }
-            let present = !matches!(l0, 0xffff_ffff | 0x0000_0000 | 0x0000_ffff | 0xffff_0000);
-            if !present {
-                if f == 0 {
-                    break;
-                }
-            } else {
-                // pdev->class = dword@0x08 >> 8 (24-bit hi<<16|
-                // sub<<8|progif); pci_is_vga tests class >> 8, i.e.
-                // (dword >> 16) here.
-                let class = (unsafe { cfg_l(bus, devfn, 0x08) } >> 16) & 0xffff;
-                if class == 0x0300 || class == 0x0001 {
-                    // pci_is_vga (pci.h:794).
-                    nvga += 1;
-                    if nvga > 1 {
-                        panic_model_vgaarb_window(); // multi-VGA legs
+
+    // vga_is_firmware_default (vgaarb.c:566-573, CONFIG_X86):
+    // `pdev == screen_info_pci_dev(&sysfb_primary_display.screen)`.
+    // A firmware-provided framebuffer in the zeropage makes that
+    // comparison live (which device owns the aperture needs the
+    // sysfb walk) — explicit out-of-model. A text-mode screen_info
+    // (this VM family) ⇒ no firmware default at all.
+    // SAFETY: the zeropage is mapped and readable at zp (M-B.2
+    // invariant; same accessors as mb25_console_announce).
+    let isvga = unsafe { rd8(zp + SI_ORIG_VIDEO_ISVGA) };
+    let lfb_base = unsafe { rd32(zp + SI_LFB_BASE) };
+    if isvga == VIDEO_TYPE_VLFB || isvga == VIDEO_TYPE_EFI || lfb_base != 0 {
+        panic_model_vgaarb_window(); // the firmware-default leg is live
+    }
+
+    let (o, _model, _ktab) = f9_pci_objects();
+    if !o.ready || o.domain as u64 != domain || o.busnr != bus {
+        panic_model_vgaarb_window(); // create_root_bus/scan did not run
+    }
+
+    // vga_arb_device_init (vgaarb.c:1533-1539): the pci_get_subsys
+    // walk over the device list (= dev_order, the bus->devices scan
+    // order) with the pci_is_vga filter; each candidate runs a FULL
+    // vga_arbiter_add_pci_device on the object machine (LIVE
+    // PCI_COMMAND, boot-device legs, bridge sharing).
+    let mut arb = pci::vgaarb::VgaArb::new();
+    let mut cfg = VgaConf1;
+    for k in 0..o.ndev {
+        let d = o.devs[o.dev_order[k]];
+        if !d.used || d.hdr_type != 0 {
+            panic_model_vgaarb_window(); // dev_order census drift
+        }
+        if !pci::vgaarb::pci_is_vga_class(((d.class >> 8) & 0xffff) as u16) {
+            continue;
+        }
+        // Root bus ⇒ empty ancestor chain; no firmware default
+        // (gated above). Duplicate/capacity/OutOfModel results are
+        // the machine's explicit out-of-model detections.
+        if pci::vgaarb::add_pci_device(&mut arb, &mut cfg, domain, bus, d.devfn, &[], false)
+            .is_err()
+        {
+            panic_model_vgaarb_window();
+        }
+    }
+
+    // The vgaarb_info lines (vgaarb.c:14 `dev_info`, so the device
+    // prefix) in the ORDER the machine recorded them.
+    for e in 0..arb.nevts {
+        match arb.events[e] {
+            pci::vgaarb::VgaEvent::SettingBootVga { idx, overriding } => {
+                let dv = arb.list[idx];
+                record(|co| {
+                    dev_prefix(co, dv.domain, dv.bus, dv.devfn);
+                    co.bytes(b"vgaarb: setting as boot VGA device");
+                    if overriding {
+                        co.bytes(b" (overriding previous)"); // :799
                     }
-                    mb40f_vga_add_device(domain, bus, devfn);
-                }
-                let mf = (unsafe { cfg_b(bus, devfn, 0x0e) }) & 0x80 != 0 || f > 0;
-                if f == 0 && !mf {
-                    break;
-                }
+                });
             }
-            f += 1;
-            if f > 7 {
-                break;
+            pci::vgaarb::VgaEvent::BridgeControlPossible { idx } => {
+                let dv = arb.list[idx];
+                record(|co| {
+                    dev_prefix(co, dv.domain, dv.bus, dv.devfn);
+                    co.bytes(b"vgaarb: bridge control possible"); // :683/:726
+                });
+            }
+            pci::vgaarb::VgaEvent::NoBridgeControl { idx } => {
+                let dv = arb.list[idx];
+                record(|co| {
+                    dev_prefix(co, dv.domain, dv.bus, dv.devfn);
+                    co.bytes(b"vgaarb: no bridge control possible"); // :728
+                });
+            }
+            pci::vgaarb::VgaEvent::DeviceAdded { idx } => {
+                let dv = arb.list[idx];
+                record(|co| {
+                    dev_prefix(co, dv.domain, dv.bus, dv.devfn);
+                    co.bytes(b"vgaarb: VGA device added: decodes=");
+                    co.bytes(pci::vgaarb::iostate_to_str(dv.decodes));
+                    co.bytes(b",owns=");
+                    co.bytes(pci::vgaarb::iostate_to_str(dv.owns));
+                    co.bytes(b",locks=");
+                    co.bytes(pci::vgaarb::iostate_to_str(dv.locks));
+                });
             }
         }
     }
     record(|co| {
-        co.bytes(b"vgaarb: loaded");
+        co.bytes(b"vgaarb: loaded"); // :1541 (file pr_fmt "vgaarb: ")
     });
+
+    // ---- Endstate gates: object census + LIVE-fact consistency
+    // (golden witness: ONE legacy boot device at 0000:00:01.0).
+    if arb.count != 1 || arb.decode_count != 1 || arb.nevts != 3 {
+        panic_model_vgaarb_window();
+    }
+    let dflt = match arb.default {
+        Some(d) => d,
+        None => panic_model_vgaarb_window(),
+    };
+    let v = arb.list[dflt];
+    if v.devfn != 0x08 || v.bus != bus || v.domain != domain {
+        panic_model_vgaarb_window(); // golden identity 0000:00:01.0
+    }
+    if !v.registered
+        || v.is_firmware_default
+        || !v.bridge_has_one_vga
+        || v.locks != 0
+        || v.decodes
+            != (pci::vgaarb::VGA_RSRC_LEGACY_IO
+                | pci::vgaarb::VGA_RSRC_LEGACY_MEM
+                | pci::vgaarb::VGA_RSRC_NORMAL_IO
+                | pci::vgaarb::VGA_RSRC_NORMAL_MEM)
+        || v.owns != pci::vgaarb::VGA_RSRC_LEGACY_MASK
+    {
+        panic_model_vgaarb_window();
+    }
+    // The owns derivation re-earned against the LIVE PCI_COMMAND
+    // register (fresh read, not a replay of the machine's state).
+    // SAFETY: conf1 port read on an enumerated device.
+    let cmd = unsafe { cfg_w(v.bus, v.devfn, 0x04) };
+    if cmd & (pci::vgaarb::PCI_COMMAND_IO | pci::vgaarb::PCI_COMMAND_MEMORY)
+        != (pci::vgaarb::PCI_COMMAND_IO | pci::vgaarb::PCI_COMMAND_MEMORY)
+    {
+        panic_model_vgaarb_window();
+    }
 }
 
 // ===========================================================================
@@ -17096,11 +17156,12 @@ fn mb5c_memory_accounting(zp: usize) {
         mb39f_l4_initcall_window(zp);
 
         // --- M-B.40-F: the VGA-arbitration window (golden L251-L254
-        // — the four vgaarb lines; the boot VGA device + owns string
-        // derived from a fresh live conf1 walk + PCI_COMMAND read;
-        // vga_arb_device_init single-device path; design
-        // boot-mid-window-slice.md §21).
-        mb40f_vgaarb_window();
+        // — the four vgaarb lines, rendered from the pci::vgaarb
+        // object machine over the MB.37-F enumerated table (F9_PCI_
+        // OBJECTS) with LIVE conf1 PCI_COMMAND reads; the
+        // vga_arb_device_init chain; design boot-mid-window-slice.md
+        // §21, F.9c-3).
+        mb40f_vgaarb_window(zp);
 
         // --- M-B.41-F: the HPET cluster + the boot clocksource
         // switch (golden L255-L258 — hpet_late_init + clocksource_-

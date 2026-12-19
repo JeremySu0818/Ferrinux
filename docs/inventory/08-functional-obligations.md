@@ -919,17 +919,25 @@ initialization; sequencing does not follow golden line order.
       genuine AML errors + object gates only. Matrix **f9c2 20/20**
       on image 2b020d66…; evidence
       docs/evidence/f9c2-links-20261219/.
-    - **F.9c-3 — vgaarb objects (#18)**: crate half **LANDED**
-      2026-12-19 (`a5ee6d6`: `rust/drivers/pci/src/vgaarb.rs`
-      objects + add-chain + check_bridge_sharing NULL-bridge
-      semantics + boot-device legs with explicit OutOfModel for the
-      ACPI integrated/discrete legs; 8 host cells, clippy 0 both
-      targets). Payload half OPEN: render L251-L254 from the
-      objects over the MB37F enumerated tree (live PCI_COMMAND +
-      class filter) + state gates (default device, decodes/owns/
-      locks, vga_count) and retire the mb40f window (its re-walk +
-      pinned-out multi-VGA posture replaced by the real object
-      machine).
+    - **F.9c-3 — vgaarb objects (#18)**: **LANDED 2026-12-19**
+      (crate half `a5ee6d6` + payload half, this commit):
+      `rust/drivers/pci/src/vgaarb.rs` runs the add-chain LIVE in
+      the payload over the MB.37-F enumerated table (pci_is_vga
+      class filter on dev->class; owns from LIVE conf1 PCI_COMMAND
+      via VgaConf1; the integrated/discrete boot-device legs are
+      explicit OutOfModel, the sysfb firmware-default identity is a
+      zeropage-framebuffer sentinel — text-mode screen_info gated;
+      check_bridge_sharing incl. the root-bus NULL-bridge
+      pointer-equality pass), golden #18 rendered from the event
+      stream and gated (count/decode_count/nevts/default devfn
+      0x08/decodes 0x0f/owns LEGACY_MASK + FRESH PCI_COMMAND
+      re-read); the old mb40f ad-hoc window (bus re-walk + local
+      iostate strings) DELETED. 8 host cells (live q35 shape,
+      non-legacy OOM, bridge-forwarding both ways, second-root-VGA
+      flag marking, duplicate, fw-default supersession, strings,
+      class filter); pci crate 32/32, clippy 0 both targets.
+      Matrix **f9c3 20/20** on image be434b43…; evidence
+      docs/evidence/f9c3-vgaarb-20261219/.
 - **F.10 — ACPI subsystem core** (rust/drivers/acpi): namespace
   objects over the existing acpi-parse crate, tables lifecycle,
   events/SCI, processor; pnpacpi/glue/button lines re-earned.
