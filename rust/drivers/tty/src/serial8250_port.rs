@@ -27,6 +27,8 @@
 //! the "detected caps" `dev_warn` (a caps mismatch is a
 //! fixture-out-of-model condition: explicit error).
 
+use base::model::NONE;
+
 use crate::serial8250_core::{uart_config, Uart8250Port};
 use crate::serial_core::*;
 use crate::TtyErr;
@@ -467,4 +469,430 @@ pub fn serial8250_pm(up: &Uart8250Port, _state: u32) -> Result<(), TtyErr> {
     }
     // CAP_SLEEP hardware (IERX_SLEEP) is a fixture-absent shape.
     Err(TtyErr::IoTypeNotModeled)
+}
+
+// ====================================================================
+// F.11b — the set_termios register program + console setup
+// (design docs/design/f11b-console-lifecycle.md §2.6).
+// ====================================================================
+
+// ---- LCR/LSR/IER/MCR bits (uapi/linux/serial_reg.h) ---------------
+pub const UART_DLL: u8 = 0; // :33 (DLAB-aliased slot)
+pub const UART_DLM: u8 = 1; // :34
+pub const UART_LCR_WLEN5: u8 = 0x00; // :116
+#[allow(dead_code)] // the CS6 leg of compute_lcr
+pub const UART_LCR_WLEN6: u8 = 0x01; // :117
+#[allow(dead_code)] // the CS7 leg of compute_lcr
+pub const UART_LCR_WLEN7: u8 = 0x02; // :118
+pub const UART_LCR_WLEN8: u8 = 0x03; // :119
+pub const UART_LCR_STOP: u8 = 0x04; // :115
+pub const UART_LCR_PARITY: u8 = 0x08; // :114
+pub const UART_LCR_EPAR: u8 = 0x10; // :113
+pub const UART_LCR_SPAR: u8 = 0x20; // :112
+pub const UART_LCR_DLAB: u8 = 0x80; // :110
+pub const UART_LSR_DR: u8 = 0x01; // :147
+pub const UART_LSR_OE: u8 = 0x02; // :146
+pub const UART_LSR_PE: u8 = 0x04; // :145
+pub const UART_LSR_FE: u8 = 0x08; // :144
+pub const UART_LSR_BI: u8 = 0x10; // :143
+pub const UART_MCR_AFE: u8 = 0x20; // :132
+pub const UART_IER_UUE: u8 = 0x40; // :242
+pub const UART_IER_RTOIE: u8 = 0x10; // :244
+pub const UART_EFR_CTS: u8 = 0x80; // :175
+
+// ---- UPF_EXAR_EFR (include/linux/serial_core.h:543). --------------
+pub const UPF_EXAR_EFR: u64 = 1 << 25;
+
+/// `PORT_16750` (uapi/linux/serial.h:58) — NEVER detected on this
+/// fixture (the 16750 probe legs never run, crate module note);
+/// carried for the `set_fcr` type test only.
+const PORT_16750: u32 = 8;
+
+// ---- capabilities/bugs (drivers/tty/serial/8250/8250.h) -----------
+pub const UART_CAP_AFE: u32 = 1 << 11; // :79
+pub const UART_CAP_UUE: u32 = 1 << 12; // :80
+pub const UART_CAP_RTOIE: u32 = 1 << 13; // :81
+pub const UART_CAP_MINI: u32 = 1 << 17; // :85
+pub const UART_BUG_QUOT: u32 = 1 << 0; // :90
+pub const UART_BUG_NOMSR: u32 = 1 << 2; // :92
+/// `UART_NATSEMI` (uapi/linux/serial.h:80 — a uart_config FLAG,
+/// never a port capability on this family: caps 0 at console time).
+pub const UART_NATSEMI: u32 = 0x08;
+/// `UART_DIV_MAX` (uapi/linux/serial_reg.h:168).
+pub const UART_DIV_MAX: u32 = 0xFFFF;
+/// `UART_FCR_TRIGGER_MASK`/`UART_FCR_TRIGGER_1` (8250-regs.h — the
+/// slow-speed trigger program; caps-gated, fixture-inactive).
+const UART_FCR_TRIGGER_MASK: u8 = 0xC0;
+const UART_FCR_TRIGGER_1: u8 = 0x00;
+
+/// `serial8250_compute_lcr` (8250_port.c:2549-2563): WLEN from
+/// `tty_get_char_size`, then CSTOPB/PARENB/**PARODD-absent ⇒
+/// EPAR**/CMSPAR — the EPAR leg fires even WITHOUT PARENB (:2556-
+/// 2557), which is why the console-era LCR is `0x13` (WLEN8|EPAR),
+/// not `0x03` (design §2.6 correction of the §-draft `0x03`).
+pub fn serial8250_compute_lcr(c_cflag: u32) -> u8 {
+    let mut lcr = UART_LCR_WLEN5 + tty_get_char_size(c_cflag) - 5; // :2551
+                                                                   // (UART_LCR_WLEN(csize) is arithmetic-contiguous 0..3,
+                                                                   // serial_reg.h:116-119.)
+    if c_cflag & CSTOPB != 0 {
+        lcr |= UART_LCR_STOP; // :2553
+    }
+    if c_cflag & PARENB != 0 {
+        lcr |= UART_LCR_PARITY; // :2554-2555
+    }
+    if c_cflag & PARODD == 0 {
+        lcr |= UART_LCR_EPAR; // :2556-2557
+    }
+    if c_cflag & CMSPAR != 0 {
+        lcr |= UART_LCR_SPAR; // :2558-2559
+    }
+    lcr
+}
+
+/// `serial8250_get_baud_rate` (8250_port.c:2601-2630): the magic-
+/// multiplier vs plain min/max (`UART_DIV_MAX = 0xFFFF`,
+/// serial_reg.h:168) over `uart_get_baud_rate`.
+pub fn serial8250_get_baud_rate(port: &UartPort, ts: &mut Ktermios, old: Option<&Ktermios>) -> u32 {
+    let tolerance = port.uartclk / 100; // :2606
+    let (min, max) = if port.flags & UPF_MAGIC_MULTIPLIER != 0 {
+        // :2614-2616.
+        (
+            port.uartclk / 16 / UART_DIV_MAX / 2,
+            (port.uartclk + tolerance) / 4,
+        )
+    } else {
+        // :2617-2619: 1843200/16/65535 = 1; (1843200+18432)/16 =
+        // 116352.
+        (
+            port.uartclk / 16 / UART_DIV_MAX,
+            (port.uartclk + tolerance) / 16,
+        )
+    };
+    uart_get_baud_rate(port, ts, old, min, max) // :2627
+}
+
+/// `serial8250_get_divisor` → `serial8250_do_get_divisor`
+/// (8250_port.c:2540-2547 → :2489-2538; `port->get_divisor` NULL —
+/// the isa slots set no override, `frac` stays 0 for the default
+/// path, :2544-2546).
+pub fn serial8250_get_divisor(up: &Uart8250Port, baud: u32) -> (u32, u32) {
+    // :2506-2514 the SMSC magic divisors — UPF_MAGIC_MULTIPLIER is
+    // not in the fixture flags (0x100000C0/0x10000080).
+    let mut quot = if up.port.flags & UPF_MAGIC_MULTIPLIER != 0 && baud >= up.port.uartclk / 6 {
+        0x8001
+    } else if up.port.flags & UPF_MAGIC_MULTIPLIER != 0 && baud >= up.port.uartclk / 12 {
+        0x8002
+    } else {
+        uart_get_divisor(&up.port, baud) // :2515 → serial_core.c:569
+    };
+    if up.bugs & UART_BUG_QUOT != 0 && quot & 0xff == 0 {
+        quot += 1; // :2531-2532 (Oxford 952 rev B)
+    }
+    (quot, 0)
+}
+
+/// `serial8250_set_mini` (8250_port.c:2666-2680): UART_CAP_MINI-
+/// gated (BCM2835 mini-UART); the fixture caps are 0 at console
+/// time ⇒ early return with NO termios mutation.
+pub fn serial8250_set_mini(up: &Uart8250Port, ts: &mut Ktermios) {
+    if up.capabilities & UART_CAP_MINI == 0 {
+        return; // :2670-2671
+    }
+    ts.c_cflag &= !(CSTOPB | PARENB | PARODD | CMSPAR); // :2673
+    let csize = ts.c_cflag & CSIZE; // :2675
+    if csize == CS5 || csize == CS6 {
+        ts.c_cflag &= !CSIZE; // :2676-2678
+        ts.c_cflag |= CS7;
+    }
+}
+
+/// `serial8250_set_trigger_for_slow_speed` (8250_port.c:2682-2701):
+/// UART_CAP_FIFO-gated (:2686-2687) — the console-era isa caps are
+/// 0 ⇒ return; below 2400 baud it would retarget `up->fcr` to
+/// TRIGGER_1 (kept faithful for the armed-cap case).
+pub fn serial8250_set_trigger_for_slow_speed(up: &mut Uart8250Port, ts: &Ktermios, baud: u32) {
+    let _ = ts;
+    if up.capabilities & UART_CAP_FIFO == 0 {
+        return; // :2686-2687
+    }
+    if up.port.fifosize <= 1 {
+        return; // :2688-2689
+    }
+    if baud >= 2400 {
+        return; // :2690-2691
+    }
+    // :2692-2693 `if (up->dma) return;` — the DMA state is not in
+    // the model (never armed on ANY fixture port, module note);
+    // with UART_CAP_FIFO ports a dma arm would be the out-of-model
+    // shape, never reached here (caps 0).
+    up.fcr &= !UART_FCR_TRIGGER_MASK; // :2695-2696
+    up.fcr |= UART_FCR_TRIGGER_1;
+}
+
+/// `serial8250_set_afe` (8250_port.c:2704-2714): UART_CAP_AFE-
+/// gated (:2708-2709); CRTSCTS would set `up->mcr |= MCR_AFE`.
+pub fn serial8250_set_afe(up: &mut Uart8250Port, ts: &Ktermios) {
+    if up.capabilities & UART_CAP_AFE == 0 {
+        return; // :2708-2709
+    }
+    up.mcr &= !UART_MCR_AFE; // :2711
+    if ts.c_cflag & CRTSCTS != 0 {
+        up.mcr |= UART_MCR_AFE; // :2712-2713
+    }
+}
+
+/// `serial8250_set_errors_and_ignores` (8250_port.c:2716-2746):
+/// the status-mask state transition (runtime LSR filtering —
+/// recorded consumer; the CONSOLE-era observable is the VALUES:
+/// c_iflag 0 ⇒ read 0x03 (OE|DR), ignore 0, CREAD set keeps DR).
+pub fn serial8250_set_errors_and_ignores(port: &mut UartPort, ts: &Ktermios) {
+    let mut read_mask = UART_LSR_OE | UART_LSR_DR; // :2723
+    if ts.c_iflag & INPCK != 0 {
+        read_mask |= UART_LSR_FE | UART_LSR_PE; // :2724-2725
+    }
+    if ts.c_iflag & (IGNBRK | BRKINT | PARMRK) != 0 {
+        read_mask |= UART_LSR_BI; // :2726-2727
+    }
+    port.read_status_mask = read_mask;
+    let mut ignore_mask = 0u8; // :2730
+    if ts.c_iflag & IGNPAR != 0 {
+        ignore_mask |= UART_LSR_PE | UART_LSR_FE; // :2731-2732
+    }
+    if ts.c_iflag & IGNBRK != 0 {
+        ignore_mask |= UART_LSR_BI; // :2733-2734
+        if ts.c_iflag & IGNPAR != 0 {
+            ignore_mask |= UART_LSR_OE; // :2739-2740
+        }
+    }
+    if ts.c_cflag & CREAD == 0 {
+        ignore_mask |= UART_LSR_DR; // :2743-2744
+    }
+    port.ignore_status_mask = ignore_mask;
+}
+
+/// `serial8250_set_ier` (8250_port.c:2748-2762): the `up->ier`
+/// shadow update + the LIVE `out(IER, up->ier)`.
+/// `UART_ENABLE_MS` (serial_core.h:1338-1340) is FALSE here
+/// (CLOCAL set, no CRTSCTS, no UPF_HARDPPS_CD) ⇒ the MSI leg stays
+/// clear; CAP_UUE/CAP_RTOIE caps-gated (fixture 0).
+pub fn serial8250_set_ier(up: &mut Uart8250Port, ts: &Ktermios, io: &mut dyn PortIo) {
+    up.ier &= !UART_IER_MSI; // :2752
+    if up.bugs & UART_BUG_NOMSR == 0 && (ts.c_cflag & CRTSCTS != 0 || ts.c_cflag & CLOCAL == 0) {
+        // UART_BUG_NOMSR is BIT(2) (8250.h:92; fixture bugs 0); the
+        // UART_ENABLE_MS disjunction (serial_core.h:1338-1340)
+        // minus UPF_HARDPPS_CD (never set — the set_ldisc PPS leg).
+        up.ier |= UART_IER_MSI; // :2753
+    }
+    if up.capabilities & UART_CAP_UUE != 0 {
+        up.ier |= UART_IER_UUE; // :2754-2755
+    }
+    if up.capabilities & UART_CAP_RTOIE != 0 {
+        up.ier |= UART_IER_RTOIE; // :2756-2757
+    }
+    serial_out(up, io, UART_IER, up.ier); // :2759
+}
+
+/// `serial8250_set_efr` (8250_port.c:2764-2786): UART_CAP_EFR-
+/// gated (:2769-2770) — the fixture returns before ANY register
+/// access (the LCR 0xBF/EFR pair stays fixture-untouched).
+pub fn serial8250_set_efr(up: &mut Uart8250Port, ts: &Ktermios, io: &mut dyn PortIo) {
+    if up.capabilities & UART_CAP_EFR == 0 {
+        return; // :2769-2770
+    }
+    let mut efr_reg = UART_EFR; // :2772
+    let mut efr = 0u8; // :2773
+    if ts.c_cflag & CRTSCTS != 0 {
+        efr |= UART_EFR_CTS; // :2776
+    }
+    if up.port.flags & UPF_EXAR_EFR != 0 {
+        efr_reg = 7; // :2778-2779
+    }
+    serial_out(up, io, UART_LCR, UART_LCR_CONF_MODE_B); // :2781
+    serial_out(up, io, efr_reg, efr); // :2782
+}
+
+/// `serial8250_set_divisor` → `serial8250_do_set_divisor`
+/// (8250_port.c:2593-2599 → :2565-2591; `port->set_divisor` NULL):
+/// NATSEMI (a uart_config flag; fixture caps 0) ⇒ the plain
+/// `out(LCR, up->lcr | DLAB)` (:2586), then `serial_dl_write` ≙
+/// `default_serial_dl_write` (:335-339, armed by
+/// `set_io_from_upio` :434): DLL = lo, DLM = hi.
+pub fn serial8250_set_divisor(up: &mut Uart8250Port, quot: u32, io: &mut dyn PortIo) {
+    if up.capabilities & UART_NATSEMI != 0 {
+        serial_out(up, io, UART_LCR, 0xe0); // :2583-2584
+    } else {
+        serial_out(up, io, UART_LCR, up.lcr | UART_LCR_DLAB); // :2586
+    }
+    serial_out(up, io, UART_DLL, (quot & 0xff) as u8); // :337
+    serial_out(up, io, UART_DLM, ((quot >> 8) & 0xff) as u8); // :338
+}
+
+/// `serial8250_set_fcr` (8250_port.c:2788-2810): PORT_16750-gated
+/// early FCR write (:2792-2794 — type UNKNOWN at console time);
+/// `out(LCR, up->lcr)` clears DLAB (:2799); the Venus two-step is
+/// FCR_ENABLE_FIFO-gated (:2803-2805, up->fcr 0 ⇒ skipped);
+/// `out(FCR, up->fcr)` (:2807).
+pub fn serial8250_set_fcr(up: &mut Uart8250Port, ts: &Ktermios, io: &mut dyn PortIo) {
+    let _ = ts;
+    let is_16750 = up.port.ty == PORT_16750; // :2790
+    if is_16750 {
+        serial_out(up, io, UART_FCR, up.fcr); // :2792-2794
+    }
+    serial_out(up, io, UART_LCR, up.lcr); // :2799
+    if is_16750 {
+        return; // :2801
+    }
+    if up.fcr & UART_FCR_ENABLE_FIFO != 0 {
+        serial_out(up, io, UART_FCR, UART_FCR_ENABLE_FIFO); // :2804-2805
+    }
+    serial_out(up, io, UART_FCR, up.fcr); // :2807
+}
+
+/// `serial8250_set_termios` (8250_port.c:2857-2865):
+/// `port->set_termios` is NULL for the isa/pnp family (only
+/// platform drivers assign it) ⇒ `serial8250_do_set_termios`.
+/// The `uart_console(port)` predicate (serial_core.c,
+/// `port->cons && port->line == port->cons->index`) arrives as
+/// `cons_index` (the bound console's index — the module-header
+/// direct-call deviation).
+#[allow(clippy::too_many_arguments)]
+pub fn serial8250_set_termios(
+    up: &mut Uart8250Port,
+    ts: &Ktermios,
+    old: Option<&Ktermios>,
+    cons_index: i32,
+    io: &mut dyn PortIo,
+) -> Result<(), TtyErr> {
+    serial8250_do_set_termios(up, ts, old, cons_index, io);
+    Ok(())
+}
+
+/// `serial8250_do_set_termios` (8250_port.c:2812-2854) — the FULL
+/// program runs on the UNKNOWN-type isa port (NO type guard in the
+/// body; design §2.6): set_mini, compute_lcr, get_baud_rate,
+/// get_divisor, then under the (modeled-silent, single-writer)
+/// rpm+port locks: `up->lcr`, slow-speed trigger, AFE,
+/// `uart_update_timeout`, errors/ignores, IER, EFR, divisor, FCR,
+/// the console-CRTSCTS RTS leg (:2843-2847) and
+/// `serial8250_set_mctrl(port, port->mctrl)` (:2848).
+/// `port->set_termios`-override and the B0 rewrite (:2851-2852,
+/// termios write-back — the caller owns the struct) are recorded.
+pub fn serial8250_do_set_termios(
+    up: &mut Uart8250Port,
+    ts_in: &Ktermios,
+    old: Option<&Ktermios>,
+    cons_index: i32,
+    io: &mut dyn PortIo,
+) {
+    let mut ts = *ts_in; // :2812 (C mutates the caller's termios)
+    serial8250_set_mini(up, &mut ts); // :2819
+    let lcr = serial8250_compute_lcr(ts.c_cflag); // :2820
+    let baud = serial8250_get_baud_rate(&up.port, &mut ts, old); // :2821
+    let (quot, _frac) = serial8250_get_divisor(up, baud); // :2822
+                                                          // scoped_guard(serial8250_rpm) :2829 — port->dev NONE (isa),
+                                                          // pm runtime recorded; guard(uart_port_lock_irqsave) :2830 —
+                                                          // single writer (module note).
+    up.lcr = lcr; // :2832
+    serial8250_set_trigger_for_slow_speed(up, &ts, baud); // :2833
+    serial8250_set_afe(up, &ts); // :2834
+    uart_update_timeout(&mut up.port, ts.c_cflag, baud); // :2835
+    serial8250_set_errors_and_ignores(&mut up.port, &ts); // :2836
+    serial8250_set_ier(up, &ts, io); // :2837
+    serial8250_set_efr(up, &ts, io); // :2838
+    serial8250_set_divisor(up, quot, io); // :2839
+    serial8250_set_fcr(up, &ts, io); // :2840
+    if up.port.cons && up.port.line as i32 == cons_index && ts.c_cflag & CRTSCTS != 0 {
+        // :2842-2847 (`rs485.flags & SER_RS485_ENABLED` — never).
+        up.port.mctrl |= TIOCM_RTS;
+    }
+    serial8250_set_mctrl(up, up.port.mctrl, io).expect("set_mctrl is infallible for UPIO_PORT"); // :2848
+                                                                                                 // :2851-2852 `tty_termios_baud_rate`/encode write-back onto the
+                                                                                                 // CALLER's termios: the fixture caller (uart_set_options)
+                                                                                                 // re-encodes the same 9600 it passed in — state identity,
+                                                                                                 // recorded.
+    let _ = baud;
+}
+
+/// `serial8250_console_setup` (8250_port.c:3590-3622) + the
+/// `uart_set_options` (serial_core.c:2246-2318) body composed at
+/// the 8250 call site (the `port->ops->set_termios` indirection
+/// resolves statically to `serial8250_set_termios` — module-header
+/// deviation; every leg, value and state transition per the pinned
+/// line numbers, in order):
+/// - `!iobase && !membase ⇒ -ENODEV` (:3599-3600);
+/// - `console_line_ended`/`console_msr_work_allow` (:3602-3603;
+///   the `console_msr_work` irq_work EXECUTION is runtime —
+///   recorded);
+/// - defaults 9600/'n'/8/'n' (:3593-3596) or
+///   `uart_parse_options` (:3606-3607); the `probe` leg (:3608-
+///   3609 `probe_baud`) belongs to the `uart8250=` earlycon-match
+///   path — explicit error (fixture: probe=false, options from the
+///   console= entry).
+/// - uart_set_options legs: the spin-lock-init condition (:2268-
+///   2269; `uart_console_registered_locked` = the pre-insertion
+///   console_list membership, FALSE at first setup — the caller's
+///   snapshot), termios build (:2261-2290), `mctrl |= TIOCM_DTR`
+///   (:2294), set_termios (:2296), the UPSTAT_CTS leg (:2300-
+///   2304), the `co->cflag/ispeed/ospeed` write-back (:2310-2314);
+/// - `uart_set_cons_flow_enabled(port, flow == 'r')` (:3616);
+/// - `port->dev` NONE ⇒ NO pm_runtime leg (:3618-3619).
+pub fn serial8250_console_setup(
+    up: &mut Uart8250Port,
+    co: Option<&mut printk::console::Console>,
+    options: Option<&[u8]>,
+    probe: bool,
+    console_registered_locked: bool,
+    cons_index: i32,
+    io: &mut dyn PortIo,
+) -> i32 {
+    if up.port.iobase == 0 && up.port.mapbase == 0 {
+        return -ENODEV; // :3599-3600 (`port->membase` = mapbase)
+    }
+    up.console_line_ended = true; // :3602
+    up.console_msr_work_allow = true; // :3603
+    let mut baud: u32 = 9600; // :3593-3596
+    let mut parity: u8 = b'n';
+    let mut bits: u8 = 8;
+    let mut flow: u8 = b'n';
+    match options {
+        Some(o) => uart_parse_options(o, &mut baud, &mut parity, &mut bits, &mut flow), // :3606-3607
+        None if probe => {
+            // :3608-3609 `probe_baud(port)` — the uart8250= earlycon
+            // shape; the fixture's probe path can never reach here
+            // (match leg fail-louds first). Out-of-model.
+            return -ENODEV;
+        }
+        None => {}
+    }
+    // uart_set_options (serial_core.c:2246-2318) — leg by leg:
+    if !console_registered_locked && !up.port.console_reinit {
+        up.port.lock_inited = true; // :2268-2269 (POD)
+    }
+    let ts = uart_options_termios(baud, parity, bits, flow); // :2261-2290
+    up.port.mctrl |= TIOCM_DTR; // :2294
+    serial8250_set_termios(up, &ts, None, cons_index, io)
+        .expect("set_termios failure is unexpressed"); // :2296
+    if flow == b'r' && ts.c_cflag & CRTSCTS != 0 {
+        up.port.status |= UPSTAT_CTS_ENABLE; // :2300-2304
+    }
+    if let Some(co) = co {
+        co.cflag = ts.c_cflag; // :2309-2313
+        co.ispeed = ts.c_ispeed;
+        co.ospeed = ts.c_ospeed;
+    }
+    // :2316 `return 0` — and back in console_setup:
+    if flow == b'r' && ts.c_cflag & CRTSCTS != 0 {
+        uart_set_cons_flow_enabled(&mut up.port, true); // :3616
+    } else {
+        uart_set_cons_flow_enabled(&mut up.port, false);
+    }
+    if up.port.dev != NONE {
+        // :3618-3619 `pm_runtime_get_sync(port->dev)` — the isa
+        // slots carry dev NONE at console time (the pnp Did arrives
+        // with the level-6 registration); reaching a bound dev
+        // here is the out-of-model shape, silently faithful-skipped
+        // is WRONG so it is asserted instead (design §6).
+        panic!("B-F11B-PM: console setup on a port with a bound device");
+    }
+    0 // :3621
 }

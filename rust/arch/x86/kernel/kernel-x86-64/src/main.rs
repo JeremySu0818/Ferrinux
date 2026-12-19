@@ -5870,13 +5870,15 @@ fn mb25_console_announce(zp: usize) {
         b"*CGA" // :319
     };
 
-    // The console= preferred console (the enabled line prints ONLY for
-    // it — an unmatched registered console like the vt "tty0" prints
-    // nothing; the golden golden bootargs = "console=ttyS0"). Scan the
-    // cmdline for "console=ttyS<idx>" (the M-B.3 cmdline accessor
-    // pattern). An unparseable/foreign console= target is out of the
-    // model (boundary B-25-2: other console drivers, keep_bootcon, the
-    // SPLIT registration legs).
+    // The console= preferred-console census. C runs the
+    // `__setup("console=")` handler `console_setup` (printk.c:2626)
+    // once per token during parse_args/unknown_bootoption, LONG
+    // before console_init; the payload feeds the REAL console_setup
+    // into the registry here — the recorded timing deviation follows
+    // the f5_blacklist_from_cmdline precedent (no modeled consumer
+    // reads console_cmdline[] before this window's walk). An
+    // unparseable/foreign console= target stays the boundary B-25-2
+    // sentinel (now registry-derived).
     let clp = unsafe {
         rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
     };
@@ -5893,41 +5895,58 @@ fn mb25_console_announce(zp: usize) {
         }
     }
     let cmdline = &clbuf[..clen];
-    // Token-boundary search for "console=ttyS" + the decimal index.
-    const CONS: &[u8] = b"console=ttyS";
-    let mut con_idx: Option<u64> = None;
+    // Token-boundary census: every whitespace-delimited `console=`
+    // token's post-`=` value.
+    const CONS: &[u8] = b"console=";
+    let empty: &[u8] = b"";
+    let mut vals: [&[u8]; 4] = [empty; 4];
+    let mut ntok = 0usize;
     let mut i = 0;
-    while i + CONS.len() <= cmdline.len() {
+    while i < cmdline.len() {
         let at_token_start = i == 0 || cmdline[i - 1] == b' ';
-        if at_token_start && &cmdline[i..i + CONS.len()] == CONS {
+        if at_token_start && cmdline.len() - i >= CONS.len() && &cmdline[i..i + CONS.len()] == CONS
+        {
             let mut j = i + CONS.len();
-            let mut idx = 0u64;
-            let mut nd = 0;
-            while j < cmdline.len() && cmdline[j].is_ascii_digit() {
-                idx = idx * 10 + (cmdline[j] - b'0') as u64;
-                nd += 1;
+            while j < cmdline.len() && cmdline[j] != b' ' {
                 j += 1;
             }
-            if nd > 0 && (j == cmdline.len() || cmdline[j] == b' ') {
-                con_idx = Some(idx);
+            if ntok < vals.len() {
+                vals[ntok] = &cmdline[i + CONS.len()..j];
             }
-            break;
+            ntok += 1;
+            i = j;
+            continue;
         }
         i += 1;
     }
-    // A foreign console= token (console= with a non-ttyS target) is a
-    // model gap — fail loud rather than emit wrong bytes.
-    if con_idx.is_none() {
-        let mut k = 0;
-        while k < cmdline.len() {
-            if (k == 0 || cmdline[k - 1] == b' ')
-                && cmdline.len() - k >= 8
-                && &cmdline[k..k + 8] == b"console="
-            {
-                panic_model_console_desc(mode, cols, ega_bx, lines, isvga, None);
-            }
-            k += 1;
+    // B-F11B-1 census sentinel: the golden family carries EXACTLY
+    // ONE console= token ("console=ttyS0" on all four goldens); 0,
+    // 2+, or an over-capacity burst is a family drift — fail loud,
+    // never re-derive the line.
+    if ntok != 1 {
+        panic_model_console_desc(mode, cols, ega_bx, lines, isvga, None);
+    }
+    // The REAL console_setup decode (printk.c:2626-2690) into the
+    // registry; the Err variants (devname/braille/ttynull/too-long)
+    // are explicit out-of-model detections. The decoded entry must
+    // be the ttyS family WITHOUT options (B-F11B-2: the crate models
+    // the options leg and the tty host cells pin it, but the golden
+    // family pins none — the end-state gates below are
+    // family-pinned, so options drift fails loud HERE with a census
+    // diagnostic instead of a misleading gate code).
+    let con_idx: Option<u64>;
+    {
+        // SAFETY: single boot thread; the registry's note (this is
+        // the first writer).
+        let reg = unsafe { &mut *core::ptr::addr_of_mut!(F11_CONSOLE_REGISTRY) };
+        if printk::console::console_setup(reg, vals[0], true).is_err() {
+            panic_model_console_desc(mode, cols, ega_bx, lines, isvga, None);
         }
+        let e = &reg.cmdline[0];
+        if reg.n_cmdline != 1 || e.name_str() != b"ttyS" || e.options_len != 0 {
+            panic_model_console_desc(mode, cols, ega_bx, lines, isvga, None);
+        }
+        con_idx = Some(e.index as u64);
     }
 
     record(|co| {
@@ -5940,25 +5959,136 @@ fn mb25_console_announce(zp: usize) {
         co.byte(b'x');
         co.dec_width(lines, 0);
     });
-    if let Some(idx) = con_idx {
-        record(|co| {
-            // internal.h:17-21 (nbcon → no "legacy ", not boot) + the
-            // printk.c pr_fmt "printk: " + con->name/index + "enabled".
-            co.bytes(b"printk: console [ttyS");
-            co.dec_width(idx, 0);
-            co.bytes(b"] enabled");
-        });
-        // F.11a state witness: this line's producer IS the console
-        // registry leg (`register_console` success, internal.h
-        // serial8250_console_boot at the console_init era). The
-        // level-6 serial run consumes it as the `uart_console_
-        // registered()` inputs (uart_configure_port's
-        // `port->cons && !console_is_registered(port->cons)` leg —
-        // FALSE on the golden family, the second "console [ttyS0]
-        // enabled" ABSENT) — never a hardcoded true.
-        // SAFETY: single boot thread; this window is the sole writer,
-        // the mb46f era the sole reader (see the static's note).
-        unsafe { core::ptr::addr_of_mut!(F11_TTYS_CONSOLE_LINE).write(idx as i32) };
+    // ---- F.11b: console_init() (printk.c:4412-4438) through the
+    // init crate + the functional end-state gates (design
+    // docs/design/f11b-console-lifecycle.md §2/§5). The L122 line is
+    // NO LONGER printed here: it is produced by the REAL con_printk
+    // site inside register_console during the walk (the f6 cell —
+    // the crate ConsoleEvent::render, byte-pinned by the printk and
+    // tty host cells). The CONFIG_NULL_TTY_DEFAULT_CONSOLE leg
+    // (:4415-4417) is OFF in this config AND console_set_on_cmdline
+    // is set. The n_tty_init leg (:4421) precedes the CON_INITCALL
+    // walk in C; the modeled con_init cell's print (L121, above)
+    // stands at that cell's WALK position, so the silent n_tty leg
+    // runs here immediately before the real walk (recorded ordering
+    // deviation of a silent leg).
+    {
+        // SAFETY: the F11_TTY_CORE note (the ldisc table gains entry
+        // 0; the level-6 era is the next writer).
+        let tty = unsafe { &mut *core::ptr::addr_of_mut!(F11_TTY_CORE) };
+        if drivers_tty::tty_io::n_tty_init(tty).is_err() {
+            // tty_register_ldisc(N_TTY) cannot fail (the num is
+            // statically in range): a failure is a crate divergence.
+            panic_f11b_console_lifecycle(0x1101);
+        }
+    }
+    {
+        // The CON_INITCALL span (the link.ld `.con_initcall` block):
+        // the cell-decode gate pins the EXACT one-cell shape (the
+        // univ8250 console_initcall; the con_init cell is the
+        // recorded modeled leg, F.VT) BEFORE the walk, and the walk
+        // (the init crate's direct-call loop — this walk bypasses
+        // do_one_initcall, :4428-4437) executes it.
+        let section = f5_initcall_span(
+            core::ptr::addr_of!(__con_initcall_start),
+            core::ptr::addr_of!(__con_initcall_end),
+        );
+        if section.len() != 1
+            || section[0] != init::initcall_to_entry(&section[0], f6_univ8250_console_init)
+        {
+            panic_f11b_console_lifecycle(0x1102);
+        }
+        let report = init::do_console_initcalls(section);
+        if report.n != 1 || report.rets[0] != 0 {
+            panic_f11b_console_lifecycle(0x1103);
+        }
+    }
+    {
+        // The end-state gates (functional verification — the ACTUAL
+        // registry/port/ldisc state plus the LIVE port readback; the
+        // host-cell mirror is rust/drivers/tty/tests/
+        // f11b_console_cells.rs; log bytes alone never suffice).
+        // SAFETY: single boot thread; the era statics' notes, all
+        // writes complete (the walk returned).
+        let reg = unsafe { &*core::ptr::addr_of!(F11_CONSOLE_REGISTRY) };
+        if reg.n != 1 || reg.n_cmdline != 1 || reg.preferred_console != 0 {
+            panic_f11b_console_lifecycle(0x1110);
+        }
+        let con = &reg.list[0];
+        if con.name != b"ttyS"
+            || con.index != 0
+            || con.flags
+                != (printk::console::CON_PRINTBUFFER
+                    | printk::console::CON_ANYTIME
+                    | printk::console::CON_NBCON
+                    | printk::console::CON_ENABLED
+                    | printk::console::CON_CONSDEV)
+            || con.cflag != 0xCBD
+            || con.ispeed != 9600
+            || con.ospeed != 9600
+            || con.seq != 0
+            || !reg.console_set_on_cmdline
+            || !reg.have_nbcon_console
+            || reg.have_legacy_console
+            || reg.have_boot_console
+        {
+            panic_f11b_console_lifecycle(0x1111);
+        }
+        let tty = unsafe { &*core::ptr::addr_of!(F11_TTY_CORE) };
+        match tty.ldiscs[drivers_tty::tty_io::N_TTY] {
+            Some(d) if d.num == drivers_tty::tty_io::N_TTY && d.name == b"n_tty" => {}
+            _ => panic_f11b_console_lifecycle(0x1112),
+        }
+        let u8250 = unsafe { &*core::ptr::addr_of!(F11_8250_CORE) };
+        if !u8250.isa_inited || u8250.nr_uarts != 4 {
+            panic_f11b_console_lifecycle(0x1113);
+        }
+        let p0 = &u8250.ports[0];
+        if !p0.port.cons
+            || p0.port.mctrl != drivers_tty::serial_core::TIOCM_DTR
+            || p0.lcr != 0x13
+            || p0.ier != 0
+            || p0.port.read_status_mask != 0x03
+            || p0.port.ignore_status_mask != 0
+            || p0.port.frame_time != 1_041_667
+            || !p0.console_line_ended
+        {
+            panic_f11b_console_lifecycle(0x1114);
+        }
+        // The DFNS seed (8250_platform.c:48-56 serial8250_ports[]).
+        const DFNS: [(u64, u64); 4] = [
+            (0x3F8, 0x100000C0),
+            (0x2F8, 0x100000C0),
+            (0x3E8, 0x100000C0),
+            (0x2E8, 0x10000080),
+        ];
+        for (i, row) in DFNS.iter().enumerate() {
+            let p = &u8250.ports[i].port;
+            if p.iobase != row.0 || p.flags != row.1 {
+                panic_f11b_console_lifecycle(0x1115);
+            }
+            if i != 0 && (p.cons || u8250.ports[i].lcr != 0 || p.mctrl != 0) {
+                panic_f11b_console_lifecycle(0x1116);
+            }
+        }
+        // SAFETY: the LIVE 0x3f8 console port — the program ran
+        // through the F11PortIo pair (the inb_masked/outb safety
+        // notes). IER/LCR/MCR direct; the divisor behind DLAB via
+        // the save → DLAB → read → restore dance (FCR reads alias
+        // IIR — QEMU serial_ioport_read — not a modelable readback).
+        unsafe {
+            if inb_masked(0x3F9) != 0x00 || inb_masked(0x3FB) != 0x13 || inb_masked(0x3FC) != 0x01 {
+                panic_f11b_console_lifecycle(0x1117);
+            }
+            let lcr0 = inb_masked(0x3FB);
+            outb(0x3FB, lcr0 | 0x80); // UART_LCR_DLAB
+            let dll = inb_masked(0x3F8);
+            let dlm = inb_masked(0x3F9);
+            outb(0x3FB, lcr0);
+            if dll != 12 || dlm != 0 {
+                panic_f11b_console_lifecycle(0x1118);
+            }
+        }
     }
 
     // The boot verification pass (silent on success): the fixed-VM
@@ -11464,6 +11594,11 @@ extern "C" {
     static __initcall6_start: init::InitcallEntry;
     static __initcall7_start: init::InitcallEntry;
     static __initcall_end: init::InitcallEntry;
+    // F.11b: the CON_INITCALL span (include/linux/init.h:128
+    // `extern initcall_entry_t __con_initcall_start[],
+    // __con_initcall_end[]`), consumed by the console-init walk.
+    static __con_initcall_start: init::InitcallEntry;
+    static __con_initcall_end: init::InitcallEntry;
 }
 
 // F.9b-2: the level-2 (postcore) cells. The reference table order is
@@ -11558,6 +11693,97 @@ fn f5_pnp_init() -> i32 {
     let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
     let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
     base::bus::bus_register(model, tab, &F11_PNP_BUS)
+}
+
+// ===========================================================================
+// F.11b: the CON_INITCALL cell (the console_init walk,
+// kernel/printk/printk.c:4428-4437). The payload's
+// `.con_initcall.init` holds EXACTLY ONE cell —
+// univ8250_console_init (8250_core.c:535-543, the
+// `console_initcall` :543). The second upstream cell, con_init
+// (vt.c:3915), is the recorded MODELED producer of golden L121 in
+// mb25_console_announce (open functional obligation F.VT,
+// docs/inventory/08); the reference table places the vt cell first
+// (link order), and the modeled print stands at that walk position.
+// ===========================================================================
+core::arch::global_asm!(
+    r#"
+    .section ".con_initcall.init", "a"
+    .balign 4
+    .long f6_univ8250_console_init - .
+    "#
+);
+
+/// The REAL `univ8250_console_init()` (8250_core.c:535-543) as the
+/// payload's CON_INITCALL cell: the crate trio over the payload
+/// statics — the `nr_uarts == 0` gate (:537-538), the DO_ONCE isa
+/// seed (:540 → 8250_platform.c:100-102; this cell is the boot's
+/// FIRST caller and the level-6 `serial8250_init` repeat hits the
+/// latch) and `register_console(&univ8250_console)` (:541) over the
+/// real registry. The golden L122 line renders from the con_printk
+/// site INSIDE register_console (the crate's byte-exact
+/// ConsoleEvent::render — no payload re-derivation). Returns the C 0.
+#[no_mangle]
+fn f6_univ8250_console_init() -> i32 {
+    // SAFETY: single boot thread at the console_init era; the F11
+    // statics' notes — this cell is the FIRST writer of the 8250
+    // core (the seed + the console program run on the LIVE 0x3f8;
+    // the level-6 window is the next writer).
+    let core = unsafe { &mut *core::ptr::addr_of_mut!(F11_8250_CORE) };
+    let reg = unsafe { &mut *core::ptr::addr_of_mut!(F11_CONSOLE_REGISTRY) };
+    let mut io = F11PortIo;
+    drivers_tty::serial8250_core::univ8250_console_init(
+        core,
+        reg,
+        &mut io,
+        &mut f11_render_console_event,
+    )
+}
+
+/// Render a registry `ConsoleEvent` byte-exactly (golden L122): the
+/// bytes come from the crate's `ConsoleEvent::render` through a
+/// fixed stack buffer (the Mb13eBannerBuf pattern), never a
+/// payload-side format re-derivation.
+fn f11_render_console_event(ev: printk::console::ConsoleEvent) {
+    struct F11ConLine {
+        buf: [u8; 64],
+        len: usize,
+    }
+    impl core::fmt::Write for F11ConLine {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let b = s.as_bytes();
+            if self.len + b.len() > self.buf.len() {
+                return Err(core::fmt::Error);
+            }
+            self.buf[self.len..self.len + b.len()].copy_from_slice(b);
+            self.len += b.len();
+            Ok(())
+        }
+    }
+    let mut w = F11ConLine {
+        buf: [0; 64],
+        len: 0,
+    };
+    // The render cannot fail (the fixture event is 31 bytes into a
+    // 64-byte buffer — the tty host cell pins the exact line).
+    ev.render(&mut w)
+        .expect("console event fits the render buffer");
+    record(|co| co.bytes(&w.buf[..w.len]));
+}
+
+/// F.11b boundary sentinel (design docs/design/
+/// f11b-console-lifecycle.md §4 B-F11B-*): a console-init census,
+/// CON_INITCALL table/walk shape, registry end-state, port/ldisc
+/// state, or LIVE-0x3f8 readback divergence from the pinned
+/// golden-family derivation is a model violation (the four goldens
+/// pin every input). The hex code identifies the gate; never emitted
+/// on the golden path.
+fn panic_f11b_console_lifecycle(code: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: f11b console lifecycle gate ");
+        co.hex(code, 4);
+    });
+    halt_forever()
 }
 
 // F.5b: the hpet_late_init cell — emitted BEFORE the
@@ -15825,16 +16051,21 @@ static F11_ISA_SERIAL_DRIVER: base::model::DriverType = base::model::DriverType 
     suppress_bind_attrs: false,
 };
 
-/// The console-registry witness: the LINE of the ttyS boot console
-/// whose registration the console-desc window renders ("printk:
-/// console [ttyS0] enabled", golden L122 — the producer site
-/// writes it). -1 until that window runs; the mb46f serial era
-/// consumes it as the `uart_console_registered()` inputs (design §4
-/// "state produced at the early site", never a hardcoded true).
+/// The console registry: the C `console_cmdline[]`, `console_list`,
+/// `preferred_console`, `console_set_on_cmdline` and
+/// `have_nbcon_console` globals (kernel/printk/printk.c; the printk
+/// crate's `ConsoleRegistry`). F.11b (design
+/// f11b-console-lifecycle.md §3): written at the console-init era by
+/// the mb25 window's `console_setup` census and the
+/// `f6_univ8250_console_init` cell's `register_console`; READ by the
+/// mb46f serial era as the `uart_console_registered()` inputs.
+/// REPLACES the retired F11_TTYS_CONSOLE_LINE announcement witness
+/// (the registry carries the real bound state).
 ///
-/// SAFETY: single boot thread; the console-desc window is the sole
-/// writer, the mb46f window the sole reader.
-static mut F11_TTYS_CONSOLE_LINE: i32 = -1;
+/// SAFETY: single boot thread; the writers (console era) precede the
+/// readers (level-6 era) in boot order.
+static mut F11_CONSOLE_REGISTRY: printk::console::ConsoleRegistry =
+    printk::console::ConsoleRegistry::new();
 
 /// The era's singletons: the tty core driver table (`TTY_MAJOR`
 /// drivers), the 8250 core (`serial8250_ports[]` + nr_uarts +
@@ -16311,20 +16542,36 @@ fn mb46f_level6_device_run(zp: usize) {
     // then the silent isa platform driver.
     {
         // SAFETY: the era statics, disjoint (the statics' notes);
-        // the console witness was written by the console-desc
-        // window (its note).
+        // the console registry was written by the F.11b console-init
+        // era (the mb25 window's census + the f6 cell's
+        // register_console — the registry static's note).
         let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
         let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
-        let cons = unsafe { *core::ptr::addr_of!(F11_TTYS_CONSOLE_LINE) };
-        if cons != 0 {
-            // No ttyS0 console registration witness (or a foreign
-            // console line): the golden family registers
-            // [ttyS0] early (L122) — design §5 sentinel.
+        // F.11b: the console registry IS the witness (replaces the
+        // retired F11_TTYS_CONSOLE_LINE model witness): the ttyS
+        // console REGISTERED + ENABLED with the bound index — the
+        // `uart_console_registered()` inputs (uart_configure_port's
+        // `port->cons && !console_is_registered(port->cons)` leg,
+        // FALSE here ⇒ the second "console [ttyS0] enabled" ABSENT,
+        // golden).
+        let reg = unsafe { &*core::ptr::addr_of!(F11_CONSOLE_REGISTRY) };
+        let con = match printk::console::console_find(reg, b"ttyS") {
+            Some(c) => *c,
+            None => panic_model_level6_device_run(),
+        };
+        if con.index != 0 || !printk::console::console_registered_enabled(reg, b"ttyS") {
+            panic_model_level6_device_run();
+        }
+        // The DO_ONCE isa seed ran at the console era
+        // (8250_core.c:540 first caller, 8250_platform.c:100-102
+        // latch): the level-6 serial8250_init_head repeat (:304)
+        // hits the no-op — the ports are ALREADY seeded here.
+        if !unsafe { (*core::ptr::addr_of!(F11_8250_CORE)).isa_inited } {
             panic_model_level6_device_run();
         }
         let drv = unsafe { &mut *core::ptr::addr_of_mut!(F11_UART_DRV) };
-        drv.cons_line = 0; // the console witness IS line 0 here
-        drv.console_registered = true; // from the witness above
+        drv.cons_line = con.index as u32; // the registry-bound index (0)
+        drv.console_registered = true; // from the enabled gate above
         if drivers_tty::serial8250_core::serial8250_init_head(
             unsafe { &mut *core::ptr::addr_of_mut!(F11_8250_CORE) },
             drv,

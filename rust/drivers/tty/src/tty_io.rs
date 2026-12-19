@@ -101,9 +101,14 @@ impl TtyDriver {
 }
 
 /// The tty-driver registry (this config: one — serial8250; the
-/// PTY/console driver families are recorded OPEN).
+/// PTY/console driver families are recorded OPEN) + the line-
+/// discipline table (`tty_ldiscs[]`, tty_ldisc.c:31).
 pub struct TtyCore {
     pub drv: [TtyDriver; 4],
+    /// `tty_ldiscs[NR_LDISCS]` — registered descriptors (the ops
+    /// BODIES — open/close/read/write/poll — are the recorded
+    /// unmodeled runtime seam, F.11a tty gap).
+    pub ldiscs: [Option<&'static TtyLdiscOps>; NR_LDISCS],
 }
 
 impl Default for TtyCore {
@@ -116,8 +121,54 @@ impl TtyCore {
     pub const fn new() -> Self {
         TtyCore {
             drv: [TtyDriver::blank(); 4],
+            ldiscs: [None; NR_LDISCS],
         }
     }
+}
+
+// ---- line disciplines (drivers/tty/tty_ldisc.c, n_tty.c) ----------
+
+/// `NR_LDISCS` (include/linux/tty_ldisc.h — the `tty_ldiscs[]`
+/// bound, tty_ldisc.c:62).
+pub const NR_LDISCS: usize = 16;
+/// `N_TTY` (include/uapi/linux/tty.h:10) — 0.
+pub const N_TTY: usize = 0;
+/// `-EINVAL` (errno.h).
+const EINVAL: i32 = 22;
+
+/// `struct tty_ldisc_ops` — the descriptor identity (num + name);
+/// the fn-ptrs are recorded unmodeled (module note).
+pub struct TtyLdiscOps {
+    pub num: usize,
+    pub name: &'static [u8],
+}
+
+/// `n_tty_ops` (drivers/tty/n_tty.c:2500-2503): `.num = N_TTY`,
+/// `.name = "n_tty"`.
+pub static N_TTY_OPS: TtyLdiscOps = TtyLdiscOps {
+    num: N_TTY,
+    name: b"n_tty",
+};
+
+/// `tty_register_ldisc` (tty_ldisc.c:58-70): the range gate
+/// (`num < N_TTY || num >= NR_LDISCS ⇒ -EINVAL`, :62-63 — N_TTY is
+/// 0, so the low leg is statically false) and the
+/// `tty_ldiscs[num] = new_ldisc` store (:66).
+pub fn tty_register_ldisc(core: &mut TtyCore, new_ldisc: &'static TtyLdiscOps) -> Result<(), i32> {
+    if new_ldisc.num >= NR_LDISCS {
+        return Err(-EINVAL); // :62-63
+    }
+    core.ldiscs[new_ldisc.num] = Some(new_ldisc); // :66
+    Ok(())
+}
+
+/// `n_tty_init` (n_tty.c:2532-2535): `tty_register_ldisc(
+/// &n_tty_ops)` — C returns void (the register of a statically
+/// in-range num cannot fail); the Result carries the honest leg.
+/// Called by `console_init()` (printk.c:4421) BEFORE the
+/// CON_INITCALL walk.
+pub fn n_tty_init(core: &mut TtyCore) -> Result<(), i32> {
+    tty_register_ldisc(core, &N_TTY_OPS)
 }
 
 /// `tty_class_init` — `class_create("tty")` over the base class

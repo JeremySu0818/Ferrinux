@@ -1,0 +1,22 @@
+warning: replacement meta not found (/tmp/opencode/matrix-f11b1/logs/reg-256.meta); conditions unchecked
+[1] conditions equivalence: SKIPPED (meta not supplied)
+[mode] replacement capture format: protocol (baseline protocol lines)
+[2] command-line echo:
+  PASS cmdline: 'console=ttyS0 panic=-1'
+[3] e820 entry counts:
+  note: protocol mode has no explicit count field; count equality is checked against the golden mem-line count
+  PASS counts: 9 entries on both sides
+[4] e820 entries (start, end-inclusive, type):
+  PASS all 9 entries match (start/end/type)
+[5] e820 gap sequences (e820__print_table semantics):
+  PASS gaps: 5 gap ranges identical
+[6] line protocol (byte-exact subset; M-B.3+):
+  PASS replacement: all protocol lines CRLF-terminated
+  PASS zero-ts contract: golden subset + the first 17 replacement protocol lines all carry '[    0.000000] ' (later lines are the F.6d measured-ts class — check_rcu_window [18])
+  PASS banner: version identity 7.3.9 exact; metadata pattern-checked (by@host/compiler/version-string are per-build fields, normalized by policy)
+  PASS Command line line: byte-exact
+  PASS RAM map header line: byte-exact
+  PASS e820 protocol lines: all 14 byte-exact (format, spacing, type names, order)
+  PASS record order: banner -> Command line -> RAM map header -> BIOS-e820 table on both sides
+
+VERDICT: DIFF-PASS

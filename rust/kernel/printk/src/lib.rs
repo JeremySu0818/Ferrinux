@@ -77,6 +77,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod console;
+
 /// `CONFIG_LOG_BUF_SHIFT` (reference defconfig).
 pub const LOG_BUF_SHIFT: u32 = 18;
 /// `__LOG_BUF_LEN` = the static text data ring size.

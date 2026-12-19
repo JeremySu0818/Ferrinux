@@ -33,45 +33,62 @@ F.9b-2 PCI objects + scan, F.9c-1 ACPI `_OSC` negotiation, F.9c-2
 pci_link objects, F.9c-3 vgaarb; F.10a scan device objects + pnpacpi,
 F.10b fixed power-button pair (input + acpi/button crates), F.10c
 `_CRS`->struct resource conversion + platform attachment + LIVE tree
-claims; F.11a real tty/serial-core + 8250 + pnp-driver chain.
+claims; F.11a real tty/serial-core + 8250 + pnp-driver chain; F.11b
+real console registry + univ8250 console lifecycle (CON_INITCALL walk).
 
-**Active (uncommitted at snapshot time):**
-- F.10c GATE FIX: the tree-endstate `mem_lo` expectation is the e820
-  GAP walk (end of last below-4G System RAM + contiguous reserved
-  tail), not the naive below-4G total; first matrix f10c failed
-  256/512/2048 (evidence preserved in `failed-matrix-20261219/`),
-  fixed image `fa7ac2fb...`, matrix f10c2 `pass=16 fail=4` with ALL 4
-  fails the documented `tsc era pit-fail` flag2048 retry exhaustion
-  (ledger `docs/evidence/f10c-crs-resources-20261219/matrix-f10c2/`);
-  the 20/20 verdict for this image family is carried by f11a1 below.
-- F.11a LANDED: crate `rust/drivers/tty` + pnp
-  driver.c logic + initcall cells (`f5_tty_class_init`, `f5_pnp_init`)
-  + mb42f leg-2 pnp base devices + LIVE mb46f serial chain + full
-  endstate gates + 6 host cells; spot boots 4096/256 zero-panic, all
-  four model comparators rc=0; matrix **f11a1
-  `pass=20 fail=0 (of 20)`** (flag2048/flag4096 took 2/3 attempts in
-  the documented pit-fail class; artifacts + attempts ledger in
-  `docs/evidence/f11a-serial-8250-20261219/matrix-f11a1*`).
-- Current image sha256 `e5086b7c0fb44171291bdb53a72b5d7188f8327fe0b85d9959ce2d05644941d9`
-  (F.10c fix + F.11a); record `docs/evidence/f11a-serial-8250-20261219/build-record-f11a.json`.
-- Commit status: F.10c fix + F.11a + this doc recompression are being
-  committed as this snapshot lands (HEAD moves past 1e8b598).
+**Just landed (2026-12-19 late-evening snapshot):**
+- F.11b LANDED: the golden L122 "printk: console [ttyS0] enabled"
+  line is re-earned from the REAL producer — new
+  `rust/kernel/printk/src/console.rs` (console_setup/
+  __add_preferred_console/register_console + the Enabled event,
+  13 host cells), init-crate `do_console_initcalls` (the
+  CON_INITCALL direct walk), the tty crate's univ8250 console trio
+  + isa DO_ONCE latch + uart_set_options + the full termios program
+  + ldisc/n_tty_init (8 f11b host cells incl. the EXACT 7-write
+  register ledger and cflag 0xCBD / LCR 0x13 / divisor 12 —
+  design-draft corrections), the payload `.con_initcall` link.ld
+  mirror + ONE cell `f6_univ8250_console_init` + console= census ->
+  real console_setup -> walk -> event render + registry/port/ldisc/
+  LIVE-0x3f8 endstate gates (panic codes 0x1101..0x1118), the mb46f
+  witness re-anchored to the registry, and the F11_TTYS_CONSOLE_LINE
+  model witness RETIRED. Golden L121 (con_init) STAYS the M-B.25
+  model at the con_init cell's walk position — recorded OPEN as
+  **F.VT** (inventory 08). Spot boots 4096/256 + all four
+  comparators green; matrix **f11b1 `pass=20 fail=0 (of 20)`**
+  (one pit-class retry flag256; evidence
+  `docs/evidence/f11b-console-lifecycle-20261219/`).
+- Current image sha256 `cde08391c66807a1856dba7094055af7efc4f078d784356c7bc30bdf7dba75e1`
+  (F.11b); record `docs/evidence/f11b-console-lifecycle-20261219/build-record-f11b.json`.
+- Earlier same day: F.10c gate fix (e820 GAP-walk `mem_lo`) + F.11a
+  (matrix f11a1 20/20) at image `e5086b7c...` — COMMITTED (51e2baa,
+  ce92ee5 incl. the prior recompression).
+- F.11b + the F.VT obligation record are COMMITTED this turn; HEAD
+  clean. Next: begin the dependency-ready unit below.
 
 **Next dependency-ready tasks (inventory 08):**
-1. F.11b - univ8250_console driver lifecycle (re-earn the early
-   "console [ttyS0] enabled" line from the real console-registration
-   chain) + the i8042 serio keyboard/mouse pair (golden L342/L348).
+1. **F.11c — i8042/serio pair** (golden defconfig L338-340 + L342 +
+   L348): i8042-acpipnpio pnp-kbd/aux drivers (probe legs
+   :1510-1556/:1541-1556, id tables, dev-link print :1672),
+   i8042_controller_check + i8042_probe (controller init, setup_aux/
+   setup_kbd port probes over the LIVE QEMU 8042), the
+   `serio: %s at %#lx,%#lx irq %d` print (i8042.c:1414), serio bus +
+   port registration (serio%lu naming :479), atkbd probe/connect
+   (L342 "AT Translated Set 2 keyboard" via the input core
+   registration print) and psmouse (L348 "ImExPS/2 Generic Explorer
+   Mouse" — QEMU F2-ID 3 ⇒ ExplorerPS/2). Design doc first.
 2. F.10 remainder - SCI/PM1 event RUNTIME (acpi_ev_* dispatch, GPEs,
    the PM1 enable-register write), tables lifecycle, processor, acpi
    glue (acpi_bus_type/LNXSYSTM:00).
 3. The nvram/drm announcement lines in the mb46f window.
 4. F.12 block + net cores (hash-table windows re-earned from REAL
    table allocations; gendisk/socket objects).
+5. F.VT (VT layer + vgacon — re-earn golden L121; scheduled after
+   the F.11 family per dependency order).
 
 **Standing gates / recorded debt:** payload clippy EXACTLY the 8
 baseline sites (main.rs 103, 2285, 3003, 3004, 3785, 3871, 3978,
 4359); touched crates clippy 0 (lib + `--all-targets`) + fmt clean;
-workspace `cargo test` green (910 results at the F.11a snapshot);
+workspace `cargo test` green (937 results at the F.11b snapshot);
 payload-touching changes pass the 20-boot matrix via
 `tools/tests/run_matrix.sh` (launch in BACKGROUND without a foreground
 timeout); NEVER rebuild `dist/*.bin` while a matrix runs; documented
@@ -3502,6 +3519,62 @@ of size/config, hand-derivation-pinnable):
   ×8 matrix ran and passed. The comparison method (gzip-mtime noise)
   required decompressing/byte-reading the init_size field, not raw
   image hashes.
+
+### 2026-12-19 — F.11b LANDED: the console registry + univ8250 console lifecycle (matrix f11b1 20/20)
+
+- Scope: golden L122 `printk: console [ttyS0] enabled` re-earned
+  from its REAL producer chain (printk.c:4219 con_printk inside
+  register_console during the CON_INITCALL walk at
+  :4428-4437). New printk-crate console.rs (console_setup :2626 /
+  __add_preferred_console :2561 / set_user_specified :2547 /
+  register_console :4066-4232 with the try_enable + CONSDEV head
+  rules + the internal.h:17-21 Enabled-event renderer /
+  console_is_registered :4247); init-crate do_console_initcalls
+  (the ONE initcall-like walk that BYPASSES do_one_initcall —
+  direct calls, no blacklist/imbalance legs, reproduced faithfully);
+  tty-crate univ8250 console object + match (:484-517, the
+  uart8250-earlycon leg fail-loud) + setup (:423-452 incl.
+  uart_port_set_cons and the failure unbind) + init (:535-543 with
+  the isa-seed DO_ONCE latch 8250_platform.c:100-102),
+  uart_set_options (serial_core.c:2248) + the full console termios
+  program (compute_lcr :2552-2630, get_baud_rate, DIV_ROUND_CLOSEST
+  divisor, uart_update_timeout, set_ier/divisor/fcr/mctrl in
+  do_set_termios order), the tty_ldiscs table + n_tty_init
+  (n_tty.c:2532 / tty_ldisc.c:58-70); payload link.ld CON_INITCALL
+  mirror (vmlinux.lds.h:965-966/:1179-1180) + the ONE
+  `.con_initcall.init` cell; the mb25 console window now runs
+  census -> real console_setup -> n_tty_init -> modeled-con_init
+  L121 print (F.VT open) -> the real walk -> event render ->
+  endstate gates (registry 1/console + 0xCBD flags, ldisc0, DFNS
+  seed + cons binding, isa_inited, LIVE 0x3f8 IER/LCR/MCR + the
+  DLL/DLM DLAB save-restore readback); mb46f re-anchored onto
+  console_find/console_registered_enabled + the isa_inited-already-
+  true gate; F11_TTYS_CONSOLE_LINE witness RETIRED (its F.11a-era
+  contract migrated to the real registry, no comparator weakened).
+- Baseline-contract discoveries: (1) serial8250_compute_lcr's EPAR
+  leg (:2559-2560) is TOP-LEVEL — EPAR sets without PARENB, so the
+  console LCR is 0x13, not the draft's 0x03; (2) the console cflag
+  0xCBD comes with the IBSHIFT encode leg SKIPPED
+  (`ofound == i && !ibinput`, tty_baudrate.c:180-182); (3) the
+  console-era setup is WRITE-ONLY (host cell asserts zero reads),
+  and the DO_ONCE latch means the level-6 serial8250_init isa call
+  is a real no-op — mirroring C's ordering (console_init :1140 <
+  do_initcalls :1477 — the payload's window ordering matches).
+- Debug lesson reinforced: a REG boot's serial log is only the
+  protocol subset (26 lines) — the golden windows render under the
+  `ferrinux.meminfo` flag boot; spot-checking L121/L122 requires
+  the flag boot (the first "truncation" scare was a misread of the
+  reg-vs-flag capture design, confirmed against the f11a1-era logs
+  by byte-diff).
+- Gates: 21 new host cells (13 console_cells + 8 f11b_console_cells)
+  all green; workspace 151 blocks/937 tests 0 fail; touched crates
+  clippy 0 (printk fmt-diff delta zero in the new files; the 33
+  pre-existing printk fmt diffs stay recorded debt outside them);
+  payload clippy EXACTLY the 8 baseline sites; link.ld + main.rs
+  fmt-clean hunks; image `cde08391…`; matrix f11b1 20/20 (1 pit-
+  class retry). Evidence: docs/evidence/f11b-console-lifecycle-20261219/.
+- Resumed the functional mission same-turn: F.11c (i8042/serio,
+  golden L338-340/342/348) design analysis is next.
 
 ## Blockers / risks
 

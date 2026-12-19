@@ -53,7 +53,7 @@ fn store(rb: &mut PrintkRingbuffer<'_>, msg: &str) -> Option<u64> {
     vprintk_store(
         rb,
         0,
-        KERN_INFO as u8,
+        KERN_INFO,
         0,
         0,
         msg.as_bytes(),
@@ -538,7 +538,7 @@ fn upstream_prbtest_data_integrity_single_threaded() {
         last_read_seq = Some(s);
         assert!(len >= 6, "sane size: {len}");
         let size = u32::from_le_bytes(t[..4].try_into().unwrap()) as usize;
-        assert!(size >= 2 && size <= MAX_TEXT, "record size {size}");
+        assert!((2..=MAX_TEXT).contains(&size), "record size {size}");
         assert!(4 + size <= len, "size within text_len");
         assert_eq!(t[4 + size - 1], b'\0', "NUL terminator");
         assert!(

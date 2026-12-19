@@ -90,6 +90,12 @@ pub enum TtyErr {
     /// (8250_port.c:1226-1229 `dev_warn "detected caps"`): a
     /// fixture-out-of-model detection print.
     DetectedCapsMismatch,
+    /// A `console=uart[8250],…` earlycon-replacement entry reached
+    /// `univ8250_console_match` (8250_core.c:496-513): the
+    /// bootconsole family is fixture-absent (design
+    /// f11b-console-lifecycle.md §1/§4) — fail loud rather than
+    /// skip the earlycon port-scan/setup leg.
+    EarlyconMatchNotModeled,
     /// model misuse guard (double registration, dead index...).
     Misuse,
 }

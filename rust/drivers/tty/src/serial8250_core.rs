@@ -20,7 +20,7 @@
 use base::model::{DeviceModel, Did, NONE};
 use kobject::KobjectTable;
 
-use crate::serial8250_port::PortIo;
+use crate::serial8250_port::{serial8250_console_setup, PortIo};
 use crate::serial_core::*;
 use crate::tty_io::TtyCore;
 use crate::TtyErr;
@@ -132,7 +132,7 @@ pub fn uart_type_name(ty: u32) -> &'static [u8] {
 
 /// `struct uart_8250_port` — the driver-local fields
 /// (include/linux/serial_8250.h; `port` is the embedded core one).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Uart8250Port {
     pub port: UartPort,
     /// `up->capabilities` (the `uart_config[...].flags` assign,
@@ -147,6 +147,15 @@ pub struct Uart8250Port {
     pub fcr: u8,
     /// `up->lcr` (set_termios era — state placeholder).
     pub lcr: u8,
+    /// `up->ier` — the software IER shadow (`serial8250_set_ier`,
+    /// 8250_port.c:2706-2722; 0 through the startup era).
+    pub ier: u8,
+    /// `up->console_line_ended` (8250.h; set by
+    /// `serial8250_console_setup`, 8250_port.c:3602).
+    pub console_line_ended: bool,
+    /// `up->console_msr_work_allow` (same setter :3603; the
+    /// `console_msr_work` irq_work EXECUTION is runtime — recorded).
+    pub console_msr_work_allow: bool,
     /// `up->tx_loadsz` (autoconfig §1204).
     pub tx_loadsz: u32,
     /// `up->probe` (`UART_PROBE_RSA`; the `probe_rsa[]` table is
@@ -171,6 +180,9 @@ impl Uart8250Port {
             mcr: 0,
             fcr: 0,
             lcr: 0,
+            ier: 0,
+            console_line_ended: false,
+            console_msr_work_allow: false,
             tx_loadsz: 0,
             probe: 0,
             hub6: 0,
@@ -230,7 +242,11 @@ const DFNS_UARTCLK: u32 = 1_843_200;
 /// `serial8250_setup_port` (8250_core.c:343-366): `line = port_id =
 /// index`, the ops assignment (the univ8250 chain — direct-call
 /// deviation) and `serial8250_set_defaults` (8250_port.c:3225: the
-/// fn-table defaults — identity in this model).
+/// fn-table defaults — identity in this model). The
+/// `serial8250_init_port` leg (:3211-3222) contributes the POD
+/// `lock_inited` (spin_lock_init :3215); `cur_iotype = UPIO_UNKNOWN`
+/// (:3221) is immediately re-set by `set_io_from_upio` (:3240 → the
+/// `iotype` mirror).
 pub fn serial8250_setup_port(core: &mut U8250Core, index: usize) -> Result<(), TtyErr> {
     if index >= UART_NR {
         // `if (index >= UART_NR) return NULL` (:347).
@@ -240,6 +256,7 @@ pub fn serial8250_setup_port(core: &mut U8250Core, index: usize) -> Result<(), T
     up.live = true;
     up.port.line = index as u32;
     up.port.port_id = index as u32;
+    up.port.lock_inited = true; // serial8250_init_port :3215
     up.cur_iotype = up.port.iotype;
     Ok(())
 }
@@ -533,4 +550,151 @@ pub fn serial8250_init_tail(
         io,
         ev,
     )
+}
+
+// ====================================================================
+// F.11b — the univ8250 console object + CON_INITCALL leg
+// (8250_core.c:519-543; design docs/design/f11b-console-lifecycle.md
+// §2.6). The registry lives in the printk crate (`register_console`
+// is kernel/printk's function); this trio supplies the console
+// VALUE and the `.setup`/`.match` legs the registry's `RegHooks`
+// dispatch (the fn-ptr reduction, console.rs module note).
+// ====================================================================
+
+/// `struct univ8250_console` (8250_core.c:519-533): name "ttyS",
+/// index -1, flags `CON_PRINTBUFFER | CON_ANYTIME | CON_NBCON`
+/// (console.h:185-195); the write/device_lock fn-ptrs are the
+/// recorded-unmodeled output seam (design §6), `setup`/`exit`/
+/// `match` presence is carried on the Console flags.
+pub fn univ8250_console() -> printk::console::Console {
+    printk::console::Console::new(
+        b"ttyS",
+        -1,
+        printk::console::CON_PRINTBUFFER
+            | printk::console::CON_ANYTIME
+            | printk::console::CON_NBCON,
+    )
+}
+
+/// `univ8250_console_match` (8250_core.c:484-517): the ONLY match
+/// shape is the `console=uart[8250],...` earlycon replacement
+/// (`strncmp(name, "uart", 4) != 0 ⇒ -ENODEV`, :491-494) — the
+/// fixture family carries exactly `console=ttyS0`, so this returns
+/// `NotMatched` (⇒ the registry's default matching, :3924-3931).
+/// A `uart…` name would arm the earlycon port-scan/setup leg
+/// (:496-513, `uart_parse_earlycon` + probe_baud console setup) —
+/// the bootconsole family is fixture-absent (design §1: the golden
+/// contains NO bootconsole line): explicit out-of-model.
+pub fn univ8250_console_match(
+    entry: &printk::console::ConsoleCmdline,
+) -> Result<printk::console::MatchOutcome, TtyErr> {
+    if entry.name_len < 4 || &entry.name[..4] != b"uart" {
+        return Ok(printk::console::MatchOutcome::NotMatched); // :491-494
+    }
+    Err(TtyErr::EarlyconMatchNotModeled) // :496-513
+}
+
+/// `univ8250_console_setup` (8250_core.c:423-452): the index clamp
+/// (:434-435 — the payload's registry only ever binds 0 ≤ idx <
+/// UART_NR here, the clamp is defensive-faithful), the extra-port
+/// init loop (:441-446 — EMPTY for the fixture: nr_uarts 4 >
+/// index 0), the `uart_port_set_cons` CONSOLE BIND (:448-449 — the
+/// binding F.11a consumed as a witness becomes REAL state),
+/// `serial8250_console_setup(port, options, probe = FALSE)`
+/// (:451) and the failure UNBIND (:452-453).
+/// `console_registered_locked` is the pre-insertion console_list
+/// membership snapshot (the C `console_is_registered_locked` read
+/// inside `uart_set_options`'s lock-init condition,
+/// serial_core.c:2268).
+pub fn univ8250_console_setup(
+    core: &mut U8250Core,
+    co: &mut printk::console::Console,
+    options: Option<&[u8]>,
+    console_registered_locked: bool,
+    io: &mut dyn PortIo,
+) -> i32 {
+    if co.index < 0 || co.index as usize >= UART_NR {
+        co.index = 0; // :434-435
+    }
+    if co.index as usize >= core.nr_uarts as usize {
+        // :441-446 the extra-port leg (`serial8250_setup_port(i)`
+        // + `nr_uarts++`): the fixture (index 0 < nr_uarts 4)
+        // never reaches it — B-F11B-4 (design §4): implementing
+        // the loop body would be honest, but the isa DFNS seed is
+        // exactly 4 rows; index ≥ 4 has no DFNS template —
+        // fail-loud, never a fake port.
+        panic!("B-F11B-4: console index past the isa DFNS seed");
+    }
+    let idx = co.index as usize;
+    let cons_index = co.index; // snapshot (co is moved into the call)
+    uart_port_set_cons(&mut core.ports[idx].port, true); // :449
+    let retval = serial8250_console_setup(
+        &mut core.ports[idx],
+        Some(co),
+        options,
+        false, // :451 `probe = false`
+        console_registered_locked,
+        cons_index,
+        io,
+    );
+    if retval != 0 {
+        uart_port_set_cons(&mut core.ports[idx].port, false); // :452-453
+    }
+    retval
+}
+
+/// `univ8250_console_init` (8250_core.c:535-543, the
+/// `console_initcall` cell body): the `nr_uarts == 0 ⇒ -ENODEV`
+/// gate (:537-538), the DO_ONCE `serial8250_isa_init_ports()`
+/// (:540 — the FIRST caller in the boot, 8250_platform.c:100-103)
+/// and `register_console(&univ8250_console)` (:541) over the
+/// payload's registry with the fn-ptr legs dispatched to the
+/// functions above. `ret` is the C return the initcall engine
+/// carries (0 on success; register_console itself is void — a
+/// silent non-registration is modeled by the Err below: on the
+/// golden family the enable ALWAYS succeeds).
+pub fn univ8250_console_init(
+    core: &mut U8250Core,
+    reg: &mut printk::console::ConsoleRegistry,
+    io: &mut dyn PortIo,
+    ev: &mut dyn FnMut(printk::console::ConsoleEvent),
+) -> i32 {
+    use printk::console as pc;
+    if core.nr_uarts == 0 {
+        return -ENODEV; // :537-538 (nr_uarts module param — 4)
+    }
+    // :540 DO_ONCE — the isa seed (this cell is the FIRST caller;
+    // the level-6 `serial8250_init` repeat is the latch no-op).
+    serial8250_isa_init_ports(core).expect("isa seed fits UART_NR after the clamp");
+    // :541 register_console(&univ8250_console).
+    let newcon = univ8250_console();
+    let mut con_match = |_c: &pc::Console, e: &pc::ConsoleCmdline| -> pc::MatchOutcome {
+        match univ8250_console_match(e) {
+            Ok(o) => o,
+            Err(TtyErr::EarlyconMatchNotModeled) => {
+                panic!("B-F11B-1: uart8250 earlycon console= shape")
+            }
+            Err(_) => panic!("console match leg failed"),
+        }
+    };
+    let mut setup = |co: &mut pc::Console, o: Option<&[u8]>| -> i32 {
+        // :3924-3931 default matching already bound co->index;
+        // uart_set_options's membership read is the PRE-INSERTION
+        // list state — on this family the walk registers the ONLY
+        // console, so it is FALSE (the payload gate).
+        univ8250_console_setup(core, co, o, false, io)
+    };
+    let mut hooks = pc::RegHooks {
+        con_match: &mut con_match,
+        setup: &mut setup,
+    };
+    match pc::register_console(reg, newcon, &mut hooks, ev) {
+        // C's register_console swallows the "not preferred" outcome
+        // silently; on this family the ttyS0 enable ALWAYS succeeds
+        // (golden L122) — a failure here is a diverged chain, and
+        // an unregistered console would silently diverge the whole
+        // output contract: fail loud, never fake.
+        Ok(()) => 0,
+        Err(e) => panic!("B-F11B-3: register_console rejected: {e:?}"),
+    }
 }

@@ -16,3 +16,4 @@ pnp = { path = "../pnp" }
 acpi-parse = { path = "../acpi/acpi-parse" }
 kobject = { path = "../../lib/kobject" }
 resource = { path = "../../kernel/resource" }
+printk = { path = "../../kernel/printk" }

@@ -206,7 +206,7 @@ impl UartDriver {
 
 /// `struct uart_port` — the core-level fields (the 8250 container
 /// `Uart8250Port` adds the driver-local ones).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct UartPort {
     pub line: u32,
     pub port_id: u32,
@@ -218,6 +218,10 @@ pub struct UartPort {
     pub iotype: u32,
     pub regshift: u32,
     pub uartclk: u32,
+    /// `port->custom_divisor` (serial_core.h:580) — the
+    /// UPF_SPD_CUST legacy divisor (0 on this family; read only by
+    /// `uart_get_divisor`'s cust leg).
+    pub custom_divisor: u32,
     pub irq: u32,
     pub irqflags: u32,
     pub flags: u64,
@@ -240,6 +244,23 @@ pub struct UartPort {
     pub cons: bool,
     /// `port->cons_flow` (serial_core.h:575).
     pub cons_flow: bool,
+    /// `port->read_status_mask` (serial_core.h; set by
+    /// `serial8250_set_errors_and_ignores`, 8250_port.c:2681-2704).
+    pub read_status_mask: u8,
+    /// `port->ignore_status_mask` (same setter).
+    pub ignore_status_mask: u8,
+    /// `port->frame_time` — frame timing in ns
+    /// (`uart_update_timeout`, serial_core.c:448-456).
+    pub frame_time: u32,
+    /// `port->status` (`upstat_t`; the `UPSTAT_CTS_ENABLE` leg of
+    /// `uart_set_options` :2300-2304).
+    pub status: u32,
+    /// `port->console_reinit` (serial_core.h:595) — FALSE for the
+    /// isa/pnp family (only console_reinit drivers set it).
+    pub console_reinit: bool,
+    /// POD model of the `uart_port_spin_lock_init`/
+    /// `spin_lock_init` state (lock semantics recorded unmodeled).
+    pub lock_inited: bool,
     /// The serial_base ctrl/port DEVICE state flags (deviation: the
     /// sysfs objects themselves are recorded unmodeled, §6).
     pub ctrl_dev: bool,
@@ -263,6 +284,7 @@ impl UartPort {
             iotype: UPIO_PORT,
             regshift: 0,
             uartclk: 0,
+            custom_divisor: 0,
             irq: 0,
             irqflags: 0,
             flags: 0,
@@ -275,6 +297,12 @@ impl UartPort {
             mctrl: 0,
             cons: false,
             cons_flow: false,
+            read_status_mask: 0,
+            ignore_status_mask: 0,
+            frame_time: 0,
+            status: 0,
+            console_reinit: false,
+            lock_inited: false,
             ctrl_dev: false,
             port_dev: false,
             tty_dev: NONE,
@@ -619,4 +647,331 @@ fn uart_configure_port(
         }
     }
     Ok(())
+}
+
+// ====================================================================
+// F.11b — the console-setup termios machinery
+// (design docs/design/f11b-console-lifecycle.md §2.6).
+// ====================================================================
+
+// ---- termios cflag values (uapi/asm-generic/termbits.h:95-108,
+// ---- termbits-common.h:9-13,49-53) ---------------------------------
+pub const CBAUD: u32 = 0x0000100f; // termbits.h:95
+#[allow(dead_code)] // the CS5 case of tty_get_char_size
+pub const CS5: u32 = 0x00000000; // :97
+#[allow(dead_code)] // the CS6 case of tty_get_char_size
+pub const CS6: u32 = 0x00000010; // :98
+pub const CS7: u32 = 0x00000020; // :99
+pub const CS8: u32 = 0x00000030; // :100
+pub const CSIZE: u32 = 0x00000030; // :96
+pub const CSTOPB: u32 = 0x00000040; // :101
+pub const CREAD: u32 = 0x00000080; // :102
+pub const PARENB: u32 = 0x00000100; // :103
+pub const PARODD: u32 = 0x00000200; // :104
+pub const HUPCL: u32 = 0x00000400; // :105
+pub const CLOCAL: u32 = 0x00000800; // :106
+pub const CBAUDEX: u32 = 0x00001000; // :107
+pub const BOTHER: u32 = 0x00001000; // :108
+#[allow(dead_code)] // the ADDRB leg of tty_get_frame_size (never set)
+pub const ADDRB: u32 = 0x20000000; // termbits-common.h:49
+pub const CMSPAR: u32 = 0x40000000; // :50
+pub const CRTSCTS: u32 = 0x80000000; // :51
+const IBSHIFT: u32 = 16; // :53
+pub const IGNBRK: u32 = 0x001; // :9
+pub const BRKINT: u32 = 0x002; // :10
+pub const IGNPAR: u32 = 0x004; // :11
+pub const PARMRK: u32 = 0x008; // :12
+pub const INPCK: u32 = 0x010; // :13
+
+// ---- UPF_SPD_* (include/linux/serial_core.h:520-528; ASYNC_SPD_*
+// ---- uapi/linux/serial.h) — the uart_get_baud_rate kludge table,
+// ---- the uart_get_divisor cust leg. Fixture ports carry NONE
+// (isa/pnp flags 0x100000C0/0x10000080/0x0|AUTOCONF). -------------
+const UPF_SPD_HI: u64 = 4; // serial_core.h:520
+const UPF_SPD_VHI: u64 = 5; // :521
+const UPF_SPD_CUST: u64 = 0x0030; // :522
+const UPF_SPD_WARP: u64 = 0x1010; // :523
+const UPF_SPD_MASK: u64 = 0x1030; // :524
+const UPF_SPD_SHI: u64 = 12; // :528
+
+/// `UPSTAT_CTS_ENABLE` (serial_core.h:567).
+pub const UPSTAT_CTS_ENABLE: u32 = 1 << 0;
+
+/// `-ENODEV` (errno.h) — the console-setup reject legs.
+pub const ENODEV: i32 = 19;
+
+/// `struct ktermios` — the fields the setup-era call graph
+/// reads/writes (c_oflag/c_lflag/cc[] untouched here).
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Ktermios {
+    pub c_iflag: u32,
+    pub c_cflag: u32,
+    pub c_ispeed: u32,
+    pub c_ospeed: u32,
+}
+
+/// `baud_table[]` (drivers/tty/tty_baudrate.c:20-30, the non-sparc
+/// branch :26-29).
+const BAUD_TABLE: [u32; 31] = [
+    0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400, 4800, 9600, 19200, 38400, 57600,
+    115200, 230400, 460800, 500000, 576000, 921600, 1000000, 1152000, 1500000, 2000000, 2500000,
+    3000000, 3500000, 4000000,
+];
+
+/// `baud_bits[]` (tty_baudrate.c:32-42; the B-code values from
+/// termbits.h:109-124/termbits-common.h:31-46).
+const BAUD_BITS: [u32; 31] = [
+    0x0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x1001, 0x1002, 0x1003, 0x1004, 0x1005,
+    0x1006, 0x1007, 0x1008, 0x1009, 0x100a, 0x100b, 0x100c, 0x100d, 0x100e, 0x100f,
+];
+
+/// `tty_termios_baud_rate` (tty_baudrate.c:58-73).
+pub fn tty_termios_baud_rate(ts: &Ktermios) -> u32 {
+    let mut cbaud = ts.c_cflag & CBAUD;
+    if cbaud == BOTHER {
+        return ts.c_ospeed; // :65-66
+    }
+    if cbaud & CBAUDEX != 0 {
+        cbaud &= !CBAUDEX;
+        cbaud += 15; // :68-71
+    }
+    if (cbaud as usize) < BAUD_TABLE.len() {
+        BAUD_TABLE[cbaud as usize]
+    } else {
+        0 // :72 `cbaud >= n_baud_table ? 0`
+    }
+}
+
+/// `tty_termios_encode_baud_rate` (tty_baudrate.c:129-197) — the
+/// full double-sided window walk, pinned by the host cell for the
+/// (9600, 9600) input ⇒ `c_cflag |= B9600` with the IBSHIFT leg
+/// SKIPPED (`ofound == i && !ibinput`, :180-182).
+pub fn tty_termios_encode_baud_rate(ts: &mut Ktermios, ibaud: u32, obaud: u32) {
+    let mut ibaud = ibaud; // obaud is never reassigned
+    let mut i: usize = 0;
+    let mut ifound: i32 = -1;
+    let mut ofound: i32 = -1;
+    let mut iclose = ibaud / 50;
+    let mut oclose = obaud / 50;
+    let mut ibinput = 0;
+
+    if obaud == 0 {
+        ibaud = 0; // :137-138 CD dropped
+    }
+    ts.c_ispeed = ibaud;
+    ts.c_ospeed = obaud; // :140-141
+
+    if ((ts.c_cflag >> IBSHIFT) & CBAUD) != 0 {
+        ibinput = 1; // :143-144
+    }
+    if (ts.c_cflag & CBAUD) == BOTHER {
+        oclose = 0; // :151-155
+        if ibinput == 0 {
+            iclose = 0;
+        }
+    }
+    if ((ts.c_cflag >> IBSHIFT) & CBAUD) == BOTHER {
+        iclose = 0; // :156-157
+    }
+
+    ts.c_cflag &= !CBAUD; // :159-160
+    ts.c_cflag &= !(CBAUD << IBSHIFT);
+
+    loop {
+        // :169-187 (the C `do {} while (++i < n_baud_table)`).
+        let b = BAUD_TABLE[i] as i64;
+        if obaud as i64 - oclose as i64 <= b && obaud as i64 + oclose as i64 >= b {
+            ts.c_cflag |= BAUD_BITS[i];
+            ofound = i as i32;
+        }
+        if ibaud as i64 - iclose as i64 <= b && ibaud as i64 + iclose as i64 >= b {
+            if ofound == i as i32 && ibinput == 0 {
+                ifound = i as i32; // :180-181 no IBAUD bits
+            } else {
+                ifound = i as i32;
+                ts.c_cflag |= BAUD_BITS[i] << IBSHIFT; // :184
+            }
+        }
+        i += 1;
+        if i >= BAUD_TABLE.len() {
+            break;
+        }
+    }
+
+    if ofound == -1 {
+        ts.c_cflag |= BOTHER; // :190-191
+    }
+    if ifound == -1 && (ibaud != obaud || ibinput != 0) {
+        ts.c_cflag |= BOTHER << IBSHIFT; // :195-196
+    }
+}
+
+/// `tty_get_char_size` (drivers/tty/tty_ioctl.c:268-281).
+pub fn tty_get_char_size(cflag: u32) -> u8 {
+    match cflag & CSIZE {
+        CS5 => 5, // :271-272
+        CS6 => 6, // :273-274
+        CS7 => 7, // :275-277
+        _ => 8,   // :277-279 CS8 + default
+    }
+}
+
+/// `tty_get_frame_size` (tty_ioctl.c:294-307) — `ADDRB` (never set
+/// here) is the modelled-absent third term.
+pub fn tty_get_frame_size(cflag: u32) -> u8 {
+    let mut bits = 2 + tty_get_char_size(cflag); // :298
+    if cflag & CSTOPB != 0 {
+        bits += 1; // :300-301
+    }
+    if cflag & PARENB != 0 {
+        bits += 1; // :302-303
+    }
+    bits
+}
+
+/// `uart_get_baud_rate` (serial_core.c:480-553) — the kludge alt-
+/// baud switch (:488-502) and the two-try loop are faithful; the
+/// fixture (9600 in range) returns at the :525-526 leg.
+pub fn uart_get_baud_rate(
+    port: &UartPort,
+    ts: &mut Ktermios,
+    mut old: Option<&Ktermios>,
+    min: u32,
+    max: u32,
+) -> u32 {
+    let altbaud = match port.flags & UPF_SPD_MASK {
+        UPF_SPD_HI => 57600,    // :490-491
+        UPF_SPD_VHI => 115200,  // :492-493
+        UPF_SPD_SHI => 230400,  // :494-495
+        UPF_SPD_WARP => 460800, // :496-497
+        _ => 38400,             // :498-499
+    };
+    for try_no in 0..2u32 {
+        let mut baud = tty_termios_baud_rate(ts); // :503-504
+        if try_no == 0 && baud == 38400 {
+            baud = altbaud; // :509-510
+        }
+        if baud == 0 {
+            return min.max(9600); // :515-516 max(min, 9600)
+        }
+        if baud >= min && baud <= max {
+            return baud; // :518-519 — the fixture leg
+        }
+        ts.c_cflag &= !CBAUD; // :524
+        if let Some(o) = old.take() {
+            let b = tty_termios_baud_rate(o); // :525-529
+            tty_termios_encode_baud_rate(ts, b, b);
+            continue;
+        }
+        // :534-540 clip to the nearest supported rate.
+        baud = if baud <= min { min + 1 } else { max - 1 };
+        tty_termios_encode_baud_rate(ts, baud, baud);
+    }
+    // :544-545 `WARN_ON(1); return 0` — the C "should never
+    // happen"; the loop shape makes it unreachable.
+    0
+}
+
+/// `uart_get_divisor` (serial_core.c:569-583): the SPD_CUST legacy
+/// leg (:576-577) and `DIV_ROUND_CLOSEST(uartclk, 16*baud)` (:579).
+pub fn uart_get_divisor(port: &UartPort, baud: u32) -> u32 {
+    if baud == 38400 && port.flags & UPF_SPD_MASK == UPF_SPD_CUST {
+        return port.custom_divisor;
+    }
+    let d = 16 * baud as u64;
+    ((port.uartclk as u64 + d / 2) / d) as u32
+}
+
+/// `uart_update_timeout` (serial_core.c:447-456): `frame_time =
+/// DIV64_U64_ROUND_UP(frame_size * NSEC_PER_SEC, baud)`.
+pub fn uart_update_timeout(port: &mut UartPort, cflag: u32, baud: u32) {
+    let mut temp = tty_get_frame_size(cflag) as u64; // :451
+    temp *= 1_000_000_000; // :453 NSEC_PER_SEC
+                           // :455 do_div — a 0 baud is the C oops path; `uart_get_baud_rate`
+                           // floors every caller's baud at >= 9600 (B0 special case), so
+                           // reaching 0 is state corruption, not a supported leg.
+    assert!(
+        baud != 0,
+        "uart_update_timeout: zero baud (state corruption)"
+    );
+    port.frame_time = temp.div_ceil(baud as u64) as u32; // :455
+}
+
+/// `uart_port_set_cons` (serial_core.h:634-641): the `port->cons`
+/// bind under the port lock (lock POD — the binding identity is
+/// the `cons` presence; the registry holds the console object).
+pub fn uart_port_set_cons(port: &mut UartPort, cons: bool) {
+    // __uart_port_lock_irqsave/unlock (:638-640) — boot-era single
+    // writer, recorded.
+    port.cons = cons;
+}
+
+/// `uart_set_cons_flow_enabled` (serial_core.h:1170-1175):
+/// `port->cons_flow = enabled` (the `uart_console_hwflow_active`
+/// companion state).
+pub fn uart_set_cons_flow_enabled(port: &mut UartPort, enabled: bool) {
+    port.cons_flow = enabled;
+}
+
+/// `uart_parse_options` (serial_core.c:2216-2232):
+/// `<baud><parity><bits><flow>` after the defaults the CALLER
+/// carries (`serial8250_console_setup` starts 9600/'n'/8/'n').
+pub fn uart_parse_options(
+    options: &[u8],
+    baud: &mut u32,
+    parity: &mut u8,
+    bits: &mut u8,
+    flow: &mut u8,
+) {
+    let mut s = 0usize; // :2223
+                        // `simple_strtoul(s, NULL, 10)` (:2225): the digit prefix,
+                        // 0 when none (C returns 0).
+    let mut b: u32 = 0;
+    while s < options.len() && options[s].is_ascii_digit() {
+        b = b * 10 + (options[s] - b'0') as u32;
+        s += 1;
+    }
+    *baud = b;
+    while s < options.len() && options[s].wrapping_sub(b'0') <= 9 {
+        s += 1; // :2226-2227 (already past the digits)
+    }
+    if s < options.len() {
+        *parity = options[s]; // :2228-2229
+        s += 1;
+    }
+    if s < options.len() {
+        *bits = options[s] - b'0'; // :2230-2231
+        s += 1;
+    }
+    if s < options.len() {
+        *flow = options[s]; // :2232-2233 `*flow = *s`
+    }
+}
+
+/// The termios BUILD segment of `uart_set_options`
+/// (serial_core.c:2251-2290): `memset` zero, `CREAD|HUPCL|CLOCAL`,
+/// `tty_termios_encode_baud_rate(baud, baud)` (:2263), CS7/CS8
+/// (:2265-2269), the parity fallthrough switch (:2271-2278) and the
+/// flow `'r'` CRTSCTS leg (:2280-2281).
+pub fn uart_options_termios(baud: u32, parity: u8, bits: u8, flow: u8) -> Ktermios {
+    let mut ts = Ktermios::default(); // :2261 memset
+    ts.c_cflag |= CREAD | HUPCL | CLOCAL; // :2262
+    tty_termios_encode_baud_rate(&mut ts, baud, baud); // :2263
+    if bits == 7 {
+        ts.c_cflag |= CS7; // :2265-2266
+    } else {
+        ts.c_cflag |= CS8; // :2267-2268
+    }
+    match parity {
+        b'o' | b'O' => {
+            ts.c_cflag |= PARODD; // :2272-2273
+            ts.c_cflag |= PARENB; // :2274-2275 fallthrough
+        }
+        b'e' | b'E' => ts.c_cflag |= PARENB, // :2274-2275
+        _ => {}
+    }
+    if flow == b'r' {
+        ts.c_cflag |= CRTSCTS; // :2280-2281
+    }
+    ts
 }

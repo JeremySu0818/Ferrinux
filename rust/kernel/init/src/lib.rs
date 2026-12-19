@@ -412,3 +412,40 @@ pub fn do_pre_smp_initcalls(
     walk(early, env, on_warn, &mut report);
     report
 }
+
+/// The `console_init()` CON_INITCALL walk
+/// (kernel/printk/printk.c:4412-4438): the
+/// `__con_initcall_start .. __con_initcall_end` section with its OWN
+/// loop — `trace_initcall_level("console")` then
+/// `while (ce < end) { trace_start; ret = call(); trace_finish; }`.
+/// This is the one initcall-like walk that BYPASSES
+/// `do_one_initcall` (no blacklist test, no preempt/irq imbalance
+/// WARNs) — reproduced faithfully as DIRECT calls. The tracepoints
+/// are recorded absent (as engine-wide). The `n_tty_init()` leg and
+/// the CONFIG_NULL_TTY leg live in the CALLER (the payload's
+/// console-era orchestration).
+pub fn do_console_initcalls(section: &[InitcallEntry]) -> ConsoleWalkReport {
+    let mut report = ConsoleWalkReport::default();
+    for cell in section {
+        // SAFETY: the live-cell invariant of the caller's section
+        // (the payload's `.con_initcall.init` block), as at every
+        // `initcall_from_entry` site in this crate.
+        let f = unsafe { initcall_from_entry(cell as *const InitcallEntry) };
+        // do_trace_initcall_start/finish (:4432-4435) — recorded
+        // absent.
+        let ret = f();
+        if report.n < report.rets.len() {
+            report.rets[report.n] = ret;
+        }
+        report.n += 1;
+    }
+    report
+}
+
+/// The per-section returns of [`do_console_initcalls`] (C keeps only
+/// the local `ret`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ConsoleWalkReport {
+    pub n: usize,
+    pub rets: [i32; 8],
+}

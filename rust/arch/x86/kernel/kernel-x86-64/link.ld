@@ -101,6 +101,24 @@ SECTIONS
 		. = ALIGN(16);
 	}
 
+	/* F.11b: the CON_INITCALL mirror (include/asm-generic/
+	 * vmlinux.lds.h:965-966, referenced immediately after
+	 * INIT_CALLS at :1179-1180 — BOUNDED_SECTION_POST_LABEL
+	 * (.con_initcall.init, __con_initcall, _start, _end) with its
+	 * built-in ALIGN(8); the console_init() walk bounds the span
+	 * at kernel/printk/printk.c:4428-4430). The payload carries
+	 * EXACTLY ONE cell — univ8250_console_init (8250_core.c:543
+	 * `console_initcall`); the con_init cell (vt.c:3915) is the
+	 * recorded MODELED producer of golden L121 in the payload's
+	 * console window (open functional obligation F.VT,
+	 * docs/inventory/08). KEEP survives --gc-sections. */
+	.con_initcall : {
+		__con_initcall_start = .;
+		KEEP(*(.con_initcall.init))
+		__con_initcall_end = .;
+		. = ALIGN(16);
+	}
+
 	ferrinux_rodata_start = .;
 	.rodata : {
 		*(.rodata .rodata.*)

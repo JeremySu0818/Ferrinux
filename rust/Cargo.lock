@@ -74,6 +74,7 @@ dependencies = [
  "drivers-base",
  "kobject",
  "pnp",
+ "printk",
  "resource",
 ]
 
