@@ -90,6 +90,7 @@ dependencies = [
  "init",
  "irq-core",
  "irq-matrix",
+ "kobject",
  "list",
  "memblock",
  "percpu",
@@ -108,6 +109,10 @@ dependencies = [
  "x86-irq",
  "x86-time",
 ]
+
+[[package]]
+name = "kobject"
+version = "0.0.0"
 
 [[package]]
 name = "list"

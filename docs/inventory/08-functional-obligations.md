@@ -771,6 +771,22 @@ initialization; sequencing does not follow golden line order.
 - **F.8 — device/driver model core** (rust/drivers/base):
   kobject/kset/class/bus/driver/device, probe/bind lifecycle —
   prerequisite for the device-era announcement replacements.
+  **F.8a LANDED 2026-12-19** (new crate rust/lib/kobject — the full
+  lib/kobject.c lifecycle state machine + the kobject_uevent state-
+  flag subset, 17 host cells; payload ksysfs_init runs the REAL
+  kobject_create_and_add("kernel", NULL) at the do_basic_setup
+  position with the kernel_kobj endstate gate, stream byte-identical;
+  evidence docs/evidence/f8a-kobject-20261219/). RECORDED sysfs
+  containment (docs/design/f8-kobject-base-notes.md §4, tracked
+  until the fs/VFS era): kernfs nodes ABSENT (sd constantly NULL —
+  the state_in_sysfs/auto-collision lifecycle IS modeled, no
+  attribute files); uevent netlink send absent (state flags live);
+  dump_stack companions absent; kobject_rename/get_ownership
+  deferred; slot-table representation vs the DWARF 64B layout
+  recorded (§6). Remaining: F.8b (driver_init sequence:
+  buses_init/classes_init/devices_init/platform_bus_init + bus/
+  class/driver register + device_add match/probe machine) and F.8c
+  (cpu devices, smp era).
 - **F.9 — PCI subsystem objects** (rust/drivers/pci): pci_dev/
   pci_bus/resource objects over the EXISTING conf1 layer; BAR
   assignment real; vgaarb + enumeration windows re-earned.

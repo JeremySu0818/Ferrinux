@@ -386,11 +386,22 @@
 > the fs span now holds TWO gate-pinned cells in reference order —
 > hpet_late_init (L255-L257 print inside the walk, LIVE HPET facts +
 > CFG re-enable leg) then clocksource_done_booting (L258).**
-> **Next dependency-ready: F.8 — the device/driver model core**
-> (rust/drivers/base: kobject/kset/class/bus/driver/device +
-> probe/bind lifecycle — the shallowest prerequisite unlocking the
-> pnp/device-era announcement windows; derive from pinned
-> drivers/base/) and continue the window migrations as subsystems
+> **F.8a (kobject/kset core: crate rust/lib/kobject — full
+> lib/kobject.c lifecycle + uevent state-flag legs, 17 host cells;
+> payload ksysfs_init runs the REAL kobject_create_and_add("kernel",
+> NULL) at the do_basic_setup position with the kernel_kobj endstate
+> gate; kernfs-nodes/netlink-send sysfs containment RECORDED in
+> docs/design/f8-kobject-base-notes.md §4+§6; image
+> 48912ac376b4…, matrix **f8a-kobject 20/20**; evidence
+> docs/evidence/f8a-kobject-20261219/) LANDED 2026-12-19.**
+> **Next dependency-ready: F.8b — the driver-model foundation**
+> (crate rust/drivers/base: the pinned driver_init sequence
+> drivers/base/init.c:22-46 — devices_init core.c:4216-4243,
+> buses_init bus.c:1487-1502, classes_init class.c:648-654,
+> platform_bus_init platform.c:1613-1628 incl. device_register
+> (&platform_bus) + bus_register(&platform_bus_type), the
+> subsys_private machinery + match/probe machine) then F.8c (cpu
+> devices, smp era); continue the window migrations as subsystems
 > land (F.9/F.10/F.11/F.12).** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
@@ -8156,3 +8167,58 @@ of size/config, hand-derivation-pinnable):
   kobject/device core is the shallowest prerequisite that unlocks
   three window families; begin the F.8 design derivation from the
   pinned drivers/base/ source.
+
+### 2026-12-19 — F.8a: kobject/kset core crate + ksysfs_init LIVE — LANDED
+
+- New crate `rust/lib/kobject` (pkg kobject, #![no_std], no deps;
+  upstream lib/kobject.c boundary): the FULL lifecycle state machine
+  with the C function names — init/init_internal (:197-208, :333-358
+  incl. the re-init pr_err event), set_name (:264-300 keep-name +
+  '/'→'!' legs), add/add_varg/add_internal (:410-434, :360-372,
+  :210-255: empty-name -EINVAL, parent kobject_get, kset fallback
+  parent + join BEFORE create_dir, the -EEXIST error rollback,
+  state_in_sysfs), get/get_unless_zero/put (:636-657, :730-740), the
+  NON-DELAYED kobject_release (CONFIG_DEBUG_KOBJECT_RELEASE set-off:
+  DEBUG_KOBJECT not set, defconfig :5326) + kobject_cleanup
+  (:663-702 auto-__kobject_del ONLY when in_sysfs + parent-put skip +
+  t->release + name free + put(parent)), del/__kobject_del
+  (:585-641 auto-REMOVE leg), create/_create_and_add (:742-806), the
+  kset family (:812-1025 incl. register's no-ktype + own-KOBJ_ADD
+  legs, find_obj unless-zero, kset_release), kobject_get_path +
+  path_length + fill (+retry, :107-172), and the kobject_uevent
+  STATE subset (entry REMOVE flag :493-494, kset walk :500-502 + the
+  REAL no-kset -EINVAL :504-510 — the kset's own registration uevent
+  is that silent leg —, uevent_suppress :515-520, filter drop
+  :522-529, ADD flag :594, __kobject_del auto-REMOVE :597-602).
+  Misuse/error prints = sticky EV_* event bits (engine print model);
+  slot-table/Kid representation + inline names + (parent,name)
+  collision-as-sysfs-substitute + absent kernfs/netlink recorded in
+  docs/design/f8-kobject-base-notes.md §4+§6.
+- Payload: f8a_ksysfs_init (kernel/ksysfs.c:217-250) at the
+  do_basic_setup stream position (init/main.c:1469, before
+  driver_init :1470 and before do_initcalls :1473 == the f5 engine
+  call): kernel_kobj = kobject_create_and_add("kernel", NULL) for
+  REAL through the crate; F8A_KOBTAB/F8A_KERNEL_KOBJ statics are the
+  load-bearing object state for F.8b/F.8c + the fs era; the C
+  failure pr_err (:245) renders before the gate halts a diverged
+  boot; endstate gate: name "kernel"/parent NIL/kref 1/initialized +
+  in_sysfs/no uevent flags/no kset/events()==0.
+- Gates: host kobject 17/17 (new); workspace 794/0; kobject clippy 0
+  all targets; payload clippy EXACTLY the 8 pre-existing sites;
+  fmt-clean. Image 48912ac376b4945333fea444ae14cc58cd8c81e2d6c49841f0e2a08e45416435
+  (milestone f8a). BOOT MATRIX 20/20
+  (docs/evidence/f8a-kobject-20261219/matrix-f8a-kobject/; flag-4096
+  pit-flake 2 attempts). Stream 239 lines unchanged.
+- NEXT: F.8b — the driver-model foundation crate rust/drivers/base:
+  the driver_init sequence (drivers/base/init.c:22-46) with the
+  PINNED 7.3.9 bodies — devices_init (core.c:4216-4243: devices_kset
+  + dev/block/char kobjects + device_link_wq), buses_init
+  (bus.c:1487-1502: bus_kset "bus" + system_kset "system" under
+  devices_kset with the pr_err rollback), classes_init
+  (class.c:648-654: class_kset "class"), firmware_init
+  (firmware.c:20)/hypervisor_init (hypervisor.c:18), faux/of/
+  swnode/auxiliary inits, platform_bus_init (platform.c:1613-1628:
+  device_register(&platform_bus) + bus_register(&platform_bus_type))
+  — the subsys_private + bus_register/class_register/driver_register
+  + device_add match/probe machine. (Design note §3's older
+  line-cites are superseded by these 7.3.9 positions.)
