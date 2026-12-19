@@ -51,8 +51,10 @@ at `__initcall6_start`. `rootfs_initcall(fn)` exists at :305.)
 
 ### 1.3 Engine (init/main.c)
 
-* `initcall_blacklist` early_param (:1239-1259, KALLSYMS=y → the
-  REAL body; memblock-alloc'd comma-split list, reverse walk in
+* `initcall_blacklist` early_param (:1239-1259, **KALLSYMS=y
+  VERIFIED 2026-12-19** in the pinned defconfig build
+  `/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z/.config:945`
+  → the REAL body; memblock-alloc'd comma-split list, reverse walk in
   `initcall_blacklisted` :1261-1286 `strncmp` on
   `__initcall_name` kallsyms lookup) — payload boot cmdline has
   NO `initcall_blacklist=` (the frozen golden cmdlines): the list
@@ -187,3 +189,34 @@ livepatching of initcall text, CONFIG_TRACING tracepoints,
 module initcalls (no modules at boot), `late_initcall_sync`
 barriers (initcall_synchronize — `do_initcall_level` runs sync
 levels as ordinary levels in this rev — no barrier objects).
+
+## 6. F.5b addendum — hpet_late_init migration (2026-12-19)
+
+`hpet_late_init` (arch/x86/kernel/hpet.c:1119-1156, `fs_initcall`
+:1156) is the SECOND payload-registered fs cell. Facts:
+
+* The reference build's table places it BEFORE clocksource_done_booting
+  (`...hpet_late_init5 @ ffffffff837035a8 < ...done_booting5 @
+  ffffffff837035bc`, M-B.41-F vmlinux inspection) — matching the
+  golden stream (L255-L257 before L258). The payload emits its
+  `.long f5_hpet_late_init - .` cell in a global_asm block placed
+  BEFORE the done_booting block (single-object input order = section
+  order) and the boot gate now decodes BOTH cells and pins the
+  ORDER (hpet first) — the intra-level-order obligation graduates from
+  recorded to LIVE.
+* Body legs (all previously live in the mb41f window, now inside the
+  initcall): ARAT (CPUID 0x80000007.EDX[9]) sentinel, LIVE ACPI HPET
+  table + GAS space_id + base-range validation, LIVE general-cap
+  comparators/period bounds, per-channel FSB_CAP candidates (any
+  candidate = sentinel, since the golden shape is "of 0"), the three
+  prints (hpet_select_clockevents tail / hpet_alloc MMIO+IRQ list /
+  comparators+MHz), and the (mcfg & ENABLE)==0 counter-reset/enable
+  register leg. Return: C's `if (!hpet_base.nr_clockevents) return 0`
+  — the golden path (zero hpet clockevents on this family; the cpuhp
+  tail is never reached, stays out of model).
+* The acpi_parse_hpet L66 REPLAY in mb41f re-reads the same LIVE table
+  (idempotent MMIO-free ACPI reads) since the initcall body no longer
+  shares its locals.
+* Gates updated: cells == 2, per-cell decode == expected fn IN ORDER,
+  `calls + blacklisted == 2`; name_of covers both fns (the blacklist
+  and WARN legs reach both names).
