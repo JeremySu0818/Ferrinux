@@ -422,32 +422,38 @@
 > run_matrix.sh boot_model = "not pit-fail" so HUNG boots
 > mis-label as reached-model; cmp verdicts remain the real gate.**
 > **F.8c (the /sys/devices/system subsystems: subsys_system_register
-> + memory/node/cpu/container at the init.c:39-42 slots) — BASE
-> CRATE + HOST VERIFICATION COMPLETE (uncommitted worktree): rust/
-> drivers/base/src/{subsys,memory,nodedev,cpudev,container}.rs +
-> model/devcore extensions (BusType.dev_name, DeviceRec id/offline/
-> offline_disabled, BusRec.dev_root, memories/node_devices/cpus
-> tables, sections_per_block, %s%u dev_name leg, get_device_parent
-> dev_root branch, print kinds 12-19) + tests/system_tests.rs 10/10;
-> drivers-base 30/30, workspace 824/0, base clippy 0, fmt clean.
-> PAYLOAD WIRED in /tmp/opencode/main-f8c-worktree.rs (17166 lines;
-> four init calls over LIVE boot state: MB11 sparse next_present
-> walk, MB5C_MEMORY, acpi_topology pin, F.3 PopulatedZone true-index
-> model, panic-leg halts, 7-bus want table + klist walks,
-> devices_kset membership plan, system_kobj 1+4, dev_root wiring).
-> RESUME F.8c: (1) cp /tmp/opencode/main-f8c-worktree.rs ->
-> rust/arch/x86/kernel/kernel-x86-64/src/main.rs; (2) RE-APPLY the
-> three fixes the backup PREDATES: #[inline(never)] x3
-> (f8b_driver_init/f8a_ksysfs_init/f5_run_initcalls), boot_stack
-> .fill 0x4000->0x8000 (copy the asm comment block + fill from
-> `git show HEAD:...main.rs`), and the per-bus drivers-kset gate fix
-> (the F.8c child-kset loop still hardcodes 1u32 for BOTH child
-> ksets — extend want_bus with faux=3, others=1 drivers-kset refs);
-> (3) fmt + payload clippy EXACTLY the 8 baseline sites; (4) build
-> `cargo run -q -p xtask -- build --record build-record-f8c1.json
-> --milestone f8c1` + matrix f8c; (5) evidence docs/evidence/
-> f8c-system-20261219/ (skeleton ready), maps F.8c status -> LIVE,
-> 08 wording, commit the F.8c unit.** The
+> + memory/node/cpu/container at the init.c:39-42 slots) LANDED
+> 2026-12-19: base crate rust/drivers/base {subsys,memory,nodedev,
+> cpudev,container}.rs + model/devcore extensions (BusType.dev_name,
+> DeviceRec id/offline/offline_disabled, BusRec.dev_root,
+> memories/node_devices/cpus tables, sections_per_block, %s%u
+> dev_name leg, get_device_parent dev_root branch, print kinds
+> 12-19); system_tests 10/10, drivers-base 30/30; payload init
+> calls over LIVE boot state (MB11 sparse walk, MB5C_MEMORY,
+> acpi_topology pin, F.3 PopulatedZone) + full endstate gate set.
+> THREE gate-expectation fixes found by boot (base crate correct
+> throughout): per-bus drivers-kset refcounts (faux 3), system
+> root-device refs 1+nmembers, PHYSICAL memory block ids at the
+> 4 GiB hole (matrix f8c 19/20 -> flag4096 member-name halt ->
+> memory.c:172/:806). Matrix **f8c2 20/20 DIFF-PASS** on image
+> 22e7479d… (milestone f8c3). Evidence
+> docs/evidence/f8c-system-20261219/ (incl. the f8c regression
+> record). KNOWN HARNESS TASK (pre-F.9 matrices): strengthen
+> run_matrix.sh boot_model with the `FERRINUX-MB5A: done` sentinel
+> (hung boots currently mis-label reached-model — f8b-probe lesson;
+> strengthening only, never weaken). NEXT: **F.9 — PCI subsystem
+> objects** (rust/drivers/pci): pci_dev/pci_bus/resource objects
+> over the EXISTING conf1 layer (conf1_entry + mb37f/mb40f/mb44f
+> announcement models are the M-B.37/38/44-F functional-obligation
+> targets); call-graph anchors being derived from pinned source:
+> pci_subsys_init (legacy.c:62) -> x86_init.pci.init ->
+> pci_arch_init chain, pci_direct_init type-1 (direct.c:264-275),
+> MMCFG/ECAM (mmconfig-shared.c:113/:489), acpi_pci_root_add ->
+> pci_acpi_scan_root -> pci_create_root_bus (probe.c:3239),
+> pci_scan_child_bus + BAR sizing, host bridge windows from
+> _CRS/E820 (acpi.c:237/:247); vgaarb + enumeration windows to be
+> RE-EARNED from the real objects — design notes
+> docs/design/f9-pci-notes.md to write before implementation.** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
@@ -8359,3 +8365,48 @@ of size/config, hand-derivation-pinnable):
 - NEXT: F.8c (see execution pointer): restore
   /tmp/opencode/main-f8c-worktree.rs over main.rs, re-apply the 3
   stack/gate fixes it predates, build f8c1, matrix f8c, commit.
+
+### 2026-12-19 — F.8c: /sys/devices/system subsystems (memory/node/cpu/container) LIVE — LANDED (matrix f8c2 20/20)
+
+- Scope: the four remaining functional driver_init members
+  (init.c:39-42) LIVE at the do_basic_setup position over boot
+  state: subsys_system_register (PRE-SET kobj.parent,
+  system_root_device_release, dev_root, rollback), memory_dev_init
+  over the LIVE sparse present-section walk (PHYSICAL block ids,
+  early_node_zone_for_memory_block over PopulatedZone, add_nid),
+  node_dev_init + register_node + register_memory_blocks_under_
+  nodes over LIVE memblock regions, cpu_dev_init + register_cpu
+  (offline_disabled = !arch_cpu_is_hotpluggable) + vulnerability
+  get/put churn, container_dev_init ignored-return pr_err leg.
+  Payload gate set: 7-bus want table + klist walks, FULL
+  devices_kset membership plan vs INDEPENDENT sparse/ACPI/SRAT
+  derivations, subsystem table counts, dev_root cross-checks.
+- 10 system_tests cells (drivers-base 30/30); workspace 824/0;
+  base clippy 0; payload clippy EXACTLY 8 baseline sites; fmt.
+- Boot verification corrected THREE gate expectations (the base
+  crate was correct in all three; the gates were derived from
+  reading, not yet live-executed):
+  1. per-bus drivers_kset refcount (faux 3 — the F.8b fix, which
+     the F.8c gate copy had not inherited): f8c1 halted.
+  2. system root-device refcount = 1 + members (kobject_add_
+     internal parent-get; host :166/:268/:360 corroborated):
+     f8c2 smoke halted at `system root device shape`.
+  3. memory devices are named by PHYSICAL block id
+     (memory.c:172/:806): at -m 4096 the 3-4 GiB hole splits the
+     set into memory0..23 + memory32..39; matrix f8c = 19/20
+     (flag4096 `member name` halt, while flag-256/512/2048 and
+     ALL protocol-only reg boots passed — geometry matrix must be
+     read per-leg); gate now collects want_mem_ids from the same
+     sparse walk. Re-earned 20/20 on matrix f8c2 (image
+     22e7479d3fcc481994c16db95a56bb1378e444eee5e6ab70fbc80ac54d1cf42e,
+     milestone f8c3, all 8 boots FIRST attempts).
+- Evidence docs/evidence/f8c-system-20261219/ (both matrix runs
+  + smoke log + gate-fix derivations). maps/upstream-map.toml
+  F.8c status -> LIVE. 08 F.8c entry -> LANDED.
+- NEXT: F.9 design notes (docs/design/f9-pci-notes.md) from the
+  pinned call graph (legacy.c pci_subsys_init / init.c
+  pci_arch_init / direct.c conf1 / mmconfig-shared / acpi.c host
+  bridge / probe.c root-bus+scan+BAR), then the PCI object
+  implementation replacing the mb37f/mb40f/mb44f announcement
+  models; pre-F.9 harness task: boot_model MB5A-sentinel
+  strengthening (never weaken).

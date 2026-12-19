@@ -797,25 +797,30 @@ initialization; sequencing does not follow golden line order.
  uevent filters + platform_bus device + platform_bus_type +
  faux_bus_init + auxiliary at their exact driver_init sequence
  slots; 14 new devcore host cells; payload f8b_driver_init
- endstate gates (bus_kset [faux,platform,auxiliary] with per-bus
- drivers-kset refcounts — faux 3 = base + the kset-as-parent +
- kobj_kset_join pair taken by faux_driver's priv kobject
- (faux.c:247, bus.c:776-779, kobject.c:227-233); others 1);
- devices_kset plain devices; faux drivers-kset membership; model
- shape 2/3/0/1; print-ring halt on any divergence print); boot
- matrix f8b-probe 16/20 FAIL -> boot-stack-overflow REGRESSION
- root-caused (gdb watermark 12304/16384 at first tick; bss clobber
- below the stack floor; #GP storm on the tick chain) + fixed
- (#[inline(never)] era fns + boot_stack 16->32 KiB RECORDED
- DEVIATION, post-fix watermark 37% at first tick) + per-bus
- drivers-kset gate expectation corrected from LIVE evidence + boot
- re-earned **20/20** on matrix f8b-stack (image 93e59033);
- docs/evidence/f8b-probe-20261219/. Recorded F.8-era pending
- obligations: bdi_init/devtmpfs_init sequence slots, sysfs
- containment, kset uevent netlink (F.12), faux_device_create
- machinery, DEVID_AUTO, platform resources. Remaining: **F.8c**
- (memory/node/cpu/container system buses at the init.c:39-42
- sequence slots; derivation docs/design/f8c-system-buses-notes.md).
+ endstate gates (bus_kset [faux,platform,auxiliary], devices_kset
+ plain devices, faux drivers-kset, model shape 2/3/0/1, print-ring
+ halt on any divergence print); boot matrix f8b-probe — see
+ docs/evidence/f8b-probe-20261219/). **F.8c LANDED 2026-12-19**
+ (memory_dev_init/node_dev_init/cpu_dev_init/container_dev_init at
+ the init.c:39-42 sequence slots — subsys_system_register with the
+ dev_root hierarchy (core.c:3366-3374 get/put net-zero), the
+ memory block model over the LIVE sparse present-section walk,
+ node 0 + zone/nid intersect over the F.3 zone objects, cpu
+ devices with arch_cpu_is_hotpluggable (setup.c:1323-1326)
+ offline_disabled, container pr_err leg; 10 system_tests cells;
+ derivation docs/design/f8c-system-buses-notes.md; matrix f8c2
+ 20/20 DIFF-PASS on image 22e7479d — THREE gate-expectation fixes
+ found by boot with the base crate correct throughout: per-bus
+ drivers-kset refcounts, root-device refs 1+nmembers, and
+ PHYSICAL (not dense) memory block ids at the 4 GiB MMIO hole
+ (memory.c:172/:806); evidence docs/evidence/f8c-system-20261219/).
+ Recorded
+ F.8-era pending obligations: bdi_init/devtmpfs_init sequence
+ slots, sysfs containment, kset uevent netlink (F.12),
+ faux_device_create machinery, DEVID_AUTO, platform resources,
+ register_node cache/CPU-under-node sysfs links, cpu
+ vulnerabilities sysfs legs, do_register_memory_block_under_node
+ link pair.
 - **F.9 — PCI subsystem objects** (rust/drivers/pci): pci_dev/
   pci_bus/resource objects over the EXISTING conf1 layer; BAR
   assignment real; vgaarb + enumeration windows re-earned.
