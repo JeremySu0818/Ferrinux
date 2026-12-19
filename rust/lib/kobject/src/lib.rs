@@ -190,6 +190,17 @@ pub struct KobjectTable {
     pub slots: [KobjSlot; NSLOT],
     pub ksets: [KsetRec; NKSET],
     events: u32,
+    /// Opaque OWNER context for ktype release fns whose owner object
+    /// lives outside this table (the drivers/base DeviceModel; the
+    /// upstream analogue is `container_of` from the kobject to the
+    /// embedding struct). SAFETY INVARIANT (reviewed per AGENTS
+    /// unsafe rules): while any kobject with such a ktype is alive,
+    /// `owner` points to the live object that OWNS the release
+    /// contract for every table object (set once before those ktypes
+    /// are first used; the default null is never dereferenced by the
+    /// kobject crate itself — only by owner-crate releases, which
+    /// halt loudly on a violation rather than mis-free).
+    pub owner: *mut (),
 }
 
 impl KobjectTable {
@@ -197,6 +208,7 @@ impl KobjectTable {
         slots: [ZERO_SLOT; NSLOT],
         ksets: [ZERO_KSET; NKSET],
         events: 0,
+        owner: core::ptr::null_mut(),
     };
 
     /// The sticky event bits (misuse legs reached since construction).
@@ -270,6 +282,14 @@ impl KobjectTable {
         if let Some(k) = self.ksets.get_mut(ksid as usize) {
             *k = ZERO_KSET;
         }
+    }
+
+    /// ≙ the `kfree(kset)` legs owned by CUSTOM ktype releases
+    /// (bus_release/class_release free the `struct subsys_private`
+    /// that embeds the kset — the drivers-base bridges need this;
+    /// `kset_release` covers the plain kset_ktype case internally).
+    pub fn free_kset_rec(&mut self, ksid: Kid) {
+        self.free_kset(ksid);
     }
 
     // ------------------------------------------------------------------
@@ -604,6 +624,15 @@ impl KobjectTable {
     /// ≙ `kobject_create()` (:764-775): a zeroed slot + kobject_init
     /// with `dynamic_kobj_ktype` (its release ≙ the `kfree(kobj)` at
     /// :742-746 -> `free_slot`).
+    /// Allocate a RAW slot for the object cores whose structs embed
+    /// the kobject (device_initialize's `kobject_init(&dev->kobj,
+    /// &device_ktype)`; bus/class/driver private kobjects): the
+    /// caller owns the slot from here; kobject_init is the caller's
+    /// own step.
+    pub fn alloc_kobject(&mut self) -> Kid {
+        self.alloc_slot()
+    }
+
     pub fn kobject_create(&mut self) -> Kid {
         let kid = self.alloc_slot();
         if kid == NIL {
@@ -655,10 +684,45 @@ impl KobjectTable {
         self.ksets[ksid as usize].list_prev = HEAD;
     }
 
+    /// Allocate a BARE kset record with NO kobject (≙ the
+    /// `kset_init()`-only `cp->glue_dirs` member of
+    /// `struct subsys_private`, class.c:207 — a list head + lock that
+    /// class-directory kobjects join via `kobj->kset`, never itself
+    /// registered). `kobject_get`/`kobject_put` of its NIL kobj are
+    /// no-ops (the recorded micro-deviation of the F.8b design note:
+    /// upstream glue-dir joins take no kset reference because the
+    /// glue_dirs "kset" has no kobject to hold one).
+    pub fn kset_alloc_bare(&mut self) -> Kid {
+        let ksid = self.alloc_kset();
+        if ksid != NIL {
+            self.ksets[ksid as usize].kobj = NIL;
+            self.ksets[ksid as usize].list_next = HEAD;
+            self.ksets[ksid as usize].list_prev = HEAD;
+        }
+        ksid
+    }
+
     /// ≙ `kset_create()` (:962-1000): kzalloc kset + kobject_set_name
     /// (on failure kfree the kset) + kobj.parent + ktype = kset_ktype
     /// + kobj.kset = NULL ("belong to no kset itself", :984-988).
     pub fn kset_create(&mut self, name: &[u8], parent_kobj: Kid) -> Kid {
+        self.kset_create_with(name, parent_kobj, Some(&KSET_KTYPE), NIL)
+    }
+
+    /// ≙ the MANUAL subsys shape (bus_register bus.c:969-978 /
+    /// class_register class.c:212-215): the kset's kobject gets a
+    /// CUSTOM ktype and KSET MEMBERSHIP (bus_kset/class_kset) before
+    /// kset_register, instead of kset_create's fixed kset_ktype with
+    /// no kset. `parent_kset` = the kset slot this kset's kobject
+    /// joins (the kobj_kset_join membership + kset_get ref land in
+    /// kset_register's add_internal leg).
+    pub fn kset_create_with(
+        &mut self,
+        name: &[u8],
+        parent_kobj: Kid,
+        ktype: Option<&'static KobjType>,
+        parent_kset: Kid,
+    ) -> Kid {
         let ksid = self.alloc_kset();
         if ksid == NIL {
             return NIL;
@@ -676,8 +740,8 @@ impl KobjectTable {
             return NIL;
         }
         self.slots[kid as usize].parent = parent_kobj;
-        self.slots[kid as usize].ktype = Some(&KSET_KTYPE);
-        self.slots[kid as usize].kset = NIL;
+        self.slots[kid as usize].ktype = ktype;
+        self.slots[kid as usize].kset = parent_kset;
         ksid
     }
 

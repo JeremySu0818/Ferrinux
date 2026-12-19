@@ -790,13 +790,32 @@ initialization; sequencing does not follow golden line order.
  host cells; payload f8b_driver_init at the init/main.c:1470
  position with the 11-object/5-kset registry gate — kernel_kobj
  gains swnode's parent ref, gate-pinned refcount 2; evidence
- docs/evidence/f8b-driver-init-20261219/). Remaining: **F.8b-ii**
- (bus_register/class_register/driver_register + subsys_private +
- device_initialize/device_add/device_register/put_device + the
- match/probe machine + device_uevent_filter/bus_uevent_filter legs)
- then **F.8b-iii** (platform_bus device + platform_bus_type +
+ docs/evidence/f8b-driver-init-20261219/). **F.8b-ii+iii LANDED
+ 2026-12-19** (bus_register/class_register/driver_register +
+ subsys_private + device_initialize/device_add/device_register/
+ put_device + the full match/probe/bind machine + the device/bus
+ uevent filters + platform_bus device + platform_bus_type +
  faux_bus_init + auxiliary at their exact driver_init sequence
- slots) and F.8c (cpu devices, smp era).
+ slots; 14 new devcore host cells; payload f8b_driver_init
+ endstate gates (bus_kset [faux,platform,auxiliary] with per-bus
+ drivers-kset refcounts — faux 3 = base + the kset-as-parent +
+ kobj_kset_join pair taken by faux_driver's priv kobject
+ (faux.c:247, bus.c:776-779, kobject.c:227-233); others 1);
+ devices_kset plain devices; faux drivers-kset membership; model
+ shape 2/3/0/1; print-ring halt on any divergence print); boot
+ matrix f8b-probe 16/20 FAIL -> boot-stack-overflow REGRESSION
+ root-caused (gdb watermark 12304/16384 at first tick; bss clobber
+ below the stack floor; #GP storm on the tick chain) + fixed
+ (#[inline(never)] era fns + boot_stack 16->32 KiB RECORDED
+ DEVIATION, post-fix watermark 37% at first tick) + per-bus
+ drivers-kset gate expectation corrected from LIVE evidence + boot
+ re-earned **20/20** on matrix f8b-stack (image 93e59033);
+ docs/evidence/f8b-probe-20261219/. Recorded F.8-era pending
+ obligations: bdi_init/devtmpfs_init sequence slots, sysfs
+ containment, kset uevent netlink (F.12), faux_device_create
+ machinery, DEVID_AUTO, platform resources. Remaining: **F.8c**
+ (memory/node/cpu/container system buses at the init.c:39-42
+ sequence slots; derivation docs/design/f8c-system-buses-notes.md).
 - **F.9 — PCI subsystem objects** (rust/drivers/pci): pci_dev/
   pci_bus/resource objects over the EXISTING conf1 layer; BAR
   assignment real; vgaarb + enumeration windows re-earned.

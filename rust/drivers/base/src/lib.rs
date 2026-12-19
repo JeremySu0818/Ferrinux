@@ -52,6 +52,16 @@
 
 #![no_std]
 
+pub mod auxiliary;
+pub mod bus;
+pub mod class;
+pub mod dd;
+pub mod devcore;
+pub mod drv;
+pub mod faux;
+pub mod model;
+pub mod platform;
+
 use kobject::{Kid, KobjectTable, NIL};
 
 const ENOMEM: i32 = -12;
@@ -97,6 +107,11 @@ pub fn devices_init(tab: &mut KobjectTable, reg: &mut BaseRegistry) -> i32 {
     if reg.devices_kset == NIL {
         return ENOMEM; // no print upstream
     }
+    // core.c:4218 passes &device_uevent_ops at creation; the filter
+    // (dev_uevent_filter, core.c:2673-2686) is applied at the
+    // kobject-uevent walk, only for DEVICE_KTYPE kobjects — set the
+    // field here (same state by the time any device uevent runs).
+    tab.ksets[reg.devices_kset as usize].filter = Some(model::dev_uevent_filter);
     reg.dev_kobj = tab.kobject_create_and_add(b"dev", NIL);
     if reg.dev_kobj == NIL {
         goto_dev_kobj_err(tab, reg);
@@ -133,6 +148,10 @@ pub fn buses_init(tab: &mut KobjectTable, reg: &mut BaseRegistry) -> i32 {
     if reg.bus_kset == NIL {
         return ENOMEM; // "Do error handling here as devices_init() do"
     }
+    // bus.c:1489 passes &bus_uevent_ops (bus_uevent_filter,
+    // bus.c:221-227): only bus_ktype kobjects (the bus subsys
+    // ksets) pass the bus_kset filter.
+    tab.ksets[reg.bus_kset as usize].filter = Some(model::bus_uevent_filter);
     let devices_kobj = match tab.krec(reg.devices_kset) {
         Some(k) => k.kobj,
         None => return ENOMEM,
