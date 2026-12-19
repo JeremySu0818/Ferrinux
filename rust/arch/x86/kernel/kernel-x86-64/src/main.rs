@@ -11363,7 +11363,10 @@ fn panic_model_hpet_window() -> ! {
     halt_forever()
 }
 
-/// Emit the golden L255-L258 window (see the header comment).
+/// The golden L255-L258 window's out-of-model sentinels (B-41-1) +
+/// the engine call (the window's LINES now print from inside the fs
+/// initcall walk — hpet_late_init F.5b, clocksource_done_booting F.5)
+/// + the acpi_parse_hpet L66 replay (see the header comment).
 fn mb41f_hpet_cluster_window(zp: usize) {
     // --- Out-of-model command-line legs (B-41-1).
     let toks: [&[u8]; 3] = [b"clocksource=", b"tsc=", b"hpet="];
@@ -11372,6 +11375,112 @@ fn mb41f_hpet_cluster_window(zp: usize) {
             panic_model_hpet_window();
         }
     }
+    // --- The golden L255-L258 lines are the REAL initcall engine
+    // reaching the fs level: do_pre_smp_initcalls walks the (empty)
+    // EARLY section, then do_initcalls runs pure..late — hpet_late_init
+    // (F.5b: L255-L257) and clocksource_done_booting (F.5: L258) are
+    // both registered in the payload's .initcall5.init table and
+    // execute INSIDE the walk at this exact stream position
+    // (byte-identical regression; the cell-order/endstate gates inside
+    // f5_run_initcalls() prove the walk).
+    f5_run_initcalls(zp);
+
+    // The acpi_parse_hpet printout (arch/x86/kernel/acpi/boot.c:938,
+    // golden L66 at 0.027s — the HPET-table discovery line): the SAME
+    // LIVE table facts (id = the table's hpet_number u32 at +36,
+    // base = the GAS address), replayed after the window chain
+    // because this slice's boot stream is window-sequential; the
+    // checker pairs it as its own one-line window (gap closure
+    // recorded in design §22).
+    // The acpi_parse_hpet replay re-reads the SAME LIVE table
+    // (f5_hpet_late_init, which ran inside the engine walk, panicked
+    // on any absent/invalid table — the facts below are the same
+    // validated LIVE HPET table).
+    let root = acpi_root();
+    let hpet_tab = acpi_find_table(&root, b"HPET");
+    if hpet_tab == 0 {
+        panic_model_hpet_window();
+    }
+    let base = unsafe { rd64(hpet_tab + 44) } as usize;
+    record(|co| {
+        let id = unsafe { rd32(hpet_tab + 36) };
+        co.bytes(b"ACPI: HPET id: 0x");
+        let mut nd = 1usize; // %#x: minimal significant digits
+        let mut x = (id >> 4) as u64;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(id as u64, nd);
+        co.bytes(b" base: 0x");
+        let mut nd = 1usize; // %#lx
+        let mut x = (base as u64) >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(base as u64, nd);
+    });
+}
+
+// ===========================================================================
+// F.5/F.5b — the REAL initcall engine at the L255-L258 position
+// (rust/kernel/init; docs/design/f5-initcall-notes.md). TWO genuine
+// fs_initcalls are payload-REGISTERED: hpet_late_init
+// (arch/x86/kernel/hpet.c:1156) and clocksource_done_booting
+// (kernel/time/clocksource.c:1200) — fs == LEVEL 5,
+// include/linux/init.h:303 — cells in the link.ld INIT_CALLS mirror
+// (include/asm-generic/vmlinux.lds.h:945-963) in the reference
+// table's order, EXECUTED THROUGH the engine (do_pre_smp_initcalls +
+// do_initcalls, init/main.c:1476-1483 and :1441-1458) instead of
+// running in-line: the L255-L258 prints fire inside the table walk
+// after real success. The still-announcement windows (pnp, acpi_pm,
+// NET, ...) join the table in their own units (F.8/F.9/F.10/F.12).
+// ===========================================================================
+
+// The table bounds — the link.ld `.initcall` block, i.e. C's
+// `extern initcall_entry_t __initcall_start[] ...`
+// (include/linux/init.h:152-160; the C initcall_levels[] array,
+// init/main.c:1395-1406, is the same span pair per level).
+extern "C" {
+    static __initcall_start: init::InitcallEntry;
+    static __initcall0_start: init::InitcallEntry;
+    static __initcall1_start: init::InitcallEntry;
+    static __initcall2_start: init::InitcallEntry;
+    static __initcall3_start: init::InitcallEntry;
+    static __initcall4_start: init::InitcallEntry;
+    static __initcall5_start: init::InitcallEntry;
+    static __initcall6_start: init::InitcallEntry;
+    static __initcall7_start: init::InitcallEntry;
+    static __initcall_end: init::InitcallEntry;
+}
+
+// F.5b: the hpet_late_init cell — emitted BEFORE the
+// clocksource_done_booting cell so the fs-level section order matches
+// the reference table (`...hpet_late_init5 @ ffffffff837035a8` before
+// `...done_booting5 @ ffffffff837035bc`, M-B.41-F): the payload's
+// single object preserves this input order within `.initcall5.init`
+// and the cell-decode gates in f5_run_initcalls PIN it live.
+core::arch::global_asm!(
+    r#"
+    .section ".initcall5.init", "a"
+    .balign 4
+    .long f5_hpet_late_init - .
+    "#
+);
+
+/// The REAL `hpet_late_init` (arch/x86/kernel/hpet.c:1119-1156,
+/// `fs_initcall` :1156 == level 5) as the engine's FIRST fs cell: the
+/// LIVE ACPI-HPET-table + MMIO capability facts walk its legs
+/// (`hpet_select_device_channel`/`hpet_select_clockevents`/
+/// `hpet_reserve_platform_timers`→`hpet_alloc` prints, the HPET_CFG
+/// counter-reset/enable register leg), the L255-L257 lines print from
+/// INSIDE the table walk, and the `!hpet_base.nr_clockevents` early
+/// return — the golden shape on this VM family (no FSB-capable
+/// channel, ARAT absent) — yields C's 0; the cpuhp_setup_state tail
+/// stays out of model (zero hpet clockevents registered, golden).
+#[no_mangle]
+fn f5_hpet_late_init() -> i32 {
     // hpet_select_clockevents early-return leg: X86_FEATURE_ARAT =
     // CPUID 0x80000007.EDX[9] (arch/x86/kernel/process.c legacy).
     let (_a, _b, _c, d7) = cpuid_leaf(0x8000_0007);
@@ -11489,72 +11598,11 @@ fn mb41f_hpet_cluster_window(zp: usize) {
             wr64(base + 0x10, mcfg | 1);
         }
     }
-
-    // --- L258: the REAL initcall engine reaches the fs level
-    // (F.5): do_pre_smp_initcalls walks the (empty) EARLY section,
-    // then do_initcalls runs pure..late — clocksource_done_booting
-    // is registered in the payload's .initcall5.init table, so the
-    // SwitchedTo print comes out of the table walk at this exact
-    // stream position (byte-identical regression; the engine
-    // endstate gates inside f5_run_initcalls() prove the walk).
-    f5_run_initcalls(zp);
-
-    // The acpi_parse_hpet printout (arch/x86/kernel/acpi/boot.c:938,
-    // golden L66 at 0.027s — the HPET-table discovery line): the SAME
-    // LIVE table facts (id = the table's hpet_number u32 at +36,
-    // base = the GAS address), replayed after the window chain
-    // because this slice's boot stream is window-sequential; the
-    // checker pairs it as its own one-line window (gap closure
-    // recorded in design §22).
-    record(|co| {
-        let id = unsafe { rd32(hpet_tab + 36) };
-        co.bytes(b"ACPI: HPET id: 0x");
-        let mut nd = 1usize; // %#x: minimal significant digits
-        let mut x = (id >> 4) as u64;
-        while x != 0 {
-            nd += 1;
-            x >>= 4;
-        }
-        co.hex(id as u64, nd);
-        co.bytes(b" base: 0x");
-        let mut nd = 1usize; // %#lx
-        let mut x = (base as u64) >> 4;
-        while x != 0 {
-            nd += 1;
-            x >>= 4;
-        }
-        co.hex(base as u64, nd);
-    });
-}
-
-// ===========================================================================
-// F.5 — the REAL initcall engine at the L258 position (rust/kernel/init;
-// docs/design/f5-initcall-notes.md). clocksource_done_booting is a
-// genuine fs_initcall (kernel/time/clocksource.c:1200; fs == LEVEL 5,
-// include/linux/init.h:303) — the payload's first function REGISTERED
-// in the link.ld INIT_CALLS mirror (include/asm-generic/vmlinux.
-// lds.h:945-963) and EXECUTED THROUGH the engine (do_pre_smp_initcalls
-// + do_initcalls, init/main.c:1476-1483 and :1441-1458) instead of
-// running in-line: the L258 print fires inside the table walk after
-// real success. The still-announcement windows (pnp, acpi_pm, NET,
-// ...) join the table in their own units (F.8/F.9/F.10/F.12).
-// ===========================================================================
-
-// The table bounds — the link.ld `.initcall` block, i.e. C's
-// `extern initcall_entry_t __initcall_start[] ...`
-// (include/linux/init.h:152-160; the C initcall_levels[] array,
-// init/main.c:1395-1406, is the same span pair per level).
-extern "C" {
-    static __initcall_start: init::InitcallEntry;
-    static __initcall0_start: init::InitcallEntry;
-    static __initcall1_start: init::InitcallEntry;
-    static __initcall2_start: init::InitcallEntry;
-    static __initcall3_start: init::InitcallEntry;
-    static __initcall4_start: init::InitcallEntry;
-    static __initcall5_start: init::InitcallEntry;
-    static __initcall6_start: init::InitcallEntry;
-    static __initcall7_start: init::InitcallEntry;
-    static __initcall_end: init::InitcallEntry;
+    // hpet_late_init's tail: `if (!hpet_base.nr_clockevents)
+    // return 0;` (arch/x86/kernel/hpet.c — the nr_clockevents count is
+    // provably 0 here: every candidate channel hit the FSB_CAP
+    // sentinel above).
+    0
 }
 
 // The REAL registration — the gcc + PREL32 section form of
@@ -11723,7 +11771,9 @@ fn f5_clocksource_done_booting() -> i32 {
 /// function absent from this build can never match, observationally
 /// identical to C where that function is in no table this boot.
 fn f5_initcall_name(f: init::InitcallFn) -> Option<&'static str> {
-    if f as *const () == f5_clocksource_done_booting as *const () {
+    if f as *const () == f5_hpet_late_init as *const () {
+        Some("hpet_late_init")
+    } else if f as *const () == f5_clocksource_done_booting as *const () {
         Some("clocksource_done_booting")
     } else {
         None
@@ -11942,31 +11992,46 @@ fn f5_run_initcalls(zp: usize) {
     ];
     let early_rep = init::do_pre_smp_initcalls(early, &env, &on_warn);
 
-    // The one cell's WORD must be the exact PC-relative encoding of
-    // the registered fn (the assembler's `.long fn - .` re-derived
-    // via initcall_to_entry — the proof that the no-.att_syntax
-    // directive form emitted the right bytes BEFORE the call).
-    let cell5 = core::ptr::addr_of!(__initcall5_start);
-    let want = init::initcall_to_entry(cell5, f5_clocksource_done_booting);
-    // SAFETY: aligned i32 read of the linker-provided table cell.
-    let got = unsafe { *cell5 };
+    // The cells' WORDS must be the exact PC-relative encodings of the
+    // registered fns IN THE REFERENCE ORDER (hpet_late_init first —
+    // the assembler's `.long fn - .` re-derived via initcall_to_entry;
+    // proof that the directive form emitted the right bytes and that
+    // the intra-level ORDER survived codegen, BEFORE the call).
+    let cell0 = core::ptr::addr_of!(__initcall5_start);
+    let want0 = init::initcall_to_entry(cell0, f5_hpet_late_init);
+    // SAFETY: aligned i32 read of the linker-provided first fs cell.
+    let got0 = unsafe { *cell0 };
 
     let rep = init::do_initcalls(&levels, &env, &parse_params, &on_warn);
 
-    // Boot-verification gates: the table holds EXACTLY the one
-    // registered cell (later windows' initcalls join in their own
-    // units); the EARLY section is empty; and the run entered exactly
-    // one callee — or skipped it through a REAL blacklist hit, the
-    // live legs above — which returned 0 with no IF/preempt
+    // Boot-verification gates: the table holds EXACTLY the two
+    // registered cells, fs-ordered hpet_late_init ->
+    // clocksource_done_booting (later windows' initcalls join in their
+    // own units); the EARLY section is empty; and the run entered
+    // exactly two callees — or skipped them through REAL blacklist
+    // hits, the live legs above — which returned 0 with no IF/preempt
     // imbalance.
     let cells = (core::ptr::addr_of!(__initcall_end) as usize
         - core::ptr::addr_of!(__initcall_start) as usize)
         / core::mem::size_of::<init::InitcallEntry>();
-    if got != want
-        || cells != 1
+    let (got1, want1) = if cells == 2 {
+        let cell1 = cell0.wrapping_add(1);
+        // SAFETY: cells == 2 guarantees the second fs cell is inside
+        // the `.initcall` block.
+        (
+            unsafe { *cell1 },
+            init::initcall_to_entry(cell1, f5_clocksource_done_booting),
+        )
+    } else {
+        (0, 1) // force a mismatch; the cells term reports it
+    };
+
+    if got0 != want0
+        || got1 != want1
+        || cells != 2
         || early_rep.calls != 0
         || early_rep.blacklisted != 0
-        || rep.calls + rep.blacklisted != 1
+        || rep.calls + rep.blacklisted != 2
         || rep.failed != 0
         || rep.irq_imbalance != 0
         || rep.preempt_imbalance != 0

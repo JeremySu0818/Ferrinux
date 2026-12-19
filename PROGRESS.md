@@ -380,11 +380,18 @@
 > IS now the registered `.initcall5.init` clocksource_done_booting
 > fs_initcall — its SwitchedTo print comes out of the engine walk
 > with live cell-encoding/endstate gates.**
-> **Next dependency-ready: F.5b — migrate `hpet_late_init` (an fs
-> level-5 entry that the reference table orders BEFORE
-> clocksource_done_booting) into the engine table**, then continue the
-> announcement-window migrations as their subsystems land
-> (F.8/F.9/F.10/F.12).** The
+> **F.5b (hpet_late_init table registration) LANDED 2026-12-19**
+> (see the ledger entry below; image 61ab8e974107…, matrix
+> **f5b-hpet 20/20**; evidence docs/evidence/f5b-hpet-20261219/):
+> the fs span now holds TWO gate-pinned cells in reference order —
+> hpet_late_init (L255-L257 print inside the walk, LIVE HPET facts +
+> CFG re-enable leg) then clocksource_done_booting (L258).**
+> **Next dependency-ready: F.8 — the device/driver model core**
+> (rust/drivers/base: kobject/kset/class/bus/driver/device +
+> probe/bind lifecycle — the shallowest prerequisite unlocking the
+> pnp/device-era announcement windows; derive from pinned
+> drivers/base/) and continue the window migrations as subsystems
+> land (F.9/F.10/F.11/F.12).** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
@@ -8110,3 +8117,42 @@ of size/config, hand-derivation-pinnable):
   (hpet_late_init5 @ ffffffff837035a8 < ...done_booting5 @ ...35bc),
   so the L255-L257 lines move INTO the engine walk in stream order;
   the multi-cell fs span gets exercised end-to-end).
+
+### 2026-12-19 — F.5b: hpet_late_init registered in the fs initcall table — LANDED
+
+- The mb41f window's HPET body (ARAT sentinel, LIVE ACPI HPET table +
+  GAS space_id/base bounds, general-cap comparators/period legs,
+  per-channel FSB_CAP candidate legs, the L255-L257 renders, the
+  HPET_CFG counter-reset/enable register leg) became the REAL
+  `#[no_mangle] f5_hpet_late_init() -> i32` (arch/x86/kernel/hpet.c
+  :1119-1156, fs_initcall :1156), registered by a SECOND
+  `.initcall5.init` global_asm cell placed BEFORE the
+  clocksource_done_booting cell — the reference table's order
+  (hpet_late_init5 @ ffffffff837035a8 < done_booting5 @ ...35bc);
+  the golden tail `if (!hpet_base.nr_clockevents) return 0` returns
+  C's 0 (zero hpet clockevents on this family; cpuhp tail honestly
+  unreached/out-of-model). The acpi_parse_hpet L66 replay now
+  re-reads the same LIVE table.
+- Gates: cells == 2, PER-CELL ordered decode (hpet cell word ->
+  f5_hpet_late_init, second -> f5_clocksource_done_booting — the
+  intra-level ORDER obligation graduated from recorded to LIVE),
+  calls + blacklisted == 2, no imbalance/failed; name_of covers both
+  fns (blacklist + WARN legs reach both names). Linked-table proof:
+  0x1067f00 cells decode (nm + raw payload.bin bytes) onto
+  0x1049660 / 0x1048a30 in reference order.
+- Pinned-config detail CLOSED: CONFIG_KALLSYMS=y verified
+  (defconfig-20261217T021654Z/.config:945) — the design note's
+  outstanding flag; no golden cmdline carries initcall_blacklist=.
+- Gates: workspace 777/0 (payload-only change); payload clippy
+  EXACTLY the 8 pre-existing sites (line-identical); fmt-clean. Image
+  61ab8e9741078b67a5d17442e73e36b96dbf26e4a181a1e5abc5451193dc21f3
+  (milestone f5b). BOOT MATRIX 20/20
+  (docs/evidence/f5b-hpet-20261219/matrix-f5b-hpet/; flag-4096
+  pit-flake 2 attempts).
+- NEXT: dependency-ready large tracks are the announcement-window
+  prerequisites (F.8 device/driver core -> pnp windows; F.10 ACPI ->
+  pnpacpi/acpi-scan windows; F.12 net core -> PF_INET/hash windows;
+  F.11 tty -> serial pair). Sequencing decision: F.8 — the
+  kobject/device core is the shallowest prerequisite that unlocks
+  three window families; begin the F.8 design derivation from the
+  pinned drivers/base/ source.
