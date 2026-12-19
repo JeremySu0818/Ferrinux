@@ -84,6 +84,16 @@ pub enum Kind {
     Pkg,
 }
 
+/// The scope-declaring object kinds (`acpi_ns_lookup`'s container
+/// set: Scope/Device/Processor/PowerResource/ThermalZone): a repeat
+/// declaration of the same path refers to the SAME node.
+const fn is_container(k: Kind) -> bool {
+    matches!(
+        k,
+        Kind::Scope | Kind::Device | Kind::Processor | Kind::PowerRes | Kind::Thermal
+    )
+}
+
 /// A recorded namespace entry. `raw` borrows the AML image (Buf
 /// payload bytes / Pkg term after the PkgLength / Method body term
 /// list after the flags byte / OperationRegion [space, addr, length]
@@ -270,6 +280,21 @@ impl<'a> Namespace<'a> {
         }
         if path.len() > PATH_CAPACITY {
             return Err(AcpiErr::AmlBadName);
+        }
+        // ACPICA node identity (`acpi_ns_lookup`): a Scope/Device and
+        // the other container redeclarations TARGET THE EXISTING
+        // NODE — the live DSDT re-enters `_SB_`/`_SB_.PCI0`/`\`/`_GPE`
+        // via Scope blocks, and only the first node is kept (its kind
+        // and payload stand). A repeat of a NON-container name object
+        // at an occupied path is a load failure (AE_ALREADY_EXISTS)
+        // — loud here too, never a silent duplicate entry.
+        if let Some(existing) = self.iter().find(|e| &e.path[..e.path_len] == path) {
+            let both_containers = is_container(existing.kind) && is_container(kind);
+            return if both_containers {
+                Ok(())
+            } else {
+                Err(AcpiErr::AmlBadName)
+            };
         }
         let mut p = [0u8; PATH_CAPACITY];
         p[..path.len()].copy_from_slice(path);

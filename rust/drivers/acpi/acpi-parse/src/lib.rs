@@ -35,10 +35,12 @@
 #![deny(warnings)]
 
 pub mod aml;
+pub mod devices;
 pub mod exec;
 pub mod fadt;
 pub mod link;
 pub mod osc;
+pub mod pnpids;
 pub mod resources;
 pub mod tables;
 
@@ -89,6 +91,13 @@ pub enum AcpiErr {
     /// resolved `_ADR` chain are touched; also every access through
     /// NoRegionOps) — explicit, never a silent zero.
     AmlUnsupportedRegion,
+    /// A scan-time object needs interpreter-backed EVALUATION (a
+    /// Method `_HID`/`_CID`/`_STA`, a Pkg `_CID`) — outside this
+    /// slice's static-data scope (devices.rs), never a guess.
+    DevMethodEval,
+    /// A device ids list / per-HID BUS-ID counter set exceeds the
+    /// modeled capacity (devices.rs) — explicit, never a truncation.
+    DevIdsLimit,
 }
 
 pub type AcpiResult<T> = core::result::Result<T, AcpiErr>;

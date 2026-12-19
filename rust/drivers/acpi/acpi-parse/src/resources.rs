@@ -434,3 +434,419 @@ impl ResList {
         self.descs[..self.count].iter()
     }
 }
+
+// ===========================================================================
+// F.10a: the pnpacpi consumer walk — `acpi_walk_resources` +
+// `pnpacpi_allocated_resource` (drivers/pnp/pnpacpi/rsparser.c:164-267)
+// with the `acpi_dev_resource_*` translations (drivers/acpi/resource.c)
+// and the legacy-IRQ MADT-override chain
+// (`acpi_dev_get_irqresource` :761-799 + `acpi_dev_irq_override`
+// :720-759; the x86-specific inputs are the caller's policy).
+// ===========================================================================
+
+/// The descriptor classes the pnp consumer records.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PnpResKind {
+    Io,
+    Mem,
+    Bus,
+    Irq,
+    Dma,
+}
+
+/// One resource the pnpacpi walk added to the device list
+/// (`struct resource` subset; IRQ legs carry the FINAL
+/// triggering/polarity — the override, if taken, is already applied).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PnpRes {
+    pub kind: PnpResKind,
+    pub start: u64,
+    pub end: u64,
+    /// Irq: the gsi; Dma: the channel.
+    pub gsi: u32,
+    /// Irq: 0 = level, 1 = edge (ACPI_LEVEL/EDGE_SENSITIVE).
+    pub trig: u8,
+    /// Irq: 0 = active high, 1 = active low (ACPI_ACTIVE_*).
+    pub pol: u8,
+    /// Irq: 0 = exclusive, 1 = shared (ACPI_EXCLUSIVE/SHARED).
+    pub share: u8,
+    /// IORESOURCE_DISABLED (the irqresource_disabled leg, resource.c
+    /// :690-700: a counted, never-printed entry with start = gsi).
+    pub disabled: bool,
+}
+
+const fn pnp_res_blank() -> PnpRes {
+    PnpRes {
+        kind: PnpResKind::Bus,
+        start: 0,
+        end: 0,
+        gsi: 0,
+        trig: 0,
+        pol: 0,
+        share: 0,
+        disabled: false,
+    }
+}
+
+/// The `pr_warn("ACPI: IRQ %d override to %s%s, %s%s")` leg
+/// (resource.c:787-793) rendered from these fields:
+/// `level/low` select the words, the `(!)` marks fire iff the
+/// overridden value differs from the descriptor's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct IrqWarn {
+    pub gsi: u32,
+    pub level: bool,
+    pub low: bool,
+    pub trig_mark: bool,
+    pub pol_mark: bool,
+}
+
+/// The x86-specific inputs of the override chain (arch side; the
+/// payload supplies them from the LIVE MADT/io-apic/mp_irqs state).
+pub trait IrqOverridePolicy {
+    /// `dmi_check_system` for the four `override_table` rows
+    /// (resource.c:711-716: row 0..2 = irq1_level_low_skip_override
+    /// for gsis 1/10/11, row 3 = irq1_edge_low_force_override gs
+    /// i1).
+    fn dmi_match(&self, row: usize) -> bool;
+    /// `acpi_int_src_ovr[]` (arch/x86/kernel/acpi/boot.c:59, set by
+    /// acpi_parse_int_src_ovr for each MADT INT_SRC_OVR source).
+    fn int_src_ovr(&self, gsi: u32) -> bool;
+    /// `boot_cpu_has(X86_FEATURE_ZEN)`.
+    fn zen(&self) -> bool;
+    /// `acpi_get_override_irq(gsi, &is_level, &active_low)` (x86
+    /// io_apic.c): `Some((is_level, active_low))`, `None` = the -1
+    /// error legs (no ioapic / pin / mp_INT entry → override
+    /// silently skipped).
+    fn override_irq(&self, gsi: u32) -> Option<(bool, bool)>;
+}
+
+/// `valid_IRQ` (resource.c, the IO-APIC-model leg; the
+/// ACPI_IRQ_MODEL_PLATFORM wildcard is out of this fixture family —
+/// the payload gates acpi_irq_model == IO-APIC).
+pub fn valid_irq(gsi: u32) -> bool {
+    gsi != 0 && gsi != 2
+}
+
+/// `acpi_dev_irq_override` (resource.c:720-759).
+pub fn dev_irq_override(
+    gsi: u32,
+    triggering: u8,
+    polarity: u8,
+    shareable: u8,
+    policy: &dyn IrqOverridePolicy,
+) -> bool {
+    // override_table rows (gsi, triggering, polarity, shareable,
+    // override); ACPI_LEVEL_SENSITIVE=0 EDGE=1, ACTIVE_HIGH=0 LOW=1,
+    // EXCLUSIVE=0 SHARED=1.
+    const ROWS: [(u32, u8, u8, u8, bool); 4] = [
+        (1, 0, 1, 0, false),
+        (10, 0, 1, 1, false),
+        (11, 0, 1, 1, false),
+        (1, 1, 1, 1, true),
+    ];
+    for (i, (irq, trig, pol, shr, ovr)) in ROWS.iter().enumerate() {
+        if *irq == gsi
+            && *trig == triggering
+            && *pol == polarity
+            && *shr == shareable
+            && policy.dmi_match(i)
+        {
+            return *ovr;
+        }
+    }
+    // The generic x86 policy (CONFIG_X86 block): always honor the
+    // MADT except for the i8042 PS/2 gsis 1 and 12.
+    if gsi != 1 && gsi != 12 {
+        return true;
+    }
+    if policy.int_src_ovr(gsi) {
+        return true;
+    }
+    if policy.zen() {
+        return false;
+    }
+    true
+}
+
+/// The decoded pnp-consumer resource list + override warnings
+/// (fixed capacity, fail-loud overflow).
+pub struct PnpCrsList {
+    pub res: [PnpRes; 16],
+    pub nres: usize,
+    pub warns: [IrqWarn; 8],
+    pub nwarn: usize,
+}
+
+impl PnpCrsList {
+    pub const fn new() -> Self {
+        PnpCrsList {
+            res: [pnp_res_blank(); 16],
+            nres: 0,
+            warns: [IrqWarn {
+                gsi: 0,
+                level: false,
+                low: false,
+                trig_mark: false,
+                pol_mark: false,
+            }; 8],
+            nwarn: 0,
+        }
+    }
+    fn push_res(&mut self, r: PnpRes) -> AcpiResult<()> {
+        if self.nres == self.res.len() {
+            return Err(AcpiErr::DevIdsLimit); // capacity — explicit
+        }
+        self.res[self.nres] = r;
+        self.nres += 1;
+        Ok(())
+    }
+    fn push_warn(&mut self, w: IrqWarn) -> AcpiResult<()> {
+        if self.nwarn == self.warns.len() {
+            return Err(AcpiErr::DevIdsLimit);
+        }
+        self.warns[self.nwarn] = w;
+        self.nwarn += 1;
+        Ok(())
+    }
+    pub fn res_iter(&self) -> core::slice::Iter<'_, PnpRes> {
+        self.res[..self.nres].iter()
+    }
+}
+
+impl Default for PnpCrsList {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The pnpacpi `_CRS` walk (see the section header). The consumer-
+/// visible address bounds follow the `acpi_dev_resource_*` form:
+/// address-space descriptors are [minimum, maximum] (acpi_decode_space),
+/// Memory32Fixed is [base, base+len-1]. Small IRQ descriptors expand
+/// one resource per mask bit, ascending (acpi_dev_resource_interrupt
+/// over the ACPICA interrupt list, rsirq.c mask-to-list conversion).
+/// START/END_DEPENDENT (+FUNCTIONS) legs continue (the consumer's
+/// break arms); VendorTyped continues (only the HP CCSR uuid has a
+/// leg — none in this fixture family). ExtIRQ (would be a
+/// check_override=false leg with ACPICA ext-irq flag decoding) and
+/// every other descriptor shape never occur in this fixture family:
+/// fail loud, never silently drop.
+pub fn walk_pnp_crs(data: &[u8], policy: &dyn IrqOverridePolicy) -> AcpiResult<PnpCrsList> {
+    let mut out = PnpCrsList::new();
+    let mut i = 0usize;
+    loop {
+        if i >= data.len() {
+            return Err(AcpiErr::AmlTruncated); // no EndTag
+        }
+        let b0 = data[i];
+        if b0 & 0x80 == 0 {
+            let small_type = b0 >> 3;
+            let dlen = (b0 & 7) as usize;
+            if i + 1 + dlen > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            if small_type == 0x0F {
+                if i + 1 + dlen != data.len() {
+                    return Err(AcpiErr::AmlPackageLimit);
+                }
+                return Ok(out);
+            }
+            match small_type {
+                0x08 => {
+                    // Small Word Address Space (IO): info@1, min16@2,
+                    // max16@4, alignment@6, len@7.
+                    if dlen < 7 {
+                        return Err(AcpiErr::AmlTruncated);
+                    }
+                    out.push_res(PnpRes {
+                        kind: PnpResKind::Io,
+                        start: le16(data, i + 2)? as u64,
+                        end: le16(data, i + 4)? as u64,
+                        ..pnp_res_blank()
+                    })?;
+                }
+                0x04 | 0x05 => {
+                    // IRQ (mask16 [+flags when dlen>=3]) / IRQNoFlags
+                    // (mask16, ACPICA defaults EDGE/HIGH/EXCLUSIVE —
+                    // rsirq.c:20-58).
+                    if dlen < 2 {
+                        return Err(AcpiErr::AmlTruncated);
+                    }
+                    let (mut trig, mut pol, share) = if dlen >= 3 {
+                        let fl = data[i + 3];
+                        (fl & 1, (fl >> 3) & 1, (fl >> 4) & 1)
+                    } else {
+                        (1u8, 0u8, 0u8)
+                    };
+                    let mask = le16(data, i + 1)? as u32;
+                    for bit in 0..16u32 {
+                        if mask & (1u32 << bit) == 0 {
+                            continue;
+                        }
+                        if !valid_irq(bit) {
+                            // irqresource_disabled: counted, printed
+                            // never.
+                            out.push_res(PnpRes {
+                                kind: PnpResKind::Irq,
+                                start: bit as u64,
+                                end: bit as u64,
+                                gsi: bit,
+                                disabled: true,
+                                ..pnp_res_blank()
+                            })?;
+                            continue;
+                        }
+                        if dev_irq_override(bit, trig, pol, share, policy) {
+                            if let Some((level, low)) = policy.override_irq(bit) {
+                                let ntrig: u8 = if level { 0 } else { 1 };
+                                let npol: u8 = if low { 1 } else { 0 };
+                                if trig != ntrig || pol != npol {
+                                    out.push_warn(IrqWarn {
+                                        gsi: bit,
+                                        level,
+                                        low,
+                                        trig_mark: ntrig != trig,
+                                        pol_mark: npol != pol,
+                                    })?;
+                                    trig = ntrig;
+                                    pol = npol;
+                                }
+                            }
+                        }
+                        out.push_res(PnpRes {
+                            kind: PnpResKind::Irq,
+                            start: bit as u64,
+                            end: bit as u64,
+                            gsi: bit,
+                            trig,
+                            pol,
+                            share,
+                            disabled: false,
+                        })?;
+                    }
+                }
+                0x09 => {
+                    // DMA: channel mask @1; the consumer records
+                    // channels[0] (lowest set bit) or a disabled
+                    // resource when the mask is blank
+                    // (rsparser.c:238-245).
+                    if dlen < 1 {
+                        return Err(AcpiErr::AmlTruncated);
+                    }
+                    let mask = data[i + 1];
+                    if mask == 0 {
+                        out.push_res(PnpRes {
+                            kind: PnpResKind::Dma,
+                            start: u64::from(u8::MAX), // (u8)-1
+                            end: 0,
+                            disabled: true,
+                            ..pnp_res_blank()
+                        })?;
+                    } else {
+                        let ch = mask.trailing_zeros();
+                        out.push_res(PnpRes {
+                            kind: PnpResKind::Dma,
+                            start: ch as u64,
+                            end: ch as u64,
+                            gsi: ch,
+                            ..pnp_res_blank()
+                        })?;
+                    }
+                }
+                _ => {
+                    // START/END_DEPENDENT (+FUNCTIONS) and the other
+                    // small types the consumer skips or never sees.
+                    let _ = small_type;
+                }
+            }
+            i += 1 + dlen;
+        } else {
+            if i + 3 > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            let dlen = le16(data, i + 1)? as usize;
+            if i + 3 + dlen > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            match b0 {
+                0x86 => {
+                    if dlen < 9 {
+                        return Err(AcpiErr::AmlTruncated);
+                    }
+                    let base = le32(data, i + 4)? as u64;
+                    let len = le32(data, i + 8)? as u64;
+                    out.push_res(PnpRes {
+                        kind: PnpResKind::Mem,
+                        start: base,
+                        end: base + len - 1,
+                        ..pnp_res_blank()
+                    })?;
+                }
+                0x87 | 0x88 | 0x8A => {
+                    // DWord/Word/QWord Address Space: rtype@3,
+                    // gran@6 then w-wide min,max,trans,len (w =
+                    // 4/2/8); the consumer sees [min, max].
+                    if dlen < 6 {
+                        return Err(AcpiErr::AmlTruncated);
+                    }
+                    let w = if b0 == 0x88 {
+                        2usize
+                    } else if b0 == 0x87 {
+                        4
+                    } else {
+                        8
+                    };
+                    if dlen + 3 < 6 + 5 * w {
+                        return Err(AcpiErr::AmlTruncated);
+                    }
+                    let rtype = data[i + 3];
+                    let rd = |off: usize| -> AcpiResult<u64> {
+                        Ok(match w {
+                            2 => le16(data, off)? as u64,
+                            4 => le32(data, off)? as u64,
+                            _ => {
+                                if off + 8 > data.len() {
+                                    return Err(AcpiErr::AmlTruncated);
+                                }
+                                let mut a = [0u8; 8];
+                                a.copy_from_slice(&data[off..off + 8]);
+                                u64::from_le_bytes(a)
+                            }
+                        })
+                    };
+                    let min = rd(i + 6 + w)?;
+                    let max = rd(i + 6 + 2 * w)?;
+                    let kind = match rtype {
+                        0 => PnpResKind::Mem,
+                        1 => PnpResKind::Io,
+                        2 => PnpResKind::Bus,
+                        _ => return Err(AcpiErr::AmlBadOpcode(b0 as u16)),
+                    };
+                    out.push_res(PnpRes {
+                        kind,
+                        start: min,
+                        end: max,
+                        ..pnp_res_blank()
+                    })?;
+                }
+                0x82 => {
+                    // Large EndTag form: stops the walk; must be last
+                    // (same posture as first_link_irq).
+                    if i + 3 + dlen != data.len() {
+                        return Err(AcpiErr::AmlPackageLimit);
+                    }
+                    return Ok(out);
+                }
+                0x8D => {
+                    // VendorTyped: only the HP CCSR uuid has a
+                    // consumer leg (rsparser.c:246-251 +
+                    // pnpacpi_parse_allocated_vendor) — none in this
+                    // fixture family: the silent AE_OK arm.
+                }
+                _ => return Err(AcpiErr::AmlBadOpcode(b0 as u16)),
+            }
+            i += 3 + dlen;
+        }
+    }
+}

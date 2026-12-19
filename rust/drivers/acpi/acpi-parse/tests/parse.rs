@@ -55,16 +55,19 @@ fn fixtures_checksum_and_frame() {
 
 #[test]
 fn namespace_count_and_structure_all_sizes() {
-    // 279 = the independent offline walker's 241 unique dict keys
-    // + 15 scope nodes (the walker records scopes separately, not in
-    // its dict) + 23 ACPICA-model nodes the walker's key-collision
-    // model loses: 24 NamedField nodes minus the 1 net
-    // OperationRegion slot restored by the Field-attach rule.
+    // 267 (scope-re-entry dedup, F.10a): the historical pin was 279,
+    // which double-counted the 12 re-entered Scope nodes (the DSDT
+    // re-enters `\`, `_SB_` x5, `_SB_.PCI0` x5, `_GPE`; the old count
+    // = 241 unique dict keys + 15 scope nodes + 23 ACPICA-model
+    // nodes). ACPICA node identity (`acpi_ns_lookup`) makes a Scope/
+    // Device redeclaration target the SAME node, so the namespace now
+    // holds exactly the unique nodes: 267 total = 264 objects + 3
+    // scope nodes (`\`, `_SB_`, `_GPE`).
     for m in [256u32, 512, 2048, 4096] {
         let ns = parse_size(m);
-        assert_eq!(ns.len(), 279, "namespace entries for {m} MiB");
+        assert_eq!(ns.len(), 267, "namespace entries for {m} MiB");
         let n = |k: Kind| ns.iter().filter(|e| e.kind == k).count();
-        assert_eq!(n(Kind::Scope), 15);
+        assert_eq!(n(Kind::Scope), 3, "unique scope nodes (`\\`, _SB_, _GPE)");
         assert_eq!(n(Kind::Device), 35);
         assert_eq!(n(Kind::Method), 80);
         assert_eq!(n(Kind::Processor), 4);

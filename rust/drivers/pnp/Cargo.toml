@@ -1,0 +1,14 @@
+[package]
+name = "pnp"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux PnP core objects + pnpacpi protocol driver (counterpart of drivers/pnp/{core.c,pnpacpi/core.c,pnpacpi/rsparser.c} subsets, pinned v7.3.9; F.10a — pnpacpi_init add chain over the scan-time acpi_device set, the legacy-IRQ override warnings and the found-count)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+acpi-parse = { path = "../acpi/acpi-parse" }

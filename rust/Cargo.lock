@@ -153,6 +153,13 @@ name = "percpu"
 version = "0.0.0"
 
 [[package]]
+name = "pnp"
+version = "0.0.0"
+dependencies = [
+ "acpi-parse",
+]
+
+[[package]]
 name = "printk"
 version = "0.0.0"
 

@@ -32,7 +32,12 @@
 //!   `build_opcode_2arg_dst`, hw/acpi/aml-build.c:685-695);
 //!   `LEqual 0x93` (buffer-vs-buffer compare, else integer compare;
 //!   mixed classes are `AE_AML_OPERAND_TYPE` = `AmlOperandType`,
-//!   never a silent false), `LNot 0x92`.
+//!   never a silent false), `LNot 0x92`, `Land 0x90`, `LOr 0x91`,
+//!   `LGreater 0x94`, `LLess 0x95` (integer compares,
+//!   `acpi_ex_do_logical_int_op`, exmisc.c); `ShiftLeft 0x79`,
+//!   `ShiftRight 0x7A` (Operand Operand Target?,
+//!   `acpi_ex_do_math_op` exmisc.c:156-175 — count >= 64 results 0;
+//!   F.10a the live HPET `_STA` vendor-id shift).
 //! - `Return 0xA4`: the first executed Return unwinds; a method that
 //!   falls off the end is `AmlNoReturnValue`
 //!   (AE_AML_NO_RETURN_VALUE).
@@ -68,6 +73,14 @@
 //!   resolves to `_ADR`-bearing Devices up to a bridge boundary are
 //!   accessed; anything else fails loud
 //!   (`AmlUnsupportedRegion`/`AclBadName`), never a silent zero.
+//! - `SystemMemory` (space 0) region access (F.10a: the live
+//!   `_SB_.HPET._STA` reads the `VEND`/`PRD_` NamedFields of the
+//!   `HPTM` region @ 0xFEFF0000 len 1024): routes through the
+//!   caller-provided `sys_mem_read/write` (payload: identity-mapped
+//!   MMIO — the `acpi_os_read/write_memory` analogue). Byte-aligned
+//!   NamedFields only (the live fields are bit 0/32, width 32);
+//!   region-limit failures match the ACPICA AE_AML_REGION_LIMIT
+//!   posture.
 //!
 //! Explicitly out of the evaluated set (fail loud, never silent):
 //! While/Break, Package operations, Store of a Buffer onto a Local
@@ -78,8 +91,8 @@
 //! absolute NameStrings in TermArg position (namespace resolution is
 //! single-NameSeg through the scope walk; the live link/IQCR/IQST
 //! programs use only bare NameSegs), arithmetic beyond
-//! And/Or/LEqual/LNot (the templates' ≤0xFFFF constants make u64
-//! arithmetic exact).
+//! And/Or/ShiftLeft/ShiftRight/LEqual/LGreater/LLess/Land/LOr/LNot
+//! (the templates' ≤0xFFFF constants make u64 arithmetic exact).
 //!
 //! no_std; fixed capacity; no unsafe; no allocation.
 
@@ -141,6 +154,18 @@ pub enum Val<'a> {
 pub trait RegionOps {
     fn pci_cfg_read(&mut self, adrs: &[u32], reg: u64, bits: u8) -> AcpiResult<u64>;
     fn pci_cfg_write(&mut self, adrs: &[u32], reg: u64, bits: u8, val: u64) -> AcpiResult<()>;
+    /// `SystemMemory` (space 0) access: `addr` is the ABSOLUTE
+    /// physical address (region address + NamedField byte offset),
+    /// `bits` the byte-aligned field width — the
+    /// `acpi_os_read/write_memory` analogue (payload: identity-mapped
+    /// MMIO; F.10a the live HPET `_STA` VEND/PRD_ reads). Default:
+    /// fail loud.
+    fn sys_mem_read(&mut self, _addr: u64, _bits: u8) -> AcpiResult<u64> {
+        Err(AcpiErr::AmlUnsupportedRegion)
+    }
+    fn sys_mem_write(&mut self, _addr: u64, _bits: u8, _val: u64) -> AcpiResult<()> {
+        Err(AcpiErr::AmlUnsupportedRegion)
+    }
 }
 
 /// Stand-in for evaluations that must not touch any region (the
@@ -457,11 +482,18 @@ fn ns_find<'n, 'a>(
 }
 
 /// Resolve a namespace Field entry to
-/// (`_ADR` chain, chain len, absolute config address, bit width)
-/// through the region's namestring and the field-block scope.
-fn ns_field_addr(ns: &Namespace<'_>, f: &NsEntry<'_>) -> AcpiResult<([u32; 4], usize, u64, u8)> {
+/// (region space, `_ADR` chain, chain len, absolute address, bit
+/// width) through the region's namestring and the field-block scope.
+/// Space 2 (`PCI_Config`) additionally resolves the device chain;
+/// space 0 (`SystemMemory`, F.10a the live `HPTM` @ 0xFED00000) is a
+/// direct absolute address.
+fn ns_field_addr(
+    ns: &Namespace<'_>,
+    f: &NsEntry<'_>,
+) -> AcpiResult<(u8, [u32; 4], usize, u64, u8)> {
     let (raw, bit_off, bits) = f.field_info().ok_or(AcpiErr::AmlBadName)?;
-    if bits > 64 || bits % 8 != 0 {
+    if bits > 64 || bits % 8 != 0 || bit_off % 8 != 0 {
+        // Byte-aligned access only (both live fixture field sets).
         return Err(AcpiErr::AmlBadName);
     }
     let (segs, nseg, rooted, parents) = aml::name_segments(raw);
@@ -495,64 +527,71 @@ fn ns_field_addr(ns: &Namespace<'_>, f: &NsEntry<'_>) -> AcpiResult<([u32; 4], u
     let rpath = core::str::from_utf8(&joined[..n]).map_err(|_| AcpiErr::AmlBadName)?;
     let region = ns.find(rpath).ok_or(AcpiErr::AmlBadName)?;
     let (space, addr, len) = region.region_info().ok_or(AcpiErr::AmlBadName)?;
-    if space != 2 {
+    if space != 0 && space != 2 {
         return Err(AcpiErr::AmlUnsupportedRegion);
     }
-    // PCI_Config device chain: walk the region's scope ancestors
-    // (leaf first), collecting `_ADR` ints from Devices until a
-    // Device WITHOUT `_ADR` (the host-bridge boundary). Every scope
-    // ancestor must resolve; reaching the root without the boundary
-    // is out of model.
-    let rscope = match rpath.rfind('.') {
-        Some(p) => &rpath[..p],
-        None => "",
-    };
+    // PCI_Config device chain (space 2 only): walk the region's scope
+    // ancestors (leaf first), collecting `_ADR` ints from Devices
+    // until a Device WITHOUT `_ADR` (the host-bridge boundary). Every
+    // scope ancestor must resolve; reaching the root without the
+    // boundary is out of model.
     let mut adrs = [0u32; 4];
     let mut nadrs = 0usize;
-    let mut sc = rscope;
-    loop {
-        if sc.is_empty() {
-            return Err(AcpiErr::AmlBadName);
-        }
-        let e = ns.find(sc).ok_or(AcpiErr::AmlBadName)?;
-        let mut abuf = [0u8; 64];
-        if sc.len() + 5 > abuf.len() {
-            return Err(AcpiErr::AmlBadName);
-        }
-        abuf[..sc.len()].copy_from_slice(sc.as_bytes());
-        abuf[sc.len()] = b'.';
-        abuf[sc.len() + 1..sc.len() + 5].copy_from_slice(b"_ADR");
-        let astr = core::str::from_utf8(&abuf[..sc.len() + 5]).map_err(|_| AcpiErr::AmlBadName)?;
-        match (e.kind, ns.find(astr).and_then(|a| a.int())) {
-            (Kind::Device, Some(adr)) => {
-                if nadrs >= 4 {
-                    return Err(AcpiErr::AmlPackageLimit);
-                }
-                adrs[nadrs] = adr as u32;
-                nadrs += 1;
-            }
-            _ => break, // bridge boundary (Device without _ADR)
-        }
-        sc = match sc.rfind('.') {
-            Some(p) => &sc[..p],
+    if space == 2 {
+        let rscope = match rpath.rfind('.') {
+            Some(p) => &rpath[..p],
             None => "",
         };
-    }
-    if nadrs == 0 {
-        return Err(AcpiErr::AmlBadName);
+        let mut sc = rscope;
+        loop {
+            if sc.is_empty() {
+                return Err(AcpiErr::AmlBadName);
+            }
+            let e = ns.find(sc).ok_or(AcpiErr::AmlBadName)?;
+            let mut abuf = [0u8; 64];
+            if sc.len() + 5 > abuf.len() {
+                return Err(AcpiErr::AmlBadName);
+            }
+            abuf[..sc.len()].copy_from_slice(sc.as_bytes());
+            abuf[sc.len()] = b'.';
+            abuf[sc.len() + 1..sc.len() + 5].copy_from_slice(b"_ADR");
+            let astr =
+                core::str::from_utf8(&abuf[..sc.len() + 5]).map_err(|_| AcpiErr::AmlBadName)?;
+            match (e.kind, ns.find(astr).and_then(|a| a.int())) {
+                (Kind::Device, Some(adr)) => {
+                    if nadrs >= 4 {
+                        return Err(AcpiErr::AmlPackageLimit);
+                    }
+                    adrs[nadrs] = adr as u32;
+                    nadrs += 1;
+                }
+                _ => break, // bridge boundary (Device without _ADR)
+            }
+            sc = match sc.rfind('.') {
+                Some(p) => &sc[..p],
+                None => "",
+            };
+        }
+        if nadrs == 0 {
+            return Err(AcpiErr::AmlBadName);
+        }
     }
     let byte = bit_off / 8;
     if byte + bits / 8 > len {
         // ACPICA AE_AML_REGION_LIMIT posture: fail loud.
         return Err(AcpiErr::AmlTruncated);
     }
-    Ok((adrs, nadrs, addr + byte, bits as u8))
+    Ok((space, adrs, nadrs, addr + byte, bits as u8))
 }
 
 fn region_read(env: Env<'_, '_>, regs: &mut dyn RegionOps, entry: &NsEntry<'_>) -> AcpiResult<u64> {
     let ns = env.ns.ok_or(AcpiErr::AmlNotInit)?;
-    let (adrs, nadrs, reg, bits) = ns_field_addr(ns, entry)?;
-    regs.pci_cfg_read(&adrs[..nadrs], reg, bits)
+    let (space, adrs, nadrs, reg, bits) = ns_field_addr(ns, entry)?;
+    if space == 0 {
+        regs.sys_mem_read(reg, bits)
+    } else {
+        regs.pci_cfg_read(&adrs[..nadrs], reg, bits)
+    }
 }
 
 fn region_write(
@@ -562,8 +601,12 @@ fn region_write(
     val: u64,
 ) -> AcpiResult<()> {
     let ns = env.ns.ok_or(AcpiErr::AmlNotInit)?;
-    let (adrs, nadrs, reg, bits) = ns_field_addr(ns, entry)?;
-    regs.pci_cfg_write(&adrs[..nadrs], reg, bits, val)
+    let (space, adrs, nadrs, reg, bits) = ns_field_addr(ns, entry)?;
+    if space == 0 {
+        regs.sys_mem_write(reg, bits, val)
+    } else {
+        regs.pci_cfg_write(&adrs[..nadrs], reg, bits, val)
+    }
 }
 
 fn target_write<'a>(
@@ -783,6 +826,52 @@ fn termarg<'a>(
             let bv = termarg(b, i, ev, env, &mut *regs, depth + 1)?;
             Ok(Val::Int(lequal(ev, a, bv)?))
         }
+        0x90 | 0x91 => {
+            // Land/LOr(TermArg, TermArg): acpi_ex_do_logical_int_op
+            // (exmisc.c) — non-zero truth.
+            let av = termarg(b, i, ev, env, &mut *regs, depth + 1)?;
+            let a = as_int(ev, av)?;
+            let bv = termarg(b, i, ev, env, &mut *regs, depth + 1)?;
+            let bval = as_int(ev, bv)?;
+            let r = if op == 0x90 {
+                a != 0 && bval != 0
+            } else {
+                a != 0 || bval != 0
+            };
+            Ok(Val::Int(u64::from(r)))
+        }
+        0x94 | 0x95 => {
+            // LGreater/LLess(TermArg, TermArg): integer compare
+            // (acpi_ex_do_logical_int_op); the live HPET `._STA`
+            // compares integers — a buffer operand is out-of-model
+            // here and as_int fails loud.
+            let av = termarg(b, i, ev, env, &mut *regs, depth + 1)?;
+            let a = as_int(ev, av)?;
+            let bv = termarg(b, i, ev, env, &mut *regs, depth + 1)?;
+            let bval = as_int(ev, bv)?;
+            let r = if op == 0x94 { a > bval } else { a < bval };
+            Ok(Val::Int(u64::from(r)))
+        }
+        0x79 | 0x7A => {
+            // ShiftLeft/ShiftRight(Operand1, Operand2, Target?):
+            // acpi_ex_do_math_op (exmisc.c:156-175) — count >=
+            // integer bit width (64) results 0, both directions.
+            let av = termarg(b, i, ev, env, &mut *regs, depth + 1)?;
+            let a = as_int(ev, av)?;
+            let bv = termarg(b, i, ev, env, &mut *regs, depth + 1)?;
+            let sh = as_int(ev, bv)?;
+            let r = if sh >= 64 {
+                0
+            } else if op == 0x79 {
+                a << sh
+            } else {
+                a >> sh
+            };
+            if let Some(t) = parse_target(b, i)? {
+                target_write(ev, env, &mut *regs, t, Val::Int(r))?;
+            }
+            Ok(Val::Int(r))
+        }
         0x92 => {
             // LNot(TermArg)
             let av = termarg(b, i, ev, env, &mut *regs, depth + 1)?;
@@ -954,10 +1043,10 @@ fn term<'a>(
                 Target::Local(_) => Err(AcpiErr::AmlBadName),
             }
         }
-        // Terms that are superoperators with a target (Store/And/Or)
-        // run through the TermArg machine: the target write already
-        // happened inside termarg.
-        0x70 | 0x7B | 0x7D => {
+        // Terms that are superoperators with a target (Store/And/Or/
+        // ShiftLeft/ShiftRight) run through the TermArg machine: the
+        // target write already happened inside termarg.
+        0x70 | 0x7B | 0x7D | 0x79 | 0x7A => {
             termarg(b, i, ev, env, &mut *regs, depth + 1)?;
             Ok(None)
         }
