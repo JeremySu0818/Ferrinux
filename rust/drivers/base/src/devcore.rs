@@ -30,6 +30,19 @@ pub struct DeviceInit<'a> {
     pub platform: Option<&'a [u8]>,
     /// ≙ `dev->release != NULL` (root_device_release etc.).
     pub has_release: bool,
+    /// ≙ `dev->id` (pre-set before device_add's "%s%u" naming
+    /// leg, core.c:3678-3679).
+    pub id: u32,
+    /// ≙ `dev->kobj.parent = parent_of_root` PRE-SET before
+    /// device_register (subsys_register, bus.c:1334). Survives
+    /// device_add when get_device_parent returns NULL glue
+    /// (`if (kobj)` core.c:3693-3694 does not clobber it).
+    pub kobj_parent: kobject::Kid,
+    /// ≙ `dev_assign_offline` / `dev_assign_offline_disabled`
+    /// pre-set (register_cpu cpu.c:425-426, __add_memory_block
+    /// memory.c:699).
+    pub offline: bool,
+    pub offline_disabled: bool,
 }
 
 impl DeviceModel {
@@ -54,6 +67,9 @@ impl DeviceModel {
             d.bus = init.bus;
             d.class = init.class;
             d.has_dev_release = init.has_release;
+            d.id = init.id;
+            d.offline = init.offline;
+            d.offline_disabled = init.offline_disabled;
             if let Some(pn) = init.platform {
                 d.platform = true;
                 let n = pn.len().min(kobject::NAME_MAX);
@@ -63,6 +79,11 @@ impl DeviceModel {
         }
         tab.kobject_init(kid, &DEVICE_KTYPE);
         tab.slots[kid as usize].kset = self.devices_kset; // :3234
+        if init.kobj_parent != kobject::NIL {
+            // ≙ subsys_register's `dev->kobj.parent = parent_of_root`
+            // (bus.c:1334) before device_register.
+            tab.slots[kid as usize].parent = init.kobj_parent;
+        }
         if let Some(name) = init.name {
             // ≙ dev_set_name (core.c:3528-3545): the kobject name.
             let _ = tab.kobject_set_name(kid, Some(name));
@@ -92,14 +113,52 @@ impl DeviceModel {
             self.devices[did as usize].p_live = true; // device_private_init :3658-3661
         }
 
-        // :3677-3681: named? else bus->dev_name enumeration (every
-        // bus_type in this window has dev_name == NULL) -> -EINVAL.
+        // :3677-3681: named? else the bus's SIMPLE DEVICE
+        // ENUMERATION `dev_set_name(dev, "%s%u", bus->dev_name,
+        // dev->id)`; else -EINVAL. The F.8c system subsystems
+        // (memory/node/cpu/container) carry dev_name; platform/
+        // faux/auxiliary devices always arrive pre-named.
         let named = tab.slot(kid).is_some_and(|s| s.name_len > 0);
         if !named {
-            error = EINVAL;
-            self.name_error(did);
-            self.put_device(tab, did); // done:
-            return error;
+            let dn = self.devices[did as usize]
+                .bus
+                .and_then(|t| t.dev_name)
+                .map(|dn| (dn, self.devices[did as usize].id));
+            match dn {
+                Some((prefix, id)) => {
+                    // Build "%s%u" (dev_set_name vsprintf leg).
+                    let mut buf = [0u8; kobject::NAME_MAX];
+                    let n = prefix.len().min(kobject::NAME_MAX - 8);
+                    buf[..n].copy_from_slice(&prefix[..n]);
+                    let mut v = id;
+                    let mut digits = [0u8; 10];
+                    let mut nd = 0usize;
+                    loop {
+                        digits[nd] = b'0' + (v % 10) as u8;
+                        nd += 1;
+                        v /= 10;
+                        if v == 0 {
+                            break;
+                        }
+                    }
+                    for k in 0..nd {
+                        buf[n + k] = digits[nd - 1 - k];
+                    }
+                    let total = n + nd;
+                    if tab.kobject_set_name(kid, Some(&buf[..total])) != 0 {
+                        error = ENOMEM; // name-capacity leg
+                        self.name_error(did);
+                        self.put_device(tab, did); // done:
+                        return error;
+                    }
+                }
+                None => {
+                    error = EINVAL;
+                    self.name_error(did);
+                    self.put_device(tab, did); // done:
+                    return error;
+                }
+            }
         }
 
         let parent = self.devices[did as usize].parent;
@@ -226,10 +285,28 @@ impl DeviceModel {
                 Err(e) => (NIL, e),
             }
         } else {
-            // :3364-3372 bus dev_root leg: `bus_get_dev_root` is only
-            // ever populated by bus_register_dev_root (bus.c:1325-
-            // 1346) — the PCI-era root device, called by NO bus in
-            // this window (honest absence).
+            // :3364-3374 "subsystems can specify a default root
+            // directory for their devices": a parentless device on
+            // a bus WITH a dev_root (populated by subsys_register
+            // for the F.8c system subsystems; bus_register_dev_root
+            // is the PCI-era leg, still absent) lives under the
+            // ROOT DEVICE KOBJ. bus_get_dev_root = get_device
+            // (sp->dev_root) then the caller's put_device — net
+            // zero; the hierarchy ref is taken later by
+            // kobject_add's kobject_get(parent).
+            if parent == NONE {
+                if let Some(ty) = self.devices[did as usize].bus {
+                    if let Some(bid) = self.bus_to_subsys_ty(tab, ty) {
+                        let root = self.buses[bid as usize].dev_root;
+                        if root != NONE {
+                            let rk = self.devices[root as usize].kobj;
+                            self.get_device(tab, root); // get_device(sp->dev_root)
+                            self.put_device(tab, root); // the caller's put
+                            return (rk, 0); // kobj = &dev_root->kobj
+                        }
+                    }
+                }
+            }
             if parent != NONE {
                 return (self.devices[parent as usize].kobj, 0); // :3376-3377 borrow
             }
@@ -367,6 +444,10 @@ impl DeviceModel {
             class: None,
             platform: None,
             has_release: true,
+            id: 0,
+            kobj_parent: kobject::NIL,
+            offline: false,
+            offline_disabled: false,
         };
         let (did, err) = self.device_register(tab, &init);
         if err != 0 {

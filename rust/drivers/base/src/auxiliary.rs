@@ -13,6 +13,7 @@ use kobject::KobjectTable;
 /// ≙ `static const struct bus_type auxiliary_bus_type`.
 pub static AUXILIARY_BUS_TYPE: BusType = BusType {
     name: b"auxiliary",
+    dev_name: None, // verified (auxiliary.c:249-256)
     match_fn: Some(auxiliary_match),
     probe: Some(auxiliary_bus_probe),
     remove: Some(auxiliary_bus_remove),

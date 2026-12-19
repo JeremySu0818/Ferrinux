@@ -17,6 +17,7 @@ use kobject::KobjectTable;
 /// ≙ `const struct bus_type platform_bus_type` (platform.c:1577).
 pub static PLATFORM_BUS_TYPE: BusType = BusType {
     name: b"platform",
+    dev_name: None, // verified: the pinned literal has NO .dev_name (platform.c:1577-1589)
     match_fn: Some(platform_match),
     probe: Some(platform_bus_probe),
     remove: Some(platform_bus_remove),
@@ -126,6 +127,10 @@ pub fn platform_bus_init(model: &mut DeviceModel, tab: &mut KobjectTable) -> i32
         class: None,
         platform: None,
         has_release: false,
+        id: 0,
+        kobj_parent: kobject::NIL,
+        offline: false,
+        offline_disabled: false,
     };
     let (did, error) = model.device_register(tab, &init); // :1620
     if error != 0 {
@@ -212,6 +217,10 @@ pub fn platform_device_register(
         // platform_device_release (platform.c:640) — the whole
         // platform_object kfree; the slot model frees record+slot.
         has_release: true,
+        id: 0,
+        kobj_parent: kobject::NIL,
+        offline: false,
+        offline_disabled: false,
     };
     let (did, err) = model.device_register(tab, &dev_init);
     if err != 0 {

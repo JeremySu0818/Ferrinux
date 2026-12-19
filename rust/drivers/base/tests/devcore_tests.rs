@@ -12,7 +12,7 @@ use drivers_base::platform::{
     platform_bus_init, platform_device_register, PlatformDeviceInit, PLATFORM_BUS_TYPE,
 };
 use drivers_base::BaseRegistry;
-use kobject::{KobjType, KobjectTable, NIL};
+use kobject::{KobjectTable, NIL};
 use std::cell::Cell;
 
 thread_local! {
@@ -43,8 +43,6 @@ fn remove_count(_m: &mut DeviceModel, _t: &mut KobjectTable, _d: Did) {
     REMOVES.with(|c| c.set(c.get() + 1));
 }
 
-struct TestBusHolder(&'static BusType);
-
 fn bk2_pre(w: &World) -> Bid {
     w.model.bus_to_subsys(&w.tab, b"platform").unwrap()
 }
@@ -53,6 +51,7 @@ fn make_bus(name: &'static [u8]) -> &'static BusType {
     // leaked statics for the &'static bus/driver types (test-only).
     Box::leak(Box::new(BusType {
         name,
+        dev_name: None,
         match_fn: None,
         probe: None,
         remove: None,
@@ -60,7 +59,7 @@ fn make_bus(name: &'static [u8]) -> &'static BusType {
     }) as Box<BusType>)
 }
 
-fn make_drv<'a>(
+fn make_drv(
     name: &'static [u8],
     bus: &'static BusType,
     ids: &'static [&'static [u8]],
@@ -173,6 +172,10 @@ fn f8b_plain_device_placement() {
         class: None,
         platform: None,
         has_release: true,
+        id: 0,
+        kobj_parent: kobject::NIL,
+        offline: false,
+        offline_disabled: false,
     };
     let (did, err) = w.model.device_register(&mut w.tab, &init);
     assert_eq!(err, 0);
@@ -217,6 +220,10 @@ fn f8b_device_add_failures() {
         class: None,
         platform: None,
         has_release: false,
+        id: 0,
+        kobj_parent: kobject::NIL,
+        offline: false,
+        offline_disabled: false,
     };
     let (did, err) = w.model.device_register(&mut w.tab, &init);
     assert_eq!(err, EINVAL);
@@ -243,6 +250,10 @@ fn f8b_device_add_failures() {
         class: None,
         platform: None,
         has_release: true,
+        id: 0,
+        kobj_parent: kobject::NIL,
+        offline: false,
+        offline_disabled: false,
     };
     let (_d1, e1) = w2.model.device_register(&mut w2.tab, &first);
     assert_eq!(e1, 0);
@@ -421,6 +432,10 @@ fn f8b_platform_driver_before_device() {
         class: None,
         platform: None,
         has_release: true,
+        id: 0,
+        kobj_parent: kobject::NIL,
+        offline: false,
+        offline_disabled: false,
     };
     let (fdid, err) = w.model.device_register(&mut w.tab, &fdev_init);
     assert_eq!(err, 0);
@@ -464,7 +479,7 @@ fn f8b_driver_override_leg() {
     assert_eq!(probes(), 0);
     // (match function leg verified through __driver_attach when a
     // driver registers after the override is set:)
-    let drv2 = make_drv(b"special", &PLATFORM_BUS_TYPE, &[]);
+    let _drv2 = make_drv(b"special", &PLATFORM_BUS_TYPE, &[]);
     // duplicate name -> EBUSY; use distinct name + override match:
     w.model.device_set_driver_override(did, b"second");
     let drv2 = Box::leak(Box::new(DriverType {
@@ -552,6 +567,7 @@ fn f8b_auxiliary_bus_init_shape() {
 fn f8b_driver_no_bus_leg() {
     let w0 = World::new();
     let bus = Box::leak(Box::new(BusType {
+        dev_name: None,
         name: b"ghostbus",
         match_fn: None,
         probe: None,
@@ -616,6 +632,10 @@ fn f8b_class_glue_dirs() {
         class: None,
         platform: None,
         has_release: true,
+        id: 0,
+        kobj_parent: kobject::NIL,
+        offline: false,
+        offline_disabled: false,
     };
     let (parent, _) = w.model.device_register(&mut w.tab, &pinit);
     let cinit = DeviceInit {
@@ -625,6 +645,10 @@ fn f8b_class_glue_dirs() {
         class: Some(cls),
         platform: None,
         has_release: true,
+        id: 0,
+        kobj_parent: kobject::NIL,
+        offline: false,
+        offline_disabled: false,
     };
     let (d1, err) = w.model.device_register(&mut w.tab, &cinit);
     assert_eq!(err, 0);
@@ -684,6 +708,10 @@ fn f8b_class_device_no_parent_uses_virtual() {
         class: Some(cls),
         platform: None,
         has_release: true,
+        id: 0,
+        kobj_parent: kobject::NIL,
+        offline: false,
+        offline_disabled: false,
     };
     let (did, err) = w.model.device_register(&mut w.tab, &init);
     assert_eq!(err, 0);
@@ -703,6 +731,10 @@ fn f8b_class_device_no_parent_uses_virtual() {
         class: Some(cls),
         platform: None,
         has_release: true,
+        id: 0,
+        kobj_parent: kobject::NIL,
+        offline: false,
+        offline_disabled: false,
     };
     let (d2, _) = w.model.device_register(&mut w.tab, &init2);
     let glue2 = w.tab.slot(w.model.dev_kobj(d2)).unwrap().parent;

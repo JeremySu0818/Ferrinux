@@ -12139,6 +12139,105 @@ fn f8b_driver_init() {
         panic_f8b_gate(b"device-core print leg");
     }
 
+    // ---- F.8c: the /sys/devices/system subsystems (init.c:39-42) ----
+    // memory_dev_init -> node_dev_init -> cpu_dev_init ->
+    // container_dev_init, all four on LIVE boot state (the sparse
+    // present-section table, the memblock MEMORY regions, the ACPI
+    // topology pin, the F.3 zone objects).
+    let system_kobj = match tab.krec(reg.system_kset) {
+        Some(k) => k.kobj,
+        None => panic_f8b_gate(b"system kset missing at f8c"),
+    };
+    // SAFETY: single-CPU boot era; MB11_OBJ_MODEL was fully built at
+    // the mm_core_init position and payload reads are sequential
+    // (the established addr_of route, F.3/F.4 pattern).
+    let m11 =
+        unsafe { &*core::ptr::addr_of!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>() };
+    // SAFETY: as above; MB5C_MEMORY is frozen after the early-reserve
+    // era and this section only reads it.
+    let memory_regions = unsafe { &*core::ptr::addr_of!(MB5C_MEMORY) };
+    // The live topology pin (the same deterministic ACPI walk the
+    // smpbringup era gates; multi-node is an HONEST out-of-model
+    // halt — the SRAT single-domain pin is a hard precondition here).
+    let (ncpus, nnodes) = acpi_topology();
+    if nnodes != 1 || ncpus == 0 || ncpus > base::model::NCPUS {
+        panic_f8b_gate(b"topology out of model at f8c");
+    }
+    // memory_dev_init (memory.c:952-986): the panic legs render as
+    // print-ring records and the nonzero return HALTS (upstream
+    // panics — out-of-model detection, never a false continue).
+    if base::memory::memory_dev_init(model, tab, system_kobj, |from| {
+        m11.memmap.table.next_present(from)
+    }) != 0
+    {
+        panic_f8b_gate(b"memory_dev_init leg");
+    }
+    // Node 0's POPULATED zones (the C populated_zone filter over
+    // NODE_DATA(0)->node_zones, true zone indices preserved).
+    let mut zones = [base::memory::PopulatedZone {
+        idx: 0,
+        start_pfn: 0,
+        end_pfn: 0,
+    }; base::memory::MAX_NR_ZONES];
+    let mut nz = 0usize;
+    for zi in 0..base::memory::MAX_NR_ZONES {
+        let z = &m11.zones[zi];
+        if z.managed_pages <= 0 {
+            continue; // populated_zone() (mmzone.h)
+        }
+        zones[nz] = base::memory::PopulatedZone {
+            idx: zi,
+            start_pfn: z.zone_start_pfn,
+            end_pfn: z.zone_start_pfn + z.spanned_pages - 1,
+        };
+        nz += 1;
+    }
+    // The memblock MEMORY regions with nids (NUMA_MEMBLKS + the
+    // SRAT single-domain pin: every region is node 0).
+    let mut regions = [(0u64, 0u64, 0i32); memblock::MEMBLOCK_MAX_REGIONS];
+    let mut nr = 0usize;
+    for r in memory_regions.iter() {
+        regions[nr] = (r.base, r.size, 0);
+        nr += 1;
+    }
+    // node_dev_init (node.c:995-1019): panic legs -> print ring +
+    // halt.
+    if base::nodedev::node_dev_init(
+        model,
+        tab,
+        system_kobj,
+        &[0u32], // for_each_online_node: node 0 (the SRAT pin)
+        &regions[..nr],
+        |nid| nid == 0, // node_online map
+        &zones[..nz],
+    ) != 0
+    {
+        panic_f8b_gate(b"node_dev_init leg");
+    }
+    // cpu_dev_init (cpu.c:689-697): possible == present == online ==
+    // ncpus (the smpbringup pin); cpu_to_node 0 (single domain).
+    if base::cpudev::cpu_dev_init(
+        model,
+        tab,
+        system_kobj,
+        ncpus as u32,
+        |i| (i as usize) < ncpus,
+        |i| (i as usize) < ncpus,
+        |_i| 0,
+    ) != 0
+    {
+        panic_f8b_gate(b"cpu_dev_init leg");
+    }
+    // container_dev_init (container.c:34-45): the failure pr_err
+    // lands in the print ring (the ring gate below catches);
+    // upstream ignores the return value — so do we.
+    base::container::container_dev_init(model, tab, system_kobj);
+    // Any F.8c divergence print (the panic-prone legs or the
+    // container pr_err) means a stream the golden never contains.
+    if model.print_count != 0 {
+        panic_f8b_gate(b"system-subsystem print leg");
+    }
+
     // Boot-verification gates: the FULL registry endstate — exact
     // names, exact parents, exact refcounts (parent transfers),
     // in_sysfs, and NO uevent flags anywhere (every kset's own
@@ -12152,11 +12251,52 @@ fn f8b_driver_init() {
         Some(k) => k.kobj,
         None => panic_f8b_gate(b"bus kset missing"),
     };
+    // F.8c INDEPENDENT expectations — derived from the live sparse
+    // walk and the ACPI topology pin, never from the model's own
+    // tables (the model must agree with the boot state, not itself).
+    let mut want_mem_ids = [0u32; 64]; // == base-crate NMEM capacity
+    let nmem_want: usize = {
+        let mut ids = 0usize;
+        let mut last = u64::MAX;
+        let mut nr_opt = m11.memmap.table.next_present(0);
+        while let Some(nr) = nr_opt {
+            let id = nr / model.sections_per_block.max(1);
+            if id != last {
+                // PHYSICAL block ids (memory.c:172,
+                // :806 — mem->start_section_nr =
+                // block_id * sections_per_block), NOT a dense
+                // counter: at 4 GiB the 3-4 GiB MMIO hole makes
+                // the live set memory0..23 + memory32..39, and
+                // the m4096 boot PROVED the distinction (a dense
+                // plan halted the member-name gate 2026-12-19).
+                if ids >= want_mem_ids.len() {
+                    panic_f8b_gate(b"nmem id cap");
+                }
+                want_mem_ids[ids] = id as u32;
+                ids += 1;
+                last = id;
+            }
+            nr_opt = m11.memmap.table.next_present(nr + 1);
+        }
+        ids
+    };
+    let ncpu_want = ncpus;
+    let nnode_want = 1usize;
     let want: [(&str, kobject::Kid, &[u8], kobject::Kid, u32); 11] = [
         // devices_kset kobj: base + system_kset parent + TWO plain
         // devices (faux root, platform), each taking the kobject_add
-        // kset-parent + kset_get pair (kobject.c:224-232).
-        ("devices", devices_kobj, b"devices", kobject::NIL, 6),
+        // kset-parent + kset_get pair (kobject.c:224-232) + the FOUR
+        // system root-device joins + every bus-member join (the
+        // dev_root-placed devices join devices_kset but take NO
+        // devices_kobj parent-get — the parent ref goes to their
+        // root device kobj).
+        (
+            "devices",
+            devices_kobj,
+            b"devices",
+            kobject::NIL,
+            6 + 4 + (nmem_want + ncpu_want + nnode_want) as u32,
+        ),
         (
             "system",
             match tab.krec(reg.system_kset) {
@@ -12165,16 +12305,18 @@ fn f8b_driver_init() {
             },
             b"system",
             devices_kobj,
-            1,
+            // base + the FOUR pre-set-parent root-device hierarchy
+            // refs (kobject_add's kobject_get(parent), kobject.c).
+            1 + 4,
         ),
         (
             "bus",
             bus_kobj_gate,
             b"bus",
             kobject::NIL,
-            // base + each of the three bus subsys ksets' join +
-            // parent references.
-            7,
+            // base + each of the SEVEN bus subsys ksets' join +
+            // parent references (3 F.8b + 4 F.8c buses).
+            7 + 8,
         ),
         (
             "class",
@@ -12224,11 +12366,16 @@ fn f8b_driver_init() {
             panic_f8b_gate(tag.as_bytes());
         }
     }
-    // Registry + device-core shape: 23 kobjects, 14 ksets
-    // (5 registry + 3 bus subsys + 6 per-bus devices/drivers).
+    // Registry + device-core shape: F.8b's 23 kobjects + 14 ksets,
+    // plus F.8c's 12 kset objects (4 subsys + 8 per-bus devices/
+    // drivers), 4 root devices, Nmem memory blocks, 1 node device
+    // and Ncpu cpu devices.
     let objs = tab.slots.iter().filter(|s| s.used).count();
     let ksets = tab.ksets.iter().filter(|k| k.used).count();
-    if objs != 23 || ksets != 14 || tab.events() != 0 {
+    if objs != 23 + 12 + 4 + nmem_want + ncpu_want + nnode_want
+        || ksets != 14 + 12
+        || tab.events() != 0
+    {
         panic_f8b_gate(b"registry shape");
     }
 
@@ -12237,21 +12384,27 @@ fn f8b_driver_init() {
     // subsys is BUS_KTYPE with its ADD flag LIVE (bus_uevent_filter
     // passes bus ktypes — contrast the registry ksets above, whose
     // own uevents all took the no-kset -EINVAL leg).
-    // (name, subsys kobject refcount, drivers_kset refcount). The
-    // drivers_kset extra comes from faux_bus_init's
-    // driver_register(&faux_driver) (faux.c:247): bus_add_driver
-    // assigns priv->kobj.kset = sp->drivers_kset with a NULL parent
-    // (bus.c:776-779), so kobject_add_internal takes BOTH the
-    // kset-as-parent reference and the kobj_kset_join reference
-    // (kobject.c:227-233) = base 1 + 2 = 3. The other two buses have
-    // no drivers yet (platform_bus is a bus-less device, auxiliary
-    // registers only its bus).
-    let want_bus: [(&[u8], u32, u32); 3] = [
-        (b"faux", 4u32, 3u32),
-        (b"platform", 3u32, 1u32),
-        (b"auxiliary", 3u32, 1u32),
+    let want_bus: [(&[u8], u32, u32, u32); 7] = [
+        // (name, subsys kobj refcount = 1 + 2 kset parents + member
+        //  refs, klist_devices members, drivers_kset refcount) in
+        // driver_init sequence order. The drivers_kset column: faux
+        // = 3 — driver_register(&faux_driver) (faux.c:247) adds a
+        // priv kobject with kset=drivers_kset and NULL parent,
+        // taking BOTH the kset-as-parent reference and the
+        // kobj_kset_join/kset_get pair (bus.c:776-779,
+        // kobject.c:227-233); every other bus has NO drivers in
+        // this window (memory/node/cpu/container devices are
+        // bus-less drivers-wise — they sit on their bus's devices
+        // klist, and platform_bus/faux-root are plain devices).
+        (b"faux", 4u32, 0u32, 3u32),
+        (b"platform", 3u32, 0u32, 1u32),
+        (b"auxiliary", 3u32, 0u32, 1u32),
+        (b"memory", 3 + nmem_want as u32, nmem_want as u32, 1u32),
+        (b"node", 3 + nnode_want as u32, nnode_want as u32, 1u32),
+        (b"cpu", 3 + ncpu_want as u32, ncpu_want as u32, 1u32),
+        (b"container", 3u32, 0u32, 1u32),
     ];
-    let mut bus_bids = [base::model::NONE; 3];
+    let mut bus_bids = [base::model::NONE; 7];
     {
         let mut cur = tab.ksets[reg.bus_kset as usize].list_next;
         let mut i = 0usize;
@@ -12280,12 +12433,27 @@ fn f8b_driver_init() {
                 Some(b) => b,
                 None => panic_f8b_gate(b"bus rec missing"),
             };
-            if !brec.autoprobe || brec.dev_head != base::model::NONE {
-                panic_f8b_gate(b"bus autoprobe/devlist");
+            if !brec.autoprobe {
+                panic_f8b_gate(b"bus autoprobe");
+            }
+            // klist_devices membership count (klist walk).
+            {
+                let mut n = 0usize;
+                let mut d = brec.dev_head;
+                while d != base::model::NONE {
+                    n += 1;
+                    if n > 255 {
+                        panic_f8b_gate(b"bus klist cycle");
+                    }
+                    d = model.devices[d as usize].kn_bus_next;
+                }
+                if n != want_bus[i].2 as usize {
+                    panic_f8b_gate(b"bus devlist count");
+                }
             }
             for (ksid, wname, wrefs) in [
                 (brec.dev_ksid, b"devices".as_slice(), 1u32),
-                (brec.drv_ksid, b"drivers".as_slice(), want_bus[i].2),
+                (brec.drv_ksid, b"drivers".as_slice(), want_bus[i].3),
             ] {
                 let ko = match tab.krec(ksid) {
                     Some(k) => k.kobj,
@@ -12315,20 +12483,43 @@ fn f8b_driver_init() {
         }
     }
 
-    // devices_kset membership in sequence order: the faux root and
-    // the platform_bus device. BOTH are plain (no bus, no class) ->
-    // dev_uevent_filter DROPS their uevents (ADD flags false,
-    // core.c:2673-2686) and both sit directly under devices_kset
-    // (the kobject_add kset fallback, core.c:3376-3378 +
-    // kobject.c:226-232). No "virtual" dir exists at this point.
+    // devices_kset membership in kobject_add (creation) order: the
+    // faux root, the platform_bus device, then the F.8c system
+    // subsystems in sequence order — each root device PRE-PARENTED
+    // on system_kobj (plain: filter DROPS its ADD, refcount 1) and
+    // its bus members dev_root-placed under the root device kobj
+    // (filter PASSES: ADD LIVE, refcount 2 = base + bus klist).
+    // No "virtual" dir exists at this point.
     {
-        let want_dev: [&[u8]; 2] = [b"faux", b"platform"];
+        // Root-device kobjs for the parent checks.
+        let root_kobj = |i: usize| -> kobject::Kid {
+            let brec = match model.bus(bus_bids[i]) {
+                Some(b) => b,
+                None => panic_f8b_gate(b"f8c bus rec"),
+            };
+            if brec.dev_root == base::model::NONE {
+                panic_f8b_gate(b"f8c dev_root unset");
+            }
+            match model.dev(brec.dev_root) {
+                Some(d) => d.kobj,
+                None => panic_f8b_gate(b"f8c dev_root rec"),
+            }
+        };
+        let mem_rk = root_kobj(3);
+        let node_rk = root_kobj(4);
+        let cpu_rk = root_kobj(5);
+        let total = 2 + 4 + nmem_want + nnode_want + ncpu_want;
         let mut cur = tab.ksets[reg.devices_kset as usize].list_next;
         let mut i = 0usize;
         let mut faux_did = base::model::NONE;
         let mut plat_did = base::model::NONE;
+        // The four system root devices, captured by position for the
+        // BusRec.dev_root cross-check below.
+        let mut root_dids = [base::model::NONE; 4]; // mem, node, cpu, cont
+                                                    // Expected member plan: (name, parent, refs, add_live).
+                                                    // Numbered members get generated names below.
         while cur != kobject::HEAD {
-            if i >= want_dev.len() {
+            if i >= total {
                 panic_f8b_gate(b"devices_kset overflow");
             }
             let st = match tab.slot(cur) {
@@ -12339,60 +12530,188 @@ fn f8b_driver_init() {
                 Some(d) => d,
                 None => panic_f8b_gate(b"devices_kset member not a device"),
             };
-            let ktype_dev =
-                matches!(st.ktype, Some(t) if core::ptr::eq(t, &base::model::DEVICE_KTYPE));
-            if tab.name(cur) != want_dev[i]
-                || !ktype_dev
-                || st.parent != devices_kobj
-                || st.refcount != 1
-                || st.state_add_uevent_sent
-                || st.state_remove_uevent_sent
-            {
-                panic_f8b_gate(b"device shape");
-            }
             let drec = match model.dev(did) {
                 Some(d) => d,
                 None => panic_f8b_gate(b"device rec missing"),
             };
-            if !drec.ready_to_probe
-                || drec.can_match
-                || drec.dead
-                || !drec.p_live
-                || drec.driver != base::model::NONE
-                || drec.bus.is_some()
-                || drec.class.is_some()
-                || drec.kn_bus_att
-                || drec.kn_cls_att
-                || drec.kn_par_att
-                || drec.kn_drv_att
-            {
-                panic_f8b_gate(b"device flags");
+            let ktype_dev =
+                matches!(st.ktype, Some(t) if core::ptr::eq(t, &base::model::DEVICE_KTYPE));
+            if !ktype_dev {
+                panic_f8b_gate(b"device ktype");
             }
-            if want_dev[i] == b"faux" {
-                faux_did = did;
-                if !drec.has_dev_release {
-                    // root_device_release (core.c:4338) vs the
-                    // platform_bus plain device (NO release leg —
-                    // its refcount never reaches 0 in this window).
-                    panic_f8b_gate(b"faux root release flag");
+            // Layout (nnode = 1, SRAT-pinned): faux, platform,
+            // mem-root(2), mem0..N-1(3..), node-root(3+nmem),
+            // node0(4+nmem), cpu-root(5+nmem), cpu0..(6+nmem..),
+            // container-root(total-1).
+            if i < 3 || i == 3 + nmem_want || i == 5 + nmem_want || i == total - 1 {
+                // A PLAIN (root or F.8b-era) device: refs 1, ADD
+                // dropped, no bus/class/klists.
+                if i < 2 {
+                    // F.8b-era shapes (parent devices_kobj).
+                    if st.parent != devices_kobj || st.refcount != 1 || st.state_add_uevent_sent {
+                        panic_f8b_gate(b"device shape");
+                    }
+                } else {
+                    // The root kobj takes kobject_get(parent) per
+                    // bus member parented under it
+                    // (kobject_add_internal; host-verified
+                    // system_tests.rs :166/:268/:360 — refcount
+                    // 1 + nchildren). container-root has NO
+                    // members (register_container_dev is the
+                    // root alone).
+                    let root_children = if i == 2 {
+                        nmem_want
+                    } else if i == 3 + nmem_want {
+                        nnode_want
+                    } else if i == 5 + nmem_want {
+                        ncpu_want
+                    } else {
+                        0
+                    };
+                    if st.parent != system_kobj
+                        || st.refcount != 1 + root_children as u32
+                        || st.state_add_uevent_sent
+                    {
+                        panic_f8b_gate(b"system root device shape");
+                    }
+                }
+                if st.state_remove_uevent_sent {
+                    panic_f8b_gate(b"device remove flag");
+                }
+                if drec.bus.is_some() || drec.class.is_some() || drec.driver != base::model::NONE {
+                    panic_f8b_gate(b"root device bus/class");
+                }
+                if !drec.ready_to_probe || drec.can_match || drec.dead || !drec.p_live {
+                    panic_f8b_gate(b"device flags");
+                }
+                if drec.kn_bus_att || drec.kn_cls_att || drec.kn_par_att || drec.kn_drv_att {
+                    panic_f8b_gate(b"root device klists");
+                }
+                if i < 2 {
+                    let wname: &[u8] = if i == 0 { b"faux" } else { b"platform" };
+                    if tab.name(cur) != wname {
+                        panic_f8b_gate(b"device name");
+                    }
+                    if i == 0 {
+                        faux_did = did;
+                        if !drec.has_dev_release {
+                            // root_device_release (core.c:4338) vs the
+                            // platform_bus plain device (NO release leg —
+                            // its refcount never reaches 0 in this window).
+                            panic_f8b_gate(b"faux root release flag");
+                        }
+                    } else {
+                        plat_did = did;
+                        if drec.has_dev_release {
+                            panic_f8b_gate(b"platform_bus release flag");
+                        }
+                    }
+                } else if !drec.has_dev_release {
+                    // system_root_device_release (bus.c:1307-1310)
+                    // — all four roots carry it.
+                    panic_f8b_gate(b"system root release flag");
+                } else if i == 2 {
+                    root_dids[0] = did;
+                } else if i == 3 + nmem_want {
+                    root_dids[1] = did;
+                } else if i == 5 + nmem_want {
+                    root_dids[2] = did;
+                } else {
+                    root_dids[3] = did;
                 }
             } else {
-                plat_did = did;
-                if drec.has_dev_release {
-                    panic_f8b_gate(b"platform_bus release flag");
+                // A BUS member: parent = its bus's root device kobj,
+                // refs 2 (base + klist_devices), ADD LIVE (the filter
+                // passes bus != NULL).
+                let (wprefix, wid, wrk, exp_off_disabled) = if i >= 3 && i < 3 + nmem_want {
+                    (b"memory".as_slice(), want_mem_ids[i - 3], mem_rk, false)
+                } else if i == 4 + nmem_want {
+                    (b"node".as_slice(), 0u32, node_rk, false)
+                } else if i >= 6 + nmem_want && i < 6 + nmem_want + ncpu_want {
+                    (
+                        b"cpu".as_slice(),
+                        (i - 6 - nmem_want) as u32,
+                        cpu_rk,
+                        i == 6 + nmem_want, // cpu0 !hotpluggable
+                    )
+                } else {
+                    panic_f8b_gate(b"devices_kset member plan");
+                };
+                let mut wname = [0u8; 16];
+                let pn = wprefix.len();
+                wname[..pn].copy_from_slice(wprefix);
+                let mut v = wid;
+                let mut digits = [0u8; 10];
+                let mut nd = 0usize;
+                loop {
+                    digits[nd] = b'0' + (v % 10) as u8;
+                    nd += 1;
+                    v /= 10;
+                    if v == 0 {
+                        break;
+                    }
+                }
+                for k in 0..nd {
+                    wname[pn + k] = digits[nd - 1 - k];
+                }
+                let wl = pn + nd;
+                if tab.name(cur) != &wname[..wl] {
+                    panic_f8b_gate(b"member name");
+                }
+                if st.parent != wrk
+                    || st.refcount != 2
+                    || !st.state_add_uevent_sent
+                    || st.state_remove_uevent_sent
+                {
+                    panic_f8b_gate(b"member shape");
+                }
+                if !drec.kn_bus_att
+                    || drec.kn_cls_att
+                    || drec.kn_par_att
+                    || drec.kn_drv_att
+                    || drec.bus.is_none()
+                    || drec.class.is_some()
+                    || drec.driver != base::model::NONE
+                    || drec.id != wid
+                    || drec.offline
+                    || drec.offline_disabled != exp_off_disabled
+                    || !drec.ready_to_probe
+                    || drec.can_match
+                    || drec.dead
+                    || !drec.p_live
+                {
+                    panic_f8b_gate(b"member flags");
                 }
             }
             i += 1;
             cur = tab.slots[cur as usize].entry_next;
         }
-        if i != want_dev.len() {
+        if i != total {
             panic_f8b_gate(b"devices_kset count");
         }
         if model.faux_bus_root != faux_did || model.platform_bus != plat_did {
             panic_f8b_gate(b"bus globals wiring");
         }
+        // BusRec.dev_root for the four system buses points AT the
+        // root device captured by position (subsys_system_register
+        // stores sp->dev_root = the root device — bus.c:1337).
+        for (j, &bid) in bus_bids[3..7].iter().enumerate() {
+            let brec = match model.bus(bid) {
+                Some(b) => b,
+                None => panic_f8b_gate(b"f8c dev_root bus rec"),
+            };
+            if brec.dev_root != root_dids[j] {
+                panic_f8b_gate(b"bus dev_root wiring");
+            }
+        }
         if model.virtual_kobj != kobject::NIL {
             panic_f8b_gate(b"virtual dir must not exist yet");
+        }
+        // system_kset kobj: base + the FOUR pre-set-parent root
+        // device hierarchy refs (bus members live under the ROOT
+        // DEVICES, not the system kset).
+        if tab.refcount(system_kobj) != 1 + 4 {
+            panic_f8b_gate(b"system_kobj refcount");
         }
     }
 
@@ -12444,13 +12763,40 @@ fn f8b_driver_init() {
         }
     }
 
-    // Model bookkeeping: 2 devices, 3 buses, 0 classes, 1 driver.
+    // Model bookkeeping: F.8b's 2 devices + the 4 system root
+    // devices + every bus member (memory blocks, node 0, cpus);
+    // 7 buses; 0 classes; 1 driver.
     let nd = model.devices.iter().filter(|d| d.used).count();
     let nb = model.buses.iter().filter(|b| b.used).count();
     let nc = model.classes.iter().filter(|c| c.used).count();
     let nv = model.drivers.iter().filter(|d| d.used).count();
-    if nd != 2 || nb != 3 || nc != 0 || nv != 1 {
+    if nd != 2 + 4 + nmem_want + nnode_want + ncpu_want || nb != 7 || nc != 0 || nv != 1 {
         panic_f8b_gate(b"model shape");
+    }
+    // The subsystem slot tables agree with the independently
+    // derived boot-state counts (sparse walk + ACPI pin).
+    if model.memories.iter().filter(|m| m.used).count() != nmem_want
+        || model.node_devices.iter().filter(|n| n.used).count() != nnode_want
+        || model.cpus.iter().filter(|c| c.used).count() != ncpu_want
+    {
+        panic_f8b_gate(b"subsystem table shape");
+    }
+    // Every used memory record carries node 0 (the SRAT pin, set by
+    // memory_block_add_nid_early) and the MEM_ONLINE state the boot
+    // add path passes (memory.c:970); its device is live.
+    for m in model.memories.iter().filter(|m| m.used) {
+        if m.nid != 0 || m.state != base::memory::MEM_ONLINE {
+            panic_f8b_gate(b"memory rec nid/state");
+        }
+        match model.dev(m.dev) {
+            Some(d) if d.p_live && !d.dead => {}
+            _ => panic_f8b_gate(b"memory rec device live"),
+        }
+    }
+    for c in model.cpus.iter().filter(|c| c.used) {
+        if c.node_id != 0 || !c.enabled {
+            panic_f8b_gate(b"cpu rec nid/enabled");
+        }
     }
 }
 

@@ -55,12 +55,17 @@
 pub mod auxiliary;
 pub mod bus;
 pub mod class;
+pub mod container;
+pub mod cpudev;
 pub mod dd;
 pub mod devcore;
 pub mod drv;
 pub mod faux;
+pub mod memory;
 pub mod model;
+pub mod nodedev;
 pub mod platform;
+pub mod subsys;
 
 use kobject::{Kid, KobjectTable, NIL};
 

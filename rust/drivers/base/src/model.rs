@@ -41,10 +41,22 @@ pub const NDEV: usize = 128;
 pub const NBUS: usize = 24;
 pub const NCLASS: usize = 24;
 pub const NDRV: usize = 48;
+/// memory_blocks table capacity: 64 x 128 MiB blocks (8 GiB per
+/// boot section; the matrix boots 256 MiB..4 GiB = 2..32 blocks —
+/// capacity overflow returns -ENOMEM LOUD like the kzalloc leg,
+/// never silently).
+pub const NMEM: usize = 64;
+/// node_devices[] capacity for this boot model (reference boot:
+/// 1 node; MAX_NUMNODES=1024 upstream, table-capped here with the
+/// same loud -ENOMEM kzalloc-leg semantics).
+pub const NNODE: usize = 16;
+/// cpu_devices capacity — ≙ CONFIG_NR_CPUS = 64 (reference config).
+pub const NCPUS: usize = 64;
 
 pub const EBUSY: i32 = -16;
 pub const EINVAL: i32 = -22;
 pub const ENODEV: i32 = -19;
+pub const EEXIST: i32 = -17;
 pub const EPROBE_DEFER: i32 = -517;
 pub const ENOMEM: i32 = -12;
 
@@ -58,6 +70,13 @@ pub const ENOMEM: i32 = -12;
 //    dev_name == NULL, so the -EINVAL name leg of device_add stands.
 pub struct BusType {
     pub name: &'static [u8],
+    /// ≙ `.dev_name` — the SIMPLE DEVICE ENUMERATION prefix: an
+    /// unnamed device on this bus is named "%s%u" (dev_name +
+    /// dev->id) in device_add (core.c:3677-3679). NULL for
+    /// platform/faux/auxiliary (verified literals — their devices
+    /// always carry names); Some for the F.8c system subsystems
+    /// (memory/node/cpu/container).
+    pub dev_name: Option<&'static [u8]>,
     pub match_fn: Option<MatchFn>,
     pub probe: Option<ProbeFn>,
     pub remove: Option<RemoveFn>,
@@ -136,6 +155,15 @@ pub struct DeviceRec {
     pub class: Option<&'static ClassType>,
     /// ≙ `dev->driver` (device_set_driver, base.h:204).
     pub driver: Vid,
+    /// ≙ `dev->id` — the bus enumeration number for the
+    /// "%s%u" naming leg (core.c:3678-3679).
+    pub id: u32,
+    /// ≙ DEV_FLAG_OFFLINE / DEV_FLAG_OFFLINE_DISABLED
+    /// (device.h:835-836, the dev_assign_* macros): set by
+    /// __add_memory_block (state == MEM_OFFLINE) and register_cpu
+    /// (!hotpluggable / !cpu_online).
+    pub offline: bool,
+    pub offline_disabled: bool,
     /// ≙ the `struct platform_device` shape (to_platform_device):
     /// pdev->name feeds platform_match. `pdev->id`: NONE ≙
     /// PLATFORM_DEVID_NONE, else the explicit id (DEVID_AUTO —
@@ -183,6 +211,12 @@ pub struct BusRec {
     pub drv_ksid: Kid,
     /// ≙ `priv->drivers_autoprobe` (set 1 at bus_register, bus.c:978).
     pub autoprobe: bool,
+    /// ≙ `priv->dev_root` — populated by subsys_register
+    /// (bus.c:1341, the F.8c system subsystems) or
+    /// bus_register_dev_root (PCI era); consulted by
+    /// bus_get_dev_root + the get_device_parent dev_root leg
+    /// (core.c:3366-3374). NONE = no root device.
+    pub dev_root: Did,
     pub name: [u8; kobject::NAME_MAX],
     pub name_len: u8,
     pub ty: Option<&'static BusType>,
@@ -255,6 +289,15 @@ pub const PRINT_AUX_WARN: u8 = 8; // auxiliary.c:511 WARN_ON(bus_register)
 pub const PRINT_RESOURCES: u8 = 9; // dd.c:676 dev_crit "Resources present before probing"
 pub const PRINT_F_PROBE_FAIL: u8 = 10; // driver.c "failed to create module links" / uevent attr legs — recorded, never reachable here
 pub const PRINT_ALREADY_BOUND: u8 = 11; // dd.c:449-451 dev_warn "device already bound"
+                                        // F.8c system-subsystem legs (memory.c/node.c/cpu.c/container.c).
+pub const PRINT_MEM_PANIC_SZ: u8 = 12; // memory.c:958 panic "Memory block size not suitable"
+pub const PRINT_MEM_PANIC_SUBSYS: u8 = 13; // memory.c:962 panic "failed to register subsystem"
+pub const PRINT_MEM_PANIC_ADD: u8 = 14; // memory.c:980 panic "failed to add memory block"
+pub const PRINT_NODE_PANIC_SUBSYS: u8 = 15; // node.c:1004 panic (register subsystem)
+pub const PRINT_NODE_PANIC_ADD: u8 = 16; // node.c:1013 panic (add node)
+pub const PRINT_CPU_PANIC_SUBSYS: u8 = 17; // cpu.c:691 panic "Failed to register CPU subsystem"
+pub const PRINT_CPU_WARN_REGISTER: u8 = 18; // cpu.c:588 pr_warn "register_cpu %d failed (%d)"
+pub const PRINT_CONTAINER_ERR: u8 = 19; // container.c:43 pr_err "%s() failed: %d"
 
 /// The device/driver core state (drivers/base globals: core.c devices
 /// bookkeeping + the bus/class/driver/device registries).
@@ -278,6 +321,20 @@ pub struct DeviceModel {
     pub platform_bus: Did,
     /// ≙ `static struct device *faux_bus_root` (faux.c:32).
     pub faux_bus_root: Did,
+    /// ≙ the `memory_blocks` xarray (memory.c:79) — slot table.
+    pub memories: [crate::memory::MemoryRec; NMEM],
+    /// ≙ `static struct node *node_devices[MAX_NUMNODES]` (node.c)
+    /// — indexed by nid (reference boot: 1 node; capacity head-
+    /// room, never silently overflowed — register_node would need
+    /// a free slot and fail loud -ENOMEM like the kzalloc leg).
+    pub node_devices: [crate::nodedev::NodeRec; NNODE],
+    /// ≙ `DEFINE_PER_CPU(struct cpu, cpu_devices)` +
+    /// per_cpu(cpu_sys_devices) (cpu.c:557/:437) — indexed by cpu.
+    pub cpus: [crate::cpudev::CpuRec; NCPUS],
+    /// ≙ `static u8 sections_per_block` (memory.c:87), computed at
+    /// memory_dev_init (memory.c:959). 1 until a block-size
+    /// override changes it.
+    pub sections_per_block: u64,
     /// probe_count / deferred_trigger_count legs — the deferred
     /// probe list machine is a recorded later-unit obligation
     /// (async/probe_queue era); these legs only matter once the
@@ -297,6 +354,9 @@ const ZERO_DEV: DeviceRec = DeviceRec {
     bus: None,
     class: None,
     driver: NONE,
+    id: 0,
+    offline: false,
+    offline_disabled: false,
     platform: false,
     pname: [0; kobject::NAME_MAX],
     pname_len: 0,
@@ -326,6 +386,7 @@ const ZERO_BUS: BusRec = BusRec {
     dev_ksid: NIL,
     drv_ksid: NIL,
     autoprobe: false,
+    dev_root: NONE,
     name: [0; kobject::NAME_MAX],
     name_len: 0,
     ty: None,
@@ -383,6 +444,10 @@ impl DeviceModel {
         virtual_kobj: NIL,
         platform_bus: NONE,
         faux_bus_root: NONE,
+        memories: [crate::memory::ZERO_MEMORY; NMEM],
+        node_devices: [crate::nodedev::ZERO_NODE; NNODE],
+        cpus: [crate::cpudev::ZERO_CPU; NCPUS],
+        sections_per_block: 1,
         print_count: 0,
         prints: [ZERO_PRINT; 8],
     };
@@ -637,6 +702,45 @@ impl DeviceModel {
         if let Some(d) = self.dev(did) {
             let k = d.kobj;
             tab.kobject_put(k);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // F.8c system-subsystem tables
+    // ------------------------------------------------------------------
+
+    /// ≙ xa_alloc-style: first free memory slot (kzalloc failure
+    /// leg of add_memory_block -> -ENOMEM).
+    pub fn alloc_memory(&mut self) -> Option<usize> {
+        self.memories.iter().position(|m| !m.used)
+    }
+
+    /// ≙ `xa_load(&memory_blocks, block_id)` — block_id derived
+    /// from start_section_nr / sections_per_block (memory.c's
+    /// block identity).
+    pub fn find_memory(&self, block_id: u64) -> Option<usize> {
+        let spb = self.sections_per_block.max(1);
+        (0..NMEM)
+            .find(|&i| self.memories[i].used && self.memories[i].start_section_nr / spb == block_id)
+    }
+
+    pub fn free_memory_slot(&mut self, idx: usize) {
+        self.memories[idx] = crate::memory::ZERO_MEMORY;
+    }
+
+    /// The release-bridge helper: the memory rec owning a device,
+    /// if any (≙ memory_block_release's container_of).
+    pub fn find_memory_by_dev(&self, did: Did) -> Option<usize> {
+        (0..NMEM).find(|&i| self.memories[i].used && self.memories[i].dev == did)
+    }
+
+    /// node_devices[nid] free-slot allocation ≙ kzalloc(struct
+    /// node) — None on capacity failure (-ENOMEM leg).
+    pub fn alloc_node_slot(&mut self, nid: u32) -> Option<()> {
+        if (nid as usize) < NNODE && !self.node_devices[nid as usize].used {
+            Some(())
+        } else {
+            None
         }
     }
 
@@ -927,7 +1031,24 @@ fn device_release_bridge(tab: &mut KobjectTable, kid: Kid) {
     }
     // root_device_release (kfree(to_root_device)) and
     // platform_device_release (kfree(pa)) both free the WHOLE
-    // object including dev->p — the same shape here.
+    // object including dev->p — the same shape here. F.8c: the
+    // memory_block/node/cpu WRAPPER objects are embedded with the
+    // device (container_of), so releasing the device frees the
+    // wrapper — memory_block_release even WARNs on a live altmap
+    // (memory.c:101-107, altmaps recorded absent).
+    if let Some(mi) = model.find_memory_by_dev(did) {
+        model.free_memory_slot(mi);
+    }
+    for nid in 0..NNODE {
+        if model.node_devices[nid].used && model.node_devices[nid].dev == did {
+            model.node_devices[nid] = crate::nodedev::ZERO_NODE;
+        }
+    }
+    for ci in 0..NCPUS {
+        if model.cpus[ci].used && model.cpus[ci].dev == did {
+            model.cpus[ci] = crate::cpudev::ZERO_CPU;
+        }
+    }
     model.free_dev_slot(did);
     tab.free_slot(kid);
 }

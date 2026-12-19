@@ -15,6 +15,7 @@ use kobject::KobjectTable;
 /// ≙ `static const struct bus_type faux_bus_type` (faux.c:76-81).
 pub static FAUX_BUS_TYPE: BusType = BusType {
     name: b"faux",
+    dev_name: None, // verified (faux.c:76-81)
     match_fn: Some(faux_match),
     probe: Some(faux_bus_probe),
     remove: Some(faux_bus_remove),
