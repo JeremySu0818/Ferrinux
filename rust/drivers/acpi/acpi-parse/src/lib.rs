@@ -37,6 +37,7 @@
 pub mod aml;
 pub mod exec;
 pub mod fadt;
+pub mod link;
 pub mod osc;
 pub mod resources;
 pub mod tables;
@@ -83,6 +84,11 @@ pub enum AcpiErr {
     /// The method ran to its end without executing a Return
     /// (AE_AML_NO_RETURN_VALUE, psparse).
     AmlNoReturnValue,
+    /// OperationRegion access outside the supported set (F.9c-2
+    /// exec.rs: only PCI_Config space-2 regions with a fully
+    /// resolved `_ADR` chain are touched; also every access through
+    /// NoRegionOps) — explicit, never a silent zero.
+    AmlUnsupportedRegion,
 }
 
 pub type AcpiResult<T> = core::result::Result<T, AcpiErr>;

@@ -467,5 +467,49 @@ emission for the two pr_infos; the payload renders #17 from
 object state with gates on possible[]/active/_DIS bit7 read-back
 and retires mb38f + its panic sentinel's synthetic arms.
 
+Implementation record (F.9c-2, 2026-12-19, landed as designed):
+- The IQCR opcode inventory decoded exactly as planned: 0x08 Name,
+0x11 inline Buffer, 0x8A CreateDWordField (NOT IndexField —
+amlcode.h:80), 0x70 Store, 0x7B And / 0x7D Or with the 0x00
+NullName placeholder (QEMU build_opcode_2arg_dst), 0xA4 Return;
+call legs are NameString-then-args with argc = flags & 7 (IQCR
+flags 0x09). IQCR's And takes 0x68 (NUMERIC Arg0) as its first
+TermArg — handled by the Arg0-0x6F range in termarg, and Field
+call-arguments read through RegionOps at the call boundary
+(Int-valued pass-by-value, matching the pinned programs' shape).
+- link_possible mirrors check_possible's fill-at-raw-index
+continue-on-zero QUIRK: acpi_rs_decode_bitmask (rsutils.c:28-47)
+stores the BIT INDEX, so a mask with bit0 yields interrupts[0]==0
+→ "Invalid _PRS IRQ 0" hole at possible[0] while possible_count
+counts only non-zeros; blank-vs-nonblank terminate is decided on
+the RAW interrupt_count, not on the post-filter count.
+- link.rs splits add() into add_prepare (status + possible +
+current) / render callback (the two pr_infos, called by
+acpi_pci_link_init_all BETWEEN get_current and list_add_tail +
+_DIS) / add_finish (registered flag + _DIS status-ignored). The
+live PIRQRC RMW therefore interleaves with the console exactly as
+inside upstream add().
+- Payload: PirqCfgOps implements exec::RegionOps over the raw conf1
+accessors and pins the resolved endpoint (adrs == [0x001F0000],
+bits ∈ {8,16,32}, reg + width ≤ 0x100) — the crate side already
+rejects other region spaces (AmlUnsupportedRegion). The ENTIRE
+mb38f evaluator (Mb38fEnv/V/Ret/View, eval_term/eval_body/
+eval_method/store/field_reg/reg_read/write, pkglen/by_seg/seg/
+busid, ~700 lines including its fail-loud arms) is deleted; only
+the shared mb38f_child namespace helper (other subsystems'
+consumer) and the window sentinel remain — the sentinel now wraps
+genuine crate AML errors plus the object-state/read-back gates, no
+synthetic message derivation remains anywhere in the path.
+- Host differential: acpi-parse/tests/link_devices.rs
+f9c2_live_link_objects asserts the 16-link census on ALL FOUR live
+DSDT fixtures: names/order LNKA..H,GSIA..H, _UID
+0..7/0x10..0x17, possible {5,10,11}/{16+i}, active
+{10,10,11,11,10,10,11,11,16..23} = golden L217-L232,
+render-before-register, and the REGION ACCESS CENSUS 24 reads + 8
+writes (each LNKA-H: _STA read + IQCR-arg read + _DIS RMW; GSIA-H
+touch nothing); the disabled cell (bit7 pre-set → _STA 9) keeps
+BOTH pr_infos and active = 11; the link_possible cell pins the
+mask/ExtIRQ/blank/hole/terminate legs.
+
 
 

@@ -286,6 +286,123 @@ pub fn first_link_irq(data: &[u8]) -> AcpiResult<u32> {
     }
 }
 
+/// All possible IRQs over a `_PRS` ResourceTemplate buffer — the
+/// `acpi_pci_link_check_possible` (pci_link.c:82-151) callback
+/// mirrored onto the raw descriptor walk: START_DEPENDENT /
+/// END_DEPENDENT / every other non-IRQ descriptor continue
+/// (AE_OK arms); a blank (count==0 / mask==0) IRQ or ExtIRQ
+/// descriptor continues ("Blank _PRS IRQ resource"); the FIRST
+/// descriptor with a non-empty IRQ list fills `out` and TERMINATES
+/// the walk (AE_CTRL_TERMINATE → walk success). Upstream fills
+/// `link->irq.possible[i]` at the RAW index i with a
+/// `continue`-on-zero (`"Invalid _PRS IRQ %d"`), so a zero
+/// interrupts[i] entry (only reachable as bit 0 of a small mask —
+/// acpi_rs_decode_bitmask stores the bit index, rsutils.c:28-47)
+/// leaves a HOLE in possible[] while possible_count counts only
+/// non-zero entries; preserved verbatim. Cap = out.len()
+/// (ACPI_PCI_LINK_MAX_POSSIBLE). EndTag stops with the count so
+/// far; malformed buffers fail loud (same posture as
+/// first_link_irq).
+pub fn link_possible(data: &[u8], out: &mut [u32]) -> AcpiResult<usize> {
+    let max = out.len();
+    let mut count = 0usize;
+    let mut i = 0usize;
+    loop {
+        if i >= data.len() {
+            return Err(AcpiErr::AmlTruncated);
+        }
+        let b0 = data[i];
+        if b0 & 0x80 == 0 {
+            let small_type = b0 >> 3;
+            let dlen = (b0 & 7) as usize;
+            if i + 1 + dlen > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            if small_type == 0x0F {
+                // EndTag: the walk stops here (callback AE_OK arm,
+                // walk loop ends) — must be last.
+                if i + 1 + dlen != data.len() {
+                    return Err(AcpiErr::AmlPackageLimit);
+                }
+                return Ok(count);
+            }
+            if small_type == 0x04 {
+                if dlen < 2 {
+                    return Err(AcpiErr::AmlTruncated);
+                }
+                let mask = le16(data, i + 1)?;
+                if mask == 0 {
+                    i += 1 + dlen; // "Blank _PRS IRQ resource"
+                    continue;
+                }
+                // acpi_rs_decode_bitmask: interrupts[k] = k-th
+                // set-bit index, ascending; interrupt_count =
+                // popcount. Upstream loop index i walks interrupts[]
+                // AND possible[] at the same index.
+                let mut k = 0usize;
+                for bit in 0..16usize {
+                    if mask & (1u16 << bit) == 0 {
+                        continue;
+                    }
+                    if k >= max {
+                        break; // i < ACPI_PCI_LINK_MAX_POSSIBLE
+                    }
+                    if bit == 0 {
+                        k += 1; // "Invalid _PRS IRQ 0" → hole
+                        continue;
+                    }
+                    out[k] = bit as u32;
+                    count += 1;
+                    k += 1;
+                }
+                return Ok(count); // AE_CTRL_TERMINATE
+            }
+            // START/END_DEPENDENT, small address space, DMA…: the
+            // callback's AE_OK arms (default: "not IRQ").
+            i += 1 + dlen;
+        } else {
+            if i + 3 > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            let dlen = le16(data, i + 1)? as usize;
+            if i + 3 + dlen > data.len() {
+                return Err(AcpiErr::AmlTruncated);
+            }
+            if b0 == 0x89 {
+                if dlen < 2 {
+                    return Err(AcpiErr::AmlTruncated);
+                }
+                let n = data[i + 4] as usize;
+                if dlen < 2 + 4 * n {
+                    return Err(AcpiErr::AmlTruncated);
+                }
+                if n == 0 {
+                    i += 3 + dlen; // "Blank _PRS EXT IRQ resource"
+                    continue;
+                }
+                let mut off = i + 5;
+                for slot in out.iter_mut().take(n.min(max)) {
+                    let v = le32(data, off)?;
+                    off += 4;
+                    if v == 0 {
+                        continue; // "Invalid _PRS IRQ 0" → hole
+                    }
+                    *slot = v;
+                    count += 1;
+                }
+                return Ok(count); // AE_CTRL_TERMINATE
+            } else if b0 == 0x82 {
+                // Large EndTag form: stops the walk; must be last.
+                if i + 3 + dlen != data.len() {
+                    return Err(AcpiErr::AmlPackageLimit);
+                }
+                return Ok(count);
+            }
+            i += 3 + dlen;
+        }
+    }
+}
+
 /// Fixed-capacity descriptor list (fail-loud overflow).
 pub struct ResList {
     pub descs: [ResDesc; 16],
