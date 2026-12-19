@@ -783,10 +783,20 @@ initialization; sequencing does not follow golden line order.
   attribute files); uevent netlink send absent (state flags live);
   dump_stack companions absent; kobject_rename/get_ownership
   deferred; slot-table representation vs the DWARF 64B layout
-  recorded (§6). Remaining: F.8b (driver_init sequence:
-  buses_init/classes_init/devices_init/platform_bus_init + bus/
-  class/driver register + device_add match/probe machine) and F.8c
-  (cpu devices, smp era).
+ recorded (§6). **F.8b-i LANDED 2026-12-19** (new crate
+ rust/drivers/base — the kset/kobject-level driver_init members
+ devices_init/buses_init/classes_init/firmware_init/
+ hypervisor_init/software_node_init with exact rollback legs, 6
+ host cells; payload f8b_driver_init at the init/main.c:1470
+ position with the 11-object/5-kset registry gate — kernel_kobj
+ gains swnode's parent ref, gate-pinned refcount 2; evidence
+ docs/evidence/f8b-driver-init-20261219/). Remaining: **F.8b-ii**
+ (bus_register/class_register/driver_register + subsys_private +
+ device_initialize/device_add/device_register/put_device + the
+ match/probe machine + device_uevent_filter/bus_uevent_filter legs)
+ then **F.8b-iii** (platform_bus device + platform_bus_type +
+ faux_bus_init + auxiliary at their exact driver_init sequence
+ slots) and F.8c (cpu devices, smp era).
 - **F.9 — PCI subsystem objects** (rust/drivers/pci): pci_dev/
   pci_bus/resource objects over the EXISTING conf1 layer; BAR
   assignment real; vgaarb + enumeration windows re-earned.

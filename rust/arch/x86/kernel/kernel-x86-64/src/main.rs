@@ -11389,6 +11389,10 @@ fn mb41f_hpet_cluster_window(zp: usize) {
     // call below). Zero golden output; the endstate gate inside the
     // fn proves the REAL kobject core ran (crate rust/lib/kobject).
     f8a_ksysfs_init();
+    // --- F.8b-i: driver_init()'s kobject-level members (see the
+    // F.8b section header) between ksysfs_init (init/main.c:1469)
+    // and do_initcalls (:1473 — the engine call below).
+    f8b_driver_init();
     f5_run_initcalls(zp);
 
     // The acpi_parse_hpet printout (arch/x86/kernel/acpi/boot.c:938,
@@ -11996,6 +12000,174 @@ fn f8a_ksysfs_init() {
         || tab.events() != 0
     {
         panic_f8a_gate(b"kernel_kobj endstate");
+    }
+}
+
+// ===========================================================================
+// F.8b-i — driver_init()'s kset/kobject-level members
+// (drivers/base/init.c:22-46, init/main.c:1470 — between ksysfs_init
+// :1469 and do_initcalls :1473, i.e. exactly here, between the f8a
+// kobject creation and the f5 engine walk). LIVE: devices_init
+// (core.c:4216-4243), buses_init (bus.c:1487-1502), classes_init
+// (class.c:648-654), firmware_init (firmware.c:20-27),
+// hypervisor_init (hypervisor.c:18-24), software_node_init
+// (swnode.c:1218-1223). RECORDED PENDING (their exact sequence slots
+// join when the device core lands — F.8b-ii/iii): bdi_init
+// (mm/backing-dev core era), devtmpfs_init (VFS mount era; its
+// golden L153 line stays with its existing window until then),
+// faux_bus_init (faux.c:236), platform_bus_init (platform.c:1613),
+// auxiliary_bus_init, memory/node/cpu/container dev inits (F.8c +
+// the smp/memory eras). of_core_init is COMPILED OUT upstream
+// (CONFIG_OF not set, defconfig :1682) — honestly absent. Zero
+// golden output here; the endstate gate proves the registry really
+// built (crate rust/drivers/base on the F8A_KOBTAB object universe).
+// ===========================================================================
+
+/// drivers/base globals (core.c:devices_kset & co., bus.c:bus_kset/
+/// system_kset, class.c:class_kset, firmware.c:firmware_kobj,
+/// hypervisor.c:hypervisor_kobj, swnode.c:swnode_kset).
+static mut F8B_REGISTRY: base::BaseRegistry = base::BaseRegistry::NEW;
+
+/// Gate sentinel: the driver-model registry diverged (never in a
+/// healthy boot).
+fn panic_f8b_gate(detail: &[u8]) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-GATE: f8b driver-init ");
+        co.bytes(detail);
+    });
+    halt_forever()
+}
+
+/// The pinned driver_init() sequence at its exact stream position
+/// (the pending members documented on the section header above —
+/// driver_init ignores failures upstream; ours HALT, because a
+/// divergence here invalidates every later window).
+fn f8b_driver_init() {
+    // SAFETY: single-CPU boot era; sole writer until the F.8b-ii/iii
+    // consumers (all later in stream order).
+    let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+    // SAFETY: as above.
+    let reg = unsafe { &mut *core::ptr::addr_of_mut!(F8B_REGISTRY) };
+    // driver_init order (init.c:24-46) — the kobject-level members:
+    // devices_init, buses_init, classes_init, firmware_init,
+    // hypervisor_init, [faux/of/swnode slot: of compiled-out, faux
+    // pending], software_node_init (kernel_kobj parent).
+    if base::devices_init(tab, reg) != 0 {
+        panic_f8b_gate(b"devices_init ENOMEM");
+    }
+    if base::buses_init(tab, reg) != 0 {
+        // The upstream pr_err would be "buses_init: failed to create
+        // and add kset 'bus'" (the pinned misnomer) — rendered before
+        // halting the diverged boot.
+        record(|co| {
+            co.bytes(b"buses_init: failed to create and add kset 'bus'");
+        });
+        panic_f8b_gate(b"buses_init ENOMEM");
+    }
+    if base::classes_init(tab, reg) != 0 {
+        panic_f8b_gate(b"classes_init ENOMEM");
+    }
+    if base::firmware_init(tab, reg) != 0 {
+        panic_f8b_gate(b"firmware_init ENOMEM");
+    }
+    if base::hypervisor_init(tab, reg) != 0 {
+        panic_f8b_gate(b"hypervisor_init ENOMEM");
+    }
+    let kk = unsafe { core::ptr::addr_of!(F8A_KERNEL_KOBJ).read_volatile() };
+    base::software_node_init(tab, reg, kk);
+    if reg.swnode_kset == kobject::NIL {
+        record(|co| {
+            co.bytes(b"failed to register software nodes");
+        });
+        // Upstream CONTINUES (void fn) — but a diverged registry
+        // invalidates the gates below, so halt after rendering.
+        panic_f8b_gate(b"swnode_kset NIL");
+    }
+
+    // Boot-verification gates: the FULL registry endstate — exact
+    // names, exact parents, exact refcounts (parent transfers),
+    // in_sysfs, and NO uevent flags anywhere (every kset's own
+    // registration uevent takes the real no-kset -EINVAL leg,
+    // kobject_uevent.c:504-510). (kid, name, parent, refcount).
+    let devices_kobj = match tab.krec(reg.devices_kset) {
+        Some(k) => k.kobj,
+        None => panic_f8b_gate(b"devices kset missing"),
+    };
+    let want: [(&str, kobject::Kid, &[u8], kobject::Kid, u32); 11] = [
+        ("devices", devices_kobj, b"devices", kobject::NIL, 2),
+        (
+            "system",
+            match tab.krec(reg.system_kset) {
+                Some(k) => k.kobj,
+                None => panic_f8b_gate(b"system kset missing"),
+            },
+            b"system",
+            devices_kobj,
+            1,
+        ),
+        (
+            "bus",
+            match tab.krec(reg.bus_kset) {
+                Some(k) => k.kobj,
+                None => panic_f8b_gate(b"bus kset missing"),
+            },
+            b"bus",
+            kobject::NIL,
+            1,
+        ),
+        (
+            "class",
+            match tab.krec(reg.class_kset) {
+                Some(k) => k.kobj,
+                None => panic_f8b_gate(b"class kset missing"),
+            },
+            b"class",
+            kobject::NIL,
+            1,
+        ),
+        (
+            "swnode",
+            match tab.krec(reg.swnode_kset) {
+                Some(k) => k.kobj,
+                None => panic_f8b_gate(b"swnode kset missing"),
+            },
+            b"software_nodes",
+            kk,
+            1,
+        ),
+        ("dev", reg.dev_kobj, b"dev", kobject::NIL, 3),
+        ("block", reg.sysfs_dev_block_kobj, b"block", reg.dev_kobj, 1),
+        ("char", reg.sysfs_dev_char_kobj, b"char", reg.dev_kobj, 1),
+        ("firmware", reg.firmware_kobj, b"firmware", kobject::NIL, 1),
+        (
+            "hypervisor",
+            reg.hypervisor_kobj,
+            b"hypervisor",
+            kobject::NIL,
+            1,
+        ),
+        ("kernel", kk, b"kernel", kobject::NIL, 2),
+    ];
+    for (tag, kid, name, parent, refs) in want {
+        let s = match tab.slot(kid) {
+            Some(s) => s,
+            None => panic_f8b_gate(tag.as_bytes()),
+        };
+        if tab.name(kid) != name
+            || s.parent != parent
+            || s.refcount != refs
+            || !s.state_in_sysfs
+            || s.state_add_uevent_sent
+            || s.state_remove_uevent_sent
+        {
+            panic_f8b_gate(tag.as_bytes());
+        }
+    }
+    // Registry shape: exactly 11 kobjects + 5 ksets live.
+    let objs = tab.slots.iter().filter(|s| s.used).count();
+    let ksets = tab.ksets.iter().filter(|k| k.used).count();
+    if objs != 11 || ksets != 5 || tab.events() != 0 {
+        panic_f8b_gate(b"registry shape");
     }
 }
 

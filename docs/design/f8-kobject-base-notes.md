@@ -243,3 +243,30 @@ Engine legs to implement LIVE (cite: line):
   attribute-group/notes legs are §4 sysfs records; `F8A_KERNEL_KOBJ`
   + `F8A_KOBTAB` are the load-bearing state for F.8b/F.8c and the fs
   era.
+
+## 7. F.8b-i implementation addendum (landed 2026-12-19)
+
+* Crate `rust/drivers/base` (pkg `drivers-base`, dep: kobject).
+  `BaseRegistry` mirrors the drivers/base globals; the six pinned
+  kobject-level inits run with their exact legs, including the
+  devices_init goto-rollback chain and the buses_init
+  kset_unregister(bus_kset) rollback (upstream's misnomer pr_err
+  "failed to create and add kset 'bus'" on the system_kset leg is
+  the caller's render text, preserved).
+* Sequence fidelity (init/main.c:1469-1473): f8a_ksysfs_init ->
+  f8b_driver_init -> f5_run_initcalls (do_initcalls). Pending
+  members keep their EXACT sequence slots inside f8b_driver_init as
+  the device core lands (bdi_init, devtmpfs_init [golden L153 line
+  stays with its window until the fs era], faux_bus_init
+  faux.c:236, platform_bus_init platform.c:1613, auxiliary,
+  memory/node/cpu/container [F.8c eras]); of_core_init is compiled
+  OUT upstream (CONFIG_OF unset, defconfig :1682) — honest absence.
+* Firmware/hypervisor kobjects hang on NULL (the 7.3.9 shape — NOT
+  kernel_kobj); swnode_kset hangs on kernel_kobj (the first F.8a
+  object's first downstream consumer — kernel_kobj's refcount 2 is
+  gate-pinned).
+* All six ksets' registration uevents take the REAL silent -EINVAL
+  no-kset leg (kobject_uevent.c:504-510) — zero state flags,
+  upstream-exact (host cell asserts the full-sequence 11-object/
+  5-kset shape + zero flags; the payload gate asserts the same
+  endstate + events()==0 live).

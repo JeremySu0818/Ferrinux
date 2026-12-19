@@ -45,6 +45,13 @@ name = "decompress-gz"
 version = "0.0.0"
 
 [[package]]
+name = "drivers-base"
+version = "0.0.0"
+dependencies = [
+ "kobject",
+]
+
+[[package]]
 name = "e820"
 version = "0.0.0"
 
@@ -84,6 +91,7 @@ dependencies = [
  "buddy",
  "clockevents",
  "clocksource",
+ "drivers-base",
  "e820",
  "i8259",
  "idt",
