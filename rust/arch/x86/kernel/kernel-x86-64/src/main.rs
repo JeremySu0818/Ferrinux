@@ -10415,6 +10415,7 @@ unsafe fn outw(port: u16, val: u16) {
     );
 }
 
+
 fn panic_model_pci_enum_window() -> ! {
     record(|co| {
         co.bytes(b"FERRINUX-PANIC-MODEL: pci-enumeration window out of model");

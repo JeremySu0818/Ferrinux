@@ -82,18 +82,16 @@ NoMatch, LIVE vga+ ioport claim + device endstate gates).
   obligation ride with it.
 
 **Next dependency-ready tasks (inventory 08):**
-1. **F.10 remainder — SCI/PM1 event RUNTIME + ACPI glue**: the real
-   `acpi_irq` request_irq over the FADT SCI GSI (osl.c:72/593-605
-   acpi_sci_irq legs), PM1 enable-register programming, the GPE
-   runtime (acpi_ev_*: fixed-event init, gpe block + _Lxx/_Exx
-   DISPATCH_METHOD association, CAN_WAKE via _PRW,
-   acpi_update_all_gpes → LIVE GPE0 enable-byte writes — re-earning
-   the L183 "Enabled 2 GPEs" from a real enable count),
-   acpi_enable() SCI_EN on LIVE PM1a_CNT, the tables lifecycle,
-   processor objects, acpi_bus_type/LNXSYSTM:00. Chain fully
-   sourced 2026-12-20 (bus.c acpi_init/acpi_subsystem_init/
-   utxfinit.c acpi_enable_subsystem/evevent.c/evgpeblk.c/evxfgpe.c/
-   evgpeinit.c/scan.c:2934).
+1. **F.13 (F.10 remainder) — SCI/PM1/GPE runtime — DESIGN LANDED
+   2026-12-20** (`docs/design/f13-acpi-sci-pm1-gpe.md` + fixture
+   probe `docs/evidence/f13-sci-pm1-gpe/`): implement F.13a
+   (acpi-acpica crate hw/fixed-event core + acpi_enable SCI_EN
+   transition + SCI `request_irq("acpi")` on LIVE IRQ9 + L178
+   re-earn + the fixed_events.rs enum correction), F.13b (GPE
+   create/walk/enable/polling + L183 re-earn), F.13c (sleep-init
+   \/_Sx + L179 re-earn + sys-off registry). The CAN_WAKE
+   question RESOLVED: no boot caller of acpi_setup_gpe_for_wake
+   in v7.3.9 — the L183 count is the DISPATCH_METHOD count.
 2. The nvram/drm announcement lines in the mb46f window.
 3. F.12 block + net cores (hash-table windows re-earned from REAL
    table allocations; gendisk/socket objects).

@@ -1065,9 +1065,14 @@ initialization; sequencing does not follow golden line order.
     "failed to claim resource %d" dev_err renderer (no fixture
     leg), IO-claims ≥ 0x100, and the fixture-absent descriptor
     decoders. STILL OPEN in F.10: SCI/
-    PM1 event RUNTIME (acpi_ev_* dispatch, GPEs), tables lifecycle,
-    processor, acpi glue (acpi_bus_type/LNXSYSTM:00), the input
-    core's serio consumers (F.11 keyboard/mouse pair).
+    PM1 event RUNTIME (acpi_ev_* dispatch, GPEs) — SEQUENCED as
+    F.13 (design docs/design/f13-acpi-sci-pm1-gpe.md, 2026-12-20:
+    boot chain fully pinned incl. the two enable_subsystem halves,
+    the tbfadt PM1 split math, the GPE root-scope method walk,
+    the \/_Sx sleep-package contract; live fixture facts captured
+    docs/evidence/f13-sci-pm1-gpe/), tables lifecycle,
+    processor, acpi glue (acpi_bus_type/LNXSYSTM:00). The input
+    core's serio consumers LANDED with F.11c.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.
