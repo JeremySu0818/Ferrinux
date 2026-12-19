@@ -78,6 +78,7 @@ members = [
     "kernel/time/clockevents",
     "kernel/time/tick",
     "kernel/time/timekeeping",
+    "kernel/init",
     "kernel/softirq",
     "arch/x86/kernel/hpet",
     "arch/x86/kernel/time",

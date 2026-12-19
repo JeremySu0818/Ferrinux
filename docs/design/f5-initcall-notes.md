@@ -27,18 +27,25 @@ progressively migrated in later units (F.8/F.9/F.10/F.12).
   the pinned gcc build has no CFI — recorded deviation if the
   Rust side points entries directly at the fn, which is the same
   emitted word layout minus the stub alias label).
-* Levels/sections (:284-307): `early`, `0,0s,1,1s,…,7,7s` with the
-  `*_sync` suffix levels; names (:1410-1419)
-  `pure core postcore arch subsys fs device late`.
+* Levels/sections (:284-310): `early`, `0,0s,1,1s,…,7,7s` with the
+  `*_sync` suffix levels; **fs = level 5** (`fs_initcall(fn)
+  __define_initcall(fn, 5)` :303; subsys 4, device 6, late 7) — the
+  payload's done_booting entry belongs in `.initcall5.init` (the
+  M-B.41-F reference-vmlinux evidence `...done_booting5` agrees);
+  names (:1410-1419) `pure core postcore arch subsys fs device late`.
 
 ### 1.2 Section layout (include/asm-generic/vmlinux.lds.h:945-963)
 
 ```
 __initcall_start = .; KEEP(*(.initcallearly.init))
-per level 0..7: __initcall<lvl>_start = .;
+per level 0,1,2,3,4,5,rootfs,6,7: __initcall<lvl>_start = .;
                 KEEP(*(.initcall<lvl>.init)) KEEP(*(.initcall<lvl>s.init))
 __initcall_end = .;
 ```
+(`INIT_CALLS_LEVEL(rootfs)` sits BETWEEN levels 5 and 6, so the
+rootfs cells fall inside the level-5 span — the C
+`initcall_levels[]` table (init/main.c:1395-1406) bounds level 5
+at `__initcall6_start`. `rootfs_initcall(fn)` exists at :305.)
 (`__con_initcall_start/end` + `.con_initcall.init` :966 serve
 `console_init()` — tracked separately.)
 
@@ -97,13 +104,18 @@ __initcall_end = .;
 
 ## 3. Payload mapping (decisions)
 
-* New crate `rust/kernel/init` (package `init`, no_std) — the
+* `rust/kernel/init` (package `init`, no_std) — the
   upstream dir `init/` maps 1:1 per the source-architecture rule;
   depends on nothing (the table access is via `extern "C"` linker
   symbols). Engine fns: `initcall_from_entry`,
   `do_one_initcall`, `do_initcall_level`, `do_initcalls`,
   `do_pre_smp_initcalls` (+ the blacklist list state, empty
   input-driven).
+* Blacklist timing: the `__setup` handler runs during `start_kernel`'s
+  unknown-bootoption `parse_args` (:1042 `unknown_bootoption` →
+  `obsolete_checksetup` :202/:550) — LONG before the engine. The
+  payload parses the saved cmdline at engine entry (recorded timing
+  deviation: no initcall can observe the difference in this build).
 * `link.ld` gains the `INIT_CALLS`-mirroring block inside the
   payload's `.init.text`-equivalent region with the exact symbol
   names (`__initcall_start`, `__initcall{0..7}_start`,
@@ -114,7 +126,7 @@ __initcall_end = .;
   &start as *const _ as usize) / 4)`).
 * Registration macro `ferrinux_initcall!<LEVEL>(func)`:
   `global_asm!` emitting the C section/entry bytes verbatim
-  (`.section ".initcall6.init", "a"; .long func - .`) — the
+  (`.section ".initcall5.init", "a"; .long func - .`) — the
   table entry is a REAL PC-relative word, and the payload build
   ORDER within a section = input-object order (recorded: C
   per-TU order vs the payload's single-object order — only the

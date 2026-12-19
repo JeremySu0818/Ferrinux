@@ -420,6 +420,17 @@ initialization; sequencing does not follow golden line order.
   init): real do_initcalls() levels; silent slots genuinely run their
   (short) functions; announcement windows are progressively replaced
   by real registered initcalls printing only after real success.
+  **F.5 LANDED 2026-12-19** (new crate rust/kernel/init {lib}.rs —
+  10 host cells; link.ld `.initcall` INIT_CALLS mirror; payload
+  global_asm! `.initcall5.init` PREL32 cell registering
+  clocksource_done_booting — the L258 window body IS the fs_initcall
+  and its print now comes out of the engine walk; do_pre_smp_initcalls
+  early-section walk + endstate/cell-encoding gates; evidence
+  docs/evidence/f5-initcall-20261219/): the remaining announcement
+  windows (pnp L259, acpi_pm L263, NET L264+, ...) migrate into the
+  table as their subsystems land (F.8/F.9/F.10/F.12); the payload
+  param-table level pass and preemption-count leg stay recorded
+  until those eras land.
 - **F.6 — timekeeping/HPET/clocksource + timers** (rust/kernel/time):
   registration framework, jiffies tick, HPET device (live facts
   already preserved) — the M-B.41-F cluster re-earned.

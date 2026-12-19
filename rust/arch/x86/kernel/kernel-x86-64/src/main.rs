@@ -11490,6 +11490,102 @@ fn mb41f_hpet_cluster_window(zp: usize) {
         }
     }
 
+    // --- L258: the REAL initcall engine reaches the fs level
+    // (F.5): do_pre_smp_initcalls walks the (empty) EARLY section,
+    // then do_initcalls runs pure..late — clocksource_done_booting
+    // is registered in the payload's .initcall5.init table, so the
+    // SwitchedTo print comes out of the table walk at this exact
+    // stream position (byte-identical regression; the engine
+    // endstate gates inside f5_run_initcalls() prove the walk).
+    f5_run_initcalls(zp);
+
+    // The acpi_parse_hpet printout (arch/x86/kernel/acpi/boot.c:938,
+    // golden L66 at 0.027s — the HPET-table discovery line): the SAME
+    // LIVE table facts (id = the table's hpet_number u32 at +36,
+    // base = the GAS address), replayed after the window chain
+    // because this slice's boot stream is window-sequential; the
+    // checker pairs it as its own one-line window (gap closure
+    // recorded in design §22).
+    record(|co| {
+        let id = unsafe { rd32(hpet_tab + 36) };
+        co.bytes(b"ACPI: HPET id: 0x");
+        let mut nd = 1usize; // %#x: minimal significant digits
+        let mut x = (id >> 4) as u64;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(id as u64, nd);
+        co.bytes(b" base: 0x");
+        let mut nd = 1usize; // %#lx
+        let mut x = (base as u64) >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        co.hex(base as u64, nd);
+    });
+}
+
+// ===========================================================================
+// F.5 — the REAL initcall engine at the L258 position (rust/kernel/init;
+// docs/design/f5-initcall-notes.md). clocksource_done_booting is a
+// genuine fs_initcall (kernel/time/clocksource.c:1200; fs == LEVEL 5,
+// include/linux/init.h:303) — the payload's first function REGISTERED
+// in the link.ld INIT_CALLS mirror (include/asm-generic/vmlinux.
+// lds.h:945-963) and EXECUTED THROUGH the engine (do_pre_smp_initcalls
+// + do_initcalls, init/main.c:1476-1483 and :1441-1458) instead of
+// running in-line: the L258 print fires inside the table walk after
+// real success. The still-announcement windows (pnp, acpi_pm, NET,
+// ...) join the table in their own units (F.8/F.9/F.10/F.12).
+// ===========================================================================
+
+// The table bounds — the link.ld `.initcall` block, i.e. C's
+// `extern initcall_entry_t __initcall_start[] ...`
+// (include/linux/init.h:152-160; the C initcall_levels[] array,
+// init/main.c:1395-1406, is the same span pair per level).
+extern "C" {
+    static __initcall_start: init::InitcallEntry;
+    static __initcall0_start: init::InitcallEntry;
+    static __initcall1_start: init::InitcallEntry;
+    static __initcall2_start: init::InitcallEntry;
+    static __initcall3_start: init::InitcallEntry;
+    static __initcall4_start: init::InitcallEntry;
+    static __initcall5_start: init::InitcallEntry;
+    static __initcall6_start: init::InitcallEntry;
+    static __initcall7_start: init::InitcallEntry;
+    static __initcall_end: init::InitcallEntry;
+}
+
+// The REAL registration — the gcc + PREL32 section form of
+// `__define_initcall` (include/linux/init.h:255-261 with the non-LTO
+// stub == fn identity, :246-248): ONE 4-byte PC-relative cell in the
+// fs-level section, resolved by `initcall_from_entry` ==
+// `offset_to_ptr` (init.h:115-117, compiler.h:261-264). Deviations
+// recorded: the C label (`__initcall_<id>`) and the stub alias are
+// absent (no observable object here); `.balign 4` replaces the
+// assembler's implicit data alignment for the `.long` in a fresh
+// section (the upstream cells are the same 4-byte-aligned words);
+// no `.att_syntax` — these are ASSEMBLER DIRECTIVES (identical in
+// both notations, unlike the entry-block instructions), and the
+// cell-encoding boot gate below proves the emitted word.
+core::arch::global_asm!(
+    r#"
+    .section ".initcall5.init", "a"
+    .balign 4
+    .long f5_clocksource_done_booting - .
+    "#
+);
+
+/// The REAL `clocksource_done_booting` (kernel/time/clocksource.c
+/// :1187-1201) as the fs_initcall the ENGINE calls: the body is the
+/// F.6a framework transition (`done_booting` + the first real
+/// `clocksource_select`) plus the F.6c `change_clocksource` rebase
+/// under the IF bracket; the "Switched to clocksource tsc-early"
+/// print rides the select's event INSIDE the table walk, after
+/// `timekeeping_notify` per clocksource.c:1156. Returns the C 0.
+#[no_mangle]
+fn f5_clocksource_done_booting() -> i32 {
     // --- L258: clocksource_done_booting -> clocksource_select().
     // F.6b: the REAL framework transition (migrating this print
     // from the M-B.41f ratings model — the docs/inventory/08
@@ -11614,33 +11710,275 @@ fn mb41f_hpet_cluster_window(zp: usize) {
         let ev = *ev;
         record(move |co| render_cs_event(co, &ev));
     }
+    // `clocksource_done_booting` returns 0 (the fs_initcall
+    // registration contract; a nonzero would be SILENT in the level
+    // walk — init/main.c:1437-1438 — yet the endstate gate below
+    // counts it as `failed`).
+    0
+}
 
-    // The acpi_parse_hpet printout (arch/x86/kernel/acpi/boot.c:938,
-    // golden L66 at 0.027s — the HPET-table discovery line): the SAME
-    // LIVE table facts (id = the table's hpet_number u32 at +36,
-    // base = the GAS address), replayed after the window chain
-    // because this slice's boot stream is window-sequential; the
-    // checker pairs it as its own one-line window (gap closure
-    // recorded in design §22).
-    record(|co| {
-        let id = unsafe { rd32(hpet_tab + 36) };
-        co.bytes(b"ACPI: HPET id: 0x");
-        let mut nd = 1usize; // %#x: minimal significant digits
-        let mut x = (id >> 4) as u64;
-        while x != 0 {
-            nd += 1;
-            x >>= 4;
+/// The payload's kallsyms substitute (recorded deviation for
+/// `sprint_symbol_no_offset`, init/main.c:1271): covers exactly the
+/// functions the payload REGISTERS — a blacklist entry naming a
+/// function absent from this build can never match, observationally
+/// identical to C where that function is in no table this boot.
+fn f5_initcall_name(f: init::InitcallFn) -> Option<&'static str> {
+    if f as *const () == f5_clocksource_done_booting as *const () {
+        Some("clocksource_done_booting")
+    } else {
+        None
+    }
+}
+
+/// One table span (C's `initcall_levels[level] ..
+/// initcall_levels[level + 1]` pair, init/main.c:1395-1406).
+fn f5_initcall_span(
+    start: *const init::InitcallEntry,
+    stop: *const init::InitcallEntry,
+) -> &'static [init::InitcallEntry] {
+    let n = (stop as usize - start as usize) / core::mem::size_of::<init::InitcallEntry>();
+    // SAFETY: both bounds are linker-script symbols inside the single
+    // `.initcall` output block (stop >= start, 4-aligned, contents
+    // immutable at runtime — the KEEP patterns are the only input
+    // sections and nothing writes them).
+    unsafe { core::slice::from_raw_parts(start, n) }
+}
+
+/// The fixed entry-list bound (the C list is memblock-backed and
+/// unbounded, init/main.c:1249-1254 — over-capacity is a LOUD
+/// out-of-model exit, never a silent drop; recorded).
+const F5_BL_CAPACITY: usize = 8;
+
+/// Static storage for the scanned cmdline + parsed entries (C: the
+/// per-entry memblock copies, :1250-1254; written once by
+/// f5_blacklist_from_cmdline before the engine reads them).
+static mut F5_BL_CMD: [u8; COMMAND_LINE_SIZE] = [0; COMMAND_LINE_SIZE];
+static mut F5_BL_ENTRIES: [&str; F5_BL_CAPACITY] = [""; F5_BL_CAPACITY];
+
+/// The `initcall_blacklist=` parse (init/main.c:1297 `__setup`; the
+/// handler runs in start_kernel's unknown-bootoption parse_args
+/// (:1042 -> unknown_bootoption -> obsolete_checksetup), LONG before
+/// every initcall — the payload scans at engine entry instead
+/// (recorded timing deviation: no initcall can observe the difference
+/// in this build). The golden cmdlines carry no such parameter, so
+/// the engine takes its `list_empty` fast path (:1267-1268) there —
+/// the scan and membership legs are still the real thing. Returns the
+/// entry list (empty == no parameter present).
+fn f5_blacklist_from_cmdline(zp: usize) -> &'static [&'static str] {
+    let clp = unsafe {
+        rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+    };
+    if clp == 0 {
+        return &[]; // no command line (the cmdline_has convention)
+    }
+    // saved_command_line = the zeropage cmdline verbatim (the L95
+    // window's fact — setup_command_line :627-660 with empty extra
+    // and builtin copies).
+    let dst = core::ptr::addr_of_mut!(F5_BL_CMD).cast::<u8>();
+    let mut len = 0usize;
+    while len < COMMAND_LINE_SIZE {
+        let c = unsafe { rd8(clp as usize + len) };
+        if c == 0 {
+            break;
         }
-        co.hex(id as u64, nd);
-        co.bytes(b" base: 0x");
-        let mut nd = 1usize; // %#lx
-        let mut x = (base as u64) >> 4;
-        while x != 0 {
-            nd += 1;
-            x >>= 4;
+        // SAFETY: len < COMMAND_LINE_SIZE; the buffer is exclusive to
+        // this scan until the immutable reference below.
+        unsafe { core::ptr::write_volatile(dst.add(len), c) };
+        len += 1;
+    }
+    // SAFETY: the immutable reference is created after the last
+    // write (single boot CPU at this era); the contents never change
+    // again.
+    let bytes: &'static [u8; COMMAND_LINE_SIZE] = unsafe { &*core::ptr::addr_of!(F5_BL_CMD) };
+    let text = match core::str::from_utf8(&bytes[..len]) {
+        Ok(t) => t,
+        // A non-UTF-8 saved command line cannot be compared with Rust
+        // strs — loud, never silently treated as absent.
+        Err(_) => panic_model_initcall(b"cmdline-not-utf8", len as u64),
+    };
+    const TOK: &[u8] = b"initcall_blacklist=";
+    let b = text.as_bytes();
+    let mut val_start = None;
+    let mut i = 0usize;
+    while i < b.len() {
+        if i == 0 || b[i - 1] == b' ' {
+            if b[i..].starts_with(TOK) {
+                val_start = Some(i + TOK.len());
+                break;
+            }
+            // Bare `initcall_blacklist` (no '='): the C handler would
+            // strsep a NULL (UB no loader ships) — out of model here,
+            // loudly.
+            if b[i..].starts_with(b"initcall_blacklist") {
+                panic_model_initcall(b"blacklist-bare-param", i as u64);
+            }
         }
-        co.hex(base as u64, nd);
+        i += 1;
+    }
+    let Some(vs) = val_start else {
+        return &[];
+    };
+    // The value runs to the next space (the parser's word split).
+    let vend = vs
+        + b[vs..]
+            .iter()
+            .position(|&c| c == b' ')
+            .unwrap_or(b.len() - vs);
+    let entries = unsafe { &mut *core::ptr::addr_of_mut!(F5_BL_ENTRIES) };
+    let total = init::parse_blacklist_entries(&text[vs..vend], entries);
+    if total > F5_BL_CAPACITY {
+        panic_model_initcall(b"blacklist-capacity", total as u64);
+    }
+    // SAFETY: no writes follow; the immutable reference is created
+    // after the last write and the engine only reads through it.
+    let list: &'static [&str; F5_BL_CAPACITY] = unsafe { &*core::ptr::addr_of!(F5_BL_ENTRIES) };
+    &list[..total]
+}
+
+/// The WARN render site (init/main.c:1386: `initcall %pS returned
+/// with %s\n`, msgbuf order `sprintf`-then-`strlcat`). The %pS
+/// operand: the kallsyms-substitute name at +0 — the real %pS adds
+/// `+0x0/0x<size>` (recorded; the leg NEVER fires on the golden
+/// machines — the endstate gate counts any imbalance and bails).
+fn f5_render_warn(r: &init::OneReport) {
+    let name = r.name.unwrap_or("<unknown>");
+    let (pre, irq) = r.msgbuf();
+    record(move |co| {
+        co.bytes(b"initcall ");
+        co.bytes(name.as_bytes());
+        co.bytes(b" returned with ");
+        co.bytes(pre.as_bytes());
+        co.bytes(irq.as_bytes());
     });
+}
+
+/// The F.5 out-of-model sentinel: an engine endstate or table-shape
+/// mismatch, or an out-of-model blacklist configuration.
+fn panic_model_initcall(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: initcall ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// The engine run at this boot-stream position: the
+/// `do_pre_smp_initcalls()` EARLY-section walk (init/main.c:1476-1483,
+/// called from kernel_init_freeable :1677 before smp_init — adjacent
+/// here, unobservable while silent, and the gate below PROVES the
+/// section empty) and `do_initcalls()` (:1441-1458, inside
+/// do_basic_setup :1473) over levels pure..late.
+fn f5_run_initcalls(zp: usize) {
+    let bl = init::Blacklist::new(f5_blacklist_from_cmdline(zp));
+    let name_of = f5_initcall_name;
+    let irqs_enabled = f7c_irqs_enabled;
+    // The IF-imbalance restore is the LIVE local_irq_enable()
+    // (init/main.c:1384): an initcall leaving IF clear fires the WARN
+    // below AND diverges the byte stream — a genuine mismatch to
+    // investigate, never to paper over.
+    let local_irq_enable = || unsafe { f7c_sti() };
+    // No preemption model in the boot payload: preempt_count is
+    // structurally 0, so the :1378 leg cannot fire (recorded; the
+    // engine leg itself is host-tested).
+    let preempt_count = || 0i32;
+    let preempt_count_set = |_v: i32| {};
+    let env = init::InitcallEnv {
+        blacklist: bl,
+        name_of: &name_of,
+        irqs_enabled: &irqs_enabled,
+        local_irq_enable: &local_irq_enable,
+        preempt_count: &preempt_count,
+        preempt_count_set: &preempt_count_set,
+    };
+    let on_warn = |r: &init::OneReport| f5_render_warn(r);
+    // The per-level parse_args pass (:1430-1433) runs at EVERY level;
+    // the payload's level-scoped param table is honestly EMPTY at this
+    // era (recorded until boot params land) — the hook still fires
+    // where the C call runs.
+    let parse_params = |_level_name: &'static str| {};
+
+    let early = f5_initcall_span(
+        core::ptr::addr_of!(__initcall_start),
+        core::ptr::addr_of!(__initcall0_start),
+    );
+    let levels: [&[init::InitcallEntry]; 8] = [
+        f5_initcall_span(
+            core::ptr::addr_of!(__initcall0_start),
+            core::ptr::addr_of!(__initcall1_start),
+        ),
+        f5_initcall_span(
+            core::ptr::addr_of!(__initcall1_start),
+            core::ptr::addr_of!(__initcall2_start),
+        ),
+        f5_initcall_span(
+            core::ptr::addr_of!(__initcall2_start),
+            core::ptr::addr_of!(__initcall3_start),
+        ),
+        f5_initcall_span(
+            core::ptr::addr_of!(__initcall3_start),
+            core::ptr::addr_of!(__initcall4_start),
+        ),
+        f5_initcall_span(
+            core::ptr::addr_of!(__initcall4_start),
+            core::ptr::addr_of!(__initcall5_start),
+        ),
+        // The rootfs cells sit INSIDE this span (vmlinux.lds.h
+        // INIT_CALLS order; the C table bounds level 5 at
+        // __initcall6_start, init/main.c:1395-1406).
+        f5_initcall_span(
+            core::ptr::addr_of!(__initcall5_start),
+            core::ptr::addr_of!(__initcall6_start),
+        ),
+        f5_initcall_span(
+            core::ptr::addr_of!(__initcall6_start),
+            core::ptr::addr_of!(__initcall7_start),
+        ),
+        f5_initcall_span(
+            core::ptr::addr_of!(__initcall7_start),
+            core::ptr::addr_of!(__initcall_end),
+        ),
+    ];
+    let early_rep = init::do_pre_smp_initcalls(early, &env, &on_warn);
+
+    // The one cell's WORD must be the exact PC-relative encoding of
+    // the registered fn (the assembler's `.long fn - .` re-derived
+    // via initcall_to_entry — the proof that the no-.att_syntax
+    // directive form emitted the right bytes BEFORE the call).
+    let cell5 = core::ptr::addr_of!(__initcall5_start);
+    let want = init::initcall_to_entry(cell5, f5_clocksource_done_booting);
+    // SAFETY: aligned i32 read of the linker-provided table cell.
+    let got = unsafe { *cell5 };
+
+    let rep = init::do_initcalls(&levels, &env, &parse_params, &on_warn);
+
+    // Boot-verification gates: the table holds EXACTLY the one
+    // registered cell (later windows' initcalls join in their own
+    // units); the EARLY section is empty; and the run entered exactly
+    // one callee — or skipped it through a REAL blacklist hit, the
+    // live legs above — which returned 0 with no IF/preempt
+    // imbalance.
+    let cells = (core::ptr::addr_of!(__initcall_end) as usize
+        - core::ptr::addr_of!(__initcall_start) as usize)
+        / core::mem::size_of::<init::InitcallEntry>();
+    if got != want
+        || cells != 1
+        || early_rep.calls != 0
+        || early_rep.blacklisted != 0
+        || rep.calls + rep.blacklisted != 1
+        || rep.failed != 0
+        || rep.irq_imbalance != 0
+        || rep.preempt_imbalance != 0
+    {
+        panic_model_initcall(
+            b"table-endstate",
+            (cells as u64) << 32
+                | (rep.calls as u64) << 16
+                | (rep.blacklisted as u64) << 8
+                | rep.failed as u64,
+        );
+    }
 }
 
 // ===========================================================================
