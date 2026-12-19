@@ -471,19 +471,32 @@
 > 54b866cc…; 14 crate differential cells; payload clippy exactly
 > 8 baseline sites; workspace 855/0. Evidence
 > docs/evidence/f9b1-access-20261219/. §5 open questions
-> Q2/Q3/Q5/Q6 RESOLVED (f9-pci-notes §7). NEXT: **F.9b-2 — pci
-> objects + scan (#8-#16)** — anchors line-verified in
-> docs/design/f9-pci-notes.md §6: pci_create_root_bus
-> (probe.c:1239)+register_host_bridge (:995, #8 :1077-1080,
-> window loop #9 :1141) with REAL kobjects through the F.8 model
-> (F8B_MODEL/F8A_KOBTAB), scan machine (:3090/:2872/:2786/:2604),
-> pci_setup_device :2025 + BAR/ROM decode :200-322 (reuse
-> pci_size_m), per-device configure/fixups (#15 :2279/#14
-> fixup.c:354/#16 quirks.c:910+659), BAR claims via
-> pcibios_resource_survey_bus (pci_root.c:739 → i386.c:378) +
-> pci_claim_resource (setup-res.c:136) into the LIVE tree —
-> replacing the mb37f announcement legs #8-#16, then matrix
-> again.** The
+> Q2/Q3/Q5/Q6 RESOLVED (f9-pci-notes §7). **F.9b-2 — pci objects
+> + scan — LANDED 2026-12-19** (crate 8255ce1 + payload wiring):
+> golden #8-#16 re-earned from the LIVE pci_create_root_bus /
+> scan / survey family (mb36f/mb37f announce models retired; #8-
+> #9 + the 20 scan lines render from the crate print ring;
+> pcibus_class/pci_driver as REAL .initcall2.init cells with the
+> postcore walk split 0..=3 / 4..=7 and LIVE bus_is_registered/
+> class_to_subsys gates; f8a/f8b moved to the do_basic_setup
+> position init/main.c:1466-1475). THE PER-SIZE _CRS CONTRACT
+> (found by the first f9b2 matrix 17/20 — notes §10): the q35
+> windows are memory-size dependent (32-bit hole start = RAM top;
+> 64-bit hole = fixed 32GiB sliding); gates derive them from live
+> invariants and ALL FOUR -m sizes render their own goldens'
+> 31-line PCI region byte-exactly — strictly stronger than the
+> announcement model. Live fact: QEMU e1000 MASKS the DEVCTL
+> EXT_TAG write (belief-state pin, notes §8). Matrix **f9b2b
+> 20/20** on image 38569bae…; 9 crate differential cells; payload
+> clippy exactly 8 baseline sites; workspace 864/0. Evidence
+> docs/evidence/f9b2-scan-20261219/. NEXT: **F.9c** per
+> f9-pci-notes §9 sub-sequencing: F.9c-1 = ACPI root-bridge leg
+> (pci_acpi_crs_quirks #4/#5 + acpi_pci_root_add #6 over the
+> parsed namespace + _OSC trio #7 + #10 OS-native decode feeding
+> the LANDED create_root_bus/scan), F.9c-2 = pci_link objects
+> (#17 from namespace PNP0C0F _PRS/_CRS; retires mb38f), F.9c-3 =
+> vgaarb objects (#18; retires mb40f), then F.10-F.12 per
+> inventory 08.** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
@@ -8472,3 +8485,65 @@ of size/config, hand-derivation-pinnable):
   docs/evidence/f9a-resource-20261219/.
 - NEXT: F.9b per f9-pci-notes.md §4 (resolve §5 open questions
   from pinned source first), then F.9c.
+
+### 2026-12-19 — F.9b-1: PCI access layer (rust/drivers/pci) LANDED (matrix f9b1 20/20)
+
+- Crate half `9a5dc2d` + payload wiring (part 2/2): conf1/conf2
+  raw ops + guards + sanity/type1/type2, direct_probe with the
+  REAL request_region on the LIVE ioport_resource, ECAM
+  sorted-table/parse/reserved-shrink/reject/arch-init chain,
+  pci_arch_init + pcbios $PCI-scan leg; golden #1-#3 rendered
+  from the crate print ring; end-state gates over live table/tree
+  (ops selectors, port_cf9_safe, pcibios_last_bus, region-vs-live
+  -MCFG, conf1 ioport child, event bits zero). Matrix **f9b1
+  20/20** on image 54b866cc…; 14 differential cells; §5 open
+  questions Q2/Q3/Q5/Q6 resolved (notes §7). Evidence
+  docs/evidence/f9b1-access-20261219/.
+
+### 2026-12-19 — F.9b-2: PCI objects + scan LANDED (matrix f9b2b 20/20)
+
+- Crate half `8255ce1` (8 cells at the time) + payload wiring
+  this unit. mb36f feeds the REAL pci_create_root_bus from the
+  LIVE `_CRS` walk; mb37f runs the REAL
+  pci_scan_child_bus_extend + pcibios_resource_survey +
+  pcibios_allocate_rom_resources (415 lines of ad-hoc scan
+  deleted); #8/#9 + the 20 scan lines render byte-exactly from
+  the crate print ring. pcibus_class_init/pci_driver_init are
+  REAL `.initcall2.init` cells (System-map order …334c<…3350);
+  the engine walk split f5_run_postcore_initcalls (levels 0..=3)
+  / f5_run_initcalls (4..=7) with LIVE bus_is_registered +
+  class_to_subsys gates; f8a_ksysfs_init + f8b_driver_init moved
+  to the do_basic_setup position (init/main.c:1466-1475, silent
+  at both positions).
+- THE PER-SIZE _CRS CONTRACT (found BY the first f9b2 matrix,
+  17/20: flag-256/512/4096 panicked the pinned-geometry gate):
+  the q35 windows are memory-size dependent (32-bit hole start =
+  VM RAM top, end fixed 0xafff_ffff; 64-bit hole a fixed-32GiB
+  window sliding above RAM; the other FOUR windows firmware
+  constants) — the announcement model had printed the 2048
+  geometry at EVERY size, a deviation no era checker compared.
+  Gates now pin the four constants + derive the two RAM-top
+  windows from invariants (END/alignment/envelope/live-kernel-
+  e820 RAM non-overlap); the bogus "validate against
+  iomem_resource.end" panic REMOVED (no such upstream leg —
+  arch/x86/pci/acpi.c:500-522 filters only BUS + pcicfg); the
+  32GiB constant fixed to 0x0008_0000_0000. RESULT: all four -m
+  sizes render their OWN golden's 31-line PCI region
+  byte-exactly (persize-window-scan-comparison.txt) — strictly
+  stronger than the announcement model ever was.
+- Live fact: QEMU e1000 MASKS the DEVCTL EXT_TAG write (read-back
+  0x0000; same-leg FLAGS/DEVCAP 0x0091/0x00008020) — the gate
+  pins the access + the ext_tag_set belief bit; the crate
+  emulator models the masking (wmask 0). Notes §8/§10.
+- Verification: matrix **f9b2b 20/20** (image 38569bae…, one
+  pit-flake retry at flag-256), 9 crate cells (per-size geometry
+  contract added), workspace 864/0, pci clippy 0 both targets,
+  payload clippy EXACTLY the 8 baseline sites, fmt clean.
+  Evidence docs/evidence/f9b2-scan-20261219/.
+- NEXT: F.9c-1 (ACPI root-bridge leg: pci_acpi_crs_quirks #4/#5 +
+  acpi_pci_root_add #6 + _OSC trio #7 + #10 feeding the LANDED
+  create_root_bus/scan) per f9-pci-notes §9; the mb34/36f literal
+  windows retire then. _OSC design decision pending (AML
+  interpreter era vs explicit model — decide from pinned
+  negotiate_os_control before implementing).
+

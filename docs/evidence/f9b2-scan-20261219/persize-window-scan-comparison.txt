@@ -1,0 +1,12 @@
+== -m 256 payload boot (logs/persize-256.log) vs tests/golden/reference-m256-boot.log: host-bridge + window + device + vgaarb lines, timestamps stripped
+IDENTICAL: all 31 lines byte-exact
+
+== -m 512 payload boot (logs/persize-512.log) vs tests/golden/reference-m512-boot.log: host-bridge + window + device + vgaarb lines, timestamps stripped
+IDENTICAL: all 31 lines byte-exact
+
+== -m 2048 payload boot (logs/persize-2048.log) vs tests/golden/reference-defconfig-boot.log: host-bridge + window + device + vgaarb lines, timestamps stripped
+IDENTICAL: all 31 lines byte-exact
+
+== -m 4096 payload boot (logs/persize-4096.log) vs tests/golden/reference-m4096-boot.log: host-bridge + window + device + vgaarb lines, timestamps stripped
+IDENTICAL: all 31 lines byte-exact
+

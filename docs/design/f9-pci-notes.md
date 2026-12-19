@@ -39,7 +39,7 @@ identical window from the announcement path).
 | 15 | `pci 0000:00:02.0: enabling Extended Tags` | probe.c:2319 (pci_configure_ext_tags within pci_configure_device) |
 | 16 | `quirk: [io 0x0600-0x067f] claimed by ICH6 ACPI/GPIO/TCO` | drivers/pci/quirks.c:687 quirk_io_region + ich6_lpc_acpi_gpio :917 (PMBASE read gates) |
 | 17 | `ACPI: PCI: Interrupt link LNKx configured for IRQ n` (+GSIA-H) | drivers/acpi/pci_link.c:736 |
-| 18 | `vgaarb: setting as boot VGA device` / `bridge control possible` / `VGA device added: decodes=...,owns=...,locks=...` / `vgaarb: loaded` | drivers/pci/vgaarb.c:797/683+726/808/1540 (registration-vs-initcall stream interleaving OPEN: verify which notifier leg registers 00:01.0 in this config) |
+| 18 | `vgaarb: setting as boot VGA device` / `bridge control possible` / `VGA device added: decodes=...,owns=...,locks=...` / `vgaarb: loaded` | drivers/pci/vgaarb.c:797/683+726/808/1540 (RESOLVED 2026-12-19, notes §9: the per-device lines fire from vga_arb_device_init's OWN pci_get_subsys loop (subsys_initcall_sync), not the bus notifier — scan completed earlier at level 4; that's why they sit directly before "loaded") |
 
 Initcall anchors: `pci_arch_init` arch_initcall
 (arch/x86/pci/init.c:11-47: pci_mmcfg_early_init :15-16 ->
@@ -248,3 +248,146 @@ order; the payload currently models that ordering in mb37f.
   :744-776, late_initcall) is the ONLY iomem insert for ECAM;
   outside the model era, honestly uninserted at model end
   (payload gate asserts iomem child list empty).
+
+## 8. F.9b-2 part 2/2 landing decisions (2026-12-19)
+
+- INITCALL SPLIT (payload wiring): the golden #8-#16 stream is
+  produced inside pci_scan_bus... legs driven from the pcibios and
+  probe initcalls, which per the pinned System.map
+  (builds/defconfig-20261217T021654Z) are `.initcall2.init`
+  (postcore) cells: pcibus_class_init @ffffffff8370334c BEFORE
+  pci_driver_init @ffffffff83703350, then pci_arch_init (arch,
+  level 3) @...33e8 and acpi_init (subsys, level 4) @...34c8.
+  The engine walk was therefore SPLIT exactly at the level-3/4
+  boundary: `f5_run_postcore_initcalls(zp)` runs levels 0..=3 via
+  per-level `init::do_initcall_level` immediately before mb35
+  (the PCI host window), and `f5_run_initcalls` (mb41f) walks
+  levels 4..=7 only. The two level-2 cells are real
+  `global_asm!` `.initcall2.init` entries in the payload image
+  (pcibus_class before pci_driver), their wrappers named through
+  `f5_initcall_name`, and link.ld KEEP-s `.initcall2.init`.
+  Gates: level-2 span len==2 + cell-word pins, whole-table
+  cells==4, per-walk calls+blacklisted==2, and
+  `model_pci_objects_live()` proving `bus_is_registered(&PCI_BUS_TYPE)`
+  + `class_to_subsys(Some(&PCIBUS_CLASS))` after the walk — the
+  initcall leg registers the bus/class objects for real.
+- F.8a/F.8b MOVE: `f8a_ksysfs_init` + `f8b_driver_init` moved
+  from the mb41f window to the boot sequence BETWEEN mb34 and the
+  postcore walk, matching upstream `do_basic_setup`
+  (init/main.c:1466-1475: ksysfs_init :1469, driver_init :1470,
+  do_initcalls :1473). mb36f's device_register legs need the
+  F.8b ksets to exist first; both legs print nothing, so the
+  golden stream is unchanged at either position.
+- DEVCTL WMASK LIVE FACT (dbg-f9b2g live boot): QEMU's e1000
+  model MASKS the EXT_TAG write — after the
+  pci_configure_extended_tags RMW the DEVCTL read-back keeps
+  0x0000 while the same-leg FLAGS/DEVCAP reads return
+  0x0091/0x00008020. The baseline never reads the bit back
+  (drivers/pci/probe.c:2284-2325 fires the write and moves on;
+  no consumer in this era), so the payload pin is the ACCESS
+  succeeding on the right register and the ext_tag_set object
+  bit is the kernel's belief state, exactly as upstream keeps
+  it. The crate emulator models the same masking (wmask 0 on
+  DEVCTL) so host cells and live VM agree.
+
+## 9. F.9c producer map (line-verified 2026-12-19, pinned v7.3.9)
+
+- #4/#5: `pci_acpi_crs_quirks` (arch/x86/pci/acpi.c:198; prints
+  :237-240 "Using/Ignoring %s host bridge windows from ACPI..."
+  + :246-248 "%s E820 reservations..."), called as the FIRST
+  statement of `acpi_pci_root_init` (drivers/acpi/pci_root.c:1109-
+  1117, before acpi_scan_add_handler_with_hotplug). Both print
+  "Using" on q35: defaults pci_use_crs=true (:26), pci_use_e820=
+  true (:25); the two auto-disable legs (bios-year <2008 & 32-bit
+  iomem; year >= 2023) need dmi_get_bios_year — payload models
+  the -1 (no DMI) outcome honestly; the "Please notify" extra
+  line fires only with pci= cmdline e820 overrides (absent).
+- #6: `acpi_pci_root_add` (pci_root.c:68): _SEG eval, then
+  try_get_root_bridge_busnr evaluates _CRS then _BBN into
+  root->secondary (flags IORESOURCE_BUS — THE same busn spec
+  appended to the window list as #9's last entry), then pr_info
+  "PCI Root Bridge [%s] (domain %04x %pR)" (~:697). Attaches
+  through the PNP0A08 scan handler during acpi_init (level 4).
+- _OSC trio: negotiate_os_control(root,&no_aspm) called right
+  after #6: decode_osc_support "OS supports [...]" (pci_root.c:
+  583), "platform does not support [LTR]" (:388), "OS now
+  controls [PME PCIeCapability]" (:598). control word from the
+  _OSC evaluate; support bits are the fixed OS mask.
+- #8-#10: `acpi_pci_root_create` (pci_root.c:1015): ops->init_
+  info + ops->prepare_resources (x86 crs/e820 window walk,
+  arch/x86/pci/acpi.c) -> pci_acpi_root_add_resources(info) ->
+  pci_add_resource(&info->resources, &root->secondary) (bus spec
+  LAST, :1043) -> pci_create_root_bus (:1045, #8/#9 — the
+  LANDED F.9b-2 crate leg) -> OSC_OWNER decode into
+  host_bridge->native_{pcie_hotplug,shpc_hotplug,aer,pme,ltr,
+  dpc} (:1076-1085) -> dev_info "OS native features:
+  SHPCHotplug%c PCIeHotplug%c PME%c AER%c DPC%c LTR%c"
+  (:1087-1093, #10) -> pci_scan_child_bus (:1097, #11-#16 —
+  landed crate). Golden interleave: #10 sits BETWEEN the [bus
+  00-ff] resource line and the first device line (reference-
+  defconfig L195-L197).
+- #17: `acpi_pci_link_add` (drivers/acpi/pci_link.c): attach per
+  PNP0C0F device in namespace order (LNKA-H, GSIA-H are all
+  PNP0C0F on q35); acpi_pci_link_get_possible (_PRS -> possible
+  []), acpi_pci_link_get_current (_CRS -> link->irq.active),
+  then pr_info "Interrupt link %s configured for IRQ %d";
+  "Interrupt link %s disabled" when !device->status.enabled;
+  list_add_tail onto acpi_link_list; _DIS eval.
+- #18: `vga_arb_device_init` (drivers/pci/vgaarb.c:1518,
+  subsys_initcall_sync — level-4 SYNC tail): misc_register
+  vga_arbiter + bus_register_notifier(pci_bus_type) + the
+  pci_get_subsys walk over EXISTING devices calling
+  vga_arbiter_add_pci_device (:736) per pci_is_vga device, then
+  pr_info "loaded" (:1540). Per-device: CMD word read (IO/MEM
+  -> owns LEGACY_IO/MEM; golden owns=io+mem from CMD 0x0007),
+  bridge-forwarding walk (root bus self==NULL: no clear),
+  vga_is_boot_device -> "setting as boot VGA device" (:797),
+  vga_arbiter_check_bridge_sharing -> "bridge control possible"
+  (:683 empty-list leg), list_add + "VGA device added: decodes=
+  %s,owns=%s,locks=%s" (:808). vgaarb_info prefix "vgaarb: ".
+- SUB-SEQUENCING (my decision): F.9c-1 = root-bridge ACPI leg —
+  pci_acpi_crs_quirks (#4/#5) + acpi_pci_root_add over the
+  parsed ACPI namespace (PNP0A08 attach, _CRS busn -> secondary)
+  (#6) + the _OSC negotiation model (#7 trio) +
+  acpi_pci_root_create feeding the LANDED pci_create_root_bus/
+  scan (re-earning the mb36f _CRS-window feed from the root
+  info) + #10 native decode; F.9c-2 = pci_link objects +
+  #17 re-earned from namespace PNP0C0F _PRS/_CRS (retires the
+  mb38f ad-hoc IRQ table); F.9c-3 = vgaarb objects + #18 +
+  "loaded" (retires the mb40f window). Each lands with host
+  cells + live gates + matrix 20/20.
+
+## 10. The per-size _CRS contract (found by the f9b2 matrix, 2026-12-19)
+
+The first f9b2 matrix (17/20) caught the part 2/2 mb36f endstate
+gate panicking at -m 256/512/4096 while 2048 passed: the functional
+path reads the LIVE `_CRS`, and the q35/SeaBIOS windows are NOT
+memory-size invariant. Verified against ALL FOUR reference goldens
+(the announcement-era model had silently printed the 2048 geometry
+at every size — a deviation no era checker compared):
+
+| window | -m 256 | -m 512 | -m 2048 | -m 4096 |
+|--------|--------|--------|---------|---------|
+| io 0-0cf7 / io d00-ffff / mem a0000-bffff / mem c0000000-febfffff | constant | constant | constant | constant |
+| 32-bit hole (idx 3) | 0x1000_0000-0xafff_ffff | 0x2000_0000-0xafff_ffff | 0x8000_0000-0xafff_ffff | 0x8000_0000-0xafff_ffff |
+| 64-bit hole (idx 5) | 0x1_0000_0000-0x8_ffff_ffff | same | same | 0x1_8000_0000-0x9_7fff_ffff |
+
+Rules: the 32-bit hole ends at 0xafff_ffff with a 16MB-aligned
+start at the VM RAM top (clamped >= 0x8000_0000); the 64-bit hole
+is a fixed 32GiB (0x8_0000_0000) window, 1GiB-aligned, sliding
+above RAM top; both are always clear of usable e820 RAM. The
+endstate gate now pins the four constants and drives the two RAM-
+top windows from those invariants (incl. a live kernel-e820
+non-overlap check). With the fix, ALL FOUR sizes render their own
+golden's window + scan lines byte-exactly from the live _CRS
+(f9b2v2 boots, verified 2026-12-19) — strictly stronger than the
+announcement model ever was. Two related gate-bug fixes in the
+same pass: (a) the bogus "acpi_pci_root_validate_resources"
+geometry panic REMOVED (no such leg upstream —
+pci_acpi_root_prepare_resources, arch/x86/pci/acpi.c:500-522,
+filters only the BUS type + pcicfg ioport when pci_use_crs), and
+(b) the 32GiB invariant constant corrected (0x0008_0000_0000,
+not 0x8000_0000_0000).
+
+
+

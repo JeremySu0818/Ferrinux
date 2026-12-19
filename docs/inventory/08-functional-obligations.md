@@ -847,12 +847,30 @@ initialization; sequencing does not follow golden line order.
     docs/evidence/f9b1-access-20261219/. Pending legs panic/event-
     gated: conf2/type-2, $PCI pcbios ops, PCI_HAS_IO_ECS line,
     above-4GB/multi-segment MCFG, late iomem insert).
-  - **F.9b-2 — pci objects + scan** (probe.c host-bridge/bus/dev
-    objects + scan + BAR claims; golden #8-#16 — per-device
-    interleaving VERIFIED from flag-2048.log: the quirks #14/#15/
-    #16 fire inside pci_device_add and must land with the scan
-    leg) and **F.9c — ACPI host-bridge leg + links + vgaarb**
-    (#4-#7, #10, #17, #18) per docs/design/f9-pci-notes.md §4.
+  - **F.9b-2 — pci objects + scan**: **LANDED 2026-12-19** (crate
+    probe half `8255ce1` + payload wiring; boot matrix f9b2b 20/20
+    on image 38569bae… — golden #8-#16 re-earned from the LIVE
+    pci_create_root_bus/scan/survey (mb36f/mb37f announce models
+    retired; #8-#9 + the 20 scan lines render from the crate print
+    ring), the .initcall2.init postcore split with LIVE
+    bus_is_registered/class_to_subsys gates, f8a/f8b moved to the
+    do_basic_setup position, 9 host differential cells, payload
+    endstate gates incl. live config readbacks + per-window claim
+    trees + re-survey idempotence; workspace 864/0. Evidence
+    docs/evidence/f9b2-scan-20261219/). KEY FINDING (found by the
+    first f9b2 matrix 17/20): the q35 `_CRS` is NOT memory-size
+    invariant (32-bit hole starts at VM RAM top; 64-bit hole is a
+    fixed 32GiB window sliding above RAM; docs/design/f9-pci-notes
+    .md §10) — the gates now derive those two windows from live
+    invariants and ALL FOUR sizes render their own goldens' PCI
+    region byte-exactly (31/31 lines per size; the announcement
+    model had printed the 2048 geometry everywhere — a deviation
+    no era checker compared). Live fact: QEMU e1000 MASKS the
+    DEVCTL EXT_TAG write (belief-state pin, notes §8).
+  - **F.9c — ACPI host-bridge leg + links + vgaarb** (#4-#7, #10,
+    #17, #18) per docs/design/f9-pci-notes.md §4, sub-sequenced
+    §9: F.9c-1 root-bridge/_OSC/#10, F.9c-2 pci_link objects
+    (#17), F.9c-3 vgaarb objects (#18).
 - **F.10 — ACPI subsystem core** (rust/drivers/acpi): namespace
   objects over the existing acpi-parse crate, tables lifecycle,
   events/SCI, processor; pnpacpi/glue/button lines re-earned.

@@ -156,7 +156,13 @@ fn q35_bus0() {
     put(0x10, 0x50, 0x80_05, 0); // MSI @0x50 -> next 0x80
     put(0x10, 0x80, 0x0090_0010, 0x0000_0000); // EXP @0x80 next 0; FLAGS word 0x0090
     put(0x10, 0x84, 0x0000_0020, 0); // DEVCAP: EXT_TAG supported
-    put(0x10, 0x88, 0x0000_0000, 0x0fff); // DEVCTL RW
+
+    // DEVCTL: the LIVE q35-e1000 behaviour (2026-12-19 live-VM
+    // measurement, dbg-f9b2g boot): QEMU's e1000 model MASKS the
+    // EXT_TAG write — after pci_configure_extended_tags' RMW the
+    // read-back keeps DEVCTL=0x0000 while the same-leg FLAGS/DEVCAP
+    // reads return 0x0091/0x00008020. Model that: wmask 0.
+    put(0x10, 0x88, 0x0000_0000, 0); // DEVCTL: write-masked (live fact)
     put(0x10, 0x10, 0xfeb8_0000, 0xfffe_0000); // BAR0 mem 128K
     put(0x10, 0x14, 0xfeba_0000, 0xfffe_0000); // BAR1 mem 128K
     put(0x10, 0x18, 0x0000_c041, 0xffff_ffe0); // BAR2 io 32
@@ -184,6 +190,15 @@ fn q35_bus0() {
 
 /// The golden's six `_CRS` windows + the bus spec appended last.
 fn golden_windows() -> Vec<WindowSpec> {
+    q35_windows_for(0x8000_0000, 0x1_0000_0000)
+}
+
+/// The q35/SeaBIOS `_CRS` window list for a given VM memory size
+/// (f9b2 matrix fact, 2026-12-19, docs/design/f9-pci-notes.md §10:
+/// the 32-bit hole starts at the VM RAM top with the end fixed at
+/// 0xafff_ffff, and the 64-bit hole is a fixed 32GiB window sliding
+/// above RAM top; the four goldens fix every other entry).
+fn q35_windows_for(hole32_start: u64, hole64_start: u64) -> Vec<WindowSpec> {
     let io_w = resource::IORESOURCE_IO | resource::IORESOURCE_WINDOW;
     let mem_w = resource::IORESOURCE_MEM | resource::IORESOURCE_WINDOW;
     vec![
@@ -204,7 +219,7 @@ fn golden_windows() -> Vec<WindowSpec> {
         },
         WindowSpec {
             flags: mem_w,
-            start: 0x8000_0000,
+            start: hole32_start,
             end: 0xafff_ffff,
         },
         WindowSpec {
@@ -214,8 +229,8 @@ fn golden_windows() -> Vec<WindowSpec> {
         },
         WindowSpec {
             flags: mem_w,
-            start: 0x1_0000_0000,
-            end: 0x8_ffff_ffff,
+            start: hole64_start,
+            end: hole64_start + 0x0007_ffff_ffff,
         },
         WindowSpec {
             flags: resource::IORESOURCE_BUS,
@@ -513,6 +528,80 @@ fn f9b2_create_root_bus_prints_and_tree() {
     assert_eq!(w.model.dev(o.bus_did).unwrap().parent, o.bridge_did);
     assert!(w.model.dev(o.bus_did).unwrap().p_live);
     assert_eq!(w.model.print_count, 0);
+}
+
+/// The per-size `_CRS` contract (notes §10): pci_create_root_bus
+/// renders EXACTLY the list it is given — no geometry assumption.
+/// The -m 256/-m 512 RAM-top hole geometry and the -m 4096 slid
+/// 64-bit hole produce the reference-m256/-m512/-m4096 goldens'
+/// window lines (six uncoalesced windows + busn), identical tree
+/// and kobject endstate. (The live proof is the f9b2b matrix
+/// rendering each size's own geometry byte-exactly; this cell pins
+/// the crate contract the payload gate cannot cover per-size.)
+#[test]
+fn f9b2_create_root_bus_per_size_geometry() {
+    for &(hole32, hole64) in &[
+        (0x1000_0000u64, 0x1_0000_0000u64), // -m 256
+        (0x2000_0000, 0x1_0000_0000),       // -m 512
+        (0x8000_0000, 0x1_8000_0000),       // -m 4096
+    ] {
+        let mut w = World::new();
+        assert_eq!(pci_driver_init(&mut w.model, &mut w.tab), 0);
+        assert_eq!(pcibus_class_init(&mut w.model, &mut w.tab), 0);
+        let mut t = PciTable::NEW;
+        t.raw_pci_ops = RawOps::Conf1;
+        let mut tree = ResourceTree::NEW;
+        let mut o = PciObjects::NEW;
+        assert_eq!(
+            pci_create_root_bus(
+                &mut o,
+                &mut t,
+                &mut tree,
+                &mut w.model,
+                &mut w.tab,
+                0,
+                0,
+                0xff,
+                &q35_windows_for(hole32, hole64)
+            ),
+            0
+        );
+        assert_eq!(o.nwin, 6);
+        assert_eq!(t.nprints(), 8);
+        let mem_w = resource::IORESOURCE_MEM | resource::IORESOURCE_WINDOW;
+        let want: [(u64, u64); 6] = [
+            (0x0000, 0x0cf7),
+            (0x0d00, 0xffff),
+            (0x000a_0000, 0x000b_ffff),
+            (hole32, 0xafff_ffff),
+            (0xc000_0000, 0xfebf_ffff),
+            (hole64, hole64 + 0x0007_ffff_ffff),
+        ];
+        for (k, (s, e)) in want.iter().enumerate() {
+            match t.prints()[1 + k].unwrap() {
+                PciPrint::RootBusResource { start, end, flags } => {
+                    let f = if k < 2 {
+                        resource::IORESOURCE_IO | resource::IORESOURCE_WINDOW
+                    } else {
+                        mem_w
+                    };
+                    assert_eq!(
+                        (start, end, flags),
+                        (*s, *e, f),
+                        "hole {hole32:#x} line {k}"
+                    )
+                }
+                o2 => panic!("hole {hole32:#x} line {k} got {}", tag(&o2)),
+            }
+            let sl = tree.slot(o.wins[k]).unwrap();
+            assert_eq!((sl.start, sl.end), (*s, *e));
+            assert_eq!(tree.parent(o.wins[k]), RNIL);
+        }
+        assert_eq!(tree.slot(o.busn_rid).unwrap().end, 255);
+        assert_eq!(tree.events(), 0);
+        assert_eq!(w.tab.name(w.model.dev_kobj(o.bridge_did)), b"pci0000:00");
+        assert_eq!(w.tab.name(w.model.dev_kobj(o.bus_did)), b"0000:00");
+    }
 }
 
 /// The :1089-1106 coalesce: full-flag equality + adjacency merge
@@ -820,7 +909,15 @@ fn f9b2_scan_stream_and_objects() {
     assert_eq!(b.w.model.print_count, 0);
 
     // --- real hardware side effects.
-    assert_eq!(get(0x10, 0x88) & 0xffff, 0x0100); // DEVCTL EXT_TAG set
+    // The DEVCTL EXT_TAG write does NOT stick: the live q35 e1000
+    // measurement (2026-12-19, dbg-f9b2g boot) shows the read-back
+    // keeping DEVCTL=0x0000 after the RMW while FLAGS/DEVCAP read
+    // 0x0091/0x00008020, and the emulator now models that mask. The
+    // observable endstate is therefore the masked read-back here
+    // plus the kernel's belief bit (ext_tag_set, asserted above) —
+    // precisely what the baseline keeps, since upstream never reads
+    // the bit back.
+    assert_eq!(get(0x10, 0x88) & 0xffff, 0x0000); // DEVCTL masked (live fact)
     assert_eq!(get(0x08, 0x30), 0xfebc_0000); // video ROM ENABLE cleared
     for d in [0x00usize, 0x08, 0x10, 0xf8, 0xfa, 0xfb] {
         assert_eq!(get(d, 0x04) & 0xffff, 0x0007, "cmd restore {d:#x}");
