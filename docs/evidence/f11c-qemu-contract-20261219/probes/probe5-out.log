@@ -1,0 +1,50 @@
+I8042-PROBE3 BEGIN
+FLUSH initial
+CMDP A20-D1 D1 DF
+CMD NULL FF TIMEOUT
+FLUSH post-null
+CMD RCTR1 20 61/st1D
+CMD RCTR2 20 61/st1D
+KEYLOCKCHK status 1C
+CTR 71
+CTR 70
+FLUSH post-kbdis
+FLUSH aux1
+CMDP AUXLOOP-D3-5a D3 5A 5A/st3D
+CMD AUXTEST-A9 A9 00/st1D
+CMD AUXDIS-A7 A7
+CMD RCTR-a7 20 70/st1D
+CMD AUXEN-A8 A8
+CMD RCTR-a8 20 50/st1D
+CTR 43
+CMD RCTR-i 20 43/st1D
+HB1
+HB2
+HB3
+CMDP LOOP-D3-a5 D3 A5
+HB4
+HB5
+IRQ12cnt=00 ring12idx=00 sIRR=EF sISR=EF sIMR=0E mIRR=FD mISR=FD st3D
+ polled dataA5/st3D
+CTR 43
+CMD RCTR-k 20 TIMEOUT
+FLUSH kbd1
+KBD f2 F2
+IRQ1-after-f2=04 ring1: 43 FA AB 41 TIMEOUT
+FLUSH auxd
+ring12tail from=00
+A4 reset-FF FF
+reset ring: 00 00 00 00 00 00
+A4 getid-F2 F2
+after-getid ring: 00 00 00 00 00 00
+A4 f3a F3
+A4 v200 C8
+A4 f3b F3
+A4 v100 64
+A4 f3c F3
+A4 v80 50
+FLUSH pre-imps-id drain FA/st3D drain AA/st3D drain 00/st3D drain FA/st3D drain 00/st3D drain FA/st3D drain FA/st3D drain FA/st3D drain FA/st3D drain FA/st3D drain FA/st3D
+A4 getid2 F2
+imps-id ring: 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+final IRQ1=04 IRQ12=00
+I8042-PROBE3 END

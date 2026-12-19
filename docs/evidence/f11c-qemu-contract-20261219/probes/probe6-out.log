@@ -1,0 +1,59 @@
+I8042-PROBE6 BEGIN
+FLUSH initial
+CMD RCTR1 20 61/st1D
+CMD RCTR2 20 61/st1D
+CTR 70
+FLUSH aux1
+CMDP AUXLOOP-D3 5A
+ 5A/st3D
+CMD AUXDIS-A7 A7
+CMD RCTR-a7 20 70/st1D
+CMD AUXEN-A8 A8
+CMD RCTR-a8 20 50/st1D
+CTR 52
+CMD RCTR-e 20 52/st1D
+CMDP LOOP-D3-a5
+IRQ12cnt=01 ring12[0..3]: A5 00 00 00 st1C
+CTR 70
+CTR 61
+CMD RCTR-f 20 61/st1D
+KBD f2 (GETID)
+ ring12:
+ ring1: FA AB 41
+A4 getid F2
+ ring12:
+A4 reset FF
+ ring12:
+A4 disable F5
+ ring12:
+A4 f3 F3
+A4 c8 C8
+ ring12:
+A4 f3 F3
+A4 64 64
+ ring12:
+A4 f3 F3
+A4 50 50
+ ring12:
+A4 getid-imp F2
+ ring12:
+A4 f3 F3
+A4 c8 C8
+A4 f3 F3
+A4 64 64
+A4 f3 F3
+A4 c8 C8
+A4 f3 F3
+A4 50 50
+ ring12:
+A4 getid-imex F2
+ ring12:
+A4 status-e9 E9
+ ring12:
+A4 defaults-f6 F6
+ ring12:
+A4 enable-f4 F4
+ ring12:
+final IRQ1=04 auxbytes=01
+CMD RCTR-z 20 FA/st3D
+I8042-PROBE6 END

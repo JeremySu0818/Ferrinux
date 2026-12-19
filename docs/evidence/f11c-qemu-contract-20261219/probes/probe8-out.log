@@ -1,0 +1,86 @@
+I8042-PROBE8 BEGIN
+FLUSH initial
+CTR 70
+LEG pre-psmouse tsc=000000000006C238
+CTR 43
+FLUSH arm
+LEG probe-GETID tsc=00000000000DB712
+  cmd F2 exp02 FA 00
+LEG probe-RESETDIS tsc=000000000009B4FE
+  cmd F6 exp01 FA
+LEG syn-setres tsc=000000000001F114
+  cmd E8 exp01 FA
+  cmd E8 exp01 FA
+  cmd E8 exp01 FA
+  cmd E8 exp01 FA
+LEG syn-GETINFO tsc=0000000010CB2CE3
+  cmd E9 exp04 FA 00 00 64
+LEG cypr-try1 tsc=000000000001C678
+  cmd E8 exp01 FA
+  cmd E8 exp01 FA
+  cmd E8 exp01 FA
+  cmd E8 exp01 FA
+LEG cypr-GETINFO tsc=000000000FC35C40
+  cmd E9 exp04 FA 00 00 64
+  cmd E8 exp01 FA
+  cmd E8 exp01 FA
+  cmd E8 exp01 FA
+  cmd E8 exp01 FA
+LEG cypr-GETINFO tsc=000000000FA136C2
+  cmd E9 exp04 FA 00 00 64
+  cmd E8 exp01 FA
+  cmd E8 exp01 FA
+  cmd E8 exp01 FA
+  cmd E8 exp01 FA
+LEG cypr-GETINFO tsc=000000000FA1F082
+  cmd E9 exp04 FA 00 00 64
+LEG alps-pre tsc=0000000000021C32
+  cmd F6 exp01 FA
+LEG alps-e6rpt tsc=000000000001A8F2
+  cmd E8 exp01 FA
+  cmd E6 exp01 FA
+  cmd E6 exp01 FA
+  cmd E6 exp01 FA
+LEG alps-GETINFO tsc=0000000003F335A2
+  cmd E9 exp04 FA 00 00 64
+LEG ps2pp tsc=000000000001C534
+  cmd E8 exp01 FA
+  cmd E6 exp01 FA
+  cmd E6 exp01 FA
+  cmd E6 exp01 FA
+LEG ps2pp-GETINFO tsc=0000000003E95646
+  cmd E9 exp04 FA 00 00 64
+LEG tp-READID tsc=000000000001B994
+  cmd E2 exp02 !TO FE
+LEG pre-imex tsc=0000000003E3384A
+  cmd F6 exp01 FA
+LEG reset tsc=0000000000016A7E
+  cmd FF exp03 FA AA 00
+LEG imex-impsem tsc=0000000000017604
+  cmd F3 exp01 FA
+  cmd F3 exp01 FA
+  cmd F3 exp01 FA
+LEG imex-id1 tsc=000000000BC7C88E
+  cmd F2 exp02 FA 03
+LEG imex-magic tsc=0000000000018F8A
+  cmd F3 exp01 FA
+  cmd F3 exp01 FA
+  cmd F3 exp01 FA
+LEG imex-id2(EXPECT 04) tsc=000000000BB43CA2
+  cmd F2 exp02 FA 04
+LEG imex-hscroll tsc=000000000001A9E2
+  cmd F3 exp01 FA
+  cmd F3 exp01 FA
+  cmd F3 exp01 FA
+LEG init-rate100 tsc=000000000BC1A77E
+  cmd F3 exp01 FA
+LEG init-res200 tsc=0000000003EFF0E2
+  cmd E8 exp01 FA
+LEG init-scale tsc=0000000003E95A8C
+  cmd E6 exp01 FA
+LEG activate tsc=0000000000018844
+  cmd F4 exp01 FA
+LEG status-final tsc=00000000000177D0
+  cmd E9 exp04 FA 20 C8 64
+auxbytes=6B
+I8042-PROBE8 END
