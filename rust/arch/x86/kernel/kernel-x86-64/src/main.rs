@@ -1706,6 +1706,7 @@ fn f7c_tick_handle_periodic(dev: &mut clockevents::ClockEventDevice) {
         f7c_tick_handle_periodic, // the `!= tick_handle_periodic` hijack pin
         &mut f7c_ktime_get,
         &mut f7c_valid_for_hres,
+        &mut f6c_update_wall_time, // tick-common.c:99 — F.6c real leg
         &mut f7c_ce_warn_oob,
     );
     if rc != 0 {
@@ -1716,20 +1717,29 @@ fn f7c_tick_handle_periodic(dev: &mut clockevents::ClockEventDevice) {
     }
 }
 
-/// The `ktime_get()` input leg: the timekeeping epoch is not up yet
-/// (RECORDED obligation, docs/inventory/08); the frozen value is
-/// never consumed while the device state stays PERIODIC (the tick
-/// crate's no-reprogram equality gate pins that for this era).
+/// The `ktime_get()` input leg — F.6c: the REAL monotonic read
+/// (timekeeping.c:1017-1033: `tkr_mono.base + timekeeping_get_ns`
+/// on the bound clock, read-dispatch `f6c_ticker_read`). The era's
+/// consumers (program/verify legs) remain unreached while the
+/// device state stays PERIODIC (the tick crate's no-reprogram
+/// equality gate pins that), so the F.7c-era frozen-0 placeholder
+/// was observably inert — reading the live timekeeper replaces it.
 fn f7c_ktime_get() -> clockevents::Ktime {
-    0
+    // SAFETY: read-only view; single boot CPU (the MB5A precedent).
+    let tkd = unsafe { &*core::ptr::addr_of!(F6C_TK) };
+    timekeeping::ktime_get(tkd, f6c_ticker_read())
 }
 
-/// `timekeeping_valid_for_hres()`: the current timekeeping clock is
-/// the jiffies clocksource (not hres-valid) until the timekeeping
-/// switch eras; the call sites are the oneshot catch-up loop,
-/// unreachable in the golden PERIODIC family.
+/// `timekeeping_valid_for_hres()` (timekeeping.c:1953-1966): the
+/// bound clock's `CLOCK_SOURCE_VALID_FOR_HRES` flag — neither the
+/// jiffies clock (flags 0, jiffies.c:43) nor tsc-early (the F.6b
+/// registration gate pins the 0x20 bit ABSENT all era) carries it,
+/// so the era's value stays false — now DERIVED from the live
+/// timekeeper state instead of the hardcoded placeholder.
 fn f7c_valid_for_hres() -> bool {
-    false
+    // SAFETY: read-only view (as above).
+    let tkd = unsafe { &*core::ptr::addr_of!(F6C_TK) };
+    timekeeping::timekeeping_valid_for_hres(tkd)
 }
 
 /// The clockevents `warn` legs (`WARN_ON`s that print): none fires
@@ -2538,6 +2548,118 @@ fn panic_model_cs_registry(what: &'static [u8], detail: u64) -> ! {
         co.hashlx(detail);
     });
     halt_forever()
+}
+
+// F.6c: the timekeeping core — the C `tk_core` (`struct tk_data`;
+// the shadow timekeeper, seqcount, fast latches and the
+// suspend/lock STATE model live in the crate's TkCore) plus the
+// ntp.c file-static set (`NtpData`). Const-init `.data` statics
+// like F6A_CS_REGISTRY; the writers are the window sites below and
+// the tick handler only (the MB5A SAFETY precedent). The
+// raw_spin_lock_irqsave/seqcount acquisition is the serial boot
+// model's no-op (RECORDED representation deviation) — the guarded
+// STATE itself is real and gate-verified.
+static mut F6C_TK: timekeeping::TkCore = timekeeping::TkCore::new();
+static mut F6C_NTP: timekeeping::ntp::NtpData = timekeeping::ntp::NtpData::static_init();
+
+/// F.6c: the `clock_was_set_delayed()` = `schedule_work`
+/// (hrtimer.c:1018) ENQUEUED bit. The kworker-side `clock_was_set`
+/// execution is the RECORDED workqueue-era obligation; upstream
+/// prints nothing for either leg, so no render follows.
+static mut F6C_CLOCK_WAS_SET_WORK: bool = false;
+
+/// F.6c: the timekeeper's bound-clock read dispatch (the timekeeping
+/// crate's module-doc read-dispatch deviation): `false` = the
+/// jiffies clock (from `timekeeping_init` to the done_booting
+/// switch), `true` = tsc-early. `F6C_EXPECT_MULT` pins the era's
+/// published multiplier for the per-tick exactness gate.
+static mut F6C_CS_SWITCHED: bool = false;
+static mut F6C_EXPECT_MULT: u32 = 0;
+
+/// Boundary sentinel (F.6c): timekeeping-core state drift — a
+/// bind/switch geometry away from the derived slot values, one of
+/// the RECORDED-unreachable legs (adjust-warn / mult-overflow /
+/// underflow) firing, or the clocksource switch failing.
+fn panic_model_timekeeping(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: timekeeping ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// The CMOS 0x70/0x71 index/data pair + the PIT-derived `udelay`
+/// for the F.6c RTC wall-clock read (`rtc_cmos_read`,
+/// arch/x86/kernel/rtc.c:80-90). PIT ch0 free-runs (BIOS mode 3)
+/// at that position — the same basis as `F7bPicPorts::udelay`.
+struct F6cRtcPio;
+
+impl x86_time::rtc::RtcPio for F6cRtcPio {
+    fn cmos_read(&mut self, addr: u8) -> u8 {
+        // SAFETY: pinned ISA bridge (QEMU mc146818); byte-wide
+        // accesses per the outb/inb_masked named-register patterns.
+        unsafe {
+            outb(x86_time::rtc::RTC_PORT_INDEX, addr);
+            inb_masked(x86_time::rtc::RTC_PORT_DATA)
+        }
+    }
+    fn udelay(&mut self, us: u32) {
+        i8259::PicPortIo::udelay(&mut F7bPicPorts, us);
+    }
+}
+
+/// The timekeeper's `clock->read` dispatch: the jiffies counter
+/// (the jiffies clocksource's read) until the switch, rdtsc after
+/// it (module-doc read-dispatch deviation of the timekeeping crate).
+fn f6c_ticker_read() -> u64 {
+    // SAFETY: file-scope static bool, written only at the switch
+    // site under the irqsave-style bracket.
+    if unsafe { core::ptr::read_volatile(core::ptr::addr_of!(F6C_CS_SWITCHED)) } {
+        unsafe { rdtsc() }
+    } else {
+        f7c_jiffies()
+    }
+}
+
+/// `update_wall_time()` (timekeeping.c:2684-2690) — the tick leg
+/// wired into `tick_periodic` (tick-common.c:99) as the F.6c
+/// callback. The JIFFIES-era exactness gate (the window comments at
+/// the bind/switch sites): both boot-era clocks are EXACT (the
+/// jiffies clock by construction, the tsc-early rebase by the
+/// structural `ntp_tick == xtime_interval << ntp_error_shift` seed),
+/// so `ntp_error` stays exactly 0 and the multiplier never moves
+/// off its published slot value.
+fn f6c_update_wall_time() {
+    // SAFETY: single boot CPU; the tick runs with the timer vector
+    // masked (no re-entry), and the bind/switch windows precede or
+    // bracket this handler in the serial model (the MB5A precedent).
+    let tkd = unsafe { &mut *core::ptr::addr_of_mut!(F6C_TK) };
+    let ntp = unsafe { &mut *core::ptr::addr_of_mut!(F6C_NTP) };
+    let rep = timekeeping::update_wall_time(tkd, ntp, f6c_ticker_read());
+    if rep.clock_was_set_delayed {
+        // clock_was_set_delayed() → schedule_work (hrtimer.c:1018):
+        // the enqueued-state transition.
+        // SAFETY: as above.
+        unsafe { core::ptr::addr_of_mut!(F6C_CLOCK_WAS_SET_WORK).write_volatile(true) };
+    }
+    let adj = tkd.last_adjust;
+    if adj.over_adjust_warn || adj.mult_overflow || adj.underflow_fixup {
+        // The "Adjusting … more than 11%" / mult-overflow / nsec-
+        // underflow legs are unreachable on the exact boot clocks;
+        // a fire reroutes the whole era — loud, never silent.
+        panic_model_timekeeping(b"adjust-leg", 0);
+    }
+    if tkd.timekeeper.ntp_error != 0
+        || tkd.timekeeper.tkr_mono.mult
+            != unsafe { core::ptr::read_volatile(core::ptr::addr_of!(F6C_EXPECT_MULT)) }
+    {
+        panic_model_timekeeping(
+            b"era-exactness",
+            u64::try_from(tkd.timekeeper.ntp_error).unwrap_or(u64::MAX),
+        );
+    }
 }
 
 // F.6b: the TSC era's tsc.c file-statics (cpu_khz, tsc_khz, lpj_fine,
@@ -5507,6 +5629,51 @@ fn mb24_start_kernel_window() {
             co.bytes(b"rcu: srcu_init: Setting srcu_struct sizes based on contention.");
         });
     }
+    // F.6c: the timekeeping_init (main.c:1115 → timekeeping.c:2054)
+    // arch legs — `read_persistent_wall_and_boot_offset` (:2018,
+    // the weak default): the x86 RTC wall read through the pinned
+    // `x86_platform.get_wallclock` = `mach_get_cmos_time`
+    // (arch/x86/kernel/rtc.c:56, x86_init.c:152; the pinned config's
+    // CONFIG_PM_TRACE unset → the `pm_trace_rtc_valid()` true stub,
+    // and the golden QEMU FADT carries century offset 0 → the
+    // century CMOS read leg is inert), and
+    // `boot_offset = ns_to_timespec64(local_clock())` (the payload's
+    // collapsed sched-clock read). C's print order inside
+    // timekeeping_init puts any RTC/warn lines BEFORE the
+    // clocksource_default_clock line (L115, rendered just below —
+    // the golden reaches neither warn).
+    let f6c_wall = x86_time::rtc::read_persistent_clock64(
+        &mut F6cRtcPio,
+        true, // pm_trace_rtc_valid() — include/linux/pm-trace.h:34 stub
+        None, // acpi_gbl_FADT.century == 0 (rtc-mc146818-lib.c:127 decode)
+    );
+    if f6c_wall.read_failed {
+        // mach_get_cmos_time's pr_err (rtc.c:70); the wall stays 0
+        // and falls through the validation legs exactly as upstream.
+        record(|co| co.bytes(b"Unable to read current time from RTC"));
+    }
+    if let Some(ms) = f6c_wall.slow_warn_ms {
+        // mc146818_avoid_UIP's slow-read pr_warn (:77-79).
+        record(|co| {
+            co.bytes(b"Reading current time from RTC took around ");
+            co.dec_width(u64::from(ms), 0);
+            co.bytes(b" ms");
+        });
+    }
+    let f6c_wall_ts = timekeeping::Timespec64 {
+        sec: f6c_wall.sec,
+        nsec: f6c_wall.nsec,
+    };
+    let f6c_boot_ts = timekeeping::ns_to_timespec64(sched_clock_now() as i64);
+    let f6c_invalid_warn = !(timekeeping::timespec64_valid_settod(&f6c_wall_ts)
+        && timekeeping::timespec64_to_ns(&f6c_wall_ts) > 0)
+        && timekeeping::timespec64_to_ns(&f6c_wall_ts) != 0;
+    if f6c_invalid_warn {
+        // timekeeping.c:2067 pr_warn, positioned before the L115
+        // registration line as in the C body.
+        record(|co| co.bytes(b"Persistent clock returned invalid value"));
+    }
+
     // F.6a: the line renders from the framework's Registration event
     // (the M-B.24 window's position; exactly one event expected — the
     // silent-select gate keeps any Switched-to out of here, gated
@@ -5522,6 +5689,58 @@ fn mb24_start_kernel_window() {
     for ev in cs_ev.iter() {
         let ev = *ev;
         record(move |co| render_cs_event(co, &ev));
+    }
+
+    // F.6c: the timekeeper BIND (timekeeping.c:2081-2103): the
+    // clock is the registry slot `clocksource_default_clock()`
+    // installed just above (the C static pointer's identity); then
+    // the tk_core lock bracket (serial model), `ntp_init()`,
+    // `tk_setup_internals(tks, clock)` at the live jiffies read,
+    // the xtime/wall_to_mono landing and the TK_UPDATE_ALL publish
+    // — which runs `ntp_clear(cs_tick_adj)` (jiffies: cs_tick_adj
+    // 0, the EXACT 1 ms/jiffy clock). No tick can interleave here
+    // (the tick device binds several windows later).
+    {
+        let clock = cs_reg
+            .slot_view(b"jiffies")
+            .expect("jiffies slot @ f6c timekeeping_init");
+        let jiffies_now = f7c_jiffies();
+        // SAFETY: `.data` statics, first and only writer at this
+        // serial position (the MB5A precedent).
+        let tkd = unsafe { &mut *core::ptr::addr_of_mut!(F6C_TK) };
+        let ntp = unsafe { &mut *core::ptr::addr_of_mut!(F6C_NTP) };
+        let rep =
+            timekeeping::timekeeping_init(tkd, ntp, &clock, f6c_wall_ts, f6c_boot_ts, jiffies_now);
+        // The boot verification pass (silent on success): the
+        // validation flags agree with the geometry read above and
+        // the bind carries the crate test's pinned jiffies-clock
+        // constants (HZ=1000: mult 256_000_000 shift 8,
+        // cycle_interval 1 = exactly 1 ms, xtime_interval
+        // 256_000_000), the wall clock lands in xtime_sec and
+        // offs_real = -wall_to_mono — the same pins PROGRESS's
+        // F.6c host cells hold, re-earned LIVE.
+        let wtm = timekeeping::timespec64_sub(&f6c_boot_ts, &f6c_wall_ts);
+        let t = &tkd.timekeeper;
+        if rep.invalid_persistent_warn != f6c_invalid_warn
+            || rep.boot_offset_clamped
+            || !rep.wtm_consistent
+            || t.clock_name.as_bytes() != b"jiffies"
+            || t.tkr_mono.mult != 256_000_000
+            || t.tkr_mono.shift != 8
+            || t.tkr_mono.cycle_last != jiffies_now
+            || t.cycle_interval != 1
+            || t.xtime_interval != 256_000_000
+            || t.ntp_error != 0
+            || (t.xtime_sec as i64) != f6c_wall_ts.sec
+            || t.wall_to_monotonic != wtm
+            || t.offs_real != -timekeeping::timespec64_to_ns(&wtm)
+        {
+            panic_model_timekeeping(b"init-state", t.cycle_interval);
+        }
+        // SAFETY: as the tkd write above.
+        unsafe {
+            core::ptr::addr_of_mut!(F6C_EXPECT_MULT).write_volatile(t.tkr_mono.mult);
+        }
     }
 
     // The boot verification pass (silent on success): the derived
@@ -11325,6 +11544,70 @@ fn mb41f_hpet_cluster_window(zp: usize) {
             || reg.suspend_rating().is_some()
         {
             panic_model_cs_registry(b"post@mb41f", db_ev.iter().count() as u64);
+        }
+    }
+
+    // F.6c: the TIMEKEEPING half of the same transition — upstream
+    // `clocksource_switch` runs `timekeeping_notify`
+    // (timekeeping.c:2230) → `change_clocksource` (:2328) BEFORE
+    // the select's print: `timekeeping_forward_now` on the OLD
+    // jiffies clock (catching the sub-jiffy residual in
+    // max_cycles chunks at the last live read), `tk_setup_internals`
+    // rebase onto the tsc-early slot at its live rdtsc read, then
+    // the TK_UPDATE_ALL publish (ntp_clear re-derives tick_length
+    // from the new clock). The stop/start_clocksource legs: jiffies
+    // has no `.disable`; tsc-early's `.enable` (the vclocks TSC
+    // mode) is RECORDED era state with no payload-observable object
+    // yet (the vdso-era obligation). `tick_clock_notify()`: the
+    // boot CPU's tick device is PERIODIC (the F.7c bind gates pin
+    // the mode), so its oneshot-only leg is the upstream no-op.
+    // The `raw_spin_lock_irqsave` bracket is the payload's own
+    // IF-save/restore (the timekeeper's clock/dispatch state must
+    // flip atomically against the LIVE tick handler at this era);
+    // the "Failed to switch clocksource" pr_warn leg stays out of
+    // model — a sentinel, never a silent fallback.
+    {
+        let new_cs = unsafe { (*core::ptr::addr_of!(F6A_CS_REGISTRY)).slot_view(b"tsc-early") }
+            .expect("tsc-early slot @ f6c switch");
+        let old_now = f7c_jiffies();
+        let new_now = unsafe { rdtsc() };
+        let if_was = f7c_irqs_enabled();
+        if if_was {
+            unsafe { f7c_cli() };
+        }
+        // SAFETY: single boot CPU, timer vector masked for the
+        // bracket (or no live tick yet on a still-IRQ-off stream);
+        // the handler cannot interleave (the MB5A precedent).
+        let tkd = unsafe { &mut *core::ptr::addr_of_mut!(F6C_TK) };
+        let ntp = unsafe { &mut *core::ptr::addr_of_mut!(F6C_NTP) };
+        if !timekeeping::change_clocksource(tkd, ntp, &new_cs, old_now, new_now) {
+            panic_model_timekeeping(b"switch-failed", 0);
+        }
+        unsafe {
+            core::ptr::addr_of_mut!(F6C_CS_SWITCHED).write_volatile(true);
+            core::ptr::addr_of_mut!(F6C_EXPECT_MULT).write_volatile(new_cs.mult);
+        }
+        // The rebase gate (silent): tsc-early geometry derived from
+        // the REAL slot (1 ms cycle_interval at its mult/shift),
+        // forward_now fully consumed the old clock (tk_setup's
+        // cycle_last now carries the new clock's read on BOTH
+        // tkrs), and the TK_UPDATE_ALL publish re-zeroed ntp_error.
+        let ci = ((1_000_000u64 << new_cs.shift) + (u64::from(new_cs.mult) / 2))
+            / u64::from(new_cs.mult);
+        let t = &tkd.timekeeper;
+        if t.clock_name.as_bytes() != b"tsc-early"
+            || t.cycle_interval != ci
+            || t.xtime_interval != ci * u64::from(new_cs.mult)
+            || t.tkr_mono.cycle_last != new_now
+            || t.tkr_raw.cycle_last != new_now
+            || t.ntp_error != 0
+            || t.tkr_mono.mult != new_cs.mult
+            || t.tkr_mono.shift != new_cs.shift
+        {
+            panic_model_timekeeping(b"switch-state", t.cycle_interval);
+        }
+        if if_was {
+            unsafe { f7c_sti() };
         }
     }
     for ev in db_ev.iter() {

@@ -19,11 +19,12 @@
 //! (tick-oneshot.c:121-130).
 //! NOT ported (RECORDED FUNCTIONAL OBLIGATIONS, docs/inventory/08 —
 //! each cited where upstream calls it): inside `tick_periodic`
-//! `update_wall_time()` (timekeeping era) and
 //! `update_process_times(user_mode(get_irq_regs()))` +
 //! `profile_tick(CPU_PROFILING)` (scheduler/hrtimer era) — the
 //! `do_timer(1)` leg below is the real state transition the golden
-//! jiffies growth runs through; `tick_handle_periodic_broadcast`,
+//! jiffies growth runs through, and F.6c wired the real
+//! `update_wall_time()` callback (timekeeping crate);
+//! `tick_handle_periodic_broadcast`,
 //! the `tick_broadcast_{start,oneshot}` machinery (no broadcast
 //! device exists in this boot family — the state read legs ARE
 //! implemented, the actuation legs return [`OUT_OF_MODEL`] rather
@@ -196,11 +197,17 @@ pub fn tick_oneshot_mode_active(layer: &TickLayer) -> bool {
 /// `tick_periodic(cpu)` (tick-common.c:86-103) — the do_timer leg.
 /// The `tick_next_period += TICK_NSEC` advance and `do_timer(1)` run
 /// under `jiffies_lock` + `jiffies_seq` exactly as upstream
-/// (:89-96); the `update_wall_time()` (:99),
+/// (:89-96); `update_wall_time()` (:99) runs through the injected
+/// callback (F.6c: the payload wires `timekeeping::update_wall_time`
+/// with the bound clock's read);
 /// `update_process_times(user_mode(get_irq_regs()))` (:101) and
 /// `profile_tick(CPU_PROFILING)` (:102) calls are RECORDED
 /// OBLIGATIONS (module docs) — honestly absent, never faked.
-pub fn tick_periodic(cpu: usize, layer: &mut TickLayer) {
+pub fn tick_periodic(
+    cpu: usize,
+    layer: &mut TickLayer,
+    update_wall_time: &mut dyn FnMut(),
+) {
     if layer.do_timer_cpu == cpu as i32 {
         // raw_spin_lock(&jiffies_lock); write_seqcount_begin(&jiffies_seq);
         if !time_timer::jiffies_lock() {
@@ -217,7 +224,7 @@ pub fn tick_periodic(cpu: usize, layer: &mut TickLayer) {
         time_timer::do_timer(1); // :95
         time_timer::jiffies_seq_end();
         time_timer::jiffies_unlock();
-        // update_wall_time(); — RECORDED OBLIGATION (timekeeping era).
+        update_wall_time(); // :99
     }
     // update_process_times(user_mode(get_irq_regs())); — RECORDED
     // OBLIGATION (scheduler/accounting era).
@@ -230,6 +237,7 @@ pub fn tick_periodic(cpu: usize, layer: &mut TickLayer) {
 /// hijack check compares `dev->event_handler` against it, as
 /// upstream); `now`/`valid_for_hres` supply the `ktime_get()` and
 /// `timekeeping_valid_for_hres()` legs (module docs).
+#[allow(clippy::too_many_arguments)] // upstream call-site legs, injected
 pub fn tick_handle_periodic_core(
     dev: &mut ClockEventDevice,
     cpu: usize,
@@ -237,13 +245,14 @@ pub fn tick_handle_periodic_core(
     expected_handler: CeHandler,
     now: &mut dyn FnMut() -> Ktime,
     valid_for_hres: &mut dyn FnMut() -> bool,
+    update_wall_time: &mut dyn FnMut(),
     warn: &mut dyn FnMut(CeWarn),
 ) -> i32 {
     // ktime_t next = dev->next_event;
     let mut next = dev.next_event;
 
     dev.next_event_forced = 0; // :115
-    tick_periodic(cpu, layer); // :116
+    tick_periodic(cpu, layer, update_wall_time); // :116
 
     // `IS_ENABLED(CONFIG_TICK_ONESHOT) &&
     //  dev->event_handler != tick_handle_periodic` — the
@@ -276,7 +285,7 @@ pub fn tick_handle_periodic_core(
         }
         // "Have to be careful here…" (:141-147)
         if valid_for_hres() {
-            tick_periodic(cpu, layer);
+            tick_periodic(cpu, layer, update_wall_time);
         }
     }
 }

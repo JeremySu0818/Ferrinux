@@ -511,6 +511,59 @@ initialization; sequencing does not follow golden line order.
   "clocksource: tsc:" line (init_tsc_clocksource: ABSENT from every
   golden — !TSC_KNOWN_FREQ → delayed work; genuinely absent, not a
   gap).
+  **F.6c LANDED 2026-12-19** (the timekeeping CORE; new crate
+  rust/kernel/time/timekeeping {lib,ntp}.rs + the x86-time
+  `rtc.rs` module; design docs/design/f6c-timekeeping-tick-notes.md;
+  image 0f33611d…, matrix f6c-timekeeping 20/20, evidence
+  docs/evidence/f6c-timekeeping-20261219/): the frozen
+  kernel/time/timekeeping.c + ntp.c boot subset as REAL state —
+  `timekeeping_init` (persistent-clock validation arms incl. the
+  pr_warn/clamp legs as live parameters, wall_to_mono landing,
+  ntp_init + tk_setup_internals + TK_UPDATE_ALL publish),
+  `tk_setup_internals` (mult/shift/cycle_interval/xtime_interval/
+  ntp_error_shift/cs_tick_adj derivation + the rebind xtime_nsec
+  shift conversion + cs_was_changed_seq), `__timekeeping_advance`
+  (TK_ADV_TICK early return, ilog2/maxshift clamp,
+  logarithmic_accumulation, timekeeping_adjust incl. the maxadj-warn/
+  mult-overflow-bail/nsec-underflow legs, accumulate_nsecs_to_secs +
+  second_overflow, tk_update_coarse_nsecs, publish), `update_wall_time`
+  (`clock_was_set_delayed` = schedule_work ENQUEUED-state model),
+  `timekeeping_forward_now` (max_cycles chunking) +
+  `change_clocksource`/`timekeeping_notify` (forward-old + rebase-
+  new + TK_UPDATE_ALL), readers (ktime_get/with_offset/raw/coarse/
+  boottime/real/getboottime64/valid_for_hres) + the tk_fast latch
+  publish; `NtpData` boot subset (ntp_clear/ntp_update_frequency/
+  second_overflow leap TIME_/STA_ machine + the time_adjust drain
+  trio + offset_chunk); the x86 RTC read (mach_get_cmos_time →
+  mc146818_get_time → mc146818_avoid_UIP over the 0x70/0x71 pair,
+  RTC_ALWAYS_BCD decode, ACPI-century/year≤69/mon-- legs, mktime64).
+  TICK SEAM: `tick_periodic`'s tick-common.c:99 `update_wall_time()`
+  is now a REAL callback (the RECORDED obligation at
+  rust/kernel/time/tick/src/lib.rs retired; the tick_setup_tests
+  WALL_UPDATES cell pins once-per-tick firing). PAYLOAD WIRING:
+  F6C_TK/F6C_NTP statics; the L115 window runs the REAL
+  timekeeping_init (RTC wall via the payload RtcPio + PIT udelay,
+  boot_offset = ns_to_timespec64(local_clock()), jiffies bind at the
+  live counter read, geometry gates re-earning the 16 host cells'
+  pins LIVE: mult 256_000_000 shift 8 cycle_interval 1); the
+  done_booting L258 window runs the framework switch AND the
+  timekeeping change_clocksource leg (tsc-early slot rebase at
+  rdtsc, forward consuming jiffies, IF-save/restore bracket — C
+  `if (curr != best && !timekeeping_notify(best))` order, print
+  after); f6c_ticker_read dispatch (jiffies pre-switch / rdtsc
+  post); the per-tick era-exactness gate (ntp_error EXACTLY 0 +
+  multiplier pinned — both boot clocks are exact);
+  f7c_ktime_get/f7c_valid_for_hres rewired from frozen placeholders
+  to the live timekeeper. Gates: host workspace 767/0 (743 + 16
+  timekeeping + 8 rtc); tick/timekeeping/x86-time clippy 0; payload
+  clippy EXACTLY the 8 pre-existing sites. STILL TRACKED (never
+  faked): clock_was_set kworker EXECUTION (enqueued bit modeled),
+  tsc_cs_enable vclocks leg (vdso era), adjtimex/syscall NTP inputs
+  (boot subset: no STA_* writers exist yet), the suspend/resume +
+  pvclock/vsyscall actuation, timekeeping_inject_sleeptime, the aux
+  timekeepers (empty set), mach_set_cmos_time/mc146818_set_time
+  (sync_hw_clock work era), update_process_times + profile_tick
+  (unchanged), and the F.7c list's remaining legs.
   **F.6d LANDED 2026-12-19** (sched_clock/cyc2ns + real printk
   timestamps; final image 5593f35d…, matrix f6d-e 20/20 (code-
   identical earlier build c7e23d72… passed f6d-c 20/20), evidence
@@ -641,7 +694,7 @@ initialization; sequencing does not follow golden line order.
   mp_irqdomain dynamic-era objects — alloc_irq_from_domain's
   gsi path, mp_register_gsi, mp_irqdomain_free/remove (F.7b-live-2 LANDED the
   static setup_IO_APIC chain; the dynamic legs sentinel-guarded),
-  check_irq_resend sw-resend actuation, update_wall_time,
+  check_irq_resend sw-resend actuation,
   update_process_times, profile_tick, hrtimers/nohz, __do_softirq
   body (pending check live, nonzero = loud), calc_global_load,
   spurious_interrupt pr_emerg ISR legs, IST stacks + the 0x00-0x1F
