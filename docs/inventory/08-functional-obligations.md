@@ -871,6 +871,34 @@ initialization; sequencing does not follow golden line order.
     #17, #18) per docs/design/f9-pci-notes.md §4, sub-sequenced
     §9: F.9c-1 root-bridge/_OSC/#10, F.9c-2 pci_link objects
     (#17), F.9c-3 vgaarb objects (#18).
+    - **F.9c-1 — AML `_OSC` evaluator + platform/host-bridge
+      negotiation + OSC_OWNER**: **LANDED 2026-12-19** (crate half
+      `7945c2a`: acpi-parse `exec.rs` minimal-but-real AML evaluator
+      over the LIVE parsed namespace (the q35 `_OSC` opcode set;
+      everything else explicit AmlBadOpcode/AmlOperandType/
+      AmlNotInit/AmlNoReturnValue — no fabricated success) +
+      `osc.rs` bus.c/pci_root.c negotiation legs + decode tables +
+      mixed-endian guid_parse; 10 host cells anchored on the LIVE
+      DSDT fixtures executing the actual 117-byte `_SB_.PCI0._OSC`
+      body; pci crate `host_bridge_osc_owner` OSC_OWNER clear-only
+      decode + all-native `pci_init_host_bridge` defaults + 1 cell).
+      Payload half (this commit): mb36f L177 platform leg (config-
+      derived 0x2a7eee mask gate, LIVE `\_SB_` probe, handshake
+      silent-Err per bus.c, Ok→out-of-model detection), L185-L187
+      negotiate_os_control (live ext-cfg support bit, REQ gate,
+      event-driven renders, granted 0x14 + support gates, FADT
+      NO_ASPM drift check), L196 from the OSC_OWNER native bits
+      with the PME-only state gate; L181/L182 now RENDER from the
+      MB36F_USE_CRS/USE_E820 mirrors (pcicfg-drop leg consumes the
+      static); GATE_TOKENS += pcie_ports/pcie_aspm. Matrices on
+      image e2ad1929…: f9c1 16/20 (the four failures were EXACTLY
+      the check_rcu_window [5] 16-line deferred-era model — the
+      harness contract was then migrated to the 21-line anchored
+      window, strictly stronger) and confirming **f9c1b 20/20**;
+      evidence docs/evidence/f9c1-osc-20261219/. All four -m sizes
+      render the L176-L198 window byte-exact (incl. the five new
+      lines).
+    - F.9c-2 pci_link (#17) and F.9c-3 vgaarb (#18) remain open.
 - **F.10 — ACPI subsystem core** (rust/drivers/acpi): namespace
   objects over the existing acpi-parse crate, tables lifecycle,
   events/SCI, processor; pnpacpi/glue/button lines re-earned.

@@ -356,6 +356,19 @@ order; the payload currently models that ordering in mb37f.
   mb38f ad-hoc IRQ table); F.9c-3 = vgaarb objects + #18 +
   "loaded" (retires the mb40f window). Each lands with host
   cells + live gates + matrix 20/20.
+- **LANDED (F.9c-1, 2026-12-19)**: the #7 trio is NOT a model —
+  the exec.rs scoped AML interpreter + osc.rs bus.c/pci_root.c
+  legs execute the LIVE `_OSC` template (grant 0x14, LTR masked by
+  the aml_int(0x1E) AND); the L177 platform leg (NOT in the map
+  above — bus.c:455-520 acpi_bus_osc_negotiate_platform_control +
+  bus.c:328-420 acpi_osc_handshake) is the config-derived 0x2a7eee
+  mask + LIVE `_SB_._OSC` probe (ABSENT on q35 → the silent-Err
+  return, so only the support-mask line prints); #10 renders from
+  the OSC_OWNER clear-only decode of the granted 0x14 into the
+  real pci_host_bridge native_* fields; #4/#5 render FROM the
+  MB36F_USE_CRS/MB36F_USE_E820 mirrors and the pcicfg-drop leg
+  consumes the CRS static. Evidence: docs/evidence/
+  f9c1-osc-20261219/ (per-size window byte-exact ×4).
 
 ## 10. The per-size _CRS contract (found by the f9b2 matrix, 2026-12-19)
 
@@ -388,6 +401,71 @@ pci_acpi_root_prepare_resources, arch/x86/pci/acpi.c:500-522,
 filters only the BUS type + pcicfg ioport when pci_use_crs), and
 (b) the 32GiB invariant constant corrected (0x0008_0000_0000,
 not 0x8000_0000_0000).
+
+## 11. F.9c-2 pci_link implementation map (line-verified 2026-12-19)
+
+Producer chain (drivers/acpi/pci_link.c, pinned v7.3.9):
+- acpi_pci_link_init (:907-921, called from acpi_scan_init,
+  scan.c:2902, BEFORE acpi_bus_scan) registers pci_link_handler
+  (:43, ids {"PNP0C0F"}); every matching namespace device then
+  attaches during the DFS scan — LNKA..LNKH then GSIA..GSIH in
+  namespace order = golden L217-L232 order (PCI0 root bridge is
+  the earlier `_SB_` child, so the whole #6-#16 window precedes).
+- add (:713-761): kzalloc link; get_possible (:146-166) =
+  acpi_walk_resources(_PRS, check_possible :82-141 — ExtIRQ
+  interrupts[] appended to possible[ACPI_PCI_LINK_MAX_POSSIBLE=16]
+  while i<16; START/END_DEPENDENT OK; failure → possible_count 0,
+  NEVER fails add); get_current (:216-268 — acpi_strict==0 at
+  boot skips the _STA leg; acpi_walk_resources(_CRS, check_current
+  :171-210: first non-blank IRQ/ExtIRQ interrupts[0], AE_CTRL_-
+  TERMINATE; failure only -ENODEV under strict) → irq.active;
+  pr_info "Interrupt link %s configured for IRQ %d" at :736
+  UNCONDITIONAL (name = acpi_device_bid = pnp.bus_id); "disabled"
+  :746 iff !status.enabled (status = the _STA captured at scan
+  time, acpi_bus_get_status default PRESENT|ENABLED|VISIBLE|
+  FUNCTIONING=15 on AE_NOT_FOUND); list_add_tail :748 (registration
+  ORDER object state); then evaluate _DIS (:752, ignored result).
+- The per-device status leg for the "disabled" line comes from
+  the SCAN-time _STA (IQST(PRQx): bit7 set → 9 = present but NOT
+  enabled; no _STA → 15). All eight LNKA-H bits read clear at
+  boot (no golden "disabled" line).
+
+Firmware facts (LIVE fixtures, decoded via acpi-parse this
+session): LNKA-H `_HID` PNP0C0F, `_UID` 0-7, `_PRS` ExtIRQ
+{5,10,11} (item 0x89 LARGE: len LE16, flags 0x09, count, u32×n
+— byte-verified against aml_resource_extended_irq, amlresrc.h:
+261-268 + acpi_rs_convert_ext_irq, rsirq.c:156-212); `_CRS` =
+Method(0) `Return(IQCR(PRQx))` — calls have NO opcode: NameString
+then args (QEMU aml_call1, hw/acpi/aml-build.c:808-816);
+IQCR(flags 0x09 = 1 arg, Serialized) = Name(PRR0, Buffer{ExtIRQ
+template irq=0}) + CreateDWordField(PRR0, 5, PRRI) — offset in
+BYTES per acpi_ds_create_buffer_field (dsopcode.c:168-175
+"Offset is in bytes") — + Store(And(Arg0,0x0F,0x00-null), PRRI) +
+Return(PRR0); `_DIS` = Or(PRQA, 0x80, PRQA) (live PIRQRC RMW);
+GSIA-H `_UID` 0x10-0x17, static `_PRS`=`_CRS` ExtIRQ {16+i},
+empty `_DIS`. PRQx = 8-bit Fields of OperationRegion
+`_SB_.PCI0.SF8_.PIRQ` space=2 (PCI_Config) addr 0x60 len 0xc,
+_ADR 0x001F0000 (00:1f.0); PRQE-H behind bit offset 64 = the
+0x68 ReservedField gap. Golden: LNKA 10 B10 C11 D11 E10 F10 G11
+H11 = And(live PIRQRC, 0xF); GSIA-H 16..23 static.
+
+Implementation (retires the whole mb38f ad-hoc evaluator in the
+entry crate): extend exec.rs with (a) NameString→Method calls
+(arg count from the method flags; 0x00 NullName target
+placeholders per build_opcode_2arg_dst, aml-build.c:685-695),
+(b) Name/Buffer decls inside method bodies (method-local scope
+frame; deviation vs ACPICA's persistent module-scope creation —
+single-boot-thread, no external PRR0/PRRI references), (c)
+CreateDWordField over local/Arg buffers + Store into buffer
+fields (exists for caller buffers — generalize the source), (d)
+namespace Field read/write through a caller-supplied region-op
+hook (payload: raw PCI conf1; host tests: fixture bytes), (e)
+standalone And/Or-with-target statements. New `link.rs` in the
+acpi crate: AcpiPciLink objects {name, possible[16]+count,
+active, enabled} + add() walk in namespace DFS order + event
+emission for the two pr_infos; the payload renders #17 from
+object state with gates on possible[]/active/_DIS bit7 read-back
+and retires mb38f + its panic sentinel's synthetic arms.
 
 
 

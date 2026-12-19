@@ -489,12 +489,24 @@
 > EXT_TAG write (belief-state pin, notes §8). Matrix **f9b2b
 > 20/20** on image 38569bae…; 9 crate differential cells; payload
 > clippy exactly 8 baseline sites; workspace 864/0. Evidence
-> docs/evidence/f9b2-scan-20261219/. NEXT: **F.9c** per
-> f9-pci-notes §9 sub-sequencing: F.9c-1 = ACPI root-bridge leg
-> (pci_acpi_crs_quirks #4/#5 + acpi_pci_root_add #6 over the
-> parsed namespace + _OSC trio #7 + #10 OS-native decode feeding
-> the LANDED create_root_bus/scan), F.9c-2 = pci_link objects
-> (#17 from namespace PNP0C0F _PRS/_CRS; retires mb38f), F.9c-3 =
+> docs/evidence/f9b2-scan-20261219/. **F.9c-1 — AML `_OSC`
+> evaluator + platform/host-bridge negotiation + OSC_OWNER —
+> LANDED 2026-12-19** (crate 7945c2a + payload half): exec.rs
+> scoped AML interpreter over the LIVE namespace + osc.rs
+> bus.c/pci_root.c legs; golden L177/L185-L187/L196 render from
+> the LIVE `\_SB_.PCI0._OSC` execution (AND-mask grant 0x14, LTR
+> missing), L181/L182 from the MB36F_USE_CRS/USE_E820 mirrors,
+> #10 from the OSC_OWNER clear-only decode into real
+> pci_host_bridge native_* bits; check_rcu_window [5] contract
+> MIGRATED 16→21 anchored lines (the f9c1 matrix's 4 failures WERE
+> that model shift, zero behavioral mismatches — every other check
+> green; f9c1b re-earned 20/20); image e2ad1929…; 11 host cells;
+> evidence docs/evidence/f9c1-osc-20261219/. NEXT: **F.9c-2 =
+> pci_link objects** (#17: real link objects over the namespace
+> PNP0C0F devices — _PRS/_CRS via the evaluator extended per
+> f9-pci-notes §11: method calls, Name-decls, CreateDWordField,
+> Field-over-OpRegion region-op hook; retires the WHOLE mb38f ad-
+> hoc evaluator in the entry crate), F.9c-3 =
 > vgaarb objects (#18; retires mb40f), then F.10-F.12 per
 > inventory 08.** The
 > historical M-B golden-window log below is the
@@ -8547,3 +8559,53 @@ of size/config, hand-derivation-pinnable):
   interpreter era vs explicit model — decide from pinned
   negotiate_os_control before implementing).
 
+### 2026-12-19 — F.9c-1: ACPI `_OSC` negotiation + host-bridge legs LANDED (matrix f9c1b 20/20)
+
+- Scope (functional-first, f9-pci-notes §9): golden L177 platform
+  `_OSC` support-mask, L185-L187 `acpi PNP0A08:00: _OSC:`
+  support/missing/granted trio, L196 `OS native features` —
+  produced by EXECUTING the LIVE firmware AML, replacing the
+  B-36-2 deferrals (which the windows anchored AROUND, never
+  faked).
+- Crate half (`7945c2a`): acpi-parse `exec.rs` scoped AML
+  interpreter (CreateDWordField/If/Else/Store/And/Or/LEqual/LNot/
+  Return/LocalN/ArgN/inline Buffer over the LIVE parsed namespace,
+  ACPICA field-copy-in; every other opcode an explicit
+  AmlBadOpcode/AmlOperandType/AmlNotInit/AmlNoReturnValue) +
+  `osc.rs` bus.c/pci_root.c negotiation legs + decode tables +
+  mixed-endian guid_parse; 10 host cells anchored on the LIVE
+  DSDT fixtures executing the actual 117-byte `_SB_.PCI0._OSC`.
+- Payload half (this commit): mb36f platform leg (config-derived
+  0x2a7eee mask gate, LIVE `\_SB_` probe — no `\_SB_._OSC` on q35
+  → the silent-Err return arms per bus.c, an Ok would be out of
+  the byte-exact contract → explicit detection);
+  negotiate_os_control (LIVE ext-cfg support bit via
+  raw_pci_ext_ops, REQ gate, event-rendered trio, granted==0x14 +
+  support_set read-back gates, FADT NO_ASPM drift check); #10
+  render from the OSC_OWNER clear-only decode (pci_root.c:996-
+  1000) into the real pci_host_bridge native_* fields (all-native
+  probe.c:672-677 defaults set inside pci_create_root_bus) + the
+  native-BITS state gate (only PME set); L181/L182 now RENDER from
+  MB36F_USE_CRS/MB36F_USE_E820 mirrors and the pcicfg-drop leg
+  consumes the CRS static; GATE_TOKENS += pcie_ports/pcie_aspm;
+  `host_bridge_osc_owner` + f9c1 cell in the pci crate; `uid2`
+  render helper.
+- HARNESS CONTRACT MIGRATION: check_rcu_window.py [5] modeled the
+  pre-F.9c-1 deferred era (16 anchored lines, golden cut at the
+  last root-bus-resource line). Matrix f9c1 = 16/20 with EXACTLY
+  the four `FLAG <size> check_rcu_window` failures being that
+  model shift (all 16 REG-CMP + other flag checks green; the
+  boots themselves byte-matched the goldens). [5] migrated:
+  golden window cut moved to the FIRST device line, five new
+  anchors (platform mask, trio, OS-native) → 21-line anchored
+  byte-exact comparison at all four sizes (strictly stronger);
+  matrix **f9c1b 20/20** on image e2ad1929….
+- Verification: per-size boots L176-L198 BYTE-EXACT vs all four
+  reference goldens (incl. the five new lines); workspace 875/0;
+  payload clippy EXACTLY the 8 baseline sites (+8 line shift from
+  uid2); fmt clean per crate; evidence
+  docs/evidence/f9c1-osc-20261219/ (matrix.out + matrix/ + logs +
+  build-record).
+- NEXT: F.9c-2 pci_link objects (#17) per f9-pci-notes §11
+  (implementation map + live firmware facts line-verified
+  2026-12-19); then F.9c-3 vgaarb (#18).

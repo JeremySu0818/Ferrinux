@@ -1,0 +1,8 @@
+== -m 256: payload L113..135 vs golden tests/golden/reference-m256-boot.log L176..198 (timestamps stripped)
+   BYTE-EXACT (23 lines: L176-L198 incl. platform _OSC L177, _OSC trio L185-187, OS native features L196)
+== -m 512: payload L113..135 vs golden tests/golden/reference-m512-boot.log L175..197 (timestamps stripped)
+   BYTE-EXACT (23 lines: L176-L198 incl. platform _OSC L177, _OSC trio L185-187, OS native features L196)
+== -m 2048: payload L113..135 vs golden tests/golden/reference-defconfig-boot.log L176..198 (timestamps stripped)
+   BYTE-EXACT (23 lines: L176-L198 incl. platform _OSC L177, _OSC trio L185-187, OS native features L196)
+== -m 4096: payload L116..138 vs golden tests/golden/reference-m4096-boot.log L181..203 (timestamps stripped)
+   BYTE-EXACT (23 lines: L176-L198 incl. platform _OSC L177, _OSC trio L185-187, OS native features L196)

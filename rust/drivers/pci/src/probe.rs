@@ -301,6 +301,17 @@ pub struct PciObjects {
     /// The `pci_do_fixups` header-phase hook count actually run
     /// across all devices (endstate gate input).
     pub fixups_run: usize,
+    /// ≙ `struct pci_host_bridge`'s native-control bits — the
+    /// OSC_OWNER decode of `root->osc_control_set`
+    /// (acpi_pci_root_create, pci_root.c:1070-1082). Set once by
+    /// [`PciObjects::host_bridge_osc_owner`] between
+    /// `pci_create_root_bus` and the "OS native features" print.
+    pub native_shpc_hotplug: bool,
+    pub native_pcie_hotplug: bool,
+    pub native_pme: bool,
+    pub native_aer: bool,
+    pub native_ltr: bool,
+    pub native_dpc: bool,
 }
 
 impl PciObjects {
@@ -318,6 +329,12 @@ impl PciObjects {
         dev_order: [0; NDEV],
         ndev: 0,
         fixups_run: 0,
+        native_shpc_hotplug: false,
+        native_pcie_hotplug: false,
+        native_pme: false,
+        native_aer: false,
+        native_ltr: false,
+        native_dpc: false,
     };
 
     /// `≙ res->parent` for a device resource: the tree slot's
@@ -380,6 +397,42 @@ impl PciObjects {
         n += 1;
         out[n] = b'0' + (devfn & 7); // `%d` of PCI_FUNC
         n + 1
+    }
+
+    /// The OSC_OWNER decode of `acpi_pci_root_create`
+    /// (pci_root.c:1064-1070): each native-control bit the platform
+    /// did NOT grant is CLEARED — the pinned macro is
+    /// `if (!(ctrl & bit)) flag = 0;` (pci_root.c:996-1000), acting
+    /// on the all-1 defaults from `pci_init_host_bridge`
+    /// (probe.c:672-677). Bit values are the OSC_PCI_* control
+    /// constants (include/linux/acpi.h:600-616; the ACPI-side
+    /// negotiator in drivers/acpi/acpi-parse/src/osc.rs uses the
+    /// same layout).
+    pub fn host_bridge_osc_owner(&mut self, ctrl: u32) {
+        if ctrl & 0x1 == 0 {
+            // OSC_PCI_EXPRESS_NATIVE_HP_CONTROL
+            self.native_pcie_hotplug = false;
+        }
+        if ctrl & 0x2 == 0 {
+            // OSC_PCI_SHPC_NATIVE_HP_CONTROL
+            self.native_shpc_hotplug = false;
+        }
+        if ctrl & 0x4 == 0 {
+            // OSC_PCI_EXPRESS_PME_CONTROL
+            self.native_pme = false;
+        }
+        if ctrl & 0x8 == 0 {
+            // OSC_PCI_EXPRESS_AER_CONTROL
+            self.native_aer = false;
+        }
+        if ctrl & 0x20 == 0 {
+            // OSC_PCI_EXPRESS_LTR_CONTROL
+            self.native_ltr = false;
+        }
+        if ctrl & 0x80 == 0 {
+            // OSC_PCI_EXPRESS_DPC_CONTROL
+            self.native_dpc = false;
+        }
     }
 }
 
@@ -452,6 +505,16 @@ pub fn pci_create_root_bus(
     o.domain = domain;
     o.busnr = busnr;
     o.bus_end = bus_end;
+    // pci_init_host_bridge :672-677: every native-control bit
+    // starts 1; the OSC_OWNER decode in acpi_pci_root_create later
+    // CLEARS the ones the platform did not grant (the pinned macro
+    // is `if (!(ctrl & bit)) flag = 0;`, pci_root.c:996-1000).
+    o.native_shpc_hotplug = true;
+    o.native_pcie_hotplug = true;
+    o.native_pme = true;
+    o.native_aer = true;
+    o.native_ltr = true;
+    o.native_dpc = true;
 
     // :1036-1037 dev_set_name(bridge) "pci%04x:%02x"; :1045
     // device_add (parent NULL).

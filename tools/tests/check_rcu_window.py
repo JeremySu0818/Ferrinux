@@ -437,16 +437,18 @@ def main():
                         f"byte-identical (replacement tail == sequence)")
 
     # [5] the M-B.36-F ACPI table-load / namespace / PCI-root window
-    # (design §17). Golden side: from "ACPI: 1 ACPI AML tables"
-    # (inclusive) through the LAST "pci_bus ...: root bus resource"
-    # line (inclusive), assembled by content anchors — the three
-    # deferred `_OSC`-family lines inside the span (the `\_SB_`
-    # platform support mask, the `acpi PNP0A08:00: _OSC:` trio) are
-    # NOT anchored; L196 (`OS native features`) and everything after
-    # is outside the window. Replacement side: ALL protocol messages
-    # from the anchor to the end, minus FERRINUX markers — the
-    # replacement emits nothing past the modeled sequence yet (the
-    # same strict current-state invariant as [4]).
+    # (design §17), CONTRACT MIGRATED for F.9c-1 (2026-12-19): the
+    # formerly-deferred `_OSC` family is FUNCTIONAL now, so the
+    # golden side spans "ACPI: 1 ACPI AML tables" (inclusive) through
+    # the FIRST PCI device line (exclusive), assembled by ALL 21
+    # content anchors — including the `\_SB_` platform `_OSC` support
+    # mask, the `acpi PNP0A08:00: _OSC:` trio (OS supports / platform
+    # does not support / OS now controls) and the `OS native
+    # features` line (the pre-F.9c-1 contract stopped at the LAST
+    # root-bus-resource line and left those five lines UNANCHORED).
+    # Replacement side: protocol messages from the anchor to its
+    # first device line, minus FERRINUX markers — now a 21-line
+    # byte-exact comparison (was a 16-line tail-equals-sequence).
     if bounds["golden"] is not None and bounds["replacement"] is not None:
         g176 = find_unique(golden, b"ACPI: 1 ACPI AML tables")
         r176 = find_unique(repl, b"ACPI: 1 ACPI AML tables")
@@ -462,16 +464,23 @@ def main():
             g5 = golden[g176[0]:]
             res_hits = [i for i, m in enumerate(g5)
                         if m.startswith(res_prefix)]
-            if len(res_hits) != 7:
+            g5_dev = [i for i, m in enumerate(g5) if DEV_RE.match(m)]
+            if len(res_hits) != 7 or not g5_dev:
                 fails.append(
                     f"[5] golden root-bus-resource lines: expected 7, "
-                    f"found {len(res_hits)}"
+                    f"found {len(res_hits)}; device-line cut "
+                    f"{'missing' if not g5_dev else 'at ' + str(g5_dev[0])}"
                 )
             else:
-                g5_window = g5[:res_hits[-1] + 1]
+                # F.9c-1 contract: cut at the FIRST device line, so
+                # the "OS native features" line is inside [5] (its
+                # golden anchor is the sequence's last element).
+                g5_window = g5[:g5_dev[0]]
                 anchors5 = [
                     (b"ACPI: 1 ACPI AML tables successfully acquired "
                      b"and loaded", 1),
+                    (b"ACPI: \\_SB_: platform _OSC: OS support mask [",
+                     1),
                     (b"ACPI: Interpreter enabled", 1),
                     (b"ACPI: PM: (supports ", 1),
                     (b"ACPI: Using IOAPIC for interrupt routing", 1),
@@ -481,8 +490,13 @@ def main():
                      b"windows", 1),
                     (b"ACPI: Enabled ", 1),
                     (b"ACPI: PCI Root Bridge [", 1),
+                    (b"acpi PNP0A08:00: _OSC: OS supports [", 1),
+                    (b"acpi PNP0A08:00: _OSC: platform does not "
+                     b"support [", 1),
+                    (b"acpi PNP0A08:00: _OSC: OS now controls [", 1),
                     (b"PCI host bridge to bus ", 1),
                     (res_prefix, 7),
+                    (b"acpi PNP0A08:00: OS native features: ", 1),
                 ]
                 seq5 = []
                 last5 = -1

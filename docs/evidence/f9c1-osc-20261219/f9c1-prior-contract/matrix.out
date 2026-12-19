@@ -1,0 +1,13 @@
+FLAG 256 check_rcu_window rc=1
+FLAG 512 check_rcu_window rc=1
+FLAG 2048 check_rcu_window rc=1
+FLAG 4096 check_rcu_window rc=1
+MATRIX f9c1 pass=16 fail=4 (of 20)
+reg256 attempts=1 final=reached-model
+flag256 attempts=1 final=reached-model
+reg512 attempts=1 final=reached-model
+flag512 attempts=2 final=reached-model
+reg2048 attempts=1 final=reached-model
+flag2048 attempts=4 final=reached-model
+reg4096 attempts=1 final=reached-model
+flag4096 attempts=2 final=reached-model

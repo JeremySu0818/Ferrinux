@@ -87,7 +87,7 @@ use e820::{
 // the tbxfroot.c/tbutils.c table path, the psargs.c/psloop.c namespace
 // builder, the rsmisc/rsaddr resource walker and the tbfadt.c FADT
 // conversion; the golden L176-L195 window's functional producer).
-use acpi_parse::{aml, fadt, resources, tables};
+use acpi_parse::{aml, fadt, osc, resources, tables};
 
 // F.7a/F.7b substrate access traits (bring the trait methods into
 // scope for the F7aLapic/F7bIoApic/F7bPicPorts port adapters below).
@@ -3060,6 +3060,14 @@ impl ConsoleOut {
             self.byte(b' ');
         }
         self.bytes(&buf[i..]);
+    }
+
+    /// `%02d` for the caller-pinned 0..=99 range (ACPI device
+    /// instance numbers — the "PNP0A08:00" name suffix, F.9c-1;
+    /// the _UID leg gates the range before calling).
+    fn uid2(&mut self, v: u64) {
+        self.byte(b'0' + (v / 10) as u8);
+        self.byte(b'0' + (v % 10) as u8);
     }
 }
 
@@ -9005,6 +9013,15 @@ All kprobes are optimized if possible.",
 /// const constructor means nothing runs at boot to build it.
 static mut MB36F_NS: aml::Namespace<'static> = aml::Namespace::new();
 
+/// ≙ `arch/x86/pci/acpi.c:25-26` `pci_use_e820`/`pci_use_crs`
+/// (both default true). Set by the `pci_acpi_crs_quirks` leg below
+/// from the live DMI year + CPUID phys-bits, consumed by the
+/// `pci_acpi_root_prepare_resources` branch of the window walk (the
+/// pcicfg-ioport drop vs. the "host bridge window %pR (ignored)"
+/// leg) — and read back by the golden-contract gate.
+static mut MB36F_USE_CRS: bool = true;
+static mut MB36F_USE_E820: bool = true;
+
 /// M-B.36-F: the ACPI table-load / namespace / PCI-root window
 /// (golden L176, L178-L184, L188-L195; design
 /// docs/design/boot-mid-window-slice.md §17). FUNCTIONAL unit: every
@@ -9073,14 +9090,42 @@ static mut MB36F_NS: aml::Namespace<'static> = aml::Namespace::new();
 ///   inverse of the informal "1 = producer" reading; the rsaddr.c
 ///   1BITFLAG move stores bit0 raw).
 ///
-/// B-36-2 deferrals (NOT emitted; the window checker anchors around
-/// them): L177 (the `\_SB_` platform `_OSC` support mask), L185-L187
-/// (`acpi PNP0A08:00: _OSC:` control trio) and L196 (`OS native
-/// features`) — all require the AML interpreter executing `_OSC`
-/// (docs/inventory/07-implementation-classification.md keeps them
-/// deferred pending the interpreter unit).
+/// F.9c-1 (landed): L177 (the `\_SB_` platform `_OSC` support mask +
+/// the `acpi_osc_handshake` leg), L185-L187 (`acpi PNP0A08:00: _OSC:`
+/// support/missing/granted trio from `negotiate_os_control` +
+/// `acpi_pci_osc_control_set`) and L196 (`OS native features` — the
+/// OSC_OWNER decode of the granted control) all execute the LIVE
+/// firmware `_OSC` AML through the `acpi-parse` exec.rs interpreter
+/// subset and osc.rs negotiation legs (docs/inventory/07 kept them
+/// deferred pending the interpreter unit; the unit landed with
+/// F.9c-1 part 1/2).
 fn mb36f_acpi_window(zp: usize) {
     use aml::Kind;
+
+    // A root-bridge device "_OSC: <msg> [n1 n2 ...]" line (the
+    // decode_osc_support/decode_osc_control stream, pci_root.c:163-
+    // 201): dev_info prefix "acpi <HID-string>:<%02d uid>: ", the
+    // fixed "_OSC: " body, the message, then the space-joined
+    // decode names in bracket form.
+    fn osc_render_line(hid: &[u8; 7], uid: u64, msg: &[u8], names: &[&'static str]) {
+        record(|co| {
+            co.bytes(b"acpi ");
+            co.bytes(hid);
+            co.byte(b':');
+            co.uid2(uid);
+            co.bytes(b": _OSC: ");
+            co.bytes(msg);
+            co.byte(b' ');
+            co.byte(b'[');
+            for (k, nm) in names.iter().enumerate() {
+                if k > 0 {
+                    co.byte(b' ');
+                }
+                co.bytes(nm.as_bytes());
+            }
+            co.byte(b']');
+        });
+    }
 
     // ---- B-36-1: the state-machine boot gates (token scan; each
     // token switches an IRQ-model/crs/e820 leg out from under the
@@ -9101,7 +9146,20 @@ fn mb36f_acpi_window(zp: usize) {
         }
     }
     let cmdline = &clbuf[..clen];
-    const GATE_TOKENS: [&[u8]; 4] = [b"acpi=", b"pci=", b"noapic", b"noacpi"];
+    // `pcie_ports=` switches pcie_ports_disabled/-native (the
+    // "PCIe port services disabled" leg and the acpi_pci_root_create
+    // control override); `pcie_aspm=` switches
+    // pcie_aspm_support_enabled() (the ASPM|ClockPM support bits and
+    // every downstream aspm leg). Both are outside the golden's
+    // default-config stream (F.9c-1).
+    const GATE_TOKENS: [&[u8]; 6] = [
+        b"acpi=",
+        b"pci=",
+        b"noapic",
+        b"noacpi",
+        b"pcie_ports",
+        b"pcie_aspm",
+    ];
     for tok in GATE_TOKENS {
         let mut i = 0;
         while i + tok.len() <= cmdline.len() {
@@ -9205,6 +9263,66 @@ fn mb36f_acpi_window(zp: usize) {
         co.bytes(b" ACPI AML tables successfully acquired and loaded");
     });
 
+    // ---- L177 (acpi_bus_osc_negotiate_platform_control, bus.c:455-
+    // 520): the platform feature mask is config-derived (reference
+    // .config: ACPI_PROCESSOR/-THERMAL/-BATTERY/-PRMT/-CPPC_LIB,
+    // SCHED_MC_PRIO, X86 all =y; ACPI_PROCESSOR_AGGREGATOR, ACPI_FFH
+    // and USB4 absent; OSC_SB_APEI dropped by `if (!ghes_disable)` —
+    // apei.h declares ghes_disable default-on). The query/direct
+    // handshake then evaluates the LIVE `\_SB_._OSC` AML through the
+    // exec.rs interpreter. q35 LIVE fact (all four fixtures): `\_SB_`
+    // EXISTS but has no `_OSC`, so the support-mask line prints and
+    // acpi_osc_handshake fails (AE_NOT_FOUND) — upstream
+    // `if (acpi_osc_handshake(...)) return;` is SILENT for every
+    // failure and no "OS control mask" line follows.
+    let feat_sb = osc::OSC_SB_PR3_SUPPORT
+        | osc::OSC_SB_HOTPLUG_OST_SUPPORT
+        | osc::OSC_SB_PCLPI_SUPPORT
+        | osc::OSC_SB_OVER_16_PSTATES_SUPPORT
+        | osc::OSC_SB_GED_SUPPORT
+        | osc::OSC_SB_IRQ_RESOURCE_SOURCE_SUPPORT
+        | osc::OSC_SB_GENERIC_INITIATOR_SUPPORT // CONFIG_X86=y
+        | osc::OSC_SB_CPC_SUPPORT
+        | osc::OSC_SB_CPCV2_SUPPORT
+        | osc::OSC_SB_CPC_FLEXIBLE_ADR_SPACE // CONFIG_ACPI_CPPC_LIB=y
+        | osc::OSC_SB_CPC_DIVERSE_HIGH_SUPPORT // CONFIG_SCHED_MC_PRIO=y
+        | osc::OSC_SB_PPC_OST_SUPPORT // CONFIG_ACPI_PROCESSOR=y
+        | osc::OSC_SB_FAST_THERMAL_SAMPLING_SUPPORT // CONFIG_ACPI_THERMAL=y
+        | osc::OSC_SB_BATTERY_CHARGE_LIMITING_SUPPORT // CONFIG_ACPI_BATTERY=y
+        | osc::OSC_SB_PRM_SUPPORT;
+    // CONFIG_ACPI_PRMT=y. Absent by config: OSC_SB_PAD_SUPPORT
+    // (ACPI_PROCESSOR_AGGREGATOR =n), OSC_SB_FFH_OPR_SUPPORT
+    // (ACPI_FFH=n), OSC_SB_NATIVE_USB4_SUPPORT (USB4=n),
+    // OSC_SB_APEI_SUPPORT (ghes_disable). The config decode must
+    // equal the value every reference golden renders — drift in the
+    // constants above is a contract break, never a silent difference.
+    if feat_sb != 0x2a_7eee {
+        panic_model_acpi_window();
+    }
+    if ns.find("_SB_").is_some() {
+        // (upstream's acpi_get_handle("\\_SB") failure returns
+        // BEFORE the support-mask print.)
+        let mut cap = [0u8; 8]; // capbuf[2]: query + support dwords
+        cap[4..8].copy_from_slice(&feat_sb.to_le_bytes());
+        record(|co| {
+            // acpi_handle_info on the \_SB handle: prefix
+            // "ACPI: \_SB_: ", `%08x` lowercase zero-padded.
+            co.bytes(b"ACPI: \\_SB_: platform _OSC: OS support mask [");
+            co.hex(feat_sb as u64, 8);
+            co.byte(b']');
+        });
+        if osc::osc_handshake(ns, "_SB_._OSC", osc::SB_OSC_UUID, 1, &mut cap).is_ok() {
+            // Upstream would now print "platform _OSC: OS control
+            // mask [%08x]" (bus.c:511), and maybe the bus.c:411-416
+            // complain pair. The pinned q35 NEVER reaches this state
+            // (no `\_SB_._OSC` in any fixture — pinned by the crate
+            // cell live_platform_leg_has_no_sb_osc): firmware that
+            // acknowledges platform _OSC features is out of the
+            // byte-exact contract, detected explicitly.
+            panic_model_acpi_window();
+        }
+    }
+
     // ---- L178.
     record(|co| {
         co.bytes(b"ACPI: Interpreter enabled");
@@ -9297,14 +9415,31 @@ fn mb36f_acpi_window(zp: usize) {
     let iomem_end: u64 = (1u64 << phys_bits) - 1;
     let use_crs = !((0i64..2008i64).contains(&year) && iomem_end <= 0xffff_ffff);
     let use_e820 = year < 2023;
+    // dmi_check_system(pci_crs_quirks): vendor/board DMI matches flip
+    // the flags — this VM's SeaBIOS strings never match (the mb35 DMI
+    // precedent), and the pci=nocrs/use_crs/no_e820/use_e820 user
+    // legs are gated by the GATE_TOKENS scan above.
+    unsafe {
+        *core::ptr::addr_of_mut!(MB36F_USE_CRS) = use_crs;
+        *core::ptr::addr_of_mut!(MB36F_USE_E820) = use_e820;
+    }
     if !use_crs || !use_e820 {
         panic_model_acpi_window(); // the golden prints Using/Using
     }
+    // acpi.c:237-248: BOTH pr_info legs render FROM the flags (the
+    // "Ignoring"/"use_crs" alternates are upstream's non-golden
+    // shapes; the panic above pins this boot to Using/Using).
     record(|co| {
-        co.bytes(b"PCI: Using host bridge windows from ACPI; if necessary, use \"pci=nocrs\" and report a bug");
+        co.bytes(b"PCI: ");
+        co.bytes(if use_crs { b"Using" } else { b"Ignoring" });
+        co.bytes(b" host bridge windows from ACPI; if necessary, use \"pci=");
+        co.bytes(if use_crs { b"nocrs" } else { b"use_crs" });
+        co.bytes(b"\" and report a bug");
     });
     record(|co| {
-        co.bytes(b"PCI: Using E820 reservations for host bridge windows");
+        co.bytes(b"PCI: ");
+        co.bytes(if use_e820 { b"Using" } else { b"Ignoring" });
+        co.bytes(b" E820 reservations for host bridge windows");
     });
 
     // ---- L183 (evgpeblk.c::acpi_ev_initialize_gpe_block: the block's
@@ -9465,6 +9600,138 @@ fn mb36f_acpi_window(zp: usize) {
         co.bytes(b"])");
     });
 
+    // ---- L185-L187: `negotiate_os_control` + the
+    // `acpi_pci_osc_control_set` query-loop/set (pci_root.c:554-635,
+    // 345-422) over the LIVE `_SB_.PCI0._OSC` AML, executed by the
+    // acpi-parse exec.rs interpreter. The dev_info prefix decodes
+    // the matched `_HID` EisaId back to its string
+    // (acpi_ex_eisa_id_to_string, shared with the mb42f decoder)
+    // plus `%02d` of the `_UID` integer — "acpi PNP0A08:00: ".
+    let hid_str = mb42f_eisa_id_str(
+        rb.int()
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|v| *v == HID_PNP0A08 as u32)
+            .unwrap_or_else(|| panic_model_acpi_window()),
+    );
+    pbuf[..rb_full.len()].copy_from_slice(rb_full.as_bytes());
+    pbuf[rb_full.len()..plen].copy_from_slice(b"._UID");
+    // `_UID` present with a `%02d`-shaped value (the fixtures carry
+    // int 0); absent/wide is out of model.
+    let uid = match core::str::from_utf8(&pbuf[..plen])
+        .ok()
+        .and_then(|s| ns.find(s))
+        .and_then(|e| e.int())
+    {
+        Some(v) if v <= 99 => v,
+        _ => panic_model_acpi_window(),
+    };
+    // osc_support: calculate_support (pci_root.c:431-451) — the two
+    // unconditional bits, the LIVE ext-cfg fact (arch/x86/pci/common.c
+    // :718-724 `if (raw_pci_ext_ops)` == the crate's live
+    // raw_pci_ext_ops selector), and the config constants
+    // PCIEASPM=y (pcie_aspm_support_enabled, the pcie_aspm= cmdline
+    // leg gated) and PCI_MSI=y (pci_msi_enabled, pci=nomsi gated by
+    // the pci= token); CONFIG_PCIE_EDR is ABSENT in the reference
+    // .config, so OSC_PCI_EDR_SUPPORT stays clear.
+    let (t0, _) = f9_pci_state();
+    let mut support = osc::OSC_PCI_SEGMENT_GROUPS_SUPPORT | osc::OSC_PCI_HPX_TYPE_3_SUPPORT;
+    if t0.raw_pci_ext_ops != pci::RawOps::None {
+        support |= osc::OSC_PCI_EXT_CONFIG_SUPPORT;
+    }
+    // PCIEASPM=y → pcie_aspm_support_enabled() (the pcie_aspm=
+    // cmdline leg is gated above):
+    support |= osc::OSC_PCI_ASPM_SUPPORT | osc::OSC_PCI_CLOCK_PM_SUPPORT;
+    // PCI_MSI=y → pci_msi_enabled() (pci=nomsi is gated by the pci=
+    // token above):
+    support |= osc::OSC_PCI_MSI_SUPPORT;
+    // decode_osc_support(root, "OS supports", support) — L185.
+    let mut names = [""; 8];
+    let n = osc::decode_names(support, osc::PCI_OSC_SUPPORT_BITS, &mut names);
+    osc_render_line(&hid_str, uid, b"OS supports", &names[..n]);
+    // os_control_query_checks (pci_root.c:534-551): pcie_ports= is
+    // gated above, so pcie_ports_disabled is false; the REQ support
+    // gate must hold or upstream prints "not requesting OS control;
+    // OS requires" and never requests control — a deleted golden.
+    const ACPI_PCIE_REQ_SUPPORT: u32 = osc::OSC_PCI_EXT_CONFIG_SUPPORT
+        | osc::OSC_PCI_ASPM_SUPPORT
+        | osc::OSC_PCI_CLOCK_PM_SUPPORT
+        | osc::OSC_PCI_MSI_SUPPORT;
+    if support & ACPI_PCIE_REQ_SUPPORT != ACPI_PCIE_REQ_SUPPORT {
+        panic_model_acpi_window(); // ext-cfg/ASPM/MSI support leg lost
+    }
+    // calculate_control (pci_root.c:489-517) with the reference
+    // .config: CAP|PME base, PCIEASPM=y adds LTR; HOTPLUG_PCI_PCIE,
+    // HOTPLUG_PCI_SHPC, PCIEAER (pci_aer_available() false) and
+    // PCIE_DPC/PCIE_EDR are all ABSENT.
+    let control = osc::OSC_PCI_EXPRESS_CAPABILITY_CONTROL
+        | osc::OSC_PCI_EXPRESS_PME_CONTROL
+        | osc::OSC_PCI_EXPRESS_LTR_CONTROL;
+    pbuf[..rb_full.len()].copy_from_slice(rb_full.as_bytes());
+    pbuf[rb_full.len()..plen].copy_from_slice(b"._OSC");
+    let osc_path = match core::str::from_utf8(&pbuf[..plen]) {
+        Ok(s) => s,
+        Err(_) => panic_model_acpi_window(),
+    };
+    let mut root_osc = osc::PciRootOsc::default();
+    let granted =
+        match osc::pci_osc_control_set(ns, osc_path, &mut root_osc, support, control, &mut |ev| {
+            match ev {
+                // decode_osc_control(root, "platform does not support",
+                // pci_missing) — the query-loop LTR complaint (L186).
+                osc::OscEvent::PlatformDoesNotSupport(missing) => {
+                    let n = osc::decode_names(missing, osc::PCI_OSC_CONTROL_BITS, &mut names);
+                    osc_render_line(&hid_str, uid, b"platform does not support", &names[..n]);
+                }
+                osc::OscEvent::NotRequestingControl(m) => {
+                    // pci_root.c:402-406 then AE_SUPPORT: upstream ALSO
+                    // prints the negotiate failure branch ("OS
+                    // requested"/"platform willing to grant"/"platform
+                    // retains control") — a stream the golden never
+                    // carries. Rendered for the record, then detected.
+                    let n = osc::decode_names(m, osc::PCI_OSC_CONTROL_BITS, &mut names);
+                    osc_render_line(
+                        &hid_str,
+                        uid,
+                        b"not requesting control; platform does not support",
+                        &names[..n],
+                    );
+                    panic_model_acpi_window();
+                }
+            }
+        }) {
+            Ok(g) => g,
+            // The negotiate failure branch (OS requested / platform
+            // willing to grant / "platform retains control of PCIe
+            // features (%s)") deletes the golden "OS now controls" line
+            // — the pinned q35 grants; this arm is firmware drift.
+            Err(_) => panic_model_acpi_window(),
+        };
+    if root_osc.support_set != support {
+        panic_model_acpi_window(); // the query must have recorded it
+    }
+    // `if (control) decode_osc_control(root, "OS now controls",
+    // control)` — L187, from the GRANTED mask (control_set).
+    if granted != 0 {
+        let n = osc::decode_names(granted, osc::PCI_OSC_CONTROL_BITS, &mut names);
+        osc_render_line(&hid_str, uid, b"OS now controls", &names[..n]);
+    }
+    // Golden contract: q35's `_OSC` AND-mask (aml_int(0x1E) in the
+    // LIVE template) grants PCIeCap|PME and drops LTR — the exact
+    // 0x14 behind the "now controls [PME PCIeCapability]" line and
+    // the OSC_OWNER/#10 decode below.
+    if root_osc.control_set != 0x14 {
+        panic_model_acpi_window();
+    }
+    // negotiate_os_control's FADT leg (pci_root.c:594-601): a
+    // NO_ASPM bit flips pcie_no_aspm and prints "FADT indicates ASPM
+    // is unsupported, using BIOS configuration" — absent from every
+    // golden for this firmware (q35 boot_flags has it clear), so a
+    // set bit is firmware drift, detected.
+    if fadt.boot_flags & 0x0010 != 0 {
+        // ACPI_FADT_NO_ASPM (actbl1.h)
+        panic_model_acpi_window();
+    }
+
     // L188 ("PCI host bridge to bus %04x:%02x") and the L189-L196
     // root-bus-resource lines render below from the print ring that
     // the REAL pci_create_root_bus fills — the local announce model
@@ -9493,11 +9760,22 @@ fn mb36f_acpi_window(zp: usize) {
             continue; // the acpi_dev_get_resources type-mask leg
         }
         let end = d.min + d.len - 1;
+        // The pci_use_crs branch of pci_acpi_root_prepare_resources
+        // (arch/x86/pci/acpi.c:509-513), read back from the
+        // MB36F_USE_CRS mirror set by the crs_quirks leg above:
+        // use_crs drops ONLY the pcicfg ioport entries; the
+        // !use_crs branch dev_printk's every window as
+        // "host bridge window %pR (ignored)" and destroys the whole
+        // list — a stream shape the golden never carries (pinned
+        // true by the Using/Using gate; a lost store lands here).
+        if !unsafe { *core::ptr::addr_of!(MB36F_USE_CRS) } {
+            panic_model_acpi_window();
+        }
         if d.kind == resources::ResType::Io && d.min == 0xCF8 && end == 0xCFF {
             continue; // resource_is_pcicfg_ioport
         }
-        // The pci_use_crs branch of pci_acpi_root_prepare_resources
-        // (arch/x86/pci/acpi.c:500-522) performs NO geometry
+        // pci_acpi_root_prepare_resources (arch/x86/pci/acpi.c:500-522)
+        // performs NO geometry
         // validation: acpi_dev_get_resources keeps every
         // non-DISABLED descriptor as parsed
         // (drivers/acpi/resource.c acpi_dev_resource_* legs, and
@@ -9833,6 +10111,45 @@ fn mb36f_acpi_window(zp: usize) {
             // Any other print form in this window is drift.
             _ => panic_model_acpi_window(),
         }
+    }
+
+    // ---- L196: the OSC_OWNER decode of the granted control
+    // (acpi_pci_root_create, pci_root.c:1052-1094, with
+    // ctrl = root->osc_control_set) applied to the host bridge's
+    // all-native defaults set inside pci_create_root_bus
+    // (pci_init_host_bridge, probe.c:672-677) — pcie_ports_native/
+    // -dpc_native are false (the pcie_ports= token gate), so there
+    // is no "OS forcing control" override — then the FLAG() render.
+    o.host_bridge_osc_owner(granted);
+    record(|co| {
+        co.bytes(b"acpi ");
+        co.bytes(&hid_str);
+        co.byte(b':');
+        co.uid2(uid);
+        co.bytes(b": OS native features: SHPCHotplug");
+        co.byte(if o.native_shpc_hotplug { b'+' } else { b'-' });
+        co.bytes(b" PCIeHotplug");
+        co.byte(if o.native_pcie_hotplug { b'+' } else { b'-' });
+        co.bytes(b" PME");
+        co.byte(if o.native_pme { b'+' } else { b'-' });
+        co.bytes(b" AER");
+        co.byte(if o.native_aer { b'+' } else { b'-' });
+        co.bytes(b" DPC");
+        co.byte(if o.native_dpc { b'+' } else { b'-' });
+        co.bytes(b" LTR");
+        co.byte(if o.native_ltr { b'+' } else { b'-' });
+    });
+    // Golden contract for the q35 grant 0x14: PME alone is native
+    // (the FLAG stream "SHPCHotplug- PCIeHotplug- PME+ AER- DPC-
+    // LTR-" above renders from these very fields).
+    if !(o.native_pme
+        && !o.native_shpc_hotplug
+        && !o.native_pcie_hotplug
+        && !o.native_aer
+        && !o.native_dpc
+        && !o.native_ltr)
+    {
+        panic_model_acpi_window();
     }
 }
 

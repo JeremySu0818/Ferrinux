@@ -1334,3 +1334,74 @@ fn f9b2_fixup_match_matrix() {
         assert!(!HEADER_FIXUPS[1 + k].matches(&dev(0x10de, *id, 0x060100)));
     }
 }
+
+/// F.9c-1: `pci_init_host_bridge` native-control defaults (all six
+/// = 1, probe.c:672-677) then the OSC_OWNER decode
+/// (pci_root.c:996-1000,1064-1070) CLEARS the ungranted bits. The
+/// golden #10 case is the q35 grant 0x14: only PME stays native
+/// ("SHPCHotplug- PCIeHotplug- PME+ AER- DPC- LTR-").
+#[test]
+fn f9c1_host_bridge_native_bits_osc_owner() {
+    let mut w = World::new();
+    assert_eq!(pci_driver_init(&mut w.model, &mut w.tab), 0);
+    assert_eq!(pcibus_class_init(&mut w.model, &mut w.tab), 0);
+    let mut t = PciTable::NEW;
+    t.raw_pci_ops = RawOps::Conf1;
+    let mut tree = ResourceTree::NEW;
+    let mut o = PciObjects::NEW;
+    // Pre-registration: no bridge exists, all flags false (the NEW
+    // initializer is not the upstream 1-defaults; they are set by
+    // pci_create_root_bus with the bridge itself).
+    assert!(!o.native_pme);
+    assert_eq!(
+        pci_create_root_bus(
+            &mut o,
+            &mut t,
+            &mut tree,
+            &mut w.model,
+            &mut w.tab,
+            0,
+            0,
+            0xff,
+            &golden_windows()
+        ),
+        0
+    );
+    // pci_init_host_bridge defaults.
+    assert!(o.native_aer);
+    assert!(o.native_pcie_hotplug);
+    assert!(o.native_shpc_hotplug);
+    assert!(o.native_pme);
+    assert!(o.native_ltr);
+    assert!(o.native_dpc);
+    // q35 grant 0x14 (PME|PCIeCapability): PCIeCapability has no
+    // field; everything else clears except PME.
+    o.host_bridge_osc_owner(0x14);
+    assert!(o.native_pme);
+    assert!(!o.native_shpc_hotplug);
+    assert!(!o.native_pcie_hotplug);
+    assert!(!o.native_aer);
+    assert!(!o.native_ltr);
+    assert!(!o.native_dpc);
+    // The decode is CLEAR-ONLY: re-running it with a full grant
+    // never restores cleared flags.
+    o.host_bridge_osc_owner(0xbf); /* SHPC|HP|PME|AER|CAP|LTR|DPC all granted */
+    assert!(o.native_pme);
+    assert!(!o.native_shpc_hotplug);
+    assert!(!o.native_pcie_hotplug);
+    assert!(!o.native_aer);
+    assert!(!o.native_ltr);
+    assert!(!o.native_dpc);
+    // A fresh all-native bridge (the post-pci_init_host_bridge
+    // state pinned above) keeps every flag under a full grant.
+    let mut o2 = PciObjects::NEW;
+    o2.native_shpc_hotplug = true;
+    o2.native_pcie_hotplug = true;
+    o2.native_pme = true;
+    o2.native_aer = true;
+    o2.native_ltr = true;
+    o2.native_dpc = true;
+    o2.host_bridge_osc_owner(0xbf);
+    assert!(o2.native_pme && o2.native_aer && o2.native_ltr && o2.native_dpc);
+    assert!(o2.native_pcie_hotplug && o2.native_shpc_hotplug);
+}
