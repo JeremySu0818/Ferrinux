@@ -181,3 +181,47 @@ hotplug online/offline; sysfs attribute groups + link pairs on all
 system devices (fs/sysfs era re-earn — already the §4 containment
 record); memory_block zone assignment uses the F.4 zone span state;
 xarray memory_blocks = slot table.
+
+## 9. Implementation status (WIP, untracked drafts — do not count
+as complete until wired, compiled, tested and gate-verified)
+
+* Drafted (NOT yet in lib.rs, NOT compiled): src/subsys.rs
+  (subsys_system_register), src/memory.rs (memory_dev_init +
+  add_memory_block + zone-intersect + MemoryRec), src/nodedev.rs
+  (node_dev_init + register_node + register_memory_blocks_under_
+  nodes), src/cpudev.rs (cpu_dev_init + register_cpu +
+  vulnerabilities get/put), src/container.rs.
+* CRITICAL wiring finding (missed by the F.8b get_device_parent
+  tail — no F.8b bus had a dev_root): core.c:3366-3374 parents
+  bus devices WITHOUT a device-parent on `bus_get_dev_root`
+  (get/put NET-ZERO on the root device ref, kobj parent = root
+  kobj -> kobject_add takes the +1 hierarchy ref per child).
+  dev->parent STAYS NULL => NO children-klist, NO parent-device
+  get for memory/cpu/node members.
+* Required shared-file edits at wiring time (AFTER the F.8b-ii/iii
+  commit, coherent F.8c commit): model.rs (BusType.dev_name;
+  DeviceRec id/offline/offline_disabled + DeviceInit id/kobj_
+  parent/offline/offline_disabled; BusRec.dev_root; memories/
+  node_devices/cpus tables + alloc/find/free; sections_per_block;
+  PRINT_* kinds 12-19 with the 4-arg record_print signature);
+  devcore.rs (get_device_parent dev_root branch; device_add
+  naming leg "%s%u" via bus->dev_name + decimal id); the device
+  ktype release bridge frees the MemoryRec/NodeRec/CpuRec slot
+  (or explicit frees at add-failure sites — pick ONE and pin);
+  faux/platform/auxiliary BusType literals + test make_bus.
+* Endstate-gate math (2 GiB boot, 4 cpus, node 0):
+  devices_kset kobj = 6 (F.8b) + 4 root joins + (Nmem+1+4) child
+  joins; system_kset kobj = 1 + 4 root parent-gets + Nmem/Ncpu/
+  Nnode child refs live on the ROOT DEVICE kobjs (1 + children);
+  bus subsys kobjs = 3 + members; uevent ADD flags: SET for every
+  BUS device (filter passes bus != NULL — memory<N>/cpu<N>/node0),
+  DROPPED for the root devices (plain, no bus/class); events()==0;
+  Nmem derived LIVE from the sparse walk (16 @ 2GiB, 8 @ 1GiB...
+  never hardcoded — the matrix boots 256/512/2048/4096 variants).
+* Input sources resolved: memblock region nids = ALL 0 (SRAT
+  single-domain pin, NUMA_MEMBLKS=y upstream — payload Regions are
+  address-only, caller passes nid 0); zone spans from the F.4
+  ZoneSpans (zone_start/zone_spanned, populated = spanned > 0);
+  present-section walk from SectionTable::next_present over the
+  payload's live sparse arena; cpu present/online = the smpbringup
+  pin (== 4, == 4); NR_CPUS = 64 (table cap).
