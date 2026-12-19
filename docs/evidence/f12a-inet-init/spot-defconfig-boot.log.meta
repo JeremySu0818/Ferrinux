@@ -1,0 +1,9 @@
+# qemu: QEMU emulator version 11.1.4
+# kernel: dist/ferrinux-mb1-x86_64.bin (7ac9dc54c255a173451f8a39f919d0718ef4182fb505442f7505b6e57249a0c6)
+# initramfs: /home/jeremy/ferrinux-ref/initramfs-test.cpio.gz
+# machine=q35 cpu=qemu64 mem=2048M smp=4
+# append: console=ttyS0 panic=-1 quiet ferrinux.meminfo
+# marker: FERRINUX-MB5A: done
+# extra: 
+# qemu_exit=99 timeout=180s
+# date_utc: 2026-12-19T23:16:13+00:00

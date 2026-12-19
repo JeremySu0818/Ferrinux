@@ -150,6 +150,7 @@ dependencies = [
  "kobject",
  "list",
  "memblock",
+ "net-core",
  "pci",
  "percpu",
  "pnp",
@@ -189,6 +190,10 @@ version = "0.0.0"
 dependencies = [
  "e820",
 ]
+
+[[package]]
+name = "net-core"
+version = "0.0.0"
 
 [[package]]
 name = "pci"

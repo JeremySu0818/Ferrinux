@@ -103,6 +103,12 @@ acpi-acpica = { path = "../../../../drivers/acpi/acpica" }
 # legs (drivers/rtc mirror; rust/drivers/rtc) — the golden
 # "rtc_cmos PNP0B00:00" trio's functional producer.
 rtc-core = { path = "../../../../drivers/rtc" }
+# F.12a: the net core (rust/net/core) — alloc_large_system_hash
+# driving REAL allocations, the socket registry, and the
+# inet_init/ip_rt_init/tcp_init/udp_table_init/af_unix_init boot
+# bodies: the functional producer of the golden L264-L272 window
+# (PF_INET + the six hash tables + PF_UNIX).
+net-core = { path = "../../../../net/core" }
 # F.10b: the input core + the ACPI button driver (rust/drivers/input,
 # rust/drivers/acpi/button) — the fixed power/sleep button probe chain.
 input = { path = "../../../../drivers/input" }

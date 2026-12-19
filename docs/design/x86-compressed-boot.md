@@ -396,6 +396,20 @@ differential). Sub-unit names M-B.6a/b/c (§3).
 10. Identity map = [0, 4 GiB) (stub's 6-page construction); slice
     payload never touches ≥ 4 GiB (e820 from low zeropage); -m 4096 boot
     evidence covers the harness condition.
+    **SUPERSEDED 2026-12-20 (F.12a)**: the assumption broke the first
+    time payload code WROTE to buddy-allocated pages — on the 4096M
+    q35 fixture ZONE_NORMAL RAM sits at 4-5 GiB and the descending
+    zonelist allocates it FIRST, so the F.12a hash-table init loops
+    faulted at >4 GiB (silent halt; no identity mapping). The stub
+    page tables are now a flat 66-page 64 GiB identity map (PML4 1 +
+    PDPT 64 entries + PD 32768 entries, 64-bit stepping with adc
+    carry at the 4 GiB wrap; INIT_SIZE propagates automatically from
+    `decomp_image_end`). Baseline `__startup_64` instead computes
+    mappings from the actual e820 max; our flat map stays loaded for
+    the whole boot (D10 — CR3 never reloaded), so it must cover all
+    allocatable RAM. 64 GiB covers every matrix fixture; documented
+    D-deviation (KASLR/e820-driven mapping remains deviation #1
+    territory).
 11. QEMU -kernel ignores pref_address (M-B.1-verified load contract) —
     the field is set for loader fidelity (D8); behavior validated via
     QEMU only; other loaders unverified.

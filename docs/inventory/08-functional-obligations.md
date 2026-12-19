@@ -50,8 +50,8 @@ the 2026-12-19 policy these are UNIMPLEMENTED functionality).
 | M-B.39-F level-4 initcall window | P/A split | e820 RAM-buffer resource lines FUNCTIONAL; iommu facts config-derived | SCSI/USB/pps/ptp/ALSA/NetLabel subsystems; iommu default-domain |
 | M-B.40-F vgaarb | P (device lines F) | live conf1 walk + PCI_COMMAND read | vgaarb arbitration state machine + misc device |
 | M-B.41-F HPET cluster | P (content LIVE) | live HPET table+MMIO reads; clocksource crate registration math | real clocksource/clockevent framework (F.6) |
-| M-B.42-F pnp resource window | P/A | DRAC claim, pnpacpi 251-id table vs LIVE ids, acpi_pm clocksource (F crate), IRQ-4 override chain | pnp device model; inet/socket (AF_INET) |
-| M-B.43-F net-hashes | A | sizing math (correct but log-serving) | REAL hash tables (F.12): allocate/init ehash/bhash/iden... and the socket layer; PF_UNIX announce |
+| M-B.42-F pnp resource window | P/A | DRAC claim, pnpacpi 251-id table vs LIVE ids, acpi_pm clocksource (F crate), IRQ-4 override chain; PF_INET announce RETIRED to F.12a 2026-12-20 | pnp device model |
+| M-B.43-F net-hashes | **F.12a LANDED 2026-12-20 — FUNCTIONAL**: net-core crate `alloc_large_system_hash` DRIVES real `alloc_pages_exact` (LIVE buddy, make_alloc_exact tails) + `kvmalloc_array` (LIVE SLUB); ehash/bhash/bhash2/lhash2/ehash_locks/udp-3-array/IP-idents REAL allocs + real init loops over live spans (NULLS markers sampled); net_families/inet_protos/proto_list/inetsw registries with slot-identity gates; PF_INET/PF_UNIX printed from the real `sock_register` slot fills; buddy conservation + pcp + vmstat-delta gates; boot-stub identity map EXTENDED to flat 64GiB — the 4GiB-only stub map faulted the 4096 fixture's above-4GiB ZONE_NORMAL span writes, x86-compressed-boot deviation #10 SUPERSEDED (evidence f12a-inet-init/; matrix f12a2) | PF_UNIX announce — LANDED (real slot fill) | RECORDED (F.12a): proto_register SLAB creations; get_random seed fills (IP idents, Table-perturb, ehash secret); percpu legs; sysctl registrations; tcp_metrics; tcp_reno congestion list; pernet init bodies; socket() runtime; vmalloc/HASH_EARLY legs (fail-loud sentinels) |
 | M-B.44-F rpc/pci run | 5 lines A; dump+CLS P/F | LIVE bus-0 window dump + CLS fold (real conf1) | sunrpc transport registration objects (F.12+); resource tree insertion |
 | M-B.45-F initramfs/keyring/workingset | unpack A; **initrd-free F — F.1 LANDED 2026-12-19** (live memblock excision + poison + integrated buddy free + state gates; evidence f1-initrd-release-20261219/); keyring A; workingset sizing A (totalram now read off the live post-free state) | zeropage extent reads | initramfs cpio unpack; keyring subsystem; workingset refault |
 | M-B.46-F level-6 device run | 10 lines A; button pair P; serial pair P | FADT synthesis DECISION + naming; pnpacpi walk replay + LIVE _CRS/io/irq + 16550A live probe | NFS idmap/keyring keys, 9p, asymmetric keys, bsg, elevators, nvram, drm bus-type: each a real subsystem; input/button subsystems; tty/serial core + uart core; initcall engine (F.5) owning the ORDER |
@@ -1311,6 +1311,76 @@ initialization; sequencing does not follow golden line order.
   objects; socket/AF_INET/AF_UNIX; the hash-table windows re-earned
   from REAL table allocations; sunrpc/NFS objects.
   (Sub-sequenced internally as the units land.)
+  - **F.12a — inet_init/af_unix_init window — LANDED 2026-12-20**
+    (matrix f12a2; evidence `docs/evidence/f12a-inet-init/`; design
+    `docs/design/f12a-inet-init-window.md`): golden L264-L272 is
+    FUNCTIONAL. New crate `net-core` (rust/net/core): `hash.rs` =
+    `alloc_large_system_hash` (mm_init.c:2307-2405 — the sizing math
+    now DRIVES real allocations through the caller's page seam, the
+    pr_info fires only AFTER alloc success, the halving retry loop
+    real); `socket.rs` = `sock_register` + `net_families[NPROTO=46]`
+    + full `pf_family_names` (socket.c:228-229/3330-3352 — the PF_*
+    lines' sole producer is the slot fill); `inet_hashtables.rs` =
+    `inet_hashinfo2_init` (:1291-1319 lhash2 + Table-perturb + the
+    INIT_HLIST_NULLS_HEAD(i+2^29) loops) + `inet_ehash_locks_alloc`
+    (:1321-1359, kvmalloc_array leg, vmalloc seam); `route.rs` =
+    `ip_rt_init` HASH_ZERO idents alloc + tstamps split; `tcp.rs` =
+    the tcp_init hash core (:5340-5414 — ehash alloc + NULLS init
+    loop, ehash_locks, bhash caller-numentries + shift-out +
+    bhash2=bhash+size, paired init loops, pernet=false,
+    sysctl_tcp_max_orphans=ehash_cnt/2, the "Hash tables configured"
+    line FROM THE LIVE FIELDS); `udp.rs` = `udp_table_init` +
+    `udp_table_hash4_init` (the 64B-slot three-array contiguous
+    split per udp.h:57-82/159-169); `af_inet.rs` = the `inet_init`
+    leg ORDER (proto_register ×4 list legs, sock_register,
+    `inet_protos[256]` slot fills, inetsw SOCK_MAX lists +
+    head-inserts, ip_init/tcp_init/udp_init calls) + the
+    registry/list state machines; `af_unix.rs` = `af_unix_init`
+    (bucket/lock init counts, proto_register ×2, PF_UNIX). Payload
+    seams: `F12aBootMem` = alloc_pages_exact over the LIVE buddy
+    (get_page_from_freelist + post_alloc_hook zeroing +
+    make_alloc_exact order-0 tail frees) and kvmalloc_array over
+    the LIVE SLUB (`kmalloc_charge`); `F12aBootLog` = record() per
+    pr_info line; `F12A_NET` static carries the live window state.
+    M-B.42-F's PF_INET announcement and the M-B.43-F
+    compute-only window + `mb43f_hash_sizing/common/line` are
+    RETIRED (the nine lines re-earned from the functional path);
+    sentinel B-12-1 (`panic_model_f12a_net`, codes 0-19). Endstate
+    gates: nine-line count, derived table shapes, page-alignment +
+    span non-overlap, live-span marker sampling (ehash
+    NULLS_MARKER(i), lhash2 i+2^29, bhash/bhash2/udp inited zeros,
+    HASH_ZERO idents ends), ehash_locks geometry (min(1024, ehash)),
+    net_families/inet_protos slot-exact + census, proto_list HEAD
+    order, inetsw lists, tcp state, buddy conservation (ledger +
+    SlabVmstat unreclaimable delta) + pcp structure. 5 host cells
+    (`f12a_net_cells.rs`: golden-nine byte-exact, init-loop span
+    writes over a poisoned fake, registry/list orders, the alloc
+    branch legs incl. the halving-retry descent + adapt-scale +
+    one-page floor, HASH_ZERO flag select). RECORDED (never falsely
+    reported): the proto/request_sock/tw SLAB creations
+    (sock.c:4277-4301), the get_random_bytes seed fills (IP idents
+    seed, Table-perturb values, ehash secret — unobservable), ALL
+    percpu legs (rt_uncached, ip_rt_acct, ipv4 mibs, tcp/udp
+    memcp), all sysctl registrations, tcp_metrics_init,
+    tcp_register_congestion_control, register_pernet_subsys bodies,
+    af_unix bsd_array .bss state (loop-count model — C statics
+    need no span), the HASH_EARLY memblock leg and the
+    vmalloc_huge/kvmalloc-fallback legs (fail-loud sentinels), and
+    the ENTIRE socket() runtime (sock_create/inet_create/
+    unix_create, send/recv, /proc/net/*) — the net_families slots
+    carry ops IDENTITY tags only, not callable fptrs (fail-loud
+    boundary for consumers).
+    BOOT-STUB DISCOVERY (matrix f12a1 flag-4096 hang → FIX): the
+    decompressor stub identity map covered flat [0,4GiB) (baseline
+    startup_32 mirror) and stays loaded all boot (D10) — the 4096M
+    fixture's ZONE_NORMAL RAM at 4-5GiB is allocated FIRST and the
+    window's span writes faulted (first unit ever to WRITE through a
+    buddy address above 4GiB). Stub now maps flat 64GiB (66 pages,
+    64-bit PD stepping, adc carry at the wrap; INIT_SIZE propagates
+    via decomp_image_end); g3 span pin became the mapped-range
+    invariant. Nine lines byte-exact vs the REAL reference-m4096
+    golden at 4096M (auto-sized larger tables) — the fix is
+    re-verified from the functional path.
 
 ## Cross-cutting obligations (landed fixes + their follow-ups)
 

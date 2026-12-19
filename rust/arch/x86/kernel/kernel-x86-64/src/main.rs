@@ -14297,10 +14297,10 @@ fn f5_run_initcalls(zp: usize) {
 //      "clocksource: acpi_pm: mask: ..." line via the clocksource crate
 //      registration model;
 //   4. inet_init (fs_initcall): "NET: Registered PF_INET protocol family"
-//      — the protocol-family registration announcement model (design §23
-//      classification: PARTIAL MODEL; the PF_INET subsystem's real state
-//      lands with the L265+ windows, the line here reflects the
-//      registration step).
+//      — SINCE F.12a produced by the net-core crate's inet_init in the
+//      L264+ window below (the M-B.42-F announcement of this line was
+//      retired with the F.12a functional migration; design
+//      docs/design/f12a-inet-init-window.md).
 //
 // The mp_irqs table needed by step 2's override check is re-SYNTHESIZED
 // here from the live MADT (arch/x86/kernel/acpi/boot.c:370-568 +
@@ -15660,254 +15660,561 @@ fn mb42f_pnp_resource_window(zp: usize) {
     }
 
     // ============ leg 4: inet_init (PF_INET) ========================
-    // "NET: Registered PF_INET protocol family" — inet_init's
-    // proto_register/sock_register chain (net/ipv4/af_inet.c). The
-    // following PF_INET hash-table lines (golden L265+) are the NEXT
-    // windows' scope. Classification (design §23): PARTIAL MODEL —
-    // the registration announcement with the genuine initcall
-    // position; the PF_INET subsystem state lands with the network
-    // windows.
-    record(|co| {
-        co.bytes(b"NET: Registered PF_INET protocol family");
-    });
+    // SINCE F.12a: the "NET: Registered PF_INET protocol family" line
+    // (golden L264) is produced by the net-core inet_init functional
+    // window (f12a_inet_init_window, called immediately after this
+    // window in the same fs_initcall run position). The M-B.42-F
+    // announcement-only producer here was retired with that migration
+    // (docs/design/f12a-inet-init-window.md §5).
 }
 
-// --- M-B.43-F: the net-hashes window (golden L265-L272) -------------
+// --- F.12a: the inet_init/af_unix_init window (golden L264-L272) ---
 
-/// Boundary sentinel (B-43-1): any input outside the modeled net-hashes
-/// window (the thash_entries=/uhash_entries=/hashdist= cmdline tokens, a
-/// vmalloc-path table size, a zero high_limit with a >64G adapt-scale
-/// shape, a non-power-of-two bucketsize).
-fn panic_model_net_hashes_window() -> ! {
+/// Boundary sentinel (B-12-1, the F.12a heir of M-B.43-F's B-43-1):
+/// any input outside the modeled `inet_init`/`af_unix_init` window —
+/// a `thash_entries=`/`uhash_entries=`/`hashdist=` cmdline token
+/// (code 0, a leg switch out of the modeled alloc shape), a
+/// `HASH_EARLY` alloc form (code 1), the `vmalloc_huge`/kvmalloc-
+/// fallback shapes (code 2), a failed table/lock allocation
+/// (code 3 — C's `panic("Failed to allocate %s hash table")` site
+/// and the `-ENOMEM` legs), a non-pow2 bucketsize (code 4), a line
+/// beyond the seam buffer (code 5), a slub model-internal error
+/// (code 6), a `__GFP_ZERO` kvmalloc shape the seam does not carry
+/// (code 7), a nonzero `sock_register`/`inet_add_protocol` return
+/// (code 8), or a failed end-state gate (codes 9+). The `err=`
+/// echo is a fail-loud diagnostic, never emitted on the golden
+/// path.
+fn panic_model_f12a_net(err: u8) -> ! {
     record(|co| {
-        co.bytes(b"FERRINUX-PANIC-MODEL: net hashes window out of model");
+        co.bytes(b"FERRINUX-PANIC-MODEL: inet_init window out of model err=");
+        co.hex(u64::from(err), 2);
     });
     halt_forever()
 }
 
-/// alloc_large_system_hash (mm/mm_init.c:2307-2407) — the AUTO-SIZING
-/// leg (numentries == 0 caller): :2325-2331 nr_kernel_pages rounded up
-/// to the nearest megabyte, :2333-2341 the adapt-scale loop (gated on
-/// high_limit == 0 — every M-B.43-F call site passes a non-zero
-/// high_limit, so the loop never runs on the corpus; kept faithful),
-/// :2344-2347 the 1-bucket-per-2^scale-bytes shift, :2349-2350 the
-/// one-PAGE floor (numentries = PAGE_SIZE / bucketsize). Then the
-/// COMMON tail (:2352-2371): roundup_pow_of_two, the max (high_limit,
-/// or the 1/16-of-nr_all_pages derivation when high_limit == 0 —
-/// dead on this corpus), the 0x80000000 clamp, the low/high clamps,
-/// log2qty = ilog2, size = bucketsize << log2qty. The allocation leg:
-/// non-early (post-mm_core_init) — alloc_pages_exact when
-/// get_order(size) <= MAX_PAGE_ORDER (10) AND !hashdist (single-node
-/// fixup_hashdist — mm_init.c:671-675, the modeled QEMU topology);
-/// any table reaching the vmalloc_huge branch would print "vmalloc"
-/// where the goldens print "linear" -> sentinel B-43-1.
-/// Returns (log2qty, size).
-fn mb43f_hash_sizing(
-    nr_kernel_pages: u64,
-    nr_all_pages: u64,
-    bucketsize: u64,
-    scale_in: u32,
-    low_limit: u64,
-    high_limit: u64,
-) -> (u32, u64) {
-    if !bucketsize.is_power_of_two() {
-        // alloc_pages_exact frees a tail on non-pow2 sizes while the
-        // print still shows the REQUESTED size; every M-B.43-F table
-        // has a pow2 bucketsize (8/16/4/8/32/64) — other shapes are
-        // out of model.
-        panic_model_net_hashes_window();
+/// The live window state — C's `tcp_hashinfo` + the `proto_list` /
+/// `net_families[]` / `inet_protos[]` / `inetsw[]` globals + the
+/// `udp_table` + the `ip_idents`/`ip_tstamps` pair +
+/// `sysctl_tcp_max_orphans` (the `NetV4::new` is const, so the
+/// static carries the genuine initial state). Kept for the LATER
+/// net units (the socket() runtime, the /proc/net consumers) — the
+/// window never re-derives it.
+static mut F12A_NET: net_core::af_inet::NetV4 = net_core::af_inet::NetV4::new();
+
+/// The `BootLog` seam: one formatted `pr_info` line per `record()`
+/// (the ts=0 slice invariant — the M-B.13e banner pattern).
+struct F12aBootLog {
+    n: usize,
+}
+
+impl net_core::BootLog for F12aBootLog {
+    fn pr_info(&mut self, line: &[u8]) {
+        let mut buf = [0u8; 160];
+        if line.len() > buf.len() {
+            // The crate formatter's own bound (the longest golden
+            // window line is 82 bytes) — a model violation.
+            panic_model_f12a_net(5);
+        }
+        buf[..line.len()].copy_from_slice(line);
+        let len = line.len();
+        record(move |co| co.bytes(&buf[..len]));
+        self.n += 1;
     }
-    // :2325-2331 — auto-sizing (numentries == 0): round the page
-    // count up to the nearest megabyte (SZ_1M / PAGE_SIZE = 256).
-    let mut numentries = nr_kernel_pages.div_ceil(256) * 256;
-    // :2333-2341 — adapt-scale, only when high_limit == 0.
-    let mut scale = scale_in;
-    if high_limit == 0 {
-        let mut adapt: u64 = (64u64 << 30) >> 12; // ADAPT_SCALE_NPAGES
-        while adapt < numentries {
-            adapt <<= 2; // ADAPT_SCALE_SHIFT
-            scale += 1;
+}
+
+/// The `BootLog` line counter is inside the seam; the span samples
+/// read the identity-mapped live memory (the F.1 poison precedent:
+/// the stub identity map covers [0, 64GiB) — F.12a map extension).
+fn f12a_read_u64(addr: u64) -> u64 {
+    // SAFETY: addr is a page-aligned-base + {0,4,8,12} offset inside
+    // a span the seam allocated (every caller below); aligned for
+    // the access; live boot memory.
+    unsafe { core::ptr::read(addr as *const u64) }
+}
+
+fn f12a_read_u32(addr: u64) -> u32 {
+    // SAFETY: as f12a_read_u64 (4-byte aligned).
+    unsafe { core::ptr::read(addr as *const u32) }
+}
+
+/// The `BootMem` seam over the LIVE buddy OBJECT model (the F.4d
+/// runtime owner) + the LIVE SLUB state — the mb13e/mb12/F.1
+/// single-threaded boot borrow. `allocated_pages` is the window's
+/// net page ledger (the conservation gate below pairs it with the
+/// `SlabVmstat` delta for the slub-internal pages).
+struct F12aBootMem<'a> {
+    model: &'a mut buddy::BuddyObjModel<'static>,
+    state: &'a mut slub::sheaf::SlubState,
+    zonelist: &'a [usize],
+    allocated_pages: u64,
+}
+
+impl net_core::BootMem for F12aBootMem<'_> {
+    /// `alloc_pages_exact(size, gfp)` (mm/page_alloc.c:5723-5734):
+    /// `get_order` + `get_free_pages(GFP_ATOMIC [| __GFP_ZERO])`
+    /// over the live buddy + `make_alloc_exact` (:5690s split + the
+    /// order-0 tail frees). The alloc_flags 0: the model's D20
+    /// boot reduction — the watermark gate always passes and GFP_ATOMIC
+    /// sets no ALLOC_NOFRAGMENT (the `gfp_to_alloc_flags`
+    /// DIRECT_RECLAIM|IO legs are absent) — the mb12-corpus-verified
+    /// decode convention.
+    fn alloc_pages_exact(&mut self, size: u64, zero: bool) -> Option<u64> {
+        let min_pages = size.div_ceil(4096).max(1);
+        let order = min_pages.next_power_of_two().ilog2();
+        // GFP_ATOMIC 0x820 = ___GFP_HIGH|___GFP_KSWAPD_RECLAIM;
+        // __GFP_ZERO 0x100 (gfp_types.h ___GFP_*).
+        let gfp: u32 = if zero { 0x0920 } else { 0x0820 };
+        let ac = self.model.prepare_alloc_context(gfp);
+        match self
+            .model
+            .get_page_from_freelist(self.zonelist, order, 0, &ac)
+        {
+            Err(err) => panic_model_buddy_obj_fail(b"f12a-hash", err),
+            Ok(None) => None, // the mm_init.c:2392 halving retry / panic route
+            Ok(Some(pfn)) => {
+                // post_alloc_hook's `kernel_init_free_pages`
+                // (__GFP_ZERO): the WHOLE 2^order span zeroed
+                // before the tail frees.
+                if zero {
+                    // SAFETY: the identity-mapped direct address of
+                    // the freshly allocated span (the stub's flat
+                    // 64GiB map — F.12a extension; single-threaded
+                    // boot, interrupts disabled, sole accessor).
+                    unsafe {
+                        core::ptr::write_bytes((pfn << 12) as *mut u8, 0, (1usize << order) << 12);
+                    }
+                }
+                // make_alloc_exact: the tail pages return as
+                // order-0 frees (the split_page refcount leg is the
+                // recorded out-of-model convention — the model
+                // tracks list membership, not refcounts). Every
+                // window size is a pow2 page count: the loop runs
+                // ZERO times on the golden corpus.
+                self.allocated_pages += 1u64 << order;
+                for t in min_pages..(1u64 << order) {
+                    if let Err(err) = self.model.free_page(pfn + t, 0) {
+                        panic_model_buddy_obj_fail(b"f12a-tail", err);
+                    }
+                    self.allocated_pages -= 1;
+                }
+                Some(pfn << 12)
+            }
         }
     }
-    // :2344-2347 — one bucket per 2^scale bytes.
-    if scale > 12 {
-        numentries >>= scale - 12;
-    } else {
-        numentries <<= 12 - scale;
+
+    /// `kvmalloc_array(n, elem_size, GFP_KERNEL)` — the pinned
+    /// `__kvmalloc_node_noprof` (mm/slub.c:7088):
+    /// `__do_kmalloc_node(kmalloc_gfp_adjust(GFP_KERNEL, size),
+    /// NUMA_NO_NODE)` (slub.c:7064-7085: for size <= PAGE_SIZE the
+    /// adjust is the identity AND the vmalloc fallback is
+    /// unreachable); the kmalloc leg via the live SLUB sheaf chain,
+    /// the returned addr per the slab_address identity convention
+    /// (sheaf.rs:2445).
+    fn kvmalloc_array(&mut self, n: u64, elem_size: u64, zero: bool) -> Option<u64> {
+        let Some(size) = n.checked_mul(elem_size) else {
+            panic_model_f12a_net(2); // C's size_mul saturates -> the vmalloc
+                                     // fallback shape (unmodeled): loud.
+        };
+        if zero {
+            panic_model_f12a_net(7); // the window's only call is
+                                     // zero=false (inet_hashtables.c:1349
+                                     // passes plain GFP_KERNEL).
+        }
+        if size > 4096 {
+            panic_model_f12a_net(2); // the vmalloc-fallback shape.
+        }
+        match slub::sheaf::kmalloc_charge(
+            self.state,
+            self.model,
+            self.zonelist,
+            size as u32,
+            slub::sheaf::GFP_KERNEL,
+            slub::slab::SLAB_ALLOC_DEFAULT,
+            slub::slab::NUMA_NO_NODE,
+        ) {
+            Err(_) => panic_model_f12a_net(6), // model-internal drift
+            Ok(None) => None,                  // C's -ENOMEM leg -> Err
+            Ok(Some(addr)) => Some(addr),
+        }
     }
-    // :2349-2350 — the floor.
-    if numentries.wrapping_mul(bucketsize) < 4096 {
-        numentries = 4096 / bucketsize;
+
+    fn write_u64(&mut self, addr: u64, val: u64) {
+        // SAFETY: addr is inside a span THIS seam allocated (the
+        // crate only writes through returned addrs); page-aligned
+        // bases + {8,16}-aligned offsets; live boot memory.
+        unsafe { core::ptr::write(addr as *mut u64, val) };
     }
-    mb43f_hash_common(
-        nr_kernel_pages,
-        nr_all_pages,
-        bucketsize,
-        numentries,
-        low_limit,
-        high_limit,
-    )
+    fn write_u32(&mut self, addr: u64, val: u32) {
+        // SAFETY: as write_u64 (4-byte aligned).
+        unsafe { core::ptr::write(addr as *mut u32, val) };
+    }
+    fn read_u64(&self, addr: u64) -> u64 {
+        // SAFETY: as write_u64.
+        unsafe { core::ptr::read(addr as *const u64) }
+    }
+    fn read_u32(&self, addr: u64) -> u32 {
+        // SAFETY: as write_u32.
+        unsafe { core::ptr::read(addr as *const u32) }
+    }
 }
 
-/// The common tail of alloc_large_system_hash for a CALLER-SUPPLIED
-/// numentries != 0 (the auto-sizing at :2325 is skipped):
-/// roundup_pow_of_two :2352, the max derivation + 0x80000000 clamp
-/// :2355-2360, low/high clamps :2361-2364, ilog2 :2366, size :2371,
-/// the vmalloc-branch gate (see mb43f_hash_sizing).
-fn mb43f_hash_common(
-    _nr_kernel_pages: u64,
+/// The F.12a window (design docs/design/f12a-inet-init-window.md):
+/// the golden L264-L272 family produced by the net-core crate's
+/// FUNCTIONAL `inet_init` (af_inet.c:2113 — proto_register x4, the
+/// PF_INET sock_register, inet_add_protocol x4, the inetsw inserts,
+/// ip_rt_init's IP idents, tcp_init's four-line hash core with the
+/// REAL ehash/bhash/lhash2/bhash2/ehash_locks allocations + init
+/// loops, udp_table_init's three-array alloc + loops) plus
+/// `af_unix_init` (af_unix.c:3955 — the proto_register x2 + the
+/// PF_UNIX sock_register). The M-B.43-F compute-only window and the
+/// M-B.42-F PF_INET announcement are RETIRED here — the nine lines
+/// re-earned from the live state. End-state gates: the line count,
+/// the derived table shapes, the span non-overlap, the live-span
+/// marker samples (ehash NULLS_MARKER(i), lhash2
+/// i+LISTENING_NULLS_BASE, bhash/bhash2/udp zeroed inits, the
+/// HASH_ZERO idents), the ehash_locks geometry, the registry slots
+/// (net_families/inet_protos/proto_list/inetsw), the tcp state,
+/// the buddy conservation (the ledger + the SlabVmstat delta), and
+/// the pcp structure.
+fn f12a_inet_init_window(
+    nr_kernel_pages: u64,
     nr_all_pages: u64,
-    bucketsize: u64,
-    numentries_in: u64,
-    low_limit: u64,
-    high_limit: u64,
-) -> (u32, u64) {
-    let mut numentries = mb14_roundup_pow_of_two(numentries_in);
-    // :2355-2360 — max = high_limit, else 1/16 of total memory in
-    // buckets (nr_all_pages << PAGE_SHIFT >> 4, div64 by bucketsize —
-    // exact for the pow2 sizes above); dead on this corpus (all
-    // call sites pass a non-zero high_limit).
-    let mut max = high_limit;
-    if max == 0 {
-        max = ((nr_all_pages << 12) >> 4) / bucketsize;
-    }
-    max = max.min(0x8000_0000);
-    // :2361-2364 — the clamps.
-    if numentries < low_limit {
-        numentries = low_limit;
-    }
-    if numentries > max {
-        numentries = max;
-    }
-    // :2366 — log2qty = ilog2(numentries).
-    let log2qty = mb14_ilog2(numentries);
-    // :2371 — size = bucketsize << log2qty.
-    let size = bucketsize << log2qty;
-    // The non-early allocation branch: order > MAX_PAGE_ORDER (10)
-    // takes vmalloc_huge -> the "vmalloc" print string (absent from
-    // the goldens) -> B-43-1. The corpus max is 524288 (order 7).
-    if mb14_get_order(size) > 10 {
-        panic_model_net_hashes_window();
-    }
-    (log2qty, size)
-}
-
-/// The alloc_large_system_hash print (:2396-2398):
-/// "%s hash table entries: %ld (order: %d, %lu bytes, linear)\n" —
-/// "linear" fixed (the alloc_pages_exact branch, gated above).
-fn mb43f_hash_line(name: &[u8], log2qty: u32, size: u64) {
-    record(|co| {
-        co.bytes(name);
-        co.bytes(b" hash table entries: ");
-        co.dec_width(1u64 << log2qty, 0); // %ld
-        co.bytes(b" (order: ");
-        co.dec_width(mb14_get_order(size) as u64, 0); // %d
-        co.bytes(b", ");
-        co.dec_width(size, 0); // %lu
-        co.bytes(b" bytes, linear)"); // %s — virt = false
-    });
-}
-
-/// The net-hashes window (design §24): golden L265-L272, the tail of
-/// inet_init (net/ipv4/af_inet.c — the PF_INET line was emitted by
-/// mb42f) plus the af_unix fs_initcall slot. Producers, in golden
-/// order: ip_rt_init's "IP idents" (route.c:3776-3786 — bucketsize
-/// sizeof(atomic_t)+sizeof(u32) = 8, scale 16, low 2048, high 256K),
-/// then tcp_init (tcp.c:5340-5415): inet_hashinfo2_init's
-/// "tcp_listen_portaddr_hash" (inet_hashtables.c:1301-1310 —
-/// sizeof(inet_listen_hashbucket) = 16, scale 21, low 0, high 64K)
-/// plus "Table-perturb" (:1313-1319 — fixed INET_TABLE_PERTURB_SIZE =
-/// 1 << CONFIG_INET_TABLE_PERTURB_ORDER = 1<<16, bucketsize 4), then
-/// "TCP established" (tcp.c:5362-5370 — sizeof(inet_ehash_bucket)
-/// = 8, scale 17, low 0, high 512K), "TCP bind" (tcp.c:5377-5385 —
-/// 2 * sizeof(inet_bind_hashbucket) = 32, CALLER numentries =
-/// ehash_mask + 1, low 0, high 64K), "Hash tables configured
-/// (established %u bind %u)" (tcp.c:5414), udp_table_init's "UDP"
-/// (udp.c:3705-3720 — slot_size = udp_hslot(16) +
-/// udp_hslot_main(32, __aligned(16) with hash4_cnt) +
-/// udp_hash4_slot_size(16) = 64, scale 21, UDP_HTABLE_SIZE_MIN 256,
-/// UDP_HTABLE_SIZE_MAX 65536) and finally af_unix_init (af_unix.c:
-/// 3983 fs_initcall, sock_register :3970 feeding socket.c:3352
-/// "NET: Registered %s protocol family", pf_family_names[PF_UNIX] =
-/// "PF_UNIX/PF_LOCAL") — the LAST line is an ANNOUNCEMENT MODEL
-/// (design §24; no unix socket layer is implemented here).
-///
-/// The sizing static nr_kernel_pages/nr_all_pages is the
-/// mm_init.c:260-261 pair snapshotted by calc_nr_kernel_pages
-/// (:1253-1275, via mb14 — the values mb26 already pins through the
-/// Mount-cache lines). All six tables have a non-zero high_limit ->
-/// no adapt-scale, no 1/16-of-memory max on this corpus;
-/// single-NUMA-node -> hashdist false -> every line "linear".
-/// thash_entries/uhash_entries are 0 (no "thash_entries="/"uhash_entries="
-/// on the goldens' cmdline — gated).
-fn mb43f_net_hashes_window(nr_kernel_pages: u64, nr_all_pages: u64, zp: usize) {
-    // B-43-1 cmdline gates: each token switches a whole leg
-    // (fixed-size tables / a non-auto numentries / the vmalloc path).
+    zp: usize,
+    zone_model: &Mb9ZoneModel,
+) {
+    // B-12-1 cmdline gates (the B-43-1 set, inherited): each token
+    // switches a whole leg (fixed-size tables / a non-auto
+    // numentries / the vmalloc distribution path).
     if cmdline_has(zp, b"thash_entries=")
         || cmdline_has(zp, b"uhash_entries=")
         || cmdline_has(zp, b"hashdist=")
     {
-        panic_model_net_hashes_window();
+        panic_model_f12a_net(0);
     }
 
-    // ip_rt_init "IP idents" (route.c:3776-3786).
-    let (idents_l2, idents_size) =
-        mb43f_hash_sizing(nr_kernel_pages, nr_all_pages, 8, 16, 2048, 256 * 1024);
-    mb43f_hash_line(b"IP idents", idents_l2, idents_size);
+    // The zonelist (the mb13e/mb12 convention — populated zones
+    // DESCENDING, the build_zonerefs_node product).
+    let mut zl = [0usize; MB9_MAX_NR_ZONES];
+    let mut nzl = 0;
+    for i in (0..MB9_MAX_NR_ZONES).rev() {
+        if zone_model.zone_present[i] > 0 {
+            zl[nzl] = i;
+            nzl += 1;
+        }
+    }
+    let zonelist = &zl[..nzl];
 
-    // tcp_init -> inet_hashinfo2_init "tcp_listen_portaddr_hash".
-    let (l2, sz) = mb43f_hash_sizing(nr_kernel_pages, nr_all_pages, 16, 21, 0, 64 * 1024);
-    mb43f_hash_line(b"tcp_listen_portaddr_hash", l2, sz);
-
-    // inet_hashinfo2_init "Table-perturb" (caller numentries = fixed
-    // 65536 = 1 << CONFIG_INET_TABLE_PERTURB_ORDER, low = high = same).
-    let (l2, sz) = mb43f_hash_common(
+    // The alloc_large_system_hash / inet_ehash_locks global inputs:
+    // the mm_init.c:260-261 snapshot pair (the mb14 calc_nr_kernel_pages
+    // product — the same values the mb26 Mount-cache lines pin);
+    // num_possible_cpus 4 (the mb24 SMP=4 pin); num_online_nodes 1
+    // (the mb9 single-node topology — fixup_hashdist ⇒ hashdist
+    // false, every line "linear"); L1_CACHE_BYTES 64;
+    // MAX_PAGE_ORDER 10.
+    let bi = net_core::BootInfo {
         nr_kernel_pages,
         nr_all_pages,
-        4,
-        1u64 << 16,
-        1u64 << 16,
-        1u64 << 16,
-    );
-    mb43f_hash_line(b"Table-perturb", l2, sz);
+        num_possible_cpus: 4,
+        num_online_nodes: 1,
+        page_size: 4096,
+        l1_cache_bytes: 64,
+        max_page_order: 10,
+    };
 
-    // "TCP established" (ehash): the AUTO-sizing leg.
-    let (e_l2, e_size) = mb43f_hash_sizing(nr_kernel_pages, nr_all_pages, 8, 17, 0, 512 * 1024);
-    mb43f_hash_line(b"TCP established", e_l2, e_size);
-    let ehash_mask = (1u64 << e_l2) - 1; // :2400 — *_hash_mask
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (the MB11/MB13E static invariants — the mb13e borrow
+    // pattern; the F.4d runtime-owner era).
+    unsafe {
+        let model =
+            &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>();
+        let pre_listed = mb12_listed_total(model);
+        let pre_unrecl = (*core::ptr::addr_of!(MB13E_SLUB_STATE))
+            .vmstat
+            .unreclaimable_b;
+        let state = &mut *core::ptr::addr_of_mut!(MB13E_SLUB_STATE);
+        let v4 = &mut *core::ptr::addr_of_mut!(F12A_NET);
+        let mut log = F12aBootLog { n: 0 };
+        let mut unix = net_core::af_unix::UnixBoot::default();
+        let (ledger, lines);
+        {
+            let mut mem = F12aBootMem {
+                model,
+                state,
+                zonelist,
+                allocated_pages: 0,
+            };
 
-    // "TCP bind" (bhash): CALLER numentries = ehash_mask + 1
-    // (tcp.c:3779), bucketsize 32, high 64K.
-    let (b_l2, b_size) = mb43f_hash_common(
-        nr_kernel_pages,
-        nr_all_pages,
-        32,
-        ehash_mask + 1,
-        0,
-        64 * 1024,
-    );
-    mb43f_hash_line(b"TCP bind", b_l2, b_size);
-    let bhash_size = 1u64 << b_l2; // tcp.c:5389 — 1U << (the shift out)
+            // inet_init — the golden eight lines from the real legs.
+            if let Err(err) = net_core::af_inet::inet_init(&bi, &mut log, &mut mem, v4) {
+                panic_model_f12a_net(match err {
+                    net_core::hash::HashAllocErr::EarlyNotModeled => 1,
+                    net_core::hash::HashAllocErr::VmallocNotModeled => 2,
+                    net_core::hash::HashAllocErr::OutOfMemory => 3,
+                    net_core::hash::HashAllocErr::BucketShapeNotModeled => 4,
+                });
+            }
+            // af_unix_init — the ninth line + the registry inserts.
+            if net_core::af_unix::af_unix_init(&mut log, &mut v4.sock, &mut v4.protos, &mut unix)
+                != 0
+            {
+                // EEXIST/ENOBUFS: the family slots are static here —
+                // impossible on this path; loud if it ever happens.
+                panic_model_f12a_net(8);
+            }
+            ledger = mem.allocated_pages;
+        }
+        lines = log.n;
 
-    // tcp.c:5414 "Hash tables configured (established %u bind %u)".
-    record(|co| {
-        co.bytes(b"TCP: Hash tables configured (established ");
-        co.dec_width(ehash_mask + 1, 0); // %u
-        co.bytes(b" bind ");
-        co.dec_width(bhash_size, 0); // %u
-        co.bytes(b")");
-    });
+        // ==================== the end-state gates ====================
+        let h = &v4.hashinfo;
 
-    // udp_init -> udp_table_init "UDP" (udp.c:3705-3720).
-    let (u_l2, u_size) = mb43f_hash_sizing(nr_kernel_pages, nr_all_pages, 64, 21, 256, 65536);
-    mb43f_hash_line(b"UDP", u_l2, u_size);
-
-    // af_unix_init's sock_register print (socket.c:3352) —
-    // ANNOUNCEMENT MODEL (the PF_UNIX family slot registered; no
-    // unix socket implementation follows here — design §24).
-    record(|co| {
-        co.bytes(b"NET: Registered PF_UNIX/PF_LOCAL protocol family");
-    });
+        // g1: the line count (eight from inet_init + PF_UNIX).
+        if lines != 9 {
+            panic_model_f12a_net(9);
+        }
+        // g2: the DERIVED table shapes (the printed values are the
+        // matrix's byte-exact gate; these are the state invariants).
+        if h.bhash_size != (h.ehash_mask + 1).min(64 * 1024)
+            || h.bhash_size != 1u64 << (h.bhash_size.ilog2())
+            || v4.udp_table.mask != (1u64 << v4.udp_table.log) - 1
+            || (v4.udp_table.mask + 1) < 256
+            || (v4.udp_table.mask + 1) > 65536
+            || h.ehash_mask + 1 != 1u64 << (h.ehash_mask + 1).ilog2()
+            || h.lhash2_mask + 1 != 1u64 << (h.lhash2_mask + 1).ilog2()
+            || v4.idents.mask + 1 != 1u64 << (v4.idents.mask + 1).ilog2()
+            || h.pernet
+            || v4.tcp.sysctl_tcp_max_orphans != h.ehash_mask.div_ceil(2)
+        {
+            panic_model_f12a_net(11);
+        }
+        // g3: the span geometry — page-aligned, non-overlapping,
+        // the derived splits (bhash2 mid-span, the udp three-array
+        // split, the idents/tstamps split). The range invariant is
+        // the stub's flat 64 GiB identity map (F.12a map extension:
+        // on the 4096M fixture the descending zonelist LEGITIMATELY
+        // places tables above 4 GiB; the g4+ samples dereference
+        // these addresses, so they must be mapped).
+        let spans: [(u64, u64); 7] = [
+            (v4.idents.idents, (v4.idents.mask + 1) * 8),
+            (h.lhash2, (h.lhash2_mask + 1) * 16),
+            (h.table_perturb, 65536 * 4),
+            (h.ehash, (h.ehash_mask + 1) * 8),
+            (h.bhash, 2 * h.bhash_size * 16),
+            (v4.udp_table.hash, (v4.udp_table.mask + 1) * 64),
+            (h.ehash_locks, (h.ehash_locks_mask + 1) * 4),
+        ];
+        for &(base, size) in &spans {
+            if base == 0
+                || base & 0xfff != 0
+                || base.checked_add(size).is_none_or(|end| end > (64u64 << 30))
+            {
+                panic_model_f12a_net(10);
+            }
+        }
+        let mut sorted = spans;
+        sorted.sort_unstable_by_key(|s| s.0);
+        for w in sorted.windows(2) {
+            if w[0].0 + w[0].1 > w[1].0 {
+                panic_model_f12a_net(10);
+            }
+        }
+        if h.bhash2 != h.bhash + h.bhash_size * 16
+            || v4.udp_table.hash2 != v4.udp_table.hash + (v4.udp_table.mask + 1) * 16
+            || v4.udp_table.hash4 != v4.udp_table.hash2 + (v4.udp_table.mask + 1) * 32
+            || v4.idents.tstamps != v4.idents.idents + (v4.idents.mask + 1) * 4
+        {
+            panic_model_f12a_net(10);
+        }
+        // g4: the live-span marker samples (the init loops ran on
+        // REAL memory — the buddy residue is overwritten in the
+        // tracked fields).
+        use net_core::inet_hashtables::LISTENING_NULLS_BASE;
+        let em = h.ehash_mask;
+        for i in [0u64, 1, em / 2, em] {
+            if f12a_read_u64(h.ehash + i * 8) != net_core::nulls_marker(i) {
+                panic_model_f12a_net(12);
+            }
+        }
+        let lm = h.lhash2_mask;
+        for i in [0u64, lm / 2, lm] {
+            let a = h.lhash2 + i * 16;
+            if f12a_read_u64(a + 8) != net_core::nulls_marker(i + LISTENING_NULLS_BASE)
+                || f12a_read_u32(a) != 0
+            {
+                panic_model_f12a_net(12);
+            }
+        }
+        for i in [0u64, h.bhash_size / 2, h.bhash_size - 1] {
+            let a = h.bhash + i * 16;
+            let b = h.bhash2 + i * 16;
+            if f12a_read_u32(a) != 0
+                || f12a_read_u64(a + 8) != 0
+                || f12a_read_u32(b) != 0
+                || f12a_read_u64(b + 8) != 0
+            {
+                panic_model_f12a_net(12);
+            }
+        }
+        let um = v4.udp_table.mask;
+        for i in [0u64, um / 2, um] {
+            let a = v4.udp_table.hash + i * 16;
+            let a2 = v4.udp_table.hash2 + i * 32;
+            let a4 = v4.udp_table.hash4 + i * 16;
+            if f12a_read_u64(a) != 0
+                || f12a_read_u32(a + 8) != 0
+                || f12a_read_u32(a + 12) != 0
+                || f12a_read_u64(a2) != 0
+                || f12a_read_u32(a2 + 8) != 0
+                || f12a_read_u32(a2 + 16) != 0
+                || f12a_read_u64(a4) != net_core::nulls_marker(i)
+                || f12a_read_u32(a4 + 8) != 0
+                || f12a_read_u32(a4 + 12) != 0
+            {
+                panic_model_f12a_net(12);
+            }
+        }
+        // g5: the HASH_ZERO idents/tstamps span (all-zero — the seam
+        // zeroed the WHOLE allocation before the init).
+        if f12a_read_u64(v4.idents.idents) != 0
+            || f12a_read_u32(v4.idents.idents + (v4.idents.mask + 1) * 8 - 4) != 0
+            || f12a_read_u32(v4.idents.tstamps) != 0
+            || f12a_read_u32(v4.idents.tstamps + v4.idents.mask * 4) != 0
+        {
+            panic_model_f12a_net(13);
+        }
+        // g6: the ehash_locks geometry + the init loop (nblocks =
+        // min(roundup_pow_of_two(max(2*64/4,1)*4 cpus, 1 node *
+        // 4096/4)), ehash buckets) = min(1024, ehash entries).
+        if h.ehash_locks_mask + 1 != (1024).min(h.ehash_mask + 1) {
+            panic_model_f12a_net(14);
+        }
+        let lk = h.ehash_locks_mask;
+        for i in [0u64, lk / 2, lk] {
+            if f12a_read_u32(h.ehash_locks + i * 4) != 0 {
+                panic_model_f12a_net(14);
+            }
+        }
+        // g7: the net_families[] registry — exactly PF_UNIX and
+        // PF_INET, the ops identity per the static tags.
+        {
+            let mut nfam = 0usize;
+            for (i, slot) in v4.sock.families.iter().enumerate() {
+                if let Some(ops) = slot {
+                    nfam += 1;
+                    let tag = if i == net_core::socket::PF_UNIX as usize {
+                        b"unix_family_ops" as &[u8]
+                    } else if i == net_core::socket::PF_INET as usize {
+                        b"inet_family_ops" as &[u8]
+                    } else {
+                        panic_model_f12a_net(15);
+                    };
+                    if ops.tag != tag || ops.family as usize != i {
+                        panic_model_f12a_net(15);
+                    }
+                }
+            }
+            if nfam != 2 {
+                panic_model_f12a_net(15);
+            }
+        }
+        // g8: the inet_protos[] registry — exactly icmp(1)/igmp(2)/
+        // tcp(6)/udp(17).
+        {
+            let want = [
+                (1usize, b"icmp" as &[u8]),
+                (2, b"igmp"),
+                (6, b"tcp_protocol"),
+                (17, b"udp_protocol"),
+            ];
+            let mut n = 0usize;
+            for (i, slot) in v4.inet_protos.iter().enumerate() {
+                if let Some(p) = slot {
+                    n += 1;
+                    match want.iter().find(|(k, _)| *k == i) {
+                        Some((_, tag)) if p.tag == *tag => {}
+                        _ => panic_model_f12a_net(16),
+                    }
+                }
+            }
+            if n != 4 {
+                panic_model_f12a_net(16);
+            }
+        }
+        // g9: the proto_list (list_add HEAD order) + the inetsw[]
+        // lists (head inserts).
+        {
+            let order: [&[u8]; 6] = [
+                b"unix_stream_proto",
+                b"unix_dgram_proto",
+                b"ping_prot",
+                b"raw_prot",
+                b"udp_prot",
+                b"tcp_prot",
+            ];
+            if v4.protos.n != 6 {
+                panic_model_f12a_net(17);
+            }
+            for (i, want) in order.iter().enumerate() {
+                if v4.protos.entries[i].is_none_or(|p| p.tag != *want) {
+                    panic_model_f12a_net(17);
+                }
+            }
+            let sw = [
+                (1usize, 1usize, b"tcp_protosw" as &[u8]),
+                (2, 2, b"icmp_protosw"),
+            ];
+            for (ty, len, head) in sw {
+                if v4.inetsw.lens[ty] != len {
+                    panic_model_f12a_net(17);
+                }
+                if v4.inetsw.lists[ty][0].is_none_or(|p| p.tag != head) {
+                    panic_model_f12a_net(17);
+                }
+            }
+            if v4.inetsw.lens[2] == 2
+                && v4.inetsw.lists[2][1].is_none_or(|p| p.tag != b"udp_protosw")
+            {
+                panic_model_f12a_net(17);
+            }
+            if v4.inetsw.lens[3] != 1
+                || v4.inetsw.lists[3][0].is_none_or(|p| p.tag != b"raw_protosw")
+            {
+                panic_model_f12a_net(17);
+            }
+            if v4.inetsw.lens[0] != 0 || v4.inetsw.lens[4..].iter().sum::<usize>() != 0 {
+                panic_model_f12a_net(17);
+            }
+        }
+        // g10: the af_unix init-loop counts (the .bss-array model's
+        // state carry).
+        if unix.locks_init != net_core::af_unix::UNIX_HASH_SIZE / 2
+            || unix.buckets_init != net_core::af_unix::UNIX_HASH_SIZE / 2
+        {
+            panic_model_f12a_net(18);
+        }
+        // g11: the conservation gate — listed + the window ledger +
+        // the slub-internal pages (the SlabVmstat unreclaimable
+        // delta: every slab the kmalloc chain created during the
+        // window is accounted there) == pre.
+        let post_unrecl = (*core::ptr::addr_of!(MB13E_SLUB_STATE))
+            .vmstat
+            .unreclaimable_b;
+        let slub_delta = post_unrecl - pre_unrecl;
+        if !slub_delta.is_multiple_of(4096) {
+            panic_model_f12a_net(19);
+        }
+        let post_listed = mb12_listed_total(
+            &*core::ptr::addr_of!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>(),
+        );
+        if post_listed + ledger + slub_delta / 4096 != pre_listed {
+            panic_model_f12a_net(19);
+        }
+        // g12: the pcp structure (the drain-1 invariant — nothing
+        // freed into pcp except the zero-run tail legs).
+        mb12_pcp_structure(
+            &*core::ptr::addr_of!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>(),
+        );
+    }
 }
 
 // --- M-B.44-F: the sunrpc/PCI-resources run (golden L273-L284) ------
@@ -21995,14 +22302,18 @@ fn mb5c_memory_accounting(zp: usize) {
         // registration; design boot-mid-window-slice.md §23).
         mb42f_pnp_resource_window(zp);
 
-        // --- M-B.43-F: the net-hashes window (golden L265-L272 — the
-        // tail of inet_init + the af_unix slot: IP idents / listen
-        // portaddr / Table-perturb / TCP established / TCP bind /
-        // Hash tables configured / UDP, all sized by the pinned
-        // alloc_large_system_hash model over the mb14 nr_kernel_pages
-        // snapshot, then the PF_UNIX announcement; design
-        // boot-mid-window-slice.md §24).
-        mb43f_net_hashes_window(hash_nr_kernel_pages, hash_nr_all_pages, zp);
+        // --- F.12a: the inet_init/af_unix_init window (golden
+        // L264-L272 — PF_INET, the IP idents / listen portaddr /
+        // Table-perturb / TCP established / TCP bind / Hash tables
+        // configured / UDP lines and PF_UNIX, produced by the
+        // net-core crate over the LIVE buddy (alloc_pages_exact +
+        // make_alloc_exact) and SLUB (kvmalloc_array) state, the
+        // init loops writing the real spans, and the
+        // net_families/inet_protos/proto_list/inetsw registries; the
+        // M-B.42-F PF_INET announcement and the M-B.43-F
+        // compute-only window are RETIRED here; design
+        // docs/design/f12a-inet-init-window.md).
+        f12a_inet_init_window(hash_nr_kernel_pages, hash_nr_all_pages, zp, &zone_model);
 
         // --- M-B.44-F: the sunrpc/PCI-resources run (golden
         // L273-L284 — five RPC transport registration announcements

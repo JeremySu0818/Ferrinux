@@ -1807,6 +1807,14 @@ NET: Registered PF_UNIX/PF_LOCAL protocol family
 Implemented as `mb43f_net_hashes_window(nr_kernel_pages,
 nr_all_pages, zp)`, called right after `mb42f_pnp_resource_window`.
 
+> **SUPERSEDED 2026-12-20 (F.12a)**: this section describes the
+> M-B-era compute-only window as landed then (historical evidence —
+> the log lines it produced were byte-exact). The producers are now
+> the net-core crate's FUNCTIONAL `inet_init`/`af_unix_init` with
+> real table allocations; `mb43f_*` and the mb42f PF_INET
+> announcement are RETIRED. See `docs/design/f12a-inet-init-window.md`
+> + `docs/evidence/f12a-inet-init/` + the inventory-08 F.12a entry.
+
 ### Baseline chain
 
 The tail of `inet_init` (net/ipv4/af_inet.c — PF_INET printed at the

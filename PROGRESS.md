@@ -48,9 +48,52 @@ three sys-off FIRMWARE registry entries, s4 FACS sig capture);
 F.14a rtc-core crate + hpet rtc_emul + REAL rtc_cmos probe (the
 L341/L343/L344 trio, nested LIVE rtc0 ioport claim, HPET-T1 RTC
 emulation single delivery on LIVE IRQ8, PM1 RTC fixed-event
-net-zero).
+net-zero); F.12a net-core crate + REAL inet_init/af_unix_init
+window (L264-L272: six REAL buddy hash-table allocations + the
+ehash_locks kmalloc, live init-loop marker gates, the four
+registries, conservation+pcp gates).
 
 **Just landed (2026-12-20 snapshot):**
+- F.12a LANDED (matrix f12a2 **20/20**; evidence `docs/evidence/
+  f12a-inet-init/`; design `docs/design/f12a-inet-init-window.md`):
+  the golden L264-L272 inet_init/af_unix_init window is FUNCTIONAL.
+  New crate `net-core` (rust/net/core, 9 modules, 5 host cells):
+  `alloc_large_system_hash` (mm_init.c:2307-2405) DRIVES the six
+  real `alloc_pages_exact` allocations (orders 6/2/6/5/7/4 over
+  the LIVE buddy via `get_page_from_freelist` + post_alloc_hook
+  zeroing + `make_alloc_exact` order-0 tails) and the 4 KiB
+  ehash_locks via `kvmalloc_array`→`kmalloc_charge` (size==
+  PAGE_SIZE ⇒ kmalloc_gfp_adjust identity, no fallback); the real
+  init loops (ehash `NULLS_MARKER(i)`, lhash2 `i+2^29`, bhash/
+  bhash2 paired locks+heads, udp hash/hash2/hash4 three-array
+  split per udp.h, HASH_ZERO idents + tstamps split) write the
+  LIVE spans; `sock_register` fills `net_families[46]` (the PF_*
+  lines' sole producer), `inet_protos[256]`, `proto_list` HEAD
+  order, `inetsw[12]` head-inserts; "TCP: Hash tables configured"
+  reads the LIVE fields; `af_unix_init` + the unix proto_register
+  pair close the window. Payload `F12A_NET` static carries the
+  state; 12 end-state gate groups incl. buddy conservation
+  (`listed + ledger + SlabVmstat.unreclaimable_delta/4096 ==
+  pre`) + pcp structure; sentinel `panic_model_f12a_net` codes
+  0-19 (B-12-1). M-B.42-F's PF_INET announcement + the M-B.43-F
+  compute-only window + `mb43f_hash_sizing/common/line` RETIRED;
+  the nine lines re-earned byte-exact on BOTH memory models (defconfig
+  2048 + real-C reference-m4096 golden on image `6d847b4c…`). The
+  first 4096M boot EXPOSED + FIXED a boot-stub deviation: the stub
+  identity map (D10, CR3 never reloaded) covered only flat [0,4GiB)
+  (baseline startup_32 mirror) while the 4096 fixture's ZONE_NORMAL
+  RAM sits at 4-5GiB (descending zonelist allocates it FIRST) — the
+  window's span writes faulted (silent halt). The stub now builds a
+  flat 64GiB map (66 pages, 64-bit PD stepping with adc carry at the
+  4GiB wrap; `decomp_image_end` propagates INIT_SIZE; design
+  x86-compressed-boot deviation #10 SUPERSEDED). Layout pin: v7.3.9
+  `hlist_head` is the single-pointer 8-byte form (proven by the
+  window's sizeof consistency); GFP_ATOMIC 0x820, __GFP_ZERO 0x100.
+  Workspace **1010/0**. RECORDED ABSENCES: proto/request_sock/tw SLAB
+  creations, get_random seed fills, percpu legs, sysctls,
+  tcp_metrics, congestion list, pernet bodies, af_unix .bss
+  loop-count state, HASH_EARLY + vmalloc legs (fail-loud), the
+  ENTIRE socket() runtime (slots = identity tags, not fptrs).
 - F.14a LANDED (matrix f14a1 **20/20**; evidence `docs/evidence/
   f14a-rtc-cmos/`): the rtc_cmos golden trio is FUNCTIONAL. New
   crate `rtc-core` (rust/drivers/rtc: class.c/core.c/dev.c
@@ -171,9 +214,9 @@ net-zero).
   STAYS OPEN: the vt RUNTIME layer (vc_allocate/con_open/
   con_install, console_timer, selection/SAK, runtime
   con_switch/scroll, vt_ioctl, font ops + doresize, dummy_con).
-- Current image sha256 `87ba4b9008eb76f202852db2785e175f7fedcdd2dee2a7e66b9d45f4efac7334`
-  (F.13c); record `docs/evidence/f13c-sleep-init/build-record-f13c1.json`
-  (prior: `107041e9…` F.13a/b).
+- Current image sha256 `6d847b4caa3d1e44e64384e12b37081c8bbfac495a4e51433a8df03997ddaef2`
+  (F.12a); record `docs/evidence/f12a-inet-init/` (prior: `42daf8fe…`
+  F.14a, `87ba4b90…` F.13c).
 - F.11c (matrix f11c1 20/20, evidence
   `docs/evidence/f11c-i8042-serio-input-20261219/`) is COMMITTED
   (`3d50057`); the boot-stack 64 KiB deviation + frame-budget
@@ -186,17 +229,19 @@ net-zero).
    never fires — so verification is host-cell + differential
    focused, NOT a log window; design §1/§7 D-2).
 2. The remaining golden-stream families (derivable from the
-   pinned source + current model): the ahci/ata/e1000e/rtc_cmos
-   GSIA/GSIG PCI-driver era, the nvram/drm announcement lines,
-   F.12 block + net cores (hash-table windows re-earned from
-   REAL table allocations; gendisk/socket objects).
+   pinned source + current model): the usbhid/hid + i801/i2c +
+   ipv6/netfilter/AF_KEY family lines, the ahci/ata/e1000e PCI-
+   driver era (GSIA/GSIG lines), the nvram/drm announcements;
+   F.12b block cores (gendisk/elevator; the ahci/ata/scsi/loop
+   lines await their real subsystems — M-B.47-F cancelled
+   pending the same).
 3. vt RUNTIME layer follow-ups (per the F.VT inventory flip above).
 
 **Standing gates / recorded debt:** payload clippy EXACTLY the 8
-baseline sites (main.rs 103, 2302, 3020, 3021, 3802, 3888, 3995,
-4376 — re-verified at the F.13c snapshot); touched crates clippy 0 (lib +
-`--all-targets`) + fmt clean; workspace `cargo test` green (986
-results at the F.13c snapshot);
+baseline sites (main.rs 103, 2302, 3028, 3029, 3810, 3896, 4003,
+4384 — re-verified at the F.12a snapshot); touched crates clippy 0 (lib +
+`--all-targets`) + fmt clean; workspace `cargo test` green (1010
+results at the F.12a snapshot);
 payload-touching changes pass the 20-boot matrix via
 `tools/tests/run_matrix.sh` (launch in BACKGROUND without a foreground
 timeout); NEVER rebuild `dist/*.bin` while a matrix runs; documented

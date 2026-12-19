@@ -1,0 +1,13 @@
+[package]
+name = "net-core"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux net core — the pinned-v7.3.9 boot-era socket registry + inet/udp/ip hash tables (counterpart of the net/socket.c, mm/mm_init.c alloc_large_system_hash, net/ipv4/{af_inet,route,tcp,udp,inet_hashtables}.c and net/unix/af_unix.c boot legs; the LIVE page/slab allocations run through the payload's seams)"
+publish=false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]

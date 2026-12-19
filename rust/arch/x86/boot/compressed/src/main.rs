@@ -8,8 +8,11 @@
 //!   1. entry32 (stub offset 0 — protocol ABI) / entry64 (offset 0x200):
 //!      the M-B.1-proven boot mechanics, mirroring the baseline
 //!      DECOMPRESSOR's own startup_32/startup_64 (head_64.S: GDT,
-//!      segments, boot stack, LM check, PAE + 6-page identity page
-//!      tables covering [0, 4 GiB), long-mode switch).
+//!      segments, boot stack, LM check, PAE + identity page tables,
+//!      long-mode switch). F.12a D-deviation: our identity map is a
+//!      flat 66-page 64 GiB set (baseline startup_32: 6 pages, 4 GiB)
+//!      because these tables stay loaded for the whole payload boot
+//!      (D10) and must cover above-4GiB ZONE_NORMAL RAM.
 //!   2. Rust orchestration mirroring the baseline extract_kernel /
 //!      decompress_kernel observable subset (D5):
 //!        - KASLR_FLAG clear (misc.c:413-414; bootparam.h:14),
@@ -141,11 +144,15 @@ cs_reloaded:
     movl    %cr4, %eax
     orl     $0x20, %eax
     movl    %eax, %cr4
-    # Zero the boot page tables: 6 pages (BOOT_INIT_PGT_SIZE, baseline
-    # startup_32:203-207)
+    # Zero the boot page tables: 66 pages (PML4 1 + PDPT 1 + PD 64;
+    # baseline BOOT_INIT_PGT_SIZE startup_32:203-207 maps only 4 GiB —
+    # F.12a D-deviation: the stub identity map stays live for the whole
+    # boot (D10, CR3 unchanged), so it must cover every RAM the buddy
+    # can allocate, incl. above-4GiB ZONE_NORMAL on the 4096M q35
+    # fixture; flat 64 GiB covers the whole test matrix)
     movl    $stub_pgtable, %edi
     xorl    %eax, %eax
-    movl    $6144, %ecx
+    movl    $270336, %ecx
     rep     stosl
     # Build level 4 (PML4[0] -> PDPT | 0x1007; baseline:209-213; the
     # SEV-encryption upper-dword case is 0 on the non-SEV path, M-B.1)
@@ -153,27 +160,36 @@ cs_reloaded:
     leal    0x1007(%edi), %eax
     movl    %eax, 0(%edi)
     movl    $0, 4(%edi)
-    # Build level 3 (PDPT: 4 entries -> PD tables | 0x1007; baseline:215-224)
+    # Build level 3 (PDPT: 64 entries -> 64 PD tables | 0x1007;
+    # baseline startup_32:215-224 builds 4 — F.12a extension to 64 GiB;
+    # all entry values stay well under 4 GiB, 32-bit stepping is exact)
     movl    $stub_pgtable + 0x1000, %edi
     leal    0x1007(%edi), %eax
-    movl    $4, %ecx
+    movl    $64, %ecx
 pdpt_loop:
     movl    %eax, 0(%edi)
     addl    $0x1000, %eax
     addl    $8, %edi
     decl    %ecx
     jnz     pdpt_loop
-    # Build level 2 (PD: 2048 entries of 2M pages, flags 0x183, addresses
-    # stepping 0x200000 — covers 4 GiB; baseline:226-235). The PDPT
-    # entries reference this one PD array at 512-entry offsets; the
-    # payload destination (0x1000000) and the whole working set are
-    # inside the identity map (D4/D10).
+    # Build level 2 (PD: 32768 entries of 2M pages, flags 0x183,
+    # addresses stepping 0x200000 in 64-bit (eax low / edx high with
+    # adc carry — the 4GiB wrap matters: the 4096M q35 fixture's
+    # ZONE_NORMAL RAM at 4-5GiB is allocated FIRST by the descending
+    # zonelist, F.12a hang root cause); covers 64 GiB flat; baseline
+    # startup_32:226-235 builds 2048 entries = 4 GiB). The PDPT entries
+    # reference this one PD array at 512-entry offsets; the payload
+    # destination (0x1000000) and the whole working set are inside the
+    # identity map (D4/D10).
     movl    $stub_pgtable + 0x2000, %edi
     movl    $0x183, %eax
-    movl    $2048, %ecx
+    xorl    %edx, %edx
+    movl    $32768, %ecx
 pd_loop:
     movl    %eax, 0(%edi)
+    movl    %edx, 4(%edi)
     addl    $0x200000, %eax
+    adcl    $0, %edx
     addl    $8, %edi
     decl    %ecx
     jnz     pd_loop
@@ -254,11 +270,14 @@ stub_gdtr32:
     .word   stub_gdt_limit
     .long   stub_gdt                  # absolute (non-relocatable stub)
 
-# ---- Early boot page tables: 6 pages, 4096-aligned ----
+# ---- Early boot page tables: 66 pages (1 PML4 + 1 PDPT + 64 PD =
+# flat 64 GiB identity map; F.12a extension of the baseline 4-page
+# startup_32 set — these tables stay loaded for the whole boot (D10),
+# so they must cover all allocatable RAM incl. above-4GiB) ----
     .section .pgtable, "aw", @nobits
     .balign 4096
 stub_pgtable:
-    .fill   6 * 4096, 1, 0
+    .fill   66 * 4096, 1, 0
 
 # ---- Boot stack (16 KiB — BOOT_STACK_SIZE 0x4000 for x86_64,
 # asm/boot.h:36; the M-B.6b 4 KiB deviation overflowed into the
