@@ -77,6 +77,7 @@
 
 pub mod direct;
 pub mod mmcfg;
+pub mod probe;
 
 /// ≙ `struct pci_raw_ops` selection (raw_pci_ops/raw_pci_ext_ops).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -108,6 +109,9 @@ pub const PCI_PROBE_MASK: u32 = 0x000f;
 pub const PCI_PROBE_NOEARLY: u32 = 0x0010;
 pub const PCI_NO_CHECKS: u32 = 0x0400;
 pub const PCI_HAS_IO_ECS: u32 = 0x0004_0000;
+/// pci_x86.h:34 (forces ROM assignment even when decode disabled;
+/// ABSENT from the default `pci_probe` — the i386.c:387 gate).
+pub const PCI_ASSIGN_ROMS: u32 = 0x1000;
 pub const PCI_PROBE_DEFAULT: u32 =
     PCI_PROBE_BIOS | PCI_PROBE_CONF1 | PCI_PROBE_CONF2 | PCI_PROBE_MMCONF;
 
@@ -217,6 +221,64 @@ pub enum PciPrint {
     DirectInitExtType,
     /// init.c:43-45 `PCI: Fatal: No config space access function found`
     FatalNoConfigAccess,
+    /// probe.c:1077-1080 (parent NULL leg — the ACPI root bridge
+    /// arrives with parent NULL, so the `pr_info` form: NO device
+    /// prefix) `PCI host bridge to bus %s`.
+    HostBridgeToBus { domain: u16, bus: u8 },
+    /// probe.c:1141 `pci_bus %04x:%02x: root bus resource %pR%s` —
+    /// the `addr` suffix is empty on this firmware (hose offset 0,
+    /// recorded); `flags` drives the `%pR` rendering (WINDOW/PREF/
+    /// BUS legs in the payload's resource printer).
+    RootBusResource { start: u64, end: u64, flags: u64 },
+    /// probe.c:2094-2096 `pci %s: [%04x:%04x] type %02x class %#08x %s`
+    DevAnnounce {
+        name: [u8; 16],
+        name_len: u8,
+        vendor: u16,
+        device: u16,
+        hdr_type: u8,
+        class: u32,
+        type_str: crate::probe::TypeStr,
+    },
+    /// probe.c:319-321 `pci %s: %s %pR` — the BAR/ROM line with the
+    /// `pci_resource_name` label (`res_name`).
+    DevResource {
+        name: [u8; 16],
+        name_len: u8,
+        res_name: [u8; 8],
+        res_name_len: u8,
+        start: u64,
+        end: u64,
+        flags: u64,
+    },
+    /// probe.c:2319 `pci %s: enabling Extended Tags`
+    ExtTagsEnabled { name: [u8; 16], name_len: u8 },
+    /// fixup.c:394-395 `pci %s: Video device with shadowed ROM at %pR`
+    VideoRomShadow {
+        name: [u8; 16],
+        name_len: u8,
+        start: u64,
+        end: u64,
+    },
+    /// quirks.c:687 `pci %s: quirk: %pR claimed by %s`
+    QuirkClaimed {
+        name: [u8; 16],
+        name_len: u8,
+        start: u64,
+        end: u64,
+        label: [u8; 32],
+        label_len: u8,
+    },
+    /// quirks.c:991 `pci %s: %s PIO at %04x (mask %04x)` — `which`
+    /// indexes the four pinned "ICH7 LPC Generic IO decode 1..4"
+    /// labels (quirks.c:1007-1010).
+    IchGenericDecode {
+        name: [u8; 16],
+        name_len: u8,
+        which: u8,
+        base: u16,
+        mask: u16,
+    },
 }
 
 /// One MCFG table entry (parsed `struct acpi_mcfg_allocation`,
@@ -232,7 +294,7 @@ pub struct McfgEntry {
 /// ECAM region capacity (q35 MCFG: 1; multi-node hosts: recorded).
 const NREGION: usize = 8;
 /// Print-ring capacity (max historical emission per window).
-const NPRINT: usize = 32;
+const NPRINT: usize = 64;
 
 /// The PCI state for this boot era (consumer-owned instance).
 pub struct PciTable {
