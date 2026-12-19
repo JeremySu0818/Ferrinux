@@ -138,6 +138,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pci"
+version = "0.0.0"
+dependencies = [
+ "resource",
+]
+
+[[package]]
 name = "percpu"
 version = "0.0.0"
 

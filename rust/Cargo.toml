@@ -91,6 +91,7 @@ members = [
     "lib/list",
     "lib/kobject",
     "drivers/base",
+    "drivers/pci",
     "lib/decompress",
     "drivers/acpi/acpi-parse",
 ]
