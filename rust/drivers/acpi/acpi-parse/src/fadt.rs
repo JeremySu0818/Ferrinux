@@ -79,7 +79,7 @@ pub struct Fadt {
     /// Byte length of the GPE0 register block (X GAS bit_width / 8
     /// when populated, else the legacy byte length).
     pub gpe0_blk_len: u8,
-    /// ACPI_FADT_SLEEP_TYPE / reduced-hw bit (flags bit 10).
+    /// `ACPI_FADT_HW_REDUCED` = `(1<<20)` (actbl.h:296).
     pub reduced_hardware: bool,
     /// FADT carries a usable sleep_control GAS (drives the modern
     /// sleep path; absence selects the legacy PM1_CNT path).
@@ -159,3 +159,18 @@ impl Fadt {
         (self.gpe0_blk_len as usize / 2) * 8
     }
 }
+
+/// `ACPI_FADT_POWER_BUTTON` (actbl.h:280): set = power button is
+/// handled as a CONTROL METHOD device — `acpi_bus_scan_fixed`
+/// (scan.c:2871) creates the fixed POWER_BUTTON object only when
+/// CLEAR. QEMU q35 family: the live fixture carries 0x84A5 (bit
+/// CLEAR ⇒ fixed object created — the golden's "PWRF" pair).
+pub const FADT_POWER_BUTTON: u32 = 1 << 4;
+/// `ACPI_FADT_SLEEP_BUTTON` (actbl.h:281): set = sleep button is
+/// handled as a control method device — `acpi_bus_scan_fixed`
+/// (scan.c:2874) creates the fixed SLEEP_BUTTON object only when
+/// CLEAR. QEMU q35 family: bit SET in the live 0x84A5 ⇒ NO sleep
+/// object (see docs/design/f10b-button-input.md §1 — the earlier
+/// "0x801" reading was the reset_register bytes at offset 116, not
+/// the flags word at 112).
+pub const FADT_SLEEP_BUTTON: u32 = 1 << 5;

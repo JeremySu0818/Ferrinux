@@ -109,6 +109,13 @@ pub struct DriverType {
     /// ≙ the bus-specific driver-struct remove.
     pub remove: Option<RemoveFn>,
     pub ids: &'static [&'static [u8]],
+    /// ≙ `device_driver.acpi_match_table` (the `struct
+    /// acpi_device_id` array; only the `.id` strings are modelled —
+    /// `.cls` class-code entries and `.driver_data` payloads live
+    /// beside the table in the consumer, F.10b design §2). None ≙
+    /// no table: acpi_driver_match_device takes the OF leg
+    /// (bus.c:1112-1113), compiled to 0 without CONFIG_OF.
+    pub acpi_ids: Option<&'static [&'static [u8]]>,
     /// ≙ `.suppress_bind_attrs` (faux_driver) — a bind/unbind-sysfs
     /// leg; recorded state: it only gates add_bind_files.
     pub suppress_bind_attrs: bool,
@@ -175,6 +182,21 @@ pub struct DeviceRec {
     /// ≙ `dev->driver_override.name` ("" = unset; device_match_driver_override).
     pub override_len: u8,
     pub override_name: [u8; kobject::NAME_MAX],
+    /// ≙ `ACPI_COMPANION(dev)` (the primary fwnode → `struct
+    /// acpi_device`) restricted to the companion's FIRST hardware
+    /// id (`acpi_device_hid`, scan.c:1388); len 0 = no companion.
+    /// The companions this era carries (the fixed-button objects and
+    /// acpi_create_platform_device's pdevinfo.fwnode) each consult
+    /// `__acpi_match_device`'s id walk — a multi-id companion would
+    /// need the full `pnp.ids` list (recorded limitation, F.10b
+    /// design §3.3). Companion `status.present` is invariant-true
+    /// (only present devices ever get companions here — pnpacpi's
+    /// `!present` return and `acpi_default_enumeration`'s
+    /// present-only enumeration), so
+    /// `__acpi_match_device`'s `!status.present` early-out
+    /// (bus.c:1009) needs no modeled state.
+    pub acpi_hid_len: u8,
+    pub acpi_hid: [u8; kobject::NAME_MAX],
     /// ≙ `dev->release` set (root_device_release core.c:4338; a
     /// device with NO release takes the WARN leg of device_release).
     pub has_dev_release: bool,
@@ -362,6 +384,8 @@ const ZERO_DEV: DeviceRec = DeviceRec {
     pname_len: 0,
     override_len: 0,
     override_name: [0; kobject::NAME_MAX],
+    acpi_hid_len: 0,
+    acpi_hid: [0; kobject::NAME_MAX],
     has_dev_release: false,
     child_head: NONE,
     child_tail: NONE,

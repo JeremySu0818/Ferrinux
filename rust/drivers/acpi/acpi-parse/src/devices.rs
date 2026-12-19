@@ -18,11 +18,15 @@
 //!   Method `_HID`/`_CID` is `DevMethodEval`/`DevIdsLimit`).
 //! - `acpi_device_hid` (:1388-1396) = first id, else `dummy_hid`
 //!   `"device"` (scan.c:36).
-//! - `acpi_device_add` (:807-840) assigns the BUS ID
+//! - `acpi_device_add` (:807-840) assigns the device NAME
 //!   `"%s:%02x"` = `acpi_device_hid` + the per-HID `ida_alloc`
-//!   instance (lowest free ⇒ ascending in enumeration order) — this
-//!   is the `PNP0C01:00` / `LNXPWRBN:00` string the console prints,
-//!   and `acpi_device_bid` (acpi_bus.h:237) for pnpacpi's `dev->name`.
+//!   instance (lowest free ⇒ ascending in enumeration order) — the
+//!   `dev_name(&adev->dev)` string; `acpi_device_bid` (acpi_bus.h:237)
+//!   is the separate `pnp.bus_id` (namespace SINGLE_NAME or the
+//!   fixed-object "PWRF"/"SLPF" literal).
+//! - `acpi_bus_scan_fixed` (:2869-2877, after the namespace scan,
+//!   sharing the `acpi_bus_id_list` counters) adds the fixed-hardware
+//!   button objects per the FADT flag gates — `add_fixed_device`.
 //! - `!present` devices are not enumerated (`acpi_bus_check_add`'s
 //!   skip; the container/!present legs are out of this fixture
 //!   family — a `!present` device is simply skipped, matching the
@@ -52,6 +56,11 @@ pub struct DevIds {
     pub n: usize,
     pub ids: [[u8; ID_BYTES]; MAX_IDS],
     pub lens: [usize; MAX_IDS],
+    /// `acpi_set_pnp_ids`' `info->valid & ACPI_VALID_HID` leg
+    /// (scan.c:1479-1481): TRUE only when the FIRST id came from
+    /// `_HID` (a `_CID`-only object has `pnp.type.platform_id == 0`
+    /// — the acpi_bus_attach :2463 default-enumeration gate).
+    pub hid_valid: bool,
 }
 
 impl DevIds {
@@ -60,6 +69,7 @@ impl DevIds {
             n: 0,
             ids: [[0u8; ID_BYTES]; MAX_IDS],
             lens: [0; MAX_IDS],
+            hid_valid: false,
         }
     }
     fn add(&mut self, s: &[u8]) -> AcpiResult<()> {
@@ -89,11 +99,27 @@ impl DevIds {
     }
 }
 
+/// ≙ `enum acpi_bus_device_type` (include/acpi/acpi_bus.h:108-114) —
+/// the values this era produces (namespace Device objects and the
+/// two fixed-hardware buttons).
+pub const BUS_TYPE_DEVICE: u8 = 0;
+pub const BUS_TYPE_POWER_BUTTON: u8 = 4;
+pub const BUS_TYPE_SLEEP_BUTTON: u8 = 5;
+
+/// Which fixed-hardware button object to add
+/// (`acpi_bus_add_fixed_device_object`, scan.c:2860-2866).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FixedButton {
+    Power,
+    Sleep,
+}
+
 /// One enumerated `struct acpi_device` (the fields this era reads).
 /// `'n` is the borrow of the owning `Namespace`.
 #[derive(Clone, Copy)]
 pub struct AcpiDevice<'n> {
-    /// Namespace path (e.g. `_SB_.PCI0.SF8_`).
+    /// Namespace path (e.g. `_SB_.PCI0.SF8_`); "" for the fixed
+    /// objects (`handle == NULL`).
     pub path: &'n str,
     pub ids: DevIds,
     /// The scan-time `_STA` value.
@@ -102,14 +128,32 @@ pub struct AcpiDevice<'n> {
     pub present: bool,
     /// `device->status.enabled` (_STA bit 0) — pnpacpi's `.active`.
     pub enabled: bool,
-    /// `device->pnp.bus_id` (`acpi_device_bid`): "<hid>:<%02x>".
-    pub bid: [u8; BID_BYTES],
-    pub bid_len: usize,
+    /// `dev_name(&device->dev)`: the `acpi_device_set_name`
+    /// `"%s:%02x"` = `acpi_device_hid` + the per-HID instance
+    /// (scan.c:774) — the `PNP0C01:00` / `LNXPWRBN:00` string
+    /// `dev_info` renders and `acpi_create_platform_device` uses as
+    /// the platform-device name.
+    pub dev_name: [u8; BID_BYTES],
+    pub dev_name_len: usize,
+    /// `device->pnp.bus_id` (`acpi_device_bid`, acpi_bus.h:237):
+    /// the namespace SINGLE_NAME segment (`acpi_device_get_busid`
+    /// default leg, scan.c:1263-1265) for namespace devices; the
+    /// "PWRF"/"SLPF" switch-leg literal for the fixed buttons
+    /// (scan.c:1252-1256). Consumed by pnpacpi's `dev->name`
+    /// (pnpacpi core.c:251) and the button probe's
+    /// `"%s [%s]"` print (button.c:766).
+    pub bus_id: [u8; BID_BYTES],
+    pub bus_id_len: usize,
+    /// `device->device_type` (one of the `BUS_TYPE_*` values).
+    pub device_type: u8,
 }
 
 impl<'n> AcpiDevice<'n> {
-    pub fn bid_str(&self) -> &[u8] {
-        &self.bid[..self.bid_len]
+    pub fn dev_name_str(&self) -> &[u8] {
+        &self.dev_name[..self.dev_name_len]
+    }
+    pub fn bus_id_str(&self) -> &[u8] {
+        &self.bus_id[..self.bus_id_len]
     }
     /// `acpi_has_method(handle, name)` for the static-data model: the
     /// child object EXISTS as a Method (or Name) — the baseline
@@ -145,8 +189,11 @@ impl<'n> DeviceSet<'n> {
                 sta: 0,
                 present: false,
                 enabled: false,
-                bid: [0; BID_BYTES],
-                bid_len: 0,
+                dev_name: [0; BID_BYTES],
+                dev_name_len: 0,
+                bus_id: [0; BID_BYTES],
+                bus_id_len: 0,
+                device_type: BUS_TYPE_DEVICE,
             }; MAX_DEVICES],
             n: 0,
         }
@@ -181,16 +228,25 @@ pub fn eisa_id_to_string(v: u32) -> [u8; 7] {
 
 /// The per-HID BUS-ID instance counters (`acpi_bus_id_list` +
 /// per-entry `instance_ida`; the fixture set never frees, so the
-/// ascending counter equals `ida_alloc`'s lowest-free).
-struct HidCounters {
+/// ascending counter equals `ida_alloc`'s lowest-free). Public
+/// because the baseline list is SHARED between the namespace scan
+/// and `acpi_bus_scan_fixed` — the caller threads one table through
+/// both passes.
+pub struct HidCounters {
     keys: [[u8; ID_BYTES]; MAX_DEVICES],
     lens: [usize; MAX_DEVICES],
     next: [u32; MAX_DEVICES],
     n: usize,
 }
 
+impl Default for HidCounters {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl HidCounters {
-    fn new() -> Self {
+    pub fn new() -> Self {
         HidCounters {
             keys: [[0; ID_BYTES]; MAX_DEVICES],
             lens: [0; MAX_DEVICES],
@@ -278,6 +334,11 @@ fn device_ids<'a>(ns: &Namespace<'a>, path: &str, rev: u8) -> AcpiResult<DevIds>
             },
             _ => return Err(AcpiErr::DevMethodEval),
         }
+        if name == "_HID" {
+            // acpi_set_pnp_ids :1479-1481: the _HID leg sets
+            // pnp.type.platform_id.
+            out.hid_valid = true;
+        }
     }
     Ok(out)
 }
@@ -348,14 +409,16 @@ where
 
 /// The scan pass: `acpi_bus_scan`'s namespace DFS over the Device
 /// objects, `_STA` gate, ids, and the BUS-ID assignment of
-/// `acpi_device_add`. Returns the enumerated count.
+/// `acpi_device_add`. Returns the enumerated count. The `counters`
+/// table is the shared `acpi_bus_id_list` (thread it onward to
+/// `add_fixed_device`).
 pub fn enumerate_devices<'n, 'a>(
     ns: &'n Namespace<'a>,
     rev: u8,
     regs: &mut dyn RegionOps,
+    counters: &mut HidCounters,
     out: &mut DeviceSet<'n>,
 ) -> AcpiResult<usize> {
-    let mut counters = HidCounters::new();
     out.n = 0;
     namespace_device_dfs(ns, |e| {
         let path = e.path_str();
@@ -372,15 +435,84 @@ pub fn enumerate_devices<'n, 'a>(
         }
         let i = out.n;
         let instance = counters.alloc(ids.hid())?;
-        let bid_len = write_bid(&mut out.devs[i].bid, ids.hid(), instance)?;
+        let dn_len = write_bid(&mut out.devs[i].dev_name, ids.hid(), instance)?;
         out.devs[i].path = path;
         out.devs[i].ids = ids;
         out.devs[i].sta = sta;
         out.devs[i].present = true;
         out.devs[i].enabled = sta & 0x1 != 0;
-        out.devs[i].bid_len = bid_len;
+        out.devs[i].dev_name_len = dn_len;
+        // acpi_device_get_busid default leg: ACPI_SINGLE_NAME — the
+        // final path segment (scan.c:1263-1265 + acpi_get_name).
+        let seg = match path.rfind('.') {
+            Some(k) => &path[k + 1..],
+            None => path,
+        };
+        let bl = seg.len().min(BID_BYTES);
+        out.devs[i].bus_id[..bl].copy_from_slice(&seg.as_bytes()[..bl]);
+        out.devs[i].bus_id_len = bl;
+        out.devs[i].device_type = BUS_TYPE_DEVICE;
         out.n += 1;
         Ok(())
     })?;
     Ok(out.n)
+}
+
+/// `acpi_bus_add_fixed_device_object()` (scan.c:2860-2866) for the
+/// two fixed-hardware buttons: `acpi_add_single_object` with
+/// `handle == NULL` — `acpi_init_device_object`'s
+/// `acpi_find_parent_acpi_dev(NULL) = acpi_root` leg, the
+/// `acpi_device_get_busid` "PWRF"/"SLPF" switch (:1252-1256), the
+/// `acpi_set_pnp_ids` forced HID (:1532-1536,
+/// `ACPI_BUTTON_HID_POWERF`/`_SLEEPF`, acpi_drivers.h:24-25) — and
+/// `acpi_set_device_status(device, ACPI_STA_DEFAULT)` (0xF:
+/// present|enabled|visible|functioning). The dev name comes from the
+/// SAME shared `acpi_bus_id_list` instance counters
+/// (`counters`). Appends to `out`; returns the new index. The
+/// wakeup-flag leg (`acpi_bus_get_wakeup_device_flags`) requires
+/// `_PRW` on a handle — fixed objects have none ⇒
+/// `wakeup.flags.valid == false` (the button driver's
+/// `device_may_wakeup` reads it through `devm_acpi_button_init_
+/// wakeup`'s GPE leg, which never runs here); the fixed-event
+/// registration lives in `crate::fixed_events`.
+pub fn add_fixed_device<'n>(
+    out: &mut DeviceSet<'n>,
+    counters: &mut HidCounters,
+    kind: FixedButton,
+) -> AcpiResult<usize> {
+    let (bus_id, hid, device_type) = match kind {
+        // acpi_drivers.h:24-25 (ACPI_BUTTON_HID_POWERF/_SLEEPF).
+        FixedButton::Power => (
+            b"PWRF".as_slice(),
+            b"LNXPWRBN".as_slice(),
+            BUS_TYPE_POWER_BUTTON,
+        ),
+        FixedButton::Sleep => (
+            b"SLPF".as_slice(),
+            b"LNXSLPBN".as_slice(),
+            BUS_TYPE_SLEEP_BUTTON,
+        ),
+    };
+    if out.n == MAX_DEVICES {
+        return Err(AcpiErr::DevIdsLimit);
+    }
+    let i = out.n;
+    let mut ids = DevIds::new();
+    ids.add(hid)?; // the single acpi_add_id leg
+                   // acpi_set_pnp_ids' device_type legs (the forced POWERF/SLEEPF
+                   // hid, :1526-1532): the object carries a valid hardware id.
+    ids.hid_valid = true;
+    let instance = counters.alloc(hid)?;
+    let dn_len = write_bid(&mut out.devs[i].dev_name, hid, instance)?;
+    out.devs[i].path = ""; // handle == NULL
+    out.devs[i].ids = ids;
+    out.devs[i].sta = 0xF; // ACPI_STA_DEFAULT
+    out.devs[i].present = true;
+    out.devs[i].enabled = true;
+    out.devs[i].dev_name_len = dn_len;
+    out.devs[i].bus_id[..bus_id.len()].copy_from_slice(bus_id);
+    out.devs[i].bus_id_len = bus_id.len();
+    out.devs[i].device_type = device_type;
+    out.n += 1;
+    Ok(i)
 }

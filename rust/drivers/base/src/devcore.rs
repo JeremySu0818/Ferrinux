@@ -91,6 +91,21 @@ impl DeviceModel {
         did
     }
 
+    /// ≙ `ACPI_COMPANION_SET(dev, adev)` (the set_primary_fwnode
+    /// leg, drivers/base/property.c) restricted to the companion's
+    /// first hardware id (see the `acpi_hid` note on `DeviceRec`).
+    /// Called BETWEEN device_initialize and device_add, mirroring
+    /// platform_device_register_full's `pdev->dev.fwnode =
+    /// pdevinfo->fwnode` (platform.c) before platform_device_add —
+    /// device_add's bus_probe_device autoprobe then sees the
+    /// companion in the bus match.
+    pub fn set_acpi_companion(&mut self, did: Did, hid: &[u8]) {
+        let n = hid.len().min(kobject::NAME_MAX);
+        let d = &mut self.devices[did as usize];
+        d.acpi_hid[..n].copy_from_slice(&hid[..n]);
+        d.acpi_hid_len = n as u8;
+    }
+
     /// ≙ `device_register()` (core.c:3858-3862).
     pub fn device_register(&mut self, tab: &mut KobjectTable, init: &DeviceInit) -> (Did, i32) {
         let did = self.device_initialize(tab, init);

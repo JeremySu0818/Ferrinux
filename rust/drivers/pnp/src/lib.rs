@@ -34,8 +34,8 @@
 //!    family's four candidates are all static non-removable without
 //!    `_SRS`/`_DIS`, so `capabilities = PNP_READ`
 //!    (include/linux/pnp.h:302-306).
-//! 7. `strscpy(dev->name, acpi_device_bid(device))` — the scan-time
-//!    BUS ID (`<hid>:<%02x>`).
+//! 7. `strscpy(dev->name, acpi_device_bid(device))` — the
+//!    `pnp.bus_id` (namespace SINGLE_NAME segment, e.g. `KBD_`).
 //! 8. `dev->active` ⇒ `pnpacpi_parse_allocated_resource` — the
 //!    `_CRS` walk (`rsparser.c` consumer, modeled by
 //!    `acpi_parse::resources::walk_pnp_crs` incl. the legacy-IRQ
@@ -88,7 +88,8 @@ pub const PNP_NAME_BYTES: usize = 16;
 /// `struct pnp_dev` (the fields this era reads/prints).
 #[derive(Clone, Copy)]
 pub struct PnpDev {
-    /// `dev->name` = `acpi_device_bid(device)` (core.c:253).
+    /// `dev->name` = `acpi_device_bid(device)` (core.c:253) — the
+    /// adev `pnp.bus_id` (namespace SINGLE_NAME segment).
     pub name: [u8; PNP_NAME_BYTES],
     pub name_len: usize,
     /// `dev->number` = the `num` at alloc (`"%02x:%02x"` low byte).
@@ -306,8 +307,12 @@ pub fn pnpacpi_add_devices(
         }
         // dynamic_status/removable: no fixture device carries
         // _OST/_RMV-driven flags at this point ⇒ no WRITE/REMOVABLE.
-        // (7) dev->name = acpi_device_bid.
-        let bid = d.bid_str();
+        // (7) dev->name = acpi_device_bid (core.c:251) — the
+        // pnp.bus_id ("KBD_"/"MOU_"/"LPT1"/"COM1" on this fixture
+        // family), NOT the "%s:%02x" dev name; pnp core names the
+        // struct device "%02x:%02x" from the protocol/number pair
+        // (core.c:147) so this human field is not console-observable.
+        let bid = d.bus_id_str();
         if bid.len() > PNP_NAME_BYTES - 1 {
             return Err(AcpiErr::DevIdsLimit); // strscpy truncation guard
         }

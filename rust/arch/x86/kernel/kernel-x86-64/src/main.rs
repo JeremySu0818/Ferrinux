@@ -87,7 +87,7 @@ use e820::{
 // the tbxfroot.c/tbutils.c table path, the psargs.c/psloop.c namespace
 // builder, the rsmisc/rsaddr resource walker and the tbfadt.c FADT
 // conversion; the golden L176-L195 window's functional producer).
-use acpi_parse::{aml, devices, exec, fadt, link, osc, resources, tables, AcpiResult};
+use acpi_parse::{aml, devices, exec, fadt, link, osc, pnpids, resources, tables, AcpiResult};
 
 // F.7a/F.7b substrate access traits (bring the trait methods into
 // scope for the F7aLapic/F7bIoApic/F7bPicPorts port adapters below).
@@ -13288,6 +13288,18 @@ static mut MB42F_PNP: Mb42fPnpState = Mb42fPnpState {
     bus: pnp::PnpBus::new(),
 };
 
+/// F.10b: the acpi_device scan set (namespace DFS + the fixed
+/// button objects) persisted for the later consumers. Upstream
+/// reaches the object through the platform device's `companion`
+/// pointer; the model's DeviceRec companion carries the primary
+/// hardware id and this table the rest of the object state
+/// (device_type, bus id, dev_name) — the level-6 button probe
+/// looks its object up by the platform device's name. Written
+/// once by mb42f_pnp_resource_window (after the scan passes and
+/// leg 2's walk), read read-only afterwards; single writer, POD
+/// (the same discipline as MB42F_PNP).
+static mut MB42F_SCANSET: devices::DeviceSet<'static> = devices::DeviceSet::new();
+
 /// The payload's `acpi_parse::resources::IrqOverridePolicy` — the
 /// x86-side inputs of acpi_dev_get_irqresource's override chain,
 /// from the LIVE MADT/io-apic/synthesized-mp_irqs state modeled
@@ -13788,7 +13800,40 @@ fn mb42f_pnp_resource_window(zp: usize) {
         bus: mroot.bus_start as u8,
     };
     let mut set = devices::DeviceSet::new();
-    if devices::enumerate_devices(ns, rev, &mut ops, &mut set).is_err() {
+    // F.10b: the acpi_bus_id_list instance counters are SHARED
+    // between the namespace DFS and acpi_bus_scan_fixed
+    // (devices::HidCounters) — one table threaded through both.
+    let mut counters = devices::HidCounters::new();
+    if devices::enumerate_devices(ns, rev, &mut ops, &mut counters, &mut set).is_err() {
+        panic_model_pnp_resource_window();
+    }
+
+    // ---- F.10b: acpi_bus_scan_fixed (scan.c:2869-2877, run AFTER
+    // the namespace DFS in acpi_scan_init; the reduced-hardware
+    // skip :2954 is the FADT gate above). The fixed-hardware
+    // button objects are created iff the FADT flag bit is CLEAR,
+    // power before sleep, appended to the same scan set
+    // (devices::add_fixed_device models the handle==NULL object
+    // legs: the PWRF/SLPF bus ids, the forced LNXPWRBN/LNXSLPBN
+    // hid, _STA 0xF, the shared instance counters). The golden
+    // family always carries the fixed power button (the L300-L301
+    // pair): a set ACPI_FADT_POWER_BUTTON bit (AML-only button,
+    // FADT flags bit 4) would omit the pair -> out of model.
+    if fadt.flags & fadt::FADT_POWER_BUTTON != 0 {
+        panic_model_pnp_resource_window();
+    }
+    if devices::add_fixed_device(&mut set, &mut counters, devices::FixedButton::Power).is_err() {
+        panic_model_pnp_resource_window();
+    }
+    // The fixture FADT flags carry ACPI_FADT_SLEEP_BUTTON SET (no
+    // sleep object, matching every golden); the CLEAR leg stays
+    // REAL here (the drivers/acpi/button host cells pin the sleep
+    // probe end-to-end): a sleep object would render its pair at
+    // the level-6 button slot, a golden divergence caught by the
+    // boot matrix, not papered over by a sentinel.
+    if fadt.flags & fadt::FADT_SLEEP_BUTTON == 0
+        && devices::add_fixed_device(&mut set, &mut counters, devices::FixedButton::Sleep).is_err()
+    {
         panic_model_pnp_resource_window();
     }
 
@@ -13858,6 +13903,183 @@ fn mb42f_pnp_resource_window(zp: usize) {
         nio,
     };
 
+    // ---- F.10b: input_init (drivers/input/input.c subsys_initcall)
+    // = class_register(&input_class). The level-4 initcall lands in
+    // this fs-era window (the documented placement deviation,
+    // docs/design/f10b-button-input.md sec.3.1); the class must
+    // exist before the level-6 button probe adds its input device
+    // (get_device_parent's class glue dir). Console-silent.
+    // SAFETY: single writer at these initcall levels (the statics'
+    // notes); the device-core was wired by driver_init (F.8b).
+    let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+    let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+    if input::input_init(model, tab) != 0 {
+        panic_model_pnp_resource_window();
+    }
+
+    // ---- F.10b: acpi_default_enumeration (scan.c:2315-2352) over
+    // every enumerated object in scan order, the fixed buttons
+    // included (acpi_bus_add_fixed_device_object :2860-2866 calls
+    // it directly). The dispatch, in baseline gate order:
+    // - device->handler (scan.c:2448/2396-2413: ANY hardware id
+    //   matching a boot-registered scan handler consumes the
+    //   object; NO platform device): the acpi_pnp table (leg 2's
+    //   predicate) plus the handlers registered by acpi_scan_init
+    //   before the DFS (acpi_pci_link PNP0C0F pci_link.c:38-47;
+    //   container ACPI0004/PNP0A05/PNP0A06 container.c:17-22;
+    //   processor ACPI0007/LNXCPU processor.h:17 +
+    //   acpi_processor.c:632-638; processor_container ACPI0010
+    //   processor.h:18; memory ACPI0012; generic DT PRP0001). The
+    //   pnp objects are created by leg 2; the link/container/
+    //   processor handler devices are console-silent here and
+    //   recorded unmodeled (docs/inventory/08) -> simply NOT on
+    //   the platform bus, which is what the baseline does.
+    // - !pnp.type.platform_id (acpi_set_pnp_ids sets it iff a
+    //   valid _HID exists, scan.c:1479-1481; the DevIds.hid_valid
+    //   leg): acpi_device_set_enumerated ONLY (:2463-2467).
+    // - _DEP (acpi_dev_ready_for_enumeration :2437 defers on
+    //   unmet deps; the deferred-probe era is unmodeled): the
+    //   fixture census carries no _DEP -> detection below.
+    // - the video/backlight leg (acpi_is_video_device's method
+    //   tests + :2341-2346's video bus device): the census is
+    //   video-method-free -> the _BIF/_BTF/_BCM/_BCL/_DOD probe
+    //   below is the detection.
+    // - the PNP0C01/PNP0C02 system-dev list (:2326-2340): NO
+    //   platform device; the resources are claimed by
+    //   acpi_reserve_motherboard_resources -- THIS window's leg 1.
+    // - forbidden_id_list (acpi_platform.c:29-36): ACPI0009/
+    //   ACPI000A/PNP0000/PNP0100/PNP0200 return -EINVAL (no
+    //   device); SMB0001 (ACPI_SMBUS_MS_HID) carries
+    //   ACPI_ALLOW_WO_RESOURCES: -EINVAL iff _CRS has resources.
+    // - the _CRS walk (acpi_create_platform_device :181-201 runs
+    //   ONLY for device_type == ACPI_BUS_TYPE_DEVICE -- the fixed
+    //   buttons (:2860 legs) get none and NEVER walk): the SAME
+    //   acpi_dev_get_irqresource override chain as leg 2's walk.
+    //   A derived override warning here would print a SECOND
+    //   "ACPI: IRQ ... override" line the goldens do not carry ->
+    //   sentinel; a walk ERROR is the faithful `count < 0` ->
+    //   ERR_PTR(-ENODATA) -> NO platform device leg. The resource
+    //   ATTACHMENT into the platform device (pdevinfo .res) is the
+    //   recorded F.10 resource-model obligation -- the platform
+    //   DEVICE itself is real (name/parent/companion/kobject).
+    // - the physical_node_count guard (:164-165): 0-invariant in
+    //   this window (no PCI/processor physical nodes attach to a
+    //   scan object before this point).
+    // - platform_device_register_full (:203-213): name =
+    //   dev_name(&adev->dev) (the "%s:%02x" scan name), id =
+    //   PLATFORM_DEVID_NONE, parent = acpi_bus_get_primary_device
+    //   (the namespace parents here -- scopes and the unphysical
+    //   bus object -- carry NO physical device -> NONE -> the
+    //   platform bus), fwnode = the companion (the primary
+    //   hardware id; the DeviceRec single-id leg).
+    const SCAN_HANDLER_IDS: [&[u8]; 9] = [
+        b"PNP0C0F",
+        b"ACPI0004",
+        b"PNP0A05",
+        b"PNP0A06",
+        b"ACPI0007",
+        b"LNXCPU",
+        b"ACPI0010",
+        b"ACPI0012",
+        b"PRP0001",
+    ];
+    const FORBIDDEN_IDS: [&[u8]; 5] =
+        [b"ACPI0009", b"ACPI000A", b"PNP0000", b"PNP0100", b"PNP0200"];
+    for d in set.iter() {
+        if (0..d.ids.n)
+            .any(|k| SCAN_HANDLER_IDS.contains(&d.ids.id(k)) || pnpids::acpi_pnp_match(d.ids.id(k)))
+        {
+            continue; // a scan handler consumed the object
+        }
+        if !d.ids.hid_valid {
+            continue; // pnp.type.platform_id == 0
+        }
+        if d.has_method(ns, "_DEP") {
+            panic_model_pnp_resource_window(); // the dep-deferral leg
+        }
+        if ["_BIF", "_BTF", "_BCM", "_BCL", "_DOD"]
+            .iter()
+            .any(|m| d.has_method(ns, m))
+        {
+            panic_model_pnp_resource_window(); // the video/backlight leg
+        }
+        if d.ids.id(0) == b"PNP0C01".as_slice() || d.ids.id(0) == b"PNP0C02".as_slice() {
+            continue; // the system-dev list -- leg 1 claims its resources
+        }
+        if (0..d.ids.n).any(|k| FORBIDDEN_IDS.contains(&d.ids.id(k))) {
+            continue; // forbidden_id_list -> -EINVAL
+        }
+        // _CRS (the fixed objects: handle == NULL, no namespace
+        // child -- and upstream skips the walk for them by
+        // device_type anyway).
+        match mb38f_child(ns, d.path, "_CRS") {
+            None => {}
+            Some(x) if x.kind == aml::Kind::Buf => match x.buf() {
+                Some(b) => match resources::walk_pnp_crs(b, &policy) {
+                    Err(_) => continue, // count < 0 -> -ENODATA -> no pdev
+                    Ok(list) => {
+                        if list.nwarn != 0 {
+                            panic_model_pnp_resource_window();
+                        }
+                    }
+                },
+                None => panic_model_pnp_resource_window(),
+            },
+            Some(_) => panic_model_pnp_resource_window(), // Method _CRS
+        }
+        if (0..d.ids.n).any(|k| d.ids.id(k) == b"SMB0001".as_slice())
+            && mb38f_child(ns, d.path, "_CRS").is_some()
+        {
+            continue; // SMB0001 with _CRS -> -EINVAL (ALLOW_WO_RESOURCES)
+        }
+        let (_did, err) = base::platform::platform_device_register(
+            model,
+            tab,
+            &base::platform::PlatformDeviceInit {
+                pname: d.dev_name_str(),
+                id: None,                  // PLATFORM_DEVID_NONE (the name is verbatim)
+                parent: base::model::NONE, // -> &platform_bus
+                companion: Some(d.ids.id(0)),
+            },
+        );
+        if err != 0 {
+            panic_model_pnp_resource_window();
+        }
+    }
+    // Endstate gate: the fixture family's default-enumeration set
+    // is PCI0 (PNP0A08), FWCF (QEMU0002), RTC_ (PNP0B00), HPET
+    // (PNP0103) and the fixed power button (LNXPWRBN:00) -- the
+    // pnp-table devices (KBD_/MOU_/LPT1/COM1) went to leg 2, the
+    // links/CPUS/PRES/GPE0/PHPR to their scan handlers, DRAC to
+    // the system-dev list and the six _ADR slots to nothing.
+    {
+        let want = [
+            b"PNP0A08:00".as_slice(),
+            b"QEMU0002:00".as_slice(),
+            b"PNP0B00:00".as_slice(),
+            b"PNP0103:00".as_slice(),
+            b"LNXPWRBN:00".as_slice(),
+        ];
+        for w in want {
+            if !model
+                .devices
+                .iter()
+                .any(|dv| dv.used && dv.pname_len as usize == w.len() && dv.pname[..w.len()] == *w)
+            {
+                panic_model_pnp_resource_window();
+            }
+        }
+        // The power button object's fixed identity (the probe
+        // inputs the level-6 trampoline reads back by name).
+        let btn = match set.iter().find(|a| a.dev_name_str() == b"LNXPWRBN:00") {
+            Some(a) => *a,
+            None => panic_model_pnp_resource_window(),
+        };
+        if btn.device_type != devices::BUS_TYPE_POWER_BUTTON || btn.bus_id_str() != b"PWRF" {
+            panic_model_pnp_resource_window();
+        }
+    }
+
     // ============ leg 1: acpi_reserve_motherboard_resources =========
     // The scan-DFS-ordered acpi_scan_system_dev_list: the enumerated
     // (⇒ _STA-present) objects with primary HID exactly
@@ -13902,7 +14124,7 @@ fn mb42f_pnp_resource_window(zp: usize) {
                         // hardware" skip (scan.c:2729-2741).
                         record(|co| {
                             co.bytes(b"acpi ");
-                            co.bytes(d.bid_str());
+                            co.bytes(d.dev_name_str());
                             co.bytes(b": Skipped [io  ");
                             pnum_dev(co, s, 4);
                             co.byte(b'-');
@@ -13923,7 +14145,7 @@ fn mb42f_pnp_resource_window(zp: usize) {
                     let conflict = busy.iter().take(nbusy).any(|(bs, be)| s <= *be && *bs <= e);
                     record(|co| {
                         co.bytes(b"acpi ");
-                        co.bytes(d.bid_str());
+                        co.bytes(d.dev_name_str());
                         co.bytes(if conflict {
                             b": Could not reserve [mem "
                         } else {
@@ -14000,6 +14222,13 @@ fn mb42f_pnp_resource_window(zp: usize) {
         let st = &mut *core::ptr::addr_of_mut!(MB42F_PNP);
         st.bus = bus;
         st.ready = true;
+    }
+    // SAFETY: single writer at this initcall level, read-only
+    // afterwards (the static's note). F.10b: the scan objects
+    // outlive the window for the level-6 button probe (upstream's
+    // acpi_device objects are global).
+    unsafe {
+        core::ptr::write(core::ptr::addr_of_mut!(MB42F_SCANSET), set);
     }
 
     // ============ leg 3: init_acpi_pm_clocksource ===================
@@ -15020,13 +15249,170 @@ fn mb45f_initramfs_keyring_workingset(
 
 // --- M-B.46-F: the level-6 device-initcall run (golden L289-L305) ----
 
+// --- F.10b: the acpi-button era state (drivers/input +
+// drivers/acpi/button) ------------------------------------------
+
+/// The button era's singleton state: the input core's file-scope
+/// list + `input_no` (`input.c`, the `input` crate), the button
+/// list (`static LIST_HEAD(buttons)`, button.c) and ACPICA's
+/// `acpi_gbl_fixed_event_handlers[]`. The `input_init` class
+/// registration ran in the mb42f window; the devices land here at
+/// the probe.
+///
+/// SAFETY: single-CPU initcall era; the only writers are
+/// input_init (window) and the probe trampoline below (driver
+/// attach); the endstate gates read afterwards. No allocation,
+/// POD statics.
+static mut F10B_INPUT: input::InputCore = input::InputCore::new();
+static mut F10B_BUTTONS: acpi_button::ButtonCore = acpi_button::ButtonCore::new();
+static mut F10B_FIXED_EVENTS: acpi_parse::fixed_events::FixedEventTable =
+    acpi_parse::fixed_events::FixedEventTable::NEW;
+
+/// ≙ `static struct platform_driver acpi_button_driver`
+/// (button.c:183-191): `.driver.name = "acpi-button"`
+/// (ACPI_BUTTON_CLASS/.name legs), `.driver.acpi_match_table =
+/// button_device_ids` (the six-row table; the `.driver_data`
+/// button types live in the crate table), `.probe =
+/// acpi_button_probe` — reached through the trampoline (the era
+/// statics are the payload's, the probe machinery the crate's,
+/// the vgaarb render pattern). `.remove`/`.driver.pm` legs:
+/// recorded absent (the module never unbinds in this window).
+static F10B_BUTTON_DRIVER: base::model::DriverType = base::model::DriverType {
+    name: acpi_button::DRIVER_NAME,
+    bus: &base::platform::PLATFORM_BUS_TYPE,
+    dd_probe: None,
+    dd_remove: None,
+    probe: Some(f10b_acpi_button_probe),
+    remove: None,
+    ids: &[],
+    acpi_ids: Some(&acpi_button::BUTTON_ACPI_IDS),
+    suppress_bind_attrs: false,
+};
+
+/// The `acpi_button_driver.probe` trampoline: the payload half of
+/// button.c:672-768. The model's platform device carries the
+/// companion hid (the platform_match input); `MB42F_SCANSET`
+/// supplies the acpi object's rest (device_type — the fixed-event
+/// routing; bus_id — the L301 render). The crate's
+/// `acpi_button_probe` then runs the REAL chain over the era
+/// statics + the device core. On success the probe's console
+/// events render AT THIS SLOT in upstream order
+/// (input_register_device's `input: ... as ...` pr_info before
+/// button.c:766's `%s [%s]`). Any probe failure — the lid
+/// machinery, a control-method (notify/GPE) button, the
+/// fixed-event install — is the out-of-model sentinel: this
+/// golden family's probe NEVER fails (button.c:749/:757 legs) and
+/// the upstream probe-failure dd.c print is not modeled.
+fn f10b_acpi_button_probe(
+    model: &mut base::model::DeviceModel,
+    tab: &mut kobject::KobjectTable,
+    did: base::model::Did,
+) -> i32 {
+    let d = match model.dev(did) {
+        Some(d) => *d,
+        None => panic_model_level6_device_run(),
+    };
+    let name = &d.pname[..d.pname_len as usize];
+    // SAFETY: read-only after the window wrote it (the static's
+    // note); the object copy detaches the borrow.
+    let scan = unsafe { &*core::ptr::addr_of!(MB42F_SCANSET) };
+    let a = match scan.iter().find(|x| x.dev_name_str() == name) {
+        Some(a) => *a,
+        None => panic_model_level6_device_run(),
+    };
+    if a.device_type != devices::BUS_TYPE_POWER_BUTTON
+        && a.device_type != devices::BUS_TYPE_SLEEP_BUTTON
+    {
+        // platform_match bound a non-button companion: shape
+        // error (the driver's table and this check read the same
+        // id list — unreachable on any real state).
+        panic_model_level6_device_run();
+    }
+    let hid = d.acpi_hid;
+    let hid_len = d.acpi_hid_len as usize;
+    let bus_id = a.bus_id;
+    let bus_len = a.bus_id_len;
+    // SAFETY: the three era statics, disjoint; the sole writer is
+    // this probe walk (the statics' notes).
+    let (input, buttons, fixed) = unsafe {
+        (
+            &mut *core::ptr::addr_of_mut!(F10B_INPUT),
+            &mut *core::ptr::addr_of_mut!(F10B_BUTTONS),
+            &mut *core::ptr::addr_of_mut!(F10B_FIXED_EVENTS),
+        )
+    };
+    let mut ctx = acpi_button::ButtonCtx {
+        core: buttons,
+        input,
+        fixed_events: fixed,
+    };
+    let adev = acpi_button::ButtonAdev {
+        device_type: a.device_type,
+        bus_id: &bus_id[..bus_len],
+        hid: &hid[..hid_len],
+    };
+    if acpi_button::acpi_button_probe(&mut ctx, model, tab, did, &adev).is_err() {
+        panic_model_level6_device_run();
+    }
+    // Render the input core's registration print (input.c:2440-
+    // 2443 `pr_info("%s as %s")` + the `input: ` pr_fmt): the L300
+    // class of line, with the kobject path the crate computed.
+    // SAFETY: re-borrow after the ctx legs dropped (single writer).
+    {
+        let input = unsafe { &*core::ptr::addr_of!(F10B_INPUT) };
+        for i in 0..input.nevts {
+            let input::InputEvent::Registered {
+                name,
+                name_len,
+                path,
+                path_len,
+            } = input.events[i];
+            record(move |co| {
+                co.bytes(b"input: ");
+                co.bytes(&name[..name_len]);
+                co.bytes(b" as ");
+                co.bytes(&path[..path_len]);
+            });
+        }
+    }
+    // SAFETY: single writer (the static's note).
+    unsafe { (*core::ptr::addr_of_mut!(F10B_INPUT)).drain_events() };
+    // button.c:766 `pr_info("%s [%s]", input->name,
+    // acpi_device_bid)` + the button.c:19 pr_fmt "ACPI: button: ":
+    // the L301 class of line.
+    {
+        let buttons = unsafe { &*core::ptr::addr_of!(F10B_BUTTONS) };
+        for i in 0..buttons.nevts {
+            let acpi_button::ButtonEvent::Probed {
+                input_name,
+                name_len,
+                bid,
+                bid_len,
+            } = buttons.events[i];
+            record(move |co| {
+                co.bytes(b"ACPI: button: ");
+                co.bytes(&input_name[..name_len]);
+                co.bytes(b" [");
+                co.bytes(&bid[..bid_len]);
+                co.byte(b']');
+            });
+        }
+    }
+    // SAFETY: single writer (the static's note).
+    unsafe { (*core::ptr::addr_of_mut!(F10B_BUTTONS)).drain_events() };
+    0
+}
+
 /// Boundary sentinel (B-46-1): any input outside the modeled run
-/// (an AML-handled power button flag or reduced-hardware FADT, the
-/// acpi= / noacpi / pnpacpi= / 8250.nr_uarts= / uart8250= cmdline
-/// switches, a namespace walk deviating from the pinned pnpacpi
-/// enumeration (missing/extra PNP0501, _STA/_CRS shapes beyond the
-/// modeled legs, >255 enumerated devices, a non-legacy COM gsi), a
-/// live COM probe that is not a 16550A, a missing FACP).
+/// (the acpi= / noacpi / pnpacpi= / 8250.nr_uarts= / uart8250=
+/// cmdline switches, a namespace walk deviating from the pinned
+/// pnpacpi enumeration (missing/extra PNP0501, _STA/_CRS shapes
+/// beyond the modeled legs, >255 enumerated devices, a non-legacy
+/// COM gsi), a live COM probe that is not a 16550A; and, since
+/// F.10b, a button probe failure, a non-button companion match or
+/// a missing fixed-button platform object (the FADT
+/// power-button/reduced-hardware/table-presence gates live in the
+/// mb42f window, where the baseline evaluates them).
 fn panic_model_level6_device_run() -> ! {
     record(|co| {
         co.bytes(b"FERRINUX-PANIC-MODEL: level-6 device run out of model");
@@ -15157,32 +15543,89 @@ fn mb46f_level6_device_run(zp: usize) {
         co.bytes(b"io scheduler kyber registered");
     });
 
-    // ---- lines 12-13: the synthesized fixed power button pair.
-    // The FADT flags gate the synthesis (scan.c:2872: created iff
-    // the ACPI_FADT_POWER_BUTTON bit is CLEAR).
-    let root = acpi_root();
-    let fadt_addr = acpi_find_table(&root, b"FACP");
-    if fadt_addr == 0 {
+    // ---- lines 12-13: the fixed power button pair, F.10b: the
+    // REAL acpi_button_init era (button.c:811-836 device_initcall:
+    // the acpi_disabled gate is the window's; here
+    // platform_driver_register). driver_register -> bus_add_driver
+    // -> driver_attach (autoprobe, the devices precede the driver)
+    // walks the platform bus: platform_match's acpi leg (the
+    // DeviceRec companion vs button_device_ids via
+    // acpi_driver_match_device) binds ONLY the fixed-button device
+    // the mb42f window's default enumeration created (the other
+    // platform devices' companions PNP0A08/QEMU0002/PNP0B00/
+    // PNP0103 match none of the table ids; i8042-era devices carry
+    // no companion). The probe (f10b_acpi_button_probe below) runs
+    // the REAL chain (drivers/acpi/button): the input core device
+    // (the L300 print + the
+    // /devices/platform/LNXPWRBN:00/input/input0 kobject), the
+    // ACPICA fixed-event install and the L301 pr_info -- rendered
+    // from the crates' event queues AT THIS SLOT by the probe. The
+    // FADT gates (table presence, reduced hardware, the
+    // power-button flag) are the window's (the fs-era scan, where
+    // the baseline evaluates them).
+    // SAFETY: single-CPU initcall era (the statics' notes).
+    let (btn_vid, btn_err) = {
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        base::drv::driver_register(model, tab, &F10B_BUTTON_DRIVER)
+    };
+    if btn_err != 0 || btn_vid == base::model::NONE {
         panic_model_level6_device_run();
     }
-    let fadt_flags = unsafe { rd32(fadt_addr + 116) }; // struct def flags u32
-    if fadt_flags & (1 << 4) != 0 {
-        // AML-handled power button: no synthesis -> the golden pair
-        // would be ABSENT (or moved to the AML device's probe).
-        panic_model_level6_device_run();
+    // Endstate gates (functional state, not the log): one bound
+    // button with the REAL input device and the ACPICA fixed-event
+    // slot -- the fixture family carries ONLY the fixed power
+    // button (FADT flags 0x84A5, bit5 SET: no sleep object).
+    {
+        // SAFETY: the probe above is the sole writer; read here.
+        let buttons = unsafe { &*core::ptr::addr_of!(F10B_BUTTONS) };
+        if buttons.n != 1 || !buttons.recs[0].used {
+            panic_model_level6_device_run();
+        }
+        let rec = buttons.recs[0];
+        if rec.btype != acpi_button::ACPI_BUTTON_TYPE_POWER
+            || rec.phys_str() != b"LNXPWRBN/button/input0"
+        {
+            panic_model_level6_device_run();
+        }
+        let input = unsafe { &*core::ptr::addr_of!(F10B_INPUT) };
+        let idev = &input.devs[rec.input_idx];
+        if !idev.used
+            || !idev.registered
+            || idev.number != 0
+            || idev.name_str() != b"Power Button"
+            || !idev.ev_has(input::EV_SYN)
+            || !idev.ev_has(input::EV_KEY)
+            || !idev.has_key(input::KEY_POWER)
+            || !idev.has_key(input::KEY_WAKEUP)
+            || idev.has_key(input::KEY_SLEEP)
+            || idev.bustype != input::BUS_HOST
+            || idev.product != acpi_button::ACPI_BUTTON_TYPE_POWER as u16
+        {
+            panic_model_level6_device_run();
+        }
+        let fev = unsafe { &*core::ptr::addr_of!(F10B_FIXED_EVENTS) };
+        if !fev.slots[acpi_parse::fixed_events::ACPI_EVENT_POWER_BUTTON as usize].installed
+            || !fev.slots[acpi_parse::fixed_events::ACPI_EVENT_POWER_BUTTON as usize].enabled
+            || fev.slots[acpi_parse::fixed_events::ACPI_EVENT_POWER_BUTTON as usize].handler_id
+                != acpi_button::BUTTON_HANDLER_ID
+            || fev.slots[acpi_parse::fixed_events::ACPI_EVENT_SLEEP_BUTTON as usize].installed
+        {
+            panic_model_level6_device_run();
+        }
+        // The button binds the window's platform device (the
+        // companion leg that drove the match).
+        let model = unsafe { &*core::ptr::addr_of!(F8B_MODEL) };
+        let dv = match model.dev(rec.pdev) {
+            Some(dv) => *dv,
+            None => panic_model_level6_device_run(),
+        };
+        if &dv.pname[..dv.pname_len as usize] != b"LNXPWRBN:00"
+            || &dv.acpi_hid[..dv.acpi_hid_len as usize] != b"LNXPWRBN"
+        {
+            panic_model_level6_device_run();
+        }
     }
-    if fadt_flags & (1 << 10) != 0 {
-        // HW-reduced: acpi_bus_scan_fixed never runs (scan.c:2954).
-        panic_model_level6_device_run();
-    }
-    // input0 = the first input device on this platform (no earlier
-    // input producers in the pinned level-6 table order).
-    record(|co| {
-        co.bytes(b"input: Power Button as /devices/platform/LNXPWRBN:00/input/input0");
-    });
-    record(|co| {
-        co.bytes(b"ACPI: button: Power Button [PWRF]");
-    });
 
     // ---- lines 14-15: the serial8250 run. Banner first
     // (8250_platform.c:306; nr_uarts = RUNTIME_UARTS 4,

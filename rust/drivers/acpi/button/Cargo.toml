@@ -1,0 +1,17 @@
+[package]
+name = "acpi-button"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux ACPI button driver (counterpart of drivers/acpi/button.c subsets, pinned v7.3.9; F.10b — acpi_button_probe for the fixed power/sleep buttons; the lid machinery, notify/GPE control-method legs and the input event plumbing are tracked obligations)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+acpi-parse = { path = "../acpi-parse" }
+base = { package = "drivers-base", path = "../../base" }
+input = { path = "../../input" }
+kobject = { path = "../../../lib/kobject" }

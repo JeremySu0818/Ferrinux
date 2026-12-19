@@ -38,6 +38,7 @@ pub mod aml;
 pub mod devices;
 pub mod exec;
 pub mod fadt;
+pub mod fixed_events;
 pub mod link;
 pub mod osc;
 pub mod pnpids;

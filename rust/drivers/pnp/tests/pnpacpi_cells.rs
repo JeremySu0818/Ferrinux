@@ -116,7 +116,9 @@ fn f10a_pnpacpi_add_chain() {
         let ns = live_ns(mib);
         let mut regs = LiveRegs::boot();
         let mut set = devices::DeviceSet::new();
-        let n = devices::enumerate_devices(&ns, 1, &mut regs, &mut set).expect("enumerate");
+        let mut counters = devices::HidCounters::new();
+        let n = devices::enumerate_devices(&ns, 1, &mut regs, &mut counters, &mut set)
+            .expect("enumerate");
         assert_eq!(n, 35, "{mib}: present-device count (census)");
 
         let mut bus = PnpBus::new();
@@ -136,7 +138,7 @@ fn f10a_pnpacpi_add_chain() {
         type ExpectRow<'a> = (&'a str, &'a str, &'a [ResRow]);
         let expect: [ExpectRow; 4] = [
             (
-                "PNP0303:00",
+                "KBD_",
                 "PNP0303",
                 &[
                     (PnpResKind::Io, 0x60, 0),
@@ -144,21 +146,25 @@ fn f10a_pnpacpi_add_chain() {
                     (PnpResKind::Irq, 1, 1),
                 ],
             ),
-            ("PNP0F13:00", "PNP0F13", &[(PnpResKind::Irq, 12, 12)]),
+            ("MOU_", "PNP0F13", &[(PnpResKind::Irq, 12, 12)]),
             (
-                "PNP0400:00",
+                "LPT1",
                 "PNP0400",
                 &[(PnpResKind::Io, 0x378, 0), (PnpResKind::Irq, 7, 7)],
             ),
             (
-                "PNP0501:00",
+                "COM1",
                 "PNP0501",
                 &[(PnpResKind::Io, 0x3f8, 0), (PnpResKind::Irq, 4, 4)],
             ),
         ];
         for (i, (name, id, res)) in expect.into_iter().enumerate() {
             let d = &bus.devs[i];
-            assert_eq!(d.name_str(), name.as_bytes(), "{mib}: dev {i} name (bid)");
+            assert_eq!(
+                d.name_str(),
+                name.as_bytes(),
+                "{mib}: dev {i} name (bus_id)",
+            );
             assert_eq!(d.number, i, "{mib}: dev {i} number");
             let mut buf = [0u8; 5];
             d.bus_id(&mut buf);

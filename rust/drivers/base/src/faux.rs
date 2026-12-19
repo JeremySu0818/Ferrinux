@@ -34,6 +34,7 @@ pub static FAUX_DRIVER: DriverType = DriverType {
     probe: None,
     remove: None,
     ids: &[],
+    acpi_ids: None,
     suppress_bind_attrs: true,
 };
 

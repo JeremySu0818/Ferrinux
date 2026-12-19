@@ -536,10 +536,46 @@
 > + ≈620 lines of mb42f helpers DELETED). 7 host cells (35-row
 > census, found-4 + IRQ-4 warn, VEND=0 negative leg). Matrix
 > **f10a 20/20** image 5a212600…; evidence
-> docs/evidence/f10a-pnpacpi-20261219/. NEXT: **F.10b —
-> button/input pair (#20 golden L300-L301) + deeper ACPI lifecycle
-> (events, tables), pnp driver match with the F.11 serial re-earn**
-> per inventory 08.** The
+> docs/evidence/f10a-pnpacpi-20261219/. **F.10b — fixed power-button
+> pair (golden #20, L300-L301) — LANDED 2026-12-19** (this commit;
+> design docs/design/f10b-button-input.md): the mb46f button
+> SYNTHESIS block is DELETED — golden L300/L301 are now re-earned
+> from the real chain: acpi_bus_scan_fixed objects (acpi-parse
+> devices::add_fixed_device + shared HidCounters, PWRF/SLPF), input
+> core (NEW rust/drivers/input: class_register/input_no/
+> input_register_device over the base device core + the :2440
+> event), NEW rust/drivers/acpi/button (acpi_button_probe
+> button.c:672-768: match table via base-crate DriverType.acpi_ids +
+> platform_match :1450 acpi-driver leg + DeviceRec.acpi_hid
+> companion; fixed-event install into ACPICA's
+> fixed_events::FixedEventTable; LID/control-method legs = explicit
+> out-of-model errors), and the REAL acpi_default_enumeration loop
+> in the mb42f window (scan-handler/pnp/system-dev/forbidden/_DEP/
+> backlight gates, walk_pnp_crs decode gate with second-override
+> sentinel, 5 real platform devices PNP0A08/QEMU0002/PNP0B00/
+> PNP0103/LNXPWRBN with companion; MB42F_SCANSET persists). FADT
+> `flags` OFFSET CORRECTION landed with it: 0x70/112 (not 116 — the
+> M-B.46-F "0x801" was the reset_register head), live 0x84A5 =
+> POWER bit4 CLEAR / SLEEP bit5 SET, QEMU-q35-validated; PROGRESS
+> :4234 historical record corrected in place. 4 button cells + 3
+> acpi-parse cells + base platform-match cell. Matrix **f10b
+> 20/20** image d15bb69d…; evidence
+> docs/evidence/f10b-button-input-20261219/ (incl. reg/flag capture
+> family note). NEXT: **F.10 remainder per inventory 08 — SCI/PM1
+> event RUNTIME (acpi_ev_* dispatch, GPEs, the PM1 enable-register
+> write), tables lifecycle, processor, acpi glue (acpi_bus_type/
+> LNXSYSTM:00), pdevinfo resource attachment — and F.11 (tty+8250
+> re-earn: the pnp *driver* match + the input serio keyboard/mouse
+> pair L342/L348)** per inventory 08. HYGIENE DEBT (recorded, not a
+> gate): workspace-wide `cargo fmt --check` under rustfmt 1.10.0 is
+> dirty on ~30 UNTOUCHED crates (pre-existing at HEAD: e820,
+> bootparam, hpet, tsc, printk, rcu, clocksource, tick, slub,
+> vmalloc, xarray, rbtree, llist, memblock, page_alloc, percpu,
+> decompress…; formatted in earlier eras under older rustfmt
+> rules).
+> Per-crate fmt gates on touched code REMAIN mandatory; a bulk
+> normalization is a separate verified hygiene unit, never mixed
+> into functional commits.** The
 > historical M-B golden-window log below is the
 > compatibility surface built so far, not a completion measure (see
 > docs/inventory/07 + 08 for honest functional classification).
@@ -4231,7 +4267,12 @@
      drm_connector acpi bus (drm_sysfs.c:87 -> glue.c:40). PARTIAL
      (7 lines): the POWER-BUTTON pair - synthesis decision +
      naming FUNCTIONAL (acpi_bus_scan_fixed iff FADT flags bit4
-     CLEAR, live 0x801 + DSDT proven button-free by raw-table byte
+     CLEAR, live 0x801 [F.10b CORRECTION: live flags are 0x84A5 -
+     the 0x801 reading was struct offset 116 = the reset_register
+     head; ACPI_FADT.flags is @0x70/112 (actbl.h), fixture-
+     validated vs QEMU q35 in docs/design/f10b-button-input.md
+     sec.1; bit4 still CLEAR, bit5 (SLEEP_BUTTON) still SET - the
+     historical conclusions stand] + DSDT proven button-free by raw-table byte
      scan; bus_id "PWRF" scan.c:1252, hid "LNXPWRBN" :1532 ->
      LNXPWRBN:00 -> input0 print input.c:2440 + button.c:766; the
      synthesized SLEEP button prints NOTHING - golden fact); the

@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "acpi-button"
+version = "0.0.0"
+dependencies = [
+ "acpi-parse",
+ "drivers-base",
+ "input",
+ "kobject",
+]
+
+[[package]]
 name = "acpi-parse"
 version = "0.0.0"
 
@@ -71,6 +81,14 @@ name = "init"
 version = "0.0.0"
 
 [[package]]
+name = "input"
+version = "0.0.0"
+dependencies = [
+ "drivers-base",
+ "kobject",
+]
+
+[[package]]
 name = "irq-core"
 version = "0.0.0"
 
@@ -85,6 +103,7 @@ dependencies = [
 name = "kernel-x86-64"
 version = "0.0.0"
 dependencies = [
+ "acpi-button",
  "acpi-parse",
  "apic",
  "bootparam",
@@ -96,6 +115,7 @@ dependencies = [
  "i8259",
  "idt",
  "init",
+ "input",
  "irq-core",
  "irq-matrix",
  "kobject",

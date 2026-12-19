@@ -57,10 +57,32 @@ fn platform_match(model: &DeviceModel, did: Did, vid: Vid) -> i32 {
     // :1447 of_driver_match_device — CONFIG_OF is NOT set in the
     // pinned defconfig (defconfig:1682): compiled-out inline 0
     // (honest absence).
-    // :1450 acpi_driver_match_device: requires dev->fwnode
-    // (drivers/acpi/bus.c:1385-1396 `if (!fwnode || is_of_node ...)
-    // return 0`) — no device carries an ACPI fwnode in this model
-    // until the ACPI era (F.10), so this leg evaluates to 0.
+    // :1450 acpi_driver_match_device (acpi/bus.c:1106-1117):
+    // acpi_ids = drv->acpi_match_table; None ⇒ the OF leg
+    // (acpi_of_match_device(companion, of_ids=NULL, NULL) — no
+    // matches list ⇒ false) ⇒ 0. With a table:
+    // __acpi_match_device(acpi_companion_match(dev), ids, ...)
+    // (bus.c:998-1036): !device || !status.present ⇒ false (the
+    // DeviceRec companion field is the device; present is
+    // invariant-true per the DeviceRec::acpi_hid note), then for
+    // each device hardware id the exact strcmp against every
+    // id->id (:1017; the id->cls leg has no cls entries in this
+    // era, and the PRP0001/DT leg never occurs on these fixtures —
+    // recorded absent). The DeviceRec companion carries the single
+    // (first) hardware id — the single-id restriction per the
+    // DeviceRec note.
+    if let Some(ids) = v.ty.and_then(|t| t.acpi_ids) {
+        if d.acpi_hid_len > 0 {
+            let hid = &d.acpi_hid[..d.acpi_hid_len as usize];
+            for id in ids {
+                if !id.is_empty() && name_eq(id, hid) {
+                    return 1; // out_acpi_match (bus.c:1032-1035)
+                }
+            }
+        }
+        // No match: fall through to the id table / name legs
+        // (platform.c:1450 returns 0, the walk CONTINUES).
+    }
     // :1453-1454 the id table.
     let pname = &d.pname[..d.pname_len as usize];
     if let Some(ty) = v.ty {
@@ -157,6 +179,11 @@ pub struct PlatformDeviceInit<'a> {
     /// ≙ `dev->parent`; NONE takes `&platform_bus` (platform.c:
     /// 780-781).
     pub parent: Did,
+    /// ≙ `pdevinfo.fwnode` (platform_device_register_full,
+    /// platform.c) — the ACPI companion's first hardware id (fed by
+    /// acpi_create_platform_device's `acpi_fwnode_handle(adev)`);
+    /// set on the device BETWEEN initialize and add.
+    pub companion: Option<&'a [u8]>,
 }
 
 /// ≙ `platform_device_add()` (platform.c:775-830) MINUS the
@@ -222,7 +249,17 @@ pub fn platform_device_register(
         offline: false,
         offline_disabled: false,
     };
-    let (did, err) = model.device_register(tab, &dev_init);
+    // platform_device_register_full's `pdev->dev.fwnode =
+    // pdevinfo->fwnode` happens BEFORE platform_device_add, so
+    // device_add's autoprobe already matches on the companion.
+    let did = model.device_initialize(tab, &dev_init);
+    if did == NONE {
+        return (NONE, ENOMEM);
+    }
+    if let Some(h) = init.companion {
+        model.set_acpi_companion(did, h);
+    }
+    let err = model.device_add(tab, did);
     if err != 0 {
         model.put_device(tab, did); // platform_device_put's put_device
     }

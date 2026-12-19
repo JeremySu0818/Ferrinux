@@ -139,12 +139,24 @@ fn f10a_enumeration_census_all_sizes() {
         let ns = live_ns(mib);
         let mut regs = LiveRegs::boot();
         let mut set = devices::DeviceSet::new();
-        let n = devices::enumerate_devices(&ns, 1, &mut regs, &mut set).expect("enumerate");
+        let mut counters = devices::HidCounters::new();
+        let n = devices::enumerate_devices(&ns, 1, &mut regs, &mut counters, &mut set)
+            .expect("enumerate");
         assert_eq!(n, 35, "{mib}: enumerated count");
         for (i, d) in set.iter().enumerate() {
             let (path, bid, sta, ids) = CENSUS[i];
             assert_eq!(d.path, path, "{mib}: entry {i} path");
-            assert_eq!(d.bid_str(), bid.as_bytes(), "{mib}: {path} bid");
+            assert_eq!(d.dev_name_str(), bid.as_bytes(), "{mib}: {path} dev name",);
+            assert_eq!(
+                d.bus_id_str(),
+                path.rsplit('.').next().unwrap().as_bytes(),
+                "{mib}: {path} bus id (SINGLE_NAME)",
+            );
+            assert_eq!(
+                d.device_type,
+                devices::BUS_TYPE_DEVICE,
+                "{mib}: {path} type"
+            );
             assert_eq!(d.sta, sta, "{mib}: {path} scan-time _STA");
             assert!(d.present, "{mib}: {path} present");
             assert_eq!(d.enabled, sta & 1 != 0, "{mib}: {path} enabled");
@@ -167,7 +179,8 @@ fn f10a_sta_method_evaluation() {
     let ns = live_ns(256);
     let mut regs = LiveRegs::boot();
     let mut set = devices::DeviceSet::new();
-    devices::enumerate_devices(&ns, 1, &mut regs, &mut set).expect("enumerate");
+    let mut counters = devices::HidCounters::new();
+    devices::enumerate_devices(&ns, 1, &mut regs, &mut counters, &mut set).expect("enumerate");
     let lnka = set.iter().find(|d| d.path == "_SB_.LNKA").expect("LNKA");
     assert_eq!(lnka.sta, 0xb, "IQST over live PIRQRC bytes");
     let hpet = set.iter().find(|d| d.path == "_SB_.HPET").expect("HPET");
@@ -178,7 +191,9 @@ fn f10a_sta_method_evaluation() {
     let mut dead = LiveRegs::boot();
     dead.hpet_id_lo = 0;
     let mut set2 = devices::DeviceSet::new();
-    let n = devices::enumerate_devices(&ns, 1, &mut dead, &mut set2).expect("enumerate");
+    let mut counters2 = devices::HidCounters::new();
+    let n = devices::enumerate_devices(&ns, 1, &mut dead, &mut counters2, &mut set2)
+        .expect("enumerate");
     assert_eq!(n, 34, "HPET !_STA with VEND=0");
     assert!(set2.iter().all(|d| d.path != "_SB_.HPET"), "no HPET entry");
 }
@@ -210,4 +225,116 @@ fn f10a_no_duplicate_device_visits() {
     })
     .unwrap();
     assert_eq!(seen.len(), 35);
+}
+
+/// F.10b: the fixed-hardware button objects — the scan.c:2869-2877
+/// gates, the shared `acpi_bus_id_list` instance counters and the
+/// `get_busid`/`acpi_set_pnp_ids` switch literals. Also the live
+/// FADT decode of §1 of docs/design/f10b-button-input.md (flags
+/// 0x84A5: power bit CLEAR, sleep bit SET ⇒ exactly one fixed
+/// object on this VM family).
+#[test]
+fn f10b_fixed_button_scan() {
+    for mib in [256u32, 512, 2048, 4096] {
+        let ns = live_ns(mib);
+        let mut regs = LiveRegs::boot();
+        let mut set = devices::DeviceSet::new();
+        let mut counters = devices::HidCounters::new();
+        let n = devices::enumerate_devices(&ns, 1, &mut regs, &mut counters, &mut set)
+            .expect("enumerate");
+        assert_eq!(n, 35);
+
+        // Live FADT flags for this VM family (fixture-identical).
+        let fadt_bytes = std::fs::read(format!("{}fadt-2048.bin", FIX)).expect("fadt fixture");
+        let fadt = acpi_parse::fadt::Fadt::parse(&fadt_bytes).expect("fadt parse");
+        assert_eq!(fadt.flags, 0x84A5);
+        let create_power = fadt.flags & acpi_parse::fadt::FADT_POWER_BUTTON == 0;
+        let create_sleep = fadt.flags & acpi_parse::fadt::FADT_SLEEP_BUTTON == 0;
+        assert!(create_power, "bit4 CLEAR: fixed power object created");
+        assert!(!create_sleep, "bit5 SET: NO fixed sleep object");
+
+        // acpi_bus_scan_fixed over the live gates.
+        if create_power {
+            let i = devices::add_fixed_device(&mut set, &mut counters, devices::FixedButton::Power)
+                .expect("fixed power");
+            assert_eq!(i, 35);
+        }
+        if create_sleep {
+            devices::add_fixed_device(&mut set, &mut counters, devices::FixedButton::Sleep)
+                .expect("fixed sleep");
+        }
+        assert_eq!(set.n, 36, "one fixed object on this family");
+        let b = &set.devs[35];
+        assert_eq!(b.path, "", "handle == NULL");
+        assert_eq!(b.dev_name_str(), b"LNXPWRBN:00", "dev name via shared ida");
+        assert_eq!(b.bus_id_str(), b"PWRF", "pnp.bus_id switch leg");
+        assert_eq!(b.ids.n, 1, "single forced acpi_add_id");
+        assert_eq!(b.ids.hid(), b"LNXPWRBN", "ACPI_BUTTON_HID_POWERF");
+        assert_eq!(b.device_type, devices::BUS_TYPE_POWER_BUTTON);
+        assert!(b.present && b.enabled, "ACPI_STA_DEFAULT");
+        assert_eq!(b.sta, 0xF);
+    }
+}
+
+/// The shared-counter threading: a SECOND instance of a hid already
+/// in the namespace list continues the count (baseline
+/// `acpi_bus_id_list` + `ida_alloc` lowest-free).
+#[test]
+fn f10b_fixed_instance_shares_id_list() {
+    let ns = live_ns(256);
+    let mut regs = LiveRegs::boot();
+    let mut set = devices::DeviceSet::new();
+    let mut counters = devices::HidCounters::new();
+    devices::enumerate_devices(&ns, 1, &mut regs, &mut counters, &mut set).unwrap();
+    // PNP0C01 instances 0..=N already exist (DRAC is PNP0C01:00;
+    // the fixture has more PNP0C01 system devices) — a hypothetical
+    // fixed button reusing an existing hid would append: use the
+    // never-present SLEEP hid for the base case, then a second
+    // POWER to show increment.
+    devices::add_fixed_device(&mut set, &mut counters, devices::FixedButton::Power).unwrap();
+    let i =
+        devices::add_fixed_device(&mut set, &mut counters, devices::FixedButton::Sleep).unwrap();
+    assert_eq!(set.devs[i].dev_name_str(), b"LNXSLPBN:00");
+    assert_eq!(set.devs[i].bus_id_str(), b"SLPF");
+    assert_eq!(set.devs[i].device_type, devices::BUS_TYPE_SLEEP_BUTTON);
+    let i =
+        devices::add_fixed_device(&mut set, &mut counters, devices::FixedButton::Power).unwrap();
+    assert_eq!(
+        set.devs[i].dev_name_str(),
+        b"LNXPWRBN:01",
+        "second instance"
+    );
+    assert_eq!(set.devs[i].bus_id_str(), b"PWRF");
+}
+
+/// The ACPICA fixed-event table: slot bookkeeping + the error legs
+/// (evxface.c bounds/duplicate checks — the button probe's ENODEV
+/// shapes).
+#[test]
+fn f10b_fixed_event_table() {
+    use acpi_parse::fixed_events::{
+        FixedEventError, FixedEventTable, ACPI_EVENT_POWER_BUTTON, ACPI_EVENT_SLEEP_BUTTON,
+        ACPI_NUM_FIXED_EVENTS,
+    };
+    let mut t = FixedEventTable::NEW;
+    for s in t.slots.iter() {
+        assert!(!s.installed && !s.enabled);
+    }
+    t.install(ACPI_EVENT_POWER_BUTTON, 1).unwrap();
+    t.install(ACPI_EVENT_SLEEP_BUTTON, 1).unwrap();
+    assert!(t.slots[0].installed && t.slots[0].enabled && t.slots[0].handler_id == 1);
+    assert_eq!(
+        t.install(ACPI_EVENT_POWER_BUTTON, 1),
+        Err(FixedEventError::AlreadyExists)
+    );
+    assert_eq!(
+        t.install(ACPI_NUM_FIXED_EVENTS as u32, 1),
+        Err(FixedEventError::BadParameter)
+    );
+    t.remove(ACPI_EVENT_POWER_BUTTON).unwrap();
+    assert!(!t.slots[0].installed);
+    assert_eq!(
+        t.remove(ACPI_EVENT_POWER_BUTTON),
+        Err(FixedEventError::NotInstalled)
+    );
 }

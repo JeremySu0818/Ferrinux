@@ -113,8 +113,8 @@ fn pci_host_bridge_ids() {
     let ns = parse_size(2048);
     // EISA IDs per QEMU q35 DSDT (aml_build.c pci_host_bridge):
     // _HID 0x080AD041, _CID 0x030AD041.
-    assert_eq!(ns.find("_SB_.PCI0._HID").unwrap().int(), Some(0x080AD_041));
-    assert_eq!(ns.find("_SB_.PCI0._CID").unwrap().int(), Some(0x030AD_041));
+    assert_eq!(ns.find("_SB_.PCI0._HID").unwrap().int(), Some(0x080A_D041));
+    assert_eq!(ns.find("_SB_.PCI0._CID").unwrap().int(), Some(0x030A_D041));
     // Device objects in the extra Scope(\_SB_.PCI0):
     assert_eq!(ns.find("_SB_.PCI0.GPE0").unwrap().kind, Kind::Device);
     assert_eq!(ns.find("_SB_.PCI0.PHPR").unwrap().kind, Kind::Device);
@@ -163,7 +163,7 @@ fn expected_crs(mib: u32) -> Vec<(ResType, u64, u64)> {
         (ResType::Io, 0xd00, 0xffff),
         (ResType::Memory, 0xa_0000, 0xb_ffff),
         (ResType::Memory, mem32_start, 0xaf_ff_ff_ff),
-        (ResType::Memory, 0xc000_0000, 0xfebf_ff_ff),
+        (ResType::Memory, 0xc000_0000, 0xfebf_ffff),
         (ResType::Memory, q_start, q_end),
     ]
 }
@@ -298,9 +298,7 @@ fn fadt_offset_pins_synthetic() {
         (0xdc, true),
     ] {
         let s = off + if is_gas { 4 } else { 0 };
-        for k in s..s + 8 {
-            t[k] = 0;
-        }
+        t[s..s + 8].fill(0);
     }
     t[0xdc + 1] = 0; // clear GAS bit_width too
     let f = Fadt::parse(&t).unwrap();

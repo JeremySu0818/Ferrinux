@@ -1,0 +1,15 @@
+[package]
+name = "input"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux input core essentials (counterpart of drivers/input/input.c subsets, pinned v7.3.9; F.10b — the class input, input_allocate/input_register, the input%lu numbering, the register path print; handler/evdev/event layers are tracked obligations)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+kobject = { path = "../../lib/kobject" }
+base = { package = "drivers-base", path = "../base" }

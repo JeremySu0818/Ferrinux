@@ -72,6 +72,26 @@ fn make_drv(
         probe: Some(probe_ok),
         remove: None,
         ids,
+        acpi_ids: None,
+        suppress_bind_attrs: false,
+    }))
+}
+
+fn make_drv_acpi(
+    name: &'static [u8],
+    bus: &'static BusType,
+    ids: &'static [&'static [u8]],
+    acpi_ids: &'static [&'static [u8]],
+) -> &'static DriverType {
+    Box::leak(Box::new(DriverType {
+        name,
+        bus,
+        dd_probe: None,
+        dd_remove: None,
+        probe: Some(probe_ok),
+        remove: None,
+        ids,
+        acpi_ids: Some(acpi_ids),
         suppress_bind_attrs: false,
     }))
 }
@@ -298,6 +318,7 @@ fn f8b_platform_bus_init_and_devices() {
         pname: b"testled",
         id: None,
         parent: NONE, // defaults to platform_bus
+        companion: None,
     };
     let (did, err) = platform_device_register(&mut w.model, &mut w.tab, &pinit);
     assert_eq!(err, 0);
@@ -330,6 +351,7 @@ fn f8b_platform_match_and_bind() {
         pname: b"testled",
         id: Some(3),
         parent: NONE,
+        companion: None,
     };
     let (did, err) = platform_device_register(&mut w.model, &mut w.tab, &pinit);
     assert_eq!(err, 0);
@@ -388,6 +410,74 @@ fn f8b_platform_match_and_bind() {
     assert_eq!(w.model.print_count, 1); // only the dup pr_err
 }
 
+/// F.10b: the platform_match ACPI-companion leg
+/// (platform.c:1450 acpi_driver_match_device + bus.c:1106-1117/
+/// 998-1036 __acpi_match_device exact-strcmp semantics).
+#[test]
+fn f10b_platform_match_acpi_companion_leg() {
+    let mut w = World::new();
+    assert_eq!(platform_bus_init(&mut w.model, &mut w.tab), 0);
+    reset_counters();
+
+    // A platform device carrying the fixed-button companion
+    // (acpi_create_platform_device's pdevinfo.fwnode leg).
+    let pinit = PlatformDeviceInit {
+        pname: b"LNXPWRBN:00",
+        id: None,
+        parent: NONE,
+        companion: Some(b"LNXPWRBN"),
+    };
+    let (did, err) = platform_device_register(&mut w.model, &mut w.tab, &pinit);
+    assert_eq!(err, 0);
+    assert_eq!(w.tab.name(w.model.dev_kobj(did)), b"LNXPWRBN:00");
+    let d = w.model.dev(did).unwrap();
+    assert_eq!(d.acpi_hid_len, 8);
+    assert_eq!(&d.acpi_hid[..8], b"LNXPWRBN");
+    assert_eq!(probes(), 0);
+
+    // Driver whose acpi_match_table lists the hid (not first) ->
+    // match through the walk (bus.c:1015-1018).
+    let hit = make_drv_acpi(
+        b"acpi-button",
+        &PLATFORM_BUS_TYPE,
+        &[],
+        &[b"PNP0C0D", b"PNP0C0E", b"LNXSLPBN", b"PNP0C0C", b"LNXPWRBN"],
+    );
+    let (vid, err) = driver_register(&mut w.model, &mut w.tab, hit);
+    assert_eq!(err, 0);
+    assert_eq!(probes(), 1);
+    assert_eq!(w.model.dev(did).unwrap().driver, vid);
+
+    // Companion mismatch -> no bind (acpi leg 0, empty id table,
+    // name differs from the pdev name).
+    driver_unregister(&mut w.model, &mut w.tab, vid);
+    assert_eq!(w.model.dev(did).unwrap().driver, NONE);
+    let miss = make_drv_acpi(b"otherbtn", &PLATFORM_BUS_TYPE, &[], &[b"PNP0C0D"]);
+    let (vid_m, e) = driver_register(&mut w.model, &mut w.tab, miss);
+    assert_eq!(e, 0);
+    assert_eq!(probes(), 1); // the single hit probe total — no new probe
+    assert_eq!(w.model.dev(did).unwrap().driver, NONE);
+    driver_unregister(&mut w.model, &mut w.tab, vid_m);
+
+    // No-companion device + acpi driver -> the acpi leg is skipped
+    // (bus.c:1009 !device), the name fall-back leg matches; the
+    // companion device's hid is NOT in this table -> stays unbound.
+    let p2 = PlatformDeviceInit {
+        pname: b"plain",
+        id: None,
+        parent: NONE,
+        companion: None,
+    };
+    let (did2, err) = platform_device_register(&mut w.model, &mut w.tab, &p2);
+    assert_eq!(err, 0);
+    assert_eq!(w.model.dev(did2).unwrap().acpi_hid_len, 0);
+    let namehit = make_drv_acpi(b"plain", &PLATFORM_BUS_TYPE, &[], &[b"LNXSLPBN"]);
+    let (_v3, _) = driver_register(&mut w.model, &mut w.tab, namehit);
+    assert_eq!(probes(), 2);
+    assert_ne!(w.model.dev(did2).unwrap().driver, NONE); // name leg (platform.c:1457)
+    assert_eq!(w.model.dev(did).unwrap().driver, NONE); // acpi table no-match
+}
+
 #[test]
 fn f8b_platform_driver_before_device() {
     let mut w = World::new();
@@ -402,6 +492,7 @@ fn f8b_platform_driver_before_device() {
         pname: b"serial8250",
         id: None,
         parent: NONE,
+        companion: None,
     };
     let (did, err) = platform_device_register(&mut w.model, &mut w.tab, &pinit);
     assert_eq!(err, 0);
@@ -421,6 +512,7 @@ fn f8b_platform_driver_before_device() {
         probe: None,
         remove: None,
         ids: &[],
+        acpi_ids: None,
         suppress_bind_attrs: false,
     }));
     let (fvid, err) = driver_register(&mut w.model, &mut w.tab, fdrv);
@@ -469,6 +561,7 @@ fn f8b_driver_override_leg() {
         pname: b"generic",
         id: None,
         parent: NONE,
+        companion: None,
     };
     let (did, _) = platform_device_register(&mut w.model, &mut w.tab, &pinit);
     assert_eq!(w.model.dev(did).unwrap().driver, NONE);
@@ -490,6 +583,7 @@ fn f8b_driver_override_leg() {
         probe: Some(probe_ok),
         remove: Some(remove_count),
         ids: &[b"nothing"],
+        acpi_ids: None,
         suppress_bind_attrs: false,
     }));
     let (_v2, err) = driver_register(&mut w.model, &mut w.tab, drv2);
@@ -583,6 +677,7 @@ fn f8b_driver_no_bus_leg() {
         probe: None,
         remove: None,
         ids: &[],
+        acpi_ids: None,
         suppress_bind_attrs: false,
     }));
     let (vid, err) = driver_register(&mut w.model, &mut w.tab, drv);
@@ -762,6 +857,7 @@ fn f8b_device_release_via_put_removes_everything() {
         probe: Some(probe_ok),
         remove: Some(remove_count),
         ids: &[],
+        acpi_ids: None,
         suppress_bind_attrs: false,
     }));
     let (vid, _) = driver_register(&mut w.model, &mut w.tab, drv);
@@ -772,6 +868,7 @@ fn f8b_device_release_via_put_removes_everything() {
             pname: b"rmtest",
             id: None,
             parent: NONE,
+            companion: None,
         },
     );
     assert_eq!(w.model.dev(did).unwrap().driver, vid); // bound

@@ -95,6 +95,8 @@ members = [
     "lib/decompress",
     "drivers/acpi/acpi-parse",
     "drivers/pnp",
+    "drivers/input",
+    "drivers/acpi/button",
 ]
 # arch/x86/boot/compressed (M-B.6b) is STANDALONE (like the setup block):
 # its src/piggy_gen.rs is xtask-generated per build (absolute blob path +

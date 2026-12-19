@@ -313,11 +313,7 @@ fn sb_grant_all_body() -> Vec<u8> {
     let mut b = Vec::new();
     b.extend_from_slice(&[0x8a, 0x6b, 0x0a, 0x04, b'C', b'D', b'W', b'2']);
     // predicate buffer constant (SB uuid)
-    let mut pred = Vec::new();
-    pred.push(0x11);
-    pred.push(0x13); // 1 + 2 + 16
-    pred.push(0x0a);
-    pred.push(0x10);
+    let mut pred = vec![0x11u8, 0x13, 0x0a, 0x10]; // 1 + 2 + 16
     pred.extend_from_slice(&guid(osc::SB_OSC_UUID));
     let mut eq = Vec::new();
     eq.push(0x93);
@@ -361,11 +357,7 @@ fn platform_handshake_zero_ack_short_circuits() {
     // everything, `!test` -> out before the second evaluation
     // (bus.c:370-377). The handshake still Ok's; cap[1] == 0 renders
     // "[00000000]" upstream.
-    let mut pred = Vec::new();
-    pred.push(0x11);
-    pred.push(0x13);
-    pred.push(0x0a);
-    pred.push(0x10);
+    let mut pred = vec![0x11u8, 0x13, 0x0a, 0x10];
     pred.extend_from_slice(&guid(osc::SB_OSC_UUID));
     let mut eq = Vec::new();
     eq.push(0x93);
