@@ -1,0 +1,5 @@
+experiment tree copy: /tmp/opencode/fexpr-linux (rsync of pinned tree HEAD d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5 + FEXPR prints ONLY; pinned tree untouched)
+build: make O=/tmp/opencode/fexpr-build (config = builds/defconfig-20261217T021654Z/.config + olddefconfig, no deltas)
+b6b96aa54877799b6a5f2a45c9d1f2f302318e805685ef0d4954a5185df229bf  /tmp/opencode/fexpr-build/arch/x86/boot/bzImage
+boot: tools/qemu/run_kernel.sh --kernel <bzImage> --tag fexpr-era2 (q35/qemu64/2048/4smp, fixture initramfs, console=ttyS0 panic=-1)
+verdict: RAN-TO-END (isa-debug-exit); full FEXPR log preserved (firmware text included)

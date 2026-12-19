@@ -257,9 +257,10 @@
 > (flag geometries 1/2/2/1 bounded PIT retries) — evidence docs/
 > evidence/f7b-live-20261219/. Recorded deferrals (F.7b-live-2): the
 > irq_domain object machinery (mp_irqdomain_create/setup_ioapic_ids/
-> sync_Arb_IDs/setup_IO_APIC_irqs/init_IO_APIC_traps — the reserve
-> TRANSITIONS are the corpus-pinned model at this pin; the gate
-> re-anchors when the domain legs land). **F.7c-LIVE (the FIRST LIVE
+> sync_Arb_IDs/setup_IO_APIC_irqs/init_IO_APIC_traps). The F.7b-era
+> corpus-pinned reserve model was later RETIRED by the era-2
+> experiment below — the domain legs themselves remain the tracked
+> payload obligation). **F.7c-LIVE (the FIRST LIVE
 > interrupts) LANDED 2026-12-19**: the payload runs REAL hardware
 > interrupts from check_timer onward — LIVE `hpet_enable` over the
 > runtime ACPI HPET table + MMIO (freq/ID/channels/cfg all LIVE: the
@@ -300,7 +301,38 @@
 > **matrix f7c-live-b
 > 20/20** (flag geometries 2/2/1/1 bounded PIT retries, all flakes
 > archived) — evidence docs/evidence/f7c-live-20261219/, design
-> docs/design/f7c-first-live-irq-notes.md. Tracked (never faked): the
+> docs/design/f7c-first-live-irq-notes.md. **F.7b-live-2 ERA-2
+> EXPERIMENT + CORPUS RE-ANCHOR LANDED 2026-12-19** (evidence docs/
+> evidence/f7b-live2-era2-experiment-20261219/, design note rewritten
+> to the proven chain docs/design/f7b-live2-ioapic-irqdomain-notes.md):
+> the setup_IO_APIC vector-matrix era was settled by an
+> INSTRUMENTED-REFERENCE BOOT (scratch tree copy + FEXPR prints, def-
+> config build, RAN-TO-END — not by static reading), resolving the
+> make_8259A/BUG_ON paradox. Ground truth: SeaBIOS MP table has
+> SIXTEEN mp_INT entries (isa0→gsi2 + identity isa1..isa15, NOT
+> five); io_apic_irqs = ~PIC_IRQS = ~0x4; virq0 arrives ACTIVATED at
+> vector_configure_legacy (PINNED 0x30, zero matrix ops); the
+> fourteen identity pins each clear_irq_vector-free their legacy
+> vector + take one irq_matrix_reserve (chip_data_update sets
+> hw_irq_cfg.vector = 0xEF MANAGED_IRQ_SHUTDOWN, zero matrix ops);
+> init_IO_APIC_traps is a TRUE NO-OP (the !cfg->vector gate is false
+> on every pin — zero make_8259A_irq). Dump-point folds {allocated=1,
+> available=200, reserved=14, systembits=2, amap=0x0001000000000000}
+> reproduced identically by the frozen-C oracle (re-anchored era-2
+> corpus, run.sh DIFF-PASS 293 lines ×8) AND the live reference; the
+> matrix boot cells (boot_replay_geometry, semantics boot_era + 4
+> dependents) re-anchored to those folds. Recorded fidelity follow-up
+> (zero fold impact): live system_map word0 carries SYSTEM bits for
+> vectors 3/14/20 the idt.c-derived corpus list lacks (below
+> alloc_start). FEXPR also pinned the POST-`..TIMER` failed
+> assign_vector_locked(virq0) → irq_matrix_alloc -EINVAL (empty mask,
+> zero state change) the payload's check_timer post-print legs must
+> reproduce. The payload F7B_MATRIX gate re-anchors from {15/15/186}
+> to these folds WHEN the domain legs land (next dependency-ready
+> unit). Tree-wide `cargo fmt --check` drift verified PRE-EXISTING on
+> HEAD (800+ hunks in untouched bootparam/e820/tsc/slub/vmalloc/
+> main.rs; prior fmt gates were crate-scoped) — sweep at image-record
+> time, not mid-unit. Tracked (never faked): the
 > ExtINT/virtual-wire fallback LADDER + full mp_irqdomain_* objects
 > (F.7b-live-2), check_irq_resend actuation, update_wall_time/
 > update_process_times/profile_tick, __do_softirq body,

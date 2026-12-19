@@ -275,9 +275,55 @@ def main():
     for i in range(NR_LEGACY):
         if i != CASCADE:
             boot.append(f"assign {isa_base + i}")
-    boot.append("# --- setup_IO_APIC_irqs pin mappings: 15 reserves "
-                "(pin 2/cascade -EINVAL, io_apic.c:977-978) ---")
-    for _ in range(NR_LEGACY - 1):
+    # F.7b-live-2: the REAL setup_IO_APIC_irqs -> init_IO_APIC_traps
+    # chain — DERIVED FROM A LIVE EXPERIMENT on the instrumented
+    # reference kernel (FEXPR boot log:
+    # docs/evidence/f7b-live2-era2-experiment-20261219/), superseding
+    # the pre-experiment "5 MP_INT entries" model. Experiment-proven
+    # platform facts (reference q35 VM, this harness, SeaBIOS MPSpec
+    # MP table):
+    #  (a) mp_irqs[] holds SIXTEEN mp_INT entries: idx0 = isa0->gsi2
+    #      (srcbus-override), identity isa1..isa15 -> same-numbered
+    #      pins (SeaBIOS order: 0,5,9,10,11,1,3,4,6,7,8,12,13,14,15);
+    #      find_irq_entry(pin2) returns the isa0 entry first, so the
+    #      cascade is never allocated (trap snapshot: irq2 chip=XT-PIC
+    #      cfg=NULL).
+    #  (b) virq0 is ALREADY ACTIVATED at setup_IO_APIC time
+    #      (setup_default_timer_irq precedes — FEXPR "vconf virq=0
+    #      vec=30 act=1"): vector_configure_legacy's PINNED leg
+    #      (vector.c:520-546) keeps 0x30 — NO matrix op.
+    #  (c) the fourteen identity pins take the realloc leg (act=0):
+    #      apicd->vector is preset to ISA_IRQ_VECTOR(virq) at :526, so
+    #      the ELSE leg's clear_irq_vector -> apic_free_vector ->
+    #      irq_matrix_free(cpu0, 0x30+virq) FREES the pre-assigned
+    #      legacy bit (14 x FEXPR "mfree bit=3x"), then
+    #      assign_irq_vector_policy (vector.c:314-325) ->
+    #      reserve_irq_vector -> irq_matrix_reserve (:217-236) (14 x
+    #      FEXPR "mresv"). vector_assign_managed_shutdown ->
+    #      chip_data_update (vector.c:188, :135) then marks
+    #      hw_irq_cfg.vector = MANAGED_IRQ_SHUTDOWN_VECTOR = 0xEF
+    #      (irq_vectors.h:93) with ZERO matrix ops.
+    #  (d) init_IO_APIC_traps (io_apic.c:1880-1899) is a NO-OP: every
+    #      legacy cfg reads cfg->vector == 0xEF (!= 0), irq0 has 0x30,
+    #      irq2 has no cfg — FEXPR shows zero TRAPFIRE / make_8259A /
+    #      lapic_assign_legacy_vector, and post_traps == post_sioai
+    #      byte-identical. (The make_8259A_irq ->
+    #      lapic_assign_legacy_vector(replace=1) leg my pre-experiment
+    #      model included WOULD BUG_ON in matrix_frozen.c:189 — the
+    #      0xEF gate is what prevents it.)
+    # Fold at this dump point (== state at the golden "..TIMER" print,
+    # post_traps line): total_allocated=1 cpu0.allocated=1
+    # cpu0.available=200 global_reserved=14 systembits_inalloc=2
+    # amap[0]=0x0001000000000000.
+    boot.append("# --- setup_IO_APIC_irqs: 14 identity pins free+reserve;"
+                " pin2/isa0 pinned 0x30 (0 ops); init_IO_APIC_traps no-op"
+                " (FEXPR experiment) ---")
+    PINNED_VIRQ0 = isa_base  # activated pin leg: no matrix ops
+    assert PINNED_VIRQ0 == 0x30
+    IDENTITY_PINS = [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    assert len(IDENTITY_PINS) == 14
+    for irq in IDENTITY_PINS:
+        boot.append(f"free {isa_base + irq} 0")
         boot.append("reserve")
     boot.append("dump")
     with open(os.path.join(args.out, "boot_scenarios.txt"), "w") as f:

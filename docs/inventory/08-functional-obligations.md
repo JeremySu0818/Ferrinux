@@ -591,9 +591,21 @@ initialization; sequencing does not follow golden line order.
   subset; enable/unmask/mask_and_ack + the full legacy_pic ops table
   are the F.7c+ tracked obligations. Recorded deferrals (F.7b-live-2):
   mp_irqdomain_create/setup_ioapic_ids/sync_Arb_IDs/
-  setup_IO_APIC_irqs/init_IO_APIC_traps (the domain-object legs — the
-  reserve TRANSITIONS are the corpus-pinned model at this pin and the
-  gate re-anchors when the domain legs land). **F.7c-LIVE LANDED
+  setup_IO_APIC_irqs/init_IO_APIC_traps (the domain-object legs). The
+  F.7b-era corpus reserve model was RETIRED 2026-12-19 by the
+  instrumented-reference experiment
+  (docs/evidence/f7b-live2-era2-experiment-20261219/): the golden
+  era-2 is the REAL 15-pin setup_IO_APIC_irqs chain (virq0 pinned
+  0x30 act=1 zero ops; fourteen identity pins
+  vector_configure_legacy-free + irq_matrix_reserve; traps a TRUE
+  no-op via the cfg->vector=0xEF gate), the oracle corpus +
+  boot_replay_geometry + semantics boot_era cells are re-anchored to
+  the dump-point folds {allocated=1, available=200, reserved=14,
+  systembits=2, amap=0x0001000000000000}, and the payload F7B_MATRIX
+  gate re-anchors with the domain legs. Open corpus-derivation
+  follow-up (no fold impact): live system_map word0 carries system
+  bits for vectors 3/14/20 that the idt.c-parsed corpus list lacks
+  (both below alloc_start=0x20). **F.7c-LIVE LANDED
   2026-12-19** (evidence docs/evidence/f7c-live-20261219/, design
   docs/design/f7c-first-live-irq-notes.md): the FIRST LIVE
   interrupts. (a) LIVE hpet_enable over the runtime ACPI HPET table

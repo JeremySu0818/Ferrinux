@@ -1,0 +1,242 @@
+[    0.169522] FEXPR mass bit=0 repl=0
+[    0.169563] FEXPR mass bit=1 repl=0
+[    0.169566] FEXPR mass bit=2 repl=0
+[    0.169568] FEXPR mass bit=3 repl=0
+[    0.169570] FEXPR mass bit=4 repl=0
+[    0.169572] FEXPR mass bit=5 repl=0
+[    0.169573] FEXPR mass bit=6 repl=0
+[    0.169574] FEXPR mass bit=7 repl=0
+[    0.169576] FEXPR mass bit=8 repl=0
+[    0.169577] FEXPR mass bit=9 repl=0
+[    0.169578] FEXPR mass bit=a repl=0
+[    0.169579] FEXPR mass bit=b repl=0
+[    0.169581] FEXPR mass bit=c repl=0
+[    0.169582] FEXPR mass bit=d repl=0
+[    0.169583] FEXPR mass bit=e repl=0
+[    0.169584] FEXPR mass bit=f repl=0
+[    0.169585] FEXPR mass bit=10 repl=0
+[    0.169587] FEXPR mass bit=11 repl=0
+[    0.169588] FEXPR mass bit=12 repl=0
+[    0.169590] FEXPR mass bit=13 repl=0
+[    0.169591] FEXPR mass bit=15 repl=0
+[    0.169592] FEXPR mass bit=80 repl=0
+[    0.169600] FEXPR mass bit=ec repl=0
+[    0.169602] FEXPR mass bit=f4 repl=0
+[    0.169603] FEXPR mass bit=f6 repl=0
+[    0.169605] FEXPR mass bit=f7 repl=0
+[    0.169606] FEXPR mass bit=f8 repl=0
+[    0.169607] FEXPR mass bit=f9 repl=0
+[    0.169609] FEXPR mass bit=fa repl=0
+[    0.169610] FEXPR mass bit=fb repl=0
+[    0.169611] FEXPR mass bit=fc repl=0
+[    0.169612] FEXPR mass bit=fd repl=0
+[    0.169614] FEXPR mass bit=fe repl=0
+[    0.169615] FEXPR mass bit=ff repl=0
+[    0.169628] FEXPR lalv irq=2 repl=0
+[    0.169634] FEXPR mass bit=32 repl=0
+[    0.169643] FEXPR mon cpu=0
+[    0.169679] FEXPR masg bit=30
+[    0.169704] FEXPR masg bit=31
+[    0.169706] FEXPR masg bit=33
+[    0.169707] FEXPR masg bit=34
+[    0.169709] FEXPR masg bit=35
+[    0.169710] FEXPR masg bit=36
+[    0.169711] FEXPR masg bit=37
+[    0.169712] FEXPR masg bit=38
+[    0.169713] FEXPR masg bit=39
+[    0.169715] FEXPR masg bit=3a
+[    0.169716] FEXPR masg bit=3b
+[    0.169717] FEXPR masg bit=3c
+[    0.169718] FEXPR masg bit=3d
+[    0.169719] FEXPR masg bit=3e
+[    0.169720] FEXPR masg bit=3f
+[    0.169741] FEXPR M post_lasv bits=100 start=20 end=eb gresv=0 sysbits=2 total=15 onmaps=1 | cpu0 alloc=15 avail=186 online=1
+[    0.169752] FEXPR M post_lasv amap=0x0000000000000000 0x0000000000000000 0x0000000000000000 0xfffb000000000000 
+[    0.169781] FEXPR M post_lasv sysmap=0xffd0100000000000 0x0000000000000001 0x0000000000000000 0x00040000002fffff 
+[    0.204368] FEXPR setupIOA irqs=0xfffffffffffffffb
+[    0.204849] FEXPR sioai ioapic=0 pin=1 idx=5
+[    0.205288] FEXPR vconf virq=1 vec=31 act=0
+[    0.205369] FEXPR vfree cpu=0 vec=31 man=0
+[    0.205420] FEXPR mfree bit=31 cpu=0
+[    0.205521] FEXPR mresv
+[    0.205596] FEXPR vresv irq=1
+[    0.205933] FEXPR mmpin gsi=1 pin=1 -> irq=1
+[    0.205984] FEXPR sioai ioapic=0 pin=2 idx=0
+[    0.206022] FEXPR vconf virq=0 vec=30 act=1
+[    0.206089] FEXPR mmpin gsi=2 pin=2 -> irq=0
+[    0.206123] FEXPR sioai ioapic=0 pin=3 idx=6
+[    0.206158] FEXPR vconf virq=3 vec=33 act=0
+[    0.206191] FEXPR vfree cpu=0 vec=33 man=0
+[    0.206222] FEXPR mfree bit=33 cpu=0
+[    0.206253] FEXPR mresv
+[    0.206273] FEXPR vresv irq=3
+[    0.206299] FEXPR mmpin gsi=3 pin=3 -> irq=3
+[    0.206332] FEXPR sioai ioapic=0 pin=4 idx=7
+[    0.206366] FEXPR vconf virq=4 vec=34 act=0
+[    0.206398] FEXPR vfree cpu=0 vec=34 man=0
+[    0.206429] FEXPR mfree bit=34 cpu=0
+[    0.206456] FEXPR mresv
+[    0.206475] FEXPR vresv irq=4
+[    0.206503] FEXPR mmpin gsi=4 pin=4 -> irq=4
+[    0.206536] FEXPR sioai ioapic=0 pin=5 idx=1
+[    0.206572] FEXPR vconf virq=5 vec=35 act=0
+[    0.206604] FEXPR vfree cpu=0 vec=35 man=0
+[    0.206635] FEXPR mfree bit=35 cpu=0
+[    0.206663] FEXPR mresv
+[    0.206693] FEXPR vresv irq=5
+[    0.206727] FEXPR mmpin gsi=5 pin=5 -> irq=5
+[    0.206760] FEXPR sioai ioapic=0 pin=6 idx=8
+[    0.206794] FEXPR vconf virq=6 vec=36 act=0
+[    0.206826] FEXPR vfree cpu=0 vec=36 man=0
+[    0.206860] FEXPR mfree bit=36 cpu=0
+[    0.206887] FEXPR mresv
+[    0.206906] FEXPR vresv irq=6
+[    0.206932] FEXPR mmpin gsi=6 pin=6 -> irq=6
+[    0.206964] FEXPR sioai ioapic=0 pin=7 idx=9
+[    0.206998] FEXPR vconf virq=7 vec=37 act=0
+[    0.207030] FEXPR vfree cpu=0 vec=37 man=0
+[    0.207061] FEXPR mfree bit=37 cpu=0
+[    0.207088] FEXPR mresv
+[    0.207107] FEXPR vresv irq=7
+[    0.207132] FEXPR mmpin gsi=7 pin=7 -> irq=7
+[    0.207164] FEXPR sioai ioapic=0 pin=8 idx=10
+[    0.207203] FEXPR vconf virq=8 vec=38 act=0
+[    0.207235] FEXPR vfree cpu=0 vec=38 man=0
+[    0.207265] FEXPR mfree bit=38 cpu=0
+[    0.207295] FEXPR mresv
+[    0.207314] FEXPR vresv irq=8
+[    0.207346] FEXPR mmpin gsi=8 pin=8 -> irq=8
+[    0.207379] FEXPR sioai ioapic=0 pin=9 idx=2
+[    0.207413] FEXPR vconf virq=9 vec=39 act=0
+[    0.207445] FEXPR vfree cpu=0 vec=39 man=0
+[    0.207476] FEXPR mfree bit=39 cpu=0
+[    0.207505] FEXPR mresv
+[    0.207524] FEXPR vresv irq=9
+[    0.207550] FEXPR mmpin gsi=9 pin=9 -> irq=9
+[    0.207582] FEXPR sioai ioapic=0 pin=10 idx=3
+[    0.207617] FEXPR vconf virq=10 vec=3a act=0
+[    0.207649] FEXPR vfree cpu=0 vec=3a man=0
+[    0.207680] FEXPR mfree bit=3a cpu=0
+[    0.207715] FEXPR mresv
+[    0.207735] FEXPR vresv irq=10
+[    0.207760] FEXPR mmpin gsi=10 pin=10 -> irq=10
+[    0.207795] FEXPR sioai ioapic=0 pin=11 idx=4
+[    0.207829] FEXPR vconf virq=11 vec=3b act=0
+[    0.207861] FEXPR vfree cpu=0 vec=3b man=0
+[    0.207892] FEXPR mfree bit=3b cpu=0
+[    0.207919] FEXPR mresv
+[    0.207938] FEXPR vresv irq=11
+[    0.207964] FEXPR mmpin gsi=11 pin=11 -> irq=11
+[    0.207999] FEXPR sioai ioapic=0 pin=12 idx=11
+[    0.208034] FEXPR vconf virq=12 vec=3c act=0
+[    0.208066] FEXPR vfree cpu=0 vec=3c man=0
+[    0.208097] FEXPR mfree bit=3c cpu=0
+[    0.208124] FEXPR mresv
+[    0.208143] FEXPR vresv irq=12
+[    0.208169] FEXPR mmpin gsi=12 pin=12 -> irq=12
+[    0.208203] FEXPR sioai ioapic=0 pin=13 idx=12
+[    0.208238] FEXPR vconf virq=13 vec=3d act=0
+[    0.208270] FEXPR vfree cpu=0 vec=3d man=0
+[    0.208300] FEXPR mfree bit=3d cpu=0
+[    0.208329] FEXPR mresv
+[    0.208350] FEXPR vresv irq=13
+[    0.208375] FEXPR mmpin gsi=13 pin=13 -> irq=13
+[    0.208409] FEXPR sioai ioapic=0 pin=14 idx=13
+[    0.208444] FEXPR vconf virq=14 vec=3e act=0
+[    0.208476] FEXPR vfree cpu=0 vec=3e man=0
+[    0.208508] FEXPR mfree bit=3e cpu=0
+[    0.208536] FEXPR mresv
+[    0.208555] FEXPR vresv irq=14
+[    0.208581] FEXPR mmpin gsi=14 pin=14 -> irq=14
+[    0.208615] FEXPR sioai ioapic=0 pin=15 idx=14
+[    0.208650] FEXPR vconf virq=15 vec=3f act=0
+[    0.208685] FEXPR vfree cpu=0 vec=3f man=0
+[    0.208724] FEXPR mfree bit=3f cpu=0
+[    0.208752] FEXPR mresv
+[    0.208771] FEXPR vresv irq=15
+[    0.208796] FEXPR mmpin gsi=15 pin=15 -> irq=15
+[    0.208843] FEXPR M post_sioai bits=100 start=20 end=eb gresv=14 sysbits=2 total=1 onmaps=1 | cpu0 alloc=1 avail=200 online=1
+[    0.208926] FEXPR M post_sioai amap=0x0000000000000000 0x0000000000000000 0x0000000000000000 0x0001000000000000 
+[    0.209031] FEXPR M post_sioai sysmap=0xffd0100000000000 0x0000000000000001 0x0000000000000000 0x00040000002fffff 
+[    0.209428] FEXPR traploop irq=0 ioai=1 cfgvec=48 chip=IO-APIC
+[    0.209520] FEXPR traploop irq=1 ioai=1 cfgvec=239 chip=IO-APIC
+[    0.209575] FEXPR traploop irq=2 ioai=0 cfgvec=-1 chip=XT-PIC
+[    0.209641] FEXPR traploop irq=3 ioai=1 cfgvec=239 chip=IO-APIC
+[    0.209697] FEXPR traploop irq=4 ioai=1 cfgvec=239 chip=IO-APIC
+[    0.209741] FEXPR traploop irq=5 ioai=1 cfgvec=239 chip=IO-APIC
+[    0.209785] FEXPR traploop irq=6 ioai=1 cfgvec=239 chip=IO-APIC
+[    0.209828] FEXPR traploop irq=7 ioai=1 cfgvec=239 chip=IO-APIC
+[    0.209880] FEXPR traploop irq=8 ioai=1 cfgvec=239 chip=IO-APIC
+[    0.210064] FEXPR traploop irq=9 ioai=1 cfgvec=239 chip=IO-APIC
+[    0.210109] FEXPR traploop irq=10 ioai=1 cfgvec=239 chip=IO-APIC
+[    0.210153] FEXPR traploop irq=11 ioai=1 cfgvec=239 chip=IO-APIC
+[    0.210198] FEXPR traploop irq=12 ioai=1 cfgvec=239 chip=IO-APIC
+[    0.210244] FEXPR traploop irq=13 ioai=1 cfgvec=239 chip=IO-APIC
+[    0.210288] FEXPR traploop irq=14 ioai=1 cfgvec=239 chip=IO-APIC
+[    0.210333] FEXPR traploop irq=15 ioai=1 cfgvec=239 chip=IO-APIC
+[    0.210418] FEXPR post irq=0 chip=IO-APIC vec=48
+[    0.210461] FEXPR post irq=1 chip=IO-APIC vec=239
+[    0.210503] FEXPR post irq=2 chip=XT-PIC vec=-1
+[    0.210537] FEXPR post irq=3 chip=IO-APIC vec=239
+[    0.210573] FEXPR post irq=4 chip=IO-APIC vec=239
+[    0.210608] FEXPR post irq=5 chip=IO-APIC vec=239
+[    0.210643] FEXPR post irq=6 chip=IO-APIC vec=239
+[    0.210678] FEXPR post irq=7 chip=IO-APIC vec=239
+[    0.210724] FEXPR post irq=8 chip=IO-APIC vec=239
+[    0.210759] FEXPR post irq=9 chip=IO-APIC vec=239
+[    0.210794] FEXPR post irq=10 chip=IO-APIC vec=239
+[    0.210829] FEXPR post irq=11 chip=IO-APIC vec=239
+[    0.210865] FEXPR post irq=12 chip=IO-APIC vec=239
+[    0.210901] FEXPR post irq=13 chip=IO-APIC vec=239
+[    0.210937] FEXPR post irq=14 chip=IO-APIC vec=239
+[    0.210973] FEXPR post irq=15 chip=IO-APIC vec=239
+[    0.211011] FEXPR M post_traps bits=100 start=20 end=eb gresv=14 sysbits=2 total=1 onmaps=1 | cpu0 alloc=1 avail=200 online=1
+[    0.211091] FEXPR M post_traps amap=0x0000000000000000 0x0000000000000000 0x0000000000000000 0x0001000000000000 
+[    0.211173] FEXPR M post_traps sysmap=0xffd0100000000000 0x0000000000000001 0x0000000000000000 0x00040000002fffff 
+[    0.211446] ..TIMER: vector=0x30 apic1=0 pin1=2 apic2=-1 pin2=-1
+[    0.211641] FEXPR malloc resv=0
+[    0.211684] FEXPR vasg irq=0 ret=-22 cpu=-1
+[    0.036210] FEXPR mon cpu=1
+[    0.036210] FEXPR mon cpu=2
+[    0.036210] FEXPR mon cpu=3
+[    0.741621] FEXPR mmpin gsi=9 pin=9 -> irq=9
+[    0.742210] FEXPR malloc resv=1
+[    0.742374] FEXPR vasg irq=9 ret=32 cpu=1
+[    0.799746] FEXPR mmpin gsi=8 pin=8 -> irq=8
+[    0.852118] FEXPR mmpin gsi=1 pin=1 -> irq=1
+[    0.852560] FEXPR mmpin gsi=12 pin=12 -> irq=12
+[    0.852658] FEXPR mmpin gsi=7 pin=7 -> irq=7
+[    0.852775] FEXPR mmpin gsi=4 pin=4 -> irq=4
+[    0.980944] FEXPR mresv
+[    0.980973] FEXPR vresv irq=16
+[    0.981277] FEXPR mmpin gsi=16 pin=16 -> irq=16
+[    0.984123] FEXPR mresv
+[    0.984129] FEXPR vresv irq=24
+[    0.984303] FEXPR malloc resv=1
+[    0.984309] FEXPR vasg irq=24 ret=32 cpu=2
+[    1.005724] FEXPR mresv
+[    1.005729] FEXPR vresv irq=22
+[    1.005737] FEXPR mmpin gsi=22 pin=22 -> irq=22
+[    1.007555] FEXPR mresv
+[    1.007561] FEXPR vresv irq=25
+[    1.007708] FEXPR mresv
+[    1.007711] FEXPR vresv irq=26
+[    1.007773] FEXPR mresv
+[    1.007775] FEXPR vresv irq=27
+[    1.107217] FEXPR malloc resv=1
+[    1.107225] FEXPR vasg irq=12 ret=32 cpu=3
+[    1.108068] FEXPR vfree cpu=3 vec=20 man=0
+[    1.108086] FEXPR mfree bit=20 cpu=3
+[    1.108136] FEXPR mresv
+[    1.108138] FEXPR vresv irq=12
+[    1.108316] FEXPR malloc resv=1
+[    1.108319] FEXPR vasg irq=12 ret=32 cpu=3
+[    1.108403] FEXPR malloc resv=1
+[    1.108406] FEXPR vasg irq=1 ret=32 cpu=0
+[    1.111383] FEXPR malloc resv=1
+[    1.111390] FEXPR vasg irq=8 ret=33 cpu=1
+[    1.116969] FEXPR mmpin gsi=16 pin=16 -> irq=16
+[    1.117222] FEXPR malloc resv=1
+[    1.117230] FEXPR vasg irq=16 ret=33 cpu=2
+[    1.185106] FEXPR malloc resv=1
+[    1.185119] FEXPR vasg irq=4 ret=33 cpu=3

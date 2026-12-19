@@ -27,10 +27,17 @@ fn mask_of(bits: &[usize]) -> Cpumask<1> {
     m
 }
 
-/// Boot geometry per the derived corpus: system bits 0x80 + the 0x32
-/// cascade, cpu0 online, the 15 legacy assigns (ISA_IRQ_VECTOR(i) =
-/// ISA_VECTOR_START(0x30) + i, i != 2 — asm/vector.h; the 0x20-0x2f
-/// block stays dynamic), and 15 IO-APIC reserves (vector.c:774-799).
+/// Boot geometry AT THE BOOT-FAMILY DUMP POINT (== golden "..TIMER"
+/// state, proven twice over: the FEXPR instrumented-reference
+/// experiment `post_traps` fold AND the oracle boot dump,
+/// docs/evidence/f7b-live2-era2-experiment-20261219/): system bits
+/// 0x80 + the 0x32 cascade, cpu0 online, the 15 legacy assigns
+/// (ISA_IRQ_VECTOR(i) = ISA_VECTOR_START(0x30) + i, i != 2 —
+/// asm/vector.h), then the F.7b-live-2 era-2 chain — virq0 PINNED at
+/// 0x30 (0 ops) and the fourteen identity pins each freeing their
+/// legacy vector then holding one global reservation
+/// (vector.c:520-546/:351-377/:217-236; init_IO_APIC_traps is a
+/// no-op). cpu0 retains ONLY the 0x30 assignment.
 fn boot_era() -> IrqMatrix<CPUS, WORDS> {
     let mut m = IrqMatrix::<CPUS, WORDS>::new(BITS, START, END);
     m.assign_system(0, 0x80, false);
@@ -41,7 +48,8 @@ fn boot_era() -> IrqMatrix<CPUS, WORDS> {
             m.assign(0, 0x30 + i as usize);
         }
     }
-    for _ in 0..15 {
+    for irq in [1u32, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] {
+        m.free(0, 0x30 + irq as usize, false);
         m.reserve();
     }
     m
@@ -49,7 +57,8 @@ fn boot_era() -> IrqMatrix<CPUS, WORDS> {
 
 #[test]
 fn boot_era_state_matches_the_derived_corpus() {
-    // The hand-checks of oracle dump line 1, asserted directly.
+    // The hand-checks of the boot-family dump (oracle dump EV 83 and
+    // the FEXPR post_traps/post_sioai lines — byte-identical).
     let m = boot_era();
     assert_eq!(
         m.systembits_inalloc, 2,
@@ -57,12 +66,12 @@ fn boot_era_state_matches_the_derived_corpus() {
     );
     assert_eq!(m.online_maps, 1);
     assert_eq!(m.alloc_size, 203); // 0xeb - 0x20
-    assert_eq!(m.maps[0].available, 186); // 203 - 2 system - 15 assigns
-    assert_eq!(m.global_available, 186);
-    assert_eq!(m.total_allocated, 15);
-    assert_eq!(m.reserved(), 15);
-    // AMAP: bits 0x30..=0x3f set except the 0x32 cascade.
-    assert_eq!(m.maps[0].alloc_map()[0], 0xFFFB_0000_0000_0000);
+    assert_eq!(m.maps[0].available, 200); // 203 - 2 system - 1 assigned
+    assert_eq!(m.global_available, 200);
+    assert_eq!(m.total_allocated, 1);
+    assert_eq!(m.reserved(), 14);
+    // AMAP: ONLY the pinned timer vector 0x30.
+    assert_eq!(m.maps[0].alloc_map()[0], 0x0001_0000_0000_0000);
     assert_eq!(&m.maps[0].alloc_map()[1..], &[0, 0, 0]);
 }
 
@@ -72,9 +81,9 @@ fn alloc_takes_the_lowest_free_vector_and_rejects_empty_masks() {
     let mut m = boot_era();
     let a = m.alloc(&mask_of(&[0, 1]), false).expect("room");
     assert_eq!(a, Allocation { bit: 0x20, cpu: 0 });
-    assert_eq!(m.maps[0].available, 185);
-    assert_eq!(m.global_available, 185);
-    assert_eq!(m.total_allocated, 16);
+    assert_eq!(m.maps[0].available, 199);
+    assert_eq!(m.global_available, 199);
+    assert_eq!(m.total_allocated, 2);
     assert!(matches!(
         m.alloc(&mask_of(&[]), false),
         Err(MatrixError::Invalid)
@@ -93,8 +102,8 @@ fn free_then_alloc_reearns_the_lowest_bit() {
     let a1 = m.alloc(&mask_of(&[0]), false).unwrap();
     assert_eq!(a1.bit, 0x20);
     m.free(0, a1.bit, false);
-    assert_eq!(m.maps[0].available, 186);
-    assert_eq!(m.total_allocated, 15);
+    assert_eq!(m.maps[0].available, 200);
+    assert_eq!(m.total_allocated, 1);
     let a2 = m.alloc(&mask_of(&[0]), false).unwrap();
     assert_eq!(a2.bit, 0x20, "same bit again");
 }
@@ -105,11 +114,11 @@ fn reserved_flag_decrements_the_reserve_layer() {
     // irq_matrix_reserve(); remove_reserved undoes one (matrix.c:364).
     let mut m = boot_era();
     m.reserve();
-    assert_eq!(m.reserved(), 16);
-    let _a = m.alloc(&mask_of(&[0]), true).unwrap();
     assert_eq!(m.reserved(), 15);
-    m.remove_reserved();
+    let _a = m.alloc(&mask_of(&[0]), true).unwrap();
     assert_eq!(m.reserved(), 14);
+    m.remove_reserved();
+    assert_eq!(m.reserved(), 13);
 }
 
 #[test]
