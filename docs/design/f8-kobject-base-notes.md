@@ -98,15 +98,25 @@ Engine legs to implement LIVE (cite: line):
   attribute-group legs (sysfs_create_group kernel_attr_group...) stay
   in the §4 sysfs record until the fs era.
 * **F.8b — driver-model foundation** → crate `rust/drivers/base`
-  (upstream drivers/base/): `subsys_create`/`kset_create`
-  (drivers/base/class.c:125-196 region, bus.c, core.c), `buses_init`
-  (bus.c:605-630: subsys_create("buses")+subsys_create("firmware")+
-  class_to_subsys glue), `classes_init` (class.c:745-755:
-  class_kset = subsys_create("classes")), `devices_init`
-  (core.c:2745-2760 region: devices_kset =
-  kset_create_and_add("devices",NULL,firmware_kobj) +
-  delay_probe kset), `platform_bus_init` (platform.c:1298-1315:
-  bus_register(&platform_bus_type) + platform_wq), `bus_register`
+  (upstream drivers/base/). CORRECTED 2026-12-19 against the pinned
+  7.3.9 bodies (the older v6.x-era line-cites of this note's first
+  draft are SUPERSEDED by these): `devices_init`
+  (core.c:4216-4243: devices_kset = kset_create_and_add("devices",
+  &device_uevent_ops, NULL) + dev_kobj "dev" + sysfs_dev_block_kobj
+  "block" + sysfs_dev_char_kobj "char" + device_link_wq, error
+  rollback chain); `buses_init` (bus.c:1487-1502: bus_kset =
+  kset_create_and_add("bus", &bus_uevent_ops, NULL) + system_kset =
+  kset_create_and_add("system", NULL, &devices_kset->kobj), the
+  pr_err + kset_unregister rollback); `classes_init` (class.c:648-
+  654: class_kset = kset_create_and_add("class", NULL, NULL));
+  `firmware_init` (firmware.c:20) + `hypervisor_init`
+  (hypervisor.c:18); faux_bus_init (faux.c:236) / of_core_init
+  (of/base.c:201) / software_node_init (swnode.c:1218) /
+  auxiliary_bus_init / memory_dev_init (memory.c:952) / node_dev_init
+  (node.c:995) / cpu_dev_init (cpu.c:689) / container_dev_init
+  (container.c:34); `platform_bus_init` (platform.c:1613-1628:
+  early_platform_cleanup + device_register(&platform_bus) +
+  bus_register(&platform_bus_type)), `bus_register`
   (bus.c:497-560: kset/subsys/private "drivers" kset +
   kobject_add(&b->subsys.kobj,"buses") + CONFIG_NET netlink notifiers
   — recorded absent until F.12), `class_register`,
@@ -180,3 +190,56 @@ Engine legs to implement LIVE (cite: line):
   byte-identical (zero new output) — matrix f8a re-earn.
 * Maps: new `[[unit]] crate-lib-kobject`; 08 F.8 gains the F.8a
   LANDED paragraph with the sysfs record.
+
+## 6. F.8a implementation addendum (landed 2026-12-19)
+
+* Crate `rust/lib/kobject` (pkg `kobject`, `#![no_std]`, no deps).
+  The §2 legs are ALL live in `KobjectTable` methods bearing the C
+  names (`kobject_init`/`_set_name`/`_add`/`_add_internal`/`_get`/
+  `_get_unless_zero`/`_put`/`_del`/`_create`/`_create_and_add`,
+  `kobj_kset_join/leave`, `kset_init/register/create/create_and_add/
+  unregister/find_obj/release`, `kobject_get_path` +
+  `get_kobj_path_length` + `fill_kobj_path`, `kobject_uevent` STATE
+  subset).
+* **Slot-table representation** (recorded, §4 class): `Kid` handles
+  replace `kobject *`; the DWARF-pinned 64-B layout is the pin for the
+  FIELD SET and state bitfields (all preserved 1:1, `sd` constantly
+  absent), not for Rust memory layout; the `entry` list_head is
+  Kid-linked (HEAD sentinel ≙ the INIT_LIST_HEAD self-link, so
+  list_add_tail/list_del_init/iteration order are exact); names are
+  inline `NAME_MAX=64` buffers (overflow takes a recorded `-ENOMEM`
+  capacity leg ≙ kvasprintf allocation failure — every boot-era name
+  fits; the kfree_const legs are the buffer drops).
+* **Print model**: the engine-crate precedent — the core has no
+  console; every upstream misuse/error print (`kobject_init` re-init
+  pr_err, `kobject_add` uninit pr_err, empty-name WARN, create_dir
+  noisy pr_errs, `kobject_create_and_add` pr_warn, `kset_register`
+  no-ktype pr_err, the release-less pr_debug, the uninit get/put
+  WARNs, the kref-underflow saturate, the name-set failures) raises
+  a sticky `EV_*` bit the caller renders/gates. The payload gate
+  asserts `events() == 0`.
+* **Collision substitute live**: `create_dir` fails `-EEXIST` on an
+  existing live `(parent, name)` pair — the recorded sysfs-collision
+  stand-in (kernfs nodes stay absent §4; `state_in_sysfs`, the
+  auto-`__kobject_del` branch, the parent-put skip and the
+  `(parent,name)` keying all behave as upstream).
+* **uevent legs**: entry REMOVE flag (kobject_uevent.c:493-494), the
+  kset walk (:500-502) with the REAL `-EINVAL` no-kset return
+  (:504-510 — so a kset's OWN kset_register KOBJ_ADD is the silent
+  -EINVAL leg upstream), `uevent_suppress` drop (:515-520), the
+  `filter` hook drop (:522-529, the uevent_ops `uevent` env-hook is
+  recorded absent), the `state_add_uevent_sent` KOBJ_ADD flag (:594),
+  and `__kobject_del`'s auto-REMOVE (:597-602). Broadcast/netlink:
+  recorded absent (silent upstream drops without listeners).
+* **Payload**: `f8a_ksysfs_init` (kernel/ksysfs.c:217-250,
+  do_basic_setup position init/main.c:1469 — before driver_init
+  :1470 and do_initcalls :1473) runs at the stream position
+  immediately before the f5 engine call. LIVE:
+  `kernel_kobj = kobject_create_and_add("kernel", NULL)` through the
+  real core + the C failure pr_err (:245) render before the gate
+  halts a diverged boot. Gate: slot live, name "kernel", parent NIL,
+  kref 1, initialized + in_sysfs, NO uevent flags, no kset, events
+  0. Zero golden output (stream byte-identical, 239 lines). The
+  attribute-group/notes legs are §4 sysfs records; `F8A_KERNEL_KOBJ`
+  + `F8A_KOBTAB` are the load-bearing state for F.8b/F.8c and the fs
+  era.

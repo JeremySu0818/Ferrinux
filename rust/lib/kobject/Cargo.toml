@@ -1,0 +1,15 @@
+[package]
+name = "kobject"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux kobject/kset core (counterpart of lib/kobject.c + the kobject_uevent.c state-flag subset, pinned v7.3.9; F.8a)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# Foundational object core (no deps) — the init/list precedent. The
+# list_lock spin regions are single-CPU boot-ordered (recorded).

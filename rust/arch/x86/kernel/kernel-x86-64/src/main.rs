@@ -11383,6 +11383,12 @@ fn mb41f_hpet_cluster_window(zp: usize) {
     // execute INSIDE the walk at this exact stream position
     // (byte-identical regression; the cell-order/endstate gates inside
     // f5_run_initcalls() prove the walk).
+    // --- F.8a: ksysfs_init (kernel/ksysfs.c:217-250) at the
+    // do_basic_setup position (init/main.c:1469, before driver_init
+    // :1470 and before this sequence's do_initcalls — the engine
+    // call below). Zero golden output; the endstate gate inside the
+    // fn proves the REAL kobject core ran (crate rust/lib/kobject).
+    f8a_ksysfs_init();
     f5_run_initcalls(zp);
 
     // The acpi_parse_hpet printout (arch/x86/kernel/acpi/boot.c:938,
@@ -11912,6 +11918,85 @@ fn panic_model_initcall(what: &'static [u8], detail: u64) -> ! {
         co.hashlx(detail);
     });
     halt_forever()
+}
+
+// ===========================================================================
+// F.8a — the kobject core's FIRST boot consumer: ksysfs_init
+// (kernel/ksysfs.c:217-250). do_basic_setup order (init/main.c:
+// 1469-1473): ksysfs_init, driver_init, init_irq_proc, do_ctors,
+// do_initcalls — so this runs at the stream position IMMEDIATELY
+// BEFORE the f5 engine call (the driver_init family of that same
+// sequence is F.8b). Zero golden output: the boot gate below proves
+// the REAL lifecycle ran (crate rust/lib/kobject — kobject_create
+// :764-775 + kobject_add :410-434 + add_internal :210-255 + the
+// create_dir collision leg; kernel_kobj becomes load-bearing for the
+// sysfs/driver eras). RECORDED ABSENT (sysfs record, docs/design/
+// f8-kobject-base-notes.md §4): the sysfs_create_group(kernel_attr_
+// group), the kobj_attributes/notes bin files, and the uevent netlink
+// send — all zero-output in this boot; kobject_uevent's STATE flags
+// are live in the crate.
+// ===========================================================================
+
+/// The boot-era kobject universe (upstream: slab-allocated kobjects;
+/// here the crate's slot table — the recorded representation of
+/// design §4, pinned against the DWARF layouts in the design note).
+static mut F8A_KOBTAB: kobject::KobjectTable = kobject::KobjectTable::NEW;
+/// kernel/ksysfs.c `struct kobject *kernel_kobj` (slot handle).
+static mut F8A_KERNEL_KOBJ: kobject::Kid = kobject::NIL;
+
+/// Gate sentinel: the kobject lifecycle endstate diverged from the
+/// upstream contract (never reached in a healthy boot).
+fn panic_f8a_gate(detail: &[u8]) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-GATE: f8a ksysfs ");
+        co.bytes(detail);
+    });
+    halt_forever()
+}
+
+/// `ksysfs_init()` (kernel/ksysfs.c:217-250). LIVE leg:
+/// `kernel_kobj = kobject_create_and_add("kernel", NULL)` through the
+/// REAL core. The C failure print (ksysfs.c:245
+/// "failed to initialize the kernel kobject: %d", -ENOMEM) renders on
+/// the NIL leg before the gate halts the diverged boot (golden can
+/// only take the success leg here).
+fn f8a_ksysfs_init() {
+    // SAFETY: single-CPU boot era, this fn is the sole writer before
+    // any consumer (the F.8b/F.8c eras run later in stream order).
+    let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+    let kk = tab.kobject_create_and_add(b"kernel", kobject::NIL);
+    // SAFETY: as above; the read side uses addr_of! at consumers.
+    unsafe { core::ptr::addr_of_mut!(F8A_KERNEL_KOBJ).write(kk) };
+    if kk == kobject::NIL {
+        record(|co| {
+            co.bytes(b"failed to initialize the kernel kobject: -12");
+        });
+        panic_f8a_gate(b"kernel_kobj NIL");
+    }
+    // Boot-verification gate: the REAL lifecycle endstate of the
+    // kernel_kobj object — name "kernel" (set_name :264-300), no
+    // parent (the NULL argument), kref 1 (kobject_init_internal
+    // :197-208; a NULL parent took no ref :224), initialized +
+    // in_sysfs (add_internal :255), NO uevent flags (a plain
+    // kobject_add never sends KOBJ_ADD), no kset, and zero misuse
+    // events reached anywhere in the core.
+    let name_ok = tab.name(kk) == b"kernel";
+    let s = match tab.slot(kk) {
+        Some(s) => s,
+        None => panic_f8a_gate(b"kernel_kobj slot dead"),
+    };
+    if !name_ok
+        || s.parent != kobject::NIL
+        || s.refcount != 1
+        || !s.state_initialized
+        || !s.state_in_sysfs
+        || s.state_add_uevent_sent
+        || s.state_remove_uevent_sent
+        || s.kset != kobject::NIL
+        || tab.events() != 0
+    {
+        panic_f8a_gate(b"kernel_kobj endstate");
+    }
 }
 
 /// The engine run at this boot-stream position: the
