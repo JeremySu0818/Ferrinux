@@ -78,6 +78,7 @@
 pub mod direct;
 pub mod mmcfg;
 pub mod probe;
+pub mod vgaarb;
 
 /// ≙ `struct pci_raw_ops` selection (raw_pci_ops/raw_pci_ext_ops).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
