@@ -67,6 +67,24 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.17a LANDED (matrix f17aa **pass=20 fail=0**, 8/8 first-try;
+  evidence `docs/evidence/f17a-setup-percpu/`; design
+  `docs/design/f17a-setup-percpu.md`): the golden `setup_percpu:
+  NR_CPUS:64 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1` is now a
+  FUNCTIONAL print — the M-B.28 pinned-constant announce is retired;
+  every field is a live consumer (`nr_cpu_ids` = the F.16d-3
+  `set_nr_cpu_ids(allowed)` result with a never-ran gate sentinel;
+  `nr_cpumask_bits` = the cpumask.h:79 unconditional alias;
+  `nr_node_ids` = new modeled node-id chain: `node_possible_map`
+  NODE_MASK_ALL init → {0} at the M-B.9 dummy-NUMA era
+  (numa_memblks.c:401) → `setup_nr_node_ids` hooked at C's
+  free_area_init:1826 position). Era order corrected to C (announce
+  setup_percpu.c:117 before the embed body :146). Checkers
+  unweakened (check_cmdline_logbuf [3] anchor: same bytes, new
+  producer). Next: **F.17b** — de-gate the whole M-B.5c region
+  (~277 golden lines currently suppressed on plain boots; design
+  `docs/design/f17b-degate-mb5c.md`, audited + obligation
+  registered).
 - F.16d-3 LANDED (matrix f16d3a **pass=20 fail=0**, 8/8 boots
   reached-model — flag512 try3 after two sanctioned pit-fail flakes;
   evidence `docs/evidence/f16d3-cpu-topo/`; design

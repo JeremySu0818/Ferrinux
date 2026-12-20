@@ -1416,10 +1416,19 @@ initialization; sequencing does not follow golden line order.
     (APICBASE[10]); guest-era/future-fixture activation of any =
     honest sentinel, XTOPOLOGY MSR-boot-id variants unmodeled debt.
     Host model `derive-cpu-topo.py` ALL MATCH pre-code both goldens.
-    `set_nr_cpu_ids(4)` state is the F.17 feed. Follow-on pinned
-    (OPEN, F.17): the M-B.27/28 flag-gated `setup_percpu:`/`Kernel
-    command line:` announces must be MIGRATED to functional
-    producers (producers pinned: NR_CPUS=64 config constant,
+    `set_nr_cpu_ids(4)` state is the F.17 feed.
+  - **F.17a LANDED 2026-12-20** (matrix f17aa **pass=20 fail=0**,
+    8/8 first-try; evidence `docs/evidence/f17a-setup-percpu/`;
+    design `docs/design/f17a-setup-percpu.md`): the M-B.28 pinned
+    `setup_percpu:` announce RETIRED — the print now consumes live
+    state (F16D3_STATE.nr_cpu_ids with the f17a-cpuid never-ran
+    gate; cpumask.h:79 alias; F17A_NODE_POSSIBLE →
+    f17a_setup_nr_node_ids hooked at free_area_init's mm_init.c:1826
+    position), announce-before-alloc C order restored;
+    check_cmdline_logbuf [3] anchor re-earned unweakened.
+  - Follow-on pinned (OPEN, F.17): the M-B.27 flag-gated `Kernel
+    command line:`/printk-logbuf announces must be MIGRATED to
+    functional producers (producers pinned: NR_CPUS=64 config constant,
     `nr_cpumask_bits` ≡ `nr_cpu_ids` (cpumask.h:79, no
     CPUMASK_OFFSTACK), nr_node_ids via setup_nr_node_ids
     (mm_init.c:1710-1715), nr_cpu_ids = this unit) and `percpu:
@@ -1430,6 +1439,24 @@ initialization; sequencing does not follow golden line order.
     PMD_SIZE atom_size + the reference vmlinux .data..percpu layout
     for static_size) without weakening the anchor-based checker
     contracts. NODE_DATA stays with its dependency era.
+  - OPEN: **F.17b — de-gate the M-B.5c region** (design
+    `docs/design/f17b-degate-mb5c.md`, audited 2026-12-20): the
+    `mb5c_memory_accounting` entry
+    `if !cmdline_has("ferrinux.meminfo") { return; }` suppresses the
+    ENTIRE setup_arch-mid→start_kernel model chain on plain boots —
+    measured: reg4096 prints 22 normalized lines vs the flag boot's
+    299 vs the golden's 400 (~277 unconditional C lines hidden:
+    ACPI table era, NUMA fallback, CPU topo, zone cluster, percpu,
+    consoles, APIC/IRQ substrate, i8042/serio, …). Audit: NO
+    project-only output remains inside (only value-drift renderings
+    + the already unconditional sentinel), so the gate is pure
+    behavior suppression; compare_boot compares only the (pre-gate)
+    protocol subset, checkers run on flag logs only. Single-deletion
+    change; verification = spot windows + reg compare_boot ×4 +
+    line-count parity + matrix f17ba. (F.17a — the setup_percpu
+    announce → functional-producer migration — landed this cycle;
+    the whole-region gate was consciously left for this dedicated
+    unit to keep the migrations separably reviewable.)
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.
