@@ -62,59 +62,126 @@ slot):
   MPS" arms are unmodelled = sentinel).
 - Cmdline: `nx=` / `noapic` etc. — first-consumer refusals as F.15b.
 
-### F.16b — MTRR map + PAT (cache_bp_init leg, setup.c:1050)
-- MTRR: RDMSR MTRRcap (0x2FF): vcnt=8, fixed-bit presence (the
-  "3 fixed"), WR mask decode → `generic.c:388` print from LIVE MSRs
-  (`pr_info("MTRR map: %u entries (%u fixed + %u variable; max %u),
-  built from %u variable MTRRs")` — counts computed exactly as
-  generic.c:340-390 (fixed MTRRs 0x2BF/297/2A0 valid ⇒ 3; variable
-  ranges with valid+enabled ⇒ 1; max 19 = cap vcnt + …). State:
-  `boot_cpu_has` X86_FEATURE_MTRR; `mtrr_trim_uncached_memory`
-  returns 0 on the fixture (all RAM WB-covered or trim absent —
-  assert the trim NO-OP, else the second last_pfn re-derivation is
-  unmodelled).
-- PAT: RDMSR IA32_PAT (0x277) + X86_FEATURE_PAT gate → the
-  `memtype.c:223` line: `%s` = 8 entries joined by TWO spaces with
-  the trailing double-space (`"WB  WC  UC- UC  WB  WP  UC- WT  "`)
-  — decode table pat_cattr_name (memtype.c ~200: UC WC UC- reserved
-  WB WP WPc WT UC-). State: the CR0.CD / PAT MSR model.
-- MSRs: the payload already has rdmsr/wrmsr (tsc era) — reuse the
-  live-port seam; a decode NEVER echoes an un-pinned MSR guess.
+### F.16b — MTRR map + PAT (`cache_bp_init()` setup.c:1050 = mtrr_bp_init + pat_bp_init, cacheinfo.c:751-754) — FULLY PINNED
+- Position: AFTER last_pfn#1 (`max_pfn = e820__end_of_ram_pfn()`
+  :1047 — e820.c:860-895 prints) and BEFORE last_pfn#2
+  (`max_low_pfn = e820__end_of_low_ram_pfn()` :1070);
+  `if (mtrr_trim_uncached_memory(max_pfn))` :1051-1052 would
+  RE-DERIVE (extra last_pfn#1 print) — assert trim NO-OP on the
+  fixture (golden has no third last_pfn), loud otherwise.
+- MTRR print (generic.c:388-391): `"MTRR map: %u entries (%u
+  fixed + %u variable; max %u), built from %u variable MTRRs"` =
+  (cache_map_n, cache_map_fixed, cache_map_n − cache_map_fixed,
+  get_cache_map_size() = cache_map_fixed + 2·num_var_ranges +
+  (tom2≠0), num_var_ranges + (tom2≠0)) — fixture "4 entries (3
+  fixed + 1 variable; max 19), built from 8 variable MTRRs" ⇒
+  fixed=3, var=1, cap vcnt=8, tom2=0 ✓ arithmetic verified.
+- State decode (`mtrr_bp_init` mtrr.c:546, generic path gated
+  boot_cpu_has X86_FEATURE_MTRR = CPUID 0x80000001 EDX bit 12 —
+  LIVE cpuid leg, reuse the F.16a chain): RDMSR **0xFE0**
+  (MTRRcap: vcnt = cap & 0xff ⇒ 8; fixed-range presence bit 8;
+  WC bit — per generic_get_mtrr_state); RDMSR **0x2FF**
+  (MTRRdefType: enabled bit 11, FIXED_ENABLED bit 10, type
+  bits 7:0); fixed MSRs (generic.c:32-34, get_fixed_ranges
+  :584-597): 0x250 → 8 bytes (64K each, base 0), 0x258/0x259 → 16
+  bytes (16K each, base 0x80000), 0x268..0x26F → 64 bytes (4K
+  each, base 0xC0000) = 88 ranges; variable pairs
+  0x200+2i/0x201+2i for i < vcnt (valid+enabled+size decode per
+  get_var_mtrr_state).
+- Map build (mtrr_build_map :350-391, translate literally): FIXED
+  block only when FIXED_ENABLED: preset type = frs[0]; loop
+  i=1..87 with size ladder 0x10000, `size >>= 2` at i==8 and
+  i==24; emit add_map_entry on type change + final entry ⇒ the
+  coalesced cache_map_fixed count (fixture 3). Then variable
+  entries appended (fixture 1) ⇒ cache_map_n 4. NO cache_map
+  consumer in the payload yet (the pat/memtype consumers arrive
+  with page-table eras) — build the REAL map (entries vector),
+  print from it, record the map as STATE (the WB-coverage
+  trim-check + later consumers re-earn), never just the counts.
+- PAT (pat_bp_init → the :223 print): `x86/PAT: Configuration
+  [0-7]: %s` with the 8-slot name string "WB  WC  UC- UC  WB  WP
+  UC- WT  " (TWO spaces between names, trailing double space —
+  golden exact); decode IA32_CR_PAT **MSR 0x277** (fixture: the
+  0x00070106 default family) + X86_FEATURE_PAT gate (CPUID 1
+  EDX[16]) per pat_bsp_init; names per the pat_cattr table
+  (memtype.c ~200).
+- MSRs via the existing rdmsr_leg seam; a decode NEVER echoes an
+  un-pinned MSR guess; fixture-shape drift gates (cnts/base)
+  loud, golden-family facts asserted.
 
-### F.16c — DMI/SMBIOS walk (dmi_setup, setup.c:1011; drivers/firmware/dmi_scan.c)
-- Anchor scan: SMBIOS 32-bit entry `_SM_` in [0xF0000,0xFFFFF] step
-  16 (+ EBDA leg `smbios3` `_SM3_` first — fixture: SMBIOS 2.8 ⇒
-  legacy `_SM_` path, dmi_scan.c:631); checksum over hdr length;
-  version 2.8 ⇒ `SMBIOS %d.%d present.`; then dmi_tables_present
-  walk of the table area (max_version), type 0 (BIOS: vendor
-  "Arch Linux 1.17.0-2-2"?? — the DMI2 line renders
-  `dmi_ids_string` = `DMI: %s %s, BIOS %s %s` = product_name,
-  bios_version… pin the exact dmi_ids_string format (dmi_scan.c
-  ~500): "%s %s, %s %s %s" of sys_vendor/product_name/bios_vendor/
-  bios_version/bios_date — derive EXACTLY from the fixture strings
-  "QEMU Standard PC (Q35 + ICH9, 2009)" + "BIOS" +
-  "Arch Linux 1.17.0-2-2" + "04/01/2014"); `Memory slots populated:
-  1/1` (dmi_walk type-16 arrays → device locator count vs populated
-  count :838); dmi_devices/register_legs = later eras (the F.14a
-  quirk consumers already assume DMI ran). `dmi_setup` also
-  `dmi_scan_machine` + `dmi_present` (32-bit DMI `_32_` fallback —
-  assert the SMBIOS path).
-- This is the largest F.16 sub-unit (a real table walk with
-  string-table decodes); its own design section at implementation.
+### F.16c — DMI/SMBIOS walk (dmi_setup, setup.c:1011; drivers/firmware/dmi_scan.c) — PRODUCERS PINNED
+- Scan (`dmi_scan_machine` :720-762): remap [0xF0000, 0xFFFFF]
+  (`SMBIOS_ENTRY_POINT_SCAN_START` :18), 16-byte stride, `_SM3_`
+  checked first (buf[6] ∈ [24,32] + checksum), then legacy `_SM_`
+  (buf[5] length + dmi_checksum). Fixture SMBIOS 2.8 ⇒ legacy
+  `_SM_` path (dmi_present, :612-645): dmi_ver = smbios_ver or
+  `(buf[14]&0xF0)<<4|(buf[14]&0x0F)` then `<<=8`; dmi_num = LE16
+  buf+12; dmi_len = LE16 buf+6; dmi_base = LE32 buf+8.
+- Line 1: on `dmi_walk_early(dmi_decode)` OK ⇒ `pr_info("SMBIOS
+  %d.%d present.\n", dmi_ver>>16, (dmi_ver>>8)&0xFF)` ⇒ golden
+  `DMI: SMBIOS 2.8 present.` (pr_fmt `DMI: `); the `Legacy DMI`
+  arm (no smbios_ver) must NOT be taken (assert smbios_ver != 0,
+  else the arm renders faithfully + drift sentinel).
+- Line 2: `dmi_format_ids` (~:500): SYS_VENDOR + " " +
+  PRODUCT_NAME [+ "/" + BOARD_NAME when present] + ", BIOS " +
+  BIOS_VERSION + " " + BIOS_DATE, each print_filtered (non-
+  printable → space, collapse) ⇒ golden `QEMU Standard PC (Q35 +
+  ICH9, 2009), BIOS Arch Linux 1.17.0-2-2 04/01/2014` = sys "QEMU"
+  + product "Standard PC (Q35 + ICH9, 2009)" + NO board + BIOS
+  "Arch Linux 1.17.0-2-2" + "04/01/2014" — decode LIVE from the
+  type-0/type-1 structures + string tables (dmi_decode populates
+  dmi_strings), never echo golden literals.
+- Line 3: `dmi_setup` → `dmi_memdev_walk()` (type-16 arrays → nr
+  via mapped counts; type-17 → populated tally, :767-838 region)
+  → `pr_info("Memory slots populated: %d/%d\n", populated, nr)` ⇒
+  golden `1/1`.
+- The WALK is the functional core: dmi_walk_early over [dmi_base,
+  +dmi_len) — formatted sets: type+length+handle @0-3, strings
+  follow formatted area until double-NUL; dmi_decode fills
+  dmi_ident[type]/dmi_strings for types 0/1/2/16/17 (others
+  recorded-present for later consumers = STATE debt).
+- dmi_available gate + `!dmi_available ⇒ return` (no lines) =
+  fixture-shape sentinel `f16 dmi-absent`. `dump_stack_set_arch_
+  desc`/dmi-ids consumers = later eras (recorded). Largest F.16
+  sub-unit — its own design section at implementation.
 
-### F.16e — SMP MP-table (get_smp_config leg; mpparse.c:527-590)
-- `early_get_smp_config`: find `_MP_` floating pointer at
-  0x000f66c0 (fixture — the mb33-era pins may already know it:
-  CROSSCHECK); length = 16 bytes × fp length field (0x10 ⇒ the
-  PRINT RANGE [0x000f66c0-0x000f66cf] — `%#010lx-%#010lx` =
-  hash010llx pair); checksum of the fp; then mpc base from
-  fp->mpc (validate `_MPC_` + checksum), `memblock_reserve(base,
-  size)` + reserve the fp page; the PRINT happens only when the
-  checksum passes; `early_reserve_e820_mpc_newer`/mp_config_table
-  parse legs (mpc_oem/mpc_productid, entries — the mp_lpic
-  consumers) = STATE DEBTS (record, the mp33 topology already pins
-  entry facts; this leg registers fp + reserves + prints).
-- Position: after last_pfn#2, before RAMDISK.
+### F.16e — SMP MP-table (`mpparse_find_mptable`, mpparse.c:556-636; called setup.c:1076) — FULLY PINNED
+- `smp_scan_config(base, len)` (mpparse.c:556-597): 16-byte stride
+  scan; MATCH = u32-LE load == `SMP_MAGIC_IDENT`
+  (mpspec_def.h:15 = 0x5F504D5F, i.e. bytes `_MP_`) &&
+  `mpf->length == 1` && 16-byte checksum == 0 &&
+  `mpf->specification ∈ {1,4}`. On match: `smp_found_config = 1`,
+  `mpf_base = base`, `mpf_found = true`, PRINT `found SMP MP-table
+  at [mem %#010lx-%#010lx]` (base, base + sizeof(*mpf) − 1 =
+  base+15 — the PRINT RANGE for the fixture anchor 0x000f66c0 is
+  exactly the golden's `[mem 0x000f66c0-0x000f66cf]`),
+  `memblock_reserve(base, 16)`, and if `mpf->physptr`:
+  `smp_reserve_memory` = `memblock_reserve(physptr,
+  get_mpc_size(physptr))` where get_mpc_size = the `mpc->length`
+  u16 read at physptr (mparse.c:412-421; NO cap).
+- Scan sequence (`mpparse_find_mptable` :599-636): (0x0, 0x400) ||
+  (639·0x400 = 0x9FC00, 0x400) || (0xF0000, 0x10000) — first hit
+  short-circuits (fixture hits the THIRD range @0xf66c0); else EBDA
+  via u16@0x40E << 4, scan (addr, 0x400) — no short-circuit.
+- The earlier sketch's "16 × fp length" was WRONG (fp->length is
+  the constant 1; the fp is a fixed 16-byte struct) — corrected
+  here from source.
+- Payload: the reservations land in the REAL memblock list (the
+  F.15a-era infrastructure); 0xf66c0..cf lies inside the e820
+  DEVICE-reserved ROM range (not System RAM) so the meminfo/Memory:
+  accounting is unaffected — VERIFY check_meminfo rc=0 after the
+  insert (the mb8 reserve_bios_regions overlap is idempotent under
+  our memblock reserve semantics — re-verify, don't assume).
+  `smp_found_config = 1` recorded as a STATE fact for the
+  downstream mpparse/topology era (nothing in the F.15b windows
+  consumes it — verified: F.15b booted byte-exact with the leg
+  absent, so no false dependency).
+- No-match path: C prints NOTHING (the legacy "disabling MPS"
+  legs are config-gated OFF here) and continues — model: silent
+  no-op + a fixture-shape drift gate (no anchor found ⇒ loud,
+  golden family all have it). Position: between our last_pfn#2 and
+  RAMDISK prints (setup.c:1076 between the max_pfn block and
+  reserve_initrd).
 
 ### F.16d — CPU topo + PM-nosave + paravirt block (L70-L83) —
 FOLLOW-ON (after F.16a-c/e): depends on the mb33 CPU enumeration
@@ -170,15 +237,21 @@ Legs (new fn `f16a_bsp_features_and_apic_calls()`):
    the C leg has NO observable effect on this config family).
 
 Sentinels (`FERRINUX-PANIC-MODEL: f16 <what> out of model`):
-apic-driver-not-native (mb33 fact drift). NO `nx=` sentinel: the
+`calls-after-native` + `native-base` (BOTH in
+`f7a_setup_local_apic`, the LAPIC bring-up era — an initial
+in-era `f7a_lapic_base()` gate was WRONG: at the :996 position
+the F.7a latch has not run and C's leg touches no hardware;
+corrected per docs/design/f16a-nx-apic-static-calls.md),
+`nx-absent` (after the faithful KERN_NOTICE arm renders) and
+`endstate`. NO `nx=` sentinel: the
 pinned 7.3.9 tree has NO nx cmdline parameter (no
 `nx_priority`/`setup_nx` anywhere — grep-pinned; the legs are
-CPUID-only). The NX-ABSENT arm is NOT a sentinel: C continues with
-the pte-mask CLEAR + the KERN_NOTICE line, so the model renders
-the notice line and continues (a fixture-shape drift gate asserts
-the golden-family NX-SET fact separately, loud on drift — the
-drift gate protects the golden capture, the line model protects
-C semantics).
+CPUID-only). The NX-ABSENT arm is NOT a sentinel at the print: C
+continues with the pte-mask CLEAR + the KERN_NOTICE line, so the
+model renders the notice line and continues (a fixture-shape drift
+gate asserts the golden-family NX-SET fact separately, loud on
+drift — the drift gate protects the golden capture, the line model
+protects C semantics).
 
 Gates: live cpuid NX bit == golden-family fact (EDX 0x80000001
 leaf, bit 20 set on qemu64/qemu host family — assert, drift loud);

@@ -1,0 +1,91 @@
+    Checking kernel-x86-64 v0.0.0 (/home/jeremy/ferrinux/rust/arch/x86/kernel/kernel-x86-64)
+warning: avoid using `.att_syntax`, prefer using `options(att_syntax)` instead
+   --> arch/x86/kernel/kernel-x86-64/src/main.rs:103:17
+    |
+103 | # Syntax note: `.att_syntax` is REQUIRED here — see the crate header. Under
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(bad_asm_style)]` on by default
+
+warning: this operation has no effect
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:2786:14
+     |
+2786 |         outb(COM1 + 0, 0x01); // divisor low 1 => 115200 baud
+     |              ^^^^^^^^ help: consider reducing it to: `COM1`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#identity_op
+     = note: `#[warn(clippy::identity_op)]` on by default
+
+warning: doc list item without indentation
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:3512:9
+     |
+3512 |     /// including the prefix; wider values emit all their digits — the same
+     |         ^
+     |
+     = help: if this is supposed to be its own paragraph, add a blank line
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#doc_lazy_continuation
+     = note: `#[warn(clippy::doc_lazy_continuation)]` on by default
+help: indent this line
+     |
+3512 |     ///   including the prefix; wider values emit all their digits — the same
+     |         ++
+
+warning: doc list item without indentation
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:3513:9
+     |
+3513 |     /// minimum-width semantics as hash010llx above).
+     |         ^
+     |
+     = help: if this is supposed to be its own paragraph, add a blank line
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#doc_lazy_continuation
+help: indent this line
+     |
+3513 |     ///   minimum-width semantics as hash010llx above).
+     |         ++
+
+warning: manual `!RangeInclusive::contains` implementation
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:4294:12
+     |
+4294 |         if bios_start < 0x20000 || bios_start > 0x9f000 {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: use: `!(0x20000..=0x9f000).contains(&bios_start)`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#manual_range_contains
+     = note: `#[warn(clippy::manual_range_contains)]` on by default
+
+warning: manual `!RangeInclusive::contains` implementation
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:4380:12
+     |
+4380 |         if bios_start < 0x20000 || bios_start > 0x9f000 {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: use: `!(0x20000..=0x9f000).contains(&bios_start)`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#manual_range_contains
+
+warning: the loop variable `i` is only used to index `table`
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:4487:14
+     |
+4487 |     for i in 0..nr {
+     |              ^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#needless_range_loop
+     = note: `#[warn(clippy::needless_range_loop)]` on by default
+help: consider using an iterator
+     |
+4487 -     for i in 0..nr {
+4487 +     for <item> in table.iter().take(nr) {
+     |
+
+warning: the loop variable `i` is used to index `zone_movable_pfn`
+    --> arch/x86/kernel/kernel-x86-64/src/main.rs:4868:14
+     |
+4868 |     for i in 0..MB9_MAX_NUMNODES {
+     |              ^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#needless_range_loop
+help: consider using an iterator and enumerate()
+     |
+4868 -     for i in 0..MB9_MAX_NUMNODES {
+4868 +     for (i, <item>) in zone_movable_pfn.iter().enumerate().take(MB9_MAX_NUMNODES) {
+     |
+
+warning: `kernel-x86-64` (bin "ferrinux-x86-64") generated 8 warnings (run `cargo clippy --fix --bin "ferrinux-x86-64" -p kernel-x86-64 -- --no-deps` to apply 3 suggestions)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.45s

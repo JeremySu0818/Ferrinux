@@ -67,6 +67,29 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.16a LANDED (matrix f16a1 **20/20**, one sanctioned
+  pit-class flag4096 retry; evidence
+  `docs/evidence/f16a-nx-apic-static-calls/`; design
+  `docs/design/f16a-nx-apic-static-calls.md`): the golden L26-L27
+  pair (`NX (Execute Disable) protection: active`, `APIC: Static
+  calls initialized`) is FUNCTIONAL between the e820 table and the
+  tsc pair — `x86_configure_nx`+`x86_report_nx` over the EXACT
+  generic_identify extended-CPUID chain (common.c:1061-1065, leaf
+  0x80000000 mask-guard + EDX[20]) and `apic_setup_apic_calls` as
+  the native-driver wiring FACT (15 slots pinned; no-hardware C
+  semantics preserved). FINDING recorded: the first draft's in-era
+  `f7a_lapic_base()` gate live-panicked (`lapic-base-unlatched`) —
+  the :996 position precedes the F.7a latch; gates MOVED to
+  f7a_setup_local_apic cross-legs (`calls-after-native` order +
+  `native-base` identity, both inside the same meminfo-gated
+  flow). `acpi_mps_check` = documented MPPARSE=y config-gated
+  silent-return leg. NX-absent renders C's faithful KERN_NOTICE
+  then drift-sentinel. Windows BYTE-EXACT both geometries (pair
+  files), each line exactly-once, zero sentinels full slice;
+  reg-4096 compare_boot DIFF-PASS; 8 window-checker runs rc=0;
+  workspace 1028/0, clippy 8, fmt clean; image `6e005847…`
+  (record `dist/f16a`). DEBTS: pte-mask word + static-call
+  machinery → page-table/APIC-driver eras.
 - F.15b LANDED (matrix f15b2 **20/20**, two sanctioned
   pit-class flag2048 retries; evidence
   `docs/evidence/f15b-acpi-boot-init/`; design

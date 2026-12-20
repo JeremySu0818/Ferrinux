@@ -1,0 +1,2 @@
+NX (Execute Disable) protection: active
+APIC: Static calls initialized

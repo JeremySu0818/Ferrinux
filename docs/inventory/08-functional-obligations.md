@@ -1269,6 +1269,36 @@ initialization; sequencing does not follow golden line order.
     ownership (mb33), acpi_penalize_sci_irq (F.9 consumers pin
     effects), hpet_res late-era, NODE_DATA gap, DMI D-15-1.
     Cluster window byte-exact both geometries; workspace 1028/0.
+- **F.16 — e820→RAMDISK setup-features cluster** (arch/x86/kernel
+  setup.c :975-1076 legs; spec `docs/design/f16-e820-to-ramdisk-
+  cluster.md`, golden gap L28-L37 m4096): NX configure/report, APIC
+  static calls, DMI/SMBIOS, MTRR/PAT, SMP MP-table — the stream
+  families between the e820 table and RAMDISK.
+  - **F.16a LANDED 2026-12-20** (matrix f16a1 **20/20**, one
+    sanctioned `tsc era pit-fail` retry; evidence `docs/evidence/f16a-nx-apic-static-calls/`; design
+    `docs/design/f16a-nx-apic-static-calls.md`): FUNCTIONAL —
+    `x86_configure_nx`+`x86_report_nx` (setup.c:848-870) with the
+    exact generic_identify extended-CPUID chain (common.c:1061-
+    1065) + `apic_setup_apic_calls` (apic/init.c:83-89, native-
+    driver wiring FACT, 15 slots pinned) at the golden L26-L27
+    position; `acpi_mps_check` documented MPPARSE=y config-gated
+    no-op. Gates: nx-absent (after faithful NOTICE arm),
+    `calls-after-native`+`native-base` cross-legs IN
+    f7a_setup_local_apic (the initial in-era f7a_lapic_base gate
+    was WRONG — F.7a latch not yet established; recorded),
+    endstate. Windows BYTE-EXACT both geometries; windows checkers
+    8/8 rc=0; reg compare_boot DIFF-PASS; workspace 1028/0.
+    DEBTS: pte-mask word + static-call machinery to the
+    page-table/APIC-driver-object eras.
+  - OPEN: **F.16b** MTRR map + x86/PAT (cache_bp_init
+    cacheinfo.c:751-754; MSRs 0xFE0/0x2FF/0x250/0x258-9/0x268-f/
+    0x200+/0x277 pinned; map-build coalescing translate);
+    **F.16c** DMI/SMBIOS trio (_SM_ scan, dmi_walk_early +
+    string-table decode, format_ids + memdev_walk formats pinned);
+    **F.16e** SMP MP-table (smp_scan_config 3-range scan +
+    memblock reserves, fully pinned, code drafted); **F.16d** CPU
+    topo + PM-nosave + paravirt (L70-L83) + NODE_DATA stay with
+    their dependency eras.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.
