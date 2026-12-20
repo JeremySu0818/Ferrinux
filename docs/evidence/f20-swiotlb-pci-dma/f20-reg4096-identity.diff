@@ -1,0 +1,23 @@
+8c8
+< Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Sun Dec 20 14:43:13 CST 2026
+---
+> Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Sun Dec 20 15:11:01 CST 2026
+32c32
+< tsc: Detected 3686.242 MHz processor
+---
+> tsc: Detected 3686.135 MHz processor
+100a101
+> software IO TLB: area num 4.
+124,125c125,126
+< clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a4523e22fd, max_idle_ns: 881591055215 ns
+< Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.48 BogoMIPS (lpj=3686242)
+---
+> clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a4457dc114, max_idle_ns: 881590474837 ns
+> Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.27 BogoMIPS (lpj=3686135)
+150c151
+< Memory: 4118308K/4193780K available (807K kernel code, 757K rwdata, 56K rodata, 0K init, 1802K bss, 75388K reserved, 0K cma-reserved)
+---
+> Memory: 4051984K/4193780K available (822K kernel code, 757K rwdata, 58K rodata, 0K init, 1802K bss, 141712K reserved, 0K cma-reserved)
+275a277,278
+> PCI-DMA: Using software bounce buffering for IO (SWIOTLB)
+> software IO TLB: mapped [mem 0x0000000077c00000-0x000000007bc00000] (64MB)

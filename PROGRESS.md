@@ -67,6 +67,42 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.20 LANDED (matrix f20a **pass=20 fail=0**; evidence
+  `docs/evidence/f20-swiotlb-pci-dma/`; design
+  `docs/design/f20-swiotlb.md` + analysis archive
+  `docs/design/f20-swiotlb-notes.md`): the SWIOTLB/PCI-DMA era is
+  FUNCTIONAL in two eras. Era A `f20a_arch_mm_preinit` (the 7.3.9
+  weak-hook slot mm_init.c:2643 — between vfs_caches_init_early and
+  build_all_zonelists): faithful `iommu=`/`swiotlb=` early_param
+  walkers over the REAL cmdline (C's exact prefix tests, statement
+  order, pr_warn arms, usedac early-return, bare-token NULL
+  semantics; `pt`/`nopt`/`track_hiwater` legs = fail-loud sentinels
+  for the unimplemented iommu-core/debugfs state); pci_swiotlb_detect
+  gate `!no_iommu && max_pfn(==max_possible_pfn) > MAX_DMA32_PFN` —
+  memory-CONDITIONAL (q35 m4096 spill only); amd/intel detect legs
+  silent-by-config/table with IVRS/DMAR presence sentinels over the
+  F15 live table census + xen NATIVE assert; swiotlb_init_remap
+  REAL operations: the 64MiB pool via memblock top-down
+  ARCH_LOW-bounded search + slots(24B×32768)/areas(4×16B) ANYWHERE
+  allocations + C's exhaustive init loops executed on LIVE memory
+  (free-list `min(128-i%128, nslabs-i)`, INVALID_PHYS_ADDR, memset
+  0x4000000) + `area num 4.` from the LIVE F16D3 cpu_possible mask
+  (golden L103 byte-exact) + adjust/roundup/halving legs faithful;
+  in-payload endstate gate (live slot/area/pool reads back +
+  memblock reservations + token/config independent defaults). Era B
+  `f20b_pci_iommu_init` (rootfs level between mb44f and mb45f per
+  vmlinux.lds.h:951-962): the golden L290-291 pair from LIVE pool
+  state (`(64MB)` byte-exact, addresses = permitted-drift placement
+  class with end==start+64MiB relation asserted) or swiotlb_exit's
+  faithful silent legs (teardown = iommu-detected-era sentinel).
+  Verification: m4096 reg/flag gain EXACTLY the trio (305→308 raw);
+  2048/512/256 boots vs F.19 baselines = permitted drift ONLY
+  (stamp/TSC/Memory-live-line); zero sentinels all six spot boots;
+  compare_boot DIFF-PASS ×2; 8 window-checker runs rc=0 (no checker
+  change — no window spans the new lines); clippy exactly 8;
+  workspace 1032/0; image 3ae10cba…. Next: **F.21 AP bring-up +
+  per-CPU calibrate cluster** (golden L152-L156 — see inventory 08
+  NEXT).
 - F.19 LANDED (matrix f19a **pass=20 fail=0**; evidence
   `docs/evidence/f19-feature-bit-fidelity/`; design
   `docs/design/f19-feature-bit-fidelity.md`): three
