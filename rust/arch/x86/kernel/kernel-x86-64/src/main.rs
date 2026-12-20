@@ -3848,7 +3848,10 @@ fn sched_clock_now() -> u64 {
 }
 
 // ===========================================================================
-// M-B.5c: reservation model + memory accounting (opt-in)
+// M-B.5c: reservation model + memory accounting (UNCONDITIONAL —
+// F.17b; the historical ferrinux.meminfo opt-in gate is documented in
+// docs/design/f17b-degate-mb5c.md: it suppressed ~277 unconditional
+// golden lines on plain boots and was pure behavior suppression)
 // ===========================================================================
 //
 // Design note docs/design/x86-memory-slice.md §3.3/§3.5/§4. Baseline flow
@@ -3859,9 +3862,10 @@ fn sched_clock_now() -> u64 {
 //   e820__memblock_setup :1089 -> ingest the (trimmed) map into memblock
 //   reserve_initrd       :1185 -> "RAMDISK:" line
 //   mem_init_print_info  (mm_init.c:2550-2598) -> "Memory:" line
-// Emission is OPT-IN via the `ferrinux.meminfo` kernel command-line flag
-// (§4 M-B.5c): fixed-condition captures stay protocol-clean; the
-// differential run passes the flag. The pre-buddy "Memory:" model and its
+// Emission was historically OPT-IN via the `ferrinux.meminfo` flag
+// (§4 M-B.5c); F.17b removed the gate — every era here is C-unconditional
+// behavior, and the flag remains only as the echoed token on the
+// checker-facing flag boots. The pre-buddy "Memory:" model and its
 // recorded caveats are in §3.5 — available/reserved are modeled (the real
 // buddy allocator lands later); the HARD checks are line format +
 // K(physpages) total parity + reserved self-consistency. The emission
@@ -4496,7 +4500,7 @@ fn mb8_probe(zp: usize) {
 }
 
 // ===========================================================================
-// M-B.9: zone/memmap emission unit (opt-in, ferrinux.meminfo)
+// M-B.9: zone/memmap emission unit (unconditional; F.17b)
 // ===========================================================================
 //
 // Design note docs/design/x86-memory-slice.md §3.8 (M-B.9a). Mirrored
@@ -4517,7 +4521,7 @@ fn mb8_probe(zp: usize) {
 //                 memmap_init_zone_range (:915-937) → init_unavailable_range
 //                 (:820-836 — "On node %d, zone %s: %lld pages in
 //                 unavailable ranges" print :834-835, gated pgcnt != 0).
-// Emission gated by ferrinux.meminfo (D6); positions = the golden timestamp
+// Emission unconditional (D6; F.17b); positions = the golden timestamp
 // order (last_pfn prints before RAMDISK; NUMA lines after RAMDISK; the zone
 // cluster before Memory:).
 
@@ -5095,7 +5099,7 @@ fn mb9_zone_cluster(memory: &memblock::RegionList, model: &Mb9ZoneModel) {
 }
 
 // ===========================================================================
-// M-B.14: the vfs-caches-early window (opt-in, ferrinux.meminfo)
+// M-B.14: the vfs-caches-early window (unconditional; F.17b)
 // ===========================================================================
 //
 // Design note docs/design/x86-memory-slice.md §3.17 (M-B.14a). The
@@ -5282,7 +5286,7 @@ fn mb14_vfs_caches_early(
 }
 
 // ===========================================================================
-// M-B.10: zonelist emission window (opt-in, ferrinux.meminfo)
+// M-B.10: zonelist emission window (unconditional; F.17b)
 // ===========================================================================
 //
 // Design note docs/design/x86-memory-slice.md §3.9 (M-B.10a). The four
@@ -5330,7 +5334,7 @@ const MB10_PAGEBLOCK_NR_PAGES: u64 = 1 << 9;
 const MB10_MIGRATE_TYPES: u64 = 4;
 
 /// The zonelist window (design §3.9; D12 gating = the enclosing
-/// ferrinux.meminfo gate; D13 positions = after the zone cluster,
+/// caller block (unconditional since F.17b); D13 positions = after the zone cluster,
 /// before Memory:).
 fn mb10_zonelist_cluster(model: &Mb9ZoneModel) {
     // --- build_zonerefs_node (:5839-5855) + check_highest_zone: zone_type
@@ -5454,7 +5458,7 @@ fn mb10_zonelist_cluster(model: &Mb9ZoneModel) {
 /// differential authority stays in the mirror tests (the M-B.11c-c
 /// 17-scenario DIFF-PASS).
 ///
-/// PLACEMENT NOTE: the call sits inside the flag-gated
+/// PLACEMENT NOTE: the call sits inside the (F.17b-unconditional)
 /// mb5c_memory_accounting (the memory model is built there) — the
 /// baseline's memblock_free_all is UNCONDITIONAL; the unconditional
 /// placement (with the model construction split from the gated
@@ -5858,7 +5862,7 @@ fn mb18f_percpu_section_check() {
 /// faithful bound; effective at -m 4096 — the high RAM excluded).
 ///
 /// SILENT (the M-B.15 "Embedded ..." window deferred — image-specific,
-/// open item (iv)); flag-gated (the mb5c path); the empirical check =
+/// open item (iv)); runs in the mb5c flow (unconditional since F.17b); the empirical check =
 /// the access arithmetic against the runtime allocation.
 fn mb18f3_percpu_setup(memory: &memblock::RegionList, reserved: &mut memblock::RegionList) {
     // The sizing inputs (the constants above).
@@ -6075,7 +6079,7 @@ fn panic_model_console_desc(
 /// gates with DERIVED values (the per-site map + formulas: design
 /// boot-mid-window-slice.md §2); the window's MACHINERY (rcu node tree,
 /// irq_desc allocation, timekeeping init, …) stays with its later slice
-/// (boundaries B-24-1..5 there). Flag-gated (silent on the reg runs);
+/// (boundaries B-24-1..5 there). Silent in the golden-identical flow;
 /// the boot verification pass pins the derived quantities against the
 /// golden-recorded constants.
 fn mb24_start_kernel_window() {
@@ -25571,8 +25575,8 @@ fn mb16c_vmalloc_init(zone_model: &Mb9ZoneModel) {
 /// and the init loop ×4 nodes. SILENT on success (the golden emits
 /// nothing here — verified: 0 "Failed to allocate" lines); the pr_err
 /// branch (:5477-5479) emits the message (the failure-path fidelity —
-/// unreachable under the golden conditions). Flag-gated (the window
-/// function's ferrinux.meminfo gate). Position: after mb16c (the
+/// unreachable under the golden conditions). Unconditional (F.17b;
+/// the window function's caller block). Position: after mb16c (the
 /// :5558 call follows the :5540 cache creation).
 fn mb19b_vmalloc_init(zone_model: &Mb9ZoneModel) {
     // SAFETY: single-threaded early boot, interrupts disabled, sole
@@ -25633,8 +25637,8 @@ fn mb19b_vmalloc_init(zone_model: &Mb9ZoneModel) {
 /// branch :5436-5446 — design §5; the FULL mechanism is the crate's
 /// vmap_init_free_space — the M-B.20e.1 transcription + the M-B.20e.2
 /// oracle leg). SILENT (the golden emits nothing here — vmap_init_
-/// free_space has no output path). Flag-gated (the window function's
-/// ferrinux.meminfo gate — the caller block). Position: after mb19b
+/// free_space has no output path). Unconditional (F.17b; the window
+/// function's caller block). Position: after mb19b
 /// (the :5577 call follows the :5558 call).
 fn mb20_vmalloc_free_space() {
     // SAFETY: single-threaded early boot, interrupts disabled, sole
@@ -26309,13 +26313,14 @@ fn f15a_acpi_boot_table_init(zp: usize, reserved: &mut memblock::RegionList) {
     }
 }
 
-/// M-B.5c body (see the section header). Called from rust_main after the
-/// early protocol output; a no-op without the `ferrinux.meminfo` flag (the
-/// M-B.3/M-B.5a/M-B.5b boots are the regression gate).
+/// M-B.5c body (see the section header) — the setup_arch-mid →
+/// start_kernel-early model chain. Called from rust_main after the
+/// early protocol output; UNCONDITIONAL since F.17b (docs/design/
+/// f17b-degate-mb5c.md): the former `ferrinux.meminfo` early-return
+/// suppressed ~277 unconditional golden lines on plain boots; the
+/// flag now survives only as the (real, echoed) cmdline token
+/// distinguishing the checker-facing flag boots.
 fn mb5c_memory_accounting(zp: usize) {
-    if !cmdline_has(zp, b"ferrinux.meminfo") {
-        return;
-    }
     // SAFETY: single-threaded early boot, interrupts disabled, sole
     // accessor (MB5A_*/MB5C_* static invariants); zp is the 4096-byte
     // zeropage constructed by setup.S.
@@ -26780,14 +26785,14 @@ fn mb5c_memory_accounting(zp: usize) {
         // time_init announce stretch; design boot-mid-window-slice.md).
         // Emission-position rule: golden order (SLUB L103 < window <
         // Memory: L152); the window's machinery stays with its later
-        // slices. Flag-gated (this whole region is ferrinux.meminfo);
+        // slices. Unconditional (F.17b);
         // silent on success; the verification pass is fail-loud.
         mb24_start_kernel_window();
 
         // --- M-B.25: the console announce pair (golden L116-117 — the
         // vgacon console description + the console= ttyS0 enabled line;
         // design boot-mid-window-slice.md §6). Golden order: L115 <
-        // L116/117 < L131-137 < L141/142 < Memory: L152. Flag-gated;
+        // L116/117 < L131-137 < L141/142 < Memory: L152. Unconditional (F.17b);
         // fail-loud sentinels.
         mb25_console_announce(zp);
 
@@ -27130,23 +27135,22 @@ fn mb5c_memory_accounting(zp: usize) {
         // --- M-B.16b: the post-Memory: head cache window (design
         // §3.19): ptlock_cache_init + the pgtable/debug no-op records.
         // AFTER the Memory: emit (the mm_core_init tail order —
-        // :2677-2679 follow mem_init :2669); flag-gated (this function
-        // early-returns without ferrinux.meminfo — the reg ×4 strict-
-        // protocol gate holds). Silent — no new output.
+        // :2677-2679 follow mem_init :2669); unconditional (F.17b — the
+        // former reg-gate early-return is removed). Silent — no new output.
         mb16_pgtable_head_window(&zone_model);
 
         // --- M-B.16c: the vmalloc_init head — the vmap_area cache
         // (design §3.19; mm/vmalloc.c:5540 — KMEM_CACHE). AFTER mb16b
         // (the :2680 vmalloc_init follows the :2677 ptlock). The rest
         // of vmalloc_init: the per-cpu vbq loop + vmap_init_nodes +
-        // free_space LANDED (below); shrinker deferred. Flag-gated +
+        // free_space LANDED (below); shrinker deferred. Unconditional (F.17b) +
         // silent.
         mb16c_vmalloc_init(&zone_model);
 
         // --- M-B.18f.4b/c: the vbq loop body (mm/vmalloc.c:5542-5552
         // — the per-cpu vmap_block_queue/vfree_deferred init). AFTER
         // mb16c (the :5542 loop follows the :5540 cache) and BEFORE
-        // mb19b (the :5558 nodes call follows the loop). Flag-gated +
+        // mb19b (the :5558 nodes call follows the loop). Unconditional (F.17b) +
         // SILENT on success (the golden emits nothing here); the boot
         // verification pass re-reads every field the loop stored.
         mb18f4_vbq_init();
@@ -27155,14 +27159,14 @@ fn mb5c_memory_accounting(zp: usize) {
         // mm/vmalloc.c:5558). AFTER mb16c (the :5558 call follows the
         // :5540 cache). The large-kmalloc node array (order 3 — the
         // probe-verified product 4×6272) + the globals + the init loop
-        // ×4. Flag-gated + silent on success (the golden emits nothing).
+        // ×4. Unconditional (F.17b) + silent on success (the golden emits nothing).
         mb19b_vmalloc_init(&zone_model);
 
         // --- M-B.20f: the vmap_init_free_space window (design
         // rbtree-slice.md §5; mm/vmalloc.c:5577). AFTER mb19b (the
         // :5577 call follows the :5558 call). ONE zalloc + the single
         // augmented insert of [1, ULONG_MAX) (the vmlist ≡ empty) +
-        // vmap_initialized = true (:5578). Flag-gated + silent.
+        // vmap_initialized = true (:5578). Unconditional (F.17b) + silent.
         mb20_vmalloc_free_space();
 
         // --- M-B.23a: the vmalloc_init tail — the vmap-node shrinker
@@ -27170,7 +27174,7 @@ fn mb5c_memory_accounting(zp: usize) {
         // vmap_initialized = true :5578). The shrinker_alloc + the
         // callback stores + shrinker_register over the slub model
         // (the first small-kmalloc consumers) + the boot verification.
-        // Flag-gated + silent on success.
+        // Unconditional (F.17b) + silent on success.
         mb23a_vmap_node_shrinker(&zone_model);
     }
 }
@@ -27377,10 +27381,11 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
         }
     }
 
-    // M-B.5c: reservation model + memory accounting (opt-in via
-    // ferrinux.meminfo; design note §4). Runs after the early protocol
-    // output; a no-op without the flag, so the M-B.3/M-B.5a/M-B.5b boots
-    // (strict protocol DIFF-PASS) are the regression gate.
+    // M-B.5c: the setup_arch-mid → start_kernel-early model chain
+    // (design note §4; UNCONDITIONAL since F.17b — the former
+    // ferrinux.meminfo gate hid ~277 golden lines on plain boots;
+    // docs/design/f17b-degate-mb5c.md). Runs after the early protocol
+    // output.
     mb5c_memory_accounting(zp);
 
     // M-B.8 analysis probe (gated by ferrinux.probe; design §3.7): the

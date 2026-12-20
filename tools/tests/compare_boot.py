@@ -523,11 +523,29 @@ def check_line_protocol(gbytes, rbytes, report, mode=None) -> bool:
             report.append(f"  PASS e820 protocol lines: all {len(r_e820)} byte-exact"
                           " (format, spacing, type names, order)")
 
-    # order sanity: kinds sequence of the subset (banner, cmdline, header,
+    # order sanity: kinds sequence of the SUBSET (banner, cmdline, header,
     # mem/gap*) must match between sides (implied by element-wise compare
-    # above, stated for the record)
-    g_seq = [k for k in g_kinds if k != "banner"]
-    r_seq = [k for k in r_kinds if k != "banner"]
+    # above, stated for the record). F.17b correction: the subset ENDS
+    # with the e820 block (the documented contiguous window "banner ->
+    # Command line -> RAM map header -> BIOS-e820 table"), so BOTH sides'
+    # kind sequences are taken up to each side's last mem/gap record.
+    # The pre-F.17b code compared ALL records, which silently demanded
+    # the replacement emit NOTHING after the e820 table — an artifact of
+    # the era when the mid-boot model was flag-gated; full-log content
+    # parity is owned by the window checkers + the flag boots (see
+    # docs/design/f17b-degate-mb5c.md). The uniqueness/count checks above
+    # remain GLOBAL over the whole log (exactly-one cmdline/header,
+    # e820 line sets), so the de-gated tail cannot smuggle protocol
+    # re-emissions.
+    def subset_seq(kinds):
+        last = -1
+        for i, k in enumerate(kinds):
+            if k in ("mem", "gap"):
+                last = i
+        return [k for k in kinds[: last + 1] if k != "banner"]
+
+    g_seq = subset_seq(g_kinds)
+    r_seq = subset_seq(r_kinds)
     if g_seq != r_seq:
         report.append(f"  FAIL record order: golden={g_seq} replacement={r_seq}")
         ok = False
