@@ -147,6 +147,31 @@ def calib_family_kind(msg: bytes):
     return None
 
 
+# F.22: the mtrr_state_warn quintet (generic.c:730-745) — five EXACT
+# lines in fixed order, printed by mtrr_init_finalize when the APs'
+# MSRs had to be corrected. Byte-exact on BOTH sides (the mask pin
+# 0x07 guarantees all three inconsistency lines); position is the
+# hard invariant: contiguously strictly between the "PCI: Using
+# configuration type 1" and "kprobes:" anchors of the post-Memory
+# window. Extracted from the [4] byte-exact sequence and checked in
+# [4m] (like the calib family in [2c]).
+MTRR_QUINTET_RES = (
+    re.compile(rb"^mtrr: your CPUs had inconsistent fixed MTRR settings$"),
+    re.compile(rb"^mtrr: your CPUs had inconsistent variable MTRR settings$"),
+    re.compile(rb"^mtrr: your CPUs had inconsistent MTRRdefType settings$"),
+    re.compile(rb"^mtrr: probably your BIOS does not setup all CPUs\.$"),
+    re.compile(rb"^mtrr: corrected configuration\.$"),
+)
+
+
+def mtrr_quintet_kind(msg: bytes):
+    """0-4 = which MTRR_QUINTET_RES matched, None = not quintet."""
+    for k, rx in enumerate(MTRR_QUINTET_RES):
+        if rx.fullmatch(msg):
+            return k
+    return None
+
+
 # F.6b host-measured line shapes ([2] structural comparison, [17]).
 # The tsc-early registration line: mask is CLOCKSOURCE_MASK(64)
 # (tsc.c:1158-1160 identity — byte-pinned); max_cycles/max_idle_ns
@@ -493,9 +518,10 @@ def main():
     # ends since M-B.36-F — the replacement now emits that anchor and
     # the section [5] window after it), assembled by the content
     # anchors (the 7 M-B.34 lines + the 9 M-B.35 device-probe lines;
-    # the deferred lines — "PM: RTC time:", the "audit: type=2000"
-    # timestamp line and the five mtrr: cross-CPU-MSR lines — are NOT
-    # anchored). The replacement side: protocol messages after
+    # the deferred lines — "PM: RTC time:" and the "audit: type=2000"
+    # timestamp line — are NOT anchored; the five mtrr: lines are
+    # extracted and HARD-checked structurally in [4m] (F.22)).
+    # The replacement side: protocol messages after
     # "Memory:" CUT AT the replacement's own "ACPI: 1 ACPI AML
     # tables" anchor (the [5] window covers from there on).
     if bounds["golden"] is not None and bounds["replacement"] is not None:
@@ -523,6 +549,27 @@ def main():
                     m for m in repl[bounds["replacement"][1] + 1:r2_cut[0]]
                     if not m.startswith(b"FERRINUX")
                 ]
+            # F.22: split the mtrr quintet out of both raw windows
+            # (checked structurally in [4m] below); the byte-exact
+            # [4] comparison then runs on the modeled remainder.
+            def split_mtrr(win):
+                fam, keep = [], []
+                for i, m in enumerate(win):
+                    if mtrr_quintet_kind(m) is not None:
+                        fam.append((i, m))
+                    else:
+                        keep.append(m)
+                return fam, keep
+
+            g2_raw_window = g2_window
+            r2_raw_window = r2_window
+            g2_fam, g2_window = split_mtrr(g2_raw_window)
+            r2_fam, r2_window = split_mtrr(r2_raw_window)
+            log(
+                f"[4] mtrr quintet (F.22 — structural contract [4m]): golden "
+                f"{len(g2_fam)} line(s) / replacement {len(r2_fam)} line(s) "
+                f"extracted; modeled window {len(g2_window)} vs {len(r2_window)}"
+            )
             post_anchors = [
                 (b"devtmpfs: initialized", 1),
                 (b"posixtimers hash table entries: ", 1),
@@ -584,6 +631,41 @@ def main():
                 if mism2 == 0:
                     log(f"[4] all {len(seq2)} post-Memory messages "
                         f"byte-identical (replacement tail == sequence)")
+
+            # [4m] F.22: the mtrr_state_warn quintet STRUCTURAL
+            # contract (see MTRR_QUINTET_RES). Hard invariants on
+            # BOTH sides: exactly the five shape-exact lines in the
+            # fixed order, contiguously, strictly between the
+            # "PCI: Using configuration type 1" and "kprobes:"
+            # anchors of the RAW post-Memory window.
+            for name, fam, win in (
+                ("golden", g2_fam, g2_raw_window),
+                ("replacement", r2_fam, r2_raw_window),
+            ):
+                kinds = [mtrr_quintet_kind(m) for _, m in fam]
+                if kinds != [0, 1, 2, 3, 4]:
+                    fails.append(
+                        f"[4m] {name}: mtrr quintet kinds {kinds} "
+                        f"(expected [0, 1, 2, 3, 4] in order)"
+                    )
+                    continue
+                idxs = [i for i, _ in fam]
+                pci = [i for i, m in enumerate(win)
+                       if m.startswith(b"PCI: Using configuration type 1")]
+                kp = [i for i, m in enumerate(win)
+                      if m.startswith(b"kprobes: kprobe jump-optimization")]
+                if len(pci) != 1 or len(kp) != 1 or not (
+                    pci[0] < idxs[0] and idxs[-1] < kp[0]
+                    and idxs == list(range(idxs[0], idxs[0] + 5))
+                ):
+                    fails.append(
+                        f"[4m] {name}: mtrr quintet not contiguous "
+                        f"between PCI-type-1 and kprobes "
+                        f"(idxs {idxs}, pci {pci}, kprobes {kp})"
+                    )
+                else:
+                    log(f"[4m] {name}: quintet at {idxs[0]}-{idxs[-1]} "
+                        f"(PCI-type-1 #{pci[0]}, kprobes #{kp[0]})")
 
     # [5] the M-B.36-F ACPI table-load / namespace / PCI-root window
     # (design §17), CONTRACT MIGRATED for F.9c-1 (2026-12-19): the

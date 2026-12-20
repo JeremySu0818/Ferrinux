@@ -14916,9 +14916,10 @@ pub extern "C" fn f21_ap_entry(cpu: u64) -> ! {
     // start_secondary's online leg (the lock_vector_lock window is
     // the recorded absence): set CPU online.
     F21_ONLINE.fetch_or(1u64 << c, core::sync::atomic::Ordering::SeqCst);
-    // The park (idle_threads absent — design §4): halt forever with
-    // interrupts never enabled.
-    halt_forever()
+    // The park (idle_threads absent — design §4): poll for the F.22
+    // cache_aps_init rendezvous instead of halting unconditionally
+    // (the AP runs cache_cpu_init once per request, then re-parks).
+    f21_ap_park(c)
 }
 
 /// `check_tsc_warp(timeout)` (tsc_sync.c:266-325): the two-CPU TSC
@@ -15380,12 +15381,193 @@ fn f21_ap_calibrate_delay(cpu: usize) {
     F21_LPJ_GLOBAL.store(lpj, core::sync::atomic::Ordering::SeqCst);
 }
 
+// ---------------------------------------------------------------------------
+// F.22: the mtrr_state cluster — `cache_aps_init` (native_smp_cpus_done)
+// + `mtrr_init_finalize` (subsys_initcall, mtrr.c:614-634). The golden
+// L170-L174 quintet (mtrr_state_warn, generic.c:730-745).
+// ---------------------------------------------------------------------------
+
+/// The `stop_machine(cache_rendezvous_handler)` mailbox (C: the
+/// handler runs once per online CPU, serially, on the target CPU).
+/// F22_CACHE_REQ[c] = 1 wakes the parked AP into `cache_cpu_init`
+/// (the F.16b bracket, live MSRs); the AP acks and re-parks. The
+/// serial release order makes the shared `deftype_lo`/`saved_cr4`
+/// F16B_STATE fields safe exactly as C's stop_machine makes them
+/// safe (single active CPU at a time).
+static F22_CACHE_REQ: [core::sync::atomic::AtomicU8; 4] = [
+    core::sync::atomic::AtomicU8::new(0),
+    core::sync::atomic::AtomicU8::new(0),
+    core::sync::atomic::AtomicU8::new(0),
+    core::sync::atomic::AtomicU8::new(0),
+];
+static F22_CACHE_ACK: [core::sync::atomic::AtomicU8; 4] = [
+    core::sync::atomic::AtomicU8::new(0),
+    core::sync::atomic::AtomicU8::new(0),
+    core::sync::atomic::AtomicU8::new(0),
+    core::sync::atomic::AtomicU8::new(0),
+];
+
+/// The out-of-model boundary (F.22): every arm is a divergence from
+/// the golden mtrr cluster (fixture drift in the AP MSRs or the
+/// rendezvous). NEVER on the golden path.
+fn panic_model_f22(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: f22 ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// `mtrr_save_state` (mtrr.c:601-610, native_kick_ap :1104 — runs
+/// BEFORE do_boot_cpu, on the BSP): `smp_call_function_single(
+/// first_cpu=cpu0, mtrr_save_fixed_ranges)` — the BSP is the target,
+/// so the call-function substitution is direct. `mtrr_save_fixed_
+/// ranges` (generic.c:599-604) re-reads the 11 fixed-range MSRs into
+/// `mtrr_state.fixed_ranges` (`get_fixed_ranges` :577-593:
+/// 0x250, 0x258/0x259, 0x268..0x26f) — a silent state refresh
+/// (C's SMI-change guard). C's early return (`!mtrr_enabled() ||
+/// !mtrr_state.have_fixed`) is pinned by the F.16b endstate gate;
+/// a drift there is a sentinel, never a silent skip.
+fn f22_mtrr_save_state() {
+    // SAFETY: sole accessor between era calls (the F.16b invariant).
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(F16B_STATE) };
+    if !f16b_mtrr_enabled(st) || !st.have_fixed {
+        panic_model_f22(b"save-gate", u64::from(st.have_fixed));
+    }
+    // get_fixed_ranges (generic.c:577-593).
+    f16b_k8_check_syscfg_dram_mod_en();
+    // SAFETY: MTRR capability gate (f16b_mtrr_enabled + have_fixed).
+    unsafe {
+        st.fixed_msrs[0] = rdmsr_leg(0x250);
+        st.fixed_msrs[1] = rdmsr_leg(0x258);
+        st.fixed_msrs[2] = rdmsr_leg(0x259);
+        for i in 0..8 {
+            st.fixed_msrs[3 + i] = rdmsr_leg(0x268 + i as u32);
+        }
+    }
+}
+
+/// The AP's park (replaces the F.21a `halt_forever`): poll for the
+/// F.22 cache rendezvous request and run the handler once, then
+/// re-park. Interrupts stay disabled (the AP's state since SIPI —
+/// C's start_secondary enables them only after cpuhp, and the
+/// stop_machine handler runs under the same disabled-IRQ bracket).
+fn f21_ap_park(cpu: usize) -> ! {
+    loop {
+        if F22_CACHE_REQ[cpu].load(core::sync::atomic::Ordering::SeqCst) != 0 {
+            // cache_cpu_init (cacheinfo.c:713-724) on the AP: the
+            // F.16b bracket — cache_disable → mtrr_generic_set_state
+            // (compare-and-correct against the BSP-saved mtrr_state;
+            // sets smp_changes_mask bits) → cache_enable + PAT init.
+            f16b_cache_cpu_init();
+            F22_CACHE_ACK[cpu].store(1, core::sync::atomic::Ordering::SeqCst);
+            F22_CACHE_REQ[cpu].store(0, core::sync::atomic::Ordering::SeqCst);
+        }
+        f21_pause();
+    }
+}
+
+/// `cache_aps_init` (cacheinfo.c:801-808, native_smp_cpus_done
+/// :1284 — after impress_friends): the `stop_machine(
+/// cache_rendezvous_handler, NULL, cpu_online_mask)` leg. Serial
+/// per-AP rendezvous over the present set (the BSP's own state was
+/// set in the F.16b `cache_bp_init` era; the handler's BSP leg is
+/// the delayed-init no-op on this path). Deadline from LIVE TSC
+/// (the F.21 wait-phase pattern).
+fn f22_cache_aps_init(st: &F16bState) {
+    if st.memory_caching_control == 0 {
+        // C: cache_aps_init's early return (no caching control).
+        // The F.16b endstate pins 0x03, so this is fixture drift.
+        panic_model_f22(
+            b"cache-aps-no-control",
+            u64::from(st.memory_caching_control),
+        );
+    }
+    let deadline = unsafe { rdtsc() }.wrapping_add(
+        unsafe { (*core::ptr::addr_of!(F6B_TSC)).tsc_khz }
+            .wrapping_mul(1000)
+            .wrapping_mul(F21_WAIT_TIMEOUT_S),
+    );
+    for cpu in 1..F16D3_NR_CPUS {
+        // SAFETY: read-only topology state (set in the F16D3 era).
+        let present = unsafe { (*core::ptr::addr_of!(F16D3_STATE)).cpu_present };
+        if (present >> cpu) & 1 == 0 {
+            continue;
+        }
+        F22_CACHE_ACK[cpu].store(0, core::sync::atomic::Ordering::SeqCst);
+        F22_CACHE_REQ[cpu].store(1, core::sync::atomic::Ordering::SeqCst);
+        loop {
+            if F22_CACHE_ACK[cpu].load(core::sync::atomic::Ordering::SeqCst) != 0 {
+                break;
+            }
+            if unsafe { rdtsc() } > deadline {
+                panic_model_f22(b"cache-rendezvous-timeout", cpu as u64);
+            }
+            f21_pause();
+        }
+    }
+}
+
+/// `mtrr_state_warn` (generic.c:730-745): the golden L170-L174
+/// quintet. Gated on `smp_changes_mask != 0` (accumulated by the
+/// APs' set_mtrr_state compares during the cache_aps_init
+/// rendezvous). The FIXTURE PIN: all three bits set (the AP MSRs
+/// read zero against the BSP-saved state) — a partial mask means
+/// the AP hardware state moved (fail loud, never print a subset).
+fn f22_mtrr_state_warn() {
+    let mask = unsafe { (*core::ptr::addr_of!(F16B_STATE)).smp_changes_mask };
+    if mask == 0 {
+        return;
+    }
+    if mask != 0x07 {
+        panic_model_f22(b"changes-mask", mask);
+    }
+    record_warn(|co| {
+        co.bytes(b"mtrr: your CPUs had inconsistent fixed MTRR settings");
+    });
+    record_warn(|co| {
+        co.bytes(b"mtrr: your CPUs had inconsistent variable MTRR settings");
+    });
+    record_warn(|co| {
+        co.bytes(b"mtrr: your CPUs had inconsistent MTRRdefType settings");
+    });
+    record(|co| {
+        co.bytes(b"mtrr: probably your BIOS does not setup all CPUs.");
+    });
+    record(|co| {
+        co.bytes(b"mtrr: corrected configuration.");
+    });
+}
+
+/// `mtrr_init_finalize` (mtrr.c:614-634, subsys_initcall). `mtrr_copy_
+/// map` (generic.c:402-424) is the __initdata→dynamic cache_map
+/// relocation with NO output/state change in this model (the map
+/// was built live in the F.16b era); its enabled/non-empty gate is
+/// pinned by the F.16b endstate (enabled, cache_map_n > 0).
+/// `if (!mtrr_enabled()) return;` → `if (memory_caching_control &
+/// CACHE_MTRR) { if (!changed_by_mtrr_cleanup) mtrr_state_warn(); }`
+/// → `mtrr_register_syscore` (no print — out of model, the syscore
+/// ops era).
+fn f22_mtrr_init_finalize() {
+    // SAFETY: sole accessor at this era (BSP only).
+    let st = unsafe { &*core::ptr::addr_of!(F16B_STATE) };
+    if !f16b_mtrr_enabled(st) {
+        return;
+    }
+    if st.memory_caching_control & F16B_CACHE_MTRR != 0 && st.changed_by_mtrr_cleanup == 0 {
+        f22_mtrr_state_warn();
+    }
+}
+
 /// The F.21a bring-up (bringup_nonboot_cpus → the HOTPLUG_PARALLEL
 /// path: `cpuhp_bringup_mask(CPUHP_BP_KICK_AP)` then `... CPUHP_ONLINE`
 /// over the PRESENT mask minus the boot CPU; kernel/cpu.c:1830-1882).
 /// Returns the LIVE online count for the "Brought up" line. The
-/// mtrr_save_state leg of native_kick_ap (mtrr.c:601-610) is the F.22
-/// honest absence (the mtrr_state era owns it — inventory 08).
+/// mtrr_save_state leg of native_kick_ap (mtrr.c:601-610) is
+/// implemented as `f22_mtrr_save_state` (F.22, in the kick loop
+/// above).
 fn f21_bringup_secondary_cpus(ncpus: usize, nnodes: usize) -> u64 {
     let tramp = f21_install_trampoline();
     // F.21b: seed the calibration state BEFORE any AP overwrites the
@@ -15436,6 +15618,9 @@ fn f21_bringup_secondary_cpus(ncpus: usize, nnodes: usize) -> u64 {
             panic_model_f21(b"apicid-not-present", u64::from(apicid));
         }
         kicked += 1;
+        // native_kick_ap :1104 — mtrr_save_state BEFORE do_boot_cpu
+        // (the BSP re-read of the fixed-range MSRs; silent).
+        f22_mtrr_save_state();
         // do_boot_cpu :1044-1056: the warm-reset vector + the ESR
         // paranoia (inside the crate sequence).
         f21_warm_reset_setup(tramp);
@@ -15743,6 +15928,17 @@ fn mb33_smpbringup_window(zp: usize) {
         dec_pad0(co, frac, 2);
         co.bytes(b" BogoMIPS)");
     });
+
+    // native_smp_cpus_done :1284 — `cache_aps_init()` right after
+    // impress_friends: the stop_machine(cache_rendezvous_handler)
+    // leg running cache_cpu_init on each online AP (F.22). The
+    // smp_changes_mask it accumulates is printed by
+    // mtrr_init_finalize (mb35, golden L170-L174).
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let st = unsafe { &*core::ptr::addr_of!(F16B_STATE) };
+        f22_cache_aps_init(st);
+    }
 
     // Boot verification pass (silent on success): the composed state
     // vs the pinned-VM golden (§14 — 4 identity-enumerated CPUs, 1
@@ -16110,14 +16306,12 @@ fn dmi_bios_year() -> i64 {
 /// table), the REAL conf1 probe (pci_check_type1's port dance),
 /// the kprobes OPTPROBES announce, the HugeTLB report pair
 /// (string_get_size mirror + the vmemmap arithmetic) and the
-/// acpi_osi init table's three _OSI additions. DEFERRED
-/// (boundary B-35-2): golden L165-L169, the five `mtrr:` lines —
-/// mtrr_state_warn prints smp_changes_mask, accumulated by the
-/// per-AP MSR state comparisons during secondary-CPU sync
-/// (generic.c:727-745); the payload is single-context at this boot
-/// stage and has no AP MSR state to compare (same deferred family
-/// as the MSR-probe/tsc domain). Position: golden order between the
-/// cpuidle line and "ACPI: 1 ACPI AML tables".
+/// acpi_osi init table's three _OSI additions. The five `mtrr:`
+/// lines (golden L170-L174) are F.22's `mtrr_init_finalize` —
+/// mtrr_state_warn over the smp_changes_mask accumulated by the
+/// per-AP MSR comparisons during the cache_aps_init rendezvous
+/// (mb33). Position: golden order between the cpuidle line and
+/// "ACPI: 1 ACPI AML tables".
 fn mb35_device_probe_window(zp: usize) {
     // B-35-1: the state-machine boot gates (the token-scan pattern).
     let clp = unsafe {
@@ -16390,7 +16584,12 @@ fn mb35_device_probe_window(zp: usize) {
         "ECAM iomem insert is the late_initcall leg (out of this era)"
     );
 
-    // (L165-L169 the five mtrr: lines — B-35-2 deferral, above.)
+    // --- L170-L174 (m4096 numbering): mtrr_init_finalize
+    // (mtrr.c:614-634, subsys_initcall) — F.22: the mtrr_state_warn
+    // quintet, fed by the APs' set_mtrr_state compares during the
+    // cache_aps_init rendezvous (mb33). The copy_map relocation is
+    // output-free; the syscore-ops leg has no print.
+    f22_mtrr_init_finalize();
 
     // --- L170: init_optprobes (kernel/kprobes.c:2853-2865,
     // subsys_initcall, CONFIG_OPTPROBES=y) → optimize_all_kprobes
