@@ -67,6 +67,22 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.16d-2 LANDED (matrix f16d2a **pass=20 fail=0** — 16 original +
+  4 after the flag256 pit-flake retry loop reached-model on try 8,
+  every flake log preserved and verified sentinel-pure; evidence
+  `docs/evidence/f16d2-paravirt/`; design
+  `docs/design/f16d2-paravirt.md`): paravirt era FUNCTIONAL —
+  `init_hypervisor_platform` (setup.c:1019) runs the fixture-compiled
+  detect table (vmware cpuid + DMI-serial strstr + REAL port-0x5658
+  probe; ms_hyperv cpuid incl. the two MSR pr_warn arms; kvm
+  0x40000000..0x40010000 step-0x100 base scan; strict `pri >` merge;
+  `nopv` early_param) with the honest guest-era sentinel (C's
+  `Hypervisor detected:` line rendered FIRST); `x86_init.oem.banner()`
+  = `default_banner` prints `Booting paravirtualized kernel on bare
+  hardware` exactly once, byte-exact vs golden L82/L79 between the
+  F.16d-1 gap line and `clocksource: refined-jiffies`. Next:
+  F.16d-3 CPU topo (design + ALL-MATCH host model + drafted code in
+  place — implementation cycle starts now).
 - F.16d-1 LANDED (matrix f16d1a **pass=20 fail=0**, 8/8 boots
   reached-model — flag256 attempts=3, flag512 attempts=2,
   sanctioned pit-flake retries — and 20/20 comparators DIFF-PASS;

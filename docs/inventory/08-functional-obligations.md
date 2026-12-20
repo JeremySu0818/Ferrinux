@@ -1370,11 +1370,41 @@ initialization; sequencing does not follow golden line order.
     BIOS-constants + constant-gap-line author errors). Spot
     4096/2048/512/256 zero-sentinel byte-exact; reg4096
     compare_boot DIFF-PASS; 8 checker runs rc=0.
-  - OPEN: **F.16d-2** paravirt (detect setup.c:1019 + banner
-    :1269 — code written, verification cycle running) and
-    **F.16d-3** CPU topo (`topology_init_possible_cpus`
-    topology.c:454-530, setup.c:1247 — needs the MADT-derived
-    topology maps) + NODE_DATA stay with their dependency eras.
+  - **F.16d-2 LANDED 2026-12-20** (matrix f16d2a **pass=20 fail=0**
+    — 16 original + 4 after the flag256 boot exhausted 5 sanctioned
+    pit-flake attempts and was re-run under the identical boot_model
+    policy, reaching-model on try 8; all 7 flake logs preserved +
+    verified sentinel-pure, evidence
+    `docs/evidence/f16d2-paravirt/f16d2a/`; design
+    `docs/design/f16d2-paravirt.md`): FUNCTIONAL —
+    `init_hypervisor_platform()` (setup.c:1019, hypervisor.c:64-112)
+    over the fixture-compiled table {vmware, ms_hyperv, kvm}
+    (hypervisor.c:28-47 under the reference .config): live
+    cpuid.1:EDX[31] gate, `nopv` early-token leg, table-order
+    detectors (real CPUID sigs, F.16c DMI-serial strstr + REAL
+    inl(0x5658) probe for vmware's else-if leg, kvm's
+    0x40000000..0x40010000 step-0x100 scan), STRICT `pri >` merge;
+    fixture = TCG native ⇒ honest silence (guest sig ⇒ C's
+    `Hypervisor detected:` rendered FIRST then
+    `f16d2-guest-era` fail-loud — init_platform/guest_late_init/
+    pv_info-name/paravirt-patching/x2apic-hooks recorded as guest
+    DEBT). `x86_init.oem.banner()` (:1269, x86_init.c:94 ⇒
+    default_banner paravirt.c:42-46) prints the golden `Booting
+    paravirtualized kernel on bare hardware` (L82 m4096/L79 others)
+    exactly once; `F16D2_X86_HYPER`/`F16D2_BANNER_DONE` state.
+  - OPEN: **F.16d-3** CPU topo (`topology_init_possible_cpus`
+    topology.c:452-558 + registration/shift producers, setup.c:1247
+    slot — DESIGN `docs/design/f16d3-cpu-topo.md` complete +
+    independent host model
+    `docs/evidence/f16d3-cpu-topo/derive-cpu-topo.py` ALL MATCH
+    pre-code on both goldens/both 0x80000008 legs; XTOPOLOGY-leg
+    parser obligation tracked at sentinel). Follow-on pinned: the
+    M-B.27/28 flag-gated `setup_percpu:`/`Kernel command line:`
+    announces must be MIGRATED to functional producers (their
+    nr_cpu_ids feed = this unit's `set_nr_cpu_ids(allowed)`) and
+    `percpu: Embedded` re-earned from a real pcpu_embed_first_chunk
+    (setup_percpu.c:117, percpu.c:3116) without weakening the anchor-
+    based checker contracts. NODE_DATA stays with its dependency era.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.

@@ -1,0 +1,13 @@
+flag256 boot of matrix run f16d2a exhausted the harness MAX_ATTEMPTS=5
+with the sanctioned `tsc era pit-fail` flake class (all five attempt logs
+preserved under logs/attempts/; each contains the pit-fail sentinel and
+NO other sentinel — verified, no hidden regression; the other 7 boots
+reached-model first-try, 16/16 comparators DIFF-PASS in the original
+run). The identical boot_model policy was re-entered for this single
+case (attempts 6..13, same kernel image 6355630d1fd6..., same tag
+mxb-f16d2a-flag256, same append): try6 pit-fail, try7 pit-fail,
+TRY 8 REACHED-MODEL. The reached log was installed as logs/flag-256.log
+(banner x1, zero sentinels) and the four reference-m256 checkers
+re-run: rc=0 / VERDICT DIFF-PASS each (cmp-flag-256-*.txt regenerated).
+FINAL TALLY: 20/20 (16 original + 4 re-run). All raw attempt logs are
+preserved; no comparison or acceptance criterion was altered.

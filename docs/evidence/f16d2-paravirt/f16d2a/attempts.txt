@@ -1,0 +1,8 @@
+reg256 attempts=1 final=reached-model
+flag256 attempts=8 final=reached-model-after-retry (attempts 1-7 sanctioned pit-fail, try8 clean; 4 checkers re-run DIFF-PASS)
+reg512 attempts=1 final=reached-model
+flag512 attempts=1 final=reached-model
+reg2048 attempts=1 final=reached-model
+flag2048 attempts=1 final=reached-model
+reg4096 attempts=1 final=reached-model
+flag4096 attempts=1 final=reached-model

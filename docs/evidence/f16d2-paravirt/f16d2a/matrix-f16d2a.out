@@ -1,0 +1,13 @@
+FLAG 256 check_meminfo rc=1
+FLAG 256 check_zonemap rc=1
+FLAG 256 check_rcu_window rc=1
+FLAG 256 check_cmdline_logbuf rc=1
+MATRIX f16d2a pass=16 fail=4 (of 20)
+reg256 attempts=1 final=reached-model
+flag256 attempts=5 final=pit-flake-exhausted
+reg512 attempts=1 final=reached-model
+flag512 attempts=1 final=reached-model
+reg2048 attempts=1 final=reached-model
+flag2048 attempts=1 final=reached-model
+reg4096 attempts=1 final=reached-model
+flag4096 attempts=1 final=reached-model
