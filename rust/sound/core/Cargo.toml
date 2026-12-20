@@ -1,0 +1,11 @@
+[package]
+name = "sound-core"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux ALSA core card registry subset (counterpart of sound/core/init.c snd_cards[] + sound/last.c, pinned v7.3.9; recurrence-audit queue item 7)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

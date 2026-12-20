@@ -63,7 +63,6 @@ fn firmware_load_failed_golden() {
         &line[..n],
         b"faux_driver regulatory: Direct firmware load for regulatory.db failed with error -2"
     );
-    assert_eq!(alsa_device_list_lines()[1], "  No soundcards found.");
 }
 #[test]
 fn taskstats_and_certs_and_netconsole_and_cfg80211() {

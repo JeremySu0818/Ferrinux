@@ -248,6 +248,7 @@ dependencies = [
  "shrinker",
  "slub",
  "softirq",
+ "sound-core",
  "spinlock",
  "tick",
  "time-timer",
@@ -353,6 +354,10 @@ dependencies = [
 
 [[package]]
 name = "softirq"
+version = "0.0.0"
+
+[[package]]
+name = "sound-core"
 version = "0.0.0"
 
 [[package]]

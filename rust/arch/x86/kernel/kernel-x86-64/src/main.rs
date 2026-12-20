@@ -31463,15 +31463,40 @@ fn f26a_tail_initcalls(zp: usize) {
 /// measurement pinned from the fixture), the ALSA device
 /// list, the faux_driver regulatory firmware failure, and
 /// the cfg80211 failed-load print (after the regdb certs).
+static mut F26B_SOUND: sound_core::SoundCards = sound_core::SoundCards::new();
+
 fn f26b_tail_remainder() {
     let (line, n) = kernel_tail::check_stack_usage_line("kworker/u16:1", 89, 15128);
     record(|co| {
         co.bytes(&line[..n]);
     });
-    for line in kernel_tail::alsa_device_list_lines() {
+    // ALSA device list (sound/last.c:15): scan the real
+    // snd_cards[] registry (empty on this fixture — no
+    // sound driver probes a card), printing one line per
+    // card found or the No-soundcards line.
+    {
         record(|co| {
-            co.bytes(line.as_bytes());
+            co.bytes(b"ALSA device list:");
         });
+        // SAFETY: sole accessor at this era (BSP only).
+        let cards = unsafe { &mut *core::ptr::addr_of_mut!(F26B_SOUND) };
+        let mut found = [None; sound_core::SNDRV_CARDS];
+        let n_found = cards.alsa_sound_last_init(&mut found);
+        if n_found == 0 {
+            record(|co| {
+                co.bytes(b"  No soundcards found.");
+            });
+        } else {
+            for entry in found.iter().take(n_found).flatten() {
+                let (idx, longname, len) = *entry;
+                record(|co| {
+                    co.bytes(b"  #");
+                    co.dec_width(idx as u64, 0);
+                    co.bytes(b": ");
+                    co.bytes(&longname[..len]);
+                });
+            }
+        }
     }
     // regulatory.db: real fw_path search over the unpacked
     // initramfs (F.28). The fixture archive has no

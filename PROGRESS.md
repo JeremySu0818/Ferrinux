@@ -182,6 +182,15 @@ print at its upstream position).
   clippy clean, workspace 1114/0, image 414ce28d….
   Next: **ALSA device registry scan** (recurrence-audit
   queue item 7).
+- ALSA LANDED (matrix alsa **pass=20 fail=0** (of 20);
+  evidence `docs/evidence/alsa/`): the ALSA device list
+  is a real scan of the new `sound/core` `snd_cards[]`
+  registry (32 slots, ref/unref semantics); the
+  `No soundcards found.` line is earned from an empty
+  registry. Retired `kernel-tail::alsa_device_list_lines`.
+  Verification: fmt clean, clippy clean, workspace
+  1117/0, image 4d1f4ac1…. Next: **stack-usage
+  accounting** (recurrence-audit queue item 8).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

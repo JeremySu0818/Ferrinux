@@ -285,13 +285,6 @@ pub fn check_stack_usage_line(comm: &str, pid: u32, free_bytes: u64) -> ([u8; 12
     (b, n)
 }
 
-/// `snd_last_device_init` (sound/last.c:15-25): the ALSA device
-/// list print. With no soundcards registered, the second line
-/// is `  No soundcards found.`.
-pub fn alsa_device_list_lines() -> [&'static str; 2] {
-    ["ALSA device list:", "  No soundcards found."]
-}
-
 /// `request_firmware` failure print (drivers/base/firmware_loader/
 /// main.c:895): `Direct firmware load for %s failed with error
 /// %d` — the regulatory.db request finds no firmware on this
