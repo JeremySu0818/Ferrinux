@@ -7733,6 +7733,141 @@ fn f16a_nx_and_apic_calls() {
 }
 
 // ===========================================================================
+// F.16e: SMP MP-table find + reserve — `mpparse_find_mptable`
+// (arch/x86/kernel/mpparse.c:599-636) + `smp_scan_config` (:556-597)
+// + `smp_reserve_memory` (:552-555, `get_mpc_size` :412-421), called
+// from setup_arch :1076 (`x86_init.mpparse.find_mptable` — between
+// max_low_pfn :1069-1072 and the e820__memblock_setup ingestion
+// :1089; golden: `found SMP MP-table at [mem 0x000f66c0-0x000f66cf]`
+// between the SECOND last_pfn print and RAMDISK). Structs
+// (asm/mpspec_def.h): `mpf_intel` 16B = sig[4]@0, physptr u32@4,
+// length@8 (==1), specification@9 ({1,4}), checksum@10 (16B
+// sum==0); SMP_MAGIC_IDENT (mpspec_def.h:15) =
+// ('_'<<24)|('P'<<16)|('M'<<8)|'_' = the u32 LE load of bytes
+// `_MP_`; `mpc_table.length` u16@4 (get_mpc_size, NO cap).
+// Scan sequence: (0x0,0x400) || (639*0x400,0x400) ||
+// (0xF0000,0x10000) — first hit short-circuits; else EBDA (u16@0x40E
+// << 4) scan (addr,0x400), result ignored. Effects: the
+// smp_found_config/mpf_base/mpf_found STATE facts + the print +
+// memblock_reserve(base,16) + physptr ⇒
+// memblock_reserve(physptr, mpc->length). No-match prints NOTHING
+// (the legacy disable legs are config-gated off) — the model scans
+// faithfully and only the fixture-shape gate (`mp-absent`) fires
+// loud, protecting the CAPTURE. The fixture anchor lies inside the
+// mb8 reserve_bios_regions cover ([bios_start,0x100000)) so the
+// reservations are idempotent in the REAL reserved list
+// (add = merge-to-minimal-cover; the census stays unchanged —
+// re-verified per geometry via check_meminfo, not assumed).
+// smp_found_config feeds the later mpparse/topology era (recorded
+// fact; F.15b booted byte-exact with this leg ABSENT ⇒ no false
+// dependency in the landed windows).
+// ===========================================================================
+
+/// F.16e state: the C statics (`smp_found_config` mpspec.c;
+/// `mpf_base`/`mpf_found` mpparse.c:410-411).
+struct F16eState {
+    smp_found_config: bool,
+    mpf_found: bool,
+    mpf_base: u64,
+}
+
+impl F16eState {
+    const fn new() -> Self {
+        F16eState {
+            smp_found_config: false,
+            mpf_found: false,
+            mpf_base: 0,
+        }
+    }
+}
+
+static mut F16E_STATE: F16eState = F16eState::new();
+
+/// `SMP_MAGIC_IDENT` (asm/mpspec_def.h:15).
+const SMP_MAGIC_IDENT: u32 =
+    (('_' as u32) << 24) | (('P' as u32) << 16) | (('M' as u32) << 8) | ('_' as u32);
+
+/// One `smp_scan_config` pass (mpparse.c:556-597): 16-byte stride;
+/// on match: the state facts + the print + the two reservations,
+/// then break (the C `if (ret) break;`). Returns whether this pass
+/// hit (the caller's `||` short-circuit). C `early_memremap`s the
+/// remaining length per iteration — over our identity-mapped low
+/// 1 MiB the same physical bytes are read at the same addresses,
+/// so the predicate is read-equivalent (M-B.6 D4/D10 map, the same
+/// one the zeropage/RSDP/EBDA reads use).
+fn f16e_smp_scan_config(reserved: &mut memblock::RegionList, base0: u64, length0: u64) -> bool {
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (F16E_STATE static invariant).
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(F16E_STATE) };
+    let mut base = base0;
+    let mut length = length0;
+    while length > 0 {
+        // SAFETY: identity-mapped low 1 MiB; pure reads.
+        let sig = unsafe { rd32(base as usize) };
+        let mut sum = 0u8;
+        if sig == SMP_MAGIC_IDENT && unsafe { rd8(base as usize + 8) } == 1 {
+            for k in 0..16u64 {
+                sum = sum.wrapping_add(unsafe { rd8((base + k) as usize) });
+            }
+        }
+        if sig == SMP_MAGIC_IDENT
+            && unsafe { rd8(base as usize + 8) } == 1
+            && sum == 0
+            && matches!(unsafe { rd8(base as usize + 9) }, 1 | 4)
+        {
+            st.smp_found_config = true;
+            st.mpf_found = true;
+            st.mpf_base = base;
+            record(|co| {
+                co.bytes(b"found SMP MP-table at [mem ");
+                co.hash010llx(base); // %#010lx
+                co.bytes(b"-");
+                co.hash010llx(base + 16 - 1); // base + sizeof(*mpf) - 1
+                co.byte(b']');
+            });
+            let _ = reserved.add(base, 16); // memblock_reserve(fp)
+            let physptr = unsafe { rd32(base as usize + 4) };
+            if physptr != 0 {
+                // smp_reserve_memory: get_mpc_size = mpc->length
+                // (u16 @4, mpspec_def.h), NO cap.
+                let mpc_len = unsafe { rd16(physptr as usize + 4) };
+                let _ = reserved.add(u64::from(physptr), u64::from(mpc_len));
+            }
+            return true;
+        }
+        base += 16;
+        length -= 16;
+    }
+    false
+}
+
+/// M-B.16e era body (`mpparse_find_mptable`, mpparse.c:599-636).
+fn f16e_find_mptable(reserved: &mut memblock::RegionList) {
+    if f16e_smp_scan_config(reserved, 0x0, 0x400)
+        || f16e_smp_scan_config(reserved, 639 * 0x400, 0x400)
+        || f16e_smp_scan_config(reserved, 0xF0000, 0x10000)
+    {
+        return;
+    }
+    // EBDA leg (get_bios_ebda = u16@0x40E << 4): C ignores this
+    // pass's result. SAFETY: page-0 read (same map as mb8's EBDA
+    // read).
+    let ebda = u64::from(unsafe { rd16(0x40E) }) << 4;
+    if ebda != 0 {
+        let _ = f16e_smp_scan_config(reserved, ebda, 0x400);
+    }
+    // Golden-family fixture-shape gate: all four reference
+    // captures print the line (the QEMU q35 family ships the
+    // MP-table floating pointer in the BIOS area); a silent scan
+    // means platform drift for this window family.
+    // SAFETY: read-only endstate check.
+    let found = unsafe { (*core::ptr::addr_of!(F16E_STATE)).mpf_found };
+    if !found {
+        panic_model_f16(b"mp-absent", ebda);
+    }
+}
+
+// ===========================================================================
 // F.6b: the TSC eras — rust/arch/x86/kernel/tsc (arch/x86/kernel/tsc.c +
 // tsc_msr.c mirror). Three golden positions, all on the frozen C call
 // graph (the crate's module header carries the line-pinned derivation):
@@ -22807,6 +22942,13 @@ fn mb5c_memory_accounting(zp: usize) {
         if max_pfn > max_low_pfn {
             max_low_pfn = max_pfn;
         }
+
+        // --- F.16e: mpparse_find_mptable (setup.c:1076 — between
+        // max_low_pfn :1069-1072 and the ingestion :1089): the C
+        // early_alloc_pgt_buf (:1078, no print, page-table-era
+        // debt) and reserve_brk (:1083, recorded NO-OP above) sit
+        // in this gap and are print-invisible. ---
+        f16e_find_mptable(reserved);
 
         // --- e820__memblock_setup ingestion (e820.c:1288-1348) ---
         let nr = *kernel_nr as usize;
