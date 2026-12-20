@@ -108,6 +108,8 @@ pub const LOGLEVEL_DEFAULT: u8 = 8;
 pub const KERN_INFO: u8 = 6;
 /// `KERN_WARNING` severity (FW_BUG pr_warn arms).
 pub const KERN_WARNING: u8 = 4;
+/// `KERN_ERR` severity (pci-gap pr_err arm).
+pub const KERN_ERR: u8 = 3;
 
 /// `enum printk_info_flags` (internal.h:54-59).
 pub const LOG_FORCE_CON: u8 = 1;
@@ -225,7 +227,8 @@ impl PrintkInfo {
     #[inline]
     pub const fn flags(&self) -> u8 {
         self.flags_level & FLAGS_MASK
-    }    /// The C `info->level` bitfield value.
+    }
+    /// The C `info->level` bitfield value.
     #[inline]
     pub const fn level(&self) -> u8 {
         (self.flags_level >> 5) & 7

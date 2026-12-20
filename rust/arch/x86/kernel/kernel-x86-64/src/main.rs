@@ -3634,6 +3634,14 @@ fn record_warn(text: impl FnOnce(&mut ConsoleOut)) {
     printk_emit(co.msg(), printk::KERN_WARNING, ts);
 }
 
+/// One KERN_ERR message (the F.16d-1 pci-gap pr_err arm).
+fn record_err(text: impl FnOnce(&mut ConsoleOut)) {
+    let ts = sched_clock_now();
+    let mut co = ConsoleOut::new();
+    text(&mut co);
+    co.byte(b'\n');
+    printk_emit(co.msg(), printk::KERN_ERR, ts);
+}
 
 // ===========================================================================
 // F.2: the static log ring (printk.c:519 `_DEFINE_PRINTKRB
@@ -9896,6 +9904,199 @@ fn f16c_dmi_setup() {
     // a later era (recorded debt).
     if !(st.dmi_available && st.dmi_len > 0 && st.dmi_num > 0) {
         panic_model_f16(b"f16c-endstate", u64::from(st.dmi_ver));
+    }
+}
+
+// ===========================================================================
+// F.16d-1: PM hibernation nosave regions + the PCI gap —
+// `e820__register_nosave_regions(max_pfn)` (arch/x86/kernel/e820.c:
+// 784-801, setup.c:1257) + `e820__setup_pci_gap()` (e820.c:680-714,
+// setup.c:1261). Golden anchors (m4096, CRLF-record numbering): the
+// nosave TRIO `PM: hibernation: Registered nosave memory: [mem
+// 0x00000000-0x00000fff]` / `[0x0009f000-0x000fffff]` / `[mem
+// 0x7ffdf000-0xffffffff]` (the third is 4096-only — the low-RAM→
+// high-RAM gap) + `[gap 0xc0000000-0xfed1bfff] available for PCI
+// devices`, positioned between the F.15b ACPI/MADT cluster and the
+// mb9 zone cluster (`clocksource: refined-jiffies`). Between the
+// two C calls sit init_cpu_to_node/gi_nodes/io_apic_init_mappings/
+// guest_late_init/bare e820__reserve_resources/x86_init.resources.
+// reserve_resources — all SILENT on the fixture (resource-tree
+// only; the paravirt + CPU-topo printers are separate open units
+// that land BETWEEN these two anchors when they arrive).
+//
+// Pinned semantics (all reads from the LIVE kernel e820 table —
+// the same `e820_table` the trim_bios_range era mutated: the
+// [0x0-0xfff] RAM→RESERVED split (setup.c:765 e820__range_update,
+// host-tested trim_bios_range_golden_page0) IS the golden's first
+// nosave line; the [0x9f000-0xfffff] line is the RAM1→RAM2 gap
+// (PFN_DOWN(0x9fc00)=0x9f, PFN_UP(0x100000)=0x100 — intervening
+// RESERVED entries are irrelevant: the loop gaps between
+// consecutive RAM ENTRIES); the 4096 third line is the
+// [0x7ffdf000→0x100000000) gap. max_pfn at this point is the
+// paging_init-oversized value (0x180000 at 4096 — init.c:799-803
+// `max_low_pfn = max_pfn`; the payload's mb9 `max_pfn` IS that
+// value), so the final register(PFN_DOWN(last_addr), max_pfn) call
+// is start>=end ⇒ SILENT on every fixture geometry (256/512/2048:
+// two lines, 4096: three — all four goldens verified against this
+// derivation BEFORE coding).
+//   * register_nosave_region (kernel/power/snapshot.c:996-1021,
+//     pr_fmt "PM: hibernation: " :11): start>=end ⇒ return; the
+//     nosave_regions LIST extends the last region when adjacent
+//     (the merged region object is state for the hibernate
+//     snapshot era — honest ABSENT consumer, tracked); the PRINT
+//     always reports the ARGUMENT segment (goto Report shares both
+//     paths — verified against the source). C's list allocation is
+//     memblock_alloc_or_panic ⇒ the loud `nosave-cap` analogue.
+//   * e820__setup_pci_gap: e820_search_gap (:629-678) walks ALL
+//     entry types for the largest gap in [0, MAX_GAP_END=SZ_4G)
+//     (seeded 4MB minimum, `>=` ties take the LAST — literal),
+//     clamping gap_end to 4G, plus the beyond-last-entry leg
+//     (:665-675, using the C post-loop `entry` = last entry).
+//     not-found (x86_64): max_gap_start := (max_pfn<<12)+SZ_1M +
+//     the two faithful pr_err lines (KERN_ERR), then the SAME
+//     print runs. `pci_mem_start` := the gap start (the PCI
+//     resource era's state — retained, debt recorded).
+// ===========================================================================
+
+/// C's `static LIST_HEAD(nosave_regions)` node bound: the fixture
+/// registers 2-3; 32 is generous and the overflow is the loud
+/// memblock_alloc_or_panic analogue.
+const F16D1_NOSAVE_MAX: usize = 32;
+const F16D1_SZ_4M: u64 = 4 * 1024 * 1024;
+const F16D1_SZ_1M: u64 = 1024 * 1024;
+const F16D1_MAX_GAP_END: u64 = 4 * 1024 * 1024 * 1024; // SZ_4G
+
+/// (start_pfn, end_pfn) merged list — the snapshot era's state
+/// (honest ABSENT consumer, recorded debt).
+static mut F16D1_NOSAVE: [(u64, u64); F16D1_NOSAVE_MAX] = [(0, 0); F16D1_NOSAVE_MAX];
+static mut F16D1_NOSAVE_NR: usize = 0;
+/// `pci_mem_start` (arch/x86/kernel/pci-nommr... the common static,
+/// setup-res consumers later): retained state.
+static mut F16D1_PCI_MEM_START: u64 = 0;
+
+/// register_nosave_region (kernel/power/snapshot.c:996-1021).
+fn f16d1_register_nosave_region(start_pfn: u64, end_pfn: u64) {
+    if start_pfn >= end_pfn {
+        return;
+    }
+    // SAFETY: sole accessor; single-threaded early boot.
+    let nr = unsafe { *core::ptr::addr_of!(F16D1_NOSAVE_NR) };
+    let adjacent = nr > 0 && unsafe { (*core::ptr::addr_of!(F16D1_NOSAVE))[nr - 1].1 == start_pfn };
+    if adjacent {
+        // "Try to extend the previous region (they should be
+        // sorted)" — the merged pair is list state only.
+        unsafe { (*core::ptr::addr_of_mut!(F16D1_NOSAVE))[nr - 1].1 = end_pfn };
+    } else {
+        if nr >= F16D1_NOSAVE_MAX {
+            // C: memblock_alloc_or_panic.
+            panic_model_f16(b"nosave-cap", nr as u64);
+        }
+        unsafe { (*core::ptr::addr_of_mut!(F16D1_NOSAVE))[nr] = (start_pfn, end_pfn) };
+        unsafe { *core::ptr::addr_of_mut!(F16D1_NOSAVE_NR) = nr + 1 };
+    }
+    // Report: the ARGUMENT range on both paths.
+    record(|co| {
+        co.bytes(b"PM: hibernation: Registered nosave memory: [mem ");
+        co.hash010llx(start_pfn << 12);
+        co.byte(b'-');
+        co.hash010llx((end_pfn << 12) - 1);
+        co.byte(b']');
+    });
+}
+
+/// e820__register_nosave_regions (e820.c:784-801) over the LIVE
+/// kernel table.
+fn f16d1_register_nosave_regions(entries: &[e820::E820Entry], limit_pfn: u64) {
+    let mut last_addr = 0u64;
+    for entry in entries {
+        if entry.r#type != e820::E820_TYPE_RAM {
+            continue;
+        }
+        if last_addr < entry.addr {
+            f16d1_register_nosave_region(
+                memblock::pfn_down(last_addr),
+                memblock::pfn_up(entry.addr),
+            );
+        }
+        last_addr = entry.addr + entry.size;
+    }
+    f16d1_register_nosave_region(memblock::pfn_down(last_addr), limit_pfn);
+}
+
+/// e820_search_gap (e820.c:629-678) — literal, including the
+/// beyond-last-entry leg (C's post-loop `entry` is the last entry;
+/// the payload's table is never empty, the mb5 era guarantees it).
+fn f16d1_search_gap(entries: &[e820::E820Entry], gap: &mut (u64, u64)) -> bool {
+    let (ref mut max_gap_start, ref mut max_gap_size) = *gap;
+    let mut found = false;
+    let mut range_end_prev = 0u64;
+    for entry in entries {
+        let range_start = entry.addr;
+        let range_end = entry.addr + entry.size;
+        if range_start > range_end_prev {
+            let gap_start = range_end_prev;
+            if gap_start < F16D1_MAX_GAP_END {
+                // C: gap_end = range_start (THE NEXT ENTRY'S START,
+                // not its end), clamped to MAX_GAP_END.
+                let gap_end = core::cmp::min(range_start, F16D1_MAX_GAP_END);
+                let gap_size = gap_end - gap_start;
+                if gap_size >= *max_gap_size {
+                    *max_gap_start = gap_start;
+                    *max_gap_size = gap_size;
+                    found = true;
+                }
+            }
+        }
+        range_end_prev = range_end;
+    }
+    let last = &entries[entries.len() - 1];
+    if last.addr + last.size < F16D1_MAX_GAP_END {
+        let gap_start = last.addr + last.size;
+        let gap_size = F16D1_MAX_GAP_END - gap_start;
+        if gap_size >= *max_gap_size {
+            *max_gap_start = gap_start;
+            *max_gap_size = gap_size;
+            found = true;
+        }
+    }
+    found
+}
+
+/// e820__setup_pci_gap (e820.c:680-714).
+fn f16d1_setup_pci_gap(entries: &[e820::E820Entry], max_pfn: u64) {
+    let mut gap = (0u64, F16D1_SZ_4M);
+    let found = f16d1_search_gap(entries, &mut gap);
+    if !found {
+        // The two faithful pr_err lines (KERN_ERR) follow, then the
+        // print continues over the synthetic start (C control flow).
+        gap.0 = (max_pfn << 12) + F16D1_SZ_1M; // CONFIG_X86_64 leg
+        record_err(|co| {
+            co.bytes(b"e820: Cannot find an available gap in the 32-bit address range");
+        });
+        record_err(|co| {
+            co.bytes(b"e820: PCI devices with unassigned 32-bit BARs may not work!");
+        });
+    }
+    unsafe { *core::ptr::addr_of_mut!(F16D1_PCI_MEM_START) = gap.0 };
+    record(|co| {
+        co.bytes(b"[gap ");
+        co.hash010llx(gap.0);
+        co.byte(b'-');
+        co.hash010llx(gap.0 + gap.1 - 1);
+        co.bytes(b"] available for PCI devices");
+    });
+}
+
+/// The F.16d-1 era body (setup.c:1257 + :1261).
+fn f16d1_nosave_and_pci_gap(entries: &[e820::E820Entry], max_pfn: u64) {
+    f16d1_register_nosave_regions(entries, max_pfn);
+    f16d1_setup_pci_gap(entries, max_pfn);
+    // Fixture-shape gate: all four goldens carry BOTH universal
+    // nosave lines (the zero-page split + the BIOS-area gap) and a
+    // found gap; anything less is platform drift for this window.
+    let nr = unsafe { *core::ptr::addr_of!(F16D1_NOSAVE_NR) };
+    if nr < 2 || unsafe { *core::ptr::addr_of!(F16D1_PCI_MEM_START) } == 0 {
+        panic_model_f16(b"f16d1-endstate", nr as u64);
     }
 }
 
@@ -24940,7 +25141,6 @@ fn mb5c_memory_accounting(zp: usize) {
         // :1021): the golden DMI trio lands exactly between the F.16a
         // APIC line and the tsc pair below (all four goldens). ---
         f16c_dmi_setup();
-
         // --- F.6b era 1: tsc_early_init (setup.c:1021 — after
         // dmi_setup, BEFORE trim_bios_range; the only prints in the
         // C window :994-:1020 are the F.16a pair above and the F.16c
@@ -25099,6 +25299,22 @@ fn mb5c_memory_accounting(zp: usize) {
         // rides this era, and every F7B_TABLES consumer (mb24
         // gsi_top, the vector eras, mb33 topology) runs later.
         f15b_acpi_boot_init(zp);
+
+        // --- F.16d-1: e820__register_nosave_regions(max_pfn) +
+        // e820__setup_pci_gap() (setup.c:1257/:1261 — after the ACPI
+        // cluster, before time_init/register_refined_jiffies :1283
+        // inside the zone cluster below): the golden PM-nosave lines
+        // + the PCI-gap line land exactly between the f15b stream
+        // and `clocksource: refined-jiffies` (the unimplemented
+        // CPU-topo/paravirt printers would sit in this same window;
+        // they land between these anchors when their eras arrive).
+        // Inputs are the LIVE post-trim kernel e820 table (the
+        // trim_bios_range split is one of the golden lines) and the
+        // paging_init-oversized max_pfn.
+        {
+            let nr_kt = *kernel_nr as usize;
+            f16d1_nosave_and_pci_gap(&kernel_table[..nr_kt], max_pfn);
+        }
         let zone_model = mb9_zone_model(memory, max_low_pfn);
         mb9_zone_cluster(memory, &zone_model);
 
