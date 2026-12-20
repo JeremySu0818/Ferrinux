@@ -67,6 +67,21 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.25a LANDED (matrix f25a **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/f25a-banners/`; design
+  `docs/design/f25a-banners.md`): the driver-banner cluster
+  is FUNCTIONAL (golden L341-L343). New crates
+  `rust/drivers/net/ethernet/marvell` (`sky2_init_module`
+  version print + Yukon-2 id table) + `rust/drivers/usb`
+  (`usb_register_driver` registry + usblp/usb-storage
+  registrations); payload `f25a_driver_banners` with a
+  registry-count gate. Verification: fmt clean, clippy
+  exactly 8 (payload) + clean new crates, workspace tests,
+  6 spot boots zero-sentinel, 8 window-checker runs rc=0
+  (no harness change), compare_boot DIFF-PASS ×2, identity
+  diffs vs the matrix-f24b2 baselines permitted-only, image
+  253d8b32…. Next: **F.25b device-mapper + hid + i801_smbus
+  + usbhid + i2c cluster** (inventory 08 NEXT).
 - F.24b LANDED (matrix f24b2 **pass=20 fail=0** (of 20); evidence
   `docs/evidence/f24b-net/`; design `docs/design/f24b-net.md`):
   the Intel Ethernet cluster is FUNCTIONAL (golden

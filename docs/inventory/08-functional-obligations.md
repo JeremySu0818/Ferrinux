@@ -1776,11 +1776,28 @@ initialization; sequencing does not follow golden line order.
     identity diffs vs the matrix-f24a baselines permitted-
     only. Honest absences: TX/RX/interrupt/reset_hw/EEPROM
     paths; the ACPI GSIG line (L337); e100/e1000 probe paths.
-  - **NEXT (OPEN)**: later frontier (boot order): the initmem
-    Freeing trio (L396-L399), the tail-initcall cluster (IPI
-    shorthand/taskstats/Magic number/netconsole/cfg80211 …),
-    `Run /init`. Design-time decides the decomposition; all
-    listed lines are IN SCOPE, not a menu.
+  - **F.25a LANDED 2026-12-21** (matrix f25a **pass=20 fail=0** (of 20);
+    image 253d8b32…; evidence `docs/evidence/f25a-banners/`;
+    design `docs/design/f25a-banners.md`): the driver-banner
+    cluster is FUNCTIONAL (golden L341-L343). New crates:
+    `rust/drivers/net/ethernet/marvell` (`sky2_init_module`
+    version print + Yukon-2 id table) + `rust/drivers/usb`
+    (`usb_register_driver` registry + usblp/usb-storage
+    registrations); payload `f25a_driver_banners` with a
+    registry-count gate. No fixture hardware matches any of
+    the three drivers — registration is the whole boot
+    effect. Verification: fmt clean, clippy exactly 8
+    (payload) + clean new crates, workspace tests, 6 spot
+    boots zero-sentinel, 8 window-checker runs rc=0 (no
+    harness change), compare_boot DIFF-PASS ×2, identity
+    diffs vs the matrix-f24b2 baselines permitted-only.
+  - **NEXT (OPEN, F.25b)**: the device-mapper + hid +
+    i801_smbus + usbhid + i2c cluster (golden L350-L355).
+    Later frontier: the initmem Freeing trio (L396-L399),
+    the tail-initcall cluster (IPI shorthand/taskstats/Magic
+    number/netconsole/cfg80211 …), `Run /init`. Design-time
+    decides the decomposition; all listed lines are IN
+    SCOPE, not a menu.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.
