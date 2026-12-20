@@ -1439,24 +1439,34 @@ initialization; sequencing does not follow golden line order.
     PMD_SIZE atom_size + the reference vmlinux .data..percpu layout
     for static_size) without weakening the anchor-based checker
     contracts. NODE_DATA stays with its dependency era.
-  - OPEN: **F.17b — de-gate the M-B.5c region** (design
-    `docs/design/f17b-degate-mb5c.md`, audited 2026-12-20): the
+  - **F.17b LANDED 2026-12-20** (matrix f17ba **pass=20 fail=0**;
+    evidence `docs/evidence/f17b-degate-mb5c/`; design
+    `docs/design/f17b-degate-mb5c.md`): the
     `mb5c_memory_accounting` entry
-    `if !cmdline_has("ferrinux.meminfo") { return; }` suppresses the
-    ENTIRE setup_arch-mid→start_kernel model chain on plain boots —
-    measured: reg4096 prints 22 normalized lines vs the flag boot's
-    299 vs the golden's 400 (~277 unconditional C lines hidden:
-    ACPI table era, NUMA fallback, CPU topo, zone cluster, percpu,
-    consoles, APIC/IRQ substrate, i8042/serio, …). Audit: NO
-    project-only output remains inside (only value-drift renderings
-    + the already unconditional sentinel), so the gate is pure
-    behavior suppression; compare_boot compares only the (pre-gate)
-    protocol subset, checkers run on flag logs only. Single-deletion
-    change; verification = spot windows + reg compare_boot ×4 +
-    line-count parity + matrix f17ba. (F.17a — the setup_percpu
-    announce → functional-producer migration — landed this cycle;
-    the whole-region gate was consciously left for this dedicated
-    unit to keep the migrations separably reviewable.)
+    `if !cmdline_has("ferrinux.meminfo") { return; }` gate is
+    DELETED — the entire setup_arch-mid→start_kernel model chain is
+    now UNCONDITIONAL (plain boots full-model: reg4096 normalized
+    lines 22 → 299 = exact flag-boot parity; the normalized
+    reg-vs-flag diff is precisely the cmdline-token echo pair + one
+    live TSC value; ~277 golden-unconditional lines emitted on every
+    boot; the flag token's remaining role is the echoed identity of
+    the checker-facing flag boots). The 2026-12-20 audit
+    (NO project-only output inside the region — pure behavior
+    suppression) proved the deletion safe. Harness: compare_boot.py
+    record-order check aligned to its DOCUMENTED protocol-subset
+    contract (kind sequences truncated at each side's last mem/gap
+    record; the pre-F.17b all-records form silently demanded the
+    replacement emit NOTHING after e820; global cmdline/header
+    uniqueness + full e820 byte-compare preserved; self-test ALL
+    OK). Post-de-gate golden-gap audit (109 missing lines,
+    evidence `f17b-missing.txt`) is the tail roadmap: first missing
+    in golden stream order = L144 Performance Events (F.18a, design
+    `docs/design/f18a-perf-events.md` complete), then L145 signal
+    sigframe (F.18b), calibrate-delay trio + Total-of-4 bogomips
+    (gated on genuine AP bring-up), mtrr-inconsistent cluster
+    (SMP-entangled), SWIOTLB/loop/XFRM/INET6 initcall eras, the
+    L368-374 tail cluster, Freeing-initmem (own-ELF honest values),
+    Run /init.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.

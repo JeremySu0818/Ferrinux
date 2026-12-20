@@ -1,0 +1,109 @@
+9pnet: Installing 9P2000 support
+ACPI: \_SB_.GSIA: Enabled at IRQ 16
+ACPI: \_SB_.GSIG: Enabled at IRQ 22
+ahci 0000:00:1f.2: 6/6 ports implemented (port mask 0x3f)
+ahci 0000:00:1f.2: AHCI vers 0001.0000, 32 command slots, 1.5 Gbps, SATA mode
+ahci 0000:00:1f.2: flags: 64bit ncq only 
+ALSA device list:
+ata1: SATA link down (SStatus 0 SControl 300)
+ata1: SATA max UDMA/133 abar m4096@0xfebd5000 port 0xfebd5100 irq 24 lpm-pol 1
+ata2: SATA link down (SStatus 0 SControl 300)
+ata2: SATA max UDMA/133 abar m4096@0xfebd5000 port 0xfebd5180 irq 24 lpm-pol 1
+ata3.00: applying bridge limits
+ata3.00: ATAPI: QEMU DVD-ROM, 2.5+, max UDMA/100
+ata3.00: configured for UDMA/100
+ata3: SATA link up 1.5 Gbps (SStatus 113 SControl 300)
+ata3: SATA max UDMA/133 abar m4096@0xfebd5000 port 0xfebd5200 irq 24 lpm-pol 1
+ata4: SATA link down (SStatus 0 SControl 300)
+ata4: SATA max UDMA/133 abar m4096@0xfebd5000 port 0xfebd5280 irq 24 lpm-pol 1
+ata5: SATA link down (SStatus 0 SControl 300)
+ata5: SATA max UDMA/133 abar m4096@0xfebd5000 port 0xfebd5300 irq 24 lpm-pol 1
+ata6: SATA link down (SStatus 0 SControl 300)
+ata6: SATA max UDMA/133 abar m4096@0xfebd5000 port 0xfebd5380 irq 24 lpm-pol 1
+audit: type=2000 audit(1797476960.489:1): state=initialized audit_enabled=0 res=1
+Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 SMP PREEMPT_DYNAMIC Thu Dec 17 10:18:13 CST 2026
+calibrate_delay_direct() dropping max bogoMips estimate 1 = 8842902
+calibrate_delay_direct() dropping max bogoMips estimate 3 = 9732998
+calibrate_delay_direct() dropping max bogoMips estimate 4 = 6379849
+Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.46 BogoMIPS (lpj=3686233)
+cdrom: Uniform CD-ROM driver Revision: 3.20
+cfg80211: failed to load regulatory.db
+cfg80211: Loading compiled-in X.509 certificates for regulatory database
+clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a4510955e7, max_idle_ns: 881590788554 ns
+Command line: console=ttyS0 panic=-1
+Demotion targets for Node 0: null
+device-mapper: ioctl: 4.50.0-ioctl (2025-04-28) initialised: dm-devel@lists.linux.dev
+e1000: Copyright (c) 1999-2006 Intel Corporation.
+e1000e 0000:00:02.0 0000:00:02.0 (uninitialized): registered PHC clock
+e1000e 0000:00:02.0 eth0: Intel(R) PRO/1000 Network Connection
+e1000e 0000:00:02.0 eth0: MAC: 3, PHY: 8, PBA No: 000000-000
+e1000e 0000:00:02.0 eth0: (PCI Express:2.5GT/s:Width x1) 52:54:00:12:34:56
+e1000e 0000:00:02.0: Interrupt Throttling Rate (ints/sec) set to dynamic conservative mode
+e1000e: Copyright(c) 1999 - 2015 Intel Corporation.
+e1000e: Intel(R) PRO/1000 Network Driver
+e1000: Intel(R) PRO/1000 Network Driver
+e100: Copyright(c) 1999-2006 Intel Corporation
+e100: Intel(R) PRO/100 Network Driver
+faux_driver regulatory: Direct firmware load for regulatory.db failed with error -2
+FERRINUX-INIT: done, requesting orderly shutdown
+FERRINUX-INIT: initramfs init started
+FERRINUX-INIT: uname sysname=Linux release=7.3.9 machine=x86_64
+Freeing unused kernel image (initmem) memory: 2932K
+Freeing unused kernel image (rodata/data gap) memory: 88K
+Freeing unused kernel image (text/rodata gap) memory: 1588K
+hid: raw HID events driver (C) Jiri Kosina
+i2c i2c-0: Memory type 0x07 not supported yet, not instantiating SPD
+i801_smbus 0000:00:1f.3: SMBus using PCI interrupt
+Initializing XFRM netlink socket
+In-situ OAM (IOAM) with IPv6
+IPI shorthand broadcast: enabled
+Kernel command line: console=ttyS0 panic=-1
+Key type dns_resolver registered
+kworker/u16:1 (89) used greatest stack depth: 15128 bytes left
+Loaded X.509 cert 'sforshee: 00b28ddf47aef9cea7'
+Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600'
+Loading compiled-in X.509 certificates
+loop: module loaded
+Memory: 4007452K/4193780K available (20938K kernel code, 2988K rwdata, 8104K rodata, 2932K init, 604K bss, 181876K reserved, 0K cma-reserved)
+mtrr: corrected configuration.
+mtrr: probably your BIOS does not setup all CPUs.
+mtrr: your CPUs had inconsistent fixed MTRR settings
+mtrr: your CPUs had inconsistent MTRRdefType settings
+mtrr: your CPUs had inconsistent variable MTRR settings
+netconsole: network logging started
+NET: Registered PF_INET6 protocol family
+NET: Registered PF_PACKET protocol family
+nf_conntrack_irc: The irc conntrack helper is scheduled for removal.
+NODE_DATA(0) allocated [mem 0x17fffa680-0x17fffdfff]
+  No soundcards found.
+PCI-DMA: Using software bounce buffering for IO (SWIOTLB)
+percpu: Embedded 53 pages/cpu s176920 r8192 d31976 u524288
+Performance Events: PMU not available due to virtualization, using software events only.
+Please contact the netfilter-devel mailing list if you still need this.
+PM:   Magic number: 6:247:159
+PM: RTC time: 03:09:21, date: 2026-12-17
+registered taskstats version 1
+Run /init as init process
+sched_clock: Marking stable (1107208135, 26641693)->(1238366385, -104516557)
+scsi 2:0:0:0: CD-ROM            QEMU     QEMU DVD-ROM     2.5+ PQ: 0 ANSI: 5
+scsi host0: ahci
+scsi host1: ahci
+scsi host2: ahci
+scsi host3: ahci
+scsi host4: ahci
+scsi host5: ahci
+Segment Routing with IPv6
+signal: max sigframe size: 1440
+sky2: driver version 1.30
+smpboot: Total of 4 processors activated (32165.96 BogoMIPS)
+software IO TLB: area num 4.
+software IO TLB: mapped [mem 0x000000007bfcf000-0x000000007ffcf000] (64MB)
+sr 2:0:0:0: Attached scsi generic sg0 type 5
+sr 2:0:0:0: [sr0] scsi3-mmc drive: 4x/4x cd/rw xa/form2 tray
+tsc: Detected 3686.233 MHz processor
+usbcore: registered new interface driver usbhid
+usbcore: registered new interface driver usblp
+usbcore: registered new interface driver usb-storage
+usbhid: USB HID core driver
+Write protecting the kernel read-only data: 30720k
+x86/mm: Checked W+X mappings: passed, no W+X pages found.

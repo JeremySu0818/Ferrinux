@@ -67,6 +67,35 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.17b LANDED (matrix f17ba **pass=20 fail=0**; evidence
+  `docs/evidence/f17b-degate-mb5c/`; design
+  `docs/design/f17b-degate-mb5c.md`): the M-B.5c region is now
+  UNCONDITIONAL — the whole-region `ferrinux.meminfo` early-return
+  gate at `mb5c_memory_accounting` deleted (audit proved the region
+  contains NO project-only output: pure suppression of ~277
+  golden-unconditional lines on plain boots). Plain boots are now
+  FULL-MODEL: reg4096 normalized lines 22 → 299 = exact flag-boot
+  parity (diff = cmdline-token echo pair + one live TSC value); the
+  `ferrinux.meminfo` token survives as the echoed identity of the
+  checker-facing flag boots. Harness alignment (NOT a weakening —
+  codification of the documented contract): compare_boot.py's
+  record-order check truncated to its protocol-subset window (both
+  sides' kind sequences end at each side's last mem/gap record; the
+  pre-F.17b all-records form implicitly demanded the replacement
+  emit NOTHING after e820); the global cmdline/header uniqueness +
+  full e820 byte-compare checks preserved; self-test ALL OK.
+  ~21 gate comments migrated. Post-de-gate golden-gap audit
+  (`f17b-missing.txt`, 109 lines) is the tail roadmap. Next:
+  **F.18a** perf-events era (design `docs/design/f18a-perf-events.md`
+  COMPLETE: full C chain pinned; probe mechanism settled from the
+  installed QEMU 11.1.4 TCG source — rdmsr default→0, wrmsr
+  default→IGNORE (no traps), so the real read/write/readback
+  mismatch drives the genuine `msr_fail` → live HV-bit arm = the
+  golden line; no #GP-fixup machinery needed; check_rcu_window.py
+  anchor-extension plan pinned). Then F.18b sigframe era
+  (constants+`fpu_user_cfg.max_size=CPUID.D.0:EBX` pinned; fixture
+  XSAVE-less → legacy 512 + fregs 108 = 620,
+  `sizeof(sigframe_ia32)` layout to derive ∈ (726,742]).
 - F.17a LANDED (matrix f17aa **pass=20 fail=0**, 8/8 first-try;
   evidence `docs/evidence/f17a-setup-percpu/`; design
   `docs/design/f17a-setup-percpu.md`): the golden `setup_percpu:
