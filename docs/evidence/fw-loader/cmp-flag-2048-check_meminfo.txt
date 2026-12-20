@@ -1,0 +1,11 @@
+[pair] golden      = /home/jeremy/ferrinux/tests/golden/reference-defconfig-boot.log
+[pair] replacement = /tmp/opencode/matrix-fw/logs/flag-2048.log
+  PASS [1] RAMDISK content identical: RAMDISK: [mem 0x7ffcf000-0x7ffcffff]
+  PASS [2] Memory: format structure identical (field order + separators)
+  PASS [3] Memory: total identical: 2096628K (= 524157 pages)
+  PASS [4/golden] total 2096628K == 524157 pages derived from this log's own e820 map (page0 trim applied)
+  PASS [4/replacement] total 2096628K == 524157 pages derived from this log's own e820 map (page0 trim applied)
+  PASS [5/replacement] delta 84K = 21 pages busy-managed (allocations since the boot free), nr_free <= totalram, figures page-quantized (2055968K/40576K/2096628K; F.3d live-counter contract)
+  NOTE [5/golden] available+reserved = 2092304K vs total 2096628K — delta 4324K = 1081 pages busy-managed (allocations since the boot free); recorded divergence (§3.4/§3.5)
+
+VERDICT: DIFF-PASS (0 hard-check failure(s); checks [1]-[4] both sides)

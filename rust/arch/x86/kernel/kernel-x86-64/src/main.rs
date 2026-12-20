@@ -24108,6 +24108,30 @@ fn mb45f_initramfs_keyring_workingset(
         co.bytes(b"Unpacking initramfs...");
     });
 
+    // ---- unpack: gunzip the initrd and parse its newc
+    // file table into the retained FW statics (the
+    // firmware-loader search's filesystem; F.28). The
+    // decompressor stub leaves the initrd compressed, so
+    // this is the first real unpack of the archive.
+    // SAFETY: rd_img is the identity-mapped physical
+    // ramdisk extent (setup.c reserve_initrd); sole
+    // accessor at this era.
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let dst = unsafe { &mut *core::ptr::addr_of_mut!(INITRAMFS_CPIO) };
+        let table = unsafe { &mut *core::ptr::addr_of_mut!(FW_TABLE) };
+        let src = unsafe {
+            core::slice::from_raw_parts(rd_img as *const u8, rd_size as usize)
+        };
+        match kernel_firmware::unpack_initramfs_gz(src, dst, table) {
+            Ok(n) => {
+                // SAFETY: sole accessor at this era.
+                unsafe { core::ptr::addr_of_mut!(INITRAMFS_LEN).write(n) };
+            }
+            Err(_) => panic_model_initramfs_keyring_workingset(),
+        }
+    }
+
     // ---- line 2: populate_rootfs -> free_initrd_mem(initrd_start,
     // initrd_end) — the F.1 FUNCTIONAL release (2026-12-19
     // functional track, docs/inventory/08). The x86 STRONG override
@@ -31065,6 +31089,12 @@ fn f25c_net_families() {
     }
 }
 
+/// Decompressed initramfs cpio archive + parsed file
+/// table (populate_rootfs unpack; F.28 firmware search).
+static mut INITRAMFS_CPIO: [u8; kernel_firmware::INITRAMFS_MAX] = [0; kernel_firmware::INITRAMFS_MAX];
+static mut INITRAMFS_LEN: usize = 0;
+static mut FW_TABLE: kernel_firmware::FwTable = kernel_firmware::FwTable::new();
+
 static mut F26A_GENL: net_core::genetlink::GenlRegistry = net_core::genetlink::GenlRegistry::new();
 static mut F26A_TASKSTATS_FAMILY: net_core::genetlink::GenlFamily =
     kernel_tail::taskstats_family();
@@ -31288,13 +31318,33 @@ fn f26b_tail_remainder() {
             co.bytes(line.as_bytes());
         });
     }
-    let (line, n) = kernel_tail::firmware_load_failed_line("regulatory.db", -2);
-    record(|co| {
-        co.bytes(&line[..n]);
-    });
-    record(|co| {
-        co.bytes(kernel_tail::cfg80211_reg_load_failed().as_bytes());
-    });
+    // regulatory.db: real fw_path search over the unpacked
+    // initramfs (F.28). The fixture archive has no
+    // /lib/firmware, so the search misses with -ENOENT
+    // and both failure prints are earned from it.
+    // SAFETY: sole accessor at this era (BSP only).
+    let (table, archive_len) = unsafe {
+        (
+            &*core::ptr::addr_of!(FW_TABLE),
+            *core::ptr::addr_of!(INITRAMFS_LEN),
+        )
+    };
+    // SAFETY: INITRAMFS_CPIO is the unpacked archive.
+    let archive = unsafe {
+        core::slice::from_raw_parts(core::ptr::addr_of!(INITRAMFS_CPIO) as *const u8, archive_len)
+    };
+    match kernel_firmware::request_firmware(table, archive, b"regulatory.db") {
+        Ok(_) => panic_model_tail(b"regdb-unexpected-hit", 0),
+        Err(e) => {
+            let (line, n) = kernel_tail::firmware_load_failed_line("regulatory.db", e);
+            record(|co| {
+                co.bytes(&line[..n]);
+            });
+            record(|co| {
+                co.bytes(kernel_tail::cfg80211_reg_load_failed().as_bytes());
+            });
+        }
+    }
 }
 
 /// The out-of-model boundary (F.27a): the AHCI device or a

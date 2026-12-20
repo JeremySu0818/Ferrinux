@@ -119,6 +119,19 @@ print at its upstream position).
   zero-sentinel, image fdc5d9c0…. Next: **firmware-loader
   search** (recurrence-audit queue item 2 — re-earns the
   regulatory.db `-2` failure from a real initramfs search).
+- FW-LOADER LANDED (matrix fw **pass=20 fail=0** (of 20);
+  evidence `docs/evidence/fw-loader/`): the F.26b
+  regulatory.db `-2` + cfg80211 failure prints are earned
+  from a real search miss. New crate `rust/kernel/firmware`
+  (newc cpio parse + `fw_get_filesystem_firmware` fw_path
+  walk, `request_firmware`); payload `populate_rootfs`
+  really gunzips the initrd into the retained
+  `INITRAMFS_CPIO`/`FW_TABLE` statics (fail-loud). Verification:
+  fmt clean, clippy clean, workspace 1091/0, 8 spot boots
+  zero-sentinel, image 49754dae…. Next: **keyring +
+  compiled-in cert parsing** (recurrence-audit queue
+  item 3 — re-earns `certs_init` and the regdb cert
+  loads).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

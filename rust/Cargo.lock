@@ -169,6 +169,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernel-firmware"
+version = "0.0.0"
+dependencies = [
+ "decompress-gz",
+]
+
+[[package]]
 name = "kernel-tail"
 version = "0.0.0"
 dependencies = [
@@ -205,6 +212,7 @@ dependencies = [
  "input",
  "irq-core",
  "irq-matrix",
+ "kernel-firmware",
  "kernel-tail",
  "kobject",
  "list",
