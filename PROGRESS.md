@@ -67,7 +67,7 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
-- F.24b LANDED (matrix f24b **pass=20 fail=0** (of 20); evidence
+- F.24b LANDED (matrix f24b2 **pass=20 fail=0** (of 20); evidence
   `docs/evidence/f24b-net/`; design `docs/design/f24b-net.md`):
   the Intel Ethernet cluster is FUNCTIONAL (golden
   L331-L340, all nine lines byte-identical). New crate
@@ -81,8 +81,8 @@ print at its upstream position).
   (payload) + clean new crate, workspace tests, 6 spot
   boots zero-sentinel, 8 window-checker runs rc=0 (no
   harness change), compare_boot DIFF-PASS ×2, identity
-  diffs vs the matrix-f24a baselines permitted-only, image
-  c03f4a7d…. Next: **later frontier** (inventory 08 NEXT —
+  diffs vs the matrix-f24a baselines permitted-only,
+  image 1019a828…. Next: **later frontier** (inventory 08 NEXT —
   initmem Freeing trio, tail-initcall cluster, `Run /init`).
 - F.24a LANDED (matrix f24a **pass=20 fail=0** (of 20); evidence
   `docs/evidence/f24-ahci/`; design `docs/design/f24-ahci.md`):

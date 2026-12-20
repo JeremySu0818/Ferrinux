@@ -1,7 +1,9 @@
 # F.24b — the Intel Ethernet registration + e1000e probe (evidence)
 
 Unit id `f24b-net` (maps/upstream-map.toml unit 83). Design:
-`docs/design/f24b-net.md`. Image `c03f4a7d…`.
+`docs/design/f24b-net.md`. Image `1019a828…` (the
+print_device_info second/third lines completed the cluster;
+the earlier `c03f4a7d…` image printed only the bus/MAC line).
 
 ## What landed
 
@@ -26,9 +28,10 @@ The golden L331-L340 Intel Ethernet cluster is FUNCTIONAL:
 - compare_boot DIFF-PASS ×2; 8 window-checker runs rc=0 (no
   harness change); identity diffs vs the matrix-f24a
   baselines = permitted classes only.
-- Matrix: label **f24b pass=20 fail=0 (of 20)** on image
-  `c03f4a7d…` (`/tmp/opencode/matrix-f24b/`; all 8 boots
-  reached-model on first attempt).
+- Matrix: label **f24b2 pass=20 fail=0 (of 20)** on image
+  `1019a828…` (`/tmp/opencode/matrix-f24b2/`; all 8 boots
+  reached-model on first attempt; the earlier f24b run
+  passed 20/20 on the pre-fix image `c03f4a7d…`).
 
 ## Files
 

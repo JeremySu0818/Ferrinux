@@ -21,8 +21,8 @@
 [2] line 15: OK  b'clocksource: hpet: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604467 ns'
 [2] line 16: OK  b'APIC: Switch to symmetric I/O mode setup'
 [2] line 17: OK  b'..TIMER: vector=0x30 apic1=0 pin1=2 apic2=-1 pin2=-1'
-[2] line 18: OK  host-measured (structural)  golden b'clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a453f748bc, max_idle_ns: 881591063060 ns' replacement b'clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a4547ba108, max_idle_ns: 881590804243 ns'
-[2] line 19: OK  host-measured (structural)  golden b'Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.51 BogoMIPS (lpj=3686256)' replacement b'Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.52 BogoMIPS (lpj=3686262)'
+[2] line 18: OK  host-measured (structural)  golden b'clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a453f748bc, max_idle_ns: 881591063060 ns' replacement b'clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a4510955e7, max_idle_ns: 881590788554 ns'
+[2] line 19: OK  host-measured (structural)  golden b'Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.51 BogoMIPS (lpj=3686256)' replacement b'Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.46 BogoMIPS (lpj=3686232)'
 [2] line 20: OK  b'Last level iTLB entries: 4KB 512, 2MB 255, 4MB 127'
 [2] line 21: OK  b'Last level dTLB entries: 4KB 512, 2MB 255, 4MB 127, 1GB 0'
 [2] line 22: OK  b'mitigations: Enabled attack vectors: user_kernel, user_user, SMT mitigations: auto'
@@ -69,8 +69,8 @@
 [15] all 4 initramfs/keyring/workingset messages byte-identical
 [16] all 17 level-6 device-run messages byte-identical
 [17] golden: calibration line exact; detected 3686256 kHz
-[17] replacement: calibration line exact; detected 3686262 kHz
+[17] replacement: calibration line exact; detected 3686232 kHz
 [18] golden: zero-ts through era-1 pair (records 0..22), non-zero after, boot-CPU monotonic records 23..134 (3827 us first non-zero, 406595 us last)
-[18] replacement: zero-ts through era-1 pair (records 0..22), non-zero after, boot-CPU monotonic records 23..132 (263 us first non-zero, 101807 us last)
+[18] replacement: zero-ts through era-1 pair (records 0..22), non-zero after, boot-CPU monotonic records 23..132 (264 us first non-zero, 104665 us last)
 [19] all 5 i8042-family lines byte-identical, in order (gap region after the level-6 window)
 VERDICT: DIFF-PASS (0 hard-check failure(s); window [tests/golden/reference-defconfig-boot.log | docs/evidence/f24b-net/f24b-flag2048.log])

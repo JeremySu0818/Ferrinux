@@ -1759,8 +1759,8 @@ initialization; sequencing does not follow golden line order.
     sentinel, 8 window-checker runs rc=0 (no harness
     change), compare_boot DIFF-PASS ×2, identity diffs vs
     the matrix-f23 baselines permitted-only.
-  - **F.24b LANDED 2026-12-21** (matrix f24b **pass=20 fail=0** (of 20);
-    image c03f4a7d…; evidence `docs/evidence/f24b-net/`;
+  - **F.24b LANDED 2026-12-21** (matrix f24b2 **pass=20 fail=0** (of 20) on the
+    print_device_info-complete image 1019a828…; evidence `docs/evidence/f24b-net/`;
     design `docs/design/f24b-net.md`): the Intel Ethernet
     cluster is FUNCTIONAL (golden L331-L340, all nine lines
     byte-identical). New crate `rust/drivers/net/ethernet/
