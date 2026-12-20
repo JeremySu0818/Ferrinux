@@ -7868,6 +7868,1152 @@ fn f16e_find_mptable(reserved: &mut memblock::RegionList) {
 }
 
 // ===========================================================================
+// F.16b: MTRR cache-map + x86/PAT — `cache_bp_init`
+// (arch/x86/kernel/cpu/cacheinfo.c:751-757: `mtrr_bp_init` (mtrr.c:546-596)
+// + `pat_bp_init` (pat/memtype.c:250-350) + `cache_cpu_init`
+// (cacheinfo.c:713-724) gated on `memory_caching_control`) called from
+// setup_arch :1049 (right after the max_pfn fetch :1046, before the
+// trim re-fetch :1050-1051) + `mtrr_trim_uncached_memory` :1050
+// (cleanup.c:855-985). Golden: L34 `MTRR map: %u entries (%u fixed +
+// %u variable; max %u), built from %u variable MTRRs` (generic.c:388-
+// 391, inside mtrr_build_map) + L35 `x86/PAT: Configuration [0-7]: %s`
+// (memtype.c:223) — between the FIRST and SECOND last_pfn prints.
+// Config facts pinned from BOTH recorded reference builds
+// (docs/evidence/f16b-mtrr-pat/configs.txt): CONFIG_MTRR_SANITIZER is
+// NOT set ⇒ `mtrr_cleanup()` is the `return 0` stub (cleanup.c:783-787)
+// and its early_params are never registered (changed_by_mtrr_cleanup=0,
+// NO cleanup engine); CONFIG_X86_PAT=y ⇒ the config-disable
+// pr_info_once leg never prints.
+// Engine translate (generic.c): the cache_map (CACHE_MAP_MAX = 88 +
+// 2*256 entries, generic.c:79-86) + add_map_entry(_at)/
+// clr_map_range_at/rm_map_entry_at/get_effective_type (:150-300) +
+// get_var_mtrr_state (:136-148) + get_mtrr_size (:126-134,
+// phys_hi_rsvd = GENMASK(31, x86_phys_bits-32), :551) +
+// mtrr_build_map fixed ladder (:350-395: 64K ladder, size>>=2 at
+// i==8/24) + map_add_var (:305-326 incl. the AMD TOP_MEM2 leg);
+// MSR numbers msr-index.h (0xFE cap — the pinned msr-index.h:125
+// MSR_MTRRcap, NOT architectural 0xFE0; 0x2FF defType, 0x250/0x258-9/
+// 0x268-f fixed, 0x200+2i/0x201+2i var pairs, 0x277 PAT,
+// 0xC001001D TOP_MEM2, 0xC0010010 SYSCFG); types uapi mtrr.h:100-114;
+// feature bits cpufeatures.h (MTRR=1:EDX12, PAT=1:EDX16,
+// PGE=1:EDX13, SELFSNOOP=1:EDX27 — the 7.3.9 MTRR bit is LEAF 1, NOT
+// the 0x80000001 word an earlier sketch assumed).
+// cache_cpu_init runs the REAL bracket: cache_disable (CR0.CD +
+// maybe wbinvd + CR4.PGE clear + CR3 reload + mtrr_disable),
+// mtrr_generic_set_state→set_mtrr_state (compare-vs-program every var/
+// fixed/defType MSR — zero writes when HW equals the loaded state),
+// cache_enable (CR3 reload + mtrr_enable restore + CR0.CD clear + CR4
+// restore), pat_cpu_init (wrmsr 0x277 + TLB flush). The fixture's
+// zero-diff re-load is the honest no-op, not an assumed one.
+// Golden-family gates (every sentinel renders C's faithful line FIRST
+// where C prints): mtrr-disabled-notavail / mtrr-bios-disabled /
+// mtrr-readonly (dead leg in 7.3.9, kept shape-faithful) /
+// mtrr-nongeneric (legacy ops: Centaur/Cyrix — x86_64-incompatible) /
+// mtrr-debug (print_mtrr_state out of model, cmdline never has it) /
+// pat-not-supported / pat-disabled-firmware / pat-xenpv / pat-errata
+// (Intel fam6 model<=13 + fam15, memtype.c:295-340) / mtrr-trim-live
+// (the real trim machinery: e820 updates + prints) / map-exhausted /
+// pat-entry0 / pat-secondary / phys-bits / f16b-endstate.
+// ===========================================================================
+
+/// msr-index.h:125 + uapi mtrr.h:84-85. NOTE: the PINNED baseline
+/// defines `MSR_MTRRcap = 0x000000fe` (msr-index.h:125) — NOT the
+/// architectural Intel 0xFE0 the earlier spec sketch assumed; the
+/// reference build rdmsrs 0xFE and its golden MTRR-line values are
+/// derived from that read (verified live 2026-12-20: the reference
+/// bzImage on the golden harness decodes VCNT=8 + fixed ranges from
+/// MSR 0xFE). MTRRphysBase_MSR(reg)/MTRRphysMask_MSR(reg) =
+/// 0x200 + 2*reg / 0x201 + 2*reg.
+const F16B_MSR_MTRRCAP: u32 = 0xfe;
+const F16B_MSR_MTRRDEFTYPE: u32 = 0x2ff;
+const F16B_MSR_IA32_CR_PAT: u32 = 0x277;
+
+/// uapi/asm/mtrr.h:81-82 + asm/mtrr.h (MTRR_MAX_VAR_RANGES/
+/// MTRR_NUM_FIXED_RANGES) + generic.c:79 CACHE_MAP_MAX.
+const F16B_MAX_VAR: usize = 256;
+const F16B_NUM_FIXED: usize = 88;
+const F16B_CACHE_MAP_MAX: usize = F16B_NUM_FIXED + F16B_MAX_VAR * 2;
+
+/// uapi/asm/mtrr.h:100-114.
+const F16B_MTRR_UC: u8 = 0;
+const F16B_MTRR_WT: u8 = 4;
+const F16B_MTRR_WB: u8 = 6;
+const F16B_MTRR_INVALID: u8 = 0xff;
+
+/// `enum page_cache_mode` (pgtable_types.h): WB 0, WC 1, UC- 2,
+/// UC 3, WT 4, WP 5.
+const F16B_PCM_WB: u8 = 0;
+
+/// asm/mtrr.h:143-145 + :17-25: (defType & ENABLE) >> 10 decodes to
+/// FIXED_ENABLED = FE>>10 = 1, MTRR_ENABLED = E>>10 = 2.
+const F16B_MTRR_STATE_FIXED: u32 = 1;
+const F16B_MTRR_STATE_ENABLED: u32 = 2;
+
+/// mtrr.h (generic): set_mtrr_state change-mask bits.
+const F16B_CHANGE_FIXED: u64 = 0x01;
+const F16B_CHANGE_VARIABLE: u64 = 0x02;
+const F16B_CHANGE_DEFTYPE: u64 = 0x04;
+
+/// asm/cacheinfo.h:7-8.
+const F16B_CACHE_MTRR: u32 = 0x01;
+const F16B_CACHE_PAT: u32 = 0x02;
+
+/// asm/mtrr.h:25: MTRR_DEF_TYPE_DISABLE = ~(TYPE|FE|E) (u32).
+const F16B_DEF_TYPE_DISABLE: u32 = !(0xff | 0x400 | 0x800);
+
+/// `struct cache_map` (generic.c): one map range entry.
+#[derive(Clone, Copy)]
+struct F16bCacheMap {
+    start: u64,
+    end: u64,
+    mtype: u8,
+    fixed: bool,
+}
+
+/// The F.16b C statics: `mtrr_state` + `num_var_ranges` +
+/// `phys_hi_rsvd` + `mtrr_tom2` + `mtrr_usage_table` (mtrr.c/generic.c),
+/// the `cache_map` family (generic.c:81-88), `smp_changes_mask`,
+/// `memory_caching_control` (cacheinfo.c), `deftype_lo/hi`
+/// (generic.c:910-911), `saved_cr4` (cacheinfo.c:647), `pat_msr_val` +
+/// `pat_disabled` (memtype.c), `__cachemode2pte_tbl` +
+/// `__pte2cachemode_tbl` (mm/init.c:55-66).
+struct F16bState {
+    mtrr_if_generic: bool,
+    num_var_ranges: usize,
+    phys_hi_rsvd: u32,
+    mtrr_tom2: u64,
+    have_fixed: bool,
+    def_type: u32,
+    enabled: u32,
+    var_base: [u64; F16B_MAX_VAR],
+    var_mask: [u64; F16B_MAX_VAR],
+    fixed_msrs: [u64; 11],
+    mtrr_usage_table: [u32; F16B_MAX_VAR],
+    changed_by_mtrr_cleanup: i32,
+    mtrr_state_set: bool,
+    cache_map: [F16bCacheMap; F16B_CACHE_MAP_MAX],
+    cache_map_n: usize,
+    cache_map_fixed: usize,
+    cache_map_size: usize,
+    smp_changes_mask: u64,
+    memory_caching_control: u32,
+    deftype_lo: u32,
+    deftype_hi: u32,
+    saved_cr4: u64,
+    pat_msr_val: u64,
+    pat_disabled: bool,
+    mtrr_debug: bool,
+    bios_mask_fix_taint: bool,
+    cachemode2pte: [u64; 6],
+    pte2cachemode: [u8; 8],
+}
+
+impl F16bState {
+    const fn new() -> Self {
+        F16bState {
+            mtrr_if_generic: false,
+            num_var_ranges: 0,
+            phys_hi_rsvd: 0,
+            mtrr_tom2: 0,
+            have_fixed: false,
+            def_type: 0,
+            enabled: 0,
+            var_base: [0; F16B_MAX_VAR],
+            var_mask: [0; F16B_MAX_VAR],
+            fixed_msrs: [0; 11],
+            mtrr_usage_table: [0; F16B_MAX_VAR],
+            changed_by_mtrr_cleanup: 0,
+            mtrr_state_set: false,
+            cache_map: [F16bCacheMap {
+                start: 0,
+                end: 0,
+                mtype: 0,
+                fixed: false,
+            }; F16B_CACHE_MAP_MAX],
+            cache_map_n: 0,
+            cache_map_fixed: 0,
+            cache_map_size: F16B_CACHE_MAP_MAX,
+            smp_changes_mask: 0,
+            memory_caching_control: 0,
+            deftype_lo: 0,
+            deftype_hi: 0,
+            saved_cr4: 0,
+            pat_msr_val: 0,
+            pat_disabled: false,
+            mtrr_debug: false,
+            bios_mask_fix_taint: false,
+            cachemode2pte: [0; 6],
+            pte2cachemode: [0; 8],
+        }
+    }
+
+    /// `mtrr_state.fixed_ranges[i]` — the byte view of the 11 fixed
+    /// MSR words (get_fixed_ranges stores them as `u64 *`).
+    fn fixed_byte(&self, i: usize) -> u8 {
+        ((self.fixed_msrs[i / 8] >> ((i % 8) * 8)) & 0xff) as u8
+    }
+}
+
+static mut F16B_STATE: F16bState = F16bState::new();
+
+/// Boot CPUID legs this era needs (boot_cpu_data equivalents, read
+/// live — nothing between here and the consumers modifies them).
+fn f16b_cpu_has_edx(bit: u32) -> bool {
+    cpuid_leaf(1).3 & (1 << bit) != 0
+}
+
+/// CPUID.01H EAX family+model with the 0xF/0x6 extensions
+/// (common.c generic_identify:307-331).
+fn f16b_family_model() -> (u32, u32) {
+    let eax = cpuid_leaf(1).0;
+    let base_family = (eax >> 8) & 0xf;
+    let family = if base_family == 0xf {
+        base_family + ((eax >> 20) & 0xff)
+    } else {
+        base_family
+    };
+    let base_model = (eax >> 4) & 0xf;
+    let model = if family == 6 || family == 0xf {
+        base_model | (((eax >> 16) & 0xf) << 4)
+    } else {
+        base_model
+    };
+    (family, model)
+}
+
+/// The leaf-0 vendor identity string (boot_cpu_data.x86_vendor).
+fn f16b_vendor() -> [u8; 12] {
+    let (_eax, ebx, ecx, edx) = cpuid_leaf(0);
+    let mut v = [0u8; 12];
+    v[0..4].copy_from_slice(&ebx.to_le_bytes());
+    v[4..8].copy_from_slice(&edx.to_le_bytes());
+    v[8..12].copy_from_slice(&ecx.to_le_bytes());
+    v
+}
+
+/// X86_FEATURE_XENPV (head_64.S startup: hypervisor leaf-0x40000000
+/// signature `XenVMMXenVMM`).
+fn f16b_xen_pv() -> bool {
+    let (eax, ebx, ecx, edx) = cpuid_leaf(0x4000_0000);
+    if eax < 0x4000_0000 {
+        return false;
+    }
+    ebx == u32::from_le_bytes(*b"XenV")
+        && edx == u32::from_le_bytes(*b"MMXe")
+        && ecx == u32::from_le_bytes(*b"nVMM")
+}
+
+/// `wrmsr` (asm/msr.h wrmsrq) — used ONLY behind the CPUID capability
+/// gates of this era (0x277 PAT, the MTRR registers under
+/// CPUID.01H:EDX[12], the AMD MSRs under the vendor gate). rdmsr_leg
+/// is the read twin (the F.6b site).
+unsafe fn f16b_wrmsr(msr: u32, val: u64) {
+    // SAFETY: caller gates the MSR on the CPU capability; ring0.
+    unsafe {
+        asm!(
+            "wrmsr",
+            in("ecx") msr,
+            in("eax") val as u32,
+            in("edx") (val >> 32) as u32,
+            options(nostack),
+        );
+    }
+}
+
+/// CR0/CR4/CR3 + wbinvd (the cache_disable/cache_enable bracket,
+/// asm/desc.h + asm/tlbflush.h `__flush_tlb_all`).
+unsafe fn f16b_read_cr0() -> u64 {
+    let v: u64;
+    // SAFETY: ring0; no architectural side effects (read).
+    unsafe { asm!("mov rax, cr0", lateout("rax") v, options(nomem)) };
+    v
+}
+
+unsafe fn f16b_write_cr0(v: u64) {
+    // SAFETY: ring0; caller reproduces the kernel's own boot-time CR0
+    // sequence (CD bit only — KVM/TCG-legal with paging active; the
+    // reference kernel executes the identical bracket here).
+    unsafe { asm!("mov cr0, rax", in("rax") v, options(nostack, nomem)) };
+}
+
+unsafe fn f16b_read_cr4() -> u64 {
+    let v: u64;
+    // SAFETY: ring0; read.
+    unsafe { asm!("mov rax, cr4", lateout("rax") v, options(nomem)) };
+    v
+}
+
+unsafe fn f16b_write_cr4(v: u64) {
+    // SAFETY: ring0; PGE clear/restore pair (the kernel's own).
+    unsafe { asm!("mov cr4, rax", in("rax") v, options(nostack, nomem)) };
+}
+
+/// `__flush_tlb_all` (tlbflush.h): `mov %cr3, %rax; mov %rax, %cr3`.
+fn f16b_flush_tlb_local() {
+    let scratch: u64;
+    // SAFETY: ring0; CR3 reload — the identity map is current, the
+    // reload is architecturally neutral (the kernel does exactly this
+    // in cache_disable/cache_enable and pat_cpu_init).
+    unsafe {
+        asm!("mov rax, cr3; mov cr3, rax", lateout("rax") scratch, options(nostack, nomem));
+    }
+    let _ = scratch;
+}
+
+fn f16b_wbinvd() {
+    // SAFETY: ring0; `wbinvd` (the kernel's maybe_flush_caches).
+    unsafe { asm!("wbinvd", options(nostack, nomem)) };
+}
+
+/// maybe_flush_caches (cacheinfo.c:658-660): wbinvd unless
+/// X86_FEATURE_SELFSNOOP (CPUID.01H:EDX[27]).
+fn f16b_maybe_flush_caches() {
+    if !f16b_cpu_has_edx(27) {
+        f16b_wbinvd();
+    }
+}
+
+/// fls64 (bitops): 1-based msb position, 0 for v==0.
+fn f16b_fls64(v: u64) -> u32 {
+    if v == 0 {
+        0
+    } else {
+        64 - v.leading_zeros()
+    }
+}
+
+/// asm/mtrr.h:143: MTRR_STATE (enabled bits from defType>>10).
+fn f16b_mtrr_enabled(st: &F16bState) -> bool {
+    // mtrr.h:86-89: `!!mtrr_if` — generic ops only (the legacy-ops
+    // arms sentinelled before assignment).
+    st.mtrr_if_generic
+}
+
+/// `get_mtrr_size` (generic.c:126-134).
+fn f16b_get_mtrr_size(st: &F16bState, mask: u64) -> u64 {
+    (mask | (u64::from(st.phys_hi_rsvd) << 32)).wrapping_neg()
+}
+
+/// `get_effective_type` (generic.c:150-163).
+fn f16b_get_effective_type(type1: u8, type2: u8) -> u8 {
+    if type1 == F16B_MTRR_UC || type2 == F16B_MTRR_UC {
+        return F16B_MTRR_UC;
+    }
+    if (type1 == F16B_MTRR_WB && type2 == F16B_MTRR_WT)
+        || (type1 == F16B_MTRR_WT && type2 == F16B_MTRR_WB)
+    {
+        return F16B_MTRR_WT;
+    }
+    if type1 != type2 {
+        return F16B_MTRR_UC;
+    }
+    type1
+}
+
+/// `rm_map_entry_at` (generic.c:165-172).
+fn f16b_rm_map_entry_at(st: &mut F16bState, idx: usize) {
+    st.cache_map_n -= 1;
+    if st.cache_map_n > idx {
+        st.cache_map.copy_within(idx + 1..st.cache_map_n + 1, idx);
+    }
+}
+
+/// `add_map_entry_at` (generic.c:183-238): merge-adjacent-aware insert;
+/// returns the merge count for scan-index correction. `idx` is the
+/// C int scan index (0..=n; negative is impossible at the calls:
+/// `add_map_entry` corrects AFTER the increments).
+fn f16b_add_map_entry_at(st: &mut F16bState, start: u64, end: u64, mtype: u8, idx: isize) -> isize {
+    let mut merge_prev = false;
+    let mut merge_next = false;
+    if start >= end {
+        return 0;
+    }
+    let ii = idx as usize;
+    if idx > 0 {
+        let prev = st.cache_map[ii - 1];
+        if !prev.fixed && start == prev.end && mtype == prev.mtype {
+            merge_prev = true;
+        }
+    }
+    if ii < st.cache_map_n {
+        let next = st.cache_map[ii];
+        if !next.fixed && end == next.start && mtype == next.mtype {
+            merge_next = true;
+        }
+    }
+    if merge_prev && merge_next {
+        let tail = st.cache_map[ii].end;
+        st.cache_map[ii - 1].end = tail;
+        f16b_rm_map_entry_at(st, ii);
+        return 2;
+    }
+    if merge_prev {
+        st.cache_map[ii - 1].end = end;
+        return 1;
+    }
+    if merge_next {
+        st.cache_map[ii].start = start;
+        return 1;
+    }
+    // C "Sanity check: the array should NEVER be too small!"
+    // (WARN + rewind). The capacity here equals CACHE_MAP_MAX, the
+    // proven structural bound ⇒ a hit is platform drift beyond the
+    // C WARN: fail loud.
+    if st.cache_map_n == st.cache_map_size {
+        panic_model_f16(b"map-exhausted", ii as u64);
+    }
+    if st.cache_map_n > ii {
+        st.cache_map.copy_within(ii..st.cache_map_n, ii + 1);
+    }
+    st.cache_map[ii] = F16bCacheMap {
+        start,
+        end,
+        mtype,
+        fixed: false,
+    };
+    st.cache_map_n += 1;
+    0
+}
+
+/// `clr_map_range_at` (generic.c:240-259): returns `start !=
+/// cache_map[idx].start` (the scan-index correction).
+fn f16b_clr_map_range_at(st: &mut F16bState, start: u64, end: u64, idx: isize) -> isize {
+    let ii = idx as usize;
+    let ret = start != st.cache_map[ii].start;
+    if start == st.cache_map[ii].start && end == st.cache_map[ii].end {
+        f16b_rm_map_entry_at(st, ii);
+    } else if start == st.cache_map[ii].start {
+        st.cache_map[ii].start = end;
+    } else if end == st.cache_map[ii].end {
+        st.cache_map[ii].end = start;
+    } else {
+        let tmp = st.cache_map[ii].end;
+        let mtype = st.cache_map[ii].mtype;
+        st.cache_map[ii].end = start;
+        let _ = f16b_add_map_entry_at(st, end, tmp, mtype, (ii + 1) as isize);
+    }
+    isize::from(ret)
+}
+
+/// `add_map_entry` (generic.c:261-303): overlap-splitting insert of an
+/// MTRR over the running map (every C continue-path passes through the
+/// for-loop `i++`, reproduced by the manual increment).
+fn f16b_add_map_entry(st: &mut F16bState, mut start: u64, end: u64, mtype: u8) {
+    let mut i: isize = 0;
+    while i < st.cache_map_n as isize && start < end {
+        let ii = i as usize;
+        if start >= st.cache_map[ii].end {
+            i += 1;
+            continue;
+        }
+        if start < st.cache_map[ii].start {
+            // Region start has no overlap.
+            let tmp = end.min(st.cache_map[ii].start);
+            i -= f16b_add_map_entry_at(st, start, tmp, mtype, i);
+            start = tmp;
+            i += 1;
+            continue;
+        }
+        let new_type = f16b_get_effective_type(mtype, st.cache_map[ii].mtype);
+        if st.cache_map[ii].fixed || new_type == st.cache_map[ii].mtype {
+            // Cut off start of new entry.
+            start = st.cache_map[ii].end;
+            i += 1;
+            continue;
+        }
+        // Handle only overlapping part of region.
+        let tmp = end.min(st.cache_map[ii].end);
+        i += f16b_clr_map_range_at(st, start, tmp, i);
+        i -= f16b_add_map_entry_at(st, start, tmp, new_type, i);
+        start = tmp;
+        i += 1;
+    }
+    // Add rest of region after last map entry (rest might be empty).
+    let _ = f16b_add_map_entry_at(st, start, end, mtype, i);
+}
+
+/// `get_var_mtrr_state` (generic.c:136-148): (type, start, size);
+/// INVALID when the mask V bit is clear.
+fn f16b_get_var_mtrr_state(st: &F16bState, reg: usize) -> (u8, u64, u64) {
+    let mask = st.var_mask[reg];
+    if mask & 0x800 == 0 {
+        // !MTRR_PHYSMASK_V
+        return (F16B_MTRR_INVALID, 0, 0);
+    }
+    let base = st.var_base[reg];
+    let start = base & !0xfffu64; // base_hi<<32 | (base_lo & PAGE_MASK)
+    let size = f16b_get_mtrr_size(st, mask & !0xfffu64);
+    ((base & 0xff) as u8, start, size)
+}
+
+/// `get_cache_map_size` (generic.c:344-347).
+fn f16b_get_cache_map_size(st: &F16bState) -> usize {
+    st.cache_map_fixed + 2 * st.num_var_ranges + u64::from(st.mtrr_tom2 != 0) as usize
+}
+
+/// `map_add_var` (generic.c:305-326): the AMD TOP_MEM2 WB area, then
+/// the valid variable MTRRs.
+fn f16b_map_add_var(st: &mut F16bState) {
+    if st.mtrr_tom2 != 0 {
+        f16b_add_map_entry(st, 1u64 << 32, st.mtrr_tom2, F16B_MTRR_WB);
+        st.cache_map[st.cache_map_n - 1].fixed = true;
+    }
+    for i in 0..st.num_var_ranges {
+        let (mtype, start, size) = f16b_get_var_mtrr_state(st, i);
+        if mtype != F16B_MTRR_INVALID {
+            f16b_add_map_entry(st, start, start + size, mtype);
+        }
+    }
+}
+
+/// `mtrr_build_map` (generic.c:350-395): the fixed-range ladder
+/// (8x64K, then 16x16K, then 64x4K — `size >>= 2` at i==8/24), the
+/// fixed marking, the variable additions and the golden print.
+fn f16b_mtrr_build_map(st: &mut F16bState) {
+    if st.enabled & F16B_MTRR_STATE_FIXED != 0 {
+        let mut start: u64 = 0;
+        let mut end: u64 = 0x1_0000;
+        let mut size: u64 = 0x1_0000;
+        let mut mtype = st.fixed_byte(0);
+        for i in 1..F16B_NUM_FIXED {
+            if i == 8 || i == 24 {
+                size >>= 2;
+            }
+            let t = st.fixed_byte(i);
+            if t != mtype {
+                f16b_add_map_entry(st, start, end, mtype);
+                start = end;
+                mtype = t;
+            }
+            end += size;
+        }
+        f16b_add_map_entry(st, start, end, mtype);
+    }
+
+    // Mark fixed, they take precedence.
+    for entry in st.cache_map[..st.cache_map_n].iter_mut() {
+        entry.fixed = true;
+    }
+    st.cache_map_fixed = st.cache_map_n;
+
+    f16b_map_add_var(st);
+
+    record(|co| {
+        co.bytes(b"MTRR map: ");
+        co.dec_width(st.cache_map_n as u64, 0);
+        co.bytes(b" entries (");
+        co.dec_width(st.cache_map_fixed as u64, 0);
+        co.bytes(b" fixed + ");
+        co.dec_width((st.cache_map_n - st.cache_map_fixed) as u64, 0);
+        co.bytes(b" variable; max ");
+        co.dec_width(f16b_get_cache_map_size(st) as u64, 0);
+        co.bytes(b"), built from ");
+        co.dec_width(
+            (st.num_var_ranges + u64::from(st.mtrr_tom2 != 0) as usize) as u64,
+            0,
+        );
+        co.bytes(b" variable MTRRs");
+    });
+}
+
+/// `init_table` (mtrr.c:95-102): the usage table seeds feeding the
+/// later MTRR-change era (state fact, no observables here).
+fn f16b_init_table(st: &mut F16bState) {
+    for slot in st.mtrr_usage_table.iter_mut().take(st.num_var_ranges) {
+        *slot = 1;
+    }
+}
+
+/// `k8_check_syscfg_dram_mod_en` (generic.c:104-123): AMD
+/// family>=0xF only (CC_ATTR_HOST_SEV_SNP false on this VM family —
+/// the SEV-SNP host leg is a later CC-era fact; a GP from SYSCFG
+/// there would be a platform lie, rdmsr_leg stance).
+fn f16b_k8_check_syscfg_dram_mod_en() {
+    let (family, _model) = f16b_family_model();
+    if !(f16b_vendor() == *b"AuthenticAMD" && family >= 0xf) {
+        return;
+    }
+    let mut q = unsafe { rdmsr_leg(0xc001_0010) }; // SAFETY: AMD gate
+    if (q as u32) & 0x0008_0000 != 0 {
+        record(|co| {
+            co.bytes(b"[Firmware Warn]: MTRR: CPU 0: SYSCFG[MtrrFixDramModEn] not cleared by BIOS, clearing this bit");
+        });
+        q &= !0x0008_0000u64;
+        unsafe { f16b_wrmsr(0xc001_0010, q) }; // SAFETY: AMD gate
+    }
+}
+
+/// `amd_special_default_mtrr` (cleanup.c:807-827).
+fn f16b_amd_special_default_mtrr() -> bool {
+    let (family, _model) = f16b_family_model();
+    let v = f16b_vendor();
+    if !(v == *b"AuthenticAMD" || v == *b"HygonGenuine") {
+        return false;
+    }
+    if family < 0xf {
+        return false;
+    }
+    // rdmsrq_safe(MSR_AMD64_SYSCFG): these parts always have it (the
+    // rdmsr_leg platform-lie stance covers the hypervisor caveat).
+    let q = unsafe { rdmsr_leg(0xc001_0010) }; // SAFETY: AMD/Hygon gate
+    const TOM2_ENABLED: u64 = 1 << 21;
+    const TOM2_FORCE_WB: u64 = 1 << 22;
+    q & (TOM2_ENABLED | TOM2_FORCE_WB) == TOM2_ENABLED | TOM2_FORCE_WB
+}
+
+/// `get_mtrr_state` (generic.c:695-727).
+fn f16b_get_mtrr_state(st: &mut F16bState) -> bool {
+    // SAFETY: MTRR capability gated the entry (CPUID.01H:EDX[12]);
+    // the cap/defType/fixed/var MSRs exist wherever it is set.
+    let q = unsafe { rdmsr_leg(F16B_MSR_MTRRCAP) };
+    st.have_fixed = q & 0x100 != 0; // MTRR_CAP_FIX
+    for i in 0..st.num_var_ranges {
+        // SAFETY: as above (get_mtrr_var_range, generic.c:557-568).
+        st.var_base[i] = unsafe { rdmsr_leg(0x200 + 2 * i as u32) };
+        st.var_mask[i] = unsafe { rdmsr_leg(0x201 + 2 * i as u32) };
+    }
+    if st.have_fixed {
+        // get_fixed_ranges (generic.c:584-597): 11 MSR words, no
+        // feature gates in this baseline.
+        f16b_k8_check_syscfg_dram_mod_en();
+        st.fixed_msrs[0] = unsafe { rdmsr_leg(0x250) }; // SAFETY: as above
+        for i in 0..2usize {
+            st.fixed_msrs[1 + i] = unsafe { rdmsr_leg(0x258 + i as u32) }; // SAFETY: as above
+        }
+        for i in 0..8usize {
+            st.fixed_msrs[3 + i] = unsafe { rdmsr_leg(0x268 + i as u32) }; // SAFETY: as above
+        }
+    }
+    let q = unsafe { rdmsr_leg(F16B_MSR_MTRRDEFTYPE) }; // SAFETY: as above
+    st.def_type = (q & 0xff) as u32;
+    st.enabled = ((q & 0xc00) >> 10) as u32;
+    if f16b_amd_special_default_mtrr() {
+        st.mtrr_tom2 = unsafe { rdmsr_leg(0xc001_001d) } & 0xffff_ff80_0000; // SAFETY: AMD gate
+    }
+    if st.mtrr_debug {
+        // print_mtrr_state (generic.c:736+): the full MSR dump —
+        // explicit out-of-model (the frozen cmdline never carries
+        // `mtrr=debug`; C would print it here).
+        panic_model_f16(b"mtrr-debug", 0);
+    }
+    st.mtrr_state_set = true;
+    st.enabled & F16B_MTRR_STATE_ENABLED != 0
+}
+
+/// `mtrr_bp_init` (mtrr.c:546-596) minus the CONFIG_MTRR_SANITIZER
+// cleanup engine (the config-off `return 0` stub, cleanup.c:783-787).
+fn f16b_mtrr_bp_init() {
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (F16B_STATE static invariant).
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(F16B_STATE) };
+
+    // phys_hi_rsvd (mtrr.c:551): GENMASK(31, x86_phys_bits-32);
+    // x86_phys_bits = CPUID 0x80000008 EAX[7:0] (common.c
+    // generic_identify:339). A leaf absence or sub-32-bit phys_bits
+    // would make the GENMASK undefined (C GENMASK would WARN):
+    // platform drift.
+    let phys_bits = cpuid_leaf(0x8000_0008).0 & 0xff;
+    if phys_bits <= 32 || phys_bits > 63 {
+        panic_model_f16(b"phys-bits", u64::from(phys_bits));
+    }
+    st.phys_hi_rsvd = !0u32 << (phys_bits - 32);
+
+    // cpu_feature_enabled(X86_FEATURE_MTRR) — cpufeatures.h:32:
+    // CPUID.01H:EDX[12].
+    let generic_mtrrs = f16b_cpu_has_edx(12);
+    let mut why_bios = false;
+
+    if !generic_mtrrs && st.enabled != 0 {
+        // The read-only leg (mtrr.c:554-563): preset
+        // mtrr_state.enabled has NO writer before bp in 7.3.9
+        // (`mtrr=` handles "debug" only) — dead in C; kept
+        // shape-faithful, can only be reached by drift.
+        f16b_init_table(st);
+        f16b_mtrr_build_map(st);
+        record(|co| co.bytes(b"MTRRs set to read-only"));
+        panic_model_f16(b"mtrr-readonly", 0);
+    }
+
+    if generic_mtrrs {
+        st.mtrr_if_generic = true;
+    } else {
+        // mtrr_set_if (legacy.c:11-29): the AMD leg needs
+        // X86_FEATURE_K6_MTRR — an x86_32-only cap (amd.c:653-658,
+        // inside #else of CONFIG_X86_64) so impossible on this image;
+        // the Centaur/Cyrix ops belong to parts a 64-bit vmlinux
+        // never boots. A legacy-ops identity here is pure
+        // out-of-family drift.
+        let v = f16b_vendor();
+        if v == *b"CentaurHauls" || v == *b"CyrixInstead" {
+            panic_model_f16(b"mtrr-nongeneric", 0);
+        }
+        // mtrr_if stays NULL ⇒ `mtrr_enabled()` false.
+    }
+
+    if f16b_mtrr_enabled(st) {
+        // Get the number of variable MTRR ranges (generic ops — the
+        // legacy `var_regs` arm sentinelled above; cap & 0xff <= 255
+        // always fits the MTRR_MAX_VAR_RANGES arrays).
+        // SAFETY: MTRR capability gate (the mtrr_enabled() above).
+        let config = unsafe { rdmsr_leg(F16B_MSR_MTRRCAP) };
+        st.num_var_ranges = (config & 0xff) as usize; // MTRR_CAP_VCNT
+        f16b_init_table(st);
+        if f16b_get_mtrr_state(st) {
+            st.memory_caching_control |= F16B_CACHE_MTRR;
+            // changed_by_mtrr_cleanup = mtrr_cleanup(): the
+            // CONFIG_MTRR_SANITIZER-off stub returns 0 (and its
+            // early_params were never registered).
+            st.changed_by_mtrr_cleanup = 0;
+            f16b_mtrr_build_map(st);
+        } else {
+            st.mtrr_if_generic = false;
+            why_bios = true;
+        }
+    }
+
+    if !f16b_mtrr_enabled(st) {
+        record(|co| {
+            co.bytes(if why_bios {
+                b"MTRRs disabled by BIOS"
+            } else {
+                b"MTRRs disabled (not available)"
+            });
+        });
+        // Both arms are outside the golden family (every golden
+        // captures an MTRR-map line): faithful C render above,
+        // fail-loud below (the map line the windows depend on is
+        // gone).
+        if why_bios {
+            panic_model_f16(b"mtrr-bios-disabled", 0);
+        }
+        panic_model_f16(b"mtrr-disabled-notavail", 0);
+    }
+}
+
+/// `pat_disable` (memtype.c:74-81): the once-guarded print + flag.
+fn f16b_pat_disable(st: &mut F16bState, msg: &[u8]) {
+    if st.pat_disabled {
+        return;
+    }
+    st.pat_disabled = true;
+    record(|co| {
+        co.bytes(b"x86/PAT: ");
+        co.bytes(msg);
+    });
+}
+
+/// msr-index.h:426-430 `PAT_VALUE(p0..p7)` at its two memtype.c
+/// arms: `PAT_VALUE(WB, WT, UC_MINUS, UC, WB, WT, UC_MINUS, UC)`
+/// (:287, the PCD/PWT-emulated firmware-disable table) and
+/// `PAT_VALUE(WB, WC, UC_MINUS, UC, WB, WP, UC_MINUS, WT)` (:342,
+/// the full-PAT default — the golden L35 decode 0x0407050600070106).
+const F16B_PAT_EMULATED: u64 = 0x0007_0406_0007_0406;
+const F16B_PAT_FULL: u64 = 0x0407_0506_0007_0106;
+
+/// `pat_get_cache_mode` (memtype.c:182-202): memtype → (pcm, 4-byte
+/// name field).
+fn f16b_pat_get_cache_mode(memtype: u8) -> (u8, &'static [u8; 4]) {
+    match memtype {
+        0 => (3, b"UC  "),           // X86_MEMTYPE_UC
+        1 => (1, b"WC  "),           // WC
+        4 => (4, b"WT  "),           // WT
+        5 => (5, b"WP  "),           // WP
+        6 => (F16B_PCM_WB, b"WB  "), // WB
+        7 => (2, b"UC- "),           // UC_MINUS
+        _ => (F16B_PCM_WB, b"WB  "), // default
+    }
+}
+
+/// `init_cache_modes` (memtype.c:211-224) + `update_cache_mode_entry`
+/// (mm/init.c:1024-1032, `__cm_idx2pte` = PAT bit12/PWT bit4/PCD bit5):
+/// the translation tables are REAL state (the pgprot era consumes
+/// them), the print renders the golden L35 line.
+fn f16b_init_cache_modes(st: &mut F16bState, pat: u64) {
+    let mut msg = [b' '; 32];
+    let mut i = 8usize; // C `for (i = 7; i >= 0; i--)`
+    while i > 0 {
+        let idx = i - 1;
+        let memtype = ((pat >> (idx * 8)) & 7) as u8;
+        let (pcm, name) = f16b_pat_get_cache_mode(memtype);
+        msg[idx * 4..idx * 4 + 4].copy_from_slice(name);
+        if idx == 0 && pcm != F16B_PCM_WB {
+            // update_cache_mode_entry's BUG_ON(!entry && cache != WB):
+            // no PAT_VALUE arm can produce it — C-assert drift gate.
+            panic_model_f16(b"pat-entry0", pat);
+        }
+        let mut val = 0u64;
+        if idx & 4 != 0 {
+            val |= 1 << 12; // _PAGE_PAT
+        }
+        if idx & 2 != 0 {
+            val |= 1 << 4; // _PAGE_PWT
+        }
+        if idx & 1 != 0 {
+            val |= 1 << 5; // _PAGE_PCD
+        }
+        st.cachemode2pte[pcm as usize] = val;
+        st.pte2cachemode[idx] = pcm;
+        i -= 1;
+    }
+    record(|co| {
+        co.bytes(b"x86/PAT: Configuration [0-7]: ");
+        co.bytes(&msg);
+    });
+}
+
+/// `pat_bp_init` (memtype.c:250-350). CONFIG_X86_PAT=y in both
+/// reference builds ⇒ the config-disable pr_info_once leg never fires.
+fn f16b_pat_bp_init() {
+    // SAFETY: sole accessor (F16B_STATE static invariant).
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(F16B_STATE) };
+
+    if !f16b_cpu_has_edx(16) {
+        // X86_FEATURE_PAT (CPUID.01H:EDX[16]).
+        f16b_pat_disable(st, b"PAT not supported by the CPU.");
+    } else {
+        // SAFETY: PAT capability gate.
+        st.pat_msr_val = unsafe { rdmsr_leg(F16B_MSR_IA32_CR_PAT) };
+    }
+
+    if st.pat_msr_val == 0 {
+        f16b_pat_disable(st, b"PAT support disabled by the firmware.");
+        // The PCD/PWT-emulated table (memtype.c:283):
+        // WB WT UC- UC WB WT UC- UC.
+        st.pat_msr_val = F16B_PAT_EMULATED;
+    }
+
+    if st.pat_disabled || f16b_xen_pv() {
+        // memtype.c:293-297: tables from the (emulated or Xen) value,
+        // NO MSR write, and CACHE_PAT stays CLEAR.
+        f16b_init_cache_modes(st, st.pat_msr_val);
+        // The golden family has PAT, a nonzero MSR and no Xen PV.
+        if st.pat_disabled {
+            if !f16b_cpu_has_edx(16) {
+                panic_model_f16(b"pat-not-supported", 0);
+            }
+            panic_model_f16(b"pat-disabled-firmware", st.pat_msr_val);
+        }
+        panic_model_f16(b"pat-xenpv", 0);
+    }
+
+    // The errata arm (memtype.c:295-340): Intel vfm in
+    // PentiumPro..PentiumM-Dothan (fam6 model<=13) or
+    // P4-Willumette..Cedar-Mill (fam15) ⇒ the lower-4-entry table.
+    // Out of the golden family (all goldens show the full-PAT line).
+    let (family, model) = f16b_family_model();
+    if f16b_vendor() == *b"GenuineIntel" && (family == 15 || (family == 6 && model <= 13)) {
+        panic_model_f16(b"pat-errata", ((family as u64) << 8) | u64::from(model));
+    }
+
+    // Full PAT (memtype.c:345): WB WC UC- UC WB WP UC- WT =
+    // 0x0407050600070106 (the golden decode); the MSR itself is
+    // written by pat_cpu_init below (cache_cpu_init leg).
+    st.pat_msr_val = F16B_PAT_FULL;
+    st.memory_caching_control |= F16B_CACHE_PAT;
+    f16b_init_cache_modes(st, st.pat_msr_val);
+}
+
+/// `cache_disable` (cacheinfo.c:661-691) + `mtrr_disable`
+/// (generic.c:950-961). The raw_spin_lock is trivially held (BSP-only,
+/// interrupts-off early boot).
+fn f16b_cache_disable(st: &mut F16bState) {
+    // No-fill mode: CR0.CD (bit 30) — the reference kernel executes
+    // this very write with paging active at this very boot stage.
+    unsafe { f16b_write_cr0(f16b_read_cr0() | (1 << 30)) }; // SAFETY: helper docs
+    f16b_maybe_flush_caches();
+    if f16b_cpu_has_edx(13) {
+        // X86_FEATURE_PGE: save CR4, clear PGE (bit 7).
+        st.saved_cr4 = unsafe { f16b_read_cr4() }; // SAFETY: helper docs
+        unsafe { f16b_write_cr4(st.saved_cr4 & !(1 << 7)) }; // SAFETY: helper docs
+    }
+    f16b_flush_tlb_local();
+    if f16b_cpu_has_edx(12) {
+        // mtrr_disable: save defType, clear TYPE|FE|E.
+        let q = unsafe { rdmsr_leg(F16B_MSR_MTRRDEFTYPE) }; // SAFETY: MTRR gate
+        st.deftype_lo = q as u32;
+        st.deftype_hi = (q >> 32) as u32;
+        unsafe {
+            // SAFETY: MTRR capability gate.
+            f16b_wrmsr(
+                F16B_MSR_MTRRDEFTYPE,
+                u64::from(st.deftype_lo & F16B_DEF_TYPE_DISABLE) | (u64::from(st.deftype_hi) << 32),
+            )
+        };
+    }
+    f16b_maybe_flush_caches();
+}
+
+/// `cache_enable` (cacheinfo.c:694-712) + `mtrr_enable`
+/// (generic.c:963-968).
+fn f16b_cache_enable(st: &mut F16bState) {
+    f16b_flush_tlb_local();
+    if f16b_cpu_has_edx(12) {
+        // mtrr_enable: restore the saved defType (possibly corrected
+        // by set_mtrr_state via the deftype_lo static).
+        unsafe {
+            // SAFETY: MTRR capability gate.
+            f16b_wrmsr(
+                F16B_MSR_MTRRDEFTYPE,
+                u64::from(st.deftype_lo) | (u64::from(st.deftype_hi) << 32),
+            )
+        };
+    }
+    unsafe { f16b_write_cr0(f16b_read_cr0() & !(1 << 30)) }; // SAFETY: helper docs
+    if f16b_cpu_has_edx(13) {
+        unsafe { f16b_write_cr4(st.saved_cr4) }; // SAFETY: helper docs
+    }
+}
+
+/// `set_mtrr_var_ranges` (generic.c:887-908) inside
+/// `set_mtrr_state` (generic.c:921-949): compare-and-program only —
+/// the fixture's zero diff means zero MSR writes.
+fn f16b_set_mtrr_state(st: &mut F16bState) -> u64 {
+    let mut change_mask = 0u64;
+    for i in 0..st.num_var_ranges {
+        let mut changed = false;
+        let msr_base = 0x200 + 2 * i as u32;
+        // SAFETY: MTRR capability gate (set_mtrr_state runs under
+        // CACHE_MTRR ⇒ mtrr_if generic ⇒ capability).
+        let cur = unsafe { rdmsr_leg(msr_base) };
+        let des = st.var_base[i];
+        let keep = !0xf00u32; // ~MTRR_PHYSBASE_RSVD
+        if ((des as u32 & keep) != (cur as u32 & keep))
+            || ((des >> 32) as u32 & !st.phys_hi_rsvd != (cur >> 32) as u32 & !st.phys_hi_rsvd)
+        {
+            unsafe { f16b_wrmsr(msr_base, des) }; // SAFETY: as above
+            changed = true;
+        }
+        let msr_mask = 0x201 + 2 * i as u32;
+        let cur = unsafe { rdmsr_leg(msr_mask) }; // SAFETY: as above
+        let des = st.var_mask[i];
+        let keep = !0x7ffu32; // ~MTRR_PHYSMASK_RSVD
+        if ((des as u32 & keep) != (cur as u32 & keep))
+            || ((des >> 32) as u32 & !st.phys_hi_rsvd != (cur >> 32) as u32 & !st.phys_hi_rsvd)
+        {
+            unsafe { f16b_wrmsr(msr_mask, des) }; // SAFETY: as above
+            changed = true;
+        }
+        if changed {
+            change_mask |= F16B_CHANGE_VARIABLE;
+        }
+    }
+
+    if st.have_fixed {
+        // set_fixed_ranges (generic.c:866-881) via the
+        // fixed_range_blocks table (:31-35): {0x250,1},{0x258,2},
+        // {0x268,8} — per-MSR compare/write (set_fixed_range
+        // :769-779, whole-value equality is the pair compare).
+        let mut changed = false;
+        f16b_k8_check_syscfg_dram_mod_en();
+        let mut saved = 0usize;
+        for &(block_msr, cnt) in &[(0x250u32, 1usize), (0x258, 2), (0x268, 8)] {
+            for range in 0..cnt {
+                let msr = block_msr + range as u32;
+                let cur = unsafe { rdmsr_leg(msr) }; // SAFETY: MTRR gate
+                let des = st.fixed_msrs[saved];
+                saved += 1;
+                if cur != des {
+                    unsafe { f16b_wrmsr(msr, des) }; // SAFETY: as above
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            change_mask |= F16B_CHANGE_FIXED;
+        }
+    }
+
+    // defType vs the saved copy (generic.c:936-945): a fix here is
+    // committed by mtrr_enable in cache_enable.
+    if st.deftype_lo & 0xff != st.def_type || (st.deftype_lo & 0xc00) >> 10 != st.enabled {
+        st.deftype_lo = (st.deftype_lo & F16B_DEF_TYPE_DISABLE) | st.def_type | (st.enabled << 10);
+        change_mask |= F16B_CHANGE_DEFTYPE;
+    }
+    change_mask
+}
+
+/// `mtrr_generic_set_state` (generic.c:969-982).
+fn f16b_mtrr_generic_set_state(st: &mut F16bState) {
+    let mask = f16b_set_mtrr_state(st);
+    for count in 0..64u32 {
+        if (mask >> count) & 1 != 0 {
+            st.smp_changes_mask |= 1 << count; // set_bit
+        }
+    }
+}
+
+/// `pat_cpu_init` (memtype.c:226-240).
+fn f16b_pat_cpu_init() {
+    if !f16b_cpu_has_edx(16) {
+        // C panic("x86/PAT: PAT enabled, but not supported by
+        // secondary CPU") — the BSP had PAT at pat_bp_init; a flip
+        // mid-boot is platform drift (fail loud).
+        panic_model_f16(b"pat-secondary", 0);
+    }
+    let pat = unsafe { (*core::ptr::addr_of!(F16B_STATE)).pat_msr_val };
+    // SAFETY: PAT capability gate (checked above).
+    unsafe { f16b_wrmsr(F16B_MSR_IA32_CR_PAT, pat) };
+    f16b_flush_tlb_local();
+}
+
+/// `cache_cpu_init` (cacheinfo.c:713-724). The local_irq_save/restore
+// are inherent: the payload runs early-boot interrupts-off (M-B.5d).
+fn f16b_cache_cpu_init() {
+    // SAFETY: sole accessor (F16B_STATE static invariant).
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(F16B_STATE) };
+    if st.memory_caching_control & F16B_CACHE_MTRR != 0 {
+        f16b_cache_disable(st);
+        f16b_mtrr_generic_set_state(st);
+        f16b_cache_enable(st);
+    }
+    if st.memory_caching_control & F16B_CACHE_PAT != 0 {
+        f16b_pat_cpu_init();
+    }
+}
+
+/// `generic_get_mtrr` (generic.c:809-859): pfn-unit base/size/type
+/// with the BIOS-mask fix leg (the add_taint FACT is recorded — the
+/// taint era consumes it; get_cpu/put_cpu preemption is moot in early
+/// BSP boot).
+fn f16b_generic_get_mtrr(reg: usize, phys_hi_rsvd: u32) -> (u64, u64, u8) {
+    // SAFETY: reached only under the MTRR capability gate.
+    let mask = unsafe { rdmsr_leg(0x201 + 2 * reg as u32) };
+    if mask & 0x800 == 0 {
+        // Invalid (free) range: base 0, size 0, type 0 (UC — never
+        // contributes to the WB scan).
+        return (0, 0, 0);
+    }
+    let base_msr = unsafe { rdmsr_leg(0x200 + 2 * reg as u32) }; // SAFETY: as above
+    let mut tmp = mask & !0xfffu64;
+    let mut mask_full = (u64::from(phys_hi_rsvd) << 32) | tmp;
+    let hi = f16b_fls64(tmp);
+    if hi > 0 {
+        tmp |= !((1u64 << (hi - 1)) - 1);
+        if tmp != mask_full {
+            record(|co| {
+                co.bytes(b"mtrr: your BIOS has configured an incorrect mask, fixing it.");
+            });
+            // SAFETY: sole accessor (F16B_STATE static invariant).
+            unsafe { (*core::ptr::addr_of_mut!(F16B_STATE)).bios_mask_fix_taint = true };
+            mask_full = tmp;
+        }
+    }
+    (
+        base_msr >> 12,
+        mask_full.wrapping_neg() >> 12,
+        (base_msr & 0xff) as u8,
+    )
+}
+
+/// `mtrr_trim_uncached_memory` (cleanup.c:855-985) — the pre-trim
+/// legs render faithfully; the real trim machinery (x86_get_mtrr_-
+/// mem_range + real_trim_memory + the e820-update prints, feeding the
+/// caller's max_pfn re-fetch setup.c:1050-1051) is explicit
+// out-of-model: `mtrr-trim-live`.
+fn f16b_mtrr_trim_uncached_memory(disable_mtrr_trim: bool) {
+    // SAFETY: read-only accessor (F16B_STATE static invariant).
+    let (mtrr_if_generic, num_var_ranges, phys_hi_rsvd) = {
+        let st = unsafe { &*core::ptr::addr_of!(F16B_STATE) };
+        (st.mtrr_if_generic, st.num_var_ranges, st.phys_hi_rsvd)
+    };
+    if !mtrr_if_generic {
+        return;
+    }
+    if !f16b_cpu_has_edx(12) || disable_mtrr_trim {
+        return;
+    }
+    // SAFETY: capability gate (both checks above).
+    if unsafe { rdmsr_leg(F16B_MSR_MTRRDEFTYPE) } & 0xff != u64::from(F16B_MTRR_UC) {
+        return;
+    }
+
+    // The live re-read (`mtrr_if->get` = generic_get_mtrr): range_-
+    // state scratch is boot-local in C, so local here.
+    let mut highest_pfn = 0u64;
+    let mut types = [0u8; F16B_MAX_VAR];
+    let mut sizes = [0u64; F16B_MAX_VAR];
+    for i in 0..num_var_ranges {
+        let (base_pfn, size_pfn, mtype) = f16b_generic_get_mtrr(i, phys_hi_rsvd);
+        types[i] = mtype;
+        sizes[i] = size_pfn;
+        if mtype == F16B_MTRR_WB && highest_pfn < base_pfn + size_pfn {
+            highest_pfn = base_pfn + size_pfn;
+        }
+    }
+
+    if highest_pfn == 0 {
+        // cleanup.c:913-916: the kvm/qemu leg — a faithful line a
+        // defType==UC fixture with blank var MTRRs prints (no trim,
+        // return 0).
+        record(|co| co.bytes(b"CPU MTRRs all blank - virtualized system."));
+        return;
+    }
+
+    // num[] census (cleanup.c:905-913; MTRR_NUM_TYPES = 7, the
+    // extra bucket 7 counts size==0 entries).
+    let mut num = [0u32; 8];
+    for i in 0..num_var_ranges {
+        let mut mtype = types[i] as usize;
+        if mtype >= 7 {
+            continue;
+        }
+        if sizes[i] == 0 {
+            mtype = 7;
+        }
+        num[mtype] += 1;
+    }
+    if num[F16B_MTRR_WB as usize] == 0 {
+        return;
+    }
+    if u64::from(num[F16B_MTRR_WB as usize] + num[F16B_MTRR_UC as usize])
+        != num_var_ranges as u64 - u64::from(num[7])
+    {
+        return;
+    }
+
+    // From here C TRIMS (e820 table updates + prints, then the
+    // caller's max_pfn re-fetch): the golden family never reaches
+    // this point (fixture defType != UC — live-checked above).
+    panic_model_f16(b"mtrr-trim-live", highest_pfn);
+}
+
+/// The F.16b era body: `cache_bp_init` (cacheinfo.c:751-757) + the
+/// setup.c:1050 trim leg, at the C :1049 slot (right after the first
+/// last_pfn print).
+fn f16b_cache_bp_init(zp: usize) {
+    // The era's two early_params over the REAL cmdline (generic.c:48-
+    // 61 `mtrr=debug`; cleanup.c:862-870 `disable_mtrr_trim`):
+    // cmdline_has is the substring twin (the frozen harness cmdline
+    // carries neither token in any form; C's early_param matching is
+    // token-wise — substring over-coverage is unreachable here).
+    let mtrr_debug = cmdline_has(zp, b"mtrr=debug");
+    let disable_mtrr_trim = cmdline_has(zp, b"disable_mtrr_trim");
+    // SAFETY: sole accessor (F16B_STATE static invariant).
+    unsafe { (*core::ptr::addr_of_mut!(F16B_STATE)).mtrr_debug = mtrr_debug };
+
+    f16b_mtrr_bp_init();
+    f16b_pat_bp_init();
+    // cache_bp_init's gate (cacheinfo.c:756).
+    let mcc = unsafe { (*core::ptr::addr_of!(F16B_STATE)).memory_caching_control };
+    if mcc != 0 {
+        f16b_cache_cpu_init();
+    }
+    f16b_mtrr_trim_uncached_memory(disable_mtrr_trim);
+
+    // Endstate gate (the f16a precedent): the golden family lands
+    // with BOTH engines under kernel control; every earlier diver-
+    // gence leg already halted.
+    let st = unsafe { &*core::ptr::addr_of!(F16B_STATE) };
+    if !(st.memory_caching_control == F16B_CACHE_MTRR | F16B_CACHE_PAT
+        && st.mtrr_if_generic
+        && st.cache_map_n > 0
+        && st.cache_map_fixed > 0)
+    {
+        panic_model_f16(b"f16b-endstate", u64::from(st.memory_caching_control));
+    }
+}
+
+// ===========================================================================
 // F.6b: the TSC eras — rust/arch/x86/kernel/tsc (arch/x86/kernel/tsc.c +
 // tsc_msr.c mirror). Three golden positions, all on the frozen C call
 // graph (the crate's module header carries the line-pinned derivation):
@@ -22922,11 +24068,22 @@ fn mb5c_memory_accounting(zp: usize) {
         // The e820__end_ram_pfn walk prints PER CALL (e820.c:891-892).
         // Position: after trim_bios_range (setup.c:1031), before ingestion
         // (:1089) — the table state matches the baseline's :1046. The
-        // mtrr_trim_uncached_memory re-fetch (:1049-1051): recorded NO-OP
-        // (QEMU/TCG — the golden shows a single print for the ≤4G configs).
+        // mtrr_trim_uncached_memory re-fetch (:1049-1051) is the F.16b
+        // era's live-checked leg below (defType != UC on the fixture ⇒
+        // no re-fetch; the golden shows a single print for the ≤4G
+        // configs).
         let nr_e = *kernel_nr as usize;
         let max_pfn = mb9_end_ram_pfn(&kernel_table[..nr_e], nr_e, MB9_MAX_ARCH_PFN);
         mb9_print_last_pfn(max_pfn);
+
+        // --- F.16b: cache_bp_init + mtrr_trim_uncached_memory
+        // (setup.c:1048-1051 — immediately after the max_pfn fetch
+        // :1046; golden L34 MTRR-map + L35 x86/PAT land between the
+        // FIRST last_pfn print and the max_low_pfn block's second
+        // print). The C trim re-fetch cannot fire on this family
+        // (`mtrr-trim-live` guards it): max_pfn stays. ---
+        f16b_cache_bp_init(zp);
+
         // max_low_pfn (setup.c:1069-1072): x86_64 — max_pfn > 1<<20 →
         // e820__end_of_low_ram_pfn() (the SECOND print, limit 1<<20), else
         // max_pfn.
