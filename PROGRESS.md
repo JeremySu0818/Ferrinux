@@ -67,6 +67,22 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.26b LANDED (matrix f26b **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/f26b-tail/`; design
+  `docs/design/f26b-tail-remainder.md`): the tail-initcall
+  remainder is FUNCTIONAL (golden L374-L380, all four lines
+  byte-identical in order). `rust/kernel/tail` extended:
+  `check_stack_usage_line`, `alsa_device_list_lines`,
+  `firmware_load_failed_line`, `cfg80211_reg_load_failed`
+  (split from the F.26a reg_init leg for the golden order);
+  payload `f26b_tail_remainder`. Verification: fmt clean,
+  clippy exactly 8 (payload) + clean kernel-tail, workspace
+  tests, 6 spot boots zero-sentinel, 8 window-checker runs
+  rc=0 (no harness change), compare_boot DIFF-PASS ×2,
+  identity diffs vs the matrix-f26a baselines permitted-only,
+  image f8dce2d9…. Next: **later frontier** (inventory 08
+  NEXT — ata link/CD-ROM probe, initmem Freeing trio,
+  `Run /init`).
 - F.26a LANDED (matrix f26a **pass=20 fail=0** (of 20); evidence
   `docs/evidence/f26a-tail/`; design
   `docs/design/f26a-tail.md`): the tail-initcall cluster

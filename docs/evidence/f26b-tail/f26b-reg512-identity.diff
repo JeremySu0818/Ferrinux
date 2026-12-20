@@ -1,0 +1,37 @@
+8c8
+< Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Mon Dec 21 01:34:23 CST 2026
+---
+> Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Mon Dec 21 01:50:13 CST 2026
+31c31
+< tsc: Detected 3686.200 MHz processor
+---
+> tsc: Detected 3686.208 MHz processor
+120,121c120,121
+< clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a44d3ed430, max_idle_ns: 881590945408 ns
+< Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.40 BogoMIPS (lpj=3686200)
+---
+> clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a44e1b65a7, max_idle_ns: 881590514052 ns
+> Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.41 BogoMIPS (lpj=3686208)
+146,147c146,147
+< smpboot: Total of 4 processors activated (29499.77 BogoMIPS)
+< Memory: 510124K/523764K available (930K kernel code, 772K rwdata, 100K rodata, 0K init, 1935K bss, 13556K reserved, 0K cma-reserved)
+---
+> smpboot: Total of 4 processors activated (29476.05 BogoMIPS)
+> Memory: 510124K/523764K available (933K kernel code, 772K rwdata, 100K rodata, 0K init, 1935K bss, 13556K reserved, 0K cma-reserved)
+151c151
+< PM: RTC time: 17:34:56, date: 2026-12-20
+---
+> PM: RTC time: 17:50:32, date: 2026-12-20
+354c354
+< sched_clock: Marking stable (502758752, 0)->(510887241, -8128489)
+---
+> sched_clock: Marking stable (505882066, 0)->(513587425, -7705359)
+358c358
+< PM:  Magic number: 6:374:593
+---
+> PM:  Magic number: 6:133:846
+362a363,366
+> kworker/u16:1 (89) used greatest stack depth: 15128 bytes left
+> ALSA device list:
+>   No soundcards found.
+> faux_driver regulatory: Direct firmware load for regulatory.db failed with error -2

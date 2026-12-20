@@ -1840,12 +1840,27 @@ initialization; sequencing does not follow golden line order.
     window-checker runs rc=0, compare_boot DIFF-PASS ×2,
     identity diffs vs the matrix-f25c baselines permitted-
     only.
-  - **NEXT (OPEN)**: later frontier (boot order): the initmem
-    Freeing trio (L396-L399), the tail-initcall remainder
-    (kworker stack depth, ALSA device list, faux_driver
-    regulatory, ata link/CD-ROM probe), `Run /init`.
-    Design-time decides the decomposition; all listed lines
-    are IN SCOPE, not a menu.
+  - **F.26b LANDED 2026-12-21** (matrix f26b **pass=20 fail=0** (of 20);
+    image f8dce2d9…; evidence `docs/evidence/f26b-tail/`;
+    design `docs/design/f26b-tail-remainder.md`): the
+    tail-initcall remainder is FUNCTIONAL (golden L374-L380,
+    all four lines byte-identical in order). `rust/kernel/
+    tail` extended: `check_stack_usage_line` (pinned
+    kworker/u16:1 (89) / 15128 measurement class),
+    `alsa_device_list_lines`, `firmware_load_failed_line`,
+    `cfg80211_reg_load_failed` (split from the F.26a reg_init
+    leg for the golden order); payload `f26b_tail_remainder`
+    after `f26a_tail_initcalls`. Verification: fmt clean,
+    clippy exactly 8 (payload) + clean kernel-tail, workspace
+    tests, 6 spot boots zero-sentinel, 8 window-checker runs
+    rc=0 (no harness change), compare_boot DIFF-PASS ×2,
+    identity diffs vs the matrix-f26a baselines permitted-
+    only.
+  - **NEXT (OPEN)**: later frontier (boot order): the ata
+    link/CD-ROM probe (L381-L390), the initmem Freeing trio
+    (L396-L399), `Run /init`. Design-time decides the
+    decomposition; all listed lines are IN SCOPE, not a
+    menu.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.
