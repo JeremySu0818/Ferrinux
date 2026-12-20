@@ -95,6 +95,11 @@ dependencies = [
 [[package]]
 name = "drivers-hid"
 version = "0.0.0"
+dependencies = [
+ "drivers-base",
+ "fs-chardev",
+ "kobject",
+]
 
 [[package]]
 name = "drivers-i2c"
@@ -137,6 +142,10 @@ version = "0.0.0"
 
 [[package]]
 name = "e820"
+version = "0.0.0"
+
+[[package]]
+name = "fs-chardev"
 version = "0.0.0"
 
 [[package]]
@@ -216,6 +225,7 @@ dependencies = [
  "drivers-tty",
  "drivers-usb",
  "e820",
+ "fs-chardev",
  "i8259",
  "idt",
  "init",

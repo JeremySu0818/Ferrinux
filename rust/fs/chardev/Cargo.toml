@@ -1,0 +1,11 @@
+[package]
+name = "fs-chardev"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux character-device core subset (counterpart of fs/char_dev.c, pinned v7.3.9; hidraw unit)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

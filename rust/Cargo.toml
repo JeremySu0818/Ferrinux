@@ -113,6 +113,7 @@ members = [
     "drivers/usb",
     "drivers/md",
     "drivers/hid",
+    "fs/chardev",
     "drivers/i2c",
     "net/core",
 ]

@@ -2,10 +2,15 @@
 name = "drivers-hid"
 version = "0.0.0"
 edition = "2021"
-description = "Ferrinux HID registration subset (counterpart of drivers/hid/{hidraw.c,usbhid/hid-core.c} registration legs, pinned v7.3.9; F.25b)"
+description = "Ferrinux HID registration (counterpart of drivers/hid/{hidraw.c,usbhid/hid-core.c} registration legs, pinned v7.3.9; F.25b)"
 publish = false
 
 [lib]
 path = "src/lib.rs"
 test = false
 bench = false
+
+[dependencies]
+kobject = { path = "../../lib/kobject" }
+base = { package = "drivers-base", path = "../base" }
+fs-chardev = { path = "../../fs/chardev" }

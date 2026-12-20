@@ -30794,6 +30794,7 @@ fn f25a_driver_banners() {
 }
 
 static mut F25B_MISC: block::MiscRegistry = block::MiscRegistry::new();
+static mut F25B_CHRDEV: fs_chardev::CharDevTable = fs_chardev::CharDevTable::new();
 
 /// The out-of-model boundary (F.25b): a registration/probe leg
 /// fails or the fixture state drifted. NEVER on the golden path.
@@ -30850,11 +30851,20 @@ fn f25b_cluster() {
         }
     }
 
-    // 2. hidraw: class + cdev registration print.
-    let mut hidraw = drivers_hid::HidrawState::new();
-    record(|co| {
-        co.bytes(drivers_hid::hidraw_init(&mut hidraw).as_bytes());
-    });
+    // 2. hidraw (hidraw.c:671): alloc_chrdev_region +
+    //    class_register + cdev_add into the real registries.
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let chrdevs = unsafe { &mut *core::ptr::addr_of_mut!(F25B_CHRDEV) };
+        let model = unsafe { &mut *core::ptr::addr_of_mut!(F8B_MODEL) };
+        let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
+        match drivers_hid::hidraw_init(chrdevs, model, tab) {
+            0 => record(|co| {
+                co.bytes(drivers_hid::HIDRAW_PRINT.as_bytes());
+            }),
+            e => panic_model_f25b(b"hidraw-init", u64::from(e.unsigned_abs())),
+        }
+    }
 
     // 3. i801_smbus: the 00:1f.3 probe (devfn 0xfb).
     // SAFETY: sole accessor at this era (BSP only).
@@ -30905,8 +30915,14 @@ fn f25b_cluster() {
         }
     }
 
-    // 4. usbhid: register + the core driver print.
+    // 4. usbhid (hid-core.c:1710): hid_quirks_init (no
+    //    quirks= param on this cmdline), then usb_register
+    //    in the F.25a USB registry; the print is earned by
+    //    both succeeding.
     {
+        if drivers_hid::hid_quirks_init(&[], 0x03, 0) != 0 {
+            panic_model_f25b(b"usbhid-quirks", 0);
+        }
         // SAFETY: sole accessor at this era (BSP only).
         let reg = unsafe { &mut *core::ptr::addr_of_mut!(F25A_USB_DRIVERS) };
         match reg.register(drivers_usb::UsbDriver { name: "usbhid" }) {
@@ -30917,7 +30933,7 @@ fn f25b_cluster() {
                 });
                 record(|co| {
                     co.bytes(b"usbhid: ");
-                    co.bytes(drivers_hid::usbhid_init_print().as_bytes());
+                    co.bytes(drivers_hid::USBHID_DRIVER_DESC.as_bytes());
                 });
             }
             Err(e) => panic_model_f25b(b"usbhid-register", u64::from(e.unsigned_abs())),

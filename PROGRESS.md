@@ -159,6 +159,17 @@ print at its upstream position).
   target spot boot registers cleanly, image d88b4015….
   Next: **hidraw class/cdev + usbhid registration**
   (recurrence-audit queue item 5).
+- HIDRAW/USBHID LANDED (matrix hid **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/hidraw-usbhid/`):
+  hidraw_init is FUNCTIONAL via new `rust/fs/chardev`
+  (dynamic-major allocation, cdev registry) + the real
+  `class_register` into `DeviceModel`/`KobjectTable`;
+  `hid_init` runs a modeled `hid_quirks_init` ahead of
+  the real F.25a `usb_register`. Verification: fmt
+  clean, clippy clean, workspace 1108/0, image
+  c6be14c9…. Next: **xfrm/seg6/ioam/p9/dns/irc
+  registrations** (recurrence-audit queue item 6) —
+  each from its subsystem registry once it lands.
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

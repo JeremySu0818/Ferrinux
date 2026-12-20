@@ -168,6 +168,7 @@ drivers-usb = { path = "../../../../drivers/usb" }
 # rust/drivers/i2c) — the golden L350-L355 cluster producer.
 drivers-md = { path = "../../../../drivers/md" }
 drivers-hid = { path = "../../../../drivers/hid" }
+fs-chardev = { path = "../../../../fs/chardev" }
 drivers-i2c = { path = "../../../../drivers/i2c" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.
