@@ -145,6 +145,10 @@ name = "e820"
 version = "0.0.0"
 
 [[package]]
+name = "fs-binfmt-elf"
+version = "0.0.0"
+
+[[package]]
 name = "fs-chardev"
 version = "0.0.0"
 
@@ -197,6 +201,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernel-syscall"
+version = "0.0.0"
+
+[[package]]
 name = "kernel-tail"
 version = "0.0.0"
 dependencies = [
@@ -229,6 +237,7 @@ dependencies = [
  "drivers-tty",
  "drivers-usb",
  "e820",
+ "fs-binfmt-elf",
  "fs-chardev",
  "i8259",
  "idt",
@@ -238,6 +247,7 @@ dependencies = [
  "irq-matrix",
  "kernel-exit",
  "kernel-firmware",
+ "kernel-syscall",
  "kernel-tail",
  "kobject",
  "list",

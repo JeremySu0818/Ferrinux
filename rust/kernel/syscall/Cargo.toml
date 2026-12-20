@@ -1,0 +1,11 @@
+[package]
+name = "kernel-syscall"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux syscall dispatch subset (counterpart of arch/x86/entry/syscall_64.c + kernel/sys.c, pinned v7.3.9; Run /init unit)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

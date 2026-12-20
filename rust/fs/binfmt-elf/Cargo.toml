@@ -1,0 +1,11 @@
+[package]
+name = "fs-binfmt-elf"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux ELF64 loader subset (counterpart of fs/binfmt_elf.c load_elf_binary, pinned v7.3.9; Run /init unit)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

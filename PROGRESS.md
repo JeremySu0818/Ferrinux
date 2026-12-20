@@ -204,6 +204,20 @@ print at its upstream position).
   1119/0, image a35cbbbb…. Next: **Run /init** — only
   from a real fork/execve + ELF path (recurrence-audit
   queue, final item).
+- INIT LANDED (matrix init **pass=20 fail=0** (of 20);
+  evidence `docs/evidence/init/`): the recurrence-audit
+  queue is complete. The fixture's static `/init` runs
+  in ring 3 to completion — new `fs/binfmt-elf`
+  (ELF64 plan + initial stack) and `kernel/syscall`
+  (write/uname/getpid/reboot), payload segment load,
+  4 KiB user page split, syscall/sysret stub, and
+  `Run /init` + FERRINUX-INIT lines byte-identical to
+  the golden. Verification: fmt clean, clippy clean,
+  workspace 1125/0, image 72fccb33…. The F.25/F.26
+  announcement-only legs are all replaced by
+  functional registries; remaining scope is the
+  general mission (full subsystem coverage), not this
+  queue.
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

@@ -273,6 +273,96 @@ hang64:
     hlt
     jmp     hang64
 
+    # ---- Syscall entry (arch/x86/entry/syscall_64.c) ----
+    # `syscall` clobbers rcx (user rip) and r11 (rflags);
+    # save them plus the args, switch to the kernel
+    # syscall stack, build [nr, a1..a6] and dispatch.
+    .globl syscall_entry
+syscall_entry:
+    push %r11
+    push %rcx
+    push %r9
+    push %r8
+    mov %rsp, syscall_saved_rsp(%rip)
+    movabsq $syscall_stack_top, %rsp
+    push %r9
+    push %r8
+    push %r10
+    push %rdx
+    push %rsi
+    push %rdi
+    push %rax
+    mov %rsp, %rdi
+    call syscall_dispatch_struct
+    addq $56, %rsp
+    mov syscall_saved_rsp(%rip), %rsp
+    pop %r8
+    pop %r9
+    pop %rcx
+    pop %r11
+    # Keep IF masked in user mode until the per-CPU kernel
+    # stack switch for IRQs lands (an IRQ on the user stack
+    # would run the handler on the wrong stack).
+    andq $-0x201, %r11
+    sysretq
+
+    .section .bss, "aw", @nobits
+    .balign 16
+syscall_stack:
+    .fill   8192, 0, 0
+    .globl  syscall_stack_top
+syscall_stack_top:
+    # Saved user-frame rsp slot: ABOVE the stack top so the
+    # argument pushes (which grow down from the top) can
+    # never overwrite it.
+    .balign 16
+syscall_saved_rsp:
+    .quad   0
+
+    .section .entry64, "ax"
+    .code64
+    # enter_user_mode(rsp, entry): far jump to ring 3.
+    # SS is deliberately not loaded: in 64-bit mode stack
+    # operations ignore SS, `syscall` never touches it,
+    # and `sysretq` reloads it from IA32_STAR.
+    .globl enter_user_mode
+enter_user_mode:
+    pushq   $0x3b
+    pushq   %rdi
+    pushq   $0x2
+    pushq   $0x33
+    pushq   %rsi
+    iretq
+
+    # get_gdtr(out): store the 10-byte GDTR at *out.
+    .globl get_gdtr
+get_gdtr:
+    sgdt    (%rdi)
+    ret
+
+    # load_payload_gdt(): lgdt from gdtr32 (the payload's
+    # 8-entry GDT). The decompressor hands off to entry64
+    # directly, so entry32's lgdt never ran and the stub's
+    # 6-entry GDT is still loaded — this reload installs
+    # the user-mode descriptors before entering ring 3.
+    .globl load_payload_gdt
+load_payload_gdt:
+    lgdt    gdtr32
+    ret
+
+    # flush_tlb_one(addr): invlpg.
+    .globl flush_tlb_one
+flush_tlb_one:
+    invlpg  (%rdi)
+    ret
+
+    # reload_cr3(): full TLB flush via a CR3 reload.
+    .globl reload_cr3
+reload_cr3:
+    mov     %cr3, %rax
+    mov     %rax, %cr3
+    ret
+
 # ---- Payload GDT (baseline head_64.S:499-508 gdt; descriptor bytes are
 # ground truth from the built baseline) ----
     .section .data, "aw"
@@ -284,12 +374,15 @@ payload_gdt:
     .quad   0x00cf92000000ffff        # [3] data (sel 24)
     .quad   0x0080890000000000        # [4] TS descriptor (sel 32/0x20)
     .quad   0x0000000000000000        # [5] TS continued
+    .quad   0x00affb000000ffff        # [6] user 64-bit code, DPL 3 (sel 0x30)
+    .quad   0x00cff3000000ffff        # [7] user data, DPL 3 (sel 0x38)
 payload_gdt_end:
     .set    payload_gdt_limit, payload_gdt_end - payload_gdt - 1
     .balign 8
 gdtr32:
     .word   payload_gdt_limit
     .long   payload_gdt               # absolute (non-relocatable M-B.1)
+    .long   0                         # high dword of the 64-bit base
 
 # ---- Early boot page tables: 6 pages, 4096-aligned (BOOT_INIT_PGT_SIZE) ----
     .section .pgtable, "aw", @nobits
@@ -599,6 +692,58 @@ f7a_idt_fatal:
 1:  hlt
     jmp 1b
 
+    # Page-fault handler (vector 14): print CR2, the error
+    # code and RIP from the exception frame to COM1, then
+    # halt. Frame: [rsp]=err, [rsp+8]=RIP, [rsp+16]=CS.
+    .globl f7a_pf_handler
+f7a_pf_handler:
+    cli
+    mov rsp, pf_stack_top
+    mov rax, cr2
+    mov rdx, 0x3f8
+    lea rsi, [rip + pf_msg]
+pf_msg_loop:
+    lodsb
+    test al, al
+    jz pf_msg_done
+    out dx, al
+    jmp pf_msg_loop
+pf_msg_done:
+    call pf_hex
+    mov rdx, 0x3f8
+    mov al, 10
+    out dx, al
+pf_halt:
+    hlt
+    jmp pf_halt
+pf_hex:
+    mov rcx, 16
+pf_hex_loop:
+    rol rax, 4
+    mov rbx, rax
+    and rbx, 0xf
+    cmp rbx, 10
+    jb pf_hex_digit
+    add rbx, 39
+pf_hex_digit:
+    add rbx, 48
+    mov al, bl
+    out dx, al
+    dec rcx
+    jnz pf_hex_loop
+    ret
+    .section .rodata
+pf_msg:
+    .ascii  "PF cr2="
+    .byte   0
+    .section .bss, "aw", @nobits
+    .balign 16
+pf_stack:
+    .fill   4096, 0, 0
+    .globl  pf_stack_top
+pf_stack_top:
+    .section .text
+
     .balign 16
     .globl f7c_irq_entries_start
 f7c_irq_entries_start:
@@ -718,6 +863,8 @@ f7c_spurious_common:
 extern "C" {
     /// The exception-range stub (0x00-0x1F gates).
     static f7a_idt_fatal: u8;
+    /// The page-fault handler (vector 14).
+    static f7a_pf_handler: u8;
     /// The F.7c packed device-stub table (0x20-0xEB gates, 8-byte
     /// stride, entry `v` at `start + 8*(v - 0x20)`).
     static f7c_irq_entries_start: u8;
@@ -729,6 +876,9 @@ extern "C" {
 /// families above; also the `f7a_idt_install` verification pin).
 fn f7c_gate_target(v: usize) -> u64 {
     let fatal = core::ptr::addr_of!(f7a_idt_fatal) as u64;
+    if v == 14 {
+        return core::ptr::addr_of!(f7a_pf_handler) as u64;
+    }
     if v < 0x20 {
         return fatal;
     }
@@ -31474,6 +31624,12 @@ fn f26a_tail_initcalls(zp: usize) {
 /// list, the faux_driver regulatory firmware failure, and
 /// the cfg80211 failed-load print (after the regdb certs).
 static mut F26B_SOUND: sound_core::SoundCards = sound_core::SoundCards::new();
+/// 4 KiB-aligned page-table backing (PD entries need
+/// bits 3-11 of the address field clear of reserved bits).
+#[repr(align(4096))]
+struct AlignedPd([u64; 512]);
+static mut USER_PD1: AlignedPd = AlignedPd([0; 512]);
+static mut USER_PD127: AlignedPd = AlignedPd([0; 512]);
 static mut F26B_STACK_USAGE: kernel_exit::StackUsageTracker =
     kernel_exit::StackUsageTracker::with_stack_size(64 * 1024);
 
@@ -32093,15 +32249,192 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // SENSE over the ATAPI PACKET path) — golden L391-L394.
     f27b_scsi_sr_cdrom_sg();
 
-    // Completion marker — harness artifact, NOT baseline protocol
-    // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;
-    // raw line, documented deviation).
-    serial_puts("FERRINUX-MB5A: done, requesting orderly shutdown\n");
-    uart_drain();
-    unsafe { outb(ISA_DEBUG_EXIT_PORT, ISA_DEBUG_EXIT_VALUE) };
-    // Fallback (isa-debug-exit absent): orderly poweroff is not available
-    // without a reboot path; halt and let the harness timeout flag it.
+    // Run /init (init/main.c: run_init_process): load the
+    // initramfs /init ELF into the identity-mapped user
+    // address space and switch to ring 3. The init's own
+    // write/reboot syscalls produce the closing lines;
+    // the reboot handler exits QEMU via the debug port.
+    run_init();
+    // Unreachable: run_init diverges into user mode.
     halt_forever()
+}
+
+/// Syscall dispatch sink: fd 1/2 writes go through the
+/// normal printk record path; reboot exits QEMU.
+struct InitSyscallSink;
+
+impl kernel_syscall::SyscallSink for InitSyscallSink {
+    fn write(&mut self, _fd: u64, buf: *const u8, count: usize) -> i64 {
+        // Raw serial output (no printk timestamp): the
+        // init's FERRINUX-INIT lines are plain userspace
+        // writes, exactly as the reference boot shows.
+        // SAFETY: user buffer in the identity-mapped space;
+        // the init writes static string literals.
+        let bytes = unsafe { core::slice::from_raw_parts(buf, count) };
+        for &c in bytes {
+            serial_putc(c);
+        }
+        count as i64
+    }
+    fn shutdown(&mut self) -> ! {
+        uart_drain();
+        unsafe { outb(ISA_DEBUG_EXIT_PORT, ISA_DEBUG_EXIT_VALUE) };
+        halt_forever()
+    }
+}
+
+extern "C" {
+    fn syscall_entry();
+    fn enter_user_mode(rsp: u64, entry: u64) -> !;
+    fn get_gdtr(out: *mut u8);
+    fn load_payload_gdt();
+    fn flush_tlb_one(addr: u64);
+    fn reload_cr3();
+}
+
+/// `syscall_dispatch_struct` (called from syscall_entry):
+/// args are [nr, a1..a6] on the kernel syscall stack.
+#[no_mangle]
+pub extern "C" fn syscall_dispatch_struct(args: *const [u64; 7]) -> i64 {
+    // SAFETY: the stub built this array on the kernel stack.
+    let a = unsafe { *args };
+    kernel_syscall::dispatch(
+        a[0],
+        [a[1], a[2], a[3], a[4], a[5], a[6]],
+        &mut InitSyscallSink,
+        &mut |p, bytes| {
+            // SAFETY: identity-mapped user buffer.
+            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len()) };
+        },
+    )
+}
+
+fn wrmsr(msr: u32, val: u64) {
+    // SAFETY: called once during run_init setup.
+    unsafe {
+        core::arch::asm!(
+            "wrmsr",
+            in("ecx") msr,
+            in("eax") (val & 0xffff_ffff),
+            in("edx") (val >> 32),
+            options(nostack, preserves_flags),
+        );
+    }
+}
+
+/// Load and run `/init` (init/main.c:1479): parse the
+/// ELF from the unpacked initramfs table, copy PT_LOAD
+/// segments to their vaddrs (identity-mapped), build the
+/// initial stack, arm the syscall MSRs, and iretq to
+/// ring 3. Diverges.
+fn run_init() -> ! {
+    record(|co| {
+        co.bytes(b"Run /init as init process");
+    });
+    // SAFETY: sole accessor at this era (BSP only).
+    let (table, cpio_len) = unsafe {
+        (
+            &*core::ptr::addr_of!(FW_TABLE),
+            *core::ptr::addr_of!(INITRAMFS_LEN),
+        )
+    };
+    let Some(file) = table.find(b"/init").or_else(|| table.find(b"init")) else {
+        panic_model_netfam(b"init-absent", 0);
+    };
+    let archive = unsafe { core::slice::from_raw_parts(INITRAMFS_CPIO.as_ptr(), cpio_len) };
+    let Some(elf_bytes) = archive
+        .get(file.offset..file.offset.checked_add(file.len).unwrap_or(usize::MAX))
+    else {
+        panic_model_netfam(b"init-slice", 0);
+    };
+    let plan = match fs_binfmt_elf::parse_elf(elf_bytes) {
+        Ok(p) => p,
+        Err(_) => panic_model_netfam(b"init-elf", 0),
+    };
+    for seg in plan.segments[..plan.n_segments].iter().flatten() {
+        // SAFETY: vaddr is in the identity-mapped 2 MiB
+        // page range (US=1); the segment fits the file.
+        unsafe {
+            let dst = seg.vaddr as *mut u8;
+            core::ptr::copy_nonoverlapping(
+                elf_bytes.as_ptr().add(seg.file_offset as usize),
+                dst,
+                seg.file_size as usize,
+            );
+            if seg.mem_size > seg.file_size {
+                core::ptr::write_bytes(
+                    dst.add(seg.file_size as usize),
+                    0,
+                    (seg.mem_size - seg.file_size) as usize,
+                );
+            }
+        }
+    }
+    // Split the ELF page (PD index 1) and the stack page
+    // (PD index 127) from 2 MiB huge pages into 4 KiB
+    // pages with explicit user flags, so ring-3 fetch
+    // and stack writes do not depend on the huge-page
+    // entry's US handling.
+    unsafe {
+        // SAFETY: CR3 is the stub identity map (0x172000);
+        // PD array at +0x2000, 8-byte entries.
+        let pd = (0x172000u64 + 0x2000) as *mut u64;
+        // PD[1] -> USER_PD1 (4 KiB pages for 0x200000..).
+        core::ptr::write_bytes(USER_PD1.0.as_mut_ptr(), 0, 512 * 8);
+        for i in 0..512u64 {
+            let phys = 0x200000 + i * 4096;
+            let flags = 0x7u64; // P | RW | US
+            *USER_PD1.0.get_unchecked_mut(i as usize) = phys | flags;
+        }
+        *pd.add(1) = USER_PD1.0.as_ptr() as u64 | 0x7;
+        // PD[127] -> USER_PD127 (stack page 0xFE00000..).
+        core::ptr::write_bytes(USER_PD127.0.as_mut_ptr(), 0, 512 * 8);
+        for i in 0..512u64 {
+            let phys = 0xFE00000 + i * 4096;
+            let flags = 0x7u64; // P | RW | US
+            *USER_PD127.0.get_unchecked_mut(i as usize) = phys | flags;
+        }
+        *pd.add(127) = USER_PD127.0.as_ptr() as u64 | 0x7;
+        // Clear the reserved D bit (bit 5) in the upper-level
+        // entries on the walk path (PML4[0], PDPT[0]): the
+        // stub's 0x1007 flags set it, which the CPU tolerates
+        // for huge pages but faults as RSVD once the walk
+        // descends to 4 KiB leaf entries.
+        let pml4 = 0x172000u64 as *mut u64;
+        let pdpt = 0x173000u64 as *mut u64;
+        *pml4 &= !0x20;
+        *pdpt &= !0x20;
+        // Full TLB flush via CR3 reload: upper-level
+        // entry edits need it (invlpg only drops one leaf).
+        unsafe { reload_cr3() };
+    }
+    // User stack: top of the identity-mapped 0x10000000
+    // 2 MiB page (16 KiB stack region at its end).
+    const USER_STACK_TOP: u64 = 0x10000000;
+    const USER_STACK_SIZE: usize = 16384;
+    // SAFETY: identity-mapped, sole accessor.
+    let stack_slice = unsafe {
+        core::slice::from_raw_parts_mut(
+            (USER_STACK_TOP - USER_STACK_SIZE as u64) as *mut u8,
+            USER_STACK_SIZE,
+        )
+    };
+    let rsp = match fs_binfmt_elf::build_initial_stack(stack_slice, USER_STACK_TOP, &plan, &[b"/init"]) {
+        Ok(r) => r,
+        Err(_) => panic_model_netfam(b"init-stack", 0),
+    };
+    // Enable EFER.SCE (bit 0) so `syscall` works.
+    wrmsr(0xc000_0080, unsafe { rdmsr_leg(0xc000_0080) } | 1);
+    // Arm syscall/sysret: STAR (SYSCALL CS 0x10, SYSRET
+    // CS base 0x30), LSTAR, FMASK (mask IF).
+    wrmsr(0xc000_0081, (0x30u64 << 48) | (0x10u64 << 32));
+    wrmsr(0xc000_0082, syscall_entry as usize as u64);
+    wrmsr(0xc000_0084, 0x200);
+    // Reload the payload GDT (entry32 never ran — the
+    // decompressor hands off to entry64 with its stub
+    // GDT loaded), then far jump to ring 3.
+    unsafe { load_payload_gdt() };
+    unsafe { enter_user_mode(rsp, plan.entry) }
 }
 
 #[panic_handler]

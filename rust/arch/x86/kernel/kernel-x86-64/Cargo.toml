@@ -117,6 +117,8 @@ net-core = { path = "../../../../net/core" }
 security-keys = { path = "../../../../security/keys" }
 sound-core = { path = "../../../../sound/core" }
 kernel-exit = { path = "../../../../kernel/exit" }
+fs-binfmt-elf = { path = "../../../../fs/binfmt-elf" }
+kernel-syscall = { path = "../../../../kernel/syscall" }
 # F.10b: the input core + the ACPI button driver (rust/drivers/input,
 # rust/drivers/acpi/button) — the fixed power/sleep button probe chain.
 input = { path = "../../../../drivers/input" }
