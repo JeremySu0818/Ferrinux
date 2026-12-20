@@ -4703,6 +4703,52 @@ fn mb9_numa_fallback_prints(max_pfn: u64) {
         co.hash018llx((max_pfn << 12).wrapping_sub(1));
         co.bytes(b"]");
     });
+    // F.17a producer leg (the SAME era body in C): node_set(0,
+    // numa_phys_nodes_parsed) inside dummy_numa_init (arch/x86/mm/
+    // numa.c:219), then numa_memblks.c:401 `node_possible_map =
+    // numa_nodes_parsed` in numa_memblks_init right after the
+    // init_func returns ⇒ {0}.
+    // SAFETY: sole writer; the only readers (f17a_setup_nr_node_ids,
+    // hooked later in the free_area_init emulation) run after this
+    // era in boot order; single boot thread.
+    unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(F17A_NODE_POSSIBLE), 1) };
+}
+
+/// The modeled `node_possible_map` (node_states[N_POSSIBLE],
+/// include/linux/nodemask.h:506): the static init NODE_MASK_ALL
+/// (mm/page_alloc.c:196-199; MAX_NUMNODES = 1 << CONFIG_NODES_SHIFT(6)
+/// = 64 (.config:453) fits the one-word model), assigned {0} by the
+/// fixture's dummy-NUMA fallback (see mb9_numa_fallback_prints).
+static mut F17A_NODE_POSSIBLE: u64 = u64::MAX;
+
+/// The modeled `nr_node_ids` (mm/page_alloc.c:287 — preset
+/// MAX_NUMNODES = 64; only setup_nr_node_ids lowers it).
+static mut F17A_NR_NODE_IDS: u64 = 64;
+
+/// `setup_nr_node_ids()` (mm/mm_init.c:1710-1717) at C's point —
+/// inside free_area_init (the mb9_zone_model emulation), right
+/// before for_each_node (mm_init.c:1829):
+/// `nr_node_ids = find_last_bit(node_possible_map.bits, MAX_NUMNODES) + 1`.
+/// Empty-map arm documented (NOT the fixture path): C's find_last_bit
+/// returns 0 on the empty set ⇒ nr_node_ids 1 — modeled explicitly,
+/// never a subtraction underflow.
+fn f17a_setup_nr_node_ids() {
+    // SAFETY: writer chain = mb9_numa_fallback_prints (POSSIBLE) →
+    // here (NR_NODE_IDS); sole reader f17a_nr_node_ids, strictly
+    // after this call in boot order; single boot thread.
+    let poss = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(F17A_NODE_POSSIBLE)) };
+    let highest: u64 = if poss == 0 {
+        0 // C find_last_bit semantics on the empty set
+    } else {
+        63 - u64::from(poss.leading_zeros())
+    };
+    unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(F17A_NR_NODE_IDS), highest + 1) };
+}
+
+/// The modeled `nr_node_ids` state (see f17a_setup_nr_node_ids).
+fn f17a_nr_node_ids() -> u64 {
+    // SAFETY: sole reader; writers complete earlier in boot order.
+    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(F17A_NR_NODE_IDS)) }
 }
 
 /// The zone cluster: free_area_init (:1761-1850) + free_area_init_node
@@ -4758,6 +4804,11 @@ fn mb9_zone_model(memory: &memblock::RegionList, max_low_pfn: u64) -> Mb9ZoneMod
         highest[i] = end;
         start_pfn = end;
     }
+
+    // mm_init.c:1826 setup_nr_node_ids() — free_area_init's node-id
+    // finalization, C position right before for_each_node (:1829,
+    // the node-range scan below): the F.17a announce's producer.
+    f17a_setup_nr_node_ids();
 
     // --- free_area_init_node(0) (:1656-1688). for_each_node (:1829) =
     // node 0 (the NUMA flow onlined node 0 — numa.c:146; single-node
@@ -6947,21 +6998,41 @@ fn panic_model_cmdline_logbuf() -> ! {
     halt_forever()
 }
 
-/// M-B.28: the setup_percpu announce (golden L93; design
-/// docs/design/boot-mid-window-slice.md §9). The x86
-/// setup_per_cpu_areas pr_info (arch/x86/kernel/setup_percpu.c:
-/// 111-118, pr_fmt KBUILD_MODNAME :26). Position: before the M-B.27
-/// window (golden + real order). The L94 "percpu: Embedded ..." leg
-/// stays the §8 image-specific deferral (B-28-1).
-fn mb28_setup_percpu_announce() {
-    const NR_CPUS: u64 = 64; // CONFIG_NR_CPUS (pinned defconfig)
-    let nr_cpu_ids = 4u64; // the pinned VM (the mb24/mb26 pin)
-                           // nr_cpumask_bits = nr_cpu_ids — the UNCONDITIONAL alias in this
-                           // baseline (include/linux/cpumask.h:79).
+/// F.17a: the `setup_per_cpu_areas` era (arch/x86/kernel/
+/// setup_percpu.c:111-165; init/main.c:1031 slot), replacing the
+/// M-B.28 pinned announce (migration contract docs/inventory/08 F.17;
+/// design docs/design/f17a-setup-percpu.md). The announce values are
+/// now LIVE state: `nr_cpu_ids` from the F.16d-3
+/// set_nr_cpu_ids(allowed) (topology.c:510), `nr_cpumask_bits` via
+/// the unconditional alias (cpumask.h:79 `#define nr_cpumask_bits
+/// nr_cpu_ids` — the only form this config compiles), `nr_node_ids`
+/// from setup_nr_node_ids over the modeled node_possible_map. C
+/// order: the announce (:117) PRECEDES the first-chunk allocation
+/// (:130-152 = the M-B.18f.3 body) — the old M-B.28 slot ran them
+/// announce-last; corrected here. The silent M-B.15 `Embedded`
+/// deferral (image-specific, honest-absent) is unchanged.
+fn f17a_setup_per_cpu_areas(memory: &memblock::RegionList, reserved: &mut memblock::RegionList) {
+    const NR_CPUS: u64 = 64; // CONFIG_NR_CPUS (pinned defconfig .config:414)
+                             // SAFETY: sole reader here; the F.16d-3 era (the
+                             // sole writer) runs earlier in this same mb5c flow
+                             // (the setup.c:1247 slot precedes the
+                             // init/main.c:1031 slot).
+    let nr_cpu_ids = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(
+            (*core::ptr::addr_of!(F16D3_STATE)).nr_cpu_ids
+        ))
+    } as u64;
+    // Both C producers clamp nr_cpu_ids to 1..=NR_CPUS (set_nr_cpu_ids
+    // + the FW_BUG set_nr_cpu_ids(1) arm, topology.c) — a value
+    // outside that window means the producing era never ran: loud,
+    // never a silent wrong print.
+    if nr_cpu_ids == 0 || nr_cpu_ids > NR_CPUS {
+        panic_model_f16(b"f17a-cpuid", nr_cpu_ids);
+    }
+    // nr_cpumask_bits = nr_cpu_ids — the UNCONDITIONAL alias in this
+    // baseline (include/linux/cpumask.h:79).
     let nr_cpumask_bits = nr_cpu_ids;
-    // setup_nr_node_ids (mm_init.c:1710-1717): last possible node + 1 —
-    // single-node VM (the mb9 NUMA-fallback model).
-    let nr_node_ids = 1u64;
+    let nr_node_ids = f17a_nr_node_ids();
 
     record(|co| {
         co.bytes(b"setup_percpu: NR_CPUS:"); // pr_fmt "setup_percpu: "
@@ -6974,11 +7045,10 @@ fn mb28_setup_percpu_announce() {
         co.dec_width(nr_node_ids, 0); // %u
     });
 
-    // The boot verification pass (silent on success): the config/VM
-    // pins vs the golden-recorded constants (drift = panic).
-    if NR_CPUS != 64 || nr_cpu_ids != 4 || nr_cpumask_bits != 4 || nr_node_ids != 1 {
-        panic_model_boot_window();
-    }
+    // The allocation era (setup_percpu.c:130-152 → the M-B.18f.3
+    // embed first-chunk body + its :160-166 delta/per_cpu_offset
+    // coverage).
+    mb18f3_percpu_setup(memory, reserved);
 }
 
 /// Signed-decimal leg for the M-B.29 `..TIMER:` line (`%d` fields):
@@ -26647,19 +26717,19 @@ fn mb5c_memory_accounting(zp: usize) {
         // site between the marking walk and the free loop (see
         // mb11_buddy_free_path).
 
-        // --- M-B.18f.3: the per-cpu embed first-chunk flow (design
-        // percpu-slice.md §7.3 f.3). Baseline position: setup_per_cpu_
-        // areas (init/main.c:1031) — after mm_core_init_early (:1023 —
-        // the zone cluster) + before vfs_caches_init_early (:1059) /
-        // mm_core_init (:1062 — the zonelist + Memory:). SILENT (the
-        // M-B.15 "Embedded ..." window deferred — image-specific).
-        mb18f3_percpu_setup(memory, reserved);
-
-        // --- M-B.28: the setup_percpu announce (golden L93; design
-        // boot-mid-window-slice.md §9). Position: before the M-B.27
-        // window (the L94 Embedded line stays the §8 image-specific
-        // deferral).
-        mb28_setup_percpu_announce();
+        // --- F.17a: the setup_per_cpu_areas era (setup_percpu.c:
+        // 111-165): the announce from LIVE state (F.16d-3 nr_cpu_ids,
+        // cpumask.h:79 alias, setup_nr_node_ids state) followed by
+        // the M-B.18f.3 embed first-chunk body — C order announce
+        // (:117) then alloc (:130-152), design
+        // docs/design/f17a-setup-percpu.md (replaces the old
+        // M-B.18f.3 + M-B.28 announce-last pair). Baseline position:
+        // setup_per_cpu_areas (init/main.c:1031) — after
+        // mm_core_init_early (:1023 — the zone cluster) + before
+        // vfs_caches_init_early (:1059) / mm_core_init (:1062 — the
+        // zonelist + Memory:). SILENT (the M-B.15 "Embedded ..."
+        // window deferred — image-specific, honest-absent).
+        f17a_setup_per_cpu_areas(memory, reserved);
 
         // --- M-B.27: the command-line echo + the printk log-buffer
         // stats (golden L95-96; design boot-mid-window-slice.md §8).

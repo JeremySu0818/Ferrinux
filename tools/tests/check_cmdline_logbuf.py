@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
 """M-B.27/M-B.28 content-parity checker: the setup_percpu announce +
+(the M-B.28 line's producer MIGRATED 2026-12-20 to the functional
+F.17a setup_per_cpu_areas era — live nr_cpu_ids/nr_node_ids state,
+docs/design/f17a-setup-percpu.md; the anchor contract below is
+unchanged and unweakened) the "Kernel command line:" echo + the
+printk log-buffer stats
 the "Kernel command line:" echo + the printk log-buffer stats line
 (golden L93-L96; design note docs/design/boot-mid-window-slice.md §8
 and §9).
