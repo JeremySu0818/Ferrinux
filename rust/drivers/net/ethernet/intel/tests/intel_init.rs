@@ -118,6 +118,14 @@ fn e1000e_probe_golden_cluster() {
         lines[2].as_slice(),
         b"e1000e 0000:00:02.0 eth0: (PCI Express:2.5GT/s:Width x1) 52:54:00:12:34:56"
     );
+    assert_eq!(
+        lines[3].as_slice(),
+        b"e1000e 0000:00:02.0 eth0: Intel(R) PRO/1000 Network Connection"
+    );
+    assert_eq!(
+        lines[4].as_slice(),
+        b"e1000e 0000:00:02.0 eth0: MAC: 3, PHY: 8, PBA No: 000000-000"
+    );
 }
 
 #[test]

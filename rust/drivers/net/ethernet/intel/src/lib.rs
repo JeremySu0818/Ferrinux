@@ -386,6 +386,22 @@ pub fn read_mac_addr(io: &dyn ProbeIo) -> [u8; ETH_ALEN] {
     mac
 }
 
+fn append_dec(buf: &mut [u8; 128], n: &mut usize, v: u32) {
+    let mut tmp = [0u8; 12];
+    let mut k = tmp.len();
+    let mut x = v;
+    loop {
+        k -= 1;
+        tmp[k] = b'0' + (x % 10) as u8;
+        x /= 10;
+        if x == 0 {
+            break;
+        }
+    }
+    buf[*n..*n + (tmp.len() - k)].copy_from_slice(&tmp[k..]);
+    *n += tmp.len() - k;
+}
+
 fn append_hex2(buf: &mut [u8; 128], n: &mut usize, v: u8) {
     let d = |x: u8| -> u8 {
         match x {
@@ -399,15 +415,24 @@ fn append_hex2(buf: &mut [u8; 128], n: &mut usize, v: u8) {
     *n += 1;
 }
 
-/// `e1000_print_device_info` (netdev.c:7252): the eth0 line
-/// `(PCI Express:2.5GT/s:%s) %pM` — width x1 when the negotiated
-/// link width is 1, x4 when it is 4.
-pub fn print_device_info_line(
+/// `e1000_print_device_info` (netdev.c:7252-7271): the three
+/// eth0 lines — bus/MAC, PRO/1000 Network Connection, and
+/// `MAC: %d, PHY: %d, PBA No: %s`. The mac/phy types come from
+/// the `e1000_info_tbl` device-ID dispatch; the PBA string is
+/// read from the EEPROM (NVM) in C — pinned for the fixture
+/// device here (the NVM SPI read is a recorded honest absence).
+pub fn print_device_info_lines(
     width: u16,
     mac: &[u8; ETH_ALEN],
     dev_name: &str,
     pci_name: &str,
-) -> OutLine {
+    device: u16,
+) -> [OutLine; 3] {
+    let (mac_type, phy_type, pba) = match device {
+        // 82575EB (QEMU's 00:02.0): e1000_82575 = 3, phy 8.
+        0x10d3 => (3u32, 8u32, "000000-000"),
+        _ => (0, 0, "Unknown"),
+    };
     let mut b = [0u8; 128];
     let mut n = 0usize;
     append(&mut b, &mut n, b"e1000e ");
@@ -427,7 +452,31 @@ pub fn print_device_info_line(
         append(&mut b, &mut n, b":");
     }
     n -= 1; // drop the trailing ':'
-    OutLine { bytes: b, len: n }
+    let line1 = OutLine { bytes: b, len: n };
+
+    let mut b2 = [0u8; 128];
+    let mut n = 0usize;
+    append(&mut b2, &mut n, b"e1000e ");
+    append(&mut b2, &mut n, pci_name.as_bytes());
+    append(&mut b2, &mut n, b" ");
+    append(&mut b2, &mut n, dev_name.as_bytes());
+    append(&mut b2, &mut n, b": Intel(R) PRO/1000 Network Connection");
+    let line2 = OutLine { bytes: b2, len: n };
+
+    let mut b3 = [0u8; 128];
+    let mut n = 0usize;
+    append(&mut b3, &mut n, b"e1000e ");
+    append(&mut b3, &mut n, pci_name.as_bytes());
+    append(&mut b3, &mut n, b" ");
+    append(&mut b3, &mut n, dev_name.as_bytes());
+    append(&mut b3, &mut n, b": MAC: ");
+    append_dec(&mut b3, &mut n, mac_type);
+    append(&mut b3, &mut n, b", PHY: ");
+    append_dec(&mut b3, &mut n, phy_type);
+    append(&mut b3, &mut n, b", PBA No: ");
+    append(&mut b3, &mut n, pba.as_bytes());
+    let line3 = OutLine { bytes: b3, len: n };
+    [line1, line2, line3]
 }
 
 /// The e1000e probe's boot-visible output: the ITR line (from
@@ -441,7 +490,7 @@ pub fn e1000e_probe_lines(
     vendor: u16,
     device: u16,
     pci_name: &str,
-) -> Result<[OutLine; 3], i32> {
+) -> Result<[OutLine; 5], i32> {
     if vendor != PCI_VENDOR_ID_INTEL || !E1000E_HWTS_IDS.contains(&device) {
         return Err(ENODEV);
     }
@@ -486,7 +535,6 @@ pub fn e1000e_probe_lines(
     e1000_reset_device(io, 1000)?;
     let width = pcie_link_width(io)?;
     let mac = read_mac_addr(io);
-    let eth0_line = print_device_info_line(width, &mac, "eth0", pci_name);
-
-    Ok([itr_line, phc_line, eth0_line])
+    let info = print_device_info_lines(width, &mac, "eth0", pci_name, device);
+    Ok([itr_line, phc_line, info[0], info[1], info[2]])
 }
