@@ -133,5 +133,12 @@ pci = { path = "../../../../drivers/pci" }
 # golden L145 sigframe era's arithmetic producer (design docs/
 # design/f18b-sigframe.md).
 x86-signal = { path = "../signal" }
+# F.23: the block-device layer substrate (block/blk-core + genhd
+# registration, miscdevice, gendisk; rust/block) and the loop
+# block driver (drivers/block/loop.c mirror; rust/drivers/block/
+# loop) — the golden L313 "loop: module loaded" era's functional
+# producer.
+block = { path = "../../../../block" }
+drivers-block-loop = { path = "../../../../drivers/block/loop" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.

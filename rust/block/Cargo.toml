@@ -1,0 +1,11 @@
+[package]
+name = "block"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux block-device layer substrate (counterpart of block/blk-core.c + block/genhd.c + drivers/misc miscdevice registry subsets, pinned v7.3.9; F.23 loop foundation)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

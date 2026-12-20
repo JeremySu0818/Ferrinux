@@ -30357,6 +30357,82 @@ fn mb5c_memory_accounting(zp: usize) {
 }
 
 // ===========================================================================
+// F.23: the loop block driver — `loop_init` (drivers/block/loop.c:2272-2316,
+// module_init device_initcall; golden L313 "loop: module loaded").
+//
+// The registration legs run functionally over the `block` crate:
+// `misc_register(&loop_misc)` (minor 237 "loop-control"),
+// `__register_blkdev(LOOP_MAJOR=7, "loop")` and the `max_loop`
+// pre-created devices (`loop_add` → tag set + `blk_mq_alloc_disk`
+// + `add_disk`, part_shift 0 ⇒ first_minor i, minors 1,
+// GD_SUPPRESS_PART_SCAN). The print is re-earned from a successful
+// loop_init; the I/O path (loop_configure/loop_transfer) is never
+// exercised at boot — recorded honest absence (next sub-unit).
+// ===========================================================================
+
+static mut F23_BLOCK: block::BlockState = block::BlockState::new();
+static mut F23_LOOP: drivers_block_loop::LoopState = drivers_block_loop::LoopState::new();
+
+/// The out-of-model boundary (F.23): registration failure or
+/// endstate drift from the golden family (CONFIG_BLK_DEV_LOOP=
+/// y, MIN_COUNT=8, max_part 0). NEVER on the golden path.
+fn panic_model_loop(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: loop ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+fn f23_loop_init() {
+    // SAFETY: sole accessor (the F.23 era runs once, BSP only).
+    let blk = unsafe { &mut *core::ptr::addr_of_mut!(F23_BLOCK) };
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(F23_LOOP) };
+    if let Err(e) = drivers_block_loop::loop_init(st, blk) {
+        panic_model_loop(b"loop-init", u64::from(e.unsigned_abs()));
+    }
+    // Boot verification pass (silent on success): re-read the LIVE
+    // registration state — the misc device, the major, and every
+    // pre-created gendisk with its golden name/stride.
+    let blk = unsafe { &*core::ptr::addr_of!(F23_BLOCK) };
+    if blk.misc.find(drivers_block_loop::LOOP_CTRL_MINOR).is_none()
+        || blk
+            .misc
+            .find(drivers_block_loop::LOOP_CTRL_MINOR)
+            .unwrap()
+            .name
+            != "loop-control"
+        || blk.blkdevs.find(drivers_block_loop::LOOP_MAJOR).is_none()
+        || blk
+            .blkdevs
+            .find(drivers_block_loop::LOOP_MAJOR)
+            .unwrap()
+            .name
+            != "loop"
+        || blk.disks.count() != drivers_block_loop::DEFAULT_MAX_LOOP as usize
+    {
+        panic_model_loop(b"endstate", blk.disks.count() as u64);
+    }
+    for i in 0..drivers_block_loop::DEFAULT_MAX_LOOP {
+        let d = match blk.disks.find(drivers_block_loop::LOOP_MAJOR, i) {
+            Some(d) => d,
+            None => panic_model_loop(b"endstate-disk", u64::from(i)),
+        };
+        let mut want = [0u8; 8];
+        want[..4].copy_from_slice(b"loop");
+        want[4] = b'0' + (i % 10) as u8;
+        if d.name_str() != &want[..5] || d.minors != 1 || !d.suppress_part_scan {
+            panic_model_loop(b"endstate-disk-fields", u64::from(i));
+        }
+    }
+    record(|co| {
+        co.bytes(b"loop: module loaded");
+    });
+}
+
+// ===========================================================================
 // Rust entry
 // ===========================================================================
 
@@ -30576,6 +30652,14 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // boots exercise it — silent success); the templates (the two
     // .data..percpu statics) are the section's content.
     mb18f_percpu_section_check();
+
+    // F.23: the loop block driver (drivers/block/loop.c:2272-2316
+    // `loop_init`, module_init device_initcall) — the golden L313
+    // "loop: module loaded", the first device_initcall-era probe
+    // after the mb5c chain. The registration legs run functionally
+    // (misc + blkdev major + the 8 pre-created gendisks); the print
+    // is re-earned from the successful loop_init.
+    f23_loop_init();
 
     // Completion marker — harness artifact, NOT baseline protocol
     // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;

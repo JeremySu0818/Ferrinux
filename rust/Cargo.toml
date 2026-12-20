@@ -101,6 +101,8 @@ members = [
     "drivers/acpi/acpica",
     "drivers/tty",
     "drivers/rtc",
+    "block",
+    "drivers/block/loop",
     "net/core",
 ]
 # arch/x86/boot/compressed (M-B.6b) is STANDALONE (like the setup block):
