@@ -1,0 +1,4 @@
+[2] log-buffer stats byte-identical: b'printk: log buffer data + meta data: 262144 + 917504 = 1179648 bytes'
+[3] setup_percpu announce byte-identical: b'setup_percpu: NR_CPUS:64 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1'
+FAIL [1] replacement carries non-ferrinux extra cmdline tokens: [b'[ferrinux.meminfo]']
+VERDICT: DIFF-FAIL (1 hard-check failure(s); [tests/golden/reference-m4096-boot.log | /tmp/opencode/f21-reg4096-f14-boot.log])
