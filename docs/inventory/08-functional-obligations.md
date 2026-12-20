@@ -1290,13 +1290,28 @@ initialization; sequencing does not follow golden line order.
     8/8 rc=0; reg compare_boot DIFF-PASS; workspace 1028/0.
     DEBTS: pte-mask word + static-call machinery to the
     page-table/APIC-driver-object eras.
+  - **F.16e LANDED 2026-12-20** (matrix f16e1 **20/20**, all 8
+    boots first-try; evidence `docs/evidence/f16e-mp-table/`;
+    design `docs/design/f16e-mp-table.md`): FUNCTIONAL —
+    `mpparse_find_mptable` + `smp_scan_config` (mpparse.c:556-636,
+    setup.c:1076 position between max_low_pfn and the memblock
+    ingestion): real 3-range 16-stride scan + EBDA leg over the
+    identity-mapped low 1 MiB, the exact match predicate on the
+    7.3.9 `mpf_intel` layout (physptr@4/length@8/spec@9/checksum
+    @10 — an earlier spec sketch had the WRONG layout/length
+    semantics, corrected from source pre-coding), the print byte-
+    exact vs golden L37/L35 (fixture anchor 0x000f66c0 found LIVE
+    in the third scan), memblock fp+mpc reserves idempotent in the
+    REAL reserved list (check_meminfo rc=0 re-VERIFIED both
+    geometries); `smp_found_config`/`mpf_base`/`mpf_found` state
+    facts for the mpparse/topology era; `mp-absent` fixture-shape
+    gate only.
   - OPEN: **F.16b** MTRR map + x86/PAT (cache_bp_init
     cacheinfo.c:751-754; MSRs 0xFE0/0x2FF/0x250/0x258-9/0x268-f/
     0x200+/0x277 pinned; map-build coalescing translate);
     **F.16c** DMI/SMBIOS trio (_SM_ scan, dmi_walk_early +
     string-table decode, format_ids + memdev_walk formats pinned);
-    **F.16e** SMP MP-table (smp_scan_config 3-range scan +
-    memblock reserves, fully pinned, code drafted); **F.16d** CPU
+    **F.16d** CPU
     topo + PM-nosave + paravirt (L70-L83) + NODE_DATA stay with
     their dependency eras.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console

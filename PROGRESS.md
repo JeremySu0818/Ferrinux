@@ -67,6 +67,21 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.16e LANDED (matrix f16e1 **20/20**, all 8 boots first-try;
+  evidence `docs/evidence/f16e-mp-table/`; design
+  `docs/design/f16e-mp-table.md`): the golden `found SMP MP-table
+  at [mem 0x000f66c0-0x000f66cf]` line (L37/L35) is FUNCTIONAL —
+  real `mpparse_find_mptable` 3-range 16-stride scan + EBDA leg
+  over the low 1 MiB with the exact 7.3.9 `mpf_intel` match
+  predicate (physptr@4/length@8/spec@9/checksum@10 — the earlier
+  spec sketch was WRONG, corrected from source pre-coding), the
+  fixture anchor found LIVE in the third scan, fp+mpc memblock
+  reserves idempotent in the REAL reserved list (check_meminfo
+  rc=0 re-verified), state facts for the mpparse/topology era,
+  `mp-absent` fixture gate; anchor byte-exact + exactly-once both
+  geometries, reg compare_boot DIFF-PASS, 8 checker runs rc=0;
+  workspace 1028/0, clippy 8, fmt clean; image `5055b67d…`
+  (record `dist/f16e`).
 - F.16a LANDED (matrix f16a1 **20/20**, one sanctioned
   pit-class flag4096 retry; evidence
   `docs/evidence/f16a-nx-apic-static-calls/`; design

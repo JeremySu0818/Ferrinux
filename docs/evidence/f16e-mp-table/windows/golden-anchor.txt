@@ -1,0 +1,1 @@
+found SMP MP-table at [mem 0x000f66c0-0x000f66cf]
