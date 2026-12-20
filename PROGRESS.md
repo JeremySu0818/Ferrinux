@@ -67,6 +67,24 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.23 LANDED (matrix f23 **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/f23-loop/`; design `docs/design/f23-loop.md`):
+  the loop block driver registration era is FUNCTIONAL (golden
+  L313). New upstream-aligned crates: `rust/block` (miscdevice
+  registry, blkdev-major registry, blk-mq tag-set/gendisk
+  shape, `add_disk` uniqueness) + `rust/drivers/block/loop`
+  (`loop_init` leg order: part_shift gates, `misc_register`
+  237/"loop-control", `__register_blkdev(7, "loop")`, 8
+  pre-created gendisks; 6 host tests). Payload endstate gate
+  re-reads the LIVE misc/major/8 gendisks; the print is
+  re-earned from a successful init. I/O path (loop_configure/
+  transfer/thread) is the recorded honest absence. Verification:
+  fmt clean, clippy exactly 8 (payload) + clean new crates,
+  workspace 1046/0, 6 spot boots zero-sentinel, 8 window-
+  checker runs rc=0 (no harness change), compare_boot
+  DIFF-PASS ×2, identity diffs vs the matrix-f22 baselines
+  permitted-only, image b442ca66…. Next: **F.24 AHCI/SATA
+  probe cluster** (inventory 08 NEXT).
 - F.22 LANDED (matrix f22 **pass=20 fail=0** (of 20); evidence
   `docs/evidence/f21-ap-bringup/f22/`; design
   `docs/design/f22-mtrr.md`): the mtrr cluster is FUNCTIONAL — the

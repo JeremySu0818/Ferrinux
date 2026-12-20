@@ -1715,11 +1715,34 @@ initialization; sequencing does not follow golden line order.
     spot boots zero-sentinel with exactly 5 mtrr lines, 8
     window-checker runs rc=0 incl. [4m], compare_boot DIFF-PASS ×2,
     identity diffs vs the matrix-f21b2 baselines permitted-only.
-  - **NEXT (OPEN)**: later frontier (boot order): `loop:` hash line,
-    the initmem Freeing trio (L396-L399), the tail-initcall cluster
-    (IPI shorthand/taskstats/Magic number/netconsole/cfg80211 …),
-    `Run /init`. Design-time decides the decomposition; all listed
-    lines are IN SCOPE, not a menu.
+  - **F.23 LANDED 2026-12-20** (matrix f23 **pass=20 fail=0** (of
+    20); image b442ca66…; evidence `docs/evidence/f23-loop/`;
+    design `docs/design/f23-loop.md`): the loop block driver
+    registration era is FUNCTIONAL (golden L313). New upstream-
+    aligned crates: `rust/block` (miscdevice registry, blkdev-major
+    registry, blk-mq tag-set/gendisk shape, `add_disk`
+    uniqueness) + `rust/drivers/block/loop` (`loop_init` leg
+    order: part_shift gates, `misc_register` 237/"loop-control",
+    `__register_blkdev(7, "loop")`, 8 pre-created gendisks
+    first_minor i/minors 1/suppress_part_scan; `loop_add` +
+    `loop_exit`; 6 host tests). Payload endstate gate re-reads
+    the LIVE misc/major/8 gendisks; the print is re-earned from
+    a successful init. Honest absence: the I/O path
+    (loop_configure/transfer/thread) — never exercised at boot.
+    Verification: fmt clean, clippy exactly 8 (payload) + clean
+    new crates, workspace 1046/0, 6 spot boots zero-sentinel,
+    8 window-checker runs rc=0 (no harness change — the line is
+    outside all windows), compare_boot DIFF-PASS ×2, identity
+    diffs vs the matrix-f22 baselines permitted-only.
+  - **NEXT (OPEN, F.24)**: the AHCI/SATA probe cluster (golden
+    L314-L330: ACPI GSIA, `ahci 0000:00:1f.2` banner + port
+    mask + flags, scsi host0-5, ata1-6, e100/e1000/e1000e driver
+    banners + eth0) — the PCI device-probe era over the F.9b
+    device tree + the F.23 block substrate. Later frontier:
+    the initmem Freeing trio (L396-L399), the tail-initcall
+    cluster (IPI shorthand/taskstats/Magic number/netconsole/
+    cfg80211 …), `Run /init`. Design-time decides the
+    decomposition; all listed lines are IN SCOPE, not a menu.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.
