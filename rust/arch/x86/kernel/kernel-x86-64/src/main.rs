@@ -30929,6 +30929,137 @@ fn f25b_cluster() {
     }
 }
 
+static mut F25C_XFRM: net_core::families::XfrmState = net_core::families::XfrmState {
+    netlink_socket_created: false,
+};
+static mut F25C_SEG6: net_core::families::Seg6State = net_core::families::Seg6State {
+    fib_registered: false,
+};
+static mut F25C_IOAM: net_core::families::IoamState = net_core::families::IoamState {
+    fib_registered: false,
+};
+static mut F25C_P9: net_core::families::NinePState = net_core::families::NinePState {
+    client_registered: false,
+};
+static mut F25C_DNS: net_core::families::KeyTypeState =
+    net_core::families::KeyTypeState { registered: false };
+static mut F25C_IRC: net_core::families::NfHelperState =
+    net_core::families::NfHelperState { registered: false };
+
+/// The out-of-model boundary (F.25c): a family registration
+/// fails or the fixture state drifted. NEVER on the golden path.
+fn panic_model_netfam(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: netfam ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// The net protocol-family cluster (golden L356-L364), in
+/// initcall order: the nf_conntrack_irc helper deprecation,
+/// the XFRM netlink socket, PF_INET6, Segment Routing,
+/// In-situ OAM, PF_PACKET, 9pnet, and the dns_resolver key
+/// type. The PF_* registrations run through the F.12a
+/// `SocketCore` slot fill (the print re-earns from the real
+/// store); the rest print from their registration state.
+fn f25c_net_families() {
+    // 1. nf_conntrack_irc: the deprecation warning (pr_warn).
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let st = unsafe { &mut *core::ptr::addr_of_mut!(F25C_IRC) };
+        if let Some(lines) = net_core::families::nf_ct_irc_init(st) {
+            record_warn(|co| {
+                co.bytes(lines[0].as_bytes());
+            });
+            record(|co| {
+                co.bytes(lines[1].as_bytes());
+            });
+        }
+    }
+    // 2. XFRM netlink socket.
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let st = unsafe { &mut *core::ptr::addr_of_mut!(F25C_XFRM) };
+        if let Some(line) = net_core::families::xfrm_init(st) {
+            record(|co| {
+                co.bytes(line.as_bytes());
+            });
+        }
+    }
+    // 3. PF_INET6 (sock_register through the live SocketCore).
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let v4 = unsafe { &mut *core::ptr::addr_of_mut!(F12A_NET) };
+        let mut log = F12aBootLog { n: 0 };
+        if net_core::families::inet6_init(&mut v4.sock, &mut log) != 0 {
+            panic_model_netfam(b"inet6-register", 0);
+        }
+    }
+    // 4. Segment Routing with IPv6.
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let st = unsafe { &mut *core::ptr::addr_of_mut!(F25C_SEG6) };
+        if let Some(line) = net_core::families::seg6_init(st) {
+            record(|co| {
+                co.bytes(line.as_bytes());
+            });
+        }
+    }
+    // 5. In-situ OAM (IOAM) with IPv6.
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let st = unsafe { &mut *core::ptr::addr_of_mut!(F25C_IOAM) };
+        if let Some(line) = net_core::families::ioam_init(st) {
+            record(|co| {
+                co.bytes(line.as_bytes());
+            });
+        }
+    }
+    // 6. PF_PACKET.
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let v4 = unsafe { &mut *core::ptr::addr_of_mut!(F12A_NET) };
+        let mut log = F12aBootLog { n: 0 };
+        if net_core::families::packet_init(&mut v4.sock, &mut log) != 0 {
+            panic_model_netfam(b"packet-register", 0);
+        }
+    }
+    // 7. 9pnet.
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let st = unsafe { &mut *core::ptr::addr_of_mut!(F25C_P9) };
+        if let Some(line) = net_core::families::p9_client_init(st) {
+            record(|co| {
+                co.bytes(line.as_bytes());
+            });
+        }
+    }
+    // 8. dns_resolver key type.
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let st = unsafe { &mut *core::ptr::addr_of_mut!(F25C_DNS) };
+        if let Some(line) = net_core::families::dns_resolver_init(st) {
+            record(|co| {
+                co.bytes(line.as_bytes());
+            });
+        }
+    }
+    // Boot verification pass (silent on success): both family
+    // slots filled with the right ops.
+    {
+        // SAFETY: read-only at this era (BSP only).
+        let sock = &unsafe { &*core::ptr::addr_of!(F12A_NET) }.sock;
+        if sock.families[net_core::socket::PF_INET6 as usize].is_none()
+            || sock.families[net_core::socket::PF_PACKET as usize].is_none()
+        {
+            panic_model_netfam(b"endstate", 0);
+        }
+    }
+}
+
 // ===========================================================================
 // Rust entry
 // ===========================================================================
@@ -31180,6 +31311,10 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // i2c SPD cluster — the golden L350-L355 lines after the
     // banner cluster.
     f25b_cluster();
+
+    // F.25c: the net protocol-family cluster (golden L356-L364)
+    // after the i2c SPD probe.
+    f25c_net_families();
 
     // Completion marker — harness artifact, NOT baseline protocol
     // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;

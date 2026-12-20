@@ -38,6 +38,7 @@
 
 pub mod af_inet;
 pub mod af_unix;
+pub mod families;
 pub mod hash;
 pub mod inet_hashtables;
 pub mod route;

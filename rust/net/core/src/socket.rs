@@ -19,6 +19,8 @@ pub const PF_UNSPEC: u32 = 0;
 pub const PF_UNIX: u32 = 1;
 pub const PF_INET: u32 = 2;
 pub const PF_INET6: u32 = 10;
+/// `PF_PACKET` (include/linux/socket.h).
+pub const PF_PACKET: u32 = 17;
 
 /// asm-generic/errno.h: EEXIST 17, ENOBUFS 105.
 pub const EEXIST: i32 = 17;
