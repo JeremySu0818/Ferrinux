@@ -1759,13 +1759,28 @@ initialization; sequencing does not follow golden line order.
     sentinel, 8 window-checker runs rc=0 (no harness
     change), compare_boot DIFF-PASS ×2, identity diffs vs
     the matrix-f23 baselines permitted-only.
-  - **NEXT (OPEN, F.24b)**: the e100/e1000/e1000e banner +
-    e1000e probe cluster (golden L331-L340) over the F.9b
-    device tree. Later frontier: the initmem Freeing trio
-    (L396-L399), the tail-initcall cluster (IPI shorthand/
-    taskstats/Magic number/netconsole/cfg80211 …), `Run /init`.
-    Design-time decides the decomposition; all listed lines
-    are IN SCOPE, not a menu.
+  - **F.24b LANDED 2026-12-21** (matrix f24b **pass=20 fail=0** (of 20);
+    image c03f4a7d…; evidence `docs/evidence/f24b-net/`;
+    design `docs/design/f24b-net.md`): the Intel Ethernet
+    cluster is FUNCTIONAL (golden L331-L340, all nine lines
+    byte-identical). New crate `rust/drivers/net/ethernet/
+    intel`: the three `*_init_module` banners + PCI driver
+    registry, and the e1000e probe legs (enable, ITR default
+    leg, PHC registration print, PCIe Link Status width,
+    CTRL.RST reset, RAR0 MAC, eth0 line); payload
+    `f24b_net_init` over the LIVE F.9b-2 00:02.0 record with
+    registry-count + identity gates. Verification: fmt clean,
+    clippy exactly 8 (payload) + clean new crate, workspace
+    tests, 6 spot boots zero-sentinel, 8 window-checker runs
+    rc=0 (no harness change), compare_boot DIFF-PASS ×2,
+    identity diffs vs the matrix-f24a baselines permitted-
+    only. Honest absences: TX/RX/interrupt/reset_hw/EEPROM
+    paths; the ACPI GSIG line (L337); e100/e1000 probe paths.
+  - **NEXT (OPEN)**: later frontier (boot order): the initmem
+    Freeing trio (L396-L399), the tail-initcall cluster (IPI
+    shorthand/taskstats/Magic number/netconsole/cfg80211 …),
+    `Run /init`. Design-time decides the decomposition; all
+    listed lines are IN SCOPE, not a menu.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.

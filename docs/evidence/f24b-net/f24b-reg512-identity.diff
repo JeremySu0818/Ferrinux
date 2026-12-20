@@ -1,0 +1,30 @@
+8c8
+< Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Mon Dec 21 00:43:52 CST 2026
+---
+> Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Mon Dec 21 00:53:06 CST 2026
+31c31
+< tsc: Detected 3686.258 MHz processor
+---
+> tsc: Detected 3686.218 MHz processor
+120,121c120,121
+< clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a454236628, max_idle_ns: 881590976788 ns
+< Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.51 BogoMIPS (lpj=3686258)
+---
+> clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a44f5031ad, max_idle_ns: 881590780710 ns
+> Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.43 BogoMIPS (lpj=3686218)
+146,147c146,147
+< smpboot: Total of 4 processors activated (29459.90 BogoMIPS)
+< Memory: 510160K/523764K available (896K kernel code, 772K rwdata, 98K rodata, 0K init, 1932K bss, 13520K reserved, 0K cma-reserved)
+---
+> smpboot: Total of 4 processors activated (29492.27 BogoMIPS)
+> Memory: 510152K/523764K available (904K kernel code, 772K rwdata, 98K rodata, 0K init, 1933K bss, 13528K reserved, 0K cma-reserved)
+322a323,331
+> Intel(R) PRO/100 Network Driver
+> Copyright(c) 1999-2006 Intel Corporation
+> Intel(R) PRO/1000 Network Driver
+> Copyright (c) 1999-2006 Intel Corporation.
+> Intel(R) PRO/1000 Network Driver
+> Copyright(c) 1999 - 2015 Intel Corporation.
+> e1000e 0000:00:02.0: Interrupt Throttling Rate (ints/sec) set to dynamic conservative mode
+> e1000e 0000:00:02.0 0000:00:02.0 (uninitialized): registered PHC clock
+> e1000e 0000:00:02.0 eth0: (PCI Express:2.5GT/s:Width x1) 52:54:00:12:34:56

@@ -67,6 +67,23 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.24b LANDED (matrix f24b **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/f24b-net/`; design `docs/design/f24b-net.md`):
+  the Intel Ethernet cluster is FUNCTIONAL (golden
+  L331-L340, all nine lines byte-identical). New crate
+  `rust/drivers/net/ethernet/intel`: the three
+  `*_init_module` banners + PCI driver registry, and the
+  e1000e probe legs (enable, ITR default leg, PHC
+  registration print, PCIe Link Status width, CTRL.RST
+  reset, RAR0 MAC, eth0 line); payload `f24b_net_init` over
+  the LIVE F.9b-2 00:02.0 record with registry-count +
+  identity gates. Verification: fmt clean, clippy exactly 8
+  (payload) + clean new crate, workspace tests, 6 spot
+  boots zero-sentinel, 8 window-checker runs rc=0 (no
+  harness change), compare_boot DIFF-PASS ×2, identity
+  diffs vs the matrix-f24a baselines permitted-only, image
+  c03f4a7d…. Next: **later frontier** (inventory 08 NEXT —
+  initmem Freeing trio, tail-initcall cluster, `Run /init`).
 - F.24a LANDED (matrix f24a **pass=20 fail=0** (of 20); evidence
   `docs/evidence/f24-ahci/`; design `docs/design/f24-ahci.md`):
   the AHCI probe cluster is FUNCTIONAL (golden L315-L330 — all
