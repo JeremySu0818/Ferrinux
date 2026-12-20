@@ -16102,6 +16102,11 @@ fn mb34_post_memory_window(zp: usize) {
         co.bytes(b").");
     });
 
+    // --- L156: early_resume_init (drivers/base/power/trace.c:277,
+    // core_initcall): the RTC read (PM: RTC time) + the hash
+    // store consumed by late_resume_init (F.26a tail era).
+    f26a_early_resume_init();
+
     // --- L157: netlink_proto_init (net/netlink/af_netlink.c:2965,
     // core_initcall) → sock_register (net/socket.c:1614) prints
     // "NET: Registered %s protocol family" with
@@ -31060,6 +31065,200 @@ fn f25c_net_families() {
     }
 }
 
+static mut F26A_TASKSTATS: kernel_tail::TaskstatsState =
+    kernel_tail::TaskstatsState { registered: false };
+static mut F26A_CERTS: kernel_tail::CertsState = kernel_tail::CertsState { loaded: false };
+static mut F26A_NETCONSOLE: kernel_tail::NetconsoleState =
+    kernel_tail::NetconsoleState { started: false };
+static mut F26A_CFG80211: kernel_tail::Cfg80211State =
+    kernel_tail::Cfg80211State { initialized: false };
+/// `hash_value_early_read` (drivers/base/power/trace.c:222):
+/// the RTC-derived hash stored by `early_resume_init`.
+static mut F26A_HASH: u32 = 0;
+
+/// `early_resume_init` (drivers/base/power/trace.c:277,
+/// core_initcall): read the RTC time (`read_magic_time` —
+/// the `PM: RTC time` print) and store the hash for
+/// `late_resume_init`. The century leg is the F.6c era's LIVE
+/// FADT walk (revision >= 3, byte @108).
+fn f26a_early_resume_init() {
+    let mut pio = F6cRtcPio;
+    let (res, _report) = x86_time::rtc::mc146818_get_time(&mut pio, 1000, f26a_fadt_century());
+    match res {
+        Ok(time) => {
+            let (line, n) = kernel_tail::rtc_time_line(
+                time.tm_year,
+                time.tm_mon,
+                time.tm_mday,
+                time.tm_hour,
+                time.tm_min,
+                time.tm_sec,
+            );
+            record(|co| {
+                co.bytes(b"PM: ");
+                co.bytes(&line[..n]);
+            });
+            // SAFETY: sole accessor at this era (BSP only).
+            unsafe {
+                core::ptr::addr_of_mut!(F26A_HASH).write(kernel_tail::read_magic_time(
+                    time.tm_year,
+                    time.tm_mon,
+                    time.tm_mday,
+                    time.tm_hour,
+                    time.tm_min,
+                ));
+            }
+        }
+        Err(e) => panic_model_tail(b"rtc-read", u64::from(e.unsigned_abs())),
+    }
+}
+
+/// `late_resume_init` (drivers/base/power/trace.c:286,
+/// late_initcall): the Magic number print from the stored
+/// early hash.
+fn f26a_late_resume_init() {
+    // SAFETY: read-only (stored by early_resume_init).
+    let hash = unsafe { *core::ptr::addr_of!(F26A_HASH) };
+    let (line, n) = kernel_tail::magic_number_line(hash);
+    record(|co| {
+        co.bytes(b"PM:");
+        co.bytes(&line[..n]);
+    });
+}
+
+/// The out-of-model boundary (F.26a): a tail-initcall leg fails
+/// or the fixture state drifted. NEVER on the golden path.
+fn panic_model_tail(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: tail ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// The FADT century address (the F.6c era's LIVE walk:
+/// revision >= 3, byte @108 — 50 on this fixture).
+fn f26a_fadt_century() -> Option<u8> {
+    let root = acpi_root();
+    match acpi_find_table(&root, b"FACP") {
+        0 => None,
+        fadt => {
+            let rev = unsafe { rd8(fadt + 8) };
+            let tlen = unsafe { rd32(fadt + 4) };
+            if rev >= 3 && tlen > 108 {
+                match unsafe { rd8(fadt + 108) } {
+                    0 => None,
+                    c => Some(c),
+                }
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// The tail-initcall cluster (golden L366-L380), in late_initcall
+/// order: IPI shorthand, sched_clock marking stable, taskstats,
+/// X.509 certificates, demotion targets, the PM magic number
+/// (RTC read + hash), netconsole, and cfg80211 (regdb certs +
+/// failed load).
+fn f26a_tail_initcalls(zp: usize) {
+    // 1. print_ipi_mode (apic/ipi.c:26): enabled unless the
+    //    `no_ipi_broadcast=` early param set it.
+    let mut clbuf = [0u8; COMMAND_LINE_SIZE];
+    let mut clen = 0usize;
+    let clp = unsafe {
+        rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+    };
+    if clp != 0 {
+        while clen < COMMAND_LINE_SIZE {
+            let c = unsafe { rd8(clp as usize + clen) };
+            if c == 0 {
+                break;
+            }
+            clbuf[clen] = c;
+            clen += 1;
+        }
+    }
+    let no_ipi = clbuf[..clen].windows(17).any(|w| w == b"no_ipi_broadcast=");
+    record(|co| {
+        co.bytes(kernel_tail::ipi_shorthand_line(no_ipi).as_bytes());
+    });
+
+    // 2. sched_clock marking stable (clock.c:136): live stamps.
+    {
+        let tick_gtod =
+            unsafe { timekeeping::ktime_get(&*core::ptr::addr_of!(F6C_TK), f6c_ticker_read()) };
+        let tick_raw = sched_clock_now() as i64;
+        let (offset, line, n) = kernel_tail::sched_clock_marking_stable(tick_gtod, 0, tick_raw);
+        let _ = offset;
+        record(|co| {
+            co.bytes(&line[..n]);
+        });
+    }
+
+    // 3. taskstats (kernel/taskstats.c:697).
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let st = unsafe { &mut *core::ptr::addr_of_mut!(F26A_TASKSTATS) };
+        if let Some(line) = kernel_tail::taskstats_init(st) {
+            record(|co| {
+                co.bytes(line.as_bytes());
+            });
+        }
+    }
+
+    // 4. X.509 certificates (certs/system_keyring.c:284).
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let st = unsafe { &mut *core::ptr::addr_of_mut!(F26A_CERTS) };
+        if let Some(line) = kernel_tail::certs_init(st) {
+            record(|co| {
+                co.bytes(line.as_bytes());
+            });
+        }
+    }
+
+    // 5. Demotion targets (mm/memory-tiers.c:412): single node.
+    let (_, nnodes) = acpi_topology();
+    if let Some(line) = kernel_tail::demotion_targets_line(nnodes) {
+        record(|co| {
+            co.bytes(line.as_bytes());
+        });
+    }
+
+    // 6. PM magic number (late_resume_init, drivers/base/power/
+    // trace.c:286) from the early_resume_init hash.
+    f26a_late_resume_init();
+
+    // 7. netconsole (drivers/net/netconsole.c:2768).
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let st = unsafe { &mut *core::ptr::addr_of_mut!(F26A_NETCONSOLE) };
+        if let Some(line) = kernel_tail::netconsole_init(st) {
+            record(|co| {
+                co.bytes(line.as_bytes());
+            });
+        }
+    }
+
+    // 8. cfg80211 (net/wireless/reg.c:749): Loading + the two
+    //    regdb certs + the failed regulatory.db load.
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let st = unsafe { &mut *core::ptr::addr_of_mut!(F26A_CFG80211) };
+        if let Some(lines) = kernel_tail::cfg80211_reg_init(st) {
+            for line in lines {
+                record(|co| {
+                    co.bytes(line.as_bytes());
+                });
+            }
+        }
+    }
+}
+
 // ===========================================================================
 // Rust entry
 // ===========================================================================
@@ -31315,6 +31514,10 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // F.25c: the net protocol-family cluster (golden L356-L364)
     // after the i2c SPD probe.
     f25c_net_families();
+
+    // F.26a: the tail-initcall cluster (golden L366-L380) after
+    // the net-family cluster.
+    f26a_tail_initcalls(zp);
 
     // Completion marker — harness artifact, NOT baseline protocol
     // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;

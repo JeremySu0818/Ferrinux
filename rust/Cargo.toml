@@ -80,6 +80,7 @@ members = [
     "kernel/time/tick",
     "kernel/time/timekeeping",
     "kernel/init",
+    "kernel/tail",
     "kernel/softirq",
     "kernel/resource",
     "arch/x86/kernel/hpet",

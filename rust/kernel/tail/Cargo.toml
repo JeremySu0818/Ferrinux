@@ -1,0 +1,11 @@
+[package]
+name = "kernel-tail"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux tail-initcall registration subset (counterpart of arch/x86/kernel/apic/ipi.c print_ipi_mode, kernel/sched/clock.c sched_clock marking stable, kernel/taskstats.c, certs/system_keyring.c, mm/memory-tiers.c demotion dump, drivers/base/power/trace.c pm_trace, drivers/net/netconsole.c, net/wireless/reg.c; pinned v7.3.9; F.26a)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

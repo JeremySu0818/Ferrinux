@@ -518,8 +518,9 @@ def main():
     # ends since M-B.36-F — the replacement now emits that anchor and
     # the section [5] window after it), assembled by the content
     # anchors (the 7 M-B.34 lines + the 9 M-B.35 device-probe lines;
-    # the deferred lines — "PM: RTC time:" and the "audit: type=2000"
-    # timestamp line — are NOT anchored; the five mtrr: lines are
+    # the "audit: type=2000" timestamp line is NOT anchored; the
+    # PM: RTC time line is anchored but host-derived — shape-checked
+    # in the comparison, F.26a; the five mtrr: lines are
     # extracted and HARD-checked structurally in [4m] (F.22)).
     # The replacement side: protocol messages after
     # "Memory:" CUT AT the replacement's own "ACPI: 1 ACPI AML
@@ -574,6 +575,11 @@ def main():
                 (b"devtmpfs: initialized", 1),
                 (b"posixtimers hash table entries: ", 1),
                 (b"futex hash table entries: ", 1),
+                # F.26a: early_resume_init (core_initcall) — the
+                # PM: RTC time print (the magic-number hash's
+                # source read; the RTC time itself is
+                # host-derived, a permitted-drift class).
+                (b"PM: RTC time: ", 1),
                 (b"NET: Registered PF_NETLINK/PF_ROUTE", 1),
                 (b"audit: initializing netlink subsys ", 1),
                 (b"thermal_sys: Registered thermal governor ", 1),
@@ -588,6 +594,7 @@ def main():
             seq2 = []
             last2 = -1
             anchor2_ok = True
+            struct_idx2 = set()
             for prefix, take in post_anchors:
                 hits = [i for i, m in enumerate(g2_window)
                         if m.startswith(prefix)]
@@ -607,6 +614,11 @@ def main():
                     anchor2_ok = False
                     continue
                 last2 = i + take - 1
+                if prefix == b"PM: RTC time: ":
+                    # F.26a: the RTC time is host-derived (the
+                    # QEMU RTC follows the host clock) — shape-
+                    # checked on BOTH sides, never byte-exact.
+                    struct_idx2.update(range(len(seq2), len(seq2) + take))
                 seq2.extend(g2_window[i:i + take])
             log(f"[4] golden post-Memory window: {len(g2_window)} line(s); "
                 f"modeled sequence: " +
@@ -622,7 +634,26 @@ def main():
             elif anchor2_ok:
                 mism2 = 0
                 for i in range(len(seq2)):
-                    if seq2[i] != r2_window[i]:
+                    if i in struct_idx2:
+                        # PM: RTC time — host-derived values; the
+                        # shape is pinned on both sides.
+                        if not (
+                            re.fullmatch(rb"PM: RTC time: \d\d:\d\d:\d\d, date: \d{4}-\d\d-\d\d", seq2[i])
+                            and re.fullmatch(rb"PM: RTC time: \d\d:\d\d:\d\d, date: \d{4}-\d\d-\d\d", r2_window[i])
+                        ):
+                            mism2 += 1
+                            fails.append(
+                                f"[4] post-Memory line {i}: RTC time shape "
+                                f"mismatch: golden {seq2[i]!r} != "
+                                f"replacement {r2_window[i]!r}"
+                            )
+                        else:
+                            log(
+                                f"[4] line {i:2d}: OK  host-derived RTC time "
+                                f"(structural)  golden {seq2[i]!r} "
+                                f"replacement {r2_window[i]!r}"
+                            )
+                    elif seq2[i] != r2_window[i]:
                         mism2 += 1
                         fails.append(
                             f"[4] post-Memory line {i}: golden {seq2[i]!r} "
