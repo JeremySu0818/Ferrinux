@@ -1392,19 +1392,44 @@ initialization; sequencing does not follow golden line order.
     default_banner paravirt.c:42-46) prints the golden `Booting
     paravirtualized kernel on bare hardware` (L82 m4096/L79 others)
     exactly once; `F16D2_X86_HYPER`/`F16D2_BANNER_DONE` state.
-  - OPEN: **F.16d-3** CPU topo (`topology_init_possible_cpus`
-    topology.c:452-558 + registration/shift producers, setup.c:1247
-    slot — DESIGN `docs/design/f16d3-cpu-topo.md` complete +
-    independent host model
-    `docs/evidence/f16d3-cpu-topo/derive-cpu-topo.py` ALL MATCH
-    pre-code on both goldens/both 0x80000008 legs; XTOPOLOGY-leg
-    parser obligation tracked at sentinel). Follow-on pinned: the
-    M-B.27/28 flag-gated `setup_percpu:`/`Kernel command line:`
-    announces must be MIGRATED to functional producers (their
-    nr_cpu_ids feed = this unit's `set_nr_cpu_ids(allowed)`) and
-    `percpu: Embedded` re-earned from a real pcpu_embed_first_chunk
-    (setup_percpu.c:117, percpu.c:3116) without weakening the anchor-
-    based checker contracts. NODE_DATA stays with its dependency era.
+  - **F.16d-3 LANDED 2026-12-20** (matrix f16d3a **pass=20 fail=0**,
+    8/8 boots reached-model — flag512 try3 after two sanctioned
+    `tsc era pit-fail` flakes, both logs preserved sentinel-pure;
+    evidence `docs/evidence/f16d3-cpu-topo/`; design
+    `docs/design/f16d3-cpu-topo.md`): CPU topology FUNCTIONAL at
+    setup.c:1247 — the 9-line golden `CPU topo:` cluster derived
+    LIVE: CPUID **0xB** ext walk (topology_ext.c:46-144, THE fixture
+    shift source — proven live by the `f16d3-xtopo` sentinel detail
+    `0xb` on image 82c51558…, both sentinel logs preserved as
+    evidence) with parse_8000_0008 (topology_amd.c:14-46) as C's
+    short-circuit fallback arm; the acpi_parse_lapic MADT walk →
+    topo_register_apic with all check_for_real_bsp arms; silent boot-
+    APIC registration on the C-early `apic_bsp_addr` MADT decode
+    (the `lapic-base-unlatched` sentinel on image b1693bb4… forced
+    modeling early_setup_apic_mappings' early decode — payload now
+    SHARES one apic_bsp_addr() decode across the F.16d-3 boot-id
+    read and the F.7a era); nr_assigned_cpus=1 reserved-CPU#0
+    semantics (topology.c:66); MAX_LOCAL_APIC=32768 recorded with
+    the 256-bit modeled window + f16d3-apiccap sentinel. Live-probe
+    fail-loud legs PROVEN inactive on this fixture: 0x1F, 0x80000026,
+    TOPOEXT (0x80000001:ECX[22]), NODEID (bit 19), x2APIC
+    (APICBASE[10]); guest-era/future-fixture activation of any =
+    honest sentinel, XTOPOLOGY MSR-boot-id variants unmodeled debt.
+    Host model `derive-cpu-topo.py` ALL MATCH pre-code both goldens.
+    `set_nr_cpu_ids(4)` state is the F.17 feed. Follow-on pinned
+    (OPEN, F.17): the M-B.27/28 flag-gated `setup_percpu:`/`Kernel
+    command line:` announces must be MIGRATED to functional
+    producers (producers pinned: NR_CPUS=64 config constant,
+    `nr_cpumask_bits` ≡ `nr_cpu_ids` (cpumask.h:79, no
+    CPUMASK_OFFSTACK), nr_node_ids via setup_nr_node_ids
+    (mm_init.c:1710-1715), nr_cpu_ids = this unit) and `percpu:
+    Embedded` re-earned from a real pcpu_embed_first_chunk
+    (setup_percpu.c:117, percpu.c:3116: pages/cpu =
+    PFN_DOWN(static+reserved+dyn), inputs PERCPU_MODULE_RESERVE+
+    PERCPU_DYNAMIC_RESERVE-PERCPU_FIRST_CHUNK_RESERVE dyn_size +
+    PMD_SIZE atom_size + the reference vmlinux .data..percpu layout
+    for static_size) without weakening the anchor-based checker
+    contracts. NODE_DATA stays with its dependency era.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.

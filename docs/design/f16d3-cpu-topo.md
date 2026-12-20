@@ -72,15 +72,21 @@ C chain: `early_identify_cpu` → `cpu_init_topology`
    0x80000026`, leaf 0xB if `cpuid_level >= 0xb`; each via
    `parse_topology_leaf` (:107-132) = subleaf walk `topo_subleaf`
    (:46+) with type→domain mapping + the shift-0-fixup pr_warn(FW_BUG).
-   Payload: LIVE probe of each candidate (leaf present AND subleaf 0
-   level-type ∈ {1=SMT, 2=CORE} i.e. the walk would parse) — any
-   parseable XTOPOLOGY leg ⇒ sentinel `f16d3-xtopo` carrying the leaf/
-   subleaf data (the parser is not written speculatively; if the leg is
-   live on the fixture we implement it line-verified from evidence,
-   recorded as an OPEN obligation in inventory 08 until then). NOT
-   parseable ⇒ C returned false — continue (fixture expectation: qemu64
-   exposes no 0x1F/0x80000026 and no parseable 0xB level types).
-3. `parse_8000_0008` (topology_amd.c:14-46): `extended_cpuid_level <
+   LIVE CORRECTION (first spot boot, sentinel `f16d3-xtopo` detail
+   `0xb`): qemu64 DOES expose a parseable leaf 0xB — THE FIXTURE ARM.
+   Implemented literally: `f16d3_topo_subleaf` (maxtype 3,
+   topo_domain_map_0b_1f, the unknown-type pr_err_once + APIC-ID
+   mismatch pr_warn_once legs) + `f16d3_parse_topology_leaf` (32-subleaf
+   cap, subleaf-0-give-up, the shift-0 "Fixing it up" pr_warn_once leg,
+   set_cpu_cap(X86_FEATURE_XTOPOLOGY) as retained state). 0x1F and
+   0x80000026 stay LIVE PROBE legs (`f16d3_subleaf0_parses`): the same
+   first spot boot PROVED neither is parseable here (the sentinel
+   reported the FIRST accepted leg as 0xb), so their parsers are
+   implemented only if a future fixture makes one parseable — fail
+   loud (`f16d3-xtopo`) with the leaf as evidence until then.
+3. `parse_8000_0008` (topology_amd.c:14-46) — the FALLBACK arm, run
+   only when the ext leg produced nothing (C's `!ext && !parse_8000_0008`
+   short-circuit at :197-206). `extended_cpuid_level <
    0x80000008` ⇒ return false (else after step 4/5 gates nothing sets
    shifts ⇒ C prints with all-zero shifts — sentinel `f16d3-noleaf8`
    if reached); else `cpuid(0x80000008).ECX`: `sft =
@@ -88,11 +94,16 @@ C chain: `early_identify_cpu` → `cpu_init_topology`
    get_count_order(ecx.cpu_nthreads + 1)` (bits 7:0);
    `topology_update_dom(SMT, 0, 1)`; `topology_set_dom(CORE, sft,
    cpu_nthreads + 1)` (propagates sft to MODULE/TILE/DIE/DIEGRP/PKG).
-   THIS is the fixture arm.
+   On THIS fixture both arms compute the identical shifts {SMT:0,
+   CORE:2, rest 2} (host model `derive-cpu-topo.py` proved both legs
+   reproduce the golden 9 lines) — but the reference kernel's shift
+   SOURCE is the 0xB walk, so that is what the payload runs live.
 4. `parse_8000_001e` (topology_amd.c:526-608): gate
    `boot_cpu_has(X86_FEATURE_TOPOEXT)` = CPUID 0x80000001:ECX bit 22
    live; set ⇒ sentinel `f16d3-topoext` (leaf decode + family≥0x17 SMT
-   update + store_node unmodeled). Clear ⇒ C silent false.
+   update + store_node unmodeled). Clear ⇒ C silent false. Checked
+   only once a shift source populated the domains (C's short-circuit,
+   the `have_shifts` gate).
 5. `parse_fam10h_node_id` (topology_amd.c:610-633): gate
    `X86_FEATURE_NODEID_MSR` = CPUID 0x80000001:ECX bit 19 live; set ⇒
    sentinel `f16d3-nodeid` (MSR_FAM10H_NODE_ID store_node unmodeled);
@@ -109,9 +120,17 @@ SMT = identity, topology.c:88-94) run over all 7.
 (apic.c:2087-2095) → `apic_read_boot_cpu_id(false)` (apic.c:1675-1691):
 `boot_cpu_physical_apicid = read_apic_id()` =
 `GET_APIC_ID(rd32(lapic_base + APIC_ID 0x20))` =
-`(val >> 24) & 0xff` — the payload reads this at the live
-latched `F7A_LAPIC_BASE` (same MMIO region the F.7c EOI writes use) —
-then `topology_register_boot_apic` (topology.c:310-317):
+`(val >> 24) & 0xff`. CORRECTION (second spot boot, sentinel
+`irq substrate lapic-base-unlatched`): the base is NOT the F.7a
+`F7A_LAPIC_BASE` latch — that latch belongs to `apic_bsp_setup`, which
+in the golden stream runs far AFTER the CPU-topo block. C reads this
+on the base `early_setup_apic_mappings()` decoded EARLY (`apic_bsp_addr`
+= MADT local APIC address, native_machine_early_init_lapic, BEFORE
+topology_init_possible_cpus). The payload models exactly that: a
+shared `apic_bsp_addr()` decode (MADT header+36, identical
+out-of-model guards) consumed by BOTH this era and F.7a (F.7a still
+latches `F7A_LAPIC_BASE` for the live-dispatch consumers) — then
+`topology_register_boot_apic` (topology.c:310-317):
 `boot_cpu_apic_id = id; topo_register_apic(id, CPU_ACPIID_INVALID,
 true)`. This happens in the EARLY phase (setup.c early_acpi_boot_init
 :1198 lapic-address stage — silent in the F.15b model), i.e. BEFORE

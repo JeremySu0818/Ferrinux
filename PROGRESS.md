@@ -67,6 +67,25 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.16d-3 LANDED (matrix f16d3a **pass=20 fail=0**, 8/8 boots
+  reached-model — flag512 try3 after two sanctioned pit-fail flakes;
+  evidence `docs/evidence/f16d3-cpu-topo/`; design
+  `docs/design/f16d3-cpu-topo.md`): CPU topology FUNCTIONAL at
+  setup.c:1247 — the 9-line golden `CPU topo:` cluster derived LIVE
+  (CPUID **0xB** subleaf walk = the fixture shift source, proven from
+  the `f16d3-xtopo` sentinel's own detail `0xb`; MADT LAPIC
+  registration walk with all `check_for_real_bsp` arms; APICBASE
+  MSR + xAPIC MMIO boot-id read on the C-early `apic_bsp_addr`
+  decode — the `lapic-base-unlatched` sentinel forced modeling that
+  early decode, now SHARED with F.7a; `nr_assigned_cpus=1` reserved
+  CPU#0 semantics; `set_nr_cpu_ids(4)` state feeds F.17). 0x1F /
+  0x80000026 / TOPOEXT / NODEID / x2apic legs = live-probe fail-loud
+  sentinels proven-inactive on this fixture. Next: F.17 percpu era
+  (`setup_percpu:` announce → functional producer fed by this unit's
+  nr_cpu_ids; `percpu: Embedded` re-earning from a real
+  pcpu_embed_first_chunk; producers pinned:
+  nr_cpumask_bits≡nr_cpu_ids cpumask.h:79, nr_node_ids via
+  setup_nr_node_ids).
 - F.16d-2 LANDED (matrix f16d2a **pass=20 fail=0** — 16 original +
   4 after the flag256 pit-flake retry loop reached-model on try 8,
   every flake log preserved and verified sentinel-pure; evidence
