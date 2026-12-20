@@ -106,6 +106,19 @@ print at its upstream position).
   spot boots zero-sentinel, image 4de87cbe…. Next: **genl
   registry + real `taskstats_init`** (recurrence-audit
   queue item 1).
+- GENL + TASKSTATS LANDED (matrix genl **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/genl-taskstats/`):
+  the F.26a taskstats Boolean-flag leg is FUNCTIONAL.
+  `rust/net/core/src/genetlink.rs`: family registry with
+  `genl_validate_ops`, duplicate-name `-EEXIST`, cyclic
+  ids from 19, `nlctrl` pinned to 16, `genl_init`;
+  `kernel-tail::taskstats_family`/`taskstats_init`
+  registers the real TASKSTATS family (id 19 endstate
+  gate) and prints only on success. Verification: fmt
+  clean, clippy clean, workspace 1087/0, 8 spot boots
+  zero-sentinel, image fdc5d9c0…. Next: **firmware-loader
+  search** (recurrence-audit queue item 2 — re-earns the
+  regulatory.db `-2` failure from a real initramfs search).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

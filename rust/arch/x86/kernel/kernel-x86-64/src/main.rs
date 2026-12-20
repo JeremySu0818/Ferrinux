@@ -31065,8 +31065,9 @@ fn f25c_net_families() {
     }
 }
 
-static mut F26A_TASKSTATS: kernel_tail::TaskstatsState =
-    kernel_tail::TaskstatsState { registered: false };
+static mut F26A_GENL: net_core::genetlink::GenlRegistry = net_core::genetlink::GenlRegistry::new();
+static mut F26A_TASKSTATS_FAMILY: net_core::genetlink::GenlFamily =
+    kernel_tail::taskstats_family();
 static mut F26A_CERTS: kernel_tail::CertsState = kernel_tail::CertsState { loaded: false };
 static mut F26A_NETCONSOLE: kernel_tail::NetconsoleState =
     kernel_tail::NetconsoleState { started: false };
@@ -31199,14 +31200,27 @@ fn f26a_tail_initcalls(zp: usize) {
         });
     }
 
-    // 3. taskstats (kernel/taskstats.c:697).
+    // 3. taskstats (kernel/taskstats.c:688) over the live
+    //    genl registry. genl_init (genetlink.c:1926,
+    //    core_initcall) registers the nlctrl controller
+    //    first; taskstats_init then registers the TASKSTATS
+    //    family and prints only on success.
     {
         // SAFETY: sole accessor at this era (BSP only).
-        let st = unsafe { &mut *core::ptr::addr_of_mut!(F26A_TASKSTATS) };
-        if let Some(line) = kernel_tail::taskstats_init(st) {
+        let reg = unsafe { &mut *core::ptr::addr_of_mut!(F26A_GENL) };
+        if net_core::genetlink::genl_init(reg).is_err() {
+            panic_model_tail(b"genl-init", 0);
+        }
+        let fam = unsafe { &mut *core::ptr::addr_of_mut!(F26A_TASKSTATS_FAMILY) };
+        if let Some(line) = kernel_tail::taskstats_init(reg, fam) {
             record(|co| {
                 co.bytes(line.as_bytes());
             });
+        }
+        // Endstate gate: the TASKSTATS family must hold a
+        // real registry id (19, after nlctrl at 16).
+        if fam.id != 19 {
+            panic_model_tail(b"taskstats-id", fam.id as u64);
         }
     }
 

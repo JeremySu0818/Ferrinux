@@ -108,14 +108,60 @@ fn put_dec(buf: &mut [u8; 128], n: &mut usize, v: i64) {
     }
 }
 
-/// `taskstats_init` (kernel/taskstats.c:697): genl family
-/// registration + print.
-pub fn taskstats_init(state: &mut TaskstatsState) -> Option<&'static str> {
-    if state.registered {
+/// The `taskstats` genl family (kernel/taskstats.c:666):
+/// name `TASKSTATS`, version `TASKSTATS_GENL_VERSION` (1),
+/// ops `TASKSTATS_CMD_GET` (1) + `CGROUPSTATS_CMD_GET` (2),
+/// both `GENL_ADMIN_PERM | GENL_CMD_CAP_DO` with
+/// `GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP`,
+/// `resv_start_op = CGROUPSTATS_CMD_GET + 1`, `netnsok`.
+pub const fn taskstats_family() -> net_core::genetlink::GenlFamily {
+    use net_core::genetlink::{
+        GenlFamily, GenlOp, GENL_ADMIN_PERM, GENL_CMD_CAP_DO, GENL_DONT_VALIDATE_DUMP,
+        GENL_DONT_VALIDATE_STRICT,
+    };
+    let mut fam = GenlFamily::empty();
+    let name = b"TASKSTATS";
+    let mut i = 0;
+    while i < name.len() {
+        fam.name[i] = name[i];
+        i += 1;
+    }
+    fam.name_len = name.len();
+    fam.version = TASKSTATS_GENL_VERSION;
+    fam.resv_start_op = 3;
+    fam.netnsok = true;
+    fam.ops[0] = GenlOp::new(
+        1,
+        GENL_ADMIN_PERM | GENL_CMD_CAP_DO,
+        GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP,
+        true,
+        false,
+    );
+    fam.ops[1] = GenlOp::new(
+        2,
+        GENL_ADMIN_PERM | GENL_CMD_CAP_DO,
+        GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP,
+        true,
+        false,
+    );
+    fam.n_ops = 2;
+    fam
+}
+
+/// `taskstats_init` (kernel/taskstats.c:688): register the
+/// family in the live genl registry and print only on
+/// success (`family_registered = 1` is the assigned id).
+pub fn taskstats_init(
+    reg: &mut net_core::genetlink::GenlRegistry,
+    family: &mut net_core::genetlink::GenlFamily,
+) -> Option<&'static str> {
+    if family.id >= 0 {
         return None;
     }
-    state.registered = true;
-    Some("registered taskstats version 1")
+    match reg.genl_register_family(family) {
+        Ok(_) => Some("registered taskstats version 1"),
+        Err(_) => None,
+    }
 }
 
 /// `load_system_certificate_list` (certs/system_keyring.c:284):
@@ -304,10 +350,6 @@ pub fn firmware_load_failed_line(name: &str, err: i32) -> ([u8; 128], usize) {
     (b, n)
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TaskstatsState {
-    pub registered: bool,
-}
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CertsState {
     pub loaded: bool,

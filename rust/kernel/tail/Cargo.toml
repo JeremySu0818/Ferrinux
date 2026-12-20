@@ -9,3 +9,6 @@ publish = false
 path = "src/lib.rs"
 test = false
 bench = false
+
+[dependencies]
+net-core = { path = "../../net/core" }

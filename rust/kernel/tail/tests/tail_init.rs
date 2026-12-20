@@ -50,7 +50,10 @@ fn demotion_single_node() {
 #[test]
 fn check_stack_usage_golden() {
     let (line, n) = check_stack_usage_line("kworker/u16:1", 89, 15128);
-    assert_eq!(&line[..n], b"kworker/u16:1 (89) used greatest stack depth: 15128 bytes left");
+    assert_eq!(
+        &line[..n],
+        b"kworker/u16:1 (89) used greatest stack depth: 15128 bytes left"
+    );
 }
 
 #[test]
@@ -64,12 +67,17 @@ fn firmware_load_failed_golden() {
 }
 #[test]
 fn taskstats_and_certs_and_netconsole_and_cfg80211() {
-    let mut ts = TaskstatsState::default();
+    // taskstats registers the real genl family (id 19 after
+    // nlctrl at 16) and prints only on success.
+    let mut reg = net_core::genetlink::GenlRegistry::new();
+    net_core::genetlink::genl_init(&mut reg).unwrap();
+    let mut fam = taskstats_family();
     assert_eq!(
-        taskstats_init(&mut ts),
+        taskstats_init(&mut reg, &mut fam),
         Some("registered taskstats version 1")
     );
-    assert_eq!(taskstats_init(&mut ts), None);
+    assert_eq!(fam.id, 19);
+    assert_eq!(taskstats_init(&mut reg, &mut fam), None);
     let mut c = CertsState::default();
     assert_eq!(
         certs_init(&mut c),

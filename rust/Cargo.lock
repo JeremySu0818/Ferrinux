@@ -171,6 +171,9 @@ dependencies = [
 [[package]]
 name = "kernel-tail"
 version = "0.0.0"
+dependencies = [
+ "net-core",
+]
 
 [[package]]
 name = "kernel-x86-64"
