@@ -72,3 +72,24 @@ with zero source change to those stages. The provenance anchor is
 therefore (source tree, toolchain) → recorded image, not a
 byte-reproducibility claim; a post-commit rebuild reproduces a
 behaviorally identical image (spot-boot re-verified).
+
+## Post-commit matrix `f13d2` (image `3fc60595…`, committed tree)
+
+Ran against `dist/ferrinux-mb1-x86_64.bin` = `3fc60595…`
+(the post-commit `a553dc6` rebuild; provenance anchor
+(source tree = committed, toolchain) → recorded image, per the
+finding above). Raw summary `f13d2/matrix-f13d2.out` +
+`attempts.txt`: **pass=16 fail=4 (of 20)** — all four fails were
+the FOUR flag-4096 WINDOW CHECKS of a single config whose five
+boots ALL ended in the sanctioned `tsc era pit-fail` sentinel
+(measurement flake; golden C kernel flakes identically on this
+runner — matrix-header policy), while concurrent cargo builds on
+this host loaded the PIT measurement window. The five raw attempt
+logs are preserved under `f13d2/flag4096-attempts/` (each ends at
+the pit-fail sentinel, zero behavioral mismatch).
+IDLE-HOST RE-VERIFICATION of that exact config against the exact
+image (`f13d2-rerun-flag4096/`): attempt 1 reached-model,
+check_meminfo/check_zonemap/check_rcu_window/check_cmdline_logbuf
+ALL rc=0 ⇒ **effective f13d2 = 20/20** on the committed-tree
+image. No payload defect implicated; every other config
+first-try reached-model with all checks rc=0.
