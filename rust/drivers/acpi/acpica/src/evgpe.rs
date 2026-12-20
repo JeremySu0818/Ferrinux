@@ -43,11 +43,13 @@ pub const fn gpe_is_polling_needed(runtime_count: u8, flags: u8) -> bool {
 }
 
 /// `acpi_hw_low_set_gpe` actions (aclocal.h `enum acpi_gpe_action`):
-/// the boot path only reaches DISABLE (method walk) and ENABLE
-/// (initialize-block). CONDITIONAL_ENABLE has no boot caller —
-/// calling with it is out-of-model, loud.
+/// DISABLE (method walk + dispatch), ENABLE (initialize-block) and
+/// CONDITIONAL_ENABLE (the `acpi_ev_finish_gpe` leg — only enables
+/// when the register's `enable_mask` bit is set, else AE_BAD_PARAMETER
+/// and no write, hwgpe.c:265-272).
 pub const GPE_DISABLE: u32 = 1;
 pub const GPE_ENABLE: u32 = 0;
+pub const GPE_CONDITIONAL_ENABLE: u32 = 2;
 
 /* ---- model capacity ----------------------------------------------------
  * The fixed-capacity bound replaces C's ACPI_ALLOCATE: the q35
@@ -361,6 +363,14 @@ pub fn low_set_gpe(
     let new = match action {
         GPE_ENABLE => enable_mask | register_bit,
         GPE_DISABLE => enable_mask & !register_bit,
+        GPE_CONDITIONAL_ENABLE => {
+            // hwgpe.c:265-271: only enable if the enable_mask bit is
+            // set — otherwise AE_BAD_PARAMETER, no write.
+            if register_bit & reg.enable_mask == 0 {
+                return Err(AStatus::BadParameter);
+            }
+            enable_mask | register_bit
+        }
         _ => return Err(AStatus::BadParameter), // "Invalid GPE Action"
     };
     enable_mask = new;
@@ -522,14 +532,14 @@ pub fn initialize_gpe_block(
 /// `initialize_gpe_block` walk, then — when any GPE needs polling —
 /// the post-unlock `acpi_ev_gpe_detect` run.
 ///
-/// `dispatch` is the D-2 seam: every ACTIVE GPE (status ∧ enable
-/// bit set) reaches it; the boot fixture provably has status 0, so
-/// the payload's closure fail-louds until F.13d provides the
-/// method-EXEC machinery.
+/// `exec` is the F.13d method-EXEC seam: every ACTIVE GPE (status ∧
+/// enable bit set) reaches the real dispatch sequence; the boot
+/// fixture provably has status 0, so no method ever runs at boot
+/// (the endstate gate asserts the signal counter stayed 0).
 pub fn update_all_gpes(
     io: &mut dyn AcpiIo,
     st: &mut GpeState,
-    mut dispatch: impl FnMut(&GpeState, usize, usize, u32) -> u32,
+    exec: &mut dyn GpeExec,
 ) -> GpeUpdate {
     let mut res = GpeUpdate {
         skipped_latch: false,
@@ -554,7 +564,7 @@ pub fn update_all_gpes(
     let polling = res.block_outcomes.iter().any(|(_, p)| *p);
     if polling && st.all_gpes_initialized {
         res.detect_polled = true;
-        res.int_status = gpe_detect(io, st, &mut dispatch);
+        res.int_status = gpe_detect(io, st, exec);
     }
     res
 }
@@ -570,6 +580,103 @@ pub struct GpeUpdate {
     pub int_status: u32,
 }
 
+/// The method-EXEC seam for the DISPATCH_METHOD leg of
+/// `acpi_ev_gpe_dispatch` (the F.13d boundary). The payload
+/// implements it over the LIVE namespace: resolve the event's
+/// `method_name` (`_Lxx`/`_Exx`) to the parsed method and run it
+/// through `acpi_parse::exec` (C's `acpi_ns_evaluate` with
+/// `ACPI_IGNORE_RETURN_VALUE`, evgpe.c:589-596). An `Err` models a
+/// failed evaluation — C logs the `ACPI_EXCEPTION` and the
+/// asynch leg STILL proceeds to finish (evgpe.c:598-603).
+pub trait GpeExec {
+    /// Run one GPE method (the deferred-context body is modelled
+    /// INLINE — see `gpe_dispatch`'s D-deviation note).
+    fn execute_gpe_method(
+        &mut self,
+        st: &GpeState,
+        bi: usize,
+        evt: usize,
+    ) -> core::result::Result<(), AStatus>;
+    /// Explicit out-of-model sink for dispatch types the tree has no
+    /// executable target for (HANDLER/RAW/NOTIFY/NONE). Structurally
+    /// unreachable on this family: `initialize_gpe_block` auto-enables
+    /// ONLY `DISPATCH_METHOD` events (evgpe.c:493-497) and no kernel
+    /// GPE handler is ever installed, so the hardware enable bit can
+    /// only be set under a METHOD event. The payload fail-louds here.
+    fn dispatch_type_not_modeled(&mut self, kind: u8, gpe_number: u32);
+}
+
+/// `acpi_ev_finish_gpe` (evgpe.c:655-687): LEVEL → clear the status
+/// bit AFTER servicing, then CONDITIONAL_ENABLE, then
+/// `disable_for_dispatch = FALSE`. Register-write failures propagate
+/// as in C (the sole caller `acpi_ev_asynch_enable_gpe` discards).
+pub fn finish_gpe(io: &mut dyn AcpiIo, st: &mut GpeState, bi: usize, evt: usize) {
+    if (st.blocks[bi].events[evt].flags & ACPI_GPE_XRUPT_TYPE_MASK) == ACPI_GPE_LEVEL_TRIGGERED
+        && hw_clear_gpe(io, &st.blocks[bi], evt).is_err()
+    {
+        return;
+    }
+    let _ = low_set_gpe(io, &st.blocks[bi], evt, GPE_CONDITIONAL_ENABLE);
+    st.blocks[bi].events[evt].disable_for_dispatch = false;
+}
+
+/// `acpi_ev_gpe_dispatch` (evgpe.c:748-849) plus the deferred
+/// `acpi_ev_asynch_execute_gpe_method` (:556-624) and
+/// `acpi_ev_asynch_enable_gpe` (:637-649) legs — D-2 CLOSED (F.13d).
+/// The pinned order: (1) ALWAYS `hw_low_set_gpe(DISABLE)` (also for
+/// a no-target event — "prevent further pointless events"); (2) EDGE
+/// clears the status bit NOW (LEVEL clears after servicing; a clear
+/// failure conditionally re-enables and reports NOT_HANDLED);
+/// (3) `disable_for_dispatch = TRUE`; (4) type switch — METHOD runs
+/// the `_Lxx`/`_Exx` method then FINISHes regardless of evaluation
+/// status; NOTIFY/HANDLER/RAW/NONE reach the model seam.
+///
+/// MODEL DEVIATION (D-11, recorded in the F.13 design note): C
+/// defers the method run via `acpi_os_execute(OSL_GPE_HANDLER)` and
+/// re-defers the enable via `OSL_NOTIFY_HANDLER`; this boot era has
+/// no workqueue and the SCI leg runs to completion before any other
+/// event source (single-threaded, interrupts-off handler context,
+/// the F.11c D-1 precedent), so both defers execute INLINE — the
+/// disable→exec→finish ordering against the registers is preserved
+/// exactly, and the deferred-context ERROR legs (queue failure →
+/// "event disabled") are the honest absence.
+pub fn gpe_dispatch(
+    io: &mut dyn AcpiIo,
+    st: &mut GpeState,
+    bi: usize,
+    evt: usize,
+    exec: &mut dyn GpeExec,
+) -> u32 {
+    // 1. Always disable (evgpe.c:769-777).
+    if low_set_gpe(io, &st.blocks[bi], evt, GPE_DISABLE).is_err() {
+        return crate::ACPI_INTERRUPT_NOT_HANDLED; // "Unable to disable GPE"
+    }
+    // 2. Edge-triggered clears now (evgpe.c:782-793).
+    if (st.blocks[bi].events[evt].flags & ACPI_GPE_XRUPT_TYPE_MASK) == ACPI_GPE_EDGE_TRIGGERED
+        && hw_clear_gpe(io, &st.blocks[bi], evt).is_err()
+    {
+        let _ = low_set_gpe(io, &st.blocks[bi], evt, GPE_CONDITIONAL_ENABLE);
+        return crate::ACPI_INTERRUPT_NOT_HANDLED;
+    }
+    // 3. disable_for_dispatch = TRUE (evgpe.c:795).
+    st.blocks[bi].events[evt].disable_for_dispatch = true;
+    // 4. Type switch (evgpe.c:802-847).
+    match gpe_dispatch_type(st.blocks[bi].events[evt].flags) {
+        ACPI_GPE_DISPATCH_METHOD => {
+            // C: acpi_ns_evaluate(method_node, IGNORE_RETURN_VALUE);
+            // an AE failure is an ACPI_EXCEPTION only — the asynch
+            // leg queues the enable (finish) REGARDLESS (:606-612).
+            let _ = exec.execute_gpe_method(st, bi, evt);
+            finish_gpe(io, st, bi, evt);
+        }
+        other => {
+            let gpe_number = u32::from(st.blocks[bi].events[evt].gpe_number);
+            exec.dispatch_type_not_modeled(other, gpe_number);
+        }
+    }
+    crate::ACPI_INTERRUPT_HANDLED
+}
+
 /// `acpi_ev_gpe_detect` (evgpe.c:347-437) + `acpi_ev_detect_gpe`
 /// (:625-723): per block, skip registers with
 /// `enable_for_run | enable_for_wake == 0`; for every remaining
@@ -577,11 +684,7 @@ pub struct GpeUpdate {
 /// the STATUS byte, and dispatch when `status & enable` holds the
 /// bit (each active GPE bumps `gpe_signal_count` — C's
 /// `acpi_gpe_count++` before the global event handler leg).
-pub fn gpe_detect(
-    io: &mut dyn AcpiIo,
-    st: &mut GpeState,
-    dispatch: &mut dyn FnMut(&GpeState, usize, usize, u32) -> u32,
-) -> u32 {
+pub fn gpe_detect(io: &mut dyn AcpiIo, st: &mut GpeState, exec: &mut dyn GpeExec) -> u32 {
     let mut int_status = crate::ACPI_INTERRUPT_NOT_HANDLED;
     for bi in 0..MAX_BLOCKS {
         if !st.blocks[bi].in_use {
@@ -595,7 +698,7 @@ pub fn gpe_detect(
             }
             for j in 0..ACPI_GPE_REGISTER_WIDTH {
                 let evt = i * ACPI_GPE_REGISTER_WIDTH + j;
-                int_status |= detect_gpe(io, st, bi, evt, dispatch);
+                int_status |= detect_gpe(io, st, bi, evt, exec);
             }
         }
     }
@@ -607,12 +710,9 @@ fn detect_gpe(
     st: &mut GpeState,
     bi: usize,
     evt: usize,
-    dispatch: &mut dyn FnMut(&GpeState, usize, usize, u32) -> u32,
+    exec: &mut dyn GpeExec,
 ) -> u32 {
-    let (reg_idx, gpe_number) = (
-        st.blocks[bi].events[evt].reg_index as usize,
-        st.blocks[bi].events[evt].gpe_number as u32,
-    );
+    let reg_idx = st.blocks[bi].events[evt].reg_index as usize;
     let register_bit = get_gpe_register_bit(&st.blocks[bi], evt);
     let reg = &st.blocks[bi].registers[reg_idx];
     // enable read, then status read (evgpe.c:664-678 order).
@@ -629,5 +729,5 @@ fn detect_gpe(
         return crate::ACPI_INTERRUPT_NOT_HANDLED;
     }
     st.gpe_signal_count += 1; // acpi_gpe_count++ (before dispatch)
-    dispatch(st, bi, evt, gpe_number)
+    gpe_dispatch(io, st, bi, evt, exec)
 }

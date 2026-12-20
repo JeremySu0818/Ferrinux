@@ -9907,15 +9907,13 @@ fn mb36f_acpi_window(zp: usize) {
     // have no boot caller in this tree) and then, because both
     // `_E01`/`_E02` are EDGE, the polling `acpi_ev_gpe_detect`
     // leg reads every enabled register's status (all provably 0 —
-    // the dispatch seam below fail-louds if the live fixture ever
-    // says otherwise, the D-2 boundary). The old namespace-count
-    // synthesis retires with this slice.
+    // the F.13d EXEC seam is real but the endstate gates below
+    // re-earn the no-dispatch boot invariant every boot). The old
+    // namespace-count synthesis retires with this slice.
     {
         use acpi_acpica::{evgpe, hw};
         let st = unsafe { &mut *core::ptr::addr_of_mut!(F13_GPE_STATE) };
-        let res = evgpe::update_all_gpes(&mut F13Ports, st, |_, _, _, gpe| {
-            panic_model_f13_acpi_events(b"gpe-dispatch", u64::from(gpe))
-        });
+        let res = evgpe::update_all_gpes(&mut F13Ports, st, &mut F13GpeExec);
         if res.skipped_latch || res.block_outcomes[1] != (0, false) {
             panic_model_f13_acpi_events(b"update-all-shape", 0);
         }
@@ -18353,13 +18351,124 @@ impl acpi_acpica::osl::SciIrqOps for F13SciOps {
     }
 }
 
+/// The FADT GPE blocks' method scope: `acpi_ev_create_gpe_block`
+/// (evgpeblk.c) resolves a NULL `GpeDevice` to
+/// `acpi_ns_get_node(ACPI_GPE_DEVICE_NAME)` = `\_GPE`, and the
+/// QEMU fixture declares its `_Lxx`/`_Exx` methods in
+/// `Device(\_GPE)` — so an event's `method_name` (the 4-char
+/// nameseg the F.13b match stored) lives at `_GPE.<name>` in the
+/// live namespace.
+fn f13_gpe_method<'n>(
+    ns: &'n aml::Namespace<'static>,
+    name: &[u8; 4],
+) -> Option<&'n aml::NsEntry<'static>> {
+    let mut path = [0u8; 9]; // b"_GPE." + 4-char nameseg
+    path[..5].copy_from_slice(b"_GPE.");
+    path[5..].copy_from_slice(name);
+    ns.find(core::str::from_utf8(&path).ok()?)
+}
+
+/// Region accessor for GPE-method EXEC. NO boot-reachable GPE
+/// method on this firmware touches an OperationRegion: `_E01` is
+/// empty, and `_E02`'s single term is the call to `CSCN` whose body
+/// opens with `Acquire` — the pinned interpreter gap (`gpe-exec-
+/// gap` below) fires LONG before any field leg. Any region access
+/// that nevertheless reaches here is outside the verified GPE
+/// program shape for this family, so it is identified explicitly
+/// (fail loud), never modelled by an untested generic accessor.
+struct F13GpeRegions;
+
+impl exec::RegionOps for F13GpeRegions {
+    fn pci_cfg_read(&mut self, _adrs: &[u32], reg: u64, _bits: u8) -> AcpiResult<u64> {
+        panic_model_f13_acpi_events(b"gpe-exec-region", reg);
+    }
+    fn pci_cfg_write(&mut self, _adrs: &[u32], reg: u64, _bits: u8, _val: u64) -> AcpiResult<()> {
+        panic_model_f13_acpi_events(b"gpe-exec-region", reg);
+    }
+    fn sys_mem_read(&mut self, addr: u64, _bits: u8) -> AcpiResult<u64> {
+        panic_model_f13_acpi_events(b"gpe-exec-region", addr);
+    }
+    fn sys_mem_write(&mut self, addr: u64, _bits: u8, _val: u64) -> AcpiResult<()> {
+        panic_model_f13_acpi_events(b"gpe-exec-region", addr);
+    }
+}
+
+/// F.13d: the payload's DISPATCH_METHOD EXEC — the
+/// `acpi_ns_evaluate(method_node, ACPI_IGNORE_RETURN_VALUE)` leg of
+/// `acpi_ev_gpe_dispatch`'s asynch context, REAL over the live
+/// namespace: resolve the event's `_Lxx`/`_Exx` name under `\_GPE`
+/// and run the parsed body through `exec::eval_method_gpe`. The
+/// boot fixture provably never dispatches (GPE status ∧ enable ==
+/// 0 — the polling endstate gate re-earns this every boot), yet an
+/// SCI that did fire would execute the firmware's actual method
+/// program, not a placeholder. Interpreter COVERAGE gaps fail loud
+/// with a distinct tag: `_E02` calls `\_SB_.CPUS.CSCN`, whose CPU
+/// hotplug scan body (Acquire/While/SystemIO fields/Notify) is the
+/// unimplemented hotplug-device era — C would run it, so a false
+/// `AE_OK` is forbidden (functional-first rule). Out-of-model
+/// dispatch TYPES likewise fail loud: `initialize_gpe_block`
+/// auto-enables only DISPATCH_METHOD events and no kernel GPE
+/// handler exists on this family, so a non-METHOD enabled event is
+/// a state divergence from the pinned capture, not a supported path.
+struct F13GpeExec;
+
+impl acpi_acpica::evgpe::GpeExec for F13GpeExec {
+    fn execute_gpe_method(
+        &mut self,
+        st: &acpi_acpica::evgpe::GpeState,
+        bi: usize,
+        evt: usize,
+    ) -> Result<(), acpi_acpica::AStatus> {
+        let name = st.blocks[bi].events[evt].method_name;
+        // SAFETY: the namespace is parsed once by the B-36 window
+        // and read-only from the F.13b GPE-method match on; every
+        // caller of this seam (the scan-era detect, the SCI
+        // handler) runs after that window completed.
+        let ns: &aml::Namespace<'static> = unsafe { &*core::ptr::addr_of!(MB36F_NS) };
+        let Some(entry) = f13_gpe_method(ns, &name) else {
+            // DISPATCH_METHOD was set BY the namespace match, so a
+            // lost method node is model/namespace divergence.
+            panic_model_f13_acpi_events(b"gpe-exec-nonode", u64::from(u32::from_be_bytes(name)));
+        };
+        if !matches!(entry.kind, aml::Kind::Method) || entry.method().is_none() {
+            panic_model_f13_acpi_events(b"gpe-exec-notmethod", 0);
+        }
+        let mut regs = F13GpeRegions;
+        match exec::eval_method_gpe(entry, ns, &mut regs) {
+            Ok(()) => Ok(()),
+            // The pinned interpreter coverage gap (e.g. CSCN's
+            // `Acquire` = AE_AML_BAD_OPCODE on the first out-of-set
+            // opcode). C's interpreter runs the body; ours must not
+            // pretend it did.
+            Err(acpi_parse::AcpiErr::AmlBadOpcode(op)) => {
+                panic_model_f13_acpi_events(b"gpe-exec-gap", u64::from(op));
+            }
+            // C's ACPI_EXCEPTION posture: the evaluation failed, the
+            // dispatch STILL finishes (finish_gpe runs regardless).
+            Err(acpi_parse::AcpiErr::AmlNotInit | acpi_parse::AcpiErr::AmlBadName) => {
+                Err(acpi_acpica::AStatus::NotExist)
+            }
+            Err(_) => Err(acpi_acpica::AStatus::Support),
+        }
+    }
+
+    fn dispatch_type_not_modeled(&mut self, kind: u8, gpe_number: u32) {
+        panic_model_f13_acpi_events(
+            b"gpe-dispatch-type",
+            (u64::from(kind) << 32) | u64::from(gpe_number),
+        );
+    }
+}
+
 /// `acpi_ev_sci_xrupt_handler` as the payload's `irq_handler_t`
 /// (the D-1 primary-delivery model): the crate's evsci core over
-/// the era statics. The D-2 dispatch seams (fixed-event handler
-/// EXEC, GPE method EXEC) fail loud — the boot fixture provably
-/// has `status ∧ enable == 0` for every fixed event (PM1e
-/// 0x0120 vs the 0x0001 seed) and GPE status bytes 0, so a reach
-/// means the live state diverged from the pinned capture.
+/// the era statics. The GPE method EXEC is REAL since F.13d (the
+/// `F13GpeExec` seam above); only the fixed-event handler EXEC
+/// (button/rtc bodies — the remaining D-2 leg) fail loud: the boot
+/// fixture provably has `status ∧ enable == 0` for every fixed
+/// event (PM1e 0x0120 vs the 0x0001 seed) and GPE status bytes 0,
+/// so a reach means the live state diverged from the pinned
+/// capture.
 fn f13_irq_sci(_irq: u32, _dev_id: usize) -> irq_core::IrqRet {
     use acpi_acpica::evsci;
     // SAFETY: single-CPU dispatch era; these statics' sole writers
@@ -18376,7 +18485,7 @@ fn f13_irq_sci(_irq: u32, _dev_id: usize) -> irq_core::IrqRet {
             &mut *core::ptr::addr_of_mut!(F13_GPE_STATE),
             &mut *core::ptr::addr_of_mut!(F13_SCI_CORE),
             |ev| panic_model_f13_acpi_events(b"sci-fixed-dispatch", u64::from(ev)),
-            |_, _, _, gpe| panic_model_f13_acpi_events(b"sci-gpe-dispatch", u64::from(gpe)),
+            &mut F13GpeExec,
         )
     };
     if handled & acpi_acpica::ACPI_INTERRUPT_HANDLED != 0 {

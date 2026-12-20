@@ -1090,8 +1090,9 @@ initialization; sequencing does not follow golden line order.
     artifact (spot boot f13spot1 pinned the fix). RECORDED
     DEVIATIONS (design §7): D-1 threaded handler as primary
     (F.11c precedent, flags keep SHARED|ONESHOT), D-2 GPE method
-    EXEC dispatch = F.13d (seams fail loud, boot-provably
-    unreachable: status ∧ enable == 0), D-4 PM1b/GPE1 legs compiled
+    EXEC dispatch = F.13d (CLOSED by F.13d below; at F.13a/b the
+    seams fail-loud, boot-provably unreachable: status ∧ enable ==
+    0), D-4 PM1b/GPE1 legs compiled
     never-taken, D-5 FACS s4 words captured without consumers.
     **F.13c — sleep-init (acpi_sleep_init: \\_Sx validity →
     sleep_states + L179 re-earn + the sys-off registry legs) —
@@ -1121,8 +1122,33 @@ initialization; sequencing does not follow golden line order.
     word. RECORDED: the ops/sys-off/tts RUNTIMES (suspend,
     power-off dispatch, \\_TTS eval) = the shutdown/PM eras
     (honest absence — registry+state modelled, no fake success);
-    reduced-hw disjunct never-taken (full-HW FADT gate). STILL
-    OPEN in F.10: GPE dispatch runtime (F.13d), tables
+    reduced-hw disjunct never-taken (full-HW FADT gate).
+    **F.13d — GPE DISPATCH_METHOD EXEC (D-2 GPE leg) — LANDED
+    2026-12-20** (this commit; design note §9, evidence
+    docs/evidence/f13d-gpe-exec/, matrix f13d1): the FULL
+    `acpi_ev_gpe_dispatch` + `acpi_ev_finish_gpe` + `GPE_
+    CONDITIONAL_ENABLE` (evgpe.c:748-849, :655-687;
+    hwgpe.c:265-272) in `acpi-acpica/evgpe` (new `GpeExec` seam
+    threaded through detect/update_all/`sci_xrupt_handler`) + the
+    REAL term-level MethodData CALL arm in `acpi-parse/exec` (a
+    bare NameString term IS a call — psloop.c; rooted/scope-climb
+    `ns_lookup`; `eval_method_gpe` = the
+    ACPI_IGNORE_RETURN_VALUE GPE posture) + payload `F13GpeExec`
+    executing `\_GPE._Exx` bodies over the LIVE namespace. Boot
+    never dispatches (fixture STS 0) — the §5 `gpe-signal`/
+    `gpe-endstate` gates re-earn that every boot; EXEC itself is
+    host-cell verified (gpe_cells 11, f13d_gpe_exec 3). RECORDED:
+    D-11 deferred-run INLINE (no workqueue era); D-8 pinned
+    INTERPRETER GAP — `_E02` calls `\_SB_.CPUS.CSCN`, the
+    CPU-hotplug scan (Acquire/While/SystemIO fields/Notify) is
+    the unimplemented hotplug era: crate returns
+    AmlBadOpcode(0x5b23) (pinned), payload PANICs `gpe-exec-gap`
+    (never a fake AE_OK); D-9 GPE-region access fail-loud
+    (untestable generic accessor refused). STILL
+    OPEN in F.10: fixed-event handler BODIES (`acpi_button_event`/
+    `acpi_rtc_event_interrupt`, the last D-2 leg — the
+    `sci-fixed-dispatch` fail-loud, needs the button/rtc driver
+    eras), tables
     lifecycle, processor, acpi glue (acpi_bus_type/LNXSYSTM:00).
     The input core's serio consumers LANDED with F.11c.
 - **F.14 — rtc class/core + rtc_cmos (mc146818)** (rust/drivers/rtc

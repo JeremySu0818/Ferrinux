@@ -45,6 +45,10 @@ SCI-request chain (L178+L183 re-earned, button PM1e D-6 re-route,
 LIVE PM1/GPE/desc-9 endstate gates); F.13c sleep-init hwxface +
 acpi_sleep_init cell (L179 re-earned from the LIVE sleep_states[],
 three sys-off FIRMWARE registry entries, s4 FACS sig capture);
+F.13d GPE DISPATCH_METHOD EXEC (real evgpe dispatch/finish
+ledgers + CONDITIONAL_ENABLE, interpreter term-level MethodData
+CALL arm, LIVE \_GPE method exec at both seams; D-8 pinned
+CSCN-hotplug gap fail-loud);
 F.14a rtc-core crate + hpet rtc_emul + REAL rtc_cmos probe (the
 L341/L343/L344 trio, nested LIVE rtc0 ioport claim, HPET-T1 RTC
 emulation single delivery on LIVE IRQ8, PM1 RTC fixed-event
@@ -54,6 +58,47 @@ ehash_locks kmalloc, live init-loop marker gates, the four
 registries, conservation+pcp gates).
 
 **Just landed (2026-12-20 snapshot):**
+- F.13d LANDED (matrix f13d1 **20/20**; evidence
+  `docs/evidence/f13d-gpe-exec/`; design
+  `docs/design/f13-acpi-sci-pm1-gpe.md` §9): the GPE
+  DISPATCH_METHOD EXEC (D-2 GPE leg) is FUNCTIONAL — boot-
+  invisible on the golden family (SCI never fires; STS∧EN==0),
+  so verification is host-cell + ledger focused, per design §1.
+  Crate `acpi-acpica/evgpe`: `acpi_ev_gpe_dispatch` (evgpe.c:
+  748-849 pinned order: always hw DISABLE → EDGE W1C NOW →
+  disable_for_dispatch → type switch, METHOD runs the method then
+  finish REGARDLESS of eval status) + `acpi_ev_finish_gpe`
+  (:655-687 LEVEL clear-after → CONDITIONAL_ENABLE → latch) +
+  `GPE_CONDITIONAL_ENABLE` `low_set_gpe` action (hwgpe.c:265-272
+  enable_mask gate ⇒ AE_BAD_PARAMETER no-write); the `GpeExec`
+  seam threaded through `gpe_detect`/`update_all_gpes`/
+  `evsci::sci_xrupt_handler`. Crate `acpi-parse/exec`: REAL
+  term-level bare-NameString arm = MethodData CALL (psloop.c;
+  the callee NameString is followed by serialized TermArgs —
+  QEMU `_E02` is `Call(\_SB_.CPUS.CSCN)`), `ns_lookup`
+  rooted-or-scope-climb, `eval_method_gpe` = the
+  ACPI_IGNORE_RETURN_VALUE GPE posture (missing Return = Ok).
+  Payload: `F13GpeExec` resolves `\_GPE.<name>`
+  (evgpeblk.c NULL-GpeDevice ⇒ `ACPI_GPE_DEVICE_NAME`) over
+  MB36F_NS and EXECUTES the real program at both dispatch sites;
+  `AmlBadOpcode` ⇒ PANIC `gpe-exec-gap` (D-8: `_E02`→CSCN
+  CPU-hotplug scan Acquire 0x5b23/While/SystemIO fields/Notify
+  = the unimplemented hotplug era — pinned host cell, NEVER a
+  fake AE_OK); non-METHOD dispatch ⇒ PANIC `gpe-dispatch-type`
+  (structurally unreachable: only METHOD events auto-enable);
+  GPE region access ⇒ PANIC `gpe-exec-region` (D-9: no
+  boot-reachable GPE method touches a region — untested generic
+  accessors refused). Boot-never-dispatches re-earned every boot
+  by the `gpe-signal`/`gpe-endstate` gates; golden "ACPI:
+  Enabled 2 GPEs in block 00 to 3F" byte-exact. 5 new host cells
+  (acpica 11 gpe_cells incl. FULL LEVEL dispatch ledger + EDGE
+  order + not-modeled leg; f13d_gpe_exec 3); workspace **1015/
+  0**; fixture forensics via new `examples/gpebody.rs`. RECORDED:
+  D-11 deferred-run INLINE (no workqueue era, F.11c D-1
+  precedent); the FIXED-EVENT handler bodies (`acpi_button_event`
+  /`acpi_rtc_event_interrupt`) remain the last D-2 leg — the
+  `sci-fixed-dispatch` fail-loud, needing the button/rtc runtime
+  eras.
 - F.12a LANDED (matrix f12a2 **20/20**; evidence `docs/evidence/
   f12a-inet-init/`; design `docs/design/f12a-inet-init-window.md`):
   the golden L264-L272 inet_init/af_unix_init window is FUNCTIONAL.
@@ -214,8 +259,9 @@ registries, conservation+pcp gates).
   STAYS OPEN: the vt RUNTIME layer (vc_allocate/con_open/
   con_install, console_timer, selection/SAK, runtime
   con_switch/scroll, vt_ioctl, font ops + doresize, dummy_con).
-- Current image sha256 `6d847b4caa3d1e44e64384e12b37081c8bbfac495a4e51433a8df03997ddaef2`
-  (F.12a); record `docs/evidence/f12a-inet-init/` (prior: `42daf8fe…`
+- Current image sha256 `d66d8b1ec85155905f32646723d8a2e392c64d9a31c67645b9c6ab9aa514e4be`
+  (F.13d); record `docs/evidence/f13d-gpe-exec/` (prior:
+  `6d847b4c…` F.12a, `42daf8fe…`
   F.14a, `87ba4b90…` F.13c).
 - F.11c (matrix f11c1 20/20, evidence
   `docs/evidence/f11c-i8042-serio-input-20261219/`) is COMMITTED
@@ -223,25 +269,28 @@ registries, conservation+pcp gates).
   obligation ride with it.
 
 **Next dependency-ready tasks (inventory 08):**
-1. F.13d — GPE/fixed DISPATCH_METHOD EXEC runtime over the
-   fail-loud seams (evsci dispatch → GPE method EXEC via the
-   interpreter; boot-invisible on the golden family — the SCI
-   never fires — so verification is host-cell + differential
-   focused, NOT a log window; design §1/§7 D-2).
+1. Fixed-event handler EXEC bodies (the last D-2 leg):
+   `acpi_button_event` (button.c lapic/event → input
+   `input_event` pair over the F.10b/F.11c input objects) +
+   `acpi_rtc_event_interrupt` (rtc-boot.c → `rtc_update_irq`) —
+   both boot-invisible (PM1e∧STS==0 pinned); sequenced after
+   their driver-runtime consumers, `sci-fixed-dispatch` stays
+   fail-loud until then.
 2. The remaining golden-stream families (derivable from the
-   pinned source + current model): the usbhid/hid + i801/i2c +
-   ipv6/netfilter/AF_KEY family lines, the ahci/ata/e1000e PCI-
-   driver era (GSIA/GSIG lines), the nvram/drm announcements;
-   F.12b block cores (gendisk/elevator; the ahci/ata/scsi/loop
-   lines await their real subsystems — M-B.47-F cancelled
-   pending the same).
+   pinned source + current model): the early-era ACPI table
+   dumps/MADT INT_SRC_OVR/DMI/CPU topo/TSC/MTRR prints, the
+   usbhid/hid + i801/i2c + ipv6/netfilter/AF_KEY family lines,
+   the ahci/ata/e1000e PCI-driver era (GSIA/GSIG lines), the
+   nvram/drm announcements; F.12b block cores (gendisk/elevator;
+   the ahci/ata/scsi/loop lines await their real subsystems —
+   M-B.47-F cancelled pending the same).
 3. vt RUNTIME layer follow-ups (per the F.VT inventory flip above).
 
 **Standing gates / recorded debt:** payload clippy EXACTLY the 8
 baseline sites (main.rs 103, 2302, 3028, 3029, 3810, 3896, 4003,
 4384 — re-verified at the F.12a snapshot); touched crates clippy 0 (lib +
-`--all-targets`) + fmt clean; workspace `cargo test` green (1010
-results at the F.12a snapshot);
+`--all-targets`) + fmt clean; workspace `cargo test` green (1015
+results at the F.13d snapshot);
 payload-touching changes pass the 20-boot matrix via
 `tools/tests/run_matrix.sh` (launch in BACKGROUND without a foreground
 timeout); NEVER rebuild `dist/*.bin` while a matrix runs; documented
@@ -4957,3 +5006,71 @@ LIVE IRQ8 era) — the F.14 track opener.
   `42daf8fe…`; evidence `docs/evidence/f14a-rtc-cmos/`; maps
   `f14a-rtc-cmos` unit (60); inventory 08 F.14a entry + the
   recorded obligations.
+
+### 2026-12-20 — F.13d LANDED: GPE DISPATCH_METHOD EXEC FUNCTIONAL (D-2 GPE leg closed, matrix f13d1)
+
+Closes the F.13d obligation from F.13a/b (design
+`docs/design/f13-acpi-sci-pm1-gpe.md` §9). Boot-invisible on the
+golden family (SCI never fires; fixture GPE STS∧EN==0
+probe-pinned) — verification is host-cell ledgers + the re-earned
+in-payload no-dispatch gates, exactly as design §1 anticipated.
+
+- Forensics first: `examples/gpebody.rs` (new dev tool) hex-dumped
+  the fixture programs — `\_GPE._E01` EMPTY (p_len overshoot ⇒ body
+  len 0); `\_GPE._E02` = `5c 2f 03 _SB_ CPUS CSCN`, which REAL
+  ACPICA parses as a TermList METHOD CALL (psloop.c MethodData:
+  the callee NameString is immediately followed by serialized
+  TermArgs, no Call opcode) to `\_SB_.CPUS.CSCN` (flags=8 ⇒ 0-arg
+  Serialized); CSCN's 419-byte body opens `5b 23` Acquire
+  (`\_SB_.PCI0.PRES.CPLK`) then While/PRES SystemIO fields
+  (CNEW/CEJL/CDAT/CSEM)/Notify = the CPU-hotplug device era,
+  fixture-absent (no hotplug slots, STS unself-triggerable) ⇒ NO
+  differential golden for that leg. Decision: implement the FULL
+  dispatch machinery + interpreter call arm for real; the
+  interpreter coverage gap gets explicit fail-loud on BOTH sides.
+- Crate `acpi-acpica/evgpe`: `gpe_dispatch` (evgpe.c:748-849:
+  always hw DISABLE :769-777 → EDGE W1C NOW :782-793 (clear
+  failure ⇒ conditional re-enable + NOT_HANDLED) →
+  disable_for_dispatch=TRUE :795 → type switch :802-847; METHOD:
+  `exec.execute_gpe_method` then `finish_gpe` REGARDLESS of
+  status — C's ACPI_EXCEPTION posture :598-612); `finish_gpe`
+  (:655-687 LEVEL clear-AFTER → CONDITIONAL_ENABLE → latch);
+  `low_set_gpe` gained the `GPE_CONDITIONAL_ENABLE` action
+  (hwgpe.c:265-272: enable_mask bit ⇒ else AE_BAD_PARAMETER + NO
+  write); new `GpeExec` trait (`execute_gpe_method` +
+  `dispatch_type_not_modeled`) threaded through
+  `detect_gpe`/`gpe_detect`/`update_all_gpes`/
+  `evsci::sci_xrupt_handler`, replacing both fail-loud closures.
+- Crate `acpi-parse/exec`: term-level bare-NameString arm
+  (0x5c/0x5e/0x5f/0x41-0x5a) = call (call_method, serialized
+  args, return discarded) / Field → real region_read / data →
+  resolve+discard / unresolvable → AE_NOT_FOUND; `ns_lookup`
+  (rooted-only vs scope-climb, multi-segment join);
+  `eval_method_gpe` = the evgpe.c:583-596 ACPI_IGNORE_RETURN_VALUE
+  GPE context (missing Return = success, unlike
+  `eval_method_with`).
+- Payload: `F13GpeExec` — `\_GPE.<name>` (evgpeblk.c NULL
+  GpeDevice ⇒ ACPI_GPE_DEVICE_NAME) over MB36F_NS →
+  `eval_method_gpe`; `AmlBadOpcode` ⇒
+  `FERRINUX-PANIC-MODEL: gpe-exec-gap` (D-8, never a fake AE_OK);
+  missing method node/not-a-method ⇒ `gpe-exec-nonode`/
+  `gpe-exec-notmethod`; non-METHOD dispatch type ⇒
+  `gpe-dispatch-type` (structurally unreachable:
+  initialize_gpe_block auto-enables only DISPATCH_METHOD, no
+  kernel GPE handlers); `F13GpeRegions` ⇒ `gpe-exec-region`
+  (D-9). `f13_irq_sci` + the scan-era `update_all_gpes` call the
+  same seam; boot gates `gpe-signal`/`gpe-endstate`/`polling-leg`
+  re-earn status∧enable==0 every boot.
+- Verification: acpica 34/34 (gpe_cells 11: FULL LEVEL dispatch
+  ledger DISABLE→EXEC→clear-after→CONDITIONAL_ENABLE interleaved
+  at the active GPE; EDGE W1C-BEFORE order; not-modeled leg
+  DISABLES and never re-enables, honest (kind,gpe) at the seam);
+  acpi-parse 46/46 incl. `f13d_gpe_exec.rs` 3 (`_E01` Ok, `_E02`
+  ⇒ pinned `AmlBadOpcode(0x5b23)`, CSCN 0-arg pin); workspace
+  **1015/0**; clippy touched crates 0 + payload exactly-8; fmt
+  clean; spot boots 2048/4096 RAN-TO-END zero sentinels, golden
+  "ACPI: Enabled 2 GPEs in block 00 to 3F" byte-exact; matrix
+  f13d1 **20/20** (flag512 one pit-class retry) on image
+  `d66d8b1e…`; evidence `docs/evidence/f13d-gpe-exec/`; maps
+  `f13d-gpe-dispatch-exec` unit (62); inventory 08 F.13d flipped
+  (fixed-event handler BODIES = the last D-2 leg, OPEN).

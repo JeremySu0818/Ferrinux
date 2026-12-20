@@ -289,9 +289,11 @@ synthetic producers retire; its L180-182 legs stay.
 
 - D-1 threaded SCI handler as primary (no kthreads era) —
   recorded, F.11c precedent; flags still carry ONESHOT.
-- D-2 GPE DISPATCH_METHOD runtime EXEC (\_E01/_E02 bodies →
-  Notify routing) = F.13d; the detect legs are real, the
-  dispatch sink fail-louds (unreachable in boot: status==0).
+- D-2 GPE DISPATCH_METHOD runtime EXEC — GPE LEG CLOSED by F.13d
+  (§9: real dispatch + method EXEC over the live namespace; the
+  remaining open leg is the FIXED-EVENT handler bodies
+  `acpi_button_event`/`acpi_rtc_event_interrupt`, still fail-loud
+  at `sci-fixed-dispatch`).
 - D-3 `acpi_ns_initialize_devices` phase walk stays where the
   F.9/F.10 eras consumed it (not re-run here).
 - D-4 PM1b legs compiled-but-never-taken (addr 0, fixture);
@@ -309,3 +311,92 @@ synthetic producers retire; its L180-182 legs stay.
 - F.13c: sleep init (L179 re-earn, sys-off registry).
 Each: host cells + clippy/fmt + spot boot; payload-touching →
 matrix (own label) before commit.
+
+## 9. F.13d — GPE DISPATCH_METHOD EXEC (D-2 GPE leg closed)
+
+Derived from the fixture forensics (`tests/fixtures/acpi/
+dsdt-2048.aml`): `\_GPE._E01` is an EMPTY program; `\_GPE._E02`'s
+body is the 15-byte term `5c 2f 03 _SB_ CPUS CSCN` — in real
+ACPICA a bare NameString at TermList level is a MethodData CALL
+(psloop.c: the callee NameString is followed immediately by its
+serialized TermArgs, there is no Call opcode), so `_E02`
+EVALUATES `\_SB_.CPUS.CSCN` (0-arg, Serialized). QEMU's
+`build_ged_aml` wires this to the CPU-hotplug scan; the fixture
+has no hotplug slots and the GPE STS bits are not self-
+triggerable, so no differential golden exists for this leg and
+boot provably never dispatches (status ∧ enable == 0).
+
+Implementation (all three layers):
+- `acpi-acpica/evgpe`: `acpi_ev_gpe_dispatch` (evgpe.c:748-849)
+  pinned order — (1) always hw DISABLE, (2) EDGE W1C NOW (LEVEL
+  clears in finish), (3) `disable_for_dispatch = TRUE`, (4) type
+  switch: METHOD runs the method then `acpi_ev_finish_gpe`
+  REGARDLESS of evaluation status (C's ACPI_EXCEPTION posture,
+  evgpe.c:598-612); NOTIFY/HANDLER/RAW/NONE reach the explicit
+  out-of-model seam (structurally unreachable:
+  `initialize_gpe_block` auto-enables only DISPATCH_METHOD and no
+  kernel GPE handler exists on this family). `acpi_ev_finish_gpe`
+  (:655-687): LEVEL clear-after → `GPE_CONDITIONAL_ENABLE`
+  (hwgpe.c:265-272 `enable_mask` gate, AE_BAD_PARAMETER + no
+  write when the mask bit is clear — new `low_set_gpe` action) →
+  latch release. `acpi_ev_detect_gpe`'s active leg routes to the
+  full dispatch (`gpe_detect`/`update_all_gpes`/
+  `evsci::sci_xrupt_handler` now take `&mut dyn GpeExec`).
+- `acpi-parse/exec`: term-level bare-NameString arm (0x5c/0x5e/
+  0x5f/0x41-0x5a) = call (args parsed serialized, return
+  discarded) / Field → real region read / data object →
+  resolve+discard / unresolvable → AE_NOT_FOUND; `ns_lookup`
+  rooted-or-scope-climb multi-segment resolution;
+  `eval_method_gpe` = the evgpe.c:583-596
+  `ACPI_IGNORE_RETURN_VALUE` GPE context (unlike
+  `eval_method_with`, a missing `Return` is success).
+- payload (`main.rs`): `F13GpeExec` implements the seam over the
+  LIVE namespace — `\_GPE.<name>` (evgpeblk.c resolves a NULL
+  GpeDevice to `ACPI_GPE_DEVICE_NAME`) → `eval_method_gpe`;
+  boot-never-dispatches is re-earned by the §5 polling endstate
+  gates (`gpe-signal`, `gpe-endstate`) every boot.
+
+### Deviations recorded at F.13d
+- D-11 deferred-execution INLINE (numbered to match the code
+  comment in evgpe.rs; D-7..D-10 unassigned in this lineage): C
+  queues the method run via
+  `acpi_os_execute(OSL_GPE_HANDLER)` and the re-enable via
+  `OSL_NOTIFY_HANDLER`; this boot era has no workqueue and the
+  SCI/polling legs run to completion single-threaded (F.11c D-1
+  precedent), so both execute INLINE — the disable→exec→finish
+  ordering against the registers is preserved exactly; the
+  deferred-context error legs (queue failure → "event disabled")
+  are the honest absence.
+- D-8 pinned INTERPRETER COVERAGE GAP: `CSCN`'s body
+  (Acquire 0x5b23 / While / PRES SystemIO fields / Notify) is the
+  CPU-hotplug device era, NOT implemented. Both layers make the
+  boundary LOUD, never a fake AE_OK: the crate returns
+  `AmlBadOpcode(0x5b23)` (host cell
+  `e02_cpu_scan_call_hits_the_pinned_gap` pins the exact opcode),
+  the payload turns any `AmlBadOpcode` from GPE exec into
+  `FERRINUX-PANIC-MODEL: gpe-exec-gap`. Boot-unreachable (the
+  matrix re-proves it); the leg lands with the hotplug era.
+- D-9 GPE-context region access fail-loud (`gpe-exec-region`):
+  no boot-reachable GPE method on this firmware touches an
+  OperationRegion (`_E01` empty; `_E02` hits D-8 at its first
+  term), so a speculative generic accessor would be untested
+  kernel logic — explicit detection instead.
+- Fixed-event handler BODIES (`acpi_button_event`,
+  `acpi_rtc_event_interrupt`) remain the open D-2 leg
+  (`sci-fixed-dispatch` fail-loud): they need the button/rtc
+  driver eras (input subsystem routing, `rtc_update_irq`),
+  sequenced as a separate unit.
+
+### Verification
+- `acpi-acpica`: 34 cells (gpe_cells 11: +
+  `gpe_dispatch_edge_sequence`, `gpe_dispatch_not_modeled_leg`;
+  `gpe_detect_active_legs` rewritten to the FULL LEVEL dispatch
+  ledger — DISABLE RMW, EXEC, clear-after, CONDITIONAL_ENABLE).
+- `acpi-parse`: `tests/f13d_gpe_exec.rs` (3): `_E01` Ok under
+  the GPE posture; `_E02` → pinned `AmlBadOpcode(0x5b23)`;
+  CSCN 0-arg/Serialized signature pin.
+- Payload: workspace 1015 host cells, clippy exactly the 8
+  baseline sites, boot gates `gpe-signal`/`gpe-endstate` intact,
+  golden L120 ("ACPI: Enabled 2 GPEs in block 00 to 3F")
+  byte-exact; spot boots 2048/4096 RAN-TO-END; matrix `f13d1`
+  (image sha256 d66d8b1ec85155905f32646723d8a2e392c64d9a31c67645b9c6ab9aa514e4be).

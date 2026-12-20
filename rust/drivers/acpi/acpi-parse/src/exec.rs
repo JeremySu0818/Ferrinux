@@ -481,6 +481,55 @@ fn ns_find<'n, 'a>(
     }
 }
 
+/// Resolve a parsed NameString (the `aml::namestring` raw form)
+/// against the namespace from the executing method's scope: rooted
+/// paths resolve from the namespace root ONLY; relative paths try
+/// the method scope, then each parent up to the root (acpi_ns_lookup's
+/// walk). `^`-parent prefixes and >4-segment paths are out of this
+/// fixture family's set.
+fn ns_lookup<'n, 'a>(
+    raw: &[u8],
+    ev: &Ev<'_, '_, '_>,
+    env: Env<'n, 'a>,
+) -> AcpiResult<Option<&'n NsEntry<'a>>> {
+    let ns = match env.ns {
+        Some(n) => n,
+        None => return Err(AcpiErr::AmlBadName), // ns-free eval has no term-level refs
+    };
+    let (segs, nseg, rooted, parents) = aml::name_segments(raw);
+    if parents != 0 || nseg == 0 || nseg > 4 {
+        return Err(AcpiErr::AmlBadName);
+    }
+    let mut len = if rooted { 0 } else { ev.sc_len };
+    loop {
+        let mut joined = [0u8; PATH_CAPACITY + 24];
+        joined[..len].copy_from_slice(&ev.scope[..len]);
+        let mut n = len;
+        for s in &segs[..nseg] {
+            if n + 5 > joined.len() {
+                return Err(AcpiErr::AmlBadName);
+            }
+            if n > 0 {
+                joined[n] = b'.';
+                n += 1;
+            }
+            joined[n..n + 4].copy_from_slice(s);
+            n += 4;
+        }
+        let path = core::str::from_utf8(&joined[..n]).map_err(|_| AcpiErr::AmlBadName)?;
+        if let Some(e) = ns.find(path) {
+            return Ok(Some(e));
+        }
+        if rooted || len == 0 {
+            return Ok(None);
+        }
+        len = ev.scope[..len]
+            .iter()
+            .rposition(|c| *c == b'.')
+            .unwrap_or_default();
+    }
+}
+
 /// Resolve a namespace Field entry to
 /// (region space, `_ADR` chain, chain len, absolute address, bit
 /// width) through the region's namestring and the field-block scope.
@@ -1050,6 +1099,30 @@ fn term<'a>(
             termarg(b, i, ev, env, &mut *regs, depth + 1)?;
             Ok(None)
         }
+        // A bare NameString term in a TermList: REAL ACPICA parses this
+        // as a METHOD CALL (MethodData, psloop.c — the callee NameString
+        // is immediately followed by its serialized TermArgs, no
+        // opcode); QEMU's GED CPU-hotplug method is exactly
+        // `\_GPE._E02 { \._SB_.CPUS.CSCN }`. A target resolving to a
+        // Field performs the real region read (a FieldUnit LOAD reads —
+        // the value then unused); Int/Buf/data objects resolve and
+        // discard; an unresolvable name is AE_NOT_FOUND (psloop resolves
+        // the call target before dispatch).
+        op if op == 0x5c || op == 0x5e || op == 0x5f || (0x41..=0x5a).contains(&op) => {
+            let raw = aml::namestring(b, i)?;
+            match ns_lookup(raw, ev, env)? {
+                None => Err(AcpiErr::AmlNotInit),
+                Some(e) if matches!(e.kind, Kind::Method) => {
+                    call_method(ev, env, &mut *regs, e, b, i, depth)?;
+                    Ok(None) // term-level call: the return object is discarded
+                }
+                Some(e) if e.kind == Kind::Field => {
+                    region_read(env, &mut *regs, e)?;
+                    Ok(None)
+                }
+                Some(_) => Ok(None), // resolved data reference: discarded
+            }
+        }
         // Terms that are pure data objects (a lone Return-less op)
         // never appear; everything else is explicit out-of-model.
         _ => Err(AcpiErr::AmlBadOpcode(op)),
@@ -1138,6 +1211,43 @@ pub fn eval_method_with<'a>(
             Ok(OutVal::Int(le_extract(b, off, width)?))
         }
     }
+}
+
+/// The GPE-dispatch evaluation posture (evgpe.c:583-596:
+/// `info->prefix_node = dispatch.method_node; info->flags =
+/// ACPI_IGNORE_RETURN_VALUE; acpi_ns_evaluate(info)`): run the
+/// `_Lxx`/`_Exx` object and DISCARD the return object — success is
+/// independent of whether the program executes a `Return`. AML-level
+/// failures propagate for the caller's ACPI_EXCEPTION posture. GPE
+/// methods carry no arguments (the pinned association never
+/// dispatches args).
+pub fn eval_method_gpe<'a>(
+    m: &NsEntry<'a>,
+    ns: &Namespace<'a>,
+    regs: &mut dyn RegionOps,
+) -> AcpiResult<()> {
+    let (_flags, body) = m.method().ok_or(AcpiErr::AmlBadOpcode(0x14))?;
+    let path = m.path_str();
+    let cscope = match path.rfind('.') {
+        Some(p) => &path[..p],
+        None => "",
+    };
+    if cscope.len() > PATH_CAPACITY {
+        return Err(AcpiErr::AmlBadName);
+    }
+    let mut scope = [0u8; PATH_CAPACITY];
+    scope[..cscope.len()].copy_from_slice(cscope.as_bytes());
+    let env = Env { ns: Some(ns) };
+    let mut noargs: [ArgVal<'_>; 0] = [];
+    let mut ev = Ev {
+        fr: Frame::new(),
+        args: &mut noargs,
+        scope,
+        sc_len: cscope.len(),
+    };
+    let mut i = 0usize;
+    walk(body, &mut i, body.len(), &mut ev, env, regs, 0)?;
+    Ok(())
 }
 
 /// Evaluate a parsed Method object with Integer/Buffer arguments

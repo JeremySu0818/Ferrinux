@@ -11,8 +11,11 @@
 //! supplies the real port operations and the live IRQ layer.
 //!
 //! Explicit OUT-OF-MODEL seams (fail-loud, never silent):
-//! - GPE DISPATCH_METHOD runtime EXEC (`_E01`/`_E02` method bodies)
-//!   — the detect legs are real, the dispatch sink fail-louds (F.13d).
+//! - GPE dispatch types WITHOUT a model target (HANDLER/RAW/NOTIFY/
+//!   NONE) — DISPATCH_METHOD EXEC is REAL (F.13d: the payload runs
+//!   the `_Lxx`/`_Exx` bodies through `acpi-parse::exec` over the
+//!   live namespace; structurally unreachable on this family: only
+//!   METHOD events are auto-enabled).
 //! - PM1b / GPE1 hardware (fixture-absent: legs compile, never taken).
 //! - `acpi_hw_reduce`/mode LEGACY transitions (boot goes TO ACPI only).
 

@@ -37,9 +37,11 @@ pub fn sci_dispatch(core: &SciCore, mut invoke: impl FnMut(usize) -> u32) -> u32
 
 /// `acpi_ev_sci_xrupt_handler` (evsci.c:76-105): fixed-event
 /// detect, GPE detect, host SCI dispatch, `acpi_sci_count++`. The
-/// fixed/GPE dispatch sinks are the D-2 seams (payload fail-loud
-/// until their runtime machinery lands — boot never reaches them
-/// because status ∧ enable is provably 0).
+/// GPE leg runs the REAL F.13d dispatch (`evgpe::GpeExec`); the
+/// fixed-event handler sink stays a D-2 seam (the handler bodies —
+/// `acpi_rtc_event_interrupt`/`acpi_button_event` — are the
+/// button/RTC-runtime era). Both legs are boot-provably unreachable
+/// because status ∧ enable is provably 0.
 #[allow(clippy::too_many_arguments)] // the pinned handler context (evevent+evgpe+osl state) as ONE call
 pub fn sci_xrupt_handler(
     io: &mut dyn AcpiIo,
@@ -49,14 +51,14 @@ pub fn sci_xrupt_handler(
     gpe_state: &mut GpeState,
     core: &mut SciCore,
     mut fixed_dispatch: impl FnMut(u32) -> u32,
-    mut gpe_dispatch: impl FnMut(&GpeState, usize, usize, u32) -> u32,
+    gpe_exec: &mut dyn evgpe::GpeExec,
 ) -> u32 {
     let mut interrupt_handled = crate::ACPI_INTERRUPT_NOT_HANDLED;
     interrupt_handled |=
         evevent::fixed_event_detect(io, pm1, fixed_table, fixed_counters, |ev, _info| {
             fixed_dispatch(ev)
         });
-    interrupt_handled |= evgpe::gpe_detect(io, gpe_state, &mut gpe_dispatch);
+    interrupt_handled |= evgpe::gpe_detect(io, gpe_state, gpe_exec);
     interrupt_handled |= sci_dispatch(core, |_| crate::ACPI_INTERRUPT_NOT_HANDLED);
     core.sci_count += 1;
     interrupt_handled
