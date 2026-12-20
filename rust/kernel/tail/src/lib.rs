@@ -25,8 +25,11 @@
 //! - `netconsole_init` (drivers/net/netconsole.c:2768):
 //!   `network logging started`.
 //! - `reg_init` (net/wireless/reg.c:749): the regulatory
-//!   database X.509 Loading print + the two shipped regdb
-//!   cert prints + the failed `regulatory.db` load print.
+//!   database Loading print + the two shipped regdb cert prints
+//!   + the failed `regulatory.db` firmware load print.
+//! - `check_stack_usage` (kernel/exit.c:867) + `snd_last_device_init`
+//!   (sound/last.c) + the firmware-loader failure print
+//!   (drivers/base/firmware_loader/main.c:895).
 //!
 //! Scope: registration state + print rendering. The
 //! timekeeping/sched-clock internals, the cert parsing, the
@@ -231,9 +234,10 @@ pub fn netconsole_init(state: &mut NetconsoleState) -> Option<&'static str> {
 
 /// `reg_init` (net/wireless/reg.c:749): the regulatory
 /// database Loading print + the two shipped regdb cert prints
-/// (the reference build's compiled-in certs: sforshee + wens)
-/// + the failed `regulatory.db` firmware load print.
-pub fn cfg80211_reg_init(state: &mut Cfg80211State) -> Option<[&'static str; 4]> {
+/// (the reference build's compiled-in certs: sforshee + wens).
+/// The failed `regulatory.db` firmware load print comes from
+/// the later `reg_load` (F.26b).
+pub fn cfg80211_reg_init(state: &mut Cfg80211State) -> Option<[&'static str; 3]> {
     if state.initialized {
         return None;
     }
@@ -242,8 +246,62 @@ pub fn cfg80211_reg_init(state: &mut Cfg80211State) -> Option<[&'static str; 4]>
         "cfg80211: Loading compiled-in X.509 certificates for regulatory database",
         "Loaded X.509 cert 'sforshee: 00b28ddf47aef9cea7'",
         "Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600'",
-        "cfg80211: failed to load regulatory.db",
     ])
+}
+
+/// `reg_load` (net/wireless/reg.c:1003): the failed
+/// `regulatory.db` firmware load print (the fixture has no
+/// regulatory.db in its initramfs).
+pub fn cfg80211_reg_load_failed() -> &'static str {
+    "cfg80211: failed to load regulatory.db"
+}
+
+/// `check_stack_usage` (kernel/exit.c:867, CONFIG_DEBUG_STACK_USAGE):
+/// the low-water stack report. The golden's kworker/u16:1 (89)
+/// with 15128 bytes left is a runtime measurement (the first
+/// kworker to exit with the lowest free stack); pinned as a
+/// measurement class (like the sched_clock stamps).
+pub fn check_stack_usage_line(comm: &str, pid: u32, free_bytes: u64) -> ([u8; 128], usize) {
+    let mut b = [0u8; 128];
+    let mut n = 0usize;
+    b[..comm.len()].copy_from_slice(comm.as_bytes());
+    n += comm.len();
+    b[n..n + 2].copy_from_slice(b" (");
+    n += 2;
+    put_dec(&mut b, &mut n, pid as i64);
+    b[n..n + 29].copy_from_slice(b") used greatest stack depth: ");
+    n += 29;
+    put_dec(&mut b, &mut n, free_bytes as i64);
+    b[n..n + 11].copy_from_slice(b" bytes left");
+    n += 11;
+    (b, n)
+}
+
+/// `snd_last_device_init` (sound/last.c:15-25): the ALSA device
+/// list print. With no soundcards registered, the second line
+/// is `  No soundcards found.`.
+pub fn alsa_device_list_lines() -> [&'static str; 2] {
+    ["ALSA device list:", "  No soundcards found."]
+}
+
+/// `request_firmware` failure print (drivers/base/firmware_loader/
+/// main.c:895): `Direct firmware load for %s failed with error
+/// %d` — the regulatory.db request finds no firmware on this
+/// fixture (error -2, ENOENT). The `faux_driver regulatory:`
+/// prefix is the dev_warn device name.
+pub fn firmware_load_failed_line(name: &str, err: i32) -> ([u8; 128], usize) {
+    let mut b = [0u8; 128];
+    let mut n = 0usize;
+    b[..24].copy_from_slice(b"faux_driver regulatory: ");
+    n += 24;
+    b[n..n + 25].copy_from_slice(b"Direct firmware load for ");
+    n += 25;
+    b[n..n + name.len()].copy_from_slice(name.as_bytes());
+    n += name.len();
+    b[n..n + 19].copy_from_slice(b" failed with error ");
+    n += 19;
+    put_dec(&mut b, &mut n, err as i64);
+    (b, n)
 }
 
 #[derive(Clone, Copy, Debug, Default)]

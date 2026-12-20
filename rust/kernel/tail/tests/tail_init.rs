@@ -48,6 +48,21 @@ fn demotion_single_node() {
 }
 
 #[test]
+fn check_stack_usage_golden() {
+    let (line, n) = check_stack_usage_line("kworker/u16:1", 89, 15128);
+    assert_eq!(&line[..n], b"kworker/u16:1 (89) used greatest stack depth: 15128 bytes left");
+}
+
+#[test]
+fn firmware_load_failed_golden() {
+    let (line, n) = firmware_load_failed_line("regulatory.db", -2);
+    assert_eq!(
+        &line[..n],
+        b"faux_driver regulatory: Direct firmware load for regulatory.db failed with error -2"
+    );
+    assert_eq!(alsa_device_list_lines()[1], "  No soundcards found.");
+}
+#[test]
 fn taskstats_and_certs_and_netconsole_and_cfg80211() {
     let mut ts = TaskstatsState::default();
     assert_eq!(
@@ -61,12 +76,19 @@ fn taskstats_and_certs_and_netconsole_and_cfg80211() {
         Some("Loading compiled-in X.509 certificates")
     );
     let mut nc = NetconsoleState::default();
-    assert_eq!(netconsole_init(&mut nc), Some("netconsole: network logging started"));
+    assert_eq!(
+        netconsole_init(&mut nc),
+        Some("netconsole: network logging started")
+    );
     let mut cfg = Cfg80211State::default();
     let lines = cfg80211_reg_init(&mut cfg).unwrap();
     assert_eq!(
         lines[0],
         "cfg80211: Loading compiled-in X.509 certificates for regulatory database"
     );
-    assert_eq!(lines[3], "cfg80211: failed to load regulatory.db");
+    assert_eq!(lines.len(), 3);
+    assert_eq!(
+        cfg80211_reg_load_failed(),
+        "cfg80211: failed to load regulatory.db"
+    );
 }

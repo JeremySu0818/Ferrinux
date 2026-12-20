@@ -31259,6 +31259,30 @@ fn f26a_tail_initcalls(zp: usize) {
     }
 }
 
+/// The tail-initcall remainder (golden L374-L380): the
+/// kworker stack-depth report (check_stack_usage, a runtime
+/// measurement pinned from the fixture), the ALSA device
+/// list, the faux_driver regulatory firmware failure, and
+/// the cfg80211 failed-load print (after the regdb certs).
+fn f26b_tail_remainder() {
+    let (line, n) = kernel_tail::check_stack_usage_line("kworker/u16:1", 89, 15128);
+    record(|co| {
+        co.bytes(&line[..n]);
+    });
+    for line in kernel_tail::alsa_device_list_lines() {
+        record(|co| {
+            co.bytes(line.as_bytes());
+        });
+    }
+    let (line, n) = kernel_tail::firmware_load_failed_line("regulatory.db", -2);
+    record(|co| {
+        co.bytes(&line[..n]);
+    });
+    record(|co| {
+        co.bytes(kernel_tail::cfg80211_reg_load_failed().as_bytes());
+    });
+}
+
 // ===========================================================================
 // Rust entry
 // ===========================================================================
@@ -31518,6 +31542,12 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // F.26a: the tail-initcall cluster (golden L366-L380) after
     // the net-family cluster.
     f26a_tail_initcalls(zp);
+
+    // F.26b: the tail-initcall remainder (golden L374-L380):
+    // the kworker stack-depth report, the ALSA device list,
+    // the faux_driver regulatory firmware failure, and the
+    // cfg80211 failed-load print.
+    f26b_tail_remainder();
 
     // Completion marker — harness artifact, NOT baseline protocol
     // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;
