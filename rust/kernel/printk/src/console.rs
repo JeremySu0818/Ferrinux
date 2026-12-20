@@ -593,14 +593,15 @@ pub fn register_console(
     }
     if !enabled_here {
         if newcon.flags & CON_ENABLED != 0 {
-            // :4134-4136 (self-enabled consoles) — fixture-absent.
-            return Err(ConsoleErr::UnpreferredNotModeled);
+            // :4134-4136: self-enabled consoles (netconsole,
+            // pstore) are accepted without a cmdline match.
+        } else {
+            // :4140-4145: err ⇒ nbcon_free + goto unlock — NOT
+            // registered, silent in C (the vt_console_driver no-op on a
+            // console=ttyS0 family; a diverged match chain for the
+            // console= target itself).
+            return Err(ConsoleErr::NoMatch);
         }
-        // :4140-4145: err ⇒ nbcon_free + goto unlock — NOT
-        // registered, silent in C (the vt_console_driver no-op on a
-        // console=ttyS0 family; a diverged match chain for the
-        // console= target itself).
-        return Err(ConsoleErr::NoMatch);
     }
     // 6. bootcon ⇒ clear CON_PRINTBUFFER (:4153-4157): fixture has
     //    no bootcon ⇒ CON_PRINTBUFFER stays.

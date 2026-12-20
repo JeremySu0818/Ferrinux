@@ -116,6 +116,10 @@ name = "drivers-net-marvell"
 version = "0.0.0"
 
 [[package]]
+name = "drivers-netconsole"
+version = "0.0.0"
+
+[[package]]
 name = "drivers-tty"
 version = "0.0.0"
 dependencies = [
@@ -208,6 +212,7 @@ dependencies = [
  "drivers-md",
  "drivers-net-intel",
  "drivers-net-marvell",
+ "drivers-netconsole",
  "drivers-tty",
  "drivers-usb",
  "e820",

@@ -78,11 +78,6 @@ fn taskstats_and_certs_and_netconsole_and_cfg80211() {
     );
     assert_eq!(fam.id, 19);
     assert_eq!(taskstats_init(&mut reg, &mut fam), None);
-    let mut nc = NetconsoleState::default();
-    assert_eq!(
-        netconsole_init(&mut nc),
-        Some("netconsole: network logging started")
-    );
     assert_eq!(
         cfg80211_reg_load_failed(),
         "cfg80211: failed to load regulatory.db"

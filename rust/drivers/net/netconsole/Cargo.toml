@@ -1,0 +1,11 @@
+[package]
+name = "drivers-netconsole"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux netconsole subset (counterpart of drivers/net/netconsole.c, pinned v7.3.9; recurrence-audit queue item 4)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

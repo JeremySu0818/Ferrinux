@@ -37,11 +37,7 @@ fn full_ring<'a>(
     PrintkRingbuffer::new(data, descs, infos, STATIC_DESC_BITS, PRB_AVGBITS)
 }
 
-fn static_ring() -> (
-    Vec<u8>,
-    Vec<PrbDesc>,
-    Vec<PrintkInfo>,
-) {
+fn static_ring() -> (Vec<u8>, Vec<PrbDesc>, Vec<PrintkInfo>) {
     (
         vec![0u8; STATIC_DATA],
         vec![PrbDesc::default(); 1 << STATIC_DESC_BITS],
@@ -50,14 +46,7 @@ fn static_ring() -> (
 }
 
 fn store(rb: &mut PrintkRingbuffer<'_>, msg: &str) -> Option<u64> {
-    vprintk_store(
-        rb,
-        0,
-        KERN_INFO,
-        0,
-        0,
-        msg.as_bytes(),
-    )
+    vprintk_store(rb, 0, KERN_INFO, 0, 0, msg.as_bytes())
 }
 
 /// Layout pins: prb_desc = 24, printk_info = 88 (the packed
@@ -123,8 +112,7 @@ fn usage_stats_match_golden() {
 fn store_read_transcript_and_order() {
     let (mut d, mut ds, mut is) = static_ring();
     let mut rb = full_ring(&mut d, &mut ds, &mut is);
-    let msgs: Vec<String> =
-        (0..16).map(|i| format!("record number {}\n", i)).collect();
+    let msgs: Vec<String> = (0..16).map(|i| format!("record number {}\n", i)).collect();
     let mut seqs = vec![];
     for m in &msgs {
         let s = store(&mut rb, m).expect("store");
@@ -166,8 +154,7 @@ fn ring_wrap_drops_oldest_and_reads_catch_up() {
 
     let n = 6;
     for i in 0..n {
-        let s = store(&mut rb, &format!("{}\n", (b'a' + i as u8) as char))
-            .expect("small stores");
+        let s = store(&mut rb, &format!("{}\n", (b'a' + i as u8) as char)).expect("small stores");
         assert_eq!(s, i as u64);
     }
     // Flush once at the end: the console transcript is the suffix of
@@ -263,8 +250,7 @@ fn console_suppress_filter() {
     assert_eq!(cfg.console_loglevel, 7);
 
     for (lvl, name) in [(4u8, "warn"), (6u8, "info"), (7u8, "debug")] {
-        vprintk_store(&mut rb, 0, lvl, 0, 0, format!("{name}\n").as_bytes())
-            .unwrap();
+        vprintk_store(&mut rb, 0, lvl, 0, 0, format!("{name}\n").as_bytes()).unwrap();
     }
     let mut con = Console::new(Sink(Vec::new()));
     console_flush(&mut rb, &mut con, &cfg);
@@ -313,20 +299,14 @@ fn formatter_byte_exact() {
         dev_device: [0; 48],
     };
     let mut out = OutBuf::new();
-    assert_eq!(
-        record_print_text(&info, b"hello", &cfg, &mut out),
-        21
-    );
+    assert_eq!(record_print_text(&info, b"hello", &cfg, &mut out), 21);
     assert_eq!(out.as_slice(), b"[    0.000000] hello\n");
 
     // Multi-line body (embedded newline — one record): prefix per
     // line.
     let mut out = OutBuf::new();
     assert_eq!(record_print_text(&info, b"aa\nbb", &cfg, &mut out), 36);
-    assert_eq!(
-        out.as_slice(),
-        b"[    0.000000] aa\n[    0.000000] bb\n"
-    );
+    assert_eq!(out.as_slice(), b"[    0.000000] aa\n[    0.000000] bb\n");
 
     // Empty body → the empty-line leg: prefix + newline.
     let mut out = OutBuf::new();
@@ -343,8 +323,7 @@ fn console_transcript_prefix_once() {
     let (mut d, mut ds, mut is) = static_ring();
     let mut rb = full_ring(&mut d, &mut ds, &mut is);
     // A bare message (LOGLEVEL_DEFAULT) and a KERN_INFO message.
-    vprintk_store(&mut rb, 0, LOGLEVEL_DEFAULT, 0, 0, b"default level\n")
-        .unwrap();
+    vprintk_store(&mut rb, 0, LOGLEVEL_DEFAULT, 0, 0, b"default level\n").unwrap();
     vprintk_store(&mut rb, 0, KERN_INFO, 0, 0, b"info level\n").unwrap();
     let mut con = Console::new(Sink(Vec::new()));
     console_flush(&mut rb, &mut con, &LogConsoleCfg::default());
@@ -391,8 +370,7 @@ fn resize_copy_via_add_to_rb() {
     let mut sdata = vec![0u8; 1 << (db + at)];
     let mut sdescs = vec![PrbDesc::default(); 1 << db];
     let mut sinfos = vec![PrintkInfo::default(); 1 << db];
-    let mut small =
-        PrintkRingbuffer::new(&mut sdata, &mut sdescs, &mut sinfos, db, at);
+    let mut small = PrintkRingbuffer::new(&mut sdata, &mut sdescs, &mut sinfos, db, at);
     for m in ["alpha\n", "beta\n"] {
         store(&mut small, m).unwrap();
     }
@@ -411,8 +389,7 @@ fn resize_copy_via_add_to_rb() {
     let mut ndata = vec![0u8; 1 << (ndb + at)];
     let mut ndescs = vec![PrbDesc::default(); 1 << ndb];
     let mut ninfos = vec![PrintkInfo::default(); 1 << ndb];
-    let mut big =
-        PrintkRingbuffer::new(&mut ndata, &mut ndescs, &mut ninfos, ndb, at);
+    let mut big = PrintkRingbuffer::new(&mut ndata, &mut ndescs, &mut ninfos, ndb, at);
     for (s, _, _) in &captured {
         assert!(big.add_to_rb(&small, *s) > 0);
     }
@@ -450,8 +427,7 @@ fn next_reserve_seq_tracks_reservations() {
 fn console_prefix_uses_record_timestamp() {
     let (mut d, mut ds, mut is) = static_ring();
     let mut rb = full_ring(&mut d, &mut ds, &mut is);
-    vprintk_store(&mut rb, 0, KERN_INFO, 62_690_000_000, 0, b"t1\n")
-        .unwrap();
+    vprintk_store(&mut rb, 0, KERN_INFO, 62_690_000_000, 0, b"t1\n").unwrap();
     let mut con = Console::new(Sink(Vec::new()));
     console_flush(&mut rb, &mut con, &LogConsoleCfg::default());
     assert_eq!(
@@ -534,7 +510,10 @@ fn upstream_prbtest_data_integrity_single_threaded() {
         let len = info.text_len as usize;
         // prbtest_check_data (ported): sane size, terminating NUL at
         // the recorded offset, single repeating character.
-        assert!(s > last_read_seq.unwrap_or(u64::MAX - 1) || last_read_seq.is_none(), "seq must ascend strictly: {s}");
+        assert!(
+            s > last_read_seq.unwrap_or(u64::MAX - 1) || last_read_seq.is_none(),
+            "seq must ascend strictly: {s}"
+        );
         last_read_seq = Some(s);
         assert!(len >= 6, "sane size: {len}");
         let size = u32::from_le_bytes(t[..4].try_into().unwrap()) as usize;

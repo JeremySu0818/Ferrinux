@@ -257,16 +257,6 @@ fn put_pad2(buf: &mut [u8; 128], n: &mut usize, v: i32) {
     *n += 1;
 }
 
-/// `netconsole_init` (drivers/net/netconsole.c:2768, pr_fmt
-/// "netconsole: "): `network logging started`.
-pub fn netconsole_init(state: &mut NetconsoleState) -> Option<&'static str> {
-    if state.started {
-        return None;
-    }
-    state.started = true;
-    Some("netconsole: network logging started")
-}
-
 /// `reg_load` (net/wireless/reg.c:1003): the failed
 /// `regulatory.db` firmware load print (the fixture has no
 /// regulatory.db in its initramfs).
@@ -320,9 +310,4 @@ pub fn firmware_load_failed_line(name: &str, err: i32) -> ([u8; 128], usize) {
     n += 19;
     put_dec(&mut b, &mut n, err as i64);
     (b, n)
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NetconsoleState {
-    pub started: bool,
 }

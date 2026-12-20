@@ -145,6 +145,20 @@ print at its upstream position).
   clean, workspace 1096/0, 8 spot boots zero-sentinel,
   image a294d4c2…. Next: **netconsole device**
   (recurrence-audit queue item 4).
+- NETCONSOLE LANDED (matrix netconsole **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/netconsole/`): the
+  F.26a netconsole Boolean-flag leg is FUNCTIONAL. New
+  crate `rust/drivers/net/netconsole` (target parsing,
+  target list, workqueue, netdevice notifier, non-dynamic
+  init); payload registers `netcon_ext`/`netcon` through
+  the real printk `register_console` (new printk.c:4134
+  CON_ENABLED leg) only for needed kinds, and prints
+  `network logging started` only on successful init.
+  Retired `kernel-tail::netconsole_init`. Verification:
+  fmt clean, clippy clean, workspace 1104/0, configured-
+  target spot boot registers cleanly, image d88b4015….
+  Next: **hidraw class/cdev + usbhid registration**
+  (recurrence-audit queue item 5).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

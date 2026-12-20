@@ -149,6 +149,7 @@ drivers-block-loop = { path = "../../../../drivers/block/loop" }
 # libata-core.c} mirror; rust/drivers/ata) — the golden L314-L330
 # AHCI/SATA probe cluster's functional producer.
 drivers-ata = { path = "../../../../drivers/ata" }
+drivers-netconsole = { path = "../../../../drivers/net/netconsole" }
 # F.24b: the Intel Ethernet drivers (e100/e1000/e1000e
 # registration + e1000e probe; rust/drivers/net/ethernet/intel)
 # — the golden L331-L340 banner + eth0 cluster producer.

@@ -31102,8 +31102,7 @@ static mut F26A_SYSTEM_KEYRING: asymmetric_keys::Keyring =
     asymmetric_keys::Keyring::alloc_const(b".builtin_trusted_keys");
 static mut F26A_REGDB_KEYRING: asymmetric_keys::Keyring =
     asymmetric_keys::Keyring::alloc_const(b".builtin_regdb_keys");
-static mut F26A_NETCONSOLE: kernel_tail::NetconsoleState =
-    kernel_tail::NetconsoleState { started: false };
+static mut F26A_NETCONSOLE: drivers_netconsole::Netconsole = drivers_netconsole::Netconsole::new();
 /// `hash_value_early_read` (drivers/base/power/trace.c:222):
 /// the RTC-derived hash stored by `early_resume_init`.
 static mut F26A_HASH: u32 = 0;
@@ -31289,14 +31288,94 @@ fn f26a_tail_initcalls(zp: usize) {
     // trace.c:286) from the early_resume_init hash.
     f26a_late_resume_init();
 
-    // 7. netconsole (drivers/net/netconsole.c:2768).
+    // 7. netconsole (drivers/net/netconsole.c:2699): parse the
+    //    `netconsole=` __setup value, build the target list,
+    //    allocate the workqueue, register the netdevice
+    //    notifier, and (only when a target kind was seen)
+    //    register the netcon_ext/netcon consoles. The
+    //    `network logging started` print is earned by the
+    //    successful init; the golden cmdline carries no
+    //    `netconsole=` value, so no target and no console
+    //    registration occur.
     {
+        let nc_config: &[u8] = match f20_cmdline_param(&clbuf[..clen], b"netconsole") {
+            Some((v, false)) => v,
+            _ => b"",
+        };
         // SAFETY: sole accessor at this era (BSP only).
-        let st = unsafe { &mut *core::ptr::addr_of_mut!(F26A_NETCONSOLE) };
-        if let Some(line) = kernel_tail::netconsole_init(st) {
-            record(|co| {
-                co.bytes(line.as_bytes());
-            });
+        let nc = unsafe { &mut *core::ptr::addr_of_mut!(F26A_NETCONSOLE) };
+        match nc.init_netconsole(nc_config) {
+            Ok(needed) => {
+                if needed & drivers_netconsole::CONS_EXTENDED != 0 {
+                    let mut m = |_c: &printk::console::Console, _e: &printk::console::ConsoleCmdline| {
+                        panic_model_tail(b"netconsole-ext-match", 0)
+                    };
+                    let mut s = |_co: &mut printk::console::Console, _o: Option<&[u8]>| -> i32 {
+                        panic_model_tail(b"netconsole-ext-setup", 0)
+                    };
+                    let mut hooks = printk::console::RegHooks { con_match: &mut m, setup: &mut s };
+                    // SAFETY: single boot thread.
+                    let reg = unsafe { &mut *core::ptr::addr_of_mut!(F11_CONSOLE_REGISTRY) };
+                    let con = printk::console::Console {
+                        has_device: false,
+                        has_setup: false,
+                        has_match: false,
+                        ..printk::console::Console::new(
+                            b"netcon_ext",
+                            -1,
+                            printk::console::CON_ENABLED
+                                | printk::console::CON_EXTENDED
+                                | printk::console::CON_NBCON
+                                | printk::console::CON_NBCON_ATOMIC_UNSAFE
+                                | printk::console::CON_PRINTBUFFER,
+                        )
+                    };
+                    match printk::console::register_console(reg, con, &mut hooks, &mut |_| {}) {
+                        Ok(()) => nc.note_console_registered(drivers_netconsole::CONS_EXTENDED),
+                        Err(_e) => panic_model_tail(b"netconsole-ext-reg", 0),
+                    }
+                }
+                if needed & drivers_netconsole::CONS_BASIC != 0 {
+                    let mut m = |_c: &printk::console::Console, _e: &printk::console::ConsoleCmdline| {
+                        panic_model_tail(b"netconsole-match", 0)
+                    };
+                    let mut s = |_co: &mut printk::console::Console, _o: Option<&[u8]>| -> i32 {
+                        panic_model_tail(b"netconsole-setup", 0)
+                    };
+                    let mut hooks = printk::console::RegHooks { con_match: &mut m, setup: &mut s };
+                    // SAFETY: single boot thread.
+                    let reg = unsafe { &mut *core::ptr::addr_of_mut!(F11_CONSOLE_REGISTRY) };
+                    let con = printk::console::Console {
+                        has_device: false,
+                        has_setup: false,
+                        has_match: false,
+                        ..printk::console::Console::new(
+                            b"netcon",
+                            -1,
+                            printk::console::CON_ENABLED
+                                | printk::console::CON_NBCON
+                                | printk::console::CON_NBCON_ATOMIC_UNSAFE
+                                | printk::console::CON_PRINTBUFFER,
+                        )
+                    };
+                    match printk::console::register_console(reg, con, &mut hooks, &mut |_| {}) {
+                        Ok(()) => nc.note_console_registered(drivers_netconsole::CONS_BASIC),
+                        Err(_e) => panic_model_tail(b"netconsole-reg", 0),
+                    }
+                }
+                if !nc.wq_allocated || !nc.notifier_registered {
+                    panic_model_tail(b"netconsole-endstate", 0);
+                }
+                record(|co| {
+                    co.bytes(b"netconsole: network logging started");
+                });
+            }
+            Err(_e) => {
+                record(|co| {
+                    co.bytes(b"netconsole: cleaning up");
+                });
+                panic_model_tail(b"netconsole-init", 0);
+            }
         }
     }
 

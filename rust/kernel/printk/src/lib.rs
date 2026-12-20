@@ -450,10 +450,7 @@ impl<'a> PrintkRingbuffer<'a> {
     /// `need_more_space` (`lpos_target - lpos_current - 1 <
     /// DATA_SIZE`, U64-wrap arithmetic).
     fn need_more_space(&self, lpos_current: u64, lpos_target: u64) -> bool {
-        lpos_target
-            .wrapping_sub(lpos_current)
-            .wrapping_sub(1)
-            < self.data_size()
+        lpos_target.wrapping_sub(lpos_current).wrapping_sub(1) < self.data_size()
     }
 
     /// `is_blk_wrapped(begin, next)` (the C `data_wraps` helper:
@@ -480,8 +477,7 @@ impl<'a> PrintkRingbuffer<'a> {
         if !self.is_blk_wrapped(begin, next) {
             return next.wrapping_sub(begin) as u32;
         }
-        (self.data_index(next) as u64 + self.data_size()
-            - self.data_index(begin) as u64) as u32
+        (self.data_index(next) as u64 + self.data_size() - self.data_index(begin) as u64) as u32
     }
 
     // -------------------------------------------------------------
@@ -540,11 +536,7 @@ impl<'a> PrintkRingbuffer<'a> {
     /// blocks in [lpos_begin, lpos_end) reusable; returns the advanced
     /// lpos or `false` (a blocker descriptor: miss/reserved/committed,
     /// or a descriptor whose blk_lpos does not point back).
-    fn data_make_reusable(
-        &mut self,
-        mut lpos_begin: u64,
-        lpos_end: u64,
-    ) -> Option<u64> {
+    fn data_make_reusable(&mut self, mut lpos_begin: u64, lpos_end: u64) -> Option<u64> {
         while self.need_more_space(lpos_begin, lpos_end) {
             let id = self.read_block_id(lpos_begin);
             let (state, d, _seq) = self.desc_read(id);
@@ -643,9 +635,7 @@ impl<'a> PrintkRingbuffer<'a> {
         let id = desc_id(head_id.wrapping_add(1));
         let id_prev_wrap = self.id_prev_wrap(id);
 
-        if id_prev_wrap == self.tail_id
-            && !self.desc_push_tail(id_prev_wrap)
-        {
+        if id_prev_wrap == self.tail_id && !self.desc_push_tail(id_prev_wrap) {
             return None;
         }
 
@@ -657,14 +647,10 @@ impl<'a> PrintkRingbuffer<'a> {
         // even single-threaded; on failure C's WARN_ON_ONCE(1) returns
         // false with head_id left advanced).
         let prev_state_val = self.descs[self.desc_index(id)].state_var;
-        if prev_state_val != 0
-            && get_desc_state(id_prev_wrap, prev_state_val)
-                != DESC_REUSABLE
-        {
+        if prev_state_val != 0 && get_desc_state(id_prev_wrap, prev_state_val) != DESC_REUSABLE {
             return None;
         }
-        self.descs[self.desc_index(id)].state_var =
-            desc_sv(id, DESC_RESERVED);
+        self.descs[self.desc_index(id)].state_var = desc_sv(id, DESC_RESERVED);
         Some(id)
     }
 
@@ -673,12 +659,7 @@ impl<'a> PrintkRingbuffer<'a> {
     /// index into `data`, just past the ID header) or `None` for the
     /// data-less (FAILED) fallback — the descriptor lpos is updated
     /// either way.
-    fn data_alloc(
-        &mut self,
-        size: usize,
-        desc_idx: usize,
-        id: u64,
-    ) -> Option<usize> {
+    fn data_alloc(&mut self, size: usize, desc_idx: usize, id: u64) -> Option<usize> {
         if size == 0 {
             // Data blocks are not created for empty lines.
             self.descs[desc_idx].begin = EMPTY_LINE_LPOS;
@@ -769,8 +750,7 @@ impl<'a> PrintkRingbuffer<'a> {
         }
         Some(Reserved {
             id,
-            text_space: self
-                .space_used(self.descs[idx].begin, self.descs[idx].next),
+            text_space: self.space_used(self.descs[idx].begin, self.descs[idx].next),
         })
     }
 
@@ -819,22 +799,12 @@ impl<'a> PrintkRingbuffer<'a> {
 
     /// `desc_read_finalized_seq` — Ok(()) / Gone(-EINVAL) /
     /// Lost(-ENOENT).
-    fn desc_read_finalized_seq(
-        &self,
-        id: u64,
-        seq: u64,
-    ) -> Result<(), ReadErr> {
+    fn desc_read_finalized_seq(&self, id: u64, seq: u64) -> Result<(), ReadErr> {
         let (state, d, s) = self.desc_read(id);
-        if state == DESC_MISS
-            || state == DESC_RESERVED
-            || state == DESC_COMMITTED
-            || s != seq
-        {
+        if state == DESC_MISS || state == DESC_RESERVED || state == DESC_COMMITTED || s != seq {
             return Err(ReadErr::Gone);
         }
-        if state == DESC_REUSABLE
-            || (d.begin == FAILED_LPOS && d.next == FAILED_LPOS)
-        {
+        if state == DESC_REUSABLE || (d.begin == FAILED_LPOS && d.next == FAILED_LPOS) {
             return Err(ReadErr::Lost);
         }
         Ok(())
@@ -842,16 +812,8 @@ impl<'a> PrintkRingbuffer<'a> {
 
     /// `get_data` + `copy_data` — locate and copy the record text (up
     /// to `len` bytes, at most `out.len()`).
-    fn copy_data(
-        &self,
-        begin: u64,
-        next: u64,
-        len: u16,
-        out: &mut [u8],
-    ) -> Result<(), ReadErr> {
-        let (data_off, block_size) = if lpos_dataless(begin)
-            && lpos_dataless(next)
-        {
+    fn copy_data(&self, begin: u64, next: u64, len: u16, out: &mut [u8]) -> Result<(), ReadErr> {
+        let (data_off, block_size) = if lpos_dataless(begin) && lpos_dataless(next) {
             // Records that are just empty lines are valid: get_data
             // returns "" with data_size 0, so copy_data succeeds only
             // for len 0 (0 < len fails the size check below).
@@ -869,10 +831,7 @@ impl<'a> PrintkRingbuffer<'a> {
                 self.data_index(begin) + 8,
                 next.wrapping_sub(begin) as usize,
             )
-        } else if !self.is_blk_wrapped(
-            begin.wrapping_add(self.data_size()),
-            next,
-        ) {
+        } else if !self.is_blk_wrapped(begin.wrapping_add(self.data_size()), next) {
             // Wrapping data block: @begin is one wrap behind @next.
             (8usize, self.data_index(next))
         } else {
@@ -999,10 +958,8 @@ impl<'a> PrintkRingbuffer<'a> {
         let head_id = self.head_id;
 
         let lf_idx = self.desc_index(last_finalized_seq);
-        let last_finalized_id =
-            desc_id(self.descs[lf_idx].state_var);
-        let err = self
-            .desc_read_finalized_seq(last_finalized_id, last_finalized_seq);
+        let last_finalized_id = desc_id(self.descs[lf_idx].state_var);
+        let err = self.desc_read_finalized_seq(last_finalized_id, last_finalized_seq);
         let last_finalized_id = if err == Err(ReadErr::Gone) {
             if last_finalized_seq == 0 {
                 // No record has been finalized or even reserved yet —
@@ -1041,9 +998,8 @@ impl<'a> PrintkRingbuffer<'a> {
     /// Returns `(data, meta)`.
     pub fn usage_stats(&self) -> (usize, usize) {
         let descs_count = self.log_buf_len() >> PRB_AVGBITS;
-        let meta = descs_count
-            * (core::mem::size_of::<PrbDesc>()
-                + core::mem::size_of::<PrintkInfo>());
+        let meta =
+            descs_count * (core::mem::size_of::<PrbDesc>() + core::mem::size_of::<PrintkInfo>());
         (self.log_buf_len(), meta)
     }
 
@@ -1055,11 +1011,7 @@ impl<'a> PrintkRingbuffer<'a> {
     /// stored. `from_seq` must be a record the caller obtained from
     /// `from` (the C caller reads it via `prb_for_each_record` into
     /// `setup_text_buf`; here the source ring is read directly).
-    pub fn add_to_rb(
-        &mut self,
-        from: &PrintkRingbuffer,
-        from_seq: u64,
-    ) -> usize {
+    pub fn add_to_rb(&mut self, from: &PrintkRingbuffer, from_seq: u64) -> usize {
         // C's prb_read pattern: the descriptor at index(seq) holds the
         // record's ID in its state_var.
         let idx = from.desc_index(from_seq);
@@ -1080,12 +1032,7 @@ impl<'a> PrintkRingbuffer<'a> {
         };
         if text_len > 0
             && from
-                .copy_data(
-                    d.begin,
-                    d.next,
-                    info.text_len,
-                    &mut text[..text_len],
-                )
+                .copy_data(d.begin, d.next, info.text_len, &mut text[..text_len])
                 .is_err()
         {
             // C would still commit the record with a garbage buffer;
@@ -1126,7 +1073,11 @@ pub struct Console<R: ConsoleWrite> {
 
 impl<R: ConsoleWrite> Console<R> {
     pub fn new(writer: R) -> Self {
-        Console { seq: 0, dropped: 0, writer }
+        Console {
+            seq: 0,
+            dropped: 0,
+            writer,
+        }
     }
 }
 
@@ -1229,11 +1180,7 @@ fn dec_zero(v: u64, out: &mut [u8], width: usize) {
 /// `print_caller` empty): the time prefix plus the single trailing
 /// space appended when `time` is true. Returns the prefix length
 /// (15 with time, 0 without).
-pub fn info_print_prefix(
-    info: &PrintkInfo,
-    cfg: &LogConsoleCfg,
-    out: &mut [u8],
-) -> usize {
+pub fn info_print_prefix(info: &PrintkInfo, cfg: &LogConsoleCfg, out: &mut [u8]) -> usize {
     let mut len = 0usize;
     if cfg.printk_time {
         len = print_time(info.ts_nsec, out);
@@ -1257,7 +1204,10 @@ pub struct OutBuf {
 
 impl OutBuf {
     pub const fn new() -> Self {
-        OutBuf { buf: [0; PRINTK_MESSAGE_MAX], len: 0 }
+        OutBuf {
+            buf: [0; PRINTK_MESSAGE_MAX],
+            len: 0,
+        }
     }
     pub fn clear(&mut self) {
         self.len = 0;
@@ -1421,10 +1371,7 @@ pub fn vprintk_store(
         ts_nsec,
         text_len: n as u16,
         facility,
-        flags_level: PrintkInfo::pack_flags_level(
-            flags & FLAGS_MASK,
-            level & 7,
-        ),
+        flags_level: PrintkInfo::pack_flags_level(flags & FLAGS_MASK, level & 7),
         caller_id,
         dev_subsystem: [0; 16],
         dev_device: [0; 48],
@@ -1463,13 +1410,14 @@ pub fn console_flush(
         let Some(seq_read) = rb._prb_read_valid(&mut seq) else {
             break;
         };
-        con.dropped =
-            con.dropped.wrapping_add(seq_read.wrapping_sub(requested));
+        con.dropped = con.dropped.wrapping_add(seq_read.wrapping_sub(requested));
         con.seq = seq_read.wrapping_add(1);
 
         let mut info = PrintkInfo::ZERO;
         let mut text = [0u8; LOG_LINE_MAX];
-        if rb.prb_read(seq_read, Some(&mut info), Some(&mut text)).is_err()
+        if rb
+            .prb_read(seq_read, Some(&mut info), Some(&mut text))
+            .is_err()
         {
             // C re-reads and bails on a race; ST unreachable.
             continue;

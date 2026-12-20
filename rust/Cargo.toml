@@ -107,6 +107,7 @@ members = [
     "block",
     "drivers/block/loop",
     "drivers/ata",
+    "drivers/net/netconsole",
     "drivers/net/ethernet/intel",
     "drivers/net/ethernet/marvell",
     "drivers/usb",
