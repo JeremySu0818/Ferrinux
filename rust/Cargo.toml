@@ -107,6 +107,9 @@ members = [
     "drivers/net/ethernet/intel",
     "drivers/net/ethernet/marvell",
     "drivers/usb",
+    "drivers/md",
+    "drivers/hid",
+    "drivers/i2c",
     "net/core",
 ]
 # arch/x86/boot/compressed (M-B.6b) is STANDALONE (like the setup block):

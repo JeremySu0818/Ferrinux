@@ -3006,6 +3006,19 @@ unsafe fn inb_masked(port: u16) -> u8 {
     v
 }
 
+unsafe fn inb(port: u16) -> u8 {
+    // Byte-sized port read (the F.25b SMBus host window). Named-
+    // register pattern per outb/inb_masked above.
+    let v: u8;
+    asm!(
+        "in al, dx",
+        in("dx") port,
+        out("al") v,
+        options(nostack, preserves_flags),
+    );
+    v
+}
+
 // M-B.8 probe port helpers (design §3.7): the PCI config mechanism
 // (arch/x86/pci/direct.c pci_conf1_read :20-40 — outl(PCI_CONF1_ADDRESS)
 // to 0xCF8 + inw/inb from 0xCFC; QEMU's PCI config handler supports
@@ -30751,6 +30764,171 @@ fn f25a_driver_banners() {
     }
 }
 
+static mut F25B_MISC: block::MiscRegistry = block::MiscRegistry::new();
+
+/// The out-of-model boundary (F.25b): a registration/probe leg
+/// fails or the fixture state drifted. NEVER on the golden path.
+fn panic_model_f25b(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: f25b ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// The `ProbeIo` adapter for the i801 probe: conf1 config ops +
+/// the SMBus IO-port window (BAR4).
+struct F25bIo {
+    t: *mut pci::PciTable,
+    io: pci::PciIo,
+    devfn: u32,
+    smb_base: u16,
+}
+
+impl drivers_i2c::ProbeIo for F25bIo {
+    fn cfg_read(&mut self, reg: u32, len: u8) -> (i32, u32) {
+        // SAFETY: the F.9b-1 conf1 ops (raw_pci_ops == Conf1).
+        unsafe { pci::probe::cfg_read(&*self.t, &self.io, 0, self.devfn, reg, len) }
+    }
+    fn cfg_write(&mut self, reg: u32, len: u8, val: u32) -> i32 {
+        // SAFETY: as cfg_read.
+        unsafe { pci::probe::cfg_write(&mut *self.t, &self.io, 0, self.devfn, reg, len, val) }
+    }
+    fn smb_read(&self, off: u32) -> u8 {
+        // SAFETY: the SMBus IO window (BAR4, IORESOURCE_IO).
+        unsafe { inb(self.smb_base + off as u16) }
+    }
+    fn smb_write(&mut self, off: u32, val: u8) {
+        // SAFETY: as smb_read.
+        unsafe { outb(self.smb_base + off as u16, val) }
+    }
+}
+
+/// The device-mapper + hid + i801_smbus + usbhid + i2c SPD
+/// cluster (golden L350-L355), in initcall order.
+fn f25b_cluster() {
+    // 1. device-mapper: misc_register(control) + version print.
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let misc = unsafe { &mut *core::ptr::addr_of_mut!(F25B_MISC) };
+        match drivers_md::dm_register_ioctl(misc) {
+            Ok(line) => record(|co| {
+                co.bytes(line.as_bytes());
+            }),
+            Err(e) => panic_model_f25b(b"dm-register", u64::from(e.unsigned_abs())),
+        }
+    }
+
+    // 2. hidraw: class + cdev registration print.
+    let mut hidraw = drivers_hid::HidrawState::new();
+    record(|co| {
+        co.bytes(drivers_hid::hidraw_init(&mut hidraw).as_bytes());
+    });
+
+    // 3. i801_smbus: the 00:1f.3 probe (devfn 0xfb).
+    // SAFETY: sole accessor at this era (BSP only).
+    let objs = unsafe { &*core::ptr::addr_of!(F9_PCI_OBJECTS) };
+    let mut found: Option<(u8, u16, u16, u64)> = None;
+    for &slot in &objs.dev_order[..objs.ndev] {
+        let d = &objs.devs[slot];
+        if d.used && d.devfn == 0xfb {
+            found = Some((d.devfn, d.vendor, d.device, d.res[4].start));
+            break;
+        }
+    }
+    let (devfn, vendor, device, bar4_start) = match found {
+        Some(v) => v,
+        None => panic_model_f25b(b"device-absent", 0),
+    };
+    let (t, _tree) = f9_pci_state();
+    let mut io = F25bIo {
+        t: t as *mut _,
+        io: pci::PciIo {
+            rin: pci_io_in,
+            rout: pci_io_out,
+        },
+        devfn: u32::from(devfn),
+        smb_base: bar4_start as u16,
+    };
+    // pci_assign_irq before probe (driver core): pin 1 -> GSI 17
+    // on the Q35 _PRT (the fixture entry; sentinel on drift).
+    {
+        use drivers_i2c::ProbeIo as _;
+        let (rc, pin) = io.cfg_read(0x3d, 1); // PCI_INTERRUPT_PIN
+        if rc != 0 || pin == 0 || pin > 4 {
+            panic_model_f25b(b"irq-pin", u64::from(pin));
+        }
+        let irq = match (io.devfn, pin) {
+            (0xfb, 1) => 17,
+            _ => panic_model_f25b(b"irq-prt", u64::from(pin)),
+        };
+        if io.cfg_write(0x3c, 1, irq) != 0 {
+            panic_model_f25b(b"irq-line-write", u64::from(irq));
+        }
+        match drivers_i2c::i801_probe(&mut io, vendor, device, bar4_start, irq) {
+            Ok(line) => record(|co| {
+                co.bytes(b"i801_smbus 0000:00:1f.3: ");
+                co.bytes(line.as_bytes());
+            }),
+            Err(e) => panic_model_f25b(b"i801-probe", u64::from(e.unsigned_abs())),
+        }
+    }
+
+    // 4. usbhid: register + the core driver print.
+    {
+        // SAFETY: sole accessor at this era (BSP only).
+        let reg = unsafe { &mut *core::ptr::addr_of_mut!(F25A_USB_DRIVERS) };
+        match reg.register(drivers_usb::UsbDriver { name: "usbhid" }) {
+            Ok(name) => {
+                record(|co| {
+                    co.bytes(b"usbcore: registered new interface driver ");
+                    co.bytes(name.as_bytes());
+                });
+                record(|co| {
+                    co.bytes(b"usbhid: ");
+                    co.bytes(drivers_hid::usbhid_init_print().as_bytes());
+                });
+            }
+            Err(e) => panic_model_f25b(b"usbhid-register", u64::from(e.unsigned_abs())),
+        }
+    }
+
+    // 5. The SPD probe (i2c_register_spd, i2c-smbus.c:369+):
+    // walk the DMI memory devices (the F.16c model, table order)
+    // for a common memory type — the type comes from DMI, not
+    // from an SMBus read.
+    let mut common_mem_type: u8 = 0;
+    let mut dimm_count: usize = 0;
+    {
+        // SAFETY: read-only DMI state (built in the F.16c era).
+        let st = unsafe { &*core::ptr::addr_of!(F16C_STATE) };
+        for i in 0..st.memdev_save_nr as usize {
+            let md = unsafe { &*st.memdev.wrapping_add(i) };
+            if md.size == 0 {
+                continue;
+            }
+            if md.mtype <= 0x02 {
+                continue;
+            }
+            if common_mem_type == 0 {
+                common_mem_type = md.mtype;
+            } else if md.mtype != common_mem_type {
+                panic_model_f25b(b"spd-mixed", u64::from(md.mtype));
+            }
+            dimm_count += 1;
+        }
+    }
+    if dimm_count != 0 && drivers_i2c::spd_mem_type_line(common_mem_type) == Some("not-supported") {
+        record(|co| {
+            co.bytes(b"i2c i2c-0: Memory type 0x");
+            co.hex(u64::from(common_mem_type), 2);
+            co.bytes(b" not supported yet, not instantiating SPD");
+        });
+    }
+}
+
 // ===========================================================================
 // Rust entry
 // ===========================================================================
@@ -30997,6 +31175,11 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // usb-storage registrations) — the golden L341-L343 lines
     // after the e1000e probe.
     f25a_driver_banners();
+
+    // F.25b: the device-mapper + hid + i801_smbus + usbhid +
+    // i2c SPD cluster — the golden L350-L355 lines after the
+    // banner cluster.
+    f25b_cluster();
 
     // Completion marker — harness artifact, NOT baseline protocol
     // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;

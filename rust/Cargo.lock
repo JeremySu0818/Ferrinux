@@ -89,6 +89,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "drivers-hid"
+version = "0.0.0"
+
+[[package]]
+name = "drivers-i2c"
+version = "0.0.0"
+
+[[package]]
+name = "drivers-md"
+version = "0.0.0"
+dependencies = [
+ "block",
+]
+
+[[package]]
 name = "drivers-net-intel"
 version = "0.0.0"
 
@@ -169,6 +184,9 @@ dependencies = [
  "drivers-ata",
  "drivers-base",
  "drivers-block-loop",
+ "drivers-hid",
+ "drivers-i2c",
+ "drivers-md",
  "drivers-net-intel",
  "drivers-net-marvell",
  "drivers-tty",

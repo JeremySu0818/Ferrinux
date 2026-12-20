@@ -155,5 +155,13 @@ drivers-net-intel = { path = "../../../../drivers/net/ethernet/intel" }
 # cluster producer.
 drivers-net-marvell = { path = "../../../../drivers/net/ethernet/marvell" }
 drivers-usb = { path = "../../../../drivers/usb" }
+# F.25b: the device-mapper registration (drivers/md/dm-ioctl.c
+# mirror; rust/drivers/md), the HID registration legs
+# (drivers/hid mirror; rust/drivers/hid) and the I2C/SMBus
+# probe (drivers/i2c/busses/i2c-i801.c + i2c-smbus.c mirror;
+# rust/drivers/i2c) — the golden L350-L355 cluster producer.
+drivers-md = { path = "../../../../drivers/md" }
+drivers-hid = { path = "../../../../drivers/hid" }
+drivers-i2c = { path = "../../../../drivers/i2c" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.
