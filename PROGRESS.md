@@ -55,9 +55,31 @@ emulation single delivery on LIVE IRQ8, PM1 RTC fixed-event
 net-zero); F.12a net-core crate + REAL inet_init/af_unix_init
 window (L264-L272: six REAL buddy hash-table allocations + the
 ehash_locks kmalloc, live init-loop marker gates, the four
-registries, conservation+pcp gates).
+registries, conservation+pcp gates); F.15a ACPI early table
+lifecycle — crate tbtables module + decompressor RSDP stage +
+descriptor-era consumer migration (golden L37-L53 re-earned from
+the full ACPICA locate/parse/install/reserve state machine over the
+real memblock list; enabled-validation family modeled; both
+cmdline legs fail-loud/wired).
 
 **Just landed (2026-12-20 snapshot):**
+- F.15a LANDED (matrix f15a2 **20/20**; evidence
+  `docs/evidence/f15a-acpi-table-lifecycle/`; design
+  `docs/design/f15-acpi-table-lifecycle.md`): the ACPI EARLY TABLE
+  LIFECYCLE (golden L37-L53) is FUNCTIONAL — crate `tbtables`
+  mirrors the full ACPICA locate/parse/install/reserve state
+  machine (INVALID-index init, SILENT 128-array, DSDT install-on-
+  FACP integer-width leg, enabled-path checksum/dup/VERIFIED,
+  exact print forms), the decompressor now fills
+  `boot_params.acpi_rsdp_addr` (contract-gated), reservations land
+  in the REAL memblock list (coverage-gated), and ALL table
+  consumers migrated to descriptor reads (`acpi_get_table`
+  fidelity; the ad-hoc RSDT re-walk leg retired). Enabled-
+  validation family discovered by the boot and modeled (fixture
+  FACS checksum-bad ⇒ 6 tables + `facs-absent` honest boundary);
+  canonical payload gates now require the xtask panic=abort
+  RUSTFLAGS + none target (generic seams — toolchain finding,
+  pristine-HEAD control). 
 - F.13d LANDED (matrix f13d1 **20/20**; evidence
   `docs/evidence/f13d-gpe-exec/`; design
   `docs/design/f13-acpi-sci-pm1-gpe.md` §9): the GPE
@@ -5074,3 +5096,89 @@ in-payload no-dispatch gates, exactly as design §1 anticipated.
   `d66d8b1e…`; evidence `docs/evidence/f13d-gpe-exec/`; maps
   `f13d-gpe-dispatch-exec` unit (62); inventory 08 F.13d flipped
   (fixed-event handler BODIES = the last D-2 leg, OPEN).
+
+### 2026-12-20 — F.15a LANDED: ACPI early table lifecycle FUNCTIONAL (golden L37-L53 re-earned from the full ACPICA state machine; decompressor↔kernel RSDP contract; all table consumers migrated to descriptors)
+
+Closes the "tables lifecycle" obligation listed under F.13
+(inventory 08) — the golden lifecycle block (checksum-verification
+line + RSDP/RSDT + 7 table headers + 7 Reserving lines) was an
+ANNOUNCEMENT-free zone only in the sense that NO code produced it:
+M-B.33-era consumers had been re-walking the RSDT ad hoc. Derivation
+`docs/design/f15-acpi-table-lifecycle.md` (§1 pinned chain, §7
+D-15-1..7, §8 implementation record).
+
+- **Crate `acpi-acpica/src/tbtables.rs` (new module, faithful C
+  mirror; 47 crate tests incl. 13 new lifecycle cells)**:
+  `locate_initial_tables` → `initialize_tables` (memset endstate ⇒
+  INVALID-index globals via the acglobal.h ACPI_INIT_GLOBAL pin) →
+  `parse_root_table` (RSDP map+print+validate, UNCONDITIONAL root
+  checksum, XSDT select `rev>1 && xsdt!=0`, NULL-entry skip, entry
+  loop) → `install_standard_table` (get-next-descriptor SILENT at
+  128, header acquire, enabled-path checksum+dup+VERIFIED flags,
+  the DSDT install-ON-FACP-leg with `*table_index` written BEFORE
+  the `i == dsdt_index` compare — the integer-width leg that the
+  earlier draft got wrong — flags ORIGIN_PHYSICAL(+VERIFIED)) →
+  FACP hook (`FadtAddrs` from the pinned acpi-parse fadt model +
+  raw facs@0x24/Xfacs@0x84) → parse_fadt's three install legs in C
+  order (Xdsdt UNCONDITIONAL, facs, Xfacs) → `reserve_initial_tables`
+  (per-descriptor seam; payload wires the REAL MB5C memblock list
+  — RegionList::add = memblock_reserve sorted-insert+merge).
+  `find_root_pointer` mirrors the legacy EBDA+0xE0000 scan (host-
+  pinned, D-15-4 never-taken); print forms exact (RSDP `(v%.2d
+  %-6.6s)`, FACS no-version, `%4s` raw NUL-stop, `0x%llx` unpadded,
+  sanitize NUL⇒`?`).
+- **Decompressor stage** (`decompress-boot`):
+  `get_rsdp_addr`/`bios_get_rsdp_addr`/`scan_mem_for_rsdp`/
+  `acpi_checksum` mirror compressed/acpi.c:95-166 (loader preset →
+  EFI [D-15-3 recorded absent] → legacy scan), writes
+  `boot_params.acpi_rsdp_addr` @0x070 post-sanitize (misc.c:454
+  position).
+- **Payload era** `f15a_acpi_boot_table_init` (mb5c chain, between
+  the RAMDISK block and M-B.9 NUMA = C setup.c:1189 position):
+  rsdp-bootparam CONTRACT gate (0 ⇒ decompressor regressed, loud);
+  `acpi_force_table_verification` WIRED to the crate enabled path;
+  `acpi_force_32bit_fadt*` ⇒ loud (unmodeled FADT X-select flip);
+  `noacpi/acpi=` stay the mb36f gate; gates g1 desc-endstate+order
+  +flags, g2 reserve-COVERAGE of every descriptor span in the real
+  list, g3 dsdt-select (FADT reparse == dsdt_index descriptor = the
+  consumer-equivalence proof, every boot), g4 dsdt-drift.
+- **Consumer migration (one-place fidelity win)**: `acpi_rsdp()`
+  prefers the latched root pointer (osl.c order; legacy scan =
+  never-taken fallback); `acpi_find_table()` consults the INSTALLED
+  descriptors when non-empty — the real C semantics for EVERY
+  `acpi_table_parse`-era consumer (they resolve via
+  `acpi_get_table`, not fresh walks): APIC×4, HPET×3, MCFG, SRAT,
+  FACP×4 all migrated at once; mb36f FACP/DSDT via
+  fadt/dsdt_index, SSDT/PSDT/OSDT loads enumerate descriptors
+  (the never-C `tables::walk_root` re-parse leg RETIRED), FACS
+  selection via `acpi_tb_initialize_facs` index precedence.
+- **Toolchain finding (canonical gates CHANGE)**: `x86_64-unknown-
+  none` core is panic=abort and the payload is no_std — bare
+  `cargo check -p kernel-x86-64` codegen-errors on unwinding
+  invokes (PRISTINE-HEAD control experiment; NOT a regression).
+  Crate seams (TableSource/LogSink/FADT hook/reserve closure) are
+  now GENERIC `?Sized` (payload monomorphizes; `&mut dyn Trait`
+  still passes from cells). Payload check/clippy gates run with
+  `RUSTFLAGS="-C relocation-model=static -C panic=abort"
+  --target x86_64-unknown-none` (clippy still EXACTLY the 8
+  baseline sites, identical line numbers).
+- **Enabled-validation family (found BY the new boot, modeled both
+  families)**: with verification ON the fixture's FACS fails the
+  per-table checksum (observed: exactly FACS rejected among 8),
+  C's tbfadt install legs IGNORE the failure ⇒ 6 tables +
+  facs_index INVALID (tbdata.c:495 has NO FACS exception); the
+  enabled boot then proceeds to the F.13 `facs-absent` sentinel —
+  the recorded honest boundary (C's NULL-FACS continuation legs
+  unmodeled; `f15a-g2-ver4096` captures both facts; `f15a-g2-f32`
+  pins the 32-bit-FADT loud leg).
+- **Verification**: crate 47/0, cells 13 new (golden 17-line byte-
+  exact chain, endstates, silent-128, XSDT-select, scan legs,
+  validate_rsdp, enabled-path flags, sanitize/%4s); workspace
+  gates + clippy exactly-8 + fmt clean; spot boots on FINAL image
+  `d9655c7f…`: f15a-g2-{4096,2048} zero sentinels, reached-model,
+  windows byte-exact vs reference-m4096/defconfig; PRE-migration
+  (`1a7ad915…`) vs POST (`425f5aa8…`) boots TEXT-IDENTICAL except
+  the known-nondeterministic lines — descriptor reads provably
+  equal the retired re-walks (g3 re-proves per boot). Matrix f15a2
+  **20/20** (one sanctioned flag256 pit-class retry) on image
+  `d9655c7f…`; workspace **1028/0**.

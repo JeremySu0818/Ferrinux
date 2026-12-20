@@ -1203,6 +1203,41 @@ initialization; sequencing does not follow golden line order.
     the button-era device_init_wakeup MIGRATION (the button
     driver's recorded-absent wakeup state should move onto the
     new base leg — a later PM unit).
+- **F.15 — ACPI early table lifecycle** (rust/drivers/acpi/acpica
+  tbtables + decompress-boot RSDP stage): the golden L37-L53
+  lifecycle (checksum-verification line, 8 header lines, 7 Reserving
+  lines) + the table state every later ACPI era reads.
+  - **F.15a LANDED 2026-12-20** (matrix f15a2 **20/20**; evidence
+    `docs/evidence/f15a-acpi-table-lifecycle/`): FUNCTIONAL — the
+    full ACPICA locate/parse/install/reserve state machine
+    (`acpi_boot_table_init` → `acpi_locate_initial_tables` →
+    `acpi_initialize_tables` → `acpi_tb_parse_root_table` →
+    `acpi_tb_install_standard_table` (index-target legs, SILENT
+    full-array no-op, enabled-path dup/VERIFIED, DSDT
+    install-on-FACP-leg + re-install-compare leg) → FACP hook
+    (pinned acpi-parse fadt model) → `acpi_reserve_initial_tables`
+    over the REAL MB5C memblock reserved list (RegionList::add =
+    memblock_reserve mirror). Golden-values endstate gates every
+    boot (DISABLED family: count 7, fadt/dsdt/facs indices +
+    xfacs INVALID +
+    dsdt_revision, sig order == golden install order, flags,
+    reserve-COVERAGE, DSDT cross-check vs FADT reparse, header
+    drift). Decompressor `get_rsdp_addr` stage fills
+    boot_params.acpi_rsdp_addr (@0x070) — the payload's
+    rsdp-bootparam CONTRACT gate. Consumer migration: `acpi_rsdp()`
+    prefers the latched root pointer (osl.c), `acpi_find_table()`
+    consults the INSTALLED descriptors (acpi_table_parse ⇒
+    acpi_get_table — one-place migration of every era consumer),
+    mb36f FACP/DSDT/SSDT-load/FACS legs read descriptors
+    (walk_root leg retired). Crate seams generic for payload
+    monomorphization (x86_64-unknown-none core is panic=abort —
+    `dyn` calls fail payload codegen; canonical payload gates
+    now run with the xtask RUSTFLAGS + --target none). RECORDED
+    (design f15 §7): D-15-1 dmi_check_system quirk era, D-15-2
+    kexec acpi_rsdp, D-15-3 EFI legs, D-15-4 legacy scan
+    host-pinned, D-15-5 map-failure unreachable, D-15-6 table
+    upgrade installs nothing, D-15-7 ACPI_EXCEPTION rendering —
+    `disable_acpi` lineage stays fail-loud.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.
