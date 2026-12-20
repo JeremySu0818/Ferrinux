@@ -40,6 +40,10 @@ name = "bitmap"
 version = "0.0.0"
 
 [[package]]
+name = "block"
+version = "0.0.0"
+
+[[package]]
 name = "bootparam"
 version = "0.0.0"
 
@@ -71,6 +75,13 @@ version = "0.0.0"
 dependencies = [
  "kobject",
  "resource",
+]
+
+[[package]]
+name = "drivers-block-loop"
+version = "0.0.0"
+dependencies = [
+ "block",
 ]
 
 [[package]]
@@ -134,11 +145,13 @@ dependencies = [
  "acpi-button",
  "acpi-parse",
  "apic",
+ "block",
  "bootparam",
  "buddy",
  "clockevents",
  "clocksource",
  "drivers-base",
+ "drivers-block-loop",
  "drivers-tty",
  "e820",
  "i8259",
