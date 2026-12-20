@@ -67,6 +67,26 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.16c LANDED (matrix f16c1 **pass=20 fail=0**, 8/8 boots
+  reached-model — flag2048 attempts=3, flag4096 attempts=5, all
+  sanctioned pit-flake retries — and 20/20 comparators DIFF-PASS;
+  evidence
+  `docs/evidence/f16c-dmi-smbios/`; design
+  `docs/design/f16c-dmi-smbios.md`): the golden DMI trio (L28-30)
+  is FUNCTIONAL — dmi_setup era at setup.c:1011: rolling-window
+  SMBIOS EP scan [0xF0000,0xFFFFF] (_SM3_ then legacy _SM_/_DMI_),
+  the literal dmi_decode_table walker (count/127 stops, FW_BUG
+  arms, dmi_len trim as real state), idents types 0/1/2/3 +
+  release/uuid/type legs, type-17 count+save memdev walks (exact-
+  count arena array), print_filtered (\x%02x — cluster-doc
+  sketch corrected from source) + format_ids, extend_brk arena;
+  pr_fmt "DMI: " missing at first spot boot (everything else
+  right) — caught live, fixed pre-landing; Legacy/_SM3_ arms
+  implemented; dmi_devices/random/sysfs/arch-desc honest-absent
+  debt. Spot trio byte-exact at SAME positions both geometries
+  zero sentinels; reg compare_boot DIFF-PASS; 8 checkers rc=0;
+  workspace 1028/0, clippy 8, fmt clean; image `7b94e4f1…`
+  (record `dist/f16c`).
 - F.16b LANDED (matrix f16b1 **20/20**; evidence
   `docs/evidence/f16b-mtrr-pat/`; design `docs/design/f16b-mtrr-pat.md`):
   the golden L34/L35 MTRR-map + x86/PAT pair is FUNCTIONAL —

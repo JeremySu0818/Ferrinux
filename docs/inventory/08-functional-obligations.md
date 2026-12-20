@@ -1326,9 +1326,29 @@ initialization; sequencing does not follow golden line order.
     engine honestly ABSENT per `# CONFIG_MTRR_SANITIZER is not set`
     (stub + unregistered early_params); trim pre-trim legs faithful
     (defType≠UC live-return taken), real trim out-of-model sentinel.
-  - OPEN: **F.16c** DMI/SMBIOS trio (_SM_ scan, dmi_walk_early +
-    string-table decode, format_ids + memdev_walk formats pinned);
-    **F.16d** CPU
+    - **F.16c LANDED 2026-12-20** (matrix f16c1 **pass=20 fail=0**,
+    8/8 boots reached-model (flag2048 attempts=3, flag4096
+    attempts=5, sanctioned pit flakes), 20/20 comparators
+    DIFF-PASS;
+    evidence `docs/evidence/f16c-dmi-smbios/`; design
+    `docs/design/f16c-dmi-smbios.md`): FUNCTIONAL — the DMI trio
+    (golden L28-30) is decoded LIVE: the rolling-32B-window scan
+    of [0xF0000,0xFFFFF] (_SM3_ then legacy _SM_/_DMI_ pair),
+    dmi_walk_early + the literal dmi_decode_table walker (count/
+    127 stops, FW_BUG corrupted-break, dmi_len TRIM as real
+    state), dmi_decode idents types 0/1/2/3 (+release/uuid/type
+    legs), the type-17 count+save memdev walks (exact-count arena
+    array, size decode arms), print_filtered (\x%02x — the
+    cluster-doc's space-replacement sketch corrected from source)
+    + dmi_format_ids; extend_brk-equivalent arena (brk-overflow
+    = BUG_ON analogue); pr_fmt "DMI: " caught missing at first
+    spot boot and fixed pre-landing (evidence
+    dbg-trio-missing-prfmt.log); Legacy + _SM3_ arms implemented
+    (no sentinel), dmi_devices legs honest ABSENT (no boot-stream
+    effect; tracked debt incl. dump_stack arch-desc + sysfs
+    dmi_init). Spot zero-sentinel byte-exact same-position trio;
+    reg compare_boot DIFF-PASS; 8 checker runs rc=0.
+  - OPEN: **F.16d** CPU
     topo + PM-nosave + paravirt (L70-L83) + NODE_DATA stay with
     their dependency eras.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console

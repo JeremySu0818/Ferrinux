@@ -114,41 +114,57 @@ slot):
   un-pinned MSR guess; fixture-shape drift gates (cnts/base)
   loud, golden-family facts asserted.
 
-### F.16c — DMI/SMBIOS walk (dmi_setup, setup.c:1011; drivers/firmware/dmi_scan.c) — PRODUCERS PINNED
-- Scan (`dmi_scan_machine` :720-762): remap [0xF0000, 0xFFFFF]
-  (`SMBIOS_ENTRY_POINT_SCAN_START` :18), 16-byte stride, `_SM3_`
-  checked first (buf[6] ∈ [24,32] + checksum), then legacy `_SM_`
-  (buf[5] length + dmi_checksum). Fixture SMBIOS 2.8 ⇒ legacy
-  `_SM_` path (dmi_present, :612-645): dmi_ver = smbios_ver or
-  `(buf[14]&0xF0)<<4|(buf[14]&0x0F)` then `<<=8`; dmi_num = LE16
-  buf+12; dmi_len = LE16 buf+6; dmi_base = LE32 buf+8.
+### F.16c — DMI/SMBIOS walk (dmi_setup, setup.c:1011; drivers/firmware/dmi_scan.c) — LANDED (see `docs/design/f16c-dmi-smbios.md`; sketch corrected from the pinned tree during implementation)
+- Scan (`dmi_scan_machine` :677-766 — sketch had :720-762): remap
+  [0xF0000, 0xFFFFF] (`SMBIOS_ENTRY_POINT_SCAN_START` :16-18),
+  16-byte stride with a ROLLING 32-BYTE WINDOW: the current 16
+  bytes load at q, the anchor tests run at buf[0] (the PREVIOUS
+  offset — `_DMI_` must sit exactly +16 behind `_SM_`); `_SM3_`
+  path first (buf[6] ∈ [24,32] + checksum), then legacy `_SM_`
+  (buf[5] ∈ [30,32] + dmi_checksum). Fixture SMBIOS 2.8 ⇒ legacy
+  `_SM_` path (dmi_present, :585-643): dmi_ver = smbios_ver (BE16
+  buf+6, +weird-version fixups) or `(d[14]&0xF0)<<4|(d[14]&0x0F)`
+  then `<<=8`; dmi_num = LE16 d+12; dmi_len = LE16 d+6; dmi_base
+  = LE32 d+8 (d = the `_DMI_` anchor at buf+16).
 - Line 1: on `dmi_walk_early(dmi_decode)` OK ⇒ `pr_info("SMBIOS
   %d.%d present.\n", dmi_ver>>16, (dmi_ver>>8)&0xFF)` ⇒ golden
-  `DMI: SMBIOS 2.8 present.` (pr_fmt `DMI: `); the `Legacy DMI`
-  arm (no smbios_ver) must NOT be taken (assert smbios_ver != 0,
-  else the arm renders faithfully + drift sentinel).
-- Line 2: `dmi_format_ids` (~:500): SYS_VENDOR + " " +
-  PRODUCT_NAME [+ "/" + BOARD_NAME when present] + ", BIOS " +
-  BIOS_VERSION + " " + BIOS_DATE, each print_filtered (non-
-  printable → space, collapse) ⇒ golden `QEMU Standard PC (Q35 +
-  ICH9, 2009), BIOS Arch Linux 1.17.0-2-2 04/01/2014` = sys "QEMU"
-  + product "Standard PC (Q35 + ICH9, 2009)" + NO board + BIOS
-  "Arch Linux 1.17.0-2-2" + "04/01/2014" — decode LIVE from the
-  type-0/type-1 structures + string tables (dmi_decode populates
-  dmi_strings), never echo golden literals.
-- Line 3: `dmi_setup` → `dmi_memdev_walk()` (type-16 arrays → nr
-  via mapped counts; type-17 → populated tally, :767-838 region)
-  → `pr_info("Memory slots populated: %d/%d\n", populated, nr)` ⇒
+  `DMI: SMBIOS 2.8 present.` (pr_fmt `DMI: ` — part of EVERY
+  message body in the file, incl. the FW_BUG arms); the `Legacy
+  DMI` arm is FULLY IMPLEMENTED (faithful render, no drift
+  sentinel needed — the fixture takes the SMBIOS arm live).
+- Line 2: `dmi_format_ids` (:554-583 — sketch had ~:500):
+  SYS_VENDOR + " " + PRODUCT_NAME [+ "/" + BOARD_NAME when
+  pointer-non-NULL (an EMPTY string stores dmi_empty_string and
+  still prints `"/"` — the golden's absence is the fixture's
+  shape)] + ", BIOS " + BIOS_VERSION + " " + BIOS_DATE, each
+  print_filtered (isprint keeps; non-printable → `\x%02x` — the
+  sketch's "space, collapse" was WRONG) ⇒ golden `QEMU Standard
+  PC (Q35 + ICH9, 2009), BIOS Arch Linux 1.17.0-2-2 04/01/2014`
+  — decode LIVE from the type-0/type-1 structures + string
+  tables (dmi_decode populates dmi_ident slots), never echo
+  golden literals.
+- Line 3: `dmi_setup` → `dmi_memdev_walk()` (:430-486 — sketch
+  had :767-838; NO type-16 leg: nr = count of type-17 entries of
+  ANY length; the save leg requires length ≥ 0x13, size decode
+  0/0xFFFF/0x8000-KB/0x7fff-ext@0x1C, populated = bytes≠0) ⇒
   golden `1/1`.
 - The WALK is the functional core: dmi_walk_early over [dmi_base,
-  +dmi_len) — formatted sets: type+length+handle @0-3, strings
-  follow formatted area until double-NUL; dmi_decode fills
-  dmi_ident[type]/dmi_strings for types 0/1/2/16/17 (others
-  recorded-present for later consumers = STATE debt).
+  +dmi_len) — dmi_decode_table (literal translate): count-stop
+  (dmi_num, 32-bit EP) vs type-127-stop (only without a count),
+  length<4 FW_BUG break, double-NUL string-set skip bounded by
+  `dmi_len-1`, the dmi_len TRIM (a real state transition — the
+  memdev walks see walk #1's trimmed length); dmi_decode fills
+  the dmi_ident slots for types 0/1/2/3 (type-17 is consumed by
+  the MEMDEV walks, NOT dmi_decode — sketch error); the
+  dmi_devices legs (SYSTEM_SLOT 9/ONBOARD 10/OEMSTRINGS 11/
+  IPMI 38/ONBOARD_DEV_EXT 41) build dmi_find_device state:
+  honest ABSENT (no boot-stream effect this era), recorded debt.
 - dmi_available gate + `!dmi_available ⇒ return` (no lines) =
-  fixture-shape sentinel `f16 dmi-absent`. `dump_stack_set_arch_
-  desc`/dmi-ids consumers = later eras (recorded). Largest F.16
-  sub-unit — its own design section at implementation.
+  fixture-shape sentinel `f16 dmi-absent` (renders C's `DMI: not
+  present or invalid.` first). `dump_stack_set_arch_desc`/dmi-ids
+  consumers + sysfs dmi_init + add_device_randomness = later
+  eras (recorded; state retained). Landed 2026-12-20: matrix
+  f16c1, design `docs/design/f16c-dmi-smbios.md`.
 
 ### F.16e — SMP MP-table (`mpparse_find_mptable`, mpparse.c:556-636; called setup.c:1076) — FULLY PINNED
 - `smp_scan_config(base, len)` (mpparse.c:556-597): 16-byte stride
@@ -189,10 +205,33 @@ slot):
   reserve_initrd).
 
 ### F.16d — CPU topo + PM-nosave + paravirt block (L70-L83) —
-FOLLOW-ON (after F.16a-c/e): depends on the mb33 CPU enumeration
-migration; `NODE_DATA(0) allocated` (L59) belongs to the mb9-NUMA
+SPLIT by dependencies (decision 2026-12-20):
+- **F.16d-1** = `e820__register_nosave_regions(max_pfn)` +
+  `e820__setup_pci_gap()` (setup.c:1257/:1261) — inputs (live
+  trimmed kernel table + max_pfn) already landed; implementing now.
+  Design `docs/design/f16d1-nosave-pci-gap.md`; the `[gap …]` line
+  is PER-GEOMETRY (m256 `0x10000000-0xafffffff`, m512
+  `0x20000000-0xafffffff`, m2048/m4096
+  `0xc0000000-0xfed1bfff`) — host-model ALL MATCH pre-code.
+- **F.16d-2** = paravirt, TWO positions: `init_hypervisor_platform()`
+  (setup.c:1019, hypervisor.c:98-112 `init_hypervisor_platform` +
+  `detect_hypervisor_vendor` :64-85 — fixture-compiled table =
+  vmware + ms_hyperv + kvm (CONFIG_KVM_GUEST=y in the reference
+  build; XEN/HYPERV/JAILHOUSE/ACRN/BHYVE not set); cpuid
+  0x40000000 sig probe + `nopv` early_param (:55-60, the fixture
+  table entries all ignore_nopv=false); fixture: TCG exposes NO sig
+  ⇒ silent; a sig ⇒ C prints `Hypervisor detected: %s` then guest
+  platform eras (init_platform/guest_late_init/pv_info.name/paravirt
+  patching) — unimplemented ⇒ faithful line + fail-loud) and
+  `x86_init.oem.banner()` (setup.c:1269, x86_init.c:94
+  `default_banner` = paravirt.c:42-46 printk KERN_INFO `Booting
+  paravirtualized kernel on %s`, pv_info.name = `bare hardware`
+  paravirt.c:93-94; lands right after the F.16d-1 gap line).
+- **F.16d-3** = CPU topo block — depends on the mb33 CPU
+  enumeration migration; lands between the same anchors.
+`NODE_DATA(0) allocated` (L59) belongs to the mb9-NUMA
 allocation-completion unit (real memblock alloc accounting for
-NODE_DATA), NOT to this era. Deferred with the gap kept recorded.
+NODE_DATA), NOT to this era. Gaps kept recorded until each lands.
 
 ## F.16a implementation spec (pinned, ready)
 

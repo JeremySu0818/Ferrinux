@@ -1,0 +1,8 @@
+/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z/.config:CONFIG_DMI=y
+/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z/.config:CONFIG_DMIID=y
+/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z/.config:# CONFIG_DMI_SYSFS is not set
+/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z/.config:CONFIG_DMI_SCAN_MACHINE_NON_EFI_FALLBACK=y
+/home/jeremy/ferrinux-ref/builds/btf-20261218T135138Z/.config:CONFIG_DMI=y
+/home/jeremy/ferrinux-ref/builds/btf-20261218T135138Z/.config:CONFIG_DMIID=y
+/home/jeremy/ferrinux-ref/builds/btf-20261218T135138Z/.config:# CONFIG_DMI_SYSFS is not set
+/home/jeremy/ferrinux-ref/builds/btf-20261218T135138Z/.config:CONFIG_DMI_SCAN_MACHINE_NON_EFI_FALLBACK=y
