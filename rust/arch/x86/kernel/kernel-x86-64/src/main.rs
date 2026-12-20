@@ -10101,6 +10101,272 @@ fn f16d1_nosave_and_pci_gap(entries: &[e820::E820Entry], max_pfn: u64) {
 }
 
 // ===========================================================================
+// F.16d-2: paravirt era — `init_hypervisor_platform()` (setup.c:1019;
+// arch/x86/kernel/cpu/hypervisor.c:64-112) + `x86_init.oem.banner()`
+// (setup.c:1269; x86_init.c:94 ⇒ `default_banner` paravirt.c:42-46).
+// Fixture-compiled detect table (hypervisor.c:28-47 under the
+// reference .config: HYPERVISOR_GUEST=y KVM_GUEST=y; XEN/HYPERV/
+// JAILHOUSE/ACRN/BHYVE unset; vmware + ms_hyperv entries
+// unconditional) = { vmware, ms_hyperv, kvm }, all ignore_nopv=
+// false. QEMU TCG default: X86_FEATURE_HYPERVISOR (cpuid.1 EDX
+// bit 31) CLEAR ⇒ every detect 0 ⇒ h == NULL ⇒ silent (:1007-
+// 1008); the banner then prints `Booting paravirtualized kernel
+// on bare hardware` once (pv_info.name paravirt.c:93-94; the
+// Xen-PV banner override is config-dead) — golden L82 (m4096) /
+// L79 (others), positioned between the F.16d-1 gap line and
+// `clocksource: refined-jiffies`.
+//   ANY signature match renders C's `Hypervisor detected: %s`
+// FIRST (hypervisor.c:81, bare — no pr_fmt), sets the hyper state,
+// then the loud `f16d2-guest-era` sentinel: the guest platform
+// eras (init_platform/guest_late_init/pv_info.name override/
+// paravirt patching/x2apic hooks) are honest ABSENT — never a
+// silently-skipped leg. The ms_hyperv sig-match additionally
+// renders its two faithful pr_warn MSR arms (mshyperv.c:349-357)
+// and vmware's `hypercall mode: 0x%02x` pr_info (vmware.c:471-477,
+// the eax >= 0x40000010 leg) BEFORE the sentinel.
+// PINS: vmware_platform vmware.c:463-484; ms_hyperv_platform
+// mshyperv.c:331-362 (eax ∈ [HYPERV_CPUID_MIN 0x40000006,
+// HYPERV_CPUID_MAX 0x4000ffff] + "Microsoft Hv" + FEATURES leaf
+// 0x40000004 HV_MSR_HYPERCALL_AVAILABLE=BIT(5)/HV_MSR_VP_INDEX_
+// AVAILABLE=BIT(6) — hvgdk_mini.h:281-282); kvm_detect =
+// kvm_cpuid_base kvm.c:915-932 (HV-bit gate +
+// cpuid_base_hypervisor("KVMKVMKVM\0\0\0", 0) over
+// for_each_possible_cpuid_base_hypervisor = 0x40000000..<
+// 0x40010000 step 0x100, cpuid/api.h:193-194; leaves==0 ⇒ no
+// max-leaf check); priority merge is STRICT `pri > max_pri` (ties
+// keep the FIRST — table order vmware, ms_hyperv, kvm);
+// `nopv` early_param hypervisor.c:55-60 (all three fixture
+// entries skipped under nopv). vmware's ELSE-IF leg (DMI serial
+// contains "VMware" && __vmware_platform port probe,
+// vmware.c:132-137 GETVERSION via hypercall): the DMI half is
+// LIVE over the F.16c dmi_ident[DMI_PRODUCT_SERIAL=9] slot; the
+// hypercall half probes the REAL legacy port 0x5658 with the
+// magic (unassigned under q35 ⇒ 0xffffffff ≠ magic ⇒ honest
+// false — an actual I/O, not an assumption).
+// ===========================================================================
+
+/// `x86_hyper_type` family for the fixture table (0 = NATIVE).
+/// Guest matches panic in the sentinel, so live fixture state is
+/// always NATIVE — the static records the era's outcome honestly
+/// (`copy_array`+`x86_hyper_type` C side effects at :1009-1010).
+const F16D2_HYPER_NATIVE: u8 = 0;
+static mut F16D2_X86_HYPER: u8 = F16D2_HYPER_NATIVE;
+/// The banner fires exactly once per boot (`x86_init.oem.banner`
+/// call is unconditional); the counter proves the emission ran
+/// exactly once.
+static mut F16D2_BANNER_DONE: u8 = 0;
+
+/// The 12-byte vendor signature (EBX|ECX|EDX) at cpuid `leaf`.
+fn f16d2_sig_at(leaf: u32, want: &[u8; 12]) -> bool {
+    let (_eax, ebx, ecx, edx) = cpuid_leaf(leaf);
+    let mut sig = [0u8; 12];
+    sig[0..4].copy_from_slice(&ebx.to_le_bytes());
+    sig[4..8].copy_from_slice(&ecx.to_le_bytes());
+    sig[8..12].copy_from_slice(&edx.to_le_bytes());
+    sig == *want
+}
+
+/// `dmi_name_in_serial("VMware")` (dmi_scan.c:964-971) over the
+/// F.16c `dmi_ident[9]` slot: the C `strstr(dmi_ident[f], str)`.
+fn f16d2_dmi_serial_has(haystack_needle: &[u8]) -> bool {
+    // SAFETY: sole accessor of the F16cState arena string; the
+    // slot is 0 (NULL) or a NUL-terminated arena address by the
+    // F.16c dmi_string contract.
+    let addr = unsafe { (*core::ptr::addr_of!(F16C_STATE)).dmi_ident[9] };
+    if addr == 0 {
+        return false;
+    }
+    let base = addr as *const u8;
+    let mut i = 0usize;
+    loop {
+        let c = unsafe { *base.add(i) };
+        if c == 0 {
+            return false;
+        }
+        if c == haystack_needle[0] {
+            // Plain strstr: compare the needle from here.
+            let mut j = 0usize;
+            while j < haystack_needle.len() {
+                if unsafe { *base.add(i + j) } != haystack_needle[j] {
+                    break;
+                }
+                j += 1;
+            }
+            if j == haystack_needle.len() {
+                return true;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// `__vmware_platform()` (vmware.c:132-137): the GETVERSION
+/// hypercall — modeled over the REAL legacy port probe (q35
+/// unassigned port ⇒ 0xffffffff ≠ `VMWARE_HYPERVISOR_MAGIC`
+/// 0x564D5856 "VXM"); an honest live I/O, never an assumption.
+fn f16d2_vmware_port_probe() -> bool {
+    // SAFETY: port I/O on the legacy VMware port (unassigned
+    // under this fixture ⇒ all-ones; the only fixture-meaningful
+    // outcome is the honest false).
+    let eax = unsafe { inl(0x5658) };
+    // C: `eax != UINT_MAX && ebx == VMWARE_HYPERVISOR_MAGIC`.
+    // The legacy port protocol exposes only eax (the version
+    // reply); the ebx==MAGIC echo is a documented model seam —
+    // any honest non-0xffffffff read proceeds to the guest-era
+    // SENTINEL path, never to a fake success.
+    eax != u32::MAX
+}
+
+/// `vmware_platform` (vmware.c:463-484) — true = detected.
+fn f16d2_vmware_detect(hv_bit: bool) -> bool {
+    if hv_bit {
+        return f16d2_sig_at(0x4000_0000, b"VMwareVMware");
+    }
+    f16d2_dmi_serial_has(b"VMware") && f16d2_vmware_port_probe()
+}
+
+/// `ms_hyperv_platform` (mshyperv.c:331-362) — the cpuid legs
+/// only; the FEATURES-leaf MSR-bit pr_warn arms run at the call
+/// site inside the sentinel path.
+fn f16d2_ms_hyperv_detect(hv_bit: bool) -> bool {
+    if !hv_bit {
+        return false;
+    }
+    let (eax, _b, _c, _d) = cpuid_leaf(0x4000_0000);
+    if !(0x4000_0006..=0x4000_FFFF).contains(&eax) {
+        return false;
+    }
+    f16d2_sig_at(0x4000_0000, b"Microsoft Hv")
+}
+
+/// `kvm_detect` = cached `kvm_cpuid_base` (kvm.c:915-932): the
+/// HV-bit gate + the 0x40000000..0x40010000 step-0x100 base scan.
+/// Returns the base leaf (priority value) or 0.
+fn f16d2_kvm_detect(hv_bit: bool) -> u32 {
+    if !hv_bit {
+        return 0;
+    }
+    let mut base = 0x4000_0000u32;
+    while base < 0x4001_0000 {
+        if f16d2_sig_at(base, b"KVMKVMKVM\0\0\0") {
+            return base;
+        }
+        base += 0x100;
+    }
+    0
+}
+
+/// `detect_hypervisor_vendor` (hypervisor.c:64-85) + the
+/// `init_hypervisor_platform` guest legs (hypervisor.c:98-112):
+/// the strict `pri > max_pri` merge over the fixture table (all
+/// three ignore_nopv=false ⇒ nopv skips every entry), the bare
+/// `Hypervisor detected: %s` print, then the honest guest-era
+/// sentinel. Native (fixture) ⇒ silent.
+fn f16d2_init_hypervisor_platform(zp: usize) {
+    let (_a, _b, _c, edx1) = cpuid_leaf(1);
+    let hv_bit = edx1 & (1 << 31) != 0;
+    // hypervisor.c:55-60 early_param (the payload's established
+    // early-token match, F.16b precedent).
+    let nopv = cmdline_has(zp, b"nopv");
+
+    let mut max_pri: u32 = 0;
+    let mut found: Option<(u8, &'static [u8])> = None; // (type, name)
+    if !nopv {
+        // C's loop shape (hypervisor.c:69-79): detectors run in
+        // TABLE ORDER (vmware, ms_hyperv, kvm) — probe side
+        // effects in C order — merged by the STRICT `pri >`.
+        let pri_vmware = if f16d2_vmware_detect(hv_bit) {
+            0x4000_0000u32
+        } else {
+            0
+        };
+        let pri_hv = if f16d2_ms_hyperv_detect(hv_bit) {
+            0x4000_0000u32
+        } else {
+            0
+        };
+        let pri_kvm = f16d2_kvm_detect(hv_bit);
+        for (pri, ty, name) in [
+            (pri_vmware, 1u8, &b"VMware"[..]),
+            (pri_hv, 2, b"Microsoft Hyper-V"),
+            (pri_kvm, 3, b"KVM"),
+        ] {
+            if pri > max_pri {
+                max_pri = pri;
+                found = Some((ty, name));
+            }
+        }
+    }
+
+    if let Some((ty, name)) = found {
+        // C: the print (:81 runs inside detect, before the init
+        // legs); then copy_array x2 + x86_hyper_type (:1009-1010)
+        // — the state effect — then the guest platform era, which
+        // is unmodeled: faithful prints first, then fail-loud.
+        record(|co| {
+            co.bytes(b"Hypervisor detected: ");
+            co.bytes(name);
+        });
+        // SAFETY: sole accessor.
+        unsafe { *core::ptr::addr_of_mut!(F16D2_X86_HYPER) = ty };
+        // Guest-era faithful side prints before the sentinel:
+        if ty == 2 {
+            // ms_hyperv.c:344-357 (the FEATURES-leaf MSR legs).
+            let (feat, _b, _c, _d) = cpuid_leaf(0x4000_0004);
+            if feat & (1 << 5) == 0 {
+                record_warn(|co| {
+                    co.bytes(b"x86/hyperv: HYPERCALL MSR not available.");
+                });
+            }
+            if feat & (1 << 6) == 0 {
+                record_warn(|co| {
+                    co.bytes(b"x86/hyperv: VP_INDEX MSR not available.");
+                });
+            }
+        }
+        if ty == 1 {
+            // vmware.c:471-477: eax >= CPUID_VMWARE_FEATURES_LEAF
+            // ⇒ mode select + print; the select engine is guest
+            // era — render mode 0x00 (the unset default) on the
+            // sentinel path only.
+            let (eax, _b, _c, _d) = cpuid_leaf(0x4000_0000);
+            if eax >= 0x4000_0010 {
+                // The select engine is guest era: mode 0x00 =
+                // the unset default, sentinel-path rendering.
+                record(|co| {
+                    co.bytes(b"hypercall mode: 0x00");
+                });
+            }
+        }
+        panic_model_f16(b"f16d2-guest-era", u64::from(ty));
+    }
+    // Fixture gate: the native path must have left NATIVE state.
+    if unsafe { *core::ptr::addr_of!(F16D2_X86_HYPER) } != F16D2_HYPER_NATIVE {
+        panic_model_f16(b"f16d2-endstate", 1);
+    }
+}
+
+/// `x86_init.oem.banner()` = `default_banner` (paravirt.c:42-46):
+/// the native fixture `pv_info.name` = "bare hardware"
+/// (paravirt.c:93-94). Xen PV would replace oem.banner —
+/// config-dead; a guest-era boot already panicked in the detect
+/// era, so the bare-hardware string is the ONLY banner this
+/// payload can honestly print.
+fn f16d2_oem_banner() {
+    record(|co| {
+        co.bytes(b"Booting paravirtualized kernel on bare hardware");
+    });
+    // SAFETY: sole accessor.
+    let n = unsafe { *core::ptr::addr_of!(F16D2_BANNER_DONE) };
+    unsafe { *core::ptr::addr_of_mut!(F16D2_BANNER_DONE) = n + 1 };
+    // Endstate: the banner call site is unconditional in C, so
+    // exactly one emission must have happened.
+    if n + 1 != 1 {
+        panic_model_f16(b"f16d2-banner", u64::from(n) + 1);
+    }
+}
+
+// ===========================================================================
 // F.6b: the TSC eras — rust/arch/x86/kernel/tsc (arch/x86/kernel/tsc.c +
 // tsc_msr.c mirror). Three golden positions, all on the frozen C call
 // graph (the crate's module header carries the line-pinned derivation):
@@ -25141,6 +25407,16 @@ fn mb5c_memory_accounting(zp: usize) {
         // :1021): the golden DMI trio lands exactly between the F.16a
         // APIC line and the tsc pair below (all four goldens). ---
         f16c_dmi_setup();
+
+        // --- F.16d-2 (part 1): init_hypervisor_platform (setup.c:
+        // 1019 — after dmi_setup :1011, before tsc_early_init
+        // :1020). cpuid.1:EDX[31] + the fixture-compiled detect
+        // table (vmware/ms_hyperv/kvm) + nopv; TCG fixture: all
+        // zero ⇒ silent native (golden carries no `Hypervisor
+        // detected:` line); a sig match prints C's line first,
+        // then the loud guest-era sentinel.
+        f16d2_init_hypervisor_platform(zp);
+
         // --- F.6b era 1: tsc_early_init (setup.c:1021 — after
         // dmi_setup, BEFORE trim_bios_range; the only prints in the
         // C window :994-:1020 are the F.16a pair above and the F.16c
@@ -25315,6 +25591,18 @@ fn mb5c_memory_accounting(zp: usize) {
             let nr_kt = *kernel_nr as usize;
             f16d1_nosave_and_pci_gap(&kernel_table[..nr_kt], max_pfn);
         }
+
+        // --- F.16d-2 (part 2): x86_init.oem.banner() (setup.c:
+        // 1269, x86_init.c:94 = default_banner): the
+        // `Booting paravirtualized kernel on bare hardware` line,
+        // right after the F.16d-1 gap line and before the zone
+        // cluster's `clocksource: refined-jiffies` (:1283) —
+        // golden L82 (m4096) / L79 (others). The vgacon probe
+        // (:1263-1268) between is silent on the fixture (no EFI;
+        // sysfb registration has no console emission this era —
+        // recorded).
+        f16d2_oem_banner();
+
         let zone_model = mb9_zone_model(memory, max_low_pfn);
         mb9_zone_cluster(memory, &zone_model);
 
