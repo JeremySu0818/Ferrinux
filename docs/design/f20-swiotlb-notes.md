@@ -106,7 +106,26 @@ in maps + inventory explicitly.
   cmdline (tokens absent on the fixture boot — the echoed
   cmdline proves it).
 
-## 5. Verification plan (draft)
+## 5. Golden placement (FIXED — initcall-level order)
+
+- vmlinux.lds.h:951-962 INIT_CALLS: levels 0..5, **rootfs**, 6, 7
+  — rootfs_initcall sits between fs(5) and devices(6) in 7.3.9.
+  That is why golden L290-291 (pci_iommu_init, rootfs) come
+  AFTER the PCI enumeration tail (pci_bus 0000:00 resource
+  lines + `PCI: CLS 0 bytes, default 64`, subsys/arch L283-289,
+  ALREADY modeled) and BEFORE the device-level probes (loop
+  L313, ahci L315+) and rootfs-level populate_rootfs
+  (`Unpacking initramfs...` L292 — same rootfs level, later by
+  link order — ALREADY modeled).
+- Payload call-site for the F.20b print pair: between the
+  `PCI: CLS` producer and the `Unpacking initramfs...` producer.
+- F.20a (pci_iommu_alloc + `area num 4.`): paging_init
+  (init_64.c:1340) — the golden L103 slot, i.e. between the
+  current producers of golden L102 and L104 (rcu-window anchor
+  region; pin exactly at implementation, the window checkers
+  arbitrate).
+
+## 6. Verification plan (draft)
 
 - Matrix: the 4096 boots gain the three lines (window checks +
   anchors for L103 in check_meminfo/zonemap region and L290 in

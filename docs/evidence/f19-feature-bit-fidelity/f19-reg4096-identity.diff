@@ -1,0 +1,18 @@
+4c4
+< Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Sun Dec 20 14:24:18 CST 2026
+---
+> Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Sun Dec 20 14:43:13 CST 2026
+28c28
+< tsc: Detected 3686.243 MHz processor
+---
+> tsc: Detected 3686.198 MHz processor
+120,121c120,121
+< clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a4526a4053, max_idle_ns: 881590968943 ns
+< Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.48 BogoMIPS (lpj=3686243)
+---
+> clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a44d12b720, max_idle_ns: 881591031679 ns
+> Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.39 BogoMIPS (lpj=3686198)
+146c146
+< Memory: 4118308K/4193780K available (806K kernel code, 757K rwdata, 56K rodata, 0K init, 1802K bss, 75388K reserved, 0K cma-reserved)
+---
+> Memory: 4118308K/4193780K available (807K kernel code, 757K rwdata, 56K rodata, 0K init, 1802K bss, 75388K reserved, 0K cma-reserved)

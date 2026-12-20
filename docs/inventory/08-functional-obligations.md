@@ -1540,7 +1540,10 @@ initialization; sequencing does not follow golden line order.
     fpu__init_system_xstate()/init_xstate_size CPUID.0xD sizing
     era (xstate.c:717-758). check_rcu_window modeled window 43→44
     (signal anchor — unweakened).
-  - NEXT (OPEN, F.19 — feature-bit fidelity corrections, merged
+  - **F.19 LANDED 2026-12-20** (matrix f19a **pass=20 fail=0**, attempts reg256=1 flag256=1 reg512=1 flag512=2 reg2048=1 flag2048=1 reg4096=1 flag4096=1, all boots reached-model;
+    evidence `docs/evidence/f19-feature-bit-fidelity/`; design
+    `docs/design/f19-feature-bit-fidelity.md`) (formerly NEXT/OPEN
+    — feature-bit fidelity corrections, merged
     with the F.16d-2 follow-on above): (1) f16d2 — the HV-bit GATE
     is faithful (pinned 7.3.9 C: vmware_platform gates on
     boot_cpu_has(X86_FEATURE_HYPERVISOR) with the DMI+port
@@ -1579,6 +1582,27 @@ initialization; sequencing does not follow golden line order.
     mislabels word-7 bit 30 (auxiliary word) — word 7 is
     Linux-defined scattered flags, NOT leaf-7 output; no C
     register correspondence (audit evidence: this entry).
+    Implementation verification: reg4096 normalized-identity vs
+    the F.18b baseline = ONLY permitted drift (build stamp, `tsc:
+    Detected` MHz + derived max_cycles/lpj/BogoMIPS, `Memory:`
+    kernel-code 806K→807K live-size line); flag2048/flag4096
+    zero non-drift; reg2048 adds one SeaBIOS
+    `Booting from ROM...` preamble-concat artifact (host serial
+    timing, payload-invariant); four boots zero sentinels all
+    reached-model; compare_boot DIFF-PASS; 8 window-checkers
+    rc=0; clippy 8-baseline; workspace 1032/0.
+  - NEXT (OPEN, F.20 — SWIOTLB/PCI-DMA era): golden m4096 L103
+    `software IO TLB: area num 4.` + L290-L291 `PCI-DMA: Using
+    software bounce buffering for IO (SWIOTLB)` + `software IO
+    TLB: mapped [mem …] (64MB)` — memory-CONDITIONAL (q35
+    max_possible_pfn > MAX_DMA32_PFN only above 4 GiB ⇒ the
+    4096-class boots gain the lines, 2048/512/256 boots stay
+    byte-identical; golden census witness-verified). Analysis
+    notes `docs/design/f20-swiotlb-notes.md`: real memblock
+    low allocation of the 64MB pool + slots/areas arrays + the
+    io_tlb_slot free-list init, `area num` from the
+    num_possible state, all IOMMU legs config/table-silenced,
+    the [mem …] permitted-drift contract.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.

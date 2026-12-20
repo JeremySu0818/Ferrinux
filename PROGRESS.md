@@ -67,7 +67,34 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
-- F.18b LANDED (matrix f18ba ****pass=20 fail=0****; evidence
+- F.19 LANDED (matrix f19a **pass=20 fail=0**; evidence
+  `docs/evidence/f19-feature-bit-fidelity/`; design
+  `docs/design/f19-feature-bit-fidelity.md`): three
+  register-provenance corrections, all log-invariant BY WITNESS
+  (golden ran with ECX[31]=SET + no hypervisor leaves +
+  Retpolines) and by measurement (normalized identity vs the
+  F.18b baseline = only build-stamp/TSC-derived/`Memory:`
+  kernel-code 806→807K drift; flag2048/4096 zero non-drift).
+  f16d2 HV bit EDX[31]→**ECX**[31] (cpufeatures.h:136; the audit
+  also CORRECTED the older ledger claim — C's three detectors DO
+  gate on the bit: vmware.c:465/mshyperv.c:336/kvm.c:920; the
+  gates were faithful, the register wasn't: TCG SETS ECX[31]
+  (cpu.c:8486) so the model had been running the wrong detector
+  legs and landing native accidentally); faithful shapes (vmware
+  pri 0x40000000/DMI-1, in-detector `vmware: hypercall mode`
+  with the live 0x40000010:ECX VMMCALL|VMCALL mask, in-detector
+  ms_hyperv FEATURES warns return-0-after-warn, dmi_available
+  conjunct); mb32 XSAVE 27→26; mb32 eibrs via C's
+  ARCH_CAP(7:EDX[29]-gated rdmsr 0x10a)∨(AUTOIBRS
+  0x80000021:EAX[8]∧¬SNP) chain (common.c:1355-1362,1502-1506)
+  with the SNP leg sentinel-honest (golden Retpolines = proof
+  unreachable). Zero sentinels 4 boots; reg4096 compare_boot
+  DIFF-PASS; 8 checkers rc=0; clippy 8; workspace 1032/0; image
+  1d3460e6…. Next: **F.20 SWIOTLB/PCI-DMA era** (analysis notes
+  docs/design/f20-swiotlb-notes.md COMPLETE — memory-conditional
+  golden trio m4096 L103/L290-291, real memblock 64MB pool +
+  slot free-list init, all IOMMU legs config/table-silent).
+- F.18b LANDED (matrix f18ba **pass=20 fail=0**; evidence
   `docs/evidence/f18b-sigframe/`; design
   `docs/design/f18b-sigframe.md`): golden L145
   `signal: max sigframe size: 1440` now comes from the REAL
