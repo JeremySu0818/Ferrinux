@@ -672,6 +672,28 @@ fn f7a_setup_local_apic() {
     // F.7b consumers (check_timer's LVT0 rewrite, end_local_APIC_setup)
     // reuse the decoded base rather than re-walking the MADT.
     unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(F7A_LAPIC_BASE), base as u64) };
+
+    // F.16a cross-leg gates (both legs run inside the same meminfo-
+    // gated mb5c flow, so a violation is a real ordering break, not
+    // a flag-off skip): (1) C order — apic_setup_apic_calls
+    // (setup.c:996) precedes the native LAPIC bring-up era, so the
+    // static-call wiring FACT must already hold HERE; (2) native
+    // identity — the default driver whose slots were wired is the
+    // NATIVE one, whose base this era just decoded + latched: it
+    // must be the FEE0 default (the F.15b MADT gate pins the
+    // declared value; this pins the LATCHED one the whole live
+    // dispatch runs on).
+    let f16a_wired = unsafe {
+        core::ptr::read_volatile(core::ptr::addr_of!(
+            (*core::ptr::addr_of!(F16A_STATE)).apic_calls_wired
+        ))
+    };
+    if !f16a_wired {
+        panic_model_f16(b"calls-after-native", 0);
+    }
+    if base as u64 != 0xFEE0_0000 {
+        panic_model_f16(b"native-base", base as u64);
+    }
 }
 
 /// The MADT LAPIC base latched by [`f7a_setup_local_apic`].
@@ -7547,6 +7569,166 @@ fn mb29_apic_hpet_window(zp: usize) {
         || (apic1, pin1, apic2, pin2) != (0, 2, -1, -1)
     {
         panic_model_apic_hpet_window();
+    }
+}
+
+// ===========================================================================
+// F.16a: BSP feature + APIC static-call setup — arch/x86/kernel/setup.c
+// (`x86_configure_nx` :848-854, `x86_report_nx` :856-870) +
+// arch/x86/kernel/apic/init.c (`apic_setup_apic_calls` :83-89, the
+// 15-slot `update_static_calls` :60-81) + the CPUID feature chain
+// (arch/x86/kernel/cpu/common.c generic_identify :1061-1065: extended
+// max = cpuid_eax(0x80000000) gated `(eax & 0xffff0000) == 0x80000000`,
+// the 0x80000001 EDX word read only when it reaches 0x80000001;
+// X86_FEATURE_NX = that EDX bit 20). setup_arch order (pinned block
+// setup.c:987-1020): x86_configure_nx (:987, SILENT, before
+// parse_early_param) → parse_early_param (:989) → x86_report_nx (:994,
+// PRINTS) → apic_setup_apic_calls (:996, PRINTS) → `if
+// (acpi_mps_check())` (:998-1004) → e820__finish_early_params (:1006,
+// silent: no e820 early params on this cmdline family) → dmi_setup
+// (:1011, the F.16c DMI trio) → init_hypervisor_platform (:1017,
+// SILENT on this platform family: VMware detection finds no DMI
+// vendor match on QEMU q35) → tsc_early_init (:1020, the f6b era-1
+// below). Golden slots: reference-m4096 L26 (NX) + L27 (APIC) exactly
+// between the e820 table (ends L25) and the tsc pair (L31-32); the
+// `e820__memory_setup` table print precedes both (setup.c:975) —
+// rust_main's RAM-map block, and mb5c (where the call below sits) runs
+// after it (design docs/design/f16-e820-to-ramdisk-cluster.md).
+// `acpi_mps_check` (arch/x86/kernel/acpi/boot.c:1739-1757): BOTH body
+// arms are preprocessor-gated `#if defined(CONFIG_X86_LOCAL_APIC) &&
+// !defined(CONFIG_X86_MPPARSE)` — the reference config BUILDS
+// MPPARSE=y (the golden's own "found SMP MP-table" print proves it),
+// so on this config family the function IS `return 0` and the
+// `if (acpi_mps_check())` leg is silent and keeps the APIC cap.
+// Documented config-gated no-op leg — no observable effect to model
+// (the MP-table scan itself lands with F.16e's mpparse leg).
+// The pinned 7.3.9 tree has NO `nx=` cmdline parameter (grep-pinned:
+// no setup_nx/nx_priority anywhere) — the NX legs are CPUID-only.
+// ===========================================================================
+
+/// F.16a state (see the section header).
+struct F16aState {
+    /// `__supported_pte_mask & _PAGE_NX` after `x86_configure_nx`
+    /// (the mask itself inits `~0`, init_64.c:106). RECORDED DEBT:
+    /// no pte-mask CONSUMER exists at this boot position (the page
+    /// tables are the stub image-layout decision M-B.6) — the
+    /// page-table era re-earns from this decision fact.
+    pte_mask_nx: bool,
+    /// Which `x86_report_nx` arm rendered: NX active (KERN_INFO,
+    /// setup.c:864) vs the missing-in-CPU pair (KERN_NOTICE,
+    /// :859-861; the non-PAE third arm is compile-dead on this
+    /// CONFIG_X86_64 build).
+    nx_active: bool,
+    /// `apic_setup_apic_calls` completed: the `apic->native_eoi =
+    /// apic->eoi` prefill + the 15 static-call slots (init.c:65-79:
+    /// eoi, native_eoi, write, read, send_IPI, send_IPI_mask,
+    /// send_IPI_mask_allbutself, send_IPI_allbutself, send_IPI_all,
+    /// send_IPI_self, icr_read, icr_write, wait_icr_idle,
+    /// wakeup_secondary_cpu, wakeup_secondary_cpu_64) wired to the
+    /// DEFAULT (native MSR/MMIO) driver — which IS the payload's
+    /// live dispatch (f7c_eoi writes APIC_EOI at f7a_lapic_base,
+    /// LIVE since F.7a; the F.7c clockevent/F.12 IRQ paths run
+    /// through it). HONEST PARTIAL MODEL: the wiring FACT is
+    /// recorded; the static-call machinery itself transfers when an
+    /// APIC-driver-object era (apic_install_driver) takes over.
+    apic_calls_wired: bool,
+}
+
+impl F16aState {
+    const fn new() -> Self {
+        F16aState {
+            pte_mask_nx: false,
+            nx_active: false,
+            apic_calls_wired: false,
+        }
+    }
+}
+
+static mut F16A_STATE: F16aState = F16aState::new();
+
+/// Fail-loud sentinel for the F.16a drift gates.
+fn panic_model_f16(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: f16 ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// M-B.16a — the era body (see the section header for the pinned
+/// call site/order and golden positions).
+fn f16a_nx_and_apic_calls() {
+    // SAFETY: single-threaded early boot, interrupts disabled, sole
+    // accessor (F16A_STATE static invariant).
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(F16A_STATE) };
+
+    // --- boot_cpu_has(X86_FEATURE_NX): the exact generic_identify
+    // chain (common.c:1061-1065) — extended max from leaf
+    // 0x80000000 (the 0xffff0000 mask IS the presence guard), the
+    // 0x80000001 EDX word read only once the max reaches it; NX is
+    // EDX bit 20. ---
+    let ext_raw = cpuid_leaf(0x8000_0000).0;
+    let ext_max = if ext_raw & 0xffff_0000 == 0x8000_0000 {
+        ext_raw
+    } else {
+        0
+    };
+    let nx = ext_max >= 0x8000_0001 && cpuid_leaf(0x8000_0001).3 & (1 << 20) != 0;
+
+    // --- x86_configure_nx (setup.c:848-854): the _PAGE_NX decision
+    // on __supported_pte_mask. The C calls it at :987 (before
+    // parse_early_param, for the early-EHCI-debug-console fixmap
+    // safety); nothing in the modeled window between :987 and the
+    // :994 report consumes the mask (no debug console, stub page
+    // tables), and the decision is CPUID-only time-independent —
+    // folding the leg into this era is stream-equivalent (recorded
+    // in the design note; the page-table era re-earns from the
+    // state fact). ---
+    st.pte_mask_nx = nx;
+
+    // --- x86_report_nx (setup.c:856-870): CONFIG_X86_64 build ⇒
+    // the two live arms. ---
+    if nx {
+        st.nx_active = true;
+        record(|co| co.bytes(b"NX (Execute Disable) protection: active"));
+    } else {
+        record(|co| co.bytes(b"Notice: NX (Execute Disable) protection missing in CPU!"));
+    }
+    // Golden-family drift gate: every reference capture runs on an
+    // NX-capable host (all goldens carry the ACTIVE line); a
+    // platform without it rendered the faithful C NOTICE above and
+    // the rest of the slice's windows would drift anyway — fail
+    // loud here (the line model protects C semantics, this gate
+    // protects the golden capture).
+    if !st.nx_active {
+        panic_model_f16(b"nx-absent", u64::from(ext_max));
+    }
+
+    // --- apic_setup_apic_calls (apic/init.c:83-89): `apic->
+    // native_eoi = apic->eoi` (default driver is the NATIVE one: its
+    // .eoi IS native_apic_msr_eoi) + the 15-slot static-call wiring
+    // + pr_info. The leg touches NO hardware (C is pure function-
+    // pointer wiring on the default apic object) — the payload's
+    // corresponding FACT: the native MSR/MMIO driver is the payload's
+    // only APIC implementation (f7c_eoi, the sole APIC_EOI writer,
+    // is what the F.7c LIVE clockevent path drives at vector 0x30 —
+    // exercised every boot since F.7a, its endstate gates re-earn
+    // the identity). The stream-order + native-base identity are
+    // gated in f7a_setup_local_apic (the LAPIC bring-up era, which
+    // runs after this point in C and here). The static-call
+    // MACHINERY itself transfers to an apic_install_driver era —
+    // documented partial model, never claimed machinery. ---
+    st.apic_calls_wired = true;
+    record(|co| co.bytes(b"APIC: Static calls initialized"));
+
+    // --- `if (acpi_mps_check())` (setup.c:998-1004): silent
+    // return-0 leg on the MPPARSE=y reference config (see the
+    // section header) — APIC stays enabled, cap stays. ---
+
+    if !(st.pte_mask_nx && st.nx_active && st.apic_calls_wired) {
+        panic_model_f16(b"endstate", 0);
     }
 }
 
@@ -22579,11 +22761,19 @@ fn mb5c_memory_accounting(zp: usize) {
         // D4/D10; trigger: the page-table unit reconciles reservation
         // semantics explicitly).
 
+        // --- F.16a: x86_report_nx + apic_setup_apic_calls
+        // (setup.c:994/:996 — after the RAM-map print :975, before
+        // dmi_setup :1011): golden L26-L27 (NX, APIC) land exactly
+        // between the e820 table (rust_main, printed before this
+        // function runs) and the tsc pair below. ---
+        f16a_nx_and_apic_calls();
+
         // --- F.6b era 1: tsc_early_init (setup.c:1021 — after
-        // dmi_setup, BEFORE trim_bios_range; nothing prints between
-        // them): the LIVE quick PIT calibration + the golden L31-32
-        // pair, positioned before the first last_pfn print (see the
-        // section header).
+        // dmi_setup, BEFORE trim_bios_range; the only prints in the
+        // C window :994-:1020 are the F.16a pair above and the F.16c
+        // DMI trio, still open): the LIVE quick PIT calibration + the
+        // golden L31-32 pair, positioned before the first last_pfn
+        // print (see the section header).
         f6b_tsc_early_era(zp);
 
         // --- trim_bios_range (setup.c:1031, BEFORE ingestion) ---
