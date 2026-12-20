@@ -867,26 +867,156 @@ impl i8259::PicPortIo for F7bPicPorts {
     }
 }
 
-/// The IOAPIC probe + MP-table decode over the RUNTIME MADT (the
-/// acpi_boot_init legs: acpi_parse_ioapic boot.c:467-492 →
-/// mp_register_ioapic io_apic.c:2672; acpi_parse_int_src_ovr
-/// boot.c:526-569 → mp_override_legacy_irq boot.c:372-403 →
-/// mp_register_ioapic_irq boot.c:439-466 (mp_save_irq dedup,
-/// io_apic.c:200-217); acpi_parse_nmi_src boot.c:571-585 is a
-/// NO-OP upstream — NMI entries never reach mp_irqs).
+/// Minimum significant hex digits for `%x`/`%#x` (the kernel's
+/// number() emits minimal digits; the zero edge — "0x0" — never
+/// occurs in this era's values and is gated by the legs themselves).
+fn f15b_hex_digits(v: u64) -> usize {
+    let mut nd = 1usize;
+    let mut x = v >> 4;
+    while x != 0 {
+        nd += 1;
+        x >>= 4;
+    }
+    nd
+}
+
+/// The polarity/trigger decode tables
+/// (drivers/acpi/tables.c:33-34 `mps_inti_flags_{polarity,trigger}`).
+const F15B_POL_STR: [&[u8]; 4] = [b"dfl", b"high", b"res", b"low"];
+const F15B_TRG_STR: [&[u8]; 4] = [b"dfl", b"edge", b"res", b"level"];
+
+/// F.15b subsystem state (arch/x86/kernel/acpi/boot.c statics):
+/// `pmtmr_ioport` (boot.c:98 — the later acpi_pm clocksource era
+/// re-earns `clocksource: acpi_pm` from THIS value),
+/// `acpi_int_src_ovr[NR_IRQS_LEGACY]` (boot.c:81),
+/// `acpi_sci_override_gsi` (boot.c:63, init INVALID_ACPI_IRQ),
+/// `acpi_lapic` (boot.c:69 — the IOAPIC-side half, `acpi_ioapic`,
+/// already lives on F7B_TABLES), and asm/hpet.h `hpet_address`/
+/// `hpet_blockid` (set from the HPET table's GAS address and
+/// `sequence` byte, NOT the `id` — boot.c:907-908).
+struct F15bState {
+    pmtmr_ioport: u32,
+    int_src_ovr: [bool; 16],
+    sci_override_gsi: u32,
+    acpi_lapic: bool,
+    hpet_address: u64,
+    hpet_blockid: u32,
+}
+
+impl F15bState {
+    const fn new() -> Self {
+        F15bState {
+            pmtmr_ioport: 0,
+            int_src_ovr: [false; 16],
+            sci_override_gsi: apic::ioapic::INVALID_ACPI_IRQ,
+            acpi_lapic: false,
+            hpet_address: 0,
+            hpet_blockid: 0,
+        }
+    }
+}
+
+static mut F15B_STATE: F15bState = F15bState::new();
+
+/// Fail-loud sentinel for the F.15b legs: every arm this era does
+/// not model (cmdline tweaks that change the legs' outcomes, MADT
+/// entry families beyond the fixture census, broken-BIOS HPET
+/// addresses, the synthetic-SCI fallback) terminates the boot
+/// LOUDLY — never a misprinted golden line, never a skipped one.
+fn panic_model_f15b(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: f15b ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// One `acpi_table_parse_madt()` pass (drivers/acpi/tables.c): walk
+/// the MADT subtables and feed only the `want`-typed entries. F.15b
+/// runs SEPARATE passes (not one byte-order pass) because upstream's
+/// legs are separate passes and the PRINT ORDER follows the pass
+/// order (golden: LAPIC_NMI before IOAPIC[0] before the five
+/// INT_SRC_OVR lines — a single pass would interleave them wrongly).
+/// `min_len` is the entry's struct size (the BAD_MADT_ENTRY gate —
+/// the fixture entries are all well-formed, a short one is drift);
+/// the outer bounds check keeps the historical `madt-entry-len`
+/// sentinel text.
+fn f15b_madt_pass<F: FnMut(usize)>(madt: usize, mlen: usize, want: u8, min_len: usize, f: &mut F) {
+    let end = madt + mlen;
+    let mut e = madt + 44;
+    while e + 2 <= end {
+        let t = unsafe { rd8(e) };
+        let l = unsafe { rd8(e + 1) } as usize;
+        if l < 2 || e + l > end {
+            panic_model_irq_substrate(b"madt-entry-len", l as u64); // BAD_MADT_ENTRY
+        }
+        if t == want {
+            if l < min_len {
+                panic_model_f15b(b"bogus-subtable", u64::from(want));
+            }
+            f(e);
+        }
+        e += l;
+    }
+}
+
+/// M-B.7b + F.15b — the `acpi_boot_init` era (setup.c:1241, golden
+/// L59-L68 cluster) over the RUNTIME MADT/FADT/HPET descriptors
+/// installed by F.15a, carrying the F.7b MP-table model.
 ///
-/// Era note (recorded deviation of POSITION): upstream runs this in
-/// setup_arch (golden L65 era, "IOAPIC[0]: apic_id 0, version 32,
-/// address 0xfec00000, GSI 0-23"); the payload does not yet cover
-/// that window, so this state-only step (the golden path emits
-/// nothing here) runs at the first position that CONSUMES the
-/// result: the mb24 window's nr_irqs derivation (early_irq_init +
-/// arch_probe_nr_irqs, vector.c:717-741 reads `gsi_top`).
-fn f7b_ioapic_probe() {
-    let madt = {
-        let root = acpi_root();
-        acpi_find_table(&root, b"APIC")
-    };
+/// The pinned chain (docs/design/f15b-acpi-boot-init.md):
+/// `early_acpi_boot_init` (setup.c:1198) legs `acpi_parse_madt`
+/// (boot.c:130) + `early_acpi_parse_madt_lapic_addr_ovr` (:1030) +
+/// `register_lapic_address` are ALL silent state — the fixture has
+/// no LAPIC_ADDR_OVR and the F.7a live base already equals the MADT
+/// address, so their C position (before initmem_init) is
+/// unobservable from this stream; they run at the head here.
+/// `acpi_boot_init` (boot.c:1643) then runs in C order: SBFT
+/// (absent-leg gate) → `acpi_parse_fadt` (:969, PM-Timer leg ⇒
+/// golden "PM-Timer IO Port") → `acpi_process_madt` (:1371: LAPIC
+/// census (:1057, printers pr_debug SILENT), LAPIC_NMI (:349 ⇒
+/// golden "LAPIC_NMI"), IO_APIC registration (mpparse/io_apic.c:2757
+/// ⇒ golden "IOAPIC[0]", over the F.7b live MMIO VER probe),
+/// INT_SRC_OVR (:525 ⇒ golden ×5, SCI arm :496 with the
+/// compat-rewrite), the synthetic-SCI tail (:1231),
+/// `mp_config_acpi_legacy_irqs` (:1113), NMI_SRC (:572 print+TBD),
+/// `acpi_set_irq_model_ioapic` ⇒ "Using ACPI (MADT)" (:1340)) →
+/// `acpi_parse_hpet` (:897 ⇒ golden "HPET id" — the print MOVED
+/// from the post-clocksource-switch replay position) → BGRT/SPCR
+/// absence gates.
+fn f15b_acpi_boot_init(zp: usize) {
+    // Cmdline refusals at the FIRST CONSUMER point: C's
+    // `ioapic_is_disabled`/`acpi_noirq` gates (boot.c:1205-1216)
+    // skip the IOAPIC passes (with a pr_info this era does not
+    // model); `acpi=` any value, `noacpi` and `nolapic` change
+    // earlier states (the mb36f-era gate rejects them all
+    // eventually — refusing HERE first keeps this era from
+    // misprinting the golden cluster on a boot where C prints a
+    // different shape). `acpi_skip_timer_override` (boot.c:550)
+    // drops the timer-0 leg; `acpi_sci=` (boot.c:505-510) rewrites
+    // the SCI arm's flags — both unmodelled.
+    let toks: [&[u8]; 7] = [
+        b"acpi=",
+        b"noacpi",
+        b"noapic",
+        b"nolapic",
+        b"acpi_noirq",
+        b"acpi_skip_timer_override",
+        b"acpi_sci=",
+    ];
+    for tok in toks {
+        if cmdline_has(zp, tok) {
+            panic_model_f15b(tok, 0);
+        }
+    }
+
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(F15B_STATE) };
+
+    // ---- early_acpi_boot_init (setup.c:1198) — silent legs.
+    let root = acpi_root();
+    let madt = acpi_find_table(&root, b"APIC");
     if madt == 0 {
         panic_model_irq_substrate(b"madt", 0);
     }
@@ -894,117 +1024,394 @@ fn f7b_ioapic_probe() {
     if mlen < 44 || acpi_checksum(madt, mlen) != 0 {
         panic_model_irq_substrate(b"madt-checksum", mlen as u64);
     }
+    // `acpi_parse_madt` (boot.c:130): lapic_address u32 @36 +
+    // flags u32 @40; pr_debug SILENT. Fixture-family facts: the LAPIC
+    // base is the F.7a LIVE base (register_lapic_address STATE ONLY —
+    // never remap here), and PCAT_COMPAT must be set (the
+    // legacy_pic_pcat_compat leg; the family without it changes the
+    // legacy_pic model = out of model). `default_acpi_madt_oem_check`
+    // (:160) and the FADT-rev>6 online-capable leg (:154) are silent
+    // quirk-list state the fixture never activates.
+    let lapic_addr = unsafe { rd32(madt + 36) };
+    if lapic_addr != 0xFEE0_0000 {
+        panic_model_f15b(b"lapic-base", u64::from(lapic_addr));
+    }
+    if unsafe { rd32(madt + 40) } & 0x1 == 0 {
+        panic_model_f15b(b"pcat-compat", u64::from(unsafe { rd32(madt + 40) }));
+    }
+    // `early_acpi_parse_madt_lapic_addr_ovr` (boot.c:1030): a
+    // type-11 override would replace acpi_lapic_addr BEFORE
+    // register_lapic_address — out of the fixture family.
+    let mut addr_ovr = 0usize;
+    f15b_madt_pass(madt, mlen, 5, 10, &mut |_| addr_ovr += 1);
+    if addr_ovr != 0 {
+        panic_model_f15b(b"lapic-addr-ovr", 0);
+    }
+    // `acpi_reduced_hw_init` (boot.c:1546): gated by
+    // acpi_gbl_reduced_hardware — checked with the FADT below.
 
-    let tables = unsafe { &mut *core::ptr::addr_of_mut!(F7B_TABLES) };
-    // boot.c:1124 — the ISA bus is marked not-PCI once by the ACPI
-    // MADT walk (the find_isa_irq_* guard).
-    tables.isa_bus_not_pci = true;
-
-    let mut e = madt + 44;
-    while e + 2 <= madt + mlen {
-        let t = unsafe { rd8(e) };
-        let l = unsafe { rd8(e + 1) } as usize;
-        if l < 2 || e + l > madt + mlen {
-            panic_model_irq_substrate(b"madt-entry-len", l as u64); // BAD_MADT_ENTRY
+    // ---- acpi_boot_init (setup.c:1241), C order.
+    // `dmi_check_system(acpi_dmi_table_late)` :1646 — D-15-1 family
+    // (the DMI decode era is a recorded golden gap; no fixture boot
+    // activates the quirk list). SBFT (`acpi_parse_sbf` :963,
+    // parsed at :1653): the fixture carries no "BOOT" table —
+    // enforced with the BGRT/SPCR scan at the tail below.
+    //
+    // `acpi_table_parse(ACPI_SIG_FADT, acpi_parse_fadt)` (boot.c:969):
+    // the boot_flags legs (i8042/cmos-rtc/vga/pnpbios) are pr_debug
+    // + x86_platform.legacy state — F.11c/F.14a already consume the
+    // pinned F.13 model values; cross-checked, not re-derived. The
+    // PM-Timer leg (boot.c:1000-1020, CONFIG_X86_PM_TIMER):
+    let facp = acpi_find_table(&root, b"FACP");
+    if facp == 0 {
+        panic_model_f15_tables(b"facp", 0);
+    }
+    let flen = unsafe { rd32(facp + 4) } as usize;
+    // SAFETY: the identity-map window note (F15Src); the FACP span
+    // is the descriptor's own header-declared extent (the F.15a
+    // lifecycle validated the header before installing it).
+    let fbytes = unsafe { core::slice::from_raw_parts(facp as *const u8, flen) };
+    let fadt = match acpi_parse::fadt::Fadt::parse(fbytes) {
+        Ok(f) => f,
+        Err(_) => panic_model_f15b(b"facp-reparse", flen as u64),
+    };
+    if fadt.reduced_hardware {
+        panic_model_f15b(b"reduced-hw", 0);
+    }
+    let pmt: u32 = if fadt.revision >= 3 {
+        // FADT2_REVISION_ID = 3 (actbl.h:267): the XPTI GAS must be
+        // SystemIO (boot.c:1003-1005 `return 0` otherwise — a
+        // pmtmr-less config that would erase the acpi_pm era = out
+        // of family); the X address is used when nonzero, else the
+        // legacy u32 (@0x4C) is selectively expanded (boot.c:
+        // 1007-1014).
+        if flen < acpi_parse::fadt::XPMTMR + 12 {
+            panic_model_f15b(b"facp-window", flen as u64);
         }
-        match t {
-            1 if l >= 12 => {
-                // ACPI_MADT_TYPE_IO_APIC: id @+2, address @+4,
-                // gsi_base @+8 (struct acpi_madt_io_apic).
-                let id = unsafe { rd8(e + 2) };
-                let address = unsafe { rd32(e + 4) };
-                let gsi_base = unsafe { rd32(e + 8) };
-                let mut io = F7bIoApic {
-                    base: address as usize,
-                };
-                if let Err(err) = tables.mp_register_ioapic(&mut io, id, address, gsi_base) {
-                    panic_model_irq_substrate(b"ioapic-register", err as u64);
-                }
-            }
-            2 if l >= 10 => {
-                // ACPI_MADT_TYPE_INTERRUPT_SOURCE_OVERRIDE
-                // (struct acpi_madt_interrupt_override, actbl2.h:1336-
-                // 1342, entry length 10): bus @+2 (0 = ISA), source_irq
-                // @+3, global_irq u32 @+4, inti_flags u16 @+8 — the
-                // live QEMU MADT bytes dumped in the f7b-live debug
-                // boot match this layout exactly (e.g.
-                // `02 0a 00 05 05 00 00 00 0d 00` = 5→5 high level).
-                let source = unsafe { rd8(e + 3) } as u32;
-                let gsi = unsafe { rd32(e + 4) };
-                let flags = unsafe { rd16(e + 8) } as u32;
-                // mp_register_ioapic_irq (boot.c:456):
-                // `mp_irq.irqflag = (trigger << 2) | polarity` with
-                // the RAW decoded 2-bit fields (boot.c:544-545 legs:
-                // `inti_flags & POLARITY_MASK`, `(inti_flags &
-                // TRIGGER_MASK) >> 2`). The MP encoding (mpspec_def.h:
-                // 131-141) is the same bit layout — polarity bits 0-1,
-                // trigger bits 2-3 — so the nibble carries straight
-                // through. QEMU timer override 0→2: 0x0 (conforms);
-                // the 5/9/10/11 overrides: 0xd (level, active-high).
-                let irqflag = (((flags >> 2) & 0x3) << 2 | (flags & 0x3)) as u16;
-                // Both the SCI arm (acpi_sci_ioapic_setup) and the
-                // generic arm end in mp_override_legacy_irq for
-                // legacy sources; the payload models the generic
-                // arm and gates the golden source set below.
-                if source >= 16 {
-                    panic_model_irq_substrate(b"ovr-source", u64::from(source));
-                }
-                // mp_register_ioapic_irq: resolve the GSI to an
-                // ioapic pin (mp_find_ioapic /
-                // mp_find_ioapic_pin).
-                let (idx, pin) = match f7b_gsi_lookup(gsi as usize) {
-                    Some(v) => v,
-                    None => panic_model_irq_substrate(b"ovr-gsi", u64::from(gsi)),
-                };
-                let dstapic = tables.ioapics[idx].id;
-                if tables
-                    .mp_register_irq(apic::ioapic::MpIrq {
-                        srcbus: apic::ioapic::MP_ISA_BUS,
-                        srcbusirq: source as u8,
-                        dstapic,
-                        dstirq: pin as u8,
-                        irqtype: apic::ioapic::MP_INT,
-                        irqflag,
-                    })
-                    .is_err()
-                {
-                    panic_model_irq_substrate(b"irq-sources-full", u64::from(gsi));
-                }
-                // The `isa_irq_to_gsi[]` bookkeeping of
-                // `mp_override_legacy_irq` (boot.c:399-401): a
-                // colliding identity GSI slot is INVALIDated (the
-                // 0→2 timer override kills line 2 — THE mechanism
-                // that keeps the cascade out of the identity pass and
-                // out of every later pin mapping).
-                tables.mp_override_legacy_irq_map(source, gsi);
-            }
-            7 => {
-                // ACPI_MADT_TYPE_NMI_SOURCE — upstream's parse is a
-                // literal no-op ("TBD: Support nimsrc entries?"),
-                // reproduced: decoded-and-ignored, never registered.
-            }
-            _ => {
-                // LAPIC (0) / LAPIC_NMI (3) / IO_SAPIC families /
-                // x2APIC (9/10) — the processor topology is the
-                // acpi_topology era's live decode; x2apic would
-                // reroute the whole APIC model and is caught there
-                // (acpi_topology panics on types 9/10).
-            }
+        if fbytes[acpi_parse::fadt::XPMTMR] != 1 {
+            panic_model_f15b(b"pmt-space", u64::from(fbytes[acpi_parse::fadt::XPMTMR]));
         }
-        e += l;
+        let x = unsafe { rd64(facp + acpi_parse::fadt::XPMTMR + 4) };
+        if x == 0 {
+            unsafe { rd32(facp + acpi_parse::fadt::PMTMR_BLK) }
+        } else {
+            x as u32
+        }
+    } else if flen >= acpi_parse::fadt::PMTMR_BLK + 4 {
+        unsafe { rd32(facp + acpi_parse::fadt::PMTMR_BLK) }
+    } else {
+        panic_model_f15b(b"facp-window", flen as u64)
+    };
+    // Gate: the raw C-select equals the pinned F.13 model selection
+    // (the consumer-continuity proof for the later acpi_pm era) and
+    // the fixture-family port 0x608; a different firmware shape
+    // fails HERE, loudly.
+    if u64::from(pmt) != fadt.pm_timer_blk || pmt != 0x608 {
+        panic_model_f15b(b"pmt-select", u64::from(pmt));
+    }
+    if pmt != 0 {
+        st.pmtmr_ioport = pmt;
+        record(|co| {
+            co.bytes(b"ACPI: PM-Timer IO Port: ");
+            co.hashlx(u64::from(pmt));
+        });
     }
 
+    // `acpi_process_madt` (boot.c:1371): `acpi_parse_madt` again
+    // (idempotent state, silent) then the LAPIC + IOAPIC entry
+    // passes below.
+    let tables = unsafe { &mut *core::ptr::addr_of_mut!(F7B_TABLES) };
+    // boot.c:1124 (`mp_config_acpi_legacy_irqs`' set_bit) — the ISA
+    // bus is marked not-PCI once by the ACPI MADT walk (the
+    // find_isa_irq_* guard).
+    tables.isa_bus_not_pci = true;
+
+    // `acpi_parse_madt_lapic_entries` (boot.c:1057). SAPIC (:1064):
+    // the Itanium family — absent on the fixture, loud if present.
+    let mut sapic = 0usize;
+    f15b_madt_pass(madt, mlen, 7, 12, &mut |_| sapic += 1);
+    if sapic != 0 {
+        panic_model_f15b(b"sapic", 0);
+    }
+    // LAPIC census (`acpi_check_lapic` :237 + `acpi_parse_lapic`
+    // :251 → generic_processor_info — the mb33 topology era owns the
+    // processor REGISTRATION, recorded integration debt; this leg
+    // validates + counts + sets `acpi_lapic`). X2APIC (:9/10) would
+    // reroute the whole APIC model (the mb33 acpi_topology era
+    // refuses types 9/10 equally — refusal MOVED HERE as the first
+    // consumer point).
+    let mut lapic_count = 0usize;
+    let mut lapic_seen = 0u64;
+    {
+        let mut check = |e: usize| {
+            let id = unsafe { rd8(e + 3) };
+            let flags = unsafe { rd32(e + 4) };
+            if id == 0xff {
+                return; // acpi_check_lapic "Ignore invalid ID"
+            }
+            // `acpi_is_processor_usable` (boot.c:166): the online-
+            // capable family is unmodelled — the fixture LAPICs are
+            // all ENABLED.
+            if flags & 0x1 == 0 {
+                panic_model_f15b(b"lapic-disabled", u64::from(id));
+            }
+            if id >= 64 || lapic_seen & (1u64 << id) != 0 {
+                panic_model_f15b(b"lapic-dup", u64::from(id));
+            }
+            lapic_seen |= 1u64 << id;
+            lapic_count += 1;
+        };
+        f15b_madt_pass(madt, mlen, 0, 8, &mut check);
+    }
+    let mut x2apic = 0usize;
+    f15b_madt_pass(madt, mlen, 9, 14, &mut |_| x2apic += 1);
+    if x2apic != 0 {
+        panic_model_f15b(b"x2apic", 0);
+    }
+    // `acpi_parse_madt_lapic_entries` :1088: no LAPICs at all ⇒
+    // pr_err "No LAPIC entries present" + -ENODEV (an ACPI-less-SMP
+    // lineage — out of model); the fixture census is exactly the
+    // four enabled boot CPUs (ids 0-3, the mb33 topology pins).
+    if lapic_count == 0 {
+        panic_model_f15b(b"no-lapic", 0);
+    }
+    if lapic_count != 4 || lapic_seen != 0b1111 {
+        panic_model_f15b(b"lapic-census", lapic_seen);
+    }
+    st.acpi_lapic = true; // :1374 `acpi_lapic = 1`
+                          // X2APIC_NMI (:1100): the printer fires only with x2apic state —
+                          // fixture zero, loud otherwise (the x2apic family).
+    let mut x2nmi = 0usize;
+    f15b_madt_pass(madt, mlen, 10, 8, &mut |_| x2nmi += 1);
+    if x2nmi != 0 {
+        panic_model_f15b(b"x2apic-nmi", 0);
+    }
+    // `acpi_parse_lapic_nmi` (boot.c:349): printer (tables.c:110) +
+    // the lint!=1 pr_warn. Entry: acpi_id @2, inti_flags u16 @3,
+    // lint @5.
+    {
+        let emit = |e: usize| {
+            let acpi_id = unsafe { rd8(e + 2) };
+            let flags = unsafe { rd16(e + 3) } as usize;
+            let lint = unsafe { rd8(e + 5) };
+            record(|co| {
+                co.bytes(b"ACPI: LAPIC_NMI (acpi_id[0x");
+                co.hex(u64::from(acpi_id), 2);
+                co.bytes(b"] ");
+                co.bytes(F15B_POL_STR[flags & 0x3]);
+                co.bytes(b" ");
+                co.bytes(F15B_TRG_STR[(flags >> 2) & 0x3]);
+                co.bytes(b" lint[0x");
+                co.hex(u64::from(lint), f15b_hex_digits(u64::from(lint)));
+                co.bytes(b"])");
+            });
+            if lint != 1 {
+                record(|co| co.bytes(b"ACPI: NMI not connected to LINT 1!"));
+            }
+        };
+        f15b_madt_pass(madt, mlen, 4, 6, &mut { emit });
+    }
+
+    // `acpi_parse_madt_ioapic_entries` (boot.c:1185) — the F.7b
+    // model, now DRIVEN by the MADT walk at the golden position.
+    // `acpi_parse_ioapic` (boot.c:467): BAD_MADT gate (pass), the
+    // pr_debug printer (silent), `mp_register_ioapic` (io_apic.c:
+    // 2672 — live MMIO VER probe) + its golden print (:2757) over
+    // the JUST-REGISTERED live state.
+    let ioapic_leg = |e: usize| {
+        let id = unsafe { rd8(e + 2) };
+        let address = unsafe { rd32(e + 4) };
+        let gsi_base = unsafe { rd32(e + 8) };
+        let idx = tables.nr_ioapics;
+        let mut io = F7bIoApic {
+            base: address as usize,
+        };
+        if let Err(err) = tables.mp_register_ioapic(&mut io, id, address, gsi_base) {
+            panic_model_irq_substrate(b"ioapic-register", err as u64);
+        }
+        // The landing check (io_apic.c assigns the slot in GSI-base
+        // order; the fixture has a single IOAPIC → slot 0).
+        if tables.nr_ioapics != idx + 1 || tables.ioapics[idx].id != id {
+            panic_model_f15b(b"ioapic-slot", idx as u64);
+        }
+        let io0 = &tables.ioapics[idx];
+        record(|co| {
+            co.bytes(b"IOAPIC[");
+            co.dec_width(idx as u64, 0);
+            co.bytes(b"]: apic_id ");
+            co.dec_width(u64::from(io0.id), 0);
+            co.bytes(b", version ");
+            co.dec_width(u64::from(io0.apicver), 0);
+            co.bytes(b", address 0x");
+            co.hex(
+                u64::from(io0.address),
+                f15b_hex_digits(u64::from(io0.address)),
+            );
+            co.bytes(b", GSI ");
+            co.dec_width(u64::from(io0.gsi_base), 0);
+            co.bytes(b"-");
+            co.dec_width(u64::from(io0.gsi_end), 0);
+        });
+    };
+    f15b_madt_pass(madt, mlen, 1, 12, &mut { ioapic_leg });
+    if tables.nr_ioapics == 0 {
+        panic_model_irq_substrate(b"no-ioapic", 0); // boot.c:1216 pr_err
+    }
+
+    // `acpi_parse_int_src_ovr` (boot.c:525), print-first then the
+    // arms. Entry: bus @2, source_irq @3, global_irq u32 @4,
+    // inti_flags u16 @8 (actbl MADT layout; the live QEMU bytes
+    // dumped in the f7b-live debug boot match this exactly, e.g.
+    // `02 0a 00 05 05 00 00 00 0d 00` = 5→5 high level).
+    {
+        let sci = u32::from(fadt.sci_interrupt);
+        if sci == 0 {
+            // The synthetic tail arm would fire with sci 0 handled
+            // differently (boot.c:1231 `&& sci_interrupt`) — model
+            // the override arm against a real SCI only.
+            panic_model_f15b(b"sci-zero", 0);
+        }
+        let mut ovr = |e: usize| {
+            let bus = unsafe { rd8(e + 2) };
+            let source = unsafe { rd8(e + 3) } as u32;
+            let gsi = unsafe { rd32(e + 4) };
+            let flags = unsafe { rd16(e + 8) } as usize;
+            record(|co| {
+                co.bytes(b"ACPI: INT_SRC_OVR (bus ");
+                co.dec_width(u64::from(bus), 0);
+                co.bytes(b" bus_irq ");
+                co.dec_width(u64::from(source), 0);
+                co.bytes(b" global_irq ");
+                co.dec_width(u64::from(gsi), 0);
+                co.bytes(b" ");
+                co.bytes(F15B_POL_STR[flags & 0x3]);
+                co.bytes(b" ");
+                co.bytes(F15B_TRG_STR[(flags >> 2) & 0x3]);
+                co.bytes(b")");
+            });
+            if flags & !0xf != 0 {
+                // tables.c:91 `INT_SRC_OVR unexpected reserved
+                // flags` (C continues with the same flag masks —
+                // modeled, not sentinel-ed).
+                record(|co| {
+                    co.bytes(b"ACPI: INT_SRC_OVR unexpected reserved flags: 0x");
+                    co.hex(flags as u64, f15b_hex_digits(flags as u64));
+                });
+            }
+            if source < 16 {
+                st.int_src_ovr[source as usize] = true; // boot.c:544
+            }
+            if source >= 16 {
+                panic_model_irq_substrate(b"ovr-source", u64::from(source));
+            }
+            let mut polarity = flags & 0x3;
+            let mut trigger = (flags >> 2) & 0x3;
+            if source == sci {
+                // `acpi_sci_ioapic_setup` (boot.c:496): the compat
+                // rewrite (trigger 0→3 "level", polarity 0→3 "low"),
+                // then mp_override_legacy_irq for legacy sources,
+                // then `acpi_sci_override_gsi = gsi` (:522). The
+                // `acpi_penalize_sci_irq` leg is pci/link-era state
+                // — integration debt (the F.9 _OSC/PnP consumers
+                // already pin its observable effects); `acpi_sci=`
+                // cmdline rewriting is refused at the head.
+                if trigger == 0 {
+                    trigger = 3;
+                }
+                if polarity == 0 {
+                    polarity = 3;
+                }
+                st.sci_override_gsi = gsi;
+            } else if source == 0 {
+                // The timer-0 legs (boot.c:550-561): the
+                // `acpi_skip_timer_override` drop is refused at the
+                // head; `acpi_fix_pin2_polarity` is a DMI-quirk-set
+                // bool (fixture false) and only matters when the
+                // override carries a polarity — a timer override
+                // that is NOT the fixture's conforming 0→2 is the
+                // quirk family.
+                if gsi != 2 || flags != 0 {
+                    panic_model_f15b(b"timer0-quirk", u64::from(gsi));
+                }
+            }
+            // `mp_override_legacy_irq` (boot.c:372) →
+            // `mp_register_ioapic_irq` (boot.c:439):
+            // `mp_irq.irqflag = (trigger << 2) | polarity` with the
+            // decoded 2-bit fields — the MP encoding (mpspec_def.h:
+            // 131-141) is the same bit layout, so the nibble carries
+            // straight through. QEMU timer override 0→2: 0x0
+            // (conforms); the 5/9/10/11 overrides: 0xd (level,
+            // active-high).
+            let irqflag = ((trigger as u16) << 2) | polarity as u16;
+            let (idx, pin) = match f7b_gsi_lookup(gsi as usize) {
+                Some(v) => v,
+                None => panic_model_irq_substrate(b"ovr-gsi", u64::from(gsi)),
+            };
+            let dstapic = tables.ioapics[idx].id;
+            if tables
+                .mp_register_irq(apic::ioapic::MpIrq {
+                    srcbus: apic::ioapic::MP_ISA_BUS,
+                    srcbusirq: source as u8,
+                    dstapic,
+                    dstirq: pin as u8,
+                    irqtype: apic::ioapic::MP_INT,
+                    irqflag,
+                })
+                .is_err()
+            {
+                panic_model_irq_substrate(b"irq-sources-full", u64::from(gsi));
+            }
+            // The `isa_irq_to_gsi[]` bookkeeping of
+            // `mp_override_legacy_irq` (boot.c:399-401): a colliding
+            // identity GSI slot is INVALIDated (the 0→2 timer
+            // override kills line 2 — THE mechanism that keeps the
+            // cascade out of the identity pass and out of every
+            // later pin mapping).
+            tables.mp_override_legacy_irq_map(source, gsi);
+        };
+        f15b_madt_pass(madt, mlen, 2, 10, &mut ovr);
+    }
+    // The synthetic-SCI tail (boot.c:1231): "If BIOS did not supply
+    // an INT_SRC_OVR for the SCI pretend we got one" — the fixture
+    // HAS the gsi-9 override (sci 9 == FADT.sci_interrupt), so the
+    // leg is NEVER-TAKEN here; a firmware without the SCI override
+    // would register an extra compat-flags mp_irq entry — unmodelled
+    // family, loud.
+    if st.sci_override_gsi == apic::ioapic::INVALID_ACPI_IRQ {
+        panic_model_f15b(b"synthetic-sci", 0);
+    }
     // `mp_config_acpi_legacy_irqs` (acpi/boot.c:1113-1178, run from
     // `acpi_parse_madt_ioapic_entries` :1236 AFTER the INT_SRC_OVR
     // pass): register an identity `mp_irqs` entry (irqflag 0
     // "Conforming") for every ISA line whose `acpi_isa_irq_to_gsi`
-    // resolves and no override claims (`pr_debug "ACPI: IRQ%d used by
-    // override"` arms stay silent at this loglevel). On the golden
-    // QEMU shape this adds isa 1,3,4,6,7,8,12-15 (10 entries; the
-    // instrumented reference's FEXPR idx 5..14) to the 5 MADT
-    // entries.
+    // resolves and no override claims (`pr_debug "ACPI: IRQ%d used
+    // by override"` arms stay silent at this loglevel). On the
+    // golden QEMU shape this adds isa 1,3,4,6,7,8,12-15 (10
+    // entries; the instrumented reference's FEXPR idx 5..14) to the
+    // 5 MADT entries.
     if tables.mp_config_acpi_legacy_irqs().is_err() {
         panic_model_irq_substrate(b"legacy-irqs-full", tables.mp_irq_entries as u64);
+    }
+    // `acpi_parse_nmi_src` (boot.c:572): the printer (tables.c:103
+    // `NMI_SRC (%s %s global_irq %d)`) then "TBD: Support nimsrc
+    // entries?" — a literal no-op upstream, reproduced: decoded,
+    // printed, never registered. Entry: global_irq u32 @2,
+    // inti_flags u16 @6. Fixture census: none.
+    {
+        let emit = |e: usize| {
+            let gsi = unsafe { rd32(e + 2) };
+            let flags = unsafe { rd16(e + 6) } as usize;
+            record(|co| {
+                co.bytes(b"ACPI: NMI_SRC (");
+                co.bytes(F15B_POL_STR[flags & 0x3]);
+                co.bytes(b" ");
+                co.bytes(F15B_TRG_STR[(flags >> 2) & 0x3]);
+                co.bytes(b" global_irq ");
+                co.dec_width(u64::from(gsi), 0);
+                co.bytes(b")");
+            });
+        };
+        f15b_madt_pass(madt, mlen, 3, 8, &mut { emit });
     }
     // `acpi_set_irq_model_ioapic` (boot.c:756-762, run at :1303 once
     // the ioapic parse succeeded): `acpi_ioapic = 1` — the guard that
@@ -1100,6 +1507,83 @@ fn f7b_ioapic_probe() {
     ];
     if tables.isa_irq_to_gsi != gsi_end {
         panic_model_irq_substrate(b"isa-gsi-state", u64::from(tables.isa_irq_to_gsi[2]));
+    }
+    // The `acpi_int_src_ovr[]` end state (boot.c:81, set by the
+    // override pass :544 — the input the later pnpacpi/legacy-IRQ
+    // consumers consult): exactly the five MADT overrides.
+    let ovr_end: [bool; 16] = [
+        true, false, false, false, false, true, false, false, false, true, true, true, false,
+        false, false, false,
+    ];
+    if st.int_src_ovr != ovr_end {
+        panic_model_f15b(b"int-src-ovr-state", 0);
+    }
+    // The SCI-override end state: gsi 9 == the FADT.sci_interrupt
+    // the override claimed (boot.c:522).
+    if st.sci_override_gsi != 9 || u32::from(fadt.sci_interrupt) != 9 {
+        panic_model_f15b(b"sci-gsi", u64::from(st.sci_override_gsi));
+    }
+
+    // `acpi_lapic && acpi_ioapic` ⇒ pr_info (boot.c:1340) — from
+    // the REAL leg results above, never an announcement.
+    if st.acpi_lapic && tables.acpi_ioapic {
+        record(|co| {
+            co.bytes(b"ACPI: Using ACPI (MADT) for SMP configuration information");
+        });
+    } else {
+        // The UP/MPS arms (:1342-1345) are outside the fixture
+        // family (both flags are set by the legs above or we panicked).
+        panic_model_f15b(b"using-acpi", 0);
+    }
+
+    // `acpi_table_parse(ACPI_SIG_HPET, acpi_parse_hpet)` (boot.c:897).
+    // Table layout (actbl1.h:2121): id u32 @36, GAS @40 (space_id
+    // @40, address u64 @44), sequence u8 @52.
+    let hpet = acpi_find_table(&root, b"HPET");
+    if hpet == 0 {
+        panic_model_f15b(b"hpet-absent", 0);
+    }
+    let hlen = unsafe { rd32(hpet + 4) } as usize;
+    if hlen < 53 || acpi_checksum(hpet, hlen) != 0 {
+        panic_model_f15b(b"hpet-table", hlen as u64);
+    }
+    if unsafe { rd8(hpet + 40) } != 0 {
+        // `HPET timers must be located in memory` (boot.c:901) — a
+        // non-memory HPET would erase the whole hpet era = out of
+        // family.
+        panic_model_f15b(b"hpet-space", u64::from(unsafe { rd8(hpet + 40) }));
+    }
+    let hpet_id = unsafe { rd32(hpet + 36) };
+    let hpet_addr = unsafe { rd64(hpet + 44) };
+    st.hpet_blockid = u32::from(unsafe { rd8(hpet + 52) });
+    if hpet_addr == 0 {
+        // The broken-BIOS legs (boot.c:912-933): 0x0 and
+        // 0xfed0000000000000 (`hpet=force` family) — pr_warn models
+        // + no resource; never in the fixture family.
+        panic_model_f15b(b"hpet-zero", u64::from(hpet_id));
+    }
+    if hpet_addr == 0xfed0_0000_0000_0000 {
+        panic_model_f15b(b"hpet-bogus", u64::from(hpet_id));
+    }
+    st.hpet_address = hpet_addr; // asm/hpet.h (hpet_res insertion is the late-era's, boot.c:943-951)
+    record(|co| {
+        co.bytes(b"ACPI: HPET id: ");
+        co.hashlx(u64::from(hpet_id));
+        co.bytes(b" base: ");
+        co.hashlx(hpet_addr);
+    });
+
+    // BGRT (`acpi_parse_bgrt`, gated by CONFIG_ACPI_BGRT — enabled
+    // in the reference config, golden shows no BGRT line because the
+    // FIRMWARE has no table) and SPCR (`acpi_parse_spcr` — a console
+    // leg the fixture never triggers) plus SBFT (above): assert the
+    // descriptor census is the fixture family, so an added firmware
+    // table can never be SILENTLY ignored by this era.
+    let f15 = unsafe { &*core::ptr::addr_of!(F15_LIST) };
+    for td in f15.tables[..f15.current_table_count as usize].iter() {
+        if td.signature == *b"BOOT" || td.signature == *b"BGRT" || td.signature == *b"SPCR" {
+            panic_model_f15b(b"extra-table", u64::from(u32::from_le_bytes(td.signature)));
+        }
     }
 }
 
@@ -11926,42 +12410,11 @@ fn mb41f_hpet_cluster_window(zp: usize) {
     // mb35/mb36f/mb37f; silent at either position.)
     f5_run_initcalls(zp);
 
-    // The acpi_parse_hpet printout (arch/x86/kernel/acpi/boot.c:938,
-    // golden L66 at 0.027s — the HPET-table discovery line): the SAME
-    // LIVE table facts (id = the table's hpet_number u32 at +36,
-    // base = the GAS address), replayed after the window chain
-    // because this slice's boot stream is window-sequential; the
-    // checker pairs it as its own one-line window (gap closure
-    // recorded in design §22).
-    // The acpi_parse_hpet replay re-reads the SAME LIVE table
-    // (f5_hpet_late_init, which ran inside the engine walk, panicked
-    // on any absent/invalid table — the facts below are the same
-    // validated LIVE HPET table).
-    let root = acpi_root();
-    let hpet_tab = acpi_find_table(&root, b"HPET");
-    if hpet_tab == 0 {
-        panic_model_hpet_window();
-    }
-    let base = unsafe { rd64(hpet_tab + 44) } as usize;
-    record(|co| {
-        let id = unsafe { rd32(hpet_tab + 36) };
-        co.bytes(b"ACPI: HPET id: 0x");
-        let mut nd = 1usize; // %#x: minimal significant digits
-        let mut x = (id >> 4) as u64;
-        while x != 0 {
-            nd += 1;
-            x >>= 4;
-        }
-        co.hex(id as u64, nd);
-        co.bytes(b" base: 0x");
-        let mut nd = 1usize; // %#lx
-        let mut x = (base as u64) >> 4;
-        while x != 0 {
-            nd += 1;
-            x >>= 4;
-        }
-        co.hex(base as u64, nd);
-    });
+    // (F.15b: the `acpi_parse_hpet` print MOVED to its upstream
+    // acpi_boot_init position — the f15b era emits the golden
+    // L68 "ACPI: HPET id" line from the LIVE table between the
+    // NUMA and clocksource clusters; the hpet-era trio below
+    // (hpet0: at MMIO/3 comparators) stays with f5_hpet_late_init.)
 }
 
 // ===========================================================================
@@ -22255,6 +22708,16 @@ fn mb5c_memory_accounting(zp: usize) {
         // precedes Memory: (mm_core_init_early runs in start_kernel, after
         // setup_arch; golden 0.037 < 0.626).
         mb9_numa_fallback_prints(max_pfn);
+
+        // --- F.15b: acpi_boot_init (setup.c:1241 — after
+        // initmem_init, before the register_refined_jiffies leg at
+        // :1283 which mb9_zone_cluster emits). The golden L59-L68
+        // cluster (PM-Timer/LAPIC_NMI/IOAPIC[0]/INT_SRC_OVR x5/
+        // Using-ACPI/HPET) sits between the NUMA block above and
+        // the clocksource+zone cluster below; the F.7b IOAPIC model
+        // rides this era, and every F7B_TABLES consumer (mb24
+        // gsi_top, the vector eras, mb33 topology) runs later.
+        f15b_acpi_boot_init(zp);
         let zone_model = mb9_zone_model(memory, max_low_pfn);
         mb9_zone_cluster(memory, &zone_model);
 
@@ -22442,14 +22905,9 @@ fn mb5c_memory_accounting(zp: usize) {
         // 0.079371 < Memory: 0.626127).
         mb13e_slub_init(&zone_model);
 
-        // F.7b: the IOAPIC probe + MP-table decode (upstream's
-        // acpi_boot_init — setup.c:1241; the golden L65-era "IOAPIC[0]"
-        // window is not yet payload-covered, so this state-only step
-        // sits at its first CONSUMER position: the mb24 window reads
-        // the live gsi_top in the early_irq_init/arch_probe_nr_irqs
-        // derivation, vector.c:717-741). Real MMIO VER probes;
-        // golden-drift = panic, never a silently adjusted line.
-        f7b_ioapic_probe();
+        // (F.7b's IOAPIC probe + F.15b's acpi_boot_init era MOVED
+        // upstream-correct to the NUMA/zone bracket above; the
+        // mb24-era consumers below read the same live F7B_TABLES.)
 
         // --- M-B.24: the start_kernel mid-window emission (golden
         // L104-115 — the sched_init/rcu_init/init_IRQ/srcu_init/

@@ -782,11 +782,20 @@ def main():
     # "hpet: 3 channels of 0 reserved for per-cpu timers" line
     # through "clocksource: Switched to clocksource tsc-early" (4
     # lines, byte-identical across all four goldens); the replacement
-    # side: from its "hpet: " line to the "ACPI: HPET id:" line
-    # (exclusive, minus FERRINUX markers). The comparator count, the
-    # MMIO base, the MHz figure and the IRQ routes are LIVE (ACPI
+    # side: from its "hpet: " line to the SAME "clocksource:
+    # Switched ..." terminator (inclusive, minus FERRINUX markers).
+    # MIGRATED F.15b: the historical replacement terminator was the
+    # "ACPI: HPET id:" line — that anchor existed only because the
+    # print sat at a MISPLACED position in the post-clocksource
+    # replay; F.15b moved the print to its true acpi_boot_init
+    # position (verified byte-exact vs golden L59-L68 by [11], which
+    # is position-independent), so the retired replay anchor is
+    # replaced by the golden-symmetric line, making BOTH sides use
+    # the identical inclusive window. The comparator count, the MMIO
+    # base, the MHz figure and the IRQ routes are LIVE (ACPI
     # HPET-table walk + MMIO capability/config reads in
-    # mb41f_hpet_cluster_window).
+    # mb41f_hpet_cluster_window) — the comparison is unchanged,
+    # strictly inclusive-of-terminator, never weakened.
     if bounds["golden"] is not None and bounds["replacement"] is not None:
         g10 = [i for i, m in enumerate(golden)
                if m.startswith(b"hpet: ")]
@@ -794,7 +803,7 @@ def main():
         g10e = [i for i, m in enumerate(golden)
                 if m == b"clocksource: Switched to clocksource tsc-early"]
         r10e = [i for i, m in enumerate(repl)
-                if m.startswith(b"ACPI: HPET id: ")]
+                if m == b"clocksource: Switched to clocksource tsc-early"]
         if not g10 or not r10 or not g10e or g10e[0] < g10[0] \
                 or not r10e or r10e[0] < r10[0]:
             fails.append(
@@ -804,7 +813,7 @@ def main():
         else:
             g10_window = golden[g10[0]:g10e[0] + 1]
             r10_window = [
-                m for m in repl[r10[0]:r10e[0]]
+                m for m in repl[r10[0]:r10e[0] + 1]
                 if not m.startswith(b"FERRINUX")
             ]
             if len(r10_window) != len(g10_window):
