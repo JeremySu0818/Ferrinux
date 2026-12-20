@@ -1238,6 +1238,37 @@ initialization; sequencing does not follow golden line order.
     host-pinned, D-15-5 map-failure unreachable, D-15-6 table
     upgrade installs nothing, D-15-7 ACPI_EXCEPTION rendering —
     `disable_acpi` lineage stays fail-loud.
+  - **F.15b LANDED 2026-12-20** (matrix f15b2 **20/20**; the
+    f15b1 launch exposed and drove the check_rcu_window [10]
+    anchor-contract migration (migrated checker re-passes the
+    valid f15b1 boot rc=0); evidence
+    `docs/evidence/f15b-acpi-boot-init/`): FUNCTIONAL — the
+    `acpi_boot_init` era (golden L59-L68) at the TRUE setup.c:1241
+    position (NUMA→cluster→refined-jiffies bracket), replacing the
+    state-only F.7b probe placement. All legs real: PM-Timer
+    FADT-select leg + `pmtmr_ioport` state; per-leg type-filtered
+    MADT walks (actbl2.h:1276-1286 enums — pinned by BOOT-OBSERVED
+    census probe after a guessed-enum first attempt dropped the
+    type-4 LAPIC_NMI silently, documented in design §5): LAPIC
+    census + `acpi_lapic`, LAPIC_NMI printer, IO_APIC →
+    mp_register_ioapic (live MMIO VER) + the golden `IOAPIC[0]`
+    print from live state, INT_SRC_OVR print→SCI arm (compat
+    rewrite 0→3/0→3 modeled)→mp_override_legacy_irq→
+    `acpi_sci_override_gsi`, mp_config_acpi_legacy_irqs, NMI_SRC
+    print+TBD, Using-ACPI from REAL acpi_lapic&&acpi_ioapic, HPET
+    space_id/seq/address decode + `hpet_address`/`hpet_blockid`
+    + the print MOVED to this era (exactly-once verified). New
+    state gates: lapic-census {0..3}, pmt==model==0x608,
+    int_src_ovr bits, sci-gsi 9, PCAT_COMPAT + 0xFEE00000,
+    HPET facts, f7b mp_irq/gsi gates carried. Sentinel family
+    `f15b` incl. cmdline refusals at the first consumer point
+    (noapic/nolapic/acpi_noirq/acpi=/acpi_sci=/
+    acpi_skip_timer_override) and unmodeled-leg detection
+    (synthetic-sci, x2apic, sapic, broken-HPET, extra BOOT/BGRT/
+    SPCR tables). DEBTS (design §4/§5): generic_processor_info
+    ownership (mb33), acpi_penalize_sci_irq (F.9 consumers pin
+    effects), hpet_res late-era, NODE_DATA gap, DMI D-15-1.
+    Cluster window byte-exact both geometries; workspace 1028/0.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.

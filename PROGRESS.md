@@ -60,9 +60,42 @@ lifecycle — crate tbtables module + decompressor RSDP stage +
 descriptor-era consumer migration (golden L37-L53 re-earned from
 the full ACPICA locate/parse/install/reserve state machine over the
 real memblock list; enabled-validation family modeled; both
-cmdline legs fail-loud/wired).
+cmdline legs fail-loud/wired); F.15b acpi_boot_init era (PM-Timer/
+LAPIC_NMI/IOAPIC[0]/5×INT_SRC_OVR/Using-ACPI/HPET golden cluster
+functional at the true setup.c:1241 position — 9 type-filtered
+MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
+print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.15b LANDED (matrix f15b2 **20/20**, two sanctioned
+  pit-class flag2048 retries; evidence
+  `docs/evidence/f15b-acpi-boot-init/`; design
+  `docs/design/f15b-acpi-boot-init.md`): the `acpi_boot_init` era
+  (golden L59-L68 cluster: PM-Timer / LAPIC_NMI / IOAPIC[0] / 5×
+  INT_SRC_OVR / Using-ACPI / HPET) is FUNCTIONAL at the TRUE
+  setup.c:1241 position (NUMA→cluster→refined-jiffies bracket) —
+  the state-only F.7b probe is REPLACED by `f15b_acpi_boot_init`
+  with 9 type-filtered MADT passes (actbl2 enum pinned; a guessed-
+  enum first attempt silently dropped the type-4 LAPIC_NMI —
+  caught by a boot census probe, lesson recorded), real PM-Timer
+  FADT select == F.13 model == 0x608, the SCI arm with the compat
+  rewrite (trigger0⇒3/polarity0⇒3), the io_apic.c:2757 golden
+  print driven from live mp_register_ioapic state, the HPET print
+  MOVED to its upstream position (exactly-once verified),
+  Using-ACPI from REAL acpi_lapic&&acpi_ioapic. New state gates
+  (lapic census, int_src_ovr bits, sci-gsi, PCAT/base, HPET facts)
+  + f7b gates carried unchanged; `f15b` sentinel family incl.
+  cmdline refusals at the FIRST consumer point. Cluster windows
+  BYTE-EXACT vs reference-m4096 L59-L68 + reference-defconfig
+  (spot4096/2048 zero sentinels); workspace 1028/0, clippy 8
+  baseline, fmt clean; image `5e2dcf64…` (record `dist/f15b`).
+  CONTRACT MIGRATION (f15b1 caught it): check_rcu_window [10]'s
+  HPET-cluster replacement-side anchor was the MISPLACED HPET-id
+  replay print F.15b retired — migrated to the golden-symmetric
+  inclusive terminator (byte-exact, never weakened; re-check of
+  the valid f15b1 boot rc=0), f15b2 the clean re-run.
+  DEBTS: generic_processor_info→mb33, acpi_penalize_sci_irq→F.9
+  consumers, hpet_res late-era, NODE_DATA gap, DMI D-15-1.
 - F.15a LANDED (matrix f15a2 **20/20**; evidence
   `docs/evidence/f15a-acpi-table-lifecycle/`; design
   `docs/design/f15-acpi-table-lifecycle.md`): the ACPI EARLY TABLE
@@ -281,10 +314,12 @@ cmdline legs fail-loud/wired).
   STAYS OPEN: the vt RUNTIME layer (vc_allocate/con_open/
   con_install, console_timer, selection/SAK, runtime
   con_switch/scroll, vt_ioctl, font ops + doresize, dummy_con).
-- Current image sha256 `d66d8b1ec85155905f32646723d8a2e392c64d9a31c67645b9c6ab9aa514e4be`
-  (F.13d); record `docs/evidence/f13d-gpe-exec/` (prior:
-  `6d847b4c…` F.12a, `42daf8fe…`
-  F.14a, `87ba4b90…` F.13c).
+- Current image sha256 `5e2dcf641b3eadcd…` (F.15b; full sha in
+  `docs/evidence/f15b-acpi-boot-init/image-sha.txt`, build record
+  `dist/f15b`); prior: `d9655c7f…` F.15a
+  (`docs/evidence/f15a-acpi-table-lifecycle/`), `d66d8b1e…` F.13d
+  (`docs/evidence/f13d-gpe-exec/`), `6d847b4c…` F.12a,
+  `42daf8fe…` F.14a, `87ba4b90…` F.13c.
 - F.11c (matrix f11c1 20/20, evidence
   `docs/evidence/f11c-i8042-serio-input-20261219/`) is COMMITTED
   (`3d50057`); the boot-stack 64 KiB deviation + frame-budget
@@ -298,13 +333,17 @@ cmdline legs fail-loud/wired).
    both boot-invisible (PM1e∧STS==0 pinned); sequenced after
    their driver-runtime consumers, `sci-fixed-dispatch` stays
    fail-loud until then.
-2. The remaining golden-stream families (derivable from the
-   pinned source + current model): the early-era ACPI table
-   dumps/MADT INT_SRC_OVR/DMI/CPU topo/TSC/MTRR prints, the
-   usbhid/hid + i801/i2c + ipv6/netfilter/AF_KEY family lines,
-   the ahci/ata/e1000e PCI-driver era (GSIA/GSIG lines), the
-   nvram/drm announcements; F.12b block cores (gendisk/elevator;
-   the ahci/ata/scsi/loop lines await their real subsystems —
+2. The remaining golden-stream families (F.15a landed the early
+   ACPI table dumps, F.15b the MADT/IOAPIC/INT_SRC_OVR/HPET
+   cluster; remainder derivable from the pinned source + current
+   model): the F.16 e820→RAMDISK cluster — NX/APIC-static-calls/
+   DMI×3/MTRR/PAT/MP-table (docs/design/f16-e820-to-ramdisk-
+   cluster.md, F.16a queued) + NODE_DATA + CPU topo + PM-nosave +
+   paravirt + percpu Embedded + SWIOTLB; the usbhid/hid +
+   i801/i2c + ipv6/netfilter/AF_KEY family lines, the ahci/ata/
+   e1000e PCI-driver era (GSIA/GSIG lines), the nvram/drm
+   announcements; F.12b block cores (gendisk/elevator; the
+   ahci/ata/scsi/loop lines await their real subsystems —
    M-B.47-F cancelled pending the same).
 3. vt RUNTIME layer follow-ups (per the F.VT inventory flip above).
 
@@ -312,7 +351,9 @@ cmdline legs fail-loud/wired).
 baseline sites (main.rs 103, 2302, 3028, 3029, 3810, 3896, 4003,
 4384 — re-verified at the F.12a snapshot); touched crates clippy 0 (lib +
 `--all-targets`) + fmt clean; workspace `cargo test` green (1015
-results at the F.13d snapshot);
+results at the F.13d snapshot; 1028 at F.15b, clippy
+count exactly-8 re-verified there — the recorded main.rs site
+line-numbers drift with insertions);
 payload-touching changes pass the 20-boot matrix via
 `tools/tests/run_matrix.sh` (launch in BACKGROUND without a foreground
 timeout); NEVER rebuild `dist/*.bin` while a matrix runs; documented

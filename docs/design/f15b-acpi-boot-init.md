@@ -133,3 +133,80 @@ subtable walk is the new coverage.
 - DMI late/early blacklists: D-15-1 family (fixture no-match).
 - `register_lapic_address` (early): assert-equals the F.7a live
   LAPIC base, never remap.
+
+## 5. Implementation record (2026-12-20)
+
+- Placement: `f15b_acpi_boot_init(zp)` REPLACED `f7b_ioapic_probe`
+  (same body, restructured) and is called between
+  `mb9_numa_fallback_prints` and `mb9_zone_model` — the exact golden
+  bracket (Faking → L59-L68 → refined-jiffies: C's
+  register_refined_jiffies :1283 runs after acpi_boot_init :1241 and
+  the zone cluster runs after setup_arch).
+- PINNED FIXTURE FACT (MADT census probe, evidence
+  `madt-census-probe.log`): subtables byte-order
+  4×LAPIC(8B) @44, IOAPIC(12B) @76, 5×OVERRIDE(10B) @88-137,
+  LAPIC_NMI(6B) @138, mlen 144. FIRST-ATTEMPT MISTAKE caught by the
+  probe: MADT type numbers — the `enum acpi_madt_type`
+  (actbl2.h:1276-1286) is NMI_SOURCE=**3**, LOCAL_APIC_NMI=**4**,
+  LOCAL_APIC_OVERRIDE=**5**, LOCAL_SAPIC=**7**, LOCAL_X2APIC=**9**,
+  LOCAL_X2APIC_NMI=10 (NOT the guessed 3/7/11/16). Fixture
+  LAPIC_NMI entry is type 4 — the silent-drop of a guessed type-3
+  pass emitted NO line and NO panic (a lesson for all future
+  table-walk units: always pin the enum, and prefer a census probe
+  over inference).
+- The era runs 9 type-filtered `f15b_madt_pass` passes (C pass
+  structure = print order); the F.7b golden endstate gates
+  (ioapic-golden tuple, 15-entry mp_irq expect table, isa_gsi
+  state) are carried UNCHANGED, plus the NEW state gates:
+  lapic-census (exactly ids {0,1,2,3} enabled), pmt-select
+  (raw C-select == F.13 model == 0x608), int-src-ovr bits
+  {0,5,9,10,11}, sci-gsi 9 == FADT.sci_interrupt, lapic-base
+  0xFEE00000 + PCAT_COMPAT, HPET table/seq/base/id.
+- SCI arm modeled FAITHFULLY including the compat rewrite
+  (trigger 0→3, polarity 0→3, boot.c:499-503) which the old
+  f7b comment glossed ("both arms end in mp_override_legacy_irq")
+  — same net irqflag 0xd on the fixture, but the rewrite is now
+  real. `acpi_penalize_sci_irq` recorded as pci/link-era debt
+  (F.9 _OSC/PnP consumers already pin its observable effects).
+- Sentinel family `FERRINUX-PANIC-MODEL: f15b <what> out of model`
+  covers: cmdline refusals at the FIRST consumer point (acpi=,
+  noacpi, noapic, nolapic, acpi_noirq, acpi_skip_timer_override,
+  acpi_sci= — the later mb36f-era gate remains as backstop),
+  lapic-base/pcat/sapic/x2apic/x2apic-nmi/lapic-census,
+  pmt-space/select, synthetic-sci, timer0-quirk, hpet
+  space/zero/bogus/absent, extra-table (BOOT/BGRT/SPCR),
+  bogus-subtable, using-acpi arms, sci-zero, nmi/lapic dup.
+- The `INT_SRC_OVR unexpected reserved flags` pr_info is MODELED
+  (never fires on the fixture family — flags ⊆ 0xf asserted
+  implicitly by the print).
+- HPET print MOVED from the post-clocksource-switch replay
+  (boot.c-era position = golden L68) — boot shows the line
+  EXACTLY ONCE (verified), and the hpet-era trio stays.
+- Verified: spot f15b-spot{4096,2048} zero sentinels, the 10-line
+  cluster window BYTE-EXACT vs reference-m4096 L59-L68 /
+  reference-defconfig (`windows/` pairs, diff empty); image
+  sha ladder in `docs/evidence/f15b-acpi-boot-init/`;
+  workspace 1028/0; payload clippy exactly the 8 baseline sites;
+  fmt clean; matrix f15b2 **20/20** (two sanctioned flag2048
+  pit-class retries) on the recorded image `5e2dcf64…`.
+- `NODE_DATA(0) allocated` (golden between Faking and PM-Timer)
+  remains the recorded gap family — the cluster is checked as a
+  10-line window, not a position-adjacent full-line diff.
+- VERIFICATION-CONTRACT MIGRATION (matrix f15b1 caught this):
+  `tools/tests/check_rcu_window.py` section [10] (the M-B.41-F HPET
+  cluster window) used the replacement-side anchor
+  `ACPI: HPET id:` — an anchor that existed ONLY because the print
+  sat at the misplaced post-clocksource replay position. With the
+  print moved upstream-correct, the terminator fell BEFORE the
+  window start (`FAIL [10] anchors: golden [246]/[249],
+  replacement [210]/[48]`) — the historical check was silently
+  coupled to the misplacement. The contract was MIGRATED, not
+  weakened: BOTH sides now use the identical inclusive window
+  `hpet: 3 channels …` → `clocksource: Switched to clocksource
+  tsc-early` (the golden's own terminator line, compared
+  byte-exact); [10] passes "all 4 hpet-window messages
+  byte-identical", and [11] (position-independent HPET-id content
+  check) passes unchanged. The superseded launch lives at
+  `/tmp/opencode/matrix-f15b1-intermediate` (one legit boot
+  `flag-256`, re-verified rc=0 with the migrated checker); the
+  clean all-new-checker run is `f15b2`.
