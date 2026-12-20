@@ -67,6 +67,31 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.18a LANDED (matrix f18aa **pass=20 fail=0**; evidence
+  `docs/evidence/f18a-perf-events/`; design
+  `docs/design/f18a-perf-events.md`): golden L144
+  `Performance Events: PMU not available due to virtualization…` is
+  now produced by the REAL init_hw_perf_events chain — live
+  vendor/family/PERFCTR_CORE/APIC/HV bits, live template selection
+  (K7 legacy vs F15H core-ext + PERFMON_V2), genuine
+  rd/write/readback MSR probe trio (TCG never traps: the real
+  0xffff-vs-0 readback mismatch drives msr_fail — C's own emulator
+  arm), LIVE X86_FEATURE_HYPERVISOR selects the arm, memset
+  terminal state. **Register discovery**: HV = CPUID.1:**ECX**[31]
+  (word-4 table), NOT EDX[31] — the interim EDX-leg boot printed
+  C's faithful non-HV pair with `MSR c0010007 is 0` (evidence)
+  proving both the live probe and the bit position; QEMU sets
+  1:ECX[31] for every TCG model (cpu.c:8486) = the golden-arm
+  mechanism. check_rcu_window modeled window 42→43 (unweakened);
+  f16d2 (EDX-based hv_bit gate) + mb32 (XSAVE bit 27 vs 26)
+  wrong-bit artifacts registered as fidelity follow-ups (behavior-
+  neutral on the fixture). reg4096 299→300 DIFF-PASS; 8 checkers
+  rc=0; sentinels 0. Next: **F.18b** sigframe era (design
+  `docs/design/f18b-sigframe.md` COMPLETE: round_up(732+15+(512+
+  112)+63,16)=1440 fully derived from pinned structs; live
+  FPU/FXSR/XSAVE(=ECX[26] correct bit) arms; xstate-sizing era
+  sentinel-guarded) then the AP-bring-up/SMP cluster +
+  SWIOTLB/loop/XFRM/INET6/initmem tail roadmap.
 - F.17b LANDED (matrix f17ba **pass=20 fail=0**; evidence
   `docs/evidence/f17b-degate-mb5c/`; design
   `docs/design/f17b-degate-mb5c.md`): the M-B.5c region is now

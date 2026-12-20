@@ -1,8 +1,8 @@
 # F.18a — Performance Events detection era (`init_hw_perf_events`)
 
-Status: DESIGN (post-F.17b first functional unit of the tail roadmap
-`/tmp/opencode/f17b-missing.txt`; first missing golden line L144
-`@0.461528`).
+Status: IMPLEMENTED (matrix f18aa verifying; post-F.17b first
+functional unit of the tail roadmap `/tmp/opencode/f17b-missing.txt`;
+first missing golden line L144 `@0.461528`).
 
 ## Golden target
 
@@ -116,11 +116,26 @@ C operations, and the genuine readback mismatch drives the branch.
 The write is executed (faithful side effect; ignored by TCG), the
 readback is re-read, the comparison is a real comparison.
 
-`X86_FEATURE_HYPERVISOR` is read LIVE (CPUID.1:EDX[31]; the golden
-line proves it set on this pinned fixture — QEMU ≥7.2 TCG publishes
-the hypervisor leaves; the F.16d-2 "HV bit clear" comment was a
-guess superseded by this evidence). `X86_FEATURE_PERFCTR_CORE` and
-APIC read LIVE; PERFMON_V2 read live only on the core-ext arm.
+`X86_FEATURE_HYPERVISOR` read LIVE. **REGISTER CORRECTION made
+empirically during implementation**: the capability word table shows
+word 4 = **CPUID.1:ECX** (cpufeatures.h:105), so
+`X86_FEATURE_HYPERVISOR = 4*32+31` is bit **ECX[31]**, NOT EDX[31]
+(my first reading, corrected after a first live boot took the
+non-HV arm and printed `Failed to access perfctr msr (MSR c0010007
+is 0)` — itself the proof that the probe trio executes the real
+operations: counter 3's read-back 0 vs the 0xffff write). QEMU sets
+the bit for EVERY model under TCG (v11.1.4 target/i386/cpu.c:8486
+`env->features[FEAT_1_ECX] |= CPUID_EXT_HYPERVISOR`) — the
+mechanism behind the golden's virtualization arm on a bare TCG
+boot. `X86_FEATURE_PERFCTR_CORE` (word 6 = 0x80000001:ECX[23]) and
+APIC (word 0 = 1:EDX[9]) verified against the same table;
+PERFMON_V2 = leaf 0x8000_0022 **EAX bit 0** (scattered.c:69),
+num_core_pmc = **EBX[3:0]** (cpuid_0x80000022_ebx bitfield,
+perf_event.h:287-297). The F.16d-2 model's `hv_bit` gate reads the
+EDX leg (always 0 under QEMU) — behaviorally neutral on this
+fixture (C's detectors check only the 0x4000xxxx signatures, never
+the bit — hypervisor.c:63-83) but a modeling artifact registered as
+a fidelity follow-up (inventory 08).
 
 ## Payload design
 
@@ -181,11 +196,14 @@ the smpboot-CPU0 era and the SRCU window.
   emit it yet — same as today's skipped lines).
 - reg-vs-flag log parity preserved.
 - Full matrix `f18aa` (8 boots / 20 checks) on the recorded image.
-- Live-input evidence: a scratch probe boot logging CPUID.1:EDX,
-  0x8000_0001 ECX and the probe readback values (temporarily via an
-  existing `ferrinux.probe`-style token or gdb — record HV-bit=1,
-  PERFCTR_CORE=0 live values in evidence so the chosen arms are
-  proven DATA-driven, not fixture-luck).
+- Live-input evidence: FIRST-boot data (`docs/evidence/f18a-perf-events/`):
+  the interim EDX-leg boot printed C's faithful non-HV pair with
+  `MSR c0010007 is 0` — direct proof the probe trio really
+  reads/writes/re-reads counter 3 (0 != 0xffff → genuine
+  `msr_fail`), and the empirical discovery of the ECX[31] bit
+  position (design text above). The final boot's
+  virtualization-arm selection is therefore data-driven (live
+  ECX[31] set + live mismatch), never pinned.
 
 ## Ledger obligations registered with this unit
 
@@ -193,5 +211,18 @@ the smpboot-CPU0 era and the SRCU window.
   registration) — honest absent, sentinel-guarded.
 - Intel/Hygon-alias/Zhaoxin/Centaur vendor init eras — honest
   absent, sentinel-guarded.
-- (next unit F.18b) `signal: max sigframe size` — needs
-  `fpu__get_fpstate_size()` from live CPUID.0xD xstate sizes.
+- (next unit F.18b) `signal: max sigframe size` — FULLY DERIVED
+  (pinned structs): MAX_FRAME_SIGINFO_UCTXT_SIZE =
+  `sizeof(sigframe_ia32)` (CONFIG_IA32_EMULATION=y in the reference
+  config) = 4+4+88(sigcontext_32)+624(_fpstate_32: 28+80(_st[8]
+  x10-byte _fpreg)+4+24+8+128+128+176+48)+4+8 = **732**
+  (sigframe.h/sigcontext.h uapi); `fpu__get_fpstate_size` =
+  fpu_user_cfg.max_size = `sizeof(fxregs_state)` = **512**
+  (FXSR-on/XSAVE-off legacy path, fpu/init.c:186-199 — fixture has
+  no XSAVE per the golden's bare "x87 FPU will use FXSAVE") + 0
+  (!use_xsave → no FP_XSTATE_MAGIC2_SIZE) + `sizeof(fregs_state)` =
+  **112** (28+80+4, fpu/types.h; IA32_EMULATION&&FXSR arm,
+  fpu/signal.c:511-529). max_frame = round_up(732+15+624+63, 16) =
+  round_up(1434,16) = **1440 = the golden value**, all terms either
+  LIVE feature bits (FPU/FXSR/XSAVE) or config-compile layout
+  constants — a clean functional era.

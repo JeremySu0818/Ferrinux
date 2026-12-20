@@ -1467,6 +1467,52 @@ initialization; sequencing does not follow golden line order.
     (SMP-entangled), SWIOTLB/loop/XFRM/INET6 initcall eras, the
     L368-374 tail cluster, Freeing-initmem (own-ELF honest values),
     Run /init.
+- **F.18 — x86 perf events + signal-frame sizing** (arch/x86
+  events + kernel/signal.c eras).
+  - **F.18a LANDED 2026-12-20** (matrix f18aa **pass=20 fail=0**, attempts reg256=1 flag256=2 reg512=2 flag512=1 reg2048=1 flag2048=1 reg4096=1 flag4096=1, all boots reached-model;
+    evidence `docs/evidence/f18a-perf-events/`; design
+    `docs/design/f18a-perf-events.md`): golden L144
+    `Performance Events: PMU not available due to virtualization,
+    using software events only.` is now the output of the REAL
+    detection chain — live vendor/family/PERFCTR_CORE/APIC bits,
+    live amd_pmu template selection (legacy vs F15H + PERFMON_V2
+    arms), the check_hw_exists config-loop bios bookkeeping and the
+    genuine read/xor0xffff/write/readback probe trio EXECUTING real
+    MSR ops (QEMU 11.1.4 TCG never traps these — source-verified
+    default arms; the real 0xffff-vs-0 readback mismatch drives
+    msr_fail, mirroring C's own emulator-detection comment), and
+    the LIVE X86_FEATURE_HYPERVISOR bit = CPUID.1:ECX[31] selects
+    the arm (cpufeatures.h word-4 table; QEMU sets 1:ECX[31] for
+    every TCG model — target/i386/cpu.c:8486, the mechanism behind
+    the golden's arm on bare TCG). out_bad_pmu zeroed-x86_pmu
+    terminal state recorded. Empirical discovery during the unit:
+    the interim EDX-leg boot printed C's faithful non-HV pair
+    (`Failed to access perfctr msr (MSR c0010007 is 0)` — preserved
+    in evidence) proving the trio's live side effects AND locating
+    the wrong register; corrected the same unit.
+    RECORDED UNMODELED (F.18a): (i) the probe-SUCCESS driver era
+    (`%s PMU driver.` + perf_events_lapic_init + NMI handler +
+    cpuhp + perf_pmu_register + the whole perf core/syscall stack)
+    — sentinel-guarded `f18a-pmu-driver-success-era` (unreachable
+    on TCG: readback always mismatches); (ii) intel_pmu_init /
+    zhaoxin_pmu_init vendor arms — sentinel-guarded; (iii)
+    hw_cache_event_ids table selection (internal, consumed by (i)).
+  - FOLLOW-ON (OPEN): **F.16d-2 hv_bit fidelity correction** — the
+    committed f16d2 model gates its detector table on
+    CPUID.1:EDX[31] (always 0 under QEMU; C never consults the bit:
+    detect_hypervisor_vendor runs the 0x4000xxxx signature detectors
+    unconditionally except nopv, hypervisor.c:63-83).
+    Behaviorally neutral on this fixture (TCG signatures match no
+    detector either way — both silent), but a non-C gate; correct by
+    removing the bit-gate (keep nopv) in a small fidelity commit
+    with the f16d2 matrix as the gate.
+  - NEXT (OPEN, F.18b): `signal: max sigframe size: 1440` — FULLY
+    DERIVED: round_up(sizeof(sigframe_ia32)=732 + 15 +
+    (fxregs legacy max_size 512 + fregs_state 112 [IA32_EMULATION
+    && FXSR arm]) + 63, 16) = round_up(1434,16) = 1440; terms are
+    LIVE FPU/FXSR/XSAVE bits + config-compile layout constants
+    (init_sigframe_size, signal.c:211-227, early_initcall — golden
+    L145, insert between the F.18a line and the SRCU pair).
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.
