@@ -3953,10 +3953,48 @@ fn prb_static_init() {
 /// `__use_tsc`) renders the exact `[    0.000000] ` prefix through
 /// the crate's print_time; post-enable records carry real measured
 /// sched_clock nanoseconds.
+/// Multi-CPU store/console lock (F.21b): from the AP calibrate era
+/// more than one CPU may be inside record() concurrently (AP drops
+/// while the BSP runs the wait phase). C serializes the vprintk_store
+/// ring access with the logbuf lock and the boot-console flush with
+/// console_lock; the payload mirrors both with ONE cpu spin lock over
+/// the store+flush pair (which also preserves the store-order ==
+/// console-order property C's boot console has). The tick handler
+/// never logs, so an IRQ cannot re-enter a holder on the same CPU;
+/// an AP's halt_forever is always reached AFTER its last record
+/// returned (lock released), and a BSP panic-model fire may spin
+/// briefly until an AP's in-flight record retires (fail-loud path —
+/// liveness cannot be lost).
+static PRINTK_CPU_LOCK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn printk_cpu_lock() -> impl Drop {
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            PRINTK_CPU_LOCK.store(false, core::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    while PRINTK_CPU_LOCK
+        .compare_exchange_weak(
+            false,
+            true,
+            core::sync::atomic::Ordering::SeqCst,
+            core::sync::atomic::Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        f21_pause();
+    }
+    Guard
+}
+
 fn printk_emit(text: &[u8], level: u8, ts_nsec: u64) {
-    // SAFETY: the single ring access path (see prb_static_init);
-    // builders never record() from inside a record (no reentrancy),
-    // single-threaded, interrupts disabled.
+    // SAFETY: the single ring access path (see prb_static_init), now
+    // SERIALIZED ACROSS CPUS by PRINTK_CPU_LOCK (F.21b — the APs
+    // record() from their calibrate legs); builders never record()
+    // from inside a record (no reentrancy, so the lock can never
+    // self-deadlock).
+    let _lock = printk_cpu_lock();
     unsafe {
         let prb = (*core::ptr::addr_of_mut!(PRB))
             .as_mut()
@@ -14574,6 +14612,40 @@ static F21_SYNC_REQ: [core::sync::atomic::AtomicU32; 4] = [
     core::sync::atomic::AtomicU32::new(0),
 ];
 
+// F.21b: the delay-calibration state. `F21_LPJ[cpu]` is the
+// `cpu_data(cpu).loops_per_jiffy` slot that `ap_calibrate_delay`
+// stores (smpboot.c:224) — with the no-hotplug payload each cpu
+// calibrates exactly once at bring-up, so the slot doubles as C's
+// per-cpu `cpu_loops_per_jiffy` (init/calibrate.c:253), which only
+// re-calibrations would ever re-read. cpu 0's slot is the
+// start_kernel-era snapshot (`boot_cpu_data.loops_per_jiffy =
+// loops_per_jiffy`, init/main.c after calibrate_delay), taken at the
+// bring-up entry BEFORE any AP overwrites the global.
+// `F21_LPJ_GLOBAL` mirrors the global `loops_per_jiffy`
+// (init/calibrate.c:312 `loops_per_jiffy = lpj`): the same
+// snapshot seed, then every calibrate leg overwrites it (last writer
+// wins — C's plain-global semantics; the F.21 delay consumers read
+// it, and CONSTANT_TSC-fixture values coincide to ppm anyway).
+static F21_LPJ: [core::sync::atomic::AtomicU64; 4] = [
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+];
+static F21_LPJ_GLOBAL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// One KERN_NOTICE message (the calibrate_delay_direct family —
+/// C emits these with bare `printk(KERN_NOTICE ...)`, which is why
+/// they carry NO module prefix on the golden console, and why the
+/// severity is NOTICE not INFO).
+fn f21_record_notice(text: impl FnOnce(&mut ConsoleOut)) {
+    let ts = sched_clock_now();
+    let mut co = ConsoleOut::new();
+    text(&mut co);
+    co.byte(b'\n');
+    printk_emit(co.msg(), printk::KERN_NOTICE, ts);
+}
+
 /// The out-of-model boundary (design §5.8): every arm is a divergence
 /// from the golden bring-up (delivery error, AP poison, warp, timeout,
 /// page admission, state drift). NEVER on the golden path.
@@ -14607,10 +14679,12 @@ fn f21_delay_tsc(cycles: u64) {
 
 /// `__const_udelay` (lib/delay.c:~205-216): the `mull` 32x32→64 high
 /// word +1 fed to `__delay`, and `udelay(n) = __const_udelay(n *
-/// 1000)`. The LIVE `loops_per_jiffy` is the F.6b tsc-era value (the
-/// same global the Calibrating-delay line printed).
+/// 1000)`. The LIVE `loops_per_jiffy` is the F21 global mirror (the
+/// F.6b-era value seeded at the bring-up entry; each AP's
+/// `f21_ap_calibrate_delay` overwrites it exactly as
+/// calibrate.c:312 overwrites the C plain global).
 fn f21_udelay(us: u32) {
-    let lpj = unsafe { (*core::ptr::addr_of!(F6B_TSC)).loops_per_jiffy };
+    let lpj = F21_LPJ_GLOBAL.load(core::sync::atomic::Ordering::SeqCst);
     if lpj == 0 {
         panic_model_f21(b"udelay-no-lpj", 0);
     }
@@ -14810,7 +14884,7 @@ pub extern "C" fn f21_ap_early(apicid: u64) -> u64 {
 
 /// The AP's `start_secondary` window on the per-CPU stack: the
 /// callin/alive store, the cpuhp_ap_sync_alive release wait, the TSC
-/// sync target leg, the (F.21b) `ap_calibrate_delay` slot, the online
+/// sync target leg, the `ap_calibrate_delay` era (F.21b), the online
 /// bit, then the park halt. cpu_init/fpu__init_cpu/rcu/early_percpu/
 /// ap_starting and the cpuhp walks are the recorded honest absences
 /// (design §4) — the AP runs with interrupts DISABLED and never
@@ -14834,12 +14908,11 @@ pub extern "C" fn f21_ap_entry(cpu: u64) -> ! {
     // Check TSC synchronization with the control CPU
     // (start_secondary, smpboot.c:283).
     f21_check_tsc_sync_target(c);
-    // `ap_calibrate_delay()` (smpboot.c:290 + :213-224) — THE F.21b
-    // HOOK lands here: calibrate_delay_direct over the LIVE
-    // rdtsc-delay_read_timer + JIFFIES_64, the golden L152-L154 drop
-    // trio, cpu_data(cpu).loops_per_jiffy. Absent (honest, B-33-2)
-    // until F.21b; the boot CPU's loops_per_jiffy (3686233) feeds
-    // impress_friends meanwhile.
+    // `ap_calibrate_delay()` (smpboot.c:290 + :213-224) — the F.21b
+    // AP-side delay calibration over the LIVE rdtsc delay_read_timer
+    // + JIFFIES_64: fills F21_LPJ[c] (cpu_data slot), feeds the
+    // golden L152-L154 drop family and the impress_friends sum.
+    f21_ap_calibrate_delay(c);
     // start_secondary's online leg (the lock_vector_lock window is
     // the recorded absence): set CPU online.
     F21_ONLINE.fetch_or(1u64 << c, core::sync::atomic::Ordering::SeqCst);
@@ -15014,6 +15087,299 @@ fn f21_check_tsc_sync_source(cpu: usize) {
     let _ = cpu;
 }
 
+// ---------------------------------------------------------------------------
+// F.21b: the AP-side delay-calibration era (init/calibrate.c +
+// smpboot.c ap_calibrate_delay/impress_friends). Runs on the AP after
+// the F.21a TSC-sync rendezvous, before the online bit — exactly
+// start_secondary's position (smpboot.c:290).
+// ---------------------------------------------------------------------------
+
+/// `time_before_eq(a, b)` for the jiffies clock (jiffies.h: the
+/// wrap-safe `(long)(b - a) >= 0` compare via time_after_eq).
+#[inline]
+fn f21_time_before_eq(a: u64, b: u64) -> bool {
+    (b.wrapping_sub(a) as i64) >= 0
+}
+
+/// `delay_read_timer()` (arch/x86/lib/delay.c:190-197): reads `rdtsc`
+/// while `delay_fn == delay_tsc` — the fixture's era (no `delay=`
+/// lapic/pit/tpause swap legs run; the F.21 delay legs above are all
+/// TSC-paced). The `!delay_read_timer` early-0 (calibrate.c:52-54)
+/// is therefore structurally unreachable here, as in the golden.
+#[inline]
+fn f21_delay_read_timer() -> u64 {
+    unsafe { rdtsc() }
+}
+
+/// `calibrate_delay_is_known()` (arch/x86/kernel/tsc.c:1567-1592,
+/// CONFIG_SMP): reuse `cpu_data(0).loops_per_jiffy` when
+/// `constant_tsc && !tsc_unstable`. `X86_FEATURE_CONSTANT_TSC` =
+/// word-3 bit-8 = CPUID.80000007H:EDX[8] (cpufeatures.h:80) read
+/// LIVE, leaf-absent ⇒ feature-absent (the same leaf the F.21a sync
+/// gate reads). `tsc_unstable` is structurally FALSE in this model:
+/// every setter leg was sentinel'd at the tsc-eras (the
+/// `mark_tsc_unstable` era note). The second (sibling-reuse) leg
+/// needs `topology_core_cpumask` with SMT — the fixture has none
+/// (the F16D3 primary-thread census), so constant_tsc&&unstable
+/// would fall to 0 exactly as C's `for_each_cpu` finds no calibrated
+/// sibling. Golden witness that this returns 0 on the fixture: the
+/// golden's OWN four-CPU boots print the AP drop lines, i.e. the
+/// goldens ran `calibrate_delay_direct`.
+fn f21_calibrate_delay_is_known() -> u64 {
+    let constant_tsc =
+        cpuid_leaf(0x8000_0000).0 >= 0x8000_0007 && cpuid_leaf(0x8000_0007).3 & (1 << 8) != 0;
+    if constant_tsc {
+        F21_LPJ[0].load(core::sync::atomic::Ordering::SeqCst)
+    } else {
+        0
+    }
+}
+
+/// `calibrate_delay_direct()` (init/calibrate.c:37-170) verbatim over
+/// the LIVE `delay_read_timer`/`JIFFIES_64`: the five retries'
+/// double jiffy-boundary sampling (the pre/post start/end guards
+/// against asynchronous events), the 12.5% max-vs-min acceptance
+/// window per retry, then the mean/`estimate >> 3` drop loop that
+/// emits the golden L152-L154 family. `DELAY_CALIBRATION_TICKS` =
+/// HZ/100 (:34, 10 at HZ=1000); `MAX_DIRECT_CALIBRATION_RETRIES` = 5
+/// (:35). The arithmetic mirrors C's unsigned wrap behaviour
+/// (wrapping_sub on the two comparisons). NOTE: with exactly ONE
+/// good estimate C never enters the while-loop and FAILS
+/// (range-unverifiable) — ported as-is.
+fn f21_calibrate_delay_direct() -> u64 {
+    const DELAY_CALIBRATION_TICKS: u64 = clocksource::CONFIG_HZ as u64 / 100;
+    const MAX_DIRECT_CALIBRATION_RETRIES: usize = 5;
+    let mut measured_times = [0u64; MAX_DIRECT_CALIBRATION_RETRIES];
+    // C: `int max = -1, min = -1` — the index of the max/min value
+    // (or unset).
+    let mut max: isize = -1;
+    let mut min: isize = -1;
+    let mut good_timer_sum = 0u64;
+    let mut good_timer_count = 0u64;
+
+    for i in 0..MAX_DIRECT_CALIBRATION_RETRIES {
+        let mut pre_start = 0u64;
+        let mut start = f21_delay_read_timer();
+        let start_jiffies = f7c_jiffies();
+        while f21_time_before_eq(f7c_jiffies(), start_jiffies.wrapping_add(1)) {
+            pre_start = start;
+            start = f21_delay_read_timer();
+        }
+        let post_start = f21_delay_read_timer();
+
+        let mut pre_end = 0u64;
+        let mut end = post_start;
+        while f21_time_before_eq(
+            f7c_jiffies(),
+            start_jiffies
+                .wrapping_add(1)
+                .wrapping_add(DELAY_CALIBRATION_TICKS),
+        ) {
+            pre_end = end;
+            end = f21_delay_read_timer();
+        }
+        let post_end = f21_delay_read_timer();
+
+        let timer_rate_max = post_end.wrapping_sub(pre_start) / DELAY_CALIBRATION_TICKS;
+        let timer_rate_min = pre_end.wrapping_sub(post_start) / DELAY_CALIBRATION_TICKS;
+
+        if start >= post_end {
+            // :100-105 the TSC-wrap-around notice (never on the
+            // golden family; a genuine C leg, kept live).
+            f21_record_notice(|co| {
+                co.bytes(b"calibrate_delay_direct() ignoring timer_rate as we had a TSC wrap around start=");
+                co.dec_width(start, 0);
+                co.bytes(b" >=post_end=");
+                co.dec_width(post_end, 0);
+            });
+        }
+        if start < post_end
+            && pre_start != 0
+            && pre_end != 0
+            && timer_rate_max.wrapping_sub(timer_rate_min) < (timer_rate_max >> 3)
+        {
+            good_timer_count += 1;
+            good_timer_sum += timer_rate_max;
+            measured_times[i] = timer_rate_max;
+            if max < 0 || timer_rate_max > measured_times[max as usize] {
+                max = i as isize;
+            }
+            if min < 0 || timer_rate_max < measured_times[min as usize] {
+                min = i as isize;
+            }
+        } else {
+            measured_times[i] = 0;
+        }
+    }
+
+    // :124-163 the drop loop.
+    while good_timer_count > 1 {
+        let max_i = max as usize;
+        let min_i = min as usize;
+        let estimate = good_timer_sum / good_timer_count;
+        let maxdiff = estimate >> 3;
+        if measured_times[max_i].wrapping_sub(measured_times[min_i]) < maxdiff {
+            return estimate;
+        }
+        good_timer_sum = 0;
+        good_timer_count = 0;
+        if measured_times[max_i].wrapping_sub(estimate)
+            < estimate.wrapping_sub(measured_times[min_i])
+        {
+            f21_record_notice(|co| {
+                co.bytes(b"calibrate_delay_direct() dropping min bogoMips estimate ");
+                co.dec_width(min_i as u64, 0);
+                co.bytes(b" = ");
+                co.dec_width(measured_times[min_i], 0);
+            });
+            measured_times[min_i] = 0;
+            min = max;
+        } else {
+            f21_record_notice(|co| {
+                co.bytes(b"calibrate_delay_direct() dropping max bogoMips estimate ");
+                co.dec_width(max_i as u64, 0);
+                co.bytes(b" = ");
+                co.dec_width(measured_times[max_i], 0);
+            });
+            measured_times[max_i] = 0;
+            max = min;
+        }
+        for i in 0..MAX_DIRECT_CALIBRATION_RETRIES {
+            if measured_times[i] == 0 {
+                continue;
+            }
+            good_timer_count += 1;
+            good_timer_sum += measured_times[i];
+            if measured_times[i] < measured_times[min as usize] {
+                min = i as isize;
+            }
+            if measured_times[i] > measured_times[max as usize] {
+                max = i as isize;
+            }
+        }
+    }
+
+    // :166-169 the failure notice — ONE printk with an embedded
+    // newline (C-exact): the crate's record_print_text renders every
+    // line of a multi-line record with the shared ts prefix (the
+    // ringbuffer host test pins that leg), so the console stream is
+    // byte-identical to the C record's rendering.
+    f21_record_notice(|co| {
+        co.bytes(
+            b"calibrate_delay_direct() failed to get a good estimate for loops_per_jiffy.\n\
+              Probably due to long platform interrupts. Consider using \"lpj=\" boot option.",
+        );
+    });
+    0
+}
+
+/// `calibrate_delay_converge()` (init/calibrate.c:183-251): the
+/// binary-approximation fallback when direct calibration yields fewer
+/// than two mutually-accepting estimates (heavy-host-noise leg — the
+/// goldens never take it, but it is baseline behaviour, so it is
+/// implemented, not sentinel'd). `__delay(loops)` here is
+/// `delay_fn == delay_tsc` → the `cycles = loops` TSC wait
+/// (`f21_delay_tsc`, lib/delay.c:61-96 — the same wait the F.21 kick
+/// delays use); LPS_PREC 8 (:187). The busy `while (ticks ==
+/// jiffies)` legs are safe by construction: BSP interrupts are LIVE
+/// from the check_timer `out:` era, so the tick handler advances
+/// `JIFFIES_64` under the running AP.
+fn f21_calibrate_delay_converge() -> u64 {
+    const LPS_PREC: u32 = 8;
+    let mut lpj: u64 = 1 << 12;
+    let mut lpj_base: u64;
+    let mut loopadd_base: u64;
+    let mut trials: u64 = 0;
+    let mut band: u64 = 0;
+    let mut trial_in_band: u64 = 0;
+
+    // First stage — slowly accelerate to find initial bounds.
+    let mut ticks = f7c_jiffies();
+    while f7c_jiffies() == ticks {
+        // wait for "start of" clock tick
+    }
+    ticks = f7c_jiffies();
+    loop {
+        trial_in_band += 1;
+        if trial_in_band == (1u64 << band) {
+            band += 1;
+            trial_in_band = 0;
+        }
+        f21_delay_tsc(lpj.wrapping_mul(band));
+        trials += band;
+        if f7c_jiffies() != ticks {
+            break;
+        }
+    }
+    trials -= band;
+    loopadd_base = lpj.wrapping_mul(band);
+    lpj_base = lpj.wrapping_mul(trials);
+
+    // recalibrate:
+    loop {
+        lpj = lpj_base;
+        let mut loopadd = loopadd_base;
+        let chop_limit = lpj >> LPS_PREC;
+        while loopadd > chop_limit {
+            lpj += loopadd;
+            ticks = f7c_jiffies();
+            while f7c_jiffies() == ticks {
+                // wait for tick start
+            }
+            ticks = f7c_jiffies();
+            f21_delay_tsc(lpj);
+            if f7c_jiffies() != ticks {
+                lpj -= loopadd;
+            }
+            loopadd >>= 1;
+        }
+        if lpj.wrapping_add(loopadd.wrapping_mul(2))
+            == lpj_base.wrapping_add(loopadd_base.wrapping_mul(2))
+        {
+            lpj_base = lpj;
+            loopadd_base <<= 2;
+            continue;
+        }
+        return lpj;
+    }
+}
+
+/// `ap_calibrate_delay()` (smpboot.c:211-224, called from
+/// start_secondary :290): run `calibrate_delay()` and store the
+/// result in `cpu_data(cpu).loops_per_jiffy`. `calibrate_delay()` in
+/// the AP context (init/calibrate.c:277-318) with the global
+/// `printed` ALREADY SET (the boot CPU's L128 line is the witness —
+/// it took the `(!printed && lpj_fine)` leg :294-296): the per-cpu
+/// `cpu_loops_per_jiffy` leg sees 0 (first calibration ever on this
+/// AP, no hotplug re-calibration), `preset_lpj` is structurally 0
+/// (the `lpj=` token is an F.6b-era `cmdline` sentinel), the
+/// `(!printed) && lpj_fine` leg is gated out by `printed`, leaving
+/// `calibrate_delay_is_known()` → `calibrate_delay_direct()` →
+/// `calibrate_delay_converge()` — and the `printed` gate suppresses
+/// ALL the announce/BogoMIPS prints (:285/:290/:298/:301/:304/:313),
+/// so an AP contributes only the direct-calibration family records.
+fn f21_ap_calibrate_delay(cpu: usize) {
+    let lpj = match f21_calibrate_delay_is_known() {
+        known if known != 0 => known,
+        _ => {
+            let direct = f21_calibrate_delay_direct();
+            if direct != 0 {
+                direct
+            } else {
+                f21_calibrate_delay_converge()
+            }
+        }
+    };
+    // calibrate.c:308 (`per_cpu(cpu_loops_per_jiffy) = lpj` — the
+    // slot doubles as the cpu_data store, see the F21_LPJ note) +
+    // :312 (global `loops_per_jiffy = lpj`, the last-writer-wins
+    // plain-global semantics) + smpboot.c:224
+    // (`cpu_data(smp_processor_id()).loops_per_jiffy =
+    // loops_per_jiffy`).
+    F21_LPJ[cpu].store(lpj, core::sync::atomic::Ordering::SeqCst);
+    F21_LPJ_GLOBAL.store(lpj, core::sync::atomic::Ordering::SeqCst);
+}
+
 /// The F.21a bring-up (bringup_nonboot_cpus → the HOTPLUG_PARALLEL
 /// path: `cpuhp_bringup_mask(CPUHP_BP_KICK_AP)` then `... CPUHP_ONLINE`
 /// over the PRESENT mask minus the boot CPU; kernel/cpu.c:1830-1882).
@@ -15022,6 +15388,17 @@ fn f21_check_tsc_sync_source(cpu: usize) {
 /// honest absence (the mtrr_state era owns it — inventory 08).
 fn f21_bringup_secondary_cpus(ncpus: usize, nnodes: usize) -> u64 {
     let tramp = f21_install_trampoline();
+    // F.21b: seed the calibration state BEFORE any AP overwrites the
+    // global — cpu_data(0).loops_per_jiffy is the start_kernel-era
+    // snapshot (`boot_cpu_data.loops_per_jiffy = loops_per_jiffy`,
+    // init/main.c right after the boot calibrate_delay), and the
+    // global mirror starts at the same live F.6b-era value.
+    let bsp_lpj = unsafe { (*core::ptr::addr_of!(F6B_TSC)).loops_per_jiffy };
+    if bsp_lpj == 0 {
+        panic_model_f21(b"calib-no-bsp-lpj", 0);
+    }
+    F21_LPJ[0].store(bsp_lpj, core::sync::atomic::Ordering::SeqCst);
+    F21_LPJ_GLOBAL.store(bsp_lpj, core::sync::atomic::Ordering::SeqCst);
     let st = unsafe { &*core::ptr::addr_of!(F16D3_STATE) };
     // The bookkeeping arrays are the pinned-VM size (the mb33
     // topology gate checks ncpus == 4 AFTER this era; a wider present
@@ -15092,9 +15469,13 @@ fn f21_bringup_secondary_cpus(ncpus: usize, nnodes: usize) -> u64 {
 
     // announce_cpu's records (smpboot.c:954-990): the header + the
     // node line with the per-KICK tokens. COMMITTED at the kick-phase
-    // end (F.21a: no AP records exist yet, so the commit position
-    // equals C's cont flush; F.21b moves the flush BEFORE the first
-    // AP drop record — design §5.4). Tokens from the LIVE kicked set
+    // end. F.21b CONTRACT (why this position is load-bearing): the
+    // AP calibrate drop records (F21's `f21_ap_calibrate_delay`) can
+    // only be emitted after the cpuhp release, which only happens in
+    // the WAIT phase below — so this commit is strictly BEFORE the
+    // first AP record, mirroring C's pr_cont flush landing ahead of
+    // the family (golden order node-line → drops → Brought up is
+    // structural here, not a race). Tokens from the LIVE kicked set
     // (descending order never happens: the ascending walk above).
     record(|co| {
         co.bytes(b"smpboot: x86: Booting SMP configuration:");
@@ -15225,11 +15606,16 @@ fn f21_bringup_secondary_cpus(ncpus: usize, nnodes: usize) -> u64 {
 /// [0xE0000, 0x100000), step 16), the RSDT/XSDT entries, the MADT
 /// LAPIC enumeration (acpi_parse_lapic + acpi_is_processor_usable,
 /// arch/x86/kernel/acpi/boot.c:229-288) and the optional SRAT
-/// (drivers/acpi/numa/srat.c single-domain pin). Deferred legs
-/// (boundary B-33-2, the calibration/tsc domain): the
-/// calibrate_delay_direct() drop lines + "Total of %d processors
-/// activated (%lu.%02lu BogoMIPS)" (smpboot.c) — the four goldens
-/// themselves disagree (38112.37/31446.54/34505.41/32165.96).
+/// (drivers/acpi/numa/srat.c single-domain pin). F.21b LANDED the
+/// former B-33-2 deferral inside the LIVE bring-up: the AP-side
+/// calibrate_delay_direct drop family (rides the WAIT phase from the
+/// APs) + `impress_friends` "Total of %d processors activated
+/// (%lu.%02lu BogoMIPS)" (the record below, from the LIVE online
+/// mask's F21_LPJ slots) — the VALUES are measurement-derived (the
+/// four goldens themselves disagree:
+/// 38112.37/31446.54/34505.41/32165.96), a permitted-outcome class
+/// pinned shape-exactly by the check_rcu_window calib-family
+/// contract.
 /// Position: after the mb25 SRCU pair, before "Memory:" (golden +
 /// real order: tmigr_init is an early_initcall before smp_init; the
 /// announce lines ride the bringup inside smp_init).
@@ -15320,10 +15706,50 @@ fn mb33_smpbringup_window(zp: usize) {
         }
     });
 
+    // L156 (m4096): native_smp_cpus_done (smpboot.c:1278-1284, the
+    // smp_init epilogue right after "Brought up") → `impress_friends`
+    // (:784-802): bogosum over the LIVE online mask's
+    // cpu_data(cpu).loops_per_jiffy slots (F21_LPJ: the boot CPU's
+    // snapshot + each AP's own F.21b calibration), rendered by the
+    // crate's bogo_split (the identical C
+    // `bogosum/(500000/HZ)` + `(bogosum/(5000/HZ))%100`). The VALUE
+    // is measurement-derived (the four goldens themselves disagree:
+    // 31446.54 / 34505.41 / 38112.37 / 32165.96) — the
+    // check_rcu_window calib-family contract pins the shape and the
+    // processor count byte-exactly; the pr_debug legs (:791/:803)
+    // are silent.
+    let online_mask = F21_ONLINE.load(core::sync::atomic::Ordering::SeqCst);
+    let mut bogosum: u64 = 0;
+    for (cpu, slot) in F21_LPJ.iter().enumerate() {
+        if (online_mask >> cpu) & 1 == 0 {
+            continue;
+        }
+        let lpj = slot.load(core::sync::atomic::Ordering::SeqCst);
+        if lpj == 0 {
+            // An online cpu with an uncalibrated slot: the AP
+            // skipped its calibrate era, or the cpu0 seed never ran.
+            // Never sum a wrong value into the printed total.
+            panic_model_f21(b"impress-lpj-missing", cpu as u64);
+        }
+        bogosum = bogosum.wrapping_add(lpj);
+    }
+    let (bogo, frac) = tsc::bogo_split(bogosum);
+    record(|co| {
+        co.bytes(b"smpboot: Total of ");
+        co.dec_width(online_mask.count_ones() as u64, 0);
+        co.bytes(b" processors activated (");
+        co.dec_width(bogo, 0);
+        co.byte(b'.');
+        dec_pad0(co, frac, 2);
+        co.bytes(b" BogoMIPS)");
+    });
+
     // Boot verification pass (silent on success): the composed state
     // vs the pinned-VM golden (§14 — 4 identity-enumerated CPUs, 1
     // node; drift = the walk or the VM moved: fail loud). The
-    // deferred calibration legs (B-33-2) are NOT verified nor emitted.
+    // calibration family is verified separately: the impress loop
+    // above PANICS on any online-cpu lpj slot that never calibrated
+    // (functional, not value — the values are measurement-derived).
     if ncpus != 4 || nnodes != 1 {
         panic_model_smpbringup();
     }
@@ -29966,6 +30392,28 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     serial_puts("FERRINUX-MB5A: PANIC\n");
-    let _ = info;
+    if let Some(loc) = info.location() {
+        serial_puts("FERRINUX-MB5A: PANIC-LOC ");
+        serial_puts(loc.file());
+        serial_puts(":");
+        let mut digits = [0u8; 10];
+        let mut n = digits.len();
+        let mut v = loc.line();
+        loop {
+            n -= 1;
+            digits[n] = b'0' + (v % 10) as u8;
+            v /= 10;
+            if v == 0 {
+                break;
+            }
+        }
+        serial_puts(core::str::from_utf8(&digits[n..]).unwrap_or("?"));
+        serial_puts("\n");
+    }
+    if let Some(msg) = info.message().as_str() {
+        serial_puts("FERRINUX-MB5A: PANIC-MSG ");
+        serial_puts(msg);
+        serial_puts("\n");
+    }
     halt_forever()
 }

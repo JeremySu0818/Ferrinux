@@ -108,6 +108,9 @@ pub const LOGLEVEL_DEFAULT: u8 = 8;
 pub const KERN_INFO: u8 = 6;
 /// `KERN_WARNING` severity (FW_BUG pr_warn arms).
 pub const KERN_WARNING: u8 = 4;
+/// `KERN_NOTICE` severity (the calibrate_delay_direct pr_notice-
+/// style printk arms, init/calibrate.c:101/:140/:146/:166).
+pub const KERN_NOTICE: u8 = 5;
 /// `KERN_ERR` severity (pci-gap pr_err arm).
 pub const KERN_ERR: u8 = 3;
 

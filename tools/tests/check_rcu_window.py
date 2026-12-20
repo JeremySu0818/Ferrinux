@@ -40,10 +40,12 @@ owned by check [18]):
       L141-L142 PLUS the M-B.33
       five-line smpbringup window L143/L144-L146/L150 (Timer
       migration / smp Bringing up / smpboot Booting SMP configuration
-      / .... node / smp Brought up);
-      the remaining golden lines L122-L123 plus the
-      calibrate_delay_direct drops + the "Total of ... BogoMIPS"
-      line of the L143-L151 block are
+      / .... node / smp Brought up) PLUS the F.21b calibrate family
+      handled STRUCTURALLY (check [2c], not the byte-exact
+      sequence): the calibrate_delay_direct drop lines + the "Total
+      of ... BogoMIPS" line — measurement-derived on both sides,
+      shape/position/count-pinned;
+      the remaining golden lines L122-L123 are
       RECORDED deferrals of later windows — see the design note). The
       golden-side lines of the sequence are LOCATED BY CONTENT ANCHORS
       inside the golden window (first 12 after SLUB; then the unique
@@ -102,6 +104,48 @@ DEV_RE = re.compile(
 )
 
 MID_WINDOW_LEN = 12
+
+# F.21b: the calibrate_delay_direct drop family + the impress_friends
+# "Total of ... processors activated" line. These lines are
+# MEASUREMENT-DERIVED ON BOTH SIDES: the drop-line COUNT and every
+# VALUE depend on the host's timing noise inside the AP bring-up
+# window (the four pinned goldens already disagree among themselves:
+# 2-3 drop lines, estimate values 4.3M-16.9M, BogoMIPS totals
+# 31446.54/34505.41/38112.37/32165.96). The contract EXTRACTS them
+# from the byte-exact modeled sequence (like the two F.6b
+# host-measured lines are extracted for structural comparison) and
+# HARD-checks them in [2c]: exact shape regex per line, the
+# node-line..Brought-up position window for the drop-family lines,
+# exactly one Total line per side strictly between Brought-up and
+# Memory:, and EQUAL processor counts across the sides. This is a
+# permitted-OUTCOME comparison, never a silent skip: a malformed,
+# misplaced or missing family line fails loudly.
+CALIB_DROP_RE = re.compile(
+    rb"^calibrate_delay_direct\(\) dropping (?:min|max) bogoMips estimate \d+ = \d+$"
+)
+CALIB_WRAP_RE = re.compile(
+    rb"^calibrate_delay_direct\(\) ignoring timer_rate as we had a TSC "
+    rb"wrap around start=\d+ >=post_end=\d+$"
+)
+CALIB_FAIL1_RE = re.compile(
+    rb"^calibrate_delay_direct\(\) failed to get a good estimate for loops_per_jiffy\.$"
+)
+CALIB_FAIL2_RE = re.compile(
+    rb'^Probably due to long platform interrupts\. Consider using "lpj=" boot option\.$'
+)
+CALIB_TOTAL_RE = re.compile(
+    rb"^smpboot: Total of (\d+) processors activated \((\d+)\.(\d{2}) BogoMIPS\)$"
+)
+CALIB_FAMILY_RES = (CALIB_DROP_RE, CALIB_WRAP_RE, CALIB_FAIL1_RE, CALIB_FAIL2_RE, CALIB_TOTAL_RE)
+
+
+def calib_family_kind(msg: bytes):
+    """0-4 = which CALIB_FAMILY_RES matched, None = not family."""
+    for k, rx in enumerate(CALIB_FAMILY_RES):
+        if rx.fullmatch(msg):
+            return k
+    return None
+
 
 # F.6b host-measured line shapes ([2] structural comparison, [17]).
 # The tsc-early registration line: mask is CLOCKSOURCE_MASK(64)
@@ -230,6 +274,32 @@ def main():
         g_window = golden[bounds["golden"][0] + 1:bounds["golden"][1]]
         r_window = repl[bounds["replacement"][0] + 1:bounds["replacement"][1]]
 
+        # F.21b: split the calibrate/impress FAMILY out of both raw
+        # windows (the [2c] block below owns it, structurally); the
+        # [1]/[2] byte-exact contract then runs on the modeled
+        # remainder (the rebinding keeps every downstream reference
+        # meaningful — indices in the fam tuples stay RAW-window, so
+        # the [2c] position checks see the true stream order).
+        def split_calib(win):
+            fam, keep = [], []
+            for i, m in enumerate(win):
+                k = calib_family_kind(m)
+                if k is None:
+                    keep.append(m)
+                else:
+                    fam.append((i, k, m))
+            return fam, keep
+
+        g_raw_window = g_window
+        r_raw_window = r_window
+        g_fam, g_window = split_calib(g_raw_window)
+        r_fam, r_window = split_calib(r_raw_window)
+        log(
+            f"[1] calib family (F.21b — structural contract [2c]): golden "
+            f"{len(g_fam)} line(s) / replacement {len(r_fam)} line(s) "
+            f"extracted; modeled window {len(g_window)} vs {len(r_window)}"
+        )
+
         # Assemble the golden's modeled sequence (design §6): the
         # MID-WINDOW block (first 12) + the two M-B.25 pair lines + the
         # SRCU announce pair, located by content anchors.
@@ -354,6 +424,68 @@ def main():
                     f"({len(struct_idx)} structural host-measured lines; "
                     f"byte-identical, tab bytes included, for the rest)"
                 )
+
+    # [2c] F.21b: the calibrate family STRUCTURAL contract (see the
+    # CALIB_FAMILY_RES block). Hard invariants on BOTH sides: every
+    # extracted line matched its exact shape regex (by construction of
+    # the split); the drop/ignore/failed lines sit strictly between the
+    # node line and "smp: Brought up" (golden: the AP records land in
+    # that bring-up window — replacement by construction, the commit
+    # order documented at f21_bringup_secondary_cpus); exactly one
+    # "Total of ... processors activated" line per side strictly
+    # between Brought-up and the window end (Memory:); the processor
+    # COUNT is equal across the sides (the golden pins 4 — a live
+    # num_online_cpus() agreement, while the BogoMIPS VALUE and the
+    # drop COUNT/VALUES stay free measurement outcomes).
+    if bounds["golden"] is not None and bounds["replacement"] is not None:
+        totals = {}
+        for name, fam, win in (
+            ("golden", g_fam, g_raw_window),
+            ("replacement", r_fam, r_raw_window),
+        ):
+            node = [i for i, m in enumerate(win) if m.startswith(b".... node")]
+            brought = [i for i, m in enumerate(win) if m.startswith(b"smp: Brought up")]
+            if len(node) != 1 or len(brought) != 1 or node[0] >= brought[0]:
+                fails.append(
+                    f"[2c] {name}: node/Brought-up anchors not exactly one "
+                    f"each in order (node {node}, brought {brought})"
+                )
+                continue
+            tot = [
+                CALIB_TOTAL_RE.fullmatch(m) for _, k, m in fam if k == 4
+            ]
+            if len(tot) != 1:
+                fails.append(
+                    f"[2c] {name}: expected exactly one 'Total of ... "
+                    f"activated' line, found {len(tot)}"
+                )
+            else:
+                totals[name] = int(tot[0].group(1))
+            for i, k, m in fam:
+                if k != 4 and not (node[0] < i < brought[0]):
+                    fails.append(
+                        f"[2c] {name}: calib family line #{i} outside the "
+                        f"node..Brought-up window: {m!r}"
+                    )
+                if k == 4 and not (brought[0] < i < len(win)):
+                    fails.append(
+                        f"[2c] {name}: Total line #{i} outside "
+                        f"Brought-up..Memory: {m!r}"
+                    )
+            log(
+                f"[2c] {name}: {sum(1 for _, k, _ in fam if k != 4)} "
+                f"direct-calibration line(s), "
+                f"processors={totals.get(name, '?')}"
+            )
+        if (
+            "golden" in totals
+            and "replacement" in totals
+            and totals["golden"] != totals["replacement"]
+        ):
+            fails.append(
+                f"[2c] processor-count drift: golden {totals['golden']} != "
+                f"replacement {totals['replacement']}"
+            )
 
     # [4] the post-Memory initcalls window (M-B.34/M-B.35; design
     # §15/§16). The golden side: messages after "Memory:" up to the
