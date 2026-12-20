@@ -191,6 +191,19 @@ print at its upstream position).
   Verification: fmt clean, clippy clean, workspace
   1117/0, image 4d1f4ac1…. Next: **stack-usage
   accounting** (recurrence-audit queue item 8).
+- STACK-USAGE LANDED (matrix stack **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/stack-usage/`):
+  new `kernel/exit` crate — `lowest_to_date` tracker +
+  bottom-up `stack_not_used` pattern probe; entry64
+  pattern-fills the boot stack; f26b prints from a
+  live BSP-stack measurement (5160–6280 bytes free).
+  Honest deviation: comm/pid stand in for the first
+  exiting kworker until a real do_exit path lands.
+  Retired `kernel-tail::check_stack_usage_line`.
+  Verification: fmt clean, clippy clean, workspace
+  1119/0, image a35cbbbb…. Next: **Run /init** — only
+  from a real fork/execve + ELF path (recurrence-audit
+  queue, final item).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

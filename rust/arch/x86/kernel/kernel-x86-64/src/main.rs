@@ -254,6 +254,16 @@ entry64:
     movl    %eax, %gs
     # Stack (baseline:337-338 boot_stack_end analogue)
     movabsq $boot_stack_top, %rsp
+    # Pattern-fill the boot stack (kernel/exit stack_not_used
+    # high-water probe): every qword = 0xDEADBEEFDEADBEEF,
+    # so the f26b check can find the deepest word touched.
+    movabsq $boot_stack_top, %rcx
+    movabsq $0xDEADBEEFDEADBEEF, %rax
+.fill_stack:
+    subq    $8, %rcx
+    movq    %rax, (%rcx)
+    cmpq    $boot_stack, %rcx
+    jne     .fill_stack
     # Preserve zeropage pointer (baseline:378: movq %rsi, %r15)
     movq    %rsi, %r15
     movq    %r15, %rdi
@@ -31464,12 +31474,39 @@ fn f26a_tail_initcalls(zp: usize) {
 /// list, the faux_driver regulatory firmware failure, and
 /// the cfg80211 failed-load print (after the regdb certs).
 static mut F26B_SOUND: sound_core::SoundCards = sound_core::SoundCards::new();
+static mut F26B_STACK_USAGE: kernel_exit::StackUsageTracker =
+    kernel_exit::StackUsageTracker::with_stack_size(64 * 1024);
+
+extern "C" {
+    static boot_stack: u8;
+    static boot_stack_top: u8;
+}
 
 fn f26b_tail_remainder() {
-    let (line, n) = kernel_tail::check_stack_usage_line("kworker/u16:1", 89, 15128);
-    record(|co| {
-        co.bytes(&line[..n]);
-    });
+    // check_stack_usage (kernel/exit.c:853): measure this
+    // BSP stack's high-water mark with the real pattern
+    // probe and run it through the lowest_to_date tracker.
+    // (No task exit path exists yet, so the BSP stack
+    // stands in for the first exiting kworker — see
+    // kernel-exit crate docs.)
+    // SAFETY: sole accessor; boot_stack span is the live
+    // stack, pattern-filled at entry64.
+    let tracker = unsafe { &mut *core::ptr::addr_of_mut!(F26B_STACK_USAGE) };
+    let free = unsafe {
+        let base = core::ptr::addr_of!(boot_stack);
+        let top = core::ptr::addr_of!(boot_stack_top);
+        kernel_exit::probe_stack_not_used(base, top)
+    };
+    if let Some(rep) = tracker.check_stack_usage(b"init", 1, free) {
+        record(|co| {
+            co.bytes(&rep.comm[..rep.comm_len]);
+            co.bytes(b" (");
+            co.dec_width(u64::from(rep.pid), 0);
+            co.bytes(b") used greatest stack depth: ");
+            co.dec_width(rep.free_bytes, 0);
+            co.bytes(b" bytes left");
+        });
+    }
     // ALSA device list (sound/last.c:15): scan the real
     // snd_cards[] registry (empty on this fixture — no
     // sound driver probes a card), printing one line per

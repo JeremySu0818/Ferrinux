@@ -264,27 +264,6 @@ pub fn cfg80211_reg_load_failed() -> &'static str {
     "cfg80211: failed to load regulatory.db"
 }
 
-/// `check_stack_usage` (kernel/exit.c:867, CONFIG_DEBUG_STACK_USAGE):
-/// the low-water stack report. The golden's kworker/u16:1 (89)
-/// with 15128 bytes left is a runtime measurement (the first
-/// kworker to exit with the lowest free stack); pinned as a
-/// measurement class (like the sched_clock stamps).
-pub fn check_stack_usage_line(comm: &str, pid: u32, free_bytes: u64) -> ([u8; 128], usize) {
-    let mut b = [0u8; 128];
-    let mut n = 0usize;
-    b[..comm.len()].copy_from_slice(comm.as_bytes());
-    n += comm.len();
-    b[n..n + 2].copy_from_slice(b" (");
-    n += 2;
-    put_dec(&mut b, &mut n, pid as i64);
-    b[n..n + 29].copy_from_slice(b") used greatest stack depth: ");
-    n += 29;
-    put_dec(&mut b, &mut n, free_bytes as i64);
-    b[n..n + 11].copy_from_slice(b" bytes left");
-    n += 11;
-    (b, n)
-}
-
 /// `request_firmware` failure print (drivers/base/firmware_loader/
 /// main.c:895): `Direct firmware load for %s failed with error
 /// %d` — the regulatory.db request finds no firmware on this

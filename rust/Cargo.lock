@@ -186,6 +186,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernel-exit"
+version = "0.0.0"
+
+[[package]]
 name = "kernel-firmware"
 version = "0.0.0"
 dependencies = [
@@ -232,6 +236,7 @@ dependencies = [
  "input",
  "irq-core",
  "irq-matrix",
+ "kernel-exit",
  "kernel-firmware",
  "kernel-tail",
  "kobject",

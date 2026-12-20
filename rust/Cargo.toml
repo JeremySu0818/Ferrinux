@@ -81,6 +81,7 @@ members = [
     "kernel/time/timekeeping",
     "kernel/init",
     "kernel/tail",
+    "kernel/exit",
     "kernel/firmware",
     "crypto/asymmetric_keys",
     "kernel/softirq",

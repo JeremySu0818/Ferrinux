@@ -1,0 +1,11 @@
+[package]
+name = "kernel-exit"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux task-exit stack-usage accounting (counterpart of kernel/exit.c check_stack_usage + arch stack_not_used, pinned v7.3.9; recurrence-audit queue item 8)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

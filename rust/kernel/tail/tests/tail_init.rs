@@ -48,15 +48,6 @@ fn demotion_single_node() {
 }
 
 #[test]
-fn check_stack_usage_golden() {
-    let (line, n) = check_stack_usage_line("kworker/u16:1", 89, 15128);
-    assert_eq!(
-        &line[..n],
-        b"kworker/u16:1 (89) used greatest stack depth: 15128 bytes left"
-    );
-}
-
-#[test]
 fn firmware_load_failed_golden() {
     let (line, n) = firmware_load_failed_line("regulatory.db", -2);
     assert_eq!(
