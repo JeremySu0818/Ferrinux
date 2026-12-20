@@ -82,6 +82,7 @@ members = [
     "kernel/init",
     "kernel/tail",
     "kernel/firmware",
+    "crypto/asymmetric_keys",
     "kernel/softirq",
     "kernel/resource",
     "arch/x86/kernel/hpet",

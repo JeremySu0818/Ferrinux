@@ -164,17 +164,6 @@ pub fn taskstats_init(
     }
 }
 
-/// `load_system_certificate_list` (certs/system_keyring.c:284):
-/// the system list Loading print (the system list load; the
-/// Loaded prints come from the regdb loader).
-pub fn certs_init(state: &mut CertsState) -> Option<&'static str> {
-    if state.loaded {
-        return None;
-    }
-    state.loaded = true;
-    Some("Loading compiled-in X.509 certificates")
-}
-
 /// `dump_demotion_targets` (mm/memory-tiers.c:412): a single
 /// node with no memory tier → `null` for Node 0.
 pub fn demotion_targets_line(numa_nodes: usize) -> Option<&'static str> {
@@ -278,23 +267,6 @@ pub fn netconsole_init(state: &mut NetconsoleState) -> Option<&'static str> {
     Some("netconsole: network logging started")
 }
 
-/// `reg_init` (net/wireless/reg.c:749): the regulatory
-/// database Loading print + the two shipped regdb cert prints
-/// (the reference build's compiled-in certs: sforshee + wens).
-/// The failed `regulatory.db` firmware load print comes from
-/// the later `reg_load` (F.26b).
-pub fn cfg80211_reg_init(state: &mut Cfg80211State) -> Option<[&'static str; 3]> {
-    if state.initialized {
-        return None;
-    }
-    state.initialized = true;
-    Some([
-        "cfg80211: Loading compiled-in X.509 certificates for regulatory database",
-        "Loaded X.509 cert 'sforshee: 00b28ddf47aef9cea7'",
-        "Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600'",
-    ])
-}
-
 /// `reg_load` (net/wireless/reg.c:1003): the failed
 /// `regulatory.db` firmware load print (the fixture has no
 /// regulatory.db in its initramfs).
@@ -351,14 +323,6 @@ pub fn firmware_load_failed_line(name: &str, err: i32) -> ([u8; 128], usize) {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct CertsState {
-    pub loaded: bool,
-}
-#[derive(Clone, Copy, Debug, Default)]
 pub struct NetconsoleState {
     pub started: bool,
-}
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Cfg80211State {
-    pub initialized: bool,
 }

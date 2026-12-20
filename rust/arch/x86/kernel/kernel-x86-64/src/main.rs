@@ -31098,11 +31098,12 @@ static mut FW_TABLE: kernel_firmware::FwTable = kernel_firmware::FwTable::new();
 static mut F26A_GENL: net_core::genetlink::GenlRegistry = net_core::genetlink::GenlRegistry::new();
 static mut F26A_TASKSTATS_FAMILY: net_core::genetlink::GenlFamily =
     kernel_tail::taskstats_family();
-static mut F26A_CERTS: kernel_tail::CertsState = kernel_tail::CertsState { loaded: false };
+static mut F26A_SYSTEM_KEYRING: asymmetric_keys::Keyring =
+    asymmetric_keys::Keyring::alloc_const(b".builtin_trusted_keys");
+static mut F26A_REGDB_KEYRING: asymmetric_keys::Keyring =
+    asymmetric_keys::Keyring::alloc_const(b".builtin_regdb_keys");
 static mut F26A_NETCONSOLE: kernel_tail::NetconsoleState =
     kernel_tail::NetconsoleState { started: false };
-static mut F26A_CFG80211: kernel_tail::Cfg80211State =
-    kernel_tail::Cfg80211State { initialized: false };
 /// `hash_value_early_read` (drivers/base/power/trace.c:222):
 /// the RTC-derived hash stored by `early_resume_init`.
 static mut F26A_HASH: u32 = 0;
@@ -31254,14 +31255,25 @@ fn f26a_tail_initcalls(zp: usize) {
         }
     }
 
-    // 4. X.509 certificates (certs/system_keyring.c:284).
+    // 4. X.509 certificates (certs/system_keyring.c:284):
+    //    load the compiled-in system list into the
+    //    .builtin_trusted_keys keyring. The reference
+    //    config has no signing key, so the list is empty
+    //    and only the Loading print is produced.
     {
         // SAFETY: sole accessor at this era (BSP only).
-        let st = unsafe { &mut *core::ptr::addr_of_mut!(F26A_CERTS) };
-        if let Some(line) = kernel_tail::certs_init(st) {
-            record(|co| {
-                co.bytes(line.as_bytes());
-            });
+        let kr = unsafe { &mut *core::ptr::addr_of_mut!(F26A_SYSTEM_KEYRING) };
+        record(|co| {
+            co.bytes(b"Loading compiled-in X.509 certificates");
+        });
+        let mut descs = [([0u8; 128], 0usize); 8];
+        if asymmetric_keys::x509_load_certificate_list(&[], kr, &mut descs)
+            .is_err()
+        {
+            panic_model_tail(b"system-certs", 0);
+        }
+        if kr.n_entries != 0 {
+            panic_model_tail(b"system-certs-nonempty", kr.n_entries as u64);
         }
     }
 
@@ -31288,17 +31300,39 @@ fn f26a_tail_initcalls(zp: usize) {
         }
     }
 
-    // 8. cfg80211 (net/wireless/reg.c:749): Loading + the two
-    //    regdb certs + the failed regulatory.db load.
+    // 8. cfg80211 (net/wireless/reg.c:749): parse the two
+    //    shipped regdb certificates into the
+    //    .builtin_regdb_keys keyring and print each Loaded
+    //    line from the parsed description.
     {
         // SAFETY: sole accessor at this era (BSP only).
-        let st = unsafe { &mut *core::ptr::addr_of_mut!(F26A_CFG80211) };
-        if let Some(lines) = kernel_tail::cfg80211_reg_init(st) {
-            for line in lines {
-                record(|co| {
-                    co.bytes(line.as_bytes());
-                });
+        let kr = unsafe { &mut *core::ptr::addr_of_mut!(F26A_REGDB_KEYRING) };
+        record(|co| {
+            co.bytes(
+                b"cfg80211: Loading compiled-in X.509 certificates for regulatory database",
+            );
+        });
+        let mut descs = [([0u8; 128], 0usize); 8];
+        match asymmetric_keys::x509_load_certificate_list(
+            asymmetric_keys::certs::SHIPPED_REGDB_CERTS,
+            kr,
+            &mut descs,
+        ) {
+            Ok(2) => {
+                for (desc, dlen) in descs.iter().take(2) {
+                    let mut line = [0u8; 160];
+                    line[..19].copy_from_slice(b"Loaded X.509 cert '");
+                    line[19..19 + dlen].copy_from_slice(&desc[..*dlen]);
+                    line[19 + dlen] = b'\'';
+                    record(|co| {
+                        co.bytes(&line[..19 + dlen + 1]);
+                    });
+                }
+                if kr.n_entries != 2 {
+                    panic_model_tail(b"regdb-keyring", kr.n_entries as u64);
+                }
             }
+            _ => panic_model_tail(b"regdb-certs", 0),
         }
     }
 }

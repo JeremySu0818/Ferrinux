@@ -1,0 +1,11 @@
+[package]
+name = "asymmetric-keys"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux X.509 certificate parsing + keyring registry (counterpart of crypto/asymmetric_keys/{x509_cert_parser,x509_loader,asymmetric_type}.c + certs/system_keyring.c; pinned v7.3.9)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

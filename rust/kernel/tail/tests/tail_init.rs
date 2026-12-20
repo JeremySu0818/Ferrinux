@@ -78,23 +78,11 @@ fn taskstats_and_certs_and_netconsole_and_cfg80211() {
     );
     assert_eq!(fam.id, 19);
     assert_eq!(taskstats_init(&mut reg, &mut fam), None);
-    let mut c = CertsState::default();
-    assert_eq!(
-        certs_init(&mut c),
-        Some("Loading compiled-in X.509 certificates")
-    );
     let mut nc = NetconsoleState::default();
     assert_eq!(
         netconsole_init(&mut nc),
         Some("netconsole: network logging started")
     );
-    let mut cfg = Cfg80211State::default();
-    let lines = cfg80211_reg_init(&mut cfg).unwrap();
-    assert_eq!(
-        lines[0],
-        "cfg80211: Loading compiled-in X.509 certificates for regulatory database"
-    );
-    assert_eq!(lines.len(), 3);
     assert_eq!(
         cfg80211_reg_load_failed(),
         "cfg80211: failed to load regulatory.db"

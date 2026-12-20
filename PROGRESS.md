@@ -132,6 +132,19 @@ print at its upstream position).
   compiled-in cert parsing** (recurrence-audit queue
   item 3 — re-earns `certs_init` and the regdb cert
   loads).
+- CERTS LANDED (matrix certs **pass=20 fail=0** (of 20);
+  evidence `docs/evidence/certs-keyring/`): the F.26a
+  cert Boolean-flag legs are FUNCTIONAL. New crate
+  `rust/crypto/asymmetric_keys` (X.509 DER parser +
+  keyring registry + `x509_load_certificate_list`;
+  shipped certs embedded from pinned `.hex`); payload
+  loads the empty system list and parses both regdb
+  certs live, printing descriptions from parsed
+  subject+serial. Retired `kernel-tail::certs_init` /
+  `cfg80211_reg_init`. Verification: fmt clean, clippy
+  clean, workspace 1096/0, 8 spot boots zero-sentinel,
+  image a294d4c2…. Next: **netconsole device**
+  (recurrence-audit queue item 4).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

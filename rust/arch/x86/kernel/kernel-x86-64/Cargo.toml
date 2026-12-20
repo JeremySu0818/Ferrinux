@@ -85,6 +85,7 @@ init = { path = "../../../../kernel/init" }
 # — the golden L366-L380 print cluster producer.
 kernel-tail = { path = "../../../../kernel/tail" }
 kernel-firmware = { path = "../../../../kernel/firmware" }
+asymmetric-keys = { path = "../../../../crypto/asymmetric_keys" }
 kobject = { path = "../../../../lib/kobject" }
 base = { package = "drivers-base", path = "../../../../drivers/base" }
 # F.2: the printk log buffer (kernel/printk/printk_ringbuffer.c +
