@@ -67,6 +67,28 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.22 LANDED (matrix f22 **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/f21-ap-bringup/f22/`; design
+  `docs/design/f22-mtrr.md`): the mtrr cluster is FUNCTIONAL — the
+  golden L170-L174 quintet comes from the REAL APs' MTRR
+  corrections. `f22_mtrr_save_state` (kick-time fixed-range MSR
+  re-read, native_kick_ap :1104) + `f21_ap_park` +
+  `f22_cache_aps_init` (the stop_machine-equivalent serial
+  request/ack rendezvous right after impress_friends, each AP
+  running the F.16b `cache_cpu_init` bracket against the BSP-saved
+  `mtrr_state`, correcting its zero MSRs and setting
+  `smp_changes_mask`) + `f22_mtrr_init_finalize` (mb35, between PCI
+  and kprobes) → `f22_mtrr_state_warn` (the quintet, pinned to
+  mask == 0x07 — a skipped AP leg would leave mask 0 and print
+  nothing). Harness [4m] structural contract (5 exact shape
+  regexes, contiguous between PCI-type-1 and kprobes, both
+  sides). Verification: fmt clean, clippy exactly 8, workspace
+  1036/0, 6 spot boots zero-sentinel with exactly 5 mtrr lines,
+  8 window-checker runs rc=0, compare_boot DIFF-PASS ×2,
+  identity diffs vs the matrix-f21b2 baselines permitted-only,
+  image 671f54ac…. Next: **later frontier** (inventory 08 NEXT —
+  `loop:` hash line, initmem Freeing trio, tail-initcall cluster,
+  `Run /init`).
 - F.21b LANDED (matrix f21b2 **pass=20 fail=0** (of 20); evidence
   `docs/evidence/f21-ap-bringup/f21b/`; design
   `docs/design/f21-ap-bringup.md` §5.9): the AP-side calibrate

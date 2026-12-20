@@ -1698,12 +1698,26 @@ initialization; sequencing does not follow golden line order.
     reg4096 no-completion-sentinel, a single Rust panic whose cause
     was not reproducible in 20 clean follow-up boots — the panic
     handler now prints location+message for any recurrence).
-  - **NEXT (OPEN, F.22)**: golden L170-L174 the mtrr inconsistency
-    quintet + `mtrr_save_state` (the same leg the F.21a kick leg
-    defers; the mtrr_state era owns it) — next in boot order after
-    the smp cluster. Later frontier: `loop:` hash line, the initmem
-    Freeing trio (L396-L399), the tail-initcall cluster (IPI
-    shorthand/taskstats/Magic number/netconsole/cfg80211 …),
+  - **F.22 LANDED 2026-12-20** (matrix f22 **pass=20 fail=0** (of
+    20); image 671f54ac…; evidence `docs/evidence/f21-ap-bringup/f22/`;
+    design `docs/design/f22-mtrr.md`): the mtrr cluster is
+    FUNCTIONAL. `f22_mtrr_save_state` (kick-time fixed-range MSR
+    re-read, native_kick_ap :1104) + the `cache_aps_init`
+    rendezvous (`f21_ap_park` poll + `f22_cache_aps_init` serial
+    request/ack → each AP runs the F.16b `cache_cpu_init` bracket
+    against the BSP-saved `mtrr_state`, correcting its zero MSRs
+    and setting `smp_changes_mask`) + `f22_mtrr_init_finalize` (mb35,
+    between PCI and kprobes) → `f22_mtrr_state_warn` — the golden
+    L170-L174 quintet, pinned to mask == 0x07 (partial masks fail
+    loud). Harness [4m] structural contract (5 exact shape regexes,
+    contiguous between PCI-type-1 and kprobes, both sides).
+    Verification: fmt clean, clippy exactly 8, workspace 1036/0, 6
+    spot boots zero-sentinel with exactly 5 mtrr lines, 8
+    window-checker runs rc=0 incl. [4m], compare_boot DIFF-PASS ×2,
+    identity diffs vs the matrix-f21b2 baselines permitted-only.
+  - **NEXT (OPEN)**: later frontier (boot order): `loop:` hash line,
+    the initmem Freeing trio (L396-L399), the tail-initcall cluster
+    (IPI shorthand/taskstats/Magic number/netconsole/cfg80211 …),
     `Run /init`. Design-time decides the decomposition; all listed
     lines are IN SCOPE, not a menu.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console

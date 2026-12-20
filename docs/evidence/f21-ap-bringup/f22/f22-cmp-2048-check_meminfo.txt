@@ -1,0 +1,4 @@
+golden=tests/golden/reference-defconfig-boot.log
+replacement=docs/evidence/f21-ap-bringup/f22/f22-flag2048.log
+NOTE [5/golden] available+reserved = 2092304K vs total 2096628K — delta 4324K = 1081 pages busy-managed (allocations since the boot free); recorded divergence (§3.4/§3.5)
+VERDICT DIFF-PASS

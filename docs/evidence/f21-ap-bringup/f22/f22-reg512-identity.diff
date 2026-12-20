@@ -1,0 +1,26 @@
+8c8
+< Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Sun Dec 20 22:32:42 CST 2026
+---
+> Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Sun Dec 20 22:40:12 CST 2026
+31c31
+< tsc: Detected 3686.223 MHz processor
+---
+> tsc: Detected 3686.255 MHz processor
+120,121c120,121
+< clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a44fd48940, max_idle_ns: 881590521895 ns
+< Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.44 BogoMIPS (lpj=3686223)
+---
+> clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a453cb2b51, max_idle_ns: 881591149333 ns
+> Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.51 BogoMIPS (lpj=3686255)
+146,147c146,147
+< smpboot: Total of 4 processors activated (29480.00 BogoMIPS)
+< Memory: 510200K/523764K available (876K kernel code, 757K rwdata, 96K rodata, 0K init, 1932K bss, 13480K reserved, 0K cma-reserved)
+---
+> smpboot: Total of 4 processors activated (29472.89 BogoMIPS)
+> Memory: 510196K/523764K available (880K kernel code, 757K rwdata, 97K rodata, 0K init, 1932K bss, 13484K reserved, 0K cma-reserved)
+157a158,162
+> mtrr: your CPUs had inconsistent fixed MTRR settings
+> mtrr: your CPUs had inconsistent variable MTRR settings
+> mtrr: your CPUs had inconsistent MTRRdefType settings
+> mtrr: probably your BIOS does not setup all CPUs.
+> mtrr: corrected configuration.
