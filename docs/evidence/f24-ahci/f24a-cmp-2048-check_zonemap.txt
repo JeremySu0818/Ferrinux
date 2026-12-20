@@ -1,0 +1,11 @@
+golden=tests/golden/reference-defconfig-boot.log
+replacement=docs/evidence/f24-ahci/f24a-flag2048.log
+[1] last_pfn lines (e820.c:891-892, per call):
+  PASS last_pfn sequence: 1 line(s) byte-exact (format, spacing, order)
+[2] NUMA fallback prints (numa.c:214-217):
+  PASS NUMA fallback sequence: 2 line(s) byte-exact (format, spacing, order)
+[3] zone cluster block (mm_init.c:1793-1822 + :834-835 + :1671-1673):
+  PASS zone cluster block: 12 line(s) byte-exact (format, spacing, order)
+[4] zonelist window (page_alloc.c:6020-6023 + :6201-6206 + mm_init.c:2543-2546):
+  PASS zonelist window sequence: 4 line(s) byte-exact (format, spacing, order)
+VERDICT DIFF-PASS

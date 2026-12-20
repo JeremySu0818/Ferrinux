@@ -67,6 +67,20 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.24a LANDED (matrix f24a **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/f24-ahci/`; design `docs/design/f24-ahci.md`):
+  the AHCI probe cluster is FUNCTIONAL (golden L315-L330 — all
+  15 lines byte-identical). New crate `rust/drivers/ata`
+  (ahci + libata subset, 5 host tests incl. the golden cluster
+  byte-exact). The pinned `ahci.h` layout (CAP 0x00 /
+  PORTS_IMPL 0x0c / VERSION 0x10 / CAP2 0x24) was load-bearing
+  — an initial spec-layout assumption read garbage on the live
+  device. Verification: fmt clean, clippy exactly 8 (payload) +
+  clean new crate, workspace tests, 6 spot boots zero-sentinel,
+  8 window-checker runs rc=0 (no harness change), compare_boot
+  DIFF-PASS ×2, identity diffs vs the matrix-f23 baselines
+  permitted-only, image 609b3eef…. Next: **F.24b e100/e1000/
+  e1000e banner + probe cluster** (inventory 08 NEXT).
 - F.23 LANDED (matrix f23 **pass=20 fail=0** (of 20); evidence
   `docs/evidence/f23-loop/`; design `docs/design/f23-loop.md`):
   the loop block driver registration era is FUNCTIONAL (golden

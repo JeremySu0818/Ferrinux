@@ -1,0 +1,36 @@
+8c8
+< Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Sun Dec 20 22:47:19 CST 2026
+---
+> Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Mon Dec 21 00:43:52 CST 2026
+31c31
+< tsc: Detected 3686.277 MHz processor
+---
+> tsc: Detected 3686.243 MHz processor
+120,121c120,121
+< clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a45660e57a, max_idle_ns: 881590725815 ns
+< Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.55 BogoMIPS (lpj=3686277)
+---
+> clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a4526a4053, max_idle_ns: 881590968943 ns
+> Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.48 BogoMIPS (lpj=3686243)
+146,147c146,147
+< smpboot: Total of 4 processors activated (29474.45 BogoMIPS)
+< Memory: 510172K/523764K available (885K kernel code, 772K rwdata, 97K rodata, 0K init, 1932K bss, 13508K reserved, 0K cma-reserved)
+---
+> smpboot: Total of 4 processors activated (29506.93 BogoMIPS)
+> Memory: 510160K/523764K available (896K kernel code, 772K rwdata, 98K rodata, 0K init, 1932K bss, 13520K reserved, 0K cma-reserved)
+307a308,322
+> AHCI vers 0001.0000, 32 command slots, 1.5 Gbps, SATA mode
+> 6/6 ports implemented (port mask 0x3f)
+> flags: 64bit ncq only 
+> scsi host0: ahci
+> scsi host1: ahci
+> scsi host2: ahci
+> scsi host3: ahci
+> scsi host4: ahci
+> scsi host5: ahci
+> ata1: SATA max UDMA/133 abar m4096@0xfebd5000 port 0xfebd5100 irq 24 lpm-pol 1
+> ata2: SATA max UDMA/133 abar m4096@0xfebd5000 port 0xfebd5180 irq 24 lpm-pol 1
+> ata3: SATA max UDMA/133 abar m4096@0xfebd5000 port 0xfebd5200 irq 24 lpm-pol 1
+> ata4: SATA max UDMA/133 abar m4096@0xfebd5000 port 0xfebd5280 irq 24 lpm-pol 1
+> ata5: SATA max UDMA/133 abar m4096@0xfebd5000 port 0xfebd5300 irq 24 lpm-pol 1
+> ata6: SATA max UDMA/133 abar m4096@0xfebd5000 port 0xfebd5380 irq 24 lpm-pol 1

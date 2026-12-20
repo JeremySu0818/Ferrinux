@@ -1734,15 +1734,38 @@ initialization; sequencing does not follow golden line order.
     8 window-checker runs rc=0 (no harness change — the line is
     outside all windows), compare_boot DIFF-PASS ×2, identity
     diffs vs the matrix-f22 baselines permitted-only.
-  - **NEXT (OPEN, F.24)**: the AHCI/SATA probe cluster (golden
-    L314-L330: ACPI GSIA, `ahci 0000:00:1f.2` banner + port
-    mask + flags, scsi host0-5, ata1-6, e100/e1000/e1000e driver
-    banners + eth0) — the PCI device-probe era over the F.9b
-    device tree + the F.23 block substrate. Later frontier:
-    the initmem Freeing trio (L396-L399), the tail-initcall
-    cluster (IPI shorthand/taskstats/Magic number/netconsole/
-    cfg80211 …), `Run /init`. Design-time decides the
-    decomposition; all listed lines are IN SCOPE, not a menu.
+  - **F.24a LANDED 2026-12-21** (matrix f24a **pass=20 fail=0** (of 20);
+    image 609b3eef…; evidence `docs/evidence/f24-ahci/`;
+    design `docs/design/f24-ahci.md`): the AHCI probe cluster
+    is FUNCTIONAL (golden L315-L330 — all 15 lines byte-
+    identical). New crate `rust/drivers/ata` (ahci + libata
+    subset): `ahci_reset_controller` + `ahci_init_controller`
+    register writes, `ahci_banner_lines` from LIVE
+    version/cap/cap2/port_map + class string, `AtaPortDesc`
+    accumulation, `ScsiHostRegistry` host_no counter,
+    `ahci_probe` (enable → enable_ahci → register reads →
+    reset → init → banner → IRQ → descs → scsi hosts → port
+    reports); payload `f24_ahci_probe` over the LIVE F.9b-2
+    devfn-0xfa record with an hba-drift endstate gate +
+    `pci_assign_irq` (driver-core, before probe; pinned Q35
+    _PRT entry). The pinned `ahci.h` layout (CAP 0x00 /
+    PORTS_IMPL 0x0c / VERSION 0x10 / CAP2 0x24) was
+    load-bearing — an initial spec-layout assumption read
+    garbage on the live device. Honest absences: device
+    detection (no devices attached); the ACPI GSIA line
+    (L314, GPE-method era); e100/e1000/e1000e (F.24b).
+    Verification: fmt clean, clippy exactly 8 (payload) +
+    clean new crate, workspace tests, 6 spot boots zero-
+    sentinel, 8 window-checker runs rc=0 (no harness
+    change), compare_boot DIFF-PASS ×2, identity diffs vs
+    the matrix-f23 baselines permitted-only.
+  - **NEXT (OPEN, F.24b)**: the e100/e1000/e1000e banner +
+    e1000e probe cluster (golden L331-L340) over the F.9b
+    device tree. Later frontier: the initmem Freeing trio
+    (L396-L399), the tail-initcall cluster (IPI shorthand/
+    taskstats/Magic number/netconsole/cfg80211 …), `Run /init`.
+    Design-time decides the decomposition; all listed lines
+    are IN SCOPE, not a menu.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.
