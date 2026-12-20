@@ -1,6 +1,8 @@
 # Rust build artifacts (any depth: workspace root target/ + the
-# standalone arch/x86/boot/compressed crate's own target dir)
+# standalone arch/x86/boot/compressed crate's own target dir; the
+# payload-targeted cargo gates use --target-dir target-stub and friends)
 target/
+target-*/
 
 # xtask-generated payload source (true build metadata, M-B.3 banner)
 rust/arch/x86/kernel/kernel-x86-64/src/build_info_gen.rs

@@ -87,7 +87,7 @@ use e820::{
 // the tbxfroot.c/tbutils.c table path, the psargs.c/psloop.c namespace
 // builder, the rsmisc/rsaddr resource walker and the tbfadt.c FADT
 // conversion; the golden L176-L195 window's functional producer).
-use acpi_parse::{aml, devices, exec, fadt, link, osc, pnpids, resources, tables, AcpiResult};
+use acpi_parse::{aml, devices, exec, fadt, link, osc, pnpids, resources, AcpiResult};
 
 // F.7a/F.7b substrate access traits (bring the trait methods into
 // scope for the F7aLapic/F7bIoApic/F7bPicPorts port adapters below).
@@ -8213,6 +8213,16 @@ fn pad(co: &mut ConsoleOut, n: usize) {
 /// BIOS boot: no acpi_rsdp= (KEXEC-gated anyway), no EFI system
 /// table). Returns the physical address; fail loud when absent.
 fn acpi_rsdp() -> usize {
+    // `acpi_os_get_root_pointer` (osl.c:266): acpi_arch_get_root_pointer()
+    // — the boot_params.acpi_rsdp_addr the F.15a era validated and
+    // latched. The legacy scan below is the CONFIG_ACPI_LEGACY_TABLES
+    // fallback C only reaches when that field is zero (the F.15a
+    // rsdp-bootparam gate makes that unreachable in this family, but
+    // pre-F.15a callers keep it).
+    let latched = unsafe { *core::ptr::addr_of!(F15_RSDP_ADDR) };
+    if latched != 0 {
+        return latched as usize;
+    }
     let mut rsdp = 0usize;
     let ebda = (unsafe { rd16(0x40E) } as usize) << 4; // ACPI_EBDA_PTR_LOCATION
     if ebda > 0x400 && ebda < 0xA0000 {
@@ -8263,6 +8273,21 @@ fn acpi_root() -> AcpiRoot {
 /// One root-table entry lookup by signature; 0 when absent
 /// (acpi_table_parse leg).
 fn acpi_find_table(root: &AcpiRoot, sig: &[u8; 4]) -> usize {
+    // F.15a-migrated consumer view: drivers/acpi/tables.c
+    // acpi_table_parse() resolves through ACPICA's acpi_get_table —
+    // the INSTALLED descriptor list, not a fresh RSDT walk. Once
+    // acpi_boot_table_init has run (every era caller in this family),
+    // consult the descriptors; the RSDT re-walk below is the
+    // pre-F.15a fallback the descriptor-less state leaves live.
+    let list = unsafe { &*core::ptr::addr_of!(F15_LIST) };
+    if list.current_table_count != 0 {
+        for td in list.tables[..list.current_table_count as usize].iter() {
+            if &td.signature == sig {
+                return td.address as usize;
+            }
+        }
+        return 0;
+    }
     let step = if root.wide { 8 } else { 4 };
     let mut e = root.addr + 36;
     while e + step <= root.addr + root.len {
@@ -9409,13 +9434,19 @@ fn mb36f_acpi_window(zp: usize) {
 
     let root = acpi_root();
 
+    // F.15a descriptors: the era's table view is the INSTALLED list
+    // (acpi_get_table_by_index), gated by the F.15a endstate gates.
+    let f15 = unsafe { &*core::ptr::addr_of!(F15_LIST) };
+    let f15g = unsafe { &*core::ptr::addr_of!(F15_GLOBALS) };
+
     // ---- FADT (tbutils.c install + acpi_tb_convert_fadt mirrored by
     // acpi-parse's fadt.rs, offsets compiled from the frozen tree).
-    let fadt_addr = acpi_find_table(&root, b"FACP");
-    if fadt_addr == 0 {
-        panic_model_acpi_window();
-    }
-    let fadt_len = unsafe { rd32(fadt_addr + 4) } as usize;
+    let fi = match usize::try_from(f15g.fadt_index) {
+        Ok(i) if i < f15.current_table_count as usize => i,
+        _ => panic_model_acpi_window(),
+    };
+    let fadt_addr = f15.tables[fi].address as usize;
+    let fadt_len = f15.tables[fi].length as usize;
     let fadt_slice = phys(fadt_addr, fadt_len);
     let fadt = match fadt::Fadt::parse(fadt_slice) {
         Ok(f) => f,
@@ -9449,8 +9480,15 @@ fn mb36f_acpi_window(zp: usize) {
     // here (acpi_ns_load_table). A checksum/parse failure changes or
     // DELETES the golden L176 (tables_failed) -> sentinel, never a
     // silently different count.
-    let dsdt_addr = fadt.dsdt_address as usize;
-    let dsdt_len = unsafe { rd32(dsdt_addr + 4) } as usize;
+    // The DSDT is the dsdt_index descriptor (C: acpi_gbl_dsdt_index →
+    // acpi_get_table; the F.15a dsdt-select/drift gates tied it to
+    // the FADT selection and the header in place of a re-lookup).
+    let di = match usize::try_from(f15g.dsdt_index) {
+        Ok(i) if i < f15.current_table_count as usize => i,
+        _ => panic_model_acpi_window(),
+    };
+    let dsdt_addr = f15.tables[di].address as usize;
+    let dsdt_len = f15.tables[di].length as usize;
     let dsdt = phys(dsdt_addr, dsdt_len);
     if dsdt.len() < 36 || &dsdt[..4] != b"DSDT" || !acpi_parse::checksum_ok(dsdt) {
         panic_model_acpi_window();
@@ -9460,17 +9498,15 @@ fn mb36f_acpi_window(zp: usize) {
     }
     let mut tables_loaded = 1usize;
 
-    let root_bytes = phys(root.addr, root.len);
-    let tlist = match tables::walk_root(root_bytes, root.wide, |a| Some(phys(a as usize, 36))) {
-        Ok(t) => t,
-        Err(_) => panic_model_acpi_window(),
-    };
-    for i in 0..tlist.count {
-        let t = tlist.entries[i];
-        if &t.sig != b"SSDT" && &t.sig != b"PSDT" && &t.sig != b"OSDT" {
+    // The AML instance walk enumerates the INSTALLED descriptors
+    // (C: acpi_get_table(sig, instance) legs of acpi_tb_load_table_
+    // namespace — the root table is never re-parsed here).
+    for i in 0..f15.current_table_count as usize {
+        let td = f15.tables[i];
+        if td.signature != *b"SSDT" && td.signature != *b"PSDT" && td.signature != *b"OSDT" {
             continue;
         }
-        let body = phys(t.address as usize, t.length as usize);
+        let body = phys(td.address as usize, td.length as usize);
         if body.len() < 36 || !acpi_parse::checksum_ok(body) {
             panic_model_acpi_window();
         }
@@ -9527,7 +9563,22 @@ fn mb36f_acpi_window(zp: usize) {
         } else {
             0
         };
-        let facs_addr = if facs32 != 0 { facs32 } else { xfacs };
+        // Post-F.15a C resolves the chosen address THROUGH the
+        // install indices (tbutils.c acpi_tb_initialize_facs →
+        // acpi_get_table_by_index): legacy-first (use32 default),
+        // xfacs_index when only Xfacs is set; an INVALID index
+        // models "no FACS installed" → the loud leg.
+        let fidx = if facs32 != 0 {
+            f15g.facs_index
+        } else if xfacs != 0 {
+            f15g.xfacs_index
+        } else {
+            acpi_acpica::tbtables::INVALID_TABLE_INDEX
+        };
+        let facs_addr = match usize::try_from(fidx) {
+            Ok(i) if i < f15.current_table_count as usize => f15.tables[i].address,
+            _ => 0,
+        };
         if facs_addr == 0 || facs_addr > 0xffff_ffff_ffff {
             panic_model_f13_acpi_events(b"facs-absent", facs_addr);
         }
@@ -21739,6 +21790,286 @@ fn mb12_allocator_exercise(zone_model: &Mb9ZoneModel) {
     }
 }
 
+// ===========================================================================
+// F.15a: the early ACPI table lifecycle (acpi_boot_table_init, golden
+// L38-L53). Crate: acpi_acpica::tbtables (maps f15a-acpi-table-lifecycle);
+// design docs/design/f15-acpi-table-lifecycle.md.
+// ===========================================================================
+
+/// `boot_params.acpi_rsdp_addr` — uapi asm/bootparam.h:122, offset 0x070
+/// from the zeropage base (a non-header field; setup_header starts at
+/// 0x1f1). Written by the DECOMPRESSOR's get_rsdp_addr (compressed/
+/// acpi.c, stored after sanitize at misc.c:454). Kernel consumer mirror:
+/// arch/x86/kernel/osl.c acpi_arch_get_root_pointer.
+const ZP_ACPI_RSDP_ADDR: usize = 0x070;
+
+/// F.15a state: `acpi_gbl_root_table_list` over the static
+/// `initial_tables[ACPI_MAX_TABLES]` (tables.c:32,37) + the
+/// acpi_gbl_{fadt,dsdt,facs,xfacs}_index globals (acglobal.h:28-31) as
+/// left by acpi_boot_table_init, + the one-shot resolved root pointer
+/// (later consumers must NOT rescan — C never does; the M-B.33-era
+/// acpi_rsdp() helper consults this first, mirroring osl.c).
+static mut F15_LIST: acpi_acpica::tbtables::RootTableList =
+    acpi_acpica::tbtables::RootTableList::new();
+static mut F15_GLOBALS: acpi_acpica::tbtables::TbGlobals = acpi_acpica::tbtables::TbGlobals::new();
+static mut F15_RSDP_ADDR: u64 = 0;
+
+/// Fail-loud sentinel for the F.15a legs. C's alternative on a locate
+/// failure is `disable_acpi()` (boot.c) — an ACPI-less boot lineage is
+/// unmodelled here, so the sentinel is the honest observable, never a
+/// silently skipped lifecycle.
+fn panic_model_f15_tables(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: f15 tables ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// The `TableSource` seam (acpi_os_map_memory early stage, design f15
+/// D-15-5): the persistent identity map — the same firmware/low-RAM
+/// window every rd8/rd32/rd64 ACPI walk has dereferenced since M-B.33
+/// (the stub page tables, M-B.6 D4/D10). A C map FAILURE (NULL) needs
+/// early ioremap exhaustion — out of the fixture family; the seam
+/// cannot fail here, so every crate `AE_NO_MEMORY` leg is unreachable
+/// at runtime (host cells pin them).
+struct F15Src;
+
+impl acpi_acpica::tbtables::TableSource for F15Src {
+    fn read_phys(&mut self, addr: u64, out: &mut [u8]) -> bool {
+        // SAFETY: the identity-map window note above; addr/len is the
+        // ACPICA-side map request (root table <= 4096, headers 36,
+        // FADT window <= 512 — all inside the window for every address
+        // the firmware tables can reference in this family).
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = unsafe { rd8((addr + i as u64) as usize) };
+        }
+        true
+    }
+}
+
+/// The `LogSink` seam (`acpi_os_printf`/`acpi_os_vprintf` → printk,
+/// osl.c:149-172; the kernel's KERN_CONT fragments join per line —
+/// `record` gives the identical serial line stream).
+struct F15Sink;
+
+impl acpi_acpica::tbtables::LogSink for F15Sink {
+    fn line(&mut self, text: &[u8]) {
+        record(|co| co.bytes(text));
+    }
+}
+
+/// The FACP hook (`acpi_tb_create_local_fadt` and
+/// `acpi_tb_convert_fadt` plus the select rules, tbfadt.c:336-660):
+/// the EXISTING pinned `acpi-parse::fadt` model (F.13) supplies the
+/// converted `.Xdsdt` selection; the raw legacy `facs` (u32 @0x24)
+/// and raw `.Xfacs` (@0x84) feed the tbfadt.c:314-330 install legs
+/// in the crate. Unparseable windows (a FACP beyond the model) fail
+/// loud — the crate would silently skip the legs (the faithful C
+/// get_table-failure return), which must never mask a fixture
+/// regression.
+fn f15_fadt_hook<S: acpi_acpica::tbtables::TableSource>(
+    _src: &mut S,
+    win: &[u8],
+    _desc_len: u32,
+) -> Option<acpi_acpica::tbtables::FadtAddrs> {
+    let f = match acpi_parse::fadt::Fadt::parse(win) {
+        Ok(f) => f,
+        Err(_) => panic_model_f15_tables(b"fadt-model", win.len() as u64),
+    };
+    let mut b4 = [0u8; 4];
+    let mut facs = 0u64;
+    if win.len() >= acpi_parse::fadt::FACS_ADDR + 4 {
+        b4.copy_from_slice(&win[acpi_parse::fadt::FACS_ADDR..acpi_parse::fadt::FACS_ADDR + 4]);
+        facs = u64::from(u32::from_le_bytes(b4));
+    }
+    let mut b8 = [0u8; 8];
+    let mut xfacs = 0u64;
+    if win.len() >= acpi_parse::fadt::XFACTS + 8 {
+        b8.copy_from_slice(&win[acpi_parse::fadt::XFACTS..acpi_parse::fadt::XFACTS + 8]);
+        xfacs = u64::from_le_bytes(b8);
+    }
+    Some(acpi_acpica::tbtables::FadtAddrs {
+        dsdt: f.dsdt_address,
+        facs,
+        xfacs,
+    })
+}
+
+/// `acpi_boot_table_init` (arch/x86/kernel/acpi/boot.c; caller
+/// setup.c:1189 — between acpi_table_upgrade and vsmp_init, golden
+/// position: the RAMDISK line L36 and "No NUMA configuration found"
+/// L54 bracket L38-L53). Legs: `dmi_check_system(acpi_dmi_table)` is
+/// D-15-1 (the DMI decode era is a recorded golden gap; the table is
+/// a quirk list that no fixture boot activates);
+/// `acpi_table_upgrade`'s initrd override scan is D-15-6 (the harness
+/// initramfs carries no ACPI override tables — acpi_tb_override_table
+/// installs nothing, exactly as the fixture-family C); `acpi_disabled`
+/// is FALSE (the `acpi=`/`noacpi` tokens are the mb36f-era fail-loud
+/// gate — that config is refused, not misprinted); the kexec
+/// `acpi_rsdp=` param is D-15-2 and the EFI config-table root-pointer
+/// leg is D-15-3 (absent on this BIOS boot family).
+fn f15a_acpi_boot_table_init(zp: usize, reserved: &mut memblock::RegionList) {
+    // SAFETY: the F15_* statics are touched only here and by the
+    // migrated F.13 consumers (single boot thread, this era first);
+    // zp is the 4096-byte zeropage (rust_main note).
+    let (list, globals, rsdp_slot) = unsafe {
+        (
+            &mut *core::ptr::addr_of_mut!(F15_LIST),
+            &mut *core::ptr::addr_of_mut!(F15_GLOBALS),
+            &mut *core::ptr::addr_of_mut!(F15_RSDP_ADDR),
+        )
+    };
+
+    // acpi_os_get_root_pointer (osl.c): acpi_arch_get_root_pointer() —
+    // the decompressor-filled boot_params field. The C fallback chain
+    // (kexec param D-15-2; EFI leg D-15-3; the CONFIG_ACPI_LEGACY_
+    // TABLES_LOOKUP scan D-15-4, crate find_root_pointer — mirrored and
+    // host-cell pinned) is unreachable on this family; a ZERO field is
+    // therefore the DECOMPRESSOR↔KERNEL contract gate: the QEMU family
+    // always exposes the RSDP to the stub's scan, so a zero here means
+    // that stage regressed, not a fallback boot.
+    let pa = unsafe { rd64(zp + ZP_ACPI_RSDP_ADDR) };
+    if pa == 0 {
+        panic_model_f15_tables(b"rsdp-bootparam", 0);
+    }
+    *rsdp_slot = pa;
+
+    // acpi_verify_table_checksum (tables.c:794 `acpi_force_table_
+    // verification` early_param): the ENABLED data path is wired
+    // (crate host-cell verified); the golden family boots disabled.
+    let verify = cmdline_has(zp, b"acpi_force_table_verification");
+    // `acpi_force_32bit_fadt_addr` (tables.c:803) flips
+    // acpi_gbl_use32_bit_fadt_addresses and with it the FADT X-select
+    // inside the pinned acpi-parse model: an unmodelled cmdline leg.
+    if cmdline_has(zp, b"acpi_force_32bit_fadt") {
+        panic_model_f15_tables(b"cmdline-32bit-fadt", 0);
+    }
+
+    // acpi_locate_initial_tables (tables.c:713): the validation-flag
+    // line pair + acpi_initialize_tables + acpi_tb_parse_root_table +
+    // the FACP hook; Err ⇒ boot.c disable_acpi (unmodelled lineage).
+    if let Err(status) = acpi_acpica::tbtables::locate_initial_tables(
+        list,
+        globals,
+        &mut F15Src,
+        &mut F15Sink,
+        verify,
+        pa,
+        &mut f15_fadt_hook,
+    ) {
+        panic_model_f15_tables(b"locate", status as u64);
+    }
+
+    // acpi_reserve_initial_tables (tables.c:735-752): the memblock
+    // seam is the REAL MB5C reserved list — RegionList::add mirrors
+    // memblock_reserve's sorted insert + merge. C IGNORES the return;
+    // an Err here is capacity exhaustion — an out-of-fixture honest
+    // fact, loud rather than a silently unreserved table.
+    acpi_acpica::tbtables::reserve_initial_tables(list, &mut F15Sink, &mut |start, size| {
+        if reserved.add(start, size).is_err() {
+            panic_model_f15_tables(b"reserve-noroom", start);
+        }
+    });
+
+    // ---- functional gates (state inspection, design f15 §5 — never
+    // a print match):
+    // g1 descriptor endstate: the fixture-family firmware set (ALL
+    // FOUR golden configs show the identical 7-table RSDT set and a
+    // rev-0 RSDP) + the install-time index globals. A different
+    // firmware shape fails HERE, loudly, not as a muted golden-window
+    // diff.
+    // g1 descriptor endstate: the fixture-family firmware set + the
+    // install-time index globals. TWO fixture families: verification
+    // DISABLED (the golden boots) installs all 7; verification
+    // ENABLED (acpi_force_table_verification — the wired non-golden
+    // config) additionally validates each install (tbdata.c
+    // acpi_tb_verify_temp_table), and the fixture's FACS has a bad
+    // 8-bit checksum (SeaBIOS never computes one — upstream
+    // firmware fact), so its tbfadt.c install leg fails and is
+    // IGNORED by C (the return is unused) ⇒ 6 descriptors,
+    // facs_index stays INVALID. A different firmware shape fails
+    // HERE, loudly, not as a muted golden-window diff.
+    let fam: &[&[u8; 4]] = if verify {
+        &[b"FACP", b"DSDT", b"APIC", b"HPET", b"MCFG", b"WAET"]
+    } else {
+        &[
+            b"FACP", b"DSDT", b"FACS", b"APIC", b"HPET", b"MCFG", b"WAET",
+        ]
+    };
+    if list.current_table_count as usize != fam.len()
+        || globals.fadt_index != 0
+        || globals.dsdt_index != 1
+        || globals.facs_index
+            != if verify {
+                acpi_acpica::tbtables::INVALID_TABLE_INDEX
+            } else {
+                2
+            }
+        || globals.xfacs_index != acpi_acpica::tbtables::INVALID_TABLE_INDEX
+        || globals.dsdt_revision != Some(1)
+    {
+        panic_model_f15_tables(b"desc-endstate", u64::from(list.current_table_count));
+    }
+    let expected_flags = acpi_acpica::tbtables::ORIGIN_PHYSICAL
+        | if verify {
+            acpi_acpica::tbtables::TABLE_IS_VERIFIED
+        } else {
+            0
+        };
+    for (i, s) in fam.iter().enumerate() {
+        if list.tables[i].signature != **s {
+            panic_model_f15_tables(b"desc-order", i as u64);
+        }
+        if list.tables[i].flags != expected_flags {
+            panic_model_f15_tables(b"desc-flags", i as u64);
+        }
+    }
+    // g2 memblock endstate: every installed table span is COVERED by
+    // a reserved region after the loop (merging may have joined them
+    // — coverage, not entry count, is the invariant; the e820
+    // top-of-RAM window means these joins are config-specific).
+    for td in list.tables[..list.current_table_count as usize].iter() {
+        let mut covered = false;
+        for r in reserved.iter() {
+            if r.base <= td.address && td.address + u64::from(td.length) <= r.base + r.size {
+                covered = true;
+                break;
+            }
+        }
+        if !covered {
+            panic_model_f15_tables(b"reserve-cover", td.address);
+        }
+    }
+    // g3 consumer-continuity: the DSDT installed by the FACP leg
+    // equals the pinned FADT model's dsdt selection — the value the
+    // pre-migration MB36F DSDT load used (the F.13 era now consumes
+    // THIS descriptor; equality here is the migration equivalence
+    // proof, asserted at runtime on every boot).
+    let ftd = &list.tables[globals.fadt_index as usize];
+    // SAFETY: the identity-map window note (F15Src); the FACP span is
+    // the descriptor's own header-declared extent.
+    let fadt_bytes = unsafe {
+        core::slice::from_raw_parts(ftd.address as usize as *const u8, ftd.length as usize)
+    };
+    match acpi_parse::fadt::Fadt::parse(fadt_bytes) {
+        Ok(f) if f.dsdt_address == list.tables[globals.dsdt_index as usize].address => {}
+        Ok(f) => panic_model_f15_tables(b"dsdt-select", f.dsdt_address),
+        Err(_) => panic_model_f15_tables(b"facp-reparse", 0),
+    }
+    // g4 the DSDT bytes themselves: signature + declared length ==
+    // the descriptor (the namespace loader downstream reads the SAME
+    // extent; a firmware move between install and load fails loud).
+    let dsdtd = &list.tables[globals.dsdt_index as usize];
+    if unsafe { rd32(dsdtd.address as usize) } != u32::from_le_bytes(*b"DSDT")
+        || u64::from(unsafe { rd32(dsdtd.address as usize + 4) }) != u64::from(dsdtd.length)
+    {
+        panic_model_f15_tables(b"dsdt-drift", dsdtd.address);
+    }
+}
+
 /// M-B.5c body (see the section header). Called from rust_main after the
 /// early protocol output; a no-op without the `ferrinux.meminfo` flag (the
 /// M-B.3/M-B.5a/M-B.5b boots are the regression gate).
@@ -21911,6 +22242,11 @@ fn mb5c_memory_accounting(zp: usize) {
                 memblock::alloc::phys_free(reserved, ramdisk_image, ramdisk_end - ramdisk_image);
             }
         }
+
+        // --- F.15a: acpi_boot_table_init (setup.c:1189 — right after
+        // reserve_initrd/acpi_table_upgrade; golden L38-L53 sit between
+        // the RAMDISK line and the NUMA block below).
+        f15a_acpi_boot_table_init(zp, reserved);
 
         // --- M-B.9: NUMA fallback + zone cluster (design §3.8 D6/D7).
         // Baseline position order (golden timestamps): the NUMA lines
