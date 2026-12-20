@@ -106,6 +106,8 @@ pub const MESSAGE_LOGLEVEL_DEFAULT: u8 = 4;
 pub const LOGLEVEL_DEFAULT: u8 = 8;
 /// `KERN_INFO` severity.
 pub const KERN_INFO: u8 = 6;
+/// `KERN_WARNING` severity (FW_BUG pr_warn arms).
+pub const KERN_WARNING: u8 = 4;
 
 /// `enum printk_info_flags` (internal.h:54-59).
 pub const LOG_FORCE_CON: u8 = 1;

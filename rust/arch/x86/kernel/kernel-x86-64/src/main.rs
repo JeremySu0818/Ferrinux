@@ -3624,6 +3624,17 @@ fn record(text: impl FnOnce(&mut ConsoleOut)) {
     printk_emit(co.msg(), printk::KERN_INFO, ts);
 }
 
+/// One KERN_WARNING message (the F.16c FW_BUG arms; the severity
+/// matches the baseline's pr_warn, console-visible at loglevel 7).
+fn record_warn(text: impl FnOnce(&mut ConsoleOut)) {
+    let ts = sched_clock_now();
+    let mut co = ConsoleOut::new();
+    text(&mut co);
+    co.byte(b'\n');
+    printk_emit(co.msg(), printk::KERN_WARNING, ts);
+}
+
+
 // ===========================================================================
 // F.2: the static log ring (printk.c:519 `_DEFINE_PRINTKRB
 // (printk_rb_static, CONFIG_LOG_BUF_SHIFT - PRB_AVGBITS, PRB_AVGBITS,
@@ -9010,6 +9021,881 @@ fn f16b_cache_bp_init(zp: usize) {
         && st.cache_map_fixed > 0)
     {
         panic_model_f16(b"f16b-endstate", u64::from(st.memory_caching_control));
+    }
+}
+
+// ===========================================================================
+// F.16c: the DMI/SMBIOS scan era — `dmi_setup` (drivers/firmware/
+// dmi_scan.c:831-843, via x86_init.resources.dmi_setup from
+// setup_arch :1011, between reserve_ibft_region :1010 (fixture: no
+// iBFT — the M-B.8-era recorded no-op) and init_hypervisor_platform
+// :1018). Golden trio L28-30 (m4096; L27-29 the other three):
+//   `DMI: SMBIOS 2.8 present.`            (dmi_present :630-632)
+//   `DMI: QEMU Standard PC (Q35 + ICH9, 2009), BIOS Arch Linux
+//    1.17.0-2-2 04/01/2014`               (dmi_format_ids :554-583,
+//                                          printed dmi_present :638-639)
+//   `DMI: Memory slots populated: 1/1`    (dmi_setup :838-839)
+// — between the F.16a APIC line and the F.6b tsc pair. pr_fmt
+// "DMI: " (:3) prefixes every dmi_scan.c message.
+//
+// Pinned producers (line-verified against the pinned tree — the
+// cluster-doc sketch's line numbers predate the device-id header
+// move and the :585/:677/:831 layout here):
+//   * dmi_scan_machine :677-766 non-EFI leg (CONFIG_DMI_
+//     SCAN_MACHINE_NON_EFI_FALLBACK=y BOTH reference builds): scan
+//     [0xF0000, 0xFFFFF] 16-byte stride (SMBIOS_ENTRY_POINT_SCAN_
+//     START :16-18), rolling 32-byte window (memcpy_fromio of the
+//     CURRENT 16 at q into buf[16..32]); the _SM3_ path first (the
+//     anchor sits at q-16 = buf[0]), then the legacy _SM_/_DMI_
+//     path with the first half zero-initialised ("no chance of
+//     falsely detecting an SMBIOS header"). efi_enabled(EFI_
+//     CONFIG_TABLES) is FALSE in the payload model: the fixture
+//     boots the legacy 32-bit protocol (zero-page + e820, no EFI
+//     system table) — the EFI entry legs are recorded debt.
+//   * dmi_present :585-643: `_SM_` + buf[5] ∈ [30,32] (31-byte
+//     struct, +30 for the SMBIOS 2.1 spec mistake) + dmi_checksum
+//     (:171-180, byte-sum==0 over the window); smbios_ver = BE16
+//     buf+6 with the 0x021F/0x0221→0x0203 / 0x0233→0x0206 fixups
+//     (pr_debug — silent without dyndbg descriptors); EP copy to
+//     the sysfs-bin state (dmi_init era debt). Then buf+=16:
+//     `_DMI_` + checksum(15); dmi_ver = smbios_ver else BCD
+//     d[14], `<<= 8`; dmi_num = LE16 d+12; dmi_len = LE16 d+6;
+//     dmi_base = LE32 d+8; walk; `SMBIOS %d.%d present.` (ver>>16,
+//     (ver>>8)&0xFF) or the Legacy arm (EP := the 15 _DMI_ bytes;
+//     both arms IMPLEMENTED — no sentinel needed); format_ids +
+//     `%s`.
+//   * dmi_smbios3_present :653-675: `_SM3_` + buf[6] ∈ [24,32] +
+//     checksum; ver = BE24 d+7; num=0; len = LE32 d+12; base =
+//     LE64 d+16; `SMBIOS %d.%d.%d present.`. Implemented (fixture
+//     never matches: SeaBIOS/QEMU ship the SMBIOS 2.8 32-bit EP).
+//   * dmi_walk_early :153-169 + dmi_decode_table :92-149: the
+//     literal structure walker — count-or-127 stop rules, the
+//     length<4 corrupted break (FW_BUG pr_warn, faithful line),
+//     the double-NUL string-set skip bounded by `dmi_len - 1`,
+//     the decode gate on the same bound, and the trailing
+//     `dmi_len` TRIM (walk #1 trims; walks #2/#3 see the trimmed
+//     length — real state transition, not a recompute).
+//   * dmi_decode :488-536: types 0/1/2/3 save the idents (the
+//     dmi_save_ident :190-204 `dm->length <= string` gate — an
+//     EMPTY string stores the shared `dmi_empty_string` pointer,
+//     which is what makes an empty BOARD_NAME render `"/"` in
+//     format_ids: `if (board)` is pointer-non-NULL; the golden has
+//     no `"/"` ⇒ the fixture's type-2 is absent or short — decoded
+//     LIVE, never assumed), dmi_save_release :206-232 (`dm->length
+//     < index`, 0xFFFF pair skip, "%u.%u"), dmi_save_uuid :234-269
+//     (16-byte all-FF/all-00 skip, %pUl mixed-endian at dmi_ver ≥
+//     0x020600 else %pUb), dmi_save_type :272-288 ("%u", &0x7F).
+//     The dmi_devices legs (SYSTEM_SLOT 9 / ONBOARD_DEVICE 10 /
+//     OEMSTRINGS 11 / IPMI_DEV 38 / ONBOARD_DEV_EXT 41) build the
+//     dmi_find_device list: NO boot-stream effect this era —
+//     honest ABSENT, recorded debt (never claimed).
+//   * dmi_memdev_walk :474-486 + count_mem_devices :430-435 +
+//     save_mem_devices :437-472: walk #2 counts type-17 (ANY
+//     length), the array is dmi_alloc'd with the exact count,
+//     walk #3 saves (length ≥ 0x13; handle LE16@2, device/bank
+//     string indices @0x10/@0x11, type @0x12, size LE16@0xC with
+//     the 0/0xFFFF/(size&0x8000)/0x7fff-ext(@0x1C requires
+//     length ≥ 0x20) decode; bytes≠0 ⇒ populated++). The `static
+//     int nr` overflow prints the FW_BUG line (faithful, C keeps
+//     going).
+//   * print_filtered :538-552 + dmi_format_ids :554-583: isprint
+//     keeps, non-printables render `\x%02x` (the cluster-doc's
+//     "non-printable → space" sketch was WRONG — corrected from
+//     source pre-coding), scnprintf bounded (writes never pass
+//     len-1; the counter stops). Format: SYS_VENDOR " "
+//     PRODUCT_NAME [ "/" BOARD_NAME ] ", BIOS " BIOS_VERSION " "
+//     BIOS_DATE.
+//   * dmi_alloc = extend_brk(len, sizeof(int)) (asm/dmi.h:9-12,
+//     arch/x86/kernel/setup.c:258-275: align-mask bump, zeroing,
+//     BUG_ON overflow ⇒ fail-loud by nature). Payload arena = the
+//     F16C_STATE.brk byte array (repr(C), brk first at offset 0 so
+//     the base inherits the struct's 8-alignment — the memdev
+//     array leg allocates align 8 where C's align-4 plus x86
+//     unaligned tolerance sufficed; Rust alignment necessity, no
+//     semantic change).
+//   * Consumers NOT yet here (recorded STATE debt):
+//     dump_stack_set_arch_desc(ids) (panic dumps), dmi_init sysfs
+//     (subsys_initcall), add_device_randomness(table bytes), the
+//     dmi_check_system quirk users (F.16d+ paravirt reads
+//     DMI_SYS_VENDOR). All state they need (dmi_ident slots, ids
+//     string, memdev array, EP bytes) is REAL and retained.
+//
+// The reads ride the identity-mapped first-4GiB boot window (the
+// ACPI/HPET precedent); `table-unmapped` is the honest out-of-model
+// gate for an entry point beyond it. Fixture-shape sentinels (all
+// four goldens carry the trio): `dmi-absent` (rendered C's
+// `not present or invalid.` line first), `brk-overflow` (the C
+// BUG_ON analogue), `f16c-endstate`.
+// ===========================================================================
+
+/// `enum dmi_field` slots (include/linux/device-id/dmi.h:9-34 — the
+/// 7.3.9 home of the enum; the array is `dmi_ident[DMI_STRING_MAX]`
+/// dmi_scan.c:182, DMI_STRING_MAX = 24).
+const F16C_DMI_STRING_MAX: usize = 24;
+const F16C_DMI_BIOS_VENDOR: usize = 1;
+const F16C_DMI_BIOS_VERSION: usize = 2;
+const F16C_DMI_BIOS_DATE: usize = 3;
+const F16C_DMI_BIOS_RELEASE: usize = 4;
+const F16C_DMI_EC_FIRMWARE_RELEASE: usize = 5;
+const F16C_DMI_SYS_VENDOR: usize = 6;
+const F16C_DMI_PRODUCT_NAME: usize = 7;
+const F16C_DMI_PRODUCT_VERSION: usize = 8;
+const F16C_DMI_PRODUCT_SERIAL: usize = 9;
+const F16C_DMI_PRODUCT_UUID: usize = 10;
+const F16C_DMI_PRODUCT_SKU: usize = 11;
+const F16C_DMI_PRODUCT_FAMILY: usize = 12;
+const F16C_DMI_BOARD_VENDOR: usize = 13;
+const F16C_DMI_BOARD_NAME: usize = 14;
+const F16C_DMI_BOARD_VERSION: usize = 15;
+const F16C_DMI_BOARD_SERIAL: usize = 16;
+const F16C_DMI_BOARD_ASSET_TAG: usize = 17;
+const F16C_DMI_CHASSIS_VENDOR: usize = 18;
+const F16C_DMI_CHASSIS_TYPE: usize = 19;
+const F16C_DMI_CHASSIS_VERSION: usize = 20;
+const F16C_DMI_CHASSIS_SERIAL: usize = 21;
+const F16C_DMI_CHASSIS_ASSET_TAG: usize = 22;
+
+/// `enum dmi_entry_type` values this era dispatches (include/linux/
+/// dmi.h:29-79; counted from DMI_ENTRY_BIOS=0).
+const F16C_TYPE_BIOS: u8 = 0;
+const F16C_TYPE_SYSTEM: u8 = 1;
+const F16C_TYPE_BASEBOARD: u8 = 2;
+const F16C_TYPE_CHASSIS: u8 = 3;
+const F16C_TYPE_MEM_DEVICE: u8 = 17;
+const F16C_TYPE_END_OF_TABLE: u8 = 127;
+
+/// The era's brk arena (C's .bss..brk is page-table-sized; the QEMU
+/// SMBIOS string tables need a few hundred bytes — the sentinel
+/// makes any exhaustion loud, never silent).
+const F16C_BRK_LEN: usize = 4096;
+
+/// `struct dmi_memdev_info` (dmi_scan.c:40-45) — device/bank are
+/// arena addresses (usize, 0 never occurs: dmi_string returns the
+/// empty-string static, never NULL). Written for the EDAC/memtop
+/// consumers (recorded state debt) — fields not yet read here.
+#[allow(dead_code)]
+#[derive(Clone, Copy)]
+struct F16cMemdev {
+    device: usize,
+    bank: usize,
+    size: u64,
+    handle: u16,
+    mtype: u8,
+}
+
+/// repr(C) + brk FIRST at offset 0 ⇒ the arena base inherits the
+/// struct's 8-alignment (raw F16cMemdev writes, see the note in the
+/// section header).
+#[repr(C)]
+struct F16cState {
+    brk: [u8; F16C_BRK_LEN],
+    brk_idx: usize,
+    dmi_ver: u32,
+    dmi_len: u32,
+    dmi_num: u16,
+    dmi_base: u64,
+    /// smbios_entry_point[32] + smbios_entry_point_size (sysfs
+    /// bin_attr state — dmi_init era debt, retained honestly).
+    smbios_entry_point: [u8; 32],
+    smbios_entry_point_size: usize,
+    dmi_available: bool,
+    /// dmi_ident[]: 0 = NULL; otherwise a byte address (arena or
+    /// the shared empty-string static below).
+    dmi_ident: [usize; F16C_DMI_STRING_MAX],
+    dmi_ids_string: [u8; 128],
+    dmi_ids_len: usize,
+    memdev: *mut F16cMemdev,
+    memdev_nr: i32,
+    memdev_populated_nr: i32,
+    memdev_save_nr: i32,
+}
+
+/// `static const char dmi_empty_string[] = ""` (dmi_scan.c:29).
+static F16C_EMPTY: [u8; 1] = [0];
+
+static mut F16C_STATE: F16cState = F16cState {
+    brk: [0; F16C_BRK_LEN],
+    brk_idx: 0,
+    dmi_ver: 0,
+    dmi_len: 0,
+    dmi_num: 0,
+    dmi_base: 0,
+    smbios_entry_point: [0; 32],
+    smbios_entry_point_size: 0,
+    dmi_available: false,
+    dmi_ident: [0; F16C_DMI_STRING_MAX],
+    dmi_ids_string: [0; 128],
+    dmi_ids_len: 0,
+    memdev: core::ptr::null_mut(),
+    memdev_nr: 0,
+    memdev_populated_nr: 0,
+    memdev_save_nr: 0,
+};
+
+/// dmi_checksum (:171-180): byte-sum over the first `len` bytes == 0.
+fn f16c_checksum(buf: &[u8], len: u8) -> bool {
+    let mut sum = 0u8;
+    for &b in &buf[..usize::from(len)] {
+        sum = sum.wrapping_add(b);
+    }
+    sum == 0
+}
+
+/// memcpy_fromio of 16 window bytes (identity-map reads).
+fn f16c_load16(addr: usize, out: &mut [u8]) {
+    for (i, o) in out.iter_mut().enumerate() {
+        // SAFETY: the SMBIOS scan window [0xF0000, 0xFFFFF] is
+        // inside the identity-mapped first-4GiB boot map; pure
+        // reads.
+        *o = unsafe { rd8(addr + i) };
+    }
+}
+
+/// extend_brk (arch/x86/kernel/setup.c:258-275) over the arena:
+/// returns the arena byte offset of a zeroed `len`-byte block
+/// (`align`-aligned bump; C's overflow BUG_ON ⇒ the loud sentinel).
+fn f16c_brk_alloc(st: &mut F16cState, len: usize, align: usize) -> usize {
+    let mask = align - 1;
+    let start = (st.brk_idx + mask) & !mask;
+    if start + len > F16C_BRK_LEN {
+        panic_model_f16(b"brk-overflow", len as u64);
+    }
+    st.brk_idx = start + len;
+    // The arena is .bss (zeroed at load) and never re-used across
+    // boots ⇒ C's memset(ret, 0, size) needs no re-zero.
+    start
+}
+
+/// Absolute byte address of arena offset `off` (identity: the
+/// static's link address IS its physical address).
+fn f16c_brk_addr(st: &F16cState, off: usize) -> usize {
+    core::ptr::addr_of!(st.brk) as usize + off
+}
+
+/// strlen over physical identity-mapped bytes, hard-stopped at the
+/// map ceiling (a runaway only from a corrupt table; the fixture's
+/// string sets are double-NUL-bounded by the walker).
+fn f16c_phys_strlen(addr: usize) -> usize {
+    let mut n = 0usize;
+    while addr + n < 0x1_0000_0000 {
+        // SAFETY: identity-mapped first 4 GiB (the ACPI/HPET
+        // read precedent); pure reads.
+        if unsafe { rd8(addr + n) } == 0 {
+            break;
+        }
+        n += 1;
+    }
+    n
+}
+
+/// dmi_string_nosave (:50-69) over the physical table: walks the
+/// string set after the formatted area, spaces-only ⇒ empty.
+/// Returns a byte address (table or the shared empty static).
+fn f16c_string_nosave(dm: usize, s: u8) -> usize {
+    if s != 0 {
+        let mut bp = dm + usize::from(unsafe { rd8(dm + 1) }); // dm->length
+        let mut n = s;
+        loop {
+            // `while (--s > 0 && *bp)` — the decrement is
+            // unconditional per test; stop ⇒ bp is the s-th string
+            // start (or a NUL: the empty check below).
+            n -= 1;
+            if n == 0 || unsafe { rd8(bp) } == 0 {
+                break;
+            }
+            bp += f16c_phys_strlen(bp) + 1;
+        }
+        let mut nsp = bp;
+        while unsafe { rd8(nsp) } == b' ' {
+            nsp += 1;
+        }
+        if unsafe { rd8(nsp) } != 0 {
+            return bp;
+        }
+    }
+    core::ptr::addr_of!(F16C_EMPTY) as usize
+}
+
+/// dmi_string (:71-86): the arena copy (dmi_alloc cannot return
+/// NULL — the overflow is the loud BUG_ON analogue), empty stays
+/// the shared static.
+fn f16c_string(st: &mut F16cState, dm: usize, s: u8) -> usize {
+    let bp = f16c_string_nosave(dm, s);
+    if bp == core::ptr::addr_of!(F16C_EMPTY) as usize {
+        return bp;
+    }
+    let len = f16c_phys_strlen(bp) + 1;
+    let off = f16c_brk_alloc(st, len, 4); // C: align sizeof(int)
+    let dst = f16c_brk_addr(st, off);
+    for i in 0..len {
+        st.brk[off + i] = unsafe { rd8(bp + i) }; // SAFETY: copy
+    }
+    dst
+}
+
+/// Plain `"%u"` decimal into a local buffer; returns the new end.
+fn f16c_put_dec(buf: &mut [u8; 8], mut n: usize, v: u8) -> usize {
+    let mut tmp = [0u8; 3];
+    let mut i = tmp.len();
+    let mut x = v;
+    loop {
+        i -= 1;
+        tmp[i] = b'0' + (x % 10);
+        x /= 10;
+        if x == 0 {
+            break;
+        }
+    }
+    for &t in tmp[i..].iter() {
+        buf[n] = t;
+        n += 1;
+    }
+    n
+}
+
+/// dmi_save_ident (:190-204).
+fn f16c_save_ident(st: &mut F16cState, dm: usize, slot: usize, string: usize) {
+    if st.dmi_ident[slot] != 0 || usize::from(unsafe { rd8(dm + 1) }) <= string {
+        return;
+    }
+    let p = f16c_string(st, dm, unsafe { rd8(dm + string) });
+    st.dmi_ident[slot] = p; // never NULL (dmi_string's contract)
+}
+
+/// dmi_save_release (:206-232): "%u.%u" from the raw major/minor
+/// pair (0xFFFF = unsupported skip) into a 8-byte allocation.
+fn f16c_save_release(st: &mut F16cState, dm: usize, slot: usize, index: usize) {
+    if st.dmi_ident[slot] != 0 || usize::from(unsafe { rd8(dm + 1) }) < index {
+        return;
+    }
+    let major = unsafe { rd8(dm + index - 1) };
+    let minor = unsafe { rd8(dm + index) };
+    if major == 0xFF && minor == 0xFF {
+        return;
+    }
+    let mut tmp = [0u8; 8];
+    let mut n = f16c_put_dec(&mut tmp, 0, major);
+    tmp[n] = b'.';
+    n += 1;
+    n = f16c_put_dec(&mut tmp, n, minor);
+    tmp[n] = 0;
+    let off = f16c_brk_alloc(st, 8, 4);
+    st.brk[off..off + 8].copy_from_slice(&tmp);
+    st.dmi_ident[slot] = f16c_brk_addr(st, off);
+}
+
+const F16C_HEXN: &[u8; 16] = b"0123456789abcdef";
+
+/// dmi_save_uuid (:234-269): all-FF/all-00 skip, then the 37-byte
+/// dmi_alloc(16*2+4+1) string; mixed-little-endian `%pUl` at
+/// dmi_ver ≥ 0x020600 else big-endian `%pUb` (groups 4-2-2-2-6,
+/// hyphens after bytes 3/5/7/9).
+fn f16c_save_uuid(st: &mut F16cState, dm: usize, slot: usize, index: usize) {
+    if st.dmi_ident[slot] != 0 || usize::from(unsafe { rd8(dm + 1) }) < index + 16 {
+        return;
+    }
+    let d0 = dm + index;
+    let (mut is_ff, mut is_00) = (true, true);
+    for i in 0..16 {
+        let b = unsafe { rd8(d0 + i) };
+        if b != 0x00 {
+            is_00 = false;
+        }
+        if b != 0xFF {
+            is_ff = false;
+        }
+        // C's early exit is observable-only through the pair flags;
+        // reading all 16 is equivalent (identity map, no side
+        // effects).
+    }
+    if is_ff || is_00 {
+        return;
+    }
+    let order: [usize; 16] = if st.dmi_ver >= 0x020600 {
+        [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15]
+    } else {
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    };
+    let mut tmp = [0u8; 37];
+    let mut n = 0usize;
+    for (k, &o) in order.iter().enumerate() {
+        let b = unsafe { rd8(d0 + o) };
+        tmp[n] = F16C_HEXN[usize::from(b >> 4)];
+        tmp[n + 1] = F16C_HEXN[usize::from(b & 0xF)];
+        n += 2;
+        if matches!(k, 3 | 5 | 7 | 9) {
+            tmp[n] = b'-';
+            n += 1;
+        }
+    }
+    tmp[n] = 0;
+    let off = f16c_brk_alloc(st, 37, 4);
+    st.brk[off..off + 37].copy_from_slice(&tmp);
+    st.dmi_ident[slot] = f16c_brk_addr(st, off);
+}
+
+/// dmi_save_type (:272-288): "%u" of `*d & 0x7F` into a 4-byte
+/// allocation (chassis type).
+fn f16c_save_type(st: &mut F16cState, dm: usize, slot: usize, index: usize) {
+    if st.dmi_ident[slot] != 0 || usize::from(unsafe { rd8(dm + 1) }) <= index {
+        return;
+    }
+    let v = unsafe { rd8(dm + index) } & 0x7F;
+    let mut tmp = [0u8; 8];
+    let n = f16c_put_dec(&mut tmp, 0, v);
+    tmp[n] = 0;
+    let off = f16c_brk_alloc(st, 4, 4);
+    st.brk[off..off + 4].copy_from_slice(&tmp[..4]);
+    st.dmi_ident[slot] = f16c_brk_addr(st, off);
+}
+
+/// dmi_decode (:488-536) over the physical structure at `dm`.
+fn f16c_decode(st: &mut F16cState, dm: usize) {
+    match unsafe { rd8(dm) } {
+        F16C_TYPE_BIOS => {
+            f16c_save_ident(st, dm, F16C_DMI_BIOS_VENDOR, 4);
+            f16c_save_ident(st, dm, F16C_DMI_BIOS_VERSION, 5);
+            f16c_save_ident(st, dm, F16C_DMI_BIOS_DATE, 8);
+            f16c_save_release(st, dm, F16C_DMI_BIOS_RELEASE, 21);
+            f16c_save_release(st, dm, F16C_DMI_EC_FIRMWARE_RELEASE, 23);
+        }
+        F16C_TYPE_SYSTEM => {
+            f16c_save_ident(st, dm, F16C_DMI_SYS_VENDOR, 4);
+            f16c_save_ident(st, dm, F16C_DMI_PRODUCT_NAME, 5);
+            f16c_save_ident(st, dm, F16C_DMI_PRODUCT_VERSION, 6);
+            f16c_save_ident(st, dm, F16C_DMI_PRODUCT_SERIAL, 7);
+            f16c_save_uuid(st, dm, F16C_DMI_PRODUCT_UUID, 8);
+            f16c_save_ident(st, dm, F16C_DMI_PRODUCT_SKU, 25);
+            f16c_save_ident(st, dm, F16C_DMI_PRODUCT_FAMILY, 26);
+        }
+        F16C_TYPE_BASEBOARD => {
+            f16c_save_ident(st, dm, F16C_DMI_BOARD_VENDOR, 4);
+            f16c_save_ident(st, dm, F16C_DMI_BOARD_NAME, 5);
+            f16c_save_ident(st, dm, F16C_DMI_BOARD_VERSION, 6);
+            f16c_save_ident(st, dm, F16C_DMI_BOARD_SERIAL, 7);
+            f16c_save_ident(st, dm, F16C_DMI_BOARD_ASSET_TAG, 8);
+        }
+        F16C_TYPE_CHASSIS => {
+            f16c_save_ident(st, dm, F16C_DMI_CHASSIS_VENDOR, 4);
+            f16c_save_type(st, dm, F16C_DMI_CHASSIS_TYPE, 5);
+            f16c_save_ident(st, dm, F16C_DMI_CHASSIS_VERSION, 6);
+            f16c_save_ident(st, dm, F16C_DMI_CHASSIS_SERIAL, 7);
+            f16c_save_ident(st, dm, F16C_DMI_CHASSIS_ASSET_TAG, 8);
+        }
+        // The dmi_devices legs (SYSTEM_SLOT 9, ONBOARD_DEVICE 10,
+        // OEMSTRINGS 11, IPMI_DEV 38, ONBOARD_DEV_EXT 41): NO
+        // boot-stream effect — they feed dmi_find_device/quirks.
+        // Honest ABSENT, tracked debt (docs/inventory/08).
+        _ => {}
+    }
+}
+
+/// dmi_walk_early's walk modes (the decode callback parameter of
+/// C's three call sites: dmi_present/smbios3, count_mem_devices,
+/// save_mem_devices).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum F16cWalk {
+    Decode,
+    Count,
+    Save,
+}
+
+/// dmi_walk_early (:153-169) + dmi_decode_table (:92-149) — the
+/// literal walker over [dmi_base, dmi_len). `dm` handed to the
+/// callback is the STRUCTURE START (saved before the length skip);
+/// the dmi_len TRIM at the end is a real state transition (the
+/// memdev walks run on walk #1's trimmed length).
+fn f16c_decode_table(st: &mut F16cState, mode: F16cWalk) {
+    let buf = st.dmi_base as usize;
+    let mut data = buf;
+    let mut i: i32 = 0;
+    loop {
+        let count_ok = st.dmi_num == 0 || (i as u32) < u32::from(st.dmi_num);
+        let span_ok = ((data - buf) as u64 + 4) <= u64::from(st.dmi_len); // sizeof(*dm)==4
+        if !(count_ok && span_ok) {
+            break;
+        }
+        let typ = unsafe { rd8(data) };
+        let len_f = unsafe { rd8(data + 1) };
+        if len_f < 4 {
+            // pr_warn(FW_BUG "Corrupted DMI table, offset %zd
+            // (only %d entries processed)\n") — faithful line at the
+            // faithful severity (record_warn, KERN_WARNING),
+            // faithful break.
+            record_warn(|co| {
+                co.bytes(b"DMI: [Firmware Bug]: Corrupted DMI table, offset ");
+                co.dec_width((data - buf) as u64, 0);
+                co.bytes(b" (only ");
+                co.dec_width(i as u64, 0);
+                co.bytes(b" entries processed)");
+            });
+            break;
+        }
+        let dm = data;
+        data += usize::from(len_f);
+        let dmi_len_m1 = u64::from(st.dmi_len).wrapping_sub(1);
+        while ((data - buf) as u64) < dmi_len_m1 {
+            if unsafe { rd8(data) } == 0 && unsafe { rd8(data + 1) } == 0 {
+                break;
+            }
+            data += 1;
+        }
+        if ((data - buf) as u64) < dmi_len_m1 {
+            match mode {
+                F16cWalk::Decode => f16c_decode(st, dm),
+                F16cWalk::Count => f16c_count_mem_devices(st, dm),
+                F16cWalk::Save => f16c_save_mem_devices(st, dm),
+            }
+        }
+        data += 2;
+        i = i.wrapping_add(1);
+        // Type-127 stop only without a trusted count (32-bit EP
+        // tables may hide OEM structures past the marker — the C
+        // comment; dmi_num != 0 here for the fixture).
+        if st.dmi_num == 0 && typ == F16C_TYPE_END_OF_TABLE {
+            break;
+        }
+    }
+    if u64::from(st.dmi_len) > (data - buf) as u64 {
+        st.dmi_len = (data - buf) as u32;
+    }
+}
+
+fn f16c_walk_early(st: &mut F16cState, mode: F16cWalk) -> i32 {
+    // early_memremap(dmi_base, dmi_len): the payload reads direct;
+    // the range MUST sit inside the identity-mapped first-4GiB
+    // boot window (fixture: the table lies below 0x100000). An EP
+    // beyond is honest out-of-model, never a faked walk.
+    let span_ok = match st.dmi_base.checked_add(u64::from(st.dmi_len)) {
+        Some(end) => end <= 0x1_0000_0000,
+        None => false,
+    };
+    if !span_ok {
+        panic_model_f16(b"table-unmapped", st.dmi_base);
+    }
+    f16c_decode_table(st, mode);
+    // add_device_randomness(buf, dmi_len): honest ABSENT (the
+    // entropy-mixing era is later; zero boot-stream effect).
+    // dmi_early_unmap: the identity map needs nothing.
+    0
+}
+
+/// count_mem_devices (:430-435).
+fn f16c_count_mem_devices(st: &mut F16cState, dm: usize) {
+    if unsafe { rd8(dm) } != F16C_TYPE_MEM_DEVICE {
+        return;
+    }
+    st.memdev_nr += 1;
+}
+
+/// save_mem_devices (:437-472). The array is the walk-#2-count-
+/// sized arena block (st.memdev); the `static int nr` overflow is
+/// the faithful FW_BUG line + skip.
+fn f16c_save_mem_devices(st: &mut F16cState, dm: usize) {
+    let len_f = unsafe { rd8(dm + 1) };
+    if unsafe { rd8(dm) } != F16C_TYPE_MEM_DEVICE || usize::from(len_f) < 0x13 {
+        return;
+    }
+    if st.memdev_save_nr >= st.memdev_nr {
+        record_warn(|co| {
+            co.bytes(b"DMI: [Firmware Bug]: Too many DIMM entries in SMBIOS table");
+        });
+        return;
+    }
+    let handle = unsafe { rd16(dm + 2) };
+    let device = f16c_string(st, dm, unsafe { rd8(dm + 0x10) });
+    let bank = f16c_string(st, dm, unsafe { rd8(dm + 0x11) });
+    let mtype = unsafe { rd8(dm + 0x12) };
+    let size = unsafe { rd16(dm + 0xC) };
+    let bytes: u64 = if size == 0 {
+        0
+    } else if size == 0xFFFF {
+        !0u64
+    } else if size & 0x8000 != 0 {
+        u64::from(size & 0x7FFF) << 10
+    } else if u32::from(size) != 0x7FFF || usize::from(len_f) < 0x20 {
+        u64::from(size) << 20
+    } else {
+        u64::from(unsafe { rd32(dm + 0x1C) }) << 20
+    };
+    if bytes != 0 {
+        st.memdev_populated_nr += 1;
+    }
+    // SAFETY: st.memdev is the exact memdev_nr-sized arena array
+    // (walk #2's count; align-8 note in the section header) and
+    // save_nr < memdev_nr (checked above); single-threaded.
+    unsafe {
+        core::ptr::write(
+            st.memdev.wrapping_add(st.memdev_save_nr as usize),
+            F16cMemdev {
+                device,
+                bank,
+                size: bytes,
+                handle,
+                mtype,
+            },
+        );
+    }
+    st.memdev_save_nr += 1;
+}
+
+/// scnprintf append bounded by the 128-byte buffer (never past
+/// len-1; the running counter stops — C's c += scnprintf).
+fn f16c_pf_put(buf: &mut [u8], pos: &mut usize, s: &[u8]) {
+    for &b in s {
+        if *pos + 1 < buf.len() {
+            buf[*pos] = b;
+            *pos += 1;
+        }
+    }
+}
+
+/// print_filtered (:538-552): isprint (0x20-0x7E) passes through;
+/// non-printables render `\x%02x` (lowercase). `info` is a byte
+/// address; 0 = NULL (print nothing).
+fn f16c_print_filtered(buf: &mut [u8], pos: &mut usize, info: usize) {
+    if info == 0 {
+        return;
+    }
+    let mut p = info;
+    loop {
+        // SAFETY: ident strings live in the era arena / the empty
+        // static (plain RAM); memdev strings are arena copies.
+        let c = unsafe { rd8(p) };
+        if c == 0 {
+            break;
+        }
+        if (0x20..=0x7E).contains(&c) {
+            f16c_pf_put(buf, pos, &[c]);
+        } else {
+            f16c_pf_put(
+                buf,
+                pos,
+                &[
+                    b'\\',
+                    b'x',
+                    F16C_HEXN[usize::from(c >> 4)],
+                    F16C_HEXN[usize::from(c & 0xF)],
+                ],
+            );
+        }
+        p += 1;
+    }
+}
+
+/// dmi_format_ids (:554-583) into dmi_ids_string (the dump_stack
+/// arch-desc state — consumer era debt, string retained).
+fn f16c_format_ids(st: &mut F16cState) {
+    let sys = st.dmi_ident[F16C_DMI_SYS_VENDOR];
+    let prod = st.dmi_ident[F16C_DMI_PRODUCT_NAME];
+    let board = st.dmi_ident[F16C_DMI_BOARD_NAME];
+    let bver = st.dmi_ident[F16C_DMI_BIOS_VERSION];
+    let bdate = st.dmi_ident[F16C_DMI_BIOS_DATE];
+    let mut pos = 0usize;
+    {
+        let buf = &mut st.dmi_ids_string;
+        f16c_print_filtered(buf, &mut pos, sys);
+        f16c_pf_put(buf, &mut pos, b" ");
+        f16c_print_filtered(buf, &mut pos, prod);
+        if board != 0 {
+            f16c_pf_put(buf, &mut pos, b"/");
+            f16c_print_filtered(buf, &mut pos, board);
+        }
+        f16c_pf_put(buf, &mut pos, b", BIOS ");
+        f16c_print_filtered(buf, &mut pos, bver);
+        f16c_pf_put(buf, &mut pos, b" ");
+        f16c_print_filtered(buf, &mut pos, bdate);
+        buf[pos] = 0; // the last scnprintf's terminator
+    }
+    st.dmi_ids_len = pos;
+}
+
+/// dmi_present (:585-643) on the rolling 32-byte window (the
+/// `_SM_` anchor sits at buf[0], the paired `_DMI_` at buf[16]).
+/// True = C's return 0 (found).
+fn f16c_dmi_present(st: &mut F16cState, buf: &[u8; 32]) -> bool {
+    let smbios_ver =
+        if &buf[0..4] == b"_SM_" && (30..=32).contains(&buf[5]) && f16c_checksum(buf, buf[5]) {
+            let mut ver = u32::from(u16::from_be_bytes([buf[6], buf[7]]));
+            st.smbios_entry_point_size = usize::from(buf[5]);
+            st.smbios_entry_point[..st.smbios_entry_point_size]
+                .copy_from_slice(&buf[..st.smbios_entry_point_size]);
+            // "Some BIOS report weird SMBIOS version, fix that up"
+            // (the pr_debug lines are silent: no dyndbg descriptor).
+            match ver {
+                0x021F | 0x0221 => ver = 0x0203,
+                0x0233 => ver = 0x0206,
+                _ => {}
+            }
+            ver
+        } else {
+            0
+        };
+
+    let d = &buf[16..];
+    if &d[0..5] == b"_DMI_" && f16c_checksum(d, 15) {
+        st.dmi_ver = if smbios_ver != 0 {
+            smbios_ver
+        } else {
+            (u32::from(d[14] & 0xF0) << 4) | u32::from(d[14] & 0x0F)
+        };
+        st.dmi_ver <<= 8;
+        st.dmi_num = u16::from_le_bytes([d[12], d[13]]);
+        st.dmi_len = u32::from(u16::from_le_bytes([d[6], d[7]]));
+        st.dmi_base = u64::from(u32::from_le_bytes([d[8], d[9], d[10], d[11]]));
+        if f16c_walk_early(st, F16cWalk::Decode) == 0 {
+            let hi = (st.dmi_ver >> 16) as u64;
+            let mid = ((st.dmi_ver >> 8) & 0xFF) as u64;
+            if smbios_ver != 0 {
+                record(|co| {
+                    co.bytes(b"DMI: SMBIOS ");
+                    co.dec_width(hi, 0);
+                    co.byte(b'.');
+                    co.dec_width(mid, 0);
+                    co.bytes(b" present.");
+                });
+            } else {
+                // The Legacy arm (implemented, not a sentinel):
+                // the EP copy becomes the 15-byte `_DMI_` anchor.
+                st.smbios_entry_point_size = 15;
+                st.smbios_entry_point[..15].copy_from_slice(&d[..15]);
+                record(|co| {
+                    co.bytes(b"DMI: Legacy DMI ");
+                    co.dec_width(hi, 0);
+                    co.byte(b'.');
+                    co.dec_width(mid, 0);
+                    co.bytes(b" present.");
+                });
+            }
+            f16c_format_ids(st);
+            let ids_len = st.dmi_ids_len;
+            record(|co| {
+                co.bytes(b"DMI: ");
+                co.bytes(&st.dmi_ids_string[..ids_len]);
+            });
+            return true;
+        }
+    }
+    false
+}
+
+/// dmi_smbios3_present (:653-675) — implemented arm (no embedded
+/// `_DMI_`; the fixture's SeaBIOS ships the 32-bit EP, so this
+/// never matches here).
+fn f16c_smbios3_present(st: &mut F16cState, buf: &[u8; 32]) -> bool {
+    if &buf[0..5] == b"_SM3_" && (24..=32).contains(&buf[6]) && f16c_checksum(buf, buf[6]) {
+        st.dmi_ver = u32::from_be_bytes([0, buf[7], buf[8], buf[9]]);
+        st.dmi_num = 0; // "No longer specified"
+        st.dmi_len = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]);
+        st.dmi_base = u64::from_le_bytes([
+            buf[16], buf[17], buf[18], buf[19], buf[20], buf[21], buf[22], buf[23],
+        ]);
+        st.smbios_entry_point_size = usize::from(buf[6]);
+        st.smbios_entry_point[..st.smbios_entry_point_size]
+            .copy_from_slice(&buf[..st.smbios_entry_point_size]);
+        if f16c_walk_early(st, F16cWalk::Decode) == 0 {
+            let ver = st.dmi_ver;
+            record(|co| {
+                co.bytes(b"DMI: SMBIOS ");
+                co.dec_width((ver >> 16) as u64, 0);
+                co.byte(b'.');
+                co.dec_width(((ver >> 8) & 0xFF) as u64, 0);
+                co.byte(b'.');
+                co.dec_width((ver & 0xFF) as u64, 0);
+                co.bytes(b" present.");
+            });
+            f16c_format_ids(st);
+            let ids_len = st.dmi_ids_len;
+            record(|co| {
+                co.bytes(b"DMI: ");
+                co.bytes(&st.dmi_ids_string[..ids_len]);
+            });
+            return true;
+        }
+    }
+    false
+}
+
+/// dmi_scan_machine (:677-766), the CONFIG_DMI_SCAN_MACHINE_NON_
+/// EFI_FALLBACK leg (see the section header for the EFI-model
+/// note). Both C loops seed buf[0..16] and slide (buf <- the
+/// current 16 after each check); the anchors are tested at the
+/// PREVIOUS offset.
+fn f16c_dmi_scan_machine(st: &mut F16cState) {
+    // `_SM3_` path first (fall back to the legacy EP if undecoded).
+    let mut buf = [0u8; 32];
+    f16c_load16(0xF0000, &mut buf[..16]);
+    let mut q = 0xF0010usize;
+    while q < 0xF0000 + 0x10000 {
+        f16c_load16(q, &mut buf[16..]);
+        if f16c_smbios3_present(st, &buf) {
+            st.dmi_available = true;
+            return;
+        }
+        {
+            let (lo, hi) = buf.split_at_mut(16);
+            lo.copy_from_slice(&hi[..16]);
+        }
+        q += 16;
+    }
+    // Legacy path: zero the out-of-range half first ("no chance of
+    // falsely detecting an SMBIOS header").
+    buf[..16].fill(0);
+    let mut q = 0xF0000usize;
+    while q < 0xF0000 + 0x10000 {
+        f16c_load16(q, &mut buf[16..]);
+        if f16c_dmi_present(st, &buf) {
+            st.dmi_available = true;
+            return;
+        }
+        {
+            let (lo, hi) = buf.split_at_mut(16);
+            lo.copy_from_slice(&hi[..16]);
+        }
+        q += 16;
+    }
+    record(|co| co.bytes(b"DMI: not present or invalid."));
+}
+
+/// dmi_memdev_walk (:474-486): count walk ⇒ exact-size array ⇒
+/// save walk.
+fn f16c_memdev_walk(st: &mut F16cState) {
+    if f16c_walk_early(st, F16cWalk::Count) == 0 && st.memdev_nr != 0 {
+        let n = st.memdev_nr as usize; // > 0
+        let bytes = n.saturating_mul(core::mem::size_of::<F16cMemdev>());
+        let off = f16c_brk_alloc(st, bytes, 8);
+        st.memdev = f16c_brk_addr(st, off) as *mut F16cMemdev;
+        st.memdev_save_nr = 0; // C's function-static, fresh at first use
+        f16c_walk_early(st, F16cWalk::Save);
+    }
+}
+
+/// The F.16c era body (`dmi_setup`, setup.c:1011 slot — see the
+/// section header): scan, memdev tally, the golden trio.
+fn f16c_dmi_setup() {
+    // SAFETY: sole accessor (F16C_STATE static invariant).
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(F16C_STATE) };
+    f16c_dmi_scan_machine(st);
+    if !st.dmi_available {
+        // The scan rendered C's faithful `DMI: not present or
+        // invalid.` — but ALL FOUR goldens carry the trio, so this
+        // is fixture-shape drift: fail loud.
+        panic_model_f16(b"dmi-absent", st.dmi_base);
+    }
+    f16c_memdev_walk(st);
+    let populated = st.memdev_populated_nr as u64; // both ≥ 0
+    let nr = st.memdev_nr as u64;
+    record(|co| {
+        co.bytes(b"DMI: Memory slots populated: ");
+        co.dec_width(populated, 0);
+        co.byte(b'/');
+        co.dec_width(nr, 0);
+    });
+    // dump_stack_set_arch_desc("%s", dmi_ids_string): the ids
+    // string state is retained above; the dump_stack consumer is
+    // a later era (recorded debt).
+    if !(st.dmi_available && st.dmi_len > 0 && st.dmi_num > 0) {
+        panic_model_f16(b"f16c-endstate", u64::from(st.dmi_ver));
     }
 }
 
@@ -24048,6 +24934,12 @@ fn mb5c_memory_accounting(zp: usize) {
         // between the e820 table (rust_main, printed before this
         // function runs) and the tsc pair below. ---
         f16a_nx_and_apic_calls();
+
+        // --- F.16c: dmi_setup (setup.c:1011 — after the F.16a pair,
+        // before init_hypervisor_platform :1018 and tsc_early_init
+        // :1021): the golden DMI trio lands exactly between the F.16a
+        // APIC line and the tsc pair below (all four goldens). ---
+        f16c_dmi_setup();
 
         // --- F.6b era 1: tsc_early_init (setup.c:1021 — after
         // dmi_setup, BEFORE trim_bios_range; the only prints in the
