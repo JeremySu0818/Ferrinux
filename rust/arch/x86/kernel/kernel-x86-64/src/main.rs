@@ -12224,6 +12224,466 @@ fn mb31_smpboot_cpu0() {
     }
 }
 
+// ===========================================================================
+// F.18a: the Performance Events detection era (docs/design/
+// f18a-perf-events.md). C anchor: arch/x86/events/core.c:2156-2303
+// (`early_initcall` :2303). Golden position: L144 (@0.4615 m4096) —
+// between the M-B.31 CPU0 announce and the init_sigframe_size era
+// (signal.c:211, also early_initcall — its line is F.18b and stays
+// ABSENT here, like the other deferred lines).
+//
+// The pinned C decision chain:
+//   pr_info("Performance Events: ") :2161 — the prefix; every arm
+//     continues the SAME line via pr_cont (modeled as one composed
+//     record: the established pr_info/pr_cont precedent; the init
+//     flow is single-threaded so no interleaving is possible).
+//   Vendor switch :2163-2180: AuthenticAMD -> amd_pmu_init
+//     (amd/core.c:1529); HygonGenuine -> the amd flow with
+//     x86_pmu.name = "HYGON"; GenuineIntel / the Zhaoxin+Centaur
+//     vendors: their init legs (intel_pmu_init / zhaoxin_pmu_init)
+//     are UNIMPLEMENTED -> fail-loud sentinel (honest-absent,
+//     inventory 08). Every other vendor: C's default
+//     err=-ENOTSUPP -> pr_cont("no PMU driver, software events
+//     only.\n") :2180-2185 (faithfully rendered).
+//   amd_pmu_init :1529-1559: boot_cpu_data.x86 < 6 -> -ENODEV
+//     (:1534, the same leaf-1 signature decode as M-B.31); x86_pmu =
+//     amd_pmu template :1321-1344 (eventsel MSR_K7_EVNTSEL0
+//     0xc0010000, perfctr MSR_K7_PERFCTR0 0xc0010004, cntr_mask64 =
+//     GENMASK(AMD64_NUM_COUNTERS-1 = 4), addr_offset
+//     amd_pmu_addr_offset :319-345: legacy offset = index,
+//     core-ext offset = index << 1, cached in event_offsets[]/
+//     count_offsets[] :309-310); amd_core_pmu_init: !PERFCTR_CORE
+//     (CPUID.0x80000001:ECX[23], cpufeatures.h:181 — LIVE leaf bit,
+//     absent leaf = feature clear exactly like C's zeroed
+//     capability) -> return 0 keeping the LEGACY template; set ->
+//     MSR_F15H_PERF_CTL 0xc0010200 / MSR_F15H_PERF_CTR 0xc0010201
+//     (msr-index.h:833/:841) + GENMASK(AMD64_NUM_COUNTERS_CORE = 6),
+//     then PERFMON_V2 (scattered.c:69 -> CPUID.0x80000022:EAX[0];
+//     EXT_PERFMON_DEBUG_FEATURES perf_event.h:623) -> version 2 +
+//     cntr_mask64 = GENMASK(num_core_pmc-1), num_core_pmc =
+//     EBX[3:0] (cpuid_0x80000022_ebx bitfield).
+//     num_possible_cpus()==1 -> amd_nb_constraints = 0 (:1544-1550;
+//     the num_possible alias = F.16d-3 set_nr_cpu_ids state, same
+//     documented alias as F.17a). x86 >= 0x17 selects
+//     hw_cache_event_ids_f17h (:1555-1558) — an internal event-map
+//     table with NO observable output at this era; recorded as
+//     consumed-by the future perf syscall era.
+//   pmu_check_apic :1886-1902: LIVE X86_FEATURE_APIC (1:EDX[9]) ->
+//     silent; else C's two pr_info legs (faithfully rendered) +
+//     PERF_PMU_CAP_NO_INTERRUPT recorded in state.
+//   check_hw_exists :268-354: pinned initials val_fail=-1 val_new=~0
+//     reg_fail=-1 reg_safe=-1 bios_fail=0 (:270-275); for_each_set
+//     _bit over cntr_mask64: reg = x86_pmu_config_addr(i) = eventsel
+//     + addr_offset(i,true) (perf_event.h:1219-1229), rdmsr + the
+//     ARCH_PERFMON_EVENTSEL_ENABLE (1<<22, perf_event.h:31) bios
+//     bookkeeping, else reg_safe = i; fixed_cntr_mask EMPTY for the
+//     AMD template -> the :294-311 block skipped (asserted); the
+//     reg_safe == -1 arm :319-322 (C literally assigns reg =
+//     reg_safe = -1); the read / ^=0xffff / write / read-back
+//     emulator trio :323-331; msr_fail arms :344-352 — LIVE
+//     X86_FEATURE_HYPERVISOR (cpufeatures.h:136; WORD 4 = 1:ECX
+//     per cpufeatures.h:105, so the bit is CPUID.1:ECX[31] — and
+//     QEMU sets 1:ECX[31] for EVERY model under TCG (v11.1.4
+//     target/i386/cpu.c:8486), the mechanism behind the golden's
+//     virtualization arm on a bare TCG boot) ->
+//     "PMU not available due to virtualization, using software
+//     events only." (THE GOLDEN LINE; F.18a READS the bit
+//     live and both arms are faithful) else "Broken PMU hardware
+//     detected, using software events only." + a SEPARATE KERN_ERR
+//     line "Failed to access perfctr msr (MSR %x is %Lx)" (core.c
+//     has NO pr_fmt override — that line carries no "Performance
+//     Events: " prefix).
+//   Probe-SUCCESS (read-back MATCHES — real hardware / a
+//   PMC-writable emulator): the full "%s PMU driver." driver era
+//   (attr_rdpmc, quirks, perf_events_lapic_init, NMI handler, cpuhp
+//   states, perf_pmu_register :2200-2292) is UNIMPLEMENTED ->
+//   fail-loud sentinel BEFORE any success bytes (AGENTS
+//   functional-first: no success announcement without the
+//   registration; honest-absent registered). C's bios_fail pair
+//   (:335-339) lives inside that unrendered success tail.
+//   Terminal (every fail arm): out_bad_pmu :2299-2302
+//   memset(&x86_pmu, 0) — F18A_PMU ends ZEROED: no PMU registered,
+//   the genuine terminal state downstream perf-core consumers read.
+//
+// FIXTURE PROBE MECHANICS (design doc §"Fixture probe semantics",
+// evidence docs/evidence/f18a-perf-events/): the installed QEMU
+// 11.1.4 TCG helper_rdmsr default arm returns 0 and helper_wrmsr
+// default arm IGNORES unknown MSRs (target/i386/tcg/system/
+// misc_helper.c — no #GP). So on this fixture: every probe read
+// "succeeds" returning 0, the REAL write executes (TCG ignores it),
+// the read-back is really re-read, and the GENUINE 0xffff-vs-0
+// mismatch drives msr_fail — precisely the qemu/kvm "don't trap ...
+// always return 0s" emulator case C's own comment :313-316 names,
+// and the mechanism by which the REFERENCE kernel took the golden's
+// virtualization arm. No extable/#GP-fixup machinery is needed (the
+// F.16b SYSCFG/TOM2 unimplemented-MSR legs already run untrapped in
+// every boot today); on a platform that DID trap, the payload's
+// #GP lands in f7a_idt_fatal — a loud halt, never a silent
+// mis-branch (structurally documented at the legs below).
+// ===========================================================================
+
+/// `X86_PMC_IDX_MAX` (arch/x86/include/asm/perf_event.h:15).
+const F18A_PMC_IDX_MAX: usize = 64;
+
+/// The `struct x86_pmu` subset this era touches (perf_event.h:589+).
+/// C's `out_bad_pmu` `memset(&x86_pmu, 0)` terminal is `ZEROED`.
+struct F18aPmu {
+    /// `x86_pmu.name` (vendor-selected; `None` = zeroed / no PMU).
+    name: Option<&'static [u8]>,
+    /// `x86_pmu.eventsel` / `.perfctr` MSR bases.
+    eventsel: u32,
+    perfctr: u32,
+    /// `x86_pmu.cntr_mask64` and `fixed_cntr_mask` (AMD: empty).
+    cntr_mask64: u64,
+    fixed_cntr_mask: u64,
+    /// `x86_pmu.version` (0 legacy, 2 PERFMON_V2).
+    version: u32,
+    /// `pmu_check_apic`: the `boot_cpu_has(X86_FEATURE_APIC)` leg.
+    apic: bool,
+    /// `x86_pmu.amd_nb_constraints` (num_possible_cpus()==1 -> 0).
+    amd_nb_constraints: bool,
+    /// amd/core.c:309-310 previously-calculated offset caches.
+    event_offsets: [u32; F18A_PMC_IDX_MAX],
+    count_offsets: [u32; F18A_PMC_IDX_MAX],
+    /// `pmu.capabilities |= PERF_PMU_CAP_NO_INTERRUPT` (no-APIC).
+    no_interrupt: bool,
+}
+
+impl F18aPmu {
+    const ZEROED: F18aPmu = F18aPmu {
+        name: None,
+        eventsel: 0,
+        perfctr: 0,
+        cntr_mask64: 0,
+        fixed_cntr_mask: 0,
+        version: 0,
+        apic: false,
+        amd_nb_constraints: false,
+        event_offsets: [0; F18A_PMC_IDX_MAX],
+        count_offsets: [0; F18A_PMC_IDX_MAX],
+        no_interrupt: false,
+    };
+}
+
+static mut F18A_PMU: F18aPmu = F18aPmu::ZEROED;
+
+/// Boundary sentinel (fail-loud; never on the golden path):
+/// `what` names the unimplemented arm (vendor init legs,
+/// probe-success driver era, producer-never-ran gates).
+fn panic_model_f18a(what: &'static [u8]) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: f18a ");
+        co.bytes(what);
+        co.bytes(b" out of model");
+    });
+    halt_forever()
+}
+
+/// Minimal-width hex digit count (C's `%x`/`%Lx`, number(): value 0
+/// prints the single digit `0`).
+fn f18a_hex_digits(v: u64) -> usize {
+    let mut nd = 1usize;
+    let mut x = v >> 4;
+    while x != 0 {
+        nd += 1;
+        x >>= 4;
+    }
+    nd
+}
+
+/// The `amd_pmu_addr_offset` mirror (amd/core.c:319-345): cached
+/// offsets; legacy -> index; core-ext (perfctr_core) -> index << 1.
+/// `eventsel` selects which cache (C's two `__read_mostly` tables).
+fn f18a_addr_offset(st: &mut F18aPmu, index: usize, eventsel: bool, perfctr_core: bool) -> u32 {
+    if index == 0 {
+        return 0;
+    }
+    let cached = if eventsel {
+        st.event_offsets[index]
+    } else {
+        st.count_offsets[index]
+    };
+    if cached != 0 {
+        return cached;
+    }
+    let offset = if perfctr_core {
+        (index as u32) << 1
+    } else {
+        index as u32
+    };
+    if eventsel {
+        st.event_offsets[index] = offset;
+    } else {
+        st.count_offsets[index] = offset;
+    }
+    offset
+}
+
+/// The era body. The complete line/arm content is emitted only from
+/// the live probe results and the live feature bits — never pinned
+/// (design: functional-first; the golden arm emerges from data).
+fn f18a_perf_events() {
+    // boot_cpu_has legs (the cpu-caps equivalents: LIVE leaf reads;
+    // absent extended leaves behave exactly like C's zeroed caps).
+    // NOTE (bit positions verified against cpufeatures.h + the word
+    // table comments + scattered.c): HYPERVISOR = word 4 bit 31 =
+    // CPUID.1:ECX[31] (cpufeatures.h:136; word 4 is 1:ECX per
+    // cpufeatures.h:105 — NOT 1:EDX); QEMU sets it for EVERY cpu
+    // model under TCG (v11.1.4 target/i386/cpu.c:8486
+    // `env->features[FEAT_1_ECX] |= CPUID_EXT_HYPERVISOR`) — the
+    // mechanism behind the golden's virtualization arm on a bare
+    // TCG boot. APIC = word 0 bit 9 = 1:EDX[9] (:30); PERFCTR_CORE
+    // = word 6 bit 23 = 0x80000001:ECX[23] (:181, word 6 per
+    // :160).
+    let (_a, _b, ecx1, edx1) = cpuid_leaf(1);
+    let hv_bit = ecx1 & (1 << 31) != 0; // X86_FEATURE_HYPERVISOR
+    let has_apic = edx1 & (1 << 9) != 0; // X86_FEATURE_APIC
+    let sig = cpuid_leaf(1).0; // boot_cpu_data.x86 (lib/cpu.c leaf-1)
+    let base_family = (sig >> 8) & 0xf;
+    let family = if base_family == 0xf {
+        base_family + ((sig >> 20) & 0xff)
+    } else {
+        base_family
+    };
+    let ext_level = cpuid_leaf(0x8000_0000).0;
+    let perfctr_core = ext_level >= 0x8000_0001 && cpuid_leaf(0x8000_0001).2 & (1 << 23) != 0;
+    let vendor = f16b_vendor();
+
+    // SAFETY: single-threaded early boot, interrupts disabled; sole
+    // accessor of F18A_PMU (static invariant).
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(F18A_PMU) };
+
+    // --- Vendor switch (core.c:2163-2180). The M-B.31 gate upstream
+    // already halts a non-AMD runtime; the switch stays faithful for
+    // the era's own integrity. ---
+    let no_pmu_driver: bool;
+    if vendor == *b"AuthenticAMD" {
+        st.name = Some(b"AMD");
+        no_pmu_driver = f18a_amd_flow(st, family, perfctr_core, ext_level);
+    } else if vendor == *b"HygonGenuine" {
+        no_pmu_driver = f18a_amd_flow(st, family, perfctr_core, ext_level);
+        if !no_pmu_driver {
+            st.name = Some(b"HYGON"); // :2171-2172 x86_pmu.name
+        }
+    } else if vendor == *b"GenuineIntel" {
+        panic_model_f18a(b"intel-pmu-init");
+    } else if vendor == *b"CentaurHauls" || vendor == *b"  Shanghai  " {
+        panic_model_f18a(b"zhaoxin-pmu-init");
+    } else {
+        no_pmu_driver = true; // default: err = -ENOTSUPP
+    }
+
+    if no_pmu_driver {
+        // :2180-2185 pr_info prefix + pr_cont tail; out_bad_pmu
+        // memset terminal (:2299-2302).
+        record(|co| {
+            co.bytes(b"Performance Events: no PMU driver, software events only.");
+        });
+        // SAFETY: as above.
+        unsafe { *core::ptr::addr_of_mut!(F18A_PMU) = F18aPmu::ZEROED };
+        return;
+    }
+
+    // --- pmu_check_apic (core.c:1886-1902). ---
+    if has_apic {
+        st.apic = true;
+    } else {
+        st.apic = false;
+        st.no_interrupt = true; // pmu.capabilities |= NO_INTERRUPT
+        record(|co| {
+            co.bytes(
+                b"no APIC, boot with the \"lapic\" boot parameter to \
+                 force-enable it.",
+            );
+        });
+        record(|co| {
+            co.bytes(b"no hardware sampling interrupt available.");
+        });
+    }
+
+    // --- check_hw_exists (core.c:268-354). ---
+    if f18a_check_hw_exists(st, hv_bit, perfctr_core) {
+        // Probe SUCCEEDED: C continues at :2191 ("%s PMU driver.")
+        // through the driver registration (:2200-2292) — unimple-
+        // mented era; NO success bytes are emitted (fail-loud).
+        panic_model_f18a(b"pmu-driver-success-era");
+    }
+    // msr_fail arms already emitted; the out_bad_pmu memset:
+    // SAFETY: as above.
+    unsafe { *core::ptr::addr_of_mut!(F18A_PMU) = F18aPmu::ZEROED };
+}
+
+/// The `amd_pmu_init` + `amd_core_pmu_init` template build
+/// (amd/core.c:1529-1559, :1425-1460). Returns the C `err != 0`
+/// (no-PMU-driver) outcome.
+fn f18a_amd_flow(st: &mut F18aPmu, family: u32, perfctr_core: bool, ext_level: u32) -> bool {
+    if family < 6 {
+        return true; // -ENODEV (:1534-1535)
+    }
+    // x86_pmu = amd_pmu (:1321-1344).
+    st.eventsel = 0xc001_0000; // MSR_K7_EVNTSEL0
+    st.perfctr = 0xc001_0004; // MSR_K7_PERFCTR0
+    st.cntr_mask64 = (1u64 << 4) - 1; // GENMASK(AMD64_NUM_COUNTERS-1)
+    st.fixed_cntr_mask = 0;
+    st.version = 0;
+    st.amd_nb_constraints = true;
+
+    // amd_core_pmu_init (core.c naming; amd/core.c :1425+):
+    if perfctr_core {
+        st.eventsel = 0xc001_0200; // MSR_F15H_PERF_CTL
+        st.perfctr = 0xc001_0201; // MSR_F15H_PERF_CTR
+        st.cntr_mask64 = (1u64 << 6) - 1; // AMD64_NUM_COUNTERS_CORE
+        if ext_level >= 0x8000_0022 {
+            let eax22 = cpuid_leaf(0x8000_0022).0;
+            if eax22 & 1 != 0 {
+                // X86_FEATURE_PERFMON_V2 (cpufeatures.h:214; the
+                // SCATTERED mapping scattered.c:69 = leaf
+                // 0x80000022 EAX bit 0): version 2 + num_core_pmc
+                // mask (:1437-:1444), num_core_pmc = EBX[3:0]
+                // (union cpuid_0x80000022_ebx bitfield,
+                // perf_event.h:287-297). A PERFMON_V2 part
+                // reporting 0 counters is out-of-model input for
+                // C's GENMASK_ULL(n-1).
+                let num_core_pmc = cpuid_leaf(0x8000_0022).1 & 0xf;
+                if num_core_pmc == 0 {
+                    panic_model_f18a(b"perfmon-v2-zero-counters");
+                }
+                st.version = 2;
+                st.cntr_mask64 = (1u64 << num_core_pmc) - 1;
+            }
+        }
+    }
+
+    // num_possible_cpus() == 1 -> amd_nb_constraints = 0
+    // (:1544-1550). The num_possible alias = the F.16d-3
+    // set_nr_cpu_ids state (the documented F.17a alias chain); the
+    // 0 value = the producer era never ran.
+    // SAFETY: sole accessor (F16D3_STATE static invariant).
+    let nr_cpu_ids = unsafe { (*core::ptr::addr_of!(F16D3_STATE)).nr_cpu_ids };
+    if nr_cpu_ids == 0 {
+        panic_model_f18a(b"nr-cpu-ids-never-set");
+    }
+    if nr_cpu_ids == 1 {
+        st.amd_nb_constraints = false;
+    }
+    // :1555-1558 x86 >= 0x17 selects hw_cache_event_ids_f17h —
+    // internal event-map data, no output at this era (consumed by
+    // the future perf syscall era; fixture family 0xf -> the legacy
+    // table).
+    false
+}
+
+/// The `check_hw_exists` mirror (core.c:268-354). Returns true only
+/// on the probe-success path (which then hits the sentinel — no
+/// success bytes). The msr_fail arms EMIT their lines.
+fn f18a_check_hw_exists(st: &mut F18aPmu, hv_bit: bool, perfctr_core: bool) -> bool {
+    // C's pinned initials (:270-275). `reg` mirrors C's (uninitial-
+    // ized, per-arm-assigned) `int` — the reg_safe==-1 arm assigns
+    // -1; `%x` then prints ffffffff (faithful via the u32 cast at
+    // the print).
+    let reg: i32;
+    let mut val_new: u64 = !0;
+    let mut _val_fail: u64 = !0; // (bios-fail bookkeeping; printed
+    let mut _reg_fail: i32 = -1; //  only on the sentinel-gated arm)
+    let mut bios_fail = false;
+    let mut reg_safe: i32 = -1;
+
+    // The AMD template leaves fixed_cntr_mask EMPTY -> the
+    // :294-311 FIXED_CTR_CTRL block is skipped. A non-empty fixed
+    // mask at this point is an out-of-model template.
+    if st.fixed_cntr_mask != 0 {
+        panic_model_f18a(b"fixed-counter-mask");
+    }
+
+    // for_each_set_bit over cntr_mask64 (:280-291). NOTE (probe
+    // mechanics): on this fixture every read "succeeds" returning 0
+    // (TCG default arm) — C's `if (ret) goto msr_fail` legs are
+    // structurally unreachable here, exactly as C's rdmsr_safe
+    // never fails when the MSR never traps; a platform that DID
+    // trap lands in f7a_idt_fatal (loud halt), never a silent
+    // mis-branch. The writes execute (the real C side effect; TCG
+    // ignores them).
+    let mask = st.cntr_mask64;
+    for i in 0..F18A_PMC_IDX_MAX {
+        if (mask >> i) & 1 == 0 {
+            continue;
+        }
+        let cfg = st.eventsel + f18a_addr_offset(st, i, true, perfctr_core);
+        // SAFETY: rdmsr on the boot CPU, ring 0, interrupts
+        // disabled; the fixture-proven untrapped read (section
+        // header), identical precedent to the F.16b MTRR/SYSCFG
+        // legs.
+        let v = unsafe { rdmsr_leg(cfg) };
+        if v & (1u64 << 22) != 0 {
+            // ARCH_PERFMON_EVENTSEL_ENABLE (:285-289).
+            bios_fail = true;
+            _val_fail = v;
+            _reg_fail = cfg as i32;
+        } else {
+            reg_safe = i as i32;
+        }
+    }
+
+    if reg_safe == -1 {
+        reg = reg_safe; // C literally stores -1 (:319-321)
+        return f18a_msr_fail(reg, val_new, hv_bit);
+    }
+
+    let reg_safe = reg_safe as usize;
+    let ev = st.perfctr + f18a_addr_offset(st, reg_safe, false, perfctr_core);
+    // SAFETY: as above.
+    let mut val = unsafe { rdmsr_leg(ev) };
+    val ^= 0xffff; // :327 — the emulator probe value
+                   // SAFETY: the real C write (wrmsrq_safe :328); untrapped on the
+                   // fixture (TCG default arm ignores); executed, not simulated.
+    unsafe { f16b_wrmsr(ev, val) };
+    // SAFETY: as above.
+    val_new = unsafe { rdmsr_leg(ev) };
+    if val != val_new {
+        // :330 — the GENUINE mismatch (TCG: 0xffff vs 0).
+        reg = ev as i32;
+        return f18a_msr_fail(reg, val_new, hv_bit);
+    }
+
+    // :334-342: the bios_fail pair and the true return belong to
+    // the SUCCESS tail (the "%s PMU driver." driver era) — the
+    // caller raises the sentinel; nothing to render here.
+    let _ = bios_fail;
+    true
+}
+
+/// The `msr_fail:` arms (core.c:344-352) — live HV bit selects.
+/// Returns false (C's `return false`).
+fn f18a_msr_fail(reg: i32, val_new: u64, hv_bit: bool) -> bool {
+    if hv_bit {
+        record(|co| {
+            co.bytes(
+                b"Performance Events: PMU not available due to \
+                 virtualization, using software events only.",
+            );
+        });
+    } else {
+        record(|co| {
+            co.bytes(
+                b"Performance Events: Broken PMU hardware detected, \
+                 using software events only.",
+            );
+        });
+        // The SEPARATE KERN_ERR line (core.c:349-350; no pr_fmt in
+        // core.c -> no "Performance Events: " prefix). %x of the
+        // int reg (u32 cast = C's bit pattern, incl. -1 ->
+        // ffffffff); %Lx of val_new.
+        record_err(|co| {
+            co.bytes(b"Failed to access perfctr msr (MSR ");
+            co.hex((reg as u32) as u64, f18a_hex_digits(reg as u32 as u64));
+            co.bytes(b" is ");
+            co.hex(val_new, f18a_hex_digits(val_new));
+            co.byte(b')');
+        });
+    }
+    false
+}
+
 /// M-B.32 boundary sentinel (design §13 B-32-1/2 — a
 /// `mitigations=`/`spectre_v2=`/`nospectre_v1` boot token rewrites the
 /// mitigation state machine; or the runtime leaf contradicts the
@@ -26839,6 +27299,16 @@ fn mb5c_memory_accounting(zp: usize) {
         // signature decode; design boot-mid-window-slice.md §12).
         // Golden order: after the mb26 window, before the SRCU pair.
         mb31_smpboot_cpu0();
+
+        // --- F.18a: the Performance Events detection era (golden
+        // L144 — init_hw_perf_events early_initcall; the probe trio
+        // runs LIVE over the AMD PMC MSRs and the genuine readback
+        // mismatch + the live HV bit select the golden's
+        // virtualization arm; design f18a-perf-events.md). Golden
+        // order: after the M-B.31 CPU0 announce, before the
+        // init_sigframe_size line (F.18b, still absent) and the
+        // SRCU pair.
+        f18a_perf_events();
 
         // --- M-B.25 (split): the srcu_bootup_announce pair (golden
         // L141-142; design §6). Golden order: after the M-B.26 window.
