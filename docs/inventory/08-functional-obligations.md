@@ -1348,9 +1348,33 @@ initialization; sequencing does not follow golden line order.
     effect; tracked debt incl. dump_stack arch-desc + sysfs
     dmi_init). Spot zero-sentinel byte-exact same-position trio;
     reg compare_boot DIFF-PASS; 8 checker runs rc=0.
-  - OPEN: **F.16d** CPU
-    topo + PM-nosave + paravirt (L70-L83) + NODE_DATA stay with
-    their dependency eras.
+  - **F.16d-1 LANDED 2026-12-20** (matrix f16d1a **pass=20
+    fail=0**, 8/8 reached-model [flag256 attempts=3, flag512
+    attempts=2, sanctioned pit flakes], 20/20 comparators
+    DIFF-PASS; evidence `docs/evidence/f16d1-nosave-pci-gap/`;
+    design `docs/design/f16d1-nosave-pci-gap.md`): FUNCTIONAL —
+    `e820__register_nosave_regions(max_pfn)` (setup.c:1257) walks
+    the LIVE post-trim kernel table (the trim_bios_range page-0
+    split IS the golden's first line); `register_nosave_region`
+    literal (silent start>=end, adjacency-merged list state =
+    hibernate-era debt, ARGUMENT-range Report print, nosave-cap
+    = memblock_alloc_or_panic analogue);
+    `e820__setup_pci_gap` (:1261) literal `e820_search_gap`
+    (all entry types, SZ_4M seed, `>=` ties last, next-entry-start
+    clamp, beyond-last leg) + faithful pr_err arm +
+    `pci_mem_start` state (PCI-resource era debt). The final
+    register call SILENT per-geometry (start==end==max_pfn,
+    0xffdf/0x1ffdf/0x7ffdf/0x180000). PER-GEOMETRY gap line
+    byte-exact all four goldens — INDEPENDENT host model
+    `derive-nosave-gap.py` ALL MATCH pre-code (and caught the
+    BIOS-constants + constant-gap-line author errors). Spot
+    4096/2048/512/256 zero-sentinel byte-exact; reg4096
+    compare_boot DIFF-PASS; 8 checker runs rc=0.
+  - OPEN: **F.16d-2** paravirt (detect setup.c:1019 + banner
+    :1269 — code written, verification cycle running) and
+    **F.16d-3** CPU topo (`topology_init_possible_cpus`
+    topology.c:454-530, setup.c:1247 — needs the MADT-derived
+    topology maps) + NODE_DATA stay with their dependency eras.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.

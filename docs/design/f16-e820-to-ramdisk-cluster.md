@@ -227,8 +227,20 @@ SPLIT by dependencies (decision 2026-12-20):
   `default_banner` = paravirt.c:42-46 printk KERN_INFO `Booting
   paravirtualized kernel on %s`, pv_info.name = `bare hardware`
   paravirt.c:93-94; lands right after the F.16d-1 gap line).
-- **F.16d-3** = CPU topo block — depends on the mb33 CPU
-  enumeration migration; lands between the same anchors.
+- **F.16d-3** = CPU topo block — `topology_init_possible_cpus()`
+  (arch/x86/kernel/cpu/topology.c:454-530, pr_fmt `CPU topo: `,
+  called setup.c:1247, i.e. BETWEEN the f15b ACPI cluster and the
+  F.16d-1 nosave lines — golden L69-76 m4096). Consumes the
+  topology state (`topo_info.nr_assigned/nr_disabled_cpus`, the
+  four `apic_maps[domain]` bitmaps from MADT enumeration +
+  topology_detect, `firstid`); prints packages/nodes/nodes-per-
+  pkg/dies/dies-per-pkg/threads-per-core/cores-per-pkg/threads-
+  per-pkg/Allowing; state effects `__max_logical_packages`,
+  `__num_nodes_per_package`, `__max_dies_per_package`,
+  `__max_threads_per_core`, `__num_cores/threads_per_package`,
+  `set_nr_cpu_ids(allowed)` + init_cpu_present/possible (cpu-
+  present/possible masks = the smpboot era's inputs — the mb33
+  CPU-enumeration dependency). Design at its cycle.
 `NODE_DATA(0) allocated` (L59) belongs to the mb9-NUMA
 allocation-completion unit (real memblock alloc accounting for
 NODE_DATA), NOT to this era. Gaps kept recorded until each lands.

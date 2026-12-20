@@ -67,6 +67,20 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.16d-1 LANDED (matrix f16d1a **pass=20 fail=0**, 8/8 boots
+  reached-model — flag256 attempts=3, flag512 attempts=2,
+  sanctioned pit-flake retries — and 20/20 comparators DIFF-PASS;
+  evidence `docs/evidence/f16d1-nosave-pci-gap/`; design
+  `docs/design/f16d1-nosave-pci-gap.md`): e820 PM-nosave + PCI-gap
+  era FUNCTIONAL — `e820__register_nosave_regions(max_pfn)` +
+  `e820__setup_pci_gap()` (setup.c:1257/:1261) over the LIVE
+  post-trim kernel table; the golden nosave lines + the
+  PER-GEOMETRY `[gap …] available for PCI devices` line byte-exact
+  on all four geometries (independent host model ALL MATCH
+  pre-code); merged nosave-list + `pci_mem_start` retained state;
+  faithful pr_err not-found arm; silent final register call
+  proven per-geometry. Next: F.16d-2 paravirt (code written —
+  verification cycle), then F.16d-3 CPU topo.
 - F.16c LANDED (matrix f16c1 **pass=20 fail=0**, 8/8 boots
   reached-model — flag2048 attempts=3, flag4096 attempts=5, all
   sanctioned pit-flake retries — and 20/20 comparators DIFF-PASS;
