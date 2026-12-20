@@ -12853,6 +12853,917 @@ fn panic_model_f19_snp_leg() -> ! {
     halt_forever()
 }
 
+// ===========================================================================
+// F.20 — the SWIOTLB / PCI-DMA era (docs/design/f20-swiotlb.md). TWO eras:
+// Era A (f20a_arch_mm_preinit) mirrors the 7.3.9 arch_mm_preinit weak hook
+// (arch/x86/mm/init_64.c:1338-1341 -> pci_iommu_alloc, invoked at
+// mm/mm_init.c:2643 inside mm_core_init BEFORE build_all_zonelists) with
+// the pci-dma.c/swiotlb.c early_param state, the detection legs, and the
+// REAL 64 MiB bounce pool + slot/area data structures; Era B
+// (f20b_pci_iommu_init) mirrors pci_iommu_init (pci-dma.c:170-187,
+// rootfs_initcall — vmlinux.lds.h:951-962 level between fs(5) and
+// devices(6)) producing the golden m4096 L290-L291 pair from LIVE pool
+// state, or swiotlb_exit's silent legs on the <=4GiB memory models.
+// Memory-conditionality: pci_swiotlb_detect's gate
+// `!no_iommu && max_possible_pfn > MAX_DMA32_PFN` (pci-dma.c:47;
+// max_possible_pfn == max_pfn — setup.c:1053) is TRUE only for the q35
+// m4096 spill above 4 GiB — the defconfig/m2048 goldens carry NO swiotlb
+// line (census, docs/design/f20-swiotlb-notes.md) and get the silent path.
+// ===========================================================================
+
+/// `IO_TLB_SHIFT` (include/linux/swiotlb.h:31); `IO_TLB_SIZE` = 1<<11 (:32).
+const F20_IO_TLB_SHIFT: u64 = 11;
+/// `IO_TLB_SEGSIZE` (swiotlb.h:25).
+const F20_IO_TLB_SEGSIZE: u64 = 128;
+/// `IO_TLB_MIN_SLABS ((1<<20) >> IO_TLB_SHIFT)` (swiotlb.c:64-70) = 512.
+const F20_IO_TLB_MIN_SLABS: u64 = 512;
+/// `default_nslabs`'s initializer `IO_TLB_DEFAULT_SIZE >> IO_TLB_SHIFT`
+/// (swiotlb.c:102 + swiotlb.h:36 —
+/// `CONFIG_SWIOTLB_DEFAULT_SIZE_MB << 20 >> 11`; the reference build's
+/// .config:5120 pins 64) = 32768 slabs = 64 MiB (the F.18b precedent
+/// for config-compile mirrors).
+const F20_DEFAULT_NSLOTS: u64 = (64 << 20) >> F20_IO_TLB_SHIFT;
+/// `INVALID_PHYS_ADDR (~(phys_addr_t)0)` (include/linux/mm.h:111) — the
+/// io_tlb_slot orig_addr free-state (swiotlb.c:404).
+const F20_INVALID_PHYS_ADDR: u64 = u64::MAX;
+/// `sizeof(struct io_tlb_slot)` (swiotlb.c:75-82: orig_addr u64 @0,
+/// alloc_size u64 @8, list u16 @16, pad_slots u16 @18, 8-align pad).
+const F20_SLOT_STRIDE: u64 = 24;
+/// `sizeof(struct io_tlb_area)` (swiotlb.c:115-119: used u64 @0,
+/// index u32 @8, lock u32 @12 — the queued-spinlock `locked` word,
+/// no lockdep/magic debug in the reference config).
+const F20_AREA_STRIDE: u64 = 16;
+/// `ARCH_LOW_ADDRESS_LIMIT` (include/linux/memblock.h:399) —
+/// `memblock_alloc_low` passes it as a CONCRETE search end
+/// (memblock.h:455-460); memblock_find_in_range_node pumps up only the
+/// sentinels (memblock.c:313-316), so NO clamp to current_limit applies.
+const F20_ARCH_LOW_ADDRESS_LIMIT: u64 = 0xFFFF_FFFF;
+/// x86 PAGE_SIZE (asm/page.h:9) — the boot-stage identity map makes the
+/// era's physical addresses directly writable (vaddr == paddr).
+const F20_PAGE_SIZE: u64 = 4096;
+/// `SWIOTLB_VERBOSE (1 << 0)` (swiotlb.h:17) — the init-time print flag;
+/// the x86 caller passes flags=0 (pci-dma.c:106, flags' only setter is
+/// the xen SWIOTLB_ANY leg) so the early print never fires here.
+const F20_SWIOTLB_VERBOSE: u32 = 1 << 0;
+
+/// The era's globals: the pci-dma.c state block (disable_dac_quirk :21,
+/// iommu_merge :34, no_iommu :36, force_iommu/panic_on_overflow :26-32 —
+/// the CONFIG_IOMMU_DEBUG branch, a symbol the pinned Kconfig no longer
+/// defines => the :30-31 zeros, x86_swiotlb_enable/x86_swiotlb_flags
+/// :41-42), the swiotlb.c statics (swiotlb_force_bounce/swiotlb_force_
+/// disable :82-83, default_nslabs :102, default_nareas :103 — NO
+/// initializer, hence 0) and the `io_tlb_default_mem` mirror
+/// (include/linux/swiotlb.h:74-136 — the io_tlb_pool defpool fields +
+/// nslabs/force_bounce). The DYNAMIC/debugfs/for_alloc/cc_shared fields
+/// are honest absences: their writer legs are unreachable for the fixture
+/// (docs/design/f20-swiotlb.md "Honest absences").
+struct F20State {
+    // --- pci-dma.c (:21-42).
+    iommu_merge: u64,
+    no_iommu: u64,
+    force_iommu: u64,
+    panic_on_overflow: u64,
+    disable_dac_quirk: bool,
+    x86_swiotlb_enable: bool,
+    x86_swiotlb_flags: u32,
+    // --- swiotlb.c statics (:82-103).
+    default_nslabs: u64,
+    default_nareas: u64,
+    swiotlb_force_bounce: bool,
+    swiotlb_force_disable: bool,
+    // --- io_tlb_default_mem.defpool (swiotlb.h:74-84) + mem fields.
+    pool_start: u64,
+    pool_end: u64,
+    pool_vaddr: u64,
+    pool_nslabs: u64,
+    pool_late_alloc: bool,
+    pool_nareas: u64,
+    pool_area_nslabs: u64,
+    areas_ptr: u64,
+    slots_ptr: u64,
+    mem_nslabs: u64,
+    mem_force_bounce: bool,
+}
+
+impl F20State {
+    const fn new() -> Self {
+        F20State {
+            iommu_merge: 0,
+            no_iommu: 0,
+            force_iommu: 0,
+            panic_on_overflow: 0,
+            disable_dac_quirk: false,
+            x86_swiotlb_enable: false,
+            x86_swiotlb_flags: 0,
+            default_nslabs: F20_DEFAULT_NSLOTS,
+            default_nareas: 0,
+            swiotlb_force_bounce: false,
+            swiotlb_force_disable: false,
+            pool_start: 0,
+            pool_end: 0,
+            pool_vaddr: 0,
+            pool_nslabs: 0,
+            pool_late_alloc: false,
+            pool_nareas: 0,
+            pool_area_nslabs: 0,
+            areas_ptr: 0,
+            slots_ptr: 0,
+            mem_nslabs: 0,
+            mem_force_bounce: false,
+        }
+    }
+}
+
+/// SAFETY: era A (f20a_arch_mm_preinit) is the sole writer; era B
+/// (f20b_pci_iommu_init) and the in-era gate only read (runs-after on
+/// the single boot thread; maps unit f20-swiotlb-pci-dma).
+static mut F20_STATE: F20State = F20State::new();
+
+/// Fail-loud sentinel for the F.20 out-of-model legs (each call site
+/// names its era; `detail` renders %#lx-style like the f15b/f19 family).
+fn panic_model_f20(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: f20 ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// Copy the zero-page command line into `buf`, returning the byte length
+/// (the same raw `rd8` walk as `cmdline_has`). SAFETY: reads the command
+/// line buffer referenced by the zero page at `zp`.
+fn cmdline_copy(zp: usize, buf: &mut [u8]) -> usize {
+    let clp = unsafe {
+        rd32(zp + ZP_CMD_LINE_PTR) as u64 | (rd32(zp + ZP_EXT_CMD_LINE_PTR) as u64) << 32
+    };
+    if clp == 0 {
+        return 0;
+    }
+    let mut off = 0;
+    while off < buf.len() {
+        let c = unsafe { rd8(clp as usize + off) };
+        if c == 0 {
+            break;
+        }
+        buf[off] = c;
+        off += 1;
+    }
+    off
+}
+
+/// `parse_parameters`/`parse_one`/`do_early_param` (init/main.c) mirror
+/// for one early_param key: space-separated token walk (argv_split
+/// semantics); `name=value` yields Some((&value[..], false)); a BARE
+/// `name` yields Some((empty, true)) — C passes a NULL value, the
+/// distinction `iommu_setup`'s :113-114 branch consumes; absent yields
+/// None. Exact key match (early_param strcmp's the key — NOT a
+/// substring like cmdline_has).
+fn f20_cmdline_param<'a>(cmdline: &'a [u8], name: &[u8]) -> Option<(&'a [u8], bool)> {
+    let mut pos = 0usize;
+    while pos < cmdline.len() {
+        let start = pos;
+        while pos < cmdline.len() && cmdline[pos] != b' ' {
+            pos += 1;
+        }
+        let word = &cmdline[start..pos];
+        if word.len() >= name.len() && &word[..name.len()] == name {
+            if word.len() == name.len() {
+                return Some((&[], true));
+            }
+            if word[name.len()] == b'=' {
+                return Some((&word[name.len() + 1..], false));
+            }
+        }
+        while pos < cmdline.len() && cmdline[pos] == b' ' {
+            pos += 1;
+        }
+    }
+    None
+}
+
+/// `simple_strtoul(str, &end, 0)` (lib/string.c) numeric-prefix mirror:
+/// optional 0x/0X hex, leading-0 octal, else decimal; returns
+/// (value, remainder). (No-valid-digit behavior at the 0x edge deviates
+/// from C's end-pointer rewind — unreachable here: both callers gate on
+/// isdigit first. Recorded.)
+fn f20_strtoul(s: &[u8]) -> (u64, &[u8]) {
+    let mut radix = 10u32;
+    let mut idx = 0usize;
+    if s.starts_with(b"0x") || s.starts_with(b"0X") {
+        radix = 16;
+        idx = 2;
+    } else if s.first() == Some(&b'0') && s.get(1).is_some_and(|c| c.is_ascii_digit()) {
+        radix = 8;
+        idx = 1;
+    }
+    let mut val: u64 = 0;
+    while idx < s.len() {
+        let Some(d) = (s[idx] as char).to_digit(radix) else {
+            break;
+        };
+        val = val
+            .wrapping_mul(u64::from(radix))
+            .wrapping_add(u64::from(d));
+        idx += 1;
+    }
+    (val, &s[idx..])
+}
+
+/// `roundup_pow_of_two` (include/linux/math.h) for the nonzero inputs the
+/// callers guarantee.
+fn f20_roundup_pow_of_two(v: u64) -> u64 {
+    1u64 << (64 - (v - 1).leading_zeros())
+}
+
+/// `iommu_setup` (pci-dma.c:109-168): the comma-list walk with C's exact
+/// strncmp-prefix tests, statement ORDER and side effects. `bare` models
+/// a NULL value (bare `iommu` token — :113-114 returns -EINVAL right
+/// after the merge assignment). The `pt`/`nopt` legs call
+/// iommu_set_default_passthrough/_translated (:155-158) — iommu-core
+/// default-domain state with no compiled consumer in this fixture (no
+/// IOMMU attaches): fail-loud sentinels (never a silent no-op).
+/// `gart_parse_options` (:160) is a CONFIG_GART_IOMMU inline no-op
+/// (asm/gart.h:51-53; ref .config:409). pr_warn arms (:141-146) render
+/// C's exact text (pci-dma.c has NO pr_fmt — census).
+fn f20_iommu_setup(st: &mut F20State, p: &[u8], bare: bool) {
+    st.iommu_merge = 1; // :111
+    if bare {
+        return; // :113-114
+    }
+    let mut p = p;
+    while !p.is_empty() {
+        let q = p;
+        if q.starts_with(b"off") {
+            st.no_iommu = 1; // :117-118
+        }
+        if q.starts_with(b"force") {
+            st.force_iommu = 1; // :120-121
+        }
+        if q.starts_with(b"noforce") {
+            // :122-125
+            st.iommu_merge = 0;
+            st.force_iommu = 0;
+        }
+        if q.starts_with(b"biomerge") {
+            // :127-130
+            st.iommu_merge = 1;
+            st.force_iommu = 1;
+        }
+        if q.starts_with(b"panic") {
+            st.panic_on_overflow = 1; // :131-132
+        }
+        if q.starts_with(b"nopanic") {
+            st.panic_on_overflow = 0; // :133-134
+        }
+        if q.starts_with(b"merge") {
+            // :135-138
+            st.iommu_merge = 1;
+            st.force_iommu = 1;
+        }
+        if q.starts_with(b"nomerge") {
+            st.iommu_merge = 0; // :139-140
+        }
+        if q.starts_with(b"forcesac") {
+            record_warn(|co| co.bytes(b"forcesac option ignored.")); // :141-142
+        }
+        if q.starts_with(b"allowdac") {
+            record_warn(|co| co.bytes(b"allowdac option ignored.")); // :143-144
+        }
+        if q.starts_with(b"nodac") {
+            record_warn(|co| co.bytes(b"nodac option ignored.")); // :145-146
+        }
+        if q.starts_with(b"usedac") {
+            st.disable_dac_quirk = true; // :147-150 (return 1 — walk stops)
+            return;
+        }
+        if q.starts_with(b"soft") {
+            st.x86_swiotlb_enable = true; // :151-154 (CONFIG_SWIOTLB=y)
+        }
+        if q.starts_with(b"pt") {
+            panic_model_f20(b"iommu-passthrough-era", 0); // :155-156
+        }
+        if q.starts_with(b"nopt") {
+            panic_model_f20(b"iommu-translated-era", 0); // :157-158
+        }
+        // gart_parse_options(q) — inline no-op (asm/gart.h:51-53).
+        p = &q[q.iter().position(|&c| c == b',').unwrap_or(q.len())..]; // :162
+        if p.first() == Some(&b',') {
+            p = &p[1..]; // :163-164
+        }
+    }
+}
+
+/// `round_up_default_nslabs` (swiotlb.c:131-143): mutates
+/// default_nslabs; true when it rounded (the caller then prints the
+/// roundup line). Fixture: 32768 >= 128*4 AND power-of-two => false (the
+/// golden has no roundup line).
+fn f20_round_up_default_nslabs(st: &mut F20State) -> bool {
+    if st.default_nareas == 0 {
+        return false; // :132-134
+    }
+    let floor = F20_IO_TLB_SEGSIZE * st.default_nareas;
+    if st.default_nslabs < floor {
+        st.default_nslabs = floor; // :135-137
+    } else if st.default_nslabs & (st.default_nslabs - 1) == 0 {
+        return false; // :138-139 is_power_of_2
+    }
+    st.default_nslabs = f20_roundup_pow_of_two(st.default_nslabs); // :140
+    true
+}
+
+/// `swiotlb_adjust_nareas` (swiotlb.c:152-165): sets default_nareas
+/// (rounding up non-powers-of-two), prints `area num %d.` (the golden
+/// m4096 L103 producer, pr_fmt "software IO TLB: "), and the conditional
+/// roundup line. C's second format string ends at "%luMB" with NO
+/// newline character (printk supplies it) — mirrored exactly.
+fn f20_swiotlb_adjust_nareas(st: &mut F20State, nareas: u32) {
+    let n = if nareas == 0 {
+        1u32 // :153-154
+    } else if nareas & (nareas - 1) != 0 {
+        f20_roundup_pow_of_two(u64::from(nareas)) as u32 // :155-156
+    } else {
+        nareas
+    };
+    st.default_nareas = u64::from(n); // :159
+    record(|co| {
+        co.bytes(b"software IO TLB: area num ");
+        co.dec_width(u64::from(n), 0); // %d
+        co.bytes(b".");
+    }); // :161
+    if f20_round_up_default_nslabs(st) {
+        record(|co| {
+            co.bytes(b"software IO TLB: SWIOTLB bounce buffer size roundup to ");
+            co.dec_width((st.default_nslabs << F20_IO_TLB_SHIFT) >> 20, 0);
+        }); // :162-164
+    }
+}
+
+/// `limit_nareas` (swiotlb.c:183-190).
+fn f20_limit_nareas(nareas: u32, nslots: u64) -> u32 {
+    if nslots < u64::from(nareas) * F20_IO_TLB_SEGSIZE {
+        (nslots / F20_IO_TLB_SEGSIZE) as u32
+    } else {
+        nareas
+    }
+}
+
+/// `setup_io_tlb_npages` (swiotlb.c:252-295, early_param "swiotlb"): the
+/// digits leg (default_nslabs = ALIGN(strtoul, IO_TLB_SEGSIZE)), the
+/// optional `,Nareas` leg which goes through swiotlb_adjust_nareas — so
+/// the "area num" print happens AT PARSE TIME, not in init — the
+/// `,force`/`,noforce` legs, and the CONFIG_DEBUG_FS (ref .config)
+/// `,track_hiwater` leg, which arms debugfs hiwater accounting
+/// (:293-298 + the :216-230 static_call pair) — runtime DMA-path
+/// tracking unimplemented => fail-loud on the token. A bare `swiotlb`
+/// token (C dereferences the unguarded NULL value) is likewise
+/// out-of-model.
+fn f20_setup_io_tlb_npages(st: &mut F20State, s: &[u8], bare: bool) {
+    if bare {
+        panic_model_f20(b"swiotlb-bare-token", 0);
+    }
+    let mut s = s;
+    if s.first().is_some_and(|c| c.is_ascii_digit()) {
+        let (v, rest) = f20_strtoul(s);
+        // :255-259 ALIGN(simple_strtoul(str, &str, 0), IO_TLB_SEGSIZE)
+        st.default_nslabs = (v + (F20_IO_TLB_SEGSIZE - 1)) & !(F20_IO_TLB_SEGSIZE - 1);
+        s = rest;
+    }
+    if s.first() == Some(&b',') {
+        s = &s[1..]; // :261-262
+    }
+    if s.first().is_some_and(|c| c.is_ascii_digit()) {
+        let (v, rest) = f20_strtoul(s);
+        f20_swiotlb_adjust_nareas(st, v as u32); // :263-264
+        s = rest;
+    }
+    if s.first() == Some(&b',') {
+        s = &s[1..]; // :265-266
+    }
+    if s.starts_with(b"force") {
+        st.swiotlb_force_bounce = true; // :267-269
+        s = &s[5..];
+    } else if s.starts_with(b"noforce") {
+        st.swiotlb_force_disable = true; // :270-272
+        s = &s[7..];
+    }
+    if s.first() == Some(&b',') {
+        s = &s[1..]; // :277-278
+    }
+    if s.starts_with(b"track_hiwater") {
+        panic_model_f20(b"swiotlb-track-hiwater-era", 0); // :279-284
+    }
+}
+
+/// Scan the F.15a root-table list for an ACPI descriptor signature (the
+/// same LIVE census idiom as f15b's extra-table assertion, main.rs
+/// f15b — an added firmware table can never be silently ignored).
+fn f20_acpi_sig_present(sig: &[u8; 4]) -> Option<u32> {
+    // SAFETY: F15_LIST is populated by f15a_acpi_boot_table_init, whose
+    // call site precedes this era (acpi_boot_table_init — setup.c:1189 —
+    // precedes mm_core_init — start_kernel:1062); never mutated after.
+    let f15 = unsafe { &*core::ptr::addr_of!(F15_LIST) };
+    f15.tables[..f15.current_table_count as usize]
+        .iter()
+        .find(|td| &td.signature == sig)
+        .map(|td| u32::from_le_bytes(td.signature))
+}
+
+/// `swiotlb_init(x86_swiotlb_enable, x86_swiotlb_flags)` (pci-dma.c:106)
+/// -> `swiotlb_init_remap` (swiotlb.c:472-544; remap = NULL — the only
+/// SWIOTLB_REMAP user is the out-of-model CONFIG_SWIOTLB_XEN leg;
+/// CONFIG_SWIOTLB_DYNAMIC unset — ref .config:5121 => no can_grow/
+/// phys_limit legs). The REAL 64 MiB pool + slots + areas come from
+/// memblock and the pool/slot/area data structures are initialized in
+/// live memory (C's exhaustive per-field init; the io_tlb_slot 4-byte
+/// tail padding is the only C-uninitialized byte, and the gate never
+/// reads it).
+fn f20_swiotlb_init_remap(
+    st: &mut F20State,
+    memory: &memblock::RegionList,
+    reserved: &mut memblock::RegionList,
+    addressing_limit: bool,
+    flags: u32,
+    current_limit: u64,
+) {
+    // :484-487: the silent gate — what makes the <=4GiB boots emit
+    // NOTHING (their goldens' swiotlb census is 0 lines).
+    if !addressing_limit && !st.swiotlb_force_bounce {
+        return;
+    }
+    if st.swiotlb_force_disable {
+        return; // :486-487
+    }
+    st.mem_force_bounce = st.swiotlb_force_bounce; // :489
+
+    // :500-501: default_nareas (swiotlb.c:103 — no initializer => 0, and
+    // the fixture carries no `,Nareas` token) => adjust from
+    // num_possible_cpus(): the F16D3 cpu_possible mask, published by the
+    // topology_init_possible_cpus era (setup.c:1247 — runs long before
+    // mm_core_init). A zero mask would mean the payload order broke =>
+    // fail-loud rather than divide-by-zero the area math.
+    if st.default_nareas == 0 {
+        // SAFETY: F16D3_STATE is finalized by its era (runs-before);
+        // read-only here.
+        let possible = unsafe { &*core::ptr::addr_of!(F16D3_STATE) }.cpu_possible;
+        let npc = possible.count_ones();
+        if npc == 0 {
+            panic_model_f20(b"num-possible-cpus-era", possible);
+        }
+        f20_swiotlb_adjust_nareas(st, npc);
+    }
+
+    let mut nslabs = st.default_nslabs; // :503
+    let mut nareas = f20_limit_nareas(st.default_nareas as u32, nslabs); // :504
+
+    // :506-511 the allocation loop. swiotlb_memblock_alloc (:432-459):
+    // bytes = PAGE_ALIGN(nslabs << IO_TLB_SHIFT); flags=0 (no SWIOTLB_ANY
+    // — the only setter is the xen leg) => memblock_alloc_low(bytes,
+    // PAGE_SIZE) (memblock.h:455-460): end = the CONCRETE
+    // ARCH_LOW_ADDRESS_LIMIT, no clamp; start clamps to PAGE_SIZE and the
+    // search is TOP-DOWN (the crate's find_in_range_node mirror).
+    let tlb;
+    loop {
+        let bytes = page_align(nslabs << F20_IO_TLB_SHIFT);
+        let found = memblock::alloc::alloc_range(
+            memory,
+            reserved,
+            bytes,
+            F20_PAGE_SIZE,
+            0,
+            F20_ARCH_LOW_ADDRESS_LIMIT,
+        );
+        if found != 0 {
+            tlb = found;
+            break;
+        }
+        // swiotlb_memblock_alloc :446-450 pr_warn (per failed attempt,
+        // __func__ = the allocating function).
+        record_warn(|co| {
+            co.bytes(b"software IO TLB: swiotlb_memblock_alloc: Failed to allocate ");
+            co.dec_width(bytes, 0);
+            co.bytes(b" bytes tlb structure");
+        });
+        if nslabs <= F20_IO_TLB_MIN_SLABS {
+            return; // :507-508 give up silently (era B then prints
+                    // swiotlb_print_info's "No low mem" pr_warn)
+        }
+        // :509-510: nslabs = ALIGN(nslabs >> 1, IO_TLB_SEGSIZE);
+        nslabs = ((nslabs >> 1) + (F20_IO_TLB_SEGSIZE - 1)) & !(F20_IO_TLB_SEGSIZE - 1);
+        nareas = f20_limit_nareas(nareas, nslabs);
+    }
+
+    // :513-517 (the fixture: 32768 succeeds on the first pass, so this
+    // print does NOT fire — golden witness).
+    if st.default_nslabs != nslabs {
+        record(|co| {
+            co.bytes(b"software IO TLB: SWIOTLB bounce buffer size adjusted ");
+            co.dec_width(st.default_nslabs, 0);
+            co.bytes(b" -> ");
+            co.dec_width(nslabs, 0);
+            co.bytes(b" slabs");
+        });
+        st.default_nslabs = nslabs;
+    }
+
+    // :518-524 mem->slots = memblock_alloc(PAGE_ALIGN(array_size(24,
+    // nslabs)), PAGE_SIZE) — ANYWHERE => the pumped end is
+    // memblock.current_limit = get_max_mapped() (setup.c:1158 — the
+    // M-B.18-modeled value max_pfn << PAGE_SHIFT, main.rs:5857 note).
+    let slots_size = page_align(F20_SLOT_STRIDE * nslabs);
+    let slots = memblock::alloc::alloc_range(
+        memory,
+        reserved,
+        slots_size,
+        F20_PAGE_SIZE,
+        0,
+        current_limit,
+    );
+    if slots == 0 {
+        record_warn(|co| {
+            co.bytes(b"software IO TLB: swiotlb_init_remap: Failed to allocate ");
+            co.dec_width(slots_size, 0);
+            co.bytes(b" bytes align=");
+            co.hashlx(F20_PAGE_SIZE); // %0x%lx
+        }); // :521-523
+        return;
+    }
+
+    // :526-531 mem->areas = memblock_alloc(16 * nareas,
+    // SMP_CACHE_BYTES=64).
+    let areas_size = F20_AREA_STRIDE * u64::from(nareas);
+    let areas = memblock::alloc::alloc_range(memory, reserved, areas_size, 64, 0, current_limit);
+    if areas == 0 {
+        record_warn(|co| {
+            co.bytes(b"software IO TLB: swiotlb_init_remap: Failed to allocate mem->areas.");
+        }); // :528-530
+        return;
+    }
+
+    // --- swiotlb_init_io_tlb_pool (swiotlb.c:387-414) — the REAL state
+    // transitions over the boot identity map (vaddr == paddr pre-direct-
+    // map, the payload's era-wide fact).
+    let bytes = nslabs << F20_IO_TLB_SHIFT; // :392 (mem->end = start +
+                                            // bytes — NOT page-aligned)
+    st.pool_nslabs = nslabs; // :394
+    st.pool_start = tlb; // :395
+    st.pool_end = tlb + bytes; // :396
+    st.pool_late_alloc = false; // :397 (late_alloc=false call :536)
+    st.pool_nareas = u64::from(nareas); // :398? (nareas field :393 area
+                                        // math below)
+    st.pool_area_nslabs = nslabs / u64::from(nareas); // :399
+    st.slots_ptr = slots;
+    st.areas_ptr = areas;
+    // SAFETY: slots/areas/bytes are exactly the memblock-allocated spans
+    // returned above (inside e820 RAM, below the 4 GiB identity boot
+    // mapping — the pool search is ARCH_LOW-bounded, the ANYWHERE legs
+    // current_limit-bounded, all <= max_pfn<<12 <= fixture RAM); the
+    // strides match the allocation sizes (nareas*16, nslabs*24); the
+    // memset covers exactly the pool span. C's spin_lock_init produces
+    // locked=0 here (queued spinlock, no debug fields) => the area's 16
+    // defined+lock bytes are all zero, written whole.
+    unsafe {
+        for i in 0..nareas as usize {
+            core::ptr::write_bytes(
+                ((areas as usize) + i * (F20_AREA_STRIDE as usize)) as *mut u8,
+                0,
+                16,
+            );
+        } // :400-404? (spin_lock_init/index/used :400-403)
+        for i in 0..nslabs {
+            // :406-411 the free-list init, exhaustively:
+            // list = min(IO_TLB_SEGSIZE - io_tlb_offset(i), nslabs - i)
+            let s = (slots as usize) + (i as usize) * (F20_SLOT_STRIDE as usize);
+            core::ptr::write_volatile(s as *mut u64, F20_INVALID_PHYS_ADDR);
+            core::ptr::write_volatile((s + 8) as *mut u64, 0);
+            let list = (F20_IO_TLB_SEGSIZE - (i & (F20_IO_TLB_SEGSIZE - 1))).min(nslabs - i);
+            core::ptr::write_volatile((s + 16) as *mut u16, list as u16);
+            core::ptr::write_volatile((s + 18) as *mut u16, 0);
+        }
+        core::ptr::write_bytes(tlb as *mut u8, 0, bytes as usize); // :413? (memset)
+    }
+    st.pool_vaddr = tlb; // :414 mem->vaddr = vaddr (== phys at this stage)
+
+    // add_mem_pool (:424-429): CONFIG_SWIOTLB_DYNAMIC unset =>
+    // mem->nslabs = pool->nslabs.
+    st.mem_nslabs = nslabs;
+
+    // :542-543 `flags & SWIOTLB_VERBOSE` => the early print pair. The
+    // x86 leg passes x86_swiotlb_flags = 0 => NEVER fires here (the
+    // golden's mapped line is Era B's job — 0.084 area-num vs 0.906
+    // mapped witness).
+    if flags & F20_SWIOTLB_VERBOSE != 0 {
+        f20_swiotlb_print_info(st);
+    }
+}
+
+/// True when `[start, end)` lies within ONE entry of the RESERVED list
+/// (the live memblock state after a successful allocation).
+fn f20_reserved_contains(reserved: &memblock::RegionList, start: u64, end: u64) -> bool {
+    reserved.iter().any(|r| r.base <= start && end <= r.end())
+}
+
+/// The F.20a in-payload functional endstate gate (SILENT on success):
+/// verifies the era's actual state transitions by reading the LIVE data
+/// structures (pool fields, slot free-list heads, area headers, pool
+/// memset, memblock reservations — not shadow copies) plus the
+/// independently re-derived token absence / config defaults. Fail-loud
+/// per arm (the arm name says what broke).
+fn f20_endstate_gate(st: &F20State, reserved: &memblock::RegionList, max_pfn: u64, cmdline: &[u8]) {
+    // (a) init_remap's gate legs (swiotlb.c:484-489): mem.force_bounce is
+    // assigned iff the gate passed.
+    let gate_passed =
+        (st.x86_swiotlb_enable || st.swiotlb_force_bounce) && !st.swiotlb_force_disable;
+    if st.mem_force_bounce != (gate_passed && st.swiotlb_force_bounce) {
+        panic_model_f20(b"endstate-force-bounce", u64::from(st.mem_force_bounce));
+    }
+
+    // (b) the pool's structural state (swiotlb.c:394-399 + :428).
+    if st.mem_nslabs != st.pool_nslabs {
+        panic_model_f20(b"endstate-mem-nslabs", st.mem_nslabs); // :428
+    }
+    let nslabs = st.pool_nslabs;
+    if nslabs == 0 {
+        // No pool: every defpool field must be untouched (a tlb
+        // reservation may exist from a failed give-up — C leaves the same
+        // zeroed defpool in that state).
+        if (st.pool_start | st.pool_end | st.pool_vaddr | st.slots_ptr | st.areas_ptr) != 0
+            || st.pool_nareas != 0
+            || st.pool_area_nslabs != 0
+            || st.pool_late_alloc
+        {
+            panic_model_f20(b"endstate-pool-ghost", st.pool_start);
+        }
+    } else {
+        let bytes = nslabs << F20_IO_TLB_SHIFT;
+        if st.pool_end != st.pool_start + bytes {
+            panic_model_f20(b"endstate-pool-span", st.pool_end); // :396
+        }
+        if st.pool_late_alloc {
+            panic_model_f20(b"endstate-late-alloc", st.pool_nslabs); // :397
+        }
+        if st.pool_nareas == 0 || st.pool_area_nslabs * st.pool_nareas != nslabs {
+            panic_model_f20(b"endstate-area-nslabs", st.pool_area_nslabs); // :399
+        }
+        if st.pool_vaddr != st.pool_start {
+            panic_model_f20(b"endstate-identity", st.pool_vaddr);
+        }
+        if st.pool_end > (max_pfn << 12) || st.pool_end > F20_ARCH_LOW_ADDRESS_LIMIT {
+            panic_model_f20(b"endstate-limit", st.pool_end);
+        }
+        if st.pool_start & (F20_PAGE_SIZE - 1) != 0 {
+            panic_model_f20(b"endstate-align", st.pool_start);
+        }
+        // LIVE reads through the identity map.
+        // SAFETY: the strides stay within the slots/areas/pool spans
+        // allocated this era (the size/consistency checks above bound
+        // them); the era's writes ran on the same thread before this
+        // gate.
+        unsafe {
+            let slot = |i: u64| (st.slots_ptr as usize) + (i as usize) * (F20_SLOT_STRIDE as usize);
+            let want0 = F20_IO_TLB_SEGSIZE.min(nslabs) as u16;
+            let s0 = slot(0);
+            if core::ptr::read_volatile(s0 as *const u64) != F20_INVALID_PHYS_ADDR {
+                panic_model_f20(b"endstate-slot0-orig", st.pool_start); // :408
+            }
+            if core::ptr::read_volatile((s0 + 8) as *const u64) != 0 {
+                panic_model_f20(b"endstate-slot0-size", st.pool_start); // :409
+            }
+            if core::ptr::read_volatile((s0 + 16) as *const u16) != want0 {
+                panic_model_f20(b"endstate-slot0-list", st.pool_start); // :407
+            }
+            if core::ptr::read_volatile((s0 + 18) as *const u16) != 0 {
+                panic_model_f20(b"endstate-slot0-pad", st.pool_start); // :410
+            }
+            if nslabs > F20_IO_TLB_SEGSIZE {
+                // slot[127].list = min(128 - 127, nslabs - 127) = 1.
+                if core::ptr::read_volatile((slot(127) + 16) as *const u16) != 1 {
+                    panic_model_f20(b"endstate-slot127-list", st.pool_start);
+                }
+            }
+            // The last slot: min(128 - offset, 1) = 1 for ANY nslabs.
+            if core::ptr::read_volatile((slot(nslabs - 1) + 16) as *const u16) != 1 {
+                panic_model_f20(b"endstate-slotlast-list", st.pool_start);
+            }
+            let areas = st.areas_ptr as usize;
+            if core::ptr::read_volatile(areas as *const u64) != 0 {
+                panic_model_f20(b"endstate-area0-used", st.areas_ptr); // :402
+            }
+            if core::ptr::read_volatile((areas + 8) as *const u32) != 0 {
+                panic_model_f20(b"endstate-area0-index", st.areas_ptr); // :401
+            }
+            if core::ptr::read_volatile((areas + 12) as *const u32) != 0 {
+                panic_model_f20(b"endstate-area0-lock", st.areas_ptr); // :400
+            }
+            if core::ptr::read_volatile(st.pool_vaddr as usize as *const u8) != 0 {
+                panic_model_f20(b"endstate-pool-zero", st.pool_vaddr); // :413
+            }
+            if core::ptr::read_volatile(
+                ((st.pool_start as usize) + bytes as usize - 1) as *const u8,
+            ) != 0
+            {
+                panic_model_f20(b"endstate-pool-zero-end", st.pool_start);
+            }
+        }
+        // The memblock reservations are LIVE on the reserved list.
+        if !f20_reserved_contains(reserved, st.pool_start, st.pool_start + page_align(bytes)) {
+            panic_model_f20(b"endstate-rsv-pool", st.pool_start);
+        }
+        if !f20_reserved_contains(
+            reserved,
+            st.slots_ptr,
+            st.slots_ptr + page_align(F20_SLOT_STRIDE * nslabs),
+        ) {
+            panic_model_f20(b"endstate-rsv-slots", st.slots_ptr);
+        }
+        if !f20_reserved_contains(
+            reserved,
+            st.areas_ptr,
+            st.areas_ptr + F20_AREA_STRIDE * st.pool_nareas,
+        ) {
+            panic_model_f20(b"endstate-rsv-areas", st.areas_ptr);
+        }
+        if st.slots_ptr & (F20_PAGE_SIZE - 1) != 0 {
+            panic_model_f20(b"endstate-slots-align", st.slots_ptr);
+        }
+        if st.areas_ptr & 63 != 0 {
+            panic_model_f20(b"endstate-areas-align", st.areas_ptr);
+        }
+        // The fixture-area invariant: limit_nareas(default_nareas,
+        // nslabs) was stored (no silent reduction).
+        if st.pool_nareas != u64::from(f20_limit_nareas(st.default_nareas as u32, nslabs)) {
+            panic_model_f20(b"endstate-nareas", st.pool_nareas);
+        }
+    }
+
+    // (c) token-absence defaults, independently re-walked from the REAL
+    // command line (not the walker's output): C's initializers when the
+    // early_params never fired.
+    if f20_cmdline_param(cmdline, b"iommu").is_none() {
+        if st.iommu_merge != 0
+            || st.no_iommu != 0
+            || st.force_iommu != 0
+            || st.panic_on_overflow != 0
+            || st.disable_dac_quirk
+        {
+            panic_model_f20(b"endstate-iommu-defaults", st.iommu_merge);
+        }
+        // pci_swiotlb_detect (:47-48) is the ONLY remaining enable writer
+        // (cc legs const-false, soft leg token-absent).
+        if st.x86_swiotlb_enable != (max_pfn > MB9_MAX_DMA32_PFN) {
+            panic_model_f20(b"endstate-enable", max_pfn);
+        }
+    }
+    if f20_cmdline_param(cmdline, b"swiotlb").is_none() {
+        if st.default_nslabs != F20_DEFAULT_NSLOTS {
+            panic_model_f20(b"endstate-default-nslabs", st.default_nslabs);
+        }
+        if st.swiotlb_force_bounce || st.swiotlb_force_disable {
+            panic_model_f20(b"endstate-force-flags", 0);
+        }
+    }
+}
+
+/// Era A — the `arch_mm_preinit` -> `pci_iommu_alloc` orchestration
+/// (pci-dma.c:96-107). The early_param parses run at this era's head
+/// (C's parse_early_param is much earlier in start_kernel; these
+/// globals' first consumers are all inside this window — recorded; the
+/// iommu-then-swiotlb fixed order only matters when BOTH tokens carry
+/// printing legs — the fixture carries neither).
+fn f20a_arch_mm_preinit(
+    zp: usize,
+    memory: &memblock::RegionList,
+    reserved: &mut memblock::RegionList,
+    max_pfn: u64,
+) {
+    // SAFETY: this era is F20_STATE's sole writer until era B's
+    // read-only pass (single boot thread, runs-before via call order).
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(F20_STATE) };
+    let mut cbuf = [0u8; COMMAND_LINE_SIZE];
+    let clen = cmdline_copy(zp, &mut cbuf);
+    let cmdline = &cbuf[..clen];
+    if let Some((val, bare)) = f20_cmdline_param(cmdline, b"iommu") {
+        f20_iommu_setup(st, val, bare);
+    }
+    if let Some((val, bare)) = f20_cmdline_param(cmdline, b"swiotlb") {
+        f20_setup_io_tlb_npages(st, val, bare);
+    }
+
+    // pci_iommu_alloc :98-101: the xen_pv_domain leg (the whole
+    // pci_xen_swiotlb_init/SWIOTLB_XEN era) — the F.19 audit era pinned
+    // x86_hyper NATIVE for this fixture; any other type fails loud.
+    let hyper = unsafe { *core::ptr::addr_of!(F16D2_X86_HYPER) };
+    if hyper != F16D2_HYPER_NATIVE {
+        panic_model_f20(b"xen-pv-swiotlb-era", u64::from(hyper));
+    }
+
+    // :102 pci_swiotlb_detect (pci-dma.c:44-64): max_possible_pfn ==
+    // max_pfn (setup.c:1053) — the era-threaded variable.
+    // cc_platform_has(CC_ATTR_HOST_MEM_ENCRYPT)/GUEST (:54-63):
+    // const-false for the fixture (the cc-era honest absence; golden cc-
+    // line census zero, docs/design/f20-swiotlb-notes.md).
+    if st.no_iommu == 0 && max_pfn > MB9_MAX_DMA32_PFN {
+        st.x86_swiotlb_enable = true;
+    }
+
+    // :103 gart_iommu_hole_init: CONFIG_GART_IOMMU unset (ref
+    // .config:409) => asm/gart.h:54 inline no-op; gart_iommu_aperture
+    // stays false (read below).
+    // :104 amd_iommu_detect (amd/init.c:3749-3772):
+    // :3752 `no_iommu || (iommu_detected && !gart_iommu_aperture)` —
+    // iommu_detected is 0 here (pci-dma.c:38; nothing sets it before
+    // this era in the compiled config), so only the no_iommu leg can
+    // skip. :3755 amd_iommu_sme_check (:3723-3741): its first test
+    // `!cc_platform_has(HOST_MEM_ENCRYPT)` is TRUE for the fixture =>
+    // continue. :3759 iommu_go_to_state(IOMMU_IVRS_DETECTED): NO IVRS
+    // descriptor exists in the F.15a live table list (q35 firmware) =>
+    // ret != 0 => disable_snp (:3768-3771, the cc SNP clear is a const-
+    // false leg). An IVRS descriptor = C's detection-success legs
+    // (amd_iommu_detected/iommu_detected=1/x86_init.iommu hook swap) —
+    // the whole AMD-Vi era out of model => fail loud.
+    if st.no_iommu == 0 {
+        if let Some(sig) = f20_acpi_sig_present(b"IVRS") {
+            panic_model_f20(b"amd-ivrs-detect-era", u64::from(sig));
+        }
+    }
+    // :105 detect_intel_iommu (dmar.c:980-...): the no_iommu leg sets
+    // dmar_policy = DMAR_USER_OFF (:991-992) — intel-init-era state with
+    // no boot-observable effect here (recorded honest absence, not
+    // modeled). dmar_table_detect (:994): NO DMAR descriptor in the live
+    // list => ret != 0 => the silent goto out. A DMAR descriptor = the
+    // detection-success legs => fail loud.
+    if let Some(sig) = f20_acpi_sig_present(b"DMAR") {
+        panic_model_f20(b"intel-dmar-detect-era", u64::from(sig));
+    }
+
+    // :106 swiotlb_init(x86_swiotlb_enable, x86_swiotlb_flags) —
+    // x86_swiotlb_flags' only writer is the xen leg (absent) => 0.
+    f20_swiotlb_init_remap(
+        st,
+        memory,
+        reserved,
+        st.x86_swiotlb_enable,
+        st.x86_swiotlb_flags,
+        max_pfn << 12,
+    );
+
+    f20_endstate_gate(st, &*reserved, max_pfn, cmdline);
+}
+
+/// `swiotlb_print_info` (swiotlb.c:311-321): the defpool-nslabs guard —
+/// "No low mem" pr_warn when no pool — else the mapped pair (pr_fmt
+/// "software IO TLB: "; %pa = 0x + minimum-16-hex — the hash018llx
+/// idiom, M-B.9; (%luMB) = bytes >> 20; the pair prints mem->end ==
+/// start + bytes, NOT end-1).
+fn f20_swiotlb_print_info(st: &F20State) {
+    if st.pool_nslabs == 0 {
+        record_warn(|co| co.bytes(b"software IO TLB: No low mem")); // :315-318
+        return;
+    }
+    record(|co| {
+        co.bytes(b"software IO TLB: mapped [mem ");
+        co.hash018llx(st.pool_start);
+        co.bytes(b"-");
+        co.hash018llx(st.pool_end);
+        co.bytes(b"] (");
+        co.dec_width((st.pool_nslabs << F20_IO_TLB_SHIFT) >> 20, 0);
+        co.bytes(b"MB)");
+    }); // :319-320
+}
+
+/// Era B — `pci_iommu_init` (pci-dma.c:170-187, rootfs_initcall: the
+/// lds level sits between fs(5) and devices(6) — after mb44f's PCI: CLS
+/// and before mb45f's "Unpacking initramfs...", both same-level by link
+/// order; golden L290-L291 witness). `x86_init.iommu.iommu_init` is the
+/// x86_init.iommu_init_noop default: the amd/intel hook swaps live
+/// inside detection-success arms that Era A fail-louds => the hook is
+/// noop BY CONSTRUCTION for every boot reaching here (documented).
+/// Then the enable branch's print pair from LIVE pool state (pci-dma.c
+/// has no pr_fmt — the "PCI-DMA: " prefix is literal text), or
+/// swiotlb_exit's silent legs (swiotlb.c:655-666: force_bounce =>
+/// return; !defpool.nslabs => return — the <=4GiB fixture path). The
+/// real teardown ("tearing down default memory pool" + frees + the
+/// late_alloc/cc legs) belongs to the IOMMU-detected era => fail loud.
+fn f20b_pci_iommu_init() {
+    // SAFETY: era A's writer completed before this era's call site
+    // (mm_core_init < rootfs initcalls); read-only pass.
+    let st = unsafe { &*core::ptr::addr_of!(F20_STATE) };
+    if st.x86_swiotlb_enable {
+        record(|co| {
+            co.bytes(b"PCI-DMA: Using software bounce buffering for IO (SWIOTLB)");
+        }); // :177
+        f20_swiotlb_print_info(st); // :178
+    } else if st.swiotlb_force_bounce {
+        // swiotlb_exit :662-663 — silent.
+    } else if st.pool_nslabs == 0 {
+        // :664-665 — the silent path the <=4GiB memory models take (the
+        // gate returned without a pool; defconfig-golden witness).
+    } else {
+        panic_model_f20(b"swiotlb-exit-era", st.pool_nslabs);
+    }
+}
+
 /// M-B.32: the mitigations + FPU window (golden L126-L130; design
 /// docs/design/boot-mid-window-slice.md §13). Mirrors the
 /// cpu_select_mitigations print choreography (bugs.c:3281-3370:
@@ -27406,6 +28317,17 @@ fn mb5c_memory_accounting(zp: usize) {
         // the C sparse_init-runs-later order).
         mb14_vfs_caches_early(memory, reserved, hash_nr_all_pages, hash_nr_kernel_pages);
 
+        // --- F.20a: the arch_mm_preinit -> pci_iommu_alloc era. The
+        // 7.3.9 weak hook sits at mm/mm_init.c:2643 INSIDE mm_core_init:
+        // after vfs_caches_init_early (start_kernel:1059 — the mb14 call
+        // above) and before build_all_zonelists (mm_init.c:2645 — the
+        // mb10 call below). Golden m4096 L103 `software IO TLB: area num
+        // 4.` at 0.0844399 sits exactly between 0.0805 (Inode-cache) and
+        // 0.1225 (Fallback order). The <=4GiB memory models take the
+        // pci_swiotlb_detect gate's silent path (max_possible_pfn <=
+        // MAX_DMA32_PFN) — defconfig-golden census: zero swiotlb lines.
+        f20a_arch_mm_preinit(zp, memory, reserved, max_pfn);
+
         // --- M-B.10: the zonelist window (design §3.9 D12/D13): after the
         // zone cluster, before Memory: (golden order ×4 — mm_core_init
         // main.c:1062 → build_all_zonelists :2648 + report_meminit :2658).
@@ -27765,6 +28687,14 @@ fn mb5c_memory_accounting(zp: usize) {
         // list as mb37f) and the pci_apply_final_quirks CLS line;
         // design boot-mid-window-slice.md §25).
         mb44f_rpc_pci_run(zp);
+
+        // --- F.20b: pci_iommu_init (pci-dma.c:187 rootfs_initcall — the
+        // vmlinux.lds.h:951-962 rootfs level sits BETWEEN fs(5) and
+        // devices(6): same level as mb44f (above) and mb45f (below),
+        // ordered between them by link order. Golden m4096 L290-L291
+        // (0.906574/0.906591) sit exactly between `PCI: CLS` (0.905928)
+        // and `Unpacking initramfs...` (0.910126).
+        f20b_pci_iommu_init();
 
         // --- M-B.45-F / F.1: the initramfs/keyring/workingset run
         // (golden L285-L288 — the rootfs-level populate_rootfs
