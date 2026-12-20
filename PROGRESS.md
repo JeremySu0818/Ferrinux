@@ -67,6 +67,25 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.25b LANDED (matrix f25b **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/f25b-cluster/`; design
+  `docs/design/f25b-cluster.md`): the device-mapper + hid +
+  i801_smbus + usbhid + i2c cluster is FUNCTIONAL (golden
+  L350-L355, all six lines byte-identical in order). New
+  crates `rust/drivers/md` (dm_register_ioctl misc 253 +
+  version line) + `rust/drivers/hid` (hidraw + usbhid
+  prints) + `rust/drivers/i2c` (i801_probe with SMBHSTCFG
+  host enable + FEATURE_IRQ determination, SMBus byte-read
+  transaction, spd_mem_type_line); payload `f25b_cluster`
+  (dm → hidraw → i801 → usbhid → the DMI memdev walk for
+  the SPD type line — the type comes from DMI, not an
+  SMBus read). Verification: fmt clean, clippy exactly 8
+  (payload) + clean new crates, workspace tests, 6 spot
+  boots zero-sentinel, 8 window-checker runs rc=0 (no
+  harness change), compare_boot DIFF-PASS ×2, identity
+  diffs vs the matrix-f25a baselines permitted-only, image
+  6e62c9a1…. Next: **later frontier** (inventory 08 NEXT —
+  initmem Freeing trio, tail-initcall cluster, `Run /init`).
 - F.25a LANDED (matrix f25a **pass=20 fail=0** (of 20); evidence
   `docs/evidence/f25a-banners/`; design
   `docs/design/f25a-banners.md`): the driver-banner cluster

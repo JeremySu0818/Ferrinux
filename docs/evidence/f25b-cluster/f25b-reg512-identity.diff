@@ -1,0 +1,27 @@
+8c8
+< Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Mon Dec 21 00:59:43 CST 2026
+---
+> Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Mon Dec 21 01:16:56 CST 2026
+31c31
+< tsc: Detected 3686.228 MHz processor
+---
+> tsc: Detected 3686.210 MHz processor
+120,121c120,121
+< clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a45084fe24, max_idle_ns: 881591047369 ns
+< Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.45 BogoMIPS (lpj=3686228)
+---
+> clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a44e4782c6, max_idle_ns: 881590427781 ns
+> Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.42 BogoMIPS (lpj=3686210)
+146,147c146,147
+< smpboot: Total of 4 processors activated (29488.62 BogoMIPS)
+< Memory: 510148K/523764K available (908K kernel code, 772K rwdata, 98K rodata, 0K init, 1933K bss, 13532K reserved, 0K cma-reserved)
+---
+> smpboot: Total of 4 processors activated (29489.36 BogoMIPS)
+> Memory: 510144K/523764K available (914K kernel code, 772K rwdata, 99K rodata, 0K init, 1935K bss, 13536K reserved, 0K cma-reserved)
+336a337,342
+> device-mapper: ioctl: 4.50.0-ioctl (2025-04-28) initialised: dm-devel@lists.linux.dev
+> raw HID events driver (C) Jiri Kosina
+> i801_smbus 0000:00:1f.3: SMBus using PCI interrupt
+> usbcore: registered new interface driver usbhid
+> usbhid: USB HID core driver
+> i2c i2c-0: Memory type 0x07 not supported yet, not instantiating SPD

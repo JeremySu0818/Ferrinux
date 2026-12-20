@@ -1791,13 +1791,28 @@ initialization; sequencing does not follow golden line order.
     boots zero-sentinel, 8 window-checker runs rc=0 (no
     harness change), compare_boot DIFF-PASS ×2, identity
     diffs vs the matrix-f24b2 baselines permitted-only.
-  - **NEXT (OPEN, F.25b)**: the device-mapper + hid +
-    i801_smbus + usbhid + i2c cluster (golden L350-L355).
-    Later frontier: the initmem Freeing trio (L396-L399),
-    the tail-initcall cluster (IPI shorthand/taskstats/Magic
-    number/netconsole/cfg80211 …), `Run /init`. Design-time
-    decides the decomposition; all listed lines are IN
-    SCOPE, not a menu.
+  - **F.25b LANDED 2026-12-21** (matrix f25b **pass=20 fail=0** (of 20);
+    image 6e62c9a1…; evidence `docs/evidence/f25b-cluster/`;
+    design `docs/design/f25b-cluster.md`): the L350-L355
+    cluster is FUNCTIONAL. New crates: `rust/drivers/md`
+    (dm_register_ioctl misc 253 + version line) +
+    `rust/drivers/hid` (hidraw + usbhid prints) +
+    `rust/drivers/i2c` (i801_probe with SMBHSTCFG host
+    enable + FEATURE_IRQ determination, SMBus byte-read
+    transaction, spd_mem_type_line); payload `f25b_cluster`
+    (dm → hidraw → i801 → usbhid → the DMI memdev walk for
+    the SPD type line — the type comes from DMI, not an
+    SMBus read, as the pinned i2c_register_spd shows).
+    Verification: fmt clean, clippy exactly 8 (payload) +
+    clean new crates, workspace tests, 6 spot boots
+    zero-sentinel, 8 window-checker runs rc=0 (no harness
+    change), compare_boot DIFF-PASS ×2, identity diffs vs
+    the matrix-f25a baselines permitted-only.
+  - **NEXT (OPEN)**: later frontier (boot order): the initmem
+    Freeing trio (L396-L399), the tail-initcall cluster (IPI
+    shorthand/taskstats/Magic number/netconsole/cfg80211 …),
+    `Run /init`. Design-time decides the decomposition; all
+    listed lines are IN SCOPE, not a menu.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.
