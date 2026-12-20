@@ -619,22 +619,10 @@ impl apic::ApicAccess for F7aLapic {
 /// The boot-CPU LAPIC enable: the MADT base decode, the REAL
 /// `setup_local_APIC()` (apic crate) and the readback state gates.
 fn f7a_setup_local_apic() {
-    // The MADT LAPIC address (mp_find_lapic_addr leg; the golden QEMU
-    // MADT carries 0xfee00000). Out-of-model detection: no MADT (the
-    // smpbringup era already panics later — this path must not fake
-    // success), a zero/unaligned page, or a base outside the boot PD
-    // 4 GiB identity window.
-    let madt = {
-        let root = acpi_root();
-        acpi_find_table(&root, b"APIC")
-    };
-    if madt == 0 {
-        panic_model_irq_substrate(b"madt", 0);
-    }
-    let base = unsafe { rd32(madt + 36) } as usize;
-    if base == 0 || base & 0xfff != 0 || base + 0x1000 > 0x1_0000_0000 {
-        panic_model_irq_substrate(b"lapic-base", base as u64);
-    }
+    // The MADT LAPIC address via the shared `apic_bsp_addr` decode
+    // (golden QEMU MADT carries 0xfee00000; out-of-model detection in
+    // the helper — see its comment for the C early-decode order).
+    let base = apic_bsp_addr();
     let mut lapic = F7aLapic { base };
 
     let st = apic::setup_local_apic(&mut lapic, &apic::LocalApicInit::bsp_default());
@@ -694,6 +682,33 @@ fn f7a_setup_local_apic() {
     if base as u64 != 0xFEE0_0000 {
         panic_model_f16(b"native-base", base as u64);
     }
+}
+
+/// C's `apic_bsp_addr` (apic.c): the boot-CPU LAPIC MMIO base. C
+/// decodes it EARLY — `early_setup_apic_mappings()` inside
+/// `native_machine_early_init_lapic()` (setup_arch), long BEFORE
+/// `topology_init_possible_cpus` (setup.c:1247) ever reads
+/// `read_apic_id()` — and the later `apic_bsp_setup` era reuses the
+/// same value. Both payload eras therefore route through THIS single
+/// decode (the MADT local APIC address, the `mp_find_lapic_addr`
+/// leg at MADT header+36) with identical out-of-model detection: no
+/// MADT (the smpbringup era panics later too — never fake success),
+/// a zero/unaligned page, or a base outside the boot PD 4 GiB
+/// identity window. F.7a decodes here and still latches
+/// [`F7A_LAPIC_BASE`] for the live-dispatch consumers.
+fn apic_bsp_addr() -> usize {
+    let madt = {
+        let root = acpi_root();
+        acpi_find_table(&root, b"APIC")
+    };
+    if madt == 0 {
+        panic_model_irq_substrate(b"madt", 0);
+    }
+    let base = unsafe { rd32(madt + 36) } as usize;
+    if base == 0 || base & 0xfff != 0 || base + 0x1000 > 0x1_0000_0000 {
+        panic_model_irq_substrate(b"lapic-base", base as u64);
+    }
+    base
 }
 
 /// The MADT LAPIC base latched by [`f7a_setup_local_apic`].
@@ -3551,6 +3566,19 @@ impl ConsoleOut {
     /// finding; the corpus never hits the zero edge).
     fn hashlx(&mut self, v: u64) {
         self.bytes(b"0x");
+        let mut nd = 1usize;
+        let mut x = v >> 4;
+        while x != 0 {
+            nd += 1;
+            x >>= 4;
+        }
+        self.hex(v, nd);
+    }
+
+    /// `%x` mirror (minimal-width lowercase hex, no prefix — the F.16d-3
+    /// topology pr_warn/pr_err_once arms; kernel number() base-16
+    /// non-special form, lib/vsprintf.c).
+    fn hexmin(&mut self, v: u64) {
         let mut nd = 1usize;
         let mut x = v >> 4;
         while x != 0 {
@@ -10363,6 +10391,878 @@ fn f16d2_oem_banner() {
     // exactly one emission must have happened.
     if n + 1 != 1 {
         panic_model_f16(b"f16d2-banner", u64::from(n) + 1);
+    }
+}
+
+// ===========================================================================
+// F.16d-3 — CPU topology: `topology_init_possible_cpus()` (setup.c:1247;
+// arch/x86/kernel/cpu/topology.c:452-558 + the registration/state core
+// :50-317; the domain-shift producers topology_common.c:122-186 +
+// topology_amd.c parse chain; boot.c:257-292 LAPIC registration).
+// Design docs/design/f16d3-cpu-topo.md; host model
+// docs/evidence/f16d3-cpu-topo/derive-cpu-topo.py ALL MATCH pre-code
+// (both 0x80000008-ECX legs, both goldens, 9/9 lines byte-exact).
+//   Shift producers (early_identify_cpu → cpu_init_topology — C-ran
+// silently at head_64 stage; the payload computes at first consumption):
+// fake_topology preset (all shifts 0, ncpus 1; returns early iff
+// cpuid_level < 1 — the C-true shift-0 topology then prints, never the
+// fixture); AMD/HYGON dispatch (cpu_parse_topology_amd:209-218 →
+// parse_topology_amd:178-207) over the LIVE vendor (CPUID.0 EBX:EDX:ECX):
+// HTR (0x80000026:EBX bit 31) → sentinel; XTOPOLOGY legs leaf 0x1F /
+// 0x80000026 / 0xB — any whose subleaf 0 C's topo_subleaf would ACCEPT
+// (topology_ext.c:46-81: num_processors != 0 && type != 0) → sentinel
+// f16d3-xtopo (the leaf parser lands from evidence if a fixture ever
+// takes it — recorded obligation, never silently skipped); parse_8000_0008
+// (topology_amd.c:14-46): ext_max >= 0x80000008 (ext_max masked by the
+// f16a-era 0xffff_0000 == 0x8000_0000 presence guard) ⇒ sft = ECX[15:12]
+// else get_count_order(ECX[7:0]+1); SMT (0,1) update + set_dom(CORE,
+// sft, nthreads+1) PROPAGATES sft through MODULE/TILE/DIE/DIEGRP/PKG
+// (topology_common.c:25-33); extended level < 0x80000008 keeps the C-true
+// zero preset (the golden values themselves prove the leaf is present on
+// the fixture). TOPOEXT (0x80000001:ECX bit 22 → parse_8000_001e) and
+// NODEID_MSR (bit 19 → parse_fam10h_node_id) set ⇒ sentinels (unmodeled
+// store_node/SMT arms; the golden values are CONSISTENT with, not proof
+// of, their absence — hence loud).
+//   Registration: apic_read_boot_cpu_id (apic.c:1675-1691) equivalent —
+// x2APIC-enable bit (APICBASE MSR 0x1B bit 10) ⇒ sentinel; REAL MSR read
+// bit 8 = is_bsp; REAL MMIO read (f7a base + APIC_ID 0x20) >> 24 (the
+// F.7a/F.7c live-MMIO precedent; boot PD covers 4 GiB); then
+// topology_register_boot_apic (topology.c:310-317, cpu #0 branch). Then
+// the acpi_parse_madt_lapic_entries walk (id==0xff skip; usable = the
+// boot.c:164-178 family over LIVE FADT rev/6.3 + the F.16d-2 hyper-type;
+// ENABLED → present) through topology_register_apic (:253-277: MAX_-
+// LOCAL_APIC=256 pr_err_once arm, check_for_real_bsp :126-201 ALL arms
+// (real_bsp tracking, is_bsp/has_apic_base legs, the crash-kernel
+// REJECT + the two set_nr_cpu_ids(1)/FW_BUG arms), CPU-limit
+// pr_warn_once) → topo_register_apic (:217-246: CRITICAL INIT STATE
+// topology.c:50-69 cpuid_to_apicid all BAD and nr_assigned_cpus INIT 1
+// — CPU#0 reserved for the boot CPU, which the boot branch consumes
+// without incrementing; the 7-domain topo_apicid set_bits).
+//   Body (:452-558) literal incl. set_nr_cpu_ids(allowed), the %3u
+// label widths, num_phys_nodes()=1 (fixture single node — LIVE SRAT
+// proximity-domain count > 1 ⇒ sentinel), topology_unit_count and the
+// cpu_possible/present/primary-thread mask loops. nr_cpu_ids = CONFIG_-
+// NR_CPUS = 64 (ref .config:414); restrict_to_up false (APIC live, F.7a);
+// nr_cpus=/nosmp/noapic cmdlines ⇒ sentinel (smp_parse legs unmodeled).
+// ===========================================================================
+
+/// The pinned domain enum (asm/topology.h:106-115) — SEVEN levels.
+const F16D3_SMT: usize = 0;
+const F16D3_CORE: usize = 1;
+const F16D3_DIE: usize = 4;
+const F16D3_PKG: usize = 6;
+const F16D3_MAXD: usize = 7;
+/// apicdef.h:155 — the 64-bit branch the reference build compiles
+/// (CONFIG_X86_64). The payload MODELS 256 APIC bits (the fixture
+/// scale); ids beyond that are a loud `f16d3-apiccap`, never silent
+/// truncation.
+const F16D3_MAX_LOCAL_APIC: u32 = 32768;
+const F16D3_APIC_CAP: u32 = 256;
+/// Reference build CONFIG_NR_CPUS=64 (.config:414); nr_cpu_ids at
+/// setup.c:1247 absent cmdline clamps.
+const F16D3_NR_CPUS: usize = 64;
+const F16D3_BAD_APICID: u32 = 0xFFFF_FFFF;
+/// asm/apic.h:58 CPU_ACPIID_INVALID (topology_register_boot_apic).
+const F16D3_CPU_ACPIID_INVALID: u32 = u32::MAX;
+
+/// The unit's retained state (topology.c:50-69 topo_info + apic_maps +
+/// cpuid_to_apicid, topology_common.c x86_topo_system, the __max_/__num_
+/// family, topology.c:70-82 the primary-thread mask). Downstream eras
+/// (smp_init, percpu sizing, cpu_to_node, sched domains, proc) consume
+/// from here — obligations tracked in docs/inventory/08.
+#[allow(dead_code)]
+struct F16d3State {
+    dom_shifts: [u32; F16D3_MAXD],
+    dom_ncpus: [u32; F16D3_MAXD],
+    apic_maps: [[u64; 4]; F16D3_MAXD],
+    phys_cpu_present_map: [u64; 4],
+    cpuid_to_apicid: [u32; F16D3_NR_CPUS],
+    cpu_to_apicid: [u32; F16D3_NR_CPUS],
+    cpu_to_acpiid: [u32; F16D3_NR_CPUS],
+    boot_cpu_apic_id: u32,
+    real_bsp_apic_id: u32,
+    /// topology.c:66 — INITIALIZED to 1 (CPU #0 reserved for the
+    /// boot CPU; the boot branch of topo_register_apic consumes it
+    /// WITHOUT incrementing).
+    nr_assigned_cpus: usize,
+    nr_disabled_cpus: usize,
+    nr_rejected_cpus: usize,
+    nr_cpu_ids: usize,
+    total_cpus: usize,
+    max_logical_packages: u32,
+    num_nodes_per_package: u32,
+    max_dies_per_package: u32,
+    max_threads_per_core: u32,
+    num_cores_per_package: u32,
+    num_threads_per_package: u32,
+    cpu_possible: u64,
+    cpu_present: u64,
+    primary_thread_mask: u64,
+    err_once_apicid: bool,
+    warn_once_cpulimit: bool,
+    /// set_cpu_cap(X86_FEATURE_XTOPOLOGY) (topology_ext.c:130) — the
+    /// cpu_parse_topology shift-comparison FW_BUG era consumes it.
+    xtopology: bool,
+    /// parse_topology CPUID.1:EBX preset / leaf-0x0b subleaf-0 x2apic
+    /// id (the mismatch pr_warn_once leg's baseline).
+    initial_apicid: u32,
+    err_once_xtopotype: bool,
+    warn_once_xapicid: bool,
+}
+
+impl F16d3State {
+    const fn new() -> Self {
+        F16d3State {
+            dom_shifts: [0; F16D3_MAXD],
+            dom_ncpus: [0; F16D3_MAXD],
+            apic_maps: [[0; 4]; F16D3_MAXD],
+            phys_cpu_present_map: [0; 4],
+            cpuid_to_apicid: [F16D3_BAD_APICID; F16D3_NR_CPUS],
+            cpu_to_apicid: [F16D3_BAD_APICID; F16D3_NR_CPUS],
+            cpu_to_acpiid: [F16D3_CPU_ACPIID_INVALID; F16D3_NR_CPUS],
+            boot_cpu_apic_id: F16D3_BAD_APICID,
+            real_bsp_apic_id: F16D3_BAD_APICID,
+            nr_assigned_cpus: 1,
+            nr_disabled_cpus: 0,
+            nr_rejected_cpus: 0,
+            nr_cpu_ids: F16D3_NR_CPUS,
+            total_cpus: 0,
+            max_logical_packages: 0,
+            num_nodes_per_package: 0,
+            max_dies_per_package: 0,
+            max_threads_per_core: 0,
+            num_cores_per_package: 0,
+            num_threads_per_package: 0,
+            cpu_possible: 0,
+            cpu_present: 0,
+            primary_thread_mask: 0,
+            err_once_apicid: false,
+            warn_once_cpulimit: false,
+            xtopology: false,
+            initial_apicid: F16D3_BAD_APICID,
+            err_once_xtopotype: false,
+            warn_once_xapicid: false,
+        }
+    }
+}
+
+static mut F16D3_STATE: F16d3State = F16d3State::new();
+
+/// include/linux/bitops.h:216 get_count_order (order(0) = -1 is never
+/// reachable from this era's call sites: nthreads+1 >= 1 and the
+/// pkg/die weights are >= 1 by the registration legs).
+fn f16d3_get_count_order(x: u32) -> u32 {
+    if x == 0 {
+        panic_model_f16(b"f16d3-order0", 0);
+    }
+    32 - (x - 1).leading_zeros()
+}
+
+/// topology_common.c:25-33 topology_set_dom (propagates upward).
+fn f16d3_set_dom(st: &mut F16d3State, dom: usize, shift: u32, ncpus: u32) {
+    if shift > 31 {
+        panic_model_f16(b"f16d3-shiftwide", u64::from(shift));
+    }
+    st.dom_shifts[dom] = shift;
+    st.dom_ncpus[dom] = ncpus;
+    for d in dom + 1..F16D3_MAXD {
+        st.dom_shifts[d] = st.dom_shifts[d - 1];
+        st.dom_ncpus[d] = st.dom_ncpus[d - 1];
+    }
+}
+
+/// topology.c:88-94 topo_apicid (mask out the bits BELOW domain dom).
+fn f16d3_topo_apicid(st: &F16d3State, apic: u32, dom: usize) -> u32 {
+    if dom == F16D3_SMT {
+        return apic;
+    }
+    let sft = st.dom_shifts[dom - 1];
+    if sft > 31 {
+        panic_model_f16(b"f16d3-shiftwide", u64::from(sft));
+    }
+    apic & (u32::MAX << sft)
+}
+
+fn f16d3_set_bit(map: &mut [u64; 4], bit: u32) {
+    map[(bit >> 6) as usize] |= 1u64 << (bit & 63);
+}
+
+fn f16d3_test_bit(map: &[u64; 4], bit: u32) -> bool {
+    map[(bit >> 6) as usize] & (1u64 << (bit & 63)) != 0
+}
+
+fn f16d3_weight(map: &[u64; 4]) -> usize {
+    map.iter().map(|w| w.count_ones() as usize).sum()
+}
+
+/// bitmap_weight_from(map, start, end) (topology.c:205-212 end form)
+/// over the modeled window.
+fn f16d3_weight_from(map: &[u64; 4], start: u32, end: u32) -> usize {
+    let mut n = 0usize;
+    let mut b = start;
+    while b < end && b < F16D3_APIC_CAP {
+        if f16d3_test_bit(map, b) {
+            n += 1;
+        }
+        b += 1;
+    }
+    n
+}
+
+/// find_first_bit(map, MAX_LOCAL_APIC) over the modeled 256-bit
+/// window (registration beyond it is `f16d3-apiccap`); u32::MAX = none
+/// (>= MAX_LOCAL_APIC, so every C `>= MAX_LOCAL_APIC` test behaves).
+fn f16d3_find_first(map: &[u64; 4]) -> u32 {
+    let mut b = 0u32;
+    while b < F16D3_APIC_CAP {
+        if f16d3_test_bit(map, b) {
+            return b;
+        }
+        b += 1;
+    }
+    u32::MAX
+}
+
+/// find_next_andnot_bit(smt_map, present_map, MAX_LOCAL_APIC, start)
+/// over the modeled window; u32::MAX = none.
+fn f16d3_find_next_andnot(smt: &[u64; 4], not: &[u64; 4], start: u32) -> u32 {
+    let mut b = start;
+    while b < F16D3_APIC_CAP {
+        if f16d3_test_bit(smt, b) && !f16d3_test_bit(not, b) {
+            return b;
+        }
+        b += 1;
+    }
+    u32::MAX
+}
+
+fn f16d3_domain_weight(st: &F16d3State, dom: usize) -> usize {
+    f16d3_weight(&st.apic_maps[dom])
+}
+
+/// topology.c:205-212 + :338-352 topology_unit_count (public form).
+fn f16d3_unit_count(st: &F16d3State, apic: u32, which: usize, upto: usize) -> u32 {
+    let lvlid = f16d3_topo_apicid(st, apic, upto);
+    if lvlid >= F16D3_MAX_LOCAL_APIC || !f16d3_test_bit(&st.apic_maps[upto], lvlid) {
+        return 0;
+    }
+    if which > upto {
+        return 0;
+    }
+    if which == upto {
+        return 1;
+    }
+    let end = lvlid + (1u32 << st.dom_shifts[upto].min(31));
+    f16d3_weight_from(&st.apic_maps[which], lvlid, end) as u32
+}
+
+/// topology.c:217-246 topo_register_apic.
+fn f16d3_topo_register_apic(st: &mut F16d3State, apic_id: u32, acpi_id: u32, present: bool) {
+    if present {
+        f16d3_set_bit(&mut st.phys_cpu_present_map, apic_id);
+        let cpu = if apic_id == st.boot_cpu_apic_id {
+            0
+        } else {
+            // topo_lookup_cpuid (:95-105) + topo_get_cpunr (:107-115).
+            let mut found = None;
+            for i in 0..st.nr_assigned_cpus {
+                if st.cpuid_to_apicid[i] == apic_id {
+                    found = Some(i);
+                    break;
+                }
+            }
+            match found {
+                Some(i) => i,
+                None => {
+                    let c = st.nr_assigned_cpus;
+                    st.nr_assigned_cpus += 1;
+                    c
+                }
+            }
+        };
+        if cpu >= F16D3_NR_CPUS {
+            panic_model_f16(b"f16d3-cpurange", cpu as u64);
+        }
+        st.cpuid_to_apicid[cpu] = apic_id;
+        // topo_set_cpuids (:117-124): early_per_cpu x86_cpu_to_apicid/
+        // x86_cpu_to_acpiid + set_cpu_present (final masks are rebuilt
+        // by the body's cpu loop — the per-cpu arrays are state).
+        st.cpu_to_apicid[cpu] = apic_id;
+        st.cpu_to_acpiid[cpu] = acpi_id;
+    } else {
+        st.nr_disabled_cpus += 1;
+    }
+    for dom in 0..F16D3_MAXD {
+        let bit = f16d3_topo_apicid(st, apic_id, dom);
+        if bit >= F16D3_APIC_CAP {
+            panic_model_f16(b"f16d3-dommap", u64::from(bit));
+        }
+        f16d3_set_bit(&mut st.apic_maps[dom], bit);
+    }
+}
+
+/// topology.c:126-201 check_for_real_bsp (ALL arms live-dispatched);
+/// returns true = REJECT (crash kernel).
+fn f16d3_check_for_real_bsp(
+    st: &mut F16d3State,
+    apic_id: u32,
+    is_bsp: bool,
+    has_apic_base: bool,
+) -> bool {
+    if st.real_bsp_apic_id != F16D3_BAD_APICID {
+        return false;
+    }
+    if apic_id == st.boot_cpu_apic_id {
+        if is_bsp || !has_apic_base {
+            st.real_bsp_apic_id = apic_id;
+            return false;
+        }
+        record_warn(|co| {
+            co.bytes(b"CPU topo: Enumerated BSP APIC ");
+            co.hexmin(u64::from(apic_id));
+            co.bytes(b" is not marked in APICBASE MSR");
+        });
+        record_warn(|co| {
+            co.bytes(
+                b"CPU topo: Assuming crash kernel. Limiting to one CPU to prevent machine INIT",
+            );
+        });
+        st.nr_cpu_ids = 1; // set_nr_cpu_ids(1)
+    } else {
+        record_warn(|co| {
+            co.bytes(b"CPU topo: Boot CPU APIC ID not the first enumerated APIC ID: ");
+            co.hexmin(u64::from(st.boot_cpu_apic_id));
+            co.bytes(b" != ");
+            co.hexmin(u64::from(apic_id));
+        });
+        if !is_bsp {
+            record_warn(|co| {
+                co.bytes(
+                    b"CPU topo: Crash kernel detected. Disabling real BSP to prevent machine INIT",
+                );
+            });
+            st.real_bsp_apic_id = apic_id;
+            return true; // reject
+        }
+        st.real_bsp_apic_id = st.boot_cpu_apic_id;
+    }
+    record_warn(|co| {
+        co.bytes(b"CPU topo: BIOS bug: APIC enumeration order not specification compliant");
+    });
+    false
+}
+
+/// topology.c:253-277 topology_register_apic.
+fn f16d3_topology_register_apic(
+    st: &mut F16d3State,
+    apic_id: u32,
+    acpi_id: u32,
+    present: bool,
+    is_bsp: bool,
+    has_apic_base: bool,
+) {
+    if apic_id >= F16D3_MAX_LOCAL_APIC {
+        if !st.err_once_apicid {
+            st.err_once_apicid = true;
+            record_err(|co| {
+                co.bytes(b"CPU topo: APIC ID ");
+                co.hexmin(u64::from(apic_id));
+                co.bytes(b" exceeds kernel limit of: ");
+                co.hexmin(u64::from(F16D3_MAX_LOCAL_APIC - 1));
+            });
+        }
+        st.nr_rejected_cpus += 1;
+        return;
+    }
+    // Modeled bitmap capacity (the 32768-limit reject above is C's;
+    // the fixture never approaches either).
+    if apic_id >= F16D3_APIC_CAP {
+        panic_model_f16(b"f16d3-apiccap", u64::from(apic_id));
+    }
+    if f16d3_check_for_real_bsp(st, apic_id, is_bsp, has_apic_base) {
+        st.nr_rejected_cpus += 1;
+        return;
+    }
+    if apic_id != st.boot_cpu_apic_id && st.nr_assigned_cpus >= st.nr_cpu_ids {
+        if !st.warn_once_cpulimit {
+            st.warn_once_cpulimit = true;
+            record_warn(|co| {
+                co.bytes(b"CPU topo: CPU limit of ");
+                co.dec_width(st.nr_cpu_ids as u64, 0);
+                co.bytes(b" reached. Ignoring further CPUs");
+            });
+        }
+        st.nr_rejected_cpus += 1;
+        return;
+    }
+    f16d3_topo_register_apic(st, apic_id, acpi_id, present);
+}
+
+/// CPUID subleaf-0 leg C's topo_subleaf would ACCEPT
+/// (topology_ext.c:46-81: ebx num_processors != 0 && ecx level-type != 0).
+fn f16d3_subleaf0_parses(leaf: u32) -> bool {
+    let (_a, ebx, ecx, _d) = cpuid_subleaf(leaf, 0);
+    (ebx & 0xffff) != 0 && ((ecx >> 8) & 0xff) != 0
+}
+
+/// topology_ext.c:46-105 topo_subleaf for the 0xb leg (maxtype =
+/// MAX_TYPE_0B = 3; topo_domain_map_0b_1f types < 3; types >= 3 take
+/// C's pr_err_once + `dom = last_dom + 1` leg). Some(()) = the
+/// subleaf was accepted; None = C's stop condition.
+fn f16d3_topo_subleaf(
+    st: &mut F16d3State,
+    leaf: u32,
+    subleaf: u32,
+    last_dom: &mut usize,
+) -> Option<()> {
+    let (eax, ebx, ecx, edx) = cpuid_subleaf(leaf, subleaf);
+    let x2apic_shift = eax & 0x1f;
+    let num_processors = ebx & 0xffff;
+    let typ = (ecx >> 8) & 0xff;
+    if num_processors == 0 || typ == 0 {
+        return None;
+    }
+    let dom = if typ >= 3 {
+        if !st.err_once_xtopotype {
+            st.err_once_xtopotype = true;
+            record_err(|co| {
+                co.bytes(b"CPU topo: Topology: leaf 0x");
+                co.hexmin(u64::from(leaf));
+                co.byte(b':');
+                co.dec_width(u64::from(subleaf), 0);
+                co.bytes(b" Unknown domain type ");
+                co.dec_width(u64::from(typ), 0);
+            });
+        }
+        *last_dom + 1
+    } else {
+        // topo_domain_map_0b_1f (:30-37): SMT_TYPE(1) ⇒
+        // TOPO_SMT_DOMAIN, CORE_TYPE(2) ⇒ TOPO_CORE_DOMAIN (the
+        // only types below 3).
+        *last_dom = if typ == 1 { F16D3_SMT } else { F16D3_CORE };
+        *last_dom
+    };
+    if dom >= F16D3_MAXD {
+        panic_model_f16(b"f16d3-domovf", dom as u64);
+    }
+    if dom == F16D3_SMT {
+        st.initial_apicid = edx; // C's `if (!dom)` leg
+    } else if st.initial_apicid != edx && !st.warn_once_xapicid {
+        st.warn_once_xapicid = true;
+        record_warn(|co| {
+            co.bytes(b"CPU topo: BIOS bug: CPUID leaf 0x");
+            co.hexmin(u64::from(leaf));
+            co.bytes(b" subleaf ");
+            co.dec_width(u64::from(subleaf), 0);
+            co.bytes(b" APIC ID mismatch ");
+            co.hexmin(u64::from(st.initial_apicid));
+            co.bytes(b" != ");
+            co.hexmin(u64::from(edx));
+        });
+    }
+    f16d3_set_dom(st, dom, x2apic_shift, num_processors);
+    Some(())
+}
+
+/// topology_ext.c:107-132 parse_topology_leaf (the 0xb leg, caller
+/// level-gated) — true = XTOPOLOGY established
+/// (`set_cpu_cap`, retained state), with the shift-0 fixup
+/// pr_warn_once(FW_BUG) leg.
+fn f16d3_parse_topology_leaf(st: &mut F16d3State, leaf: u32) -> bool {
+    let mut subleaf = 0u32;
+    let mut last_dom = 0usize;
+    while subleaf < 32 {
+        if f16d3_topo_subleaf(st, leaf, subleaf, &mut last_dom).is_none() {
+            break;
+        }
+        subleaf += 1;
+    }
+    if subleaf == 32 {
+        panic_model_f16(b"f16d3-xtoposub", 32);
+    }
+    // "If subleaf 0 failed to parse, give up" (:113-116).
+    if subleaf == 0 {
+        return false;
+    }
+    // The shift-0 fixup (:118-129): subleaf 0 with shift 0 but more
+    // than one CPU is truly SMT.
+    if st.dom_shifts[F16D3_SMT] == 0 && st.dom_ncpus[F16D3_SMT] > 1 {
+        record_warn(|co| {
+            co.bytes(b"CPU topo: BIOS bug: CPUID leaf 0x");
+            co.hexmin(u64::from(leaf));
+            co.bytes(b" subleaf 0 has shift level 0 but ");
+            co.dec_width(u64::from(st.dom_ncpus[F16D3_SMT]), 0);
+            co.bytes(b" CPUs. Fixing it up.");
+        });
+        let sft = f16d3_get_count_order(st.dom_ncpus[F16D3_SMT]);
+        // topology_update_dom (no propagation); ncpus unchanged.
+        st.dom_shifts[F16D3_SMT] = sft;
+    }
+    true
+}
+
+/// The golden-fixture single-node fact: num_phys_nodes() = 1; a LIVE
+/// SRAT carrying more than one proximity domain is out of model
+/// (multi-node NUMA is the mb9-era open territory).
+fn f16d3_num_phys_nodes(root: &AcpiRoot) -> usize {
+    let srat = acpi_find_table(root, b"SRAT");
+    if srat == 0 {
+        return 1;
+    }
+    let slen = unsafe { rd32(srat + 4) } as usize;
+    let end = srat + slen;
+    let mut pd: [u32; 8] = [0xFFFF_FFFF; 8];
+    let mut npd = 0usize;
+    let mut e = srat + 44;
+    while e + 2 <= end {
+        let t = unsafe { rd8(e) };
+        let l = unsafe { rd8(e + 1) } as usize;
+        if l < 2 || e + l > end {
+            panic_model_f16(b"f16d3-srat-len", l as u64);
+        }
+        let dom = match t {
+            0 if l >= 16 => unsafe { rd32(e + 4) },
+            1 if l >= 40 => unsafe { rd32(e + 24) },
+            _ => u32::MAX,
+        };
+        if dom != u32::MAX && !pd[..npd.min(8)].contains(&dom) {
+            if npd == 8 {
+                panic_model_f16(b"f16d3-numa", 8);
+            }
+            pd[npd] = dom;
+            npd += 1;
+        }
+        e += l;
+    }
+    if npd > 1 {
+        panic_model_f16(b"f16d3-numa", npd as u64);
+    }
+    1
+}
+
+fn f16d3_topology_init_possible_cpus(zp: usize) {
+    // smp_parse legs that would move nr_cpu_ids/restrict_to_up are
+    // unmodeled: fail loud rather than silently size differently.
+    for (tok, ord) in [
+        (b"nr_cpus=".as_slice(), 0u64),
+        (b"nosmp".as_slice(), 1),
+        (b"noapic".as_slice(), 2),
+    ] {
+        if cmdline_has(zp, tok) {
+            panic_model_f16(b"f16d3-cmdline", ord);
+        }
+    }
+
+    // SAFETY: sole accessor (F16D3_STATE static invariant); single-
+    // threaded early boot, interrupts off.
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(F16D3_STATE) };
+
+    // ---- (1) the shift producers (early cpu detect equivalent) ----
+    let (lvl0, ebx0, ecx0, edx0) = cpuid_leaf(0);
+    // The vendor string is EBX:EDX:ECX (NOT the EBX:ECX:EDX hypervisor
+    // order of f16d2_sig_at).
+    let mut vend = [0u8; 12];
+    vend[0..4].copy_from_slice(&ebx0.to_le_bytes());
+    vend[4..8].copy_from_slice(&edx0.to_le_bytes());
+    vend[8..12].copy_from_slice(&ecx0.to_le_bytes());
+    // fake_topology preset (topology_common.c:126-133 + :25-33).
+    f16d3_set_dom(st, F16D3_SMT, 0, 1);
+    f16d3_set_dom(st, F16D3_CORE, 0, 1);
+    if lvl0 >= 1 {
+        if &vend != b"AuthenticAMD" && &vend != b"HygonGenuine" {
+            panic_model_f16(b"f16d3-vendor", ebx0 as u64);
+        }
+        let ext_raw = cpuid_leaf(0x8000_0000).0;
+        let ext_max = if ext_raw & 0xffff_0000 == 0x8000_0000 {
+            ext_raw
+        } else {
+            0
+        };
+        // X86_FEATURE_AMD_HTR_CORES (parse_topology_amd:179-182):
+        // 0x80000026:EBX[31] family — unmodeled cpu-type decode.
+        if ext_max >= 0x8000_0026 && cpuid_leaf(0x8000_0026).1 >> 31 != 0 {
+            panic_model_f16(b"f16d3-htr", 0);
+        }
+        // parse_topology preset (topology_common.c:144-147):
+        // "Preset Initial APIC ID from CPUID leaf 1". C's
+        // ebx1_nproc_shift preset (:160) feeds only the parse_legacy
+        // families (Intel/Centaur — this era refuses other vendors),
+        // so it is not carried; noted with the vendor sentinel.
+        st.initial_apicid = (cpuid_leaf(1).1 >> 24) & 0xff;
+        // cpu_parse_topology_ext (topology_ext.c:135-144) in C order:
+        // leaf 0x1F and 0x80000026 are NOT modeled (fail loud if a
+        // fixture ever makes one parseable — the f16d3-xtopo probe
+        // on this fixture's first spot boot PROVED neither is
+        // parseable here: the sentinel reported the FIRST accepted
+        // leg as 0xb, the leg the reference kernel walks). Leaf 0xB
+        // is THE FIXTURE ARM, implemented literally.
+        let mut xtopo = false;
+        if lvl0 >= 0x1f && f16d3_subleaf0_parses(0x1f) {
+            panic_model_f16(b"f16d3-xtopo", 0x1f);
+        }
+        if ext_max >= 0x8000_0026 && f16d3_subleaf0_parses(0x8000_0026) {
+            panic_model_f16(b"f16d3-xtopo", 0x8000_0026);
+        }
+        if lvl0 >= 0xb {
+            xtopo = f16d3_parse_topology_leaf(st, 0xb);
+            // set_cpu_cap(X86_FEATURE_XTOPOLOGY) (:130) — state.
+            st.xtopology = xtopo;
+        }
+        // parse_8000_0008 (topology_amd.c:14-46) — only when the ext
+        // leg produced nothing (C's `!ext && !parse_8000_0008`
+        // short-circuit).
+        let mut have_shifts = xtopo;
+        if !xtopo && ext_max >= 0x8000_0008 {
+            let ecx8 = cpuid_leaf(0x8000_0008).2;
+            let mut sft = (ecx8 >> 12) & 0xf;
+            if sft == 0 {
+                sft = f16d3_get_count_order((ecx8 & 0xff) + 1);
+            }
+            // topology_update_dom(SMT, 0, 1) (the preset already
+            // holds 0/1 — the update is identity here, kept literal).
+            st.dom_shifts[F16D3_SMT] = 0;
+            st.dom_ncpus[F16D3_SMT] = 1;
+            f16d3_set_dom(st, F16D3_CORE, sft, (ecx8 & 0xff) + 1);
+            have_shifts = true;
+        }
+        // C: `if (!ext && !0008) return;` — the parse_8000_001e /
+        // parse_fam10h_node_id legs run ONLY once a shift source has
+        // populated the domains (topology_amd.c:197-206). Features =
+        // 0x80000001:ECX 22/19, gated on the leaf being ADVERTISED.
+        if have_shifts && ext_max >= 0x8000_0001 {
+            let ecx1 = cpuid_leaf(0x8000_0001).2;
+            if ecx1 & (1 << 22) != 0 {
+                panic_model_f16(b"f16d3-topoext", u64::from(ecx1));
+            }
+            if ecx1 & (1 << 19) != 0 {
+                panic_model_f16(b"f16d3-nodeid", u64::from(ecx1));
+            }
+        }
+    }
+
+    // ---- (2) the silent boot-APIC stage (apic_read_boot_cpu_id +
+    // topology_register_boot_apic) at first consumption ----
+    let apicbase = unsafe { rdmsr_leg(0x1b) };
+    if apicbase & (1 << 10) != 0 {
+        // x2APIC enabled: the whole xAPIC MMIO id decode below is the
+        // wrong family (C: check_x2apic + MSR ops + acpi_parse_x2apic).
+        panic_model_f16(b"f16d3-x2apic", apicbase);
+    }
+    let is_bsp = apicbase & (1 << 8) != 0;
+    // has_apic_base = boot_cpu_data.x86 >= 6 (topology.c:128): family
+    // decode from CPUID.1 EAX (the 0xF-base extended-family leg).
+    let eax1 = cpuid_leaf(1).0;
+    let mut family = (eax1 >> 8) & 0xf;
+    if family == 0xf {
+        family += (eax1 >> 20) & 0xff;
+    }
+    let has_apic_base = family >= 6;
+    // read_apic_id(): GET_APIC_ID(apic_read(APIC_ID)) = (val >> 24) &
+    // 0xff (apicdef.h). C reads this on the base that
+    // early_setup_apic_mappings decoded EARLY (apic_bsp_addr) — NOT
+    // the later F.7a setup_local_APIC latch, which has not happened
+    // yet at this golden stream position — so the read routes through
+    // the shared apic_bsp_addr decode (the F7aLapic read/write
+    // precedent; the boot PD covers the 4 GiB identity window the
+    // 0xfee00000 base lives in).
+    let boot_apic =
+        (unsafe { rd32(apic_bsp_addr() + apic::apicdef::APIC_ID as usize) } >> 24) & 0xff;
+    st.boot_cpu_apic_id = boot_apic;
+    f16d3_topo_register_apic(st, boot_apic, F16D3_CPU_ACPIID_INVALID, true);
+
+    // ---- (3) the acpi_parse_madt_lapic_entries walk (boot.c:1057-
+    // 1086; F.15b already refused types 7/9/10 and proved LAPICs
+    // exist) ----
+    let root = acpi_root();
+    let madt = acpi_find_table(&root, b"APIC");
+    if madt == 0 {
+        panic_model_irq_substrate(b"madt", 0);
+    }
+    let mlen = unsafe { rd32(madt + 4) } as usize;
+    if mlen < 44 || acpi_checksum(madt, mlen) != 0 {
+        panic_model_irq_substrate(b"madt-checksum", mlen as u64);
+    }
+    // acpi_support_online_capable (boot.c:153-158): FADT rev > 6 or
+    // (== 6 && minor >= 3). minor_revision is the FADT-specific byte
+    // right after the 36-byte standard header (actbl.h:242).
+    let fadt = acpi_find_table(&root, b"FACP");
+    if fadt == 0 {
+        panic_model_irq_substrate(b"fadt", 0);
+    }
+    let frev = unsafe { rd8(fadt + 8) };
+    let fminor = unsafe { rd8(fadt + 36) };
+    let online_capable = frev > 6 || (frev == 6 && fminor >= 3);
+    // boot.c:177 `!hypervisor_is_type(X86_HYPER_NATIVE)` leg: the
+    // F.16d-2 hyper state (NATIVE on the fixture — guest sigs panic
+    // in that era, so this is honestly NATIVE).
+    let native = unsafe { *core::ptr::addr_of!(F16D2_X86_HYPER) } == F16D2_HYPER_NATIVE;
+    f15b_madt_pass(madt, mlen, 0, 8, &mut |e| {
+        let id = unsafe { rd8(e + 3) } as u32;
+        let acpi_id = unsafe { rd8(e + 2) } as u32;
+        let flags = unsafe { rd32(e + 4) };
+        if id == 0xff {
+            return; // acpi_parse_lapic "Ignore invalid ID"
+        }
+        let enabled = flags & 1 != 0;
+        let usable = enabled || (online_capable && flags & 2 != 0) || (!online_capable && !native); // the QEMU Enabled=0 leg
+        if !usable {
+            return;
+        }
+        f16d3_topology_register_apic(st, id, acpi_id, enabled, is_bsp, has_apic_base);
+    });
+
+    // ---- (4) the topology_init_possible_cpus body (topology.c:452-
+    // 558) ----
+    // :467-470 the fake-boot-APIC leg — unreachable here (the boot
+    // registration ran above), kept honest:
+    if st.boot_cpu_apic_id == F16D3_BAD_APICID {
+        st.boot_cpu_apic_id = 0;
+        f16d3_topo_register_apic(st, 0, F16D3_CPU_ACPIID_INVALID, true);
+    }
+    let mut assigned = st.nr_assigned_cpus;
+    let mut disabled = st.nr_disabled_cpus;
+    let total = assigned + disabled;
+    // restrict_to_up() = apic_is_disabled (xen_pv false) — false: the
+    // F.7a era LIVED with the APIC enabled ⇒ C's clamp block runs and
+    // its `allowed = 1` initializer (the restrict-true case) is never
+    // the value used.
+    if assigned > st.nr_cpu_ids {
+        // WARN_ON_ONCE + the clamp (WARN rendering = the stack-dump
+        // era, honest absent): loud instead.
+        panic_model_f16(b"f16d3-warn-assigned", assigned as u64);
+    }
+    let allowed = core::cmp::min(total, st.nr_cpu_ids);
+    if total > allowed {
+        record_warn(|co| {
+            co.bytes(b"CPU topo: ");
+            co.dec_width(total as u64, 0);
+            co.bytes(b" possible CPUs exceed the limit of ");
+            co.dec_width(allowed as u64, 0);
+        });
+    }
+    assigned = core::cmp::min(allowed, assigned);
+    disabled = allowed - assigned;
+    st.nr_assigned_cpus = assigned;
+    st.nr_disabled_cpus = disabled;
+    st.total_cpus = allowed;
+    st.nr_cpu_ids = allowed; // set_nr_cpu_ids(allowed)
+
+    let cnta = f16d3_domain_weight(st, F16D3_PKG);
+    st.max_logical_packages = cnta as u32;
+    record(|co| {
+        co.bytes(b"CPU topo: Max. logical packages: ");
+        co.dec_width(cnta as u64, 3);
+    });
+    let cntb = f16d3_num_phys_nodes(&root); // num_phys_nodes()
+    st.num_nodes_per_package = cntb.div_ceil(cnta) as u32;
+    record(|co| {
+        co.bytes(b"CPU topo: Max. logical nodes:    ");
+        co.dec_width(cntb as u64, 3);
+    });
+    record(|co| {
+        co.bytes(b"CPU topo: Num. nodes per package:");
+        co.dec_width(u64::from(st.num_nodes_per_package), 3);
+    });
+    let dies = f16d3_domain_weight(st, F16D3_DIE);
+    // C's unsigned order-delta (structurally order(dies) >= order(pkgs)
+    // — the DIE map is coarser than PKG); a violation is loud, not a
+    // wrapped shift.
+    let (od, oa) = (
+        f16d3_get_count_order(dies as u32),
+        f16d3_get_count_order(cnta as u32),
+    );
+    match od.checked_sub(oa) {
+        Some(d) if d < 32 => st.max_dies_per_package = 1u32 << d,
+        _ => panic_model_f16(b"f16d3-dies", dies as u64),
+    }
+    record(|co| {
+        co.bytes(b"CPU topo: Max. logical dies:     ");
+        co.dec_width(dies as u64, 3);
+    });
+    record(|co| {
+        co.bytes(b"CPU topo: Max. dies per package: ");
+        co.dec_width(u64::from(st.max_dies_per_package), 3);
+    });
+    let cnta2 = f16d3_domain_weight(st, F16D3_CORE);
+    let cntb2 = f16d3_domain_weight(st, F16D3_SMT);
+    st.max_threads_per_core = cntb2.div_ceil(cnta2) as u32;
+    record(|co| {
+        co.bytes(b"CPU topo: Max. threads per core: ");
+        co.dec_width(u64::from(st.max_threads_per_core), 3);
+    });
+    let firstid = f16d3_find_first(&st.apic_maps[F16D3_SMT]);
+    st.num_cores_per_package = f16d3_unit_count(st, firstid, F16D3_CORE, F16D3_PKG);
+    record(|co| {
+        co.bytes(b"CPU topo: Num. cores per package:   ");
+        co.dec_width(u64::from(st.num_cores_per_package), 3);
+    });
+    st.num_threads_per_package = f16d3_unit_count(st, firstid, F16D3_SMT, F16D3_PKG);
+    record(|co| {
+        co.bytes(b"CPU topo: Num. threads per package: ");
+        co.dec_width(u64::from(st.num_threads_per_package), 3);
+    });
+    record(|co| {
+        co.bytes(b"CPU topo: Allowing ");
+        co.dec_width(assigned as u64, 0);
+        co.bytes(b" present CPUs plus ");
+        co.dec_width(disabled as u64, 0);
+        co.bytes(b" hotplug CPUs");
+    });
+    if st.nr_rejected_cpus != 0 {
+        record(|co| {
+            co.bytes(b"CPU topo: Rejected CPUs ");
+            co.dec_width(st.nr_rejected_cpus as u64, 0);
+        });
+    }
+
+    // :533 init_cpu_present/init_cpu_possible(cpumask_of(0)).
+    st.cpu_possible = 1;
+    st.cpu_present = 1;
+    // :535-540 assign CPU numbers to non-present CPUs.
+    let mut disabled = st.nr_disabled_cpus;
+    let mut apicid = 0u32;
+    while disabled != 0 {
+        disabled -= 1;
+        apicid = f16d3_find_next_andnot(&st.apic_maps[F16D3_SMT], &st.phys_cpu_present_map, apicid);
+        if apicid >= F16D3_MAX_LOCAL_APIC {
+            break;
+        }
+        if st.nr_assigned_cpus >= F16D3_NR_CPUS {
+            panic_model_f16(b"f16d3-cpurange", st.nr_assigned_cpus as u64);
+        }
+        st.cpuid_to_apicid[st.nr_assigned_cpus] = apicid;
+        st.nr_assigned_cpus += 1;
+        apicid += 1;
+    }
+    // :542-556 the cpu_possible/present/primary-thread loops.
+    for cpu in 0..allowed {
+        let apic = st.cpuid_to_apicid[cpu];
+        st.cpu_possible |= 1u64 << cpu;
+        if apic == F16D3_BAD_APICID {
+            continue;
+        }
+        if apic & (st.max_threads_per_core - 1) == 0 {
+            st.primary_thread_mask |= 1u64 << cpu;
+        }
+        if f16d3_test_bit(&st.phys_cpu_present_map, apic) {
+            st.cpu_present |= 1u64 << cpu;
+        }
+    }
+
+    // Fixture-shape end-state gate (all four matrix geometries are
+    // -smp 4): the golden window itself is byte-compared downstream;
+    // this pin localizes any platform drift to this unit.
+    if assigned != 4
+        || disabled != 0
+        || st.boot_cpu_apic_id != 0
+        || st.real_bsp_apic_id != 0
+        || st.dom_shifts[F16D3_CORE] != 2
+        || st.max_threads_per_core != 1
+        || st.num_cores_per_package != 4
+        || st.num_threads_per_package != 4
+        || st.max_logical_packages != 1
+    {
+        panic_model_f16(b"f16d3-endstate", assigned as u64);
     }
 }
 
@@ -25575,6 +26475,17 @@ fn mb5c_memory_accounting(zp: usize) {
         // rides this era, and every F7B_TABLES consumer (mb24
         // gsi_top, the vector eras, mb33 topology) runs later.
         f15b_acpi_boot_init(zp);
+
+        // --- F.16d-3: topology_init_possible_cpus (setup.c:1247 —
+        // after acpi_boot_init/init_apic_mappings :1241/:1245, before
+        // e820__register_nosave_regions :1257): the golden CPU-topo
+        // 9-line cluster (m4096 L69-L77 / defconfig L67-L75) lands
+        // between the F.15b HPET line and the F.16d-1 PM-nosave
+        // lines. Inputs are the LIVE CPUID/MADT/APIC-MMIO/MSR state;
+        // C's producers (early cpu detect shifts, the early
+        // register_lapic_address boot-id registration) are silent
+        // stages whose work runs here at first consumption.
+        f16d3_topology_init_possible_cpus(zp);
 
         // --- F.16d-1: e820__register_nosave_regions(max_pfn) +
         // e820__setup_pci_gap() (setup.c:1257/:1261 — after the ACPI
