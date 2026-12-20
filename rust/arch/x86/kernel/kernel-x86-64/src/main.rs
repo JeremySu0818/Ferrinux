@@ -10210,27 +10210,46 @@ fn f16d1_nosave_and_pci_gap(entries: &[e820::E820Entry], max_pfn: u64) {
 // reference .config: HYPERVISOR_GUEST=y KVM_GUEST=y; XEN/HYPERV/
 // JAILHOUSE/ACRN/BHYVE unset; vmware + ms_hyperv entries
 // unconditional) = { vmware, ms_hyperv, kvm }, all ignore_nopv=
-// false. QEMU TCG default: X86_FEATURE_HYPERVISOR (cpuid.1 EDX
-// bit 31) CLEAR ⇒ every detect 0 ⇒ h == NULL ⇒ silent (:1007-
-// 1008); the banner then prints `Booting paravirtualized kernel
-// on bare hardware` once (pv_info.name paravirt.c:93-94; the
-// Xen-PV banner override is config-dead) — golden L82 (m4096) /
+// false. F.19 CORRECTION (docs/design/f19-feature-bit-fidelity.md
+// D1): the C gate bit X86_FEATURE_HYPERVISOR = CPUID.1:**ECX**[31]
+// (cpufeatures.h:136; the model previously read EDX[31]) and ALL
+// THREE C detectors consult it (vmware.c:465 sig gate + the
+// dmi_available DMI else-if :482, mshyperv.c:336, kvm.c:920).
+// QEMU TCG SETS ECX[31] for every model (v11.1.4 cpu.c:8486 —
+// the F.18a golden-L144 witness), so on this fixture the
+// 0x4000xxxx SIGNATURE legs run; TCG publishes no hypervisor
+// leaves ⇒ every detect 0 ⇒ h == NULL ⇒ silent (:1007-1008;
+// the golden booted with the bit SET yet prints bare hardware —
+// witness-verified log-invariance of this correction). The
+// banner then prints `Booting paravirtualized kernel on bare
+// hardware` once (pv_info.name paravirt.c:93-94; the Xen-PV
+// banner override is config-dead) — golden L82 (m4096) /
 // L79 (others), positioned between the F.16d-1 gap line and
 // `clocksource: refined-jiffies`.
-//   ANY signature match renders C's `Hypervisor detected: %s`
-// FIRST (hypervisor.c:81, bare — no pr_fmt), sets the hyper state,
-// then the loud `f16d2-guest-era` sentinel: the guest platform
-// eras (init_platform/guest_late_init/pv_info.name override/
-// paravirt patching/x2apic hooks) are honest ABSENT — never a
-// silently-skipped leg. The ms_hyperv sig-match additionally
-// renders its two faithful pr_warn MSR arms (mshyperv.c:349-357)
-// and vmware's `hypercall mode: 0x%02x` pr_info (vmware.c:471-477,
-// the eax >= 0x40000010 leg) BEFORE the sentinel.
-// PINS: vmware_platform vmware.c:463-484; ms_hyperv_platform
-// mshyperv.c:331-362 (eax ∈ [HYPERV_CPUID_MIN 0x40000006,
+//   ANY signature match renders C's detector-side prints FIRST,
+// in C's order — vmware's `vmware: hypercall mode: 0x%02x`
+// pr_info INSIDE the sig-match leg (pr_fmt vmware.c:43; the
+// vmware_select_hypercall ECX mask LIVE, :476-477) and
+// ms_hyperv's two `x86/hyperv:` pr_warn MSR legs INSIDE its
+// detector with C's return-0-after-warn (mshyperv.c:343-357) —
+// THEN `Hypervisor detected: %s` (hypervisor.c:81, bare — no
+// pr_fmt), the hyper state set, then the loud `f16d2-guest-era`
+// sentinel: the guest platform eras (init_platform/
+// guest_late_init/pv_info.name override/paravirt patching/
+// x2apic hooks) are honest ABSENT — never a silently-skipped leg.
+// PINS: vmware_platform vmware.c:463-487 — the HV leg returns
+// CPUID_VMWARE_INFO_LEAF 0x40000000 on sig match (mode from
+// vmware_select_hypercall :447-454 = cpuid 0x40000010 ECX &
+// (VMMCALL BIT(0)|VMCALL BIT(1)), vmware.h:70-71, iff
+// eax >= CPUID_VMWARE_FEATURES_LEAF 0x40000010, else the static
+// 0 — the pr_info runs EITHER way), the DMI else-if leg returns
+// 1 (NOT the leaf!); ms_hyperv_platform mshyperv.c:331-362
+// (eax ∈ [HYPERV_CPUID_MIN 0x40000006,
 // HYPERV_CPUID_MAX 0x4000ffff] + "Microsoft Hv" + FEATURES leaf
 // 0x40000004 HV_MSR_HYPERCALL_AVAILABLE=BIT(5)/HV_MSR_VP_INDEX_
-// AVAILABLE=BIT(6) — hvgdk_mini.h:281-282); kvm_detect =
+// AVAILABLE=BIT(6) — hvgdk_mini.h:281-282 — each missing bit:
+// pr_warn then RETURN 0; the full pass returns 0x40000000);
+// kvm_detect =
 // kvm_cpuid_base kvm.c:915-932 (HV-bit gate +
 // cpuid_base_hypervisor("KVMKVMKVM\0\0\0", 0) over
 // for_each_possible_cpuid_base_hypervisor = 0x40000000..<
@@ -10238,13 +10257,16 @@ fn f16d1_nosave_and_pci_gap(entries: &[e820::E820Entry], max_pfn: u64) {
 // max-leaf check); priority merge is STRICT `pri > max_pri` (ties
 // keep the FIRST — table order vmware, ms_hyperv, kvm);
 // `nopv` early_param hypervisor.c:55-60 (all three fixture
-// entries skipped under nopv). vmware's ELSE-IF leg (DMI serial
-// contains "VMware" && __vmware_platform port probe,
-// vmware.c:132-137 GETVERSION via hypercall): the DMI half is
-// LIVE over the F.16c dmi_ident[DMI_PRODUCT_SERIAL=9] slot; the
-// hypercall half probes the REAL legacy port 0x5658 with the
-// magic (unassigned under q35 ⇒ 0xffffffff ≠ magic ⇒ honest
-// false — an actual I/O, not an assumption).
+// entries skipped under nopv). vmware's ELSE-IF leg
+// (dmi_available && DMI serial contains "VMware" && the
+// __vmware_platform port probe, vmware.c:132-137 GETVERSION via
+// hypercall): the dmi_available half is the F.16c state flag;
+// the DMI half is LIVE over the dmi_ident[DMI_PRODUCT_SERIAL=9]
+// slot; the hypercall half probes the REAL legacy port 0x5658
+// with the magic (unassigned under q35 ⇒ 0xffffffff ≠ magic ⇒
+// honest false — an actual I/O, not an assumption). Under this
+// fixture's SET ECX[31] the DMI leg is NOT taken — the sig leg
+// is (C if/else-if).
 // ===========================================================================
 
 /// `x86_hyper_type` family for the fixture table (0 = NATIVE).
@@ -10319,26 +10341,73 @@ fn f16d2_vmware_port_probe() -> bool {
     eax != u32::MAX
 }
 
-/// `vmware_platform` (vmware.c:463-484) — true = detected.
-fn f16d2_vmware_detect(hv_bit: bool) -> bool {
+/// `vmware_platform` (vmware.c:463-487) — returns C's priority
+/// (0 = undetected): the HV-bit leg (vmware.c:465-481) returns
+/// CPUID_VMWARE_INFO_LEAF on a signature match, WITH the
+/// in-detector `vmware: hypercall mode` print (pr_fmt
+/// vmware.c:43) whose value is the LIVE `vmware_select_hypercall`
+/// ECX mask (:447-454, vmware.h:70-71) when the features leaf is
+/// published, else the static default 0 — printed EITHER way
+/// (:476-477); the DMI else-if leg (:482-483) returns **1**.
+fn f16d2_vmware_detect(hv_bit: bool) -> u32 {
     if hv_bit {
-        return f16d2_sig_at(0x4000_0000, b"VMwareVMware");
+        let (eax, _b, _c, _d) = cpuid_leaf(0x4000_0000);
+        if f16d2_sig_at(0x4000_0000, b"VMwareVMware") {
+            let mode = if eax >= 0x4000_0010 {
+                // VMMCALL BIT(0) | VMCALL BIT(1).
+                cpuid_leaf(0x4000_0010).2 & 0b11
+            } else {
+                0
+            };
+            record(|co| {
+                co.bytes(b"vmware: hypercall mode: 0x");
+                co.hex(u64::from(mode), 2); // %02x
+            });
+            return 0x4000_0000; // CPUID_VMWARE_INFO_LEAF
+        }
+        return 0;
     }
-    f16d2_dmi_serial_has(b"VMware") && f16d2_vmware_port_probe()
+    // SAFETY: sole reader of the F.16c dmi_available flag (the
+    // F16C_STATE static invariant).
+    let dmi_available = unsafe { (*core::ptr::addr_of!(F16C_STATE)).dmi_available };
+    if dmi_available && f16d2_dmi_serial_has(b"VMware") && f16d2_vmware_port_probe() {
+        1
+    } else {
+        0
+    }
 }
 
-/// `ms_hyperv_platform` (mshyperv.c:331-362) — the cpuid legs
-/// only; the FEATURES-leaf MSR-bit pr_warn arms run at the call
-/// site inside the sentinel path.
-fn f16d2_ms_hyperv_detect(hv_bit: bool) -> bool {
+/// `ms_hyperv_platform` (mshyperv.c:331-362) — returns C's
+/// priority: gate, range + signature legs first; the
+/// FEATURES-leaf (0x40000004) HYPERCALL/VP_INDEX pr_warn legs run
+/// INSIDE the detector with C's return-0-after-warn (:343-357);
+/// the full pass returns HYPERV_CPUID_VENDOR_AND_MAX_FUNCTIONS
+/// 0x40000000.
+fn f16d2_ms_hyperv_detect(hv_bit: bool) -> u32 {
     if !hv_bit {
-        return false;
+        return 0;
     }
     let (eax, _b, _c, _d) = cpuid_leaf(0x4000_0000);
     if !(0x4000_0006..=0x4000_FFFF).contains(&eax) {
-        return false;
+        return 0;
     }
-    f16d2_sig_at(0x4000_0000, b"Microsoft Hv")
+    if !f16d2_sig_at(0x4000_0000, b"Microsoft Hv") {
+        return 0;
+    }
+    let (feat, _b, _c, _d) = cpuid_leaf(0x4000_0004);
+    if feat & (1 << 5) == 0 {
+        record_warn(|co| {
+            co.bytes(b"x86/hyperv: HYPERCALL MSR not available.");
+        });
+        return 0;
+    }
+    if feat & (1 << 6) == 0 {
+        record_warn(|co| {
+            co.bytes(b"x86/hyperv: VP_INDEX MSR not available.");
+        });
+        return 0;
+    }
+    0x4000_0000
 }
 
 /// `kvm_detect` = cached `kvm_cpuid_base` (kvm.c:915-932): the
@@ -10365,8 +10434,14 @@ fn f16d2_kvm_detect(hv_bit: bool) -> u32 {
 /// `Hypervisor detected: %s` print, then the honest guest-era
 /// sentinel. Native (fixture) ⇒ silent.
 fn f16d2_init_hypervisor_platform(zp: usize) {
-    let (_a, _b, _c, edx1) = cpuid_leaf(1);
-    let hv_bit = edx1 & (1 << 31) != 0;
+    // F.19: the C bit X86_FEATURE_HYPERVISOR = word 4 =
+    // CPUID.1:ECX[31] (cpufeatures.h:105,136) — this era
+    // previously read EDX[31] (always clear under QEMU TCG while
+    // ECX[31] is always SET: v11.1.4 cpu.c:8486), which ran the
+    // wrong detector legs while landing the native verdict
+    // accidentally.
+    let (_a, _b, ecx1, _d) = cpuid_leaf(1);
+    let hv_bit = ecx1 & (1 << 31) != 0;
     // hypervisor.c:55-60 early_param (the payload's established
     // early-token match, F.16b precedent).
     let nopv = cmdline_has(zp, b"nopv");
@@ -10375,18 +10450,10 @@ fn f16d2_init_hypervisor_platform(zp: usize) {
     let mut found: Option<(u8, &'static [u8])> = None; // (type, name)
     if !nopv {
         // C's loop shape (hypervisor.c:69-79): detectors run in
-        // TABLE ORDER (vmware, ms_hyperv, kvm) — probe side
-        // effects in C order — merged by the STRICT `pri >`.
-        let pri_vmware = if f16d2_vmware_detect(hv_bit) {
-            0x4000_0000u32
-        } else {
-            0
-        };
-        let pri_hv = if f16d2_ms_hyperv_detect(hv_bit) {
-            0x4000_0000u32
-        } else {
-            0
-        };
+        // TABLE ORDER (vmware, ms_hyperv, kvm) — detector-side
+        // prints execute in C order — merged by the STRICT `pri >`.
+        let pri_vmware = f16d2_vmware_detect(hv_bit);
+        let pri_hv = f16d2_ms_hyperv_detect(hv_bit);
         let pri_kvm = f16d2_kvm_detect(hv_bit);
         for (pri, ty, name) in [
             (pri_vmware, 1u8, &b"VMware"[..]),
@@ -10411,35 +10478,11 @@ fn f16d2_init_hypervisor_platform(zp: usize) {
         });
         // SAFETY: sole accessor.
         unsafe { *core::ptr::addr_of_mut!(F16D2_X86_HYPER) = ty };
-        // Guest-era faithful side prints before the sentinel:
-        if ty == 2 {
-            // ms_hyperv.c:344-357 (the FEATURES-leaf MSR legs).
-            let (feat, _b, _c, _d) = cpuid_leaf(0x4000_0004);
-            if feat & (1 << 5) == 0 {
-                record_warn(|co| {
-                    co.bytes(b"x86/hyperv: HYPERCALL MSR not available.");
-                });
-            }
-            if feat & (1 << 6) == 0 {
-                record_warn(|co| {
-                    co.bytes(b"x86/hyperv: VP_INDEX MSR not available.");
-                });
-            }
-        }
-        if ty == 1 {
-            // vmware.c:471-477: eax >= CPUID_VMWARE_FEATURES_LEAF
-            // ⇒ mode select + print; the select engine is guest
-            // era — render mode 0x00 (the unset default) on the
-            // sentinel path only.
-            let (eax, _b, _c, _d) = cpuid_leaf(0x4000_0000);
-            if eax >= 0x4000_0010 {
-                // The select engine is guest era: mode 0x00 =
-                // the unset default, sentinel-path rendering.
-                record(|co| {
-                    co.bytes(b"hypercall mode: 0x00");
-                });
-            }
-        }
+        // The detector-side faithful prints (vmware's
+        // `vmware: hypercall mode`, ms_hyperv's FEATURES-leaf
+        // warns) have ALREADY run inside the detectors above, in
+        // C's order, BEFORE this print (hypervisor.c:74 then :81)
+        // — F.19 shape correction.
         panic_model_f16(b"f16d2-guest-era", u64::from(ty));
     }
     // Fixture gate: the native path must have left NATIVE state.
@@ -12795,6 +12838,21 @@ fn panic_model_mitigations_fpu() -> ! {
     halt_forever()
 }
 
+/// Boundary sentinel (fail-loud; NEVER on the golden path): C's
+/// IBRS_ENHANCED AUTOIBRS leg (common.c:1503-1505) consults
+/// X86_FEATURE_SEV_SNP guest-state detection (sevc era —
+/// unimplemented). The golden's `Spectre V2 : Mitigation:
+/// Retpolines` print witnesses that the combined predicate is
+/// false on this fixture (TCG publishes neither
+/// ARCH_CAPABILITIES nor AUTOIBRS), so this guard is honest
+/// scaffolding, never a reachable model path (F.19).
+fn panic_model_f19_snp_leg() -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: f19 sev-snp-guest-state era (AUTOIBRS leg) out of model");
+    });
+    halt_forever()
+}
+
 /// M-B.32: the mitigations + FPU window (golden L126-L130; design
 /// docs/design/boot-mid-window-slice.md §13). Mirrors the
 /// cpu_select_mitigations print choreography (bugs.c:3281-3370:
@@ -12852,9 +12910,43 @@ fn mb32_mitigations_fpu_window(zp: usize) {
     let (_e1, _b1, ecx1, edx1) = cpuid_leaf(1);
     let feat_fpu = edx1 & 1 != 0; // X86_FEATURE_FPU (EDX.0)
     let feat_fxsr = (edx1 >> 24) & 1 != 0; // X86_FEATURE_FXSR (EDX.24)
-    let feat_xsave = (ecx1 >> 27) & 1 != 0; // X86_FEATURE_XSAVE (ECX.27)
+                                           // F.19: X86_FEATURE_XSAVE = (4*32+26) = 1:ECX[26]
+                                           // (cpufeatures.h:131); bit 27 is OSXSAVE (:132) — this era
+                                           // previously consulted 27.
+    let feat_xsave = (ecx1 >> 26) & 1 != 0; // X86_FEATURE_XSAVE (ECX.26)
     let (_e7, _b7, _c7, edx7) = cpuid_leaf(7); // subleaf 0
-    let feat_eibrs = (edx7 >> 27) & 1 != 0; // word 7 bit 30 (cpufeatures.h:223)
+                                               // X86_FEATURE_IBRS_ENHANCED exactly as C derives it (
+                                               // cpu_set_bug_bits, common.c:1502-1506): first term =
+                                               // x86_read_arch_cap_msr (common.c:1355-1362 — gated by
+                                               // X86_FEATURE_ARCH_CAPABILITIES = (18*32+29) = CPUID.7.0:
+                                               // EDX[29], cpufeatures.h:436,458, reading MSR
+                                               // IA32_ARCH_CAPABILITIES 0x10a, msr-index.h:127) &
+                                               // ARCH_CAP_IBRS_ALL BIT(1) (:129); second term =
+                                               // X86_FEATURE_AUTOIBRS = (20*32+8) = CPUID.0x80000021:EAX[8]
+                                               // (cpufeatures.h:479,487) AND !X86_FEATURE_SEV_SNP. (The
+                                               // previous leaf-7 EDX[27] read had NO C correspondence —
+                                               // word 7 is Linux's scattered-auxiliary table, not a
+                                               // register.)
+    let arch_cap_msr = if (edx7 >> 29) & 1 != 0 {
+        // SAFETY: a real rdmsr under C's own
+        // X86_FEATURE_ARCH_CAPABILITIES gate, exactly as
+        // x86_read_arch_cap_msr (QEMU TCG's unhandled-MSR arm
+        // returns 0 — source-verified F.18a).
+        unsafe { rdmsr_leg(0x10a) }
+    } else {
+        0
+    };
+    let feat_autoibrs = (cpuid_leaf(0x8000_0021).0 >> 8) & 1 != 0;
+    let feat_eibrs = if arch_cap_msr & 0b10 != 0 {
+        true
+    } else if feat_autoibrs {
+        // && !cpu_feature_enabled(X86_FEATURE_SEV_SNP): SNP
+        // guest-state detection is an unimplemented era —
+        // fail-loud, never a guessed arm.
+        panic_model_f19_snp_leg();
+    } else {
+        false
+    };
 
     // cpu_set_bug_bits (common.c:1466-1489): the AMD family-0xF
     // whitelist row (common.c:1234) carries NO NO_SPECULATION /
