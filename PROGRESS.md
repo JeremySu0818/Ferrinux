@@ -67,6 +67,111 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.21b LANDED (matrix f21b2 **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/f21-ap-bringup/f21b/`; design
+  `docs/design/f21-ap-bringup.md` §5.9): the AP-side calibrate
+  cluster is FUNCTIONAL — during the F.21a bring-up the three
+  REAL APs measure their OWN lpj (sync→calibrate→online). Verbatim
+  ports: `calibrate_delay_direct` (init/calibrate.c:37-170 —
+  double-sampled 5× retries, 12.5% windows, drop loop emitting the
+  golden L152-L154 family byte-exact, TSC-wrap notice, two-line
+  failure notice as ONE multi-line record via the crate's
+  per-line-prefix rendering), `calibrate_delay_converge`
+  (init/calibrate.c:183-251, `__delay` = delay_tsc wait),
+  `calibrate_delay_is_known` (LIVE CPUID.80000007H:EDX[8]
+  constant_tsc gate — the golden's own drop lines witness the
+  fixture failing it; tsc_unstable structurally false). The
+  `printed` gate (boot-era L128) suppresses all AP-side announce
+  prints, so APs contribute ONLY the direct-calibration family.
+  `F21_LPJ` per-cpu cpu_data slots (cpu0 = start_kernel snapshot
+  at bring-up entry) + `F21_LPJ_GLOBAL` last-writer global mirror
+  (`f21_udelay` consumer). `impress_friends` from the LIVE online
+  mask with a panic gate on any online cpu's zero slot, rendered
+  by `bogo_split` + `dec_pad0` (%02lu). First multi-CPU print
+  era: `printk_cpu_lock` serializes store+console flush.
+  Harness [2c] structural contract: family extracted from the
+  byte-exact window and HARD-checked (shape regexes, position
+  window, exactly one Total, EQUAL processor counts); drop
+  COUNT/values are the permitted outcome (goldens disagree: 2-3
+  drops, 31446.54/34505.41/38112.37/32165.96). Functional witness:
+  reg4096 Total 29452.45 → per-AP mean 3681556 ≠ cpu0 3686205
+  (not the 4×-reuse 29489.64) — the APs MEASURED; reg2048
+  printed a genuine golden-magnitude drop (`estimate 0 =
+  12996951`) between node-line and Brought-up. Verification: fmt
+  clean, clippy exactly 8, workspace 1036/0, 6 spot boots
+  zero-sentinel, 8 window-checker runs rc=0, compare_boot
+  DIFF-PASS ×2, identity diffs vs F.21a baselines permitted-only,
+  image f9548e90…. The f21b-labelled run's reg4096 hit a single
+  Rust panic (not reproduced in 20 clean follow-ups); the panic
+  handler now prints location+message on the panic path. Next:
+  **F.22 mtrr_save_state + the L170-L174 mtrr quintet** (inventory
+  08 NEXT).
+- F.21a LANDED (matrix f21b2 **pass=20 fail=0** (of 20) on the
+  superset image — the f21a-labelled run on the fix14-only image
+  hit the documented pit-flake class on flag512 (pit-flake-
+  exhausted after 5 attempts; the run_matrix.sh header pins this
+  class — the golden C flakes equally on this runner); evidence
+  `docs/evidence/f21-ap-bringup/f21a/`; design
+  `docs/design/f21-ap-bringup.md`): **REAL secondary-CPU bring-up is
+  FUNCTIONAL** — the mb24/mb33 smpbringup annotation era is replaced
+  by the live sequence (golden L148-L155 re-earned byte-exact,
+  modulo timestamps, from actual LAPIC activity). The apic crate
+  wakeup chain (`wakeup_secondary_cpu_via_init` INIT/SIPI×3 ICR
+  writes over the LIVE MMIO window, `init_udelay=0`, the warm-reset
+  vector CMOS 0x.f/BDA 0x467-0x469 setup+restore; 4 host cells in
+  `rust/arch/x86/kernel/apic/tests/f21_wakeup_tests.rs` pin the exact
+  MMIO trace + constants); the `.tramp` 16→32→64 `global_asm`
+  trampoline — self-patched `.byte` far-branch templates (ljmp16
+  `66 ea` sel 0x08 CODE32, ljmp64 bare `ea` sel 0x10 CODE64; LLVM
+  omits 66h on `ljmpl *(%ebx)` in .code16 — raw-bytes evidence), C-
+  parity segment loads BEFORE any %ax arithmetic (trampoline_64.
+  S:67-70), blob-carried gdtr/idtr + BSP-live CR3 + LAPIC-base slots
+  poked post-copy (INIT zeroes GDTR/IDTR/CR3 on QEMU 11.1.4 —
+  verified by `-d int` dumps — so the blob `lgdtl`/`lidtl`/`mov cr3`
+  itself; AP joins the BSP's live stub flat-map CR3, recorded
+  deviation); the vector page memblock-ALLOCATED at C's
+  `reserve_real_mode` position (`f21_reserve_real_mode` in mb5c
+  AFTER `e820__memblock_setup`, BEFORE `reserve_initrd` —
+  setup.c:1136; the kick-time placement broke the F.4d totalram fold
+  = fix13 evidence); AP entry resolving cpu via the LIVE APIC-ID→CPU
+  map (STARTUP_READ_APICID analogue over F16D3), per-CPU callin
+  alive→release in `cpuhp_ap_sync_alive` order (release-after-alive
+  is load-bearing: early release DEADLOCKS — fix9), the TSC-sync
+  target/source rendezvous (gates re-derived with the F.6b-era
+  inputs, CAS-retry warp loop reproducing C's `sync_lock`
+  prev-before-`now` order — a swap gives FALSE warps = fix10;
+  silent on pass = the golden outcome), then the F.21b calibrate
+  hook slot, the online bit, halt-park; `f21_bringup_secondary_cpus`
+  runs C's KICK-then-WAIT phases (`bringup_nonboot_cpus` shape: live
+  cpu_present + APIC_INTEGRATED-from-live-LVR guards, TSC-deadline
+  fail-loud sentinels) and `smp: Brought up 1 node, 4 CPUs` prints
+  the LIVE online COUNT (fix12: mask-vs-count). Functional witness:
+  the in-payload endstate gate (online==cpu_present, all 3 AP
+  callins reached release, the vector reservation still live, the
+  warm-reset BDA reads restored) PANICS rather than print a wrong
+  count. Debug chain fix4→fix14, 7 distinct root causes, in
+  `f21a/debug-history.md` with the `-d int` traces + raw `.tramp`
+  bytes (the LLVM .code16 66h omission, the align-1 stack array, the
+  shifted-selector DS-base, the ptr16:16 ljmp64 misdecode, the
+  release-before-alive deadlock, the swap false-warp, the
+  kick-time-reservation fold break). Honest absences (inventory 08
+  B-33): per-AP cpu_init paging/IDT/TSS/espfix, idle tasks + cpuhp
+  state walks, `mtrr_save_state` (F.22), the `smp_call_function_
+  single` queue (same-cpu request/mailbox substitution), APs park
+  with interrupts disabled; the calibrate trio L152-L154 + `Total of
+  4 processors activated` L156 stay OPEN as **F.21b**. Verification:
+  fmt clean; clippy exactly the 8 baseline sites; workspace 1036/0
+  (+4 apic host cells); fix14 spot boots zero-sentinel reached-model;
+  compare_boot DIFF-PASS; 8 window-checker runs rc=0 (no window
+  spans the re-earned lines); matrix: the f21a run on the
+  fix14-only image hit the DOCUMENTED platform flake class
+  (flag512 pit-flake-exhausted after 5 attempts — the TSC quick-PIT
+  measurement flake the run_matrix.sh header pins; the golden C
+  kernel flakes equally on this runner) so the F.21a boot gate is
+  RE-EARNED inside the F.21b matrix f21b2 on the superset image
+  (f21b2 **pass=20 fail=0** of 20); image
+  56adfa85…. Next: **F.21b AP-side calibrate trio + impress_friends**
+  (inventory 08 NEXT).
 - F.20 LANDED (matrix f20a **pass=20 fail=0**; evidence
   `docs/evidence/f20-swiotlb-pci-dma/`; design
   `docs/design/f20-swiotlb.md` + analysis archive

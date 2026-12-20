@@ -1,0 +1,4 @@
+golden=tests/golden/reference-defconfig-boot.log
+replacement=/home/jeremy/ferrinux-ref/qemu-logs/f21b-flag2048-20261220T092939Z.log
+NOTE [5/golden] available+reserved = 2092304K vs total 2096628K — delta 4324K = 1081 pages busy-managed (allocations since the boot free); recorded divergence (§3.4/§3.5)
+VERDICT DIFF-PASS

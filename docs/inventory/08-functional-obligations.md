@@ -41,7 +41,7 @@ the 2026-12-19 policy these are UNIMPLEMENTED functionality).
 | M-B.30 TLB pair | A (cpuid walker F) | cpuid 0x18 walk | cpuinfo/cacheinfo real state |
 | M-B.31 CPU0 announce | A | — | boot_cpu_data lifecycle |
 | M-B.32 mitigations+FPU | A (probe F) | cpuid feature words + XGETBV | fpu init + mitigation selection |
-| M-B.33 smpbringup | A (MADT enum F) | LAPIC enumeration | real secondary bringup (paging/IDT/TSS) (F.10) |
+| M-B.33 smpbringup | A (MADT enum F) | LAPIC enumeration, REAL INIT-SIPI + trampoline + AP entry + TSC-sync LANDED F.21a 2026-12-20 (evidence f21-ap-bringup/f21a/) | per-AP cpu_init paging/IDT/TSS + idle tasks + calibrate trio (F.21b) |
 | M-B.34 post-Memory initcalls | A (SMBIOS scan F, RTC read real) | SMBIOS scanner, CMOS read | real initcall ENGINE (F.5 — prerequisite for every driver-era line) + rtc/audit |
 | M-B.35 device-probe window | A (ECAM/conf1 probes F) | MCFG math, CF8 probe | real PCI enumeration objects (F.9) |
 | M-B.36-F ACPI tables/namespace window | P | acpi-parse crate: RSDP/root walk, FADT, AML namespace parse, _CRS decode, MADT | ACPI SUBSYSTEM: namespace objects, refcounts, tables lifecycle (F.8) — the crate stays, the lifecycle must become real |
@@ -1619,22 +1619,91 @@ initialization; sequencing does not follow golden line order.
     pools/cc_shared legs (config/xen unreachables), the
     swiotlb_exit REAL teardown (fail-loud if a pool exists while
     disabled), debugfs/hiwater accounting.
-  - NEXT (OPEN, F.21 — AP bring-up + per-CPU calibrate cluster):
-    golden L152-L154 the three `calibrate_delay_direct() dropping
-    max bogoMips estimate N = …` lines + L156 `smpboot: Total of 4
-    processors activated (32165.96 BogoMIPS)` — downstream of REAL
-    secondary-CPU startup (wakeup CPU1-3, wakeup_start trampoline/
-    SIPI, startup_64, per-CPU areas + idle/init tasks; the
-    calibrate lines' producing CPU(s) to be source-resolved at
-    design time). The currently modeled mb24-era trio (`smp:
-    Bringing up secondary CPUs ...`, `smpboot: x86: Booting SMP
-    configuration:`, `.... node #0, CPUs: #1 #2 #3`) + `smp:
-    Brought up 1 node, 4 CPUs` are ANNOTATION-era models to be
-    re-earned from the real smp_init flow; the golden L170-L174
-    mtrr inconsistency quintet unblocks next behind the same AP
-    startup. Later frontier (boot order): `loop:` hash line, the
-    initmem Freeing trio (L396-L399), the tail-initcall cluster
-    (IPI shorthand/taskstats/Magic number/netconsole/cfg80211 …),
+  - **F.21a LANDED 2026-12-20** (boot matrix f21b2 pass=20 fail=0 (of 20) — the
+    f21a-labelled run on the fix14-only image hit the documented
+    flag512 pit-flake-exhausted platform class (run_matrix.sh
+    header policy; the golden C flake equally), so the gate is
+    re-earned inside the F.21b matrix f21b2 on the superset image;
+    evidence
+    `docs/evidence/f21-ap-bringup/f21a/`; design
+    `docs/design/f21-ap-bringup.md`): REAL secondary-CPU bring-up is
+    FUNCTIONAL (the mb24/mb33 annotation trio + `smp: Brought up 1
+    node, 4 CPUs` are now RE-EARNED from the live sequence, not
+    models). LAPIC INIT-SIPI over the live MMIO window (the apic
+    crate `send_init_sequence`/`wakeup_secondary_cpu_via_init`,
+    host-tested against the exact MMIO trace + 4 cells in
+    `rust/arch/x86/kernel/apic/tests/f21_wakeup_tests.rs`); the real
+    warm-reset vector CMOS/BDA writes; a 16→32→64 `.tramp`
+    trampoline copied to the memblock-ALLOCATED vector page placed
+    at the C `reserve_real_mode` position (setup.c:1136, after
+    `e820__memblock_setup` — the fold-consistency requirement, see
+    design §5.5); per-AP entry with the live APIC-ID→CPU lookup
+    (STARTUP_READ_APICID over the F16D3 map); per-CPU callin/online
+    bookkeeping; the TSC-sync target/source rendezvous (CAS-retry
+    warp loop reproducing C's `sync_lock` order) silent on pass; the
+    `Brought up %d node, %d CPUs` count from the LIVE online mask.
+    Functional witness: the in-payload endstate gate asserts
+    `online == cpu_present` (all four REAL) + every callin ran + the
+    reservation still live + the warm-reset BDA reads restored — the
+    boot PANICS (never prints a wrong count) if a SIPI-landed AP is
+    fake. Design §7 records the deviations (AP joins the BSP's live
+    stub CR3 directly; shared boot GDT, no per-CPU GDT/TSS/IDT; AP
+    interrupts stay disabled + `hlt` park; idle tasks / cpuhp state
+    walks absent — the kick/wait phase is the observable surface;
+    `smp_call_function_single` → a same-cpu request/mailbox
+    substitution). Fail-loud sentinels guard every divergent leg
+    (apicid/phys-present guards, non-integrated APIC, ICR delivery
+    error, AP poison, wait-callin/online timeout, trampoline
+    placement/copy readback, TSC-sync drift arms). First-boot debug
+    chain (fix4→fix14, 7 distinct root causes incl. the LLVM `.code16`
+    66h-prefix omission, the INIT-zeroes-GDTR/CR3 fact, the
+    ptr16:16-vs-ptr16:32 far-branch encoding, the release-after-alive
+    cpuhp deadlock, and the kick-time-reservation fold break) is in
+    `debug-history.md`. RECORDED UNMODELED (F.21a, design §4):
+    mtrr_save_state (F.22 owns it); idle-task creation + the cpuhp
+    state machine; init_espfix_ap / per-CPU TSS/GDT/IDT; AP cpu_init/
+    fpu__init_cpu/rcu/ap_starting legs; the tsc_sync failure arms
+    (pr_warn trio / mark_tsc_unstable / TSC_ADJUST retry).
+  - **F.21b LANDED 2026-12-20** (matrix f21b2 **pass=20 fail=0** (of 20); image
+    f9548e90…; evidence `docs/evidence/f21-ap-bringup/f21b/`; design
+    `docs/design/f21-ap-bringup.md` §5.9): the AP-side calibrate
+    cluster is FUNCTIONAL. `f21_ap_calibrate_delay` at the exact
+    `ap_calibrate_delay` position (post-sync, pre-online) runs the
+    verbatim `calibrate_delay` leg collapse (per-cpu fresh-0, preset
+    structurally 0, printed ⇒ silent announce) into LIVE
+    `calibrate_delay_is_known` (constant_tsc via CPUID.80000007H:
+    EDX[8], tsc_unstable structurally false — the golden drop lines
+    witness the fixture failing the gate) → `calibrate_delay_direct`
+    (5 double-sampled retries, 12.5% windows, drop loop — the golden
+    L152-L154 family, byte-exact format incl. the TSC-wrap notice
+    and the two-line failure message as ONE multi-line record) →
+    fully-implemented `calibrate_delay_converge` fallback. `F21_LPJ`
+    per-cpu slots (cpu0 = start_kernel snapshot at bring-up entry) +
+    `F21_LPJ_GLOBAL` mirror (the `loops_per_jiffy` last-writer
+    global) feeding `impress_friends` from the LIVE online mask
+    (shape + count byte-exact, value measurement-derived; panic gate
+    on any online cpu with a zero slot). First multi-CPU print era
+    serialized by `printk_cpu_lock` (store+console atomic). Harness:
+    check_rcu_window [2c] structural family contract (shape regexes,
+    position window, exactly one Total, EQUAL processor counts;
+    drop count/values = permitted outcome — the four goldens already
+    disagree 2-3 drops / 31446.54…38112.37). Functional witness:
+    reg4096 Total 29452.45 ⇒ per-AP mean 3681556 ≠ cpu0's 3686205
+    (not the 4×-reuse 29489.64) — the APs MEASURED; reg2048 printed
+    a genuine golden-magnitude drop `estimate 0 = 12996951` between
+    node-line and Brought-up. The node-line commit already precedes
+    every AP record (release is WAIT-phase only — no flush move was
+    needed, §5.4 verified-at-landing). Two f21-labelled runs hit
+    the documented pit-flake class (f21a flag512 exhausted; f21b
+    reg4096 no-completion-sentinel, a single Rust panic whose cause
+    was not reproducible in 20 clean follow-up boots — the panic
+    handler now prints location+message for any recurrence).
+  - **NEXT (OPEN, F.22)**: golden L170-L174 the mtrr inconsistency
+    quintet + `mtrr_save_state` (the same leg the F.21a kick leg
+    defers; the mtrr_state era owns it) — next in boot order after
+    the smp cluster. Later frontier: `loop:` hash line, the initmem
+    Freeing trio (L396-L399), the tail-initcall cluster (IPI
+    shorthand/taskstats/Magic number/netconsole/cfg80211 …),
     `Run /init`. Design-time decides the decomposition; all listed
     lines are IN SCOPE, not a menu.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
