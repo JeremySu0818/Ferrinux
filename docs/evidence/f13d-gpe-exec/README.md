@@ -60,3 +60,15 @@ body opening `5b 23` Acquire (the pinned interpreter gap,
   `acpi_rtc_event_interrupt`) — the last D-2 leg,
   `sci-fixed-dispatch` fail-loud (needs the button/rtc driver
   runtime eras).
+
+## Build-determinism finding (recorded)
+The matrix verified image `d66d8b1e…` built from the EXACT
+committed tree (a post-matrix doc-comment experiment was reverted
+before commit; the tree verified == the tree committed). A
+control experiment during this unit showed the toolchain is NOT
+byte-deterministic across rebuilds of an unchanged stub
+(arch/x86/boot/compressed) — stub/gz/payload shas all changed
+with zero source change to those stages. The provenance anchor is
+therefore (source tree, toolchain) → recorded image, not a
+byte-reproducibility claim; a post-commit rebuild reproduces a
+behaviorally identical image (spot-boot re-verified).
