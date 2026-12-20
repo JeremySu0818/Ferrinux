@@ -67,6 +67,32 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.18b LANDED (matrix f18ba ****pass=20 fail=0****; evidence
+  `docs/evidence/f18b-sigframe/`; design
+  `docs/design/f18b-sigframe.md`): golden L145
+  `signal: max sigframe size: 1440` now comes from the REAL
+  init_sigframe_size chain — NEW upstream-aligned no_std lib crate
+  `rust/arch/x86/kernel/signal` (init_sigframe_size +
+  fpu__get_fpstate_size + the legacy state-size decision; 4 host
+  derivation tests pin round_up(732+15+(512+112)+63,16)=1440
+  against constants drift), payload era fed by LIVE CPUID.1
+  FPU=EDX[0]/FXSR=EDX[24]/XSAVE=ECX[**26**] legs; sigframe
+  statics (signal.c:207-208, future delivery era's inputs)
+  recorded in F18B_STATE + endstate gate; CONFIG_IA32_EMULATION/
+  X86_32 reference-config mirrors. Honest-absent (sentinels,
+  fixture-unreachable): math-emu swregs sizing era + XSAVE-live
+  CPUID.0xD init_xstate_size era. Window 43→44 (unweakened);
+  reg4096 300→301 DIFF-PASS; spot4096/2048 byte-exact zero
+  sentinels; clippy 8-baseline; workspace 1032/0. **During
+  verification found a third wrong-bit artifact**: mb32's
+  feat_eibrs reads leaf-7 EDX[27] but C derives IBRS_ENHANCED
+  from ARCH_CAP MSR bit 1 ∨ (AUTOIBRS=CPUID.80000021:EAX[8] &&
+  !SEV_SNP) (common.c:1502-1506) — fixture-neutral. Next:
+  **F.19** = the three-way feature-bit fidelity correction
+  (f16d2 hv_bit gate removal + mb32 XSAVE 27→26 + faithful eibrs
+  chain; inventory 08 F.19 entry), matrix-gated with byte-identical
+  logs; then the AP-bring-up/SMP cluster + SWIOTLB/loop/XFRM/
+  INET6/initmem tail roadmap.
 - F.18a LANDED (matrix f18aa **pass=20 fail=0**; evidence
   `docs/evidence/f18a-perf-events/`; design
   `docs/design/f18a-perf-events.md`): golden L144
