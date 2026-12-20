@@ -53,6 +53,17 @@ SECTIONS
 
 	ferrinux_text_end = .;
 
+	/* F.21: the AP trampoline blob (docs/design/f21-ap-bringup.md
+	 * §5.1) — a contiguous, self-relative 16/32/64-bit code image the
+	 * BSP copies at runtime to the SIPI vector page (0x9000). Kept
+	 * OUTSIDE the ferrinux_text_* span so the "Memory:" section
+	 * figures (M-B.5c geometry) are untouched. */
+	. = ALIGN(16);
+	.tramp : {
+		*(.tramp .tramp.*)
+		. = ALIGN(16);
+	}
+
 	/* F.5: the initcall table — the INIT_CALLS mirror
 	 * (include/asm-generic/vmlinux.lds.h:945-963). The cell order and
 	 * symbols are the C script's: early, then per level the base +

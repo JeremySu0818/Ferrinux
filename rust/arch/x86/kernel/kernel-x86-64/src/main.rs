@@ -333,6 +333,224 @@ boot_stack:
     .fill   0x10000, 1, 0
     .globl  boot_stack_top
 boot_stack_top:
+
+# ---- F.21: the AP SIPI trampoline (docs/design/f21-ap-bringup.md 5.1) ----
+# The blob is COPIED by the BSP to the MEMBLOCK-ALLOCATED vector page
+# (C's reserve_real_mode placement: memblock_phys_alloc_range under the
+# 1 MiB realmode_limit — realmode/init.c:47-69, x86_init.c:74 — so the
+# page is RUNTIME-CHOSEN) and EXECUTES THERE: it is position-
+# independent within its page. %ebp = CS << 4 (SIPI sets the CS base =
+# vector * 0x1000 = the copy base, QEMU v11.1.4 target/i386/cpu.h:
+# 2677-2689 cpu_x86_load_seg_cache_sipi); every blob-internal
+# reference is the page base plus a label difference; references to
+# image-resident objects (early_pgtable, the GDT, the Rust AP entry
+# points, the stacks) are link-time ABSOLUTE — those objects do not
+# move. C's analogue: the real-mode trampoline image + the
+# real_mode_header copy/fixups (arch/x86/realmode/rm/trampoline_64.S,
+# realmode/init.c:98-133). SIPI arrival: real mode, CS base =
+# vector * 0x1000, EIP = 0.
+    .section .tramp, "ax"
+    .code16
+    .globl  f21_trampoline_start
+f21_trampoline_start:
+    cli
+    wbinvd                          # C trampoline_start:69.
+    # Data segments = CS FIRST (C trampoline_start:67-70 — the segment
+    # loads precede ANY arithmetic on %ax): the REAL-mode load caches
+    # base = sel << 4 = the page itself, so every blob slot read/write
+    # is a PAGE-RELATIVE disp16 inside the 64 KiB reset limits, which
+    # 16-bit PROTECTED mode starts enforcing the moment CR0.PE lands.
+    # The order is load-bearing, not stylistic: shll leaves the
+    # SHIFTED low half in %ax (0xe000 for vector 0x9e), and loading
+    # THAT selector based DS/ES/SS at 0xe0000 — the lgdt/lidt/CR3 slot
+    # reads then fetched ROM-area garbage (fixture trace: GDT base 0,
+    # CR3 0, #GP(0x08)/(0x10) at the ljmp).
+    movw    %cs, %ax
+    movw    %ax, %ds
+    movw    %ax, %es
+    movw    %ax, %ss
+    # %ebp = CS << 4 = the absolute page base (SIPI set the CS base =
+    # vector * 0x1000 = the copy base; C's mov %cs,%ax leg states the
+    # same fact through the RM base computation). %ebp survives into
+    # long mode via the zero-extending 32-bit writes.
+    shll    $4, %eax
+    movl    %eax, %ebp
+    movl    $0xFC0, %esp            # page-relative scratch (C:
+                                    # rm_stack_end :77/LOCK_AND_LOAD). The
+                                    # C trampoline is STACKLESS through the
+                                    # mode switches (its ljmps take
+                                    # link-time immediates, patched by the
+                                    # real_mode_relocs fixups —
+                                    # realmode/init.c:120-133); ours must
+                                    # be too: the vector page is SHARED by
+                                    # all APs and the payload has no
+                                    # reloc-time target (runtime base).
+    # The payload GDT + the zeroed IDT (C lidtl/lgdtl :86-87 — the l
+    # suffix forces the 32-bit operand size in 16-bit mode, exactly the
+    # C comment's rationale; the operands are page-relative disp16).
+    lgdtl   (f21_trampoline_gdtr - f21_trampoline_start)
+    lidtl   (f21_trampoline_idtr - f21_trampoline_start)
+    # Long-mode support check (entry32:163-167 LM-bit leg; shared with
+    # the boot CPU's M-B.1 recorded deviation — C's AP path runs
+    # verify_cpu inside secondary_startup_64, the payload's AP model
+    # mirrors its own boot check instead).
+    movl    $0x80000001, %eax
+    cpuid
+    testl   $0x20000000, %edx
+    jz      f21_trampoline_hang
+    # CR4.PAE (entry32:169-172).
+    movl    %cr4, %eax
+    orl     $0x20, %eax
+    movl    %eax, %cr4
+    # The page tables: the BSP's LIVE CR3 (slot — the BSP fills both
+    # slots after the copy, the real_mode_header fixup analogue; the
+    # fixture fact F.12a D10 records: the decompression stub's flat
+    # 64 GiB identity map stays live through the whole payload boot,
+    # CR3 never reloaded — C's analogue joins the AP through
+    # initial_page_table, head_64.S:141-143/:431; the payload's OWN
+    # early_pgtable is NOT usable: its builder never ran on this
+    # image — the .bss pages are zero). Page-relative disp16 (DS is
+    # page-based); 32-bit load (the install gate proves the high dword
+    # of the live CR3 is 0).
+    movl    (f21_trampoline_pgtable - f21_trampoline_start), %eax
+    movl    %eax, %cr3
+    # EFER.LME (entry32:211-215).
+    movl    $0xc0000080, %ecx
+    rdmsr
+    btsl    $8, %eax
+    wrmsr
+    # The 16->32 transition uses C's EXACT instruction (trampoline_64.S
+    # :96-97 `ljmpl $__KERNEL32_CS, $pa_startup_32`), with the runtime
+    # base PATCHED INTO an inline template — the real_mode_relocs
+    # 32-bit-linear fixup analogue (realmode/init.c:126-133). The
+    # indirect form is not usable: LLVM omits the 66h operand-size
+    # prefix for `ljmpl *(%ebx)` in .code16 (encodes m16:16 — selector
+    # at [ebx+2] — observed #GP on the fixture), while the direct form
+    # encodes 66 ea imm32 sel16 correctly (objdump-verified here).
+    movl    %ebp, %eax
+    addl    $(f21_trampoline_pm32 - f21_trampoline_start), %eax
+    movl    %eax, (f21_trampoline_ljmp16 + 2 - f21_trampoline_start)
+    # Enable protected mode (C :92-93: CR0_STATE & ~X86_CR0_PG; PG
+    # comes up in the PM32 stage).
+    movl    $0x00050033, %eax
+    movl    %eax, %cr0
+    # "flush prefetch and jump to startup_32" (C :96-97): the rel16
+    # jump fetches the freshly-patched ljmp bytes (self-modify within
+    # the page; TCG translates per block — fresh bytes).
+    jmp     f21_trampoline_ljmp16
+f21_trampoline_ljmp16:
+    .byte   0x66, 0xea                  # ljmp ptr16:32 (16-bit mode: a
+                                        # bare ea is ptr16:16 — the 66
+                                        # forces the 32-bit offset, the
+                                        # same reason C uses lgdtl/lidtl
+                                        # above)
+    .long   0                           # eip32 <- base + pm32 (patched)
+    .word   0x08                        # sel = the 32-bit CODE descriptor
+                                        # (payload GDT descriptor[1] — the
+                                        # boot CPU's entry32:130-134 leg
+                                        # pushes the same selector; 0x10
+                                        # is the L=1 64-bit segment,
+                                        # illegal as a far-branch target
+                                        # while LMA=0). C's analogue is
+                                        # __KERNEL32_CS in
+                                        # trampoline_64.S:96-97.
+
+    .code32
+f21_trampoline_pm32:
+    # Flat segments from the GDT (bases 0, 4 GiB limits) — the boot
+    # CPU's entry32:123-128 analogue, now in PROTECTED mode where the
+    # descriptors actually apply (C startup_32 segment legs; the scratch
+    # ESP 0xFC0 needs no fixup — it is never used: the C trampoline is
+    # stackless through the transitions and so is ours to the long-mode
+    # entry, where the first stack action is the PRIVATE scratch).
+    movl    $0x18, %eax
+    movw    %ax, %ds
+    movw    %ax, %es
+    movw    %ax, %fs
+    movw    %ax, %gs
+    movw    %ax, %ss
+    # Patch the 64-bit-entry ljmp template (same technique; flat
+    # addressing now — the slot lives at base + offset). The template
+    # carries NO 66h: in 32-bit mode ea is already ptr16:32, and the
+    # fixture trace proved 66 ea here decodes as ptr16:16 (QEMU read
+    # the selector 0x0009 straddling the patched immediate's tail —
+    # #GP(0x08) at the ljmp). The immediate therefore starts at +1.
+    movl    %ebp, %eax
+    addl    $(f21_trampoline_long - f21_trampoline_start), %eax
+    movl    %eax, (f21_trampoline_ljmp64 + 1 - f21_trampoline_start)(%ebp)
+    # Enable paging (C's startup_32 loads CR3+PG here; our CR3 = the
+    # BSP's live map came up in real mode — the identity covers EIP).
+    movl    $0x80050033, %eax
+    movl    %eax, %cr0
+    jmp     f21_trampoline_ljmp64       # fresh-bytes fetch again
+f21_trampoline_ljmp64:
+    .byte   0xea                        # ljmp ptr16:32 — NO 66h (see the
+                                        # patch-site comment: in 32-bit
+                                        # mode the prefix would flip the
+                                        # offset to 16 bits)
+    .long   0                           # eip32 <- base + long (patched)
+    .word   0x10                        # sel = the L=1 64-bit CODE
+                                        # descriptor (payload GDT
+                                        # descriptor[2]; legal now that
+                                        # LMA=1 — the boot CPU entered
+                                        # long mode through the same
+                                        # selector)
+
+    .code64
+f21_trampoline_long:
+    # Read the APIC ID (head_64.S:281-285 .Lread_apicid_mmio leg:
+    # APIC_ID >> 24; the fixture is xAPIC — golden carries no x2apic
+    # line, the .Lread_apicid_msr leg is out of model). The LAPIC base
+    # lives in the blob slot the BSP FILLS AFTER the copy (the
+    # real_mode_header fixup analogue).
+    movq    f21_trampoline_apicbase(%rip), %rax
+    movl    0x20(%rax), %eax
+    shrl    $24, %eax           # the full APIC ID (xAPIC reg 0x20 >> 24)
+    # Private scratch stack FIRST (the page stack is shared by all
+    # APs): rsp = F21_AP_SCRATCH + (apic & 3) * 0x4000 + 0x4000 —
+    # recorded deviation from C's stackless .Llookup_AP (design 5.1).
+    movabsq $F21_AP_SCRATCH, %rdx
+    movl    %eax, %ecx
+    andl    $3, %ecx
+    imulq   $0x4000, %rcx
+    addq    $0x4000, %rcx
+    addq    %rdx, %rcx
+    movq    %rcx, %rsp
+    movl    %eax, %edi          # arg: the full APIC ID
+    movabsq $f21_ap_early, %rax
+    call    *%rax               # -> %rax = CPU number; a divergent AP
+                                # poisons and halts (never returns)
+    # C's initial_stack per-cpu leg: switch to the per-CPU boot stack
+    # rsp = F21_AP_STACKS + cpu * SIZE (boundary top of slot cpu - 1).
+    movabsq $F21_AP_STACKS, %rdx
+    movq    %rax, %r8
+    imulq   $0x4000, %rax
+    addq    %rax, %rdx
+    movq    %rdx, %rsp
+    movq    %r8, %rdi
+    movabsq $f21_ap_entry, %rax
+    jmp     *%rax
+
+f21_trampoline_hang:
+    # entry32 no_longmode mirror (head_64.S:483-488 hang-intentionally;
+    # the RM hlt-loop semantics at RM-era EIP — recorded: the LM-absent
+    # arm never fires on this fixture, the boot CPU's own check passed).
+    hlt
+    jmp     f21_trampoline_hang
+
+    .balign 8
+f21_trampoline_gdtr:
+    .word   payload_gdt_limit
+    .long   payload_gdt
+f21_trampoline_idtr:
+    .word   0
+    .long   0
+f21_trampoline_apicbase:
+    .quad   0
+f21_trampoline_pgtable:
+    .quad   0
+    .globl  f21_trampoline_end
+f21_trampoline_end:
 "#
 );
 
@@ -14249,6 +14467,747 @@ fn acpi_topology() -> (usize, usize) {
     (ncpus, nnodes)
 }
 
+// ===========================================================================
+// F.21 — AP bring-up (the REAL kick chain; design docs/design/
+// f21-ap-bringup.md §5). The mb33 window below OPENS the smp_init
+// prints; everything here is the live operation: the SIPI trampoline
+// install, the LAPIC INIT/SIPI kicks over the F.7a provider, the
+// legacy warm-reset vector CMOS/BDA writes, the cpuhp_ap_sync_alive
+// release protocol, the TSC-warp rendezvous (tsc_sync.c) and the
+// per-AP call-in/online bookkeeping. The calibrate legs (golden
+// L152-L154 + L156 Total-of-4) are the F.21b hook marked at the AP
+// start_secondary position below.
+// ===========================================================================
+
+/// `x86_init.resources.realmode_limit` (x86_init.c:74 = SZ_1M): the C
+/// trampoline placement bound — `reserve_real_mode` allocates the page
+/// with `memblock_phys_alloc_range(size, PAGE_SIZE, 0, limit)`
+/// (realmode/init.c:57). The vector is then base >> 12 (≤ 0xFF; QEMU
+/// v11.1.4 apic.c applies no vector-range validation — pinned). The
+/// page is RUNTIME-CHOSEN (see f21_install_trampoline).
+const F21_REALMODE_LIMIT: u64 = 0x100_000;
+/// The chosen trampoline page (stored by f21_reserve_real_mode at the
+/// mb5c reservation era; consumed by f21_install_trampoline; the
+/// endstate gate re-reads it).
+static F21_TRAMP_PAGE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// The per-AP boot stacks (the C `boot_stack` analogue for the
+/// `start_secondary` window; recorded idle-task deviation, design §4).
+const F21_AP_STACK_SIZE: usize = 0x4000;
+/// Indexed by the RESOLVED CPU number (C's initial_stack per-cpu leg);
+/// the blob's rsp = base + cpu * SIZE puts cpu 1..3 in slots 0..2
+/// (slot 3 spare). 4 KiB-aligned (the wrapper carries repr(align)) so
+/// slot tops are 16-byte aligned for the SysV ABI.
+#[repr(align(4096))]
+#[allow(dead_code)] // the consumer is the blob (movabsq $F21_AP_STACKS)
+struct F21SlotArr([[u8; F21_AP_STACK_SIZE]; 4]);
+#[no_mangle]
+static mut F21_AP_STACKS: F21SlotArr = F21SlotArr([[0; F21_AP_STACK_SIZE]; 4]);
+/// The blob-phase scratch stacks: the APIC-ID-lookup CALL (the blob
+/// leg BEFORE the cpu number is known) runs on slot = APIC ID & 3 —
+/// recorded deviation from C's fully stackless .Llookup_AP walk
+/// (design §5.1); the divergent-APIC wrap arm can only corrupt this
+/// scratch array (the poison path stays loud).
+#[repr(align(4096))]
+#[allow(dead_code)] // the consumer is the blob (movabsq $F21_AP_SCRATCH)
+struct F21ScratchArr([[u8; F21_AP_STACK_SIZE]; 4]);
+#[no_mangle]
+static mut F21_AP_SCRATCH: F21ScratchArr = F21ScratchArr([[0; F21_AP_STACK_SIZE]; 4]);
+/// The resolved `init_udelay` on this platform: `smp_set_init_udelay`
+/// (smpboot.c:823-839) takes the AMD family >= 0xF leg ⇒ 0 (the SIPI
+/// loop then runs its udelay(10)/udelay(10) arms).
+const F21_INIT_UDELAY: u32 = 0;
+/// The divergent-AP poison signature (lookup failure / out-of-model
+/// sync arms) — the BSP renders it as the sentinel (design §5.6).
+const F21_POISON_SIG: u8 = 0xA5;
+/// The wait-online fail-loud bound in seconds (C's parallel-path wait
+/// is a completion; a silent hang is never an acceptable payload
+/// outcome — recorded, design §5.7).
+const F21_WAIT_TIMEOUT_S: u64 = 10;
+/// `check_tsc_warp`'s `loop_timeout` (tsc_sync.c:340-343): 20 ms when
+/// the coming-up core is single-threaded — the fixture (the F16D3
+/// primary-thread census) — else 2.
+const F21_SYNC_TIMEOUT_MS: u32 = 20;
+
+// The trampoline blob bounds (the .tramp section; link.ld).
+extern "C" {
+    static f21_trampoline_start: u8;
+    static f21_trampoline_end: u8;
+}
+
+/// `cpu_callin_mask` analogue + the cpuhp sync-state ALIVE marker:
+/// F21_CALLIN[cpu] = 1 is the AP's FIRST live store after the stack
+/// swap (start_secondary position); the BSP releases it (below) per
+/// `cpuhp_ap_sync_alive` (smpboot.c:268-273 — the AP spin-waits for
+/// the control CPU, which serializes the tsc_sync protocol exactly as
+/// in C). 1 = alive, 2 = released+proceeding.
+static F21_CALLIN: [core::sync::atomic::AtomicU8; 4] = [
+    core::sync::atomic::AtomicU8::new(0),
+    core::sync::atomic::AtomicU8::new(0),
+    core::sync::atomic::AtomicU8::new(0),
+    core::sync::atomic::AtomicU8::new(0),
+];
+/// `cpu_online_mask` (the LIVE count feeds the "Brought up" line):
+/// bit 0 = the boot CPU (online since the smp_prepare_boot_cpu era),
+/// the APs set their bits at the end of start_secondary.
+static F21_ONLINE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+/// The divergent-AP poison (checked by the BSP wait loops).
+static F21_POISON: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+// tsc_sync.c file-statics :246-260 (the bringup rendezvous is
+// serialized per `cpuhp_ap_sync_alive`, so the SHARED counters match
+// C one-for-one).
+static F21_SYNC_START: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static F21_SYNC_STOP: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static F21_SYNC_RUNS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static F21_SYNC_WARPS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static F21_SYNC_RANDOM: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static F21_SYNC_MAX_WARP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static F21_SYNC_LAST_TSC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// The `smp_call_function_single(cpu0, check_tsc_sync_source, cpu, 0)`
+/// substitution (tsc_sync.c:449-450): the AP raises `cpu + 1`; the
+/// BSP runs the source leg in the wait phase (same code, same CPU —
+/// design §4).
+static F21_SYNC_REQ: [core::sync::atomic::AtomicU32; 4] = [
+    core::sync::atomic::AtomicU32::new(0),
+    core::sync::atomic::AtomicU32::new(0),
+    core::sync::atomic::AtomicU32::new(0),
+    core::sync::atomic::AtomicU32::new(0),
+];
+
+/// The out-of-model boundary (design §5.8): every arm is a divergence
+/// from the golden bring-up (delivery error, AP poison, warp, timeout,
+/// page admission, state drift). NEVER on the golden path.
+fn panic_model_f21(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: f21 ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+fn f21_pause() {
+    unsafe { core::arch::asm!("pause", options(nomem, nostack)) };
+}
+
+/// `delay_tsc(cycles)` (lib/delay.c:61-96) over the LIVE TSC. The
+/// preempt/migration rebalance legs are the payload's non-preemptive
+/// boot context on one BSP (recorded).
+fn f21_delay_tsc(cycles: u64) {
+    let bclock = unsafe { rdtsc() };
+    loop {
+        let now = unsafe { rdtsc() };
+        if now.wrapping_sub(bclock) >= cycles {
+            break;
+        }
+        f21_pause();
+    }
+}
+
+/// `__const_udelay` (lib/delay.c:~205-216): the `mull` 32x32→64 high
+/// word +1 fed to `__delay`, and `udelay(n) = __const_udelay(n *
+/// 1000)`. The LIVE `loops_per_jiffy` is the F.6b tsc-era value (the
+/// same global the Calibrating-delay line printed).
+fn f21_udelay(us: u32) {
+    let lpj = unsafe { (*core::ptr::addr_of!(F6B_TSC)).loops_per_jiffy };
+    if lpj == 0 {
+        panic_model_f21(b"udelay-no-lpj", 0);
+    }
+    let xloops = (us as u64).wrapping_mul(1000).wrapping_mul(4);
+    let m = lpj.wrapping_mul(u64::from(clocksource::CONFIG_HZ) / 4);
+    // mull: the 64-bit product of the 32-bit operands, high dword.
+    let prod = (xloops as u32 as u128) * (m as u32 as u128);
+    f21_delay_tsc(((prod >> 32) as u64) + 1);
+}
+
+/// `smpboot_setup_warm_reset_vector` (smpboot.c:139-150): CMOS 0xf ←
+/// 0xa (the RTC-diag-status warm-reset code, cmos: `CMOS_WRITE(0xa,
+/// 0xf)`) + the BDA trampoline vector `0x469 = start_eip >> 4`,
+/// `0x467 = start_eip & 0xf` (TRAMPOLINE_PHYS_HIGH/LOW, apic.h:575-
+/// 576). The `rtc_lock` is the payload's uniprocessor-boot no-op.
+fn f21_warm_reset_setup(start_eip: usize) {
+    // SAFETY: the CMOS index/data pair (0x70/0x71) and the BDA words
+    // at 0x467/0x469 — real, tiny, restored by the leg below after
+    // every kick (C's counter pairs setup/restore per kick,
+    // smpboot.c:1044-1056 + 1128-1130).
+    unsafe {
+        outb(0x70, 0x0f);
+        outb(0x71, 0x0a);
+        core::ptr::write_volatile(0x469 as *mut u16, (start_eip >> 4) as u16);
+        core::ptr::write_volatile(0x467 as *mut u16, (start_eip & 0xf) as u16);
+    }
+}
+
+/// `smpboot_restore_warm_reset_vector` (smpboot.c:152-165): CMOS 0xf
+/// ← 0 and the BDA long at 0x467 zeroed.
+fn f21_warm_reset_restore() {
+    // SAFETY: as above (the restore half).
+    unsafe {
+        outb(0x70, 0x0f);
+        outb(0x71, 0x00);
+        core::ptr::write_volatile(0x467 as *mut u32, 0);
+    }
+}
+
+/// §5.5: the kick-time half of the trampoline placement — the page
+/// was already memblock-ALLOCATED by `f21_reserve_real_mode` (the
+/// C `reserve_real_mode` era, realmode/init.c:47-69, run at the
+/// setup_arch position inside mb5c — see that function for the
+/// `alloc_range` + `memblock_reserve(0, SZ_1M)` placement and its
+/// fold-consistency rationale). This flow copies the blob, applies
+/// the slot fixups (the `real_mode_header` fixups analogue) and
+/// read-backs. Returns the page; silent on success.
+fn f21_install_trampoline() -> usize {
+    // SAFETY: the blob symbols are the .tramp bounds (same section,
+    // ordered — link.ld `.tramp`).
+    let (blob_ptr, blob_len, ok_order) = unsafe {
+        let s = &f21_trampoline_start as *const u8 as usize;
+        let e = &f21_trampoline_end as *const u8 as usize;
+        if e > s {
+            (s, e - s, true)
+        } else {
+            (0, 0, false)
+        }
+    };
+    if !ok_order || blob_len == 0 || blob_len > 0xF00 {
+        panic_model_f21(b"tramp-size", blob_len as u64);
+    }
+    // The page was memblock-ALLOCATED at the F.5-era reservation
+    // (f21_reserve_real_mode — the setup_arch-position analogue);
+    // this flow only consumes it. A zero here means the reservation
+    // era never ran (fail loud, never allocate late: a kick-time
+    // reservation would mutate the memblock ledger AFTER the buddy
+    // model's totalram fold and break the F.4d memline gate — the
+    // first live-boot observation, memline-totalram-fold +143 pages).
+    let base = F21_TRAMP_PAGE.load(core::sync::atomic::Ordering::SeqCst) as u64;
+    if base == 0 {
+        panic_model_f21(b"tramp-not-reserved", 0);
+    }
+    if base + memblock::PAGE_SIZE > F21_REALMODE_LIMIT {
+        panic_model_f21(b"tramp-vector-range", base);
+    }
+    // Copy + the slot fixups + read-back.
+    let lapic = f7a_lapic_base() as u64;
+    // The BSP's LIVE CR3 (the fixture's identity map — F.12a D10:
+    // never reloaded since the decompression stub built it; the AP
+    // joins the same space, C's initial_page_table analogue). Gate:
+    // it must fit the blob's 32-bit code16 load (high dword 0).
+    // SAFETY: ring0; a bare CR3 read (the __flush_tlb_all leg at
+    // :8396 reads it the same way).
+    let cr3: u64;
+    unsafe {
+        core::arch::asm!("mov rax, cr3", lateout("rax") cr3, options(nostack, nomem));
+    }
+    if cr3 >> 32 != 0 {
+        panic_model_f21(b"tramp-cr3-high", cr3);
+    }
+    // SAFETY: the page is memblock-ALLOCATED (the mb5c-era
+    // reservation) and reserved; the identity map covers it (the live CR3 walk — same table the
+    // AP is handed); blob_ptr is the .tramp span.
+    unsafe {
+        core::ptr::copy_nonoverlapping(blob_ptr as *const u8, base as *mut u8, blob_len);
+        // The slots: blob offsets + the copy base.
+        let slot_off = (&f21_trampoline_apicbase as *const u64 as usize) - blob_ptr;
+        core::ptr::write_volatile((base + slot_off as u64) as *mut u64, lapic);
+        let cr3_off = (&f21_trampoline_pgtable as *const u64 as usize) - blob_ptr;
+        core::ptr::write_volatile((base + cr3_off as u64) as *mut u64, cr3);
+        // Read-back gate: first byte, last byte, both slot words.
+        if core::ptr::read_volatile(base as *const u8)
+            != core::ptr::read_volatile(blob_ptr as *const u8)
+            || core::ptr::read_volatile((base + blob_len as u64 - 1) as *const u8)
+                != core::ptr::read_volatile((blob_ptr + blob_len - 1) as *const u8)
+            || core::ptr::read_volatile((base + slot_off as u64) as *const u64) != lapic
+            || core::ptr::read_volatile((base + cr3_off as u64) as *const u64) != cr3
+        {
+            panic_model_f21(b"tramp-copy-readback", blob_len as u64);
+        }
+    }
+    base as usize
+}
+
+// The blob's apicbase-slot symbol (inside .tramp; the offset is used
+// to poke the copy).
+extern "C" {
+    static f21_trampoline_apicbase: u64;
+    static f21_trampoline_pgtable: u64;
+}
+
+/// `reserve_real_mode()` (realmode/init.c:47-69) at the C call
+/// position: setup_arch runs `x86_init.resources.realmode_reserve`
+/// (setup.c:~1122; the x86_init.c:160 default) AFTER every early
+/// low-memory reservation of the mb5c sequence (64 KiB setup.c:819,
+/// image, initrd, setup_data, BIOS/EBDA trims) and long BEFORE mm_init
+/// / buddy init — so the trampoline page and the unconditional
+/// `memblock_reserve(0, SZ_1M)` blanket (:64-67) are inside the
+/// ledger every later fold (the F.4d memline gate) consumes. The
+/// 7.3.9 alloc is the find-top-down-then-reserve shape (the crate's
+/// faithful `alloc_range` port, `__memblock_alloc_range_nid` :1587);
+/// the merge folds the page into the blanket (add()'s union pass =
+/// memblock_merge_regions) — C's exact final state. KHO
+/// (`memblock_clear_kho_scratch`) is out of model. Silent on success.
+fn f21_reserve_real_mode() {
+    // SAFETY: the blob symbols are the .tramp bounds (same section,
+    // ordered — link.ld `.tramp`); the two memblock RegionLists are
+    // the live mb5c lists at the reservation-phase point.
+    unsafe {
+        let s = &f21_trampoline_start as *const u8 as usize;
+        let e = &f21_trampoline_end as *const u8 as usize;
+        let blob_len = e.wrapping_sub(s);
+        if e <= s || blob_len == 0 || blob_len > 0xF00 {
+            panic_model_f21(b"tramp-size", blob_len as u64);
+        }
+        // C's size leg: PAGE_ALIGN of the blob (realmode/init.c:54-56
+        // — the payload blob is one page's worth of code+slots; the
+        // size gate above proves it fits).
+        let memory = &*core::ptr::addr_of!(MB5C_MEMORY);
+        let reserved = &mut *core::ptr::addr_of_mut!(MB5C_RESERVED);
+        let base = memblock::alloc::alloc_range(
+            memory,
+            reserved,
+            memblock::PAGE_SIZE,
+            memblock::PAGE_SIZE,
+            0,
+            F21_REALMODE_LIMIT,
+        );
+        if base == 0 {
+            // C's "No memory below %pa for the real-mode trampoline"
+            // + the NULL real_mode_header death — never on this
+            // fixture (low RAM between the 64 KiB and EBDA
+            // reservations is free); fail loud.
+            panic_model_f21(b"tramp-alloc-fail", F21_REALMODE_LIMIT);
+        }
+        // Defense (the alloc range makes it unreachable): the vector
+        // base>>12 must live below the realmode limit.
+        if base + memblock::PAGE_SIZE > F21_REALMODE_LIMIT {
+            panic_model_f21(b"tramp-vector-range", base);
+        }
+        // The unconditional 0..1 MiB reservation (realmode/init.c:
+        // 64-67).
+        if reserved.add(0, F21_REALMODE_LIMIT).is_err() {
+            panic_model_f21(b"tramp-1m-reserve", base);
+        }
+        F21_TRAMP_PAGE.store(base as usize, core::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The AP's first Rust code (blob call, scratch stack): the
+/// STARTUP_READ_APICID cpu lookup (head_64.S .Llookup_AP analogue —
+/// here over the F16D3 `cpu_to_apicid` LIVE map). A divergent AP
+/// (unknown apicid / the BSP being kicked) poisons and halts; the BSP
+/// renders the sentinel (design §5.6).
+#[no_mangle]
+pub extern "C" fn f21_ap_early(apicid: u64) -> u64 {
+    let st = unsafe { &*core::ptr::addr_of!(F16D3_STATE) };
+    for cpu in 1..F16D3_NR_CPUS {
+        if st.cpu_to_apicid[cpu] != F16D3_BAD_APICID && st.cpu_to_apicid[cpu] as u64 == apicid {
+            return cpu as u64;
+        }
+    }
+    F21_POISON.store(F21_POISON_SIG, core::sync::atomic::Ordering::SeqCst);
+    halt_forever()
+}
+
+/// The AP's `start_secondary` window on the per-CPU stack: the
+/// callin/alive store, the cpuhp_ap_sync_alive release wait, the TSC
+/// sync target leg, the (F.21b) `ap_calibrate_delay` slot, the online
+/// bit, then the park halt. cpu_init/fpu__init_cpu/rcu/early_percpu/
+/// ap_starting and the cpuhp walks are the recorded honest absences
+/// (design §4) — the AP runs with interrupts DISABLED and never
+/// returns.
+#[no_mangle]
+pub extern "C" fn f21_ap_entry(cpu: u64) -> ! {
+    if cpu == 0 || cpu >= 4 {
+        F21_POISON.store(F21_POISON_SIG, core::sync::atomic::Ordering::SeqCst);
+        halt_forever()
+    }
+    let c = cpu as usize;
+    // start_secondary position: the callin/ALIVE store (cpuhp sync
+    // state ALIVE + the notify legs are the recorded absences).
+    F21_CALLIN[c].store(1, core::sync::atomic::Ordering::SeqCst);
+    // `cpuhp_ap_sync_alive` (smpboot.c:268-273): spin until the
+    // control CPU releases this CPU (the serialization that makes the
+    // shared tsc_sync counters safe — the F.21a release gate).
+    while F21_CALLIN[c].load(core::sync::atomic::Ordering::SeqCst) < 2 {
+        f21_pause();
+    }
+    // Check TSC synchronization with the control CPU
+    // (start_secondary, smpboot.c:283).
+    f21_check_tsc_sync_target(c);
+    // `ap_calibrate_delay()` (smpboot.c:290 + :213-224) — THE F.21b
+    // HOOK lands here: calibrate_delay_direct over the LIVE
+    // rdtsc-delay_read_timer + JIFFIES_64, the golden L152-L154 drop
+    // trio, cpu_data(cpu).loops_per_jiffy. Absent (honest, B-33-2)
+    // until F.21b; the boot CPU's loops_per_jiffy (3686233) feeds
+    // impress_friends meanwhile.
+    // start_secondary's online leg (the lock_vector_lock window is
+    // the recorded absence): set CPU online.
+    F21_ONLINE.fetch_or(1u64 << c, core::sync::atomic::Ordering::SeqCst);
+    // The park (idle_threads absent — design §4): halt forever with
+    // interrupts never enabled.
+    halt_forever()
+}
+
+/// `check_tsc_warp(timeout)` (tsc_sync.c:266-325): the two-CPU TSC
+/// backwards-detection loop over the `last_tsc` mailbox. The
+/// arch_spin_lock critical section (prev/now/store) is the atomic
+/// `swap` of the same value order (the lock protects exactly that
+/// read-modify-write). `touch_nmi_watchdog` is a recorded no-op.
+fn f21_check_tsc_warp(timeout_ms: u32) -> u64 {
+    let tsc_khz = unsafe { (*core::ptr::addr_of!(F6B_TSC)).tsc_khz };
+    let start = unsafe { rdtsc() };
+    let end = start.wrapping_add(tsc_khz.wrapping_mul(timeout_ms as u64));
+    let mut cur_max_warp: u64 = 0;
+    let mut cur_warps: u32 = 0;
+    let mut i: u32 = 0;
+    loop {
+        // The sync_lock critical section (prev LOAD, TSC read, mailbox
+        // STORE as one indivisible unit — emulated by CAS-retry, the
+        // lock's semantics exactly). The ORDER is load-bearing: C
+        // reads prev BEFORE now, so `prev` is always a TSC read that
+        // retired strictly before mine and prev <= now holds on any
+        // monotonic clock. A bare swap (now-read first) lets a peer's
+        // later read land as prev > now — a FALSE warp the fixture
+        // dutifully reports (observed sync-source-warps 0x9d9b).
+        let mut prev;
+        let mut now;
+        loop {
+            prev = F21_SYNC_LAST_TSC.load(core::sync::atomic::Ordering::SeqCst);
+            now = unsafe { rdtsc() };
+            if F21_SYNC_LAST_TSC
+                .compare_exchange(
+                    prev,
+                    now,
+                    core::sync::atomic::Ordering::SeqCst,
+                    core::sync::atomic::Ordering::SeqCst,
+                )
+                .is_ok()
+            {
+                break;
+            }
+        }
+        if i & 7 == 0 {
+            if now.wrapping_sub(start) > end.wrapping_sub(start) || i > 10_000_000 {
+                break;
+            }
+            f21_pause();
+        }
+        if prev > now {
+            F21_SYNC_MAX_WARP.fetch_max(prev - now, core::sync::atomic::Ordering::SeqCst);
+            cur_max_warp = F21_SYNC_MAX_WARP.load(core::sync::atomic::Ordering::SeqCst);
+            if cur_warps != F21_SYNC_WARPS.load(core::sync::atomic::Ordering::SeqCst) {
+                F21_SYNC_RANDOM.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+            }
+            F21_SYNC_WARPS.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+            cur_warps = F21_SYNC_WARPS.load(core::sync::atomic::Ordering::SeqCst);
+        }
+        i += 1;
+    }
+    // C's WARN(!(now - start)) zero-delta arm: the TSC readout being
+    // "totally broken" — out of model (the payload's TSC era ran a
+    // live calibration; a zero delta would desync far earlier).
+    cur_max_warp
+}
+
+/// The AP-side `check_tsc_sync_target` (tsc_sync.c:432-516) over the
+/// LIVE gates. The golden family: unsynchronized_tsc() == false
+/// (re-derived with the SAME inputs as the F.6b era),
+/// X86_FEATURE_TSC_ADJUST ABSENT on the fixture (CPUID.1:EBX[0]
+/// live), tsc_clocksource_reliable false ⇒ the rendezvous genuinely
+/// runs against the BSP's source leg. The TSC_ADJUST save/adjust and
+/// warp-retry compensations are the documented out-of-model arms.
+fn f21_check_tsc_sync_target(cpu: usize) {
+    let ext_max = cpuid_leaf(0x8000_0000).0;
+    let edx87 = if ext_max >= 0x8000_0007 {
+        cpuid_leaf(0x8000_0007).3
+    } else {
+        0
+    };
+    let ebx7 = cpuid_subleaf(7, 0).1;
+    let is_intel = unsafe { (*core::ptr::addr_of!(F6B_TSC)).is_intel };
+    let rel = tsc::check_system_tsc_reliable(edx87, ebx7, 1);
+    if tsc::unsynchronized_tsc(true, false, edx87, rel.clocksource_reliable, is_intel, 1) {
+        // The silent early return (tsc_sync.c:440-441). On the golden
+        // family this is FALSE — a true here means the fixture moved
+        // (the tsc_era gates would have diverged earlier anyway):
+        // fail loud, never silently skip.
+        panic_model_f21(b"sync-unsync-tsc", edx87 as u64);
+    }
+    // tsc_store_and_check_tsc_adjust (tsc_sync.c:181-189: the
+    // !TSC_ADJUST leg returns false; the ADJUST-present era would run
+    // the rdmsr/wrmsr sanitize + retry legs — OUT OF MODEL).
+    let has_adjust = cpuid_leaf(1).1 & (1 << 0) != 0;
+    if has_adjust {
+        panic_model_f21(b"sync-adjust-era", 0);
+    }
+    if rel.clocksource_reliable {
+        // The silent skip leg (tsc_sync.c:452-454) — FALSE on the
+        // fixture (the F.6b must_verify model); a true here moved the
+        // fixture.
+        panic_model_f21(b"sync-reliable-era", 0);
+    }
+    // The smp_call_function_single substitution: raise the request
+    // slot for the BSP.
+    F21_SYNC_REQ[cpu].store(cpu as u32 + 1, core::sync::atomic::Ordering::SeqCst);
+    // The target rendezvous (tsc_sync.c:457-477, cpus = 2).
+    F21_SYNC_START.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+    while F21_SYNC_START.load(core::sync::atomic::Ordering::SeqCst) != 2 {
+        f21_pause();
+    }
+    let cur_max_warp = f21_check_tsc_warp(F21_SYNC_TIMEOUT_MS);
+    let _gbl_max_warp = F21_SYNC_MAX_WARP.load(core::sync::atomic::Ordering::SeqCst);
+    F21_SYNC_STOP.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+    while F21_SYNC_STOP.load(core::sync::atomic::Ordering::SeqCst) != 2 {
+        f21_pause();
+    }
+    F21_SYNC_STOP.store(0, core::sync::atomic::Ordering::SeqCst);
+    if F21_SYNC_RUNS.load(core::sync::atomic::Ordering::SeqCst) == 0 {
+        return; // the silent pass (tsc_sync.c:388-391 pr_debug only)
+    }
+    // C's retry arm: cur->adjusted += warp; pr_warn compensate; the
+    // MSR_IA32_TSC_ADJUST write; goto retry. TSC_ADJUST is absent on
+    // the fixture (guarded above) and TCG TSCs are synchronized — a
+    // warp here (or any test_runs left set) is the out-of-model arm.
+    panic_model_f21(b"sync-warp", cur_max_warp);
+}
+
+/// The BSP-side `check_tsc_sync_source` (tsc_sync.c:355-430), run
+/// from the wait phase as the AP's queued call-function substitute.
+fn f21_check_tsc_sync_source(cpu: usize) {
+    // test_runs = 1 (no TSC_ADJUST — the 3-run arm was sentinel'd at
+    // the target gate).
+    F21_SYNC_RUNS.store(1, core::sync::atomic::Ordering::SeqCst);
+    loop {
+        // Wait for the target to start (:369-371).
+        while F21_SYNC_START.load(core::sync::atomic::Ordering::SeqCst) != 1 {
+            f21_pause();
+        }
+        F21_SYNC_START.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+        f21_check_tsc_warp(F21_SYNC_TIMEOUT_MS);
+        while F21_SYNC_STOP.load(core::sync::atomic::Ordering::SeqCst) != 1 {
+            f21_pause();
+        }
+        let warps = F21_SYNC_WARPS.load(core::sync::atomic::Ordering::SeqCst);
+        if warps == 0 {
+            F21_SYNC_RUNS.store(0, core::sync::atomic::Ordering::SeqCst);
+        } else {
+            // C's failure arms (:395-408): the pr_warn trio +
+            // schedule_work(mark_tsc_unstable("check_tsc_sync_source
+            // failed")) — OUT OF MODEL (the golden family passes).
+            let mw = F21_SYNC_MAX_WARP.load(core::sync::atomic::Ordering::SeqCst);
+            panic_model_f21(b"sync-source-warps", mw);
+        }
+        // Reset (:411-416).
+        F21_SYNC_START.store(0, core::sync::atomic::Ordering::SeqCst);
+        F21_SYNC_RANDOM.store(0, core::sync::atomic::Ordering::SeqCst);
+        F21_SYNC_WARPS.store(0, core::sync::atomic::Ordering::SeqCst);
+        F21_SYNC_MAX_WARP.store(0, core::sync::atomic::Ordering::SeqCst);
+        F21_SYNC_LAST_TSC.store(0, core::sync::atomic::Ordering::SeqCst);
+        // Let the target continue (:419).
+        F21_SYNC_STOP.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+        // C's `if (test_runs > 0) goto retry` — test_runs is 0 after
+        // the pass; the retry loop can never re-run on this fixture.
+        if F21_SYNC_RUNS.load(core::sync::atomic::Ordering::SeqCst) == 0 {
+            break;
+        }
+    }
+    let _ = cpu;
+}
+
+/// The F.21a bring-up (bringup_nonboot_cpus → the HOTPLUG_PARALLEL
+/// path: `cpuhp_bringup_mask(CPUHP_BP_KICK_AP)` then `... CPUHP_ONLINE`
+/// over the PRESENT mask minus the boot CPU; kernel/cpu.c:1830-1882).
+/// Returns the LIVE online count for the "Brought up" line. The
+/// mtrr_save_state leg of native_kick_ap (mtrr.c:601-610) is the F.22
+/// honest absence (the mtrr_state era owns it — inventory 08).
+fn f21_bringup_secondary_cpus(ncpus: usize, nnodes: usize) -> u64 {
+    let tramp = f21_install_trampoline();
+    let st = unsafe { &*core::ptr::addr_of!(F16D3_STATE) };
+    // The bookkeeping arrays are the pinned-VM size (the mb33
+    // topology gate checks ncpus == 4 AFTER this era; a wider present
+    // set is the explicit out-of-model arm here, never an
+    // out-of-bounds index).
+    if st.cpu_present >> 4 != 0 {
+        panic_model_f21(b"cpu-count-overflow", st.cpu_present);
+    }
+    let mut lapic = F7aLapic {
+        base: f7a_lapic_base(),
+    };
+    let lvr = apic::ApicAccess::read(&mut lapic, apic::apicdef::APIC_LVR);
+    let integrated = apic::apicdef::apic_integrated(apic::apicdef::get_apic_version(lvr));
+    if !integrated {
+        // The `num_starts = 0` world: no SIPI can land (smpboot.c:884-
+        // 888). The F.7a readback era already proved the integrated
+        // controller; a drift here never boots the APs.
+        panic_model_f21(b"lvr-not-integrated", u64::from(lvr));
+    }
+
+    // --- phase 1: KICK (announce_cpu + the wakeup, no waits).
+    let mut kicked = 0usize;
+    for cpu in 1..F16D3_NR_CPUS {
+        if (st.cpu_present >> cpu) & 1 == 0 {
+            continue;
+        }
+        let apicid = st.cpu_to_apicid[cpu];
+        // native_kick_ap's guards (:1091-1102): BAD_APICID /
+        // apic_id_valid (max_apic_id 0xFF xAPIC) / phys_cpu_present_map
+        // — C's pr_err-abort arms render as the sentinel.
+        if apicid == F16D3_BAD_APICID || apicid > 0xFF {
+            panic_model_f21(b"bad-apicid", u64::from(apicid));
+        }
+        if (st.phys_cpu_present_map[(apicid >> 6) as usize] >> (apicid & 63)) & 1 == 0 {
+            panic_model_f21(b"apicid-not-present", u64::from(apicid));
+        }
+        kicked += 1;
+        // do_boot_cpu :1044-1056: the warm-reset vector + the ESR
+        // paranoia (inside the crate sequence).
+        f21_warm_reset_setup(tramp);
+        // do_boot_cpu :1067-1073: the fixture's xAPIC driver has NO
+        // wakeup_secondary_cpu_64 ⇒ the RM trampoline path with
+        // start_ip = the (page-aligned) trampoline page: the SIPI
+        // vector is base >> 12 and the AP's CS base = vector << 12
+        // round-trips exactly.
+        let out = apic::wakeup_secondary_cpu_via_init(
+            &mut lapic,
+            apicid,
+            tramp as u64,
+            true,
+            F21_INIT_UDELAY,
+            f21_udelay,
+        );
+        // native_kick_ap :1128-1130 restore.
+        f21_warm_reset_restore();
+        // :946-950 C's `pr_err("APIC never delivered???")` /
+        // `pr_err("APIC delivery error (%lx)")` — out of model.
+        if out.send_status != 0 || out.accept_status != 0 {
+            panic_model_f21(
+                b"delivery-error",
+                (u64::from(out.send_status) << 32) | u64::from(out.accept_status),
+            );
+        }
+    }
+    if kicked + 1 != ncpus {
+        panic_model_f21(b"kick-count-drift", kicked as u64);
+    }
+
+    // announce_cpu's records (smpboot.c:954-990): the header + the
+    // node line with the per-KICK tokens. COMMITTED at the kick-phase
+    // end (F.21a: no AP records exist yet, so the commit position
+    // equals C's cont flush; F.21b moves the flush BEFORE the first
+    // AP drop record — design §5.4). Tokens from the LIVE kicked set
+    // (descending order never happens: the ascending walk above).
+    record(|co| {
+        co.bytes(b"smpboot: x86: Booting SMP configuration:");
+    });
+    if ncpus > 1 {
+        let width = num_digits(ncpus as u64) + 1;
+        let node_width = num_digits(nnodes as u64) + 1;
+        record(|co| {
+            co.bytes(b".... node ");
+            pad(co, node_width - num_digits(0)); // %*s before "#0"
+            co.bytes(b"#0");
+            co.bytes(b", CPUs:  ");
+            pad(co, width + 1); // the BSP padding leg (announce first)
+            for cpu in 1..F16D3_NR_CPUS {
+                if (st.cpu_present >> cpu) & 1 == 0 {
+                    continue;
+                }
+                pad(co, width - num_digits(cpu as u64)); // %*s#%d
+                co.bytes(b"#");
+                co.dec_width(cpu as u64, 0);
+            }
+        });
+    }
+
+    // --- phase 2: WAIT each present cpu online (serial — the
+    // cpuhp_ap_sync_alive releases gate each AP).
+    let deadline = unsafe { rdtsc() }.wrapping_add(
+        unsafe { (*core::ptr::addr_of!(F6B_TSC)).tsc_khz }
+            .wrapping_mul(1000)
+            .wrapping_mul(F21_WAIT_TIMEOUT_S),
+    );
+    for cpu in 1..F16D3_NR_CPUS {
+        if (st.cpu_present >> cpu) & 1 == 0 {
+            continue;
+        }
+        // cpuhp_ap_sync_alive's control side: wait for this AP's
+        // CALLIN=1 (ALIVE) BEFORE releasing it. Releasing early is a
+        // deadlock, not just a race: the not-yet-arrived AP later
+        // stores CALLIN=1 over the release (fixture trace:
+        // wait-online-timeout at 0x1 with every token announced),
+        // and the serialization is what makes the shared tsc_sync
+        // counters safe. The boot-wait arms (C's ~minute
+        // wait_for_completion + cpu_report_death) render as the
+        // same sentinel.
+        loop {
+            if F21_POISON.load(core::sync::atomic::Ordering::SeqCst) != 0 {
+                panic_model_f21(b"ap-poison", cpu as u64);
+            }
+            if F21_CALLIN[cpu].load(core::sync::atomic::Ordering::SeqCst) >= 1 {
+                break;
+            }
+            if unsafe { rdtsc() } > deadline {
+                panic_model_f21(b"wait-callin-timeout", cpu as u64);
+            }
+            f21_pause();
+        }
+        // SYNC_STATE_SHOULD_ONLINE release.
+        F21_CALLIN[cpu].store(2, core::sync::atomic::Ordering::SeqCst);
+        loop {
+            if F21_POISON.load(core::sync::atomic::Ordering::SeqCst) != 0 {
+                panic_model_f21(b"ap-poison", cpu as u64);
+            }
+            // Serve the AP's queued check_tsc_sync_source (it blocks
+            // in its target rendezvous meanwhile — same as C's
+            // callfunc on cpu0).
+            if F21_SYNC_REQ[cpu].load(core::sync::atomic::Ordering::SeqCst) == cpu as u32 + 1 {
+                F21_SYNC_REQ[cpu].store(0, core::sync::atomic::Ordering::SeqCst);
+                f21_check_tsc_sync_source(cpu);
+            }
+            if (F21_ONLINE.load(core::sync::atomic::Ordering::SeqCst) >> cpu) & 1 != 0 {
+                break;
+            }
+            if unsafe { rdtsc() } > deadline {
+                panic_model_f21(b"wait-online-timeout", cpu as u64);
+            }
+            f21_pause();
+        }
+    }
+
+    // The functional endstate gate (silent on success): ALL kicked
+    // CPUs are LIVE online (this is the real functional witness —
+    // without SIPI-landed APs the boot would never reach here), every
+    // callin ran, the warm-reset BDA cells read restored, and the
+    // vector page reservation is still live.
+    let online = F21_ONLINE.load(core::sync::atomic::Ordering::SeqCst);
+    if online.count_ones() as usize != ncpus {
+        panic_model_f21(b"online-drift", online);
+    }
+    for (cpu, callin) in F21_CALLIN.iter().enumerate() {
+        if cpu != 0
+            && (st.cpu_present >> cpu) & 1 != 0
+            && callin.load(core::sync::atomic::Ordering::SeqCst) != 2
+        {
+            panic_model_f21(b"callin-drift", cpu as u64);
+        }
+    }
+    let bda = unsafe { core::ptr::read_volatile(0x467 as *const u32) };
+    if bda != 0 {
+        panic_model_f21(b"warmreset-bda", u64::from(bda));
+    }
+    let res = unsafe { &*core::ptr::addr_of!(MB5C_RESERVED) };
+    let page = F21_TRAMP_PAGE.load(core::sync::atomic::Ordering::SeqCst) as u64;
+    let still = res
+        .iter()
+        .any(|r| r.base <= page && page + 0x1000 <= r.base + r.size);
+    if !still {
+        panic_model_f21(b"tramp-reservation-lost", page);
+    }
+    // The caller formats "%d CPUs" — the COUNT, not the mask (the
+    // mask 0xF would print 15; first live-boot observation).
+    online.count_ones() as u64
+}
+
 /// M-B.33: the smpbringup window (golden L143, L144-L146, L150;
 /// design docs/design/boot-mid-window-slice.md §14). Mirrors
 /// tmigr_init (kernel/time/timer_migration.c:2110-2177, the
@@ -14257,7 +15216,10 @@ fn acpi_topology() -> (usize, usize) {
 /// CPU%s" with str_plural) and the announce_cpu() leg of the
 /// secondary bringup (arch/x86/kernel/smpboot.c:954-990 — "x86:
 /// Booting SMP configuration:", ".... node %*s#%d, CPUs:  ", the
-/// width+1 BSP padding, "%*s#%d" per secondary). TOPOLOGY INPUTS ARE
+/// width+1 BSP padding, "%*s#%d" per secondary). F.21 RE-EARNED the
+/// announce trio from the LIVE bring-up (f21_bringup_secondary_cpus
+/// above; the mb33 announcement-only composition was deleted).
+/// TOPOLOGY INPUTS ARE
 /// RUNTIME: the legacy RSDP walk (acpi_find_root_pointer,
 /// drivers/acpi/acpica/tbxfroot.c — EBDA segment ptr @0x40E <<4 then
 /// [0xE0000, 0x100000), step 16), the RSDT/XSDT entries, the MADT
@@ -14331,35 +15293,18 @@ fn mb33_smpbringup_window(zp: usize) {
         co.bytes(b"smp: Bringing up secondary CPUs ...");
     });
 
-    // --- L145/L146: announce_cpu (smpboot.c:954-990) during
-    // bringup_nonboot_cpus (ascending secondary cpu ids; the BSP is
-    // never announced — its column is the width+1 padding;
-    // width = num_digits(num_possible_cpus()) + 1, node_width =
-    // num_digits(num_possible_nodes()) + 1 — the single node prints
-    // with the first secondary, all padding legs composed).
-    record(|co| {
-        co.bytes(b"smpboot: x86: Booting SMP configuration:");
-    });
-    if ncpus > 1 {
-        let width = num_digits(ncpus as u64) + 1;
-        let node_width = num_digits(nnodes as u64) + 1;
-        record(|co| {
-            co.bytes(b".... node ");
-            pad(co, node_width - num_digits(0)); // %*s before "#0"
-            co.bytes(b"#0");
-            co.bytes(b", CPUs:  ");
-            pad(co, width + 1); // the BSP padding leg
-            for cpu in 1..ncpus {
-                pad(co, width - num_digits(cpu as u64)); // %*s#%d
-                co.bytes(b"#");
-                co.dec_width(cpu as u64, 0);
-            }
-        });
-    }
+    // --- L145/L146: the announce_cpu legs (smpboot.c:954-990) now
+    // ride the REAL bring-up (F.21): the header + node line commit at
+    // the kick-phase end, the tokens from the LIVE kicked present
+    // set, and the LAPIC INIT/SIPI kicks + the online waits between
+    // (f21_bringup_secondary_cpus). The mb33-era announcement
+    // composition is deleted; this window is re-earned byte-exact.
+    let online = f21_bringup_secondary_cpus(ncpus, nnodes);
 
     // --- L150: smp_init's completion (kernel/smp.c:1129-1131,
-    // num_online_nodes()/num_online_cpus() = the full set at this
-    // pin; str_plural(n) = "s" for n > 1).
+    // num_online_nodes()/num_online_cpus() — num_online_cpus() is now
+    // the LIVE F21_ONLINE count re-earned from the real APs;
+    // str_plural(n) = "s" for n > 1).
     record(|co| {
         co.bytes(b"smp: Brought up ");
         co.dec_width(nnodes as u64, 0);
@@ -14368,9 +15313,9 @@ fn mb33_smpbringup_window(zp: usize) {
             co.bytes(b"s");
         }
         co.bytes(b", ");
-        co.dec_width(ncpus as u64, 0);
+        co.dec_width(online, 0);
         co.bytes(b" CPU");
-        if ncpus > 1 {
+        if online > 1 {
             co.bytes(b"s");
         }
     });
@@ -28014,6 +28959,15 @@ fn mb5c_memory_accounting(zp: usize) {
         // --- e820__memblock_setup ingestion (e820.c:1288-1348) ---
         let nr = *kernel_nr as usize;
         let _ = memblock::ingest_e820_table(&kernel_table[..nr], &mut *memory, &mut *reserved);
+
+        // F.21a: reserve_real_mode (realmode/init.c:47-69) at the C
+        // setup_arch position x86_platform.realmode_reserve()
+        // (setup.c:1136) — AFTER e820__memblock_setup (so the memory
+        // list is populated) and BEFORE reserve_initrd (:1185). The
+        // trampoline page + 0..1 MiB blanket must be in the ledger
+        // BEFORE the buddy model folds totalram (the F.4d memline
+        // gate; see f21_reserve_real_mode).
+        f21_reserve_real_mode();
 
         // --- "RAMDISK:" line (reserve_initrd, setup.c:373-374) ---
         if has_initrd {

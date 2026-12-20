@@ -148,6 +148,31 @@ pub mod apicdef {
     pub const fn get_apic_maxlvt(lvr: u32) -> u32 {
         (lvr >> 16) & 0xff
     }
+
+    /// `APIC_INT_ASSERT` (apicdef.h:86) — the ICR0 level bit's
+    /// ASSERT encoding used by the INIT-assert write.
+    pub const APIC_INT_ASSERT: u32 = 0x04000;
+    /// `APIC_DM_STARTUP` (apicdef.h:97) — the SIPI delivery mode
+    /// (QEMU v11.1.4 hw/intc/apic.c dispatches `bits8-10 == 6` to
+    /// `apic_startup`, the ICR write case).
+    pub const APIC_DM_STARTUP: u32 = 0x00600;
+    /// `APIC_DEST_PHYSICAL` (apicdef.h:89) — dest-mode bit 11 clear
+    /// (the wakeup writes' addressing; the C code spells the leg
+    /// through `APIC_DEST_NOSHORT`/physical which are both 0).
+    pub const APIC_DEST_PHYSICAL: u32 = 0x00000;
+
+    /// `SET_APIC_DEST_FIELD` (apicdef.h; used by
+    /// `native_apic_icr_write`'s ICR2 leg, apic.c:230).
+    pub const fn set_xapic_dest_field(x: u32) -> u32 {
+        x << 24
+    }
+
+    /// `APIC_INTEGRATED(x)` (apicdef.h:38, the !CONFIG_X86_32 form
+    /// at :37-38): `(x) & 0xF0` — the `wakeup_secondary_cpu_via_init`
+    /// `num_starts` gate (smpboot.c:884-888).
+    pub const fn apic_integrated(version: u32) -> bool {
+        (version & 0xF0) != 0
+    }
 }
 
 use apicdef::*;
@@ -569,5 +594,161 @@ pub fn handle_spurious_interrupt<A: ApicAccess + ?Sized>(
         apic.eoi();
     } else {
         event(SpuriousEvent::NotPending { vector, cpu });
+    }
+}
+
+// ===========================================================================
+// F.21: the secondary-CPU kick (arch/x86/kernel/smpboot.c).
+// ===========================================================================
+
+/// `native_safe_wait_icr_idle` (the `safe_wait_icr_idle` static_call
+/// target, apic.c; the `safe_apic_wait_icr_idle` wrapper at
+/// asm/apic.h:463-466): poll `APIC_ICR & APIC_ICR_BUSY` with the
+/// bounded `try_count > 0x20000` give-up (the crate's
+/// `sync_arb_ids` documents the same spin bound); returns the stuck
+/// BUSY bit (C's `return apic_icr`) or 0 when idle.
+pub fn safe_apic_wait_icr_idle<A: ApicAccess + ?Sized>(apic: &mut A) -> u32 {
+    let mut try_count: u64 = 0;
+    loop {
+        let apic_icr = apic.read(apicdef::APIC_ICR) & apicdef::APIC_ICR_BUSY;
+        if apic_icr != 0 {
+            // C: `if (try_count++ > 0x20000) return apic_icr;`
+            if try_count > 0x20000 {
+                return apic_icr;
+            }
+            try_count += 1;
+        } else {
+            break;
+        }
+    }
+    0
+}
+
+/// `native_apic_icr_write(low, id)` (apic.c:225-233): the xAPIC
+/// memory-driver ICR pair — ICR2 = `SET_XAPIC_DEST_FIELD(id)` FIRST,
+/// then ICR = `low` (the write that starts delivery; QEMU v11.1.4
+/// apic.c case 0x30 reads `dest = (icr[1] >> 24) & 0xff`). The
+/// `local_irq_save` critical section is the payload's
+/// single-BSP-boot context (recorded; the AP never kicks).
+pub fn apic_icr_write<A: ApicAccess + ?Sized>(apic: &mut A, low: u32, id: u32) {
+    apic.write(apicdef::APIC_ICR2, apicdef::set_xapic_dest_field(id));
+    apic.write(apicdef::APIC_ICR, low);
+}
+
+/// `send_init_sequence` (smpboot.c:843-865): the ESR paranoia legs,
+/// the INIT-assert write (`APIC_INT_LEVELTRIG | APIC_INT_ASSERT |
+/// APIC_DM_INIT`), `safe_apic_wait_icr_idle`,
+/// `udelay(init_udelay)` (0 on the fixture — the AMD family 0xF leg
+/// of `smp_set_init_udelay`, smpboot.c:823-839), the INIT-deassert
+/// write (LEVELTRIG without ASSERT — QEMU v11.1.4 apic.c:676-686
+/// recognizes the falling edge and only re-syncs arb ids) and the
+/// final idle wait. The delay is injected (the payload's LIVE
+/// `delay_tsc` over the F.6b `loops_per_jiffy`).
+pub fn send_init_sequence<A: ApicAccess + ?Sized, D: FnMut(u32)>(
+    apic: &mut A,
+    phys_apicid: u32,
+    maxlvt: u32,
+    integrated: bool,
+    init_udelay: u32,
+    mut udelay: D,
+) {
+    // :848-854 `if (APIC_INTEGRATED(boot_cpu_apic_version))` with the
+    // maxlvt > 3 Pentium-3AP arm.
+    if integrated {
+        if maxlvt > 3 {
+            apic.write(apicdef::APIC_ESR, 0);
+        }
+        apic.read(apicdef::APIC_ESR);
+    }
+
+    // :856-857 assert INIT on the target CPU.
+    apic_icr_write(
+        apic,
+        apicdef::APIC_INT_LEVELTRIG | apicdef::APIC_INT_ASSERT | apicdef::APIC_DM_INIT,
+        phys_apicid,
+    );
+    safe_apic_wait_icr_idle(apic);
+
+    // :862 udelay(init_udelay) — a no-op delay at init_udelay == 0.
+    udelay(init_udelay);
+
+    // :864-865 deassert INIT.
+    apic_icr_write(
+        apic,
+        apicdef::APIC_INT_LEVELTRIG | apicdef::APIC_DM_INIT,
+        phys_apicid,
+    );
+    safe_apic_wait_icr_idle(apic);
+}
+
+/// The `wakeup_secondary_cpu_via_init` return (smpboot.c:953): the
+/// C `send_status | accept_status` delivery-error pair — 0 on the
+/// golden path; a nonzero leg is C's
+/// `pr_err("APIC never delivered???")`/`pr_err("APIC delivery
+/// error (%lx)")` domain (payload: fail-loud, never a silent boot).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct WakeupOutcome {
+    pub send_status: u32,
+    pub accept_status: u32,
+}
+
+/// `wakeup_secondary_cpu_via_init(phys_apicid, start_eip, cpu)`
+/// (smpboot.c:868-953): the INIT sequence, the
+/// `APIC_INTEGRATED(boot_cpu_apic_version)` num_starts gate
+/// (:884-888), and the STARTUP loop writing
+/// `APIC_DM_STARTUP | (start_eip >> 12)` with the `init_udelay == 0`
+/// `udelay(10)`/`udelay(10)` timing legs (:920-937) and the ESR
+/// accept-status read `& 0xEF` (:938). `preempt_disable`/`mb` are
+/// the payload's single-BSP MMIO-ordered context (recorded).
+pub fn wakeup_secondary_cpu_via_init<A: ApicAccess + ?Sized, D: FnMut(u32)>(
+    apic: &mut A,
+    phys_apicid: u32,
+    start_eip: u64,
+    integrated: bool,
+    init_udelay: u32,
+    mut udelay: D,
+) -> WakeupOutcome {
+    let maxlvt = apicdef::get_apic_maxlvt(apic.read(apicdef::APIC_LVR));
+    send_init_sequence(
+        apic,
+        phys_apicid,
+        maxlvt,
+        integrated,
+        init_udelay,
+        &mut udelay,
+    );
+
+    let num_starts: u32 = if integrated { 2 } else { 0 };
+
+    let mut send_status = 0u32;
+    let mut accept_status = 0u32;
+    for _j in 1..=num_starts {
+        // :899-902 the per-loop ESR paranoia.
+        if maxlvt > 3 {
+            apic.write(apicdef::APIC_ESR, 0);
+        }
+        apic.read(apicdef::APIC_ESR);
+
+        // :919-921 the STARTUP IPI: vector = start_eip >> 12.
+        apic_icr_write(
+            apic,
+            apicdef::APIC_DM_STARTUP | ((start_eip >> 12) as u32 & apicdef::APIC_VECTOR_MASK),
+            phys_apicid,
+        );
+
+        // :926 + :923/:925 `send_status = safe_apic_wait_icr_idle()`
+        // bracketed by the accept-window delays.
+        udelay(if init_udelay == 0 { 10 } else { 300 });
+        send_status = safe_apic_wait_icr_idle(apic);
+        udelay(if init_udelay == 0 { 10 } else { 200 });
+
+        accept_status = apic.read(apicdef::APIC_ESR) & 0xEF;
+        if send_status != 0 || accept_status != 0 {
+            break;
+        }
+    }
+    WakeupOutcome {
+        send_status,
+        accept_status,
     }
 }
