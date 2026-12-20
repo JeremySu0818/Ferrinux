@@ -1808,6 +1808,22 @@ initialization; sequencing does not follow golden line order.
     zero-sentinel, 8 window-checker runs rc=0 (no harness
     change), compare_boot DIFF-PASS ×2, identity diffs vs
     the matrix-f25a baselines permitted-only.
+  - **F.25c LANDED 2026-12-21** (matrix f25c **pass=20 fail=0** (of 20);
+    image 87e627bb…; evidence `docs/evidence/f25c-netfam/`;
+    design `docs/design/f25c-netfam.md`): the net
+    protocol-family cluster is FUNCTIONAL (golden L356-L364,
+    all nine lines byte-identical in order). `rust/net/core`
+    `families` module: `inet6_init`/`packet_init` through the
+    F.12a `SocketCore::sock_register` slot fill + `xfrm_init` /
+    `seg6_init` / `ioam_init` / `p9_client_init` /
+    `dns_resolver_init` / `nf_ct_irc_init` (each performs its
+    registration state transition); payload `f25c_net_families`
+    in golden order with an endstate gate re-reading both
+    family slots. Verification: fmt clean, clippy exactly 8
+    (payload) + clean net-core, workspace tests, 6 spot boots
+    zero-sentinel, 8 window-checker runs rc=0 (no harness
+    change), compare_boot DIFF-PASS ×2, identity diffs vs
+    the matrix-f25b baselines permitted-only.
   - **NEXT (OPEN)**: later frontier (boot order): the initmem
     Freeing trio (L396-L399), the tail-initcall cluster (IPI
     shorthand/taskstats/Magic number/netconsole/cfg80211 …),

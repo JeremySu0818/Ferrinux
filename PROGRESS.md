@@ -67,6 +67,24 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.25c LANDED (matrix f25c **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/f25c-netfam/`; design
+  `docs/design/f25c-netfam.md`): the net protocol-family
+  cluster is FUNCTIONAL (golden L356-L364, all nine lines
+  byte-identical in order). `rust/net/core` `families`
+  module: `inet6_init`/`packet_init` through the F.12a
+  `SocketCore::sock_register` slot fill + `xfrm_init` /
+  `seg6_init` / `ioam_init` / `p9_client_init` /
+  `dns_resolver_init` / `nf_ct_irc_init`; payload
+  `f25c_net_families` in golden order with an endstate gate
+  re-reading both family slots. Verification: fmt clean,
+  clippy exactly 8 (payload) + clean net-core, workspace
+  tests, 6 spot boots zero-sentinel, 8 window-checker runs
+  rc=0 (no harness change), compare_boot DIFF-PASS ×2,
+  identity diffs vs the matrix-f25b baselines permitted-only,
+  image 87e627bb…. Next: **later frontier** (inventory 08
+  NEXT — initmem Freeing trio, tail-initcall cluster,
+  `Run /init`).
 - F.25b LANDED (matrix f25b **pass=20 fail=0** (of 20); evidence
   `docs/evidence/f25b-cluster/`; design
   `docs/design/f25b-cluster.md`): the device-mapper + hid +

@@ -1,0 +1,30 @@
+8c8
+< Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Mon Dec 21 01:16:56 CST 2026
+---
+> Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Mon Dec 21 01:22:10 CST 2026
+31c31
+< tsc: Detected 3686.175 MHz processor
+---
+> tsc: Detected 3686.094 MHz processor
+120,121c120,121
+< clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a44a50e749, max_idle_ns: 881590670907 ns
+< Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.35 BogoMIPS (lpj=3686175)
+---
+> clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a440d6be4d, max_idle_ns: 881591063031 ns
+> Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.18 BogoMIPS (lpj=3686094)
+146,147c146,147
+< smpboot: Total of 4 processors activated (29467.79 BogoMIPS)
+< Memory: 510144K/523764K available (914K kernel code, 772K rwdata, 99K rodata, 0K init, 1935K bss, 13536K reserved, 0K cma-reserved)
+---
+> smpboot: Total of 4 processors activated (29671.20 BogoMIPS)
+> Memory: 510136K/523764K available (919K kernel code, 772K rwdata, 99K rodata, 0K init, 1935K bss, 13544K reserved, 0K cma-reserved)
+342a343,351
+> nf_conntrack_irc: The irc conntrack helper is scheduled for removal.
+> Please contact the netfilter-devel mailing list if you still need this.
+> Initializing XFRM netlink socket
+> NET: Registered PF_INET6 protocol family
+> Segment Routing with IPv6
+> In-situ OAM (IOAM) with IPv6
+> NET: Registered PF_PACKET protocol family
+> Installing 9P2000 support
+> Key type dns_resolver registered
