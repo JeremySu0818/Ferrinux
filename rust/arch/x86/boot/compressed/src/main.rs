@@ -70,6 +70,21 @@ const ZP_HDR_LOADFLAGS: usize = 0x211;
 /// header by extract_kernel (misc.c:413-414) before the kernel entry.
 const KASLR_FLAG: u8 = 0x02;
 
+/// boot_params.acpi_rsdp_addr (uapi bootparam.h:122 — offset 0x070
+/// in this baseline's layout, documented by our bootparam mirror).
+/// Written by get_rsdp_addr() at misc.c:454 (after console_init,
+/// before the heap).
+const ZP_ACPI_RSDP_ADDR: usize = 0x070;
+
+/// acconfig.h:150-173: legacy RSDP scan geometry.
+const ACPI_EBDA_PTR_LOCATION: usize = 0x0000_040E;
+const ACPI_EBDA_WINDOW_SIZE: usize = 1024;
+const ACPI_HI_RSDP_WINDOW_BASE: usize = 0x000E_0000;
+const ACPI_HI_RSDP_WINDOW_SIZE: usize = 0x0002_0000;
+const ACPI_RSDP_SCAN_STEP: usize = 16;
+const ACPI_RSDP_CHECKSUM_LENGTH: usize = 20;
+const ACPI_RSDP_XCHECKSUM_LENGTH: usize = 36;
+
 // ===========================================================================
 // piggy (mkpiggy mirror, D9)
 // ===========================================================================
@@ -297,6 +312,87 @@ stub_boot_stack_top:
 // Stub logic
 // ===========================================================================
 
+/// `compute_checksum` (lib/crypto.. the decompressor's local sum —
+/// compressed/acpi.c uses the ACPI 8-bit sum: bytes summed mod 2^8
+/// must be 0).
+fn acpi_checksum(start: usize, len: usize) -> u8 {
+    let mut sum = 0u8;
+    for i in 0..len {
+        // SAFETY: identity-mapped low memory within the scan
+        // windows (all < 1 MiB, covered by the stub's first-PD
+        // mapping); the reads mirror C's direct `rsdp->…` derefs.
+        // SAFETY: identity-mapped low memory (see below).
+        let b = unsafe { core::ptr::read_volatile((start + i) as *const u8) };
+        sum = sum.wrapping_add(b);
+    }
+    sum
+}
+
+/// `scan_mem_for_rsdp` (compressed/acpi.c:95-127): 16-byte steps;
+/// the `RSD PTR ` signature (ACPI_VALIDATE_RSDP_SIG, actypes.h:530);
+/// 20-byte checksum must be 0; for revision >= 2 the 36-byte
+/// extended checksum must be 0.
+fn scan_mem_for_rsdp(start: usize, len: usize) -> Option<usize> {
+    let mut address = start;
+    while address < start + len {
+        let mut sig = [0u8; 8];
+        for (i, b) in sig.iter_mut().enumerate() {
+            // SAFETY: identity-mapped low memory (see acpi_checksum);
+            // the last byte may read up to +36 past the window end at
+            // the final step — exactly what C's struct deref does.
+            *b = unsafe { core::ptr::read_volatile((address + i) as *const u8) };
+        }
+        // `ACPI_VALIDATE_RSDP_SIG` in this baseline is the plain
+        // 8-byte compare against ACPI_SIG_RSDP "RSD PTR "
+        // (actypes.h:530 — no legacy variant).
+        let sig_ok = sig == *b"RSD PTR ";
+        if sig_ok && acpi_checksum(address, ACPI_RSDP_CHECKSUM_LENGTH) == 0 {
+            // SAFETY: revision lives at offset 15 (< 20) — already
+            // inside the validated checksum window.
+            let revision = unsafe { core::ptr::read_volatile((address + 15) as *const u8) };
+            if revision < 2 || acpi_checksum(address, ACPI_RSDP_XCHECKSUM_LENGTH) == 0 {
+                return Some(address);
+            }
+        }
+        address += ACPI_RSDP_SCAN_STEP;
+    }
+    None
+}
+
+/// `bios_get_rsdp_addr` (compressed/acpi.c:128-153): EBDA pointer
+/// at 0x40E (paragraph-shifted), a 1 KiB window when `> 0x400`,
+/// then the 0xE0000-0xFFFFF upper window.
+fn bios_get_rsdp_addr() -> usize {
+    // SAFETY: fixed low-memory EBDA pointer (acconfig.h:150),
+    // identity mapped; C reads it identically.
+    let ptr = unsafe { core::ptr::read_volatile(ACPI_EBDA_PTR_LOCATION as *const u16) };
+    let ebda = (ptr as usize) << 4;
+    if ebda > 0x400 {
+        if let Some(a) = scan_mem_for_rsdp(ebda, ACPI_EBDA_WINDOW_SIZE) {
+            return a;
+        }
+    }
+    scan_mem_for_rsdp(ACPI_HI_RSDP_WINDOW_BASE, ACPI_HI_RSDP_WINDOW_SIZE)
+        .unwrap_or_default()
+}
+
+/// `get_rsdp_addr` (compressed/acpi.c:156-166): the loader-provided
+/// field (always 0 for this family's boot path — SeaBIOS direct
+/// boot), then the EFI leg (FIXTURE ABSENT: no EFI handover,
+/// `efi_system_table` never set — design f15 D-15-3, never faked),
+/// then the legacy scan. A 0 result stays 0: the kernel's
+/// CONFIG_ACPI_LEGACY_TABLES_LOOKUP fallback owns that case
+/// (design f15 §3, D-15-4).
+fn get_rsdp_addr(zp: usize) -> u64 {
+    // SAFETY: the field was sanitized above; a loader preset is
+    // honoured exactly as C honours it.
+    let pa = unsafe { core::ptr::read_volatile((zp + ZP_ACPI_RSDP_ADDR) as *const u64) };
+    if pa != 0 {
+        return pa;
+    }
+    bios_get_rsdp_addr() as u64
+}
+
 /// Rust entry (called from entry64 with %rdi = zeropage physical).
 /// Mirrors the extract_kernel/decompress_kernel observable subset (D5).
 #[no_mangle]
@@ -320,6 +416,18 @@ pub extern "C" fn stub_rust_main(zp: usize) -> ! {
         //    own sanitize — proven M-B.5b).
         let bp = &mut *(zp as *mut [u8; bootparam::BOOT_PARAMS_SIZE]);
         bootparam::sanitize(bp);
+
+        // 2b. Save the RSDP address for kernel use (misc.c:454,
+        //     AFTER console_init and BEFORE the heap setup — the
+        //     position mirrors C's comment "Have this after
+        //     console_init()"). The kernel's acpi_os_get_root_pointer
+        //     (osl.c:192) reads this field via
+        //     acpi_arch_get_root_pointer (boot.c:1836).
+        let rsdp = get_rsdp_addr(zp);
+        // SAFETY: zp is the 4096-byte zeropage; 0x070 is inside the
+        // struct (uapi bootparam.h:122). (Already inside the fn's
+        // outer unsafe block.)
+        core::ptr::write_volatile((zp + ZP_ACPI_RSDP_ADDR) as *mut u64, rsdp);
 
         // 3. Decompress the piggy blob to PAYLOAD_BASE.
         //    Baseline: decompress_kernel (misc.c:344-362) feeds

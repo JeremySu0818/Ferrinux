@@ -30,6 +30,7 @@ pub mod evsci;
 pub mod hw;
 pub mod hwxface;
 pub mod osl;
+pub mod tbtables;
 
 /// `ACPI_INTERRUPT_NOT_HANDLED` / `ACPI_INTERRUPT_HANDLED`
 /// (include/acpi/acenv.h: 0/1).
@@ -56,6 +57,13 @@ pub enum AStatus {
     /// "While decoding _Lxx/_Exx methods"-class walk failure (an
     /// unmodelled namespace shape — the payload fail-louds).
     OutOfModel,
+    /// `AE_BAD_CHECKSUM` (utcksum.c:66 `acpi_ut_verify_checksum`):
+    /// 8-bit table sum non-zero (F.15a root-table verify; the
+    /// per-table leg with validation enabled).
+    BadChecksum,
+    /// `AE_INVALID_TABLE_LENGTH` (tbutils.c:290): RSDT/XSDT length
+    /// below header + one entry.
+    InvalidTableLength,
 }
 
 impl AStatus {
