@@ -1309,14 +1309,20 @@ pub const ATA_CMD_PACKET: u8 = 0xa0;
 pub const SCSI_OP_INQUIRY: u8 = 0x12;
 /// `MODE_SENSE` (6) opcode (include/scsi/scsi.h).
 pub const SCSI_OP_MODE_SENSE: u8 = 0x1a;
+/// `MODE_SENSE` (10) opcode (include/scsi/scsi.h).
+pub const SCSI_OP_MODE_SENSE_10: u8 = 0x5a;
 /// Command-table CDB offset (drivers/ata/ahci.h
 /// AHCI_CMD_TBL_CDB).
 pub const AHCI_CMD_TBL_CDB: usize = 0x40;
 
 /// Issue a PACKET (0xA0) ATAPI command with a 12-byte CDB and
-/// collect up to 256 data bytes through a one-entry PRDT (the
-/// `ATA_QCFLAG_DMAMAP` leg of `ahci_qc_prep`; data buffer at
-/// scratch offset 1536, same layout as `ata_identify_device`).
+/// collect `transfer_len` data bytes through a one-entry PRDT
+/// (the `ATA_QCFLAG_DMAMAP` leg of `ahci_qc_prep`; data buffer
+/// at scratch offset 1536, same layout as
+/// `ata_identify_device`). `transfer_len` is the CDB allocation
+/// length: `ahci_fill_sg` sets the PRDT byte count from the
+/// scatterlist length, not from a fixed buffer size.
+#[allow(clippy::too_many_arguments)] // mirrors ahci_qc_prep's inputs
 pub fn ata_atapi_command(
     io: &mut dyn ProbeIo,
     bar: u64,
@@ -1324,8 +1330,12 @@ pub fn ata_atapi_command(
     scratch_dma: u64,
     scratch: &mut [u32; 512],
     cdb: &[u8; 12],
+    transfer_len: usize,
     max_polls: u32,
 ) -> Result<[u8; 256], i32> {
+    if transfer_len == 0 || transfer_len > 256 {
+        return Err(EINVAL);
+    }
     let base = (0x100 + (port_no as u64) * 0x80) as u32;
     let _ = bar;
     let cmd_tbl_off = 1280usize;
@@ -1346,12 +1356,24 @@ pub fn ata_atapi_command(
     // in byte 2 of dword 0 (ata_tf_to_fis byte layout,
     // command bit in byte 1).
     let fis0 = cmd_tbl_off / 4;
+    // Byte 3 (feature) carries ATAPI_PKT_DMA (bit 0) for a
+    // DMA packet command (libata-scsi.c:3191); the reference
+    // INQUIRY runs DMA, so mirror it.
     store32(
         scratch,
         fis0,
-        (FIS_TYPE_REG_H2D as u32) | (1 << 15) | ((ATA_CMD_PACKET as u32) << 16),
+        (FIS_TYPE_REG_H2D as u32) | (1 << 15) | ((ATA_CMD_PACKET as u32) << 16) | (1 << 24),
     );
-    store32(scratch, fis0 + 1, 0xa0 << 24); // device byte (devno 0)
+    // dword 1: lbal=0, lbam/lbah = byte count limit
+    // (libata-scsi.c:3182 — QEMU's validate_bcl aborts the
+    // command when BCL == 0), device 0xA0 (devno 0).
+    store32(
+        scratch,
+        fis0 + 1,
+        (0xa0 << 24)
+            | ((((transfer_len >> 8) & 0xff) as u32) << 16)
+            | (((transfer_len & 0xff) as u32) << 8),
+    );
     store32(scratch, fis0 + 2, 0);
     store32(scratch, fis0 + 3, 0);
     store32(scratch, fis0 + 4, 0);
@@ -1373,7 +1395,7 @@ pub fn ata_atapi_command(
     store32(scratch, prdt0, data_dma as u32);
     store32(scratch, prdt0 + 1, (data_dma >> 32) as u32);
     store32(scratch, prdt0 + 2, 0);
-    store32(scratch, prdt0 + 3, 255);
+    store32(scratch, prdt0 + 3, (transfer_len - 1) as u32);
     // Same DMA ordering as ata_identify_device: compiler
     // fences around the clflush + volatile read-back + MMIO
     // drain before the PxCI issue.
@@ -1402,9 +1424,9 @@ pub fn ata_atapi_command(
     if io.mmio_read(base + PORT_CI) & 1 != 0 {
         return Err(ETIMEDOUT);
     }
-    flush_dma_range(scratch, data_off, 256);
+    flush_dma_range(scratch, data_off, transfer_len);
     let mut out = [0u8; 256];
-    for i in 0..64 {
+    for i in 0..transfer_len / 4 {
         let word = load32(scratch, data_off / 4 + i);
         out[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
     }
@@ -1523,28 +1545,32 @@ pub fn scsi_add_lun_line(
     ProbeLine::from_slice(&b[..n])
 }
 
-/// MODE SENSE (6) header parse (drivers/scsi/scsi_lib.c
-/// `scsi_mode_sense`): `length = buffer[0] + 1`,
-/// `header_length = 4`, `block_descriptor_length = buffer[3]`.
+/// MODE SENSE (10) header parse (drivers/scsi/scsi_lib.c
+/// `scsi_mode_sense`): `length = be16(buffer[0]) + 2`,
+/// `header_length = 8`, `block_descriptor_length =
+/// be16(buffer[6])`. ATAPI devices set `use_10_for_ms`
+/// (libata-scsi.c:1034), so sr's page-0x2a request is the
+/// (10) form — QEMU implements only that opcode (0x5a).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ModeSense6 {
+pub struct ModeSense10 {
     pub length: usize,
     pub block_descriptor_length: usize,
     pub header_length: usize,
 }
 
-pub fn parse_mode_sense_6(data: &[u8]) -> Result<ModeSense6, i32> {
-    if data.len() < 4 {
+pub fn parse_mode_sense_10(data: &[u8]) -> Result<ModeSense10, i32> {
+    if data.len() < 8 {
         return Err(EIO);
     }
-    Ok(ModeSense6 {
-        length: data[0] as usize + 1,
-        block_descriptor_length: data[3] as usize,
-        header_length: 4,
+    let be16 = |off: usize| ((data[off] as usize) << 8) | data[off + 1] as usize;
+    Ok(ModeSense10 {
+        length: be16(0) + 2,
+        block_descriptor_length: be16(6),
+        header_length: 8,
     })
 }
 
-/// `get_capabilities`' print (drivers/scsi/sr.c:813+): the
+/// `get_capabilities`' print (drivers/scsi/sr.c:813+, MODE SENSE (10)): the
 /// `scsi3-mmc drive: %dx/%dx %s%s%s%s%s%s` line, rendered from
 /// the mode page 0x2a at `n = header_length +
 /// block_descriptor_length` (write speed be16(n+14)/176,
@@ -1558,7 +1584,7 @@ pub fn sr_drive_status_line(
     lun: u32,
     data: &[u8],
 ) -> Result<ProbeLine, i32> {
-    let ms = parse_mode_sense_6(data)?;
+    let ms = parse_mode_sense_10(data)?;
     if ms.length > data.len() || ms.header_length + ms.block_descriptor_length > ms.length {
         return Err(EIO);
     }

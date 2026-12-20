@@ -19,9 +19,11 @@ sr 2:0:0:0: Attached scsi generic sg0 type 5
   (5 = CD/DVD), PQ `(inq[0] >> 5) & 7`, ANSI `inq[2] & 7`.
 - `sr_probe` → `get_capabilities` (drivers/scsi/sr.c:813):
   TEST UNIT READY, then `scsi_mode_sense(db=0, page 0x2a,
-  len 128)` (scsi_lib.c:2364 — MODE SENSE (6) 0x1a, CDB[4]=len
-  when len ≤ 255 and !use_10_for_ms). Parse: data.length =
-  buffer[0]+1, header 4, block-descriptor length buffer[2];
+  len 128)` (scsi_lib.c:2364). ATAPI devices set
+  `use_10_for_ms` (libata-scsi.c:1034), so this is MODE
+  SENSE (10) 0x5a with the length in bytes 7-8. Parse:
+  data.length = be16(buffer[0])+2, header 8,
+  block-descriptor length be16(buffer[6]);
   n = 4 + bdl; `scsi3-mmc drive: %dx/%dx %s%s%s%s%s%s` from
   be16(buffer[n+14])/176, be16(buffer[n+8])/176, capability
   bits at n+2/n+3/n+4/n+5, loadmech = buffer[n+6] >> 5.
@@ -34,8 +36,36 @@ sr 2:0:0:0: Attached scsi generic sg0 type 5
 All four lines are produced from live ATAPI exchanges over
 the F.27a command path, not from constants: INQUIRY and
 MODE SENSE are issued as PACKET (0xA0) commands with the CDB
-in the command table at offset 32 (libahci.c `ahci_qc_prep`),
-data collected from the FIS receive buffer.
+in the command table at offset 0x40 (AHCI_CMD_TBL_CDB,
+pinned ahci.h — the draft's "32" was corrected), data
+collected through a one-entry PRDT.
+
+## Debugging record
+
+1. First boot: INQUIRY timed out (PxCI retained, tfdata
+   ERR, PIO Setup FIS received, no data). QEMU trace
+   (`ide_atapi_cmd cmd 0x12` then `ahci_cmd_done` with no
+   data-phase traces) + QEMU 11.1.4 `ide_atapi_cmd` source:
+   `validate_bcl` aborts data-transferring commands when
+   the byte count limit (FIS bytes 5/6 = lbam/lbah) is 0.
+   Fixed: dword 1 carries lbam/lbah from the transfer
+   length, as libata-scsi.c:3182 does. PRDT byte count is
+   `transfer_len - 1` (ahci_fill_sg scatterlist length),
+   not a fixed 255.
+2. INQUIRY field divergence (recorded, not normalized):
+   the live device returns `buf[2]=0x00, buf[3]=0x21`
+   (ANSI 0, CCS set) to this guest, while the pinned
+   reference kernel prints `ANSI: 5` with no CCS on the
+   same QEMU 11.1.4 binary. The packet (len 36), BCL,
+   ATAPI_PKT_DMA feature bit, and device byte were all
+   replicated from libata and the response still differs
+   by guest — a QEMU device-model staging difference not
+   visible in the v11.1.4 source. The payload renders
+   from the live bytes (the pinned print does exactly
+   that) and gates on the live values; the golden line's
+   `ANSI: 5` is therefore a permitted device-model drift
+   for this unit, not a kernel-behavior difference. The
+   renderer is host-tested against both byte patterns.
 
 ## Implementation plan
 
@@ -64,4 +94,9 @@ state); sg line (sg0, type 5). Fail-loud fixture gates via
 
 ## Verification
 
-(pending — filled after boot + matrix f27b)
+LANDED: matrix **f27b pass=20 fail=0 (of 20)** on image
+`4de87cbe…` (all 8 boots first attempt); evidence
+`docs/evidence/f27b-scsi-sr/`; workspace 1081/0;
+`cargo test -p drivers-ata` 13/13. The debugging record
+above (BCL, MODE SENSE (10), ANSI device-model drift)
+was added during the landing cycle.

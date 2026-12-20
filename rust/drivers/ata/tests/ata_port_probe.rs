@@ -151,20 +151,23 @@ fn inquiry_scsi_add_lun_golden() {
 
 #[test]
 fn mode_sense_sr_golden() {
-    // MODE SENSE (6) response: length 23 (buffer[0]=22), header
-    // 4, block descriptor length 0, then the 0x2a page at n=4:
-    // n+2 cd/rw, n+4 xa/form2, n+6 loadmech tray (1<<5),
-    // n+8 read speed be16 = 4*176, n+14 write speed 4*176.
+    // MODE SENSE (10) response (QEMU cmd_mode_sense page 0x2a):
+    // be16 length 28 (30-byte reply), header 8, block
+    // descriptor length 0, page at n=8: n+2 cd/rw (0x3b),
+    // n+4 xa/form2 (0x71), n+6 loadmech tray (0x21 >> 5 = 1),
+    // n+8 read speed be16 704, n+14 write speed be16 704.
     let mut data = [0u8; 128];
-    data[0] = 22;
-    data[3] = 0;
-    data[4 + 2] = 0x02;
-    data[4 + 4] = 0x20;
-    data[4 + 6] = 1 << 5;
-    data[4 + 8] = 0x02;
-    data[4 + 9] = 0xc0; // 704 = 4 * 176
-    data[4 + 14] = 0x02;
-    data[4 + 15] = 0xc0;
+    data[0] = 0;
+    data[1] = 28;
+    data[6] = 0;
+    data[7] = 0;
+    data[8 + 2] = 0x3b;
+    data[8 + 4] = 0x71;
+    data[8 + 6] = 0x21;
+    data[8 + 8] = 0x02;
+    data[8 + 9] = 0xc0; // 704 = 4 * 176
+    data[8 + 14] = 0x02;
+    data[8 + 15] = 0xc0;
     let line = sr_drive_status_line(2, 0, 0, 0, &data).unwrap();
     assert_eq!(
         line.as_slice(),
@@ -188,17 +191,18 @@ fn atapi_programs_cdb_at_0x40() {
     cdb[0] = 0x12; // INQUIRY
     cdb[4] = 96; // allocation length
     assert_eq!(
-        ata_atapi_command(&mut io, 0, 0, 0x100000, &mut scratch, &cdb, 10),
+        ata_atapi_command(&mut io, 0, 0, 0x100000, &mut scratch, &cdb, 96, 10),
         Ok([0u8; 256])
     );
     // Header: cfl 5 | n_elem 1<<16 | ATAPI | PREFETCH.
     assert_eq!(scratch[0], 5 | (1 << 16) | (1 << 5) | (1 << 7));
-    assert_eq!(scratch[320], 0x00a08027); // PACKET command in byte 2
+    assert_eq!(scratch[320], 0x01a08027); // PACKET + ATAPI_PKT_DMA feature bit
+    assert_eq!(scratch[321], 0xa0006000); // device 0xA0, BCL 96
                                           // CDB at command-table offset 0x40 -> word index (1280+64)/4 = 336.
     assert_eq!(scratch[336], 0x12);
     assert_eq!(scratch[337], 96); // cdb[4] is byte 0 of word 337
     assert_eq!(scratch[352], 0x100000 + 1536); // PRDT addr
-    assert_eq!(scratch[355], 255); // 256-byte PRDT
+    assert_eq!(scratch[355], 95); // 96-byte PRDT (allocation length - 1)
 }
 
 #[test]

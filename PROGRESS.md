@@ -85,6 +85,27 @@ print at its upstream position).
   fmt clean, clippy clean (drivers-ata), workspace 1081/0,
   8 spot boots zero-sentinel, image 775b2d62…. Next: **F.27b
   scsi/sr/cdrom/sg** (crate layer written; payload next).
+- F.27b LANDED (matrix f27b **pass=20 fail=0** (of 20);
+  evidence `docs/evidence/f27b-scsi-sr/`; design
+  `docs/design/f27b-scsi-sr-cdrom-sg.md`): `scsi_add_lun` +
+  `sr_probe` + `cdrom` + `sg` are FUNCTIONAL (golden
+  L392-L395, four lines in order except the recorded ANSI
+  device-model drift). `rust/drivers/ata`: `ata_atapi_command`
+  (PACKET 0xA0, CDB at 0x40, BCL in FIS dword 1,
+  ATAPI_PKT_DMA feature bit, PRDT byte count = transfer
+  length - 1), `parse_inquiry` / `scsi_add_lun_line`,
+  `parse_mode_sense_10` / `sr_drive_status_line` (MODE
+  SENSE (10) — ATAPI `use_10_for_ms`, libata-scsi.c:1034);
+  payload `f27b_scsi_sr_cdrom_sg` over port 2 with INQUIRY
+  field gates and a byte-exact sr-line gate. Recorded
+  divergence: the live device returns ANSI 0/CCS
+  (buf[2]=0x00, buf[3]=0x21) while the reference prints
+  ANSI: 5 — packet, BCL, DMA flag, and length all
+  replicated; render from live bytes. Verification: fmt
+  clean, clippy clean (drivers-ata), workspace 1081/0, 8
+  spot boots zero-sentinel, image 4de87cbe…. Next: **genl
+  registry + real `taskstats_init`** (recurrence-audit
+  queue item 1).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

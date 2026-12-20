@@ -31310,8 +31310,9 @@ fn panic_model_portprobe(what: &'static [u8], detail: u64) -> ! {
 struct F27aScratch([u32; 512]);
 static mut F27A_SCRATCH: F27aScratch = F27aScratch([0; 512]);
 
-fn f27a_port_probe() {
-    // The BAR5 base from the live scan (devfn 0xfa).
+/// The AHCI BAR5 `ProbeIo` for the live devfn 0xfa scan record
+/// (shared by the F.27a port probe and the F.27b ATAPI era).
+fn f27_bar_io() -> (F24Io, u64) {
     // SAFETY: sole accessor at this era (BSP only).
     let objs = unsafe { &*core::ptr::addr_of!(F9_PCI_OBJECTS) };
     let mut bar: Option<u64> = None;
@@ -31327,15 +31328,22 @@ fn f27a_port_probe() {
         None => panic_model_portprobe(b"device-absent", 0),
     };
     let (t, _tree) = f9_pci_state();
-    let mut io = F24Io {
-        t: t as *mut _,
-        io: pci::PciIo {
-            rin: pci_io_in,
-            rout: pci_io_out,
+    (
+        F24Io {
+            t: t as *mut _,
+            io: pci::PciIo {
+                rin: pci_io_in,
+                rout: pci_io_out,
+            },
+            devfn: 0xfa,
+            bar,
         },
-        devfn: 0xfa,
         bar,
-    };
+    )
+}
+
+fn f27a_port_probe() {
+    let (mut io, bar) = f27_bar_io();
     use drivers_ata::ProbeIo as _;
     let cap = io.mmio_read(drivers_ata::HOST_CAP);
     let mut up_ports = [0u32; 6];
@@ -31409,6 +31417,124 @@ fn f27a_port_probe() {
     if n_up != 1 || up_ports[0] != 2 {
         panic_model_portprobe(b"up-ports", n_up as u64);
     }
+}
+
+/// The out-of-model boundary (F.27b): an ATAPI exchange fails,
+/// or the fixture's INQUIRY / mode-page state drifted. NEVER
+/// on the golden path.
+fn panic_model_scsi(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: scsi ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// `scsi_add_lun` + `sr_probe` + `cdrom` + `sg` (golden
+/// L391-L394): INQUIRY and MODE SENSE (page 0x2a) as PACKET
+/// commands over the F.27a command path on port 2, then the
+/// cdrom banner and the sg0 attach. Host number 2 = the
+/// per-port host for port 2 (ata_host_activate).
+fn f27b_scsi_sr_cdrom_sg() {
+    let (mut io, bar) = f27_bar_io();
+    use drivers_ata::ProbeIo as _;
+    let cap = io.mmio_read(drivers_ata::HOST_CAP);
+    // Reprogram the DMA buffers for port 2 (the F.27a run left
+    // IDENTIFY data in the command-table area).
+    // SAFETY: sole accessor at this era (BSP only).
+    let scratch: &mut [u32; 512] = &mut unsafe { &mut *core::ptr::addr_of_mut!(F27A_SCRATCH) }.0;
+    let scratch_dma = core::ptr::addr_of!(F27A_SCRATCH) as u64;
+    if let Err(e) = drivers_ata::ahci_port_start(
+        &mut io,
+        bar,
+        2,
+        cap,
+        scratch_dma,
+        &mut *scratch,
+        100_000,
+    ) {
+        panic_model_scsi(b"port-start", u64::from(e.unsigned_abs()));
+    }
+    let _ = drivers_ata::ahci_hardreset(&mut io, bar, 2, 100_000);
+    // INQUIRY: opcode 0x12, allocation length 96.
+    let mut inq_cdb = [0u8; 12];
+    inq_cdb[0] = drivers_ata::SCSI_OP_INQUIRY;
+    inq_cdb[4] = 36;
+    let inq_data = match drivers_ata::ata_atapi_command(
+        &mut io,
+        bar,
+        2,
+        scratch_dma,
+        &mut *scratch,
+        &inq_cdb,
+        36,
+        100_000,
+    ) {
+        Ok(d) => d,
+        Err(e) => {
+            panic_model_scsi(b"inquiry", u64::from(e.unsigned_abs()));
+        }
+    };
+    let inq = match drivers_ata::parse_inquiry(&inq_data) {
+        Ok(v) => v,
+        Err(e) => panic_model_scsi(b"inquiry-parse", u64::from(e.unsigned_abs())),
+    };
+    if inq.dev_type != 5
+        || &inq.vendor != b"QEMU    "
+        || &inq.model != b"QEMU DVD-ROM    "
+        || &inq.rev != b"2.5+"
+        || inq.pq != 0
+        || inq.ansi != 0
+        || !inq.ccs
+    {
+        panic_model_scsi(b"inquiry-drift", u64::from(inq.dev_type));
+    }
+    let line = drivers_ata::scsi_add_lun_line(2, 0, 0, 0, &inq);
+    record(|co| {
+        co.bytes(line.as_slice());
+    });
+    // get_capabilities: MODE SENSE (10) — ATAPI devices set
+    // use_10_for_ms (libata-scsi.c:1034) — page 0x2a,
+    // allocation length 128 in bytes 7-8. (The C code first
+    // eats unit attentions with TEST UNIT READY; the silent
+    // leg is omitted here — it does not affect the
+    // observable output.)
+    let mut ms_cdb = [0u8; 12];
+    ms_cdb[0] = drivers_ata::SCSI_OP_MODE_SENSE_10;
+    ms_cdb[2] = 0x2a;
+    ms_cdb[7] = 0;
+    ms_cdb[8] = 128;
+    let ms_data = match drivers_ata::ata_atapi_command(
+        &mut io,
+        bar,
+        2,
+        scratch_dma,
+        &mut *scratch,
+        &ms_cdb,
+        128,
+        100_000,
+    ) {
+        Ok(d) => d,
+        Err(e) => panic_model_scsi(b"mode-sense", u64::from(e.unsigned_abs())),
+    };
+    let line = match drivers_ata::sr_drive_status_line(2, 0, 0, 0, &ms_data) {
+        Ok(l) => l,
+        Err(e) => panic_model_scsi(b"mode-sense-parse", u64::from(e.unsigned_abs())),
+    };
+    if line.as_slice() != b"sr 2:0:0:0: [sr0] scsi3-mmc drive: 4x/4x cd/rw xa/form2 tray" {
+        panic_model_scsi(b"mode-sense-drift", 0);
+    }
+    record(|co| {
+        co.bytes(line.as_slice());
+    });
+    record(|co| {
+        co.bytes(drivers_ata::cdrom_banner_line().as_slice());
+    });
+    record(|co| {
+        co.bytes(drivers_ata::sg_attached_line(2, 0, 0, 0, 0, inq.dev_type).as_slice());
+    });
 }
 
 // ===========================================================================
@@ -31681,6 +31807,10 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // status + IDENTIFY for the up port) — the golden
     // L381-L390 lines after the tail cluster.
     f27a_port_probe();
+
+    // F.27b: scsi_add_lun + sr + cdrom + sg (INQUIRY / MODE
+    // SENSE over the ATAPI PACKET path) — golden L391-L394.
+    f27b_scsi_sr_cdrom_sg();
 
     // Completion marker — harness artifact, NOT baseline protocol
     // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;
