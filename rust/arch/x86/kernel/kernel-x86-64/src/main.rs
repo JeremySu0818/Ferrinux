@@ -30974,22 +30974,13 @@ fn f25b_cluster() {
     }
 }
 
-static mut F25C_XFRM: net_core::families::XfrmState = net_core::families::XfrmState {
-    netlink_socket_created: false,
-};
-static mut F25C_SEG6: net_core::families::Seg6State = net_core::families::Seg6State {
-    fib_registered: false,
-};
-static mut F25C_IOAM: net_core::families::IoamState = net_core::families::IoamState {
-    fib_registered: false,
-};
-static mut F25C_P9: net_core::families::NinePState = net_core::families::NinePState {
-    client_registered: false,
-};
-static mut F25C_DNS: net_core::families::KeyTypeState =
-    net_core::families::KeyTypeState { registered: false };
-static mut F25C_IRC: net_core::families::NfHelperState =
-    net_core::families::NfHelperState { registered: false };
+static mut F25C_PERNETS: net_core::families::Pernets = net_core::families::Pernets::new();
+static mut F25C_NETLINKS: net_core::families::NetlinkSockets =
+    net_core::families::NetlinkSockets::new();
+static mut F25C_GENL: net_core::genetlink::GenlRegistry = net_core::genetlink::GenlRegistry::new();
+static mut F25C_P9: net_core::families::P9Client = net_core::families::P9Client::new();
+static mut F25C_DNS: security_keys::KeyTypes = security_keys::KeyTypes::new();
+static mut F25C_IRC: net_core::families::NfHelpers = net_core::families::NfHelpers::new();
 
 /// The out-of-model boundary (F.25c): a family registration
 /// fails or the fixture state drifted. NEVER on the golden path.
@@ -31011,27 +31002,34 @@ fn panic_model_netfam(what: &'static [u8], detail: u64) -> ! {
 /// `SocketCore` slot fill (the print re-earns from the real
 /// store); the rest print from their registration state.
 fn f25c_net_families() {
-    // 1. nf_conntrack_irc: the deprecation warning (pr_warn).
+    // 1. nf_conntrack_irc (nf_conntrack_irc.c:255): the
+    //    deprecation warning (nf_conntrack_helper.h:119)
+    //    precedes nf_ct_helper_init + registration.
     {
+        record_warn(|co| {
+            co.bytes(b"nf_conntrack_irc: The irc conntrack helper is scheduled for removal.");
+        });
+        record(|co| {
+            co.bytes(b"Please contact the netfilter-devel mailing list if you still need this.");
+        });
         // SAFETY: sole accessor at this era (BSP only).
-        let st = unsafe { &mut *core::ptr::addr_of_mut!(F25C_IRC) };
-        if let Some(lines) = net_core::families::nf_ct_irc_init(st) {
-            record_warn(|co| {
-                co.bytes(lines[0].as_bytes());
-            });
-            record(|co| {
-                co.bytes(lines[1].as_bytes());
-            });
+        let helpers = unsafe { &mut *core::ptr::addr_of_mut!(F25C_IRC) };
+        if net_core::families::nf_ct_irc_init(helpers) != 0 {
+            panic_model_netfam(b"irc-register", 0);
         }
     }
-    // 2. XFRM netlink socket.
+    // 2. XFRM (xfrm_user.c:4686): print first, then the
+    //    pernet registration whose init creates the
+    //    NETLINK_XFRM netlink socket.
     {
+        record(|co| {
+            co.bytes(b"Initializing XFRM netlink socket");
+        });
         // SAFETY: sole accessor at this era (BSP only).
-        let st = unsafe { &mut *core::ptr::addr_of_mut!(F25C_XFRM) };
-        if let Some(line) = net_core::families::xfrm_init(st) {
-            record(|co| {
-                co.bytes(line.as_bytes());
-            });
+        let pernets = unsafe { &mut *core::ptr::addr_of_mut!(F25C_PERNETS) };
+        let netlinks = unsafe { &mut *core::ptr::addr_of_mut!(F25C_NETLINKS) };
+        if net_core::families::xfrm_user_init(pernets, netlinks) != 0 {
+            panic_model_netfam(b"xfrm-init", 0);
         }
     }
     // 3. PF_INET6 (sock_register through the live SocketCore).
@@ -31043,25 +31041,30 @@ fn f25c_net_families() {
             panic_model_netfam(b"inet6-register", 0);
         }
     }
-    // 4. Segment Routing with IPv6.
+    // 4. Segment Routing with IPv6 (seg6.c:508): pernet +
+    //    genl family registration, then the print.
     {
         // SAFETY: sole accessor at this era (BSP only).
-        let st = unsafe { &mut *core::ptr::addr_of_mut!(F25C_SEG6) };
-        if let Some(line) = net_core::families::seg6_init(st) {
-            record(|co| {
-                co.bytes(line.as_bytes());
-            });
+        let pernets = unsafe { &mut *core::ptr::addr_of_mut!(F25C_PERNETS) };
+        let genl = unsafe { &mut *core::ptr::addr_of_mut!(F25C_GENL) };
+        if net_core::families::seg6_init(pernets, genl) != 0 {
+            panic_model_netfam(b"seg6-init", 0);
         }
+        record(|co| {
+            co.bytes(b"Segment Routing with IPv6");
+        });
     }
-    // 5. In-situ OAM (IOAM) with IPv6.
+    // 5. In-situ OAM (IOAM) with IPv6 (ioam6.c:1018).
     {
         // SAFETY: sole accessor at this era (BSP only).
-        let st = unsafe { &mut *core::ptr::addr_of_mut!(F25C_IOAM) };
-        if let Some(line) = net_core::families::ioam_init(st) {
-            record(|co| {
-                co.bytes(line.as_bytes());
-            });
+        let pernets = unsafe { &mut *core::ptr::addr_of_mut!(F25C_PERNETS) };
+        let genl = unsafe { &mut *core::ptr::addr_of_mut!(F25C_GENL) };
+        if net_core::families::ioam6_init(pernets, genl) != 0 {
+            panic_model_netfam(b"ioam6-init", 0);
         }
+        record(|co| {
+            co.bytes(b"In-situ OAM (IOAM) with IPv6");
+        });
     }
     // 6. PF_PACKET.
     {
@@ -31072,33 +31075,56 @@ fn f25c_net_families() {
             panic_model_netfam(b"packet-register", 0);
         }
     }
-    // 7. 9pnet.
+    // 7. 9pnet (mod.c:183): p9_client_init (req cache) +
+    //    p9_error_init, then the print.
     {
         // SAFETY: sole accessor at this era (BSP only).
-        let st = unsafe { &mut *core::ptr::addr_of_mut!(F25C_P9) };
-        if let Some(line) = net_core::families::p9_client_init(st) {
-            record(|co| {
-                co.bytes(line.as_bytes());
-            });
+        let client = unsafe { &mut *core::ptr::addr_of_mut!(F25C_P9) };
+        if net_core::families::p9_client_init(client) != 0
+            || net_core::families::p9_error_init() != 0
+        {
+            panic_model_netfam(b"p9-init", 0);
         }
+        record(|co| {
+            co.bytes(b"Installing 9P2000 support");
+        });
     }
-    // 8. dns_resolver key type.
+    // 8. dns_resolver key type (dns_key.c:335):
+    //    keyring_alloc + register_key_type; the print
+    //    comes from register_key_type's success.
     {
         // SAFETY: sole accessor at this era (BSP only).
-        let st = unsafe { &mut *core::ptr::addr_of_mut!(F25C_DNS) };
-        if let Some(line) = net_core::families::dns_resolver_init(st) {
-            record(|co| {
-                co.bytes(line.as_bytes());
-            });
+        let keys = unsafe { &mut *core::ptr::addr_of_mut!(F25C_DNS) };
+        if security_keys::dns_resolver_init(keys) != 0 {
+            panic_model_netfam(b"dns-resolver-init", 0);
         }
+        record(|co| {
+            co.bytes(b"Key type dns_resolver registered");
+        });
     }
     // Boot verification pass (silent on success): both family
-    // slots filled with the right ops.
+    // slots filled with the right ops, and every registry
+    // leg landed its store.
     {
         // SAFETY: read-only at this era (BSP only).
         let sock = &unsafe { &*core::ptr::addr_of!(F12A_NET) }.sock;
+        let pernets = unsafe { &*core::ptr::addr_of!(F25C_PERNETS) };
+        let netlinks = unsafe { &*core::ptr::addr_of!(F25C_NETLINKS) };
+        let genl = unsafe { &*core::ptr::addr_of!(F25C_GENL) };
+        let p9 = unsafe { &*core::ptr::addr_of!(F25C_P9) };
+        let keys = unsafe { &*core::ptr::addr_of!(F25C_DNS) };
+        let irc = unsafe { &*core::ptr::addr_of!(F25C_IRC) };
         if sock.families[net_core::socket::PF_INET6 as usize].is_none()
             || sock.families[net_core::socket::PF_PACKET as usize].is_none()
+            || netlinks.count_for(net_core::families::NETLINK_XFRM) != 1
+            || !pernets.is_registered(b"xfrm_user")
+            || !pernets.is_registered(b"ip6_segments")
+            || !pernets.is_registered(b"ioam6")
+            || genl.find_by_name(b"SEG6").is_none()
+            || genl.find_by_name(b"IOAM6").is_none()
+            || !p9.req_cache_allocated
+            || !keys.is_registered(b"dns_resolver")
+            || irc.n != 1
         {
             panic_model_netfam(b"endstate", 0);
         }

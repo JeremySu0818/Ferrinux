@@ -170,6 +170,18 @@ print at its upstream position).
   c6be14c9…. Next: **xfrm/seg6/ioam/p9/dns/irc
   registrations** (recurrence-audit queue item 6) —
   each from its subsystem registry once it lands.
+- FAMILIES LANDED (matrix families **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/families/`): the
+  F.25c Boolean-flag legs are FUNCTIONAL. Pernets +
+  netlink-socket registry (xfrm), genl families SEG6/
+  IOAM6 in the real GenlRegistry, p9 req-cache, irc
+  helper registry, and new `security/keys` crate
+  (key-type registry + dns_resolver keyring). All
+  prints gated on successful init; endstate gate
+  checks every store. Verification: fmt clean,
+  clippy clean, workspace 1114/0, image 414ce28d….
+  Next: **ALSA device registry scan** (recurrence-audit
+  queue item 7).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

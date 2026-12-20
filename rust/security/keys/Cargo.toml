@@ -1,0 +1,11 @@
+[package]
+name = "security-keys"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux key-type registry subset (counterpart of security/keys/key.c register_key_type + keyring_alloc, pinned v7.3.9; dns_resolver unit)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

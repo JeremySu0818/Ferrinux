@@ -244,6 +244,7 @@ dependencies = [
  "printk",
  "resource",
  "rtc-core",
+ "security-keys",
  "shrinker",
  "slub",
  "softirq",
@@ -326,6 +327,10 @@ dependencies = [
  "acpi-parse",
  "drivers-base",
 ]
+
+[[package]]
+name = "security-keys"
+version = "0.0.0"
 
 [[package]]
 name = "shrinker"
