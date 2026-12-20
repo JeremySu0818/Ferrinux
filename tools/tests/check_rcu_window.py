@@ -17,7 +17,7 @@ owned by check [18]):
 
   [1] Both logs contain the window: the consecutive protocol messages
       AFTER the "SLUB:" line and BEFORE the "Memory:" line. The
-      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 43
+      REPLACEMENT window must be exactly the MODELED SEQUENCE (today 44
       lines: the golden L104-L115 twelve-line mid-window PLUS the
       M-B.25 pair L116-L117 — "Console: colour ..."/"printk: console
       [ttyS0] enabled" — PLUS the M-B.29 four-line window L118-L121
@@ -34,11 +34,14 @@ owned by check [18]):
       Mountpoint-cache / nullfs) PLUS the M-B.31 line L138 (smpboot
       CPU0) PLUS the F.18a line L139 (Performance Events: — the
       init_hw_perf_events era, live MSR probe + live HV bit; design
-      f18a-perf-events.md) PLUS the M-B.25 SRCU pair L141-L142 PLUS the M-B.33
+      f18a-perf-events.md) PLUS the F.18b line L140 (signal: max
+      sigframe size — init_sigframe_size over the live FPU/FXSR/
+      XSAVE bits; design f18b-sigframe.md) PLUS the M-B.25 SRCU pair
+      L141-L142 PLUS the M-B.33
       five-line smpbringup window L143/L144-L146/L150 (Timer
       migration / smp Bringing up / smpboot Booting SMP configuration
       / .... node / smp Brought up);
-      the remaining golden lines L122-L123/L140 plus the
+      the remaining golden lines L122-L123 plus the
       calibrate_delay_direct drops + the "Total of ... BogoMIPS"
       line of the L143-L151 block are
       RECORDED deferrals of later windows — see the design note). The
@@ -263,6 +266,9 @@ def main():
             # F.18a: the Performance Events era line (live probe +
             # live HV bit; the modeled window grows — unweakening).
             (b"Performance Events: ", 1),
+            # F.18b: the init_sigframe_size era line (live
+            # FPU/FXSR/XSAVE sizing; window 43 -> 44).
+            (b"signal: max sigframe size: ", 1),
             (b"rcu: Hierarchical SRCU", 2),
             (b"Timer migration: ", 1),
             (b"smp: Bringing up secondary CPUs", 1),

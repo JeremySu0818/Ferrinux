@@ -12684,6 +12684,104 @@ fn f18a_msr_fail(reg: i32, val_new: u64, hv_bit: bool) -> bool {
     false
 }
 
+// ===========================================================================
+// F.18b: the `init_sigframe_size` era (golden L145 @0.4625 m4096;
+// docs/design/f18b-sigframe.md). C anchor: arch/x86/kernel/signal.c:
+// 211-227 (early_initcall :227; pr_fmt KBUILD_MODNAME -> "signal: ").
+// Sizing arithmetic mirrored in the upstream-aligned lib crate
+// rust/arch/x86/kernel/signal (init_sigframe_size +
+// fpu__get_fpstate_size fpu/signal.c:511-529 + the legacy state-size
+// decision fpu/init.c:180-199); the host derivation tests there pin
+// the fixture path to the golden's 1440. Live inputs: X86_FEATURE_FPU
+// (1:EDX[0], cpufeatures.h:21), X86_FEATURE_FXSR (:43 EDX[24]),
+// X86_FEATURE_XSAVE (:131 = word 4 bit **26**; NOT bit 27 = OSXSAVE
+// — the correct position, unlike the registered mb32 artifact).
+// Out-of-model arms (fail-loud, never a misprinted constant):
+// no-FPU -> the math-emu swregs sizing era; XSAVE-live -> the
+// init_xstate_size/CPUID.0xD sizing era (fpu/xstate.c:717-758) —
+// both unreachable on the fixture (the golden renders only "x87 FPU
+// will use FXSAVE", no XSAVE-feature lines). The C statics
+// max_frame_size/fpu_default_state_size (:207-208, consumed by the
+// future signal-frame delivery era) are mirrored in F18B_STATE.
+// ===========================================================================
+
+/// Boundary sentinel (fail-loud; never on the golden path).
+fn panic_model_f18b(what: &'static [u8]) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: f18b ");
+        co.bytes(what);
+        co.bytes(b" out of model");
+    });
+    halt_forever()
+}
+
+/// The `signal.c:207-208` `__ro_after_init` statics (the future
+/// sigframe-delivery era's inputs).
+struct F18bState {
+    fpu_default_state_size: u64,
+    max_frame_size: u64,
+}
+
+static mut F18B_STATE: F18bState = F18bState {
+    fpu_default_state_size: 0,
+    max_frame_size: 0,
+};
+
+/// The era body (see the section header).
+fn f18b_init_sigframe_size() {
+    let (_a, _b, ecx1, edx1) = cpuid_leaf(1);
+    let feat_fpu = edx1 & 1 != 0; // X86_FEATURE_FPU (EDX[0])
+    let feat_fxsr = edx1 & (1 << 24) != 0; // X86_FEATURE_FXSR
+    let feat_xsave = ecx1 & (1 << 26) != 0; // X86_FEATURE_XSAVE[26]
+                                            // fpu__init_system_xstate_size_legacy (fpu/init.c:180-199): the
+                                            // swregs (no-FPU) arm belongs to the math-emu era.
+    let max_size = match signal::fpu_init_system_xstate_size_legacy(feat_fpu, feat_fxsr) {
+        Some(s) => s,
+        None => panic_model_f18b(b"math-emu-swregs-sizing-era"),
+    };
+    // A live XSAVE bit selects fpu__init_system_xstate()'s
+    // CPUID.0xD sizing (init_xstate_size, xstate.c:717-758) —
+    // UNIMPLEMENTED era; the golden's fixture is XSAVE-less.
+    if feat_xsave {
+        panic_model_f18b(b"xstate-sizing-era");
+    }
+    // fpu__get_fpstate_size (fpu/signal.c:511-529; the
+    // reference-config arms CONFIG_IA32_EMULATION=y / X86_32=n are
+    // the crate's CONFIG mirrors): fpu/signal.c:511.
+    let fpu_default = signal::fpu_get_fpstate_size(max_size, feat_xsave, feat_fxsr);
+    // init_sigframe_size (signal.c:218-223): the IA32_EMULATION
+    // worst-case arm sizeof(sigframe_ia32) = 732 (signal.c:182).
+    let max_frame = signal::max_sigframe_size(fpu_default, signal::SIZEOF_SIGFRAME_IA32);
+    // The statics (:214-215 assignment, before the print).
+    // SAFETY: single-threaded early boot; sole accessor (static
+    // invariant).
+    unsafe {
+        *core::ptr::addr_of_mut!(F18B_STATE) = F18bState {
+            fpu_default_state_size: fpu_default,
+            max_frame_size: max_frame,
+        };
+    }
+    // pr_info("max sigframe size: %lu\n") with the "signal: "
+    // pr_fmt prefix (:225).
+    record(|co| {
+        co.bytes(b"signal: max sigframe size: ");
+        co.dec_width(max_frame, 0); // %lu minimal width
+    });
+
+    // Endstate gate (silent on success; the era-internal
+    // verification-pass pattern): the statics must hold exactly
+    // what the arithmetic produced and the alignment invariant
+    // (signal.c:223 round_up) must hold.
+    // SAFETY: sole accessor (static invariant).
+    let st = unsafe { &*core::ptr::addr_of!(F18B_STATE) };
+    if st.fpu_default_state_size != fpu_default
+        || st.max_frame_size != max_frame
+        || !max_frame.is_multiple_of(signal::FRAME_ALIGNMENT)
+    {
+        panic_model_f18b(b"endstate");
+    }
+}
+
 /// M-B.32 boundary sentinel (design §13 B-32-1/2 — a
 /// `mitigations=`/`spectre_v2=`/`nospectre_v1` boot token rewrites the
 /// mitigation state machine; or the runtime leaf contradicts the
@@ -27306,9 +27404,17 @@ fn mb5c_memory_accounting(zp: usize) {
         // mismatch + the live HV bit select the golden's
         // virtualization arm; design f18a-perf-events.md). Golden
         // order: after the M-B.31 CPU0 announce, before the
-        // init_sigframe_size line (F.18b, still absent) and the
+        // init_sigframe_size line (F.18b, below) and the
         // SRCU pair.
         f18a_perf_events();
+
+        // --- F.18b: the init_sigframe_size era (golden L145 —
+        // signal.c:211-227; the sizing arithmetic from the
+        // rust/arch/x86/kernel/signal crate over the LIVE
+        // FPU/FXSR/XSAVE bits -> the golden's 1440, derivable and
+        // host-test-guarded; design f18b-sigframe.md). Golden
+        // order: after the F.18a line, before the SRCU pair.
+        f18b_init_sigframe_size();
 
         // --- M-B.25 (split): the srcu_bootup_announce pair (golden
         // L141-142; design §6). Golden order: after the M-B.26 window.

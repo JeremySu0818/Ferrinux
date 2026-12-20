@@ -169,6 +169,7 @@ dependencies = [
  "workqueue",
  "x86-hpet",
  "x86-irq",
+ "x86-signal",
  "x86-time",
 ]
 
@@ -333,6 +334,10 @@ dependencies = [
  "irq-core",
  "softirq",
 ]
+
+[[package]]
+name = "x86-signal"
+version = "0.0.0"
 
 [[package]]
 name = "x86-time"

@@ -1,0 +1,10 @@
+[package]
+name = "x86-signal"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux x86 signal-core sizing math (arch/x86/kernel/signal.c mirror subset: init_sigframe_size; design docs/design/f18b-sigframe.md)"
+publish = false
+
+[lib]
+name = "signal"
+path = "src/lib.rs"

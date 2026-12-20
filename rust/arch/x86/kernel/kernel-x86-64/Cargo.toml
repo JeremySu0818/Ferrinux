@@ -128,5 +128,10 @@ resource = { path = "../../../../kernel/resource" }
 # F.9b-1: the PCI access layer (arch/x86/pci mirror; rust/drivers/pci)
 # — conf1/conf2 raw ops, the ECAM table and the pci_arch_init chain.
 pci = { path = "../../../../drivers/pci" }
+# F.18b: the x86 signal-core sizing subset (arch/x86/kernel/signal.c
+# init_sigframe_size mirror; rust/arch/x86/kernel/signal) — the
+# golden L145 sigframe era's arithmetic producer (design docs/
+# design/f18b-sigframe.md).
+x86-signal = { path = "../signal" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.
