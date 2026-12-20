@@ -1,0 +1,11 @@
+[package]
+name = "drivers-net-marvell"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux Marvell Yukon2 driver (counterpart of drivers/net/ethernet/marvell/sky2.c registration subset, pinned v7.3.9; F.25a)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

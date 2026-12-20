@@ -30699,6 +30699,58 @@ fn f24b_net_init() {
     }
 }
 
+static mut F25A_USB_DRIVERS: drivers_usb::UsbDriverRegistry = drivers_usb::UsbDriverRegistry::new();
+
+/// The out-of-model boundary (F.25a): a banner registration
+/// fails. NEVER on the golden path.
+fn panic_model_banner(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: banner ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// The driver-banner cluster (golden L341-L343): `sky2_init_module`
+/// (version print + `pci_register_driver`), then the USB drivers
+/// `usblp` and `usb-storage` (`module_usb_driver` /
+/// `module_usb_stor_driver` → `usb_register_driver`'s
+/// `usbcore: registered new interface driver %s` print). No
+/// fixture device matches any of the three drivers — the
+/// registrations themselves are the boot effect. The prints are
+/// re-earned from successful registration.
+fn f25a_driver_banners() {
+    let (driver, line) = drivers_net_marvell::sky2_init_module();
+    if driver.name != "sky2" {
+        panic_model_banner(b"sky2-driver", 0);
+    }
+    record(|co| {
+        co.bytes(line.as_bytes());
+    });
+
+    // SAFETY: sole accessor at this era (BSP only).
+    let reg = unsafe { &mut *core::ptr::addr_of_mut!(F25A_USB_DRIVERS) };
+    for init in [
+        drivers_usb::usblp_register,
+        drivers_usb::usb_storage_register,
+    ] {
+        match init(reg) {
+            Ok(name) => {
+                record(|co| {
+                    co.bytes(b"usbcore: registered new interface driver ");
+                    co.bytes(name.as_bytes());
+                });
+            }
+            Err(e) => panic_model_banner(b"usb-register", u64::from(e.unsigned_abs())),
+        }
+    }
+    if reg.count != 2 {
+        panic_model_banner(b"usb-registry-count", reg.count as u64);
+    }
+}
+
 // ===========================================================================
 // Rust entry
 // ===========================================================================
@@ -30940,6 +30992,11 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // the golden L331-L340 banner trio + probe lines over the
     // LIVE F.9b-2 00:02.0 record.
     f24b_net_init();
+
+    // F.25a: the driver-banner cluster (sky2 + usblp +
+    // usb-storage registrations) — the golden L341-L343 lines
+    // after the e1000e probe.
+    f25a_driver_banners();
 
     // Completion marker — harness artifact, NOT baseline protocol
     // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;

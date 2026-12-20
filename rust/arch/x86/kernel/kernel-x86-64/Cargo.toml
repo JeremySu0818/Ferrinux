@@ -148,5 +148,12 @@ drivers-ata = { path = "../../../../drivers/ata" }
 # registration + e1000e probe; rust/drivers/net/ethernet/intel)
 # — the golden L331-L340 banner + eth0 cluster producer.
 drivers-net-intel = { path = "../../../../drivers/net/ethernet/intel" }
+# F.25a: the Marvell Yukon2 driver registration (drivers/net/
+# ethernet/marvell/sky2.c mirror; rust/drivers/net/ethernet/
+# marvell) and the USB core driver registry (drivers/usb/core
+# mirror; rust/drivers/usb) — the golden L341-L343 banner
+# cluster producer.
+drivers-net-marvell = { path = "../../../../drivers/net/ethernet/marvell" }
+drivers-usb = { path = "../../../../drivers/usb" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.

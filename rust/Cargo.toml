@@ -105,6 +105,8 @@ members = [
     "drivers/block/loop",
     "drivers/ata",
     "drivers/net/ethernet/intel",
+    "drivers/net/ethernet/marvell",
+    "drivers/usb",
     "net/core",
 ]
 # arch/x86/boot/compressed (M-B.6b) is STANDALONE (like the setup block):

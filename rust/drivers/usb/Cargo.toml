@@ -1,0 +1,11 @@
+[package]
+name = "drivers-usb"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux USB core driver registry (counterpart of drivers/usb/core/driver.c registration subset, pinned v7.3.9; F.25a)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

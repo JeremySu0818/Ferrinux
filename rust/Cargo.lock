@@ -93,6 +93,10 @@ name = "drivers-net-intel"
 version = "0.0.0"
 
 [[package]]
+name = "drivers-net-marvell"
+version = "0.0.0"
+
+[[package]]
 name = "drivers-tty"
 version = "0.0.0"
 dependencies = [
@@ -103,6 +107,10 @@ dependencies = [
  "printk",
  "resource",
 ]
+
+[[package]]
+name = "drivers-usb"
+version = "0.0.0"
 
 [[package]]
 name = "e820"
@@ -162,7 +170,9 @@ dependencies = [
  "drivers-base",
  "drivers-block-loop",
  "drivers-net-intel",
+ "drivers-net-marvell",
  "drivers-tty",
+ "drivers-usb",
  "e820",
  "i8259",
  "idt",
