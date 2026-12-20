@@ -1306,10 +1306,27 @@ initialization; sequencing does not follow golden line order.
     geometries); `smp_found_config`/`mpf_base`/`mpf_found` state
     facts for the mpparse/topology era; `mp-absent` fixture-shape
     gate only.
-  - OPEN: **F.16b** MTRR map + x86/PAT (cache_bp_init
-    cacheinfo.c:751-754; MSRs 0xFE0/0x2FF/0x250/0x258-9/0x268-f/
-    0x200+/0x277 pinned; map-build coalescing translate);
-    **F.16c** DMI/SMBIOS trio (_SM_ scan, dmi_walk_early +
+  - **F.16b LANDED 2026-12-20** (matrix f16b1 **20/20**;
+    evidence `docs/evidence/f16b-mtrr-pat/`; design
+    `docs/design/f16b-mtrr-pat.md`): FUNCTIONAL — `cache_bp_init`
+    (cacheinfo.c:751-757) + `mtrr_bp_init`/`get_mtrr_state`/
+    `mtrr_build_map` + the full cache_map overlap engine (generic.c
+    add/clr/rm/get_effective — literal translate incl. the merge
+    scan-index corrections) + `pat_bp_init`/`init_cache_modes` +
+    the REAL cache_cpu_init bracket (CR0.CD, SELFSNOOP-gated wbinvd,
+    CR4.PGE save/clear, CR3 reload, mtrr_disable/enable, compare-
+    only set_mtrr_state ⇒ zero fixture writes, pat_cpu_init wrmsr
+    0x277 + flush). Golden L34/L35 render LIVE from the MSRs
+    (fixture cap@0xFE=0x508, defType 0xC06, full-PAT
+    0x0407050600070106). TWO spec corrections pre-landing
+    (spec-corrections.md): `MSR_MTRRcap` is **0xFE** per the pinned
+    msr-index.h:125 (NOT architectural 0xFE0 — the anomaly boot +
+    reference-bzImage probe proved the baseline read); X86_FEATURE_
+    MTRR = CPUID.01H:EDX[12] (not the extended word). Cleanup
+    engine honestly ABSENT per `# CONFIG_MTRR_SANITIZER is not set`
+    (stub + unregistered early_params); trim pre-trim legs faithful
+    (defType≠UC live-return taken), real trim out-of-model sentinel.
+  - OPEN: **F.16c** DMI/SMBIOS trio (_SM_ scan, dmi_walk_early +
     string-table decode, format_ids + memdev_walk formats pinned);
     **F.16d** CPU
     topo + PM-nosave + paravirt (L70-L83) + NODE_DATA stay with

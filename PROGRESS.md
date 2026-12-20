@@ -67,6 +67,22 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.16b LANDED (matrix f16b1 **20/20**; evidence
+  `docs/evidence/f16b-mtrr-pat/`; design `docs/design/f16b-mtrr-pat.md`):
+  the golden L34/L35 MTRR-map + x86/PAT pair is FUNCTIONAL —
+  `cache_bp_init` era: full generic-MTRR decode (11 fixed MSRs, var
+  pairs, defType; map = the literal overlap-engine translate), the
+  REAL cache_cpu_init bracket (CR0.CD/CR4.PGE/CR3 reload/mtrr_
+  disable-enable/compare-only set_mtrr_state ⇒ honest zero writes/
+  pat_cpu_init wrmsr 0x277+flush), PAT tables as real state; TWO
+  spec corrections caught live pre-landing (pinned `MSR_MTRRcap` =
+  **0xFE** not 0xFE0 — proven by the reference bzImage on the harness
+  + the payload's own MSR dump; MTRR feature bit = CPUID.01H EDX12);
+  cleanup engine honestly absent per the reference configs; trim
+  pre-trim legs faithful (defType≠UC live-return); spot4096/2048 zero
+  sentinels byte-exact exactly-once, reg compare_boot DIFF-PASS, 8
+  checker runs rc=0; workspace 1028/0, clippy 8, fmt clean; image
+  `d55016ef…` (record `dist/f16b`).
 - F.16e LANDED (matrix f16e1 **20/20**, all 8 boots first-try;
   evidence `docs/evidence/f16e-mp-table/`; design
   `docs/design/f16e-mp-table.md`): the golden `found SMP MP-table

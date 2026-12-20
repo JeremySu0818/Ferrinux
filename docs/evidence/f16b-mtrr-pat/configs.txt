@@ -1,0 +1,6 @@
+/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z/.config:CONFIG_MTRR=y
+/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z/.config:# CONFIG_MTRR_SANITIZER is not set
+/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z/.config:CONFIG_X86_PAT=y
+/home/jeremy/ferrinux-ref/builds/btf-20261218T135138Z/.config:CONFIG_MTRR=y
+/home/jeremy/ferrinux-ref/builds/btf-20261218T135138Z/.config:# CONFIG_MTRR_SANITIZER is not set
+/home/jeremy/ferrinux-ref/builds/btf-20261218T135138Z/.config:CONFIG_X86_PAT=y

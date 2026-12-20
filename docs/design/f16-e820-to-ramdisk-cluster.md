@@ -77,9 +77,14 @@ slot):
   fixed + 1 variable; max 19), built from 8 variable MTRRs" ⇒
   fixed=3, var=1, cap vcnt=8, tom2=0 ✓ arithmetic verified.
 - State decode (`mtrr_bp_init` mtrr.c:546, generic path gated
-  boot_cpu_has X86_FEATURE_MTRR = CPUID 0x80000001 EDX bit 12 —
-  LIVE cpuid leg, reuse the F.16a chain): RDMSR **0xFE0**
-  (MTRRcap: vcnt = cap & 0xff ⇒ 8; fixed-range presence bit 8;
+  boot_cpu_has X86_FEATURE_MTRR = **CPUID.01H EDX bit 12**
+  (cpufeatures.h:32 — NOT the extended word, see
+  docs/evidence/f16b-mtrr-pat/spec-corrections.md §2):
+  LIVE cpuid leg, reuse the F.16a chain): RDMSR **0xFE**
+  (MTRRcap — the PINNED msr-index.h:125 value, NOT the
+  architectural 0xFE0; correction evidence
+  docs/evidence/f16b-mtrr-pat/spec-corrections.md §1:
+  vcnt = cap & 0xff ⇒ 8; fixed-range presence bit 8;
   WC bit — per generic_get_mtrr_state); RDMSR **0x2FF**
   (MTRRdefType: enabled bit 11, FIXED_ENABLED bit 10, type
   bits 7:0); fixed MSRs (generic.c:32-34, get_fixed_ranges
