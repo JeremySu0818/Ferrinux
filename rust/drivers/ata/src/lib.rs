@@ -26,6 +26,8 @@
 
 /// `-ETIMEDOUT` (errno.h): the HBA reset poll deadline expired.
 pub const ETIMEDOUT: i32 = -110;
+/// `-EIO` (errno.h).
+pub const EIO: i32 = -5;
 /// `-ENOMEM` (errno.h).
 pub const ENOMEM: i32 = -12;
 /// `-EINVAL` (errno.h).
@@ -739,4 +741,911 @@ impl<T: Copy> VecLike<T> {
     fn iter(&self) -> impl Iterator<Item = &T> {
         self.items[..self.n].iter().flatten()
     }
+}
+
+// ---------------------------------------------------------------------
+// F.27a: the port probe — link status + IDENTIFY DEVICE
+// (ata_port_probe -> ata_std_postreset -> ata_dev_start ->
+// ata_dev_configure; libahci ahci_port_start / ahci_qc_prep /
+// ahci_qc_issue). The DMA buffers (command list, FIS receive
+// buffer, command table) live in a caller-provided scratch
+// array; the payload maps identity, so virtual == physical.
+// Scratch layout: command list (32 slots x 32 B) at 0, FIS
+// receive buffer (256 B) at 1024, command table at 1280.
+// ---------------------------------------------------------------------
+
+/// Port register offsets (include/linux/libata.h PORT_* /
+/// drivers/ata/ahci.h).
+pub const PORT_LST_ADDR: u32 = 0x00;
+pub const PORT_LST_ADDR_HI: u32 = 0x04;
+pub const PORT_FIS_ADDR: u32 = 0x08;
+pub const PORT_FIS_ADDR_HI: u32 = 0x0c;
+pub const PORT_IRQ_STAT: u32 = 0x10;
+pub const PORT_IRQ_MASK: u32 = 0x14;
+pub const PORT_CMD: u32 = 0x18;
+pub const PORT_TFDATA: u32 = 0x20;
+pub const PORT_SIG: u32 = 0x24;
+pub const PORT_SSTS: u32 = 0x28;
+pub const PORT_SCTL: u32 = 0x2c;
+pub const PORT_SERR: u32 = 0x30;
+pub const PORT_SACT: u32 = 0x34;
+pub const PORT_CI: u32 = 0x38;
+/// `PORT_CMD_ST` (bit 0): start DMA.
+pub const PORT_CMD_ST: u32 = 1 << 0;
+/// `PORT_CMD_FRE` (bit 4): FIS receive enable.
+pub const PORT_CMD_FRE: u32 = 1 << 4;
+/// `PORT_CMD_SPIN_UP` (bit 1).
+pub const PORT_CMD_SPIN_UP: u32 = 1 << 1;
+/// `PORT_CMD_ICC_ACTIVE` (bits 28-31 = 1): interface active.
+pub const PORT_CMD_ICC_ACTIVE: u32 = 1 << 28;
+/// `PORT_SCTL_DET` mask (bits 3:0).
+pub const PORT_SCTL_DET_MASK: u32 = 0xf;
+/// `PORT_SCTL_DET_COMRESET` (value 1).
+pub const PORT_SCTL_DET_COMRESET: u32 = 1;
+/// `ATA_BUSY` (PxTFD bit 7).
+pub const ATA_BUSY: u32 = 1 << 7;
+/// `ATA_DRQ` (PxTFD bit 3).
+pub const ATA_DRQ: u32 = 1 << 3;
+/// `ATA_CMD_ID_ATAPI` (include/linux/ata.h): IDENTIFY PACKET
+/// DEVICE. (0x12 is ATA_CMD_GET_PHYS_ELEMENT_STATUS — a wrong
+/// value here made the live device error and PxCI never clear.)
+pub const ATA_CMD_ID_ATAPI: u8 = 0xa1;
+/// `ATA_CMD_ID_ATA` (include/linux/ata.h).
+pub const ATA_CMD_ID_ATA: u8 = 0xec;
+/// FIS type: Register Host to Device.
+pub const FIS_TYPE_REG_H2D: u8 = 0x27;
+/// FIS type: PIO Setup.
+pub const FIS_TYPE_PIO_SETUP: u8 = 0x5f;
+/// FIS type: Data.
+pub const FIS_TYPE_DATA: u8 = 0x47;
+/// `AHCI_CMD_ATAPI` (command header opts bit 5).
+pub const AHCI_CMD_ATAPI: u32 = 1 << 5;
+/// `AHCI_CMD_PREFETCH` (command header opts bit 7).
+pub const AHCI_CMD_PREFETCH: u32 = 1 << 7;
+/// Command header size (32 bytes).
+pub const AHCI_CMD_SLOT_SZ: u32 = 32;
+/// FIS receive buffer size (256 bytes).
+pub const AHCI_RX_FIS_SZ: u32 = 256;
+
+/// `ata_sstatus_online` (libata-core.c): DET != 0, SPD != 0,
+/// IPM == 1 (active).
+pub fn ata_sstatus_online(sstatus: u32) -> bool {
+    (sstatus & 0xf) != 0 && ((sstatus >> 4) & 0xf) != 0 && ((sstatus >> 8) & 0xf) == 1
+}
+
+/// `sata_spd_string` (libata-core.c:1044).
+pub fn sata_spd_string(spd: u32) -> &'static str {
+    match spd {
+        1 => "1.5 Gbps",
+        2 => "3.0 Gbps",
+        3 => "6.0 Gbps",
+        _ => "<unknown>",
+    }
+}
+
+/// `sata_print_link_status` (libata-core.c:3407): the
+/// `ataN: SATA link up/down (SStatus %X SControl %X)` line.
+pub fn sata_print_link_status_line(port_no: u32, sstatus: u32, scontrol: u32) -> ProbeLine {
+    let mut b = [0u8; 192];
+    let mut n = 0usize;
+    append(&mut b, &mut n, b"ata");
+    {
+        let mut tmp = [0u8; 24];
+        let ln = push_u32(&mut tmp, port_no + 1);
+        append(&mut b, &mut n, &tmp[..ln]);
+    }
+    append(&mut b, &mut n, b": SATA link ");
+    if ata_sstatus_online(sstatus) {
+        append(&mut b, &mut n, b"up ");
+        append(
+            &mut b,
+            &mut n,
+            sata_spd_string((sstatus >> 4) & 0xf).as_bytes(),
+        );
+    } else {
+        append(&mut b, &mut n, b"down");
+    }
+    append(&mut b, &mut n, b" (SStatus ");
+    {
+        let mut tmp = [0u8; 24];
+        let hl = push_hex(&mut tmp, sstatus as u64);
+        append(&mut b, &mut n, &tmp[2..hl]);
+    }
+    append(&mut b, &mut n, b" SControl ");
+    {
+        let mut tmp = [0u8; 24];
+        let hl = push_hex(&mut tmp, scontrol as u64);
+        append(&mut b, &mut n, &tmp[2..hl]);
+    }
+    append(&mut b, &mut n, b")");
+    ProbeLine::from_slice(&b[..n])
+}
+
+/// The IDENTIFY DEVICE data fields the probe prints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdentifyData {
+    pub model: [u8; 40],
+    pub model_len: usize,
+    pub fw_rev: [u8; 8],
+    pub fw_len: usize,
+    /// Device transfer masks from `ata_id_xfermask`
+    /// (words 53/51/63/64/88).
+    pub pio_mask: u32,
+    pub mwdma_mask: u32,
+    pub udma_mask: u32,
+    /// Packed device xfer_mask (the `max` print input).
+    pub xfer_mask: u32,
+    /// Packed mask after the ahci port intersection
+    /// (PIO4 / UDMA6) and the bridge-limits knobble cap
+    /// (UDMA5 when `knobble`) — the `configured for` input.
+    pub configured_mask: u32,
+    pub knobble: bool,
+    pub is_atapi: bool,
+}
+
+/// `ata_id_is_sata` (include/linux/ata.h): word 93 == 0 and
+/// word 80 (as signed) >= 0x20.
+fn ata_id_is_sata(word: impl Fn(usize) -> u16) -> bool {
+    word(93) == 0 && (word(80) as i16) >= 0x20
+}
+
+/// `ata_pack_xfermask` (libata-core.c): PIO shift 0 (7 bits),
+/// MWDMA shift 7 (5 bits), UDMA shift 12 (8 bits).
+fn ata_pack_xfermask(pio_mask: u32, mwdma_mask: u32, udma_mask: u32) -> u32 {
+    (pio_mask & 0x7f) | ((mwdma_mask & 0x1f) << 7) | ((udma_mask & 0xff) << 12)
+}
+
+/// `ata_id_xfermask` (libata-core.c): the device-only transfer
+/// masks. Word 53 bit 1 gates the word-64 PIO modes, bit 2
+/// gates word 88 (UDMA modes) — word 63 is MWDMA, not UDMA.
+fn ata_id_xfermask(word: impl Fn(usize) -> u16) -> (u32, u32, u32) {
+    let pio_mask = if word(53) & (1 << 1) != 0 {
+        (((word(64) & 0x03) as u32) << 3) | 0x7
+    } else {
+        let mode = (word(51) >> 8) & 0xff;
+        if mode < 5 {
+            (2u32 << mode) - 1
+        } else {
+            1
+        }
+    };
+    let mwdma_mask = (word(63) & 0x07) as u32;
+    let udma_mask = if word(53) & (1 << 2) != 0 {
+        (word(88) & 0xff) as u32
+    } else {
+        0
+    };
+    (pio_mask, mwdma_mask, udma_mask)
+}
+
+/// `ata_mode_string` (libata-core.c): the highest set bit of
+/// the packed xfer_mask names the mode.
+pub fn ata_xfer_mode_string(xfer_mask: u32) -> &'static str {
+    const TABLE: [&str; 20] = [
+        "PIO0", "PIO1", "PIO2", "PIO3", "PIO4", "PIO5", "PIO6", "MWDMA0", "MWDMA1", "MWDMA2",
+        "MWDMA3", "MWDMA4", "UDMA/16", "UDMA/25", "UDMA/33", "UDMA/44", "UDMA/66", "UDMA/100",
+        "UDMA/133", "UDMA7",
+    ];
+    if xfer_mask == 0 {
+        return "<n/a>";
+    }
+    let highbit = 31 - xfer_mask.leading_zeros();
+    TABLE.get(highbit as usize).copied().unwrap_or("<n/a>")
+}
+
+/// Decode the IDENTIFY block (512 bytes, little-endian words):
+/// model id[27..46] (byte-swapped pairs), fw rev id[23..26],
+/// transfer masks via `ata_id_xfermask`. The ATAPI class is
+/// word 0 bit 7. `configured_mask` applies the ahci port
+/// intersection (ATA_PIO4 / ATA_UDMA6, ahci.c board_ahci)
+/// and the `ata_dev_knobble` bridge-limits cap (ATA_UDMA5)
+/// for a non-SATA device on a SATA cable.
+pub fn parse_identify(data: &[u8; 512]) -> IdentifyData {
+    let word = |i: usize| -> u16 { u16::from_le_bytes([data[2 * i], data[2 * i + 1]]) };
+    let mut model = [0u8; 40];
+    let mut mlen = 0usize;
+    for w in 27..47 {
+        let v = word(w);
+        model[mlen] = (v >> 8) as u8;
+        model[mlen + 1] = (v & 0xff) as u8;
+        mlen += 2;
+    }
+    while mlen > 0 && model[mlen - 1] == b' ' {
+        mlen -= 1;
+    }
+    let mut fw = [0u8; 8];
+    let mut flen = 0usize;
+    for w in 23..27 {
+        let v = word(w);
+        fw[flen] = (v >> 8) as u8;
+        fw[flen + 1] = (v & 0xff) as u8;
+        flen += 2;
+    }
+    while flen > 0 && fw[flen - 1] == b' ' {
+        flen -= 1;
+    }
+    let (pio_mask, mwdma_mask, udma_mask) = ata_id_xfermask(word);
+    let xfer_mask = ata_pack_xfermask(pio_mask, mwdma_mask, udma_mask);
+    // ata_dev_xfermask: port (PIO4 = 0x1f, MWDMA 0, UDMA6 =
+    // 0x7f) intersected with the device mask.
+    let mut configured = xfer_mask & ata_pack_xfermask(0x1f, 0, 0x7f);
+    let knobble = !ata_id_is_sata(word);
+    if knobble {
+        // ata_dev_configure: dev->udma_mask &= ATA_UDMA5.
+        let udma = ((configured >> 12) & 0xff) & 0x3f;
+        configured = (configured & !0xff000) | (udma << 12);
+    }
+    IdentifyData {
+        model,
+        model_len: mlen,
+        fw_rev: fw,
+        fw_len: flen,
+        pio_mask,
+        mwdma_mask,
+        udma_mask,
+        xfer_mask,
+        configured_mask: configured,
+        knobble,
+        is_atapi: (word(0) & 0x0080) != 0,
+    }
+}
+
+/// The three device prints for an up port with a device:
+/// `ataN.00: ATAPI: <model>, <fw>, max <mode>` +
+/// `applying bridge limits` (SATA-cable ATAPI knobble) +
+/// `configured for <mode>`.
+pub fn ata_dev_info_lines(port_no: u32, id: &IdentifyData) -> [ProbeLine; 3] {
+    let mut b = [0u8; 192];
+    let mut n = 0usize;
+    append(&mut b, &mut n, b"ata");
+    {
+        let mut tmp = [0u8; 24];
+        let ln = push_u32(&mut tmp, port_no + 1);
+        append(&mut b, &mut n, &tmp[..ln]);
+    }
+    append(&mut b, &mut n, b".00: ");
+    if id.is_atapi {
+        append(&mut b, &mut n, b"ATAPI: ");
+    } else {
+        append(&mut b, &mut n, b"ATA: ");
+    }
+    append(&mut b, &mut n, &id.model[..id.model_len]);
+    append(&mut b, &mut n, b", ");
+    append(&mut b, &mut n, &id.fw_rev[..id.fw_len]);
+    append(&mut b, &mut n, b", max ");
+    append(
+        &mut b,
+        &mut n,
+        ata_xfer_mode_string(id.xfer_mask).as_bytes(),
+    );
+    let line1 = ProbeLine::from_slice(&b[..n]);
+
+    let mut b2 = [0u8; 192];
+    let mut n = 0usize;
+    append(&mut b2, &mut n, b"ata");
+    {
+        let mut tmp = [0u8; 24];
+        let ln = push_u32(&mut tmp, port_no + 1);
+        append(&mut b2, &mut n, &tmp[..ln]);
+    }
+    append(&mut b2, &mut n, b".00: applying bridge limits");
+    let line2 = ProbeLine::from_slice(&b2[..n]);
+
+    let mut b3 = [0u8; 192];
+    let mut n = 0usize;
+    append(&mut b3, &mut n, b"ata");
+    {
+        let mut tmp = [0u8; 24];
+        let ln = push_u32(&mut tmp, port_no + 1);
+        append(&mut b3, &mut n, &tmp[..ln]);
+    }
+    append(&mut b3, &mut n, b".00: configured for ");
+    append(
+        &mut b3,
+        &mut n,
+        ata_xfer_mode_string(id.configured_mask).as_bytes(),
+    );
+    let line3 = ProbeLine::from_slice(&b3[..n]);
+    [line1, line2, line3]
+}
+
+/// Port register base (BAR5 + 0x100 + port_no * 0x80).
+pub fn port_base(bar: u64, port_no: u32) -> u64 {
+    bar + 0x100 + (port_no as u64) * 0x80
+}
+
+/// `ahci_port_start` (libahci.c:2507) + `ahci_start_fis_rx` +
+/// `ahci_start_engine` + `ahci_power_up`: program the command
+/// list + FIS receive buffer (from `scratch` at `scratch_dma`)
+/// and start the engines.
+pub fn ahci_port_start(
+    io: &mut dyn ProbeIo,
+    bar: u64,
+    port_no: u32,
+    cap: u32,
+    scratch_dma: u64,
+    scratch: &mut [u32; 512],
+    max_polls: u32,
+) -> Result<(), i32> {
+    let base = (0x100 + (port_no as u64) * 0x80) as u32;
+    let _ = bar;
+    for i in 0..scratch.len() {
+        store32(scratch, i, 0);
+    }
+    let clb_dma = scratch_dma;
+    let fis_dma = scratch_dma + (32 * 32) as u64;
+    if cap & HOST_CAP_64 != 0 {
+        io.mmio_write(base + PORT_LST_ADDR_HI, (clb_dma >> 32) as u32);
+        io.mmio_write(base + PORT_FIS_ADDR_HI, (fis_dma >> 32) as u32);
+    }
+    io.mmio_write(base + PORT_LST_ADDR, clb_dma as u32);
+    io.mmio_write(base + PORT_FIS_ADDR, fis_dma as u32);
+    // Clear PxCMD first: the QEMU ich9 reset state has FRO
+    // (bit 2) + SPIN_UP set, and read-modify-write would
+    // preserve the freeze bit, blocking PxCI processing.
+    io.mmio_write(base + PORT_CMD, 0);
+    let _ = io.mmio_read(base + PORT_CMD); // flush
+    let mut cmd = io.mmio_read(base + PORT_CMD);
+    cmd |= PORT_CMD_FRE;
+    io.mmio_write(base + PORT_CMD, cmd);
+    let _ = io.mmio_read(base + PORT_CMD); // flush
+    cmd = io.mmio_read(base + PORT_CMD);
+    cmd |= PORT_CMD_ST;
+    io.mmio_write(base + PORT_CMD, cmd);
+    let _ = io.mmio_read(base + PORT_CMD); // flush
+                                           // Power up: spin up when SSS, then ICC active.
+    cmd = io.mmio_read(base + PORT_CMD) & !0xf000_0000;
+    if cap & HOST_CAP_SSS != 0 {
+        cmd |= PORT_CMD_SPIN_UP;
+        io.mmio_write(base + PORT_CMD, cmd);
+    }
+    io.mmio_write(base + PORT_CMD, cmd | PORT_CMD_ICC_ACTIVE);
+    for _ in 0..max_polls {
+        if io.mmio_read(base + PORT_TFDATA) & (ATA_BUSY | ATA_DRQ) == 0 {
+            return Ok(());
+        }
+    }
+    Err(ETIMEDOUT)
+}
+
+/// Hardreset (libahci.c `ahci_hardreset`): PxSCTL DET=COMRESET,
+/// wait for PxSSTS DET=3 + IPM=1, then set PxSCTL IPM=active.
+pub fn ahci_hardreset(
+    io: &mut dyn ProbeIo,
+    bar: u64,
+    port_no: u32,
+    max_polls: u32,
+) -> Result<(), i32> {
+    let base = (0x100 + (port_no as u64) * 0x80) as u32;
+    let _ = bar;
+    io.mmio_write(base + PORT_SCTL, PORT_SCTL_DET_COMRESET);
+    let mut online = false;
+    for _ in 0..max_polls {
+        let s = io.mmio_read(base + PORT_SSTS);
+        if (s & 0xf) == 3 && ((s >> 8) & 0xf) == 1 {
+            online = true;
+            break;
+        }
+    }
+    // Restore SControl: DET=0, IPM=active (sata_link_resume's
+    // `(scontrol & 0x0f0) | 0x300`) — the postreset print reads
+    // 0x300 for up and down ports alike.
+    io.mmio_write(
+        base + PORT_SCTL,
+        io.mmio_read(base + PORT_SCTL) & 0xf0 | 0x300,
+    );
+    if online {
+        Ok(())
+    } else {
+        Err(ETIMEDOUT)
+    }
+}
+
+/// Volatile scratch store: DMA programming must not be
+/// reordered across the volatile PxCI write or the cache
+/// flush by the compiler.
+fn store32(scratch: &mut [u32; 512], idx: usize, val: u32) {
+    unsafe { core::ptr::write_volatile(&raw mut scratch[idx], val) }
+}
+
+/// Volatile scratch load (DMA-written data read-back).
+fn load32(scratch: &[u32; 512], idx: usize) -> u32 {
+    unsafe { core::ptr::read_volatile(&raw const scratch[idx]) }
+}
+
+/// Flush the cache lines covering `[start, start+len)` of a
+/// DMA scratch array so the HBA's direct RAM accesses see
+/// the CPU's writes (and vice versa for DMA-written data).
+/// `clflush` (x86_64; no-op on other hosts).
+fn flush_dma_range(scratch: &[u32; 512], start: usize, len: usize) {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        let base = scratch.as_ptr() as usize;
+        let mut addr = base + start;
+        let end = base + start + len;
+        while addr < end {
+            core::arch::x86_64::_mm_clflush(addr as *const u8);
+            addr += 64;
+        }
+    }
+}
+
+/// Issue an IDENTIFY DEVICE command (slot 0) and collect the
+/// 512-byte PIO data through a one-entry PRDT (the PIO data
+/// path, `ata_qc_new_init`'s DMAMAP leg; with no PRDT entry
+/// the HBA delivers no data and PxCI never clears). `scratch`
+/// holds the command list (1024 B), FIS buffer (256 B at
+/// offset 1024), command table (0x80 B at offset 1280) and
+/// the data buffer (512 B at offset 1536); `scratch_dma` is
+/// its physical base.
+pub fn ata_identify_device(
+    io: &mut dyn ProbeIo,
+    bar: u64,
+    port_no: u32,
+    scratch_dma: u64,
+    scratch: &mut [u32; 512],
+    max_polls: u32,
+) -> Result<[u8; 512], i32> {
+    let base = (0x100 + (port_no as u64) * 0x80) as u32;
+    let _ = bar;
+    let cmd_tbl_off = 1280usize;
+    let cmd_tbl_dma = scratch_dma + cmd_tbl_off as u64;
+    let data_off = 1536usize;
+    let data_dma = scratch_dma + data_off as u64;
+    // All scratch programming uses volatile stores: plain
+    // stores may be reordered across the volatile PxCI
+    // write / clflush, which the HBA then observes as a
+    // zero command byte.
+    // Command header (slot 0): opts = cmd_fis_len(5) |
+    // n_elem(1)<<16. IDENTIFY is ATA_PROT_PIO (no ATAPI
+    // flag — the ATAPI opts bit makes the HBA treat 0x12
+    // as a packet command with a zero CDB).
+    store32(scratch, 0, 5 | (1 << 16));
+    store32(scratch, 1, 0); // status
+    store32(scratch, 2, cmd_tbl_dma as u32);
+    store32(scratch, 3, (cmd_tbl_dma >> 32) as u32);
+    // Command table header: Register H2D FIS (5 dwords,
+    // ata_tf_to_fis byte layout): byte0 = 0x27, byte1 =
+    // PMP | command bit (0x80), byte2 = command, byte3 =
+    // feature, bytes 4-7 = LBA/device, 8-11 = HOB,
+    // 12-15 = nsect/HOB/ctl, 16-19 = auxiliary. The command
+    // byte lives in DWORD 0 (bits 16-23) — putting it in
+    // dword 1 (byte 4, LBA-low) left the command byte 0 and
+    // the device executed cmd 0x00 (live trace witness).
+    let fis0 = cmd_tbl_off / 4;
+    store32(
+        scratch,
+        fis0,
+        (FIS_TYPE_REG_H2D as u32) | (1 << 15) | ((ATA_CMD_ID_ATAPI as u32) << 16),
+    );
+    // dword 1: bytes 4-7 = LBA (0) + device (ATA_DEVICE_OBS
+    // 0xa0, ata_tf_init for devno 0).
+    store32(scratch, fis0 + 1, 0xa0 << 24);
+    store32(scratch, fis0 + 2, 0); // HOB LBA
+    store32(scratch, fis0 + 3, 0); // nsect/ctl
+    store32(scratch, fis0 + 4, 0); // auxiliary
+                                   // PRDT entry 0 at command-table offset 0x80 (after the
+                                   // AHCI_CMD_TBL_HDR_SZ header: FIS + reserved + CDB
+                                   // area): address, byte count - 1, flags (bit 0 =
+                                   // DMA_PRD_E).
+    let prdt0 = (cmd_tbl_off + 0x80) / 4;
+    store32(scratch, prdt0, data_dma as u32);
+    store32(scratch, prdt0 + 1, (data_dma >> 32) as u32);
+    store32(scratch, prdt0 + 2, 0); // reserved
+    store32(scratch, prdt0 + 3, 511); // flags_size = byte count - 1
+                                      // Flush the header + command table out of the CPU
+                                      // cache: the HBA reads DMA memory directly, so cached
+                                      // writes would be seen as stale zeros (the HBA then
+                                      // executes command byte 0 and aborts).
+                                      // The clflush intrinsic is not a compiler memory barrier:
+                                      // without compiler_fence the volatile FIS stores may be
+                                      // reordered after the flush, and the HBA then reads the
+                                      // pre-write (zeroed) command table (observed live: cmd 0x00
+                                      // executed, tfdata ERR, PxCI retained).
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+    flush_dma_range(scratch, 0, 16);
+    flush_dma_range(scratch, cmd_tbl_off, 256);
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+    // Read the written words back through the volatile path so
+    // no store can still be pending when the HBA fetches them.
+    let _ = load32(scratch, 0);
+    let _ = load32(scratch, fis0);
+    let _ = load32(scratch, fis0 + 1);
+    // Order the DMA stores before the PxCI MMIO write: an MMIO
+    // write can overtake a pending store-buffer store, which
+    // the HBA would then read as zero. The per-line clflush
+    // above drains the cache; mfence + the PxCMD read-back
+    // drain the store buffer before the issue.
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        core::arch::x86_64::_mm_mfence()
+    };
+    // wbinvd drains every cache line (privileged: the kernel
+    // runs at ring 0). The per-line clflush + fences above
+    // were not sufficient on this fixture — the HBA still
+    // fetched the pre-write FIS — so the whole-cache drain
+    // is the load-bearing flush before the issue. Bare-metal
+    // only: wbinvd traps in a userspace host test.
+    #[cfg(all(target_arch = "x86_64", target_os = "none"))]
+    unsafe {
+        core::arch::asm!("wbinvd");
+    }
+    let _ = io.mmio_read(base + PORT_CMD);
+    // Issue slot 0.
+    io.mmio_write(base + PORT_CI, 1);
+    // Completion: PxCI bit 0 clears when the HBA retires the
+    // command (PxTFD can idle transiently between FIS).
+    for _ in 0..max_polls {
+        if io.mmio_read(base + PORT_CI) & 1 == 0 {
+            break;
+        }
+    }
+    if io.mmio_read(base + PORT_CI) & 1 != 0 {
+        return Err(ETIMEDOUT);
+    }
+    // Invalidate the data buffer's cache lines before
+    // reading: the HBA's DMA writes bypass the CPU cache.
+    flush_dma_range(scratch, data_off, 512);
+    // The 512 data bytes landed in the PRDT data buffer.
+    let mut out = [0u8; 512];
+    for i in 0..128 {
+        let word = load32(scratch, data_off / 4 + i);
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------
+// F.27b: scsi_add_lun + sr + cdrom + sg — live ATAPI exchanges over
+// the F.27a command path. INQUIRY (0x12) and MODE SENSE (6) (0x1a)
+// are PACKET (0xA0) commands: the CDB sits at command-table offset
+// 32 (AHCI_CMD_TBL_CDB, ahci_qc_prep) and the header carries
+// AHCI_CMD_ATAPI | AHCI_CMD_PREFETCH with a one-entry PRDT.
+// ---------------------------------------------------------------------
+
+/// `ATA_CMD_PACKET` (include/linux/ata.h).
+pub const ATA_CMD_PACKET: u8 = 0xa0;
+/// `INQUIRY` opcode (include/scsi/scsi.h).
+pub const SCSI_OP_INQUIRY: u8 = 0x12;
+/// `MODE_SENSE` (6) opcode (include/scsi/scsi.h).
+pub const SCSI_OP_MODE_SENSE: u8 = 0x1a;
+/// Command-table CDB offset (drivers/ata/ahci.h
+/// AHCI_CMD_TBL_CDB).
+pub const AHCI_CMD_TBL_CDB: usize = 0x40;
+
+/// Issue a PACKET (0xA0) ATAPI command with a 12-byte CDB and
+/// collect up to 256 data bytes through a one-entry PRDT (the
+/// `ATA_QCFLAG_DMAMAP` leg of `ahci_qc_prep`; data buffer at
+/// scratch offset 1536, same layout as `ata_identify_device`).
+pub fn ata_atapi_command(
+    io: &mut dyn ProbeIo,
+    bar: u64,
+    port_no: u32,
+    scratch_dma: u64,
+    scratch: &mut [u32; 512],
+    cdb: &[u8; 12],
+    max_polls: u32,
+) -> Result<[u8; 256], i32> {
+    let base = (0x100 + (port_no as u64) * 0x80) as u32;
+    let _ = bar;
+    let cmd_tbl_off = 1280usize;
+    let cmd_tbl_dma = scratch_dma + cmd_tbl_off as u64;
+    let data_off = 1536usize;
+    let data_dma = scratch_dma + data_off as u64;
+    // Slot 0 header: opts = cmd_fis_len(5) | n_elem(1)<<16 |
+    // AHCI_CMD_ATAPI | AHCI_CMD_PREFETCH.
+    store32(
+        scratch,
+        0,
+        5 | (1 << 16) | AHCI_CMD_ATAPI | AHCI_CMD_PREFETCH,
+    );
+    store32(scratch, 1, 0);
+    store32(scratch, 2, cmd_tbl_dma as u32);
+    store32(scratch, 3, (cmd_tbl_dma >> 32) as u32);
+    // Command table header: Register H2D FIS, command 0xA0
+    // in byte 2 of dword 0 (ata_tf_to_fis byte layout,
+    // command bit in byte 1).
+    let fis0 = cmd_tbl_off / 4;
+    store32(
+        scratch,
+        fis0,
+        (FIS_TYPE_REG_H2D as u32) | (1 << 15) | ((ATA_CMD_PACKET as u32) << 16),
+    );
+    store32(scratch, fis0 + 1, 0xa0 << 24); // device byte (devno 0)
+    store32(scratch, fis0 + 2, 0);
+    store32(scratch, fis0 + 3, 0);
+    store32(scratch, fis0 + 4, 0);
+    // CDB at AHCI_CMD_TBL_CDB (offset 32), zero-padded to 32 B
+    // (ahci_qc_prep memset + memcpy of cdb_len bytes).
+    let cdb0 = (cmd_tbl_off + AHCI_CMD_TBL_CDB) / 4;
+    for i in 0..8 {
+        store32(scratch, cdb0 + i, 0);
+    }
+    for (i, &byte) in cdb.iter().enumerate() {
+        let idx = (cmd_tbl_off + AHCI_CMD_TBL_CDB + i) / 4;
+        let shift = (i % 4) * 8;
+        let cur = load32(scratch, idx);
+        store32(scratch, idx, cur | ((byte as u32) << shift));
+    }
+    // PRDT entry 0 at command-table offset 0x80: 256-byte data
+    // buffer (flags_size = byte count - 1).
+    let prdt0 = (cmd_tbl_off + 0x80) / 4;
+    store32(scratch, prdt0, data_dma as u32);
+    store32(scratch, prdt0 + 1, (data_dma >> 32) as u32);
+    store32(scratch, prdt0 + 2, 0);
+    store32(scratch, prdt0 + 3, 255);
+    // Same DMA ordering as ata_identify_device: compiler
+    // fences around the clflush + volatile read-back + MMIO
+    // drain before the PxCI issue.
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+    flush_dma_range(scratch, 0, 16);
+    flush_dma_range(scratch, cmd_tbl_off, 256);
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+    let _ = load32(scratch, 0);
+    let _ = load32(scratch, fis0);
+    let _ = load32(scratch, fis0 + 1);
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        core::arch::x86_64::_mm_mfence()
+    };
+    #[cfg(all(target_arch = "x86_64", target_os = "none"))]
+    unsafe {
+        core::arch::asm!("wbinvd");
+    }
+    let _ = io.mmio_read(base + PORT_CMD);
+    io.mmio_write(base + PORT_CI, 1);
+    for _ in 0..max_polls {
+        if io.mmio_read(base + PORT_CI) & 1 == 0 {
+            break;
+        }
+    }
+    if io.mmio_read(base + PORT_CI) & 1 != 0 {
+        return Err(ETIMEDOUT);
+    }
+    flush_dma_range(scratch, data_off, 256);
+    let mut out = [0u8; 256];
+    for i in 0..64 {
+        let word = load32(scratch, data_off / 4 + i);
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    Ok(out)
+}
+
+/// `scsi_device_type` (drivers/scsi/scsi_common.c): the 17-char
+/// space-padded type names. Types past the table (and the
+/// well-known LUN values) use the table's fallback strings.
+pub fn scsi_device_type(dev_type: u32) -> &'static [u8] {
+    match dev_type {
+        0x1e => b"Well-known LUN   ",
+        0x1f => b"No Device        ",
+        0 => b"Direct-Access    ",
+        1 => b"Sequential-Access",
+        2 => b"Printer          ",
+        3 => b"Processor        ",
+        4 => b"WORM             ",
+        5 => b"CD-ROM           ",
+        6 => b"Scanner          ",
+        7 => b"Optical Device   ",
+        8 => b"Medium Changer   ",
+        9 => b"Communications   ",
+        10 | 11 => b"ASC IT8          ",
+        12 => b"RAID             ",
+        13 => b"Enclosure        ",
+        14 => b"Direct-Access-RBC",
+        15 => b"Optical card     ",
+        16 => b"Bridge controller",
+        17 => b"Object storage   ",
+        18 => b"Automation/Drive ",
+        19 => b"Security Manager ",
+        20 => b"Direct-Access-ZBC",
+        _ => b"Unknown          ",
+    }
+}
+
+/// Parsed INQUIRY response (drivers/scsi/scsi_scan.c:
+/// `scsi_probe_lun` fields; include/scsi/scsi_common.h offsets).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Inquiry {
+    pub dev_type: u32,
+    pub vendor: [u8; 8],
+    pub model: [u8; 16],
+    pub rev: [u8; 4],
+    pub pq: u32,
+    pub ansi: u32,
+    pub ccs: bool,
+}
+
+/// Parse an INQUIRY response buffer. `data.len()` must be at
+/// least 36 (the string fields); shorter buffers are `Err(EIO)`.
+pub fn parse_inquiry(data: &[u8]) -> Result<Inquiry, i32> {
+    if data.len() < 36 {
+        return Err(EIO);
+    }
+    let mut vendor = [0u8; 8];
+    vendor.copy_from_slice(&data[8..16]);
+    let mut model = [0u8; 16];
+    model.copy_from_slice(&data[16..32]);
+    let mut rev = [0u8; 4];
+    rev.copy_from_slice(&data[32..36]);
+    Ok(Inquiry {
+        dev_type: (data[0] & 0x1f) as u32,
+        vendor,
+        model,
+        rev,
+        pq: ((data[0] >> 5) & 7) as u32,
+        ansi: (data[2] & 7) as u32,
+        ccs: (data[3] & 0x0f) == 1,
+    })
+}
+
+/// `scsi_add_lun`'s print (drivers/scsi/scsi_scan.c:992):
+/// `"%s %.8s %.16s %.4s PQ: %d ANSI: %d%s"` under the
+/// `scsi <host>:<channel>:<id>:<lun>:` prefix. Field bytes are
+/// emitted verbatim (the C code prints the raw 8/16/4-byte
+/// `sdev->vendor`/`model`/`rev` copies), so the 17-char type
+/// name and the space-padded fields reproduce the golden
+/// spacing exactly.
+pub fn scsi_add_lun_line(
+    host_no: u32,
+    channel: u32,
+    id: u32,
+    lun: u32,
+    inq: &Inquiry,
+) -> ProbeLine {
+    let mut b = [0u8; 192];
+    let mut n = 0usize;
+    append(&mut b, &mut n, b"scsi ");
+    let mut tmp = [0u8; 24];
+    let ln = push_u32(&mut tmp, host_no);
+    append(&mut b, &mut n, &tmp[..ln]);
+    for v in [channel, id, lun] {
+        append(&mut b, &mut n, b":");
+        let ln = push_u32(&mut tmp, v);
+        append(&mut b, &mut n, &tmp[..ln]);
+    }
+    append(&mut b, &mut n, b": ");
+    append(&mut b, &mut n, scsi_device_type(inq.dev_type));
+    append(&mut b, &mut n, b" ");
+    append(&mut b, &mut n, &inq.vendor);
+    append(&mut b, &mut n, b" ");
+    append(&mut b, &mut n, &inq.model);
+    append(&mut b, &mut n, b" ");
+    append(&mut b, &mut n, &inq.rev);
+    append(&mut b, &mut n, b" PQ: ");
+    let ln = push_u32(&mut tmp, inq.pq);
+    append(&mut b, &mut n, &tmp[..ln]);
+    append(&mut b, &mut n, b" ANSI: ");
+    let ln = push_u32(&mut tmp, inq.ansi);
+    append(&mut b, &mut n, &tmp[..ln]);
+    if inq.ccs {
+        append(&mut b, &mut n, b" CCS");
+    }
+    ProbeLine::from_slice(&b[..n])
+}
+
+/// MODE SENSE (6) header parse (drivers/scsi/scsi_lib.c
+/// `scsi_mode_sense`): `length = buffer[0] + 1`,
+/// `header_length = 4`, `block_descriptor_length = buffer[3]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModeSense6 {
+    pub length: usize,
+    pub block_descriptor_length: usize,
+    pub header_length: usize,
+}
+
+pub fn parse_mode_sense_6(data: &[u8]) -> Result<ModeSense6, i32> {
+    if data.len() < 4 {
+        return Err(EIO);
+    }
+    Ok(ModeSense6 {
+        length: data[0] as usize + 1,
+        block_descriptor_length: data[3] as usize,
+        header_length: 4,
+    })
+}
+
+/// `get_capabilities`' print (drivers/scsi/sr.c:813+): the
+/// `scsi3-mmc drive: %dx/%dx %s%s%s%s%s%s` line, rendered from
+/// the mode page 0x2a at `n = header_length +
+/// block_descriptor_length` (write speed be16(n+14)/176,
+/// read speed be16(n+8)/176, capability bits in upstream
+/// order: writer n+3&1, dvd-ram n+3&0x20, cd/rw n+2&2,
+/// xa/form2 n+4&0x20, cdda n+5&1, loadmech n+6>>5).
+pub fn sr_drive_status_line(
+    host_no: u32,
+    channel: u32,
+    id: u32,
+    lun: u32,
+    data: &[u8],
+) -> Result<ProbeLine, i32> {
+    let ms = parse_mode_sense_6(data)?;
+    if ms.length > data.len() || ms.header_length + ms.block_descriptor_length > ms.length {
+        return Err(EIO);
+    }
+    let n = ms.header_length + ms.block_descriptor_length;
+    if n + 15 > data.len() {
+        return Err(EIO);
+    }
+    let be16 = |off: usize| ((data[off] as u32) << 8) | data[off + 1] as u32;
+    let write_speed = be16(n + 14) / 176;
+    let read_speed = be16(n + 8) / 176;
+    let loadmech: &[u8] = match data[n + 6] >> 5 {
+        0 => b"caddy",
+        1 => b"tray",
+        2 => b"pop-up",
+        4 => b"changer",
+        5 => b"cartridge changer",
+        _ => b"",
+    };
+    let mut b = [0u8; 192];
+    let mut n_out = 0usize;
+    append(&mut b, &mut n_out, b"sr ");
+    let mut tmp = [0u8; 24];
+    let ln = push_u32(&mut tmp, host_no);
+    append(&mut b, &mut n_out, &tmp[..ln]);
+    for v in [channel, id, lun] {
+        append(&mut b, &mut n_out, b":");
+        let ln = push_u32(&mut tmp, v);
+        append(&mut b, &mut n_out, &tmp[..ln]);
+    }
+    append(&mut b, &mut n_out, b": [sr0] scsi3-mmc drive: ");
+    let ln = push_u32(&mut tmp, write_speed);
+    append(&mut b, &mut n_out, &tmp[..ln]);
+    append(&mut b, &mut n_out, b"x/");
+    let ln = push_u32(&mut tmp, read_speed);
+    append(&mut b, &mut n_out, &tmp[..ln]);
+    append(&mut b, &mut n_out, b"x ");
+    if data[n + 3] & 0x01 != 0 {
+        append(&mut b, &mut n_out, b"writer ");
+    }
+    if data[n + 3] & 0x20 != 0 {
+        append(&mut b, &mut n_out, b"dvd-ram ");
+    }
+    if data[n + 2] & 0x02 != 0 {
+        append(&mut b, &mut n_out, b"cd/rw ");
+    }
+    if data[n + 4] & 0x20 != 0 {
+        append(&mut b, &mut n_out, b"xa/form2 ");
+    }
+    if data[n + 5] & 0x01 != 0 {
+        append(&mut b, &mut n_out, b"cdda ");
+    }
+    append(&mut b, &mut n_out, loadmech);
+    Ok(ProbeLine::from_slice(&b[..n_out]))
+}
+
+/// `cdrom_init` banner (drivers/cdrom/cdrom.c:596, REVISION
+/// 3.20): printed by `register_cdrom` on the first drive.
+pub fn cdrom_banner_line() -> ProbeLine {
+    ProbeLine::from_slice(b"cdrom: Uniform CD-ROM driver Revision: 3.20")
+}
+
+/// `sg_add`'s print (drivers/scsi/sg.c:1544): `Attached scsi
+/// generic sg%d type %d` under the `sdev_printk` prefix.
+pub fn sg_attached_line(
+    host_no: u32,
+    channel: u32,
+    id: u32,
+    lun: u32,
+    index: u32,
+    dev_type: u32,
+) -> ProbeLine {
+    let mut b = [0u8; 192];
+    let mut n = 0usize;
+    append(&mut b, &mut n, b"sr ");
+    let mut tmp = [0u8; 24];
+    let ln = push_u32(&mut tmp, host_no);
+    append(&mut b, &mut n, &tmp[..ln]);
+    for v in [channel, id, lun] {
+        append(&mut b, &mut n, b":");
+        let ln = push_u32(&mut tmp, v);
+        append(&mut b, &mut n, &tmp[..ln]);
+    }
+    append(&mut b, &mut n, b": Attached scsi generic sg");
+    let ln = push_u32(&mut tmp, index);
+    append(&mut b, &mut n, &tmp[..ln]);
+    append(&mut b, &mut n, b" type ");
+    let ln = push_u32(&mut tmp, dev_type);
+    append(&mut b, &mut n, &tmp[..ln]);
+    ProbeLine::from_slice(&b[..n])
 }

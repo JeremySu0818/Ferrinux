@@ -67,6 +67,44 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+
+- F.27a LANDED (matrix f27a **pass=20 fail=0** (of 20);
+  evidence `docs/evidence/f27a-port-probe/`; design
+  `docs/design/f27a-port-probe.md`): the AHCI port probe is
+  FUNCTIONAL (golden L381-L390, all nine lines byte-identical
+  in order). `rust/drivers/ata`: `ahci_port_start` /
+  `ahci_hardreset` / `ata_identify_device` (slot-0 Register-H2D
+  FIS + one-entry PRDT, PxCI completion), `parse_identify`
+  (`ata_id_xfermask` words 53/51/63/64/88 + ahci port
+  intersection + knobble cap), link/dev-info renderers;
+  payload `f27a_port_probe` over the LIVE BAR5 with the
+  1024-aligned DMA scratch static and the up-port fixture
+  gate. Landing fixes: `ATA_CMD_ID_ATAPI` 0x12→0xA1, FIS
+  command byte in dword 0 bits 16-23 (was dword 1 — live
+  trace proved cmd 0x00), UDMA modes word 63→88. Verification:
+  fmt clean, clippy clean (drivers-ata), workspace 1081/0,
+  8 spot boots zero-sentinel, image 775b2d62…. Next: **F.27b
+  scsi/sr/cdrom/sg** (crate layer written; payload next).
+
+> **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
+> F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
+> Boolean-flag/print-only legs. The audit
+> (`docs/inventory/09-recurrence-audit-f24-f27.md`) reclassifies
+> them PARTIAL / ANNOUNCEMENT-ONLY; `maps/upstream-map.toml`
+> statuses were corrected to match. Legitimate implementations
+> (SocketCore registrations, i801 probe, dm registration,
+> live-RTC magic number, sched_clock math, AHCI probe) are
+> preserved as FUNCTIONAL. Replacement units are queued in
+> dependency order in the audit doc; the golden-window gates
+> remain green but are no longer treated as functional proof.
+> F.27a LANDED (matrix f27a pass=20 fail=0, image 775b2d62…):
+> the FIS dword-0 command-byte bug + ATA_CMD_ID_ATAPI 0xA1 +
+> word-88 UDMA decoding were the three landing-cycle fixes
+> (see `docs/evidence/f27a-port-probe/README.md`). F.27b
+> (scsi/sr/cdrom/sg) is next; crate layer (ATAPI PACKET
+> command + parsers) is written and host-tested, payload
+> pending.
+
 - F.26b LANDED (matrix f26b **pass=20 fail=0** (of 20); evidence
   `docs/evidence/f26b-tail/`; design
   `docs/design/f26b-tail-remainder.md`): the tail-initcall

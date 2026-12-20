@@ -1777,6 +1777,10 @@ initialization; sequencing does not follow golden line order.
     only. Honest absences: TX/RX/interrupt/reset_hw/EEPROM
     paths; the ACPI GSIG line (L337); e100/e1000 probe paths.
   - **F.25a LANDED 2026-12-21** (matrix f25a **pass=20 fail=0** (of 20);
+    STATUS CORRECTED by the 2026-12-21 recurrence audit
+    (`docs/inventory/09-recurrence-audit-f24-f27.md`): usb
+    registrations FUNCTIONAL, sky2 leg PARTIAL (record only,
+    no pci_register_driver side effect));
     image 253d8b32…; evidence `docs/evidence/f25a-banners/`;
     design `docs/design/f25a-banners.md`): the driver-banner
     cluster is FUNCTIONAL (golden L341-L343). New crates:
@@ -1792,6 +1796,8 @@ initialization; sequencing does not follow golden line order.
     harness change), compare_boot DIFF-PASS ×2, identity
     diffs vs the matrix-f24b2 baselines permitted-only.
   - **F.25b LANDED 2026-12-21** (matrix f25b **pass=20 fail=0** (of 20);
+    STATUS CORRECTED by the 2026-12-21 recurrence audit:
+    dm + i801 FUNCTIONAL, hidraw + usbhid ANNOUNCEMENT-ONLY);
     image 6e62c9a1…; evidence `docs/evidence/f25b-cluster/`;
     design `docs/design/f25b-cluster.md`): the L350-L355
     cluster is FUNCTIONAL. New crates: `rust/drivers/md`
@@ -1809,6 +1815,9 @@ initialization; sequencing does not follow golden line order.
     change), compare_boot DIFF-PASS ×2, identity diffs vs
     the matrix-f25a baselines permitted-only.
   - **F.25c LANDED 2026-12-21** (matrix f25c **pass=20 fail=0** (of 20);
+    STATUS CORRECTED by the 2026-12-21 recurrence audit:
+    PF_INET6/PF_PACKET FUNCTIONAL, xfrm/seg6/ioam/p9/dns/
+    irc ANNOUNCEMENT-ONLY);
     image 87e627bb…; evidence `docs/evidence/f25c-netfam/`;
     design `docs/design/f25c-netfam.md`): the net
     protocol-family cluster is FUNCTIONAL (golden L356-L364,
@@ -1825,6 +1834,9 @@ initialization; sequencing does not follow golden line order.
     change), compare_boot DIFF-PASS ×2, identity diffs vs
     the matrix-f25b baselines permitted-only.
   - **F.26a LANDED 2026-12-21** (matrix f26a **pass=20 fail=0** (of 20);
+    STATUS CORRECTED by the 2026-12-21 recurrence audit:
+    sched_clock + RTC/magic-number FUNCTIONAL, taskstats/
+    certs/netconsole/cfg80211 ANNOUNCEMENT-ONLY);
     image ddf82bc7…; evidence `docs/evidence/f26a-tail/`;
     design `docs/design/f26a-tail.md`): the tail-initcall
     cluster is FUNCTIONAL (golden L366-L380, all lines in
@@ -1841,6 +1853,9 @@ initialization; sequencing does not follow golden line order.
     identity diffs vs the matrix-f25c baselines permitted-
     only.
   - **F.26b LANDED 2026-12-21** (matrix f26b **pass=20 fail=0** (of 20);
+    STATUS CORRECTED by the 2026-12-21 recurrence audit:
+    renderers PARTIAL, ALSA list + regdb failure
+    ANNOUNCEMENT-ONLY);
     image f8dce2d9…; evidence `docs/evidence/f26b-tail/`;
     design `docs/design/f26b-tail-remainder.md`): the
     tail-initcall remainder is FUNCTIONAL (golden L374-L380,
@@ -1856,11 +1871,16 @@ initialization; sequencing does not follow golden line order.
     rc=0 (no harness change), compare_boot DIFF-PASS ×2,
     identity diffs vs the matrix-f26a baselines permitted-
     only.
-  - **NEXT (OPEN)**: later frontier (boot order): the ata
-    link/CD-ROM probe (L381-L390), the initmem Freeing trio
-    (L396-L399), `Run /init`. Design-time decides the
-    decomposition; all listed lines are IN SCOPE, not a
-    menu.
+  - **NEXT (OPEN)** (dependency order, after the 2026-12-21
+    recurrence audit): F.27a AHCI port probe + IDENTIFY
+    (in flight, functional) → F.27b scsi/sr/cdrom/sg from
+    live ATAPI INQUIRY/MODE SENSE → genl registry + real
+    `taskstats_init` → firmware-loader search (re-earns the
+    regulatory.db failure) → initmem Freeing trio from real
+    page freeing → `Run /init` only from a real
+    fork/execve + ELF path. All listed items are IN SCOPE,
+    not a menu; no success message is emitted before its
+    real producer exists.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.

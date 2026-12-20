@@ -31283,6 +31283,134 @@ fn f26b_tail_remainder() {
     });
 }
 
+/// The out-of-model boundary (F.27a): the AHCI device or a
+/// port probe leg fails, or the fixture state drifted. NEVER
+/// on the golden path.
+fn panic_model_portprobe(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: portprobe ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// The AHCI port probe (golden L381-L390): for each of the
+/// six ports, the link status (PxSSTS/PxSCTL), then for the
+/// up port the IDENTIFY DEVICE command + the device prints.
+/// The DMA buffers live in a static scratch array (identity
+/// mapped, so virtual == physical). The async probe order in
+/// C is completion-nondeterministic; this model probes
+/// sequentially (a permitted outcome).
+/// 1024-byte-aligned DMA scratch for the F.27a port probe:
+/// command list (1024 B) + FIS receive buffer (256 B) +
+/// command table (256 B).
+#[repr(align(1024))]
+struct F27aScratch([u32; 512]);
+static mut F27A_SCRATCH: F27aScratch = F27aScratch([0; 512]);
+
+fn f27a_port_probe() {
+    // The BAR5 base from the live scan (devfn 0xfa).
+    // SAFETY: sole accessor at this era (BSP only).
+    let objs = unsafe { &*core::ptr::addr_of!(F9_PCI_OBJECTS) };
+    let mut bar: Option<u64> = None;
+    for &slot in &objs.dev_order[..objs.ndev] {
+        let d = &objs.devs[slot];
+        if d.used && d.devfn == 0xfa {
+            bar = Some(d.res[5].start);
+            break;
+        }
+    }
+    let bar = match bar {
+        Some(b) => b,
+        None => panic_model_portprobe(b"device-absent", 0),
+    };
+    let (t, _tree) = f9_pci_state();
+    let mut io = F24Io {
+        t: t as *mut _,
+        io: pci::PciIo {
+            rin: pci_io_in,
+            rout: pci_io_out,
+        },
+        devfn: 0xfa,
+        bar,
+    };
+    use drivers_ata::ProbeIo as _;
+    let cap = io.mmio_read(drivers_ata::HOST_CAP);
+    let mut up_ports = [0u32; 6];
+    let mut n_up = 0usize;
+    // The DMA buffers (dmam_alloc_coherent equivalent): PxCLB
+    // must be 1024-byte aligned and PxFB 256-byte aligned, so
+    // the scratch array lives in an aligned static (identity
+    // mapped, virtual == physical), not on the stack.
+    // SAFETY: sole accessor at this era (BSP only).
+    let scratch: &mut [u32; 512] = &mut unsafe { &mut *core::ptr::addr_of_mut!(F27A_SCRATCH) }.0;
+    let scratch_dma = core::ptr::addr_of!(F27A_SCRATCH) as u64;
+    for port_no in 0..6u32 {
+        // The ProbeIo offsets are BAR5-relative (port registers
+        // live at 0x100 + port_no * 0x80).
+        let base = (0x100 + (port_no as u64) * 0x80) as u32;
+        // ata_port_start: program the DMA buffers + start engines.
+        if let Err(e) = drivers_ata::ahci_port_start(
+            &mut io,
+            bar,
+            port_no,
+            cap,
+            scratch_dma,
+            &mut *scratch,
+            100_000,
+        ) {
+            panic_model_portprobe(b"port-start", u64::from(e.unsigned_abs()));
+        }
+        // ata_eh_reset: hardreset (best effort — empty ports
+        // stay offline); postreset then prints the link status
+        // unconditionally.
+        let _ = drivers_ata::ahci_hardreset(&mut io, bar, port_no, 100_000);
+        let sstatus = io.mmio_read(base + drivers_ata::PORT_SSTS);
+        let scontrol = io.mmio_read(base + drivers_ata::PORT_SCTL);
+        let line = drivers_ata::sata_print_link_status_line(port_no, sstatus, scontrol);
+        record(|co| {
+            co.bytes(line.as_slice());
+        });
+        if drivers_ata::ata_sstatus_online(sstatus) {
+            up_ports[n_up] = port_no;
+            n_up += 1;
+            let data = match drivers_ata::ata_identify_device(
+                &mut io,
+                bar,
+                port_no,
+                scratch_dma,
+                &mut *scratch,
+                100_000,
+            ) {
+                Ok(d) => d,
+                Err(e) => {
+                    panic_model_portprobe(b"identify", u64::from(e.unsigned_abs()));
+                }
+            };
+            let id = drivers_ata::parse_identify(&data);
+            for line in drivers_ata::ata_dev_info_lines(port_no, &id) {
+                record(|co| {
+                    co.bytes(line.as_slice());
+                });
+            }
+            if !id.is_atapi
+                || &id.model[..id.model_len] != b"QEMU DVD-ROM"
+                || &id.fw_rev[..id.fw_len] != b"2.5+"
+                || !id.knobble
+                || drivers_ata::ata_xfer_mode_string(id.xfer_mask) != "UDMA/100"
+                || drivers_ata::ata_xfer_mode_string(id.configured_mask) != "UDMA/100"
+            {
+                panic_model_portprobe(b"device-drift", u64::from(port_no));
+            }
+        }
+    }
+    if n_up != 1 || up_ports[0] != 2 {
+        panic_model_portprobe(b"up-ports", n_up as u64);
+    }
+}
+
 // ===========================================================================
 // Rust entry
 // ===========================================================================
@@ -31428,7 +31556,7 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
             boot_nr as u32,
             rd32(zp + ZP_ALT_MEM_K),
             rd16(zp + ZP_SCREEN_INFO_EXT_MEM_K),
-            scratch,
+            &mut *scratch,
         );
 
         record(|co| co.bytes(b"BIOS-provided physical RAM map:"));
@@ -31548,6 +31676,11 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // the faux_driver regulatory firmware failure, and the
     // cfg80211 failed-load print.
     f26b_tail_remainder();
+
+    // F.27a: the AHCI port probe (ata_port_probe -> link
+    // status + IDENTIFY for the up port) — the golden
+    // L381-L390 lines after the tail cluster.
+    f27a_port_probe();
 
     // Completion marker — harness artifact, NOT baseline protocol
     // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;
