@@ -1,0 +1,34 @@
+8c8
+< Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Mon Dec 21 01:22:10 CST 2026
+---
+> Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Mon Dec 21 01:34:23 CST 2026
+31c31
+< tsc: Detected 3686.215 MHz processor
+---
+> tsc: Detected 3686.170 MHz processor
+120,121c120,121
+< clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a44ef7f757, max_idle_ns: 881590953253 ns
+< Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.43 BogoMIPS (lpj=3686215)
+---
+> clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a449a073af, max_idle_ns: 881591015988 ns
+> Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.34 BogoMIPS (lpj=3686170)
+146,147c146,147
+< smpboot: Total of 4 processors activated (29483.52 BogoMIPS)
+< Memory: 252472K/261620K available (919K kernel code, 772K rwdata, 99K rodata, 0K init, 1935K bss, 9064K reserved, 0K cma-reserved)
+---
+> smpboot: Total of 4 processors activated (29492.43 BogoMIPS)
+> Memory: 252460K/261620K available (930K kernel code, 772K rwdata, 100K rodata, 0K init, 1935K bss, 9076K reserved, 0K cma-reserved)
+150a151
+> PM: RTC time: 17:34:43, date: 2026-12-20
+351a353,363
+> IPI shorthand broadcast: enabled
+> sched_clock: Marking stable (501246053, 0)->(509205007, -7958954)
+> registered taskstats version 1
+> Loading compiled-in X.509 certificates
+> Demotion targets for Node 0: null
+> PM:  Magic number: 6:374:593
+> netconsole: network logging started
+> cfg80211: Loading compiled-in X.509 certificates for regulatory database
+> Loaded X.509 cert 'sforshee: 00b28ddf47aef9cea7'
+> Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600'
+> cfg80211: failed to load regulatory.db

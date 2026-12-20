@@ -1824,11 +1824,28 @@ initialization; sequencing does not follow golden line order.
     zero-sentinel, 8 window-checker runs rc=0 (no harness
     change), compare_boot DIFF-PASS ×2, identity diffs vs
     the matrix-f25b baselines permitted-only.
+  - **F.26a LANDED 2026-12-21** (matrix f26a **pass=20 fail=0** (of 20);
+    image ddf82bc7…; evidence `docs/evidence/f26a-tail/`;
+    design `docs/design/f26a-tail.md`): the tail-initcall
+    cluster is FUNCTIONAL (golden L366-L380, all lines in
+    order). New crate `rust/kernel/tail` (IPI shorthand,
+    sched_clock marking stable from live stamps, taskstats,
+    certs, demotion, RTC magic number, netconsole, cfg80211);
+    payload `f26a_early_resume_init` (mb34 RTC read + hash
+    store) + `f26a_tail_initcalls` (the eight legs). The
+    `PM: RTC time` line is anchored in check_rcu_window [4]
+    with a host-derived shape check. Verification: fmt
+    clean, clippy exactly 8 (payload) + clean kernel-tail,
+    workspace tests, 6 spot boots zero-sentinel, 8
+    window-checker runs rc=0, compare_boot DIFF-PASS ×2,
+    identity diffs vs the matrix-f25c baselines permitted-
+    only.
   - **NEXT (OPEN)**: later frontier (boot order): the initmem
-    Freeing trio (L396-L399), the tail-initcall cluster (IPI
-    shorthand/taskstats/Magic number/netconsole/cfg80211 …),
-    `Run /init`. Design-time decides the decomposition; all
-    listed lines are IN SCOPE, not a menu.
+    Freeing trio (L396-L399), the tail-initcall remainder
+    (kworker stack depth, ALSA device list, faux_driver
+    regulatory, ata link/CD-ROM probe), `Run /init`.
+    Design-time decides the decomposition; all listed lines
+    are IN SCOPE, not a menu.
 - **F.11 — tty core + 8250** (rust/drivers/tty): uart core, console
   lifecycle, the M-B.46-F serial pair re-earned from a real port
   probe+registration.

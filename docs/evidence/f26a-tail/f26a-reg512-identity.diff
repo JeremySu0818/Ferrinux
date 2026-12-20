@@ -1,0 +1,34 @@
+8c8
+< Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Mon Dec 21 01:22:10 CST 2026
+---
+> Booting from ROM..c[?7l[2J[    0.000000] Linux version 7.3.9 (jeremy@jeremy-desktop) (rustc 1.99.1 (58cf8f9c3 2026-10-13); setup-block: gcc (GCC) 16.2.1 20260810, GNU ld (GNU Binutils) 2.47) #1 Mon Dec 21 01:34:23 CST 2026
+31c31
+< tsc: Detected 3686.204 MHz processor
+---
+> tsc: Detected 3686.212 MHz processor
+120,121c120,121
+< clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a44d970e59, max_idle_ns: 881590772866 ns
+< Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.40 BogoMIPS (lpj=3686204)
+---
+> clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x6a44e9fbd0a, max_idle_ns: 881591125795 ns
+> Calibrating delay loop (skipped), value calculated using timer frequency.. 7372.42 BogoMIPS (lpj=3686212)
+146,147c146,147
+< smpboot: Total of 4 processors activated (29523.81 BogoMIPS)
+< Memory: 510136K/523764K available (919K kernel code, 772K rwdata, 99K rodata, 0K init, 1935K bss, 13544K reserved, 0K cma-reserved)
+---
+> smpboot: Total of 4 processors activated (29506.66 BogoMIPS)
+> Memory: 510124K/523764K available (930K kernel code, 772K rwdata, 100K rodata, 0K init, 1935K bss, 13556K reserved, 0K cma-reserved)
+150a151
+> PM: RTC time: 17:34:41, date: 2026-12-20
+351a353,363
+> IPI shorthand broadcast: enabled
+> sched_clock: Marking stable (507073054, 0)->(514868310, -7795256)
+> registered taskstats version 1
+> Loading compiled-in X.509 certificates
+> Demotion targets for Node 0: null
+> PM:  Magic number: 6:374:593
+> netconsole: network logging started
+> cfg80211: Loading compiled-in X.509 certificates for regulatory database
+> Loaded X.509 cert 'sforshee: 00b28ddf47aef9cea7'
+> Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600'
+> cfg80211: failed to load regulatory.db

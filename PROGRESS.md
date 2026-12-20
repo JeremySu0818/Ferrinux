@@ -67,6 +67,24 @@ MADT passes + FADT PM-Timer select + SCI compat rewrite + HPET
 print at its upstream position).
 
 **Just landed (2026-12-20 snapshot):**
+- F.26a LANDED (matrix f26a **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/f26a-tail/`; design
+  `docs/design/f26a-tail.md`): the tail-initcall cluster
+  is FUNCTIONAL (golden L366-L380, all lines in order).
+  New crate `rust/kernel/tail` (IPI shorthand,
+  sched_clock marking stable from live stamps, taskstats,
+  certs, demotion, RTC magic number, netconsole,
+  cfg80211); payload `f26a_early_resume_init` (mb34 RTC
+  read + hash store) + `f26a_tail_initcalls`. The `PM:
+  RTC time` line is anchored in check_rcu_window [4] with
+  a host-derived shape check. Verification: fmt clean,
+  clippy exactly 8 (payload) + clean kernel-tail, workspace
+  tests, 6 spot boots zero-sentinel, 8 window-checker runs
+  rc=0, compare_boot DIFF-PASS ×2, identity diffs vs the
+  matrix-f25c baselines permitted-only, image
+  ddf82bc7…. Next: **later frontier** (inventory 08 NEXT —
+  initmem Freeing trio, tail-initcall remainder, `Run
+  /init`).
 - F.25c LANDED (matrix f25c **pass=20 fail=0** (of 20); evidence
   `docs/evidence/f25c-netfam/`; design
   `docs/design/f25c-netfam.md`): the net protocol-family
