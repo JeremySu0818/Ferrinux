@@ -30583,6 +30583,122 @@ fn f24_ahci_probe() {
     }
 }
 
+static mut F24B_DRIVERS: drivers_net_intel::PciDriverRegistry =
+    drivers_net_intel::PciDriverRegistry::new();
+
+/// The out-of-model boundary (F.24b): a banner driver fails to
+/// register, the 00:02.0 device is absent from the live scan,
+/// or its identity drifted from the golden family. NEVER on
+/// the golden path.
+fn panic_model_net(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: net ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+/// The `ProbeIo` adapter over the F.9b-1 conf1 ops + physical
+/// MMIO for the 00:02.0 BAR0 window.
+struct F24bIo {
+    t: *mut pci::PciTable,
+    io: pci::PciIo,
+    devfn: u32,
+    bar: u64,
+}
+
+impl drivers_net_intel::ProbeIo for F24bIo {
+    fn cfg_read(&mut self, reg: u32, len: u8) -> (i32, u32) {
+        // SAFETY: the F.9b-1 conf1 ops (raw_pci_ops == Conf1,
+        // pinned by the F.9b-2 scan era).
+        unsafe { pci::probe::cfg_read(&*self.t, &self.io, 0, self.devfn, reg, len) }
+    }
+    fn cfg_write(&mut self, reg: u32, len: u8, val: u32) -> i32 {
+        // SAFETY: as cfg_read.
+        unsafe { pci::probe::cfg_write(&mut *self.t, &self.io, 0, self.devfn, reg, len, val) }
+    }
+    fn mmio_read(&self, off: u32) -> u32 {
+        // SAFETY: BAR0 MMIO window (the F.9b-2 scan's resource).
+        unsafe { core::ptr::read_volatile((self.bar + off as u64) as *const u32) }
+    }
+    fn mmio_write(&mut self, off: u32, val: u32) {
+        // SAFETY: as mmio_read.
+        unsafe { core::ptr::write_volatile((self.bar + off as u64) as *mut u32, val) }
+    }
+}
+
+/// The Intel Ethernet registration era (e100/e1000/e1000e
+/// `*_init_module`, module_init device_initcalls) + the
+/// e1000e probe for the LIVE 00:02.0 device. Golden
+/// L331-L336 (banners) + L338-L340 (probe lines). The GSIG
+/// line (L337) is an ACPI GPE-method era — not yet modeled.
+fn f24b_net_init() {
+    // SAFETY: sole accessor at this era (BSP only).
+    let reg = unsafe { &mut *core::ptr::addr_of_mut!(F24B_DRIVERS) };
+    for init in [
+        drivers_net_intel::e100_init_module,
+        drivers_net_intel::e1000_init_module,
+        drivers_net_intel::e1000e_init_module,
+    ] {
+        match init(reg) {
+            Ok(lines) => {
+                for line in lines {
+                    record(|co| {
+                        co.bytes(line.as_slice());
+                    });
+                }
+            }
+            Err(e) => panic_model_net(b"register", u64::from(e.unsigned_abs())),
+        }
+    }
+    if reg.count != 3 {
+        panic_model_net(b"registry-count", reg.count as u64);
+    }
+
+    // The 00:02.0 device (devfn 0x10) from the live scan.
+    // SAFETY: sole accessor at this era (BSP only).
+    let objs = unsafe { &*core::ptr::addr_of!(F9_PCI_OBJECTS) };
+    let mut found: Option<(u8, u16, u16, u64)> = None;
+    for &slot in &objs.dev_order[..objs.ndev] {
+        let d = &objs.devs[slot];
+        if d.used && d.devfn == 0x10 {
+            found = Some((d.devfn, d.vendor, d.device, d.res[0].start));
+            break;
+        }
+    }
+    let (devfn, vendor, device, bar_start) = match found {
+        Some(v) => v,
+        None => panic_model_net(b"device-absent", 0),
+    };
+    if vendor != drivers_net_intel::PCI_VENDOR_ID_INTEL
+        || !drivers_net_intel::E1000E_HWTS_IDS.contains(&device)
+    {
+        panic_model_net(b"device-identity", u64::from(device));
+    }
+    let (t, _tree) = f9_pci_state();
+    let mut io = F24bIo {
+        t: t as *mut _,
+        io: pci::PciIo {
+            rin: pci_io_in,
+            rout: pci_io_out,
+        },
+        devfn: u32::from(devfn),
+        bar: bar_start,
+    };
+    match drivers_net_intel::e1000e_probe_lines(&mut io, vendor, device, "0000:00:02.0") {
+        Ok(lines) => {
+            for line in lines {
+                record(|co| {
+                    co.bytes(line.as_slice());
+                });
+            }
+        }
+        Err(e) => panic_model_net(b"probe", u64::from(e.unsigned_abs())),
+    }
+}
+
 // ===========================================================================
 // Rust entry
 // ===========================================================================
@@ -30819,6 +30935,11 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // yet modeled; the AHCI cluster follows it in the golden
     // and after the loop line in this chain.)
     f24_ahci_probe();
+
+    // F.24b: the Intel Ethernet registration + e1000e probe —
+    // the golden L331-L340 banner trio + probe lines over the
+    // LIVE F.9b-2 00:02.0 record.
+    f24b_net_init();
 
     // Completion marker — harness artifact, NOT baseline protocol
     // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;

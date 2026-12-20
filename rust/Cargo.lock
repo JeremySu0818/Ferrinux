@@ -89,6 +89,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "drivers-net-intel"
+version = "0.0.0"
+
+[[package]]
 name = "drivers-tty"
 version = "0.0.0"
 dependencies = [
@@ -157,6 +161,7 @@ dependencies = [
  "drivers-ata",
  "drivers-base",
  "drivers-block-loop",
+ "drivers-net-intel",
  "drivers-tty",
  "e820",
  "i8259",

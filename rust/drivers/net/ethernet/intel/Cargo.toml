@@ -1,0 +1,11 @@
+[package]
+name = "drivers-net-intel"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux Intel Ethernet drivers (counterpart of drivers/net/ethernet/intel/{e100.c,e1000/,e1000e/} registration + e1000e probe subsets, pinned v7.3.9; F.24b)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
