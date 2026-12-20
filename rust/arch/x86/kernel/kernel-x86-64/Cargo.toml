@@ -140,5 +140,9 @@ x86-signal = { path = "../signal" }
 # producer.
 block = { path = "../../../../block" }
 drivers-block-loop = { path = "../../../../drivers/block/loop" }
+# F.24: the AHCI + libata probe subset (drivers/ata/{ahci.c,libahci.c,
+# libata-core.c} mirror; rust/drivers/ata) — the golden L314-L330
+# AHCI/SATA probe cluster's functional producer.
+drivers-ata = { path = "../../../../drivers/ata" }
 # NOTE: [profile.release] lives at the workspace root (rust/Cargo.toml);
 # cargo ignores profiles in non-root members.

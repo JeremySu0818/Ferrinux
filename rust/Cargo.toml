@@ -103,6 +103,7 @@ members = [
     "drivers/rtc",
     "block",
     "drivers/block/loop",
+    "drivers/ata",
     "net/core",
 ]
 # arch/x86/boot/compressed (M-B.6b) is STANDALONE (like the setup block):

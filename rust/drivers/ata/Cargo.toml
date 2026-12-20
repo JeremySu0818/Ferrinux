@@ -1,0 +1,11 @@
+[package]
+name = "drivers-ata"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux AHCI + libata probe subset (counterpart of drivers/ata/{ahci.c,libahci.c,libata-core.c,libata-eh.c,libata-scsi.c} + drivers/scsi/hosts.c subsets, pinned v7.3.9; F.24)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

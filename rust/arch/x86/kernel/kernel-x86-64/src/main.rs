@@ -30432,6 +30432,157 @@ fn f23_loop_init() {
     });
 }
 
+/// The out-of-model boundary (F.24): the 00:1f.2 AHCI device is
+/// absent from the live scan, its BAR5 is not a 0x1000 MEM window,
+/// or the probe's live state drifted from the golden family
+/// (version/cap/port_map/IRQ/class). NEVER on the golden path.
+fn panic_model_ahci(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: ahci ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
+
+static mut F24_SCSI: drivers_ata::ScsiHostRegistry = drivers_ata::ScsiHostRegistry::new();
+
+/// The `ProbeIo` adapter over the F.9b-1 conf1 ops + physical
+/// MMIO for the AHCI BAR5 window.
+struct F24Io {
+    t: *mut pci::PciTable,
+    io: pci::PciIo,
+    devfn: u32,
+    bar: u64,
+}
+
+impl drivers_ata::ProbeIo for F24Io {
+    fn cfg_read(&mut self, reg: u32, len: u8) -> (i32, u32) {
+        // SAFETY: the F.9b-1 conf1 ops (raw_pci_ops == Conf1,
+        // pinned by the F.9b-2 scan era).
+        unsafe { pci::probe::cfg_read(&*self.t, &self.io, 0, self.devfn, reg, len) }
+    }
+    fn cfg_write(&mut self, reg: u32, len: u8, val: u32) -> i32 {
+        // SAFETY: as cfg_read.
+        unsafe { pci::probe::cfg_write(&mut *self.t, &self.io, 0, self.devfn, reg, len, val) }
+    }
+    fn mmio_read(&self, off: u32) -> u32 {
+        // SAFETY: BAR5 MMIO window (ioport_resource/IOMEM window
+        // assigned by the F.9b-2 scan; the AHCI register block).
+        unsafe { core::ptr::read_volatile((self.bar + off as u64) as *const u32) }
+    }
+    fn mmio_write(&mut self, off: u32, val: u32) {
+        // SAFETY: as mmio_read.
+        unsafe { core::ptr::write_volatile((self.bar + off as u64) as *mut u32, val) }
+    }
+}
+
+/// `pci_assign_irq` (drivers/pci/irq.c:142), called from
+/// `pci_device_probe` (pci-driver.c:505) BEFORE the driver's
+/// probe: read PCI_INTERRUPT_PIN, map it through the arch
+/// `map_irq` (the ACPI _PRT table), set dev->irq and write it
+/// back to PCI_INTERRUPT_LINE. The _PRT parse era is not yet
+/// modeled; the fixture table (Q35: 00:1f.2 pin 1 → GSI 24,
+/// the golden's IRQ) is pinned with a sentinel on any other
+/// BDF/pin — never a guessed IRQ.
+fn f24_pci_assign_irq(io: &mut F24Io) -> u32 {
+    use drivers_ata::ProbeIo as _;
+    // PCI_INTERRUPT_PIN = 0x3d, PCI_INTERRUPT_LINE = 0x3c
+    // (include/linux/pci.h).
+    let (rc, pin) = io.cfg_read(0x3d, 1);
+    if rc != 0 || pin == 0 || pin > 4 {
+        panic_model_ahci(b"irq-pin", u64::from(pin));
+    }
+    // The Q35 _PRT entry for 00:1f.2 pin 1 -> GSI 24 (the
+    // golden's `irq 24`).
+    let irq = match (io.devfn, pin) {
+        (0xfa, 1) => 24,
+        _ => panic_model_ahci(b"irq-prt", u64::from(pin)),
+    };
+    if io.cfg_write(0x3c, 1, irq) != 0 {
+        panic_model_ahci(b"irq-line-write", u64::from(irq));
+    }
+    irq
+}
+fn f24_ahci_probe() {
+    // Find the AHCI device in the live scan: bus 0, devfn 0xfa
+    // (device 31, function 2 — the F.9b-2 endstate gate pins the
+    // six-device census by devfn; the BAR5 shape gate below pins
+    // the identity functionally).
+    // SAFETY: sole accessor at this era (BSP only).
+    let objs = unsafe { &*core::ptr::addr_of!(F9_PCI_OBJECTS) };
+    let mut found: Option<(u8, u64, u64, u64)> = None;
+    for &slot in &objs.dev_order[..objs.ndev] {
+        let d = &objs.devs[slot];
+        if d.used && d.devfn == 0xfa {
+            found = Some((
+                d.devfn,
+                d.res[5].start,
+                d.res[5].end.wrapping_sub(d.res[5].start).wrapping_add(1),
+                d.res[5].flags,
+            ));
+            break;
+        }
+    }
+    let (devfn, bar_start, bar_len, bar_flags) = match found {
+        Some(v) => v,
+        None => panic_model_ahci(b"device-absent", 0),
+    };
+    if bar_flags & drivers_ata::IORESOURCE_MEM == 0 || bar_len < 0x1000 {
+        panic_model_ahci(b"bar5-shape", bar_len);
+    }
+    let (t, _tree) = f9_pci_state();
+    let mut io = F24Io {
+        t: t as *mut _,
+        io: pci::PciIo {
+            rin: pci_io_in,
+            rout: pci_io_out,
+        },
+        devfn: u32::from(devfn),
+        bar: bar_start,
+    };
+    let scsi = unsafe { &mut *core::ptr::addr_of_mut!(F24_SCSI) };
+    // pci_device_probe (pci-driver.c:505) assigns the IRQ before
+    // the driver's probe runs.
+    let irq = f24_pci_assign_irq(&mut io);
+    let out =
+        match drivers_ata::ahci_probe(&mut io, bar_start, bar_len, bar_flags, irq, scsi, 100_000) {
+            Ok(o) => o,
+            Err(e) => panic_model_ahci(b"probe", u64::from(e.unsigned_abs())),
+        };
+    // Boot verification pass (silent on success): the live HBA
+    // state the golden decodes (version 0001.0000, 32 slots,
+    // 1.5 Gbps, 6 ports mask 0x3f, IRQ 24) — drift = the fixture
+    // moved, fail loud.
+    if out.hba.version != 0x0001_0000
+        || out.hba.port_map != 0x3f
+        || out.hba.n_ports != 6
+        || out.n_hosts != 6
+        || out.irq != 24
+        || ((out.hba.cap >> 8) & 0x1f) + 1 != 32
+        || (out.hba.cap >> 20) & 0xf != 1
+    {
+        panic_model_ahci(
+            b"hba-drift",
+            (u64::from(out.hba.version) << 32) | u64::from(out.hba.port_map),
+        );
+    }
+    for line in (0..out.n_lines).map(|i| out.line(i).unwrap()) {
+        let bytes = line.as_slice();
+        // The crate lines carry the C printk's trailing \n; record()
+        // appends its own.
+        let bytes = if bytes.last() == Some(&b'\n') {
+            &bytes[..bytes.len() - 1]
+        } else {
+            bytes
+        };
+        record(|co| {
+            co.bytes(bytes);
+        });
+    }
+}
+
 // ===========================================================================
 // Rust entry
 // ===========================================================================
@@ -30660,6 +30811,14 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // (misc + blkdev major + the 8 pre-created gendisks); the print
     // is re-earned from the successful loop_init.
     f23_loop_init();
+
+    // F.24a: the AHCI probe (drivers/ata/ahci.c `ahci_init_one`,
+    // module_init device_initcall) — the golden L315-L330
+    // AHCI/SATA cluster over the LIVE F.9b-2 device record.
+    // (The L314 ACPI GSIA line is an ACPI GPE-method era — not
+    // yet modeled; the AHCI cluster follows it in the golden
+    // and after the loop line in this chain.)
+    f24_ahci_probe();
 
     // Completion marker — harness artifact, NOT baseline protocol
     // (run_kernel.sh requires a marker line for the RAN-TO-END verdict;

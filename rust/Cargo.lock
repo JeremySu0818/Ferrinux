@@ -70,6 +70,10 @@ name = "decompress-gz"
 version = "0.0.0"
 
 [[package]]
+name = "drivers-ata"
+version = "0.0.0"
+
+[[package]]
 name = "drivers-base"
 version = "0.0.0"
 dependencies = [
@@ -150,6 +154,7 @@ dependencies = [
  "buddy",
  "clockevents",
  "clocksource",
+ "drivers-ata",
  "drivers-base",
  "drivers-block-loop",
  "drivers-tty",
