@@ -7,9 +7,7 @@
 //! `jiffies_seq` and the wrap-safe comparisons. The timer wheel
 //! (`wheel.rs`) and `calc_global_load()` (`loadavg.rs`, the second
 //! leg of `do_timer`) landed in the timer-wheel era; the
-//! `get_jiffies_64` seqcount read loop remains a RECORDED
-//! FUNCTIONAL OBLIGATION (docs/inventory/08-functional-obligations.md,
-//! F.6c era).
+//! `get_jiffies_64`'s seqcount read loop landed below.
 #![no_std]
 #![forbid(unsafe_op_in_unsafe_fn)]
 
@@ -170,4 +168,31 @@ pub fn jiffies_seq_retry(start: u32) -> bool {
     // SAFETY: as above.
     let now = unsafe { JIFFIES_SEQ };
     (now & 1) != 0 || now != start
+}
+
+
+/// `get_jiffies_64()` (jiffies.c:47-57): the seqcount retry
+/// loop — read the sequence, read `jiffies_64`, retry while
+/// the sequence moved (odd = writer mid-update). The reader
+/// is a parameter so host cells can script a writer
+/// interleaving; production passes the volatile read.
+pub fn get_jiffies_64_from(mut read: impl FnMut() -> u64) -> u64 {
+    loop {
+        let seq = jiffies_seq_read_begin();
+        let ret = read();
+        if !jiffies_seq_retry(seq) {
+            return ret;
+        }
+    }
+}
+
+/// `get_jiffies_64()` (jiffies.c:47-57) over the live
+/// `JIFFIES_64`.
+#[must_use]
+pub fn get_jiffies_64() -> u64 {
+    get_jiffies_64_from(|| {
+        // SAFETY: lockless era read (jiffies_seq guards the
+        // coherence; the writers hold jiffies_lock).
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!(JIFFIES_64)) }
+    })
 }

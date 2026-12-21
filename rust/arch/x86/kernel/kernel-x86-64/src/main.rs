@@ -2821,6 +2821,12 @@ fn f7c_timer_irq_works() -> bool {
     if la.calc_load_update == 0 || la.avenrun != [0; 3] || la.calc_load_tasks != 0 {
         panic_model_irq_substrate(b"loadavg-seed", la.calc_load_update);
     }
+    // `get_jiffies_64` (jiffies.c:47-57) reads the same
+    // counter through the seqcount loop (even seq between
+    // ticks → first-pass return).
+    if time_timer::get_jiffies_64() != f7c_jiffies() {
+        panic_model_irq_substrate(b"get-jiffies-64", time_timer::get_jiffies_64());
+    }
     advanced
 }
 
