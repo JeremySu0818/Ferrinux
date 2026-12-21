@@ -795,6 +795,12 @@ pub fn cache_snapshot(state: &SlubState, cache_id: u32) -> Result<KmemCache, Sla
 }
 
 impl SlubState {
+    /// `local_lock` on the cache's sheaf lock (blocking upstream;
+    /// the model fails loud if already held).
+    pub fn sheaf_lock(&mut self, cache_id: u32) -> Result<(), SlabError> {
+        self.sheaf_locks[cache_id as usize].lock(&mut self.cpu)
+    }
+
     /// `local_trylock` on the cache's sheaf lock (the BSP).
     pub fn sheaf_trylock(&mut self, cache_id: u32) -> bool {
         self.sheaf_locks[cache_id as usize].trylock(&mut self.cpu)
@@ -2308,56 +2314,89 @@ pub fn alloc_from_pcs_bulk(
     cache_id: u32,
     p: &mut [u64],
 ) -> Result<u32, SlabError> {
-    let s = cache_snapshot(state, cache_id)?;
     let mut allocated = 0usize;
     let mut off = 0usize;
     let mut remaining = p.len();
 
-    // next_batch loop.
+    // next_batch loop: the `local_trylock` is taken per batch
+    // (upstream: `goto next_batch` re-acquires); contention
+    // returns what was allocated so far.
     loop {
-        // [1. the trylock — recorded dead] the BSP pcs.
-        let main0 = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
-        if main0 == SHEAF_NONE {
-            return Err(SlabError::SheafIdInvalid(SHEAF_NONE));
+        if !state.sheaf_trylock(cache_id) {
+            return Ok(allocated as u32);
         }
-        let main_size0 = if main0 == SHEAF_BOOTSTRAP {
-            0
-        } else {
-            state.sheaf_pool.get(main0)?.size
-        };
+        let result = alloc_from_pcs_bulk_batch(state, cache_id, p, &mut off, &mut remaining);
+        state.sheaf_unlock(cache_id)?;
+        match result? {
+            BulkBatch::Taken => {}
+            BulkBatch::Exhausted => return Ok(allocated as u32),
+        }
+        allocated = p.len() - remaining;
+        if remaining == 0 {
+            return Ok(allocated as u32);
+        }
+    }
+}
 
-        if main_size0 == 0 {
-            // 2a. the cache_has_sheaves gate.
-            if s.sheaf_capacity == 0 {
-                return Ok(allocated as u32);
+/// One `next_batch` iteration under the sheaf lock: returns
+/// `Taken` (a batch was copied into `p[off..]`, `off`/`remaining`
+/// advanced) or `Exhausted` (gate/barn failure → return so far).
+enum BulkBatch {
+    Taken,
+    Exhausted,
+}
+
+fn alloc_from_pcs_bulk_batch(
+    state: &mut SlubState,
+    cache_id: u32,
+    p: &mut [u64],
+    off: &mut usize,
+    remaining: &mut usize,
+) -> Result<BulkBatch, SlabError> {
+    let s = cache_snapshot(state, cache_id)?;
+    // 1. the BSP pcs.
+    let main0 = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+    if main0 == SHEAF_NONE {
+        return Err(SlabError::SheafIdInvalid(SHEAF_NONE));
+    }
+    let main_size0 = if main0 == SHEAF_BOOTSTRAP {
+        0
+    } else {
+        state.sheaf_pool.get(main0)?.size
+    };
+
+    if main_size0 == 0 {
+        // 2a. the cache_has_sheaves gate.
+        if s.sheaf_capacity == 0 {
+            return Ok(BulkBatch::Exhausted);
+        }
+        // 2b. the spare swap.
+        let spare0 =
+            state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].spare;
+        if spare0 != SHEAF_NONE && state.sheaf_pool.get(spare0)?.size > 0 {
+            let pcs =
+                &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
+            core::mem::swap(&mut pcs.main, &mut pcs.spare);
+            // goto do_alloc.
+        } else {
+            // 2c. get_barn — the NULL-until-c.4 back off.
+            if !state.barns[cache_id as usize].allocated {
+                return Ok(BulkBatch::Exhausted);
             }
-            // 2b. the spare swap.
-            let spare0 =
-                state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].spare;
-            if spare0 != SHEAF_NONE && state.sheaf_pool.get(spare0)?.size > 0 {
-                let pcs =
-                    &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
-                core::mem::swap(&mut pcs.main, &mut pcs.spare);
-                // goto do_alloc.
-            } else {
-                // 2c. get_barn — the NULL-until-c.4 back off.
-                if !state.barns[cache_id as usize].allocated {
-                    return Ok(allocated as u32);
+            // 2d. barn_replace_empty_sheaf(barn, pcs->main, true).
+            match state.barns[cache_id as usize].replace_empty_sheaf(main0)? {
+                Some(full) => {
+                    state.cache_sheaves[cache_id as usize].percpu[BSP_CPU]
+                        .main = full;
+                    // [stat(BARN_GET) — dead.]
                 }
-                // 2d. barn_replace_empty_sheaf(barn, pcs->main, true).
-                match state.barns[cache_id as usize].replace_empty_sheaf(main0)? {
-                    Some(full) => {
-                        state.cache_sheaves[cache_id as usize].percpu[BSP_CPU]
-                            .main = full;
-                        // [stat(BARN_GET) — dead.]
-                    }
-                    None => {
-                        // [stat(BARN_GET_FAIL) — dead.]
-                        return Ok(allocated as u32);
-                    }
+                None => {
+                    // [stat(BARN_GET_FAIL) — dead.]
+                    return Ok(BulkBatch::Exhausted);
                 }
             }
         }
+    }
 
         // 3. do_alloc: the batch take (the main RE-READ — the swap may
         //    have changed pcs->main).
@@ -2370,7 +2409,7 @@ pub fn alloc_from_pcs_bulk(
             return Err(SlabError::SheafIdInvalid(SHEAF_BOOTSTRAP));
         }
         let main_size = state.sheaf_pool.get(main)?.size as usize;
-        let batch = core::cmp::min(remaining, main_size);
+        let batch = core::cmp::min(*remaining, main_size);
         {
             let sheaf = state.sheaf_pool.get_mut(main)?;
             if (sheaf.size as usize) < batch {
@@ -2380,20 +2419,13 @@ pub fn alloc_from_pcs_bulk(
             }
             let src = sheaf.size as usize - batch;
             // The memcpy counterpart (the LIFO tail take).
-            p[off..off + batch].copy_from_slice(&sheaf.objects[src..src + batch]);
+            p[*off..*off + batch].copy_from_slice(&sheaf.objects[src..src + batch]);
             sheaf.size -= batch as u32;
         }
-        // [the lock release + stat(ALLOC_FASTPATH) — dead.]
-        allocated += batch;
-        off += batch;
-        remaining -= batch;
-
-        // 4. the loop condition (batch == size ⟺ remaining == 0).
-        if remaining == 0 {
-            return Ok(allocated as u32);
-        }
-        // goto next_batch.
-    }
+        // [stat(ALLOC_FASTPATH) — dead.]
+        *off += batch;
+        *remaining -= batch;
+        Ok(BulkBatch::Taken)
 }
 
 /// `__kmem_cache_alloc_bulk(s, flags, size, p)` (slub.c:7530-7561) —

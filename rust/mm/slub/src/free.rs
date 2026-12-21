@@ -413,8 +413,10 @@ pub fn __pcs_replace_full_main(
 ///    [stat(SHEAF_FLUSH, batch) — dead].
 /// 4. return `remaining`.
 ///
-/// The model: the lock discipline recorded (the batch under the lock —
-/// the model's single-threaded sequence equivalent).
+/// Precondition: the caller holds the sheaf lock. The batch copy
+/// happens under the lock; the lock is released before
+/// `__kmem_cache_free_bulk` (which may sleep) and the function
+/// returns with the lock unlocked.
 pub fn __sheaf_flush_main_batch(
     state: &mut SlubState,
     model: &mut BuddyObjModel<'_>,
@@ -445,7 +447,8 @@ pub fn __sheaf_flush_main_batch(
             &state.sheaf_pool.get(main)?.objects[remaining..remaining + batch],
         );
     }
-    // [the lock release — recorded.]
+    // Release before the bulk free.
+    state.sheaf_unlock(cache_id)?;
     __kmem_cache_free_bulk(state, model, cache_id, &mut objects[..batch])?;
     // [stat(SHEAF_FLUSH, batch) — dead.]
     Ok(remaining as u32)
@@ -466,7 +469,9 @@ pub fn sheaf_flush_main(
     cache_id: u32,
 ) -> Result<(), SlabError> {
     loop {
-        // [the local_lock — recorded.]
+        // `local_lock` (blocking in upstream; the model fails loud
+        // if the lock is already held).
+        state.sheaf_lock(cache_id)?;
         let remaining = __sheaf_flush_main_batch(state, model, cache_id)?;
         if remaining == 0 {
             break;
@@ -489,12 +494,13 @@ pub fn sheaf_try_flush_main(
     model: &mut BuddyObjModel<'_>,
     cache_id: u32,
 ) -> Result<bool, SlabError> {
-    // The trylock failure branch (return the initial false) — dead
-    //  single-threaded (recorded); the model hoists `ret = true` (the
-    //  baseline's first-iteration assignment — semantically identical
-    //  single-threaded).
-    let ret = true;
+    let mut ret = false;
     loop {
+        if !state.sheaf_trylock(cache_id) {
+            return Ok(ret);
+        }
+        ret = true;
+        // The batch releases the lock before the bulk free.
         let remaining = __sheaf_flush_main_batch(state, model, cache_id)?;
         if remaining == 0 {
             break;

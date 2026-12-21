@@ -690,7 +690,11 @@ fn sf5_flush_family() {
     // Batch 1: min(32, 40) = 32 — the TAIL batch objects[8..40]
     //  (obj8..obj39 — the LIFO order: the last-allocated flush first);
     //  remaining 8.
+    // The batch precondition: the caller holds the lock; the batch
+    // releases it before the bulk free.
+    assert!(state.sheaf_trylock(a));
     let remaining = __sheaf_flush_main_batch(&mut state, &mut model, a).unwrap();
+    assert!(!state.sheaf_locks[a as usize].held);
     assert_eq!(remaining, (40 - PCS_BATCH_MAX) as u32);
     assert_eq!(state.sheaf_pool.get(main).unwrap().size, 8);
     // S930 after batch 1: the 32 objects returned (inuse 40 → 8;
@@ -708,6 +712,7 @@ fn sf5_flush_family() {
     //  0. new_inuse = 8 - 8 = 0 → took_lock; on_node_partial true;
     //  the nr_partial 1 < 5 → stay: the merge head-first [0..7]:
     //  next[0] = 1 ... next[7] = the old head 8.
+    assert!(state.sheaf_trylock(a));
     let remaining = __sheaf_flush_main_batch(&mut state, &mut model, a).unwrap();
     assert_eq!(remaining, 0);
     let e = state.table.entry(idx).unwrap();
@@ -1118,6 +1123,44 @@ fn sf9_ksize_surface() {
 // freepointer is decoded from raw backing, and the same object is
 // re-taken and rewritten.
 // ===========================================================================
+
+#[test]
+fn sf12_bulk_alloc_and_try_flush_contention() {
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 960, 1);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
+    let main = setup_main(&mut state, a);
+    // Fill the main with 4 real objects from a slab.
+    let slab = new_slab(
+        &mut state, &mut model, &zonelist, a, 0, SLAB_ALLOC_DEFAULT, NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 960");
+    assert_eq!(slab.base_pfn, 960);
+    let mut out = [0u64; 4];
+    take_from_slab(&mut state, a, 960, &mut out, 4);
+    state.sheaf_pool.get_mut(main).unwrap().objects[..4].copy_from_slice(&out);
+    state.sheaf_pool.get_mut(main).unwrap().size = 4;
+
+    // Contended bulk alloc: returns 0, main untouched.
+    assert!(state.sheaf_trylock(a));
+    let mut p = [0u64; 2];
+    assert_eq!(alloc_from_pcs_bulk(&mut state, a, &mut p).unwrap(), 0);
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 4);
+    // Contended try-flush: returns false, main untouched.
+    assert!(!sheaf_try_flush_main(&mut state, &mut model, a).unwrap());
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 4);
+    state.sheaf_unlock(a).unwrap();
+
+    // Released: bulk alloc takes 2 (LIFO tail), try-flush drains the rest.
+    assert_eq!(alloc_from_pcs_bulk(&mut state, a, &mut p).unwrap(), 2);
+    assert_eq!(p, [out[2], out[3]]);
+    assert!(sheaf_try_flush_main(&mut state, &mut model, a).unwrap());
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0);
+    assert_eq!(state.cpu.preempt_depth, 0);
+}
 
 #[test]
 fn sf11_sheaf_lock_contention_declines_fast_path() {
