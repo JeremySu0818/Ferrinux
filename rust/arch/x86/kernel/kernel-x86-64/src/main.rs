@@ -390,7 +390,7 @@ gdtr32:
 early_pgtable:
     .fill   6 * 4096, 1, 0
 
-# ---- Boot stack (64 KiB — RECORDED DEVIATION: 4x BOOT_STACK_SIZE) ----
+# ---- Boot stack (256 KiB — RECORDED DEVIATION: 16x BOOT_STACK_SIZE) ----
 # M-B.11b established the 16 KiB baseline pin (boot.h:36). F.8b-ii/iii
 # MEASURED (gdb stack-watermark, -m 2048 ferrinux.meminfo, 2026-12-19):
 # peak 12304 B / 16384 (75%) at the FIRST periodic-tick entry — the
@@ -419,6 +419,13 @@ early_pgtable:
 # peak with the F.11c payload windows + live-IRQ pt_regs chains
 # measurably exceeds 32 KiB at deep flush moments; 4x until the frame
 # budget lands, same honest-capacity rationale as the 2x note.
+# 2026-12-21 RE-INCIDENCE + 16x bump: the F.11c atkbd/psmouse probe
+# chain (libps2::wait_flag under driver_attach) still under-ran the
+# 64 KiB floor intermittently — JIFFIES_64 (88 B below boot_stack)
+# was observed holding a return address (0x10af733), freezing the
+# wait_flag deadline and hanging the boot after the F.14a wake line.
+# The peak is finite (iterative probes + one IRQ frame); 256 KiB
+# restores headroom pending the frame-budget pass (same rationale).
 # Baseline: arch/x86/include/asm/boot.h:36-37 (CONFIG_X86_64 branch:
 # BOOT_STACK_SIZE 0x4000) + head_64.S:527-530 (the decompressor's
 # boot_stack — the SAME stack startup_32 :119 and startup_64 :338 run
@@ -433,7 +440,7 @@ early_pgtable:
     .section .boot_bss, "aw", @nobits
     .balign 16
 boot_stack:
-    .fill   0x10000, 1, 0
+    .fill   0x40000, 1, 0
     .globl  boot_stack_top
 boot_stack_top:
 

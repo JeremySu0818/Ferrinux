@@ -849,10 +849,15 @@ print at its upstream position).
   `6989e89d…`): `fs-core::filename_create`
   (`filename_create`, `start_creating_path`,
   `may_o_create`). Host cells 4/4.
-- KNOWN ISSUE (open): intermittent boot hang at/after
-  the F.14a rtc_cmos wake line (wild jump, RIP in
-  `.bss`); pre-existing, layout/timing-sensitive —
-  see `docs/evidence/fs-filename-create/README.md`.
+- KNOWN ISSUE RESOLVED: the intermittent F.14a boot
+  hang was a stack underrun — the F.11c probe chain
+  exceeded the 64 KiB boot stack and clobbered
+  `JIFFIES_64` (88 B below the stack), freezing the
+  `libps2::wait_flag` deadline. `boot_stack` bumped
+  64 KiB → 256 KiB (matrix stack-256k **pass=20
+  fail=0**; evidence `docs/evidence/stack-256k/`;
+  image `a5e179ae…`). Frame-budget pass remains a
+  follow-on.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
