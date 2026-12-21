@@ -632,6 +632,7 @@ fn serial_chain_reearns_golden_pair() {
         &PlatformDeviceInit {
             pname: b"serial8250",
             id: None,
+        id_auto: false,
             parent: NONE,
             companion: None,
             res: &[],

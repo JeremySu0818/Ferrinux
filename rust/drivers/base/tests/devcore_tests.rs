@@ -322,6 +322,7 @@ fn f8b_platform_bus_init_and_devices() {
     let pinit = PlatformDeviceInit {
         pname: b"testled",
         id: None,
+        id_auto: false,
         parent: NONE, // defaults to platform_bus
         companion: None,
         res: &[],
@@ -363,6 +364,7 @@ fn f8b_platform_match_and_bind() {
     let pinit = PlatformDeviceInit {
         pname: b"testled",
         id: Some(3),
+        id_auto: false,
         parent: NONE,
         companion: None,
         res: &[],
@@ -445,6 +447,7 @@ fn f10b_platform_match_acpi_companion_leg() {
     let pinit = PlatformDeviceInit {
         pname: b"LNXPWRBN:00",
         id: None,
+        id_auto: false,
         parent: NONE,
         companion: Some(b"LNXPWRBN"),
         res: &[],
@@ -494,6 +497,7 @@ fn f10b_platform_match_acpi_companion_leg() {
     let p2 = PlatformDeviceInit {
         pname: b"plain",
         id: None,
+        id_auto: false,
         parent: NONE,
         companion: None,
         res: &[],
@@ -528,6 +532,7 @@ fn f8b_platform_driver_before_device() {
     let pinit = PlatformDeviceInit {
         pname: b"serial8250",
         id: None,
+        id_auto: false,
         parent: NONE,
         companion: None,
         res: &[],
@@ -605,6 +610,7 @@ fn f8b_driver_override_leg() {
     let pinit = PlatformDeviceInit {
         pname: b"generic",
         id: None,
+        id_auto: false,
         parent: NONE,
         companion: None,
         res: &[],
@@ -923,6 +929,7 @@ fn f8b_device_release_via_put_removes_everything() {
         &PlatformDeviceInit {
             pname: b"rmtest",
             id: None,
+        id_auto: false,
             parent: NONE,
             companion: None,
             res: &[],
@@ -949,6 +956,42 @@ fn f8b_device_release_via_put_removes_everything() {
     assert!(w.model.dev(did).is_none()); // slot freed by the bridge
     assert_eq!(w.tab.refcount(pk), 1); // parent refs fully returned
     assert_eq!(w.model.print_count, 0);
+}
+
+#[test]
+fn platform_devid_auto_allocates_lowest_free() {
+    let mut w = World::new();
+    reset_counters();
+    assert_eq!(platform_bus_init(&mut w.model, &mut w.tab), 0);
+    let reg = |w: &mut World| {
+        platform_device_register(
+            &mut w.model,
+            &mut w.tab,
+            &mut w.tree,
+            resource::NIL,
+            resource::NIL,
+            &PlatformDeviceInit {
+                pname: b"auto-dev",
+                id: None,
+                id_auto: true,
+                parent: NONE,
+                companion: None,
+                res: &[],
+            },
+        )
+    };
+    let (d1, e1) = reg(&mut w);
+    let (d2, e2) = reg(&mut w);
+    assert_eq!((e1, e2), (0, 0));
+    assert_ne!(d1, NONE);
+    assert_ne!(d2, NONE);
+    // Names carry ".<id>.auto" with the lowest-free ids 0, 1.
+    let n1 = w.tab.name(w.model.dev_kobj(d1));
+    let n2 = w.tab.name(w.model.dev_kobj(d2));
+    assert_eq!(n1, b"auto-dev.0.auto");
+    assert_eq!(n2, b"auto-dev.1.auto");
+    assert!(w.model.devid_ida.is_allocated(0));
+    assert!(w.model.devid_ida.is_allocated(1));
 }
 
 #[test]

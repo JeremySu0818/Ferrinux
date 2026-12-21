@@ -176,6 +176,11 @@ pub fn platform_bus_init(model: &mut DeviceModel, tab: &mut KobjectTable) -> i32
 pub struct PlatformDeviceInit<'a> {
     pub pname: &'a [u8],
     pub id: Option<u32>,
+    /// ≙ `PLATFORM_DEVID_AUTO` (platform.c:792): allocate
+    /// the id from `platform_devid_ida` and name the
+    /// device `"<name>.<id>.auto"`. Mutually exclusive
+    /// with an explicit `id` (AUTO wins when set).
+    pub id_auto: bool,
     /// ≙ `dev->parent`; NONE takes `&platform_bus` (platform.c:
     /// 780-781).
     pub parent: Did,
@@ -225,15 +230,57 @@ pub fn platform_device_register(
     if init.res.len() > MAX_DEV_RES {
         return (NONE, ENOMEM);
     }
+    // PLATFORM_DEVID_AUTO (:792-803): allocate from the
+    // global devid ida before naming; freed on every
+    // failure path below.
+    let mut auto_id: Option<i32> = None;
+    if init.id_auto {
+        let ret = model.devid_ida.ida_alloc();
+        if ret < 0 {
+            return (NONE, ret);
+        }
+        auto_id = Some(ret);
+    }
+    let auto_failed = |model: &mut DeviceModel, did: Did, err: i32, auto_id: Option<i32>| {
+        if let Some(id) = auto_id {
+            model.devid_ida.ida_free(id);
+        }
+        (did, err)
+    };
     // name composition (:786-812)
     let mut buf = [0u8; kobject::NAME_MAX];
-    let nlen = match init.id {
-        None => {
+    let nlen = match (init.id_auto, init.id) {
+        (true, _) => {
+            let id = auto_id.unwrap() as u32;
+            let l = init.pname.len().min(kobject::NAME_MAX - 16);
+            buf[..l].copy_from_slice(&init.pname[..l]);
+            let mut p = l;
+            buf[p] = b'.';
+            p += 1;
+            let mut digits = [0u8; 10];
+            let mut dn = 0;
+            let mut v = id;
+            loop {
+                digits[dn] = b'0' + (v % 10) as u8;
+                dn += 1;
+                v /= 10;
+                if v == 0 {
+                    break;
+                }
+            }
+            for i in (0..dn).rev() {
+                buf[p] = digits[i];
+                p += 1;
+            }
+            buf[p..p + 5].copy_from_slice(b".auto");
+            p + 5
+        }
+        (false, None) => {
             let l = init.pname.len().min(kobject::NAME_MAX);
             buf[..l].copy_from_slice(&init.pname[..l]);
             l
         }
-        Some(id) => {
+        (false, Some(id)) => {
             let l = init.pname.len().min(kobject::NAME_MAX - 12);
             buf[..l].copy_from_slice(&init.pname[..l]);
             let mut p = l;
@@ -283,6 +330,9 @@ pub fn platform_device_register(
     // device_add's autoprobe already matches on the companion.
     let did = model.device_initialize(tab, &dev_init);
     if did == NONE {
+        if let Some(id) = auto_id {
+            model.devid_ida.ida_free(id);
+        }
         return (NONE, ENOMEM);
     }
     if let Some(h) = init.companion {
@@ -321,13 +371,13 @@ pub fn platform_device_register(
                 // loud -ENOMEM posture, unwinding like :835-841.
                 release_inserted(tree, &inserted, nin);
                 model.put_device(tab, did);
-                return (did, ENOMEM);
+                return auto_failed(model, did, ENOMEM, auto_id);
             }
             if tree.insert_resource(root, rid) != 0 {
                 tree.free_resource(rid); // the failed entry never linked
                 release_inserted(tree, &inserted, nin); // :836-841 `while (i--)`
                 model.put_device(tab, did); // :959 platform_device_put
-                return (did, EBUSY);
+                return auto_failed(model, did, EBUSY, auto_id);
             }
             inserted[nin] = rid;
             nin += 1;
@@ -347,6 +397,7 @@ pub fn platform_device_register(
         // (`goto failed`) before the caller's platform_device_put.
         release_inserted(tree, &inserted, nin);
         model.put_device(tab, did); // platform_device_put's put_device
+        return auto_failed(model, did, err, auto_id);
     }
     (did, err)
 }

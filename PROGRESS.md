@@ -443,6 +443,11 @@ print at its upstream position).
   `con_unshare_unimap`, `con_set_unimap`,
   `con_copy_unimap` in `drivers/tty/consolemap.rs`.
   Host cells 9/9.
+- PLATFORM_DEVID_AUTO LANDED (matrix devid-auto
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/devid-auto/`; image `4f58af69…`):
+  `drivers/base/ida.rs` + global `devid_ida` +
+  `.auto` naming/unwind. Host cells pass.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the

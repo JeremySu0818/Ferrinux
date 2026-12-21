@@ -602,6 +602,7 @@ impl World {
             &PlatformDeviceInit {
                 pname: b"i8042",
                 id: None,
+        id_auto: false,
                 parent: NONE,
                 companion: None,
                 res: &[],

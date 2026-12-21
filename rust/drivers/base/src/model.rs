@@ -395,6 +395,9 @@ pub struct DeviceModel {
     pub platform_bus: Did,
     /// ≙ `static struct device *faux_bus_root` (faux.c:32).
     pub faux_bus_root: Did,
+    /// ≙ `platform_devid_ida` (platform.c:47) — the
+    /// PLATFORM_DEVID_AUTO allocator.
+    pub devid_ida: crate::ida::Ida,
     /// ≙ the `memory_blocks` xarray (memory.c:79) — slot table.
     pub memories: [crate::memory::MemoryRec; NMEM],
     /// ≙ `static struct node *node_devices[MAX_NUMNODES]` (node.c)
@@ -525,6 +528,9 @@ impl DeviceModel {
         virtual_kobj: NIL,
         platform_bus: NONE,
         faux_bus_root: NONE,
+        devid_ida: crate::ida::Ida {
+            bits: [0; crate::ida::IDA_MAX / 64],
+        },
         memories: [crate::memory::ZERO_MEMORY; NMEM],
         node_devices: [crate::nodedev::ZERO_NODE; NNODE],
         cpus: [crate::cpudev::ZERO_CPU; NCPUS],

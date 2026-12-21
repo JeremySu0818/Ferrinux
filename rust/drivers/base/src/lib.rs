@@ -61,6 +61,7 @@ pub mod dd;
 pub mod devcore;
 pub mod drv;
 pub mod faux;
+pub mod ida;
 pub mod memory;
 pub mod model;
 pub mod nodedev;

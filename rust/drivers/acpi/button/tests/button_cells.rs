@@ -64,6 +64,7 @@ impl World {
             &PlatformDeviceInit {
                 pname: name,
                 id: None,
+        id_auto: false,
                 parent: NONE,
                 companion: Some(companion),
                 res: &[],

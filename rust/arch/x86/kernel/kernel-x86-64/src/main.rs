@@ -23021,7 +23021,8 @@ fn mb42f_pnp_resource_window(zp: usize) {
             ioport_root,
             &base::platform::PlatformDeviceInit {
                 pname: d.dev_name_str(),
-                id: None,                  // PLATFORM_DEVID_NONE (the name is verbatim)
+                id: None,
+        id_auto: false,                  // PLATFORM_DEVID_NONE (the name is verbatim)
                 parent: base::model::NONE, // -> &platform_bus
                 companion: Some(d.ids.id(0)),
                 res: &init_res[..list.nres],
@@ -26978,6 +26979,7 @@ fn f11c_i8042_serio_run(zp: usize) {
             &base::platform::PlatformDeviceInit {
                 pname: b"i8042",
                 id: None,
+        id_auto: false,
                 parent: base::model::NONE,
                 companion: None,
                 res: &[],
@@ -28655,7 +28657,8 @@ fn mb46f_level6_device_run(zp: usize) {
             ioport_root,
             &base::platform::PlatformDeviceInit {
                 pname: b"serial8250",
-                id: None,                  // PLATFORM_DEVID_NONE
+                id: None,
+        id_auto: false,                  // PLATFORM_DEVID_NONE
                 parent: base::model::NONE, // -> &platform_bus
                 companion: None,
                 res: &[],
