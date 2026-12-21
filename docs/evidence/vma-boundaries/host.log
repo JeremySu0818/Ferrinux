@@ -1,0 +1,47 @@
+   Compiling mmap v0.0.0 (/home/jeremy/ferrinux/rust/mm/mmap)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running tests/boundaries.rs (target/debug/deps/boundaries-c8343806a61ca7a0)
+
+running 6 tests
+test growth_requests_require_a_compatible_mapping ... ok
+test protection_stops_at_first_hole_after_changing_prefix ... ok
+test remap_preserves_locked_suffix_and_counts_growth ... ok
+test denied_protection_does_not_split ... ok
+test split_at_capacity_keeps_the_original_mapping ... ok
+test partial_unmap_releases_only_removed_locked_pages ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mmap_tests.rs (target/debug/deps/mmap_tests-0fc45edbb868b4b5)
+
+running 21 tests
+test do_brk_grow_extend_shrink ... ok
+test do_mlock_unlock_accounting ... ok
+test do_mmap_file_legs ... ok
+test do_mmap_validation ... ok
+test do_mprotect_split_and_may ... ok
+test do_madvise_gates_and_remove ... ok
+test do_mremap_param_gates ... ok
+test do_mremap_move_fixed_and_maymove ... ok
+test do_mremap_shrink_and_grow_in_place ... ok
+test do_madvise_flag_behaviors ... ok
+test do_munmap_split_trim_remove ... ok
+test first_fit_and_fixed ... ok
+test flag_translation ... ok
+test hint_failure_falls_back_to_topdown ... ok
+test map_32bit_bottom_up ... ok
+test map_above4g_low_limit ... ok
+test mmap_region_merges_adjacent ... ok
+test remap_file_pages_emulation ... ok
+test vm_mmap_offset_gates ... ok
+test flag_changes_remerge_adjacent_vmas ... ok
+test vma_table_exhaustion_is_enomem ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mmap
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

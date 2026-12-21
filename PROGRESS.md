@@ -5,6 +5,7 @@ The full Linux replacement is incomplete. The pinned read-only reference at
 The x86-64 payload and host models cover different subsets.
 
 VFS descriptor and range corrections are host-tested only. See
-[scope and results](docs/evidence/vfs-range/README.md). Current task is to
-reproduce and repair VMA split failures, then finish indexing the historical
-records in [the archive](docs/history/af5a7cc/index.md).
+[scope and results](docs/evidence/vfs-range/README.md). VMA boundary
+corrections pass [host tests](docs/evidence/vma-boundaries/README.md).
+Both remain bounded partial models. Finish the documentation index and
+verify the workspace and boot regression gates.

@@ -174,9 +174,11 @@
         "rust/mm/percpu/",
         "rust/lib/rbtree/",
         "tools/oracle/va-alloc/",
-        "rust/mm/shrinker/"
+        "rust/mm/shrinker/",
+        "rust/mm/mmap/"
       ],
       "evidence": [
+        "docs/evidence/vma-boundaries/",
         "docs/evidence/mb5c-memblock-20261217/",
         "tests/golden/ferrinux-mb5c-reg.log",
         "tests/golden/ferrinux-mb5c-reg.meta",

@@ -3,8 +3,7 @@
 //! `do_mmap()` validation + `mmap_region()`
 //! insertion legs (mm/mmap.c). The VMA list is a
 //! sorted fixed-capacity array standing in for the
-//! RB + interval tree (identical lookup/insertion
-//! semantics, recorded). Page-fault handling,
+//! Maple Tree. Capacity and mutation behavior differ. Page-fault handling,
 //! `f_op->mmap`, and `get_unmapped_area` arch
 //! refinements are recorded absences.
 //!
@@ -232,9 +231,18 @@ pub fn mmap_region(mm: &mut MmStruct, start: u64, end: u64, flags: u64, pgoff: u
     if mm.find_vma_intersection(start, end).is_some() {
         return Err(-12); // -ENOMEM (overlap)
     }
-    if mm.map_count >= MAX_VMAS {
-        return Err(-12);
+    if start >= end {
+        return Err(-22);
     }
+    let flags = if flags & VM_SPECIAL != 0 { flags & !VM_LOCKED } else { flags };
+    insert_region(mm, start, end, flags, pgoff, file)?;
+    if flags & VM_LOCKED != 0 {
+        mm.locked_vm += (end - start) >> PAGE_SHIFT;
+    }
+    Ok(start)
+}
+
+fn insert_region(mm: &mut MmStruct, start: u64, end: u64, flags: u64, pgoff: u64, file: usize) -> Result<u64, i32> {
     // Merge with the previous VMA if adjacent and
     // mergeable; then with the next if the
     // extended range is still mergeable.
@@ -315,6 +323,9 @@ pub fn mmap_region(mm: &mut MmStruct, start: u64, end: u64, flags: u64, pgoff: u
             return Ok(start);
         }
     }
+    if mm.map_count >= MAX_VMAS {
+        return Err(-12);
+    }
     // The occupied slots are dense at `[0, map_count)`
     // in ascending `vm_start` order.
     let pos = mm.vmas[..mm.map_count]
@@ -390,6 +401,14 @@ pub fn do_munmap(mm: &mut MmStruct, start: u64, len: u64) -> Result<(), i32> {
     if end == start {
         return Err(-22);
     }
+    // Only an interior cut can require an extra slot. Reject it before
+    // mutation while allowing trims and complete removals at capacity.
+    if mm.map_count == MAX_VMAS
+        && mm.vmas.iter().flatten().any(|v| v.vm_start < start && end < v.vm_end)
+    {
+        return Err(-12);
+    }
+    let mut unlocked = 0;
     // Rewrite the list: keep VMAs outside the range,
     // shrink or split those straddling a boundary.
     let mut out: [Option<VmArea>; MAX_VMAS] = core::array::from_fn(|_| None);
@@ -399,6 +418,9 @@ pub fn do_munmap(mm: &mut MmStruct, start: u64, len: u64) -> Result<(), i32> {
             out[n] = Some(*slot);
             n += 1;
             continue;
+        }
+        if slot.vm_flags & VM_LOCKED != 0 {
+            unlocked += (slot.vm_end.min(end) - slot.vm_start.max(start)) >> PAGE_SHIFT;
         }
         // Left remainder.
         if slot.vm_start < start {
@@ -416,6 +438,7 @@ pub fn do_munmap(mm: &mut MmStruct, start: u64, len: u64) -> Result<(), i32> {
             n += 1;
         }
     }
+    mm.locked_vm -= unlocked;
     mm.vmas = out;
     mm.map_count = n;
     Ok(())
@@ -459,8 +482,11 @@ fn split_vma(mm: &mut MmStruct, idx: usize, addr: u64) -> Result<usize, i32> {
     let Some(v) = mm.vmas[idx] else {
         return Err(-22);
     };
-    if addr <= v.vm_start || addr >= v.vm_end || mm.map_count >= MAX_VMAS {
+    if addr <= v.vm_start || addr >= v.vm_end {
         return Err(-22);
+    }
+    if mm.map_count >= MAX_VMAS {
+        return Err(-12);
     }
     for i in (idx + 1..mm.map_count).rev() {
         mm.vmas[i + 1] = mm.vmas[i].take();
@@ -504,43 +530,55 @@ pub fn do_mprotect(mm: &mut MmStruct, start: u64, len: u64, prot: u32, read_impl
     let Some(first) = mm.find_vma(start) else {
         return Err(-12);
     };
-    if first.vm_start > start {
+    if first.vm_start >= end || (grows == 0 && first.vm_start > start) {
         return Err(-12);
     }
-    let mut prot = prot;
-    if read_implies_exec && prot & PROT_READ != 0 {
-        prot |= PROT_EXEC;
+    let mut cursor = start;
+    if grows == PROT_GROWSDOWN {
+        if first.vm_flags & VM_GROWSDOWN == 0 {
+            return Err(-22);
+        }
+        cursor = first.vm_start;
+    } else if grows == PROT_GROWSUP {
+        // x86-64 has no upward-growing VMAs.
+        return Err(if first.vm_start > start { -12 } else { -22 });
     }
-    let new_bits = if prot & PROT_READ != 0 { VM_READ } else { 0 }
-        | if prot & PROT_WRITE != 0 { VM_WRITE } else { 0 }
-        | if prot & PROT_EXEC != 0 { VM_EXEC } else { 0 };
+    let requested = vm_flags_from(prot, 0) & VM_ACCESS_FLAGS;
     let mut i = 0;
-    while i < mm.map_count {
-        let Some(v) = mm.vmas[i] else {
+    while cursor < end {
+        while i < mm.map_count && mm.vmas[i].unwrap().vm_end <= cursor {
             i += 1;
-            continue;
+        }
+        let Some(v) = mm.vmas.get(i).copied().flatten() else {
+            merge_adjacent(mm);
+            return Err(-12);
         };
-        if v.vm_end <= start || v.vm_start >= end {
-            i += 1;
-            continue;
+        if v.vm_start > cursor {
+            merge_adjacent(mm);
+            return Err(-12);
         }
-        // Split at the boundaries so the whole VMA
-        // lies inside [start, end).
-        if v.vm_start < start {
-            i = split_vma(mm, i, start)?;
+        let mut bits = requested;
+        if read_implies_exec && prot & PROT_READ != 0 && v.vm_flags & VM_MAYEXEC != 0 {
+            bits |= VM_EXEC;
         }
-        let v = mm.vmas[i].unwrap();
-        if v.vm_end > end {
-            split_vma(mm, i, end)?;
-        }
-        let v = mm.vmas[i].unwrap();
-        if new_bits & VM_READ != 0 && v.vm_flags & VM_MAYREAD == 0
-            || new_bits & VM_WRITE != 0 && v.vm_flags & VM_MAYWRITE == 0
-            || new_bits & VM_EXEC != 0 && v.vm_flags & VM_MAYEXEC == 0
+        // Permission checks precede mprotect_fixup and its splits.
+        if bits & VM_READ != 0 && v.vm_flags & VM_MAYREAD == 0
+            || bits & VM_WRITE != 0 && v.vm_flags & VM_MAYWRITE == 0
+            || bits & VM_EXEC != 0 && v.vm_flags & VM_MAYEXEC == 0
         {
-            return Err(-13); // -EACCES
+            merge_adjacent(mm);
+            return Err(-13);
         }
-        mm.vmas[i].as_mut().unwrap().vm_flags = (v.vm_flags & !VM_ACCESS_FLAGS) | new_bits;
+        if bits != v.vm_flags & VM_ACCESS_FLAGS {
+            if v.vm_start < cursor {
+                i = split_vma(mm, i, cursor)?;
+            }
+            if v.vm_end > end {
+                split_vma(mm, i, end)?;
+            }
+            mm.vmas[i].as_mut().unwrap().vm_flags = (v.vm_flags & !VM_ACCESS_FLAGS) | bits;
+        }
+        cursor = v.vm_end.min(end);
         i += 1;
     }
     // `mprotect_fixup` merges VMAs whose flags
@@ -599,14 +637,11 @@ pub fn do_mremap(
         return Err(-22);
     };
     let vma = mm.vmas[vma_idx].unwrap();
-    if addr + old_len > vma.vm_end {
+    if old_len > vma.vm_end - addr {
         return Err(-22);
     }
     if new_len < old_len && !implies_new_addr {
-        // Shrink: trim the end of the source VMA.
-        let mut v = vma;
-        v.vm_end = addr + new_len;
-        mm.vmas[vma_idx] = Some(v);
+        do_munmap(mm, addr + new_len, old_len - new_len)?;
         return Ok(addr);
     }
     if new_len == old_len && !implies_new_addr {
@@ -620,7 +655,10 @@ pub fn do_mremap(
             [vma_idx + 1..]
             .iter()
             .find_map(|s| s.as_ref().map(|v| v.vm_start));
-        if addr + new_len <= next_start.unwrap_or(mm.task_size) && addr + new_len <= mm.task_size {
+        if addr + old_len == vma.vm_end && addr + new_len <= next_start.unwrap_or(mm.task_size) && addr + new_len <= mm.task_size {
+            if vma.vm_flags & VM_LOCKED != 0 {
+                mm.locked_vm += (new_len - old_len) >> PAGE_SHIFT;
+            }
             mm.vmas[vma_idx].as_mut().unwrap().vm_end = addr + new_len;
             return Ok(addr);
         }

@@ -1,0 +1,49 @@
+   Compiling mmap v0.0.0 (/home/jeremy/ferrinux/rust/mm/mmap)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running tests/boundaries.rs (target/debug/deps/boundaries-c8343806a61ca7a0)
+
+running 4 tests
+test denied_protection_does_not_split ... FAILED
+test partial_unmap_releases_only_removed_locked_pages ... FAILED
+test protection_stops_at_first_hole_after_changing_prefix ... FAILED
+test split_at_capacity_keeps_the_original_mapping ... FAILED
+
+failures:
+
+---- denied_protection_does_not_split stdout ----
+
+thread 'denied_protection_does_not_split' (3816564) panicked at mm/mmap/tests/boundaries.rs:46:5:
+assertion `left == right` failed
+  left: 3
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- partial_unmap_releases_only_removed_locked_pages stdout ----
+
+thread 'partial_unmap_releases_only_removed_locked_pages' (3816565) panicked at mm/mmap/tests/boundaries.rs:34:5:
+assertion `left == right` failed
+  left: 0
+ right: 3
+
+---- protection_stops_at_first_hole_after_changing_prefix stdout ----
+
+thread 'protection_stops_at_first_hole_after_changing_prefix' (3816566) panicked at mm/mmap/tests/boundaries.rs:55:5:
+assertion `left == right` failed
+  left: Ok(())
+ right: Err(-12)
+
+---- split_at_capacity_keeps_the_original_mapping stdout ----
+
+thread 'split_at_capacity_keeps_the_original_mapping' (3816567) panicked at mm/mmap/src/lib.rs:399:13:
+index out of bounds: the len is 64 but the index is 64
+
+
+failures:
+    denied_protection_does_not_split
+    partial_unmap_releases_only_removed_locked_pages
+    protection_stops_at_first_hole_after_changing_prefix
+    split_at_capacity_keeps_the_original_mapping
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p mmap --test boundaries`

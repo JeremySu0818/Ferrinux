@@ -898,3 +898,13 @@ kconfig = ["CONFIG_64BIT", "CONFIG_FILE_LOCKING", "CONFIG_IMA"]
 status = "partial-model"
 deviations = ["Fixed tables, caller-supplied flags, missing locking, lifetime and security paths"]
 evidence = ["docs/evidence/vfs-range/", "tools/oracle/vfs-range/generate.py", "rust/fs/core/tests/"]
+
+[[unit]]
+id = "vma-boundaries"
+upstream = ["mm/vma.c", "mm/mprotect.c", "mm/mremap.c", "include/linux/mm_types.h"]
+symbols = ["__mmap_complete", "do_vmi_munmap", "split_vma", "do_mprotect_pkey", "shrink_vma"]
+rust = ["rust/mm/mmap/src/lib.rs"]
+kconfig = ["CONFIG_MMU", "CONFIG_X86_64"]
+status = "partial-model"
+deviations = ["Sorted storage limited to 64 mappings, no Maple Tree or page-table updates"]
+evidence = ["docs/evidence/vma-boundaries/", "rust/mm/mmap/tests/boundaries.rs"]
