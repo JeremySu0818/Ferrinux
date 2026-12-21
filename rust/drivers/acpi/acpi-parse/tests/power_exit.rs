@@ -151,6 +151,44 @@ fn setup_cpuidle_states_dispatch() {
 }
 
 #[test]
+fn hotplug_gates() {
+    let mut f = PowerFlags {
+        power: true,
+        power_setup_done: true,
+    };
+    // Boot-disabled: no-op.
+    assert_eq!(
+        acpi_processor_hotplug(&mut f, true, true, || panic!("no info"), || panic!("no enable")),
+        0
+    );
+    // No device: -ENODEV.
+    assert_eq!(
+        acpi_processor_hotplug(&mut f, false, false, || panic!("no info"), || panic!("no enable")),
+        -19
+    );
+    // Setup not done: -ENODEV.
+    f.power_setup_done = false;
+    assert_eq!(
+        acpi_processor_hotplug(&mut f, true, false, || panic!("no info"), || panic!("no enable")),
+        -19
+    );
+    // Success: enable runs.
+    f.power_setup_done = true;
+    assert_eq!(acpi_processor_hotplug(&mut f, true, false, || 0, || 0), 0);
+    // Power info failure: propagates, no enable.
+    assert_eq!(
+        acpi_processor_hotplug(&mut f, true, false, || -22, || panic!("no enable")),
+        -22
+    );
+    // Power clear: info runs, no enable.
+    f.power = false;
+    assert_eq!(
+        acpi_processor_hotplug(&mut f, true, false, || 0, || panic!("no enable")),
+        0
+    );
+}
+
+#[test]
 fn exit_flag() {
     let mut f = PowerFlags {
         power: true,

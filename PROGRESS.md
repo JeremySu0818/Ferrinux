@@ -714,12 +714,16 @@ print at its upstream position).
   `docs/evidence/cpuidle-states/`; image `0fb9ba87…`):
   `acpi_processor_setup_cpuidle_states` in
   `acpi-parse::power_exit`. Host cells 7/7.
+- PROCESSOR HOTPLUG LANDED (matrix hotplug **pass=20
+  fail=0** (of 20); evidence `docs/evidence/hotplug/`;
+  image `cc17edf1…`): `acpi_processor_hotplug` in
+  `acpi-parse::power_exit`. Host cells 8/8.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_processor_hotplug`).
+  `acpi_processor_power_state_has_changed`).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

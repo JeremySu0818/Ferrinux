@@ -259,6 +259,32 @@ pub fn acpi_processor_setup_cpuidle_states(
     }
 }
 
+/// `acpi_processor_hotplug()` (processor_idle.c:1006):
+/// no-op when idle is boot-disabled; `-ENODEV` when
+/// `power_setup_done` is clear or no cpuidle device
+/// exists; otherwise re-run power info and, when
+/// `power` is set, enable the device.
+pub fn acpi_processor_hotplug(
+    flags: &mut PowerFlags,
+    has_device: bool,
+    disabled_by_idle_boot_param: bool,
+    mut get_power_info: impl FnMut() -> i32,
+    mut enable_device: impl FnMut() -> i32,
+) -> i32 {
+    if disabled_by_idle_boot_param {
+        return 0;
+    }
+    if !flags.power_setup_done || !has_device {
+        return -19; // -ENODEV
+    }
+    let ret = get_power_info();
+    if ret == 0 && flags.power {
+        enable_device()
+    } else {
+        ret
+    }
+}
+
 /// `acpi_processor_power_exit` (processor_idle.c:1179):
 /// unregister the cpuidle device when `power` is set
 /// and clear `power_setup_done` (unless boot-disabled).
