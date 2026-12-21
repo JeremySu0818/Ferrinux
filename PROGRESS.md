@@ -1248,6 +1248,12 @@ print at its upstream position).
   `generic_fadvise` with FIFO/negative/advice
   gates and `f_mode`/`ra_pages` effects. Host
   cells 2/2.
+- HINT_FALLBACK LANDED (matrix mm-hint-fallback
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/mm-hint-fallback/`; image
+  `84099fd4…`): overlapping/out-of-range
+  hints fall back to top-down, no upward
+  scan. Host cells 19/19.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

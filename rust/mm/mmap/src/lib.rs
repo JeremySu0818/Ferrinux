@@ -185,21 +185,19 @@ pub fn get_unmapped_area(mm: &MmStruct, hint: u64, len: u64) -> Option<u64> {
     if hint == 0 {
         return get_unmapped_area_topdown(mm, len);
     }
-    let mut addr = page_align(hint);
-    if addr >= mm.task_size {
-        addr = page_align(mm.mmap_base);
+    let addr = page_align(hint);
+    if addr.checked_add(len).is_none() || addr + len > mm.task_size {
+        return get_unmapped_area_topdown(mm, len);
     }
-    loop {
-        if addr.checked_add(len).is_none() || addr + len > mm.task_size {
-            return None;
-        }
-        match mm.find_vma(addr) {
-            None => return Some(addr),
-            Some(v) if addr + len <= v.vm_start => return Some(addr),
-            Some(v) => {
-                addr = page_align(v.vm_end);
-            }
-        }
+    match mm.find_vma(addr) {
+        // The hint fits before the next VMA.
+        None => Some(addr),
+        Some(v) if addr + len <= v.vm_start => Some(addr),
+        // An overlapping hint goes straight
+        // to the top-down search (upstream
+        // `__get_unmapped_area` does not scan
+        // upward from the hint).
+        Some(_) => get_unmapped_area_topdown(mm, len),
     }
 }
 

@@ -473,6 +473,22 @@ fn map_above4g_low_limit() {
 }
 
 #[test]
+fn hint_failure_falls_back_to_topdown() {
+    let mut mm = MmStruct::default();
+    // Occupy the low hint region completely.
+    let _ = do_mmap(&mut mm, 0, 0x1000, 0x1000, PROT_READ, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    // A hint inside the occupied page falls
+    // back to the top-down gap.
+    let a = do_mmap(&mut mm, 0, 0x1000, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(a + PAGE_SIZE, mm.mmap_base);
+    // A hint past task_size also falls back.
+    let task_size = mm.task_size;
+    let mmap_base = mm.mmap_base;
+    let b = do_mmap(&mut mm, 0, task_size, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(b + PAGE_SIZE, mmap_base - PAGE_SIZE);
+}
+
+#[test]
 fn flag_translation() {
     let flags = vm_flags_from(PROT_READ | PROT_EXEC, MAP_SHARED | MAP_NORESERVE | MAP_HUGETLB);
     assert_ne!(flags & VM_READ, 0);
