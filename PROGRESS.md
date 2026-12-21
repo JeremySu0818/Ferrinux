@@ -487,6 +487,12 @@ print at its upstream position).
   `docs/evidence/proc-core/`; image `86d3f194…`):
   MADT walk + `acpi_map_cpuid` / `acpi_get_cpuid` in
   `acpi-parse::processor_core`. Host cells 3/3.
+- ACPI_PROCESSOR_GET_INFO IDENTITY HALF LANDED (matrix
+  proc-info **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/proc-info/`; image `302e730a…`):
+  `acpi-parse::processor_info` (HID dispatch,
+  duplicate gate, phys→cpu map, UP fallback, PBLK).
+  Host cells 3/3.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
