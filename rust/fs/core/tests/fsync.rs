@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 
+use fs_core::fdtable::FdTable;
 use fs_core::fsync::*;
 use fs_core::open::FileTable;
 
@@ -45,4 +46,22 @@ fn fsync_no_handler_and_bad_fd() {
     assert_eq!(vfs_fsync_range(999, &files, 0, 1, true, Some(&mut hook), &mut || {}), -9);
     assert_eq!(do_fsync(&files, 999, false, Some(&mut hook), &mut || {}), -9);
     assert_eq!(do_fsync(&files, f, false, Some(&mut hook), &mut || {}), 0);
+}
+
+#[test]
+fn ksys_fsync_fd_lookup() {
+    let mut files = FileTable::default();
+    let f = files.alloc_empty_file(0).unwrap();
+    let mut fds = FdTable::default();
+    let fd = fds.alloc_fd(3).unwrap();
+    fds.install(fd, f, false).unwrap();
+    let mut lazy = 0;
+    let mut hook = |_: i64, _: i64, ds: bool| -> i32 {
+        assert!(ds);
+        0
+    };
+    assert_eq!(ksys_fdatasync(&fds, &files, fd, Some(&mut hook), &mut || lazy += 1), 0);
+    assert_eq!(lazy, 0);
+    // Unknown fd: -EBADF.
+    assert_eq!(ksys_fsync(&fds, &files, 42, false, Some(&mut hook), &mut || {}), -9);
 }

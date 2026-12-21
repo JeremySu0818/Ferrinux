@@ -1293,7 +1293,11 @@ print at its upstream position).
   vm_mmap_pgoff added; exhaustion tests for all
   fixed tables. Classes A (runtime-integrated),
   B (host-tested models), C (partial) recorded.
-  Gate pending background matrix clearance.
+- FS_KSYS_FSYNC LANDED (matrix fs-ksys-fsync
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-ksys-fsync/`; image
+  `5fe2b725…`): `ksys_fsync` / `ksys_fdatasync`
+  fd wrappers. Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
