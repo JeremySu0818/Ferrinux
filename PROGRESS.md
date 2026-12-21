@@ -643,12 +643,17 @@ print at its upstream position).
   (of 20); evidence `docs/evidence/fan-hwmon/`;
   image `b62f7bae…`): hwmon read/visibility in
   `acpi-parse::fan_core`. Host cells 11/11.
+- FAN ATTR SHOW_STATE LANDED (matrix fan-attr
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fan-attr/`; image `de36e3f8…`):
+  `fan_attr_show_state` in `acpi-parse::fan_core`.
+  Host cells 12/12.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  fan attr state getters).
+  battery `_BIF`/`_BST` parse).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

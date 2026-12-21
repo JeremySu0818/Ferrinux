@@ -186,6 +186,37 @@ fn hwmon_read() {
 }
 
 #[test]
+fn show_state_format() {
+    let mut fps = AcpiFanFps {
+        control: 50,
+        trip_point: 3,
+        speed: 2000,
+        noise_level: 4,
+        power: 2,
+        name: [0; ACPI_FPS_NAME_LEN],
+    };
+    let mut buf = [0u8; 128];
+    let n = fan_attr_show_state(&fps, &mut buf);
+    assert_eq!(&buf[..n], b"50:3:2000:400:2\n");
+    // Sentinels.
+    fps.control = u32::MAX as u64;
+    fps.trip_point = 10;
+    fps.speed = u32::MAX as u64;
+    fps.noise_level = u32::MAX as u64;
+    fps.power = u32::MAX as u64;
+    let n = fan_attr_show_state(&fps, &mut buf);
+    assert_eq!(
+        &buf[..n],
+        b"not-defined:not-defined:not-defined:not-defined:not-defined\n"
+    );
+    // Control over 100 (but not sentinel) is not-defined.
+    fps.control = 101;
+    fps.trip_point = 9;
+    let n = fan_attr_show_state(&fps, &mut buf);
+    assert!(buf[..n].starts_with(b"not-defined:9:"));
+}
+
+#[test]
 fn set_state_acpi4() {
     // Fine grain: 9 * 10 = 90.
     assert_eq!(fan_set_state_acpi4(9, &fif(1, 10), &[], 0), Ok(90));

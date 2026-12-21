@@ -324,6 +324,64 @@ pub fn acpi_fan_hwmon_read(
     }
 }
 
+/// `show_state()` (fan_attr.c:19): render an `_FPS`
+/// entry as `control:trip:speed:noise:power\n` with
+/// `not-defined` sentinels (0xFFFFFFFF, control > 100,
+/// trip_point > 9). Noise is scaled by 100. Returns
+/// the rendered length in the fixed buffer.
+fn show_push(out: &mut [u8; 128], n: &mut usize, bytes: &[u8]) {
+    for &b in bytes {
+        if *n < out.len() {
+            out[*n] = b;
+            *n += 1;
+        }
+    }
+}
+
+fn show_num(out: &mut [u8; 128], n: &mut usize, v: u64, suffix: &[u8]) {
+    let mut digits = [0u8; 20];
+    let mut d = 0;
+    let mut x = v;
+    if x == 0 {
+        digits[d] = b'0';
+        d = 1;
+    }
+    while x != 0 {
+        digits[d] = b'0' + (x % 10) as u8;
+        x /= 10;
+        d += 1;
+    }
+    digits[..d].reverse();
+    show_push(out, n, &digits[..d]);
+    show_push(out, n, suffix);
+}
+
+fn show_field(out: &mut [u8; 128], n: &mut usize, v: u64, cap: Option<u64>) {
+    if v == u32::MAX as u64 || cap.is_some_and(|c| v > c) {
+        show_push(out, n, b"not-defined:");
+    } else {
+        show_num(out, n, v, b":");
+    }
+}
+
+pub fn fan_attr_show_state(fps: &AcpiFanFps, out: &mut [u8; 128]) -> usize {
+    let mut n = 0usize;
+    show_field(out, &mut n, fps.control, Some(100));
+    show_field(out, &mut n, fps.trip_point, Some(9));
+    show_field(out, &mut n, fps.speed, None);
+    if fps.noise_level == u32::MAX as u64 {
+        show_push(out, &mut n, b"not-defined:");
+    } else {
+        show_num(out, &mut n, fps.noise_level * 100, b":");
+    }
+    if fps.power == u32::MAX as u64 {
+        show_push(out, &mut n, b"not-defined\n");
+    } else {
+        show_num(out, &mut n, fps.power, b"\n");
+    }
+    n
+}
+
 /// `fan_set_state_acpi4()` (fan_core.c:180): compute
 /// the `_FSL` value — fine-grain states scale by
 /// `step_size` with last-step compensation to 100;
