@@ -10,10 +10,12 @@
 use fs_core::inode::Inode;
 use fs_core::permission::{generic_permission, Cred};
 
+/// (mode, uid, gid, caps, fsuid, fsgid, mask, expected)
+type OracleCase = (u32, u32, u32, u64, u32, u32, u32, i32);
+
 #[test]
 fn generic_permission_matches_oracle() {
-    // (mode, uid, gid, caps, fsuid, fsgid, mask, expected)
-    let cases: &[(u32, u32, u32, u64, u32, u32, u32, i32)] = &[
+    let cases: &[OracleCase] = &[
         (0o100644, 1000, 1000, 0, 1000, 1000, 4, 0),
         (0o100644, 1000, 1000, 0, 1000, 1000, 2, 0),
         (0o100644, 1000, 1000, 0, 1000, 1000, 1, -13),

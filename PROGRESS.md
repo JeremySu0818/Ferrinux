@@ -927,6 +927,10 @@ print at its upstream position).
   `docs/evidence/fs-audit2/`; image `9ca6e9e6…`):
   silent capacity truncations made explicit
   (-ENAMETOOLONG, parent overflow flag).
+- CHOWN LANDED (matrix fs-chown **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-chown/`;
+  image `6fe39561…`): `fs-core::chown`
+  (`chown_common`, `do_fchownat`). Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

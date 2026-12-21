@@ -22,6 +22,7 @@ pub mod filename_create;
 pub mod inode;
 pub mod access;
 pub mod chmod;
+pub mod chown;
 pub mod link;
 pub mod llseek;
 pub mod lookup;
