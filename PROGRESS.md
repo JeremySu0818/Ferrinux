@@ -380,12 +380,17 @@ print at its upstream position).
   accent_table state + all four diacr/diacruc legs +
   `vt_do_diacrit` dispatch in `drivers/tty/kbd.rs`.
   Host cells 13/13.
+- PROCFSS RESOURCE SEQ DUMP LANDED (matrix
+  res-seqdump **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/res-seqdump/`; image `70668d7c…`):
+  `resource::seqdump` (r_start/r_next/r_show).
+  Host cells 4/4.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates: the
-  F.10 processor/SCI glue, procfs resource seq
-  dump, `resource_alignment`).
+  F.10 processor/SCI glue, `resource_alignment` +
+  `__region_intersects`, consolemap translations).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

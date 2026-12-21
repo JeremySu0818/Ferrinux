@@ -138,6 +138,7 @@ pub const IORES_DESC_SOFT_RESERVED: u64 = 8;
 pub const IORES_DESC_CXL: u64 = 9;
 
 pub mod adjust;
+pub mod seqdump;
 pub mod split;
 pub mod walk;
 
