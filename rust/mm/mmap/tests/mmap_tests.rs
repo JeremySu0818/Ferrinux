@@ -44,8 +44,14 @@ fn first_fit_and_fixed() {
     let fixed = 0x4000_0000u64;
     let f = do_mmap(&mut mm, 0, fixed, PAGE_SIZE, PROT_READ, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
     assert_eq!(f, fixed);
-    // MAP_FIXED overlapping an existing VMA: -ENOMEM.
-    assert_eq!(do_mmap(&mut mm, 0, a, PAGE_SIZE, PROT_READ, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false), Err(-12));
+    // MAP_FIXED over an existing VMA unmaps it first.
+    assert_eq!(do_mmap(&mut mm, 0, a, PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false), Ok(a));
+    assert_eq!(mm.find_vma(a).unwrap().vm_flags & VM_WRITE, VM_WRITE);
+    // MAP_FIXED_NOREPLACE over an occupied range: -EEXIST.
+    assert_eq!(do_mmap(&mut mm, 0, a, PAGE_SIZE, PROT_READ, MAP_FIXED_NOREPLACE | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false), Err(-17));
+    // MAP_FIXED_NOREPLACE into a free range succeeds.
+    let free = 0x4001_0000u64;
+    assert_eq!(do_mmap(&mut mm, 0, free, PAGE_SIZE, PROT_READ, MAP_FIXED_NOREPLACE | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false), Ok(free));
     // A hint inside a gap is honored.
     let g = get_unmapped_area(&mm, fixed + PAGE_SIZE, PAGE_SIZE).unwrap();
     assert_eq!(g, fixed + PAGE_SIZE);
@@ -334,6 +340,41 @@ fn do_mlock_unlock_accounting() {
     assert_eq!(mm2.locked_vm, 4);
     // can_do_mlock false: -EPERM.
     assert_eq!(do_mlock(&mut mm2, b, PAGE_SIZE, true, 64, false, false), Err(-1));
+}
+
+#[test]
+fn mmap_region_merges_adjacent() {
+    let mut mm = MmStruct::default();
+    // Two adjacent anonymous mappings with the
+    // same flags and contiguous pgoff merge.
+    let a = do_mmap(&mut mm, 0, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    let b = do_mmap(&mut mm, 0, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 1, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(b, a + PAGE_SIZE);
+    assert_eq!(mm.map_count, 1);
+    assert_eq!(mm.find_vma(a).unwrap().vm_end, a + 2 * PAGE_SIZE);
+    // A gap in pgoff prevents merging.
+    let mut mm2 = MmStruct::default();
+    let x = do_mmap(&mut mm2, 0, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    let y = do_mmap(&mut mm2, 0, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 5, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(y, x + PAGE_SIZE);
+    assert_eq!(mm2.map_count, 2);
+    // Different prot prevents merging.
+    let mut mm3 = MmStruct::default();
+    let u = do_mmap(&mut mm3, 0, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    let w = do_mmap(&mut mm3, 0, 0, PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 1, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(w, u + PAGE_SIZE);
+    assert_eq!(mm3.map_count, 2);
+    // Filling a gap between two mergeable VMAs
+    // merges both sides into one.
+    let mut mm4 = MmStruct::default();
+    let p = do_mmap(&mut mm4, 0, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    let q = do_mmap(&mut mm4, 0, p + 2 * PAGE_SIZE, PAGE_SIZE, PROT_READ, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, 2, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(q, p + 2 * PAGE_SIZE);
+    assert_eq!(mm4.map_count, 2);
+    let mid = do_mmap(&mut mm4, 0, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 1, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(mid, p + PAGE_SIZE);
+    assert_eq!(mm4.map_count, 1);
+    assert_eq!(mm4.find_vma(p).unwrap().vm_end, p + 3 * PAGE_SIZE);
 }
 
 #[test]

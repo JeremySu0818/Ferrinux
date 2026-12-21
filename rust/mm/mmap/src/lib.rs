@@ -174,15 +174,74 @@ pub fn get_unmapped_area(mm: &MmStruct, hint: u64, len: u64) -> Option<u64> {
 }
 
 /// `mmap_region()` insertion (mm/mmap.c): reject
-/// overlaps and a full table, then insert sorted
-/// and bump `map_count`. `flags` are the
-/// already-translated `vm_flags`.
+/// overlaps and a full table, merge with an
+/// adjacent VMA when `vma_mergeable`, else
+/// insert sorted and bump `map_count`. `flags`
+/// are the already-translated `vm_flags`.
 pub fn mmap_region(mm: &mut MmStruct, start: u64, end: u64, flags: u64, pgoff: u64, file: usize) -> Result<u64, i32> {
     if mm.find_vma_intersection(start, end).is_some() {
         return Err(-12); // -ENOMEM (overlap)
     }
     if mm.map_count >= MAX_VMAS {
         return Err(-12);
+    }
+    // Merge with the previous VMA if adjacent and
+    // mergeable; then with the next if the
+    // extended range is still mergeable.
+    let prev = mm
+        .vmas
+        .iter()
+        .flatten()
+        .rev()
+        .find(|v| v.vm_end <= start)
+        .copied();
+    if let Some(prev) = prev {
+        if prev.vm_end == start
+            && prev.vm_flags == flags
+            && prev.vm_file == file
+            && prev.vm_flags & VM_SPECIAL == 0
+            && prev.vm_pgoff + ((prev.vm_end - prev.vm_start) >> PAGE_SHIFT) == pgoff
+        {
+            let idx = mm
+                .vmas
+                .iter()
+                .position(|s| s.as_ref().is_some_and(|v| v.vm_start == prev.vm_start))
+                .unwrap();
+            let mut merged = prev;
+            merged.vm_end = end;
+            // Next VMA merge (pgoff of `next` follows
+            // the new range).
+            let next_idx = mm
+                .vmas
+                .iter()
+                .position(|s| s.as_ref().is_some_and(|v| v.vm_start == end));
+            if let Some(ni) = next_idx {
+                let next = mm.vmas[ni].unwrap();
+                if next.vm_flags == flags
+                    && next.vm_file == file
+                    && next.vm_flags & VM_SPECIAL == 0
+                    && next.vm_pgoff == pgoff + ((end - start) >> PAGE_SHIFT)
+                {
+                    merged.vm_end = next.vm_end;
+                    // Remove the next slot, shifting
+                    // the dense prefix down by one.
+                    for j in ni..mm.map_count - 1 {
+                        mm.vmas[j] = mm.vmas[j + 1].take();
+                    }
+                    mm.vmas[mm.map_count - 1] = None;
+                    mm.map_count -= 1;
+                    let mi = mm
+                        .vmas
+                        .iter()
+                        .position(|s| s.as_ref().is_some_and(|v| v.vm_start == prev.vm_start))
+                        .unwrap();
+                    mm.vmas[mi] = Some(merged);
+                    return Ok(start);
+                }
+            }
+            mm.vmas[idx] = Some(merged);
+            return Ok(start);
+        }
     }
     // The occupied slots are dense at `[0, map_count)`
     // in ascending `vm_start` order.
@@ -831,7 +890,8 @@ fn do_mmap_inner(
         prot |= PROT_EXEC;
     }
     let mut flags = flags;
-    if flags & MAP_FIXED_NOREPLACE != 0 {
+    let noreplace = flags & MAP_FIXED_NOREPLACE != 0;
+    if noreplace {
         flags |= MAP_FIXED;
     }
     let len = page_align(len);
@@ -855,6 +915,16 @@ fn do_mmap_inner(
     let end = start.checked_add(len).ok_or(-12)?;
     if end > mm.task_size {
         return Err(-12);
+    }
+    if flags & MAP_FIXED != 0 {
+        if noreplace && mm.find_vma_intersection(start, end).is_some() {
+            return Err(-17); // -EEXIST
+        }
+        // `unmap_region`: clear any existing
+        // mappings in the fixed range first.
+        if mm.find_vma_intersection(start, end).is_some() {
+            do_munmap(mm, start, len)?;
+        }
     }
     let mut vm_flags = vm_flags_from(prot, flags);
     let mut pgoff = pgoff;

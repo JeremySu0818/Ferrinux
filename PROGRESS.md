@@ -1151,6 +1151,12 @@ print at its upstream position).
   `do_mlock`/`do_munlock` with boundary splits,
   `locked_vm` accounting, and the memlock
   limit gate. Host cells 13/13.
+- MMAP_MERGE LANDED (matrix mm-mmap-merge
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/mm-mmap-merge/`; image
+  `f6d5a02e…`): `mmap_region` adjacent merging,
+  `MAP_FIXED` unmapping, `MAP_FIXED_NOREPLACE`
+  → `-EEXIST`. Host cells 14/14.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
