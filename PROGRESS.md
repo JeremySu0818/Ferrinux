@@ -1021,6 +1021,14 @@ print at its upstream position).
   `setattr_copy`); `chmod_common` and
   `chown_common` refactored onto it. Host cells
   notify 3/3.
+- DO_TRUNCATE UNIFICATION LANDED (matrix
+  fs-do-truncate **pass=20 fail=0** (of 20);
+  evidence `docs/evidence/fs-do-truncate/`;
+  image `b1e4994b…`): `do_truncate` via
+  `notify_change` (ATTR_SIZE + priv-drop mask);
+  `vfs_truncate` / `do_ftruncate` /
+  `handle_truncate` unified. Host cells
+  truncate 4/4, dentry_open 6/6.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

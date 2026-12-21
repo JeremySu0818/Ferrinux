@@ -1,13 +1,14 @@
 //! `vfs_truncate()` (fs/open.c:72) and
 //! `do_ftruncate()` (fs/open.c:170) on the fs-core
-//! tables. `mnt_want_write` / `fsnotify_truncate_perm`
-//! / `security_path_truncate` / `break_lease` are 0
-//! seams; `do_truncate`'s setsize half is the landed
-//! `do_truncate_setsize` (page-cache half recorded
-//! absent).
+//! tables, both through the landed `do_truncate`
+//! (`notify_change` with `ATTR_SIZE`). `mnt_want_write`
+//! / `fsnotify_truncate_perm` /
+//! `security_path_truncate` / `break_lease` are 0
+//! seams; the page-cache truncate half is a recorded
+//! absence.
 
 use super::dentry::DentryTable;
-use super::dentry_open::{do_truncate_setsize, get_write_access, put_write_access};
+use super::dentry_open::{do_truncate, get_write_access, put_write_access};
 use super::inode::InodeTable;
 use super::mount::Path;
 use super::open::FileTable;
@@ -59,7 +60,7 @@ pub fn vfs_truncate(
     if err != 0 {
         return err;
     }
-    let err = do_truncate_setsize(cred, inodes, inode_handle, length);
+    let err = do_truncate(reg, cred, dentries, inodes, path.dentry, length);
     put_write_access(inodes, inode_handle);
     err
 }
@@ -67,7 +68,9 @@ pub fn vfs_truncate(
 /// `do_ftruncate()` (fs/open.c:170): regular + write
 /// gates, the `MAX_NON_LFS` large-file rule, the
 /// append-only rule, then `do_truncate`.
+#[allow(clippy::too_many_arguments)] // the pinned do_ftruncate context
 pub fn do_ftruncate(
+    reg: &FileSystemRegistry,
     cred: &Cred,
     files: &FileTable,
     dentries: &DentryTable,
@@ -97,5 +100,5 @@ pub fn do_ftruncate(
     if inode.is_append() {
         return -EPERM;
     }
-    do_truncate_setsize(cred, inodes, dentry.d_inode, length)
+    do_truncate(reg, cred, dentries, inodes, f.f_path.dentry, length)
 }

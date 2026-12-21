@@ -179,42 +179,57 @@ fn cleanup_all(
     cleanup_file(files, file);
 }
 
-/// `do_truncate()` (fs/open.c:39) setsize half:
-/// `notify_change` with `ia_size = length`, dropping
-/// setuid/setgid privilege bits only as
-/// `setattr_should_drop_suidgid()` decides
-/// (regular files, caller without `CAP_FSETID`).
-/// The `truncate_inode_pages` page-cache half is a
+/// `do_truncate()` (fs/open.c:39): negative length
+/// is `-EINVAL`; the privilege-drop mask comes from
+/// `dentry_needs_remove_privs`, then `notify_change`
+/// with `ATTR_SIZE | ATTR_CTIME`. The
+/// `truncate_inode_pages` page-cache half is a
 /// recorded absence.
-pub fn do_truncate_setsize(
+#[allow(clippy::too_many_arguments)] // the pinned do_truncate context
+pub fn do_truncate(
+    reg: &super::superblock::FileSystemRegistry,
     cred: &super::permission::Cred,
+    dentries: &DentryTable,
     inodes: &mut InodeTable,
-    handle: usize,
+    dentry: usize,
     length: i64,
 ) -> i32 {
     if length < 0 {
         return -EINVAL;
     }
-    let Some(inode) = inodes.get(handle) else {
+    let Some(d) = dentries.get(dentry) else {
         return -ENOENT;
     };
-    let drop = super::attr_privs::setattr_should_drop_suidgid(cred, inode);
-    let Some(inode) = inodes.get_mut(handle) else {
+    let Some(inode) = inodes.get(d.d_inode) else {
         return -ENOENT;
     };
-    inode.i_size = length;
-    if drop & super::attr_privs::ATTR_KILL_SUID != 0 {
-        inode.i_mode &= !0o4000;
+    let inode = *inode;
+    let mask = super::attr_privs::dentry_needs_remove_privs(cred, &inode, &mut || 0);
+    if mask < 0 {
+        return mask;
     }
-    if drop & super::attr_privs::ATTR_KILL_SGID != 0 {
-        inode.i_mode &= !0o2000;
-    }
-    0
+    let mut attr = super::chmod::Iattr {
+        ia_valid: super::chmod::ATTR_SIZE | super::chmod::ATTR_CTIME | mask as u32,
+        ia_size: length,
+        ..Default::default()
+    };
+    super::notify::notify_change(
+        reg,
+        cred,
+        dentries,
+        inodes,
+        dentry,
+        &mut attr,
+        inode.i_ctime, // no model clock: restamp with the current value
+        None,
+        &mut || 0,
+    )
 }
 
 /// `handle_truncate()` (fs/namei.c:4292): write access,
 /// `do_truncate(..., 0, ...)`, drop the access.
 pub fn handle_truncate(
+    reg: &super::superblock::FileSystemRegistry,
     cred: &super::permission::Cred,
     dentries: &DentryTable,
     inodes: &mut InodeTable,
@@ -236,7 +251,7 @@ pub fn handle_truncate(
     if error != 0 {
         return error;
     }
-    let error = do_truncate_setsize(cred, inodes, inode_handle, 0);
+    let error = do_truncate(reg, cred, dentries, inodes, path.dentry, 0);
     put_write_access(inodes, inode_handle);
     error
 }
