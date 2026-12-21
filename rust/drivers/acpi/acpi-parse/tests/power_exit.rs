@@ -189,6 +189,35 @@ fn hotplug_gates() {
 }
 
 #[test]
+fn power_state_has_changed_gate() {
+    let ready = PowerFlags {
+        power: true,
+        power_setup_done: true,
+    };
+    assert_eq!(
+        acpi_processor_power_state_has_changed(0, &ready, true, false),
+        Ok(true)
+    );
+    assert_eq!(
+        acpi_processor_power_state_has_changed(1, &ready, true, false),
+        Ok(false)
+    );
+    assert_eq!(
+        acpi_processor_power_state_has_changed(0, &ready, false, false),
+        Ok(false)
+    );
+    assert_eq!(
+        acpi_processor_power_state_has_changed(0, &ready, true, true),
+        Ok(false)
+    );
+    let not_ready = PowerFlags::default();
+    assert_eq!(
+        acpi_processor_power_state_has_changed(0, &not_ready, true, false),
+        Err(-19)
+    );
+}
+
+#[test]
 fn exit_flag() {
     let mut f = PowerFlags {
         power: true,

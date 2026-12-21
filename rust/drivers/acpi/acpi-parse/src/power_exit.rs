@@ -285,6 +285,26 @@ pub fn acpi_processor_hotplug(
     }
 }
 
+/// `acpi_processor_power_state_has_changed()`
+/// (processor_idle.c:1026): boot-disabled → 0;
+/// `!power_setup_done` → `-ENODEV`; the re-registration
+/// dance runs only for CPU 0 under the ACPI idle
+/// driver. Returns whether the dance ran.
+pub fn acpi_processor_power_state_has_changed(
+    id: u32,
+    flags: &PowerFlags,
+    is_acpi_idle_driver: bool,
+    disabled_by_idle_boot_param: bool,
+) -> Result<bool, i32> {
+    if disabled_by_idle_boot_param {
+        return Ok(false);
+    }
+    if !flags.power_setup_done {
+        return Err(-19); // -ENODEV
+    }
+    Ok(id == 0 && is_acpi_idle_driver)
+}
+
 /// `acpi_processor_power_exit` (processor_idle.c:1179):
 /// unregister the cpuidle device when `power` is set
 /// and clear `power_setup_done` (unless boot-disabled).
