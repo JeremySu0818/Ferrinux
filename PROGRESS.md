@@ -1068,6 +1068,10 @@ print at its upstream position).
   (of 20); evidence `docs/evidence/fs-epoll/`;
   image `55e95ebd…`): `fs-core::epoll`
   (`do_epoll_create`, `epoll_create`). Host cells 2/2.
+- MEMFD LANDED (matrix fs-memfd **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-memfd/`;
+  image `b8fc4913…`): `fs-core::memfd`
+  (`memfd_create`, `sanitize_flags`). Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

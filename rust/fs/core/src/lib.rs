@@ -42,6 +42,7 @@ pub mod link;
 pub mod llseek;
 pub mod lookup;
 pub mod mknod;
+pub mod memfd;
 pub mod mount;
 pub mod notify;
 pub mod pipe;
