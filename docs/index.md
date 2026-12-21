@@ -1,6 +1,6 @@
 # Engineering lookup
 
-Use [bounded resume](../PLAN.md) first. See the [handoff prompt](engineering/muse-handoff.md). Read one relevant row at a time.
+Use [bounded resume](../PLAN.md) first. Read one relevant row at a time.
 
 | Question | Entry point |
 |---|---|

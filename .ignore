@@ -1,0 +1,2 @@
+# Exclude operator material from default ripgrep searches while tracking it in Git.
+/prompts/

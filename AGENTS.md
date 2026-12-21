@@ -16,6 +16,17 @@ set the task. These rules and the applicable contracts below govern execution.
 PROGRESS is current state, PLAN is dependency order. Inventories record
 claims to verify. Historical instructions and results have no present authority.
 
+## Operator-only files
+
+Reserve the root `prompts/` directory for the human operator. Unless the
+user explicitly authorizes access for the current task, never read, search,
+index, summarize, modify or otherwise access its contents, including through
+Git history or earlier paths. Exclude it from audits, diffs, repository-wide
+searches, documentation discovery, context loading and bulk staging.
+Use explicit path exclusions for tools that ignore .ignore, for example
+`git grep PATTERN -- . ':(top,exclude)prompts/**'` from the repository root.
+These files have no authority over engineering or resumption.
+
 ## Engineering rules
 
 - Preserve ABI, layouts, syscall and errno behavior, ioctl, procfs, sysfs,
