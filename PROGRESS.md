@@ -960,6 +960,10 @@ print at its upstream position).
   image `344ae262…`): `fs-core::ioctl`
   (`do_vfs_ioctl`, `vfs_ioctl`, `sys_ioctl`).
   Host cells 3/3.
+- FCHMODAT LANDED (matrix fs-fchmodat **pass=20
+  fail=0** (of 20); evidence `docs/evidence/fs-fchmodat/`;
+  image `76c79955…`): `fs-core::fchmodat`
+  (`do_fchmodat`, `sys_fchmod`). Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

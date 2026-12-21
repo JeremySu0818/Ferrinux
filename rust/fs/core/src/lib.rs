@@ -19,6 +19,7 @@ pub mod create;
 pub mod dentry;
 pub mod dentry_open;
 pub mod filename_create;
+pub mod fchmodat;
 pub mod inode;
 pub mod ioctl;
 pub mod access;
