@@ -50,6 +50,7 @@ pub mod power_info;
 pub mod power_verify;
 pub mod ptc_throttling;
 pub mod fadt_throttling;
+pub mod lpi;
 pub mod throttling;
 pub mod processor_cst;
 pub mod processor_info;

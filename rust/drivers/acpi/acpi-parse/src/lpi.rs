@@ -1,0 +1,212 @@
+//! `_LPI` evaluation (drivers/acpi/acpi_processor.c:1006-1210):
+//! the top-level `_LPI` package gate and per-state
+//! package processing — entry-method extraction first,
+//! strict/non-strict defaults, and the optional desc
+//! string. The first-level filtering and hierarchy
+//! flattening of `acpi_processor_extract_lpi_info`
+//! are recorded follow-ons.
+//!
+//! Errno mapping: `-ENODEV` when `_LPI` is absent,
+//! `-ENODATA` for a short/miscounted package, `-ENOMEM`
+//! when the states array cannot be allocated.
+
+pub const ACPI_CSTATE_FFH: u8 = 1;
+pub const ACPI_CSTATE_INTEGER: u8 = 3;
+/// `ACPI_LPI_STATE_FLAGS_ENABLED` (acpi_processor.c).
+pub const ACPI_LPI_STATE_FLAGS_ENABLED: u32 = 1;
+pub const ACPI_CX_DESC_LEN: usize = 32;
+
+/// `struct acpi_power_register` (processor.h): 15 bytes
+/// packed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AcpiPowerRegister {
+    pub descriptor: u8,
+    pub length: u16,
+    pub space_id: u8,
+    pub bit_width: u8,
+    pub bit_offset: u8,
+    pub access_size: u8,
+    pub address: u64,
+}
+
+impl AcpiPowerRegister {
+    pub fn from_bytes(buf: &[u8]) -> Option<AcpiPowerRegister> {
+        if buf.len() < 15 {
+            return None;
+        }
+        Some(AcpiPowerRegister {
+            descriptor: buf[0],
+            length: u16::from_le_bytes([buf[1], buf[2]]),
+            space_id: buf[3],
+            bit_width: buf[4],
+            bit_offset: buf[5],
+            access_size: buf[6],
+            address: u64::from_le_bytes(buf[7..15].try_into().ok()?),
+        })
+    }
+}
+
+/// `struct acpi_lpi_state` (processor.h), value model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AcpiLpiState {
+    pub min_residency: u32,
+    pub wake_latency: u32,
+    pub flags: u32,
+    pub arch_flags: u32,
+    pub res_cnt_freq: u32,
+    pub enable_parent_state: u32,
+    pub address: u64,
+    pub index: u8,
+    pub entry_method: u8,
+    pub desc: [u8; ACPI_CX_DESC_LEN],
+}
+
+/// One evaluated `_LPI` state-package element.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LpiEntry {
+    Integer(u64),
+    Buffer([u8; 16]),
+    String([u8; 32]),
+    Other,
+}
+
+/// A state package, fixed capacity 12 with an explicit
+/// length (upstream checks `package.count`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LpiStatePackage {
+    pub entries: [LpiEntry; 12],
+    pub len: usize,
+}
+
+impl LpiStatePackage {
+    pub fn from_slice(entries: &[LpiEntry]) -> LpiStatePackage {
+        let mut arr = [LpiEntry::Other; 12];
+        let n = entries.len().min(12);
+        arr[..n].copy_from_slice(&entries[..n]);
+        LpiStatePackage {
+            entries: arr,
+            len: entries.len(),
+        }
+    }
+}
+
+/// One top-level `_LPI` element.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum LpiTopEntry {
+    Integer(u64),
+    StatePackage(LpiStatePackage),
+    Other,
+}
+
+/// `process_lpi_state_package()` (acpi_processor.c:1018-1105):
+/// returns `Some(state)` when the state survives; the
+/// entry method (element 6) is decoded first and a bad
+/// method skips the state. Non-integer numeric fields
+/// fall back to upstream defaults; strict mode skips
+/// on a missing residency or wake latency.
+pub fn process_lpi_state_package(
+    pkg: &LpiStatePackage,
+    state_idx: u8,
+    strict: bool,
+) -> Option<AcpiLpiState> {
+    let entries = &pkg.entries;
+    let count = pkg.len;
+    if count < 7 {
+        return None;
+    }
+    let mut state = AcpiLpiState {
+        index: state_idx,
+        ..Default::default()
+    };
+    match entries[6] {
+        LpiEntry::Buffer(buf) => {
+            let reg = AcpiPowerRegister::from_bytes(&buf[..])?;
+            if reg.space_id != 0x7f {
+                // Not ACPI_ADR_SPACE_FIXED_HARDWARE.
+                return None;
+            }
+            state.entry_method = ACPI_CSTATE_FFH;
+            state.address = reg.address;
+        }
+        LpiEntry::Integer(v) => {
+            state.entry_method = ACPI_CSTATE_INTEGER;
+            state.address = v;
+        }
+        _ => return None,
+    }
+    let int_field = |i: usize| match entries[i] {
+        LpiEntry::Integer(v) => Some(v as u32),
+        _ => None,
+    };
+    match int_field(0) {
+        Some(v) => state.min_residency = v,
+        None if strict => return None,
+        None => state.min_residency = 10,
+    }
+    match int_field(1) {
+        Some(v) => state.wake_latency = v,
+        None if strict => return None,
+        None => state.wake_latency = 10,
+    }
+    state.flags = int_field(2).unwrap_or(0);
+    state.arch_flags = int_field(3).unwrap_or(0);
+    state.res_cnt_freq = int_field(4).unwrap_or(1);
+    state.enable_parent_state = int_field(5).unwrap_or(0);
+    // Residency/usage counters [7-8] are skipped.
+    if count >= 10 {
+        if let LpiEntry::String(s) = entries[9] {
+            let n = s.iter().position(|&b| b == 0).unwrap_or(ACPI_CX_DESC_LEN);
+            state.desc[..n].copy_from_slice(&s[..n]);
+        }
+    }
+    Some(state)
+}
+
+/// Result of `acpi_processor_evaluate_lpi`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LpiStates {
+    pub entries: [Option<AcpiLpiState>; 16],
+    pub size: usize,
+}
+
+/// `acpi_processor_evaluate_lpi()` (acpi_processor.c:1115-1185):
+/// at least 4 top-level elements; element 2 is the
+/// state count and must equal `count - 3` and be
+/// nonzero. State packages start at index 3 and are
+/// numbered from 1.
+pub fn acpi_processor_evaluate_lpi(
+    pkg: Option<&[LpiTopEntry]>,
+    alloc_ok: bool,
+    strict: bool,
+) -> Result<LpiStates, i32> {
+    let Some(pkg) = pkg else {
+        return Err(-19); // -ENODEV
+    };
+    if pkg.len() < 4 {
+        return Err(-61); // -ENODATA
+    }
+    let LpiTopEntry::Integer(lpi_pkg_count) = pkg[2] else {
+        return Err(-61);
+    };
+    if lpi_pkg_count == 0 || lpi_pkg_count != (pkg.len() - 3) as u64 {
+        return Err(-61);
+    }
+    if !alloc_ok {
+        return Err(-12); // -ENOMEM
+    }
+    if lpi_pkg_count > 16 {
+        return Err(-61);
+    }
+    let mut entries = [None; 16];
+    for (i, top) in pkg.iter().skip(3).enumerate() {
+        let LpiTopEntry::StatePackage(state_pkg) = top else {
+            return Err(-61);
+        };
+        entries[i] = process_lpi_state_package(state_pkg, (i + 1) as u8, strict);
+    }
+    Ok(LpiStates {
+        entries,
+        size: lpi_pkg_count as usize,
+    })
+}

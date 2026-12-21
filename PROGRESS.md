@@ -579,12 +579,16 @@ print at its upstream position).
   `docs/evidence/cstate-info/`; image `edc5b33e…`):
   `acpi_processor_get_cstate_info` in
   `acpi-parse::power_info`. Host cells 6/6.
+- `_LPI` EVALUATION LANDED (matrix lpi **pass=20
+  fail=0** (of 20); evidence `docs/evidence/lpi/`;
+  image `d281e726…`): `acpi-parse::lpi` (top-level
+  gate + state-package processing). Host cells 5/5.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  LPI `_LPI` package parse).
+  `acpi_processor_extract_lpi_info` filtering).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
