@@ -49,6 +49,7 @@
 #![allow(non_snake_case)]
 
 pub mod do_shrink;
+pub mod free;
 
 use slub::sheaf::{kmalloc_objs, SlubState, GFP_KERNEL};
 use slub::slab::{SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};

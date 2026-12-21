@@ -524,6 +524,11 @@ print at its upstream position).
   image `d16728b7…`): `mm/shrinker::do_shrink`
   (deferred exchange, seeks delta, batch scan,
   re-arm). Host cells 4/4.
+- SHRINKER_FREE LANDED (matrix shrinker-free
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/shrinker-free/`; image `ffb4c2cc…`):
+  `shrinker_put`/`try_get`/`shrinker_free` in
+  `mm/shrinker::free`. Host cells 5/5.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
