@@ -814,6 +814,12 @@ print at its upstream position).
   `fs-core::permission` (`may_open`,
   `inode_permission`, `generic_permission`, `Cred`).
   Host cells 6/6.
+- DENTRY OPEN + HANDLE TRUNCATE LANDED (matrix
+  fs-dentry-open **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-dentry-open/`; image `a4332ee6…`):
+  `fs-core::dentry_open` (`do_dentry_open`,
+  `handle_truncate`, `do_truncate` setsize).
+  Host cells 5/5.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

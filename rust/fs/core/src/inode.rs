@@ -31,6 +31,10 @@ pub struct Inode {
     pub i_private: u64,
     /// Reference count (`i_count`).
     pub count: u32,
+    /// Open-for-write holders (`get_write_access`).
+    pub write_access: u32,
+    /// `i_readcount` (read-only opens).
+    pub readcount: u32,
     pub allocated: bool,
 }
 

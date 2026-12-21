@@ -17,6 +17,7 @@
 
 pub mod create;
 pub mod dentry;
+pub mod dentry_open;
 pub mod inode;
 pub mod lookup;
 pub mod mount;
@@ -82,10 +83,15 @@ pub const FMODE_PREAD: u32 = 1 << 3;
 pub const FMODE_PWRITE: u32 = 1 << 4;
 pub const FMODE_EXEC: u32 = 1 << 5;
 pub const FMODE_PATH: u32 = 1 << 14;
+pub const FMODE_ATOMIC_POS: u32 = 1 << 15;
+pub const FMODE_WRITER: u32 = 1 << 16;
+pub const FMODE_CAN_READ: u32 = 1 << 17;
+pub const FMODE_CAN_WRITE: u32 = 1 << 18;
 pub const FMODE_OPENED: u32 = 1 << 19;
 pub const FMODE_CREATED: u32 = 1 << 20;
 pub const FMODE_NONOTIFY: u32 = 1 << 25;
 pub const FMODE_NOWAIT: u32 = 1 << 27;
+pub const FMODE_CAN_ODIRECT: u32 = 1 << 22;
 
 /// `DCACHE_*` flags (include/linux/dcache.h).
 pub const DCACHE_OP_HASH: u32 = 1 << 0;

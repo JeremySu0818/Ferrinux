@@ -1,0 +1,223 @@
+//! `do_dentry_open` (fs/open.c:934) and
+//! `handle_truncate` (fs/namei.c:4292) on the
+//! fs-core tables. `security_file_open`,
+//! `fsnotify_open_perm_and_set_mode`, `break_lease`,
+//! `file_ra_state_init` and the page-cache half of
+//! `do_truncate` (`truncate_inode_pages`) are 0 /
+//! recorded absences; `notify_change`'s setsize is
+//! modeled as the `i_size` update.
+
+use super::dentry::DentryTable;
+use super::inode::{Inode, InodeTable};
+use super::open::{
+    File, FileTable, O_CREAT, O_DIRECT, O_EXCL, O_NOCTTY, O_PATH, O_TRUNC, __O_REGULAR,
+};
+use super::{
+    ENODEV, ENOMEM, EINVAL, ENOENT, FMODE_ATOMIC_POS, FMODE_CAN_ODIRECT, FMODE_CAN_READ,
+    FMODE_CAN_WRITE, FMODE_LSEEK, FMODE_OPENED, FMODE_PATH, FMODE_PREAD, FMODE_PWRITE,
+    FMODE_READ, FMODE_WRITE, FMODE_WRITER, NIL, S_IFBLK, S_IFCHR, S_IFIFO, S_IFSOCK, S_IFMT,
+};
+
+/// The `->open` hook signature (`struct file_operations`).
+pub type OpenHook<'a> = &'a mut dyn FnMut(&Inode, &mut File) -> i32;
+
+/// `struct file_operations` presence model: which
+/// callbacks the operations table provides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Fops {
+    pub open: bool,
+    pub read: bool,
+    pub write: bool,
+    pub llseek: bool,
+    pub direct_io: bool,
+}
+
+/// `special_file()` (include/linux/fs.h:3199).
+pub fn special_file(mode: u32) -> bool {
+    matches!(
+        mode & S_IFMT,
+        S_IFCHR | S_IFBLK | S_IFIFO | S_IFSOCK
+    )
+}
+
+/// `get_write_access()` (fs/internal.h): take a write
+/// hold on the inode; `-ENOMEM` if it is not live.
+pub fn get_write_access(inodes: &mut InodeTable, handle: usize) -> i32 {
+    let Some(inode) = inodes.get_mut(handle) else {
+        return -ENOMEM;
+    };
+    if !inode.allocated {
+        return -ENOMEM;
+    }
+    inode.write_access += 1;
+    0
+}
+
+/// `put_write_access()` (fs/internal.h).
+pub fn put_write_access(inodes: &mut InodeTable, handle: usize) {
+    if let Some(inode) = inodes.get_mut(handle) {
+        inode.write_access = inode.write_access.saturating_sub(1);
+    }
+}
+
+/// `do_dentry_open()` (fs/open.c:934): bind the file
+/// to its inode, take read/write access, install
+/// `f_op`, run `->open`, and set the FMODE result
+/// bits. `fops` is the inode's `i_fop` table; `open`
+/// is the `->open` hook when present.
+#[allow(clippy::too_many_arguments)] // the pinned do_dentry_open context
+pub fn do_dentry_open(
+    files: &mut FileTable,
+    dentries: &DentryTable,
+    inodes: &mut InodeTable,
+    file: usize,
+    fops: Option<Fops>,
+    fops_index: u32,
+    open: Option<OpenHook<'_>>,
+) -> i32 {
+    let Some(path) = files.get(file).map(|f| f.f_path) else {
+        return -ENOENT;
+    };
+    let Some(dentry) = dentries.get(path.dentry) else {
+        return -ENOENT;
+    };
+    let Some(inode_handle) = (dentry.d_inode != NIL).then_some(dentry.d_inode) else {
+        return -ENOENT;
+    };
+    let Some(inode) = inodes.get(inode_handle) else {
+        return -ENOENT;
+    };
+    let inode_mode = inode.i_mode;
+    let inode = *inode;
+    let Some(f) = files.get_mut(file) else {
+        return -ENOENT;
+    };
+    f.f_inode = inode_handle;
+    let mut took_write = false;
+    if f.f_flags & O_PATH != 0 {
+        // O_PATH: path-only file, empty fops.
+        f.f_mode = FMODE_PATH | FMODE_OPENED;
+        f.f_op = 0;
+        return 0;
+    }
+    if f.f_mode & (FMODE_READ | FMODE_WRITE) == FMODE_READ {
+        if let Some(inode) = inodes.get_mut(inode_handle) {
+            inode.readcount += 1;
+        }
+    } else if f.f_mode & FMODE_WRITE != 0 && !special_file(inode_mode) {
+        if get_write_access(inodes, inode_handle) != 0 {
+            cleanup_file(files, file);
+            return -ENOMEM;
+        }
+        took_write = true;
+        files.get_mut(file).unwrap().f_mode |= FMODE_WRITER;
+    }
+    if inode.is_reg() || inode.is_dir() {
+        files.get_mut(file).unwrap().f_mode |= FMODE_ATOMIC_POS;
+    }
+    let Some(fops) = fops else {
+        // No `i_fop`: -ENODEV, cleanup.
+        cleanup_all(files, inodes, file, inode_handle, took_write);
+        return -ENODEV;
+    };
+    files.get_mut(file).unwrap().f_op = fops_index;
+    files
+        .get_mut(file)
+        .unwrap()
+        .f_mode |= FMODE_LSEEK | FMODE_PREAD | FMODE_PWRITE;
+    if let Some(open) = open {
+        let err = open(&inode, files.get_mut(file).unwrap());
+        if err != 0 {
+            cleanup_all(files, inodes, file, inode_handle, took_write);
+            return err;
+        }
+    }
+    let Some(f) = files.get_mut(file) else {
+        return -ENOENT;
+    };
+    f.f_mode |= FMODE_OPENED;
+    if f.f_mode & FMODE_READ != 0 && fops.read {
+        f.f_mode |= FMODE_CAN_READ;
+    }
+    if f.f_mode & FMODE_WRITE != 0 && fops.write {
+        f.f_mode |= FMODE_CAN_WRITE;
+    }
+    if !fops.llseek {
+        f.f_mode &= !FMODE_LSEEK;
+    }
+    if fops.direct_io {
+        f.f_mode |= FMODE_CAN_ODIRECT;
+    }
+    f.f_flags &= !(O_CREAT | O_EXCL | O_NOCTTY | O_TRUNC | __O_REGULAR);
+    let f_flags = f.f_flags;
+    let f_mode = f.f_mode;
+    if f_flags & O_DIRECT != 0 && f_mode & FMODE_CAN_ODIRECT == 0 {
+        cleanup_all(files, inodes, file, inode_handle, took_write);
+        return -EINVAL;
+    }
+    0
+}
+
+fn cleanup_file(files: &mut FileTable, file: usize) {
+    if let Some(f) = files.get_mut(file) {
+        f.f_path.mnt = NIL;
+        f.f_path.dentry = NIL;
+        f.f_inode = NIL;
+    }
+}
+
+fn cleanup_all(
+    files: &mut FileTable,
+    inodes: &mut InodeTable,
+    file: usize,
+    inode_handle: usize,
+    took_write: bool,
+) {
+    if took_write {
+        put_write_access(inodes, inode_handle);
+    }
+    cleanup_file(files, file);
+}
+
+/// `do_truncate()` (fs/open.c:39) setsize half:
+/// `notify_change` with `ia_size = 0`, clearing
+/// setuid/setgid privilege bits
+/// (`dentry_needs_remove_privs`). The
+/// `truncate_inode_pages` page-cache half is a
+/// recorded absence.
+pub fn do_truncate_setsize(inodes: &mut InodeTable, handle: usize) -> i32 {
+    let Some(inode) = inodes.get_mut(handle) else {
+        return -ENOENT;
+    };
+    inode.i_size = 0;
+    inode.i_mode &= !(0o4000 | 0o2000);
+    0
+}
+
+/// `handle_truncate()` (fs/namei.c:4292): write access,
+/// `do_truncate(..., 0, ...)`, drop the access.
+pub fn handle_truncate(
+    dentries: &DentryTable,
+    inodes: &mut InodeTable,
+    files: &FileTable,
+    file: usize,
+) -> i32 {
+    let Some(f) = files.get(file) else {
+        return -ENOENT;
+    };
+    let path = f.f_path;
+    let Some(dentry) = dentries.get(path.dentry) else {
+        return -ENOENT;
+    };
+    if dentry.d_inode == NIL {
+        return -ENOENT;
+    }
+    let inode_handle = dentry.d_inode;
+    let error = get_write_access(inodes, inode_handle);
+    if error != 0 {
+        return error;
+    }
+    let error = do_truncate_setsize(inodes, inode_handle);
+    put_write_access(inodes, inode_handle);
+    error
+}
