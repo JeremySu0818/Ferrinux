@@ -551,12 +551,16 @@ print at its upstream position).
   fail=0** (of 20); evidence `docs/evidence/tpc/`;
   image `27f7f7d0…`): `acpi_processor_get_platform_limit`
   in `acpi-parse::throttling`. Host cells 8/8.
+- FADT DUTY-CYCLE THROTTLING LANDED (matrix
+  fadt-throttle **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fadt-throttle/`; image `1d1fc850…`):
+  `acpi-parse::fadt_throttling`. Host cells 6/6.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  FADT duty-cycle throttling get/set).
+  PTC throttling get/set).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
