@@ -55,6 +55,35 @@ fn first_fit_and_fixed() {
 }
 
 #[test]
+fn do_munmap_split_trim_remove() {
+    let mut mm = MmStruct::default();
+    let a = do_mmap(&mut mm, 0, 0, 0x4000, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    // Unaligned start: -EINVAL.
+    assert_eq!(do_munmap(&mut mm, a + 1, PAGE_SIZE), Err(-22));
+    // Range past the VMA: the middle page is removed
+    // by splitting into two remainders.
+    assert_eq!(do_munmap(&mut mm, a + PAGE_SIZE, PAGE_SIZE), Ok(()));
+    assert_eq!(mm.map_count, 2);
+    assert_eq!(mm.find_vma(a).unwrap().vm_end, a + PAGE_SIZE);
+    assert_eq!(mm.find_vma(a + PAGE_SIZE).unwrap().vm_start, a + 2 * PAGE_SIZE);
+    // Removing a whole VMA.
+    assert_eq!(do_munmap(&mut mm, a, PAGE_SIZE), Ok(()));
+    assert_eq!(mm.map_count, 1);
+    // Trimming the tail of the last VMA.
+    assert_eq!(do_munmap(&mut mm, a + 3 * PAGE_SIZE, PAGE_SIZE), Ok(()));
+    assert_eq!(mm.find_vma(a + 2 * PAGE_SIZE).unwrap().vm_end, a + 3 * PAGE_SIZE);
+    // A range over empty space: success, no change.
+    assert_eq!(do_munmap(&mut mm, 0x5000_0000, PAGE_SIZE), Ok(()));
+    // Zero length: -EINVAL.
+    assert_eq!(do_munmap(&mut mm, a, 0), Err(-22));
+    // pgoff advances with the right remainder.
+    let mut mm = MmStruct::default();
+    let s = do_mmap(&mut mm, 0, 0, 0x4000, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0x10, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(do_munmap(&mut mm, s, PAGE_SIZE), Ok(()));
+    assert_eq!(mm.find_vma(s + PAGE_SIZE).unwrap().vm_pgoff, 0x11);
+}
+
+#[test]
 fn flag_translation() {
     let flags = vm_flags_from(PROT_READ | PROT_EXEC, MAP_SHARED | MAP_NORESERVE | MAP_HUGETLB);
     assert_ne!(flags & VM_READ, 0);

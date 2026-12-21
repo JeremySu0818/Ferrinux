@@ -1108,6 +1108,12 @@ print at its upstream position).
   `get_unmapped_area`, `mmap_region` insertion,
   `do_mmap` validation + flag translation. Host
   cells 3/3.
+- DO_MUNMAP LANDED (matrix mm-munmap **pass=20
+  fail=0** (of 20); evidence
+  `docs/evidence/mm-munmap/`; image
+  `0779292e…`): `do_munmap` with split/trim/
+  remove semantics and pgoff adjustment. Host
+  cells 4/4.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

@@ -219,6 +219,51 @@ pub fn vm_flags_from(prot: u32, flags: u32) -> u64 {
     vm_flags
 }
 
+/// `do_vmi_munmap()` (mm/vma.c:1751): unaligned
+/// start, out-of-range, or a zero-length aligned
+/// range is `-EINVAL`; a range with no overlapping
+/// VMA is a successful no-op. Overlapping VMAs
+/// are removed, or split/trimmed at the range
+/// boundaries (`do_vmi_align_munmap` model).
+pub fn do_munmap(mm: &mut MmStruct, start: u64, len: u64) -> Result<(), i32> {
+    if start & (PAGE_SIZE - 1) != 0 || start > mm.task_size || len > mm.task_size.saturating_sub(start) {
+        return Err(-22); // -EINVAL
+    }
+    let end = start.checked_add(page_align(len)).ok_or(-22)?;
+    if end == start {
+        return Err(-22);
+    }
+    // Rewrite the list: keep VMAs outside the range,
+    // shrink or split those straddling a boundary.
+    let mut out: [Option<VmArea>; MAX_VMAS] = core::array::from_fn(|_| None);
+    let mut n = 0;
+    for slot in mm.vmas.iter().flatten() {
+        if slot.vm_end <= start || slot.vm_start >= end {
+            out[n] = Some(*slot);
+            n += 1;
+            continue;
+        }
+        // Left remainder.
+        if slot.vm_start < start {
+            let mut v = *slot;
+            v.vm_end = start;
+            out[n] = Some(v);
+            n += 1;
+        }
+        // Right remainder.
+        if slot.vm_end > end {
+            let mut v = *slot;
+            v.vm_start = end;
+            v.vm_pgoff += (end - slot.vm_start) >> PAGE_SHIFT;
+            out[n] = Some(v);
+            n += 1;
+        }
+    }
+    mm.vmas = out;
+    mm.map_count = n;
+    Ok(())
+}
+
 /// `do_mmap()` (mm/mmap.c:338) validation legs:
 /// `len == 0` → `-EINVAL`, `PAGE_ALIGN` overflow
 /// → `-ENOMEM`, `pgoff` overflow → `-EOVERFLOW`,
