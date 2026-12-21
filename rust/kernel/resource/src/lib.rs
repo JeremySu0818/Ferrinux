@@ -140,6 +140,7 @@ pub const IORES_DESC_CXL: u64 = 9;
 pub mod adjustable;
 pub mod adjust;
 pub mod intersects;
+pub mod merge;
 pub mod seqdump;
 pub mod split;
 pub mod walk;

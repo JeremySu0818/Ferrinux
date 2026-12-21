@@ -402,12 +402,21 @@ print at its upstream position).
   `docs/evidence/res-adjustable/`; image `3c87d99c…`):
   `resource::adjustable` (whole/trim/split + child
   reparenting). Host cells 4/4.
+- RESOURCE MERGE/SANITY/EXCLUSIVE LANDED (matrix
+  res-merge **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/res-merge/`; image `a4cd6b5c…`):
+  `resource::merge` (`lookup_resource`,
+  `merge_system_ram_resource`, `iomem_map_sanity_check`,
+  `resource_is_exclusive`). Host cells 5/5. The
+  resource crate now covers kernel/resource.c except
+  devm_*/revoke_iomem/iomem_get_mapping (device and
+  filesystem eras).
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
-  consolemap translations, `acpi_processor_add`
-  attach, `__check_region` legacy paths).
+  `acpi_processor_add` attach, consolemap font legs,
+  F.8 bdi/devtmpfs).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
