@@ -55,8 +55,9 @@ use acpi_parse::fixed_events::{
 };
 use base::model::{DeviceModel, Did};
 use input::{
-    devm_input_allocate_device, input_register_device, input_set_capability, input_set_name,
-    input_set_phys, InputCore, InputErr, BUS_HOST, EV_KEY, KEY_POWER, KEY_SLEEP, KEY_WAKEUP,
+    devm_input_allocate_device, input_register_device, input_report_key, input_set_capability,
+    input_set_name, input_set_phys, input_sync, InputCore, InputErr, BUS_HOST, EV_KEY, KEY_POWER,
+    KEY_SLEEP, KEY_WAKEUP,
 };
 
 /// `ACPI_BUTTON_TYPE_*` (button.c:27-42).
@@ -120,6 +121,11 @@ pub struct ButtonRec {
     pub phys_len: usize,
     /// the bound platform device.
     pub pdev: Did,
+    /// `button->pushed` (button.c:203 — the netlink event
+    /// sequence counter).
+    pub pushed: u64,
+    /// `button->suspended` (button.c:204).
+    pub suspended: bool,
 }
 
 const NO_BUTTON: ButtonRec = ButtonRec {
@@ -130,6 +136,8 @@ const NO_BUTTON: ButtonRec = ButtonRec {
     phys: [0; 48],
     phys_len: 0,
     pdev: base::model::NONE,
+    pushed: 0,
+    suspended: false,
 };
 
 /// The console-visible event: button.c:766
@@ -144,6 +152,20 @@ pub enum ButtonEvent {
     },
 }
 
+/// One deferred `acpi_button_notify` (button.c:509-512
+/// `acpi_button_notify_run` via `acpi_os_execute`).
+#[derive(Clone, Copy)]
+pub struct PendingNotify {
+    pub rec_idx: usize,
+    /// `ACPI_BUTTON_NOTIFY_STATUS` / `_WAKE`.
+    pub event: u32,
+}
+
+/// `ACPI_BUTTON_NOTIFY_STATUS` (include/acpi/acpi_bus.h).
+pub const ACPI_BUTTON_NOTIFY_STATUS: u32 = 1;
+/// `ACPI_BUTTON_NOTIFY_WAKE`.
+pub const ACPI_BUTTON_NOTIFY_WAKE: u32 = 2;
+
 /// The file-scope `static LIST_HEAD(buttons)` era-slice + the
 /// print-event queue (the vgaarb render pattern).
 pub struct ButtonCore {
@@ -151,6 +173,12 @@ pub struct ButtonCore {
     pub n: usize,
     pub events: [ButtonEvent; 4],
     pub nevts: usize,
+    /// Deferred notify queue (the `acpi_os_execute`
+    /// OSL_NOTIFY_HANDLER legs, button.c:511-515).
+    pub pending: [Option<PendingNotify>; 4],
+    pub npending: usize,
+    /// `acpi_pm_wakeup_event` count (button.c:491).
+    pub wakeups: u64,
 }
 
 impl Default for ButtonCore {
@@ -171,12 +199,79 @@ impl ButtonCore {
                 bid_len: 0,
             }; 4],
             nevts: 0,
+            pending: [None; 4],
+            npending: 0,
+            wakeups: 0,
         }
     }
 
     pub fn drain_events(&mut self) {
         self.nevts = 0;
     }
+}
+
+/// `acpi_button_event` (button.c:511-515): queue the
+/// deferred notify and return `ACPI_INTERRUPT_HANDLED`.
+/// The boot fixture never dispatches (STS 0); this is
+/// host-cell verified.
+pub fn acpi_button_event(core: &mut ButtonCore, rec_idx: usize) -> u32 {
+    if rec_idx < core.n && core.recs[rec_idx].used && core.npending < core.pending.len() {
+        core.pending[core.npending] = Some(PendingNotify {
+            rec_idx,
+            event: ACPI_BUTTON_NOTIFY_STATUS,
+        });
+        core.npending += 1;
+    }
+    1 // ACPI_INTERRUPT_HANDLED
+}
+
+/// Drain the deferred notifies (the OSL_NOTIFY_HANDLER
+/// execution): `acpi_button_notify_run` →
+/// `acpi_button_notify(NULL, ACPI_BUTTON_NOTIFY_STATUS,
+/// data)` (button.c:509-512).
+pub fn drain_notifies(core: &mut ButtonCore, input: &mut InputCore) {
+    while core.npending > 0 {
+        let p = core.pending[0].take().unwrap();
+        core.pending.copy_within(1..core.npending, 0);
+        core.pending[core.npending - 1] = None;
+        core.npending -= 1;
+        acpi_button_notify(core, input, p.rec_idx, p.event);
+    }
+}
+
+/// `acpi_button_notify` (button.c:473-507), power/sleep
+/// buttons: wakeup event, suspended/WAKE gate, then the
+/// key press/release + sync pair (KEY_SLEEP when the
+/// device's keybit carries it, else KEY_POWER) and the
+/// netlink event counter (`++button->pushed`).
+/// LID buttons take the lid legs (unmodeled — the
+/// caller never routes them here this era).
+pub fn acpi_button_notify(
+    core: &mut ButtonCore,
+    input: &mut InputCore,
+    rec_idx: usize,
+    event: u32,
+) {
+    if event != ACPI_BUTTON_NOTIFY_STATUS && event != ACPI_BUTTON_NOTIFY_WAKE {
+        return; // Unsupported event (debug leg, silent).
+    }
+    if rec_idx >= core.n || !core.recs[rec_idx].used {
+        return;
+    }
+    core.wakeups += 1; // acpi_pm_wakeup_event
+    if core.recs[rec_idx].suspended || event == ACPI_BUTTON_NOTIFY_WAKE {
+        return;
+    }
+    let idx = core.recs[rec_idx].input_idx;
+    let has_sleep = input.devs.get(idx).is_some_and(|d| {
+        d.used && (d.keybit[(KEY_SLEEP / 64) as usize] & (1u64 << (KEY_SLEEP % 64))) != 0
+    });
+    let keycode = if has_sleep { KEY_SLEEP } else { KEY_POWER };
+    input_report_key(input, idx, keycode, 1);
+    input_sync(input, idx);
+    input_report_key(input, idx, keycode, 0);
+    input_sync(input, idx);
+    core.recs[rec_idx].pushed += 1;
 }
 
 /// Everything the probe touches: passed explicitly (no crate

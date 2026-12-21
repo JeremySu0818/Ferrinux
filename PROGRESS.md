@@ -261,12 +261,18 @@ print at its upstream position).
   0x3980) and prints the actual allocation —
   byte-identical to the golden at 2048 MiB and
   correctly scaled at 256/4096 MiB.
+- FIXED-EVENT HANDLERS LANDED (matrix fixed-events
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fixed-events/`): `acpi_button_event`
+  + `acpi_button_notify` power/sleep bodies in the
+  button crate, SCI dispatch sink wired (host cells
+  6/6; boot fixture never dispatches, STS 0).
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (open follow-ons include the F.VT vt runtime
-  layer and the F.10 fixed-event handler bodies —
-  derive the next dependency-ready item from the
-  pinned call graph).
+  layer and the GSIA/GSIG `acpi_pci_link_allocate_irq`
+  path — derive the next dependency-ready item from
+  the pinned call graph).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

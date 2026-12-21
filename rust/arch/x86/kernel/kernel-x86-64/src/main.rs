@@ -26177,7 +26177,33 @@ fn f13_irq_sci(_irq: u32, _dev_id: usize) -> irq_core::IrqRet {
             &mut *core::ptr::addr_of_mut!(F13_FIXED_COUNTERS),
             &mut *core::ptr::addr_of_mut!(F13_GPE_STATE),
             &mut *core::ptr::addr_of_mut!(F13_SCI_CORE),
-            |ev| panic_model_f13_acpi_events(b"sci-fixed-dispatch", u64::from(ev)),
+            |ev| {
+                // Fixed-event handler bodies (button.c:511):
+                // power/sleep button events route to the
+                // button crate's deferred notify; other
+                // events (RTC, ...) stay fail-loud.
+                let want = match ev {
+                    acpi_parse::fixed_events::ACPI_EVENT_POWER_BUTTON => {
+                        acpi_button::ACPI_BUTTON_TYPE_POWER
+                    }
+                    acpi_parse::fixed_events::ACPI_EVENT_SLEEP_BUTTON => {
+                        acpi_button::ACPI_BUTTON_TYPE_SLEEP
+                    }
+                    _ => return panic_model_f13_acpi_events(b"sci-fixed-dispatch", u64::from(ev)),
+                };
+                let buttons = &mut *core::ptr::addr_of_mut!(F10B_BUTTONS);
+                let input = &mut *core::ptr::addr_of_mut!(F10B_INPUT);
+                let rec_idx = (0..buttons.n)
+                    .find(|&i| buttons.recs[i].used && buttons.recs[i].btype == want);
+                match rec_idx {
+                    Some(i) => {
+                        let ret = acpi_button::acpi_button_event(buttons, i);
+                        acpi_button::drain_notifies(buttons, input);
+                        ret
+                    }
+                    None => panic_model_f13_acpi_events(b"sci-fixed-no-button", u64::from(ev)),
+                }
+            },
             &mut F13GpeExec,
         )
     };

@@ -377,6 +377,106 @@ fn f10b_out_of_model_legs() {
     );
 }
 
+/// `acpi_button_event` (button.c:511-515) + the deferred
+/// `acpi_button_notify` power-button path: HANDLED return,
+/// queueing, KEY_POWER press/release + sync batches, the
+/// pushed counter, and the suspended/WAKE gates.
+#[test]
+fn f10b_button_event_notify_power() {
+    let mut w = World::new();
+    let pdev = w.pdev(b"LNXPWRBN:00", b"LNXPWRBN");
+    let mut ctx = ButtonCtx {
+        core: &mut w.buttons,
+        input: &mut w.input,
+        fixed_events: &mut w.events,
+    };
+    let adev = ButtonAdev {
+        device_type: acpi_parse::devices::BUS_TYPE_POWER_BUTTON,
+        bus_id: b"PWRF",
+        hid: b"LNXPWRBN",
+    };
+    acpi_button_probe(&mut ctx, &mut w.model, &mut w.tab, pdev, &adev).expect("probe");
+    let _ = w.drain_renders();
+
+    // The fixed-event handler queues the notify (deferred
+    // OSL_NOTIFY_HANDLER execution) and reports HANDLED.
+    assert_eq!(acpi_button::acpi_button_event(&mut w.buttons, 0), 1);
+    assert_eq!(w.buttons.npending, 1);
+    assert_eq!(
+        w.buttons.pending[0].unwrap().event,
+        acpi_button::ACPI_BUTTON_NOTIFY_STATUS
+    );
+    assert_eq!(w.buttons.recs[0].pushed, 0, "deferred: not yet notified");
+
+    acpi_button::drain_notifies(&mut w.buttons, &mut w.input);
+    assert_eq!(w.buttons.npending, 0);
+    assert_eq!(w.buttons.wakeups, 1);
+    assert_eq!(w.buttons.recs[0].pushed, 1);
+    // The last flush is the release: EV_KEY KEY_POWER value 0.
+    assert_eq!(w.input.last_flush_n, 1);
+    assert_eq!(w.input.last_flush[0].ev, input::EV_KEY);
+    assert_eq!(w.input.last_flush[0].code, 116); // KEY_POWER
+    assert_eq!(w.input.last_flush[0].value, 0);
+    assert_eq!(
+        w.input.devs[0].key[116 / 64] & (1u64 << (116 % 64)),
+        0,
+        "released"
+    );
+
+    // Suspended: wakeup counted, no key report.
+    w.buttons.recs[0].suspended = true;
+    acpi_button::acpi_button_notify(
+        &mut w.buttons,
+        &mut w.input,
+        0,
+        acpi_button::ACPI_BUTTON_NOTIFY_STATUS,
+    );
+    assert_eq!(w.buttons.wakeups, 2);
+    assert_eq!(w.buttons.recs[0].pushed, 1, "no report while suspended");
+
+    // WAKE event: wakeup counted, no key report.
+    w.buttons.recs[0].suspended = false;
+    acpi_button::acpi_button_notify(
+        &mut w.buttons,
+        &mut w.input,
+        0,
+        acpi_button::ACPI_BUTTON_NOTIFY_WAKE,
+    );
+    assert_eq!(w.buttons.wakeups, 3);
+    assert_eq!(w.buttons.recs[0].pushed, 1, "no report on WAKE");
+
+    // Unsupported event: complete no-op.
+    acpi_button::acpi_button_notify(&mut w.buttons, &mut w.input, 0, 99);
+    assert_eq!(w.buttons.wakeups, 3);
+}
+
+/// A sleep button reports KEY_SLEEP (the keybit leg).
+#[test]
+fn f10b_button_notify_sleep_keycode() {
+    let mut w = World::new();
+    let pdev = w.pdev(b"LNXSLPBN:00", b"LNXSLPBN");
+    let mut ctx = ButtonCtx {
+        core: &mut w.buttons,
+        input: &mut w.input,
+        fixed_events: &mut w.events,
+    };
+    let adev = ButtonAdev {
+        device_type: acpi_parse::devices::BUS_TYPE_SLEEP_BUTTON,
+        bus_id: b"SLPF",
+        hid: b"LNXSLPBN",
+    };
+    acpi_button_probe(&mut ctx, &mut w.model, &mut w.tab, pdev, &adev).expect("probe");
+    let _ = w.drain_renders();
+    acpi_button::acpi_button_notify(
+        &mut w.buttons,
+        &mut w.input,
+        0,
+        acpi_button::ACPI_BUTTON_NOTIFY_STATUS,
+    );
+    assert_eq!(w.buttons.recs[0].pushed, 1);
+    assert_eq!(w.input.last_flush[0].code, 142); // KEY_SLEEP
+}
+
 /// The input core numbering + path machinery WITHOUT the button:
 /// a plain input device under the platform bus directly (parent
 /// class-less ⇒ glue dir under /devices/platform) — proves the
