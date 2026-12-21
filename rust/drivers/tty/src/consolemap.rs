@@ -11,6 +11,8 @@
 //! `con_get_trans_old`, and `console_map_init`'s
 //! `dflt` allocation.
 
+#[path = "defmap.rs"]
+pub mod defmap;
 #[path = "translations.rs"]
 pub mod translations;
 
@@ -194,4 +196,112 @@ pub fn inverse_translate(
 /// `set_translate()` (consolemap.c:287-290).
 pub fn set_translate(trans: &Translations, m: usize) -> &[u16; E_TABSZ] {
     &trans.maps[m]
+}
+
+/// `con_insert_unipair()` (consolemap.c:506-535): insert
+/// `unicode` at `fontpos`, allocating the dir/row (rows
+/// initialize to `0xff`) and accumulating `p->sum`.
+pub fn con_insert_unipair(dict: &mut UniPagedict, unicode: u16, fontpos: u16) -> i32 {
+    let (d, r, g) = (uni_dir(unicode as u32), uni_row(unicode as u32), uni_glyph(unicode as u32));
+    if !dict.dir_present[d] {
+        dict.dir_present[d] = true;
+    }
+    if !dict.row_present[d][r] {
+        dict.row_present[d][r] = true;
+        for gg in 0..UNI_ROW_GLYPHS {
+            dict.uni_pgdir[(d * UNI_DIR_ROWS + r) * UNI_ROW_GLYPHS + gg] = 0xffff;
+        }
+    }
+    dict.uni_pgdir[(d * UNI_DIR_ROWS + r) * UNI_ROW_GLYPHS + g] = fontpos;
+    dict.sum = dict.sum.wrapping_add(((fontpos as u64) << 20) + unicode as u64);
+    0
+}
+
+/// `con_release_unimap()` (consolemap.c:423-448): free
+/// the pagedict contents and inverse tables.
+pub fn con_release_unimap(dict: &mut UniPagedict) {
+    dict.uni_pgdir = [0; UNI_DIRS * UNI_DIR_ROWS * UNI_ROW_GLYPHS];
+    dict.dir_present = [false; UNI_DIRS];
+    dict.row_present = [[false; UNI_DIR_ROWS]; UNI_DIRS];
+    dict.inverse_translations = [[0; MAX_GLYPH]; LAST_MAP + 1];
+    dict.inverse_trans_unicode = [0; MAX_GLYPH];
+    dict.inverse_trans_unicode_present = false;
+}
+
+/// Outcome of `con_do_clear_unimap`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClearOutcome {
+    /// Sole owner: dict cleared in place.
+    Cleared,
+    /// Shared (refcount > 1): caller must `con_allocate_new`.
+    NeedNew,
+}
+
+/// `con_do_clear_unimap()` (consolemap.c:556-570) over a
+/// single dict (the `!old` case is the caller's).
+pub fn con_do_clear_unimap(dict: &mut UniPagedict) -> ClearOutcome {
+    if dict.refcount > 1 {
+        return ClearOutcome::NeedNew;
+    }
+    dict.sum = 0;
+    con_release_unimap(dict);
+    ClearOutcome::Cleared
+}
+
+/// `con_unify_unimap()` (consolemap.c:464-503): find a
+/// candidate dict with the same `sum` and a deep-equal
+/// `uni_pgdir`. Returns the candidate index when found
+/// (caller switches the vc to it and frees `dict1`).
+pub fn con_unify_unimap(dict1: &UniPagedict, candidates: &[&UniPagedict]) -> Option<usize> {
+    candidates.iter().position(|dict2| {
+        if dict2.sum != dict1.sum {
+            return false;
+        }
+        for d in 0..UNI_DIRS {
+            if dict1.dir_present[d] != dict2.dir_present[d] {
+                return false;
+            }
+            if !dict1.dir_present[d] {
+                continue;
+            }
+            for r in 0..UNI_DIR_ROWS {
+                if dict1.row_present[d][r] != dict2.row_present[d][r] {
+                    return false;
+                }
+                if !dict1.row_present[d][r] {
+                    continue;
+                }
+                if dict1.uni_pgdir[(d * UNI_DIR_ROWS + r) * UNI_ROW_GLYPHS
+                    ..(d * UNI_DIR_ROWS + r + 1) * UNI_ROW_GLYPHS]
+                    != dict2.uni_pgdir[(d * UNI_DIR_ROWS + r) * UNI_ROW_GLYPHS
+                        ..(d * UNI_DIR_ROWS + r + 1) * UNI_ROW_GLYPHS]
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    })
+}
+
+/// `con_set_default_unimap()` (consolemap.c:680-743) over
+/// a fresh dict: clear, load all `dfont_unitable` pairs
+/// (303 entries), then build every map's inverse table
+/// and the unicode inverse. The `dflt` sharing fast path
+/// is caller state (refcounted `dflt`).
+pub fn con_set_default_unimap(dict: &mut UniPagedict, trans: &Translations) -> i32 {
+    dict.refcount = 1;
+    let _ = con_do_clear_unimap(dict);
+    let mut dfont = 0usize;
+    for fontpos in 0..256usize {
+        for _ in 0..defmap::DFONT_UNICOUNT[fontpos] {
+            con_insert_unipair(dict, defmap::DFONT_UNITABLE[dfont], fontpos as u16);
+            dfont += 1;
+        }
+    }
+    for m in LAT1_MAP..=LAST_MAP {
+        set_inverse_transl(dict, m, trans);
+    }
+    set_inverse_trans_unicode(dict);
+    0
 }

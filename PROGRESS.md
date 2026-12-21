@@ -426,12 +426,17 @@ print at its upstream position).
   `docs/evidence/consolemap/`; image `a0958713…`):
   `drivers/tty/consolemap.rs` (four default tables,
   conv_uni_to_pc, inverse tables). Host cells 4/4.
+- CONSOLEMAP UNIMAP CORE LANDED (matrix
+  consolemap-unimap **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/consolemap-unimap/`; image `23d1a59f…`):
+  `con_insert_unipair`, clear/unify, default font load
+  (303 pairs, generated defmap). Host cells 6/6.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
-  `acpi_processor_add` attach, font loading
-  (`load_font`/`set_font`), devtmpfs VFS mount).
+  `acpi_processor_add` attach, `load_font`/`set_font`
+  glyph legs, devtmpfs VFS mount).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

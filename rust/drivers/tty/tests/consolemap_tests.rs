@@ -51,6 +51,48 @@ fn inverse_transl_user_map() {
 }
 
 #[test]
+fn insert_unipair_and_clear() {
+    let mut dict = UniPagedict::default();
+    assert_eq!(con_insert_unipair(&mut dict, 0xe9, 0x42), 0);
+    assert_eq!(conv_uni_to_pc(Some(&dict), 0xe9), 0x42);
+    // Row initializes to 0xff for untouched glyphs.
+    assert_eq!(dict.uni_pgdir[uni_index(0xe8)], 0xffff);
+    assert_eq!(dict.sum, ((0x42u64) << 20) + 0xe9);
+    // Shared dict: clear refuses (NeedNew).
+    dict.refcount = 2;
+    assert_eq!(con_do_clear_unimap(&mut dict), ClearOutcome::NeedNew);
+    assert_eq!(conv_uni_to_pc(Some(&dict), 0xe9), 0x42);
+    // Sole owner: cleared in place.
+    dict.refcount = 1;
+    assert_eq!(con_do_clear_unimap(&mut dict), ClearOutcome::Cleared);
+    assert_eq!(dict.sum, 0);
+    assert_eq!(conv_uni_to_pc(Some(&dict), 0xe9), -4);
+}
+
+fn uni_index(uni: u16) -> usize {
+    (((uni >> 11) & 0x1f) as usize * 32 + ((uni >> 6) & 0x1f) as usize) * 64
+        + (uni & 0x3f) as usize
+}
+
+#[test]
+fn default_unimap_loads_all_pairs() {
+    let mut dict = UniPagedict::default();
+    let t = Translations::default();
+    assert_eq!(con_set_default_unimap(&mut dict, &t), 0);
+    // All 303 pairs inserted; spot checks from the table.
+    assert_eq!(conv_uni_to_pc(Some(&dict), 0x263a), 1);
+    assert_eq!(conv_uni_to_pc(Some(&dict), 0x0041), 0x41);
+    assert!(dict.sum > 0);
+    // Unify finds an identical twin.
+    let mut twin = UniPagedict::default();
+    assert_eq!(con_set_default_unimap(&mut twin, &t), 0);
+    assert_eq!(con_unify_unimap(&dict, &[&twin]), Some(0));
+    // A cleared dict does not unify.
+    let empty = UniPagedict::default();
+    assert_eq!(con_unify_unimap(&dict, &[&empty]), None);
+}
+
+#[test]
 fn inverse_trans_unicode_from_pagedict() {
     let mut dict = UniPagedict::default();
     dict.set_entry(0xe9, 0x42);
