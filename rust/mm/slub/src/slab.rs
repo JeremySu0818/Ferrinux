@@ -242,6 +242,13 @@ pub enum SlabError {
     DeferredQueueOverflow,
     /// A CPU index outside `NR_POSSIBLE_CPUS`.
     CpuOutOfRange(usize),
+    /// `krealloc` on an address that is neither a slab object
+    /// nor a recorded large allocation.
+    KreallocUnknownObject(u64),
+    /// `krealloc` growth of a large allocation: the byte copy
+    /// out of the buddy memmap is not representable in the
+    /// model (the allocation is preserved, not corrupted).
+    KreallocLargeGrow(u64),
     /// The `kmem_cache_zalloc(kmem_cache, ...)` descriptor allocation
     /// NULL (the baseline's callers: `create_kmalloc_cache`'s OOM panic
     /// — slab_common.c:746-748; `bootstrap`'s NO check — the memcpy-to-
