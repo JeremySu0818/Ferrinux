@@ -820,6 +820,12 @@ print at its upstream position).
   `fs-core::dentry_open` (`do_dentry_open`,
   `handle_truncate`, `do_truncate` setsize).
   Host cells 5/5.
+- PATH OPENAT LANDED (matrix fs-path-openat
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-path-openat/`; image `fd42e3ab…`):
+  `fs-core::path_openat` (`path_openat`, `do_file_open`
+  retry ladder, `do_o_path`, `do_tmpfile`); pinned
+  `LOOKUP_*` table correction. Host cells 5/5.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

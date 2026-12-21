@@ -22,6 +22,7 @@ pub mod inode;
 pub mod lookup;
 pub mod mount;
 pub mod open;
+pub mod path_openat;
 pub mod permission;
 pub mod superblock;
 
@@ -159,34 +160,27 @@ pub const MS_SHARED: u32 = 1 << 28;
 pub const MS_RELATIME: u32 = 1 << 29;
 pub const MS_STRICTATIME: u32 = 1 << 30;
 
-/// `LOOKUP_*` flags (include/linux/namei.h).
+/// `LOOKUP_*` flags (include/linux/namei.h, pinned).
 pub const LOOKUP_FOLLOW: u32 = 1 << 0;
 pub const LOOKUP_DIRECTORY: u32 = 1 << 1;
 pub const LOOKUP_AUTOMOUNT: u32 = 1 << 2;
-pub const LOOKUP_PARENT: u32 = 1 << 3;
-pub const LOOKUP_LINK: u32 = 1 << 4;
-pub const LOOKUP_EMPTY: u32 = 1 << 5;
-pub const LOOKUP_NO_WALK: u32 = 1 << 6;
-pub const LOOKUP_JUST_CREATE: u32 = 1 << 7;
-pub const LOOKUP_RENAME: u32 = 1 << 8;
-pub const LOOKUP_NOIMPLYLOOKUP: u32 = 1 << 9;
-pub const LOOKUP_EXCL: u32 = 1 << 10;
-pub const LOOKUP_NOEXCL: u32 = 1 << 11;
-pub const LOOKUP_MONOLITHIC: u32 = 1 << 12;
-pub const LOOKUP_NO_SYMLINK: u32 = 1 << 13;
-pub const LOOKUP_RCU: u32 = 1 << 14;
-pub const LOOKUP_OPEN: u32 = 1 << 15;
-pub const LOOKUP_CREATE: u32 = 1 << 16;
-pub const LOOKUP_ACCESS: u32 = 1 << 17;
-pub const LOOKUP_DELETE: u32 = 1 << 18;
+pub const LOOKUP_EMPTY: u32 = 1 << 3;
+pub const LOOKUP_LINKAT_EMPTY: u32 = 1 << 4;
+pub const LOOKUP_DOWN: u32 = 1 << 5;
+pub const LOOKUP_MOUNTPOINT: u32 = 1 << 6;
+pub const LOOKUP_REVAL: u32 = 1 << 7;
+pub const LOOKUP_RCU: u32 = 1 << 8;
+pub const LOOKUP_CACHED: u32 = 1 << 9;
+pub const LOOKUP_PARENT: u32 = 1 << 10;
+pub const LOOKUP_OPEN: u32 = 1 << 16;
+pub const LOOKUP_CREATE: u32 = 1 << 17;
+pub const LOOKUP_EXCL: u32 = 1 << 18;
 pub const LOOKUP_RENAME_TARGET: u32 = 1 << 19;
-pub const LOOKUP_RENAME_NODIR: u32 = 1 << 20;
-pub const LOOKUP_RENAME_DIRECTORY: u32 = 1 << 21;
-pub const LOOKUP_RCU_LOOKUP: u32 = 1 << 22;
-pub const LOOKUP_INIT_FD: u32 = 1 << 23;
-pub const LOOKUP_CACHED: u32 = 1 << 24;
-pub const LOOKUP_CONTINUE: u32 = 1 << 25;
-pub const LOOKUP_RCU_WALK: u32 = 1 << 26;
+pub const LOOKUP_NO_SYMLINKS: u32 = 1 << 24;
+pub const LOOKUP_NO_MAGICLINKS: u32 = 1 << 25;
+pub const LOOKUP_NO_XDEV: u32 = 1 << 26;
+pub const LOOKUP_BENEATH: u32 = 1 << 27;
+pub const LOOKUP_IN_ROOT: u32 = 1 << 28;
 
 /// `EINVAL` / `ENOENT` / `ENOMEM` / `EEXIST` / `ENOTDIR`.
 pub const EINVAL: i32 = 22;
@@ -205,3 +199,7 @@ pub const EACCES: i32 = 13;
 pub const ELOOP: i32 = 40;
 pub const EROFS: i32 = 30;
 pub const EAGAIN: i32 = 11;
+pub const ECHILD: i32 = 10;
+pub const ESTALE: i32 = 116;
+/// `EOPENSTALE` (include/linux/errno.h).
+pub const EOPENSTALE: i32 = 518;
