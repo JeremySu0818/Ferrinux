@@ -58,16 +58,19 @@ pub fn devtmpfs_create_node(
     let Some((name, mode, uid, gid)) = devnode else {
         return Err(-12); // -ENOMEM
     };
+    if name.len() > req_name_capacity() {
+        return Err(-36); // -ENAMETOOLONG (model capacity)
+    }
     let mut req = DevtmpfsReq {
         mode: if mode == 0 { DEVTMPFS_DEFAULT_MODE } else { mode },
         uid,
         gid,
-        name_len: name.len().min(64),
+        name_len: name.len(),
         is_block: is_blockdev,
         create: true,
         ..Default::default()
     };
-    req.name[..req.name_len].copy_from_slice(&name[..req.name_len]);
+    req.name[..req.name_len].copy_from_slice(name);
     Ok(Some(req))
 }
 
@@ -80,12 +83,22 @@ pub fn devtmpfs_delete_node(thread_running: bool, devnode: Option<&[u8]>) -> Res
     let Some(name) = devnode else {
         return Err(-12);
     };
+    if name.len() > req_name_capacity() {
+        return Err(-36); // -ENAMETOOLONG (model capacity)
+    }
     let mut req = DevtmpfsReq {
-        name_len: name.len().min(64),
+        name_len: name.len(),
         ..Default::default()
     };
-    req.name[..req.name_len].copy_from_slice(&name[..req.name_len]);
+    req.name[..req.name_len].copy_from_slice(name);
     Ok(Some(req))
+}
+
+/// The fixed devnode-name capacity of the model
+/// `DevtmpfsReq` (upstream allocates the string
+/// dynamically).
+pub const fn req_name_capacity() -> usize {
+    64
 }
 
 /// The full inode mode for a create request:
@@ -102,9 +115,13 @@ pub fn devtmpfs_request_mode(req: &DevtmpfsReq) -> u32 {
 /// `create_path()` (devtmpfs.c:245): the parent
 /// directories of `nodepath`, each truncated at the
 /// next `/` (the final component is not a directory).
-/// Returns the parent paths in creation order.
-pub fn create_path_parents(nodepath: &[u8]) -> [([u8; 128], usize); 8] {
+/// Returns the parent paths in creation order plus
+/// an overflow flag (set when a parent was dropped
+/// for exceeding the fixed 8-entry / 128-byte model
+/// capacity — upstream allocates dynamically).
+pub fn create_path_parents(nodepath: &[u8]) -> ([([u8; 128], usize); 8], bool) {
     let mut out = [([0u8; 128], 0usize); 8];
+    let mut overflow = false;
     let mut count = 0usize;
     let mut start = 0usize;
     for (i, &b) in nodepath.iter().enumerate() {
@@ -112,16 +129,17 @@ pub fn create_path_parents(nodepath: &[u8]) -> [([u8; 128], usize); 8] {
             // A parent directory ends here (skip leading
             // slash runs and the trailing separator).
             let parent = &nodepath[..i];
-            if count < out.len() {
-                let n = parent.len().min(128);
-                out[count].0[..n].copy_from_slice(&parent[..n]);
-                out[count].1 = n;
+            if count >= out.len() || parent.len() > 128 {
+                overflow = true;
+            } else {
+                out[count].0[..parent.len()].copy_from_slice(parent);
+                out[count].1 = parent.len();
                 count += 1;
             }
             start = i + 1;
         }
     }
-    out
+    (out, overflow)
 }
 
 /// The pending request queue (the devtmpfs workqueue).

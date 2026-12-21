@@ -922,6 +922,11 @@ print at its upstream position).
   evidence `docs/evidence/fs-perm-oracle/`; image
   `d8642650…`): C oracle from pinned fs/namei.c,
   3276 differential cases for `generic_permission`.
+- FIDELITY AUDIT ROUND 2 LANDED (matrix fs-audit2
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-audit2/`; image `9ca6e9e6…`):
+  silent capacity truncations made explicit
+  (-ENAMETOOLONG, parent overflow flag).
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

@@ -33,15 +33,35 @@ fn delete_node() {
 
 #[test]
 fn parent_directory_walk() {
-    let parents = create_path_parents(b"/dev/block/sda");
+    let (parents, overflow) = create_path_parents(b"/dev/block/sda");
+    assert!(!overflow);
     assert_eq!(&parents[0].0[..parents[0].1], b"/dev");
     assert_eq!(&parents[1].0[..parents[1].1], b"/dev/block");
     assert_eq!(parents[2].1, 0);
-    let parents = create_path_parents(b"sda");
+    let (parents, overflow) = create_path_parents(b"sda");
+    assert!(!overflow);
     assert_eq!(parents[0].1, 0);
-    let parents = create_path_parents(b"a/b/c");
+    let (parents, overflow) = create_path_parents(b"a/b/c");
+    assert!(!overflow);
     assert_eq!(&parents[0].0[..parents[0].1], b"a");
     assert_eq!(&parents[1].0[..parents[1].1], b"a/b");
+    // More than 8 parents: overflow is reported, not dropped silently.
+    let (_parents, overflow) = create_path_parents(b"a/b/c/d/e/f/g/h/i/j");
+    assert!(overflow);
+}
+
+#[test]
+fn devnode_name_overflow_is_enametoolong() {
+    let long = vec![b'a'; 65];
+    assert_eq!(
+        devtmpfs_create_node(true, Some((&long, 0o600, 0, 0)), false),
+        Err(-36)
+    );
+    assert_eq!(devtmpfs_delete_node(true, Some(&long)), Err(-36));
+    let ok = vec![b'a'; 64];
+    assert!(devtmpfs_create_node(true, Some((&ok, 0o600, 0, 0)), false)
+        .unwrap()
+        .is_some());
 }
 
 #[test]
