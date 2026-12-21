@@ -21,6 +21,7 @@ pub const O_PATH: u32 = 1 << 21;
 /// `__O_TMPFILE` (uapi/asm-generic/fcntl.h).
 pub const __O_TMPFILE: u32 = 1 << 22;
 pub const O_APPEND: u32 = 1 << 10;
+pub const O_NONBLOCK: u32 = 1 << 11;
 pub const O_NOATIME: u32 = 1 << 18;
 pub const __O_REGULAR: u32 = 1 << 30;
 

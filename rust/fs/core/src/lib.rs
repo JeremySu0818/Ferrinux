@@ -21,6 +21,8 @@ pub mod dentry_open;
 pub mod filename_create;
 pub mod fchmodat;
 pub mod fallocate;
+pub mod fcntl;
+pub mod fdtable;
 pub mod fsync;
 pub mod inode;
 pub mod ioctl;
@@ -262,5 +264,9 @@ pub const ENOTTY: i32 = 25;
 pub const ENOIOCTLCMD: i32 = 524;
 /// `EFBIG` (include/uapi/asm-generic/errno.h).
 pub const EFBIG: i32 = 27;
+/// `EMFILE` (include/uapi/asm-generic/errno.h).
+pub const EMFILE: i32 = 24;
+/// `MAX_FDS` (model fd-table capacity).
+pub const MAX_FDS: usize = 64;
 /// `ETXTBSY` (include/uapi/asm-generic/errno.h).
 pub const ETXTBSY: i32 = 26;

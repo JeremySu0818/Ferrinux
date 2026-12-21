@@ -999,6 +999,11 @@ print at its upstream position).
   `dentry_needs_remove_privs`); truncate/chown
   priv-drop is now conditional, not unconditional.
   Host cells attr_privs 3/3.
+- FCNTL LANDED (matrix fs-fcntl **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-fcntl/`;
+  image `4d818195…`): `fs-core::fdtable` +
+  `fs-core::fcntl` (`do_fcntl`, `setfl`, `f_dupfd`).
+  Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

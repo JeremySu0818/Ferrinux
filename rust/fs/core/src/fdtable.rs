@@ -1,0 +1,91 @@
+//! `struct files_struct` fd table model
+//! (fs/file_table.c): fd entries point at
+//! `struct file` handles and carry the
+//! per-fd `FD_CLOEXEC` flag. `RLIMIT_NOFILE`
+//! is the table's `nofile` bound.
+
+use super::{EINVAL, EMFILE, MAX_FDS};
+
+/// `struct fd` value model: the file handle and
+/// the close-on-exec flag.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FdEntry {
+    pub file: usize,
+    pub cloexec: bool,
+    pub allocated: bool,
+}
+
+/// The process fd table.
+#[derive(Clone, Debug)]
+pub struct FdTable {
+    pub fds: [Option<FdEntry>; MAX_FDS],
+    /// `RLIMIT_NOFILE` bound for `alloc_fd`.
+    pub nofile: u32,
+}
+
+impl Default for FdTable {
+    fn default() -> Self {
+        FdTable {
+            fds: core::array::from_fn(|_| None),
+            nofile: MAX_FDS as u32,
+        }
+    }
+}
+
+impl FdTable {
+    pub fn get(&self, fd: usize) -> Option<&FdEntry> {
+        self.fds.get(fd).and_then(|s| s.as_ref())
+    }
+
+    pub fn get_mut(&mut self, fd: usize) -> Option<&mut FdEntry> {
+        self.fds.get_mut(fd).and_then(|s| s.as_mut())
+    }
+
+    /// `alloc_fd()` (fs/file_table.c): the lowest
+    /// free fd at or above `from`; `from >= nofile`
+    /// is `-EINVAL`, a full table is `-EMFILE`.
+    pub fn alloc_fd(&mut self, from: u32) -> Result<usize, i32> {
+        if from >= self.nofile {
+            return Err(-EINVAL);
+        }
+        for i in from as usize..self.fds.len().min(self.nofile as usize) {
+            if self.fds[i].is_none() {
+                return Ok(i);
+            }
+        }
+        Err(-EMFILE)
+    }
+
+    /// Install `file` at `fd` (the `fd_install`
+    /// half of `f_dupfd`).
+    pub fn install(&mut self, fd: usize, file: usize, cloexec: bool) -> Result<usize, i32> {
+        if fd >= self.fds.len() {
+            return Err(-EINVAL);
+        }
+        if self.fds[fd].is_some() {
+            return Err(-EMFILE);
+        }
+        self.fds[fd] = Some(FdEntry {
+            file,
+            cloexec,
+            allocated: true,
+        });
+        Ok(fd)
+    }
+
+    /// `get_close_on_exec()` (fs/file_table.c).
+    pub fn close_on_exec(&self, fd: usize) -> bool {
+        self.get(fd).is_some_and(|e| e.cloexec)
+    }
+
+    /// `set_close_on_exec()` (fs/file_table.c).
+    pub fn set_close_on_exec(&mut self, fd: usize, cloexec: bool) -> bool {
+        match self.get_mut(fd) {
+            Some(e) => {
+                e.cloexec = cloexec;
+                true
+            }
+            None => false,
+        }
+    }
+}
