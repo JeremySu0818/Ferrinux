@@ -194,6 +194,52 @@ fn tstate_has_changed() {
     );
 }
 
+fn cpu(domain: u64, nproc: u64, coord: u64) -> CpuTsd {
+    CpuTsd {
+        present: true,
+        tsd_valid_flag: true,
+        domain,
+        num_processors: nproc,
+        coord_type: coord,
+    }
+}
+
+#[test]
+fn tsd_coord_domains() {
+    // Two domains of two + a singleton.
+    let cpus = [
+        cpu(1, 2, 0xfc),
+        cpu(1, 2, 0xfc),
+        cpu(2, 2, 0xfd),
+        cpu(2, 2, 0xfd),
+        cpu(3, 1, 0xfc),
+    ];
+    let shared = acpi_processor_update_tsd_coord(&cpus).unwrap();
+    assert_eq!(shared[0], 0b00011);
+    assert_eq!(shared[1], 0b00011);
+    assert_eq!(shared[2], 0b01100);
+    assert_eq!(shared[3], 0b01100);
+    assert_eq!(shared[4], 0b10000);
+    // Invalid tsd flag: self-only masks.
+    let mut bad = cpus;
+    bad[1].tsd_valid_flag = false;
+    assert_eq!(acpi_processor_update_tsd_coord(&bad), Err(-22));
+    // Mismatched num_processors in a domain: error.
+    let mut bad = cpus;
+    bad[1].num_processors = 3;
+    assert_eq!(acpi_processor_update_tsd_coord(&bad), Err(-22));
+    // Mismatched coord_type: error.
+    let mut bad = cpus;
+    bad[1].coord_type = 0xfd;
+    assert_eq!(acpi_processor_update_tsd_coord(&bad), Err(-22));
+    // Absent CPU is skipped.
+    let mut sparse = cpus;
+    sparse[1].present = false;
+    let shared = acpi_processor_update_tsd_coord(&sparse).unwrap();
+    assert_eq!(shared[1], 0);
+    assert_eq!(shared[0], 0b00001);
+}
+
 #[test]
 fn tpc_platform_limit() {
     assert_eq!(acpi_processor_get_platform_limit(Some(42), false), Ok(42));

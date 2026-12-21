@@ -134,6 +134,78 @@ pub fn acpi_processor_tstate_has_changed(
     set_throttling(target_state)
 }
 
+/// One CPU's TSD record for coordination setup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CpuTsd {
+    pub present: bool,
+    pub tsd_valid_flag: bool,
+    pub domain: u64,
+    pub num_processors: u64,
+    pub coord_type: u64,
+}
+
+/// `acpi_processor_update_tsd_coord()`
+/// (processor_throttling.c:52-200): every present CPU
+/// must have a valid TSD package; then group CPUs by
+/// domain — a domain's `num_processors` and
+/// `coord_type` must agree across members, and the
+/// shared cpu mask is filled for each member. Returns
+/// the per-CPU shared masks (bit `j` set when CPU `j`
+/// shares CPU `i`'s domain) and the result.
+fn tsd_coord_fail(shared: &mut [u32; 32], cpus: &[CpuTsd]) -> Result<[u32; 32], i32> {
+    // Assume no coordination on any error.
+    for (i, cpu) in cpus.iter().enumerate().take(32) {
+        if cpu.present {
+            shared[i] = 1 << i;
+        }
+    }
+    Err(-22)
+}
+
+pub fn acpi_processor_update_tsd_coord(
+    cpus: &[CpuTsd],
+) -> Result<[u32; 32], i32> {
+    let mut shared = [0u32; 32];
+    for cpu in cpus.iter().take(32) {
+        if cpu.present && !cpu.tsd_valid_flag {
+            return tsd_coord_fail(&mut shared, cpus);
+        }
+    }
+    let mut covered = [false; 32];
+    for (i, cpu) in cpus.iter().enumerate().take(32) {
+        if !cpu.present || covered[i] {
+            continue;
+        }
+        covered[i] = true;
+        shared[i] |= 1 << i;
+        if cpu.num_processors <= 1 {
+            continue;
+        }
+        // First pass: collect same-domain members.
+        let mut members = [0u32; 32];
+        for (j, match_cpu) in cpus.iter().enumerate().take(32) {
+            if i == j || !match_cpu.present || match_cpu.domain != cpu.domain {
+                continue;
+            }
+            if match_cpu.num_processors != cpu.num_processors
+                || cpu.coord_type != match_cpu.coord_type
+            {
+                return tsd_coord_fail(&mut shared, cpus);
+            }
+            covered[j] = true;
+            members[j] = 1;
+            shared[i] |= 1 << j;
+        }
+        // Second pass: copy i's mask into every member.
+        for (j, member) in members.iter().enumerate() {
+            if *member != 0 {
+                shared[j] = shared[i];
+            }
+        }
+    }
+    Ok(shared)
+}
+
 /// `acpi_processor_get_throttling_control()`
 /// (processor_throttling.c:400-476): exactly two buffer
 /// entries of at least `sizeof(struct acpi_ptc_register)`,

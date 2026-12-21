@@ -750,12 +750,16 @@ print at its upstream position).
   fail=0** (of 20); evidence `docs/evidence/driver-exit/`;
   image `d027af13…`): `acpi_processor_driver_exit` in
   `acpi-parse::power_exit`. Host cells 15/15.
+- TSD COORDINATION LANDED (matrix tsd-coord **pass=20
+  fail=0** (of 20); evidence `docs/evidence/tsd-coord/`;
+  image `a02a58bb…`): `acpi_processor_update_tsd_coord`
+  in `acpi-parse::throttling`. Host cells 11/11.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_processor_throttling_init`).
+  `acpi_processor_throttling_init` wrapper).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
