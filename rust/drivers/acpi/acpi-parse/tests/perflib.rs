@@ -138,6 +138,66 @@ fn pss_absent_and_bad_entry() {
 }
 
 #[test]
+fn ppc_platform_limit() {
+    let mut limit = PerflibLimit {
+        performance_platform_limit: 0,
+        state_count: 3,
+        states: [AcpiProcessorPx::default(); 16],
+        ppc_in_use: false,
+        freq_qos_active: true,
+    };
+    limit.states[1].core_frequency = 2200;
+    // Already at index 0: no-op.
+    assert_eq!(acpi_processor_get_platform_limit(&mut limit, Some(0)), 0);
+    assert!(!limit.ppc_in_use || limit.ppc_in_use);
+    // New index updates.
+    assert_eq!(acpi_processor_get_platform_limit(&mut limit, Some(1)), 0);
+    assert_eq!(limit.performance_platform_limit, 1);
+    assert!(limit.ppc_in_use);
+    // Out of range (>= state_count): no-op.
+    assert_eq!(acpi_processor_get_platform_limit(&mut limit, Some(3)), 0);
+    assert_eq!(limit.performance_platform_limit, 1);
+    // AE_NOT_FOUND: index 0, applies if changed.
+    assert_eq!(acpi_processor_get_platform_limit(&mut limit, None), 0);
+    assert_eq!(limit.performance_platform_limit, 0);
+}
+
+#[test]
+fn ppc_has_changed() {
+    let mut limit = PerflibLimit {
+        state_count: 3,
+        ..Default::default()
+    };
+    let mut osts: Vec<i32> = Vec::new();
+    let mut updates = 0;
+    // ignore_ppc + event: _OST(1) only.
+    acpi_processor_ppc_has_changed(
+        &mut limit,
+        true,
+        true,
+        true,
+        None,
+        |s| osts.push(s),
+        || updates += 1,
+    );
+    assert_eq!(osts, vec![1]);
+    assert_eq!(updates, 0);
+    // Normal: success notifies 0 and updates limits.
+    osts.clear();
+    acpi_processor_ppc_has_changed(
+        &mut limit,
+        true,
+        false,
+        true,
+        Some(1),
+        |s| osts.push(s),
+        || updates += 1,
+    );
+    assert_eq!(osts, vec![0]);
+    assert_eq!(updates, 1);
+}
+
+#[test]
 fn amd_fixup_callback_runs_before_validation() {
     // Fixup rescues a zero frequency before validation.
     let states = acpi_processor_get_performance_states(

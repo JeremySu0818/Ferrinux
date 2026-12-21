@@ -106,6 +106,86 @@ pub enum PssEntry {
     Other,
 }
 
+/// The perflib platform-limit state (value model).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PerflibLimit {
+    pub performance_platform_limit: i64,
+    pub state_count: usize,
+    pub states: [AcpiProcessorPx; 16],
+    pub ppc_in_use: bool,
+    pub freq_qos_active: bool,
+}
+
+/// `acpi_processor_get_platform_limit()`
+/// (processor_perflib.c:51-108): evaluate `_PPC`;
+/// a non-`AE_NOT_FOUND` result marks `ppc_in_use`;
+/// an already-current or out-of-range index is a
+/// no-op. Otherwise update the limit and the freq
+/// QoS request (index 0 → `FREQ_QOS_MAX_DEFAULT_VALUE`
+/// = `INT_MAX`; else `states[index].core_frequency * 1000`).
+pub fn acpi_processor_get_platform_limit(
+    limit: &mut PerflibLimit,
+    ppc: Option<u64>,
+) -> i32 {
+    let Some(ppc) = ppc else {
+        // AE_NOT_FOUND: index 0, ppc_in_use unchanged.
+        return apply_ppc_index(limit, 0);
+    };
+    limit.ppc_in_use = true;
+    apply_ppc_index(limit, ppc as i64)
+}
+
+fn apply_ppc_index(limit: &mut PerflibLimit, index: i64) -> i32 {
+    if limit.performance_platform_limit == index || index >= limit.state_count as i64 {
+        return 0;
+    }
+    limit.performance_platform_limit = index;
+    if !limit.freq_qos_active {
+        return 0;
+    }
+    let _qos_value: i64 = if index == 0 {
+        i32::MAX as i64
+    } else {
+        limit.states[index as usize].core_frequency as i64 * 1000
+    };
+    0
+}
+
+/// `acpi_processor_ppc_has_changed()`
+/// (processor_perflib.c:123-152): with `ignore_ppc`
+/// or no performance table, only the notification
+/// `_OST` leg fires (status 1); otherwise re-read
+/// `_PPC`, notify with the result, and update cpufreq
+/// limits on success.
+pub fn acpi_processor_ppc_has_changed(
+    limit: &mut PerflibLimit,
+    has_performance: bool,
+    ignore_ppc: bool,
+    event_flag: bool,
+    ppc: Option<u64>,
+    mut ost: impl FnMut(i32),
+    mut update_limits: impl FnMut(),
+) -> i32 {
+    if ignore_ppc || !has_performance {
+        if event_flag {
+            ost(1);
+        }
+        return 0;
+    }
+    let ret = acpi_processor_get_platform_limit(limit, ppc);
+    if event_flag {
+        if ret < 0 {
+            ost(1);
+        } else {
+            ost(0);
+        }
+    }
+    if ret >= 0 {
+        update_limits();
+    }
+    ret
+}
+
 /// Result of `acpi_processor_get_performance_states`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PssStates {

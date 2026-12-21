@@ -674,12 +674,17 @@ print at its upstream position).
   `docs/evidence/tstate-change/`; image `8d20ed43…`):
   `acpi_processor_tstate_has_changed` in
   `acpi-parse::throttling`. Host cells 10/10.
+- `_PPC` PLATFORM LIMIT LANDED (matrix ppc **pass=20
+  fail=0** (of 20); evidence `docs/evidence/ppc/`;
+  image `8ae09ef5…`): `acpi_processor_get_platform_limit`
+  + `acpi_processor_ppc_has_changed` in
+  `acpi-parse::perflib`. Host cells 10/10.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_processor_ppc_has_changed` / PCC).
+  `acpi_processor_get_performance_info`).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
