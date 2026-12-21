@@ -895,6 +895,11 @@ print at its upstream position).
   `fs-core::rename` (`may_delete_dentry`,
   `check_sticky`, `vfs_rename` decision legs).
   Host cells 3/3.
+- LINK LANDED (matrix fs-link **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-link/`;
+  image `ecf38eb5…`): `fs-core::link`
+  (`filename_linkat`, `vfs_link`, `may_linkat`).
+  Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
