@@ -84,6 +84,29 @@ fn do_munmap_split_trim_remove() {
 }
 
 #[test]
+fn do_mprotect_split_and_may() {
+    let mut mm = MmStruct::default();
+    let a = do_mmap(&mut mm, 0, 0, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    // Unaligned start: -EINVAL. Both grow bits: -EINVAL.
+    assert_eq!(do_mprotect(&mut mm, a + 1, PAGE_SIZE, PROT_READ, false), Err(-22));
+    assert_eq!(do_mprotect(&mut mm, a, PAGE_SIZE, PROT_GROWSDOWN | PROT_GROWSUP, false), Err(-22));
+    // Invalid prot bit: -EINVAL.
+    assert_eq!(do_mprotect(&mut mm, a, PAGE_SIZE, 0x40, false), Err(-22));
+    // Zero length: success.
+    assert_eq!(do_mprotect(&mut mm, a, 0, PROT_READ, false), Ok(()));
+    // No VMA covering the start: -ENOMEM.
+    assert_eq!(do_mprotect(&mut mm, 0x5000_0000, PAGE_SIZE, PROT_READ, false), Err(-12));
+    // Middle page becomes read-only: the VMA splits in two.
+    assert_eq!(do_mprotect(&mut mm, a + PAGE_SIZE, PAGE_SIZE, PROT_READ, false), Ok(()));
+    assert_eq!(mm.map_count, 3);
+    assert_eq!(mm.find_vma(a + PAGE_SIZE).unwrap().vm_flags & VM_ACCESS_FLAGS, VM_READ);
+    assert_eq!(mm.find_vma(a).unwrap().vm_flags & VM_ACCESS_FLAGS, VM_READ | VM_WRITE);
+    // Whole-range change.
+    assert_eq!(do_mprotect(&mut mm, a, 0x4000, PROT_EXEC, false), Ok(()));
+    assert_eq!(mm.find_vma(a).unwrap().vm_flags & VM_ACCESS_FLAGS, VM_EXEC);
+}
+
+#[test]
 fn flag_translation() {
     let flags = vm_flags_from(PROT_READ | PROT_EXEC, MAP_SHARED | MAP_NORESERVE | MAP_HUGETLB);
     assert_ne!(flags & VM_READ, 0);

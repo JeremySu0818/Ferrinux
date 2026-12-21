@@ -28,6 +28,8 @@ pub const PROT_READ: u32 = 0x1;
 pub const PROT_WRITE: u32 = 0x2;
 pub const PROT_EXEC: u32 = 0x4;
 pub const PROT_SEM: u32 = 0x8;
+pub const PROT_GROWSDOWN: u32 = 0x0100_0000;
+pub const PROT_GROWSUP: u32 = 0x0200_0000;
 /// `MAP_*` (uapi/linux/mman.h, asm-generic).
 pub const MAP_SHARED: u32 = 0x01;
 pub const MAP_PRIVATE: u32 = 0x02;
@@ -261,6 +263,101 @@ pub fn do_munmap(mm: &mut MmStruct, start: u64, len: u64) -> Result<(), i32> {
     }
     mm.vmas = out;
     mm.map_count = n;
+    Ok(())
+}
+
+/// `split_vma()` (mm/vma.c): split the VMA at
+/// `addr`, inserting a clone for the right part
+/// with `vm_pgoff` advanced. Returns the index of
+/// the new right part.
+fn split_vma(mm: &mut MmStruct, idx: usize, addr: u64) -> Result<usize, i32> {
+    let Some(v) = mm.vmas[idx] else {
+        return Err(-22);
+    };
+    if addr <= v.vm_start || addr >= v.vm_end || mm.map_count >= MAX_VMAS {
+        return Err(-22);
+    }
+    for i in (idx + 1..mm.map_count).rev() {
+        mm.vmas[i + 1] = mm.vmas[i].take();
+    }
+    let mut right = v;
+    right.vm_start = addr;
+    right.vm_pgoff += (addr - v.vm_start) >> PAGE_SHIFT;
+    mm.vmas[idx].as_mut().unwrap().vm_end = addr;
+    mm.vmas[idx + 1] = Some(right);
+    mm.map_count += 1;
+    Ok(idx + 1)
+}
+
+/// `do_mprotect_pkey()` (mm/mprotect.c:871) with
+/// `pkey == -1`: grow-bit and alignment validation,
+/// `arch_validate_prot`, first-VMA coverage, then
+/// per-VMA access-bit changes (split at the range
+/// boundaries; a `prot` bit without its `MAY*`
+/// bit is `-EACCES`).
+#[allow(clippy::too_many_arguments)] // the pinned do_mprotect_pkey context
+pub fn do_mprotect(mm: &mut MmStruct, start: u64, len: u64, prot: u32, read_implies_exec: bool) -> Result<(), i32> {
+    let grows = prot & (PROT_GROWSDOWN | PROT_GROWSUP);
+    if grows == (PROT_GROWSDOWN | PROT_GROWSUP) {
+        return Err(-22); // -EINVAL
+    }
+    if start & (PAGE_SIZE - 1) != 0 {
+        return Err(-22);
+    }
+    if len == 0 {
+        return Ok(());
+    }
+    let len = page_align(len);
+    let end = start.checked_add(len).ok_or(-12)?;
+    if end <= start {
+        return Err(-12);
+    }
+    let prot = prot & !(PROT_GROWSDOWN | PROT_GROWSUP);
+    if prot & !(PROT_READ | PROT_WRITE | PROT_EXEC | PROT_SEM) != 0 {
+        return Err(-22);
+    }
+    let Some(first) = mm.find_vma(start) else {
+        return Err(-12);
+    };
+    if first.vm_start > start {
+        return Err(-12);
+    }
+    let mut prot = prot;
+    if read_implies_exec && prot & PROT_READ != 0 {
+        prot |= PROT_EXEC;
+    }
+    let new_bits = if prot & PROT_READ != 0 { VM_READ } else { 0 }
+        | if prot & PROT_WRITE != 0 { VM_WRITE } else { 0 }
+        | if prot & PROT_EXEC != 0 { VM_EXEC } else { 0 };
+    let mut i = 0;
+    while i < mm.map_count {
+        let Some(v) = mm.vmas[i] else {
+            i += 1;
+            continue;
+        };
+        if v.vm_end <= start || v.vm_start >= end {
+            i += 1;
+            continue;
+        }
+        // Split at the boundaries so the whole VMA
+        // lies inside [start, end).
+        if v.vm_start < start {
+            i = split_vma(mm, i, start)?;
+        }
+        let v = mm.vmas[i].unwrap();
+        if v.vm_end > end {
+            split_vma(mm, i, end)?;
+        }
+        let v = mm.vmas[i].unwrap();
+        if new_bits & VM_READ != 0 && v.vm_flags & VM_MAYREAD == 0
+            || new_bits & VM_WRITE != 0 && v.vm_flags & VM_MAYWRITE == 0
+            || new_bits & VM_EXEC != 0 && v.vm_flags & VM_MAYEXEC == 0
+        {
+            return Err(-13); // -EACCES
+        }
+        mm.vmas[i].as_mut().unwrap().vm_flags = (v.vm_flags & !VM_ACCESS_FLAGS) | new_bits;
+        i += 1;
+    }
     Ok(())
 }
 

@@ -1114,6 +1114,11 @@ print at its upstream position).
   `0779292e…`): `do_munmap` with split/trim/
   remove semantics and pgoff adjustment. Host
   cells 4/4.
+- DO_MPROTECT LANDED (matrix mm-mprotect **pass=20
+  fail=0** (of 20); evidence
+  `docs/evidence/mm-mprotect/`; image
+  `cae4d488…`): `do_mprotect` with boundary
+  splits and MAY* access checks. Host cells 5/5.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
