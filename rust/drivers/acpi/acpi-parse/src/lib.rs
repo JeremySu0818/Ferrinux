@@ -42,6 +42,7 @@ pub mod fixed_events;
 pub mod link;
 pub mod osc;
 pub mod pnpids;
+pub mod processor_core;
 pub mod resources;
 pub mod scan_handlers;
 pub mod tables;

@@ -482,6 +482,11 @@ print at its upstream position).
   `docs/evidence/kbd-reset/`; image `6cf24a93…`):
   `vt_reset_keyboard` / `vt_reset_unicode` / mode-bit
   accessors in `drivers/tty/kbd.rs`. Host cells 15/15.
+- PROCESSOR_CORE PHYS-ID MAPPING LANDED (matrix
+  proc-core **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/proc-core/`; image `86d3f194…`):
+  MADT walk + `acpi_map_cpuid` / `acpi_get_cpuid` in
+  `acpi-parse::processor_core`. Host cells 3/3.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
