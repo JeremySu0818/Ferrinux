@@ -30793,7 +30793,7 @@ fn f24_ahci_probe() {
             (u64::from(out.hba.version) << 32) | u64::from(out.hba.port_map),
         );
     }
-    for line in (0..out.n_lines).map(|i| out.line(i).unwrap()) {
+    for (idx, line) in (0..out.n_lines).map(|i| out.line(i).unwrap()).enumerate() {
         let bytes = line.as_slice();
         // The crate lines carry the C printk's trailing \n; record()
         // appends its own.
@@ -30803,6 +30803,14 @@ fn f24_ahci_probe() {
             bytes
         };
         record(|co| {
+            // The first three lines are ahci_pci_print_info's
+            // dev_info banners (ahci.c) — prefixed with the
+            // driver + pci_name (bus 0, dev 31, fn 2 = devfn
+            // 0xfa). The scsi host / ata port lines carry
+            // their own prefixes.
+            if idx < 3 {
+                co.bytes(b"ahci 0000:00:1f.2: ");
+            }
             co.bytes(bytes);
         });
     }

@@ -242,6 +242,12 @@ print at its upstream position).
   prints from the real `pcpu_embed_first_chunk`
   flow (mm/percpu.c:3116, own-ELF values
   `10 pages/cpu s144 r8192 d32624 u524288`).
+- AHCI BANNER LANDED (matrix ahci-banner
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/ahci-banner/`): the
+  `ahci_pci_print_info` dev_info prefix
+  (`ahci 0000:00:1f.2: `) on the three banner
+  lines; bodies were already functional.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (open follow-ons include the F.VT vt runtime
