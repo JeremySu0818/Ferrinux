@@ -147,6 +147,34 @@ fn probe_trip_table_empty() {
 }
 
 #[test]
+fn passive_params() {
+    let p = passive_trip_params_init(Some(2), Some(3), Some(100), None).unwrap();
+    assert_eq!((p.tc1, p.tc2, p.delay), (2, 3, 100));
+    // _TFP missing: _TSP * 100.
+    let p = passive_trip_params_init(Some(2), Some(3), None, Some(5)).unwrap();
+    assert_eq!(p.delay, 500);
+    assert_eq!(passive_trip_params_init(None, Some(3), Some(1), Some(1)), None);
+    assert_eq!(passive_trip_params_init(Some(2), Some(3), None, None), None);
+}
+
+#[test]
+fn init_trip_legs() {
+    let mut tz = AcpiThermal::default();
+    // Passive via psv override.
+    assert!(acpi_thermal_init_trip(&mut tz, -1, 60, 0, None, None, || true));
+    assert_eq!(tz.passive.trip.temp_dk, 3332);
+    // psv disabled.
+    assert!(!acpi_thermal_init_trip(&mut tz, -1, -1, 0, Some(3200), None, || true));
+    assert_eq!(tz.passive.trip.temp_dk, THERMAL_TEMP_INVALID);
+    // Active with act override cap.
+    assert!(acpi_thermal_init_trip(&mut tz, 0, 0, 50, None, Some(3400), || true));
+    assert_eq!(tz.active[0].temp_dk, 3232);
+    // Device binding failure invalidates.
+    assert!(!acpi_thermal_init_trip(&mut tz, 1, 0, 0, None, Some(3100), || false));
+    assert_eq!(tz.active[1].temp_dk, THERMAL_TEMP_INVALID);
+}
+
+#[test]
 fn trip_points_loop() {
     let mut tz = AcpiThermal::default();
     let mut calls: Vec<i32> = Vec::new();

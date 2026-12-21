@@ -284,6 +284,88 @@ pub fn acpi_thermal_probe_trip_table(
     (count, passive_delay, table)
 }
 
+/// The passive trip needs its delay too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PassiveTripFull {
+    pub tc1: i64,
+    pub tc2: i64,
+    pub delay: i32,
+}
+
+/// `passive_trip_params_init()` (thermal.c:380): `_TC1`
+/// and `_TC2` are required; the delay comes from `_TFP`
+/// when present, else `_TSP * 100`.
+pub fn passive_trip_params_init(tc1: Option<u64>, tc2: Option<u64>, tfp: Option<u64>, tsp: Option<u64>) -> Option<PassiveTripFull> {
+    let tc1 = tc1?;
+    let tc2 = tc2?;
+    let delay = match tfp {
+        Some(v) => v as i32,
+        None => tsp? as i32 * 100,
+    };
+    Some(PassiveTripFull {
+        tc1: tc1 as i64,
+        tc2: tc2 as i64,
+        delay,
+    })
+}
+
+/// `acpi_thermal_init_trip()` (thermal.c:422): resolve
+/// the trip temperature for the passive (`index == -1`)
+/// or active trip; `update_devices` models the
+/// `update_trip_devices` binding leg. On any failure
+/// the trip is invalidated.
+pub fn acpi_thermal_init_trip(
+    tz: &mut AcpiThermal,
+    index: i32,
+    psv: i32,
+    act: i32,
+    psv_eval: Option<i64>,
+    act_eval: Option<i64>,
+    update_devices: impl FnOnce() -> bool,
+) -> bool {
+    let fail = |tz: &mut AcpiThermal, index: i32| {
+        if index == ACPI_THERMAL_TRIP_PASSIVE {
+            tz.passive.trip.temp_dk = THERMAL_TEMP_INVALID;
+        } else {
+            tz.active[index as usize].temp_dk = THERMAL_TEMP_INVALID;
+        }
+        false
+    };
+    let temp = if index == ACPI_THERMAL_TRIP_PASSIVE {
+        if psv == -1 {
+            return fail(tz, index);
+        }
+        if psv > 0 {
+            celsius_to_deci_kelvin(psv as i64)
+        } else {
+            match psv_eval {
+                Some(v) => v,
+                None => return fail(tz, index),
+            }
+        }
+    } else {
+        if act == -1 {
+            return fail(tz, index);
+        }
+        let Some(mut temp) = act_eval else {
+            return fail(tz, index);
+        };
+        if act > 0 {
+            temp = temp.min(celsius_to_deci_kelvin(act as i64));
+        }
+        temp
+    };
+    if temp == THERMAL_TEMP_INVALID || !update_devices() {
+        return fail(tz, index);
+    }
+    if index == ACPI_THERMAL_TRIP_PASSIVE {
+        tz.passive.trip.temp_dk = temp;
+    } else {
+        tz.active[index as usize].temp_dk = temp;
+    }
+    true
+}
+
 /// `acpi_thermal_get_trip_points()` (thermal.c:461):
 /// init the passive trip, then actives until the first
 /// failure; the remaining actives are invalidated.
