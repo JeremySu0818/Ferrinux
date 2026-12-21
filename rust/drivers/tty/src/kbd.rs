@@ -180,6 +180,15 @@ pub struct KbdTable {
     /// LED propagations performed by `kbd_bh` (the
     /// `kbd_propagate_led_state` hardware leg is recorded here).
     pub led_propagations: u32,
+    /// `accent_table` (keyboard.c:155) — unicode accent
+    /// entries; `accent_table_size` counts the live ones.
+    pub accent_table: [KbDiacruc; MAX_DIACR],
+    pub accent_table_size: usize,
+    /// `translations[USER_MAP]` (consolemap.c:834-850) —
+    /// defaults to the `0xf000 | c` identity marker (the
+    /// "default values" leg); real font-map loading lands
+    /// with the consolemap unit.
+    pub translations: [u16; 256],
 }
 
 impl Default for KbdTable {
@@ -200,6 +209,9 @@ impl Default for KbdTable {
             ledioctl: 0,
             vt_switch: false,
             led_propagations: 0,
+            accent_table: [KbDiacruc::default(); MAX_DIACR],
+            accent_table_size: 0,
+            translations: core::array::from_fn(|c| 0xf000 | c as u16),
         };
         // `key_maps[0] = plain_map` (keyboard.c:1661): allocated,
         // marker entry 0, K_HOLE elsewhere (defkeymap load is a
@@ -546,6 +558,155 @@ pub fn vt_do_kdgkb_ioctl(t: &mut KbdTable, cmd: u32, entry: &mut KbsEntry, perm:
             vt_kdskbsent(t, &kbs[..nul], kb_func);
             0
         }
+        _ => 0,
+    }
+}
+
+pub const MAX_DIACR: usize = 256;
+
+/// `struct kbdiacr` (uapi/linux/kd.h:121-123).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KbDiacr {
+    pub diacr: u8,
+    pub base: u8,
+    pub result: u8,
+}
+
+/// `struct kbdiacruc` (uapi/linux/kd.h:131-133).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KbDiacruc {
+    pub diacr: u32,
+    pub base: u32,
+    pub result: u32,
+}
+
+/// `struct kbdiacrs` (uapi/linux/kd.h:124-127).
+#[derive(Clone, Copy, Debug)]
+pub struct KbDiacrs {
+    pub kb_cnt: u32,
+    pub kbdiacr: [KbDiacr; MAX_DIACR],
+}
+
+/// `struct kbdiacrsuc` (uapi/linux/kd.h:134-137).
+#[derive(Clone, Copy, Debug)]
+pub struct KbDiacrsuc {
+    pub kb_cnt: u32,
+    pub kbdiacruc: [KbDiacruc; MAX_DIACR],
+}
+
+impl Default for KbDiacrs {
+    fn default() -> Self {
+        KbDiacrs {
+            kb_cnt: 0,
+            kbdiacr: [KbDiacr::default(); MAX_DIACR],
+        }
+    }
+}
+
+impl Default for KbDiacrsuc {
+    fn default() -> Self {
+        KbDiacrsuc {
+            kb_cnt: 0,
+            kbdiacruc: [KbDiacruc::default(); MAX_DIACR],
+        }
+    }
+}
+
+impl KbdTable {
+    /// `conv_8bit_to_uni()` (consolemap.c:834-838).
+    pub fn conv_8bit_to_uni(&self, c: u8) -> u32 {
+        let uni = self.translations[c as usize] as u32;
+        if uni == (0xf000 | c as u32) {
+            c as u32
+        } else {
+            uni
+        }
+    }
+
+    /// `conv_uni_to_8bit()` (consolemap.c:840-850).
+    pub fn conv_uni_to_8bit(&self, uni: u32) -> i32 {
+        for (c, &t) in self.translations.iter().enumerate() {
+            if t as u32 == uni || (t == (c as u16 | 0xf000) && uni == c as u32) {
+                return c as i32;
+            }
+        }
+        -1
+    }
+}
+
+/// `vt_do_kdgkbdiacr()` (keyboard.c:1735-1761): read back
+/// the accent table converted to 8-bit.
+pub fn vt_do_kdgkbdiacr(t: &KbdTable, entry: &mut KbDiacrs) -> i32 {
+    let asize = t.accent_table_size;
+    entry.kb_cnt = asize as u32;
+    for i in 0..asize {
+        let a = &t.accent_table[i];
+        entry.kbdiacr[i] = KbDiacr {
+            diacr: t.conv_uni_to_8bit(a.diacr) as u8,
+            base: t.conv_uni_to_8bit(a.base) as u8,
+            result: t.conv_uni_to_8bit(a.result) as u8,
+        };
+    }
+    0
+}
+
+/// `vt_do_kdgkbdiacruc()` (keyboard.c:1763-1787).
+pub fn vt_do_kdgkbdiacruc(t: &KbdTable, entry: &mut KbDiacrsuc) -> i32 {
+    entry.kb_cnt = t.accent_table_size as u32;
+    entry.kbdiacruc[..t.accent_table_size].copy_from_slice(&t.accent_table[..t.accent_table_size]);
+    0
+}
+
+/// `vt_do_kdskbdiacr()` (keyboard.c:1789-1824): store the
+/// 8-bit entries converted to unicode.
+pub fn vt_do_kdskbdiacr(t: &mut KbdTable, entry: &KbDiacrs, perm: bool) -> i32 {
+    if !perm {
+        return -1; // -EPERM
+    }
+    if entry.kb_cnt as usize >= MAX_DIACR {
+        return -22; // -EINVAL
+    }
+    t.accent_table_size = entry.kb_cnt as usize;
+    for i in 0..entry.kb_cnt as usize {
+        let d = &entry.kbdiacr[i];
+        t.accent_table[i] = KbDiacruc {
+            diacr: t.conv_8bit_to_uni(d.diacr),
+            base: t.conv_8bit_to_uni(d.base),
+            result: t.conv_8bit_to_uni(d.result),
+        };
+    }
+    0
+}
+
+/// `vt_do_kdskbdiacruc()` (keyboard.c:1826-1859).
+pub fn vt_do_kdskbdiacruc(t: &mut KbdTable, entry: &KbDiacrsuc, perm: bool) -> i32 {
+    if !perm {
+        return -1; // -EPERM
+    }
+    if entry.kb_cnt as usize >= MAX_DIACR {
+        return -22; // -EINVAL
+    }
+    if entry.kb_cnt > 0 {
+        t.accent_table[..entry.kb_cnt as usize]
+            .copy_from_slice(&entry.kbdiacruc[..entry.kb_cnt as usize]);
+    }
+    t.accent_table_size = entry.kb_cnt as usize;
+    0
+}
+
+/// `vt_do_diacrit()` (keyboard.c:1871-1882) dispatch over
+/// the two user-buffer shapes.
+pub enum DiacritUser<'a> {
+    Diacr(&'a mut KbDiacrs),
+    Diacruc(&'a mut KbDiacrsuc),
+}
+
+pub fn vt_do_diacrit(t: &mut KbdTable, cmd: u32, user: DiacritUser, perm: bool) -> i32 {
+    match (cmd, user) {
+        (0x4b4a, DiacritUser::Diacr(e)) => vt_do_kdgkbdiacr(t, e),
+        (0x4bfa, DiacritUser::Diacruc(e)) => vt_do_kdgkbdiacruc(t, e),
+        (0x4b4b, DiacritUser::Diacr(e)) => vt_do_kdskbdiacr(t, e, perm),
+        (0x4bfb, DiacritUser::Diacruc(e)) => vt_do_kdskbdiacruc(t, e, perm),
         _ => 0,
     }
 }

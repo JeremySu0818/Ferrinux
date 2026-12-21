@@ -374,12 +374,18 @@ print at its upstream position).
   `docs/evidence/res-split/`; image `7f37d336…`):
   `resource::split` (conflict-split reservation +
   root-clamp/abort wrapper). Host cells 5/5.
+- DIACRITICAL ACCENT TABLE IOCTLS LANDED (matrix
+  kbd-diacrit **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/kbd-diacrit/`; image `ccba23c3…`):
+  accent_table state + all four diacr/diacruc legs +
+  `vt_do_diacrit` dispatch in `drivers/tty/kbd.rs`.
+  Host cells 13/13.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates: the
-  F.10 processor/SCI glue, `vt_do_diacrit` accent
-  tables, procfs resource seq dump).
+  F.10 processor/SCI glue, procfs resource seq
+  dump, `resource_alignment`).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

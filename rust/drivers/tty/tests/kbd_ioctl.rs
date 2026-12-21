@@ -157,6 +157,62 @@ fn kdgkb_ioctl_string_legs() {
 }
 
 #[test]
+fn diacrit_8bit_roundtrip() {
+    let mut t = KbdTable::default();
+    let mut e = KbDiacrs { kb_cnt: 2, ..Default::default() };
+    e.kbdiacr[0] = KbDiacr { diacr: b'^', base: b'a', result: 0xc5 };
+    e.kbdiacr[1] = KbDiacr { diacr: b'~', base: b'n', result: 0xf1 };
+    assert_eq!(vt_do_kdskbdiacr(&mut t, &e, true), 0);
+    // Identity translations: stored as-is.
+    assert_eq!(t.accent_table[0], KbDiacruc { diacr: b'^' as u32, base: b'a' as u32, result: 0xc5 });
+    assert_eq!(t.accent_table_size, 2);
+    // Read back converts identically.
+    let mut r = KbDiacrs::default();
+    assert_eq!(vt_do_kdgkbdiacr(&t, &mut r), 0);
+    assert_eq!(r.kb_cnt, 2);
+    assert_eq!(r.kbdiacr[0], e.kbdiacr[0]);
+    // No perm / count cap.
+    assert_eq!(vt_do_kdskbdiacr(&mut t, &e, false), -1);
+    let big = KbDiacrs { kb_cnt: 256, ..Default::default() };
+    assert_eq!(vt_do_kdskbdiacr(&mut t, &big, true), -22);
+}
+
+#[test]
+fn diacrit_uc_roundtrip_and_dispatch() {
+    let mut t = KbdTable::default();
+    let mut e = KbDiacrsuc { kb_cnt: 1, ..Default::default() };
+    e.kbdiacruc[0] = KbDiacruc { diacr: 0x303, base: 0x61, result: 0xe1 };
+    assert_eq!(vt_do_kdskbdiacruc(&mut t, &e, true), 0);
+    let mut r = KbDiacrsuc::default();
+    assert_eq!(vt_do_kdgkbdiacruc(&t, &mut r), 0);
+    assert_eq!(r.kb_cnt, 1);
+    assert_eq!(r.kbdiacruc[0], e.kbdiacruc[0]);
+    // Dispatch: KDSKBDIACRUC 0x4bfb, KDGKBDIACRUC 0x4bfa.
+    let mut d = KbDiacrsuc::default();
+    assert_eq!(vt_do_diacrit(&mut t, 0x4bfb, DiacritUser::Diacruc(&mut d), true), 0);
+    assert_eq!(t.accent_table_size, 0);
+    assert_eq!(vt_do_diacrit(&mut t, 0x4bfa, DiacritUser::Diacruc(&mut r), true), 0);
+    assert_eq!(r.kb_cnt, 0);
+    // Unmapped command: 0.
+    assert_eq!(vt_do_diacrit(&mut t, 0x9999, DiacritUser::Diacruc(&mut r), true), 0);
+}
+
+#[test]
+fn diacrit_translation_map() {
+    let mut t = KbdTable::default();
+    // Remap 0x61 -> U+00E1 in USER_MAP.
+    t.translations[b'a' as usize] = 0x00e1;
+    assert_eq!(t.conv_8bit_to_uni(b'a'), 0xe1);
+    assert_eq!(t.conv_uni_to_8bit(0xe1), b'a' as i32);
+    assert_eq!(t.conv_8bit_to_uni(b'b'), b'b' as u32);
+    assert_eq!(t.conv_uni_to_8bit(0x1234), -1);
+    let mut e = KbDiacrs { kb_cnt: 1, ..Default::default() };
+    e.kbdiacr[0] = KbDiacr { diacr: b'^', base: b'a', result: 0xc5 };
+    assert_eq!(vt_do_kdskbdiacr(&mut t, &e, true), 0);
+    assert_eq!(t.accent_table[0].base, 0xe1);
+}
+
+#[test]
 fn kdsetmode_text_graphics_legs() {
     let mut vc = VcData::zeroed();
     vc.vc_mode = KD_TEXT;
