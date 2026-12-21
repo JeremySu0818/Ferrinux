@@ -20,6 +20,7 @@ pub mod dentry;
 pub mod dentry_open;
 pub mod filename_create;
 pub mod inode;
+pub mod access;
 pub mod link;
 pub mod llseek;
 pub mod lookup;
@@ -75,6 +76,10 @@ pub const S_SWAPFILE: u32 = 1 << 8;
 
 /// `S_ISVTX` sticky bit (uapi/linux/stat.h).
 pub const S_ISVTX: u32 = 0o1000;
+/// `S_IRWXO` other permission bits (uapi/linux/stat.h).
+pub const S_IRWXO: u32 = 0o007;
+/// `S_IWOTH` other-write bit (uapi/linux/stat.h).
+pub const S_IWOTH: u32 = 0o002;
 
 /// Superblock flags (include/linux/fs/super_types.h).
 pub const SB_RDONLY: u32 = 1 << 0;

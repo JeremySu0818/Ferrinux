@@ -900,6 +900,10 @@ print at its upstream position).
   image `ecf38eb5…`): `fs-core::link`
   (`filename_linkat`, `vfs_link`, `may_linkat`).
   Host cells 3/3.
+- ACCESS LANDED (matrix fs-access
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-access/`; image `38428022…`):
+  `fs-core::access` (`do_faccessat`). Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

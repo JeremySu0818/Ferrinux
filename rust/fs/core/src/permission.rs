@@ -21,7 +21,7 @@ use super::{
 /// `struct cred` value model (include/linux/cred.h):
 /// uids/gids, filesystem ids, capability bitmask and
 /// supplementary groups.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cred {
     pub uid: u32,
     pub gid: u32,
