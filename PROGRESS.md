@@ -754,12 +754,16 @@ print at its upstream position).
   fail=0** (of 20); evidence `docs/evidence/tsd-coord/`;
   image `a02a58bb…`): `acpi_processor_update_tsd_coord`
   in `acpi-parse::throttling`. Host cells 11/11.
+- PROCESSOR HOTADD LANDED (matrix hotadd **pass=20
+  fail=0** (of 20); evidence `docs/evidence/hotadd/`;
+  image `88dc9a65…`): `acpi_processor_hotadd_init` in
+  `acpi-parse::processor_add`. Host cells 4/4.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
-  `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_processor_throttling_init` wrapper).
+  devtmpfs VFS mount, `acpi_processor_throttling_init`
+  wrapper, `acpi_processor_get_info` PBLK leg).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

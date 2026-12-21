@@ -57,6 +57,51 @@ pub fn acpi_processor_set_per_cpu(
     0
 }
 
+/// `acpi_processor_hotadd_init()` (acpi_processor.c:227):
+/// map the CPU, publish per-cpu state, and register
+/// the arch CPU. Failures unwind in reverse:
+/// `set_per_cpu` failure unmaps; `arch_register_cpu`
+/// failure clears the processors slot and unmaps.
+/// `invalid_phys_cpuid` short-circuits to `-ENODEV`.
+/// Callback bundle for `acpi_processor_hotadd_init`.
+pub struct HotaddOps<'a> {
+    pub acpi_map_cpu: &'a mut dyn FnMut() -> Result<i32, i32>,
+    pub set_per_cpu: &'a mut dyn FnMut(i32) -> i32,
+    pub arch_register_cpu: &'a mut dyn FnMut(i32) -> i32,
+    pub acpi_unmap_cpu: &'a mut dyn FnMut(i32),
+}
+
+pub fn acpi_processor_hotadd_init(
+    reg: &mut ProcessorRegistry,
+    _pr_slot: usize,
+    _phys_id: u32,
+    invalid_phys_cpuid: bool,
+    ops: &mut HotaddOps<'_>,
+) -> i32 {
+    if invalid_phys_cpuid {
+        return -19; // -ENODEV
+    }
+    let Ok(id) = (ops.acpi_map_cpu)() else {
+        return -19;
+    };
+    let ret = (ops.set_per_cpu)(id);
+    if ret != 0 {
+        (ops.acpi_unmap_cpu)(id);
+        return ret;
+    }
+    let ret = (ops.arch_register_cpu)(id);
+    if ret != 0 {
+        // Leave the device array in place to detect
+        // buggy BIOS; clear the processors slot.
+        if id >= 0 && (id as usize) < NR_CPUS {
+            reg.processors[id as usize] = None;
+        }
+        (ops.acpi_unmap_cpu)(id);
+        return ret;
+    }
+    0
+}
+
 /// `acpi_processor_add()` (acpi_processor.c:419-472)
 /// binding shell: allocate the processor record, run
 /// `acpi_processor_get_info`'s identity half, publish
