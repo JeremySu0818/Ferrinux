@@ -5,8 +5,8 @@
 //! `krealloc` preserve / copy / free decisions.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
-    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
@@ -16,7 +16,7 @@ use slub::kmalloc::KmallocCacheType;
 use slub::kmalloc_api::{kcalloc, kmalloc, kmalloc_array, krealloc, kzalloc};
 use slub::ksize::ZERO_SIZE_PTR;
 use slub::sheaf::{new_slab, SlubState, GFP_KERNEL};
-use slub::slab::{alloc_from_new_slab, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError};
+use slub::slab::{alloc_from_new_slab, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 
 type Model = BuddyObjModel<'static>;
 const ZONE_BASE: u64 = 0x3000_0000_0000;
@@ -40,9 +40,7 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
     // slice and the bump cursor regions are disjoint; base is
     // 2 MiB-aligned.
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -52,7 +50,9 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
         a
     };
     let mut table = SectionTable::new(roots, memmaps);
-    table.memblocks_present(memory, &mut alloc).expect("memblocks_present");
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
     table.sparse_init(memory, &mut alloc).expect("sparse_init");
     table
 }
@@ -64,7 +64,8 @@ fn seeded_model() -> Model {
     let arena = PageArena::new(sparse_backing(&memory));
     let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
     m.memmap_init(&memory, 0x1000).unwrap();
-    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000)
+        .unwrap();
     m
 }
 
@@ -116,9 +117,17 @@ fn setup(state: &mut SlubState, model: &mut Model) {
     // path serves the allocations (no empty-main replace).
     for (id, base_pfn, count) in [(small, 2000u64, 4u32), (big, 2010, 1)] {
         let zonelist = [ZONE_DMA];
-        let slab = new_slab(state, model, &zonelist, id, 0, SLAB_ALLOC_DEFAULT, NUMA_NO_NODE)
-            .unwrap()
-            .expect("seeded slab");
+        let slab = new_slab(
+            state,
+            model,
+            &zonelist,
+            id,
+            0,
+            SLAB_ALLOC_DEFAULT,
+            NUMA_NO_NODE,
+        )
+        .unwrap()
+        .expect("seeded slab");
         assert_eq!(slab.base_pfn, base_pfn);
         let mut out = vec![0u64; count as usize];
         let s = *state.registry.get(id).unwrap();
@@ -146,7 +155,10 @@ fn kmalloc_zero_returns_sentinel() {
     setup(&mut state, &mut model);
     let zonelist = [ZONE_DMA];
     let before = state.table.len();
-    assert_eq!(kmalloc(&mut state, &mut model, &zonelist, 0, GFP_KERNEL).unwrap(), Some(ZERO_SIZE_PTR));
+    assert_eq!(
+        kmalloc(&mut state, &mut model, &zonelist, 0, GFP_KERNEL).unwrap(),
+        Some(ZERO_SIZE_PTR)
+    );
     assert_eq!(state.table.len(), before, "no slab allocated for size 0");
 }
 
@@ -187,12 +199,16 @@ fn kmalloc_array_overflow_is_null() {
         kmalloc_array(&mut state, &mut model, &zonelist, u32::MAX, 2, GFP_KERNEL).unwrap(),
         None
     );
-    assert!(kmalloc_array(&mut state, &mut model, &zonelist, 4, 16, GFP_KERNEL)
-        .unwrap()
-        .is_some());
-    assert!(kcalloc(&mut state, &mut model, &zonelist, 2, 32, GFP_KERNEL)
-        .unwrap()
-        .is_some());
+    assert!(
+        kmalloc_array(&mut state, &mut model, &zonelist, 4, 16, GFP_KERNEL)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        kcalloc(&mut state, &mut model, &zonelist, 2, 32, GFP_KERNEL)
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[test]
@@ -231,11 +247,20 @@ fn krealloc_null_and_unknown() {
     let mut state = SlubState::new();
     setup(&mut state, &mut model);
     let zonelist = [ZONE_DMA];
-    assert!(krealloc(&mut state, &mut model, &zonelist, 0, 64, GFP_KERNEL)
-        .unwrap()
-        .is_some());
+    assert!(
+        krealloc(&mut state, &mut model, &zonelist, 0, 64, GFP_KERNEL)
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(
-        krealloc(&mut state, &mut model, &zonelist, 0xdead_beef, 64, GFP_KERNEL),
+        krealloc(
+            &mut state,
+            &mut model,
+            &zonelist,
+            0xdead_beef,
+            64,
+            GFP_KERNEL
+        ),
         Err(SlabError::KreallocUnknownObject(0xdead_beef))
     );
 }

@@ -5,8 +5,8 @@
 //! the dead-CPU flush without a lock.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
-    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
@@ -39,9 +39,7 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
     // slice and the bump cursor regions are disjoint; base is
     // 2 MiB-aligned.
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -51,7 +49,9 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
         a
     };
     let mut table = SectionTable::new(roots, memmaps);
-    table.memblocks_present(memory, &mut alloc).expect("memblocks_present");
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
     table.sparse_init(memory, &mut alloc).expect("sparse_init");
     table
 }
@@ -63,7 +63,8 @@ fn seeded_model() -> Model {
     let arena = PageArena::new(sparse_backing(&memory));
     let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
     m.memmap_init(&memory, 0x1000).unwrap();
-    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000)
+        .unwrap();
     m
 }
 
@@ -87,16 +88,29 @@ fn test_cache(name: &'static str, capacity: u32) -> KmemCache {
 
 /// Cache `a` with a slab at `base_pfn` and `count` objects
 /// taken from it. Returns (cache_id, objects).
-fn setup_slab(state: &mut SlubState, model: &mut Model, base_pfn: u64, count: u32) -> (u32, Vec<u64>) {
+fn setup_slab(
+    state: &mut SlubState,
+    model: &mut Model,
+    base_pfn: u64,
+    count: u32,
+) -> (u32, Vec<u64>) {
     model
         .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, base_pfn)
         .unwrap();
     let zonelist = [ZONE_DMA];
     let a = state.registry.insert(test_cache("flush-a", 4)).unwrap();
     state.barns[a as usize].allocated = true;
-    let slab = new_slab(state, model, &zonelist, a, 0, SLAB_ALLOC_DEFAULT, NUMA_NO_NODE)
-        .unwrap()
-        .expect("seeded slab");
+    let slab = new_slab(
+        state,
+        model,
+        &zonelist,
+        a,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("seeded slab");
     assert_eq!(slab.base_pfn, base_pfn);
     let mut out = vec![0u64; count as usize];
     let s = *state.registry.get(a).unwrap();
@@ -153,7 +167,10 @@ fn pcs_flush_all_detaches_and_flushes() {
     synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
     assert_eq!(state.rcu.pending_len(), 0);
     assert!(state.sheaf_pool.get(rcu_free).is_err());
-    assert!(state.table.find_by_pfn(950).is_err(), "slab discarded empty");
+    assert!(
+        state.table.find_by_pfn(950).is_err(),
+        "slab discarded empty"
+    );
 }
 
 #[test]

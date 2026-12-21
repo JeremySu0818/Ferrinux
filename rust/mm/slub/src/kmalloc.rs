@@ -16,9 +16,7 @@
 //! Every item cites the frozen baseline (v7.3.9 `d88db0afbbce`).
 
 use crate::boot::{arch_slab_minalign, create_boot_cache};
-use crate::cache::{
-    KmemCache, SlabFlags, SLAB_CACHE_DMA, SLAB_KMALLOC, SLAB_RECLAIM_ACCOUNT,
-};
+use crate::cache::{KmemCache, SlabFlags, SLAB_CACHE_DMA, SLAB_KMALLOC, SLAB_RECLAIM_ACCOUNT};
 use crate::geometry::{fls, get_order, OrderConfig, MAX_PAGE_ORDER, PAGE_SHIFT, PAGE_SIZE};
 
 // ---------------------------------------------------------------------------
@@ -61,28 +59,28 @@ pub const KMALLOC_MAX_SIZE: u32 = 1 << KMALLOC_SHIFT_MAX;
 /// index 2) precede the power-of-two buckets (kmalloc-8 at index 3,
 /// ...). Index 0 is the zero-size sentinel.
 pub const KMALLOC_INFO_SIZE: [u32; 22] = [
-    0,        // 0  (ZERO_SIZE_PTR sentinel)
-    96,       // 1  kmalloc-96
-    192,      // 2  kmalloc-192
-    8,        // 3  kmalloc-8
-    16,       // 4  kmalloc-16
-    32,       // 5  kmalloc-32
-    64,       // 6  kmalloc-64
-    128,      // 7  kmalloc-128
-    256,      // 8  kmalloc-256
-    512,      // 9  kmalloc-512
-    1024,     // 10 kmalloc-1k
-    2048,     // 11 kmalloc-2k
-    4096,     // 12 kmalloc-4k
-    8192,     // 13 kmalloc-8k
-    16384,    // 14 kmalloc-16k
-    32768,    // 15 kmalloc-32k
-    65536,    // 16 kmalloc-64k
-    131072,   // 17 kmalloc-128k
-    262144,   // 18 kmalloc-256k
-    524288,   // 19 kmalloc-512k
-    1048576,  // 20 kmalloc-1M
-    2097152,  // 21 kmalloc-2M
+    0,       // 0  (ZERO_SIZE_PTR sentinel)
+    96,      // 1  kmalloc-96
+    192,     // 2  kmalloc-192
+    8,       // 3  kmalloc-8
+    16,      // 4  kmalloc-16
+    32,      // 5  kmalloc-32
+    64,      // 6  kmalloc-64
+    128,     // 7  kmalloc-128
+    256,     // 8  kmalloc-256
+    512,     // 9  kmalloc-512
+    1024,    // 10 kmalloc-1k
+    2048,    // 11 kmalloc-2k
+    4096,    // 12 kmalloc-4k
+    8192,    // 13 kmalloc-8k
+    16384,   // 14 kmalloc-16k
+    32768,   // 15 kmalloc-32k
+    65536,   // 16 kmalloc-64k
+    131072,  // 17 kmalloc-128k
+    262144,  // 18 kmalloc-256k
+    524288,  // 19 kmalloc-512k
+    1048576, // 20 kmalloc-1M
+    2097152, // 21 kmalloc-2M
 ];
 
 /// `kmalloc_size_index[24]` (`mm/slab_common.c:772-797`) — maps a
@@ -92,30 +90,30 @@ pub const KMALLOC_INFO_SIZE: [u32; 22] = [
 /// `KMALLOC_MIN_SIZE` >= 64/128 (not the x86-64 case — MIN_SIZE 8), so
 /// the static initializer stands.
 pub const KMALLOC_SIZE_INDEX: [u8; 24] = [
-    3,  // 8   -> kmalloc-8
-    4,  // 16  -> kmalloc-16
-    5,  // 24  -> kmalloc-32
-    5,  // 32  -> kmalloc-32
-    6,  // 40  -> kmalloc-64
-    6,  // 48  -> kmalloc-64
-    6,  // 56  -> kmalloc-64
-    6,  // 64  -> kmalloc-64
-    1,  // 72  -> kmalloc-96
-    1,  // 80  -> kmalloc-96
-    1,  // 88  -> kmalloc-96
-    1,  // 96  -> kmalloc-96
-    7,  // 104 -> kmalloc-128
-    7,  // 112 -> kmalloc-128
-    7,  // 120 -> kmalloc-128
-    7,  // 128 -> kmalloc-128
-    2,  // 136 -> kmalloc-192
-    2,  // 144 -> kmalloc-192
-    2,  // 152 -> kmalloc-192
-    2,  // 160 -> kmalloc-192
-    2,  // 168 -> kmalloc-192
-    2,  // 176 -> kmalloc-192
-    2,  // 184 -> kmalloc-192
-    2,  // 192 -> kmalloc-192
+    3, // 8   -> kmalloc-8
+    4, // 16  -> kmalloc-16
+    5, // 24  -> kmalloc-32
+    5, // 32  -> kmalloc-32
+    6, // 40  -> kmalloc-64
+    6, // 48  -> kmalloc-64
+    6, // 56  -> kmalloc-64
+    6, // 64  -> kmalloc-64
+    1, // 72  -> kmalloc-96
+    1, // 80  -> kmalloc-96
+    1, // 88  -> kmalloc-96
+    1, // 96  -> kmalloc-96
+    7, // 104 -> kmalloc-128
+    7, // 112 -> kmalloc-128
+    7, // 120 -> kmalloc-128
+    7, // 128 -> kmalloc-128
+    2, // 136 -> kmalloc-192
+    2, // 144 -> kmalloc-192
+    2, // 152 -> kmalloc-192
+    2, // 160 -> kmalloc-192
+    2, // 168 -> kmalloc-192
+    2, // 176 -> kmalloc-192
+    2, // 184 -> kmalloc-192
+    2, // 192 -> kmalloc-192
 ];
 
 /// `size_index_elem(bytes)` (`mm/slab.h:419-422` — `(bytes - 1) / 8`):
@@ -335,9 +333,7 @@ pub const fn kmalloc_cache_type_flags(ty: KmallocCacheType) -> SlabFlags {
 /// (!kmalloc_caches[type][aligned_idx])` guard (slab_common.c:1023)
 /// always passes (each (type, idx) visited exactly once; no slot is
 /// pre-created on the reference boot).
-pub const KMALLOC_CREATE_INDEXES: [usize; 13] = [
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
-];
+pub const KMALLOC_CREATE_INDEXES: [usize; 13] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 
 /// `new_kmalloc_cache(idx, type)` + `create_kmalloc_cache` geometry
 /// (slab_common.c:971-1030 + :743-755) — create one kmalloc cache's

@@ -10,17 +10,16 @@
 
 use slub::boot::ARCH_KMALLOC_MINALIGN;
 use slub::cache::{
-    KmemCache, GFP_COMP, GFP_DMA, GFP_RECLAIMABLE, SLAB_CACHE_DMA,
-    SLAB_KMALLOC, SLAB_RECLAIM_ACCOUNT,
+    KmemCache, GFP_COMP, GFP_DMA, GFP_RECLAIMABLE, SLAB_CACHE_DMA, SLAB_KMALLOC,
+    SLAB_RECLAIM_ACCOUNT,
 };
 use slub::geometry::{KmemCacheOrderObjects, OrderConfig};
 use slub::kmalloc::{
-    create_kmalloc_cache_geometry, kmalloc_cache_type_flags,
-    kmalloc_minalign, size_index_elem, kmalloc_size_roundup,
-    DMA_GET_CACHE_ALIGNMENT, ALL_KMALLOC_TYPES, KMALLOC_CREATE_INDEXES,
-    KMALLOC_INFO_SIZE, KMALLOC_MAX_CACHE_SIZE, KMALLOC_MAX_SIZE,
-    KMALLOC_MIN_SIZE, KMALLOC_NAMES, KMALLOC_SHIFT_HIGH, KMALLOC_SHIFT_LOW,
-    KMALLOC_SHIFT_MAX, KMALLOC_SIZE_INDEX, KmallocCacheType, NR_KMALLOC_TYPES,
+    create_kmalloc_cache_geometry, kmalloc_cache_type_flags, kmalloc_minalign,
+    kmalloc_size_roundup, size_index_elem, KmallocCacheType, ALL_KMALLOC_TYPES,
+    DMA_GET_CACHE_ALIGNMENT, KMALLOC_CREATE_INDEXES, KMALLOC_INFO_SIZE, KMALLOC_MAX_CACHE_SIZE,
+    KMALLOC_MAX_SIZE, KMALLOC_MIN_SIZE, KMALLOC_NAMES, KMALLOC_SHIFT_HIGH, KMALLOC_SHIFT_LOW,
+    KMALLOC_SHIFT_MAX, KMALLOC_SIZE_INDEX, NR_KMALLOC_TYPES,
 };
 
 // --- K1: the kmalloc constants + the bucket tables (the fixed
@@ -48,19 +47,15 @@ fn k1_bucket_tables() {
     assert_eq!(
         KMALLOC_INFO_SIZE,
         [
-            0, 96, 192, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096,
-            8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576,
-            2097152
+            0, 96, 192, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536,
+            131072, 262144, 524288, 1048576, 2097152
         ]
     );
     // kmalloc_size_index[24] (slab_common.c:772-797) — the small-size
     // (<= 192, 8-byte steps) → cache-index map.
     assert_eq!(
         KMALLOC_SIZE_INDEX,
-        [
-            3, 4, 5, 5, 6, 6, 6, 6, 1, 1, 1, 1, 7, 7, 7, 7, 2, 2, 2, 2, 2,
-            2, 2, 2
-        ]
+        [3, 4, 5, 5, 6, 6, 6, 6, 1, 1, 1, 1, 7, 7, 7, 7, 2, 2, 2, 2, 2, 2, 2, 2]
     );
     // size_index_elem(bytes) = (bytes - 1) / 8 (slab.h:419-422).
     assert_eq!(size_index_elem(8), 0);

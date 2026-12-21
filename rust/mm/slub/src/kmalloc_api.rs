@@ -22,10 +22,10 @@
 use buddy::BuddyObjModel;
 
 use crate::geometry::PAGE_SIZE;
-use crate::ksize::ZERO_SIZE_PTR;
 use crate::kmalloc::KMALLOC_MAX_CACHE_SIZE;
+use crate::ksize::ZERO_SIZE_PTR;
 use crate::sheaf::{kmalloc_charge, kmalloc_large, SlubState};
-use crate::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError};
+use crate::slab::{SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 use crate::{gfp, large};
 
 /// `kmalloc_node(size, flags, node)` (slab.h:1054+):
@@ -88,7 +88,10 @@ pub fn kmalloc_array(
     size: u32,
     gfp: u32,
 ) -> Result<Option<u64>, SlabError> {
-    let Some(bytes) = (n as u64).checked_mul(size as u64).filter(|&b| b <= u32::MAX as u64) else {
+    let Some(bytes) = (n as u64)
+        .checked_mul(size as u64)
+        .filter(|&b| b <= u32::MAX as u64)
+    else {
         return Ok(None);
     };
     kmalloc(state, model, zonelist, bytes as u32, gfp)
@@ -209,12 +212,7 @@ fn zero_if_requested(
 /// Byte copy between two slab-backed objects (the
 /// `memcpy(ret, p, min(new_size, orig_size))` of
 /// `__do_krealloc`'s alloc_new path).
-fn copy_backing(
-    state: &mut SlubState,
-    src: u64,
-    dst: u64,
-    len: u32,
-) -> Result<(), SlabError> {
+fn copy_backing(state: &mut SlubState, src: u64, dst: u64, len: u32) -> Result<(), SlabError> {
     let mut remaining = len as usize;
     let mut off = 0usize;
     while remaining > 0 {

@@ -20,34 +20,31 @@
 //! 2000, 2002, ..., 2010 (k512_N S1..6).
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
-    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE,
-    ZONE_DMA,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
 use slub::boot::{self, EINVAL};
-use slub::cache::{calculate_min_partial, KmemCache, SLAB_CACHE_DMA,
-                  SLAB_KMALLOC, SLAB_RECLAIM_ACCOUNT};
+use slub::cache::{
+    calculate_min_partial, KmemCache, SLAB_CACHE_DMA, SLAB_KMALLOC, SLAB_RECLAIM_ACCOUNT,
+};
 use slub::geometry::{OrderConfig, OO_SHIFT};
 use slub::init_chain::{
-    bootstrap, bootstrap_cache_sheaves, bootstrap_kmalloc_sheaves,
-    create_kmalloc_cache, desc_zalloc, do_kmem_cache_create_tail,
-    early_kmem_cache_node_alloc, init_kmem_cache_nodes, kmem_cache_init,
-    new_kmalloc_cache, BOOT_CACHE_FLAGS, BOOT_KMEM_CACHE_SIZE, CACHE_NONE,
-    ENOMEM, KMEM_CACHE_NODE_SIZE, NODE_BARN_SIZE, NR_CPU_IDS, NR_NODE_IDS,
-    SLAB_STATE_DOWN, SLAB_STATE_FULL, SLAB_STATE_PARTIAL, SLAB_STATE_UP,
+    bootstrap, bootstrap_cache_sheaves, bootstrap_kmalloc_sheaves, create_kmalloc_cache,
+    desc_zalloc, do_kmem_cache_create_tail, early_kmem_cache_node_alloc, init_kmem_cache_nodes,
+    kmem_cache_init, new_kmalloc_cache, BOOT_CACHE_FLAGS, BOOT_KMEM_CACHE_SIZE, CACHE_NONE, ENOMEM,
+    KMEM_CACHE_NODE_SIZE, NODE_BARN_SIZE, NR_CPU_IDS, NR_NODE_IDS, SLAB_STATE_DOWN,
+    SLAB_STATE_FULL, SLAB_STATE_PARTIAL, SLAB_STATE_UP,
 };
 use slub::kmalloc::{
-    KmallocCacheType, ALL_KMALLOC_TYPES, KMALLOC_CREATE_INDEXES,
-    KMALLOC_INFO_SIZE, KMALLOC_NAMES,
+    KmallocCacheType, ALL_KMALLOC_TYPES, KMALLOC_CREATE_INDEXES, KMALLOC_INFO_SIZE, KMALLOC_NAMES,
 };
 use slub::sheaf::{
-    init_percpu_sheaves, new_slab, SlubState, BSP_CPU, GFP_KERNEL,
-    KMALLOC_CACHE_MISSING, NR_POSSIBLE_CPUS, SHEAF_BOOTSTRAP, SHEAF_NONE,
+    init_percpu_sheaves, new_slab, SlubState, BSP_CPU, GFP_KERNEL, KMALLOC_CACHE_MISSING,
+    NR_POSSIBLE_CPUS, SHEAF_BOOTSTRAP, SHEAF_NONE,
 };
 use slub::slab::{
-    alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE,
-    SLAB_ALLOC_DEFAULT,
+    alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
 };
 
 /// The host-test buddy instantiation (F.4d: the OBJECT model — the
@@ -81,9 +78,7 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
     // slice and the bump cursor regions are disjoint; base is
     // 2 MiB-aligned.
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -111,7 +106,6 @@ fn list_pfns(m: &Model, order: usize, mt: usize) -> Vec<u64> {
     v
 }
 
-
 /// The reference boot `OrderConfig` (as the other test files).
 fn ref_order_cfg() -> OrderConfig {
     OrderConfig {
@@ -134,7 +128,8 @@ fn seeded_model() -> Model {
     let arena = PageArena::new(sparse_backing(&memory));
     let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
     m.memmap_init(&memory, 0x1000).unwrap();
-    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000)
+        .unwrap();
     m
 }
 
@@ -142,12 +137,7 @@ fn seeded_model() -> Model {
 fn seed_o0(model: &mut Model, pfns: impl IntoIterator<Item = u64>) {
     for pfn in pfns {
         model
-            .oracle_seed_buddy_block(
-                ZONE_DMA,
-                0,
-                MIGRATE_UNMOVABLE as usize,
-                pfn,
-            )
+            .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, pfn)
             .unwrap();
     }
 }
@@ -160,12 +150,7 @@ fn seed_init_blocks(model: &mut Model) {
     for i in 0..6u64 {
         let pfn = 2000 + 2 * i;
         model
-            .oracle_seed_buddy_block(
-                ZONE_DMA,
-                1,
-                MIGRATE_UNMOVABLE as usize,
-                pfn,
-            )
+            .oracle_seed_buddy_block(ZONE_DMA, 1, MIGRATE_UNMOVABLE as usize, pfn)
             .unwrap();
     }
 }
@@ -194,8 +179,14 @@ fn run_chain_inner() -> (Box<SlubState>, Box<Model>, String) {
     let mut state = SlubState::new();
     let zonelist = [ZONE_DMA];
     let mut banner = String::new();
-    kmem_cache_init(&mut state, &mut model, &zonelist, &ref_order_cfg(), &mut banner)
-        .unwrap();
+    kmem_cache_init(
+        &mut state,
+        &mut model,
+        &zonelist,
+        &ref_order_cfg(),
+        &mut banner,
+    )
+    .unwrap();
     (Box::new(state), Box::new(model), banner)
 }
 
@@ -240,10 +231,18 @@ fn ic1_early_node_alloc() {
     assert_eq!(e.order, 0);
     assert!(e.on_partial, "the __add_partial(ADD_TO_HEAD) — :7894");
     assert_eq!(state.table.freelist_head(idx).unwrap(), 1);
-    assert_eq!(state.table.get_freepointer(idx, 0).unwrap(), -1, "obj0's freeptr = NULL — :7877");
+    assert_eq!(
+        state.table.get_freepointer(idx, 0).unwrap(),
+        -1,
+        "obj0's freeptr = NULL — :7877"
+    );
     assert_eq!(state.table.get_freepointer(idx, 1).unwrap(), 2);
     assert_eq!(state.table.get_freepointer(idx, 62).unwrap(), 63);
-    assert_eq!(state.table.get_freepointer(idx, 63).unwrap(), -1, "the tail NULL");
+    assert_eq!(
+        state.table.get_freepointer(idx, 63).unwrap(),
+        -1,
+        "the tail NULL"
+    );
     // The node struct object (obj0 — the baseline: n).
     assert_eq!(object_address(1000, 64, 0), object_address(1000, 64, 0));
 
@@ -346,7 +345,10 @@ fn ic3_bootstrap_case1() {
     state.kmem_cache_id = a; // the static IS the descriptor cache.
     state.slab_state = SLAB_STATE_PARTIAL;
     init_percpu_sheaves(&mut state, &mut model, &zonelist, a).unwrap();
-    assert_eq!(state.cache_sheaves[a as usize].percpu[0].main, SHEAF_BOOTSTRAP);
+    assert_eq!(
+        state.cache_sheaves[a as usize].percpu[0].main,
+        SHEAF_BOOTSTRAP
+    );
 
     let c = bootstrap(&mut state, &mut model, &zonelist, a).unwrap();
     assert_eq!(c, 1, "the registry id sequence (the static = 0)");
@@ -369,7 +371,10 @@ fn ic3_bootstrap_case1() {
     assert_eq!(state.node_lists[c as usize].partial_at(0).unwrap(), 1000);
     assert_eq!(state.node_lists[a as usize].partial_len(), 0);
     // The cache_sheaves move.
-    assert_eq!(state.cache_sheaves[c as usize].percpu[0].main, SHEAF_BOOTSTRAP);
+    assert_eq!(
+        state.cache_sheaves[c as usize].percpu[0].main,
+        SHEAF_BOOTSTRAP
+    );
     assert_eq!(state.cache_sheaves[a as usize].percpu[0].main, SHEAF_NONE);
 }
 
@@ -386,16 +391,37 @@ fn ic3_bootstrap_case2() {
     // The static (the kn shape — geometry 64) + a PRE-EXISTING slab
     // @ 2000 (the early-alloc counterpart: new_slab + the take 1).
     let b = add_boot_cache(&mut state, "kmem_cache_node", KMEM_CACHE_NODE_SIZE);
-    let slab = new_slab(&mut state, &mut model, &zonelist, b, GFP_KERNEL,
-        SLAB_ALLOC_DEFAULT, NUMA_NO_NODE)
-        .unwrap()
-        .expect("block 2000");
+    let slab = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        b,
+        GFP_KERNEL,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 2000");
     assert_eq!(slab.base_pfn, 2000);
     let mut out = [0u64; 1];
     let b_desc = *state.registry.get(b).unwrap();
-    alloc_from_new_slab(&mut state.table, &mut state.node_lists[b as usize],
-        &b_desc, 2000, &mut out, 1).unwrap();
-    assert_eq!(state.table.entry(state.table.find_by_pfn(2000).unwrap()).unwrap().inuse, 1);
+    alloc_from_new_slab(
+        &mut state.table,
+        &mut state.node_lists[b as usize],
+        &b_desc,
+        2000,
+        &mut out,
+        1,
+    )
+    .unwrap();
+    assert_eq!(
+        state
+            .table
+            .entry(state.table.find_by_pfn(2000).unwrap())
+            .unwrap()
+            .inuse,
+        1
+    );
     // The kmem_cache global (the descriptor cache — a DIFFERENT cache).
     let d = add_boot_cache(&mut state, "kmem_cache", BOOT_KMEM_CACHE_SIZE);
     state.kmem_cache_id = d;
@@ -461,15 +487,20 @@ fn ic4_desc_zalloc_and_tail() {
 
     do_kmem_cache_create_tail(&mut state, &mut model, &zonelist, x).unwrap();
     // The min_partial (size 64: ilog2/2 = 3 → max(5, 3) = 5).
-    assert_eq!(state.registry.get(x).unwrap().min_partial,
-        calculate_min_partial(64));
+    assert_eq!(
+        state.registry.get(x).unwrap().min_partial,
+        calculate_min_partial(64)
+    );
     assert_eq!(state.registry.get(x).unwrap().min_partial, 5);
     // The node struct (the kn new slab @ 1001 — obj0 — inuse 1).
     let kn_idx = state.table.find_by_pfn(1001).unwrap();
     assert_eq!(state.table.entry(kn_idx).unwrap().inuse, 1);
     // The sheaf init (capacity 0 → the bootstrap sentinels ×4).
     for cpu in 0..NR_POSSIBLE_CPUS {
-        assert_eq!(state.cache_sheaves[x as usize].percpu[cpu].main, SHEAF_BOOTSTRAP);
+        assert_eq!(
+            state.cache_sheaves[x as usize].percpu[cpu].main,
+            SHEAF_BOOTSTRAP
+        );
     }
     // The CACHE_NONE guard is a separate test (ic4b): a second live
     // SlubState alongside this one would put two backing pools on
@@ -484,8 +515,10 @@ fn ic4b_desc_zalloc_cache_none_guard() {
     assert_eq!(fresh.kmem_cache_id, CACHE_NONE);
     assert_eq!(fresh.kmem_cache_node_id, CACHE_NONE);
     assert_eq!(fresh.slab_state, SLAB_STATE_DOWN);
-    assert_eq!(desc_zalloc(&mut fresh, &mut model, &zonelist),
-        Err(SlabError::CacheIdOutOfRange(CACHE_NONE)));
+    assert_eq!(
+        desc_zalloc(&mut fresh, &mut model, &zonelist),
+        Err(SlabError::CacheIdOutOfRange(CACHE_NONE))
+    );
 }
 
 // ===========================================================================
@@ -523,14 +556,21 @@ fn ic5_full_chain_registry() {
 
     // The kmalloc maps (the type-major id sequence: NORMAL 4-16,
     // RECLAIM 17-29, DMA 30-42; idx 0 MISSING).
-    for (ty, base) in [(KmallocCacheType::Normal, 4u32),
-        (KmallocCacheType::Reclaim, 17), (KmallocCacheType::Dma, 30)] {
+    for (ty, base) in [
+        (KmallocCacheType::Normal, 4u32),
+        (KmallocCacheType::Reclaim, 17),
+        (KmallocCacheType::Dma, 30),
+    ] {
         for idx in KMALLOC_CREATE_INDEXES {
-            assert_eq!(state.kmalloc_maps.caches[ty as usize][idx],
-                base + idx as u32 - 1);
+            assert_eq!(
+                state.kmalloc_maps.caches[ty as usize][idx],
+                base + idx as u32 - 1
+            );
         }
-        assert_eq!(state.kmalloc_maps.caches[ty as usize][0],
-            KMALLOC_CACHE_MISSING);
+        assert_eq!(
+            state.kmalloc_maps.caches[ty as usize][0],
+            KMALLOC_CACHE_MISSING
+        );
     }
 
     // The geometry spot checks (the hand-derived values).
@@ -561,25 +601,45 @@ fn ic5_full_chain_registry() {
     assert_eq!(k96.oo.x, oo(0, 42));
     assert_eq!(k96.sheaf_capacity, 60);
     // The type flags (the RECLAIM/DMA classes).
-    assert_eq!(state.registry.get(17).unwrap().flags,
-        SLAB_KMALLOC | SLAB_RECLAIM_ACCOUNT);
+    assert_eq!(
+        state.registry.get(17).unwrap().flags,
+        SLAB_KMALLOC | SLAB_RECLAIM_ACCOUNT
+    );
     assert_eq!(state.registry.get(17).unwrap().name, "kmalloc-rcl-96");
-    assert_eq!(state.registry.get(30).unwrap().flags,
-        SLAB_KMALLOC | SLAB_CACHE_DMA);
+    assert_eq!(
+        state.registry.get(30).unwrap().flags,
+        SLAB_KMALLOC | SLAB_CACHE_DMA
+    );
     assert_eq!(state.registry.get(30).unwrap().name, "dma-kmalloc-96");
     // The capacity classes (the idx 8-9 → 28; idx 10-11 → 12; idx
     // 12-13 → 4 — the calculate_sheaf_capacity derivation).
-    assert_eq!(state.registry.get(11).unwrap().sheaf_capacity, 28, "kmalloc-256");
-    assert_eq!(state.registry.get(13).unwrap().sheaf_capacity, 12, "kmalloc-1k");
-    assert_eq!(state.registry.get(15).unwrap().sheaf_capacity, 4, "kmalloc-4k");
+    assert_eq!(
+        state.registry.get(11).unwrap().sheaf_capacity,
+        28,
+        "kmalloc-256"
+    );
+    assert_eq!(
+        state.registry.get(13).unwrap().sheaf_capacity,
+        12,
+        "kmalloc-1k"
+    );
+    assert_eq!(
+        state.registry.get(15).unwrap().sheaf_capacity,
+        4,
+        "kmalloc-4k"
+    );
     // The names table cross-check (all 39).
     for ty in ALL_KMALLOC_TYPES {
         for idx in KMALLOC_CREATE_INDEXES {
             let id = state.kmalloc_maps.caches[ty as usize][idx];
-            assert_eq!(state.registry.get(id).unwrap().name,
-                KMALLOC_NAMES[ty as usize][idx]);
-            assert_eq!(state.registry.get(id).unwrap().object_size,
-                KMALLOC_INFO_SIZE[idx]);
+            assert_eq!(
+                state.registry.get(id).unwrap().name,
+                KMALLOC_NAMES[ty as usize][idx]
+            );
+            assert_eq!(
+                state.registry.get(id).unwrap().object_size,
+                KMALLOC_INFO_SIZE[idx]
+            );
         }
     }
 }
@@ -779,14 +839,18 @@ fn ic7_full_chain_sheaves() {
     // (4-42): the pool mains.
     for id in 2..4u32 {
         for cpu in 0..NR_POSSIBLE_CPUS {
-            assert_eq!(state.cache_sheaves[id as usize].percpu[cpu].main,
-                SHEAF_BOOTSTRAP);
+            assert_eq!(
+                state.cache_sheaves[id as usize].percpu[cpu].main,
+                SHEAF_BOOTSTRAP
+            );
         }
     }
     for id in 0..2u32 {
         for cpu in 0..NR_POSSIBLE_CPUS {
-            assert_eq!(state.cache_sheaves[id as usize].percpu[cpu].main,
-                SHEAF_NONE, "the reset dead static slot");
+            assert_eq!(
+                state.cache_sheaves[id as usize].percpu[cpu].main, SHEAF_NONE,
+                "the reset dead static slot"
+            );
         }
     }
     let mut pool_mains = 0;
@@ -898,8 +962,15 @@ fn ic8_zalloc_oom_panic() {
     // The kn global (unused — the zalloc fails first).
     let kn = add_boot_cache(&mut state, "kmem_cache_node", KMEM_CACHE_NODE_SIZE);
     state.kmem_cache_node_id = kn;
-    create_kmalloc_cache(&mut state, &mut model, &zonelist, &ref_order_cfg(),
-        KmallocCacheType::Normal, 6).unwrap();
+    create_kmalloc_cache(
+        &mut state,
+        &mut model,
+        &zonelist,
+        &ref_order_cfg(),
+        KmallocCacheType::Normal,
+        6,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -921,8 +992,15 @@ fn ic8_node_init_einval_panic() {
     // The global sheaf inits (the creation-tail counterparts).
     init_percpu_sheaves(&mut state, &mut model, &zonelist, b).unwrap();
     init_percpu_sheaves(&mut state, &mut model, &zonelist, kn).unwrap();
-    create_kmalloc_cache(&mut state, &mut model, &zonelist, &ref_order_cfg(),
-        KmallocCacheType::Normal, 6).unwrap();
+    create_kmalloc_cache(
+        &mut state,
+        &mut model,
+        &zonelist,
+        &ref_order_cfg(),
+        KmallocCacheType::Normal,
+        6,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -946,10 +1024,24 @@ fn ic8_sheaf_enomem_surface() {
     init_percpu_sheaves(&mut state, &mut model, &zonelist, b).unwrap();
     init_percpu_sheaves(&mut state, &mut model, &zonelist, kn).unwrap();
     // The k64 + k512 caches (the charging targets — the maps).
-    new_kmalloc_cache(&mut state, &mut model, &zonelist, &ref_order_cfg(),
-        KmallocCacheType::Normal, 6).unwrap();
-    new_kmalloc_cache(&mut state, &mut model, &zonelist, &ref_order_cfg(),
-        KmallocCacheType::Normal, 9).unwrap();
+    new_kmalloc_cache(
+        &mut state,
+        &mut model,
+        &zonelist,
+        &ref_order_cfg(),
+        KmallocCacheType::Normal,
+        6,
+    )
+    .unwrap();
+    new_kmalloc_cache(
+        &mut state,
+        &mut model,
+        &zonelist,
+        &ref_order_cfg(),
+        KmallocCacheType::Normal,
+        9,
+    )
+    .unwrap();
     // The subject cache X (the flags 0 → the capacity 60 — the
     // calculate_sizes sheaf path).
     let mut x = KmemCache::new_zero();
@@ -960,8 +1052,7 @@ fn ic8_sheaf_enomem_surface() {
     // capacity 60 → the barn charging — the k64 new slab @ 1002); the
     // sheaf init: the kmalloc-512 charging → the new_slab(k512) → NO
     // o1 block → None → SheafBootstrapFailed.
-    let err = do_kmem_cache_create_tail(&mut state, &mut model, &zonelist, x_id)
-        .unwrap_err();
+    let err = do_kmem_cache_create_tail(&mut state, &mut model, &zonelist, x_id).unwrap_err();
     assert_eq!(err, SlabError::SheafBootstrapFailed);
     // The errno mapping cross-check (the -ENOMEM / -EINVAL constants).
     assert_eq!(ENOMEM, 12);
@@ -999,16 +1090,46 @@ fn ic9_sub_units() {
     // early alloc took the HEAD (1000 — the kn slab); the desc zalloc
     // takes the next (the kc new slab @ 1001 — obj0) + the node struct
     // (the kn slab @ 1000 — obj1) + the maps.
-    new_kmalloc_cache(&mut state, &mut model, &zonelist, &ref_order_cfg(),
-        KmallocCacheType::Normal, 6).unwrap();
+    new_kmalloc_cache(
+        &mut state,
+        &mut model,
+        &zonelist,
+        &ref_order_cfg(),
+        KmallocCacheType::Normal,
+        6,
+    )
+    .unwrap();
     let k64_id = state.kmalloc_maps.caches[0][6];
     assert_ne!(k64_id, KMALLOC_CACHE_MISSING);
     assert_eq!(state.registry.get(k64_id).unwrap().name, "kmalloc-64");
-    assert_eq!(state.table.entry(state.table.find_by_pfn(1000).unwrap()).unwrap().inuse, 2, "the kn slab (early obj0 + the node obj1)");
-    assert_eq!(state.table.entry(state.table.find_by_pfn(1001).unwrap()).unwrap().inuse, 1, "the kc slab (the desc obj0)");
+    assert_eq!(
+        state
+            .table
+            .entry(state.table.find_by_pfn(1000).unwrap())
+            .unwrap()
+            .inuse,
+        2,
+        "the kn slab (early obj0 + the node obj1)"
+    );
+    assert_eq!(
+        state
+            .table
+            .entry(state.table.find_by_pfn(1001).unwrap())
+            .unwrap()
+            .inuse,
+        1,
+        "the kc slab (the desc obj0)"
+    );
     // The map guard (the second call — the slot populated → no-op).
-    new_kmalloc_cache(&mut state, &mut model, &zonelist, &ref_order_cfg(),
-        KmallocCacheType::Normal, 6).unwrap();
+    new_kmalloc_cache(
+        &mut state,
+        &mut model,
+        &zonelist,
+        &ref_order_cfg(),
+        KmallocCacheType::Normal,
+        6,
+    )
+    .unwrap();
     assert_eq!(state.kmalloc_maps.caches[0][6], k64_id, "the guard");
 
     // The bootstrap_cache_sheaves capacity-0 exit (the boot cache —
@@ -1024,8 +1145,7 @@ fn ic9_sub_units() {
     // new slab @ 1002 — obj0) + the sheaf charging → k512 MISSING →
     // the KmallocCacheMissing Err propagation (the fail-loud
     // discipline — recorded).
-    let err = bootstrap_kmalloc_sheaves(&mut state, &mut model, &zonelist)
-        .unwrap_err();
+    let err = bootstrap_kmalloc_sheaves(&mut state, &mut model, &zonelist).unwrap_err();
     assert_eq!(err, SlabError::KmallocCacheMissing(0, 9));
     // The side effects before the failure: the barn allocated; the
     // k64 slab barn object.

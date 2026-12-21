@@ -16,12 +16,10 @@
 //! slub_min_order 0, slub_max_order 3, slub_min_objects 0, 4 CPUs.
 
 use slub::boot::{
-    create_boot_cache, arch_slab_minalign, calculate_alignment,
-    ARCH_KMALLOC_MINALIGN, ARCH_SLAB_MINALIGN, EINVAL,
+    arch_slab_minalign, calculate_alignment, create_boot_cache, ARCH_KMALLOC_MINALIGN,
+    ARCH_SLAB_MINALIGN, EINVAL,
 };
-use slub::cache::{
-    KmemCache, GFP_COMP, SLAB_HWCACHE_ALIGN, SLAB_KMALLOC, SLAB_NO_SHEAVES,
-};
+use slub::cache::{KmemCache, GFP_COMP, SLAB_HWCACHE_ALIGN, SLAB_KMALLOC, SLAB_NO_SHEAVES};
 use slub::geometry::{KmemCacheOrderObjects, OrderConfig};
 
 /// The reference boot `OrderConfig` (the golden SLUB line inputs).
@@ -151,35 +149,17 @@ fn a5_boot_cache_kmalloc_align_floor() {
     // WITH HWCACHE_ALIGN — the floor feeds calculate_alignment:
     // size 96: floor 32; ralign: 96 <= 32? no -> 64; max(32, 64) = 64.
     let mut c = fresh_cache();
-    create_boot_cache(
-        &mut c,
-        "kh96",
-        96,
-        SLAB_KMALLOC | SLAB_HWCACHE_ALIGN,
-        &cfg,
-    );
+    create_boot_cache(&mut c, "kh96", 96, SLAB_KMALLOC | SLAB_HWCACHE_ALIGN, &cfg);
     assert_eq!(c.align, 64);
     // size 24: floor 8; ralign: 24 <= 32 -> 32; 24 <= 16? NO (24 > 16)
     // -> stop at 32; max(8, 32) = 32.
     let mut c = fresh_cache();
-    create_boot_cache(
-        &mut c,
-        "kh24",
-        24,
-        SLAB_KMALLOC | SLAB_HWCACHE_ALIGN,
-        &cfg,
-    );
+    create_boot_cache(&mut c, "kh24", 24, SLAB_KMALLOC | SLAB_HWCACHE_ALIGN, &cfg);
     assert_eq!(c.align, 32);
     // size 32: floor 32; ralign: 32<=32->32; 32<=16? no -> 32;
     // max(32, 32) = 32.
     let mut c = fresh_cache();
-    create_boot_cache(
-        &mut c,
-        "kh32",
-        32,
-        SLAB_KMALLOC | SLAB_HWCACHE_ALIGN,
-        &cfg,
-    );
+    create_boot_cache(&mut c, "kh32", 32, SLAB_KMALLOC | SLAB_HWCACHE_ALIGN, &cfg);
     assert_eq!(c.align, 32);
 }
 

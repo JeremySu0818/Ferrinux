@@ -51,11 +51,10 @@ use buddy::BuddyObjModel;
 
 use crate::boot::calculate_alignment;
 use crate::cache::{
-    align_up, calculate_sizes, is_aligned, KmemCache, KmemCacheArgs, SlabFlags,
-    SIZEOF_VOID_P, SLAB_CACHE_DMA, SLAB_CACHE_DMA32, SLAB_CONSISTENCY_CHECKS,
-    SLAB_HWCACHE_ALIGN, SLAB_KMALLOC, SLAB_NOLEAKTRACE, SLAB_NO_MERGE,
-    SLAB_NO_USER_FLAGS, SLAB_PANIC, SLAB_POISON, SLAB_RED_ZONE,
-    SLAB_RECLAIM_ACCOUNT, SLAB_STORE_USER, SLAB_TRACE, SLAB_TYPESAFE_BY_RCU,
+    align_up, calculate_sizes, is_aligned, KmemCache, KmemCacheArgs, SlabFlags, SIZEOF_VOID_P,
+    SLAB_CACHE_DMA, SLAB_CACHE_DMA32, SLAB_CONSISTENCY_CHECKS, SLAB_HWCACHE_ALIGN, SLAB_KMALLOC,
+    SLAB_NOLEAKTRACE, SLAB_NO_MERGE, SLAB_NO_USER_FLAGS, SLAB_PANIC, SLAB_POISON,
+    SLAB_RECLAIM_ACCOUNT, SLAB_RED_ZONE, SLAB_STORE_USER, SLAB_TRACE, SLAB_TYPESAFE_BY_RCU,
 };
 use crate::geometry::OrderConfig;
 use crate::init_chain::{desc_zalloc, do_kmem_cache_create_tail};
@@ -69,11 +68,8 @@ use crate::slab::{CacheRegistry, SlabError};
 /// `SLAB_DEBUG_FLAGS` (`mm/slab.h:492`) — RED_ZONE | POISON | STORE_USER
 /// | TRACE | CONSISTENCY_CHECKS (SLAB_DEBUG_OBJECTS absent —
 /// `__SLAB_FLAG_UNUSED`).
-pub const SLAB_DEBUG_FLAGS: SlabFlags = SLAB_RED_ZONE
-    | SLAB_POISON
-    | SLAB_STORE_USER
-    | SLAB_TRACE
-    | SLAB_CONSISTENCY_CHECKS;
+pub const SLAB_DEBUG_FLAGS: SlabFlags =
+    SLAB_RED_ZONE | SLAB_POISON | SLAB_STORE_USER | SLAB_TRACE | SLAB_CONSISTENCY_CHECKS;
 
 /// `SLAB_NEVER_MERGE` (`mm/slab_common.c:50-52`) — DEBUG_FLAGS |
 /// TYPESAFE_BY_RCU | NOLEAKTRACE | FAILSLAB | NO_MERGE | OBJ_EXT_IN_OBJ.
@@ -87,8 +83,7 @@ pub const SLAB_NEVER_MERGE: SlabFlags =
 /// CACHE_DMA | CACHE_DMA32 | ACCOUNT | MAY_ACCOUNT. The reference config:
 /// ACCOUNT + MAY_ACCOUNT are `__SLAB_FLAG_UNUSED` (0) → RECLAIM_ACCOUNT
 /// | CACHE_DMA | CACHE_DMA32.
-pub const SLAB_MERGE_SAME: SlabFlags =
-    SLAB_RECLAIM_ACCOUNT | SLAB_CACHE_DMA | SLAB_CACHE_DMA32;
+pub const SLAB_MERGE_SAME: SlabFlags = SLAB_RECLAIM_ACCOUNT | SLAB_CACHE_DMA | SLAB_CACHE_DMA32;
 
 /// `SLAB_CORE_FLAGS` (`mm/slab.h:485-490`) — HWCACHE_ALIGN | CACHE_DMA |
 /// CACHE_DMA32 | PANIC | TYPESAFE_BY_RCU | DEBUG_OBJECTS | NOLEAKTRACE |
@@ -278,8 +273,7 @@ fn create_cache(
     // violation is a caller bug (fail-loud; the baseline panics under
     // SLAB_PANIC).
     if args.use_freeptr_offset
-        && (args.freeptr_offset >= object_size
-            || !is_aligned(args.freeptr_offset, SIZEOF_VOID_P))
+        && (args.freeptr_offset >= object_size || !is_aligned(args.freeptr_offset, SIZEOF_VOID_P))
     {
         panic!(
             "create_cache({name}): invalid freeptr_offset {} (object_size {object_size})",
@@ -363,9 +357,7 @@ pub fn kmem_cache_create(
     // flags are within the permitted set; a violation is a caller bug
     // (fail-loud — the baseline panics under SLAB_PANIC).
     if flags & !SLAB_FLAGS_PERMITTED != 0 {
-        panic!(
-            "kmem_cache_create({name}): flags {flags:#x} outside SLAB_FLAGS_PERMITTED"
-        );
+        panic!("kmem_cache_create({name}): flags {flags:#x} outside SLAB_FLAGS_PERMITTED");
     }
     // [the memcg SLAB_MAY_ACCOUNT block (:366-367) — MEMCG unset →
     //  skipped; the usercopy block (:369-374) — HARDENED_USERCOPY unset

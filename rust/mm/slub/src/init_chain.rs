@@ -96,24 +96,21 @@ use core::fmt::Write;
 
 use crate::boot::{self, EINVAL};
 use crate::cache::{
-    calculate_min_partial, calculate_sheaf_capacity, KmemCache,
-    KmemCacheArgs, SlabFlags, SLAB_HWCACHE_ALIGN, SLAB_NO_SHEAVES,
+    calculate_min_partial, calculate_sheaf_capacity, KmemCache, KmemCacheArgs, SlabFlags,
+    SLAB_HWCACHE_ALIGN, SLAB_NO_SHEAVES,
 };
 use crate::geometry::OrderConfig;
-use crate::init::{
-    self, cache_line_size, SLUB_MAX_ORDER, SLUB_MIN_OBJECTS, SLUB_MIN_ORDER,
-};
+use crate::init::{self, cache_line_size, SLUB_MAX_ORDER, SLUB_MIN_OBJECTS, SLUB_MIN_ORDER};
 use crate::kmalloc::{
-    self, KmallocCacheType, KMALLOC_CREATE_INDEXES, KMALLOC_INFO_SIZE,
-    KMALLOC_NAMES, KMALLOC_SHIFT_HIGH,
+    self, KmallocCacheType, KMALLOC_CREATE_INDEXES, KMALLOC_INFO_SIZE, KMALLOC_NAMES,
+    KMALLOC_SHIFT_HIGH,
 };
 use crate::sheaf::{
-    self, __alloc_empty_sheaf, init_percpu_sheaves, new_slab, Barn,
-    SlabAllocContext, SlubState, KMALLOC_CACHE_MISSING, NR_POSSIBLE_CPUS,
+    self, __alloc_empty_sheaf, init_percpu_sheaves, new_slab, Barn, SlabAllocContext, SlubState,
+    KMALLOC_CACHE_MISSING, NR_POSSIBLE_CPUS,
 };
 use crate::slab::{
-    build_slab_freelist, NodeLists, SlabError, SlabObjIter, NUMA_NO_NODE,
-    SLAB_ALLOC_DEFAULT,
+    build_slab_freelist, NodeLists, SlabError, SlabObjIter, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
 };
 
 // ---------------------------------------------------------------------------
@@ -493,9 +490,7 @@ pub fn early_kmem_cache_node_alloc(
         Some(a) => a,
         // The BUG_ON(!slab) (:7867 — the mirror: the halt; the
         // golden-window unreachability recorded).
-        None => panic!(
-            "BUG: early_kmem_cache_node_alloc: new_slab(kmem_cache_node) returned NULL"
-        ),
+        None => panic!("BUG: early_kmem_cache_node_alloc: new_slab(kmem_cache_node) returned NULL"),
     };
     let base_pfn = alloc.base_pfn;
     let idx = state.table.find_by_pfn(base_pfn)?;
@@ -503,9 +498,9 @@ pub fn early_kmem_cache_node_alloc(
     // 4. the iter + obj0 (the node struct).
     let mut iter = SlabObjIter::new();
     let _n_addr = iter.next_address(base_pfn, s.size); // obj0 — the iter advances to obj1.
-    // [BUG_ON(!n) (:7876) — the iter always yields obj0 (a fresh slab)
-    //  — dead.]
-    // set_freepointer(kmem_cache_node, n, NULL) (:7877).
+                                                       // [BUG_ON(!n) (:7876) — the iter always yields obj0 (a fresh slab)
+                                                       //  — dead.]
+                                                       // set_freepointer(kmem_cache_node, n, NULL) (:7877).
     state.table.set_freepointer(idx, 0, -1)?;
 
     // 5. the inuse + the freelist build (the iter at obj1).
@@ -587,8 +582,7 @@ pub fn bootstrap(
     // 3. the state move (the per_node/cpu_sheaves/barn pointer-copy
     //    counterpart — recorded) + the reset of the dead static slot.
     state.node_lists[s_id as usize] = state.node_lists[static_id as usize];
-    state.cache_sheaves[s_id as usize] =
-        state.cache_sheaves[static_id as usize];
+    state.cache_sheaves[s_id as usize] = state.cache_sheaves[static_id as usize];
     state.barns[s_id as usize] = state.barns[static_id as usize];
     state.node_lists[static_id as usize] = NodeLists::new();
     state.cache_sheaves[static_id as usize] = sheaf::CacheSheaves::ZERO;
@@ -634,11 +628,7 @@ fn creation_errno(e: &SlabError) -> Option<i32> {
 /// The `create_kmalloc_cache`/`create_boot_cache` creation-panic
 /// counterpart (slab_common.c:734-736): the faithful-errno panic /
 /// the Err propagation (recorded above).
-fn panic_or_propagate(
-    name: &str,
-    size: u32,
-    e: SlabError,
-) -> Result<(), SlabError> {
+fn panic_or_propagate(name: &str, size: u32, e: SlabError) -> Result<(), SlabError> {
     match creation_errno(&e) {
         Some(code) => {
             panic!(
@@ -837,10 +827,7 @@ pub fn bootstrap_cache_sheaves(
         0,
     ) {
         Ok(Some(_addr)) => {}
-        Ok(None) => panic!(
-            "Out of memory when creating kmem_cache {}",
-            s.name
-        ),
+        Ok(None) => panic!("Out of memory when creating kmem_cache {}", s.name),
         Err(e) => return Err(e),
     }
     // barn_init + the per_node[node].barn (the slot — recorded).
@@ -861,10 +848,7 @@ pub fn bootstrap_cache_sheaves(
             Ok(Some(id)) => {
                 state.cache_sheaves[cache_id as usize].percpu[cpu].main = id;
             }
-            Ok(None) => panic!(
-                "Out of memory when creating kmem_cache {}",
-                s.name
-            ),
+            Ok(None) => panic!("Out of memory when creating kmem_cache {}", s.name),
             Err(e) => return Err(e),
         }
     }
@@ -1037,7 +1021,9 @@ pub fn kmem_cache_init<W: Write>(
         NR_NODE_IDS,
     );
     if banner_res.is_err() {
-        panic!("kmem_cache_init: the SLUB banner write failed (the harness/console-layer violation)");
+        panic!(
+            "kmem_cache_init: the SLUB banner write failed (the harness/console-layer violation)"
+        );
     }
     Ok(())
 }

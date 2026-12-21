@@ -21,9 +21,8 @@
 //! model (the M-B.11d-d TEST_CAP 64 pattern).
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
-    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE,
-    ZONE_DMA, ZONE_DMA32,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA, ZONE_DMA32,
 };
 use memblock::RegionList;
 use slub::cache::{calculate_min_partial, KmemCache, SLAB_KMALLOC};
@@ -31,20 +30,16 @@ use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
 use slub::kmalloc::KmallocCacheType;
 use slub::sheaf::{
-    init_percpu_sheaves, kmalloc_charge, kmalloc_index_decode,
-    kmalloc_objs, kmalloc_type_decode, size_mul, __alloc_empty_sheaf,
-    __kmem_cache_free_bulk,
-    __pcs_replace_empty_main, __slab_free, __slab_try_return_freelist,
-    alloc_from_pcs, build_detached_freelist, free_empty_sheaf,
-    get_from_partial, get_from_partial_node, kmem_cache_alloc, new_slab,
-    refill_sheaf, sheaf_flush_unused, DetachedFreelist, Barn,
-    SHEAF_BOOTSTRAP, SHEAF_CAP, SHEAF_NONE, SHEAF_POOL_CAP, SlubState,
-    GFP_KERNEL, GFP_NOWAIT, GFP_RECLAIM_MASK, GFP_CONSTRAINT_MASK,
-    GFP_SLAB_BUG_MASK, OBJCGS_CLEAR_MASK, NR_POSSIBLE_CPUS,
+    __alloc_empty_sheaf, __kmem_cache_free_bulk, __pcs_replace_empty_main, __slab_free,
+    __slab_try_return_freelist, alloc_from_pcs, build_detached_freelist, free_empty_sheaf,
+    get_from_partial, get_from_partial_node, init_percpu_sheaves, kmalloc_charge,
+    kmalloc_index_decode, kmalloc_objs, kmalloc_type_decode, kmem_cache_alloc, new_slab,
+    refill_sheaf, sheaf_flush_unused, size_mul, Barn, DetachedFreelist, SlubState,
+    GFP_CONSTRAINT_MASK, GFP_KERNEL, GFP_NOWAIT, GFP_RECLAIM_MASK, GFP_SLAB_BUG_MASK,
+    NR_POSSIBLE_CPUS, OBJCGS_CLEAR_MASK, SHEAF_BOOTSTRAP, SHEAF_CAP, SHEAF_NONE, SHEAF_POOL_CAP,
 };
 use slub::slab::{
-    alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE,
-    SLAB_ALLOC_DEFAULT,
+    alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
 };
 
 /// The host-test buddy instantiation (F.4d: the OBJECT model — the
@@ -80,9 +75,7 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
     // slice and the bump cursor regions are disjoint; base is
     // 2 MiB-aligned.
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -109,7 +102,6 @@ fn list_pfns(m: &Model, zone: usize, order: usize, mt: usize) -> Vec<u64> {
     .unwrap();
     v
 }
-
 
 /// The exact (order, objects) pack (the c.1 pin pattern).
 fn oo(order: u32, objects: u32) -> KmemCacheOrderObjects {
@@ -155,7 +147,8 @@ fn seeded_model() -> Model {
     let arena = PageArena::new(sparse_backing(&memory));
     let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
     m.memmap_init(&memory, 0x10000).unwrap();
-    m.memmap_init_reserved_pages(&RegionList::new(), 0x10000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x10000)
+        .unwrap();
     m
 }
 
@@ -172,7 +165,6 @@ fn seed_zone(pfn: u64) -> usize {
 /// convention).
 const ZONELIST: [usize; 2] = [ZONE_DMA32, ZONE_DMA];
 
-
 /// Seed n o0 blocks (mt 0) at the base pfn (the FR1/AL1 pattern —
 /// the seed chronological order = the alloc order; the object seed
 /// covers list + flags + map; every base in this file is < 4096 —
@@ -180,12 +172,7 @@ const ZONELIST: [usize; 2] = [ZONE_DMA32, ZONE_DMA];
 fn seed_blocks(model: &mut Model, base: u64, n: usize) {
     for i in 0..n {
         model
-            .oracle_seed_buddy_block(
-                ZONE_DMA,
-                0,
-                MIGRATE_UNMOVABLE as usize,
-                base + i as u64,
-            )
+            .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, base + i as u64)
             .unwrap();
     }
 }
@@ -311,11 +298,7 @@ fn sh1_sheaf_pool_and_barn() {
     assert_eq!(barn.get_empty_sheaf(), Some(10));
     assert_eq!(barn.get_empty_sheaf(), None, "the empty barn");
     // The replace (the full take + the empty push).
-    assert_eq!(
-        barn.replace_empty_sheaf(20).unwrap(),
-        None,
-        "nr_full 0"
-    );
+    assert_eq!(barn.replace_empty_sheaf(20).unwrap(), None, "nr_full 0");
     barn.put_full_sheaf(30).unwrap();
     barn.put_full_sheaf(31).unwrap();
     assert_eq!(
@@ -378,10 +361,7 @@ fn sh2_kmalloc_charging_decode() {
         0xCE0 | 0xBE000,
         "RECLAIM|HIGH|IO|FS + NOWARN|RETRY|MAYFAIL|NOFAIL|NORETRY|MEMALLOC|NOMEMALLOC"
     );
-    assert_eq!(
-        GFP_CONSTRAINT_MASK,
-        gfp::GFP_HARDWALL | gfp::GFP_THISNODE
-    );
+    assert_eq!(GFP_CONSTRAINT_MASK, gfp::GFP_HARDWALL | gfp::GFP_THISNODE);
     assert_eq!(
         GFP_SLAB_BUG_MASK,
         gfp::GFP_DMA32 | gfp::GFP_HIGHMEM | !gfp::GFP_BITS_MASK
@@ -473,8 +453,7 @@ fn sh3_charging_recursion() {
     init_percpu_sheaves(&mut state, &mut model, &zonelist, b).unwrap();
     for cpu in 0..NR_POSSIBLE_CPUS {
         assert_eq!(
-            state.cache_sheaves[b as usize].percpu[cpu].main,
-            SHEAF_BOOTSTRAP,
+            state.cache_sheaves[b as usize].percpu[cpu].main, SHEAF_BOOTSTRAP,
             "the kmalloc cache bootstrap"
         );
     }
@@ -856,7 +835,7 @@ fn sh6_refill_collection() {
     .base_pfn;
     assert_eq!(s402, 402);
     take_from_slab(&mut state, a, 402, &mut out, 63); // 1 free
-    // The partial: [P402, P400, P401] (the P402 add HEAD).
+                                                      // The partial: [P402, P400, P401] (the P402 add HEAD).
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_at(0).unwrap(), 402);
     // The refill (min = max = 2): NOTE — the baseline's to_fill =
@@ -949,7 +928,9 @@ fn sh7_get_from_partial_node() {
 
     // The take 2: object 2 → the head 3.
     assert_eq!(
-        get_from_partial(&mut state, a, NUMA_NO_NODE, 0).unwrap().unwrap(),
+        get_from_partial(&mut state, a, NUMA_NO_NODE, 0)
+            .unwrap()
+            .unwrap(),
         object_address(500, 64, 2)
     );
 
@@ -1175,7 +1156,10 @@ fn sh8_free_core() {
     // the freelist = the chain, the partial TAIL re-add).
     let lists = &mut state.node_lists[a as usize];
     lists.remove_partial(602).unwrap();
-    state.table.set_on_partial(state.table.find_by_pfn(602).unwrap(), false).unwrap();
+    state
+        .table
+        .set_on_partial(state.table.find_by_pfn(602).unwrap(), false)
+        .unwrap();
     let i602 = state.table.find_by_pfn(602).unwrap();
     state.table.freelist_detach(i602).unwrap();
     assert_eq!(state.table.freelist_head(i602).unwrap(), -1);
@@ -1183,9 +1167,7 @@ fn sh8_free_core() {
     for (i, c) in chain602.iter_mut().enumerate().take(62) {
         *c = (i + 2) as u32; // the chain 2→3→...→63
     }
-    assert!(
-        __slab_try_return_freelist(&mut state, a, 602, &chain602[..62]).unwrap()
-    );
+    assert!(__slab_try_return_freelist(&mut state, a, 602, &chain602[..62]).unwrap());
     let e = state.table.entry(i602).unwrap();
     assert_eq!(e.inuse, 2);
     assert_eq!(e.freelist_head, 2);
@@ -1377,7 +1359,15 @@ fn sh10_new_slab_mask() {
 
     // The node boundary.
     assert_eq!(
-        new_slab(&mut state, &mut model, &zonelist, a, 0, SLAB_ALLOC_DEFAULT, 7),
+        new_slab(
+            &mut state,
+            &mut model,
+            &zonelist,
+            a,
+            0,
+            SLAB_ALLOC_DEFAULT,
+            7
+        ),
         Err(SlabError::UnexpectedNode(7))
     );
 }
@@ -1432,7 +1422,11 @@ fn sh11_sheaf_flush() {
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0, "the chain head = the last taken");
     assert_eq!(state.table.get_freepointer(idx, 0).unwrap(), 1);
-    assert_eq!(state.table.get_freepointer(idx, 3).unwrap(), 4, "the merge onto the old freelist");
+    assert_eq!(
+        state.table.get_freepointer(idx, 3).unwrap(),
+        4,
+        "the merge onto the old freelist"
+    );
     assert!(e.on_partial);
     assert_eq!(state.node_lists[a as usize].partial_len(), 1);
 
@@ -1453,7 +1447,11 @@ fn sh11_sheaf_flush() {
     let obj = get_from_partial_node(&mut state, a)
         .unwrap()
         .expect("the S800 head take");
-    assert_eq!(obj, object_address(800, 64, 0), "the S800 freelist head 0...");
+    assert_eq!(
+        obj,
+        object_address(800, 64, 0),
+        "the S800 freelist head 0..."
+    );
     let slab2 = new_slab(
         &mut state,
         &mut model,
@@ -1539,7 +1537,10 @@ fn sh12_replace_unit_flows() {
         None,
         "the cache_has_sheaves gate"
     );
-    assert!(!state.sheaf_locks[a2 as usize].held, "helper unlocked on back off");
+    assert!(
+        !state.sheaf_locks[a2 as usize].held,
+        "helper unlocked on back off"
+    );
 
     // The barn-NULL back off (A's barn NOT allocated).
     state.barns[a as usize].allocated = false;
@@ -1560,7 +1561,10 @@ fn sh12_replace_unit_flows() {
         None,
         "the barn NULL back off"
     );
-    assert!(!state.sheaf_locks[a as usize].held, "helper unlocked on back off");
+    assert!(
+        !state.sheaf_locks[a as usize].held,
+        "helper unlocked on back off"
+    );
     state.barns[a as usize].allocated = true;
 
     // The spare swap (step 2): spare with objects → swap + return.
@@ -1587,7 +1591,10 @@ fn sh12_replace_unit_flows() {
         Some(()),
         "the spare swap"
     );
-    assert!(state.sheaf_locks[a as usize].held, "Some keeps the lock held");
+    assert!(
+        state.sheaf_locks[a as usize].held,
+        "Some keeps the lock held"
+    );
     state.sheaf_unlock(a).unwrap();
     assert_eq!(state.cache_sheaves[a as usize].percpu[0].main, spare);
     assert_eq!(state.cache_sheaves[a as usize].percpu[0].spare, main_before);
@@ -1769,12 +1776,7 @@ fn km2_kmalloc_objs_product_decode() {
 /// pageblock mt seeded for the rmqueue migratetype read).
 fn seed_order(model: &mut Model, pfn: u64, order: usize) {
     model
-        .oracle_seed_buddy_block(
-            seed_zone(pfn),
-            order,
-            MIGRATE_UNMOVABLE as usize,
-            pfn,
-        )
+        .oracle_seed_buddy_block(seed_zone(pfn), order, MIGRATE_UNMOVABLE as usize, pfn)
         .unwrap();
 }
 

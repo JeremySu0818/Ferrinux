@@ -7,9 +7,8 @@
 //! (the tunables :7662-7665 + the banner `pr_info` :8799-8802).
 
 use slub::init::{
-    cache_line_size, write_slub_banner, slub_banner_tunables, L1_CACHE_BYTES,
-    L1_CACHE_SHIFT, PAGE_ALLOC_COSTLY_ORDER, SLUB_MAX_ORDER,
-    SLUB_MIN_OBJECTS, SLUB_MIN_ORDER,
+    cache_line_size, slub_banner_tunables, write_slub_banner, L1_CACHE_BYTES, L1_CACHE_SHIFT,
+    PAGE_ALLOC_COSTLY_ORDER, SLUB_MAX_ORDER, SLUB_MIN_OBJECTS, SLUB_MIN_ORDER,
 };
 
 /// A minimal core-only `fmt::Write` buffer (the test captures the

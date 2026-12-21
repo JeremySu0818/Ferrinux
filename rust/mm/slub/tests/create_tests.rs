@@ -6,8 +6,8 @@
 //! differential (design §3.16 f.2b).
 
 use slub::cache::{
-    KmemCache, KmemCacheArgs, SlabFlags, SLAB_CACHE_DMA, SLAB_KMALLOC,
-    SLAB_NO_MERGE, SLAB_RECLAIM_ACCOUNT, SLAB_TYPESAFE_BY_RCU,
+    KmemCache, KmemCacheArgs, SlabFlags, SLAB_CACHE_DMA, SLAB_KMALLOC, SLAB_NO_MERGE,
+    SLAB_RECLAIM_ACCOUNT, SLAB_TYPESAFE_BY_RCU,
 };
 use slub::create::{
     __kmem_cache_alias, find_mergeable, slab_args_unmergeable, slab_unmergeable,
@@ -86,7 +86,7 @@ fn find_mergeable_decisions() {
     assert_eq!(find_mergeable(&r, 64, 0, &args), Some(2)); // exact
     assert_eq!(find_mergeable(&r, 60, 0, &args), Some(2)); // 60 → 64
     assert_eq!(find_mergeable(&r, 65, 0, &args), None); // 65 → 72 > 64
-    // MERGE_SAME mismatch (RECLAIM_ACCOUNT vs 0).
+                                                        // MERGE_SAME mismatch (RECLAIM_ACCOUNT vs 0).
     assert_eq!(find_mergeable(&r, 64, SLAB_RECLAIM_ACCOUNT, &args), None);
     // an unmergeable target (refcount -1) is skipped.
     let r2 = registry_with(&[cache(64, 0, -1)]);

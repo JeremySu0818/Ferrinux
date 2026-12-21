@@ -4,8 +4,8 @@
 //! pool release to the buddy.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
-    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
@@ -33,9 +33,7 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     let raw = backing.as_mut_ptr() as u64;
     let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
     std::mem::forget(backing);
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -45,7 +43,9 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
         a
     };
     let mut table = SectionTable::new(roots, memmaps);
-    table.memblocks_present(memory, &mut alloc).expect("memblocks_present");
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
     table.sparse_init(memory, &mut alloc).expect("sparse_init");
     table
 }
@@ -57,7 +57,8 @@ fn seeded_model() -> Model {
     let arena = PageArena::new(sparse_backing(&memory));
     let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
     m.memmap_init(&memory, 0x10000).unwrap();
-    m.memmap_init_reserved_pages(&RegionList::new(), 0x10000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x10000)
+        .unwrap();
     m
 }
 
@@ -117,7 +118,9 @@ fn pool_alloc_write_read_recycle() {
 
 fn pool_alloc_write_read_recycle_inner() {
     let mut model = seeded_model();
-    model.oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 500).unwrap();
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 500)
+        .unwrap();
     let mut pool = new_pool(&mut model);
     assert_eq!(pool.base_pfn, 500);
     assert_eq!(pool.objects(), 16);
@@ -159,10 +162,7 @@ fn pool_alloc_write_read_recycle_inner() {
     pool.free_pool(&mut model).unwrap();
     assert_eq!(pool.inuse, 0);
     assert_eq!(pool.vmstat.unreclaimable_b, 0);
-    assert_eq!(
-        list_pfns(&model, 0, MIGRATE_UNMOVABLE as usize),
-        vec![500]
-    );
+    assert_eq!(list_pfns(&model, 0, MIGRATE_UNMOVABLE as usize), vec![500]);
 }
 
 #[test]
@@ -172,7 +172,9 @@ fn pool_exhaustion_and_failed_new() {
 
 fn pool_exhaustion_and_failed_new_inner() {
     let mut model = seeded_model();
-    model.oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 501).unwrap();
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 501)
+        .unwrap();
     let mut pool = new_pool(&mut model);
     let mut addrs = Vec::new();
     for _ in 0..16 {

@@ -12,21 +12,19 @@
 //! pattern).
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
-    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE,
-    ZONE_DMA, ZONE_DMA32,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA, ZONE_DMA32,
 };
 use memblock::RegionList;
 use slub::cache::{KmemCache, SLAB_RECLAIM_ACCOUNT};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
 use slub::slab::{
-    alloc_from_new_slab, alloc_flags_allow_spinning, alloc_slab_page,
-    allocate_slab, build_slab_freelist, free_slab, object_address,
-    object_index, slab_address, CacheRegistry, NodeLists, SlabAlloc,
-    SlabError, SlabObjIter, SlabTable, SlabVmstat, CACHE_CAP,
-    MAX_OBJS_PER_SLAB, NODE_LIST_CAP, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
-    SLAB_ALLOC_NOLOCK, SLAB_CAP,
+    alloc_flags_allow_spinning, alloc_from_new_slab, alloc_slab_page, allocate_slab,
+    build_slab_freelist, free_slab, object_address, object_index, slab_address, CacheRegistry,
+    NodeLists, SlabAlloc, SlabError, SlabObjIter, SlabTable, SlabVmstat, CACHE_CAP,
+    MAX_OBJS_PER_SLAB, NODE_LIST_CAP, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SLAB_ALLOC_NOLOCK,
+    SLAB_CAP,
 };
 
 /// The host-test buddy instantiation (F.4d: the OBJECT model — the
@@ -62,9 +60,7 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
     // slice and the bump cursor regions are disjoint; base is
     // 2 MiB-aligned.
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -91,7 +87,6 @@ fn list_pfns(m: &Model, zone: usize, order: usize, mt: usize) -> Vec<u64> {
     .unwrap();
     v
 }
-
 
 /// The exact (order, objects) pack (the x field — oo_make derives the
 /// objects from a SIZE; the pins want exact counts).
@@ -134,7 +129,8 @@ fn seeded_model() -> Model {
     let arena = PageArena::new(sparse_backing(&memory));
     let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
     m.memmap_init(&memory, 0x10000).unwrap();
-    m.memmap_init_reserved_pages(&RegionList::new(), 0x10000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x10000)
+        .unwrap();
     m
 }
 
@@ -151,7 +147,6 @@ fn seed_zone(pfn: u64) -> usize {
 /// convention).
 const ZONELIST: [usize; 2] = [ZONE_DMA32, ZONE_DMA];
 
-
 // ===========================================================================
 // A1: the object addressing (slab_address + the object layout).
 // ===========================================================================
@@ -167,7 +162,7 @@ fn a1_object_addressing() {
     assert_eq!(object_address(0x100, 64, 0), 0x100000);
     assert_eq!(object_address(0x100, 64, 5), 0x100140); // +320
     assert_eq!(object_address(0x100, 256, 3), 0x100300); // +768
-    // The inverse (object_index — the free-side conversion).
+                                                         // The inverse (object_index — the free-side conversion).
     assert_eq!(object_index(0x100, 64, 0x100140).unwrap(), 5);
     assert_eq!(object_index(0x100, 64, 0x100000).unwrap(), 0);
     // Fail-loud: below the base / not stride-aligned.
@@ -206,7 +201,9 @@ fn s1_slab_table() {
         Err(SlabError::ObjectsOverflow(MAX_OBJS_PER_SLAB as u32 + 1))
     );
     // The bound itself is accepted.
-    assert!(t.insert(0x300, 0, 0, MAX_OBJS_PER_SLAB as u32, 8, 0).is_ok());
+    assert!(t
+        .insert(0x300, 0, 0, MAX_OBJS_PER_SLAB as u32, 8, 0)
+        .is_ok());
     // remove → the tombstone; the slot is reused.
     t.remove(i0).unwrap();
     assert_eq!(t.len(), 2); // 0x200 + 0x300 remain
@@ -261,7 +258,10 @@ fn s3_find_by_addr() {
     assert_eq!(t.find_by_addr(slab_address(0x103) + 4095).unwrap(), 0);
     // Outside the range.
     let outside = slab_address(0x104);
-    assert_eq!(t.find_by_addr(outside), Err(SlabError::SlabNotFound(outside)));
+    assert_eq!(
+        t.find_by_addr(outside),
+        Err(SlabError::SlabNotFound(outside))
+    );
     let below = slab_address(0xFF);
     assert_eq!(t.find_by_addr(below), Err(SlabError::SlabNotFound(below)));
 }
@@ -309,7 +309,11 @@ fn n1_node_lists() {
     lists.add_partial(20).unwrap();
     lists.add_partial(30).unwrap();
     assert_eq!(lists.partial_len(), 3);
-    assert_eq!(lists.partial_at(0).unwrap(), 30, "the head = the most recent");
+    assert_eq!(
+        lists.partial_at(0).unwrap(),
+        30,
+        "the head = the most recent"
+    );
     assert_eq!(lists.partial_at(1).unwrap(), 20);
     assert_eq!(lists.partial_at(2).unwrap(), 10);
     // The removal (list_del).
@@ -317,10 +321,7 @@ fn n1_node_lists() {
     assert_eq!(lists.partial_len(), 2);
     assert_eq!(lists.partial_at(0).unwrap(), 30);
     assert_eq!(lists.partial_at(1).unwrap(), 10);
-    assert_eq!(
-        lists.remove_partial(99),
-        Err(SlabError::SlabNotFound(99))
-    );
+    assert_eq!(lists.remove_partial(99), Err(SlabError::SlabNotFound(99)));
     // The counters (inc_slabs_node — slub.c:1711).
     lists.inc_slabs(16);
     lists.inc_slabs(8);
@@ -381,15 +382,7 @@ fn al1_allocate_slab_exact_order() {
     let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     // A NORMAL-cache shape: allocflags GFP_COMP; oo (2, 8); min (0, 64).
-    let s = test_cache(
-        "t",
-        2048,
-        2048,
-        0,
-        gfp::GFP_COMP,
-        oo(2, 8),
-        oo(0, 64),
-    );
+    let s = test_cache("t", 2048, 2048, 0, gfp::GFP_COMP, oo(2, 8), oo(0, 64));
     let zonelist = [ZONE_DMA];
     let alloc = allocate_slab(
         &mut model,
@@ -410,7 +403,14 @@ fn al1_allocate_slab_exact_order() {
     // DIRECT_RECLAIM (0x400) clear → the NOMEMALLOC/RECLAIM branch
     // never fires. The decode: mt (0x52000 & 0x18)>>3 = 0; zone
     // gfp_zone(0x52000 & 0xF = 0) = ZONE_NORMAL.
-    assert_eq!(alloc, SlabAlloc { base_pfn: 100, order: 2, objects: 8 });
+    assert_eq!(
+        alloc,
+        SlabAlloc {
+            base_pfn: 100,
+            order: 2,
+            objects: 8
+        }
+    );
     // The side-table entry (counters = 0 → inuse 0/frozen false;
     // objects = oo_objects(oo) = 8; the order = the oo order).
     let e = table.entry(table.find_by_pfn(100).unwrap()).unwrap();
@@ -441,15 +441,7 @@ fn al2_allocate_slab_order_fallback() {
     // 2048 cannot fit one page, so the earlier (0, 64) min was a
     // geometry calculate_sizes could never produce; the backing
     // geometry check now rejects it.
-    let s = test_cache(
-        "t",
-        2048,
-        2048,
-        0,
-        gfp::GFP_COMP,
-        oo(2, 8),
-        oo(0, 2),
-    );
+    let s = test_cache("t", 2048, 2048, 0, gfp::GFP_COMP, oo(2, 8), oo(0, 2));
     let zonelist = [ZONE_DMA];
     // The oo (order 2) attempt fails (no o2+ block) → the min-order
     // fallback (oo = s->min = (0, 2); alloc_gfp = flags — the COMPOSED
@@ -472,7 +464,14 @@ fn al2_allocate_slab_order_fallback() {
     .expect("the min-order fallback succeeds");
     // The o0 head = 200 (the oracle-seed TAIL-insert order — 200
     // then 201: the list = [200, 201]; the rmqueue head = 200).
-    assert_eq!(alloc, SlabAlloc { base_pfn: 200, order: 0, objects: 2 });
+    assert_eq!(
+        alloc,
+        SlabAlloc {
+            base_pfn: 200,
+            order: 0,
+            objects: 2
+        }
+    );
     let e = table.entry(table.find_by_pfn(200).unwrap()).unwrap();
     assert_eq!(e.order, 0, "the min order");
     assert_eq!(e.objects, 2, "the min objects");
@@ -521,13 +520,20 @@ fn f1_iter_and_freelist_build() {
     assert_eq!(iter.next_index(), 0);
     assert_eq!(iter.next_index(), 1);
     // The address form (the iterator position advances).
-    assert_eq!(iter.next_address(base, stride), object_address(base, stride, 2));
+    assert_eq!(
+        iter.next_address(base, stride),
+        object_address(base, stride, 2)
+    );
     assert_eq!(iter.pos(), 3);
     // The build after inuse = 3 (the iterator shared — its position is
     // the inuse count after the takes): the chain 3→4→...→15→NULL.
     table.set_inuse(idx, 3).unwrap();
     build_slab_freelist(&mut table, idx, &mut iter, 3).unwrap();
-    assert_eq!(table.freelist_head(idx).unwrap(), 3, "the first free object");
+    assert_eq!(
+        table.freelist_head(idx).unwrap(),
+        3,
+        "the first free object"
+    );
     for i in 3..15 {
         assert_eq!(
             table.get_freepointer(idx, i).unwrap(),
@@ -669,12 +675,7 @@ fn x1_alloc_flags_and_page_branch() {
     // the gfp decode + the zonelist walk. Seed an o1 block; request o1.
     let mut model = seeded_model();
     model
-        .oracle_seed_buddy_block(
-            seed_zone(0x4010),
-            1,
-            MIGRATE_UNMOVABLE as usize,
-            0x4010,
-        )
+        .oracle_seed_buddy_block(seed_zone(0x4010), 1, MIGRATE_UNMOVABLE as usize, 0x4010)
         .unwrap();
     let o1 = oo(1, 32);
     let page = alloc_slab_page(
@@ -715,15 +716,9 @@ fn nl1_node_list_lock_irqsave() {
     let saved = lists.lock_irqsave().unwrap();
     assert!(saved);
     assert!(!lists.irq_enabled, "interrupts disabled");
-    assert_eq!(
-        lists.add_partial(20),
-        Err(SlabError::LocalLockContended)
-    );
+    assert_eq!(lists.add_partial(20), Err(SlabError::LocalLockContended));
     assert_eq!(lists.partial_len(), 1);
-    assert_eq!(
-        lists.remove_partial(10),
-        Err(SlabError::LocalLockContended)
-    );
+    assert_eq!(lists.remove_partial(10), Err(SlabError::LocalLockContended));
     lists.unlock_irqrestore(saved).unwrap();
     assert!(lists.irq_enabled);
     assert_eq!(lists.preempt_depth, 0);
@@ -731,7 +726,10 @@ fn nl1_node_list_lock_irqsave() {
     lists.remove_partial(10).unwrap();
     assert_eq!(lists.partial_len(), 0);
     // Unlocking an unheld lock fails loud.
-    assert_eq!(lists.unlock_irqrestore(true), Err(SlabError::LocalUnlockUnheld));
+    assert_eq!(
+        lists.unlock_irqrestore(true),
+        Err(SlabError::LocalUnlockUnheld)
+    );
 }
 
 /// A ctor that stamps a magic word and a counter byte over the
@@ -754,8 +752,16 @@ fn ctor_runs_over_fresh_slab_objects() {
     s.offset = 32;
     s.ctor = Some(magic_ctor);
     let alloc = allocate_slab(
-        &mut model, &mut table, &mut vmstat, 0, &s, 0,
-        gfp::GFP_ALLOWED_MASK_BOOT, SLAB_ALLOC_DEFAULT, NUMA_NO_NODE, &ZONELIST,
+        &mut model,
+        &mut table,
+        &mut vmstat,
+        0,
+        &s,
+        0,
+        gfp::GFP_ALLOWED_MASK_BOOT,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+        &ZONELIST,
     )
     .unwrap()
     .expect("seeded");
@@ -768,14 +774,19 @@ fn ctor_runs_over_fresh_slab_objects() {
     for addr in out {
         let mut buf = [0u8; 16];
         table.read_into(addr, &mut buf).unwrap();
-        assert_eq!(u64::from_le_bytes(buf[0..8].try_into().unwrap()), 0xC70C_1234_5678_9ABCu64);
+        assert_eq!(
+            u64::from_le_bytes(buf[0..8].try_into().unwrap()),
+            0xC70C_1234_5678_9ABCu64
+        );
         assert_eq!(buf[8], 0x42);
     }
     // The freelist objects were ctor'd too (next_slab_obj runs
     // setup_object for them), and their freepointer at +32 is
     // still the chain link.
     let mut buf = [0u8; 8];
-    table.read_into(object_address(alloc.base_pfn, 64, 2), &mut buf).unwrap();
+    table
+        .read_into(object_address(alloc.base_pfn, 64, 2), &mut buf)
+        .unwrap();
     assert_eq!(u64::from_le_bytes(buf), 0xC70C_1234_5678_9ABCu64);
     let idx = table.find_by_pfn(alloc.base_pfn).unwrap();
     assert_eq!(table.get_freepointer(idx, 2).unwrap(), 3);
@@ -811,7 +822,10 @@ fn bk1_write_read_and_recycle_backing() {
     assert_eq!(table.free_chunks(), 127, "one chunk claimed");
 
     let mut out = [0u64; 1];
-    assert_eq!(alloc_from_new_slab(&mut table, &mut lists, &s, 300, &mut out, 1).unwrap(), 1);
+    assert_eq!(
+        alloc_from_new_slab(&mut table, &mut lists, &s, 300, &mut out, 1).unwrap(),
+        1
+    );
     assert_eq!(out[0], slab_address(300));
     // The freelist chain lives in the backing at object + s->offset
     // (32): obj1's slot holds obj2's address, the tail holds NULL.
@@ -846,8 +860,13 @@ fn bk1_write_read_and_recycle_backing() {
         Err(SlabError::BackingOutOfRange(slab_address(300) + 4095, 2))
     );
     let mut last = [0u8; 1];
-    table.read_into(slab_address(300) + 4095, &mut last).unwrap();
-    assert_eq!(last[0], 0, "fresh backing zero; failed write changed nothing");
+    table
+        .read_into(slab_address(300) + 4095, &mut last)
+        .unwrap();
+    assert_eq!(
+        last[0], 0,
+        "fresh backing zero; failed write changed nothing"
+    );
     assert_eq!(
         table.write_bytes(slab_address(301), &[1]),
         Err(SlabError::SlabNotFound(slab_address(301)))
@@ -882,7 +901,10 @@ fn bk1_write_read_and_recycle_backing() {
     .expect("the freed page is reusable");
     assert_eq!(alloc2.base_pfn, 300);
     let mut out2 = [0u64; 1];
-    assert_eq!(alloc_from_new_slab(&mut table, &mut lists, &s, 300, &mut out2, 1).unwrap(), 1);
+    assert_eq!(
+        alloc_from_new_slab(&mut table, &mut lists, &s, 300, &mut out2, 1).unwrap(),
+        1
+    );
     let pattern2: Vec<u8> = (0..64u8).map(|i| 0x50 + i).collect();
     table.write_bytes(out2[0], &pattern2).unwrap();
     let mut got2 = [0u8; 64];
@@ -906,8 +928,16 @@ fn bk2_allocate_failure_unwinds() {
     let bad = test_cache("t", 2048, 2048, 0, gfp::GFP_COMP, oo(0, 64), oo(0, 64));
     assert_eq!(
         allocate_slab(
-            &mut model, &mut table, &mut vmstat, 0, &bad, 0,
-            gfp::GFP_ALLOWED_MASK_BOOT, SLAB_ALLOC_DEFAULT, NUMA_NO_NODE, &ZONELIST
+            &mut model,
+            &mut table,
+            &mut vmstat,
+            0,
+            &bad,
+            0,
+            gfp::GFP_ALLOWED_MASK_BOOT,
+            SLAB_ALLOC_DEFAULT,
+            NUMA_NO_NODE,
+            &ZONELIST
         ),
         Err(SlabError::BackingGeometryOverflow(0, 64, 2048))
     );
@@ -929,8 +959,16 @@ fn bk2_allocate_failure_unwinds() {
     let big = test_cache("t", 64, 64, 0, gfp::GFP_COMP, oo(4, 1), oo(0, 64));
     assert_eq!(
         allocate_slab(
-            &mut model, &mut table, &mut vmstat, 0, &big, 0,
-            gfp::GFP_ALLOWED_MASK_BOOT, SLAB_ALLOC_DEFAULT, NUMA_NO_NODE, &ZONELIST
+            &mut model,
+            &mut table,
+            &mut vmstat,
+            0,
+            &big,
+            0,
+            gfp::GFP_ALLOWED_MASK_BOOT,
+            SLAB_ALLOC_DEFAULT,
+            NUMA_NO_NODE,
+            &ZONELIST
         ),
         Err(SlabError::BackingOrderTooLarge(4))
     );

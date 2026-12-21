@@ -20,8 +20,8 @@ use buddy::BuddyObjModel;
 
 use crate::cache::KmemCache;
 use crate::slab::{
-    allocate_slab, build_slab_freelist, free_slab, object_address, object_index,
-    SlabError, SlabObjIter, SlabTable, SlabVmstat,
+    allocate_slab, build_slab_freelist, free_slab, object_address, object_index, SlabError,
+    SlabObjIter, SlabTable, SlabVmstat,
 };
 
 /// One slab of backed objects with a freelist in object memory.
@@ -88,7 +88,10 @@ impl BackedObjectPool {
 
     /// The slab's object count.
     pub fn objects(&self) -> u32 {
-        self.table.entry(self.slab_idx).map(|e| e.objects).unwrap_or(0)
+        self.table
+            .entry(self.slab_idx)
+            .map(|e| e.objects)
+            .unwrap_or(0)
     }
 
     /// The number of free objects.
@@ -180,7 +183,13 @@ impl BackedObjectPool {
     /// Release the slab back to the buddy (failure-atomic, as
     /// `free_slab`). Afterwards the pool holds no objects.
     pub fn free_pool(&mut self, model: &mut BuddyObjModel<'_>) -> Result<(), SlabError> {
-        free_slab(model, &mut self.table, &mut self.vmstat, &self.cache, self.base_pfn)?;
+        free_slab(
+            model,
+            &mut self.table,
+            &mut self.vmstat,
+            &self.cache,
+            self.base_pfn,
+        )?;
         self.base_pfn = 0;
         self.slab_idx = 0;
         self.free_head = -1;

@@ -62,18 +62,16 @@
 
 use buddy::BuddyObjModel;
 
-use crate::cache::{KmemCache, SLAB_KMALLOC, SIZEOF_VOID_P, SLAB_SHEAF_OBJECTS_OFFSET};
+use crate::cache::{KmemCache, SIZEOF_VOID_P, SLAB_KMALLOC, SLAB_SHEAF_OBJECTS_OFFSET};
 use crate::geometry::{fls, get_order, MAX_PAGE_ORDER, PAGE_SIZE};
 use crate::gfp;
 use crate::kmalloc::{
-    size_index_elem, KMALLOC_MAX_CACHE_SIZE, KMALLOC_SIZE_INDEX,
-    KmallocCacheType, NR_KMALLOC_TYPES,
+    size_index_elem, KmallocCacheType, KMALLOC_MAX_CACHE_SIZE, KMALLOC_SIZE_INDEX, NR_KMALLOC_TYPES,
 };
 use crate::slab::{
-    alloc_flags_allow_spinning, alloc_from_new_slab, allocate_slab,
-    object_address, object_index, CacheRegistry, LargeKmallocTable, NodeLists,
-    SlabAlloc, SlabError, SlabTable, SlabVmstat, CACHE_CAP,
-    MAX_OBJS_PER_SLAB, NODE_LIST_CAP, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
+    alloc_flags_allow_spinning, alloc_from_new_slab, allocate_slab, object_address, object_index,
+    CacheRegistry, LargeKmallocTable, NodeLists, SlabAlloc, SlabError, SlabTable, SlabVmstat,
+    CACHE_CAP, MAX_OBJS_PER_SLAB, NODE_LIST_CAP, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
 };
 
 // ---------------------------------------------------------------------------
@@ -160,8 +158,7 @@ pub const GFP_CONSTRAINT_MASK: u32 = gfp::GFP_HARDWALL | gfp::GFP_THISNODE;
 /// baseline fixes the flags up with a warning (kmalloc_fix_flags,
 /// slab_common.c); the slice's callers never pass DMA32/HIGHMEM → the
 /// model FAILS LOUD (a model violation if it fires — recorded).
-pub const GFP_SLAB_BUG_MASK: u32 =
-    gfp::GFP_DMA32 | gfp::GFP_HIGHMEM | !gfp::GFP_BITS_MASK;
+pub const GFP_SLAB_BUG_MASK: u32 = gfp::GFP_DMA32 | gfp::GFP_HIGHMEM | !gfp::GFP_BITS_MASK;
 
 /// `OBJCGS_CLEAR_MASK` (slub.c:2082-2085 — `__GFP_DMA |
 /// __GFP_RECLAIMABLE | __GFP_ACCOUNT | __GFP_NOFAIL | __GFP_THISNODE |
@@ -506,7 +503,12 @@ impl Barn {
     /// the `barn_shrink` detach): drain the full and empty lists
     /// in HEAD order and reset the counts. Returns
     /// `(full, empty)` sheaf ids.
-    pub fn take_all(&mut self) -> (([u32; MAX_FULL_SHEAVES], usize), ([u32; MAX_EMPTY_SHEAVES], usize)) {
+    pub fn take_all(
+        &mut self,
+    ) -> (
+        ([u32; MAX_FULL_SHEAVES], usize),
+        ([u32; MAX_EMPTY_SHEAVES], usize),
+    ) {
         let mut full = [SHEAF_NONE; MAX_FULL_SHEAVES];
         let mut empty = [SHEAF_NONE; MAX_EMPTY_SHEAVES];
         full[..self.full_len].copy_from_slice(&self.full[..self.full_len]);
@@ -834,8 +836,7 @@ impl SlubState {
 
     /// `local_trylock_irqsave` on the cache's sheaf lock.
     pub fn sheaf_trylock_irqsave(&mut self, cache_id: u32) -> Option<bool> {
-        self.sheaf_locks[cache_id as usize]
-            .trylock_irqsave(&mut self.cpu)
+        self.sheaf_locks[cache_id as usize].trylock_irqsave(&mut self.cpu)
     }
 
     /// `local_unlock_irqrestore` on the cache's sheaf lock.
@@ -844,8 +845,7 @@ impl SlubState {
         cache_id: u32,
         saved_enabled: bool,
     ) -> Result<(), SlabError> {
-        self.sheaf_locks[cache_id as usize]
-            .unlock_irqrestore(&mut self.cpu, saved_enabled)
+        self.sheaf_locks[cache_id as usize].unlock_irqrestore(&mut self.cpu, saved_enabled)
     }
 }
 
@@ -883,8 +883,7 @@ pub fn init_percpu_sheaves(
     let s = cache_snapshot(state, cache_id)?;
     for cpu in 0..NR_POSSIBLE_CPUS {
         if s.sheaf_capacity == 0 {
-            state.cache_sheaves[cache_id as usize].percpu[cpu].main =
-                SHEAF_BOOTSTRAP;
+            state.cache_sheaves[cache_id as usize].percpu[cpu].main = SHEAF_BOOTSTRAP;
         } else {
             match alloc_empty_sheaf(
                 state,
@@ -1037,9 +1036,7 @@ pub fn free_empty_sheaf(
         (sheaf.charged_obj, sheaf.mem_cache_id)
     };
     if charged_obj != 0 {
-        crate::free::kmem_cache_free(
-            state, model, zonelist, mem_cache_id, charged_obj,
-        )?;
+        crate::free::kmem_cache_free(state, model, zonelist, mem_cache_id, charged_obj)?;
     }
     state.sheaf_pool.release(sheaf_id)
 }
@@ -1073,8 +1070,7 @@ pub fn sheaf_flush_unused(
         return Ok(());
     }
     let mut buf = [0u64; SHEAF_CAP];
-    buf[..size as usize]
-        .copy_from_slice(&state.sheaf_pool.get(sheaf_id)?.objects[..size as usize]);
+    buf[..size as usize].copy_from_slice(&state.sheaf_pool.get(sheaf_id)?.objects[..size as usize]);
     __kmem_cache_free_bulk(state, model, cache_id, &mut buf[..size as usize])?;
     state.sheaf_pool.get_mut(sheaf_id)?.size = 0;
     Ok(())
@@ -1326,7 +1322,7 @@ pub fn __slab_free(
         // discard_slab (slub.c:3571-3575 — dec_slabs_node + free_slab).
         lists.dec_slabs(objects);
         crate::rcu::free_slab_deferred(state, model, df.cache_id, df.base_pfn)?;
-        return Ok(())
+        return Ok(());
     }
     if was_full {
         // The objects left in the slab; it was full → add to partial.
@@ -1372,7 +1368,9 @@ pub fn __slab_try_return_freelist(
     // The chain write (head-first; the tail's next = the old freelist
     //  head = -1 — the gate).
     for i in 0..chain.len().saturating_sub(1) {
-        state.table.set_freepointer(idx, chain[i], chain[i + 1] as i32)?;
+        state
+            .table
+            .set_freepointer(idx, chain[i], chain[i + 1] as i32)?;
     }
     if let Some(&last) = chain.last() {
         state.table.set_freepointer(idx, last, -1)?;
@@ -1721,8 +1719,7 @@ pub fn __refill_objects_node(
                 }
             }
             // __slab_try_return_freelist(s, n, slab, head, count).
-            if __slab_try_return_freelist(state, cache_id, pfn, &chain[..count as usize])?
-            {
+            if __slab_try_return_freelist(state, cache_id, pfn, &chain[..count as usize])? {
                 break;
             }
             // [The __slab_free fallback — DEAD single-threaded
@@ -1781,16 +1778,22 @@ pub fn refill_objects(
     let s = cache_snapshot(state, cache_id)?;
     let local_node = NUMA_MEM_ID;
     // 1. the node attempt.
-    let mut refilled =
-        __refill_objects_node(state, cache_id, p, min_objects, max_objects)?;
+    let mut refilled = __refill_objects_node(state, cache_id, p, min_objects, max_objects)?;
     if refilled >= min_objects {
         return Ok(refilled);
     }
     // [3. __refill_objects_any — single-node ≡ 0 (recorded).]
     // 4. the new_slab loop.
     loop {
-        match new_slab(state, model, zonelist, cache_id, gfp, SLAB_ALLOC_DEFAULT, local_node)?
-        {
+        match new_slab(
+            state,
+            model,
+            zonelist,
+            cache_id,
+            gfp,
+            SLAB_ALLOC_DEFAULT,
+            local_node,
+        )? {
             None => break,
             Some(slab) => {
                 let taken = alloc_from_new_slab(
@@ -2016,7 +2019,9 @@ pub fn __pcs_replace_empty_main(
             empty = spare0;
             state.cache_sheaves[cache_id as usize].percpu[cpu_idx].spare = SHEAF_NONE;
         } else {
-            empty = state.barns[cache_id as usize].get_empty_sheaf().unwrap_or(SHEAF_NONE);
+            empty = state.barns[cache_id as usize]
+                .get_empty_sheaf()
+                .unwrap_or(SHEAF_NONE);
         }
     }
 
@@ -2179,10 +2184,7 @@ pub fn ___slab_alloc(
     'new_objects: loop {
         // 2. the trynode composition.
         let mut trynode_flags = gfp;
-        if node != NUMA_NO_NODE
-            && (gfp & gfp::GFP_THISNODE) == 0
-            && try_thisnode
-        {
+        if node != NUMA_NO_NODE && (gfp & gfp::GFP_THISNODE) == 0 && try_thisnode {
             trynode_flags &= GFP_NOWAIT | gfp::GFP_NOMEMALLOC | gfp::GFP_ACCOUNT;
             trynode_flags |= gfp::GFP_NOWARN | gfp::GFP_THISNODE;
         }
@@ -2191,12 +2193,17 @@ pub fn ___slab_alloc(
             return Ok(Some(object));
         }
         // 4. the new slab.
-        match new_slab(state, model, zonelist, cache_id, trynode_flags, ac.alloc_flags, node)? {
+        match new_slab(
+            state,
+            model,
+            zonelist,
+            cache_id,
+            trynode_flags,
+            ac.alloc_flags,
+            node,
+        )? {
             None => {
-                if node != NUMA_NO_NODE
-                    && (gfp & gfp::GFP_THISNODE) == 0
-                    && try_thisnode
-                {
+                if node != NUMA_NO_NODE && (gfp & gfp::GFP_THISNODE) == 0 && try_thisnode {
                     try_thisnode = false;
                     continue 'new_objects;
                 }
@@ -2403,11 +2410,9 @@ fn alloc_from_pcs_bulk_batch(
             return Ok(BulkBatch::Exhausted);
         }
         // 2b. the spare swap.
-        let spare0 =
-            state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].spare;
+        let spare0 = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].spare;
         if spare0 != SHEAF_NONE && state.sheaf_pool.get(spare0)?.size > 0 {
-            let pcs =
-                &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
+            let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
             core::mem::swap(&mut pcs.main, &mut pcs.spare);
             // goto do_alloc.
         } else {
@@ -2418,8 +2423,7 @@ fn alloc_from_pcs_bulk_batch(
             // 2d. barn_replace_empty_sheaf(barn, pcs->main, true).
             match state.barns[cache_id as usize].replace_empty_sheaf(main0)? {
                 Some(full) => {
-                    state.cache_sheaves[cache_id as usize].percpu[BSP_CPU]
-                        .main = full;
+                    state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main = full;
                     // [stat(BARN_GET) — dead.]
                 }
                 None => {
@@ -2430,34 +2434,34 @@ fn alloc_from_pcs_bulk_batch(
         }
     }
 
-        // 3. do_alloc: the batch take (the main RE-READ — the swap may
-        //    have changed pcs->main).
-        let main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
-        if main == SHEAF_BOOTSTRAP {
-            // The sentinel — no pool slot; the baseline's bootstrap
-            // sheaf is zero-size (batch 0 → next_batch → the replace
-            // path). The post-init corpus never reaches do_alloc with a
-            // bootstrap main (init_percpu_sheaves — c.4). FAIL LOUD.
-            return Err(SlabError::SheafIdInvalid(SHEAF_BOOTSTRAP));
+    // 3. do_alloc: the batch take (the main RE-READ — the swap may
+    //    have changed pcs->main).
+    let main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+    if main == SHEAF_BOOTSTRAP {
+        // The sentinel — no pool slot; the baseline's bootstrap
+        // sheaf is zero-size (batch 0 → next_batch → the replace
+        // path). The post-init corpus never reaches do_alloc with a
+        // bootstrap main (init_percpu_sheaves — c.4). FAIL LOUD.
+        return Err(SlabError::SheafIdInvalid(SHEAF_BOOTSTRAP));
+    }
+    let main_size = state.sheaf_pool.get(main)?.size as usize;
+    let batch = core::cmp::min(*remaining, main_size);
+    {
+        let sheaf = state.sheaf_pool.get_mut(main)?;
+        if (sheaf.size as usize) < batch {
+            // The invariant: batch = min(remaining, main->size)
+            // (fail-loud — a model violation).
+            return Err(SlabError::ObjectIndexOutOfRange(main));
         }
-        let main_size = state.sheaf_pool.get(main)?.size as usize;
-        let batch = core::cmp::min(*remaining, main_size);
-        {
-            let sheaf = state.sheaf_pool.get_mut(main)?;
-            if (sheaf.size as usize) < batch {
-                // The invariant: batch = min(remaining, main->size)
-                // (fail-loud — a model violation).
-                return Err(SlabError::ObjectIndexOutOfRange(main));
-            }
-            let src = sheaf.size as usize - batch;
-            // The memcpy counterpart (the LIFO tail take).
-            p[*off..*off + batch].copy_from_slice(&sheaf.objects[src..src + batch]);
-            sheaf.size -= batch as u32;
-        }
-        // [stat(ALLOC_FASTPATH) — dead.]
-        *off += batch;
-        *remaining -= batch;
-        Ok(BulkBatch::Taken)
+        let src = sheaf.size as usize - batch;
+        // The memcpy counterpart (the LIFO tail take).
+        p[*off..*off + batch].copy_from_slice(&sheaf.objects[src..src + batch]);
+        sheaf.size -= batch as u32;
+    }
+    // [stat(ALLOC_FASTPATH) — dead.]
+    *off += batch;
+    *remaining -= batch;
+    Ok(BulkBatch::Taken)
 }
 
 /// `__kmem_cache_alloc_bulk(s, flags, size, p)` (slub.c:7530-7561) —
@@ -2482,8 +2486,16 @@ pub fn __kmem_cache_alloc_bulk(
     // [1. the debug branch — dead (recorded; the corpus discipline).]
     // 2. the refill path (min = max = size).
     let size = p.len();
-    let i =
-        refill_objects(state, model, zonelist, cache_id, p, gfp, size as u32, size as u32)?;
+    let i = refill_objects(
+        state,
+        model,
+        zonelist,
+        cache_id,
+        p,
+        gfp,
+        size as u32,
+        size as u32,
+    )?;
     if (i as usize) < size {
         // error: the partial free-back.
         __kmem_cache_free_bulk(state, model, cache_id, &mut p[..i as usize])?;
@@ -2526,15 +2538,7 @@ pub fn kmem_cache_alloc_bulk(
     // [3. kfence_obj ≡ NULL — recorded dead.]
     // 4. the fast path + the slow-path remainder.
     let i = alloc_from_pcs_bulk(state, cache_id, p)? as usize;
-    if i < p.len()
-        && !__kmem_cache_alloc_bulk(
-            state,
-            model,
-            zonelist,
-            cache_id,
-            gfp,
-            &mut p[i..],
-        )?
+    if i < p.len() && !__kmem_cache_alloc_bulk(state, model, zonelist, cache_id, gfp, &mut p[i..])?
     {
         if i > 0 {
             __kmem_cache_free_bulk(state, model, cache_id, &mut p[..i])?;

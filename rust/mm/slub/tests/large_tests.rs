@@ -5,17 +5,15 @@
 //! free path; slab objects still go through `slab_free`.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
-    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
 use slub::large::{free_large_kmalloc, kfree, large_kmalloc_size};
 use slub::sheaf::{kmalloc_large, new_slab, SlubState, GFP_KERNEL};
-use slub::slab::{
-    alloc_from_new_slab, NUMA_NO_NODE, SlabError, SLAB_ALLOC_DEFAULT,
-};
+use slub::slab::{alloc_from_new_slab, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 
 type Model = BuddyObjModel<'static>;
 const ZONE_BASE: u64 = 0x3000_0000_0000;
@@ -39,9 +37,7 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
     // slice and the bump cursor regions are disjoint; base is
     // 2 MiB-aligned.
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -51,7 +47,9 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
         a
     };
     let mut table = SectionTable::new(roots, memmaps);
-    table.memblocks_present(memory, &mut alloc).expect("memblocks_present");
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
     table.sparse_init(memory, &mut alloc).expect("sparse_init");
     table
 }
@@ -63,7 +61,8 @@ fn seeded_model() -> Model {
     let arena = PageArena::new(sparse_backing(&memory));
     let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
     m.memmap_init(&memory, 0x1000).unwrap();
-    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000)
+        .unwrap();
     m
 }
 
@@ -83,9 +82,16 @@ fn kfree_large_returns_page_and_accounting() {
     let mut state = SlubState::new();
     let zonelist = [ZONE_DMA];
     // 4097 bytes → order 1 (8192 bytes of unreclaimable).
-    let addr = kmalloc_large(&mut state, &mut model, &zonelist, 4097, GFP_KERNEL, NUMA_NO_NODE)
-        .unwrap()
-        .expect("large alloc");
+    let addr = kmalloc_large(
+        &mut state,
+        &mut model,
+        &zonelist,
+        4097,
+        GFP_KERNEL,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("large alloc");
     assert_eq!(addr, 1000 << 12);
     assert_eq!(state.vmstat.unreclaimable_b, 8192);
     assert_eq!(state.large_kmalloc.len(), 1);
@@ -97,9 +103,16 @@ fn kfree_large_returns_page_and_accounting() {
     assert_eq!(large_kmalloc_size(&state, 1000), None);
 
     // The page is back in the buddy: the same alloc succeeds.
-    let again = kmalloc_large(&mut state, &mut model, &zonelist, 4097, GFP_KERNEL, NUMA_NO_NODE)
-        .unwrap()
-        .expect("re-alloc after kfree");
+    let again = kmalloc_large(
+        &mut state,
+        &mut model,
+        &zonelist,
+        4097,
+        GFP_KERNEL,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("re-alloc after kfree");
     assert_eq!(again, addr);
 }
 
@@ -111,9 +124,16 @@ fn kfree_interior_address_frees_whole_range() {
         .unwrap();
     let mut state = SlubState::new();
     let zonelist = [ZONE_DMA];
-    let addr = kmalloc_large(&mut state, &mut model, &zonelist, 4097, GFP_KERNEL, NUMA_NO_NODE)
-        .unwrap()
-        .expect("large alloc");
+    let addr = kmalloc_large(
+        &mut state,
+        &mut model,
+        &zonelist,
+        4097,
+        GFP_KERNEL,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("large alloc");
     // Free via the second page of the compound allocation.
     kfree(&mut state, &mut model, &zonelist, 0, addr + 4096).unwrap();
     assert!(state.large_kmalloc.is_empty());
@@ -141,9 +161,16 @@ fn double_kfree_large_is_noop() {
         .unwrap();
     let mut state = SlubState::new();
     let zonelist = [ZONE_DMA];
-    let addr = kmalloc_large(&mut state, &mut model, &zonelist, 4097, GFP_KERNEL, NUMA_NO_NODE)
-        .unwrap()
-        .expect("large alloc");
+    let addr = kmalloc_large(
+        &mut state,
+        &mut model,
+        &zonelist,
+        4097,
+        GFP_KERNEL,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("large alloc");
     kfree(&mut state, &mut model, &zonelist, 0, addr).unwrap();
     // The range mark is gone: a second free must not touch
     // the buddy again (it would be FreeOnFreePage).
@@ -172,9 +199,17 @@ fn kfree_slab_object_uses_slab_path() {
     let main = state.sheaf_pool.alloc(a, 4).unwrap();
     state.cache_sheaves[a as usize].percpu[0].main = main;
     state.barns[a as usize].allocated = true;
-    let slab = new_slab(&mut state, &mut model, &zonelist, a, 0, SLAB_ALLOC_DEFAULT, NUMA_NO_NODE)
-        .unwrap()
-        .expect("seeded slab");
+    let slab = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("seeded slab");
     let mut out = [0u64; 1];
     let s = *state.registry.get(a).unwrap();
     alloc_from_new_slab(

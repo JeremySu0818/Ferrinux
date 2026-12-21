@@ -453,7 +453,6 @@ impl Default for SlabTable {
 }
 
 impl SlabTable {
-
     /// The allocated-entry count.
     pub fn len(&self) -> usize {
         self.entries.iter().filter(|e| e.allocated).count()
@@ -819,7 +818,6 @@ impl Default for CacheRegistry {
 }
 
 impl CacheRegistry {
-
     /// Insert a cache — returns the cache_id. Fail-loud at
     /// [`CACHE_CAP`].
     pub fn insert(&mut self, cache: KmemCache) -> Result<u32, SlabError> {
@@ -933,7 +931,6 @@ impl Default for NodeLists {
 }
 
 impl NodeLists {
-
     /// `add_partial(n, slab, ADD_TO_HEAD)` (slub.c:3612+ — the list
     /// head insertion under `n->list_lock` IRQ-save).
     pub fn add_partial(&mut self, base_pfn: u64) -> Result<(), SlabError> {
@@ -1184,8 +1181,7 @@ impl LargeKmallocTable {
     /// containing `pfn` (shifting the tail down). Returns
     /// whether a range was present.
     pub fn remove(&mut self, pfn: u64) -> bool {
-        let Some(pos) = self
-            .ranges[..self.len]
+        let Some(pos) = self.ranges[..self.len]
             .iter()
             .position(|&(base, pages)| pfn >= base && pfn < base + pages)
         else {
@@ -1252,7 +1248,6 @@ impl Default for SlabObjIter {
 }
 
 impl SlabObjIter {
-
     /// The next object INDEX (the allocation order — sequential).
     pub fn next_index(&mut self) -> u32 {
         let i = self.pos;
@@ -1418,11 +1413,8 @@ pub fn allocate_slab(
     flags |= s.allocflags;
 
     // 2. the alloc_gfp composition (slub.c:3466-3469).
-    let mut alloc_gfp =
-        (flags | gfp::GFP_NOWARN | gfp::GFP_NORETRY) & !gfp::GFP_NOFAIL;
-    if (alloc_gfp & gfp::GFP_DIRECT_RECLAIM) != 0
-        && oo.oo_order() > s.min.oo_order()
-    {
+    let mut alloc_gfp = (flags | gfp::GFP_NOWARN | gfp::GFP_NORETRY) & !gfp::GFP_NOFAIL;
+    if (alloc_gfp & gfp::GFP_DIRECT_RECLAIM) != 0 && oo.oo_order() > s.min.oo_order() {
         alloc_gfp = (alloc_gfp | gfp::GFP_NOMEMALLOC) & !gfp::GFP_RECLAIM;
     }
 

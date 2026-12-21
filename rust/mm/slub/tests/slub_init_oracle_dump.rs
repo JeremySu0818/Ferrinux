@@ -19,19 +19,18 @@
 //!   - the per-scenario dumps concatenate in corpus order.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
-    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE,
-    ZONE_DMA,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
-use slub::free::{kmem_cache_free, kmem_cache_free_bulk};
-use slub::geometry::OrderConfig;
-use std::env;
 use slub::cache::KmemCacheArgs;
 use slub::create::kmem_cache_create;
+use slub::free::{kmem_cache_free, kmem_cache_free_bulk};
+use slub::geometry::OrderConfig;
 use slub::init_chain::kmem_cache_init;
 use slub::ksize::ksize;
 use slub::sheaf::{kmem_cache_alloc, kmem_cache_alloc_bulk, SlubState, GFP_KERNEL};
+use std::env;
 
 /// The host-test buddy instantiation (F.4d: the OBJECT model — the
 /// runtime-owner re-anchor; see the fixture below for the layout.
@@ -66,9 +65,7 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
     // slice and the bump cursor regions are disjoint; base is
     // 2 MiB-aligned.
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -96,7 +93,6 @@ fn list_len(m: &Model, order: usize, mt: usize) -> usize {
     c
 }
 
-
 /// M-B.13f.3 — the marker ctor (the inode cache's init_once analogue). The
 /// ctor is NOT called at creation (only at alloc); its PRESENCE is what the
 /// geometry/merge observes (slab_args_unmergeable + the calculate_sizes
@@ -111,19 +107,37 @@ fn harness_marker_ctor(_obj: &mut [u8]) {}
 
 #[derive(Debug)]
 enum Rec {
-    Seed { pfn: u64, order: u32, mt: u32 },
+    Seed {
+        pfn: u64,
+        order: u32,
+        mt: u32,
+    },
     Init,
-    Alloc { name: String, count: u32 },
-    Free { name: String },
+    Alloc {
+        name: String,
+        count: u32,
+    },
+    Free {
+        name: String,
+    },
     /// M-B.13f.4a — the BULK family (`G <name> <count>` = bulk alloc,
     /// `H <name> <count>` = bulk free — the stack TOP count objects,
     /// LIFO convention as F).
-    AllocBulk { name: String, count: u32 },
-    FreeBulk { name: String, count: u32 },
+    AllocBulk {
+        name: String,
+        count: u32,
+    },
+    FreeBulk {
+        name: String,
+        count: u32,
+    },
     /// M-B.13f.4b — the size query (`K <name> <count>` = ksize on the
     /// stack TOP count objects — PEEK, no stack mutation; the Z
     /// records in peek order).
-    Ksize { name: String, count: u32 },
+    Ksize {
+        name: String,
+        count: u32,
+    },
     /// M-B.13f.2b — the cache create (`C <name> <size> <flags_hex>`).
     /// M-B.13f.3 — the consumer-cache args (align/ctor/use_freeptr/
     /// freeptr_offset) ride the C record's trailing fields.
@@ -139,8 +153,7 @@ enum Rec {
 }
 
 fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
-    let text = std::fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("read {path}: {e}"));
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
     let mut scenarios: Vec<Vec<Rec>> = Vec::new();
     for (lineno, line) in text.lines().enumerate() {
         let line = line.trim_end();
@@ -351,7 +364,8 @@ fn seeded_model() -> Model {
     let arena = PageArena::new(sparse_backing(&memory));
     let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
     m.memmap_init(&memory, 0x1000).unwrap();
-    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000)
+        .unwrap();
     m
 }
 
@@ -374,12 +388,7 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         // set_buddy_order + tail insert + accounting +
                         // the pageblock-map coherence write).
                         model
-                            .oracle_seed_buddy_block(
-                                ZONE_DMA,
-                                order as usize,
-                                mt as usize,
-                                pfn,
-                            )
+                            .oracle_seed_buddy_block(ZONE_DMA, order as usize, mt as usize, pfn)
                             .unwrap();
                     }
                     Rec::Init => {
@@ -396,36 +405,25 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         let cache_id = cache_id_by_name(&state, &name);
                         for _ in 0..count {
                             let obj = kmem_cache_alloc(
-                                &mut state,
-                                &mut model,
-                                &zonelist,
-                                cache_id,
-                                GFP_KERNEL,
+                                &mut state, &mut model, &zonelist, cache_id, GFP_KERNEL,
                             )
                             .unwrap()
-                            .expect("alloc returned NULL (the corpus discipline: the seeds suffice)");
-                            o_lines
-                                .push(format!("O A {name} {obj}"));
+                            .expect(
+                                "alloc returned NULL (the corpus discipline: the seeds suffice)",
+                            );
+                            o_lines.push(format!("O A {name} {obj}"));
                             stack.push((name.clone(), obj));
                         }
                     }
                     Rec::Free { name } => {
-                        let (top_name, obj) = stack.pop().expect(
-                            "F with an empty allocation stack",
-                        );
+                        let (top_name, obj) =
+                            stack.pop().expect("F with an empty allocation stack");
                         assert_eq!(
                             top_name, name,
                             "F {name} — the stack top is a different cache"
                         );
                         let cache_id = cache_id_by_name(&state, &name);
-                        kmem_cache_free(
-                            &mut state,
-                            &mut model,
-                            &zonelist,
-                            cache_id,
-                            obj,
-                        )
-                        .unwrap();
+                        kmem_cache_free(&mut state, &mut model, &zonelist, cache_id, obj).unwrap();
                         o_lines.push(format!("O F {name} {obj}"));
                     }
                     Rec::AllocBulk { name, count } => {
@@ -435,12 +433,7 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         let cache_id = cache_id_by_name(&state, &name);
                         let mut objs = vec![0u64; count as usize];
                         let ok = kmem_cache_alloc_bulk(
-                            &mut state,
-                            &mut model,
-                            &zonelist,
-                            cache_id,
-                            GFP_KERNEL,
-                            &mut objs,
+                            &mut state, &mut model, &zonelist, cache_id, GFP_KERNEL, &mut objs,
                         )
                         .unwrap();
                         assert!(
@@ -458,9 +451,9 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         // records in pop order; the free last).
                         let mut objs = Vec::with_capacity(count as usize);
                         for _ in 0..count {
-                            let (top_name, obj) = stack.pop().expect(
-                                "H with fewer stack objects than the count",
-                            );
+                            let (top_name, obj) = stack
+                                .pop()
+                                .expect("H with fewer stack objects than the count");
                             assert_eq!(
                                 top_name, name,
                                 "H {name} — the stack top is a different cache"
@@ -471,13 +464,7 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                             o_lines.push(format!("O F {name} {obj}"));
                         }
                         let cache_id = cache_id_by_name(&state, &name);
-                        kmem_cache_free_bulk(
-                            &mut state,
-                            &mut model,
-                            cache_id,
-                            &mut objs,
-                        )
-                        .unwrap();
+                        kmem_cache_free_bulk(&mut state, &mut model, cache_id, &mut objs).unwrap();
                     }
                     Rec::Ksize { name, count } => {
                         // M-B.13f.4b — the size query (the harness K:
@@ -485,8 +472,7 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         // no stack mutation; the Z records in peek
                         // order — top first).
                         for c in 0..count {
-                            let (top_name, obj) =
-                                stack[stack.len() - 1 - c as usize].clone();
+                            let (top_name, obj) = stack[stack.len() - 1 - c as usize].clone();
                             assert_eq!(
                                 top_name, name,
                                 "K {name} — the stack entry is a different cache"
@@ -508,8 +494,7 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         // is a runtime String — leak it (the test-only
                         // bridge; the oracle's name is the harness_rec
                         // char[], valid for the scenario).
-                        let name_static: &'static str =
-                            Box::leak(name.into_boxed_str());
+                        let name_static: &'static str = Box::leak(name.into_boxed_str());
                         // M-B.13f.3 — the consumer-cache args (the C
                         // record's trailing fields): align/ctor/use_freeptr/
                         // freeptr_offset (the vfs_caches_init geometry).
@@ -530,9 +515,7 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                             &args,
                             flags,
                         )
-                        .unwrap_or_else(|e| {
-                            panic!("kmem_cache_create({name_static}): {e:?}")
-                        });
+                        .unwrap_or_else(|e| panic!("kmem_cache_create({name_static}): {e:?}"));
                     }
                 }
             }
@@ -585,13 +568,7 @@ fn dump(state: &SlubState, model: &Model) -> String {
         let name = state.registry.get(e.cache_id).unwrap().name;
         d.push_str(&format!(
             "L {} {} {} {} {} {} {}\n",
-            pfn,
-            e.order,
-            e.objects,
-            e.inuse,
-            e.on_partial as i32,
-            name,
-            e.freelist_head,
+            pfn, e.order, e.objects, e.inuse, e.on_partial as i32, name, e.freelist_head,
         ));
     }
 
@@ -621,10 +598,7 @@ fn dump(state: &SlubState, model: &Model) -> String {
     }
     n_rows.sort_by(|a, b| a.0.cmp(&b.0));
     for (name, nr_partial, nr_slabs, total, pfns) in &n_rows {
-        d.push_str(&format!(
-            "N {} {} {} {}",
-            name, nr_partial, nr_slabs, total
-        ));
+        d.push_str(&format!("N {} {} {} {}", name, nr_partial, nr_slabs, total));
         for p in pfns {
             d.push_str(&format!(" {}", p));
         }
@@ -793,7 +767,10 @@ fn scenario_corpus_differential_dump() {
     // re-push). The vb2c N (the 5 partial slabs — the sheaf-retention
     // span).
     assert!(d.contains("L 1105 0 13 10 1 vb2c 2\n"), "{d}");
-    assert!(d.contains("N vb2c 5 6 78 1107 1102 1103 1104 1105\n"), "{d}");
+    assert!(
+        d.contains("N vb2c 5 6 78 1107 1102 1103 1104 1105\n"),
+        "{d}"
+    );
     assert!(d.contains("O A vb2c 4513792\n"), "{d}");
     assert!(d.contains("O F vb2c 4535488\n"), "{d}");
     // vb3 (the multi-cache bulk — the partial collect + the new slab):

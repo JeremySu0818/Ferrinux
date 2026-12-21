@@ -61,10 +61,9 @@ use buddy::BuddyObjModel;
 
 use crate::gfp;
 use crate::sheaf::{
-    __kmem_cache_free_bulk, __slab_free, alloc_empty_sheaf,
-    build_detached_freelist, cache_snapshot, sheaf_flush_unused, virt_to_slab,
-    BarnReplaceResult, DetachedFreelist, BSP_CPU, SHEAF_BOOTSTRAP, SHEAF_CAP,
-    SHEAF_NONE, SlubState,
+    __kmem_cache_free_bulk, __slab_free, alloc_empty_sheaf, build_detached_freelist,
+    cache_snapshot, sheaf_flush_unused, virt_to_slab, BarnReplaceResult, DetachedFreelist,
+    SlubState, BSP_CPU, SHEAF_BOOTSTRAP, SHEAF_CAP, SHEAF_NONE,
 };
 use crate::slab::{object_index, SlabError, MAX_OBJS_PER_SLAB, SLAB_ALLOC_DEFAULT};
 
@@ -229,8 +228,7 @@ fn free_to_pcs_locked(
         state.sheaf_pool.get(main)?.size
     };
     if main_size == capacity
-        && __pcs_replace_full_main(state, model, zonelist, cache_id, BSP_CPU, allow_spin)?
-            .is_none()
+        && __pcs_replace_full_main(state, model, zonelist, cache_id, BSP_CPU, allow_spin)?.is_none()
     {
         return Ok(false);
     }
@@ -361,7 +359,14 @@ pub fn __pcs_replace_full_main(
         if !allow_spin {
             return Ok(None);
         }
-        match alloc_empty_sheaf(state, model, zonelist, cache_id, gfp::GFP_NOWARN, SLAB_ALLOC_DEFAULT)? {
+        match alloc_empty_sheaf(
+            state,
+            model,
+            zonelist,
+            cache_id,
+            gfp::GFP_NOWARN,
+            SLAB_ALLOC_DEFAULT,
+        )? {
             Some(empty) => {
                 // 8. got_empty: [the relock — dead] the install.
                 __pcs_install_empty_sheaf(state, cache_id, cpu_idx, empty)?;
@@ -439,9 +444,8 @@ pub fn __sheaf_flush_main_batch(
     // The TAIL batch copy (objects[remaining..remaining+batch]).
     let mut objects = [0u64; PCS_BATCH_MAX];
     if batch > 0 {
-        objects[..batch].copy_from_slice(
-            &state.sheaf_pool.get(main)?.objects[remaining..remaining + batch],
-        );
+        objects[..batch]
+            .copy_from_slice(&state.sheaf_pool.get(main)?.objects[remaining..remaining + batch]);
     }
     // Release before the bulk free.
     state.sheaf_unlock(cache_id)?;
@@ -536,8 +540,7 @@ pub fn slab_free(
     // 1./2. [the hooks — dead/≡true (recorded).]
     let idx = state.table.find_by_pfn(base_pfn)?;
     // 3. the fast path.
-    if can_free_to_pcs(state, idx)?
-        && free_to_pcs(state, model, zonelist, cache_id, object, true)?
+    if can_free_to_pcs(state, idx)? && free_to_pcs(state, model, zonelist, cache_id, object, true)?
     {
         return Ok(());
     }
@@ -675,8 +678,7 @@ fn __free_to_pcs_batch_locked(
             // 4. barn_get_empty_sheaf(barn, true).
             match state.barns[cache_id as usize].get_empty_sheaf() {
                 Some(empty) => {
-                    let pcs =
-                        &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
+                    let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
                     pcs.spare = main0;
                     pcs.main = empty;
                 }
@@ -690,8 +692,7 @@ fn __free_to_pcs_batch_locked(
             // 6. barn_replace_full_sheaf(barn, pcs->main, true).
             match state.barns[cache_id as usize].replace_full_sheaf(main0, true)? {
                 BarnReplaceResult::Empty(empty) => {
-                    state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main =
-                        empty;
+                    state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main = empty;
                     // [stat(BARN_PUT) — dead.]
                 }
                 // IS_ERR → no_empty ([stat(BARN_PUT_FAIL) — dead]).

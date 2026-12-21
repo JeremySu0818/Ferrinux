@@ -13,8 +13,7 @@
 //! Every item cites the frozen baseline (v7.3.9 `d88db0afbbce`).
 
 use crate::geometry::{
-    calculate_order, fls, get_order, KmemCacheOrderObjects, OrderConfig,
-    PAGE_SIZE,
+    calculate_order, fls, get_order, KmemCacheOrderObjects, OrderConfig, PAGE_SIZE,
 };
 use crate::kmalloc::kmalloc_size_roundup;
 
@@ -399,7 +398,11 @@ pub const fn calculate_min_partial(size: u32) -> u32 {
     // ilog2(size) / 2 (the C integer division — floor).
     let half = (fls(size) - 1) / 2;
     // min(MAX_PARTIAL, ...)
-    let capped = if half < MAX_PARTIAL { half } else { MAX_PARTIAL };
+    let capped = if half < MAX_PARTIAL {
+        half
+    } else {
+        MAX_PARTIAL
+    };
     // max(MIN_PARTIAL, ...)
     if capped < MIN_PARTIAL {
         MIN_PARTIAL
@@ -453,11 +456,7 @@ pub const fn calculate_min_partial(size: u32) -> u32 {
 /// baseline `calculate_order` reads the global slub tunables
 /// (slub_min_order/max_order/min_objects) + num_present_cpus()/
 /// nr_cpu_ids; the mirror takes them as [`OrderConfig`].
-pub fn calculate_sizes(
-    args: &KmemCacheArgs,
-    s: &mut KmemCache,
-    order_cfg: &OrderConfig,
-) -> i32 {
+pub fn calculate_sizes(args: &KmemCacheArgs, s: &mut KmemCache, order_cfg: &OrderConfig) -> i32 {
     let flags = s.flags;
     let mut size = s.object_size;
 
@@ -481,8 +480,8 @@ pub fn calculate_sizes(
     //    redzone branch additionally requires SLAB_RED_ZONE (never set).
     let has_ctor = args.ctor.is_some();
     let slub_debug_orig_size = false;
-    let redzone_freeptr = (flags & SLAB_RED_ZONE) != 0
-        && (s.object_size < SIZEOF_VOID_P || slub_debug_orig_size);
+    let redzone_freeptr =
+        (flags & SLAB_RED_ZONE) != 0 && (s.object_size < SIZEOF_VOID_P || slub_debug_orig_size);
     if ((flags & SLAB_TYPESAFE_BY_RCU) != 0 && !args.use_freeptr_offset)
         || (flags & SLAB_POISON) != 0
         || (has_ctor && !args.use_freeptr_offset)
@@ -491,9 +490,7 @@ pub fn calculate_sizes(
         // Relocate the free pointer after the object (the object grows).
         s.offset = size;
         size += SIZEOF_VOID_P;
-    } else if ((flags & SLAB_TYPESAFE_BY_RCU) != 0 || has_ctor)
-        && args.use_freeptr_offset
-    {
+    } else if ((flags & SLAB_TYPESAFE_BY_RCU) != 0 || has_ctor) && args.use_freeptr_offset {
         // The explicit freeptr offset (the RCU/ctor caches).
         s.offset = args.freeptr_offset;
     } else {

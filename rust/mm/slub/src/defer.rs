@@ -27,9 +27,7 @@
 use buddy::BuddyObjModel;
 
 use crate::free::{can_free_to_pcs, free_to_pcs};
-use crate::sheaf::{
-    __slab_free, cache_snapshot, virt_to_slab, DetachedFreelist, SlubState,
-};
+use crate::sheaf::{__slab_free, cache_snapshot, virt_to_slab, DetachedFreelist, SlubState};
 use crate::slab::{object_index, SlabError};
 
 /// The `deferred_percpu_work.objects` bound (the upstream llist
@@ -184,9 +182,14 @@ pub fn kfree_nolock(
     };
     // The model's cache-match discipline (as `kmem_cache_free`).
     if state.table.entry(idx)?.cache_id != cache_id {
-        return Err(SlabError::ObjectCacheMismatch(object, cache_id, state.table.entry(idx)?.cache_id));
+        return Err(SlabError::ObjectCacheMismatch(
+            object,
+            cache_id,
+            state.table.entry(idx)?.cache_id,
+        ));
     }
-    if can_free_to_pcs(state, idx)? && free_to_pcs(state, model, zonelist, cache_id, object, false)? {
+    if can_free_to_pcs(state, idx)? && free_to_pcs(state, model, zonelist, cache_id, object, false)?
+    {
         return Ok(());
     }
     // `__slab_free` may sleep; avoid the complexity and defer.

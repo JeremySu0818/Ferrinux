@@ -5,13 +5,11 @@
 //! discipline).
 
 use slub::cache::{
-    align_down, align_up, is_aligned, KmemCacheArgs, SLAB_CACHE_DMA,
-    SLAB_CACHE_DMA32, SLAB_CMPXCHG_DOUBLE, SLAB_CONSISTENCY_CHECKS,
-    SLAB_DEBUG_FLAGS_MASK, SLAB_HWCACHE_ALIGN, SLAB_KMALLOC,
-    SLAB_NOLEAKTRACE, SLAB_NO_MERGE, SLAB_NO_SHEAVES, SLAB_NO_USER_FLAGS,
-    SLAB_OBJECT_POISON, SLAB_PANIC, SLAB_POISON, SLAB_RED_ZONE,
-    SLAB_RECLAIM_ACCOUNT, SLAB_STORE_USER, SLAB_TRACE,
-    SLAB_TYPESAFE_BY_RCU, SLAB_FLAGS_LAST_BIT,
+    align_down, align_up, is_aligned, KmemCacheArgs, SLAB_CACHE_DMA, SLAB_CACHE_DMA32,
+    SLAB_CMPXCHG_DOUBLE, SLAB_CONSISTENCY_CHECKS, SLAB_DEBUG_FLAGS_MASK, SLAB_FLAGS_LAST_BIT,
+    SLAB_HWCACHE_ALIGN, SLAB_KMALLOC, SLAB_NOLEAKTRACE, SLAB_NO_MERGE, SLAB_NO_SHEAVES,
+    SLAB_NO_USER_FLAGS, SLAB_OBJECT_POISON, SLAB_PANIC, SLAB_POISON, SLAB_RECLAIM_ACCOUNT,
+    SLAB_RED_ZONE, SLAB_STORE_USER, SLAB_TRACE, SLAB_TYPESAFE_BY_RCU,
 };
 
 // --- C1: the slab_flags reference-config bit layout (the enum
@@ -49,12 +47,24 @@ fn c1_slab_flags_reference_config() {
     assert_eq!(SLAB_NO_SHEAVES, 0x20000, "1 << 17 (SLAB_OBJ_EXT absent)");
     assert_eq!(SLAB_FLAGS_LAST_BIT, 18, "the flag-count bound");
     // The flags are distinct bits (no collision).
-    let all = SLAB_CONSISTENCY_CHECKS | SLAB_RED_ZONE | SLAB_POISON
-        | SLAB_KMALLOC | SLAB_HWCACHE_ALIGN | SLAB_CACHE_DMA
-        | SLAB_CACHE_DMA32 | SLAB_STORE_USER | SLAB_PANIC
-        | SLAB_TYPESAFE_BY_RCU | SLAB_TRACE | SLAB_NOLEAKTRACE
-        | SLAB_NO_MERGE | SLAB_NO_USER_FLAGS | SLAB_RECLAIM_ACCOUNT
-        | SLAB_OBJECT_POISON | SLAB_CMPXCHG_DOUBLE | SLAB_NO_SHEAVES;
+    let all = SLAB_CONSISTENCY_CHECKS
+        | SLAB_RED_ZONE
+        | SLAB_POISON
+        | SLAB_KMALLOC
+        | SLAB_HWCACHE_ALIGN
+        | SLAB_CACHE_DMA
+        | SLAB_CACHE_DMA32
+        | SLAB_STORE_USER
+        | SLAB_PANIC
+        | SLAB_TYPESAFE_BY_RCU
+        | SLAB_TRACE
+        | SLAB_NOLEAKTRACE
+        | SLAB_NO_MERGE
+        | SLAB_NO_USER_FLAGS
+        | SLAB_RECLAIM_ACCOUNT
+        | SLAB_OBJECT_POISON
+        | SLAB_CMPXCHG_DOUBLE
+        | SLAB_NO_SHEAVES;
     assert_eq!(all.count_ones(), 18, "18 distinct flag bits");
     // The boot-cache flag combo (kmem_cache_init create_boot_cache:
     // SLAB_HWCACHE_ALIGN | SLAB_NO_SHEAVES | SLAB_NO_OBJ_EXT — the
@@ -115,7 +125,10 @@ fn c3_align_helpers() {
 #[test]
 fn c4_cache_args_default() {
     let args = KmemCacheArgs::new();
-    assert!(!args.use_freeptr_offset, "the common case: no explicit freeptr");
+    assert!(
+        !args.use_freeptr_offset,
+        "the common case: no explicit freeptr"
+    );
     assert_eq!(args.freeptr_offset, 0);
     assert_eq!(args.sheaf_capacity, 0, "no explicit sheaf-capacity request");
 }

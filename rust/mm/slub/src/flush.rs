@@ -26,7 +26,7 @@ use buddy::BuddyObjModel;
 use crate::free::sheaf_flush_main;
 use crate::rcu::RcuKind;
 use crate::sheaf::{
-    free_empty_sheaf, sheaf_flush_unused, cache_snapshot, SlubState, BSP_CPU, NR_POSSIBLE_CPUS,
+    cache_snapshot, free_empty_sheaf, sheaf_flush_unused, SlubState, BSP_CPU, NR_POSSIBLE_CPUS,
     SHEAF_NONE,
 };
 use crate::slab::SlabError;
@@ -64,7 +64,9 @@ pub fn pcs_flush_all(
     }
     // The rcu_free sheaf defers through RCU (nobarn).
     if rcu_free != SHEAF_NONE {
-        state.rcu.call_rcu(RcuKind::SheafNoBarn(rcu_free, cache_id))?;
+        state
+            .rcu
+            .call_rcu(RcuKind::SheafNoBarn(rcu_free, cache_id))?;
     }
     sheaf_flush_main(state, model, cache_id)
 }
@@ -100,7 +102,9 @@ pub fn __pcs_flush_all_cpu(
     }
     let rcu_free = state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free;
     if rcu_free != SHEAF_NONE {
-        state.rcu.call_rcu(RcuKind::SheafNoBarn(rcu_free, cache_id))?;
+        state
+            .rcu
+            .call_rcu(RcuKind::SheafNoBarn(rcu_free, cache_id))?;
         state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free = SHEAF_NONE;
     }
     Ok(())

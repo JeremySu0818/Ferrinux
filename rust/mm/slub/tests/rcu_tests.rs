@@ -4,14 +4,14 @@
 //! the upstream callbacks fire in FIFO order.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
-    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
 use slub::cache::{KmemCache, SLAB_TYPESAFE_BY_RCU};
 use slub::geometry::KmemCacheOrderObjects;
 use slub::gfp;
-use slub::rcu::{free_slab_deferred, flush_rcu_free, synchronize_rcu, RcuKind};
+use slub::rcu::{flush_rcu_free, free_slab_deferred, synchronize_rcu, RcuKind};
 use slub::sheaf::{new_slab, SlubState, SHEAF_NONE};
 use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 
@@ -34,9 +34,7 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     let raw = backing.as_mut_ptr() as u64;
     let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
     std::mem::forget(backing);
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -46,7 +44,9 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
         a
     };
     let mut table = SectionTable::new(roots, memmaps);
-    table.memblocks_present(memory, &mut alloc).expect("memblocks_present");
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
     table.sparse_init(memory, &mut alloc).expect("sparse_init");
     table
 }
@@ -58,7 +58,8 @@ fn seeded_model() -> Model {
     let arena = PageArena::new(sparse_backing(&memory));
     let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
     m.memmap_init(&memory, 0x10000).unwrap();
-    m.memmap_init_reserved_pages(&RegionList::new(), 0x10000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x10000)
+        .unwrap();
     m
 }
 
@@ -78,13 +79,26 @@ fn test_cache(flags: u32) -> KmemCache {
 #[test]
 fn rcu_slab_deferred_until_grace_period() {
     let mut model = seeded_model();
-    model.oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 800).unwrap();
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 800)
+        .unwrap();
     let mut state = SlubState::new();
     let zonelist = [ZONE_DMA];
-    let id = state.registry.insert(test_cache(SLAB_TYPESAFE_BY_RCU)).unwrap();
-    let alloc = new_slab(&mut state, &mut model, &zonelist, id, 0, SLAB_ALLOC_DEFAULT, NUMA_NO_NODE)
-        .unwrap()
-        .expect("slab");
+    let id = state
+        .registry
+        .insert(test_cache(SLAB_TYPESAFE_BY_RCU))
+        .unwrap();
+    let alloc = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        id,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("slab");
     assert_eq!(alloc.base_pfn, 800);
     assert_eq!(state.vmstat.unreclaimable_b, 4096);
 
@@ -105,12 +119,22 @@ fn rcu_slab_deferred_until_grace_period() {
 #[test]
 fn rcu_slab_non_typesafe_frees_immediately() {
     let mut model = seeded_model();
-    model.oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 801).unwrap();
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 801)
+        .unwrap();
     let mut state = SlubState::new();
     let zonelist = [ZONE_DMA];
     let id = state.registry.insert(test_cache(0)).unwrap();
-    new_slab(&mut state, &mut model, &zonelist, id, 0, SLAB_ALLOC_DEFAULT, NUMA_NO_NODE)
-        .unwrap();
+    new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        id,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap();
     free_slab_deferred(&mut state, &mut model, id, 801).unwrap();
     assert_eq!(state.rcu.pending_len(), 0);
     assert!(state.table.find_by_pfn(801).is_err());
@@ -126,9 +150,17 @@ fn rcu_sheaf_flush_rcu_free_deferred() {
     state.registry.get_mut(id).unwrap().min_partial = 5;
     state.barns[id as usize].allocated = true;
     // A sheaf holding one real object (taken from a slab).
-    let slab = new_slab(&mut state, &mut model, &zonelist, id, 0, SLAB_ALLOC_DEFAULT, NUMA_NO_NODE)
-        .unwrap()
-        .expect("slab");
+    let slab = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        id,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("slab");
     let mut out = [0u64; 1];
     slub::slab::alloc_from_new_slab(
         &mut state.table,
@@ -145,7 +177,10 @@ fn rcu_sheaf_flush_rcu_free_deferred() {
     state.cache_sheaves[id as usize].percpu[0].rcu_free = sheaf;
 
     assert!(flush_rcu_free(&mut state, id).unwrap());
-    assert_eq!(state.cache_sheaves[id as usize].percpu[0].rcu_free, SHEAF_NONE);
+    assert_eq!(
+        state.cache_sheaves[id as usize].percpu[0].rcu_free,
+        SHEAF_NONE
+    );
     // Deferred: the sheaf is still in the pool, object not flushed.
     assert_eq!(state.sheaf_pool.get(sheaf).unwrap().size, 1);
     assert_eq!(state.rcu.pending_len(), 1);
@@ -154,7 +189,14 @@ fn rcu_sheaf_flush_rcu_free_deferred() {
     // the nobarn form: the sheaf slot is released).
     synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
     assert!(state.sheaf_pool.get(sheaf).is_err(), "sheaf freed after GP");
-    assert_eq!(state.table.entry(state.table.find_by_pfn(slab.base_pfn).unwrap()).unwrap().inuse, 0);
+    assert_eq!(
+        state
+            .table
+            .entry(state.table.find_by_pfn(slab.base_pfn).unwrap())
+            .unwrap()
+            .inuse,
+        0
+    );
 }
 
 #[test]

@@ -7,10 +7,9 @@
 //! pinned. The derivations are inline (the audit trail).
 
 use slub::geometry::{
-    calc_slab_order, calculate_order, fls, fls64, get_order,
-    order_objects, KmemCacheOrderObjects, OrderConfig, ENOSYS,
-    MAX_OBJS_PER_PAGE, MAX_PAGE_ORDER, OO_MASK, OO_SHIFT, PAGE_SIZE,
-    PAGE_SHIFT,
+    calc_slab_order, calculate_order, fls, fls64, get_order, order_objects, KmemCacheOrderObjects,
+    OrderConfig, ENOSYS, MAX_OBJS_PER_PAGE, MAX_PAGE_ORDER, OO_MASK, OO_SHIFT, PAGE_SHIFT,
+    PAGE_SIZE,
 };
 
 /// The boot config for the `calculate_order` pins: slub_min_order 0,
@@ -219,7 +218,11 @@ fn g8_nr_cpus_fallback() {
         nr_cpu_ids: 1,
         ..cfg
     };
-    assert_eq!(calculate_order(4096, &cfg1), 3, "1-CPU: size 4096 → order 3");
+    assert_eq!(
+        calculate_order(4096, &cfg1),
+        3,
+        "1-CPU: size 4096 → order 3"
+    );
 }
 
 // --- G9: the explicit min_objects override (slub_min_objects != 0). ---

@@ -12,8 +12,8 @@
 //! Every item cites the frozen baseline (v7.3.9 `d88db0afbbce`).
 
 use crate::cache::{
-    align_up, calculate_sizes, KmemCache, KmemCacheArgs, SlabFlags,
-    SLAB_HWCACHE_ALIGN, SLAB_KMALLOC, SIZEOF_VOID_P,
+    align_up, calculate_sizes, KmemCache, KmemCacheArgs, SlabFlags, SIZEOF_VOID_P,
+    SLAB_HWCACHE_ALIGN, SLAB_KMALLOC,
 };
 use crate::geometry::OrderConfig;
 use crate::init::cache_line_size;

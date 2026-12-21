@@ -13,11 +13,9 @@
 //! 3 (PAGE_ALLOC_COSTLY_ORDER), slub_min_objects 0, 4 CPUs.
 
 use slub::cache::{
-    calculate_sheaf_capacity, calculate_sizes, KmemCache, KmemCacheArgs,
-    SlabFlags, GFP_COMP, GFP_DMA, GFP_DMA32, GFP_RECLAIMABLE,
-    SLAB_CACHE_DMA, SLAB_CACHE_DMA32, SLAB_KMALLOC, SLAB_NO_SHEAVES,
-    SLAB_NOLEAKTRACE, SLAB_RED_ZONE, SLAB_RECLAIM_ACCOUNT,
-    SLAB_TYPESAFE_BY_RCU,
+    calculate_sheaf_capacity, calculate_sizes, KmemCache, KmemCacheArgs, SlabFlags, GFP_COMP,
+    GFP_DMA, GFP_DMA32, GFP_RECLAIMABLE, SLAB_CACHE_DMA, SLAB_CACHE_DMA32, SLAB_KMALLOC,
+    SLAB_NOLEAKTRACE, SLAB_NO_SHEAVES, SLAB_RECLAIM_ACCOUNT, SLAB_RED_ZONE, SLAB_TYPESAFE_BY_RCU,
 };
 use slub::geometry::{KmemCacheOrderObjects, OrderConfig};
 

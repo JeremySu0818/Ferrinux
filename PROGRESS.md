@@ -6,6 +6,6 @@ Selected x86-64 QEMU paths run. Other configurations remain unverified.
 
 SLUB cache shrink and ordinary discard now route typesafe slabs through
 the callback queue. [Regression evidence](docs/evidence/cache-shrink/README.md)
-covers host state and boot checks. Reader grace periods, cross-CPU flush
+covers 1,709 host tests and 20 final boot checks. Reader grace periods, cross-CPU flush
 and error recovery remain open. Next, reconcile allocator, MM and VFS
 consumers with the dependency inventory before adding new APIs.

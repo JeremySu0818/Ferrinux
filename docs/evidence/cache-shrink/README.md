@@ -27,3 +27,10 @@ does not establish SMP locking, all-CPU flush, recovery after a failed
 barn drain or multiple callback failures. These remain open.
 
 The locked kernel workspace passed 1,709 host tests (workspace.log.gz).
+
+## Final formatting verification
+
+An isolated rustfmt pass addressed existing SLUB formatting drift after
+86c2fc3. The same gates passed again on the formatted tree. See final.tar.gz
+for the six logs and raw matrix, and dist/build-record-cache-shrink-final.json
+for image f7ed912c…. The two matrices are separate runs.

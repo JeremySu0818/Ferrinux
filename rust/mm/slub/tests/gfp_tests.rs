@@ -24,7 +24,7 @@ fn g1_gfp_bit_positions() {
     assert_eq!(gfp::GFP_IO, 0x40); // bit 6
     assert_eq!(gfp::GFP_FS, 0x80); // bit 7
     assert_eq!(gfp::GFP_ZERO, 0x100); // bit 8
-    // bit 9 — ___GFP_UNUSED (0x200 unused).
+                                      // bit 9 — ___GFP_UNUSED (0x200 unused).
     assert_eq!(gfp::GFP_DIRECT_RECLAIM, 0x400); // bit 10
     assert_eq!(gfp::GFP_KSWAPD_RECLAIM, 0x800); // bit 11
     assert_eq!(gfp::GFP_WRITE, 0x1000); // bit 12

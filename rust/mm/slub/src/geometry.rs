@@ -235,7 +235,9 @@ pub fn calculate_order(size: u32, cfg: &OrderConfig) -> i32 {
     //    get_order widens to u64. The baseline's max_t(unsigned int,
     //    ...) casts get_order's int result to unsigned int (get_order
     //    >= 0 for size >= 1 — the geometry invariant).
-    let min_order = cfg.min_order.max(get_order((min_objects * size) as u64) as u32);
+    let min_order = cfg
+        .min_order
+        .max(get_order((min_objects * size) as u64) as u32);
     // 4. the MAX_OBJS_PER_PAGE guard.
     if order_objects(min_order, size) > MAX_OBJS_PER_PAGE {
         return get_order((size as u64) * MAX_OBJS_PER_PAGE as u64) - 1;
