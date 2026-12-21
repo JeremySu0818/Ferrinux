@@ -49,6 +49,7 @@ pub mod perflib;
 pub mod power_info;
 pub mod power_verify;
 pub mod processor_thermal;
+pub mod thermal_zone;
 pub mod ptc_throttling;
 pub mod fadt_throttling;
 pub mod lpi;

@@ -1,0 +1,145 @@
+//! Thermal zone temperature / trip-point legs
+//! (drivers/acpi/thermal.c:128-182, 461-545): `_TMP`
+//! and `_TZP` evaluation, the deci-Kelvin conversion,
+//! trend computation, and the trip-point collection
+//! loop. The `_PSV`/`_ACx` AML evaluation and device
+//! binding are caller seams.
+//!
+//! `THERMAL_TEMP_INVALID` is -274000 (thermal.h:30).
+//! `ACPI_THERMAL_MAX_ACTIVE` is 10 (thermal.c:45).
+
+pub const THERMAL_TEMP_INVALID: i64 = -274000;
+pub const ACPI_THERMAL_MAX_ACTIVE: usize = 10;
+/// `ACPI_THERMAL_TRIP_PASSIVE` (thermal.c:48).
+pub const ACPI_THERMAL_TRIP_PASSIVE: i32 = -1;
+
+/// One trip point (the `temp_dk` of `acpi_thermal_trip`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThermalTrip {
+    pub temp_dk: i64,
+}
+
+/// The passive trip plus its trend coefficients.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PassiveTrip {
+    pub trip: ThermalTrip,
+    pub tc1: i64,
+    pub tc2: i64,
+}
+
+/// The `struct acpi_thermal` value model (subset).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AcpiThermal {
+    pub temp_dk: i64,
+    pub last_temp_dk: i64,
+    pub polling_frequency: u64,
+    pub kelvin_offset: i64,
+    pub passive: PassiveTrip,
+    pub active: [ThermalTrip; ACPI_THERMAL_MAX_ACTIVE],
+}
+
+/// `acpi_thermal_get_temperature()` (thermal.c:128):
+/// shift `temp_dk` into `last_temp_dk`, then evaluate
+/// `_TMP`. `tmp` is `None` when `_TMP` fails.
+pub fn acpi_thermal_get_temperature(tz: &mut AcpiThermal, tmp: Option<u64>) -> i32 {
+    tz.last_temp_dk = tz.temp_dk;
+    let Some(tmp) = tmp else {
+        return -19; // -ENODEV
+    };
+    tz.temp_dk = tmp as i64;
+    0
+}
+
+/// `acpi_thermal_get_polling_frequency()` (thermal.c:152):
+/// evaluate `_TZP` into `polling_frequency`.
+pub fn acpi_thermal_get_polling_frequency(tz: &mut AcpiThermal, tmp: Option<u64>) -> i32 {
+    let Some(tmp) = tmp else {
+        return -19; // -ENODEV
+    };
+    tz.polling_frequency = tmp;
+    0
+}
+
+/// `deci_kelvin_to_millicelsius_with_offset` (units.h).
+pub fn deci_kelvin_to_millicelsius_with_offset(t: i64, offset: i64) -> i64 {
+    t * 100 - offset
+}
+
+/// `acpi_thermal_temp()` (thermal.c:172): convert a
+/// deci-Kelvin reading; an invalid reading or a
+/// non-positive result is `THERMAL_TEMP_INVALID`.
+pub fn acpi_thermal_temp(tz: &AcpiThermal, temp_deci_k: i64) -> i64 {
+    if temp_deci_k == THERMAL_TEMP_INVALID {
+        return THERMAL_TEMP_INVALID;
+    }
+    let temp = deci_kelvin_to_millicelsius_with_offset(temp_deci_k, tz.kelvin_offset);
+    if temp <= 0 {
+        THERMAL_TEMP_INVALID
+    } else {
+        temp
+    }
+}
+
+/// Thermal trend (thermal.h).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThermalTrend {
+    Raising,
+    Dropping,
+    Stable,
+}
+
+/// `thermal_get_trend()` (thermal.c:500): passive trips
+/// use the tc1/tc2 weighted delta (against the trip's
+/// `temp_dk`); active trips raise when the current
+/// temperature exceeds the trip's millidegree
+/// temperature. Returns `Err(-22)` when neither applies.
+pub fn thermal_get_trend(
+    tz: &AcpiThermal,
+    trip_type: i32,
+    trip_value: i64,
+) -> Result<ThermalTrend, i32> {
+    match trip_type {
+        // THERMAL_TRIP_PASSIVE
+        0 => {
+            let t = tz.passive.tc1 * (tz.temp_dk - tz.last_temp_dk)
+                + tz.passive.tc2 * (tz.temp_dk - trip_value);
+            Ok(if t > 0 {
+                ThermalTrend::Raising
+            } else if t < 0 {
+                ThermalTrend::Dropping
+            } else {
+                ThermalTrend::Stable
+            })
+        }
+        // THERMAL_TRIP_ACTIVE
+        1 => {
+            if acpi_thermal_temp(tz, tz.temp_dk) > trip_value {
+                Ok(ThermalTrend::Raising)
+            } else {
+                Err(-22)
+            }
+        }
+        _ => Err(-22),
+    }
+}
+
+/// `acpi_thermal_get_trip_points()` (thermal.c:461):
+/// init the passive trip, then actives until the first
+/// failure; the remaining actives are invalidated.
+pub fn acpi_thermal_get_trip_points(
+    tz: &mut AcpiThermal,
+    mut init_trip: impl FnMut(&mut AcpiThermal, i32) -> bool,
+) {
+    init_trip(tz, ACPI_THERMAL_TRIP_PASSIVE);
+    let mut i = 0usize;
+    while i < ACPI_THERMAL_MAX_ACTIVE {
+        if !init_trip(tz, i as i32) {
+            break;
+        }
+        i += 1;
+    }
+    while i < ACPI_THERMAL_MAX_ACTIVE {
+        tz.active[i].temp_dk = THERMAL_TEMP_INVALID;
+        i += 1;
+    }
+}
