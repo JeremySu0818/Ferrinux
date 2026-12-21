@@ -70,6 +70,7 @@ members = [
     "mm/vmalloc",
     "mm/percpu",
     "mm/shrinker",
+    "mm/mmap",
     "kernel/time/clocksource",
     "kernel/rcu",
     "kernel/workqueue",

@@ -1101,6 +1101,13 @@ print at its upstream position).
   `user.*` store, `vfs_setxattr` / `vfs_getxattr`
   / `vfs_removexattr` / `vfs_listxattr`). Host
   cells 2/2.
+- MM/MMAP LANDED (matrix mm-mmap **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/mm-mmap/`;
+  image `a6c89bf3…`): new `mm/mmap` crate —
+  `VmArea` / `MmStruct`, first-fit
+  `get_unmapped_area`, `mmap_region` insertion,
+  `do_mmap` validation + flag translation. Host
+  cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

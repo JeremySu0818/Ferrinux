@@ -1,0 +1,11 @@
+[package]
+name = "mmap"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust vm_area_struct / mm_struct model + do_mmap validation (mm/mmap.c, pinned v7.3.9)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

@@ -1,0 +1,277 @@
+//! `struct vm_area_struct` / `struct mm_struct`
+//! value model (include/linux/mm_types.h) and the
+//! `do_mmap()` validation + `mmap_region()`
+//! insertion legs (mm/mmap.c). The VMA list is a
+//! sorted fixed-capacity array standing in for the
+//! RB + interval tree (identical lookup/insertion
+//! semantics, recorded). Page-fault handling,
+//! `f_op->mmap`, and `get_unmapped_area` arch
+//! refinements are recorded absences.
+//!
+//! `no_std`, `forbid(unsafe_code)`.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+/// `PAGE_SHIFT` / `PAGE_SIZE` (x86-64 baseline).
+pub const PAGE_SHIFT: u32 = 12;
+pub const PAGE_SIZE: u64 = 1 << PAGE_SHIFT;
+/// `PAGE_ALIGN()` (include/linux/mm.h): wrapping,
+/// as the C unsigned arithmetic does.
+pub const fn page_align(addr: u64) -> u64 {
+    addr.wrapping_add(PAGE_SIZE - 1) & !(PAGE_SIZE - 1)
+}
+
+/// `PROT_*` (uapi/asm-generic/mman-common.h).
+pub const PROT_NONE: u32 = 0;
+pub const PROT_READ: u32 = 0x1;
+pub const PROT_WRITE: u32 = 0x2;
+pub const PROT_EXEC: u32 = 0x4;
+pub const PROT_SEM: u32 = 0x8;
+/// `MAP_*` (uapi/linux/mman.h, asm-generic).
+pub const MAP_SHARED: u32 = 0x01;
+pub const MAP_PRIVATE: u32 = 0x02;
+pub const MAP_TYPE: u32 = 0x0f;
+pub const MAP_FIXED: u32 = 0x10;
+pub const MAP_ANONYMOUS: u32 = 0x20;
+pub const MAP_DENYWRITE: u32 = 0x0800;
+pub const MAP_NORESERVE: u32 = 0x4000;
+pub const MAP_GROWSDOWN: u32 = 0x0100;
+pub const MAP_LOCKED: u32 = 0x2000;
+pub const MAP_HUGETLB: u32 = 0x040000;
+pub const MAP_FIXED_NOREPLACE: u32 = 0x100000;
+/// `DEFAULT_MAX_MAP_COUNT` (include/linux/mm.h).
+pub const DEFAULT_MAX_MAP_COUNT: usize = 0xffff - 5;
+/// `MAX_VMAS` (model capacity).
+pub const MAX_VMAS: usize = 64;
+
+/// `VM_*` flag bits (include/linux/mm.h).
+pub const VM_READ: u64 = 1 << 0;
+pub const VM_WRITE: u64 = 1 << 1;
+pub const VM_EXEC: u64 = 1 << 2;
+pub const VM_SHARED: u64 = 1 << 3;
+pub const VM_MAYREAD: u64 = 1 << 4;
+pub const VM_MAYWRITE: u64 = 1 << 5;
+pub const VM_MAYEXEC: u64 = 1 << 6;
+pub const VM_MAYSHARE: u64 = 1 << 7;
+pub const VM_GROWSDOWN: u64 = 1 << 8;
+pub const VM_PFNMAP: u64 = 1 << 10;
+pub const VM_IO: u64 = 1 << 14;
+pub const VM_NORESERVE: u64 = 1 << 21;
+pub const VM_HUGETLB: u64 = 1 << 22;
+pub const VM_LOCKONFAULT: u64 = 1 << 19;
+pub const VM_LOCKED: u64 = 1 << 13;
+pub const VM_ACCOUNT: u64 = 1 << 20;
+pub const VM_DONTEXPAND: u64 = 1 << 18;
+pub const VM_DONTDUMP: u64 = 1 << 26;
+pub const VM_SOFTDIRTY: u64 = 1 << 27;
+pub const VM_MERGEABLE: u64 = 1 << 31;
+/// `VM_ACCESS_FLAGS` (include/linux/mm.h).
+pub const VM_ACCESS_FLAGS: u64 = VM_READ | VM_WRITE | VM_EXEC;
+/// `VM_MAY_ACCESS` (include/linux/mm.h).
+pub const VM_MAY_ACCESS: u64 = VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC;
+
+/// `struct vm_area_struct` value model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VmArea {
+    pub vm_start: u64,
+    pub vm_end: u64,
+    pub vm_flags: u64,
+    pub vm_pgoff: u64,
+    /// The backing file handle (0 = anonymous).
+    pub vm_file: usize,
+    pub allocated: bool,
+}
+
+/// `struct mm_struct` value model.
+#[derive(Clone, Debug)]
+pub struct MmStruct {
+    pub vmas: [Option<VmArea>; MAX_VMAS],
+    pub map_count: usize,
+    /// `mmap_base` (x86-64: the top-down start).
+    pub mmap_base: u64,
+    /// `task_size` (the user address-space limit).
+    pub task_size: u64,
+}
+
+impl Default for MmStruct {
+    fn default() -> Self {
+        MmStruct {
+            vmas: core::array::from_fn(|_| None),
+            map_count: 0,
+            mmap_base: 0x0000_7fff_ffff_0000,
+            task_size: 0x0000_8000_0000_0000,
+        }
+    }
+}
+
+impl MmStruct {
+    /// `find_vma()` (mm/mmap.c): the first VMA with
+    /// `vm_end > addr`, if any.
+    pub fn find_vma(&self, addr: u64) -> Option<&VmArea> {
+        self.vmas
+            .iter()
+            .flatten()
+            .find(|v| v.vm_end > addr)
+    }
+
+    /// `find_vma_intersection()` (mm/mmap.c): the
+    /// first VMA overlapping `[start, end)`.
+    pub fn find_vma_intersection(&self, start: u64, end: u64) -> Option<usize> {
+        self.vmas.iter().position(|slot| {
+            slot.as_ref()
+                .is_some_and(|v| v.vm_start < end && start < v.vm_end)
+        })
+    }
+}
+
+/// `get_unmapped_area()` first-fit (mm/mmap.c):
+/// from `mmap_base` upward, return the first
+/// page-aligned gap of at least `len`. The
+/// `hint` is rounded to a page boundary first.
+pub fn get_unmapped_area(mm: &MmStruct, hint: u64, len: u64) -> Option<u64> {
+    // A zero hint means "no hint": search from
+    // `mmap_base` (the x86-64 top-down start).
+    let mut addr = if hint == 0 {
+        page_align(mm.mmap_base)
+    } else {
+        page_align(hint)
+    };
+    if addr >= mm.task_size {
+        addr = page_align(mm.mmap_base);
+    }
+    loop {
+        if addr.checked_add(len).is_none() || addr + len > mm.task_size {
+            return None;
+        }
+        match mm.find_vma(addr) {
+            None => return Some(addr),
+            Some(v) if addr + len <= v.vm_start => return Some(addr),
+            Some(v) => {
+                addr = page_align(v.vm_end);
+            }
+        }
+    }
+}
+
+/// `mmap_region()` insertion (mm/mmap.c): reject
+/// overlaps and a full table, then insert sorted
+/// and bump `map_count`. `flags` are the
+/// already-translated `vm_flags`.
+pub fn mmap_region(mm: &mut MmStruct, start: u64, end: u64, flags: u64, pgoff: u64, file: usize) -> Result<u64, i32> {
+    if mm.find_vma_intersection(start, end).is_some() {
+        return Err(-12); // -ENOMEM (overlap)
+    }
+    if mm.map_count >= MAX_VMAS {
+        return Err(-12);
+    }
+    // The occupied slots are dense at `[0, map_count)`
+    // in ascending `vm_start` order.
+    let pos = mm.vmas[..mm.map_count]
+        .iter()
+        .filter(|s| s.as_ref().is_some_and(|v| v.vm_start < start))
+        .count();
+    for i in (pos..mm.map_count).rev() {
+        mm.vmas[i + 1] = mm.vmas[i].take();
+    }
+    mm.vmas[pos] = Some(VmArea {
+        vm_start: start,
+        vm_end: end,
+        vm_flags: flags,
+        vm_pgoff: pgoff,
+        vm_file: file,
+        allocated: true,
+    });
+    mm.map_count += 1;
+    Ok(start)
+}
+
+/// Translate `prot` / `flags` into `vm_flags`
+/// (`calc_vm_prot_bits` + `calc_vm_flag_bits` +
+/// the `do_mmap` MAY* / SHARED legs): access
+/// bits from `prot`, all three `MAY*` bits
+/// always, `VM_SHARED`/`VM_MAYSHARE` only for
+/// `MAP_SHARED`.
+pub fn vm_flags_from(prot: u32, flags: u32) -> u64 {
+    let mut vm_flags = 0;
+    if prot & PROT_READ != 0 {
+        vm_flags |= VM_READ;
+    }
+    if prot & PROT_WRITE != 0 {
+        vm_flags |= VM_WRITE;
+    }
+    if prot & PROT_EXEC != 0 {
+        vm_flags |= VM_EXEC;
+    }
+    vm_flags |= VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC;
+    if flags & MAP_SHARED != 0 {
+        vm_flags |= VM_SHARED | VM_MAYSHARE;
+    }
+    if flags & MAP_GROWSDOWN != 0 {
+        vm_flags |= VM_GROWSDOWN;
+    }
+    if flags & MAP_LOCKED != 0 {
+        vm_flags |= VM_LOCKED;
+    }
+    if flags & MAP_HUGETLB != 0 {
+        vm_flags |= VM_HUGETLB;
+    }
+    vm_flags
+}
+
+/// `do_mmap()` (mm/mmap.c:338) validation legs:
+/// `len == 0` → `-EINVAL`, `PAGE_ALIGN` overflow
+/// → `-ENOMEM`, `pgoff` overflow → `-EOVERFLOW`,
+/// `map_count` over the sysctl limit → `-ENOMEM`,
+/// then address selection and region insertion.
+/// `personality_read_implies_exec` models
+/// `READ_IMPLIES_EXEC` (no `path_noexec` in the
+/// model, so exec is always added).
+#[allow(clippy::too_many_arguments)] // the pinned do_mmap context
+pub fn do_mmap(
+    mm: &mut MmStruct,
+    file: usize,
+    addr: u64,
+    len: u64,
+    prot: u32,
+    flags: u32,
+    pgoff: u64,
+    max_map_count: usize,
+    read_implies_exec: bool,
+) -> Result<u64, i32> {
+    if len == 0 {
+        return Err(-22); // -EINVAL
+    }
+    let mut prot = prot;
+    if prot & PROT_READ != 0 && read_implies_exec {
+        prot |= PROT_EXEC;
+    }
+    let mut flags = flags;
+    if flags & MAP_FIXED_NOREPLACE != 0 {
+        flags |= MAP_FIXED;
+    }
+    let len = page_align(len);
+    if len == 0 {
+        return Err(-12);
+    }
+    if pgoff.checked_add(len >> PAGE_SHIFT).is_none() {
+        return Err(-75); // -EOVERFLOW
+    }
+    if mm.map_count > max_map_count {
+        return Err(-12);
+    }
+    let start = if flags & MAP_FIXED != 0 {
+        page_align(addr)
+    } else {
+        match get_unmapped_area(mm, addr, len) {
+            Some(a) => a,
+            None => return Err(-12),
+        }
+    };
+    let end = start.checked_add(len).ok_or(-12)?;
+    if end > mm.task_size {
+        return Err(-12);
+    }
+    let vm_flags = vm_flags_from(prot, flags);
+    mmap_region(mm, start, end, vm_flags, pgoff, file)
+}
