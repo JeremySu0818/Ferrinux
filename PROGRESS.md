@@ -1126,6 +1126,13 @@ print at its upstream position).
   shrink, grow-in-place, `MREMAP_FIXED` /
   `MREMAP_MAYMOVE` moves, and `DONTUNMAP`.
   Host cells 8/8.
+- DO_MADVISE LANDED (matrix mm-madvise **pass=20
+  fail=0** (of 20); evidence
+  `docs/evidence/mm-madvise/`; image
+  `9f6b4370…`): `do_madvise` with behavior
+  validity, range gates, coverage walk,
+  flag behaviors, and `MADV_REMOVE` via
+  `do_munmap`. Host cells 10/10.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

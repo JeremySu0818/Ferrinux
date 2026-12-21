@@ -173,6 +173,60 @@ fn do_mremap_move_fixed_and_maymove() {
 }
 
 #[test]
+fn do_madvise_flag_behaviors() {
+    let mut mm = MmStruct::default();
+    let a = do_mmap(&mut mm, 0, 0, 0x4000, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(do_madvise(&mut mm, a, PAGE_SIZE, MADV_SEQUENTIAL), Ok(()));
+    assert_ne!(mm.find_vma(a).unwrap().vm_flags & VM_SEQ_READ, 0);
+    assert_eq!(do_madvise(&mut mm, a, PAGE_SIZE, MADV_RANDOM), Ok(()));
+    let f = mm.find_vma(a).unwrap().vm_flags;
+    assert_ne!(f & VM_RAND_READ, 0);
+    assert_eq!(f & VM_SEQ_READ, 0);
+    assert_eq!(do_madvise(&mut mm, a, PAGE_SIZE, MADV_NORMAL), Ok(()));
+    assert_eq!(mm.find_vma(a).unwrap().vm_flags & (VM_SEQ_READ | VM_RAND_READ), 0);
+    assert_eq!(do_madvise(&mut mm, a, PAGE_SIZE, MADV_DONTFORK), Ok(()));
+    assert_ne!(mm.find_vma(a).unwrap().vm_flags & VM_DONTCOPY, 0);
+    assert_eq!(do_madvise(&mut mm, a, PAGE_SIZE, MADV_DOFORK), Ok(()));
+    assert_eq!(mm.find_vma(a).unwrap().vm_flags & VM_DONTCOPY, 0);
+    assert_eq!(do_madvise(&mut mm, a, PAGE_SIZE, MADV_DONTDUMP), Ok(()));
+    assert_ne!(mm.find_vma(a).unwrap().vm_flags & VM_DONTDUMP, 0);
+    assert_eq!(do_madvise(&mut mm, a, PAGE_SIZE, MADV_DODUMP), Ok(()));
+    assert_eq!(mm.find_vma(a).unwrap().vm_flags & VM_DONTDUMP, 0);
+    // WIPEONFORK on anonymous private memory.
+    assert_eq!(do_madvise(&mut mm, a, PAGE_SIZE, MADV_WIPEONFORK), Ok(()));
+    assert_ne!(mm.find_vma(a).unwrap().vm_flags & VM_WIPEONFORK, 0);
+    assert_eq!(do_madvise(&mut mm, a, PAGE_SIZE, MADV_KEEPONFORK), Ok(()));
+    assert_eq!(mm.find_vma(a).unwrap().vm_flags & VM_WIPEONFORK, 0);
+}
+
+#[test]
+fn do_madvise_gates_and_remove() {
+    let mut mm = MmStruct::default();
+    let a = do_mmap(&mut mm, 0, 0, 0x4000, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    // Invalid behavior (THP/KSM are unset).
+    assert_eq!(do_madvise(&mut mm, a, PAGE_SIZE, 14), Err(-22));
+    assert_eq!(do_madvise(&mut mm, a, PAGE_SIZE, 999), Err(-22));
+    // Unaligned start; zero length is success.
+    assert_eq!(do_madvise(&mut mm, a + 1, PAGE_SIZE, MADV_NORMAL), Err(-22));
+    assert_eq!(do_madvise(&mut mm, a, 0, MADV_NORMAL), Ok(()));
+    // No VMA in range: -ENOMEM.
+    assert_eq!(do_madvise(&mut mm, 0x5000_0000, PAGE_SIZE, MADV_NORMAL), Err(-12));
+    // Page-level behaviors: coverage only, flags unchanged.
+    let before = mm.find_vma(a).unwrap().vm_flags;
+    assert_eq!(do_madvise(&mut mm, a, PAGE_SIZE, MADV_DONTNEED), Ok(()));
+    assert_eq!(mm.find_vma(a).unwrap().vm_flags, before);
+    // Trailing gap past `b`: behavior applies, then -ENOMEM.
+    let b = do_mmap(&mut mm, 0, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(do_madvise(&mut mm, a, 0x6000, MADV_DONTFORK), Err(-12));
+    assert_ne!(mm.find_vma(a).unwrap().vm_flags & VM_DONTCOPY, 0);
+    assert_eq!(mm.find_vma(b).unwrap().vm_start, a + 0x4000);
+    // MADV_REMOVE unmaps the range.
+    assert_eq!(do_madvise(&mut mm, a + PAGE_SIZE, PAGE_SIZE, MADV_REMOVE), Ok(()));
+    assert_eq!(mm.find_vma_intersection(a + PAGE_SIZE, a + 2 * PAGE_SIZE), None);
+    assert_eq!(mm.find_vma(a).unwrap().vm_end, a + PAGE_SIZE);
+}
+
+#[test]
 fn flag_translation() {
     let flags = vm_flags_from(PROT_READ | PROT_EXEC, MAP_SHARED | MAP_NORESERVE | MAP_HUGETLB);
     assert_ne!(flags & VM_READ, 0);

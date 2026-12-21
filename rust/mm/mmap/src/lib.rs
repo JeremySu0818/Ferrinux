@@ -68,6 +68,15 @@ pub const VM_DONTEXPAND: u64 = 1 << 18;
 pub const VM_DONTDUMP: u64 = 1 << 26;
 pub const VM_SOFTDIRTY: u64 = 1 << 27;
 pub const VM_MERGEABLE: u64 = 1 << 31;
+pub const VM_SEQ_READ: u64 = 1 << 15;
+pub const VM_RAND_READ: u64 = 1 << 16;
+pub const VM_DONTCOPY: u64 = 1 << 17;
+pub const VM_WIPEONFORK: u64 = 1 << 25;
+/// `VM_SPECIAL` (include/linux/mm.h): the
+/// model has no `VM_MIXEDMAP`, so only the
+/// `VM_IO` / `VM_DONTEXPAND` / `VM_PFNMAP`
+/// legs.
+pub const VM_SPECIAL: u64 = VM_IO | VM_DONTEXPAND | VM_PFNMAP;
 /// `VM_ACCESS_FLAGS` (include/linux/mm.h).
 pub const VM_ACCESS_FLAGS: u64 = VM_READ | VM_WRITE | VM_EXEC;
 /// `VM_MAY_ACCESS` (include/linux/mm.h).
@@ -470,6 +479,137 @@ pub fn do_mremap(
         do_munmap(mm, addr, old_len)?;
     }
     Ok(target)
+}
+
+/// `MADV_*` (uapi/asm-generic/mman-common.h).
+pub const MADV_NORMAL: i32 = 0;
+pub const MADV_RANDOM: i32 = 1;
+pub const MADV_SEQUENTIAL: i32 = 2;
+pub const MADV_WILLNEED: i32 = 3;
+pub const MADV_DONTNEED: i32 = 4;
+pub const MADV_FREE: i32 = 8;
+pub const MADV_REMOVE: i32 = 9;
+pub const MADV_DONTFORK: i32 = 10;
+pub const MADV_DOFORK: i32 = 11;
+pub const MADV_DONTDUMP: i32 = 16;
+pub const MADV_DODUMP: i32 = 17;
+pub const MADV_WIPEONFORK: i32 = 18;
+pub const MADV_KEEPONFORK: i32 = 19;
+pub const MADV_COLD: i32 = 20;
+pub const MADV_PAGEOUT: i32 = 21;
+pub const MADV_POPULATE_READ: i32 = 22;
+pub const MADV_POPULATE_WRITE: i32 = 23;
+pub const MADV_DONTNEED_LOCKED: i32 = 24;
+
+/// `madvise_behavior_valid()` (mm/madvise.c)
+/// for the pinned config (`CONFIG_KSM` and
+/// `CONFIG_TRANSPARENT_HUGEPAGE` unset, no
+/// memory-failure): KSM / THP / collapse /
+/// guard / poison behaviors are invalid.
+fn madvise_behavior_valid(behavior: i32) -> bool {
+    matches!(
+        behavior,
+        MADV_NORMAL | MADV_RANDOM | MADV_SEQUENTIAL | MADV_WILLNEED | MADV_DONTNEED
+            | MADV_FREE | MADV_REMOVE | MADV_DONTFORK | MADV_DOFORK | MADV_DONTDUMP
+            | MADV_DODUMP | MADV_WIPEONFORK | MADV_KEEPONFORK | MADV_COLD | MADV_PAGEOUT
+            | MADV_POPULATE_READ | MADV_POPULATE_WRITE | MADV_DONTNEED_LOCKED
+    )
+}
+
+/// `do_madvise()` (mm/madvise.c:2007): behavior
+/// validity and `check_input_range` gates, then
+/// the `madvise_walk_vmas` coverage walk — a
+/// gap inside the range yields `-ENOMEM` (after
+/// applying the behavior to the VMAs found), as
+/// upstream does. Flag behaviors rewrite
+/// `vm_flags` per VMA; `MADV_REMOVE` unmaps via
+/// `do_munmap`; page-level behaviors
+/// (`WILLNEED` / `DONTNEED` / `FREE` / `COLD` /
+/// `PAGEOUT` / `POPULATE_*`) have no VMA-level
+/// effect in this model.
+pub fn do_madvise(mm: &mut MmStruct, start: u64, len_in: u64, behavior: i32) -> Result<(), i32> {
+    if !madvise_behavior_valid(behavior) {
+        return Err(-22); // -EINVAL
+    }
+    if start & (PAGE_SIZE - 1) != 0 {
+        return Err(-22);
+    }
+    let len = page_align(len_in);
+    if len_in != 0 && len == 0 {
+        return Err(-22);
+    }
+    if start.checked_add(len).is_none() {
+        return Err(-22);
+    }
+    if len_in == 0 {
+        return Ok(());
+    }
+    let end = start + len;
+    // Coverage walk: collect overlapping VMAs
+    // and detect gaps (head, middle, trailing).
+    let mut idxs: [usize; MAX_VMAS] = [0; MAX_VMAS];
+    let mut n = 0;
+    let mut cursor = start;
+    let mut gap = false;
+    for (i, slot) in mm.vmas.iter().enumerate() {
+        let Some(v) = slot else { continue };
+        if v.vm_end <= start || v.vm_start >= end {
+            continue;
+        }
+        if v.vm_start > cursor {
+            gap = true;
+        }
+        cursor = cursor.max(v.vm_end);
+        idxs[n] = i;
+        n += 1;
+    }
+    if n == 0 {
+        return Err(-12); // -ENOMEM
+    }
+    if cursor < end {
+        gap = true;
+    }
+    if behavior == MADV_REMOVE {
+        do_munmap(mm, start, len)?;
+        return if gap { Err(-12) } else { Ok(()) };
+    }
+    for &i in &idxs[..n] {
+        let v = mm.vmas[i].unwrap();
+        let mut flags = v.vm_flags;
+        match behavior {
+            MADV_NORMAL => flags &= !(VM_SEQ_READ | VM_RAND_READ),
+            MADV_SEQUENTIAL => flags = (flags & !VM_RAND_READ) | VM_SEQ_READ,
+            MADV_RANDOM => flags = (flags & !VM_SEQ_READ) | VM_RAND_READ,
+            MADV_DONTFORK => flags |= VM_DONTCOPY,
+            MADV_DOFORK => {
+                if flags & VM_SPECIAL != 0 {
+                    return Err(-22);
+                }
+                flags &= !VM_DONTCOPY;
+            }
+            MADV_WIPEONFORK => {
+                if v.vm_file != 0 || flags & VM_SHARED != 0 {
+                    return Err(-22);
+                }
+                flags |= VM_WIPEONFORK;
+            }
+            MADV_KEEPONFORK => flags &= !VM_WIPEONFORK,
+            MADV_DONTDUMP => flags |= VM_DONTDUMP,
+            MADV_DODUMP => {
+                if flags & VM_SPECIAL != 0 {
+                    return Err(-22);
+                }
+                flags &= !VM_DONTDUMP;
+            }
+            // Page-level behaviors: no VMA state.
+            _ => {}
+        }
+        mm.vmas[i].as_mut().unwrap().vm_flags = flags;
+    }
+    if gap {
+        return Err(-12); // -ENOMEM
+    }
+    Ok(())
 }
 
 /// `do_mmap()` (mm/mmap.c:338) validation legs:
