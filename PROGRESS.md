@@ -648,12 +648,17 @@ print at its upstream position).
   `docs/evidence/fan-attr/`; image `de36e3f8…`):
   `fan_attr_show_state` in `acpi-parse::fan_core`.
   Host cells 12/12.
+- BATTERY `_BIF`/`_BIX`/`_BST` LANDED (matrix battery
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/battery/`; image `4b57d5b8…`):
+  `acpi-parse::battery` (offset-table extraction +
+  quirk legs). Host cells 6/6.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  battery `_BIF`/`_BST` parse).
+  battery `_BIF`-broken fallback / cache window).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
