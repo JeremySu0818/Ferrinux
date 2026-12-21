@@ -12,7 +12,7 @@ use super::fdtable::FdTable;
 use super::inode::InodeTable;
 use super::open::{FileTable, O_APPEND, O_DIRECT, O_NONBLOCK, O_NOATIME};
 use super::permission::{inode_owner_or_capable, Cred};
-use super::{EBADF, EINVAL, EPERM, FMODE_CAN_ODIRECT, FMODE_CREATED};
+use super::{EBADF, EINVAL, EPERM, FMODE_CAN_ODIRECT, FMODE_CREATED, NIL};
 
 /// `F_*` commands (uapi/asm-generic/fcntl.h,
 /// uapi/linux/fcntl.h).
@@ -221,9 +221,9 @@ pub fn do_fcntl(
         F_DUPFD => f_dupfd(fds, file, arg as u32, false).map(|fd| fd as i32).unwrap_or_else(|e| e),
         F_DUPFD_CLOEXEC => f_dupfd(fds, file, arg as u32, true).map(|fd| fd as i32).unwrap_or_else(|e| e),
         F_DUPFD_QUERY => match fds.get(arg as usize) {
-            Some(e) if e.file == file => 1,
-            Some(_) => 0,
-            None => -EBADF,
+            Some(e) if e.file != NIL && e.file == file => 1,
+            Some(e) if e.file != NIL => 0,
+            _ => -EBADF,
         },
         F_GETFD => {
             if entry.cloexec { FD_CLOEXEC as i32 } else { 0 }

@@ -40,6 +40,7 @@ pub mod lookup;
 pub mod mknod;
 pub mod mount;
 pub mod notify;
+pub mod pipe;
 pub mod open;
 pub mod path_openat;
 pub mod permission;
@@ -137,6 +138,7 @@ pub const FMODE_CAN_WRITE: u32 = 1 << 18;
 pub const FMODE_OPENED: u32 = 1 << 19;
 pub const FMODE_CREATED: u32 = 1 << 20;
 pub const FMODE_NONOTIFY: u32 = 1 << 25;
+pub const FMODE_NONOTIFY_PERM: u32 = 1 << 26;
 pub const FMODE_NOWAIT: u32 = 1 << 27;
 pub const FMODE_CAN_ODIRECT: u32 = 1 << 22;
 
@@ -273,3 +275,5 @@ pub const EMFILE: i32 = 24;
 pub const MAX_FDS: usize = 64;
 /// `ETXTBSY` (include/uapi/asm-generic/errno.h).
 pub const ETXTBSY: i32 = 26;
+/// `ENFILE` (include/uapi/asm-generic/errno.h).
+pub const ENFILE: i32 = 23;

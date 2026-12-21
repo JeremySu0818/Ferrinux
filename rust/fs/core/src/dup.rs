@@ -12,6 +12,9 @@ use super::{EBADF, EINVAL};
 /// `dup()` (fs/file.c:1485): the lowest free fd
 /// for the same file.
 pub fn dup_fd(fds: &mut FdTable, oldfd: usize) -> Result<usize, i32> {
+    if !fds.is_installed(oldfd) {
+        return Err(-EBADF);
+    }
     let Some(entry) = fds.get(oldfd) else {
         return Err(-EBADF);
     };
@@ -52,7 +55,7 @@ pub fn ksys_dup3(fds: &mut FdTable, oldfd: usize, newfd: usize, flags: u32) -> R
 /// corner case returns `oldfd` when the fd exists.
 pub fn dup2(fds: &mut FdTable, oldfd: usize, newfd: usize) -> Result<usize, i32> {
     if newfd == oldfd {
-        if fds.get(oldfd).is_some() {
+        if fds.is_installed(oldfd) {
             return Ok(oldfd);
         }
         return Err(-EBADF);

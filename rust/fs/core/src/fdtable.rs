@@ -4,7 +4,7 @@
 //! per-fd `FD_CLOEXEC` flag. `RLIMIT_NOFILE`
 //! is the table's `nofile` bound.
 
-use super::{EINVAL, EMFILE, MAX_FDS};
+use super::{EINVAL, EMFILE, MAX_FDS, NIL};
 
 /// `struct fd` value model: the file handle and
 /// the close-on-exec flag.
@@ -42,27 +42,42 @@ impl FdTable {
     }
 
     /// `alloc_fd()` (fs/file_table.c): the lowest
-    /// free fd at or above `from`; `from >= nofile`
-    /// is `-EINVAL`, a full table is `-EMFILE`.
+    /// free fd at or above `from`, reserved
+    /// immediately (a `file == NIL` placeholder, as
+    /// upstream leaves `fd[fd] == NULL` until
+    /// `fd_install`). `from >= nofile` is
+    /// `-EINVAL`, a full table is `-EMFILE`.
     pub fn alloc_fd(&mut self, from: u32) -> Result<usize, i32> {
         if from >= self.nofile {
             return Err(-EINVAL);
         }
         for i in from as usize..self.fds.len().min(self.nofile as usize) {
             if self.fds[i].is_none() {
+                self.fds[i] = Some(FdEntry {
+                    file: NIL,
+                    cloexec: false,
+                    allocated: true,
+                });
                 return Ok(i);
             }
         }
         Err(-EMFILE)
     }
 
+    /// Whether `fd` holds an installed file (as
+    /// opposed to a reserved placeholder).
+    pub fn is_installed(&self, fd: usize) -> bool {
+        self.get(fd).is_some_and(|e| e.file != NIL)
+    }
+
     /// Install `file` at `fd` (the `fd_install`
-    /// half of `f_dupfd`).
+    /// half of `f_dupfd`): fills a reserved slot
+    /// or a free one; an installed fd is `-EMFILE`.
     pub fn install(&mut self, fd: usize, file: usize, cloexec: bool) -> Result<usize, i32> {
         if fd >= self.fds.len() {
             return Err(-EINVAL);
         }
-        if self.fds[fd].is_some() {
+        if self.is_installed(fd) {
             return Err(-EMFILE);
         }
         self.fds[fd] = Some(FdEntry {

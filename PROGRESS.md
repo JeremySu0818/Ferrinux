@@ -1036,6 +1036,12 @@ print at its upstream position).
   `Iattr` and calls `notify_change`; timestamp
   defaulting respects cleared base bits
   (`UTIME_OMIT`). Host cells utimes 3/3.
+- PIPE LANDED (matrix fs-pipe **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-pipe/`;
+  image `e87c9c44…`): `fs-core::pipe`
+  (`do_pipe_flags`, `create_pipe_files`); fd
+  allocation now reserves slots immediately.
+  Host cells pipe 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
