@@ -18,6 +18,7 @@
 pub mod create;
 pub mod dentry;
 pub mod dentry_open;
+pub mod filename_create;
 pub mod inode;
 pub mod lookup;
 pub mod mount;

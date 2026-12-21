@@ -843,6 +843,16 @@ print at its upstream position).
   L153 now runs the real `devtmpfs_init` over fs-core
   tables; stage-specific `DevtmpfsInitOutcome` +
   `unregister_filesystem`. Host cells 4/4 + 7/7.
+- FILENAME CREATE LANDED (matrix fs-filename-create
+  **pass=20 fail=0** (of 20) on retry; evidence
+  `docs/evidence/fs-filename-create/`; image
+  `6989e89d…`): `fs-core::filename_create`
+  (`filename_create`, `start_creating_path`,
+  `may_o_create`). Host cells 4/4.
+- KNOWN ISSUE (open): intermittent boot hang at/after
+  the F.14a rtc_cmos wake line (wild jump, RIP in
+  `.bss`); pre-existing, layout/timing-sensitive —
+  see `docs/evidence/fs-filename-create/README.md`.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
