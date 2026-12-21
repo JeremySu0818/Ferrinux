@@ -197,6 +197,20 @@ impl ProcessorIdTracker {
         self.duplicate[..self.nr_duplicate].contains(&proc_id)
     }
 
+    /// `acpi_processor_ids_walk()` (acpi_processor.c:720-760):
+    /// the namespace-walk callback. A processor object
+    /// yields its `proc_id`, a device yields its `_UID`;
+    /// any other type (or failed evaluation, `id == None`)
+    /// is logged and skipped — the walk never aborts.
+    pub fn processor_ids_walk(&mut self, obj_type: u32, id: Option<i32>) {
+        let Some(id) = id else {
+            return;
+        };
+        if obj_type == ACPI_TYPE_PROCESSOR || obj_type == ACPI_TYPE_DEVICE {
+            self.validated_ids_update(id);
+        }
+    }
+
     pub fn nr_unique(&self) -> usize {
         self.nr_unique
     }
@@ -205,6 +219,10 @@ impl ProcessorIdTracker {
         self.nr_duplicate
     }
 }
+
+/// `ACPI_TYPE_PROCESSOR` / `ACPI_TYPE_DEVICE` (actypes.h).
+pub const ACPI_TYPE_PROCESSOR: u32 = 0x0c;
+pub const ACPI_TYPE_DEVICE: u32 = 0x06;
 
 /// Outcome of the PCC cpufreq probe (acpi_processor.c:180-194).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

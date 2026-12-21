@@ -772,12 +772,16 @@ print at its upstream position).
   `docs/evidence/throttle-init/`; image `f9d5de4e…`):
   `acpi_processor_throttling_init` in
   `acpi-parse::throttling`. Host cells 12/12.
+- PROCESSOR IDS WALK LANDED (matrix ids-walk **pass=20
+  fail=0** (of 20); evidence `docs/evidence/ids-walk/`;
+  image `1821df36…`): `processor_ids_walk` in
+  `acpi-parse::scan_handlers`. Host cells 4/4.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
-  devtmpfs VFS mount, `acpi_processor_get_info`
-  duplicate gate, `acpi_processor_ids_walk`).
+  devtmpfs VFS mount, `acpi_processor_init`, PCC
+  cpufreq init).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

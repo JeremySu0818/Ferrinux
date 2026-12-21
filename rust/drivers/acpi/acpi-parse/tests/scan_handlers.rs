@@ -4,6 +4,21 @@
 use acpi_parse::scan_handlers::*;
 
 #[test]
+fn processor_ids_walk_callback() {
+    let mut tracker = ProcessorIdTracker::default();
+    tracker.processor_ids_walk(ACPI_TYPE_PROCESSOR, Some(0));
+    tracker.processor_ids_walk(ACPI_TYPE_DEVICE, Some(1));
+    tracker.processor_ids_walk(ACPI_TYPE_PROCESSOR, Some(0));
+    assert_eq!(tracker.nr_unique(), 2);
+    assert_eq!(tracker.nr_duplicate(), 1);
+    assert!(tracker.duplicate_processor_id(0));
+    // Other types and failed evaluations are skipped.
+    tracker.processor_ids_walk(0x03, Some(2));
+    tracker.processor_ids_walk(ACPI_TYPE_PROCESSOR, None);
+    assert_eq!(tracker.nr_unique(), 2);
+}
+
+#[test]
 fn registration_and_match_order() {
     let mut reg = ScanHandlerRegistry::default();
     assert!(reg.is_empty());
