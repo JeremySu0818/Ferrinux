@@ -1,0 +1,145 @@
+//! `_PTC` / `_TSS` / `_TSD` host cells
+//! (drivers/acpi/processor_throttling.c:400-640).
+
+use acpi_parse::cppc_probe::{
+    CpcPkgEntry, NestedIntEntry, NestedIntPackage, DOMAIN_COORD_TYPE_HW_ALL,
+    DOMAIN_COORD_TYPE_SW_ALL, DOMAIN_COORD_TYPE_SW_ANY,
+};
+use acpi_parse::throttling::*;
+
+fn ptc_buf(bit_width: u8, bit_offset: u8, address: u64) -> PtcEntry {
+    let mut buf = [0u8; 16];
+    buf[1..3].copy_from_slice(&12u16.to_le_bytes());
+    buf[4] = bit_width;
+    buf[5] = bit_offset;
+    buf[7..15].copy_from_slice(&address.to_le_bytes());
+    PtcEntry::Buffer(buf)
+}
+
+#[test]
+fn ptc_valid() {
+    let regs = acpi_processor_get_throttling_control(Some(&[
+        ptc_buf(8, 8, 0x4004),
+        ptc_buf(32, 0, 0x4000),
+    ]))
+    .unwrap();
+    assert_eq!(regs.control_register.bit_width, 8);
+    assert_eq!(regs.control_register.address, 0x4004);
+    assert_eq!(regs.status_register.bit_width, 32);
+}
+
+#[test]
+fn ptc_rejections() {
+    assert_eq!(acpi_processor_get_throttling_control(None), Err(-19));
+    assert_eq!(
+        acpi_processor_get_throttling_control(Some(&[ptc_buf(8, 0, 0)])),
+        Err(-14)
+    );
+    // bit_width + bit_offset > 32.
+    assert_eq!(
+        acpi_processor_get_throttling_control(Some(&[
+            ptc_buf(32, 1, 0),
+            ptc_buf(8, 0, 0),
+        ])),
+        Err(-14)
+    );
+    assert_eq!(
+        acpi_processor_get_throttling_control(Some(&[
+            ptc_buf(8, 0, 0),
+            PtcEntry::Other,
+        ])),
+        Err(-14)
+    );
+}
+
+fn tx(freq: u64) -> TssEntry {
+    TssEntry::Integers([freq, 200, 10, 0x21, 0x22])
+}
+
+#[test]
+fn tss_valid() {
+    let states = acpi_processor_get_throttling_states(
+        Some(&[tx(100), tx(50), tx(12)]),
+        true,
+    )
+    .unwrap();
+    assert_eq!(states.state_count, 3);
+    assert_eq!(states.states[0].freqpercentage, 100);
+    assert_eq!(states.states[2].power, 200);
+}
+
+#[test]
+fn tss_rejections() {
+    assert_eq!(acpi_processor_get_throttling_states(None, true), Err(-19));
+    assert_eq!(
+        acpi_processor_get_throttling_states(Some(&[tx(0)]), true),
+        Err(-14)
+    );
+    assert_eq!(
+        acpi_processor_get_throttling_states(Some(&[TssEntry::Other]), true),
+        Err(-14)
+    );
+    assert_eq!(
+        acpi_processor_get_throttling_states(Some(&[tx(100)]), false),
+        Err(-12)
+    );
+}
+
+fn ni(v: u64) -> NestedIntEntry {
+    NestedIntEntry::Integer(v)
+}
+
+fn tsd_pkg(inner: &[NestedIntEntry]) -> Vec<CpcPkgEntry> {
+    vec![CpcPkgEntry::Nested(NestedIntPackage::from_slice(inner))]
+}
+
+#[test]
+fn tsd_valid_coord_types() {
+    for coord in [
+        DOMAIN_COORD_TYPE_SW_ALL,
+        DOMAIN_COORD_TYPE_SW_ANY,
+        DOMAIN_COORD_TYPE_HW_ALL,
+    ] {
+        let out = acpi_processor_get_tsd(Some(&tsd_pkg(&[
+            ni(5),
+            ni(0),
+            ni(0x2000),
+            ni(coord),
+            ni(4),
+        ])))
+        .unwrap();
+        assert_eq!(out.tsd_valid_flag, 1);
+        assert_eq!(out.shared_type, coord);
+        assert_eq!(out.domain_info.domain, 0x2000);
+    }
+}
+
+#[test]
+fn tsd_unknown_coord_falls_back() {
+    let out = acpi_processor_get_tsd(Some(&tsd_pkg(&[
+        ni(5),
+        ni(0),
+        ni(0),
+        ni(0x10),
+        ni(1),
+    ])))
+    .unwrap();
+    assert_eq!(out.tsd_valid_flag, 0);
+    assert_eq!(out.shared_type, DOMAIN_COORD_TYPE_SW_ALL);
+}
+
+#[test]
+fn tsd_rejections() {
+    assert_eq!(acpi_processor_get_tsd(None), Err(-19));
+    assert_eq!(acpi_processor_get_tsd(Some(&[])), Err(-14));
+    assert_eq!(
+        acpi_processor_get_tsd(Some(&[CpcPkgEntry::Integer(5)])),
+        Err(-14)
+    );
+    let pkg = tsd_pkg(&[ni(5), ni(0)]);
+    assert_eq!(acpi_processor_get_tsd(Some(&pkg)), Err(-14));
+    let pkg = tsd_pkg(&[ni(4), ni(0), ni(0), ni(0xfd), ni(1)]);
+    assert_eq!(acpi_processor_get_tsd(Some(&pkg)), Err(-14));
+    let pkg = tsd_pkg(&[ni(5), ni(1), ni(0), ni(0xfd), ni(1)]);
+    assert_eq!(acpi_processor_get_tsd(Some(&pkg)), Err(-14));
+}
