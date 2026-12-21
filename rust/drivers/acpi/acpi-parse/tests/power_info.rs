@@ -91,6 +91,100 @@ fn default_c1_and_c0() {
 }
 
 #[test]
+fn get_cstate_info_paths() {
+    // _CST success: verify runs, has_cst path.
+    let mut s = states();
+    let fadt = FadtPowerInput {
+        pblk: 0x4000,
+        fadt_flags: 0,
+        c2_latency: 50,
+        c3_latency: 500,
+        num_online_cpus: 1,
+        check_c2_mp: false,
+    };
+    let rc = acpi_processor_get_cstate_info(
+        &mut s,
+        fadt,
+        false,
+        |st| {
+            st[ACPI_STATE_C2] = AcpiProcessorCx {
+                type_: 2,
+                address: 0x4004,
+                latency: 50,
+                ..Default::default()
+            };
+            (0, 2)
+        },
+        |_| 2,
+    );
+    assert_eq!(rc, Ok(2));
+    assert_eq!(s[ACPI_STATE_C1].valid, 1); // default applied
+
+    // nocst: FADT fallback.
+    let mut s = states();
+    let rc = acpi_processor_get_cstate_info(
+        &mut s,
+        fadt,
+        true,
+        |_| panic!("no eval"),
+        |_| 3,
+    );
+    assert_eq!(rc, Ok(3));
+    assert_eq!(s[ACPI_STATE_C2].address, 0x4004);
+
+    // _CST absent (-ENODEV): FADT fallback.
+    let mut s = states();
+    let fadt = FadtPowerInput {
+        pblk: 0x4000,
+        fadt_flags: 0,
+        c2_latency: 50,
+        c3_latency: 500,
+        num_online_cpus: 1,
+        check_c2_mp: false,
+    };
+    let rc = acpi_processor_get_cstate_info(
+        &mut s,
+        fadt,
+        false,
+        |_| (-19, 0),
+        |_| 3,
+    );
+    assert_eq!(rc, Ok(3));
+
+    // _CST eval error other than -ENODEV propagates.
+    let mut s = states();
+    assert_eq!(
+        acpi_processor_get_cstate_info(
+            &mut s,
+            fadt,
+            false,
+            |_| (-22, 0),
+            |_| panic!("no verify"),
+        ),
+        Err(-22)
+    );
+    // FADT fallback failure propagates.
+    let mut s = states();
+    assert_eq!(
+        acpi_processor_get_cstate_info(
+            &mut s,
+            FadtPowerInput {
+                pblk: 0,
+                fadt_flags: 0,
+                c2_latency: 50,
+                c3_latency: 500,
+                num_online_cpus: 1,
+                check_c2_mp: false,
+            },
+            true,
+            |_| panic!("no eval"),
+            |_| 0,
+        ),
+        Err(-19)
+    );
+}
+
+#[test]
 fn cst_dispatch() {
     assert_eq!(acpi_processor_get_power_info_cst(true, 0, 2), Err(-19));
     assert_eq!(acpi_processor_get_power_info_cst(false, -19, 0), Err(-19));

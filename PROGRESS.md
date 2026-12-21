@@ -574,12 +574,17 @@ print at its upstream position).
   `docs/evidence/power-verify/`; image `5dd1a1fc…`):
   `acpi-parse::power_verify` (C3 gate, latency sort,
   verify walk). Host cells 6/6.
+- CSTATE-INFO DISPATCHER LANDED (matrix cstate-info
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/cstate-info/`; image `edc5b33e…`):
+  `acpi_processor_get_cstate_info` in
+  `acpi-parse::power_info`. Host cells 6/6.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_processor_get_cstate_info` dispatcher).
+  LPI `_LPI` package parse).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

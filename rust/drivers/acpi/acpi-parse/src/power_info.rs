@@ -126,6 +126,63 @@ pub fn acpi_processor_get_power_info_default(states: &mut [AcpiProcessorCx; ACPI
     states[ACPI_STATE_C0].valid = 1;
 }
 
+/// `acpi_processor_get_cstate_info()`
+/// (processor_idle.c:972-990) over the value model:
+/// zero the states, try the `_CST` leg; on `-ENODEV`
+/// fall back to the FADT leg; then apply the default
+/// and run `power_verify`. The `_CST` eval and the
+/// verify walk are caller seams. Returns 0 with
+/// `power` set on success.
+/// The FADT inputs to the power-info fallback leg.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FadtPowerInput {
+    pub pblk: u32,
+    pub fadt_flags: u32,
+    pub c2_latency: u32,
+    pub c3_latency: u32,
+    pub num_online_cpus: u32,
+    pub check_c2_mp: bool,
+}
+
+pub fn acpi_processor_get_cstate_info(
+    states: &mut [AcpiProcessorCx; ACPI_PROCESSOR_MAX_POWER],
+    fadt: FadtPowerInput,
+    nocst: bool,
+    cst_eval: impl FnOnce(&mut [AcpiProcessorCx; ACPI_PROCESSOR_MAX_POWER]) -> (i32, usize),
+    verify: impl FnOnce(&mut [AcpiProcessorCx; ACPI_PROCESSOR_MAX_POWER]) -> usize,
+) -> Result<usize, i32> {
+    *states = [AcpiProcessorCx::default(); ACPI_PROCESSOR_MAX_POWER];
+    let cst = if nocst {
+        Err(-19)
+    } else {
+        let (eval_result, count) = cst_eval(states);
+        acpi_processor_get_power_info_cst(false, eval_result, count)
+    };
+    let has_cst = match cst {
+        Ok(_) => true,
+        Err(-19) => false, // fall back to the FADT leg
+        Err(rc) => return Err(rc),
+    };
+    if !has_cst {
+        // Fall back to the FADT leg on -ENODEV.
+        let rc = acpi_processor_get_power_info_fadt(
+            states,
+            fadt.pblk,
+            fadt.fadt_flags,
+            fadt.c2_latency,
+            fadt.c3_latency,
+            fadt.num_online_cpus,
+            fadt.check_c2_mp,
+        );
+        if rc != 0 {
+            return Err(rc);
+        }
+    }
+    acpi_processor_get_power_info_default(states);
+    let working = verify(states);
+    Ok(working)
+}
+
 /// `acpi_processor_get_power_info_cst()`
 /// (processor_idle.c:303-319) over the value model:
 /// `nocst` → `-ENODEV`; propagate the `_CST` eval
