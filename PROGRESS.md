@@ -788,6 +788,11 @@ print at its upstream position).
   pinned call graph — remaining candidates:
   devtmpfs VFS mount, `acpi_processor_init`, PCC
   cpufreq probe).
+- DEVTMPFS REQUEST CONSTRUCTION LANDED (matrix
+  devtmpfs-req **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/devtmpfs-req/`; image `c4cd7352…`):
+  `drivers/base::devtmpfs` (request builders, parent
+  walk, queue). Host cells 4/4.
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

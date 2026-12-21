@@ -59,6 +59,7 @@ pub mod container;
 pub mod cpudev;
 pub mod dd;
 pub mod devcore;
+pub mod devtmpfs;
 pub mod drv;
 pub mod faux;
 pub mod ida;
