@@ -25,6 +25,44 @@ pub struct DutyThrottling {
     pub platform_limit: i32,
 }
 
+/// One `struct acpi_processor_tx` FADT state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AcpiProcessorTx {
+    pub power: u16,
+    pub performance: u16,
+}
+
+/// `acpi_processor_get_fadt_info()` (processor_throttling.c):
+/// validate the FADT throttling register, then build
+/// `state_count = 1 << duty_width` linear states with
+/// `step = 1000 / state_count`. Returns `-EINVAL` for
+/// a missing address, zero duty width, or a duty field
+/// spanning bit 4.
+pub fn acpi_processor_get_fadt_info(
+    address: u32,
+    duty_offset: u8,
+    duty_width: u8,
+) -> Result<(u32, [AcpiProcessorTx; 16]), i32> {
+    if address == 0 || duty_width == 0 {
+        return Err(-22);
+    }
+    if duty_offset as u32 + duty_width as u32 > 4 {
+        return Err(-22);
+    }
+    let state_count = 1u32 << duty_width;
+    if state_count > 16 {
+        return Err(-22);
+    }
+    let step = 1000 / state_count;
+    let mut states = [AcpiProcessorTx::default(); 16];
+    for (i, state) in states.iter_mut().take(state_count as usize).enumerate() {
+        let v = (1000 - step * i as u32) as u16;
+        state.performance = v;
+        state.power = v;
+    }
+    Ok((state_count, states))
+}
+
 /// `acpi_processor_get_throttling_fadt()`: read the
 /// duty port; when bit 4 is set, derive the state from
 /// the duty field (`state = state_count - duty_value`).

@@ -34,6 +34,21 @@ fn get_disabled_and_enabled() {
 }
 
 #[test]
+fn fadt_info_builds_linear_states() {
+    let (count, states) = acpi_processor_get_fadt_info(0x4004, 0, 3).unwrap();
+    assert_eq!(count, 8);
+    assert_eq!(states[0].performance, 1000);
+    assert_eq!(states[1].performance, 875);
+    assert_eq!(states[7].performance, 125);
+    assert_eq!(states[7].power, 125);
+    assert_eq!(acpi_processor_get_fadt_info(0, 0, 3), Err(-22));
+    assert_eq!(acpi_processor_get_fadt_info(0x4004, 0, 0), Err(-22));
+    // Duty field spanning bit 4.
+    assert_eq!(acpi_processor_get_fadt_info(0x4004, 2, 3), Err(-22));
+    assert!(acpi_processor_get_fadt_info(0x4004, 1, 3).is_ok());
+}
+
+#[test]
 fn get_unflagged() {
     let mut t = th();
     t.throttling_flag = false;
