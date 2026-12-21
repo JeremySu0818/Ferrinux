@@ -36,6 +36,7 @@ pub mod rename;
 pub mod rename_at2;
 pub mod stat;
 pub mod statx;
+pub mod statfs;
 pub mod superblock;
 pub mod symlink;
 pub mod truncate;
@@ -92,6 +93,8 @@ pub const S_IXGRP: u32 = 0o010;
 
 /// Superblock flags (include/linux/fs/super_types.h).
 pub const SB_RDONLY: u32 = 1 << 0;
+pub const SB_SYNCHRONOUS: u32 = 1 << 4;
+pub const SB_MANDLOCK: u32 = 1 << 6;
 pub const SB_I_NODEV: u32 = 0x0000_0004;
 
 /// Mount flags (include/linux/mount.h).
@@ -242,3 +245,5 @@ pub const EOVERFLOW: i32 = 75;
 pub const ESTALE: i32 = 116;
 /// `EOPENSTALE` (include/linux/errno.h).
 pub const EOPENSTALE: i32 = 518;
+/// `ENOSYS` (include/uapi/asm-generic/errno.h).
+pub const ENOSYS: i32 = 38;

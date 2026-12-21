@@ -945,6 +945,11 @@ print at its upstream position).
   image `ce36ca4b…`): `fs-core::statx`
   (`vfs_statx_path`, `vfs_statx`, `vfs_statx_fd`)
   + `mnt_id_unique` allocation. Host cells 3/3.
+- STATFS LANDED (matrix fs-statfs **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-statfs/`;
+  image `0815506f…`): `fs-core::statfs`
+  (`vfs_statfs`, `statfs_by_dentry`, `user_statfs`,
+  `fd_statfs`, `vfs_get_fsid`). Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
