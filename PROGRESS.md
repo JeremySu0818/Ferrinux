@@ -1133,6 +1133,13 @@ print at its upstream position).
   validity, range gates, coverage walk,
   flag behaviors, and `MADV_REMOVE` via
   `do_munmap`. Host cells 10/10.
+- DO_MMAP_FILE LANDED (matrix mm-mmap-file
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/mm-mmap-file/`; image
+  `0b047b04…`): `do_mmap_file` with the
+  `mmap_region` shared/private file legs
+  (swapfile, append, noexec, `can_mmap`,
+  seals). Host cells 11/11.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

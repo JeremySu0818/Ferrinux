@@ -612,6 +612,25 @@ pub fn do_madvise(mm: &mut MmStruct, start: u64, len_in: u64, behavior: i32) -> 
     Ok(())
 }
 
+/// `FMODE_READ` / `FMODE_WRITE` (include/linux/fs.h).
+pub const FMODE_READ: u32 = 1 << 0;
+pub const FMODE_WRITE: u32 = 1 << 1;
+
+/// Backing-file state for the `mmap_region` file
+/// legs (mm/mmap.c): access mode, append/swap
+/// markers, `path_noexec`, `can_mmap_file`, and
+/// the `memfd_check_seals_mmap` result (0 = ok,
+/// else the errno to return).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileMap {
+    pub f_mode: u32,
+    pub is_append: bool,
+    pub is_swapfile: bool,
+    pub noexec: bool,
+    pub can_mmap: bool,
+    pub seals_err: i32,
+}
+
 /// `do_mmap()` (mm/mmap.c:338) validation legs:
 /// `len == 0` → `-EINVAL`, `PAGE_ALIGN` overflow
 /// → `-ENOMEM`, `pgoff` overflow → `-EOVERFLOW`,
@@ -619,9 +638,11 @@ pub fn do_madvise(mm: &mut MmStruct, start: u64, len_in: u64, behavior: i32) -> 
 /// then address selection and region insertion.
 /// `personality_read_implies_exec` models
 /// `READ_IMPLIES_EXEC` (no `path_noexec` in the
-/// model, so exec is always added).
+/// model, so exec is always added). `file_state`
+/// runs the `mmap_region` file legs when mapping
+/// a backing file.
 #[allow(clippy::too_many_arguments)] // the pinned do_mmap context
-pub fn do_mmap(
+fn do_mmap_inner(
     mm: &mut MmStruct,
     file: usize,
     addr: u64,
@@ -631,6 +652,7 @@ pub fn do_mmap(
     pgoff: u64,
     max_map_count: usize,
     read_implies_exec: bool,
+    file_state: Option<&FileMap>,
 ) -> Result<u64, i32> {
     if len == 0 {
         return Err(-22); // -EINVAL
@@ -665,6 +687,86 @@ pub fn do_mmap(
     if end > mm.task_size {
         return Err(-12);
     }
-    let vm_flags = vm_flags_from(prot, flags);
+    let mut vm_flags = vm_flags_from(prot, flags);
+    let mut pgoff = pgoff;
+    match file_state {
+        Some(fm) => match flags & MAP_TYPE {
+            MAP_SHARED => {
+                if fm.is_swapfile {
+                    return Err(-26); // -ETXTBSY
+                }
+                if fm.is_append && fm.f_mode & FMODE_WRITE != 0 {
+                    return Err(-13); // -EACCES
+                }
+                vm_flags |= VM_SHARED | VM_MAYSHARE;
+                if fm.f_mode & FMODE_WRITE == 0 {
+                    vm_flags &= !(VM_MAYWRITE | VM_SHARED);
+                }
+            }
+            MAP_PRIVATE => {
+                if fm.f_mode & FMODE_READ == 0 {
+                    return Err(-13); // -EACCES
+                }
+                if fm.noexec {
+                    if vm_flags & VM_EXEC != 0 {
+                        return Err(-1); // -EPERM
+                    }
+                    vm_flags &= !VM_MAYEXEC;
+                }
+                if !fm.can_mmap {
+                    return Err(-19); // -ENODEV
+                }
+                if vm_flags & VM_GROWSDOWN != 0 {
+                    return Err(-22); // -EINVAL
+                }
+            }
+            _ => return Err(-22), // -EINVAL
+        },
+        None => {
+            // Anonymous `MAP_SHARED` ignores `pgoff`.
+            if flags & MAP_TYPE == MAP_SHARED {
+                pgoff = 0;
+            }
+        }
+    }
+    if let Some(fm) = file_state {
+        if fm.seals_err != 0 {
+            return Err(fm.seals_err);
+        }
+    }
     mmap_region(mm, start, end, vm_flags, pgoff, file)
+}
+
+/// Anonymous `do_mmap()` (see `do_mmap_inner`).
+#[allow(clippy::too_many_arguments)] // the pinned do_mmap context
+pub fn do_mmap(
+    mm: &mut MmStruct,
+    file: usize,
+    addr: u64,
+    len: u64,
+    prot: u32,
+    flags: u32,
+    pgoff: u64,
+    max_map_count: usize,
+    read_implies_exec: bool,
+) -> Result<u64, i32> {
+    do_mmap_inner(mm, file, addr, len, prot, flags, pgoff, max_map_count, read_implies_exec, None)
+}
+
+/// `do_mmap()` mapping a backing file, running
+/// the `mmap_region` file legs.
+#[allow(clippy::too_many_arguments)] // the pinned do_mmap context
+pub fn do_mmap_file(
+    mm: &mut MmStruct,
+    file: usize,
+    addr: u64,
+    len: u64,
+    prot: u32,
+    flags: u32,
+    pgoff: u64,
+    max_map_count: usize,
+    read_implies_exec: bool,
+    file_state: &FileMap,
+) -> Result<u64, i32> {
+    do_mmap_inner(mm, file, addr, len, prot, flags, pgoff, max_map_count, read_implies_exec, Some(file_state))
 }

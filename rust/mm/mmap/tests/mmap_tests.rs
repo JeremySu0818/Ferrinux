@@ -227,6 +227,47 @@ fn do_madvise_gates_and_remove() {
 }
 
 #[test]
+fn do_mmap_file_legs() {
+    let rw = FileMap { f_mode: FMODE_READ | FMODE_WRITE, can_mmap: true, ..Default::default() };
+    let mut mm = MmStruct::default();
+    // Shared file mapping: VM_SHARED, pgoff preserved.
+    let s = do_mmap_file(&mut mm, 7, 0, 2 * PAGE_SIZE, PROT_READ, MAP_SHARED, 0x10, DEFAULT_MAX_MAP_COUNT, false, &rw).unwrap();
+    let v = mm.find_vma(s).unwrap();
+    assert_ne!(v.vm_flags & (VM_SHARED | VM_MAYSHARE), 0);
+    assert_eq!(v.vm_pgoff, 0x10);
+    assert_eq!(v.vm_file, 7);
+    // Private file mapping: no VM_SHARED.
+    let p = do_mmap_file(&mut mm, 7, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE, 0, DEFAULT_MAX_MAP_COUNT, false, &rw).unwrap();
+    assert_eq!(mm.find_vma(p).unwrap().vm_flags & VM_SHARED, 0);
+    // Shared without FMODE_WRITE: MAYWRITE and SHARED cleared.
+    let ro = FileMap { f_mode: FMODE_READ, can_mmap: true, ..Default::default() };
+    let r = do_mmap_file(&mut mm, 7, 0, PAGE_SIZE, PROT_READ, MAP_SHARED, 0, DEFAULT_MAX_MAP_COUNT, false, &ro).unwrap();
+    let f = mm.find_vma(r).unwrap().vm_flags;
+    assert_eq!(f & (VM_SHARED | VM_MAYWRITE), 0);
+    // Private without FMODE_READ: -EACCES.
+    let wo = FileMap { f_mode: FMODE_WRITE, can_mmap: true, ..Default::default() };
+    assert_eq!(do_mmap_file(&mut mm, 7, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE, 0, DEFAULT_MAX_MAP_COUNT, false, &wo), Err(-13));
+    // noexec with PROT_EXEC: -EPERM; without exec, MAYEXEC cleared.
+    let nx = FileMap { f_mode: FMODE_READ, can_mmap: true, noexec: true, ..Default::default() };
+    assert_eq!(do_mmap_file(&mut mm, 7, 0, PAGE_SIZE, PROT_READ | PROT_EXEC, MAP_PRIVATE, 0, DEFAULT_MAX_MAP_COUNT, false, &nx), Err(-1));
+    let n = do_mmap_file(&mut mm, 7, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE, 0, DEFAULT_MAX_MAP_COUNT, false, &nx).unwrap();
+    assert_eq!(mm.find_vma(n).unwrap().vm_flags & VM_MAYEXEC, 0);
+    // can_mmap false: -ENODEV. Swapfile shared: -ETXTBSY.
+    let nm = FileMap { f_mode: FMODE_READ, can_mmap: false, ..Default::default() };
+    assert_eq!(do_mmap_file(&mut mm, 7, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE, 0, DEFAULT_MAX_MAP_COUNT, false, &nm), Err(-19));
+    let sw = FileMap { f_mode: FMODE_READ | FMODE_WRITE, can_mmap: true, is_swapfile: true, ..Default::default() };
+    assert_eq!(do_mmap_file(&mut mm, 7, 0, PAGE_SIZE, PROT_READ, MAP_SHARED, 0, DEFAULT_MAX_MAP_COUNT, false, &sw), Err(-26));
+    // Append + write shared: -EACCES. Seals failure propagates.
+    let ap = FileMap { f_mode: FMODE_READ | FMODE_WRITE, can_mmap: true, is_append: true, ..Default::default() };
+    assert_eq!(do_mmap_file(&mut mm, 7, 0, PAGE_SIZE, PROT_READ, MAP_SHARED, 0, DEFAULT_MAX_MAP_COUNT, false, &ap), Err(-13));
+    let sealed = FileMap { f_mode: FMODE_READ, can_mmap: true, seals_err: -13, ..Default::default() };
+    assert_eq!(do_mmap_file(&mut mm, 7, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE, 0, DEFAULT_MAX_MAP_COUNT, false, &sealed), Err(-13));
+    // Anonymous MAP_SHARED ignores pgoff.
+    let a = do_mmap(&mut mm, 0, 0, PAGE_SIZE, PROT_READ, MAP_SHARED, 0x99, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(mm.find_vma(a).unwrap().vm_pgoff, 0);
+}
+
+#[test]
 fn flag_translation() {
     let flags = vm_flags_from(PROT_READ | PROT_EXEC, MAP_SHARED | MAP_NORESERVE | MAP_HUGETLB);
     assert_ne!(flags & VM_READ, 0);
