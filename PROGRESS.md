@@ -868,6 +868,11 @@ print at its upstream position).
   `docs/evidence/fs-truncate/`; image `2c4fa0f5…`):
   `fs-core::truncate` (`vfs_truncate`,
   `do_ftruncate`). Host cells 2/2.
+- LLSEEK LANDED (matrix fs-llseek
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-llseek/`; image `4ccc6c83…`):
+  `fs-core::llseek` (`vfs_llseek`, `default_llseek`,
+  `generic_file_llseek_size`). Host cells 4/4.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
