@@ -477,6 +477,11 @@ print at its upstream position).
   `vc_selection` dispatch + `paste_selection`
   assembly in `drivers/tty/selection.rs`. Host
   cells 7/7.
+- KEYBOARD RESET LEGS LANDED (matrix kbd-reset
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/kbd-reset/`; image `6cf24a93…`):
+  `vt_reset_keyboard` / `vt_reset_unicode` / mode-bit
+  accessors in `drivers/tty/kbd.rs`. Host cells 15/15.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the

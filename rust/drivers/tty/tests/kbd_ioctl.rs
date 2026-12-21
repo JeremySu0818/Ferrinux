@@ -234,6 +234,39 @@ fn trans_new_roundtrip() {
 }
 
 #[test]
+fn reset_keyboard_restores_defaults() {
+    let mut t = KbdTable::default();
+    let kb = &mut t.kbds[0];
+    kb.set_vc_kbd_mode(VC_CKMODE);
+    kb.set_vc_kbd_mode(VC_APPLIC);
+    kb.set_vc_kbd_mode(VC_CRLF);
+    kb.lockstate = 0xff;
+    kb.slockstate = 0xaa;
+    kb.ledflagstate = 0x07;
+    kb.default_ledflagstate = 0x02;
+    kb.ledmode = LED_SHOW_IOCTL;
+    vt_reset_keyboard(&mut t, 0);
+    let kb = &t.kbds[0];
+    assert!(kb.vc_kbd_mode(VC_REPEAT));
+    assert!(!kb.vc_kbd_mode(VC_CKMODE));
+    assert!(!kb.vc_kbd_mode(VC_APPLIC));
+    assert!(!kb.vc_kbd_mode(VC_CRLF));
+    assert_eq!(kb.lockstate, 0);
+    assert_eq!(kb.slockstate, 0);
+    assert_eq!(kb.ledmode, LED_SHOW_FLAGS);
+    assert_eq!(kb.ledflagstate, 0x02);
+    // Mode-bit accessors.
+    vt_set_kbd_mode_bit(&mut t, 0, VC_CKMODE);
+    assert!(vt_get_kbd_mode_bit(&t, 0, VC_CKMODE));
+    assert_eq!(vt_get_shift_state(&t), 0);
+    // Unicode reset follows default_utf8.
+    vt_reset_unicode(&mut t, 0, true);
+    assert_eq!(vt_do_kdgkbmode(&t, 0), K_UNICODE);
+    vt_reset_unicode(&mut t, 0, false);
+    assert_eq!(vt_do_kdgkbmode(&t, 0), K_XLATE);
+}
+
+#[test]
 fn kdsetmode_text_graphics_legs() {
     let mut vc = VcData::zeroed();
     vc.vc_mode = KD_TEXT;

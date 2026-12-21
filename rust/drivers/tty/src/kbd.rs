@@ -729,6 +729,47 @@ pub fn con_get_trans_new(t: &KbdTable, outbuf: &mut [u16; E_TABSZ]) {
     *outbuf = t.translations;
 }
 
+/// `vt_reset_unicode()` (keyboard.c:2207-2211): restore
+/// the console's kbdmode from `default_utf8`.
+pub fn vt_reset_unicode(t: &mut KbdTable, console: usize, default_utf8: bool) {
+    t.kbds[console].kbdmode = if default_utf8 {
+        VC_UNICODE_M
+    } else {
+        VC_XLATE_M
+    };
+}
+
+/// `vt_reset_keyboard()` (keyboard.c:2232-2251): reset
+/// the mode bits, lock states, and LED state of one
+/// console (no `set_leds` — the C comment's tasklet
+/// loop guard).
+pub fn vt_reset_keyboard(t: &mut KbdTable, console: usize) {
+    let kb = &mut t.kbds[console];
+    kb.set_vc_kbd_mode(VC_REPEAT);
+    kb.clr_vc_kbd_mode(VC_CKMODE);
+    kb.clr_vc_kbd_mode(VC_APPLIC);
+    kb.clr_vc_kbd_mode(VC_CRLF);
+    kb.lockstate = 0;
+    kb.slockstate = 0;
+    kb.ledmode = LED_SHOW_FLAGS;
+    kb.ledflagstate = kb.default_ledflagstate;
+}
+
+/// `vt_get_kbd_mode_bit()` (keyboard.c:2263-2270).
+pub fn vt_get_kbd_mode_bit(t: &KbdTable, console: usize, bit: u8) -> bool {
+    t.kbds[console].vc_kbd_mode(bit)
+}
+
+/// `vt_set_kbd_mode_bit()` (keyboard.c:2279-2287).
+pub fn vt_set_kbd_mode_bit(t: &mut KbdTable, console: usize, bit: u8) {
+    t.kbds[console].set_vc_kbd_mode(bit);
+}
+
+/// `vt_get_shift_state()` (keyboard.c:2219-2223).
+pub fn vt_get_shift_state(t: &KbdTable) -> u32 {
+    t.shift_state
+}
+
 /// `vt_kdsetmode()` (vt_ioctl.c:255-289). Returns the blank /
 /// unblank side effect the caller must perform when the fg
 /// console actually changes mode.
