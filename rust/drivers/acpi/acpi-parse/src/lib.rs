@@ -46,6 +46,7 @@ pub mod processor_core;
 pub mod processor_add;
 pub mod ac_adapter;
 pub mod battery;
+pub mod bm_check;
 pub mod cppc_probe;
 pub mod perflib;
 pub mod power_info;

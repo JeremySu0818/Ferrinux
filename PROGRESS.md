@@ -684,6 +684,11 @@ print at its upstream position).
   `docs/evidence/perf-info/`; image `0a95282f…`):
   `acpi_processor_get_performance_info` in
   `acpi-parse::perflib`. Host cells 11/11.
+- BM-CHECK DETERMINATION LANDED (matrix bm-check
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/bm-check/`; image `46cee268…`):
+  `acpi_processor_power_init_bm_check` in
+  `acpi-parse::bm_check`. Host cells 4/4.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
