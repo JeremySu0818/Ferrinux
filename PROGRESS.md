@@ -1259,6 +1259,12 @@ print at its upstream position).
   evidence `docs/evidence/syscall-identity/`;
   image `ee7ad6b2…`): `geteuid`/`getegid`/
   `getsid`/`getpgid` for init. Host cells 6/6.
+- KSYS_FTRUNCATE LANDED (matrix
+  fs-ksys-ftruncate **pass=20 fail=0** (of 20);
+  evidence `docs/evidence/fs-ksys-ftruncate/`;
+  image `48cb9d6e…`): fd lookup + negative
+  length gate over `do_ftruncate`. Host cells
+  3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

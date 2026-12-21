@@ -2,6 +2,7 @@
 //! (fs/open.c:72, 170).
 
 use fs_core::dentry::DentryTable;
+use fs_core::fdtable::FdTable;
 use fs_core::inode::InodeTable;
 use fs_core::mount::{MountTable, Path};
 use fs_core::open::FileTable;
@@ -115,4 +116,25 @@ fn do_ftruncate_gates() {
     files.get_mut(h3).unwrap().f_path = Path { mnt, dentry: d };
     files.get_mut(h3).unwrap().f_mode &= !FMODE_WRITE;
     assert_eq!(do_ftruncate(&reg, &cred, &files, &dentries, &mut inodes, h3, 0, 0), -22);
+}
+
+#[test]
+fn ksys_ftruncate_fd_gates() {
+    let (reg, mut inodes, mut dentries, _m, mnt) = setup();
+    let cred = Cred::new(1000, 1000);
+    let root = dentries.dentries.iter().position(|d| d.is_some()).unwrap();
+    let d = add_inode(&mut inodes, &mut dentries, root, S_IFREG | 0o644, 1000);
+    let mut files = FileTable::default();
+    let h = files.alloc_empty_file(O_RDWR).unwrap();
+    files.get_mut(h).unwrap().f_path = Path { mnt, dentry: d };
+    let mut fds = FdTable::default();
+    let fd = fds.alloc_fd(3).unwrap();
+    fds.install(fd, h, false).unwrap();
+    // Negative length: -EINVAL (before fd lookup).
+    assert_eq!(ksys_ftruncate(&reg, &cred, &fds, &files, &dentries, &mut inodes, fd, -1, 0), -22);
+    // Unknown fd: -EBADF.
+    assert_eq!(ksys_ftruncate(&reg, &cred, &fds, &files, &dentries, &mut inodes, 42, 10, 0), -9);
+    // Happy path through the fd.
+    assert_eq!(ksys_ftruncate(&reg, &cred, &fds, &files, &dentries, &mut inodes, fd, 32, 0), 0);
+    assert_eq!(inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_size, 32);
 }

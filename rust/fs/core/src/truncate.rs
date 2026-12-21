@@ -8,6 +8,7 @@
 //! absence.
 
 use super::dentry::DentryTable;
+use super::fdtable::FdTable;
 use super::dentry_open::{do_truncate, get_write_access, put_write_access};
 use super::inode::InodeTable;
 use super::mount::Path;
@@ -15,7 +16,7 @@ use super::open::FileTable;
 use super::permission::{inode_permission, Cred};
 use super::superblock::FileSystemRegistry;
 use super::{
-    EINVAL, EISDIR, ENOENT, EPERM, FMODE_WRITE, MAY_WRITE, NIL, S_IFDIR, S_IFMT, S_IFREG,
+    EBADF, EINVAL, EISDIR, ENOENT, EPERM, FMODE_WRITE, MAY_WRITE, NIL, S_IFDIR, S_IFMT, S_IFREG,
 };
 
 /// `MAX_NON_LFS` (include/linux/fs.h:1318).
@@ -101,4 +102,31 @@ pub fn do_ftruncate(
         return -EPERM;
     }
     do_truncate(reg, cred, dentries, inodes, f.f_path.dentry, length)
+}
+
+/// `ksys_ftruncate()` (fs/open.c:198): negative
+/// length → `-EINVAL`, empty fd → `-EBADF`,
+/// else `do_ftruncate`.
+#[allow(clippy::too_many_arguments)] // the pinned ksys_ftruncate context
+pub fn ksys_ftruncate(
+    reg: &FileSystemRegistry,
+    cred: &Cred,
+    fds: &FdTable,
+    files: &FileTable,
+    dentries: &DentryTable,
+    inodes: &mut InodeTable,
+    fd: usize,
+    length: i64,
+    flags: u32,
+) -> i32 {
+    if length < 0 {
+        return -EINVAL;
+    }
+    let Some(entry) = fds.get(fd) else {
+        return -EBADF;
+    };
+    if entry.file == NIL || !entry.allocated {
+        return -EBADF;
+    }
+    do_ftruncate(reg, cred, files, dentries, inodes, entry.file, length, flags)
 }
