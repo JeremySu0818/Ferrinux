@@ -1242,6 +1242,12 @@ print at its upstream position).
   image `1f4b5d2c…`): `bitmap_replace`,
   `bitmap_intersects`, `bitmap_subset`. Host
   cells 9/9 (crate 20/20).
+- FADVISE LANDED (matrix fs-fadvise **pass=20
+  fail=0** (of 20); evidence
+  `docs/evidence/fs-fadvise/`; image `03b64e24…`):
+  `generic_fadvise` with FIFO/negative/advice
+  gates and `f_mode`/`ra_pages` effects. Host
+  cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

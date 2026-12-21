@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 pub mod copy_file_range;
+pub mod fadvise;
 pub mod sendfile;
 pub mod splice;
 pub mod create;
@@ -145,6 +146,10 @@ pub const FMODE_WRITE: u32 = 1 << 1;
 pub const FMODE_LSEEK: u32 = 1 << 2;
 pub const FMODE_PREAD: u32 = 1 << 3;
 pub const FMODE_PWRITE: u32 = 1 << 4;
+/// `FMODE_RANDOM` (include/linux/fs.h).
+pub const FMODE_RANDOM: u32 = 1 << 17;
+/// `FMODE_NOREUSE` (include/linux/fs.h).
+pub const FMODE_NOREUSE: u32 = 1 << 18;
 pub const FMODE_EXEC: u32 = 1 << 5;
 pub const FMODE_PATH: u32 = 1 << 14;
 pub const FMODE_ATOMIC_POS: u32 = 1 << 15;

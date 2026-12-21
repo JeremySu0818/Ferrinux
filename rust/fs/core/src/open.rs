@@ -37,6 +37,8 @@ pub struct File {
     pub f_op: u32,
     /// `file_can_poll()`: the `f_op` has a `->poll`.
     pub can_poll: bool,
+    /// `f_ra.ra_pages` (readahead window).
+    pub ra_pages: u32,
     pub count: u32,
     pub allocated: bool,
 }
