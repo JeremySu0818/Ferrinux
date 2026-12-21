@@ -969,6 +969,11 @@ print at its upstream position).
   image `29c9e76d…`): `fs-core::ksys`
   (`ksys_read`, `ksys_write`, `ksys_pread64`,
   `ksys_pwrite64`). Host cells 2/2.
+- KSYS LSEEK LANDED (matrix fs-ksys-lseek **pass=20
+  fail=0** (of 20); evidence `docs/evidence/fs-ksys-lseek/`;
+  image `739f7195…`): `fs-core::ksys_lseek`
+  (`ksys_lseek`, `llseek_offset`,
+  `llseek_syscall_gate`). Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

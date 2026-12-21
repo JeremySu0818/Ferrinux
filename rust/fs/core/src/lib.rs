@@ -23,6 +23,7 @@ pub mod fchmodat;
 pub mod inode;
 pub mod ioctl;
 pub mod ksys;
+pub mod ksys_lseek;
 pub mod access;
 pub mod chmod;
 pub mod chown;
