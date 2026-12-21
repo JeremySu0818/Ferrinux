@@ -659,12 +659,18 @@ print at its upstream position).
   image `ebca32da…`): `battery_info_method` +
   `battery_state_cache_hit` in `acpi-parse::battery`.
   Host cells 8/8.
+- AC ADAPTER `_PSR` LANDED (matrix ac-adapter
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/ac-adapter/`; image `39e02cba…`):
+  `acpi_ac_get_state` in `acpi-parse::ac_adapter`.
+  Host cells 1/1.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  AC adapter `_PSR` parse).
+  `acpi_processor_reevaluate_tstate` / throttling
+  state change).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
