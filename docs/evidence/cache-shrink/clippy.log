@@ -1,0 +1,5 @@
+    Checking e820 v0.0.0 (/home/jeremy/ferrinux/rust/arch/x86/kernel/e820)
+    Checking memblock v0.0.0 (/home/jeremy/ferrinux/rust/mm/memblock)
+    Checking buddy v0.0.0 (/home/jeremy/ferrinux/rust/mm/page_alloc)
+    Checking slub v0.0.0 (/home/jeremy/ferrinux/rust/mm/slub)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.54s

@@ -28,7 +28,7 @@
 //!
 //! `pcs_flush_all` / `__pcs_flush_all_cpu` LANDED in
 //! [`crate::flush`] (the spare/rcu_free detach + flush/free
-//! + call_rcu + main flush; the dead-CPU form without the
+//! plus call_rcu and main flush; the dead-CPU form without the
 //! lock). The `flush_all_cpus_locked` workqueue driver and
 //! the `slub_cpu_dead` cpuhp caller remain out of slice (no
 //! workqueue/sysfs, no cpu hotplug).

@@ -59,4 +59,5 @@ pub mod lock;
 pub mod pool;
 pub mod rcu;
 pub mod sheaf;
+pub mod shrink;
 pub mod slab;

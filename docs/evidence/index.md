@@ -13,6 +13,7 @@ Search by unit or label. Each link opens the unit notes or the artifact director
 - [battery-fallback](battery-fallback/README.md)
 - [bdi](bdi/README.md)
 - [bm-check](bm-check/README.md)
+- [cache-shrink](cache-shrink/README.md)
 - [certs-keyring](certs-keyring/README.md)
 - [consolemap](consolemap/README.md)
 - [consolemap-set](consolemap-set/README.md)

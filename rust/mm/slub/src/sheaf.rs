@@ -70,7 +70,7 @@ use crate::kmalloc::{
     KmallocCacheType, NR_KMALLOC_TYPES,
 };
 use crate::slab::{
-    alloc_flags_allow_spinning, alloc_from_new_slab, allocate_slab, free_slab,
+    alloc_flags_allow_spinning, alloc_from_new_slab, allocate_slab,
     object_address, object_index, CacheRegistry, LargeKmallocTable, NodeLists,
     SlabAlloc, SlabError, SlabTable, SlabVmstat, CACHE_CAP,
     MAX_OBJS_PER_SLAB, NODE_LIST_CAP, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
@@ -500,6 +500,21 @@ impl Barn {
             self.empty_len -= 1;
             Some(self.empty[self.empty_len])
         }
+    }
+
+    /// `list_splice_init` of both barn lists (slub.c:3316-3319 —
+    /// the `barn_shrink` detach): drain the full and empty lists
+    /// in HEAD order and reset the counts. Returns
+    /// `(full, empty)` sheaf ids.
+    pub fn take_all(&mut self) -> (([u32; MAX_FULL_SHEAVES], usize), ([u32; MAX_EMPTY_SHEAVES], usize)) {
+        let mut full = [SHEAF_NONE; MAX_FULL_SHEAVES];
+        let mut empty = [SHEAF_NONE; MAX_EMPTY_SHEAVES];
+        full[..self.full_len].copy_from_slice(&self.full[..self.full_len]);
+        empty[..self.empty_len].copy_from_slice(&self.empty[..self.empty_len]);
+        let counts = (self.full_len, self.empty_len);
+        self.full_len = 0;
+        self.empty_len = 0;
+        ((full, counts.0), (empty, counts.1))
     }
 
     /// `barn_get_empty_sheaf(barn, allow_spin)` (slub.c:3142-3172 — the
@@ -1252,6 +1267,17 @@ pub fn __slab_free(
         inuse - df.cnt()
     };
 
+    // In this exclusive model a full callback queue must reject a discard
+    // before the freelist and node accounting transfer ownership.
+    if new_inuse == 0
+        && (was_full || state.table.entry(idx)?.on_partial)
+        && state.node_lists[df.cache_id as usize].partial_len() as u32 >= s.min_partial
+        && s.flags & crate::cache::SLAB_TYPESAFE_BY_RCU != 0
+        && state.rcu.pending_len() == crate::rcu::RCU_QUEUE_CAP
+    {
+        return Err(SlabError::RcuQueueOverflow);
+    }
+
     // 2. the chain merge (the set_freepointer discipline — head-first).
     let chain_len = df.chain_len as usize;
     for i in 0..chain_len.saturating_sub(1) {
@@ -1299,7 +1325,7 @@ pub fn __slab_free(
         }
         // discard_slab (slub.c:3571-3575 — dec_slabs_node + free_slab).
         lists.dec_slabs(objects);
-        free_slab(model, &mut state.table, &mut state.vmstat, &s, df.base_pfn)?;
+        crate::rcu::free_slab_deferred(state, model, df.cache_id, df.base_pfn)?;
         return Ok(())
     }
     if was_full {

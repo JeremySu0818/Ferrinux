@@ -908,3 +908,13 @@ kconfig = ["CONFIG_MMU", "CONFIG_X86_64"]
 status = "partial-model"
 deviations = ["Sorted storage limited to 64 mappings, no Maple Tree or page-table updates"]
 evidence = ["docs/evidence/vma-boundaries/", "rust/mm/mmap/tests/boundaries.rs"]
+
+[[unit]]
+id = "cache-shrink-review"
+upstream = ["mm/slub.c", "mm/slab_common.c", "include/linux/slab.h"]
+symbols = ["kmem_cache_alloc_node", "kmem_cache_zalloc", "kmem_cache_shrink", "__kmem_cache_do_shrink", "barn_shrink", "__slab_free", "free_slab"]
+rust = ["rust/mm/slub/src/shrink.rs", "rust/mm/slub/src/sheaf.rs", "rust/mm/slub/src/slab.rs", "rust/mm/slub/src/rcu.rs"]
+kconfig = ["CONFIG_SLUB", "CONFIG_SMP", "CONFIG_TREE_RCU"]
+status = "partial-model"
+deviations = ["Single node and BSP flush, bounded queue, no reader-side grace periods or runtime hotplug"]
+evidence = ["rust/mm/slub/tests/shrink_tests.rs", "docs/evidence/cache-shrink/"]

@@ -130,7 +130,7 @@ fn pool_alloc_write_read_recycle_inner() {
     assert_ne!(a, b);
     assert_ne!(b, c);
     assert_eq!(pool.inuse, 3);
-    assert!(pool.is_free(a).unwrap() == false);
+    assert!(!pool.is_free(a).unwrap());
 
     let pat_a: Vec<u8> = (0..64u8).map(|i| 0x10 + i).collect();
     let pat_c: Vec<u8> = (0..64u8).map(|i| 0x90 + i).collect();

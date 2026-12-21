@@ -249,6 +249,9 @@ pub enum SlabError {
     /// out of the buddy memmap is not representable in the
     /// model (the allocation is preserved, not corrupted).
     KreallocLargeGrow(u64),
+    /// A full slab (`free <= 0`) on the partial list in
+    /// `__kmem_cache_do_shrink` (the upstream `BUG_ON`).
+    ShrinkFullSlabOnPartial(u64),
     /// The `kmem_cache_zalloc(kmem_cache, ...)` descriptor allocation
     /// NULL (the baseline's callers: `create_kmalloc_cache`'s OOM panic
     /// — slab_common.c:746-748; `bootstrap`'s NO check — the memcpy-to-
@@ -1013,6 +1016,22 @@ impl NodeLists {
                 self.partial[i] = self.partial[i + 1];
             }
             self.partial_len -= 1;
+            Ok(())
+        })();
+        self.unlock_irqrestore(saved)?;
+        result
+    }
+
+    /// Replace the whole partial list (the
+    /// `__kmem_cache_do_shrink` splice rebuild — one lock hold).
+    pub fn rebuild_partial(&mut self, new_list: &[u64]) -> Result<(), SlabError> {
+        let saved = self.lock_irqsave()?;
+        let result = (|| {
+            if new_list.len() > NODE_LIST_CAP {
+                return Err(SlabError::NodeListOverflow);
+            }
+            self.partial[..new_list.len()].copy_from_slice(new_list);
+            self.partial_len = new_list.len();
             Ok(())
         })();
         self.unlock_irqrestore(saved)?;
