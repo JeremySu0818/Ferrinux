@@ -53,24 +53,29 @@ fn kern_mount_reuses_superblock() {
 #[test]
 fn init_registers_type_and_thread_gate() {
     let (mut reg, mut inodes, mut dentries, mut mounts) = fresh();
-    assert!(devtmpfs_init(&mut reg, &mut inodes, &mut dentries, &mut mounts, true).unwrap());
+    assert_eq!(
+        devtmpfs_init(&mut reg, &mut inodes, &mut dentries, &mut mounts, true),
+        DevtmpfsInitOutcome::Initialized
+    );
     assert_eq!(reg.find_type(b"devtmpfs"), Some(0));
     // Second init: duplicate registration is -EBUSY.
     assert_eq!(
         devtmpfs_init(&mut reg, &mut inodes, &mut dentries, &mut mounts, true),
-        Err(-16)
+        DevtmpfsInitOutcome::RegisterFailed(-16)
     );
-    // Thread failure is -ENOMEM.
+    // Thread failure unregisters the type (upstream
+    // unwind) and surfaces -ENOMEM.
     let (mut reg, mut inodes, mut dentries, mut mounts) = fresh();
     assert_eq!(
         devtmpfs_init(&mut reg, &mut inodes, &mut dentries, &mut mounts, false),
-        Err(-12)
+        DevtmpfsInitOutcome::ThreadFailed(-12)
     );
-    // The filesystem type was still registered before the
-    // thread failure (upstream registers, then starts the
-    // kthread, then unregisters on failure — the model
-    // records the registration; the failure is surfaced).
-    assert_eq!(reg.find_type(b"devtmpfs"), Some(0));
+    assert_eq!(reg.find_type(b"devtmpfs"), None);
+    // Retry after a thread failure succeeds.
+    assert_eq!(
+        devtmpfs_init(&mut reg, &mut inodes, &mut dentries, &mut mounts, true),
+        DevtmpfsInitOutcome::Initialized
+    );
 }
 
 #[test]

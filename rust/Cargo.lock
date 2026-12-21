@@ -255,6 +255,7 @@ dependencies = [
  "e820",
  "fs-binfmt-elf",
  "fs-chardev",
+ "fs-core",
  "i8259",
  "idt",
  "init",

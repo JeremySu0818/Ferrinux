@@ -16334,12 +16334,52 @@ fn mb34_post_memory_window(zp: usize) {
     // Hash-sizing inputs: the runtime topology (shared M-B.33 walk).
     let (ncpus, nnodes) = acpi_topology();
 
-    // --- L153: devtmpfs_init (drivers/base/devtmpfs.c:532, pr_fmt
-    // "devtmpfs: ", CONFIG_DEVTMPFS=y — driver_init() spawn; the
-    // print leg is unconditional on the mount success path).
-    record(|co| {
-        co.bytes(b"devtmpfs: initialized");
-    });
+    // --- L153: devtmpfs_init (drivers/base/devtmpfs.c:500):
+    // the real kern-mount + register_filesystem + kthread
+    // legs run over the fs-core tables; "initialized" is
+    // printed only from actual success, and each failure
+    // leg keeps its upstream pr_err text.
+    {
+        use fs_core::dentry::DentryTable;
+        use fs_core::inode::InodeTable;
+        use fs_core::mount::MountTable;
+        use fs_core::superblock::FileSystemRegistry;
+        let mut reg = FileSystemRegistry::default();
+        let mut inodes = InodeTable::default();
+        let mut dentries = DentryTable::default();
+        let mut mounts = MountTable::default();
+        match base::devtmpfs_mount::devtmpfs_init(
+            &mut reg,
+            &mut inodes,
+            &mut dentries,
+            &mut mounts,
+            true,
+        ) {
+            base::devtmpfs_mount::DevtmpfsInitOutcome::Initialized => {
+                record(|co| {
+                    co.bytes(b"devtmpfs: initialized");
+                });
+            }
+            base::devtmpfs_mount::DevtmpfsInitOutcome::MountFailed(e) => {
+                record(|co| {
+                    co.bytes(b"devtmpfs: unable to create devtmpfs ");
+                    co.dec_width(e.unsigned_abs() as u64, 0);
+                });
+            }
+            base::devtmpfs_mount::DevtmpfsInitOutcome::RegisterFailed(e) => {
+                record(|co| {
+                    co.bytes(b"devtmpfs: unable to register devtmpfs type ");
+                    co.dec_width(e.unsigned_abs() as u64, 0);
+                });
+            }
+            base::devtmpfs_mount::DevtmpfsInitOutcome::ThreadFailed(e) => {
+                record(|co| {
+                    co.bytes(b"devtmpfs: unable to create devtmpfs ");
+                    co.dec_width(e.unsigned_abs() as u64, 0);
+                });
+            }
+        }
+    }
 
     // --- L154: posixtimer_init (kernel/time/posix-timers.c:1555,
     // core_initcall): size = roundup_pow_of_two(512 *

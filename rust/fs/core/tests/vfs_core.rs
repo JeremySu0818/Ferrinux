@@ -18,6 +18,23 @@ fn mk_sb(reg: &mut FileSystemRegistry, fs_type: &[u8]) -> usize {
 }
 
 #[test]
+fn register_unregister_filesystem() {
+    let mut reg = FileSystemRegistry::default();
+    let mut fs_type = FileSystemType {
+        name_len: 8,
+        ..Default::default()
+    };
+    fs_type.name[..8].copy_from_slice(b"devtmpfs");
+    assert_eq!(reg.register_filesystem(fs_type), 0);
+    assert_eq!(reg.find_type(b"devtmpfs"), Some(0));
+    assert!(reg.unregister_filesystem(b"devtmpfs"));
+    assert_eq!(reg.find_type(b"devtmpfs"), None);
+    assert!(!reg.unregister_filesystem(b"devtmpfs"));
+    // Re-registration after removal succeeds.
+    assert_eq!(reg.register_filesystem(fs_type), 0);
+}
+
+#[test]
 fn inode_alloc_iget_iput() {
     let mut inodes = InodeTable::default();
     let h = inodes.alloc_inode(0).unwrap();

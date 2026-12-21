@@ -105,6 +105,18 @@ impl FileSystemRegistry {
             .position(|t| t.as_ref().is_some_and(|t| t.type_name() == name))
     }
 
+    /// `unregister_filesystem()` (fs/super.c): remove a
+    /// registered type by name. Returns whether one
+    /// was present.
+    pub fn unregister_filesystem(&mut self, name: &[u8]) -> bool {
+        if let Some(pos) = self.find_type(name) {
+            self.types[pos] = None;
+            true
+        } else {
+            false
+        }
+    }
+
     /// `sget()` (fs/super.c): find an existing
     /// superblock for `fs_type` + `dev`, or allocate a
     /// fresh one. `get_sb` fills the root via the

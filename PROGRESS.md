@@ -837,6 +837,12 @@ print at its upstream position).
   `drivers/base::devtmpfs_worker` (`handle_create`,
   `handle_remove`, `devtmpfs_work_loop`) + `vfs_rmdir`
   emptiness check. Host cells 3/3.
+- DEVTMPFS INIT PAYLOAD WIRING LANDED (matrix
+  devtmpfs-init **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/devtmpfs-init/`; image `86d2ba36…`):
+  L153 now runs the real `devtmpfs_init` over fs-core
+  tables; stage-specific `DevtmpfsInitOutcome` +
+  `unregister_filesystem`. Host cells 4/4 + 7/7.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

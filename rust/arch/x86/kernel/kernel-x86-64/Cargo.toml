@@ -88,6 +88,9 @@ kernel-firmware = { path = "../../../../kernel/firmware" }
 asymmetric-keys = { path = "../../../../crypto/asymmetric_keys" }
 kobject = { path = "../../../../lib/kobject" }
 base = { package = "drivers-base", path = "../../../../drivers/base" }
+# The VFS core tables devtmpfs_init runs over
+# (fs/inode.c, fs/dcache.c, fs/super.c, fs/mount.c).
+fs-core = { path = "../../../../fs/core" }
 # F.2: the printk log buffer (kernel/printk/printk_ringbuffer.c +
 # printk.c mirror; rust/kernel/printk) — the static log ring every
 # record() now stores into, with the console read/format/flush path

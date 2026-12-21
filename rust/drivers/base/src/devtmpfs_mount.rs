@@ -46,18 +46,34 @@ pub fn vfs_kern_mount(
     Ok((sb, root, mnt))
 }
 
+/// The `devtmpfs_init()` failure stage (devtmpfs.c:500):
+/// each upstream leg has its own `pr_err` text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DevtmpfsInitOutcome {
+    /// All legs succeeded: `pr_info("initialized")`.
+    Initialized,
+    /// `vfs_kern_mount` failed.
+    MountFailed(i32),
+    /// `register_filesystem` failed.
+    RegisterFailed(i32),
+    /// `kthread_run` failed (type unregistered).
+    ThreadFailed(i32),
+}
+
 /// `devtmpfs_init()` (devtmpfs.c:500): kern-mount the
 /// internal type, register the filesystem type, start
-/// the kthread; on any error unregister and clear the
-/// thread. Returns `(result, thread_started)`.
+/// the kthread; on a thread failure unregister the
+/// type and clear the thread.
 pub fn devtmpfs_init(
     reg: &mut FileSystemRegistry,
     inodes: &mut InodeTable,
     dentries: &mut DentryTable,
     mounts: &mut MountTable,
     thread_ok: bool,
-) -> Result<bool, i32> {
-    let _mnt = vfs_kern_mount(reg, inodes, dentries, mounts, b"devtmpfs", 0, DEVTMPFS_MFLAGS)?;
+) -> DevtmpfsInitOutcome {
+    if vfs_kern_mount(reg, inodes, dentries, mounts, b"devtmpfs", 0, DEVTMPFS_MFLAGS).is_err() {
+        return DevtmpfsInitOutcome::MountFailed(-ENOMEM);
+    }
     let mut fs_type = FileSystemType {
         name_len: 8,
         fs_flags: 0,
@@ -66,12 +82,13 @@ pub fn devtmpfs_init(
     fs_type.name[..8].copy_from_slice(b"devtmpfs");
     let r = reg.register_filesystem(fs_type);
     if r != 0 {
-        return Err(r);
+        return DevtmpfsInitOutcome::RegisterFailed(r);
     }
     if !thread_ok {
-        return Err(-ENOMEM); // kthread_run failure
+        reg.unregister_filesystem(b"devtmpfs");
+        return DevtmpfsInitOutcome::ThreadFailed(-ENOMEM);
     }
-    Ok(true)
+    DevtmpfsInitOutcome::Initialized
 }
 
 /// `devtmpfs_mount()` (devtmpfs.c:411): auto-mount
