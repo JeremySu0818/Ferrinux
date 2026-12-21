@@ -964,6 +964,11 @@ print at its upstream position).
   fail=0** (of 20); evidence `docs/evidence/fs-fchmodat/`;
   image `76c79955…`): `fs-core::fchmodat`
   (`do_fchmodat`, `sys_fchmod`). Host cells 2/2.
+- KSYS READ/WRITE LANDED (matrix fs-ksys **pass=20
+  fail=0** (of 20); evidence `docs/evidence/fs-ksys/`;
+  image `29c9e76d…`): `fs-core::ksys`
+  (`ksys_read`, `ksys_write`, `ksys_pread64`,
+  `ksys_pwrite64`). Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
