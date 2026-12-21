@@ -666,6 +666,17 @@ impl KobjectTable {
         0
     }
 
+    /// `sysfs_create_link_nowarn()` (fs/sysfs/link.c): like
+    /// `sysfs_create_link` but `-EEXIST` is tolerated.
+    pub fn sysfs_create_link_nowarn(&mut self, from: Kid, to: Kid, name: &[u8]) -> i32 {
+        let ret = self.sysfs_create_link(from, to, name);
+        if ret == -17 {
+            0
+        } else {
+            ret
+        }
+    }
+
     /// `sysfs_remove_link()` (fs/sysfs/link.c).
     pub fn sysfs_remove_link(&mut self, from: Kid, name: &[u8]) {
         if let Some(i) = self

@@ -206,6 +206,64 @@ fn f8c_memory_dup_block_eexists() {
 }
 
 #[test]
+fn memory_under_node_link_pair() {
+    let mut w = World::new();
+    let present = [0u64, 1, 2];
+    assert_eq!(
+        memory_dev_init(
+            &mut w.model,
+            &mut w.tab,
+            w.system_kobj,
+            present_walk(&present)
+        ),
+        0
+    );
+    let spans = vec![PopulatedZone {
+        idx: 2,
+        start_pfn: 0,
+        end_pfn: 3 * PAGES_PER_SECTION - 1,
+    }];
+    let regions = vec![(0u64, 3 * MIN_MEMORY_BLOCK_SIZE, 0i32)];
+    assert_eq!(
+        node_dev_init(
+            &mut w.model,
+            &mut w.tab,
+            w.system_kobj,
+            &[0],
+            &regions,
+            |_| true,
+            &spans
+        ),
+        0
+    );
+    let mem_idx = w.model.find_memory(0).unwrap();
+    let mem_did = w.model.memories[mem_idx].dev;
+    let node_did = w.model.node_devices[0].dev;
+    assert_ne!(mem_did, NONE);
+    assert_ne!(node_did, NONE);
+    // The node_dev_init walk already linked the block
+    // (do_register_memory_block_under_node).
+    let nk = w.model.dev_kobj(node_did);
+    let mk = w.model.dev_kobj(mem_did);
+    let mem_name = w.tab.name(mk).to_vec();
+    let node_links: Vec<&[u8]> = w.tab.links_of(nk).map(|l| l.name_bytes()).collect();
+    let mem_links: Vec<&[u8]> = w.tab.links_of(mk).map(|l| l.name_bytes()).collect();
+    assert!(node_links.contains(&mem_name.as_slice()));
+    assert_eq!(mem_links, vec![b"node0"]);
+    // Re-registering is nowarn-idempotent (EEXIST tolerated).
+    let before = w.tab.nlinks;
+    do_register_memory_block_under_node(&mut w.model, &mut w.tab, 0, mem_idx);
+    assert_eq!(w.tab.nlinks, before);
+    // Unregister removes this block's pair (the other
+    // blocks' links remain).
+    let before = w.tab.nlinks;
+    unregister_memory_block_under_nodes(&mut w.model, &mut w.tab, mem_idx);
+    assert_eq!(w.tab.nlinks, before - 2);
+    assert!(!w.tab.links_of(nk).any(|l| l.name_bytes() == mem_name.as_slice()));
+    assert_eq!(w.tab.links_of(mk).count(), 0);
+}
+
+#[test]
 fn cpu_under_node_link_pair() {
     let mut w = World::new();
     // node_dev_init registers the node bus + node0 device.

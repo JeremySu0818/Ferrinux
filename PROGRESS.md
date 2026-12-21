@@ -454,6 +454,12 @@ print at its upstream position).
   sysfs link registry in `lib/kobject` +
   `register_cpu_under_node` / unregister in
   `drivers/base/nodedev`. Host cells pass.
+- MEMORY_UNDER_NODE LINK PAIR LANDED (matrix
+  mem-under-node **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/mem-under-node/`; image `48076d32…`):
+  `sysfs_create_link_nowarn` +
+  `do_register_memory_block_under_node` /
+  unregister, wired into the walk. Host cells pass.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the

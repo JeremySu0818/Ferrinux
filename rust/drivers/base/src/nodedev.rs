@@ -148,6 +148,62 @@ pub fn unregister_cpu_under_node(
     0
 }
 
+/// Copy a kobject name into a fixed buffer (borrow-safe
+/// across the subsequent table mutation).
+fn name_copy(tab: &KobjectTable, kid: kobject::Kid) -> ([u8; kobject::NAME_MAX], usize) {
+    let mut buf = [0u8; kobject::NAME_MAX];
+    let n = tab.name(kid);
+    buf[..n.len()].copy_from_slice(n);
+    (buf, n.len())
+}
+
+/// ≙ `do_register_memory_block_under_node()` (node.c:783-805):
+/// the two-way memory-block ↔ node link pair via
+/// `sysfs_create_link_nowarn`.
+pub fn do_register_memory_block_under_node(
+    model: &mut DeviceModel,
+    tab: &mut KobjectTable,
+    nid: u32,
+    mem_idx: usize,
+) {
+    let node_dev = match model.node_devices.get(nid as usize) {
+        Some(n) if n.used => n.dev,
+        _ => return,
+    };
+    let mem_dev = model.memories[mem_idx].dev;
+    let node_kobj = model.dev_kobj(node_dev);
+    let mem_kobj = model.dev_kobj(mem_dev);
+    let (mem_buf, mem_len) = name_copy(tab, mem_kobj);
+    let (node_buf, node_len) = name_copy(tab, node_kobj);
+    let _ = tab.sysfs_create_link_nowarn(node_kobj, mem_kobj, &mem_buf[..mem_len]);
+    let _ = tab.sysfs_create_link_nowarn(mem_kobj, node_kobj, &node_buf[..node_len]);
+}
+
+/// ≙ `unregister_memory_block_under_nodes()` (node.c:823-836):
+/// remove the pair for the block's node; `NUMA_NO_NODE`
+/// blocks are skipped.
+pub fn unregister_memory_block_under_nodes(
+    model: &mut DeviceModel,
+    tab: &mut KobjectTable,
+    mem_idx: usize,
+) {
+    let nid = model.memories[mem_idx].nid;
+    if nid == crate::memory::NUMA_NO_NODE {
+        return;
+    }
+    let node_dev = match model.node_devices.get(nid as usize) {
+        Some(n) if n.used => n.dev,
+        _ => return,
+    };
+    let mem_dev = model.memories[mem_idx].dev;
+    let node_kobj = model.dev_kobj(node_dev);
+    let mem_kobj = model.dev_kobj(mem_dev);
+    let (mem_buf, mem_len) = name_copy(tab, mem_kobj);
+    let (node_buf, node_len) = name_copy(tab, node_kobj);
+    tab.sysfs_remove_link(node_kobj, &mem_buf[..mem_len]);
+    tab.sysfs_remove_link(mem_kobj, &node_buf[..node_len]);
+}
+
 /// ≙ `register_memory_blocks_under_nodes()` (node.c:840-858) over
 /// the caller-provided memblock MEMORY region list
 /// (base, size, region nid). `is_node_online` ≙ node_online(nid)
@@ -175,9 +231,7 @@ pub fn register_memory_blocks_under_nodes(
         while block_id <= end_block {
             if let Some(idx) = memory_block_get(model, tab, block_id) {
                 memory_block_add_nid_early(model, idx, nid, zones);
-                // do_register_memory_block_under_node: the sysfs
-                // link pair (both directions) — §4 absence; the
-                // dev_err_ratelimited legs absent with it.
+                do_register_memory_block_under_node(model, tab, nid as u32, idx);
                 memory_block_put(model, tab, idx);
             }
             block_id += 1;
