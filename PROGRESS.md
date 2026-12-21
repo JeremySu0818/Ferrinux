@@ -1199,6 +1199,12 @@ print at its upstream position).
   `585617ed…`): highest-gap top-down search
   for zero hints; `mmap_region` next-VMA
   merge. Host cells 18/18.
+- DO_SPLICE LANDED (matrix fs-splice
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-splice/`; image
+  `e0493a8d…`): `do_splice` dispatch over a
+  real pipe-buffer ring with buffer split.
+  Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

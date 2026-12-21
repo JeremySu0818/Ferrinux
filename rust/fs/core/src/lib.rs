@@ -17,6 +17,7 @@
 
 pub mod copy_file_range;
 pub mod sendfile;
+pub mod splice;
 pub mod create;
 pub mod dentry;
 pub mod dentry_open;
@@ -271,6 +272,7 @@ pub const EXDEV: i32 = 18;
 pub const EOPNOTSUPP: i32 = 95;
 pub const ENXIO: i32 = 6;
 pub const ESPIPE: i32 = 29;
+pub const EPIPE: i32 = 32;
 pub const EFAULT: i32 = 14;
 pub const EOVERFLOW: i32 = 75;
 pub const ESTALE: i32 = 116;
