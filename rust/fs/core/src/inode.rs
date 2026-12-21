@@ -31,6 +31,9 @@ pub struct Inode {
     pub i_flags: u32,
     /// `IS_POSIXACL(inode)` model.
     pub has_posix_acl: bool,
+    /// `IOP_XATTR` model: the inode's filesystem
+    /// supports extended attributes.
+    pub xattr_enabled: bool,
     /// Owning superblock handle.
     pub i_sb: usize,
     /// `i_op` operations index.
@@ -68,6 +71,7 @@ impl Default for Inode {
             i_state: 0,
             i_flags: 0,
             has_posix_acl: false,
+            xattr_enabled: false,
             i_sb: 0,
             i_op: 0,
             i_fop: 0,

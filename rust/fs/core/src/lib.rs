@@ -67,6 +67,7 @@ pub mod symlink;
 pub mod timerfd;
 pub mod truncate;
 pub mod utimes;
+pub mod xattr;
 
 /// NIL handle (no object).
 pub const NIL: usize = usize::MAX;
@@ -133,6 +134,7 @@ pub const CAP_DAC_READ_SEARCH: u32 = 2;
 pub const CAP_FOWNER: u32 = 3;
 pub const CAP_FSETID: u32 = 4;
 pub const CAP_MKNOD: u32 = 27;
+pub const CAP_SYS_ADMIN: u32 = 21;
 
 /// `FMODE_*` (include/linux/fs.h).
 pub const FMODE_READ: u32 = 1 << 0;
@@ -290,3 +292,7 @@ pub const ETXTBSY: i32 = 26;
 pub const ENFILE: i32 = 23;
 /// `EINTR` (include/uapi/asm-generic/errno.h).
 pub const EINTR: i32 = 4;
+/// `ENODATA` (include/uapi/asm-generic/errno.h).
+pub const ENODATA: i32 = 61;
+/// `ERANGE` (include/uapi/asm-generic/errno.h).
+pub const ERANGE: i32 = 34;

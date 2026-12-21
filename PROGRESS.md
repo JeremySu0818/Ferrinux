@@ -1095,6 +1095,12 @@ print at its upstream position).
   `57188917…`): `fs-core::readlink`
   (`do_readlinkat`, `vfs_readlink`,
   `readlink_copy`). Host cells 3/3.
+- XATTR LANDED (matrix fs-xattr **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-xattr/`;
+  image `c3ca5c14…`): `fs-core::xattr` (generic
+  `user.*` store, `vfs_setxattr` / `vfs_getxattr`
+  / `vfs_removexattr` / `vfs_listxattr`). Host
+  cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
