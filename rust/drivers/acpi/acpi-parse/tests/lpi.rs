@@ -118,6 +118,66 @@ fn first_level_filtering() {
     assert_eq!(extract_lpi_first_level(&evaluated, &mut out), 0);
 }
 
+fn lpi_state(entry_method: u8, address: u64, flags: u32) -> AcpiLpiState {
+    AcpiLpiState {
+        min_residency: 100,
+        wake_latency: 20,
+        flags,
+        arch_flags: 1,
+        res_cnt_freq: 1,
+        enable_parent_state: 2,
+        address,
+        index: 1,
+        entry_method,
+        desc: [0; 32],
+    }
+}
+
+#[test]
+fn combine_states_merging() {
+    let local = lpi_state(ACPI_CSTATE_FFH, 0x1000, 1);
+    // Integer parent: addresses add.
+    let mut parent = lpi_state(ACPI_CSTATE_INTEGER, 0x80, 3);
+    parent.index = 2;
+    let mut result = AcpiLpiState::default();
+    assert!(combine_lpi_states(&local, &parent, &mut result));
+    assert_eq!(result.address, 0x1080);
+    assert_eq!(result.entry_method, ACPI_CSTATE_FFH);
+    assert_eq!(result.index, 2);
+    assert_eq!(result.flags, 3);
+    // Autopromotable (address 0): refuse.
+    parent.address = 0;
+    assert!(!combine_lpi_states(&local, &parent, &mut result));
+    // FFH parent: parent address wins.
+    let parent = lpi_state(ACPI_CSTATE_FFH, 0x3000, 1);
+    assert!(combine_lpi_states(&local, &parent, &mut result));
+    assert_eq!(result.address, 0x3000);
+}
+
+#[test]
+fn flatten_states_hierarchy() {
+    let mut local = lpi_state(ACPI_CSTATE_FFH, 0x1000, 1);
+    local.desc[..2].copy_from_slice(b"C1");
+    let mut parent = lpi_state(ACPI_CSTATE_INTEGER, 0x80, 1);
+    parent.index = 1;
+    parent.desc[..2].copy_from_slice(b"P1");
+    let prev_entries = [Some(local), None, None, None, None, None, None, None];
+    let mut out = [None; 8];
+    let count = flatten_lpi_states(&prev_entries, &[0], &[Some(parent)], &mut out, 0);
+    assert_eq!(count, 1);
+    assert_eq!(out[0].unwrap().address, 0x1080);
+    assert_eq!(&out[0].unwrap().desc[..5], b"C1+P1");
+    // Parent index above enable_parent_state: skipped.
+    parent.index = 3;
+    let count = flatten_lpi_states(&prev_entries, &[0], &[Some(parent)], &mut out, 0);
+    assert_eq!(count, 0);
+    // Disabled parent: skipped.
+    parent.index = 1;
+    parent.flags = 0;
+    let count = flatten_lpi_states(&prev_entries, &[0], &[Some(parent)], &mut out, 0);
+    assert_eq!(count, 0);
+}
+
 #[test]
 fn evaluate_lpi_gate() {
     let good = state_pkg(int(0x1), int(10), int(10));

@@ -191,6 +191,93 @@ pub fn extract_lpi_first_level(
     state_count
 }
 
+/// `combine_lpi_states()` (acpi_processor.c:1198-1225):
+/// merge a local (child) state with a parent state.
+/// An integer parent entry adds its address offset
+/// (0 = autopromotable → refuse); otherwise the
+/// parent address wins. Desc becomes `local+parent`.
+pub fn combine_lpi_states(
+    local: &AcpiLpiState,
+    parent: &AcpiLpiState,
+    result: &mut AcpiLpiState,
+) -> bool {
+    if parent.entry_method == ACPI_CSTATE_INTEGER {
+        if parent.address == 0 {
+            return false;
+        }
+        result.address = local.address.wrapping_add(parent.address);
+    } else {
+        result.address = parent.address;
+    }
+    result.min_residency = local.min_residency.max(parent.min_residency);
+    result.wake_latency = local.wake_latency.wrapping_add(parent.wake_latency);
+    result.enable_parent_state = parent.enable_parent_state;
+    result.entry_method = local.entry_method;
+    result.flags = parent.flags;
+    result.arch_flags = parent.arch_flags;
+    result.index = parent.index;
+    // "%s+%s" into the 32-byte desc.
+    let mut out = [0u8; ACPI_CX_DESC_LEN];
+    let mut n = 0usize;
+    for src in [&local.desc[..], b"+" as &[u8], &parent.desc[..]] {
+        for &b in src.iter() {
+            if b == 0 || n >= ACPI_CX_DESC_LEN - 1 {
+                break;
+            }
+            out[n] = b;
+            n += 1;
+        }
+    }
+    result.desc = out;
+    true
+}
+
+/// `flatten_lpi_states()` (acpi_processor.c:1227-1270):
+/// combine each enabled `curr` (parent-level) state
+/// with every `prev` composite state whose
+/// `enable_parent_state >= parent.index`, appending
+/// results to `out` until `ACPI_PROCESSOR_MAX_POWER`.
+/// `prev_composite` indexes `prev_entries`. Returns
+/// the new state count.
+pub fn flatten_lpi_states(
+    prev_entries: &[Option<AcpiLpiState>],
+    prev_composite: &[usize],
+    curr_entries: &[Option<AcpiLpiState>],
+    out: &mut [Option<AcpiLpiState>; 8],
+    state_count: usize,
+) -> usize {
+    let mut state_count = state_count;
+    for parent_opt in curr_entries.iter() {
+        let Some(parent) = parent_opt else {
+            continue;
+        };
+        if parent.flags & ACPI_LPI_STATE_FLAGS_ENABLED == 0 {
+            continue;
+        }
+        if state_count >= 8 {
+            break;
+        }
+        for &local_idx in prev_composite {
+            let Some(local) = prev_entries.get(local_idx).copied().flatten() else {
+                continue;
+            };
+            if parent.index as u32 > local.enable_parent_state {
+                continue;
+            }
+            let mut combined = AcpiLpiState::default();
+            if !combine_lpi_states(&local, parent, &mut combined) {
+                continue;
+            }
+            out[state_count] = Some(combined);
+            state_count += 1;
+            if state_count >= 8 {
+                break;
+            }
+        }
+    }
+    state_count
+}
+
 /// Result of `acpi_processor_evaluate_lpi`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LpiStates {
