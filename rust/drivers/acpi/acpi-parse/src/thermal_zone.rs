@@ -150,6 +150,34 @@ pub fn acpi_thermal_guess_offset(crit_temp: i64) -> i64 {
     }
 }
 
+/// The `thermal_check_count` refcount gate of
+/// `acpi_thermal_check_fn()` (thermal.c:747-770):
+/// `refcount_dec_not_one` bails when the count was 1
+/// (a check is already running); otherwise the zone
+/// is updated and the count is incremented back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThermalCheckCount {
+    pub count: u32,
+}
+
+impl ThermalCheckCount {
+    /// Run one check cycle: returns `true` when the
+    /// update should proceed (count was > 1), `false`
+    /// when the caller must bail out. On proceed, the
+    /// count is decremented then re-incremented around
+    /// the update, so it is unchanged when this returns.
+    pub fn run_check(&mut self, update: impl FnOnce()) -> bool {
+        if self.count <= 1 {
+            // refcount_dec_not_one fails: bail.
+            return false;
+        }
+        self.count -= 1;
+        update();
+        self.count += 1;
+        true
+    }
+}
+
 /// `acpi_thermal_get_trip_points()` (thermal.c:461):
 /// init the passive trip, then actives until the first
 /// failure; the remaining actives are invalidated.

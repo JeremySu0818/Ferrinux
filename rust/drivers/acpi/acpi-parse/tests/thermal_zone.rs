@@ -72,6 +72,20 @@ fn aml_dependency_order() {
 }
 
 #[test]
+fn check_count_gate() {
+    let mut gate = ThermalCheckCount { count: 1 };
+    assert!(!gate.run_check(|| panic!("no update")));
+    gate.count = 2;
+    let mut ran = false;
+    assert!(gate.run_check(|| ran = true));
+    assert!(ran);
+    assert_eq!(gate.count, 2);
+    // Concurrent instance (count 1) bails while one runs.
+    gate.count = 1;
+    assert!(!gate.run_check(|| panic!("no update")));
+}
+
+#[test]
 fn trip_points_loop() {
     let mut tz = AcpiThermal::default();
     let mut calls: Vec<i32> = Vec::new();
