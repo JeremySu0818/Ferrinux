@@ -4,6 +4,10 @@ Scope: `rust/mm/slub` (`slab.rs`, `sheaf.rs`, `free.rs`, `pool.rs`)
 against `mm/slub.c` at the pin. This audit records what the Rust
 model does and does not guarantee; it is not a concurrency claim.
 
+Current follow-up work is tracked in the [register](dependency-tracking.md).
+See the [source audit](../engineering/dependency-audit.md) for later
+caller integration, remaining failure paths and reader limitations.
+
 ## Upstream disciplines traced
 
 | Mechanism | Upstream site | Model today |

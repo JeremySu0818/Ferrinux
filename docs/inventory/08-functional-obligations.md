@@ -1,8 +1,9 @@
 # Functional obligations
 
-Start with [current foundation gaps](foundations.md). For a subsystem locate
-its row below, then compare the cited source and Rust consumers. Add new
-obligations in focused records linked here. Preserve historical records.
+Start with the [dependency register](dependency-tracking.md) and
+[current foundation gaps](foundations.md). For a subsystem locate
+its row below, then compare the cited source and Rust consumers. Register new
+dependencies there and link detailed findings here. Preserve historical records.
 
 ## Earlier audit and outstanding work by subsystem
 

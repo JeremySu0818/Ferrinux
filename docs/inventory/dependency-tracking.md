@@ -1,0 +1,46 @@
+# Dependency closure
+
+This is the authoritative register of known dependency work. It covers
+audited paths, not all of Linux. See [PLAN](../../PLAN.md) for the update
+rule. New findings belong here. Keep long explanations and logs in linked
+records. A row names a consumer and the prerequisites it needs for closure.
+Use `python3 tools/tests/dependencies.py ID` to preview consumers and
+`python3 tools/tests/dependencies.py --reopen ID` to invalidate that set.
+Review IDs against the actual call graph. No file change detector can
+infer every semantic dependency.
+
+`recheck` means changed input or newly available integration to review first.
+`work` has a feasible next operation, even inside a cycle. `wait` requires
+an unresolved ID. `closed` requires all inputs closed and a repository-relative
+evidence file covering integration, configuration and consumer checks.
+Keep closed rows for future invalidation. A dash means no recorded input
+or proof. IDs are stable. Separate prerequisites with spaces.
+
+| ID | State | Needs | Affected path and required check | Proof |
+|---|---|---|---|---|
+| ctor | recheck | backing | alloc_from_new_slab and sheaf refill. Remove 4096-byte scratch limit, verify constructor ordering and failure unwind before committing freelist state. | - |
+| reclaim | recheck | grace discard | RcuQueue, flush_rcu_free and sheaf callbacks. Preserve pending work and ownership on overflow, callback failure and requeue. | - |
+| discard | work | reclaim smp | __slab_free, barn flush and shrink. Retest flagged and plain caches, failed detach, page reuse and counters through actual callers. | - |
+| grace | work | smp | kernel/rcu, SLUB and XArray. Replace injected progress with real quiescence and test a reader spanning enqueue. | - |
+| smp | work | - | SlubState, CPU sheaves, node lists and freelist. Exercise real IRQ exclusion, lock ordering, CPU migration and atomic retries. | - |
+| irq | work | smp reclaim | kfree_nolock and deferred_percpu_work. Connect irq_work delivery, drain object and RCU queues, test requeue and contention. | - |
+| workers | work | smp | kernel/workqueue and delayed_vfree_work. Demonstrate queued per-CPU execution, cancellation and completion before teardown. | - |
+| offline | work | smp | CPUHP_SLUB_DEAD and slub_cpu_dead. Register lifecycle callbacks and exercise __pcs_flush_all_cpu with populated sheaves. | - |
+| flush | wait | workers offline discard irq | pcs_flush_all, kmem_cache_shrink and memory offline. Verify all online CPUs drain before node shrink, and dead CPUs are handled separately. | - |
+| backing | work | - | Buddy and SlabTable. Replace bounded chunk and metadata pools with owned page storage. Verify mapping, fallback and release under pressure. | - |
+| large | work | backing discard | kmalloc_large, kzalloc, kcalloc, krealloc and kfree. Verify zeroing, copy, old allocation on failure and charge reversal across size classes. | - |
+| pool | work | backing ctor discard | BackedObjectPool. Audit direct free_pool release, cache flags, multi-slab growth, exhaustion and reuse. | - |
+| files | work | pool grace | SlabFileTable, FileStore, fd growth, dentry names and final fput. Exercise reference transfer, release and stale handles through VFS. | - |
+| policy | work | files | Cred and LSM callbacks in permission, open and truncate. Integrate real credentials, ACLs, fsnotify and denial cleanup. | - |
+| vmas | work | pool grace | SlabMmStruct and VmaStore. Replace fixed index and scratch arrays with Maple Tree semantics. Verify splits, failure, accounting and TLB effects. | - |
+| dispatch | wait | files policy vmas | Syscall entry, devtmpfs and process address spaces. Exercise the migrated stores from actual userspace and compare pinned outcomes. | - |
+
+## Audit basis
+
+- [Allocation and consumers](foundations.md), [locking](slub-locking-audit.md)
+  and [shrink evidence](../evidence/cache-shrink/README.md). For the
+  `reclaim` / `discard` cycle, sheaf callbacks can bulk-free objects,
+  triggering another deferred slab release. Verify both directions.
+- [Source comparison and remaining limits](../engineering/dependency-audit.md).
+  [Earlier subsystem records](08-functional-obligations.md) remain in scope.
+  Promote actionable dependencies as their callers are traced.

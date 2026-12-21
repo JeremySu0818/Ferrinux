@@ -9,6 +9,8 @@ import re
 import subprocess
 import tomllib
 
+from dependencies import TRACKER, parse
+
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 HISTORY = DOCS / "history/af5a7cc"
@@ -81,7 +83,11 @@ def main():
         if args.write:
             path.write_text(text)
         require(path.read_text() == text, f"Stale {path.name}, regenerate with --write")
-    pages = startup + [ROOT / "README.md", DOCS / "index.md", HISTORY / "index.md",
+    try:
+        dependencies = parse(TRACKER.read_text())
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+    pages = startup + [TRACKER, ROOT / "README.md", DOCS / "index.md", HISTORY / "index.md",
                        DOCS / "evidence/index.md", INVENTORY / "08-functional-obligations.md",
                        INVENTORY / "foundations.md", INVENTORY / "10-integration-classification.md"]
     pages.extend(sorted((DOCS / "engineering").glob("*.md")))
@@ -93,7 +99,7 @@ def main():
         for link in re.findall(r'\]\(([^)]+)\)', page.read_text()):
             if "://" not in link:
                 require((page.parent / link.split("#")[0]).exists(), f"{page}: missing {link}")
-    print(f"PASS: {size} startup bytes, {len(units)} map units, archives, indexes and links")
+    print(f"PASS: {size} startup bytes, {len(units)} map units, {len(dependencies)} dependencies, archives, indexes and links")
 
 
 if __name__ == "__main__":

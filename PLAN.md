@@ -7,7 +7,8 @@
    `git -C ../ferrinux-ref/linux rev-parse HEAD`. Compare with the full pin
    in docs/provenance.md before using the reference. If missing, recover the
    official pinned tree using that record and verify it before proceeding.
-2. Follow the active dependency from PROGRESS. Use [the index](docs/index.md)
+2. Run `python3 tools/tests/dependencies.py` to find actionable work.
+   Check the active ID in PROGRESS and use [the index](docs/index.md)
    to select one obligation, its implementation mapping and nearest evidence.
    Inspect at most three supporting documents per lookup, up to 120 lines each.
    Search larger files by symbol or unit first. Check actual code, tests and
@@ -16,6 +17,29 @@
    only pin, task, invariants, evidence paths, blockers and next action in the
    working summary. These limits govern documentation retrieval, never the
    depth of verification or scope of implementation.
+
+## Dependency closure
+
+Before selecting work and after every prerequisite change, consult the
+[register](docs/inventory/dependency-tracking.md). Record unresolved inputs
+and each affected consumer, including indirect callers and configuration
+variants. Search the pinned and Rust call graphs for missing edges.
+
+For any changed, newly available or corrected input, run
+`python3 tools/tests/dependencies.py ID` for its full impact, even if closed.
+Run `python3 tools/tests/dependencies.py --reopen ID` to mark the input
+and every affected row `recheck`. Previous proof becomes historical. Revisit each
+consumer, integrate the real behavior, retire superseded approximations
+and reverify state, errors, side effects and logs. Prioritize newly feasible
+repairs over unrelated coverage. Keep only the active ID and next action
+in PROGRESS. Record evidence separately.
+
+Dependencies constrain closure, not work order inside a cycle. Implement
+the smallest necessary work on either side, including a downstream caller
+needed to exercise its prerequisite. Keep at least one viable entry active.
+Repeat impact analysis and verification until every edge is resolved.
+Close a cycle together only after testing all directions. A recorded gap,
+partial implementation or milestone never discharges an obligation.
 
 ## Dependency gates
 

@@ -2,10 +2,13 @@
 
 **Incomplete.** Linux v7.3.9 at
 `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5` in ../ferrinux-ref/linux.
-Selected x86-64 QEMU paths run. Other configurations remain unverified.
+The x86-64 payload and host models cover different subsets.
 
-SLUB cache shrink and ordinary discard now route typesafe slabs through
-the callback queue. [Regression evidence](docs/evidence/cache-shrink/README.md)
-covers 1,709 host tests and 20 final boot checks. Reader grace periods, cross-CPU flush
-and error recovery remain open. Next, reconcile allocator, MM and VFS
-consumers with the dependency inventory before adding new APIs.
+**Resume at `reclaim`.** Run `python3 tools/tests/dependencies.py reclaim`.
+Trace callback ownership on queue overflow, drain failure and nested discard.
+Reproduce loss before fixing it. Review `ctor` next. Use the
+[register](docs/inventory/dependency-tracking.md) for the remaining edges.
+
+[SLUB evidence](docs/evidence/cache-shrink/README.md) covers 1,709 host
+tests and 20 final QEMU checks. Deferred discard uses a simulated queue.
+Reader grace periods, SMP and all-CPU flush remain unverified.

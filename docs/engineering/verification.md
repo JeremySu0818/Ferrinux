@@ -48,7 +48,12 @@ bash tools/tests/run_matrix.sh "$label"
    sets and invariants for nondeterminism. Measure timing and resources
    separately. Retain failures and reproducible cases without normalizing
    meaningful differences. Document applicability and every untested target.
-5. Update maps/upstream-map.toml, the relevant inventory and status-map.json,
+5. Apply [dependency closure](../../PLAN.md) before committing. Review
+   the affected ID list against actual callers, including previously closed
+   rows. Each outstanding row needs an actionable check or named blocker.
+   Closure evidence must identify the tested revisions, configuration,
+   consumers, commands, results and remaining uncertainty.
+6. Update maps/upstream-map.toml, the relevant inventory and status-map.json,
    evidence under docs/evidence/ and current state. Run
    `python3 tools/tests/check_docs.py` from the root. Preserve previous records.
 

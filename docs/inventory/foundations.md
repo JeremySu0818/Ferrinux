@@ -24,22 +24,19 @@ page before unaccounting/removing. A consumer test writes, reads,
 frees and recycles through `allocate_slab`/`alloc_from_new_slab`/
 `free_slab` with buddy/vmstat accounting and failure cases
 (`bk1`–`bk4`, evidence `docs/evidence/slub-backing/README.md`).
-sheaf.rs still uses fixed pools. The backing is zero-initialised on
-claim (upstream pages are unspecified); ctor execution over backing
-is still unimplemented.
-
-**Next dependency** — audit shared state, IRQ exclusion and RCU
-before concurrent use; then migrate fixed VFS tables and the VMA
-array onto the backed allocator. Preserve existing oracles in
-tools/oracle/slub-init and tools/oracle/buddy-alloc. Never grow
-caps to claim parity.
+sheaf.rs still uses fixed pools. Backing is zero-initialised on claim.
+Constructor execution uses bounded temporary storage. See the
+[source audit](../engineering/dependency-audit.md) and follow the
+[dependency register](dependency-tracking.md) for current work.
+Preserve the slub-init and buddy-alloc oracles. Never grow caps to claim parity.
 
 ## VFS and MM consumers
 
 - Linux fs/file.c expands descriptor tables. fs/file_table.c, fs/inode.c,
   fs/dcache.c, fs/super.c and fs/namespace.c manage dynamic objects.
-  rust/fs/core still bounds descriptors/files/inodes/dentries/superblocks/
-  mounts at 64/32/64/128/16/16. Dentry names use 256 bytes instead of
+  The inline rust/fs/core tables bound descriptors/files/inodes/dentries/superblocks/
+  mounts at 64/32/64/128/16/16. SlabFileTable adds a backed store with
+  bounded handles. Dentry names use 256 bytes instead of
   d_shortname and reference-counted external storage. Require growth,
   allocation failure, reference transfer, delayed reclamation and stale
   handle tests. FileTable::fput currently drops a slot without full __fput
@@ -49,7 +46,8 @@ caps to claim parity.
   dispatch to the VFS consumer. Verify credential, LSM, ACL and fsnotify
   denial ordering, mount writes, locks, page cache and writeback.
 - Linux include/linux/mm_types.h mm_mt and lib/maple_tree.c own VMA ranges.
-  rust/mm/mmap uses a sorted 64-slot array. Require dynamic allocation,
+  rust/mm/mmap offers inline and backed VmaStore implementations. Both
+  retain fixed limits. Require dynamic allocation,
   iterator stability, merge/split failure semantics, locked accounting,
   page-table and TLB effects under mm locks. [VMA results](../evidence/vma-boundaries/README.md)
   supersede the blanket correctness claim for operations below capacity.
