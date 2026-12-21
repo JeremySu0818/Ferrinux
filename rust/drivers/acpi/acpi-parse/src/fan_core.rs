@@ -157,6 +157,70 @@ pub fn fan_get_state(acpi_state: u8) -> Result<u64, i32> {
     })
 }
 
+/// `acpi_fan_speed_valid` (fan.h:84): a speed below
+/// `U32_MAX` (0xFFFFFFFF signals no reporting).
+pub fn acpi_fan_speed_valid(speed: u64) -> bool {
+    speed < u32::MAX as u64
+}
+
+/// `acpi_fan_dsm_init` granularity leg (fan_core.c:333):
+/// values over `U32_MAX` are `-EOVERFLOW`.
+pub fn acpi_fan_dsm_granularity(value: u64) -> Result<u32, i32> {
+    if value > u32::MAX as u64 {
+        Err(-34) // -EOVERFLOW
+    } else {
+        Ok(value as u32)
+    }
+}
+
+/// `min_trip_distance` (fan_core.c:43).
+pub const MIN_TRIP_DISTANCE: u64 = 100;
+
+/// `roundup_u64` (math64.h:444).
+pub fn roundup_u64(x: u64, y: u32) -> u64 {
+    x.div_ceil(y as u64) * y as u64
+}
+
+/// `rounddown` for u32.
+pub fn rounddown_u32(x: u32, y: u32) -> u32 {
+    x - x % y
+}
+
+/// `acpi_fan_dsm_start` (fan_core.c:402): set the trip
+/// points to `(granularity, 0)` then `(3g, 2g)` to
+/// force a notification. Returns the `(upper, lower)`
+/// pairs in order.
+pub fn acpi_fan_dsm_start(granularity: u32) -> [(u64, u64); 2] {
+    [
+        (granularity as u64, 0),
+        (granularity as u64 * 3, granularity as u64 * 2),
+    ]
+}
+
+/// `acpi_fan_dsm_update_trips_points` (fan_core.c:432):
+/// widen the trip window by `min_trip_distance` around
+/// the current speed, rounded to the granularity.
+/// Returns `Err(-22)` for an invalid speed, `None`
+/// when no granularity is configured.
+pub fn acpi_fan_dsm_update_trips_points(
+    granularity: u32,
+    speed: u64,
+) -> Result<Option<(u64, u64)>, i32> {
+    if granularity == 0 {
+        return Ok(None);
+    }
+    if !acpi_fan_speed_valid(speed) {
+        return Err(-22); // -EINVAL
+    }
+    let upper = roundup_u64(speed + MIN_TRIP_DISTANCE, granularity);
+    let lower = if speed <= MIN_TRIP_DISTANCE {
+        0
+    } else {
+        rounddown_u32((speed - MIN_TRIP_DISTANCE) as u32, granularity) as u64
+    };
+    Ok(Some((upper, lower)))
+}
+
 /// `fan_set_state_acpi4()` (fan_core.c:180): compute
 /// the `_FSL` value — fine-grain states scale by
 /// `step_size` with last-step compensation to 100;

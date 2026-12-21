@@ -105,6 +105,39 @@ fn get_state_d_mapping() {
 }
 
 #[test]
+fn dsm_granularity_and_speed_valid() {
+    assert_eq!(acpi_fan_dsm_granularity(u32::MAX as u64), Ok(u32::MAX));
+    assert_eq!(acpi_fan_dsm_granularity(u32::MAX as u64 + 1), Err(-34));
+    assert!(acpi_fan_speed_valid(u32::MAX as u64 - 1));
+    assert!(!acpi_fan_speed_valid(u32::MAX as u64));
+}
+
+#[test]
+fn dsm_start_sequence() {
+    assert_eq!(acpi_fan_dsm_start(100), [(100, 0), (300, 200)]);
+}
+
+#[test]
+fn dsm_update_trips_points() {
+    // speed 250, g=100: upper roundup(350)=400, lower
+    // rounddown(150)=100.
+    assert_eq!(
+        acpi_fan_dsm_update_trips_points(100, 250),
+        Ok(Some((400, 100)))
+    );
+    // speed <= min_trip_distance: lower 0.
+    assert_eq!(
+        acpi_fan_dsm_update_trips_points(100, 50),
+        Ok(Some((200, 0)))
+    );
+    assert_eq!(
+        acpi_fan_dsm_update_trips_points(100, u32::MAX as u64),
+        Err(-22)
+    );
+    assert_eq!(acpi_fan_dsm_update_trips_points(0, 250), Ok(None));
+}
+
+#[test]
 fn set_state_acpi4() {
     // Fine grain: 9 * 10 = 90.
     assert_eq!(fan_set_state_acpi4(9, &fif(1, 10), &[], 0), Ok(90));

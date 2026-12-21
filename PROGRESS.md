@@ -634,12 +634,17 @@ print at its upstream position).
   image `e994568c…`): `acpi-parse::fan_core` (_FST,
   _FIF step clamp, _FPS sort, ACPI4 state math).
   Host cells 6/6.
+- FAN DSM TRIP POINTS LANDED (matrix fan-dsm
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fan-dsm/`; image `d62254dd…`):
+  DSM granularity/start/update math in
+  `acpi-parse::fan_core`. Host cells 9/9.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  fan DSM trip points).
+  fan hwmon attrs).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
