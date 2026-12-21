@@ -1089,6 +1089,12 @@ print at its upstream position).
   `ef4dd1cc…`): `fs-core::inotify`
   (`do_inotify_init`, `inotify_add_watch`,
   `inotify_rm_watch`). Host cells 3/3.
+- READLINK LANDED (matrix fs-readlink **pass=20
+  fail=0** (of 20); evidence
+  `docs/evidence/fs-readlink/`; image
+  `57188917…`): `fs-core::readlink`
+  (`do_readlinkat`, `vfs_readlink`,
+  `readlink_copy`). Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

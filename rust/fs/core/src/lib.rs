@@ -53,6 +53,7 @@ pub mod path_openat;
 pub mod permission;
 pub mod poll;
 pub mod read_write;
+pub mod readlink;
 pub mod signalfd;
 pub mod readv;
 pub mod rename;
