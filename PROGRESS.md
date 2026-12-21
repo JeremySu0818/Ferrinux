@@ -1211,6 +1211,13 @@ print at its upstream position).
   `285e226b…`): `exit` (init panic/halt) plus
   `getuid`/`getgid`/`getppid`/`gettid`.
   Host cells 6/6.
+- LIB_BITMAP LANDED (matrix lib-bitmap
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/lib-bitmap/`; image
+  `869d52cd…`): `bitmap_and`/`xor`/weight/
+  zero/fill/clear/empty/full, arr32
+  conversions, `bitmap_parselist`. Host cells
+  5/5 (crate 16/16).
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

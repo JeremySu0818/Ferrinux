@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Word-op, arr32, and `bitmap_parselist` cells
+//! (lib/bitmap.c, lib/bitmap-str.c).
+
+use bitmap::*;
+
+#[test]
+fn and_xor_and_weight() {
+    let mut a = [0usize; 2];
+    let mut b = [0usize; 2];
+    bitmap_set(&mut a, 0, 70);
+    bitmap_set(&mut b, 32, 40);
+    let mut dst = [usize::MAX; 2];
+    assert!(bitmap_and(&mut dst, &a, &b, 70));
+    assert_eq!(bitmap_weight(&dst, 70), 38);
+    // Tail bits above nbits are masked in `and`.
+    assert_eq!(dst[1] & !0x3f, 0);
+    let mut x = [0usize; 2];
+    bitmap_xor(&mut x, &a, &b, 70);
+    assert_eq!(bitmap_weight(&x, 70), 70 - 38);
+    // Empty `and` returns false.
+    let mut c = [0usize; 1];
+    assert!(!bitmap_and(&mut c, &a, &b, 32));
+}
+
+#[test]
+fn zero_fill_clear_empty_full() {
+    let mut a = [usize::MAX; 2];
+    bitmap_zero(&mut a, 70);
+    assert_eq!(a, [0, 0]);
+    bitmap_fill(&mut a, 70);
+    assert_eq!(a[0], usize::MAX);
+    assert_eq!(a[1], (1usize << 6) - 1);
+    assert!(bitmap_full(&a, 70));
+    assert!(!bitmap_empty(&a, 70));
+    bitmap_clear(&mut a, 10, 20);
+    assert_eq!(bitmap_weight(&a, 70), 50);
+    assert!(!test_bit(15, &a));
+    assert!(test_bit(30, &a));
+    bitmap_zero(&mut a, 70);
+    assert!(bitmap_empty(&a, 70));
+}
+
+#[test]
+fn arr32_round_trip_and_tail_mask() {
+    let mut a = [0usize; 2];
+    bitmap_set(&mut a, 0, 70);
+    bitmap_set(&mut a, 100, 1); // tail garbage above nbits
+    let mut buf = [0u32; 3];
+    bitmap_to_arr32(&mut buf, &a, 70);
+    assert_eq!(buf, [u32::MAX, u32::MAX, 0x3f]);
+    let mut b = [usize::MAX; 2];
+    bitmap_from_arr32(&mut b, &buf, 70);
+    assert_eq!(b[0], usize::MAX);
+    assert_eq!(b[1], 0x3f);
+}
+
+#[test]
+fn parselist_ranges_and_groups() {
+    let mut a = [usize::MAX; 2];
+    bitmap_parselist(b"0-3,5,7-9", &mut a, 128).unwrap();
+    assert_eq!(bitmap_weight(&a, 128), 8);
+    assert!(test_bit(9, &a));
+    assert!(!test_bit(4, &a));
+    // Group form: 0,1,256,257,... (upstream doc example).
+    let mut b = [0usize; 17];
+    bitmap_parselist(b"0-1023:2/256", &mut b, 1024).unwrap();
+    assert_eq!(bitmap_weight(&b, 1024), 8);
+    assert!(test_bit(257, &b));
+    assert!(!test_bit(2, &b));
+    // `all` and `N`.
+    let mut c = [0usize; 2];
+    bitmap_parselist(b"all", &mut c, 70).unwrap();
+    assert!(bitmap_full(&c, 70));
+    let mut d = [0usize; 2];
+    bitmap_parselist(b"68-N", &mut d, 70).unwrap();
+    assert!(test_bit(68, &d));
+    assert!(test_bit(69, &d));
+    assert!(!test_bit(67, &d));
+}
+
+#[test]
+fn parselist_errors() {
+    let mut a = [0usize; 2];
+    assert_eq!(bitmap_parselist(b"3-2", &mut a, 128), Err(-22));
+    assert_eq!(bitmap_parselist(b"128", &mut a, 128), Err(-34));
+    assert_eq!(bitmap_parselist(b"0-", &mut a, 128), Err(-22));
+    assert_eq!(bitmap_parselist(b"0:3/2", &mut a, 128), Err(-22));
+    assert_eq!(bitmap_parselist(b"x", &mut a, 128), Err(-22));
+    assert_eq!(bitmap_parselist(b"99999999999999999999", &mut a, 128), Err(-75));
+    // Empty input zeroes the bitmap and succeeds.
+    assert!(bitmap_parselist(b"", &mut a, 128).is_ok());
+    assert!(bitmap_empty(&a, 128));
+}
