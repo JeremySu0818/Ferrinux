@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! `pcs_flush_all` / `__pcs_flush_all_cpu` pins
+//! (mm/slub.c:3048, 3075): spare/rcu_free detach under the
+//! sheaf lock, main flush, RCU deferral of `rcu_free`, and
+//! the dead-CPU flush without a lock.
+
+use buddy::{
+    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
+    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+};
+use memblock::RegionList;
+use slub::cache::KmemCache;
+use slub::flush::{__pcs_flush_all_cpu, pcs_flush_all};
+use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
+use slub::gfp;
+use slub::rcu::synchronize_rcu;
+use slub::sheaf::{new_slab, SlubState, SHEAF_NONE};
+use slub::slab::{alloc_from_new_slab, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
+
+type Model = BuddyObjModel<'static>;
+const ZONE_BASE: u64 = 0x3000_0000_0000;
+const PMD_ALIGN: u64 = 2 << 20;
+
+fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
+    let max_pfn = memory
+        .iter()
+        .map(|r| (r.base + r.size) >> 12)
+        .max()
+        .unwrap_or(0);
+    let nsec = max_pfn.div_ceil(PAGES_PER_SECTION).max(1);
+    let need = NR_SECTION_ROOTS * 8
+        + (nsec as usize + 4) * SECTION_MAP_SIZE as usize
+        + (nsec as usize) * 64
+        + 65536;
+    let mut backing = vec![0u64; need.div_ceil(8) + PMD_ALIGN as usize / 8];
+    let raw = backing.as_mut_ptr() as u64;
+    let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
+    std::mem::forget(backing);
+    // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
+    // slice and the bump cursor regions are disjoint; base is
+    // 2 MiB-aligned.
+    let roots = unsafe {
+        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
+    };
+    let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
+    let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
+    let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
+        cursor = (cursor + align - 1) & !(align - 1);
+        let a = cursor;
+        cursor += size;
+        a
+    };
+    let mut table = SectionTable::new(roots, memmaps);
+    table.memblocks_present(memory, &mut alloc).expect("memblocks_present");
+    table.sparse_init(memory, &mut alloc).expect("sparse_init");
+    table
+}
+
+fn seeded_model() -> Model {
+    let mut memory = RegionList::new();
+    memory.add(0, 16 << 20).unwrap();
+    let spans = zone_spans(&memory, 0x1000);
+    let arena = PageArena::new(sparse_backing(&memory));
+    let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
+    m.memmap_init(&memory, 0x1000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000).unwrap();
+    m
+}
+
+fn oo(order: u32, objects: u32) -> KmemCacheOrderObjects {
+    KmemCacheOrderObjects {
+        x: (order << OO_SHIFT) + objects,
+    }
+}
+
+fn test_cache(name: &'static str, capacity: u32) -> KmemCache {
+    let mut c = KmemCache::new_zero();
+    c.name = name;
+    c.object_size = 64;
+    c.size = 64;
+    c.allocflags = gfp::GFP_COMP;
+    c.oo = oo(0, 64);
+    c.min = oo(0, 64);
+    c.sheaf_capacity = capacity;
+    c
+}
+
+/// Cache `a` with a slab at `base_pfn` and `count` objects
+/// taken from it. Returns (cache_id, objects).
+fn setup_slab(state: &mut SlubState, model: &mut Model, base_pfn: u64, count: u32) -> (u32, Vec<u64>) {
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, base_pfn)
+        .unwrap();
+    let zonelist = [ZONE_DMA];
+    let a = state.registry.insert(test_cache("flush-a", 4)).unwrap();
+    state.barns[a as usize].allocated = true;
+    let slab = new_slab(state, model, &zonelist, a, 0, SLAB_ALLOC_DEFAULT, NUMA_NO_NODE)
+        .unwrap()
+        .expect("seeded slab");
+    assert_eq!(slab.base_pfn, base_pfn);
+    let mut out = vec![0u64; count as usize];
+    let s = *state.registry.get(a).unwrap();
+    alloc_from_new_slab(
+        &mut state.table,
+        &mut state.node_lists[a as usize],
+        &s,
+        base_pfn,
+        &mut out,
+        count,
+    )
+    .unwrap();
+    (a, out)
+}
+
+/// Put `objs` into a fresh pool sheaf and return its id.
+fn fill_sheaf(state: &mut SlubState, cache_id: u32, objs: &[u64]) -> u32 {
+    let id = state.sheaf_pool.alloc(cache_id, 4).unwrap();
+    let sheaf = state.sheaf_pool.get_mut(id).unwrap();
+    sheaf.objects[..objs.len()].copy_from_slice(objs);
+    sheaf.size = objs.len() as u32;
+    id
+}
+
+#[test]
+fn pcs_flush_all_detaches_and_flushes() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let (a, objs) = setup_slab(&mut state, &mut model, 950, 4);
+    // main: 2 objects, spare: 1, rcu_free: 1.
+    let main = fill_sheaf(&mut state, a, &objs[..2]);
+    let spare = fill_sheaf(&mut state, a, &objs[2..3]);
+    let rcu_free = fill_sheaf(&mut state, a, &objs[3..4]);
+    state.cache_sheaves[a as usize].percpu[0].main = main;
+    state.cache_sheaves[a as usize].percpu[0].spare = spare;
+    state.cache_sheaves[a as usize].percpu[0].rcu_free = rcu_free;
+
+    pcs_flush_all(&mut state, &mut model, &zonelist, a).unwrap();
+
+    let pcs = &state.cache_sheaves[a as usize].percpu[0];
+    assert_eq!(pcs.spare, SHEAF_NONE);
+    assert_eq!(pcs.rcu_free, SHEAF_NONE);
+    assert_eq!(pcs.main, main, "main id retained");
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0);
+    assert!(state.sheaf_pool.get(spare).is_err(), "spare memory freed");
+    assert_eq!(state.rcu.pending_len(), 1, "rcu_free deferred");
+    // 3 objects back on the slab; the rcu_free object is still
+    // held by the deferred sheaf.
+    let idx = state.table.find_by_pfn(950).unwrap();
+    assert_eq!(state.table.entry(idx).unwrap().inuse, 1);
+
+    // The grace period frees the rcu_free sheaf and its object.
+    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(state.rcu.pending_len(), 0);
+    assert!(state.sheaf_pool.get(rcu_free).is_err());
+    assert!(state.table.find_by_pfn(950).is_err(), "slab discarded empty");
+}
+
+#[test]
+fn pcs_flush_all_capacity_zero_is_noop() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let a = state.registry.insert(test_cache("flush-zero", 0)).unwrap();
+    pcs_flush_all(&mut state, &mut model, &zonelist, a).unwrap();
+    assert_eq!(state.rcu.pending_len(), 0);
+}
+
+#[test]
+fn pcs_flush_all_cpu_dead_flush() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let (a, objs) = setup_slab(&mut state, &mut model, 951, 3);
+    let main = fill_sheaf(&mut state, a, &objs[..1]);
+    let spare = fill_sheaf(&mut state, a, &objs[1..2]);
+    let rcu_free = fill_sheaf(&mut state, a, &objs[2..3]);
+    state.cache_sheaves[a as usize].percpu[1].main = main;
+    state.cache_sheaves[a as usize].percpu[1].spare = spare;
+    state.cache_sheaves[a as usize].percpu[1].rcu_free = rcu_free;
+
+    __pcs_flush_all_cpu(&mut state, &mut model, &zonelist, a, 1).unwrap();
+
+    let pcs = &state.cache_sheaves[a as usize].percpu[1];
+    assert_eq!(pcs.main, main, "main id retained, now empty");
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0);
+    assert_eq!(pcs.spare, SHEAF_NONE);
+    assert_eq!(pcs.rcu_free, SHEAF_NONE);
+    assert!(state.sheaf_pool.get(spare).is_err());
+    assert_eq!(state.rcu.pending_len(), 1);
+    // The BSP percpu state is untouched.
+    assert_eq!(state.cache_sheaves[a as usize].percpu[0].main, SHEAF_NONE);
+
+    assert_eq!(
+        __pcs_flush_all_cpu(&mut state, &mut model, &zonelist, a, 4),
+        Err(SlabError::CpuOutOfRange(4))
+    );
+}

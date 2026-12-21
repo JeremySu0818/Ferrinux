@@ -45,6 +45,7 @@ pub mod boot;
 pub mod cache;
 pub mod create;
 pub mod defer;
+pub mod flush;
 pub mod free;
 pub mod geometry;
 pub mod gfp;

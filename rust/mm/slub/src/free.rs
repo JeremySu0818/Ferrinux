@@ -26,20 +26,15 @@
 //! `objects_by_rcu` / `rcu_sheaves` drains remain out of
 //! slice — RCU sheaves defer through [`crate::rcu`]).
 //!
+//! `pcs_flush_all` / `__pcs_flush_all_cpu` LANDED in
+//! [`crate::flush`] (the spare/rcu_free detach + flush/free
+//! + call_rcu + main flush; the dead-CPU form without the
+//! lock). The `flush_all_cpus_locked` workqueue driver and
+//! the `slub_cpu_dead` cpuhp caller remain out of slice (no
+//! workqueue/sysfs, no cpu hotplug).
+//!
 //! DEFERRED (recorded — the consumer/out-of-slice inventory; the
 //! M-B.13f.4c line-verified reachability — design §3.16):
-//! - `pcs_flush_all` (slub.c:3048-3073 — `sheaf_flush_main`'s caller
-//!   :3072: the spare/rcu_free take + the flush/free + the call_rcu
-//!   and the main flush) ← `slub_flush_work_fn` (:4067-4074 — the work
-//!   callback) ← `flush_all_cpus_locked` (:4077-4105 — the
-//!   queue_work_on/flush_work per online cpu) ← the sysfs/shutdown
-//!   flush path — out of slice (no workqueue/sysfs).
-//! - `__pcs_flush_all_cpu` (slub.c:3075-3093 — the cpu-hotremove
-//!   teardown: `sheaf_flush_unused`(main) + the spare flush/free + the
-//!   rcu_free call_rcu) — called ONLY from `slub_cpu_dead`
-//!   (:4255-4266 — the cpuhp CPUHP_SLUB_DEAD notifier, registered
-//!   :8796-8797); no cpu hotplug in the slice; the sheaf_flush_unused
-//!   mechanism landed (c.2), the hotremove caller out of slice.
 //! - the rcu sheaf batching (`rcu_free_sheaf` slub.c:6121-6176 /
 //!   `rcu_free_sheaf_nobarn` :3024-3037 / `rcu_free_slab` :3548-3553 /
 //!   `__rcu_free_sheaf_prepare` :2996 — the call_rcu callbacks; the
