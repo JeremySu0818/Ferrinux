@@ -41,6 +41,13 @@ New pins (`rust/mm/slub/tests/slab_tests.rs`):
 - `bk4_backing_pool_exhaustion_and_release` — 16 order-3 slabs
   exhaust the pool; release frees chunks for the next insert.
 
+A further consumer test, `sf10_backing_through_sheaf_free`
+(`rust/mm/slub/tests/free_tests.rs`), writes an object allocated
+through the sheaf path, frees it via `kmem_cache_free`/`__slab_free`
+(pfmemalloc slow path), decodes the merged freepointer from raw
+backing, re-takes the same object and rewrites it.
+`cargo test --locked --workspace` (rust/): 1645 passed, 0 failed.
+
 `cargo clippy --locked -p slub --all-targets` is clean for `slub`
 (remaining warnings are pre-existing in dependency `e820`).
 `cargo fmt --check -p slub` drift is pre-existing across the crate;
