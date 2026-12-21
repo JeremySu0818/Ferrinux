@@ -1,0 +1,11 @@
+[package]
+name = "arch-x86-mm"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux x86 memory-management subset (counterpart of arch/x86/mm/init.c + init_64.c mark_rodata_ro / free_init_pages + dump_pagetables W+X scan, pinned v7.3.9; initmem unit)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

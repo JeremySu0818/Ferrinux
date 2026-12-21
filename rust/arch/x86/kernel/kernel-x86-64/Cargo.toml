@@ -119,6 +119,9 @@ sound-core = { path = "../../../../sound/core" }
 kernel-exit = { path = "../../../../kernel/exit" }
 fs-binfmt-elf = { path = "../../../../fs/binfmt-elf" }
 kernel-syscall = { path = "../../../../kernel/syscall" }
+# Initmem unit: arch/x86/mm subset (free_init_pages /
+# mark_rodata_ro / W+X scan; rust/arch/x86/mm).
+arch-x86-mm = { path = "../../mm" }
 # F.10b: the input core + the ACPI button driver (rust/drivers/input,
 # rust/drivers/acpi/button) — the fixed power/sleep button probe chain.
 input = { path = "../../../../drivers/input" }

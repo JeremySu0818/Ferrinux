@@ -218,6 +218,30 @@ print at its upstream position).
   functional registries; remaining scope is the
   general mission (full subsystem coverage), not this
   queue.
+- INITMEM LANDED (matrix initmem **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/initmem/`):
+  new `arch/x86/mm` crate (free_init_pages geometry,
+  split_pd_entry, mark_rodata_ro, check_w_x) wired
+  between F.27b and run_init — real 4 KiB page
+  surgery on the live identity map (RO text/rodata,
+  own-ELF 1092k), fresh PML4/PDPT rebuild (stub
+  bit-12 flags fault RSVD on 4 KiB walks), and a
+  real W+X scan that honestly reports **FAILED,
+  1238 W+X pages** (NX on live 4 KiB leaves faults
+  RSVD in this QEMU model — measured via gdb; no
+  NX set, no fake pass). Gap frees genuinely empty
+  (contiguous sections) and silent. Also fixed
+  run_init's hardcoded PD base (was editing the
+  PDPT; user splits now take effect). Verification:
+  fmt clean, arch-x86-mm clippy clean, workspace
+  1132/0, image a15f1560…. Next: continue the
+  functional track from
+  `docs/inventory/08-functional-obligations.md`
+  (open follow-ons include the F.VT vt runtime
+  layer, the F.17 flag-gated follow-on, and the
+  F.16d-2 hv_bit fidelity correction — derive the
+  next dependency-ready item from the pinned call
+  graph).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

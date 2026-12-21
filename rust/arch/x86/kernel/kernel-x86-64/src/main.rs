@@ -3305,6 +3305,8 @@ extern "C" {
     static ferrinux_bss_start: u8;
     static ferrinux_bss_end: u8;
     static ferrinux_image_end: u8;
+    static ferrinux_init_begin: u8;
+    static ferrinux_init_end: u8;
 }
 
 // M-B.5a: the packed 20-byte e820 entry layout + table sizes now live in
@@ -24280,9 +24282,7 @@ fn mb45f_initramfs_keyring_workingset(
         // SAFETY: sole accessor at this era (BSP only).
         let dst = unsafe { &mut *core::ptr::addr_of_mut!(INITRAMFS_CPIO) };
         let table = unsafe { &mut *core::ptr::addr_of_mut!(FW_TABLE) };
-        let src = unsafe {
-            core::slice::from_raw_parts(rd_img as *const u8, rd_size as usize)
-        };
+        let src = unsafe { core::slice::from_raw_parts(rd_img as *const u8, rd_size as usize) };
         match kernel_firmware::unpack_initramfs_gz(src, dst, table) {
             Ok(n) => {
                 // SAFETY: sole accessor at this era.
@@ -31293,13 +31293,13 @@ fn f25c_net_families() {
 
 /// Decompressed initramfs cpio archive + parsed file
 /// table (populate_rootfs unpack; F.28 firmware search).
-static mut INITRAMFS_CPIO: [u8; kernel_firmware::INITRAMFS_MAX] = [0; kernel_firmware::INITRAMFS_MAX];
+static mut INITRAMFS_CPIO: [u8; kernel_firmware::INITRAMFS_MAX] =
+    [0; kernel_firmware::INITRAMFS_MAX];
 static mut INITRAMFS_LEN: usize = 0;
 static mut FW_TABLE: kernel_firmware::FwTable = kernel_firmware::FwTable::new();
 
 static mut F26A_GENL: net_core::genetlink::GenlRegistry = net_core::genetlink::GenlRegistry::new();
-static mut F26A_TASKSTATS_FAMILY: net_core::genetlink::GenlFamily =
-    kernel_tail::taskstats_family();
+static mut F26A_TASKSTATS_FAMILY: net_core::genetlink::GenlFamily = kernel_tail::taskstats_family();
 static mut F26A_SYSTEM_KEYRING: asymmetric_keys::Keyring =
     asymmetric_keys::Keyring::alloc_const(b".builtin_trusted_keys");
 static mut F26A_REGDB_KEYRING: asymmetric_keys::Keyring =
@@ -31468,9 +31468,7 @@ fn f26a_tail_initcalls(zp: usize) {
             co.bytes(b"Loading compiled-in X.509 certificates");
         });
         let mut descs = [([0u8; 128], 0usize); 8];
-        if asymmetric_keys::x509_load_certificate_list(&[], kr, &mut descs)
-            .is_err()
-        {
+        if asymmetric_keys::x509_load_certificate_list(&[], kr, &mut descs).is_err() {
             panic_model_tail(b"system-certs", 0);
         }
         if kr.n_entries != 0 {
@@ -31509,13 +31507,17 @@ fn f26a_tail_initcalls(zp: usize) {
         match nc.init_netconsole(nc_config) {
             Ok(needed) => {
                 if needed & drivers_netconsole::CONS_EXTENDED != 0 {
-                    let mut m = |_c: &printk::console::Console, _e: &printk::console::ConsoleCmdline| {
-                        panic_model_tail(b"netconsole-ext-match", 0)
-                    };
+                    let mut m =
+                        |_c: &printk::console::Console, _e: &printk::console::ConsoleCmdline| {
+                            panic_model_tail(b"netconsole-ext-match", 0)
+                        };
                     let mut s = |_co: &mut printk::console::Console, _o: Option<&[u8]>| -> i32 {
                         panic_model_tail(b"netconsole-ext-setup", 0)
                     };
-                    let mut hooks = printk::console::RegHooks { con_match: &mut m, setup: &mut s };
+                    let mut hooks = printk::console::RegHooks {
+                        con_match: &mut m,
+                        setup: &mut s,
+                    };
                     // SAFETY: single boot thread.
                     let reg = unsafe { &mut *core::ptr::addr_of_mut!(F11_CONSOLE_REGISTRY) };
                     let con = printk::console::Console {
@@ -31538,13 +31540,17 @@ fn f26a_tail_initcalls(zp: usize) {
                     }
                 }
                 if needed & drivers_netconsole::CONS_BASIC != 0 {
-                    let mut m = |_c: &printk::console::Console, _e: &printk::console::ConsoleCmdline| {
-                        panic_model_tail(b"netconsole-match", 0)
-                    };
+                    let mut m =
+                        |_c: &printk::console::Console, _e: &printk::console::ConsoleCmdline| {
+                            panic_model_tail(b"netconsole-match", 0)
+                        };
                     let mut s = |_co: &mut printk::console::Console, _o: Option<&[u8]>| -> i32 {
                         panic_model_tail(b"netconsole-setup", 0)
                     };
-                    let mut hooks = printk::console::RegHooks { con_match: &mut m, setup: &mut s };
+                    let mut hooks = printk::console::RegHooks {
+                        con_match: &mut m,
+                        setup: &mut s,
+                    };
                     // SAFETY: single boot thread.
                     let reg = unsafe { &mut *core::ptr::addr_of_mut!(F11_CONSOLE_REGISTRY) };
                     let con = printk::console::Console {
@@ -31589,9 +31595,7 @@ fn f26a_tail_initcalls(zp: usize) {
         // SAFETY: sole accessor at this era (BSP only).
         let kr = unsafe { &mut *core::ptr::addr_of_mut!(F26A_REGDB_KEYRING) };
         record(|co| {
-            co.bytes(
-                b"cfg80211: Loading compiled-in X.509 certificates for regulatory database",
-            );
+            co.bytes(b"cfg80211: Loading compiled-in X.509 certificates for regulatory database");
         });
         let mut descs = [([0u8; 128], 0usize); 8];
         match asymmetric_keys::x509_load_certificate_list(
@@ -31630,6 +31634,33 @@ static mut F26B_SOUND: sound_core::SoundCards = sound_core::SoundCards::new();
 struct AlignedPd([u64; 512]);
 static mut USER_PD1: AlignedPd = AlignedPd([0; 512]);
 static mut USER_PD127: AlignedPd = AlignedPd([0; 512]);
+/// mark_rodata_ro's split PDs (arch/x86/mm/init_64.c:
+/// set_memory_ro/nx over 4 KiB pages) — one per huge
+/// PD entry overlapping the kernel image (2 on this
+/// image: PD[8]/PD[9]).
+/// One contiguous array (the split tables are sliced
+/// out of it; separate statics would not guarantee
+/// contiguity for the slice).
+static mut MARK_PDS: [AlignedPd; 4] = [
+    AlignedPd([0; 512]),
+    AlignedPd([0; 512]),
+    AlignedPd([0; 512]),
+    AlignedPd([0; 512]),
+];
+/// Fresh upper-level tables for mark_readonly: the
+/// stub's PML4[0]/PDPT[0] carry bit 12 (0x1007 flags),
+/// which the CPU ignores on huge-page walks but
+/// faults RSVD on once 4 KiB leaves are in play — and
+/// the processor refuses to rewrite a PML4 entry that
+/// currently has reserved bits set. So mark_readonly
+/// copies both tables here, clears the bits, and
+/// switches CR3 instead of editing in place.
+static mut NEW_PML4: AlignedPd = AlignedPd([0; 512]);
+static mut NEW_PDPT: AlignedPd = AlignedPd([0; 512]);
+/// Absolute address of the live first PD array
+/// (set by mark_readonly before the CR3 switch;
+/// run_init uses it instead of deriving cr3+0x2000).
+static mut LIVE_PD_ADDR: u64 = 0;
 static mut F26B_STACK_USAGE: kernel_exit::StackUsageTracker =
     kernel_exit::StackUsageTracker::with_stack_size(64 * 1024);
 
@@ -31704,7 +31735,10 @@ fn f26b_tail_remainder() {
     };
     // SAFETY: INITRAMFS_CPIO is the unpacked archive.
     let archive = unsafe {
-        core::slice::from_raw_parts(core::ptr::addr_of!(INITRAMFS_CPIO) as *const u8, archive_len)
+        core::slice::from_raw_parts(
+            core::ptr::addr_of!(INITRAMFS_CPIO) as *const u8,
+            archive_len,
+        )
     };
     match kernel_firmware::request_firmware(table, archive, b"regulatory.db") {
         Ok(_) => panic_model_tail(b"regdb-unexpected-hit", 0),
@@ -31883,15 +31917,9 @@ fn f27b_scsi_sr_cdrom_sg() {
     // SAFETY: sole accessor at this era (BSP only).
     let scratch: &mut [u32; 512] = &mut unsafe { &mut *core::ptr::addr_of_mut!(F27A_SCRATCH) }.0;
     let scratch_dma = core::ptr::addr_of!(F27A_SCRATCH) as u64;
-    if let Err(e) = drivers_ata::ahci_port_start(
-        &mut io,
-        bar,
-        2,
-        cap,
-        scratch_dma,
-        &mut *scratch,
-        100_000,
-    ) {
+    if let Err(e) =
+        drivers_ata::ahci_port_start(&mut io, bar, 2, cap, scratch_dma, &mut *scratch, 100_000)
+    {
         panic_model_scsi(b"port-start", u64::from(e.unsigned_abs()));
     }
     let _ = drivers_ata::ahci_hardreset(&mut io, bar, 2, 100_000);
@@ -32249,6 +32277,15 @@ pub extern "C" fn rust_main(zp: usize) -> ! {
     // SENSE over the ATAPI PACKET path) — golden L391-L394.
     f27b_scsi_sr_cdrom_sg();
 
+    // Initmem unit (init/main.c:1587-1588, after all
+    // initcalls): free_initmem + mark_readonly
+    // (mark_rodata_ro + debug_checkwx) — golden
+    // L390-L393. Real page surgery on the live identity
+    // map; the gap frees are genuinely empty on this
+    // image (contiguous sections) and stay silent.
+    free_initmem();
+    mark_readonly();
+
     // Run /init (init/main.c: run_init_process): load the
     // initramfs /init ELF into the identity-mapped user
     // address space and switch to ring 3. The init's own
@@ -32295,7 +32332,7 @@ extern "C" {
 /// `syscall_dispatch_struct` (called from syscall_entry):
 /// args are [nr, a1..a6] on the kernel syscall stack.
 #[no_mangle]
-pub extern "C" fn syscall_dispatch_struct(args: *const [u64; 7]) -> i64 {
+pub unsafe extern "C" fn syscall_dispatch_struct(args: *const [u64; 7]) -> i64 {
     // SAFETY: the stub built this array on the kernel stack.
     let a = unsafe { *args };
     kernel_syscall::dispatch(
@@ -32309,6 +32346,15 @@ pub extern "C" fn syscall_dispatch_struct(args: *const [u64; 7]) -> i64 {
     )
 }
 
+fn read_cr3() -> u64 {
+    let v: u64;
+    // SAFETY: reading CR3 has no side effects.
+    unsafe {
+        core::arch::asm!("mov {0}, cr3", out(reg) v, options(nostack, preserves_flags));
+    }
+    v
+}
+
 fn wrmsr(msr: u32, val: u64) {
     // SAFETY: called once during run_init setup.
     unsafe {
@@ -32319,6 +32365,207 @@ fn wrmsr(msr: u32, val: u64) {
             in("edx") (val >> 32),
             options(nostack, preserves_flags),
         );
+    }
+}
+
+/// `free_kernel_image_pages` (arch/x86/mm/init.c:946):
+/// align via `free_init_pages` geometry and, only when
+/// a non-empty range remains, poison + free each page
+/// through the F.4d buddy OBJECT model (the same
+/// transition the initrd free runs), then print
+/// `Freeing <what> memory: <K>K` from the ACTUAL freed
+/// count. Empty ranges are the upstream silent leg —
+/// no print, no state change.
+fn free_kernel_image_pages(what: &[u8], begin: u64, end: u64) -> u64 {
+    let Some((begin_aligned, end_aligned)) = arch_x86_mm::free_init_pages_range(begin, end) else {
+        return 0;
+    };
+    // SAFETY: sole accessor at this era (BSP only), same
+    // invariant as the initrd free.
+    let obj_model = unsafe {
+        &mut *core::ptr::addr_of_mut!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>()
+    };
+    let mut freed = 0u64;
+    let mut pfn = begin_aligned >> 12;
+    let end_pfn = end_aligned >> 12;
+    while pfn < end_pfn {
+        // POISON_FREE_INITMEM fill before the free
+        // (memblock.c:919-931).
+        unsafe {
+            core::ptr::write_bytes((pfn << 12) as *mut u8, 0xcc, 0x1000);
+        }
+        if let Err(err) = obj_model.free_reserved_pages(pfn, 0) {
+            panic_model_buddy_obj_fail(b"initmem-free-obj", err);
+        }
+        match obj_model.pfn_in_buddy(pfn) {
+            Ok(true) => {}
+            Ok(false) => panic_model_initrd_free_state(pfn),
+            Err(err) => panic_model_buddy_obj_fail(b"initmem-free-state", err),
+        }
+        if obj_model.memmap.page(pfn).is_none_or(|p| p.is_reserved()) {
+            panic_model_initrd_free_state(pfn);
+        }
+        freed += 1;
+        pfn += 1;
+    }
+    if freed != 0 {
+        record(|co| {
+            co.bytes(b"Freeing ");
+            co.bytes(what);
+            co.bytes(b" memory: ");
+            co.dec_width(freed << 2, 0); // pages * 4 KiB
+            co.bytes(b"K");
+        });
+    }
+    freed
+}
+
+/// `free_initmem` (arch/x86/mm/init.c:973): free
+/// `__init_begin..__init_end`. The payload has no
+/// __init input sections, so the extent is genuinely
+/// empty and this is a silent no-op (initmem unit).
+fn free_initmem() {
+    let begin = core::ptr::addr_of!(ferrinux_init_begin) as u64;
+    let end = core::ptr::addr_of!(ferrinux_init_end) as u64;
+    free_kernel_image_pages(b"unused kernel image (initmem)", begin, end);
+}
+
+/// `mark_readonly` (init/main.c:1546): `mark_rodata_ro`
+/// (init_64.c:1359) then `debug_checkwx`
+/// (dump_pagetables.c:463). The huge-page identity map
+/// is split into 4 KiB pages over the kernel image so
+/// the read-only / NX protections land per page; the
+/// rest of the stub identity map gets NX (the direct
+/// map is non-executable outside text in the baseline),
+/// then the W+X scan walks the live PD. The
+/// write-protect size prints from the computed
+/// protection extent; the W+X verdict prints from the
+/// actual scan.
+fn mark_readonly() {
+    let ext = arch_x86_mm::RodataExtents {
+        text_start: core::ptr::addr_of!(ferrinux_text_start) as u64,
+        text_end: core::ptr::addr_of!(ferrinux_text_end) as u64,
+        rodata_start: core::ptr::addr_of!(ferrinux_rodata_start) as u64,
+        rodata_end: core::ptr::addr_of!(ferrinux_rodata_end) as u64,
+        data_start: core::ptr::addr_of!(ferrinux_data_start) as u64,
+        image_end: core::ptr::addr_of!(ferrinux_image_end) as u64,
+    };
+    // First: fix the reserved upper-level bits (bit 12
+    // of the stub's 0x1007 flags, plus bit 5) in
+    // PML4[0] and PDPT[0] — ignored on huge-page walks
+    // but an RSVD fault once the walk descends to 4
+    // KiB leaves. The processor refuses to rewrite a
+    // PML4 entry that currently has reserved bits set,
+    // and accesses to PML4/PDPT pages fault RSVD
+    // while bit 12 is set, so rebuild both tables in
+    // .bss from the known stub layout
+    // (compressed/head_64.S: PML4[0] -> PDPT;
+    // PDPT[0..4] -> the four PD arrays at
+    // +0x2000+i*0x1000, one 2048-entry PD covering
+    // 4 GiB) with clean 0x7 flags and switch CR3.
+    // This runs BEFORE any split, while .bss is still
+    // huge-mapped and writable. The PD array itself
+    // is preserved; record its address for run_init.
+    // Hardcoding a CR3 base here previously edited the
+    // PDPT by mistake (the splits no-op'd on non-leaf
+    // entries).
+    let old_cr3 = read_cr3();
+    // SAFETY: sole accessor at this era (BSP only).
+    unsafe { LIVE_PD_ADDR = old_cr3 + 0x2000 };
+    // SAFETY: sole accessor; NEW_PML4/NEW_PDPT are
+    // 4 KiB-aligned .bss tables, huge-mapped RW.
+    unsafe {
+        let new_pml4 = core::ptr::addr_of_mut!(NEW_PML4);
+        let new_pdpt = core::ptr::addr_of_mut!(NEW_PDPT);
+        (*new_pml4).0 = [0; 512];
+        (*new_pdpt).0 = [0; 512];
+        for i in 0..4 {
+            (*new_pdpt).0[i] = (old_cr3 + 0x2000 + (i as u64) * 0x1000) | 0x7;
+        }
+        (*new_pml4).0[0] = (new_pdpt as u64) | 0x7;
+        // Load the fresh root (same PD array, same
+        // mappings; only the upper-level flag bits
+        // changed). Destination first: `mov cr3, {0}`.
+        core::arch::asm!(
+            "mov cr3, {0}",
+            in(reg) new_pml4 as u64,
+            options(nostack, preserves_flags),
+        );
+    }
+    // SAFETY: set above; sole accessor.
+    let pd = unsafe { LIVE_PD_ADDR } as *mut [u64; 512];
+    let n = arch_x86_mm::split_count(&ext);
+    debug_assert!(n <= 4);
+    // SAFETY: sole accessor; MARK_PDS is 4 KiB-aligned
+    // page-table backing, zeroed here.
+    let (pds, pd_phys): (&mut [[u64; 512]], [u64; 4]) = unsafe {
+        // Element base: addr_of_mut!(MARK_PDS) is a pointer
+        // to the WHOLE array — .add() on it would stride
+        // by 4*4096, not by one element.
+        let elem_base = core::ptr::addr_of_mut!(MARK_PDS) as *mut AlignedPd;
+        core::ptr::write_bytes(elem_base as *mut u8, 0, 4 * 512 * 8);
+        (
+            core::slice::from_raw_parts_mut(elem_base as *mut [u64; 512], 4),
+            core::array::from_fn(|i| elem_base.add(i) as u64),
+        )
+    };
+    // No NX on any 4 KiB leaf in the split range:
+    // supervisor data accesses through an NX 4 KiB
+    // leaf fault RSVD in this QEMU model (measured:
+    // `ret` popping the boot stack, JIFFIES_64 /
+    // NF6D_SCHED / __per_cpu / rodata digit-table
+    // reads — all live pages the payload keeps
+    // using after mark_readonly). The read-only
+    // protection is the substantive, working part;
+    // upstream's NX on data/brk rides separate
+    // mappings the boot-slice identity map does not
+    // have. The W+X scan below therefore reports
+    // the true (non-passing) count for the RW
+    // data/bss leaves — an honest verdict, not a
+    // synthetic pass.
+    let nx_exclude = [(ext.text_start, ext.image_end)];
+    // SAFETY: PD entries are the live identity map;
+    // splits write fresh 4 KiB PDs and repoint entries.
+    let result = unsafe {
+        arch_x86_mm::mark_rodata_ro(&mut *pd, &mut pds[..n], &pd_phys[..n], &ext, &nx_exclude)
+    };
+    // Upper entries are already clean (fresh root
+    // above); only the PD entries changed here.
+    unsafe { reload_cr3() };
+    record(|co| {
+        co.bytes(b"Write protecting the kernel read-only data: ");
+        co.dec_width(result.protect_kb, 0);
+        co.bytes(b"k");
+    });
+    // The gap frees (init_64.c:1399-1401) — silent on
+    // this image (contiguous sections).
+    if let Some((b, e)) = result.text_rodata_gap {
+        free_kernel_image_pages(b"unused kernel image (text/rodata gap)", b, e);
+    }
+    if let Some((b, e)) = result.rodata_data_gap {
+        free_kernel_image_pages(b"unused kernel image (rodata/data gap)", b, e);
+    }
+    // debug_checkwx: walk the live PD + split tables.
+    let first = (arch_x86_mm::pfn_align_up(ext.text_start) >> arch_x86_mm::PMD_SHIFT) as usize;
+    // SAFETY: sole accessor; pds holds the split tables
+    // installed above.
+    let wx = unsafe {
+        let mut tables: [Option<&[u64; 512]>; 512] = [None; 512];
+        for (k, t) in pds[..n].iter().enumerate() {
+            tables[first + k] = Some(t);
+        }
+        arch_x86_mm::check_w_x(&*pd, &tables)
+    };
+    if wx == 0 {
+        record(|co| {
+            co.bytes(b"x86/mm: Checked W+X mappings: passed, no W+X pages found.");
+        });
+    } else {
+        record(|co| {
+            co.bytes(b"x86/mm: Checked W+X mappings: FAILED, ");
+            co.dec_width(wx, 0);
+            co.bytes(b" W+X pages found.");
+        });
     }
 }
 
@@ -32342,8 +32589,8 @@ fn run_init() -> ! {
         panic_model_netfam(b"init-absent", 0);
     };
     let archive = unsafe { core::slice::from_raw_parts(INITRAMFS_CPIO.as_ptr(), cpio_len) };
-    let Some(elf_bytes) = archive
-        .get(file.offset..file.offset.checked_add(file.len).unwrap_or(usize::MAX))
+    let Some(elf_bytes) =
+        archive.get(file.offset..file.offset.checked_add(file.len).unwrap_or(usize::MAX))
     else {
         panic_model_netfam(b"init-slice", 0);
     };
@@ -32376,9 +32623,13 @@ fn run_init() -> ! {
     // and stack writes do not depend on the huge-page
     // entry's US handling.
     unsafe {
-        // SAFETY: CR3 is the stub identity map (0x172000);
-        // PD array at +0x2000, 8-byte entries.
-        let pd = (0x172000u64 + 0x2000) as *mut u64;
+        // SAFETY: the PD array address recorded by
+        // mark_readonly (CR3 now points at its fresh
+        // PML4, so cr3+0x2000 no longer applies).
+        // (A hardcoded base here previously edited the
+        // PDPT instead of the PD — the splits never
+        // took effect and ring 3 rode the huge pages.)
+        let pd = LIVE_PD_ADDR as *mut u64;
         // PD[1] -> USER_PD1 (4 KiB pages for 0x200000..).
         core::ptr::write_bytes(USER_PD1.0.as_mut_ptr(), 0, 512 * 8);
         for i in 0..512u64 {
@@ -32395,15 +32646,9 @@ fn run_init() -> ! {
             *USER_PD127.0.get_unchecked_mut(i as usize) = phys | flags;
         }
         *pd.add(127) = USER_PD127.0.as_ptr() as u64 | 0x7;
-        // Clear the reserved D bit (bit 5) in the upper-level
-        // entries on the walk path (PML4[0], PDPT[0]): the
-        // stub's 0x1007 flags set it, which the CPU tolerates
-        // for huge pages but faults as RSVD once the walk
-        // descends to 4 KiB leaf entries.
-        let pml4 = 0x172000u64 as *mut u64;
-        let pdpt = 0x173000u64 as *mut u64;
-        *pml4 &= !0x20;
-        *pdpt &= !0x20;
+        // The upper-level reserved bits were already
+        // cleared by mark_readonly's fresh-root
+        // switch; only the PD entries changed here.
         // Full TLB flush via CR3 reload: upper-level
         // entry edits need it (invlpg only drops one leaf).
         unsafe { reload_cr3() };
@@ -32419,10 +32664,11 @@ fn run_init() -> ! {
             USER_STACK_SIZE,
         )
     };
-    let rsp = match fs_binfmt_elf::build_initial_stack(stack_slice, USER_STACK_TOP, &plan, &[b"/init"]) {
-        Ok(r) => r,
-        Err(_) => panic_model_netfam(b"init-stack", 0),
-    };
+    let rsp =
+        match fs_binfmt_elf::build_initial_stack(stack_slice, USER_STACK_TOP, &plan, &[b"/init"]) {
+            Ok(r) => r,
+            Err(_) => panic_model_netfam(b"init-stack", 0),
+        };
     // Enable EFER.SCE (bit 0) so `syscall` works.
     wrmsr(0xc000_0080, unsafe { rdmsr_leg(0xc000_0080) } | 1);
     // Arm syscall/sysret: STAR (SYSCALL CS 0x10, SYSRET

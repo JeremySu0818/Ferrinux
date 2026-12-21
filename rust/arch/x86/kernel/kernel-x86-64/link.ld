@@ -130,6 +130,15 @@ SECTIONS
 		. = ALIGN(16);
 	}
 
+	/* No __init input sections exist in the payload yet
+	 * (the initcall table lives in .initcall, kept);
+	 * the initmem extent is therefore genuinely empty
+	 * and free_initmem is a silent no-op on this image.
+	 * Defining the pair at the same `.` changes no
+	 * layout. */
+	ferrinux_init_begin = .;
+	ferrinux_init_end = .;
+
 	ferrinux_rodata_start = .;
 	.rodata : {
 		*(.rodata .rodata.*)

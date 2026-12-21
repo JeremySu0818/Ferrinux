@@ -55,6 +55,7 @@
 [workspace]
 members = [
     "arch/x86/kernel/kernel-x86-64",
+    "arch/x86/mm",
     "arch/x86/kernel/e820",
     "arch/x86/kernel/bootparam",
     "arch/x86/kernel/tsc",
