@@ -154,6 +154,81 @@ impl MmStruct {
     }
 }
 
+/// The VMA-store surface the `do_mmap` family operates on.
+/// `MmStruct` keeps records in an inline array; `SlabMmStruct`
+/// keeps them in SLUB backing behind a handle -> address map.
+/// `find_vma` returns a `VmArea` by value so backing stores (which
+/// cannot lend a reference into backing) implement it directly.
+pub trait VmaStore {
+    fn map_count(&self) -> usize;
+    fn task_size(&self) -> u64;
+    fn mmap_base(&self) -> u64;
+    fn add_locked_vm(&mut self, delta: i64);
+    fn find_vma(&self, addr: u64) -> Option<VmArea>;
+    fn find_vma_intersection(&self, start: u64, end: u64) -> Option<usize>;
+    fn for_each_vma(&self, f: &mut dyn FnMut(&VmArea));
+    /// Insert with the `vma_merge` prev/next merge legs
+    /// (`insert_region`); callers reject overlaps first.
+    fn insert_region(
+        &mut self,
+        start: u64,
+        end: u64,
+        flags: u64,
+        pgoff: u64,
+        file: usize,
+    ) -> Result<u64, i32>;
+    /// Rebuild the store from a dense, sorted VMA list.
+    fn replace_all(&mut self, vmas: &[VmArea]) -> Result<(), i32>;
+}
+
+impl VmaStore for MmStruct {
+    fn map_count(&self) -> usize {
+        self.map_count
+    }
+    fn task_size(&self) -> u64 {
+        self.task_size
+    }
+    fn mmap_base(&self) -> u64 {
+        self.mmap_base
+    }
+    fn add_locked_vm(&mut self, delta: i64) {
+        if delta >= 0 {
+            self.locked_vm = self.locked_vm.saturating_add(delta as u64);
+        } else {
+            self.locked_vm = self.locked_vm.saturating_sub((-delta) as u64);
+        }
+    }
+    fn find_vma(&self, addr: u64) -> Option<VmArea> {
+        self.find_vma(addr).copied()
+    }
+    fn find_vma_intersection(&self, start: u64, end: u64) -> Option<usize> {
+        MmStruct::find_vma_intersection(self, start, end)
+    }
+    fn for_each_vma(&self, f: &mut dyn FnMut(&VmArea)) {
+        for v in self.vmas.iter().flatten() {
+            f(v);
+        }
+    }
+    fn insert_region(
+        &mut self,
+        start: u64,
+        end: u64,
+        flags: u64,
+        pgoff: u64,
+        file: usize,
+    ) -> Result<u64, i32> {
+        insert_region(self, start, end, flags, pgoff, file)
+    }
+    fn replace_all(&mut self, vmas: &[VmArea]) -> Result<(), i32> {
+        if vmas.len() > MAX_VMAS {
+            return Err(-12);
+        }
+        self.vmas = core::array::from_fn(|i| vmas.get(i).copied());
+        self.map_count = vmas.len();
+        Ok(())
+    }
+}
+
 /// `get_unmapped_area()` first-fit (mm/mmap.c):
 /// from `mmap_base` upward, return the first
 /// page-aligned gap of at least `len`. The
@@ -162,29 +237,29 @@ impl MmStruct {
 /// `VM_UNMAPPED_AREA_TOPDOWN`): the highest
 /// page-aligned gap of at least `len` below
 /// `mmap_base`, returned top-aligned.
-fn get_unmapped_area_topdown(mm: &MmStruct, len: u64) -> Option<u64> {
+fn get_unmapped_area_topdown<S: VmaStore>(mm: &S, len: u64) -> Option<u64> {
     let mut best: Option<u64> = None;
     let mut gap_start = PAGE_SIZE;
-    for v in mm.vmas.iter().flatten() {
+    mm.for_each_vma(&mut |v| {
         if v.vm_start >= gap_start && v.vm_start - gap_start >= len {
             best = Some(page_align(v.vm_start - len));
         }
         gap_start = gap_start.max(v.vm_end);
-    }
-    if mm.mmap_base > gap_start && mm.mmap_base - gap_start >= len {
-        best = Some(page_align(mm.mmap_base - len));
+    });
+    if mm.mmap_base() > gap_start && mm.mmap_base() - gap_start >= len {
+        best = Some(page_align(mm.mmap_base() - len));
     }
     best
 }
 
-pub fn get_unmapped_area(mm: &MmStruct, hint: u64, len: u64) -> Option<u64> {
+pub fn get_unmapped_area<S: VmaStore>(mm: &S, hint: u64, len: u64) -> Option<u64> {
     // A zero hint means "no hint": the x86-64
     // top-down search from `mmap_base`.
     if hint == 0 {
         return get_unmapped_area_topdown(mm, len);
     }
     let addr = page_align(hint);
-    if addr.checked_add(len).is_none() || addr + len > mm.task_size {
+    if addr.checked_add(len).is_none() || addr + len > mm.task_size() {
         return get_unmapped_area_topdown(mm, len);
     }
     match mm.find_vma(addr) {
@@ -205,7 +280,7 @@ pub fn get_unmapped_area(mm: &MmStruct, hint: u64, len: u64) -> Option<u64> {
 /// unrandomized in this model) up to
 /// `MAP_32BIT_END` (0x80000000), skipping
 /// existing VMAs.
-pub fn get_unmapped_area_32bit(mm: &MmStruct, len: u64) -> Option<u64> {
+pub fn get_unmapped_area_32bit<S: VmaStore>(mm: &S, len: u64) -> Option<u64> {
     let mut addr = MAP_32BIT_BEGIN;
     loop {
         if addr.checked_add(len).is_none() || addr + len > MAP_32BIT_END {
@@ -226,8 +301,8 @@ pub fn get_unmapped_area_32bit(mm: &MmStruct, len: u64) -> Option<u64> {
 /// adjacent VMA when `vma_mergeable`, else
 /// insert sorted and bump `map_count`. `flags`
 /// are the already-translated `vm_flags`.
-pub fn mmap_region(
-    mm: &mut MmStruct,
+pub fn mmap_region<S: VmaStore>(
+    mm: &mut S,
     start: u64,
     end: u64,
     flags: u64,
@@ -245,9 +320,9 @@ pub fn mmap_region(
     } else {
         flags
     };
-    insert_region(mm, start, end, flags, pgoff, file)?;
+    mm.insert_region(start, end, flags, pgoff, file)?;
     if flags & VM_LOCKED != 0 {
-        mm.locked_vm += (end - start) >> PAGE_SHIFT;
+        mm.add_locked_vm(((end - start) >> PAGE_SHIFT) as i64);
     }
     Ok(start)
 }
@@ -410,10 +485,10 @@ pub fn vm_flags_from(prot: u32, flags: u32) -> u64 {
 /// VMA is a successful no-op. Overlapping VMAs
 /// are removed, or split/trimmed at the range
 /// boundaries (`do_vmi_align_munmap` model).
-pub fn do_munmap(mm: &mut MmStruct, start: u64, len: u64) -> Result<(), i32> {
+pub fn do_munmap<S: VmaStore>(mm: &mut S, start: u64, len: u64) -> Result<(), i32> {
     if start & (PAGE_SIZE - 1) != 0
-        || start > mm.task_size
-        || len > mm.task_size.saturating_sub(start)
+        || start > mm.task_size()
+        || len > mm.task_size().saturating_sub(start)
     {
         return Err(-22); // -EINVAL
     }
@@ -423,26 +498,28 @@ pub fn do_munmap(mm: &mut MmStruct, start: u64, len: u64) -> Result<(), i32> {
     }
     // Only an interior cut can require an extra slot. Reject it before
     // mutation while allowing trims and complete removals at capacity.
-    if mm.map_count == MAX_VMAS
-        && mm
-            .vmas
-            .iter()
-            .flatten()
-            .any(|v| v.vm_start < start && end < v.vm_end)
-    {
+    let mut interior = false;
+    mm.for_each_vma(&mut |v| {
+        if v.vm_start < start && end < v.vm_end {
+            interior = true;
+        }
+    });
+    if mm.map_count() == MAX_VMAS && interior {
         return Err(-12);
     }
-    let mut unlocked = 0;
+    let mut unlocked: u64 = 0;
+    let mut changed = false;
     // Rewrite the list: keep VMAs outside the range,
     // shrink or split those straddling a boundary.
     let mut out: [Option<VmArea>; MAX_VMAS] = core::array::from_fn(|_| None);
     let mut n = 0;
-    for slot in mm.vmas.iter().flatten() {
+    mm.for_each_vma(&mut |slot| {
         if slot.vm_end <= start || slot.vm_start >= end {
             out[n] = Some(*slot);
             n += 1;
-            continue;
+            return;
         }
+        changed = true;
         if slot.vm_flags & VM_LOCKED != 0 {
             unlocked += (slot.vm_end.min(end) - slot.vm_start.max(start)) >> PAGE_SHIFT;
         }
@@ -461,10 +538,16 @@ pub fn do_munmap(mm: &mut MmStruct, start: u64, len: u64) -> Result<(), i32> {
             out[n] = Some(v);
             n += 1;
         }
+    });
+    if !changed {
+        return Ok(()); // No overlap: successful no-op, state untouched.
     }
-    mm.locked_vm -= unlocked;
-    mm.vmas = out;
-    mm.map_count = n;
+    let mut survivors = [VmArea::default(); MAX_VMAS];
+    for (i, slot) in out[..n].iter().enumerate() {
+        survivors[i] = slot.expect("dense survivor prefix");
+    }
+    mm.replace_all(&survivors[..n])?;
+    mm.add_locked_vm(-(unlocked as i64));
     Ok(())
 }
 
@@ -952,7 +1035,7 @@ pub fn do_brk(mm: &mut MmStruct, brk: u64, max_map_count: usize) -> u64 {
             return oldbrk;
         }
     }
-    if mm.map_count > max_map_count {
+    if mm.map_count() > max_map_count {
         return oldbrk;
     }
     // Extend the VMA ending exactly at `base`.
@@ -1182,8 +1265,8 @@ pub fn remap_file_pages(
 /// 0 in this model; dispatch to `do_mmap`
 /// (anonymous) or `do_mmap_file`.
 #[allow(clippy::too_many_arguments)] // the pinned vm_mmap_pgoff context
-pub fn vm_mmap_pgoff(
-    mm: &mut MmStruct,
+pub fn vm_mmap_pgoff<S: VmaStore>(
+    mm: &mut S,
     file: Option<(usize, &FileMap)>,
     addr: u64,
     len: u64,
@@ -1226,8 +1309,8 @@ pub fn vm_mmap_pgoff(
 /// offset are `-EINVAL`; the pgoff is
 /// `offset >> PAGE_SHIFT`.
 #[allow(clippy::too_many_arguments)] // the pinned vm_mmap context
-pub fn vm_mmap(
-    mm: &mut MmStruct,
+pub fn vm_mmap<S: VmaStore>(
+    mm: &mut S,
     file: Option<(usize, &FileMap)>,
     addr: u64,
     len: u64,
@@ -1264,8 +1347,8 @@ pub fn vm_mmap(
 /// runs the `mmap_region` file legs when mapping
 /// a backing file.
 #[allow(clippy::too_many_arguments)] // the pinned do_mmap context
-fn do_mmap_inner(
-    mm: &mut MmStruct,
+fn do_mmap_inner<S: VmaStore>(
+    mm: &mut S,
     file: usize,
     addr: u64,
     len: u64,
@@ -1295,7 +1378,7 @@ fn do_mmap_inner(
     if pgoff.checked_add(len >> PAGE_SHIFT).is_none() {
         return Err(-75); // -EOVERFLOW
     }
-    if mm.map_count > max_map_count {
+    if mm.map_count() > max_map_count {
         return Err(-12);
     }
     let start = if flags & MAP_FIXED != 0 {
@@ -1326,7 +1409,7 @@ fn do_mmap_inner(
         a
     };
     let end = start.checked_add(len).ok_or(-12)?;
-    if end > mm.task_size {
+    if end > mm.task_size() {
         return Err(-12);
     }
     if flags & MAP_FIXED != 0 {
@@ -1391,8 +1474,8 @@ fn do_mmap_inner(
 
 /// Anonymous `do_mmap()` (see `do_mmap_inner`).
 #[allow(clippy::too_many_arguments)] // the pinned do_mmap context
-pub fn do_mmap(
-    mm: &mut MmStruct,
+pub fn do_mmap<S: VmaStore>(
+    mm: &mut S,
     file: usize,
     addr: u64,
     len: u64,
@@ -1419,8 +1502,8 @@ pub fn do_mmap(
 /// `do_mmap()` mapping a backing file, running
 /// the `mmap_region` file legs.
 #[allow(clippy::too_many_arguments)] // the pinned do_mmap context
-pub fn do_mmap_file(
-    mm: &mut MmStruct,
+pub fn do_mmap_file<S: VmaStore>(
+    mm: &mut S,
     file: usize,
     addr: u64,
     len: u64,

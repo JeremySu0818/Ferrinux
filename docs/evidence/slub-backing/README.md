@@ -117,6 +117,22 @@ Re-verified: workspace 1656 passed, 0 failed; payload
 `21651b3cdcebe845f8df39b401edc2383249b2780e61acddb802b4dfd92eec09`
 (`dist/build-record-file-store-vma-backed.json`).
 
+## Follow-on: VmaStore generic do_mmap
+
+`do_mmap`/`do_munmap`/`mmap_region`/`get_unmapped_area` are
+generic over a `VmaStore` trait implemented by `MmStruct` and
+`SlabMmStruct` (merge-aware `insert_region`, `replace_all`
+split/trim rebuild, `add_locked_vm`). Differential tests run
+identical sequences on both stores and compare snapshots,
+errno results and `locked_vm`. `do_mprotect`/`do_mremap`/
+`do_madvise`/`do_brk`/`do_mlock`/`remap_file_pages` remain
+`MmStruct`-only.
+
+Re-verified: workspace 1658 passed, 0 failed; payload
+`vma-store` matrix 20/20, image sha256
+`915573518253b5552312ac134d4e448dbc77b8fe4239acc7f06d48779f982892`
+(`dist/build-record-vma-store.json`).
+
 ## Remaining gaps
 
 Backing is established at the slab core. Shared lifetimes, lock

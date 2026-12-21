@@ -24,7 +24,7 @@ use slub::cache::KmemCache;
 use slub::pool::BackedObjectPool;
 use slub::slab::SlabError;
 
-use super::{VmArea, MAX_VMAS};
+use super::{VmArea, VmaStore, MAX_VMAS, VM_SPECIAL};
 
 /// The record size in backing bytes (one pool object).
 pub const VMA_RECORD_LEN: usize = 64;
@@ -34,6 +34,9 @@ pub struct SlabMmStruct {
     pool: BackedObjectPool,
     /// Sorted by `vm_start`; `None` entries only trail the live prefix.
     slots: [Option<u64>; MAX_VMAS],
+    pub task_size: u64,
+    pub locked_vm: u64,
+    pub mmap_base: u64,
 }
 
 impl SlabMmStruct {
@@ -54,6 +57,10 @@ impl SlabMmStruct {
                 model, zonelist, cache_id, cache, gfp, gfp_allowed_mask, alloc_flags, node,
             )?,
             slots: core::array::from_fn(|_| None),
+            // The MmStruct::default values.
+            task_size: 0x0000_8000_0000_0000,
+            locked_vm: 0,
+            mmap_base: 0x0000_7fff_ffff_0000,
         })
     }
 
@@ -195,5 +202,136 @@ pub fn deserialize(buf: &[u8; VMA_RECORD_LEN]) -> VmArea {
         vm_pgoff: u64_at(24),
         vm_file: u64_at(32) as usize,
         allocated: buf[40] != 0,
+    }
+}
+
+impl VmaStore for SlabMmStruct {
+    fn map_count(&self) -> usize {
+        SlabMmStruct::map_count(self)
+    }
+    fn task_size(&self) -> u64 {
+        self.task_size
+    }
+    fn mmap_base(&self) -> u64 {
+        self.mmap_base
+    }
+    fn add_locked_vm(&mut self, delta: i64) {
+        if delta >= 0 {
+            self.locked_vm = self.locked_vm.saturating_add(delta as u64);
+        } else {
+            self.locked_vm = self.locked_vm.saturating_sub((-delta) as u64);
+        }
+    }
+    fn find_vma(&self, addr: u64) -> Option<VmArea> {
+        SlabMmStruct::find_vma(self, addr)
+    }
+    fn find_vma_intersection(&self, start: u64, end: u64) -> Option<usize> {
+        SlabMmStruct::find_vma_intersection(self, start, end)
+    }
+    fn for_each_vma(&self, f: &mut dyn FnMut(&VmArea)) {
+        for slot in self.slots.iter().flatten() {
+            if let Ok(vma) = self.read_record(*slot) {
+                f(&vma);
+            }
+        }
+    }
+    fn insert_region(
+        &mut self,
+        start: u64,
+        end: u64,
+        flags: u64,
+        pgoff: u64,
+        file: usize,
+    ) -> Result<u64, i32> {
+        // Prev merge: the last VMA ending at or before `start`.
+        let mut prev: Option<(usize, VmArea)> = None;
+        for i in 0..self.map_count() {
+            match self.get(i) {
+                Some(v) if v.vm_end <= start => prev = Some((i, v)),
+                _ => break,
+            }
+        }
+        if let Some((pi, prev)) = prev {
+            if prev.vm_end == start
+                && prev.vm_flags == flags
+                && prev.vm_file == file
+                && prev.vm_flags & VM_SPECIAL == 0
+                && prev.vm_pgoff + ((prev.vm_end - prev.vm_start) >> 12) == pgoff
+            {
+                self.update(pi, |v| v.vm_end = end);
+                // Next merge: extend into an adjacent following VMA.
+                if let Some(next) = self.get(pi + 1) {
+                    if next.vm_start == end
+                        && next.vm_flags == flags
+                        && next.vm_file == file
+                        && next.vm_flags & VM_SPECIAL == 0
+                        && next.vm_pgoff == pgoff + ((end - start) >> 12)
+                    {
+                        self.update(pi, |v| v.vm_end = next.vm_end);
+                        self.unmap(pi + 1);
+                    }
+                }
+                return Ok(start);
+            }
+        }
+        // Next-only merge (top-down placements insert below a VMA).
+        if let Some(ni) = (0..self.map_count()).find(|&i| {
+            self.get(i).is_some_and(|v| v.vm_start == end)
+        }) {
+            let next = self.get(ni).expect("next slot");
+            if next.vm_flags == flags
+                && next.vm_file == file
+                && next.vm_flags & VM_SPECIAL == 0
+                && next.vm_pgoff == pgoff + ((end - start) >> 12)
+            {
+                self.update(ni, |v| {
+                    v.vm_start = start;
+                    v.vm_pgoff = pgoff;
+                });
+                return Ok(start);
+            }
+        }
+        self.insert(VmArea {
+            vm_start: start,
+            vm_end: end,
+            vm_flags: flags,
+            vm_pgoff: pgoff,
+            vm_file: file,
+            allocated: true,
+        })?;
+        Ok(start)
+    }
+    fn replace_all(&mut self, vmas: &[VmArea]) -> Result<(), i32> {
+        if vmas.len() > MAX_VMAS {
+            return Err(-12);
+        }
+        // Reuse existing slot addresses in order (a split needs at
+        // most one fresh object, available when map_count < MAX);
+        // free only the surplus old addresses after the swap.
+        let old = core::mem::replace(
+            &mut self.slots,
+            core::array::from_fn(|_| None),
+        );
+        let mut new_slots = [None; MAX_VMAS];
+        for (i, vma) in vmas.iter().enumerate() {
+            match old.get(i).copied().flatten() {
+                Some(addr) => {
+                    self.write_record(addr, vma).map_err(|_| -12)?;
+                    new_slots[i] = Some(addr);
+                }
+                None => {
+                    let addr = self.pool.alloc().map_err(|_| -12)?;
+                    self.write_record(addr, vma).map_err(|_| -12)?;
+                    new_slots[i] = Some(addr);
+                }
+            }
+        }
+        self.slots = new_slots;
+        for addr in old.iter().skip(vmas.len()) {
+            if let Some(a) = addr {
+                let _ = self.pool.free(*a);
+            }
+        }
+        Ok(())
     }
 }

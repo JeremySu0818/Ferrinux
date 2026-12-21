@@ -20,16 +20,22 @@ over a `FileStore` trait implemented by both tables (errno/FMODE
 behavior preserved, tested through the backed store). The VMA
 array has a backed form too: `SlabMmStruct` stores `VmArea`
 records in a `BackedObjectPool` with sorted insertion, overlap
-rejection and unmap recycling (the `do_mmap` legs still use the
-inline `MmStruct`). Locking/IRQ/RCU audited in
+rejection and unmap recycling. `do_mmap`/`do_munmap`/
+`mmap_region`/`get_unmapped_area` are generic over a `VmaStore`
+trait both stores implement (merge-aware insert, split/trim
+rebuild, `locked_vm` accounting), differential-tested against
+`MmStruct`. Remaining `MmStruct`-only legs: `do_mprotect`,
+`do_mremap`, `do_madvise`, `do_brk`, `do_mlock`/`do_munlock`,
+`remap_file_pages`. Locking/IRQ/RCU audited in
 [slub-locking-audit](docs/inventory/slub-locking-audit.md):
 the model guarantee is exclusive `&mut` (single-threaded BSP);
 SMP, IRQ deferral and RCU reclamation remain unclaimed. Evidence:
 [slub-backing](docs/evidence/slub-backing/README.md) (workspace
-1656 tests, payload matrix 20/20). **Resume at:** converting
-`do_mmap`/`MmStruct` operations onto `SlabMmStruct` (or a
-`VmaStore` trait both implement); then real lock/IRQ/RCU
-primitives before any concurrent-use claim.
+1658 tests, payload matrix 20/20). **Resume at:** converting
+the remaining `MmStruct`-only legs (`do_mprotect`, `do_mremap`,
+`do_madvise`, `do_brk`, `do_mlock`, `remap_file_pages`) onto
+`VmaStore`; then real lock/IRQ/RCU primitives before any
+concurrent-use claim.
 Security checks and runtime integration remain open.
 
 **Verified scope.** [Current verification record](docs/evidence/foundation-audit/README.md)

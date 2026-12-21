@@ -8,7 +8,10 @@ use buddy::{
 };
 use memblock::RegionList;
 use mmap::slab_mm::{deserialize, serialize, SlabMmStruct};
-use mmap::{VmArea, MAX_VMAS, VM_READ};
+use mmap::{
+    do_mmap, do_munmap, get_unmapped_area, mmap_region, VmArea, MmStruct, VmaStore, MAX_VMAS,
+    MAP_ANONYMOUS, MAP_FIXED, MAP_PRIVATE, PROT_READ, VM_READ,
+};
 use slub::cache::KmemCache;
 use slub::geometry::KmemCacheOrderObjects;
 use slub::gfp;
@@ -172,6 +175,108 @@ fn insert_exhaustion_is_enomem() {
                 Err(-12),
                 "-ENOMEM"
             );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn snapshot<S: VmaStore>(mm: &S) -> Vec<VmArea> {
+    let mut out = Vec::new();
+    mm.for_each_vma(&mut |v| out.push(*v));
+    out
+}
+
+/// Differential: the same do_mmap/do_munmap/mmap_region sequence
+/// on MmStruct and SlabMmStruct must yield identical snapshots,
+/// errno results and locked_vm accounting.
+#[test]
+fn differential_do_mmap_against_mmstruct() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let mut model = seeded_model();
+            model
+                .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 702)
+                .unwrap();
+            let mut plain = MmStruct::default();
+            let mut backed = new_mm(&mut model);
+
+            // Anonymous mmap (top-down search).
+            let a1 = do_mmap(
+                &mut plain, 0, 0, 0x4000, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0xffff, false,
+            )
+            .unwrap();
+            let a2 = do_mmap(
+                &mut backed, 0, 0, 0x4000, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, 0xffff, false,
+            )
+            .unwrap();
+            assert_eq!(a1, a2);
+            assert_eq!(snapshot(&plain), snapshot(&backed));
+
+            // Fixed mmap with mergeable adjacency.
+            let base = 0x1000_0000;
+            assert_eq!(
+                do_mmap(&mut plain, 0, base, 0x1000, PROT_READ, MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, 0, 0xffff, false).unwrap(),
+                base
+            );
+            assert_eq!(
+                do_mmap(&mut backed, 0, base, 0x1000, PROT_READ, MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, 0, 0xffff, false).unwrap(),
+                base
+            );
+            assert_eq!(snapshot(&plain), snapshot(&backed), "adjacent merge");
+
+            // mmap_region direct insertion.
+            mmap_region(&mut plain, base + 0x2000, base + 0x3000, VM_READ, 1, 0).unwrap();
+            mmap_region(&mut backed, base + 0x2000, base + 0x3000, VM_READ, 1, 0).unwrap();
+            assert_eq!(snapshot(&plain), snapshot(&backed));
+
+            // Overlap: both -ENOMEM, state unchanged.
+            assert_eq!(mmap_region(&mut plain, base, base + 0x1000, VM_READ, 0, 0), Err(-12));
+            assert_eq!(mmap_region(&mut backed, base, base + 0x1000, VM_READ, 0, 0), Err(-12));
+            assert_eq!(snapshot(&plain), snapshot(&backed));
+
+            // Split via do_munmap (interior cut).
+            assert_eq!(do_munmap(&mut plain, a1 + 0x1000, 0x1000), Ok(()));
+            assert_eq!(do_munmap(&mut backed, a2 + 0x1000, 0x1000), Ok(()));
+            assert_eq!(snapshot(&plain), snapshot(&backed), "split");
+
+            // Unaligned munmap: both -EINVAL.
+            assert_eq!(do_munmap(&mut plain, a1 + 1, 0x1000), Err(-22));
+            assert_eq!(do_munmap(&mut backed, a2 + 1, 0x1000), Err(-22));
+
+            // get_unmapped_area agrees.
+            assert_eq!(
+                get_unmapped_area(&plain, 0, 0x2000),
+                get_unmapped_area(&backed, 0, 0x2000)
+            );
+            assert_eq!(plain.locked_vm, backed.locked_vm);
+            assert_eq!(plain.map_count, backed.map_count());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn differential_locked_vm_accounting() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let mut model = seeded_model();
+            model
+                .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 703)
+                .unwrap();
+            let mut plain = MmStruct::default();
+            let mut backed = new_mm(&mut model);
+            let base = 0x2000_0000;
+            mmap_region(&mut plain, base, base + 0x3000, VM_READ | mmap::VM_LOCKED, 0, 0).unwrap();
+            mmap_region(&mut backed, base, base + 0x3000, VM_READ | mmap::VM_LOCKED, 0, 0).unwrap();
+            assert_eq!((plain.locked_vm, backed.locked_vm), (3, 3));
+            do_munmap(&mut plain, base + 0x1000, 0x1000).unwrap();
+            do_munmap(&mut backed, base + 0x1000, 0x1000).unwrap();
+            assert_eq!((plain.locked_vm, backed.locked_vm), (2, 2));
+            assert_eq!(snapshot(&plain), snapshot(&backed));
         })
         .unwrap()
         .join()
