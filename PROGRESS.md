@@ -742,12 +742,16 @@ print at its upstream position).
   fail=0** (of 20); evidence `docs/evidence/proc-stop/`;
   image `85e900c2…`): `acpi_processor_stop` in
   `acpi-parse::power_exit`. Host cells 13/13.
+- DRIVER INIT LANDED (matrix driver-init **pass=20
+  fail=0** (of 20); evidence `docs/evidence/driver-init/`;
+  image `08162fa1…`): `acpi_processor_driver_init` in
+  `acpi-parse::power_exit`. Host cells 14/14.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_processor_driver_init`).
+  `acpi_processor_driver_exit`).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

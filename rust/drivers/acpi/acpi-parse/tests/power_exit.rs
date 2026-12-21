@@ -509,6 +509,55 @@ fn processor_stop_order() {
 }
 
 #[test]
+fn driver_init_sequence() {
+    // Happy path with cpufreq notifier.
+    let (rc, steps) = acpi_processor_driver_init(false, true, || 0, || 0);
+    assert_eq!(rc, 0);
+    assert_eq!(
+        &steps[..8],
+        [
+            "cpufreq_notifier",
+            "ignore_ppc_init",
+            "register_idle_driver",
+            "driver_register",
+            "cpuhp_setup",
+            "throttling_init",
+            "init_invariance_cppc",
+            "rescan_dead_smt_siblings"
+        ]
+    );
+    // driver_register failure unwinds idle only.
+    let (rc, steps) = acpi_processor_driver_init(false, true, || -19, || panic!("no cpuhp"));
+    assert_eq!(rc, -19);
+    assert_eq!(
+        &steps[..5],
+        [
+            "cpufreq_notifier",
+            "ignore_ppc_init",
+            "register_idle_driver",
+            "unregister_idle_driver",
+            "unregister_cpufreq"
+        ]
+    );
+    // cpuhp failure unwinds driver + idle.
+    let (rc, steps) = acpi_processor_driver_init(false, false, || 0, || -19);
+    assert_eq!(rc, -19);
+    assert_eq!(
+        &steps[..4],
+        [
+            "register_idle_driver",
+            "driver_register",
+            "driver_unregister",
+            "unregister_idle_driver"
+        ]
+    );
+    // ACPI disabled: immediate success.
+    let (rc, steps) = acpi_processor_driver_init(true, true, || panic!("no register"), || 0);
+    assert_eq!(rc, 0);
+    assert_eq!(steps[0], "");
+}
+
+#[test]
 fn exit_flag() {
     let mut f = PowerFlags {
         power: true,

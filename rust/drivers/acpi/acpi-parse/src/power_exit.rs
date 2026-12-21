@@ -459,6 +459,58 @@ pub fn acpi_processor_stop(
     Some(())
 }
 
+/// `acpi_processor_driver_init()` (processor_driver.c:242):
+/// the initcall sequence — cpufreq notifier, idle
+/// driver, driver registration, cpuhp states,
+/// throttling init, invariance, SMT rescan — with the
+/// unwind on `driver_register` / `cpuhp_setup_state`
+/// failure. Returns the step sequence executed and
+/// the result.
+pub fn acpi_processor_driver_init(
+    acpi_disabled: bool,
+    cpufreq_register_ok: bool,
+    mut driver_register: impl FnMut() -> i32,
+    mut cpuhp_setup: impl FnMut() -> i32,
+) -> (i32, [&'static str; 8]) {
+    let mut steps = ["", "", "", "", "", "", "", ""];
+    let mut n = 0usize;
+    let mut push = |s: &'static str| {
+        if n < steps.len() {
+            steps[n] = s;
+            n += 1;
+        }
+    };
+    if acpi_disabled {
+        return (0, steps);
+    }
+    if cpufreq_register_ok {
+        push("cpufreq_notifier");
+        push("ignore_ppc_init");
+    }
+    push("register_idle_driver");
+    if driver_register() < 0 {
+        push("unregister_idle_driver");
+        if cpufreq_register_ok {
+            push("unregister_cpufreq");
+        }
+        return (-19, steps);
+    }
+    push("driver_register");
+    if cpuhp_setup() < 0 {
+        push("driver_unregister");
+        push("unregister_idle_driver");
+        if cpufreq_register_ok {
+            push("unregister_cpufreq");
+        }
+        return (-19, steps);
+    }
+    push("cpuhp_setup");
+    push("throttling_init");
+    push("init_invariance_cppc");
+    push("rescan_dead_smt_siblings");
+    (0, steps)
+}
+
 /// `acpi_processor_power_exit` (processor_idle.c:1179):
 /// unregister the cpuidle device when `power` is set
 /// and clear `power_setup_done` (unless boot-disabled).
