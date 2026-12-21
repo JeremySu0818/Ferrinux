@@ -904,6 +904,11 @@ print at its upstream position).
   **pass=20 fail=0** (of 20); evidence
   `docs/evidence/fs-access/`; image `38428022…`):
   `fs-core::access` (`do_faccessat`). Host cells 2/2.
+- CHMOD LANDED (matrix fs-chmod **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-chmod/`;
+  image `793f7285…`): `fs-core::chmod`
+  (`chmod_common`, `vfs_fchmod`, `may_setattr`,
+  `setattr_prepare`). Host cells 4/4.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

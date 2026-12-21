@@ -21,6 +21,7 @@ pub mod dentry_open;
 pub mod filename_create;
 pub mod inode;
 pub mod access;
+pub mod chmod;
 pub mod link;
 pub mod llseek;
 pub mod lookup;
@@ -80,6 +81,10 @@ pub const S_ISVTX: u32 = 0o1000;
 pub const S_IRWXO: u32 = 0o007;
 /// `S_IWOTH` other-write bit (uapi/linux/stat.h).
 pub const S_IWOTH: u32 = 0o002;
+/// `S_ISUID` / `S_ISGID` / `S_IXGRP` (uapi/linux/stat.h).
+pub const S_ISUID: u32 = 0o4000;
+pub const S_ISGID: u32 = 0o2000;
+pub const S_IXGRP: u32 = 0o010;
 
 /// Superblock flags (include/linux/fs/super_types.h).
 pub const SB_RDONLY: u32 = 1 << 0;
@@ -89,9 +94,11 @@ pub const SB_I_NODEV: u32 = 0x0000_0004;
 pub const MNT_NODEV: u32 = 0x02;
 
 /// Capability bits (include/uapi/linux/capability.h).
+pub const CAP_CHOWN: u32 = 0;
 pub const CAP_DAC_OVERRIDE: u32 = 1;
 pub const CAP_DAC_READ_SEARCH: u32 = 2;
 pub const CAP_FOWNER: u32 = 3;
+pub const CAP_FSETID: u32 = 4;
 pub const CAP_MKNOD: u32 = 27;
 
 /// `FMODE_*` (include/linux/fs.h).
@@ -222,6 +229,7 @@ pub const EBADF: i32 = 9;
 pub const EBUSY: i32 = 16;
 pub const EMLINK: i32 = 31;
 pub const EXDEV: i32 = 18;
+pub const EOPNOTSUPP: i32 = 95;
 pub const ENXIO: i32 = 6;
 pub const ESPIPE: i32 = 29;
 pub const EFAULT: i32 = 14;
