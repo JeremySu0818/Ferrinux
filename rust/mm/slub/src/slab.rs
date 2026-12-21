@@ -228,6 +228,11 @@ pub enum SlabError {
     /// address is already on its freelist (upstream trusts the
     /// caller; the model detects it by walking the chain).
     ObjectPoolDoubleFree(u64),
+    /// A blocking `local_lock` on an already-held sheaf lock
+    /// (single-threaded: reentrancy, not contention to wait on).
+    LocalLockContended,
+    /// `local_unlock` on a lock that is not held.
+    LocalUnlockUnheld,
     /// The `kmem_cache_zalloc(kmem_cache, ...)` descriptor allocation
     /// NULL (the baseline's callers: `create_kmalloc_cache`'s OOM panic
     /// — slab_common.c:746-748; `bootstrap`'s NO check — the memcpy-to-

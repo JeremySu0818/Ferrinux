@@ -724,6 +724,10 @@ pub struct SlubState {
     pub barns: [Barn; CACHE_CAP],
     /// The per-cache sheaf states (the `s->cpu_sheaves` counterparts).
     pub cache_sheaves: [CacheSheaves; CACHE_CAP],
+    /// The per-cache sheaf locks (`s->cpu_sheaves->lock`).
+    pub sheaf_locks: [crate::lock::CpuLock; CACHE_CAP],
+    /// The BSP interrupt/preemption state the locks manipulate.
+    pub cpu: crate::lock::CpuState,
     /// The `slab_state` global (include/linux/slab.h:389-394 — the
     /// c.4 init chain: `DOWN` → `PARTIAL` (slub.c:8776) → `UP`
     /// (slab_common.c:1060); `FULL` only via `slab_late_init` — out of
@@ -756,6 +760,8 @@ impl SlubState {
             node_lists: [NodeLists::new(); CACHE_CAP],
             barns: [Barn::new(); CACHE_CAP],
             cache_sheaves: [CacheSheaves::ZERO; CACHE_CAP],
+            sheaf_locks: [crate::lock::CpuLock::new(); CACHE_CAP],
+            cpu: crate::lock::CpuState::new(),
             // The c.4 init-window defaults (the baseline's globals at
             // the kmem_cache_init entry: slab_state DOWN — slab.h:390;
             // the kmem_cache/kmem_cache_node pointers NULL — slub.c:
@@ -786,6 +792,34 @@ fn check_node(node: i32) -> Result<(), SlabError> {
 /// an allocation — recorded). (pub — the c.3 free path.)
 pub fn cache_snapshot(state: &SlubState, cache_id: u32) -> Result<KmemCache, SlabError> {
     Ok(*state.registry.get(cache_id)?)
+}
+
+impl SlubState {
+    /// `local_trylock` on the cache's sheaf lock (the BSP).
+    pub fn sheaf_trylock(&mut self, cache_id: u32) -> bool {
+        self.sheaf_locks[cache_id as usize].trylock(&mut self.cpu)
+    }
+
+    /// `local_unlock` on the cache's sheaf lock.
+    pub fn sheaf_unlock(&mut self, cache_id: u32) -> Result<(), SlabError> {
+        self.sheaf_locks[cache_id as usize].unlock(&mut self.cpu)
+    }
+
+    /// `local_trylock_irqsave` on the cache's sheaf lock.
+    pub fn sheaf_trylock_irqsave(&mut self, cache_id: u32) -> Option<bool> {
+        self.sheaf_locks[cache_id as usize]
+            .trylock_irqsave(&mut self.cpu)
+    }
+
+    /// `local_unlock_irqrestore` on the cache's sheaf lock.
+    pub fn sheaf_unlock_irqrestore(
+        &mut self,
+        cache_id: u32,
+        saved_enabled: bool,
+    ) -> Result<(), SlabError> {
+        self.sheaf_locks[cache_id as usize]
+            .unlock_irqrestore(&mut self.cpu, saved_enabled)
+    }
 }
 
 // ---------------------------------------------------------------------------

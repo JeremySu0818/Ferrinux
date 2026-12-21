@@ -21,9 +21,9 @@ use slub::cache::{
     calculate_min_partial, KmemCache, SLAB_KMALLOC, SLAB_TYPESAFE_BY_RCU,
 };
 use slub::free::{
-    __pcs_install_empty_sheaf, __pcs_replace_full_main, __sheaf_flush_main_batch,
-    can_free_to_pcs, free_to_pcs, kmem_cache_free, kmem_cache_free_bulk,
-    sheaf_flush_main, sheaf_try_flush_main, PCS_BATCH_MAX,
+    __free_to_pcs_batch, __pcs_install_empty_sheaf, __pcs_replace_full_main,
+    __sheaf_flush_main_batch, can_free_to_pcs, free_to_pcs, kmem_cache_free,
+    kmem_cache_free_bulk, sheaf_flush_main, sheaf_try_flush_main, PCS_BATCH_MAX,
 };
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
@@ -1118,6 +1118,42 @@ fn sf9_ksize_surface() {
 // freepointer is decoded from raw backing, and the same object is
 // re-taken and rewritten.
 // ===========================================================================
+
+#[test]
+fn sf11_sheaf_lock_contention_declines_fast_path() {
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 950, 1);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
+    let main = setup_main(&mut state, a);
+    let slab = new_slab(
+        &mut state, &mut model, &zonelist, a, 0, SLAB_ALLOC_DEFAULT, NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 950");
+    let mut out = [0u64; 1];
+    take_from_slab(&mut state, a, 950, &mut out, 1);
+    assert_eq!(slab.base_pfn, 950);
+
+    // Simulate a competing holder (another CPU / IRQ handler).
+    assert!(state.sheaf_trylock(a));
+    assert_eq!(state.cpu.preempt_depth, 1);
+    // free_to_pcs declines without pushing; the lock stays held.
+    assert_eq!(free_to_pcs(&mut state, &mut model, &zonelist, a, out[0], true), Ok(false));
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0);
+    // The batch free declines as batch 0.
+    let mut batch = [out[0]];
+    assert_eq!(__free_to_pcs_batch(&mut state, a, &mut batch), Ok(0));
+    assert!(!state.sheaf_trylock(a), "still held by the competitor");
+
+    // Release: the fast path works again and the lock is balanced.
+    state.sheaf_unlock(a).unwrap();
+    assert_eq!(state.cpu.preempt_depth, 0);
+    assert_eq!(free_to_pcs(&mut state, &mut model, &zonelist, a, out[0], true), Ok(true));
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 1);
+    assert_eq!(state.cpu.preempt_depth, 0, "the unlock ran on the success path");
+}
 
 #[test]
 fn sf10_backing_through_sheaf_free() {

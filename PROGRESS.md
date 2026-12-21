@@ -33,9 +33,12 @@ against `MmStruct`. Locking/IRQ/RCU audited in
 the model guarantee is exclusive `&mut` (single-threaded BSP);
 SMP, IRQ deferral and RCU reclamation remain unclaimed. Evidence:
 [slub-backing](docs/evidence/slub-backing/README.md) (workspace
-1661 tests, payload matrix 20/20). **Resume at:** real
-lock/IRQ/RCU primitives (per the locking audit) before any
-concurrent-use claim, then ctor execution and
+1667 tests, payload matrix 20/20). The first real lock
+primitive landed: per-CPU sheaf `local_trylock`/`local_lock`
+with IRQ-save semantics (`crate::lock`), wired into
+`free_to_pcs`/`__free_to_pcs_batch` with contention tests.
+**Resume at:** the `alloc_from_pcs` replace-family unlock/relock
+discipline, then node `list_lock`; then ctor execution and
 credentials/LSM.
 Security checks and runtime integration remain open.
 

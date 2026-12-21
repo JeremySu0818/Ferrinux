@@ -201,7 +201,25 @@ pub fn free_to_pcs(
     object: u64,
     allow_spin: bool,
 ) -> Result<bool, SlabError> {
-    // 1./2. [the trylock — recorded dead] the BSP pcs.
+    // 1. the `local_trylock`: contention declines the fast path
+    //    (the caller falls through to `__slab_free`).
+    if !state.sheaf_trylock(cache_id) {
+        return Ok(false);
+    }
+    let result = free_to_pcs_locked(state, model, zonelist, cache_id, object, allow_spin);
+    state.sheaf_unlock(cache_id)?;
+    result
+}
+
+fn free_to_pcs_locked(
+    state: &mut SlubState,
+    model: &mut BuddyObjModel<'_>,
+    zonelist: &[usize],
+    cache_id: u32,
+    object: u64,
+    allow_spin: bool,
+) -> Result<bool, SlabError> {
+    // 2. the BSP pcs.
     let main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
     if main == SHEAF_NONE {
         // The init discipline guard (the c.2 convention — fail-loud).
@@ -232,7 +250,7 @@ pub fn free_to_pcs(
         sheaf.objects[sheaf.size as usize] = object;
         sheaf.size += 1;
     }
-    // 5. [the lock release — recorded] [stat — dead].
+    // 5. [stat — dead].
     Ok(true)
 }
 
@@ -609,11 +627,26 @@ pub fn __free_to_pcs_batch(
     cache_id: u32,
     p: &mut [u64],
 ) -> Result<u32, SlabError> {
+    // 1. the `local_trylock`: contention signals the caller
+    //    (batch 0) to fall back to the slow path.
+    if !state.sheaf_trylock(cache_id) {
+        return Ok(0);
+    }
+    let result = __free_to_pcs_batch_locked(state, cache_id, p);
+    state.sheaf_unlock(cache_id)?;
+    result
+}
+
+fn __free_to_pcs_batch_locked(
+    state: &mut SlubState,
+    cache_id: u32,
+    p: &mut [u64],
+) -> Result<u32, SlabError> {
     let s = cache_snapshot(state, cache_id)?;
     let capacity = s.sheaf_capacity;
     let size = p.len() as u32;
 
-    // [1. the trylock — recorded dead] the BSP pcs.
+    // 1. [the trylock — taken by the caller] the BSP pcs.
     let gate_main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
     if gate_main == SHEAF_NONE {
         return Err(SlabError::SheafIdInvalid(SHEAF_NONE));
