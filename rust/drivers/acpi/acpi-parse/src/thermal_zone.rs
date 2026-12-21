@@ -123,6 +123,33 @@ pub fn thermal_get_trend(
     }
 }
 
+/// `acpi_thermal_aml_dependency_fix()` (thermal.c:711):
+/// evaluate `_CRT`, `_HOT`, `_PSV`, then `_AC0.._AC9`
+/// stopping at the first missing (`AE_NOT_FOUND`),
+/// and finally `_TMP` — in that order. Returns the
+/// evaluation sequence for the given `_ACx` presence
+/// count.
+pub fn acpi_thermal_aml_dependency_fix(ac_count: usize) -> (usize, [&'static str; 14]) {
+    let mut seq = [
+        "_CRT", "_HOT", "_PSV", "_AC0", "_AC1", "_AC2", "_AC3", "_AC4", "_AC5", "_AC6",
+        "_AC7", "_AC8", "_AC9", "_TMP",
+    ];
+    let keep = 3 + ac_count.min(10);
+    seq[keep] = "_TMP";
+    (keep + 1, seq)
+}
+
+/// `acpi_thermal_guess_offset()` (thermal.c:737): pick
+/// the Kelvin offset from the critical trip point —
+/// a value ≡ 1 (mod 5) implies 273.1, otherwise 273.2.
+pub fn acpi_thermal_guess_offset(crit_temp: i64) -> i64 {
+    if crit_temp != THERMAL_TEMP_INVALID && crit_temp % 5 == 1 {
+        273100
+    } else {
+        273200
+    }
+}
+
 /// `acpi_thermal_get_trip_points()` (thermal.c:461):
 /// init the passive trip, then actives until the first
 /// failure; the remaining actives are invalidated.

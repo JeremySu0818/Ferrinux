@@ -602,12 +602,18 @@ print at its upstream position).
   `docs/evidence/thermal-zone/`; image `f48abdf0…`):
   `acpi-parse::thermal_zone` (_TMP/_TZP, trend,
   trip loop). Host cells 4/4.
+- THERMAL AML FIX + OFFSET LANDED (matrix thermal-fix
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/thermal-fix/`; image `eded2fba…`):
+  `acpi_thermal_aml_dependency_fix` +
+  `acpi_thermal_guess_offset` in `acpi-parse::thermal_zone`.
+  Host cells 5/5.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_thermal_poll_zone` / check_fn).
+  `acpi_thermal_check_fn` count gate).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

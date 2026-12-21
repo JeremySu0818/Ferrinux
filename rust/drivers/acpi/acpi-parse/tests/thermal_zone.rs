@@ -57,6 +57,21 @@ fn trend_passive_and_active() {
 }
 
 #[test]
+fn aml_dependency_order() {
+    let (len, seq) = acpi_thermal_aml_dependency_fix(3);
+    assert_eq!(&seq[..len], ["_CRT", "_HOT", "_PSV", "_AC0", "_AC1", "_AC2", "_TMP"]);
+    let (len, seq) = acpi_thermal_aml_dependency_fix(0);
+    assert_eq!(&seq[..len], ["_CRT", "_HOT", "_PSV", "_TMP"]);
+    let (len, seq) = acpi_thermal_aml_dependency_fix(10);
+    assert_eq!(len, 14);
+    assert_eq!(seq[12], "_AC9");
+    assert_eq!(seq[13], "_TMP");
+    assert_eq!(acpi_thermal_guess_offset(33001), 273100);
+    assert_eq!(acpi_thermal_guess_offset(33000), 273200);
+    assert_eq!(acpi_thermal_guess_offset(THERMAL_TEMP_INVALID), 273200);
+}
+
+#[test]
 fn trip_points_loop() {
     let mut tz = AcpiThermal::default();
     let mut calls: Vec<i32> = Vec::new();
