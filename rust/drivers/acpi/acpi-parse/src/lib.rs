@@ -45,6 +45,7 @@ pub mod pnpids;
 pub mod processor_core;
 pub mod processor_add;
 pub mod processor_info;
+pub mod processor_pdc;
 pub mod resources;
 pub mod scan_handlers;
 pub mod tables;
