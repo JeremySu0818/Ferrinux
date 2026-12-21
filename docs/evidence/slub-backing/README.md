@@ -70,6 +70,23 @@ bash tools/tests/run_matrix.sh slub-backing
 Image sha256 `8f6041adc9422d1958b215fe8aba62e38f33bd6b44b1df0a580becf5740b6eaa`
 (`dist/build-record-slub-backing.json`).
 
+## Follow-on: backed object pool and SlabFileTable
+
+`BackedObjectPool` (`rust/mm/slub/src/pool.rs`) claims one slab
+through `allocate_slab`, builds its freelist in backing, and
+pops/pushes the head with double-free and exhaustion detection.
+`SlabFileTable` (`rust/fs/core/src/slab_file_table.rs`) stores
+64-byte `File` records in the pool behind a handle -> address map;
+`fput` returns the object to the freelist. Tests: `pool_tests`
+(2) and `slab_file_table_tests` (3, incl. handle/object recycling
+and `-ENOMEM` at `MAX_FILES`). The locking/IRQ/RCU audit is
+`docs/inventory/slub-locking-audit.md`.
+
+Re-verified after the follow-on: workspace 1650 passed, 0 failed;
+payload `slub-pool-filetable` matrix 20/20, image sha256
+`466df2772b37407cf99ed57c637c798da7cd603c22ffaf5b746729e99b8ca9de`
+(`dist/build-record-slub-pool-filetable.json`).
+
 ## Remaining gaps
 
 Backing is established at the slab core. Shared lifetimes, lock

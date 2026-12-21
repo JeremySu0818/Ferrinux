@@ -219,6 +219,15 @@ pub enum SlabError {
     /// No contiguous run of `num_chunks` free backing pages (the
     /// pool is exhausted or fragmented).
     BackingPoolExhausted(u32),
+    /// `allocate_slab` returned NULL for a pool's initial slab (both
+    /// the `oo` and min-order attempts exhausted the buddy).
+    SlabAllocationFailed,
+    /// A [`crate::pool::BackedObjectPool`] has no free object.
+    ObjectPoolExhausted,
+    /// A double free to a [`crate::pool::BackedObjectPool`]: the
+    /// address is already on its freelist (upstream trusts the
+    /// caller; the model detects it by walking the chain).
+    ObjectPoolDoubleFree(u64),
     /// The `kmem_cache_zalloc(kmem_cache, ...)` descriptor allocation
     /// NULL (the baseline's callers: `create_kmalloc_cache`'s OOM panic
     /// — slab_common.c:746-748; `bootstrap`'s NO check — the memcpy-to-

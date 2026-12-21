@@ -51,5 +51,6 @@ pub mod init;
 pub mod init_chain;
 pub mod ksize;
 pub mod kmalloc;
+pub mod pool;
 pub mod sheaf;
 pub mod slab;

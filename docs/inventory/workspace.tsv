@@ -27,7 +27,7 @@ drivers-usb	rust/drivers/usb/Cargo.toml	yes	1
 e820	rust/arch/x86/kernel/e820/Cargo.toml	yes	2
 fs-binfmt-elf	rust/fs/binfmt-elf/Cargo.toml	yes	1
 fs-chardev	rust/fs/chardev/Cargo.toml	yes	1
-fs-core	rust/fs/core/Cargo.toml	yes	55
+fs-core	rust/fs/core/Cargo.toml	yes	56
 i8259	rust/arch/x86/kernel/i8259/Cargo.toml	yes	2
 idt	rust/arch/x86/kernel/idt/Cargo.toml	yes	1
 init	rust/kernel/init/Cargo.toml	yes	1
@@ -55,7 +55,7 @@ resource	rust/kernel/resource/Cargo.toml	yes	8
 rtc-core	rust/drivers/rtc/Cargo.toml	yes	1
 security-keys	rust/security/keys/Cargo.toml	yes	1
 shrinker	rust/mm/shrinker/Cargo.toml	yes	3
-slub	rust/mm/slub/Cargo.toml	yes	13
+slub	rust/mm/slub/Cargo.toml	yes	14
 softirq	rust/kernel/softirq/Cargo.toml	yes	1
 sound-core	rust/sound/core/Cargo.toml	yes	1
 spinlock	rust/kernel/locking/spinlock/Cargo.toml	yes	5

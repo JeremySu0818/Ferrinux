@@ -60,6 +60,7 @@ pub mod readlink;
 pub mod readv;
 pub mod rename;
 pub mod rename_at2;
+pub mod slab_file_table;
 pub mod sendfile;
 pub mod signalfd;
 pub mod splice;

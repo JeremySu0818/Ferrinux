@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! A `struct file` store backed by SLUB backing memory.
+//!
+//! The fixed `FileTable` (open.rs) keeps `File` values in a
+//! 32-slot inline array. This table keeps only the handle ->
+//! object-address map inline; the `File` record itself lives in a
+//! [`BackedObjectPool`] slab (one 64-byte record per object, laid
+//! out explicitly below). `alloc_empty_file` therefore allocates
+//! real backed storage, `fput` returns the object to the freelist
+//! for reuse, and allocation failure is the pool's failure — not
+//! a silently-full array. The `do_open`/`vfs_open` helpers still
+//! take the inline `FileTable`; this store is the migrated form
+//! for the alloc/get/fget/fput surface, with the same errno
+//! contract (`-ENOMEM` on exhaustion).
+//!
+//! Record layout (64 bytes, little-endian):
+//!   0..16  f_path (mnt: u64, dentry: u64)
+//!   16..24 f_pos: i64
+//!   24..32 f_inode: u64
+//!   32..36 f_mode: u32
+//!   36..40 f_flags: u32
+//!   40..44 f_op: u32
+//!   44..48 ra_pages: u32
+//!   48..52 count: u32
+//!   52     can_poll: bool
+//!   53     allocated: bool
+//!   54..64 padding (zero)
+
+use buddy::BuddyObjModel;
+use slub::cache::KmemCache;
+use slub::pool::BackedObjectPool;
+use slub::slab::SlabError;
+
+use super::mount::Path;
+use super::open::{fmode_from_acc_mode, File};
+use super::{ENOMEM, MAX_FILES};
+
+/// The record size in backing bytes (one pool object).
+pub const FILE_RECORD_LEN: usize = 64;
+
+/// A file table whose `File` records live in SLUB backing memory.
+pub struct SlabFileTable {
+    pool: BackedObjectPool,
+    /// Handle -> object address (the fd-table shape).
+    slots: [Option<u64>; MAX_FILES],
+}
+
+impl SlabFileTable {
+    /// Claim the backing slab for a 64-byte-stride cache and start
+    /// with no open files.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        model: &mut BuddyObjModel<'_>,
+        zonelist: &[usize],
+        cache_id: u32,
+        cache: &KmemCache,
+        gfp: u32,
+        gfp_allowed_mask: u32,
+        alloc_flags: u32,
+        node: i32,
+    ) -> Result<Self, SlabError> {
+        Ok(Self {
+            pool: BackedObjectPool::new(
+                model, zonelist, cache_id, cache, gfp, gfp_allowed_mask, alloc_flags, node,
+            )?,
+            slots: core::array::from_fn(|_| None),
+        })
+    }
+
+    /// The pool's in-use object count.
+    pub fn inuse(&self) -> u32 {
+        self.pool.inuse
+    }
+
+    /// `alloc_empty_file()` (fs/file_table.c): take a handle slot
+    /// and a backed object, initialised with `f_mode` from `flags`.
+    pub fn alloc_empty_file(&mut self, flags: u32) -> Result<usize, i32> {
+        let Some(slot) = self.slots.iter().position(|s| s.is_none()) else {
+            return Err(-ENOMEM);
+        };
+        let addr = self.pool.alloc().map_err(|_| -ENOMEM)?;
+        let file = File {
+            f_mode: fmode_from_acc_mode(flags),
+            f_flags: flags,
+            count: 1,
+            allocated: true,
+            ..Default::default()
+        };
+        if self.write_record(addr, &file).is_err() {
+            // Unreachable: the record fits the 64-byte object.
+            let _ = self.pool.free(addr);
+            return Err(-ENOMEM);
+        }
+        self.slots[slot] = Some(addr);
+        Ok(slot)
+    }
+
+    /// The file at `handle`, deserialised from backing.
+    pub fn get(&self, handle: usize) -> Option<File> {
+        let addr = match self.slots.get(handle) {
+            Some(Some(a)) => *a,
+            _ => return None,
+        };
+        self.read_record(addr).ok()
+    }
+
+    /// Mutate the file at `handle` in place (read-modify-write of
+    /// its backing record). The inline `FileTable::get_mut`
+    /// returns a reference; backing storage has no such borrow,
+    /// so callers pass a closure.
+    pub fn update(&mut self, handle: usize, mut f: impl FnMut(&mut File)) -> bool {
+        let Some(addr) = self.slots.get(handle).and_then(|s| *s) else {
+            return false;
+        };
+        let Ok(mut file) = self.read_record(addr) else {
+            return false;
+        };
+        f(&mut file);
+        self.write_record(addr, &file).is_ok()
+    }
+
+    /// `fget()`: take a reference.
+    pub fn fget(&mut self, handle: usize) -> bool {
+        self.update(handle, |f| f.count = f.count.saturating_add(1))
+    }
+
+    /// `fput()`: drop a reference; at zero the object returns to
+    /// the freelist and the handle slot is cleared.
+    pub fn fput(&mut self, handle: usize) -> bool {
+        let Some(addr) = self.slots.get(handle).and_then(|s| *s) else {
+            return false;
+        };
+        let Ok(mut file) = self.read_record(addr) else {
+            return false;
+        };
+        if file.count == 0 {
+            return false;
+        }
+        file.count -= 1;
+        if file.count > 0 {
+            return self.write_record(addr, &file).is_ok();
+        }
+        if self.pool.free(addr).is_err() {
+            return false;
+        }
+        self.slots[handle] = None;
+        true
+    }
+
+    /// Release the backing slab to the buddy.
+    pub fn free_table(&mut self, model: &mut BuddyObjModel<'_>) -> Result<(), SlabError> {
+        self.pool.free_pool(model)
+    }
+
+    fn read_record(&self, addr: u64) -> Result<File, SlabError> {
+        let mut buf = [0u8; FILE_RECORD_LEN];
+        self.pool.read_object(addr, &mut buf)?;
+        Ok(deserialize(&buf))
+    }
+
+    fn write_record(&mut self, addr: u64, file: &File) -> Result<(), SlabError> {
+        self.pool.write_object(addr, &serialize(file))
+    }
+}
+
+pub fn serialize(file: &File) -> [u8; FILE_RECORD_LEN] {
+    let mut buf = [0u8; FILE_RECORD_LEN];
+    buf[0..8].copy_from_slice(&(file.f_path.mnt as u64).to_le_bytes());
+    buf[8..16].copy_from_slice(&(file.f_path.dentry as u64).to_le_bytes());
+    buf[16..24].copy_from_slice(&file.f_pos.to_le_bytes());
+    buf[24..32].copy_from_slice(&(file.f_inode as u64).to_le_bytes());
+    buf[32..36].copy_from_slice(&file.f_mode.to_le_bytes());
+    buf[36..40].copy_from_slice(&file.f_flags.to_le_bytes());
+    buf[40..44].copy_from_slice(&file.f_op.to_le_bytes());
+    buf[44..48].copy_from_slice(&file.ra_pages.to_le_bytes());
+    buf[48..52].copy_from_slice(&file.count.to_le_bytes());
+    buf[52] = file.can_poll as u8;
+    buf[53] = file.allocated as u8;
+    buf
+}
+
+pub fn deserialize(buf: &[u8; FILE_RECORD_LEN]) -> File {
+    let u64_at = |o: usize| u64::from_le_bytes(buf[o..o + 8].try_into().unwrap());
+    let u32_at = |o: usize| u32::from_le_bytes(buf[o..o + 4].try_into().unwrap());
+    File {
+        f_path: Path {
+            mnt: u64_at(0) as usize,
+            dentry: u64_at(8) as usize,
+        },
+        f_pos: i64::from_le_bytes(buf[16..24].try_into().unwrap()),
+        f_inode: u64_at(24) as usize,
+        f_mode: u32_at(32),
+        f_flags: u32_at(36),
+        f_op: u32_at(40),
+        ra_pages: u32_at(44),
+        count: u32_at(48),
+        can_poll: buf[52] != 0,
+        allocated: buf[53] != 0,
+    }
+}
