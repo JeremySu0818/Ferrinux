@@ -86,6 +86,64 @@ fn tss_rejections() {
 }
 
 #[test]
+fn reevaluate_tstate() {
+    // Dead CPU: invalidated, no get/set.
+    let mut t = TstateFlags {
+        throttling_flag: true,
+        state_count: 8,
+        state: 2,
+    };
+    assert_eq!(
+        acpi_processor_reevaluate_tstate(&mut t, true, || panic!("no get"), |_| panic!("no set")),
+        0
+    );
+    assert!(!t.throttling_flag);
+    // Zero state count: invalidated.
+    t.state_count = 0;
+    assert_eq!(
+        acpi_processor_reevaluate_tstate(&mut t, false, || panic!("no get"), |_| panic!("no set")),
+        0
+    );
+    // Live: re-read and reset to 0.
+    let mut t = TstateFlags {
+        throttling_flag: false,
+        state_count: 8,
+        state: 3,
+    };
+    let mut set_calls: Vec<i32> = Vec::new();
+    assert_eq!(
+        acpi_processor_reevaluate_tstate(&mut t, false, || 0, |s| {
+            set_calls.push(s);
+            0
+        }),
+        0
+    );
+    assert!(t.throttling_flag);
+    assert_eq!(set_calls, vec![0]);
+    // Get error clears the flag.
+    let mut t = TstateFlags {
+        throttling_flag: true,
+        state_count: 8,
+        state: 0,
+    };
+    assert_eq!(
+        acpi_processor_reevaluate_tstate(&mut t, false, || -22, |_| panic!("no set")),
+        -22
+    );
+    assert!(!t.throttling_flag);
+    // Already at state 0: no set call.
+    let mut t = TstateFlags {
+        throttling_flag: true,
+        state_count: 8,
+        state: 0,
+    };
+    assert_eq!(
+        acpi_processor_reevaluate_tstate(&mut t, false, || 0, |_| panic!("no set")),
+        0
+    );
+}
+
+#[test]
 fn tpc_platform_limit() {
     assert_eq!(acpi_processor_get_platform_limit(Some(42), false), Ok(42));
     // Truncated to int, as upstream.

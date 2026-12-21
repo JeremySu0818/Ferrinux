@@ -59,6 +59,40 @@ pub struct PtcRegisters {
     pub status_register: AcpiPtcRegister,
 }
 
+/// The throttling state for `acpi_processor_reevaluate_tstate`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TstateFlags {
+    pub throttling_flag: bool,
+    pub state_count: u32,
+    pub state: u32,
+}
+
+/// `acpi_processor_reevaluate_tstate()`
+/// (processor_throttling.c:356-390): a dead CPU or a
+/// zero state count invalidates throttling; otherwise
+/// re-read the state and crank it back to 0, clearing
+/// the flag on any error.
+pub fn acpi_processor_reevaluate_tstate(
+    t: &mut TstateFlags,
+    is_dead: bool,
+    mut get_throttling: impl FnMut() -> i32,
+    mut set_throttling: impl FnMut(i32) -> i32,
+) -> i32 {
+    if is_dead || t.state_count == 0 {
+        t.throttling_flag = false;
+        return 0;
+    }
+    t.throttling_flag = true;
+    let mut result = get_throttling();
+    if result == 0 && t.state != 0 {
+        result = set_throttling(0);
+    }
+    if result != 0 {
+        t.throttling_flag = false;
+    }
+    result
+}
+
 /// `acpi_processor_get_throttling_control()`
 /// (processor_throttling.c:400-476): exactly two buffer
 /// entries of at least `sizeof(struct acpi_ptc_register)`,
