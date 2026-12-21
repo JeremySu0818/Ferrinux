@@ -62,7 +62,110 @@ pub const ACPI_TYPE_BUFFER: u32 = 2;
 pub const ACPI_TYPE_PACKAGE: u32 = 4;
 
 /// Negative errnos returned by the probe.
+/// `ACPI_PSD_REV0_ENTRIES` / `ACPI_PSD_REV0_REVISION`
+/// (include/acpi/processor.h).
+pub const ACPI_PSD_REV0_ENTRIES: u64 = 5;
+pub const ACPI_PSD_REV0_REVISION: u64 = 0;
+/// `DOMAIN_COORD_TYPE_*` (processor.h).
+pub const DOMAIN_COORD_TYPE_SW_ALL: u64 = 0xfc;
+pub const DOMAIN_COORD_TYPE_SW_ANY: u64 = 0xfd;
+pub const DOMAIN_COORD_TYPE_HW_ALL: u64 = 0xfe;
+
+/// One entry of a nested integer package: only the
+/// `acpi_extract_package` "NNNNN" shape is modeled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NestedIntEntry {
+    Integer(u64),
+    Other,
+}
+
+/// A nested evaluated integer package, fixed capacity 8.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NestedIntPackage {
+    pub entries: [NestedIntEntry; 8],
+    pub len: usize,
+}
+
+impl NestedIntPackage {
+    pub fn from_slice(entries: &[NestedIntEntry]) -> NestedIntPackage {
+        let mut arr = [NestedIntEntry::Other; 8];
+        let n = entries.len().min(8);
+        arr[..n].copy_from_slice(&entries[..n]);
+        NestedIntPackage {
+            entries: arr,
+            len: entries.len(),
+        }
+    }
+}
+
+/// `struct acpi_psd_package` (processor.h): the
+/// `domain_info` of `struct cpc_desc`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AcpiPsdPackage {
+    pub num_entries: u64,
+    pub revision: u64,
+    pub domain: u64,
+    pub coord_type: u64,
+    pub num_processors: u64,
+}
+
+/// `acpi_get_psd()` (cppc_acpi.c:479-545) over the value
+/// model. `psd_pkg` is the evaluated `_PSD` package:
+/// `None` models `AE_NOT_FOUND` (optional → 0); the
+/// package must hold exactly one sub-package of five
+/// integers (`acpi_extract_package` "NNNNN"). On
+/// success `domain_info` is filled; every rejection is
+/// `-EFAULT` (upstream `result` stays `-EFAULT` on all
+/// validation failures).
+pub fn acpi_get_psd(
+    psd_pkg: Option<&[CpcPkgEntry]>,
+    domain_info: &mut AcpiPsdPackage,
+) -> i32 {
+    let Some(pkg) = psd_pkg else {
+        return 0;
+    };
+    if pkg.len() != 1 {
+        return E_EFAULT;
+    }
+    let CpcPkgEntry::Nested(inner) = pkg[0] else {
+        return E_EFAULT;
+    };
+    // The "NNNNN" extract: the sub-package must hold
+    // exactly five integers.
+    if inner.len != 5 {
+        return E_EFAULT;
+    }
+    let mut vals = [0u64; 5];
+    for (slot, entry) in vals.iter_mut().zip(inner.entries.iter().take(5)) {
+        let NestedIntEntry::Integer(v) = entry else {
+            return E_EFAULT;
+        };
+        *slot = *v;
+    }
+    *domain_info = AcpiPsdPackage {
+        num_entries: vals[0],
+        revision: vals[1],
+        domain: vals[2],
+        coord_type: vals[3],
+        num_processors: vals[4],
+    };
+    if domain_info.num_entries != ACPI_PSD_REV0_ENTRIES {
+        return E_EFAULT;
+    }
+    if domain_info.revision != ACPI_PSD_REV0_REVISION {
+        return E_EFAULT;
+    }
+    if domain_info.coord_type != DOMAIN_COORD_TYPE_SW_ALL
+        && domain_info.coord_type != DOMAIN_COORD_TYPE_SW_ANY
+        && domain_info.coord_type != DOMAIN_COORD_TYPE_HW_ALL
+    {
+        return E_EFAULT;
+    }
+    0
+}
+
 pub const E_ENODATA: i32 = -61;
+pub const E_EFAULT: i32 = -14;
 pub const E_ENODEV: i32 = -19;
 pub const E_ENOMEM: i32 = -12;
 pub const E_EINVAL: i32 = -22;
@@ -100,6 +203,9 @@ pub enum CpcPkgEntry {
     Gas(CpcReg),
     /// Any other package (the RESOURCE_PRIORITY leg).
     Package,
+    /// A nested integer package (the `_PSD` single
+    /// element), fixed-capacity with an explicit length.
+    Nested(NestedIntPackage),
     /// Any other object type.
     Other,
 }

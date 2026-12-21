@@ -144,6 +144,66 @@ fn resource_priority_package_leg() {
     assert_eq!(acpi_cppc_processor_probe(&pkg, 0, true, seams()), Err(E_ENODATA));
 }
 
+fn psd_pkg(inner: &[NestedIntEntry]) -> Vec<CpcPkgEntry> {
+    vec![CpcPkgEntry::Nested(NestedIntPackage::from_slice(inner))]
+}
+
+fn ni(v: u64) -> NestedIntEntry {
+    NestedIntEntry::Integer(v)
+}
+
+#[test]
+fn psd_optional_and_valid() {
+    let mut info = AcpiPsdPackage::default();
+    // AE_NOT_FOUND: optional, returns 0, info untouched.
+    assert_eq!(acpi_get_psd(None, &mut info), 0);
+    assert_eq!(info, AcpiPsdPackage::default());
+    let pkg = psd_pkg(&[
+        ni(5),
+        ni(0),
+        ni(0x1000),
+        ni(DOMAIN_COORD_TYPE_HW_ALL),
+        ni(2),
+    ]);
+    assert_eq!(acpi_get_psd(Some(&pkg), &mut info), 0);
+    assert_eq!(info.domain, 0x1000);
+    assert_eq!(info.coord_type, DOMAIN_COORD_TYPE_HW_ALL);
+    assert_eq!(info.num_processors, 2);
+}
+
+#[test]
+fn psd_rejections() {
+    let mut info = AcpiPsdPackage::default();
+    // Wrong outer count.
+    assert_eq!(acpi_get_psd(Some(&[]), &mut info), E_EFAULT);
+    // Non-package element.
+    assert_eq!(
+        acpi_get_psd(Some(&[CpcPkgEntry::Integer(5)]), &mut info),
+        E_EFAULT
+    );
+    // Short inner package.
+    let pkg = psd_pkg(&[ni(5), ni(0)]);
+    assert_eq!(acpi_get_psd(Some(&pkg), &mut info), E_EFAULT);
+    // Non-integer element.
+    let pkg = psd_pkg(&[
+        ni(5),
+        ni(0),
+        NestedIntEntry::Other,
+        ni(0xfd),
+        ni(1),
+    ]);
+    assert_eq!(acpi_get_psd(Some(&pkg), &mut info), E_EFAULT);
+    // Wrong num_entries / revision / coord_type.
+    let mk = |n: u64, r: u64, c: u64| {
+        psd_pkg(&[ni(n), ni(r), ni(0), ni(c), ni(1)])
+    };
+    assert_eq!(acpi_get_psd(Some(&mk(4, 0, 0xfd)), &mut info), E_EFAULT);
+    assert_eq!(acpi_get_psd(Some(&mk(5, 1, 0xfd)), &mut info), E_EFAULT);
+    assert_eq!(acpi_get_psd(Some(&mk(5, 0, 0x10)), &mut info), E_EFAULT);
+    assert_eq!(acpi_get_psd(Some(&mk(5, 0, 0xfc)), &mut info), 0);
+    assert_eq!(acpi_get_psd(Some(&mk(5, 0, 0xfe)), &mut info), 0);
+}
+
 #[test]
 fn v2_tail_fill() {
     let mut pkg = vec![CpcPkgEntry::Integer(21), CpcPkgEntry::Integer(2)];
