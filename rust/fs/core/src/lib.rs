@@ -15,6 +15,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod chdir;
 pub mod copy_file_range;
 pub mod fadvise;
 pub mod sendfile;
@@ -103,6 +104,8 @@ pub const MAY_EXEC: u32 = 0x0000_0001;
 pub const MAY_WRITE: u32 = 0x0000_0002;
 pub const MAY_READ: u32 = 0x0000_0004;
 pub const MAY_APPEND: u32 = 0x0000_0008;
+/// `MAY_CHDIR` (include/linux/fs.h).
+pub const MAY_CHDIR: u32 = 0x0000_0040;
 pub const MAY_OPEN: u32 = 0x0000_0020;
 pub const MAY_NOT_BLOCK: u32 = 0x0000_0080;
 

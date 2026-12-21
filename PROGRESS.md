@@ -1275,6 +1275,10 @@ print at its upstream position).
   `docs/evidence/fs-futimens/`; image
   `dcd7dd0f…`): fd form of `vfs_utimes`.
   Host cells 4/4.
+- CHDIR LANDED (matrix fs-chdir **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-chdir/`;
+  image `c1118936…`): `do_chdir` / `do_fchdir`
+  with `FsPwd` cwd model. Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
