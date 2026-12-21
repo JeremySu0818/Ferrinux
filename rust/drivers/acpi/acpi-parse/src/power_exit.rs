@@ -511,6 +511,33 @@ pub fn acpi_processor_driver_init(
     (0, steps)
 }
 
+/// `acpi_processor_driver_exit()` (processor_driver.c:297):
+/// cpufreq notifier removal (when initialized), cpuhp
+/// state removal, driver unregister, idle driver
+/// unregister. ACPI-disabled is a no-op.
+pub fn acpi_processor_driver_exit(
+    acpi_disabled: bool,
+    cpufreq_initialized: bool,
+) -> [&'static str; 5] {
+    if acpi_disabled {
+        return ["", "", "", "", ""];
+    }
+    let mut steps = ["", "", "", "", ""];
+    let mut n = 0usize;
+    if cpufreq_initialized {
+        steps[n] = "unregister_cpufreq";
+        n += 1;
+    }
+    steps[n] = "remove_cpuhp_online";
+    n += 1;
+    steps[n] = "remove_cpuhp_dead";
+    n += 1;
+    steps[n] = "driver_unregister";
+    n += 1;
+    steps[n] = "unregister_idle_driver";
+    steps
+}
+
 /// `acpi_processor_power_exit` (processor_idle.c:1179):
 /// unregister the cpuidle device when `power` is set
 /// and clear `power_setup_done` (unless boot-disabled).

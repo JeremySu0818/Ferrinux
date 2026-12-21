@@ -558,6 +558,31 @@ fn driver_init_sequence() {
 }
 
 #[test]
+fn driver_exit_sequence() {
+    assert_eq!(
+        acpi_processor_driver_exit(false, true),
+        [
+            "unregister_cpufreq",
+            "remove_cpuhp_online",
+            "remove_cpuhp_dead",
+            "driver_unregister",
+            "unregister_idle_driver"
+        ]
+    );
+    assert_eq!(
+        acpi_processor_driver_exit(false, false),
+        [
+            "remove_cpuhp_online",
+            "remove_cpuhp_dead",
+            "driver_unregister",
+            "unregister_idle_driver",
+            ""
+        ]
+    );
+    assert_eq!(acpi_processor_driver_exit(true, true), ["", "", "", "", ""]);
+}
+
+#[test]
 fn exit_flag() {
     let mut f = PowerFlags {
         power: true,
