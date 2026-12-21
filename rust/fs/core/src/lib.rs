@@ -32,6 +32,7 @@ pub mod open;
 pub mod path_openat;
 pub mod permission;
 pub mod read_write;
+pub mod readv;
 pub mod rename;
 pub mod rename_at2;
 pub mod stat;

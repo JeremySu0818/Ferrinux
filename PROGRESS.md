@@ -950,6 +950,11 @@ print at its upstream position).
   image `0815506f…`): `fs-core::statfs`
   (`vfs_statfs`, `statfs_by_dentry`, `user_statfs`,
   `fd_statfs`, `vfs_get_fsid`). Host cells 3/3.
+- READV LOOP LANDED (matrix fs-readv **pass=20
+  fail=0** (of 20); evidence `docs/evidence/fs-readv/`;
+  image `50883544…`): `fs-core::readv`
+  (`do_loop_readv_writev`) over the landed
+  `vfs_read` / `vfs_write` gates. Host cells 4/4.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
