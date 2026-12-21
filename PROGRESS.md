@@ -1052,6 +1052,10 @@ print at its upstream position).
   image `de6b29ed…`): `fs-core::close` (`close_fd`,
   `sys_close`) with ERESTART* → -EINTR mapping.
   Host cells 2/2.
+- EVENTFD LANDED (matrix fs-eventfd **pass=20
+  fail=0** (of 20); evidence `docs/evidence/fs-eventfd/`;
+  image `406e4153…`): `fs-core::eventfd`
+  (`do_eventfd`, `EventfdTable`). Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
