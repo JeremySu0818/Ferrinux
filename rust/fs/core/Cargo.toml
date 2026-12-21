@@ -1,0 +1,11 @@
+[package]
+name = "fs-core"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux VFS core subset (fs/inode.c, fs/dcache.c, fs/super.c, fs/mount.c, fs/namei.c; pinned v7.3.9)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

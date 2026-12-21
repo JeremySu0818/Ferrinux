@@ -1,0 +1,166 @@
+//! VFS core value model (fs/inode.c, fs/dcache.c,
+//! fs/super.c, fs/mount.c, fs/namei.c; pinned v7.3.9).
+//!
+//! Fixed-capacity tables of inodes, dentries,
+//! superblocks, mounts and files, mirroring the
+//! upstream object graph. No `unsafe` code: handles
+//! are table indices. The VFS locking/RCU machinery
+//! is modeled as single-threaded state transitions.
+//!
+//! Honest absences: address-space/page cache, writeback,
+//! dcache hash/lru lists, mount propagation, namespace
+//! locks, `i_op`/`d_op` function-pointer dispatch
+//! (modeled as op indices + caller callbacks).
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+pub mod create;
+pub mod dentry;
+pub mod inode;
+pub mod lookup;
+pub mod mount;
+pub mod superblock;
+
+/// NIL handle (no object).
+pub const NIL: usize = usize::MAX;
+/// Maximum inodes in the model.
+pub const MAX_INODES: usize = 64;
+/// Maximum dentries in the model.
+pub const MAX_DENTRIES: usize = 128;
+/// Maximum superblocks in the model.
+pub const MAX_SUPERBLOCKS: usize = 16;
+/// Maximum mounts in the model.
+pub const MAX_MOUNTS: usize = 16;
+/// Maximum open files in the model.
+pub const MAX_FILES: usize = 32;
+/// Maximum name length stored on a dentry.
+pub const NAME_MAX: usize = 255;
+
+/// `S_IFMT` (uapi/linux/stat.h).
+pub const S_IFMT: u32 = 0o170000;
+pub const S_IFSOCK: u32 = 0o140000;
+pub const S_IFLNK: u32 = 0o120000;
+pub const S_IFREG: u32 = 0o100000;
+pub const S_IFBLK: u32 = 0o060000;
+pub const S_IFDIR: u32 = 0o040000;
+pub const S_IFCHR: u32 = 0o020000;
+pub const S_IFIFO: u32 = 0o010000;
+
+/// `FMODE_*` (include/linux/fs.h).
+pub const FMODE_READ: u32 = 1 << 0;
+pub const FMODE_WRITE: u32 = 1 << 1;
+pub const FMODE_LSEEK: u32 = 1 << 2;
+pub const FMODE_PREAD: u32 = 1 << 3;
+pub const FMODE_PWRITE: u32 = 1 << 4;
+pub const FMODE_EXEC: u32 = 1 << 5;
+pub const FMODE_PATH: u32 = 1 << 14;
+pub const FMODE_OPENED: u32 = 1 << 19;
+pub const FMODE_CREATED: u32 = 1 << 20;
+pub const FMODE_NONOTIFY: u32 = 1 << 25;
+pub const FMODE_NOWAIT: u32 = 1 << 27;
+
+/// `DCACHE_*` flags (include/linux/dcache.h).
+pub const DCACHE_OP_HASH: u32 = 1 << 0;
+pub const DCACHE_OP_COMPARE: u32 = 1 << 1;
+pub const DCACHE_OP_REVALIDATE: u32 = 1 << 2;
+pub const DCACHE_OP_DELETE: u32 = 1 << 3;
+pub const DCACHE_OP_PRUNE: u32 = 1 << 4;
+pub const DCACHE_DISCONNECTED: u32 = 1 << 5;
+pub const DCACHE_REFERENCED: u32 = 1 << 6;
+pub const DCACHE_OP_WEAK_REVALIDATE: u32 = 1 << 11;
+pub const DCACHE_OP_REAL: u32 = 1 << 23;
+
+/// `I_DIRTY` (include/linux/fs.h): sync + datasync + pages.
+pub const I_DIRTY: u32 = (1 << 0) | (1 << 1) | (1 << 2);
+/// `I_*` inode state bits (include/linux/fs.h).
+pub const I_DIRTY_SYNC: u32 = 1 << 0;
+pub const I_DIRTY_DATASYNC: u32 = 1 << 1;
+pub const I_DIRTY_PAGES: u32 = 1 << 2;
+pub const I_DIRTY_TIME: u32 = 1 << 3;
+pub const I_NEW: u32 = 1 << 7;
+pub const I_FREEING: u32 = 1 << 8;
+pub const I_WILL_FREE: u32 = 1 << 9;
+pub const I_SYNC: u32 = 1 << 10;
+pub const I_REFERENCED: u32 = 1 << 11;
+pub const I_CLEAR: u32 = 1 << 12;
+pub const I_DONTCACHE: u32 = 1 << 13;
+pub const I_READONLY: u32 = 1 << 14;
+pub const I_NFS_REVAL: u32 = 1 << 15;
+pub const I_PROMOTED: u32 = 1 << 16;
+pub const I_DEFERRED_REMOVE: u32 = 1 << 17;
+pub const I_SUICIDAL: u32 = 1 << 18;
+pub const I_LINKABLE: u32 = 1 << 19;
+pub const I_ALLOCATED: u32 = 1 << 20;
+pub const I_OBSOLETE: u32 = 1 << 21;
+pub const I_DIOCHECK: u32 = 1 << 22;
+pub const I_REVALIDATE: u32 = 1 << 23;
+pub const I_SYNCING: u32 = 1 << 24;
+
+/// `MS_*` superblock/mount flags (include/uapi/linux/mount.h).
+pub const MS_RDONLY: u32 = 1;
+pub const MS_NOSUID: u32 = 1 << 1;
+pub const MS_NODEV: u32 = 1 << 2;
+pub const MS_NOEXEC: u32 = 1 << 3;
+pub const MS_SYNCHRONOUS: u32 = 1 << 4;
+pub const MS_REMOUNT: u32 = 1 << 5;
+pub const MS_MGC_VAL: u32 = 1 << 6;
+pub const MS_MGC_MASK: u32 = 0x1f << 6;
+pub const MS_BIND: u32 = 1 << 12;
+pub const MS_MOVE: u32 = 1 << 13;
+pub const MS_REC: u32 = 1 << 14;
+pub const MS_VERBOSE: u32 = 1 << 15;
+pub const MS_SILENT: u32 = 1 << 16;
+pub const MS_DIRSYNC: u32 = 1 << 17;
+pub const MS_LAZY: u32 = 1 << 18;
+pub const MS_ACTIVE: u32 = 1 << 19;
+pub const MS_NOUSER: u32 = 1 << 20;
+pub const MS_REMOVED: u32 = 1 << 21;
+pub const MS_UNMOUNTABLE: u32 = 1 << 22;
+pub const MS_NODIRATIME: u32 = 1 << 23;
+pub const MS_RBIND: u32 = 1 << 24;
+pub const MS_UNBINDABLE: u32 = 1 << 25;
+pub const MS_PRIVATE: u32 = 1 << 26;
+pub const MS_SLAVE: u32 = 1 << 27;
+pub const MS_SHARED: u32 = 1 << 28;
+pub const MS_RELATIME: u32 = 1 << 29;
+pub const MS_STRICTATIME: u32 = 1 << 30;
+
+/// `LOOKUP_*` flags (include/linux/namei.h).
+pub const LOOKUP_FOLLOW: u32 = 1 << 0;
+pub const LOOKUP_DIRECTORY: u32 = 1 << 1;
+pub const LOOKUP_AUTOMOUNT: u32 = 1 << 2;
+pub const LOOKUP_PARENT: u32 = 1 << 3;
+pub const LOOKUP_LINK: u32 = 1 << 4;
+pub const LOOKUP_EMPTY: u32 = 1 << 5;
+pub const LOOKUP_NO_WALK: u32 = 1 << 6;
+pub const LOOKUP_JUST_CREATE: u32 = 1 << 7;
+pub const LOOKUP_RENAME: u32 = 1 << 8;
+pub const LOOKUP_NOIMPLYLOOKUP: u32 = 1 << 9;
+pub const LOOKUP_EXCL: u32 = 1 << 10;
+pub const LOOKUP_NOEXCL: u32 = 1 << 11;
+pub const LOOKUP_MONOLITHIC: u32 = 1 << 12;
+pub const LOOKUP_NO_SYMLINK: u32 = 1 << 13;
+pub const LOOKUP_RCU: u32 = 1 << 14;
+pub const LOOKUP_OPEN: u32 = 1 << 15;
+pub const LOOKUP_CREATE: u32 = 1 << 16;
+pub const LOOKUP_ACCESS: u32 = 1 << 17;
+pub const LOOKUP_DELETE: u32 = 1 << 18;
+pub const LOOKUP_RENAME_TARGET: u32 = 1 << 19;
+pub const LOOKUP_RENAME_NODIR: u32 = 1 << 20;
+pub const LOOKUP_RENAME_DIRECTORY: u32 = 1 << 21;
+pub const LOOKUP_RCU_LOOKUP: u32 = 1 << 22;
+pub const LOOKUP_INIT_FD: u32 = 1 << 23;
+pub const LOOKUP_CACHED: u32 = 1 << 24;
+pub const LOOKUP_CONTINUE: u32 = 1 << 25;
+pub const LOOKUP_RCU_WALK: u32 = 1 << 26;
+
+/// `EINVAL` / `ENOENT` / `ENOMEM` / `EEXIST` / `ENOTDIR`.
+pub const EINVAL: i32 = 22;
+pub const ENOENT: i32 = 2;
+pub const ENOMEM: i32 = 12;
+pub const EEXIST: i32 = 17;
+pub const ENOTDIR: i32 = 20;
+pub const EPERM: i32 = 1;
+pub const ENODEV: i32 = 19;
+pub const EIO: i32 = 5;

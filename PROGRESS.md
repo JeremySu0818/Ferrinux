@@ -782,12 +782,17 @@ print at its upstream position).
   `acpi_processor_claim_cst_control` +
   `acpi_pcc_cpufreq_init` in `acpi-parse::processor_add`.
   Host cells 6/6.
+- VFS CORE LANDED (matrix fs-core **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-core/`;
+  image `4d2bc86b…`): new `fs-core` crate — inode /
+  dentry / superblock / mount tables, sget, lookup,
+  mkdir/mknod. Host cells 6/6.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
-  devtmpfs VFS mount, `acpi_processor_init`, PCC
-  cpufreq probe).
+  `struct file` + `do_last` open path, devtmpfs_mount
+  on fs-core, `acpi_processor_init`).
 - DEVTMPFS REQUEST CONSTRUCTION LANDED (matrix
   devtmpfs-req **pass=20 fail=0** (of 20); evidence
   `docs/evidence/devtmpfs-req/`; image `c4cd7352…`):

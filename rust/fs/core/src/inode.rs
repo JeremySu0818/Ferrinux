@@ -1,0 +1,188 @@
+//! `struct inode` (fs/inode.c, include/linux/fs.h):
+//! allocation, reference counting, iget/clear_inode.
+
+use super::{
+    ENOMEM, I_ALLOCATED, I_CLEAR, I_DIRTY, I_FREEING, I_NEW, MAX_INODES,
+};
+
+/// `struct inode` value model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Inode {
+    pub i_mode: u32,
+    pub i_uid: u32,
+    pub i_gid: u32,
+    pub i_rdev: u64,
+    pub i_size: i64,
+    pub i_nlink: u32,
+    pub i_ino: u64,
+    pub i_generation: u32,
+    pub i_state: u32,
+    /// Owning superblock handle.
+    pub i_sb: usize,
+    /// `i_op` operations index.
+    pub i_op: u32,
+    /// `i_fop` operations index.
+    pub i_fop: u32,
+    /// `i_private` tag.
+    pub i_private: u64,
+    /// Reference count (`i_count`).
+    pub count: u32,
+    pub allocated: bool,
+}
+
+impl Inode {
+    pub fn is_dir(&self) -> bool {
+        self.i_mode & super::S_IFMT == super::S_IFDIR
+    }
+    pub fn is_reg(&self) -> bool {
+        self.i_mode & super::S_IFMT == super::S_IFREG
+    }
+    pub fn is_chrdev(&self) -> bool {
+        self.i_mode & super::S_IFMT == super::S_IFCHR
+    }
+    pub fn is_blkdev(&self) -> bool {
+        self.i_mode & super::S_IFMT == super::S_IFBLK
+    }
+    pub fn is_symlink(&self) -> bool {
+        self.i_mode & super::S_IFMT == super::S_IFLNK
+    }
+    pub fn mark_dirty(&mut self) {
+        self.i_state |= I_DIRTY;
+    }
+    pub fn is_dirty(&self) -> bool {
+        self.i_state & I_DIRTY != 0
+    }
+}
+
+/// The inode table (the hash/lru lists are modeled as
+/// the table itself).
+#[derive(Clone, Debug)]
+pub struct InodeTable {
+    pub inodes: [Option<Inode>; MAX_INODES],
+    pub next_ino: u64,
+}
+
+impl Default for InodeTable {
+    fn default() -> Self {
+        InodeTable {
+            inodes: core::array::from_fn(|_| None),
+            next_ino: 1,
+        }
+    }
+}
+
+impl InodeTable {
+    /// `alloc_inode()` (fs/inode.c): take a free slot,
+    /// mark it `I_NEW` + allocated, count 1.
+    pub fn alloc_inode(&mut self, sb: usize) -> Result<usize, i32> {
+        for (i, slot) in self.inodes.iter_mut().enumerate() {
+            if slot.is_none() {
+                *slot = Some(Inode {
+                    i_sb: sb,
+                    i_state: I_NEW | I_ALLOCATED,
+                    count: 1,
+                    allocated: true,
+                    ..Default::default()
+                });
+                return Ok(i);
+            }
+        }
+        Err(ENOMEM)
+    }
+
+    pub fn get(&self, handle: usize) -> Option<&Inode> {
+        self.inodes.get(handle).and_then(|s| s.as_ref())
+    }
+    pub fn get_mut(&mut self, handle: usize) -> Option<&mut Inode> {
+        self.inodes.get_mut(handle).and_then(|s| s.as_mut())
+    }
+
+    /// `ihold()` (fs/inode.c): bump the reference count.
+    pub fn ihold(&mut self, handle: usize) -> bool {
+        if let Some(inode) = self.get_mut(handle) {
+            inode.count += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// `iget_locked()` (fs/inode.c): find an existing
+    /// inode by number in `sb`, holding it; else
+    /// allocate a new one with `i_ino` set.
+    pub fn iget_locked(&mut self, sb: usize, ino: u64) -> Result<usize, i32> {
+        for (i, slot) in self.inodes.iter().enumerate() {
+            if let Some(inode) = slot {
+                if inode.allocated && inode.i_sb == sb && inode.i_ino == ino {
+                    self.ihold(i);
+                    return Ok(i);
+                }
+            }
+        }
+        let handle = self.alloc_inode(sb)?;
+        self.inodes[handle].as_mut().unwrap().i_ino = ino;
+        Ok(handle)
+    }
+
+    /// `iput()` (fs/inode.c): drop a reference; at zero
+    /// run `clear_inode` (I_CLEAR, count stays, slot
+    /// freed when not dirty — the dirty path is a
+    /// recorded writeback seam).
+    pub fn iput(&mut self, handle: usize) -> bool {
+        let Some(inode) = self.get_mut(handle) else {
+            return false;
+        };
+        if inode.count == 0 {
+            return false;
+        }
+        inode.count -= 1;
+        if inode.count != 0 {
+            return true;
+        }
+        if inode.i_state & I_DIRTY == 0 {
+            self.inodes[handle] = None;
+        } else {
+            inode.i_state |= I_CLEAR | I_FREEING;
+            self.inodes[handle] = None;
+        }
+        true
+    }
+
+    /// `new_inode()` (fs/inode.c): allocate with a
+    /// fresh `i_ino` from the sb counter.
+    pub fn new_inode(&mut self, sb: usize) -> Result<usize, i32> {
+        let handle = self.alloc_inode(sb)?;
+        let ino = self.next_ino;
+        self.next_ino += 1;
+        self.inodes[handle].as_mut().unwrap().i_ino = ino;
+        Ok(handle)
+    }
+
+    /// `clear_inode()` (fs/inode.c): mark the inode
+    /// clean and freeable.
+    pub fn clear_inode(&mut self, handle: usize) {
+        if let Some(inode) = self.get_mut(handle) {
+            inode.i_state |= I_CLEAR | I_FREEING;
+            inode.i_state &= !I_DIRTY;
+        }
+    }
+
+    /// `inode_inc_iversion` / generation bump helper:
+    /// `i_generation` increments on metadata change.
+    pub fn bump_generation(&mut self, handle: usize) {
+        if let Some(inode) = self.get_mut(handle) {
+            inode.i_generation = inode.i_generation.wrapping_add(1);
+        }
+    }
+
+    pub fn allocated_count(&self) -> usize {
+        self.inodes.iter().filter(|s| s.is_some()).count()
+    }
+}
+
+/// `init_special_inode()` (fs/inode.c): set mode, rdev
+/// and the generic file operations for a device inode.
+pub fn init_special_inode(inode: &mut Inode, mode: u32, rdev: u64) {
+    inode.i_mode = mode;
+    inode.i_rdev = rdev;
+}

@@ -119,6 +119,7 @@ members = [
     "drivers/hid",
     "fs/chardev",
     "fs/binfmt-elf",
+    "fs/core",
     "drivers/i2c",
     "net/core",
     "sound/core",
