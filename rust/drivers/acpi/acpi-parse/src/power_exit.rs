@@ -438,6 +438,27 @@ pub fn acpi_processor_start(
     0
 }
 
+/// `acpi_processor_stop()` (processor_driver.c:186):
+/// remove the notify handler, then exit power, CPPC,
+/// and thermal in that order. Returns `None` when
+/// there is no ACPI companion device, else `Some(())`.
+pub fn acpi_processor_stop(
+    has_device: bool,
+    mut remove_notify: impl FnMut(),
+    mut power_exit: impl FnMut(),
+    mut cppc_exit: impl FnMut(),
+    mut thermal_exit: impl FnMut(),
+) -> Option<()> {
+    if !has_device {
+        return None;
+    }
+    remove_notify();
+    power_exit();
+    cppc_exit();
+    thermal_exit();
+    Some(())
+}
+
 /// `acpi_processor_power_exit` (processor_idle.c:1179):
 /// unregister the cpuidle device when `power` is set
 /// and clear `power_setup_done` (unless boot-disabled).

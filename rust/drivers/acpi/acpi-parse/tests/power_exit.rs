@@ -482,6 +482,33 @@ fn processor_start_orchestration() {
 }
 
 #[test]
+fn processor_stop_order() {
+    let calls = RefCell::new(Vec::<&'static str>::new());
+    assert_eq!(
+        acpi_processor_stop(
+            true,
+            || calls.borrow_mut().push("notify"),
+            || calls.borrow_mut().push("power_exit"),
+            || calls.borrow_mut().push("cppc_exit"),
+            || calls.borrow_mut().push("thermal_exit"),
+        ),
+        Some(())
+    );
+    assert_eq!(
+        calls.borrow().as_slice(),
+        ["notify", "power_exit", "cppc_exit", "thermal_exit"]
+    );
+    assert_eq!(
+        acpi_processor_stop(true, || {}, || {}, || {}, || {}),
+        Some(())
+    );
+    assert_eq!(
+        acpi_processor_stop(false, || panic!("no notify"), || {}, || {}, || {}),
+        None
+    );
+}
+
+#[test]
 fn exit_flag() {
     let mut f = PowerFlags {
         power: true,
