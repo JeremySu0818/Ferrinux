@@ -20000,6 +20000,73 @@ fn f7_vt_con_init() -> i32 {
         }
     }
     fvt_vt_endstate_gates();
+    // F.VT runtime layer (vt.c:1086 vc_allocate, :3742 con_install,
+    // :3792 con_shutdown, :3800 con_cleanup): exercise the LIVE
+    // console-1 lifecycle over the same device state. Upstream is
+    // silent here — the gates are fail-loud state checks only.
+    {
+        let mut io = FvtVgaIo;
+        if drivers_tty::vt::vc_allocate(vt, vga, &mut io, 1).is_err() {
+            panic_fvt_vt_console(0x1251);
+        }
+        let vc1 = match &vt.cons[1] {
+            Some(v) => v,
+            None => panic_fvt_vt_console(0x1251),
+        };
+        if vc1.vc_num != 1
+            || vc1.vc_cols != 80
+            || vc1.vc_rows != 25
+            || vc1.vc_size_row != 160
+            || vc1.vc_screenbuf_size != 4000
+            || !vc1.vc_can_do_color
+            || vc1.vc_complement_mask == 0
+            || vc1.vc_s_complement_mask != vc1.vc_complement_mask
+            || vc1.vc_origin != 0
+            || vc1.vc_pos != 0
+            || vc1.vc_mode != drivers_tty::vt::KD_TEXT
+            || vc1.vc_def_color != 7
+            || vc1.vc_ulcolor != 3
+            || vc1.vc_itcolor != 2
+            || vc1.vc_halfcolor != 0x08
+            || !vc1.vc_utf
+            || vc1.vc_deccm != 1
+        {
+            panic_fvt_vt_console(0x1252);
+        }
+        // do_clear=1: the 80x25 screenbuf is erase-filled.
+        if vc1.vc_video_erase_char == 0
+            || !vc1.vc_screenbuf[..2000]
+                .iter()
+                .all(|&w| w == vc1.vc_video_erase_char)
+        {
+            panic_fvt_vt_console(0x1253);
+        }
+        if vt.cons[0].is_some() || vt.vc.vc_num != 0 {
+            panic_fvt_vt_console(0x1254);
+        }
+        // con_install reuses the allocation and marks the port.
+        if drivers_tty::vt::con_install(vt, vga, &mut io, 1).is_err() || !vt.port_tty[1] {
+            panic_fvt_vt_console(0x1255);
+        }
+        // Second install while the port has a tty: -ERESTARTSYS.
+        if drivers_tty::vt::con_install(vt, vga, &mut io, 1)
+            != Err(drivers_tty::vt::VcAllocErr::RestartSys)
+        {
+            panic_fvt_vt_console(0x1256);
+        }
+        drivers_tty::vt::con_close(vt, 1);
+        if !vt.port_tty[1] || vt.cons[1].is_none() {
+            panic_fvt_vt_console(0x1257);
+        }
+        drivers_tty::vt::con_shutdown(vt, 1);
+        if vt.port_tty[1] {
+            panic_fvt_vt_console(0x1258);
+        }
+        drivers_tty::vt::con_cleanup(vt, 1);
+        if vt.cons[1].is_some() {
+            panic_fvt_vt_console(0x1259);
+        }
+    }
     0
 }
 

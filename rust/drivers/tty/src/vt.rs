@@ -382,10 +382,18 @@ pub struct VtCore {
     pub want_console: i32,
     pub last_console: usize,
     /// `vc_cons[0].d` (the `struct vc vc_cons[]` table,
-    /// console_struct.h:203) — the ONE console of MIN_NR_CONSOLES;
-    /// cons[1..62].d stay NULL (recorded; `vc_allocate` is the
-    /// runtime layer).
+    /// console_struct.h:203) — the ONE console of MIN_NR_CONSOLES,
+    /// allocated by the boot-time `con_init` loop.
     pub vc: VcData,
+    /// `vc_cons[num].d` for num >= 1 — the runtime `vc_allocate`
+    /// table (vt.c:192-205 `struct vc_cons`). Index 0 is always
+    /// `None` here: console 0 lives in `vc` (the con_init era
+    /// allocation, :3887-3896).
+    pub cons: [Option<VcData>; MAX_NR_CONSOLES],
+    /// `vc->port.tty != NULL` per console (con_install's
+    /// "still being freed" check, vt.c:3756; con_shutdown's
+    /// clear, :3794).
+    pub port_tty: [bool; MAX_NR_CONSOLES],
 }
 
 impl Default for VtCore {
@@ -415,6 +423,8 @@ impl VtCore {
             want_console: -1,
             last_console: 0,
             vc: VcData::zeroed(),
+            cons: [None; MAX_NR_CONSOLES],
+            port_tty: [false; MAX_NR_CONSOLES],
         }
     }
 
@@ -552,41 +562,41 @@ pub fn update_attr(vga: &VgaCon, vc: &mut VcData) {
 /// with `vc_mode != KD_GRAPHICS`; `vgacon_set_palette` adds the
 /// VGAC/blanked/VISIBLE gates (during the con_init LOOP the vc is
 /// NOT yet visible → the leg is SILENT there — design §10).
-fn set_palette(vt: &VtCore, vga: &VgaCon, io: &mut dyn VgaIo) {
+fn set_palette(vga: &VgaCon, io: &mut dyn VgaIo, vc: &VcData, visible: bool) {
     // `if (vc->vc_mode != KD_GRAPHICS && vc->vc_sw->con_set_palette)`
-    if vt.vc.vc_mode != KD_GRAPHICS {
-        vgacon::vgacon_set_palette(vga, io, &vt.vc, vt.con_is_visible());
+    if vc.vc_mode != KD_GRAPHICS {
+        vgacon::vgacon_set_palette(vga, io, vc, visible);
     }
 }
 
 /// `reset_palette()` (the palette copy + `set_palette(vc)`):
 /// called from `reset_vc`.
-fn reset_palette(vt: &mut VtCore, vga: &VgaCon, io: &mut dyn VgaIo) {
+fn reset_palette(vc: &mut VcData, vga: &VgaCon, io: &mut dyn VgaIo, visible: bool) {
     let mut k = 0usize;
     for j in 0..16usize {
-        vt.vc.vc_palette[k] = DEFAULT_RED[j] as u16;
+        vc.vc_palette[k] = DEFAULT_RED[j] as u16;
         k += 1;
-        vt.vc.vc_palette[k] = DEFAULT_GRN[j] as u16;
+        vc.vc_palette[k] = DEFAULT_GRN[j] as u16;
         k += 1;
-        vt.vc.vc_palette[k] = DEFAULT_BLU[j] as u16;
+        vc.vc_palette[k] = DEFAULT_BLU[j] as u16;
         k += 1;
     }
-    set_palette(vt, vga, io);
+    set_palette(vga, io, vc, visible);
 }
 
 /// `reset_vc()` (vt_ioctl.c:967-979). `vt_reset_unicode` and the
 /// `put_pid` legs are the recorded era absences (design §5.2).
-fn reset_vc(vt: &mut VtCore, vga: &VgaCon, io: &mut dyn VgaIo) {
-    vt.vc.vc_mode = KD_TEXT;
-    vt.vc.vt_mode = VtMode {
+fn reset_vc(vc: &mut VcData, vga: &VgaCon, io: &mut dyn VgaIo, visible: bool) {
+    vc.vc_mode = KD_TEXT;
+    vc.vt_mode = VtMode {
         mode: 0,
         waitv: false,
         relsig: 0,
         acqsig: 0,
         frsig: 0,
     };
-    vt.vc.vt_newvt = -1;
-    reset_palette(vt, vga, io);
+    vc.vt_newvt = -1;
+    reset_palette(vc, vga, io, visible);
 }
 
 /// `save_cur()` (vt.c:2262): `memcpy(&vc->saved_state, &vc->state,
@@ -635,30 +645,28 @@ pub enum CsiJ {
 /// `csi_J()` (vt.c:1537-1573). The `vc_uniscr_clear_*` legs no-op
 /// under the `vc_uni_lines` NULL guard (:419-430) — EXACTLY as in C
 /// with the unicode scrollback unallocated.
-fn csi_j(vt: &mut VtCore, io: &mut dyn VgaIo, vpar: CsiJ) {
+fn csi_j(vc: &mut VcData, io: &mut dyn VgaIo, vpar: CsiJ, should_update: bool) {
     let (count, start) = match vpar {
         CsiJ::CursorToEnd => {
             // :1541-1549 (uni legs: NULL-guard no-ops)
-            let vc = &vt.vc;
             let count = (vc.vc_scr_end - vc.vc_pos) >> 1;
             (count, vc.vc_pos)
         }
         CsiJ::Visible => {
             // :1560-1563 (CSI_J_VISIBLE; the do_clear arm)
-            let vc = &vt.vc;
             let count = (vc.vc_cols * vc.vc_rows) as usize;
             (count, vc.vc_origin)
         }
     };
-    let erase = vt.vc.vc_video_erase_char;
+    let erase = vc.vc_video_erase_char;
     // :1568
-    scr_memsetw(io, &mut vt.vc, start, erase, count);
+    scr_memsetw(io, vc, start, erase, count);
     // :1569-1570
-    if vt.con_should_update() {
-        do_update_region(io, &vt.vc, start, count);
+    if should_update {
+        do_update_region(io, vc, start, count);
     }
     // :1571
-    vt.vc.vc_need_wrap = false;
+    vc.vc_need_wrap = false;
 }
 
 /// `do_update_region()` (vt.c:630-657): the attribute-run walk over
@@ -720,28 +728,28 @@ pub fn do_update_region(io: &mut dyn VgaIo, vc: &VcData, start: usize, mut count
 /// `con_cursor(vc, false)`; `hide_softcursor` (:869-883 —
 /// `softcursor_original == -1` holds while CUR_SW is absent,
 /// asserted).
-fn hide_cursor(vga: &mut VgaCon, io: &mut dyn VgaIo, vt: &VtCore) {
-    debug_assert_eq!(vt.vc.softcursor_original, -1);
-    vgacon::vgacon_cursor(vga, io, &vt.vc, false);
+fn hide_cursor(vga: &mut VgaCon, io: &mut dyn VgaIo, vc: &VcData) {
+    debug_assert_eq!(vc.softcursor_original, -1);
+    vgacon::vgacon_cursor(vga, io, vc, false);
 }
 
 /// `set_cursor()` (vt.c:887-899).
-fn set_cursor(vt: &VtCore, vga: &mut VgaCon, io: &mut dyn VgaIo) {
-    if !vt.con_is_fg() || vt.console_blanked || vt.vc.vc_mode == KD_GRAPHICS {
+fn set_cursor(vga: &mut VgaCon, io: &mut dyn VgaIo, vc: &VcData, is_fg: bool, blanked: bool) {
+    if !is_fg || blanked || vc.vc_mode == KD_GRAPHICS {
         return;
     }
-    if vt.vc.vc_deccm != 0 {
+    if vc.vc_deccm != 0 {
         // :892 `vc_is_sel` clear_selection — the era has no
         // selection (VcData::is_sel stays false).
-        debug_assert!(!vt.vc.is_sel);
+        debug_assert!(!vc.is_sel);
         // :893 `add_softcursor` (vt.c:843-868): VRAM-inert without
         // CUR_SW.
-        debug_assert_eq!(vt.vc.vc_cursor_type & CUR_SW, 0);
-        if (vt.vc.vc_cursor_type & 0xf) != CUR_NONE {
-            vgacon::vgacon_cursor(vga, io, &vt.vc, true);
+        debug_assert_eq!(vc.vc_cursor_type & CUR_SW, 0);
+        if (vc.vc_cursor_type & 0xf) != CUR_NONE {
+            vgacon::vgacon_cursor(vga, io, vc, true);
         }
     } else {
-        hide_cursor(vga, io, vt);
+        hide_cursor(vga, io, vc);
     }
 }
 
@@ -750,23 +758,21 @@ fn set_cursor(vt: &VtCore, vga: &mut VgaCon, io: &mut dyn VgaIo) {
 /// refusal/unvisibility the origin falls back to the SCREENBUF
 /// (modeled as the 0-based shadow address space). Then the
 /// `vc_visible_origin`/`vc_scr_end`/`vc_pos` recomputes.
-fn set_origin(vt: &mut VtCore, vga: &mut VgaCon, io: &mut dyn VgaIo) {
-    let visible = vt.con_is_visible();
-    let blanked = vt.console_blanked;
+fn set_origin(vc: &mut VcData, vga: &mut VgaCon, io: &mut dyn VgaIo, visible: bool, blanked: bool) {
     let mut ok = false;
     if visible {
-        ok = vgacon::vgacon_set_origin(vga, io, &mut vt.vc, blanked);
+        ok = vgacon::vgacon_set_origin(vga, io, vc, blanked);
     }
     if !ok {
         // `vc->vc_origin = (unsigned long)vc->vc_screenbuf` — the
         // shadow space (design §10: NOT visible yet during vc_init).
-        vt.vc.vc_origin = 0;
+        vc.vc_origin = 0;
     }
-    let (row, x, y) = (vt.vc.vc_size_row as usize, vt.vc.state.x, vt.vc.state.y);
-    let origin = vt.vc.vc_origin;
-    vt.vc.vc_visible_origin = origin;
-    vt.vc.vc_scr_end = origin + vt.vc.vc_screenbuf_size as usize;
-    vt.vc.vc_pos = origin + row * y + 2 * x;
+    let (row, x, y) = (vc.vc_size_row as usize, vc.state.x, vc.state.y);
+    let origin = vc.vc_origin;
+    vc.vc_visible_origin = origin;
+    vc.vc_scr_end = origin + vc.vc_screenbuf_size as usize;
+    vc.vc_pos = origin + row * y + 2 * x;
 }
 
 /// `redraw_screen(vc, is_switch)` (vt.c:957-1020) — the
@@ -774,31 +780,31 @@ fn set_origin(vt: &mut VtCore, vga: &mut VgaCon, io: &mut dyn VgaIo) {
 /// con_init call :3904). The is_switch=TRUE arm is the runtime
 /// fg-switch layer (design §4.4) — absent from this API by
 /// construction.
-fn update_screen(vt: &mut VtCore, vga: &mut VgaCon, io: &mut dyn VgaIo) {
+fn update_screen(vc: &mut VcData, vga: &mut VgaCon, io: &mut dyn VgaIo, visible: bool, is_fg: bool, blanked: bool) {
     // :979-982 (the is_switch=FALSE else-arm): hide_cursor; redraw=1
-    hide_cursor(vga, io, vt);
+    hide_cursor(vga, io, vc);
     // :997-1016 (the redraw block)
-    let old_was_color = vt.vc.vc_can_do_color;
-    set_origin(vt, vga, io);
-    let update = vgacon::vgacon_switch(vga, io, &vt.vc);
-    set_palette(vt, vga, io);
-    if old_was_color != vt.vc.vc_can_do_color {
+    let old_was_color = vc.vc_can_do_color;
+    set_origin(vc, vga, io, visible, blanked);
+    let update = vgacon::vgacon_switch(vga, io, vc);
+    set_palette(vga, io, vc, visible);
+    if old_was_color != vc.vc_can_do_color {
         // :1009-1013 update_attr + clear_buffer_attributes — cannot
         // fire while the con's can_do_color is stable (the
         // mono<->color switch is a runtime leg).
-        update_attr(vga, &mut vt.vc);
-        clear_buffer_attributes(io, &mut vt.vc);
+        update_attr(vga, vc);
+        clear_buffer_attributes(io, vc);
     }
     // :1014-1015 `if (update && vc_mode != KD_GRAPHICS)` —
     // vgacon_switch returns FALSE on the golden path (design R-3):
     // NO do_update_region leg here.
-    if update && vt.vc.vc_mode != KD_GRAPHICS {
-        let origin = vt.vc.vc_origin;
-        let count = vt.vc.vc_screenbuf_size as usize / 2;
-        do_update_region(io, &vt.vc, origin, count);
+    if update && vc.vc_mode != KD_GRAPHICS {
+        let origin = vc.vc_origin;
+        let count = vc.vc_screenbuf_size as usize / 2;
+        do_update_region(io, vc, origin, count);
     }
     // :1019
-    set_cursor(vt, vga, io);
+    set_cursor(vga, io, vc, is_fg, blanked);
 }
 
 /// `clear_buffer_attributes()` (vt.c:940-949 — defensive; the
@@ -819,13 +825,12 @@ fn clear_buffer_attributes(io: &mut dyn VgaIo, vc: &mut VcData) {
 /// complement fallback, `vc_size_row`/`vc_screenbuf_size`. The
 /// module refcount legs (`__module_get`/`module_put`) are recorded
 /// absences (built-ins, no module).
-fn visual_init(vt: &mut VtCore, vga: &mut VgaCon, num: usize, init: bool) {
-    let mut sw = vt.conswitchp.expect("conswitchp checked at con_init");
-    if let Some(m) = vt.con_driver_map[num] {
+fn visual_init_parts(sw0: Option<DrvTag>, sw1: Option<DrvTag>, vc: &mut VcData, vga: &mut VgaCon, num: usize, init: bool) {
+    let mut sw = sw0.expect("conswitchp checked at con_init");
+    if let Some(m) = sw1 {
         sw = m; // :1034-1036
     }
     debug_assert_eq!(sw, DrvTag::Vga);
-    let vc = &mut vt.vc;
     vc.vc_num = num; // :1037
                      // :1038 vc->vc_display_fg = &master_display_fg (modeled at
                      // VtCore::master_display_fg); :1039-1042 the unimap legs:
@@ -850,27 +855,29 @@ fn visual_init(vt: &mut VtCore, vga: &mut VgaCon, num: usize, init: bool) {
 
 /// `vc_init()` (vt.c:3823-3842). The `init_waitqueue_head` leg is
 /// the recorded tty-substrate absence (design §5.2).
-fn vc_init(vt: &mut VtCore, vga: &mut VgaCon, io: &mut dyn VgaIo, do_clear: bool) {
-    set_origin(vt, vga, io); // :3827 (NOT visible yet → shadow origin)
-    vt.vc.vc_pos = vt.vc.vc_origin; // :3828
-    reset_vc(vt, vga, io); // :3829
+fn vc_init(vc: &mut VcData, vga: &mut VgaCon, io: &mut dyn VgaIo, do_clear: bool) {
+    // :3827 (NOT visible yet → shadow origin); the palette leg
+    // runs with the same not-visible gate.
+    set_origin(vc, vga, io, false, false);
+    vc.vc_pos = vc.vc_origin; // :3828
+    reset_vc(vc, vga, io, false); // :3829
                            // :3830-3834 the palette triples (identical copy to
                            // reset_palette's — C runs both).
     let mut k = 0usize;
     for j in 0..16usize {
-        vt.vc.vc_palette[k] = DEFAULT_RED[j] as u16;
+        vc.vc_palette[k] = DEFAULT_RED[j] as u16;
         k += 1;
-        vt.vc.vc_palette[k] = DEFAULT_GRN[j] as u16;
+        vc.vc_palette[k] = DEFAULT_GRN[j] as u16;
         k += 1;
-        vt.vc.vc_palette[k] = DEFAULT_BLU[j] as u16;
+        vc.vc_palette[k] = DEFAULT_BLU[j] as u16;
         k += 1;
     }
-    vt.vc.vc_def_color = DEFAULT_COLOR; // :3835
-    vt.vc.vc_ulcolor = DEFAULT_UNDERLINE_COLOR; // :3836
-    vt.vc.vc_itcolor = DEFAULT_ITALIC_COLOR; // :3837
-    vt.vc.vc_halfcolor = VC_HALF_COLOR; // :3838
-                                        // :3840 init_waitqueue_head(&vc->paste_wait) — recorded absent
-    reset_terminal(vt, vga, io, do_clear); // :3841
+    vc.vc_def_color = DEFAULT_COLOR; // :3835
+    vc.vc_ulcolor = DEFAULT_UNDERLINE_COLOR; // :3836
+    vc.vc_itcolor = DEFAULT_ITALIC_COLOR; // :3837
+    vc.vc_halfcolor = VC_HALF_COLOR; // :3838
+                                    // :3840 init_waitqueue_head(&vc->paste_wait) — recorded absent
+    reset_terminal(vc, vga, io, do_clear); // :3841
 }
 
 /// `reset_terminal()` (vt.c:2263-2323), the `do_clear = FALSE`
@@ -878,14 +885,13 @@ fn vc_init(vt: &mut VtCore, vga: &mut VgaCon, io: &mut dyn VgaIo, do_clear: bool
 /// at :3895 → FALSE because vga_con HAS con_save_screen). The
 /// `vt_reset_keyboard` leg (:2297) is the recorded vt↔kbd binding
 /// absence (inventory 08).
-fn reset_terminal(vt: &mut VtCore, vga: &mut VgaCon, io: &mut dyn VgaIo, do_clear: bool) {
+fn reset_terminal(vc: &mut VcData, vga: &mut VgaCon, io: &mut dyn VgaIo, do_clear: bool) {
     // :2287 `vc->vc_deccm = global_cursor_default` — the
     // vgacon_init fill from the LIVE si->flags (visual_init's
     // con_init leg ran first; -1 cannot reach here).
     let deccm = vga.global_cursor_default;
     debug_assert_ne!(deccm, -1);
     {
-        let vc = &mut vt.vc;
         vc.vc_top = 0; // :2267
         vc.vc_bottom = vc.vc_rows as usize; // :2268
         vc.vc_state = ESNORMAL; // :2269
@@ -932,7 +938,9 @@ fn reset_terminal(vt: &mut VtCore, vga: &mut VgaCon, io: &mut dyn VgaIo, do_clea
     if do_clear {
         // :2317-2318 `if (do_clear) csi_J(vc, CSI_J_VISIBLE);` —
         // FALSE on the golden path (vga_con HAS con_save_screen).
-        csi_j(vt, io, CsiJ::Visible);
+        // The runtime (vc_allocate) arm passes do_clear=1 with the
+        // console not yet visible, so con_should_update is false.
+        csi_j(vc, io, CsiJ::Visible, false);
     }
 }
 
@@ -989,7 +997,11 @@ pub fn con_init(
         // the caller-owned zeroed static (design §5.1);
         // INIT_WORK(&vc_cons[].SAK_work) + tty_port_init are the
         // recorded inert absences (design §5.2).
-        visual_init(vt, vga, currcons, true); // :3892
+        // Copy the switch binding before the mutable vc borrow
+        // (visual_init reads conswitchp/con_driver_map immutably).
+        let sw0 = vt.conswitchp;
+        let sw1 = vt.con_driver_map[currcons];
+        visual_init_parts(sw0, sw1, &mut vt.vc, vga, currcons, true); // :3892
                                               // :3894 vc_screenbuf = kzalloc(vc_screenbuf_size) — the
                                               // static shadow; capacity gate (design §5.1):
         if vt.vc.vc_screenbuf_size as usize > SHADOW_WORDS * 2 {
@@ -1002,7 +1014,7 @@ pub fn con_init(
                                                 // — con_save_screen EXISTS (vgacon.c:1212) → do_clear =
                                                 // (currcons != 0) = FALSE.
         let do_clear = currcons != 0;
-        vc_init(vt, vga, io, do_clear);
+        vc_init(&mut vt.vc, vga, io, do_clear);
     }
 
     // :3897-3898 currcons = fg_console = 0; master_display_fg = vc.
@@ -1010,12 +1022,13 @@ pub fn con_init(
     vt.master_display_fg = Some(0);
 
     // :3900-3904 the visible-console init legs.
-    set_origin(vt, vga, io); // set_origin(vc)
+    set_origin(&mut vt.vc, vga, io, true, vt.console_blanked); // set_origin(vc)
     vgacon::vgacon_save_screen(vga, io, &mut vt.vc); // save_screen(vc)
     let (sx, sy) = (vt.vc.state.x, vt.vc.state.y); // the si->orig_*
     gotoxy(&mut vt.vc, sx, sy); // gotoxy(vc, vc->state.x, state.y)
-    csi_j(vt, io, CsiJ::CursorToEnd); // csi_J(vc, CSI_J_CURSOR_TO_END)
-    update_screen(vt, vga, io); // update_screen(vc)
+    let should_update = vt.con_should_update();
+    csi_j(&mut vt.vc, io, CsiJ::CursorToEnd, should_update);
+    update_screen(&mut vt.vc, vga, io, true, true, vt.console_blanked); // update_screen(vc)
 
     // :3905-3908 pr_info("Console: %s %s %dx%d\n", ...) — rendered
     // by the payload at the real print site (this crate stays
@@ -1026,4 +1039,150 @@ pub fn con_init(
         cols: vt.vc.vc_cols,
         rows: vt.vc.vc_rows,
     })
+}
+
+
+// ===========================================================================
+// F.VT runtime layer (vt.c:1079-1145 vc_allocate, :3742-3770 con_install,
+// :3786-3810 con_close/con_shutdown/con_cleanup): the post-con_init
+// console lifecycle. Console 0 stays the con_init allocation; consoles
+// 1..62 allocate through `vc_allocate` into `VtCore::cons`.
+// ===========================================================================
+
+/// `VC_MAXCOL` / `VC_MAXROW` (vt.c:1079-1080).
+pub const VC_MAXCOL: u32 = 32767;
+pub const VC_MAXROW: u32 = 32767;
+/// `KMALLOC_MAX_SIZE` (slab.h:667-673): `1UL << (MAX_PAGE_ORDER +
+/// PAGE_SHIFT)`; x86_64 MAX_PAGE_ORDER = 10, PAGE_SHIFT = 12.
+pub const KMALLOC_MAX_SIZE: u32 = 1 << 22;
+
+/// Why `vc_allocate` / `con_install` refused (the C `-errno` legs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VcAllocErr {
+    /// `-ENXIO` (vt.c:1091): `currcons >= MAX_NR_CONSOLES`.
+    Enxio,
+    /// `-EINVAL` (vt.c:1117): geometry out of range / empty
+    /// screenbuf.
+    Einval,
+    /// `-ENOMEM` (vt.c:1120-1123): the screenbuf kzalloc failed
+    /// (here: exceeds the static shadow capacity).
+    Enomem,
+    /// `-ERESTARTSYS` (vt.c:3756): the vc's port still has a tty
+    /// ("still being freed").
+    RestartSys,
+}
+
+/// `visual_deinit()` (vt.c:1058-1061): `vc->vc_sw->con_deinit(vc)`
+/// + `module_put(vc->vc_sw->owner)`. The vgacon crate has no
+/// `con_deinit` leg in this era (recorded absence, F.VTb design
+/// §4.4) and built-ins carry no module refcount; the teardown
+/// seam is the slot clear in the caller.
+fn visual_deinit() {}
+
+/// `vc_allocate()` (vt.c:1086-1145): allocate `vc_cons[num].d`
+/// (already-allocated consoles return 0), run `visual_init`,
+/// validate the geometry, allocate the screenbuf, run `vc_init`.
+/// The `kzalloc_obj(struct vc_data)` leg is the static `cons`
+/// slot claim (the con_init console is the same static-backed
+/// shape, design §5.1); `tty_port_init` + `INIT_WORK(SAK_work)`
+/// are the recorded tty-substrate absences (design §5.2), the
+/// uni_pagedict leg is inert (`con_set_default_unimap` is the
+/// recorded consolemap absence), and `vcs_make_sysfs` /
+/// `vt_notifier_call_chain(VT_ALLOCATE)` have no observable
+/// state in this era (recorded seams).
+pub fn vc_allocate(
+    vt: &mut VtCore,
+    vga: &mut VgaCon,
+    io: &mut dyn VgaIo,
+    num: usize,
+) -> Result<(), VcAllocErr> {
+    if num >= MAX_NR_CONSOLES {
+        return Err(VcAllocErr::Enxio);
+    }
+    // `if (vc_cons[currcons].d) return 0;` — console 0 is the
+    // con_init allocation; runtime consoles check the table.
+    if num == 0 || vt.cons[num].is_some() {
+        return Ok(());
+    }
+    // `vc = kzalloc_obj(struct vc_data)` (the static slot).
+    vt.cons[num] = Some(VcData::zeroed());
+    // `tty_port_init(&vc->port)` + `vc->port.ops = &vc_port_ops`
+    // + `INIT_WORK(&vc_cons[currcons].SAK_work, vc_SAK)` —
+    // recorded tty-substrate absences (design §5.2).
+    let sw0 = vt.conswitchp;
+    let sw1 = vt.con_driver_map[num];
+    let vc = vt.cons[num].as_mut().expect("slot just claimed");
+    visual_init_parts(sw0, sw1, vc, vga, num, true); // :1108
+    // `if (!*vc->uni_pagedict_loc) con_set_default_unimap(vc);`
+    // (:1110-1111) — inert: the unimap leg is the recorded
+    // consolemap absence; `uni_pagedict_loc` is always set here.
+    let (cols, rows, screenbuf_size) = {
+        let vc = vt.cons[num].as_ref().expect("slot just claimed");
+        (vc.vc_cols, vc.vc_rows, vc.vc_screenbuf_size)
+    };
+    if cols > VC_MAXCOL || rows > VC_MAXROW || screenbuf_size > KMALLOC_MAX_SIZE || screenbuf_size == 0 {
+        // err_free (:1129-1135): visual_deinit + free + NULL.
+        visual_deinit();
+        vt.cons[num] = None;
+        return Err(VcAllocErr::Einval);
+    }
+    // `vc->vc_screenbuf = kzalloc(vc_screenbuf_size, GFP_KERNEL)`
+    // — the static shadow; capacity gate (design §5.1) then the
+    // kzalloc zero.
+    if screenbuf_size as usize > SHADOW_WORDS * 2 {
+        visual_deinit();
+        vt.cons[num] = None;
+        return Err(VcAllocErr::Enomem);
+    }
+    let vc = vt.cons[num].as_mut().expect("slot just claimed");
+    vc.vc_screenbuf = [0; SHADOW_WORDS];
+    // `if (global_cursor_default == -1) global_cursor_default = 1;`
+    if vga.global_cursor_default == -1 {
+        vga.global_cursor_default = 1;
+    }
+    vc_init(vc, vga, io, true); // :1127 `vc_init(vc, 1)`
+    // `vcs_make_sysfs(currcons)` (:1128) + `atomic_notifier_call_chain`
+    // (:1130) — recorded seams (no observable state this era).
+    Ok(())
+}
+
+/// `con_install()` (vt.c:3742-3770) reduced to its vc lifecycle:
+/// `vc_allocate`, the "still being freed" port check, and the
+/// install ledger. The `tty_port_install` / `tty->driver_data` /
+/// winsize / termios legs are tty-substrate seams (recorded
+/// absence, design §5.2); `con_open` is the empty install stub
+/// (:3772-3776).
+pub fn con_install(
+    vt: &mut VtCore,
+    vga: &mut VgaCon,
+    io: &mut dyn VgaIo,
+    num: usize,
+) -> Result<(), VcAllocErr> {
+    vc_allocate(vt, vga, io, num)?;
+    if vt.port_tty[num] {
+        return Err(VcAllocErr::RestartSys); // :3756
+    }
+    vt.port_tty[num] = true; // :3762 `vc->port.tty = tty`
+    Ok(())
+}
+
+/// `con_close()` (vt.c:3786-3790): "Nothing to do - we defer to
+/// shutdown". Kept as the tty_ops shape; the teardown is
+/// `con_shutdown` + `con_cleanup`.
+pub fn con_close(_vt: &mut VtCore, _num: usize) {}
+
+/// `con_shutdown()` (vt.c:3792-3798): `vc->port.tty = NULL`.
+pub fn con_shutdown(vt: &mut VtCore, num: usize) {
+    vt.port_tty[num] = false;
+}
+
+/// `con_cleanup()` (vt.c:3800-3804) + `tty_port_destruct`
+/// (vt.c:1065-1069): `tty_port_put` drops the last port ref →
+/// `kfree(vc)`. Here: `visual_deinit` + the slot clear.
+pub fn con_cleanup(vt: &mut VtCore, num: usize) {
+    if vt.cons[num].is_some() {
+        visual_deinit();
+        vt.cons[num] = None;
+    }
+    vt.port_tty[num] = false;
 }

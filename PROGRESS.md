@@ -280,12 +280,21 @@ print at its upstream position).
   `write_bytes` element-count bug in the `run_init`
   PD split that zeroed `IDT_TABLE` (~40% of boots
   triple-faulted on the next timer IRQ).
-  Next: continue the functional track from
-  `docs/inventory/08-functional-obligations.md`
-  (open follow-ons include the F.VT vt runtime
-  layer and the F.10 tables lifecycle — derive the
-  next dependency-ready item from the pinned call
-  graph).
+- F.VT RUNTIME LAYER (vc lifecycle) LANDED (matrix
+  fvt-runtime **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fvt-runtime/`; image `73caa8e1…`):
+  `visual_init`/`vc_init`/`reset_terminal` generalized
+  to a target `VcData`; `vc_allocate` + `con_install`
+  + `con_shutdown`/`con_cleanup` in `drivers/tty/vt.rs`
+  with the `cons`/`port_tty` runtime tables; the f7
+  cell exercises console 1 end-to-end over the LIVE
+  VGA device (gates 0x1251-0x1259). Host cells 4/4.
+  Remaining vt runtime legs (console_timer,
+  selection/SAK, con_switch/scrollback, vt_ioctl)
+  stay open. Next: continue the functional track
+  from `docs/inventory/08-functional-obligations.md`
+  (F.10 tables lifecycle — derive the next
+  dependency-ready item from the pinned call graph).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
