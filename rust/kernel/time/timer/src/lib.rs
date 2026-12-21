@@ -14,6 +14,8 @@
 #![no_std]
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+pub mod wheel;
+
 /// `CONFIG_HZ` — the single workspace source is the clocksource crate
 /// (pinned reference .config `CONFIG_HZ=1000`); re-exported so the
 /// time layer follows upstream's Kconfig visibility.

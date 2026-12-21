@@ -6,7 +6,10 @@
 //!   the sink; other fds → -EBADF.
 //! - `uname` (63): fills the `struct utsname` (6 × 65
 //!   bytes) from the pinned release identity.
-//! - `getpid` (172): the init task's pid is 1.
+//! - `getpid` (39): the init task's pid is 1.
+//! - `iopl` (172): the init task is root; a valid level
+//!   (0..=3) returns the level and the caller patches the
+//!   saved user RFLAGS IOPL bits (syscall_dispatch_struct).
 //! - `reboot` (169): magic1/magic2/cmd validation;
 //!   `LINUX_REBOOT_CMD_RESTART` triggers the sink's
 //!   orderly shutdown (the payload exits QEMU through
@@ -27,7 +30,8 @@ pub const EPERM: i32 = 1;
 pub const SYS_WRITE: u64 = 1;
 pub const SYS_UNAME: u64 = 63;
 pub const SYS_REBOOT: u64 = 169;
-pub const SYS_GETPID: u64 = 172;
+pub const SYS_GETPID: u64 = 39;
+pub const SYS_IOPL: u64 = 172;
 
 pub const LINUX_REBOOT_MAGIC1: u64 = 0xfee1dead;
 pub const LINUX_REBOOT_MAGIC2: u64 = 0x28121969;
@@ -61,15 +65,22 @@ pub trait SyscallSink {
     fn write(&mut self, fd: u64, buf: *const u8, count: usize) -> i64;
     /// Orderly shutdown (reboot RESTART / POWER_OFF).
     fn shutdown(&mut self) -> !;
+    /// `iopl(level)` (kernel/sys.c:4020-4045): set the
+    /// caller's IOPL. Returns the new level on success.
+    fn iopl(&mut self, level: u64) -> i64;
 }
 
 /// Dispatch one syscall. `user_mem` writes uname data
-/// into the (identity-mapped) user buffer.
+/// into the (identity-mapped) user buffer. `iopl_out`
+/// receives the new IOPL level (0..=3) when an `iopl`
+/// succeeds, so the entry stub's caller can patch the
+/// saved user RFLAGS; `u32::MAX` means "no change".
 pub fn dispatch(
     nr: u64,
     args: [u64; 6],
     sink: &mut dyn SyscallSink,
     user_write: &mut dyn FnMut(*mut u8, &[u8]),
+    iopl_out: &mut u32,
 ) -> i64 {
     match nr {
         SYS_WRITE => {
@@ -89,6 +100,13 @@ pub fn dispatch(
             0
         }
         SYS_GETPID => 1,
+        SYS_IOPL => {
+            let rc = sink.iopl(args[0]);
+            if rc >= 0 {
+                *iopl_out = rc as u32;
+            }
+            rc
+        }
         SYS_REBOOT => {
             if args[0] != LINUX_REBOOT_MAGIC1 || args[1] != LINUX_REBOOT_MAGIC2 {
                 return -(EINVAL as i64);

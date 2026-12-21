@@ -300,13 +300,24 @@ print at its upstream position).
   unload over the F.15a root-table list; the F.15a
   window exercises it over the LIVE tables (gates
   `reg-*`). Host cells 6/6.
+- TIMER_LIST WHEEL CORE LANDED (matrix timer-wheel
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/timer-wheel/`; image `0035324f…`):
+  `time-timer::wheel` (timer_setup/add/del/del_sync/
+  mod/run_timer_softirq/timer_pending); `run_init`
+  exercises it against the live `JIFFIES_64`. The
+  unit surfaced a real defect: `SYS_GETPID` was
+  mislabeled 172 (iopl), so init's `uart_drain`
+  #GP'd in ring 3 on every boot (shutdown via
+  triple-fault reset, racy log completeness) —
+  fixed with a real `iopl` + saved-r11 IOPL patch
+  (shutdown now exits 99 deterministically).
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates: the
-  console_timer blank/restore legs, F.16d-2
-  hv_bit fidelity, the F.10 processor/SCI glue,
-  and the recurrence-audit replacement queue).
+  console_timer blank/restore legs on this wheel,
+  the F.10 processor/SCI glue, `calc_global_load`).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

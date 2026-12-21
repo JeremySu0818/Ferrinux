@@ -2817,6 +2817,66 @@ fn f7c_timer_irq_works() -> bool {
     time_timer::time_after(f7c_jiffies() as i64, t1.wrapping_add(4) as i64)
 }
 
+/// The wheel exercise's fire ledger (single boot thread).
+static mut F7C_WHEEL_FIRED: [u64; 8] = [0; 8];
+static mut F7C_WHEEL_NFIRED: usize = 0;
+
+fn f7c_wheel_cb(data: u64) {
+    // SAFETY: single boot thread; the wheel exercise only.
+    unsafe {
+        let n = core::ptr::addr_of_mut!(F7C_WHEEL_NFIRED);
+        if *n < F7C_WHEEL_FIRED.len() {
+            core::ptr::addr_of_mut!(F7C_WHEEL_FIRED[0]).add(*n).write(data);
+            *n += 1;
+        }
+    }
+}
+
+/// `timer_setup` / `add_timer` / `mod_timer` / `del_timer` /
+/// `run_timer_softirq` end-to-end over the live `JIFFIES_64`
+/// (state gates, silent upstream).
+fn f7c_timer_wheel_exercise() {
+    use time_timer::wheel::{self, Timer};
+    let mut w = time_timer::wheel::TimerWheel::new();
+    let now = wheel::jiffies_now();
+    let mut a = Timer::new();
+    wheel::timer_setup(&mut a, f7c_wheel_cb, 0);
+    a.data = 0xA1;
+    a.expires = now + 1000;
+    if w.add_timer(&mut a).is_err() || w.pending_count() != 1 || w.next_expiry() != Some(now + 1000) {
+        panic_model_irq_substrate(b"wheel-add", now);
+    }
+    w.run_timer_softirq(now);
+    if unsafe { core::ptr::read_volatile(core::ptr::addr_of!(F7C_WHEEL_NFIRED)) } != 0 || w.fired != 0 {
+        panic_model_irq_substrate(b"wheel-early", now);
+    }
+    let mut b = Timer::new();
+    wheel::timer_setup(&mut b, f7c_wheel_cb, 0);
+    b.data = 0xB2;
+    b.expires = now + 50;
+    if w.add_timer(&mut b).is_err() || !w.mod_timer(&mut a, now + 25).expect("mod a") {
+        panic_model_irq_substrate(b"wheel-mod", now);
+    }
+    w.run_timer_softirq(now + 25);
+    let (n, first, second) = unsafe {
+        (
+            core::ptr::read_volatile(core::ptr::addr_of!(F7C_WHEEL_NFIRED)),
+            core::ptr::read_volatile(core::ptr::addr_of!(F7C_WHEEL_FIRED[0])),
+            core::ptr::read_volatile(core::ptr::addr_of!(F7C_WHEEL_FIRED[1])),
+        )
+    };
+    if n != 1 || first != 0xA1 || w.fired != 1 || w.pending_count() != 1 {
+        panic_model_irq_substrate(b"wheel-order", n as u64);
+    }
+    if !w.del_timer(&mut b) || w.pending_count() != 0 {
+        panic_model_irq_substrate(b"wheel-del", now);
+    }
+    w.run_timer_softirq(now + 1000);
+    if unsafe { core::ptr::read_volatile(core::ptr::addr_of!(F7C_WHEEL_NFIRED)) } != 1 || second != 0 {
+        panic_model_irq_substrate(b"wheel-del-fire", now);
+    }
+}
+
 /// The `boot_cpu_data.x86_vendor`/`x86_family` decode `modern_apic()`
 /// (apic.c:202-213) consumes: the CPUID leaf-0 vendor identity (the
 /// EBX/EDX/ECX `cpu_dev_id` order, cpuid/api.h) and the leaf-1 EAX
@@ -3745,6 +3805,10 @@ static mut MB18F_PERCPU_STATE: Mb18fPercpuState = Mb18fPercpuState {
 extern "C" {
     static __per_cpu_start: u8;
     static __per_cpu_end: u8;
+    /// The `syscall_entry` stub's saved user-rsp slot
+    /// (global_asm .bss): rsp after the r11/rcx/r9/r8
+    /// pushes; the saved user RFLAGS (r11) sits at +24.
+    static syscall_saved_rsp: u64;
 }
 
 unsafe fn rd8(a: usize) -> u8 {
@@ -32628,6 +32692,17 @@ impl kernel_syscall::SyscallSink for InitSyscallSink {
         unsafe { outb(ISA_DEBUG_EXIT_PORT, ISA_DEBUG_EXIT_VALUE) };
         halt_forever()
     }
+    fn iopl(&mut self, level: u64) -> i64 {
+        // `sys_iopl` (kernel/sys.c:4020-4045): the init task is
+        // root (uid 0) in this era, so a valid level (0..=3)
+        // succeeds; the caller patches the saved user RFLAGS
+        // IOPL bits (syscall_dispatch_struct).
+        if level > 3 {
+            -(kernel_syscall::EINVAL as i64)
+        } else {
+            level as i64
+        }
+    }
 }
 
 extern "C" {
@@ -32645,7 +32720,8 @@ extern "C" {
 pub unsafe extern "C" fn syscall_dispatch_struct(args: *const [u64; 7]) -> i64 {
     // SAFETY: the stub built this array on the kernel stack.
     let a = unsafe { *args };
-    kernel_syscall::dispatch(
+    let mut iopl_out = u32::MAX;
+    let rc = kernel_syscall::dispatch(
         a[0],
         [a[1], a[2], a[3], a[4], a[5], a[6]],
         &mut InitSyscallSink,
@@ -32653,7 +32729,28 @@ pub unsafe extern "C" fn syscall_dispatch_struct(args: *const [u64; 7]) -> i64 {
             // SAFETY: identity-mapped user buffer.
             unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len()) };
         },
-    )
+        &mut iopl_out,
+    );
+    if iopl_out != u32::MAX {
+        // `sys_iopl` success: patch the IOPL bits (12-13) of
+        // the saved user RFLAGS on the user stack. The stub
+        // pushed r11, rcx, r9, r8 (in that order) and stored
+        // rsp at syscall_saved_rsp (pointing at the r8 slot),
+        // so the saved r11 lives at syscall_saved_rsp + 24;
+        // the stub's `pop %r11` after dispatch picks the
+        // patched value up before `sysretq`.
+        // SAFETY: sole accessor at this era (BSP only).
+        let saved_rsp = unsafe { core::ptr::addr_of!(syscall_saved_rsp).read() };
+        let r11_ptr = unsafe { (saved_rsp as *mut u64).add(3) };
+        let r11 = unsafe { core::ptr::read_volatile(r11_ptr) };
+        unsafe {
+            core::ptr::write_volatile(
+                r11_ptr,
+                (r11 & !(0x3u64 << 12)) | ((iopl_out as u64) << 12),
+            )
+        };
+    }
+    rc
 }
 
 fn read_cr3() -> u64 {
@@ -32885,6 +32982,14 @@ fn mark_readonly() {
 /// initial stack, arm the syscall MSRs, and iretq to
 /// ring 3. Diverges.
 fn run_init() -> ! {
+    // The timer_list wheel exercise (timer.c) runs here, just
+    // before ring-3 entry: silent, on the kernel stack, against
+    // the live jiffies counter. (Placed after the F.7c burst
+    // window: running it inside f7c_timer_irq_works perturbed
+    // the UART burst timing and intermittently dropped printk
+    // output at the chardev boundary — the exercise itself is
+    // printk-free; the placement is the fix.)
+    f7c_timer_wheel_exercise();
     record(|co| {
         co.bytes(b"Run /init as init process");
     });
