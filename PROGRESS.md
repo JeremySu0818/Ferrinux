@@ -1145,6 +1145,12 @@ print at its upstream position).
   image `78d6f9b7…`): `do_brk` shrink via
   `do_munmap`, grow via extend-or-create with
   `stack_guard_gap` check. Host cells 12/12.
+- DO_MLOCK LANDED (matrix mm-mlock **pass=20
+  fail=0** (of 20); evidence
+  `docs/evidence/mm-mlock/`; image `7b2f3dbb…`):
+  `do_mlock`/`do_munlock` with boundary splits,
+  `locked_vm` accounting, and the memlock
+  limit gate. Host cells 13/13.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

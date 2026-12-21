@@ -102,6 +102,8 @@ pub struct MmStruct {
     /// `mm->brk` / `mm->start_brk` (mm/mmap.c).
     pub brk: u64,
     pub start_brk: u64,
+    /// `mm->locked_vm` (pages, mm/mlock.c).
+    pub locked_vm: u64,
     /// `mmap_base` (x86-64: the top-down start).
     pub mmap_base: u64,
     /// `task_size` (the user address-space limit).
@@ -115,6 +117,7 @@ impl Default for MmStruct {
             map_count: 0,
             brk: 0,
             start_brk: 0,
+            locked_vm: 0,
             mmap_base: 0x0000_7fff_ffff_0000,
             task_size: 0x0000_8000_0000_0000,
         }
@@ -700,6 +703,101 @@ pub fn do_brk(mm: &mut MmStruct, brk: u64, max_map_count: usize) -> u64 {
     }
     mm.brk = brk;
     brk
+}
+
+/// `do_mlock()` (mm/mlock.c:619): align the range
+/// down/up, gate on `can_do_mlock` and the
+/// `RLIMIT_MEMLOCK` accounting (already-locked
+/// pages in the range are not double-counted),
+/// then split at the boundaries and set/clear
+/// `VM_LOCKED`, tracking `locked_vm`. Special
+/// VMAs (`VM_SPECIAL`) are skipped, as upstream
+/// `vma_supports_mlock` does. `munlock` is the
+/// same walk with `lock == false`.
+#[allow(clippy::too_many_arguments)] // the pinned do_mlock context
+pub fn do_mlock(
+    mm: &mut MmStruct,
+    start: u64,
+    len: u64,
+    lock: bool,
+    memlock_limit_pages: u64,
+    cap_ipc_lock: bool,
+    can_do_mlock: bool,
+) -> Result<(), i32> {
+    if !can_do_mlock {
+        return Err(-1); // -EPERM
+    }
+    let off = start & (PAGE_SIZE - 1);
+    let len = page_align(len.checked_add(off).ok_or(-22)?);
+    let start = start & !(PAGE_SIZE - 1);
+    if len == 0 {
+        return Ok(());
+    }
+    let end = start.checked_add(len).ok_or(-22)?;
+    let mut locked = (len >> PAGE_SHIFT) + mm.locked_vm;
+    if locked > memlock_limit_pages && !cap_ipc_lock {
+        // Already-locked pages in the range do
+        // not count toward the new increment.
+        let already: u64 = mm
+            .vmas
+            .iter()
+            .flatten()
+            .filter(|v| v.vm_flags & VM_LOCKED != 0 && v.vm_start < end && start < v.vm_end)
+            .map(|v| (v.vm_end.min(end) - v.vm_start.max(start)) >> PAGE_SHIFT)
+            .sum();
+        locked -= already.min(locked);
+    }
+    if locked > memlock_limit_pages && !cap_ipc_lock {
+        return Err(-12); // -ENOMEM
+    }
+    let mut i = 0;
+    while i < mm.map_count {
+        let Some(v) = mm.vmas[i] else {
+            i += 1;
+            continue;
+        };
+        if v.vm_end <= start || v.vm_start >= end {
+            i += 1;
+            continue;
+        }
+        if v.vm_start < start {
+            i = split_vma(mm, i, start)?;
+        }
+        let v = mm.vmas[i].unwrap();
+        if v.vm_end > end {
+            split_vma(mm, i, end)?;
+        }
+        let v = mm.vmas[i].unwrap();
+        if v.vm_flags & VM_SPECIAL == 0 {
+            let was_locked = v.vm_flags & VM_LOCKED != 0;
+            if lock && !was_locked {
+                mm.locked_vm += (v.vm_end - v.vm_start) >> PAGE_SHIFT;
+            } else if !lock && was_locked {
+                mm.locked_vm = mm.locked_vm.saturating_sub((v.vm_end - v.vm_start) >> PAGE_SHIFT);
+            }
+            let flags = if lock {
+                v.vm_flags | VM_LOCKED
+            } else {
+                v.vm_flags & !VM_LOCKED
+            };
+            mm.vmas[i].as_mut().unwrap().vm_flags = flags;
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// `do_munlock()` (mm/mlock.c): unlock the range.
+#[allow(clippy::too_many_arguments)] // the pinned do_mlock context
+pub fn do_munlock(
+    mm: &mut MmStruct,
+    start: u64,
+    len: u64,
+    memlock_limit_pages: u64,
+    cap_ipc_lock: bool,
+    can_do_mlock: bool,
+) -> Result<(), i32> {
+    do_mlock(mm, start, len, false, memlock_limit_pages, cap_ipc_lock, can_do_mlock)
 }
 
 /// `do_mmap()` (mm/mmap.c:338) validation legs:

@@ -302,6 +302,41 @@ fn do_brk_grow_extend_shrink() {
 }
 
 #[test]
+fn do_mlock_unlock_accounting() {
+    let mut mm = MmStruct::default();
+    let a = do_mmap(&mut mm, 0, 0, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    // Lock the middle page: splits into three.
+    assert_eq!(do_mlock(&mut mm, a + PAGE_SIZE, PAGE_SIZE, true, 64, false, true), Ok(()));
+    assert_eq!(mm.map_count, 3);
+    assert_eq!(mm.locked_vm, 1);
+    assert_ne!(mm.find_vma(a + PAGE_SIZE).unwrap().vm_flags & VM_LOCKED, 0);
+    assert_eq!(mm.find_vma(a).unwrap().vm_flags & VM_LOCKED, 0);
+    // Re-locking the same page: no double count.
+    assert_eq!(do_mlock(&mut mm, a + PAGE_SIZE, PAGE_SIZE, true, 64, false, true), Ok(()));
+    assert_eq!(mm.locked_vm, 1);
+    // Unlocking it releases the accounting.
+    assert_eq!(do_munlock(&mut mm, a + PAGE_SIZE, PAGE_SIZE, 64, false, true), Ok(()));
+    assert_eq!(mm.locked_vm, 0);
+    assert_eq!(mm.find_vma(a + PAGE_SIZE).unwrap().vm_flags & VM_LOCKED, 0);
+    // Unaligned start rounds down, len rounds up.
+    assert_eq!(do_mlock(&mut mm, a + PAGE_SIZE + 1, 1, true, 64, false, true), Ok(()));
+    assert_eq!(mm.locked_vm, 1);
+    // Re-locking the whole range over a tight
+    // limit discounts the already-locked page.
+    assert_eq!(do_mlock(&mut mm, a, 0x4000, true, 4, false, true), Ok(()));
+    assert_eq!(mm.locked_vm, 4);
+    // Fresh mm: 4 pages over a 2-page limit fails.
+    let mut mm2 = MmStruct::default();
+    let b = do_mmap(&mut mm2, 0, 0, 0x4000, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(do_mlock(&mut mm2, b, 0x4000, true, 2, false, true), Err(-12));
+    // CAP_IPC_LOCK bypasses the limit.
+    assert_eq!(do_mlock(&mut mm2, b, 0x4000, true, 2, true, true), Ok(()));
+    assert_eq!(mm2.locked_vm, 4);
+    // can_do_mlock false: -EPERM.
+    assert_eq!(do_mlock(&mut mm2, b, PAGE_SIZE, true, 64, false, false), Err(-1));
+}
+
+#[test]
 fn flag_translation() {
     let flags = vm_flags_from(PROT_READ | PROT_EXEC, MAP_SHARED | MAP_NORESERVE | MAP_HUGETLB);
     assert_ne!(flags & VM_READ, 0);
