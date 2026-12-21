@@ -175,6 +175,32 @@ fn add_error_paths() {
 }
 
 #[test]
+fn claim_cst_control() {
+    let mut claimed = false;
+    // NULL cst_control: true without writing.
+    assert!(acpi_processor_claim_cst_control(0xB004, 0, &mut claimed, |_, _| panic!(
+        "no write"
+    )));
+    // Successful write claims.
+    assert!(acpi_processor_claim_cst_control(0xB004, 0x02, &mut claimed, |a, v| {
+        assert_eq!((a, v), (0xB004, 0x02));
+        true
+    }));
+    assert!(claimed);
+    // Already claimed: no second write.
+    assert!(acpi_processor_claim_cst_control(0xB004, 0x02, &mut claimed, |_, _| panic!(
+        "no write"
+    )));
+    // Failed write: false, not claimed.
+    let mut claimed = false;
+    assert!(!acpi_processor_claim_cst_control(0xB004, 0x02, &mut claimed, |_, _| false));
+    assert!(!claimed);
+    assert!(acpi_pcc_cpufreq_init(true, true));
+    assert!(!acpi_pcc_cpufreq_init(true, false));
+    assert!(!acpi_pcc_cpufreq_init(false, true));
+}
+
+#[test]
 fn set_per_cpu_duplicate_device_refused() {
     let mut reg = ProcessorRegistry::default();
     assert_eq!(acpi_processor_set_per_cpu(&mut reg, 7, 1, 10), 0);

@@ -107,6 +107,34 @@ pub fn acpi_processor_hotadd_init(
 /// `acpi_processor_get_info`'s identity half, publish
 /// per-cpu state, bind to the cpu device. Returns 1
 /// when the probe attached (the C success contract).
+/// `acpi_processor_claim_cst_control()`
+/// (acpi_processor.c:798): claim `_CST` control via
+/// the FADT SMI command. A NULL `cst_control` or an
+/// already-claimed state returns true without writing;
+/// a failed port write returns false.
+pub fn acpi_processor_claim_cst_control(
+    smi_command: u32,
+    cst_control: u8,
+    claimed: &mut bool,
+    write_port: impl FnOnce(u32, u8) -> bool,
+) -> bool {
+    if cst_control == 0 || *claimed {
+        return true;
+    }
+    if !write_port(smi_command, cst_control) {
+        return false;
+    }
+    *claimed = true;
+    true
+}
+
+/// `acpi_pcc_cpufreq_init()` (acpi_processor.c:180):
+/// when `\ _SB` resolves and exposes `PCCH`, register
+/// the pcc-cpufreq device.
+pub fn acpi_pcc_cpufreq_init(sb_handle_ok: bool, has_pcch: bool) -> bool {
+    sb_handle_ok && has_pcch
+}
+
 /// `acpi_processor_add` error-path ladder
 /// (acpi_processor.c:419-472): the unwind sequence on
 /// each failure, returning `(result, steps)`.

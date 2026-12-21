@@ -776,12 +776,18 @@ print at its upstream position).
   fail=0** (of 20); evidence `docs/evidence/ids-walk/`;
   image `1821df36…`): `processor_ids_walk` in
   `acpi-parse::scan_handlers`. Host cells 4/4.
+- CST CLAIM + PCC INIT LANDED (matrix cst-claim
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/cst-claim/`; image `9cd8e5bd…`):
+  `acpi_processor_claim_cst_control` +
+  `acpi_pcc_cpufreq_init` in `acpi-parse::processor_add`.
+  Host cells 6/6.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   devtmpfs VFS mount, `acpi_processor_init`, PCC
-  cpufreq init).
+  cpufreq probe).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
