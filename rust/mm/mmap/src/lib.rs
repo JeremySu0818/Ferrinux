@@ -44,6 +44,10 @@ pub const MAP_HUGETLB: u32 = 0x040000;
 pub const MAP_FIXED_NOREPLACE: u32 = 0x100000;
 pub const MAP_POPULATE: u32 = 0x008000;
 pub const MAP_NONBLOCK: u32 = 0x010000;
+/// `MAP_ABOVE4G` (arch/x86/include/uapi/asm/mman.h).
+pub const MAP_ABOVE4G: u32 = 0x200000;
+/// `SZ_4G` low limit for `MAP_ABOVE4G`.
+pub const SZ_4G: u64 = 1 << 32;
 /// `MAP_32BIT` (arch/x86/include/uapi/asm/mman.h).
 pub const MAP_32BIT: u32 = 0x40;
 /// `MAP_32BIT` search window
@@ -1075,10 +1079,20 @@ fn do_mmap_inner(
             None => return Err(-12),
         }
     } else {
-        match get_unmapped_area(mm, addr, len) {
+        let mut a = match get_unmapped_area(mm, addr, len) {
             Some(a) => a,
             None => return Err(-12),
+        };
+        // `MAP_ABOVE4G`: the search low limit is
+        // 4 GiB; retry from there if the first
+        // fit landed below it.
+        if flags & MAP_ABOVE4G != 0 && a < SZ_4G {
+            a = match get_unmapped_area(mm, SZ_4G, len) {
+                Some(a) => a,
+                None => return Err(-12),
+            };
         }
+        a
     };
     let end = start.checked_add(len).ok_or(-12)?;
     if end > mm.task_size {

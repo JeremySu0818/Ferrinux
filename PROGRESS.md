@@ -1187,6 +1187,12 @@ print at its upstream position).
   `93760e97…`): bottom-up `[0x40000000,
   0x80000000)` allocation wired into
   `do_mmap`. Host cells 17/17.
+- MAP_ABOVE4G LANDED (matrix mm-above4g
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/mm-above4g/`; image
+  `a50a181a…`): `SZ_4G` low-limit retry in
+  `do_mmap` address selection. Host cells
+  18/18.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

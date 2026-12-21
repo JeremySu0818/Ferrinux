@@ -452,6 +452,18 @@ fn map_32bit_bottom_up() {
 }
 
 #[test]
+fn map_above4g_low_limit() {
+    let mut mm = MmStruct::default();
+    // A low hint must not pull a MAP_ABOVE4G
+    // mapping below 4 GiB.
+    let a = do_mmap(&mut mm, 0, 0x1000, PAGE_SIZE, PROT_READ, MAP_ABOVE4G | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert!(a >= SZ_4G);
+    // A hint already above 4 GiB is honored.
+    let b = do_mmap(&mut mm, 0, 0x0020_0000_0000, PAGE_SIZE, PROT_READ, MAP_ABOVE4G | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(b, 0x0020_0000_0000);
+}
+
+#[test]
 fn flag_translation() {
     let flags = vm_flags_from(PROT_READ | PROT_EXEC, MAP_SHARED | MAP_NORESERVE | MAP_HUGETLB);
     assert_ne!(flags & VM_READ, 0);
