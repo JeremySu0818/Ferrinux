@@ -387,6 +387,101 @@ fn soft_cpu_online_dead() {
 }
 
 #[test]
+fn processor_start_orchestration() {
+    let calls = RefCell::new(Vec::<&'static str>::new());
+    let mut online = false;
+    let mut cppc = || {
+        calls.borrow_mut().push("cppc");
+        -19
+    };
+    let mut power_init = || calls.borrow_mut().push("power_init");
+    let mut pss = || calls.borrow_mut().push("pss");
+    let mut thermal_init = || {
+        calls.borrow_mut().push("thermal_init");
+        0
+    };
+    let mut power_exit = || calls.borrow_mut().push("power_exit");
+    let mut thermal_exit = || calls.borrow_mut().push("thermal_exit");
+    let mut notify = || {
+        calls.borrow_mut().push("notify");
+        0
+    };
+    let rc = acpi_processor_start(
+        &mut online,
+        &mut ProcessorStartOps {
+            cppc_probe: &mut cppc,
+            power_init: &mut power_init,
+            pss_perf_init: &mut pss,
+            thermal_init: &mut thermal_init,
+            power_exit: &mut power_exit,
+            thermal_exit: &mut thermal_exit,
+            install_notify: &mut notify,
+        },
+    );
+    assert_eq!(rc, 0);
+    assert!(online);
+    assert_eq!(
+        calls.borrow().as_slice(),
+        ["cppc", "power_init", "pss", "thermal_init", "notify"]
+    );
+    // Thermal failure: power exit, no notify.
+    calls.borrow_mut().clear();
+    online = false;
+    let mut thermal_fail = || {
+        calls.borrow_mut().push("thermal_init");
+        -22
+    };
+    let rc = acpi_processor_start(
+        &mut online,
+        &mut ProcessorStartOps {
+            cppc_probe: &mut || 0,
+            power_init: &mut power_init,
+            pss_perf_init: &mut pss,
+            thermal_init: &mut thermal_fail,
+            power_exit: &mut power_exit,
+            thermal_exit: &mut thermal_exit,
+            install_notify: &mut || panic!("no notify"),
+        },
+    );
+    assert_eq!(rc, -22);
+    assert!(!online);
+    assert_eq!(
+        calls.borrow().as_slice(),
+        ["power_init", "pss", "thermal_init", "power_exit"]
+    );
+    // Notify failure: thermal + power exit, -ENODEV.
+    calls.borrow_mut().clear();
+    let mut notify_fail = || {
+        calls.borrow_mut().push("notify");
+        -19
+    };
+    let rc = acpi_processor_start(
+        &mut online,
+        &mut ProcessorStartOps {
+            cppc_probe: &mut || 0,
+            power_init: &mut power_init,
+            pss_perf_init: &mut pss,
+            thermal_init: &mut thermal_init,
+            power_exit: &mut power_exit,
+            thermal_exit: &mut thermal_exit,
+            install_notify: &mut notify_fail,
+        },
+    );
+    assert_eq!(rc, -19);
+    assert_eq!(
+        calls.borrow().as_slice(),
+        [
+            "power_init",
+            "pss",
+            "thermal_init",
+            "notify",
+            "thermal_exit",
+            "power_exit"
+        ]
+    );
+}
+
+#[test]
 fn exit_flag() {
     let mut f = PowerFlags {
         power: true,

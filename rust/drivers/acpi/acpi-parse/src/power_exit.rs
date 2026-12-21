@@ -398,6 +398,46 @@ pub fn acpi_soft_cpu_dead(
     true
 }
 
+/// `__acpi_processor_start()` (processor_driver.c:154):
+/// CPPC probe, power init, PSS perf init, thermal
+/// init, then notify-handler install. Any thermal or
+/// notify failure unwinds power (and thermal). Returns
+/// the result; `previously_online` is set only on
+/// success.
+/// Callback bundle for `acpi_processor_start`.
+pub struct ProcessorStartOps<'a> {
+    pub cppc_probe: &'a mut dyn FnMut() -> i32,
+    pub power_init: &'a mut dyn FnMut(),
+    pub pss_perf_init: &'a mut dyn FnMut(),
+    pub thermal_init: &'a mut dyn FnMut() -> i32,
+    pub power_exit: &'a mut dyn FnMut(),
+    pub thermal_exit: &'a mut dyn FnMut(),
+    pub install_notify: &'a mut dyn FnMut() -> i32,
+}
+
+pub fn acpi_processor_start(
+    previously_online: &mut bool,
+    ops: &mut ProcessorStartOps<'_>,
+) -> i32 {
+    let _cppc_ret = (ops.cppc_probe)(); // dev_dbg only; tolerated
+    (ops.power_init)();
+    (ops.pss_perf_init)();
+    let mut result = (ops.thermal_init)();
+    if result != 0 {
+        (ops.power_exit)();
+        return result;
+    }
+    result = (ops.install_notify)();
+    if result != 0 {
+        result = -19; // -ENODEV
+        (ops.thermal_exit)();
+        (ops.power_exit)();
+        return result;
+    }
+    *previously_online = true;
+    0
+}
+
 /// `acpi_processor_power_exit` (processor_idle.c:1179):
 /// unregister the cpuidle device when `power` is set
 /// and clear `power_setup_done` (unless boot-disabled).
