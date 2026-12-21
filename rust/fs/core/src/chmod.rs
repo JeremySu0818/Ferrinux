@@ -12,8 +12,7 @@ use super::open::FileTable;
 use super::permission::{inode_owner_or_capable, inode_permission, Cred};
 use super::superblock::FileSystemRegistry;
 use super::{
-    CAP_CHOWN, CAP_FOWNER, EBADF, EINVAL, ENOENT, EOPNOTSUPP, EPERM, MAY_WRITE, S_IFLNK,
-    S_IFMT, S_ISGID,
+    CAP_CHOWN, CAP_FOWNER, EBADF, EINVAL, ENOENT, EPERM, MAY_WRITE, S_ISGID,
 };
 
 /// `ATTR_*` (include/linux/fs.h:221-238).
@@ -44,6 +43,7 @@ pub struct Iattr {
     pub ia_size: i64,
     pub ia_atime: i64,
     pub ia_mtime: i64,
+    pub ia_ctime: i64,
 }
 
 /// `chown_ok()` (fs/attr.c:94): the caller owns the
@@ -124,10 +124,10 @@ pub fn setattr_prepare(cred: &Cred, inode: &Inode, attr: &mut Iattr) -> i32 {
     0
 }
 
-/// `chmod_common()` (fs/open.c:667): `may_setattr`,
-/// the symlink mode gate (`-EOPNOTSUPP`),
-/// `setattr_prepare`, then the mode application
-/// preserving the type bits.
+/// `chmod_common()` (fs/open.c:667): build the
+/// mode attribute set and hand it to
+/// `notify_change` (which runs `may_setattr`,
+/// the symlink gate and `setattr_prepare`).
 pub fn chmod_common(
     reg: &FileSystemRegistry,
     cred: &Cred,
@@ -140,7 +140,7 @@ pub fn chmod_common(
         return -ENOENT;
     };
     let Some(inode) = inodes.get(dentry.d_inode) else {
-        return -2;
+        return -ENOENT;
     };
     let inode = *inode;
     let mut attr = Iattr {
@@ -148,21 +148,17 @@ pub fn chmod_common(
         ia_mode: (mode & S_IALLUGO) | (inode.i_mode & !S_IALLUGO),
         ..Default::default()
     };
-    let err = may_setattr(reg, cred, &inode, attr.ia_valid);
-    if err != 0 {
-        return err;
-    }
-    if inode.i_mode & S_IFMT == S_IFLNK {
-        return -EOPNOTSUPP;
-    }
-    let err = setattr_prepare(cred, &inode, &mut attr);
-    if err != 0 {
-        return err;
-    }
-    if let Some(inode_obj) = inodes.get_mut(dentry.d_inode) {
-        inode_obj.i_mode = attr.ia_mode;
-    }
-    0
+    super::notify::notify_change(
+        reg,
+        cred,
+        dentries,
+        inodes,
+        path.dentry,
+        &mut attr,
+        inode.i_ctime, // no model clock: restamp with the current value
+        None,
+        &mut || 0,
+    )
 }
 
 /// `vfs_fchmod()` (fs/open.c:700): chmod through the

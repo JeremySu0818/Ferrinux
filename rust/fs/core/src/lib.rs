@@ -39,6 +39,7 @@ pub mod llseek;
 pub mod lookup;
 pub mod mknod;
 pub mod mount;
+pub mod notify;
 pub mod open;
 pub mod path_openat;
 pub mod permission;

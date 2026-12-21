@@ -47,11 +47,13 @@ fn chown_common_owner_and_cap() {
         chown_common(&reg, &Cred::new(2000, 2000), &dentries, &mut inodes, path, 2000, -1),
         -1
     );
-    // CAP_CHOWN allows it.
+    // CAP_CHOWN (plus CAP_FOWNER, as root has) allows it:
+    // the KILL_SUID translation sets ATTR_MODE, and
+    // setattr_prepare re-checks mode ownership.
     assert_eq!(
         chown_common(
             &reg,
-            &Cred::new(2000, 2000).with_cap(CAP_CHOWN),
+            &Cred::new(2000, 2000).with_cap(CAP_CHOWN).with_cap(CAP_FOWNER),
             &dentries,
             &mut inodes,
             path,
@@ -79,11 +81,11 @@ fn chown_sgid_kept_for_group_member() {
     assert_eq!(chown_common(&reg, &cred, &dentries, &mut inodes, path, 1000, 100), 0);
     let inode = inodes.get(dentries.get(d).unwrap().d_inode).unwrap();
     assert_eq!(inode.i_mode & S_ISGID, S_ISGID);
-    // A CAP_CHOWN stranger drops the sgid bit.
+    // A CAP_CHOWN/CAP_FOWNER stranger drops the sgid bit.
     assert_eq!(
         chown_common(
             &reg,
-            &Cred::new(2000, 2000).with_cap(CAP_CHOWN),
+            &Cred::new(2000, 2000).with_cap(CAP_CHOWN).with_cap(CAP_FOWNER),
             &dentries,
             &mut inodes,
             path,

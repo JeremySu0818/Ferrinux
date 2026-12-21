@@ -1014,6 +1014,13 @@ print at its upstream position).
   `aca3b260…`): `fs-core::close_range`
   (`close_range`, `range_cloexec`, `range_close`).
   Host cells 3/3.
+- NOTIFY_CHANGE LANDED (matrix fs-notify **pass=20
+  fail=0** (of 20); evidence `docs/evidence/fs-notify/`;
+  image `8ac4fd8f…`): canonical `fs-core::notify`
+  (`notify_change`, `simple_setattr`,
+  `setattr_copy`); `chmod_common` and
+  `chown_common` refactored onto it. Host cells
+  notify 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
