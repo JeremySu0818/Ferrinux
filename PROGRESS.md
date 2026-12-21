@@ -1072,6 +1072,11 @@ print at its upstream position).
   (of 20); evidence `docs/evidence/fs-memfd/`;
   image `b8fc4913…`): `fs-core::memfd`
   (`memfd_create`, `sanitize_flags`). Host cells 2/2.
+- POLL LANDED (matrix fs-poll **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-poll/`;
+  image `68bbf754…`): `fs-core::poll` (`vfs_poll`,
+  `do_pollfd`, `mangle_poll` / `demangle_poll`).
+  Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

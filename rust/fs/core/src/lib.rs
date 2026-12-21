@@ -49,6 +49,7 @@ pub mod pipe;
 pub mod open;
 pub mod path_openat;
 pub mod permission;
+pub mod poll;
 pub mod read_write;
 pub mod signalfd;
 pub mod readv;
