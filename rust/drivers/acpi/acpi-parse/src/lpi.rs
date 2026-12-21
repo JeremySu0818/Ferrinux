@@ -163,6 +163,34 @@ pub fn process_lpi_state_package(
     Some(state)
 }
 
+/// `acpi_processor_extract_lpi_info` first-level copy
+/// (acpi_processor.c:1277-1300): skip disabled states
+/// and integer entry methods; stop at
+/// `ACPI_PROCESSOR_MAX_POWER` (8). Returns the count;
+/// zero is `-ENODATA` in the caller.
+pub fn extract_lpi_first_level(
+    evaluated: &LpiStates,
+    out: &mut [Option<AcpiLpiState>; 8],
+) -> usize {
+    let mut state_count = 0usize;
+    for entry in evaluated.entries.iter().take(evaluated.size) {
+        let Some(lpi) = entry else {
+            continue;
+        };
+        if lpi.flags & ACPI_LPI_STATE_FLAGS_ENABLED == 0
+            || lpi.entry_method == ACPI_CSTATE_INTEGER
+        {
+            continue;
+        }
+        if state_count >= 8 {
+            break;
+        }
+        out[state_count] = Some(*lpi);
+        state_count += 1;
+    }
+    state_count
+}
+
 /// Result of `acpi_processor_evaluate_lpi`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LpiStates {

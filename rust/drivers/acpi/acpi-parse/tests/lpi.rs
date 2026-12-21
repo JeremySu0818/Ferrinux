@@ -89,6 +89,36 @@ fn short_package_skipped() {
 }
 
 #[test]
+fn first_level_filtering() {
+    let ffh = state_pkg(ffh_buf(0x2000, 0x7f), int(10), int(10));
+    let int_pkg = state_pkg(int(0x1), int(10), int(10));
+    let pkg = [
+        LpiTopEntry::Integer(0),
+        LpiTopEntry::Integer(0),
+        LpiTopEntry::Integer(2),
+        LpiTopEntry::StatePackage(ffh),
+        LpiTopEntry::StatePackage(int_pkg),
+    ];
+    let evaluated = acpi_processor_evaluate_lpi(Some(&pkg), true, false).unwrap();
+    let mut out = [None; 8];
+    // Integer-entry state is skipped; FFH state kept.
+    assert_eq!(extract_lpi_first_level(&evaluated, &mut out), 1);
+    assert_eq!(out[0].unwrap().entry_method, ACPI_CSTATE_FFH);
+    // Disabled flag: skipped too.
+    let mut disabled = ffh;
+    disabled.entries[2] = int(0);
+    let pkg = [
+        LpiTopEntry::Integer(0),
+        LpiTopEntry::Integer(0),
+        LpiTopEntry::Integer(1),
+        LpiTopEntry::StatePackage(disabled),
+    ];
+    let evaluated = acpi_processor_evaluate_lpi(Some(&pkg), true, false).unwrap();
+    let mut out = [None; 8];
+    assert_eq!(extract_lpi_first_level(&evaluated, &mut out), 0);
+}
+
+#[test]
 fn evaluate_lpi_gate() {
     let good = state_pkg(int(0x1), int(10), int(10));
     let pkg = [

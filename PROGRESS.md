@@ -583,12 +583,17 @@ print at its upstream position).
   fail=0** (of 20); evidence `docs/evidence/lpi/`;
   image `d281e726…`): `acpi-parse::lpi` (top-level
   gate + state-package processing). Host cells 5/5.
+- `_LPI` FIRST-LEVEL EXTRACTION LANDED (matrix
+  lpi-extract **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/lpi-extract/`; image `da1c4bb3…`):
+  `extract_lpi_first_level` in `acpi-parse::lpi`.
+  Host cells 6/6.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_processor_extract_lpi_info` filtering).
+  `flatten_lpi_states`).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
