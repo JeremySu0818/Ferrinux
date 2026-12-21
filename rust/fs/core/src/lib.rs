@@ -25,6 +25,7 @@ pub mod mount;
 pub mod open;
 pub mod path_openat;
 pub mod permission;
+pub mod read_write;
 pub mod superblock;
 
 /// NIL handle (no object).
@@ -204,6 +205,9 @@ pub const ELOOP: i32 = 40;
 pub const EROFS: i32 = 30;
 pub const EAGAIN: i32 = 11;
 pub const ECHILD: i32 = 10;
+pub const EBADF: i32 = 9;
+pub const EFAULT: i32 = 14;
+pub const EOVERFLOW: i32 = 75;
 pub const ESTALE: i32 = 116;
 /// `EOPENSTALE` (include/linux/errno.h).
 pub const EOPENSTALE: i32 = 518;
