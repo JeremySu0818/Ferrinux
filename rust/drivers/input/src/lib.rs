@@ -271,6 +271,15 @@ pub struct InputDev {
     /// `struct device` lives in the base crate's model).
     pub dev: Did,
     pub registered: bool,
+    /// `input->inhibited` (input.c:2296): softrepeat is
+    /// suppressed while inhibited.
+    pub inhibited: bool,
+    /// `input->repeat_key` + the armed `dev->timer` state
+    /// (input.c:92-94): `Some((code, expires_jiffies))`
+    /// while the repeat timer is pending.
+    pub repeat: Option<(u32, u64)>,
+    /// `input->timer.function != NULL` (input_enable_softrepeat).
+    pub softrepeat: bool,
 }
 
 const NO_INPUT: InputDev = InputDev {
@@ -295,6 +304,9 @@ const NO_INPUT: InputDev = InputDev {
     parent: NONE,
     dev: NONE,
     registered: false,
+    inhibited: false,
+    repeat: None,
+    softrepeat: false,
 };
 
 const NAME_BYTES: usize = 32;
@@ -349,6 +361,9 @@ pub struct InputCore {
     /// it).
     pub last_flush: [InputValue; NVALS],
     pub last_flush_n: usize,
+    /// The current `jiffies` the autorepeat legs arm from
+    /// (the timer wheel's clock seam; tests drive it).
+    pub now_jiffies: u64,
 }
 
 impl Default for InputCore {
@@ -379,6 +394,7 @@ impl InputCore {
             nvals: 0,
             last_flush: [NO_VAL; NVALS],
             last_flush_n: 0,
+            now_jiffies: 0,
         }
     }
 
@@ -469,6 +485,9 @@ pub fn devm_input_allocate_device(
         parent,
         dev: did,
         registered: false,
+        inhibited: false,
+        repeat: None,
+        softrepeat: false,
     };
     Ok(idx)
 }
@@ -565,6 +584,21 @@ pub fn input_event(
         // input_event -> flush path: pass (no handlers) + reset.
         core.last_flush_n = core.nvals;
         core.last_flush[..core.nvals].copy_from_slice(&core.vals[..core.nvals]);
+        // `input_pass_values` autorepeat trigger (input.c:136-145):
+        // value-1 presses arm, value-0 releases disarm.
+        if test_bit(&core.devs[idx].evbit, EV_REP) && test_bit(&core.devs[idx].evbit, EV_KEY) {
+            let batch: [InputValue; NVALS] = core.vals;
+            let n = core.nvals;
+            for v in &batch[..n] {
+                if v.ev == EV_KEY && v.value != 2 {
+                    if v.value != 0 {
+                        input_start_autorepeat(core, idx, v.code);
+                    } else {
+                        input_stop_autorepeat(core, idx);
+                    }
+                }
+            }
+        }
         core.nvals = 0;
         return Ok(());
     }
@@ -622,6 +656,66 @@ pub fn input_event(
         core.nvals += 1;
     }
     Ok(())
+}
+
+/// `input_enable_softrepeat()` (input.c:2313-2323): arm the
+/// timer function and store the delay/period.
+pub fn input_enable_softrepeat(core: &mut InputCore, idx: usize, delay: i32, period: i32) {
+    if let Some(d) = core.devs.get_mut(idx) {
+        if d.used {
+            d.softrepeat = true;
+            d.rep[0] = delay; // REP_DELAY
+            d.rep[1] = period; // REP_PERIOD
+        }
+    }
+}
+
+/// `input_start_autorepeat()` (input.c:87-96): arm the
+/// repeat timer at `jiffies + msecs_to_jiffies(REP_DELAY)`
+/// (CONFIG_HZ=1000: ms == jiffies).
+pub fn input_start_autorepeat(core: &mut InputCore, idx: usize, code: u32) {
+    let d = &core.devs[idx];
+    if test_bit(&d.evbit, EV_REP)
+        && d.rep[1] != 0
+        && d.rep[0] != 0
+        && d.softrepeat
+    {
+        core.devs[idx].repeat = Some((code, core.now_jiffies + d.rep[0] as u64));
+    }
+}
+
+/// `input_stop_autorepeat()` (input.c:98-101): cancel the
+/// pending repeat timer.
+pub fn input_stop_autorepeat(core: &mut InputCore, idx: usize) {
+    core.devs[idx].repeat = None;
+}
+
+/// `input_repeat_key()` (input.c:2288-2311): the timer
+/// callback — when `now >= expires`, re-report the key
+/// (value 2) + SYN, then re-arm at +REP_PERIOD. Returns
+/// true when it fired.
+pub fn input_repeat_key(core: &mut InputCore, idx: usize, now: u64) -> bool {
+    let Some((code, expires)) = core.devs[idx].repeat else {
+        return false;
+    };
+    if now < expires {
+        return false;
+    }
+    let d = &core.devs[idx];
+    if d.inhibited || !test_bit(&d.key, code) || !test_bit(&d.keybit, code) {
+        core.devs[idx].repeat = None;
+        return false;
+    }
+    let period = d.rep[1];
+    // Report the repeat through the normal event path.
+    let _ = input_event(core, idx, EV_KEY, code, 2);
+    let _ = input_event(core, idx, EV_SYN, 0, 0);
+    if period != 0 {
+        core.devs[idx].repeat = Some((code, now + period as u64));
+    } else {
+        core.devs[idx].repeat = None;
+    }
+    true
 }
 
 /// `input_register_device(dev)` (input.c:2395+): the EV_SYN set,

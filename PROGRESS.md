@@ -460,6 +460,11 @@ print at its upstream position).
   `sysfs_create_link_nowarn` +
   `do_register_memory_block_under_node` /
   unregister, wired into the walk. Host cells pass.
+- INPUT SOFTWARE AUTOREPEAT LANDED (matrix
+  input-repeat **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/input-repeat/`; image `bb9c2cc8…`):
+  enable/start/stop + `input_repeat_key` in
+  `drivers/input`. Host cells 4/4.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
