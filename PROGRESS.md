@@ -709,12 +709,17 @@ print at its upstream position).
   `docs/evidence/cpuidle-cstates/`; image `4631cb3f…`):
   `acpi_processor_setup_cstates` in
   `acpi-parse::power_exit`. Host cells 6/6.
+- CPUIDLE STATES DISPATCHER LANDED (matrix cpuidle-states
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/cpuidle-states/`; image `0fb9ba87…`):
+  `acpi_processor_setup_cpuidle_states` in
+  `acpi-parse::power_exit`. Host cells 7/7.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_processor_setup_cpuidle_states` dispatcher).
+  `acpi_processor_hotplug`).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

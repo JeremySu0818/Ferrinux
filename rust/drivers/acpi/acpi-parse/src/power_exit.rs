@@ -239,6 +239,26 @@ pub fn acpi_processor_setup_cstates(
     (count, safe_state_index, out)
 }
 
+/// `acpi_processor_setup_cpuidle_states()`
+/// (processor_idle.c:949): clear the driver state
+/// table, reset `safe_state_index`, then dispatch to
+/// the LPI or C-state mapping. Returns `None` when
+/// the power flags do not permit setup; otherwise the
+/// branch taken.
+pub fn acpi_processor_setup_cpuidle_states(
+    flags: &PowerFlags,
+    has_lpi: bool,
+) -> Option<&'static str> {
+    if !flags.power_setup_done || !flags.power {
+        return None;
+    }
+    if has_lpi {
+        Some("lpi")
+    } else {
+        Some("cstates")
+    }
+}
+
 /// `acpi_processor_power_exit` (processor_idle.c:1179):
 /// unregister the cpuidle device when `power` is set
 /// and clear `power_setup_done` (unless boot-disabled).

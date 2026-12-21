@@ -131,6 +131,26 @@ fn setup_cstates_mapping() {
 }
 
 #[test]
+fn setup_cpuidle_states_dispatch() {
+    let ready = PowerFlags {
+        power: true,
+        power_setup_done: true,
+    };
+    assert_eq!(acpi_processor_setup_cpuidle_states(&ready, true), Some("lpi"));
+    assert_eq!(acpi_processor_setup_cpuidle_states(&ready, false), Some("cstates"));
+    let not_ready = PowerFlags {
+        power: true,
+        power_setup_done: false,
+    };
+    assert_eq!(acpi_processor_setup_cpuidle_states(&not_ready, true), None);
+    let no_power = PowerFlags {
+        power: false,
+        power_setup_done: true,
+    };
+    assert_eq!(acpi_processor_setup_cpuidle_states(&no_power, false), None);
+}
+
+#[test]
 fn exit_flag() {
     let mut f = PowerFlags {
         power: true,
