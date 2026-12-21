@@ -935,6 +935,11 @@ print at its upstream position).
   (of 20); evidence `docs/evidence/fs-utimes/`;
   image `8f977014…`): `fs-core::utimes`
   (`vfs_utimes`, `do_utimes_path`). Host cells 3/3.
+- RENAMEAT2 DRIVER LANDED (matrix fs-rename-at2
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-rename-at2/`; image
+  `3bf42084…`): `fs-core::rename_at2`
+  (`filename_renameat2`). Host cells 5/5.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

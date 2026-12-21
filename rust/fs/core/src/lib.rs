@@ -33,6 +33,7 @@ pub mod path_openat;
 pub mod permission;
 pub mod read_write;
 pub mod rename;
+pub mod rename_at2;
 pub mod stat;
 pub mod superblock;
 pub mod symlink;
