@@ -1,0 +1,11 @@
+[package]
+name = "backing-dev"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux in-tree Rust backing_dev_info / writeback subset (mm/backing-dev.c bdi_init, wb_init, bdi_alloc; pinned v7.3.9)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

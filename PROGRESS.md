@@ -416,12 +416,17 @@ print at its upstream position).
   `docs/evidence/kbd-trans/`; image `21d17251…`):
   `con_set_trans_new` / `con_get_trans_new` in
   `drivers/tty/kbd.rs`. Host cells 14/14.
+- BACKING_DEV_INFO INIT LANDED (matrix bdi **pass=20
+  fail=0** (of 20); evidence `docs/evidence/bdi/`;
+  image `35a94b59…`): new crate `mm/backing-dev`
+  (`bdi_init`, `cgwb_bdi_init`, `wb_init`, `bdi_alloc`).
+  Host cells 3/3.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_add` attach, consolemap font
-  pagedict legs, F.8 bdi/devtmpfs).
+  pagedict legs, devtmpfs VFS mount).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
