@@ -359,12 +359,17 @@ print at its upstream position).
   `drivers/tty/kbd.rs` (kbd_struct, key_maps,
   kdskbmode/kbmeta, kdskbent/kdgkbent, kdskled,
   kdsetmode, shiftstate recompute). Host cells 9/9.
+- WALK_SYSTEM_RAM_RANGE LANDED (matrix walk-range
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/walk-range/`; image `04875c2f…`):
+  PFN-based SYSTEM_RAM walk + `page_is_ram` in
+  `resource::walk`. Host cells 9/9.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates: the
   F.10 processor/SCI glue, KDGKBSENT/KDSKBSENT
-  func_table legs, `walk_system_ram_range`).
+  func_table legs).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

@@ -36,6 +36,48 @@ pub enum FindErr {
     NotFound,
 }
 
+/// `PAGE_SHIFT` for the pinned x86-64 baseline (12). The
+/// PFN legs of `walk_system_ram_range` key on it.
+pub const PAGE_SHIFT: u32 = 12;
+
+/// `walk_system_ram_range()` (resource.c:560-583): PFN-based
+/// SYSTEM_RAM walk. Returns the last callback value, or
+/// `-EINVAL` when no callback fires (including the empty
+/// `nr_pages == 0` window).
+pub fn walk_system_ram_range(
+    tree: &ResourceTree,
+    start_pfn: u64,
+    nr_pages: u64,
+    mut func: impl FnMut(u64, u64) -> i32,
+) -> i32 {
+    let mut start = start_pfn << PAGE_SHIFT;
+    let end = (start_pfn.wrapping_add(nr_pages) << PAGE_SHIFT).wrapping_sub(1);
+    let flags = IORESOURCE_SYSTEM_RAM | IORESOURCE_BUSY;
+    let mut ret = -22i32; // -EINVAL
+    while start < end {
+        let Ok(res) = tree.find_next_res(tree.iomem_root, start, end, flags, IORES_DESC_NONE)
+        else {
+            break;
+        };
+        let pfn = res.start.wrapping_add((1u64 << PAGE_SHIFT) - 1) >> PAGE_SHIFT; // PFN_UP
+        let end_pfn = res.end.wrapping_add(1) >> PAGE_SHIFT; // PFN_DOWN(res.end + 1)
+        if end_pfn > pfn {
+            ret = func(pfn, end_pfn - pfn);
+        }
+        if ret != 0 {
+            break;
+        }
+        start = res.end.wrapping_add(1);
+    }
+    ret
+}
+
+/// `page_is_ram()` (resource.c:590-598): true when the single
+/// PFN lies in a SYSTEM_RAM range.
+pub fn page_is_ram(tree: &ResourceTree, pfn: u64) -> bool {
+    walk_system_ram_range(tree, pfn, 1, |_, _| 1) == 1
+}
+
 /// Capacity for `walk_system_ram_res_rev`'s collect buffer
 /// (the fixture's iomem tree has a handful of SYSTEM_RAM
 /// ranges; overflow is a loud refusal, never a silent drop).

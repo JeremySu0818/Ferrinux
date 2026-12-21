@@ -3,7 +3,7 @@
 //! matching, clipping, early termination, and the reverse
 //! SYSTEM_RAM walk.
 
-use resource::walk::FindErr;
+use resource::walk::{self, FindErr};
 use resource::{
     ResourceTree, IORESOURCE_BUSY, IORESOURCE_MEM, IORESOURCE_SYSTEM_RAM, IORES_DESC_NONE,
     IORES_DESC_RESERVED,
@@ -137,6 +137,52 @@ fn walk_system_ram_rev_reverses() {
         0
     });
     assert_eq!(seen, vec![(0x40000000, 0x7fffffff), (0, 0x3fffffff)]);
+}
+
+#[test]
+fn walk_system_ram_range_pfn_legs() {
+    let t = tree_with_ram();
+    // r1 = [0, 0x3fffffff] -> pfns [0, 0x40000); r2 =
+    // [0x40000000, 0x7fffffff] -> pfns [0x40000, 0x80000).
+    let mut seen = Vec::new();
+    let ret = walk::walk_system_ram_range(&t, 0, 0x80000, |pfn, nr| {
+        seen.push((pfn, nr));
+        0
+    });
+    assert_eq!(ret, 0);
+    assert_eq!(seen, vec![(0, 0x40000), (0x40000, 0x40000)]);
+    // A window inside the plain MEM region finds no SYSTEM_RAM:
+    // no callback fires, ret stays -EINVAL.
+    let ret = walk::walk_system_ram_range(&t, 0x80000000 >> 12, 0x100, |_, _| 0);
+    assert_eq!(ret, -22);
+    // nr_pages == 0: `end` underflows to u64::MAX (C's
+    // unsigned arithmetic), so the walk covers the whole
+    // space and both callbacks fire.
+    let mut seen0 = Vec::new();
+    let ret = walk::walk_system_ram_range(&t, 0, 0, |pfn, nr| {
+        seen0.push((pfn, nr));
+        0
+    });
+    assert_eq!(ret, 0);
+    assert_eq!(seen0, vec![(0, 0x40000), (0x40000, 0x40000)]);
+    // Callback error breaks immediately.
+    let mut calls = 0;
+    let ret = walk::walk_system_ram_range(&t, 0, 0x80000, |_, _| {
+        calls += 1;
+        5
+    });
+    assert_eq!(ret, 5);
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn page_is_ram_legs() {
+    let t = tree_with_ram();
+    assert!(walk::page_is_ram(&t, 0));
+    assert!(walk::page_is_ram(&t, 0x3ffff));
+    assert!(walk::page_is_ram(&t, 0x40000));
+    // Plain MEM region (not SYSTEM_RAM).
+    assert!(!walk::page_is_ram(&t, 0x80000000 >> 12));
 }
 
 #[test]
