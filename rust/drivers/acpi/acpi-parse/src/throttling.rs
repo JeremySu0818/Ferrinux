@@ -93,6 +93,47 @@ pub fn acpi_processor_reevaluate_tstate(
     result
 }
 
+/// `acpi_processor_tstate_has_changed()`
+/// (processor_throttling.c:291-340): enforce the `_TPC`
+/// platform limit against the current state, raising
+/// the target to the thermal/user limit when the
+/// current state is above it. Returns the
+/// `set_throttling` result.
+pub fn acpi_processor_tstate_has_changed(
+    state_count: u32,
+    current_state: i32,
+    ignore_tpc: bool,
+    mut get_platform_limit: impl FnMut() -> Result<i32, i32>,
+    thermal_tx: i32,
+    user_tx: i32,
+    mut set_throttling: impl FnMut(i32) -> i32,
+) -> i32 {
+    if ignore_tpc {
+        return 0;
+    }
+    let Ok(throttling_limit) = get_platform_limit() else {
+        return -19; // -ENODEV (unsupported _TPC)
+    };
+    if throttling_limit as u32 >= state_count {
+        return -22; // -EINVAL
+    }
+    let target_state = if current_state > throttling_limit {
+        let mut target = throttling_limit;
+        if thermal_tx > target {
+            target = thermal_tx;
+        }
+        if user_tx > target {
+            target = user_tx;
+        }
+        target
+    } else if current_state == throttling_limit {
+        return 0;
+    } else {
+        throttling_limit
+    };
+    set_throttling(target_state)
+}
+
 /// `acpi_processor_get_throttling_control()`
 /// (processor_throttling.c:400-476): exactly two buffer
 /// entries of at least `sizeof(struct acpi_ptc_register)`,

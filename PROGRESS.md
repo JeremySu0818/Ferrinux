@@ -669,12 +669,17 @@ print at its upstream position).
   `docs/evidence/reeval-tstate/`; image `09aec200…`):
   `acpi_processor_reevaluate_tstate` in
   `acpi-parse::throttling`. Host cells 9/9.
+- TSTATE HAS CHANGED LANDED (matrix tstate-change
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/tstate-change/`; image `8d20ed43…`):
+  `acpi_processor_tstate_has_changed` in
+  `acpi-parse::throttling`. Host cells 10/10.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_processor_tstate_has_changed`).
+  `acpi_processor_ppc_has_changed` / PCC).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

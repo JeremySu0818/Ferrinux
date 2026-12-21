@@ -144,6 +144,57 @@ fn reevaluate_tstate() {
 }
 
 #[test]
+fn tstate_has_changed() {
+    // ignore_tpc: no-op.
+    assert_eq!(
+        acpi_processor_tstate_has_changed(8, 3, true, || panic!("no get"), 0, 0, |_| panic!(
+            "no set"
+        )),
+        0
+    );
+    // _TPC unsupported: -ENODEV.
+    assert_eq!(
+        acpi_processor_tstate_has_changed(8, 3, false, || Err(-19), 0, 0, |_| panic!("no set")),
+        -19
+    );
+    // Limit >= state_count: -EINVAL.
+    assert_eq!(
+        acpi_processor_tstate_has_changed(8, 3, false, || Ok(8), 0, 0, |_| panic!("no set")),
+        -22
+    );
+    // Current == limit: no set.
+    assert_eq!(
+        acpi_processor_tstate_has_changed(8, 3, false, || Ok(3), 0, 0, |_| panic!("no set")),
+        0
+    );
+    // Current below limit: set to the limit.
+    let mut set: Vec<i32> = Vec::new();
+    assert_eq!(
+        acpi_processor_tstate_has_changed(8, 1, false, || Ok(3), 0, 0, |s| {
+            set.push(s);
+            0
+        }),
+        0
+    );
+    assert_eq!(set, vec![3]);
+    // Current above limit: thermal/user limits raise target.
+    let mut set: Vec<i32> = Vec::new();
+    assert_eq!(
+        acpi_processor_tstate_has_changed(8, 6, false, || Ok(3), 5, 4, |s| {
+            set.push(s);
+            0
+        }),
+        0
+    );
+    assert_eq!(set, vec![5]);
+    // Set error propagates.
+    assert_eq!(
+        acpi_processor_tstate_has_changed(8, 1, false, || Ok(3), 0, 0, |_| -22),
+        -22
+    );
+}
+
+#[test]
 fn tpc_platform_limit() {
     assert_eq!(acpi_processor_get_platform_limit(Some(42), false), Ok(42));
     // Truncated to int, as upstream.
