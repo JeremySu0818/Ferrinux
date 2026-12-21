@@ -6,11 +6,16 @@
 Selected x86-64 paths execute under QEMU. Other configurations and hardware
 remain unverified. There is no whole-kernel parity claim.
 
-**Resume at allocator ownership.** Read the [foundation audit](docs/inventory/foundations.md)
-and compare rust/mm/slub/src/slab.rs allocation and free paths with mm/slub.c
-and mm/slab.h. Establish writable backing, failure unwind and recycling
-through a real consumer before migrating fixed VFS tables or the VMA array.
-Shared lifetimes, locking, security checks and runtime integration remain open.
+**Allocator ownership: writable backing established.** Slab entries now own
+contiguous backing chunks (first-fit page pool, `MAX_BACKING_ORDER` 3),
+freepointers live in object memory at `s->offset`, `allocate_slab` unwinds
+the buddy page on `insert` failure, `free_slab` is failure-atomic, and
+`alloc_from_new_slab` preflights before mutating. Evidence:
+[slub-backing](docs/evidence/slub-backing/README.md) (120 slub tests,
+payload matrix 20/20). **Resume at shared lifetimes/locking:** audit
+shared state, IRQ exclusion and RCU before concurrent use, then migrate
+fixed VFS tables or the VMA array onto the backed allocator. Security
+checks and runtime integration remain open.
 
 **Verified scope.** [Current verification record](docs/evidence/foundation-audit/README.md)
 covers host tests, selected C comparisons, image checks and the x86 matrix.

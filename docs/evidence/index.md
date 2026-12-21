@@ -320,6 +320,7 @@ Search by unit or label. Each link opens the unit notes or the artifact director
 - [selection](selection/README.md)
 - [selection-entry](selection-entry/README.md)
 - [shrinker-free](shrinker-free/README.md)
+- [slub-backing](slub-backing/README.md)
 - [soft-cpu](soft-cpu/README.md)
 - [stack-256k](stack-256k/README.md)
 - [stack-usage](stack-usage/README.md)

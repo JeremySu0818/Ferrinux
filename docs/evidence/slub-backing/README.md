@@ -1,0 +1,71 @@
+# SLUB writable backing — evidence
+
+Pin: Linux stable v7.3.9 `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5`
+(`docs/provenance.md`; reference HEAD verified before the change).
+
+## What changed
+
+`rust/mm/slub/src/slab.rs` now gives every live slab real writable
+storage: a contiguous run of `1 << order` pages claimed from a
+128-page first-fit chunk pool (`BACKING_PAGE_CAP`), zeroed on claim
+and released/zeroed on `free_slab`. Freepointers are stored in that
+backing at `object + s->offset` as a u64 address (slub.c:558-577);
+the former side-table `next` array is gone. `allocate_slab` fails
+loud before touching the buddy for orders above
+`MAX_BACKING_ORDER` (3 = reference `slub_max_order`) and returns the
+buddy page when a post-buddy `insert` fails. `free_slab` returns the
+buddy page before unaccounting/removing, so a buddy error leaves
+entry, backing and vmstat untouched. `alloc_from_new_slab`
+preflights output-buffer and partial-list capacity before mutating
+`inuse`/the freelist.
+
+## Host tests
+
+```sh
+cargo test --locked -p slub --manifest-path rust/Cargo.toml
+# 120 passed, 0 failed (slab_tests 18, incl. new bk1-bk4)
+```
+
+New pins (`rust/mm/slub/tests/slab_tests.rs`):
+
+- `bk1_write_read_and_recycle_backing` — consumer writes a full
+  64-byte object and reads it byte-exact; freepointer bytes decoded
+  from raw backing; out-of-range writes atomic; `free_slab` releases
+  backing and returns the pfn; re-allocation reuses the pfn with a
+  rebuilt freelist.
+- `bk2_allocate_failure_unwinds` — geometry overflow returns the
+  buddy page (vmstat/table untouched); order > 3 fails before the
+  buddy is touched.
+- `bk3_alloc_from_new_slab_preflights` — short `out` buffer and full
+  partial list rejected with `inuse`/freelist untouched.
+- `bk4_backing_pool_exhaustion_and_release` — 16 order-3 slabs
+  exhaust the pool; release frees chunks for the next insert.
+
+`cargo clippy --locked -p slub --all-targets` is clean for `slub`
+(remaining warnings are pre-existing in dependency `e820`).
+`cargo fmt --check -p slub` drift is pre-existing across the crate;
+the one new diff in `slab.rs` was fixed. Two init-chain tests were
+split (`ic3_bootstrap` → `ic3_bootstrap_case1/case2`, `ic4` fresh
+guard → `ic4b`) because two live `SlubState`s (753 KiB each with the
+backing pool) overflow the 2 MiB test-thread stack; no assertions
+changed except the `al2` min geometry, corrected from an impossible
+`(0, 64)` at stride 2048 to `oo_make(0, 2048) = (0, 2)`.
+
+## Payload
+
+```sh
+cargo run --locked -p xtask -- build --milestone slub-backing --record build-record-slub-backing.json
+cargo run --locked -p xtask -- verify dist/ferrinux-mb1-x86_64.bin
+bash tools/tests/run_matrix.sh slub-backing
+# MATRIX slub-backing pass=20 fail=0 (of 20)
+```
+
+Image sha256 `8f6041adc9422d1958b215fe8aba62e38f33bd6b44b1df0a580becf5740b6eaa`
+(`dist/build-record-slub-backing.json`).
+
+## Remaining gaps
+
+Backing is established at the slab core. Shared lifetimes, lock
+order, IRQ exclusion and RCU grace periods before concurrent use,
+ctor execution over backing, and migration of the fixed VFS tables /
+VMA array remain open (see `docs/inventory/foundations.md`).

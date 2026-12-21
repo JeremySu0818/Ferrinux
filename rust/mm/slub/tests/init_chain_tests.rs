@@ -334,7 +334,7 @@ fn ic2_init_kmem_cache_nodes() {
 // ===========================================================================
 
 #[test]
-fn ic3_bootstrap() {
+fn ic3_bootstrap_case1() {
     // --- Case 1: the zalloc's new slab is re-parented.
     let mut model = seeded_model();
     seed_o0(&mut model, [1000u64]);
@@ -371,13 +371,17 @@ fn ic3_bootstrap() {
     // The cache_sheaves move.
     assert_eq!(state.cache_sheaves[c as usize].percpu[0].main, SHEAF_BOOTSTRAP);
     assert_eq!(state.cache_sheaves[a as usize].percpu[0].main, SHEAF_NONE);
+}
 
+#[test]
+fn ic3_bootstrap_case2() {
     // --- Case 2: the pre-existing slab is re-parented; the zalloc's
     //     slab (the kmem_cache global's) is NOT (a different cache's
     //     node list — the baseline's re-parent walks the STATIC's
     //     per_node only — slub.c:8651-8657).
     let mut model = seeded_model();
     seed_o0(&mut model, [2000u64, 2001]);
+    let zonelist = [ZONE_DMA];
     let mut state = SlubState::new();
     // The static (the kn shape — geometry 64) + a PRE-EXISTING slab
     // @ 2000 (the early-alloc counterpart: new_slab + the take 1).
@@ -467,7 +471,15 @@ fn ic4_desc_zalloc_and_tail() {
     for cpu in 0..NR_POSSIBLE_CPUS {
         assert_eq!(state.cache_sheaves[x as usize].percpu[cpu].main, SHEAF_BOOTSTRAP);
     }
-    // The CACHE_NONE guard (the zalloc before the global wiring).
+    // The CACHE_NONE guard is a separate test (ic4b): a second live
+    // SlubState alongside this one would put two backing pools on
+    // the test thread's stack.
+}
+
+#[test]
+fn ic4b_desc_zalloc_cache_none_guard() {
+    let mut model = seeded_model();
+    let zonelist = [ZONE_DMA];
     let mut fresh = SlubState::new();
     assert_eq!(fresh.kmem_cache_id, CACHE_NONE);
     assert_eq!(fresh.kmem_cache_node_id, CACHE_NONE);

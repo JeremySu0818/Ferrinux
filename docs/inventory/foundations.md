@@ -13,20 +13,26 @@ kmem_cache_init. In the x86 entry file, mb13e_slub_init already invokes
 rust/mm/slub/src/init_chain.rs with buddy state. Preserve that work and its
 [earlier tests](obligations/0383-f04-05-buddy-slub-initcalls.md).
 
-The model represents addresses as shifted PFNs, free links as indexes and
-slabs as 128 records with 512 links each (slab.rs). sheaf.rs also uses
-fixed pools. Linux mm/slab.h slab_address obtains a folio address and
-mm/slub.c manages object storage and free pointers. The current numerical
-addresses alone do not establish usable virtual storage or lifetime.
+The model now backs each live slab entry with a contiguous run of
+`1 << order` pages from a 128-page first-fit chunk pool (`slab.rs`
+`BACKING_PAGE_CAP`); freepointers are stored in object memory at
+`object + s->offset` as addresses, not in a side-table shadow array.
+`allocate_slab` fails loud before the buddy for orders above
+`MAX_BACKING_ORDER` (3, the reference `slub_max_order`) and returns
+the buddy page on `insert` failure; `free_slab` returns the buddy
+page before unaccounting/removing. A consumer test writes, reads,
+frees and recycles through `allocate_slab`/`alloc_from_new_slab`/
+`free_slab` with buddy/vmstat accounting and failure cases
+(`bk1`–`bk4`, evidence `docs/evidence/slub-backing/README.md`).
+sheaf.rs still uses fixed pools. The backing is zero-initialised on
+claim (upstream pages are unspecified); ctor execution over backing
+is still unimplemented.
 
-**Next dependency** — trace allocate_slab through alloc_slab_page and
-free_slab into buddy and compare mm/slub.c, mm/slab.h and the active
-architecture mapping. Check page ownership, order fallback, initialization,
-alignment, failed allocations and return to the correct zone. Require a
-consumer that writes, reads, frees and reuses the backing memory, with
-independent accounting and failure tests. Preserve existing oracles in
-tools/oracle/slub-init and tools/oracle/buddy-alloc. Audit shared state,
-IRQ exclusion and RCU before concurrent use. Never grow caps to claim parity.
+**Next dependency** — audit shared state, IRQ exclusion and RCU
+before concurrent use; then migrate fixed VFS tables and the VMA
+array onto the backed allocator. Preserve existing oracles in
+tools/oracle/slub-init and tools/oracle/buddy-alloc. Never grow
+caps to claim parity.
 
 ## VFS and MM consumers
 
