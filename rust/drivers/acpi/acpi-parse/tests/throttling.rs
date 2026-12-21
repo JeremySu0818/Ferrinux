@@ -85,6 +85,19 @@ fn tss_rejections() {
     );
 }
 
+#[test]
+fn tpc_platform_limit() {
+    assert_eq!(acpi_processor_get_platform_limit(Some(42), false), Ok(42));
+    // Truncated to int, as upstream.
+    assert_eq!(
+        acpi_processor_get_platform_limit(Some(0x1_0000_0005), false),
+        Ok(5)
+    );
+    assert_eq!(acpi_processor_get_platform_limit(None, false), Err(-19));
+    // ignore_tpc: no evaluation, limit stays 0.
+    assert_eq!(acpi_processor_get_platform_limit(None, true), Ok(0));
+}
+
 fn ni(v: u64) -> NestedIntEntry {
     NestedIntEntry::Integer(v)
 }

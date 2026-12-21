@@ -160,6 +160,25 @@ pub fn acpi_processor_get_throttling_states(
     })
 }
 
+/// `acpi_processor_get_platform_limit()`
+/// (processor_throttling.c): evaluate `_TPC` as an
+/// integer and store it truncated to `int` in
+/// `throttling_platform_limit`. `tpc` is `None` when
+/// `_TPC` is absent (`-ENODEV`); `ignore_tpc` skips
+/// evaluation entirely (limit stays 0).
+pub fn acpi_processor_get_platform_limit(
+    tpc: Option<u64>,
+    ignore_tpc: bool,
+) -> Result<i32, i32> {
+    if ignore_tpc {
+        return Ok(0);
+    }
+    let Some(tpc) = tpc else {
+        return Err(-19); // -ENODEV
+    };
+    Ok(tpc as i32)
+}
+
 /// `struct acpi_tsd_package` (processor.h).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AcpiTsdPackage {
