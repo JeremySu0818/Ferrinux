@@ -519,6 +519,11 @@ print at its upstream position).
   `ioapic_setup_resources` + window fill +
   `ioapic_insert_resources` in the apic crate.
   Host cells 2/2.
+- DO_SHRINK_SLAB LANDED (matrix do-shrink **pass=20
+  fail=0** (of 20); evidence `docs/evidence/do-shrink/`;
+  image `d16728b7…`): `mm/shrinker::do_shrink`
+  (deferred exchange, seeks delta, batch scan,
+  re-arm). Host cells 4/4.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the

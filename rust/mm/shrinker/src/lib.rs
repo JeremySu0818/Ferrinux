@@ -28,8 +28,9 @@
 //!
 //! The RECLAIM machinery (shrink_slab/do_shrink_scan + the callback
 //! INVOCATIONS) STAYS out of this subset — the golden boots run zero
-//! count/scan calls. Trigger: the VM reclaim slice. Likewise
-//! shrinker_free/unregister (the kfree model lands with them): the
+//! count/scan calls. Trigger: the VM reclaim slice. The
+//! `do_shrink_slab` scan loop itself lives in `do_shrink`.
+//! Likewise shrinker_free/unregister (the kfree model lands with them): the
 //! nr_deferred-failure `kfree(shrinker)` leg (shrinker.c:743-746) LEAKS
 //! in the model (the recorded gap — the leg is unreachable under the
 //! golden conditions, the 19b pr_err-branch precedent).
@@ -46,6 +47,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 #![allow(non_snake_case)]
+
+pub mod do_shrink;
 
 use slub::sheaf::{kmalloc_objs, SlubState, GFP_KERNEL};
 use slub::slab::{SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
