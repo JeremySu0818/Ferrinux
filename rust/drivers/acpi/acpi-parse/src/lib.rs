@@ -43,6 +43,7 @@ pub mod link;
 pub mod osc;
 pub mod pnpids;
 pub mod resources;
+pub mod scan_handlers;
 pub mod tables;
 
 /// ACPICA-shaped fatal parse errors (the baseline's AE_* equivalents
