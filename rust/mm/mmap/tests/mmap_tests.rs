@@ -409,6 +409,28 @@ fn flag_changes_remerge_adjacent_vmas() {
 }
 
 #[test]
+fn remap_file_pages_emulation() {
+    let rw = FileMap { f_mode: FMODE_READ | FMODE_WRITE, can_mmap: true, ..Default::default() };
+    let mut mm = MmStruct::default();
+    let a = do_mmap_file(&mut mm, 7, 0, 0x4000, PROT_READ | PROT_WRITE, MAP_SHARED, 0, DEFAULT_MAX_MAP_COUNT, false, &rw).unwrap();
+    // Re-map the first two pages at pgoff 0x40.
+    assert_eq!(remap_file_pages(&mut mm, a, 0x2000, 0, 0x40, 0, DEFAULT_MAX_MAP_COUNT), Ok(()));
+    assert_eq!(mm.find_vma(a).unwrap().vm_pgoff, 0x40);
+    assert_eq!(mm.find_vma(a).unwrap().vm_flags & VM_SHARED, VM_SHARED);
+    assert_eq!(mm.find_vma(a + 0x2000).unwrap().vm_pgoff, 2);
+    // Non-zero prot: -EINVAL.
+    assert_eq!(remap_file_pages(&mut mm, a, PAGE_SIZE, PROT_READ, 0, 0, DEFAULT_MAX_MAP_COUNT), Err(-22));
+    // Private VMA: -EINVAL.
+    let p = do_mmap(&mut mm, 0, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(remap_file_pages(&mut mm, p, PAGE_SIZE, 0, 0, 0, DEFAULT_MAX_MAP_COUNT), Err(-22));
+    // Anonymous shared VMA: -EINVAL.
+    let s = do_mmap(&mut mm, 0, 0, PAGE_SIZE, PROT_READ, MAP_SHARED, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(remap_file_pages(&mut mm, s, PAGE_SIZE, 0, 0, 0, DEFAULT_MAX_MAP_COUNT), Err(-22));
+    // Zero size: -EINVAL.
+    assert_eq!(remap_file_pages(&mut mm, a, 0, 0, 0, 0, DEFAULT_MAX_MAP_COUNT), Err(-22));
+}
+
+#[test]
 fn flag_translation() {
     let flags = vm_flags_from(PROT_READ | PROT_EXEC, MAP_SHARED | MAP_NORESERVE | MAP_HUGETLB);
     assert_ne!(flags & VM_READ, 0);

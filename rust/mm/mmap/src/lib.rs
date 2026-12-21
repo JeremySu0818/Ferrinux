@@ -42,6 +42,8 @@ pub const MAP_GROWSDOWN: u32 = 0x0100;
 pub const MAP_LOCKED: u32 = 0x2000;
 pub const MAP_HUGETLB: u32 = 0x040000;
 pub const MAP_FIXED_NOREPLACE: u32 = 0x100000;
+pub const MAP_POPULATE: u32 = 0x008000;
+pub const MAP_NONBLOCK: u32 = 0x010000;
 /// `DEFAULT_MAX_MAP_COUNT` (include/linux/mm.h).
 pub const DEFAULT_MAX_MAP_COUNT: usize = 0xffff - 5;
 /// `MAX_VMAS` (model capacity).
@@ -895,6 +897,101 @@ pub fn do_munlock(
     can_do_mlock: bool,
 ) -> Result<(), i32> {
     do_mlock(mm, start, len, false, memlock_limit_pages, cap_ipc_lock, can_do_mlock)
+}
+
+/// `remap_file_pages()` (mm/mmap.c:1101): the
+/// deprecated emulation. `prot` must be 0;
+/// the target must be a shared file VMA
+/// (contiguous same-file/same-flags VMAs may
+/// extend the range); the range is then
+/// re-mapped at `pgoff` with
+/// `MAP_SHARED | MAP_FIXED | MAP_POPULATE`
+/// (plus `MAP_LOCKED` when the source was
+/// locked) via `do_mmap_file`.
+pub fn remap_file_pages(
+    mm: &mut MmStruct,
+    start: u64,
+    size: u64,
+    prot: u32,
+    pgoff: u64,
+    flags: u32,
+    max_map_count: usize,
+) -> Result<(), i32> {
+    if prot != 0 {
+        return Err(-22); // -EINVAL
+    }
+    let start = start & !(PAGE_SIZE - 1);
+    let size = size & !(PAGE_SIZE - 1);
+    if start.checked_add(size).is_none() || start + size <= start {
+        return Err(-22);
+    }
+    if pgoff.checked_add(size >> PAGE_SHIFT).is_none() {
+        return Err(-22);
+    }
+    let Some(vma) = mm
+        .vmas
+        .iter()
+        .flatten()
+        .find(|v| v.vm_start <= start && start < v.vm_end)
+        .copied()
+    else {
+        return Err(-22);
+    };
+    if vma.vm_flags & VM_SHARED == 0 || vma.vm_file == 0 {
+        return Err(-22);
+    }
+    // Multi-VMA range: every VMA up to `end`
+    // must be contiguous, same file, same flags.
+    let end = start + size;
+    let mut cursor = vma;
+    while cursor.vm_end < end {
+        let Some(next) = mm
+            .vmas
+            .iter()
+            .flatten()
+            .find(|v| v.vm_start == cursor.vm_end)
+            .copied()
+        else {
+            return Err(-22);
+        };
+        if next.vm_file != vma.vm_file || next.vm_flags != vma.vm_flags {
+            return Err(-22);
+        }
+        cursor = next;
+    }
+    let mut new_prot = 0;
+    if vma.vm_flags & VM_READ != 0 {
+        new_prot |= PROT_READ;
+    }
+    if vma.vm_flags & VM_WRITE != 0 {
+        new_prot |= PROT_WRITE;
+    }
+    if vma.vm_flags & VM_EXEC != 0 {
+        new_prot |= PROT_EXEC;
+    }
+    let mut new_flags = flags & MAP_NONBLOCK;
+    new_flags |= MAP_SHARED | MAP_FIXED | MAP_POPULATE;
+    if vma.vm_flags & VM_LOCKED != 0 {
+        new_flags |= MAP_LOCKED;
+    }
+    let file_state = FileMap {
+        f_mode: FMODE_READ | FMODE_WRITE,
+        can_mmap: true,
+        ..Default::default()
+    };
+    do_mmap_file(
+        mm,
+        vma.vm_file,
+        start,
+        size,
+        new_prot,
+        new_flags,
+        pgoff,
+        max_map_count,
+        false,
+        &file_state,
+    )
+    .map(|_| ())
 }
 
 /// `do_mmap()` (mm/mmap.c:338) validation legs:

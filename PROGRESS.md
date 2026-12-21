@@ -1163,6 +1163,12 @@ print at its upstream position).
   `3c833fc3…`): `merge_adjacent` pass after
   `do_mprotect` / `do_mlock` / `do_madvise` /
   `do_brk` grow. Host cells 15/15.
+- REMAP_FILE_PAGES LANDED (matrix mm-remap
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/mm-remap/`; image `40ac1fcf…`):
+  deprecated emulation with shared-file VMA
+  checks and `do_mmap_file` re-map. Host cells
+  16/16.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
