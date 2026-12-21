@@ -681,6 +681,79 @@ pub fn bitmap_to_list(dst: &mut [u8], addr: &[usize], nbits: usize) -> usize {
     pos
 }
 
+/// `__bitmap_shift_right()` (lib/bitmap.c:93):
+/// shift the bits of `src` toward lower indices
+/// by `shift`, zeroing the vacated top words.
+/// `dst` and `src` must not alias.
+pub fn bitmap_shift_right(dst: &mut [usize], src: &[usize], shift: usize, nbits: usize) {
+    let lim = bits_to_longs(nbits);
+    let off = shift / BITS_PER_LONG;
+    let rem = shift % BITS_PER_LONG;
+    let mask = bitmap_last_word_mask(nbits);
+    for k in 0..lim {
+        if off + k >= lim {
+            break;
+        }
+        let mut upper = 0usize;
+        if rem != 0 && off + k + 1 < lim {
+            upper = src[off + k + 1];
+            if off + k + 1 == lim - 1 {
+                upper &= mask;
+            }
+            upper <<= BITS_PER_LONG - rem;
+        }
+        let mut lower = src[off + k];
+        if off + k == lim - 1 {
+            lower &= mask;
+        }
+        lower >>= rem;
+        dst[k] = lower | upper;
+    }
+    if off >= lim {
+        for w in dst.iter_mut().take(lim) {
+            *w = 0;
+        }
+    } else if off > 0 {
+        for w in dst.iter_mut().skip(lim - off).take(off) {
+            *w = 0;
+        }
+    }
+}
+
+/// `__bitmap_shift_left()` (lib/bitmap.c:138):
+/// shift the bits of `src` toward higher indices
+/// by `shift`, zeroing the vacated low words.
+/// `dst` and `src` must not alias.
+pub fn bitmap_shift_left(dst: &mut [usize], src: &[usize], shift: usize, nbits: usize) {
+    let lim = bits_to_longs(nbits);
+    let off = shift / BITS_PER_LONG;
+    let rem = shift % BITS_PER_LONG;
+    if off >= lim {
+        for w in dst.iter_mut().take(lim) {
+            *w = 0;
+        }
+        return;
+    }
+    let mut k = lim - off - 1;
+    loop {
+        let mut lower = 0usize;
+        if rem != 0 && k > 0 {
+            lower = src[k - 1] >> (BITS_PER_LONG - rem);
+        }
+        let upper = src[k] << rem;
+        dst[k + off] = lower | upper;
+        if k == 0 {
+            break;
+        }
+        k -= 1;
+    }
+    if off > 0 {
+        for w in dst.iter_mut().take(off) {
+            *w = 0;
+        }
+    }
+}
+
 /// `bitmap_parselist()` (lib/bitmap-str.c:351): comma-
 /// separated decimal ranges (`start` or `start-end`),
 /// optionally `range:off/group` (set `off` bits of each

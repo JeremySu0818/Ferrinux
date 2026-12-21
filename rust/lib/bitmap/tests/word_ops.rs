@@ -135,6 +135,33 @@ fn hex_and_list_formatters() {
 }
 
 #[test]
+fn shift_left_right() {
+    let mut src = [0usize; 2];
+    bitmap_set(&mut src, 0, 1);
+    bitmap_set(&mut src, 63, 1);
+    bitmap_set(&mut src, 64, 1);
+    // Shift right by 1: 0->gone, 63->62, 64->63.
+    let mut dst = [usize::MAX; 2];
+    bitmap_shift_right(&mut dst, &src, 1, 128);
+    assert_eq!(dst, [3usize << 62, 0]);
+    // Shift left by 1: 0->1, 63->64, 64->65.
+    bitmap_shift_left(&mut dst, &src, 1, 128);
+    assert_eq!(dst, [1 << 1, (1 << 0) | (1 << 1)]);
+    // Whole-word shift: 0->64, 63->127, 64->lost.
+    bitmap_shift_left(&mut dst, &src, 64, 128);
+    assert_eq!(dst, [0, (1usize << 63) | 1]);
+    bitmap_shift_right(&mut dst, &[0, 1], 64, 128);
+    assert_eq!(dst, [1, 0]);
+    // Sub-word shift past the top is lost.
+    bitmap_shift_left(&mut dst, &src, 100, 128);
+    assert_eq!(bitmap_weight(&dst, 128), 1);
+    assert!(test_bit(100, &dst));
+    // Shift beyond the bitmap zeroes it.
+    bitmap_shift_right(&mut dst, &src, 200, 128);
+    assert_eq!(dst, [0, 0]);
+}
+
+#[test]
 fn parselist_errors() {
     let mut a = [0usize; 2];
     assert_eq!(bitmap_parselist(b"3-2", &mut a, 128), Err(-22));

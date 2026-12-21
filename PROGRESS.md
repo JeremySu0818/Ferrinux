@@ -1230,6 +1230,12 @@ print at its upstream position).
   `3c38f8bf…`): `%*pb` / `%*pbl` formatters
   (`bitmap_to_hex` / `bitmap_to_list`).
   Host cells 7/7 (crate 18/18).
+- BITMAP_SHIFT LANDED (matrix lib-bitmap-shift
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/lib-bitmap-shift/`; image
+  `b65af673…`): `bitmap_shift_left` /
+  `bitmap_shift_right` with word-offset carry.
+  Host cells 8/8 (crate 19/19).
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
