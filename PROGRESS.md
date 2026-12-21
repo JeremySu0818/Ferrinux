@@ -253,6 +253,14 @@ print at its upstream position).
   `docs/evidence/banner-prefixes/`): pr_fmt
   prefixes on the sky2, hidraw and 9pnet
   registration prints.
+- NODE_DATA LANDED (matrix node-data **pass=20
+  fail=0** (of 20); evidence
+  `docs/evidence/node-data/`): `alloc_node_data(0)`
+  allocates the pgdat through the live memblock
+  (top-down, DWARF-pinned `sizeof(pglist_data)` =
+  0x3980) and prints the actual allocation —
+  byte-identical to the golden at 2048 MiB and
+  correctly scaled at 256/4096 MiB.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (open follow-ons include the F.VT vt runtime

@@ -5122,20 +5122,52 @@ fn mb9_emit_unavailable(
 /// M-B.9 NUMA fallback prints (D7): q35 has no SRAT → the ACPI_NUMA=y
 /// attempt fails → the AMD_NUMA=y attempt fails (non-AMD) → of_numa_init
 /// skipped (ACPI enabled) → dummy_numa_init (numa.c:212-223): the two
-/// prints + node 0 over [0, PFN_PHYS(max_pfn)). "NODE_DATA(0) allocated"
-/// (mm/numa.c:25-26 via numa_register_nodes arch/x86/mm/numa.c:145) is
-/// recorded UNMODELED — the pgdat memblock allocation address is
-/// allocation-state-specific (§3.4 image-specific class). Golden-confirmed
-/// ×4 configs (the "No NUMA configuration found" + "Faking a node at"
-/// lines; no "no nodes coverage" pr_err — coverage validates after the
-/// nid-0 assignment, numa.c:130).
-fn mb9_numa_fallback_prints(max_pfn: u64) {
+/// prints + node 0 over [0, PFN_PHYS(max_pfn)), then alloc_node_data(0)
+/// (mm/numa.c:25-26 via numa_register_nodes arch/x86/mm/numa.c:145):
+/// the pgdat is allocated through the live memblock and the print
+/// reports the actual allocation. Golden-confirmed ×4 configs (the
+/// "No NUMA configuration found" + "Faking a node at" lines; no
+/// "no nodes coverage" pr_err — coverage validates after the nid-0
+/// assignment, numa.c:130).
+fn mb9_numa_fallback_prints(
+    max_pfn: u64,
+    memory: &memblock::RegionList,
+    reserved: &mut memblock::RegionList,
+) {
     record(|co| co.bytes(b"No NUMA configuration found"));
     record(|co| {
         co.bytes(b"Faking a node at [mem ");
         co.hash018llx(0);
         co.bytes(b"-");
         co.hash018llx((max_pfn << 12).wrapping_sub(1));
+        co.bytes(b"]");
+    });
+    // alloc_node_data(0) (mm/numa.c:13-33, via
+    // numa_register_nodes arch/x86/mm/numa.c:126):
+    // allocate the pgdat through the live memblock
+    // (top-down, SMP_CACHE_BYTES align) and zero it.
+    // nd_size = roundup(sizeof(pg_data_t), 64) with
+    // sizeof(pglist_data) = 0x3980 from the reference
+    // build DWARF (btf-20261218T135138Z; the golden
+    // build's range is 0x3d80 — own-ELF value here).
+    // The print comes from the ACTUAL allocation;
+    // failure is the C panic path.
+    const ND_SIZE: u64 = 0x3980;
+    let bound = memblock::alloc::highest_region_end(memory);
+    let nd_pa = memblock::alloc::alloc_range(memory, reserved, ND_SIZE, 64, 0, bound);
+    if nd_pa == 0 {
+        panic_model_numa(b"alloc-node-data", ND_SIZE);
+    }
+    // SAFETY: the allocation is reserved in the live
+    // memblock; identity-mapped, sole accessor.
+    unsafe {
+        core::ptr::write_bytes(nd_pa as *mut u8, 0, ND_SIZE as usize);
+    }
+    record(|co| {
+        co.bytes(b"NODE_DATA(0) allocated [mem ");
+        co.hash010llx(nd_pa);
+        co.bytes(b"-");
+        co.hash010llx(nd_pa + ND_SIZE - 1);
         co.bytes(b"]");
     });
     // F.17a producer leg (the SAME era body in C): node_set(0,
@@ -8219,6 +8251,18 @@ impl F16aState {
 }
 
 static mut F16A_STATE: F16aState = F16aState::new();
+
+/// Fail-loud sentinel for the M-B.9 pgdat allocation
+/// (mm/numa.c:20-22 — the C panic path).
+fn panic_model_numa(what: &'static [u8], detail: u64) -> ! {
+    record(|co| {
+        co.bytes(b"FERRINUX-PANIC-MODEL: numa ");
+        co.bytes(what);
+        co.bytes(b" out of model ");
+        co.hashlx(detail);
+    });
+    halt_forever()
+}
 
 /// Fail-loud sentinel for the F.16a drift gates.
 fn panic_model_f16(what: &'static [u8], detail: u64) -> ! {
@@ -29903,7 +29947,7 @@ fn mb5c_memory_accounting(zp: usize) {
         // reserve_initrd :1185; golden 0.0245 > 0.0189); the zone cluster
         // precedes Memory: (mm_core_init_early runs in start_kernel, after
         // setup_arch; golden 0.037 < 0.626).
-        mb9_numa_fallback_prints(max_pfn);
+        mb9_numa_fallback_prints(max_pfn, memory, reserved);
 
         // --- F.15b: acpi_boot_init (setup.c:1241 — after
         // initmem_init, before the register_refined_jiffies leg at
