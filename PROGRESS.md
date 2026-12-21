@@ -1254,6 +1254,11 @@ print at its upstream position).
   `84099fd4…`): overlapping/out-of-range
   hints fall back to top-down, no upward
   scan. Host cells 19/19.
+- SYSCALL_IDENTITY LANDED (matrix
+  syscall-identity **pass=20 fail=0** (of 20);
+  evidence `docs/evidence/syscall-identity/`;
+  image `ee7ad6b2…`): `geteuid`/`getegid`/
+  `getsid`/`getpgid` for init. Host cells 6/6.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

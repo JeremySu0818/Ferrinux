@@ -40,6 +40,10 @@ fn init_identity_syscalls() {
         (SYS_GETUID, 0),
         (SYS_GETGID, 0),
         (SYS_GETPPID, 0),
+        (SYS_GETEUID, 0),
+        (SYS_GETEGID, 0),
+        (SYS_GETSID, 1),
+        (SYS_GETPGID, 1),
     ] {
         assert_eq!(
             dispatch(nr, [0; 6], &mut sink, &mut |_, _| {}, &mut iopl_out),

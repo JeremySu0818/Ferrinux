@@ -37,6 +37,10 @@ pub const SYS_GETUID: u64 = 102;
 pub const SYS_GETGID: u64 = 104;
 pub const SYS_GETPPID: u64 = 110;
 pub const SYS_GETTID: u64 = 186;
+pub const SYS_GETEUID: u64 = 107;
+pub const SYS_GETEGID: u64 = 108;
+pub const SYS_GETSID: u64 = 124;
+pub const SYS_GETPGID: u64 = 121;
 
 pub const LINUX_REBOOT_MAGIC1: u64 = 0xfee1dead;
 pub const LINUX_REBOOT_MAGIC2: u64 = 0x28121969;
@@ -111,6 +115,10 @@ pub fn dispatch(
         SYS_GETTID => 1,
         // The init task is root, with no parent.
         SYS_GETUID | SYS_GETGID | SYS_GETPPID => 0,
+        // Init is effective root too, and is its
+        // own session/process-group leader (id 1).
+        SYS_GETEUID | SYS_GETEGID => 0,
+        SYS_GETSID | SYS_GETPGID => 1,
         SYS_EXIT => sink.exit(args[0]),
         SYS_IOPL => {
             let rc = sink.iopl(args[0]);
