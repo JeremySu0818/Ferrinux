@@ -1008,6 +1008,12 @@ print at its upstream position).
   (of 20); evidence `docs/evidence/fs-dup/`;
   image `ef4c6d40…`): `fs-core::dup` (`dup_fd`,
   `ksys_dup3`, `dup2`, `do_dup2`). Host cells 3/3.
+- CLOSE_RANGE LANDED (matrix fs-close-range
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-close-range/`; image
+  `aca3b260…`): `fs-core::close_range`
+  (`close_range`, `range_cloexec`, `range_close`).
+  Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
