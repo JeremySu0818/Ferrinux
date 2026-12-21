@@ -153,6 +153,39 @@ fn lookup_and_walk() {
 }
 
 #[test]
+fn dentry_name_max_255() {
+    // NAME_MAX is 255 (uapi/linux/limits.h): a 255-byte
+    // name must be accepted, 256 rejected.
+    let mut dentries = DentryTable::default();
+    let root = dentries.d_alloc(NIL, b"/").unwrap();
+    let long = vec![b'a'; 255];
+    let d = dentries.d_alloc(root, &long).unwrap();
+    assert_eq!(dentries.get(d).unwrap().name_str().len(), 255);
+    let too_long = vec![b'a'; 256];
+    assert_eq!(dentries.d_alloc(root, &too_long), Err(-36));
+}
+
+#[test]
+fn rmdir_nonempty_is_enotempty() {
+    let mut dentries = DentryTable::default();
+    let mut inodes = InodeTable::default();
+    let root = dentries.d_alloc(NIL, b"/").unwrap();
+    let dir = inodes.new_inode(0).unwrap();
+    inodes.get_mut(dir).unwrap().i_mode = S_IFDIR | 0o755;
+    dentries.d_instantiate(root, dir);
+    let sub = dentries.d_alloc(root, b"sub").unwrap();
+    let sub_inode = inodes.new_inode(0).unwrap();
+    inodes.get_mut(sub_inode).unwrap().i_mode = S_IFDIR | 0o755;
+    inodes.get_mut(sub_inode).unwrap().i_nlink = 2;
+    dentries.d_add(sub, sub_inode);
+    // A hashed child entry blocks removal with -ENOTEMPTY (39).
+    let child = dentries.d_alloc(sub, b"file").unwrap();
+    let child_inode = inodes.new_inode(0).unwrap();
+    dentries.d_add(child, child_inode);
+    assert_eq!(vfs_rmdir(&mut inodes, &mut dentries, root, sub), -39);
+}
+
+#[test]
 fn mkdir_mknod_unlink_rmdir() {
     let mut dentries = DentryTable::default();
     let mut inodes = InodeTable::default();

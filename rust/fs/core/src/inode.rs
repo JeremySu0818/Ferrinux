@@ -24,7 +24,7 @@ pub struct Inode {
     pub i_mtime: i64,
     pub i_ctime: i64,
     /// Symlink target (`S_IFLNK` inodes).
-    pub link_target: [u8; 64],
+    pub link_target: [u8; 256],
     pub link_target_len: usize,
     pub i_state: u32,
     /// `i_flags` (`S_APPEND`, `S_IMMUTABLE`, ...).
@@ -63,7 +63,7 @@ impl Default for Inode {
             i_atime: 0,
             i_mtime: 0,
             i_ctime: 0,
-            link_target: [0; 64],
+            link_target: [0; 256],
             link_target_len: 0,
             i_state: 0,
             i_flags: 0,

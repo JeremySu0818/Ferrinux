@@ -909,6 +909,14 @@ print at its upstream position).
   image `793f7285…`): `fs-core::chmod`
   (`chmod_common`, `vfs_fchmod`, `may_setattr`,
   `setattr_prepare`). Host cells 4/4.
+- FIDELITY AUDIT ROUND 1 LANDED (matrix fs-audit1
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-audit1/`; image `191e73f6…`):
+  errno corrections (-ENOTEMPTY 39, -EFTYPE 134),
+  dentry name storage widened to NAME_MAX 255,
+  symlink target overflow explicit. Audit continues
+  (overflow, arch constants, placeholders, runtime
+  integration).
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

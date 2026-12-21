@@ -7,8 +7,8 @@ use super::inode::{init_special_inode, Inode, InodeTable};
 use super::permission::{inode_permission, Cred};
 use super::superblock::FileSystemRegistry;
 use super::{
-    EACCES, EEXIST, ENOMEM, ENOENT, ENOTDIR, EPERM, MAY_EXEC, MAY_WRITE, NIL, S_IFBLK, S_IFCHR,
-    S_IFDIR, S_IFIFO, S_IFLNK, S_IFREG, S_IFSOCK, S_IFMT, S_ISVTX,
+    EACCES, EEXIST, EISDIR, ENOMEM, ENOENT, ENOTDIR, ENOTEMPTY, EPERM, MAY_EXEC, MAY_WRITE, NIL,
+    S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFREG, S_IFSOCK, S_IFMT, S_ISVTX,
 };
 
 /// `vfs_mkdir()` (fs/namei.c): create a directory
@@ -83,7 +83,7 @@ pub fn vfs_mknod(
         type_bits,
         S_IFREG | S_IFCHR | S_IFBLK | S_IFIFO | S_IFSOCK | S_IFLNK
     ) {
-        return -21; // -EISDIR
+        return -EISDIR;
     }
     let Ok(inode) = create_inode(inodes, parent_d.d_inode) else {
         return -ENOMEM;
@@ -116,7 +116,7 @@ pub fn vfs_unlink(
         return -ENOENT;
     };
     if inode.is_dir() {
-        return -21; // -EISDIR
+        return -EISDIR;
     }
     if let Some(inode_obj) = inodes.get_mut(d.d_inode) {
         inode_obj.i_nlink = inode_obj.i_nlink.saturating_sub(1);
@@ -148,7 +148,7 @@ pub fn vfs_rmdir(
         return -ENOTDIR;
     }
     if inode.i_nlink != 2 {
-        return -95; // -ENOTEMPTY
+        return -ENOTEMPTY;
     }
     // The `->rmdir` emptiness check: any hashed child
     // entry (file or subdirectory) blocks removal.
@@ -158,7 +158,7 @@ pub fn vfs_rmdir(
         .flatten()
         .any(|c| c.allocated && c.hashed && c.parent == dentry)
     {
-        return -95; // -ENOTEMPTY
+        return -ENOTEMPTY;
     }
     if let Some(inode_obj) = inodes.get_mut(d.d_inode) {
         inode_obj.i_nlink = inode_obj.i_nlink.saturating_sub(2);

@@ -12,7 +12,8 @@ use super::open::FileTable;
 use super::permission::{inode_owner_or_capable, inode_permission, Cred};
 use super::superblock::FileSystemRegistry;
 use super::{
-    CAP_CHOWN, CAP_FOWNER, EINVAL, EOPNOTSUPP, EPERM, MAY_WRITE, S_IFLNK, S_IFMT, S_ISGID,
+    CAP_CHOWN, CAP_FOWNER, EBADF, EINVAL, ENOENT, EOPNOTSUPP, EPERM, MAY_WRITE, S_IFLNK,
+    S_IFMT, S_ISGID,
 };
 
 /// `ATTR_*` (include/linux/fs.h:221-238).
@@ -132,7 +133,7 @@ pub fn chmod_common(
     mode: u32,
 ) -> i32 {
     let Some(dentry) = dentries.get(path.dentry) else {
-        return -2; // -ENOENT
+        return -ENOENT;
     };
     let Some(inode) = inodes.get(dentry.d_inode) else {
         return -2;
@@ -172,7 +173,7 @@ pub fn vfs_fchmod(
     mode: u32,
 ) -> i32 {
     let Some(f) = files.get(file) else {
-        return -9; // -EBADF
+        return -EBADF;
     };
     chmod_common(reg, cred, dentries, inodes, f.f_path, mode)
 }

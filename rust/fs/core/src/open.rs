@@ -5,7 +5,7 @@
 use super::dentry::DentryTable;
 use super::inode::InodeTable;
 use super::mount::Path;
-use super::{EEXIST, EISDIR, EINVAL, ENOMEM, ENOENT, FMODE_CREATED, FMODE_OPENED};
+use super::{EEXIST, EFTYPE, EISDIR, EINVAL, ENOMEM, ENOENT, FMODE_CREATED, FMODE_OPENED};
 
 /// `O_*` flags (uapi/asm-generic/fcntl.h).
 pub const O_ACCMODE: u32 = 3;
@@ -156,7 +156,7 @@ pub fn do_open(
         }
     }
     if open_flag & __O_REGULAR != 0 && !inode.is_reg() {
-        return -61; // -EFTYPE
+        return -EFTYPE;
     }
     let mut do_truncate = false;
     let mut acc_mode = acc_mode;

@@ -8,7 +8,7 @@ use super::{
 /// `struct dentry` value model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dentry {
-    pub name: [u8; 64],
+    pub name: [u8; 256],
     pub name_len: usize,
     /// Parent dentry handle.
     pub parent: usize,
@@ -30,7 +30,7 @@ pub struct Dentry {
 impl Default for Dentry {
     fn default() -> Self {
         Dentry {
-            name: [0; 64],
+            name: [0; 256],
             name_len: 0,
             parent: NIL,
             d_inode: NIL,
@@ -74,7 +74,7 @@ impl DentryTable {
     /// `d_alloc()` (fs/dcache.c): allocate an unhashed
     /// dentry for `name` under `parent`.
     pub fn d_alloc(&mut self, parent: usize, name: &[u8]) -> Result<usize, i32> {
-        if name.len() > NAME_MAX || name.len() > 64 {
+        if name.len() > NAME_MAX {
             return Err(-36); // -ENAMETOOLONG
         }
         for (i, slot) in self.dentries.iter_mut().enumerate() {

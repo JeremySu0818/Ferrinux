@@ -113,7 +113,7 @@ fn do_open_happy_and_truncate() {
                 truncate: &mut || panic!("no truncate"),
             },
         ),
-        -61
+        -134 // -EFTYPE (pinned errno.h)
     );
 }
 

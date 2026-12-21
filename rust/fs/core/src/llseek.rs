@@ -5,7 +5,7 @@
 //! single-CPU era's no-op.
 
 use super::open::FileTable;
-use super::{ENXIO, EINVAL, ESPIPE, FMODE_LSEEK};
+use super::{ENOENT, ENXIO, EINVAL, ESPIPE, FMODE_LSEEK};
 
 /// `SEEK_*` (uapi/linux/fs.h).
 pub const SEEK_SET: i32 = 0;
@@ -152,7 +152,7 @@ pub fn vfs_llseek(
     llseek: Option<&mut dyn FnMut(i64, i32) -> i64>,
 ) -> i64 {
     let Some(f) = files.get(file) else {
-        return -2; // -ENOENT
+        return -ENOENT as i64;
     };
     if f.f_mode & FMODE_LSEEK == 0 {
         return -ESPIPE as i64;

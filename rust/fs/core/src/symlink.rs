@@ -14,7 +14,7 @@ use super::inode::InodeTable;
 use super::mount::Path;
 use super::permission::Cred;
 use super::superblock::FileSystemRegistry;
-use super::{ENOENT, NIL, S_IFDIR, S_IFLNK, S_IFMT};
+use super::{ENOENT, ENAMETOOLONG, NIL, S_IFDIR, S_IFLNK, S_IFMT};
 
 /// `vfs_symlink()` (fs/namei.c:5778): `may_create_dentry`,
 /// then the `i_op->symlink` callback creates the
@@ -43,13 +43,15 @@ pub fn vfs_symlink(
     let Ok(inode) = create_inode(inodes, parent_d.d_inode) else {
         return -12; // -ENOMEM
     };
+    if target.len() > 256 {
+        return -ENAMETOOLONG; // model capacity (upstream: page cache)
+    }
     if let Some(inode_obj) = inodes.get_mut(inode) {
         inode_obj.i_mode = S_IFLNK | 0o777;
         inode_obj.i_size = target.len() as i64;
         inode_obj.i_nlink = 1;
-        let n = target.len().min(64);
-        inode_obj.link_target[..n].copy_from_slice(&target[..n]);
-        inode_obj.link_target_len = n;
+        inode_obj.link_target[..target.len()].copy_from_slice(target);
+        inode_obj.link_target_len = target.len();
     }
     dentries.d_add(dentry, inode);
     0
