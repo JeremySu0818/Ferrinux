@@ -397,12 +397,17 @@ print at its upstream position).
   `acpi-parse::scan_handlers` (registry, processor /
   container handlers, duplicate-id tracker,
   `acpi_processor_init`). Host cells 3/3.
+- RELEASE_MEM_REGION_ADJUSTABLE LANDED (matrix
+  res-adjustable **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/res-adjustable/`; image `3c87d99c…`):
+  `resource::adjustable` (whole/trim/split + child
+  reparenting). Host cells 4/4.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
-  consolemap translations, `release_mem_region_adjustable`,
-  `acpi_processor_add` attach).
+  consolemap translations, `acpi_processor_add`
+  attach, `__check_region` legacy paths).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
