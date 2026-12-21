@@ -566,6 +566,121 @@ pub fn bitmap_parse(buf: &[u8], buflen: usize, dst: &mut [usize], nbits: usize) 
     Ok(())
 }
 
+/// `bitmap_string()` (lib/vsprintf.c:1226, `%*pb`):
+/// hex chunks of 32 bits from the top, each
+/// zero-padded to its digit count (the top chunk
+/// uses `nr_bits % 32` digits, the rest 8),
+/// comma-separated. Returns the bytes written
+/// (truncated at the buffer end, vsprintf style).
+pub fn bitmap_to_hex(dst: &mut [u8], addr: &[usize], nbits: usize) -> usize {
+    if nbits == 0 {
+        return 0;
+    }
+    let mut pos = 0usize;
+    let mut first = true;
+    let mut chunksz = nbits % 32;
+    if chunksz == 0 {
+        chunksz = 32;
+    }
+    let mut i = nbits.div_ceil(32).saturating_sub(1) * 32;
+    loop {
+        let mask = (1usize << chunksz) - 1;
+        let val = (addr[i / BITS_PER_LONG] >> (i % BITS_PER_LONG)) & mask;
+        if !first && pos < dst.len() {
+            dst[pos] = b',';
+            pos += 1;
+        }
+        first = false;
+        let digits = chunksz.div_ceil(4);
+        let mut d = digits;
+        while d > 0 {
+            if pos >= dst.len() {
+                return pos;
+            }
+            dst[pos] = b"0123456789abcdef"[(val >> (4 * (d - 1))) & 0xf];
+            pos += 1;
+            d -= 1;
+        }
+        if i == 0 {
+            break;
+        }
+        i -= 32;
+        chunksz = 32;
+    }
+    pos
+}
+
+/// `bitmap_list_string()` (lib/vsprintf.c:1285,
+/// `%*pbl`): comma-separated set ranges
+/// (`start-end`, or a bare bit for a singleton).
+/// Returns the bytes written (truncated at the
+/// buffer end, vsprintf style).
+pub fn bitmap_to_list(dst: &mut [u8], addr: &[usize], nbits: usize) -> usize {
+    let mut pos = 0usize;
+    let mut first = true;
+    let mut bit = find_next_bit(addr, nbits, 0);
+    while bit < nbits {
+        let rbot = bit;
+        let mut rtop = bit + 1;
+        while rtop < nbits && test_bit(rtop, addr) {
+            rtop += 1;
+        }
+        if !first && pos < dst.len() {
+            dst[pos] = b',';
+            pos += 1;
+        }
+        first = false;
+        // Print rbot, then "-rtop-1" unless singleton.
+        let mut v = rbot;
+        let mut digits = [0u8; 20];
+        let mut n = 0;
+        if v == 0 {
+            digits[n] = b'0';
+            n += 1;
+        } else {
+            while v > 0 {
+                digits[n] = b'0' + (v % 10) as u8;
+                v /= 10;
+                n += 1;
+            }
+        }
+        for &d in digits[..n].iter().rev() {
+            if pos >= dst.len() {
+                return pos;
+            }
+            dst[pos] = d;
+            pos += 1;
+        }
+        if rtop != rbot + 1 {
+            if pos < dst.len() {
+                dst[pos] = b'-';
+                pos += 1;
+            }
+            let mut v = rtop - 1;
+            let mut n = 0;
+            if v == 0 {
+                digits[n] = b'0';
+                n += 1;
+            } else {
+                while v > 0 {
+                    digits[n] = b'0' + (v % 10) as u8;
+                    v /= 10;
+                    n += 1;
+                }
+            }
+            for &d in digits[..n].iter().rev() {
+                if pos >= dst.len() {
+                    return pos;
+                }
+                dst[pos] = d;
+                pos += 1;
+            }
+        }
+        bit = find_next_bit(addr, nbits, rtop);
+    }
+    pos
+}
+
 /// `bitmap_parselist()` (lib/bitmap-str.c:351): comma-
 /// separated decimal ranges (`start` or `start-end`),
 /// optionally `range:off/group` (set `off` bits of each

@@ -108,6 +108,33 @@ fn parse_hex_chunks() {
 }
 
 #[test]
+fn hex_and_list_formatters() {
+    let mut a = [0usize; 2];
+    bitmap_set(&mut a, 0, 4);
+    bitmap_set(&mut a, 32, 1);
+    bitmap_set(&mut a, 63, 1);
+    let mut buf = [0u8; 32];
+    let n = bitmap_to_hex(&mut buf, &a, 64);
+    assert_eq!(&buf[..n], b"80000001,0000000f");
+    // Top chunk: nr_bits % 32 bits, zero-padded
+    // to DIV_ROUND_UP(8, 4) = 2 hex digits.
+    let n = bitmap_to_hex(&mut buf, &a, 40);
+    assert_eq!(&buf[..n], b"01,0000000f");
+    // Round trip through bitmap_parse.
+    let mut b = [0usize; 2];
+    bitmap_parse(&buf[..n], n, &mut b, 40).unwrap();
+    assert_eq!(b[0] & ((1usize << 40) - 1), a[0] & ((1usize << 40) - 1));
+    // List form: ranges and singletons.
+    let n = bitmap_to_list(&mut buf, &a, 64);
+    assert_eq!(&buf[..n], b"0-3,32,63");
+    // Truncation at the buffer end.
+    let mut tiny = [0u8; 3];
+    let n = bitmap_to_list(&mut tiny, &a, 64);
+    assert_eq!(n, 3);
+    assert_eq!(&tiny, b"0-3");
+}
+
+#[test]
 fn parselist_errors() {
     let mut a = [0usize; 2];
     assert_eq!(bitmap_parselist(b"3-2", &mut a, 128), Err(-22));
