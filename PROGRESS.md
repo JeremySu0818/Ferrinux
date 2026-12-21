@@ -321,12 +321,20 @@ print at its upstream position).
   `blank_screen_t` on the timer wheel), con_init's
   blankinterval leg through the real timer arming
   path. Host cells 8/8.
+- CALC_GLOBAL_LOAD LANDED (matrix loadavg
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/loadavg/`; image `33425930…`):
+  `time-timer::loadavg` (calc_load/calc_load_n,
+  LoadAvgState, calc_global_load, get_avenrun);
+  `do_timer` runs the second leg with the first-call
+  window seed. Host cells 5/5.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates: the
-  F.10 processor/SCI glue, `calc_global_load`, the
-  vt con_switch/scrollback legs).
+  F.10 processor/SCI glue, the vt con_switch/
+  scrollback legs, the `get_jiffies_64` seqcount
+  read loop).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

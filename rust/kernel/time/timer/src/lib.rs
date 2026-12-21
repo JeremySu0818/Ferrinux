@@ -5,15 +5,15 @@
 //! Scope at F.7c (docs/design/f7c-first-live-irq-notes.md): the tick
 //! era needs exactly `jiffies_64`, `do_timer()`, `jiffies_lock` /
 //! `jiffies_seq` and the wrap-safe comparisons. The timer wheel
-//! (`timer.c` proper), `calc_global_load()` (the second leg of
-//! `do_timer`, timer.c:2842) and the `get_jiffies_64` seqcount read
-//! loop are RECORDED FUNCTIONAL OBLIGATIONS
-//! (docs/inventory/08-functional-obligations.md, F.6c era) — the
-//! `do_timer` leg below implements the jiffies increment and cites
-//! the missing one rather than silently omitting it.
+//! (`wheel.rs`) and `calc_global_load()` (`loadavg.rs`, the second
+//! leg of `do_timer`) landed in the timer-wheel era; the
+//! `get_jiffies_64` seqcount read loop remains a RECORDED
+//! FUNCTIONAL OBLIGATION (docs/inventory/08-functional-obligations.md,
+//! F.6c era).
 #![no_std]
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+pub mod loadavg;
 pub mod wheel;
 
 /// `CONFIG_HZ` — the single workspace source is the clocksource crate
@@ -93,22 +93,30 @@ pub fn jiffies_seq_end() {
     }
 }
 
+/// `loadavg::LoadAvgState` (loadavg.c:60-62) — the payload's
+/// `calc_load_tasks` / `calc_load_update` / `avenrun[3]`.
+pub static mut LOADAVG: loadavg::LoadAvgState = loadavg::LoadAvgState::new();
+
 /// `void do_timer(unsigned long ticks)` (timer.c:2838-2843):
 /// `jiffies_64 += ticks; calc_global_load();`.
 ///
 /// The caller holds `jiffies_lock` and brackets `jiffies_seq`
 /// (documented "Must hold jiffies_lock", :2837). The
-/// `calc_global_load()` leg (the five-second sampled load-avg
-/// rotation) is a RECORDED OBLIGATION (inventory-08, load-avg era):
-/// the load fields it rotates do not exist in the tree yet, and this
-/// function implements the first leg faithfully rather than faking
-/// the second.
+/// `calc_global_load()` leg rotates the load-average estimates
+/// every LOAD_FREQ (loadavg.rs; the NO_HZ fold is the recorded
+/// zero-delta seam until the scheduler idle era).
 pub fn do_timer(ticks: u64) {
     // SAFETY: the lock discipline is the caller's, matching upstream.
     unsafe {
         JIFFIES_64 = JIFFIES_64.wrapping_add(ticks);
+        if LOADAVG.calc_load_update == 0 {
+            // `init_sched`'s `calc_load_update = jiffies +
+            // LOAD_FREQ` (core.c:9197) — the boot slice's first
+            // do_timer seeds it (the sched init era is later).
+            LOADAVG.calc_load_update = JIFFIES_64.wrapping_add(loadavg::LOAD_FREQ);
+        }
+        loadavg::calc_global_load(&mut *core::ptr::addr_of_mut!(LOADAVG), JIFFIES_64, 0);
     }
-    // calc_global_load(); — RECORDED OBLIGATION (see the doc comment).
 }
 
 /// `time_after(a, b)` (jiffies.h:402-405 via the `time_after` type

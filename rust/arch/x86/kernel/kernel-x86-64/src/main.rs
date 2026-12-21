@@ -2814,7 +2814,14 @@ fn f7c_timer_irq_works() -> bool {
     }
     // Did jiffies advance? (time_after: the wrap-safe i64
     // difference at the INITIAL_JIFFIES era.)
-    time_timer::time_after(f7c_jiffies() as i64, t1.wrapping_add(4) as i64)
+    let advanced = time_timer::time_after(f7c_jiffies() as i64, t1.wrapping_add(4) as i64);
+    // `calc_global_load` (do_timer's second leg) seeded the
+    // load window and decayed nothing yet (no tasks this era).
+    let la = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(time_timer::LOADAVG)) };
+    if la.calc_load_update == 0 || la.avenrun != [0; 3] || la.calc_load_tasks != 0 {
+        panic_model_irq_substrate(b"loadavg-seed", la.calc_load_update);
+    }
+    advanced
 }
 
 /// The wheel exercise's fire ledger (single boot thread).
