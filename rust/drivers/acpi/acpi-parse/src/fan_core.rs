@@ -221,6 +221,109 @@ pub fn acpi_fan_dsm_update_trips_points(
     Ok(Some((upper, lower)))
 }
 
+/// `acpi_fan_power_valid` (fan.h:98).
+pub fn acpi_fan_power_valid(power: u64) -> bool {
+    power < u32::MAX as u64
+}
+
+/// `acpi_fan_get_current_fps` (fan_hwmon.c:18): the
+/// `_FPS` entry whose control matches.
+pub fn acpi_fan_get_current_fps(fps: &[AcpiFanFps], fps_count: usize, control: u64) -> Option<usize> {
+    fps.iter()
+        .take(fps_count)
+        .position(|entry| entry.control == control)
+}
+
+/// `acpi_fan_hwmon_is_visible` (fan_hwmon.c:30): the
+/// sysfs mode (0444) or 0 (hidden). `type` 0 = fan,
+/// 1 = power; `attr` 0 = input, 1 = target.
+pub fn acpi_fan_hwmon_is_visible(
+    acpi4: bool,
+    fine_grain: bool,
+    fps: &[AcpiFanFps],
+    fps_count: usize,
+    sensor_type: u8,
+    attr: u32,
+) -> u32 {
+    match sensor_type {
+        0 => match attr {
+            0 => 0o444,
+            1 => {
+                if !acpi4 || fine_grain {
+                    0
+                } else {
+                    0o444
+                }
+            }
+            _ => 0,
+        },
+        1 => match attr {
+            0 => {
+                if !acpi4 || fine_grain {
+                    return 0;
+                }
+                if fps.iter().take(fps_count).any(|e| acpi_fan_power_valid(e.power)) {
+                    0o444
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// `acpi_fan_hwmon_read` (fan_hwmon.c:89) over the
+/// value model: fan input from `_FST` speed, fan
+/// target from the current `_FPS` speed, power input
+/// from the current `_FPS` power (mW → µW, ×1000).
+pub fn acpi_fan_hwmon_read(
+    fst: &AcpiFanFst,
+    fps: &[AcpiFanFps],
+    fps_count: usize,
+    sensor_type: u8,
+    attr: u32,
+) -> Result<i64, i32> {
+    match sensor_type {
+        0 => match attr {
+            0 => {
+                if !acpi_fan_speed_valid(fst.speed) {
+                    return Err(-19); // -ENODEV
+                }
+                if fst.speed > i64::MAX as u64 {
+                    return Err(-34); // -EOVERFLOW
+                }
+                Ok(fst.speed as i64)
+            }
+            1 => {
+                let idx = acpi_fan_get_current_fps(fps, fps_count, fst.control)
+                    .ok_or(-5)?; // -EIO
+                if fps[idx].speed > i64::MAX as u64 {
+                    return Err(-34);
+                }
+                Ok(fps[idx].speed as i64)
+            }
+            _ => Err(-95), // -EOPNOTSUPP
+        },
+        1 => match attr {
+            0 => {
+                let idx = acpi_fan_get_current_fps(fps, fps_count, fst.control)
+                    .ok_or(-5)?;
+                if !acpi_fan_power_valid(fps[idx].power) {
+                    return Err(-19);
+                }
+                if fps[idx].power > (i64::MAX / 1000) as u64 {
+                    return Err(-34);
+                }
+                Ok(fps[idx].power as i64 * 1000)
+            }
+            _ => Err(-95),
+        },
+        _ => Err(-95),
+    }
+}
+
 /// `fan_set_state_acpi4()` (fan_core.c:180): compute
 /// the `_FSL` value — fine-grain states scale by
 /// `step_size` with last-step compensation to 100;

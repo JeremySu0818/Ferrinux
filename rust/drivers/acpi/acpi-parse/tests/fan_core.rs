@@ -138,6 +138,54 @@ fn dsm_update_trips_points() {
 }
 
 #[test]
+fn hwmon_visibility() {
+    let mut fps = [AcpiFanFps::default(); 16];
+    fps[0].power = 50;
+    // Fan input always visible.
+    assert_eq!(acpi_fan_hwmon_is_visible(false, false, &fps, 1, 0, 0), 0o444);
+    // Fan target needs acpi4 and no fine grain.
+    assert_eq!(acpi_fan_hwmon_is_visible(false, false, &fps, 1, 0, 1), 0);
+    assert_eq!(acpi_fan_hwmon_is_visible(true, true, &fps, 1, 0, 1), 0);
+    assert_eq!(acpi_fan_hwmon_is_visible(true, false, &fps, 1, 0, 1), 0o444);
+    // Power input needs a valid power value somewhere.
+    assert_eq!(acpi_fan_hwmon_is_visible(true, false, &fps, 1, 1, 0), 0o444);
+    fps[0].power = u32::MAX as u64;
+    assert_eq!(acpi_fan_hwmon_is_visible(true, false, &fps, 1, 1, 0), 0);
+    assert_eq!(acpi_fan_hwmon_is_visible(true, false, &fps, 1, 9, 9), 0);
+}
+
+#[test]
+fn hwmon_read() {
+    let mut fps = [AcpiFanFps::default(); 16];
+    fps[0].control = 10;
+    fps[0].speed = 2000;
+    fps[0].power = 3;
+    let fst = AcpiFanFst {
+        revision: 1,
+        control: 10,
+        speed: 1800,
+    };
+    assert_eq!(acpi_fan_hwmon_read(&fst, &fps, 1, 0, 0), Ok(1800));
+    assert_eq!(acpi_fan_hwmon_read(&fst, &fps, 1, 0, 1), Ok(2000));
+    assert_eq!(acpi_fan_hwmon_read(&fst, &fps, 1, 1, 0), Ok(3000));
+    // No matching fps: -EIO.
+    let fst = AcpiFanFst {
+        revision: 1,
+        control: 99,
+        speed: 1800,
+    };
+    assert_eq!(acpi_fan_hwmon_read(&fst, &fps, 1, 0, 1), Err(-5));
+    // Invalid speed: -ENODEV.
+    let fst = AcpiFanFst {
+        revision: 1,
+        control: 10,
+        speed: u32::MAX as u64,
+    };
+    assert_eq!(acpi_fan_hwmon_read(&fst, &fps, 1, 0, 0), Err(-19));
+    assert_eq!(acpi_fan_hwmon_read(&fst, &fps, 1, 9, 9), Err(-95));
+}
+
+#[test]
 fn set_state_acpi4() {
     // Fine grain: 9 * 10 = 90.
     assert_eq!(fan_set_state_acpi4(9, &fif(1, 10), &[], 0), Ok(90));

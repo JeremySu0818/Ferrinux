@@ -639,12 +639,16 @@ print at its upstream position).
   `docs/evidence/fan-dsm/`; image `d62254dd…`):
   DSM granularity/start/update math in
   `acpi-parse::fan_core`. Host cells 9/9.
+- FAN HWMON LANDED (matrix fan-hwmon **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fan-hwmon/`;
+  image `b62f7bae…`): hwmon read/visibility in
+  `acpi-parse::fan_core`. Host cells 11/11.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  fan hwmon attrs).
+  fan attr state getters).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
