@@ -1,0 +1,144 @@
+//! Keyboard ioctl host cells (drivers/tty/vt/keyboard.c,
+//! vt_ioctl.c): kbd mode/meta, keymap read/write + allocation,
+//! LED flags/lights, KDSETMODE legs.
+
+use drivers_tty::kbd::*;
+use drivers_tty::vt::{VcData, KD_GRAPHICS, KD_TEXT};
+
+#[test]
+fn kbdmode_roundtrip_and_invalid() {
+    let mut t = KbdTable::default();
+    assert_eq!(vt_do_kdgkbmode(&t, 0), K_XLATE);
+    assert_eq!(vt_do_kdskbmode(&mut t, 0, K_UNICODE), 0);
+    assert_eq!(vt_do_kdgkbmode(&t, 0), K_UNICODE);
+    assert_eq!(vt_do_kdskbmode(&mut t, 0, K_RAW), 0);
+    assert_eq!(vt_do_kdgkbmode(&t, 0), K_RAW);
+    assert_eq!(vt_do_kdskbmode(&mut t, 0, 0x09), -22);
+    assert_eq!(vt_do_kdgkbmode(&t, 0), K_RAW); // unchanged
+    // Per-console state.
+    assert_eq!(vt_do_kdgkbmode(&t, 1), K_XLATE);
+}
+
+#[test]
+fn kbmeta_roundtrip() {
+    let mut t = KbdTable::default();
+    assert_eq!(vt_do_kdgkbmeta(&t, 0), K_METABIT);
+    assert_eq!(vt_do_kdskbmeta(&mut t, 0, K_ESCPREFIX), 0);
+    assert_eq!(vt_do_kdgkbmeta(&t, 0), K_ESCPREFIX);
+    assert_eq!(vt_do_kdskbmeta(&mut t, 0, K_METABIT), 0);
+    assert_eq!(vt_do_kdgkbmeta(&t, 0), K_METABIT);
+    assert_eq!(vt_do_kdskbmeta(&mut t, 0, 0x02), -22);
+}
+
+#[test]
+fn kbent_unallocated_map() {
+    let t = KbdTable::default();
+    // Unallocated map: idx 0 -> K_NOSUCHMAP, else K_HOLE.
+    assert_eq!(vt_kdgkbent(&t, VC_XLATE_M, 0, 3), K_NOSUCHMAP);
+    assert_eq!(vt_kdgkbent(&t, VC_XLATE_M, 5, 3), K_HOLE);
+    // Map 0 starts allocated with K_HOLE entries.
+    assert_eq!(vt_kdgkbent(&t, VC_XLATE_M, 5, 0), K_HOLE);
+}
+
+#[test]
+fn kdskbent_allocates_and_reads_back() {
+    let mut t = KbdTable::default();
+    let val = k_(KT_LATIN, b'a' as u16);
+    assert_eq!(vt_kdskbent(&mut t, VC_XLATE_M, 30, 1, val, false, true), 0);
+    assert_eq!(vt_kdgkbent(&t, VC_XLATE_M, 30, 1), val);
+    assert_eq!(t.keymap_count, 2);
+    // Out-of-range KVAL for the type -> -EINVAL.
+    assert_eq!(vt_kdskbent(&mut t, VC_XLATE_M, 31, 1, k_(KT_CUR, 9), false, true), -22);
+    // KVAL bound check precedes allocation: a bad write to a
+    // fresh map leaves it unallocated.
+    assert_eq!(vt_kdskbent(&mut t, VC_XLATE_M, 31, 2, k_(KT_CUR, 9), false, true), -22);
+    assert!(!t.map_allocated[2]);
+    // idx 0 assignment is a validity probe only.
+    assert_eq!(vt_kdskbent(&mut t, VC_XLATE_M, 0, 1, val, false, true), 0);
+    assert_eq!(vt_kdgkbent(&t, VC_XLATE_M, 0, 1), K_ALLOCATED);
+    // Deallocate.
+    assert_eq!(vt_kdskbent(&mut t, VC_XLATE_M, 0, 1, K_NOSUCHMAP, false, true), 0);
+    assert!(!t.map_allocated[1]);
+    assert_eq!(t.keymap_count, 1);
+    assert_eq!(vt_kdgkbent(&t, VC_XLATE_M, 30, 1), K_HOLE);
+}
+
+#[test]
+fn kdskbent_sak_needs_cap_sys_admin() {
+    let mut t = KbdTable::default();
+    assert_eq!(vt_kdskbent(&mut t, VC_XLATE_M, 30, 0, K_SAK, false, false), -1);
+    assert_eq!(vt_kdskbent(&mut t, VC_XLATE_M, 30, 0, K_SAK, false, true), 0);
+    assert_eq!(vt_kdgkbent(&t, VC_XLATE_M, 30, 0), K_SAK);
+}
+
+#[test]
+fn kdskbent_unicode_allows_high_types() {
+    let mut t = KbdTable::default();
+    let hi = 0x1234u16; // KTYP 18 >= NR_TYPES
+    assert_eq!(vt_kdskbent(&mut t, VC_XLATE_M, 30, 0, hi, false, true), -22);
+    assert_eq!(vt_kdskbent(&mut t, VC_UNICODE_M, 30, 0, hi, false, true), 0);
+    // Unicode read returns the raw value; XLATE clamps to K_HOLE.
+    assert_eq!(vt_kdgkbent(&t, VC_UNICODE_M, 30, 0), hi);
+    assert_eq!(vt_kdgkbent(&t, VC_XLATE_M, 30, 0), K_HOLE);
+}
+
+#[test]
+fn shiftstate_recomputed_from_down_keys() {
+    let mut t = KbdTable::default();
+    // Key 42 -> KT_SHIFT/KG_SHIFTL (val 4); key 43 -> KT_SLOCK/KG_SHIFT.
+    assert_eq!(vt_kdskbent(&mut t, VC_XLATE_M, 42, 0, k_(KT_SHIFT, 4), false, true), 0);
+    assert_eq!(vt_kdskbent(&mut t, VC_XLATE_M, 43, 0, k_(KT_SLOCK, KG_SHIFT), false, true), 0);
+    t.key_down[0] = (1u64 << 42) | (1u64 << 43);
+    t.do_compute_shiftstate();
+    assert_eq!(t.shift_down[4], 1);
+    assert_eq!(t.shift_down[0], 1);
+    assert_eq!(t.shift_state, (1 << 4) | (1 << 0));
+    // K_XLATE switch recomputes.
+    t.key_down[0] = 0;
+    assert_eq!(vt_do_kdskbmode(&mut t, 0, K_XLATE), 0);
+    assert_eq!(t.shift_state, 0);
+}
+
+#[test]
+fn led_flags_and_lights() {
+    let mut t = KbdTable::default();
+    const KDGKBLED: u32 = 0x4b64;
+    const KDSKBLED: u32 = 0x4b65;
+    const KDGETLED: u32 = 0x4b6c;
+    const KDSETLED: u32 = 0x4b6d;
+    assert_eq!(vt_do_kdskled(&mut t, 0, KDSKBLED, 0x25, true), 0);
+    assert_eq!(vt_do_kdskled(&mut t, 0, KDGKBLED, 0, true), 0x25);
+    // Bits outside 0x77 refused.
+    assert_eq!(vt_do_kdskled(&mut t, 0, KDSKBLED, 0x80, true), -22);
+    // No perm -> -EPERM.
+    assert_eq!(vt_do_kdskled(&mut t, 0, KDSKBLED, 0x01, false), -1);
+    // KDSETLED with low bits -> ioctl mode; getledstate follows.
+    assert_eq!(vt_do_kdskled(&mut t, 0, KDSETLED, 0x05, true), 0);
+    assert_eq!(vt_do_kdskled(&mut t, 0, KDGETLED, 0, true), 0x05);
+    // KDSETLED with high bit -> flags mode.
+    assert_eq!(vt_do_kdskled(&mut t, 0, KDSETLED, 0x100, true), 0);
+    assert_eq!(vt_do_kdskled(&mut t, 0, KDGETLED, 0, true), 0x05); // flags mode reads ledflagstate
+    assert_eq!(vt_do_kdskled(&mut t, 0, 0x1234, 0, true), -25);
+}
+
+#[test]
+fn kdsetmode_text_graphics_legs() {
+    let mut vc = VcData::zeroed();
+    vc.vc_mode = KD_TEXT;
+    // Same mode: no-op.
+    assert!(matches!(vt_kdsetmode(&mut vc, true, KD_TEXT), Ok(KdSetModeAction::None)));
+    // TEXT0/TEXT1 normalize to KD_TEXT.
+    assert!(matches!(vt_kdsetmode(&mut vc, true, 0x01), Ok(KdSetModeAction::None)));
+    // FG graphics switch asks for blanking.
+    assert!(matches!(vt_kdsetmode(&mut vc, true, KD_GRAPHICS), Ok(KdSetModeAction::Blank)));
+    assert_eq!(vc.vc_mode, KD_GRAPHICS);
+    // Non-fg switch: no blank/unblank leg.
+    assert!(matches!(vt_kdsetmode(&mut vc, false, KD_TEXT), Ok(KdSetModeAction::None)));
+    assert_eq!(vc.vc_mode, KD_TEXT);
+    // Invalid mode refused, state unchanged.
+    assert_eq!(vt_kdsetmode(&mut vc, true, 0x77), Err(-22));
+    assert_eq!(vc.vc_mode, KD_TEXT);
+    // FG back to text unblanks.
+    vc.vc_mode = KD_GRAPHICS;
+    assert!(matches!(vt_kdsetmode(&mut vc, true, KD_TEXT), Ok(KdSetModeAction::Unblank)));
+}

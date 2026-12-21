@@ -63,6 +63,7 @@
 #![deny(warnings)]
 #![no_std]
 
+pub mod kbd;
 pub mod serial8250_core;
 pub mod serial8250_pnp;
 pub mod serial8250_port;
