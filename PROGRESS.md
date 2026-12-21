@@ -985,6 +985,11 @@ print at its upstream position).
   `1c11fe94…`): `fs-core::fallocate`
   (`vfs_fallocate`, `ksys_fallocate`). Host
   cells 2/2.
+- SYNC_FILE_RANGE LANDED (matrix fs-sync-range
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-sync-range/`; image
+  `702e95f9…`): `fs-core::sync_range`
+  (`sync_file_range`). Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

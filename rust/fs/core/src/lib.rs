@@ -45,6 +45,7 @@ pub mod stat;
 pub mod statx;
 pub mod statfs;
 pub mod superblock;
+pub mod sync_range;
 pub mod symlink;
 pub mod truncate;
 pub mod utimes;
