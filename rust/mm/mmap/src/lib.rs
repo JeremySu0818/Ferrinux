@@ -44,6 +44,12 @@ pub const MAP_HUGETLB: u32 = 0x040000;
 pub const MAP_FIXED_NOREPLACE: u32 = 0x100000;
 pub const MAP_POPULATE: u32 = 0x008000;
 pub const MAP_NONBLOCK: u32 = 0x010000;
+/// `MAP_32BIT` (arch/x86/include/uapi/asm/mman.h).
+pub const MAP_32BIT: u32 = 0x40;
+/// `MAP_32BIT` search window
+/// (arch/x86/kernel/sys_x86_64.c `find_start_end`).
+pub const MAP_32BIT_BEGIN: u64 = 0x4000_0000;
+pub const MAP_32BIT_END: u64 = 0x8000_0000;
 /// `DEFAULT_MAX_MAP_COUNT` (include/linux/mm.h).
 pub const DEFAULT_MAX_MAP_COUNT: usize = 0xffff - 5;
 /// `MAX_VMAS` (model capacity).
@@ -163,6 +169,28 @@ pub fn get_unmapped_area(mm: &MmStruct, hint: u64, len: u64) -> Option<u64> {
     }
     loop {
         if addr.checked_add(len).is_none() || addr + len > mm.task_size {
+            return None;
+        }
+        match mm.find_vma(addr) {
+            None => return Some(addr),
+            Some(v) if addr + len <= v.vm_start => return Some(addr),
+            Some(v) => {
+                addr = page_align(v.vm_end);
+            }
+        }
+    }
+}
+
+/// `MAP_32BIT` bottom-up search
+/// (arch/x86/kernel/sys_x86_64.c): first-fit
+/// from `MAP_32BIT_BEGIN` (0x40000000,
+/// unrandomized in this model) up to
+/// `MAP_32BIT_END` (0x80000000), skipping
+/// existing VMAs.
+pub fn get_unmapped_area_32bit(mm: &MmStruct, len: u64) -> Option<u64> {
+    let mut addr = MAP_32BIT_BEGIN;
+    loop {
+        if addr.checked_add(len).is_none() || addr + len > MAP_32BIT_END {
             return None;
         }
         match mm.find_vma(addr) {
@@ -1041,6 +1069,11 @@ fn do_mmap_inner(
     }
     let start = if flags & MAP_FIXED != 0 {
         page_align(addr)
+    } else if flags & MAP_32BIT != 0 {
+        match get_unmapped_area_32bit(mm, len) {
+            Some(a) => a,
+            None => return Err(-12),
+        }
     } else {
         match get_unmapped_area(mm, addr, len) {
             Some(a) => a,

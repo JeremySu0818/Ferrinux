@@ -1181,6 +1181,12 @@ print at its upstream position).
   `9052cadf…`): `do_sendfile` with mode/PREAD
   gates, `s_maxbytes` cap, and position
   advance. Host cells 2/2.
+- MAP_32BIT LANDED (matrix mm-map32bit
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/mm-map32bit/`; image
+  `93760e97…`): bottom-up `[0x40000000,
+  0x80000000)` allocation wired into
+  `do_mmap`. Host cells 17/17.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

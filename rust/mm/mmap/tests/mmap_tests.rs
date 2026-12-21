@@ -431,6 +431,27 @@ fn remap_file_pages_emulation() {
 }
 
 #[test]
+fn map_32bit_bottom_up() {
+    let mut mm = MmStruct::default();
+    // MAP_32BIT lands in the 32-bit window,
+    // bottom-up from 0x40000000.
+    let a = do_mmap(&mut mm, 0, 0, PAGE_SIZE, PROT_READ, MAP_32BIT | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(a, MAP_32BIT_BEGIN);
+    let b = do_mmap(&mut mm, 0, 0, PAGE_SIZE, PROT_READ, MAP_32BIT | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(b, a + PAGE_SIZE);
+    // A regular mapping is unaffected.
+    let c = do_mmap(&mut mm, 0, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(c, mm.mmap_base);
+    // A mapping that would exceed the window fails.
+    let mut mm2 = MmStruct {
+        ..Default::default()
+    };
+    // Occupy the whole window start with a fixed mapping.
+    let _ = do_mmap(&mut mm2, 0, MAP_32BIT_BEGIN, 0x4000_0000, PROT_READ, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(do_mmap(&mut mm2, 0, 0, PAGE_SIZE, PROT_READ, MAP_32BIT | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false), Err(-12));
+}
+
+#[test]
 fn flag_translation() {
     let flags = vm_flags_from(PROT_READ | PROT_EXEC, MAP_SHARED | MAP_NORESERVE | MAP_HUGETLB);
     assert_ne!(flags & VM_READ, 0);
