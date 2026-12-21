@@ -1218,6 +1218,12 @@ print at its upstream position).
   zero/fill/clear/empty/full, arr32
   conversions, `bitmap_parselist`. Host cells
   5/5 (crate 16/16).
+- BITMAP_PARSE LANDED (matrix lib-bitmap-parse
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/lib-bitmap-parse/`; image
+  `d108a054…`): hex `bitmap_parse` with
+  right-to-left chunk parsing and overflow
+  gates. Host cells 6/6 (crate 17/17).
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

@@ -483,6 +483,89 @@ impl<const WORDS: usize> Iterator for ForEachCpu<'_, WORDS> {
     }
 }
 
+/// `bitmap_parse()` (lib/bitmap-str.c:454): hex chunks
+/// of up to 32 bits, comma/whitespace separated,
+/// parsed right-to-left (least significant chunk
+/// first). `buflen` bounds the input; parsing
+/// stops at the first `'\n'`. The destination is
+/// not zeroed (upstream doesn't either); bits in
+/// `[consumed * 32, nbits)` are cleared when fewer
+/// chunks than `BITS_TO_U32(nbits)` were given.
+/// Errors: `-22` (-EINVAL), `-75` (-EOVERFLOW).
+pub fn bitmap_parse(buf: &[u8], buflen: usize, dst: &mut [usize], nbits: usize) -> Result<(), i32> {
+    let hex_val = |c: u8| -> Option<u32> {
+        match c {
+            b'0'..=b'9' => Some((c - b'0') as u32),
+            b'a'..=b'f' => Some((c - b'a' + 10) as u32),
+            b'A'..=b'F' => Some((c - b'A' + 10) as u32),
+            _ => None,
+        }
+    };
+    let is_sep = |c: u8| c.is_ascii_whitespace() || c == b',';
+    let limit = buflen.min(buf.len());
+    let mut end: i64 = buf[..limit]
+        .iter()
+        .position(|&c| c == b'\n')
+        .unwrap_or(limit) as i64
+        - 1;
+    let mut remaining = nbits.div_ceil(32);
+    let mut chunk = 0usize;
+    loop {
+        while end >= 0 && is_sep(buf[end as usize]) {
+            end -= 1;
+        }
+        if end < 0 {
+            break;
+        }
+        if remaining == 0 {
+            return Err(-75);
+        }
+        remaining -= 1;
+        // Parse up to 8 hex digits right-to-left.
+        let mut val: u32 = 0;
+        let mut i = 0u32;
+        loop {
+            let Some(d) = hex_val(buf[end as usize]) else {
+                return Err(-22);
+            };
+            val |= d << i;
+            i += 4;
+            if end == 0 || is_sep(buf[(end - 1) as usize]) {
+                end -= 1;
+                break;
+            }
+            if i >= 32 {
+                // Next char must be a separator.
+                return Err(if hex_val(buf[(end - 1) as usize]).is_some() {
+                    -75
+                } else {
+                    -22
+                });
+            }
+            end -= 1;
+        }
+        let bit = chunk * 32;
+        // On ILP64 a 32-bit chunk never straddles
+        // a word (bit % BITS_PER_LONG is 0 or 32).
+        dst[bit / BITS_PER_LONG] |= (val as usize) << (bit % BITS_PER_LONG);
+        chunk += 1;
+    }
+    let unset_bit = chunk * 32;
+    if unset_bit < nbits {
+        bitmap_clear(dst, unset_bit, nbits - unset_bit);
+        return Ok(());
+    }
+    // All chunks consumed: any bit at or above
+    // `nbits` in the last written word overflows.
+    if !nbits.is_multiple_of(BITS_PER_LONG) {
+        let wi = nbits / BITS_PER_LONG;
+        if dst[wi] >> (nbits % BITS_PER_LONG) != 0 {
+            return Err(-75);
+        }
+    }
+    Ok(())
+}
+
 /// `bitmap_parselist()` (lib/bitmap-str.c:351): comma-
 /// separated decimal ranges (`start` or `start-end`),
 /// optionally `range:off/group` (set `off` bits of each

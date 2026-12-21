@@ -80,6 +80,34 @@ fn parselist_ranges_and_groups() {
 }
 
 #[test]
+fn parse_hex_chunks() {
+    let mut a = [0usize; 2];
+    bitmap_parse(b"1,2", usize::MAX, &mut a, 64).unwrap();
+    assert_eq!(a, [0x1_0000_0002, 0]);
+    // Short chunks are zero-padded on the left.
+    let mut b = [0usize; 2];
+    bitmap_parse(b"ff", usize::MAX, &mut b, 64).unwrap();
+    assert_eq!(b, [0xff, 0]);
+    // Whitespace and empty regions are skipped.
+    let mut c = [0usize; 2];
+    bitmap_parse(b" 1,, 2 \n", usize::MAX, &mut c, 64).unwrap();
+    assert_eq!(c, [0x1_0000_0002, 0]);
+    // Nine hex digits in one chunk: -EOVERFLOW.
+    assert_eq!(bitmap_parse(b"123456789", usize::MAX, &mut c, 64), Err(-75));
+    // Illegal character: -EINVAL.
+    assert_eq!(bitmap_parse(b"1g", usize::MAX, &mut c, 64), Err(-22));
+    // More chunks than BITS_TO_U32(nbits): -EOVERFLOW.
+    assert_eq!(bitmap_parse(b"1,1,1", usize::MAX, &mut c, 64), Err(-75));
+    // Bits above nbits in the last chunk: -EOVERFLOW.
+    let mut d = [0usize; 2];
+    assert_eq!(bitmap_parse(b"ffffffff,80000000", usize::MAX, &mut d, 40), Err(-75));
+    // buflen bounds the input.
+    let mut e = [0usize; 2];
+    bitmap_parse(b"1,2", 1, &mut e, 64).unwrap();
+    assert_eq!(e, [0x1, 0]);
+}
+
+#[test]
 fn parselist_errors() {
     let mut a = [0usize; 2];
     assert_eq!(bitmap_parselist(b"3-2", &mut a, 128), Err(-22));
