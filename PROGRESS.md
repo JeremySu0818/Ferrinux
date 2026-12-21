@@ -793,6 +793,10 @@ print at its upstream position).
   `docs/evidence/devtmpfs-req/`; image `c4cd7352…`):
   `drivers/base::devtmpfs` (request builders, parent
   walk, queue). Host cells 4/4.
+- PROCESSOR INIT LANDED (matrix proc-init **pass=20
+  fail=0** (of 20); evidence `docs/evidence/proc-init/`;
+  image `4626ec99…`): `acpi_processor_init` in
+  `acpi-parse::processor_add`. Host cells 7/7.
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

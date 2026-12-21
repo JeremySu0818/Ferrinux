@@ -135,6 +135,28 @@ pub fn acpi_pcc_cpufreq_init(sb_handle_ok: bool, has_pcch: bool) -> bool {
     sb_handle_ok && has_pcch
 }
 
+/// `acpi_processor_init()` (acpi_processor.c:788): check
+/// duplicate processor IDs, register the processor and
+/// container scan handlers, then init PCC cpufreq.
+/// Returns the step sequence executed.
+pub fn acpi_processor_init(
+    mut check_duplicates: impl FnMut(),
+    mut add_processor_handler: impl FnMut(),
+    mut add_container_handler: impl FnMut(),
+    mut pcc_cpufreq_init: impl FnMut(),
+) -> [&'static str; 4] {
+    check_duplicates();
+    add_processor_handler();
+    add_container_handler();
+    pcc_cpufreq_init();
+    [
+        "check_duplicates",
+        "add_processor_handler",
+        "add_container_handler",
+        "pcc_cpufreq_init",
+    ]
+}
+
 /// `acpi_processor_add` error-path ladder
 /// (acpi_processor.c:419-472): the unwind sequence on
 /// each failure, returning `(result, steps)`.

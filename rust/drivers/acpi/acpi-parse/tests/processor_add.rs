@@ -3,6 +3,7 @@
 //! 419-472).
 
 use acpi_parse::processor_add::*;
+use std::cell::RefCell;
 use acpi_parse::processor_info::*;
 use acpi_parse::scan_handlers::{ProcessorIdTracker, ACPI_PROCESSOR_OBJECT_HID};
 
@@ -198,6 +199,35 @@ fn claim_cst_control() {
     assert!(acpi_pcc_cpufreq_init(true, true));
     assert!(!acpi_pcc_cpufreq_init(true, false));
     assert!(!acpi_pcc_cpufreq_init(false, true));
+}
+
+#[test]
+fn processor_init_sequence() {
+    let calls = RefCell::new(Vec::<&'static str>::new());
+    let steps = acpi_processor_init(
+        || calls.borrow_mut().push("check_duplicates"),
+        || calls.borrow_mut().push("add_processor_handler"),
+        || calls.borrow_mut().push("add_container_handler"),
+        || calls.borrow_mut().push("pcc_cpufreq_init"),
+    );
+    assert_eq!(
+        steps,
+        [
+            "check_duplicates",
+            "add_processor_handler",
+            "add_container_handler",
+            "pcc_cpufreq_init"
+        ]
+    );
+    assert_eq!(
+        calls.borrow().as_slice(),
+        [
+            "check_duplicates",
+            "add_processor_handler",
+            "add_container_handler",
+            "pcc_cpufreq_init"
+        ]
+    );
 }
 
 #[test]
