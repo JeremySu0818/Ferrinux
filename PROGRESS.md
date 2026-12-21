@@ -955,6 +955,11 @@ print at its upstream position).
   image `50883544…`): `fs-core::readv`
   (`do_loop_readv_writev`) over the landed
   `vfs_read` / `vfs_write` gates. Host cells 4/4.
+- IOCTL DISPATCH LANDED (matrix fs-ioctl **pass=20
+  fail=0** (of 20); evidence `docs/evidence/fs-ioctl/`;
+  image `344ae262…`): `fs-core::ioctl`
+  (`do_vfs_ioctl`, `vfs_ioctl`, `sys_ioctl`).
+  Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
