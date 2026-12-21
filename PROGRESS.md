@@ -974,6 +974,11 @@ print at its upstream position).
   image `739f7195…`): `fs-core::ksys_lseek`
   (`ksys_lseek`, `llseek_offset`,
   `llseek_syscall_gate`). Host cells 2/2.
+- FSYNC LANDED (matrix fs-fsync **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-fsync/`;
+  image `db488c13…`): `fs-core::fsync`
+  (`vfs_fsync_range`, `vfs_fsync`, `do_fsync`).
+  Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

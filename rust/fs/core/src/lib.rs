@@ -20,6 +20,7 @@ pub mod dentry;
 pub mod dentry_open;
 pub mod filename_create;
 pub mod fchmodat;
+pub mod fsync;
 pub mod inode;
 pub mod ioctl;
 pub mod ksys;
