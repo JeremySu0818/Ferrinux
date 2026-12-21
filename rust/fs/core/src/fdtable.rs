@@ -73,6 +73,23 @@ impl FdTable {
         Ok(fd)
     }
 
+    /// Install `file` at `fd`, replacing any
+    /// previous entry (the `do_dup2` /
+    /// `fd_install` overwrite half; the replaced
+    /// file's `filp_close` refcount drop is a
+    /// recorded absence).
+    pub fn install_replace(&mut self, fd: usize, file: usize, cloexec: bool) -> Result<usize, i32> {
+        if fd >= self.fds.len() {
+            return Err(-EINVAL);
+        }
+        self.fds[fd] = Some(FdEntry {
+            file,
+            cloexec,
+            allocated: true,
+        });
+        Ok(fd)
+    }
+
     /// `get_close_on_exec()` (fs/file_table.c).
     pub fn close_on_exec(&self, fd: usize) -> bool {
         self.get(fd).is_some_and(|e| e.cloexec)

@@ -18,6 +18,7 @@
 pub mod create;
 pub mod dentry;
 pub mod dentry_open;
+pub mod dup;
 pub mod filename_create;
 pub mod fchmodat;
 pub mod fallocate;

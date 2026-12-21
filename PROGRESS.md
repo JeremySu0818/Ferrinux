@@ -1004,6 +1004,10 @@ print at its upstream position).
   image `4d818195…`): `fs-core::fdtable` +
   `fs-core::fcntl` (`do_fcntl`, `setfl`, `f_dupfd`).
   Host cells 3/3.
+- DUP LANDED (matrix fs-dup **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-dup/`;
+  image `ef4c6d40…`): `fs-core::dup` (`dup_fd`,
+  `ksys_dup3`, `dup2`, `do_dup2`). Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
