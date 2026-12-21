@@ -284,6 +284,78 @@ pub fn con_unify_unimap(dict1: &UniPagedict, candidates: &[&UniPagedict]) -> Opt
     })
 }
 
+/// `con_unshare_unimap()` (consolemap.c:573-635): copy
+/// every non-`0xffff` entry of `old` into a fresh dict,
+/// walking (dir, row, glyph) with the running `uni`
+/// counter that advances over empty dirs/rows too.
+pub fn con_unshare_unimap(old: &UniPagedict) -> UniPagedict {
+    let mut new = UniPagedict {
+        refcount: 1,
+        ..Default::default()
+    };
+    let mut uni: u32 = 0;
+    for d in 0..UNI_DIRS {
+        if !old.dir_present[d] {
+            uni += (UNI_DIR_ROWS * UNI_ROW_GLYPHS) as u32;
+            continue;
+        }
+        for r in 0..UNI_DIR_ROWS {
+            if !old.row_present[d][r] {
+                uni += UNI_ROW_GLYPHS as u32;
+                continue;
+            }
+            for g in 0..UNI_ROW_GLYPHS {
+                let v = old.uni_pgdir[(d * UNI_DIR_ROWS + r) * UNI_ROW_GLYPHS + g];
+                if v != 0xffff {
+                    con_insert_unipair(&mut new, uni as u16, v);
+                }
+                uni += 1;
+            }
+        }
+    }
+    new
+}
+
+/// `con_set_unimap()` (consolemap.c:637-678) over a dict
+/// the caller has already unshared (or sole-owned):
+/// insert the user pairs, then rebuild every inverse.
+/// The `con_unify_unimap` merge is the caller's (it
+/// needs the candidate set); `ct == 0` is a no-op.
+pub fn con_set_unimap(dict: &mut UniPagedict, pairs: &[(u16, u16)], trans: &Translations) -> i32 {
+    if pairs.is_empty() {
+        return 0;
+    }
+    for &(unicode, fontpos) in pairs {
+        con_insert_unipair(dict, unicode, fontpos);
+    }
+    for m in LAT1_MAP..=LAST_MAP {
+        set_inverse_transl(dict, m, trans);
+    }
+    set_inverse_trans_unicode(dict);
+    0
+}
+
+/// `con_copy_unimap()` (consolemap.c:747-775) over value
+/// dicts: the destination's old dict is released
+/// (refcount--, dropped at 0) and the source is
+/// refcount-shared. `None` on either side models the
+/// C `!*src->uni_pagedict_loc` / empty-dst legs.
+pub fn con_copy_unimap(dst: &mut Option<UniPagedict>, src: &Option<UniPagedict>) -> i32 {
+    let Some(src) = src else {
+        return -22; // -EINVAL
+    };
+    if dst.as_ref().is_some_and(|d| d.sum == src.sum && d.uni_pgdir == src.uni_pgdir) {
+        return 0; // `*dst->loc == *src->loc` (value equality)
+    }
+    // Release the destination's old dict (refcount--,
+    // dropped when it reaches 0 — value semantics).
+    let _ = dst.take();
+    let mut shared = src.clone();
+    shared.refcount += 1;
+    *dst = Some(shared);
+    0
+}
+
 /// `con_set_default_unimap()` (consolemap.c:680-743) over
 /// a fresh dict: clear, load all `dfont_unitable` pairs
 /// (303 entries), then build every map's inverse table

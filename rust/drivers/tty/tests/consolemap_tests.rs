@@ -93,6 +93,48 @@ fn default_unimap_loads_all_pairs() {
 }
 
 #[test]
+fn unshare_preserves_entries() {
+    let mut old = UniPagedict {
+        refcount: 2,
+        ..Default::default()
+    };
+    con_insert_unipair(&mut old, 0x0041, 0x41);
+    con_insert_unipair(&mut old, 0xe9, 0x42);
+    con_insert_unipair(&mut old, 0x263a, 0x01);
+    let new = con_unshare_unimap(&old);
+    assert_eq!(new.refcount, 1);
+    assert_eq!(conv_uni_to_pc(Some(&new), 0x0041), 0x41);
+    assert_eq!(conv_uni_to_pc(Some(&new), 0xe9), 0x42);
+    assert_eq!(conv_uni_to_pc(Some(&new), 0x263a), 0x01);
+    assert_eq!(new.sum, old.sum);
+}
+
+#[test]
+fn set_unimap_inserts_and_rebuilds() {
+    let mut dict = UniPagedict::default();
+    let t = Translations::default();
+    assert_eq!(con_set_unimap(&mut dict, &[], &t), 0);
+    assert_eq!(con_set_unimap(&mut dict, &[(0xe9, 0x42), (0xea, 0x43)], &t), 0);
+    assert_eq!(conv_uni_to_pc(Some(&dict), 0xe9), 0x42);
+    assert_eq!(conv_uni_to_pc(Some(&dict), 0xea), 0x43);
+}
+
+#[test]
+fn copy_unimap_shares_refcount() {
+    let mut src = UniPagedict {
+        refcount: 1, // con_allocate_new
+        ..Default::default()
+    };
+    con_insert_unipair(&mut src, 0xe9, 0x42);
+    let mut dst: Option<UniPagedict> = None;
+    assert_eq!(con_copy_unimap(&mut dst, &Some(src.clone())), 0);
+    assert_eq!(dst.as_ref().unwrap().refcount, 2);
+    assert_eq!(conv_uni_to_pc(dst.as_ref(), 0xe9), 0x42);
+    // No source -> -EINVAL.
+    assert_eq!(con_copy_unimap(&mut dst, &None), -22);
+}
+
+#[test]
 fn inverse_trans_unicode_from_pagedict() {
     let mut dict = UniPagedict::default();
     dict.set_entry(0xe9, 0x42);
