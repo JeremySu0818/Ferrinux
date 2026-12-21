@@ -1524,6 +1524,7 @@ fn sh12_replace_unit_flows() {
         ))
         .unwrap();
     state.cache_sheaves[a2 as usize].percpu[0].main = SHEAF_BOOTSTRAP;
+    assert!(state.sheaf_trylock(a2), "caller holds the lock");
     assert_eq!(
         __pcs_replace_empty_main(
             &mut state,
@@ -1538,11 +1539,13 @@ fn sh12_replace_unit_flows() {
         None,
         "the cache_has_sheaves gate"
     );
+    assert!(!state.sheaf_locks[a2 as usize].held, "helper unlocked on back off");
 
     // The barn-NULL back off (A's barn NOT allocated).
     state.barns[a as usize].allocated = false;
     let m = state.sheaf_pool.alloc(a, 4).unwrap();
     state.cache_sheaves[a as usize].percpu[0].main = m;
+    assert!(state.sheaf_trylock(a), "caller holds the lock");
     assert_eq!(
         __pcs_replace_empty_main(
             &mut state,
@@ -1557,6 +1560,7 @@ fn sh12_replace_unit_flows() {
         None,
         "the barn NULL back off"
     );
+    assert!(!state.sheaf_locks[a as usize].held, "helper unlocked on back off");
     state.barns[a as usize].allocated = true;
 
     // The spare swap (step 2): spare with objects → swap + return.
@@ -1568,6 +1572,7 @@ fn sh12_replace_unit_flows() {
     }
     state.cache_sheaves[a as usize].percpu[0].spare = spare;
     let main_before = state.cache_sheaves[a as usize].percpu[0].main;
+    assert!(state.sheaf_trylock(a), "caller holds the lock");
     assert_eq!(
         __pcs_replace_empty_main(
             &mut state,
@@ -1582,6 +1587,8 @@ fn sh12_replace_unit_flows() {
         Some(()),
         "the spare swap"
     );
+    assert!(state.sheaf_locks[a as usize].held, "Some keeps the lock held");
+    state.sheaf_unlock(a).unwrap();
     assert_eq!(state.cache_sheaves[a as usize].percpu[0].main, spare);
     assert_eq!(state.cache_sheaves[a as usize].percpu[0].spare, main_before);
 
@@ -1591,6 +1598,7 @@ fn sh12_replace_unit_flows() {
     let barn_full = state.sheaf_pool.alloc(a, 4).unwrap();
     state.barns[a as usize].put_full_sheaf(barn_full).unwrap();
     let main_now = state.cache_sheaves[a as usize].percpu[0].main;
+    assert!(state.sheaf_trylock(a), "caller holds the lock");
     assert_eq!(
         __pcs_replace_empty_main(
             &mut state,
@@ -1604,6 +1612,7 @@ fn sh12_replace_unit_flows() {
         .unwrap(),
         Some(())
     );
+    state.sheaf_unlock(a).unwrap();
     assert_eq!(state.cache_sheaves[a as usize].percpu[0].main, barn_full);
     assert_eq!(state.barns[a as usize].nr_full(), 0);
     assert_eq!(state.barns[a as usize].nr_empty(), 1);
@@ -1946,4 +1955,57 @@ fn lp4_guards_bugmask_node_table() {
         state.large_kmalloc.record(2000, 0),
         Err(SlabError::LargeKmallocTableOverflow)
     );
+}
+
+#[test]
+fn sh13_alloc_from_pcs_lock_contention() {
+    let mut state = SlubState::new();
+    let mut model = seeded_model();
+    let (a, _b) = setup_ab(&mut state);
+    let zonelist = ZONELIST;
+    // A main sheaf holding one object.
+    let main = state.sheaf_pool.alloc(a, 4).unwrap();
+    {
+        let sheaf = state.sheaf_pool.get_mut(main).unwrap();
+        sheaf.objects[0] = 0xBEEF;
+        sheaf.size = 1;
+    }
+    state.cache_sheaves[a as usize].percpu[0].main = main;
+
+    // Contended: alloc_from_pcs declines without popping.
+    assert!(state.sheaf_trylock(a));
+    assert_eq!(
+        alloc_from_pcs(
+            &mut state,
+            &mut model,
+            &zonelist,
+            a,
+            0,
+            SLAB_ALLOC_DEFAULT,
+            NUMA_NO_NODE
+        )
+        .unwrap(),
+        None
+    );
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 1);
+    assert!(state.sheaf_locks[a as usize].held);
+
+    // Released: the pop proceeds and the lock is balanced.
+    state.sheaf_unlock(a).unwrap();
+    assert_eq!(
+        alloc_from_pcs(
+            &mut state,
+            &mut model,
+            &zonelist,
+            a,
+            0,
+            SLAB_ALLOC_DEFAULT,
+            NUMA_NO_NODE
+        )
+        .unwrap(),
+        Some(0xBEEF)
+    );
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0);
+    assert_eq!(state.cpu.preempt_depth, 0);
+    assert!(!state.sheaf_locks[a as usize].held);
 }

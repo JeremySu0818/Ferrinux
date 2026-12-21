@@ -1814,6 +1814,35 @@ pub fn alloc_from_pcs(
     if node_requested && node != NUMA_MEM_ID {
         return Ok(None);
     }
+    // The `local_trylock`: contention declines the fast path.
+    if !state.sheaf_trylock(cache_id) {
+        return Ok(None);
+    }
+    // Convention: the locked body returns `Ok(None)` only when
+    // `__pcs_replace_empty_main` released the lock; `Ok(Some)` and
+    // `Err` leave it held for the caller to release.
+    let result = alloc_from_pcs_locked(state, model, zonelist, cache_id, gfp, alloc_flags);
+    match result {
+        Ok(Some(obj)) => {
+            state.sheaf_unlock(cache_id)?;
+            Ok(Some(obj))
+        }
+        Ok(None) => Ok(None),
+        Err(e) => {
+            let _ = state.sheaf_unlock(cache_id);
+            Err(e)
+        }
+    }
+}
+
+fn alloc_from_pcs_locked(
+    state: &mut SlubState,
+    model: &mut BuddyObjModel<'_>,
+    zonelist: &[usize],
+    cache_id: u32,
+    gfp: u32,
+    alloc_flags: u32,
+) -> Result<Option<u64>, SlabError> {
     // 2./3. the main-sheaf gate + the replace.
     let main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
     if main == SHEAF_NONE {
@@ -1842,7 +1871,7 @@ pub fn alloc_from_pcs(
         )?
         .is_none()
     {
-        return Ok(None);
+        return Ok(None); // The helper released the lock.
     }
     // 4. the LIFO pop (the main RE-READ — the replace may have swapped
     //    pcs->main).
@@ -1864,10 +1893,13 @@ pub fn alloc_from_pcs(
 /// `__pcs_replace_empty_main(s, pcs, gfp, alloc_flags)`
 /// (slub.c:4720-4832) — the empty-main replacement.
 ///
-/// The baseline flow (cited — the lock discipline: the caller holds
-/// the `cpu_sheaves` lock; the function unlocks before the slow part +
-/// relocks; single-threaded → the `local_trylock` always succeeds, the
-/// unlock/relock outcome-inert — recorded per site):
+/// Lock convention (the caller holds the sheaf lock on entry):
+/// `Ok(Some(()))` means the lock is still held; `Ok(None)` means
+/// the helper released it (back-off unlock, `!allow_spin`,
+/// alloc/refill failure, or relock failure after `barn_put`).
+/// The caller must not unlock again on `None`. The relock-failure
+/// return diverges from upstream's return-`pcs`-then-unlock, which
+/// would release an unheld lock; the model declines instead.
 /// 1. `!cache_has_sheaves(s)` (the bootstrap/debug back off) → unlock +
 ///    NULL.
 /// 2. `pcs->spare && pcs->spare->size > 0` → swap(main, spare) + return
@@ -1906,8 +1938,10 @@ pub fn __pcs_replace_empty_main(
     let s = cache_snapshot(state, cache_id)?;
     let cpu_idx = cpu as usize;
 
-    // 1. the bootstrap/debug back off.
+    // 1. the bootstrap/debug back off: unlock + NULL (the caller
+    //    must not unlock again — see the lock convention above).
     if s.sheaf_capacity == 0 {
+        state.sheaf_unlock(cache_id)?;
         return Ok(None);
     }
 
@@ -1922,8 +1956,9 @@ pub fn __pcs_replace_empty_main(
         return Ok(Some(()));
     }
 
-    // 3. get_barn (the NULL-until-bootstrap back off).
+    // 3. get_barn (the NULL-until-bootstrap back off): unlock + NULL.
     if !state.barns[cache_id as usize].allocated {
+        state.sheaf_unlock(cache_id)?;
         return Ok(None);
     }
 
@@ -1947,7 +1982,8 @@ pub fn __pcs_replace_empty_main(
         }
     }
 
-    // 6. [unlock] !allow_spin → NULL.
+    // 6. unlock before the sleeping work; !allow_spin → NULL.
+    state.sheaf_unlock(cache_id)?;
     if !allow_spin {
         return Ok(None);
     }
@@ -1976,7 +2012,15 @@ pub fn __pcs_replace_empty_main(
         return Ok(None);
     }
 
-    // 9./10./11. the install.
+    // 9./10./11. the install: relock first. Relock failure
+    //    (contended during the unlocked window) takes the barn_put
+    //    path and returns None with the lock NOT held — the model
+    //    diverges from upstream's return-pcs-then-unlock here so
+    //    the lock is never released twice.
+    if !state.sheaf_trylock(cache_id) {
+        state.barns[cache_id as usize].put_full_sheaf(empty)?;
+        return Ok(None);
+    }
     let main_size = state.sheaf_pool.get(main0)?.size;
     if main_size == 0 {
         let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[cpu_idx];

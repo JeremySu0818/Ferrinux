@@ -704,6 +704,37 @@ fn x1_alloc_flags_and_page_branch() {
 // ===========================================================================
 
 #[test]
+fn nl1_node_list_lock_irqsave() {
+    let mut lists = NodeLists::new();
+    // Normal mutation acquires/releases the list lock.
+    lists.add_partial(10).unwrap();
+    assert!(!lists.list_lock.held);
+    assert!(lists.irq_enabled);
+    assert_eq!(lists.partial_len(), 1);
+    // Held lock: mutation fails loud, state unchanged.
+    let saved = lists.lock_irqsave().unwrap();
+    assert!(saved);
+    assert!(!lists.irq_enabled, "interrupts disabled");
+    assert_eq!(
+        lists.add_partial(20),
+        Err(SlabError::LocalLockContended)
+    );
+    assert_eq!(lists.partial_len(), 1);
+    assert_eq!(
+        lists.remove_partial(10),
+        Err(SlabError::LocalLockContended)
+    );
+    lists.unlock_irqrestore(saved).unwrap();
+    assert!(lists.irq_enabled);
+    assert_eq!(lists.preempt_depth, 0);
+    // After release, mutation proceeds.
+    lists.remove_partial(10).unwrap();
+    assert_eq!(lists.partial_len(), 0);
+    // Unlocking an unheld lock fails loud.
+    assert_eq!(lists.unlock_irqrestore(true), Err(SlabError::LocalUnlockUnheld));
+}
+
+#[test]
 fn bk1_write_read_and_recycle_backing() {
     let mut model = seeded_model();
     model

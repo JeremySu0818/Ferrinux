@@ -857,6 +857,14 @@ pub struct NodeLists {
     pub nr_slabs: u64,
     /// `n->total_objects` (inc_slabs_node).
     pub total_objects: u64,
+    /// `n->list_lock` (spin_lock_irqsave): the partial-list lock.
+    /// Single-CPU model: the lock plus the IRQ-save state live
+    /// with the list; every mutation below acquires/releases it.
+    pub list_lock: crate::lock::CpuLock,
+    /// The interrupt state `spin_lock_irqsave` saves/restores.
+    pub irq_enabled: bool,
+    /// Preemption depth while `list_lock` is held.
+    pub preempt_depth: u32,
 }
 
 impl NodeLists {
@@ -867,7 +875,35 @@ impl NodeLists {
             partial_len: 0,
             nr_slabs: 0,
             total_objects: 0,
+            list_lock: crate::lock::CpuLock::new(),
+            irq_enabled: true,
+            preempt_depth: 0,
         }
+    }
+
+    /// `spin_lock_irqsave(&n->list_lock, flags)`: acquire the list
+    /// lock, disabling interrupts; returns the saved state. Fails
+    /// loud if already held (a spinlock would deadlock).
+    pub fn lock_irqsave(&mut self) -> Result<bool, SlabError> {
+        if self.list_lock.held {
+            return Err(SlabError::LocalLockContended);
+        }
+        self.list_lock.held = true;
+        self.preempt_depth = self.preempt_depth.saturating_add(1);
+        let saved = self.irq_enabled;
+        self.irq_enabled = false;
+        Ok(saved)
+    }
+
+    /// `spin_unlock_irqrestore(&n->list_lock, flags)`.
+    pub fn unlock_irqrestore(&mut self, saved_enabled: bool) -> Result<(), SlabError> {
+        if !self.list_lock.held {
+            return Err(SlabError::LocalUnlockUnheld);
+        }
+        self.list_lock.held = false;
+        self.preempt_depth = self.preempt_depth.saturating_sub(1);
+        self.irq_enabled = saved_enabled;
+        Ok(())
     }
 }
 
@@ -880,31 +916,40 @@ impl Default for NodeLists {
 impl NodeLists {
 
     /// `add_partial(n, slab, ADD_TO_HEAD)` (slub.c:3612+ — the list
-    /// head insertion under `n->list_lock`; single-threaded → no lock,
-    /// recorded).
+    /// head insertion under `n->list_lock` IRQ-save).
     pub fn add_partial(&mut self, base_pfn: u64) -> Result<(), SlabError> {
-        if self.partial_len >= NODE_LIST_CAP {
-            return Err(SlabError::NodeListOverflow);
-        }
-        for i in (0..self.partial_len).rev() {
-            self.partial[i + 1] = self.partial[i];
-        }
-        self.partial[0] = base_pfn;
-        self.partial_len += 1;
-        Ok(())
+        let saved = self.lock_irqsave()?;
+        let result = (|| {
+            if self.partial_len >= NODE_LIST_CAP {
+                return Err(SlabError::NodeListOverflow);
+            }
+            for i in (0..self.partial_len).rev() {
+                self.partial[i + 1] = self.partial[i];
+            }
+            self.partial[0] = base_pfn;
+            self.partial_len += 1;
+            Ok(())
+        })();
+        self.unlock_irqrestore(saved)?;
+        result
     }
 
     /// `add_partial(n, slab, ADD_TO_TAIL)` (slub.c:3602-3610 — the
     /// `__add_partial` TAIL mode; the `__slab_free`/`__slab_try_return_
     /// freelist` re-add + the `__refill_objects_node` splice tail —
-    /// c.2). Single-threaded → no lock, recorded (the c.1 convention).
+    /// c.2), under `n->list_lock` IRQ-save.
     pub fn add_partial_tail(&mut self, base_pfn: u64) -> Result<(), SlabError> {
-        if self.partial_len >= NODE_LIST_CAP {
-            return Err(SlabError::NodeListOverflow);
-        }
-        self.partial[self.partial_len] = base_pfn;
-        self.partial_len += 1;
-        Ok(())
+        let saved = self.lock_irqsave()?;
+        let result = (|| {
+            if self.partial_len >= NODE_LIST_CAP {
+                return Err(SlabError::NodeListOverflow);
+            }
+            self.partial[self.partial_len] = base_pfn;
+            self.partial_len += 1;
+            Ok(())
+        })();
+        self.unlock_irqrestore(saved)?;
+        result
     }
 
     /// The partial-list HEAD-prefix removal (the `list_bulk_move_tail`
@@ -917,34 +962,45 @@ impl NodeLists {
         &mut self,
         count: usize,
     ) -> Result<[u64; NODE_LIST_CAP], SlabError> {
-        if count > self.partial_len {
-            return Err(SlabError::NodeListOverflow);
-        }
-        let mut out = [0u64; NODE_LIST_CAP];
-        out[..count].copy_from_slice(&self.partial[..count]);
-        for i in count..self.partial_len {
-            self.partial[i - count] = self.partial[i];
-        }
-        self.partial_len -= count;
-        Ok(out)
+        let saved = self.lock_irqsave()?;
+        let result = (|| {
+            if count > self.partial_len {
+                return Err(SlabError::NodeListOverflow);
+            }
+            let mut out = [0u64; NODE_LIST_CAP];
+            out[..count].copy_from_slice(&self.partial[..count]);
+            for i in count..self.partial_len {
+                self.partial[i - count] = self.partial[i];
+            }
+            self.partial_len -= count;
+            Ok(out)
+        })();
+        self.unlock_irqrestore(saved)?;
+        result
     }
 
     /// `list_del(&slab->slab_list)` — the partial removal (the
-    /// get_from_partial/refill detach — c.2/c.3).
+    /// get_from_partial/refill detach — c.2/c.3), under
+    /// `n->list_lock` IRQ-save.
     pub fn remove_partial(&mut self, base_pfn: u64) -> Result<(), SlabError> {
-        let mut pos = None;
-        for i in 0..self.partial_len {
-            if self.partial[i] == base_pfn {
-                pos = Some(i);
-                break;
+        let saved = self.lock_irqsave()?;
+        let result = (|| {
+            let mut pos = None;
+            for i in 0..self.partial_len {
+                if self.partial[i] == base_pfn {
+                    pos = Some(i);
+                    break;
+                }
             }
-        }
-        let p = pos.ok_or(SlabError::SlabNotFound(base_pfn))?;
-        for i in p..self.partial_len - 1 {
-            self.partial[i] = self.partial[i + 1];
-        }
-        self.partial_len -= 1;
-        Ok(())
+            let p = pos.ok_or(SlabError::SlabNotFound(base_pfn))?;
+            for i in p..self.partial_len - 1 {
+                self.partial[i] = self.partial[i + 1];
+            }
+            self.partial_len -= 1;
+            Ok(())
+        })();
+        self.unlock_irqrestore(saved)?;
+        result
     }
 
     /// The partial-list length (`n->nr_partial` counterpart — the
