@@ -508,12 +508,17 @@ print at its upstream position).
   image `610d220d…`): `acpi-parse::processor_osc`
   (presence check, eval packing, run_osc, context
   build). Host cells 3/3.
+- ACPI_PROCESSOR_EVALUATE_CST LANDED (matrix proc-cst
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/proc-cst/`; image `bcd79f2b…`):
+  _CST package validation + per-state parsing in
+  `acpi-parse::processor_cst`. Host cells 4/4.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  processor idle-state probing).
+  P-state probing).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
