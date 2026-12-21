@@ -241,6 +241,15 @@ fn tsd_coord_domains() {
 }
 
 #[test]
+fn throttling_init_wrapper() {
+    let cpus = [cpu(1, 1, 0xfc)];
+    assert!(acpi_processor_throttling_init(&cpus).is_ok());
+    let mut bad = cpus;
+    bad[0].tsd_valid_flag = false;
+    assert_eq!(acpi_processor_throttling_init(&bad), Err(-22));
+}
+
+#[test]
 fn tpc_platform_limit() {
     assert_eq!(acpi_processor_get_platform_limit(Some(42), false), Ok(42));
     // Truncated to int, as upstream.

@@ -206,6 +206,16 @@ pub fn acpi_processor_update_tsd_coord(
     Ok(shared)
 }
 
+/// `acpi_processor_throttling_init()`
+/// (processor_throttling.c:200): run the TSD
+/// coordination setup; a failure only logs
+/// "Assume no T-state coordination" (debug).
+pub fn acpi_processor_throttling_init(
+    cpus: &[CpuTsd],
+) -> Result<[u32; 32], i32> {
+    acpi_processor_update_tsd_coord(cpus)
+}
+
 /// `acpi_processor_get_throttling_control()`
 /// (processor_throttling.c:400-476): exactly two buffer
 /// entries of at least `sizeof(struct acpi_ptc_register)`,
