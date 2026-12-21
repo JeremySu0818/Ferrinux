@@ -18610,6 +18610,20 @@ fn mb37f_pci_enumeration_window() {
     let mut rbuf = [(0u64, 0u64); 8];
     let n_ioport_before = f9b2_kids(tree, ioport_root, &mut rbuf);
     let n_iomem_before = f9b2_kids(tree, tree.iomem_root, &mut rbuf);
+    // `walk_mem_res` (resource.c:546) cross-check: the
+    // find_next_res traversal over the LIVE iomem tree must
+    // visit exactly the top-level MEM|BUSY children the
+    // direct sibling walk counted.
+    {
+        let mut walked = 0usize;
+        tree.walk_mem_res(0, u64::MAX, |_res| {
+            walked += 1;
+            0
+        });
+        if walked != n_iomem_before {
+            panic_model_pci_enum_window();
+        }
+    }
 
     t.clear_prints();
     // ---- the scan. Geometry gate: no header-1 device on this VM's

@@ -138,6 +138,7 @@ dependencies = [
  "pnp",
  "printk",
  "resource",
+ "time-timer",
 ]
 
 [[package]]

@@ -137,6 +137,8 @@ pub const IORES_DESC_RESERVED: u64 = 7;
 pub const IORES_DESC_SOFT_RESERVED: u64 = 8;
 pub const IORES_DESC_CXL: u64 = 9;
 
+pub mod walk;
+
 /// ≙ `resource_type(res)` (ioport.h:301-304).
 #[inline]
 pub const fn resource_type(flags: u64) -> u64 {
