@@ -136,6 +136,40 @@ fn selpointer_and_invalid_mode() {
 }
 
 #[test]
+fn vc_selection_dispatch_and_paste() {
+    let mut io = FakeVga { vram: vec![0; 0x1000] };
+    let mut vc = console(b"hello worl");
+    vc.vc_num = 3;
+    let mut sel = VcSelection::default();
+    let dict = test_dict();
+    // 1-based (1,1) -> (5,1): "hello".
+    let mut v = TioclSelection {
+        xs: 1,
+        ys: 1,
+        xe: 5,
+        ye: 1,
+        sel_mode: TIOCL_SELCHAR,
+    };
+    assert_eq!(vc_selection(&mut io, &mut vc, &mut sel, &mut v, false, Some(&dict), false), 0);
+    assert_eq!((sel.start, sel.end), (0, 8));
+    assert_eq!(&sel.buffer[..sel.buf_len], b"hello");
+    // Paste with bracketed paste wraps the selection.
+    let mut out = [0u8; 32];
+    let n = paste_selection(&sel, true, &mut out);
+    assert_eq!(&out[..n], b"\x1b[200~hello\x1b[201~");
+    // Without bracketing: raw buffer.
+    let n = paste_selection(&sel, false, &mut out);
+    assert_eq!(&out[..n], b"hello");
+    // SELCLEAR clears.
+    let mut v = TioclSelection {
+        sel_mode: TIOCL_SELCLEAR,
+        ..Default::default()
+    };
+    assert_eq!(vc_selection(&mut io, &mut vc, &mut sel, &mut v, false, Some(&dict), false), 0);
+    assert_eq!(sel.start, -1);
+}
+
+#[test]
 fn inword_table_defaults() {
     assert!(inword(b'a' as u32));
     assert!(inword(b'Z' as u32));

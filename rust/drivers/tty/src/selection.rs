@@ -234,6 +234,85 @@ fn store_utf8(c: u32, out: &mut [u8]) -> usize {
     }
 }
 
+/// `struct tiocl_selection` (uapi/linux/tiocl.h): 1-based
+/// user coordinates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TioclSelection {
+    pub xs: u32,
+    pub ys: u32,
+    pub xe: u32,
+    pub ye: u32,
+    pub sel_mode: u16,
+}
+
+/// `vc_selection()` (selection.c:338-368): clamp the
+/// 1-based coordinates, SELCLEAR short-circuit, compute
+/// byte offsets, switch consoles, dispatch. `mouse_reporting`
+/// models the mouse_reporting() gate (the mouse_report
+/// delivery is the mouse era; the early return is kept).
+pub fn vc_selection(
+    io: &mut dyn VgaIo,
+    vc: &mut VcData,
+    sel: &mut VcSelection,
+    v: &mut TioclSelection,
+    unicode: bool,
+    dict: Option<&UniPagedict>,
+    mouse_reporting: bool,
+) -> i32 {
+    if v.sel_mode == TIOCL_SELCLEAR {
+        clear_selection(io, vc, sel);
+        return 0;
+    }
+    v.xs = (v.xs.saturating_sub(1)).min(vc.vc_cols - 1);
+    v.ys = (v.ys.saturating_sub(1)).min(vc.vc_rows - 1);
+    v.xe = (v.xe.saturating_sub(1)).min(vc.vc_cols - 1);
+    v.ye = (v.ye.saturating_sub(1)).min(vc.vc_rows - 1);
+    if mouse_reporting && v.sel_mode & TIOCL_SELMOUSEREPORT != 0 {
+        return 0; // mouse_report() delivery (mouse era)
+    }
+    let mut ps = v.ys as i32 * vc.vc_size_row as i32 + (v.xs << 1) as i32;
+    let mut pe = v.ye as i32 * vc.vc_size_row as i32 + (v.xe << 1) as i32;
+    if ps > pe {
+        core::mem::swap(&mut ps, &mut pe);
+    }
+    if sel.cons != Some(vc.vc_num) {
+        clear_selection(io, vc, sel);
+        sel.cons = Some(vc.vc_num);
+    }
+    vc_do_selection(io, vc, sel, v.sel_mode, ps, pe, unicode, dict)
+}
+
+/// `TIOCL_SELMOUSEREPORT` / `TIOCL_SELBUTTONMASK`
+/// (uapi/linux/tiocl.h).
+pub const TIOCL_SELMOUSEREPORT: u16 = 0x0020;
+pub const TIOCL_SELBUTTONMASK: u16 = 0x0030;
+
+/// `paste_selection()` (selection.c:388-458) reduced to
+/// its buffer-assembly core: the bracketed-paste
+/// wrappers around `vc_sel.buffer`, written into `out`
+/// (the tty_ldisc_receive_buf delivery + wait/throttle
+/// loop is the tty era; the caller pushes the returned
+/// bytes into the input queue). Returns the byte count.
+pub fn paste_selection(sel: &VcSelection, bracketed: bool, out: &mut [u8]) -> usize {
+    let mut n = 0usize;
+    if bracketed {
+        let start = b"\x1b[200~";
+        let take = start.len().min(out.len() - n);
+        out[n..n + take].copy_from_slice(&start[..take]);
+        n += take;
+    }
+    let take = sel.buf_len.min(out.len() - n);
+    out[n..n + take].copy_from_slice(&sel.buffer[..take]);
+    n += take;
+    if bracketed && n < out.len() {
+        let end = b"\x1b[201~";
+        let take = end.len().min(out.len() - n);
+        out[n..n + take].copy_from_slice(&end[..take]);
+        n += take;
+    }
+    n
+}
+
 /// `vc_do_selection()` (selection.c:251-336). `unicode`
 /// models `vt_do_kdgkbmode(fg_console) == K_UNICODE`.
 #[allow(clippy::too_many_arguments)] // the pinned vc_do_selection context

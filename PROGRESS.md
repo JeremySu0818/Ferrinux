@@ -471,6 +471,12 @@ print at its upstream position).
   `drivers/tty/selection.rs` (screen_glyph,
   invert_screen, complement_pos, vc_do_selection).
   Host cells 6/6.
+- VC_SELECTION ENTRY + PASTE LANDED (matrix
+  selection-entry **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/selection-entry/`; image `cce737f0…`):
+  `vc_selection` dispatch + `paste_selection`
+  assembly in `drivers/tty/selection.rs`. Host
+  cells 7/7.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
