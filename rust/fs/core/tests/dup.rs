@@ -51,3 +51,16 @@ fn dup2_corner() {
     assert_eq!(fds.get(1).unwrap().file, 7);
     assert!(!fds.get(1).unwrap().cloexec);
 }
+
+#[test]
+fn reserved_slot_is_neither_source_nor_replaceable() {
+    let (mut fds, old) = setup();
+    let reserved = fds.alloc_fd(0).unwrap();
+    let before = fds.fds;
+    assert_eq!(ksys_dup3(&mut fds, reserved, old, 0), Err(-fs_core::EBADF));
+    assert_eq!(dup2(&mut fds, old, reserved), Err(-fs_core::EBUSY));
+    assert_eq!(fds.fds, before);
+    fds.install(reserved, 8, true).unwrap();
+    assert_eq!(dup2(&mut fds, old, reserved), Ok(reserved));
+    assert_eq!(fds.get(reserved), fds.get(old));
+}

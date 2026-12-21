@@ -121,11 +121,11 @@
       "evidence": []
     },
     "fs": {
-      "status": "not_started",
+      "status": "in_progress",
       "baseline_files": 2354,
       "baseline_lines": 1676574,
-      "impl_paths": [],
-      "evidence": []
+      "impl_paths": ["rust/fs/core/"],
+      "evidence": ["docs/evidence/vfs-range/"]
     },
     "net": {
       "status": "not_started",

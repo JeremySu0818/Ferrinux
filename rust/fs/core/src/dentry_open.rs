@@ -88,7 +88,7 @@ pub fn do_dentry_open(
         return -ENOENT;
     };
     let inode_mode = inode.i_mode;
-    let inode = *inode;
+    let regular_or_dir = inode.is_reg() || inode.is_dir();
     let Some(f) = files.get_mut(file) else {
         return -ENOENT;
     };
@@ -96,7 +96,7 @@ pub fn do_dentry_open(
     let mut took_write = false;
     if f.f_flags & O_PATH != 0 {
         // O_PATH: path-only file, empty fops.
-        f.f_mode = FMODE_PATH | FMODE_OPENED;
+        f.f_mode = FMODE_PATH | FMODE_OPENED | super::FMODE_NONOTIFY;
         f.f_op = 0;
         return 0;
     }
@@ -112,7 +112,7 @@ pub fn do_dentry_open(
         took_write = true;
         files.get_mut(file).unwrap().f_mode |= FMODE_WRITER;
     }
-    if inode.is_reg() || inode.is_dir() {
+    if regular_or_dir {
         files.get_mut(file).unwrap().f_mode |= FMODE_ATOMIC_POS;
     }
     let Some(fops) = fops else {
@@ -126,10 +126,10 @@ pub fn do_dentry_open(
         .unwrap()
         .f_mode |= FMODE_LSEEK | FMODE_PREAD | FMODE_PWRITE;
     if let Some(open) = open {
-        let err = open(&inode, files.get_mut(file).unwrap());
+        let err = open(inodes.get(inode_handle).unwrap(), files.get_mut(file).unwrap());
         if err != 0 {
             cleanup_all(files, inodes, file, inode_handle, took_write);
-            return err;
+            return if err > 0 { -EINVAL } else { err };
         }
     }
     let Some(f) = files.get_mut(file) else {
@@ -152,7 +152,7 @@ pub fn do_dentry_open(
     let f_flags = f.f_flags;
     let f_mode = f.f_mode;
     if f_flags & O_DIRECT != 0 && f_mode & FMODE_CAN_ODIRECT == 0 {
-        cleanup_all(files, inodes, file, inode_handle, took_write);
+        // Already opened. The caller owns teardown via fput.
         return -EINVAL;
     }
     0
@@ -175,6 +175,8 @@ fn cleanup_all(
 ) {
     if took_write {
         put_write_access(inodes, inode_handle);
+    } else if files.get(file).unwrap().f_mode & (FMODE_READ | FMODE_WRITE) == FMODE_READ {
+        inodes.get_mut(inode_handle).unwrap().readcount -= 1;
     }
     cleanup_file(files, file);
 }

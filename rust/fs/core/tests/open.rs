@@ -33,6 +33,8 @@ fn alloc_file_modes() {
         files.get(rw).unwrap().f_mode,
         FMODE_READ | FMODE_WRITE
     );
+    let control = files.alloc_empty_file(O_ACCMODE | O_NONBLOCK).unwrap();
+    assert_eq!(files.get(control).unwrap().f_mode, 0);
     assert_eq!(fmode_from_acc_mode(0o2), FMODE_READ | FMODE_WRITE);
     assert!(files.fget(rw));
     assert_eq!(files.get(rw).unwrap().count, 2);

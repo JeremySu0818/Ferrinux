@@ -27,6 +27,9 @@ pub fn dup_fd(fds: &mut FdTable, oldfd: usize) -> Result<usize, i32> {
 /// `fd`, replacing any previous entry, with the
 /// close-on-exec flag from `flags`.
 pub fn do_dup2(fds: &mut FdTable, file: usize, fd: usize, flags: u32) -> Result<usize, i32> {
+    if fds.get(fd).is_some_and(|e| e.allocated && e.file == super::NIL) {
+        return Err(-super::EBUSY);
+    }
     fds.install_replace(fd, file, flags & O_CLOEXEC != 0)
 }
 
@@ -41,7 +44,7 @@ pub fn ksys_dup3(fds: &mut FdTable, oldfd: usize, newfd: usize, flags: u32) -> R
     if oldfd == newfd {
         return Err(-EINVAL);
     }
-    if newfd as u32 >= fds.nofile {
+    if newfd >= fds.nofile as usize || !fds.is_installed(oldfd) {
         return Err(-EBADF);
     }
     let Some(entry) = fds.get(oldfd) else {

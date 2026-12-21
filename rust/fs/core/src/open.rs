@@ -247,12 +247,7 @@ pub fn dentry_open(
 }
 
 /// `alloc_empty_file` mode derivation (fs/file_table.c):
-/// O_ACCMODE 0 → READ, 1 → WRITE, 2 → READ|WRITE.
+/// O_ACCMODE 0 → READ, 1 → WRITE, 2 → READ|WRITE, 3 → neither.
 pub fn fmode_from_acc_mode(acc: u32) -> u32 {
-    match acc & 0o3 {
-        0 => super::FMODE_READ,
-        1 => super::FMODE_WRITE,
-        _ => super::FMODE_READ | super::FMODE_WRITE,
-    }
+    acc.wrapping_add(1) & O_ACCMODE
 }
-

@@ -1,5 +1,5 @@
 //! `struct files_struct` fd table model
-//! (fs/file_table.c): fd entries point at
+//! (fs/file.c): fd entries point at
 //! `struct file` handles and carry the
 //! per-fd `FD_CLOEXEC` flag. `RLIMIT_NOFILE`
 //! is the table's `nofile` bound.
@@ -41,16 +41,21 @@ impl FdTable {
         self.fds.get_mut(fd).and_then(|s| s.as_mut())
     }
 
-    /// `alloc_fd()` (fs/file_table.c): the lowest
+    /// Borrow the installed handle under exclusive table ownership.
+    /// Ordinary fdget excludes path-only files. Raw lookup (dup) does not.
+    pub(crate) fn fdget(&self, files: &super::open::FileTable, fd: usize) -> Option<usize> {
+        let entry = self.get(fd)?;
+        let file = files.get(entry.file)?;
+        (entry.allocated && file.f_mode & super::FMODE_PATH == 0).then_some(entry.file)
+    }
+
+    /// `alloc_fd()` (fs/file.c): the lowest
     /// free fd at or above `from`, reserved
     /// immediately (a `file == NIL` placeholder, as
     /// upstream leaves `fd[fd] == NULL` until
     /// `fd_install`). `from >= nofile` is
-    /// `-EINVAL`, a full table is `-EMFILE`.
+    /// `-EMFILE`, a full table is `-EMFILE`.
     pub fn alloc_fd(&mut self, from: u32) -> Result<usize, i32> {
-        if from >= self.nofile {
-            return Err(-EINVAL);
-        }
         for i in from as usize..self.fds.len().min(self.nofile as usize) {
             if self.fds[i].is_none() {
                 self.fds[i] = Some(FdEntry {
@@ -105,12 +110,12 @@ impl FdTable {
         Ok(fd)
     }
 
-    /// `get_close_on_exec()` (fs/file_table.c).
+    /// `get_close_on_exec()` (fs/file.c).
     pub fn close_on_exec(&self, fd: usize) -> bool {
         self.get(fd).is_some_and(|e| e.cloexec)
     }
 
-    /// `set_close_on_exec()` (fs/file_table.c).
+    /// `set_close_on_exec()` (fs/file.c).
     pub fn set_close_on_exec(&mut self, fd: usize, cloexec: bool) -> bool {
         match self.get_mut(fd) {
             Some(e) => {

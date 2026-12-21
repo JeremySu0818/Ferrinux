@@ -1,0 +1,161 @@
+   Compiling fs-core v0.0.0 (/home/jeremy/ferrinux/rust/fs/core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s
+     Running tests/capacity.rs (/home/jeremy/ferrinux/rust/target/debug/deps/capacity-ab9f3bf35670929a)
+
+running 6 tests
+test file_table_exhaustion_is_enomem ... ok
+test fd_table_exhaustion_is_emfile ... FAILED
+test mount_table_exhaustion_is_enomem ... ok
+test superblock_table_exhaustion_is_enomem ... ok
+test dentry_table_exhaustion_is_enomem ... ok
+test inode_table_exhaustion_is_enomem ... ok
+
+failures:
+
+---- fd_table_exhaustion_is_emfile stdout ----
+
+thread 'fd_table_exhaustion_is_emfile' (78) panicked at fs/core/tests/capacity.rs:65:5:
+assertion `left == right` failed
+  left: Err(-22)
+ right: Err(-24)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    fd_table_exhaustion_is_emfile
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test capacity`
+     Running tests/dentry_open.rs (/home/jeremy/ferrinux/rust/target/debug/deps/dentry_open-55876d0cde035f8e)
+
+running 6 tests
+test special_file_detection ... ok
+test dentry_open_o_path_and_errors ... FAILED
+test dentry_open_read_regular ... ok
+test handle_truncate_root_retains_privs ... ok
+test dentry_open_write_takes_access_and_no_llseek ... ok
+test handle_truncate_zeroes_size_and_privs ... ok
+
+failures:
+
+---- dentry_open_o_path_and_errors stdout ----
+
+thread 'dentry_open_o_path_and_errors' (84) panicked at fs/core/tests/dentry_open.rs:111:5:
+assertion `left == right` failed
+  left: 540672
+ right: 34095104
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    dentry_open_o_path_and_errors
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test dentry_open`
+     Running tests/dup.rs (/home/jeremy/ferrinux/rust/target/debug/deps/dup-79a0e0359cfc5015)
+
+running 4 tests
+test dup2_corner ... ok
+test dup3_gates_and_replace ... ok
+test dup_lowest_free ... ok
+test reserved_slot_is_neither_source_nor_replaceable ... FAILED
+
+failures:
+
+---- reserved_slot_is_neither_source_nor_replaceable stdout ----
+
+thread 'reserved_slot_is_neither_source_nor_replaceable' (94) panicked at fs/core/tests/dup.rs:60:5:
+assertion `left == right` failed
+  left: Ok(0)
+ right: Err(-9)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    reserved_slot_is_neither_source_nor_replaceable
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test dup`
+     Running tests/fsync.rs (/home/jeremy/ferrinux/rust/target/debug/deps/fsync-97baa02c47b8daaf)
+
+running 3 tests
+test fsync_no_handler_and_bad_fd ... ok
+test fsync_range_datasync_and_lazytime ... ok
+test ksys_fsync_fd_lookup ... FAILED
+
+failures:
+
+---- ksys_fsync_fd_lookup stdout ----
+
+thread 'ksys_fsync_fd_lookup' (98) panicked at fs/core/tests/fsync.rs:66:5:
+assertion `left == right` failed
+  left: 0
+ right: -9
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ksys_fsync_fd_lookup
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test fsync`
+     Running tests/open.rs (/home/jeremy/ferrinux/rust/target/debug/deps/open-4ba5d26d9c917737)
+
+running 4 tests
+test alloc_file_modes ... FAILED
+test directory_guard_check ... ok
+test do_open_happy_and_truncate ... ok
+test vfs_open_and_dentry_open ... ok
+
+failures:
+
+---- alloc_file_modes stdout ----
+
+thread 'alloc_file_modes' (100) panicked at fs/core/tests/open.rs:37:5:
+assertion `left == right` failed
+  left: 3
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    alloc_file_modes
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test open`
+     Running tests/sync_range.rs (/home/jeremy/ferrinux/rust/target/debug/deps/sync_range-8c35518e3377963e)
+
+running 3 tests
+test ksys_sync_file_range_fd_lookup ... FAILED
+test sync_range_sequencing ... ok
+test sync_range_validation ... ok
+
+failures:
+
+---- ksys_sync_file_range_fd_lookup stdout ----
+
+thread 'ksys_sync_file_range_fd_lookup' (105) panicked at fs/core/tests/sync_range.rs:130:5:
+assertion `left == right` failed
+  left: -22
+ right: -9
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ksys_sync_file_range_fd_lookup
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test sync_range`
+error: 6 targets failed:
+    `--test capacity`
+    `--test dentry_open`
+    `--test dup`
+    `--test fsync`
+    `--test open`
+    `--test sync_range`

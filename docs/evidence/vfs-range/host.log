@@ -1,0 +1,511 @@
+   Compiling fs-core v0.0.0 (/home/jeremy/ferrinux/rust/fs/core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.56s
+     Running tests/access.rs (target/debug/deps/access-79744282497c8b74)
+
+running 2 tests
+test faccessat_eaccess_uses_real_creds ... ok
+test faccessat_permission_and_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/attr_privs.rs (target/debug/deps/attr_privs-36cd5319b59a90c3)
+
+running 3 tests
+test drop_suidgid_regular_and_cap ... ok
+test needs_remove_privs_cases ... ok
+test drop_sgid_rules ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/capacity.rs (target/debug/deps/capacity-ab9f3bf35670929a)
+
+running 6 tests
+test inode_table_exhaustion_is_enomem ... ok
+test superblock_table_exhaustion_is_enomem ... ok
+test fd_table_exhaustion_is_emfile ... ok
+test file_table_exhaustion_is_enomem ... ok
+test mount_table_exhaustion_is_enomem ... ok
+test dentry_table_exhaustion_is_enomem ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/chdir.rs (target/debug/deps/chdir-56c9864bc85032d9)
+
+running 3 tests
+test fchdir_requires_directory ... ok
+test chdir_sets_pwd ... ok
+test getcwd_builds_absolute_path ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/chmod.rs (target/debug/deps/chmod-60d7e8b1f587c31f)
+
+running 4 tests
+test chmod_common_owner_and_type_bits ... ok
+test setattr_prepare_setgid_and_chown ... ok
+test may_setattr_touch_rule ... ok
+test vfs_fchmod_through_file ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/chown.rs (target/debug/deps/chown-d579143277f47b04)
+
+running 3 tests
+test fchownat_flags_and_lookup ... ok
+test chown_common_owner_and_cap ... ok
+test chown_sgid_kept_for_group_member ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/close.rs (target/debug/deps/close-77164827a883ff74)
+
+running 2 tests
+test close_clears_and_flushes ... ok
+test close_flush_error_mapping ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/close_range.rs (target/debug/deps/close_range-804713d3bf30d057)
+
+running 3 tests
+test close_range_cloexec ... ok
+test close_range_closes ... ok
+test close_range_gates ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/copy_file_range.rs (target/debug/deps/copy_file_range-060b0c6a9ac498ce)
+
+running 2 tests
+test copy_gates_and_eof_shortening ... ok
+test copy_mode_and_overlap_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/dentry_open.rs (target/debug/deps/dentry_open-55876d0cde035f8e)
+
+running 6 tests
+test special_file_detection ... ok
+test dentry_open_o_path_and_errors ... ok
+test handle_truncate_zeroes_size_and_privs ... ok
+test dentry_open_write_takes_access_and_no_llseek ... ok
+test dentry_open_read_regular ... ok
+test handle_truncate_root_retains_privs ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/dup.rs (target/debug/deps/dup-79a0e0359cfc5015)
+
+running 4 tests
+test dup2_corner ... ok
+test dup3_gates_and_replace ... ok
+test reserved_slot_is_neither_source_nor_replaceable ... ok
+test dup_lowest_free ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/epoll.rs (target/debug/deps/epoll-59864a14f3bb0b9b)
+
+running 2 tests
+test epoll_create_flags ... ok
+test epoll_create_legacy_size ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/epoll_ctl.rs (target/debug/deps/epoll_ctl-a792ac7d94a37a24)
+
+running 2 tests
+test epoll_ctl_add_mod_del ... ok
+test epoll_ctl_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/eventfd.rs (target/debug/deps/eventfd-f504cdab4b43e34a)
+
+running 2 tests
+test eventfd_flag_gate ... ok
+test eventfd_creation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fadvise.rs (target/debug/deps/fadvise-aff5389ed7b6777a)
+
+running 2 tests
+test fadvise_fifo_and_no_cache ... ok
+test fadvise_flag_and_ra_effects ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fallocate.rs (target/debug/deps/fallocate-b0b9bfb617ddf446)
+
+running 2 tests
+test fallocate_gates ... ok
+test fallocate_type_and_state_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fchmodat.rs (target/debug/deps/fchmodat-3c133d1f8cf62f4d)
+
+running 2 tests
+test fchmodat_lookup_flags_and_bad_flag ... ok
+test fchmod_syscall_leg ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fcntl.rs (target/debug/deps/fcntl-73ad623b12544815)
+
+running 3 tests
+test dupfd_and_close_on_exec ... ok
+test getfl_setfl_mask_and_gates ... ok
+test helper_seam_and_created_query ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/filename_create.rs (target/debug/deps/filename_create-21fdd72c3134efab)
+
+running 4 tests
+test filename_create_allocates_dentry ... ok
+test filename_create_suppressed_and_errors ... ok
+test may_o_create_permission ... ok
+test start_creating_path_splits_name ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fsync.rs (target/debug/deps/fsync-97baa02c47b8daaf)
+
+running 3 tests
+test fsync_no_handler_and_bad_fd ... ok
+test fsync_range_datasync_and_lazytime ... ok
+test ksys_fsync_fd_lookup ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/getdents.rs (target/debug/deps/getdents-4a0d2d990f1fe794)
+
+running 3 tests
+test filldir64_encoding ... ok
+test getdents64_gates ... ok
+test getdents64_walk_and_resume ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/inotify.rs (target/debug/deps/inotify-26f66e56d9b98ab8)
+
+running 3 tests
+test inotify_watch_update_rules ... ok
+test inotify_gates ... ok
+test inotify_init_and_watch_create ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ioctl.rs (target/debug/deps/ioctl-46110d3b2344d5b5)
+
+running 3 tests
+test helper_seams_and_fallback ... ok
+test anon_file_gates ... ok
+test inline_value_cases ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ksys.rs (target/debug/deps/ksys-16969fd16baae8c2)
+
+running 2 tests
+test ksys_pread_pwrite_gates ... ok
+test ksys_read_write_f_pos_writeback ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ksys_lseek.rs (target/debug/deps/ksys_lseek-5d40e4d8416c8d37)
+
+running 2 tests
+test ksys_lseek_gates ... ok
+test llseek_offset_assembly ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/link.rs (target/debug/deps/link-65a7d23c23ec6794)
+
+running 3 tests
+test filename_linkat_flow ... ok
+test may_linkat_rules ... ok
+test vfs_link_creates_hardlink ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/llseek.rs (target/debug/deps/llseek-1002af71d7234f26)
+
+running 4 tests
+test default_seek_positions ... ok
+test generic_seek_positions ... ok
+test must_set_pos_rules ... ok
+test vfs_llseek_gate_and_hook ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/may_create.rs (target/debug/deps/may_create-9d033ae89cd3c2c3)
+
+running 2 tests
+test sticky_create_rules ... ok
+test may_create_dentry_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/memfd.rs (target/debug/deps/memfd-4d59c1385cd9fd36)
+
+running 2 tests
+test sanitize_flags_cases ... ok
+test memfd_creation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mknod.rs (target/debug/deps/mknod-adf6ece70184eb02)
+
+running 3 tests
+test may_mknod_and_dev_codec ... ok
+test mkdirat_creates_directory ... ok
+test mknodat_creates_each_type ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/notify.rs (target/debug/deps/notify-20a2f9536b544764)
+
+running 3 tests
+test notify_change_kill_bits ... ok
+test simple_setattr_uid_gate ... ok
+test notify_change_mode_and_times ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/open.rs (target/debug/deps/open-4ba5d26d9c917737)
+
+running 4 tests
+test alloc_file_modes ... ok
+test directory_guard_check ... ok
+test do_open_happy_and_truncate ... ok
+test vfs_open_and_dentry_open ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/path_openat.rs (target/debug/deps/path_openat-98741306fe155b46)
+
+running 5 tests
+test do_file_open_retry_ladder ... ok
+test do_o_path_and_do_tmpfile ... ok
+test path_openat_happy ... ok
+test path_openat_walk_error_and_stale_remap ... ok
+test path_openat_special_dispatch ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/permission.rs (target/debug/deps/permission-feaccb4551240451)
+
+running 6 tests
+test acl_owner_group_other ... ok
+test generic_dac_overrides ... ok
+test inode_permission_gates ... ok
+test may_open_type_gates ... ok
+test may_open_drives_do_open ... ok
+test may_open_append_and_noatime ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/permission_oracle.rs (target/debug/deps/permission_oracle-5619205666348548)
+
+running 1 test
+test generic_permission_matches_oracle ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/pipe.rs (target/debug/deps/pipe-5a9918df215bda3b)
+
+running 2 tests
+test pipe_flag_gate ... ok
+test pipe_flags_and_ends ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/poll.rs (target/debug/deps/poll-0d6b13e933353262)
+
+running 3 tests
+test do_pollfd_filtering ... ok
+test mangle_demangle_identity ... ok
+test vfs_poll_default_and_handler ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/read_write.rs (target/debug/deps/read_write-1dec20b74b5e4ec9)
+
+running 4 tests
+test rw_verify_area_rules ... ok
+test vfs_read_gates_and_dispatch ... ok
+test vfs_write_gates_and_dispatch ... ok
+test pinned_lp64_range_arithmetic ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/readlink.rs (target/debug/deps/readlink-a68b70eef94cbe5d)
+
+running 3 tests
+test readlink_copy_truncation ... ok
+test do_readlinkat_gates ... ok
+test vfs_readlink_symlink_and_non_symlink ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/readv.rs (target/debug/deps/readv-33e3bb910cfbd9cf)
+
+running 4 tests
+test loop_error_semantics ... ok
+test loop_flag_gate_and_mode_gates ... ok
+test loop_reads_all_segments ... ok
+test loop_short_transfer_stops ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rename.rs (target/debug/deps/rename-57a9d35576ac2970)
+
+running 3 tests
+test check_sticky_rules ... ok
+test may_delete_dentry_gates ... ok
+test vfs_rename_decision_legs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rename_at2.rs (target/debug/deps/rename_at2-3532f4f6fcab7a2a)
+
+running 5 tests
+test exchange_negative_target_falls_through ... ok
+test mount_and_last_type_gates ... ok
+test flag_validation ... ok
+test trailing_slash_and_lookup_errors ... ok
+test rename_error_propagates ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sendfile.rs (target/debug/deps/sendfile-41f9aa62a3632756)
+
+running 2 tests
+test sendfile_gates_and_positions ... ok
+test sendfile_max_cap ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/signalfd.rs (target/debug/deps/signalfd-46fb49d930968685)
+
+running 2 tests
+test signalfd_create_and_mask_sanitize ... ok
+test signalfd_update_and_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/splice.rs (target/debug/deps/splice-f25eae6e69fa4634)
+
+running 3 tests
+test pipe_to_pipe_moves_and_splits ... ok
+test splice_file_to_pipe_full_and_empty ... ok
+test do_splice_dispatch_gates ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/stat.rs (target/debug/deps/stat-535f17618500bb58)
+
+running 3 tests
+test generic_fillattr_maps_inode ... ok
+test vfs_fstat_through_file ... ok
+test vfs_getattr_masks_and_hook ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/statfs.rs (target/debug/deps/statfs-fdabbc1bbb3f4dd4)
+
+running 3 tests
+test statfs_by_dentry_frsize_default_and_enosys ... ok
+test user_and_fd_statfs ... ok
+test vfs_statfs_flag_stamping ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/statx.rs (target/debug/deps/statx-5aaf56635c284005)
+
+running 3 tests
+test statx_flags_and_lookup ... ok
+test statx_path_mnt_id_and_mount_root ... ok
+test statx_fd_legs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/symlink.rs (target/debug/deps/symlink-3fe8f7ceb4bab2a2)
+
+running 3 tests
+test rmdir_removes_empty_dir ... ok
+test symlinkat_creates_link ... ok
+test unlinkat_removes_file ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sync_range.rs (target/debug/deps/sync_range-8c35518e3377963e)
+
+running 3 tests
+test ksys_sync_file_range_fd_lookup ... ok
+test sync_range_sequencing ... ok
+test sync_range_validation ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/timerfd.rs (target/debug/deps/timerfd-dda1d714f736c230)
+
+running 2 tests
+test timerfd_creation_and_clock_gates ... ok
+test timerfd_flag_gate ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/truncate.rs (target/debug/deps/truncate-604d944a54644439)
+
+running 4 tests
+test do_ftruncate_gates ... ok
+test ksys_ftruncate_fd_gates ... ok
+test ksys_truncate_lookup_and_estale_retry ... ok
+test vfs_truncate_gates_and_setsize ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/utimes.rs (target/debug/deps/utimes-a6bf964778ff7fb9)
+
+running 4 tests
+test do_futimens_sets_times ... ok
+test do_utimes_path_flags ... ok
+test utimes_explicit_and_omit ... ok
+test utimes_touch_and_permission ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vfs_core.rs (target/debug/deps/vfs_core-2976e2be97a58e77)
+
+running 9 tests
+test dentry_lifecycle ... ok
+test inode_alloc_iget_iput ... ok
+test mount_nodev_and_bind ... ok
+test dentry_name_max_255 ... ok
+test sget_reuses_superblock ... ok
+test register_unregister_filesystem ... ok
+test mkdir_mknod_unlink_rmdir ... ok
+test lookup_and_walk ... ok
+test rmdir_nonempty_is_enotempty ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/xattr.rs (target/debug/deps/xattr-fc70464f7302570d)
+
+running 2 tests
+test set_get_list_remove ... ok
+test xattr_namespace_and_type_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests fs_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

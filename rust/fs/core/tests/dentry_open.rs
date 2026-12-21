@@ -108,7 +108,7 @@ fn dentry_open_o_path_and_errors() {
         0
     );
     let f = files.get(h).unwrap();
-    assert_eq!(f.f_mode, FMODE_PATH | FMODE_OPENED);
+    assert_eq!(f.f_mode, FMODE_PATH | FMODE_OPENED | FMODE_NONOTIFY);
     assert_eq!(f.f_op, 0);
     // No fop: -ENODEV and path cleared.
     let mut files = FileTable::default();
@@ -140,6 +140,7 @@ fn dentry_open_o_path_and_errors() {
         ),
         -5
     );
+    assert_eq!(inodes.get(dentries.get(d).unwrap().d_inode).unwrap().readcount, 0);
     // O_DIRECT without direct_io: -EINVAL.
     let mut files = FileTable::default();
     let h = files.alloc_empty_file(O_RDONLY | O_DIRECT).unwrap();
@@ -159,6 +160,10 @@ fn dentry_open_o_path_and_errors() {
         ),
         -22
     );
+    let opened = files.get(h).unwrap();
+    assert_ne!(opened.f_mode & FMODE_OPENED, 0);
+    assert_eq!(opened.f_path.dentry, d);
+    assert_eq!(inodes.get(opened.f_inode).unwrap().readcount, 1);
 }
 
 #[test]

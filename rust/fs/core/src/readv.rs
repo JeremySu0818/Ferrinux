@@ -31,7 +31,7 @@ pub fn do_loop_readv_writev(
     is_read: bool,
     flags: u32,
     access_ok: bool,
-    no_llseek: bool,
+    fop_unsigned_offset: bool,
     mut hook: Option<IoHook<'_>>,
 ) -> i64 {
     if flags & !RWF_HIPRI != 0 {
@@ -41,13 +41,13 @@ pub fn do_loop_readv_writev(
     for &(_, len) in segments {
         let nr = if is_read {
             match &mut hook {
-                Some(h) => vfs_read(files, file, len, pos, access_ok, no_llseek, Some(&mut **h), None),
-                None => vfs_read(files, file, len, pos, access_ok, no_llseek, None, None),
+                Some(h) => vfs_read(files, file, len, pos, access_ok, fop_unsigned_offset, Some(&mut **h), None),
+                None => vfs_read(files, file, len, pos, access_ok, fop_unsigned_offset, None, None),
             }
         } else {
             match &mut hook {
-                Some(h) => vfs_write(files, file, len, pos, access_ok, no_llseek, Some(&mut **h), None),
-                None => vfs_write(files, file, len, pos, access_ok, no_llseek, None, None),
+                Some(h) => vfs_write(files, file, len, pos, access_ok, fop_unsigned_offset, Some(&mut **h), None),
+                None => vfs_write(files, file, len, pos, access_ok, fop_unsigned_offset, None, None),
             }
         };
         if nr < 0 {

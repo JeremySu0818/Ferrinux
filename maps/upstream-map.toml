@@ -888,3 +888,13 @@ symbols = ["kernel-tail crate: check_stack_usage_line + alsa_device_list_lines +
 rust = ["rust/kernel/tail/src/lib.rs + tests/tail_init.rs (golden renderers pinned)", "rust/arch/x86/kernel/kernel-x86-64/src/main.rs (F.26b era after f26a_tail_initcalls)"]
 status = "PARTIAL (recurrence audit 2026-12-21): all four golden lines byte-identical in order; the firmware-load and stack-usage renderers are PARTIAL (real rendering, payload-supplied values), but the ALSA device list and the cfg80211 regulatory.db failure print are ANNOUNCEMENT-ONLY (no soundcard registry scan or firmware search exists); the kworker stack value is a pinned runtime measurement class; the workqueue runtime behind it, the ALSA soundcard machinery and the firmware-load machinery are the recorded honest absences"
 evidence = ["docs/evidence/f26b-tail/ (design docs/design/f26b-tail-remainder.md; six spot logs zero-sentinel with the four lines in order; f26b-cmp-4096/2048 compare_boot DIFF-PASS; 8 window-checker reports rc=0 (no harness change); f26b-reg256/512 identity.diff vs matrix-f26a baselines = permitted classes only; clippy exactly the 8 baseline sites + clean kernel-tail; workspace tests; build record dist/f26b image f8dce2d9…; matrix f26b pass=20 fail=0 (of 20))"]
+
+[[unit]]
+id = "vfs-range"
+upstream = ["fs/file.c", "fs/file_table.c", "fs/open.c", "fs/internal.h", "fs/sync.c", "fs/read_write.c", "include/linux/fs.h"]
+symbols = ["OPEN_FMODE", "do_dentry_open", "put_file_access", "alloc_fd", "f_dupfd", "do_dup2", "ksys_dup3", "fdget", "do_fsync", "ksys_sync_file_range", "unsigned_offsets", "rw_verify_area"]
+rust = ["rust/fs/core/src/open.rs", "rust/fs/core/src/dentry_open.rs", "rust/fs/core/src/fdtable.rs", "rust/fs/core/src/fcntl.rs", "rust/fs/core/src/dup.rs", "rust/fs/core/src/fsync.rs", "rust/fs/core/src/sync_range.rs", "rust/fs/core/src/read_write.rs", "rust/fs/core/src/llseek.rs", "rust/fs/core/src/ksys.rs", "rust/fs/core/src/readv.rs"]
+kconfig = ["CONFIG_64BIT", "CONFIG_FILE_LOCKING", "CONFIG_IMA"]
+status = "partial-model"
+deviations = ["Fixed tables, caller-supplied flags, missing locking, lifetime and security paths"]
+evidence = ["docs/evidence/vfs-range/", "tools/oracle/vfs-range/generate.py", "rust/fs/core/tests/"]

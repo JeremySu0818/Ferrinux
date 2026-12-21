@@ -22,14 +22,14 @@ pub fn ksys_read(
     count: i64,
     seekable: bool,
     access_ok: bool,
-    no_llseek: bool,
+    fop_unsigned_offset: bool,
     hook: Option<IoHook<'_>>,
 ) -> i64 {
     if files.get(file).is_none() {
         return -EBADF as i64;
     }
     let mut pos = files.get(file).map(|f| f.f_pos).unwrap_or(0);
-    let ret = vfs_read(files, file, count, &mut pos, access_ok, no_llseek, hook, None);
+    let ret = vfs_read(files, file, count, &mut pos, access_ok, fop_unsigned_offset, hook, None);
     if ret >= 0 && seekable {
         if let Some(f) = files.get_mut(file) {
             f.f_pos = pos;
@@ -47,14 +47,14 @@ pub fn ksys_write(
     count: i64,
     seekable: bool,
     access_ok: bool,
-    no_llseek: bool,
+    fop_unsigned_offset: bool,
     hook: Option<IoHook<'_>>,
 ) -> i64 {
     if files.get(file).is_none() {
         return -EBADF as i64;
     }
     let mut pos = files.get(file).map(|f| f.f_pos).unwrap_or(0);
-    let ret = vfs_write(files, file, count, &mut pos, access_ok, no_llseek, hook, None);
+    let ret = vfs_write(files, file, count, &mut pos, access_ok, fop_unsigned_offset, hook, None);
     if ret >= 0 && seekable {
         if let Some(f) = files.get_mut(file) {
             f.f_pos = pos;
@@ -73,7 +73,7 @@ pub fn ksys_pread64(
     count: i64,
     pos: i64,
     access_ok: bool,
-    no_llseek: bool,
+    fop_unsigned_offset: bool,
     hook: Option<IoHook<'_>>,
 ) -> i64 {
     if pos < 0 {
@@ -86,7 +86,7 @@ pub fn ksys_pread64(
         return -ESPIPE as i64;
     }
     let mut pos = pos;
-    vfs_read(files, file, count, &mut pos, access_ok, no_llseek, hook, None)
+    vfs_read(files, file, count, &mut pos, access_ok, fop_unsigned_offset, hook, None)
 }
 
 /// `ksys_pwrite64()` (fs/read_write.c:776): the
@@ -98,7 +98,7 @@ pub fn ksys_pwrite64(
     count: i64,
     pos: i64,
     access_ok: bool,
-    no_llseek: bool,
+    fop_unsigned_offset: bool,
     hook: Option<IoHook<'_>>,
 ) -> i64 {
     if pos < 0 {
@@ -111,5 +111,5 @@ pub fn ksys_pwrite64(
         return -ESPIPE as i64;
     }
     let mut pos = pos;
-    vfs_write(files, file, count, &mut pos, access_ok, no_llseek, hook, None)
+    vfs_write(files, file, count, &mut pos, access_ok, fop_unsigned_offset, hook, None)
 }

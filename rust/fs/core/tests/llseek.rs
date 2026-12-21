@@ -45,7 +45,7 @@ fn generic_seek_positions() {
     assert_eq!(generic_file_llseek_size(&mut files, h, -200, SEEK_CUR, 0x7fff_ffff, 500, false), 300);
     // SEEK_SET past maxsize: -EINVAL.
     assert_eq!(generic_file_llseek_size(&mut files, h, 0x8000_0000, SEEK_SET, 0x7fff_ffff, 500, false), -22);
-    // Negative SEEK_SET: -EINVAL (no_llseek false).
+    // Negative SEEK_SET: -EINVAL (FOP_UNSIGNED_OFFSET clear).
     assert_eq!(generic_file_llseek_size(&mut files, h, -1, SEEK_SET, 0x7fff_ffff, 500, false), -22);
     // SEEK_DATA at eof: -ENXIO.
     assert_eq!(generic_file_llseek_size(&mut files, h, 500, SEEK_DATA, 0x7fff_ffff, 500, false), -6);

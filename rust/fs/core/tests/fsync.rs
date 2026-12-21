@@ -62,6 +62,9 @@ fn ksys_fsync_fd_lookup() {
     };
     assert_eq!(ksys_fdatasync(&fds, &files, fd, Some(&mut hook), &mut || lazy += 1), 0);
     assert_eq!(lazy, 0);
+    files.get_mut(f).unwrap().f_mode = fs_core::FMODE_PATH | fs_core::FMODE_OPENED;
+    assert_eq!(ksys_fdatasync(&fds, &files, fd, Some(&mut hook), &mut || panic!()), -9);
+    assert_eq!(ksys_fsync(&fds, &files, fd, false, None, &mut || panic!()), -9);
     // Unknown fd: -EBADF.
     assert_eq!(ksys_fsync(&fds, &files, 42, false, Some(&mut hook), &mut || {}), -9);
 }

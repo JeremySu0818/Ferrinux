@@ -21,10 +21,11 @@ fn rw_verify_area_rules() {
     assert_eq!(rw_verify_area(READ, Some(-10), 10, true), -75);
     assert_eq!(rw_verify_area(READ, Some(i64::MAX - 5), 10, false), -22);
     assert_eq!(rw_verify_area(READ, Some(i64::MAX - 5), 10, true), 0);
-    // Boundary: pos == i64::MIN wraps on negation;
-    // every count overflows (no debug panic).
-    assert_eq!(rw_verify_area(READ, Some(i64::MIN), 0, true), -75);
-    assert_eq!(rw_verify_area(READ, Some(i64::MIN), 10, true), -75);
+    // Unsigned magnitude 2^63 exceeds every valid ssize_t count.
+    assert_eq!(rw_verify_area(READ, Some(i64::MIN), 0, true), 0);
+    assert_eq!(rw_verify_area(READ, Some(i64::MIN), 10, true), 0);
+    assert_eq!(rw_verify_area(READ, Some(i64::MIN), i64::MAX, true), 0);
+    assert_eq!(rw_verify_area(READ, Some(i64::MIN + 1), i64::MAX, true), -75);
     assert_eq!(rw_verify_area(READ, Some(i64::MIN), 0, false), -22);
     assert_eq!(rw_verify_area(READ, None, 10, false), 0);
     assert_eq!(rw_verify_area(WRITE, Some(100), 1000, false), 0);
@@ -124,4 +125,18 @@ fn vfs_write_gates_and_dispatch() {
         vfs_write(&mut files, h, 8, &mut pos, true, false, None, None),
         -22
     );
+}
+
+#[test]
+fn pinned_lp64_range_arithmetic() {
+    let cases = include_str!("../../../../docs/evidence/vfs-range/reference.txt");
+    assert_eq!(cases.lines().count(), 144);
+    for line in cases.lines() {
+        let mut fields = line.split_whitespace();
+        let flag = fields.next().unwrap() == "1";
+        let pos = fields.next().unwrap().parse().unwrap();
+        let count = fields.next().unwrap().parse::<u64>().unwrap() as i64;
+        let expected: i32 = fields.next().unwrap().parse().unwrap();
+        assert_eq!(rw_verify_area(READ, Some(pos), count, flag), expected, "{line}");
+    }
 }

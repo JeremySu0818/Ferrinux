@@ -186,6 +186,9 @@ pub fn setfl(
 /// lowest free fd at or above `from` and install
 /// the same file handle there.
 pub fn f_dupfd(fds: &mut FdTable, file: usize, from: u32, cloexec: bool) -> Result<usize, i32> {
+    if from >= fds.nofile {
+        return Err(-EINVAL);
+    }
     let fd = fds.alloc_fd(from)?;
     fds.install(fd, file, cloexec)
 }

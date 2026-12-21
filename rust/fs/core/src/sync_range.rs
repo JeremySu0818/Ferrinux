@@ -8,7 +8,7 @@
 use super::dentry::DentryTable;
 use super::inode::InodeTable;
 use super::open::FileTable;
-use super::{EBADF, EINVAL, ESPIPE, NIL, S_IFBLK, S_IFDIR, S_IFMT, S_IFREG};
+use super::{EBADF, EINVAL, ESPIPE, S_IFBLK, S_IFDIR, S_IFMT, S_IFREG};
 
 /// `SYNC_FILE_RANGE_*` (uapi/linux/fs.h).
 pub const SYNC_FILE_RANGE_WAIT_BEFORE: u32 = 1;
@@ -43,13 +43,10 @@ pub fn ksys_sync_file_range(
     flags: u32,
     ops: &mut SyncRangeOps<'_>,
 ) -> i32 {
-    let Some(entry) = fds.get(fd) else {
+    let Some(file) = fds.fdget(files, fd) else {
         return -EBADF;
     };
-    if entry.file == NIL || !entry.allocated {
-        return -EBADF;
-    }
-    sync_file_range(files, dentries, inodes, entry.file, offset, nbytes, flags, ops)
+    sync_file_range(files, dentries, inodes, file, offset, nbytes, flags, ops)
 }
 
 /// `sync_file_range()` (fs/sync.c:222).

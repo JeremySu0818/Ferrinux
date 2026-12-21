@@ -24,33 +24,25 @@ pub const WRITE: i32 = 1;
 /// The `->read` / `->write` / `->*_iter` hook signature.
 pub type IoHook<'a> = &'a mut dyn FnMut(i64, &mut i64) -> i64;
 
-/// `unsigned_offsets()` (fs/read_write.c): the file's
-/// `llseek` is the `no_llseek` stub.
-pub fn unsigned_offsets(no_llseek: bool) -> bool {
-    no_llseek
-}
-
+/// The caller supplies FOP_UNSIGNED_OFFSET independently of llseek.
 /// `rw_verify_area()` (fs/read_write.c:455): count and
 /// position sanity. `pos` is `None` for a stream
 /// file (`file_ppos` returns NULL).
-pub fn rw_verify_area(_read_write: i32, pos: Option<i64>, count: i64, no_llseek: bool) -> i32 {
+pub fn rw_verify_area(_read_write: i32, pos: Option<i64>, count: i64, fop_unsigned_offset: bool) -> i32 {
     if count < 0 {
         return -EINVAL;
     }
     if let Some(pos) = pos {
         if pos < 0 {
-            if !unsigned_offsets(no_llseek) {
+            if !fop_unsigned_offset {
                 return -EINVAL;
             }
-            // Upstream's `count >= -pos` (fs/read_write.c:
-            // "both values are in 0..LLONG_MAX"); use the
-            // wrapping negation so `pos == i64::MIN` does
-            // not panic in debug builds — it wraps to
-            // `i64::MIN` and every `count >= 0` overflows.
-            if count >= pos.wrapping_neg() {
+            // size_t forces an unsigned comparison on x86-64.
+            // Even the largest valid count is below abs(LLONG_MIN).
+            if count as u64 >= pos.unsigned_abs() {
                 return -EOVERFLOW;
             }
-        } else if pos.wrapping_add(count) < 0 && !unsigned_offsets(no_llseek) {
+        } else if pos.wrapping_add(count) < 0 && !fop_unsigned_offset {
             return -EINVAL;
         }
     }
@@ -69,7 +61,7 @@ pub fn vfs_read(
     count: i64,
     pos: &mut i64,
     access_ok: bool,
-    no_llseek: bool,
+    fop_unsigned_offset: bool,
     read: Option<IoHook<'_>>,
     read_iter: Option<IoHook<'_>>,
 ) -> i64 {
@@ -85,7 +77,7 @@ pub fn vfs_read(
     if !access_ok {
         return -EFAULT as i64;
     }
-    let ret = rw_verify_area(READ, Some(*pos), count, no_llseek);
+    let ret = rw_verify_area(READ, Some(*pos), count, fop_unsigned_offset);
     if ret != 0 {
         return ret as i64;
     }
@@ -108,7 +100,7 @@ pub fn vfs_write(
     count: i64,
     pos: &mut i64,
     access_ok: bool,
-    no_llseek: bool,
+    fop_unsigned_offset: bool,
     write: Option<IoHook<'_>>,
     write_iter: Option<IoHook<'_>>,
 ) -> i64 {
@@ -124,7 +116,7 @@ pub fn vfs_write(
     if !access_ok {
         return -EFAULT as i64;
     }
-    let ret = rw_verify_area(WRITE, Some(*pos), count, no_llseek);
+    let ret = rw_verify_area(WRITE, Some(*pos), count, fop_unsigned_offset);
     if ret != 0 {
         return ret as i64;
     }

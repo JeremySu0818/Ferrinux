@@ -14,12 +14,6 @@ pub const SEEK_END: i32 = 2;
 pub const SEEK_DATA: i32 = 3;
 pub const SEEK_HOLE: i32 = 4;
 
-/// `unsigned_offsets()` (fs/read_write.c): `->llseek`
-/// is the `no_llseek` stub.
-pub fn unsigned_offsets(no_llseek: bool) -> bool {
-    no_llseek
-}
-
 /// `must_set_pos()` (fs/read_write.c:104): adjust
 /// `offset` per `whence`. Returns 0 when `f_pos`
 /// needs no update (the `SEEK_CUR, 0` query), 1 when
@@ -56,9 +50,9 @@ pub fn vfs_setpos(
     file: usize,
     offset: i64,
     maxsize: i64,
-    no_llseek: bool,
+    fop_unsigned_offset: bool,
 ) -> i64 {
-    if offset < 0 && !unsigned_offsets(no_llseek) {
+    if offset < 0 && !fop_unsigned_offset {
         return -EINVAL as i64;
     }
     if offset > maxsize {
@@ -81,7 +75,7 @@ pub fn generic_file_llseek_size(
     whence: i32,
     maxsize: i64,
     eof: i64,
-    no_llseek: bool,
+    fop_unsigned_offset: bool,
 ) -> i64 {
     let f_pos = files.get(file).map(|f| f.f_pos).unwrap_or(0);
     let ret = must_set_pos(f_pos, &mut offset, whence, eof);
@@ -92,9 +86,9 @@ pub fn generic_file_llseek_size(
         return offset;
     }
     if whence == SEEK_CUR {
-        return vfs_setpos(files, file, f_pos.wrapping_add(offset), maxsize, no_llseek);
+        return vfs_setpos(files, file, f_pos.wrapping_add(offset), maxsize, fop_unsigned_offset);
     }
-    vfs_setpos(files, file, offset, maxsize, no_llseek)
+    vfs_setpos(files, file, offset, maxsize, fop_unsigned_offset)
 }
 
 /// `default_llseek()` (fs/read_write.c:332): the
@@ -107,7 +101,7 @@ pub fn default_llseek(
     mut offset: i64,
     whence: i32,
     eof: i64,
-    no_llseek: bool,
+    fop_unsigned_offset: bool,
 ) -> i64 {
     let f_pos = files.get(file).map(|f| f.f_pos).unwrap_or(0);
     match whence {
@@ -131,7 +125,7 @@ pub fn default_llseek(
         }
         _ => {}
     }
-    if offset < 0 && !unsigned_offsets(no_llseek) {
+    if offset < 0 && !fop_unsigned_offset {
         return -EINVAL as i64;
     }
     if let Some(f) = files.get_mut(file) {

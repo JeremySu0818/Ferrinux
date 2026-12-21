@@ -125,6 +125,12 @@ fn ksys_sync_file_range_fd_lookup() {
         ksys_sync_file_range(&fds, &files, &dentries, &inodes, fd, 0, 5, SYNC_FILE_RANGE_WAIT_AFTER, &mut ops(&mut wait, &mut ww, &mut flush)),
         0
     );
+    let mut files = files;
+    files.get_mut(f).unwrap().f_mode = FMODE_PATH | FMODE_OPENED;
+    assert_eq!(
+        ksys_sync_file_range(&fds, &files, &dentries, &inodes, fd, -1, 5, !0, &mut ops(&mut wait, &mut ww, &mut flush)),
+        -EBADF
+    );
     // Unknown fd: -EBADF.
     assert_eq!(
         ksys_sync_file_range(&fds, &files, &dentries, &inodes, 42, 0, 5, 0, &mut ops(&mut wait, &mut ww, &mut flush)),

@@ -6,7 +6,7 @@
 //! (non-datasync only) is a caller seam.
 
 use super::open::FileTable;
-use super::{EBADF, EINVAL, NIL};
+use super::{EBADF, EINVAL};
 
 /// The `f_op->fsync` hook signature: `(start, end,
 /// datasync) -> error`.
@@ -56,13 +56,10 @@ pub fn ksys_fsync(
     fsync: Option<FsyncHook<'_>>,
     sync_lazytime: &mut dyn FnMut(),
 ) -> i32 {
-    let Some(entry) = fds.get(fd) else {
+    let Some(file) = fds.fdget(files, fd) else {
         return -EBADF;
     };
-    if entry.file == NIL || !entry.allocated {
-        return -EBADF;
-    }
-    do_fsync(files, entry.file, datasync, fsync, sync_lazytime)
+    do_fsync(files, file, datasync, fsync, sync_lazytime)
 }
 
 /// `ksys_fdatasync()` (fs/sync.c): `ksys_fsync`
