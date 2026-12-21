@@ -267,12 +267,25 @@ print at its upstream position).
   + `acpi_button_notify` power/sleep bodies in the
   button crate, SCI dispatch sink wired (host cells
   6/6; boot fixture never dispatches, STS 0).
+- GSIA/GSIG `acpi_pci_link_allocate` LANDED (matrix
+  gsia-gsig **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/gsia-gsig/`; image `843cad29…`):
+  penalty selection + `link_set`/`_SRS` + `_CRS`
+  re-read in `acpi-parse::link`, persistent
+  `F38_LINK_LIST`, AHCI→GSIA/IRQ16 and e1000e→GSIG/IRQ22
+  wired through `f38_allocate_link` (host cells 5/5).
+  Verification exposed two defects fixed in the same
+  unit: the stale `FERRINUX-MB5A` matrix sentinel
+  (superseded by `FERRINUX-INIT` in db25720) and a
+  `write_bytes` element-count bug in the `run_init`
+  PD split that zeroed `IDT_TABLE` (~40% of boots
+  triple-faulted on the next timer IRQ).
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (open follow-ons include the F.VT vt runtime
-  layer and the GSIA/GSIG `acpi_pci_link_allocate_irq`
-  path — derive the next dependency-ready item from
-  the pinned call graph).
+  layer and the F.10 tables lifecycle — derive the
+  next dependency-ready item from the pinned call
+  graph).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

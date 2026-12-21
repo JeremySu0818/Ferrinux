@@ -18973,6 +18973,11 @@ impl exec::RegionOps for PirqCfgOps {
 /// emit golden L217-L232 from the object state (see the section
 /// header for the contract; the identical chain is differential-
 /// pinned in acpi-parse/tests/link_devices.rs).
+/// The `acpi_link_list` (persisted for the probe-era
+/// `acpi_pci_link_allocate` calls — AHCI GSIA, e1000e
+/// GSIG).
+static mut F38_LINK_LIST: link::LinkList = link::LinkList::new();
+
 fn mb38f_interrupt_link_window() {
     let root = unsafe { &*core::ptr::addr_of!(MB36F_ROOT) };
     // acpi_ev_pci_config_region_setup takes the bus from _BBN on the
@@ -18985,10 +18990,14 @@ fn mb38f_interrupt_link_window() {
     let mut ops = PirqCfgOps {
         bus: root.bus_start as u8,
     };
-    let mut list = link::LinkList::new();
+    // The acpi_link_list persists for the probe-era
+    // `acpi_pci_link_allocate` calls (AHCI/e1000e).
+    // SAFETY: sole writer here; later readers take
+    // &mut through the same static.
+    let list = unsafe { &mut *core::ptr::addr_of_mut!(F38_LINK_LIST) };
     // The two pr_info lines are rendered INSIDE each add(), between
     // get_current and list_add_tail + _DIS (upstream :736-:752).
-    let done = link::acpi_pci_link_init_all(ns, &mut ops, &mut list, &mut |l| {
+    let done = link::acpi_pci_link_init_all(ns, &mut ops, list, &mut |l| {
         record(|co| {
             co.bytes(b"ACPI: PCI: Interrupt link ");
             co.bytes(&l.name[..l.name_len]);
@@ -19049,6 +19058,51 @@ fn mb38f_interrupt_link_window() {
             panic_model_pci_link_window();
         }
     }
+}
+
+/// `acpi_pci_link_allocate` for one registered link
+/// (pci_link.c:534-599, via `pci_assign_irq`'s
+/// `acpi_pci_irq_enable`): penalty selection, `_SRS`
+/// set, `_CRS` re-read, then the `acpi_handle_info`
+/// "Enabled at IRQ %d" print. Returns the allocated
+/// ISA IRQ. The SCI is IRQ 9 (F.13), edge-triggered
+/// active-high → `acpi_penalize_sci_irq` PCI_USING
+/// penalty (pci_link.c:848-856).
+fn f38_allocate_link(idx: usize) -> u32 {
+    let root = unsafe { &*core::ptr::addr_of!(MB36F_ROOT) };
+    let ns = unsafe { &*core::ptr::addr_of!(MB36F_NS) };
+    let list = unsafe { &mut *core::ptr::addr_of_mut!(F38_LINK_LIST) };
+    let mut ops = PirqCfgOps {
+        bus: root.bus_start as u8,
+    };
+    let mut isa_penalty = link::isa_irq_penalty();
+    let mut resbuf = [0u8; 256];
+    let mut out = [0u8; 64];
+    let irq = match link::allocate_irq(
+        ns,
+        &mut ops,
+        list,
+        idx,
+        9,
+        link::PIRQ_PENALTY_PCI_USING,
+        &mut isa_penalty,
+        &mut resbuf,
+        &mut out,
+    ) {
+        Ok(v) => v,
+        Err(_) => panic_model_pci_link_window(),
+    };
+    let l = &list.links[idx];
+    if !l.initialized || l.active != irq {
+        panic_model_pci_link_window();
+    }
+    record(|co| {
+        co.bytes(b"ACPI: \\_SB_.");
+        co.bytes(&l.name[..l.name_len]);
+        co.bytes(b": Enabled at IRQ ");
+        co.dec_width(irq as u64, 0);
+    });
+    irq
 }
 
 // ===========================================================================
@@ -30789,12 +30843,17 @@ fn f24_pci_assign_irq(io: &mut F24Io) -> u32 {
     if rc != 0 || pin == 0 || pin > 4 {
         panic_model_ahci(b"irq-pin", u64::from(pin));
     }
-    // The Q35 _PRT entry for 00:1f.2 pin 1 -> GSI 24 (the
-    // golden's `irq 24`).
-    let irq = match (io.devfn, pin) {
-        (0xfa, 1) => 24,
+    // `pci_assign_irq` -> `acpi_pci_irq_enable` ->
+    // `acpi_pci_link_allocate_irq` (pci_link.c:613): the
+    // Q35 _PRT entry for 00:1f.2 pin 1 routes through
+    // link GSIA (index 8), which allocates ISA IRQ 16
+    // (the "Enabled at IRQ 16" print); the _PRT GSI
+    // itself is 24 (the golden's `irq 24`).
+    let _isa_irq = match (io.devfn, pin) {
+        (0xfa, 1) => f38_allocate_link(8),
         _ => panic_model_ahci(b"irq-prt", u64::from(pin)),
     };
+    let irq = 24;
     if io.cfg_write(0x3c, 1, irq) != 0 {
         panic_model_ahci(b"irq-line-write", u64::from(irq));
     }
@@ -30980,6 +31039,10 @@ fn f24b_net_init() {
     {
         panic_model_net(b"device-identity", u64::from(device));
     }
+    // `pci_assign_irq` for 00:02.0 pin 1 routes through
+    // link GSIG (index 14): allocate ISA IRQ 22 (the
+    // "Enabled at IRQ 22" print) before the probe.
+    let _isa_irq = f38_allocate_link(14);
     let (t, _tree) = f9_pci_state();
     let mut io = F24bIo {
         t: t as *mut _,
@@ -32734,7 +32797,12 @@ fn run_init() -> ! {
         // took effect and ring 3 rode the huge pages.)
         let pd = LIVE_PD_ADDR as *mut u64;
         // PD[1] -> USER_PD1 (4 KiB pages for 0x200000..).
-        core::ptr::write_bytes(USER_PD1.0.as_mut_ptr(), 0, 512 * 8);
+        // write_bytes counts in ELEMENTS (u64 here): 512,
+        // not 512*8 — the byte-count form zeroed 32 KiB
+        // and wiped IDT_TABLE (0x12fa850, 0x1850 past
+        // USER_PD1's end), making the next timer IRQ
+        // #GP on gate use (measured ~40% of boots).
+        core::ptr::write_bytes(USER_PD1.0.as_mut_ptr(), 0, 512);
         for i in 0..512u64 {
             let phys = 0x200000 + i * 4096;
             let flags = 0x7u64; // P | RW | US
@@ -32742,7 +32810,7 @@ fn run_init() -> ! {
         }
         *pd.add(1) = USER_PD1.0.as_ptr() as u64 | 0x7;
         // PD[127] -> USER_PD127 (stack page 0xFE00000..).
-        core::ptr::write_bytes(USER_PD127.0.as_mut_ptr(), 0, 512 * 8);
+        core::ptr::write_bytes(USER_PD127.0.as_mut_ptr(), 0, 512);
         for i in 0..512u64 {
             let phys = 0xFE00000 + i * 4096;
             let flags = 0x7u64; // P | RW | US

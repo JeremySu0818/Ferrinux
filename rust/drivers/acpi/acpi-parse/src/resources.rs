@@ -310,7 +310,49 @@ pub fn first_link_irq(data: &[u8]) -> AcpiResult<u32> {
 /// (ACPI_PCI_LINK_MAX_POSSIBLE). EndTag stops with the count so
 /// far; malformed buffers fail loud (same posture as
 /// first_link_irq).
+/// The first non-blank IRQ/ExtIRQ descriptor's flag decode
+/// (`acpi_pci_link_check_possible`, pci_link.c:113-115 /
+/// :137-139): the descriptor flag byte — bits 0-1
+/// triggering (0 edge / 1 level), bits 2-3 polarity
+/// (0 active high / 1 active low).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LinkFlags {
+    pub triggering: u32,
+    pub polarity: u32,
+    /// 1 = `ACPI_RESOURCE_TYPE_IRQ`, 2 =
+    /// `ACPI_RESOURCE_TYPE_EXTENDED_IRQ`.
+    pub resource_type: u32,
+}
+
+impl Default for LinkFlags {
+    fn default() -> Self {
+        LinkFlags {
+            triggering: 0,
+            polarity: 0,
+            resource_type: 0,
+        }
+    }
+}
+
+fn record_link_flags(data: &[u8], i: usize, flags: &mut LinkFlags, resource_type: u32) {
+    if i + 3 < data.len() {
+        let f = data[i + 3];
+        flags.triggering = (f & 0x3) as u32;
+        flags.polarity = ((f >> 2) & 0x3) as u32;
+        flags.resource_type = resource_type;
+    }
+}
+
 pub fn link_possible(data: &[u8], out: &mut [u32]) -> AcpiResult<usize> {
+    link_possible_full(data, out, &mut LinkFlags::default())
+}
+
+/// `link_possible` + the first descriptor's flag decode.
+pub fn link_possible_full(
+    data: &[u8],
+    out: &mut [u32],
+    flags: &mut LinkFlags,
+) -> AcpiResult<usize> {
     let max = out.len();
     let mut count = 0usize;
     let mut i = 0usize;
@@ -337,6 +379,7 @@ pub fn link_possible(data: &[u8], out: &mut [u32]) -> AcpiResult<usize> {
                 if dlen < 2 {
                     return Err(AcpiErr::AmlTruncated);
                 }
+                record_link_flags(data, i, flags, 1);
                 let mask = le16(data, i + 1)?;
                 if mask == 0 {
                     i += 1 + dlen; // "Blank _PRS IRQ resource"
@@ -387,6 +430,7 @@ pub fn link_possible(data: &[u8], out: &mut [u32]) -> AcpiResult<usize> {
                     i += 3 + dlen; // "Blank _PRS EXT IRQ resource"
                     continue;
                 }
+                record_link_flags(data, i, flags, 2);
                 let mut off = i + 5;
                 for slot in out.iter_mut().take(n.min(max)) {
                     let v = le32(data, off)?;

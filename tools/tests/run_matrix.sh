@@ -52,8 +52,11 @@ boot_model() {
         # hang/truncation (NEVER a flake — no retry, the log is
         # returned so the cmp checkers fail loudly on the truncated
         # stream). Strengthening only: every legitimate model boot in
-        # this era ends with the MB5A line (see f8b-stack / f8c2 logs).
-        if ! grep -q "FERRINUX-MB5A: done, requesting orderly shutdown" "$log"; then
+        # this era ends with the init's own completion marker (the
+        # kernel-side FERRINUX-MB5A line was replaced by the real
+        # ring-3 /init in db25720; the marker string matches the
+        # run_kernel.sh default).
+        if ! grep -q "FERRINUX-INIT: done, requesting orderly shutdown" "$log"; then
             cp "$log" "$OUT/logs/attempts/$name.try$attempt.log"
             echo "$name attempts=$tries final=no-completion-sentinel" >> "$OUT/attempts.txt"
             echo "$log"

@@ -72,6 +72,9 @@ pub enum AcpiErr {
     AmlBadOpcode(u16),
     /// Namestring decode failure (AE_AML_BAD_NAME).
     AmlBadName,
+    /// Invalid caller-supplied argument (AE_BAD_PARAMETER,
+    /// e.g. an out-of-range link index or a zero IRQ).
+    AmlBadParameter,
     /// Buffer declared a non-constant size object (AE_AML_OPERAND_TYPE
     /// family in the BufferOp argument path).
     AmlBadBufferSize,

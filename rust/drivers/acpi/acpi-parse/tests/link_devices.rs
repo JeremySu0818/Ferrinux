@@ -233,6 +233,53 @@ fn f9c2_link_possible_descriptor_legs() {
     assert_eq!(out[0], 0);
 }
 
+/// `acpi_pci_link_allocate` (pci_link.c:534-599) over the
+/// live fixtures: GSIA/GSIG (single possible, empty _SRS)
+/// enable at their static IRQs; LNKA keeps its _CRS-active
+/// 10 on the penalty tie (reverse iteration, strict-better
+/// only). The _SRS evaluation must not fail and the active
+/// IRQ must be re-read from _CRS.
+#[test]
+fn f9c2_allocate_irq_gsia_gsig_lnka() {
+    for mib in [256u32, 512, 2048, 4096] {
+        let ns = live_ns(mib);
+        let mut regs = FixtureRegs::boot();
+        let mut list = LinkList::new();
+        let n = link::acpi_pci_link_init_all(&ns, &mut regs, &mut list, &mut |_| {})
+            .unwrap_or_else(|e| panic!("{mib}: link init failed: {e:?}"));
+        assert_eq!(n, 16);
+        let mut isa_penalty = link::isa_irq_penalty();
+        let mut resbuf = [0u8; 256];
+        let mut out = [0u8; 64];
+        // GSIA (index 8) -> 16; GSIG (index 14) -> 22.
+        assert_eq!(
+            link::allocate_irq(&ns, &mut regs, &mut list, 8, 9, 4096, &mut isa_penalty, &mut resbuf, &mut out).unwrap(),
+            16,
+            "{mib}: GSIA"
+        );
+        assert!(list.links[8].initialized);
+        assert_eq!(list.links[8].active, 16);
+        assert_eq!(
+            link::allocate_irq(&ns, &mut regs, &mut list, 14, 9, 4096, &mut isa_penalty, &mut resbuf, &mut out).unwrap(),
+            22,
+            "{mib}: GSIG"
+        );
+        assert!(list.links[14].initialized);
+        // LNKA: possible [5,10,11], active 10 (PIRQRC
+        // bit) — penalty tie between 10 and 11 keeps 10.
+        assert_eq!(
+            link::allocate_irq(&ns, &mut regs, &mut list, 0, 9, 4096, &mut isa_penalty, &mut resbuf, &mut out).unwrap(),
+            10,
+            "{mib}: LNKA keeps active on penalty tie"
+        );
+        // _PRS flag decode: GSIA is an EXTENDED_IRQ
+        // descriptor (flag 0x09: level, active-low).
+        assert_eq!(list.links[8].resource_type, 2);
+        assert_eq!(list.links[8].triggering, 1);
+        assert_eq!(list.links[8].polarity, 2);
+    }
+}
+
 const FIX: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../../tests/fixtures/acpi/"

@@ -60,6 +60,14 @@ pub struct AcpiPciLink {
     /// `irq.possible[]` / `irq.possible_count`.
     pub possible: [u32; MAX_POSSIBLE],
     pub possible_count: usize,
+    /// `irq.triggering` / `irq.polarity` / `irq.resource_type`
+    /// from the first non-blank `_PRS` descriptor
+    /// (`acpi_pci_link_check_possible`).
+    pub triggering: u32,
+    pub polarity: u32,
+    pub resource_type: u32,
+    /// `irq.initialized` (set by `acpi_pci_link_allocate`).
+    pub initialized: bool,
     /// `irq.active` (0 when `_CRS` yielded nothing).
     pub active: u32,
     /// `device->status.enabled` (the scan-time `_STA` leg).
@@ -82,6 +90,10 @@ impl AcpiPciLink {
             uid: 0,
             possible: [0u32; MAX_POSSIBLE],
             possible_count: 0,
+            triggering: 0,
+            polarity: 0,
+            resource_type: 0,
+            initialized: false,
             active: 0,
             enabled: true,
             registered: false,
@@ -267,9 +279,13 @@ pub fn add_prepare<'a>(
     match resource_bytes(ns, regs, path, b"_PRS", resbuf) {
         Ok(Some(n)) => {
             let mut poss = [0u32; MAX_POSSIBLE];
-            if let Ok(cnt) = resources::link_possible(&resbuf[..n], &mut poss) {
+            let mut fl = resources::LinkFlags::default();
+            if let Ok(cnt) = resources::link_possible_full(&resbuf[..n], &mut poss, &mut fl) {
                 link.possible = poss;
                 link.possible_count = cnt;
+                link.triggering = fl.triggering;
+                link.polarity = fl.polarity;
+                link.resource_type = fl.resource_type;
             } // Err: "_PRS not present or invalid" (debug-only upstream)
         }
         Ok(None) => {}
@@ -314,6 +330,218 @@ pub fn add_finish<'a>(
     // Keep the registered copy's dis flag in sync (rendered gates).
     list.links[list.count - 1].dis_evaluated = true;
     Ok(())
+}
+
+/// PIRQ penalty constants (pci_link.c:425-431).
+pub const PIRQ_PENALTY_PCI_POSSIBLE: i64 = 16 * 16;
+pub const PIRQ_PENALTY_PCI_USING: i64 = 16 * 16 * 16;
+pub const PIRQ_PENALTY_ISA_TYPICAL: i64 = 16 * 16 * 16 * 16;
+pub const PIRQ_PENALTY_ISA_USED: i64 = 16 * 16 * 16 * 16 * 16;
+pub const PIRQ_PENALTY_ISA_ALWAYS: i64 = 16 * 16 * 16 * 16 * 16 * 16;
+/// `ACPI_MAX_ISA_IRQS` (pci_link.c:422).
+pub const ACPI_MAX_ISA_IRQS: u32 = 16;
+
+/// `acpi_isa_irq_penalty` static table (pci_link.c:433-452).
+pub const fn isa_irq_penalty() -> [i64; 16] {
+    [
+        PIRQ_PENALTY_ISA_ALWAYS,
+        PIRQ_PENALTY_ISA_ALWAYS,
+        PIRQ_PENALTY_ISA_ALWAYS,
+        PIRQ_PENALTY_ISA_TYPICAL,
+        PIRQ_PENALTY_ISA_TYPICAL,
+        PIRQ_PENALTY_ISA_TYPICAL,
+        PIRQ_PENALTY_ISA_TYPICAL,
+        PIRQ_PENALTY_ISA_TYPICAL,
+        PIRQ_PENALTY_ISA_TYPICAL,
+        0,
+        0,
+        0,
+        PIRQ_PENALTY_ISA_USED,
+        PIRQ_PENALTY_ISA_USED,
+        PIRQ_PENALTY_ISA_USED,
+        PIRQ_PENALTY_ISA_USED,
+    ]
+}
+
+/// `acpi_irq_pci_sharing_penalty` (pci_link.c:454-471): active
+/// links penalize heavily, possible IRQs lightly.
+pub fn pci_sharing_penalty(list: &LinkList, irq: u32) -> i64 {
+    let mut penalty = 0i64;
+    for l in list.iter() {
+        if l.active != 0 && l.active == irq {
+            penalty += PIRQ_PENALTY_PCI_USING;
+        }
+        for &p in &l.possible[..l.possible_count] {
+            if p == irq {
+                penalty += PIRQ_PENALTY_PCI_POSSIBLE / l.possible_count.max(1) as i64;
+            }
+        }
+    }
+    penalty
+}
+
+/// `acpi_irq_get_penalty` (pci_link.c:476-485).
+pub fn irq_get_penalty(list: &LinkList, irq: u32, sci_irq: i32, sci_penalty: i64) -> i64 {
+    let mut penalty = 0i64;
+    if sci_irq >= 0 && irq as i32 == sci_irq {
+        penalty += sci_penalty;
+    }
+    if irq < ACPI_MAX_ISA_IRQS {
+        penalty + isa_irq_penalty()[irq as usize]
+    } else {
+        penalty + pci_sharing_penalty(list, irq)
+    }
+}
+
+/// Build the one-descriptor resource buffer for
+/// `acpi_pci_link_set` (pci_link.c:296-339) in the AML
+/// descriptor encoding: IRQ (small, mask + flag) or
+/// EXTENDED_IRQ (0x89, flag + count + LE32 list) plus
+/// the EndTag. The q35 GSIA-H `_SRS` methods are empty
+/// no-ops (static-buffer links), so the buffer form is
+/// consumed only by non-empty `_SRS` bodies (LNKA-H),
+/// whose evaluation is fail-loud here.
+pub fn build_link_resource(link: &AcpiPciLink, irq: u32, out: &mut [u8]) -> AcpiResult<usize> {
+    // Descriptor flag byte: triggering (bits 0-1),
+    // polarity (bits 2-3), shareable (bit 4 — level
+    // triggering sets SHARED, edge sets EXCLUSIVE,
+    // pci_link.c:303-307).
+    let flag = (link.triggering & 0x3) | ((link.polarity & 0x3) << 2) | if link.triggering == 1 {
+        0x10
+    } else {
+        0
+    };
+    let n: usize;
+    if link.resource_type == 2 {
+        if out.len() < 8 {
+            return Err(AcpiErr::AmlBadBufferSize);
+        }
+        out[0] = 0x89;
+        out[1] = 0x06; // length: flag + count + one LE32
+        out[2] = 0x00;
+        out[3] = flag as u8;
+        out[4] = 1; // interrupt_count
+        out[5..9].copy_from_slice(&(irq as u32).to_le_bytes());
+        n = 9;
+    } else {
+        if out.len() < 5 {
+            return Err(AcpiErr::AmlBadBufferSize);
+        }
+        out[0] = (0x04 << 3) | 3; // small IRQ, 3 data bytes
+        out[1..3].copy_from_slice(&((1u16 << irq.min(15)) as u16).to_le_bytes());
+        out[3] = flag as u8;
+        n = 4;
+    }
+    // EndTag (small, 0x79, no data).
+    if out.len() < n + 2 {
+        return Err(AcpiErr::AmlBadBufferSize);
+    }
+    out[n] = 0x79;
+    out[n + 1] = 0x00;
+    Ok(n + 2)
+}
+
+/// `acpi_pci_link_set` (pci_link.c:275-388): build the
+/// resource, evaluate `_SRS` with it, query `_STA`,
+/// re-read `_CRS` and refresh `irq.active`. Returns
+/// `Err` on any failure (the C -ENODEV / -EINVAL legs).
+/// `isa_penalty` is the live `acpi_isa_irq_penalty`
+/// table (the caller owns its mutations).
+pub fn link_set(
+    ns: &Namespace,
+    regs: &mut dyn RegionOps,
+    list: &mut LinkList,
+    link_idx: usize,
+    irq: u32,
+    isa_penalty: &mut [i64; 16],
+    resbuf: &mut [u8],
+    out_buf: &mut [u8],
+) -> AcpiResult<()> {
+    if irq == 0 {
+        return Err(AcpiErr::AmlBadParameter);
+    }
+    let link = list.links.get(link_idx).ok_or(AcpiErr::AmlBadParameter)?;
+    let path = core::str::from_utf8(&link.path[..link.path_len]).map_err(|_| AcpiErr::AmlBadName)?;
+    let mut srsbuf = [0u8; 32];
+    let blen = build_link_resource(link, irq, &mut srsbuf)?;
+    // acpi_set_current_resources: _SRS with the buffer.
+    let mut abuf = [0u8; 64];
+    if path.len() + 5 > abuf.len() {
+        return Err(AcpiErr::AmlBadName);
+    }
+    abuf[..path.len()].copy_from_slice(path.as_bytes());
+    abuf[path.len()] = b'.';
+    abuf[path.len() + 1..path.len() + 5].copy_from_slice(b"_SRS");
+    let spath = core::str::from_utf8(&abuf[..path.len() + 5]).map_err(|_| AcpiErr::AmlBadName)?;
+    if let Some(e) = ns.find(spath) {
+        if e.kind == Kind::Method {
+            let mut args: [ArgVal<'_>; 1] = [ArgVal::Buf(&mut srsbuf[..blen])];
+            // An empty _SRS (GSIA-H) returns no value:
+            // acpi_evaluate_object AE_OK with no result.
+            match exec::eval_method_with(e, &mut args, ns, regs, out_buf) {
+                Ok(_) | Err(AcpiErr::AmlNoReturnValue) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    // _STA query (result only warns upstream).
+    let _ = bus_get_status(ns, regs, path);
+    // acpi_pci_link_get_current: re-read _CRS.
+    if let Ok(Some(n)) = resource_bytes(ns, regs, path, b"_CRS", resbuf) {
+        if let Ok(cur) = resources::first_link_irq(&resbuf[..n]) {
+            list.links[link_idx].active = cur;
+        }
+    }
+    // C's override leg: if _CRS disagrees with the set
+    // IRQ, assume _SRS worked and override (warn leg).
+    if list.links[link_idx].active != irq {
+        list.links[link_idx].active = irq;
+    }
+    if irq < ACPI_MAX_ISA_IRQS {
+        isa_penalty[irq as usize] += PIRQ_PENALTY_PCI_USING;
+    }
+    Ok(())
+}
+
+/// `acpi_pci_link_allocate` (pci_link.c:534-599): pick
+/// the best possible IRQ by penalty (balance mode),
+/// set it, mark initialized, and return the chosen
+/// ISA IRQ. The caller renders `acpi_handle_info`
+/// "Enabled at IRQ %d".
+pub fn allocate_irq(
+    ns: &Namespace,
+    regs: &mut dyn RegionOps,
+    list: &mut LinkList,
+    link_idx: usize,
+    sci_irq: i32,
+    sci_penalty: i64,
+    isa_penalty: &mut [i64; 16],
+    resbuf: &mut [u8],
+    out_buf: &mut [u8],
+) -> AcpiResult<u32> {
+    let link = list.links.get(link_idx).ok_or(AcpiErr::AmlBadParameter)?;
+    if link.initialized {
+        return Ok(link.active);
+    }
+    if link.possible_count == 0 {
+        return Err(AcpiErr::AmlBadParameter);
+    }
+    let mut irq = if link.active != 0 { link.active } else { link.possible[link.possible_count - 1] };
+    // Balance: reverse iteration promotes 9/10/11 and >15.
+    for i in (0..link.possible_count).rev() {
+        let cand = link.possible[i];
+        if irq_get_penalty(list, irq, sci_irq, sci_penalty)
+            > irq_get_penalty(list, cand, sci_irq, sci_penalty)
+        {
+            irq = cand;
+        }
+    }
+    if irq_get_penalty(list, irq, sci_irq, sci_penalty) >= PIRQ_PENALTY_ISA_ALWAYS {
+        return Err(AcpiErr::AmlBadParameter);
+    }
+    link_set(ns, regs, list, link_idx, irq, isa_penalty, resbuf, out_buf)?;
+    list.links[link_idx].initialized = true;
+    Ok(list.links[link_idx].active)
 }
 
 /// The `acpi_bus_scan` DFS attach: every `Kind::Device` namespace
