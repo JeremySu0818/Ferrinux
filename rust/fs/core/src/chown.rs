@@ -62,10 +62,14 @@ pub fn chown_common(
         if attr.ia_valid & ATTR_GID != 0 {
             inode_obj.i_gid = attr.ia_gid;
         }
-        // `ATTR_KILL_SUID | ATTR_KILL_PRIV` (and the
-        // sgid drop for non-directories).
+        // `ATTR_KILL_SUID | ATTR_KILL_PRIV` always
+        // for non-directories; the sgid drop follows
+        // `setattr_should_drop_sgid()`.
         if inode.i_mode & S_IFMT != S_IFDIR {
-            inode_obj.i_mode &= !(S_ISUID | S_ISGID);
+            inode_obj.i_mode &= !S_ISUID;
+            if super::attr_privs::setattr_should_drop_sgid(cred, &inode) != 0 {
+                inode_obj.i_mode &= !S_ISGID;
+            }
         }
     }
     0

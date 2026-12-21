@@ -990,6 +990,15 @@ print at its upstream position).
   `docs/evidence/fs-sync-range/`; image
   `702e95f9…`): `fs-core::sync_range`
   (`sync_file_range`). Host cells 2/2.
+- PRIV-DROP CORRECTION LANDED (matrix fs-attr-privs
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-attr-privs/`; image
+  `e9b25db2…`): `fs-core::attr_privs`
+  (`setattr_should_drop_sgid`,
+  `setattr_should_drop_suidgid`,
+  `dentry_needs_remove_privs`); truncate/chown
+  priv-drop is now conditional, not unconditional.
+  Host cells attr_privs 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

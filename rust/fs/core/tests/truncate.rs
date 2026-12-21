@@ -90,28 +90,29 @@ fn vfs_truncate_gates_and_setsize() {
 #[test]
 fn do_ftruncate_gates() {
     let (_reg, mut inodes, mut dentries, _m, mnt) = setup();
+    let cred = Cred::new(1000, 1000);
     let root = dentries.dentries.iter().position(|d| d.is_some()).unwrap();
     let d = add_inode(&mut inodes, &mut dentries, root, S_IFREG | 0o644, 1000);
     let mut files = FileTable::default();
     let h = files.alloc_empty_file(O_RDWR).unwrap();
     files.get_mut(h).unwrap().f_path = Path { mnt, dentry: d };
     // Happy path.
-    assert_eq!(do_ftruncate(&files, &dentries, &mut inodes, h, 64, 0), 0);
+    assert_eq!(do_ftruncate(&cred, &files, &dentries, &mut inodes, h, 64, 0), 0);
     assert_eq!(inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_size, 64);
     // Over MAX_NON_LFS without O_LARGEFILE: -EINVAL.
-    assert_eq!(do_ftruncate(&files, &dentries, &mut inodes, h, MAX_NON_LFS + 1, 0), -22);
+    assert_eq!(do_ftruncate(&cred, &files, &dentries, &mut inodes, h, MAX_NON_LFS + 1, 0), -22);
     // FTRUNCATE_LFS allows it.
     assert_eq!(
-        do_ftruncate(&files, &dentries, &mut inodes, h, MAX_NON_LFS + 1, FTRUNCATE_LFS),
+        do_ftruncate(&cred, &files, &dentries, &mut inodes, h, MAX_NON_LFS + 1, FTRUNCATE_LFS),
         0
     );
     // O_LARGEFILE allows it.
     let h2 = files.alloc_empty_file(O_RDWR | O_LARGEFILE).unwrap();
     files.get_mut(h2).unwrap().f_path = Path { mnt, dentry: d };
-    assert_eq!(do_ftruncate(&files, &dentries, &mut inodes, h2, MAX_NON_LFS + 1, 0), 0);
+    assert_eq!(do_ftruncate(&cred, &files, &dentries, &mut inodes, h2, MAX_NON_LFS + 1, 0), 0);
     // Read-only file: -EINVAL.
     let h3 = files.alloc_empty_file(O_RDWR).unwrap();
     files.get_mut(h3).unwrap().f_path = Path { mnt, dentry: d };
     files.get_mut(h3).unwrap().f_mode &= !FMODE_WRITE;
-    assert_eq!(do_ftruncate(&files, &dentries, &mut inodes, h3, 0, 0), -22);
+    assert_eq!(do_ftruncate(&cred, &files, &dentries, &mut inodes, h3, 0, 0), -22);
 }

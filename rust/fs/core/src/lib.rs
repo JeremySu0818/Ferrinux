@@ -27,6 +27,7 @@ pub mod ioctl;
 pub mod ksys;
 pub mod ksys_lseek;
 pub mod access;
+pub mod attr_privs;
 pub mod chmod;
 pub mod chown;
 pub mod link;

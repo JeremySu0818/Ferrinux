@@ -180,26 +180,42 @@ fn cleanup_all(
 }
 
 /// `do_truncate()` (fs/open.c:39) setsize half:
-/// `notify_change` with `ia_size = length`, clearing
-/// setuid/setgid privilege bits
-/// (`dentry_needs_remove_privs`). The
-/// `truncate_inode_pages` page-cache half is a
+/// `notify_change` with `ia_size = length`, dropping
+/// setuid/setgid privilege bits only as
+/// `setattr_should_drop_suidgid()` decides
+/// (regular files, caller without `CAP_FSETID`).
+/// The `truncate_inode_pages` page-cache half is a
 /// recorded absence.
-pub fn do_truncate_setsize(inodes: &mut InodeTable, handle: usize, length: i64) -> i32 {
+pub fn do_truncate_setsize(
+    cred: &super::permission::Cred,
+    inodes: &mut InodeTable,
+    handle: usize,
+    length: i64,
+) -> i32 {
     if length < 0 {
         return -EINVAL;
     }
+    let Some(inode) = inodes.get(handle) else {
+        return -ENOENT;
+    };
+    let drop = super::attr_privs::setattr_should_drop_suidgid(cred, inode);
     let Some(inode) = inodes.get_mut(handle) else {
         return -ENOENT;
     };
     inode.i_size = length;
-    inode.i_mode &= !(0o4000 | 0o2000);
+    if drop & super::attr_privs::ATTR_KILL_SUID != 0 {
+        inode.i_mode &= !0o4000;
+    }
+    if drop & super::attr_privs::ATTR_KILL_SGID != 0 {
+        inode.i_mode &= !0o2000;
+    }
     0
 }
 
 /// `handle_truncate()` (fs/namei.c:4292): write access,
 /// `do_truncate(..., 0, ...)`, drop the access.
 pub fn handle_truncate(
+    cred: &super::permission::Cred,
     dentries: &DentryTable,
     inodes: &mut InodeTable,
     files: &FileTable,
@@ -220,7 +236,7 @@ pub fn handle_truncate(
     if error != 0 {
         return error;
     }
-    let error = do_truncate_setsize(inodes, inode_handle, 0);
+    let error = do_truncate_setsize(cred, inodes, inode_handle, 0);
     put_write_access(inodes, inode_handle);
     error
 }

@@ -67,6 +67,36 @@ fn chown_common_owner_and_cap() {
 }
 
 #[test]
+fn chown_sgid_kept_for_group_member() {
+    let (reg, mut inodes, mut dentries, root) = setup();
+    let cred = Cred::new(1000, 100);
+    // sgid file, non-group-executable, owned by uid 1000.
+    let d = add_file(&mut inodes, &mut dentries, root, S_IFREG | 0o2644, 1000, 100);
+    let path = Path { mnt: 0, dentry: d };
+    // The owner changes the uid to themselves (no-op
+    // uid) — the sgid bit is retained because the
+    // caller is in the file's group.
+    assert_eq!(chown_common(&reg, &cred, &dentries, &mut inodes, path, 1000, 100), 0);
+    let inode = inodes.get(dentries.get(d).unwrap().d_inode).unwrap();
+    assert_eq!(inode.i_mode & S_ISGID, S_ISGID);
+    // A CAP_CHOWN stranger drops the sgid bit.
+    assert_eq!(
+        chown_common(
+            &reg,
+            &Cred::new(2000, 2000).with_cap(CAP_CHOWN),
+            &dentries,
+            &mut inodes,
+            path,
+            2000,
+            2000
+        ),
+        0
+    );
+    let inode = inodes.get(dentries.get(d).unwrap().d_inode).unwrap();
+    assert_eq!(inode.i_mode & S_ISGID, 0);
+}
+
+#[test]
 fn fchownat_flags_and_lookup() {
     let (reg, mut inodes, mut dentries, root) = setup();
     let cred = Cred::new(1000, 100);

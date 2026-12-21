@@ -59,7 +59,7 @@ pub fn vfs_truncate(
     if err != 0 {
         return err;
     }
-    let err = do_truncate_setsize(inodes, inode_handle, length);
+    let err = do_truncate_setsize(cred, inodes, inode_handle, length);
     put_write_access(inodes, inode_handle);
     err
 }
@@ -68,6 +68,7 @@ pub fn vfs_truncate(
 /// gates, the `MAX_NON_LFS` large-file rule, the
 /// append-only rule, then `do_truncate`.
 pub fn do_ftruncate(
+    cred: &Cred,
     files: &FileTable,
     dentries: &DentryTable,
     inodes: &mut InodeTable,
@@ -96,5 +97,5 @@ pub fn do_ftruncate(
     if inode.is_append() {
         return -EPERM;
     }
-    do_truncate_setsize(inodes, dentry.d_inode, length)
+    do_truncate_setsize(cred, inodes, dentry.d_inode, length)
 }

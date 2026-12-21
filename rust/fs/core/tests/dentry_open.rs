@@ -6,6 +6,7 @@ use fs_core::dentry_open::*;
 use fs_core::inode::InodeTable;
 use fs_core::mount::{MountTable, Path};
 use fs_core::open::{FileTable, O_CREAT, O_DIRECT, O_EXCL, O_PATH, O_RDONLY, O_RDWR, O_TRUNC};
+use fs_core::permission::Cred;
 use fs_core::superblock::FileSystemRegistry;
 use fs_core::*;
 
@@ -162,19 +163,39 @@ fn dentry_open_o_path_and_errors() {
 
 #[test]
 fn handle_truncate_zeroes_size_and_privs() {
-    let (_reg, mut inodes, dentries, _m, mnt, d) = setup(S_IFREG | 0o4755);
+    let (_reg, mut inodes, dentries, _m, mnt, d) = setup(S_IFREG | 0o6755);
     let mut files = FileTable::default();
     let h = files.alloc_empty_file(O_RDWR).unwrap();
     files.get_mut(h).unwrap().f_path = Path { mnt, dentry: d };
     let inode_handle = dentries.get(d).unwrap().d_inode;
-    assert_eq!(handle_truncate(&dentries, &mut inodes, &files, h), 0);
+    // Unprivileged caller (not in the file's group):
+    // suid and sgid both drop.
+    let cred = Cred::new(1000, 1000);
+    assert_eq!(handle_truncate(&cred, &dentries, &mut inodes, &files, h), 0);
     let inode = inodes.get(inode_handle).unwrap();
     assert_eq!(inode.i_size, 0);
     assert_eq!(inode.i_mode & 0o4000, 0);
     assert_eq!(inode.i_mode & 0o2000, 0);
     assert_eq!(inode.write_access, 0);
     // Missing file: -ENOENT.
-    assert_eq!(handle_truncate(&dentries, &mut inodes, &files, 31), -2);
+    assert_eq!(handle_truncate(&cred, &dentries, &mut inodes, &files, 31), -2);
+}
+
+#[test]
+fn handle_truncate_root_retains_privs() {
+    let (_reg, mut inodes, dentries, _m, mnt, d) = setup(S_IFREG | 0o6755);
+    let mut files = FileTable::default();
+    let h = files.alloc_empty_file(O_RDWR).unwrap();
+    files.get_mut(h).unwrap().f_path = Path { mnt, dentry: d };
+    let inode_handle = dentries.get(d).unwrap().d_inode;
+    // CAP_FSETID caller: `setattr_should_drop_suidgid`
+    // returns 0, so the bits survive the truncate.
+    let root = Cred::new(0, 0).with_cap(CAP_FSETID);
+    assert_eq!(handle_truncate(&root, &dentries, &mut inodes, &files, h), 0);
+    let inode = inodes.get(inode_handle).unwrap();
+    assert_eq!(inode.i_size, 0);
+    assert_eq!(inode.i_mode & 0o4000, 0o4000);
+    assert_eq!(inode.i_mode & 0o2000, 0o2000);
 }
 
 #[test]
