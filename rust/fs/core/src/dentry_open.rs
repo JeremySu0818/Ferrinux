@@ -1,6 +1,9 @@
 //! `do_dentry_open` (fs/open.c:934) and
 //! `handle_truncate` (fs/namei.c:4292) on the
-//! fs-core tables. `security_file_open`,
+//! fs-core tables. `security_file_open` runs after
+//! `f_op` installation and before `->open`;
+//! `security_file_truncate` runs after
+//! `get_write_access` and before `do_truncate`.
 //! `fsnotify_open_perm_and_set_mode`, `break_lease`,
 //! `file_ra_state_init` and the page-cache half of
 //! `do_truncate` (`truncate_inode_pages`) are 0 /
@@ -59,9 +62,11 @@ pub fn put_write_access(inodes: &mut InodeTable, handle: usize) {
 
 /// `do_dentry_open()` (fs/open.c:934): bind the file
 /// to its inode, take read/write access, install
-/// `f_op`, run `->open`, and set the FMODE result
-/// bits. `fops` is the inode's `i_fop` table; `open`
-/// is the `->open` hook when present.
+/// `f_op`, run `security_file_open`, run `->open`, and
+/// set the FMODE result bits. `fops` is the inode's
+/// `i_fop` table; `open` is the `->open` hook when
+/// present. `cred`/`lsm` feed `security_file_open`;
+/// `None` hooks allow.
 #[allow(clippy::too_many_arguments)] // the pinned do_dentry_open context
 pub fn do_dentry_open(
     files: &mut FileTable,
@@ -71,6 +76,8 @@ pub fn do_dentry_open(
     fops: Option<Fops>,
     fops_index: u32,
     open: Option<OpenHook<'_>>,
+    cred: &super::permission::Cred,
+    lsm: Option<&mut super::lsm::LsmHooks<'_>>,
 ) -> i32 {
     let Some(path) = files.get(file).map(|f| f.f_path) else {
         return -ENOENT;
@@ -118,6 +125,17 @@ pub fn do_dentry_open(
         return -ENODEV;
     };
     files.get_mut(file).unwrap().f_op = fops_index;
+    // `security_file_open(f)`: after `f_op` installation,
+    // before `->open`; a denial runs the same cleanup
+    // (write access / readcount dropped) as a `->open`
+    // failure.
+    let f_flags = files.get(file).unwrap().f_flags;
+    let error =
+        super::lsm::security_file_open(lsm, cred, f_flags, inodes.get(inode_handle).unwrap());
+    if error != 0 {
+        cleanup_all(files, inodes, file, inode_handle, took_write);
+        return error;
+    }
     files.get_mut(file).unwrap().f_mode |= FMODE_LSEEK | FMODE_PREAD | FMODE_PWRITE;
     if let Some(open) = open {
         let err = open(
@@ -226,7 +244,8 @@ pub fn do_truncate(
 }
 
 /// `handle_truncate()` (fs/namei.c:4292): write access,
-/// `do_truncate(..., 0, ...)`, drop the access.
+/// `security_file_truncate`, `do_truncate(..., 0, ...)`,
+/// drop the access (always, including on an LSM denial).
 pub fn handle_truncate(
     reg: &super::superblock::FileSystemRegistry,
     cred: &super::permission::Cred,
@@ -234,6 +253,7 @@ pub fn handle_truncate(
     inodes: &mut InodeTable,
     files: &FileTable,
     file: usize,
+    lsm: Option<&mut super::lsm::LsmHooks<'_>>,
 ) -> i32 {
     let Some(f) = files.get(file) else {
         return -ENOENT;
@@ -250,7 +270,12 @@ pub fn handle_truncate(
     if error != 0 {
         return error;
     }
-    let error = do_truncate(reg, cred, dentries, inodes, path.dentry, 0);
+    let error = super::lsm::security_file_truncate(lsm, cred);
+    let error = if error != 0 {
+        error
+    } else {
+        do_truncate(reg, cred, dentries, inodes, path.dentry, 0)
+    };
     put_write_access(inodes, inode_handle);
     error
 }

@@ -217,6 +217,7 @@ fn do_open_through_backed_table() {
                             truncated = true;
                             0
                         },
+                        post_open: &mut |_| 0,
                     },
                 ),
                 0
@@ -240,6 +241,7 @@ fn do_open_through_backed_table() {
                         may_open: &mut |_| panic!("no may_open"),
                         open_file: &mut || panic!("no open"),
                         truncate: &mut || panic!("no truncate"),
+                        post_open: &mut |_| 0,
                     },
                 ),
                 -22
@@ -259,6 +261,7 @@ fn do_open_through_backed_table() {
                         may_open: &mut |_| 0,
                         open_file: &mut || 0,
                         truncate: &mut || 0,
+                        post_open: &mut |_| 0,
                     },
                 ),
                 -2
@@ -345,6 +348,7 @@ fn path_openat_and_do_o_path_through_backed_table() {
                 may_open: &mut |_| 0,
                 open_file: &mut || 0,
                 truncate: &mut || 0,
+                post_open: &mut |_| 0,
             };
             let h = path_openat(
                 &mut table,
@@ -366,6 +370,7 @@ fn path_openat_and_do_o_path_through_backed_table() {
                 may_open: &mut |_| 0,
                 open_file: &mut || 0,
                 truncate: &mut || 0,
+                post_open: &mut |_| 0,
             };
             assert_eq!(
                 path_openat(

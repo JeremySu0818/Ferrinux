@@ -67,6 +67,7 @@ fn do_open_happy_and_truncate() {
                     truncated = true;
                     0
                 },
+                post_open: &mut |_| 0,
             },
         ),
         0
@@ -87,6 +88,7 @@ fn do_open_happy_and_truncate() {
                 may_open: &mut |_| panic!("no may_open"),
                 open_file: &mut || panic!("no open"),
                 truncate: &mut || panic!("no truncate"),
+                post_open: &mut |_| 0,
             },
         ),
         -22
@@ -108,6 +110,7 @@ fn do_open_happy_and_truncate() {
                 may_open: &mut |_| panic!("no may_open"),
                 open_file: &mut || panic!("no open"),
                 truncate: &mut || panic!("no truncate"),
+                post_open: &mut |_| 0,
             },
         ),
         -17
@@ -129,6 +132,7 @@ fn do_open_happy_and_truncate() {
                 may_open: &mut |_| panic!("no may_open"),
                 open_file: &mut || panic!("no open"),
                 truncate: &mut || panic!("no truncate"),
+                post_open: &mut |_| 0,
             },
         ),
         -134 // -EFTYPE (pinned errno.h)

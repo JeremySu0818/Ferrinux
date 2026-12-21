@@ -4,8 +4,9 @@
 //! the nop idmap (uid/gid are used directly); the
 //! POSIX ACL evaluation is modeled as `-EAGAIN`
 //! fall-through to the classic ugo bits.
-//! `devcgroup_inode_permission` /
-//! `security_inode_permission` are 0 seams.
+//! `devcgroup_inode_permission` is a 0 seam; the
+//! `security_inode_permission` LSM hook is consulted
+//! last by the `_lsm` variants (`None` = no LSM, 0).
 
 use super::dentry::DentryTable;
 use super::inode::{Inode, InodeTable};
@@ -162,8 +163,26 @@ fn sb_permission(sb: &super::superblock::SuperBlock, inode: &Inode, mask: u32) -
 /// `inode_permission()` (fs/namei.c:628): superblock
 /// gate, immutable gate, then `generic_permission`
 /// (the `IOP_FASTPERM` fast path; custom `->permission`
-/// hooks are a recorded absence).
+/// hooks are a recorded absence). No LSM hooks: the
+/// `security_inode_permission` hook defaults to 0.
 pub fn inode_permission(reg: &FileSystemRegistry, cred: &Cred, inode: &Inode, mask: u32) -> i32 {
+    inode_permission_lsm(reg, cred, inode, mask, None)
+}
+
+/// `inode_permission()` with the LSM hook: the upstream
+/// order is `sb_permission` → immutable gate →
+/// `do_inode_permission` (here `generic_permission`) →
+/// `devcgroup_inode_permission` (0 seam) →
+/// `security_inode_permission` last. A DAC denial is
+/// therefore reported before any LSM denial, and the
+/// hook runs only when every earlier gate passed.
+pub fn inode_permission_lsm(
+    reg: &FileSystemRegistry,
+    cred: &Cred,
+    inode: &Inode,
+    mask: u32,
+    lsm: Option<&mut super::lsm::LsmHooks<'_>>,
+) -> i32 {
     if let Some(sb) = reg.get(inode.i_sb) {
         let ret = sb_permission(sb, inode, mask);
         if ret != 0 {
@@ -173,14 +192,18 @@ pub fn inode_permission(reg: &FileSystemRegistry, cred: &Cred, inode: &Inode, ma
     if mask & MAY_WRITE != 0 && inode.is_immutable() {
         return -EPERM;
     }
-    generic_permission(cred, inode, mask)
+    let ret = generic_permission(cred, inode, mask);
+    if ret != 0 {
+        return ret;
+    }
+    super::lsm::security_inode_permission(lsm, cred, inode, mask)
 }
 
 /// `may_open()` (fs/namei.c:4237): the type-specific
 /// open gates, then `inode_permission`, the
 /// append-only rule, and the `O_NOATIME` owner rule.
 /// `flag` is the `open_flag` (O_* bits); `acc_mode`
-/// carries MAY_* bits.
+/// carries MAY_* bits. No LSM hooks (`None`).
 #[allow(clippy::too_many_arguments)] // the pinned may_open context
 pub fn may_open(
     reg: &FileSystemRegistry,
@@ -191,6 +214,27 @@ pub fn may_open(
     path: Path,
     acc_mode: u32,
     flag: u32,
+) -> i32 {
+    may_open_lsm(
+        reg, mounts, dentries, inodes, cred, path, acc_mode, flag, None,
+    )
+}
+
+/// `may_open()` with LSM hooks: identical to `may_open`,
+/// but the `inode_permission` step consults
+/// `security_inode_permission` last (see
+/// `inode_permission_lsm`).
+#[allow(clippy::too_many_arguments)] // the pinned may_open context
+pub fn may_open_lsm(
+    reg: &FileSystemRegistry,
+    mounts: &MountTable,
+    dentries: &DentryTable,
+    inodes: &InodeTable,
+    cred: &Cred,
+    path: Path,
+    acc_mode: u32,
+    flag: u32,
+    lsm: Option<&mut super::lsm::LsmHooks<'_>>,
 ) -> i32 {
     let Some(dentry) = dentries.get(path.dentry) else {
         return -ENOENT;
@@ -234,7 +278,7 @@ pub fn may_open(
         }
         _ => return -EINVAL, // VFS_BUG_ON_INODE model
     }
-    let error = inode_permission(reg, cred, inode, MAY_OPEN | acc_mode);
+    let error = inode_permission_lsm(reg, cred, inode, MAY_OPEN | acc_mode, lsm);
     if error != 0 {
         return error;
     }

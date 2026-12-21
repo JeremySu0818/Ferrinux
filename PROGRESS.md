@@ -39,9 +39,13 @@ RCU deferred reclamation landed (`crate::rcu`: grace-period
 queue, `rcu_free_sheaf`/`rcu_free_sheaf_nobarn`/`rcu_free_slab`,
 `SLAB_TYPESAFE_BY_RCU` deferral), and ctor execution over
 backing landed (`setup_object` runs `KmemCache::ctor` on every
-fresh-slab object). **Resume at:** credentials/LSM
-integration; then SMP/IRQ deferral and the remaining
-baseline inventory.
+fresh-slab object). Credentials/LSM open-path integration
+landed (`crate::lsm`: `security_inode_permission` last in
+`inode_permission_lsm`/`may_open_lsm`, `security_file_open`
+before `->open`, `security_file_post_open` before truncate,
+`security_file_truncate` after `get_write_access`;
+denial-ordering tested). **Resume at:** SMP/IRQ deferral
+and the remaining baseline inventory.
 Security checks and runtime integration remain open.
 
 **Verified scope.** [Current verification record](docs/evidence/foundation-audit/README.md)

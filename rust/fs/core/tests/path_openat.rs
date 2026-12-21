@@ -37,6 +37,7 @@ fn run(
         may_open: &mut |_| 0,
         open_file: &mut || 0,
         truncate: &mut || 0,
+        post_open: &mut |_| 0,
     };
     path_openat(files, dentries, inodes, op, flags, walk, special, &mut ops)
 }

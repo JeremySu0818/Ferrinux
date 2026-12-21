@@ -349,6 +349,7 @@ fn may_open_drives_do_open() {
                 },
                 open_file: &mut || panic!("denied before open"),
                 truncate: &mut || panic!("no truncate"),
+                post_open: &mut |_| 0,
             },
         ),
         -13
@@ -372,6 +373,7 @@ fn may_open_drives_do_open() {
                 },
                 open_file: &mut || 0,
                 truncate: &mut || panic!("no truncate"),
+                post_open: &mut |_| 0,
             },
         ),
         0

@@ -157,6 +157,10 @@ pub struct OpenOps<'a> {
     pub complete_walk: &'a mut dyn FnMut() -> i32,
     pub may_open: &'a mut dyn FnMut(u32) -> i32,
     pub open_file: &'a mut dyn FnMut() -> i32,
+    /// `security_file_post_open(file, op->acc_mode)`:
+    /// receives the *original* `acc_mode`, before the
+    /// `FMODE_CREATED` zeroing.
+    pub post_open: &'a mut dyn FnMut(u32) -> i32,
     pub truncate: &'a mut dyn FnMut() -> i32,
 }
 
@@ -165,6 +169,8 @@ pub struct OpenOps<'a> {
 /// resolution; `ops.may_open` models permission
 /// checks (receives `acc_mode`); `ops.open_file`
 /// models `vfs_open`'s `do_dentry_open`;
+/// `ops.post_open` models `security_file_post_open`
+/// (after `vfs_open` success, before truncate);
 /// `ops.truncate` models `handle_truncate`.
 #[allow(clippy::too_many_arguments)] // the pinned do_open context
 pub fn do_open<S: FileStore>(
@@ -210,6 +216,10 @@ pub fn do_open<S: FileStore>(
         return -EFTYPE;
     }
     let mut do_truncate = false;
+    // Upstream passes `op->acc_mode` (the original) to
+    // `security_file_post_open`, not the `FMODE_CREATED`
+    // zeroed local.
+    let orig_acc_mode = acc_mode;
     let mut acc_mode = acc_mode;
     if f_mode & FMODE_CREATED != 0 {
         open_flag &= !O_TRUNC;
@@ -227,6 +237,11 @@ pub fn do_open<S: FileStore>(
             // `do_dentry_open` sets FMODE_OPENED on success.
             files.update(file, |f| f.f_mode |= FMODE_OPENED);
         }
+    }
+    if error == 0 {
+        // `security_file_post_open`: only after `vfs_open`
+        // success; a denial skips the truncate below.
+        error = (ops.post_open)(orig_acc_mode);
     }
     if error == 0 && do_truncate {
         error = (ops.truncate)();

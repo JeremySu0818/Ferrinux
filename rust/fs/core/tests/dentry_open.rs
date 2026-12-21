@@ -64,7 +64,9 @@ fn dentry_open_read_regular() {
             Some(&mut |_, _| {
                 called = true;
                 0
-            })
+            }),
+            &Cred::new(0, 0),
+            None,
         ),
         0
     );
@@ -95,7 +97,17 @@ fn dentry_open_write_takes_access_and_no_llseek() {
         direct_io: false,
     };
     assert_eq!(
-        do_dentry_open(&mut files, &dentries, &mut inodes, h, Some(fops), 1, None),
+        do_dentry_open(
+            &mut files,
+            &dentries,
+            &mut inodes,
+            h,
+            Some(fops),
+            1,
+            None,
+            &Cred::new(0, 0),
+            None
+        ),
         0
     );
     let f = files.get(h).unwrap();
@@ -114,7 +126,17 @@ fn dentry_open_o_path_and_errors() {
     let h = files.alloc_empty_file(O_PATH).unwrap();
     files.get_mut(h).unwrap().f_path = Path { mnt, dentry: d };
     assert_eq!(
-        do_dentry_open(&mut files, &dentries, &mut inodes, h, None, 0, None),
+        do_dentry_open(
+            &mut files,
+            &dentries,
+            &mut inodes,
+            h,
+            None,
+            0,
+            None,
+            &Cred::new(0, 0),
+            None
+        ),
         0
     );
     let f = files.get(h).unwrap();
@@ -125,7 +147,17 @@ fn dentry_open_o_path_and_errors() {
     let h = files.alloc_empty_file(O_RDONLY).unwrap();
     files.get_mut(h).unwrap().f_path = Path { mnt, dentry: d };
     assert_eq!(
-        do_dentry_open(&mut files, &dentries, &mut inodes, h, None, 0, None),
+        do_dentry_open(
+            &mut files,
+            &dentries,
+            &mut inodes,
+            h,
+            None,
+            0,
+            None,
+            &Cred::new(0, 0),
+            None
+        ),
         -19
     );
     let f = files.get(h).unwrap();
@@ -146,7 +178,9 @@ fn dentry_open_o_path_and_errors() {
             h,
             Some(fops),
             1,
-            Some(&mut |_, _| -5)
+            Some(&mut |_, _| -5),
+            &Cred::new(0, 0),
+            None,
         ),
         -5
     );
@@ -172,7 +206,9 @@ fn dentry_open_o_path_and_errors() {
                 ..Default::default()
             }),
             1,
-            None
+            None,
+            &Cred::new(0, 0),
+            None,
         ),
         -22
     );
@@ -195,7 +231,7 @@ fn handle_truncate_zeroes_size_and_privs() {
     // suid and sgid both drop.
     let cred = Cred::new(1000, 1000);
     assert_eq!(
-        handle_truncate(&_reg, &cred, &dentries, &mut inodes, &files, h),
+        handle_truncate(&_reg, &cred, &dentries, &mut inodes, &files, h, None),
         0
     );
     let inode = inodes.get(inode_handle).unwrap();
@@ -205,7 +241,7 @@ fn handle_truncate_zeroes_size_and_privs() {
     assert_eq!(inode.write_access, 0);
     // Missing file: -ENOENT.
     assert_eq!(
-        handle_truncate(&_reg, &cred, &dentries, &mut inodes, &files, 31),
+        handle_truncate(&_reg, &cred, &dentries, &mut inodes, &files, 31, None),
         -2
     );
 }
@@ -222,7 +258,7 @@ fn handle_truncate_root_retains_privs() {
     // returns 0, so the bits survive the truncate.
     let root = Cred::new(0, 0).with_cap(CAP_FSETID);
     assert_eq!(
-        handle_truncate(&_reg, &root, &dentries, &mut inodes, &files, h),
+        handle_truncate(&_reg, &root, &dentries, &mut inodes, &files, h, None),
         0
     );
     let inode = inodes.get(inode_handle).unwrap();
