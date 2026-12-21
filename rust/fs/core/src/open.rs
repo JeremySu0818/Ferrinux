@@ -17,12 +17,12 @@ pub const O_EXCL: u32 = 1 << 7;
 pub const O_NOCTTY: u32 = 1 << 8;
 pub const O_TRUNC: u32 = 1 << 9;
 pub const O_DIRECT: u32 = 1 << 14;
-pub const O_PATH: u32 = 0o10000000;
+pub const O_PATH: u32 = 1 << 21;
 /// `__O_TMPFILE` (uapi/asm-generic/fcntl.h).
 pub const __O_TMPFILE: u32 = 1 << 22;
 pub const O_APPEND: u32 = 1 << 10;
 pub const O_NOATIME: u32 = 1 << 18;
-pub const __O_REGULAR: u32 = 0o200000;
+pub const __O_REGULAR: u32 = 1 << 30;
 
 /// `struct file` value model.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

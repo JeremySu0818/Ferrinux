@@ -26,7 +26,7 @@ pub fn unsigned_offsets(no_llseek: bool) -> bool {
 /// it does, or `-ENXIO`.
 pub fn must_set_pos(f_pos: i64, offset: &mut i64, whence: i32, eof: i64) -> i32 {
     match whence {
-        SEEK_END => *offset += eof,
+        SEEK_END => *offset = offset.wrapping_add(eof),
         SEEK_CUR => {
             if *offset == 0 {
                 *offset = f_pos;
@@ -92,7 +92,7 @@ pub fn generic_file_llseek_size(
         return offset;
     }
     if whence == SEEK_CUR {
-        return vfs_setpos(files, file, f_pos + offset, maxsize, no_llseek);
+        return vfs_setpos(files, file, f_pos.wrapping_add(offset), maxsize, no_llseek);
     }
     vfs_setpos(files, file, offset, maxsize, no_llseek)
 }
@@ -111,12 +111,12 @@ pub fn default_llseek(
 ) -> i64 {
     let f_pos = files.get(file).map(|f| f.f_pos).unwrap_or(0);
     match whence {
-        SEEK_END => offset += eof,
+        SEEK_END => offset = offset.wrapping_add(eof),
         SEEK_CUR => {
             if offset == 0 {
                 return f_pos;
             }
-            offset += f_pos;
+            offset = offset.wrapping_add(f_pos);
         }
         SEEK_DATA => {
             if offset as u64 >= eof as u64 {
