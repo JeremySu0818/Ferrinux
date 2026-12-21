@@ -119,6 +119,42 @@ fn do_ftruncate_gates() {
 }
 
 #[test]
+fn ksys_truncate_lookup_and_estale_retry() {
+    let (reg, mut inodes, mut dentries, _m, mnt) = setup();
+    let cred = Cred::new(1000, 1000);
+    let root = dentries.dentries.iter().position(|d| d.is_some()).unwrap();
+    let d = add_inode(&mut inodes, &mut dentries, root, S_IFREG | 0o644, 1000);
+    let path = Path { mnt, dentry: d };
+    // Happy path through the lookup hook.
+    assert_eq!(
+        ksys_truncate(&reg, &cred, &dentries, &mut inodes, 32, &mut |_f| Ok(path)),
+        0
+    );
+    assert_eq!(inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_size, 32);
+    // Lookup error propagates.
+    assert_eq!(
+        ksys_truncate(&reg, &cred, &dentries, &mut inodes, 10, &mut |_f| Err(-2)),
+        -2
+    );
+    // Negative length: -EINVAL, hook not called.
+    let mut calls = 0;
+    assert_eq!(
+        ksys_truncate(&reg, &cred, &dentries, &mut inodes, -1, &mut |_f| {
+            calls += 1;
+            Ok(path)
+        }),
+        -22
+    );
+    assert_eq!(calls, 0);
+    // A lookup error of -ESTALE propagates (the
+    // retry only fires on vfs_truncate's -ESTALE).
+    assert_eq!(
+        ksys_truncate(&reg, &cred, &dentries, &mut inodes, 64, &mut |_f| Err(-ESTALE)),
+        -ESTALE
+    );
+}
+
+#[test]
 fn ksys_ftruncate_fd_gates() {
     let (reg, mut inodes, mut dentries, _m, mnt) = setup();
     let cred = Cred::new(1000, 1000);

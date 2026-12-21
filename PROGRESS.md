@@ -1265,6 +1265,11 @@ print at its upstream position).
   image `48cb9d6e…`): fd lookup + negative
   length gate over `do_ftruncate`. Host cells
   3/3.
+- KSYS_TRUNCATE LANDED (matrix fs-ksys-truncate
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-ksys-truncate/`; image
+  `47bd1464…`): lookup hook + `-ESTALE`
+  retry over `vfs_truncate`. Host cells 4/4.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

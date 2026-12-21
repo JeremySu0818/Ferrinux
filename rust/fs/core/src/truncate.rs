@@ -16,7 +16,8 @@ use super::open::FileTable;
 use super::permission::{inode_permission, Cred};
 use super::superblock::FileSystemRegistry;
 use super::{
-    EBADF, EINVAL, EISDIR, ENOENT, EPERM, FMODE_WRITE, MAY_WRITE, NIL, S_IFDIR, S_IFMT, S_IFREG,
+    EBADF, EINVAL, EISDIR, ENOENT, EPERM, ESTALE, FMODE_WRITE, LOOKUP_FOLLOW, LOOKUP_REVAL,
+    MAY_WRITE, NIL, S_IFDIR, S_IFMT, S_IFREG,
 };
 
 /// `MAX_NON_LFS` (include/linux/fs.h:1318).
@@ -129,4 +130,37 @@ pub fn ksys_ftruncate(
         return -EBADF;
     }
     do_ftruncate(reg, cred, files, dentries, inodes, entry.file, length, flags)
+}
+
+/// `ksys_truncate()` (fs/open.c:129): negative
+/// length → `-EINVAL`, then `filename_lookup`
+/// with `LOOKUP_FOLLOW` (a caller hook here —
+/// no userspace-string resolver exists yet),
+/// `vfs_truncate`, and a single `-ESTALE`
+/// retry with `LOOKUP_REVAL`.
+#[allow(clippy::too_many_arguments)] // the pinned ksys_truncate context
+pub fn ksys_truncate(
+    reg: &FileSystemRegistry,
+    cred: &Cred,
+    dentries: &DentryTable,
+    inodes: &mut InodeTable,
+    length: i64,
+    lookup: &mut dyn FnMut(u32) -> Result<Path, i32>,
+) -> i32 {
+    if length < 0 {
+        return -EINVAL;
+    }
+    let mut lookup_flags = LOOKUP_FOLLOW;
+    loop {
+        let path = match lookup(lookup_flags) {
+            Ok(path) => path,
+            Err(e) => return e,
+        };
+        let err = vfs_truncate(reg, cred, dentries, inodes, path, length);
+        if err == -ESTALE && lookup_flags & LOOKUP_REVAL == 0 {
+            lookup_flags |= LOOKUP_REVAL;
+            continue;
+        }
+        return err;
+    }
 }
