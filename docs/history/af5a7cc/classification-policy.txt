@@ -1,0 +1,7 @@
+## Permanent rule (per AGENTS.md 2026-12-18)
+New units are implemented FUNCTIONAL-FIRST with their logging. An
+ANNOUNCE MODEL window may only be added when its subsystem is a
+strictly later dependency, must be labeled here at creation, and must
+be REPLACED (its derivation deleted) when the functional subsystem
+lands — with the byte-exact golden DIFF-PASS re-earned from the
+functional path before removal is committed.

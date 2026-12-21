@@ -62,13 +62,3 @@ Reference: `/home/jeremy/ferrinux-ref/linux @ d88db0afbbce`
 | `init` | 17 | 7,245 |
 | `ipc` | 13 | 9,895 |
 | `certs` | 12 | 1,413 |
-
-## Implementation classification (added 2026-12-18)
-
-Per the AGENTS.md Execution-discipline amendment (2026-12-18), every
-implemented component is explicitly classified FUNCTIONAL / PARTIAL
-MODEL / ANNOUNCE MODEL / INTEGRATED in
-`07-implementation-classification.md`; `status-map.json` carries the
-component-level `classification` fields. Boot-log output windows are
-output_derivation evidence only and never count as subsystem
-implementation.

@@ -1,0 +1,1032 @@
+{
+  "generated": "2026-12-21T11:52:58.631509+00:00",
+  "ref_tree": "/home/jeremy/ferrinux-ref/linux",
+  "baseline": "linux-stable-v7.3.9@d88db0afbbce",
+  "ref_config": "/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z/.config",
+  "generator": "/home/jeremy/ferrinux/tools/oracle/slub-init/generate_oracle.py",
+  "extraction": "anchor line -> first '{' -> brace-balanced end; pre_lines prepended for multi-line signatures",
+  "is_enabled_assertion": {
+    "CONFIG_HARDENED_USERCOPY": 0,
+    "CONFIG_MEMCG": 0,
+    "CONFIG_NUMA": 1,
+    "CONFIG_PREEMPT_RT": 0,
+    "CONFIG_SLAB_BUCKETS": 0,
+    "CONFIG_SLAB_FREELIST_HARDENED": 0,
+    "CONFIG_SLAB_OBJ_EXT": 0,
+    "CONFIG_SLUB_TINY": 0,
+    "CONFIG_ZONE_DMA": 1
+  },
+  "occurrence_selections": [
+    {
+      "label": "pfmemalloc_match",
+      "anchor_hits": 2,
+      "selected": 1
+    },
+    {
+      "label": "__kmem_cache_free_bulk",
+      "anchor_hits": 2,
+      "selected": 1
+    },
+    {
+      "label": "__refill_objects_any",
+      "anchor_hits": 2,
+      "selected": 0
+    },
+    {
+      "label": "refill_objects",
+      "anchor_hits": 2,
+      "selected": 1
+    },
+    {
+      "label": "__kmem_cache_alloc_bulk",
+      "anchor_hits": 2,
+      "selected": 1
+    }
+  ],
+  "fragments": [
+    {
+      "label": "get_node",
+      "anchor": "static inline struct kmem_cache_node *get_node(struct kmem_cache *s, int node)",
+      "source": "mm/slub.c",
+      "start_line": 469,
+      "end_line": 472,
+      "sha256": "bbc54a2f1977c1934a4d8c388a186abe1ae429fd66f862842ad80c5aa04ec516"
+    },
+    {
+      "label": "get_barn_node",
+      "anchor": "static inline struct node_barn *get_barn_node(struct kmem_cache *s, int node)",
+      "source": "mm/slub.c",
+      "start_line": 474,
+      "end_line": 477,
+      "sha256": "d4bded99e0234ef5bd3ceafd757603c3fff4696e802f5907140ce7967383ab5b"
+    },
+    {
+      "label": "inc_slabs_node",
+      "anchor": "static inline void inc_slabs_node(struct kmem_cache *s, int node, int objects)",
+      "source": "mm/slub.c",
+      "start_line": 1711,
+      "end_line": 1717,
+      "sha256": "2e156686adfcc2abc7ec1bf47d7d750721ee1c34f73c669caab6d886da9931b4"
+    },
+    {
+      "label": "dec_slabs_node",
+      "anchor": "static inline void dec_slabs_node(struct kmem_cache *s, int node, int objects)",
+      "source": "mm/slub.c",
+      "start_line": 1718,
+      "end_line": 1724,
+      "sha256": "a6d0162be0f427d8cffebd11e3de515bc02850a57b35b2af17bfc55e1cfb49c1"
+    },
+    {
+      "label": "order_objects",
+      "anchor": "static inline unsigned int order_objects(unsigned int order, unsigned int size)",
+      "source": "mm/slub.c",
+      "start_line": 607,
+      "end_line": 610,
+      "sha256": "8f1c2911c365d642708c6e39d9549f9668cb77bd5ddb5ba611d8649bc36354ca"
+    },
+    {
+      "label": "oo_make",
+      "anchor": "static inline struct kmem_cache_order_objects oo_make(unsigned int order,",
+      "source": "mm/slub.c",
+      "start_line": 612,
+      "end_line": 620,
+      "sha256": "1ce0c19a0a2342d2062278f8283f5d7427d0a961beddcbf9b75a603286bc317c"
+    },
+    {
+      "label": "oo_order",
+      "anchor": "static inline unsigned int oo_order(struct kmem_cache_order_objects x)",
+      "source": "mm/slub.c",
+      "start_line": 622,
+      "end_line": 625,
+      "sha256": "c93cbb4d5e3c42a627b29229a649b11929732d6e60e9c1be0a1952307ef1ebef"
+    },
+    {
+      "label": "oo_objects",
+      "anchor": "static inline unsigned int oo_objects(struct kmem_cache_order_objects x)",
+      "source": "mm/slub.c",
+      "start_line": 627,
+      "end_line": 630,
+      "sha256": "b62025bdb3c2b1b1534f0482a198eeb702953ef474d9c02faf3f5654df076539"
+    },
+    {
+      "label": "freelist_ptr_encode",
+      "anchor": "static inline freeptr_t freelist_ptr_encode(const struct kmem_cache *s,",
+      "source": "mm/slub.c",
+      "start_line": 532,
+      "end_line": 543,
+      "sha256": "11f16cf3c7ba0b7b643deefff023088d2ae59bc5eb9e6128864e1a5d926cf5dd"
+    },
+    {
+      "label": "freelist_ptr_decode",
+      "anchor": "static inline void *freelist_ptr_decode(const struct kmem_cache *s,",
+      "source": "mm/slub.c",
+      "start_line": 545,
+      "end_line": 556,
+      "sha256": "13a7f03c0a3515c058e4102e34025f8037f9b1fedd2a0bc208e58878d898586c"
+    },
+    {
+      "label": "set_freepointer",
+      "anchor": "static inline void set_freepointer(struct kmem_cache *s, void *object, void *fp)",
+      "source": "mm/slub.c",
+      "start_line": 569,
+      "end_line": 579,
+      "sha256": "243475e13bb247686f5bb731df03a07bb20a75d096549c2378cccd8206d7a7a0"
+    },
+    {
+      "label": "get_freepointer",
+      "anchor": "static inline void *get_freepointer(struct kmem_cache *s, void *object)",
+      "source": "mm/slub.c",
+      "start_line": 558,
+      "end_line": 567,
+      "sha256": "96b6b700b99b46d7a10cd9ca149d06d7bf4f2cbaa66c5f6cb673338f47c130c7"
+    },
+    {
+      "label": "calculate_alignment",
+      "anchor": "static unsigned int calculate_alignment(slab_flags_t flags,",
+      "source": "mm/slab_common.c",
+      "start_line": 128,
+      "end_line": 150,
+      "sha256": "b4b6a23f28ee31cb6a6eb31f7046323e2291b19b3b0efd4361b38bab962636c0"
+    },
+    {
+      "label": "barn_init",
+      "anchor": "static void barn_init(struct node_barn *barn)",
+      "source": "mm/slub.c",
+      "start_line": 3297,
+      "end_line": 3305,
+      "sha256": "9185616e220f6e20738b7deb1d8b79b8a4f3f3cc75b738d49170497d0d8eaf86"
+    },
+    {
+      "label": "next_slab_obj",
+      "anchor": "static inline void *next_slab_obj(struct kmem_cache *s,",
+      "source": "mm/slub.c",
+      "start_line": 3674,
+      "end_line": 3696,
+      "sha256": "7dff8c92fd009d06de6fe510b8a90e89eac5db3b3172fa16bb857e601e019c16"
+    },
+    {
+      "label": "init_slab_obj_iter",
+      "anchor": "static inline void init_slab_obj_iter(struct kmem_cache *s, struct slab *slab,",
+      "source": "mm/slub.c",
+      "start_line": 3724,
+      "end_line": 3753,
+      "sha256": "2f6b3595bb279751826a10f7c27b8fd10e7390df7836deff552e999d702e9ef8"
+    },
+    {
+      "label": "build_slab_freelist",
+      "anchor": "static inline void build_slab_freelist(struct kmem_cache *s, struct slab *slab,",
+      "source": "mm/slub.c",
+      "start_line": 3699,
+      "end_line": 3721,
+      "sha256": "443a21439081ee2a6f312785d99dcef28886d79efb6b952ad9c871baaf7e4f2a"
+    },
+    {
+      "label": "freeptr_outside_object",
+      "anchor": "static inline bool freeptr_outside_object(struct kmem_cache *s)",
+      "source": "mm/slub.c",
+      "start_line": 584,
+      "end_line": 587,
+      "sha256": "2185e5b62a090bb753bf3f2af541c8687e47ceab6343a3482dc539888e38f882"
+    },
+    {
+      "label": "slab_test_pfmemalloc",
+      "anchor": "static inline bool slab_test_pfmemalloc(const struct slab *slab)",
+      "source": "mm/slub.c",
+      "start_line": 636,
+      "end_line": 639,
+      "sha256": "36258ed74c315ef38cd3ff04df52057a28bba2f6d765da1173e42aae7df4ad67"
+    },
+    {
+      "label": "slab_set_pfmemalloc",
+      "anchor": "static inline void slab_set_pfmemalloc(struct slab *slab)",
+      "source": "mm/slub.c",
+      "start_line": 641,
+      "end_line": 644,
+      "sha256": "54c1b5833171baea3f66b2cc1d27222e461a34efd8acc4efa389e35d157b281a"
+    },
+    {
+      "label": "__slab_clear_pfmemalloc",
+      "anchor": "static inline void __slab_clear_pfmemalloc(struct slab *slab)",
+      "source": "mm/slub.c",
+      "start_line": 646,
+      "end_line": 649,
+      "sha256": "946d6bee1a713b345c5bb20a5d5fb2456141155f90c14131a116bbbc9964f28f"
+    },
+    {
+      "label": "slab_lock",
+      "anchor": "static __always_inline void slab_lock(struct slab *slab)",
+      "source": "mm/slub.c",
+      "start_line": 654,
+      "end_line": 657,
+      "sha256": "c60c4c1f6943e932b5aa3388405ae2c0e052a9e44cb9567f1d0b55dd65739894"
+    },
+    {
+      "label": "slab_unlock",
+      "anchor": "static __always_inline void slab_unlock(struct slab *slab)",
+      "source": "mm/slub.c",
+      "start_line": 659,
+      "end_line": 662,
+      "sha256": "0827691877ec1be160e48523b63390ccbe86b9ff4aab0942b9c26d9625a45552"
+    },
+    {
+      "label": "__update_freelist_fast",
+      "anchor": "__update_freelist_fast(struct slab *slab, struct freelist_counters *old,",
+      "source": "mm/slub.c",
+      "start_line": 664,
+      "end_line": 675,
+      "sha256": "b66ae22dd5e1362b61f8d4221b84ab15bab4f6c89a037a81b5abdbb96380053c"
+    },
+    {
+      "label": "__update_freelist_slow",
+      "anchor": "__update_freelist_slow(struct slab *slab, struct freelist_counters *old,",
+      "source": "mm/slub.c",
+      "start_line": 677,
+      "end_line": 694,
+      "sha256": "b654d1c820f69cfff15cfd9f7929ad7ae0ab58a645b42dccc352889eeba9450e"
+    },
+    {
+      "label": "__slab_update_freelist",
+      "anchor": "bool __slab_update_freelist(struct kmem_cache *s, struct slab *slab,",
+      "source": "mm/slub.c",
+      "start_line": 703,
+      "end_line": 727,
+      "sha256": "927c114778615537018c12a1a50b4afa6ca9277121afa38aad91efc3ff968f2f"
+    },
+    {
+      "label": "slab_update_freelist",
+      "anchor": "bool slab_update_freelist(struct kmem_cache *s, struct slab *slab,",
+      "source": "mm/slub.c",
+      "start_line": 729,
+      "end_line": 754,
+      "sha256": "4b9fe9a80c99f1dfe9fb3fa1997afde7e6b422a93429a378667859927458980b"
+    },
+    {
+      "label": "slab_test_node_partial",
+      "anchor": "static inline bool slab_test_node_partial(const struct slab *slab)",
+      "source": "mm/slub.c",
+      "start_line": 3577,
+      "end_line": 3580,
+      "sha256": "686f42ced4348211230919477c1ddfc32affa813807381c2c236fcad2e734351"
+    },
+    {
+      "label": "slab_set_node_partial",
+      "anchor": "static inline void slab_set_node_partial(struct slab *slab)",
+      "source": "mm/slub.c",
+      "start_line": 3582,
+      "end_line": 3585,
+      "sha256": "162c2377bf1ed02d70979af570ef8d306574926449155c969f0bc1cd1266126e"
+    },
+    {
+      "label": "slab_clear_node_partial",
+      "anchor": "static inline void slab_clear_node_partial(struct slab *slab)",
+      "source": "mm/slub.c",
+      "start_line": 3587,
+      "end_line": 3590,
+      "sha256": "473dbbe34663071f9783b1053582c68bb611fac3978853424e2634300f77b922"
+    },
+    {
+      "label": "set_node_partial_state",
+      "anchor": "static inline void set_node_partial_state(struct kmem_cache_node *n,",
+      "source": "mm/slub.c",
+      "start_line": 3595,
+      "end_line": 3600,
+      "sha256": "9da12b605517ed389fc2c31f492e2e6d5210f65a63f51443f70d254cc2c6645d"
+    },
+    {
+      "label": "clear_node_partial_state",
+      "anchor": "static inline void clear_node_partial_state(struct kmem_cache_node *n,",
+      "source": "mm/slub.c",
+      "start_line": 3619,
+      "end_line": 3624,
+      "sha256": "507b0e86e7b9598eac45dde0849990cb154e60a3670c885bffb0fa4a960cd34f"
+    },
+    {
+      "label": "__add_partial",
+      "anchor": "__add_partial(struct kmem_cache_node *n, struct slab *slab, enum add_mode mode)",
+      "source": "mm/slub.c",
+      "start_line": 3602,
+      "end_line": 3610,
+      "sha256": "eade7be1643e846eaa3b9456f0bb48d868730f44872de9da9399e13bb7fa8abf"
+    },
+    {
+      "label": "add_partial",
+      "anchor": "static inline void add_partial(struct kmem_cache_node *n,",
+      "source": "mm/slub.c",
+      "start_line": 3612,
+      "end_line": 3617,
+      "sha256": "d1d640f6871baf84fae47d713806f8152fa078800e8f015f6f593ce3803077f0"
+    },
+    {
+      "label": "remove_partial",
+      "anchor": "static inline void remove_partial(struct kmem_cache_node *n,",
+      "source": "mm/slub.c",
+      "start_line": 3626,
+      "end_line": 3632,
+      "sha256": "22e69d6ffa8425d0e2b157eb53d5bfcd3e0dc977dd11b717ca75ccde4ef19292"
+    },
+    {
+      "label": "alloc_slab_page",
+      "anchor": "static inline struct slab *alloc_slab_page(gfp_t flags, int node,",
+      "source": "mm/slub.c",
+      "start_line": 3339,
+      "end_line": 3365,
+      "sha256": "13b500ef367a1d4b3858bb531d1ee041a34545947b44de47d4110620ec42cd59"
+    },
+    {
+      "label": "allocate_slab",
+      "anchor": "static struct slab *allocate_slab(struct kmem_cache *s, gfp_t flags,",
+      "source": "mm/slub.c",
+      "start_line": 3447,
+      "end_line": 3507,
+      "sha256": "87e083d220054eed5434ab8bffd7139d9e9bd0350acc828cfe697e46ce3bb558"
+    },
+    {
+      "label": "new_slab",
+      "anchor": "static struct slab *new_slab(struct kmem_cache *s, gfp_t flags,",
+      "source": "mm/slub.c",
+      "start_line": 3509,
+      "end_line": 3520,
+      "sha256": "19218646ab9e01a9a238a3545c4af6a809d4b2676e6be70f798118225d0b16f5"
+    },
+    {
+      "label": "alloc_from_new_slab",
+      "anchor": "static unsigned int alloc_from_new_slab(struct kmem_cache *s, struct slab *slab,",
+      "source": "mm/slub.c",
+      "start_line": 4484,
+      "end_line": 4530,
+      "sha256": "ee6f75b2861b086e77186ef0c2bfc98b8714deba7ea844b8023aa38958b43863"
+    },
+    {
+      "label": "__alloc_empty_sheaf",
+      "anchor": "static struct slab_sheaf *__alloc_empty_sheaf(struct kmem_cache *s, gfp_t gfp,",
+      "source": "mm/slub.c",
+      "start_line": 2808,
+      "end_line": 2833,
+      "sha256": "fcbde9cdee7f7384b1c74aa16337c839180662a58e072bceca2b0c1cc7d8bdad"
+    },
+    {
+      "label": "alloc_empty_sheaf",
+      "anchor": "static inline struct slab_sheaf *alloc_empty_sheaf(struct kmem_cache *s,",
+      "source": "mm/slub.c",
+      "start_line": 2835,
+      "end_line": 2844,
+      "sha256": "3d9b82859ff4420dc281fd52238c1d284e380d4ac7cd19f327b692cac56bde9d"
+    },
+    {
+      "label": "free_empty_sheaf",
+      "anchor": "static void free_empty_sheaf(struct kmem_cache *s, struct slab_sheaf *sheaf)",
+      "source": "mm/slub.c",
+      "start_line": 2868,
+      "end_line": 2871,
+      "sha256": "69a92851587bf0c18e457ba94b7c710b69a470fce3211cd31fec328759981b08"
+    },
+    {
+      "label": "calculate_sheaf_capacity",
+      "anchor": "static unsigned int calculate_sheaf_capacity(struct kmem_cache *s,",
+      "source": "mm/slub.c",
+      "start_line": 7969,
+      "end_line": 8014,
+      "sha256": "e1668887910f4b3b2cec5655465e67c666d0037df34c2ac5549869292d15bf69"
+    },
+    {
+      "label": "calculate_sizes",
+      "anchor": "static int calculate_sizes(struct kmem_cache_args *args, struct kmem_cache *s)",
+      "source": "mm/slub.c",
+      "start_line": 8020,
+      "end_line": 8174,
+      "sha256": "627946bc63e816278e73f103282bcb0232f5be5ee44b18248b817a59debeb2f3"
+    },
+    {
+      "label": "init_kmem_cache_node",
+      "anchor": "init_kmem_cache_node(struct kmem_cache_node *n)",
+      "source": "mm/slub.c",
+      "start_line": 7775,
+      "end_line": 7786,
+      "sha256": "357a2b46b69fa74dd18e43eabd9ea2f6b39cb5a7607259c2eadeeca1f423560b"
+    },
+    {
+      "label": "init_percpu_sheaves",
+      "anchor": "static int init_percpu_sheaves(struct kmem_cache *s)",
+      "source": "mm/slub.c",
+      "start_line": 7804,
+      "end_line": 7844,
+      "sha256": "956b0e5385d7eda61e24aab142abbc2cd8f3a61bf22239e063f3e3f6900153fb"
+    },
+    {
+      "label": "early_kmem_cache_node_alloc",
+      "anchor": "static void early_kmem_cache_node_alloc(int node)",
+      "source": "mm/slub.c",
+      "start_line": 7857,
+      "end_line": 7895,
+      "sha256": "3488f22b9c641cda206f41d452f449cf1142975e77b8369707a65a75c429e17f"
+    },
+    {
+      "label": "init_kmem_cache_nodes",
+      "anchor": "static int init_kmem_cache_nodes(struct kmem_cache *s)",
+      "source": "mm/slub.c",
+      "start_line": 7930,
+      "end_line": 7967,
+      "sha256": "b36bc5c6824b2d59bedb373d15cc1cdf95f5b4b5a5e1159b1c383b4a9d8c6cc8"
+    },
+    {
+      "label": "do_kmem_cache_create",
+      "anchor": "int do_kmem_cache_create(struct kmem_cache *s, const char *name,",
+      "source": "mm/slub.c",
+      "start_line": 8815,
+      "end_line": 8912,
+      "sha256": "c146d39006b093cb6c5c89a13ba7fe8e8c3274d66ef6b79e96bb97fe8a64e501"
+    },
+    {
+      "label": "create_boot_cache",
+      "anchor": "void __init create_boot_cache(struct kmem_cache *s, const char *name,",
+      "source": "mm/slab_common.c",
+      "start_line": 711,
+      "end_line": 740,
+      "sha256": "9ce8e3a4aca6669dd2f22b76c7888dbab8711cdc83db16667bddcb86befdc062"
+    },
+    {
+      "label": "bootstrap",
+      "anchor": "static struct kmem_cache * __init bootstrap(struct kmem_cache *static_cache)",
+      "source": "mm/slub.c",
+      "start_line": 8644,
+      "end_line": 8665,
+      "sha256": "627ad4751ede1b5efad1264e881a956d25636a54df6218da4ac8f6523b7e54f7"
+    },
+    {
+      "label": "bootstrap_cache_sheaves",
+      "anchor": "static void __init bootstrap_cache_sheaves(struct kmem_cache *s)",
+      "source": "mm/slub.c",
+      "start_line": 8672,
+      "end_line": 8724,
+      "sha256": "1054547d774e7c49b780057ea3f43f1a369cffddacce0b42c2722ae4d5343d96"
+    },
+    {
+      "label": "bootstrap_kmalloc_sheaves",
+      "anchor": "static void __init bootstrap_kmalloc_sheaves(void)",
+      "source": "mm/slub.c",
+      "start_line": 8726,
+      "end_line": 8739,
+      "sha256": "7bef3827fec484c37ee88ad0d366fdd21835820f4135be953d7872c6b43e0549"
+    },
+    {
+      "label": "create_kmalloc_cache",
+      "anchor": "static struct kmem_cache *__init create_kmalloc_cache(const char *name,",
+      "source": "mm/slab_common.c",
+      "start_line": 742,
+      "end_line": 755,
+      "sha256": "0e1a51f61492e2c3fa81022d5bd90b565061f63e4386c09b387fa4c1ba30535f"
+    },
+    {
+      "label": "new_kmalloc_cache",
+      "anchor": "new_kmalloc_cache(int idx, enum kmalloc_cache_type type)",
+      "source": "mm/slab_common.c",
+      "start_line": 971,
+      "end_line": 1029,
+      "sha256": "11a16c3220fbe7b2e9c7091021eae593f9972510e214cbfb0907cd9a716aa404"
+    },
+    {
+      "label": "create_kmalloc_caches",
+      "anchor": "void __init create_kmalloc_caches(void)",
+      "source": "mm/slab_common.c",
+      "start_line": 1036,
+      "end_line": 1066,
+      "sha256": "17761b650607413456a0124de5896aa1c5f10fb8f9f345ea0bad62b988385faf"
+    },
+    {
+      "label": "kmem_cache_init",
+      "anchor": "void __init kmem_cache_init(void)",
+      "source": "mm/slub.c",
+      "start_line": 8741,
+      "end_line": 8803,
+      "sha256": "faf289c4d96c0a144d40047b378e5abcbd0ec6c024b0ea15ffce54f5edf58558"
+    },
+    {
+      "label": "slab_unmergeable",
+      "anchor": "int slab_unmergeable(struct kmem_cache *s)",
+      "source": "mm/slab_common.c",
+      "start_line": 155,
+      "end_line": 175,
+      "sha256": "9ad6061a0bd736c48630b6e07872fd3c8e0cb9c4632ee25ea07da0f27f4a315e"
+    },
+    {
+      "label": "slab_args_unmergeable",
+      "anchor": "bool slab_args_unmergeable(struct kmem_cache_args *args, slab_flags_t flags)",
+      "source": "mm/slab_common.c",
+      "start_line": 177,
+      "end_line": 192,
+      "sha256": "6a7597aed6f46ea161064af123be9384632d69bd8e9606749aceaf8ef44dd063"
+    },
+    {
+      "label": "find_mergeable",
+      "anchor": "static struct kmem_cache *find_mergeable(unsigned int size, slab_flags_t flags,",
+      "source": "mm/slab_common.c",
+      "start_line": 194,
+      "end_line": 230,
+      "sha256": "3827c2a66018f4c69ad3ad472fd53956ada913e05c78a852e35f5b8fd29b64ca"
+    },
+    {
+      "label": "create_cache",
+      "anchor": "static struct kmem_cache *create_cache(const char *name,",
+      "source": "mm/slab_common.c",
+      "start_line": 232,
+      "end_line": 264,
+      "sha256": "95e72cd255ea57afdbe19eca470c255e85d107e84e53c589c41047d75a62b63f"
+    },
+    {
+      "label": "__kmem_cache_alias",
+      "anchor": "__kmem_cache_alias(const char *name, unsigned int size, slab_flags_t flags,",
+      "source": "mm/slab_common.c",
+      "start_line": 266,
+      "end_line": 289,
+      "sha256": "c2022b6cdc182517b766bb8c1739a39ad2e44a9b24cee13bf01629c3dca441c3"
+    },
+    {
+      "label": "__kmem_cache_create_args",
+      "anchor": "struct kmem_cache *__kmem_cache_create_args(const char *name,",
+      "source": "mm/slab_common.c",
+      "start_line": 318,
+      "end_line": 408,
+      "sha256": "51ae68d2648d9e6ee394730583ac07dc6ec16cae5485d4b7dacf4283ba758bc9"
+    },
+    {
+      "label": "__free_slab",
+      "anchor": "__free_slab(struct kmem_cache *s, struct slab *slab, bool allow_spin)",
+      "source": "mm/slub.c",
+      "start_line": 3522,
+      "end_line": 3537,
+      "sha256": "6791983bd94926a38e40e429150f24a27be78b61e293d1303620a9d7cb644e9d"
+    },
+    {
+      "label": "rcu_free_slab",
+      "anchor": "static void rcu_free_slab(struct rcu_head *h)",
+      "source": "mm/slub.c",
+      "start_line": 3548,
+      "end_line": 3553,
+      "sha256": "761993e68299a2cf00eecbce0c89b3bff2873cf1018c70c7c98343e512a5290d"
+    },
+    {
+      "label": "free_slab",
+      "anchor": "static void free_slab(struct kmem_cache *s, struct slab *slab)",
+      "source": "mm/slub.c",
+      "start_line": 3555,
+      "end_line": 3569,
+      "sha256": "a60d640a0f558741d0b4e36c1484e511df5fc36856adfa7d24a567d53d8d717c"
+    },
+    {
+      "label": "discard_slab",
+      "anchor": "static void discard_slab(struct kmem_cache *s, struct slab *slab)",
+      "source": "mm/slub.c",
+      "start_line": 3571,
+      "end_line": 3575,
+      "sha256": "66edd88c8e262d08c56a70ee5596429355226bcf1b5130ab256cfe1d26bd3583"
+    },
+    {
+      "label": "__slab_free",
+      "anchor": "__slab_free(struct kmem_cache *s, struct slab *slab,",
+      "source": "mm/slub.c",
+      "start_line": 5801,
+      "end_line": 5905,
+      "sha256": "e0e3e3979e4da26741fc0db5ce62271d4d882cbf107460f41ae513c6a59bcb81"
+    },
+    {
+      "label": "get_freelist_nofreeze",
+      "anchor": "get_freelist_nofreeze(struct kmem_cache *s, struct slab *slab,",
+      "source": "mm/slub.c",
+      "start_line": 4448,
+      "end_line": 4467,
+      "sha256": "0801937b9475bc1b4a0095653993e29660d277a8dcae80e0cda2ff7659c5202a"
+    },
+    {
+      "label": "maybe_wipe_obj_freeptr",
+      "anchor": "void maybe_wipe_obj_freeptr(struct kmem_cache *s,",
+      "source": "mm/slub.c",
+      "start_line": 4475,
+      "end_line": 4482,
+      "sha256": "65113dee962e2e3c28126d98909cef08ff3c5f62f1359ea24d713df490f018da"
+    },
+    {
+      "label": "pfmemalloc_match",
+      "anchor": "static inline bool pfmemalloc_match(struct slab *slab, gfp_t gfpflags)",
+      "source": "mm/slub.c",
+      "start_line": 4432,
+      "end_line": 4438,
+      "sha256": "9e0fa9a477b18710cebed53436fdecf59b56c2d3cae6357d1aed9a02a798826a"
+    },
+    {
+      "label": "__slab_try_return_freelist",
+      "anchor": "__slab_try_return_freelist(struct kmem_cache *s,",
+      "source": "mm/slub.c",
+      "start_line": 5764,
+      "end_line": 5791,
+      "sha256": "46437ac6d10d9002d085021ea6a9099cbbf6ad8a65ab3650bdbc50e6801c3e20"
+    },
+    {
+      "label": "build_detached_freelist",
+      "anchor": "int build_detached_freelist(struct kmem_cache *s, size_t size,",
+      "source": "mm/slub.c",
+      "start_line": 7248,
+      "end_line": 7306,
+      "sha256": "1cc65321105e30d86407c8150330570de816e135ecd81c2f73c0a0319a2e5668"
+    },
+    {
+      "label": "__kmem_cache_free_bulk",
+      "anchor": "static void __kmem_cache_free_bulk(struct kmem_cache *s, size_t size, void **p)",
+      "source": "mm/slub.c",
+      "start_line": 7312,
+      "end_line": 7330,
+      "sha256": "dc797b9ae68fa578c8bf33fb94433a6323bced11c3c31347f22fe769d5ae6550"
+    },
+    {
+      "label": "get_barn",
+      "anchor": "static inline struct node_barn *get_barn(struct kmem_cache *s)",
+      "source": "mm/slub.c",
+      "start_line": 482,
+      "end_line": 485,
+      "sha256": "318d90129d34d725a86890952329fa606a04f0052641c616953edf0a831a02e7"
+    },
+    {
+      "label": "barn_get_empty_sheaf",
+      "anchor": "barn_get_empty_sheaf(struct node_barn *barn,",
+      "source": "mm/slub.c",
+      "start_line": 3142,
+      "end_line": 3166,
+      "sha256": "2b06917495d350d2c7d9b821e1fc14213919ef18452e614c9c20d7b60d7e4c02"
+    },
+    {
+      "label": "barn_put_empty_sheaf",
+      "anchor": "static void barn_put_empty_sheaf(struct node_barn *barn, struct slab_sheaf *sheaf)",
+      "source": "mm/slub.c",
+      "start_line": 3174,
+      "end_line": 3184,
+      "sha256": "10f3d897cd9006ac4814affe3d3b9c3eaf79a0cc83f6067b1129be1a7b9cf6c8"
+    },
+    {
+      "label": "barn_put_full_sheaf",
+      "anchor": "static void barn_put_full_sheaf(struct node_barn *barn, struct slab_sheaf *sheaf)",
+      "source": "mm/slub.c",
+      "start_line": 3186,
+      "end_line": 3196,
+      "sha256": "e6eec9155a45ea3c4058c4053fa75bb4eff65e52010a9b8395e4d64394737888"
+    },
+    {
+      "label": "barn_replace_empty_sheaf",
+      "anchor": "barn_replace_empty_sheaf(struct node_barn *barn, struct slab_sheaf *empty,",
+      "source": "mm/slub.c",
+      "start_line": 3230,
+      "end_line": 3257,
+      "sha256": "360da0947d3f3ba255175c1c5141a7bb562d94ccb73a1cfc8a6fc46c7a4ebdbd"
+    },
+    {
+      "label": "barn_replace_full_sheaf",
+      "anchor": "barn_replace_full_sheaf(struct node_barn *barn, struct slab_sheaf *full,",
+      "source": "mm/slub.c",
+      "start_line": 3263,
+      "end_line": 3295,
+      "sha256": "19330bb97fd8554ec41fc783eb673d12360232ae27ef4d9901a00d1f8a825449"
+    },
+    {
+      "label": "get_partial_node_bulk",
+      "anchor": "get_partial_node_bulk(struct kmem_cache *s,",
+      "source": "mm/slub.c",
+      "start_line": 3820,
+      "end_line": 3886,
+      "sha256": "3caf815e48ef860992a629e3c6e5d851cca64743eb451276ba409acd8834f209"
+    },
+    {
+      "label": "get_from_partial_node",
+      "anchor": "get_from_partial_node(struct kmem_cache *s,",
+      "source": "mm/slub.c",
+      "start_line": 3891,
+      "end_line": 3951,
+      "sha256": "d5077550b3cd3a4d4ac4f42c9b1a69dbe794c83bced6de2d5f0fcffe6a92a200"
+    },
+    {
+      "label": "get_from_any_partial",
+      "anchor": "get_from_any_partial(struct kmem_cache *s, gfp_t gfp_flags,",
+      "source": "mm/slub.c",
+      "start_line": 3956,
+      "end_line": 4026,
+      "sha256": "b2bba8448ff467f0cfec42bb60cf4d6a4782871cb5ce29059454d69aa9859197"
+    },
+    {
+      "label": "get_from_partial",
+      "anchor": "get_from_partial(struct kmem_cache *s, int node, gfp_t flags,",
+      "source": "mm/slub.c",
+      "start_line": 4031,
+      "end_line": 4045,
+      "sha256": "3b9f11d145de10b3313fd290b9eae06397435cffa25c41f3968a3974720e33f7"
+    },
+    {
+      "label": "refill_sheaf",
+      "anchor": "static int refill_sheaf(struct kmem_cache *s, struct slab_sheaf *sheaf,",
+      "source": "mm/slub.c",
+      "start_line": 2877,
+      "end_line": 2897,
+      "sha256": "c5d79498d1088dcd3f2f644d89e93ffbfb8f37427bf08c5c1c674f3a13f074bf"
+    },
+    {
+      "label": "sheaf_flush_unused",
+      "anchor": "static void sheaf_flush_unused(struct kmem_cache *s, struct slab_sheaf *sheaf)",
+      "source": "mm/slub.c",
+      "start_line": 2984,
+      "end_line": 2994,
+      "sha256": "733e2a5e7419e98b152656a3509424a2ea99d30b377dcab81875c28f22d5adf6"
+    },
+    {
+      "label": "__refill_objects_node",
+      "anchor": "__refill_objects_node(struct kmem_cache *s, void **p, gfp_t gfp, unsigned int min,",
+      "source": "mm/slub.c",
+      "start_line": 7360,
+      "end_line": 7431,
+      "sha256": "582ef1540b0288206445108265bf670d98e61d366195ecd13a31ce27bde2eb3a"
+    },
+    {
+      "label": "__refill_objects_any",
+      "anchor": "__refill_objects_any(struct kmem_cache *s, void **p, gfp_t gfp, unsigned int min,",
+      "source": "mm/slub.c",
+      "start_line": 7434,
+      "end_line": 7483,
+      "sha256": "703bcd07a1b5da607933915580ec1b84b77bd0c35ef1cc9b521f441b03bac7cf"
+    },
+    {
+      "label": "refill_objects",
+      "anchor": "refill_objects(struct kmem_cache *s, void **p, gfp_t gfp, unsigned int min,",
+      "source": "mm/slub.c",
+      "start_line": 7493,
+      "end_line": 7528,
+      "sha256": "f1a9d23804efa9e381f443978d6899db17caaf121d5e7115d3b4afc4db1b1a51"
+    },
+    {
+      "label": "__pcs_replace_empty_main",
+      "anchor": "__pcs_replace_empty_main(struct kmem_cache *s, struct slub_percpu_sheaves *pcs,",
+      "source": "mm/slub.c",
+      "start_line": 4719,
+      "end_line": 4830,
+      "sha256": "7fd7711f05b5aa7b65885a77263392cf4da368154d17fc31494580c65ae152d9"
+    },
+    {
+      "label": "alloc_from_pcs",
+      "anchor": "void *alloc_from_pcs(struct kmem_cache *s, gfp_t gfp, unsigned int alloc_flags, int node)",
+      "source": "mm/slub.c",
+      "start_line": 4833,
+      "end_line": 4883,
+      "sha256": "6539a56c0c8bd03b8407bd470db59aaf922e8a72cf57037314a8e1656a0a5637"
+    },
+    {
+      "label": "alloc_from_pcs_bulk",
+      "anchor": "unsigned int alloc_from_pcs_bulk(struct kmem_cache *s, size_t size, void **p)",
+      "source": "mm/slub.c",
+      "start_line": 4886,
+      "end_line": 4962,
+      "sha256": "cac19af316e4c1fbca7b7898e438508d0a170a3a019eb7e210331ff16f610c2d"
+    },
+    {
+      "label": "apply_strict_numa_policy",
+      "anchor": "apply_strict_numa_policy(int node)",
+      "source": "mm/slub.c",
+      "start_line": 4612,
+      "end_line": 4635,
+      "sha256": "dbce0eec579adfa521b29c913d22b9c53f697709e1833dfd33747608d243c8d0"
+    },
+    {
+      "label": "slab_pre_alloc_hook",
+      "anchor": "struct kmem_cache *slab_pre_alloc_hook(struct kmem_cache *s, gfp_t flags)",
+      "source": "mm/slub.c",
+      "start_line": 4638,
+      "end_line": 4648,
+      "sha256": "3e75bab6867b08baa8cc11c8ac7e12cc53fd75c60751f969fdd68af4d12b8736"
+    },
+    {
+      "label": "slab_post_alloc_hook",
+      "anchor": "bool slab_post_alloc_hook(struct kmem_cache *s, gfp_t flags, size_t size,",
+      "source": "mm/slub.c",
+      "start_line": 4651,
+      "end_line": 4709,
+      "sha256": "76a3af4f83df61aa01620ab26288985b0f3aa05a931df7728b72a26f558e95aa"
+    },
+    {
+      "label": "___slab_alloc",
+      "anchor": "static void *___slab_alloc(struct kmem_cache *s, gfp_t gfpflags, int node,",
+      "source": "mm/slub.c",
+      "start_line": 4539,
+      "end_line": 4610,
+      "sha256": "78007c69fefa12be9de545ed4c30a567f73111854cb3a48c9ef5584cde05d7cf"
+    },
+    {
+      "label": "__kmem_cache_alloc_bulk",
+      "anchor": "static bool __kmem_cache_alloc_bulk(struct kmem_cache *s, gfp_t flags,",
+      "source": "mm/slub.c",
+      "start_line": 7530,
+      "end_line": 7561,
+      "sha256": "1964c97d15e9c202a777b2656f5bc3e017eade92afef06d71001fbe364f44c05"
+    },
+    {
+      "label": "slab_alloc_node",
+      "anchor": "void *slab_alloc_node(struct kmem_cache *s,",
+      "source": "mm/slub.c",
+      "start_line": 4975,
+      "end_line": 5005,
+      "sha256": "308be5af6bcded8e86181fe56c279f31874de0b4a93272aec680fb72b6ab9405"
+    },
+    {
+      "label": "kmem_cache_alloc_noprof",
+      "anchor": "void *kmem_cache_alloc_noprof(struct kmem_cache *s, gfp_t gfpflags)",
+      "source": "mm/slub.c",
+      "start_line": 5007,
+      "end_line": 5021,
+      "sha256": "f2d4b8487bafb95be4841f9e37a734df8cc722dfad833dd737ec5b2304dc7f31"
+    },
+    {
+      "label": "kmem_cache_alloc_node_noprof",
+      "anchor": "void *kmem_cache_alloc_node_noprof(struct kmem_cache *s, gfp_t gfpflags, int node)",
+      "source": "mm/slub.c",
+      "start_line": 5065,
+      "end_line": 5079,
+      "sha256": "050221fbce03d8dd360dbcfa3485631ec89ba8475bf1d6a1c645453f025170da"
+    },
+    {
+      "label": "kmem_cache_alloc_bulk_noprof",
+      "anchor": "bool kmem_cache_alloc_bulk_noprof(struct kmem_cache *s, gfp_t flags,",
+      "source": "mm/slub.c",
+      "start_line": 7580,
+      "end_line": 7640,
+      "sha256": "f6f1d8fc5c6a69f4b2aaf9a47bff88fb38b30607ed4881ae6a0bcad1b1e85a40"
+    },
+    {
+      "label": "__kmalloc_cache_node_noprof",
+      "anchor": "void *__kmalloc_cache_node_noprof(struct kmem_cache *s, gfp_t gfpflags,",
+      "source": "mm/slub.c",
+      "start_line": 5649,
+      "end_line": 5665,
+      "sha256": "b7dc292367b422ad5cecc5605dd446bf0b788633246b7bd362e65a69183112a3"
+    },
+    {
+      "label": "__do_kmalloc_node",
+      "anchor": "void *__do_kmalloc_node(kmem_buckets *b, gfp_t flags, int node,",
+      "source": "mm/slub.c",
+      "start_line": 5475,
+      "end_line": 5498,
+      "sha256": "4b4725d0af488602083bbc8794eb5788be26e3643b44b445e1f547a86386e7b0"
+    },
+    {
+      "label": "__kmalloc_node_noprof",
+      "anchor": "void *__kmalloc_node_noprof(DECL_KMALLOC_PARAMS(size, b, token), gfp_t flags, int node)",
+      "source": "mm/slub.c",
+      "start_line": 5499,
+      "end_line": 5509,
+      "sha256": "5aa25abeb6956730cbf3c0e61e21c3410919f04eddd72fb858e6e3bf3b43f31e"
+    },
+    {
+      "label": "__kmalloc_flags_noprof",
+      "anchor": "void *__kmalloc_flags_noprof(DECL_TOKEN_PARAMS(size, token), gfp_t flags,",
+      "source": "mm/slub.c",
+      "start_line": 5673,
+      "end_line": 5689,
+      "sha256": "b20b18847dc89414112f53f67d6b642064af02e324c2ac5f8a00607026479c54"
+    },
+    {
+      "label": "__sheaf_flush_main_batch",
+      "anchor": "static unsigned int __sheaf_flush_main_batch(struct kmem_cache *s)",
+      "source": "mm/slub.c",
+      "start_line": 2918,
+      "end_line": 2944,
+      "sha256": "763d34c560ae6ce47aad79127582eb836f75547adc8c03795910e327722499a6"
+    },
+    {
+      "label": "sheaf_flush_main",
+      "anchor": "static void sheaf_flush_main(struct kmem_cache *s)",
+      "source": "mm/slub.c",
+      "start_line": 2946,
+      "end_line": 2956,
+      "sha256": "80b09b2fc3d79cb866beca368add62f2d64c40c715449233a2aebabfd92890c9"
+    },
+    {
+      "label": "sheaf_try_flush_main",
+      "anchor": "static bool sheaf_try_flush_main(struct kmem_cache *s)",
+      "source": "mm/slub.c",
+      "start_line": 2961,
+      "end_line": 2976,
+      "sha256": "e0369b2af36fe61b387eae5eda8e1015ec69f6f711f1a7ce0467cd5bbf27f8a0"
+    },
+    {
+      "label": "__pcs_install_empty_sheaf",
+      "anchor": "static void __pcs_install_empty_sheaf(struct kmem_cache *s,",
+      "source": "mm/slub.c",
+      "start_line": 5925,
+      "end_line": 5961,
+      "sha256": "035977308e2ab382c391124f053c370fade9d239972d8246bf21de67d5323b97"
+    },
+    {
+      "label": "__pcs_replace_full_main",
+      "anchor": "__pcs_replace_full_main(struct kmem_cache *s, struct slub_percpu_sheaves *pcs,",
+      "source": "mm/slub.c",
+      "start_line": 5971,
+      "end_line": 6089,
+      "sha256": "29f6b1525a100226c99577f36786e6230fe09e811f57440ff4dea48807efe7a8"
+    },
+    {
+      "label": "free_to_pcs",
+      "anchor": "bool free_to_pcs(struct kmem_cache *s, void *object, bool allow_spin)",
+      "source": "mm/slub.c",
+      "start_line": 6096,
+      "end_line": 6119,
+      "sha256": "a0b863d99d7110f953613c1487512a7117e8f5815c133150fd367071f99066fb"
+    },
+    {
+      "label": "can_free_to_pcs",
+      "anchor": "static __always_inline bool can_free_to_pcs(struct slab *slab)",
+      "source": "mm/slub.c",
+      "start_line": 6319,
+      "end_line": 6368,
+      "sha256": "e0420e78e14991a35f15fdb0e34092bfd31eb454593efe0cd47113e7118b1ff5"
+    },
+    {
+      "label": "slab_free_freelist_hook",
+      "anchor": "bool slab_free_freelist_hook(struct kmem_cache *s, void **head, void **tail,",
+      "source": "mm/slub.c",
+      "start_line": 2753,
+      "end_line": 2794,
+      "sha256": "3b833125d171d4ad928d436d7202a0e8857f5c12aa83c359303bacf3e461a6a3"
+    },
+    {
+      "label": "slab_free_bulk",
+      "anchor": "void slab_free_bulk(struct kmem_cache *s, struct slab *slab, void *head,",
+      "source": "mm/slub.c",
+      "start_line": 6622,
+      "end_line": 6635,
+      "sha256": "e59fd0dd1dd89b0d5e542152107b4f9b9be1916625f1c7f7a41f123e13d9a03e"
+    },
+    {
+      "label": "__free_to_pcs_batch",
+      "anchor": "static unsigned int __free_to_pcs_batch(struct kmem_cache *s, size_t size, void **p)",
+      "source": "mm/slub.c",
+      "start_line": 6377,
+      "end_line": 6437,
+      "sha256": "6808f22b13e66d5defa587ebb8bed3e1ba1a63ad05e88a1b52f46d67a60961d7"
+    },
+    {
+      "label": "free_to_pcs_bulk",
+      "anchor": "static void free_to_pcs_bulk(struct kmem_cache *s, size_t size, void **p)",
+      "source": "mm/slub.c",
+      "start_line": 6444,
+      "end_line": 6502,
+      "sha256": "2a6febfdcc8ba9beee4c85592a3378f30a8c34820ab535a42e09c74b7a4609f3"
+    },
+    {
+      "label": "kmem_cache_free_bulk",
+      "anchor": "void kmem_cache_free_bulk(struct kmem_cache *s, size_t size, void **p)",
+      "source": "mm/slub.c",
+      "start_line": 7333,
+      "end_line": 7357,
+      "sha256": "a500fec81ca2103ec8ce8f6ae206e121c97f7c3c1a0f5cf1a3164f6a1ce3c56c"
+    },
+    {
+      "label": "slab_free",
+      "anchor": "void slab_free(struct kmem_cache *s, struct slab *slab, void *object,",
+      "source": "mm/slub.c",
+      "start_line": 6591,
+      "end_line": 6605,
+      "sha256": "7808fb3548882052f4da6abe05213e69ebdb054e34bc65b30380c1bf2caff621"
+    },
+    {
+      "label": "kmem_cache_free",
+      "anchor": "void kmem_cache_free(struct kmem_cache *s, void *x)",
+      "source": "mm/slub.c",
+      "start_line": 6704,
+      "end_line": 6725,
+      "sha256": "115baffc94a33a381fe6b9d441cda0f405152305663e25b701f48f35dc93e917"
+    },
+    {
+      "label": "kfree",
+      "anchor": "void kfree(const void *object)",
+      "source": "mm/slub.c",
+      "start_line": 6869,
+      "end_line": 6891,
+      "sha256": "c5e187f1d8748890cff3547830b6679b33a37e3a7c3b6ac231b3562a948743c7"
+    },
+    {
+      "label": "slab_ksize",
+      "anchor": "static inline size_t slab_ksize(struct slab *slab)",
+      "source": "mm/slub.c",
+      "start_line": 6728,
+      "end_line": 6755,
+      "sha256": "6bcfc448310a32b154311dcbb66f217f9f04808a15209c27757f43a7c0413953"
+    },
+    {
+      "label": "__ksize",
+      "anchor": "static size_t __ksize(const void *object)",
+      "source": "mm/slub.c",
+      "start_line": 6757,
+      "end_line": 6780,
+      "sha256": "0bceb94d3b0a9bc3081abef37f043eb67f2ab84e31a8f723b3c1cc29d1e770ef"
+    },
+    {
+      "label": "ksize",
+      "anchor": "size_t ksize(const void *objp)",
+      "source": "mm/slub.c",
+      "start_line": 6794,
+      "end_line": 6815,
+      "sha256": "4e89289a96c59e68fb5b06478d967a3ca920c1960aca08bd90009878f4fdad50"
+    }
+  ]
+}

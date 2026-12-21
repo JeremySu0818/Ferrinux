@@ -1,17 +1,13 @@
-# Integration classification (2026-12-21)
+# Integration notes from 2026-12-21
 
-Every landed unit falls into exactly one
-class. A host test passing does **not**
-promote a unit to upstream equivalence, and
-a matrix pass does **not** prove runtime
-integration of the unit's semantics. This
-document is the authoritative distinction;
-`PROGRESS.md` entries are shorthand for it.
+These lists identify investigation targets. Older class letters overlapped
+and used A differently from inventory 08. Use the separate dimensions in
+[verification](../engineering/verification.md) for current claims.
 
-## Class A — runtime-integrated
+## Reported payload paths
 
-Wired into the payload, boot-visible or
-syscall-live, gated by the 20-boot matrix.
+Check each caller and its actual state effects before claiming integration.
+Matrix coverage alone cannot establish any of the following operations.
 
 - F-era boot chain: initrd, printk, page/zone/
   sparsemem, buddy, initcalls, clocksource/
@@ -42,21 +38,17 @@ syscall-live, gated by the 20-boot matrix.
   geteuid/getegid/getppid/getsid/getpgid, iopl,
   reboot, exit→panic).
 
-## Class B — host-tested upstream-equivalent models
+## Reported host models
 
-Semantics verified against the pinned source
-(and, where available, differential oracles),
-but **not** wired into the payload runtime.
-Valid host models; payload integration is a
-separate, still-open obligation.
+Coverage is partial, including below model capacity.
 
 - `mm/mmap` VMA model: `do_mmap`, `do_mmap_file`,
   `do_munmap`, `do_mprotect`, `do_mremap`,
   `do_madvise`, `do_mlock`/`do_munlock`, `do_brk`,
   `remap_file_pages`, `vm_mmap`, `get_unmapped_area`
   (top-down, `MAP_32BIT`, `MAP_ABOVE4G`),
-  `mmap_region` merge. *Below the 64-VMA cap
-  only — see Class C.*
+  `mmap_region` merge. See the capacity and split tests in
+  [the boundary audit](../evidence/vma-boundaries/README.md).
 - `fs-core` syscall layer: open, dentry_open,
   filename_create, read/write, truncate,
   llseek, stat/statx/statfs, mknod, symlink,
@@ -76,7 +68,7 @@ separate, still-open obligation.
 - `lib/rbtree`, `lib/list`, `lib/llist`,
   `lib/xarray` (model environment).
 
-## Class C — host-tested partial models
+## Known gaps across both lists
 
 Recorded deviations, seams, or structural
 substitutes. **Not** upstream-equivalent
@@ -85,7 +77,7 @@ until the listed obligation lands.
 | Area | Deviation / seam |
 |---|---|
 | fs-core tables | Fixed capacities: 64 inodes, 128 dentries, 16 superblocks, 16 mounts, 32 files, 64 fds. Exhaustion returns honest `-ENOMEM`/`-EMFILE` (tested). Upstream allocates dynamically (slab/kmalloc). |
-| `mm/mmap` | 64-entry sorted VMA array instead of the dynamic Maple Tree; semantics identical below the cap. |
+| `mm/mmap` | 64-entry sorted VMA array instead of the dynamic Maple Tree; boundary corrections and remaining gaps in [foundations](foundations.md). |
 | Dentry names | Fixed `[u8; 256]` array; upstream uses inline/external `qstr` allocation. Capacity covers `NAME_MAX` (255). |
 | Security / POSIX ACL | Hooks are 0-seams; ACL evaluation falls through to ugo bits (`-EAGAIN` model). |
 | RCU / locking | No RCU read-side or lock ordering in host models; single-CPU era assumption. |
@@ -97,10 +89,10 @@ until the listed obligation lands.
 | `kernel/exit` | Stack-usage check only; no `do_exit` lifecycle. |
 | `lib/xarray` | Model environment (`XaEnv`), not the full `xa_store`/`xa_load` node tree. |
 
-## Foundational obligations (blocking for Class B → A)
+## Prerequisites for wider integration
 
-1. **Dynamic allocation**: integrate the SLUB
-   model into the payload and migrate fs-core
+1. **Dynamic allocation**: complete the existing partial SLUB
+   path and migrate fs-core
    tables and the VMA list off fixed arrays.
    Do not enlarge the arrays as a substitute.
 2. **Security model**: LSM hook surface and
@@ -108,7 +100,7 @@ until the listed obligation lands.
    fall-through seams.
 3. **RCU/locking**: read-side protection and
    lock ordering for shared structures.
-4. **Runtime integration**: wire Class B
+4. **Runtime integration**: wire host-only
    units into the payload behind the same
    matrix gates, one dependency-ready unit
    at a time.

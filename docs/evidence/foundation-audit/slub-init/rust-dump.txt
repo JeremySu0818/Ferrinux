@@ -1,0 +1,1670 @@
+Q 15 0 0
+V 86016 0
+L 1000 0 64 41 1 kmem_cache_node 41
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 9 1 kmem_cache 9
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 8 1 kmalloc-256 8
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+O A kmalloc-64 4112896
+O A kmalloc-64 4112832
+O A kmalloc-64 4112768
+O A kmalloc-64 4120384
+O F kmalloc-64 4120384
+O F kmalloc-64 4112768
+O F kmalloc-64 4112832
+O F kmalloc-64 4112896
+O A kmalloc-64 4112896
+O A kmalloc-64 4112832
+Q 15 0 0
+V 86016 0
+L 1000 0 64 41 1 kmem_cache_node 41
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 9 1 kmem_cache 9
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 62 1 kmalloc-64 62
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 8 1 kmalloc-256 8
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+O A kmem_cache 4110592
+O F kmem_cache 4110592
+Q 15 0 0
+V 86016 0
+L 1000 0 64 41 1 kmem_cache_node 41
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 9 1 kmem_cache 9
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 8 1 kmalloc-256 8
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+O A kmalloc-64 4112896
+O A kmalloc-64 4112832
+O A kmem_cache 4110592
+O F kmem_cache 4110592
+O F kmalloc-64 4112832
+O F kmalloc-64 4112896
+O A kmalloc-64 4112896
+O F kmalloc-64 4112896
+Q 15 0 0
+V 86016 0
+L 1000 0 64 41 1 kmem_cache_node 41
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 9 1 kmem_cache 9
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 8 1 kmalloc-256 8
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+O A kmalloc-128 4127744
+O A kmalloc-128 4127872
+O A kmalloc-128 4128000
+O F kmalloc-128 4128000
+O F kmalloc-128 4127872
+O F kmalloc-128 4127744
+Q 15 0 0
+V 86016 0
+L 1000 0 64 41 1 kmem_cache_node 41
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 9 1 kmem_cache 9
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 27 1 kmalloc-128 27
+L 1008 0 16 8 1 kmalloc-256 8
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 6 1 kmalloc-512 6
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+O A kmalloc-512 12296192
+O A kmalloc-512 12295680
+O A kmalloc-512 12295168
+O A kmalloc-512 12294656
+O A kmalloc-512 12294144
+O A kmalloc-512 12293632
+O A kmalloc-512 12293120
+O A kmalloc-512 12292608
+O A kmalloc-512 12292096
+O A kmalloc-512 12291584
+O A kmalloc-512 12291072
+O A kmalloc-512 12290560
+Q 18 5 0
+V 98304 0
+L 1000 0 64 41 1 kmem_cache_node 41
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 9 1 kmem_cache 9
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 9 1 kmalloc-256 9
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 16 0 kmalloc-512 -1
+L 3000 0 8 8 0 kmalloc-512 -1
+L 3001 0 8 8 0 kmalloc-512 -1
+L 3002 0 8 1 1 kmalloc-512 1
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 9 120 3002
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+O A kmalloc-512 12296192
+O A kmalloc-512 12295680
+O A kmalloc-512 12295168
+O A kmalloc-512 12294656
+O A kmalloc-512 12294144
+O A kmalloc-512 12293632
+O A kmalloc-512 12293120
+O A kmalloc-512 12292608
+O A kmalloc-512 12292096
+O A kmalloc-512 12291584
+O A kmalloc-512 12291072
+O A kmalloc-512 12290560
+O A kmalloc-512 12290048
+O A kmalloc-512 12289536
+O A kmalloc-512 12289024
+O A kmalloc-512 12288512
+O A kmalloc-512 12288000
+O A kmalloc-512 8240640
+O A kmalloc-512 8240128
+O A kmalloc-512 8239616
+O A kmalloc-512 8239104
+O A kmalloc-512 8238592
+O A kmalloc-512 8238080
+O A kmalloc-512 8237568
+O A kmalloc-512 8237056
+O A kmalloc-512 8236544
+O A kmalloc-512 8236032
+O A kmalloc-512 8235520
+O A kmalloc-512 12310528
+O A kmalloc-512 12310016
+O F kmalloc-512 12310016
+O F kmalloc-512 12310528
+O F kmalloc-512 8235520
+O F kmalloc-512 8236032
+O F kmalloc-512 8236544
+O F kmalloc-512 8237056
+O F kmalloc-512 8237568
+O F kmalloc-512 8238080
+O F kmalloc-512 8238592
+O F kmalloc-512 8239104
+O F kmalloc-512 8239616
+O F kmalloc-512 8240128
+O F kmalloc-512 8240640
+O F kmalloc-512 12288000
+O F kmalloc-512 12288512
+O F kmalloc-512 12289024
+O F kmalloc-512 12289536
+O F kmalloc-512 12290048
+O F kmalloc-512 12290560
+O F kmalloc-512 12291072
+O F kmalloc-512 12291584
+O F kmalloc-512 12292096
+O F kmalloc-512 12292608
+O F kmalloc-512 12293120
+O F kmalloc-512 12293632
+O F kmalloc-512 12294144
+O F kmalloc-512 12294656
+O F kmalloc-512 12295168
+O F kmalloc-512 12295680
+O F kmalloc-512 12296192
+Q 21 2 0
+V 110592 0
+L 1000 0 64 41 1 kmem_cache_node 41
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 9 1 kmem_cache 9
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 9 1 kmalloc-256 9
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 16 0 kmalloc-512 -1
+L 3000 0 8 8 0 kmalloc-512 -1
+L 3001 0 8 8 0 kmalloc-512 -1
+L 3002 0 8 8 0 kmalloc-512 -1
+L 3003 0 8 8 0 kmalloc-512 -1
+L 3004 0 8 8 0 kmalloc-512 -1
+L 3005 0 8 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 12 144 3005
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+Q 15 0 0
+V 86016 0
+L 1000 0 64 41 1 kmem_cache_node 41
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 9 1 kmem_cache 9
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 8 1 kmalloc-256 8
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+Q 18 29 0
+V 98304 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 9 1 kmalloc-256 9
+L 1010 0 8 8 0 kmalloc-512 -1
+L 1011 0 8 8 0 kmalloc-512 -1
+L 1012 0 8 1 1 kmalloc-512 1
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 16 0 kmalloc-512 -1
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N foo 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 9 120 1012
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+Q 15 32 0
+V 86016 0
+L 1000 0 64 41 1 kmem_cache_node 41
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 9 1 kmem_cache 9
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 8 1 kmalloc-256 8
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+Q 17 30 0
+V 94208 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 16 0 kmalloc-256 -1
+L 1010 0 16 16 0 kmalloc-256 -1
+L 1011 0 16 5 1 kmalloc-256 5
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N inode_cache 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 4 64 1011
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+Q 18 29 0
+V 98304 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 9 1 kmalloc-256 9
+L 1010 0 8 8 0 kmalloc-512 -1
+L 1011 0 8 8 0 kmalloc-512 -1
+L 1012 0 8 1 1 kmalloc-512 1
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 16 0 kmalloc-512 -1
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N filp 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 9 120 1012
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+Q 15 32 0
+V 86016 0
+L 1000 0 64 41 1 kmem_cache_node 41
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 9 1 kmem_cache 9
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 8 1 kmalloc-256 8
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+Q 17 30 0
+V 94208 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 16 0 kmalloc-256 -1
+L 1010 0 16 16 0 kmalloc-256 -1
+L 1011 0 16 5 1 kmalloc-256 5
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N bfilp 0 0 0
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 4 64 1011
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+Q 15 32 0
+V 86016 0
+L 1000 0 64 41 1 kmem_cache_node 41
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 9 1 kmem_cache 9
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 8 1 kmalloc-256 8
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+Q 17 30 0
+V 94208 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 16 0 kmalloc-256 -1
+L 1010 0 16 16 0 kmalloc-256 -1
+L 1011 0 16 5 1 kmalloc-256 5
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 4 64 1011
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+N mnt_cache 0 0 0
+Q 17 62 8
+V 94208 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 32 0 kmalloc-128 -1
+L 1008 0 16 8 1 kmalloc-256 8
+L 1010 0 32 32 0 kmalloc-128 -1
+L 1011 0 32 20 1 kmalloc-128 20
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 6 1 kmalloc-512 6
+N bdev_cache 0 0 0
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 3 96 1011
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+O A vb1c 4513792
+O A vb1c 4514096
+O A vb1c 4514400
+O A vb1c 4514704
+O A vb1c 4515008
+O A vb1c 4515312
+O A vb1c 4515616
+O A vb1c 4515920
+O F vb1c 4515920
+O F vb1c 4515616
+O F vb1c 4515312
+O F vb1c 4515008
+O F vb1c 4514704
+O F vb1c 4514400
+O F vb1c 4514096
+O F vb1c 4513792
+O A vb1c 4514704
+O A vb1c 4514400
+O A vb1c 4514096
+O A vb1c 4513792
+O F vb1c 4513792
+O F vb1c 4514096
+O F vb1c 4514400
+O F vb1c 4514704
+Q 18 5 0
+V 98304 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 16 0 kmalloc-256 -1
+L 1100 0 16 16 0 kmalloc-256 -1
+L 1101 0 16 5 1 kmalloc-256 5
+L 1102 0 13 8 1 vb1c 8
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 4 64 1101
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+N vb1c 1 1 13 1102
+O A vb2c 4513792
+O A vb2c 4514096
+O A vb2c 4514400
+O A vb2c 4514704
+O A vb2c 4515008
+O A vb2c 4515312
+O A vb2c 4515616
+O A vb2c 4515920
+O A vb2c 4516224
+O A vb2c 4516528
+O A vb2c 4516832
+O A vb2c 4517136
+O A vb2c 4517440
+O A vb2c 4517888
+O A vb2c 4518192
+O A vb2c 4518496
+O A vb2c 4518800
+O A vb2c 4519104
+O A vb2c 4519408
+O A vb2c 4519712
+O A vb2c 4520016
+O A vb2c 4520320
+O A vb2c 4520624
+O A vb2c 4520928
+O A vb2c 4521232
+O A vb2c 4521536
+O A vb2c 4521984
+O A vb2c 4522288
+O A vb2c 4522592
+O A vb2c 4522896
+O A vb2c 4523200
+O A vb2c 4523504
+O A vb2c 4523808
+O A vb2c 4524112
+O A vb2c 4524416
+O A vb2c 4524720
+O A vb2c 4525024
+O A vb2c 4525328
+O A vb2c 4525632
+O A vb2c 4526080
+O A vb2c 4526384
+O A vb2c 4526688
+O A vb2c 4526992
+O A vb2c 4527296
+O A vb2c 4527600
+O A vb2c 4527904
+O A vb2c 4528208
+O A vb2c 4528512
+O A vb2c 4528816
+O A vb2c 4529120
+O A vb2c 4529424
+O A vb2c 4529728
+O A vb2c 4530176
+O A vb2c 4530480
+O A vb2c 4530784
+O A vb2c 4531088
+O A vb2c 4531392
+O A vb2c 4531696
+O A vb2c 4532000
+O A vb2c 4532304
+O A vb2c 4532608
+O A vb2c 4532912
+O A vb2c 4533216
+O A vb2c 4533520
+O A vb2c 4533824
+O A vb2c 4534272
+O A vb2c 4534576
+O A vb2c 4534880
+O A vb2c 4535184
+O A vb2c 4535488
+O F vb2c 4535488
+O F vb2c 4535184
+O F vb2c 4534880
+O F vb2c 4534576
+O F vb2c 4534272
+O F vb2c 4533824
+O F vb2c 4533520
+O F vb2c 4533216
+O F vb2c 4532912
+O F vb2c 4532608
+O F vb2c 4532304
+O F vb2c 4532000
+O F vb2c 4531696
+O F vb2c 4531392
+O F vb2c 4531088
+O F vb2c 4530784
+O F vb2c 4530480
+O F vb2c 4530176
+O F vb2c 4529728
+O F vb2c 4529424
+O F vb2c 4529120
+O F vb2c 4528816
+O F vb2c 4528512
+O F vb2c 4528208
+O F vb2c 4527904
+O F vb2c 4527600
+O F vb2c 4527296
+O F vb2c 4526992
+O F vb2c 4526688
+O F vb2c 4526384
+O F vb2c 4526080
+O F vb2c 4525632
+O F vb2c 4525328
+O F vb2c 4525024
+O F vb2c 4524720
+O F vb2c 4524416
+O F vb2c 4524112
+O F vb2c 4523808
+O F vb2c 4523504
+O F vb2c 4523200
+O F vb2c 4522896
+O F vb2c 4522592
+O F vb2c 4522288
+O F vb2c 4521984
+O F vb2c 4521536
+O F vb2c 4521232
+O F vb2c 4520928
+O F vb2c 4520624
+O F vb2c 4520320
+O F vb2c 4520016
+O F vb2c 4519712
+O F vb2c 4519408
+O F vb2c 4519104
+O F vb2c 4518800
+O F vb2c 4518496
+O F vb2c 4518192
+O F vb2c 4517888
+O F vb2c 4517440
+O F vb2c 4517136
+O F vb2c 4516832
+O F vb2c 4516528
+O F vb2c 4516224
+O F vb2c 4515920
+O F vb2c 4515616
+O F vb2c 4515312
+O F vb2c 4515008
+O F vb2c 4514704
+O F vb2c 4514400
+O F vb2c 4514096
+O F vb2c 4513792
+O A vb2c 4529728
+O A vb2c 4529424
+O A vb2c 4529120
+O A vb2c 4528816
+O A vb2c 4528512
+O A vb2c 4528208
+O A vb2c 4527904
+O A vb2c 4527600
+O A vb2c 4527296
+O A vb2c 4526992
+O F vb2c 4526992
+O F vb2c 4527296
+O F vb2c 4527600
+O F vb2c 4527904
+O F vb2c 4528208
+O F vb2c 4528512
+O F vb2c 4528816
+O F vb2c 4529120
+O F vb2c 4529424
+O F vb2c 4529728
+Q 23 0 0
+V 118784 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 16 0 kmalloc-256 -1
+L 1100 0 16 16 0 kmalloc-256 -1
+L 1101 0 16 5 1 kmalloc-256 5
+L 1102 0 13 0 1 vb2c 12
+L 1103 0 13 0 1 vb2c 12
+L 1104 0 13 0 1 vb2c 12
+L 1105 0 13 10 1 vb2c 2
+L 1106 0 13 13 0 vb2c -1
+L 1107 0 13 5 1 vb2c 5
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 4 64 1101
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+N vb2c 5 6 78 1107 1102 1103 1104 1105
+O A kmalloc-64 4112768
+O A kmalloc-64 4112832
+O A kmalloc-64 4116608
+O A kmalloc-64 4116672
+O A kmalloc-64 4116736
+O A kmalloc-64 4116800
+O A vb3c 4513792
+O A vb3c 4514096
+O A vb3c 4514400
+O A vb3c 4514704
+O A vb3c 4515008
+O A vb3c 4515312
+O F vb3c 4515312
+O F vb3c 4515008
+O F vb3c 4514704
+O F vb3c 4514400
+O F vb3c 4514096
+O F vb3c 4513792
+O A kmalloc-64 4517952
+O A kmalloc-64 4517888
+O F kmalloc-64 4517888
+O F kmalloc-64 4517952
+O F kmalloc-64 4116800
+O F kmalloc-64 4116736
+O F kmalloc-64 4116672
+O F kmalloc-64 4116608
+Q 19 4 0
+V 102400 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 64 0 kmalloc-64 -1
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 16 0 kmalloc-256 -1
+L 1100 0 16 16 0 kmalloc-256 -1
+L 1101 0 16 5 1 kmalloc-256 5
+L 1102 0 13 6 1 vb3c 6
+L 1103 0 64 2 1 kmalloc-64 2
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 4 64 1101
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 3 192 1103
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+N vb3c 1 1 13 1102
+O A kmalloc-64 4112896
+O A kmalloc-64 4112832
+O A kmalloc-64 4112768
+Z kmalloc-64 4112768 64
+Z kmalloc-64 4112832 64
+Z kmalloc-64 4112896 64
+O A vk1c 4513792
+O A vk1c 4514096
+O A vk1c 4514400
+O A vk1c 4514704
+Z vk1c 4514704 304
+Z vk1c 4514400 304
+Z vk1c 4514096 304
+Z vk1c 4513792 304
+O F vk1c 4514704
+O F vk1c 4514400
+O F vk1c 4514096
+O F vk1c 4513792
+O F kmalloc-64 4112768
+O F kmalloc-64 4112832
+O F kmalloc-64 4112896
+Q 18 5 0
+V 98304 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 62 1 kmalloc-64 62
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 16 0 kmalloc-256 -1
+L 1100 0 16 16 0 kmalloc-256 -1
+L 1101 0 16 5 1 kmalloc-256 5
+L 1102 0 13 4 1 vk1c 4
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 4 64 1101
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+N vk1c 1 1 13 1102
+O A vk2c 4517888
+O A vk2c 4518024
+O A vk2c 4518160
+Z vk2c 4518160 128
+Z vk2c 4518024 128
+Z vk2c 4517888 128
+O F vk2c 4518160
+O F vk2c 4518024
+O F vk2c 4517888
+Q 19 4 0
+V 102400 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 9 1 kmalloc-256 9
+L 1100 0 8 8 0 kmalloc-512 -1
+L 1101 0 8 8 0 kmalloc-512 -1
+L 1102 0 8 1 1 kmalloc-512 1
+L 1103 0 30 3 1 vk2c 3
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 16 0 kmalloc-512 -1
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 9 120 1102
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+N vk2c 1 1 30 1103

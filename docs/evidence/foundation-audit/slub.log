@@ -1,0 +1,143 @@
+== toolchain ==
+gcc (GCC) 16.2.1 20260810
+cargo 1.99.1 (5f94df478 2026-08-27)
+reference tree: /home/jeremy/ferrinux-ref/linux
+d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5
+== generate oracle fragments ==
+generated /home/jeremy/ferrinux/tools/oracle/slub-init/out/oracle_generated.c: 123 fragments
+  get_node: mm/slub.c:469-472 sha256=bbc54a2f1977c193
+  get_barn_node: mm/slub.c:474-477 sha256=d4bded99e0234ef5
+  inc_slabs_node: mm/slub.c:1711-1717 sha256=2e156686adfcc2ab
+  dec_slabs_node: mm/slub.c:1718-1724 sha256=a6d0162be0f427d8
+  order_objects: mm/slub.c:607-610 sha256=8f1c2911c365d642
+  oo_make: mm/slub.c:612-620 sha256=1ce0c19a0a2342d2
+  oo_order: mm/slub.c:622-625 sha256=c93cbb4d5e3c42a6
+  oo_objects: mm/slub.c:627-630 sha256=b62025bdb3c2b1b1
+  freelist_ptr_encode: mm/slub.c:532-543 sha256=11f16cf3c7ba0b7b
+  freelist_ptr_decode: mm/slub.c:545-556 sha256=13a7f03c0a3515c0
+  set_freepointer: mm/slub.c:569-579 sha256=243475e13bb24768
+  get_freepointer: mm/slub.c:558-567 sha256=96b6b700b99b46d7
+  calculate_alignment: mm/slab_common.c:128-150 sha256=b4b6a23f28ee31cb
+  barn_init: mm/slub.c:3297-3305 sha256=9185616e220f6e20
+  next_slab_obj: mm/slub.c:3674-3696 sha256=7dff8c92fd009d06
+  init_slab_obj_iter: mm/slub.c:3724-3753 sha256=2f6b3595bb279751
+  build_slab_freelist: mm/slub.c:3699-3721 sha256=443a21439081ee2a
+  freeptr_outside_object: mm/slub.c:584-587 sha256=2185e5b62a090bb7
+  slab_test_pfmemalloc: mm/slub.c:636-639 sha256=36258ed74c315ef3
+  slab_set_pfmemalloc: mm/slub.c:641-644 sha256=54c1b5833171baea
+  __slab_clear_pfmemalloc: mm/slub.c:646-649 sha256=946d6bee1a713b34
+  slab_lock: mm/slub.c:654-657 sha256=c60c4c1f6943e932
+  slab_unlock: mm/slub.c:659-662 sha256=0827691877ec1be1
+  __update_freelist_fast: mm/slub.c:664-675 sha256=b66ae22dd5e1362b
+  __update_freelist_slow: mm/slub.c:677-694 sha256=b654d1c820f69cff
+  __slab_update_freelist: mm/slub.c:703-727 sha256=927c114778615537
+  slab_update_freelist: mm/slub.c:729-754 sha256=4b9fe9a80c99f1df
+  slab_test_node_partial: mm/slub.c:3577-3580 sha256=686f42ced4348211
+  slab_set_node_partial: mm/slub.c:3582-3585 sha256=162c2377bf1ed02d
+  slab_clear_node_partial: mm/slub.c:3587-3590 sha256=473dbbe34663071f
+  set_node_partial_state: mm/slub.c:3595-3600 sha256=9da12b605517ed38
+  clear_node_partial_state: mm/slub.c:3619-3624 sha256=507b0e86e7b9598e
+  __add_partial: mm/slub.c:3602-3610 sha256=eade7be1643e846e
+  add_partial: mm/slub.c:3612-3617 sha256=d1d640f6871baf84
+  remove_partial: mm/slub.c:3626-3632 sha256=22e69d6ffa8425d0
+  alloc_slab_page: mm/slub.c:3339-3365 sha256=13b500ef367a1d4b
+  allocate_slab: mm/slub.c:3447-3507 sha256=87e083d220054eed
+  new_slab: mm/slub.c:3509-3520 sha256=19218646ab9e01a9
+  alloc_from_new_slab: mm/slub.c:4484-4530 sha256=ee6f75b2861b086e
+  __alloc_empty_sheaf: mm/slub.c:2808-2833 sha256=fcbde9cdee7f7384
+  alloc_empty_sheaf: mm/slub.c:2835-2844 sha256=3d9b82859ff4420d
+  free_empty_sheaf: mm/slub.c:2868-2871 sha256=69a92851587bf0c1
+  calculate_sheaf_capacity: mm/slub.c:7969-8014 sha256=e1668887910f4b3b
+  calculate_sizes: mm/slub.c:8020-8174 sha256=627946bc63e81627
+  init_kmem_cache_node: mm/slub.c:7775-7786 sha256=357a2b46b69fa74d
+  init_percpu_sheaves: mm/slub.c:7804-7844 sha256=956b0e5385d7eda6
+  early_kmem_cache_node_alloc: mm/slub.c:7857-7895 sha256=3488f22b9c641cda
+  init_kmem_cache_nodes: mm/slub.c:7930-7967 sha256=b36bc5c6824b2d59
+  do_kmem_cache_create: mm/slub.c:8815-8912 sha256=c146d39006b093cb
+  create_boot_cache: mm/slab_common.c:711-740 sha256=9ce8e3a4aca6669d
+  bootstrap: mm/slub.c:8644-8665 sha256=627ad4751ede1b5e
+  bootstrap_cache_sheaves: mm/slub.c:8672-8724 sha256=1054547d774e7c49
+  bootstrap_kmalloc_sheaves: mm/slub.c:8726-8739 sha256=7bef3827fec484c3
+  create_kmalloc_cache: mm/slab_common.c:742-755 sha256=0e1a51f61492e2c3
+  new_kmalloc_cache: mm/slab_common.c:971-1029 sha256=11a16c3220fbe7b2
+  create_kmalloc_caches: mm/slab_common.c:1036-1066 sha256=17761b6506074134
+  kmem_cache_init: mm/slub.c:8741-8803 sha256=faf289c4d96c0a14
+  slab_unmergeable: mm/slab_common.c:155-175 sha256=9ad6061a0bd736c4
+  slab_args_unmergeable: mm/slab_common.c:177-192 sha256=6a7597aed6f46ea1
+  find_mergeable: mm/slab_common.c:194-230 sha256=3827c2a66018f4c6
+  create_cache: mm/slab_common.c:232-264 sha256=95e72cd255ea57af
+  __kmem_cache_alias: mm/slab_common.c:266-289 sha256=c2022b6cdc182517
+  __kmem_cache_create_args: mm/slab_common.c:318-408 sha256=51ae68d2648d9e6e
+  __free_slab: mm/slub.c:3522-3537 sha256=6791983bd94926a3
+  rcu_free_slab: mm/slub.c:3548-3553 sha256=761993e68299a2cf
+  free_slab: mm/slub.c:3555-3569 sha256=a60d640a0f558741
+  discard_slab: mm/slub.c:3571-3575 sha256=66edd88c8e262d08
+  __slab_free: mm/slub.c:5801-5905 sha256=e0e3e3979e4da267
+  get_freelist_nofreeze: mm/slub.c:4448-4467 sha256=0801937b9475bc1b
+  maybe_wipe_obj_freeptr: mm/slub.c:4475-4482 sha256=65113dee962e2e3c
+  pfmemalloc_match: mm/slub.c:4432-4438 sha256=9e0fa9a477b18710
+  __slab_try_return_freelist: mm/slub.c:5764-5791 sha256=46437ac6d10d9002
+  build_detached_freelist: mm/slub.c:7248-7306 sha256=1cc65321105e30d8
+  __kmem_cache_free_bulk: mm/slub.c:7312-7330 sha256=dc797b9ae68fa578
+  get_barn: mm/slub.c:482-485 sha256=318d90129d34d725
+  barn_get_empty_sheaf: mm/slub.c:3142-3166 sha256=2b06917495d350d2
+  barn_put_empty_sheaf: mm/slub.c:3174-3184 sha256=10f3d897cd9006ac
+  barn_put_full_sheaf: mm/slub.c:3186-3196 sha256=e6eec9155a45ea3c
+  barn_replace_empty_sheaf: mm/slub.c:3230-3257 sha256=360da0947d3f3ba2
+  barn_replace_full_sheaf: mm/slub.c:3263-3295 sha256=19330bb97fd8554e
+  get_partial_node_bulk: mm/slub.c:3820-3886 sha256=3caf815e48ef8609
+  get_from_partial_node: mm/slub.c:3891-3951 sha256=d5077550b3cd3a4d
+  get_from_any_partial: mm/slub.c:3956-4026 sha256=b2bba8448ff467f0
+  get_from_partial: mm/slub.c:4031-4045 sha256=3b9f11d145de10b3
+  refill_sheaf: mm/slub.c:2877-2897 sha256=c5d79498d1088dcd
+  sheaf_flush_unused: mm/slub.c:2984-2994 sha256=733e2a5e7419e98b
+  __refill_objects_node: mm/slub.c:7360-7431 sha256=582ef1540b028820
+  __refill_objects_any: mm/slub.c:7434-7483 sha256=703bcd07a1b5da60
+  refill_objects: mm/slub.c:7493-7528 sha256=f1a9d23804efa9e3
+  __pcs_replace_empty_main: mm/slub.c:4719-4830 sha256=7fd7711f05b5aa7b
+  alloc_from_pcs: mm/slub.c:4833-4883 sha256=6539a56c0c8bd03b
+  alloc_from_pcs_bulk: mm/slub.c:4886-4962 sha256=cac19af316e4c1fb
+  apply_strict_numa_policy: mm/slub.c:4612-4635 sha256=dbce0eec579adfa5
+  slab_pre_alloc_hook: mm/slub.c:4638-4648 sha256=3e75bab6867b08ba
+  slab_post_alloc_hook: mm/slub.c:4651-4709 sha256=76a3af4f83df61aa
+  ___slab_alloc: mm/slub.c:4539-4610 sha256=78007c69fefa12be
+  __kmem_cache_alloc_bulk: mm/slub.c:7530-7561 sha256=1964c97d15e9c202
+  slab_alloc_node: mm/slub.c:4975-5005 sha256=308be5af6bcded8e
+  kmem_cache_alloc_noprof: mm/slub.c:5007-5021 sha256=f2d4b8487bafb95b
+  kmem_cache_alloc_node_noprof: mm/slub.c:5065-5079 sha256=050221fbce03d8dd
+  kmem_cache_alloc_bulk_noprof: mm/slub.c:7580-7640 sha256=f6f1d8fc5c6a69f4
+  __kmalloc_cache_node_noprof: mm/slub.c:5649-5665 sha256=b7dc292367b422ad
+  __do_kmalloc_node: mm/slub.c:5475-5498 sha256=4b4725d0af488602
+  __kmalloc_node_noprof: mm/slub.c:5499-5509 sha256=5aa25abeb6956730
+  __kmalloc_flags_noprof: mm/slub.c:5673-5689 sha256=b20b18847dc89414
+  __sheaf_flush_main_batch: mm/slub.c:2918-2944 sha256=763d34c560ae6ce4
+  sheaf_flush_main: mm/slub.c:2946-2956 sha256=80b09b2fc3d79cb8
+  sheaf_try_flush_main: mm/slub.c:2961-2976 sha256=e0369b2af36fe61b
+  __pcs_install_empty_sheaf: mm/slub.c:5925-5961 sha256=035977308e2ab382
+  __pcs_replace_full_main: mm/slub.c:5971-6089 sha256=29f6b1525a100226
+  free_to_pcs: mm/slub.c:6096-6119 sha256=a0b863d99d7110f9
+  can_free_to_pcs: mm/slub.c:6319-6368 sha256=e0420e78e14991a3
+  slab_free_freelist_hook: mm/slub.c:2753-2794 sha256=3b833125d171d4ad
+  slab_free_bulk: mm/slub.c:6622-6635 sha256=e59fd0dd1dd89b0d
+  __free_to_pcs_batch: mm/slub.c:6377-6437 sha256=6808f22b13e66d5d
+  free_to_pcs_bulk: mm/slub.c:6444-6502 sha256=2a6febfdcc8ba9be
+  kmem_cache_free_bulk: mm/slub.c:7333-7357 sha256=a500fec81ca2103e
+  slab_free: mm/slub.c:6591-6605 sha256=7808fb3548882052
+  kmem_cache_free: mm/slub.c:6704-6725 sha256=115baffc94a33a38
+  kfree: mm/slub.c:6869-6891 sha256=c5e187f1d8748890
+  slab_ksize: mm/slub.c:6728-6755 sha256=6bcfc448310a32b1
+  __ksize: mm/slub.c:6757-6780 sha256=0bceb94d3b0a9bc3
+  ksize: mm/slub.c:6794-6815 sha256=4e89289a96c59e68
+occurrence selections (anchor matched >1 line):
+  pfmemalloc_match: 2 hits, selected #1
+  __kmem_cache_free_bulk: 2 hits, selected #1
+  __refill_objects_any: 2 hits, selected #0
+  refill_objects: 2 hits, selected #1
+  __kmem_cache_alloc_bulk: 2 hits, selected #1
+== compile (frozen fragments + harness) ==
+== run oracle ==
+== run Rust side ==
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+== diff ==
+DIFF-PASS: 1670 dump lines identical

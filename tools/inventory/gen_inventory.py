@@ -412,19 +412,22 @@ def write_outputs(outdir, stats, kconfig_symbols, kconfig_dep_files,
             }
     sm_path = os.path.join(outdir, "status-map.json")
     if os.path.exists(sm_path):
-        # preserve hand-maintained statuses on regeneration
-        try:
-            with open(sm_path) as f:
-                old = json.load(f)
-            for area, val in old.get("areas", {}).items():
-                if area in status["areas"]:
-                    for k in ("status", "impl_paths", "evidence"):
-                        if k in val:
-                            status["areas"][area][k] = val[k]
-        except (OSError, json.JSONDecodeError):
-            pass
-    with open(sm_path, "w") as f:
-        json.dump(status, f, indent=1)
+        # Recompute census fields only. Never discard human annotations
+        # or silently substitute a seed for an unreadable status map.
+        with open(sm_path) as f:
+            old = json.load(f)
+        status.update({k: v for k, v in old.items() if k != "areas"})
+        for area, val in old["areas"].items():
+            if area not in status["areas"]:
+                raise ValueError(f"Missing baseline area {area}, check the pin")
+            status["areas"][area].update({
+                k: v for k, v in val.items()
+                if k not in ("baseline_files", "baseline_lines")
+            })
+    with open(sm_path + ".tmp", "w") as f:
+        json.dump(status, f, indent=2)
+        f.write("\n")
+    os.replace(sm_path + ".tmp", sm_path)
 
     print(f"inventory written to {outdir}")
     print(f"  files={stats['files_total']} lines={stats['lines_total']} "

@@ -2,22 +2,22 @@
 
 Superseded snapshots only. Original line ranges are inclusive. Concatenate numbered files in order for the original ledger.
 
-- [1–140](0001.md) Ferrinux — Progress Ledger
-- [141–280](0141.md) loads the empty system list and parses both regdb
-- [281–420](0281.md) PD split that zeroed `IDT_TABLE` (~40% of boots
-- [421–560](0421.md) image `35a94b59…`): new crate `mm/backing-dev`
-- [561–700](0561.md) `acpi-parse::ptc_throttling`. Host cells 5/5.
-- [701–840](0701.md) `acpi-parse::power_exit`. Host cells 4/4.
-- [841–980](0841.md) devtmpfs-init **pass=20 fail=0** (of 20); evidence
-- [981–1120](0981.md) Host cells 2/2.
-- [1121–1260](1121.md) splits and MAY* access checks. Host cells 5/5.
-- [1261–1400](1261.md) `getsid`/`getpgid` for init. Host cells 6/6.
-- [1401–1540](1401.md) (payload) + clean new crates, workspace tests, 6 spot
-- [1541–1680](1541.md) modulo timestamps, from actual LAPIC activity). The apic crate
-- [1681–1820](1681.md) !SEV_SNP) (common.c:1502-1506) — fixture-neutral. Next:
-- [1821–1960](1821.md) pr_fmt "DMI: " missing at first spot boot (everything else
-- [1961–2100](1961.md) (acpica 11 gpe_cells incl. FULL LEVEL dispatch ledger + EDGE
-- [2101–2185](2101.md) `vt.rs`+`vgacon.rs`, 7 host cells, exact 8240-op con_init device
+- [1–134](0001.md) f27a-port-probe … fw-loader
+- [135–269](0135.md) certs-keyring … fixed-events
+- [270–418](0270.md) gsia-gsig … kbd-trans
+- [419–557](0419.md) bdi … fadt-throttle
+- [558–696](0558.md) ptc-throttle … power-exit
+- [697–839](0697.md) cpuidle-cx … devtmpfs-worker
+- [840–976](0840.md) devtmpfs-init … fs-ksys-lseek
+- [977–1116](0977.md) fs-fsync … mm-munmap
+- [1117–1256](1117.md) mm-mprotect … mm-hint-fallback
+- [1257–1387](1257.md) syscall-identity … f25c-netfam
+- [1388–1531](1388.md) f25b-cluster … f21-ap-bringup
+- [1532–1660](1532.md) f21-ap-bringup … f19-feature-bit-fidelity
+- [1661–1807](1661.md) f18b-sigframe … f16d1-nosave-pci-gap
+- [1808–1960](1808.md) f16c-dmi-smbios … f13d-gpe-exec
+- [1961–2096](1961.md) f13c-sleep-init … f13-sci-pm1-gpe
+- [2097–2185](2097.md) fvt-vt-console-payload … f11c-i8042-serio-input-20261219
 - [2186–2262](2186.md) Mission scope honesty note
 - [2263–2264](2263.md) Work log (chronological)
 - [2265–2311](2265.md) 2026-12-17 — Session start / bootstrap
@@ -35,7 +35,7 @@ Superseded snapshots only. Original line ranges are inclusive. Concatenate numbe
 - [2957–3032](2957.md) 2026-12-17 — M-B.6b: compressed-boot image pipeline (stub + piggy + xtask layout)
 - [3033–3103](3033.md) 2026-12-17 — M-B.6c: compressed-boot image formal verification
 - [3104–3171](3104.md) 2026-12-17 — M-B.7a: initrd relocate branch — design analysis + memblock allocation primitives
-- [3172–3257](3172.md) 2026-12-17 — M-B.7b/c: payload hard-path integration + C-oracle differential (remove() defect found + fixed)
+- [3172–3257](3172.md) 2026-12-17 — M-B.7b/c: payload hard-path integration + C-oracle differential (remove() defect found
 - [3258–3331](3258.md) 2026-12-17 — M-B.8: the four setup.c reservation flows (probe-verified + implemented)
 - [3332–3387](3332.md) 2026-12-17 — M-B.8 addendum: C-oracle leg for the four reservation flows
 - [3388–3438](3388.md) 2026-12-17 — M-B.9a: zone/memmap emission unit — design analysis (design §3.8)
@@ -45,13 +45,13 @@ Superseded snapshots only. Original line ranges are inclusive. Concatenate numbe
 - [3582–3632](3582.md) 2026-12-17 — M-B.10b: zonelist window — payload + boot verification
 - [3633–3684](3633.md) 2026-12-17 — M-B.10c: zonelist window C-oracle differential
 - [3685–3754](3685.md) 2026-12-17 — M-B.11a: buddy allocator unit — design analysis (design §3.10)
-- [3755–3872](3755.md) 2026-12-17 — M-B.11b: buddy boot free path — crate + C-oracle + payload integration + boot verification
+- [3755–3872](3755.md) 2026-12-17 — M-B.11b: buddy boot free path — crate + C-oracle + payload integration + boot verificat
 - [3873–3926](3873.md) 2026-12-17 — M-B.11c: buddy allocation core — Rust model + C-oracle differential
 - [3927–3977](3927.md) 2026-12-17 — M-B.11d-a: consumer-integration prep — design analysis
 - [3978–4042](3978.md) 2026-12-17 — M-B.11d-b: page-state table — library + unit pins
 - [4043–4110](4043.md) 2026-12-17 — M-B.11d-c: the oracle corpus lifts the page-state discipline
 - [4111–4156](4111.md) 2026-12-17 — M-B.11d-d-1: the D16 OPEN POINT resolved — const-generic CAP, payload config 1024
-- [4157–4265](4157.md) 2026-12-17 — M-B.11d-d-2/d-3: the payload bridge (D21 handoff) + the boot matrix ×8 — M-B.11d COMPLETE
+- [4157–4265](4157.md) 2026-12-17 — M-B.11d-d-2/d-3: the payload bridge (D21 handoff) + the boot matrix ×8 — M-B.11d COMPLE
 - [4266–4317](4266.md) 2026-12-17 — M-B.12a COMPLETE: the consumer-era design analysis — the runtime free path
 - [4318–4384](4318.md) 2026-12-17 — M-B.12b LANDED: the library runtime free entry (the W semantics)
 - [4385–4458](4385.md) 2026-12-17 — M-B.12c LANDED: the oracle corpus + the differential (W/P records)
@@ -60,17 +60,17 @@ Superseded snapshots only. Original line ranges are inclusive. Concatenate numbe
 - [4591–4641](4591.md) 2026-12-17 — M-B.13a (started): the slab era design analysis — initial scope recon
 - [4642–4689](4642.md) 2026-12-17 — M-B.13a design analysis RECORDED: the slab era (SLUB) roadmap (§3.12)
 - [4690–4829](4690.md) 2026-12-17 — M-B.13b (in progress): the SLUB core library — the geometry core LANDED
-- [4830–4969](4830.md) - **The boot-cache creation geometry (src/boot.rs — M-B.13b
+- [4830–4969](4830.md) The boot-cache creation geometry (src/boot.rs — M-B.13b
 - [4970–5109](4970.md) size)`; setup_object 2796 — ctor None boot/kmalloc → identity) +
 - [5110–5249](5110.md) net-zero) + X1 (the alloc-flags helper + the page branch + the node
 - [5250–5389](5250.md) cap/overflow + the barn LIFO/replace/caps) + SH2 (the type × index
 - [5390–5519](5390.md) random_seq/SLUB_STATS/sysfs-gate). **init_kmem_cache_nodes** (slub.
 - [5520–5548](5520.md) 2026-12-18 — M-B.21d LANDED: xarray x.4 mutation + the xarray oracle differential
-- [5549–5574](5549.md) 2026-12-18 — M-B.22a + M-B.22b LANDED: the vmap_area-allocator design + the substrate/pool-family slice
+- [5549–5574](5549.md) 2026-12-18 — M-B.22a + M-B.22b LANDED: the vmap_area-allocator design + the substrate/pool-family sl
 - [5575–5588](5575.md) 2026-12-18 — M-B.22c LANDED: the vmap_area allocation path (the search + split + alloc + free)
 - [5589–5606](5589.md) 2026-12-18 — M-B.22d LANDED: the lazy/purge/decay choreography (+ 22c progress-log entry)
 - [5607–5674](5607.md) 2026-12-19 — F.11b LANDED: the console registry + univ8250 console lifecycle (matrix f11b1 20/20)
-- [5675–5713](5675.md) 2026-12-18 — M-B.22e LANDED: the va-alloc C-oracle differential (the full vmap_area slice, DIFF-PASS)
+- [5675–5713](5675.md) 2026-12-18 — M-B.22e LANDED: the va-alloc C-oracle differential (the full vmap_area slice, DIFF-PASS
 - [5714–5740](5714.md) 2026-12-18 — SOURCE-TREE ALIGNMENT LANDED: upstream-mirrored hierarchy + workspace at repo root
 - [5741–5810](5741.md) 2026-12-19 — F.3a LANDED: the buddy OBJECT core (struct page / zones / free_area real objects)
 - [5811–5853](5811.md) 2026-12-19 — F.3b LANDED: the payload memmap backing (real struct-page objects live in the boot)
@@ -80,8 +80,8 @@ Superseded snapshots only. Original line ranges are inclusive. Concatenate numbe
 - [6064–6102](6064.md) 2026-12-19 — F.5b: hpet_late_init registered in the fs initcall table — LANDED
 - [6103–6157](6103.md) 2026-12-19 — F.8a: kobject/kset core crate + ksysfs_init LIVE — LANDED
 - [6158–6195](6158.md) 2026-12-19 — F.8b-i: driver-model registry (driver_init kobject-level members) LIVE — LANDED
-- [6196–6249](6196.md) 2026-12-19 — F.8b-ii/iii: device/driver core + platform/faux/auxiliary buses LIVE — LANDED (matrix f8b-stack 2
-- [6250–6294](6250.md) 2026-12-19 — F.8c: /sys/devices/system subsystems (memory/node/cpu/container) LIVE — LANDED (matrix f8c2 20/20
+- [6196–6249](6196.md) 2026-12-19 — F.8b-ii/iii: device/driver core + platform/faux/auxiliary buses LIVE — LANDED (matrix f
+- [6250–6294](6250.md) 2026-12-19 — F.8c: /sys/devices/system subsystems (memory/node/cpu/container) LIVE — LANDED (matrix
 - [6295–6326](6295.md) 2026-12-19 — F.9a: resource core (rust/kernel/resource) LANDED (host-verified, no boot surface)
 - [6327–6340](6327.md) 2026-12-19 — F.9b-1: PCI access layer (rust/drivers/pci) LANDED (matrix f9b1 20/20)
 - [6341–6387](6341.md) 2026-12-19 — F.9b-2: PCI objects + scan LANDED (matrix f9b2b 20/20)
@@ -90,12 +90,12 @@ Superseded snapshots only. Original line ranges are inclusive. Concatenate numbe
 - [6455–6467](6455.md) 2026-12-19 — F.9c-3: vgaarb objects (#18, golden L251-L254) LANDED (matrix f9c3 20/20)
 - [6468–6484](6468.md) 2026-12-19 — F.10a: scan device objects + pnpacpi (golden #19, L259-L262) LANDED (matrix f10a 20/20)
 - [6485–6509](6485.md) 2026-12-19 — F.10b: fixed power-button pair (golden L300-L301) LANDED (matrix f10b 20/20)
-- [6510–6539](6510.md) 2026-12-19 — F.10c: `_CRS`→struct resource conversion + platform attachment + LIVE tree claims (golden L259 re
-- [6540–6583](6540.md) 2026-12-19 — F.11a: real tty/serial-core + 8250 + pnp-driver chain (golden L309-L310 re-earned functionally) L
-- [6584–6642](6584.md) 2026-12-20 — F.11c LANDED: i8042/serio/libps2 + atkbd/psmouse over LIVE IRQ1/IRQ12 (golden family L338-348, ma
-- [6643–6708](6643.md) 2026-12-20 — F.VT con_init arc LANDED: F.VTa design (`ff42cb1`) + F.VTb crate (`543c8fc`) + F.VTc payload (thi
+- [6510–6539](6510.md) 2026-12-19 — F.10c: `_CRS`→struct resource conversion + platform attachment + LIVE tree claims (gold
+- [6540–6583](6540.md) 2026-12-19 — F.11a: real tty/serial-core + 8250 + pnp-driver chain (golden L309-L310 re-earned funct
+- [6584–6642](6584.md) 2026-12-20 — F.11c LANDED: i8042/serio/libps2 + atkbd/psmouse over LIVE IRQ1/IRQ12 (golden family L3
+- [6643–6708](6643.md) 2026-12-20 — F.VT con_init arc LANDED: F.VTa design (`ff42cb1`) + F.VTb crate (`543c8fc`) + F.VTc pa
 - [6709–6767](6709.md) 2026-12-20 — F.13a/b LANDED: ACPI SCI/PM1/GPE runtime FUNCTIONAL (L178+L183 re-earned, matrix f13a2)
-- [6768–6825](6768.md) 2026-12-20 — F.13c LANDED: acpi_sleep_init FUNCTIONAL (L179 re-earned from the LIVE sleep_states[], matrix f13
-- [6826–6891](6826.md) 2026-12-20 — F.14a LANDED: rtc_cmos golden trio FUNCTIONAL (L341/L343/L344, HPET-T1 RTC emulation, matrix f14a
+- [6768–6825](6768.md) 2026-12-20 — F.13c LANDED: acpi_sleep_init FUNCTIONAL (L179 re-earned from the LIVE sleep_states[],
+- [6826–6891](6826.md) 2026-12-20 — F.14a LANDED: rtc_cmos golden trio FUNCTIONAL (L341/L343/L344, HPET-T1 RTC emulation, m
 - [6892–6959](6892.md) 2026-12-20 — F.13d LANDED: GPE DISPATCH_METHOD EXEC FUNCTIONAL (D-2 GPE leg closed, matrix f13d1)
-- [6960–7044](6960.md) 2026-12-20 — F.15a LANDED: ACPI early table lifecycle FUNCTIONAL (golden L37-L53 re-earned from the full ACPIC
+- [6960–7044](6960.md) 2026-12-20 — F.15a LANDED: ACPI early table lifecycle FUNCTIONAL (golden L37-L53 re-earned from the

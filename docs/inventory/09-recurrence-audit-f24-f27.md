@@ -1,4 +1,8 @@
-# Recurrence audit — F.24 through current HEAD (2026-12-21)
+# Historical recurrence audit of F.24–27 (2026-12-21)
+
+The queue below records the audit-time state. Verify later changes against
+source and evidence. Use [the dependency plan](../../PLAN.md) for current work.
+
 
 Scope: re-inspection of the actual implementation paths of the
 F.24–F.26b units (and the F.27a work in flight) against the

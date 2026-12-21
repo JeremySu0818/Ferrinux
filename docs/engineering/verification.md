@@ -1,0 +1,61 @@
+# Verification and acceptance
+
+Record implementation depth separately from evidence and runtime reachability.
+Use these terms for the exact symbol, path and configuration under test.
+
+| Claim | Required evidence |
+|---|---|
+| inventory | Pinned path, symbol, configuration, Rust mapping, gaps and untested matrix cells |
+| impl | Reviewed Rust path and commit, state changes, errors and downstream owner |
+| build | Exact toolchains, configuration, command, build record, artifact hashes |
+| test | Test inputs, expected contract, command, seed if applicable, exit status and raw log |
+| diff-pass | Equivalent inputs, environment and observation points for pinned reference and Rust, results and allowed variation |
+| unverified | Missing evidence or unavailable hardware, explicitly identified |
+
+An announcement or computation solely for a message is unimplemented.
+A partial model names the approximations. A functional operation requires
+real allocation, registration, lifetime, state and failure transitions as
+applicable. Runtime integration additionally requires a reachable caller,
+consumer and independent state checks in the running kernel. A boot log
+cannot establish these. Maps and historical classifications are leads.
+
+## Per change
+
+1. Trace pinned callers, data layouts, configuration, synchronization and
+   cleanup. Reproduce the mismatch. Derive independent expectations from
+   upstream, including negative cases and exact errors. Preserve original
+   upstream tests. Document any correction to local tests.
+2. In rust/ run `cargo test --workspace --locked`, plus `cargo fmt --check -p NAME`
+   and `cargo clippy --locked -p NAME --all-targets` for each touched crate.
+   Require clean touched crates. For existing payload lint debt compare
+   actual diagnostics with the pre-change baseline and allow no regressions.
+3. For payload changes run from the project root with a unique label.
+
+```sh
+cargo run --locked -p xtask -- build --milestone "$label" --record "build-record-$label.json"
+cargo run --locked -p xtask -- verify dist/ferrinux-mb1-x86_64.bin
+bash tools/tests/run_matrix.sh "$label"
+```
+
+   Keep the image immutable throughout the matrix. Require all 20 checks,
+   preserve attempts and raw logs, and investigate every mismatch. Only the
+   harness's bounded PIT calibration retry applies. Report retries and
+   unsupported fallback separately. Preserve byte-exact regression windows.
+   A window measures only its specified output.
+4. Use unchanged KUnit, kselftest, external suites, ABI and boot comparisons,
+   fault injection, concurrency, ordering, stress and fuzz tests as applicable.
+   Match VM, disk, config, binaries, seed and inputs. Compare permitted outcome
+   sets and invariants for nondeterminism. Measure timing and resources
+   separately. Retain failures and reproducible cases without normalizing
+   meaningful differences. Document applicability and every untested target.
+5. Update maps/upstream-map.toml, the relevant inventory and status-map.json,
+   evidence under docs/evidence/ and current state. Run
+   `python3 tools/tests/check_docs.py` from the root. Preserve previous records.
+
+## Full acceptance
+
+Requires complete baseline coverage and Rust kernel logic, audited exceptions,
+reproducible builds, passing applicable unchanged and differential suites,
+documented ABI compatibility, no unresolved mismatches and explicit residual
+uncertainty including untested hardware and configurations. Any unimplemented
+functionality precludes completion. Finite tests cannot prove universal parity.

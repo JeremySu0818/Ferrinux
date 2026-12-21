@@ -3,7 +3,7 @@
 # The KERNEL source tree lives under rust/ (its own Cargo workspace:
 # rust/Cargo.toml + rust/Cargo.lock, upstream-mirrored hierarchy
 # rust/arch/ rust/mm/ rust/kernel/ rust/lib/ rust/drivers/ — see
-# AGENTS.md "Source architecture (permanent)" and
+# docs/engineering/architecture.md and
 # docs/design/source-tree-alignment.md).
 #
 # This root workspace holds ONLY the project-level engineering

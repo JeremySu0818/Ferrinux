@@ -1,0 +1,34 @@
+{
+  "AGENTS.md": [
+    "docs/history/af5a7cc/charter.txt",
+    "7171eeb376c8cc87186af5ef940ebfa8366080c5b1b83acc1ed5086ae71319fd"
+  ],
+  "PLAN.md": [
+    "docs/history/af5a7cc/PLAN.md",
+    "846ad8b54b6cba0ccaafe29f36210b4df9f58bc44f3c17276132d08b68a9176d"
+  ],
+  "README.md": [
+    "docs/history/af5a7cc/README.md",
+    "3baaaf58498b2a204bc7e3e9b4334fc782b822f90f1fe54781b1571a81996cc7"
+  ],
+  "PROGRESS.md": [
+    "docs/history/af5a7cc/[0-9][0-9][0-9][0-9].md",
+    "17de170eebe0c7d976134d71cc11745632e4cead68a7d5ac5073ea3bcb7d3956"
+  ],
+  "docs/inventory/08-functional-obligations.md": [
+    "docs/inventory/obligations/[0-9]*.md",
+    "beae0ed5555fc2dffdce5923a095343a6b74ff86f1b8d86205b52a7e2018a4b4"
+  ],
+  "docs/inventory/09-audit-2026-12-21.md": [
+    "docs/history/af5a7cc/09-audit-2026-12-21.md",
+    "a66bc94fbce5e9e22ad4c272008493bee0ed06871a698c542aadf6110fb31160"
+  ],
+  "docs/inventory/10-integration-classification.md": [
+    "docs/history/af5a7cc/10-integration-classification.md",
+    "790c73e08a2f140c1dc388f0c6f3021ab72ac57431d6366037dfd2861aa09147"
+  ],
+  "docs/inventory/status-map.json": [
+    "docs/history/af5a7cc/status-map.json",
+    "8270193b199cda3f8d24613cf5598ab1c257128f43eb1c57f5557cb3d5dbd747"
+  ]
+}

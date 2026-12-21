@@ -1,8 +1,7 @@
 # rust/ — the kernel source tree
 
 This directory is the **kernel source-tree root** of Ferrinux, as
-established permanently by the AGENTS.md "Source architecture
-(permanent)" section and corrected 2026-12-18 (see
+established by docs/engineering/architecture.md (see
 `docs/design/source-tree-alignment.md`): Ferrinux the *repository* is
 the whole rewrite *project*; `rust/` is the *kernel tree*, laid out to
 mirror the pinned upstream Linux v7.3.9 top-level hierarchy:
