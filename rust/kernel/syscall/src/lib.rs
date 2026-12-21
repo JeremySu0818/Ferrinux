@@ -32,6 +32,11 @@ pub const SYS_UNAME: u64 = 63;
 pub const SYS_REBOOT: u64 = 169;
 pub const SYS_GETPID: u64 = 39;
 pub const SYS_IOPL: u64 = 172;
+pub const SYS_EXIT: u64 = 60;
+pub const SYS_GETUID: u64 = 102;
+pub const SYS_GETGID: u64 = 104;
+pub const SYS_GETPPID: u64 = 110;
+pub const SYS_GETTID: u64 = 186;
 
 pub const LINUX_REBOOT_MAGIC1: u64 = 0xfee1dead;
 pub const LINUX_REBOOT_MAGIC2: u64 = 0x28121969;
@@ -68,6 +73,9 @@ pub trait SyscallSink {
     /// `iopl(level)` (kernel/sys.c:4020-4045): set the
     /// caller's IOPL. Returns the new level on success.
     fn iopl(&mut self, level: u64) -> i64;
+    /// `exit(code)` (kernel/exit.c): the init task
+    /// cannot exit; the sink panics / halts.
+    fn exit(&mut self, code: u64) -> !;
 }
 
 /// Dispatch one syscall. `user_mem` writes uname data
@@ -100,6 +108,10 @@ pub fn dispatch(
             0
         }
         SYS_GETPID => 1,
+        SYS_GETTID => 1,
+        // The init task is root, with no parent.
+        SYS_GETUID | SYS_GETGID | SYS_GETPPID => 0,
+        SYS_EXIT => sink.exit(args[0]),
         SYS_IOPL => {
             let rc = sink.iopl(args[0]);
             if rc >= 0 {

@@ -32787,6 +32787,25 @@ impl kernel_syscall::SyscallSink for InitSyscallSink {
             level as i64
         }
     }
+    fn exit(&mut self, code: u64) -> ! {
+        // `do_exit` on global init (kernel/exit.c):
+        // "Attempted to kill init! exitcode=0x%08x".
+        let prefix = b"Attempted to kill init! exitcode=0x";
+        for &c in prefix {
+            serial_putc(c);
+        }
+        let mut v = (code & 0xffff_ffff) as u32;
+        let mut digits = [0u8; 8];
+        for d in digits.iter_mut().rev() {
+            *d = b"0123456789abcdef"[(v & 0xf) as usize];
+            v >>= 4;
+        }
+        for c in digits {
+            serial_putc(c);
+        }
+        serial_putc(b'\n');
+        halt_forever()
+    }
 }
 
 extern "C" {

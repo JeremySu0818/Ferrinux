@@ -22,6 +22,41 @@ impl SyscallSink for Sink {
             level as i64
         }
     }
+    fn exit(&mut self, code: u64) -> ! {
+        panic!("exit requested: {code}");
+    }
+}
+
+#[test]
+fn init_identity_syscalls() {
+    let mut iopl_out = u32::MAX;
+    let mut sink = Sink {
+        out: Vec::new(),
+        fds: Vec::new(),
+    };
+    for (nr, want) in [
+        (SYS_GETPID, 1),
+        (SYS_GETTID, 1),
+        (SYS_GETUID, 0),
+        (SYS_GETGID, 0),
+        (SYS_GETPPID, 0),
+    ] {
+        assert_eq!(
+            dispatch(nr, [0; 6], &mut sink, &mut |_, _| {}, &mut iopl_out),
+            want
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "exit requested: 42")]
+fn exit_panics_for_init() {
+    let mut iopl_out = u32::MAX;
+    let mut sink = Sink {
+        out: Vec::new(),
+        fds: Vec::new(),
+    };
+    dispatch(SYS_EXIT, [42, 0, 0, 0, 0, 0], &mut sink, &mut |_, _| {}, &mut iopl_out);
 }
 
 #[test]

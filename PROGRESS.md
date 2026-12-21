@@ -1205,6 +1205,12 @@ print at its upstream position).
   `e0493a8d…`): `do_splice` dispatch over a
   real pipe-buffer ring with buffer split.
   Host cells 3/3.
+- SYSCALL_EXIT LANDED (matrix syscall-exit
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/syscall-exit/`; image
+  `285e226b…`): `exit` (init panic/halt) plus
+  `getuid`/`getgid`/`getppid`/`gettid`.
+  Host cells 6/6.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
