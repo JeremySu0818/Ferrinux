@@ -54,6 +54,43 @@ fn setup_cpuidle_cx_collection() {
 }
 
 #[test]
+fn setup_lpi_states_mapping() {
+    use acpi_parse::lpi::{AcpiLpiState, ACPI_CSTATE_FFH, ACPI_CSTATE_INTEGER};
+    let mut l0 = AcpiLpiState {
+        min_residency: 100,
+        wake_latency: 20,
+        arch_flags: 2,
+        entry_method: ACPI_CSTATE_FFH,
+        ..Default::default()
+    };
+    l0.desc[..2].copy_from_slice(b"C1");
+    let mut l1 = AcpiLpiState {
+        min_residency: 200,
+        wake_latency: 40,
+        arch_flags: 0,
+        entry_method: ACPI_CSTATE_FFH,
+        ..Default::default()
+    };
+    l1.desc[..2].copy_from_slice(b"C2");
+    let l2 = AcpiLpiState {
+        entry_method: ACPI_CSTATE_INTEGER,
+        ..Default::default()
+    };
+    let states = [Some(l0), Some(l1), Some(l2)];
+    let (count, safe, out) = acpi_processor_setup_lpi_states(&states, 3, |f| f << 8);
+    assert_eq!(count, 3);
+    assert_eq!(safe, 2);
+    assert_eq!(&out[0].name[..5], b"LPI-0");
+    assert_eq!(&out[1].name[..5], b"LPI-1");
+    assert_eq!(out[0].exit_latency, 20);
+    assert_eq!(out[1].target_residency, 200);
+    assert_eq!(&out[0].desc[..2], b"C1");
+    assert_eq!(out[0].flags, 2 << 8); // no RCU at index 0
+    assert_eq!(out[1].flags, 1 << 6); // RCU for FFH at index 1
+    assert_eq!(out[2].flags, 0); // integer: no RCU
+}
+
+#[test]
 fn exit_flag() {
     let mut f = PowerFlags {
         power: true,

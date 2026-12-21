@@ -82,6 +82,73 @@ pub fn acpi_processor_setup_cpuidle_cx(
     out
 }
 
+/// One cpuidle state entry built from an LPI state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CpuidleLpiState {
+    pub name: [u8; 16],
+    pub desc: [u8; 32],
+    pub exit_latency: u32,
+    pub target_residency: u32,
+    pub flags: u32,
+}
+
+/// `acpi_processor_setup_lpi_states()`
+/// (processor_idle.c:924): map each LPI state to a
+/// cpuidle state (`LPI-%d`, wake/min residency,
+/// arch flags, RCU_IDLE for non-zero FFH states).
+/// `arch_flags_to_flags` models
+/// `arch_get_idle_state_flags`. Returns
+/// `(state_count, safe_state_index, states)`.
+pub fn acpi_processor_setup_lpi_states(
+    lpi_states: &[Option<crate::lpi::AcpiLpiState>],
+    count: usize,
+    arch_flags_to_flags: impl Fn(u32) -> u32,
+) -> (usize, i32, [CpuidleLpiState; CPUIDLE_STATE_MAX]) {
+    let mut states = [CpuidleLpiState::default(); CPUIDLE_STATE_MAX];
+    let mut i = 0usize;
+    let mut safe_state_index: i32 = -1;
+    while i < count && i < CPUIDLE_STATE_MAX {
+        let Some(lpi) = lpi_states.get(i).copied().flatten() else {
+            break;
+        };
+        let mut name = [0u8; 16];
+        let label = b"LPI-";
+        name[..label.len()].copy_from_slice(label);
+        let mut digit = i;
+        let mut pos = label.len();
+        if digit == 0 {
+            name[pos] = b'0';
+            pos += 1;
+        }
+        let mut tmp = [0u8; 4];
+        let mut d = 0;
+        while digit != 0 {
+            tmp[d] = b'0' + (digit % 10) as u8;
+            digit /= 10;
+            d += 1;
+        }
+        tmp[..d].reverse();
+        name[pos..pos + d].copy_from_slice(&tmp[..d]);
+        let mut flags = arch_flags_to_flags(lpi.arch_flags);
+        if i != 0 && lpi.entry_method == crate::lpi::ACPI_CSTATE_FFH {
+            flags |= 1 << 6; // CPUIDLE_FLAG_RCU_IDLE
+        }
+        let mut desc = [0u8; 32];
+        let n = lpi.desc.iter().position(|&b| b == 0).unwrap_or(32);
+        desc[..n].copy_from_slice(&lpi.desc[..n]);
+        states[i] = CpuidleLpiState {
+            name,
+            desc,
+            exit_latency: lpi.wake_latency,
+            target_residency: lpi.min_residency,
+            flags,
+        };
+        safe_state_index = i as i32;
+        i += 1;
+    }
+    (i, safe_state_index, states)
+}
+
 /// `acpi_processor_power_exit` (processor_idle.c:1179):
 /// unregister the cpuidle device when `power` is set
 /// and clear `power_setup_done` (unless boot-disabled).
