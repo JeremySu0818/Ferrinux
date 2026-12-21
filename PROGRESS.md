@@ -369,12 +369,17 @@ print at its upstream position).
   `docs/evidence/kbd-func/`; image `1e00a901…`):
   `vt_kdskbsent` + `vt_do_kdgkb_ioctl` in
   `drivers/tty/kbd.rs`. Host cells 10/10.
+- RESERVE_REGION_WITH_SPLIT LANDED (matrix res-split
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/res-split/`; image `7f37d336…`):
+  `resource::split` (conflict-split reservation +
+  root-clamp/abort wrapper). Host cells 5/5.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates: the
   F.10 processor/SCI glue, `vt_do_diacrit` accent
-  tables, `__reserve_region_with_split`).
+  tables, procfs resource seq dump).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
