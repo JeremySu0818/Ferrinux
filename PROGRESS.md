@@ -385,12 +385,18 @@ print at its upstream position).
   `docs/evidence/res-seqdump/`; image `70668d7c…`):
   `resource::seqdump` (r_start/r_next/r_show).
   Host cells 4/4.
+- REGION_INTERSECTS / RESOURCE_ALIGNMENT LANDED (matrix
+  res-intersects **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/res-intersects/`; image `3790ee16…`):
+  `resource::intersects` (`__region_intersects`,
+  `region_intersects`, `resource_alignment`). Host
+  cells 4/4.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates: the
-  F.10 processor/SCI glue, `resource_alignment` +
-  `__region_intersects`, consolemap translations).
+  F.10 processor/SCI glue, consolemap translations,
+  `release_mem_region_adjustable`).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
