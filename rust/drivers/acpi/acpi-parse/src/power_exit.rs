@@ -149,6 +149,96 @@ pub fn acpi_processor_setup_lpi_states(
     (i, safe_state_index, states)
 }
 
+/// One cpuidle state entry built from a C-state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CpuidleCxState {
+    pub name: [u8; 16],
+    pub desc: [u8; 32],
+    pub exit_latency: u32,
+    pub target_residency: u32,
+    pub flags: u32,
+    pub has_s2idle: bool,
+}
+
+/// `acpi_processor_setup_cstates()` (processor_idle.c:760):
+/// map each valid C-state to a cpuidle state starting
+/// at index 1 (poll state), `C%d` naming,
+/// `target_residency = latency * latency_factor`,
+/// safe_state_index for C1/C2, s2idle for non-C1
+/// (unless `fallback_to_c1`), TIMER_STOP when
+/// `needs_broadcast`, TLB_FLUSHED + RCU_IDLE for C3.
+/// Returns `(state_count, safe_state_index, states)`.
+pub fn acpi_processor_setup_cstates(
+    states: &[crate::power_info::AcpiProcessorCx],
+    max_cstate: usize,
+    latency_factor: u32,
+    bm_check: bool,
+    fallback_to_c1: bool,
+    needs_broadcast: impl Fn(&crate::power_info::AcpiProcessorCx) -> bool,
+) -> (usize, i32, [CpuidleCxState; CPUIDLE_STATE_MAX]) {
+    let max_cstate = if max_cstate == 0 { 1 } else { max_cstate };
+    let mut out = [CpuidleCxState::default(); CPUIDLE_STATE_MAX];
+    let mut count = ACPI_IDLE_STATE_START;
+    let mut safe_state_index: i32 = -1;
+    for (offset, cx) in states
+        .iter()
+        .skip(1)
+        .take(states.len().saturating_sub(1).min(crate::power_info::ACPI_PROCESSOR_MAX_POWER - 1))
+        .enumerate()
+    {
+        let i = offset + 1;
+        if i > max_cstate || count >= CPUIDLE_STATE_MAX {
+            break;
+        }
+        if cx.valid == 0 {
+            continue;
+        }
+        let mut name = [0u8; 16];
+        name[..1].copy_from_slice(b"C");
+        let mut digit = i;
+        let mut pos = 1;
+        if digit == 0 {
+            name[pos] = b'0';
+            pos += 1;
+        }
+        let mut tmp = [0u8; 4];
+        let mut d = 0;
+        while digit != 0 {
+            tmp[d] = b'0' + (digit % 10) as u8;
+            digit /= 10;
+            d += 1;
+        }
+        tmp[..d].reverse();
+        name[pos..pos + d].copy_from_slice(&tmp[..d]);
+        let mut desc = [0u8; 32];
+        let n = cx.desc.iter().position(|&b| b == 0).unwrap_or(32);
+        desc[..n].copy_from_slice(&cx.desc[..n]);
+        let mut flags = 0u32;
+        if needs_broadcast(cx) {
+            flags |= 1 << 2; // CPUIDLE_FLAG_TIMER_STOP
+        }
+        if cx.type_ == 3 {
+            flags |= 1 << 5; // CPUIDLE_FLAG_TLB_FLUSHED
+            if bm_check {
+                flags |= 1 << 6; // CPUIDLE_FLAG_RCU_IDLE
+            }
+        }
+        if cx.type_ == 1 || cx.type_ == 2 {
+            safe_state_index = count as i32;
+        }
+        out[count] = CpuidleCxState {
+            name,
+            desc,
+            exit_latency: cx.latency,
+            target_residency: cx.latency.wrapping_mul(latency_factor),
+            flags,
+            has_s2idle: cx.type_ != 1 && !fallback_to_c1,
+        };
+        count += 1;
+    }
+    (count, safe_state_index, out)
+}
+
 /// `acpi_processor_power_exit` (processor_idle.c:1179):
 /// unregister the cpuidle device when `power` is set
 /// and clear `power_setup_done` (unless boot-disabled).

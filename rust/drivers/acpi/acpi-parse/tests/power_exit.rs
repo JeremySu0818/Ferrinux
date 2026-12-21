@@ -91,6 +91,46 @@ fn setup_lpi_states_mapping() {
 }
 
 #[test]
+fn setup_cstates_mapping() {
+    use acpi_parse::power_info::AcpiProcessorCx;
+    let mut states = [AcpiProcessorCx::default(); 8];
+    states[1] = AcpiProcessorCx {
+        valid: 1,
+        type_: 1,
+        latency: 1,
+        ..Default::default()
+    };
+    states[2] = AcpiProcessorCx {
+        valid: 1,
+        type_: 2,
+        latency: 50,
+        ..Default::default()
+    };
+    states[3] = AcpiProcessorCx {
+        valid: 1,
+        type_: 3,
+        latency: 500,
+        ..Default::default()
+    };
+    let (count, safe, out) = acpi_processor_setup_cstates(&states, 8, 2, true, false, |_| false);
+    assert_eq!(count, 4);
+    assert_eq!(safe, 2); // last of C1/C2
+    assert_eq!(&out[1].name[..2], b"C1");
+    assert_eq!(&out[3].name[..2], b"C3");
+    assert_eq!(out[2].exit_latency, 50);
+    assert_eq!(out[2].target_residency, 100);
+    assert!(!out[1].has_s2idle); // C1 excluded
+    assert!(out[2].has_s2idle);
+    assert_eq!(out[3].flags, (1 << 5) | (1 << 6)); // TLB + RCU (bm_check)
+    assert_eq!(out[1].flags, 0);
+    // Broadcast flag + fallback_to_c1.
+    let (_, _, out) = acpi_processor_setup_cstates(&states, 8, 2, false, true, |cx| cx.type_ == 2);
+    assert_eq!(out[2].flags, 1 << 2);
+    assert!(!out[2].has_s2idle);
+    assert_eq!(out[3].flags, 1 << 5);
+}
+
+#[test]
 fn exit_flag() {
     let mut f = PowerFlags {
         power: true,
