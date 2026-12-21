@@ -27,6 +27,7 @@ pub mod path_openat;
 pub mod permission;
 pub mod read_write;
 pub mod superblock;
+pub mod truncate;
 
 /// NIL handle (no object).
 pub const NIL: usize = usize::MAX;

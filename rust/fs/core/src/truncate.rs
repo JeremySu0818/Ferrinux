@@ -1,0 +1,100 @@
+//! `vfs_truncate()` (fs/open.c:72) and
+//! `do_ftruncate()` (fs/open.c:170) on the fs-core
+//! tables. `mnt_want_write` / `fsnotify_truncate_perm`
+//! / `security_path_truncate` / `break_lease` are 0
+//! seams; `do_truncate`'s setsize half is the landed
+//! `do_truncate_setsize` (page-cache half recorded
+//! absent).
+
+use super::dentry::DentryTable;
+use super::dentry_open::{do_truncate_setsize, get_write_access, put_write_access};
+use super::inode::InodeTable;
+use super::mount::Path;
+use super::open::FileTable;
+use super::permission::{inode_permission, Cred};
+use super::superblock::FileSystemRegistry;
+use super::{
+    EINVAL, EISDIR, ENOENT, EPERM, FMODE_WRITE, MAY_WRITE, NIL, S_IFDIR, S_IFMT, S_IFREG,
+};
+
+/// `MAX_NON_LFS` (include/linux/fs.h:1318).
+pub const MAX_NON_LFS: i64 = (1i64 << 31) - 1;
+/// `O_LARGEFILE` (uapi/asm-generic/fcntl.h).
+pub const O_LARGEFILE: u32 = 1 << 15;
+/// `FTRUNCATE_LFS` (include/linux/syscalls.h).
+pub const FTRUNCATE_LFS: u32 = 1;
+
+/// `vfs_truncate()` (fs/open.c:72): directory and
+/// non-regular gates, `MAY_WRITE` permission, the
+/// append-only rule, write access, then `do_truncate`.
+pub fn vfs_truncate(
+    reg: &FileSystemRegistry,
+    cred: &Cred,
+    dentries: &DentryTable,
+    inodes: &mut InodeTable,
+    path: Path,
+    length: i64,
+) -> i32 {
+    let Some(dentry) = dentries.get(path.dentry) else {
+        return -ENOENT;
+    };
+    let Some(inode) = inodes.get(dentry.d_inode) else {
+        return -ENOENT;
+    };
+    if inode.i_mode & S_IFMT == S_IFDIR {
+        return -EISDIR;
+    }
+    if inode.i_mode & S_IFMT != S_IFREG {
+        return -EINVAL;
+    }
+    let inode_handle = dentry.d_inode;
+    let err = inode_permission(reg, cred, inode, MAY_WRITE);
+    if err != 0 {
+        return err;
+    }
+    if inode.is_append() {
+        return -EPERM;
+    }
+    let err = get_write_access(inodes, inode_handle);
+    if err != 0 {
+        return err;
+    }
+    let err = do_truncate_setsize(inodes, inode_handle, length);
+    put_write_access(inodes, inode_handle);
+    err
+}
+
+/// `do_ftruncate()` (fs/open.c:170): regular + write
+/// gates, the `MAX_NON_LFS` large-file rule, the
+/// append-only rule, then `do_truncate`.
+pub fn do_ftruncate(
+    files: &FileTable,
+    dentries: &DentryTable,
+    inodes: &mut InodeTable,
+    file: usize,
+    length: i64,
+    flags: u32,
+) -> i32 {
+    let Some(f) = files.get(file) else {
+        return -ENOENT;
+    };
+    let Some(dentry) = dentries.get(f.f_path.dentry) else {
+        return -ENOENT;
+    };
+    if dentry.d_inode == NIL {
+        return -ENOENT;
+    }
+    let Some(inode) = inodes.get(dentry.d_inode) else {
+        return -ENOENT;
+    };
+    if inode.i_mode & S_IFMT != S_IFREG || f.f_mode & FMODE_WRITE == 0 {
+        return -EINVAL;
+    }
+    if length > MAX_NON_LFS && f.f_flags & O_LARGEFILE == 0 && flags & FTRUNCATE_LFS == 0 {
+        return -EINVAL;
+    }
+    if inode.is_append() {
+        return -EPERM;
+    }
+    do_truncate_setsize(inodes, dentry.d_inode, length)
+}

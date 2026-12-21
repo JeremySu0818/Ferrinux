@@ -863,6 +863,11 @@ print at its upstream position).
   `docs/evidence/fs-read-write/`; image `7567faf8…`):
   `fs-core::read_write` (`vfs_read`, `vfs_write`,
   `rw_verify_area`). Host cells 3/3.
+- TRUNCATE LANDED (matrix fs-truncate
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-truncate/`; image `2c4fa0f5…`):
+  `fs-core::truncate` (`vfs_truncate`,
+  `do_ftruncate`). Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
