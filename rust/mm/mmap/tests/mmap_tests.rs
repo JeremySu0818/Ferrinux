@@ -268,6 +268,40 @@ fn do_mmap_file_legs() {
 }
 
 #[test]
+fn do_brk_grow_extend_shrink() {
+    let mut mm = MmStruct {
+        start_brk: 0x1000_0000,
+        brk: 0x1000_0000,
+        ..Default::default()
+    };
+    // First growth creates the heap VMA.
+    assert_eq!(do_brk(&mut mm, 0x1000_2000, DEFAULT_MAX_MAP_COUNT), 0x1000_2000);
+    let v = mm.find_vma(0x1000_0000).unwrap();
+    assert_eq!(v.vm_end, 0x1000_2000);
+    assert_ne!(v.vm_flags & (VM_READ | VM_WRITE), 0);
+    assert_eq!(mm.map_count, 1);
+    // Further growth extends in place.
+    assert_eq!(do_brk(&mut mm, 0x1000_4000, DEFAULT_MAX_MAP_COUNT), 0x1000_4000);
+    assert_eq!(mm.map_count, 1);
+    assert_eq!(mm.find_vma(0x1000_0000).unwrap().vm_end, 0x1000_4000);
+    // Shrink unmaps the tail.
+    assert_eq!(do_brk(&mut mm, 0x1000_1000, DEFAULT_MAX_MAP_COUNT), 0x1000_1000);
+    assert_eq!(mm.find_vma(0x1000_0000).unwrap().vm_end, 0x1000_1000);
+    assert_eq!(mm.brk, 0x1000_1000);
+    // Shrink below the heap start: no VMA covers it, unchanged.
+    assert_eq!(do_brk(&mut mm, 0x0fff_0000, DEFAULT_MAX_MAP_COUNT), 0x1000_1000);
+    // Guard gap: a VMA within STACK_GUARD_GAP blocks growth.
+    let mut mm2 = MmStruct {
+        start_brk: 0x1000_0000,
+        brk: 0x1000_0000,
+        ..Default::default()
+    };
+    let _ = do_mmap(&mut mm2, 0, 0x1001_0000, PAGE_SIZE, PROT_READ, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(do_brk(&mut mm2, 0x1000_2000, DEFAULT_MAX_MAP_COUNT), 0x1000_0000);
+    assert_eq!(mm2.brk, 0x1000_0000);
+}
+
+#[test]
 fn flag_translation() {
     let flags = vm_flags_from(PROT_READ | PROT_EXEC, MAP_SHARED | MAP_NORESERVE | MAP_HUGETLB);
     assert_ne!(flags & VM_READ, 0);

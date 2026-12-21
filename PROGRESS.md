@@ -1140,6 +1140,11 @@ print at its upstream position).
   `mmap_region` shared/private file legs
   (swapfile, append, noexec, `can_mmap`,
   seals). Host cells 11/11.
+- DO_BRK LANDED (matrix mm-brk **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/mm-brk/`;
+  image `78d6f9b7…`): `do_brk` shrink via
+  `do_munmap`, grow via extend-or-create with
+  `stack_guard_gap` check. Host cells 12/12.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

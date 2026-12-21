@@ -99,6 +99,9 @@ pub struct VmArea {
 pub struct MmStruct {
     pub vmas: [Option<VmArea>; MAX_VMAS],
     pub map_count: usize,
+    /// `mm->brk` / `mm->start_brk` (mm/mmap.c).
+    pub brk: u64,
+    pub start_brk: u64,
     /// `mmap_base` (x86-64: the top-down start).
     pub mmap_base: u64,
     /// `task_size` (the user address-space limit).
@@ -110,6 +113,8 @@ impl Default for MmStruct {
         MmStruct {
             vmas: core::array::from_fn(|_| None),
             map_count: 0,
+            brk: 0,
+            start_brk: 0,
             mmap_base: 0x0000_7fff_ffff_0000,
             task_size: 0x0000_8000_0000_0000,
         }
@@ -629,6 +634,72 @@ pub struct FileMap {
     pub noexec: bool,
     pub can_mmap: bool,
     pub seals_err: i32,
+}
+
+/// `stack_guard_gap` default (mm/mmap.c:955).
+pub const STACK_GUARD_GAP: u64 = 256 << PAGE_SHIFT;
+
+/// `brk()` syscall (mm/mmap.c): shrink by
+/// unmapping `[newbrk, oldbrk)`; grow by
+/// extending the VMA ending at `oldbrk` or
+/// creating a new anonymous data VMA
+/// (`do_brk_flags`). Failures return the
+/// previous `brk` unchanged. No heap is set
+/// up when `mm.brk == 0`, so growth starts
+/// from `mm.start_brk`.
+pub fn do_brk(mm: &mut MmStruct, brk: u64, max_map_count: usize) -> u64 {
+    let newbrk = page_align(brk);
+    let oldbrk = mm.brk;
+    let base = if oldbrk == 0 { mm.start_brk } else { oldbrk };
+    if brk <= oldbrk && oldbrk != 0 {
+        if newbrk >= oldbrk {
+            // Aligned request unchanged: only the
+            // recorded brk moves.
+            mm.brk = brk;
+            return brk;
+        }
+        // Shrink: need a VMA containing `newbrk`
+        // (the brk VMA); a gap before it rejects.
+        let Some(v) = mm.find_vma(newbrk) else {
+            return oldbrk;
+        };
+        if v.vm_start > newbrk {
+            return oldbrk;
+        }
+        if do_munmap(mm, newbrk, oldbrk - newbrk).is_err() {
+            return oldbrk;
+        }
+        mm.brk = brk;
+        return brk;
+    }
+    if newbrk <= base || newbrk <= oldbrk {
+        return oldbrk;
+    }
+    // Grow: the next VMA must clear the guard gap.
+    if let Some(next) = mm.vmas.iter().flatten().find(|v| v.vm_start >= newbrk) {
+        if next.vm_start < newbrk + PAGE_SIZE + STACK_GUARD_GAP {
+            return oldbrk;
+        }
+    }
+    if mm.map_count > max_map_count {
+        return oldbrk;
+    }
+    // Extend the VMA ending exactly at `base`.
+    if let Some(i) = mm
+        .vmas
+        .iter()
+        .position(|s| s.as_ref().is_some_and(|v| v.vm_end == base))
+    {
+        mm.vmas[i].as_mut().unwrap().vm_end = newbrk;
+        mm.brk = brk;
+        return brk;
+    }
+    let data_flags = VM_READ | VM_WRITE | VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC;
+    if mmap_region(mm, base, newbrk, data_flags, base >> PAGE_SHIFT, 0).is_err() {
+        return oldbrk;
+    }
+    mm.brk = brk;
+    brk
 }
 
 /// `do_mmap()` (mm/mmap.c:338) validation legs:
