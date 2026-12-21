@@ -78,6 +78,76 @@ pub fn register_node(model: &mut DeviceModel, tab: &mut KobjectTable, nid: u32) 
     // (:906-909) + node_init_caches: recorded absent legs.
 }
 
+/// ≙ `register_cpu_under_node()` (node.c:690-714): the
+/// two-way sysfs link pair between the node and cpu
+/// devices. `node_online` models `node_online(nid)`.
+pub fn register_cpu_under_node(
+    model: &mut DeviceModel,
+    tab: &mut KobjectTable,
+    cpu: u32,
+    nid: u32,
+    node_online: bool,
+) -> i32 {
+    if !node_online {
+        return 0;
+    }
+    let cpu_dev = match model.cpus.get(cpu as usize) {
+        Some(c) if c.used => c.dev,
+        _ => return 0, // !get_cpu_device(cpu)
+    };
+    let node_dev = match model.node_devices.get(nid as usize) {
+        Some(n) if n.used => n.dev,
+        _ => return 0,
+    };
+    let cpu_kobj = model.dev_kobj(cpu_dev);
+    let node_kobj = model.dev_kobj(node_dev);
+    let mut cpu_name = [0u8; kobject::NAME_MAX];
+    let mut node_name = [0u8; kobject::NAME_MAX];
+    let cn = tab.name(cpu_kobj);
+    cpu_name[..cn.len()].copy_from_slice(cn);
+    let nn = tab.name(node_kobj);
+    node_name[..nn.len()].copy_from_slice(nn);
+    let cpu_name = &cpu_name[..cn.len()];
+    let node_name = &node_name[..nn.len()];
+    let ret = tab.sysfs_create_link(node_kobj, cpu_kobj, cpu_name);
+    if ret != 0 {
+        return ret;
+    }
+    tab.sysfs_create_link(cpu_kobj, node_kobj, node_name)
+}
+
+/// ≙ `unregister_cpu_under_node()` (node.c:763-785): the
+/// pair removal.
+pub fn unregister_cpu_under_node(
+    model: &mut DeviceModel,
+    tab: &mut KobjectTable,
+    cpu: u32,
+    nid: u32,
+) -> i32 {
+    let cpu_dev = match model.cpus.get(cpu as usize) {
+        Some(c) if c.used => c.dev,
+        _ => return 0,
+    };
+    let node_dev = match model.node_devices.get(nid as usize) {
+        Some(n) if n.used => n.dev,
+        _ => return 0,
+    };
+    let cpu_kobj = model.dev_kobj(cpu_dev);
+    let node_kobj = model.dev_kobj(node_dev);
+    let (cpu_buf, cpu_len, node_buf, node_len) = {
+        let mut cpu_buf = [0u8; kobject::NAME_MAX];
+        let mut node_buf = [0u8; kobject::NAME_MAX];
+        let cn = tab.name(cpu_kobj);
+        cpu_buf[..cn.len()].copy_from_slice(cn);
+        let nn = tab.name(node_kobj);
+        node_buf[..nn.len()].copy_from_slice(nn);
+        (cpu_buf, cn.len(), node_buf, nn.len())
+    };
+    tab.sysfs_remove_link(node_kobj, &cpu_buf[..cpu_len]);
+    tab.sysfs_remove_link(cpu_kobj, &node_buf[..node_len]);
+    0
+}
+
 /// ≙ `register_memory_blocks_under_nodes()` (node.c:840-858) over
 /// the caller-provided memblock MEMORY region list
 /// (base, size, region nid). `is_node_online` ≙ node_online(nid)

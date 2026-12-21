@@ -206,6 +206,58 @@ fn f8c_memory_dup_block_eexists() {
 }
 
 #[test]
+fn cpu_under_node_link_pair() {
+    let mut w = World::new();
+    // node_dev_init registers the node bus + node0 device.
+    let regions: Vec<(u64, u64, i32)> = Vec::new();
+    assert_eq!(
+        node_dev_init(
+            &mut w.model,
+            &mut w.tab,
+            w.system_kobj,
+            &[0],
+            &regions,
+            |_| true,
+            &[]
+        ),
+        0
+    );
+    let node_did = w.model.node_devices[0].dev;
+    assert_ne!(node_did, NONE);
+    assert_eq!(
+        cpu_dev_init(
+            &mut w.model,
+            &mut w.tab,
+            w.system_kobj,
+            1,
+            |i| i < 1,
+            |_i| true,
+            |_i| 0
+        ),
+        0
+    );
+    let cpu_did = w.model.cpus[0].dev;
+    assert_ne!(cpu_did, NONE);
+    // Offline node: no-op.
+    assert_eq!(register_cpu_under_node(&mut w.model, &mut w.tab, 0, 0, false), 0);
+    assert_eq!(w.tab.nlinks, 0);
+    // Online: the two-way link pair.
+    assert_eq!(register_cpu_under_node(&mut w.model, &mut w.tab, 0, 0, true), 0);
+    assert_eq!(w.tab.nlinks, 2);
+    let nk = w.model.dev_kobj(node_did);
+    let ck = w.model.dev_kobj(cpu_did);
+    let node_links: Vec<&[u8]> = w.tab.links_of(nk).map(|l| l.name_bytes()).collect();
+    let cpu_links: Vec<&[u8]> = w.tab.links_of(ck).map(|l| l.name_bytes()).collect();
+    assert_eq!(node_links, vec![b"cpu0"]);
+    assert_eq!(cpu_links, vec![b"node0"]);
+    // Duplicate create -> -EEXIST.
+    assert_eq!(register_cpu_under_node(&mut w.model, &mut w.tab, 0, 0, true), -17);
+    // Unregister removes the pair.
+    assert_eq!(unregister_cpu_under_node(&mut w.model, &mut w.tab, 0, 0), 0);
+    assert_eq!(w.tab.nlinks, 0);
+}
+
+#[test]
 fn f8c_node_walk_sets_nid_and_zone() {
     let mut w = World::new();
     let present = [0u64, 1, 2];

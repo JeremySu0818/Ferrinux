@@ -186,9 +186,39 @@ const ZERO_KSET: KsetRec = KsetRec {
 /// The kobject universe for this boot era (one instance owned by the
 /// consumer — the payload holds it as a static; host tests own
 /// locals).
+/// One `sysfs_create_link()` entry: a symlink named `name`
+/// in `from`'s directory pointing at `to`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LinkRec {
+    pub from: Kid,
+    pub to: Kid,
+    pub name: [u8; NAME_MAX],
+    pub name_len: u8,
+}
+
+impl LinkRec {
+    pub const ZERO: LinkRec = LinkRec {
+        from: NIL,
+        to: NIL,
+        name: [0; NAME_MAX],
+        name_len: 0,
+    };
+    pub fn name_bytes(&self) -> &[u8] {
+        &self.name[..self.name_len as usize]
+    }
+}
+
+pub const NLINK: usize = 64;
+
 pub struct KobjectTable {
     pub slots: [KobjSlot; NSLOT],
     pub ksets: [KsetRec; NKSET],
+    /// `sysfs_create_link` entries (the directory symlink
+    /// layer; `kobject_add`'s file model has no link
+    /// analogue upstream either — links live in the
+    /// parent's dentry).
+    pub links: [LinkRec; NLINK],
+    pub nlinks: usize,
     events: u32,
     /// Opaque OWNER context for ktype release fns whose owner object
     /// lives outside this table (the drivers/base DeviceModel; the
@@ -207,6 +237,8 @@ impl KobjectTable {
     pub const NEW: KobjectTable = KobjectTable {
         slots: [ZERO_SLOT; NSLOT],
         ksets: [ZERO_KSET; NKSET],
+        links: [LinkRec::ZERO; NLINK],
+        nlinks: 0,
         events: 0,
         owner: core::ptr::null_mut(),
     };
@@ -612,6 +644,46 @@ impl KobjectTable {
     }
 
     /// ≙ `kobject_del()` (:619-630).
+    /// `sysfs_create_link()` (fs/sysfs/link.c): a symlink
+    /// named `name` in `from`'s directory pointing at
+    /// `to`. `-EEXIST` on a duplicate (from, name) pair,
+    /// `-ENOMEM` at capacity.
+    pub fn sysfs_create_link(&mut self, from: Kid, to: Kid, name: &[u8]) -> i32 {
+        if self.links_of(from).any(|l| l.name_bytes() == name) {
+            return -17; // -EEXIST
+        }
+        if self.nlinks >= NLINK {
+            return -12; // -ENOMEM
+        }
+        let mut rec = LinkRec::ZERO;
+        rec.from = from;
+        rec.to = to;
+        let n = name.len().min(NAME_MAX);
+        rec.name[..n].copy_from_slice(&name[..n]);
+        rec.name_len = n as u8;
+        self.links[self.nlinks] = rec;
+        self.nlinks += 1;
+        0
+    }
+
+    /// `sysfs_remove_link()` (fs/sysfs/link.c).
+    pub fn sysfs_remove_link(&mut self, from: Kid, name: &[u8]) {
+        if let Some(i) = self
+            .links
+            .iter()
+            .position(|l| l.from == from && l.name_bytes() == name)
+        {
+            self.links[..self.nlinks].copy_within(i + 1..self.nlinks, i);
+            self.nlinks -= 1;
+            self.links[self.nlinks] = LinkRec::ZERO;
+        }
+    }
+
+    /// The links whose `from` is `kid`.
+    pub fn links_of(&self, kid: Kid) -> impl Iterator<Item = &LinkRec> {
+        self.links[..self.nlinks].iter().filter(move |l| l.from == kid)
+    }
+
     pub fn kobject_del(&mut self, kid: Kid) {
         if self.slot(kid).is_none() {
             return; // :624-625 the !kobj leg

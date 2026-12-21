@@ -448,6 +448,12 @@ print at its upstream position).
   `docs/evidence/devid-auto/`; image `4f58af69…`):
   `drivers/base/ida.rs` + global `devid_ida` +
   `.auto` naming/unwind. Host cells pass.
+- CPU_UNDER_NODE LINK PAIR LANDED (matrix
+  cpu-under-node **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/cpu-under-node/`; image `d5d40363…`):
+  sysfs link registry in `lib/kobject` +
+  `register_cpu_under_node` / unregister in
+  `drivers/base/nodedev`. Host cells pass.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
