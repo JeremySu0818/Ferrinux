@@ -3291,7 +3291,8 @@ fn generic_permission_matches_oracle() {
         (0o20666, 0, 100, 6, 0, 100, 6, 0),
         (0o20666, 0, 100, 6, 0, 100, 36, 0),
         (0o20666, 0, 100, 6, 0, 100, 34, 0),
-        (0o20666, 0, 100, 6, 0, 100, 33, -13),    ];
+        (0o20666, 0, 100, 6, 0, 100, 33, -13),
+    ];
     for &(mode, uid, gid, caps, fsuid, fsgid, mask, expected) in cases {
         let inode = Inode {
             i_mode: mode,

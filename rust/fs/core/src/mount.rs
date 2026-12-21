@@ -104,12 +104,7 @@ impl MountTable {
     /// `mount_nodev()` (fs/super.c): create a mount
     /// from a superblock for a nodev filesystem (no
     /// backing device).
-    pub fn mount_nodev(
-        &mut self,
-        sb: usize,
-        root: usize,
-        flags: u32,
-    ) -> Result<usize, i32> {
+    pub fn mount_nodev(&mut self, sb: usize, root: usize, flags: u32) -> Result<usize, i32> {
         let handle = self.alloc_vfsmnt()?;
         let m = self.mounts[handle].as_mut().unwrap();
         m.mnt_sb = sb;

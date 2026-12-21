@@ -153,7 +153,17 @@ fn loop_flag_gate_and_mode_gates() {
     );
     // Empty segment list: 0.
     assert_eq!(
-        do_loop_readv_writev(&mut files, f, &[], &mut pos, true, 0, true, false, Some(&mut hook)),
+        do_loop_readv_writev(
+            &mut files,
+            f,
+            &[],
+            &mut pos,
+            true,
+            0,
+            true,
+            false,
+            Some(&mut hook)
+        ),
         0
     );
 }

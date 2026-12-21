@@ -139,10 +139,7 @@ impl MmStruct {
     /// `find_vma()` (mm/mmap.c): the first VMA with
     /// `vm_end > addr`, if any.
     pub fn find_vma(&self, addr: u64) -> Option<&VmArea> {
-        self.vmas
-            .iter()
-            .flatten()
-            .find(|v| v.vm_end > addr)
+        self.vmas.iter().flatten().find(|v| v.vm_end > addr)
     }
 
     /// `find_vma_intersection()` (mm/mmap.c): the
@@ -227,14 +224,25 @@ pub fn get_unmapped_area_32bit(mm: &MmStruct, len: u64) -> Option<u64> {
 /// adjacent VMA when `vma_mergeable`, else
 /// insert sorted and bump `map_count`. `flags`
 /// are the already-translated `vm_flags`.
-pub fn mmap_region(mm: &mut MmStruct, start: u64, end: u64, flags: u64, pgoff: u64, file: usize) -> Result<u64, i32> {
+pub fn mmap_region(
+    mm: &mut MmStruct,
+    start: u64,
+    end: u64,
+    flags: u64,
+    pgoff: u64,
+    file: usize,
+) -> Result<u64, i32> {
     if mm.find_vma_intersection(start, end).is_some() {
         return Err(-12); // -ENOMEM (overlap)
     }
     if start >= end {
         return Err(-22);
     }
-    let flags = if flags & VM_SPECIAL != 0 { flags & !VM_LOCKED } else { flags };
+    let flags = if flags & VM_SPECIAL != 0 {
+        flags & !VM_LOCKED
+    } else {
+        flags
+    };
     insert_region(mm, start, end, flags, pgoff, file)?;
     if flags & VM_LOCKED != 0 {
         mm.locked_vm += (end - start) >> PAGE_SHIFT;
@@ -242,7 +250,14 @@ pub fn mmap_region(mm: &mut MmStruct, start: u64, end: u64, flags: u64, pgoff: u
     Ok(start)
 }
 
-fn insert_region(mm: &mut MmStruct, start: u64, end: u64, flags: u64, pgoff: u64, file: usize) -> Result<u64, i32> {
+fn insert_region(
+    mm: &mut MmStruct,
+    start: u64,
+    end: u64,
+    flags: u64,
+    pgoff: u64,
+    file: usize,
+) -> Result<u64, i32> {
     // Merge with the previous VMA if adjacent and
     // mergeable; then with the next if the
     // extended range is still mergeable.
@@ -394,7 +409,10 @@ pub fn vm_flags_from(prot: u32, flags: u32) -> u64 {
 /// are removed, or split/trimmed at the range
 /// boundaries (`do_vmi_align_munmap` model).
 pub fn do_munmap(mm: &mut MmStruct, start: u64, len: u64) -> Result<(), i32> {
-    if start & (PAGE_SIZE - 1) != 0 || start > mm.task_size || len > mm.task_size.saturating_sub(start) {
+    if start & (PAGE_SIZE - 1) != 0
+        || start > mm.task_size
+        || len > mm.task_size.saturating_sub(start)
+    {
         return Err(-22); // -EINVAL
     }
     let end = start.checked_add(page_align(len)).ok_or(-22)?;
@@ -404,7 +422,11 @@ pub fn do_munmap(mm: &mut MmStruct, start: u64, len: u64) -> Result<(), i32> {
     // Only an interior cut can require an extra slot. Reject it before
     // mutation while allowing trims and complete removals at capacity.
     if mm.map_count == MAX_VMAS
-        && mm.vmas.iter().flatten().any(|v| v.vm_start < start && end < v.vm_end)
+        && mm
+            .vmas
+            .iter()
+            .flatten()
+            .any(|v| v.vm_start < start && end < v.vm_end)
     {
         return Err(-12);
     }
@@ -462,7 +484,10 @@ fn merge_adjacent(mm: &mut MmStruct) {
             && a.vm_flags & VM_SPECIAL == 0
             && a.vm_pgoff + ((a.vm_end - a.vm_start) >> PAGE_SHIFT) == b.vm_pgoff
         {
-            mm.vmas[i] = Some(VmArea { vm_end: b.vm_end, ..a });
+            mm.vmas[i] = Some(VmArea {
+                vm_end: b.vm_end,
+                ..a
+            });
             for j in (i + 1)..mm.map_count - 1 {
                 mm.vmas[j] = mm.vmas[j + 1].take();
             }
@@ -507,7 +532,13 @@ fn split_vma(mm: &mut MmStruct, idx: usize, addr: u64) -> Result<usize, i32> {
 /// boundaries; a `prot` bit without its `MAY*`
 /// bit is `-EACCES`).
 #[allow(clippy::too_many_arguments)] // the pinned do_mprotect_pkey context
-pub fn do_mprotect(mm: &mut MmStruct, start: u64, len: u64, prot: u32, read_implies_exec: bool) -> Result<(), i32> {
+pub fn do_mprotect(
+    mm: &mut MmStruct,
+    start: u64,
+    len: u64,
+    prot: u32,
+    read_implies_exec: bool,
+) -> Result<(), i32> {
     let grows = prot & (PROT_GROWSDOWN | PROT_GROWSUP);
     if grows == (PROT_GROWSDOWN | PROT_GROWSUP) {
         return Err(-22); // -EINVAL
@@ -617,7 +648,8 @@ pub fn do_mremap(
     if new_len == 0 || new_len > mm.task_size {
         return Err(-22);
     }
-    let implies_new_addr = flags & MREMAP_FIXED != 0 || (flags & MREMAP_MAYMOVE != 0 && new_addr != 0);
+    let implies_new_addr =
+        flags & MREMAP_FIXED != 0 || (flags & MREMAP_MAYMOVE != 0 && new_addr != 0);
     if implies_new_addr {
         if new_addr > mm.task_size.saturating_sub(new_len) || new_addr & (PAGE_SIZE - 1) != 0 {
             return Err(-22);
@@ -629,11 +661,10 @@ pub fn do_mremap(
             return Err(-22);
         }
     }
-    let Some(vma_idx) = mm
-        .vmas
-        .iter()
-        .position(|s| s.as_ref().is_some_and(|v| v.vm_start <= addr && addr < v.vm_end))
-    else {
+    let Some(vma_idx) = mm.vmas.iter().position(|s| {
+        s.as_ref()
+            .is_some_and(|v| v.vm_start <= addr && addr < v.vm_end)
+    }) else {
         return Err(-22);
     };
     let vma = mm.vmas[vma_idx].unwrap();
@@ -650,12 +681,13 @@ pub fn do_mremap(
     // Grow in place when the following VMA leaves
     // room and no move was requested.
     if !implies_new_addr {
-        let next_start = mm
-            .vmas
-            [vma_idx + 1..]
+        let next_start = mm.vmas[vma_idx + 1..]
             .iter()
             .find_map(|s| s.as_ref().map(|v| v.vm_start));
-        if addr + old_len == vma.vm_end && addr + new_len <= next_start.unwrap_or(mm.task_size) && addr + new_len <= mm.task_size {
+        if addr + old_len == vma.vm_end
+            && addr + new_len <= next_start.unwrap_or(mm.task_size)
+            && addr + new_len <= mm.task_size
+        {
             if vma.vm_flags & VM_LOCKED != 0 {
                 mm.locked_vm += (new_len - old_len) >> PAGE_SHIFT;
             }
@@ -670,7 +702,10 @@ pub fn do_mremap(
     }
     // Move: allocate the target (fixed or first-fit).
     let target = if flags & MREMAP_FIXED != 0 {
-        if mm.find_vma_intersection(new_addr, new_addr + new_len).is_some() {
+        if mm
+            .find_vma_intersection(new_addr, new_addr + new_len)
+            .is_some()
+        {
             return Err(-22);
         }
         new_addr
@@ -688,7 +723,14 @@ pub fn do_mremap(
         vm_file: vma.vm_file,
         allocated: true,
     };
-    mmap_region(mm, new_vma.vm_start, new_vma.vm_end, new_vma.vm_flags, new_vma.vm_pgoff, new_vma.vm_file)?;
+    mmap_region(
+        mm,
+        new_vma.vm_start,
+        new_vma.vm_end,
+        new_vma.vm_flags,
+        new_vma.vm_pgoff,
+        new_vma.vm_file,
+    )?;
     if flags & MREMAP_DONTUNMAP == 0 {
         // Unmap exactly the source range; the new
         // VMA is disjoint, so `do_munmap` splits,
@@ -726,10 +768,24 @@ pub const MADV_DONTNEED_LOCKED: i32 = 24;
 fn madvise_behavior_valid(behavior: i32) -> bool {
     matches!(
         behavior,
-        MADV_NORMAL | MADV_RANDOM | MADV_SEQUENTIAL | MADV_WILLNEED | MADV_DONTNEED
-            | MADV_FREE | MADV_REMOVE | MADV_DONTFORK | MADV_DOFORK | MADV_DONTDUMP
-            | MADV_DODUMP | MADV_WIPEONFORK | MADV_KEEPONFORK | MADV_COLD | MADV_PAGEOUT
-            | MADV_POPULATE_READ | MADV_POPULATE_WRITE | MADV_DONTNEED_LOCKED
+        MADV_NORMAL
+            | MADV_RANDOM
+            | MADV_SEQUENTIAL
+            | MADV_WILLNEED
+            | MADV_DONTNEED
+            | MADV_FREE
+            | MADV_REMOVE
+            | MADV_DONTFORK
+            | MADV_DOFORK
+            | MADV_DONTDUMP
+            | MADV_DODUMP
+            | MADV_WIPEONFORK
+            | MADV_KEEPONFORK
+            | MADV_COLD
+            | MADV_PAGEOUT
+            | MADV_POPULATE_READ
+            | MADV_POPULATE_WRITE
+            | MADV_DONTNEED_LOCKED
     )
 }
 
@@ -984,7 +1040,9 @@ pub fn do_mlock(
             if lock && !was_locked {
                 mm.locked_vm += (v.vm_end - v.vm_start) >> PAGE_SHIFT;
             } else if !lock && was_locked {
-                mm.locked_vm = mm.locked_vm.saturating_sub((v.vm_end - v.vm_start) >> PAGE_SHIFT);
+                mm.locked_vm = mm
+                    .locked_vm
+                    .saturating_sub((v.vm_end - v.vm_start) >> PAGE_SHIFT);
             }
             let flags = if lock {
                 v.vm_flags | VM_LOCKED
@@ -1011,7 +1069,15 @@ pub fn do_munlock(
     cap_ipc_lock: bool,
     can_do_mlock: bool,
 ) -> Result<(), i32> {
-    do_mlock(mm, start, len, false, memlock_limit_pages, cap_ipc_lock, can_do_mlock)
+    do_mlock(
+        mm,
+        start,
+        len,
+        false,
+        memlock_limit_pages,
+        cap_ipc_lock,
+        can_do_mlock,
+    )
 }
 
 /// `remap_file_pages()` (mm/mmap.c:1101): the
@@ -1334,7 +1400,18 @@ pub fn do_mmap(
     max_map_count: usize,
     read_implies_exec: bool,
 ) -> Result<u64, i32> {
-    do_mmap_inner(mm, file, addr, len, prot, flags, pgoff, max_map_count, read_implies_exec, None)
+    do_mmap_inner(
+        mm,
+        file,
+        addr,
+        len,
+        prot,
+        flags,
+        pgoff,
+        max_map_count,
+        read_implies_exec,
+        None,
+    )
 }
 
 /// `do_mmap()` mapping a backing file, running
@@ -1352,5 +1429,16 @@ pub fn do_mmap_file(
     read_implies_exec: bool,
     file_state: &FileMap,
 ) -> Result<u64, i32> {
-    do_mmap_inner(mm, file, addr, len, prot, flags, pgoff, max_map_count, read_implies_exec, Some(file_state))
+    do_mmap_inner(
+        mm,
+        file,
+        addr,
+        len,
+        prot,
+        flags,
+        pgoff,
+        max_map_count,
+        read_implies_exec,
+        Some(file_state),
+    )
 }

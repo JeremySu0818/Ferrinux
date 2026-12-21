@@ -25,7 +25,10 @@ fn rw_verify_area_rules() {
     assert_eq!(rw_verify_area(READ, Some(i64::MIN), 0, true), 0);
     assert_eq!(rw_verify_area(READ, Some(i64::MIN), 10, true), 0);
     assert_eq!(rw_verify_area(READ, Some(i64::MIN), i64::MAX, true), 0);
-    assert_eq!(rw_verify_area(READ, Some(i64::MIN + 1), i64::MAX, true), -75);
+    assert_eq!(
+        rw_verify_area(READ, Some(i64::MIN + 1), i64::MAX, true),
+        -75
+    );
     assert_eq!(rw_verify_area(READ, Some(i64::MIN), 0, false), -22);
     assert_eq!(rw_verify_area(READ, None, 10, false), 0);
     assert_eq!(rw_verify_area(WRITE, Some(100), 1000, false), 0);
@@ -36,15 +39,27 @@ fn vfs_read_gates_and_dispatch() {
     // No FMODE_READ: -EBADF.
     let (mut files, h) = mk_file(O_WRONLY, 0);
     let mut pos = 0;
-    assert_eq!(vfs_read(&mut files, h, 10, &mut pos, true, false, None, None), -9);
+    assert_eq!(
+        vfs_read(&mut files, h, 10, &mut pos, true, false, None, None),
+        -9
+    );
     // FMODE_READ but no CAN_READ: -EINVAL.
     let (mut files, h) = mk_file(O_RDONLY, 0);
-    assert_eq!(vfs_read(&mut files, h, 10, &mut pos, true, false, None, None), -22);
+    assert_eq!(
+        vfs_read(&mut files, h, 10, &mut pos, true, false, None, None),
+        -22
+    );
     // access_ok failure: -EFAULT.
     let (mut files, h) = mk_file(O_RDONLY, FMODE_CAN_READ);
-    assert_eq!(vfs_read(&mut files, h, 10, &mut pos, false, false, None, None), -14);
+    assert_eq!(
+        vfs_read(&mut files, h, 10, &mut pos, false, false, None, None),
+        -14
+    );
     // No hook at all: -EINVAL.
-    assert_eq!(vfs_read(&mut files, h, 10, &mut pos, true, false, None, None), -22);
+    assert_eq!(
+        vfs_read(&mut files, h, 10, &mut pos, true, false, None, None),
+        -22
+    );
     // ->read runs and advances pos.
     let mut pos = 100;
     assert_eq!(
@@ -66,7 +81,16 @@ fn vfs_read_gates_and_dispatch() {
     assert_eq!(pos, 110);
     // ->read_iter fallback.
     assert_eq!(
-        vfs_read(&mut files, h, 4, &mut pos, true, false, None, Some(&mut |c, _| c)),
+        vfs_read(
+            &mut files,
+            h,
+            4,
+            &mut pos,
+            true,
+            false,
+            None,
+            Some(&mut |c, _| c)
+        ),
         4
     );
     // Oversized count is clamped to MAX_RW_COUNT
@@ -96,9 +120,15 @@ fn vfs_read_gates_and_dispatch() {
 fn vfs_write_gates_and_dispatch() {
     let (mut files, h) = mk_file(O_RDONLY, 0);
     let mut pos = 0;
-    assert_eq!(vfs_write(&mut files, h, 10, &mut pos, true, false, None, None), -9);
+    assert_eq!(
+        vfs_write(&mut files, h, 10, &mut pos, true, false, None, None),
+        -9
+    );
     let (mut files, h) = mk_file(O_RDWR, FMODE_CAN_WRITE);
-    assert_eq!(vfs_write(&mut files, h, 10, &mut pos, false, false, None, None), -14);
+    assert_eq!(
+        vfs_write(&mut files, h, 10, &mut pos, false, false, None, None),
+        -14
+    );
     assert_eq!(
         vfs_write(
             &mut files,
@@ -118,7 +148,10 @@ fn vfs_write_gates_and_dispatch() {
     assert_eq!(pos, 8);
     // Write-only file without CAN_WRITE: -EINVAL.
     let (mut files, h) = mk_file(O_WRONLY, 0);
-    assert_eq!(vfs_write(&mut files, h, 8, &mut pos, true, false, None, None), -22);
+    assert_eq!(
+        vfs_write(&mut files, h, 8, &mut pos, true, false, None, None),
+        -22
+    );
     // Negative pos without unsigned offsets: -EINVAL.
     let mut pos = -5;
     assert_eq!(
@@ -137,6 +170,10 @@ fn pinned_lp64_range_arithmetic() {
         let pos = fields.next().unwrap().parse().unwrap();
         let count = fields.next().unwrap().parse::<u64>().unwrap() as i64;
         let expected: i32 = fields.next().unwrap().parse().unwrap();
-        assert_eq!(rw_verify_area(READ, Some(pos), count, flag), expected, "{line}");
+        assert_eq!(
+            rw_verify_area(READ, Some(pos), count, flag),
+            expected,
+            "{line}"
+        );
     }
 }

@@ -5,8 +5,8 @@
 //! recorded absences; `expand_files` growth is
 //! bounded by the fixed table capacity.
 
-use super::fdtable::FdTable;
 use super::fcntl::O_CLOEXEC;
+use super::fdtable::FdTable;
 use super::{EBADF, EINVAL};
 
 /// `dup()` (fs/file.c:1485): the lowest free fd
@@ -27,7 +27,10 @@ pub fn dup_fd(fds: &mut FdTable, oldfd: usize) -> Result<usize, i32> {
 /// `fd`, replacing any previous entry, with the
 /// close-on-exec flag from `flags`.
 pub fn do_dup2(fds: &mut FdTable, file: usize, fd: usize, flags: u32) -> Result<usize, i32> {
-    if fds.get(fd).is_some_and(|e| e.allocated && e.file == super::NIL) {
+    if fds
+        .get(fd)
+        .is_some_and(|e| e.allocated && e.file == super::NIL)
+    {
         return Err(-super::EBUSY);
     }
     fds.install_replace(fd, file, flags & O_CLOEXEC != 0)

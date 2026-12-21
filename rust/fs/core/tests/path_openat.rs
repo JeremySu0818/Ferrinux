@@ -4,7 +4,7 @@
 use fs_core::dentry::DentryTable;
 use fs_core::inode::InodeTable;
 use fs_core::mount::Path;
-use fs_core::open::{FileTable, OpenOps, O_PATH, O_RDONLY, __O_TMPFILE};
+use fs_core::open::{FileTable, OpenOps, __O_TMPFILE, O_PATH, O_RDONLY};
 use fs_core::path_openat::*;
 use fs_core::*;
 
@@ -56,7 +56,12 @@ fn path_openat_happy() {
         &inodes,
         &op,
         0,
-        &mut || Ok(Path { mnt: 0, dentry: file }),
+        &mut || {
+            Ok(Path {
+                mnt: 0,
+                dentry: file,
+            })
+        },
         &mut |_, _| panic!("no special"),
     )
     .unwrap();
@@ -221,15 +226,7 @@ fn do_o_path_and_do_tmpfile() {
     );
     // Lookup ok: f_path set, open runs.
     assert_eq!(
-        do_o_path(
-            &mut files,
-            h,
-            || Ok(Path {
-                mnt: 3,
-                dentry: 5
-            }),
-            || 0
-        ),
+        do_o_path(&mut files, h, || Ok(Path { mnt: 3, dentry: 5 }), || 0),
         0
     );
     assert_eq!(files.get(h).unwrap().f_path, Path { mnt: 3, dentry: 5 });
@@ -240,10 +237,15 @@ fn do_o_path_and_do_tmpfile() {
         -5
     );
     assert_eq!(
-        do_tmpfile(h, || Ok(Path { mnt: 0, dentry: 0 }), || 0, |f| {
-            assert_eq!(f, h);
-            0
-        }),
+        do_tmpfile(
+            h,
+            || Ok(Path { mnt: 0, dentry: 0 }),
+            || 0,
+            |f| {
+                assert_eq!(f, h);
+                0
+            }
+        ),
         0
     );
 }

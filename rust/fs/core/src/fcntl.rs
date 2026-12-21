@@ -10,7 +10,7 @@
 use super::dentry::DentryTable;
 use super::fdtable::FdTable;
 use super::inode::InodeTable;
-use super::open::{FileTable, O_APPEND, O_DIRECT, O_NONBLOCK, O_NOATIME};
+use super::open::{FileTable, O_APPEND, O_DIRECT, O_NOATIME, O_NONBLOCK};
 use super::permission::{inode_owner_or_capable, Cred};
 use super::{EBADF, EINVAL, EPERM, FMODE_CAN_ODIRECT, FMODE_CREATED, NIL};
 
@@ -215,21 +215,32 @@ pub fn do_fcntl(
     }
     match cmd {
         F_CREATED_QUERY => {
-            if files.get(file).is_some_and(|f| f.f_mode & FMODE_CREATED != 0) {
+            if files
+                .get(file)
+                .is_some_and(|f| f.f_mode & FMODE_CREATED != 0)
+            {
                 1
             } else {
                 0
             }
         }
-        F_DUPFD => f_dupfd(fds, file, arg as u32, false).map(|fd| fd as i32).unwrap_or_else(|e| e),
-        F_DUPFD_CLOEXEC => f_dupfd(fds, file, arg as u32, true).map(|fd| fd as i32).unwrap_or_else(|e| e),
+        F_DUPFD => f_dupfd(fds, file, arg as u32, false)
+            .map(|fd| fd as i32)
+            .unwrap_or_else(|e| e),
+        F_DUPFD_CLOEXEC => f_dupfd(fds, file, arg as u32, true)
+            .map(|fd| fd as i32)
+            .unwrap_or_else(|e| e),
         F_DUPFD_QUERY => match fds.get(arg as usize) {
             Some(e) if e.file != NIL && e.file == file => 1,
             Some(e) if e.file != NIL => 0,
             _ => -EBADF,
         },
         F_GETFD => {
-            if entry.cloexec { FD_CLOEXEC as i32 } else { 0 }
+            if entry.cloexec {
+                FD_CLOEXEC as i32
+            } else {
+                0
+            }
         }
         F_SETFD => {
             fds.set_close_on_exec(fd, arg & FD_CLOEXEC as u64 != 0);

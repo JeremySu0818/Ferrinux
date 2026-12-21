@@ -14,8 +14,7 @@ use super::mount::Path;
 use super::permission::{inode_owner_or_capable, inode_permission, Cred};
 use super::superblock::FileSystemRegistry;
 use super::{
-    EINVAL, EMLINK, ENOENT, EPERM, EXDEV, MAY_READ, MAY_WRITE, NIL, S_IFDIR, S_IFMT,
-    S_IFREG,
+    EINVAL, EMLINK, ENOENT, EPERM, EXDEV, MAY_READ, MAY_WRITE, NIL, S_IFDIR, S_IFMT, S_IFREG,
 };
 
 /// `AT_SYMLINK_FOLLOW` (uapi/linux/fcntl.h).
@@ -56,7 +55,7 @@ pub fn may_linkat(
         return 0;
     }
     if safe_hardlink_source(reg, cred, inode) || inode_owner_or_capable(cred, inode) {
-        return 0
+        return 0;
     }
     -EPERM
 }
@@ -157,9 +156,12 @@ pub fn filename_linkat(
     if old_path.mnt != new_path.mnt {
         return -EXDEV;
     }
-    let Some(old_inode) = inodes
-        .get(dentries.get(old_path.dentry).map(|d| d.d_inode).unwrap_or(NIL))
-    else {
+    let Some(old_inode) = inodes.get(
+        dentries
+            .get(old_path.dentry)
+            .map(|d| d.d_inode)
+            .unwrap_or(NIL),
+    ) else {
         return -ENOENT;
     };
     let old_inode = *old_inode;
@@ -167,5 +169,14 @@ pub fn filename_linkat(
     if err != 0 {
         return err;
     }
-    vfs_link(reg, cred, inodes, dentries, old_path.dentry, new_path.dentry, 0, link)
+    vfs_link(
+        reg,
+        cred,
+        inodes,
+        dentries,
+        old_path.dentry,
+        new_path.dentry,
+        0,
+        link,
+    )
 }

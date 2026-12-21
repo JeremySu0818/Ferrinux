@@ -16,7 +16,7 @@ use super::mount::Path;
 use super::permission::Cred;
 use super::rename::{vfs_rename, RENAME_EXCHANGE};
 use super::superblock::FileSystemRegistry;
-use super::{EBUSY, EEXIST, ENOTDIR, EINVAL, EXDEV, NIL};
+use super::{EBUSY, EEXIST, EINVAL, ENOTDIR, EXDEV, NIL};
 
 /// `RENAME_NOREPLACE` (uapi/linux/fs.h).
 pub const RENAME_NOREPLACE: u32 = 1 << 0;
@@ -113,7 +113,10 @@ pub fn filename_renameat2(
     };
     // `RENAME_EXCHANGE` with a non-directory target
     // is only tolerated without a trailing slash.
-    if flags & RENAME_EXCHANGE != 0 && new.trailing_slash && !d_is_dir(dentries, inodes, resolved.new_dentry) {
+    if flags & RENAME_EXCHANGE != 0
+        && new.trailing_slash
+        && !d_is_dir(dentries, inodes, resolved.new_dentry)
+    {
         return -ENOTDIR;
     }
     // A non-directory source with a trailing slash

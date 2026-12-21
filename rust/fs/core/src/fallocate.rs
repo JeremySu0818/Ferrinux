@@ -11,8 +11,8 @@ use super::inode::InodeTable;
 use super::open::FileTable;
 use super::superblock::FileSystemRegistry;
 use super::{
-    EBADF, EFBIG, EINVAL, EISDIR, ENODEV, EOPNOTSUPP, EPERM, ESPIPE, ETXTBSY, FMODE_WRITE,
-    S_IFBLK, S_IFDIR, S_IFIFO, S_IFMT, S_IFREG, S_SWAPFILE,
+    EBADF, EFBIG, EINVAL, EISDIR, ENODEV, EOPNOTSUPP, EPERM, ESPIPE, ETXTBSY, FMODE_WRITE, S_IFBLK,
+    S_IFDIR, S_IFIFO, S_IFMT, S_IFREG, S_SWAPFILE,
 };
 
 /// `FALLOC_FL_*` (uapi/linux/falloc.h).
@@ -126,5 +126,7 @@ pub fn ksys_fallocate(
     if files.get(file).is_none() {
         return -EBADF;
     }
-    vfs_fallocate(reg, dentries, inodes, files, file, mode, offset, len, fallocate)
+    vfs_fallocate(
+        reg, dentries, inodes, files, file, mode, offset, len, fallocate,
+    )
 }

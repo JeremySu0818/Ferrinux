@@ -30,8 +30,25 @@ fn world(mode: u32, uid: u32, gid: u32) -> (FileSystemRegistry, InodeTable, Dent
 fn notify_change_mode_and_times() {
     let (reg, mut inodes, dentries, d) = world(S_IFREG | 0o644, 1000, 100);
     let cred = Cred::new(1000, 100);
-    let mut attr = Iattr { ia_valid: ATTR_MODE | ATTR_CTIME, ia_mode: S_IFREG | 0o600, ..Default::default() };
-    assert_eq!(notify_change(&reg, &cred, &dentries, &mut inodes, d, &mut attr, 42, None, &mut || 0), 0);
+    let mut attr = Iattr {
+        ia_valid: ATTR_MODE | ATTR_CTIME,
+        ia_mode: S_IFREG | 0o600,
+        ..Default::default()
+    };
+    assert_eq!(
+        notify_change(
+            &reg,
+            &cred,
+            &dentries,
+            &mut inodes,
+            d,
+            &mut attr,
+            42,
+            None,
+            &mut || 0
+        ),
+        0
+    );
     let inode = inodes.get(dentries.get(d).unwrap().d_inode).unwrap();
     assert_eq!(inode.i_mode, S_IFREG | 0o600);
     assert_eq!(inode.i_ctime, 42);
@@ -40,13 +57,44 @@ fn notify_change_mode_and_times() {
     assert_eq!(inode.i_mtime, 0);
     // Symlink mode change: -EOPNOTSUPP.
     let (reg, mut inodes, dentries, d) = world(S_IFLNK | 0o777, 1000, 100);
-    let mut attr = Iattr { ia_valid: ATTR_MODE, ia_mode: S_IFLNK | 0o644, ..Default::default() };
-    assert_eq!(notify_change(&reg, &cred, &dentries, &mut inodes, d, &mut attr, 42, None, &mut || 0), -95);
+    let mut attr = Iattr {
+        ia_valid: ATTR_MODE,
+        ia_mode: S_IFLNK | 0o644,
+        ..Default::default()
+    };
+    assert_eq!(
+        notify_change(
+            &reg,
+            &cred,
+            &dentries,
+            &mut inodes,
+            d,
+            &mut attr,
+            42,
+            None,
+            &mut || 0
+        ),
+        -95
+    );
     // Non-owner mode change: -EPERM.
     let (reg, mut inodes, dentries, d) = world(S_IFREG | 0o644, 1000, 100);
-    let mut attr = Iattr { ia_valid: ATTR_MODE, ia_mode: S_IFREG | 0o600, ..Default::default() };
+    let mut attr = Iattr {
+        ia_valid: ATTR_MODE,
+        ia_mode: S_IFREG | 0o600,
+        ..Default::default()
+    };
     assert_eq!(
-        notify_change(&reg, &Cred::new(2000, 2000), &dentries, &mut inodes, d, &mut attr, 42, None, &mut || 0),
+        notify_change(
+            &reg,
+            &Cred::new(2000, 2000),
+            &dentries,
+            &mut inodes,
+            d,
+            &mut attr,
+            42,
+            None,
+            &mut || 0
+        ),
         -1
     );
 }
@@ -60,13 +108,45 @@ fn notify_change_kill_bits() {
     // early return only when nothing else applies;
     // here KILL_SUID/SGID translate to ATTR_MODE,
     // so the mode is updated through simple_setattr).
-    let mut attr = Iattr { ia_valid: ATTR_KILL_SUID | ATTR_KILL_SGID, ..Default::default() };
-    assert_eq!(notify_change(&reg, &cred, &dentries, &mut inodes, d, &mut attr, 42, None, &mut || 0), 0);
+    let mut attr = Iattr {
+        ia_valid: ATTR_KILL_SUID | ATTR_KILL_SGID,
+        ..Default::default()
+    };
+    assert_eq!(
+        notify_change(
+            &reg,
+            &cred,
+            &dentries,
+            &mut inodes,
+            d,
+            &mut attr,
+            42,
+            None,
+            &mut || 0
+        ),
+        0
+    );
     let inode = inodes.get(dentries.get(d).unwrap().d_inode).unwrap();
     assert_eq!(inode.i_mode & 0o6000, 0);
     // KILL_PRIV seam error propagates.
-    let mut attr = Iattr { ia_valid: ATTR_KILL_SUID | ATTR_KILL_PRIV, ..Default::default() };
-    assert_eq!(notify_change(&reg, &cred, &dentries, &mut inodes, d, &mut attr, 42, None, &mut || -5), -5);
+    let mut attr = Iattr {
+        ia_valid: ATTR_KILL_SUID | ATTR_KILL_PRIV,
+        ..Default::default()
+    };
+    assert_eq!(
+        notify_change(
+            &reg,
+            &cred,
+            &dentries,
+            &mut inodes,
+            d,
+            &mut attr,
+            42,
+            None,
+            &mut || -5
+        ),
+        -5
+    );
 }
 
 #[test]
@@ -74,10 +154,24 @@ fn simple_setattr_uid_gate() {
     let (reg, mut inodes, dentries, d) = world(S_IFREG | 0o644, 1000, 100);
     let inode_handle = dentries.get(d).unwrap().d_inode;
     // Non-owner without CAP_CHOWN: -EPERM.
-    let mut attr = Iattr { ia_valid: ATTR_UID, ia_uid: 2000, ..Default::default() };
-    assert_eq!(simple_setattr(&Cred::new(2000, 2000), &mut inodes, inode_handle, &mut attr), -1);
+    let mut attr = Iattr {
+        ia_valid: ATTR_UID,
+        ia_uid: 2000,
+        ..Default::default()
+    };
+    assert_eq!(
+        simple_setattr(&Cred::new(2000, 2000), &mut inodes, inode_handle, &mut attr),
+        -1
+    );
     // Owner keeping the uid: ok.
-    let mut attr = Iattr { ia_valid: ATTR_UID, ia_uid: 1000, ..Default::default() };
-    assert_eq!(simple_setattr(&Cred::new(1000, 1000), &mut inodes, inode_handle, &mut attr), 0);
+    let mut attr = Iattr {
+        ia_valid: ATTR_UID,
+        ia_uid: 1000,
+        ..Default::default()
+    };
+    assert_eq!(
+        simple_setattr(&Cred::new(1000, 1000), &mut inodes, inode_handle, &mut attr),
+        0
+    );
     let _ = reg;
 }

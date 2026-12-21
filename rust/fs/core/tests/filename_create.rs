@@ -42,7 +42,10 @@ fn may_o_create_permission() {
 #[test]
 fn filename_create_allocates_dentry() {
     let (_reg, _inodes, mut dentries, root) = setup();
-    let parent = Path { mnt: 0, dentry: root };
+    let parent = Path {
+        mnt: 0,
+        dentry: root,
+    };
     let p = filename_create(
         &mut dentries,
         &mut || Ok(parent),
@@ -60,7 +63,10 @@ fn filename_create_allocates_dentry() {
 #[test]
 fn filename_create_suppressed_and_errors() {
     let (_reg, _inodes, mut dentries, root) = setup();
-    let parent = Path { mnt: 0, dentry: root };
+    let parent = Path {
+        mnt: 0,
+        dentry: root,
+    };
     // Trailing slash without LOOKUP_DIRECTORY: creation
     // suppressed, no existing entry -> -ENOENT.
     assert_eq!(
@@ -113,7 +119,10 @@ fn filename_create_suppressed_and_errors() {
 #[test]
 fn start_creating_path_splits_name() {
     let (_reg, _inodes, mut dentries, root) = setup();
-    let parent = Path { mnt: 7, dentry: root };
+    let parent = Path {
+        mnt: 7,
+        dentry: root,
+    };
     let p = start_creating_path(
         &mut dentries,
         b"a/b/c",

@@ -5,7 +5,7 @@
 //! single-CPU era's no-op.
 
 use super::open::FileTable;
-use super::{ENOENT, ENXIO, EINVAL, ESPIPE, FMODE_LSEEK};
+use super::{EINVAL, ENOENT, ENXIO, ESPIPE, FMODE_LSEEK};
 
 /// `SEEK_*` (uapi/linux/fs.h).
 pub const SEEK_SET: i32 = 0;
@@ -86,7 +86,13 @@ pub fn generic_file_llseek_size(
         return offset;
     }
     if whence == SEEK_CUR {
-        return vfs_setpos(files, file, f_pos.wrapping_add(offset), maxsize, fop_unsigned_offset);
+        return vfs_setpos(
+            files,
+            file,
+            f_pos.wrapping_add(offset),
+            maxsize,
+            fop_unsigned_offset,
+        );
     }
     vfs_setpos(files, file, offset, maxsize, fop_unsigned_offset)
 }

@@ -9,7 +9,7 @@
 use super::dentry::DentryTable;
 use super::inode::InodeTable;
 use super::mount::Path;
-use super::open::{do_open, FileTable, OpenOps, O_PATH, __O_TMPFILE};
+use super::open::{do_open, FileTable, OpenOps, __O_TMPFILE, O_PATH};
 use super::{ECHILD, EINVAL, ENOMEM, EOPENSTALE, ESTALE, FMODE_OPENED, LOOKUP_RCU, LOOKUP_REVAL};
 
 /// `struct open_flags` (fs/namei.c) value model.

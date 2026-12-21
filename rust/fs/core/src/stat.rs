@@ -68,12 +68,7 @@ pub struct Kstat {
 /// `generic_fillattr()` (fs/stat.c:82): map the inode
 /// fields onto the kstat. `s_blocksize` / `s_dev`
 /// come from the owning superblock.
-pub fn generic_fillattr(
-    inode: &Inode,
-    s_dev: u64,
-    s_blocksize: u32,
-    request_mask: u32,
-) -> Kstat {
+pub fn generic_fillattr(inode: &Inode, s_dev: u64, s_blocksize: u32, request_mask: u32) -> Kstat {
     let mut stat = Kstat {
         dev: s_dev,
         ino: inode.i_ino,

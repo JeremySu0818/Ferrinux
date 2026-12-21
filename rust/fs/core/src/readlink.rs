@@ -46,7 +46,10 @@ pub fn vfs_readlink(
     if inode.i_mode & S_IFMT != S_IFLNK {
         return Err(-EINVAL);
     }
-    Ok(readlink_copy(&inode.link_target[..inode.link_target_len], 256))
+    Ok(readlink_copy(
+        &inode.link_target[..inode.link_target_len],
+        256,
+    ))
 }
 
 /// `do_readlinkat()` (fs/stat.c:572): `bufsiz <= 0`

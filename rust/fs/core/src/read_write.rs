@@ -9,8 +9,8 @@
 
 use super::open::FileTable;
 use super::{
-    EBADF, EFAULT, EINVAL, ENOENT, EOVERFLOW, FMODE_CAN_READ, FMODE_CAN_WRITE,
-    FMODE_READ, FMODE_WRITE,
+    EBADF, EFAULT, EINVAL, ENOENT, EOVERFLOW, FMODE_CAN_READ, FMODE_CAN_WRITE, FMODE_READ,
+    FMODE_WRITE,
 };
 
 /// `MAX_RW_COUNT` (include/linux/fs.h:2449):
@@ -28,7 +28,12 @@ pub type IoHook<'a> = &'a mut dyn FnMut(i64, &mut i64) -> i64;
 /// `rw_verify_area()` (fs/read_write.c:455): count and
 /// position sanity. `pos` is `None` for a stream
 /// file (`file_ppos` returns NULL).
-pub fn rw_verify_area(_read_write: i32, pos: Option<i64>, count: i64, fop_unsigned_offset: bool) -> i32 {
+pub fn rw_verify_area(
+    _read_write: i32,
+    pos: Option<i64>,
+    count: i64,
+    fop_unsigned_offset: bool,
+) -> i32 {
     if count < 0 {
         return -EINVAL;
     }

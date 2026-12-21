@@ -8,7 +8,13 @@ use fs_core::permission::Cred;
 use fs_core::superblock::FileSystemRegistry;
 use fs_core::*;
 
-fn setup() -> (FileSystemRegistry, InodeTable, DentryTable, MountTable, usize) {
+fn setup() -> (
+    FileSystemRegistry,
+    InodeTable,
+    DentryTable,
+    MountTable,
+    usize,
+) {
     let mut reg = FileSystemRegistry::default();
     let mut inodes = InodeTable::default();
     let mut dentries = DentryTable::default();
@@ -22,7 +28,13 @@ fn setup() -> (FileSystemRegistry, InodeTable, DentryTable, MountTable, usize) {
     (reg, inodes, dentries, mounts, mnt)
 }
 
-fn add_file(inodes: &mut InodeTable, dentries: &mut DentryTable, parent: usize, mode: u32, uid: u32) -> usize {
+fn add_file(
+    inodes: &mut InodeTable,
+    dentries: &mut DentryTable,
+    parent: usize,
+    mode: u32,
+    uid: u32,
+) -> usize {
     let i = inodes.new_inode(0).unwrap();
     let obj = inodes.get_mut(i).unwrap();
     obj.i_mode = mode;
@@ -41,27 +53,72 @@ fn faccessat_permission_and_gates() {
     let path = Path { mnt, dentry: d };
     // Readable by others: R_OK passes.
     assert_eq!(
-        do_faccessat(&reg, &cred, &dentries, &inodes, &mounts, 0o4, 0, &mut || Ok(path)),
+        do_faccessat(
+            &reg,
+            &cred,
+            &dentries,
+            &inodes,
+            &mounts,
+            0o4,
+            0,
+            &mut || Ok(path)
+        ),
         0
     );
     // Not writable by others: W_OK denied.
     assert_eq!(
-        do_faccessat(&reg, &cred, &dentries, &inodes, &mounts, 0o2, 0, &mut || Ok(path)),
+        do_faccessat(
+            &reg,
+            &cred,
+            &dentries,
+            &inodes,
+            &mounts,
+            0o2,
+            0,
+            &mut || Ok(path)
+        ),
         -13
     );
     // Invalid mode bits: -EINVAL.
     assert_eq!(
-        do_faccessat(&reg, &cred, &dentries, &inodes, &mounts, 0o10, 0, &mut || Ok(path)),
+        do_faccessat(
+            &reg,
+            &cred,
+            &dentries,
+            &inodes,
+            &mounts,
+            0o10,
+            0,
+            &mut || Ok(path)
+        ),
         -22
     );
     // Invalid flags: -EINVAL.
     assert_eq!(
-        do_faccessat(&reg, &cred, &dentries, &inodes, &mounts, 0o4, 0x8000, &mut || Ok(path)),
+        do_faccessat(
+            &reg,
+            &cred,
+            &dentries,
+            &inodes,
+            &mounts,
+            0o4,
+            0x8000,
+            &mut || Ok(path)
+        ),
         -22
     );
     // Lookup failure propagates.
     assert_eq!(
-        do_faccessat(&reg, &cred, &dentries, &inodes, &mounts, 0o4, 0, &mut || Err(-2)),
+        do_faccessat(
+            &reg,
+            &cred,
+            &dentries,
+            &inodes,
+            &mounts,
+            0o4,
+            0,
+            &mut || Err(-2)
+        ),
         -2
     );
     // MAY_EXEC on a regular file on a noexec mount: -EACCES.
@@ -75,12 +132,18 @@ fn faccessat_permission_and_gates() {
             &mounts,
             0o1,
             0,
-            &mut || Ok(Path { mnt: mnt_noexec, dentry: d })
+            &mut || Ok(Path {
+                mnt: mnt_noexec,
+                dentry: d
+            })
         ),
         -13
     );
     // Read-only mount + world-writable regular file: -EROFS.
-    inodes.get_mut(dentries.get(d).unwrap().d_inode).unwrap().i_mode = S_IFREG | 0o666;
+    inodes
+        .get_mut(dentries.get(d).unwrap().d_inode)
+        .unwrap()
+        .i_mode = S_IFREG | 0o666;
     let mnt_ro = mounts.mount_nodev(0, root, MS_RDONLY).unwrap();
     assert_eq!(
         do_faccessat(
@@ -91,7 +154,10 @@ fn faccessat_permission_and_gates() {
             &mounts,
             0o2,
             0,
-            &mut || Ok(Path { mnt: mnt_ro, dentry: d })
+            &mut || Ok(Path {
+                mnt: mnt_ro,
+                dentry: d
+            })
         ),
         -30
     );
@@ -107,7 +173,16 @@ fn faccessat_eaccess_uses_real_creds() {
     cred.fsuid = 2000;
     let path = Path { mnt, dentry: d };
     assert_eq!(
-        do_faccessat(&reg, &cred, &dentries, &inodes, &mounts, 0o4, 0, &mut || Ok(path)),
+        do_faccessat(
+            &reg,
+            &cred,
+            &dentries,
+            &inodes,
+            &mounts,
+            0o4,
+            0,
+            &mut || Ok(path)
+        ),
         -13
     );
     assert_eq!(

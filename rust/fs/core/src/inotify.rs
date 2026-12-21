@@ -6,12 +6,15 @@
 //! caller seam returning the inode handle.
 
 use super::dentry::DentryTable;
+use super::fcntl::O_CLOEXEC;
 use super::fdtable::FdTable;
 use super::inode::InodeTable;
 use super::mount::Path;
 use super::open::{FileTable, O_NONBLOCK, O_RDONLY};
-use super::fcntl::O_CLOEXEC;
-use super::{EBADF, EINVAL, ENFILE, ENOMEM, EEXIST, FMODE_CAN_READ, FMODE_READ, LOOKUP_DIRECTORY, LOOKUP_FOLLOW, NIL, S_IFDIR, S_IFMT};
+use super::{
+    EBADF, EEXIST, EINVAL, ENFILE, ENOMEM, FMODE_CAN_READ, FMODE_READ, LOOKUP_DIRECTORY,
+    LOOKUP_FOLLOW, NIL, S_IFDIR, S_IFMT,
+};
 
 /// `IN_*` event bits (uapi/linux/inotify.h).
 pub const IN_ACCESS: u32 = 0x0000_0001;
@@ -180,7 +183,10 @@ pub fn do_inotify_init(
     let f = files.alloc_empty_file(O_RDONLY | flags)?;
     {
         let f = files.get_mut(f).unwrap();
-        f.f_path = Path { mnt: NIL, dentry: d };
+        f.f_path = Path {
+            mnt: NIL,
+            dentry: d,
+        };
         f.f_mode = FMODE_READ | FMODE_CAN_READ;
     }
     let fd = fds.alloc_fd(0)?;
@@ -307,7 +313,11 @@ pub fn inotify_rm_watch(
     let Some(g) = groups.groups.get_mut(group).and_then(|s| s.as_mut()) else {
         return -EINVAL;
     };
-    match g.watches.iter().position(|w| w.as_ref().is_some_and(|w| w.wd == wd)) {
+    match g
+        .watches
+        .iter()
+        .position(|w| w.as_ref().is_some_and(|w| w.wd == wd))
+    {
         Some(i) => {
             g.watches[i] = None;
             0

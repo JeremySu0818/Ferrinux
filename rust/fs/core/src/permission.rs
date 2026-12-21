@@ -15,7 +15,7 @@ use super::superblock::FileSystemRegistry;
 use super::{
     CAP_DAC_OVERRIDE, CAP_DAC_READ_SEARCH, CAP_FOWNER, EACCES, EINVAL, EISDIR, ELOOP, ENOENT,
     EPERM, EROFS, MAY_EXEC, MAY_OPEN, MAY_READ, MAY_WRITE, MNT_NODEV, MS_NOEXEC, SB_I_NODEV,
-    SB_RDONLY, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFREG, S_IFSOCK, S_IFMT,
+    SB_RDONLY, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK,
 };
 
 /// `struct cred` value model (include/linux/cred.h):
@@ -163,12 +163,7 @@ fn sb_permission(sb: &super::superblock::SuperBlock, inode: &Inode, mask: u32) -
 /// gate, immutable gate, then `generic_permission`
 /// (the `IOP_FASTPERM` fast path; custom `->permission`
 /// hooks are a recorded absence).
-pub fn inode_permission(
-    reg: &FileSystemRegistry,
-    cred: &Cred,
-    inode: &Inode,
-    mask: u32,
-) -> i32 {
+pub fn inode_permission(reg: &FileSystemRegistry, cred: &Cred, inode: &Inode, mask: u32) -> i32 {
     if let Some(sb) = reg.get(inode.i_sb) {
         let ret = sb_permission(sb, inode, mask);
         if ret != 0 {
@@ -204,10 +199,7 @@ pub fn may_open(
         return -ENOENT;
     };
     let mnt_flags = mounts.get(path.mnt).map(|m| m.mnt_flags).unwrap_or(0);
-    let sb_iflags = reg
-        .get(inode.i_sb)
-        .map(|sb| sb.s_iflags)
-        .unwrap_or(0);
+    let sb_iflags = reg.get(inode.i_sb).map(|sb| sb.s_iflags).unwrap_or(0);
     let mut flag = flag;
     match inode.i_mode & S_IFMT {
         S_IFLNK => return -ELOOP,

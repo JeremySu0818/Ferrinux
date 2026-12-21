@@ -8,8 +8,8 @@
 //! absence.
 
 use super::dentry::DentryTable;
-use super::fdtable::FdTable;
 use super::dentry_open::{do_truncate, get_write_access, put_write_access};
+use super::fdtable::FdTable;
 use super::inode::InodeTable;
 use super::mount::Path;
 use super::open::FileTable;
@@ -129,7 +129,9 @@ pub fn ksys_ftruncate(
     if entry.file == NIL || !entry.allocated {
         return -EBADF;
     }
-    do_ftruncate(reg, cred, files, dentries, inodes, entry.file, length, flags)
+    do_ftruncate(
+        reg, cred, files, dentries, inodes, entry.file, length, flags,
+    )
 }
 
 /// `ksys_truncate()` (fs/open.c:129): negative

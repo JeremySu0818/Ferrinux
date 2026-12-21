@@ -14,7 +14,7 @@ use super::dentry::DentryTable;
 use super::inode::InodeTable;
 use super::open::FileTable;
 use super::superblock::FileSystemRegistry;
-use super::{EBADF, EINVAL, ENOTTY, ENOIOCTLCMD, S_IFDIR, S_IFMT, S_IFREG, S_IFLNK};
+use super::{EBADF, EINVAL, ENOIOCTLCMD, ENOTTY, S_IFDIR, S_IFLNK, S_IFMT, S_IFREG};
 
 /// `FIOCLEX` / `FIONCLEX` / `FIONBIO` /
 /// `FIOASYNC` / `FIONREAD` / `FIOQSIZE`
@@ -119,7 +119,11 @@ pub fn vfs_ioctl(ops: &mut IoctlHelpers<'_>, cmd: u32, arg: u64) -> i32 {
         return -ENOTTY;
     };
     let ret = f(cmd, arg);
-    if ret == -ENOIOCTLCMD { -ENOTTY } else { ret }
+    if ret == -ENOIOCTLCMD {
+        -ENOTTY
+    } else {
+        ret
+    }
 }
 
 /// `do_vfs_ioctl()` (fs/ioctl.c:492).
@@ -157,7 +161,11 @@ pub fn do_vfs_ioctl(
         FIOASYNC => run_arg(&mut ops.fioasync, arg),
         FIOQSIZE => {
             // `copy_to_user(&res) ? -EFAULT : 0`.
-            if fioqsize_bytes(&inode).is_some() { 0 } else { -ENOTTY }
+            if fioqsize_bytes(&inode).is_some() {
+                0
+            } else {
+                -ENOTTY
+            }
         }
         FIFREEZE => run_plain(&mut ops.fsfreeze),
         FITHAW => run_plain(&mut ops.fsthaw),

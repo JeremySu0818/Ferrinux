@@ -12,7 +12,13 @@ use fs_core::superblock::FileSystemRegistry;
 use fs_core::truncate::*;
 use fs_core::*;
 
-fn setup() -> (FileSystemRegistry, InodeTable, DentryTable, MountTable, usize) {
+fn setup() -> (
+    FileSystemRegistry,
+    InodeTable,
+    DentryTable,
+    MountTable,
+    usize,
+) {
     let mut reg = FileSystemRegistry::default();
     let mut inodes = InodeTable::default();
     let mut dentries = DentryTable::default();
@@ -51,24 +57,52 @@ fn vfs_truncate_gates_and_setsize() {
     // Directory: -EISDIR.
     let d = add_inode(&mut inodes, &mut dentries, root, S_IFDIR | 0o755, 1000);
     assert_eq!(
-        vfs_truncate(&reg, &cred, &dentries, &mut inodes, Path { mnt, dentry: d }, 10),
+        vfs_truncate(
+            &reg,
+            &cred,
+            &dentries,
+            &mut inodes,
+            Path { mnt, dentry: d },
+            10
+        ),
         -21
     );
     // Non-regular: -EINVAL.
     let d = add_inode(&mut inodes, &mut dentries, root, S_IFIFO | 0o644, 1000);
     assert_eq!(
-        vfs_truncate(&reg, &cred, &dentries, &mut inodes, Path { mnt, dentry: d }, 10),
+        vfs_truncate(
+            &reg,
+            &cred,
+            &dentries,
+            &mut inodes,
+            Path { mnt, dentry: d },
+            10
+        ),
         -22
     );
     // Non-owner without write permission: -EACCES.
     let d = add_inode(&mut inodes, &mut dentries, root, S_IFREG | 0o600, 1000);
     assert_eq!(
-        vfs_truncate(&reg, &Cred::new(2000, 2000), &dentries, &mut inodes, Path { mnt, dentry: d }, 10),
+        vfs_truncate(
+            &reg,
+            &Cred::new(2000, 2000),
+            &dentries,
+            &mut inodes,
+            Path { mnt, dentry: d },
+            10
+        ),
         -13
     );
     // Owner truncates: size set, access released.
     assert_eq!(
-        vfs_truncate(&reg, &cred, &dentries, &mut inodes, Path { mnt, dentry: d }, 128),
+        vfs_truncate(
+            &reg,
+            &cred,
+            &dentries,
+            &mut inodes,
+            Path { mnt, dentry: d },
+            128
+        ),
         0
     );
     let inode = inodes.get(dentries.get(d).unwrap().d_inode).unwrap();
@@ -76,14 +110,31 @@ fn vfs_truncate_gates_and_setsize() {
     assert_eq!(inode.write_access, 0);
     // Negative length: -EINVAL.
     assert_eq!(
-        vfs_truncate(&reg, &cred, &dentries, &mut inodes, Path { mnt, dentry: d }, -1),
+        vfs_truncate(
+            &reg,
+            &cred,
+            &dentries,
+            &mut inodes,
+            Path { mnt, dentry: d },
+            -1
+        ),
         -22
     );
     // Append-only: -EPERM.
     let d = add_inode(&mut inodes, &mut dentries, root, S_IFREG | 0o644, 1000);
-    inodes.get_mut(dentries.get(d).unwrap().d_inode).unwrap().i_flags |= S_APPEND;
+    inodes
+        .get_mut(dentries.get(d).unwrap().d_inode)
+        .unwrap()
+        .i_flags |= S_APPEND;
     assert_eq!(
-        vfs_truncate(&reg, &cred, &dentries, &mut inodes, Path { mnt, dentry: d }, 0),
+        vfs_truncate(
+            &reg,
+            &cred,
+            &dentries,
+            &mut inodes,
+            Path { mnt, dentry: d },
+            0
+        ),
         -1
     );
 }
@@ -98,24 +149,66 @@ fn do_ftruncate_gates() {
     let h = files.alloc_empty_file(O_RDWR).unwrap();
     files.get_mut(h).unwrap().f_path = Path { mnt, dentry: d };
     // Happy path.
-    assert_eq!(do_ftruncate(&reg, &cred, &files, &dentries, &mut inodes, h, 64, 0), 0);
-    assert_eq!(inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_size, 64);
+    assert_eq!(
+        do_ftruncate(&reg, &cred, &files, &dentries, &mut inodes, h, 64, 0),
+        0
+    );
+    assert_eq!(
+        inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_size,
+        64
+    );
     // Over MAX_NON_LFS without O_LARGEFILE: -EINVAL.
-    assert_eq!(do_ftruncate(&reg, &cred, &files, &dentries, &mut inodes, h, MAX_NON_LFS + 1, 0), -22);
+    assert_eq!(
+        do_ftruncate(
+            &reg,
+            &cred,
+            &files,
+            &dentries,
+            &mut inodes,
+            h,
+            MAX_NON_LFS + 1,
+            0
+        ),
+        -22
+    );
     // FTRUNCATE_LFS allows it.
     assert_eq!(
-        do_ftruncate(&reg, &cred, &files, &dentries, &mut inodes, h, MAX_NON_LFS + 1, FTRUNCATE_LFS),
+        do_ftruncate(
+            &reg,
+            &cred,
+            &files,
+            &dentries,
+            &mut inodes,
+            h,
+            MAX_NON_LFS + 1,
+            FTRUNCATE_LFS
+        ),
         0
     );
     // O_LARGEFILE allows it.
     let h2 = files.alloc_empty_file(O_RDWR | O_LARGEFILE).unwrap();
     files.get_mut(h2).unwrap().f_path = Path { mnt, dentry: d };
-    assert_eq!(do_ftruncate(&reg, &cred, &files, &dentries, &mut inodes, h2, MAX_NON_LFS + 1, 0), 0);
+    assert_eq!(
+        do_ftruncate(
+            &reg,
+            &cred,
+            &files,
+            &dentries,
+            &mut inodes,
+            h2,
+            MAX_NON_LFS + 1,
+            0
+        ),
+        0
+    );
     // Read-only file: -EINVAL.
     let h3 = files.alloc_empty_file(O_RDWR).unwrap();
     files.get_mut(h3).unwrap().f_path = Path { mnt, dentry: d };
     files.get_mut(h3).unwrap().f_mode &= !FMODE_WRITE;
-    assert_eq!(do_ftruncate(&reg, &cred, &files, &dentries, &mut inodes, h3, 0, 0), -22);
+    assert_eq!(
+        do_ftruncate(&reg, &cred, &files, &dentries, &mut inodes, h3, 0, 0),
+        -22
+    );
 }
 
 #[test]
@@ -130,7 +223,10 @@ fn ksys_truncate_lookup_and_estale_retry() {
         ksys_truncate(&reg, &cred, &dentries, &mut inodes, 32, &mut |_f| Ok(path)),
         0
     );
-    assert_eq!(inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_size, 32);
+    assert_eq!(
+        inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_size,
+        32
+    );
     // Lookup error propagates.
     assert_eq!(
         ksys_truncate(&reg, &cred, &dentries, &mut inodes, 10, &mut |_f| Err(-2)),
@@ -149,7 +245,9 @@ fn ksys_truncate_lookup_and_estale_retry() {
     // A lookup error of -ESTALE propagates (the
     // retry only fires on vfs_truncate's -ESTALE).
     assert_eq!(
-        ksys_truncate(&reg, &cred, &dentries, &mut inodes, 64, &mut |_f| Err(-ESTALE)),
+        ksys_truncate(&reg, &cred, &dentries, &mut inodes, 64, &mut |_f| Err(
+            -ESTALE
+        )),
         -ESTALE
     );
 }
@@ -167,10 +265,22 @@ fn ksys_ftruncate_fd_gates() {
     let fd = fds.alloc_fd(3).unwrap();
     fds.install(fd, h, false).unwrap();
     // Negative length: -EINVAL (before fd lookup).
-    assert_eq!(ksys_ftruncate(&reg, &cred, &fds, &files, &dentries, &mut inodes, fd, -1, 0), -22);
+    assert_eq!(
+        ksys_ftruncate(&reg, &cred, &fds, &files, &dentries, &mut inodes, fd, -1, 0),
+        -22
+    );
     // Unknown fd: -EBADF.
-    assert_eq!(ksys_ftruncate(&reg, &cred, &fds, &files, &dentries, &mut inodes, 42, 10, 0), -9);
+    assert_eq!(
+        ksys_ftruncate(&reg, &cred, &fds, &files, &dentries, &mut inodes, 42, 10, 0),
+        -9
+    );
     // Happy path through the fd.
-    assert_eq!(ksys_ftruncate(&reg, &cred, &fds, &files, &dentries, &mut inodes, fd, 32, 0), 0);
-    assert_eq!(inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_size, 32);
+    assert_eq!(
+        ksys_ftruncate(&reg, &cred, &fds, &files, &dentries, &mut inodes, fd, 32, 0),
+        0
+    );
+    assert_eq!(
+        inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_size,
+        32
+    );
 }

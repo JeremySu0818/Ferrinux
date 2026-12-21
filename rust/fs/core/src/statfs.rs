@@ -12,8 +12,8 @@ use super::mount::{MountTable, Path};
 use super::open::FileTable;
 use super::superblock::FileSystemRegistry;
 use super::{
-    ENOSYS, ENOENT, LOOKUP_AUTOMOUNT, LOOKUP_FOLLOW, MNT_NODEV, NIL, SB_MANDLOCK,
-    SB_RDONLY, SB_SYNCHRONOUS,
+    ENOENT, ENOSYS, LOOKUP_AUTOMOUNT, LOOKUP_FOLLOW, MNT_NODEV, NIL, SB_MANDLOCK, SB_RDONLY,
+    SB_SYNCHRONOUS,
 };
 
 /// `ST_*` result flags (include/linux/statfs.h).

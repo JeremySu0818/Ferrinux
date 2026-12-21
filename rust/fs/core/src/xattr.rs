@@ -12,8 +12,8 @@ use super::inode::InodeTable;
 use super::permission::{inode_owner_or_capable, inode_permission, Cred};
 use super::superblock::FileSystemRegistry;
 use super::{
-    CAP_SYS_ADMIN, EINVAL, ENOMEM, ENODATA, ENOENT, EOPNOTSUPP, EPERM, ERANGE,
-    MAY_READ, MAY_WRITE, S_IFDIR, S_IFMT, S_IFREG, S_IFSOCK, S_ISVTX,
+    CAP_SYS_ADMIN, EINVAL, ENODATA, ENOENT, ENOMEM, EOPNOTSUPP, EPERM, ERANGE, MAY_READ, MAY_WRITE,
+    S_IFDIR, S_IFMT, S_IFREG, S_IFSOCK, S_ISVTX,
 };
 
 /// `XATTR_*_PREFIX` (uapi/linux/xattr.h).
@@ -66,12 +66,16 @@ impl Default for XattrStore {
 
 impl XattrStore {
     pub fn new(inode: usize) -> Self {
-        XattrStore { inode, ..Default::default() }
+        XattrStore {
+            inode,
+            ..Default::default()
+        }
     }
 
     fn find(&self, name: &[u8]) -> Option<usize> {
         self.entries.iter().position(|e| {
-            e.as_ref().is_some_and(|e| e.name_len == name.len() && &e.name[..name.len()] == name)
+            e.as_ref()
+                .is_some_and(|e| e.name_len == name.len() && &e.name[..name.len()] == name)
         })
     }
 }
@@ -114,7 +118,11 @@ pub fn xattr_permission(
         return 0;
     }
     if name.starts_with(XATTR_TRUSTED_PREFIX) {
-        return if cred.has_cap(CAP_SYS_ADMIN) { 0 } else { xattr_permission_error(mask) };
+        return if cred.has_cap(CAP_SYS_ADMIN) {
+            0
+        } else {
+            xattr_permission_error(mask)
+        };
     }
     if name.starts_with(XATTR_USER_PREFIX) {
         match inode.i_mode & S_IFMT {
@@ -337,12 +345,7 @@ pub fn vfs_listxattr(
     let Some(store) = stores.iter().find(|s| s.inode == d.d_inode) else {
         return Ok(0);
     };
-    let total: usize = store
-        .entries
-        .iter()
-        .flatten()
-        .map(|e| e.name_len + 1)
-        .sum();
+    let total: usize = store.entries.iter().flatten().map(|e| e.name_len + 1).sum();
     match buf {
         None => Ok(total),
         Some(b) if b.len() < total => Err(-ERANGE),

@@ -29,7 +29,11 @@ fn ops<'a>(
     write_and_wait: &'a mut dyn FnMut(i64, i64) -> i32,
     flush: &'a mut dyn FnMut(i64, i64) -> i32,
 ) -> SyncRangeOps<'a> {
-    SyncRangeOps { wait, write_and_wait, flush }
+    SyncRangeOps {
+        wait,
+        write_and_wait,
+        flush,
+    }
 }
 
 #[test]
@@ -40,23 +44,59 @@ fn sync_range_validation() {
     let mut flush = |_: i64, _: i64| 0;
     // Bad flag: -EINVAL.
     assert_eq!(
-        sync_file_range(&files, &dentries, &inodes, f, 0, 10, 0x8, &mut ops(&mut wait, &mut ww, &mut flush)),
+        sync_file_range(
+            &files,
+            &dentries,
+            &inodes,
+            f,
+            0,
+            10,
+            0x8,
+            &mut ops(&mut wait, &mut ww, &mut flush)
+        ),
         -22
     );
     // Negative offset: -EINVAL.
     assert_eq!(
-        sync_file_range(&files, &dentries, &inodes, f, -1, 10, 0, &mut ops(&mut wait, &mut ww, &mut flush)),
+        sync_file_range(
+            &files,
+            &dentries,
+            &inodes,
+            f,
+            -1,
+            10,
+            0,
+            &mut ops(&mut wait, &mut ww, &mut flush)
+        ),
         -22
     );
     // Unknown fd: -EBADF.
     assert_eq!(
-        sync_file_range(&files, &dentries, &inodes, 999, 0, 10, 0, &mut ops(&mut wait, &mut ww, &mut flush)),
+        sync_file_range(
+            &files,
+            &dentries,
+            &inodes,
+            999,
+            0,
+            10,
+            0,
+            &mut ops(&mut wait, &mut ww, &mut flush)
+        ),
         -9
     );
     // FIFO: -ESPIPE.
     let (inodes, dentries, files, f) = world(S_IFIFO | 0o644);
     assert_eq!(
-        sync_file_range(&files, &dentries, &inodes, f, 0, 10, 0, &mut ops(&mut wait, &mut ww, &mut flush)),
+        sync_file_range(
+            &files,
+            &dentries,
+            &inodes,
+            f,
+            0,
+            10,
+            0,
+            &mut ops(&mut wait, &mut ww, &mut flush)
+        ),
         -29
     );
 }
@@ -83,7 +123,16 @@ fn sync_range_sequencing() {
     };
     // WRITE_AND_WAIT: wait, write_and_wait, wait; endbyte inclusive.
     assert_eq!(
-        sync_file_range(&files, &dentries, &inodes, f, 10, 20, SYNC_FILE_RANGE_WRITE_AND_WAIT, &mut ops(&mut wait, &mut ww, &mut flush)),
+        sync_file_range(
+            &files,
+            &dentries,
+            &inodes,
+            f,
+            10,
+            20,
+            SYNC_FILE_RANGE_WRITE_AND_WAIT,
+            &mut ops(&mut wait, &mut ww, &mut flush)
+        ),
         0
     );
     assert_eq!(*calls.borrow(), vec!["wait", "ww", "wait"]);
@@ -92,7 +141,16 @@ fn sync_range_sequencing() {
     calls.borrow_mut().clear();
     ranges.borrow_mut().clear();
     assert_eq!(
-        sync_file_range(&files, &dentries, &inodes, f, 0, 5, SYNC_FILE_RANGE_WRITE, &mut ops(&mut wait, &mut ww, &mut flush)),
+        sync_file_range(
+            &files,
+            &dentries,
+            &inodes,
+            f,
+            0,
+            5,
+            SYNC_FILE_RANGE_WRITE,
+            &mut ops(&mut wait, &mut ww, &mut flush)
+        ),
         0
     );
     assert_eq!(*calls.borrow(), vec!["flush"]);
@@ -100,14 +158,32 @@ fn sync_range_sequencing() {
     // nbytes 0: endbyte is LLONG_MAX.
     ranges.borrow_mut().clear();
     assert_eq!(
-        sync_file_range(&files, &dentries, &inodes, f, 3, 0, SYNC_FILE_RANGE_WAIT_AFTER, &mut ops(&mut wait, &mut ww, &mut flush)),
+        sync_file_range(
+            &files,
+            &dentries,
+            &inodes,
+            f,
+            3,
+            0,
+            SYNC_FILE_RANGE_WAIT_AFTER,
+            &mut ops(&mut wait, &mut ww, &mut flush)
+        ),
         0
     );
     assert_eq!(*ranges.borrow(), vec![(3, i64::MAX)]);
     // A failing wait-before stops the sequence.
     let mut bad_wait = |_: i64, _: i64| -> i32 { -5 };
     assert_eq!(
-        sync_file_range(&files, &dentries, &inodes, f, 0, 5, SYNC_FILE_RANGE_WRITE_AND_WAIT, &mut ops(&mut bad_wait, &mut ww, &mut flush)),
+        sync_file_range(
+            &files,
+            &dentries,
+            &inodes,
+            f,
+            0,
+            5,
+            SYNC_FILE_RANGE_WRITE_AND_WAIT,
+            &mut ops(&mut bad_wait, &mut ww, &mut flush)
+        ),
         -5
     );
 }
@@ -122,18 +198,48 @@ fn ksys_sync_file_range_fd_lookup() {
     let mut ww = |_: i64, _: i64| 0;
     let mut flush = |_: i64, _: i64| 0;
     assert_eq!(
-        ksys_sync_file_range(&fds, &files, &dentries, &inodes, fd, 0, 5, SYNC_FILE_RANGE_WAIT_AFTER, &mut ops(&mut wait, &mut ww, &mut flush)),
+        ksys_sync_file_range(
+            &fds,
+            &files,
+            &dentries,
+            &inodes,
+            fd,
+            0,
+            5,
+            SYNC_FILE_RANGE_WAIT_AFTER,
+            &mut ops(&mut wait, &mut ww, &mut flush)
+        ),
         0
     );
     let mut files = files;
     files.get_mut(f).unwrap().f_mode = FMODE_PATH | FMODE_OPENED;
     assert_eq!(
-        ksys_sync_file_range(&fds, &files, &dentries, &inodes, fd, -1, 5, !0, &mut ops(&mut wait, &mut ww, &mut flush)),
+        ksys_sync_file_range(
+            &fds,
+            &files,
+            &dentries,
+            &inodes,
+            fd,
+            -1,
+            5,
+            !0,
+            &mut ops(&mut wait, &mut ww, &mut flush)
+        ),
         -EBADF
     );
     // Unknown fd: -EBADF.
     assert_eq!(
-        ksys_sync_file_range(&fds, &files, &dentries, &inodes, 42, 0, 5, 0, &mut ops(&mut wait, &mut ww, &mut flush)),
+        ksys_sync_file_range(
+            &fds,
+            &files,
+            &dentries,
+            &inodes,
+            42,
+            0,
+            5,
+            0,
+            &mut ops(&mut wait, &mut ww, &mut flush)
+        ),
         -9
     );
 }

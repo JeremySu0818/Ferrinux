@@ -46,7 +46,8 @@ fn vfs_readlink_symlink_and_non_symlink() {
     assert_eq!(&body[..n], b"/target/path");
     assert_eq!(vfs_readlink(&dentries, &inodes, rd, None), Err(-22));
     // A ->readlink seam takes precedence.
-    let (body, n) = vfs_readlink(&dentries, &inodes, rd, Some(&mut || Ok(([b'x'; 256], 1)))).unwrap();
+    let (body, n) =
+        vfs_readlink(&dentries, &inodes, rd, Some(&mut || Ok(([b'x'; 256], 1)))).unwrap();
     assert_eq!((n, body[0]), (1, b'x'));
 }
 
@@ -56,14 +57,27 @@ fn do_readlinkat_gates() {
     let link_path = Path { mnt: 0, dentry: ld };
     let reg_path = Path { mnt: 0, dentry: rd };
     // bufsiz <= 0: -EINVAL.
-    assert_eq!(do_readlinkat(&dentries, &inodes, 0, &mut || Ok((link_path, false)), None), Err(-22));
+    assert_eq!(
+        do_readlinkat(&dentries, &inodes, 0, &mut || Ok((link_path, false)), None),
+        Err(-22)
+    );
     // Symlink: the body.
-    let (body, n) = do_readlinkat(&dentries, &inodes, 64, &mut || Ok((link_path, false)), None).unwrap();
+    let (body, n) =
+        do_readlinkat(&dentries, &inodes, 64, &mut || Ok((link_path, false)), None).unwrap();
     assert_eq!((n, &body[..n]), (12, &b"/target/path"[..]));
     // Regular file, non-empty name: -EINVAL.
-    assert_eq!(do_readlinkat(&dentries, &inodes, 64, &mut || Ok((reg_path, false)), None), Err(-22));
+    assert_eq!(
+        do_readlinkat(&dentries, &inodes, 64, &mut || Ok((reg_path, false)), None),
+        Err(-22)
+    );
     // Regular file, empty name: -ENOENT.
-    assert_eq!(do_readlinkat(&dentries, &inodes, 64, &mut || Ok((reg_path, true)), None), Err(-2));
+    assert_eq!(
+        do_readlinkat(&dentries, &inodes, 64, &mut || Ok((reg_path, true)), None),
+        Err(-2)
+    );
     // Lookup failure propagates.
-    assert_eq!(do_readlinkat(&dentries, &inodes, 64, &mut || Err(-2), None), Err(-2));
+    assert_eq!(
+        do_readlinkat(&dentries, &inodes, 64, &mut || Err(-2), None),
+        Err(-2)
+    );
 }

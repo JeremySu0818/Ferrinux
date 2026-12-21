@@ -14,7 +14,7 @@ use super::inode::InodeTable;
 use super::mount::Path;
 use super::permission::Cred;
 use super::superblock::FileSystemRegistry;
-use super::{ENOENT, ENAMETOOLONG, NIL, S_IFDIR, S_IFLNK, S_IFMT};
+use super::{ENAMETOOLONG, ENOENT, NIL, S_IFDIR, S_IFLNK, S_IFMT};
 
 /// `vfs_symlink()` (fs/namei.c:5778): `may_create_dentry`,
 /// then the `i_op->symlink` callback creates the
@@ -80,16 +80,26 @@ pub fn filename_symlinkat(
         .get(dentries.get(parent).map(|d| d.d_inode).unwrap_or(NIL))
         .map(|i| i.i_sb)
         .unwrap_or(0);
-    vfs_symlink(reg, cred, inodes, dentries, path.dentry, from, |inodes, _p| {
-        inodes.new_inode(parent_sb)
-    })
+    vfs_symlink(
+        reg,
+        cred,
+        inodes,
+        dentries,
+        path.dentry,
+        from,
+        |inodes, _p| inodes.new_inode(parent_sb),
+    )
 }
 
 /// Split `name` into (parent_path via `parentat`,
 /// last component, trailing-slash flag).
 fn last_component(name: &[u8]) -> Option<(&[u8], bool)> {
     let trailing = name.last() == Some(&b'/');
-    let trimmed = if trailing { &name[..name.len() - 1] } else { name };
+    let trimmed = if trailing {
+        &name[..name.len() - 1]
+    } else {
+        name
+    };
     let last = match trimmed.iter().rposition(|b| *b == b'/') {
         Some(pos) => &trimmed[pos + 1..],
         None => trimmed,
@@ -160,4 +170,3 @@ pub fn filename_rmdir(
     };
     vfs_rmdir(inodes, dentries, parent.dentry, d)
 }
-

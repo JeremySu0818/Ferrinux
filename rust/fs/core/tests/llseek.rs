@@ -37,34 +37,75 @@ fn must_set_pos_rules() {
 fn generic_seek_positions() {
     let (mut files, h) = mk_file();
     // SEEK_END relative to eof.
-    assert_eq!(generic_file_llseek_size(&mut files, h, 0, SEEK_END, 0x7fff_ffff, 500, false), 500);
+    assert_eq!(
+        generic_file_llseek_size(&mut files, h, 0, SEEK_END, 0x7fff_ffff, 500, false),
+        500
+    );
     assert_eq!(files.get(h).unwrap().f_pos, 500);
     // SEEK_CUR query returns f_pos without writing.
-    assert_eq!(generic_file_llseek_size(&mut files, h, 0, SEEK_CUR, 0x7fff_ffff, 500, false), 500);
+    assert_eq!(
+        generic_file_llseek_size(&mut files, h, 0, SEEK_CUR, 0x7fff_ffff, 500, false),
+        500
+    );
     // SEEK_CUR relative.
-    assert_eq!(generic_file_llseek_size(&mut files, h, -200, SEEK_CUR, 0x7fff_ffff, 500, false), 300);
+    assert_eq!(
+        generic_file_llseek_size(&mut files, h, -200, SEEK_CUR, 0x7fff_ffff, 500, false),
+        300
+    );
     // SEEK_SET past maxsize: -EINVAL.
-    assert_eq!(generic_file_llseek_size(&mut files, h, 0x8000_0000, SEEK_SET, 0x7fff_ffff, 500, false), -22);
+    assert_eq!(
+        generic_file_llseek_size(
+            &mut files,
+            h,
+            0x8000_0000,
+            SEEK_SET,
+            0x7fff_ffff,
+            500,
+            false
+        ),
+        -22
+    );
     // Negative SEEK_SET: -EINVAL (FOP_UNSIGNED_OFFSET clear).
-    assert_eq!(generic_file_llseek_size(&mut files, h, -1, SEEK_SET, 0x7fff_ffff, 500, false), -22);
+    assert_eq!(
+        generic_file_llseek_size(&mut files, h, -1, SEEK_SET, 0x7fff_ffff, 500, false),
+        -22
+    );
     // SEEK_DATA at eof: -ENXIO.
-    assert_eq!(generic_file_llseek_size(&mut files, h, 500, SEEK_DATA, 0x7fff_ffff, 500, false), -6);
+    assert_eq!(
+        generic_file_llseek_size(&mut files, h, 500, SEEK_DATA, 0x7fff_ffff, 500, false),
+        -6
+    );
     // SEEK_HOLE returns eof.
-    assert_eq!(generic_file_llseek_size(&mut files, h, 10, SEEK_HOLE, 0x7fff_ffff, 500, false), 500);
+    assert_eq!(
+        generic_file_llseek_size(&mut files, h, 10, SEEK_HOLE, 0x7fff_ffff, 500, false),
+        500
+    );
 }
 
 #[test]
 fn default_seek_positions() {
     let (mut files, h) = mk_file();
-    assert_eq!(default_llseek(&mut files, h, -100, SEEK_END, 500, false), 400);
+    assert_eq!(
+        default_llseek(&mut files, h, -100, SEEK_END, 500, false),
+        400
+    );
     assert_eq!(files.get(h).unwrap().f_pos, 400);
     assert_eq!(default_llseek(&mut files, h, 0, SEEK_CUR, 500, false), 400);
-    assert_eq!(default_llseek(&mut files, h, 500, SEEK_DATA, 500, false), -6);
+    assert_eq!(
+        default_llseek(&mut files, h, 500, SEEK_DATA, 500, false),
+        -6
+    );
     assert_eq!(default_llseek(&mut files, h, 0, SEEK_HOLE, 500, false), 500);
     // Negative result without unsigned offsets.
-    assert_eq!(default_llseek(&mut files, h, -600, SEEK_END, 500, false), -22);
+    assert_eq!(
+        default_llseek(&mut files, h, -600, SEEK_END, 500, false),
+        -22
+    );
     // With unsigned offsets the negative position is kept.
-    assert_eq!(default_llseek(&mut files, h, -600, SEEK_END, 500, true), -100);
+    assert_eq!(
+        default_llseek(&mut files, h, -600, SEEK_END, 500, true),
+        -100
+    );
     assert_eq!(files.get(h).unwrap().f_pos, -100);
 }
 

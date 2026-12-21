@@ -9,3 +9,7 @@ VFS descriptor and range corrections are host-tested only. See
 corrections pass [host tests](docs/evidence/vma-boundaries/README.md).
 Both remain bounded partial models. Finish the documentation index and
 verify the workspace and boot regression gates.
+
+Both corrected crates now pass rustfmt and clippy with warnings denied.
+The kernel workspace passed 1,638 host tests. Boot matrix in progress
+for dist/build-record-foundation-audit.json. See docs/evidence/foundation-audit/.

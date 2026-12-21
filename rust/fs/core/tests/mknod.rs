@@ -4,8 +4,8 @@
 
 use fs_core::dentry::DentryTable;
 use fs_core::inode::InodeTable;
-use fs_core::mount::Path;
 use fs_core::mknod::*;
+use fs_core::mount::Path;
 use fs_core::permission::Cred;
 use fs_core::superblock::FileSystemRegistry;
 use fs_core::*;
@@ -45,7 +45,10 @@ fn may_mknod_and_dev_codec() {
 fn mknodat_creates_each_type() {
     let (reg, mut inodes, mut dentries, root) = setup();
     let cred = Cred::new(1000, 1000);
-    let parent = Path { mnt: 0, dentry: root };
+    let parent = Path {
+        mnt: 0,
+        dentry: root,
+    };
     // Regular file via vfs_create.
     assert_eq!(
         filename_mknodat(
@@ -99,7 +102,10 @@ fn mknodat_creates_each_type() {
         0
     );
     let d = dentries.d_lookup(root, b"fifo").unwrap();
-    assert_eq!(inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_rdev, 0);
+    assert_eq!(
+        inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_rdev,
+        0
+    );
     // Directory type rejected by may_mknod.
     assert_eq!(
         filename_mknodat(
@@ -135,7 +141,10 @@ fn mknodat_creates_each_type() {
 #[test]
 fn mkdirat_creates_directory() {
     let (_reg, mut inodes, mut dentries, root) = setup();
-    let parent = Path { mnt: 0, dentry: root };
+    let parent = Path {
+        mnt: 0,
+        dentry: root,
+    };
     assert_eq!(
         filename_mkdirat(
             &mut inodes,

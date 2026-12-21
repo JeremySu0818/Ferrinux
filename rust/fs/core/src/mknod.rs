@@ -13,8 +13,8 @@ use super::mount::Path;
 use super::permission::Cred;
 use super::superblock::FileSystemRegistry;
 use super::{
-    EINVAL, EPERM, ENOENT, LOOKUP_DIRECTORY, NIL, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFREG,
-    S_IFSOCK, S_IFMT,
+    EINVAL, ENOENT, EPERM, LOOKUP_DIRECTORY, NIL, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFMT,
+    S_IFREG, S_IFSOCK,
 };
 
 /// `MINORBITS` / `MKDEV` (include/linux/kdev_t.h).
@@ -111,17 +111,33 @@ pub fn filename_mknodat(
         .map(|i| i.i_sb)
         .unwrap_or(0);
     match mode & S_IFMT {
-        0 | S_IFREG => vfs_create(reg, cred, inodes, dentries, path.dentry, mode, |inodes, _p| {
-            inodes.new_inode(parent_sb)
-        }),
-        S_IFCHR | S_IFBLK => {
-            vfs_mknod(inodes, dentries, parent, path.dentry, mode, new_decode_dev(dev), |inodes, _p| {
-                inodes.new_inode(parent_sb)
-            })
-        }
-        S_IFIFO | S_IFSOCK => vfs_mknod(inodes, dentries, parent, path.dentry, mode, 0, |inodes, _p| {
-            inodes.new_inode(parent_sb)
-        }),
+        0 | S_IFREG => vfs_create(
+            reg,
+            cred,
+            inodes,
+            dentries,
+            path.dentry,
+            mode,
+            |inodes, _p| inodes.new_inode(parent_sb),
+        ),
+        S_IFCHR | S_IFBLK => vfs_mknod(
+            inodes,
+            dentries,
+            parent,
+            path.dentry,
+            mode,
+            new_decode_dev(dev),
+            |inodes, _p| inodes.new_inode(parent_sb),
+        ),
+        S_IFIFO | S_IFSOCK => vfs_mknod(
+            inodes,
+            dentries,
+            parent,
+            path.dentry,
+            mode,
+            0,
+            |inodes, _p| inodes.new_inode(parent_sb),
+        ),
         _ => -EINVAL,
     }
 }

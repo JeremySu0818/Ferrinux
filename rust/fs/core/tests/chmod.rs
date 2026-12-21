@@ -24,7 +24,13 @@ fn setup() -> (FileSystemRegistry, InodeTable, DentryTable, usize) {
     (reg, inodes, dentries, root)
 }
 
-fn add_file(inodes: &mut InodeTable, dentries: &mut DentryTable, parent: usize, mode: u32, uid: u32) -> usize {
+fn add_file(
+    inodes: &mut InodeTable,
+    dentries: &mut DentryTable,
+    parent: usize,
+    mode: u32,
+    uid: u32,
+) -> usize {
     let i = inodes.new_inode(0).unwrap();
     let obj = inodes.get_mut(i).unwrap();
     obj.i_mode = mode;
@@ -40,11 +46,24 @@ fn chmod_common_owner_and_type_bits() {
     let cred = Cred::new(1000, 1000);
     let d = add_file(&mut inodes, &mut dentries, root, S_IFREG | 0o644, 1000);
     let path = Path { mnt: 0, dentry: d };
-    assert_eq!(chmod_common(&reg, &cred, &dentries, &mut inodes, path, 0o600), 0);
-    assert_eq!(inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_mode, S_IFREG | 0o600);
+    assert_eq!(
+        chmod_common(&reg, &cred, &dentries, &mut inodes, path, 0o600),
+        0
+    );
+    assert_eq!(
+        inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_mode,
+        S_IFREG | 0o600
+    );
     // Stranger: -EPERM (setattr_prepare owner rule).
     assert_eq!(
-        chmod_common(&reg, &Cred::new(2000, 2000), &dentries, &mut inodes, path, 0o777),
+        chmod_common(
+            &reg,
+            &Cred::new(2000, 2000),
+            &dentries,
+            &mut inodes,
+            path,
+            0o777
+        ),
         -1
     );
     // CAP_FOWNER allows it.
@@ -62,14 +81,31 @@ fn chmod_common_owner_and_type_bits() {
     // Symlink: -EOPNOTSUPP.
     let d = add_file(&mut inodes, &mut dentries, root, S_IFLNK | 0o777, 1000);
     assert_eq!(
-        chmod_common(&reg, &cred, &dentries, &mut inodes, Path { mnt: 0, dentry: d }, 0o644),
+        chmod_common(
+            &reg,
+            &cred,
+            &dentries,
+            &mut inodes,
+            Path { mnt: 0, dentry: d },
+            0o644
+        ),
         -95
     );
     // Immutable: -EPERM (may_setattr).
     let d = add_file(&mut inodes, &mut dentries, root, S_IFREG | 0o644, 1000);
-    inodes.get_mut(dentries.get(d).unwrap().d_inode).unwrap().i_flags |= S_IMMUTABLE;
+    inodes
+        .get_mut(dentries.get(d).unwrap().d_inode)
+        .unwrap()
+        .i_flags |= S_IMMUTABLE;
     assert_eq!(
-        chmod_common(&reg, &cred, &dentries, &mut inodes, Path { mnt: 0, dentry: d }, 0o600),
+        chmod_common(
+            &reg,
+            &cred,
+            &dentries,
+            &mut inodes,
+            Path { mnt: 0, dentry: d },
+            0o600
+        ),
         -1
     );
 }
@@ -89,10 +125,7 @@ fn setattr_prepare_setgid_and_chown() {
         ia_mode: S_IFREG | 0o2755,
         ..Default::default()
     };
-    assert_eq!(
-        setattr_prepare(&Cred::new(1000, 100), &inode, &mut attr),
-        0
-    );
+    assert_eq!(setattr_prepare(&Cred::new(1000, 100), &inode, &mut attr), 0);
     assert!(attr.ia_mode & S_ISGID != 0);
     // Setgid cleared for a non-member owner.
     let mut attr = Iattr {
@@ -111,7 +144,10 @@ fn setattr_prepare_setgid_and_chown() {
         ia_uid: 2000,
         ..Default::default()
     };
-    assert_eq!(setattr_prepare(&Cred::new(2000, 2000), &inode, &mut attr), -1);
+    assert_eq!(
+        setattr_prepare(&Cred::new(2000, 2000), &inode, &mut attr),
+        -1
+    );
     // chgrp by the owner into their own group: ok.
     let mut attr = Iattr {
         ia_valid: ATTR_GID,
@@ -129,9 +165,18 @@ fn vfs_fchmod_through_file() {
     let mut files = FileTable::default();
     let h = files.alloc_empty_file(O_RDWR).unwrap();
     files.get_mut(h).unwrap().f_path = Path { mnt: 0, dentry: d };
-    assert_eq!(vfs_fchmod(&reg, &cred, &files, &dentries, &mut inodes, h, 0o400), 0);
-    assert_eq!(inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_mode, S_IFREG | 0o400);
-    assert_eq!(vfs_fchmod(&reg, &cred, &files, &dentries, &mut inodes, 31, 0o400), -9);
+    assert_eq!(
+        vfs_fchmod(&reg, &cred, &files, &dentries, &mut inodes, h, 0o400),
+        0
+    );
+    assert_eq!(
+        inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_mode,
+        S_IFREG | 0o400
+    );
+    assert_eq!(
+        vfs_fchmod(&reg, &cred, &files, &dentries, &mut inodes, 31, 0o400),
+        -9
+    );
 }
 
 #[test]

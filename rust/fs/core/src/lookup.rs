@@ -100,10 +100,6 @@ pub fn walk_component(
 /// `do_lookup()` cached-path helper: given a parent
 /// and component, return the child dentry if cached
 /// (positive or negative), else `None`.
-pub fn lookup_cached(
-    dentries: &DentryTable,
-    parent: usize,
-    component: &[u8],
-) -> Option<usize> {
+pub fn lookup_cached(dentries: &DentryTable, parent: usize, component: &[u8]) -> Option<usize> {
     dentries.d_lookup(parent, component)
 }

@@ -10,8 +10,8 @@ use super::mount::{MountTable, Path};
 use super::permission::{inode_permission, Cred};
 use super::superblock::FileSystemRegistry;
 use super::{
-    EACCES, EINVAL, ENOENT, EROFS, MAY_EXEC, MS_NOEXEC, MS_RDONLY, S_IFMT, S_IFREG, S_IWOTH,
-    S_IRWXO,
+    EACCES, EINVAL, ENOENT, EROFS, MAY_EXEC, MS_NOEXEC, MS_RDONLY, S_IFMT, S_IFREG, S_IRWXO,
+    S_IWOTH,
 };
 
 /// `MAY_ACCESS` (include/linux/fs.h).

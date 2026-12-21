@@ -5,13 +5,16 @@
 //! (creation only).
 
 use super::dentry::DentryTable;
+use super::fcntl::O_CLOEXEC;
 use super::fdtable::FdTable;
 use super::inode::InodeTable;
 use super::mount::Path;
 use super::open::{FileTable, O_NONBLOCK, O_RDWR};
-use super::fcntl::O_CLOEXEC;
 use super::permission::Cred;
-use super::{EINVAL, ENFILE, ENOMEM, EPERM, FMODE_CAN_READ, FMODE_CAN_WRITE, FMODE_NOWAIT, FMODE_READ, FMODE_WRITE, NIL, S_IFCHR};
+use super::{
+    EINVAL, ENFILE, ENOMEM, EPERM, FMODE_CAN_READ, FMODE_CAN_WRITE, FMODE_NOWAIT, FMODE_READ,
+    FMODE_WRITE, NIL, S_IFCHR,
+};
 
 /// `CLOCK_*` (uapi/linux/time.h).
 pub const CLOCK_REALTIME: i32 = 0;
@@ -87,7 +90,11 @@ pub fn timerfd_create(
     }
     if !matches!(
         clockid,
-        CLOCK_MONOTONIC | CLOCK_REALTIME | CLOCK_REALTIME_ALARM | CLOCK_BOOTTIME | CLOCK_BOOTTIME_ALARM
+        CLOCK_MONOTONIC
+            | CLOCK_REALTIME
+            | CLOCK_REALTIME_ALARM
+            | CLOCK_BOOTTIME
+            | CLOCK_BOOTTIME_ALARM
     ) {
         return Err(-EINVAL);
     }
@@ -108,7 +115,10 @@ pub fn timerfd_create(
     let f = files.alloc_empty_file(file_flags)?;
     {
         let f = files.get_mut(f).unwrap();
-        f.f_path = Path { mnt: NIL, dentry: d };
+        f.f_path = Path {
+            mnt: NIL,
+            dentry: d,
+        };
         f.f_mode = FMODE_READ | FMODE_WRITE | FMODE_CAN_READ | FMODE_CAN_WRITE | FMODE_NOWAIT;
     }
     let fd = fds.alloc_fd(0)?;

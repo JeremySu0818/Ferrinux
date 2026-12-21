@@ -5,7 +5,7 @@
 use super::dentry::DentryTable;
 use super::inode::InodeTable;
 use super::mount::Path;
-use super::{EEXIST, EFTYPE, EISDIR, EINVAL, ENOMEM, ENOENT, FMODE_CREATED, FMODE_OPENED};
+use super::{EEXIST, EFTYPE, EINVAL, EISDIR, ENOENT, ENOMEM, FMODE_CREATED, FMODE_OPENED};
 
 /// `O_*` flags (uapi/asm-generic/fcntl.h).
 pub const O_ACCMODE: u32 = 3;

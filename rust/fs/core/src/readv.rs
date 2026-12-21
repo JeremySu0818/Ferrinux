@@ -41,13 +41,49 @@ pub fn do_loop_readv_writev(
     for &(_, len) in segments {
         let nr = if is_read {
             match &mut hook {
-                Some(h) => vfs_read(files, file, len, pos, access_ok, fop_unsigned_offset, Some(&mut **h), None),
-                None => vfs_read(files, file, len, pos, access_ok, fop_unsigned_offset, None, None),
+                Some(h) => vfs_read(
+                    files,
+                    file,
+                    len,
+                    pos,
+                    access_ok,
+                    fop_unsigned_offset,
+                    Some(&mut **h),
+                    None,
+                ),
+                None => vfs_read(
+                    files,
+                    file,
+                    len,
+                    pos,
+                    access_ok,
+                    fop_unsigned_offset,
+                    None,
+                    None,
+                ),
             }
         } else {
             match &mut hook {
-                Some(h) => vfs_write(files, file, len, pos, access_ok, fop_unsigned_offset, Some(&mut **h), None),
-                None => vfs_write(files, file, len, pos, access_ok, fop_unsigned_offset, None, None),
+                Some(h) => vfs_write(
+                    files,
+                    file,
+                    len,
+                    pos,
+                    access_ok,
+                    fop_unsigned_offset,
+                    Some(&mut **h),
+                    None,
+                ),
+                None => vfs_write(
+                    files,
+                    file,
+                    len,
+                    pos,
+                    access_ok,
+                    fop_unsigned_offset,
+                    None,
+                    None,
+                ),
             }
         };
         if nr < 0 {
@@ -63,4 +99,3 @@ pub fn do_loop_readv_writev(
     }
     ret
 }
-

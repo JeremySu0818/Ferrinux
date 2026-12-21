@@ -5,12 +5,14 @@
 //! absences (creation only).
 
 use super::dentry::DentryTable;
+use super::fcntl::O_CLOEXEC;
 use super::fdtable::FdTable;
 use super::inode::InodeTable;
 use super::mount::Path;
 use super::open::{FileTable, O_RDWR};
-use super::fcntl::O_CLOEXEC;
-use super::{EINVAL, ENFILE, ENOMEM, FMODE_CAN_READ, FMODE_CAN_WRITE, FMODE_READ, FMODE_WRITE, NIL, S_IFCHR};
+use super::{
+    EINVAL, ENFILE, ENOMEM, FMODE_CAN_READ, FMODE_CAN_WRITE, FMODE_READ, FMODE_WRITE, NIL, S_IFCHR,
+};
 
 /// `EPOLL_CLOEXEC` (uapi/linux/eventpoll.h).
 pub const EPOLL_CLOEXEC: u32 = O_CLOEXEC;
@@ -105,7 +107,10 @@ pub fn do_epoll_create(
     let f = files.alloc_empty_file(file_flags)?;
     {
         let f = files.get_mut(f).unwrap();
-        f.f_path = Path { mnt: NIL, dentry: d };
+        f.f_path = Path {
+            mnt: NIL,
+            dentry: d,
+        };
         f.f_mode = FMODE_READ | FMODE_WRITE | FMODE_CAN_READ | FMODE_CAN_WRITE;
         f.f_op = EPOLL_FOPS;
         f.can_poll = true;

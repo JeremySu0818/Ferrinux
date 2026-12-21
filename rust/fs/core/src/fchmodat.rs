@@ -12,7 +12,7 @@ use super::mount::Path;
 use super::open::FileTable;
 use super::permission::Cred;
 use super::superblock::FileSystemRegistry;
-use super::{EINVAL, EBADF};
+use super::{EBADF, EINVAL};
 
 /// `do_fchmodat()` (fs/open.c:716): flag
 /// validation, lookup, then `chmod_common`.

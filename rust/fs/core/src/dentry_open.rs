@@ -10,12 +10,12 @@
 use super::dentry::DentryTable;
 use super::inode::{Inode, InodeTable};
 use super::open::{
-    File, FileTable, O_CREAT, O_DIRECT, O_EXCL, O_NOCTTY, O_PATH, O_TRUNC, __O_REGULAR,
+    File, FileTable, __O_REGULAR, O_CREAT, O_DIRECT, O_EXCL, O_NOCTTY, O_PATH, O_TRUNC,
 };
 use super::{
-    ENODEV, ENOMEM, EINVAL, ENOENT, FMODE_ATOMIC_POS, FMODE_CAN_ODIRECT, FMODE_CAN_READ,
-    FMODE_CAN_WRITE, FMODE_LSEEK, FMODE_OPENED, FMODE_PATH, FMODE_PREAD, FMODE_PWRITE,
-    FMODE_READ, FMODE_WRITE, FMODE_WRITER, NIL, S_IFBLK, S_IFCHR, S_IFIFO, S_IFSOCK, S_IFMT,
+    EINVAL, ENODEV, ENOENT, ENOMEM, FMODE_ATOMIC_POS, FMODE_CAN_ODIRECT, FMODE_CAN_READ,
+    FMODE_CAN_WRITE, FMODE_LSEEK, FMODE_OPENED, FMODE_PATH, FMODE_PREAD, FMODE_PWRITE, FMODE_READ,
+    FMODE_WRITE, FMODE_WRITER, NIL, S_IFBLK, S_IFCHR, S_IFIFO, S_IFMT, S_IFSOCK,
 };
 
 /// The `->open` hook signature (`struct file_operations`).
@@ -34,10 +34,7 @@ pub struct Fops {
 
 /// `special_file()` (include/linux/fs.h:3199).
 pub fn special_file(mode: u32) -> bool {
-    matches!(
-        mode & S_IFMT,
-        S_IFCHR | S_IFBLK | S_IFIFO | S_IFSOCK
-    )
+    matches!(mode & S_IFMT, S_IFCHR | S_IFBLK | S_IFIFO | S_IFSOCK)
 }
 
 /// `get_write_access()` (fs/internal.h): take a write
@@ -121,12 +118,12 @@ pub fn do_dentry_open(
         return -ENODEV;
     };
     files.get_mut(file).unwrap().f_op = fops_index;
-    files
-        .get_mut(file)
-        .unwrap()
-        .f_mode |= FMODE_LSEEK | FMODE_PREAD | FMODE_PWRITE;
+    files.get_mut(file).unwrap().f_mode |= FMODE_LSEEK | FMODE_PREAD | FMODE_PWRITE;
     if let Some(open) = open {
-        let err = open(inodes.get(inode_handle).unwrap(), files.get_mut(file).unwrap());
+        let err = open(
+            inodes.get(inode_handle).unwrap(),
+            files.get_mut(file).unwrap(),
+        );
         if err != 0 {
             cleanup_all(files, inodes, file, inode_handle, took_write);
             return if err > 0 { -EINVAL } else { err };

@@ -37,11 +37,23 @@ fn world() -> World {
     let src = dentries.d_alloc(root, b"old").unwrap();
     dentries.d_instantiate(src, file);
     let dst = dentries.d_alloc(root, b"new").unwrap(); // negative target
-    World { reg, inodes, dentries, dir_ino, root, src, dst }
+    World {
+        reg,
+        inodes,
+        dentries,
+        dir_ino,
+        root,
+        src,
+        dst,
+    }
 }
 
 fn parent(_w: &World, dentry: usize, ty: LastType, trailing: bool) -> ParentLookup {
-    ParentLookup { parent: Path { mnt: 0, dentry }, last_type: ty, trailing_slash: trailing }
+    ParentLookup {
+        parent: Path { mnt: 0, dentry },
+        last_type: ty,
+        trailing_slash: trailing,
+    }
 }
 
 fn resolved(w: &World) -> ResolvedRename {
@@ -96,7 +108,15 @@ fn flag_validation() {
     let old = parent(&w, w.root, LastType::Norm, false);
     let new = parent(&w, w.root, LastType::Norm, false);
     let resolve = resolved(&w);
-    let (ret, called) = run(&mut w, &cred, RENAME_NOREPLACE | RENAME_EXCHANGE, old, new, resolve, 0);
+    let (ret, called) = run(
+        &mut w,
+        &cred,
+        RENAME_NOREPLACE | RENAME_EXCHANGE,
+        old,
+        new,
+        resolve,
+        0,
+    );
     assert_eq!(ret, -22); // -EINVAL: conflicting flags
     assert!(!called);
     let old = parent(&w, w.root, LastType::Norm, false);

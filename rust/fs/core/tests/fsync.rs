@@ -18,15 +18,24 @@ fn fsync_range_datasync_and_lazytime() {
         0
     };
     // Full fsync: lazitime runs, range is 0..MAX.
-    assert_eq!(vfs_fsync(f, &files, false, Some(&mut hook), &mut || lazy += 1), 0);
+    assert_eq!(
+        vfs_fsync(f, &files, false, Some(&mut hook), &mut || lazy += 1),
+        0
+    );
     assert_eq!(*seen.borrow(), Some((0, i64::MAX, false)));
     assert_eq!(lazy, 1);
     // fdatasync: no lazitime.
-    assert_eq!(vfs_fsync(f, &files, true, Some(&mut hook), &mut || lazy += 1), 0);
+    assert_eq!(
+        vfs_fsync(f, &files, true, Some(&mut hook), &mut || lazy += 1),
+        0
+    );
     assert_eq!(*seen.borrow(), Some((0, i64::MAX, true)));
     assert_eq!(lazy, 1);
     // Explicit range passes through.
-    assert_eq!(vfs_fsync_range(f, &files, 10, 20, true, Some(&mut hook), &mut || {}), 0);
+    assert_eq!(
+        vfs_fsync_range(f, &files, 10, 20, true, Some(&mut hook), &mut || {}),
+        0
+    );
     assert_eq!(*seen.borrow(), Some((10, 20, true)));
     // Hook error propagates.
     let mut bad = |_: i64, _: i64, _: bool| -> i32 { -5 };
@@ -43,8 +52,14 @@ fn fsync_no_handler_and_bad_fd() {
     assert_eq!(lazy, 0);
     // Unknown file / fd: -EBADF.
     let mut hook = |_: i64, _: i64, _: bool| -> i32 { 0 };
-    assert_eq!(vfs_fsync_range(999, &files, 0, 1, true, Some(&mut hook), &mut || {}), -9);
-    assert_eq!(do_fsync(&files, 999, false, Some(&mut hook), &mut || {}), -9);
+    assert_eq!(
+        vfs_fsync_range(999, &files, 0, 1, true, Some(&mut hook), &mut || {}),
+        -9
+    );
+    assert_eq!(
+        do_fsync(&files, 999, false, Some(&mut hook), &mut || {}),
+        -9
+    );
     assert_eq!(do_fsync(&files, f, false, Some(&mut hook), &mut || {}), 0);
 }
 
@@ -60,11 +75,23 @@ fn ksys_fsync_fd_lookup() {
         assert!(ds);
         0
     };
-    assert_eq!(ksys_fdatasync(&fds, &files, fd, Some(&mut hook), &mut || lazy += 1), 0);
+    assert_eq!(
+        ksys_fdatasync(&fds, &files, fd, Some(&mut hook), &mut || lazy += 1),
+        0
+    );
     assert_eq!(lazy, 0);
     files.get_mut(f).unwrap().f_mode = fs_core::FMODE_PATH | fs_core::FMODE_OPENED;
-    assert_eq!(ksys_fdatasync(&fds, &files, fd, Some(&mut hook), &mut || panic!()), -9);
-    assert_eq!(ksys_fsync(&fds, &files, fd, false, None, &mut || panic!()), -9);
+    assert_eq!(
+        ksys_fdatasync(&fds, &files, fd, Some(&mut hook), &mut || panic!()),
+        -9
+    );
+    assert_eq!(
+        ksys_fsync(&fds, &files, fd, false, None, &mut || panic!()),
+        -9
+    );
     // Unknown fd: -EBADF.
-    assert_eq!(ksys_fsync(&fds, &files, 42, false, Some(&mut hook), &mut || {}), -9);
+    assert_eq!(
+        ksys_fsync(&fds, &files, 42, false, Some(&mut hook), &mut || {}),
+        -9
+    );
 }

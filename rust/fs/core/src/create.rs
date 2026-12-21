@@ -7,8 +7,8 @@ use super::inode::{init_special_inode, Inode, InodeTable};
 use super::permission::{inode_permission, Cred};
 use super::superblock::FileSystemRegistry;
 use super::{
-    EACCES, EEXIST, EISDIR, ENOMEM, ENOENT, ENOTDIR, ENOTEMPTY, EPERM, MAY_EXEC, MAY_WRITE, NIL,
-    S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFREG, S_IFSOCK, S_IFMT, S_ISVTX,
+    EACCES, EEXIST, EISDIR, ENOENT, ENOMEM, ENOTDIR, ENOTEMPTY, EPERM, MAY_EXEC, MAY_WRITE, NIL,
+    S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK, S_ISVTX,
 };
 
 /// `vfs_mkdir()` (fs/namei.c): create a directory
@@ -34,7 +34,10 @@ pub fn vfs_mkdir(
     let Some(_d) = dentries.get(dentry) else {
         return -ENOENT;
     };
-    if dentries.d_lookup(parent, dentries.get(dentry).unwrap().name_str()).is_some() {
+    if dentries
+        .d_lookup(parent, dentries.get(dentry).unwrap().name_str())
+        .is_some()
+    {
         return -EEXIST;
     }
     let Ok(inode) = create_inode(inodes, parent_d.d_inode) else {

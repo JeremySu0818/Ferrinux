@@ -5,6 +5,7 @@
 //! `UTIME_NOW` / `UTIME_OMIT` sentinels follow
 //! include/linux/stat.h.
 
+use super::access::AT_SYMLINK_NOFOLLOW;
 use super::chmod::{
     Iattr, ATTR_ATIME, ATTR_ATIME_SET, ATTR_CTIME, ATTR_MTIME, ATTR_MTIME_SET, ATTR_TIMES_SET,
     ATTR_TOUCH,
@@ -12,10 +13,9 @@ use super::chmod::{
 use super::dentry::DentryTable;
 use super::inode::InodeTable;
 use super::mount::Path;
+use super::open::FileTable;
 use super::permission::Cred;
 use super::superblock::FileSystemRegistry;
-use super::access::AT_SYMLINK_NOFOLLOW;
-use super::open::FileTable;
 use super::{EBADF, EINVAL, ENOENT};
 
 /// `UTIME_NOW` (include/linux/stat.h).
@@ -81,7 +81,17 @@ pub fn vfs_utimes(
     // advances both stamps to one tick past the
     // newer of the two.
     let now = inode.i_atime.max(inode.i_mtime).saturating_add(1);
-    super::notify::notify_change(reg, cred, dentries, inodes, path.dentry, &mut attr, now, None, &mut || 0)
+    super::notify::notify_change(
+        reg,
+        cred,
+        dentries,
+        inodes,
+        path.dentry,
+        &mut attr,
+        now,
+        None,
+        &mut || 0,
+    )
 }
 
 /// `nsec_valid()` (include/linux/timekeeping.h):

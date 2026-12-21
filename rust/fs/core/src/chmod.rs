@@ -11,9 +11,7 @@ use super::mount::Path;
 use super::open::FileTable;
 use super::permission::{inode_owner_or_capable, inode_permission, Cred};
 use super::superblock::FileSystemRegistry;
-use super::{
-    CAP_CHOWN, CAP_FOWNER, EBADF, EINVAL, ENOENT, EPERM, MAY_WRITE, S_ISGID,
-};
+use super::{CAP_CHOWN, CAP_FOWNER, EBADF, EINVAL, ENOENT, EPERM, MAY_WRITE, S_ISGID};
 
 /// `ATTR_*` (include/linux/fs.h:221-238).
 pub const ATTR_MODE: u32 = 1 << 0;

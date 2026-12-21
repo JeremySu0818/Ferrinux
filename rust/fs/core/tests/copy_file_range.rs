@@ -28,14 +28,38 @@ fn copy_gates_and_eof_shortening() {
     let fin = open_file(&mut files, src, O_RDONLY);
     let fout = open_file(&mut files, dst, O_WRONLY);
     let mut seen: i64 = -1;
-    let ret = vfs_copy_file_range(&files, &inodes, fin, 0, fout, 0, 40, 0, 0, 0, Some(&mut |n: i64| {
-        seen = n;
-        n
-    }));
+    let ret = vfs_copy_file_range(
+        &files,
+        &inodes,
+        fin,
+        0,
+        fout,
+        0,
+        40,
+        0,
+        0,
+        0,
+        Some(&mut |n: i64| {
+            seen = n;
+            n
+        }),
+    );
     assert_eq!(ret, 40);
     assert_eq!(seen, 40);
     // Shortened to EOF: only 60 bytes remain from pos 40.
-    let ret = vfs_copy_file_range(&files, &inodes, fin, 40, fout, 0, 1000, 0, 0, 0, Some(&mut |n: i64| n));
+    let ret = vfs_copy_file_range(
+        &files,
+        &inodes,
+        fin,
+        40,
+        fout,
+        0,
+        1000,
+        0,
+        0,
+        0,
+        Some(&mut |n: i64| n),
+    );
     assert_eq!(ret, 60);
     // Past EOF: 0, hook not called.
     let ret = vfs_copy_file_range(&files, &inodes, fin, 100, fout, 0, 10, 0, 0, 0, None);
@@ -54,7 +78,19 @@ fn copy_gates_and_eof_shortening() {
     );
     // Cross-sb with matching ops: hook runs.
     assert_eq!(
-        vfs_copy_file_range(&files, &inodes, fin, 0, fout2, 0, 10, 0, 5, 5, Some(&mut |n: i64| n)),
+        vfs_copy_file_range(
+            &files,
+            &inodes,
+            fin,
+            0,
+            fout2,
+            0,
+            10,
+            0,
+            5,
+            5,
+            Some(&mut |n: i64| n)
+        ),
         10
     );
     // Cross-sb with mismatched ops: -EXDEV.
@@ -64,7 +100,19 @@ fn copy_gates_and_eof_shortening() {
     );
     // SPLICE allows cross-sb.
     assert_eq!(
-        vfs_copy_file_range(&files, &inodes, fin, 0, fout2, 0, 10, COPY_FILE_SPLICE, 0, 0, Some(&mut |n: i64| n)),
+        vfs_copy_file_range(
+            &files,
+            &inodes,
+            fin,
+            0,
+            fout2,
+            0,
+            10,
+            COPY_FILE_SPLICE,
+            0,
+            0,
+            Some(&mut |n: i64| n)
+        ),
         10
     );
     // Immutable destination: -EPERM.
@@ -114,7 +162,19 @@ fn copy_mode_and_overlap_gates() {
     );
     // Same-file non-overlapping: allowed.
     assert_eq!(
-        vfs_copy_file_range(&files, &inodes, fin, 40, fout, 0, 10, 0, 0, 0, Some(&mut |n: i64| n)),
+        vfs_copy_file_range(
+            &files,
+            &inodes,
+            fin,
+            40,
+            fout,
+            0,
+            10,
+            0,
+            0,
+            0,
+            Some(&mut |n: i64| n)
+        ),
         10
     );
     // Directory source: -EISDIR.

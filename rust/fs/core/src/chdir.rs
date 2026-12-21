@@ -11,9 +11,8 @@ use super::open::FileTable;
 use super::permission::{inode_permission, Cred};
 use super::superblock::FileSystemRegistry;
 use super::{
-    EBADF, ENAMETOOLONG, ENOTDIR, ENOENT, ERANGE, ESTALE, LOOKUP_DIRECTORY, LOOKUP_FOLLOW,
-    LOOKUP_REVAL,
-    MAY_CHDIR, MAY_EXEC, NIL, S_IFDIR, S_IFMT,
+    EBADF, ENAMETOOLONG, ENOENT, ENOTDIR, ERANGE, ESTALE, LOOKUP_DIRECTORY, LOOKUP_FOLLOW,
+    LOOKUP_REVAL, MAY_CHDIR, MAY_EXEC, NIL, S_IFDIR, S_IFMT,
 };
 
 /// `current->fs->pwd` model.
@@ -27,7 +26,12 @@ pub struct FsPwd {
 /// the root, building the absolute path. The
 /// returned length includes the terminating
 /// `'\0'`; `size` below it is `-ERANGE`.
-pub fn do_getcwd(fs: &FsPwd, dentries: &DentryTable, buf: &mut [u8], size: usize) -> Result<usize, i32> {
+pub fn do_getcwd(
+    fs: &FsPwd,
+    dentries: &DentryTable,
+    buf: &mut [u8],
+    size: usize,
+) -> Result<usize, i32> {
     let Some(pwd) = fs.pwd else {
         return Err(-ENOENT);
     };

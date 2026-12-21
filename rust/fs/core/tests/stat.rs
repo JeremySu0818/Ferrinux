@@ -9,16 +9,23 @@ use fs_core::stat::*;
 use fs_core::superblock::FileSystemRegistry;
 use fs_core::*;
 
-fn setup() -> (FileSystemRegistry, InodeTable, DentryTable, MountTable, usize) {
+fn setup() -> (
+    FileSystemRegistry,
+    InodeTable,
+    DentryTable,
+    MountTable,
+    usize,
+) {
     let mut reg = FileSystemRegistry::default();
     let mut inodes = InodeTable::default();
     let mut dentries = DentryTable::default();
     let mut mounts = MountTable::default();
-    let sb = reg.sget(b"ramfs", 0, |sb| {
-        sb.s_blocksize = 4096;
-        sb.s_dev = 0x803;
-    })
-    .unwrap();
+    let sb = reg
+        .sget(b"ramfs", 0, |sb| {
+            sb.s_blocksize = 4096;
+            sb.s_dev = 0x803;
+        })
+        .unwrap();
     let root = dentries.d_alloc(NIL, b"/").unwrap();
     let root_inode = inodes.new_inode(sb).unwrap();
     inodes.get_mut(root_inode).unwrap().i_mode = S_IFDIR | 0o755;
@@ -27,7 +34,12 @@ fn setup() -> (FileSystemRegistry, InodeTable, DentryTable, MountTable, usize) {
     (reg, inodes, dentries, mounts, mnt)
 }
 
-fn add_file(inodes: &mut InodeTable, dentries: &mut DentryTable, parent: usize, sb: usize) -> usize {
+fn add_file(
+    inodes: &mut InodeTable,
+    dentries: &mut DentryTable,
+    parent: usize,
+    sb: usize,
+) -> usize {
     let i = inodes.new_inode(sb).unwrap();
     let obj = inodes.get_mut(i).unwrap();
     obj.i_mode = S_IFREG | 0o644;
@@ -75,13 +87,29 @@ fn vfs_getattr_masks_and_hook() {
     let (mut reg, mut inodes, mut dentries, _m, mnt) = setup();
     let root = dentries.dentries.iter().position(|d| d.is_some()).unwrap();
     let d = add_file(&mut inodes, &mut dentries, root, 0);
-    let stat = vfs_getattr(&reg, &dentries, &inodes, Path { mnt, dentry: d }, STATX_BASIC_STATS, None).unwrap();
+    let stat = vfs_getattr(
+        &reg,
+        &dentries,
+        &inodes,
+        Path { mnt, dentry: d },
+        STATX_BASIC_STATS,
+        None,
+    )
+    .unwrap();
     assert_eq!(stat.result_mask & STATX_BASIC_STATS, STATX_BASIC_STATS);
     assert!(stat.attributes_mask & STATX_ATTR_DAX != 0);
     assert_eq!(stat.size, 1234);
     // SB_NOATIME suppresses STATX_ATIME in the mask.
     reg.get_mut(0).unwrap().s_flags |= SB_NOATIME;
-    let stat = vfs_getattr(&reg, &dentries, &inodes, Path { mnt, dentry: d }, STATX_BASIC_STATS, None).unwrap();
+    let stat = vfs_getattr(
+        &reg,
+        &dentries,
+        &inodes,
+        Path { mnt, dentry: d },
+        STATX_BASIC_STATS,
+        None,
+    )
+    .unwrap();
     assert_eq!(stat.result_mask & STATX_ATIME, 0);
     // Custom getattr hook overrides.
     let stat = vfs_getattr(
@@ -101,7 +129,14 @@ fn vfs_getattr_masks_and_hook() {
     assert_eq!(stat.size, 999);
     // Missing dentry: -ENOENT.
     assert_eq!(
-        vfs_getattr(&reg, &dentries, &inodes, Path { mnt, dentry: 31 }, STATX_BASIC_STATS, None),
+        vfs_getattr(
+            &reg,
+            &dentries,
+            &inodes,
+            Path { mnt, dentry: 31 },
+            STATX_BASIC_STATS,
+            None
+        ),
         Err(-2)
     );
 }

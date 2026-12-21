@@ -42,7 +42,17 @@ fn sanitize_flags_cases() {
 #[test]
 fn memfd_creation() {
     let (mut fds, mut dentries, mut inodes, mut files, mut memfds) = setup();
-    let fd = memfd_create(&mut fds, &mut dentries, &mut inodes, &mut files, &mut memfds, b"test", MFD_CLOEXEC, 0).unwrap();
+    let fd = memfd_create(
+        &mut fds,
+        &mut dentries,
+        &mut inodes,
+        &mut files,
+        &mut memfds,
+        b"test",
+        MFD_CLOEXEC,
+        0,
+    )
+    .unwrap();
     assert_eq!(fd, 0);
     assert!(fds.get(0).unwrap().cloexec);
     let entry = memfds.memfds[0].as_ref().unwrap();
@@ -52,16 +62,38 @@ fn memfd_creation() {
     let f = fds.get(0).unwrap().file;
     assert_eq!(files.get(f).unwrap().f_flags, O_RDWR | O_LARGEFILE);
     // NOEXEC_SEAL clears exec bits and sets F_SEAL_EXEC.
-    let fd2 = memfd_create(&mut fds, &mut dentries, &mut inodes, &mut files, &mut memfds, b"locked", MFD_NOEXEC_SEAL, 0).unwrap();
+    let fd2 = memfd_create(
+        &mut fds,
+        &mut dentries,
+        &mut inodes,
+        &mut files,
+        &mut memfds,
+        b"locked",
+        MFD_NOEXEC_SEAL,
+        0,
+    )
+    .unwrap();
     assert_eq!(fd2, 1);
     let entry2 = memfds.memfds[1].as_ref().unwrap();
     assert_eq!(entry2.seals, F_SEAL_EXEC);
     let d = files.get(fds.get(1).unwrap().file).unwrap().f_path.dentry;
-    assert_eq!(inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_mode & 0o111, 0);
+    assert_eq!(
+        inodes.get(dentries.get(d).unwrap().d_inode).unwrap().i_mode & 0o111,
+        0
+    );
     // Overlong name: -EINVAL.
     let long = vec![b'x'; 250];
     assert_eq!(
-        memfd_create(&mut fds, &mut dentries, &mut inodes, &mut files, &mut memfds, &long, 0, 0),
+        memfd_create(
+            &mut fds,
+            &mut dentries,
+            &mut inodes,
+            &mut files,
+            &mut memfds,
+            &long,
+            0,
+            0
+        ),
         Err(-22)
     );
 }

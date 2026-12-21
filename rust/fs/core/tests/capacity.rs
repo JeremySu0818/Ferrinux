@@ -61,7 +61,7 @@ fn fd_table_exhaustion_is_emfile() {
         assert!(fds.alloc_fd(0).is_ok());
     }
     assert_eq!(fds.alloc_fd(0), Err(-24)); // -EMFILE
-    // fs/file.c alloc_fd and f_dupfd check different conditions.
+                                           // fs/file.c alloc_fd and f_dupfd check different conditions.
     assert_eq!(fds.alloc_fd(MAX_FDS as u32), Err(-EMFILE));
     fds.nofile = 0;
     assert_eq!(fds.alloc_fd(0), Err(-EMFILE));

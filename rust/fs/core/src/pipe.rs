@@ -8,12 +8,15 @@
 //! recorded absence as well.
 
 use super::dentry::DentryTable;
+use super::fcntl::O_CLOEXEC;
 use super::fdtable::FdTable;
 use super::inode::InodeTable;
 use super::mount::Path;
 use super::open::{FileTable, O_DIRECT, O_EXCL, O_NONBLOCK, O_RDONLY, O_WRONLY};
-use super::fcntl::O_CLOEXEC;
-use super::{EINVAL, ENFILE, FMODE_CAN_READ, FMODE_CAN_WRITE, FMODE_NOWAIT, FMODE_NONOTIFY_PERM, FMODE_READ, FMODE_WRITE, NIL, S_IFIFO};
+use super::{
+    EINVAL, ENFILE, FMODE_CAN_READ, FMODE_CAN_WRITE, FMODE_NONOTIFY_PERM, FMODE_NOWAIT, FMODE_READ,
+    FMODE_WRITE, NIL, S_IFIFO,
+};
 
 /// `O_NOTIFICATION_PIPE` (uapi/linux/watch_queue.h):
 /// aliases `O_EXCL` as a pipe2 flag.
@@ -37,7 +40,10 @@ fn create_pipe_files(
     }
     let d = dentries.d_alloc(NIL, b"").map_err(|_| -ENFILE)?;
     dentries.d_instantiate(d, ino);
-    let path = Path { mnt: NIL, dentry: d };
+    let path = Path {
+        mnt: NIL,
+        dentry: d,
+    };
     let write_flags = O_WRONLY | (flags & (O_NONBLOCK | O_DIRECT));
     let read_flags = O_RDONLY | (flags & O_NONBLOCK);
     let w = files.alloc_empty_file(write_flags)?;

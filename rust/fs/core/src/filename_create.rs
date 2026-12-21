@@ -89,5 +89,12 @@ pub fn start_creating_path(
     if last.is_empty() {
         return Err(-ENOENT);
     }
-    filename_create(dentries, parentat, last, lookup_flags, trailing_slash, want_write)
+    filename_create(
+        dentries,
+        parentat,
+        last,
+        lookup_flags,
+        trailing_slash,
+        want_write,
+    )
 }

@@ -27,7 +27,10 @@ fn may_create_dentry_gates() {
     let cred = Cred::new(1000, 1000);
     // Fresh negative child under a writable dir: ok.
     let child = dentries.d_alloc(root, b"new").unwrap();
-    assert_eq!(may_create_dentry(&reg, &cred, &dentries, &inodes, dir, child), 0);
+    assert_eq!(
+        may_create_dentry(&reg, &cred, &dentries, &inodes, dir, child),
+        0
+    );
     // Existing child: -EEXIST.
     let existing = dentries.d_alloc(root, b"old").unwrap();
     let i = inodes.new_inode(0).unwrap();
@@ -78,7 +81,14 @@ fn sticky_create_rules() {
     );
     // Caller owns the file: allowed.
     assert_eq!(
-        may_create_in_sticky(&Cred::new(1000, 1000), S_IFDIR | 0o1777, 2000, &reg_file, 1, 1),
+        may_create_in_sticky(
+            &Cred::new(1000, 1000),
+            S_IFDIR | 0o1777,
+            2000,
+            &reg_file,
+            1,
+            1
+        ),
         0
     );
     // Group-writable only + protected_regular >= 2.

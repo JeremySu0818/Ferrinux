@@ -5,12 +5,15 @@
 //! recorded absences (creation / mask update).
 
 use super::dentry::DentryTable;
+use super::fcntl::O_CLOEXEC;
 use super::fdtable::FdTable;
 use super::inode::InodeTable;
 use super::mount::Path;
 use super::open::{FileTable, O_NONBLOCK, O_RDWR};
-use super::fcntl::O_CLOEXEC;
-use super::{EBADF, EINVAL, ENFILE, ENOMEM, FMODE_CAN_READ, FMODE_CAN_WRITE, FMODE_NOWAIT, FMODE_READ, FMODE_WRITE, NIL, S_IFCHR};
+use super::{
+    EBADF, EINVAL, ENFILE, ENOMEM, FMODE_CAN_READ, FMODE_CAN_WRITE, FMODE_NOWAIT, FMODE_READ,
+    FMODE_WRITE, NIL, S_IFCHR,
+};
 
 /// `SIGKILL` / `SIGSTOP` (uapi/asm-generic/signal.h).
 pub const SIGKILL: u32 = 9;
@@ -108,7 +111,10 @@ pub fn do_signalfd4(
         let f = files.alloc_empty_file(file_flags)?;
         {
             let f = files.get_mut(f).unwrap();
-            f.f_path = Path { mnt: NIL, dentry: d };
+            f.f_path = Path {
+                mnt: NIL,
+                dentry: d,
+            };
             f.f_mode = FMODE_READ | FMODE_WRITE | FMODE_CAN_READ | FMODE_CAN_WRITE | FMODE_NOWAIT;
         }
         let fd = fds.alloc_fd(0)?;

@@ -196,12 +196,20 @@ fn mkdir_mknod_unlink_rmdir() {
     // mkdir
     let child = dentries.d_alloc(root, b"dev").unwrap();
     assert_eq!(
-        vfs_mkdir(&mut inodes, &mut dentries, root, child, 0o755, |inodes, _| {
-            inodes.new_inode(0)
-        }),
+        vfs_mkdir(
+            &mut inodes,
+            &mut dentries,
+            root,
+            child,
+            0o755,
+            |inodes, _| { inodes.new_inode(0) }
+        ),
         0
     );
-    assert!(inodes.get(dentries.get(child).unwrap().d_inode).unwrap().is_dir());
+    assert!(inodes
+        .get(dentries.get(child).unwrap().d_inode)
+        .unwrap()
+        .is_dir());
     // Existing entry: -EEXIST.
     let dup = dentries.d_alloc(root, b"dev").unwrap();
     assert_eq!(
@@ -213,9 +221,15 @@ fn mkdir_mknod_unlink_rmdir() {
     // mknod char device.
     let tty = dentries.d_alloc(root, b"tty0").unwrap();
     assert_eq!(
-        vfs_mknod(&mut inodes, &mut dentries, root, tty, S_IFCHR | 0o600, 0x104, |inodes, _| {
-            inodes.new_inode(0)
-        }),
+        vfs_mknod(
+            &mut inodes,
+            &mut dentries,
+            root,
+            tty,
+            S_IFCHR | 0o600,
+            0x104,
+            |inodes, _| { inodes.new_inode(0) }
+        ),
         0
     );
     let tty_inode = inodes.get(dentries.get(tty).unwrap().d_inode).unwrap();
@@ -224,15 +238,24 @@ fn mkdir_mknod_unlink_rmdir() {
     // Directory type via mknod: -EISDIR.
     let bad = dentries.d_alloc(root, b"bad").unwrap();
     assert_eq!(
-        vfs_mknod(&mut inodes, &mut dentries, root, bad, S_IFDIR | 0o755, 0, |inodes, _| {
-            inodes.new_inode(0)
-        }),
+        vfs_mknod(
+            &mut inodes,
+            &mut dentries,
+            root,
+            bad,
+            S_IFDIR | 0o755,
+            0,
+            |inodes, _| { inodes.new_inode(0) }
+        ),
         -21
     );
     // unlink decrements nlink (the caller iputs).
     assert_eq!(vfs_unlink(&mut inodes, &mut dentries, root, tty), 0);
     assert_eq!(
-        inodes.get(dentries.get(tty).unwrap().d_inode).unwrap().i_nlink,
+        inodes
+            .get(dentries.get(tty).unwrap().d_inode)
+            .unwrap()
+            .i_nlink,
         0
     );
     // rmdir on the now-unhashed directory.

@@ -38,7 +38,10 @@ fn close_range_cloexec() {
     assert!(!fds.get(4).unwrap().cloexec);
     // UNSHARE|CLOEXEC: cloexec, not close.
     let mut fds = setup();
-    assert_eq!(close_range(&mut fds, 0, 1, CLOSE_RANGE_UNSHARE | CLOSE_RANGE_CLOEXEC), 0);
+    assert_eq!(
+        close_range(&mut fds, 0, 1, CLOSE_RANGE_UNSHARE | CLOSE_RANGE_CLOEXEC),
+        0
+    );
     assert!(fds.get(0).is_some() && fds.get(0).unwrap().cloexec);
 }
 

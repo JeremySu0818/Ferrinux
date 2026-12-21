@@ -10,7 +10,13 @@ use fs_core::permission::Cred;
 use fs_core::superblock::FileSystemRegistry;
 use fs_core::*;
 
-fn world() -> (FileSystemRegistry, InodeTable, DentryTable, FileTable, usize) {
+fn world() -> (
+    FileSystemRegistry,
+    InodeTable,
+    DentryTable,
+    FileTable,
+    usize,
+) {
     let mut reg = FileSystemRegistry::default();
     let mut inodes = InodeTable::default();
     let mut dentries = DentryTable::default();
@@ -21,19 +27,23 @@ fn world() -> (FileSystemRegistry, InodeTable, DentryTable, FileTable, usize) {
     inodes.get_mut(dir).unwrap().i_mode = S_IFDIR | 0o755;
     inodes.get_mut(dir).unwrap().i_uid = 1000;
     dentries.d_instantiate(root, dir);
-    let mk = |inodes: &mut InodeTable, dentries: &mut DentryTable, name: &[u8], mode: u32, ino: u64| {
-        let i = inodes.new_inode(sb).unwrap();
-        inodes.get_mut(i).unwrap().i_mode = mode;
-        inodes.get_mut(i).unwrap().i_ino = ino;
-        let d = dentries.d_alloc(root, name).unwrap();
-        dentries.d_add(d, i);
-        d
-    };
+    let mk =
+        |inodes: &mut InodeTable, dentries: &mut DentryTable, name: &[u8], mode: u32, ino: u64| {
+            let i = inodes.new_inode(sb).unwrap();
+            inodes.get_mut(i).unwrap().i_mode = mode;
+            inodes.get_mut(i).unwrap().i_ino = ino;
+            let d = dentries.d_alloc(root, name).unwrap();
+            dentries.d_add(d, i);
+            d
+        };
     mk(&mut inodes, &mut dentries, b"a.txt", S_IFREG | 0o644, 11);
     mk(&mut inodes, &mut dentries, b"sub", S_IFDIR | 0o755, 12);
     mk(&mut inodes, &mut dentries, b"link", S_IFLNK | 0o777, 13);
     let f = files.alloc_empty_file(0).unwrap();
-    files.get_mut(f).unwrap().f_path = Path { mnt: 0, dentry: root };
+    files.get_mut(f).unwrap().f_path = Path {
+        mnt: 0,
+        dentry: root,
+    };
     (reg, inodes, dentries, files, f)
 }
 
@@ -69,7 +79,10 @@ fn getdents64_walk_and_resume() {
     let (reg, inodes, dentries, mut files, f) = world();
     let cred = Cred::new(1000, 1000);
     let mut buf = GetdentsBuf::new(4096);
-    assert_eq!(do_getdents64(&reg, &cred, &mut files, &dentries, &inodes, f, 4096, &mut buf), 80); // 32 + 24 + 24
+    assert_eq!(
+        do_getdents64(&reg, &cred, &mut files, &dentries, &inodes, f, 4096, &mut buf),
+        80
+    ); // 32 + 24 + 24
     assert_eq!(buf.n, 3);
     assert_eq!(buf.entries[0].as_ref().unwrap().d_type, DT_REG);
     assert_eq!(buf.entries[1].as_ref().unwrap().d_type, DT_DIR);
@@ -79,11 +92,17 @@ fn getdents64_walk_and_resume() {
     assert_eq!(files.get(f).unwrap().f_pos, buf.pos);
     // A second call finds nothing left.
     let mut buf = GetdentsBuf::new(4096);
-    assert_eq!(do_getdents64(&reg, &cred, &mut files, &dentries, &inodes, f, 4096, &mut buf), 0);
+    assert_eq!(
+        do_getdents64(&reg, &cred, &mut files, &dentries, &inodes, f, 4096, &mut buf),
+        0
+    );
     assert_eq!(buf.n, 0);
     // Unknown fd: -EBADF.
     let mut buf = GetdentsBuf::new(4096);
-    assert_eq!(do_getdents64(&reg, &cred, &mut files, &dentries, &inodes, 999, 4096, &mut buf), -9);
+    assert_eq!(
+        do_getdents64(&reg, &cred, &mut files, &dentries, &inodes, 999, 4096, &mut buf),
+        -9
+    );
 }
 
 #[test]
@@ -98,10 +117,28 @@ fn getdents64_gates() {
     let f2 = files.alloc_empty_file(0).unwrap();
     files.get_mut(f2).unwrap().f_path = Path { mnt: 0, dentry: d };
     let mut buf = GetdentsBuf::new(4096);
-    assert_eq!(do_getdents64(&reg, &cred, &mut files, &dentries, &inodes, f2, 4096, &mut buf), -20);
+    assert_eq!(
+        do_getdents64(&reg, &cred, &mut files, &dentries, &inodes, f2, 4096, &mut buf),
+        -20
+    );
     // Unreadable directory: -EACCES.
-    let dir_ino = dentries.get(files.get(f).unwrap().f_path.dentry).unwrap().d_inode;
+    let dir_ino = dentries
+        .get(files.get(f).unwrap().f_path.dentry)
+        .unwrap()
+        .d_inode;
     inodes.get_mut(dir_ino).unwrap().i_mode = S_IFDIR;
     let mut buf = GetdentsBuf::new(4096);
-    assert_eq!(do_getdents64(&reg, &Cred::new(2000, 2000), &mut files, &dentries, &inodes, f, 4096, &mut buf), -13);
+    assert_eq!(
+        do_getdents64(
+            &reg,
+            &Cred::new(2000, 2000),
+            &mut files,
+            &dentries,
+            &inodes,
+            f,
+            4096,
+            &mut buf
+        ),
+        -13
+    );
 }

@@ -7,10 +7,9 @@
 
 use super::inode::InodeTable;
 use super::open::{FileTable, O_APPEND};
-use super::read_write::{rw_verify_area, READ, WRITE, MAX_RW_COUNT};
+use super::read_write::{rw_verify_area, MAX_RW_COUNT, READ, WRITE};
 use super::{
-    EBADF, EISDIR, ENOSYS, EOVERFLOW, EPERM, EINVAL, EXDEV, ETXTBSY, EFBIG,
-    FMODE_READ, FMODE_WRITE,
+    EBADF, EFBIG, EINVAL, EISDIR, ENOSYS, EOVERFLOW, EPERM, ETXTBSY, EXDEV, FMODE_READ, FMODE_WRITE,
 };
 
 /// `COPY_FILE_SPLICE` (include/linux/fs.h).
@@ -43,7 +42,10 @@ fn generic_file_rw_checks(
     if !iin.is_reg() || !iout.is_reg() {
         return Err(-EINVAL);
     }
-    if fin.f_mode & FMODE_READ == 0 || fout.f_mode & FMODE_WRITE == 0 || fout.f_flags & O_APPEND != 0 {
+    if fin.f_mode & FMODE_READ == 0
+        || fout.f_mode & FMODE_WRITE == 0
+        || fout.f_flags & O_APPEND != 0
+    {
         return Err(-EBADF);
     }
     Ok(())

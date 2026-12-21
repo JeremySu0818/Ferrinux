@@ -1,9 +1,7 @@
 //! `struct inode` (fs/inode.c, include/linux/fs.h):
 //! allocation, reference counting, iget/clear_inode.
 
-use super::{
-    ENOMEM, I_ALLOCATED, I_CLEAR, I_DIRTY, I_FREEING, I_NEW, MAX_INODES,
-};
+use super::{ENOMEM, I_ALLOCATED, I_CLEAR, I_DIRTY, I_FREEING, I_NEW, MAX_INODES};
 
 /// `struct inode` value model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -5,7 +5,7 @@
 
 use super::inode::InodeTable;
 use super::open::FileTable;
-use super::read_write::{rw_verify_area, READ, WRITE, MAX_RW_COUNT};
+use super::read_write::{rw_verify_area, MAX_RW_COUNT, READ, WRITE};
 use super::superblock::FileSystemRegistry;
 use super::{EBADF, ENOSYS, EOVERFLOW, ESPIPE, FMODE_PREAD, FMODE_READ, FMODE_WRITE};
 
@@ -66,8 +66,14 @@ pub fn do_sendfile(
         return -EBADF as i64;
     };
     if max == 0 {
-        let sin = sbs.get(iin.i_sb).map(|s| s.s_maxbytes as i64).unwrap_or(i64::MAX);
-        let sout = sbs.get(iout.i_sb).map(|s| s.s_maxbytes as i64).unwrap_or(i64::MAX);
+        let sin = sbs
+            .get(iin.i_sb)
+            .map(|s| s.s_maxbytes as i64)
+            .unwrap_or(i64::MAX);
+        let sout = sbs
+            .get(iout.i_sb)
+            .map(|s| s.s_maxbytes as i64)
+            .unwrap_or(i64::MAX);
         max = sin.min(sout);
     }
     if count > 0 && pos > max {

@@ -10,8 +10,8 @@ use super::inode::InodeTable;
 use super::open::{FileTable, O_APPEND, O_NONBLOCK};
 use super::read_write::{rw_verify_area, READ, WRITE};
 use super::{
-    EBADF, EAGAIN, EINVAL, ENOSYS, EPIPE, ESPIPE, FMODE_PREAD, FMODE_PWRITE,
-    FMODE_READ, FMODE_WRITE, S_IFIFO, S_IFMT,
+    EAGAIN, EBADF, EINVAL, ENOSYS, EPIPE, ESPIPE, FMODE_PREAD, FMODE_PWRITE, FMODE_READ,
+    FMODE_WRITE, S_IFIFO, S_IFMT,
 };
 
 /// `SPLICE_F_*` (include/linux/splice.h).
@@ -93,12 +93,7 @@ impl Pipe {
 /// ends inside it. No readers on the output →
 /// `-EPIPE`; full output + `NONBLOCK` →
 /// `-EAGAIN`.
-pub fn splice_pipe_to_pipe(
-    ipipe: &mut Pipe,
-    opipe: &mut Pipe,
-    mut len: u64,
-    flags: u32,
-) -> i64 {
+pub fn splice_pipe_to_pipe(ipipe: &mut Pipe, opipe: &mut Pipe, mut len: u64, flags: u32) -> i64 {
     if len == 0 {
         return 0;
     }
@@ -123,7 +118,13 @@ pub fn splice_pipe_to_pipe(
         } else {
             // Split: move the prefix, keep the
             // remainder as the head buffer.
-            if opipe.push(PipeBuf { len, offset: buf.offset }).is_err() {
+            if opipe
+                .push(PipeBuf {
+                    len,
+                    offset: buf.offset,
+                })
+                .is_err()
+            {
                 if flags & SPLICE_F_NONBLOCK != 0 {
                     break;
                 }
@@ -171,7 +172,13 @@ pub fn splice_file_to_pipe(
     if n <= 0 {
         return n;
     }
-    if pipe.push(PipeBuf { len: n as u64, offset: *offset as u64 }).is_err() {
+    if pipe
+        .push(PipeBuf {
+            len: n as u64,
+            offset: *offset as u64,
+        })
+        .is_err()
+    {
         return -EAGAIN as i64;
     }
     *offset += n;

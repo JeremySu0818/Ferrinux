@@ -1,9 +1,7 @@
 //! `struct dentry` (fs/dcache.c, include/linux/dcache.h):
 //! allocation, instantiate, add, put/get, drop.
 
-use super::{
-    DCACHE_DISCONNECTED, DCACHE_REFERENCED, ENOMEM, MAX_DENTRIES, NAME_MAX, NIL,
-};
+use super::{DCACHE_DISCONNECTED, DCACHE_REFERENCED, ENOMEM, MAX_DENTRIES, NAME_MAX, NIL};
 
 /// `struct dentry` value model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

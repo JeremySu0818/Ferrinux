@@ -54,10 +54,18 @@ fn dentry_open_read_regular() {
     };
     let mut called = false;
     assert_eq!(
-        do_dentry_open(&mut files, &dentries, &mut inodes, h, Some(fops), 3, Some(&mut |_, _| {
-            called = true;
-            0
-        })),
+        do_dentry_open(
+            &mut files,
+            &dentries,
+            &mut inodes,
+            h,
+            Some(fops),
+            3,
+            Some(&mut |_, _| {
+                called = true;
+                0
+            })
+        ),
         0
     );
     assert!(called);
@@ -75,7 +83,9 @@ fn dentry_open_read_regular() {
 fn dentry_open_write_takes_access_and_no_llseek() {
     let (_reg, mut inodes, dentries, _m, mnt, d) = setup(S_IFREG | 0o644);
     let mut files = FileTable::default();
-    let h = files.alloc_empty_file(O_RDWR | O_CREAT | O_EXCL | O_TRUNC).unwrap();
+    let h = files
+        .alloc_empty_file(O_RDWR | O_CREAT | O_EXCL | O_TRUNC)
+        .unwrap();
     files.get_mut(h).unwrap().f_path = Path { mnt, dentry: d };
     let fops = Fops {
         open: false,
@@ -140,7 +150,13 @@ fn dentry_open_o_path_and_errors() {
         ),
         -5
     );
-    assert_eq!(inodes.get(dentries.get(d).unwrap().d_inode).unwrap().readcount, 0);
+    assert_eq!(
+        inodes
+            .get(dentries.get(d).unwrap().d_inode)
+            .unwrap()
+            .readcount,
+        0
+    );
     // O_DIRECT without direct_io: -EINVAL.
     let mut files = FileTable::default();
     let h = files.alloc_empty_file(O_RDONLY | O_DIRECT).unwrap();
@@ -178,14 +194,20 @@ fn handle_truncate_zeroes_size_and_privs() {
     // Unprivileged owner (not in the file's group):
     // suid and sgid both drop.
     let cred = Cred::new(1000, 1000);
-    assert_eq!(handle_truncate(&_reg, &cred, &dentries, &mut inodes, &files, h), 0);
+    assert_eq!(
+        handle_truncate(&_reg, &cred, &dentries, &mut inodes, &files, h),
+        0
+    );
     let inode = inodes.get(inode_handle).unwrap();
     assert_eq!(inode.i_size, 0);
     assert_eq!(inode.i_mode & 0o4000, 0);
     assert_eq!(inode.i_mode & 0o2000, 0);
     assert_eq!(inode.write_access, 0);
     // Missing file: -ENOENT.
-    assert_eq!(handle_truncate(&_reg, &cred, &dentries, &mut inodes, &files, 31), -2);
+    assert_eq!(
+        handle_truncate(&_reg, &cred, &dentries, &mut inodes, &files, 31),
+        -2
+    );
 }
 
 #[test]
@@ -199,7 +221,10 @@ fn handle_truncate_root_retains_privs() {
     // CAP_FSETID caller: `setattr_should_drop_suidgid`
     // returns 0, so the bits survive the truncate.
     let root = Cred::new(0, 0).with_cap(CAP_FSETID);
-    assert_eq!(handle_truncate(&_reg, &root, &dentries, &mut inodes, &files, h), 0);
+    assert_eq!(
+        handle_truncate(&_reg, &root, &dentries, &mut inodes, &files, h),
+        0
+    );
     let inode = inodes.get(inode_handle).unwrap();
     assert_eq!(inode.i_size, 0);
     assert_eq!(inode.i_mode & 0o4000, 0o4000);

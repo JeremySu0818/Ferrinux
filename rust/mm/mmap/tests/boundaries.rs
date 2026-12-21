@@ -20,7 +20,10 @@ fn split_at_capacity_keeps_the_original_mapping() {
     let before = mm.vmas;
     assert_eq!(do_munmap(&mut mm, BASE + P, P), Err(-12));
     assert_eq!(mm.vmas, before);
-    assert_eq!(do_mprotect(&mut mm, BASE + P, P, PROT_WRITE, false), Err(-12));
+    assert_eq!(
+        do_mprotect(&mut mm, BASE + P, P, PROT_WRITE, false),
+        Err(-12)
+    );
     assert_eq!(mm.vmas, before);
     do_mprotect(&mut mm, BASE + P, P, PROT_READ, false).unwrap();
     do_munmap(&mut mm, BASE, P).unwrap();
@@ -42,7 +45,10 @@ fn partial_unmap_releases_only_removed_locked_pages() {
 #[test]
 fn denied_protection_does_not_split() {
     let mut mm = region(VM_READ | VM_MAYREAD);
-    assert_eq!(do_mprotect(&mut mm, BASE + P, P, PROT_EXEC, false), Err(-13));
+    assert_eq!(
+        do_mprotect(&mut mm, BASE + P, P, PROT_EXEC, false),
+        Err(-13)
+    );
     assert_eq!(mm.map_count, 1);
     do_mprotect(&mut mm, BASE, P, PROT_READ, true).unwrap();
     assert_eq!(mm.vmas[0].unwrap().vm_flags & VM_EXEC, 0);
@@ -52,10 +58,16 @@ fn denied_protection_does_not_split() {
 fn protection_stops_at_first_hole_after_changing_prefix() {
     let mut mm = region(VM_READ | VM_MAY_ACCESS);
     do_munmap(&mut mm, BASE + P, P).unwrap();
-    assert_eq!(do_mprotect(&mut mm, BASE, 3 * P, PROT_WRITE, false), Err(-12));
+    assert_eq!(
+        do_mprotect(&mut mm, BASE, 3 * P, PROT_WRITE, false),
+        Err(-12)
+    );
     assert_ne!(mm.vmas[0].unwrap().vm_flags & VM_WRITE, 0);
     assert_eq!(mm.vmas[1].unwrap().vm_flags & VM_WRITE, 0);
-    assert_eq!(do_mprotect(&mut mm, BASE + 2 * P, 2 * P, PROT_WRITE, false), Err(-12));
+    assert_eq!(
+        do_mprotect(&mut mm, BASE + 2 * P, 2 * P, PROT_WRITE, false),
+        Err(-12)
+    );
 }
 
 #[test]
@@ -72,7 +84,10 @@ fn remap_preserves_locked_suffix_and_counts_growth() {
 fn growth_requests_require_a_compatible_mapping() {
     let mut mm = region(VM_READ | VM_MAY_ACCESS);
     for direction in [PROT_GROWSDOWN, PROT_GROWSUP] {
-        assert_eq!(do_mprotect(&mut mm, BASE + P, P, PROT_WRITE | direction, false), Err(-22));
+        assert_eq!(
+            do_mprotect(&mut mm, BASE + P, P, PROT_WRITE | direction, false),
+            Err(-22)
+        );
     }
     let mut stack = region(VM_READ | VM_MAY_ACCESS | VM_GROWSDOWN);
     do_mprotect(&mut stack, BASE + P, P, PROT_WRITE | PROT_GROWSDOWN, false).unwrap();

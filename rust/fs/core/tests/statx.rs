@@ -6,7 +6,7 @@ use fs_core::dentry::DentryTable;
 use fs_core::inode::InodeTable;
 use fs_core::mount::{MountTable, Path};
 use fs_core::open::FileTable;
-use fs_core::stat::{STATX_BASIC_STATS, STATX_MNT_ID, STATX_MNT_ID_UNIQUE, STATX_ATTR_MOUNT_ROOT};
+use fs_core::stat::{STATX_ATTR_MOUNT_ROOT, STATX_BASIC_STATS, STATX_MNT_ID, STATX_MNT_ID_UNIQUE};
 use fs_core::statx::*;
 use fs_core::superblock::FileSystemRegistry;
 use fs_core::*;
@@ -41,14 +41,36 @@ fn world() -> World {
     inodes.get_mut(file_ino).unwrap().i_uid = 1000;
     let file = dentries.d_alloc(root, b"f").unwrap();
     dentries.d_instantiate(file, file_ino);
-    World { reg, inodes, dentries, mounts, files, mnt, root, file }
+    World {
+        reg,
+        inodes,
+        dentries,
+        mounts,
+        files,
+        mnt,
+        root,
+        file,
+    }
 }
 
 #[test]
 fn statx_path_mnt_id_and_mount_root() {
     let w = world();
-    let path = Path { mnt: w.mnt, dentry: w.file };
-    let stat = vfs_statx_path(&w.mounts, &w.reg, &w.dentries, &w.inodes, path, 0, STATX_BASIC_STATS, None).unwrap();
+    let path = Path {
+        mnt: w.mnt,
+        dentry: w.file,
+    };
+    let stat = vfs_statx_path(
+        &w.mounts,
+        &w.reg,
+        &w.dentries,
+        &w.inodes,
+        path,
+        0,
+        STATX_BASIC_STATS,
+        None,
+    )
+    .unwrap();
     // Plain request: mnt_id is the xa id (1), not unique.
     assert_eq!(stat.mnt_id, 1);
     assert_ne!(stat.result_mask & STATX_MNT_ID, 0);
@@ -57,11 +79,34 @@ fn statx_path_mnt_id_and_mount_root() {
     assert_eq!(stat.attributes & STATX_ATTR_MOUNT_ROOT, 0);
     assert_ne!(stat.attributes_mask & STATX_ATTR_MOUNT_ROOT, 0);
     // Root dentry: MOUNT_ROOT set.
-    let root_path = Path { mnt: w.mnt, dentry: w.root };
-    let stat = vfs_statx_path(&w.mounts, &w.reg, &w.dentries, &w.inodes, root_path, 0, STATX_BASIC_STATS, None).unwrap();
+    let root_path = Path {
+        mnt: w.mnt,
+        dentry: w.root,
+    };
+    let stat = vfs_statx_path(
+        &w.mounts,
+        &w.reg,
+        &w.dentries,
+        &w.inodes,
+        root_path,
+        0,
+        STATX_BASIC_STATS,
+        None,
+    )
+    .unwrap();
     assert_ne!(stat.attributes & STATX_ATTR_MOUNT_ROOT, 0);
     // Unique request: the global counter value.
-    let stat = vfs_statx_path(&w.mounts, &w.reg, &w.dentries, &w.inodes, path, 0, STATX_MNT_ID_UNIQUE, None).unwrap();
+    let stat = vfs_statx_path(
+        &w.mounts,
+        &w.reg,
+        &w.dentries,
+        &w.inodes,
+        path,
+        0,
+        STATX_MNT_ID_UNIQUE,
+        None,
+    )
+    .unwrap();
     assert_eq!(stat.mnt_id, 1); // first allocation: counter starts at 1
     assert_ne!(stat.result_mask & STATX_MNT_ID_UNIQUE, 0);
     // Second mount gets unique id 2.
@@ -73,15 +118,36 @@ fn statx_path_mnt_id_and_mount_root() {
 #[test]
 fn statx_flags_and_lookup() {
     let w = world();
-    let path = Path { mnt: w.mnt, dentry: w.file };
+    let path = Path {
+        mnt: w.mnt,
+        dentry: w.file,
+    };
     // Unknown flag: -EINVAL.
     assert_eq!(
-        vfs_statx(&w.mounts, &w.reg, &w.dentries, &w.inodes, 0x10000, STATX_BASIC_STATS, &mut |_| panic!("no lookup"), None),
+        vfs_statx(
+            &w.mounts,
+            &w.reg,
+            &w.dentries,
+            &w.inodes,
+            0x10000,
+            STATX_BASIC_STATS,
+            &mut |_| panic!("no lookup"),
+            None
+        ),
         Err(-22)
     );
     // Lookup failure propagates.
     assert_eq!(
-        vfs_statx(&w.mounts, &w.reg, &w.dentries, &w.inodes, 0, STATX_BASIC_STATS, &mut |_| Err(-2), None),
+        vfs_statx(
+            &w.mounts,
+            &w.reg,
+            &w.dentries,
+            &w.inodes,
+            0,
+            STATX_BASIC_STATS,
+            &mut |_| Err(-2),
+            None
+        ),
         Err(-2)
     );
     // Lookup receives LOOKUP_FOLLOW | LOOKUP_AUTOMOUNT by default.
@@ -123,20 +189,54 @@ fn statx_flags_and_lookup() {
 #[test]
 fn statx_fd_legs() {
     let mut w = world();
-    let path = Path { mnt: w.mnt, dentry: w.file };
+    let path = Path {
+        mnt: w.mnt,
+        dentry: w.file,
+    };
     let f = w.files.alloc_empty_file(0).unwrap();
     w.files.get_mut(f).unwrap().f_path = path;
     // Bad flag: -EINVAL.
     assert_eq!(
-        vfs_statx_fd(&w.files, &w.mounts, &w.reg, &w.dentries, &w.inodes, f, 0x10000, STATX_BASIC_STATS, None),
+        vfs_statx_fd(
+            &w.files,
+            &w.mounts,
+            &w.reg,
+            &w.dentries,
+            &w.inodes,
+            f,
+            0x10000,
+            STATX_BASIC_STATS,
+            None
+        ),
         Err(-22)
     );
     // Unknown fd: -EBADF.
     assert_eq!(
-        vfs_statx_fd(&w.files, &w.mounts, &w.reg, &w.dentries, &w.inodes, 999, 0, STATX_BASIC_STATS, None),
+        vfs_statx_fd(
+            &w.files,
+            &w.mounts,
+            &w.reg,
+            &w.dentries,
+            &w.inodes,
+            999,
+            0,
+            STATX_BASIC_STATS,
+            None
+        ),
         Err(-9)
     );
-    let stat = vfs_statx_fd(&w.files, &w.mounts, &w.reg, &w.dentries, &w.inodes, f, 0, STATX_BASIC_STATS, None).unwrap();
+    let stat = vfs_statx_fd(
+        &w.files,
+        &w.mounts,
+        &w.reg,
+        &w.dentries,
+        &w.inodes,
+        f,
+        0,
+        STATX_BASIC_STATS,
+        None,
+    )
+    .unwrap();
     assert_eq!(stat.mnt_id, 1);
     assert_eq!(stat.mode, S_IFREG | 0o644);
 }

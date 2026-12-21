@@ -15,7 +15,7 @@ use super::open::FileTable;
 use super::permission::{inode_permission, Cred};
 use super::superblock::FileSystemRegistry;
 use super::{
-    EBADF, EIO, ENOMEM, ENOTDIR, ENOENT, MAY_READ, NIL, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO,
+    EBADF, EIO, ENOENT, ENOMEM, ENOTDIR, MAY_READ, NIL, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO,
     S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK,
 };
 
@@ -114,10 +114,7 @@ pub fn filldir64(buf: &mut GetdentsBuf, name: &[u8], offset: i64, ino: u64, d_ty
         buf.error = err;
         return false;
     }
-    let reclen = DIRENT64_SIZE
-        .saturating_add(name.len() + 1)
-        .div_ceil(8)
-        * 8;
+    let reclen = DIRENT64_SIZE.saturating_add(name.len() + 1).div_ceil(8) * 8;
     if (reclen as u32) > buf.remaining {
         return false;
     }

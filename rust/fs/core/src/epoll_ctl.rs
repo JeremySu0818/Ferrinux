@@ -11,8 +11,8 @@ use super::epoll::{EpollTable, Watch, EPOLL_FOPS};
 use super::fdtable::FdTable;
 use super::inode::InodeTable;
 use super::open::FileTable;
-use super::{EBADF, EEXIST, EINVAL, ENOMEM, ENOENT, EPERM, NIL};
 use super::poll::{EPOLLERR, EPOLLHUP, EPOLLIN, EPOLLOUT};
+use super::{EBADF, EEXIST, EINVAL, ENOENT, ENOMEM, EPERM, NIL};
 
 /// `EPOLL_CTL_*` (uapi/linux/eventpoll.h).
 pub const EPOLL_CTL_ADD: i32 = 1;
@@ -54,9 +54,12 @@ fn epoll_index(
 
 /// `ep_find()`: the watch slot for `file`, if any.
 pub fn ep_find(eps: &EpollTable, ep: usize, file: usize) -> Option<usize> {
-    eps.eps.get(ep)?.as_ref()?.watches.iter().position(|w| {
-        w.as_ref().is_some_and(|w| w.file == file)
-    })
+    eps.eps
+        .get(ep)?
+        .as_ref()?
+        .watches
+        .iter()
+        .position(|w| w.as_ref().is_some_and(|w| w.file == file))
 }
 
 /// `do_epoll_ctl_file()` (fs/eventpoll.c:2654).
@@ -132,7 +135,10 @@ pub fn do_epoll_ctl_file(
         },
         EPOLL_CTL_MOD => match found {
             Some(i) => {
-                if ep_entry.watches[i].as_ref().is_some_and(|w| w.events & EPOLLEXCLUSIVE != 0) {
+                if ep_entry.watches[i]
+                    .as_ref()
+                    .is_some_and(|w| w.events & EPOLLEXCLUSIVE != 0)
+                {
                     -EINVAL
                 } else {
                     let w = ep_entry.watches[i].as_mut().unwrap();

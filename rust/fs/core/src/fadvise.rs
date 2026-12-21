@@ -49,8 +49,12 @@ pub fn generic_fadvise(
     }
     if no_cache {
         return match advice {
-            POSIX_FADV_NORMAL | POSIX_FADV_RANDOM | POSIX_FADV_SEQUENTIAL
-            | POSIX_FADV_WILLNEED | POSIX_FADV_NOREUSE | POSIX_FADV_DONTNEED => 0,
+            POSIX_FADV_NORMAL
+            | POSIX_FADV_RANDOM
+            | POSIX_FADV_SEQUENTIAL
+            | POSIX_FADV_WILLNEED
+            | POSIX_FADV_NOREUSE
+            | POSIX_FADV_DONTNEED => 0,
             _ => -EINVAL,
         };
     }

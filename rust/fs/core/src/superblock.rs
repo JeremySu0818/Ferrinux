@@ -179,7 +179,8 @@ impl FileSystemRegistry {
     /// `mnt->mnt_sb` accessor).
     pub fn sb_for_root(&self, root: usize) -> Option<usize> {
         self.superblocks.iter().position(|s| {
-            s.as_ref().is_some_and(|sb| sb.allocated && sb.s_root == root)
+            s.as_ref()
+                .is_some_and(|sb| sb.allocated && sb.s_root == root)
         })
     }
 }

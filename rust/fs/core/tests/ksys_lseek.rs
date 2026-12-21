@@ -22,17 +22,29 @@ fn ksys_lseek_gates() {
     assert_eq!(ksys_lseek(&mut files, f, 10, SEEK_CUR, Some(&mut hook)), 11);
     // whence > SEEK_MAX: -EINVAL, hook not called.
     assert_eq!(
-        ksys_lseek(&mut files, f, 10, SEEK_MAX + 1, Some(&mut |_, _| panic!("no hook"))),
+        ksys_lseek(
+            &mut files,
+            f,
+            10,
+            SEEK_MAX + 1,
+            Some(&mut |_, _| panic!("no hook"))
+        ),
         -22
     );
     // SEEK_HOLE (4) and SEEK_MAX (5) are accepted.
     assert_eq!(ksys_lseek(&mut files, f, 0, SEEK_HOLE, Some(&mut hook)), 4);
     assert_eq!(ksys_lseek(&mut files, f, 0, SEEK_MAX, Some(&mut hook)), 5);
     // Unknown fd: -EBADF.
-    assert_eq!(ksys_lseek(&mut files, 999, 0, SEEK_CUR, Some(&mut hook)), -9);
+    assert_eq!(
+        ksys_lseek(&mut files, 999, 0, SEEK_CUR, Some(&mut hook)),
+        -9
+    );
     // No FMODE_LSEEK: -ESPIPE from vfs_llseek.
     let plain = file(&mut files, 0);
-    assert_eq!(ksys_lseek(&mut files, plain, 0, SEEK_END, Some(&mut hook)), -29);
+    assert_eq!(
+        ksys_lseek(&mut files, plain, 0, SEEK_END, Some(&mut hook)),
+        -29
+    );
     // No llseek hook: -EINVAL from vfs_llseek.
     assert_eq!(ksys_lseek(&mut files, f, 0, SEEK_CUR, None), -22);
 }

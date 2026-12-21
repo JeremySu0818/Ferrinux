@@ -10,7 +10,7 @@
 
 use super::open::FileTable;
 use super::read_write::{vfs_read, vfs_write, IoHook};
-use super::{EBADF, ESPIPE, EINVAL, FMODE_PREAD, FMODE_PWRITE};
+use super::{EBADF, EINVAL, ESPIPE, FMODE_PREAD, FMODE_PWRITE};
 
 /// `ksys_read()` (fs/read_write.c:741): `-EBADF`
 /// for an unknown fd; `f_pos` is written back only
@@ -29,7 +29,16 @@ pub fn ksys_read(
         return -EBADF as i64;
     }
     let mut pos = files.get(file).map(|f| f.f_pos).unwrap_or(0);
-    let ret = vfs_read(files, file, count, &mut pos, access_ok, fop_unsigned_offset, hook, None);
+    let ret = vfs_read(
+        files,
+        file,
+        count,
+        &mut pos,
+        access_ok,
+        fop_unsigned_offset,
+        hook,
+        None,
+    );
     if ret >= 0 && seekable {
         if let Some(f) = files.get_mut(file) {
             f.f_pos = pos;
@@ -54,7 +63,16 @@ pub fn ksys_write(
         return -EBADF as i64;
     }
     let mut pos = files.get(file).map(|f| f.f_pos).unwrap_or(0);
-    let ret = vfs_write(files, file, count, &mut pos, access_ok, fop_unsigned_offset, hook, None);
+    let ret = vfs_write(
+        files,
+        file,
+        count,
+        &mut pos,
+        access_ok,
+        fop_unsigned_offset,
+        hook,
+        None,
+    );
     if ret >= 0 && seekable {
         if let Some(f) = files.get_mut(file) {
             f.f_pos = pos;
@@ -86,7 +104,16 @@ pub fn ksys_pread64(
         return -ESPIPE as i64;
     }
     let mut pos = pos;
-    vfs_read(files, file, count, &mut pos, access_ok, fop_unsigned_offset, hook, None)
+    vfs_read(
+        files,
+        file,
+        count,
+        &mut pos,
+        access_ok,
+        fop_unsigned_offset,
+        hook,
+        None,
+    )
 }
 
 /// `ksys_pwrite64()` (fs/read_write.c:776): the
@@ -111,5 +138,14 @@ pub fn ksys_pwrite64(
         return -ESPIPE as i64;
     }
     let mut pos = pos;
-    vfs_write(files, file, count, &mut pos, access_ok, fop_unsigned_offset, hook, None)
+    vfs_write(
+        files,
+        file,
+        count,
+        &mut pos,
+        access_ok,
+        fop_unsigned_offset,
+        hook,
+        None,
+    )
 }

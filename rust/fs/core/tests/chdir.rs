@@ -10,7 +10,13 @@ use fs_core::permission::Cred;
 use fs_core::superblock::FileSystemRegistry;
 use fs_core::*;
 
-fn setup() -> (FileSystemRegistry, InodeTable, DentryTable, MountTable, usize) {
+fn setup() -> (
+    FileSystemRegistry,
+    InodeTable,
+    DentryTable,
+    MountTable,
+    usize,
+) {
     let mut reg = FileSystemRegistry::default();
     let mut inodes = InodeTable::default();
     let mut dentries = DentryTable::default();
@@ -54,7 +60,10 @@ fn chdir_sets_pwd() {
     assert_eq!(fs.pwd, Some(path));
     assert_eq!(flags_seen, vec![LOOKUP_FOLLOW | LOOKUP_DIRECTORY]);
     // Lookup error propagates.
-    assert_eq!(do_chdir(&mut fs, &reg, &cred, &dentries, &inodes, &mut |_f| Err(-2)), -2);
+    assert_eq!(
+        do_chdir(&mut fs, &reg, &cred, &dentries, &inodes, &mut |_f| Err(-2)),
+        -2
+    );
 }
 
 #[test]
@@ -95,18 +104,30 @@ fn fchdir_requires_directory() {
     let mut files = FileTable::default();
     let mut fds = FdTable::default();
     let fh = files.alloc_empty_file(O_RDONLY).unwrap();
-    files.get_mut(fh).unwrap().f_path = Path { mnt, dentry: fdentry };
+    files.get_mut(fh).unwrap().f_path = Path {
+        mnt,
+        dentry: fdentry,
+    };
     let fd = fds.alloc_fd(3).unwrap();
     fds.install(fd, fh, false).unwrap();
     let mut fs = FsPwd::default();
-    assert_eq!(do_fchdir(&mut fs, &reg, &cred, &fds, &files, &dentries, &inodes, fd), -20);
+    assert_eq!(
+        do_fchdir(&mut fs, &reg, &cred, &fds, &files, &dentries, &inodes, fd),
+        -20
+    );
     // Unknown fd: -EBADF.
-    assert_eq!(do_fchdir(&mut fs, &reg, &cred, &fds, &files, &dentries, &inodes, 42), -9);
+    assert_eq!(
+        do_fchdir(&mut fs, &reg, &cred, &fds, &files, &dentries, &inodes, 42),
+        -9
+    );
     // Directory: success, pwd set.
     let dh = files.alloc_empty_file(O_RDONLY).unwrap();
     files.get_mut(dh).unwrap().f_path = Path { mnt, dentry: sub };
     let dfd = fds.alloc_fd(3).unwrap();
     fds.install(dfd, dh, false).unwrap();
-    assert_eq!(do_fchdir(&mut fs, &reg, &cred, &fds, &files, &dentries, &inodes, dfd), 0);
+    assert_eq!(
+        do_fchdir(&mut fs, &reg, &cred, &fds, &files, &dentries, &inodes, dfd),
+        0
+    );
     assert_eq!(fs.pwd, Some(Path { mnt, dentry: sub }));
 }

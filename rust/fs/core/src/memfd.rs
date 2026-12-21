@@ -12,7 +12,9 @@ use super::inode::InodeTable;
 use super::mount::Path;
 use super::open::{FileTable, O_RDWR};
 use super::truncate::O_LARGEFILE;
-use super::{EACCES, EINVAL, ENFILE, FMODE_CAN_READ, FMODE_CAN_WRITE, FMODE_READ, FMODE_WRITE, NIL, S_IFREG};
+use super::{
+    EACCES, EINVAL, ENFILE, FMODE_CAN_READ, FMODE_CAN_WRITE, FMODE_READ, FMODE_WRITE, NIL, S_IFREG,
+};
 
 /// `MFD_*` (uapi/linux/memfd.h).
 pub const MFD_CLOEXEC: u32 = 0x0001;
@@ -21,7 +23,8 @@ pub const MFD_HUGETLB: u32 = 0x0004;
 pub const MFD_NOEXEC_SEAL: u32 = 0x0008;
 pub const MFD_EXEC: u32 = 0x0010;
 /// `MFD_ALL_FLAGS` (mm/memfd.c:351).
-pub const MFD_ALL_FLAGS: u32 = MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_HUGETLB | MFD_NOEXEC_SEAL | MFD_EXEC;
+pub const MFD_ALL_FLAGS: u32 =
+    MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_HUGETLB | MFD_NOEXEC_SEAL | MFD_EXEC;
 /// `HUGETLB_FLAG_ENCODE_SHIFT` / `_MASK`
 /// (uapi/asm-generic/hugetlb_encode.h).
 pub const MFD_HUGE_SHIFT: u32 = 26;
@@ -131,12 +134,17 @@ pub fn memfd_create(
         mode &= !0o111; // exec bits cleared
     }
     inodes.get_mut(ino).unwrap().i_mode = mode;
-    let d = dentries.d_alloc(NIL, &name[..name_len]).map_err(|_| -ENFILE)?;
+    let d = dentries
+        .d_alloc(NIL, &name[..name_len])
+        .map_err(|_| -ENFILE)?;
     dentries.d_instantiate(d, ino);
     let f = files.alloc_empty_file(O_RDWR | O_LARGEFILE)?;
     {
         let f = files.get_mut(f).unwrap();
-        f.f_path = Path { mnt: NIL, dentry: d };
+        f.f_path = Path {
+            mnt: NIL,
+            dentry: d,
+        };
         f.f_mode = FMODE_READ
             | FMODE_WRITE
             | FMODE_CAN_READ

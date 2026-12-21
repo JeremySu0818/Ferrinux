@@ -8,7 +8,7 @@
 
 use super::inode::Inode;
 use super::permission::Cred;
-use super::{CAP_FSETID, S_IFMT, S_IFREG, S_IXGRP, S_ISGID, S_ISUID};
+use super::{CAP_FSETID, S_IFMT, S_IFREG, S_ISGID, S_ISUID, S_IXGRP};
 
 /// `ATTR_KILL_SUID` / `ATTR_KILL_SGID` /
 /// `ATTR_KILL_PRIV` (include/linux/fs.h).

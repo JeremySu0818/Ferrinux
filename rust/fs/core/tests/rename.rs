@@ -6,8 +6,8 @@ use fs_core::inode::InodeTable;
 use fs_core::permission::Cred;
 use fs_core::rename::*;
 use fs_core::superblock::FileSystemRegistry;
-use fs_core::*;
 use fs_core::EBUSY;
+use fs_core::*;
 
 fn setup() -> (FileSystemRegistry, InodeTable, DentryTable, usize, usize) {
     let mut reg = FileSystemRegistry::default();
@@ -50,11 +50,23 @@ fn check_sticky_rules() {
     let dir_inode = *inodes.get(dir).unwrap();
     let file_inode = *inodes.get(file).unwrap();
     // Stranger: denied.
-    assert!(check_sticky(&Cred::new(3000, 3000), &dir_inode, &file_inode));
+    assert!(check_sticky(
+        &Cred::new(3000, 3000),
+        &dir_inode,
+        &file_inode
+    ));
     // File owner: allowed.
-    assert!(!check_sticky(&Cred::new(2000, 2000), &dir_inode, &file_inode));
+    assert!(!check_sticky(
+        &Cred::new(2000, 2000),
+        &dir_inode,
+        &file_inode
+    ));
     // Dir owner: allowed.
-    assert!(!check_sticky(&Cred::new(1000, 1000), &dir_inode, &file_inode));
+    assert!(!check_sticky(
+        &Cred::new(1000, 1000),
+        &dir_inode,
+        &file_inode
+    ));
     // CAP_FOWNER: allowed.
     assert!(!check_sticky(
         &Cred::new(3000, 3000).with_cap(CAP_FOWNER),
@@ -72,20 +84,38 @@ fn may_delete_dentry_gates() {
     let (reg, mut inodes, mut dentries, dir, root) = setup();
     let cred = Cred::new(1000, 1000);
     let d = add_entry(&mut inodes, &mut dentries, root, S_IFREG | 0o644, 1000);
-    assert_eq!(may_delete_dentry(&reg, &cred, &dentries, &inodes, dir, d, false), 0);
+    assert_eq!(
+        may_delete_dentry(&reg, &cred, &dentries, &inodes, dir, d, false),
+        0
+    );
     // Directory victim with isdir=false: -EISDIR.
     let d = add_entry(&mut inodes, &mut dentries, root, S_IFDIR | 0o755, 1000);
-    assert_eq!(may_delete_dentry(&reg, &cred, &dentries, &inodes, dir, d, false), -21);
+    assert_eq!(
+        may_delete_dentry(&reg, &cred, &dentries, &inodes, dir, d, false),
+        -21
+    );
     // File victim with isdir=true: -ENOTDIR.
     let d = add_entry(&mut inodes, &mut dentries, root, S_IFREG | 0o644, 1000);
-    assert_eq!(may_delete_dentry(&reg, &cred, &dentries, &inodes, dir, d, true), -20);
+    assert_eq!(
+        may_delete_dentry(&reg, &cred, &dentries, &inodes, dir, d, true),
+        -20
+    );
     // Immutable victim: -EPERM.
     let d = add_entry(&mut inodes, &mut dentries, root, S_IFREG | 0o644, 1000);
-    inodes.get_mut(dentries.get(d).unwrap().d_inode).unwrap().i_flags |= S_IMMUTABLE;
-    assert_eq!(may_delete_dentry(&reg, &cred, &dentries, &inodes, dir, d, false), -1);
+    inodes
+        .get_mut(dentries.get(d).unwrap().d_inode)
+        .unwrap()
+        .i_flags |= S_IMMUTABLE;
+    assert_eq!(
+        may_delete_dentry(&reg, &cred, &dentries, &inodes, dir, d, false),
+        -1
+    );
     // Non-writable dir: -EACCES.
     inodes.get_mut(dir).unwrap().i_mode = S_IFDIR | 0o555;
-    assert_eq!(may_delete_dentry(&reg, &cred, &dentries, &inodes, dir, d, false), -13);
+    assert_eq!(
+        may_delete_dentry(&reg, &cred, &dentries, &inodes, dir, d, false),
+        -13
+    );
 }
 
 #[test]
@@ -96,7 +126,18 @@ fn vfs_rename_decision_legs() {
     // Same inode on both sides: no-op 0.
     assert_eq!(
         vfs_rename(
-            &reg, &cred, &mut dentries, &mut inodes, dir, dir, old, old, 0, true, false, false,
+            &reg,
+            &cred,
+            &mut dentries,
+            &mut inodes,
+            dir,
+            dir,
+            old,
+            old,
+            0,
+            true,
+            false,
+            false,
             &mut || panic!("no rename")
         ),
         0
@@ -105,7 +146,18 @@ fn vfs_rename_decision_legs() {
     let new_d = dentries.d_alloc(root, b"new").unwrap();
     assert_eq!(
         vfs_rename(
-            &reg, &cred, &mut dentries, &mut inodes, dir, dir, old, new_d, 0, true, false, false,
+            &reg,
+            &cred,
+            &mut dentries,
+            &mut inodes,
+            dir,
+            dir,
+            old,
+            new_d,
+            0,
+            true,
+            false,
+            false,
             &mut || 0
         ),
         0
@@ -113,7 +165,18 @@ fn vfs_rename_decision_legs() {
     // No ->rename op: -EPERM.
     assert_eq!(
         vfs_rename(
-            &reg, &cred, &mut dentries, &mut inodes, dir, dir, old, new_d, 0, false, false, false,
+            &reg,
+            &cred,
+            &mut dentries,
+            &mut inodes,
+            dir,
+            dir,
+            old,
+            new_d,
+            0,
+            false,
+            false,
+            false,
             &mut || panic!("no rename")
         ),
         -1
@@ -121,16 +184,41 @@ fn vfs_rename_decision_legs() {
     // Mountpoint gate: -EBUSY.
     assert_eq!(
         vfs_rename(
-            &reg, &cred, &mut dentries, &mut inodes, dir, dir, old, new_d, 0, true, true, false,
+            &reg,
+            &cred,
+            &mut dentries,
+            &mut inodes,
+            dir,
+            dir,
+            old,
+            new_d,
+            0,
+            true,
+            true,
+            false,
             &mut || panic!("no rename")
         ),
         -EBUSY
     );
     // Swapfile source: -EPERM.
-    inodes.get_mut(dentries.get(old).unwrap().d_inode).unwrap().i_flags |= S_SWAPFILE;
+    inodes
+        .get_mut(dentries.get(old).unwrap().d_inode)
+        .unwrap()
+        .i_flags |= S_SWAPFILE;
     assert_eq!(
         vfs_rename(
-            &reg, &cred, &mut dentries, &mut inodes, dir, dir, old, new_d, 0, true, false, false,
+            &reg,
+            &cred,
+            &mut dentries,
+            &mut inodes,
+            dir,
+            dir,
+            old,
+            new_d,
+            0,
+            true,
+            false,
+            false,
             &mut || panic!("no rename")
         ),
         -1
