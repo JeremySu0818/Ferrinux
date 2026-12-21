@@ -45,6 +45,43 @@ pub fn acpi_processor_power_init(
     }
 }
 
+/// `CPUIDLE_STATE_MAX` (cpuidle.h:19).
+pub const CPUIDLE_STATE_MAX: usize = 10;
+/// `ACPI_IDLE_STATE_START` (processor_idle.c:40) with
+/// `CONFIG_ARCH_HAS_CPU_RELAX` (x86).
+pub const ACPI_IDLE_STATE_START: usize = 1;
+
+/// `acpi_processor_setup_cpuidle_cx()`
+/// (processor_idle.c:1090): collect the valid C-states
+/// in index order starting at `ACPI_IDLE_STATE_START`,
+/// bounded by `max_cstate` (0 → 1) and
+/// `CPUIDLE_STATE_MAX`. Returns the state indices.
+pub fn acpi_processor_setup_cpuidle_cx(
+    states: &[crate::power_info::AcpiProcessorCx],
+    max_cstate: usize,
+) -> [usize; CPUIDLE_STATE_MAX] {
+    let max_cstate = if max_cstate == 0 { 1 } else { max_cstate };
+    let mut out = [0usize; CPUIDLE_STATE_MAX];
+    let mut count = ACPI_IDLE_STATE_START;
+    for (offset, cx) in states
+        .iter()
+        .skip(1)
+        .take(states.len().saturating_sub(1).min(crate::power_info::ACPI_PROCESSOR_MAX_POWER - 1))
+        .enumerate()
+    {
+        let i = offset + 1;
+        if i > max_cstate || count >= CPUIDLE_STATE_MAX {
+            break;
+        }
+        if cx.valid == 0 {
+            continue;
+        }
+        out[count] = i;
+        count += 1;
+    }
+    out
+}
+
 /// `acpi_processor_power_exit` (processor_idle.c:1179):
 /// unregister the cpuidle device when `power` is set
 /// and clear `power_setup_done` (unless boot-disabled).

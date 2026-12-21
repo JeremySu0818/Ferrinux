@@ -694,12 +694,17 @@ print at its upstream position).
   `docs/evidence/power-exit/`; image `d9e436a6…`):
   `acpi_processor_power_init`/`power_exit` flag legs
   in `acpi-parse::power_exit`. Host cells 3/3.
+- CPUIDLE CX COLLECTION LANDED (matrix cpuidle-cx
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/cpuidle-cx/`; image `9f8646d6…`):
+  `acpi_processor_setup_cpuidle_cx` in
+  `acpi-parse::power_exit`. Host cells 4/4.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_processor_setup_cpuidle_dev`).
+  `acpi_processor_setup_cpuidle_lpi`).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

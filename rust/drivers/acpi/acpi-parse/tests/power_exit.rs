@@ -31,6 +31,29 @@ fn init_gates() {
 }
 
 #[test]
+fn setup_cpuidle_cx_collection() {
+    use acpi_parse::power_info::AcpiProcessorCx;
+    let mut states = [AcpiProcessorCx::default(); 8];
+    states[1].valid = 1;
+    states[2].valid = 1;
+    states[3].valid = 0;
+    states[4].valid = 1;
+    let out = acpi_processor_setup_cpuidle_cx(&states, 8);
+    assert_eq!(out[1], 1);
+    assert_eq!(out[2], 2);
+    assert_eq!(out[3], 4);
+    // max_cstate bounds the walk.
+    let out = acpi_processor_setup_cpuidle_cx(&states, 2);
+    assert_eq!(out[1], 1);
+    assert_eq!(out[2], 2);
+    assert_eq!(out[3], 0);
+    // max_cstate 0 means 1.
+    let out = acpi_processor_setup_cpuidle_cx(&states, 0);
+    assert_eq!(out[1], 1);
+    assert_eq!(out[2], 0);
+}
+
+#[test]
 fn exit_flag() {
     let mut f = PowerFlags {
         power: true,
