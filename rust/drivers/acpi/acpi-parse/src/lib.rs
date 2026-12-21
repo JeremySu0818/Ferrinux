@@ -43,6 +43,7 @@ pub mod link;
 pub mod osc;
 pub mod pnpids;
 pub mod processor_core;
+pub mod processor_add;
 pub mod processor_info;
 pub mod resources;
 pub mod scan_handlers;

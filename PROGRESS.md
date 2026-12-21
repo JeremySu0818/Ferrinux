@@ -493,11 +493,16 @@ print at its upstream position).
   `acpi-parse::processor_info` (HID dispatch,
   duplicate gate, phys→cpu map, UP fallback, PBLK).
   Host cells 3/3.
+- ACPI_PROCESSOR_ADD BINDING SHELL LANDED (matrix
+  proc-add **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/proc-add/`; image `be7be3a0…`):
+  `acpi-parse::processor_add` (per-cpu publication,
+  set_per_cpu gate, add binding shell). Host cells 3/3.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
-  `acpi_processor_add` attach, devtmpfs VFS mount,
+  `acpi_processor_hotadd_init`, devtmpfs VFS mount,
   F.10 processor _PDC/_OSC).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
