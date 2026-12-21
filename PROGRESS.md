@@ -1064,6 +1064,10 @@ print at its upstream position).
   fail=0** (of 20); evidence `docs/evidence/fs-signalfd/`;
   image `6c3df24e…`): `fs-core::signalfd`
   (`do_signalfd4`, `SignalfdTable`). Host cells 2/2.
+- EPOLL LANDED (matrix fs-epoll **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-epoll/`;
+  image `55e95ebd…`): `fs-core::epoll`
+  (`do_epoll_create`, `epoll_create`). Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
