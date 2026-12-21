@@ -878,6 +878,11 @@ print at its upstream position).
   image `0dccaf34…`): `fs-core::stat`
   (`vfs_getattr`, `vfs_fstat`, `generic_fillattr`).
   Host cells 3/3.
+- MKNOD LANDED (matrix fs-mknod **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-mknod/`;
+  image `2fbca178…`): `fs-core::mknod`
+  (`filename_mknodat`, `filename_mkdirat`,
+  `vfs_create`, `new_decode_dev`). Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

@@ -40,7 +40,10 @@ pub fn filename_create(
     if err != 0 {
         return Err(err);
     }
-    let mut create_flags = lookup_flags & (LOOKUP_CREATE | LOOKUP_EXCL);
+    // `filename_create` always sets LOOKUP_CREATE |
+    // LOOKUP_EXCL internally; only a trailing slash
+    // without LOOKUP_DIRECTORY suppresses creation.
+    let mut create_flags = LOOKUP_CREATE | LOOKUP_EXCL;
     if trailing_slash && lookup_flags & LOOKUP_DIRECTORY == 0 {
         create_flags &= !LOOKUP_CREATE;
     }

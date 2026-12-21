@@ -22,6 +22,7 @@ pub mod filename_create;
 pub mod inode;
 pub mod llseek;
 pub mod lookup;
+pub mod mknod;
 pub mod mount;
 pub mod open;
 pub mod path_openat;
