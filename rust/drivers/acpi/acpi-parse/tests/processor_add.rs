@@ -123,6 +123,58 @@ fn hotadd_unwind_paths() {
 }
 
 #[test]
+fn add_error_paths() {
+    assert_eq!(
+        acpi_processor_add_paths(false, true, true, true, true, true, true),
+        (-19, ["", "", "", "", "", ""])
+    );
+    assert_eq!(
+        acpi_processor_add_paths(true, false, true, true, true, true, true),
+        (-12, ["", "", "", "", "", ""])
+    );
+    assert_eq!(
+        acpi_processor_add_paths(true, true, false, true, true, true, true),
+        (-12, ["free_pr", "", "", "", "", ""])
+    );
+    assert_eq!(
+        acpi_processor_add_paths(true, true, true, false, true, true, true),
+        (-19, ["clear_driver_data", "free_cpumask", "free_pr", "", "", ""])
+    );
+    assert_eq!(
+        acpi_processor_add_paths(true, true, true, true, false, true, true),
+        (
+            -19,
+            [
+                "clear_per_cpu",
+                "clear_driver_data",
+                "free_cpumask",
+                "free_pr",
+                "",
+                ""
+            ]
+        )
+    );
+    assert_eq!(
+        acpi_processor_add_paths(true, true, true, true, true, true, false),
+        (
+            -19,
+            [
+                "unbind_one",
+                "clear_per_cpu",
+                "clear_driver_data",
+                "free_cpumask",
+                "free_pr",
+                ""
+            ]
+        )
+    );
+    assert_eq!(
+        acpi_processor_add_paths(true, true, true, true, true, true, true),
+        (1, ["", "", "", "", "", ""])
+    );
+}
+
+#[test]
 fn set_per_cpu_duplicate_device_refused() {
     let mut reg = ProcessorRegistry::default();
     assert_eq!(acpi_processor_set_per_cpu(&mut reg, 7, 1, 10), 0);

@@ -107,6 +107,67 @@ pub fn acpi_processor_hotadd_init(
 /// `acpi_processor_get_info`'s identity half, publish
 /// per-cpu state, bind to the cpu device. Returns 1
 /// when the probe attached (the C success contract).
+/// `acpi_processor_add` error-path ladder
+/// (acpi_processor.c:419-472): the unwind sequence on
+/// each failure, returning `(result, steps)`.
+pub fn acpi_processor_add_paths(
+    device_enabled: bool,
+    alloc_ok: bool,
+    cpumask_ok: bool,
+    get_info_ok: bool,
+    has_cpu_device: bool,
+    bind_ok: bool,
+    attach_ok: bool,
+) -> (i32, [&'static str; 6]) {
+    let mut steps = ["", "", "", "", "", ""];
+    let mut n = 0usize;
+    let mut push = |s: &'static str| {
+        if n < steps.len() {
+            steps[n] = s;
+            n += 1;
+        }
+    };
+    if !device_enabled {
+        return (-19, steps);
+    }
+    if !alloc_ok {
+        return (-12, steps);
+    }
+    if !cpumask_ok {
+        push("free_pr");
+        return (-12, steps);
+    }
+    if !get_info_ok {
+        push("clear_driver_data");
+        push("free_cpumask");
+        push("free_pr");
+        return (-19, steps);
+    }
+    if !has_cpu_device {
+        push("clear_per_cpu");
+        push("clear_driver_data");
+        push("free_cpumask");
+        push("free_pr");
+        return (-19, steps);
+    }
+    if !bind_ok {
+        push("clear_per_cpu");
+        push("clear_driver_data");
+        push("free_cpumask");
+        push("free_pr");
+        return (-22, steps);
+    }
+    if !attach_ok {
+        push("unbind_one");
+        push("clear_per_cpu");
+        push("clear_driver_data");
+        push("free_cpumask");
+        push("free_pr");
+        return (-19, steps);
+    }
+    (1, steps) // attached: the C success contract
+}
+
 #[allow(clippy::too_many_arguments)] // the pinned acpi_processor_add context
 pub fn acpi_processor_add(
     reg: &mut ProcessorRegistry,
