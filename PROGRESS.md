@@ -679,12 +679,17 @@ print at its upstream position).
   image `8ae09ef5…`): `acpi_processor_get_platform_limit`
   + `acpi_processor_ppc_has_changed` in
   `acpi-parse::perflib`. Host cells 10/10.
+- PERFORMANCE INFO ORCHESTRATION LANDED (matrix
+  perf-info **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/perf-info/`; image `0a95282f…`):
+  `acpi_processor_get_performance_info` in
+  `acpi-parse::perflib`. Host cells 11/11.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_processor_get_performance_info`).
+  `acpi_processor_power_exit` / idle exit).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

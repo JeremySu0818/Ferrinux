@@ -198,6 +198,48 @@ fn ppc_has_changed() {
 }
 
 #[test]
+fn performance_info_orchestration() {
+    // No _PCT: -ENODEV, no legs run.
+    assert_eq!(
+        acpi_processor_get_performance_info(
+            false, false, false, false,
+            || panic!("no control"),
+            || panic!("no states"),
+            || panic!("no limit"),
+        ),
+        (-19, false)
+    );
+    // Control failure + _PPC + EST: warn flag.
+    assert_eq!(
+        acpi_processor_get_performance_info(
+            true, false, true, true, || -14, || panic!("no states"), || panic!("no limit")
+        ),
+        (-14, true)
+    );
+    // States failure without EST: no warn.
+    assert_eq!(
+        acpi_processor_get_performance_info(
+            true, false, true, false, || 0, || -14, || panic!("no limit")
+        ),
+        (-14, false)
+    );
+    // Success with ignore_ppc: limit leg skipped.
+    assert_eq!(
+        acpi_processor_get_performance_info(
+            true, true, true, true, || 0, || 0, || panic!("no limit")
+        ),
+        (0, false)
+    );
+    // Success: limit leg runs.
+    assert_eq!(
+        acpi_processor_get_performance_info(
+            true, false, true, true, || 0, || 0, || 0
+        ),
+        (0, false)
+    );
+}
+
+#[test]
 fn amd_fixup_callback_runs_before_validation() {
     // Fixup rescues a zero frequency before validation.
     let states = acpi_processor_get_performance_states(

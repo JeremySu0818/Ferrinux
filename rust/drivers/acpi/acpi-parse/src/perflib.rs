@@ -186,6 +186,40 @@ pub fn acpi_processor_ppc_has_changed(
     ret
 }
 
+/// `acpi_processor_get_performance_info()`
+/// (processor_perflib.c:420-465): require a `_PCT`
+/// method, then run the control and states legs; the
+/// `_PPC` platform limit is read once unless
+/// `ignore_ppc`. Returns the first error; `bios_warn`
+/// models the `_PPC`-present-but-no-frequencies FW_BUG
+/// warning (only when the failure came before the
+/// limit leg and `_PPC` exists with EST).
+pub fn acpi_processor_get_performance_info(
+    has_pct: bool,
+    ignore_ppc: bool,
+    has_ppc: bool,
+    has_est: bool,
+    control: impl FnOnce() -> i32,
+    states: impl FnOnce() -> i32,
+    platform_limit: impl FnOnce() -> i32,
+) -> (i32, bool) {
+    if !has_pct {
+        return (-19, false); // -ENODEV
+    }
+    let mut result = control();
+    if result != 0 {
+        return (result, has_ppc && has_est);
+    }
+    result = states();
+    if result != 0 {
+        return (result, has_ppc && has_est);
+    }
+    if !ignore_ppc {
+        result = platform_limit();
+    }
+    (result, false)
+}
+
 /// Result of `acpi_processor_get_performance_states`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PssStates {
