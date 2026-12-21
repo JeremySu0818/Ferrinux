@@ -193,6 +193,13 @@ pub struct VgaCon {
     /// `vgacon_init` (:408-410) fills from the LIVE si->flags;
     /// stored here because the vgacon leg owns the assignment.
     pub global_cursor_default: i32,
+    /// `vga_vesa_blanked` (vgacon.c:107) — the VESA-blank save
+    /// block is live (set by `vga_vesa_blank`).
+    pub vesa_blanked: bool,
+    /// `struct vgastate` (vgacon.c:96-105): the register save
+    /// block `vga_vesa_blank` snapshots before suspending the
+    /// display. `vgabase` is `port_reg - 4` (0x3D0 color).
+    pub vga_state: VgaState,
 }
 
 impl VgaCon {
@@ -223,6 +230,69 @@ impl VgaCon {
             bootup_console: false,
             startup_done: false,
             global_cursor_default: -1, // vt.c:158
+            vesa_blanked: false,
+            vga_state: VgaState::new(),
+        }
+    }
+}
+
+/// `struct vgastate` (vgacon.c:96-105) — the VESA-blank
+/// register save block.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VgaState {
+    pub seq_ctrl_index: u8,
+    pub crt_ctrl_index: u8,
+    pub crt_misc_io: u8,
+    pub horizontal_total: u8,
+    pub horiz_display_end: u8,
+    pub start_horiz_retrace: u8,
+    pub end_horiz_retrace: u8,
+    pub overflow: u8,
+    pub start_vert_retrace: u8,
+    pub end_vert_retrace: u8,
+    pub mode_control: u8,
+    pub clocking_mode: u8,
+}
+
+impl VgaState {
+    pub const fn new() -> Self {
+        VgaState {
+            seq_ctrl_index: 0,
+            crt_ctrl_index: 0,
+            crt_misc_io: 0,
+            horizontal_total: 0,
+            horiz_display_end: 0,
+            start_horiz_retrace: 0,
+            end_horiz_retrace: 0,
+            overflow: 0,
+            start_vert_retrace: 0,
+            end_vert_retrace: 0,
+            mode_control: 0,
+            clocking_mode: 0,
+        }
+    }
+}
+
+/// `enum vesa_blank_mode` (include/video/vga.h).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VesaBlankMode {
+    NoBlanking = 0,
+    VSyncSuspend = 1,
+    HSyncSuspend = 2,
+    BlankMax = 3,
+}
+
+impl VesaBlankMode {
+    /// The `vesa_blank_mode + 1` arithmetic of vt.c (the
+    /// `enum` value used as a mode selector); out-of-range
+    /// values clamp to the VSYNC arm (the C enum has no
+    /// other reachable value past BlankMax).
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            0 => VesaBlankMode::NoBlanking,
+            1 => VesaBlankMode::VSyncSuspend,
+            2 => VesaBlankMode::HSyncSuspend,
+            _ => VesaBlankMode::BlankMax,
         }
     }
 }
@@ -745,3 +815,191 @@ pub fn vgacon_putcs(_vc: &VcData, _s_first: u16, _count: usize, _ypos: usize, _x
 /// The `consw` identity used by the vt-layer dispatch (design §5.3:
 /// enum dispatch keyed on the DrvTag model — no dyn).
 pub const VGA_CON: DrvTag = DrvTag::Vga;
+
+// ===========================================================================
+// Console blanking (vgacon.c:688-830) — the `con_blank` dispatch.
+// ===========================================================================
+
+/// `vga_r` (vga.h:233-236): indexed CRTC register read.
+/// (Used by the VESA save leg's CRTC reads via the explicit
+/// index/data pairs in `vga_vesa_blank`; kept for the
+/// register-level callers.)
+#[allow(dead_code)]
+fn read_vga(io: &mut dyn VgaIo, port_reg: u16, reg: u8) -> u8 {
+    io.out8(port_reg, reg);
+    io.in8(port_reg.wrapping_add(1))
+}
+
+/// `vga_w` (vga.h:238-241): indexed CRTC register write.
+fn write_vga8(io: &mut dyn VgaIo, port_reg: u16, reg: u8, val: u8) {
+    io.out8(port_reg, reg);
+    io.out8(port_reg.wrapping_add(1), val);
+}
+
+/// `vga_rseq` (vga.h:242-245): sequencer register read (0x3C4/0x3C5).
+fn read_seq(io: &mut dyn VgaIo, reg: u8) -> u8 {
+    io.out8(0x3C4, reg);
+    io.in8(0x3C5)
+}
+
+/// `vga_wseq` (vga.h:246-249): sequencer register write.
+fn write_seq(io: &mut dyn VgaIo, reg: u8, val: u8) {
+    io.out8(0x3C4, reg);
+    io.out8(0x3C5, val);
+}
+
+/// `VGA_SEQ_CLOCK_MODE` (vga.h:88).
+pub const VGA_SEQ_CLOCK_MODE: u8 = 0x01;
+/// Sequencer index port (0x3C4; `VGA_SEQ_I` in vga.h is the
+/// port-base-relative offset — the model uses absolute ports).
+pub const VGA_SEQ_PORT: u16 = 0x3C4;
+/// `VGA_MIS_R` (vga.h:51) — miscellaneous read port.
+pub const VGA_MIS_R: u16 = 0x3CC;
+/// `VGA_MIS_W` (vga.h:52) — miscellaneous write port.
+pub const VGA_MIS_W: u16 = 0x3C2;
+/// `BLANK` (vgacon.c:64): the blank fill word (space, attr 7).
+pub const BLANK_WORD: u16 = 0x0720;
+
+/// `vga_vesa_blank()` (vgacon.c:688-756): snapshot the
+/// CRTC/sequencer state once, enable video, then suspend
+/// vertical (and optionally horizontal) sync. The
+/// `raw_spin_lock_irq(&vga_lock)` legs are the recorded
+/// lock-era absence (single boot thread).
+fn vga_vesa_blank(vga: &mut VgaCon, io: &mut dyn VgaIo, mode: VesaBlankMode) {
+    if !vga.vesa_blanked {
+        vga.vga_state.seq_ctrl_index = io.in8(VGA_SEQ_PORT);
+        vga.vga_state.crt_ctrl_index = io.in8(vga.port_reg);
+        vga.vga_state.crt_misc_io = io.in8(VGA_MIS_R);
+        io.out8(vga.port_reg, 0x00);
+        vga.vga_state.horizontal_total = io.in8(vga.port_val);
+        io.out8(vga.port_reg, 0x01);
+        vga.vga_state.horiz_display_end = io.in8(vga.port_val);
+        io.out8(vga.port_reg, 0x04);
+        vga.vga_state.start_horiz_retrace = io.in8(vga.port_val);
+        io.out8(vga.port_reg, 0x05);
+        vga.vga_state.end_horiz_retrace = io.in8(vga.port_val);
+        io.out8(vga.port_reg, 0x07);
+        vga.vga_state.overflow = io.in8(vga.port_val);
+        io.out8(vga.port_reg, 0x10);
+        vga.vga_state.start_vert_retrace = io.in8(vga.port_val);
+        io.out8(vga.port_reg, 0x11);
+        vga.vga_state.end_vert_retrace = io.in8(vga.port_val);
+        io.out8(vga.port_reg, 0x17);
+        vga.vga_state.mode_control = io.in8(vga.port_val);
+        vga.vga_state.clocking_mode = read_seq(io, VGA_SEQ_CLOCK_MODE);
+    }
+    // "0x20" is VIDEO_ENABLE_bit in register 01 of sequencer.
+    write_seq(io, VGA_SEQ_CLOCK_MODE, vga.vga_state.clocking_mode | 0x20);
+    if vga.vga_state.crt_misc_io & 0x80 == 0x80 {
+        io.out8(VGA_MIS_W, vga.vga_state.crt_misc_io & 0xEF);
+    }
+    if mode as u32 & 1 != 0 {
+        // VESA_VSYNC_SUSPEND: EndVertRetrace -> 0x40, StartVertRetrace -> 0xFF.
+        io.out8(vga.port_reg, 0x10);
+        io.out8(vga.port_val, 0xFF);
+        io.out8(vga.port_reg, 0x11);
+        io.out8(vga.port_val, 0x40);
+        io.out8(vga.port_reg, 0x07);
+        io.out8(vga.port_val, vga.vga_state.overflow | 0x84);
+    }
+    if mode as u32 & 2 != 0 {
+        // VESA_HSYNC_SUSPEND: EndHorizRetrace -> 0, StartHorizRetrace -> 0xFF.
+        io.out8(vga.port_reg, 0x04);
+        io.out8(vga.port_val, 0xFF);
+        io.out8(vga.port_reg, 0x05);
+        io.out8(vga.port_val, 0x00);
+    }
+    io.out8(VGA_SEQ_PORT, vga.vga_state.seq_ctrl_index);
+    io.out8(vga.port_reg, vga.vga_state.crt_ctrl_index);
+}
+
+/// `vga_vesa_unblank()` (vgacon.c:758-787): restore the
+/// snapshot taken by `vga_vesa_blank`.
+fn vga_vesa_unblank(vga: &mut VgaCon, io: &mut dyn VgaIo) {
+    io.out8(VGA_MIS_W, vga.vga_state.crt_misc_io);
+    write_vga8(io, vga.port_reg, 0x00, vga.vga_state.horizontal_total);
+    write_vga8(io, vga.port_reg, 0x01, vga.vga_state.horiz_display_end);
+    write_vga8(io, vga.port_reg, 0x04, vga.vga_state.start_horiz_retrace);
+    write_vga8(io, vga.port_reg, 0x05, vga.vga_state.end_horiz_retrace);
+    write_vga8(io, vga.port_reg, 0x07, vga.vga_state.overflow);
+    write_vga8(io, vga.port_reg, 0x10, vga.vga_state.start_vert_retrace);
+    write_vga8(io, vga.port_reg, 0x11, vga.vga_state.end_vert_retrace);
+    write_vga8(io, vga.port_reg, 0x17, vga.vga_state.mode_control);
+    write_seq(io, VGA_SEQ_CLOCK_MODE, vga.vga_state.clocking_mode);
+    io.out8(VGA_SEQ_PORT, vga.vga_state.seq_ctrl_index);
+    io.out8(vga.port_reg, vga.vga_state.crt_ctrl_index);
+}
+
+/// `vga_pal_blank()` (vgacon.c:789-800): zero all 16 DAC
+/// entries (palette blanking).
+fn vga_pal_blank(io: &mut dyn VgaIo) {
+    io.out8(VGA_PEL_MSK, 0xFF);
+    for i in 0..16u16 {
+        io.out8(VGA_PEL_IW, i as u8);
+        io.out8(VGA_PEL_D, 0);
+        io.out8(VGA_PEL_D, 0);
+        io.out8(VGA_PEL_D, 0);
+    }
+}
+
+/// `vgacon_blank()` (vgacon.c:802-830) — the `con_blank`
+/// dispatch. Returns `true` when the caller must restore
+/// the screen itself (`update_screen`).
+pub fn vgacon_blank(
+    vga: &mut VgaCon,
+    io: &mut dyn VgaIo,
+    vc: &mut VcData,
+    blank: VesaBlankMode,
+    mode_switch: bool,
+) -> bool {
+    match blank {
+        VesaBlankMode::NoBlanking => {
+            // Unblank.
+            if vga.vesa_blanked {
+                vga_vesa_unblank(vga, io);
+                vga.vesa_blanked = false;
+            }
+            if vga.palette_blanked {
+                // `vga_set_palette(c, color_table)` — the DAC
+                // restore leg (visible console).
+                vgacon_set_palette(vga, io, vc, true);
+                vga.palette_blanked = false;
+                return false;
+            }
+            vga.is_gfx = false;
+            // Tell console.c that it has to restore the screen itself.
+            true
+        }
+        VesaBlankMode::VSyncSuspend => {
+            if !mode_switch && vga.video_type == VIDEO_TYPE_VGAC {
+                vga_pal_blank(io);
+                vga.palette_blanked = true;
+                return false;
+            }
+            // `vgacon_set_origin(c)` — the shadow-origin fallback
+            // (blanked consoles keep the shadow origin).
+            if !vgacon_set_origin(vga, io, vc, true) {
+                vc.vc_origin = VGA_VRAM_BASE;
+            }
+            // `scr_memsetw(vga_vram_base, BLANK, vc_screenbuf_size)`.
+            let count = vc.vc_screenbuf_size as usize / 2;
+            for w in 0..count {
+                io.vram_wr16(w * 2, BLANK_WORD);
+            }
+            if mode_switch {
+                vga.is_gfx = true;
+            }
+            true
+        }
+        VesaBlankMode::HSyncSuspend => {
+            vga_vesa_blank(vga, io, VesaBlankMode::HSyncSuspend);
+            vga.vesa_blanked = true;
+            true
+        }
+        VesaBlankMode::BlankMax => {
+            // Unreachable in the C switch (no arm); fail loud.
+            debug_assert!(false, "vgacon_blank: VESA_BLANK_MAX has no arm");
+            true
+        }
+    }
+}

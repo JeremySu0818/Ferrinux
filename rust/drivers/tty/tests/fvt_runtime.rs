@@ -9,7 +9,6 @@ use drivers_tty::vt::{self as vt, DrvTag, VcAllocErr, VtCore};
 
 struct FakeVga {
     cr: [u8; 32],
-    attr: [u8; 32],
     vram: Vec<u16>,
 }
 
@@ -24,7 +23,6 @@ impl FakeVga {
         cr[0x0B] = 0x6F;
         FakeVga {
             cr,
-            attr: [0; 32],
             vram: vec![0x0F00; 0x1000],
         }
     }
@@ -75,7 +73,7 @@ fn con_init_fixture() -> (VtCore, vg::VgaCon, FakeVga) {
     let mut vt_core = VtCore::new();
     vt_core.conswitchp = Some(DrvTag::Vga);
     let mut dev = FakeVga::new();
-    vt::con_init(&mut vt_core, &mut vga, &mut dev).expect("con_init");
+    vt::con_init(&mut vt_core, &mut vga, &mut dev, &mut time_timer::wheel::TimerWheel::new()).expect("con_init");
     (vt_core, vga, dev)
 }
 

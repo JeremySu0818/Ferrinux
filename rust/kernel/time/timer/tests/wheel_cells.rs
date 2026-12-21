@@ -7,11 +7,15 @@ use time_timer::wheel::{
     TIMER_PENDING,
 };
 
+// The ledger is global because the callback is a bare `fn`
+// pointer; serialize the tests that drive it.
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 static mut FIRED: [(u64, u64); 16] = [(0, 0); 16];
 static mut NF: usize = 0;
 
 fn record(data: u64) {
-    // SAFETY: host test, single thread.
+    // SAFETY: the test lock serializes record() callers.
     unsafe {
         FIRED[NF] = (data, data);
         NF += 1;
@@ -19,12 +23,16 @@ fn record(data: u64) {
 }
 
 fn take_fired() -> Vec<u64> {
-    // SAFETY: host test, single thread.
+    // SAFETY: the test lock serializes record() callers.
     unsafe {
         let v: Vec<u64> = FIRED[..NF].iter().map(|&(d, _)| d).collect();
         NF = 0;
         v
     }
+}
+
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn setup_timer(data: u64, expires: u64, flags: u32) -> Timer {
@@ -36,7 +44,7 @@ fn setup_timer(data: u64, expires: u64, flags: u32) -> Timer {
 }
 
 #[test]
-fn fires_at_expiry_not_before() {
+fn fires_at_expiry_not_before() {    let _g = lock();
     let mut w = TimerWheel::new();
     let mut t = setup_timer(7, 100, 0);
     w.add_timer(&mut t).expect("add");
@@ -56,7 +64,7 @@ fn fires_at_expiry_not_before() {
 }
 
 #[test]
-fn fires_in_expiry_order() {
+fn fires_in_expiry_order() {    let _g = lock();
     let mut w = TimerWheel::new();
     let mut t1 = setup_timer(1, 30, 0);
     let mut t2 = setup_timer(2, 10, 0);
@@ -69,7 +77,7 @@ fn fires_in_expiry_order() {
 }
 
 #[test]
-fn mod_timer_reschedules_and_reports_pending() {
+fn mod_timer_reschedules_and_reports_pending() {    let _g = lock();
     let mut w = TimerWheel::new();
     let mut t = setup_timer(5, 50, 0);
     assert!(!w.mod_timer(&mut t, 50).expect("mod (not pending)"));
@@ -83,7 +91,7 @@ fn mod_timer_reschedules_and_reports_pending() {
 }
 
 #[test]
-fn del_timer_prevents_firing() {
+fn del_timer_prevents_firing() {    let _g = lock();
     let mut w = TimerWheel::new();
     let mut t = setup_timer(9, 10, 0);
     w.add_timer(&mut t).unwrap();
@@ -96,7 +104,7 @@ fn del_timer_prevents_firing() {
 }
 
 #[test]
-fn del_timer_sync_matches_del() {
+fn del_timer_sync_matches_del() {    let _g = lock();
     let mut w = TimerWheel::new();
     let mut t = setup_timer(3, 10, 0);
     w.add_timer(&mut t).unwrap();
@@ -106,7 +114,7 @@ fn del_timer_sync_matches_del() {
 }
 
 #[test]
-fn double_add_is_refused() {
+fn double_add_is_refused() {    let _g = lock();
     let mut w = TimerWheel::new();
     let mut t = setup_timer(4, 10, 0);
     w.add_timer(&mut t).unwrap();
@@ -118,7 +126,7 @@ fn double_add_is_refused() {
 }
 
 #[test]
-fn setup_preserves_flag_bits() {
+fn setup_preserves_flag_bits() {    let _g = lock();
     let mut t = Timer::new();
     wheel::timer_setup(&mut t, record, TIMER_IRQSAFE | TIMER_DEFERRED_OK);
     assert_eq!(t.state, TIMER_IRQSAFE | TIMER_DEFERRED_OK);
@@ -129,7 +137,7 @@ fn setup_preserves_flag_bits() {
 }
 
 #[test]
-fn rearm_from_callback_fires_again_when_due() {
+fn rearm_from_callback_fires_again_when_due() {    let _g = lock();
     static mut REARMED: bool = false;
     fn rearm_cb(data: u64) {
         record(data);
@@ -154,7 +162,7 @@ fn rearm_from_callback_fires_again_when_due() {
 }
 
 #[test]
-fn wrap_safe_expiry_across_jiffies_wrap() {
+fn wrap_safe_expiry_across_jiffies_wrap() {    let _g = lock();
     let mut w = TimerWheel::new();
     // Expiry just past the u64 wrap: now = u64::MAX - 5.
     let mut t = setup_timer(1, 3, 0); // expires at 3 (wrapped)
@@ -166,7 +174,7 @@ fn wrap_safe_expiry_across_jiffies_wrap() {
 }
 
 #[test]
-fn capacity_refusal() {
+fn capacity_refusal() {    let _g = lock();
     let mut w = TimerWheel::new();
     let mut timers = Vec::new();
     for i in 0..TIMER_MAX {

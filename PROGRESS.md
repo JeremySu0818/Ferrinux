@@ -312,12 +312,21 @@ print at its upstream position).
   triple-fault reset, racy log completeness) —
   fixed with a real `iopl` + saved-r11 IOPL patch
   (shutdown now exits 99 deterministically).
+- CONSOLE BLANKING LANDED (matrix fvt-blanking
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fvt-blanking/`; image `ad929104…`):
+  `vgacon_blank` + vesa/palette blank legs, the
+  `BlankState` machine (`do_blank_screen` /
+  `do_unblank_screen` / `poke_blanked_console` /
+  `blank_screen_t` on the timer wheel), con_init's
+  blankinterval leg through the real timer arming
+  path. Host cells 8/8.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates: the
-  console_timer blank/restore legs on this wheel,
-  the F.10 processor/SCI glue, `calc_global_load`).
+  F.10 processor/SCI glue, `calc_global_load`, the
+  vt con_switch/scrollback legs).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

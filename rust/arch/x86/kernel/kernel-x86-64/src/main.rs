@@ -19996,7 +19996,8 @@ fn f7_vt_con_init() -> i32 {
     let vt = unsafe { &mut *core::ptr::addr_of_mut!(FVT_VT) };
     let vga = unsafe { &mut *core::ptr::addr_of_mut!(FVT_VGA) };
     let mut io = FvtVgaIo;
-    let line = match drivers_tty::vt::con_init(vt, vga, &mut io) {
+    let mut wheel = time_timer::wheel::TimerWheel::new();
+    let line = match drivers_tty::vt::con_init(vt, vga, &mut io, &mut wheel) {
         Ok(l) => l,
         // Design S-1/S-2: every con_init refusal (no conswitchp —
         // the silent C `dummy_con` fallback is out of model; a
@@ -20015,6 +20016,12 @@ fn f7_vt_con_init() -> i32 {
     // second gate): a non-golden family never emits the L116 bytes.
     if !line.can_do_color || line.desc != b"VGA+" || line.cols != 80 || line.rows != 25 {
         panic_fvt_vt_console(0x1202);
+    }
+    // The console_timer leg: the pinned config has
+    // `blankinterval == 0` (vt.c:181), so the real arming path
+    // leaves the timer disarmed.
+    if vt.blankinterval != 0 || time_timer::wheel::timer_pending(&vt.console_timer) {
+        panic_fvt_vt_console(0x1261);
     }
     // The REAL vt.c:3904-3907 `pr_info("Console: %s %s %dx%d")`
     // site (the golden L116).

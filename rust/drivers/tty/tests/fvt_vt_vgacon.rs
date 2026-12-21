@@ -288,7 +288,7 @@ fn startup_refusals_touch_nothing() {
     let mut vga = vg::VgaCon::new();
     let mut dev = VgaDev::new_boot();
     assert_eq!(
-        vt::con_init(&mut vt_core, &mut vga, &mut dev).err(),
+        vt::con_init(&mut vt_core, &mut vga, &mut dev, &mut time_timer::wheel::TimerWheel::new()).err(),
         Some(ConInitErr::ConsWithpMissing)
     );
     assert!(dev.ops.is_empty());
@@ -383,7 +383,7 @@ fn con_init_golden_total_ledger_and_endstate() {
     let init0a = 0x68u8;
     let init0b = 0x6Fu8;
 
-    let line = vt::con_init(&mut vt_core, &mut vga, &mut dev).expect("golden con_init");
+    let line = vt::con_init(&mut vt_core, &mut vga, &mut dev, &mut time_timer::wheel::TimerWheel::new()).expect("golden con_init");
     assert!(line.can_do_color);
     assert_eq!(line.desc, b"VGA+");
     assert_eq!((line.cols, line.rows), (80, 25));
@@ -605,7 +605,7 @@ fn con_init_boot_origin_window() {
     let mut vt_core = VtCore::new();
     vt_core.conswitchp = Some(DrvTag::Vga);
     let mut dev = VgaDev::new_boot();
-    vt::con_init(&mut vt_core, &mut vga, &mut dev).unwrap();
+    vt::con_init(&mut vt_core, &mut vga, &mut dev, &mut time_timer::wheel::TimerWheel::new()).unwrap();
 
     let vc = &vt_core.vc;
     assert_eq!((vc.state.x, vc.state.y), (37, 4));

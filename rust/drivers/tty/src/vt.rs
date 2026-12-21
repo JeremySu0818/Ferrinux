@@ -48,7 +48,8 @@
 //! NULL.
 
 use crate::vgacon::{
-    self, StartupRefused, VgaCon, VgaIo, DEFAULT_BLU, DEFAULT_GRN, DEFAULT_RED, VGA_VRAM_BASE,
+    self, StartupRefused, VesaBlankMode, VgaCon, VgaIo, DEFAULT_BLU, DEFAULT_GRN, DEFAULT_RED,
+    VGA_VRAM_BASE,
 };
 
 // --- table/const constants ------------------------------------------
@@ -356,6 +357,14 @@ pub struct ConDriver {
     pub last: usize,
 }
 
+/// `enum blank_state` (vt.c:227-231).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlankState {
+    Off = 0,
+    NormalWait = 1,
+    VesaWait = 2,
+}
+
 /// The vt.c file-scope state of the era (the tables con_init
 /// fills). `console_lock` depth is the payload token (design §5.4).
 #[derive(Clone, Copy, Debug)]
@@ -377,6 +386,20 @@ pub struct VtCore {
     /// `blankinterval` (vt.c:181) — 0 → the console_timer leg
     /// (:3882-3885) is DEAD.
     pub blankinterval: u32,
+    /// `blank_state` (vt.c:227-231).
+    pub blank_state: BlankState,
+    /// `blank_timer_expired` (vt.c:226).
+    pub blank_timer_expired: bool,
+    /// `ignore_poke` (vt.c:225).
+    pub ignore_poke: bool,
+    /// `do_poke_blanked_console` (vt.c:223).
+    pub do_poke_blanked_console: bool,
+    /// `vesa_off_interval` (vt.c:220) / `vesa_blank_mode`
+    /// (vt.c:179) — the VESA-blank wait leg.
+    pub vesa_off_interval: u32,
+    pub vesa_blank_mode: u8,
+    /// `console_timer` (vt.c:224 `DEFINE_TIMER`).
+    pub console_timer: time_timer::wheel::Timer,
     /// `want_console = -1`, `last_console` (vt.c:193-194) — state
     /// only.
     pub want_console: i32,
@@ -420,6 +443,13 @@ impl VtCore {
             master_display_fg: None,
             console_blanked: false,
             blankinterval: 0,
+            blank_state: BlankState::Off,
+            blank_timer_expired: false,
+            ignore_poke: false,
+            do_poke_blanked_console: false,
+            vesa_off_interval: 0,
+            vesa_blank_mode: 0,
+            console_timer: time_timer::wheel::Timer::new(),
             want_console: -1,
             last_console: 0,
             vc: VcData::zeroed(),
@@ -954,6 +984,7 @@ pub fn con_init(
     vt: &mut VtCore,
     vga: &mut VgaCon,
     io: &mut dyn VgaIo,
+    wheel: &mut TimerWheel,
 ) -> Result<ConInitLine, ConInitErr> {
     // :3854 console_lock() — the payload token (design §5.4).
     // :3856-3858: C's silent `conswitchp = &dummy_con` fallback is
@@ -983,13 +1014,18 @@ pub fn con_init(
     for m in vt.con_driver_map.iter_mut() {
         *m = Some(DrvTag::Vga);
     }
-    // :3882-3885 the blankinterval/console_timer leg: DEAD
-    // (blankinterval 0, vt.c:181 — pinned config; the timer object
-    // itself is the recorded runtime obligation).
-    debug_assert_eq!(
-        vt.blankinterval, 0,
-        "the console-blanking timer is the runtime-era obligation"
+    // :3882-3885 the blankinterval/console_timer leg: the real
+    // `timer_setup` + arming path (vt.c:224 `DEFINE_TIMER`,
+    // :3882 `mod_timer`). The pinned config has
+    // `blankinterval == 0` (vt.c:181), so the arm is a no-op
+    // and the timer stays disarmed — gated by the payload.
+    time_timer::wheel::timer_setup(
+        &mut vt.console_timer,
+        console_timer_cb,
+        0,
     );
+    set_console_blank_time(vt, vt.blankinterval);
+    arm_console_timer(vt, wheel, time_timer::wheel::jiffies_now());
 
     // :3887-3896 the single-vc loop (MIN_NR_CONSOLES = 1).
     for currcons in 0..MIN_NR_CONSOLES {
@@ -1073,7 +1109,7 @@ pub enum VcAllocErr {
 }
 
 /// `visual_deinit()` (vt.c:1058-1061): `vc->vc_sw->con_deinit(vc)`
-/// + `module_put(vc->vc_sw->owner)`. The vgacon crate has no
+/// and `module_put(vc->vc_sw->owner)`. The vgacon crate has no
 /// `con_deinit` leg in this era (recorded absence, F.VTb design
 /// §4.4) and built-ins carry no module refcount; the teardown
 /// seam is the slot clear in the caller.
@@ -1185,4 +1221,243 @@ pub fn con_cleanup(vt: &mut VtCore, num: usize) {
         vt.cons[num] = None;
     }
     vt.port_tty[num] = false;
+}
+
+// ===========================================================================
+// Console blanking (vt.c:4667-4819): `do_blank_screen` /
+// `do_unblank_screen` / `poke_blanked_console` / the
+// `console_timer` -> `blank_screen_t` -> `console_callback`
+// chain. The workqueue is a recorded sequencing reduction:
+// `console_callback` runs synchronously from the timer
+// handler in this model (same state transitions; the
+// console_lock/work era is the recorded absence). The
+// `console_blank_hook` and `vt_event_post` legs have no
+// installed consumers this era (no-op ledgers).
+// ===========================================================================
+
+use time_timer::wheel::TimerWheel;
+
+/// `console_timer`'s callback placeholder: the wheel fires
+/// `TimerFn` with the timer's `data`; the expiry is consumed
+/// by [`blank_screen_t`] (the `blank_screen_t` ->
+/// `schedule_work` -> `console_callback` chain, run
+/// synchronously in this model — the workqueue seam). The
+/// placeholder keeps the timer's function slot installed
+/// (`add_timer` requires one); the payload never arms the
+/// timer on the pinned config (blankinterval == 0).
+pub fn console_timer_cb(_data: u64) {}
+
+/// `consoleblank` (vt.c:182 `core_param`): set the blanking
+/// interval (seconds). The con_init arming leg calls this
+/// shape with the parsed value; `blankinterval == 0` leaves
+/// the console_timer disarmed (the golden family).
+pub fn set_console_blank_time(vt: &mut VtCore, seconds: u32) {
+    vt.blankinterval = seconds;
+}
+
+/// Arm the `console_timer` for `blankinterval` seconds from
+/// `now` (the con_init :3882 / do_unblank_screen :4755 /
+/// poke_blanked_console :4817 legs). No-op when
+/// `blankinterval == 0`.
+pub fn arm_console_timer(vt: &mut VtCore, wheel: &mut TimerWheel, now: u64) {
+    if vt.blankinterval == 0 {
+        return;
+    }
+    let _ = wheel.mod_timer(
+        &mut vt.console_timer,
+        now + u64::from(vt.blankinterval) * time_timer::CONFIG_HZ as u64,
+    );
+    vt.blank_state = BlankState::NormalWait;
+}
+
+/// The fg console's `vc_data` (console 0 lives in `vt.vc`;
+/// runtime consoles in `vt.cons`). `None` when the console
+/// was never allocated (`vc_cons_allocated` false).
+fn fg_vc_mut(vt: &mut VtCore) -> Option<&mut VcData> {
+    if vt.fg_console == 0 {
+        Some(&mut vt.vc)
+    } else {
+        vt.cons.get_mut(vt.fg_console)?.as_mut()
+    }
+}
+
+/// `do_blank_screen()` (vt.c:4667-4727): blank the fg
+/// console (graphics-mode entry or timer expiry). Returns
+/// via the `console_blank_hook` seam (absent → falls
+/// through to the vesa-wait arm).
+pub fn do_blank_screen(
+    vt: &mut VtCore,
+    vga: &mut VgaCon,
+    io: &mut dyn VgaIo,
+    wheel: &mut TimerWheel,
+    now: u64,
+    entering_gfx: bool,
+) {
+    if vt.console_blanked {
+        if vt.blank_state == BlankState::VesaWait {
+            vt.blank_state = BlankState::Off;
+            let mode = VesaBlankMode::from_u8(vt.vesa_blank_mode.wrapping_add(1));
+            if let Some(vc) = fg_vc_mut(vt) {
+                let _ = vgacon::vgacon_blank(vga, io, vc, mode, false);
+            }
+        }
+        return;
+    }
+    if entering_gfx {
+        hide_cursor(vga, io, fg_vc_mut(vt).expect("fg console allocated"));
+        if let Some(vc) = fg_vc_mut(vt) {
+            vgacon::vgacon_save_screen(vga, io, vc);
+            let _ = vgacon::vgacon_blank(vga, io, vc, VesaBlankMode::VSyncSuspend, true);
+        }
+        vt.console_blanked = true;
+        vt.blank_state = BlankState::Off;
+        if let Some(vc) = fg_vc_mut(vt) {
+            set_origin(vc, vga, io, true, true);
+        }
+        return;
+    }
+    vt.blank_state = BlankState::Off;
+    // `don't blank graphics`
+    if fg_vc_mut(vt).is_some_and(|vc| vc.vc_mode != KD_TEXT) {
+        vt.console_blanked = true;
+        return;
+    }
+    hide_cursor(vga, io, fg_vc_mut(vt).expect("fg console allocated"));
+    wheel.del_timer(&mut vt.console_timer);
+    vt.blank_timer_expired = false;
+    // Compute the blank mode before the vc borrow (the mode
+    // selector reads vt state the borrow would exclude).
+    let mode = if vt.vesa_off_interval != 0 {
+        VesaBlankMode::VSyncSuspend
+    } else {
+        VesaBlankMode::from_u8(vt.vesa_blank_mode.wrapping_add(1))
+    };
+    let mut needs_origin = false;
+    if let Some(vc) = fg_vc_mut(vt) {
+        vgacon::vgacon_save_screen(vga, io, vc);
+        needs_origin = vgacon::vgacon_blank(vga, io, vc, mode, false);
+        if needs_origin {
+            set_origin(vc, vga, io, true, true);
+        }
+    }
+    vt.console_blanked = true;
+    // `console_blank_hook` (vt.c:4712): no hook installed this
+    // era (the `console_blank_hook` global stays NULL) — the
+    // vesa-wait arm below runs.
+    if vt.vesa_off_interval != 0 && vt.vesa_blank_mode != 0 {
+        vt.blank_state = BlankState::VesaWait;
+        let _ = wheel.mod_timer(&mut vt.console_timer, now + u64::from(vt.vesa_off_interval));
+    }
+    let _ = needs_origin;
+    // `vt_event_post(VT_EVENT_BLANK, ...)` — event seam (no
+    // consumers this era).
+}
+
+/// `do_unblank_screen()` (vt.c:4729-4771): restore the fg
+/// console after blanking.
+pub fn do_unblank_screen(
+    vt: &mut VtCore,
+    vga: &mut VgaCon,
+    io: &mut dyn VgaIo,
+    wheel: &mut TimerWheel,
+    now: u64,
+    leaving_gfx: bool,
+) {
+    if !vt.console_blanked {
+        return;
+    }
+    let Some(_vc) = fg_vc_mut(vt) else {
+        // `unblank_screen: tty %d not allocated ??` — loud in C
+        // (pr_warn); unreachable on the golden family. The
+        // console_blanked state is left set.
+        return;
+    };
+    if fg_vc_mut(vt).is_some_and(|vc| vc.vc_mode != KD_TEXT) {
+        return; // but leave console_blanked != 0
+    }
+    if vt.blankinterval != 0 {
+        let _ = wheel.mod_timer(
+            &mut vt.console_timer,
+            now + u64::from(vt.blankinterval) * time_timer::CONFIG_HZ as u64,
+        );
+        vt.blank_state = BlankState::NormalWait;
+    }
+    vt.console_blanked = false;
+    let mut restore_needed = false;
+    if let Some(vc) = fg_vc_mut(vt) {
+        restore_needed = vgacon::vgacon_blank(vga, io, vc, VesaBlankMode::NoBlanking, leaving_gfx);
+        if restore_needed {
+            // Low-level driver cannot restore -> do it ourselves.
+            update_screen(vc, vga, io, true, true, false);
+        }
+        set_palette(vga, io, vc, true);
+        set_cursor(vga, io, vc, true, false);
+    }
+    // `notify_update(vc)` — event seam (no consumers).
+    let _ = restore_needed;
+}
+
+/// `poke_blanked_console()` (vt.c:4795-4821): cancel the
+/// pending blank and either unblank (when blanked) or
+/// re-arm the timer.
+pub fn poke_blanked_console(
+    vt: &mut VtCore,
+    vga: &mut VgaCon,
+    io: &mut dyn VgaIo,
+    wheel: &mut TimerWheel,
+    now: u64,
+) {
+    wheel.del_timer(&mut vt.console_timer);
+    vt.blank_timer_expired = false;
+    if vt.ignore_poke
+        || fg_vc_mut(vt).is_none()
+        || fg_vc_mut(vt).is_some_and(|vc| vc.vc_mode == KD_GRAPHICS)
+    {
+        return;
+    }
+    if vt.console_blanked {
+        do_unblank_screen(vt, vga, io, wheel, now, false);
+    } else if vt.blankinterval != 0 {
+        let _ = wheel.mod_timer(
+            &mut vt.console_timer,
+            now + u64::from(vt.blankinterval) * time_timer::CONFIG_HZ as u64,
+        );
+        vt.blank_state = BlankState::NormalWait;
+    }
+}
+
+/// `blank_screen_t()` (vt.c:4789-4793): the `console_timer`
+/// expiry — flag the blank and run the console work. The
+/// wheel callback signature takes `data`; the timer's
+/// `data` is unused (the C callback ignores it too).
+pub fn blank_screen_t(
+    vt: &mut VtCore,
+    vga: &mut VgaCon,
+    io: &mut dyn VgaIo,
+    wheel: &mut TimerWheel,
+    now: u64,
+) {
+    vt.blank_timer_expired = true;
+    console_callback_blank(vt, vga, io, wheel, now);
+}
+
+/// `console_callback()` blanking leg (vt.c:3355-3388): the
+/// `blank_timer_expired` arm only — the `want_console`
+/// switch, `do_poke_blanked_console` and scrollback legs
+/// are the recorded runtime absences.
+pub fn console_callback_blank(
+    vt: &mut VtCore,
+    vga: &mut VgaCon,
+    io: &mut dyn VgaIo,
+    wheel: &mut TimerWheel,
+    now: u64,
+) {
+    if vt.do_poke_blanked_console {
+        vt.do_poke_blanked_console = false;
+        poke_blanked_console(vt, vga, io, wheel, now);
+    }
+    if vt.blank_timer_expired {
+        do_blank_screen(vt, vga, io, wheel, now, false);
+        vt.blank_timer_expired = false;
+    }
 }
