@@ -8,7 +8,7 @@
 use super::dentry::DentryTable;
 use super::inode::InodeTable;
 use super::open::FileTable;
-use super::{EBADF, EINVAL, ESPIPE, S_IFBLK, S_IFDIR, S_IFMT, S_IFREG};
+use super::{EBADF, EINVAL, ESPIPE, NIL, S_IFBLK, S_IFDIR, S_IFMT, S_IFREG};
 
 /// `SYNC_FILE_RANGE_*` (uapi/linux/fs.h).
 pub const SYNC_FILE_RANGE_WAIT_BEFORE: u32 = 1;
@@ -26,6 +26,30 @@ pub struct SyncRangeOps<'a> {
     pub wait: &'a mut dyn FnMut(i64, i64) -> i32,
     pub write_and_wait: &'a mut dyn FnMut(i64, i64) -> i32,
     pub flush: &'a mut dyn FnMut(i64, i64) -> i32,
+}
+
+/// `ksys_sync_file_range()` (fs/sync.c): resolve
+/// the fd through the `FdTable`, then
+/// `sync_file_range`. An empty fd is `-EBADF`.
+#[allow(clippy::too_many_arguments)] // the pinned ksys_sync_file_range context
+pub fn ksys_sync_file_range(
+    fds: &super::fdtable::FdTable,
+    files: &FileTable,
+    dentries: &DentryTable,
+    inodes: &InodeTable,
+    fd: usize,
+    offset: i64,
+    nbytes: i64,
+    flags: u32,
+    ops: &mut SyncRangeOps<'_>,
+) -> i32 {
+    let Some(entry) = fds.get(fd) else {
+        return -EBADF;
+    };
+    if entry.file == NIL || !entry.allocated {
+        return -EBADF;
+    }
+    sync_file_range(files, dentries, inodes, entry.file, offset, nbytes, flags, ops)
 }
 
 /// `sync_file_range()` (fs/sync.c:222).

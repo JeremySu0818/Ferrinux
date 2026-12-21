@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 
 use fs_core::dentry::DentryTable;
+use fs_core::fdtable::FdTable;
 use fs_core::inode::InodeTable;
 use fs_core::mount::Path;
 use fs_core::open::FileTable;
@@ -108,5 +109,25 @@ fn sync_range_sequencing() {
     assert_eq!(
         sync_file_range(&files, &dentries, &inodes, f, 0, 5, SYNC_FILE_RANGE_WRITE_AND_WAIT, &mut ops(&mut bad_wait, &mut ww, &mut flush)),
         -5
+    );
+}
+
+#[test]
+fn ksys_sync_file_range_fd_lookup() {
+    let (inodes, dentries, files, f) = world(S_IFREG | 0o644);
+    let mut fds = FdTable::default();
+    let fd = fds.alloc_fd(3).unwrap();
+    fds.install(fd, f, false).unwrap();
+    let mut wait = |_: i64, _: i64| 0;
+    let mut ww = |_: i64, _: i64| 0;
+    let mut flush = |_: i64, _: i64| 0;
+    assert_eq!(
+        ksys_sync_file_range(&fds, &files, &dentries, &inodes, fd, 0, 5, SYNC_FILE_RANGE_WAIT_AFTER, &mut ops(&mut wait, &mut ww, &mut flush)),
+        0
+    );
+    // Unknown fd: -EBADF.
+    assert_eq!(
+        ksys_sync_file_range(&fds, &files, &dentries, &inodes, 42, 0, 5, 0, &mut ops(&mut wait, &mut ww, &mut flush)),
+        -9
     );
 }

@@ -1298,6 +1298,11 @@ print at its upstream position).
   `docs/evidence/fs-ksys-fsync/`; image
   `5fe2b725…`): `ksys_fsync` / `ksys_fdatasync`
   fd wrappers. Host cells 3/3.
+- FS_KSYS_SYNC_RANGE LANDED (matrix
+  fs-ksys-sync-range **pass=20 fail=0** (of 20);
+  evidence `docs/evidence/fs-ksys-sync-range/`;
+  image `e7a2e71c…`): `ksys_sync_file_range` fd
+  wrapper. Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
