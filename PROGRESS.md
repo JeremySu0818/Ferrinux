@@ -347,12 +347,18 @@ print at its upstream position).
   walk_iomem/system_ram/mem/soft_reserve, reverse
   walk); F.9b-2 cross-checks the live iomem tree.
   Host cells 7/7.
+- RESOURCE ADJUST / EXPAND-TO-FIT LANDED (matrix
+  res-adjust **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/res-adjust/`; image `35542671…`):
+  `resource::adjust` (`__adjust_resource` /
+  `adjust_resource`, `insert_resource_expand_to_fit`).
+  Host cells 5/5.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates: the
   F.10 processor/SCI glue, the vt ioctl keyboard
-  legs, `__adjust_resource` / `expand_to_fit`).
+  legs).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

@@ -137,6 +137,7 @@ pub const IORES_DESC_RESERVED: u64 = 7;
 pub const IORES_DESC_SOFT_RESERVED: u64 = 8;
 pub const IORES_DESC_CXL: u64 = 9;
 
+pub mod adjust;
 pub mod walk;
 
 /// ≙ `resource_type(res)` (ioport.h:301-304).
@@ -159,6 +160,7 @@ pub const EV_MUXED_WAIT: u32 = 1 << 3; // muxed wait + retry (:1349-1355) — ou
 pub const EV_REGION_NOMEM: u32 = 1 << 4; // alloc_resource capacity ≙ kzalloc NULL (:1379-1382)
 pub const EV_RELEASE_GONE: u32 = 1 << 5; // __release_region pr_warn "Trying to free nonexistent resource" (:1447)
 pub const EV_RELEASE_NO_PARENT: u32 = 1 << 6; // release of an unlinked resource (:221 `old->parent->child` — C NULL-deref oops; modelled as -EINVAL + event)
+pub const EV_EXPAND: u32 = 1 << 7; // insert_resource_expand_to_fit expansion pr_info (:1049)
 
 /// One resource (≙ `struct resource`, ioport.h:20-27; `start`/`end`
 /// are inclusive, `parent`/`sibling`/`child` ≙ the three pointers).
@@ -200,6 +202,8 @@ pub struct ResourceTree {
     /// consumer registers it) — the `parent == &iomem_resource`
     /// legs of `__request_region_locked` (:1338) key on it.
     pub iomem_root: Rid,
+    /// `insert_resource_expand_to_fit` expansion count.
+    expand_count: u32,
 }
 
 impl ResourceTree {
@@ -207,6 +211,7 @@ impl ResourceTree {
         slots: [ZERO_SLOT; NSLOT],
         events: 0,
         iomem_root: NIL,
+        expand_count: 0,
     };
 
     /// The sticky event bits (misuse legs reached since construction).
