@@ -51,6 +51,7 @@ pub mod power_verify;
 pub mod processor_thermal;
 pub mod thermal_zone;
 pub mod ptc_throttling;
+pub mod fan_core;
 pub mod fadt_throttling;
 pub mod lpi;
 pub mod throttling;
