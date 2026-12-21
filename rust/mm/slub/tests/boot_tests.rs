@@ -53,6 +53,7 @@ fn fresh_cache() -> KmemCache {
         min_partial: 0,
         name: "",
         refcount: 0,
+        ctor: None,
     }
 }
 

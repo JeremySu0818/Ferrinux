@@ -15,7 +15,7 @@ use slub::create::{
 };
 use slub::slab::CacheRegistry;
 
-extern "C" fn dummy_ctor(_p: *mut u8) {}
+fn dummy_ctor(_obj: &mut [u8]) {}
 
 fn cache(size: u32, flags: SlabFlags, refcount: i32) -> KmemCache {
     let mut c = KmemCache::new_zero();

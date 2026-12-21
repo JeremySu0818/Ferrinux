@@ -53,5 +53,6 @@ pub mod ksize;
 pub mod kmalloc;
 pub mod lock;
 pub mod pool;
+pub mod rcu;
 pub mod sheaf;
 pub mod slab;

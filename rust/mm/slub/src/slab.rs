@@ -233,6 +233,11 @@ pub enum SlabError {
     LocalLockContended,
     /// `local_unlock` on a lock that is not held.
     LocalUnlockUnheld,
+    /// The RCU deferred-callback queue reached its bound.
+    RcuQueueOverflow,
+    /// A cache ctor for an object above the model's 4096-byte
+    /// ctor buffer bound (the ctor cannot run over it).
+    CtorObjectTooLarge(u32),
     /// The `kmem_cache_zalloc(kmem_cache, ...)` descriptor allocation
     /// NULL (the baseline's callers: `create_kmalloc_cache`'s OOM panic
     /// — slab_common.c:746-748; `bootstrap`'s NO check — the memcpy-to-
@@ -1461,6 +1466,25 @@ pub fn alloc_from_new_slab(
     // 3. the inuse + the freelist build.
     table.set_inuse(idx, count)?;
     build_slab_freelist(table, idx, &mut iter, count)?;
+
+    // `setup_object` (slub.c:2796-2806): the ctor runs on every
+    // object of the fresh slab (taken and freelist objects alike,
+    // via `next_slab_obj`). It runs over the backing bytes;
+    // freelist objects keep their freepointer at `s->offset`
+    // because the ctor writes only the object payload area the
+    // caller chooses — the model's ctors must not clobber it.
+    if let Some(ctor) = s.ctor {
+        if stride > 4096 {
+            return Err(SlabError::CtorObjectTooLarge(stride));
+        }
+        for obj in 0..objects {
+            let addr = object_address(base_pfn, stride, obj);
+            let mut buf = [0u8; 4096];
+            table.read_into(addr, &mut buf[..stride as usize])?;
+            ctor(&mut buf[..stride as usize]);
+            table.write_bytes(addr, &buf[..stride as usize])?;
+        }
+    }
 
     // 4. the partial-list add (the lock/discard path recorded dead).
     if needs_add_partial {

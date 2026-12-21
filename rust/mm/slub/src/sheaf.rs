@@ -728,6 +728,8 @@ pub struct SlubState {
     pub sheaf_locks: [crate::lock::CpuLock; CACHE_CAP],
     /// The BSP interrupt/preemption state the locks manipulate.
     pub cpu: crate::lock::CpuState,
+    /// The deferred RCU callback queue (grace periods).
+    pub rcu: crate::rcu::RcuQueue,
     /// The `slab_state` global (include/linux/slab.h:389-394 — the
     /// c.4 init chain: `DOWN` → `PARTIAL` (slub.c:8776) → `UP`
     /// (slab_common.c:1060); `FULL` only via `slab_late_init` — out of
@@ -762,6 +764,7 @@ impl SlubState {
             cache_sheaves: [CacheSheaves::ZERO; CACHE_CAP],
             sheaf_locks: [crate::lock::CpuLock::new(); CACHE_CAP],
             cpu: crate::lock::CpuState::new(),
+            rcu: crate::rcu::RcuQueue::new(),
             // The c.4 init-window defaults (the baseline's globals at
             // the kmem_cache_init entry: slab_state DOWN — slab.h:390;
             // the kmem_cache/kmem_cache_node pointers NULL — slub.c:

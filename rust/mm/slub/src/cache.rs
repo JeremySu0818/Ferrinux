@@ -139,8 +139,11 @@ pub struct KmemCacheArgs {
     /// `ctor` (`include/linux/slab.h:344-355` — `void (*ctor)(void
     /// *)`): the object constructor; `None` = no constructor. Affects
     /// the freelist-pointer placement (the RCU/ctor branches of
-    /// `calculate_sizes`).
-    pub ctor: Option<extern "C" fn(*mut u8)>,
+    /// `calculate_sizes`). Modeled as a safe initializer over the
+    /// object's backing bytes (the crate forbids unsafe); the
+    /// observable effect — the initialized object contents — is
+    /// what `setup_object` produces.
+    pub ctor: Option<fn(&mut [u8])>,
     /// `sheaf_capacity` (`include/linux/slab.h:356-386`) — the explicit
     /// sheaf-capacity request (the `calculate_sheaf_capacity` max
     /// floor; 0 = no explicit request).
@@ -236,6 +239,11 @@ pub struct KmemCache {
     /// the `do_kmem_cache_create` computation — the c.4 init chain
     /// wires the call; the alloc/free paths read it).
     pub min_partial: u32,
+    /// `ctor` — the object initializer, run by `setup_object`
+    /// over every object of a fresh slab (see
+    /// [`crate::slab::alloc_from_new_slab`]). `None` for the
+    /// boot/kmalloc caches.
+    pub ctor: Option<fn(&mut [u8])>,
     /// `name` — the cache name (display; the sysfs name).
     pub name: &'static str,
     /// `refcount` (`atomic_t` — the merge/lifetime counter — M-B.13f.2).
@@ -269,6 +277,7 @@ impl KmemCache {
             allocflags: 0,
             sheaf_capacity: 0,
             min_partial: 0,
+            ctor: None,
             name: "",
             refcount: 0,
         }
@@ -531,6 +540,8 @@ pub fn calculate_sizes(
     // 8. the order-objects (slub.c:8167-8173).
     s.oo = KmemCacheOrderObjects::oo_make(order as u32, size);
     s.min = KmemCacheOrderObjects::oo_make(get_order(size as u64) as u32, size);
+    // The ctor (slub.c:8829 — `s->ctor = args->ctor`).
+    s.ctor = args.ctor;
 
     // The success: the object count != 0.
     (s.oo.oo_objects() != 0) as i32

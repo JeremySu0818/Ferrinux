@@ -49,11 +49,12 @@ fn cache(object_size: u32, flags: SlabFlags, align: u32) -> KmemCache {
         min_partial: 0,
         name: "test",
         refcount: 0,
+        ctor: None,
     }
 }
 
 /// A no-op ctor (the geometry only observes its PRESENCE).
-extern "C" fn test_ctor(_p: *mut u8) {}
+fn test_ctor(_obj: &mut [u8]) {}
 
 // ===========================================================================
 // calculate_sheaf_capacity (slub.c).

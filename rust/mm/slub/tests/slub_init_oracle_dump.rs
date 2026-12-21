@@ -101,7 +101,7 @@ fn list_len(m: &Model, order: usize, mt: usize) -> usize {
 /// ctor is NOT called at creation (only at alloc); its PRESENCE is what the
 /// geometry/merge observes (slab_args_unmergeable + the calculate_sizes
 /// ctor branch). Mirrors the harness's harness_marker_ctor.
-extern "C" fn harness_marker_ctor(_p: *mut u8) {}
+fn harness_marker_ctor(_obj: &mut [u8]) {}
 
 // ---------------------------------------------------------------------------
 // Corpus parsing (grammar: scenarios.txt header; oracle_main.c main is

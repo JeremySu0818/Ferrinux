@@ -734,6 +734,53 @@ fn nl1_node_list_lock_irqsave() {
     assert_eq!(lists.unlock_irqrestore(true), Err(SlabError::LocalUnlockUnheld));
 }
 
+/// A ctor that stamps a magic word and a counter byte over the
+/// object payload (the observable effect of `setup_object`).
+fn magic_ctor(obj: &mut [u8]) {
+    obj[0..8].copy_from_slice(&0xC70C_1234_5678_9ABCu64.to_le_bytes());
+    obj[8] = 0x42;
+}
+
+#[test]
+fn ctor_runs_over_fresh_slab_objects() {
+    let mut model = seeded_model();
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 310)
+        .unwrap();
+    let mut table = SlabTable::new();
+    let mut vmstat = SlabVmstat::default();
+    let mut lists = NodeLists::new();
+    let mut s = test_cache("ctor", 64, 64, 0, gfp::GFP_COMP, oo(0, 16), oo(0, 16));
+    s.offset = 32;
+    s.ctor = Some(magic_ctor);
+    let alloc = allocate_slab(
+        &mut model, &mut table, &mut vmstat, 0, &s, 0,
+        gfp::GFP_ALLOWED_MASK_BOOT, SLAB_ALLOC_DEFAULT, NUMA_NO_NODE, &ZONELIST,
+    )
+    .unwrap()
+    .expect("seeded");
+    let mut out = [0u64; 2];
+    assert_eq!(
+        alloc_from_new_slab(&mut table, &mut lists, &s, alloc.base_pfn, &mut out, 2).unwrap(),
+        2
+    );
+    // The taken objects carry the ctor stamp.
+    for addr in out {
+        let mut buf = [0u8; 16];
+        table.read_into(addr, &mut buf).unwrap();
+        assert_eq!(u64::from_le_bytes(buf[0..8].try_into().unwrap()), 0xC70C_1234_5678_9ABCu64);
+        assert_eq!(buf[8], 0x42);
+    }
+    // The freelist objects were ctor'd too (next_slab_obj runs
+    // setup_object for them), and their freepointer at +32 is
+    // still the chain link.
+    let mut buf = [0u8; 8];
+    table.read_into(object_address(alloc.base_pfn, 64, 2), &mut buf).unwrap();
+    assert_eq!(u64::from_le_bytes(buf), 0xC70C_1234_5678_9ABCu64);
+    let idx = table.find_by_pfn(alloc.base_pfn).unwrap();
+    assert_eq!(table.get_freepointer(idx, 2).unwrap(), 3);
+}
+
 #[test]
 fn bk1_write_read_and_recycle_backing() {
     let mut model = seeded_model();
