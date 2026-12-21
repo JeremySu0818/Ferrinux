@@ -1,0 +1,75 @@
+//! `acpi_processor_power_init` / `acpi_processor_power_exit`
+//! flag legs (drivers/acpi/processor_idle.c:1151-1185):
+//! the cpuidle-driver and boot-param gates, the
+//! `power_setup_done` bookkeeping, and the thermal
+//! exit link removal order. cpuidle registration
+//! itself is a caller seam.
+
+/// The `pr->flags` power bookkeeping (value model).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PowerFlags {
+    pub power: bool,
+    pub power_setup_done: bool,
+}
+
+/// `acpi_processor_power_init` decision
+/// (processor_idle.c:1151-1185): returns
+/// `(setup_done, register_device)` — when the cpuidle
+/// driver is the ACPI idle driver and idle is not
+/// boot-disabled, a successful `get_power_info` marks
+/// `power_setup_done` and (when `power` is set) a
+/// device is registered; a registration failure
+/// clears `power_setup_done`.
+pub fn acpi_processor_power_init(
+    flags: &mut PowerFlags,
+    is_acpi_idle_driver: bool,
+    disabled_by_idle_boot_param: bool,
+    get_power_info_ok: bool,
+    register_ok: bool,
+) -> bool {
+    // Returns whether a cpuidle device was registered.
+    if !is_acpi_idle_driver || disabled_by_idle_boot_param {
+        return false;
+    }
+    if get_power_info_ok {
+        flags.power_setup_done = true;
+    }
+    if !flags.power {
+        return false;
+    }
+    if register_ok {
+        true
+    } else {
+        flags.power_setup_done = false;
+        false
+    }
+}
+
+/// `acpi_processor_power_exit` (processor_idle.c:1179):
+/// unregister the cpuidle device when `power` is set
+/// and clear `power_setup_done` (unless boot-disabled).
+pub fn acpi_processor_power_exit(
+    flags: &mut PowerFlags,
+    disabled_by_idle_boot_param: bool,
+) -> bool {
+    // Returns whether a device was unregistered.
+    if disabled_by_idle_boot_param {
+        return false;
+    }
+    let unregister = flags.power;
+    flags.power_setup_done = false;
+    unregister
+}
+
+/// `acpi_processor_thermal_exit` link removal order
+/// (processor_thermal.c:349-362): when a cooling
+/// device exists, remove `thermal_cooling`, then
+/// `device`, then unregister the cdev. Returns the
+/// sequence executed.
+pub fn acpi_processor_thermal_exit(has_cdev: bool) -> [&'static str; 3] {
+    if has_cdev {
+        ["thermal_cooling", "device", "unregister"]
+    } else {
+        ["", "", ""]
+    }
+}

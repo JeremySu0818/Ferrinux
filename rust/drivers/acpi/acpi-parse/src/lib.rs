@@ -49,6 +49,7 @@ pub mod battery;
 pub mod bm_check;
 pub mod cppc_probe;
 pub mod perflib;
+pub mod power_exit;
 pub mod power_info;
 pub mod power_verify;
 pub mod processor_thermal;

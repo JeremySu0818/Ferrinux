@@ -689,12 +689,17 @@ print at its upstream position).
   `docs/evidence/bm-check/`; image `46cee268…`):
   `acpi_processor_power_init_bm_check` in
   `acpi-parse::bm_check`. Host cells 4/4.
+- POWER INIT/EXIT FLAGS LANDED (matrix power-exit
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/power-exit/`; image `d9e436a6…`):
+  `acpi_processor_power_init`/`power_exit` flag legs
+  in `acpi-parse::power_exit`. Host cells 3/3.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_processor_power_exit` / idle exit).
+  `acpi_processor_setup_cpuidle_dev`).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
