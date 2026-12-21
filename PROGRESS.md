@@ -593,12 +593,16 @@ print at its upstream position).
   `docs/evidence/lpi-flatten/`; image `ca39aa72…`):
   `combine_lpi_states` + `flatten_lpi_states` in
   `acpi-parse::lpi`. Host cells 8/8.
+- PROCESSOR THERMAL STATE MATH LANDED (matrix
+  proc-thermal **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/proc-thermal/`; image `6c4a54a9…`):
+  `acpi-parse::processor_thermal`. Host cells 5/5.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  thermal `_TZP`/`_TMP` parse).
+  thermal `_TMP`/`_TZP` evaluation).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
