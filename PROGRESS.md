@@ -798,6 +798,10 @@ print at its upstream position).
   `docs/evidence/devtmpfs-req/`; image `c4cd7352…`):
   `drivers/base::devtmpfs` (request builders, parent
   walk, queue). Host cells 4/4.
+- FILE + OPEN PATH LANDED (matrix fs-open **pass=20
+  fail=0** (of 20); evidence `docs/evidence/fs-open/`;
+  image `26ba95cf…`): `fs-core::open` (`struct file`,
+  `do_open`, `vfs_open`). Host cells 4/4.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

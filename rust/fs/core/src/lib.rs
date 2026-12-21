@@ -20,6 +20,7 @@ pub mod dentry;
 pub mod inode;
 pub mod lookup;
 pub mod mount;
+pub mod open;
 pub mod superblock;
 
 /// NIL handle (no object).
@@ -164,3 +165,7 @@ pub const ENOTDIR: i32 = 20;
 pub const EPERM: i32 = 1;
 pub const ENODEV: i32 = 19;
 pub const EIO: i32 = 5;
+pub const EISDIR: i32 = 21;
+pub const EFTYPE: i32 = 61;
+pub const ENAMETOOLONG: i32 = 36;
+pub const ENOSPC: i32 = 28;
