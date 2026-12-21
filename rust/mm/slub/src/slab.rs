@@ -1096,10 +1096,9 @@ pub const LARGE_KMALLOC_CAP: usize = 16;
 /// The `__SetPageLargeKmalloc` page-state recording (slub.c:5443 — the
 /// large-kmalloc range list; the baseline marks the COMPOUND pages
 /// (`__GFP_COMP` added at :5432 — the kfree order knowledge, the
-/// :5417-5421 comment). The kfree/`__ksize` back-off consumers are out
-/// of slice (M-B.13f.4b recorded the `__ksize` PageLargeKmalloc
-/// back-off) — the mechanism lands with the allocator so they query
-/// it; the model: the (base_pfn, pages) range membership.
+/// :5417-5421 comment). The kfree consumer landed in
+/// [`crate::large`] (`free_large_kmalloc` + the `kfree` dispatch);
+/// the model: the (base_pfn, pages) range membership.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LargeKmallocTable {
     /// The recorded ranges — (base_pfn, pages = 1 << order).
@@ -1135,6 +1134,41 @@ impl LargeKmallocTable {
         self.ranges[..self.len]
             .iter()
             .any(|&(base, pages)| pfn >= base && pfn < base + pages)
+    }
+
+    /// `compound_order(page)` for the range containing `pfn`
+    /// (`pages = 1 << order`), without removing it.
+    pub fn order_at(&self, pfn: u64) -> Option<u32> {
+        self.ranges[..self.len]
+            .iter()
+            .find(|&&(base, pages)| pfn >= base && pfn < base + pages)
+            .map(|&(_, pages)| pages.trailing_zeros())
+    }
+
+    /// The recorded `(base_pfn, order)` of the range containing
+    /// `pfn` — the compound head for an interior address.
+    pub fn base_at(&self, pfn: u64) -> Option<(u64, u32)> {
+        self.ranges[..self.len]
+            .iter()
+            .find(|&&(base, pages)| pfn >= base && pfn < base + pages)
+            .map(|&(base, pages)| (base, pages.trailing_zeros()))
+    }
+
+    /// `__ClearPageLargeKmalloc(page)`: drop the range
+    /// containing `pfn` (shifting the tail down). Returns
+    /// whether a range was present.
+    pub fn remove(&mut self, pfn: u64) -> bool {
+        let Some(pos) = self
+            .ranges[..self.len]
+            .iter()
+            .position(|&(base, pages)| pfn >= base && pfn < base + pages)
+        else {
+            return false;
+        };
+        self.ranges.copy_within(pos + 1..self.len, pos);
+        self.len -= 1;
+        self.ranges[self.len] = (0, 0);
+        true
     }
 
     /// The recorded range count.

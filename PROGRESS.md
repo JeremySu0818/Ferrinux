@@ -48,14 +48,16 @@ denial-ordering tested). IRQ/NOLOCK deferral landed
 (`crate::defer`: `kfree_nolock` fast path +
 `defer_free`/`run_deferred_work`, contention-tested).
 The flush family landed (`crate::flush`: `pcs_flush_all` +
-`__pcs_flush_all_cpu`, RCU-deferred `rcu_free`).
+`__pcs_flush_all_cpu`, RCU-deferred `rcu_free`), and the
+large-kmalloc free path landed (`crate::large`:
+`free_large_kmalloc` + `kfree` dispatch).
 **Resume at:** the remaining baseline inventory (true SMP
 interleaving remains a model limit: exclusive `&mut`
 enforces exclusion, so SMP claims need real shared-state
 primitives); next bounded units from the inventory
-obligations, e.g. `kmem_cache_alloc_bulk` consumers,
-large-kmalloc `kfree` paths, or the next unimplemented
-obligation in `docs/inventory/08-functional-obligations.md`.
+obligations, e.g. `kmem_cache_alloc_bulk` consumers or
+the next unimplemented obligation in
+`docs/inventory/08-functional-obligations.md`.
 Security checks and runtime integration remain open.
 
 **Verified scope.** [Current verification record](docs/evidence/foundation-audit/README.md)

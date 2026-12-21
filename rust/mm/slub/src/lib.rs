@@ -53,6 +53,7 @@ pub mod init;
 pub mod init_chain;
 pub mod ksize;
 pub mod kmalloc;
+pub mod large;
 pub mod lock;
 pub mod pool;
 pub mod rcu;
