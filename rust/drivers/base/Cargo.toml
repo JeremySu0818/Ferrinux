@@ -11,5 +11,6 @@ test = false
 bench = false
 
 [dependencies]
+fs-core = { path = "../../fs/core" }
 kobject = { path = "../../lib/kobject" }
 resource = { path = "../../kernel/resource" }

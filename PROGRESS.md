@@ -802,6 +802,12 @@ print at its upstream position).
   fail=0** (of 20); evidence `docs/evidence/fs-open/`;
   image `26ba95cf…`): `fs-core::open` (`struct file`,
   `do_open`, `vfs_open`). Host cells 4/4.
+- DEVTMPFS MOUNT LANDED (matrix devtmpfs-mount
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/devtmpfs-mount/`; image `24530e69…`):
+  `drivers/base::devtmpfs_mount` (`vfs_kern_mount`,
+  `devtmpfs_init`, `devtmpfs_mount`) on fs-core.
+  Host cells 4/4.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
