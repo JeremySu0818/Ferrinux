@@ -178,6 +178,74 @@ impl ThermalCheckCount {
     }
 }
 
+/// Trip types (thermal.h enum order).
+pub const THERMAL_TRIP_CRITICAL: u8 = 0;
+pub const THERMAL_TRIP_HOT: u8 = 1;
+pub const THERMAL_TRIP_PASSIVE: u8 = 2;
+pub const THERMAL_TRIP_ACTIVE: u8 = 3;
+
+/// One `thermal_trip` table entry (probe build).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProbeTripEntry {
+    pub type_: u8,
+    pub temperature: i64,
+    /// Index into `active` (or -1 for critical/hot).
+    pub active_index: i32,
+}
+
+/// `ACPI_THERMAL_MAX_NR_TRIPS` (thermal.c:50): active + 3.
+pub const ACPI_THERMAL_MAX_NR_TRIPS: usize = ACPI_THERMAL_MAX_ACTIVE + 3;
+
+/// `acpi_thermal_probe` trip-table build
+/// (thermal.c:856-888): critical, hot, passive, then
+/// actives in order stopping at the first invalid one.
+/// Returns `(count, passive_delay, table)`.
+pub fn acpi_thermal_probe_trip_table(
+    tz: &AcpiThermal,
+    crit_temp: i64,
+    hot_temp: i64,
+    passive_delay: i32,
+) -> (usize, i32, [ProbeTripEntry; ACPI_THERMAL_MAX_NR_TRIPS]) {
+    let mut table = [ProbeTripEntry::default(); ACPI_THERMAL_MAX_NR_TRIPS];
+    let mut count = 0usize;
+    if crit_temp != THERMAL_TEMP_INVALID {
+        table[count] = ProbeTripEntry {
+            type_: THERMAL_TRIP_CRITICAL,
+            temperature: acpi_thermal_temp(tz, crit_temp),
+            active_index: -1,
+        };
+        count += 1;
+    }
+    if hot_temp != THERMAL_TEMP_INVALID {
+        table[count] = ProbeTripEntry {
+            type_: THERMAL_TRIP_HOT,
+            temperature: acpi_thermal_temp(tz, hot_temp),
+            active_index: -1,
+        };
+        count += 1;
+    }
+    if tz.passive.trip.temp_dk != THERMAL_TEMP_INVALID {
+        table[count] = ProbeTripEntry {
+            type_: THERMAL_TRIP_PASSIVE,
+            temperature: acpi_thermal_temp(tz, tz.passive.trip.temp_dk),
+            active_index: -1,
+        };
+        count += 1;
+    }
+    for (i, trip) in tz.active.iter().enumerate() {
+        if trip.temp_dk == THERMAL_TEMP_INVALID {
+            break;
+        }
+        table[count] = ProbeTripEntry {
+            type_: THERMAL_TRIP_ACTIVE,
+            temperature: acpi_thermal_temp(tz, trip.temp_dk),
+            active_index: i as i32,
+        };
+        count += 1;
+    }
+    (count, passive_delay, table)
+}
+
 /// `acpi_thermal_get_trip_points()` (thermal.c:461):
 /// init the passive trip, then actives until the first
 /// failure; the remaining actives are invalidated.

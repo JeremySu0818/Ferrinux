@@ -86,6 +86,49 @@ fn check_count_gate() {
 }
 
 #[test]
+fn probe_trip_table_order() {
+    let mut tz = AcpiThermal {
+        kelvin_offset: 273150,
+        ..Default::default()
+    };
+    tz.passive.trip.temp_dk = 3200;
+    tz.active[0].temp_dk = 3000;
+    tz.active[1].temp_dk = 3100;
+    tz.active[2].temp_dk = THERMAL_TEMP_INVALID;
+    tz.active[3].temp_dk = 3300; // after a hole: not reached
+    let (count, delay, table) = acpi_thermal_probe_trip_table(&tz, 3400, 3300, 7);
+    assert_eq!(count, 5);
+    assert_eq!(delay, 7);
+    assert_eq!(table[0].type_, THERMAL_TRIP_CRITICAL);
+    assert_eq!(table[0].temperature, 66850);
+    assert_eq!(table[1].type_, THERMAL_TRIP_HOT);
+    assert_eq!(table[2].type_, THERMAL_TRIP_PASSIVE);
+    assert_eq!(table[3].type_, THERMAL_TRIP_ACTIVE);
+    assert_eq!(table[3].active_index, 0);
+    assert_eq!(table[4].active_index, 1);
+}
+
+#[test]
+fn probe_trip_table_empty() {
+    // All trips invalidated, as after get_trip_points.
+    let mut tz = AcpiThermal {
+        kelvin_offset: 273150,
+        ..Default::default()
+    };
+    tz.passive.trip.temp_dk = THERMAL_TEMP_INVALID;
+    for trip in tz.active.iter_mut() {
+        trip.temp_dk = THERMAL_TEMP_INVALID;
+    }
+    let (count, _, _) = acpi_thermal_probe_trip_table(
+        &tz,
+        THERMAL_TEMP_INVALID,
+        THERMAL_TEMP_INVALID,
+        0,
+    );
+    assert_eq!(count, 0);
+}
+
+#[test]
 fn trip_points_loop() {
     let mut tz = AcpiThermal::default();
     let mut calls: Vec<i32> = Vec::new();
