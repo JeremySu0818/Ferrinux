@@ -1083,6 +1083,12 @@ print at its upstream position).
   `dd3ee23b…`): `fs-core::epoll_ctl`
   (`do_epoll_ctl`, `do_epoll_ctl_file`) with the
   watch-list on `Eventpoll`. Host cells 2/2.
+- INOTIFY LANDED (matrix fs-inotify **pass=20
+  fail=0** (of 20); evidence
+  `docs/evidence/fs-inotify/`; image
+  `ef4dd1cc…`): `fs-core::inotify`
+  (`do_inotify_init`, `inotify_add_watch`,
+  `inotify_rm_watch`). Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

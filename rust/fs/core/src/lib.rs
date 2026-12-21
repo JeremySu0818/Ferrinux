@@ -30,6 +30,7 @@ pub mod eventfd;
 pub mod fsync;
 pub mod getdents;
 pub mod inode;
+pub mod inotify;
 pub mod ioctl;
 pub mod ksys;
 pub mod ksys_lseek;
