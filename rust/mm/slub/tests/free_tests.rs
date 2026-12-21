@@ -1111,3 +1111,63 @@ fn sf9_ksize_surface() {
     assert_eq!(ksize(&state, ZERO_SIZE_PTR).unwrap(), 0);
     assert_eq!(__ksize(&state, ZERO_SIZE_PTR).unwrap(), 0);
 }
+
+// ===========================================================================
+// SF10: backing through the sheaf free path — a consumer object is
+// written, freed via __slab_free (pfmemalloc slow path), its
+// freepointer is decoded from raw backing, and the same object is
+// re-taken and rewritten.
+// ===========================================================================
+
+#[test]
+fn sf10_backing_through_sheaf_free() {
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 940, 1);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
+    let _main = setup_main(&mut state, a);
+    // The test caches use offset 0 (new_zero): freepointers sit at
+    // the object base.
+    let slab = new_slab(
+        &mut state, &mut model, &zonelist, a, 0, SLAB_ALLOC_DEFAULT, NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 940");
+    assert_eq!(slab.base_pfn, 940);
+    let mut out = [0u64; 1];
+    take_from_slab(&mut state, a, 940, &mut out, 1);
+    let obj = out[0];
+    let idx = state.table.find_by_pfn(940).unwrap();
+
+    let pattern: Vec<u8> = (0..64u8).map(|i| 0x30 + i).collect();
+    state.table.write_bytes(obj, &pattern).unwrap();
+    let mut got = [0u8; 64];
+    state.table.read_into(obj, &mut got).unwrap();
+    assert_eq!(got.as_slice(), pattern.as_slice());
+
+    // Slow-path free: the __slab_free merge writes obj0's freepointer
+    // (the old head, obj1) into obj0's backing bytes.
+    state.table.entry_mut(idx).unwrap().pfmemalloc = true;
+    kmem_cache_free(&mut state, &mut model, &zonelist, a, obj).unwrap();
+    state.table.entry_mut(idx).unwrap().pfmemalloc = false;
+    let e = state.table.entry(idx).unwrap();
+    assert_eq!(e.inuse, 0);
+    assert_eq!(e.freelist_head, 0);
+    let mut fp = [0u8; 8];
+    state.table.read_into(obj, &mut fp).unwrap();
+    assert_eq!(
+        u64::from_le_bytes(fp),
+        object_address(940, 64, 1),
+        "the merge stored an address in the freed object's backing"
+    );
+
+    // Re-take the same object from the partial head and rewrite it.
+    let again = get_from_partial_node(&mut state, a).unwrap().expect("head take");
+    assert_eq!(again, obj);
+    let pattern2: Vec<u8> = (0..64u8).map(|i| 0x70 + i).collect();
+    state.table.write_bytes(again, &pattern2).unwrap();
+    let mut got2 = [0u8; 64];
+    state.table.read_into(again, &mut got2).unwrap();
+    assert_eq!(got2.as_slice(), pattern2.as_slice());
+}
