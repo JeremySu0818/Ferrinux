@@ -63,6 +63,9 @@ pub const MAY_NOT_BLOCK: u32 = 0x0000_0080;
 pub const S_IMMUTABLE: u32 = 1 << 3;
 pub const S_APPEND: u32 = 1 << 2;
 
+/// `S_ISVTX` sticky bit (uapi/linux/stat.h).
+pub const S_ISVTX: u32 = 0o1000;
+
 /// Superblock flags (include/linux/fs/super_types.h).
 pub const SB_RDONLY: u32 = 1 << 0;
 pub const SB_I_NODEV: u32 = 0x0000_0004;

@@ -826,6 +826,11 @@ print at its upstream position).
   `fs-core::path_openat` (`path_openat`, `do_file_open`
   retry ladder, `do_o_path`, `do_tmpfile`); pinned
   `LOOKUP_*` table correction. Host cells 5/5.
+- MAY CREATE LANDED (matrix fs-may-create
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-may-create/`; image `f0ebea13…`):
+  `fs-core::create` (`may_create_dentry`,
+  `may_create_in_sticky`). Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

@@ -3,8 +3,13 @@
 //! parent's `i_op` (modeled as caller callbacks).
 
 use super::dentry::DentryTable;
-use super::inode::{init_special_inode, InodeTable};
-use super::{EEXIST, ENOMEM, ENOENT, ENOTDIR, EPERM, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFREG, S_IFSOCK};
+use super::inode::{init_special_inode, Inode, InodeTable};
+use super::permission::{inode_permission, Cred};
+use super::superblock::FileSystemRegistry;
+use super::{
+    EACCES, EEXIST, ENOMEM, ENOENT, ENOTDIR, EPERM, MAY_EXEC, MAY_WRITE, NIL, S_IFBLK, S_IFCHR,
+    S_IFDIR, S_IFIFO, S_IFLNK, S_IFREG, S_IFSOCK, S_IFMT, S_ISVTX,
+};
 
 /// `vfs_mkdir()` (fs/namei.c): create a directory
 /// inode under `parent` and instantiate `dentry`.
@@ -163,4 +168,75 @@ pub fn mknod_capable(cap_mknod: bool) -> i32 {
     } else {
         -EPERM
     }
+}
+
+/// `may_create_dentry()` (fs/namei.c:3737): the child
+/// must not exist, the parent must be live, and the
+/// caller needs `MAY_WRITE | MAY_EXEC` on the parent.
+/// `dir` is the parent inode handle; `child` is the
+/// new dentry handle (negative in the normal path).
+pub fn may_create_dentry(
+    reg: &FileSystemRegistry,
+    cred: &Cred,
+    dentries: &DentryTable,
+    inodes: &InodeTable,
+    dir: usize,
+    child: usize,
+) -> i32 {
+    if let Some(child_d) = dentries.get(child) {
+        if child_d.d_inode != NIL {
+            return -EEXIST;
+        }
+    }
+    let Some(dir_inode) = inodes.get(dir) else {
+        return -ENOENT; // IS_DEADDIR model
+    };
+    if !dir_inode.allocated {
+        return -ENOENT;
+    }
+    inode_permission(reg, cred, dir_inode, MAY_WRITE | MAY_EXEC)
+}
+
+/// `may_create_in_sticky()` (fs/namei.c:1416): block
+/// an `O_CREAT` open of an existing FIFO / regular
+/// file in a sticky directory when the protected_*
+/// sysctls say so and the caller owns neither the
+/// file nor the directory. `dir_mode` / `dir_uid` are
+/// the parent directory's mode and owner.
+#[allow(clippy::too_many_arguments)] // the pinned may_create_in_sticky context
+pub fn may_create_in_sticky(
+    cred: &Cred,
+    dir_mode: u32,
+    dir_uid: u32,
+    inode: &Inode,
+    protected_fifos: i32,
+    protected_regular: i32,
+) -> i32 {
+    if dir_mode & S_ISVTX == 0 {
+        return 0;
+    }
+    if inode.i_mode & S_IFMT == S_IFREG && protected_regular == 0 {
+        return 0;
+    }
+    if inode.i_mode & S_IFMT == S_IFIFO && protected_fifos == 0 {
+        return 0;
+    }
+    if inode.i_uid == dir_uid {
+        return 0;
+    }
+    if inode.i_uid == cred.fsuid {
+        return 0;
+    }
+    if dir_mode & 0o002 != 0 {
+        return -EACCES;
+    }
+    if dir_mode & 0o020 != 0 {
+        if protected_fifos >= 2 && inode.i_mode & S_IFMT == S_IFIFO {
+            return -EACCES;
+        }
+        if protected_regular >= 2 && inode.i_mode & S_IFMT == S_IFREG {
+            return -EACCES;
+        }
+    }
+    0
 }
