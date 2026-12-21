@@ -148,6 +148,33 @@ fn state_quirks_percentage() {
 }
 
 #[test]
+fn info_method_selection() {
+    // _BIX preferred when present.
+    let (table, use_bix) = battery_info_method(true, true, true, false).unwrap();
+    assert!(use_bix);
+    assert_eq!(table.len(), EXTENDED_INFO_OFFSETS.len());
+    // Broken _BIX package: skip the revision offset.
+    let (table, use_bix) = battery_info_method(true, true, true, true).unwrap();
+    assert!(use_bix);
+    assert_eq!(table.len(), EXTENDED_INFO_OFFSETS.len() - 1);
+    // _BIX unavailable: _BIF.
+    let (table, use_bix) = battery_info_method(true, false, true, false).unwrap();
+    assert!(!use_bix);
+    assert_eq!(table.len(), INFO_OFFSETS.len());
+    // Neither: -ENODEV.
+    assert_eq!(battery_info_method(false, false, false, false), Err(-19));
+}
+
+#[test]
+fn state_cache_window() {
+    // update_time 1000, cache 1000 ms at 1000 Hz: hit
+    // until jiffies 2000.
+    assert!(battery_state_cache_hit(1000, 1500, 1000, 1000));
+    assert!(!battery_state_cache_hit(1000, 2000, 1000, 1000));
+    assert!(!battery_state_cache_hit(0, 1500, 1000, 1000));
+}
+
+#[test]
 fn degraded_cap_and_is_full() {
     let mut b = AcpiBattery::default();
     b.full_charge_capacity = 4000;

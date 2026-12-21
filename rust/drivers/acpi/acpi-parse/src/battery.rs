@@ -270,6 +270,38 @@ pub fn battery_apply_state_quirks(battery: &mut AcpiBattery, quirks: &BatteryQui
     }
 }
 
+/// `acpi_battery_get_info` method selection
+/// (battery.c:570-609): when `_BIX` is present, try it
+/// first and fall back to `_BIF`; a broken `_BIX`
+/// package skips the revision offset. Returns the
+/// table used (`true` = `_BIX`) or `Err(-19)` when
+/// neither method evaluates.
+pub fn battery_info_method(
+    xinfo_present: bool,
+    bix_available: bool,
+    bif_available: bool,
+    bix_broken_package: bool,
+) -> Result<(&'static [BatteryField], bool), i32> {
+    if xinfo_present && bix_available {
+        if bix_broken_package {
+            return Ok((&EXTENDED_INFO_OFFSETS[1..], true));
+        }
+        return Ok((EXTENDED_INFO_OFFSETS, true));
+    }
+    if bif_available {
+        return Ok((INFO_OFFSETS, false));
+    }
+    Err(-19) // -ENODEV
+}
+
+/// `acpi_battery_get_state` cache window
+/// (battery.c:620-623): skip re-evaluation while
+/// `jiffies < update_time + msecs_to_jiffies(cache_time)`
+/// and `update_time` is set.
+pub fn battery_state_cache_hit(update_time: u64, jiffies: u64, cache_time_ms: u64, hz: u64) -> bool {
+    update_time != 0 && jiffies < update_time + cache_time_ms * hz / 1000
+}
+
 /// `acpi_battery_is_full()` (battery.c:572): unknown or
 /// zero capacity is not full; full-charge equality or
 /// capacity ≥ design capacity.
