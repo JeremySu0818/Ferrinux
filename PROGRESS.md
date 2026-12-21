@@ -291,10 +291,22 @@ print at its upstream position).
   VGA device (gates 0x1251-0x1259). Host cells 4/4.
   Remaining vt runtime legs (console_timer,
   selection/SAK, con_switch/scrollback, vt_ioctl)
-  stay open. Next: continue the functional track
-  from `docs/inventory/08-functional-obligations.md`
-  (F.10 tables lifecycle — derive the next
-  dependency-ready item from the pinned call graph).
+  stay open.
+- RUNTIME ACPI TABLE REGISTRY LANDED (matrix
+  tbregistry **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/tbregistry/`; image `07662d31…`):
+  `acpi-acpica::tbregistry` — acquire/verify
+  (checksum + duplication)/install/get/uninstall/
+  unload over the F.15a root-table list; the F.15a
+  window exercises it over the LIVE tables (gates
+  `reg-*`). Host cells 6/6.
+  Next: continue the functional track from
+  `docs/inventory/08-functional-obligations.md`
+  (derive the next dependency-ready item from the
+  pinned call graph — remaining candidates: the
+  console_timer blank/restore legs, F.16d-2
+  hv_bit fidelity, the F.10 processor/SCI glue,
+  and the recurrence-audit replacement queue).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

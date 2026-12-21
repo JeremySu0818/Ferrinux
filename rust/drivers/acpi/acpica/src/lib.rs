@@ -31,6 +31,7 @@ pub mod hw;
 pub mod hwxface;
 pub mod osl;
 pub mod tbtables;
+pub mod tbregistry;
 
 /// `ACPI_INTERRUPT_NOT_HANDLED` / `ACPI_INTERRUPT_HANDLED`
 /// (include/acpi/acenv.h: 0/1).
@@ -64,6 +65,15 @@ pub enum AStatus {
     /// `AE_INVALID_TABLE_LENGTH` (tbutils.c:290): RSDT/XSDT length
     /// below header + one entry.
     InvalidTableLength,
+    /// `AE_BAD_SIGNATURE` (tbdata.c:524): the acquired table's
+    /// signature does not match the expected one.
+    BadSignature,
+    /// `AE_CTRL_TERMINATE` (tbdata.c:447): the table is already
+    /// registered (verified, not loaded) — the reinstall leg.
+    CtrlTerminate,
+    /// `AE_TYPE` (tbxfload.c:443): `acpi_unload_table(1)` — the
+    /// DSDT owner cannot be unloaded.
+    Type,
 }
 
 impl AStatus {

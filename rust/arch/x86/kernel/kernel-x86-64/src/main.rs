@@ -29857,6 +29857,83 @@ fn f15a_acpi_boot_table_init(zp: usize, reserved: &mut memblock::RegionList) {
     {
         panic_model_f15_tables(b"dsdt-drift", dsdtd.address);
     }
+    // ---- runtime registry exercise (tbregistry: the post-install
+    // acpi_get_table / acquire / verify / install-standard /
+    // uninstall legs over the LIVE list). Silent upstream; fail-loud
+    // state gates only.
+    {
+        use acpi_acpica::tbregistry as tb;
+        if tb::get_table(list, b"FACP", 0) != Some(globals.fadt_index)
+            || tb::get_table(list, b"DSDT", 0) != Some(globals.dsdt_index)
+            || tb::get_table(list, b"XXXX", 0).is_some()
+        {
+            panic_model_f15_tables(b"reg-get", globals.fadt_index as u64);
+        }
+        let facp = &list.tables[globals.fadt_index as usize];
+        if tb::get_table_with_length(list, b"FACP", 0, facp.length).is_err()
+            || tb::get_table_with_length(list, b"FACP", 0, facp.length + 1).is_ok()
+        {
+            panic_model_f15_tables(b"reg-getlen", facp.length as u64);
+        }
+        // Acquire + verify the live FACP header/body.
+        let mut desc = match tb::acquire_temp_table(
+            &mut F15Src,
+            facp.address,
+            acpi_acpica::tbtables::ORIGIN_PHYSICAL,
+        ) {
+            Ok(d) => d,
+            Err(_) => panic_model_f15_tables(b"reg-acquire", facp.address),
+        };
+        if desc.signature != *b"FACP" || desc.length != facp.length {
+            panic_model_f15_tables(b"reg-acquire-desc", desc.length as u64);
+        }
+        // Verification-disabled family: the installed entries are
+        // unverified, so the duplication check skips them and the
+        // temp verifies clean. Verification-enabled family: the
+        // entry is verified + unloaded → AE_CTRL_TERMINATE.
+        match tb::verify_temp_table(&mut F15Src, list, &mut desc, Some(b"FACP")) {
+            Ok(()) if !verify => {
+                if desc.flags & acpi_acpica::tbtables::TABLE_IS_VERIFIED == 0 {
+                    panic_model_f15_tables(b"reg-verify-flag", 0);
+                }
+            }
+            Err(acpi_acpica::AStatus::CtrlTerminate) if verify => {}
+            _ => panic_model_f15_tables(b"reg-verify", 0),
+        }
+        // Reinstalling the same live table on a SCRATCH copy:
+        // verification-enabled family → the existing entry is
+        // verified+unloaded, so the terminate leg returns its
+        // index without growing the list; verification-disabled
+        // family → the installed entry is unverified, the
+        // duplication check skips it, and a fresh descriptor is
+        // appended (upstream installs a second copy here too).
+        let before = list.current_table_count;
+        let mut reinstall = *list;
+        match tb::install_standard_table(
+            &mut F15Src,
+            &mut reinstall,
+            facp.address,
+            acpi_acpica::tbtables::ORIGIN_PHYSICAL,
+            true,
+            false,
+        ) {
+            Ok(i) if verify && i == globals.fadt_index && reinstall.current_table_count == before => {}
+            Ok(i) if !verify && i == before && reinstall.current_table_count == before + 1 => {}
+            _ => panic_model_f15_tables(b"reg-reinstall", 0),
+        }
+        // DSDT-owner unload refusal + uninstall on a scratch copy.
+        if tb::unload_table(list, 1) != Err(acpi_acpica::AStatus::Type) {
+            panic_model_f15_tables(b"reg-unload-dsdt", 0);
+        }
+        let mut scratch = *list;
+        tb::uninstall_table(&mut scratch, globals.fadt_index);
+        if scratch.tables[globals.fadt_index as usize].address != 0
+            || scratch.current_table_count != before
+            || tb::get_table(&scratch, b"FACP", 0).is_some()
+        {
+            panic_model_f15_tables(b"reg-uninstall", 0);
+        }
+    }
 }
 
 /// M-B.5c body (see the section header) — the setup_arch-mid →
