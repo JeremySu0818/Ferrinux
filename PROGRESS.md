@@ -44,8 +44,14 @@ landed (`crate::lsm`: `security_inode_permission` last in
 `inode_permission_lsm`/`may_open_lsm`, `security_file_open`
 before `->open`, `security_file_post_open` before truncate,
 `security_file_truncate` after `get_write_access`;
-denial-ordering tested). **Resume at:** SMP/IRQ deferral
-and the remaining baseline inventory.
+denial-ordering tested). IRQ/NOLOCK deferral landed
+(`crate::defer`: `kfree_nolock` fast path +
+`defer_free`/`run_deferred_work`, contention-tested).
+**Resume at:** the remaining baseline inventory (true SMP
+interleaving remains a model limit: exclusive `&mut`
+enforces exclusion, so SMP claims need real shared-state
+primitives); next bounded units: `pcs_flush_all` /
+cpu-hotremove flush, then the inventory obligations.
 Security checks and runtime integration remain open.
 
 **Verified scope.** [Current verification record](docs/evidence/foundation-audit/README.md)

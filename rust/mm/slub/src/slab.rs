@@ -238,6 +238,8 @@ pub enum SlabError {
     /// A cache ctor for an object above the model's 4096-byte
     /// ctor buffer bound (the ctor cannot run over it).
     CtorObjectTooLarge(u32),
+    /// The `deferred_percpu_work.objects` queue reached its bound.
+    DeferredQueueOverflow,
     /// The `kmem_cache_zalloc(kmem_cache, ...)` descriptor allocation
     /// NULL (the baseline's callers: `create_kmalloc_cache`'s OOM panic
     /// — slab_common.c:746-748; `bootstrap`'s NO check — the memcpy-to-

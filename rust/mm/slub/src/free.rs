@@ -19,14 +19,15 @@
 //! ALLOC side (`alloc_from_pcs_bulk`/`__kmem_cache_alloc_bulk`/
 //! `kmem_cache_alloc_bulk` — [`crate::sheaf`]).
 //!
+//! `kfree_nolock` / `defer_free` / `deferred_percpu_work_fn`
+//! LANDED in [`crate::defer`] (the NOLOCK free path: the
+//! `can_free_to_pcs && free_to_pcs(allow_spin=false)` fast
+//! path + the llist deferral drained at IRQ exit; the
+//! `objects_by_rcu` / `rcu_sheaves` drains remain out of
+//! slice — RCU sheaves defer through [`crate::rcu`]).
+//!
 //! DEFERRED (recorded — the consumer/out-of-slice inventory; the
 //! M-B.13f.4c line-verified reachability — design §3.16):
-//! - `kfree_nolock` (slub.c:6903-6960 — the NOLOCK free path: the
-//!   kasan hooks (no quarantine) + `can_free_to_pcs && free_to_pcs
-//!   (allow_spin=false)` fast + `defer_free` (slub.c:6557-6568 — the
-//!   llist_add + irq_work_queue → `deferred_percpu_work_fn` :6509);
-//!   the NMI-context consumer (kmalloc_nolock) — out of slice; the
-//!   underlying free_to_pcs/__slab_free mechanisms landed).
 //! - `pcs_flush_all` (slub.c:3048-3073 — `sheaf_flush_main`'s caller
 //!   :3072: the spare/rcu_free take + the flush/free + the call_rcu
 //!   and the main flush) ← `slub_flush_work_fn` (:4067-4074 — the work
