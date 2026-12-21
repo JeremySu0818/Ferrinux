@@ -1042,6 +1042,11 @@ print at its upstream position).
   (`do_pipe_flags`, `create_pipe_files`); fd
   allocation now reserves slots immediately.
   Host cells pipe 2/2.
+- GETDENTS64 LANDED (matrix fs-getdents **pass=20
+  fail=0** (of 20); evidence `docs/evidence/fs-getdents/`;
+  image `7fbe9edf…`): `fs-core::getdents`
+  (`do_getdents64`, `iterate_dir`, `filldir64`).
+  Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

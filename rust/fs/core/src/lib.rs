@@ -25,6 +25,7 @@ pub mod fallocate;
 pub mod fcntl;
 pub mod fdtable;
 pub mod fsync;
+pub mod getdents;
 pub mod inode;
 pub mod ioctl;
 pub mod ksys;
