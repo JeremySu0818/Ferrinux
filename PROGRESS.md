@@ -513,6 +513,12 @@ print at its upstream position).
   `docs/evidence/proc-cst/`; image `bcd79f2b…`):
   _CST package validation + per-state parsing in
   `acpi-parse::processor_cst`. Host cells 4/4.
+- IOAPIC RESOURCES LANDED (matrix ioapic-res
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/ioapic-res/`; image `fcb79129…`):
+  `ioapic_setup_resources` + window fill +
+  `ioapic_insert_resources` in the apic crate.
+  Host cells 2/2.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the

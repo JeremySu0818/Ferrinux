@@ -62,6 +62,7 @@
 /// access, and the enable_IO_APIC/clear_IO_APIC/mp_register_ioapic/
 /// find_isa_irq_* legs of arch/x86/kernel/apic/io_apic.c.
 pub mod ioapic;
+pub mod ioapic_resources;
 pub mod vector;
 
 /// Register offsets + bit definitions — frozen

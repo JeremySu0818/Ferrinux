@@ -6,4 +6,5 @@ license = "GPL-2.0-only"
 
 [dependencies]
 irq-matrix = { path = "../../../../kernel/irq/matrix" }
+resource = { path = "../../../../kernel/resource" }
 x86-irq = { path = "../irq" }

@@ -32,6 +32,7 @@ name = "apic"
 version = "0.0.0"
 dependencies = [
  "irq-matrix",
+ "resource",
  "x86-irq",
 ]
 
