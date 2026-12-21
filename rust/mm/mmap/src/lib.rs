@@ -179,6 +179,41 @@ pub trait VmaStore {
     ) -> Result<u64, i32>;
     /// Rebuild the store from a dense, sorted VMA list.
     fn replace_all(&mut self, vmas: &[VmArea]) -> Result<(), i32>;
+    /// The record at slot `idx`, by value.
+    fn get(&self, idx: usize) -> Option<VmArea>;
+    /// Replace the record at slot `idx`.
+    fn set(&mut self, idx: usize, vma: VmArea) -> bool;
+    /// Remove the slot at `idx`, freeing its backing object.
+    fn remove_at(&mut self, idx: usize) -> bool;
+    /// Split the VMA at slot `idx` at `addr`; returns the right slot.
+    fn split_vma(&mut self, idx: usize, addr: u64) -> Result<usize, i32>;
+    fn brk(&self) -> u64;
+    fn set_brk(&mut self, brk: u64);
+    fn start_brk(&self) -> u64;
+    fn locked_vm(&self) -> u64;
+
+    /// `vma_merge` pass: adjacent VMAs with identical flags and
+    /// file, contiguous `pgoff`, and no special flags coalesce.
+    fn merge_adjacent(&mut self) {
+        let mut i = 0;
+        while i + 1 < self.map_count() {
+            let (Some(a), Some(b)) = (self.get(i), self.get(i + 1)) else {
+                i += 1;
+                continue;
+            };
+            if a.vm_end == b.vm_start
+                && a.vm_flags == b.vm_flags
+                && a.vm_file == b.vm_file
+                && a.vm_flags & VM_SPECIAL == 0
+                && a.vm_pgoff + ((a.vm_end - a.vm_start) >> PAGE_SHIFT) == b.vm_pgoff
+            {
+                self.set(i, VmArea { vm_end: b.vm_end, ..a });
+                self.remove_at(i + 1);
+            } else {
+                i += 1;
+            }
+        }
+    }
 }
 
 impl VmaStore for MmStruct {
@@ -226,6 +261,44 @@ impl VmaStore for MmStruct {
         self.vmas = core::array::from_fn(|i| vmas.get(i).copied());
         self.map_count = vmas.len();
         Ok(())
+    }
+    fn get(&self, idx: usize) -> Option<VmArea> {
+        self.vmas.get(idx).copied().flatten()
+    }
+    fn set(&mut self, idx: usize, vma: VmArea) -> bool {
+        match self.vmas.get_mut(idx) {
+            Some(slot) => {
+                *slot = Some(vma);
+                true
+            }
+            None => false,
+        }
+    }
+    fn remove_at(&mut self, idx: usize) -> bool {
+        if idx >= self.map_count {
+            return false;
+        }
+        for j in idx..self.map_count - 1 {
+            self.vmas[j] = self.vmas[j + 1].take();
+        }
+        self.vmas[self.map_count - 1] = None;
+        self.map_count -= 1;
+        true
+    }
+    fn split_vma(&mut self, idx: usize, addr: u64) -> Result<usize, i32> {
+        split_vma(self, idx, addr)
+    }
+    fn brk(&self) -> u64 {
+        self.brk
+    }
+    fn set_brk(&mut self, brk: u64) {
+        self.brk = brk;
+    }
+    fn start_brk(&self) -> u64 {
+        self.start_brk
+    }
+    fn locked_vm(&self) -> u64 {
+        self.locked_vm
     }
 }
 
@@ -551,39 +624,6 @@ pub fn do_munmap<S: VmaStore>(mm: &mut S, start: u64, len: u64) -> Result<(), i3
     Ok(())
 }
 
-/// Merge pass over the sorted VMA list
-/// (`vma_merge` in `mprotect_fixup` /
-/// `mlock_fixup`): adjacent VMAs with
-/// identical flags and file, contiguous
-/// `pgoff`, and no special flags coalesce.
-fn merge_adjacent(mm: &mut MmStruct) {
-    let mut i = 0;
-    while i + 1 < mm.map_count {
-        let (Some(a), Some(b)) = (mm.vmas[i], mm.vmas[i + 1]) else {
-            i += 1;
-            continue;
-        };
-        if a.vm_end == b.vm_start
-            && a.vm_flags == b.vm_flags
-            && a.vm_file == b.vm_file
-            && a.vm_flags & VM_SPECIAL == 0
-            && a.vm_pgoff + ((a.vm_end - a.vm_start) >> PAGE_SHIFT) == b.vm_pgoff
-        {
-            mm.vmas[i] = Some(VmArea {
-                vm_end: b.vm_end,
-                ..a
-            });
-            for j in (i + 1)..mm.map_count - 1 {
-                mm.vmas[j] = mm.vmas[j + 1].take();
-            }
-            mm.vmas[mm.map_count - 1] = None;
-            mm.map_count -= 1;
-        } else {
-            i += 1;
-        }
-    }
-}
-
 /// `split_vma()` (mm/vma.c): split the VMA at
 /// `addr`, inserting a clone for the right part
 /// with `vm_pgoff` advanced. Returns the index of
@@ -617,8 +657,8 @@ fn split_vma(mm: &mut MmStruct, idx: usize, addr: u64) -> Result<usize, i32> {
 /// boundaries; a `prot` bit without its `MAY*`
 /// bit is `-EACCES`).
 #[allow(clippy::too_many_arguments)] // the pinned do_mprotect_pkey context
-pub fn do_mprotect(
-    mm: &mut MmStruct,
+pub fn do_mprotect<S: VmaStore>(
+    mm: &mut S,
     start: u64,
     len: u64,
     prot: u32,
@@ -662,15 +702,18 @@ pub fn do_mprotect(
     let requested = vm_flags_from(prot, 0) & VM_ACCESS_FLAGS;
     let mut i = 0;
     while cursor < end {
-        while i < mm.map_count && mm.vmas[i].unwrap().vm_end <= cursor {
-            i += 1;
+        while i < mm.map_count() {
+            match mm.get(i) {
+                Some(v) if v.vm_end <= cursor => i += 1,
+                _ => break,
+            }
         }
-        let Some(v) = mm.vmas.get(i).copied().flatten() else {
-            merge_adjacent(mm);
+        let Some(v) = mm.get(i) else {
+            mm.merge_adjacent();
             return Err(-12);
         };
         if v.vm_start > cursor {
-            merge_adjacent(mm);
+            mm.merge_adjacent();
             return Err(-12);
         }
         let mut bits = requested;
@@ -682,24 +725,28 @@ pub fn do_mprotect(
             || bits & VM_WRITE != 0 && v.vm_flags & VM_MAYWRITE == 0
             || bits & VM_EXEC != 0 && v.vm_flags & VM_MAYEXEC == 0
         {
-            merge_adjacent(mm);
+            mm.merge_adjacent();
             return Err(-13);
         }
         if bits != v.vm_flags & VM_ACCESS_FLAGS {
             if v.vm_start < cursor {
-                i = split_vma(mm, i, cursor)?;
+                i = mm.split_vma(i, cursor)?;
             }
             if v.vm_end > end {
-                split_vma(mm, i, end)?;
+                mm.split_vma(i, end)?;
             }
-            mm.vmas[i].as_mut().unwrap().vm_flags = (v.vm_flags & !VM_ACCESS_FLAGS) | bits;
+            let current = mm.get(i).expect("split VMA");
+            mm.set(i, VmArea {
+                vm_flags: (current.vm_flags & !VM_ACCESS_FLAGS) | bits,
+                ..current
+            });
         }
         cursor = v.vm_end.min(end);
         i += 1;
     }
     // `mprotect_fixup` merges VMAs whose flags
     // became identical again.
-    merge_adjacent(mm);
+    mm.merge_adjacent();
     Ok(())
 }
 
@@ -714,8 +761,8 @@ pub const MREMAP_DONTUNMAP: u32 = 4;
 /// `MREMAP_MAYMOVE`). `MREMAP_DONTUNMAP` leaves
 /// the source mapping intact.
 #[allow(clippy::too_many_arguments)] // the pinned do_mremap context
-pub fn do_mremap(
-    mm: &mut MmStruct,
+pub fn do_mremap<S: VmaStore>(
+    mm: &mut S,
     addr: u64,
     old_len: u64,
     new_len: u64,
@@ -730,13 +777,13 @@ pub fn do_mremap(
     if addr & (PAGE_SIZE - 1) != 0 {
         return Err(-22);
     }
-    if new_len == 0 || new_len > mm.task_size {
+    if new_len == 0 || new_len > mm.task_size() {
         return Err(-22);
     }
     let implies_new_addr =
         flags & MREMAP_FIXED != 0 || (flags & MREMAP_MAYMOVE != 0 && new_addr != 0);
     if implies_new_addr {
-        if new_addr > mm.task_size.saturating_sub(new_len) || new_addr & (PAGE_SIZE - 1) != 0 {
+        if new_addr > mm.task_size().saturating_sub(new_len) || new_addr & (PAGE_SIZE - 1) != 0 {
             return Err(-22);
         }
         if flags & MREMAP_FIXED != 0 && flags & MREMAP_MAYMOVE == 0 {
@@ -746,13 +793,13 @@ pub fn do_mremap(
             return Err(-22);
         }
     }
-    let Some(vma_idx) = mm.vmas.iter().position(|s| {
-        s.as_ref()
+    let Some(vma_idx) = (0..mm.map_count()).find(|&i| {
+        mm.get(i)
             .is_some_and(|v| v.vm_start <= addr && addr < v.vm_end)
     }) else {
         return Err(-22);
     };
-    let vma = mm.vmas[vma_idx].unwrap();
+    let vma = mm.get(vma_idx).expect("containing VMA");
     if old_len > vma.vm_end - addr {
         return Err(-22);
     }
@@ -766,17 +813,21 @@ pub fn do_mremap(
     // Grow in place when the following VMA leaves
     // room and no move was requested.
     if !implies_new_addr {
-        let next_start = mm.vmas[vma_idx + 1..]
-            .iter()
-            .find_map(|s| s.as_ref().map(|v| v.vm_start));
+        let next_start = mm
+            .get(vma_idx + 1)
+            .map(|v| v.vm_start);
         if addr + old_len == vma.vm_end
-            && addr + new_len <= next_start.unwrap_or(mm.task_size)
-            && addr + new_len <= mm.task_size
+            && addr + new_len <= next_start.unwrap_or_else(|| mm.task_size())
+            && addr + new_len <= mm.task_size()
         {
             if vma.vm_flags & VM_LOCKED != 0 {
-                mm.locked_vm += (new_len - old_len) >> PAGE_SHIFT;
+                mm.add_locked_vm(((new_len - old_len) >> PAGE_SHIFT) as i64);
             }
-            mm.vmas[vma_idx].as_mut().unwrap().vm_end = addr + new_len;
+            let current = mm.get(vma_idx).expect("growing VMA");
+            mm.set(vma_idx, VmArea {
+                vm_end: addr + new_len,
+                ..current
+            });
             return Ok(addr);
         }
         // `MREMAP_MAYMOVE` without a hint: fall
@@ -885,7 +936,7 @@ fn madvise_behavior_valid(behavior: i32) -> bool {
 /// (`WILLNEED` / `DONTNEED` / `FREE` / `COLD` /
 /// `PAGEOUT` / `POPULATE_*`) have no VMA-level
 /// effect in this model.
-pub fn do_madvise(mm: &mut MmStruct, start: u64, len_in: u64, behavior: i32) -> Result<(), i32> {
+pub fn do_madvise<S: VmaStore>(mm: &mut S, start: u64, len_in: u64, behavior: i32) -> Result<(), i32> {
     if !madvise_behavior_valid(behavior) {
         return Err(-22); // -EINVAL
     }
@@ -909,8 +960,8 @@ pub fn do_madvise(mm: &mut MmStruct, start: u64, len_in: u64, behavior: i32) -> 
     let mut n = 0;
     let mut cursor = start;
     let mut gap = false;
-    for (i, slot) in mm.vmas.iter().enumerate() {
-        let Some(v) = slot else { continue };
+    for i in 0..mm.map_count() {
+        let Some(v) = mm.get(i) else { continue };
         if v.vm_end <= start || v.vm_start >= end {
             continue;
         }
@@ -932,7 +983,7 @@ pub fn do_madvise(mm: &mut MmStruct, start: u64, len_in: u64, behavior: i32) -> 
         return if gap { Err(-12) } else { Ok(()) };
     }
     for &i in &idxs[..n] {
-        let v = mm.vmas[i].unwrap();
+        let v = mm.get(i).expect("madvise VMA");
         let mut flags = v.vm_flags;
         match behavior {
             MADV_NORMAL => flags &= !(VM_SEQ_READ | VM_RAND_READ),
@@ -962,9 +1013,12 @@ pub fn do_madvise(mm: &mut MmStruct, start: u64, len_in: u64, behavior: i32) -> 
             // Page-level behaviors: no VMA state.
             _ => {}
         }
-        mm.vmas[i].as_mut().unwrap().vm_flags = flags;
+        mm.set(i, VmArea {
+            vm_flags: flags,
+            ..v
+        });
     }
-    merge_adjacent(mm);
+    mm.merge_adjacent();
     if gap {
         return Err(-12); // -ENOMEM
     }
@@ -1001,15 +1055,15 @@ pub const STACK_GUARD_GAP: u64 = 256 << PAGE_SHIFT;
 /// previous `brk` unchanged. No heap is set
 /// up when `mm.brk == 0`, so growth starts
 /// from `mm.start_brk`.
-pub fn do_brk(mm: &mut MmStruct, brk: u64, max_map_count: usize) -> u64 {
+pub fn do_brk<S: VmaStore>(mm: &mut S, brk: u64, max_map_count: usize) -> u64 {
     let newbrk = page_align(brk);
-    let oldbrk = mm.brk;
-    let base = if oldbrk == 0 { mm.start_brk } else { oldbrk };
+    let oldbrk = mm.brk();
+    let base = if oldbrk == 0 { mm.start_brk() } else { oldbrk };
     if brk <= oldbrk && oldbrk != 0 {
         if newbrk >= oldbrk {
             // Aligned request unchanged: only the
             // recorded brk moves.
-            mm.brk = brk;
+            mm.set_brk(brk);
             return brk;
         }
         // Shrink: need a VMA containing `newbrk`
@@ -1023,14 +1077,20 @@ pub fn do_brk(mm: &mut MmStruct, brk: u64, max_map_count: usize) -> u64 {
         if do_munmap(mm, newbrk, oldbrk - newbrk).is_err() {
             return oldbrk;
         }
-        mm.brk = brk;
+        mm.set_brk(brk);
         return brk;
     }
     if newbrk <= base || newbrk <= oldbrk {
         return oldbrk;
     }
     // Grow: the next VMA must clear the guard gap.
-    if let Some(next) = mm.vmas.iter().flatten().find(|v| v.vm_start >= newbrk) {
+    let mut next: Option<VmArea> = None;
+    mm.for_each_vma(&mut |v| {
+        if next.is_none() && v.vm_start >= newbrk {
+            next = Some(*v);
+        }
+    });
+    if let Some(next) = next {
         if next.vm_start < newbrk + PAGE_SIZE + STACK_GUARD_GAP {
             return oldbrk;
         }
@@ -1039,21 +1099,23 @@ pub fn do_brk(mm: &mut MmStruct, brk: u64, max_map_count: usize) -> u64 {
         return oldbrk;
     }
     // Extend the VMA ending exactly at `base`.
-    if let Some(i) = mm
-        .vmas
-        .iter()
-        .position(|s| s.as_ref().is_some_and(|v| v.vm_end == base))
-    {
-        mm.vmas[i].as_mut().unwrap().vm_end = newbrk;
-        mm.brk = brk;
-        merge_adjacent(mm);
+    if let Some(i) = (0..mm.map_count()).find(|&i| {
+        mm.get(i).is_some_and(|v| v.vm_end == base)
+    }) {
+        let current = mm.get(i).expect("brk VMA");
+        mm.set(i, VmArea {
+            vm_end: newbrk,
+            ..current
+        });
+        mm.set_brk(brk);
+        mm.merge_adjacent();
         return brk;
     }
     let data_flags = VM_READ | VM_WRITE | VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC;
     if mmap_region(mm, base, newbrk, data_flags, base >> PAGE_SHIFT, 0).is_err() {
         return oldbrk;
     }
-    mm.brk = brk;
+    mm.set_brk(brk);
     brk
 }
 
@@ -1067,8 +1129,8 @@ pub fn do_brk(mm: &mut MmStruct, brk: u64, max_map_count: usize) -> u64 {
 /// `vma_supports_mlock` does. `munlock` is the
 /// same walk with `lock == false`.
 #[allow(clippy::too_many_arguments)] // the pinned do_mlock context
-pub fn do_mlock(
-    mm: &mut MmStruct,
+pub fn do_mlock<S: VmaStore>(
+    mm: &mut S,
     start: u64,
     len: u64,
     lock: bool,
@@ -1086,25 +1148,24 @@ pub fn do_mlock(
         return Ok(());
     }
     let end = start.checked_add(len).ok_or(-22)?;
-    let mut locked = (len >> PAGE_SHIFT) + mm.locked_vm;
+    let mut locked = (len >> PAGE_SHIFT) + mm.locked_vm();
     if locked > memlock_limit_pages && !cap_ipc_lock {
         // Already-locked pages in the range do
         // not count toward the new increment.
-        let already: u64 = mm
-            .vmas
-            .iter()
-            .flatten()
-            .filter(|v| v.vm_flags & VM_LOCKED != 0 && v.vm_start < end && start < v.vm_end)
-            .map(|v| (v.vm_end.min(end) - v.vm_start.max(start)) >> PAGE_SHIFT)
-            .sum();
+        let mut already: u64 = 0;
+        mm.for_each_vma(&mut |v| {
+            if v.vm_flags & VM_LOCKED != 0 && v.vm_start < end && start < v.vm_end {
+                already += (v.vm_end.min(end) - v.vm_start.max(start)) >> PAGE_SHIFT;
+            }
+        });
         locked -= already.min(locked);
     }
     if locked > memlock_limit_pages && !cap_ipc_lock {
         return Err(-12); // -ENOMEM
     }
     let mut i = 0;
-    while i < mm.map_count {
-        let Some(v) = mm.vmas[i] else {
+    while i < mm.map_count() {
+        let Some(v) = mm.get(i) else {
             i += 1;
             continue;
         };
@@ -1113,41 +1174,42 @@ pub fn do_mlock(
             continue;
         }
         if v.vm_start < start {
-            i = split_vma(mm, i, start)?;
+            i = mm.split_vma(i, start)?;
         }
-        let v = mm.vmas[i].unwrap();
+        let v = mm.get(i).expect("split VMA");
         if v.vm_end > end {
-            split_vma(mm, i, end)?;
+            mm.split_vma(i, end)?;
         }
-        let v = mm.vmas[i].unwrap();
+        let v = mm.get(i).expect("split VMA");
         if v.vm_flags & VM_SPECIAL == 0 {
             let was_locked = v.vm_flags & VM_LOCKED != 0;
             if lock && !was_locked {
-                mm.locked_vm += (v.vm_end - v.vm_start) >> PAGE_SHIFT;
+                mm.add_locked_vm(((v.vm_end - v.vm_start) >> PAGE_SHIFT) as i64);
             } else if !lock && was_locked {
-                mm.locked_vm = mm
-                    .locked_vm
-                    .saturating_sub((v.vm_end - v.vm_start) >> PAGE_SHIFT);
+                mm.add_locked_vm(-(((v.vm_end - v.vm_start) >> PAGE_SHIFT) as i64));
             }
             let flags = if lock {
                 v.vm_flags | VM_LOCKED
             } else {
                 v.vm_flags & !VM_LOCKED
             };
-            mm.vmas[i].as_mut().unwrap().vm_flags = flags;
+            mm.set(i, VmArea {
+                vm_flags: flags,
+                ..v
+            });
         }
         i += 1;
     }
     // `mlock_fixup` merges VMAs whose flags
     // became identical again.
-    merge_adjacent(mm);
+    mm.merge_adjacent();
     Ok(())
 }
 
 /// `do_munlock()` (mm/mlock.c): unlock the range.
 #[allow(clippy::too_many_arguments)] // the pinned do_mlock context
-pub fn do_munlock(
-    mm: &mut MmStruct,
+pub fn do_munlock<S: VmaStore>(
+    mm: &mut S,
     start: u64,
     len: u64,
     memlock_limit_pages: u64,
@@ -1174,8 +1236,8 @@ pub fn do_munlock(
 /// `MAP_SHARED | MAP_FIXED | MAP_POPULATE`
 /// (plus `MAP_LOCKED` when the source was
 /// locked) via `do_mmap_file`.
-pub fn remap_file_pages(
-    mm: &mut MmStruct,
+pub fn remap_file_pages<S: VmaStore>(
+    mm: &mut S,
     start: u64,
     size: u64,
     prot: u32,
@@ -1194,13 +1256,13 @@ pub fn remap_file_pages(
     if pgoff.checked_add(size >> PAGE_SHIFT).is_none() {
         return Err(-22);
     }
-    let Some(vma) = mm
-        .vmas
-        .iter()
-        .flatten()
-        .find(|v| v.vm_start <= start && start < v.vm_end)
-        .copied()
-    else {
+    let mut found: Option<VmArea> = None;
+    mm.for_each_vma(&mut |v| {
+        if found.is_none() && v.vm_start <= start && start < v.vm_end {
+            found = Some(*v);
+        }
+    });
+    let Some(vma) = found else {
         return Err(-22);
     };
     if vma.vm_flags & VM_SHARED == 0 || vma.vm_file == 0 {
@@ -1211,13 +1273,13 @@ pub fn remap_file_pages(
     let end = start + size;
     let mut cursor = vma;
     while cursor.vm_end < end {
-        let Some(next) = mm
-            .vmas
-            .iter()
-            .flatten()
-            .find(|v| v.vm_start == cursor.vm_end)
-            .copied()
-        else {
+        let mut next: Option<VmArea> = None;
+        mm.for_each_vma(&mut |v| {
+            if next.is_none() && v.vm_start == cursor.vm_end {
+                next = Some(*v);
+            }
+        });
+        let Some(next) = next else {
             return Err(-22);
         };
         if next.vm_file != vma.vm_file || next.vm_flags != vma.vm_flags {

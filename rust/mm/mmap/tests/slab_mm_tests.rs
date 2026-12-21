@@ -9,8 +9,10 @@ use buddy::{
 use memblock::RegionList;
 use mmap::slab_mm::{deserialize, serialize, SlabMmStruct};
 use mmap::{
-    do_mmap, do_munmap, get_unmapped_area, mmap_region, VmArea, MmStruct, VmaStore, MAX_VMAS,
-    MAP_ANONYMOUS, MAP_FIXED, MAP_PRIVATE, PROT_READ, VM_READ,
+    do_brk, do_madvise, do_mlock, do_mmap, do_mprotect, do_mremap, do_munlock, do_munmap,
+    get_unmapped_area, mmap_region, remap_file_pages, VmArea, MmStruct, VmaStore,
+    MAX_VMAS, MAP_ANONYMOUS, MAP_FIXED, MAP_PRIVATE, MADV_RANDOM, MADV_REMOVE,
+    MADV_SEQUENTIAL, MREMAP_MAYMOVE, PROT_READ, PROT_WRITE, VM_READ,
 };
 use slub::cache::KmemCache;
 use slub::geometry::KmemCacheOrderObjects;
@@ -252,6 +254,121 @@ fn differential_do_mmap_against_mmstruct() {
             );
             assert_eq!(plain.locked_vm, backed.locked_vm);
             assert_eq!(plain.map_count, backed.map_count());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn differential_mprotect_madvise_mlock() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let mut model = seeded_model();
+            model
+                .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 704)
+                .unwrap();
+            let mut plain = MmStruct::default();
+            let mut backed = new_mm(&mut model);
+            let base = 0x3000_0000;
+            mmap_region(&mut plain, base, base + 0x4000, VM_READ | mmap::VM_MAYREAD | mmap::VM_MAYWRITE | mmap::VM_MAYEXEC, 0, 0).unwrap();
+            mmap_region(&mut backed, base, base + 0x4000, VM_READ | mmap::VM_MAYREAD | mmap::VM_MAYWRITE | mmap::VM_MAYEXEC, 0, 0).unwrap();
+            assert_eq!(snapshot(&plain), snapshot(&backed));
+
+            // mprotect a middle page: splits on both stores.
+            assert_eq!(do_mprotect(&mut plain, base + 0x1000, 0x1000, PROT_WRITE, false), Ok(()));
+            assert_eq!(do_mprotect(&mut backed, base + 0x1000, 0x1000, PROT_WRITE, false), Ok(()));
+            assert_eq!(snapshot(&plain), snapshot(&backed), "mprotect split");
+
+            // madvise flag behavior.
+            assert_eq!(do_madvise(&mut plain, base, 0x4000, MADV_SEQUENTIAL), Ok(()));
+            assert_eq!(do_madvise(&mut backed, base, 0x4000, MADV_SEQUENTIAL), Ok(()));
+            assert_eq!(snapshot(&plain), snapshot(&backed), "madvise");
+            assert_eq!(do_madvise(&mut plain, base, 0x4000, MADV_RANDOM), Ok(()));
+            assert_eq!(do_madvise(&mut backed, base, 0x4000, MADV_RANDOM), Ok(()));
+            assert_eq!(snapshot(&plain), snapshot(&backed));
+
+            // mlock / munlock accounting.
+            assert_eq!(do_mlock(&mut plain, base, 0x2000, true, 1024, false, true), Ok(()));
+            assert_eq!(do_mlock(&mut backed, base, 0x2000, true, 1024, false, true), Ok(()));
+            assert_eq!((plain.locked_vm, backed.locked_vm), (2, 2));
+            assert_eq!(snapshot(&plain), snapshot(&backed), "mlock");
+            assert_eq!(do_munlock(&mut plain, base, 0x1000, 1024, false, true), Ok(()));
+            assert_eq!(do_munlock(&mut backed, base, 0x1000, 1024, false, true), Ok(()));
+            assert_eq!((plain.locked_vm, backed.locked_vm), (1, 1));
+            assert_eq!(snapshot(&plain), snapshot(&backed), "munlock");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn differential_mremap_brk_madvise_remove() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let mut model = seeded_model();
+            model
+                .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 705)
+                .unwrap();
+            let mut plain = MmStruct::default();
+            let mut backed = new_mm(&mut model);
+            let base = 0x4000_0000;
+            mmap_region(&mut plain, base, base + 0x4000, VM_READ | mmap::VM_MAYREAD | mmap::VM_MAYWRITE | mmap::VM_MAYEXEC, 3, 0).unwrap();
+            mmap_region(&mut backed, base, base + 0x4000, VM_READ | mmap::VM_MAYREAD | mmap::VM_MAYWRITE | mmap::VM_MAYEXEC, 3, 0).unwrap();
+            // Shrink in place.
+            assert_eq!(do_mremap(&mut plain, base, 0x4000, 0x2000, 0, 0).unwrap(), base);
+            assert_eq!(do_mremap(&mut backed, base, 0x4000, 0x2000, 0, 0).unwrap(), base);
+            assert_eq!(snapshot(&plain), snapshot(&backed), "mremap shrink");
+            // Move with MAYMOVE.
+            let t1 = do_mremap(&mut plain, base, 0x2000, 0x2000, MREMAP_MAYMOVE, 0).unwrap();
+            let t2 = do_mremap(&mut backed, base, 0x2000, 0x2000, MREMAP_MAYMOVE, 0).unwrap();
+            assert_eq!(t1, t2);
+            assert_eq!(snapshot(&plain), snapshot(&backed), "mremap move");
+
+            // MADV_REMOVE unmaps via do_munmap.
+            assert_eq!(do_madvise(&mut plain, t1, 0x1000, MADV_REMOVE), Ok(()));
+            assert_eq!(do_madvise(&mut backed, t2, 0x1000, MADV_REMOVE), Ok(()));
+            assert_eq!(snapshot(&plain), snapshot(&backed), "MADV_REMOVE");
+
+            // do_brk: grow from start_brk, then shrink.
+            plain.start_brk = 0x5000_0000;
+            backed.start_brk = 0x5000_0000;
+            assert_eq!(do_brk(&mut plain, 0x5000_2000, 0xffff), 0x5000_2000);
+            assert_eq!(do_brk(&mut backed, 0x5000_2000, 0xffff), 0x5000_2000);
+            assert_eq!(snapshot(&plain), snapshot(&backed), "brk grow");
+            assert_eq!(do_brk(&mut plain, 0x5000_1000, 0xffff), 0x5000_1000);
+            assert_eq!(do_brk(&mut backed, 0x5000_1000, 0xffff), 0x5000_1000);
+            assert_eq!(snapshot(&plain), snapshot(&backed), "brk shrink");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn differential_remap_file_pages() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let mut model = seeded_model();
+            model
+                .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 706)
+                .unwrap();
+            let mut plain = MmStruct::default();
+            let mut backed = new_mm(&mut model);
+            let base = 0x6000_0000;
+            let flags = VM_READ | mmap::VM_SHARED | mmap::VM_MAYREAD | mmap::VM_MAYWRITE | mmap::VM_MAYEXEC;
+            mmap_region(&mut plain, base, base + 0x2000, flags, 0, 7).unwrap();
+            mmap_region(&mut backed, base, base + 0x2000, flags, 0, 7).unwrap();
+            // prot must be 0 on both.
+            assert_eq!(remap_file_pages(&mut plain, base, 0x1000, PROT_READ, 0x10, 0, 0xffff), Err(-22));
+            assert_eq!(remap_file_pages(&mut backed, base, 0x1000, PROT_READ, 0x10, 0, 0xffff), Err(-22));
+            assert_eq!(remap_file_pages(&mut plain, base, 0x1000, 0, 0x10, 0, 0xffff), Ok(()));
+            assert_eq!(remap_file_pages(&mut backed, base, 0x1000, 0, 0x10, 0, 0xffff), Ok(()));
+            assert_eq!(snapshot(&plain), snapshot(&backed), "remap_file_pages");
         })
         .unwrap()
         .join()

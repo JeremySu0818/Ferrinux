@@ -37,6 +37,8 @@ pub struct SlabMmStruct {
     pub task_size: u64,
     pub locked_vm: u64,
     pub mmap_base: u64,
+    pub brk: u64,
+    pub start_brk: u64,
 }
 
 impl SlabMmStruct {
@@ -61,6 +63,8 @@ impl SlabMmStruct {
             task_size: 0x0000_8000_0000_0000,
             locked_vm: 0,
             mmap_base: 0x0000_7fff_ffff_0000,
+            brk: 0,
+            start_brk: 0,
         })
     }
 
@@ -171,6 +175,42 @@ impl SlabMmStruct {
         self.pool.free_pool(model)
     }
 
+    /// Replace the record at slot `idx` (the `VmaStore` write).
+    pub fn set(&mut self, idx: usize, vma: VmArea) -> bool {
+        match self.slots.get(idx).copied().flatten() {
+            Some(addr) => self.write_record(addr, &vma).is_ok(),
+            None => false,
+        }
+    }
+
+    /// Remove the slot at `idx`, freeing its backing object.
+    pub fn remove_at(&mut self, idx: usize) -> bool {
+        self.unmap(idx)
+    }
+
+    /// Split the VMA at slot `idx` at `addr`: trim the left
+    /// record and insert the right clone (the sorted `insert`
+    /// places it at `idx + 1`).
+    pub fn split_vma(&mut self, idx: usize, addr: u64) -> Result<usize, i32> {
+        let Some(v) = self.get(idx) else {
+            return Err(-22);
+        };
+        if addr <= v.vm_start || addr >= v.vm_end {
+            return Err(-22);
+        }
+        if self.map_count() >= MAX_VMAS {
+            return Err(-12);
+        }
+        let mut right = v;
+        right.vm_start = addr;
+        right.vm_pgoff += (addr - v.vm_start) >> 12;
+        self.set(idx, VmArea {
+            vm_end: addr,
+            ..v
+        });
+        self.insert(right)
+    }
+
     fn read_record(&self, addr: u64) -> Result<VmArea, SlabError> {
         let mut buf = [0u8; VMA_RECORD_LEN];
         self.pool.read_object(addr, &mut buf)?;
@@ -224,6 +264,30 @@ impl VmaStore for SlabMmStruct {
     }
     fn find_vma(&self, addr: u64) -> Option<VmArea> {
         SlabMmStruct::find_vma(self, addr)
+    }
+    fn get(&self, idx: usize) -> Option<VmArea> {
+        SlabMmStruct::get(self, idx)
+    }
+    fn set(&mut self, idx: usize, vma: VmArea) -> bool {
+        SlabMmStruct::set(self, idx, vma)
+    }
+    fn remove_at(&mut self, idx: usize) -> bool {
+        SlabMmStruct::remove_at(self, idx)
+    }
+    fn split_vma(&mut self, idx: usize, addr: u64) -> Result<usize, i32> {
+        SlabMmStruct::split_vma(self, idx, addr)
+    }
+    fn brk(&self) -> u64 {
+        self.brk
+    }
+    fn set_brk(&mut self, brk: u64) {
+        self.brk = brk;
+    }
+    fn start_brk(&self) -> u64 {
+        self.start_brk
+    }
+    fn locked_vm(&self) -> u64 {
+        self.locked_vm
     }
     fn find_vma_intersection(&self, start: u64, end: u64) -> Option<usize> {
         SlabMmStruct::find_vma_intersection(self, start, end)
@@ -327,10 +391,8 @@ impl VmaStore for SlabMmStruct {
             }
         }
         self.slots = new_slots;
-        for addr in old.iter().skip(vmas.len()) {
-            if let Some(a) = addr {
-                let _ = self.pool.free(*a);
-            }
+        for addr in old.iter().skip(vmas.len()).flatten() {
+            let _ = self.pool.free(*addr);
         }
         Ok(())
     }

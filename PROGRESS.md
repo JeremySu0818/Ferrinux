@@ -24,18 +24,19 @@ rejection and unmap recycling. `do_mmap`/`do_munmap`/
 `mmap_region`/`get_unmapped_area` are generic over a `VmaStore`
 trait both stores implement (merge-aware insert, split/trim
 rebuild, `locked_vm` accounting), differential-tested against
-`MmStruct`. Remaining `MmStruct`-only legs: `do_mprotect`,
-`do_mremap`, `do_madvise`, `do_brk`, `do_mlock`/`do_munlock`,
-`remap_file_pages`. Locking/IRQ/RCU audited in
+`MmStruct`. All `do_mmap`-family legs are now `VmaStore`-generic:
+`do_mprotect`, `do_mremap`, `do_madvise`, `do_brk`,
+`do_mlock`/`do_munlock` and `remap_file_pages` use `get`/`set`/
+`split_vma`/`remove_at`/`brk` primitives, differential-tested
+against `MmStruct`. Locking/IRQ/RCU audited in
 [slub-locking-audit](docs/inventory/slub-locking-audit.md):
 the model guarantee is exclusive `&mut` (single-threaded BSP);
 SMP, IRQ deferral and RCU reclamation remain unclaimed. Evidence:
 [slub-backing](docs/evidence/slub-backing/README.md) (workspace
-1658 tests, payload matrix 20/20). **Resume at:** converting
-the remaining `MmStruct`-only legs (`do_mprotect`, `do_mremap`,
-`do_madvise`, `do_brk`, `do_mlock`, `remap_file_pages`) onto
-`VmaStore`; then real lock/IRQ/RCU primitives before any
-concurrent-use claim.
+1661 tests, payload matrix 20/20). **Resume at:** real
+lock/IRQ/RCU primitives (per the locking audit) before any
+concurrent-use claim, then ctor execution and
+credentials/LSM.
 Security checks and runtime integration remain open.
 
 **Verified scope.** [Current verification record](docs/evidence/foundation-audit/README.md)

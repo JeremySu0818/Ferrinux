@@ -133,6 +133,21 @@ Re-verified: workspace 1658 passed, 0 failed; payload
 `915573518253b5552312ac134d4e448dbc77b8fe4239acc7f06d48779f982892`
 (`dist/build-record-vma-store.json`).
 
+## Follow-on: remaining VmaStore legs
+
+`do_mprotect`, `do_mremap`, `do_madvise`, `do_brk`,
+`do_mlock`/`do_munlock` and `remap_file_pages` are generic
+over `VmaStore` (`get`/`set`/`split_vma`/`remove_at`/`brk`
+primitives, shared `merge_adjacent`). Differential tests run
+mprotect/madvise/mlock, mremap shrink/move, `MADV_REMOVE`,
+brk grow/shrink and `remap_file_pages` on both stores with
+snapshot/errno/`locked_vm` comparison.
+
+Re-verified: workspace 1661 passed, 0 failed; payload
+`vma-store-legs` matrix 20/20, image sha256
+`88b140ae3056fc593d2663a4c55b21b150e705088bf0573e925aa8c7c474b184`
+(`dist/build-record-vma-store-legs.json`).
+
 ## Remaining gaps
 
 Backing is established at the slab core. Shared lifetimes, lock
