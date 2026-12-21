@@ -503,12 +503,17 @@ print at its upstream position).
   image `1d0c0caa…`): `acpi-parse::processor_pdc`
   (capability buffer, alloc, eval, gated set).
   Host cells 2/2.
+- PROCESSOR _OSC LANDED (matrix proc-osc **pass=20
+  fail=0** (of 20); evidence `docs/evidence/proc-osc/`;
+  image `610d220d…`): `acpi-parse::processor_osc`
+  (presence check, eval packing, run_osc, context
+  build). Host cells 3/3.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  F.10 processor _OSC).
+  processor idle-state probing).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
