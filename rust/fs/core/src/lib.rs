@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 pub mod copy_file_range;
+pub mod sendfile;
 pub mod create;
 pub mod dentry;
 pub mod dentry_open;

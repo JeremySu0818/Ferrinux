@@ -1175,6 +1175,12 @@ print at its upstream position).
   `e8824315…`): `vfs_copy_file_range` with the
   full `generic_copy_file_checks` gate chain
   and EOF shortening. Host cells 2/2.
+- DO_SENDFILE LANDED (matrix fs-sendfile
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-sendfile/`; image
+  `9052cadf…`): `do_sendfile` with mode/PREAD
+  gates, `s_maxbytes` cap, and position
+  advance. Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
