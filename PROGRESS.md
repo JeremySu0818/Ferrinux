@@ -831,6 +831,12 @@ print at its upstream position).
   `docs/evidence/fs-may-create/`; image `f0ebea13…`):
   `fs-core::create` (`may_create_dentry`,
   `may_create_in_sticky`). Host cells 2/2.
+- DEVTMPFS WORKER LANDED (matrix devtmpfs-worker
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/devtmpfs-worker/`; image `b61ffa65…`):
+  `drivers/base::devtmpfs_worker` (`handle_create`,
+  `handle_remove`, `devtmpfs_work_loop`) + `vfs_rmdir`
+  emptiness check. Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

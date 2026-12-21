@@ -61,6 +61,7 @@ pub mod dd;
 pub mod devcore;
 pub mod devtmpfs;
 pub mod devtmpfs_mount;
+pub mod devtmpfs_worker;
 pub mod drv;
 pub mod faux;
 pub mod ida;

@@ -150,6 +150,16 @@ pub fn vfs_rmdir(
     if inode.i_nlink != 2 {
         return -95; // -ENOTEMPTY
     }
+    // The `->rmdir` emptiness check: any hashed child
+    // entry (file or subdirectory) blocks removal.
+    if dentries
+        .dentries
+        .iter()
+        .flatten()
+        .any(|c| c.allocated && c.hashed && c.parent == dentry)
+    {
+        return -95; // -ENOTEMPTY
+    }
     if let Some(inode_obj) = inodes.get_mut(d.d_inode) {
         inode_obj.i_nlink = inode_obj.i_nlink.saturating_sub(2);
         inode_obj.mark_dirty();
