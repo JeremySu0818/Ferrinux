@@ -35,6 +35,7 @@ pub mod read_write;
 pub mod rename;
 pub mod rename_at2;
 pub mod stat;
+pub mod statx;
 pub mod superblock;
 pub mod symlink;
 pub mod truncate;

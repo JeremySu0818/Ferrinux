@@ -940,6 +940,11 @@ print at its upstream position).
   `docs/evidence/fs-rename-at2/`; image
   `3bf42084…`): `fs-core::rename_at2`
   (`filename_renameat2`). Host cells 5/5.
+- STATX LANDED (matrix fs-statx **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-statx/`;
+  image `ce36ca4b…`): `fs-core::statx`
+  (`vfs_statx_path`, `vfs_statx`, `vfs_statx_fd`)
+  + `mnt_id_unique` allocation. Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

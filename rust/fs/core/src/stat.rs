@@ -29,11 +29,15 @@ pub const STATX_SIZE: u32 = 0x0000_0200;
 pub const STATX_BLOCKS: u32 = 0x0000_0400;
 pub const STATX_BASIC_STATS: u32 = 0x0000_07ff;
 pub const STATX_BTIME: u32 = 0x0000_0800;
+pub const STATX_MNT_ID: u32 = 0x0000_1000;
+pub const STATX_DIOALIGN: u32 = 0x0000_2000;
+pub const STATX_MNT_ID_UNIQUE: u32 = 0x0000_4000;
 /// `STATX_CHANGE_COOKIE` (include/linux/stat.h).
 pub const STATX_CHANGE_COOKIE: u32 = 0x4000_0000;
 
 /// `STATX_ATTR_*` (uapi/linux/stat.h).
 pub const STATX_ATTR_AUTOMOUNT: u32 = 0x0000_1000;
+pub const STATX_ATTR_MOUNT_ROOT: u32 = 0x0000_2000;
 pub const STATX_ATTR_VERITY: u32 = 0x0010_0000;
 pub const STATX_ATTR_DAX: u32 = 0x0020_0000;
 
@@ -57,6 +61,8 @@ pub struct Kstat {
     pub attributes: u32,
     pub attributes_mask: u32,
     pub change_cookie: u64,
+    /// `mnt_id` / `mnt_id_unique` (include/linux/stat.h).
+    pub mnt_id: u64,
 }
 
 /// `generic_fillattr()` (fs/stat.c:82): map the inode

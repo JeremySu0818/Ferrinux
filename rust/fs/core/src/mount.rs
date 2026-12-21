@@ -16,6 +16,9 @@ pub struct Vfsmount {
     pub mnt_mountpoint: usize,
     pub mnt_flags: u32,
     pub mnt_id: u32,
+    /// `mnt_id_unique` (fs/mount.h): unique until
+    /// reboot, from the global `mnt_id_ctr`.
+    pub mnt_id_unique: u64,
     pub mnt_devname: [u8; 32],
     pub mnt_devname_len: usize,
     pub mnt_count: u32,
@@ -27,6 +30,8 @@ pub struct Vfsmount {
 pub struct MountTable {
     pub mounts: [Option<Vfsmount>; MAX_MOUNTS],
     pub next_id: u32,
+    /// The global `mnt_id_ctr` (fs/namespace.c).
+    pub next_unique: u64,
 }
 
 impl Default for MountTable {
@@ -34,6 +39,7 @@ impl Default for MountTable {
         MountTable {
             mounts: core::array::from_fn(|_| None),
             next_id: 1,
+            next_unique: 1,
         }
     }
 }
@@ -44,13 +50,18 @@ impl MountTable {
     pub fn alloc_vfsmnt(&mut self) -> Result<usize, i32> {
         for (i, slot) in self.mounts.iter_mut().enumerate() {
             if slot.is_none() {
+                // `mnt_alloc_id()`: the `mnt_id` is
+                // xa-allocated; `mnt_id_unique` is the
+                // global monotonic counter.
                 *slot = Some(Vfsmount {
                     mnt_id: self.next_id,
+                    mnt_id_unique: self.next_unique,
                     mnt_count: 1,
                     allocated: true,
                     ..Default::default()
                 });
                 self.next_id += 1;
+                self.next_unique += 1;
                 return Ok(i);
             }
         }
