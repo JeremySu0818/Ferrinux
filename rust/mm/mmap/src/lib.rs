@@ -342,6 +342,36 @@ pub fn do_munmap(mm: &mut MmStruct, start: u64, len: u64) -> Result<(), i32> {
     Ok(())
 }
 
+/// Merge pass over the sorted VMA list
+/// (`vma_merge` in `mprotect_fixup` /
+/// `mlock_fixup`): adjacent VMAs with
+/// identical flags and file, contiguous
+/// `pgoff`, and no special flags coalesce.
+fn merge_adjacent(mm: &mut MmStruct) {
+    let mut i = 0;
+    while i + 1 < mm.map_count {
+        let (Some(a), Some(b)) = (mm.vmas[i], mm.vmas[i + 1]) else {
+            i += 1;
+            continue;
+        };
+        if a.vm_end == b.vm_start
+            && a.vm_flags == b.vm_flags
+            && a.vm_file == b.vm_file
+            && a.vm_flags & VM_SPECIAL == 0
+            && a.vm_pgoff + ((a.vm_end - a.vm_start) >> PAGE_SHIFT) == b.vm_pgoff
+        {
+            mm.vmas[i] = Some(VmArea { vm_end: b.vm_end, ..a });
+            for j in (i + 1)..mm.map_count - 1 {
+                mm.vmas[j] = mm.vmas[j + 1].take();
+            }
+            mm.vmas[mm.map_count - 1] = None;
+            mm.map_count -= 1;
+        } else {
+            i += 1;
+        }
+    }
+}
+
 /// `split_vma()` (mm/vma.c): split the VMA at
 /// `addr`, inserting a clone for the right part
 /// with `vm_pgoff` advanced. Returns the index of
@@ -434,6 +464,9 @@ pub fn do_mprotect(mm: &mut MmStruct, start: u64, len: u64, prot: u32, read_impl
         mm.vmas[i].as_mut().unwrap().vm_flags = (v.vm_flags & !VM_ACCESS_FLAGS) | new_bits;
         i += 1;
     }
+    // `mprotect_fixup` merges VMAs whose flags
+    // became identical again.
+    merge_adjacent(mm);
     Ok(())
 }
 
@@ -673,6 +706,7 @@ pub fn do_madvise(mm: &mut MmStruct, start: u64, len_in: u64, behavior: i32) -> 
         }
         mm.vmas[i].as_mut().unwrap().vm_flags = flags;
     }
+    merge_adjacent(mm);
     if gap {
         return Err(-12); // -ENOMEM
     }
@@ -754,6 +788,7 @@ pub fn do_brk(mm: &mut MmStruct, brk: u64, max_map_count: usize) -> u64 {
     {
         mm.vmas[i].as_mut().unwrap().vm_end = newbrk;
         mm.brk = brk;
+        merge_adjacent(mm);
         return brk;
     }
     let data_flags = VM_READ | VM_WRITE | VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC;
@@ -843,6 +878,9 @@ pub fn do_mlock(
         }
         i += 1;
     }
+    // `mlock_fixup` merges VMAs whose flags
+    // became identical again.
+    merge_adjacent(mm);
     Ok(())
 }
 

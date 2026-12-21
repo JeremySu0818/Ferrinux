@@ -1157,6 +1157,12 @@ print at its upstream position).
   `f6d5a02e…`): `mmap_region` adjacent merging,
   `MAP_FIXED` unmapping, `MAP_FIXED_NOREPLACE`
   → `-EEXIST`. Host cells 14/14.
+- VMA_MERGE LANDED (matrix mm-vma-merge
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/mm-vma-merge/`; image
+  `3c833fc3…`): `merge_adjacent` pass after
+  `do_mprotect` / `do_mlock` / `do_madvise` /
+  `do_brk` grow. Host cells 15/15.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

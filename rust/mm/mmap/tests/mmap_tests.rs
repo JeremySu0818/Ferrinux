@@ -378,6 +378,37 @@ fn mmap_region_merges_adjacent() {
 }
 
 #[test]
+fn flag_changes_remerge_adjacent_vmas() {
+    // mprotect: split the middle page, then
+    // restore its prot: back to one VMA.
+    let mut mm = MmStruct::default();
+    let a = do_mmap(&mut mm, 0, 0, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(do_mprotect(&mut mm, a + PAGE_SIZE, PAGE_SIZE, PROT_READ, false), Ok(()));
+    assert_eq!(mm.map_count, 3);
+    assert_eq!(do_mprotect(&mut mm, a + PAGE_SIZE, PAGE_SIZE, PROT_READ | PROT_WRITE, false), Ok(()));
+    assert_eq!(mm.map_count, 1);
+    assert_eq!(mm.find_vma(a).unwrap().vm_end, a + 0x4000);
+    // mlock: lock the middle page, then the
+    // whole range: one locked VMA.
+    assert_eq!(do_mlock(&mut mm, a + PAGE_SIZE, PAGE_SIZE, true, 64, false, true), Ok(()));
+    assert_eq!(mm.map_count, 3);
+    assert_eq!(do_mlock(&mut mm, a, 0x4000, true, 64, false, true), Ok(()));
+    assert_eq!(mm.map_count, 1);
+    assert_eq!(mm.locked_vm, 4);
+    // madvise: SEQ on every split piece merges.
+    let mut mm2 = MmStruct::default();
+    let b = do_mmap(&mut mm2, 0, 0, 0x4000, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(do_mprotect(&mut mm2, b + PAGE_SIZE, PAGE_SIZE, PROT_READ | PROT_WRITE, false), Ok(()));
+    assert_eq!(mm2.map_count, 3);
+    assert_eq!(do_madvise(&mut mm2, b, 0x4000, MADV_SEQUENTIAL), Ok(()));
+    // The middle piece keeps its distinct prot,
+    // so only the outer pieces are still split.
+    assert_eq!(mm2.map_count, 3);
+    assert_eq!(do_mprotect(&mut mm2, b + PAGE_SIZE, PAGE_SIZE, PROT_READ, false), Ok(()));
+    assert_eq!(mm2.map_count, 1);
+}
+
+#[test]
 fn flag_translation() {
     let flags = vm_flags_from(PROT_READ | PROT_EXEC, MAP_SHARED | MAP_NORESERVE | MAP_HUGETLB);
     assert_ne!(flags & VM_READ, 0);
