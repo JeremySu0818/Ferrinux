@@ -8,12 +8,15 @@ use super::mount::Path;
 use super::{EEXIST, EISDIR, EINVAL, ENOMEM, ENOENT, FMODE_CREATED, FMODE_OPENED};
 
 /// `O_*` flags (uapi/asm-generic/fcntl.h).
+pub const O_ACCMODE: u32 = 3;
 pub const O_RDONLY: u32 = 0;
 pub const O_WRONLY: u32 = 1 << 0;
 pub const O_RDWR: u32 = 1 << 1;
 pub const O_CREAT: u32 = 1 << 6;
 pub const O_EXCL: u32 = 1 << 7;
 pub const O_TRUNC: u32 = 1 << 9;
+pub const O_APPEND: u32 = 1 << 10;
+pub const O_NOATIME: u32 = 1 << 18;
 pub const __O_REGULAR: u32 = 0o200000;
 
 /// `struct file` value model.

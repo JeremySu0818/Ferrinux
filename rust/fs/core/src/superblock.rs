@@ -12,6 +12,8 @@ pub struct SuperBlock {
     pub s_dev: u64,
     pub s_magic: u32,
     pub s_flags: u32,
+    /// `s_iflags` (`SB_I_NODEV`, ...).
+    pub s_iflags: u32,
     pub s_blocksize: u32,
     pub s_blocksize_bits: u32,
     pub s_maxbytes: u64,

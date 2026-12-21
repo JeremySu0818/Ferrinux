@@ -17,6 +17,10 @@ pub struct Inode {
     pub i_ino: u64,
     pub i_generation: u32,
     pub i_state: u32,
+    /// `i_flags` (`S_APPEND`, `S_IMMUTABLE`, ...).
+    pub i_flags: u32,
+    /// `IS_POSIXACL(inode)` model.
+    pub has_posix_acl: bool,
     /// Owning superblock handle.
     pub i_sb: usize,
     /// `i_op` operations index.
@@ -45,6 +49,12 @@ impl Inode {
     }
     pub fn is_symlink(&self) -> bool {
         self.i_mode & super::S_IFMT == super::S_IFLNK
+    }
+    pub fn is_append(&self) -> bool {
+        self.i_flags & super::S_APPEND != 0
+    }
+    pub fn is_immutable(&self) -> bool {
+        self.i_flags & super::S_IMMUTABLE != 0
     }
     pub fn mark_dirty(&mut self) {
         self.i_state |= I_DIRTY;

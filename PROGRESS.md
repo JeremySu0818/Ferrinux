@@ -808,6 +808,12 @@ print at its upstream position).
   `drivers/base::devtmpfs_mount` (`vfs_kern_mount`,
   `devtmpfs_init`, `devtmpfs_mount`) on fs-core.
   Host cells 4/4.
+- PERMISSION CHECK LANDED (matrix fs-permission
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-permission/`; image `3caba0b2…`):
+  `fs-core::permission` (`may_open`,
+  `inode_permission`, `generic_permission`, `Cred`).
+  Host cells 6/6.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

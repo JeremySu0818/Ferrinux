@@ -21,6 +21,7 @@ pub mod inode;
 pub mod lookup;
 pub mod mount;
 pub mod open;
+pub mod permission;
 pub mod superblock;
 
 /// NIL handle (no object).
@@ -47,6 +48,31 @@ pub const S_IFBLK: u32 = 0o060000;
 pub const S_IFDIR: u32 = 0o040000;
 pub const S_IFCHR: u32 = 0o020000;
 pub const S_IFIFO: u32 = 0o010000;
+
+/// `MAY_*` permission masks (include/linux/fs.h).
+pub const MAY_EXEC: u32 = 0x0000_0001;
+pub const MAY_WRITE: u32 = 0x0000_0002;
+pub const MAY_READ: u32 = 0x0000_0004;
+pub const MAY_APPEND: u32 = 0x0000_0008;
+pub const MAY_OPEN: u32 = 0x0000_0020;
+pub const MAY_NOT_BLOCK: u32 = 0x0000_0080;
+
+/// `S_*` `i_flags` bits (include/linux/fs.h).
+pub const S_IMMUTABLE: u32 = 1 << 3;
+pub const S_APPEND: u32 = 1 << 2;
+
+/// Superblock flags (include/linux/fs/super_types.h).
+pub const SB_RDONLY: u32 = 1 << 0;
+pub const SB_I_NODEV: u32 = 0x0000_0004;
+
+/// Mount flags (include/linux/mount.h).
+pub const MNT_NODEV: u32 = 0x02;
+
+/// Capability bits (include/uapi/linux/capability.h).
+pub const CAP_DAC_OVERRIDE: u32 = 1;
+pub const CAP_DAC_READ_SEARCH: u32 = 2;
+pub const CAP_FOWNER: u32 = 3;
+pub const CAP_MKNOD: u32 = 27;
 
 /// `FMODE_*` (include/linux/fs.h).
 pub const FMODE_READ: u32 = 1 << 0;
@@ -169,3 +195,7 @@ pub const EISDIR: i32 = 21;
 pub const EFTYPE: i32 = 61;
 pub const ENAMETOOLONG: i32 = 36;
 pub const ENOSPC: i32 = 28;
+pub const EACCES: i32 = 13;
+pub const ELOOP: i32 = 40;
+pub const EROFS: i32 = 30;
+pub const EAGAIN: i32 = 11;
