@@ -234,14 +234,20 @@ print at its upstream position).
   run_init's hardcoded PD base (was editing the
   PDPT; user splits now take effect). Verification:
   fmt clean, arch-x86-mm clippy clean, workspace
-  1132/0, image a15f1560…. Next: continue the
-  functional track from
+  1132/0, image a15f1560….
+- PERCPU EMBEDDED LANDED (matrix percpu-embedded
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/percpu-embedded/`): the deferred
+  M-B.15 `percpu: Embedded` announcement now
+  prints from the real `pcpu_embed_first_chunk`
+  flow (mm/percpu.c:3116, own-ELF values
+  `10 pages/cpu s144 r8192 d32624 u524288`).
+  Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (open follow-ons include the F.VT vt runtime
-  layer, the F.17 flag-gated follow-on, and the
-  F.16d-2 hv_bit fidelity correction — derive the
-  next dependency-ready item from the pinned call
-  graph).
+  layer and the F.10 fixed-event handler bodies —
+  derive the next dependency-ready item from the
+  pinned call graph).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

@@ -6292,9 +6292,10 @@ fn mb18f_percpu_section_check() {
 /// for ≤ 2GB configs — the free ranges bound the alloc below the
 /// faithful bound; effective at -m 4096 — the high RAM excluded).
 ///
-/// SILENT (the M-B.15 "Embedded ..." window deferred — image-specific,
-/// open item (iv)); runs in the mb5c flow (unconditional since F.17b); the empirical check =
-/// the access arithmetic against the runtime allocation.
+/// Prints `percpu: Embedded` (:3116) from the real embed
+/// below; runs in the mb5c flow (unconditional since F.17b);
+/// the empirical check = the access arithmetic against the
+/// runtime allocation.
 fn mb18f3_percpu_setup(memory: &memblock::RegionList, reserved: &mut memblock::RegionList) {
     // The sizing inputs (the constants above).
     let per_cpu_start = core::ptr::addr_of!(__per_cpu_start) as u64;
@@ -6364,6 +6365,26 @@ fn mb18f3_percpu_setup(memory: &memblock::RegionList, reserved: &mut memblock::R
     // base_offset (:3111-3114) — single group = 0 (the M-B.18b
     // compute's assumption).
     let _base_offsets = percpu::embed_base_offsets(&areas_arr, base);
+
+    // The embed announcement (:3116) — earned by the real
+    // embed above (areas + group alloc + template copies +
+    // base_offsets). Own-ELF values: static_size is the
+    // payload's real __per_cpu_start..__per_cpu_end
+    // extent and dyn_size the build_alloc_info output
+    // (the reference kernel's 176920 B .data..percpu
+    // layout / d31976 are not reproduced here).
+    record(|co| {
+        co.bytes(b"percpu: Embedded ");
+        co.dec_width(size_sum >> 12, 0); // PFN_DOWN(size_sum)
+        co.bytes(b" pages/cpu s");
+        co.dec_width(static_size, 0);
+        co.bytes(b" r");
+        co.dec_width(reserved_size, 0);
+        co.bytes(b" d");
+        co.dec_width(ai.dyn_size, 0);
+        co.bytes(b" u");
+        co.dec_width(ai.unit_size, 0);
+    });
 
     // pcpu_setup_first_chunk(ai, base) (:3120 → :2573-2742).
     // The sanity checks (:2598-2613) — fail-loud.
@@ -7444,8 +7465,9 @@ fn panic_model_cmdline_logbuf() -> ! {
 /// from setup_nr_node_ids over the modeled node_possible_map. C
 /// order: the announce (:117) PRECEDES the first-chunk allocation
 /// (:130-152 = the M-B.18f.3 body) — the old M-B.28 slot ran them
-/// announce-last; corrected here. The silent M-B.15 `Embedded`
-/// deferral (image-specific, honest-absent) is unchanged.
+/// announce-last; corrected here. The M-B.15 `Embedded`
+/// announcement is now printed by the real embed flow
+/// (mb18f3_percpu_setup, :3116).
 fn f17a_setup_per_cpu_areas(memory: &memblock::RegionList, reserved: &mut memblock::RegionList) {
     const NR_CPUS: u64 = 64; // CONFIG_NR_CPUS (pinned defconfig .config:414)
                              // SAFETY: sole reader here; the F.16d-3 era (the
@@ -30074,8 +30096,9 @@ fn mb5c_memory_accounting(zp: usize) {
         // setup_per_cpu_areas (init/main.c:1031) — after
         // mm_core_init_early (:1023 — the zone cluster) + before
         // vfs_caches_init_early (:1059) / mm_core_init (:1062 — the
-        // zonelist + Memory:). SILENT (the M-B.15 "Embedded ..."
-        // window deferred — image-specific, honest-absent).
+        // zonelist + Memory:). The `percpu: Embedded`
+        // announcement prints from the real embed flow
+        // inside mb18f3_percpu_setup.
         f17a_setup_per_cpu_areas(memory, reserved);
 
         // --- M-B.27: the command-line echo + the printk log-buffer
