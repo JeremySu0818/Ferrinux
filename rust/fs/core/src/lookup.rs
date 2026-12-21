@@ -29,13 +29,13 @@ pub fn vfs_lookup(
     name: &[u8],
 ) -> Result<LookupResult, i32> {
     let Some(parent_d) = dentries.get(parent) else {
-        return Err(ENOENT);
+        return Err(-ENOENT);
     };
     let Some(parent_inode) = inodes.get(parent_d.d_inode) else {
-        return Err(ENOTDIR);
+        return Err(-ENOTDIR);
     };
     if !parent_inode.is_dir() {
-        return Err(ENOTDIR);
+        return Err(-ENOTDIR);
     }
     match dentries.d_lookup(parent, name) {
         Some(handle) => {
@@ -92,8 +92,8 @@ pub fn walk_component(
             let _ = LOOKUP_FOLLOW;
             Ok((current_mnt, handle))
         }
-        LookupResult::Negative(_) => Err(ENOENT),
-        LookupResult::Absent => Err(ENOENT),
+        LookupResult::Negative(_) => Err(-ENOENT),
+        LookupResult::Absent => Err(-ENOENT),
     }
 }
 

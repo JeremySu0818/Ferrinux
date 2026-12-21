@@ -1071,6 +1071,82 @@ pub fn remap_file_pages(
     .map(|_| ())
 }
 
+/// `vm_mmap_pgoff()` (mm/util.c:565): the
+/// locking / security / fsnotify seams are
+/// 0 in this model; dispatch to `do_mmap`
+/// (anonymous) or `do_mmap_file`.
+#[allow(clippy::too_many_arguments)] // the pinned vm_mmap_pgoff context
+pub fn vm_mmap_pgoff(
+    mm: &mut MmStruct,
+    file: Option<(usize, &FileMap)>,
+    addr: u64,
+    len: u64,
+    prot: u32,
+    flags: u32,
+    pgoff: u64,
+    max_map_count: usize,
+    read_implies_exec: bool,
+) -> Result<u64, i32> {
+    match file {
+        Some((handle, fm)) => do_mmap_file(
+            mm,
+            handle,
+            addr,
+            len,
+            prot,
+            flags,
+            pgoff,
+            max_map_count,
+            read_implies_exec,
+            fm,
+        ),
+        None => do_mmap(
+            mm,
+            0,
+            addr,
+            len,
+            prot,
+            flags,
+            pgoff,
+            max_map_count,
+            read_implies_exec,
+        ),
+    }
+}
+
+/// `vm_mmap()` (mm/util.c:608): byte-offset
+/// form. Offset overflow against
+/// `PAGE_ALIGN(len)` and a non-page-aligned
+/// offset are `-EINVAL`; the pgoff is
+/// `offset >> PAGE_SHIFT`.
+#[allow(clippy::too_many_arguments)] // the pinned vm_mmap context
+pub fn vm_mmap(
+    mm: &mut MmStruct,
+    file: Option<(usize, &FileMap)>,
+    addr: u64,
+    len: u64,
+    prot: u32,
+    flags: u32,
+    offset: u64,
+    max_map_count: usize,
+    read_implies_exec: bool,
+) -> Result<u64, i32> {
+    if offset.checked_add(page_align(len)).is_none() || offset & (PAGE_SIZE - 1) != 0 {
+        return Err(-22); // -EINVAL
+    }
+    vm_mmap_pgoff(
+        mm,
+        file,
+        addr,
+        len,
+        prot,
+        flags,
+        offset >> PAGE_SHIFT,
+        max_map_count,
+        read_implies_exec,
+    )
+}
+
 /// `do_mmap()` (mm/mmap.c:338) validation legs:
 /// `len == 0` → `-EINVAL`, `PAGE_ALIGN` overflow
 /// → `-ENOMEM`, `pgoff` overflow → `-EOVERFLOW`,

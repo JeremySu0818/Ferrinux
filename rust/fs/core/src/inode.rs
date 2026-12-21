@@ -150,7 +150,7 @@ impl InodeTable {
                 return Ok(i);
             }
         }
-        Err(ENOMEM)
+        Err(-ENOMEM)
     }
 
     pub fn get(&self, handle: usize) -> Option<&Inode> {

@@ -73,7 +73,7 @@ impl FileTable {
                 return Ok(i);
             }
         }
-        Err(ENOMEM)
+        Err(-ENOMEM)
     }
 
     pub fn get(&self, handle: usize) -> Option<&File> {
@@ -139,6 +139,10 @@ pub fn do_open(
         return -ENOENT;
     };
     let f_mode = f.f_mode;
+    // Re-opening an already-open file: -EINVAL.
+    if f_mode & FMODE_OPENED != 0 {
+        return -EINVAL;
+    }
     let mut open_flag = open_flag;
     if f_mode & (FMODE_OPENED | FMODE_CREATED) == 0 {
         let werr = (ops.complete_walk)();

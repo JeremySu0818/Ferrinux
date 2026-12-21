@@ -47,7 +47,7 @@ pub fn path_openat(
 ) -> Result<usize, i32> {
     let file = match files.alloc_empty_file(op.open_flag) {
         Ok(h) => h,
-        Err(_) => return Err(ENOMEM),
+        Err(_) => return Err(-ENOMEM),
     };
     let error = if op.open_flag & __O_TMPFILE != 0 {
         special(file, SpecialKind::Tmpfile)

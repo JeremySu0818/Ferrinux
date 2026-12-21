@@ -148,7 +148,7 @@ fn lookup_and_walk() {
     );
     assert_eq!(
         walk_component(&dentries, &inodes, &mounts, 0, root, b"nope", 0),
-        Err(ENOENT)
+        Err(-ENOENT)
     );
 }
 

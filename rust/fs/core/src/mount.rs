@@ -65,7 +65,7 @@ impl MountTable {
                 return Ok(i);
             }
         }
-        Err(ENOMEM)
+        Err(-ENOMEM)
     }
 
     pub fn get(&self, handle: usize) -> Option<&Vfsmount> {
@@ -127,7 +127,7 @@ impl MountTable {
         mountpoint: usize,
     ) -> Result<usize, i32> {
         if self.get(mnt).is_none() {
-            return Err(EINVAL);
+            return Err(-EINVAL);
         }
         let src = self.mounts[mnt].unwrap();
         let (sb, root, flags) = (src.mnt_sb, src.mnt_root, src.mnt_flags);

@@ -73,6 +73,25 @@ fn do_open_happy_and_truncate() {
         0
     );
     assert!(truncated);
+    // Re-opening the same (now FMODE_OPENED) file: -EINVAL.
+    assert_eq!(
+        do_open(
+            &mut files,
+            &dentries,
+            &inodes,
+            h,
+            path,
+            O_RDWR,
+            2,
+            &mut OpenOps {
+                complete_walk: &mut || panic!("no walk"),
+                may_open: &mut |_| panic!("no may_open"),
+                open_file: &mut || panic!("no open"),
+                truncate: &mut || panic!("no truncate"),
+            },
+        ),
+        -22
+    );
     // O_CREAT + O_EXCL on an existing file: -EEXIST.
     let mut files = FileTable::default();
     let h = files.alloc_empty_file(O_RDWR | O_CREAT | O_EXCL).unwrap();

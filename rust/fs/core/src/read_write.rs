@@ -42,7 +42,12 @@ pub fn rw_verify_area(_read_write: i32, pos: Option<i64>, count: i64, no_llseek:
             if !unsigned_offsets(no_llseek) {
                 return -EINVAL;
             }
-            if count >= -pos {
+            // Upstream's `count >= -pos` (fs/read_write.c:
+            // "both values are in 0..LLONG_MAX"); use the
+            // wrapping negation so `pos == i64::MIN` does
+            // not panic in debug builds — it wraps to
+            // `i64::MIN` and every `count >= 0` overflows.
+            if count >= pos.wrapping_neg() {
                 return -EOVERFLOW;
             }
         } else if pos.wrapping_add(count) < 0 && !unsigned_offsets(no_llseek) {

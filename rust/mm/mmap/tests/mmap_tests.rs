@@ -496,6 +496,37 @@ fn hint_failure_falls_back_to_topdown() {
 }
 
 #[test]
+fn vm_mmap_offset_gates() {
+    let mut mm = MmStruct::default();
+    // Byte offset form: pgoff = offset >> PAGE_SHIFT.
+    let a = vm_mmap(&mut mm, None, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0x20_000, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(mm.find_vma(a).unwrap().vm_pgoff, 0x20);
+    // Unaligned offset: -EINVAL.
+    assert_eq!(vm_mmap(&mut mm, None, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0x1001, DEFAULT_MAX_MAP_COUNT, false), Err(-22));
+    // Offset + PAGE_ALIGN(len) overflow: -EINVAL.
+    assert_eq!(vm_mmap(&mut mm, None, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, u64::MAX - 0xfff, DEFAULT_MAX_MAP_COUNT, false), Err(-22));
+    // File form runs the file legs.
+    let rw = FileMap { f_mode: FMODE_READ | FMODE_WRITE, can_mmap: true, ..Default::default() };
+    let f = vm_mmap(&mut mm, Some((7, &rw)), 0, PAGE_SIZE, PROT_READ, MAP_SHARED, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(mm.find_vma(f).unwrap().vm_file, 7);
+}
+
+#[test]
+fn vma_table_exhaustion_is_enomem() {
+    // The model's 64-entry VMA array (upstream
+    // uses a dynamic Maple Tree; this is a
+    // recorded model bound, not behavior).
+    let mut mm = MmStruct::default();
+    for i in 0..MAX_VMAS {
+        let addr = 0x1000_0000u64 + (i as u64) * 2 * PAGE_SIZE;
+        assert!(do_mmap(&mut mm, 0, addr, PAGE_SIZE, PROT_READ, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).is_ok());
+    }
+    assert_eq!(mm.map_count, MAX_VMAS);
+    let overflow = 0x1000_0000u64 + (MAX_VMAS as u64) * 2 * PAGE_SIZE;
+    assert_eq!(do_mmap(&mut mm, 0, overflow, PAGE_SIZE, PROT_READ, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false), Err(-12));
+}
+
+#[test]
 fn flag_translation() {
     let flags = vm_flags_from(PROT_READ | PROT_EXEC, MAP_SHARED | MAP_NORESERVE | MAP_HUGETLB);
     assert_ne!(flags & VM_READ, 0);

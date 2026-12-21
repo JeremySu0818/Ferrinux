@@ -28,6 +28,12 @@ fn fadvise_flag_and_ra_effects() {
     assert_eq!(generic_fadvise(&mut files, &inodes, f, 0, 100, POSIX_FADV_NORMAL, 16, false), 0);
     assert_eq!(files.get(f).unwrap().f_mode & (FMODE_RANDOM | FMODE_NOREUSE), 0);
     assert_eq!(files.get(f).unwrap().ra_pages, 16);
+    // Regression: FMODE_RANDOM (1<<12) / FMODE_NOREUSE
+    // (1<<23) must not alias FMODE_CAN_READ (1<<17) /
+    // FMODE_CAN_WRITE (1<<18); NORMAL keeps both.
+    files.get_mut(f).unwrap().f_mode |= FMODE_CAN_READ | FMODE_CAN_WRITE;
+    assert_eq!(generic_fadvise(&mut files, &inodes, f, 0, 100, POSIX_FADV_NORMAL, 16, false), 0);
+    assert_eq!(files.get(f).unwrap().f_mode & (FMODE_CAN_READ | FMODE_CAN_WRITE), FMODE_CAN_READ | FMODE_CAN_WRITE);
     // WILLNEED / DONTNEED validate and succeed.
     assert_eq!(generic_fadvise(&mut files, &inodes, f, 0, 100, POSIX_FADV_WILLNEED, 16, false), 0);
     assert_eq!(generic_fadvise(&mut files, &inodes, f, 0, 100, POSIX_FADV_DONTNEED, 16, false), 0);

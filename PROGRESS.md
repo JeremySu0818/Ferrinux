@@ -1284,6 +1284,16 @@ print at its upstream position).
   `docs/evidence/fs-getcwd/`; image `0a5d636b…`):
   dentry-chain walk with `-ERANGE` size gate.
   Host cells 3/3.
+- AUDIT 2026-12-21 (docs/inventory/09 +
+  10-integration-classification.md): FMODE_RANDOM
+  (1<<12) / FMODE_NOREUSE (1<<23) collision fixed;
+  rw_verify_area wrapping-negation overflow fixed;
+  positive-errno returns unified to negative;
+  do_open FMODE_OPENED re-open gate; vm_mmap/
+  vm_mmap_pgoff added; exhaustion tests for all
+  fixed tables. Classes A (runtime-integrated),
+  B (host-tested models), C (partial) recorded.
+  Gate pending background matrix clearance.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
