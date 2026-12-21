@@ -723,12 +723,17 @@ print at its upstream position).
   `docs/evidence/power-state/`; image `aa087f67…`):
   `acpi_processor_power_state_has_changed` in
   `acpi-parse::power_exit`. Host cells 9/9.
+- PROCESSOR NOTIFY DISPATCH LANDED (matrix notify
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/notify/`; image `aaff5e32…`):
+  `acpi_processor_notify` in `acpi-parse::power_exit`.
+  Host cells 10/10.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_processor_notify` dispatch).
+  `acpi_soft_cpu_online` / `acpi_soft_cpu_dead`).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

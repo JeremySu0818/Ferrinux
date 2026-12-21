@@ -305,6 +305,49 @@ pub fn acpi_processor_power_state_has_changed(
     Ok(id == 0 && is_acpi_idle_driver)
 }
 
+/// `ACPI_PROCESSOR_NOTIFY_*` event codes (acpi.h).
+pub const ACPI_PROCESSOR_NOTIFY_PERFORMANCE: u32 = 0x80;
+pub const ACPI_PROCESSOR_NOTIFY_POWER: u32 = 0x81;
+pub const ACPI_PROCESSOR_NOTIFY_THROTTLING: u32 = 0x82;
+pub const ACPI_PROCESSOR_NOTIFY_HIGEST_PERF_CHANGED: u32 = 0x85;
+
+/// `acpi_processor_notify()` (processor_driver.c:52):
+/// route the event; PERFORMANCE re-reads the platform
+/// limit and emits a netlink event only when it
+/// changed. Returns `Some(ev_data)` when a netlink
+/// event is generated, `None` otherwise.
+pub fn acpi_processor_notify(
+    event: u32,
+    saved_limit: i64,
+    ppc_has_changed: impl FnOnce() -> i64,
+    power_state_has_changed: impl FnOnce(),
+    tstate_has_changed: impl FnOnce(),
+    update_limits: impl FnOnce(),
+) -> Option<i64> {
+    match event {
+        ACPI_PROCESSOR_NOTIFY_PERFORMANCE => {
+            let ev_data = ppc_has_changed();
+            if saved_limit == ev_data {
+                return None;
+            }
+            Some(ev_data)
+        }
+        ACPI_PROCESSOR_NOTIFY_POWER => {
+            power_state_has_changed();
+            Some(0)
+        }
+        ACPI_PROCESSOR_NOTIFY_THROTTLING => {
+            tstate_has_changed();
+            Some(0)
+        }
+        ACPI_PROCESSOR_NOTIFY_HIGEST_PERF_CHANGED => {
+            update_limits();
+            Some(0)
+        }
+        _ => None,
+    }
+}
+
 /// `acpi_processor_power_exit` (processor_idle.c:1179):
 /// unregister the cpuidle device when `power` is set
 /// and clear `power_setup_done` (unless boot-disabled).

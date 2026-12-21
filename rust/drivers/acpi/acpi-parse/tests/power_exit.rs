@@ -218,6 +218,82 @@ fn power_state_has_changed_gate() {
 }
 
 #[test]
+fn notify_dispatch() {
+    // PERFORMANCE: changed limit emits ev_data.
+    assert_eq!(
+        acpi_processor_notify(
+            ACPI_PROCESSOR_NOTIFY_PERFORMANCE,
+            1,
+            || 2,
+            || panic!("no power"),
+            || panic!("no tstate"),
+            || panic!("no limits"),
+        ),
+        Some(2)
+    );
+    // Unchanged limit: silent.
+    assert_eq!(
+        acpi_processor_notify(
+            ACPI_PROCESSOR_NOTIFY_PERFORMANCE,
+            1,
+            || 1,
+            || panic!("no power"),
+            || panic!("no tstate"),
+            || panic!("no limits"),
+        ),
+        None
+    );
+    // POWER / THROTTLING / HIGEST_PERF_CHANGED.
+    let mut calls: Vec<&'static str> = Vec::new();
+    assert_eq!(
+        acpi_processor_notify(
+            ACPI_PROCESSOR_NOTIFY_POWER,
+            0,
+            || panic!("no ppc"),
+            || calls.push("power"),
+            || panic!("no tstate"),
+            || panic!("no limits"),
+        ),
+        Some(0)
+    );
+    assert_eq!(
+        acpi_processor_notify(
+            ACPI_PROCESSOR_NOTIFY_THROTTLING,
+            0,
+            || panic!("no ppc"),
+            || panic!("no power"),
+            || calls.push("tstate"),
+            || panic!("no limits"),
+        ),
+        Some(0)
+    );
+    assert_eq!(
+        acpi_processor_notify(
+            ACPI_PROCESSOR_NOTIFY_HIGEST_PERF_CHANGED,
+            0,
+            || panic!("no ppc"),
+            || panic!("no power"),
+            || panic!("no tstate"),
+            || calls.push("limits"),
+        ),
+        Some(0)
+    );
+    assert_eq!(calls, vec!["power", "tstate", "limits"]);
+    // Unknown event: debug only.
+    assert_eq!(
+        acpi_processor_notify(
+            0x99,
+            0,
+            || panic!("no ppc"),
+            || panic!("no power"),
+            || panic!("no tstate"),
+            || panic!("no limits"),
+        ),
+        None
+    );
+}
+
+#[test]
 fn exit_flag() {
     let mut f = PowerFlags {
         power: true,
