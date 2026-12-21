@@ -107,6 +107,72 @@ fn do_mprotect_split_and_may() {
 }
 
 #[test]
+fn do_mremap_param_gates() {
+    let mut mm = MmStruct::default();
+    let a = do_mmap(&mut mm, 0, 0, 0x4000, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    // Unknown flag bit: -EINVAL.
+    assert_eq!(do_mremap(&mut mm, a, PAGE_SIZE, PAGE_SIZE, 0x8, 0), Err(-22));
+    // Unaligned addr: -EINVAL.
+    assert_eq!(do_mremap(&mut mm, a + 1, PAGE_SIZE, PAGE_SIZE, 0, 0), Err(-22));
+    // Zero new_len: -EINVAL.
+    assert_eq!(do_mremap(&mut mm, a, PAGE_SIZE, 0, 0, 0), Err(-22));
+    // MREMAP_FIXED without MAYMOVE: -EINVAL.
+    assert_eq!(do_mremap(&mut mm, a, PAGE_SIZE, PAGE_SIZE, MREMAP_FIXED, 0x5000_0000), Err(-22));
+    // DONTUNMAP with a resize: -EINVAL.
+    assert_eq!(do_mremap(&mut mm, a, PAGE_SIZE, 2 * PAGE_SIZE, MREMAP_MAYMOVE | MREMAP_DONTUNMAP, 0x5000_0000), Err(-22));
+    // No VMA at addr: -EINVAL.
+    assert_eq!(do_mremap(&mut mm, 0x6000_0000, PAGE_SIZE, PAGE_SIZE, 0, 0), Err(-22));
+    // old_len past the VMA end: -EINVAL.
+    assert_eq!(do_mremap(&mut mm, a, 0x5000, PAGE_SIZE, 0, 0), Err(-22));
+}
+
+#[test]
+fn do_mremap_shrink_and_grow_in_place() {
+    let mut mm = MmStruct::default();
+    let a = do_mmap(&mut mm, 0, 0, 0x4000, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    // Shrink: only the first page remains.
+    assert_eq!(do_mremap(&mut mm, a, 0x4000, PAGE_SIZE, 0, 0), Ok(a));
+    assert_eq!(mm.find_vma(a).unwrap().vm_end, a + PAGE_SIZE);
+    assert_eq!(mm.map_count, 1);
+    // Grow back in place: room is free.
+    assert_eq!(do_mremap(&mut mm, a, PAGE_SIZE, 0x3000, 0, 0), Ok(a));
+    assert_eq!(mm.find_vma(a).unwrap().vm_end, a + 0x3000);
+    assert_eq!(mm.map_count, 1);
+    // Same length: no-op.
+    assert_eq!(do_mremap(&mut mm, a, 0x3000, 0x3000, 0, 0), Ok(a));
+    assert_eq!(mm.map_count, 1);
+}
+
+#[test]
+fn do_mremap_move_fixed_and_maymove() {
+    let mut mm = MmStruct::default();
+    let a = do_mmap(&mut mm, 0, 0, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0x20, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    // FIXED move to an explicit address: source unmapped.
+    assert_eq!(do_mremap(&mut mm, a, 0x4000, 0x4000, MREMAP_MAYMOVE | MREMAP_FIXED, 0x5000_0000), Ok(0x5000_0000));
+    assert_eq!(mm.map_count, 1);
+    assert_eq!(mm.find_vma(0x5000_0000).unwrap().vm_pgoff, 0x20);
+    assert_eq!(mm.find_vma(a), None);
+    // DONTUNMAP move: both copies remain.
+    assert_eq!(do_mremap(&mut mm, 0x5000_0000, 0x4000, 0x4000, MREMAP_MAYMOVE | MREMAP_FIXED | MREMAP_DONTUNMAP, 0x6000_0000), Ok(0x6000_0000));
+    assert_eq!(mm.map_count, 2);
+    // FIXED onto an occupied range: -EINVAL.
+    assert_eq!(do_mremap(&mut mm, 0x6000_0000, 0x4000, 0x4000, MREMAP_MAYMOVE | MREMAP_FIXED, 0x5000_0000), Err(-22));
+    // Adjacent pair at mmap_base (the old `a` slot is free).
+    let b = do_mmap(&mut mm, 0, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    let c = do_mmap(&mut mm, 0, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, 0, DEFAULT_MAX_MAP_COUNT, false).unwrap();
+    assert_eq!(c, b + PAGE_SIZE);
+    // Without MAYMOVE, a grow blocked by `c` is -ENOMEM.
+    assert_eq!(do_mremap(&mut mm, b, PAGE_SIZE, 2 * PAGE_SIZE, 0, 0), Err(-12));
+    // MAYMOVE without a hint grows by moving elsewhere.
+    let moved = do_mremap(&mut mm, b, PAGE_SIZE, 2 * PAGE_SIZE, MREMAP_MAYMOVE, 0).unwrap();
+    assert_ne!(moved, b);
+    assert_eq!(mm.find_vma(moved).unwrap().vm_end, moved + 2 * PAGE_SIZE);
+    assert_eq!(mm.find_vma_intersection(b, b + PAGE_SIZE), None);
+    // `c` itself is untouched.
+    assert_eq!(mm.find_vma(c).unwrap().vm_end, c + PAGE_SIZE);
+}
+
+#[test]
 fn flag_translation() {
     let flags = vm_flags_from(PROT_READ | PROT_EXEC, MAP_SHARED | MAP_NORESERVE | MAP_HUGETLB);
     assert_ne!(flags & VM_READ, 0);

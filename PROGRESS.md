@@ -1119,6 +1119,13 @@ print at its upstream position).
   `docs/evidence/mm-mprotect/`; image
   `cae4d488…`): `do_mprotect` with boundary
   splits and MAY* access checks. Host cells 5/5.
+- DO_MREMAP LANDED (matrix mm-mremap **pass=20
+  fail=0** (of 20); evidence
+  `docs/evidence/mm-mremap/`; image
+  `66cde2fa…`): `do_mremap` with param gates,
+  shrink, grow-in-place, `MREMAP_FIXED` /
+  `MREMAP_MAYMOVE` moves, and `DONTUNMAP`.
+  Host cells 8/8.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

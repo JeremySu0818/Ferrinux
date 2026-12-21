@@ -361,6 +361,117 @@ pub fn do_mprotect(mm: &mut MmStruct, start: u64, len: u64, prot: u32, read_impl
     Ok(())
 }
 
+/// `MREMAP_*` (uapi/linux/mman.h).
+pub const MREMAP_MAYMOVE: u32 = 1;
+pub const MREMAP_FIXED: u32 = 2;
+pub const MREMAP_DONTUNMAP: u32 = 4;
+
+/// `do_mremap()` (mm/mremap.c:2022): the
+/// `check_mremap_params` gates, then shrink,
+/// grow-in-place, or move (with `MREMAP_FIXED` /
+/// `MREMAP_MAYMOVE`). `MREMAP_DONTUNMAP` leaves
+/// the source mapping intact.
+#[allow(clippy::too_many_arguments)] // the pinned do_mremap context
+pub fn do_mremap(
+    mm: &mut MmStruct,
+    addr: u64,
+    old_len: u64,
+    new_len: u64,
+    flags: u32,
+    new_addr: u64,
+) -> Result<u64, i32> {
+    let old_len = page_align(old_len);
+    let new_len = page_align(new_len);
+    if flags & !(MREMAP_MAYMOVE | MREMAP_FIXED | MREMAP_DONTUNMAP) != 0 {
+        return Err(-22); // -EINVAL
+    }
+    if addr & (PAGE_SIZE - 1) != 0 {
+        return Err(-22);
+    }
+    if new_len == 0 || new_len > mm.task_size {
+        return Err(-22);
+    }
+    let implies_new_addr = flags & MREMAP_FIXED != 0 || (flags & MREMAP_MAYMOVE != 0 && new_addr != 0);
+    if implies_new_addr {
+        if new_addr > mm.task_size.saturating_sub(new_len) || new_addr & (PAGE_SIZE - 1) != 0 {
+            return Err(-22);
+        }
+        if flags & MREMAP_FIXED != 0 && flags & MREMAP_MAYMOVE == 0 {
+            return Err(-22);
+        }
+        if flags & MREMAP_DONTUNMAP != 0 && old_len != new_len {
+            return Err(-22);
+        }
+    }
+    let Some(vma_idx) = mm
+        .vmas
+        .iter()
+        .position(|s| s.as_ref().is_some_and(|v| v.vm_start <= addr && addr < v.vm_end))
+    else {
+        return Err(-22);
+    };
+    let vma = mm.vmas[vma_idx].unwrap();
+    if addr + old_len > vma.vm_end {
+        return Err(-22);
+    }
+    if new_len < old_len && !implies_new_addr {
+        // Shrink: trim the end of the source VMA.
+        let mut v = vma;
+        v.vm_end = addr + new_len;
+        mm.vmas[vma_idx] = Some(v);
+        return Ok(addr);
+    }
+    if new_len == old_len && !implies_new_addr {
+        return Ok(addr);
+    }
+    // Grow in place when the following VMA leaves
+    // room and no move was requested.
+    if !implies_new_addr {
+        let next_start = mm
+            .vmas
+            [vma_idx + 1..]
+            .iter()
+            .find_map(|s| s.as_ref().map(|v| v.vm_start));
+        if addr + new_len <= next_start.unwrap_or(mm.task_size) && addr + new_len <= mm.task_size {
+            mm.vmas[vma_idx].as_mut().unwrap().vm_end = addr + new_len;
+            return Ok(addr);
+        }
+        // `MREMAP_MAYMOVE` without a hint: fall
+        // through to the move path below.
+        if flags & MREMAP_MAYMOVE == 0 {
+            return Err(-12); // -ENOMEM
+        }
+    }
+    // Move: allocate the target (fixed or first-fit).
+    let target = if flags & MREMAP_FIXED != 0 {
+        if mm.find_vma_intersection(new_addr, new_addr + new_len).is_some() {
+            return Err(-22);
+        }
+        new_addr
+    } else {
+        match get_unmapped_area(mm, new_addr, new_len) {
+            Some(a) => a,
+            None => return Err(-12),
+        }
+    };
+    let new_vma = VmArea {
+        vm_start: target,
+        vm_end: target + new_len,
+        vm_flags: vma.vm_flags,
+        vm_pgoff: vma.vm_pgoff + ((addr - vma.vm_start) >> PAGE_SHIFT),
+        vm_file: vma.vm_file,
+        allocated: true,
+    };
+    mmap_region(mm, new_vma.vm_start, new_vma.vm_end, new_vma.vm_flags, new_vma.vm_pgoff, new_vma.vm_file)?;
+    if flags & MREMAP_DONTUNMAP == 0 {
+        // Unmap exactly the source range; the new
+        // VMA is disjoint, so `do_munmap` splits,
+        // trims, or removes the source correctly.
+        do_munmap(mm, addr, old_len)?;
+    }
+    Ok(target)
+}
+
 /// `do_mmap()` (mm/mmap.c:338) validation legs:
 /// `len == 0` → `-EINVAL`, `PAGE_ALIGN` overflow
 /// → `-ENOMEM`, `pgoff` overflow → `-EOVERFLOW`,
