@@ -102,6 +102,21 @@ Re-verified: workspace 1652 passed, 0 failed; payload
 `675d294e4aab0ac70114cf17e23b7d9967a596aee6e1bed5604ee2ba4ccd109a`
 (`dist/build-record-file-store-generic.json`).
 
+## Follow-on: path_openat generic + backed VMA store
+
+`path_openat`/`do_o_path` are generic over `FileStore` and are
+tested through `SlabFileTable` (happy path, walk-error
+recycling, `do_o_path` binding). `SlabMmStruct`
+(`rust/mm/mmap/src/slab_mm.rs`) stores `VmArea` records in a
+`BackedObjectPool`: sorted insertion, `find_vma` /
+`find_vma_intersection`, overlap `-EEXIST`, empty range
+`-EINVAL`, exhaustion `-ENOMEM`, and unmap recycling.
+
+Re-verified: workspace 1656 passed, 0 failed; payload
+`file-store-vma-backed` matrix 20/20, image sha256
+`21651b3cdcebe845f8df39b401edc2383249b2780e61acddb802b4dfd92eec09`
+(`dist/build-record-file-store-vma-backed.json`).
+
 ## Remaining gaps
 
 Backing is established at the slab core. Shared lifetimes, lock

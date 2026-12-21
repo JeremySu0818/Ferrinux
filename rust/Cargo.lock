@@ -321,6 +321,11 @@ dependencies = [
 [[package]]
 name = "mmap"
 version = "0.0.0"
+dependencies = [
+ "buddy",
+ "memblock",
+ "slub",
+]
 
 [[package]]
 name = "net-core"

@@ -12,6 +12,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod slab_mm;
+
 /// `PAGE_SHIFT` / `PAGE_SIZE` (x86-64 baseline).
 pub const PAGE_SHIFT: u32 = 12;
 pub const PAGE_SIZE: u64 = 1 << PAGE_SHIFT;

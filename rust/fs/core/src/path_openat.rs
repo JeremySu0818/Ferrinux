@@ -9,7 +9,7 @@
 use super::dentry::DentryTable;
 use super::inode::InodeTable;
 use super::mount::Path;
-use super::open::{do_open, FileTable, OpenOps, __O_TMPFILE, O_PATH};
+use super::open::{do_open, FileStore, OpenOps, __O_TMPFILE, O_PATH};
 use super::{ECHILD, EINVAL, ENOMEM, EOPENSTALE, ESTALE, FMODE_OPENED, LOOKUP_RCU, LOOKUP_REVAL};
 
 /// `struct open_flags` (fs/namei.c) value model.
@@ -35,8 +35,8 @@ pub enum SpecialKind {
 /// `fput`'d and `-EOPENSTALE` is remapped to
 /// `-ECHILD` (RCU) or `-ESTALE`.
 #[allow(clippy::too_many_arguments)] // the pinned path_openat context
-pub fn path_openat(
-    files: &mut FileTable,
+pub fn path_openat<S: FileStore>(
+    files: &mut S,
     dentries: &DentryTable,
     inodes: &InodeTable,
     op: &OpenFlags,
@@ -110,17 +110,15 @@ pub fn do_file_open(
 
 /// `do_o_path()` (fs/namei.c:4976): resolve the path
 /// and `vfs_open` it.
-pub fn do_o_path(
-    files: &mut FileTable,
+pub fn do_o_path<S: FileStore>(
+    files: &mut S,
     file: usize,
     lookup: impl FnOnce() -> Result<Path, i32>,
     do_dentry_open: impl FnOnce() -> i32,
 ) -> i32 {
     match lookup() {
         Ok(path) => {
-            if let Some(f) = files.get_mut(file) {
-                f.f_path = path;
-            }
+            files.update(file, |f| f.f_path = path);
             do_dentry_open()
         }
         Err(e) => e,

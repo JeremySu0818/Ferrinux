@@ -15,16 +15,21 @@ failure-atomic, and `alloc_from_new_slab` preflights before
 mutating. `BackedObjectPool` (slub) is the allocator service;
 `SlabFileTable` (fs-core) stores `File` records in backing with
 handle recycling and `-ENOMEM` on exhaustion, and `do_open`/
-`vfs_open`/`dentry_open` are generic over a `FileStore` trait
-implemented by both tables (errno/FMODE behavior preserved,
-tested through the backed store). Locking/IRQ/RCU audited in
+`vfs_open`/`dentry_open`/`path_openat`/`do_o_path` are generic
+over a `FileStore` trait implemented by both tables (errno/FMODE
+behavior preserved, tested through the backed store). The VMA
+array has a backed form too: `SlabMmStruct` stores `VmArea`
+records in a `BackedObjectPool` with sorted insertion, overlap
+rejection and unmap recycling (the `do_mmap` legs still use the
+inline `MmStruct`). Locking/IRQ/RCU audited in
 [slub-locking-audit](docs/inventory/slub-locking-audit.md):
 the model guarantee is exclusive `&mut` (single-threaded BSP);
 SMP, IRQ deferral and RCU reclamation remain unclaimed. Evidence:
 [slub-backing](docs/evidence/slub-backing/README.md) (workspace
-1652 tests, payload matrix 20/20). **Resume at:** `path_openat`/
-`do_o_path` onto `FileStore`, then migrate the VMA array; then
-real lock/IRQ/RCU primitives before any concurrent-use claim.
+1656 tests, payload matrix 20/20). **Resume at:** converting
+`do_mmap`/`MmStruct` operations onto `SlabMmStruct` (or a
+`VmaStore` trait both implement); then real lock/IRQ/RCU
+primitives before any concurrent-use claim.
 Security checks and runtime integration remain open.
 
 **Verified scope.** [Current verification record](docs/evidence/foundation-audit/README.md)

@@ -11,7 +11,8 @@ use fs_core::mount::Path;
 use fs_core::open::O_RDWR;
 use fs_core::dentry::DentryTable;
 use fs_core::inode::InodeTable;
-use fs_core::open::{dentry_open, do_open, vfs_open, OpenOps, O_TRUNC};
+use fs_core::open::{dentry_open, do_open, vfs_open, OpenOps, O_RDONLY, O_TRUNC};
+use fs_core::path_openat::{do_o_path, path_openat, OpenFlags};
 use fs_core::slab_file_table::{
     deserialize, serialize, SlabFileTable, FILE_RECORD_LEN,
 };
@@ -317,6 +318,81 @@ fn alloc_exhaustion_is_enomem() {
                 table.alloc_empty_file(0).unwrap();
             }
             assert_eq!(table.alloc_empty_file(0), Err(-12), "-ENOMEM");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn path_openat_and_do_o_path_through_backed_table() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let mut model = seeded_model();
+            model
+                .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 604)
+                .unwrap();
+            let (dentries, inodes, file) = setup_reg();
+            let mut table = new_table(&mut model);
+            let op = OpenFlags {
+                open_flag: O_RDONLY,
+                acc_mode: fs_core::MAY_READ,
+                ..Default::default()
+            };
+            let mut ops = OpenOps {
+                complete_walk: &mut || 0,
+                may_open: &mut |_| 0,
+                open_file: &mut || 0,
+                truncate: &mut || 0,
+            };
+            let h = path_openat(
+                &mut table,
+                &dentries,
+                &inodes,
+                &op,
+                0,
+                &mut || Ok(Path { mnt: 0, dentry: file }),
+                &mut |_, _| panic!("no special"),
+                &mut ops,
+            )
+            .unwrap();
+            assert_eq!(table.get(h).unwrap().f_path.dentry, file);
+            assert_eq!(table.inuse(), 1);
+
+            // Walk error: the allocated object is fput'd (recycled).
+            let mut ops = OpenOps {
+                complete_walk: &mut || 0,
+                may_open: &mut |_| 0,
+                open_file: &mut || 0,
+                truncate: &mut || 0,
+            };
+            assert_eq!(
+                path_openat(
+                    &mut table,
+                    &dentries,
+                    &inodes,
+                    &op,
+                    0,
+                    &mut || Err(-2),
+                    &mut |_, _| panic!("no special"),
+                    &mut ops,
+                ),
+                Err(-2)
+            );
+            assert_eq!(table.inuse(), 1, "the failed open recycled its object");
+
+            // do_o_path binds f_path through the backing record.
+            let h2 = table.alloc_empty_file(O_RDONLY).unwrap();
+            assert_eq!(
+                do_o_path(&mut table, h2, || Ok(Path { mnt: 3, dentry: 5 }), || 0),
+                0
+            );
+            assert_eq!(
+                table.get(h2).unwrap().f_path,
+                Path { mnt: 3, dentry: 5 }
+            );
+            assert_eq!(do_o_path(&mut table, h2, || Err(-2), || panic!("no open")), -2);
         })
         .unwrap()
         .join()

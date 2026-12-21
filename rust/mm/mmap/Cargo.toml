@@ -9,3 +9,11 @@ publish = false
 path = "src/lib.rs"
 test = false
 bench = false
+
+[dependencies]
+# The SlabMmStruct migration: VMA records live in SLUB backing.
+slub = { path = "../../mm/slub" }
+buddy = { path = "../../mm/page_alloc" }
+
+[dev-dependencies]
+memblock = { path = "../../mm/memblock" }

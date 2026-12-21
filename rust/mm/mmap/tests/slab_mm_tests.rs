@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! SlabMmStruct pins: sorted backed VMA insertion, find/intersection,
+//! overlap and range failures, exhaustion, and unmap recycling.
+
+use buddy::{
+    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
+    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+};
+use memblock::RegionList;
+use mmap::slab_mm::{deserialize, serialize, SlabMmStruct};
+use mmap::{VmArea, MAX_VMAS, VM_READ};
+use slub::cache::KmemCache;
+use slub::geometry::KmemCacheOrderObjects;
+use slub::gfp;
+use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
+
+type Model = BuddyObjModel<'static>;
+const ZONE_BASE: u64 = 0x3000_0000_0000;
+const PMD_ALIGN: u64 = 2 << 20;
+
+fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
+    let max_pfn = memory
+        .iter()
+        .map(|r| (r.base + r.size) >> 12)
+        .max()
+        .unwrap_or(0);
+    let nsec = max_pfn.div_ceil(PAGES_PER_SECTION).max(1);
+    let need = NR_SECTION_ROOTS * 8
+        + (nsec as usize + 4) * SECTION_MAP_SIZE as usize
+        + (nsec as usize) * 64
+        + 65536;
+    let mut backing = vec![0u64; need.div_ceil(8) + PMD_ALIGN as usize / 8];
+    let raw = backing.as_mut_ptr() as u64;
+    let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
+    std::mem::forget(backing);
+    let roots = unsafe {
+        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
+    };
+    let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
+    let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
+    let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
+        cursor = (cursor + align - 1) & !(align - 1);
+        let a = cursor;
+        cursor += size;
+        a
+    };
+    let mut table = SectionTable::new(roots, memmaps);
+    table.memblocks_present(memory, &mut alloc).expect("memblocks_present");
+    table.sparse_init(memory, &mut alloc).expect("sparse_init");
+    table
+}
+
+fn seeded_model() -> Model {
+    let mut memory = RegionList::new();
+    memory.add(0, 256 << 20).unwrap();
+    let spans = zone_spans(&memory, 0x10000);
+    let arena = PageArena::new(sparse_backing(&memory));
+    let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
+    m.memmap_init(&memory, 0x10000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x10000).unwrap();
+    m
+}
+
+fn vma_cache() -> KmemCache {
+    let mut c = KmemCache::new_zero();
+    c.name = "vma";
+    c.object_size = 64;
+    c.size = 64;
+    c.offset = 32;
+    c.allocflags = gfp::GFP_COMP;
+    c.oo = KmemCacheOrderObjects { x: 64 };
+    c.min = c.oo;
+    c
+}
+
+fn new_mm(model: &mut Model) -> SlabMmStruct {
+    SlabMmStruct::new(
+        model,
+        &[ZONE_DMA],
+        0,
+        &vma_cache(),
+        0,
+        gfp::GFP_ALLOWED_MASK_BOOT,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .expect("mm")
+}
+
+fn vma(start: u64, end: u64) -> VmArea {
+    VmArea {
+        vm_start: start,
+        vm_end: end,
+        vm_flags: VM_READ,
+        vm_pgoff: 0,
+        vm_file: 0,
+        allocated: true,
+    }
+}
+
+#[test]
+fn record_roundtrip() {
+    let mut v = vma(0x1000, 0x5000);
+    v.vm_pgoff = 0x42;
+    v.vm_file = 9;
+    assert_eq!(deserialize(&serialize(&v)), v);
+}
+
+#[test]
+fn insert_sorted_find_and_unmap_recycle() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let mut model = seeded_model();
+            model
+                .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 700)
+                .unwrap();
+            let mut mm = new_mm(&mut model);
+
+            // Out-of-order insertion lands sorted by vm_start.
+            assert_eq!(mm.insert(vma(0x8000, 0x9000)).unwrap(), 0);
+            assert_eq!(mm.insert(vma(0x2000, 0x3000)).unwrap(), 0);
+            assert_eq!(mm.insert(vma(0x5000, 0x6000)).unwrap(), 1);
+            assert_eq!(mm.map_count(), 3);
+            assert_eq!(mm.get(0).unwrap().vm_start, 0x2000);
+            assert_eq!(mm.get(1).unwrap().vm_start, 0x5000);
+            assert_eq!(mm.get(2).unwrap().vm_start, 0x8000);
+
+            // find_vma: first with vm_end > addr.
+            assert_eq!(mm.find_vma(0x2500).unwrap().vm_start, 0x2000);
+            assert_eq!(mm.find_vma(0x9000), None);
+            assert_eq!(mm.find_vma_intersection(0x5500, 0x5600), Some(1));
+            assert_eq!(mm.find_vma_intersection(0x3000, 0x4000), None);
+
+            // Failures leave state unchanged.
+            assert_eq!(mm.insert(vma(0x2800, 0x2900)), Err(-17), "overlap");
+            assert_eq!(mm.insert(vma(0xA000, 0xA000)), Err(-22), "empty range");
+            assert_eq!(mm.map_count(), 3);
+
+            // Unmap frees the object; the slot and object recycle.
+            assert!(mm.unmap(1));
+            assert_eq!(mm.map_count(), 2);
+            assert_eq!(mm.get(1).unwrap().vm_start, 0x8000);
+            assert_eq!(mm.insert(vma(0x5000, 0x6000)).unwrap(), 1);
+            assert_eq!(mm.map_count(), 3);
+            assert!(!mm.unmap(99));
+
+            mm.free_mm(&mut model).unwrap();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn insert_exhaustion_is_enomem() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let mut model = seeded_model();
+            model
+                .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 701)
+                .unwrap();
+            let mut mm = new_mm(&mut model);
+            for i in 0..MAX_VMAS as u64 {
+                let start = 0x1000 + i * 0x1000;
+                mm.insert(vma(start, start + 0x1000)).unwrap();
+            }
+            assert_eq!(mm.map_count(), MAX_VMAS);
+            assert_eq!(
+                mm.insert(vma(0x1000 * (MAX_VMAS as u64 + 1), 0x1000 * (MAX_VMAS as u64 + 2))),
+                Err(-12),
+                "-ENOMEM"
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
