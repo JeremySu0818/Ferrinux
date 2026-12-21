@@ -15,10 +15,36 @@ use super::{EINVAL, ENFILE, ENOMEM, FMODE_CAN_READ, FMODE_CAN_WRITE, FMODE_READ,
 /// `EPOLL_CLOEXEC` (uapi/linux/eventpoll.h).
 pub const EPOLL_CLOEXEC: u32 = O_CLOEXEC;
 
-/// `struct eventpoll` value model.
+/// The `eventpoll_fops` operations index (the
+/// `is_file_epoll` identity check).
+pub const EPOLL_FOPS: u32 = 2;
+
+/// `struct epitem` watch entry: the watched file
+/// and the requested event mask / data.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Watch {
+    pub file: usize,
+    pub events: u32,
+    pub data: u64,
+    pub allocated: bool,
+}
+
+/// `struct eventpoll` value model.
+#[derive(Clone, Debug)]
 pub struct Eventpoll {
     pub allocated: bool,
+    /// The interest list (the `epitems` RB tree
+    /// in table form).
+    pub watches: [Option<Watch>; 16],
+}
+
+impl Default for Eventpoll {
+    fn default() -> Self {
+        Eventpoll {
+            allocated: false,
+            watches: core::array::from_fn(|_| None),
+        }
+    }
 }
 
 /// The eventpoll registry.
@@ -40,7 +66,10 @@ impl EpollTable {
     pub fn alloc(&mut self) -> Result<usize, i32> {
         for (i, slot) in self.eps.iter_mut().enumerate() {
             if slot.is_none() {
-                *slot = Some(Eventpoll { allocated: true });
+                *slot = Some(Eventpoll {
+                    allocated: true,
+                    ..Default::default()
+                });
                 return Ok(i);
             }
         }
@@ -78,6 +107,8 @@ pub fn do_epoll_create(
         let f = files.get_mut(f).unwrap();
         f.f_path = Path { mnt: NIL, dentry: d };
         f.f_mode = FMODE_READ | FMODE_WRITE | FMODE_CAN_READ | FMODE_CAN_WRITE;
+        f.f_op = EPOLL_FOPS;
+        f.can_poll = true;
     }
     let fd = fds.alloc_fd(0)?;
     fds.install(fd, f, flags & O_CLOEXEC != 0)?;

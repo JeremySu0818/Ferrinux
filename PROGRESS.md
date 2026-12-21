@@ -1077,6 +1077,12 @@ print at its upstream position).
   image `68bbf754…`): `fs-core::poll` (`vfs_poll`,
   `do_pollfd`, `mangle_poll` / `demangle_poll`).
   Host cells 3/3.
+- EPOLL_CTL LANDED (matrix fs-epoll-ctl **pass=20
+  fail=0** (of 20); evidence
+  `docs/evidence/fs-epoll-ctl/`; image
+  `dd3ee23b…`): `fs-core::epoll_ctl`
+  (`do_epoll_ctl`, `do_epoll_ctl_file`) with the
+  watch-list on `Eventpoll`. Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

@@ -35,6 +35,8 @@ pub struct File {
     pub f_inode: usize,
     /// `f_op` operations index.
     pub f_op: u32,
+    /// `file_can_poll()`: the `f_op` has a `->poll`.
+    pub can_poll: bool,
     pub count: u32,
     pub allocated: bool,
 }

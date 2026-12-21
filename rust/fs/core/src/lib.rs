@@ -25,6 +25,7 @@ pub mod fallocate;
 pub mod fcntl;
 pub mod fdtable;
 pub mod epoll;
+pub mod epoll_ctl;
 pub mod eventfd;
 pub mod fsync;
 pub mod getdents;
