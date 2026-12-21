@@ -16,6 +16,13 @@ pub struct Inode {
     pub i_nlink: u32,
     pub i_ino: u64,
     pub i_generation: u32,
+    /// `i_blocks` (512-byte units).
+    pub i_blocks: u64,
+    /// `i_atime` / `i_mtime` / `i_ctime` seconds
+    /// (nanosecond parts modeled as 0).
+    pub i_atime: i64,
+    pub i_mtime: i64,
+    pub i_ctime: i64,
     pub i_state: u32,
     /// `i_flags` (`S_APPEND`, `S_IMMUTABLE`, ...).
     pub i_flags: u32,

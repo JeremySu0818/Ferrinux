@@ -873,6 +873,11 @@ print at its upstream position).
   `docs/evidence/fs-llseek/`; image `4ccc6c83…`):
   `fs-core::llseek` (`vfs_llseek`, `default_llseek`,
   `generic_file_llseek_size`). Host cells 4/4.
+- STAT LANDED (matrix fs-stat **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-stat/`;
+  image `0dccaf34…`): `fs-core::stat`
+  (`vfs_getattr`, `vfs_fstat`, `generic_fillattr`).
+  Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

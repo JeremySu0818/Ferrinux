@@ -27,6 +27,7 @@ pub mod open;
 pub mod path_openat;
 pub mod permission;
 pub mod read_write;
+pub mod stat;
 pub mod superblock;
 pub mod truncate;
 
