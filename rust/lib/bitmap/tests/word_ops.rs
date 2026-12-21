@@ -162,6 +162,37 @@ fn shift_left_right() {
 }
 
 #[test]
+fn replace_intersects_subset() {
+    let mut old = [0usize; 2];
+    let mut new = [0usize; 2];
+    let mut mask = [0usize; 2];
+    bitmap_set(&mut old, 0, 64);
+    bitmap_set(&mut new, 32, 64);
+    bitmap_set(&mut mask, 32, 32);
+    let mut dst = [0usize; 2];
+    bitmap_replace(&mut dst, &old, &new, &mask, 128);
+    // Bits 0-31 from old, 32-63 from new, 64-127
+    // from old (mask clear there).
+    assert_eq!(bitmap_weight(&dst, 128), 64);
+    assert!(test_bit(0, &dst));
+    assert!(test_bit(63, &dst));
+    assert!(!test_bit(64, &dst));
+    assert!(bitmap_intersects(&old, &new, 128));
+    assert!(!bitmap_intersects(&old, &[0, 1], 64));
+    assert!(bitmap_subset(&old, &old, 128));
+    assert!(!bitmap_subset(&new, &old, 128));
+    // Partial-word tail: bit 70 set only in `a`.
+    let mut a = [0usize; 2];
+    let b = [0usize; 2];
+    bitmap_set(&mut a, 70, 1);
+    assert!(!bitmap_subset(&a, &b, 71));
+    assert!(!bitmap_intersects(&a, &b, 71));
+    // ...but above nbits it is masked out.
+    assert!(bitmap_subset(&a, &b, 70));
+    assert!(!bitmap_intersects(&a, &b, 70));
+}
+
+#[test]
 fn parselist_errors() {
     let mut a = [0usize; 2];
     assert_eq!(bitmap_parselist(b"3-2", &mut a, 128), Err(-22));

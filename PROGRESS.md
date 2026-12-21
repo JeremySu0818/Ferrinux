@@ -1236,6 +1236,12 @@ print at its upstream position).
   `b65af673…`): `bitmap_shift_left` /
   `bitmap_shift_right` with word-offset carry.
   Host cells 8/8 (crate 19/19).
+- BITMAP_REPLACE LANDED (matrix
+  lib-bitmap-replace **pass=20 fail=0** (of 20);
+  evidence `docs/evidence/lib-bitmap-replace/`;
+  image `1f4b5d2c…`): `bitmap_replace`,
+  `bitmap_intersects`, `bitmap_subset`. Host
+  cells 9/9 (crate 20/20).
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

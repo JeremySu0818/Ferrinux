@@ -754,6 +754,56 @@ pub fn bitmap_shift_left(dst: &mut [usize], src: &[usize], shift: usize, nbits: 
     }
 }
 
+/// `__bitmap_replace()` (lib/bitmap.c:283):
+/// `dst = (old & ~mask) | (new & mask)` over
+/// `BITS_TO_LONGS(nbits)` words.
+pub fn bitmap_replace(
+    dst: &mut [usize],
+    old: &[usize],
+    new: &[usize],
+    mask: &[usize],
+    nbits: usize,
+) {
+    for k in 0..bits_to_longs(nbits) {
+        dst[k] = (old[k] & !mask[k]) | (new[k] & mask[k]);
+    }
+}
+
+/// `__bitmap_intersects()` (lib/bitmap.c:291):
+/// any bit set in both bitmaps below `nbits`.
+pub fn bitmap_intersects(a: &[usize], b: &[usize], nbits: usize) -> bool {
+    let lim = nbits / BITS_PER_LONG;
+    for k in 0..lim {
+        if a[k] & b[k] != 0 {
+            return true;
+        }
+    }
+    if !nbits.is_multiple_of(BITS_PER_LONG)
+        && (a[lim] & b[lim]) & bitmap_last_word_mask(nbits) != 0
+    {
+        return true;
+    }
+    false
+}
+
+/// `__bitmap_subset()` (lib/bitmap.c:306): every
+/// bit set in `a` below `nbits` is also set in
+/// `b`.
+pub fn bitmap_subset(a: &[usize], b: &[usize], nbits: usize) -> bool {
+    let lim = nbits / BITS_PER_LONG;
+    for k in 0..lim {
+        if a[k] & !b[k] != 0 {
+            return false;
+        }
+    }
+    if !nbits.is_multiple_of(BITS_PER_LONG)
+        && (a[lim] & !b[lim]) & bitmap_last_word_mask(nbits) != 0
+    {
+        return false;
+    }
+    true
+}
+
 /// `bitmap_parselist()` (lib/bitmap-str.c:351): comma-
 /// separated decimal ranges (`start` or `start-end`),
 /// optionally `range:off/group` (set `off` bits of each
