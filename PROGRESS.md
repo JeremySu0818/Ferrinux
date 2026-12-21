@@ -1029,6 +1029,13 @@ print at its upstream position).
   `vfs_truncate` / `do_ftruncate` /
   `handle_truncate` unified. Host cells
   truncate 4/4, dentry_open 6/6.
+- UTIMES ONTO NOTIFY_CHANGE LANDED (matrix
+  fs-utimes-notify **pass=20 fail=0** (of 20);
+  evidence `docs/evidence/fs-utimes-notify/`;
+  image `edcf91a3…`): `vfs_utimes` builds the
+  `Iattr` and calls `notify_change`; timestamp
+  defaulting respects cleared base bits
+  (`UTIME_OMIT`). Host cells utimes 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

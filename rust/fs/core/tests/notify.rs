@@ -35,8 +35,9 @@ fn notify_change_mode_and_times() {
     let inode = inodes.get(dentries.get(d).unwrap().d_inode).unwrap();
     assert_eq!(inode.i_mode, S_IFREG | 0o600);
     assert_eq!(inode.i_ctime, 42);
-    assert_eq!(inode.i_atime, 42);
-    assert_eq!(inode.i_mtime, 42);
+    // atime/mtime bits were not set: untouched.
+    assert_eq!(inode.i_atime, 0);
+    assert_eq!(inode.i_mtime, 0);
     // Symlink mode change: -EOPNOTSUPP.
     let (reg, mut inodes, dentries, d) = world(S_IFLNK | 0o777, 1000, 100);
     let mut attr = Iattr { ia_valid: ATTR_MODE, ia_mode: S_IFLNK | 0o644, ..Default::default() };

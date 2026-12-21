@@ -100,17 +100,17 @@ pub fn notify_change(
     if attr.ia_valid & ATTR_MODE != 0 && inode.i_mode & S_IFMT == S_IFLNK {
         return -EOPNOTSUPP;
     }
-    if attr.ia_valid & ATTR_ATIME_SET == 0 {
+    // Fields without a `_SET` bit take `now`, but
+    // only when the base bit is still set (a caller
+    // may have cleared it, e.g. `UTIME_OMIT`).
+    if attr.ia_valid & ATTR_ATIME_SET == 0 && attr.ia_valid & ATTR_ATIME != 0 {
         attr.ia_atime = now;
-        attr.ia_valid |= ATTR_ATIME;
     }
-    if attr.ia_valid & ATTR_CTIME_SET == 0 {
+    if attr.ia_valid & ATTR_CTIME_SET == 0 && attr.ia_valid & ATTR_CTIME != 0 {
         attr.ia_ctime = now;
-        attr.ia_valid |= ATTR_CTIME;
     }
-    if attr.ia_valid & ATTR_MTIME_SET == 0 {
+    if attr.ia_valid & ATTR_MTIME_SET == 0 && attr.ia_valid & ATTR_MTIME != 0 {
         attr.ia_mtime = now;
-        attr.ia_valid |= ATTR_MTIME;
     }
     if attr.ia_valid & ATTR_KILL_PRIV != 0 {
         let ret = need_killpriv();

@@ -65,7 +65,8 @@ fn utimes_explicit_and_omit() {
         0
     );
     let inode = inodes.get(dentries.get(d).unwrap().d_inode).unwrap();
-    assert_eq!((inode.i_atime, inode.i_mtime), (112, 334));
+    // Touch stamps both fields with a single `now`.
+    assert_eq!((inode.i_atime, inode.i_mtime), (334, 334));
 }
 
 #[test]
@@ -84,7 +85,8 @@ fn utimes_touch_and_permission() {
         0
     );
     let inode = inodes.get(dentries.get(d).unwrap().d_inode).unwrap();
-    assert_eq!((inode.i_atime, inode.i_mtime), (101, 201));
+    // Touch stamps both fields with a single `now`.
+    assert_eq!((inode.i_atime, inode.i_mtime), (201, 201));
     // Explicit times by a stranger: -EPERM (setattr_prepare).
     assert_eq!(
         vfs_utimes(&reg, &Cred::new(2000, 2000), &dentries, &mut inodes, path, Some((1, 0, 2, 0))),

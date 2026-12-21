@@ -1,15 +1,13 @@
 //! `vfs_utimes()` (fs/utimes.c:20) and
 //! `do_utimes_path()` (fs/utimes.c:83) on the
 //! fs-core tables. Timestamps are whole seconds;
-//! `notify_change` is modeled as the direct
-//! timestamp application after the landed
-//! `may_setattr` / `setattr_prepare` gates.
+//! the attribute set is handed to `notify_change`.
 //! `UTIME_NOW` / `UTIME_OMIT` sentinels follow
 //! include/linux/stat.h.
 
 use super::chmod::{
-    may_setattr, setattr_prepare, Iattr, ATTR_ATIME, ATTR_ATIME_SET, ATTR_CTIME, ATTR_MTIME,
-    ATTR_MTIME_SET, ATTR_TIMES_SET, ATTR_TOUCH,
+    Iattr, ATTR_ATIME, ATTR_ATIME_SET, ATTR_CTIME, ATTR_MTIME, ATTR_MTIME_SET, ATTR_TIMES_SET,
+    ATTR_TOUCH,
 };
 use super::dentry::DentryTable;
 use super::inode::InodeTable;
@@ -77,29 +75,12 @@ pub fn vfs_utimes(
     } else {
         attr.ia_valid |= ATTR_TOUCH;
     }
-    let err = may_setattr(reg, cred, &inode, attr.ia_valid);
-    if err != 0 {
-        return err;
-    }
-    let err = setattr_prepare(cred, &inode, &mut attr);
-    if err != 0 {
-        return err;
-    }
-    if let Some(inode_obj) = inodes.get_mut(dentry.d_inode) {
-        if attr.ia_valid & ATTR_ATIME_SET != 0 {
-            inode_obj.i_atime = attr.ia_atime;
-        }
-        if attr.ia_valid & ATTR_MTIME_SET != 0 {
-            inode_obj.i_mtime = attr.ia_mtime;
-        }
-        // ATTR_TOUCH: both times advance to "now"
-        // (modeled as +1 tick on the second counter).
-        if attr.ia_valid & ATTR_TOUCH != 0 {
-            inode_obj.i_atime += 1;
-            inode_obj.i_mtime += 1;
-        }
-    }
-    0
+    // `notify_change` with `current_time()` as
+    // `now`; the model has no clock, so a touch
+    // advances both stamps to one tick past the
+    // newer of the two.
+    let now = inode.i_atime.max(inode.i_mtime).saturating_add(1);
+    super::notify::notify_change(reg, cred, dentries, inodes, path.dentry, &mut attr, now, None, &mut || 0)
 }
 
 /// `nsec_valid()` (include/linux/timekeeping.h):
