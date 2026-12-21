@@ -44,6 +44,7 @@ pub mod osc;
 pub mod pnpids;
 pub mod processor_core;
 pub mod processor_add;
+pub mod cppc_probe;
 pub mod processor_cst;
 pub mod processor_info;
 pub mod processor_osc;

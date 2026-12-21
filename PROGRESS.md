@@ -529,12 +529,16 @@ print at its upstream position).
   `docs/evidence/shrinker-free/`; image `ffb4c2cc…`):
   `shrinker_put`/`try_get`/`shrinker_free` in
   `mm/shrinker::free`. Host cells 5/5.
+- CPPC `_CPC` PROBE LANDED (matrix cppc-probe **pass=20
+  fail=0** (of 20); evidence `docs/evidence/cppc-probe/`;
+  image `6bc1725a…`): `acpi_cppc_processor_probe`
+  validation + `cpc_desc` population in
+  `acpi-parse::cppc_probe`. Host cells 8/8.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
-  `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  P-state probing).
+  `acpi_processor_hotadd_init`, devtmpfs VFS mount).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
