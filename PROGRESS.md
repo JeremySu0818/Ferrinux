@@ -1060,6 +1060,10 @@ print at its upstream position).
   fail=0** (of 20); evidence `docs/evidence/fs-timerfd/`;
   image `2278211f…`): `fs-core::timerfd`
   (`timerfd_create`, `TimerfdTable`). Host cells 2/2.
+- SIGNALFD LANDED (matrix fs-signalfd **pass=20
+  fail=0** (of 20); evidence `docs/evidence/fs-signalfd/`;
+  image `6c3df24e…`): `fs-core::signalfd`
+  (`do_signalfd4`, `SignalfdTable`). Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
