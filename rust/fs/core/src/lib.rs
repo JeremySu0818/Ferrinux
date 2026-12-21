@@ -20,6 +20,7 @@ pub mod dentry;
 pub mod dentry_open;
 pub mod filename_create;
 pub mod fchmodat;
+pub mod fallocate;
 pub mod fsync;
 pub mod inode;
 pub mod ioctl;
@@ -257,3 +258,7 @@ pub const ENOSYS: i32 = 38;
 pub const ENOTTY: i32 = 25;
 /// `ENOIOCTLCMD` (include/uapi/asm-generic/errno.h).
 pub const ENOIOCTLCMD: i32 = 524;
+/// `EFBIG` (include/uapi/asm-generic/errno.h).
+pub const EFBIG: i32 = 27;
+/// `ETXTBSY` (include/uapi/asm-generic/errno.h).
+pub const ETXTBSY: i32 = 26;
