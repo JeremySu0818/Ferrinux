@@ -2112,7 +2112,14 @@ print at its upstream position).
   (`3d50057`); the boot-stack 64 KiB deviation + frame-budget
   obligation ride with it.
 
-**Next dependency-ready tasks (inventory 08):**
+**Next dependency-ready tasks:** the active tracks are the
+`mm/mmap` VMA model (do_mmap/munmap/mprotect/mremap/madvise/
+mlock/brk/remap_file_pages/MAP_32BIT/MAP_ABOVE4G/top-down —
+all gated, 19 host cells) and fs-core syscall-layer units
+(copy_file_range, sendfile, splice, fadvise, chdir/getcwd,
+ksys_* wrappers — all gated). Continue from the pinned call
+graph in those tracks; inventory-08 items below remain
+sequenced behind their driver-runtime consumers.
 1. Fixed-event handler EXEC bodies (the last D-2 leg):
    `acpi_button_event` (button.c lapic/event → input
    `input_event` pair over the F.10b/F.11c input objects) +
@@ -2134,13 +2141,13 @@ print at its upstream position).
    M-B.47-F cancelled pending the same).
 3. vt RUNTIME layer follow-ups (per the F.VT inventory flip above).
 
-**Standing gates / recorded debt:** payload clippy EXACTLY the 8
-baseline sites (main.rs 103, 2302, 3028, 3029, 3810, 3896, 4003,
-4384 — re-verified at the F.12a snapshot); touched crates clippy 0 (lib +
-`--all-targets`) + fmt clean; workspace `cargo test` green (1015
-results at the F.13d snapshot; 1028 at F.15b, clippy
-count exactly-8 re-verified there — the recorded main.rs site
-line-numbers drift with insertions);
+**Standing gates / recorded debt:** payload clippy: 4 main.rs
+warning sites re-verified 2026-12-21 (`cargo clippy -p
+kernel-x86-64`: lines 103, 26459, 32754, 33177 — all
+pre-existing; the earlier "exactly 8" claim was the F.12a
+snapshot and is superseded); touched crates clippy 0 (lib +
+`--all-targets`) + fmt clean; workspace `cargo test` green
+(re-verify per unit; counts drift with each landing);
 payload-touching changes pass the 20-boot matrix via
 `tools/tests/run_matrix.sh` (launch in BACKGROUND without a foreground
 timeout); NEVER rebuild `dist/*.bin` while a matrix runs; documented

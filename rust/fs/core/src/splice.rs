@@ -99,6 +99,9 @@ pub fn splice_pipe_to_pipe(
     mut len: u64,
     flags: u32,
 ) -> i64 {
+    if len == 0 {
+        return 0;
+    }
     if opipe.readers == 0 {
         return -EPIPE as i64;
     }

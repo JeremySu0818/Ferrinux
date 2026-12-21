@@ -112,6 +112,13 @@ fn do_mprotect_split_and_may() {
     // Whole-range change.
     assert_eq!(do_mprotect(&mut mm, a, 0x4000, PROT_EXEC, false), Ok(()));
     assert_eq!(mm.find_vma(a).unwrap().vm_flags & VM_ACCESS_FLAGS, VM_EXEC);
+    // MAY* gate: a noexec file mapping has no
+    // VM_MAYEXEC, so mprotect to PROT_EXEC is
+    // -EACCES.
+    let nx = FileMap { f_mode: FMODE_READ, can_mmap: true, noexec: true, ..Default::default() };
+    let n = do_mmap_file(&mut mm, 7, 0, PAGE_SIZE, PROT_READ, MAP_PRIVATE, 0, DEFAULT_MAX_MAP_COUNT, false, &nx).unwrap();
+    assert_eq!(do_mprotect(&mut mm, n, PAGE_SIZE, PROT_EXEC, false), Err(-13));
+    assert_eq!(do_mprotect(&mut mm, n, PAGE_SIZE, PROT_READ, false), Ok(()));
 }
 
 #[test]
@@ -494,6 +501,10 @@ fn flag_translation() {
     assert_ne!(flags & VM_READ, 0);
     assert_ne!(flags & VM_EXEC, 0);
     assert_eq!(flags & VM_WRITE, 0);
-    assert_ne!(flags & (VM_SHARED | VM_MAYSHARE | VM_NORESERVE | VM_HUGETLB), 0);
+    assert_ne!(flags & VM_SHARED, 0);
+    assert_ne!(flags & VM_MAYSHARE, 0);
+    assert_ne!(flags & VM_NORESERVE, 0);
+    assert_ne!(flags & VM_HUGETLB, 0);
+    assert_eq!(vm_flags_from(PROT_READ, MAP_PRIVATE) & VM_NORESERVE, 0);
     assert_ne!(flags & VM_MAY_ACCESS, 0);
 }

@@ -366,6 +366,13 @@ pub fn vm_flags_from(prot: u32, flags: u32) -> u64 {
     if flags & MAP_HUGETLB != 0 {
         vm_flags |= VM_HUGETLB;
     }
+    // `MAP_NORESERVE` sets `VM_NORESERVE` unless
+    // `sysctl_overcommit_memory == OVERCOMMIT_NEVER`
+    // (mm/mmap.c:563); the model assumes the
+    // default overcommit policy.
+    if flags & MAP_NORESERVE != 0 {
+        vm_flags |= VM_NORESERVE;
+    }
     vm_flags
 }
 
@@ -1123,12 +1130,16 @@ fn do_mmap_inner(
         };
         // `MAP_ABOVE4G`: the search low limit is
         // 4 GiB; retry from there if the first
-        // fit landed below it.
+        // fit landed below it, and never return
+        // an address below the limit.
         if flags & MAP_ABOVE4G != 0 && a < SZ_4G {
             a = match get_unmapped_area(mm, SZ_4G, len) {
                 Some(a) => a,
                 None => return Err(-12),
             };
+            if a < SZ_4G {
+                return Err(-12);
+            }
         }
         a
     };

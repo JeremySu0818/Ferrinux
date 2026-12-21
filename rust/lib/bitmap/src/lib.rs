@@ -547,7 +547,11 @@ pub fn bitmap_parse(buf: &[u8], buflen: usize, dst: &mut [usize], nbits: usize) 
         let bit = chunk * 32;
         // On ILP64 a 32-bit chunk never straddles
         // a word (bit % BITS_PER_LONG is 0 or 32).
-        dst[bit / BITS_PER_LONG] |= (val as usize) << (bit % BITS_PER_LONG);
+        // Upstream assigns the u32 slot, so clear
+        // the field first (no stale bits survive).
+        let shift = bit % BITS_PER_LONG;
+        dst[bit / BITS_PER_LONG] &= !(0xffff_ffffusize << shift);
+        dst[bit / BITS_PER_LONG] |= (val as usize) << shift;
         chunk += 1;
     }
     let unset_bit = chunk * 32;
