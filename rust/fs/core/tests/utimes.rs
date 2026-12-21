@@ -3,7 +3,8 @@
 
 use fs_core::dentry::DentryTable;
 use fs_core::inode::InodeTable;
-use fs_core::mount::Path;
+use fs_core::mount::{MountTable, Path};
+use fs_core::open::{FileTable, O_RDWR};
 use fs_core::permission::Cred;
 use fs_core::superblock::FileSystemRegistry;
 use fs_core::utimes::*;
@@ -118,4 +119,22 @@ fn do_utimes_path_flags() {
         do_utimes_path(&reg, &cred, &dentries, &mut inodes, Some((5, 0, 6, 0)), 0, &mut || Ok(path)),
         0
     );
+}
+
+#[test]
+fn do_futimens_sets_times() {
+    let (reg, mut inodes, mut dentries, root) = setup();
+    let cred = Cred::new(1000, 1000);
+    let d = add_file(&mut inodes, &mut dentries, root, S_IFREG | 0o644, 1000);
+    let mut mounts = MountTable::default();
+    let mnt = mounts.mount_nodev(0, root, 0).unwrap();
+    let mut files = FileTable::default();
+    let h = files.alloc_empty_file(O_RDWR).unwrap();
+    files.get_mut(h).unwrap().f_path = Path { mnt, dentry: d };
+    assert_eq!(do_futimens(&reg, &cred, &files, &dentries, &mut inodes, h, Some((11, 0, 22, 0))), 0);
+    let inode = dentries.get(d).unwrap().d_inode;
+    assert_eq!(inodes.get(inode).unwrap().i_atime, 11);
+    assert_eq!(inodes.get(inode).unwrap().i_mtime, 22);
+    // Unknown file: -EBADF.
+    assert_eq!(do_futimens(&reg, &cred, &files, &dentries, &mut inodes, 99, None), -9);
 }

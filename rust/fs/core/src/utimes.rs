@@ -15,7 +15,8 @@ use super::mount::Path;
 use super::permission::Cred;
 use super::superblock::FileSystemRegistry;
 use super::access::AT_SYMLINK_NOFOLLOW;
-use super::{EINVAL, ENOENT};
+use super::open::FileTable;
+use super::{EBADF, EINVAL, ENOENT};
 
 /// `UTIME_NOW` (include/linux/stat.h).
 pub const UTIME_NOW: i64 = (1i64 << 30) - 1;
@@ -88,6 +89,23 @@ pub fn vfs_utimes(
 /// `UTIME_NOW` / `UTIME_OMIT` sentinels.
 fn nsec_valid(nsec: i64) -> bool {
     (0..1_000_000_000).contains(&nsec) || nsec == UTIME_NOW || nsec == UTIME_OMIT
+}
+
+/// `do_futimens()` (fs/utimes.c): the fd form —
+/// resolve the file's path and run `vfs_utimes`.
+pub fn do_futimens(
+    reg: &FileSystemRegistry,
+    cred: &Cred,
+    files: &FileTable,
+    dentries: &DentryTable,
+    inodes: &mut InodeTable,
+    file: usize,
+    times: Option<Times>,
+) -> i32 {
+    let Some(f) = files.get(file) else {
+        return -EBADF;
+    };
+    vfs_utimes(reg, cred, dentries, inodes, f.f_path, times)
 }
 
 /// `do_utimes_path()` (fs/utimes.c:83): flag
