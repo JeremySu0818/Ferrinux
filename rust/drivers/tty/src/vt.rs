@@ -523,7 +523,7 @@ pub struct ConInitLine {
 
 // --- scr_* dispatch (the shadow/VRAM address space, design §10) ----
 
-fn scr_rd16(io: &mut dyn VgaIo, vc: &VcData, addr: usize) -> u16 {
+pub(crate) fn scr_rd16(io: &mut dyn VgaIo, vc: &VcData, addr: usize) -> u16 {
     if addr >= VGA_VRAM_BASE {
         io.vram_rd16(addr - VGA_VRAM_BASE)
     } else {
@@ -531,7 +531,7 @@ fn scr_rd16(io: &mut dyn VgaIo, vc: &VcData, addr: usize) -> u16 {
     }
 }
 
-fn scr_wr16(io: &mut dyn VgaIo, vc: &mut VcData, addr: usize, val: u16) {
+pub(crate) fn scr_wr16(io: &mut dyn VgaIo, vc: &mut VcData, addr: usize, val: u16) {
     if addr >= VGA_VRAM_BASE {
         io.vram_wr16(addr - VGA_VRAM_BASE, val);
     } else {

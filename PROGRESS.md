@@ -465,6 +465,12 @@ print at its upstream position).
   `docs/evidence/input-repeat/`; image `bb9c2cc8…`):
   enable/start/stop + `input_repeat_key` in
   `drivers/input`. Host cells 4/4.
+- VT TEXT SELECTION LANDED (matrix selection
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/selection/`; image `d7dadbe3…`):
+  `drivers/tty/selection.rs` (screen_glyph,
+  invert_screen, complement_pos, vc_do_selection).
+  Host cells 6/6.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the

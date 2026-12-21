@@ -64,6 +64,7 @@
 #![no_std]
 
 pub mod consolemap;
+pub mod selection;
 pub mod kbd;
 pub mod serial8250_core;
 pub mod serial8250_pnp;
