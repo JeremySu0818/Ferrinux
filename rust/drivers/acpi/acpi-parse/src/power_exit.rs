@@ -348,6 +348,56 @@ pub fn acpi_processor_notify(
     }
 }
 
+/// Callback bundle for `acpi_soft_cpu_online`.
+pub struct SoftOnlineOps<'a> {
+    pub start: &'a mut dyn FnMut() -> i32,
+    pub ppc: &'a mut dyn FnMut(),
+    pub hotplug: &'a mut dyn FnMut(),
+    pub reevaluate: &'a mut dyn FnMut(),
+    pub tstate: &'a mut dyn FnMut(),
+}
+
+/// `acpi_soft_cpu_online()` (processor_driver.c:94):
+/// first-time hotplug goes through `__acpi_processor_start`;
+/// a normal re-online runs ppc_has_changed(0), hotplug,
+/// reevaluate_tstate(false), then tstate_has_changed.
+/// Returns `Some("start")` / `Some("reonline")` / `None`
+/// (no processor or no device).
+pub fn acpi_soft_cpu_online(
+    has_processor: bool,
+    has_device: bool,
+    previously_online: bool,
+    ops: &mut SoftOnlineOps<'_>,
+) -> Option<&'static str> {
+    if !has_processor || !has_device {
+        return None;
+    }
+    if !previously_online {
+        (ops.start)();
+        Some("start")
+    } else {
+        (ops.ppc)();
+        (ops.hotplug)();
+        (ops.reevaluate)();
+        (ops.tstate)();
+        Some("reonline")
+    }
+}
+
+/// `acpi_soft_cpu_dead()` (processor_driver.c:127):
+/// reevaluate T-state for a dead CPU.
+pub fn acpi_soft_cpu_dead(
+    has_processor: bool,
+    has_device: bool,
+    mut reevaluate: impl FnMut(),
+) -> bool {
+    if !has_processor || !has_device {
+        return false;
+    }
+    reevaluate();
+    true
+}
+
 /// `acpi_processor_power_exit` (processor_idle.c:1179):
 /// unregister the cpuidle device when `power` is set
 /// and clear `power_setup_done` (unless boot-disabled).

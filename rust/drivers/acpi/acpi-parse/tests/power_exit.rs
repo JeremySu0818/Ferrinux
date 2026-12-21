@@ -2,6 +2,7 @@
 //! (processor_idle.c:1151-1185, processor_thermal.c:349).
 
 use acpi_parse::power_exit::*;
+use std::cell::RefCell;
 
 #[test]
 fn init_gates() {
@@ -291,6 +292,98 @@ fn notify_dispatch() {
         ),
         None
     );
+}
+
+#[test]
+fn soft_cpu_online_dead() {
+    let calls = RefCell::new(Vec::<&'static str>::new());
+    let mut start = || {
+        calls.borrow_mut().push("start");
+        0
+    };
+    let mut ppc = || calls.borrow_mut().push("ppc");
+    let mut hotplug = || calls.borrow_mut().push("hotplug");
+    let mut reevaluate = || calls.borrow_mut().push("reevaluate");
+    let mut tstate = || calls.borrow_mut().push("tstate");
+    // First-time hotplug: start only.
+    assert_eq!(
+        acpi_soft_cpu_online(
+            true,
+            true,
+            false,
+            &mut SoftOnlineOps {
+                start: &mut start,
+                ppc: &mut ppc,
+                hotplug: &mut hotplug,
+                reevaluate: &mut reevaluate,
+                tstate: &mut tstate,
+            },
+        ),
+        Some("start")
+    );
+    assert_eq!(calls.borrow().as_slice(), ["start"]);
+    // Re-online: full sequence in order.
+    calls.borrow_mut().clear();
+    assert_eq!(
+        acpi_soft_cpu_online(
+            true,
+            true,
+            true,
+            &mut SoftOnlineOps {
+                start: &mut || panic!("no start"),
+                ppc: &mut ppc,
+                hotplug: &mut hotplug,
+                reevaluate: &mut reevaluate,
+                tstate: &mut tstate,
+            },
+        ),
+        Some("reonline")
+    );
+    assert_eq!(
+        calls.borrow().as_slice(),
+        ["ppc", "hotplug", "reevaluate", "tstate"]
+    );
+    // Missing processor/device: no-op.
+    let mut noop_i32 = || 0i32;
+    let mut noop1 = || {};
+    let mut noop2 = || {};
+    let mut noop3 = || {};
+    let mut noop4 = || {};
+    assert_eq!(
+        acpi_soft_cpu_online(
+            false,
+            true,
+            true,
+            &mut SoftOnlineOps {
+                start: &mut noop_i32,
+                ppc: &mut noop1,
+                hotplug: &mut noop2,
+                reevaluate: &mut noop3,
+                tstate: &mut noop4,
+            },
+        ),
+        None
+    );
+    assert_eq!(
+        acpi_soft_cpu_online(
+            true,
+            false,
+            true,
+            &mut SoftOnlineOps {
+                start: &mut noop_i32,
+                ppc: &mut noop1,
+                hotplug: &mut noop2,
+                reevaluate: &mut noop3,
+                tstate: &mut noop4,
+            },
+        ),
+        None
+    );
+    // Dead CPU: reevaluate only.
+    let mut dead = false;
+    assert!(acpi_soft_cpu_dead(true, true, || dead = true));
+    assert!(dead);
+    assert!(!acpi_soft_cpu_dead(false, true, || panic!("no reeval")));
 }
 
 #[test]
