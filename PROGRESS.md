@@ -1303,6 +1303,12 @@ print at its upstream position).
   evidence `docs/evidence/fs-ksys-sync-range/`;
   image `e7a2e71c…`): `ksys_sync_file_range` fd
   wrapper. Host cells 3/3.
+- AUDIT GATE (matrix audit-2026-12-21 **pass=20
+  fail=0** (of 20); evidence
+  `docs/evidence/audit-2026-12-21/`; image
+  `ca438bb6…`): build/matrix gate for audit
+  commit `2e61055` (FMODE, rw_verify_area,
+  errno signs, do_open, vm_mmap).
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
