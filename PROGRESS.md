@@ -1279,6 +1279,11 @@ print at its upstream position).
   (of 20); evidence `docs/evidence/fs-chdir/`;
   image `c1118936…`): `do_chdir` / `do_fchdir`
   with `FsPwd` cwd model. Host cells 2/2.
+- DO_GETCWD LANDED (matrix fs-getcwd **pass=20
+  fail=0** (of 20); evidence
+  `docs/evidence/fs-getcwd/`; image `0a5d636b…`):
+  dentry-chain walk with `-ERANGE` size gate.
+  Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

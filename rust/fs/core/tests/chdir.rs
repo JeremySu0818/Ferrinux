@@ -58,6 +58,30 @@ fn chdir_sets_pwd() {
 }
 
 #[test]
+fn getcwd_builds_absolute_path() {
+    let (_reg, mut inodes, mut dentries, _m, mnt) = setup();
+    let cred = Cred::new(1000, 1000);
+    let root = dentries.dentries.iter().position(|d| d.is_some()).unwrap();
+    let sub = add_dir(&mut inodes, &mut dentries, root, 1000);
+    let sub2 = add_dir(&mut inodes, &mut dentries, sub, 1000);
+    let mut fs = FsPwd::default();
+    // No pwd yet: -ENOENT.
+    let mut buf = [0u8; 64];
+    assert_eq!(do_getcwd(&fs, &dentries, &mut buf, 64), Err(-ENOENT));
+    // Root itself: "/".
+    fs.pwd = Some(Path { mnt, dentry: root });
+    assert_eq!(do_getcwd(&fs, &dentries, &mut buf, 64), Ok(2));
+    assert_eq!(&buf[..2], b"/\0");
+    // Nested: "/sub/sub" (both dentries named "sub").
+    fs.pwd = Some(Path { mnt, dentry: sub2 });
+    assert_eq!(do_getcwd(&fs, &dentries, &mut buf, 64), Ok(9));
+    assert_eq!(&buf[..8], b"/sub/sub");
+    // Buffer too small: -ERANGE.
+    assert_eq!(do_getcwd(&fs, &dentries, &mut buf, 5), Err(-34));
+    let _ = cred;
+}
+
+#[test]
 fn fchdir_requires_directory() {
     let (reg, mut inodes, mut dentries, _m, mnt) = setup();
     let cred = Cred::new(1000, 1000);

@@ -11,14 +11,78 @@ use super::open::FileTable;
 use super::permission::{inode_permission, Cred};
 use super::superblock::FileSystemRegistry;
 use super::{
-    EBADF, ENOTDIR, ENOENT, ESTALE, LOOKUP_DIRECTORY, LOOKUP_FOLLOW, LOOKUP_REVAL, MAY_CHDIR,
-    MAY_EXEC, NIL, S_IFDIR, S_IFMT,
+    EBADF, ENAMETOOLONG, ENOTDIR, ENOENT, ERANGE, ESTALE, LOOKUP_DIRECTORY, LOOKUP_FOLLOW,
+    LOOKUP_REVAL,
+    MAY_CHDIR, MAY_EXEC, NIL, S_IFDIR, S_IFMT,
 };
 
 /// `current->fs->pwd` model.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FsPwd {
     pub pwd: Option<Path>,
+}
+
+/// `getcwd()` (fs/d_path.c:414): walk from the
+/// process cwd up the dentry parent chain to
+/// the root, building the absolute path. The
+/// returned length includes the terminating
+/// `'\0'`; `size` below it is `-ERANGE`.
+pub fn do_getcwd(fs: &FsPwd, dentries: &DentryTable, buf: &mut [u8], size: usize) -> Result<usize, i32> {
+    let Some(pwd) = fs.pwd else {
+        return Err(-ENOENT);
+    };
+    // Collect names from pwd up to the root
+    // (parent == NIL or parent == self).
+    let mut names: [[u8; 256]; 32] = [[0; 256]; 32];
+    let mut lens: [usize; 32] = [0; 32];
+    let mut n = 0usize;
+    let mut cur = pwd.dentry;
+    loop {
+        let Some(d) = dentries.get(cur) else {
+            return Err(-ENOENT);
+        };
+        if d.d_inode == NIL {
+            return Err(-ENOENT); // d_unlinked
+        }
+        if d.parent == cur || d.parent == NIL {
+            break;
+        }
+        if n >= 32 {
+            return Err(-ENAMETOOLONG);
+        }
+        names[n][..d.name_len].copy_from_slice(&d.name[..d.name_len]);
+        lens[n] = d.name_len;
+        n += 1;
+        cur = d.parent;
+    }
+    // One '/' per name + the names + NUL.
+    let mut total: usize = 1; // NUL
+    for &l in &lens[..n] {
+        total += l + 1; // '/' + name
+    }
+    if n == 0 {
+        total += 1; // the root '/'
+    }
+    if total > size {
+        return Err(-ERANGE);
+    }
+    if total > buf.len() {
+        return Err(-ERANGE);
+    }
+    let mut pos = 0usize;
+    if n == 0 {
+        buf[pos] = b'/';
+        pos += 1;
+    }
+    for i in (0..n).rev() {
+        buf[pos] = b'/';
+        pos += 1;
+        buf[pos..pos + lens[i]].copy_from_slice(&names[i][..lens[i]]);
+        pos += lens[i];
+    }
+    buf[pos] = 0;
+    pos += 1;
+    Ok(pos)
 }
 
 /// `path_permission()` leg for a resolved path:
