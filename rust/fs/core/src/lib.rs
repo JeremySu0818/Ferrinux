@@ -34,6 +34,7 @@ pub mod access;
 pub mod attr_privs;
 pub mod chmod;
 pub mod chown;
+pub mod close;
 pub mod close_range;
 pub mod link;
 pub mod llseek;
@@ -278,3 +279,5 @@ pub const MAX_FDS: usize = 64;
 pub const ETXTBSY: i32 = 26;
 /// `ENFILE` (include/uapi/asm-generic/errno.h).
 pub const ENFILE: i32 = 23;
+/// `EINTR` (include/uapi/asm-generic/errno.h).
+pub const EINTR: i32 = 4;

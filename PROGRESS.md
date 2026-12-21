@@ -1047,6 +1047,11 @@ print at its upstream position).
   image `7fbe9edf…`): `fs-core::getdents`
   (`do_getdents64`, `iterate_dir`, `filldir64`).
   Host cells 3/3.
+- CLOSE LANDED (matrix fs-close **pass=20 fail=0**
+  (of 20); evidence `docs/evidence/fs-close/`;
+  image `de6b29ed…`): `fs-core::close` (`close_fd`,
+  `sys_close`) with ERESTART* → -EINTR mapping.
+  Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
