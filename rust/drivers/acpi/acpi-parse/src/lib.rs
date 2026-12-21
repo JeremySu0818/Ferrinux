@@ -47,6 +47,7 @@ pub mod processor_add;
 pub mod cppc_probe;
 pub mod perflib;
 pub mod power_info;
+pub mod power_verify;
 pub mod ptc_throttling;
 pub mod fadt_throttling;
 pub mod throttling;
