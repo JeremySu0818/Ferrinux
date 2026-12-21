@@ -6,7 +6,7 @@ use drivers_base::bus::{bus_register, bus_unregister};
 use drivers_base::class::{class_register, class_unregister};
 use drivers_base::devcore::DeviceInit;
 use drivers_base::drv::{driver_register, driver_unregister};
-use drivers_base::faux::faux_bus_init;
+use drivers_base::faux::{faux_bus_init, faux_device_create, faux_device_destroy, FauxHooks};
 use drivers_base::model::*;
 use drivers_base::platform::{
     platform_bus_init, platform_device_register, PlatformDeviceInit, PLATFORM_BUS_TYPE,
@@ -949,4 +949,49 @@ fn f8b_device_release_via_put_removes_everything() {
     assert!(w.model.dev(did).is_none()); // slot freed by the bridge
     assert_eq!(w.tab.refcount(pk), 1); // parent refs fully returned
     assert_eq!(w.model.print_count, 0);
+}
+
+#[test]
+fn faux_device_create_binds_driver() {
+    let mut w = World::new();
+    reset_counters();
+    assert_eq!(faux_bus_init(&mut w.model, &mut w.tab), 0);
+    let hooks = FauxHooks {
+        init: Some(probe_ok),
+        exit: Some(remove_count),
+    };
+    let did = faux_device_create(&mut w.model, &mut w.tab, b"myfaux", None, Some(hooks));
+    assert_ne!(did, NONE);
+    assert_eq!(probes(), 1);
+    assert_ne!(w.model.dev(did).unwrap().driver, NONE);
+    // Destroy runs the exit hook, unlinks, and frees the slot
+    // (device_release via put_device).
+    faux_device_destroy(&mut w.model, &mut w.tab, did);
+    assert_eq!(removes(), 1);
+    assert!(w.model.dev(did).is_none());
+}
+
+#[test]
+fn faux_device_create_probe_failure_tears_down() {
+    let mut w = World::new();
+    reset_counters();
+    assert_eq!(faux_bus_init(&mut w.model, &mut w.tab), 0);
+    let hooks = FauxHooks {
+        init: Some(probe_fail),
+        exit: Some(remove_count),
+    };
+    let did = faux_device_create(&mut w.model, &mut w.tab, b"badfaux", None, Some(hooks));
+    assert_eq!(did, NONE);
+    assert_eq!(probes(), 1);
+}
+
+#[test]
+fn faux_device_create_without_bus_root_fails() {
+    let mut w = World::new();
+    reset_counters();
+    // faux_bus_init never ran: no root, NULL.
+    assert_eq!(
+        faux_device_create(&mut w.model, &mut w.tab, b"orphan", None, None),
+        NONE
+    );
 }

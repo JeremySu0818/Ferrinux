@@ -431,12 +431,18 @@ print at its upstream position).
   `docs/evidence/consolemap-unimap/`; image `23d1a59f…`):
   `con_insert_unipair`, clear/unify, default font load
   (303 pairs, generated defmap). Host cells 6/6.
+- FAUX_DEVICE_CREATE/DESTROY LANDED (matrix faux-dev
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/faux-dev/`; image `686f9c4f…`):
+  `drivers/base/faux.rs` (FauxHooks, probe/remove
+  dispatch, create-with-groups + destroy). Host
+  cells 4/4.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
-  `acpi_processor_add` attach, `load_font`/`set_font`
-  glyph legs, devtmpfs VFS mount).
+  `acpi_processor_add` attach, `con_unshare_unimap` /
+  `con_copy_unimap`, devtmpfs VFS mount).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

@@ -263,6 +263,10 @@ pub struct DeviceRec {
     /// ≙ `p->knode_driver` (link in driver klist_devices).
     pub kn_drv_next: Did,
     pub kn_drv_prev: Did,
+    /// ≙ `faux_obj->faux_ops` (faux.c:43) — the per-device
+    /// init/exit callbacks of a faux device; `None` for
+    /// every non-faux device.
+    pub faux_hooks: Option<crate::faux::FauxHooks>,
     /// ≙ `klist_node_attached()` (the head-vs-node comparison; see
     /// the representation note on the klist helpers).
     pub kn_bus_att: bool,
@@ -441,6 +445,7 @@ const ZERO_DEV: DeviceRec = DeviceRec {
     wakeup_ws: false,
     child_head: NONE,
     child_tail: NONE,
+    faux_hooks: None,
     kn_par_next: NONE,
     kn_par_prev: NONE,
     kn_bus_next: NONE,
