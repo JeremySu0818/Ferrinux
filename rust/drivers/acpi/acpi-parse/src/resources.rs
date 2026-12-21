@@ -315,23 +315,13 @@ pub fn first_link_irq(data: &[u8]) -> AcpiResult<u32> {
 /// :137-139): the descriptor flag byte — bits 0-1
 /// triggering (0 edge / 1 level), bits 2-3 polarity
 /// (0 active high / 1 active low).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LinkFlags {
     pub triggering: u32,
     pub polarity: u32,
     /// 1 = `ACPI_RESOURCE_TYPE_IRQ`, 2 =
     /// `ACPI_RESOURCE_TYPE_EXTENDED_IRQ`.
     pub resource_type: u32,
-}
-
-impl Default for LinkFlags {
-    fn default() -> Self {
-        LinkFlags {
-            triggering: 0,
-            polarity: 0,
-            resource_type: 0,
-        }
-    }
 }
 
 fn record_link_flags(data: &[u8], i: usize, flags: &mut LinkFlags, resource_type: u32) {

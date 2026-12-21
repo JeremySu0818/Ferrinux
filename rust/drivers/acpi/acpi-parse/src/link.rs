@@ -411,8 +411,7 @@ pub fn build_link_resource(link: &AcpiPciLink, irq: u32, out: &mut [u8]) -> Acpi
     } else {
         0
     };
-    let n: usize;
-    if link.resource_type == 2 {
+    let n = if link.resource_type == 2 {
         if out.len() < 8 {
             return Err(AcpiErr::AmlBadBufferSize);
         }
@@ -421,17 +420,17 @@ pub fn build_link_resource(link: &AcpiPciLink, irq: u32, out: &mut [u8]) -> Acpi
         out[2] = 0x00;
         out[3] = flag as u8;
         out[4] = 1; // interrupt_count
-        out[5..9].copy_from_slice(&(irq as u32).to_le_bytes());
-        n = 9;
+        out[5..9].copy_from_slice(&irq.to_le_bytes());
+        9
     } else {
         if out.len() < 5 {
             return Err(AcpiErr::AmlBadBufferSize);
         }
         out[0] = (0x04 << 3) | 3; // small IRQ, 3 data bytes
-        out[1..3].copy_from_slice(&((1u16 << irq.min(15)) as u16).to_le_bytes());
+        out[1..3].copy_from_slice(&(1u16 << irq.min(15)).to_le_bytes());
         out[3] = flag as u8;
-        n = 4;
-    }
+        4
+    };
     // EndTag (small, 0x79, no data).
     if out.len() < n + 2 {
         return Err(AcpiErr::AmlBadBufferSize);
@@ -447,6 +446,10 @@ pub fn build_link_resource(link: &AcpiPciLink, irq: u32, out: &mut [u8]) -> Acpi
 /// `Err` on any failure (the C -ENODEV / -EINVAL legs).
 /// `isa_penalty` is the live `acpi_isa_irq_penalty`
 /// table (the caller owns its mutations).
+// `#[allow]`: the parameter list mirrors pci_link.c's
+// acpi_pci_link_set call shape (namespace, region ops, list,
+// index, irq, penalty table, buffers).
+#[allow(clippy::too_many_arguments)]
 pub fn link_set(
     ns: &Namespace,
     regs: &mut dyn RegionOps,
@@ -508,6 +511,10 @@ pub fn link_set(
 /// set it, mark initialized, and return the chosen
 /// ISA IRQ. The caller renders `acpi_handle_info`
 /// "Enabled at IRQ %d".
+// `#[allow]`: mirrors pci_link.c's acpi_pci_link_allocate
+// call shape (namespace, region ops, list, index, sci irq,
+// sci penalty, penalty table, buffers).
+#[allow(clippy::too_many_arguments)]
 pub fn allocate_irq(
     ns: &Namespace,
     regs: &mut dyn RegionOps,
