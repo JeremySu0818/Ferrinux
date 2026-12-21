@@ -468,6 +468,88 @@ pub fn vt_do_kdskled(t: &mut KbdTable, console: usize, cmd: u32, arg: u32, perm:
     }
 }
 
+/// `struct kbsentry` (uapi/linux/kd.h:120-123).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KbsEntry {
+    pub kb_func: u8,
+    pub kb_string: [u8; 512],
+}
+
+impl Default for KbsEntry {
+    fn default() -> Self {
+        KbsEntry {
+            kb_func: 0,
+            kb_string: [0; 512],
+        }
+    }
+}
+
+/// `vt_kdskbsent()` (keyboard.c:2069-2081): install `kbs` as
+/// the string for function key `cur`. When the current string
+/// is at least as long, copy in place and return `None`
+/// (the caller's copy is freed); otherwise replace and
+/// return the previous string when it was kmalloc-owned
+/// (caller frees it), else `None`.
+pub fn vt_kdskbsent(t: &mut KbdTable, kbs: &[u8], cur: u8) -> Option<[u8; 512]> {
+    let cur = cur as usize;
+    if t.func_len[cur] as usize >= kbs.len() {
+        t.func_table[cur][..kbs.len()].copy_from_slice(kbs);
+        t.func_len[cur] = kbs.len() as u16;
+        t.func_table[cur][kbs.len()] = 0;
+        return None;
+    }
+    let prev = if t.func_is_kmalloc[cur] {
+        Some(t.func_table[cur])
+    } else {
+        None
+    };
+    t.func_table[cur] = [0; 512];
+    t.func_table[cur][..kbs.len()].copy_from_slice(kbs);
+    t.func_len[cur] = kbs.len() as u16;
+    t.func_is_kmalloc[cur] = true;
+    prev
+}
+
+/// `vt_do_kdgkb_ioctl()` (keyboard.c:2083-2128) over a
+/// `KbsEntry` standing in for the user buffer (copy_from/
+/// to_user legs model as direct struct access).
+/// `array_index_nospec(kb_func, MAX_NR_FUNC)` is a mask
+/// on a `u8`, i.e. the identity.
+pub fn vt_do_kdgkb_ioctl(t: &mut KbdTable, cmd: u32, entry: &mut KbsEntry, perm: bool) -> i32 {
+    const KDGKBSENT: u32 = 0x4b48;
+    const KDSKBSENT: u32 = 0x4b49;
+    let kb_func = entry.kb_func;
+    match cmd {
+        KDGKBSENT => {
+            let len = t.func_len[kb_func as usize] as usize;
+            if len >= 512 {
+                return -28; // -ENOSPC (strscpy -E2BIG)
+            }
+            entry.kb_string = [0; 512];
+            entry.kb_string[..len].copy_from_slice(&t.func_table[kb_func as usize][..len]);
+            0
+        }
+        KDSKBSENT => {
+            if !perm {
+                return -1; // -EPERM
+            }
+            // strndup_user(kb_string, 512): requires a NUL
+            // within the 512-byte window.
+            let Some(nul) = entry.kb_string.iter().position(|&b| b == 0) else {
+                return -14; // -EFAULT
+            };
+            let kbs: [u8; 512] = {
+                let mut b = [0u8; 512];
+                b[..nul].copy_from_slice(&entry.kb_string[..nul]);
+                b
+            };
+            vt_kdskbsent(t, &kbs[..nul], kb_func);
+            0
+        }
+        _ => 0,
+    }
+}
+
 /// `vt_kdsetmode()` (vt_ioctl.c:255-289). Returns the blank /
 /// unblank side effect the caller must perform when the fg
 /// console actually changes mode.

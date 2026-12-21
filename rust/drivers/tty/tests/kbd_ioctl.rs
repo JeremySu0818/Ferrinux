@@ -122,6 +122,41 @@ fn led_flags_and_lights() {
 }
 
 #[test]
+fn kdgkb_ioctl_string_legs() {
+    let mut t = KbdTable::default();
+    const KDGKBSENT: u32 = 0x4b48;
+    const KDSKBSENT: u32 = 0x4b49;
+    let mut e = KbsEntry { kb_func: 5, ..Default::default() };
+    // Unset function key reads back empty.
+    assert_eq!(vt_do_kdgkb_ioctl(&mut t, KDGKBSENT, &mut e, true), 0);
+    assert_eq!(e.kb_string[0], 0);
+    // Set a string.
+    e.kb_string = [0; 512];
+    e.kb_string[..6].copy_from_slice(b"hello\n");
+    assert_eq!(vt_do_kdgkb_ioctl(&mut t, KDSKBSENT, &mut e, true), 0);
+    let mut r = KbsEntry { kb_func: 5, ..Default::default() };
+    assert_eq!(vt_do_kdgkb_ioctl(&mut t, KDGKBSENT, &mut r, true), 0);
+    assert_eq!(&r.kb_string[..6], b"hello\n");
+    assert_eq!(r.kb_string[6], 0);
+    // Shorter replacement fits in place (previous kept
+    // kmalloc ownership, no return).
+    e.kb_string = [0; 512];
+    e.kb_string[..2].copy_from_slice(b"hi");
+    assert_eq!(vt_do_kdgkb_ioctl(&mut t, KDSKBSENT, &mut e, true), 0);
+    assert_eq!(t.func_len[5], 2);
+    assert_eq!(&t.func_table[5][..2], b"hi");
+    // No perm.
+    assert_eq!(vt_do_kdgkb_ioctl(&mut t, KDSKBSENT, &mut e, false), -1);
+    // No NUL in 512 bytes -> -EFAULT.
+    e.kb_string = [b'x'; 512];
+    assert_eq!(vt_do_kdgkb_ioctl(&mut t, KDSKBSENT, &mut e, true), -14);
+    // kb_func is a u8: no aliasing beyond the byte.
+    let mut a = KbsEntry { kb_func: 5, ..Default::default() };
+    assert_eq!(vt_do_kdgkb_ioctl(&mut t, KDGKBSENT, &mut a, true), 0);
+    assert_eq!(&a.kb_string[..2], b"hi");
+}
+
+#[test]
 fn kdsetmode_text_graphics_legs() {
     let mut vc = VcData::zeroed();
     vc.vc_mode = KD_TEXT;
