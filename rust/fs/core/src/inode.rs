@@ -6,7 +6,7 @@ use super::{
 };
 
 /// `struct inode` value model.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Inode {
     pub i_mode: u32,
     pub i_uid: u32,
@@ -23,6 +23,9 @@ pub struct Inode {
     pub i_atime: i64,
     pub i_mtime: i64,
     pub i_ctime: i64,
+    /// Symlink target (`S_IFLNK` inodes).
+    pub link_target: [u8; 64],
+    pub link_target_len: usize,
     pub i_state: u32,
     /// `i_flags` (`S_APPEND`, `S_IMMUTABLE`, ...).
     pub i_flags: u32,
@@ -43,6 +46,38 @@ pub struct Inode {
     /// `i_readcount` (read-only opens).
     pub readcount: u32,
     pub allocated: bool,
+}
+
+impl Default for Inode {
+    fn default() -> Self {
+        Inode {
+            i_mode: 0,
+            i_uid: 0,
+            i_gid: 0,
+            i_rdev: 0,
+            i_size: 0,
+            i_nlink: 0,
+            i_ino: 0,
+            i_generation: 0,
+            i_blocks: 0,
+            i_atime: 0,
+            i_mtime: 0,
+            i_ctime: 0,
+            link_target: [0; 64],
+            link_target_len: 0,
+            i_state: 0,
+            i_flags: 0,
+            has_posix_acl: false,
+            i_sb: 0,
+            i_op: 0,
+            i_fop: 0,
+            i_private: 0,
+            count: 0,
+            write_access: 0,
+            readcount: 0,
+            allocated: false,
+        }
+    }
 }
 
 impl Inode {

@@ -30,6 +30,7 @@ pub mod permission;
 pub mod read_write;
 pub mod stat;
 pub mod superblock;
+pub mod symlink;
 pub mod truncate;
 
 /// NIL handle (no object).
