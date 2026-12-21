@@ -1169,6 +1169,12 @@ print at its upstream position).
   deprecated emulation with shared-file VMA
   checks and `do_mmap_file` re-map. Host cells
   16/16.
+- COPY_FILE_RANGE LANDED (matrix fs-copy-range
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-copy-range/`; image
+  `e8824315…`): `vfs_copy_file_range` with the
+  full `generic_copy_file_checks` gate chain
+  and EOF shortening. Host cells 2/2.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

@@ -29,6 +29,8 @@ pub struct Inode {
     pub i_state: u32,
     /// `i_flags` (`S_APPEND`, `S_IMMUTABLE`, ...).
     pub i_flags: u32,
+    /// `IS_SWAPFILE` model.
+    pub is_swapfile: bool,
     /// `IS_POSIXACL(inode)` model.
     pub has_posix_acl: bool,
     /// `IOP_XATTR` model: the inode's filesystem
@@ -70,6 +72,7 @@ impl Default for Inode {
             link_target_len: 0,
             i_state: 0,
             i_flags: 0,
+            is_swapfile: false,
             has_posix_acl: false,
             xattr_enabled: false,
             i_sb: 0,

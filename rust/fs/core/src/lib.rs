@@ -15,6 +15,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod copy_file_range;
 pub mod create;
 pub mod dentry;
 pub mod dentry_open;
