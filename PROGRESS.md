@@ -248,6 +248,11 @@ print at its upstream position).
   `ahci_pci_print_info` dev_info prefix
   (`ahci 0000:00:1f.2: `) on the three banner
   lines; bodies were already functional.
+- BANNER PREFIXES LANDED (matrix banner-prefixes
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/banner-prefixes/`): pr_fmt
+  prefixes on the sky2, hidraw and 9pnet
+  registration prints.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (open follow-ons include the F.VT vt runtime

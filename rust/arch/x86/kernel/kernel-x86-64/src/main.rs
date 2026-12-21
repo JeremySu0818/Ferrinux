@@ -30960,6 +30960,7 @@ fn f25a_driver_banners() {
         panic_model_banner(b"sky2-driver", 0);
     }
     record(|co| {
+        co.bytes(b"sky2: "); // pr_fmt "sky2: "
         co.bytes(line.as_bytes());
     });
 
@@ -31051,6 +31052,7 @@ fn f25b_cluster() {
         let tab = unsafe { &mut *core::ptr::addr_of_mut!(F8A_KOBTAB) };
         match drivers_hid::hidraw_init(chrdevs, model, tab) {
             0 => record(|co| {
+                co.bytes(b"hid: "); // pr_fmt "hid: "
                 co.bytes(drivers_hid::HIDRAW_PRINT.as_bytes());
             }),
             e => panic_model_f25b(b"hidraw-init", u64::from(e.unsigned_abs())),
@@ -31277,7 +31279,7 @@ fn f25c_net_families() {
             panic_model_netfam(b"p9-init", 0);
         }
         record(|co| {
-            co.bytes(b"Installing 9P2000 support");
+            co.bytes(b"9pnet: Installing 9P2000 support");
         });
     }
     // 8. dns_resolver key type (dns_key.c:335):
