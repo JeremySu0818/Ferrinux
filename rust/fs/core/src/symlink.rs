@@ -58,6 +58,7 @@ pub fn vfs_symlink(
 /// `filename_symlinkat()` (fs/namei.c:5806):
 /// `filename_create` for the new name, then
 /// `vfs_symlink` with the target.
+#[allow(clippy::too_many_arguments)] // the pinned filename_symlinkat context
 pub fn filename_symlinkat(
     reg: &FileSystemRegistry,
     cred: &Cred,

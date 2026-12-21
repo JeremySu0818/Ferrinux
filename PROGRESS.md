@@ -889,6 +889,12 @@ print at its upstream position).
   `fs-core::symlink` (`filename_symlinkat`,
   `filename_unlinkat`, `filename_rmdir`).
   Host cells 3/3.
+- RENAME LEGS LANDED (matrix fs-rename
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fs-rename/`; image `ebeb68f4…`):
+  `fs-core::rename` (`may_delete_dentry`,
+  `check_sticky`, `vfs_rename` decision legs).
+  Host cells 3/3.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in

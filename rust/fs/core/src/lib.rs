@@ -28,6 +28,7 @@ pub mod open;
 pub mod path_openat;
 pub mod permission;
 pub mod read_write;
+pub mod rename;
 pub mod stat;
 pub mod superblock;
 pub mod symlink;
@@ -69,6 +70,7 @@ pub const MAY_NOT_BLOCK: u32 = 0x0000_0080;
 /// `S_*` `i_flags` bits (include/linux/fs.h).
 pub const S_IMMUTABLE: u32 = 1 << 3;
 pub const S_APPEND: u32 = 1 << 2;
+pub const S_SWAPFILE: u32 = 1 << 8;
 
 /// `S_ISVTX` sticky bit (uapi/linux/stat.h).
 pub const S_ISVTX: u32 = 0o1000;
@@ -211,6 +213,7 @@ pub const EROFS: i32 = 30;
 pub const EAGAIN: i32 = 11;
 pub const ECHILD: i32 = 10;
 pub const EBADF: i32 = 9;
+pub const EBUSY: i32 = 16;
 pub const ENXIO: i32 = 6;
 pub const ESPIPE: i32 = 29;
 pub const EFAULT: i32 = 14;
