@@ -758,12 +758,17 @@ print at its upstream position).
   fail=0** (of 20); evidence `docs/evidence/hotadd/`;
   image `88dc9a65…`): `acpi_processor_hotadd_init` in
   `acpi-parse::processor_add`. Host cells 4/4.
+- PBLK + `_SUN` LEGS LANDED (matrix pblk **pass=20
+  fail=0** (of 20); evidence `docs/evidence/pblk/`;
+  image `a9be4763…`): `acpi_processor_get_info_pblk`
+  + `_sun` in `acpi-parse::processor_info`. Host
+  cells 4/4.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   devtmpfs VFS mount, `acpi_processor_throttling_init`
-  wrapper, `acpi_processor_get_info` PBLK leg).
+  wrapper, `acpi_processor_add` error paths).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

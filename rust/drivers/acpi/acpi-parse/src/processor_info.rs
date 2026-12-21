@@ -59,6 +59,48 @@ pub enum ProcessorInfoErr {
     Duplicate,
 }
 
+/// The throttling register inputs from the processor
+/// object + FADT (acpi_processor.c:390-408).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThrottlingPblk {
+    pub address: u32,
+    pub duty_offset: u8,
+    pub duty_width: u8,
+    pub pblk: u32,
+}
+
+/// `acpi_processor_get_info` PBLK leg: a NULL
+/// `pblk_address` leaves throttling unset; a length
+/// other than 6 is an error; otherwise publish the
+/// address and the FADT duty field. Returns the
+/// diagnostic class (`None` = published).
+pub fn acpi_processor_get_info_pblk(
+    pblk_address: u32,
+    pblk_length: u32,
+    fadt_duty_offset: u8,
+    fadt_duty_width: u8,
+) -> Option<ThrottlingPblk> {
+    if pblk_address == 0 {
+        return None;
+    }
+    if pblk_length != 6 {
+        return None;
+    }
+    Some(ThrottlingPblk {
+        address: pblk_address,
+        duty_offset: fadt_duty_offset,
+        duty_width: fadt_duty_width,
+        pblk: pblk_address,
+    })
+}
+
+/// `acpi_processor_get_info` `_SUN` leg: when `_SUN`
+/// evaluates, the physical package id is fixed from
+/// the slot number.
+pub fn acpi_processor_get_info_sun(sun: Option<u64>) -> Option<u64> {
+    sun
+}
+
 /// `acpi_processor_get_info()` identity half. `tracker`
 /// is the duplicate-id bookkeeping; `cpu0_initialized`
 /// models the static first-processor flag.

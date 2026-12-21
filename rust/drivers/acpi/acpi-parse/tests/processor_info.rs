@@ -13,6 +13,23 @@ fn madt_lapic(acpi_id: u8, apic_id: u8) -> Vec<u8> {
 }
 
 #[test]
+fn pblk_leg() {
+    assert_eq!(acpi_processor_get_info_pblk(0, 6, 2, 3), None);
+    assert_eq!(acpi_processor_get_info_pblk(0x4004, 5, 2, 3), None);
+    assert_eq!(
+        acpi_processor_get_info_pblk(0x4004, 6, 2, 3),
+        Some(ThrottlingPblk {
+            address: 0x4004,
+            duty_offset: 2,
+            duty_width: 3,
+            pblk: 0x4004,
+        })
+    );
+    assert_eq!(acpi_processor_get_info_sun(Some(7)), Some(7));
+    assert_eq!(acpi_processor_get_info_sun(None), None);
+}
+
+#[test]
 fn processor_object_leg() {
     let tracker = ProcessorIdTracker::default();
     let mut first = false;
