@@ -917,6 +917,11 @@ print at its upstream position).
   symlink target overflow explicit. Audit continues
   (overflow, arch constants, placeholders, runtime
   integration).
+- PERMISSION DIFFERENTIAL ORACLE LANDED (matrix
+  fs-perm-oracle **pass=20 fail=0** (of 20);
+  evidence `docs/evidence/fs-perm-oracle/`; image
+  `d8642650…`): C oracle from pinned fs/namei.c,
+  3276 differential cases for `generic_permission`.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
