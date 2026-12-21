@@ -37,6 +37,7 @@ pub mod stat;
 pub mod superblock;
 pub mod symlink;
 pub mod truncate;
+pub mod utimes;
 
 /// NIL handle (no object).
 pub const NIL: usize = usize::MAX;

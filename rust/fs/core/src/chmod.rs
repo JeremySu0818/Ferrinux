@@ -21,6 +21,8 @@ pub const ATTR_MODE: u32 = 1 << 0;
 pub const ATTR_UID: u32 = 1 << 1;
 pub const ATTR_GID: u32 = 1 << 2;
 pub const ATTR_SIZE: u32 = 1 << 3;
+pub const ATTR_ATIME: u32 = 1 << 4;
+pub const ATTR_MTIME: u32 = 1 << 5;
 pub const ATTR_CTIME: u32 = 1 << 6;
 pub const ATTR_ATIME_SET: u32 = 1 << 7;
 pub const ATTR_MTIME_SET: u32 = 1 << 8;
@@ -40,6 +42,8 @@ pub struct Iattr {
     pub ia_uid: u32,
     pub ia_gid: u32,
     pub ia_size: i64,
+    pub ia_atime: i64,
+    pub ia_mtime: i64,
 }
 
 /// `chown_ok()` (fs/attr.c:94): the caller owns the
