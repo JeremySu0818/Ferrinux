@@ -60,6 +60,44 @@ pub fn acpi_thermal_get_polling_frequency(tz: &mut AcpiThermal, tmp: Option<u64>
     0
 }
 
+/// `celsius_to_deci_kelvin` (units.h): divide
+/// `t * 1000 + 273150` by 100, rounding to nearest.
+pub fn celsius_to_deci_kelvin(t: i64) -> i64 {
+    let v = t * 1000 + 273150;
+    (v + 50) / 100
+}
+
+/// `acpi_thermal_get_critical_trip()` (thermal.c:347):
+/// the `crt` override wins; `crt == -1` disables; a
+/// `_CRT` result at or below 2732 dK (below 0 °C) is
+/// invalid. `crt_eval` models `acpi_critical_trip_temp`
+/// (`None` = evaluation failed).
+pub fn acpi_thermal_get_critical_trip(crt: i32, crt_eval: Option<i64>) -> i64 {
+    if crt > 0 {
+        return celsius_to_deci_kelvin(crt as i64);
+    }
+    if crt == -1 {
+        return THERMAL_TEMP_INVALID;
+    }
+    let Some(temp) = crt_eval else {
+        return THERMAL_TEMP_INVALID;
+    };
+    if temp <= 2732 {
+        return THERMAL_TEMP_INVALID;
+    }
+    temp
+}
+
+/// `acpi_thermal_get_hot_trip()` (thermal.c:377):
+/// a failed `_HOT` evaluation or an invalid value
+/// yields `THERMAL_TEMP_INVALID`.
+pub fn acpi_thermal_get_hot_trip(hot_eval: Option<i64>) -> i64 {
+    match hot_eval {
+        Some(v) if v != THERMAL_TEMP_INVALID => v,
+        _ => THERMAL_TEMP_INVALID,
+    }
+}
+
 /// `deci_kelvin_to_millicelsius_with_offset` (units.h).
 pub fn deci_kelvin_to_millicelsius_with_offset(t: i64, offset: i64) -> i64 {
     t * 100 - offset

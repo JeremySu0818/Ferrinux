@@ -22,6 +22,24 @@ fn tmp_shifts_last() {
 }
 
 #[test]
+fn critical_and_hot_trips() {
+    assert_eq!(celsius_to_deci_kelvin(100), 3732);
+    assert_eq!(celsius_to_deci_kelvin(0), 2732);
+    assert_eq!(acpi_thermal_get_critical_trip(100, None), 3732);
+    assert_eq!(acpi_thermal_get_critical_trip(-1, Some(3400)), THERMAL_TEMP_INVALID);
+    assert_eq!(acpi_thermal_get_critical_trip(0, Some(3400)), 3400);
+    assert_eq!(acpi_thermal_get_critical_trip(0, None), THERMAL_TEMP_INVALID);
+    assert_eq!(acpi_thermal_get_critical_trip(0, Some(2732)), THERMAL_TEMP_INVALID);
+    assert_eq!(acpi_thermal_get_critical_trip(0, Some(2733)), 2733);
+    assert_eq!(acpi_thermal_get_hot_trip(Some(3300)), 3300);
+    assert_eq!(acpi_thermal_get_hot_trip(None), THERMAL_TEMP_INVALID);
+    assert_eq!(
+        acpi_thermal_get_hot_trip(Some(THERMAL_TEMP_INVALID)),
+        THERMAL_TEMP_INVALID
+    );
+}
+
+#[test]
 fn temp_conversion() {
     let tz = AcpiThermal {
         kelvin_offset: 273150, // 273.15 C offset

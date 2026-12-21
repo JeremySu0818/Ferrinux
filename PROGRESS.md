@@ -618,12 +618,18 @@ print at its upstream position).
   `docs/evidence/thermal-probe/`; image `ac245ea4…`):
   `acpi_thermal_probe_trip_table` in
   `acpi-parse::thermal_zone`. Host cells 8/8.
+- `_CRT`/`_HOT` TRIP EVAL LANDED (matrix thermal-trip
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/thermal-trip/`; image `395ea8f3…`):
+  `acpi_thermal_get_critical_trip` +
+  `acpi_thermal_get_hot_trip` in
+  `acpi-parse::thermal_zone`. Host cells 9/9.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `acpi_thermal_get_critical_trip` / hot trip).
+  `acpi_thermal_init_trip` / passive params).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
