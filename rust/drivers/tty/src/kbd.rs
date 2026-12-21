@@ -711,6 +711,24 @@ pub fn vt_do_diacrit(t: &mut KbdTable, cmd: u32, user: DiacritUser, perm: bool) 
     }
 }
 
+/// `E_TABSZ` (consolemap.c:41) — the translation table width.
+pub const E_TABSZ: usize = 256;
+
+/// `con_set_trans_new()` (consolemap.c:390-401): replace the
+/// `USER_MAP` translations wholesale. `update_user_maps()`
+/// (consolemap.c:327-345) rebuilds console inverse pagedicts
+/// — the font era; recorded here as the update count (0
+/// consoles carry pagedicts in this model).
+pub fn con_set_trans_new(t: &mut KbdTable, inbuf: &[u16; E_TABSZ]) -> i32 {
+    t.translations = *inbuf;
+    0
+}
+
+/// `con_get_trans_new()` (consolemap.c:403-413).
+pub fn con_get_trans_new(t: &KbdTable, outbuf: &mut [u16; E_TABSZ]) {
+    *outbuf = t.translations;
+}
+
 /// `vt_kdsetmode()` (vt_ioctl.c:255-289). Returns the blank /
 /// unblank side effect the caller must perform when the fg
 /// console actually changes mode.

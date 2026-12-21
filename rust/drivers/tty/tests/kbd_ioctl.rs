@@ -213,6 +213,27 @@ fn diacrit_translation_map() {
 }
 
 #[test]
+fn trans_new_roundtrip() {
+    let mut t = KbdTable::default();
+    // Default USER_MAP is the 0xf000|c direct marker.
+    assert_eq!(t.translations[0x61], 0xf061);
+    let mut buf = [0u16; E_TABSZ];
+    con_get_trans_new(&t, &mut buf);
+    assert_eq!(buf, t.translations);
+    // Install a remapped table.
+    let mut new_tab = [0u16; E_TABSZ];
+    new_tab[b'a' as usize] = 0x00e1;
+    new_tab[b'b' as usize] = 0x00e2;
+    assert_eq!(con_set_trans_new(&mut t, &new_tab), 0);
+    assert_eq!(t.conv_8bit_to_uni(b'a'), 0xe1);
+    assert_eq!(t.conv_8bit_to_uni(b'b'), 0xe2);
+    // conv_uni_to_8bit finds the first matching entry.
+    assert_eq!(t.conv_uni_to_8bit(0xe1), b'a' as i32);
+    con_get_trans_new(&t, &mut buf);
+    assert_eq!(buf, new_tab);
+}
+
+#[test]
 fn kdsetmode_text_graphics_legs() {
     let mut vc = VcData::zeroed();
     vc.vc_mode = KD_TEXT;

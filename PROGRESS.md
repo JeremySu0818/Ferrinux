@@ -411,12 +411,17 @@ print at its upstream position).
   resource crate now covers kernel/resource.c except
   devm_*/revoke_iomem/iomem_get_mapping (device and
   filesystem eras).
+- USER_MAP TRANS_NEW IOCTLS LANDED (matrix kbd-trans
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/kbd-trans/`; image `21d17251…`):
+  `con_set_trans_new` / `con_get_trans_new` in
+  `drivers/tty/kbd.rs`. Host cells 14/14.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
-  `acpi_processor_add` attach, consolemap font legs,
-  F.8 bdi/devtmpfs).
+  `acpi_processor_add` attach, consolemap font
+  pagedict legs, F.8 bdi/devtmpfs).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
