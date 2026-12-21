@@ -538,12 +538,17 @@ print at its upstream position).
   fail=0** (of 20); evidence `docs/evidence/cppc-psd/`;
   image `779922a3…`): `acpi_get_psd` in
   `acpi-parse::cppc_probe`. Host cells 10/10.
+- PERFLIB `_PCT`/`_PSS` LANDED (matrix perflib
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/perflib/`; image `30a679e5…`):
+  `acpi-parse::perflib` incl. the upstream
+  `last_invalid` gap-fill quirk. Host cells 8/8.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates:
   `acpi_processor_hotadd_init`, devtmpfs VFS mount,
-  `_PCT`/`_PSS` perflib parsing).
+  `_TSS` throttling parse).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for
