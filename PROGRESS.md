@@ -333,12 +333,19 @@ print at its upstream position).
   `docs/evidence/jiffies64/`; image `7effb12b…`):
   the seqcount retry read loop over the existing
   `jiffies_seq` helpers. Host cells 2/2.
+- CONSOLE SWITCH + SCROLLBACK LANDED (matrix
+  fvt-switch **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/fvt-switch/`; image `a5342edb…`):
+  `redraw_screen` is_switch arm, `change_console` /
+  `complete_change_console` / `set_console`, full
+  `console_callback` leg order, `vgacon_scrolldelta`.
+  Host cells 5/5.
   Next: continue the functional track from
   `docs/inventory/08-functional-obligations.md`
   (derive the next dependency-ready item from the
   pinned call graph — remaining candidates: the
-  F.10 processor/SCI glue, the vt con_switch/
-  scrollback legs).
+  F.10 processor/SCI glue, the vt ioctl keyboard
+  legs, the F.8-era pending bdi/devtmpfs sequence).
 
 > **RECURRENCE AUDIT CORRECTION (2026-12-21)**: the F.25a/F.25b/
 > F.25c/F.26a/F.26b entries below over-claimed FUNCTIONAL for

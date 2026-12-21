@@ -76,6 +76,10 @@ pub const CON_DRIVER_FLAG_ZOMBIE: u32 = 8;
 
 /// `KD_TEXT` (include/uapi/linux/kd.h:45).
 pub const KD_TEXT: u32 = 0;
+/// `VT_AUTO` (include/uapi/linux/vt.h:7) — auto console switching.
+pub const VT_AUTO: i32 = 0;
+/// `VT_PROCESS` (vt.h:8) — process-controlled switching.
+pub const VT_PROCESS: i32 = 1;
 /// `KD_GRAPHICS` (kd.h:46) — the set_cursor/redraw gates.
 #[allow(dead_code)] // the gate constant (mode stays KD_TEXT)
 pub const KD_GRAPHICS: u32 = 0x03;
@@ -400,6 +404,15 @@ pub struct VtCore {
     pub vesa_blank_mode: u8,
     /// `console_timer` (vt.c:224 `DEFINE_TIMER`).
     pub console_timer: time_timer::wheel::Timer,
+    /// `vt_dont_switch` (vt.c:196) — the `vt_handoff`/`vt_dont_switch`
+    /// gate on `set_console`/`change_console`.
+    pub vt_dont_switch: bool,
+    /// `scrollback_delta` (vt.c:211) — the pending scrollback
+    /// offset consumed by `console_callback`.
+    pub scrollback_delta: i32,
+    /// `scrollback_delta`'s `do_poke_blanked_console` twin is
+    /// above; `last_console` is the `complete_change_console`
+    /// previous-fg record (vt.c:189).
     /// `want_console = -1`, `last_console` (vt.c:193-194) — state
     /// only.
     pub want_console: i32,
@@ -450,6 +463,8 @@ impl VtCore {
             vesa_off_interval: 0,
             vesa_blank_mode: 0,
             console_timer: time_timer::wheel::Timer::new(),
+            vt_dont_switch: false,
+            scrollback_delta: 0,
             want_console: -1,
             last_console: 0,
             vc: VcData::zeroed(),
@@ -813,15 +828,22 @@ fn set_origin(vc: &mut VcData, vga: &mut VgaCon, io: &mut dyn VgaIo, visible: bo
 fn update_screen(vc: &mut VcData, vga: &mut VgaCon, io: &mut dyn VgaIo, visible: bool, is_fg: bool, blanked: bool) {
     // :979-982 (the is_switch=FALSE else-arm): hide_cursor; redraw=1
     hide_cursor(vga, io, vc);
-    // :997-1016 (the redraw block)
+    redraw_block(vc, vga, io, visible);
+    // :1019
+    set_cursor(vga, io, vc, is_fg, blanked);
+}
+
+/// The redraw block shared by `redraw_screen`'s is_switch
+/// arms (vt.c:997-1016): set_origin, con_switch, set_palette,
+/// the mono<->color attribute legs, and the do_update_region
+/// fill when the switch reports an update.
+fn redraw_block(vc: &mut VcData, vga: &mut VgaCon, io: &mut dyn VgaIo, visible: bool) {
     let old_was_color = vc.vc_can_do_color;
-    set_origin(vc, vga, io, visible, blanked);
+    set_origin(vc, vga, io, visible, false);
     let update = vgacon::vgacon_switch(vga, io, vc);
     set_palette(vga, io, vc, visible);
     if old_was_color != vc.vc_can_do_color {
-        // :1009-1013 update_attr + clear_buffer_attributes — cannot
-        // fire while the con's can_do_color is stable (the
-        // mono<->color switch is a runtime leg).
+        // :1009-1013 update_attr + clear_buffer_attributes.
         update_attr(vga, vc);
         clear_buffer_attributes(io, vc);
     }
@@ -833,8 +855,6 @@ fn update_screen(vc: &mut VcData, vga: &mut VgaCon, io: &mut dyn VgaIo, visible:
         let count = vc.vc_screenbuf_size as usize / 2;
         do_update_region(io, vc, origin, count);
     }
-    // :1019
-    set_cursor(vga, io, vc, is_fg, blanked);
 }
 
 /// `clear_buffer_attributes()` (vt.c:940-949 — defensive; the
@@ -1455,6 +1475,206 @@ pub fn console_callback_blank(
     if vt.do_poke_blanked_console {
         vt.do_poke_blanked_console = false;
         poke_blanked_console(vt, vga, io, wheel, now);
+    }
+    if vt.blank_timer_expired {
+        do_blank_screen(vt, vga, io, wheel, now, false);
+        vt.blank_timer_expired = false;
+    }
+}
+
+// ===========================================================================
+// Console switching (vt.c:957-1016 `redraw_screen`, vt_ioctl.c:1128-1265
+// `complete_change_console` / `change_console`, vt.c:3388 `set_console`)
+// and scrollback (vt.c:3380-3387 `console_callback` scrollback leg,
+// vgacon.c:139 `vgacon_scrolldelta`). The VT_PROCESS handshake
+// (kill_pid / vt_pid / VT_RELDISP) is the recorded process-era
+// absence: `vt_mode.mode` is VT_AUTO (0) throughout this era, so
+// the AUTO path is the only reachable one — gated, never faked.
+// ===========================================================================
+
+/// `vc_cons_allocated(num)` (vt.c:1022-1025).
+pub fn vc_cons_allocated(vt: &VtCore, num: usize) -> bool {
+    if num == 0 {
+        return true; // the con_init allocation
+    }
+    vt.cons.get(num).is_some_and(Option::is_some)
+}
+
+/// `redraw_screen(vc, is_switch)` (vt.c:957-1016): the
+/// is_switch arm moves `fg_console` / the master display to
+/// `new_num`, hides the old cursor, saves the old console
+/// when it leaves visibility, then runs the redraw block on
+/// the new console. `new_num` is the target `vc->vc_num`.
+pub fn redraw_screen(vt: &mut VtCore, vga: &mut VgaCon, io: &mut dyn VgaIo, new_num: usize, is_switch: bool) {
+    if !vc_cons_allocated(vt, new_num) {
+        return; // :963-967 (NULL vc)
+    }
+    if is_switch {
+        let old_num = vt.fg_console;
+        if old_num == new_num {
+            return; // :975-977
+        }
+        let old_visible = vt.master_display_fg == Some(old_num);
+        let new_visible = vt.master_display_fg == Some(new_num);
+        let redraw = !new_visible;
+        vt.master_display_fg = Some(new_num); // :984
+        vt.fg_console = new_num; // :985
+        if let Some(old) = vc_by_num_mut(vt, old_num) {
+            hide_cursor(vga, io, old);
+            if !old_visible {
+                vgacon::vgacon_save_screen(vga, io, old);
+                set_origin(old, vga, io, false, false);
+            }
+        }
+        if redraw {
+            if let Some(vc) = fg_vc_mut(vt) {
+                redraw_block(vc, vga, io, true);
+            }
+        }
+        let blanked = vt.console_blanked;
+        if let Some(vc) = fg_vc_mut(vt) {
+            set_cursor(vga, io, vc, true, blanked);
+        }
+        // :1013-1015 `vt_set_leds_compute_shiftstate` +
+        // `notify_update` — keyboard/event seams (recorded).
+        return;
+    }
+    // is_switch == FALSE: hide + redraw + set_cursor.
+    let visible = vt.con_is_visible();
+    let is_fg = vt.con_is_fg();
+    let blanked = vt.console_blanked;
+    if let Some(vc) = fg_vc_mut(vt) {
+        hide_cursor(vga, io, vc);
+        redraw_block(vc, vga, io, visible);
+        set_cursor(vga, io, vc, is_fg, blanked);
+    }
+}
+
+/// `vc_cons[num].d` by index (0 = `vt.vc`, n>0 = `vt.cons`).
+fn vc_by_num_mut(vt: &mut VtCore, num: usize) -> Option<&mut VcData> {
+    if num == 0 {
+        Some(&mut vt.vc)
+    } else {
+        vt.cons.get_mut(num)?.as_mut()
+    }
+}
+
+/// `switch_screen(vc)` (vt_ioctl.c:1138 area): `redraw_screen(vc, 1)`.
+fn switch_screen(vt: &mut VtCore, vga: &mut VgaCon, io: &mut dyn VgaIo, new_num: usize) {
+    redraw_screen(vt, vga, io, new_num, true);
+}
+
+/// `complete_change_console(vc)` (vt_ioctl.c:1128-1168): the
+/// AUTO/text path — record `last_console`, switch the screen,
+/// and run the mode-change blank/unblank legs (both consoles
+/// are KD_TEXT in this era, so neither fires). The VT_PROCESS
+/// acqsig leg is the recorded process-era absence.
+pub fn complete_change_console(
+    vt: &mut VtCore,
+    vga: &mut VgaCon,
+    io: &mut dyn VgaIo,
+    wheel: &mut TimerWheel,
+    now: u64,
+    new_num: usize,
+) {
+    vt.last_console = vt.fg_console;
+    let old_vc_mode = fg_vc_mut(vt).map(|vc| vc.vc_mode).unwrap_or(KD_TEXT);
+    switch_screen(vt, vga, io, new_num);
+    let new_vc_mode = fg_vc_mut(vt).map(|vc| vc.vc_mode).unwrap_or(KD_TEXT);
+    if old_vc_mode != new_vc_mode {
+        if new_vc_mode == KD_TEXT {
+            do_unblank_screen(vt, vga, io, wheel, now, true);
+        } else {
+            do_blank_screen(vt, vga, io, wheel, now, true);
+        }
+    }
+    // `vt_event_post(VT_EVENT_SWITCH, old, new)` — event seam.
+}
+
+/// `change_console(new_vc)` (vt_ioctl.c:1202-1265): the
+/// guards + AUTO fall-through. The VT_PROCESS handshake
+/// (kill_pid / vt_pid) is the recorded process-era absence;
+/// `vt_mode.mode` is always VT_AUTO (0) in this era.
+pub fn change_console(
+    vt: &mut VtCore,
+    vga: &mut VgaCon,
+    io: &mut dyn VgaIo,
+    wheel: &mut TimerWheel,
+    now: u64,
+    new_num: usize,
+) {
+    if !vc_cons_allocated(vt, new_num) || new_num == vt.fg_console || vt.vt_dont_switch {
+        return;
+    }
+    // `vc->vt_mode.mode == VT_PROCESS` leg — absent (AUTO era).
+    debug_assert_eq!(fg_vc_mut(vt).map(|vc| vc.vt_mode.mode).unwrap_or(0), 0);
+    // `Ignore all switches in KD_GRAPHICS+VT_AUTO mode`
+    if fg_vc_mut(vt).is_some_and(|vc| vc.vc_mode == KD_GRAPHICS) {
+        return;
+    }
+    complete_change_console(vt, vga, io, wheel, now, new_num);
+}
+
+/// Why `set_console` refused (the C `-EINVAL` legs, vt.c:3392-3394).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetConsoleErr {
+    /// Unallocated target, `vt_dont_switch`, or a VT_AUTO
+    /// graphics-mode fg console.
+    Invalid,
+}
+
+/// `set_console(nr)` (vt.c:3388-3408): validate, record
+/// `want_console`, and schedule the callback (the callback
+/// runs via [`console_callback`]).
+pub fn set_console(vt: &mut VtCore, nr: usize) -> Result<(), SetConsoleErr> {
+    if !vc_cons_allocated(vt, nr)
+        || vt.vt_dont_switch
+        || fg_vc_mut(vt).is_some_and(|vc| vc.vt_mode.mode == VT_AUTO && vc.vc_mode == KD_GRAPHICS)
+    {
+        return Err(SetConsoleErr::Invalid);
+    }
+    vt.want_console = nr as i32;
+    Ok(())
+}
+
+/// `scrolldelta(lines)` (vt.c:334-341): accumulate the
+/// scrollback offset and schedule the callback.
+pub fn scrolldelta(vt: &mut VtCore, lines: i32) {
+    vt.scrollback_delta = vt.scrollback_delta.wrapping_add(lines);
+}
+
+/// `console_callback()` full leg (vt.c:3355-3388): want_console
+/// switch, do_poke_blanked_console, scrollback, blank expiry —
+/// in C order. The `notify_update` tail is the event seam.
+pub fn console_callback(
+    vt: &mut VtCore,
+    vga: &mut VgaCon,
+    io: &mut dyn VgaIo,
+    wheel: &mut TimerWheel,
+    now: u64,
+) {
+    if vt.want_console >= 0 {
+        let want = vt.want_console as usize;
+        if want != vt.fg_console && vc_cons_allocated(vt, want) {
+            if let Some(old) = fg_vc_mut(vt) {
+                hide_cursor(vga, io, old);
+            }
+            change_console(vt, vga, io, wheel, now, want);
+        }
+        vt.want_console = -1;
+    }
+    if vt.do_poke_blanked_console {
+        vt.do_poke_blanked_console = false;
+        poke_blanked_console(vt, vga, io, wheel, now);
+    }
+    if vt.scrollback_delta != 0 {
+        let delta = vt.scrollback_delta;
+        vt.scrollback_delta = 0;
+        if let Some(vc) = fg_vc_mut(vt) {
+            if vc.vc_mode == KD_TEXT {
+                vgacon::vgacon_scrolldelta(vga, io, vc, delta);
+            }
+        }
     }
     if vt.blank_timer_expired {
         do_blank_screen(vt, vga, io, wheel, now, false);

@@ -816,6 +816,39 @@ pub fn vgacon_putcs(_vc: &VcData, _s_first: u16, _count: usize, _ypos: usize, _x
 /// enum dispatch keyed on the DrvTag model — no dyn).
 pub const VGA_CON: DrvTag = DrvTag::Vga;
 
+/// `vgacon_scrolldelta()` (vgacon.c:139-177): the scrollback
+/// offset arithmetic over the VRAM wrap (`vga_rolled_over` is
+/// the era's 0 — no rollover yet), then `vga_set_mem_top`.
+/// `lines == 0` restores the visible origin to the screen
+/// origin (the "turn scrollback off" leg).
+pub fn vgacon_scrolldelta(vga: &mut VgaCon, io: &mut dyn VgaIo, vc: &mut VcData, lines: i32) {
+    let scr_end = vc.vc_scr_end.wrapping_sub(VGA_VRAM_BASE);
+    let vorigin = vc.vc_visible_origin.wrapping_sub(VGA_VRAM_BASE);
+    let origin = vc.vc_origin.wrapping_sub(VGA_VRAM_BASE);
+    let margin = vc.vc_size_row as usize * 4;
+    let (from, wrap): (usize, usize) = if vga.rolled_over > scr_end + margin {
+        (scr_end, vga.rolled_over + vc.vc_size_row as usize)
+    } else {
+        (0, vga.vram_size as usize)
+    };
+    let from_off = ((vorigin.wrapping_sub(from).wrapping_add(wrap)) as i64 % wrap as i64)
+        + i64::from(lines) * (vc.vc_size_row as i64);
+    let avail = (origin.wrapping_sub(from).wrapping_add(wrap)) % wrap;
+    let mut margin = margin as i64;
+    if (avail as i64) < 2 * margin {
+        margin = 0;
+    }
+    let mut from_off = from_off;
+    if from_off < margin {
+        from_off = 0;
+    }
+    if from_off > avail as i64 - margin {
+        from_off = avail as i64;
+    }
+    vc.vc_visible_origin = VGA_VRAM_BASE + ((from as i64 + from_off) % wrap as i64) as usize;
+    set_mem_top(io, vga, vc.vc_visible_origin);
+}
+
 // ===========================================================================
 // Console blanking (vgacon.c:688-830) — the `con_blank` dispatch.
 // ===========================================================================
