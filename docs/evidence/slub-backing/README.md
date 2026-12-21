@@ -87,6 +87,21 @@ payload `slub-pool-filetable` matrix 20/20, image sha256
 `466df2772b37407cf99ed57c637c798da7cd603c22ffaf5b746729e99b8ca9de`
 (`dist/build-record-slub-pool-filetable.json`).
 
+## Follow-on: generic file store
+
+`do_open`/`vfs_open`/`dentry_open` are generic over a `FileStore`
+trait (alloc/get/update/fget/fput) implemented by both `FileTable`
+and `SlabFileTable`. Tests in `slab_file_table_tests` drive
+`do_open` (happy path, FMODE_OPENED via backing update, truncate,
+re-open `-EINVAL`, unknown handle `-ENOENT`) and `dentry_open`/
+`vfs_open` (success, failed-open recycling, unknown handle)
+through the backed store.
+
+Re-verified: workspace 1652 passed, 0 failed; payload
+`file-store-generic` matrix 20/20, image sha256
+`675d294e4aab0ac70114cf17e23b7d9967a596aee6e1bed5604ee2ba4ccd109a`
+(`dist/build-record-file-store-generic.json`).
+
 ## Remaining gaps
 
 Backing is established at the slab core. Shared lifetimes, lock

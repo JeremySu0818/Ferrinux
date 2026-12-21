@@ -9,9 +9,13 @@ use buddy::{
 };
 use fs_core::mount::Path;
 use fs_core::open::O_RDWR;
+use fs_core::dentry::DentryTable;
+use fs_core::inode::InodeTable;
+use fs_core::open::{dentry_open, do_open, vfs_open, OpenOps, O_TRUNC};
 use fs_core::slab_file_table::{
     deserialize, serialize, SlabFileTable, FILE_RECORD_LEN,
 };
+use fs_core::{FMODE_OPENED, NIL, S_IFDIR, S_IFREG};
 use fs_core::MAX_FILES;
 use memblock::RegionList;
 use slub::cache::KmemCache;
@@ -161,6 +165,138 @@ fn alloc_get_fget_fput_recycle() {
             // Release the slab: the buddy page returns.
             table.free_table(&mut model).unwrap();
             assert_eq!(table.inuse(), 0);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn setup_reg() -> (DentryTable, InodeTable, usize) {
+    let mut dentries = DentryTable::default();
+    let mut inodes = InodeTable::default();
+    let root = dentries.d_alloc(NIL, b"/").unwrap();
+    let dir = inodes.new_inode(0).unwrap();
+    inodes.get_mut(dir).unwrap().i_mode = S_IFDIR | 0o755;
+    dentries.d_instantiate(root, dir);
+    let file = dentries.d_alloc(root, b"f").unwrap();
+    let fi = inodes.new_inode(0).unwrap();
+    inodes.get_mut(fi).unwrap().i_mode = S_IFREG | 0o644;
+    dentries.d_add(file, fi);
+    (dentries, inodes, file)
+}
+
+#[test]
+fn do_open_through_backed_table() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let mut model = seeded_model();
+            model
+                .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 602)
+                .unwrap();
+            let (dentries, inodes, file) = setup_reg();
+            let mut table = new_table(&mut model);
+            let h = table.alloc_empty_file(O_RDWR | O_TRUNC).unwrap();
+            let path = Path { mnt: 0, dentry: file };
+            let mut truncated = false;
+            assert_eq!(
+                do_open(
+                    &mut table,
+                    &dentries,
+                    &inodes,
+                    h,
+                    path,
+                    O_RDWR | O_TRUNC,
+                    2,
+                    &mut OpenOps {
+                        complete_walk: &mut || 0,
+                        may_open: &mut |_| 0,
+                        open_file: &mut || 0,
+                        truncate: &mut || {
+                            truncated = true;
+                            0
+                        },
+                    },
+                ),
+                0
+            );
+            assert!(truncated);
+            let f = table.get(h).unwrap();
+            assert!(f.f_mode & FMODE_OPENED != 0, "FMODE set via backing update");
+            assert_eq!(f.f_path.dentry, file);
+            // Re-opening an FMODE_OPENED file: -EINVAL, no callbacks.
+            assert_eq!(
+                do_open(
+                    &mut table,
+                    &dentries,
+                    &inodes,
+                    h,
+                    path,
+                    O_RDWR,
+                    2,
+                    &mut OpenOps {
+                        complete_walk: &mut || panic!("no walk"),
+                        may_open: &mut |_| panic!("no may_open"),
+                        open_file: &mut || panic!("no open"),
+                        truncate: &mut || panic!("no truncate"),
+                    },
+                ),
+                -22
+            );
+            // Unknown handle: -ENOENT.
+            assert_eq!(
+                do_open(
+                    &mut table,
+                    &dentries,
+                    &inodes,
+                    99,
+                    path,
+                    O_RDWR,
+                    2,
+                    &mut OpenOps {
+                        complete_walk: &mut || 0,
+                        may_open: &mut |_| 0,
+                        open_file: &mut || 0,
+                        truncate: &mut || 0,
+                    },
+                ),
+                -2
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn dentry_open_and_vfs_open_through_backed_table() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let mut model = seeded_model();
+            model
+                .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 603)
+                .unwrap();
+            let (_dentries, _inodes, file) = setup_reg();
+            let mut table = new_table(&mut model);
+            let path = Path { mnt: 0, dentry: file };
+
+            let h = dentry_open(&mut table, path, O_RDWR, || 0).unwrap();
+            assert_eq!(table.inuse(), 1);
+            let f = table.get(h).unwrap();
+            assert!(f.f_mode & FMODE_OPENED != 0);
+            assert_eq!(f.f_path.dentry, file);
+
+            // Failed open: the allocated object is freed (inuse
+            // back to 1, handle slot reusable).
+            assert_eq!(dentry_open(&mut table, path, O_RDWR, || -22), Err(-22));
+            assert_eq!(table.inuse(), 1);
+            let h2 = dentry_open(&mut table, path, O_RDWR, || 0).unwrap();
+            assert_eq!(h2, 1, "the freed handle slot is reused");
+            assert_eq!(table.inuse(), 2);
+
+            // vfs_open on an unknown handle: -ENOENT.
+            assert_eq!(vfs_open(&mut table, 99, path, || 0), -2);
         })
         .unwrap()
         .join()

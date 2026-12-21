@@ -32,7 +32,7 @@ use slub::pool::BackedObjectPool;
 use slub::slab::SlabError;
 
 use super::mount::Path;
-use super::open::{fmode_from_acc_mode, File};
+use super::open::{fmode_from_acc_mode, File, FileStore};
 use super::{ENOMEM, MAX_FILES};
 
 /// The record size in backing bytes (one pool object).
@@ -152,6 +152,27 @@ impl SlabFileTable {
         self.pool.free_pool(model)
     }
 
+}
+
+impl FileStore for SlabFileTable {
+    fn alloc_empty_file(&mut self, flags: u32) -> Result<usize, i32> {
+        SlabFileTable::alloc_empty_file(self, flags)
+    }
+    fn get(&self, handle: usize) -> Option<File> {
+        SlabFileTable::get(self, handle)
+    }
+    fn update(&mut self, handle: usize, f: impl FnMut(&mut File)) -> bool {
+        SlabFileTable::update(self, handle, f)
+    }
+    fn fget(&mut self, handle: usize) -> bool {
+        SlabFileTable::fget(self, handle)
+    }
+    fn fput(&mut self, handle: usize) -> bool {
+        SlabFileTable::fput(self, handle)
+    }
+}
+
+impl SlabFileTable {
     fn read_record(&self, addr: u64) -> Result<File, SlabError> {
         let mut buf = [0u8; FILE_RECORD_LEN];
         self.pool.read_object(addr, &mut buf)?;

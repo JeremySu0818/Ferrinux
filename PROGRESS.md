@@ -14,16 +14,18 @@ unwinds the buddy page on `insert` failure, `free_slab` is
 failure-atomic, and `alloc_from_new_slab` preflights before
 mutating. `BackedObjectPool` (slub) is the allocator service;
 `SlabFileTable` (fs-core) stores `File` records in backing with
-handle recycling and `-ENOMEM` on exhaustion. Locking/IRQ/RCU
-audited in [slub-locking-audit](docs/inventory/slub-locking-audit.md):
+handle recycling and `-ENOMEM` on exhaustion, and `do_open`/
+`vfs_open`/`dentry_open` are generic over a `FileStore` trait
+implemented by both tables (errno/FMODE behavior preserved,
+tested through the backed store). Locking/IRQ/RCU audited in
+[slub-locking-audit](docs/inventory/slub-locking-audit.md):
 the model guarantee is exclusive `&mut` (single-threaded BSP);
 SMP, IRQ deferral and RCU reclamation remain unclaimed. Evidence:
 [slub-backing](docs/evidence/slub-backing/README.md) (workspace
-1650 tests, payload matrix 20/20). **Resume at:** wiring
-`SlabFileTable` into `do_open` (generic file-store) or migrating
-the VMA array; then real lock/IRQ/RCU primitives before any
-concurrent-use claim. Security checks and runtime integration
-remain open.
+1652 tests, payload matrix 20/20). **Resume at:** `path_openat`/
+`do_o_path` onto `FileStore`, then migrate the VMA array; then
+real lock/IRQ/RCU primitives before any concurrent-use claim.
+Security checks and runtime integration remain open.
 
 **Verified scope.** [Current verification record](docs/evidence/foundation-audit/README.md)
 covers host tests, selected C comparisons, image checks and the x86 matrix.

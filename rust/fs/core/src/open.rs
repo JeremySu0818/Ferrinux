@@ -82,6 +82,17 @@ impl FileTable {
     pub fn get_mut(&mut self, handle: usize) -> Option<&mut File> {
         self.files.get_mut(handle).and_then(|s| s.as_mut())
     }
+    /// Mutate the file at `handle` in place (the trait form
+    /// of `get_mut` for stores whose records live elsewhere).
+    pub fn update(&mut self, handle: usize, mut f: impl FnMut(&mut File)) -> bool {
+        match self.get_mut(handle) {
+            Some(file) => {
+                f(file);
+                true
+            }
+            None => false,
+        }
+    }
 
     /// `fget()` (fs/file_table.c): take a reference.
     pub fn fget(&mut self, handle: usize) -> bool {
@@ -110,6 +121,37 @@ impl FileTable {
     }
 }
 
+/// The file-store surface `do_open`/`vfs_open`/`dentry_open`
+/// operate on. `FileTable` keeps records inline; `SlabFileTable`
+/// keeps them in SLUB backing behind a handle -> address map.
+/// Both preserve the same alloc/get/fget/fput errno contract
+/// (`-ENOMEM` on exhaustion, count-to-zero release).
+pub trait FileStore {
+    fn alloc_empty_file(&mut self, flags: u32) -> Result<usize, i32>;
+    fn get(&self, handle: usize) -> Option<File>;
+    fn update(&mut self, handle: usize, f: impl FnMut(&mut File)) -> bool;
+    fn fget(&mut self, handle: usize) -> bool;
+    fn fput(&mut self, handle: usize) -> bool;
+}
+
+impl FileStore for FileTable {
+    fn alloc_empty_file(&mut self, flags: u32) -> Result<usize, i32> {
+        FileTable::alloc_empty_file(self, flags)
+    }
+    fn get(&self, handle: usize) -> Option<File> {
+        FileTable::get(self, handle).copied()
+    }
+    fn update(&mut self, handle: usize, f: impl FnMut(&mut File)) -> bool {
+        FileTable::update(self, handle, f)
+    }
+    fn fget(&mut self, handle: usize) -> bool {
+        FileTable::fget(self, handle)
+    }
+    fn fput(&mut self, handle: usize) -> bool {
+        FileTable::fput(self, handle)
+    }
+}
+
 /// Callback bundle for `do_open`.
 pub struct OpenOps<'a> {
     pub complete_walk: &'a mut dyn FnMut() -> i32,
@@ -125,8 +167,8 @@ pub struct OpenOps<'a> {
 /// models `vfs_open`'s `do_dentry_open`;
 /// `ops.truncate` models `handle_truncate`.
 #[allow(clippy::too_many_arguments)] // the pinned do_open context
-pub fn do_open(
-    files: &mut FileTable,
+pub fn do_open<S: FileStore>(
+    files: &mut S,
     dentries: &DentryTable,
     inodes: &InodeTable,
     file: usize,
@@ -179,15 +221,11 @@ pub fn do_open(
     if error == 0 && f_mode & FMODE_OPENED == 0 {
         // `vfs_open` binds the resolved path before
         // `do_dentry_open`.
-        if let Some(f) = files.get_mut(file) {
-            f.f_path = path;
-        }
+        files.update(file, |f| f.f_path = path);
         error = (ops.open_file)();
         if error == 0 {
             // `do_dentry_open` sets FMODE_OPENED on success.
-            if let Some(f) = files.get_mut(file) {
-                f.f_mode |= FMODE_OPENED;
-            }
+            files.update(file, |f| f.f_mode |= FMODE_OPENED);
         }
     }
     if error == 0 && do_truncate {
@@ -212,27 +250,27 @@ pub fn lookup_directory_check(inode: &super::inode::Inode) -> i32 {
 
 /// `vfs_open()` (fs/open.c:1096): set `f_path` and run
 /// `do_dentry_open`; on success mark `FMODE_OPENED`.
-pub fn vfs_open(
-    files: &mut FileTable,
+pub fn vfs_open<S: FileStore>(
+    files: &mut S,
     file: usize,
     path: Path,
     do_dentry_open: impl FnOnce() -> i32,
 ) -> i32 {
-    let Some(f) = files.get_mut(file) else {
+    if files.get(file).is_none() {
         return -ENOENT;
-    };
-    f.f_path = path;
+    }
+    files.update(file, |f| f.f_path = path);
     let ret = do_dentry_open();
     if ret == 0 {
-        files.get_mut(file).unwrap().f_mode |= FMODE_OPENED;
+        files.update(file, |f| f.f_mode |= FMODE_OPENED);
     }
     ret
 }
 
 /// `dentry_open()` (fs/open.c:1114): allocate + open,
 /// freeing the file on error.
-pub fn dentry_open(
-    files: &mut FileTable,
+pub fn dentry_open<S: FileStore>(
+    files: &mut S,
     path: Path,
     flags: u32,
     do_dentry_open: impl FnOnce() -> i32,
