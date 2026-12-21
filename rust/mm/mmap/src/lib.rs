@@ -160,14 +160,32 @@ impl MmStruct {
 /// from `mmap_base` upward, return the first
 /// page-aligned gap of at least `len`. The
 /// `hint` is rounded to a page boundary first.
+/// Top-down search (`__get_unmapped_area`,
+/// `VM_UNMAPPED_AREA_TOPDOWN`): the highest
+/// page-aligned gap of at least `len` below
+/// `mmap_base`, returned top-aligned.
+fn get_unmapped_area_topdown(mm: &MmStruct, len: u64) -> Option<u64> {
+    let mut best: Option<u64> = None;
+    let mut gap_start = PAGE_SIZE;
+    for v in mm.vmas.iter().flatten() {
+        if v.vm_start >= gap_start && v.vm_start - gap_start >= len {
+            best = Some(page_align(v.vm_start - len));
+        }
+        gap_start = gap_start.max(v.vm_end);
+    }
+    if mm.mmap_base > gap_start && mm.mmap_base - gap_start >= len {
+        best = Some(page_align(mm.mmap_base - len));
+    }
+    best
+}
+
 pub fn get_unmapped_area(mm: &MmStruct, hint: u64, len: u64) -> Option<u64> {
-    // A zero hint means "no hint": search from
-    // `mmap_base` (the x86-64 top-down start).
-    let mut addr = if hint == 0 {
-        page_align(mm.mmap_base)
-    } else {
-        page_align(hint)
-    };
+    // A zero hint means "no hint": the x86-64
+    // top-down search from `mmap_base`.
+    if hint == 0 {
+        return get_unmapped_area_topdown(mm, len);
+    }
+    let mut addr = page_align(hint);
     if addr >= mm.task_size {
         addr = page_align(mm.mmap_base);
     }
@@ -274,6 +292,28 @@ pub fn mmap_region(mm: &mut MmStruct, start: u64, end: u64, flags: u64, pgoff: u
                 }
             }
             mm.vmas[idx] = Some(merged);
+            return Ok(start);
+        }
+    }
+    // No previous merge: try merging with the
+    // next VMA (top-down placements insert
+    // below an existing VMA).
+    if let Some(ni) = mm
+        .vmas
+        .iter()
+        .position(|s| s.as_ref().is_some_and(|v| v.vm_start == end))
+    {
+        let next = mm.vmas[ni].unwrap();
+        if next.vm_flags == flags
+            && next.vm_file == file
+            && next.vm_flags & VM_SPECIAL == 0
+            && next.vm_pgoff == pgoff + ((end - start) >> PAGE_SHIFT)
+        {
+            mm.vmas[ni] = Some(VmArea {
+                vm_start: start,
+                vm_pgoff: pgoff,
+                ..next
+            });
             return Ok(start);
         }
     }

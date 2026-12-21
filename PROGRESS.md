@@ -1193,6 +1193,12 @@ print at its upstream position).
   `a50a181a…`): `SZ_4G` low-limit retry in
   `do_mmap` address selection. Host cells
   18/18.
+- TOPDOWN LANDED (matrix mm-topdown
+  **pass=20 fail=0** (of 20); evidence
+  `docs/evidence/mm-topdown/`; image
+  `585617ed…`): highest-gap top-down search
+  for zero hints; `mmap_region` next-VMA
+  merge. Host cells 18/18.
 - PROCESSOR INIT LANDED (matrix proc-init **pass=20
   fail=0** (of 20); evidence `docs/evidence/proc-init/`;
   image `4626ec99…`): `acpi_processor_init` in
