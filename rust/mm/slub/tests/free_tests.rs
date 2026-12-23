@@ -1423,3 +1423,143 @@ fn sf10_backing_through_sheaf_free() {
     state.table.read_into(again, &mut got2).unwrap();
     assert_eq!(got2.as_slice(), pattern2.as_slice());
 }
+
+// ===========================================================================
+// SMP: the node list_lock IRQ-mask windows through the real free caller
+// (spin_lock_irqsave(&n->list_lock) — slub.c:5850, add_partial ADD_TO_TAIL
+// :5886, the single unlock :5889).
+// ===========================================================================
+
+#[test]
+fn smp_slab_free_add_partial_balances_list_lock_and_irq() {
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 964, 1);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let mut c = test_cache(
+        "smp-add-partial",
+        64,
+        64,
+        0,
+        gfp::GFP_COMP,
+        oo(0, 2),
+        oo(0, 2),
+        4,
+    );
+    c.min_partial = 0;
+    let a = state.registry.insert(c).unwrap();
+    new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 964");
+    let mut out = [0u64; 2];
+    take_from_slab(&mut state, a, 964, &mut out, 2);
+    let idx = state.table.find_by_pfn(964).unwrap();
+
+    // Pre: the taken-out slab is full, off partial; the node lock is
+    // free with interrupts on.
+    let nl = &state.node_lists[a as usize];
+    assert_eq!(nl.partial_len(), 0, "off partial while full");
+    assert!(!nl.list_lock.held);
+    assert!(nl.irq_enabled);
+    assert_eq!(state.table.entry(idx).unwrap().inuse, 2, "full");
+
+    // The upstream branch: the pfmemalloc slow-path free (can_free_to_pcs
+    // declines) → __slab_free was_full → add_partial ADD_TO_TAIL under
+    // the speculatively acquired spin_lock_irqsave(&n->list_lock)
+    // (slub.c:5850, :5886).
+    state.table.entry_mut(idx).unwrap().pfmemalloc = true;
+    kmem_cache_free(&mut state, &mut model, &zonelist, a, out[0]).unwrap();
+
+    // The external result: the slab is on partial (the TAIL — the only
+    // entry), the objects merged (inuse 2 → 1).
+    let e = state.table.entry(idx).unwrap();
+    assert_eq!(e.inuse, 1);
+    assert!(e.on_partial);
+    let nl = &state.node_lists[a as usize];
+    assert_eq!(nl.partial_len(), 1);
+    assert_eq!(nl.partial_at(0).unwrap(), 964, "the ADD_TO_TAIL entry");
+
+    // The internal path: the IRQ-exclusion window closed — the list lock
+    // released and the saved interrupt state restored by the free's own
+    // list operation, and the sheaf trylock/unlock balanced.
+    assert!(!nl.list_lock.held, "the list lock released by the add");
+    assert!(nl.irq_enabled, "interrupts restored on the unlock");
+    assert!(!state.sheaf_locks[a as usize].held, "the trylock balanced");
+    assert_eq!(state.cpu.preempt_depth, 0, "preemption back to base");
+}
+
+#[test]
+fn smp_add_partial_overflow_via_caller_keeps_locks_balanced() {
+    use slub::slab::NODE_LIST_CAP;
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 968, 1);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let mut c = test_cache(
+        "smp-overflow",
+        64,
+        64,
+        0,
+        gfp::GFP_COMP,
+        oo(0, 2),
+        oo(0, 2),
+        4,
+    );
+    c.min_partial = 0;
+    let a = state.registry.insert(c).unwrap();
+    new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 968");
+    let mut out = [0u64; 2];
+    take_from_slab(&mut state, a, 968, &mut out, 2);
+    let idx = state.table.find_by_pfn(968).unwrap();
+
+    // The model bound (upstream's partial list is an unbounded linked
+    // list — no overflow exists there): pre-fill the list to capacity.
+    for i in 0..NODE_LIST_CAP {
+        state.node_lists[a as usize]
+            .add_partial_tail(0xA000 + i as u64)
+            .unwrap();
+    }
+
+    // The same distinguishing input as the balance test: the pfmemalloc
+    // was_full slow-path free — now the ADD_TO_TAIL add fails loud.
+    state.table.entry_mut(idx).unwrap().pfmemalloc = true;
+    assert_eq!(
+        kmem_cache_free(&mut state, &mut model, &zonelist, a, out[0]),
+        Err(SlabError::NodeListOverflow)
+    );
+
+    // The list rejected before insertion: CAP entries, none of them the
+    // slab (upstream has no such failure — this pins the boundary's
+    // hygiene, not upstream state).
+    let nl = &state.node_lists[a as usize];
+    assert_eq!(nl.partial_len(), NODE_LIST_CAP);
+    assert!(!state.table.entry(idx).unwrap().on_partial);
+    // The failure path still closed its IRQ-exclusion window: the helper
+    // unlocks irqrestore BEFORE propagating the error.
+    assert!(!nl.list_lock.held, "the lock not left held on failure");
+    assert!(nl.irq_enabled, "interrupts restored even on the overflow");
+    assert!(!state.sheaf_locks[a as usize].held, "the trylock balanced");
+    assert_eq!(state.cpu.preempt_depth, 0);
+    // The freelist merge already applied before the list operation
+    // (upstream's own order: set_freepointer :5828 precedes add_partial
+    // :5886) — the slab update is not rolled back by the boundary.
+    assert_eq!(state.table.entry(idx).unwrap().inuse, 1);
+}

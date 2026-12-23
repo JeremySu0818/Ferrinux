@@ -323,6 +323,7 @@ Search by unit or label. Each link opens the unit notes or the artifact director
 - [selection-entry](selection-entry/README.md)
 - [shrinker-free](shrinker-free/README.md)
 - [slub-backing](slub-backing/README.md)
+- [smp-locking](smp-locking/README.md)
 - [soft-cpu](soft-cpu/README.md)
 - [stack-256k](stack-256k/README.md)
 - [stack-usage](stack-usage/README.md)
