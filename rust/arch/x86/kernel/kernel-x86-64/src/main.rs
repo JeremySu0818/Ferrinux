@@ -2846,7 +2846,9 @@ fn f7c_wheel_cb(data: u64) {
     unsafe {
         let n = core::ptr::addr_of_mut!(F7C_WHEEL_NFIRED);
         if *n < F7C_WHEEL_FIRED.len() {
-            core::ptr::addr_of_mut!(F7C_WHEEL_FIRED[0]).add(*n).write(data);
+            core::ptr::addr_of_mut!(F7C_WHEEL_FIRED[0])
+                .add(*n)
+                .write(data);
             *n += 1;
         }
     }
@@ -2863,11 +2865,14 @@ fn f7c_timer_wheel_exercise() {
     wheel::timer_setup(&mut a, f7c_wheel_cb, 0);
     a.data = 0xA1;
     a.expires = now + 1000;
-    if w.add_timer(&mut a).is_err() || w.pending_count() != 1 || w.next_expiry() != Some(now + 1000) {
+    if w.add_timer(&mut a).is_err() || w.pending_count() != 1 || w.next_expiry() != Some(now + 1000)
+    {
         panic_model_irq_substrate(b"wheel-add", now);
     }
     w.run_timer_softirq(now);
-    if unsafe { core::ptr::read_volatile(core::ptr::addr_of!(F7C_WHEEL_NFIRED)) } != 0 || w.fired != 0 {
+    if unsafe { core::ptr::read_volatile(core::ptr::addr_of!(F7C_WHEEL_NFIRED)) } != 0
+        || w.fired != 0
+    {
         panic_model_irq_substrate(b"wheel-early", now);
     }
     let mut b = Timer::new();
@@ -2892,7 +2897,9 @@ fn f7c_timer_wheel_exercise() {
         panic_model_irq_substrate(b"wheel-del", now);
     }
     w.run_timer_softirq(now + 1000);
-    if unsafe { core::ptr::read_volatile(core::ptr::addr_of!(F7C_WHEEL_NFIRED)) } != 1 || second != 0 {
+    if unsafe { core::ptr::read_volatile(core::ptr::addr_of!(F7C_WHEEL_NFIRED)) } != 1
+        || second != 0
+    {
         panic_model_irq_substrate(b"wheel-del-fire", now);
     }
 }
@@ -23069,7 +23076,7 @@ fn mb42f_pnp_resource_window(zp: usize) {
             &base::platform::PlatformDeviceInit {
                 pname: d.dev_name_str(),
                 id: None,
-        id_auto: false,                  // PLATFORM_DEVID_NONE (the name is verbatim)
+                id_auto: false, // PLATFORM_DEVID_NONE (the name is verbatim)
                 parent: base::model::NONE, // -> &platform_bus
                 companion: Some(d.ids.id(0)),
                 res: &init_res[..list.nres],
@@ -26460,8 +26467,8 @@ fn f13_irq_sci(_irq: u32, _dev_id: usize) -> irq_core::IrqRet {
                 };
                 let buttons = &mut *core::ptr::addr_of_mut!(F10B_BUTTONS);
                 let input = &mut *core::ptr::addr_of_mut!(F10B_INPUT);
-                let rec_idx = (0..buttons.n)
-                    .find(|&i| buttons.recs[i].used && buttons.recs[i].btype == want);
+                let rec_idx =
+                    (0..buttons.n).find(|&i| buttons.recs[i].used && buttons.recs[i].btype == want);
                 match rec_idx {
                     Some(i) => {
                         let ret = acpi_button::acpi_button_event(buttons, i);
@@ -27026,7 +27033,7 @@ fn f11c_i8042_serio_run(zp: usize) {
             &base::platform::PlatformDeviceInit {
                 pname: b"i8042",
                 id: None,
-        id_auto: false,
+                id_auto: false,
                 parent: base::model::NONE,
                 companion: None,
                 res: &[],
@@ -28705,7 +28712,7 @@ fn mb46f_level6_device_run(zp: usize) {
             &base::platform::PlatformDeviceInit {
                 pname: b"serial8250",
                 id: None,
-        id_auto: false,                  // PLATFORM_DEVID_NONE
+                id_auto: false,            // PLATFORM_DEVID_NONE
                 parent: base::model::NONE, // -> &platform_bus
                 companion: None,
                 res: &[],
@@ -30065,7 +30072,9 @@ fn f15a_acpi_boot_table_init(zp: usize, reserved: &mut memblock::RegionList) {
             true,
             false,
         ) {
-            Ok(i) if verify && i == globals.fadt_index && reinstall.current_table_count == before => {}
+            Ok(i)
+                if verify && i == globals.fadt_index && reinstall.current_table_count == before => {
+            }
             Ok(i) if !verify && i == before && reinstall.current_table_count == before + 1 => {}
             _ => panic_model_f15_tables(b"reg-reinstall", 0),
         }
@@ -30467,12 +30476,36 @@ fn mb5c_memory_accounting(zp: usize) {
         }
         // SAFETY: the write above pairs with the never-dropped static;
         // single-threaded early boot (as every raw access here).
+        // M-B.22 (design docs/design/backing-owned-pages.md): the
+        // page byte window IS the identity address space over the RAM
+        // span (physical = virtual here — upstream's direct map).
+        // The window starts at pfn 1 (pfn 0 is the boot-reserved
+        // page — no allocator ever reaches it, and the Rust slice
+        // rule forbids a zero pointer with non-zero length). The span
+        // covers e820 holes too (never regular RAM, and never
+        // touched: the buddy only hands out RAM pfns, and every
+        // window access is keyed by a live slab/page block the buddy
+        // produced); the overlap with the kernel image mirrors the
+        // direct map's own overlap (writes only ever land on
+        // buddy-allocated blocks). The static never drops it;
+        // aliasing follows the same reviewed single-threaded boot
+        // discipline as the PageArena backings (the crate-level
+        // unsafe note). (No inner unsafe: the enclosing block at the
+        // island's head already covers this raw slice.)
+        let page_data = buddy::PageData::new(
+            1,
+            core::slice::from_raw_parts_mut(
+                0x1000usize as *mut u8,
+                ((max_pfn - 1) << 12) as usize,
+            ),
+        );
         let obj_model = {
             let obj_ptr =
                 core::ptr::addr_of_mut!(MB11_OBJ_MODEL).cast::<buddy::BuddyObjModel<'static>>();
             buddy::BuddyObjModel::init_in_place(
                 obj_ptr,
                 buddy::PageArena::new(f3c_table),
+                page_data,
                 &buddy::ZoneSpans {
                     zone_start: zone_model.zone_start,
                     zone_spanned: zone_model.zone_spanned,
@@ -32847,10 +32880,7 @@ pub unsafe extern "C" fn syscall_dispatch_struct(args: *const [u64; 7]) -> i64 {
         let r11_ptr = unsafe { (saved_rsp as *mut u64).add(3) };
         let r11 = unsafe { core::ptr::read_volatile(r11_ptr) };
         unsafe {
-            core::ptr::write_volatile(
-                r11_ptr,
-                (r11 & !(0x3u64 << 12)) | ((iopl_out as u64) << 12),
-            )
+            core::ptr::write_volatile(r11_ptr, (r11 & !(0x3u64 << 12)) | ((iopl_out as u64) << 12))
         };
     }
     rc

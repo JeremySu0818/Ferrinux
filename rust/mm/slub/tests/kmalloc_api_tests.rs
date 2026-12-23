@@ -22,6 +22,16 @@ type Model = BuddyObjModel<'static>;
 const ZONE_BASE: u64 = 0x3000_0000_0000;
 const PMD_ALIGN: u64 = 2 << 20;
 
+/// The page byte window (M-B.22): the slab bytes ARE the buddy page
+/// blocks, keyed by address (docs/design/backing-owned-pages.md). The
+/// window is leaked zeroed host RAM over the fixture span (the
+/// `sparse_backing` caller-pinned pattern) — every pfn this fixture
+/// can seed or allocate lands inside it; a miss fail-louds as
+/// `SlabError::BackingOutOfRange`.
+fn page_window() -> buddy::PageData<'static> {
+    buddy::PageData::new(0, Box::leak(vec![0u8; 16 << 20].into_boxed_slice()))
+}
+
 fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     let max_pfn = memory
         .iter()
@@ -62,7 +72,7 @@ fn seeded_model() -> Model {
     memory.add(0, 16 << 20).unwrap();
     let spans = zone_spans(&memory, 0x1000);
     let arena = PageArena::new(sparse_backing(&memory));
-    let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
+    let mut m = BuddyObjModel::new(ZONE_BASE, arena, page_window(), &spans, false);
     m.memmap_init(&memory, 0x1000).unwrap();
     m.memmap_init_reserved_pages(&RegionList::new(), 0x1000)
         .unwrap();
@@ -133,6 +143,7 @@ fn setup(state: &mut SlubState, model: &mut Model) {
         let s = *state.registry.get(id).unwrap();
         alloc_from_new_slab(
             &mut state.table,
+            &mut model.page_data,
             &mut state.node_lists[id as usize],
             &s,
             base_pfn,
@@ -172,7 +183,10 @@ fn kmalloc_and_kzalloc_zeroing() {
         .unwrap()
         .expect("alloc");
     // Stamp the object, free it back to the main sheaf.
-    state.table.write_bytes(p, &[0xFF; 64]).unwrap();
+    state
+        .table
+        .write_bytes(&mut model.page_data, p, &[0xFF; 64])
+        .unwrap();
     let cache_id = state
         .table
         .entry(state.table.find_by_pfn(p >> 12).unwrap())
@@ -185,7 +199,10 @@ fn kmalloc_and_kzalloc_zeroing() {
         .expect("kzalloc");
     assert_eq!(q, p);
     let mut buf = [0xFFu8; 64];
-    state.table.read_into(q, &mut buf).unwrap();
+    state
+        .table
+        .read_into(&model.page_data, q, &mut buf)
+        .unwrap();
     assert!(buf.iter().all(|&b| b == 0), "kzalloc must zero the object");
 }
 
@@ -220,7 +237,10 @@ fn krealloc_preserve_grow_and_zero_size() {
     let p = kmalloc(&mut state, &mut model, &zonelist, 64, GFP_KERNEL)
         .unwrap()
         .expect("alloc");
-    state.table.write_bytes(p, &[0xAB; 64]).unwrap();
+    state
+        .table
+        .write_bytes(&mut model.page_data, p, &[0xAB; 64])
+        .unwrap();
     // Shrink within the bucket (object_size 128): preserved.
     assert_eq!(
         krealloc(&mut state, &mut model, &zonelist, p, 32, GFP_KERNEL).unwrap(),
@@ -232,7 +252,10 @@ fn krealloc_preserve_grow_and_zero_size() {
         .expect("grow");
     assert_ne!(q, p);
     let mut buf = [0u8; 64];
-    state.table.read_into(q, &mut buf).unwrap();
+    state
+        .table
+        .read_into(&model.page_data, q, &mut buf)
+        .unwrap();
     assert!(buf.iter().all(|&b| b == 0xAB), "the first 64 bytes move");
     // Zero size: free and return the sentinel.
     assert_eq!(

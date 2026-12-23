@@ -16,11 +16,9 @@
 //! HEADS (list_add — page_alloc.c:1754/820).
 
 use buddy::{
-    AllocContext, AllocError, MIGRATE_MOVABLE,
-    MIGRATE_RECLAIMABLE, MIGRATE_UNMOVABLE, ZONE_DMA, ZONE_DMA32,
-    ZONE_MOVABLE, ZONE_NORMAL, ALLOC_NOFRAGMENT, RmqueueMode,
-    PAGE_ALLOC_COSTLY_ORDER, PAGEBLOCK_MAP_CAP, MAX_NR_ZONES,
-    NR_PAGE_ORDERS, MIGRATE_TYPES,
+    AllocContext, AllocError, RmqueueMode, ALLOC_NOFRAGMENT, MAX_NR_ZONES, MIGRATE_MOVABLE,
+    MIGRATE_RECLAIMABLE, MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS, PAGEBLOCK_MAP_CAP,
+    PAGE_ALLOC_COSTLY_ORDER, ZONE_DMA, ZONE_DMA32, ZONE_MOVABLE, ZONE_NORMAL,
 };
 
 /// The host-test instantiation (the M-B.11d-d const-generic CAP —
@@ -398,7 +396,8 @@ fn set_pageblock_migratetype_mobility_force() {
     m.set_pageblock_migratetype(512, MIGRATE_MOVABLE).unwrap();
     assert_eq!(m.get_pfnblock_migratetype(512), MIGRATE_UNMOVABLE);
     // UNMOVABLE (0) is < PCPTYPES but forcing it is a no-op (stays 0).
-    m.set_pageblock_migratetype(1024, MIGRATE_UNMOVABLE).unwrap();
+    m.set_pageblock_migratetype(1024, MIGRATE_UNMOVABLE)
+        .unwrap();
     assert_eq!(m.get_pfnblock_migratetype(1024), MIGRATE_UNMOVABLE);
     // mobility_disabled = false → MOVABLE written as-is.
     let mut m2 = BuddyAllocModel::new();
@@ -442,9 +441,9 @@ fn seed_pageblock_mt_no_force() {
 fn pageblock_mt_read_beyond_range_is_zero() {
     let mut m = BuddyAllocModel::new();
     m.set_pageblock_migratetype(512, MIGRATE_MOVABLE).unwrap(); // idx 1
-    // A pfn beyond the written range (pageblock_mt_count) reads the
-    // initial 0 (the unwritten-pageblock zero default — the C
-    // usemap's zero-page semantics).
+                                                                // A pfn beyond the written range (pageblock_mt_count) reads the
+                                                                // initial 0 (the unwritten-pageblock zero default — the C
+                                                                // usemap's zero-page semantics).
     assert_eq!(m.get_pfnblock_migratetype(2560), 0);
     assert_eq!(m.get_pfnblock_migratetype(512), MIGRATE_MOVABLE);
 }
@@ -542,8 +541,7 @@ fn prep_move_counts_free_blocks_in_pageblock() {
     // not counted.
     m.push_tail(Z, 0, MT_U, 1100).unwrap();
 
-    let (start, num_free, num_movable) =
-        m.prep_move_freepages_block(Z, 600).unwrap();
+    let (start, num_free, num_movable) = m.prep_move_freepages_block(Z, 600).unwrap();
     assert_eq!(start, 512); // pageblock_start_pfn(600) = ALIGN_DOWN
     assert_eq!(num_free, 1 + 4); // (1<<0) + (1<<2) = 5
     assert_eq!(num_movable, 0); // boot-fresh assumption
@@ -610,8 +608,7 @@ fn prep_move_num_free_zero_no_blocks() {
     let mut m = BuddyAllocModel::new();
     m.set_zone_range(Z, 0, 4096).unwrap();
     // An empty pageblock [512, 1024) → num_free = 0, still Some.
-    let (start, num_free, num_movable) =
-        m.prep_move_freepages_block(Z, 600).unwrap();
+    let (start, num_free, num_movable) = m.prep_move_freepages_block(Z, 600).unwrap();
     assert_eq!(start, 512);
     assert_eq!(num_free, 0);
     assert_eq!(num_movable, 0);
@@ -633,7 +630,7 @@ fn claim_full_order9_whole_pageblock() {
     m.push_tail(Z, 9, MT_U, 0).unwrap();
     let claimed = m.try_to_claim_block(Z, 0, 9, 0, MT_M, MT_U).unwrap();
     assert_eq!(claimed, Some(0)); // the low half at pfn 0 (order 0).
-    // The block left the UNMOVABLE order-9 list.
+                                  // The block left the UNMOVABLE order-9 list.
     assert_eq!(m.len(Z, 9, MT_U), 0);
     // change_pageblock_range(0, 9, MOVABLE) → 1 << 0 = 1 pageblock.
     assert_eq!(m.get_pfnblock_migratetype(0), MIGRATE_MOVABLE);
@@ -968,7 +965,9 @@ fn rmqueue_bulk_single_pass_through() {
     // the page, returns 1.
     m.push_tail(Z, 0, MT_M, 100).unwrap();
     let mut out = [0u64; 4];
-    let n = m.rmqueue_bulk(Z, 0, 1, MIGRATE_MOVABLE, 0, &mut out).unwrap();
+    let n = m
+        .rmqueue_bulk(Z, 0, 1, MIGRATE_MOVABLE, 0, &mut out)
+        .unwrap();
     assert_eq!(n, 1);
     assert_eq!(out[0], 100);
     assert_eq!(m.len(Z, 0, MT_M), 0);
@@ -985,7 +984,9 @@ fn rmqueue_bulk_multiple_physical_order() {
     m.push_tail(Z, 0, MT_M, 200).unwrap();
     m.push_tail(Z, 0, MT_M, 300).unwrap();
     let mut out = [0u64; 4];
-    let n = m.rmqueue_bulk(Z, 0, 3, MIGRATE_MOVABLE, 0, &mut out).unwrap();
+    let n = m
+        .rmqueue_bulk(Z, 0, 3, MIGRATE_MOVABLE, 0, &mut out)
+        .unwrap();
     assert_eq!(n, 3);
     assert_eq!(&out[..3], &[100, 200, 300]);
     assert_eq!(m.len(Z, 0, MT_M), 0);
@@ -1001,7 +1002,9 @@ fn rmqueue_bulk_stops_when_buddy_empty() {
     m.push_tail(Z, 0, MT_M, 100).unwrap();
     m.push_tail(Z, 0, MT_M, 200).unwrap();
     let mut out = [0u64; 4];
-    let n = m.rmqueue_bulk(Z, 0, 3, MIGRATE_MOVABLE, 0, &mut out).unwrap();
+    let n = m
+        .rmqueue_bulk(Z, 0, 3, MIGRATE_MOVABLE, 0, &mut out)
+        .unwrap();
     assert_eq!(n, 2);
     assert_eq!(&out[..2], &[100, 200]);
     assert_eq!(out[2], 0); // untouched.
@@ -1022,7 +1025,7 @@ fn pcp_allowed_order_boundary() {
     assert!(m.pcp_allowed_order(1));
     assert!(m.pcp_allowed_order(2));
     assert!(m.pcp_allowed_order(PAGE_ALLOC_COSTLY_ORDER)); // 3 → true.
-    // order > 3 → false.
+                                                           // order > 3 → false.
     assert!(!m.pcp_allowed_order(4));
     assert!(!m.pcp_allowed_order(10));
 }
@@ -1237,13 +1240,21 @@ fn get_page_from_freelist_highest_zoneidx_filter() {
         migratetype: MIGRATE_MOVABLE,
         highest_zoneidx: ZONE_NORMAL,
     };
-    assert_eq!(m.get_page_from_freelist(&[ZONE_MOVABLE], 0, 0, &ac).unwrap(), None);
+    assert_eq!(
+        m.get_page_from_freelist(&[ZONE_MOVABLE], 0, 0, &ac)
+            .unwrap(),
+        None
+    );
     // highest_zoneidx = ZONE_MOVABLE(3): the zone is visited → Some.
     let ac2 = AllocContext {
         migratetype: MIGRATE_MOVABLE,
         highest_zoneidx: ZONE_MOVABLE,
     };
-    assert_eq!(m.get_page_from_freelist(&[ZONE_MOVABLE], 0, 0, &ac2).unwrap(), Some(400));
+    assert_eq!(
+        m.get_page_from_freelist(&[ZONE_MOVABLE], 0, 0, &ac2)
+            .unwrap(),
+        Some(400)
+    );
 }
 
 #[test]
@@ -1283,8 +1294,7 @@ fn mark_lru_counted_by_prep_move() {
     // → num_free = 0; num_movable = the counter = 3 (:2048-2049 —
     // page_has_movable_ops always false in the slice → the count is
     // the PageLRU pages).
-    let (start, num_free, num_movable) =
-        m.prep_move_freepages_block(Z, 700).unwrap();
+    let (start, num_free, num_movable) = m.prep_move_freepages_block(Z, 700).unwrap();
     assert_eq!(start, 512);
     assert_eq!(num_free, 0);
     assert_eq!(num_movable, 3);
@@ -1342,8 +1352,7 @@ fn mark_lru_on_free_block_fails_loud() {
     // block); movable = 2 (the marks OUTSIDE the block — the
     // baseline walk's PageBuddy skip :2036-2041 never counts interior
     // pages, the invariant keeps marked pages outside free blocks).
-    let (_, num_free, num_movable) =
-        m.prep_move_freepages_block(Z, 104).unwrap();
+    let (_, num_free, num_movable) = m.prep_move_freepages_block(Z, 104).unwrap();
     assert_eq!(num_free, 8);
     assert_eq!(num_movable, 2);
 }
@@ -1403,7 +1412,8 @@ fn mark_lru_map_capacity_fails_loud() {
         Err(AllocError::ListOverflow)
     );
     // The highest valid index (4095) is OK.
-    m.mark_page_lru(((PAGEBLOCK_MAP_CAP as u64) - 1) << 9).unwrap();
+    m.mark_page_lru(((PAGEBLOCK_MAP_CAP as u64) - 1) << 9)
+        .unwrap();
 }
 
 #[test]
@@ -1494,8 +1504,7 @@ fn claim_partial_survives_lru_counters() {
     // expand halves — the walk is mt-agnostic); movable = 256 (the
     // LRU counters SURVIVE the claim — consumer-owned pages; the
     // claim moves FREE blocks only).
-    let (_, num_free, num_movable) =
-        m.prep_move_freepages_block(Z, 100).unwrap();
+    let (_, num_free, num_movable) = m.prep_move_freepages_block(Z, 100).unwrap();
     assert_eq!(num_free, 255);
     assert_eq!(num_movable, 256);
 }
@@ -1771,8 +1780,7 @@ fn runtime_free_lru_marked_unmarks() {
     // The counter observable: prep_move's num_movable (the slice's
     // page_has_movable_ops-always-false reduction — the count IS the
     // PageLRU pages) = 0 (the unmark landed).
-    let (_, num_free, num_movable) =
-        m.prep_move_freepages_block(Z, 600).unwrap();
+    let (_, num_free, num_movable) = m.prep_move_freepages_block(Z, 600).unwrap();
     assert_eq!(num_free, 1, "the o0 block @600");
     assert_eq!(num_movable, 0, "the mark was cleared at free");
 }
@@ -1785,10 +1793,7 @@ fn runtime_free_lru_unmarked_fail_loud() {
     seed_pb1(&mut m, MIGRATE_MOVABLE);
     // No mark — the caller claims one → the counter-only table's
     // detectable case (pb1 counter 0) → fail-loud.
-    assert_eq!(
-        m.free_page(600, 0, true),
-        Err(AllocError::LruNotMarked)
-    );
+    assert_eq!(m.free_page(600, 0, true), Err(AllocError::LruNotMarked));
     // The state untouched by the failure (the prepare precedes the
     // commit — no list mutation).
     assert_eq!(m.len(Z, 0, MT_M), 0);
@@ -1806,14 +1811,8 @@ fn runtime_free_on_free_page_fail_loud() {
     // The INTERIOR pfn (601) and the HEAD (600) — both covered →
     // the put_page_testzero analogue (the refcount-0 page never
     // reaches the free path) → fail-loud.
-    assert_eq!(
-        m.free_page(601, 0, false),
-        Err(AllocError::FreeOnFreePage)
-    );
-    assert_eq!(
-        m.free_page(600, 0, false),
-        Err(AllocError::FreeOnFreePage)
-    );
+    assert_eq!(m.free_page(601, 0, false), Err(AllocError::FreeOnFreePage));
+    assert_eq!(m.free_page(600, 0, false), Err(AllocError::FreeOnFreePage));
     // The state untouched.
     assert_eq!(m.list(Z, 1, MT_M), &[600]);
 }
@@ -1825,10 +1824,7 @@ fn runtime_free_zone_out_of_range() {
     let mut m = runtime_model();
     seed_pb1(&mut m, MIGRATE_MOVABLE);
     // 5000 ≥ 4096 (the span end) → no zone.
-    assert_eq!(
-        m.free_page(5000, 0, false),
-        Err(AllocError::ZoneOutOfRange)
-    );
+    assert_eq!(m.free_page(5000, 0, false), Err(AllocError::ZoneOutOfRange));
     // The unpopulated-zone default (no set_zone_range) → every
     // lookup fails (the free model's zone_of precedent).
     let mut empty = BuddyAllocModel::new();
@@ -2004,7 +2000,10 @@ fn init_boot_pageset_applies() {
     m.init_boot_pageset();
     // After: the boot pageset.
     let p = m.pcp();
-    assert_eq!(p.batch, 1, "init_boot_pageset: batch=1 (BOOT_PAGESET_BATCH)");
+    assert_eq!(
+        p.batch, 1,
+        "init_boot_pageset: batch=1 (BOOT_PAGESET_BATCH)"
+    );
     assert_eq!(p.high_min, 0, "init_boot_pageset: high_min=0");
     assert_eq!(p.high_max, 0, "init_boot_pageset: high_max=0");
 }
@@ -2051,8 +2050,7 @@ fn compaction_drain_one_identical() {
         m.free_page(600, 0, false).unwrap();
         // The drain-1 bound: the pcp is empty after the W (the commit
         // + immediate drain-1 — count 0, lists empty).
-        let drained = m.pcp().count == 0
-            && (0..m.pcp().lists.len()).all(|i| m.pcp().list_empty(i));
+        let drained = m.pcp().count == 0 && (0..m.pcp().lists.len()).all(|i| m.pcp().list_empty(i));
         (m.list(Z, 0, MT_M).to_vec(), drained)
     };
     let mut zeroed = BuddyAllocModel::new_zero();
@@ -2062,8 +2060,8 @@ fn compaction_drain_one_identical() {
     let (lf, df) = run(fresh);
     // Identical list state + identical drain.
     assert_eq!(lz, lf, "the freed block list: new_zero+init == new");
-    assert_eq!(dz, true, "new_zero+init: drain-1 bound holds");
-    assert_eq!(df, true, "new: drain-1 bound holds");
+    assert!(dz, "new_zero+init: drain-1 bound holds");
+    assert!(df, "new: drain-1 bound holds");
     assert_eq!(lz, &[600], "the o0 list = [600] (P1 derivation)");
 }
 
@@ -2136,8 +2134,5 @@ fn initrd_free_membership_coalescing_and_reuse() {
 
     // The double-free guard (the FreeOnFreePage leg): a second free
     // of an already-buddy page fails loud, never silently corrupts.
-    assert_eq!(
-        m.free_page(2048, 0, false),
-        Err(AllocError::FreeOnFreePage)
-    );
+    assert_eq!(m.free_page(2048, 0, false), Err(AllocError::FreeOnFreePage));
 }

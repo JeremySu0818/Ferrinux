@@ -72,9 +72,8 @@ fn flags_constants() {
 // ===========================================================================
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
-    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE,
-    ZONE_DMA,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
 use slub::sheaf::SlubState;
@@ -91,6 +90,16 @@ const PMD_ALIGN: u64 = 2 << 20;
 
 /// The sparse host backing (the buddy dump-fixture pattern,
 /// DELIBERATELY duplicated per test file — witness independence).
+/// The page byte window (M-B.22): the slab bytes ARE the buddy page
+/// blocks, keyed by address (docs/design/backing-owned-pages.md). The
+/// window is leaked zeroed host RAM over the fixture span (the
+/// `sparse_backing` caller-pinned pattern) — every pfn this fixture
+/// can seed or allocate lands inside it; a miss fail-louds as
+/// `SlabError::BackingOutOfRange`.
+fn page_window() -> buddy::PageData<'static> {
+    buddy::PageData::new(0, Box::leak(vec![0u8; 16 << 20].into_boxed_slice()))
+}
+
 fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     let max_pfn = memory
         .iter()
@@ -109,9 +118,7 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     // SAFETY (test): leaked buffer, sized `need + 2 MiB`; the roots
     // slice and the bump cursor regions are disjoint; base is
     // 2 MiB-aligned.
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -127,7 +134,6 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     table.sparse_init(memory, &mut alloc).expect("sparse_init");
     table
 }
-
 
 fn with_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
@@ -148,21 +154,17 @@ fn seeded_model() -> Model {
     memory.add(0, 16 << 20).unwrap();
     let spans = zone_spans(&memory, 0x1000);
     let arena = PageArena::new(sparse_backing(&memory));
-    let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
+    let mut m = BuddyObjModel::new(ZONE_BASE, arena, page_window(), &spans, false);
     m.memmap_init(&memory, 0x1000).unwrap();
-    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x1000)
+        .unwrap();
     m
 }
 
 fn seed_o0(model: &mut Model, pfns: impl IntoIterator<Item = u64>) {
     for pfn in pfns {
         model
-            .oracle_seed_buddy_block(
-                ZONE_DMA,
-                0,
-                MIGRATE_UNMOVABLE as usize,
-                pfn,
-            )
+            .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, pfn)
             .unwrap();
     }
 }
@@ -192,20 +194,21 @@ fn alloc_register_flow() {
         for i in 0..6u64 {
             let pfn = 2000 + 2 * i;
             model
-                .oracle_seed_buddy_block(
-                    ZONE_DMA,
-                    1,
-                    MIGRATE_UNMOVABLE as usize,
-                    pfn,
-                )
+                .oracle_seed_buddy_block(ZONE_DMA, 1, MIGRATE_UNMOVABLE as usize, pfn)
                 .unwrap();
         }
         seed_o0(&mut model, 3000..3050u64);
         let mut state = SlubState::new();
         let zonelist = [ZONE_DMA];
         let mut banner = String::new();
-        slub::init_chain::kmem_cache_init(&mut state, &mut model, &zonelist, &order_cfg(), &mut banner)
-            .unwrap();
+        slub::init_chain::kmem_cache_init(
+            &mut state,
+            &mut model,
+            &zonelist,
+            &order_cfg(),
+            &mut banner,
+        )
+        .unwrap();
 
         // shrinker_alloc(0, "vmap-node") — shrinker.c:690-747.
         let mut sh = shrinker_alloc(&mut state, &mut model, &zonelist, 0)
@@ -219,7 +222,10 @@ fn alloc_register_flow() {
         assert_eq!(sh.rcu.next, 0);
         assert_eq!(sh.rcu.func, 0);
         assert_eq!(sh.private_data, 0);
-        assert!(sh.nr_deferred != 0 && sh.nr_deferred != sh.alloc_addr, "the kmalloc-8 identity");
+        assert!(
+            sh.nr_deferred != 0 && sh.nr_deferred != sh.alloc_addr,
+            "the kmalloc-8 identity"
+        );
 
         // The callbacks (the :5586-5587 stores — the caller's leg;
         // modelled values here).
@@ -237,13 +243,20 @@ fn alloc_register_flow() {
         assert_eq!(sh.flags, SHRINKER_ALLOCATED | SHRINKER_REGISTERED); // 3
         assert_eq!(sh.list_next, head_addr, "new->next = head (:759)");
         assert_eq!(sh.list_prev, head_addr, "new->prev = old tail (empty)");
-        assert_eq!(head.next, obj_list, "prev->next = new (the C pointer identity)");
+        assert_eq!(
+            head.next, obj_list,
+            "prev->next = new (the C pointer identity)"
+        );
         assert_eq!(head.prev, obj_list, "head->prev = new");
 
         // init_completion (:766) + the swait legs.
         assert_eq!(sh.done.done, 0);
         assert_eq!(sh.done.wait.lock_val, 0, "raw_spin_lock_init");
-        assert_eq!(sh.done.wait.task_list_next, sh.task_list_addr(), "the SELF-link");
+        assert_eq!(
+            sh.done.wait.task_list_next,
+            sh.task_list_addr(),
+            "the SELF-link"
+        );
         assert_eq!(sh.done.wait.task_list_prev, sh.task_list_addr());
 
         // refcount_set 1 (:772).

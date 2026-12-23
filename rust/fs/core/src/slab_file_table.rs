@@ -26,9 +26,9 @@
 //!   53     allocated: bool
 //!   54..64 padding (zero)
 
-use buddy::BuddyObjModel;
+use buddy::{BuddyObjModel, PageData};
 use slub::cache::KmemCache;
-use slub::pool::BackedObjectPool;
+use slub::pool::{BackedObjectPool, PoolParts};
 use slub::slab::SlabError;
 
 use super::mount::Path;
@@ -38,19 +38,30 @@ use super::{ENOMEM, MAX_FILES};
 /// The record size in backing bytes (one pool object).
 pub const FILE_RECORD_LEN: usize = 64;
 
-/// A file table whose `File` records live in SLUB backing memory.
-pub struct SlabFileTable {
-    pool: BackedObjectPool,
+/// A file table whose `File` records live in SLUB backing memory —
+/// the page window bytes of the pool's slab (M-B.22; the
+/// `'w`/`'a` lifetimes are the pool's window borrow, see
+/// [`BackedObjectPool`]).
+pub struct SlabFileTable<'w, 'a: 'w> {
+    pool: BackedObjectPool<'w, 'a>,
     /// Handle -> object address (the fd-table shape).
     slots: [Option<u64>; MAX_FILES],
 }
 
-impl SlabFileTable {
+/// The file table's owned parts after [`SlabFileTable::into_parts`]
+/// (the window borrow separated — [`Self::free_table`] then takes the
+/// model again).
+pub struct SlabFileTableParts {
+    pool: PoolParts,
+    pub slots: [Option<u64>; MAX_FILES],
+}
+
+impl<'w, 'a: 'w> SlabFileTable<'w, 'a> {
     /// Claim the backing slab for a 64-byte-stride cache and start
     /// with no open files.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        model: &mut BuddyObjModel<'_>,
+        model: &'w mut BuddyObjModel<'a>,
         zonelist: &[usize],
         cache_id: u32,
         cache: &KmemCache,
@@ -61,10 +72,31 @@ impl SlabFileTable {
     ) -> Result<Self, SlabError> {
         Ok(Self {
             pool: BackedObjectPool::new(
-                model, zonelist, cache_id, cache, gfp, gfp_allowed_mask, alloc_flags, node,
+                model,
+                zonelist,
+                cache_id,
+                cache,
+                gfp,
+                gfp_allowed_mask,
+                alloc_flags,
+                node,
             )?,
             slots: core::array::from_fn(|_| None),
         })
+    }
+
+    /// Split into the owned [`SlabFileTableParts`] and the window
+    /// borrow (the pool rule: binding the window to `_` ends the
+    /// model borrow before the parts' buddy return).
+    pub fn into_parts(self) -> (SlabFileTableParts, &'w mut PageData<'a>) {
+        let (pool, pages) = self.pool.into_parts();
+        (
+            SlabFileTableParts {
+                pool,
+                slots: self.slots,
+            },
+            pages,
+        )
     }
 
     /// The pool's in-use object count.
@@ -146,15 +178,24 @@ impl SlabFileTable {
         self.slots[handle] = None;
         true
     }
-
-    /// Release the backing slab to the buddy.
-    pub fn free_table(&mut self, model: &mut BuddyObjModel<'_>) -> Result<(), SlabError> {
-        self.pool.free_pool(model)
-    }
-
 }
 
-impl FileStore for SlabFileTable {
+impl SlabFileTableParts {
+    /// The pool's in-use object count (0 after [`Self::free_table`]).
+    pub fn inuse(&self) -> u32 {
+        self.pool.inuse
+    }
+
+    /// Release the backing slab to the buddy (the window borrow must
+    /// have ended via [`SlabFileTable::into_parts`] — the caller's
+    /// `let (parts, _) = table.into_parts();`).
+    pub fn free_table(mut self, model: &mut BuddyObjModel<'_>) -> Result<Self, SlabError> {
+        self.pool = self.pool.free_pool(model)?;
+        Ok(self)
+    }
+}
+
+impl FileStore for SlabFileTable<'_, '_> {
     fn alloc_empty_file(&mut self, flags: u32) -> Result<usize, i32> {
         SlabFileTable::alloc_empty_file(self, flags)
     }
@@ -172,7 +213,7 @@ impl FileStore for SlabFileTable {
     }
 }
 
-impl SlabFileTable {
+impl SlabFileTable<'_, '_> {
     fn read_record(&self, addr: u64) -> Result<File, SlabError> {
         let mut buf = [0u8; FILE_RECORD_LEN];
         self.pool.read_object(addr, &mut buf)?;

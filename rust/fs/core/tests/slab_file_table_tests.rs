@@ -4,20 +4,18 @@
 //! exhaustion, and object recycling after the last fput.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, MIGRATE_UNMOVABLE, PageArena,
-    SectionTable, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
-use fs_core::mount::Path;
-use fs_core::open::O_RDWR;
 use fs_core::dentry::DentryTable;
 use fs_core::inode::InodeTable;
+use fs_core::mount::Path;
+use fs_core::open::O_RDWR;
 use fs_core::open::{dentry_open, do_open, vfs_open, OpenOps, O_RDONLY, O_TRUNC};
 use fs_core::path_openat::{do_o_path, path_openat, OpenFlags};
-use fs_core::slab_file_table::{
-    deserialize, serialize, SlabFileTable, FILE_RECORD_LEN,
-};
-use fs_core::{FMODE_OPENED, NIL, S_IFDIR, S_IFREG};
+use fs_core::slab_file_table::{deserialize, serialize, SlabFileTable, FILE_RECORD_LEN};
 use fs_core::MAX_FILES;
+use fs_core::{FMODE_OPENED, NIL, S_IFDIR, S_IFREG};
 use memblock::RegionList;
 use slub::cache::KmemCache;
 use slub::geometry::KmemCacheOrderObjects;
@@ -27,6 +25,16 @@ use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 type Model = BuddyObjModel<'static>;
 const ZONE_BASE: u64 = 0x3000_0000_0000;
 const PMD_ALIGN: u64 = 2 << 20;
+
+/// The page byte window (M-B.22): the slab bytes ARE the buddy page
+/// blocks, keyed by address (docs/design/backing-owned-pages.md). The
+/// window is leaked zeroed host RAM over the fixture span (the
+/// `sparse_backing` caller-pinned pattern) — every pfn this fixture
+/// can seed or allocate lands inside it; a miss fail-louds as
+/// `SlabError::BackingOutOfRange`.
+fn page_window() -> buddy::PageData<'static> {
+    buddy::PageData::new(0, Box::leak(vec![0u8; 8 << 20].into_boxed_slice()))
+}
 
 fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     let max_pfn = memory
@@ -43,9 +51,7 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     let raw = backing.as_mut_ptr() as u64;
     let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
     std::mem::forget(backing);
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -55,7 +61,9 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
         a
     };
     let mut table = SectionTable::new(roots, memmaps);
-    table.memblocks_present(memory, &mut alloc).expect("memblocks_present");
+    table
+        .memblocks_present(memory, &mut alloc)
+        .expect("memblocks_present");
     table.sparse_init(memory, &mut alloc).expect("sparse_init");
     table
 }
@@ -65,9 +73,10 @@ fn seeded_model() -> Model {
     memory.add(0, 256 << 20).unwrap();
     let spans = zone_spans(&memory, 0x10000);
     let arena = PageArena::new(sparse_backing(&memory));
-    let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
+    let mut m = BuddyObjModel::new(ZONE_BASE, arena, page_window(), &spans, false);
     m.memmap_init(&memory, 0x10000).unwrap();
-    m.memmap_init_reserved_pages(&RegionList::new(), 0x10000).unwrap();
+    m.memmap_init_reserved_pages(&RegionList::new(), 0x10000)
+        .unwrap();
     m
 }
 
@@ -83,7 +92,7 @@ fn file_cache() -> KmemCache {
     c
 }
 
-fn new_table(model: &mut Model) -> SlabFileTable {
+fn new_table<'w>(model: &'w mut Model) -> SlabFileTable<'w, 'static> {
     SlabFileTable::new(
         model,
         &[ZONE_DMA],
@@ -163,9 +172,11 @@ fn alloc_get_fget_fput_recycle() {
             assert!(!table.fget(99));
             assert!(!table.fput(99));
 
-            // Release the slab: the buddy page returns.
-            table.free_table(&mut model).unwrap();
-            assert_eq!(table.inuse(), 0);
+            // Release the slab: the buddy page returns (the two-step
+            // parts release — the window borrow ends first).
+            let (parts, _window) = table.into_parts();
+            let parts = parts.free_table(&mut model).unwrap();
+            assert_eq!(parts.inuse(), 0);
         })
         .unwrap()
         .join()
@@ -198,7 +209,10 @@ fn do_open_through_backed_table() {
             let (dentries, inodes, file) = setup_reg();
             let mut table = new_table(&mut model);
             let h = table.alloc_empty_file(O_RDWR | O_TRUNC).unwrap();
-            let path = Path { mnt: 0, dentry: file };
+            let path = Path {
+                mnt: 0,
+                dentry: file,
+            };
             let mut truncated = false;
             assert_eq!(
                 do_open(
@@ -283,7 +297,10 @@ fn dentry_open_and_vfs_open_through_backed_table() {
                 .unwrap();
             let (_dentries, _inodes, file) = setup_reg();
             let mut table = new_table(&mut model);
-            let path = Path { mnt: 0, dentry: file };
+            let path = Path {
+                mnt: 0,
+                dentry: file,
+            };
 
             let h = dentry_open(&mut table, path, O_RDWR, || 0).unwrap();
             assert_eq!(table.inuse(), 1);
@@ -356,7 +373,12 @@ fn path_openat_and_do_o_path_through_backed_table() {
                 &inodes,
                 &op,
                 0,
-                &mut || Ok(Path { mnt: 0, dentry: file }),
+                &mut || {
+                    Ok(Path {
+                        mnt: 0,
+                        dentry: file,
+                    })
+                },
                 &mut |_, _| panic!("no special"),
                 &mut ops,
             )
@@ -393,11 +415,11 @@ fn path_openat_and_do_o_path_through_backed_table() {
                 do_o_path(&mut table, h2, || Ok(Path { mnt: 3, dentry: 5 }), || 0),
                 0
             );
+            assert_eq!(table.get(h2).unwrap().f_path, Path { mnt: 3, dentry: 5 });
             assert_eq!(
-                table.get(h2).unwrap().f_path,
-                Path { mnt: 3, dentry: 5 }
+                do_o_path(&mut table, h2, || Err(-2), || panic!("no open")),
+                -2
             );
-            assert_eq!(do_o_path(&mut table, h2, || Err(-2), || panic!("no open")), -2);
         })
         .unwrap()
         .join()

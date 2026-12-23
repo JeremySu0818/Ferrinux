@@ -66,7 +66,7 @@ pub fn kmem_cache_zalloc(
             let zeros = [0u8; 256];
             state
                 .table
-                .write_bytes(addr + off as u64, &zeros[..chunk])?;
+                .write_bytes(&mut model.page_data, addr + off as u64, &zeros[..chunk])?;
             off += chunk;
             remaining -= chunk;
         }

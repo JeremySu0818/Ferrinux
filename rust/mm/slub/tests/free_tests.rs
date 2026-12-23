@@ -48,6 +48,16 @@ const PMD_ALIGN: u64 = 2 << 20;
 
 /// The sparse host backing (the buddy dump-fixture pattern,
 /// DELIBERATELY duplicated per test file — witness independence).
+/// The page byte window (M-B.22): the slab bytes ARE the buddy page
+/// blocks, keyed by address (docs/design/backing-owned-pages.md). The
+/// window is leaked zeroed host RAM over the fixture span (the
+/// `sparse_backing` caller-pinned pattern) — every pfn this fixture
+/// can seed or allocate lands inside it; a miss fail-louds as
+/// `SlabError::BackingOutOfRange`.
+fn page_window() -> buddy::PageData<'static> {
+    buddy::PageData::new(0, Box::leak(vec![0u8; 16 << 20].into_boxed_slice()))
+}
+
 fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     let max_pfn = memory
         .iter()
@@ -125,7 +135,7 @@ fn seeded_model() -> Model {
     memory.add(0, 16 << 20).unwrap();
     let spans = zone_spans(&memory, 0x1000);
     let arena = PageArena::new(sparse_backing(&memory));
-    let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
+    let mut m = BuddyObjModel::new(ZONE_BASE, arena, page_window(), &spans, false);
     m.memmap_init(&memory, 0x1000).unwrap();
     m.memmap_init_reserved_pages(&RegionList::new(), 0x1000)
         .unwrap();
@@ -186,6 +196,7 @@ fn setup_ab(state: &mut SlubState, model: &mut Model, zonelist: &[usize]) -> (u3
 /// plumbing).
 fn take_from_slab(
     state: &mut SlubState,
+    pages: &mut buddy::PageData<'_>,
     cache_id: u32,
     base_pfn: u64,
     out: &mut [u64],
@@ -194,6 +205,7 @@ fn take_from_slab(
     let s = *state.registry.get(cache_id).unwrap();
     alloc_from_new_slab(
         &mut state.table,
+        pages,
         &mut state.node_lists[cache_id as usize],
         &s,
         base_pfn,
@@ -519,7 +531,7 @@ fn sf3_replace_full_main() {
     .expect("block 901");
     assert_eq!(slab901.base_pfn, 901);
     let mut out = [0u64; 4];
-    take_from_slab(&mut state, a, 901, &mut out, 4);
+    take_from_slab(&mut state, &mut model.page_data, a, 901, &mut out, 4);
     state.sheaf_pool.get_mut(s5).unwrap().objects[..4].copy_from_slice(&out);
     // The barn: full at MAX (the flow-2 m2 + 9 dummies = 10 — E2BIG)
     //  + 1 empty.
@@ -548,7 +560,13 @@ fn sf3_replace_full_main() {
     let e = state.table.entry(i901).unwrap();
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0);
-    assert_eq!(state.table.get_freepointer(i901, 3).unwrap(), 4);
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, i901, 3)
+            .unwrap(),
+        4
+    );
     assert!(e.on_partial);
 }
 
@@ -579,7 +597,7 @@ fn sf4_slab_free_and_entry() {
     .expect("block 910");
     assert_eq!(slab.base_pfn, 910);
     let mut out = [0u64; 2];
-    take_from_slab(&mut state, a, 910, &mut out, 2);
+    take_from_slab(&mut state, &mut model.page_data, a, 910, &mut out, 2);
     assert_eq!(out[0], object_address(910, 64, 0));
     assert_eq!(out[1], object_address(910, 64, 1));
     let idx = state.table.find_by_pfn(910).unwrap();
@@ -606,7 +624,10 @@ fn sf4_slab_free_and_entry() {
     assert_eq!(e.inuse, 1);
     assert_eq!(e.freelist_head, 1, "the freed object = the new head");
     assert_eq!(
-        state.table.get_freepointer(idx, 1).unwrap(),
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 1)
+            .unwrap(),
         2,
         "the merge onto the old head"
     );
@@ -614,7 +635,7 @@ fn sf4_slab_free_and_entry() {
 
     // A fresh object: the partial-head take (object 1 — the current
     //  head; inuse 1 → 2).
-    let obj_x = get_from_partial_node(&mut state, a)
+    let obj_x = get_from_partial_node(&mut state, &mut model, a)
         .unwrap()
         .expect("the head take");
     assert_eq!(obj_x, object_address(910, 64, 1));
@@ -629,7 +650,13 @@ fn sf4_slab_free_and_entry() {
     let e = state.table.entry(idx).unwrap();
     assert_eq!(e.inuse, 1);
     assert_eq!(e.freelist_head, 1);
-    assert_eq!(state.table.get_freepointer(idx, 1).unwrap(), 2);
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 1)
+            .unwrap(),
+        2
+    );
     // The main unchanged (the back-off — no flush).
     assert_eq!(state.sheaf_pool.get(main).unwrap().size, 4);
 
@@ -692,7 +719,7 @@ fn discard_typesafe_last_free_queue_full_rejects_then_defers_once() {
     .expect("block 955");
     assert_eq!(slab.base_pfn, 955);
     let mut out = [0u64; 2];
-    take_from_slab(&mut state, a, 955, &mut out, 2);
+    take_from_slab(&mut state, &mut model.page_data, a, 955, &mut out, 2);
     let idx = state.table.find_by_pfn(955).unwrap();
     let nr_slabs = state.node_lists[a as usize].nr_slabs;
     let charge = state.vmstat.unreclaimable_b;
@@ -792,7 +819,7 @@ fn discard_plain_last_free_ignores_full_queue() {
     .unwrap()
     .expect("block 956");
     let mut out = [0u64; 2];
-    take_from_slab(&mut state, a, 956, &mut out, 2);
+    take_from_slab(&mut state, &mut model.page_data, a, 956, &mut out, 2);
     let idx = state.table.find_by_pfn(956).unwrap();
     state.table.entry_mut(idx).unwrap().pfmemalloc = true;
     kmem_cache_free(&mut state, &mut model, &zonelist, a, out[0]).unwrap();
@@ -841,7 +868,7 @@ fn sf5_flush_family() {
     .expect("block 930");
     assert_eq!(slab.base_pfn, 930);
     let mut out = [0u64; 40];
-    take_from_slab(&mut state, a, 930, &mut out, 40);
+    take_from_slab(&mut state, &mut model.page_data, a, 930, &mut out, 40);
     state.sheaf_pool.get_mut(main).unwrap().objects[..40].copy_from_slice(&out);
     state.sheaf_pool.get_mut(main).unwrap().size = 40;
 
@@ -864,12 +891,18 @@ fn sf5_flush_family() {
     assert_eq!(e.inuse, 8);
     assert_eq!(e.freelist_head, 8);
     assert_eq!(
-        state.table.get_freepointer(idx, 8).unwrap(),
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 8)
+            .unwrap(),
         9,
         "the internal chain link"
     );
     assert_eq!(
-        state.table.get_freepointer(idx, 39).unwrap(),
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 39)
+            .unwrap(),
         40,
         "the tail → the old head"
     );
@@ -884,9 +917,18 @@ fn sf5_flush_family() {
     let e = state.table.entry(idx).unwrap();
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0);
-    assert_eq!(state.table.get_freepointer(idx, 7).unwrap(), 8);
     assert_eq!(
-        state.table.get_freepointer(idx, 39).unwrap(),
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 7)
+            .unwrap(),
+        8
+    );
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 39)
+            .unwrap(),
         40,
         "the batch-1 chain intact"
     );
@@ -902,11 +944,11 @@ fn sf5_flush_family() {
     //  the current head chain; inuse 0 → 2) → fill the main → the
     //  try_flush → true + the objects flushed (inuse 2 → 0; the merge
     //  head-first [0, 1]: next[0] = 1, next[1] = the old head 2).
-    let obj0 = get_from_partial_node(&mut state, a)
+    let obj0 = get_from_partial_node(&mut state, &mut model, a)
         .unwrap()
         .expect("the head take");
     assert_eq!(obj0, object_address(930, 64, 0));
-    let obj1 = get_from_partial_node(&mut state, a)
+    let obj1 = get_from_partial_node(&mut state, &mut model, a)
         .unwrap()
         .expect("the head take");
     assert_eq!(obj1, object_address(930, 64, 1));
@@ -919,8 +961,20 @@ fn sf5_flush_family() {
     let e = state.table.entry(idx).unwrap();
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0);
-    assert_eq!(state.table.get_freepointer(idx, 0).unwrap(), 1);
-    assert_eq!(state.table.get_freepointer(idx, 1).unwrap(), 2);
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 0)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 1)
+            .unwrap(),
+        2
+    );
 }
 
 // ===========================================================================
@@ -952,7 +1006,7 @@ fn sf6_replace_full_try_flush() {
     .expect("block 940");
     assert_eq!(slab.base_pfn, 940);
     let mut out = [0u64; 4];
-    take_from_slab(&mut state, a, 940, &mut out, 4);
+    take_from_slab(&mut state, &mut model.page_data, a, 940, &mut out, 4);
 
     // The main M1: full (4 real objects — S940's take).
     state.sheaf_pool.get_mut(main).unwrap().objects[..4].copy_from_slice(&out);
@@ -987,7 +1041,13 @@ fn sf6_replace_full_try_flush() {
     let e = state.table.entry(i940).unwrap();
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0);
-    assert_eq!(state.table.get_freepointer(i940, 3).unwrap(), 4);
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, i940, 3)
+            .unwrap(),
+        4
+    );
     assert!(e.on_partial);
     // The barn unchanged (the ENOMEM path — no exchange).
     assert_eq!(state.barns[a as usize].nr_full(), 1);
@@ -1074,7 +1134,7 @@ fn sf7_bulk_free_family() {
     .expect("block 920");
     assert_eq!(slab.base_pfn, 920);
     let mut objs = [0u64; 6];
-    take_from_slab(&mut state, a, 920, &mut objs, 6);
+    take_from_slab(&mut state, &mut model.page_data, a, 920, &mut objs, 6);
     let idx = state.table.find_by_pfn(920).unwrap();
 
     // FreeBulk [obj0, obj1, obj2]: main 0 < 4 → batch 3 → the push
@@ -1100,8 +1160,20 @@ fn sf7_bulk_free_family() {
     let e = state.table.entry(idx).unwrap();
     assert_eq!(e.inuse, 4);
     assert_eq!(e.freelist_head, 4, "the no-hook head (the last taken)");
-    assert_eq!(state.table.get_freepointer(idx, 4).unwrap(), 5);
-    assert_eq!(state.table.get_freepointer(idx, 5).unwrap(), 6);
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 4)
+            .unwrap(),
+        5
+    );
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 5)
+            .unwrap(),
+        6
+    );
 
     // The non-sheaf branch: cache B (capacity 0 — cache_has_sheaves
     // false) → the detached loop → slab_free_bulk → the hook
@@ -1124,7 +1196,7 @@ fn sf7_bulk_free_family() {
     .expect("block 922");
     assert_eq!(slab_b.base_pfn, 922);
     let mut bobjs = [0u64; 4];
-    take_from_slab(&mut state, b, 922, &mut bobjs, 4);
+    take_from_slab(&mut state, &mut model.page_data, b, 922, &mut bobjs, 4);
     let idx_b = state.table.find_by_pfn(922).unwrap();
 
     let mut q = [bobjs[0], bobjs[1], bobjs[2], 0];
@@ -1132,9 +1204,27 @@ fn sf7_bulk_free_family() {
     let e = state.table.entry(idx_b).unwrap();
     assert_eq!(e.inuse, 1);
     assert_eq!(e.freelist_head, 2, "the hook reversal (the first taken)");
-    assert_eq!(state.table.get_freepointer(idx_b, 2).unwrap(), 1);
-    assert_eq!(state.table.get_freepointer(idx_b, 1).unwrap(), 0);
-    assert_eq!(state.table.get_freepointer(idx_b, 0).unwrap(), 4);
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, idx_b, 2)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, idx_b, 1)
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, idx_b, 0)
+            .unwrap(),
+        4
+    );
 }
 
 // ===========================================================================
@@ -1236,7 +1326,7 @@ fn sf9_ksize_surface() {
     .unwrap()
     .expect("930");
     let mut out = [0u64; 1];
-    take_from_slab(&mut state, a, 930, &mut out, 1);
+    take_from_slab(&mut state, &mut model.page_data, a, 930, &mut out, 1);
     assert_eq!(ksize(&state, out[0]).unwrap(), 64);
     assert_eq!(__ksize(&state, out[0]).unwrap(), 64);
 
@@ -1253,7 +1343,7 @@ fn sf9_ksize_surface() {
     )
     .unwrap()
     .expect("931");
-    take_from_slab(&mut state, r, 931, &mut out, 1);
+    take_from_slab(&mut state, &mut model.page_data, r, 931, &mut out, 1);
     assert_eq!(ksize(&state, out[0]).unwrap(), 64, "the inuse branch");
 
     // slab_ksize via the table index (the same result).
@@ -1295,7 +1385,7 @@ fn sf12_bulk_alloc_and_try_flush_contention() {
     .expect("block 960");
     assert_eq!(slab.base_pfn, 960);
     let mut out = [0u64; 4];
-    take_from_slab(&mut state, a, 960, &mut out, 4);
+    take_from_slab(&mut state, &mut model.page_data, a, 960, &mut out, 4);
     state.sheaf_pool.get_mut(main).unwrap().objects[..4].copy_from_slice(&out);
     state.sheaf_pool.get_mut(main).unwrap().size = 4;
 
@@ -1337,7 +1427,7 @@ fn sf11_sheaf_lock_contention_declines_fast_path() {
     .unwrap()
     .expect("block 950");
     let mut out = [0u64; 1];
-    take_from_slab(&mut state, a, 950, &mut out, 1);
+    take_from_slab(&mut state, &mut model.page_data, a, 950, &mut out, 1);
     assert_eq!(slab.base_pfn, 950);
 
     // Simulate a competing holder (another CPU / IRQ handler).
@@ -1391,14 +1481,20 @@ fn sf10_backing_through_sheaf_free() {
     .expect("block 940");
     assert_eq!(slab.base_pfn, 940);
     let mut out = [0u64; 1];
-    take_from_slab(&mut state, a, 940, &mut out, 1);
+    take_from_slab(&mut state, &mut model.page_data, a, 940, &mut out, 1);
     let obj = out[0];
     let idx = state.table.find_by_pfn(940).unwrap();
 
     let pattern: Vec<u8> = (0..64u8).map(|i| 0x30 + i).collect();
-    state.table.write_bytes(obj, &pattern).unwrap();
+    state
+        .table
+        .write_bytes(&mut model.page_data, obj, &pattern)
+        .unwrap();
     let mut got = [0u8; 64];
-    state.table.read_into(obj, &mut got).unwrap();
+    state
+        .table
+        .read_into(&model.page_data, obj, &mut got)
+        .unwrap();
     assert_eq!(got.as_slice(), pattern.as_slice());
 
     // Slow-path free: the __slab_free merge writes obj0's freepointer
@@ -1410,7 +1506,10 @@ fn sf10_backing_through_sheaf_free() {
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0);
     let mut fp = [0u8; 8];
-    state.table.read_into(obj, &mut fp).unwrap();
+    state
+        .table
+        .read_into(&model.page_data, obj, &mut fp)
+        .unwrap();
     assert_eq!(
         u64::from_le_bytes(fp),
         object_address(940, 64, 1),
@@ -1418,14 +1517,20 @@ fn sf10_backing_through_sheaf_free() {
     );
 
     // Re-take the same object from the partial head and rewrite it.
-    let again = get_from_partial_node(&mut state, a)
+    let again = get_from_partial_node(&mut state, &mut model, a)
         .unwrap()
         .expect("head take");
     assert_eq!(again, obj);
     let pattern2: Vec<u8> = (0..64u8).map(|i| 0x70 + i).collect();
-    state.table.write_bytes(again, &pattern2).unwrap();
+    state
+        .table
+        .write_bytes(&mut model.page_data, again, &pattern2)
+        .unwrap();
     let mut got2 = [0u8; 64];
-    state.table.read_into(again, &mut got2).unwrap();
+    state
+        .table
+        .read_into(&model.page_data, again, &mut got2)
+        .unwrap();
     assert_eq!(got2.as_slice(), pattern2.as_slice());
 }
 
@@ -1465,7 +1570,7 @@ fn smp_slab_free_add_partial_balances_list_lock_and_irq() {
     .unwrap()
     .expect("block 964");
     let mut out = [0u64; 2];
-    take_from_slab(&mut state, a, 964, &mut out, 2);
+    take_from_slab(&mut state, &mut model.page_data, a, 964, &mut out, 2);
     let idx = state.table.find_by_pfn(964).unwrap();
 
     // Pre: the taken-out slab is full, off partial; the node lock is
@@ -1532,7 +1637,7 @@ fn smp_add_partial_overflow_via_caller_keeps_locks_balanced() {
     .unwrap()
     .expect("block 968");
     let mut out = [0u64; 2];
-    take_from_slab(&mut state, a, 968, &mut out, 2);
+    take_from_slab(&mut state, &mut model.page_data, a, 968, &mut out, 2);
     let idx = state.table.find_by_pfn(968).unwrap();
 
     // The model bound (upstream's partial list is an unbounded linked

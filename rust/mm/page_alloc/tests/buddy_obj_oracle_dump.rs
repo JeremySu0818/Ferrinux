@@ -18,9 +18,9 @@
 //! pageblock map.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable,
-    MIGRATE_TYPES, NR_PAGE_ORDERS, NR_SECTION_ROOTS, PAGEBLOCK_NR_PAGES,
-    PAGES_PER_SECTION, MAX_NR_ZONES, SECTION_MAP_SIZE, ZONE_MOVABLE,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MAX_NR_ZONES, MIGRATE_TYPES,
+    NR_PAGE_ORDERS, NR_SECTION_ROOTS, PAGEBLOCK_NR_PAGES, PAGES_PER_SECTION, SECTION_MAP_SIZE,
+    ZONE_MOVABLE,
 };
 use memblock::RegionList;
 use std::env;
@@ -42,6 +42,13 @@ const PMD_ALIGN: u64 = 2 << 20;
 /// real `memblocks_present` + `sparse_init` walks over a leaked
 /// zeroed backing (root table + usemaps + one PMD memmap block per
 /// present section — real identity addresses).
+/// The page byte window (M-B.22): the buddy model never touches it
+/// (no SLUB byte consumer in these fixtures — the window only needs
+/// to exist, docs/design/backing-owned-pages.md §4).
+fn page_window() -> buddy::PageData<'static> {
+    buddy::PageData::new(0, Box::leak(vec![0u8; 4096].into_boxed_slice()))
+}
+
 fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     let max_pfn = memory
         .iter()
@@ -60,9 +67,7 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     // SAFETY (test): leaked buffer, sized `need + 2 MiB` (base ≤
     // raw + 2 MiB); the roots slice and the bump cursor regions are
     // disjoint; base is 2 MiB-aligned.
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -96,8 +101,7 @@ fn parse_num(s: &str) -> u64 {
 }
 
 fn parse_scenarios(path: &str) -> Vec<Scenario> {
-    let text = fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("read {path}: {e}"));
+    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
     let mut out: Vec<Scenario> = Vec::new();
     let mut cur: Option<Scenario> = None;
     for line in text.lines() {
@@ -113,8 +117,12 @@ fn parse_scenarios(path: &str) -> Vec<Scenario> {
                     out.push(sc);
                 }
                 let mut it = args.split_whitespace();
-                let name = it.next().unwrap_or_else(|| panic!("S without name: {line}"));
-                let kind = it.next().unwrap_or_else(|| panic!("S without kind: {line}"));
+                let name = it
+                    .next()
+                    .unwrap_or_else(|| panic!("S without name: {line}"));
+                let kind = it
+                    .next()
+                    .unwrap_or_else(|| panic!("S without kind: {line}"));
                 assert_eq!(kind, "buddy", "unknown kind: {line}");
                 cur = Some(Scenario {
                     name: name.to_string(),
@@ -168,11 +176,9 @@ fn run_scenario(sc: &Scenario) -> String {
 
     let spans = zone_spans(&memory, max_low);
     let model_end = (max_pfn + PAGES_PER_SECTION - 1) & !(PAGES_PER_SECTION - 1);
-    let mobility_disabled =
-        spans.zone_present.iter().sum::<u64>() < 512 * MIGRATE_TYPES as u64;
+    let mobility_disabled = spans.zone_present.iter().sum::<u64>() < 512 * MIGRATE_TYPES as u64;
     let arena = PageArena::new(sparse_backing(&memory));
-    let mut model =
-        BuddyObjModel::new(ZONE_BASE, arena, &spans, mobility_disabled);
+    let mut model = BuddyObjModel::new(ZONE_BASE, arena, page_window(), &spans, mobility_disabled);
     model
         .memmap_init(&memory, max_pfn)
         .unwrap_or_else(|e| panic!("{}: memmap_init: {e:?}", sc.name));
@@ -216,17 +222,12 @@ fn run_scenario(sc: &Scenario) -> String {
                         list.push(p);
                         Ok(())
                     })
-                    .unwrap_or_else(|e| {
-                        panic!("{}: walk {zone}/{order}/{mt}: {e:?}", sc.name)
-                    });
+                    .unwrap_or_else(|e| panic!("{}: walk {zone}/{order}/{mt}: {e:?}", sc.name));
                 if list.is_empty() {
                     continue;
                 }
                 let cnt = list.len() as u64;
-                out.push_str(&format!(
-                    "F {name} {order} {mt} {cnt} {}",
-                    cnt << order
-                ));
+                out.push_str(&format!("F {name} {order} {mt} {cnt} {}", cnt << order));
                 for &b in &list {
                     out.push_str(&format!(" {b:x}"));
                 }
@@ -270,7 +271,6 @@ fn scenario_corpus_differential_dump() {
     assert_eq!(d.matches("T 1536\n").count(), 1);
 
     if let Ok(path) = env::var("FERRINUX_BUDDYOBJ_DUMP") {
-        fs::write(&path, &dump)
-            .unwrap_or_else(|e| panic!("write {path}: {e}"));
+        fs::write(&path, &dump).unwrap_or_else(|e| panic!("write {path}: {e}"));
     }
 }

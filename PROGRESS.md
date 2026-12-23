@@ -34,6 +34,21 @@ NodeLists pattern) with the `allow_spin` lock/trylock split — the
 atomic DECLINE (`None`/`-EBUSY`) reachable through
 `__pcs_replace_full_main`; 3 pins incl. mutation check
 (`docs/evidence/barn-smp-lock/`, 183 slub + 1728 workspace).
+`backing` B2: slab backing is now the buddy-owned page storage —
+`buddy::PageData {base_pfn, &mut [u8]}` window owned by
+`BuddyObjModel.page_data` (address-keyed, the direct-map mirror);
+`SlabTable` byte ops route through it with a coverage preflight +
+zero-fill before mutation; the chunk pool, `BACKING_PAGE_CAP`,
+`MAX_BACKING_ORDER`, `MAX_SLAB_BYTES`, `BackingPoolExhausted` and
+`BackingOrderTooLarge` are retired; pool/file-table/vma stores
+hold the window borrow (`into_parts` two-step release); payload
+MB11 window is identity RAM `[pfn 1, max_pfn)`. Repro-before/after
+captured (17xorder-3 exhaustion gone; freepointer/address paths
+share storage); 1730 workspace tests, oracle DIFF-PASS 1670,
+clippy `--no-deps -D warnings` clean (four drifted pre-existing
+buddy-test lints fixed), payload check+build+`xtask verify` ok
+(image sha256 70de8e60); boot matrix deferred to B5 per design §6
+(`docs/evidence/backing-owned-pages/`).
 
 Matrix `reclaim-retention-20261223`: 20/20 cmp PASS but 8/8 boots
 ended `portprobe device-drift out of model 0x2` no completion
@@ -46,18 +61,19 @@ remains.
 Remaining gaps: drift-free matrix completion for the retention
 payload claim; grace quiescence; the `context.py --verify`
 closure harness (smp cycle closes together); `ctor`/`pool`/
-`large` closure waits on `backing`.
+`large` closure waits on `backing` row closure (B3-B5 remain).
 
-Next: `backing` B2 per the new design
-(`docs/design/backing-owned-pages.md` — buddy-owned `PageData`
-byte window; the 17xorder-3 `BackingPoolExhausted` distinguishing
-input; retires the chunk pool; oracle DIFF-PASS gate) — closes
-`ctor`'s last wait and gates `pool`/`large`; drift-free matrix
-re-run when host load permits; the `--verify` closure harness
-(oracle slub-init as the template) still required for smp-cycle
-closure; `irq` needs the nolock-alloc family + irq_work infra;
-`grace` stays gated on the scheduler/timers/softirq slice
-(rcu-callback-slice design §3).
+Next: `backing` B3 (release under pressure — the design's
+increment order: `free_slab`/pool release paths under buddy
+pressure, per §5); B4 design pass (memmap metadata + `SLAB_CAP`
+audit); B5 payload boot matrix (20 checks) when host load
+permits — that matrix closes the `backing` row and releases the
+`ctor`/`pool`/`large` waits. Reload full context at the new HEAD
+first. Drift-free matrix re-run for the reclaim claim; the
+`--verify` closure harness (oracle slub-init as the template)
+still required for smp-cycle closure; `irq` needs the
+nolock-alloc family + irq_work infra; `grace` stays gated on the
+scheduler/timers/softirq slice (rcu-callback-slice design §3).
 
 [SLUB evidence](docs/evidence/cache-shrink/README.md) covers the earlier
 simulated queue. Grace periods, SMP and all-CPU flush remain unverified.

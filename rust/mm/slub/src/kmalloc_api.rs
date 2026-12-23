@@ -49,7 +49,7 @@ pub fn kmalloc_node(
         kmalloc_charge(state, model, zonelist, size, gfp, SLAB_ALLOC_DEFAULT, node)?
     };
     if let Some(addr) = addr {
-        zero_if_requested(state, addr, size, gfp)?;
+        zero_if_requested(state, model, addr, size, gfp)?;
     }
     Ok(addr)
 }
@@ -173,7 +173,7 @@ pub fn krealloc(
     let Some(new) = kmalloc(state, model, zonelist, new_size, gfp)? else {
         return Ok(None);
     };
-    copy_backing(state, p, new, core::cmp::min(new_size, ks))?;
+    copy_backing(state, model, p, new, core::cmp::min(new_size, ks))?;
     // The slab branch of `kfree` needs the owning cache id.
     let (idx, _) = crate::sheaf::virt_to_slab(state, p)?;
     let cache_id = state.table.entry(idx)?.cache_id;
@@ -185,6 +185,7 @@ pub fn krealloc(
 /// allocations take the kasan boundary — module doc).
 fn zero_if_requested(
     state: &mut SlubState,
+    model: &mut BuddyObjModel<'_>,
     addr: u64,
     size: u32,
     gfp: u32,
@@ -202,7 +203,7 @@ fn zero_if_requested(
         let zeros = [0u8; 256];
         state
             .table
-            .write_bytes(addr + off as u64, &zeros[..chunk])?;
+            .write_bytes(&mut model.page_data, addr + off as u64, &zeros[..chunk])?;
         off += chunk;
         remaining -= chunk;
     }
@@ -212,14 +213,24 @@ fn zero_if_requested(
 /// Byte copy between two slab-backed objects (the
 /// `memcpy(ret, p, min(new_size, orig_size))` of
 /// `__do_krealloc`'s alloc_new path).
-fn copy_backing(state: &mut SlubState, src: u64, dst: u64, len: u32) -> Result<(), SlabError> {
+fn copy_backing(
+    state: &mut SlubState,
+    model: &mut BuddyObjModel<'_>,
+    src: u64,
+    dst: u64,
+    len: u32,
+) -> Result<(), SlabError> {
     let mut remaining = len as usize;
     let mut off = 0usize;
     while remaining > 0 {
         let chunk = remaining.min(256);
         let mut buf = [0u8; 256];
-        state.table.read_into(src + off as u64, &mut buf[..chunk])?;
-        state.table.write_bytes(dst + off as u64, &buf[..chunk])?;
+        state
+            .table
+            .read_into(&model.page_data, src + off as u64, &mut buf[..chunk])?;
+        state
+            .table
+            .write_bytes(&mut model.page_data, dst + off as u64, &buf[..chunk])?;
         off += chunk;
         remaining -= chunk;
     }

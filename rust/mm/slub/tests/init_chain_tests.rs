@@ -60,6 +60,16 @@ const PMD_ALIGN: u64 = 2 << 20;
 
 /// The sparse host backing (the buddy dump-fixture pattern,
 /// DELIBERATELY duplicated per test file — witness independence).
+/// The page byte window (M-B.22): the slab bytes ARE the buddy page
+/// blocks, keyed by address (docs/design/backing-owned-pages.md). The
+/// window is leaked zeroed host RAM over the fixture span (the
+/// `sparse_backing` caller-pinned pattern) — every pfn this fixture
+/// can seed or allocate lands inside it; a miss fail-louds as
+/// `SlabError::BackingOutOfRange`.
+fn page_window() -> buddy::PageData<'static> {
+    buddy::PageData::new(0, Box::leak(vec![0u8; 16 << 20].into_boxed_slice()))
+}
+
 fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     let max_pfn = memory
         .iter()
@@ -126,7 +136,7 @@ fn seeded_model() -> Model {
     memory.add(0, 16 << 20).unwrap();
     let spans = zone_spans(&memory, 0x1000);
     let arena = PageArena::new(sparse_backing(&memory));
-    let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
+    let mut m = BuddyObjModel::new(ZONE_BASE, arena, page_window(), &spans, false);
     m.memmap_init(&memory, 0x1000).unwrap();
     m.memmap_init_reserved_pages(&RegionList::new(), 0x1000)
         .unwrap();
@@ -232,14 +242,32 @@ fn ic1_early_node_alloc() {
     assert!(e.on_partial, "the __add_partial(ADD_TO_HEAD) — :7894");
     assert_eq!(state.table.freelist_head(idx).unwrap(), 1);
     assert_eq!(
-        state.table.get_freepointer(idx, 0).unwrap(),
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 0)
+            .unwrap(),
         -1,
         "obj0's freeptr = NULL — :7877"
     );
-    assert_eq!(state.table.get_freepointer(idx, 1).unwrap(), 2);
-    assert_eq!(state.table.get_freepointer(idx, 62).unwrap(), 63);
     assert_eq!(
-        state.table.get_freepointer(idx, 63).unwrap(),
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 1)
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 62)
+            .unwrap(),
+        63
+    );
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 63)
+            .unwrap(),
         -1,
         "the tail NULL"
     );
@@ -407,6 +435,7 @@ fn ic3_bootstrap_case2() {
     let b_desc = *state.registry.get(b).unwrap();
     alloc_from_new_slab(
         &mut state.table,
+        &mut model.page_data,
         &mut state.node_lists[b as usize],
         &b_desc,
         2000,
@@ -704,7 +733,13 @@ fn ic6_full_chain_slabs() {
     assert_eq!(e.objects, 64);
     assert!(e.on_partial);
     assert_eq!(state.table.freelist_head(idx).unwrap(), 41);
-    assert_eq!(state.table.get_freepointer(idx, 63).unwrap(), -1);
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 63)
+            .unwrap(),
+        -1
+    );
     // The node_lists[3] (the moved static state + the counters).
     assert_eq!(state.node_lists[3].partial_len(), 1);
     assert_eq!(state.node_lists[3].nr_slabs, 1);

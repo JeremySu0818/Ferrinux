@@ -8,25 +8,26 @@
 //! machinery, and the allocation core (`alloc_slab_page` → buddy +
 //! `allocate_slab` + `alloc_from_new_slab` + `__free_slab` → buddy).
 //!
-//! Writable backing: every live side-table entry owns a contiguous
-//! run of `1 << order` pages from the [`SlabTable`] chunk pool
-//! (exactly `PAGE_SIZE << order` bytes), claimed on `allocate_slab`
-//! and released on `free_slab`. Freepointers are stored *in that
+//! Writable backing (M-B.22, design docs/design/backing-owned-pages.md):
+//! a slab's bytes ARE its buddy page block — the `PageData` window the
+//! [`BuddyObjModel`] owns, keyed by kernel address (slub.c:3495
+//! `start = slab_address(slab)`; `__free_slab` :3522 returns the SAME
+//! block, so releasing needs no byte bookkeeping and there is no
+//! second storage to exhaust). Freepointers are stored *in that
 //! backing* at `object + s->offset` as a u64 address (slub.c:558-577),
 //! not in a side-table shadow array; the index-space
 //! `set_freepointer`/`get_freepointer` API translates between object
-//! indexes and the stored addresses. The backing bound is
-//! [`MAX_BACKING_ORDER`] (3, the reference `slub_max_order` —
-//! `PAGE_ALLOC_COSTLY_ORDER`): orders above it fail loud before the
-//! buddy is touched, and a post-buddy `insert` failure returns the
-//! page to the buddy (failure unwind). The backing bytes are
-//! zero-initialised on claim so freepointer reads are deterministic
+//! indexes and the stored addresses. A window access outside the
+//! model's managed span fails loud ([`SlabError::BackingOutOfRange`])
+//! after the buddy call, whose failure unwind returns the page (as a
+//! post-buddy `insert` failure does). The backing bytes are
+//! zero-initialised on `insert` so freepointer reads are deterministic
 //! before `build_slab_freelist`; upstream pages carry unspecified
 //! contents, so consumers must write before reading object payload.
 //!
 //! Every item cites the frozen baseline (v7.3.9 `d88db0afbbce`).
 
-use buddy::{BuddyObjError, BuddyObjModel};
+use buddy::{BuddyObjError, BuddyObjModel, PageData};
 
 use crate::cache::{KmemCache, SLAB_RECLAIM_ACCOUNT};
 use crate::geometry::{KmemCacheOrderObjects, PAGE_SHIFT, PAGE_SIZE};
@@ -58,27 +59,6 @@ pub const CACHE_CAP: usize = 64;
 
 /// `NODE_LIST_CAP` — the node partial-list capacity (fail-loud).
 pub const NODE_LIST_CAP: usize = 64;
-
-/// `MAX_BACKING_ORDER` — the highest slab order with writable backing.
-/// The reference `slub_max_order` is `PAGE_ALLOC_COSTLY_ORDER` (3,
-/// geometry.rs `OrderConfig`): `calculate_order` never selects above
-/// it, so every `oo` slab fits `PAGE_SIZE << 3`. Orders above it fail
-/// loud ([`SlabError::BackingOrderTooLarge`]) before the buddy is
-/// touched rather than claiming unbacked storage.
-pub const MAX_BACKING_ORDER: u32 = 3;
-
-/// `MAX_SLAB_BYTES` — the largest slab's backing size (`PAGE_SIZE << 3`).
-pub const MAX_SLAB_BYTES: usize = 4096 << MAX_BACKING_ORDER;
-
-/// `BACKING_PAGE_CAP` — the backing page-pool capacity. Backing is
-/// claimed in contiguous `PAGE_SIZE` chunks from this pool (first-fit,
-/// no compaction — the buddy's fragmentation shape in miniature):
-/// order-0 slabs use 1 chunk, order-3 slabs 8, so 128 chunks back
-/// up to 128 live order-0 slabs (the `SLAB_CAP` bound) or fewer
-/// higher-order slabs (the full boot chain peaks at 21 chunks:
-/// 9 order-0 + 6 order-1 slabs). Exhaustion is fail-loud
-/// ([`SlabError::BackingPoolExhausted`]) before any state changes.
-pub const BACKING_PAGE_CAP: usize = 128;
 
 // ---------------------------------------------------------------------------
 // The constants (mm/slab.h + mm/slub.c).
@@ -197,17 +177,14 @@ pub enum SlabError {
     /// err stays -EINVAL — :8817/:8881; the boot-window caller panics
     /// — init_chain.rs). M-B.13c.4.
     NodeInitFailed,
-    /// A slab order above [`MAX_BACKING_ORDER`] — no writable backing
-    /// is claimed for it (fail-loud, before the buddy is touched).
-    BackingOrderTooLarge(u32),
     /// A slab geometry whose `objects * stride` exceeds the backing
     /// bytes (`PAGE_SIZE << order`) — the objects would not fit.
     BackingGeometryOverflow(u32, u32, u32),
     /// A freepointer offset outside the object (`offset + 8 > stride`
     /// or unaligned) — `set_freepointer` would write outside it.
     FreepointerOutsideObject(u32, u32),
-    /// A write/read into slab backing outside the claimed byte range
-    /// (address and byte length).
+    /// A write/read into slab backing outside the owning slab's byte
+    /// range or the model's page window (address and byte length).
     BackingOutOfRange(u64, usize),
     /// `alloc_from_new_slab`/`build_slab_freelist` with `inuse`
     /// greater than the slab's `objects` (the upstream subtraction
@@ -216,9 +193,6 @@ pub enum SlabError {
     /// `alloc_from_new_slab` with more objects than the caller's
     /// `out` buffer holds (upstream `p[]` is caller-sized).
     OutputBufferTooSmall(usize, u32),
-    /// No contiguous run of `num_chunks` free backing pages (the
-    /// pool is exhausted or fragmented).
-    BackingPoolExhausted(u32),
     /// `allocate_slab` returned NULL for a pool's initial slab (both
     /// the `oo` and min-order attempts exhausted the buddy).
     SlabAllocationFailed,
@@ -348,9 +322,9 @@ pub struct SlabEntry {
     /// `s->offset` — the freepointer offset within an object
     /// (slub.c:558-577; `offset + 8 <= stride`).
     pub offset: u32,
-    /// The first backing-pool chunk owned by this slab.
-    pub chunk_start: u16,
-    /// The number of backing-pool chunks (`1 << order`).
+    /// The slab's page-block count (`1 << order`) — the byte extent
+    /// of the page block the window keys by `base_pfn` (M-B.22: the
+    /// bytes ARE the block; this is its size metadata).
     pub num_chunks: u16,
 }
 
@@ -369,40 +343,31 @@ impl SlabEntry {
         freelist_head: -1,
         stride: 0,
         offset: 0,
-        chunk_start: 0,
         num_chunks: 0,
     };
 }
 
 /// The slab side table — `[SlabEntry; SLAB_CAP]` with the tombstone
 /// slot discipline (the node lists reference the stable base pfns).
-/// Writable object storage lives in the chunk pool: each allocated
-/// entry owns a contiguous run of `num_chunks` `PAGE_SIZE` chunks,
-/// exactly `PAGE_SIZE << order` bytes. A tombstone's chunks are
-/// zeroed and released, so no stale object bytes are observable
-/// through a freed or reused slot.
+/// METADATA ONLY (M-B.22): the object bytes live in the buddy
+/// model's `PageData` window at the slab's own page-block addresses
+/// (slub.c:3495), so a slab's storage exists exactly while the
+/// buddy holds its block — `insert` zeroes the block (the
+/// determinism convention) and a tombstone leaves no byte
+/// bookkeeping behind.
 #[derive(Clone, Copy, Debug)]
 pub struct SlabTable {
     entries: [SlabEntry; SLAB_CAP],
-    /// The backing page pool (see [`BACKING_PAGE_CAP`]). One flat
-    /// array so a slab's backing (a contiguous chunk run) is one
-    /// contiguous slice — the `ctor`/`setup_object` in-place window
-    /// (slub.c:2800-2803 runs the ctor on the object directly).
-    pub chunks: [u8; (PAGE_SIZE as usize) * BACKING_PAGE_CAP],
-    /// Chunk ownership: `u16::MAX` = free, else the owning slot.
-    pub chunk_owner: [u16; BACKING_PAGE_CAP],
     /// The high-water mark (the slots 0..count; the freed slots are
     /// tombstones, reused by insert).
     count: usize,
 }
 
 impl SlabTable {
-    /// The empty table (all chunks free).
+    /// The empty table.
     pub const fn new() -> Self {
         Self {
             entries: [SlabEntry::ZERO; SLAB_CAP],
-            chunks: [0u8; (PAGE_SIZE as usize) * BACKING_PAGE_CAP],
-            chunk_owner: [u16::MAX; BACKING_PAGE_CAP],
             count: 0,
         }
     }
@@ -412,58 +377,27 @@ impl SlabTable {
         Ok((self.entry(idx)?.num_chunks as u32) * PAGE_SIZE)
     }
 
-    /// The number of free backing chunks.
-    pub fn free_chunks(&self) -> usize {
-        self.chunk_owner.iter().filter(|&&o| o == u16::MAX).count()
-    }
-
-    /// Find a contiguous run of `num_chunks` free chunks (first-fit).
-    fn find_chunk_run(&self, num_chunks: usize) -> Option<usize> {
-        if num_chunks == 0 || num_chunks > BACKING_PAGE_CAP {
-            return None;
-        }
-        let mut run = 0usize;
-        for (i, &owner) in self.chunk_owner.iter().enumerate() {
-            if owner == u16::MAX {
-                run += 1;
-                if run == num_chunks {
-                    return Some(i + 1 - num_chunks);
-                }
-            } else {
-                run = 0;
-            }
-        }
-        None
-    }
-
-    /// Read/write one backing byte of a slot at byte offset `off`
-    /// (chunk-translated into the flat pool; caller bounds-checked
-    /// against `backing_len_of`).
-    fn backing_byte(&self, idx: usize, off: usize) -> u8 {
-        let e = &self.entries[idx];
-        self.chunks[e.chunk_start as usize * (PAGE_SIZE as usize) + off]
-    }
-    fn backing_byte_mut(&mut self, idx: usize, off: usize, value: u8) {
-        let e = &self.entries[idx];
-        self.chunks[e.chunk_start as usize * (PAGE_SIZE as usize) + off] = value;
-    }
-
     /// The live backing bytes of object `obj` (its whole stride) —
     /// the `setup_object` in-place window: upstream `s->ctor(object)`
-    /// (slub.c:2802) mutates the object where it lives. Fail-loud if
-    /// the object exceeds the entry's claimed backing.
-    pub fn object_bytes_mut(&mut self, idx: usize, obj: u32) -> Result<&mut [u8], SlabError> {
+    /// (slub.c:2802) mutates the object where it lives, i.e. in the
+    /// page block itself (slub.c:3495). Fail-loud if the object
+    /// exceeds the entry's page block or the window.
+    pub fn object_bytes_mut<'w>(
+        &self,
+        window: &'w mut PageData<'_>,
+        idx: usize,
+        obj: u32,
+    ) -> Result<&'w mut [u8], SlabError> {
         let e = self.entry(idx)?;
         let off = obj as usize * e.stride as usize;
         let len = e.stride as usize;
+        let addr = slab_address(e.base_pfn) + off as u64;
         if off + len > (e.num_chunks as usize) * (PAGE_SIZE as usize) {
-            return Err(SlabError::BackingOutOfRange(
-                object_address(e.base_pfn, e.stride, obj),
-                len,
-            ));
+            return Err(SlabError::BackingOutOfRange(addr, len));
         }
-        let start = e.chunk_start as usize * (PAGE_SIZE as usize) + off;
-        Ok(&mut self.chunks[start..start + len])
+        window
+            .bytes_mut(addr, len)
+            .ok_or(SlabError::BackingOutOfRange(addr, len))
     }
 }
 
@@ -489,14 +423,20 @@ impl SlabTable {
         self.count
     }
 
-    /// Insert a slab entry (the `allocate_slab` side) and claim its
-    /// writable backing (`PAGE_SIZE << order` zeroed bytes). Fail-loud:
-    /// the order bound, the geometry fit, the freepointer placement,
-    /// the capacity, a duplicate base pfn, or `objects` beyond the
-    /// bound. On failure no slot or backing is touched. Returns the
-    /// slot index.
+    /// Insert a slab entry (the `allocate_slab` side): the slab's
+    /// bytes ARE its buddy page block (slub.c:3495), so the window
+    /// range `[base_pfn << 12, + PAGE_SIZE << order)` is zeroed —
+    /// fresh model storage is zeroed so freepointer reads before
+    /// `build_slab_freelist` are deterministic (upstream pages are
+    /// unspecified — see the module documentation). Fail-loud: the
+    /// geometry fit, the freepointer placement, the capacity, a
+    /// duplicate base pfn, `objects` beyond the bound, or a page
+    /// block outside the page window. On failure no slot and no
+    /// window byte is touched. Returns the slot index.
+    #[allow(clippy::too_many_arguments)]
     pub fn insert(
         &mut self,
+        window: &mut PageData<'_>,
         base_pfn: u64,
         cache_id: u32,
         order: u32,
@@ -506,9 +446,6 @@ impl SlabTable {
     ) -> Result<usize, SlabError> {
         if objects as usize > MAX_OBJS_PER_SLAB {
             return Err(SlabError::ObjectsOverflow(objects));
-        }
-        if order > MAX_BACKING_ORDER {
-            return Err(SlabError::BackingOrderTooLarge(order));
         }
         if stride == 0 || !offset.is_multiple_of(8) || offset as u64 + 8 > stride as u64 {
             return Err(SlabError::FreepointerOutsideObject(offset, stride));
@@ -542,22 +479,20 @@ impl SlabTable {
                 return Err(SlabError::DuplicatePfn(base_pfn));
             }
         }
-        // Claim the backing chunk run before mutating the entry, so
-        // a pool failure leaves no slot consumed. Fresh model
-        // storage is zeroed so freepointer reads before
-        // build_slab_freelist are deterministic (upstream pages are
-        // unspecified — see the module documentation).
-        let num_chunks = 1usize << order;
-        let chunk_start = self
-            .find_chunk_run(num_chunks)
-            .ok_or(SlabError::BackingPoolExhausted(num_chunks as u32))?;
-        for c in chunk_start..chunk_start + num_chunks {
-            let z = c * (PAGE_SIZE as usize);
-            for b in &mut self.chunks[z..z + (PAGE_SIZE as usize)] {
-                *b = 0;
-            }
-            self.chunk_owner[c] = idx as u16;
+        // The window coverage preflight, before any mutation (a page
+        // block outside the model's managed span is a model
+        // violation — the buddy only hands out in-span blocks).
+        let start_addr = slab_address(base_pfn);
+        if !window.covers(start_addr, bytes as usize) {
+            return Err(SlabError::BackingOutOfRange(start_addr, bytes as usize));
         }
+        // Zero the slab's page block (the determinism convention
+        // above) and write the entry — no fallible step remains.
+        //
+        // (The `expect` is unreachable after the coverage preflight.)
+        window
+            .fill_bytes(start_addr, bytes as usize, 0)
+            .expect("window coverage (preflighted above)");
         self.entries[idx] = SlabEntry {
             allocated: true,
             base_pfn,
@@ -571,8 +506,7 @@ impl SlabTable {
             freelist_head: -1,
             stride,
             offset,
-            chunk_start: chunk_start as u16,
-            num_chunks: num_chunks as u16,
+            num_chunks: (1usize << order) as u16,
         };
         if appended {
             self.count += 1;
@@ -626,21 +560,26 @@ impl SlabTable {
     }
 
     /// Remove the entry (the tombstone — the slot is reused; the node
-    /// lists reference the stable base pfn, not the slot). The
-    /// backing chunks are zeroed and released, so a freed slab's
-    /// object bytes are not observable through the slot.
-    pub fn remove(&mut self, idx: usize) -> Result<(), SlabError> {
-        let (start, num) = {
+    /// lists reference the stable base pfn, not the slot). The slab's
+    /// window range (its page block) is zeroed, so a freed slab's
+    /// object bytes are not observable (the page returns to the
+    /// buddy, where upstream keeps stale contents — invisible through
+    /// the live-slab-keyed accessors; the zeroing preserves the
+    /// model's prior observable convention).
+    pub fn remove(&mut self, window: &mut PageData<'_>, idx: usize) -> Result<(), SlabError> {
+        let (start, len) = {
             let e = self.entry(idx)?;
-            (e.chunk_start as usize, e.num_chunks as usize)
+            (
+                slab_address(e.base_pfn),
+                (e.num_chunks as usize) * (PAGE_SIZE as usize),
+            )
         };
-        for c in start..start + num {
-            let z = c * (PAGE_SIZE as usize);
-            for b in &mut self.chunks[z..z + (PAGE_SIZE as usize)] {
-                *b = 0;
-            }
-            self.chunk_owner[c] = u16::MAX;
-        }
+        // A freed entry's range is by construction in the window it
+        // was inserted from; a miss is a model violation (fail loud
+        // BEFORE the tombstone, keeping the entry intact).
+        window
+            .fill_bytes(start, len, 0)
+            .ok_or(SlabError::BackingOutOfRange(start, len))?;
         let e = self.entry_mut(idx)?;
         *e = SlabEntry::ZERO;
         Ok(())
@@ -681,9 +620,12 @@ impl SlabTable {
     /// writes `fp` (an ADDRESS) at `object + s->offset`; FREELIST_
     /// HARDENED off → no BUG_ON, the encode is the identity). The
     /// model writes the address of object `next_idx` (or 0 for NULL,
-    /// -1) into the slab's backing at that slot.
+    /// -1) into the page window at `slab_address + obj * stride +
+    /// offset` — the same byte the address-keyed accessors reach
+    /// (the internal-memory-path identity, M-B.22).
     pub fn set_freepointer(
-        &mut self,
+        &self,
+        window: &mut PageData<'_>,
         idx: usize,
         obj: u32,
         next_idx: i32,
@@ -698,24 +640,31 @@ impl SlabTable {
             let e = self.entry(idx)?;
             object_address(e.base_pfn, e.stride, next_idx as u32)
         };
-        for (i, b) in value.to_le_bytes().iter().enumerate() {
-            self.backing_byte_mut(idx, off + i, *b);
-        }
-        Ok(())
+        let addr = slab_address(self.entry(idx)?.base_pfn) + off as u64;
+        window
+            .write_bytes(addr, &value.to_le_bytes())
+            .ok_or(SlabError::BackingOutOfRange(addr, 8))
     }
 
     /// `get_freepointer(s, object)` (slub.c:558-566 — the baseline
     /// reads `*(object + s->offset)`, the decode the identity;
     /// FREELIST_HARDENED off). The model reads the stored address
-    /// from the backing and converts it back to an object index
-    /// (0 = NULL → -1; a stored address that is not a stride-aligned
-    /// object of this slab is fail-loud).
-    pub fn get_freepointer(&self, idx: usize, obj: u32) -> Result<i32, SlabError> {
+    /// from the page window at `slab_address + obj * stride + offset`
+    /// and converts it back to an object index (0 = NULL → -1; a
+    /// stored address that is not a stride-aligned object of this
+    /// slab is fail-loud).
+    pub fn get_freepointer(
+        &self,
+        window: &PageData<'_>,
+        idx: usize,
+        obj: u32,
+    ) -> Result<i32, SlabError> {
         let off = self.freepointer_byte_offset(idx, obj)?;
         let mut buf = [0u8; 8];
-        for (i, b) in buf.iter_mut().enumerate() {
-            *b = self.backing_byte(idx, off + i);
-        }
+        let addr = slab_address(self.entry(idx)?.base_pfn) + off as u64;
+        window
+            .read_bytes(addr, &mut buf)
+            .ok_or(SlabError::BackingOutOfRange(addr, 8))?;
         let value = u64::from_le_bytes(buf);
         if value == 0 {
             return Ok(-1);
@@ -728,11 +677,17 @@ impl SlabTable {
         Ok(next as i32)
     }
 
-    /// Write `data` into the slab backing at kernel address `addr`
+    /// Write `data` into the page window at kernel address `addr`
     /// (the `slab_address`-based object address — the consumer's
-    /// dereference). Fail-loud, and atomic: a range outside the
-    /// owning slab's claimed backing changes nothing.
-    pub fn write_bytes(&mut self, addr: u64, data: &[u8]) -> Result<(), SlabError> {
+    /// dereference, slub.c:3495). Fail-loud, and atomic: a range
+    /// outside the owning slab's page block or the window changes
+    /// nothing.
+    pub fn write_bytes(
+        &self,
+        window: &mut PageData<'_>,
+        addr: u64,
+        data: &[u8],
+    ) -> Result<(), SlabError> {
         let idx = self.find_by_addr(addr)?;
         let e = self.entry(idx)?;
         let base_off = addr - slab_address(e.base_pfn);
@@ -742,16 +697,20 @@ impl SlabTable {
         if end > (e.num_chunks as u64) * (PAGE_SIZE as u64) {
             return Err(SlabError::BackingOutOfRange(addr, data.len()));
         }
-        for (i, b) in data.iter().enumerate() {
-            self.backing_byte_mut(idx, base_off as usize + i, *b);
-        }
-        Ok(())
+        window
+            .write_bytes(addr, data)
+            .ok_or(SlabError::BackingOutOfRange(addr, data.len()))
     }
 
-    /// Read `buf.len()` bytes from the slab backing at kernel address
+    /// Read `buf.len()` bytes from the page window at kernel address
     /// `addr` into `buf`. Fail-loud, and atomic: an out-of-range read
     /// leaves `buf` untouched.
-    pub fn read_into(&self, addr: u64, buf: &mut [u8]) -> Result<(), SlabError> {
+    pub fn read_into(
+        &self,
+        window: &PageData<'_>,
+        addr: u64,
+        buf: &mut [u8],
+    ) -> Result<(), SlabError> {
         let idx = self.find_by_addr(addr)?;
         let e = self.entry(idx)?;
         let base_off = addr - slab_address(e.base_pfn);
@@ -761,13 +720,12 @@ impl SlabTable {
         if end > (e.num_chunks as u64) * (PAGE_SIZE as u64) {
             return Err(SlabError::BackingOutOfRange(addr, buf.len()));
         }
-        for (i, b) in buf.iter_mut().enumerate() {
-            *b = self.backing_byte(idx, base_off as usize + i);
-        }
-        Ok(())
+        window
+            .read_bytes(addr, buf)
+            .ok_or(SlabError::BackingOutOfRange(addr, buf.len()))
     }
 
-    /// Whether `addr` lies inside a live slab's claimed backing.
+    /// Whether `addr` lies inside a live slab's page block.
     pub fn is_backed(&self, addr: u64) -> bool {
         self.find_by_addr(addr).is_ok()
     }
@@ -1307,6 +1265,7 @@ impl SlabObjIter {
 /// overwrite its whole object, the link lands after it.
 pub fn build_slab_freelist(
     table: &mut SlabTable,
+    window: &mut PageData<'_>,
     idx: usize,
     iter: &mut SlabObjIter,
     inuse: u32,
@@ -1323,18 +1282,18 @@ pub fn build_slab_freelist(
     }
     let mut cur = iter.next_index();
     if let Some(ctor) = ctor {
-        ctor(table.object_bytes_mut(idx, cur)?);
+        ctor(table.object_bytes_mut(window, idx, cur)?);
     }
     table.set_freelist_head(idx, cur as i32)?;
     for _ in 1..nr {
         let next = iter.next_index();
         if let Some(ctor) = ctor {
-            ctor(table.object_bytes_mut(idx, next)?);
+            ctor(table.object_bytes_mut(window, idx, next)?);
         }
-        table.set_freepointer(idx, cur, next as i32)?;
+        table.set_freepointer(window, idx, cur, next as i32)?;
         cur = next;
     }
-    table.set_freepointer(idx, cur, -1)?;
+    table.set_freepointer(window, idx, cur, -1)?;
     Ok(())
 }
 
@@ -1438,13 +1397,11 @@ pub fn allocate_slab(
     let allow_spin = alloc_flags_allow_spinning(alloc_flags);
     let mut oo = s.oo;
 
-    // Backing preflight: an order above MAX_BACKING_ORDER cannot be
-    // backed, so fail before touching the buddy (no page to unwind).
-    // The min-order fallback is likewise checked after a NULL first
-    // attempt below, before its buddy call.
-    if oo.oo_order() > MAX_BACKING_ORDER {
-        return Err(SlabError::BackingOrderTooLarge(oo.oo_order()));
-    }
+    // (The retired MAX_BACKING_ORDER preflight, M-B.22: no order
+    // bound precedes the buddy call — upstream bounds oo-orders in
+    // calculate_order via slub_max_order = 3, the buddy bounds the
+    // order, and the insert checks the page block against the page
+    // window. There is nothing to preflight before the page exists.)
 
     // 1. the flags composition (slub.c:3459-3461).
     let mut flags = gfp & gfp_allowed_mask;
@@ -1460,22 +1417,29 @@ pub fn allocate_slab(
     let mut pfn = alloc_slab_page(model, zonelist, alloc_gfp, node, &oo, allow_spin)?;
     if pfn.is_none() {
         oo = s.min;
-        if oo.oo_order() > MAX_BACKING_ORDER {
-            return Err(SlabError::BackingOrderTooLarge(oo.oo_order()));
-        }
         pfn = alloc_slab_page(model, zonelist, flags, node, &oo, allow_spin)?;
     }
     let Some(base_pfn) = pfn else {
         return Ok(None);
     };
 
-    // 4. the slab initialization (slub.c:3482-3490). The insert claims
-    // the writable backing; if it fails (geometry fit / freepointer
-    // placement / table capacity) the just-allocated buddy page is
-    // returned first — the failure unwinds with no side table entry,
-    // no vmstat delta and no leaked page.
+    // 4. the slab initialization (slub.c:3482-3490). The insert
+    // zeroes the slab's page block in the page window (the bytes ARE
+    // the block — slab_address, :3495); if it fails (geometry fit /
+    // freepointer placement / table capacity / window coverage) the
+    // just-allocated buddy page is returned first — the failure
+    // unwinds with no side table entry, no vmstat delta and no
+    // leaked page.
     let objects = oo.oo_objects();
-    if let Err(e) = table.insert(base_pfn, cache_id, oo.oo_order(), objects, s.size, s.offset) {
+    if let Err(e) = table.insert(
+        &mut model.page_data,
+        base_pfn,
+        cache_id,
+        oo.oo_order(),
+        objects,
+        s.size,
+        s.offset,
+    ) {
         model.free_page(base_pfn, oo.oo_order())?;
         return Err(e);
     }
@@ -1518,6 +1482,7 @@ pub fn allocate_slab(
 /// partial list = the [`NodeLists`] (the stable base pfns).
 pub fn alloc_from_new_slab(
     table: &mut SlabTable,
+    window: &mut PageData<'_>,
     lists: &mut NodeLists,
     s: &KmemCache,
     base_pfn: u64,
@@ -1557,7 +1522,7 @@ pub fn alloc_from_new_slab(
     while allocated < count {
         let obj = iter.next_index();
         if let Some(ctor) = s.ctor {
-            ctor(table.object_bytes_mut(idx, obj)?);
+            ctor(table.object_bytes_mut(window, idx, obj)?);
         }
         out[allocated as usize] = object_address(base_pfn, stride, obj);
         allocated += 1;
@@ -1568,7 +1533,7 @@ pub fn alloc_from_new_slab(
     //    visit, BEFORE the link lands in the previously visited
     //    object — a ctor can never clobber a chain link).
     table.set_inuse(idx, count)?;
-    build_slab_freelist(table, idx, &mut iter, count, s.ctor)?;
+    build_slab_freelist(table, window, idx, &mut iter, count, s.ctor)?;
 
     // 4. the partial-list add (the lock/discard path recorded dead).
     if needs_add_partial {
@@ -1629,8 +1594,9 @@ pub fn free_slab(
     // unaccount_slab (slub.c:3432-3444).
     vmstat.unaccount(s, order);
 
-    // The side-table entry clear (the tombstone + backing release).
-    table.remove(idx)?;
+    // The side-table entry clear (the tombstone; the window zeroing
+    // of the just-freed page block — M-B.22).
+    table.remove(&mut model.page_data, idx)?;
 
     Ok(())
 }

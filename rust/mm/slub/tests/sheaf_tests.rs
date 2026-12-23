@@ -57,6 +57,16 @@ const PMD_ALIGN: u64 = 2 << 20;
 
 /// The sparse host backing (the buddy dump-fixture pattern,
 /// DELIBERATELY duplicated per test file — witness independence).
+/// The page byte window (M-B.22): the slab bytes ARE the buddy page
+/// blocks, keyed by address (docs/design/backing-owned-pages.md). The
+/// window is leaked zeroed host RAM over the fixture span (the
+/// `sparse_backing` caller-pinned pattern) — every pfn this fixture
+/// can seed or allocate lands inside it; a miss fail-louds as
+/// `SlabError::BackingOutOfRange`.
+fn page_window() -> buddy::PageData<'static> {
+    buddy::PageData::new(0, Box::leak(vec![0u8; 16 << 20].into_boxed_slice()))
+}
+
 fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     let max_pfn = memory
         .iter()
@@ -145,7 +155,7 @@ fn seeded_model() -> Model {
     memory.add(0, 256 << 20).unwrap();
     let spans = zone_spans(&memory, 0x10000);
     let arena = PageArena::new(sparse_backing(&memory));
-    let mut m = BuddyObjModel::new(ZONE_BASE, arena, &spans, false);
+    let mut m = BuddyObjModel::new(ZONE_BASE, arena, page_window(), &spans, false);
     m.memmap_init(&memory, 0x10000).unwrap();
     m.memmap_init_reserved_pages(&RegionList::new(), 0x10000)
         .unwrap();
@@ -216,6 +226,7 @@ fn setup_ab(state: &mut SlubState) -> (u32, u32) {
 /// plumbing — cache_id + the state's lists).
 fn take_from_slab(
     state: &mut SlubState,
+    pages: &mut buddy::PageData<'_>,
     cache_id: u32,
     base_pfn: u64,
     out: &mut [u64],
@@ -224,6 +235,7 @@ fn take_from_slab(
     let s = *state.registry.get(cache_id).unwrap();
     alloc_from_new_slab(
         &mut state.table,
+        pages,
         &mut state.node_lists[cache_id as usize],
         &s,
         base_pfn,
@@ -771,8 +783,8 @@ fn sh6_refill_collection() {
     assert_eq!(s401, 401);
     // The takes: P400 count 61 (3 free), P401 count 59 (5 free).
     let mut out = [0u64; 64];
-    take_from_slab(&mut state, a, 400, &mut out, 61);
-    take_from_slab(&mut state, a, 401, &mut out, 59);
+    take_from_slab(&mut state, &mut model.page_data, a, 400, &mut out, 61);
+    take_from_slab(&mut state, &mut model.page_data, a, 401, &mut out, 59);
     // The partial list order: [P401, P400] (the HEAD-add order).
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_len(), 2);
@@ -805,14 +817,26 @@ fn sh6_refill_collection() {
     let e = state.table.entry(i401).unwrap();
     assert_eq!(e.inuse, 63);
     assert_eq!(e.freelist_head, 63);
-    assert_eq!(state.table.get_freepointer(i401, 63).unwrap(), -1);
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, i401, 63)
+            .unwrap(),
+        -1
+    );
     assert!(e.on_partial);
     // P400: untouched (inuse 61, the freelist 61→62→63, on_partial).
     let i400 = state.table.find_by_pfn(400).unwrap();
     let e = state.table.entry(i400).unwrap();
     assert_eq!(e.inuse, 61);
     assert_eq!(e.freelist_head, 61);
-    assert_eq!(state.table.get_freepointer(i400, 61).unwrap(), 62);
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, i400, 61)
+            .unwrap(),
+        62
+    );
     assert!(e.on_partial);
     // The partial list: [P400, P401] (the collection detached the
     // prefix [P401] → [P400]; the try_return re-added P401 TAIL).
@@ -842,8 +866,8 @@ fn sh6_refill_collection() {
     .expect("block 402")
     .base_pfn;
     assert_eq!(s402, 402);
-    take_from_slab(&mut state, a, 402, &mut out, 63); // 1 free
-                                                      // The partial: [P402, P400, P401] (the P402 add HEAD).
+    take_from_slab(&mut state, &mut model.page_data, a, 402, &mut out, 63); // 1 free
+                                                                            // The partial: [P402, P400, P401] (the P402 add HEAD).
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_at(0).unwrap(), 402);
     // The refill (min = max = 2): NOTE — the baseline's to_fill =
@@ -871,8 +895,20 @@ fn sh6_refill_collection() {
     let e = state.table.entry(i400).unwrap();
     assert_eq!(e.inuse, 62);
     assert_eq!(e.freelist_head, 62);
-    assert_eq!(state.table.get_freepointer(i400, 62).unwrap(), 63);
-    assert_eq!(state.table.get_freepointer(i400, 63).unwrap(), -1);
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, i400, 62)
+            .unwrap(),
+        63
+    );
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, i400, 63)
+            .unwrap(),
+        -1
+    );
     // P402: fully consumed (inuse 64, the freelist NULL, off partial).
     let i402 = state.table.find_by_pfn(402).unwrap();
     let e = state.table.entry(i402).unwrap();
@@ -900,9 +936,12 @@ fn sh7_get_from_partial_node() {
     let zonelist = ZONELIST;
 
     // The empty partial → None.
-    assert_eq!(get_from_partial_node(&mut state, a).unwrap(), None);
     assert_eq!(
-        get_from_partial(&mut state, a, NUMA_NO_NODE, 0).unwrap(),
+        get_from_partial_node(&mut state, &mut model, a).unwrap(),
+        None
+    );
+    assert_eq!(
+        get_from_partial(&mut state, &mut model, a, NUMA_NO_NODE, 0).unwrap(),
         None
     );
 
@@ -921,11 +960,11 @@ fn sh7_get_from_partial_node() {
     .expect("block 500");
     assert_eq!(slab.base_pfn, 500);
     let mut out = [0u64; 1];
-    take_from_slab(&mut state, a, 500, &mut out, 1);
+    take_from_slab(&mut state, &mut model.page_data, a, 500, &mut out, 1);
     assert_eq!(out[0], object_address(500, 64, 0));
 
     // The take 1: object 1 (the freelist head), new head 2, inuse 2.
-    let obj = get_from_partial_node(&mut state, a)
+    let obj = get_from_partial_node(&mut state, &mut model, a)
         .unwrap()
         .expect("the take");
     assert_eq!(obj, object_address(500, 64, 1));
@@ -936,7 +975,7 @@ fn sh7_get_from_partial_node() {
 
     // The take 2: object 2 → the head 3.
     assert_eq!(
-        get_from_partial(&mut state, a, NUMA_NO_NODE, 0)
+        get_from_partial(&mut state, &mut model, a, NUMA_NO_NODE, 0)
             .unwrap()
             .unwrap(),
         object_address(500, 64, 2)
@@ -945,13 +984,13 @@ fn sh7_get_from_partial_node() {
     // The exhaustion: the takes 3..62 leave the head 63; the take of
     // 63 → the new head NULL → remove_partial.
     for expect_idx in 3..63u32 {
-        let obj = get_from_partial(&mut state, a, NUMA_NO_NODE, 0)
+        let obj = get_from_partial(&mut state, &mut model, a, NUMA_NO_NODE, 0)
             .unwrap()
             .expect("the take");
         assert_eq!(obj, object_address(500, 64, expect_idx));
     }
     assert_eq!(state.table.freelist_head(idx).unwrap(), 63);
-    let obj = get_from_partial(&mut state, a, NUMA_NO_NODE, 0)
+    let obj = get_from_partial(&mut state, &mut model, a, NUMA_NO_NODE, 0)
         .unwrap()
         .expect("the last take");
     assert_eq!(obj, object_address(500, 64, 63));
@@ -962,21 +1001,24 @@ fn sh7_get_from_partial_node() {
     assert_eq!(state.table.entry(idx).unwrap().inuse, 64);
     // The empty partial → None again.
     assert_eq!(
-        get_from_partial(&mut state, a, NUMA_NO_NODE, 0).unwrap(),
+        get_from_partial(&mut state, &mut model, a, NUMA_NO_NODE, 0).unwrap(),
         None
     );
 
     // The node boundary (fail-loud outside NUMA_NO_NODE/0).
     assert_eq!(
-        get_from_partial(&mut state, a, 7, 0),
+        get_from_partial(&mut state, &mut model, a, 7, 0),
         Err(SlabError::UnexpectedNode(7))
     );
     // The node 0 (the single-node equivalent — the search runs).
-    assert_eq!(get_from_partial(&mut state, a, 0, 0).unwrap(), None);
+    assert_eq!(
+        get_from_partial(&mut state, &mut model, a, 0, 0).unwrap(),
+        None
+    );
     // The THISNODE early return (node 0 + THISNODE → the node result
     // without the any-path — single-node: the same None).
     assert_eq!(
-        get_from_partial(&mut state, a, 0, gfp::GFP_THISNODE).unwrap(),
+        get_from_partial(&mut state, &mut model, a, 0, gfp::GFP_THISNODE).unwrap(),
         None
     );
 }
@@ -1010,7 +1052,7 @@ fn sh8_free_core() {
     .expect("600");
     assert_eq!(slab.base_pfn, 600);
     let mut out = [0u64; 64];
-    take_from_slab(&mut state, a, 600, &mut out, 64); // FULL — not on partial
+    take_from_slab(&mut state, &mut model.page_data, a, 600, &mut out, 64); // FULL — not on partial
     let slab = new_slab(
         &mut state,
         &mut model,
@@ -1023,7 +1065,7 @@ fn sh8_free_core() {
     .unwrap()
     .expect("601");
     assert_eq!(slab.base_pfn, 601);
-    take_from_slab(&mut state, a, 601, &mut out, 30);
+    take_from_slab(&mut state, &mut model.page_data, a, 601, &mut out, 30);
     let slab = new_slab(
         &mut state,
         &mut model,
@@ -1036,7 +1078,7 @@ fn sh8_free_core() {
     .unwrap()
     .expect("602");
     assert_eq!(slab.base_pfn, 602);
-    take_from_slab(&mut state, a, 602, &mut out, 2);
+    take_from_slab(&mut state, &mut model.page_data, a, 602, &mut out, 2);
     // The partial: [P602, P601] (the HEAD-add order; S600 full — off).
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_len(), 2);
@@ -1124,8 +1166,20 @@ fn sh8_free_core() {
     let e = state.table.entry(i600).unwrap();
     assert_eq!(e.inuse, 62);
     assert_eq!(e.freelist_head, 5);
-    assert_eq!(state.table.get_freepointer(i600, 5).unwrap(), 7);
-    assert_eq!(state.table.get_freepointer(i600, 7).unwrap(), -1);
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, i600, 5)
+            .unwrap(),
+        7
+    );
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, i600, 7)
+            .unwrap(),
+        -1
+    );
     assert!(e.on_partial);
     // The partial: [P602, P601, P600] (the TAIL add).
     let lists = &state.node_lists[a as usize];
@@ -1143,7 +1197,10 @@ fn sh8_free_core() {
     assert_eq!(e.inuse, 29, "the inuse decrement");
     assert_eq!(e.freelist_head, 3, "the freed object = the new head");
     assert_eq!(
-        state.table.get_freepointer(i601, 3).unwrap(),
+        state
+            .table
+            .get_freepointer(&model.page_data, i601, 3)
+            .unwrap(),
         30,
         "the chain merge onto the old head"
     );
@@ -1155,7 +1212,7 @@ fn sh8_free_core() {
     // (non-NULL) → FALSE (the dead path — recorded). ---
     let chain = [5u32, 6];
     assert!(
-        !__slab_try_return_freelist(&mut state, a, 602, &chain).unwrap(),
+        !__slab_try_return_freelist(&mut state, &mut model, a, 602, &chain).unwrap(),
         "the freelist non-NULL gate"
     );
     // The TRUE path (the refill scenario): the collection equivalent
@@ -1175,7 +1232,7 @@ fn sh8_free_core() {
     for (i, c) in chain602.iter_mut().enumerate().take(62) {
         *c = (i + 2) as u32; // the chain 2→3→...→63
     }
-    assert!(__slab_try_return_freelist(&mut state, a, 602, &chain602[..62]).unwrap());
+    assert!(__slab_try_return_freelist(&mut state, &mut model, a, 602, &chain602[..62]).unwrap());
     let e = state.table.entry(i602).unwrap();
     assert_eq!(e.inuse, 2);
     assert_eq!(e.freelist_head, 2);
@@ -1202,7 +1259,7 @@ fn sh8_free_core() {
     .unwrap()
     .expect("603");
     assert_eq!(slab.base_pfn, 603);
-    take_from_slab(&mut state, a, 603, &mut out, 1);
+    take_from_slab(&mut state, &mut model.page_data, a, 603, &mut out, 1);
     assert_eq!(state.node_lists[a as usize].partial_len(), 4);
     let mut p5 = [object_address(603, 64, 0)];
     let mut df5 = DetachedFreelist::NONE;
@@ -1237,7 +1294,7 @@ fn sh8_free_core() {
     .unwrap()
     .expect("604");
     assert_eq!(slab.base_pfn, 604);
-    take_from_slab(&mut state, a, 604, &mut out, 63); // 1 free → partial (len 5)
+    take_from_slab(&mut state, &mut model.page_data, a, 604, &mut out, 63); // 1 free → partial (len 5)
     assert_eq!(state.node_lists[a as usize].partial_len(), 5);
     let slab = new_slab(
         &mut state,
@@ -1254,9 +1311,9 @@ fn sh8_free_core() {
     // The take 0 (the inuse-0 slab → the full chain; partial HEAD —
     // the len 6). Then the partial-HEAD take (S605 is the head) →
     // object 0, inuse 1.
-    take_from_slab(&mut state, a, 605, &mut out, 0);
+    take_from_slab(&mut state, &mut model.page_data, a, 605, &mut out, 0);
     assert_eq!(state.node_lists[a as usize].partial_len(), 6);
-    let obj = get_from_partial_node(&mut state, a)
+    let obj = get_from_partial_node(&mut state, &mut model, a)
         .unwrap()
         .expect("the head take");
     assert_eq!(obj, object_address(605, 64, 0));
@@ -1409,7 +1466,7 @@ fn sh11_sheaf_flush() {
     .expect("800");
     assert_eq!(slab.base_pfn, 800);
     let mut out = [0u64; 4];
-    take_from_slab(&mut state, a, 800, &mut out, 4);
+    take_from_slab(&mut state, &mut model.page_data, a, 800, &mut out, 4);
     let sheaf_id = state.sheaf_pool.alloc(a, 4).unwrap();
     {
         let sheaf = state.sheaf_pool.get_mut(sheaf_id).unwrap();
@@ -1429,9 +1486,18 @@ fn sh11_sheaf_flush() {
     let e = state.table.entry(idx).unwrap();
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0, "the chain head = the last taken");
-    assert_eq!(state.table.get_freepointer(idx, 0).unwrap(), 1);
     assert_eq!(
-        state.table.get_freepointer(idx, 3).unwrap(),
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 0)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, idx, 3)
+            .unwrap(),
         4,
         "the merge onto the old freelist"
     );
@@ -1452,7 +1518,7 @@ fn sh11_sheaf_flush() {
     // (the tail take S801.obj0 → group 1; the round 2 → S800.obj0 →
     // group 2) → two __slab_free calls (both stay on partial — the
     // nr_partial 2 < 5).
-    let obj = get_from_partial_node(&mut state, a)
+    let obj = get_from_partial_node(&mut state, &mut model, a)
         .unwrap()
         .expect("the S800 head take");
     assert_eq!(
@@ -1473,7 +1539,7 @@ fn sh11_sheaf_flush() {
     .expect("801");
     assert_eq!(slab2.base_pfn, 801);
     let mut out2 = [0u64; 1];
-    take_from_slab(&mut state, a, 801, &mut out2, 1);
+    take_from_slab(&mut state, &mut model.page_data, a, 801, &mut out2, 1);
     assert_eq!(state.node_lists[a as usize].partial_len(), 2);
     // Hmm — the partial HEAD after the S801 add = P801 — but the S800
     // take above used the head... (the S800 take ran BEFORE the S801
@@ -1488,7 +1554,13 @@ fn sh11_sheaf_flush() {
     let e = state.table.entry(i801).unwrap();
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0);
-    assert_eq!(state.table.get_freepointer(i801, 0).unwrap(), 1);
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, i801, 0)
+            .unwrap(),
+        1
+    );
     assert!(e.on_partial);
     // S800: inuse 0, the freelist head 0, next[0] = 1 (the old head —
     // the head after the earlier take was 1), on partial.
@@ -1496,7 +1568,13 @@ fn sh11_sheaf_flush() {
     let e = state.table.entry(i800).unwrap();
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0);
-    assert_eq!(state.table.get_freepointer(i800, 0).unwrap(), 1);
+    assert_eq!(
+        state
+            .table
+            .get_freepointer(&model.page_data, i800, 0)
+            .unwrap(),
+        1
+    );
     assert!(e.on_partial);
     // The partial list unchanged (no manipulation).
     assert_eq!(state.node_lists[a as usize].partial_len(), 2);

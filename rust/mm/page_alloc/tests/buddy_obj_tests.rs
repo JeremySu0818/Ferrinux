@@ -6,10 +6,9 @@
 //! guards.
 
 use buddy::{
-    zone_spans, MemmapSpan, PageArena, PageObj, BuddyObjError, BuddyObjModel,
-    SectionTable, MIGRATE_MOVABLE, MIGRATE_TYPES, NR_PAGE_ORDERS,
-    NR_SECTION_ROOTS, PAGE_OBJ_SIZE, PAGE_TYPE_NONE, PG_RESERVED,
-    PAGES_PER_SECTION, FPI_NONE, MAX_NR_ZONES, SECTION_MAP_SIZE,
+    zone_spans, BuddyObjError, BuddyObjModel, MemmapSpan, PageArena, PageObj, SectionTable,
+    FPI_NONE, MAX_NR_ZONES, MIGRATE_MOVABLE, MIGRATE_TYPES, NR_PAGE_ORDERS, NR_SECTION_ROOTS,
+    PAGES_PER_SECTION, PAGE_OBJ_SIZE, PAGE_TYPE_NONE, PG_RESERVED, SECTION_MAP_SIZE,
 };
 use memblock::RegionList;
 
@@ -37,6 +36,13 @@ struct Fixture<'a> {
 /// same caller-pinned-stability contract the payload satisfies via
 /// memblock reservations). The C-era backing layout: root table +
 /// chunks + usemaps + one PMD block per present section.
+/// The page byte window (M-B.22): the buddy model never touches it
+/// (no SLUB byte consumer in these fixtures — the window only needs
+/// to exist, docs/design/backing-owned-pages.md §4).
+fn page_window() -> buddy::PageData<'static> {
+    buddy::PageData::new(0, Box::leak(vec![0u8; 4096].into_boxed_slice()))
+}
+
 fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     let max_pfn = memory
         .iter()
@@ -54,14 +60,13 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     let raw = backing.as_mut_ptr() as u64;
     let base = (raw + PMD_ALIGN - 1) & !(PMD_ALIGN - 1);
     std::mem::forget(backing); // the identity addresses live forever
-    // SAFETY (test): `backing` is leaked so [base, base + need)
-    // (sized above, inside the buffer — base ≤ raw + PMD_ALIGN) is
-    // exclusively owned here; the roots slice covers exactly the
-    // root-table region and the bump cursor starts beyond it (no
-    // aliasing); base is 2 MiB-aligned so every 2 MiB/64-aligned
-    // allocation lands aligned.
-    let roots =
-        unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
+                               // SAFETY (test): `backing` is leaked so [base, base + need)
+                               // (sized above, inside the buffer — base ≤ raw + PMD_ALIGN) is
+                               // exclusively owned here; the roots slice covers exactly the
+                               // root-table region and the bump cursor starts beyond it (no
+                               // aliasing); base is 2 MiB-aligned so every 2 MiB/64-aligned
+                               // allocation lands aligned.
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -90,14 +95,10 @@ fn boot(memory: &RegionList, reserved: &RegionList) -> Fixture<'static> {
         .unwrap_or(0);
     let max_low = max_pfn;
     let spans = zone_spans(memory, max_low);
-    let mobility_disabled =
-        buddy::mobility_disabled_from_present(&spans.zone_present);
+    let mobility_disabled = buddy::mobility_disabled_from_present(&spans.zone_present);
     let arena = PageArena::new(sparse_backing(memory));
-    let mut model =
-        BuddyObjModel::new(ZONE_BASE, arena, &spans, mobility_disabled);
-    model
-        .memmap_init(memory, max_pfn)
-        .expect("memmap_init");
+    let mut model = BuddyObjModel::new(ZONE_BASE, arena, page_window(), &spans, mobility_disabled);
+    model.memmap_init(memory, max_pfn).expect("memmap_init");
     model
         .memmap_init_reserved_pages(reserved, max_pfn)
         .expect("reserved marking");
@@ -164,18 +165,14 @@ fn page_state_semantics() {
     assert!(p.is_buddy());
     assert!(p.set_buddy().is_ok()); // idempotent (the C guard leg)
     p.page_type = 0xf5 << 24; // PGTY_slab — a foreign type
-    assert_eq!(
-        p.set_buddy(),
-        Err(buddy::ObjError::SetBuddyCollision)
-    );
-    assert_eq!(
-        p.clear_buddy(),
-        Err(buddy::ObjError::ClearBuddyCollision)
-    );
+    assert_eq!(p.set_buddy(), Err(buddy::ObjError::SetBuddyCollision));
+    assert_eq!(p.clear_buddy(), Err(buddy::ObjError::ClearBuddyCollision));
     // init_single_page: zero + links + refcount 1 + mapcount -1 + the
     // INIT_LIST_HEAD self-link.
-    let mut q = PageObj::default();
-    q.private = 0xdead;
+    let mut q = PageObj {
+        private: 0xdead,
+        ..Default::default()
+    };
     q.init_single_page(7, 0, 0, 0xABCD_0000);
     assert_eq!(q.private, 0);
     assert_eq!(q.ref_count(), 1);
@@ -281,16 +278,11 @@ fn object_free_scenario(name: &str, mr: &[(u64, u64)], br: &[(u64, u64)]) {
                 let mut sorted = v.clone();
                 sorted.sort_unstable();
                 sorted.dedup();
-                assert_eq!(
-                    v.len(),
-                    sorted.len(),
-                    "{name}: cell {z}/{o}/{mt} repeat"
-                );
+                assert_eq!(v.len(), sorted.len(), "{name}: cell {z}/{o}/{mt} repeat");
                 cell += v.len();
             }
             assert_eq!(
-                cell,
-                fx.model.zones[z].free_area[o].nr_free as usize,
+                cell, fx.model.zones[z].free_area[o].nr_free as usize,
                 "{name}: cell {z}/{o} nr_free vs walks"
             );
         }
@@ -327,11 +319,7 @@ fn object_free_corpus() {
         &[(0, 64 << 20)],
         &[(0, 1 << 20), (0x10000, 0x20000)],
     );
-    object_free_scenario(
-        "b4-max-low-clamp",
-        &[(0, 6 << 20)],
-        &[(0, 1 << 20)],
-    );
+    object_free_scenario("b4-max-low-clamp", &[(0, 6 << 20)], &[(0, 1 << 20)]);
     object_free_scenario(
         "hole-in-section",
         &[(0, 16 << 20), (48 << 20, 16 << 20)],
@@ -389,14 +377,11 @@ fn fpi_none_merge_likely_tail() {
 
     // Unhook 0x38 (the rmqueue-leg), then the FPI_NONE free.
     fx.model
-        .del_page_from_free_list_accounted(
-            0x38,
-            0,
-            2,
-            MIGRATE_MOVABLE,
-        )
+        .del_page_from_free_list_accounted(0x38, 0, 2, MIGRATE_MOVABLE)
         .expect("unhook");
-    fx.model.free_pages_ok(0x38, 2, FPI_NONE).expect("FPI_NONE free");
+    fx.model
+        .free_pages_ok(0x38, 2, FPI_NONE)
+        .expect("FPI_NONE free");
     let mut o2 = Vec::new();
     fx.model
         .walk_free_list(0, 2, MIGRATE_MOVABLE as usize, |p| {
@@ -429,14 +414,24 @@ fn fpi_none_merge_unlikely_head() {
         .unwrap();
         v
     };
-    assert_eq!(read_o3(&fx.model), vec![0, 0x20], "the o3 geometry is pinned");
+    assert_eq!(
+        read_o3(&fx.model),
+        vec![0, 0x20],
+        "the o3 geometry is pinned"
+    );
 
     // Unhook 0 (the rmqueue-leg), then the FPI_NONE free.
     fx.model
         .del_page_from_free_list_accounted(0, 0, 3, MIGRATE_MOVABLE)
         .expect("unhook");
-    fx.model.free_pages_ok(0, 3, FPI_NONE).expect("FPI_NONE free");
-    assert_eq!(read_o3(&fx.model), vec![0, 0x20], "HEAD insert (merge unlikely)");
+    fx.model
+        .free_pages_ok(0, 3, FPI_NONE)
+        .expect("FPI_NONE free");
+    assert_eq!(
+        read_o3(&fx.model),
+        vec![0, 0x20],
+        "HEAD insert (merge unlikely)"
+    );
     assert!(fx.model.memmap.page(0).unwrap().is_buddy());
     assert_eq!(fx.model.nr_free_pages(), 0x18);
 }
@@ -455,8 +450,8 @@ fn hole_and_reserved_page_states() {
     assert!(k.is_reserved());
     assert_eq!(k.ref_count(), 1);
     assert_eq!(k.zonenum(), 0); // DMA
-    // The hole [0x1000, 0xC000): valid (same 128M section) ->
-    // __init_single_page + __SetPageReserved, NOT on any list.
+                                // The hole [0x1000, 0xC000): valid (same 128M section) ->
+                                // __init_single_page + __SetPageReserved, NOT on any list.
     let h = fx.model.memmap.page(0x2000).unwrap();
     assert!(h.is_reserved());
     assert_eq!(h.ref_count(), 1);
@@ -498,12 +493,11 @@ fn corrupt_list_detected() {
 fn buddy_set_collision_on_live_state() {
     // A reserved page carrying a foreign page_type must refuse the
     // buddy type (the VM_BUG collider stays live through the model).
-    let mut p = PageObj::default();
-    p.page_type = 0xf4 << 24; // PGTY_hugetlb
-    assert_eq!(
-        p.set_buddy(),
-        Err(buddy::ObjError::SetBuddyCollision)
-    );
+    let mut p = PageObj {
+        page_type: 0xf4 << 24, // PGTY_hugetlb
+        ..Default::default()
+    };
+    assert_eq!(p.set_buddy(), Err(buddy::ObjError::SetBuddyCollision));
 }
 
 // ---------------------------------------------------------------------------
@@ -550,7 +544,10 @@ fn free_reserved_pages_state_and_folds() {
     // !IS_ALIGNED) and order > MAX_PAGE_ORDER.
     assert_eq!(
         f.model.free_reserved_pages(2049, 1),
-        Err(BuddyObjError::MisalignedFree { pfn: 2049, order: 1 })
+        Err(BuddyObjError::MisalignedFree {
+            pfn: 2049,
+            order: 1
+        })
     );
     assert_eq!(
         f.model.free_reserved_pages(0, 11),

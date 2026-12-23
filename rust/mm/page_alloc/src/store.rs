@@ -100,3 +100,121 @@ impl<'a> PageArena<'a> {
         Some(unsafe { &mut *(a as *mut PageObj) })
     }
 }
+
+/// The DIRECT-MAP page byte store (M-B.22, design
+/// docs/design/backing-owned-pages.md). Upstream a page block's
+/// bytes ARE memory: `allocate_slab` writes objects, freepointers
+/// and ctor state at `slab_address(slab) + off` (slub.c:3495) and
+/// `__free_slab` (:3522+) hands the SAME block back — there is no
+/// side pool of page bytes. The model mirrors this with ONE window
+/// over the managed page span keyed by address: byte access at
+/// kernel address `addr` is `bytes[addr - base_pfn * 4096]` — the
+/// direct-map translation. A slab's bytes exist exactly while the
+/// buddy holds its block; releasing needs no window bookkeeping
+/// (the next owner's producer re-initializes, mirroring upstream's
+/// unspecified fresh-page contents; the SLUB model's insert-zeroing
+/// is the slub-side determinism convention, not storage here).
+///
+/// The window covers the model's managed span (the identity-world
+/// contract: physical address = virtual address). Addresses outside
+/// the window translate to `None` — every consumer fail-louds
+/// rather than aliasing.
+pub struct PageData<'a> {
+    /// The window's first pfn (the identity-world base).
+    pub base_pfn: u64,
+    /// The window bytes: `(span pfns) * 4096`, addressed by
+    /// `addr - base_pfn * 4096`.
+    bytes: &'a mut [u8],
+}
+
+impl core::fmt::Debug for PageData<'_> {
+    /// Compact (the window is span-sized — printing bytes is never
+    /// wanted).
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("PageData")
+            .field("base_pfn", &self.base_pfn)
+            .field("span_bytes", &self.bytes.len())
+            .finish()
+    }
+}
+
+impl<'a> PageData<'a> {
+    /// The window over caller-supplied storage for the span
+    /// starting at `base_pfn` (the caller sizes the slice to
+    /// `(max_pfn - base_pfn) << 12`; the payload: the identity-
+    /// mapped RAM span, the host tests: a leaked zeroed buffer —
+    /// both caller-pinned for the model's lifetime).
+    pub const fn new(base_pfn: u64, bytes: &'a mut [u8]) -> Self {
+        PageData { base_pfn, bytes }
+    }
+
+    /// The window's first kernel address (`base_pfn << 12` — the
+    /// identity-world `page_address`).
+    #[inline]
+    pub const fn window_base(&self) -> u64 {
+        self.base_pfn << 12
+    }
+
+    /// The translated byte range for `[addr, addr + len)` (None =
+    /// outside the window — the fail-loud carrier).
+    #[inline]
+    fn range(&self, addr: u64, len: usize) -> Option<core::ops::Range<usize>> {
+        let off = addr.checked_sub(self.window_base())?;
+        let end = off.checked_add(len as u64)?;
+        if end > self.bytes.len() as u64 {
+            return None;
+        }
+        Some(off as usize..end as usize)
+    }
+
+    /// Whether `[addr, addr + len)` lies inside the window.
+    #[inline]
+    pub fn covers(&self, addr: u64, len: usize) -> bool {
+        self.range(addr, len).is_some()
+    }
+
+    /// The live bytes at `[addr, addr + len)` (None = outside the
+    /// window).
+    #[inline]
+    pub fn bytes(&self, addr: u64, len: usize) -> Option<&[u8]> {
+        let r = self.range(addr, len)?;
+        Some(&self.bytes[r])
+    }
+
+    /// The mutable live bytes at `[addr, addr + len)`.
+    #[inline]
+    pub fn bytes_mut(&mut self, addr: u64, len: usize) -> Option<&mut [u8]> {
+        let r = self.range(addr, len)?;
+        Some(&mut self.bytes[r])
+    }
+
+    /// Copy `data` to the window at `addr` (None = outside the
+    /// window; nothing is written then — the access is all-or-
+    /// nothing, like a bounded copy).
+    #[inline]
+    pub fn write_bytes(&mut self, addr: u64, data: &[u8]) -> Option<()> {
+        let len = data.len();
+        let r = self.range(addr, len)?;
+        self.bytes[r].copy_from_slice(data);
+        Some(())
+    }
+
+    /// Read `buf.len()` window bytes at `addr` into `buf` (None =
+    /// outside the window; `buf` untouched then).
+    #[inline]
+    pub fn read_bytes(&self, addr: u64, buf: &mut [u8]) -> Option<()> {
+        let len = buf.len();
+        let r = self.range(addr, len)?;
+        buf.copy_from_slice(&self.bytes[r]);
+        Some(())
+    }
+
+    /// Fill `len` window bytes at `addr` with `val` (None = outside
+    /// the window; nothing written then).
+    #[inline]
+    pub fn fill_bytes(&mut self, addr: u64, len: usize, val: u8) -> Option<()> {
+        let r = self.range(addr, len)?;
+        self.bytes[r].fill(val);
+        Some(())
+    }
+}

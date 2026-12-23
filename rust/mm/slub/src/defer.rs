@@ -135,7 +135,9 @@ pub fn run_deferred_work(
         // `set_freepointer(s, x, NULL)`: the llist link must not
         // survive into the freelist (upstream: avoid false
         // "Freepointer corruption" detection).
-        state.table.set_freepointer(idx, obj_idx, -1)?;
+        state
+            .table
+            .set_freepointer(&mut model.page_data, idx, obj_idx, -1)?;
         let mut chain = [0u32; crate::slab::MAX_OBJS_PER_SLAB];
         chain[0] = obj_idx;
         __slab_free(

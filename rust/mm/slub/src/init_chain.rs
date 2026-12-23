@@ -503,11 +503,20 @@ pub fn early_kmem_cache_node_alloc(
                                                        // [BUG_ON(!n) (:7876) — the iter always yields obj0 (a fresh slab)
                                                        //  — dead.]
                                                        // set_freepointer(kmem_cache_node, n, NULL) (:7877).
-    state.table.set_freepointer(idx, 0, -1)?;
+    state
+        .table
+        .set_freepointer(&mut model.page_data, idx, 0, -1)?;
 
     // 5. the inuse + the freelist build (the iter at obj1).
     state.table.set_inuse(idx, 1)?;
-    build_slab_freelist(&mut state.table, idx, &mut iter, 1, None)?;
+    build_slab_freelist(
+        &mut state.table,
+        &mut model.page_data,
+        idx,
+        &mut iter,
+        1,
+        None,
+    )?;
 
     // [6./7. — the recorded dead/abstracted steps.]
     // 8. the node counters (slab->objects — the full slab).

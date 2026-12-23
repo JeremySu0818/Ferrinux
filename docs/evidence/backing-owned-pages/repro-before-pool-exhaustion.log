@@ -1,0 +1,23 @@
+   Compiling slub v0.0.0 (/home/jeremy/ferrinux/rust/mm/slub)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running tests/backing_tests.rs (target/debug/deps/backing_tests-1bc707a66c5112cd)
+
+running 2 tests
+test backing_freepointer_and_address_paths_share_storage ... ok
+test backing_buddy_exhaustion_is_the_only_slab_failure ... FAILED
+
+failures:
+
+---- backing_buddy_exhaustion_is_the_only_slab_failure stdout ----
+
+thread 'backing_buddy_exhaustion_is_the_only_slab_failure' (3879621) panicked at mm/slub/tests/backing_tests.rs:155:29:
+slab 17 of 17 failed: BackingPoolExhausted(8)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    backing_buddy_exhaustion_is_the_only_slab_failure
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test backing_tests`

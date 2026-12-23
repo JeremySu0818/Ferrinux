@@ -19,9 +19,9 @@
 //!   32..40 vm_file: u64
 //!   40     allocated: bool
 
-use buddy::BuddyObjModel;
+use buddy::{BuddyObjModel, PageData};
 use slub::cache::KmemCache;
-use slub::pool::BackedObjectPool;
+use slub::pool::{BackedObjectPool, PoolParts};
 use slub::slab::SlabError;
 
 use super::{VmArea, VmaStore, MAX_VMAS, VM_SPECIAL};
@@ -29,9 +29,12 @@ use super::{VmArea, VmaStore, MAX_VMAS, VM_SPECIAL};
 /// The record size in backing bytes (one pool object).
 pub const VMA_RECORD_LEN: usize = 64;
 
-/// A sorted VMA store whose records live in SLUB backing memory.
-pub struct SlabMmStruct {
-    pool: BackedObjectPool,
+/// A sorted VMA store whose records live in SLUB backing memory —
+/// the page window bytes of the pool's slab (M-B.22; the
+/// `'w`/`'a` lifetimes are the pool's window borrow, see
+/// [`BackedObjectPool`]).
+pub struct SlabMmStruct<'w, 'a: 'w> {
+    pool: BackedObjectPool<'w, 'a>,
     /// Sorted by `vm_start`; `None` entries only trail the live prefix.
     slots: [Option<u64>; MAX_VMAS],
     pub task_size: u64,
@@ -41,11 +44,24 @@ pub struct SlabMmStruct {
     pub start_brk: u64,
 }
 
-impl SlabMmStruct {
+/// The store's owned parts after [`SlabMmStruct::into_parts`] (the
+/// window borrow separated — [`Self::free_mm`] then takes the model
+/// again).
+pub struct SlabMmStructParts {
+    pool: PoolParts,
+    pub slots: [Option<u64>; MAX_VMAS],
+    pub task_size: u64,
+    pub locked_vm: u64,
+    pub mmap_base: u64,
+    pub brk: u64,
+    pub start_brk: u64,
+}
+
+impl<'w, 'a: 'w> SlabMmStruct<'w, 'a> {
     /// Claim the backing slab for a 64-byte-stride cache.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        model: &mut BuddyObjModel<'_>,
+        model: &'w mut BuddyObjModel<'a>,
         zonelist: &[usize],
         cache_id: u32,
         cache: &KmemCache,
@@ -56,7 +72,14 @@ impl SlabMmStruct {
     ) -> Result<Self, SlabError> {
         Ok(Self {
             pool: BackedObjectPool::new(
-                model, zonelist, cache_id, cache, gfp, gfp_allowed_mask, alloc_flags, node,
+                model,
+                zonelist,
+                cache_id,
+                cache,
+                gfp,
+                gfp_allowed_mask,
+                alloc_flags,
+                node,
             )?,
             slots: core::array::from_fn(|_| None),
             // The MmStruct::default values.
@@ -66,6 +89,25 @@ impl SlabMmStruct {
             brk: 0,
             start_brk: 0,
         })
+    }
+
+    /// Split into the owned [`SlabMmStructParts`] and the window
+    /// borrow (the pool rule: binding the window to `_` ends the
+    /// model borrow before the parts' buddy return).
+    pub fn into_parts(self) -> (SlabMmStructParts, &'w mut PageData<'a>) {
+        let (pool, pages) = self.pool.into_parts();
+        (
+            SlabMmStructParts {
+                pool,
+                slots: self.slots,
+                task_size: self.task_size,
+                locked_vm: self.locked_vm,
+                mmap_base: self.mmap_base,
+                brk: self.brk,
+                start_brk: self.start_brk,
+            },
+            pages,
+        )
     }
 
     /// `mm->map_count`.
@@ -170,11 +212,6 @@ impl SlabMmStruct {
         true
     }
 
-    /// Release the backing slab to the buddy.
-    pub fn free_mm(&mut self, model: &mut BuddyObjModel<'_>) -> Result<(), SlabError> {
-        self.pool.free_pool(model)
-    }
-
     /// Replace the record at slot `idx` (the `VmaStore` write).
     pub fn set(&mut self, idx: usize, vma: VmArea) -> bool {
         match self.slots.get(idx).copied().flatten() {
@@ -204,10 +241,7 @@ impl SlabMmStruct {
         let mut right = v;
         right.vm_start = addr;
         right.vm_pgoff += (addr - v.vm_start) >> 12;
-        self.set(idx, VmArea {
-            vm_end: addr,
-            ..v
-        });
+        self.set(idx, VmArea { vm_end: addr, ..v });
         self.insert(right)
     }
 
@@ -245,7 +279,17 @@ pub fn deserialize(buf: &[u8; VMA_RECORD_LEN]) -> VmArea {
     }
 }
 
-impl VmaStore for SlabMmStruct {
+impl SlabMmStructParts {
+    /// Release the backing slab to the buddy (the window borrow must
+    /// have ended via [`SlabMmStruct::into_parts`] — the caller's
+    /// `let (parts, _) = mm.into_parts();`).
+    pub fn free_mm(mut self, model: &mut BuddyObjModel<'_>) -> Result<Self, SlabError> {
+        self.pool = self.pool.free_pool(model)?;
+        Ok(self)
+    }
+}
+
+impl VmaStore for SlabMmStruct<'_, '_> {
     fn map_count(&self) -> usize {
         SlabMmStruct::map_count(self)
     }
@@ -339,9 +383,9 @@ impl VmaStore for SlabMmStruct {
             }
         }
         // Next-only merge (top-down placements insert below a VMA).
-        if let Some(ni) = (0..self.map_count()).find(|&i| {
-            self.get(i).is_some_and(|v| v.vm_start == end)
-        }) {
+        if let Some(ni) =
+            (0..self.map_count()).find(|&i| self.get(i).is_some_and(|v| v.vm_start == end))
+        {
             let next = self.get(ni).expect("next slot");
             if next.vm_flags == flags
                 && next.vm_file == file
@@ -372,10 +416,7 @@ impl VmaStore for SlabMmStruct {
         // Reuse existing slot addresses in order (a split needs at
         // most one fresh object, available when map_count < MAX);
         // free only the surplus old addresses after the swap.
-        let old = core::mem::replace(
-            &mut self.slots,
-            core::array::from_fn(|_| None),
-        );
+        let old = core::mem::replace(&mut self.slots, core::array::from_fn(|_| None));
         let mut new_slots = [None; MAX_VMAS];
         for (i, vma) in vmas.iter().enumerate() {
             match old.get(i).copied().flatten() {

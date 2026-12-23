@@ -114,18 +114,14 @@
 //! `pfn < max_pfn` bound) — the same partition the F.3b region-
 //! overlap witness computed.
 
-use crate::alloc::{
-    PCP_BATCH_SCALE_MAX, PCPF_FREE_HIGH_BATCH, PCPF_PREV_FREE_HIGH_ORDER,
-};
+use crate::alloc::{PCPF_FREE_HIGH_BATCH, PCPF_PREV_FREE_HIGH_ORDER, PCP_BATCH_SCALE_MAX};
 use crate::free::{
-    migratetype_is_mergeable, FreeRangeWalk, ZoneSpans, MAX_NR_ZONES,
-    MAX_PAGE_ORDER, MIGRATE_MOVABLE, MIGRATE_PCPTYPES, MIGRATE_TYPES,
-    NR_PAGE_ORDERS, PAGEBLOCK_NR_PAGES, PAGEBLOCK_ORDER, ZONE_MOVABLE,
+    migratetype_is_mergeable, FreeRangeWalk, ZoneSpans, MAX_NR_ZONES, MAX_PAGE_ORDER,
+    MIGRATE_MOVABLE, MIGRATE_PCPTYPES, MIGRATE_TYPES, NR_PAGE_ORDERS, PAGEBLOCK_NR_PAGES,
+    PAGEBLOCK_ORDER, ZONE_MOVABLE,
 };
-use crate::obj::{
-    PageObj, ObjError, PAGE_FLAGS_CHECK_AT_PREP, PAGE_TYPE_NONE,
-};
-use crate::store::PageArena;
+use crate::obj::{ObjError, PageObj, PAGE_FLAGS_CHECK_AT_PREP, PAGE_TYPE_NONE};
+use crate::store::{PageArena, PageData};
 use memblock::{pfn_down, pfn_up, RegionList};
 
 /// mmzone.h struct free_area (the DWARF pin at the module head).
@@ -281,6 +277,11 @@ pub(crate) enum Slot {
 pub struct BuddyObjModel<'a> {
     pub zones: [ZoneObj; MAX_NR_ZONES],
     pub memmap: PageArena<'a>,
+    /// The DIRECT-MAP byte window (M-B.22 — the slab bytes ARE the
+    /// page blocks: slub.c:3495 `start = slab_address(slab)`; design
+    /// docs/design/backing-owned-pages.md). Consumers key access by
+    /// kernel address; the window covers the managed span.
+    pub page_data: PageData<'a>,
     /// The node id (the single-node boot slice).
     pub node_id: u64,
     /// The identity address of `zones[0]` — the C `struct zone *`
@@ -312,9 +313,9 @@ pub struct BuddyObjModel<'a> {
 }
 
 impl<'a> BuddyObjModel<'a> {
-    /// The model over an arena. `zone_base_addr` is the STABLE
-    /// identity address of the zones array (see the field docs — the
-    /// links hold these addresses). The free-list heads are
+    /// The model over an arena + page window. `zone_base_addr` is the
+    /// STABLE identity address of the zones array (see the field docs
+    /// — the links hold these addresses). The free-list heads are
     /// INIT_LIST_HEAD-ed (free_area_init_core's INIT_LIST_HEAD loop —
     /// the empty-list self-links carry the head ADDRESSES exactly as
     /// C). `spans` are the node-clamped zone spans (the payload: the
@@ -322,14 +323,15 @@ impl<'a> BuddyObjModel<'a> {
     pub fn new(
         zone_base_addr: u64,
         memmap: PageArena<'a>,
+        page_data: PageData<'a>,
         spans: &ZoneSpans,
         mobility_disabled: bool,
     ) -> Self {
-        let zones =
-            core::array::from_fn(|z| Self::build_zone(z, spans, zone_base_addr));
+        let zones = core::array::from_fn(|z| Self::build_zone(z, spans, zone_base_addr));
         BuddyObjModel {
             zones,
             memmap,
+            page_data,
             node_id: 0,
             zone_base_addr,
             mobility_disabled,
@@ -364,11 +366,8 @@ impl<'a> BuddyObjModel<'a> {
         };
         for (o, area) in zone.free_area.iter_mut().enumerate() {
             for (mt, head) in area.free_list.iter_mut().enumerate() {
-                let a = zone_base_addr
-                    + z as u64 * zone_size
-                    + fa_off
-                    + o as u64 * 72
-                    + mt as u64 * 16;
+                let a =
+                    zone_base_addr + z as u64 * zone_size + fa_off + o as u64 * 72 + mt as u64 * 16;
                 head.next = a;
                 head.prev = a;
             }
@@ -397,20 +396,19 @@ impl<'a> BuddyObjModel<'a> {
     ///   memblock-RESERVED memory, never freed while the boot slice
     ///   runs).
     #[allow(unsafe_code)] // see the crate-level note (the single
-    // reviewed exception): the raw writes here are the payload
-    // static-slot in-place construction (boot-stack budget).
+                          // reviewed exception): the raw writes here are the payload
+                          // static-slot in-place construction (boot-stack budget).
     pub unsafe fn init_in_place(
         dst: *mut BuddyObjModel<'a>,
         memmap: PageArena<'a>,
+        page_data: PageData<'a>,
         spans: &ZoneSpans,
         mobility_disabled: bool,
     ) {
         // SAFETY: the caller contract (dst valid, aligned for the
         // type — hence for every field, `zones` included).
         let zone_base_addr = unsafe {
-            (dst as *const u8)
-                .add(core::mem::offset_of!(BuddyObjModel<'a>, zones))
-                as u64
+            (dst as *const u8).add(core::mem::offset_of!(BuddyObjModel<'a>, zones)) as u64
         };
         // SAFETY: the caller contract above; every field of the
         // target is written exactly once below and the function
@@ -423,22 +421,17 @@ impl<'a> BuddyObjModel<'a> {
                 core::ptr::addr_of_mut!((*dst).zones[z]).write(zone);
             }
             core::ptr::addr_of_mut!((*dst).memmap).write(memmap);
+            core::ptr::addr_of_mut!((*dst).page_data).write(page_data);
             core::ptr::addr_of_mut!((*dst).node_id).write(0);
-            core::ptr::addr_of_mut!((*dst).zone_base_addr)
-                .write(zone_base_addr);
-            core::ptr::addr_of_mut!((*dst).mobility_disabled)
-                .write(mobility_disabled);
+            core::ptr::addr_of_mut!((*dst).zone_base_addr).write(zone_base_addr);
+            core::ptr::addr_of_mut!((*dst).mobility_disabled).write(mobility_disabled);
             core::ptr::addr_of_mut!((*dst).totalram_pages).write(0);
             core::ptr::addr_of_mut!((*dst).highest_memmap_pfn).write(0);
             core::ptr::addr_of_mut!((*dst).trylock_free_pages)
                 .cast::<u8>()
-                .write_bytes(
-                    0,
-                    MAX_NR_ZONES * core::mem::size_of::<u64>(),
-                );
+                .write_bytes(0, MAX_NR_ZONES * core::mem::size_of::<u64>());
             core::ptr::addr_of_mut!((*dst).last_freed).write(0);
-            core::ptr::addr_of_mut!((*dst).pcp)
-                .write(crate::alloc::PcpState::new());
+            core::ptr::addr_of_mut!((*dst).pcp).write(crate::alloc::PcpState::new());
         }
     }
 
@@ -495,9 +488,7 @@ impl<'a> BuddyObjModel<'a> {
                     p.next = v;
                 }
             }
-            Slot::Head(z, o, mt) => {
-                self.zones[z].free_area[o].free_list[mt as usize].next = v
-            }
+            Slot::Head(z, o, mt) => self.zones[z].free_area[o].free_list[mt as usize].next = v,
         }
     }
 
@@ -508,9 +499,7 @@ impl<'a> BuddyObjModel<'a> {
                     p.prev = v;
                 }
             }
-            Slot::Head(z, o, mt) => {
-                self.zones[z].free_area[o].free_list[mt as usize].prev = v
-            }
+            Slot::Head(z, o, mt) => self.zones[z].free_area[o].free_list[mt as usize].prev = v,
         }
     }
 
@@ -552,11 +541,7 @@ impl<'a> BuddyObjModel<'a> {
     }
 
     /// `list_add_tail(new, head)`.
-    pub(crate) fn list_add_tail(
-        &mut self,
-        new: Slot,
-        head: Slot,
-    ) -> Result<(), BuddyObjError> {
+    pub(crate) fn list_add_tail(&mut self, new: Slot, head: Slot) -> Result<(), BuddyObjError> {
         let prev = self.resolve_slot(self.read_prev(head), head)?;
         self.list_add_slots(new, prev, head);
         Ok(())
@@ -565,11 +550,7 @@ impl<'a> BuddyObjModel<'a> {
     /// `list_del(entry)` (the __list_del_entry links + the POISON
     /// writes; the __list_del_entry_valid catcher is the LIVE
     /// resolve_slot).
-    pub(crate) fn list_del(
-        &mut self,
-        entry: Slot,
-        head: Slot,
-    ) -> Result<(), BuddyObjError> {
+    pub(crate) fn list_del(&mut self, entry: Slot, head: Slot) -> Result<(), BuddyObjError> {
         let next_addr = self.read_next(entry);
         let prev_addr = self.read_prev(entry);
         let next = self.resolve_slot(next_addr, head)?;
@@ -685,7 +666,11 @@ impl<'a> BuddyObjModel<'a> {
     ) -> Result<(), BuddyObjError> {
         let found = self.get_pfnblock_migratetype(pfn);
         if found != mt {
-            return Err(BuddyObjError::MigratetypeMismatch { pfn, expected: mt, found });
+            return Err(BuddyObjError::MigratetypeMismatch {
+                pfn,
+                expected: mt,
+                found,
+            });
         }
         let head = Slot::Head(zone, order, mt);
         let new = Slot::Page(pfn);
@@ -712,7 +697,11 @@ impl<'a> BuddyObjModel<'a> {
     ) -> Result<(), BuddyObjError> {
         let found = self.get_pfnblock_migratetype(pfn);
         if found != mt {
-            return Err(BuddyObjError::MigratetypeMismatch { pfn, expected: mt, found });
+            return Err(BuddyObjError::MigratetypeMismatch {
+                pfn,
+                expected: mt,
+                found,
+            });
         }
         // page_reported → __ClearPageReported: PAGE_REPORTING unset →
         // never reported (recorded).
@@ -813,7 +802,9 @@ impl<'a> BuddyObjModel<'a> {
     }
 
     fn page(&self, pfn: u64) -> Result<&PageObj, BuddyObjError> {
-        self.memmap.page(pfn).ok_or(BuddyObjError::PfnOutOfRange { pfn })
+        self.memmap
+            .page(pfn)
+            .ok_or(BuddyObjError::PfnOutOfRange { pfn })
     }
 
     // ------------------------------------------------------------------
@@ -854,8 +845,8 @@ impl<'a> BuddyObjModel<'a> {
             // compaction_capture: capc NULL at boot → false.
 
             buddy_pfn = pfn ^ (1u64 << order); // __find_buddy_pfn
-            // find_buddy_page_pfn + page_is_buddy — the arena bound is
-            // the validity argument's LIVE carrier.
+                                               // find_buddy_page_pfn + page_is_buddy — the arena bound is
+                                               // the validity argument's LIVE carrier.
             let buddy = self
                 .memmap
                 .page(buddy_pfn)
@@ -872,8 +863,7 @@ impl<'a> BuddyObjModel<'a> {
             if order >= PAGEBLOCK_ORDER {
                 buddy_mt = self.get_pfnblock_migratetype(buddy_pfn);
                 if mt != buddy_mt
-                    && !(migratetype_is_mergeable(mt)
-                        && migratetype_is_mergeable(buddy_mt))
+                    && !(migratetype_is_mergeable(mt) && migratetype_is_mergeable(buddy_mt))
                 {
                     break;
                 }
@@ -884,12 +874,7 @@ impl<'a> BuddyObjModel<'a> {
             // (page_alloc.c:975) and merges do not change the page
             // total — only the list membership (the accounted
             // del_page_from_free_list is the rmqueue path's entry).
-            self.del_page_from_free_list(
-                buddy_pfn,
-                zone,
-                order as usize,
-                buddy_mt,
-            )?;
+            self.del_page_from_free_list(buddy_pfn, zone, order as usize, buddy_mt)?;
             if buddy_mt != mt {
                 self.change_pageblock_range(buddy_pfn, order, mt)?;
             }
@@ -994,11 +979,7 @@ impl<'a> BuddyObjModel<'a> {
     /// `__free_pages_prepare` (page_alloc.c:1331-1476) — the LIVE
     /// effect subset (the module citations); always true (the
     /// HWPoison early-exit is dead — MEMORY_FAILURE unset).
-    fn free_pages_prepare(
-        &mut self,
-        pfn: u64,
-        order: u32,
-    ) -> Result<bool, BuddyObjError> {
+    fn free_pages_prepare(&mut self, pfn: u64, order: u32) -> Result<bool, BuddyObjError> {
         let nr = 1u64 << order;
         if order > 0 {
             for i in 1..nr {
@@ -1026,12 +1007,7 @@ impl<'a> BuddyObjModel<'a> {
     /// `__free_pages_ok` (page_alloc.c:1607-1616). The runtime-era
     /// free entry (FPI flags as given; the boot path reaches it via
     /// [`Self::free_pages_core`]).
-    pub fn free_pages_ok(
-        &mut self,
-        pfn: u64,
-        order: u32,
-        fpi: u32,
-    ) -> Result<(), BuddyObjError> {
+    pub fn free_pages_ok(&mut self, pfn: u64, order: u32, fpi: u32) -> Result<(), BuddyObjError> {
         let zone = self.page_zone(pfn)?;
         if self.free_pages_prepare(pfn, order)? {
             self.free_one_page(zone, pfn, order, fpi)?;
@@ -1041,11 +1017,7 @@ impl<'a> BuddyObjModel<'a> {
 
     /// `__free_pages_core` (page_alloc.c:1617-1665 — the MEMINIT_EARLY
     /// leg).
-    pub fn free_pages_core(
-        &mut self,
-        pfn: u64,
-        order: u32,
-    ) -> Result<(), BuddyObjError> {
+    pub fn free_pages_core(&mut self, pfn: u64, order: u32) -> Result<(), BuddyObjError> {
         let nr = 1u64 << order;
         for i in 0..nr {
             let p = self
@@ -1085,11 +1057,7 @@ impl<'a> BuddyObjModel<'a> {
     /// `init_unavailable_range` (:568-583). Every written pfn is in a
     /// PRESENT section (region ∩ zone, or valid holes) — the section
     /// table backs exactly those (F.3c).
-    pub fn memmap_init(
-        &mut self,
-        memory: &RegionList,
-        max_pfn: u64,
-    ) -> Result<(), BuddyObjError> {
+    pub fn memmap_init(&mut self, memory: &RegionList, max_pfn: u64) -> Result<(), BuddyObjError> {
         let mut hole_pfn = 0u64;
         for r in memory.iter() {
             let rs = pfn_up(r.base);
@@ -1100,9 +1068,9 @@ impl<'a> BuddyObjModel<'a> {
             for j in 0..MAX_NR_ZONES {
                 if j == ZONE_MOVABLE {
                     continue; // empty pre-userconfig (the movable_zone
-                    // leg; the payload boot slice: ZONE_MOVABLE is
-                    // never populated — spans 0 — the guard is the
-                    // populated_zone skip below, kept for clarity)
+                              // leg; the payload boot slice: ZONE_MOVABLE is
+                              // never populated — spans 0 — the guard is the
+                              // populated_zone skip below, kept for clarity)
                 }
                 if self.zones[j].present_pages == 0 {
                     continue; // populated_zone
@@ -1246,11 +1214,7 @@ impl<'a> BuddyObjModel<'a> {
     }
 
     /// `__free_pages_memory` (memblock.c:2329-2349).
-    fn free_pages_memory(
-        &mut self,
-        mut start: u64,
-        end: u64,
-    ) -> Result<(), BuddyObjError> {
+    fn free_pages_memory(&mut self, mut start: u64, end: u64) -> Result<(), BuddyObjError> {
         while start < end {
             let mut order = if start == 0 {
                 MAX_PAGE_ORDER
@@ -1286,11 +1250,7 @@ impl<'a> BuddyObjModel<'a> {
     /// `adjust_managed_page_count` fold) recomputes the lowmem
     /// reserves — deferred with its first payload consumer (no
     /// reader at this boot time; tracked).
-    pub fn free_reserved_pages(
-        &mut self,
-        pfn: u64,
-        order: u32,
-    ) -> Result<(), BuddyObjError> {
+    pub fn free_reserved_pages(&mut self, pfn: u64, order: u32) -> Result<(), BuddyObjError> {
         if order > MAX_PAGE_ORDER {
             return Err(BuddyObjError::OrderRange { order });
         }
@@ -1312,9 +1272,7 @@ impl<'a> BuddyObjModel<'a> {
                 .page(pfn + i)
                 .ok_or(BuddyObjError::PfnOutOfRange { pfn: pfn + i })?;
             if !page.is_reserved() {
-                return Err(BuddyObjError::Page(ObjError::NotReserved {
-                    pfn: pfn + i,
-                }));
+                return Err(BuddyObjError::Page(ObjError::NotReserved { pfn: pfn + i }));
             }
         }
         for i in 0..nr {
@@ -1342,10 +1300,7 @@ impl<'a> BuddyObjModel<'a> {
     /// initrd-release functional gate asserts EVERY freed page
     /// becomes discoverable here (AGENTS.md 2026-12-19: functional
     /// verification inspects actual state, not just emitted bytes).
-    pub fn pfn_in_buddy(
-        &self,
-        pfn: u64,
-    ) -> Result<bool, BuddyObjError> {
+    pub fn pfn_in_buddy(&self, pfn: u64) -> Result<bool, BuddyObjError> {
         for z in 0..MAX_NR_ZONES {
             for o in 0..NR_PAGE_ORDERS {
                 for mt in 0..MIGRATE_TYPES {
@@ -1430,11 +1385,7 @@ impl<'a> BuddyObjModel<'a> {
     /// consumer is `free_reserved_pages` :6556). The FPI_NOLOCK
     /// llist leg is dead (single-threaded boot), pcp_spin_trylock
     /// always succeeds (no lock in the model).
-    pub fn free_frozen_pages(
-        &mut self,
-        pfn: u64,
-        order: u32,
-    ) -> Result<(), BuddyObjError> {
+    pub fn free_frozen_pages(&mut self, pfn: u64, order: u32) -> Result<(), BuddyObjError> {
         let zone = self.page_zone(pfn)?;
         if !self.pcp_allowed_order(order) {
             // :2984-2987 — __free_pages_ok (the prepare is INSIDE —
@@ -1463,11 +1414,7 @@ impl<'a> BuddyObjModel<'a> {
     /// the REAL [`Self::free_pages_prepare`] (the object's
     /// `__free_pages_prepare` :1331-1474 alive surface — flags +
     /// page_type + private reset on the arena object).
-    pub fn free_page(
-        &mut self,
-        pfn: u64,
-        order: u32,
-    ) -> Result<(), BuddyObjError> {
+    pub fn free_page(&mut self, pfn: u64, order: u32) -> Result<(), BuddyObjError> {
         {
             let page = self
                 .memmap
@@ -1508,10 +1455,7 @@ impl<'a> BuddyObjModel<'a> {
     /// all-zero triple is 0 → the early return; the watermark-boost
     /// tail dead — recorded there).
     fn obj_nr_pcp_high(&mut self) -> usize {
-        let high = self
-            .pcp
-            .high
-            .clamp(self.pcp.high_min, self.pcp.high_max);
+        let high = self.pcp.high.clamp(self.pcp.high_min, self.pcp.high_max);
         self.pcp.high = high;
         if high == 0 {
             return 0;
@@ -1524,12 +1468,7 @@ impl<'a> BuddyObjModel<'a> {
     /// `min(count, batch << PCP_BATCH_SCALE_MAX)` (the resolution-3
     /// bound: the drain loop's count break caps the net effect — the
     /// count model's pin).
-    fn obj_nr_pcp_free(
-        &self,
-        batch: usize,
-        high: usize,
-        free_high: bool,
-    ) -> usize {
+    fn obj_nr_pcp_free(&self, batch: usize, high: usize, free_high: bool) -> usize {
         if free_high {
             return self.pcp.count.min(batch << PCP_BATCH_SCALE_MAX);
         }
@@ -1572,11 +1511,9 @@ impl<'a> BuddyObjModel<'a> {
         let batch = self.pcp.batch;
         let mut free_high = false;
         if order != 0 && order <= crate::alloc::PAGE_ALLOC_COSTLY_ORDER {
-            free_high = self.pcp.free_count
-                >= (batch + self.pcp.high_min / 2)
+            free_high = self.pcp.free_count >= (batch + self.pcp.high_min / 2)
                 && (self.pcp.flags & PCPF_PREV_FREE_HIGH_ORDER != 0)
-                && ((self.pcp.flags & PCPF_FREE_HIGH_BATCH == 0)
-                    || self.pcp.count >= batch);
+                && ((self.pcp.flags & PCPF_FREE_HIGH_BATCH == 0) || self.pcp.count >= batch);
             self.pcp.flags |= PCPF_PREV_FREE_HIGH_ORDER;
         } else if self.pcp.flags & PCPF_PREV_FREE_HIGH_ORDER != 0 {
             self.pcp.flags &= !PCPF_PREV_FREE_HIGH_ORDER;

@@ -15,9 +15,8 @@
 //! list-vs-stat coherence the mem_init (`Memory:`) consumer gates on.
 
 use buddy::{
-    mobility_disabled_from_present, zone_spans, BuddyObjError,
-    BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_HIGHATOMIC,
-    MIGRATE_MOVABLE, NR_SECTION_ROOTS,
+    mobility_disabled_from_present, zone_spans, BuddyObjError, BuddyObjModel, MemmapSpan,
+    PageArena, SectionTable, MIGRATE_HIGHATOMIC, MIGRATE_MOVABLE, NR_SECTION_ROOTS,
     PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 
@@ -31,6 +30,13 @@ const PMD_ALIGN: u64 = 2 << 20;
 
 struct Fixture<'a> {
     model: BuddyObjModel<'a>,
+}
+
+/// The page byte window (M-B.22): the buddy model never touches it
+/// (no SLUB byte consumer in these fixtures — the window only needs
+/// to exist, docs/design/backing-owned-pages.md §4).
+fn page_window() -> buddy::PageData<'static> {
+    buddy::PageData::new(0, Box::leak(vec![0u8; 4096].into_boxed_slice()))
 }
 
 fn sparse_backing(memory: &memblock::RegionList) -> SectionTable<'static> {
@@ -51,9 +57,7 @@ fn sparse_backing(memory: &memblock::RegionList) -> SectionTable<'static> {
     // SAFETY (test): leaked buffer [base, base + need) inside the
     // allocation (base <= raw + PMD_ALIGN); roots slice then bump
     // cursor, disjoint; base 2 MiB-aligned.
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -79,15 +83,20 @@ fn boot(memory: &[(u64, u64)], reserved: &[(u64, u64)]) -> Fixture<'static> {
     for &(b, s) in reserved {
         res.add(b, s).expect("reserve add");
     }
-    let max_pfn =
-        mem.iter().map(|r| (r.base + r.size) >> 12).max().unwrap_or(0);
+    let max_pfn = mem
+        .iter()
+        .map(|r| (r.base + r.size) >> 12)
+        .max()
+        .unwrap_or(0);
     let max_low = max_pfn;
     let spans = zone_spans(&mem, max_low);
     let mobility = mobility_disabled_from_present(&spans.zone_present);
     let arena = PageArena::new(sparse_backing(&mem));
-    let mut model = BuddyObjModel::new(ZONE_BASE, arena, &spans, mobility);
+    let mut model = BuddyObjModel::new(ZONE_BASE, arena, page_window(), &spans, mobility);
     model.memmap_init(&mem, max_pfn).expect("memmap_init");
-    model.memmap_init_reserved_pages(&res, max_pfn).expect("reserved");
+    model
+        .memmap_init_reserved_pages(&res, max_pfn)
+        .expect("reserved");
     Fixture { model }
 }
 
@@ -130,13 +139,17 @@ fn free_reserved_pages_runs_the_frozen_free_leg() {
     let ram_before = fx.model.totalram_pages();
     let managed_before = fx.model.zones[ZONE_DMA].managed_pages;
 
-    fx.model.free_reserved_pages(64, 0).expect("free_reserved 64");
+    fx.model
+        .free_reserved_pages(64, 0)
+        .expect("free_reserved 64");
     // No buddy yet at o1 — 65 is still reserved, no merge partner.
     assert_eq!(fx.walk(ZONE_DMA, 0, MIGRATE_MOVABLE as usize), vec![64]);
     assert_eq!(fx.model.nr_free_pages(), nr_before + 1, "drain accounts");
     assert!(!fx.model.pfn_in_buddy(65).expect("walk"), "still reserved");
 
-    fx.model.free_reserved_pages(65, 0).expect("free_reserved 65");
+    fx.model
+        .free_reserved_pages(65, 0)
+        .expect("free_reserved 65");
     assert_eq!(
         fx.walk(ZONE_DMA, 1, MIGRATE_MOVABLE as usize),
         vec![64],
@@ -170,7 +183,9 @@ fn free_reserved_pages_high_order_uses_the_direct_leg() {
     // __free_pages_ok leg (the prepare INSIDE; the pcp machine stays
     // ALL ZERO).
     let mut fx = boot(&[(0, 8 << 20)], &[(0x4_0000, 16 * 4096)]);
-    fx.model.free_reserved_pages(64, 4).expect("free_reserved o4");
+    fx.model
+        .free_reserved_pages(64, 4)
+        .expect("free_reserved o4");
     assert_eq!(fx.walk(ZONE_DMA, 4, MIGRATE_MOVABLE as usize), vec![64]);
     assert_eq!(fx.model.pcp.count, 0);
     assert_eq!(fx.model.pcp.free_count, 0, "the direct path skips the pcp");
@@ -227,12 +242,7 @@ fn highatomic_pageblock_frees_to_the_highatomic_cell() {
     // the buddy.
     let mut fx = boot(&[(0, 8 << 20)], &[(0x4_0000, 4096)]);
     fx.model
-        .oracle_seed_buddy_block(
-            ZONE_DMA,
-            0,
-            MIGRATE_HIGHATOMIC as usize,
-            0,
-        )
+        .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_HIGHATOMIC as usize, 0)
         .expect("seed");
     let p = fx
         .model
@@ -294,16 +304,10 @@ fn listed_total_tracks_the_stat_through_frozen_frees() {
     // Σ and the NR_FREE_PAGES stat stay EQUAL across seed, eight
     // frozen frees (with coalescence), an alloc split and a runtime
     // free (pcp transits unaccounted on BOTH sides).
-    let mut fx =
-        boot(&[(0, 8 << 20)], &[(0x4_0000, 8 * 4096)]);
+    let mut fx = boot(&[(0, 8 << 20)], &[(0x4_0000, 8 * 4096)]);
     for pfn_base in [0u64, 16] {
         fx.model
-            .oracle_seed_buddy_block(
-                ZONE_DMA,
-                4,
-                MIGRATE_MOVABLE as usize,
-                pfn_base,
-            )
+            .oracle_seed_buddy_block(ZONE_DMA, 4, MIGRATE_MOVABLE as usize, pfn_base)
             .expect("seed");
     }
     assert_eq!(fx.listed(), 32);

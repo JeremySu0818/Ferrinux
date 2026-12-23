@@ -14,11 +14,10 @@
 //! deltas, and the pageblock map flips.
 
 use buddy::{
-    zone_spans, mobility_disabled_from_present, BuddyObjError, BuddyObjModel,
-    MemmapSpan, PageArena, SectionTable, ALLOC_NOFRAGMENT, MAX_NR_ZONES,
-    MIGRATE_MOVABLE, MIGRATE_RECLAIMABLE, MIGRATE_UNMOVABLE, MIGRATE_TYPES,
-    NR_PAGE_ORDERS, NR_SECTION_ROOTS, PAGES_PER_SECTION,
-    PG_LRU, SECTION_MAP_SIZE, ZONE_DMA, ZONE_DMA32,
+    mobility_disabled_from_present, zone_spans, BuddyObjError, BuddyObjModel, MemmapSpan,
+    PageArena, SectionTable, ALLOC_NOFRAGMENT, MAX_NR_ZONES, MIGRATE_MOVABLE, MIGRATE_RECLAIMABLE,
+    MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS, NR_SECTION_ROOTS, PAGES_PER_SECTION, PG_LRU,
+    SECTION_MAP_SIZE, ZONE_DMA, ZONE_DMA32,
 };
 
 const ZONE_BASE: u64 = 0x3000_0000_0000;
@@ -35,6 +34,13 @@ struct Fixture<'a> {
     reserved: memblock::RegionList,
     max_low: u64,
     zone_present: [u64; MAX_NR_ZONES],
+}
+
+/// The page byte window (M-B.22): the buddy model never touches it
+/// (no SLUB byte consumer in these fixtures — the window only needs
+/// to exist, docs/design/backing-owned-pages.md §4).
+fn page_window() -> buddy::PageData<'static> {
+    buddy::PageData::new(0, Box::leak(vec![0u8; 4096].into_boxed_slice()))
 }
 
 fn sparse_backing(memory: &memblock::RegionList) -> SectionTable<'static> {
@@ -56,9 +62,7 @@ fn sparse_backing(memory: &memblock::RegionList) -> SectionTable<'static> {
     // allocation (base <= raw + PMD_ALIGN); roots slice then bump
     // cursor, disjoint; base 2 MiB-aligned (the buddy_obj_tests
     // precedent).
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -78,10 +82,7 @@ fn sparse_backing(memory: &memblock::RegionList) -> SectionTable<'static> {
 /// Boot the model over the layout (sparse + memmap_init + reserved
 /// marking) WITHOUT freeing — the synthetic cells seed explicitly;
 /// the layout cells call `free_all`.
-fn boot(
-    memory: &[(u64, u64)],
-    reserved: &[(u64, u64)],
-) -> Fixture<'static> {
+fn boot(memory: &[(u64, u64)], reserved: &[(u64, u64)]) -> Fixture<'static> {
     let mut mem = memblock::RegionList::new();
     for &(b, s) in memory {
         mem.add(b, s).expect("memory add");
@@ -90,15 +91,20 @@ fn boot(
     for &(b, s) in reserved {
         res.add(b, s).expect("reserve add");
     }
-    let max_pfn =
-        mem.iter().map(|r| (r.base + r.size) >> 12).max().unwrap_or(0);
+    let max_pfn = mem
+        .iter()
+        .map(|r| (r.base + r.size) >> 12)
+        .max()
+        .unwrap_or(0);
     let max_low = max_pfn;
     let spans = zone_spans(&mem, max_low);
     let mobility = mobility_disabled_from_present(&spans.zone_present);
     let arena = PageArena::new(sparse_backing(&mem));
-    let mut model = BuddyObjModel::new(ZONE_BASE, arena, &spans, mobility);
+    let mut model = BuddyObjModel::new(ZONE_BASE, arena, page_window(), &spans, mobility);
     model.memmap_init(&mem, max_pfn).expect("memmap_init");
-    model.memmap_init_reserved_pages(&res, max_pfn).expect("reserved");
+    model
+        .memmap_init_reserved_pages(&res, max_pfn)
+        .expect("reserved");
     Fixture {
         model,
         memory: mem,
@@ -130,8 +136,7 @@ impl<'a> Fixture<'a> {
         for z in 0..MAX_NR_ZONES {
             for o in 0..NR_PAGE_ORDERS {
                 for m in 0..MIGRATE_TYPES {
-                    sum +=
-                        (self.model.free_list_len(z, o, m) as u64) << o;
+                    sum += (self.model.free_list_len(z, o, m) as u64) << o;
                 }
             }
         }
@@ -356,12 +361,7 @@ fn claim_threshold_fail_falls_to_steal() {
 fn nofragment_gate_returns_none() {
     let mut fx = boot(&[(0, 8 << 20)], &[]);
     fx.model
-        .oracle_seed_buddy_block(
-            ZONE_DMA,
-            4,
-            MIGRATE_RECLAIMABLE as usize,
-            1024,
-        )
+        .oracle_seed_buddy_block(ZONE_DMA, 4, MIGRATE_RECLAIMABLE as usize, 1024)
         .expect("seed");
     // order-0 UNMOVABLE + ALLOC_NOFRAGMENT: the claim min_order gate
     // (9) scans only orders >= 9 (empty); the steal is skipped.
@@ -470,10 +470,7 @@ fn zonelist_walk_prefers_the_highest_zone() {
         .get_page_from_freelist(&fx.zonelist(), 0, 0, &ac)
         .expect("chain")
         .expect("some");
-    assert_eq!(
-        fx.model.memmap.page(p).unwrap().zonenum(),
-        ZONE_DMA as u64
-    );
+    assert_eq!(fx.model.memmap.page(p).unwrap().zonenum(), ZONE_DMA as u64);
 }
 
 #[test]
@@ -521,53 +518,32 @@ fn seed_and_mark_guards() {
 
     // Double listing.
     assert!(matches!(
-        fx.model.oracle_seed_buddy_block(
-            ZONE_DMA,
-            0,
-            MIGRATE_MOVABLE as usize,
-            0
-        ),
+        fx.model
+            .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_MOVABLE as usize, 0),
         Err(BuddyObjError::SeedListed { pfn: 0 })
     ));
     // Reserved hole.
     assert!(matches!(
-        fx.model.oracle_seed_buddy_block(
-            ZONE_DMA,
-            0,
-            MIGRATE_MOVABLE as usize,
-            256
-        ),
+        fx.model
+            .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_MOVABLE as usize, 256),
         Err(BuddyObjError::SeedReserved { pfn: 256 })
     ));
     // Misaligned (order-1 at an odd pfn).
     assert!(matches!(
-        fx.model.oracle_seed_buddy_block(
-            ZONE_DMA,
-            1,
-            MIGRATE_MOVABLE as usize,
-            1
-        ),
+        fx.model
+            .oracle_seed_buddy_block(ZONE_DMA, 1, MIGRATE_MOVABLE as usize, 1),
         Err(BuddyObjError::MisalignedFree { pfn: 1, order: 1 })
     ));
     // Outside the zone span.
     assert!(matches!(
-        fx.model.oracle_seed_buddy_block(
-            ZONE_DMA,
-            0,
-            MIGRATE_MOVABLE as usize,
-            999999
-        ),
-        Err(BuddyObjError::PfnOutOfRange { .. })
-            | Err(BuddyObjError::BadRange { .. })
+        fx.model
+            .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_MOVABLE as usize, 999999),
+        Err(BuddyObjError::PfnOutOfRange { .. }) | Err(BuddyObjError::BadRange { .. })
     ));
     // Order range.
     assert!(matches!(
-        fx.model.oracle_seed_buddy_block(
-            ZONE_DMA,
-            11,
-            MIGRATE_MOVABLE as usize,
-            0
-        ),
+        fx.model
+            .oracle_seed_buddy_block(ZONE_DMA, 11, MIGRATE_MOVABLE as usize, 0),
         Err(BuddyObjError::OrderRange { order: 11 })
     ));
 
@@ -704,7 +680,10 @@ fn free_clears_the_real_lru_flag() {
         0,
         "the prepare's real flag reset"
     );
-    assert!(fx.model.memmap.page(64).unwrap().is_buddy(), "back on the list");
+    assert!(
+        fx.model.memmap.page(64).unwrap().is_buddy(),
+        "back on the list"
+    );
 }
 
 #[test]

@@ -1410,9 +1410,13 @@ pub fn __slab_free(
     for i in 0..chain_len.saturating_sub(1) {
         let obj = df.chain[chain_len - 1 - i];
         let nxt = df.chain[chain_len - 2 - i];
-        state.table.set_freepointer(idx, obj, nxt as i32)?;
+        state
+            .table
+            .set_freepointer(&mut model.page_data, idx, obj, nxt as i32)?;
     }
-    state.table.set_freepointer(idx, df.tail(), old_freelist)?;
+    state
+        .table
+        .set_freepointer(&mut model.page_data, idx, df.tail(), old_freelist)?;
     state.table.set_freelist_head(idx, df.head() as i32)?;
     state.table.set_inuse(idx, new_inuse)?;
 
@@ -1480,6 +1484,7 @@ pub fn __slab_free(
 /// summary decision — recorded at the call site).
 pub fn __slab_try_return_freelist(
     state: &mut SlubState,
+    model: &mut BuddyObjModel<'_>,
     cache_id: u32,
     base_pfn: u64,
     chain: &[u32],
@@ -1501,10 +1506,12 @@ pub fn __slab_try_return_freelist(
     for i in 0..chain.len().saturating_sub(1) {
         state
             .table
-            .set_freepointer(idx, chain[i], chain[i + 1] as i32)?;
+            .set_freepointer(&mut model.page_data, idx, chain[i], chain[i + 1] as i32)?;
     }
     if let Some(&last) = chain.last() {
-        state.table.set_freepointer(idx, last, -1)?;
+        state
+            .table
+            .set_freepointer(&mut model.page_data, idx, last, -1)?;
     }
     state.table.set_freelist_head(idx, chain[0] as i32)?;
     state.table.set_inuse(idx, new_inuse)?;
@@ -1666,6 +1673,7 @@ pub fn get_partial_node_bulk(
 /// on-partial ⟹ non-NULL freelist invariant fail-loud.
 pub fn get_from_partial_node(
     state: &mut SlubState,
+    model: &mut BuddyObjModel<'_>,
     cache_id: u32,
 ) -> Result<Option<u64>, SlabError> {
     let s = cache_snapshot(state, cache_id)?;
@@ -1683,7 +1691,9 @@ pub fn get_from_partial_node(
         //  discipline — fail-loud).
         return Err(SlabError::FreelistEmpty);
     }
-    let new_freelist = state.table.get_freepointer(idx, old_freelist as u32)?;
+    let new_freelist = state
+        .table
+        .get_freepointer(&model.page_data, idx, old_freelist as u32)?;
     let inuse = state.table.entry(idx)?.inuse;
     // [The cmpxchg retry — single-threaded: direct apply (recorded).]
     state.table.set_inuse(idx, inuse + 1)?;
@@ -1715,6 +1725,7 @@ pub fn get_from_partial_node(
 /// zonelist walk finds no eligible node beyond the searched one).
 pub fn get_from_partial(
     state: &mut SlubState,
+    model: &mut BuddyObjModel<'_>,
     cache_id: u32,
     node: i32,
     gfp: u32,
@@ -1725,7 +1736,7 @@ pub fn get_from_partial(
         node
     };
     check_node(searchnode)?;
-    let object = get_from_partial_node(state, cache_id)?;
+    let object = get_from_partial_node(state, model, cache_id)?;
     if object.is_some() || (node != NUMA_NO_NODE && (gfp & gfp::GFP_THISNODE) != 0) {
         return Ok(object);
     }
@@ -1810,6 +1821,7 @@ pub fn refill_sheaf(
 ///    &n->partial)` (the remaining collection back on partial TAIL).
 pub fn __refill_objects_node(
     state: &mut SlubState,
+    model: &mut BuddyObjModel<'_>,
     cache_id: u32,
     p: &mut [u64],
     min_objects: u32,
@@ -1834,7 +1846,9 @@ pub fn __refill_objects_node(
         let mut count = count;
         while count != 0 && refilled < max_objects {
             p[refilled as usize] = object_address(pfn, s.size, head as u32);
-            head = state.table.get_freepointer(idx, head as u32)?;
+            head = state
+                .table
+                .get_freepointer(&model.page_data, idx, head as u32)?;
             refilled += 1;
             count -= 1;
         }
@@ -1846,11 +1860,11 @@ pub fn __refill_objects_node(
             for (i, slot) in chain.iter_mut().enumerate().take(count as usize) {
                 *slot = cur;
                 if i + 1 < count as usize {
-                    cur = state.table.get_freepointer(idx, cur)? as u32;
+                    cur = state.table.get_freepointer(&model.page_data, idx, cur)? as u32;
                 }
             }
             // __slab_try_return_freelist(s, n, slab, head, count).
-            if __slab_try_return_freelist(state, cache_id, pfn, &chain[..count as usize])? {
+            if __slab_try_return_freelist(state, model, cache_id, pfn, &chain[..count as usize])? {
                 break;
             }
             // [The __slab_free fallback — DEAD single-threaded
@@ -1909,7 +1923,7 @@ pub fn refill_objects(
     let s = cache_snapshot(state, cache_id)?;
     let local_node = NUMA_MEM_ID;
     // 1. the node attempt.
-    let mut refilled = __refill_objects_node(state, cache_id, p, min_objects, max_objects)?;
+    let mut refilled = __refill_objects_node(state, model, cache_id, p, min_objects, max_objects)?;
     if refilled >= min_objects {
         return Ok(refilled);
     }
@@ -1929,6 +1943,7 @@ pub fn refill_objects(
             Some(slab) => {
                 let taken = alloc_from_new_slab(
                     &mut state.table,
+                    &mut model.page_data,
                     &mut state.node_lists[cache_id as usize],
                     &s,
                     slab.base_pfn,
@@ -2320,7 +2335,7 @@ pub fn ___slab_alloc(
             trynode_flags |= gfp::GFP_NOWARN | gfp::GFP_THISNODE;
         }
         // 3. the partial search.
-        if let Some(object) = get_from_partial(state, cache_id, node, trynode_flags)? {
+        if let Some(object) = get_from_partial(state, model, cache_id, node, trynode_flags)? {
             return Ok(Some(object));
         }
         // 4. the new slab.
@@ -2348,6 +2363,7 @@ pub fn ___slab_alloc(
                 let mut out = [0u64; 1];
                 let taken = alloc_from_new_slab(
                     &mut state.table,
+                    &mut model.page_data,
                     &mut state.node_lists[cache_id as usize],
                     &s,
                     slab.base_pfn,

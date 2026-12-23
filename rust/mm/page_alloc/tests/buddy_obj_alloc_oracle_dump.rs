@@ -48,9 +48,8 @@
 //! object `rmqueue_pcplist`).
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable,
-    MAX_NR_ZONES, MIGRATE_TYPES, NR_PAGE_ORDERS, NR_SECTION_ROOTS,
-    PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_MOVABLE,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MAX_NR_ZONES, MIGRATE_TYPES,
+    NR_PAGE_ORDERS, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_MOVABLE,
 };
 use memblock::RegionList;
 use std::collections::HashMap;
@@ -94,7 +93,10 @@ struct AllocReq {
 enum Record {
     Q(AllocReq),
     /// W <pfn> <order> — the runtime free record.
-    W { pfn: u64, order: u64 },
+    W {
+        pfn: u64,
+        order: u64,
+    },
 }
 
 #[derive(Default)]
@@ -112,11 +114,15 @@ struct Scenario {
     post_marks: Vec<u64>,
 }
 
+/// The page byte window (M-B.22): the buddy model never touches it
+/// (no SLUB byte consumer in these fixtures — the window only needs
+/// to exist, docs/design/backing-owned-pages.md §4).
+fn page_window() -> buddy::PageData<'static> {
+    buddy::PageData::new(0, Box::leak(vec![0u8; 4096].into_boxed_slice()))
+}
+
 fn parse_num(s: &str) -> u64 {
-    if let Some(hex) = s
-        .strip_prefix("0x")
-        .or_else(|| s.strip_prefix("0X"))
-    {
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         u64::from_str_radix(hex, 16).unwrap_or_else(|e| panic!("bad hex {s}: {e}"))
     } else {
         s.parse().unwrap_or_else(|e| panic!("bad decimal {s}: {e}"))
@@ -124,8 +130,7 @@ fn parse_num(s: &str) -> u64 {
 }
 
 fn parse_scenarios(path: &str) -> Vec<Scenario> {
-    let text = fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("read {path}: {e}"));
+    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
     let mut out: Vec<Scenario> = Vec::new();
     let mut cur: Option<Scenario> = None;
     // The pending X run: the X lines accumulate here; the next Q
@@ -149,8 +154,12 @@ fn parse_scenarios(path: &str) -> Vec<Scenario> {
                     out.push(sc);
                 }
                 let mut it = args.split_whitespace();
-                let name = it.next().unwrap_or_else(|| panic!("S without name: {line}"));
-                let kind = it.next().unwrap_or_else(|| panic!("S without kind: {line}"));
+                let name = it
+                    .next()
+                    .unwrap_or_else(|| panic!("S without name: {line}"));
+                let kind = it
+                    .next()
+                    .unwrap_or_else(|| panic!("S without kind: {line}"));
                 assert_eq!(kind, "alloc", "unknown kind: {line}");
                 cur = Some(Scenario {
                     name: name.to_string(),
@@ -181,14 +190,15 @@ fn parse_scenarios(path: &str) -> Vec<Scenario> {
                 let mt = parse_num(it.next().expect("I mt"));
                 let pfns: Vec<u64> = it.map(parse_num).collect();
                 assert!(!pfns.is_empty(), "I without pfns: {line}");
-                cur.as_mut()
-                    .unwrap()
-                    .ilists
-                    .push(InitialList { zone, order, mt, pfns });
+                cur.as_mut().unwrap().ilists.push(InitialList {
+                    zone,
+                    order,
+                    mt,
+                    pfns,
+                });
             }
             'X' => {
-                let pfns: Vec<u64> =
-                    args.split_whitespace().map(parse_num).collect();
+                let pfns: Vec<u64> = args.split_whitespace().map(parse_num).collect();
                 assert!(!pfns.is_empty(), "X without pfns: {line}");
                 pending_x.extend(pfns);
             }
@@ -198,10 +208,12 @@ fn parse_scenarios(path: &str) -> Vec<Scenario> {
                 let gfp = parse_num(it.next().expect("Q gfp"));
                 let flags = parse_num(it.next().expect("Q flags"));
                 let pre_marks = std::mem::take(&mut pending_x);
-                cur.as_mut()
-                    .unwrap()
-                    .records
-                    .push(Record::Q(AllocReq { order, gfp, flags, pre_marks }));
+                cur.as_mut().unwrap().records.push(Record::Q(AllocReq {
+                    order,
+                    gfp,
+                    flags,
+                    pre_marks,
+                }));
             }
             'W' => {
                 // W <pfn> <order> — the runtime free record (stream
@@ -209,10 +221,7 @@ fn parse_scenarios(path: &str) -> Vec<Scenario> {
                 let mut it = args.split_whitespace();
                 let pfn = parse_num(it.next().expect("W pfn"));
                 let order = parse_num(it.next().expect("W order"));
-                cur.as_mut()
-                    .unwrap()
-                    .records
-                    .push(Record::W { pfn, order });
+                cur.as_mut().unwrap().records.push(Record::W { pfn, order });
             }
             other => panic!("unknown tag {other}: {line}"),
         }
@@ -248,9 +257,7 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
     // SAFETY (test): leaked buffer, sized `need + 2 MiB` (base ≤
     // raw + 2 MiB); the roots slice and the bump cursor regions are
     // disjoint; base is 2 MiB-aligned.
-    let roots = unsafe {
-        core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS)
-    };
+    let roots = unsafe { core::slice::from_raw_parts_mut(base as *mut u64, NR_SECTION_ROOTS) };
     let memmaps = Box::leak(vec![MemmapSpan::ZERO; 64].into_boxed_slice());
     let mut cursor = base + (NR_SECTION_ROOTS * 8) as u64;
     let mut alloc = move |size: u64, align: u64, _min: u64| -> u64 {
@@ -274,12 +281,7 @@ fn sparse_backing(memory: &RegionList) -> SectionTable<'static> {
 
 /// The head-first pfns of the (zone, order, mt) list (the real
 /// intrusive walk — the cycle guard is inside `walk_free_list`).
-fn list_pfns(
-    m: &BuddyObjModel<'_>,
-    zone: usize,
-    order: usize,
-    mt: usize,
-) -> Vec<u64> {
+fn list_pfns(m: &BuddyObjModel<'_>, zone: usize, order: usize, mt: usize) -> Vec<u64> {
     let mut v = Vec::new();
     m.walk_free_list(zone, order, mt, |pfn| {
         v.push(pfn);
@@ -328,8 +330,7 @@ fn run_scenario(sc: &Scenario) -> String {
 
     // The mobility gate (the build_all_zonelists product — the shared
     // fold; the model's force legs read it).
-    let mobility_disabled =
-        buddy::mobility_disabled_from_present(&zones.zone_present);
+    let mobility_disabled = buddy::mobility_disabled_from_present(&zones.zone_present);
 
     // THE OBJECT MODEL: real page objects over the sparse arena. The
     // memmap_init is the REAL walk (the page objects' flags, the
@@ -337,8 +338,7 @@ fn run_scenario(sc: &Scenario) -> String {
     // the C harness's run_layout step 3 in BOTH families — no
     // separate seed_pageblock_mt leg exists or is needed here).
     let arena = PageArena::new(sparse_backing(&memory));
-    let mut model =
-        BuddyObjModel::new(ZONE_BASE, arena, &zones, mobility_disabled);
+    let mut model = BuddyObjModel::new(ZONE_BASE, arena, page_window(), &zones, mobility_disabled);
     model
         .memmap_init(&memory, max_pfn)
         .unwrap_or_else(|e| panic!("{}: memmap_init: {e:?}", sc.name));
@@ -368,18 +368,24 @@ fn run_scenario(sc: &Scenario) -> String {
             assert!(mt < MIGRATE_TYPES, "{}: I mt {mt}", sc.name);
             let blk = 1u64 << order;
             for &pfn in &il.pfns {
-                assert_eq!(pfn & (blk - 1), 0,
-                    "{}: I pfn {pfn:#x} not order-{order} aligned", sc.name);
+                assert_eq!(
+                    pfn & (blk - 1),
+                    0,
+                    "{}: I pfn {pfn:#x} not order-{order} aligned",
+                    sc.name
+                );
                 let zstart = zones.zone_start[zone];
                 let zend = zstart + zones.zone_spanned[zone];
-                assert!(zstart <= pfn && pfn + blk <= zend,
+                assert!(
+                    zstart <= pfn && pfn + blk <= zend,
                     "{}: I block [{pfn:#x}, {}) outside zone {zone}",
-                    sc.name, pfn + blk);
+                    sc.name,
+                    pfn + blk
+                );
                 model
                     .oracle_seed_buddy_block(zone, order, mt, pfn)
                     .unwrap_or_else(|e| {
-                        panic!("{}: seed ({zone},{order},{mt},{pfn:#x}): {e:?}",
-                               sc.name)
+                        panic!("{}: seed ({zone},{order},{mt},{pfn:#x}): {e:?}", sc.name)
                     });
             }
         }
@@ -389,16 +395,21 @@ fn run_scenario(sc: &Scenario) -> String {
         // the walk dumps ARE the object's real lists (no seeding;
         // the buddy_obj_oracle_dump free-corpus triangle already pins
         // their order against C).
-        assert!(!sc.memory.is_empty(),
-            "{}: layout-back scenario needs an R layout", sc.name);
+        assert!(
+            !sc.memory.is_empty(),
+            "{}: layout-back scenario needs an R layout",
+            sc.name
+        );
         let freed = model
             .memblock_free_all(&memory, &reserved, max_low)
-            .unwrap_or_else(|e| {
-                panic!("{}: object free path fail-loud: {e:?}", sc.name)
-            });
+            .unwrap_or_else(|e| panic!("{}: object free path fail-loud: {e:?}", sc.name));
         pre_total = freed;
-        debug_assert_eq!(pre_total, sum_listed(&model),
-            "{}: free-path conservation", sc.name);
+        debug_assert_eq!(
+            pre_total,
+            sum_listed(&model),
+            "{}: free-path conservation",
+            sc.name
+        );
     }
 
     let mut out = String::new();
@@ -432,10 +443,7 @@ fn run_scenario(sc: &Scenario) -> String {
                         continue;
                     }
                     let cnt = pfns.len() as u64;
-                    out.push_str(&format!(
-                        "F {name} {order} {mt} {cnt} {}",
-                        cnt << order
-                    ));
+                    out.push_str(&format!("F {name} {order} {mt} {cnt} {}", cnt << order));
                     for pfn in pfns {
                         out.push_str(&format!(" {pfn:x}"));
                     }
@@ -481,9 +489,7 @@ fn run_scenario(sc: &Scenario) -> String {
                 // the __free_one_page merge.
                 model
                     .free_page(*pfn, *order as u32)
-                    .unwrap_or_else(|e| {
-                        panic!("{}: W {pfn:#x} order {order}: {e:?}", sc.name)
-                    });
+                    .unwrap_or_else(|e| panic!("{}: W {pfn:#x} order {order}: {e:?}", sc.name));
                 // The P record (the pcp pass-through structural check
                 // — count == 0 + lens_sum == 0 — the drain-1 bound;
                 // the state-only fields' evolution).
@@ -496,7 +502,8 @@ fn run_scenario(sc: &Scenario) -> String {
                 sum_allocated -= 1u64 << order;
                 let listed = sum_listed(&model);
                 assert_eq!(
-                    listed + sum_allocated, pre_total,
+                    listed + sum_allocated,
+                    pre_total,
                     "{}: W conservation FAIL: {listed} + {sum_allocated} != {pre_total}",
                     sc.name
                 );
@@ -512,9 +519,9 @@ fn run_scenario(sc: &Scenario) -> String {
                 // mark / Reserved — the harness apply_x_marks checks,
                 // as LIVE guards).
                 for &pfn in &rq.pre_marks {
-                    model.mark_page_lru(pfn).unwrap_or_else(|e| {
-                        panic!("{}: X mark {pfn:#x}: {e:?}", sc.name)
-                    });
+                    model
+                        .mark_page_lru(pfn)
+                        .unwrap_or_else(|e| panic!("{}: X mark {pfn:#x}: {e:?}", sc.name));
                 }
 
                 let ac = model.prepare_alloc_context(rq.gfp as u32);
@@ -524,20 +531,16 @@ fn run_scenario(sc: &Scenario) -> String {
                 ));
 
                 let page = model
-                    .get_page_from_freelist(
-                        &zonelist,
-                        rq.order as u32,
-                        rq.flags as u32,
-                        &ac,
-                    )
-                    .unwrap_or_else(|e| {
-                        panic!("{}: rmqueue fail-loud: {e:?}", sc.name)
-                    });
+                    .get_page_from_freelist(&zonelist, rq.order as u32, rq.flags as u32, &ac)
+                    .unwrap_or_else(|e| panic!("{}: rmqueue fail-loud: {e:?}", sc.name));
                 match page {
                     Some(pfn) => {
-                        let zone = *pfn_zone.get(&pfn).unwrap_or_else(|| panic!(
-                            "{}: allocated pfn {pfn:#x} outside every zone span", sc.name
-                        ));
+                        let zone = *pfn_zone.get(&pfn).unwrap_or_else(|| {
+                            panic!(
+                                "{}: allocated pfn {pfn:#x} outside every zone span",
+                                sc.name
+                            )
+                        });
                         out.push_str(&format!("R {} {pfn:x}\n", ZONE_NAMES[zone]));
                         sum_allocated += 1u64 << rq.order;
                     }
@@ -552,7 +555,8 @@ fn run_scenario(sc: &Scenario) -> String {
         // pre-record total.
         let listed = sum_listed(&model);
         assert_eq!(
-            listed + sum_allocated, pre_total,
+            listed + sum_allocated,
+            pre_total,
             "{}: conservation FAIL: {listed} + {sum_allocated} != {pre_total}",
             sc.name
         );
@@ -563,9 +567,9 @@ fn run_scenario(sc: &Scenario) -> String {
     // Trailing X marks (after the last Q: the checks still run; no
     // observable dump effect — no prep_move follows).
     for &pfn in &sc.post_marks {
-        model.mark_page_lru(pfn).unwrap_or_else(|e| {
-            panic!("{}: X mark {pfn:#x}: {e:?}", sc.name)
-        });
+        model
+            .mark_page_lru(pfn)
+            .unwrap_or_else(|e| panic!("{}: X mark {pfn:#x}: {e:?}", sc.name));
     }
 
     out.push_str(&format!("T {}\n", pre_total));
@@ -593,7 +597,10 @@ fn scenario_corpus_differential_dump() {
     // this file keeps an INDEPENDENT copy).
     let d = &dump;
     // A1: smallest-fit + the expand HEAD-insert order.
-    assert!(d.contains("A alloc-syn-smallest-expand\nZ DMA 0 3ff\n"), "{d}");
+    assert!(
+        d.contains("A alloc-syn-smallest-expand\nZ DMA 0 3ff\n"),
+        "{d}"
+    );
     assert!(d.contains("F DMA 2 1 1 4 0\n"), "{d}");
     assert!(d.contains("Q 0 0 0 0 2\n"), "{d}");
     assert!(d.contains("R DMA 0\n"), "{d}");
@@ -604,7 +611,10 @@ fn scenario_corpus_differential_dump() {
     assert!(d.contains("Q 0 8 0 1 2\nR DMA 10\nT 1\n"), "{d}");
     // A3: the FULL claim.
     assert!(d.contains("A alloc-syn-claim-full\n"), "{d}");
-    assert!(d.contains("F DMA 9 1 1 512 200\nQ 9 0 0 0 2\nR DMA 200\nT 512\n"), "{d}");
+    assert!(
+        d.contains("F DMA 9 1 1 512 200\nQ 9 0 0 0 2\nR DMA 200\nT 512\n"),
+        "{d}"
+    );
     // A4: the PARTIAL claim WITH the block move.
     assert!(d.contains("A alloc-syn-claim-partial\n"), "{d}");
     assert!(d.contains("R DMA 210\nF DMA 0 0 15 15 211"), "{d}");
@@ -613,59 +623,122 @@ fn scenario_corpus_differential_dump() {
     assert!(d.contains("A alloc-syn-claim-threshold-fail\n"), "{d}");
     assert!(d.contains("Q 4 8 0 1 2\nR DMA 0\nT 16\n"), "{d}");
     // A6: the multi-zone zonelist.
-    assert!(d.contains("A alloc-syn-multizone\nZ DMA 0 fff\nZ DMA32 1000 1fff\n"), "{d}");
+    assert!(
+        d.contains("A alloc-syn-multizone\nZ DMA 0 fff\nZ DMA32 1000 1fff\n"),
+        "{d}"
+    );
     assert!(d.contains("Q 0 4 0 0 1\nR DMA32 1388\n"), "{d}");
-    assert!(d.contains("F DMA32 0 0 1 1 1389\nF DMA32 1 0 1 2 138a\nT 8\n"), "{d}");
+    assert!(
+        d.contains("F DMA32 0 0 1 1 1389\nF DMA32 1 0 1 2 138a\nT 8\n"),
+        "{d}"
+    );
     // A7: the zone-straddle guard → the STEAL.
     assert!(d.contains("A alloc-syn-straddle-steal\n"), "{d}");
-    assert!(d.contains("R DMA32 1300\nF DMA32 0 1 1 1 1301\nF DMA32 1 1 1 2 1302\nT 4\n"), "{d}");
+    assert!(
+        d.contains("R DMA32 1300\nF DMA32 0 1 1 1 1301\nF DMA32 1 1 1 2 1302\nT 4\n"),
+        "{d}"
+    );
     // A8: the watermark-fail path → NULL.
     assert!(d.contains("A alloc-syn-null\n"), "{d}");
-    assert!(d.contains("Q 9 8 0 1 2\nR - -\nF DMA 0 1 1 1 40\nT 1\n"), "{d}");
+    assert!(
+        d.contains("Q 9 8 0 1 2\nR - -\nF DMA 0 1 1 1 40\nT 1\n"),
+        "{d}"
+    );
     // B-alloc-1: the layout-back FULL claim.
-    assert!(d.contains("A alloc-lay-b4-o9\nZ DMA32 1000 17ff\nF DMA32 10 1 2 2048 1000 1400\n"), "{d}");
-    assert!(d.contains("R DMA32 1000\nF DMA32 9 0 1 512 1200\nF DMA32 10 1 1 1024 1400\nT 2048\n"), "{d}");
+    assert!(
+        d.contains("A alloc-lay-b4-o9\nZ DMA32 1000 17ff\nF DMA32 10 1 2 2048 1000 1400\n"),
+        "{d}"
+    );
+    assert!(
+        d.contains("R DMA32 1000\nF DMA32 9 0 1 512 1200\nF DMA32 10 1 1 1024 1400\nT 2048\n"),
+        "{d}"
+    );
     // B-alloc-2: the layout-back smallest-fit + order-10 expand.
     assert!(d.contains("A alloc-lay-b4-expand\n"), "{d}");
     assert!(d.contains("R DMA32 1000\nF DMA32 0 1 1 1 1001\n"), "{d}");
-    assert!(d.contains("F DMA32 9 1 1 512 1200\nF DMA32 10 1 1 1024 1400\nT 2048\n"), "{d}");
+    assert!(
+        d.contains("F DMA32 9 1 1 512 1200\nF DMA32 10 1 1 1024 1400\nT 2048\n"),
+        "{d}"
+    );
     // A9: the ALLOC_NOFRAGMENT gate → NULL, lists unchanged.
     assert!(d.contains("A alloc-syn-nofragment\n"), "{d}");
-    assert!(d.contains("Q 0 0 100 0 2\nR - -\nF DMA 4 2 1 16 0\nT 16\n"), "{d}");
+    assert!(
+        d.contains("Q 0 0 100 0 2\nR - -\nF DMA 4 2 1 16 0\nT 16\n"),
+        "{d}"
+    );
     // A10: the multi-Q accumulation.
     assert!(d.contains("A alloc-lay-b4-multi\n"), "{d}");
     assert!(d.contains("Q 1 8 0 1 2\nR DMA32 1002\n"), "{d}");
     assert!(d.contains("Q 8 0 0 0 2\nR DMA32 1400\n"), "{d}");
-    assert!(d.contains("F DMA32 8 0 1 256 1500\nF DMA32 8 1 1 256 1100\n"), "{d}");
-    assert!(d.contains("F DMA32 9 0 1 512 1600\nF DMA32 9 1 1 512 1200\nT 2048\n"), "{d}");
+    assert!(
+        d.contains("F DMA32 8 0 1 256 1500\nF DMA32 8 1 1 256 1100\n"),
+        "{d}"
+    );
+    assert!(
+        d.contains("F DMA32 9 0 1 512 1600\nF DMA32 9 1 1 512 1200\nT 2048\n"),
+        "{d}"
+    );
     // A11/A12: the LRU-mark claim-vs-steal pair.
-    assert!(d.contains("A alloc-syn-lru-claim-met\nZ DMA 0 7ff\nF DMA 4 0 2 32 0 10\n"), "{d}");
+    assert!(
+        d.contains("A alloc-syn-lru-claim-met\nZ DMA 0 7ff\nF DMA 4 0 2 32 0 10\n"),
+        "{d}"
+    );
     assert!(d.contains("F DMA 4 1 1 16 10\nT 32\n"), "{d}");
     assert!(d.contains("A alloc-syn-lru-claim-fail\n"), "{d}");
     assert!(d.contains("F DMA 4 0 1 16 10\nT 32\n"), "{d}");
     // A13: the consumer flow.
-    assert!(d.contains("A alloc-syn-lru-consumer-flow\nZ DMA 0 7ff\nF DMA 4 0 3 48 0 10 20\n"), "{d}");
+    assert!(
+        d.contains("A alloc-syn-lru-consumer-flow\nZ DMA 0 7ff\nF DMA 4 0 3 48 0 10 20\n"),
+        "{d}"
+    );
     assert!(d.contains("F DMA 4 0 2 32 10 20\n"), "{d}");
     assert!(d.contains("R DMA 10\nF DMA 4 1 1 16 20\nT 48\n"), "{d}");
     // A14/A15: the alike-reduced vs alike-met pair.
-    assert!(d.contains("A alloc-syn-lru-alike-reduced\nZ DMA 0 7ff\nF DMA 2 1 1 4 64\n"), "{d}");
-    assert!(d.contains("Q 0 0 0 0 2\nR DMA 64\nF DMA 0 1 1 1 65\nF DMA 1 1 1 2 66\nT 4\n"), "{d}");
+    assert!(
+        d.contains("A alloc-syn-lru-alike-reduced\nZ DMA 0 7ff\nF DMA 2 1 1 4 64\n"),
+        "{d}"
+    );
+    assert!(
+        d.contains("Q 0 0 0 0 2\nR DMA 64\nF DMA 0 1 1 1 65\nF DMA 1 1 1 2 66\nT 4\n"),
+        "{d}"
+    );
     assert!(d.contains("A alloc-syn-lru-alike-met\n"), "{d}");
-    assert!(d.contains("R DMA 64\nF DMA 0 0 1 1 65\nF DMA 1 0 1 2 66\nT 4\n"), "{d}");
+    assert!(
+        d.contains("R DMA 64\nF DMA 0 0 1 1 65\nF DMA 1 0 1 2 66\nT 4\n"),
+        "{d}"
+    );
     // B1-B6: the W-record scenarios (the F.4b object runtime free).
-    assert!(d.contains("A alloc-syn-w-loop\nZ DMA 0 3ff\nF DMA 2 1 1 4 0\n"), "{d}");
+    assert!(
+        d.contains("A alloc-syn-w-loop\nZ DMA 0 3ff\nF DMA 2 1 1 4 0\n"),
+        "{d}"
+    );
     assert!(d.contains("W 0 0\nP 0 0 1 0 0\nF DMA 2 0 1 4 0\n"), "{d}");
     assert!(d.contains("A alloc-syn-w-tail\n"), "{d}");
-    assert!(d.contains("W 0 0\nP 0 0 1 0 0\nF DMA 2 0 2 8 14 0\n"), "{d}");
+    assert!(
+        d.contains("W 0 0\nP 0 0 1 0 0\nF DMA 2 0 2 8 14 0\n"),
+        "{d}"
+    );
     assert!(d.contains("A alloc-syn-w-head\n"), "{d}");
-    assert!(d.contains("W 0 0\nP 0 0 1 0 0\nF DMA 2 0 2 8 0 14\n"), "{d}");
+    assert!(
+        d.contains("W 0 0\nP 0 0 1 0 0\nF DMA 2 0 2 8 0 14\n"),
+        "{d}"
+    );
     assert!(d.contains("A alloc-syn-w-direct\n"), "{d}");
-    assert!(d.contains("W 10 4\nP 0 0 0 0 0\nF DMA 4 0 1 16 10\n"), "{d}");
+    assert!(
+        d.contains("W 10 4\nP 0 0 0 0 0\nF DMA 4 0 1 16 10\n"),
+        "{d}"
+    );
     assert!(d.contains("A alloc-syn-w-lru\n"), "{d}");
-    assert!(d.contains("W 0 0\nP 0 0 1 0 0\nF DMA 0 0 1 1 0\nF DMA 1 0 1 2 2\nT 4\n"), "{d}");
+    assert!(
+        d.contains("W 0 0\nP 0 0 1 0 0\nF DMA 0 0 1 1 0\nF DMA 1 0 1 2 2\nT 4\n"),
+        "{d}"
+    );
     assert!(d.contains("A alloc-syn-w-highorder\n"), "{d}");
     assert!(d.contains("W 0 2\nP 0 0 4 1 0\nF DMA 2 0 1 4 0\n"), "{d}");
-    assert!(d.contains("W 10 2\nP 0 0 8 1 0\nF DMA 2 0 2 8 10 0\nT 8\n"), "{d}");
+    assert!(
+        d.contains("W 10 2\nP 0 0 8 1 0\nF DMA 2 0 2 8 10 0\nT 8\n"),
+        "{d}"
+    );
 
     if let Ok(p) = env::var("FERRINUX_BUDDYOBJALLOC_DUMP") {
         fs::write(&p, dump).unwrap_or_else(|e| panic!("write dump {}: {}", p, e));
