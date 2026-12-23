@@ -72,7 +72,7 @@ impl BackedObjectPool {
         // Build the freelist for every object (inuse = 0), as
         // alloc_from_new_slab does after its take loop.
         let mut iter = SlabObjIter::new();
-        build_slab_freelist(&mut table, slab_idx, &mut iter, 0)?;
+        build_slab_freelist(&mut table, slab_idx, &mut iter, 0, None)?;
         let free_head = if alloc.objects > 0 { 0 } else { -1 };
         Ok(Self {
             table,

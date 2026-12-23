@@ -18,7 +18,7 @@ or proof. IDs are stable. Separate prerequisites with spaces.
 
 | ID | State | Needs | Affected path and required check | Proof |
 |---|---|---|---|---|
-| ctor | recheck | backing | alloc_from_new_slab and sheaf refill. Remove 4096-byte scratch limit, verify constructor ordering and failure unwind before committing freelist state. | - |
+| ctor | recheck | backing | alloc_from_new_slab and sheaf refill. Remove 4096-byte scratch limit, verify constructor ordering and failure unwind before committing freelist state. | docs/evidence/ctor-scratch/README.md |
 | reclaim | recheck | grace discard | RcuQueue, flush_rcu_free and sheaf callbacks. Preserve pending work and ownership on overflow, callback failure and requeue. | docs/evidence/reclaim/README.md |
 | discard | recheck | reclaim smp | __slab_free, barn flush and shrink. Retest flagged and plain caches, failed detach, page reuse and counters through actual callers. | docs/evidence/reclaim/README.md |
 | grace | work | smp | kernel/rcu, SLUB and XArray. Replace injected progress with real quiescence and test a reader spanning enqueue. | - |

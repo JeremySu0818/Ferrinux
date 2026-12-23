@@ -27,6 +27,7 @@ Search by unit or label. Each link opens the unit notes or the artifact director
 - [cpuidle-states](cpuidle-states/README.md)
 - [cst-claim](cst-claim/README.md)
 - [cstate-info](cstate-info/README.md)
+- [ctor-scratch](ctor-scratch/README.md)
 - [devid-auto](devid-auto/README.md)
 - [devtmpfs-init](devtmpfs-init/README.md)
 - [devtmpfs-mount](devtmpfs-mount/README.md)

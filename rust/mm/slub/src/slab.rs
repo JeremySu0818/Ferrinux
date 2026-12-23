@@ -235,9 +235,6 @@ pub enum SlabError {
     LocalUnlockUnheld,
     /// The RCU deferred-callback queue reached its bound.
     RcuQueueOverflow,
-    /// A cache ctor for an object above the model's 4096-byte
-    /// ctor buffer bound (the ctor cannot run over it).
-    CtorObjectTooLarge(u32),
     /// The `deferred_percpu_work.objects` queue reached its bound.
     DeferredQueueOverflow,
     /// A CPU index outside `NR_POSSIBLE_CPUS`.
@@ -383,8 +380,11 @@ impl SlabEntry {
 #[derive(Clone, Copy, Debug)]
 pub struct SlabTable {
     entries: [SlabEntry; SLAB_CAP],
-    /// The backing page pool (see [`BACKING_PAGE_CAP`]).
-    pub chunks: [[u8; PAGE_SIZE as usize]; BACKING_PAGE_CAP],
+    /// The backing page pool (see [`BACKING_PAGE_CAP`]). One flat
+    /// array so a slab's backing (a contiguous chunk run) is one
+    /// contiguous slice — the `ctor`/`setup_object` in-place window
+    /// (slub.c:2800-2803 runs the ctor on the object directly).
+    pub chunks: [u8; (PAGE_SIZE as usize) * BACKING_PAGE_CAP],
     /// Chunk ownership: `u16::MAX` = free, else the owning slot.
     pub chunk_owner: [u16; BACKING_PAGE_CAP],
     /// The high-water mark (the slots 0..count; the freed slots are
@@ -397,7 +397,7 @@ impl SlabTable {
     pub const fn new() -> Self {
         Self {
             entries: [SlabEntry::ZERO; SLAB_CAP],
-            chunks: [[0u8; PAGE_SIZE as usize]; BACKING_PAGE_CAP],
+            chunks: [0u8; (PAGE_SIZE as usize) * BACKING_PAGE_CAP],
             chunk_owner: [u16::MAX; BACKING_PAGE_CAP],
             count: 0,
         }
@@ -433,16 +433,33 @@ impl SlabTable {
     }
 
     /// Read/write one backing byte of a slot at byte offset `off`
-    /// (chunk-translated; caller bounds-checked against
-    /// `backing_len_of`).
+    /// (chunk-translated into the flat pool; caller bounds-checked
+    /// against `backing_len_of`).
     fn backing_byte(&self, idx: usize, off: usize) -> u8 {
         let e = &self.entries[idx];
-        self.chunks[e.chunk_start as usize + off / PAGE_SIZE as usize][off % PAGE_SIZE as usize]
+        self.chunks[e.chunk_start as usize * (PAGE_SIZE as usize) + off]
     }
     fn backing_byte_mut(&mut self, idx: usize, off: usize, value: u8) {
         let e = &self.entries[idx];
-        self.chunks[e.chunk_start as usize + off / PAGE_SIZE as usize][off % PAGE_SIZE as usize] =
-            value;
+        self.chunks[e.chunk_start as usize * (PAGE_SIZE as usize) + off] = value;
+    }
+
+    /// The live backing bytes of object `obj` (its whole stride) —
+    /// the `setup_object` in-place window: upstream `s->ctor(object)`
+    /// (slub.c:2802) mutates the object where it lives. Fail-loud if
+    /// the object exceeds the entry's claimed backing.
+    pub fn object_bytes_mut(&mut self, idx: usize, obj: u32) -> Result<&mut [u8], SlabError> {
+        let e = self.entry(idx)?;
+        let off = obj as usize * e.stride as usize;
+        let len = e.stride as usize;
+        if off + len > (e.num_chunks as usize) * (PAGE_SIZE as usize) {
+            return Err(SlabError::BackingOutOfRange(
+                object_address(e.base_pfn, e.stride, obj),
+                len,
+            ));
+        }
+        let start = e.chunk_start as usize * (PAGE_SIZE as usize) + off;
+        Ok(&mut self.chunks[start..start + len])
     }
 }
 
@@ -531,7 +548,10 @@ impl SlabTable {
             .find_chunk_run(num_chunks)
             .ok_or(SlabError::BackingPoolExhausted(num_chunks as u32))?;
         for c in chunk_start..chunk_start + num_chunks {
-            self.chunks[c] = [0u8; PAGE_SIZE as usize];
+            let z = c * (PAGE_SIZE as usize);
+            for b in &mut self.chunks[z..z + (PAGE_SIZE as usize)] {
+                *b = 0;
+            }
             self.chunk_owner[c] = idx as u16;
         }
         self.entries[idx] = SlabEntry {
@@ -611,7 +631,10 @@ impl SlabTable {
             (e.chunk_start as usize, e.num_chunks as usize)
         };
         for c in start..start + num {
-            self.chunks[c] = [0u8; PAGE_SIZE as usize];
+            let z = c * (PAGE_SIZE as usize);
+            for b in &mut self.chunks[z..z + (PAGE_SIZE as usize)] {
+                *b = 0;
+            }
             self.chunk_owner[c] = u16::MAX;
         }
         let e = self.entry_mut(idx)?;
@@ -1257,12 +1280,12 @@ impl SlabObjIter {
 
     /// `next_slab_obj(s, iter)` (slub.c:3674-3697 — the RANDOM path
     /// compiled out; `setup_object(s, (char *)iter->start +
-    /// iter->pos++ * s->size)`). The model: the address at the current
-    /// position. [setup_object (slub.c:2796-2806): the debug/kasan
-    /// hooks are no-ops (SLUB_DEBUG off / KASAN off); the ctor — None
-    /// for the boot/kmalloc caches (verified: create_boot_cache/
-    /// create_kmalloc_cache leave it); ctor EXECUTION requires object
-    /// memory backing — a RECORDED boundary (M-B.13f decides).]
+    /// iter->pos++ * s->size)`). The model: the address at the
+    /// current position. [setup_object (slub.c:2796-2806): the
+    /// debug/kasan hooks are no-ops (SLUB_DEBUG off / KASAN off);
+    /// the ctor runs IN PLACE via `SlabTable::object_bytes_mut` at
+    /// the visit points — the take loop and
+    /// `build_slab_freelist` (the callers).]
     pub fn next_address(&mut self, base_pfn: u64, stride: u32) -> u64 {
         object_address(base_pfn, stride, self.next_index())
     }
@@ -1273,12 +1296,17 @@ impl SlabObjIter {
 /// `set_freepointer`; the tail NULL). The chain links are written
 /// into the slab's backing at each free object's `s->offset` (the
 /// iterator shared with the take loop — its position is `inuse`
-/// after the takes).
+/// after the takes). Upstream visits each object through
+/// `next_slab_obj` (slub.c:3674-3697 → `setup_object` :2796-2806),
+/// so the optional ctor runs on a freshly visited object BEFORE the
+/// link is written into the previously visited one — a ctor may
+/// overwrite its whole object, the link lands after it.
 pub fn build_slab_freelist(
     table: &mut SlabTable,
     idx: usize,
     iter: &mut SlabObjIter,
     inuse: u32,
+    ctor: Option<fn(&mut [u8])>,
 ) -> Result<(), SlabError> {
     let objects = table.entry(idx)?.objects;
     if inuse > objects {
@@ -1290,9 +1318,15 @@ pub fn build_slab_freelist(
         return Ok(());
     }
     let mut cur = iter.next_index();
+    if let Some(ctor) = ctor {
+        ctor(table.object_bytes_mut(idx, cur)?);
+    }
     table.set_freelist_head(idx, cur as i32)?;
     for _ in 1..nr {
         let next = iter.next_index();
+        if let Some(ctor) = ctor {
+            ctor(table.object_bytes_mut(idx, next)?);
+        }
         table.set_freepointer(idx, cur, next as i32)?;
         cur = next;
     }
@@ -1510,37 +1544,27 @@ pub fn alloc_from_new_slab(
         count = objects;
     }
 
-    // 2. the take loop.
+    // 2. the take loop — upstream `p[allocated] = next_slab_obj(...)`
+    //    (slub.c:4503-4506): each taken object's ctor runs at take
+    //    time, in the visit order.
     let mut iter = SlabObjIter::new();
     let stride = s.size;
     let mut allocated = 0u32;
     while allocated < count {
-        out[allocated as usize] = iter.next_address(base_pfn, stride);
+        let obj = iter.next_index();
+        if let Some(ctor) = s.ctor {
+            ctor(table.object_bytes_mut(idx, obj)?);
+        }
+        out[allocated as usize] = object_address(base_pfn, stride, obj);
         allocated += 1;
     }
 
-    // 3. the inuse + the freelist build.
+    // 3. the inuse + the freelist build (build_slab_freelist —
+    //    slub.c:3702-3722: every freelist object's ctor runs on its
+    //    visit, BEFORE the link lands in the previously visited
+    //    object — a ctor can never clobber a chain link).
     table.set_inuse(idx, count)?;
-    build_slab_freelist(table, idx, &mut iter, count)?;
-
-    // `setup_object` (slub.c:2796-2806): the ctor runs on every
-    // object of the fresh slab (taken and freelist objects alike,
-    // via `next_slab_obj`). It runs over the backing bytes;
-    // freelist objects keep their freepointer at `s->offset`
-    // because the ctor writes only the object payload area the
-    // caller chooses — the model's ctors must not clobber it.
-    if let Some(ctor) = s.ctor {
-        if stride > 4096 {
-            return Err(SlabError::CtorObjectTooLarge(stride));
-        }
-        for obj in 0..objects {
-            let addr = object_address(base_pfn, stride, obj);
-            let mut buf = [0u8; 4096];
-            table.read_into(addr, &mut buf[..stride as usize])?;
-            ctor(&mut buf[..stride as usize]);
-            table.write_bytes(addr, &buf[..stride as usize])?;
-        }
-    }
+    build_slab_freelist(table, idx, &mut iter, count, s.ctor)?;
 
     // 4. the partial-list add (the lock/discard path recorded dead).
     if needs_add_partial {

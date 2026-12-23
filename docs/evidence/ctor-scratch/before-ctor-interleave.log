@@ -1,0 +1,29 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s
+     Running tests/slab_tests.rs (target/debug/deps/slab_tests-2f9d850c50decbf9)
+
+running 3 tests
+test ctor_runs_over_fresh_slab_objects ... ok
+test ctor_above_4k_scratch_runs_in_place ... FAILED
+test ctor_cannot_clobber_a_later_written_freepointer ... FAILED
+
+failures:
+
+---- ctor_above_4k_scratch_runs_in_place stdout ----
+
+thread 'ctor_above_4k_scratch_runs_in_place' (3688089) panicked at mm/slub/tests/slab_tests.rs:885:86:
+called `Result::unwrap()` on an `Err` value: CtorObjectTooLarge(4480)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- ctor_cannot_clobber_a_later_written_freepointer stdout ----
+
+thread 'ctor_cannot_clobber_a_later_written_freepointer' (3688090) panicked at mm/slub/tests/slab_tests.rs:841:50:
+called `Result::unwrap()` on an `Err` value: ObjectOutOfRange(11936128518282651045)
+
+
+failures:
+    ctor_above_4k_scratch_runs_in_place
+    ctor_cannot_clobber_a_later_written_freepointer
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test slab_tests`

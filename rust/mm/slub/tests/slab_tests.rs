@@ -528,7 +528,7 @@ fn f1_iter_and_freelist_build() {
     // The build after inuse = 3 (the iterator shared — its position is
     // the inuse count after the takes): the chain 3→4→...→15→NULL.
     table.set_inuse(idx, 3).unwrap();
-    build_slab_freelist(&mut table, idx, &mut iter, 3).unwrap();
+    build_slab_freelist(&mut table, idx, &mut iter, 3, None).unwrap();
     assert_eq!(
         table.freelist_head(idx).unwrap(),
         3,
@@ -547,7 +547,7 @@ fn f1_iter_and_freelist_build() {
     let idx2 = table.insert(0x600, 0, 0, 4, 64, 32).unwrap();
     table.set_inuse(idx2, 4).unwrap();
     let mut iter2 = SlabObjIter::new();
-    build_slab_freelist(&mut table, idx2, &mut iter2, 4).unwrap();
+    build_slab_freelist(&mut table, idx2, &mut iter2, 4, None).unwrap();
     assert_eq!(table.freelist_head(idx2).unwrap(), -1);
 }
 
@@ -790,6 +790,105 @@ fn ctor_runs_over_fresh_slab_objects() {
     assert_eq!(u64::from_le_bytes(buf), 0xC70C_1234_5678_9ABCu64);
     let idx = table.find_by_pfn(alloc.base_pfn).unwrap();
     assert_eq!(table.get_freepointer(idx, 2).unwrap(), 3);
+}
+
+/// A ctor overwriting the WHOLE stride (its own freepointer slot
+/// included). Upstream runs each object's ctor inside
+/// `next_slab_obj` and writes the chain link AFTER it
+/// (`build_slab_freelist` — slub.c:3702-3722), so a ctor can never
+/// clobber a freelist link.
+fn clobber_ctor(obj: &mut [u8]) {
+    obj.iter_mut().for_each(|b| *b = 0xA5);
+}
+
+#[test]
+fn ctor_cannot_clobber_a_later_written_freepointer() {
+    let mut model = seeded_model();
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 311)
+        .unwrap();
+    let mut table = SlabTable::new();
+    let mut vmstat = SlabVmstat::default();
+    let mut lists = NodeLists::new();
+    let mut s = test_cache("ctor-clob", 64, 64, 0, gfp::GFP_COMP, oo(0, 16), oo(0, 16));
+    // The chain link lives inside the ctor's pattern span.
+    s.offset = 8;
+    s.ctor = Some(clobber_ctor);
+    let alloc = allocate_slab(
+        &mut model,
+        &mut table,
+        &mut vmstat,
+        0,
+        &s,
+        0,
+        gfp::GFP_ALLOWED_MASK_BOOT,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+        &ZONELIST,
+    )
+    .unwrap()
+    .expect("seeded");
+    let mut out = [0u64; 2];
+    assert_eq!(
+        alloc_from_new_slab(&mut table, &mut lists, &s, alloc.base_pfn, &mut out, 2).unwrap(),
+        2
+    );
+    let idx = table.find_by_pfn(alloc.base_pfn).unwrap();
+    // The chain survived every freelist object's ctor:
+    // head 2 → 3 → … → 15 → NULL (slub.c:3711-3721).
+    assert_eq!(table.freelist_head(idx).unwrap(), 2);
+    for o in 2..15u32 {
+        assert_eq!(table.get_freepointer(idx, o).unwrap(), (o + 1) as i32);
+    }
+    assert_eq!(table.get_freepointer(idx, 15).unwrap(), -1);
+    // The ctor really ran on the freelist objects (the pattern is
+    // outside the link slot).
+    let mut buf = [0u8; 8];
+    table
+        .read_into(object_address(alloc.base_pfn, 64, 2), &mut buf)
+        .unwrap();
+    assert!(
+        buf.iter().all(|&b| b == 0xA5),
+        "object 2's bytes 0..8 carry the ctor pattern"
+    );
+}
+
+#[test]
+fn ctor_above_4k_scratch_runs_in_place() {
+    let mut model = seeded_model();
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 1, MIGRATE_UNMOVABLE as usize, 312)
+        .unwrap();
+    let mut table = SlabTable::new();
+    let mut vmstat = SlabVmstat::default();
+    let mut lists = NodeLists::new();
+    let mut s = test_cache("ctor-big", 4480, 4480, 0, gfp::GFP_COMP, oo(1, 1), oo(1, 1));
+    s.ctor = Some(clobber_ctor);
+    let alloc = allocate_slab(
+        &mut model,
+        &mut table,
+        &mut vmstat,
+        0,
+        &s,
+        0,
+        gfp::GFP_ALLOWED_MASK_BOOT,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+        &ZONELIST,
+    )
+    .unwrap()
+    .expect("seeded order-1");
+    let mut out = [0u64; 1];
+    // Upstream `setup_object` calls `s->ctor(object)` on the object
+    // directly (slub.c:2800-2803) — no size bound exists.
+    assert_eq!(
+        alloc_from_new_slab(&mut table, &mut lists, &s, alloc.base_pfn, &mut out, 1).unwrap(),
+        1,
+        "a >4096-byte object's ctor runs"
+    );
+    let mut buf = [0u8; 16];
+    table.read_into(out[0], &mut buf).unwrap();
+    assert!(buf.iter().all(|&b| b == 0xA5), "the ctor ran in place");
 }
 
 #[test]

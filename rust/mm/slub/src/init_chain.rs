@@ -505,7 +505,7 @@ pub fn early_kmem_cache_node_alloc(
 
     // 5. the inuse + the freelist build (the iter at obj1).
     state.table.set_inuse(idx, 1)?;
-    build_slab_freelist(&mut state.table, idx, &mut iter, 1)?;
+    build_slab_freelist(&mut state.table, idx, &mut iter, 1, None)?;
 
     // [6./7. — the recorded dead/abstracted steps.]
     // 8. the node counters (slab->objects — the full slab).

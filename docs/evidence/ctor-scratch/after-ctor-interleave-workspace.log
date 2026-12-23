@@ -1,0 +1,3743 @@
+warning: field `done_after` is never read
+ --> drivers/i2c/tests/i2c_i801.rs:8:5
+  |
+5 | struct FakeIo {
+  |        ------ field in this struct
+...
+8 |     done_after: u32,
+  |     ^^^^^^^^^^
+  |
+  = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `drivers-i2c` (test "i2c_i801") generated 1 warning
+warning: variable does not need to be mutable
+   --> mm/memblock/tests/zone_memmap_oracle_dump.rs:648:9
+    |
+648 |     let mut check_highest = |k: usize, p: &mut usize| {
+    |         ----^^^^^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `memblock` (test "zone_memmap_oracle_dump") generated 1 warning (run `cargo fix --test "zone_memmap_oracle_dump" -p memblock` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running tests/emu.rs (target/debug/deps/emu-6408e17c1df9d092)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/event_core_cells.rs (target/debug/deps/event_core_cells-191342bfa1c0e75f)
+
+running 16 tests
+test button_install_already_exists ... ok
+test enable_already_acpi ... ok
+test bit_register_leg_shapes ... ok
+test enable_no_hw_response_rolls_back ... ok
+test enable_slow_is_flagged ... ok
+test button_install_ledger_and_enum ... ok
+test enable_transition_live_ledger ... ok
+test osl_install_remove_legs ... ok
+test pm1_gas_from_live_fixture ... ok
+test pm1b_pairing_legs ... ok
+test fixed_event_detect_legs ... ok
+test global_lock_install_ledger ... ok
+test pm_width_default_replacement_leg ... ok
+test validate_io_block_legs ... ok
+test fixed_event_initialize_ledger ... ok
+test enable_both_zero_times_out ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/gpe_cells.rs (target/debug/deps/gpe_cells-b69aa46e18ca704a)
+
+running 11 tests
+test can_wake_gpes_are_not_auto_enabled ... ok
+test create_gpe_block_ledger ... ok
+test gpe_capacity_is_loud ... ok
+test gpe_dispatch_not_modeled_leg ... ok
+test gpe_overlap_leg ... ok
+test match_gpe_method_decode_legs ... ok
+test remove_gpe_reference_disables ... ok
+test gpe_detect_active_legs ... ok
+test gpe_dispatch_edge_sequence ... ok
+test two_block_create_walks ... ok
+test update_all_gpes_live_ledger ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/hwxface_cells.rs (target/debug/deps/hwxface_cells-780f25448a782773)
+
+running 7 tests
+test sleep_type_empty_package_is_limit ... ok
+test sleep_type_non_package_object_is_operand_type ... ok
+test sleep_type_non_integer_element_gates ... ok
+test sleep_type_single_dword_form ... ok
+test sleep_type_zero_elements_are_integers ... ok
+test sleep_type_state_bounds ... ok
+test sleep_type_validity_table_live_fixtures ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/tbregistry_cells.rs (target/debug/deps/tbregistry_cells-486ae52e36284ea8)
+
+running 6 tests
+test bad_checksum_refused_and_not_installed ... ok
+test install_verify_get_roundtrip ... ok
+test uninstall_and_unload ... ok
+test ssdt_disable_leg ... ok
+test header_and_acquire_error_legs ... ok
+test duplication_loaded_is_already_exists_unloaded_is_terminate ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/tbtables_cells.rs (target/debug/deps/tbtables_cells-be9a15dcca79c599)
+
+running 13 tests
+test bad_root_checksum_fails_after_two_prints ... ok
+test golden_early_lifecycle_17_lines_byte_exact ... ok
+test checksum_utility_leg ... ok
+test root_len_smaller_than_one_entry_is_invalid ... ok
+test rsdp_zero_is_not_found ... ok
+test full_array_installs_128_silently_rejects_the_rest ... ok
+test legacy_find_root_pointer_scan_legs ... ok
+test null_root_entries_are_skipped ... ok
+test validate_rsdp_legs_exact ... ok
+test sanitize_and_printf_semantics ... ok
+test validation_enabled_bad_checksum_rejects_table ... ok
+test validation_enabled_legs_checksum_dup_and_flag ... ok
+test xsdt_selected_when_revision_gt_1 ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/button_cells.rs (target/debug/deps/button_cells-907fbc837092f5ef)
+
+running 6 tests
+test f10b_input_core_plain_allocation ... ok
+test f10b_button_notify_sleep_keycode ... ok
+test f10b_button_event_notify_power ... ok
+test f10b_out_of_model_legs ... ok
+test f10b_power_button_probe_golden_pair ... ok
+test f10b_sleep_button_probe_leg ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ac_adapter.rs (target/debug/deps/ac_adapter-a1870e548b40bc2d)
+
+running 1 test
+test psr_states ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/battery.rs (target/debug/deps/battery-a481c58bc970659f)
+
+running 8 tests
+test bif_extraction ... ok
+test bix_extraction ... ok
+test bst_extraction_and_rate_fix ... ok
+test degraded_cap_and_is_full ... ok
+test info_method_selection ... ok
+test info_quirks ... ok
+test state_cache_window ... ok
+test state_quirks_percentage ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bm_check.rs (target/debug/deps/bm_check-15ce1a97830cc901)
+
+running 4 tests
+test centaur_and_zhaoxin ... ok
+test intel_smp_and_modern_control ... ok
+test up_cpu_always_checks ... ok
+test zen_feature ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cppc_probe.rs (target/debug/deps/cppc_probe-05c0ba970d7ff046)
+
+running 10 tests
+test epps_narrow_width_rejected ... ok
+test pcc_subspace_extract_and_mismatch ... ok
+test psd_optional_and_valid ... ok
+test psd_rejections ... ok
+test resource_priority_package_leg ... ok
+test revision_num_ent_rules ... ok
+test short_and_bad_headers ... ok
+test system_io_and_unsupported_space ... ok
+test v2_tail_fill ... ok
+test valid_v4_populates_regs ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/devices_scan.rs (target/debug/deps/devices_scan-106b4a2c5dc80349)
+
+running 8 tests
+test f10a_eisa_id_decoding ... ok
+test f10b_fixed_event_table ... ok
+test f10a_no_duplicate_device_visits ... ok
+test f10b_fixed_instance_shares_id_list ... ok
+test f10a_sta_method_evaluation ... ok
+test f10a_namespace_device_dfs_order ... ok
+test f10b_fixed_button_scan ... ok
+test f10a_enumeration_census_all_sizes ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/exec_osc.rs (target/debug/deps/exec_osc-7960931c67f0d150)
+
+running 10 tests
+test guid_layout_is_mixed_endian ... ok
+test platform_handshake_zero_ack_short_circuits ... ok
+test platform_handshake_with_method_acks_control_line ... ok
+test out_of_model_opcodes_fail_loud ... ok
+test live_osc_body_matches_template ... ok
+test live_osc_wrong_uuid_and_bad_revision ... ok
+test live_osc_query_grant_masks_ltr ... ok
+test live_platform_leg_has_no_sb_osc ... ok
+test live_pci_negotiate_renders_the_golden_trio ... ok
+test req_gate_blocks_without_pcic_cap ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/f13d_gpe_exec.rs (target/debug/deps/f13d_gpe_exec-e6e0a796d44c2db0)
+
+running 3 tests
+test e01_empty_body_executes_ok ... ok
+test e02_cpu_scan_call_hits_the_pinned_gap ... ok
+test cpu_scan_device_exists_in_the_fixture ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fadt_throttling.rs (target/debug/deps/fadt_throttling-db74ca4349dc03f9)
+
+running 7 tests
+test fadt_info_builds_linear_states ... ok
+test get_unflagged ... ok
+test set_disable_clears_bit4_first ... ok
+test set_enable_sequence ... ok
+test set_noop_and_force ... ok
+test set_rejections ... ok
+test get_disabled_and_enabled ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fan_core.rs (target/debug/deps/fan_core-bd4fb5f12c3a5872)
+
+running 12 tests
+test dsm_granularity_and_speed_valid ... ok
+test dsm_start_sequence ... ok
+test dsm_update_trips_points ... ok
+test fif_step_clamp ... ok
+test fps_sorted_by_speed ... ok
+test fst_gate ... ok
+test get_state_acpi4 ... ok
+test get_state_d_mapping ... ok
+test hwmon_read ... ok
+test hwmon_visibility ... ok
+test set_state_acpi4 ... ok
+test show_state_format ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/link_devices.rs (target/debug/deps/link_devices-0143a888c0c260e0)
+
+running 5 tests
+test f9c2_link_possible_descriptor_legs ... ok
+test f9c2_live_link_disabled_status ... ok
+test f9c2_live_link_shapes ... ok
+test f9c2_live_link_objects ... ok
+test f9c2_allocate_irq_gsia_gsig_lnka ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/lpi.rs (target/debug/deps/lpi-9ad37593010812c0)
+
+running 8 tests
+test combine_states_merging ... ok
+test ffh_entry_method_and_space_gate ... ok
+test first_level_filtering ... ok
+test flatten_states_hierarchy ... ok
+test integer_entry_method ... ok
+test short_package_skipped ... ok
+test strict_defaults ... ok
+test evaluate_lpi_gate ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/parse.rs (target/debug/deps/parse-89623f53f8e1917b)
+
+running 17 tests
+test fadt_f14_fields_are_raw_length_gated ... ok
+test fadt_fixture_pins ... ok
+test first_link_irq_semantics ... ok
+test fadt_offset_pins_synthetic ... ok
+test fixtures_checksum_and_frame ... ok
+test string_rev2_form ... ok
+test pkglen_encoding_matches_acpica ... ok
+test rsdp_rsdt_walk_synthetic ... ok
+test link_method_bodies_retained_verbatim ... ok
+test pirq_region_and_prq_fields ... ok
+test small_item_crs_legs ... ok
+test pci_host_bridge_ids ... ok
+test sleep_state_packages ... ok
+test error_paths_fail_loud ... ok
+test link_crs_and_prs_first_irq ... ok
+test pci0_crs_descriptors_per_size ... ok
+test namespace_count_and_structure_all_sizes ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/perflib.rs (target/debug/deps/perflib-3ad9619ea928bd5e)
+
+running 11 tests
+test amd_fixup_callback_runs_before_validation ... ok
+test pct_valid ... ok
+test pct_rejections ... ok
+test performance_info_orchestration ... ok
+test ppc_platform_limit ... ok
+test ppc_has_changed ... ok
+test pss_absent_and_bad_entry ... ok
+test pss_all_valid ... ok
+test pss_first_invalid_filled_by_next_valid ... ok
+test pss_gap_fill ... ok
+test pss_u32_khz_overflow_invalid ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/power_exit.rs (target/debug/deps/power_exit-afbc324e59a8eea6)
+
+running 15 tests
+test driver_exit_sequence ... ok
+test driver_init_sequence ... ok
+test exit_flag ... ok
+test hotplug_gates ... ok
+test init_gates ... ok
+test notify_dispatch ... ok
+test power_state_has_changed_gate ... ok
+test processor_start_orchestration ... ok
+test processor_stop_order ... ok
+test setup_cpuidle_cx_collection ... ok
+test setup_cpuidle_states_dispatch ... ok
+test setup_cstates_mapping ... ok
+test setup_lpi_states_mapping ... ok
+test soft_cpu_online_dead ... ok
+test thermal_exit_sequence ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/power_info.rs (target/debug/deps/power_info-8b02d55378adadbe)
+
+running 6 tests
+test cst_dispatch ... ok
+test fadt_gates ... ok
+test default_c1_and_c0 ... ok
+test fadt_states ... ok
+test fadt_latency_invalidation ... ok
+test get_cstate_info_paths ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/power_verify.rs (target/debug/deps/power_verify-db7dbebd0e554fe8)
+
+running 6 tests
+test buggy_latency_sort ... ok
+test c3_cache_reuses_first_flags ... ok
+test c3_gates ... ok
+test latency_sort_keeps_invalid ... ok
+test verify_c2_without_address_skipped ... ok
+test verify_counts_valid_states ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/processor_add.rs (target/debug/deps/processor_add-ecaa30214438a9d8)
+
+running 7 tests
+test add_error_paths ... ok
+test claim_cst_control ... ok
+test hotadd_unwind_paths ... ok
+test processor_add_binds_when_cpu_device_exists ... ok
+test processor_add_without_cpu_device_is_hotadd_absence ... ok
+test processor_init_sequence ... ok
+test set_per_cpu_duplicate_device_refused ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/processor_core.rs (target/debug/deps/processor_core-e92c3c1f20465222)
+
+running 3 tests
+test lapic_first_entry_wins ... ok
+test map_cpuid_legs ... ok
+test x2apic_uid_match ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/processor_cst.rs (target/debug/deps/processor_cst-4f233d3ad3a3a114)
+
+running 4 tests
+test ffh_probe_success_skips_non_c1 ... ok
+test missing_c1_leaves_gap ... ok
+test two_states_systemio_and_ffh ... ok
+test validation_legs ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/processor_info.rs (target/debug/deps/processor_info-8be7d0b2b18a1f3c)
+
+running 4 tests
+test device_uid_leg_and_duplicate_gate ... ok
+test pblk_leg ... ok
+test up_no_madt_fallback ... ok
+test processor_object_leg ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/processor_osc.rs (target/debug/deps/processor_osc-e29539f30e2a16f2)
+
+running 3 tests
+test osc_error_bits_gate ... ok
+test physically_present_by_type ... ok
+test processor_osc_packs_params ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/processor_pdc.rs (target/debug/deps/processor_pdc-236aece24aa90afd)
+
+running 2 tests
+test pdc_buffer_layout ... ok
+test set_pdc_gates_and_evals ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/processor_thermal.rs (target/debug/deps/processor_thermal-5af6cc24d88f8ee1)
+
+running 5 tests
+test config_and_limit_math ... ok
+test cur_state_sum ... ok
+test max_state_composition ... ok
+test set_state_split ... ok
+test set_state_throttling_result_propagates ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ptc_throttling.rs (target/debug/deps/ptc_throttling-ccfb600fc97073af)
+
+running 5 tests
+test get_decodes_and_resets_on_unknown ... ok
+test msr_seams ... ok
+test set_writes_control_and_gates ... ok
+test state_value_mapping ... ok
+test status_decode_and_encode ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/resources_devres.rs (target/debug/deps/resources_devres-1fdedf2ec73186bc)
+
+running 4 tests
+test f10c_out_of_model_shapes ... ok
+test f10c_disabled_irq_leg_counted ... ok
+test f10c_devres_fixture_tables ... ok
+test f10c_adjust_noop_on_fixtures ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/scan_handlers.rs (target/debug/deps/scan_handlers-48de6a6c3b5a18c4)
+
+running 4 tests
+test duplicate_id_bookkeeping ... ok
+test processor_ids_walk_callback ... ok
+test processor_init_orchestration ... ok
+test registration_and_match_order ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/thermal_zone.rs (target/debug/deps/thermal_zone-aaa8c5b27d137363)
+
+running 11 tests
+test check_count_gate ... ok
+test critical_and_hot_trips ... ok
+test aml_dependency_order ... ok
+test init_trip_legs ... ok
+test probe_trip_table_empty ... ok
+test passive_params ... ok
+test probe_trip_table_order ... ok
+test temp_conversion ... ok
+test tmp_shifts_last ... ok
+test trend_passive_and_active ... ok
+test trip_points_loop ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/throttling.rs (target/debug/deps/throttling-528d100d3d176f07)
+
+running 12 tests
+test ptc_valid ... ok
+test reevaluate_tstate ... ok
+test throttling_init_wrapper ... ok
+test tpc_platform_limit ... ok
+test tsd_coord_domains ... ok
+test tsd_rejections ... ok
+test ptc_rejections ... ok
+test tsd_valid_coord_types ... ok
+test tsd_unknown_coord_falls_back ... ok
+test tss_rejections ... ok
+test tss_valid ... ok
+test tstate_has_changed ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/apic-b83a49cb862a125a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/apic_setup_tests.rs (target/debug/deps/apic_setup_tests-b6a00d49e434cec2)
+
+running 8 tests
+test extnmi_all_and_none_legs ... ok
+test focus_bit_survives_the_spiv_rewrites ... ok
+test ioapic_disabled_enables_extint_on_bsp ... ok
+test lapic_version_and_maxlvt_decode_lvr ... ok
+test non_bsp_cpu_always_masks_lvt0_and_nmi ... ok
+test stale_isr_gets_one_eoi_per_bit ... ok
+test unmasked_lvt0_reset_enables_extint ... ok
+test golden_bsp_sequence_and_state ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/f11c_vector_tests.rs (target/debug/deps/f11c_vector_tests-fe5ae2ac5ce31c4c)
+
+running 4 tests
+test empty_mask_produces_invalid ... ok
+test activate_reserved_lands_the_first_real_allocations ... ok
+test era2_first_free_is_below_the_legacy_run ... ok
+test free_cycle_reuses_the_released_vector ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/f21_wakeup_tests.rs (target/debug/deps/f21_wakeup_tests-caf1c6376fc0e8a2)
+
+running 4 tests
+test non_integrated_apic_sends_init_but_no_startup ... ok
+test wakeup_via_init_golden_trace_is_faithful ... ok
+test icr_idle_wait_is_bounded_and_faithful ... ok
+test wakeup_via_init_error_arms_report_status_and_stop_the_loop ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/f7b_live2_tests.rs (target/debug/deps/f7b_live2_tests-f9d79c3496edd70e)
+
+running 10 tests
+test cascade_pin_entry_refuses_with_einval_model ... ok
+test golden_probe_builds_the_fifteen_entry_mp_irqs ... ok
+test golden_pin_to_entry_map_and_unconnected_pins ... ok
+test modern_apic_truth_table ... ok
+test mp_irqdomain_create_raises_dynirq_base ... ok
+test io_apic_irqs_mask_arms ... ok
+test pin_2_irq_legacy_maps_the_golden_pins ... ok
+test x86_vector_activate_pinned_ok_with_zero_change_and_loud_err_arms ... ok
+test era2_setup_io_apic_irqs_replays_through_the_crate ... ok
+test sync_arb_ids_live_leg_is_skipped_and_the_dead_leg_is_faithful ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/f7c_rte_tests.rs (target/debug/deps/f7c_rte_tests-4683c43002dd5874)
+
+running 7 tests
+test activate_deactivate_write_orders ... ok
+test modify_irq_mask_unmask_legs ... ok
+test mp_flag_decode_legs ... ok
+test preconfigure_entry_legs ... ok
+test rte_assemble_bit_layout ... ok
+test spurious_interrupt_legs ... ok
+test add_pin_list_legs ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ioapic_resources.rs (target/debug/deps/ioapic_resources-01193d1d53746bd7)
+
+running 2 tests
+test setup_names_and_flags ... ok
+test windows_and_insert ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ioapic_tests.rs (target/debug/deps/ioapic_tests-a55c0a5f9555317c)
+
+running 12 tests
+test clear_irr_stuck_is_an_error ... ok
+test enable_io_apic_q35_golden_clears_all ... ok
+test dead_register_probe ... ok
+test clear_pin_legs_smi_skip_unmasked_and_irr ... ok
+test enable_mp_table_extint_and_disagree_legs ... ok
+test find_isa_irq_q35_golden ... ok
+test gsi_range_overlap_is_refused ... ok
+test enable_scan_finds_hardware_extint ... ok
+test isa_irq_vector_goldens ... ok
+test lapic_setup_esr_golden_sequence ... ok
+test lapic_setup_esr_small_maxlvt_skips_clears ... ok
+test q35_register_geometry ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mm_cells.rs (target/debug/deps/mm_cells-4f23c86f3340a50c)
+
+running 7 tests
+test free_init_pages_range_aligns_and_empties ... ok
+test check_w_x_counts_only_rw_without_nx ... ok
+test split_converts_huge_to_4k ... ok
+test split_count_covers_image_pmds ... ok
+test mark_rodata_ro_protects_and_counts ... ok
+test split_drops_accessed_dirty_bits ... ok
+test mark_rodata_ro_excludes_working_pages_from_nx ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/x509_cells.rs (target/debug/deps/x509_cells-53186562ed96bed8)
+
+running 4 tests
+test empty_list_loads_nothing_and_truncated_is_error ... ok
+test first_cert_fields ... ok
+test second_cert_fields ... ok
+test shipped_certs_parse_with_expected_descriptions ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bdi_tests.rs (target/debug/deps/bdi_tests-8699e8453de9fd85)
+
+running 3 tests
+test bdi_alloc_defaults ... ok
+test init_seams ... ok
+test bdi_init_fields ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/semantics.rs (target/debug/deps/semantics-99fd60fa52013eb3)
+
+running 11 tests
+test bitmap_andnot_masks_only_the_partial_last_word ... ok
+test bitmap_find_next_zero_area_matches_bitmap_c_431 ... ok
+test bitmap_last_word_mask_semantics_are_pinned_through_andnot ... ok
+test bitmap_or_is_whole_words_unmasked ... ok
+test bitmap_set_sets_exactly_the_range ... ok
+test bits_to_longs_matches_bitops_h ... ok
+test cpumask_iteration_is_bounded_by_ncpus ... ok
+test find_next_bit_bound_excludes_tail_garbage ... ok
+test find_next_bit_never_double_counts_the_word_offset ... ok
+test find_next_zero_bit_treats_bits_above_nbits_as_set ... ok
+test single_bit_ops_match_generic_non_atomic ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/word_ops.rs (target/debug/deps/word_ops-8292bb8d05c68095)
+
+running 9 tests
+test and_xor_and_weight ... ok
+test arr32_round_trip_and_tail_mask ... ok
+test hex_and_list_formatters ... ok
+test parse_hex_chunks ... ok
+test parselist_errors ... ok
+test parselist_ranges_and_groups ... ok
+test replace_intersects_subset ... ok
+test shift_left_right ... ok
+test zero_fill_clear_empty_full ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/block_registries.rs (target/debug/deps/block_registries-c5711e8ae3806331)
+
+running 4 tests
+test blkdev_register_unregister_roundtrip ... ok
+test misc_register_deregister_roundtrip ... ok
+test disk_add_find_del_and_uniqueness ... ok
+test part_shift_stride ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bootparam_tests.rs (target/debug/deps/bootparam_tests-23a91f260947accf)
+
+running 5 tests
+test preserve_table_audit ... ok
+test idempotence_sentinel_cleared ... ok
+test edid_info_not_preserved ... ok
+test field_level_spot_checks ... ok
+test sanitize_scenario_corpus_differential_dump ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/buddy_alloc_oracle_dump.rs (target/debug/deps/buddy_alloc_oracle_dump-0b1e6a8c1a5338d3)
+
+running 1 test
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/buddy_alloc_tests.rs (target/debug/deps/buddy_alloc_tests-5807fe8bf30a7d77)
+
+running 109 tests
+test claim_full_order10_changes_two_pageblocks ... ok
+test claim_partial_mobility_disabled_claims_and_forces ... ok
+test claim_full_order9_whole_pageblock ... ok
+test change_pageblock_range_multiple_blocks ... ok
+test claim_partial_threshold_not_met_returns_none ... ok
+test dispatch_steal_input_skips_smallest_and_claim ... ok
+test del_pfn_not_listed_fails_loud ... ok
+test claim_partial_threshold_met ... ok
+test exact_order_no_split ... ok
+test dispatch_normal_smallest_hit ... ok
+test del_pfn_isolated_per_cell ... ok
+test dispatch_all_miss_mode_unchanged ... ok
+test del_pfn_removes_mid_list_preserving_order ... ok
+test compaction_drain_one_identical ... ok
+test claim_partial_zone_straddle_returns_none ... ok
+test dispatch_cma_falls_through_to_claim ... ok
+test dispatch_normal_miss_claim_hit_resets_mode ... ok
+test claim_partial_survives_lru_counters ... ok
+test expand_o2_to_o0 ... ok
+test expand_o10_to_o0_full_cascade ... ok
+test dispatch_normal_miss_claim_noclaim_steal_hit ... ok
+test dispatch_steal_gated_by_nofragment ... ok
+test expand_adds_to_head ... ok
+test claim_partial_movable_reduces_alike_pages ... ok
+test expand_o1_to_o0 ... ok
+test exhaustion_returns_none ... ok
+test get_page_from_freelist_all_miss_none ... ok
+test get_page_from_freelist_first_zone_wins ... ok
+test get_page_from_freelist_highest_zoneidx_filter ... ok
+test get_page_from_freelist_single_zone ... ok
+test gfp_migratetype_mobility_disabled ... ok
+test gfp_migratetype_movables ... ok
+test claim_partial_movable_threshold_start_movable ... ok
+test gfp_migratetype_no_bits_unmovable ... ok
+test gfp_zone_invalid_panics - should panic ... ok
+test gfp_zone_valid_combinations ... ok
+test move_freepages_block_multiple_pfn_order ... ok
+test move_freepages_block_order9_whole_pageblock ... ok
+test init_boot_pageset_applies ... ok
+test move_freepages_block_single ... ok
+test move_freepages_block_range_limited ... ok
+test new_zero_pcp_all_zero ... ok
+test pageblock_mt_set_get_roundtrip ... ok
+test nr_pcp_alloc_boot_passthrough_returns_1 ... ok
+test prep_move_default_empty_zone_fails ... ok
+test pageblock_mt_read_beyond_range_is_zero ... ok
+test prep_move_counts_all_migratetypes ... ok
+test pcp_allowed_order_boundary ... ok
+test prep_move_counts_free_blocks_in_pageblock ... ok
+test list_order_head_first ... ok
+test prep_move_num_free_zero_no_blocks ... ok
+test prep_move_pageblock_aligned_start ... ok
+test prepare_alloc_context_decodes ... ok
+test new_zero_plus_init_equals_new ... ok
+test mark_lru_counted_by_prep_move ... ok
+test prep_move_zone_straddle_end_fails ... ok
+test rmqueue_buddy_direct_alloc ... ok
+test prep_move_zone_straddle_start_fails ... ok
+test prepare_alloc_context_gfp_kernel_like ... ok
+test list_overflow_fails_loud ... ok
+test mark_lru_map_capacity_fails_loud ... ok
+test prepare_alloc_context_mobility_disabled ... ok
+test mark_lru_on_free_block_fails_loud ... ok
+test initrd_free_membership_coalescing_and_reuse ... ok
+test rmqueue_buddy_empty_returns_none ... ok
+test rmqueue_buddy_routes_through_dispatch_claim ... ok
+test rmqueue_bulk_multiple_physical_order ... ok
+test rmqueue_bulk_single_pass_through ... ok
+test rmqueue_bulk_stops_when_buddy_empty ... ok
+test rmqueue_claim_full_via_dispatch ... ok
+test rmqueue_claim_noclaim_breaks_returns_none ... ok
+test rmqueue_claim_nofragment_min_order_gate ... ok
+test mark_lru_scan_covers_all_zones ... ok
+test rmqueue_empty_returns_none ... ok
+test rmqueue_order0_pcp_pass_through ... ok
+test migratetype_isolation ... ok
+test mark_lru_pageblocks_isolated ... ok
+test rmqueue_order3_costly_boundary_uses_pcp ... ok
+test rmqueue_order4_buddy_path ... ok
+test runtime_free_cross_mt_change_pageblock_range ... ok
+test runtime_free_buddy_merge_likely_tail ... ok
+test runtime_free_conservation_sequence ... ok
+test move_freepages_block_appends_to_tail ... ok
+test runtime_free_direct_o4_merge ... ok
+test runtime_free_direct_o4_no_buddy ... ok
+test runtime_free_buddy_merge_likely_head ... ok
+test runtime_free_free_high_state_only ... ok
+test runtime_free_lru_unmarked_fail_loud ... ok
+test runtime_free_lru_marked_unmarks ... ok
+test runtime_free_o0_buddy_merge ... ok
+test runtime_free_on_free_page_fail_loud ... ok
+test runtime_free_o0_no_buddy_head_insert ... ok
+test runtime_free_realloc_loop ... ok
+test seed_pageblock_mt_no_force ... ok
+test runtime_free_split_pageblock_cap_o10 ... ok
+test smallest_fit_picks_smallest ... ok
+test smallest_fit_skips_empty_orders ... ok
+test set_pageblock_migratetype_mobility_force ... ok
+test steal_fallback_order_reclaimable_before_unmovable ... ok
+test steal_no_fallback_returns_none ... ok
+test steal_from_fallback_reclaimable ... ok
+test runtime_free_zone_out_of_range ... ok
+test steal_skips_empty_orders_and_expands ... ok
+test steal_smallest_fallback_order_scan_up ... ok
+test steal_unmovable_start_fallback_order ... ok
+test unmark_lru_on_free_block_fails_loud ... ok
+test unmark_lru_decrements_counter ... ok
+test unmark_unmarked_fails_loud ... ok
+test mark_lru_pageblock_full_fails_loud ... ok
+
+test result: ok. 109 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/buddy_obj_alloc_oracle_dump.rs (target/debug/deps/buddy_obj_alloc_oracle_dump-edfa6b60ea91f5f1)
+
+running 1 test
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/buddy_obj_oracle_dump.rs (target/debug/deps/buddy_obj_oracle_dump-445f77a9380df1ab)
+
+running 1 test
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/buddy_obj_tests.rs (target/debug/deps/buddy_obj_tests-6cf4d41cb2fac34d)
+
+running 10 tests
+test buddy_set_collision_on_live_state ... ok
+test fpi_none_merge_likely_tail ... ok
+test fpi_none_merge_unlikely_head ... ok
+test page_state_semantics ... ok
+test pageobj_layout_pins ... ok
+test boot_free_16mb_all_free ... ok
+test corrupt_list_detected ... ok
+test free_reserved_pages_state_and_folds ... ok
+test hole_and_reserved_page_states ... ok
+test object_free_corpus ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/buddy_objalloc_tests.rs (target/debug/deps/buddy_objalloc_tests-5aa38c2a26db503f)
+
+running 16 tests
+test double_free_guard ... ok
+test claim_threshold_fail_falls_to_steal ... ok
+test alloc_free_realloc_merge_round_trip ... ok
+test exhausted_returns_none ... ok
+test free_clears_the_real_lru_flag ... ok
+test free_high_order_bypasses_pcp ... ok
+test gfp_zone_table ... ok
+test lru_marks_absent_falls_to_steal ... ok
+test lru_marks_met_the_threshold_moves_the_block ... ok
+test seed_and_mark_guards ... ok
+test claim_full_order9 ... ok
+test claim_partial_moves_block_and_allocs ... ok
+test nofragment_gate_returns_none ... ok
+test mt_isolation ... ok
+test smallest_fit_expand_object_state ... ok
+test zonelist_walk_prefers_the_highest_zone ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/buddy_objfree_f4d_tests.rs (target/debug/deps/buddy_objfree_f4d_tests-9ad4c99b9ee3c533)
+
+running 6 tests
+test free_reserved_pages_guards ... ok
+test free_reserved_pages_runs_the_frozen_free_leg ... ok
+test highatomic_pageblock_frees_to_the_highatomic_cell ... ok
+test free_reserved_pages_high_order_uses_the_direct_leg ... ok
+test pfn_in_buddy_containment ... ok
+test listed_total_tracks_the_stat_through_frozen_frees ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/buddy_sparse_tests.rs (target/debug/deps/buddy_sparse_tests-ec95bb0f0973b618)
+
+running 10 tests
+test empty_memory_fails_loud ... ok
+test hole_sections_stay_absent ... ok
+test sparse_layout_pins ... ok
+test section_present_matches_the_region_overlap_witness ... ok
+test scattered_blocks_translate_correctly ... ok
+test allocation_failures_fail_loud ... ok
+test sparse_init_encodes_sections_and_usemaps ... ok
+test subsection_map_bits ... ok
+test usemap_pageblock_fields ... ok
+test memory_present_marks_the_flag_fields ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/clockevents_tests.rs (target/debug/deps/clockevents_tests-04d616f05ad4999b)
+
+running 8 tests
+test cev_delta2ns_legs ... ok
+test config_and_register_hpet_pins ... ok
+test cycle_conversion_range ... ok
+test config_oneshot_gate ... ok
+test exchange_and_notify_legs ... ok
+test shutdown_legs ... ok
+test program_event_legs ... ok
+test switch_state_machine ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/clocksource-52aa24960792b305)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/clocksource_tests.rs (target/debug/deps/clocksource_tests-a0481f5ad799f343)
+
+running 8 tests
+test calc_mult_shift ... ok
+test jiffies_constants ... ok
+test max_nsecs_bound_leg ... ok
+test max_adjustment ... ok
+test max_nsecs_jiffies_golden ... ok
+test register_acpi_pm_golden ... ok
+test register_hpet_golden ... ok
+test register_jiffies_full_identity ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/framework_tests.rs (target/debug/deps/framework_tests-3230f04e986ee965)
+
+running 11 tests
+test boot_sequence_produces_the_golden_line_set ... ok
+test boot_watchdog_and_suspend_state ... ok
+test default_clock_lazy_oneshot ... ok
+test done_booting_jiffies_only_never_switches ... ok
+test enqueue_orders_descending_rating_ties_registration_order ... ok
+test enqueue_watchdog_flag_transitions ... ok
+test duplicate_name_panics - should panic ... ok
+test framework_registration_matches_golden_and_legacy_calcs ... ok
+test refined_jiffies_mult_pit_leg ... ok
+test suspend_select_only_nonstop ... ok
+test tsc_early_structural_invariants ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/gz_tests.rs (target/debug/deps/gz_tests-0fd4fd2bfac89ff0)
+
+running 15 tests
+test baseline_error_strings ... ok
+test crc32_known_vectors ... ok
+test error_dst_exhausted ... ok
+test error_corrupt_stream_never_panics ... ok
+test error_not_a_gzip_file ... ok
+test error_truncated_stream ... ok
+test error_header_truncated ... ok
+test gunzip_dynamic_huffman ... ok
+test gunzip_stored_blocks ... ok
+test gunzip_header_variants ... ok
+test inflate_dynamic ... ok
+test inflate_fixed_huffman ... ok
+test gunzip_tolerates_trailing_data ... ok
+test inflate_stored ... ok
+test baseline_payload_differential ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.95s
+
+     Running tests/ahci_probe.rs (target/debug/deps/ahci_probe-b53a72a380aac09f)
+
+running 5 tests
+test banner_cap2_flags_and_speed ... ok
+test ata_mode_string_ladder ... ok
+test ahci_reset_timeout ... ok
+test ahci_probe_golden_cluster ... ok
+test small_bar_is_einval ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ata_port_probe.rs (target/debug/deps/ata_port_probe-49386f787316e22e)
+
+running 8 tests
+test atapi_programs_cdb_at_0x40 ... ok
+test identify_programs_prdt ... ok
+test inquiry_scsi_add_lun_golden ... ok
+test mode_sense_sr_golden ... ok
+test parse_identify_golden ... ok
+test hardreset_polls_to_online ... ok
+test port_start_programs_registers ... ok
+test link_status_lines ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/base_tests.rs (target/debug/deps/base_tests-d79109cca7d60b95)
+
+running 6 tests
+test buses_init_parents_system_under_devices ... ok
+test classes_firmware_hypervisor_shapes ... ok
+test devices_init_builds_the_registry_shape ... ok
+test software_node_attaches_under_kernel_kobj ... ok
+test full_sequence_shape_and_events ... ok
+test buses_init_rolls_back_bus_kset_on_system_failure ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/devcore_tests.rs (target/debug/deps/devcore_tests-9a5b601c54076257)
+
+running 19 tests
+test f8b_driver_no_bus_leg ... ok
+test platform_devid_auto_allocates_lowest_free ... ok
+test f10b_platform_match_acpi_companion_leg ... ok
+test f8b_bus_register_shape ... ok
+test f8b_bus_unregister_shape ... ok
+test f8b_auxiliary_bus_init_shape ... ok
+test f8b_plain_device_placement ... ok
+test f8b_device_release_via_put_removes_everything ... ok
+test f8b_driver_override_leg ... ok
+test f8b_class_glue_dirs ... ok
+test f8b_class_device_no_parent_uses_virtual ... ok
+test faux_device_create_binds_driver ... ok
+test f8b_faux_bus_init_shape ... ok
+test f8b_platform_match_and_bind ... ok
+test f8b_platform_bus_init_and_devices ... ok
+test f8b_device_add_failures ... ok
+test faux_device_create_probe_failure_tears_down ... ok
+test faux_device_create_without_bus_root_fails ... ok
+test f8b_platform_driver_before_device ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/devtmpfs.rs (target/debug/deps/devtmpfs-bc36f17a7b7c7ef4)
+
+running 5 tests
+test delete_node ... ok
+test parent_directory_walk ... ok
+test create_node_defaults ... ok
+test devnode_name_overflow_is_enametoolong ... ok
+test queue_submit_drain ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/devtmpfs_mount.rs (target/debug/deps/devtmpfs_mount-862be5934d914ac3)
+
+running 4 tests
+test mount_gates_and_bind ... ok
+test kern_mount_builds_root_and_mount ... ok
+test kern_mount_reuses_superblock ... ok
+test init_registers_type_and_thread_gate ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/devtmpfs_worker.rs (target/debug/deps/devtmpfs_worker-4b7720d98f7975e2)
+
+running 3 tests
+test handle_remove_unlinks_and_prunes_parents ... ok
+test work_loop_drains_queue ... ok
+test handle_create_nested_and_attrs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/platform_res_tests.rs (target/debug/deps/platform_res_tests-5dc5a00c36fc8d68)
+
+running 4 tests
+test f10c_platform_add_no_resources_unchanged ... ok
+test f10c_platform_add_ebusy_rollback ... ok
+test f10c_platform_add_capacity_enomem ... ok
+test f10c_platform_add_fixture_endstate ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/system_tests.rs (target/debug/deps/system_tests-98ed0348038d6939)
+
+running 12 tests
+test f8c_node_walk_sets_nid_and_zone ... ok
+test f8c_subsys_register_rollback_leaves_no_residue ... ok
+test f8c_memory_block_delete_frees_rec_and_refs ... ok
+test f8c_root_device_plain_drop_vs_bus_member_set ... ok
+test f8c_dev_root_absent_falls_back_to_kset_parent ... ok
+test f8c_cpu_devices_hotplug_and_vuln_balance ... ok
+test cpu_under_node_link_pair ... ok
+test f8c_container_init_shape ... ok
+test f8c_memory_dup_block_eexists ... ok
+test f8c_memory_blocks_over_present_sections ... ok
+test memory_under_node_link_pair ... ok
+test f8c_node_walk_multi_zone_and_missing_block_skip ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/loop_init.rs (target/debug/deps/loop_init-232a8a393f32c743)
+
+running 6 tests
+test loop_exit_unwinds_everything ... ok
+test loop_init_default_creates_eight_devices ... ok
+test loop_init_duplicate_registration_fails ... ok
+test loop_init_max_part_stride ... ok
+test loop_init_max_loop_overflow_is_einval ... ok
+test loop_init_part_shift_overflow_is_einval ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/hid_init.rs (target/debug/deps/hid_init-30235f2fa1d3dafc)
+
+running 3 tests
+test hid_quirks_init_empty_and_malformed ... ok
+test hidraw_init_registers_class_and_cdev ... ok
+test hidraw_init_twice_fails_on_duplicate_class_name ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/i2c_i801.rs (target/debug/deps/i2c_i801-84bdb9a98f222384)
+
+running 3 tests
+test i801_probe_irq_and_polling ... ok
+test spd_mem_type_switch ... ok
+test smbus_byte_read_returns_data ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/dm_init.rs (target/debug/deps/dm_init-f82a05a6f2ca151f)
+
+running 2 tests
+test dm_version_constants ... ok
+test dm_register_ioctl_prints_version ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/intel_init.rs (target/debug/deps/intel_init-036a53ae4c1bf554)
+
+running 3 tests
+test banners_register_all_three ... ok
+test e1000e_probe_golden_cluster ... ok
+test e1000e_probe_rejects_non_hwts ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sky2_init.rs (target/debug/deps/sky2_init-fddb31cfedb5f10a)
+
+running 2 tests
+test sky2_matches_only_marvell_yukon ... ok
+test sky2_init_prints_version_and_registers ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/netconsole_cells.rs (target/debug/deps/netconsole_cells-09b11b907cdcdee9)
+
+running 9 tests
+test empty_config_is_the_golden_path ... ok
+test basic_target_parses ... ok
+test extended_and_release_prefixes ... ok
+test failed_target_fails_whole_init_and_cleans_up ... ok
+test ipv6_target_and_version_mismatch ... ok
+test malformed_configs_fail ... ok
+test notifier_registration_and_event_transitions ... ok
+test omitted_ports_and_dev_and_mac ... ok
+test two_targets_set_both_console_kinds ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/consolemap_tests.rs (target/debug/deps/consolemap_tests-cde28c922f1cca53)
+
+running 9 tests
+test default_tables_pinned ... ok
+test conv_uni_to_pc_legs ... ok
+test inverse_trans_unicode_from_pagedict ... ok
+test insert_unipair_and_clear ... ok
+test inverse_transl_user_map ... ok
+test default_unimap_loads_all_pairs ... ok
+test set_unimap_inserts_and_rebuilds ... ok
+test unshare_preserves_entries ... ok
+test copy_unimap_shares_refcount ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/f11_serial_cells.rs (target/debug/deps/f11_serial_cells-fa2ee1523af8d2b5)
+
+running 6 tests
+test pnp_id_table_fixture_decision ... ok
+test autoconfig_empty_port_is_silent_and_releases ... ok
+test autoconfig_irq_leg_fails_loud_when_reached ... ok
+test autoconfig_slot4_msr_loopback_leg ... ok
+test autoconfig_live_16550a_contract ... ok
+test serial_chain_reearns_golden_pair ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/f11b_console_cells.rs (target/debug/deps/f11b_console_cells-569127e4ca2ab4f3)
+
+running 8 tests
+test console_match_ttys_notmatched_uart_notmodeled ... ok
+test console_setup_iobase_zero_rejects_and_unbinds ... ok
+test console_options_path_115200 ... ok
+test isa_init_do_once_second_call_is_noop ... ok
+test n_tty_init_registers_ldisc_zero ... ok
+test termios_codec_pins ... ok
+test uart_parse_options_table ... ok
+test univ8250_console_init_full_chain ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fvt_blanking.rs (target/debug/deps/fvt_blanking-8600321cb6f73bc8)
+
+running 8 tests
+test unblank_when_not_blanked_is_noop ... ok
+test blankinterval_zero_never_arms ... ok
+test poke_when_unblanked_rearms_only ... ok
+test graphics_mode_console_not_palette_blanked ... ok
+test entering_gfx_sets_graphics_flag ... ok
+test poke_unblanks_and_rearms ... ok
+test timer_expiry_blanks_vgac_palette ... ok
+test vesa_off_interval_rearms_in_wait_state ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fvt_runtime.rs (target/debug/deps/fvt_runtime-d6214a849e0ea0e3)
+
+running 4 tests
+test vc_allocate_console1_geometry_and_state ... ok
+test vc_allocate_idempotent_and_range ... ok
+test vc_allocate_multiple_consoles_independent ... ok
+test con_install_shutdown_cleanup_lifecycle ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fvt_switch.rs (target/debug/deps/fvt_switch-18fa690b5268a946)
+
+running 5 tests
+test set_console_requires_allocated ... ok
+test scrolldelta_moves_visible_origin ... ok
+test change_console_guards ... ok
+test callback_switches_fg_and_master_display ... ok
+test redraw_screen_is_switch_false_keeps_fg ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fvt_vt_vgacon.rs (target/debug/deps/fvt_vt_vgacon-cdcbdcb6418fc54c)
+
+running 7 tests
+test register_screen_installs_once ... ok
+test startup_golden_ledger_exact ... ok
+test cursor_memo_dedups_size_programming ... ok
+test do_update_region_run_walk ... ok
+test startup_refusals_touch_nothing ... ok
+test con_init_boot_origin_window ... ok
+test con_init_golden_total_ledger_and_endstate ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kbd_ioctl.rs (target/debug/deps/kbd_ioctl-0f209521f67a6b27)
+
+running 15 tests
+test kdsetmode_text_graphics_legs ... ok
+test diacrit_8bit_roundtrip ... ok
+test kbmeta_roundtrip ... ok
+test kbent_unallocated_map ... ok
+test led_flags_and_lights ... ok
+test kdskbent_allocates_and_reads_back ... ok
+test shiftstate_recomputed_from_down_keys ... ok
+test diacrit_uc_roundtrip_and_dispatch ... ok
+test kbdmode_roundtrip_and_invalid ... ok
+test kdskbent_sak_needs_cap_sys_admin ... ok
+test diacrit_translation_map ... ok
+test trans_new_roundtrip ... ok
+test reset_keyboard_restores_defaults ... ok
+test kdgkb_ioctl_string_legs ... ok
+test kdskbent_unicode_allows_high_types ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/selection_tests.rs (target/debug/deps/selection_tests-6c4467638e6059fb)
+
+running 7 tests
+test inword_table_defaults ... ok
+test screen_glyph_reads_shadow ... ok
+test char_selection_stores_text ... ok
+test vc_selection_dispatch_and_paste ... ok
+test line_selection_rounds_to_row ... ok
+test selpointer_and_invalid_mode ... ok
+test word_selection_expands_to_word ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/usb_register.rs (target/debug/deps/usb_register-378932ff5a1b06c8)
+
+running 2 tests
+test registry_name_prefix ... ok
+test usblp_and_usb_storage_register ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/e820_tests.rs (target/debug/deps/e820_tests-344677063147449d)
+
+running 7 tests
+test append_error_classes ... ok
+test fallback_map_values ... ok
+test qemu_map_sanitize_identity ... ok
+test table_full_message_literals ... ok
+test update_skips_single_entry_untouched ... ok
+test packed_entry_layout ... ok
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/trim_tests.rs (target/debug/deps/trim_tests-2f36801c3ba14d1a)
+
+running 8 tests
+test range_remove_filter_respects_type ... ok
+test range_remove_fully_covered_zeroes ... ok
+test range_update_fully_covered ... ok
+test range_update_partial_head ... ok
+test range_remove_straddle_keeps_head_appends_tail ... ok
+test range_update_straddle ... ok
+test trim_bios_range_golden_page0 ... ok
+test trim_bios_range_no_page0_ram_is_identity ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/elf_cells.rs (target/debug/deps/elf_cells-026d1780a2436336)
+
+running 3 tests
+test initial_stack_layout ... ok
+test parses_exec_and_phdr_addr ... ok
+test rejects_bad_magic_and_dyn ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/chardev_cells.rs (target/debug/deps/chardev_cells-27b97917ed73242e)
+
+running 3 tests
+test dynamic_major_highest_first_then_extended ... ok
+test mkdev_roundtrip ... ok
+test cdev_add_overlap_rejected_and_del_frees ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/access.rs (target/debug/deps/access-9add76560a096e2c)
+
+running 2 tests
+test faccessat_permission_and_gates ... ok
+test faccessat_eaccess_uses_real_creds ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/attr_privs.rs (target/debug/deps/attr_privs-caf71d84e5d1b633)
+
+running 3 tests
+test drop_sgid_rules ... ok
+test needs_remove_privs_cases ... ok
+test drop_suidgid_regular_and_cap ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/capacity.rs (target/debug/deps/capacity-c1aa714b9a41a71f)
+
+running 6 tests
+test file_table_exhaustion_is_enomem ... ok
+test dentry_table_exhaustion_is_enomem ... ok
+test mount_table_exhaustion_is_enomem ... ok
+test fd_table_exhaustion_is_emfile ... ok
+test superblock_table_exhaustion_is_enomem ... ok
+test inode_table_exhaustion_is_enomem ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/chdir.rs (target/debug/deps/chdir-c3d510eac17ad0dc)
+
+running 3 tests
+test chdir_sets_pwd ... ok
+test fchdir_requires_directory ... ok
+test getcwd_builds_absolute_path ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/chmod.rs (target/debug/deps/chmod-b42d617a6020c6ca)
+
+running 4 tests
+test setattr_prepare_setgid_and_chown ... ok
+test chmod_common_owner_and_type_bits ... ok
+test may_setattr_touch_rule ... ok
+test vfs_fchmod_through_file ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/chown.rs (target/debug/deps/chown-f365d833be879fdd)
+
+running 3 tests
+test chown_common_owner_and_cap ... ok
+test chown_sgid_kept_for_group_member ... ok
+test fchownat_flags_and_lookup ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/close.rs (target/debug/deps/close-4afb95cddb32c104)
+
+running 2 tests
+test close_clears_and_flushes ... ok
+test close_flush_error_mapping ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/close_range.rs (target/debug/deps/close_range-7de1ceb5fed4bd2f)
+
+running 3 tests
+test close_range_closes ... ok
+test close_range_cloexec ... ok
+test close_range_gates ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/copy_file_range.rs (target/debug/deps/copy_file_range-f84a16bc4cfbc989)
+
+running 2 tests
+test copy_gates_and_eof_shortening ... ok
+test copy_mode_and_overlap_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/dentry_open.rs (target/debug/deps/dentry_open-4fffb15b2c86fe70)
+
+running 6 tests
+test special_file_detection ... ok
+test dentry_open_o_path_and_errors ... ok
+test handle_truncate_root_retains_privs ... ok
+test dentry_open_write_takes_access_and_no_llseek ... ok
+test dentry_open_read_regular ... ok
+test handle_truncate_zeroes_size_and_privs ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/dup.rs (target/debug/deps/dup-3a8527fe3b51347d)
+
+running 4 tests
+test dup3_gates_and_replace ... ok
+test dup2_corner ... ok
+test reserved_slot_is_neither_source_nor_replaceable ... ok
+test dup_lowest_free ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/epoll.rs (target/debug/deps/epoll-2b43cc6896df2b5f)
+
+running 2 tests
+test epoll_create_flags ... ok
+test epoll_create_legacy_size ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/epoll_ctl.rs (target/debug/deps/epoll_ctl-a1f0d149a9f710b0)
+
+running 2 tests
+test epoll_ctl_add_mod_del ... ok
+test epoll_ctl_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/eventfd.rs (target/debug/deps/eventfd-6bbcace4a619ad97)
+
+running 2 tests
+test eventfd_creation ... ok
+test eventfd_flag_gate ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fadvise.rs (target/debug/deps/fadvise-5b6b22bbad84e49b)
+
+running 2 tests
+test fadvise_fifo_and_no_cache ... ok
+test fadvise_flag_and_ra_effects ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fallocate.rs (target/debug/deps/fallocate-9cb25c2f2fb87aa2)
+
+running 2 tests
+test fallocate_gates ... ok
+test fallocate_type_and_state_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fchmodat.rs (target/debug/deps/fchmodat-e622936e49157513)
+
+running 2 tests
+test fchmod_syscall_leg ... ok
+test fchmodat_lookup_flags_and_bad_flag ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fcntl.rs (target/debug/deps/fcntl-c7add9d142e9c18c)
+
+running 3 tests
+test dupfd_and_close_on_exec ... ok
+test helper_seam_and_created_query ... ok
+test getfl_setfl_mask_and_gates ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/filename_create.rs (target/debug/deps/filename_create-04fc5c96bdc56b95)
+
+running 4 tests
+test filename_create_allocates_dentry ... ok
+test filename_create_suppressed_and_errors ... ok
+test start_creating_path_splits_name ... ok
+test may_o_create_permission ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fsync.rs (target/debug/deps/fsync-ce9a65842fb174a4)
+
+running 3 tests
+test ksys_fsync_fd_lookup ... ok
+test fsync_no_handler_and_bad_fd ... ok
+test fsync_range_datasync_and_lazytime ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/getdents.rs (target/debug/deps/getdents-b40ebf93c9420efe)
+
+running 3 tests
+test filldir64_encoding ... ok
+test getdents64_walk_and_resume ... ok
+test getdents64_gates ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/inotify.rs (target/debug/deps/inotify-725097a85c63200d)
+
+running 3 tests
+test inotify_init_and_watch_create ... ok
+test inotify_watch_update_rules ... ok
+test inotify_gates ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ioctl.rs (target/debug/deps/ioctl-a27683b20fd83e03)
+
+running 3 tests
+test anon_file_gates ... ok
+test inline_value_cases ... ok
+test helper_seams_and_fallback ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ksys.rs (target/debug/deps/ksys-9874c849b0dbc3a9)
+
+running 2 tests
+test ksys_read_write_f_pos_writeback ... ok
+test ksys_pread_pwrite_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ksys_lseek.rs (target/debug/deps/ksys_lseek-67d1fc8ad2fd54d0)
+
+running 2 tests
+test llseek_offset_assembly ... ok
+test ksys_lseek_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/link.rs (target/debug/deps/link-27e1920aed519dfc)
+
+running 3 tests
+test may_linkat_rules ... ok
+test filename_linkat_flow ... ok
+test vfs_link_creates_hardlink ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/llseek.rs (target/debug/deps/llseek-526a6978a8f6faec)
+
+running 4 tests
+test generic_seek_positions ... ok
+test vfs_llseek_gate_and_hook ... ok
+test must_set_pos_rules ... ok
+test default_seek_positions ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/lsm.rs (target/debug/deps/lsm-3c3b1fd7bf33745b)
+
+running 7 tests
+test dentry_open_file_open_denial_drops_write_access ... ok
+test do_open_post_open_denial_skips_truncate ... ok
+test dentry_open_file_open_denial_precedes_open_hook ... ok
+test lsm_may_open_dac_before_lsm ... ok
+test handle_truncate_lsm_denial_preserves_size_and_access ... ok
+test do_open_may_open_denial_skips_post_open ... ok
+test lsm_inode_permission_runs_last ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/may_create.rs (target/debug/deps/may_create-d887ee407aeb3d55)
+
+running 2 tests
+test sticky_create_rules ... ok
+test may_create_dentry_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/memfd.rs (target/debug/deps/memfd-07924b5d156ded3b)
+
+running 2 tests
+test sanitize_flags_cases ... ok
+test memfd_creation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mknod.rs (target/debug/deps/mknod-afce49b85e18958e)
+
+running 3 tests
+test may_mknod_and_dev_codec ... ok
+test mkdirat_creates_directory ... ok
+test mknodat_creates_each_type ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/notify.rs (target/debug/deps/notify-8a7e468189ff061e)
+
+running 3 tests
+test simple_setattr_uid_gate ... ok
+test notify_change_kill_bits ... ok
+test notify_change_mode_and_times ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/open.rs (target/debug/deps/open-3fdd043d6cc07d5d)
+
+running 4 tests
+test alloc_file_modes ... ok
+test directory_guard_check ... ok
+test do_open_happy_and_truncate ... ok
+test vfs_open_and_dentry_open ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/path_openat.rs (target/debug/deps/path_openat-c0ccc1e74a895858)
+
+running 5 tests
+test do_file_open_retry_ladder ... ok
+test do_o_path_and_do_tmpfile ... ok
+test path_openat_walk_error_and_stale_remap ... ok
+test path_openat_special_dispatch ... ok
+test path_openat_happy ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/permission.rs (target/debug/deps/permission-68d3a5e44667adba)
+
+running 6 tests
+test acl_owner_group_other ... ok
+test generic_dac_overrides ... ok
+test may_open_append_and_noatime ... ok
+test may_open_drives_do_open ... ok
+test inode_permission_gates ... ok
+test may_open_type_gates ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/permission_oracle.rs (target/debug/deps/permission_oracle-a6a354f8d27c93a6)
+
+running 1 test
+test generic_permission_matches_oracle ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/pipe.rs (target/debug/deps/pipe-03f271855cfc68f4)
+
+running 2 tests
+test pipe_flag_gate ... ok
+test pipe_flags_and_ends ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/poll.rs (target/debug/deps/poll-60ae14c82c6591c3)
+
+running 3 tests
+test mangle_demangle_identity ... ok
+test vfs_poll_default_and_handler ... ok
+test do_pollfd_filtering ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/read_write.rs (target/debug/deps/read_write-ffa863ec7fa620b6)
+
+running 4 tests
+test rw_verify_area_rules ... ok
+test vfs_read_gates_and_dispatch ... ok
+test vfs_write_gates_and_dispatch ... ok
+test pinned_lp64_range_arithmetic ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/readlink.rs (target/debug/deps/readlink-f871f0fb903919a4)
+
+running 3 tests
+test readlink_copy_truncation ... ok
+test do_readlinkat_gates ... ok
+test vfs_readlink_symlink_and_non_symlink ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/readv.rs (target/debug/deps/readv-4932e50141962726)
+
+running 4 tests
+test loop_error_semantics ... ok
+test loop_short_transfer_stops ... ok
+test loop_reads_all_segments ... ok
+test loop_flag_gate_and_mode_gates ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rename.rs (target/debug/deps/rename-a57f6a2114ada802)
+
+running 3 tests
+test check_sticky_rules ... ok
+test vfs_rename_decision_legs ... ok
+test may_delete_dentry_gates ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rename_at2.rs (target/debug/deps/rename_at2-dbef8980dde9474b)
+
+running 5 tests
+test exchange_negative_target_falls_through ... ok
+test mount_and_last_type_gates ... ok
+test rename_error_propagates ... ok
+test flag_validation ... ok
+test trailing_slash_and_lookup_errors ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sendfile.rs (target/debug/deps/sendfile-964b7654cf9a9517)
+
+running 2 tests
+test sendfile_max_cap ... ok
+test sendfile_gates_and_positions ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/signalfd.rs (target/debug/deps/signalfd-79c89a996882d416)
+
+running 2 tests
+test signalfd_create_and_mask_sanitize ... ok
+test signalfd_update_and_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/slab_file_table_tests.rs (target/debug/deps/slab_file_table_tests-c1363ae137a62f62)
+
+running 6 tests
+test record_roundtrip ... ok
+test do_open_through_backed_table ... ok
+test path_openat_and_do_o_path_through_backed_table ... ok
+test alloc_exhaustion_is_enomem ... ok
+test dentry_open_and_vfs_open_through_backed_table ... ok
+test alloc_get_fget_fput_recycle ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/splice.rs (target/debug/deps/splice-76b2a959308cdbaf)
+
+running 3 tests
+test pipe_to_pipe_moves_and_splits ... ok
+test do_splice_dispatch_gates ... ok
+test splice_file_to_pipe_full_and_empty ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/stat.rs (target/debug/deps/stat-bb1c1d9d82144dcb)
+
+running 3 tests
+test vfs_getattr_masks_and_hook ... ok
+test vfs_fstat_through_file ... ok
+test generic_fillattr_maps_inode ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/statfs.rs (target/debug/deps/statfs-af245ed4549d3bf2)
+
+running 3 tests
+test statfs_by_dentry_frsize_default_and_enosys ... ok
+test vfs_statfs_flag_stamping ... ok
+test user_and_fd_statfs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/statx.rs (target/debug/deps/statx-82f4e39b67b0c033)
+
+running 3 tests
+test statx_fd_legs ... ok
+test statx_flags_and_lookup ... ok
+test statx_path_mnt_id_and_mount_root ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/symlink.rs (target/debug/deps/symlink-83761e9ee7ffa77c)
+
+running 3 tests
+test rmdir_removes_empty_dir ... ok
+test unlinkat_removes_file ... ok
+test symlinkat_creates_link ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sync_range.rs (target/debug/deps/sync_range-2243535c4d220d66)
+
+running 3 tests
+test ksys_sync_file_range_fd_lookup ... ok
+test sync_range_sequencing ... ok
+test sync_range_validation ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/timerfd.rs (target/debug/deps/timerfd-e68a2336f99237b4)
+
+running 2 tests
+test timerfd_creation_and_clock_gates ... ok
+test timerfd_flag_gate ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/truncate.rs (target/debug/deps/truncate-ba0f249a7a2fbba9)
+
+running 4 tests
+test do_ftruncate_gates ... ok
+test ksys_ftruncate_fd_gates ... ok
+test ksys_truncate_lookup_and_estale_retry ... ok
+test vfs_truncate_gates_and_setsize ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/utimes.rs (target/debug/deps/utimes-f3c502b48d35e373)
+
+running 4 tests
+test do_futimens_sets_times ... ok
+test utimes_touch_and_permission ... ok
+test utimes_explicit_and_omit ... ok
+test do_utimes_path_flags ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vfs_core.rs (target/debug/deps/vfs_core-27e17d7777859809)
+
+running 9 tests
+test sget_reuses_superblock ... ok
+test register_unregister_filesystem ... ok
+test mount_nodev_and_bind ... ok
+test dentry_lifecycle ... ok
+test dentry_name_max_255 ... ok
+test rmdir_nonempty_is_enotempty ... ok
+test mkdir_mknod_unlink_rmdir ... ok
+test lookup_and_walk ... ok
+test inode_alloc_iget_iput ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/xattr.rs (target/debug/deps/xattr-67d56a77ce9ca66e)
+
+running 2 tests
+test set_get_list_remove ... ok
+test xattr_namespace_and_type_gates ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/i8259-139f07d8b283c199)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/pending_tests.rs (target/debug/deps/pending_tests-036426b6e3c2a4d6)
+
+running 2 tests
+test irq_pending_master_legs ... ok
+test irq_pending_slave_legs ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/pic_tests.rs (target/debug/deps/pic_tests-317b678547a68cca)
+
+running 5 tests
+test imr_readback_semantics_match_the_view ... ok
+test init_8259a_auto_eoi_golden_sequence ... ok
+test mask_irq_writes_cached_master_byte ... ok
+test init_8259a_normal_eoi_sequence ... ok
+test unmask_irq_clears_cached_bit_and_writes_imr ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/idt-c9f25f63056024cb)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/idt_gate_tests.rs (target/debug/deps/idt_gate_tests-d289b88cc10219bb)
+
+running 9 tests
+test def_idts_membership_edges ... ok
+test golden_interrupt_gate_encoding ... ok
+test idt_ptr_covers_the_full_table ... ok
+test set_gate_roundtrips_offset_and_segment ... ok
+test struct_sizes_match_the_c_layout ... ok
+test system_vectors_cross_check_against_generated_provenance ... ok
+test system_vectors_golden_membership ... ok
+test zeroed_table_is_all_not_present ... ok
+test ist_and_dpl_composition ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/initcall_tests.rs (target/debug/deps/initcall_tests-6b6077cfeb59ae0d)
+
+running 10 tests
+test blacklist_comma_split ... ok
+test blacklist_fast_path_skips_symbolization ... ok
+test irq_imbalance_leg ... ok
+test level_order_and_names ... ok
+test level_parses_params_before_walk ... ok
+test nonzero_ret_is_silent ... ok
+test pre_smp_walks_early_only ... ok
+test preempt_and_irq_msgbuf_order ... ok
+test prel32_roundtrip ... ok
+test blacklist_eperm ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/f11c_serio_ps2.rs (target/debug/deps/f11c_serio_ps2-4436a1b0fbf3512a)
+
+running 3 tests
+test id_tables_match_the_pinned_c_rows ... ok
+test serioname_format ... ok
+test f11c_full_boot_sequence ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/i8042_pnp_cells.rs (target/debug/deps/i8042_pnp_cells-8a471239bd5ab2fa)
+
+running 2 tests
+test devid_tables_are_the_pinned_rows ... ok
+test golden_pnp_walk ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/softrepeat.rs (target/debug/deps/softrepeat-d399d319660709c7)
+
+running 4 tests
+test no_softrepeat_no_arm ... ok
+test press_arms_repeat_and_timer_fires ... ok
+test release_disarms ... ok
+test inhibited_repeat_does_not_fire ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/flow_tests.rs (target/debug/deps/flow_tests-0cf17219ad791203)
+
+running 14 tests
+test check_irq_resend_legs ... ok
+test domain_activate_deactivate_order ... ok
+test edge_flow_entry_order ... ok
+test edge_loud_legs ... ok
+test edge_no_action_masks_and_acks ... ok
+test edge_pending_reenable_unmasks ... ok
+test fasteoi_flow_eoi_tail ... ok
+test fresh_desc_state_carries_masked ... ok
+test handle_irq_event_chain_legs ... ok
+test level_flow_mask_ack_handler_unmask ... ok
+test mask_ack_combined_is_loud ... ok
+test setup_irq_first_action_shape ... ok
+test startup_and_resend_legs ... ok
+test startup_xt_pic_takes_irq_enable_unmask ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/boot_replay_geometry.rs (target/debug/deps/boot_replay_geometry-554c6d848f0161f1)
+
+running 1 test
+test boot_replay_geometry_matches_the_corpus ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/oracle_dump.rs (target/debug/deps/oracle_dump-13697f7a77d611ef)
+
+running 1 test
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/semantics.rs (target/debug/deps/semantics-5754064c9bdd76ed)
+
+running 12 tests
+test assign_system_replace_steals_an_allocated_bit ... ok
+test available_cpudown_reproduces_the_unsigned_wrap ... ok
+test alloc_takes_the_lowest_free_vector_and_rejects_empty_masks ... ok
+test boot_era_state_matches_the_derived_corpus ... ok
+test best_cpu_tie_goes_to_the_first_candidate ... ok
+test bug_on_double_online_panics ... ok
+test free_then_alloc_reearns_the_lowest_bit ... ok
+test managed_flow_reserves_allocates_and_frees_without_available_churn ... ok
+test exhaustion_walks_every_bit_then_returns_enospc ... ok
+test offline_online_reaccount_without_reinitializing ... ok
+test reject_paths_are_latched_no_ops ... ok
+test reserved_flag_decrements_the_reserve_layer ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/exit_cells.rs (target/debug/deps/exit_cells-41681fce724dc606)
+
+running 3 tests
+test only_strictly_lower_free_reports ... ok
+test probe_finds_high_water ... ok
+test probe_untouched_stack_reports_full_span ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/firmware_cells.rs (target/debug/deps/firmware_cells-f1437d34aeeb90c4)
+
+running 4 tests
+test fixture_shaped_archive_searches_miss ... ok
+test fw_path_candidates_in_upstream_order ... ok
+test directories_are_not_candidates_and_dotdot_is_refused ... ok
+test malformed_archive_is_einval ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/syscall_cells.rs (target/debug/deps/syscall_cells-a3631ed7646222a3)
+
+running 6 tests
+test exit_panics_for_init - should panic ... ok
+test getpid_and_unknown ... ok
+test init_identity_syscalls ... ok
+test iopl_sets_iopl_out_and_validates_level ... ok
+test uname_fills_identity ... ok
+test write_routes_to_sink ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/tail_init.rs (target/debug/deps/tail_init-17dad021a38d5362)
+
+running 7 tests
+test demotion_single_node ... ok
+test firmware_load_failed_golden ... ok
+test ipi_shorthand_lines ... ok
+test magic_number_golden ... ok
+test rtc_time_line_golden ... ok
+test sched_clock_marking_stable_golden_shape ... ok
+test taskstats_and_certs_and_netconsole_and_cfg80211 ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kobject_tests.rs (target/debug/deps/kobject_tests-51c6681448bdbcfc)
+
+running 17 tests
+test add_parent_reference_transfer_and_endstate ... ok
+test add_collision_is_the_recorded_sysfs_eexist_substitute ... ok
+test add_uninitialized_and_empty_name_error_legs ... ok
+test auto_del_branch_and_uevent_state_flags ... ok
+test cleanup_calls_release_and_frees_name ... ok
+test cleanup_skips_parent_put_when_never_added ... ok
+test collision_error_path_leaves_kset_membership_clean ... ok
+test get_path_builds_the_anchored_path ... ok
+test get_unless_zero_and_uninit_legs_and_underflow ... ok
+test init_reinit_raises_pr_err_leg ... ok
+test kobject_init_internal_legs ... ok
+test kset_register_without_ktype_takes_pr_err_leg ... ok
+test kset_join_list_order_find_and_leave ... ok
+test no_release_ktype_raises_debug_leg_event ... ok
+test set_name_slash_replacement_and_keep_legs ... ok
+test set_name_toolong_takes_enomem ... ok
+test slot_capacity_exhaustion_is_nil_not_panic ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/list_tests.rs (target/debug/deps/list_tests-854d09092f197a22)
+
+running 3 tests
+test init_list_head_self_links ... ok
+test list_head_layout ... ok
+test nested_head_address_is_field_address ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/llist_tests.rs (target/debug/deps/llist_tests-8c5e248a7c6fa78e)
+
+running 9 tests
+test add_del_first_lifo ... ok
+test del_all ... ok
+test del_first_init_selflink ... ok
+test init_and_empty ... ok
+test concurrent_del ... ok
+test concurrent_add ... ok
+test reverse_order ... ok
+test del_first_this ... ok
+test struct_sizes ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/alloc_tests.rs (target/debug/deps/alloc_tests-9da359e37f917bb9)
+
+running 22 tests
+test alloc_range_align_zero_uses_smp_cache_bytes ... ok
+test alloc_range_no_free_space_returns_zero ... ok
+test find_in_range_node_avoids_first_page ... ok
+test alloc_range_top_down_sequence_and_reserve ... ok
+test alloc_range_reserve_failure_returns_zero ... ok
+test find_in_range_node_end_below_start_normalizes ... ok
+test find_top_down_alignment_rounding ... ok
+test find_top_down_faithful_end_lt_size_skip ... ok
+test find_top_down_picks_highest_slot ... ok
+test find_top_down_skips_undersized_top_range ... ok
+test free_ranges_boundary_sampling_cross_check ... ok
+test free_ranges_rev_empty_memory ... ok
+test free_ranges_rev_empty_reserved_yields_whole_regions ... ok
+test free_ranges_rev_fully_covered_memory ... ok
+test free_ranges_rev_golden_shape ... ok
+test free_ranges_rev_multiple_reservations_one_region ... ok
+test free_ranges_rev_straddling_reservation ... ok
+test highest_region_end_model_bound ... ok
+test phys_free_excision_and_split ... ok
+test phys_free_golden_initrd_extent ... ok
+test phys_free_returns_the_extent_to_free_space ... ok
+test range_is_mapped_model_golden_and_boundaries ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/initrd_oracle_dump.rs (target/debug/deps/initrd_oracle_dump-376af4dfc7cc143c)
+
+running 1 test
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/memblock_tests.rs (target/debug/deps/memblock_tests-8aebf35abfd24f6f)
+
+running 19 tests
+test add_bridge_merges_three ... ok
+test add_contiguous_merges ... ok
+test add_disjoint_sorted ... ok
+test add_empty_and_zero ... ok
+test add_isolated_in_gap_increments ... ok
+test add_overlap_does_not_shrink_existing ... ok
+test add_span_multiple_existing ... ok
+test add_subsumed_is_noop ... ok
+test golden_m2048_physpages ... ok
+test ingest_e820_types ... ok
+test intersect_page_count_64k_low ... ok
+test page_count_granularity ... ok
+test noroom_error ... ok
+test pfn_helpers ... ok
+test remove_fully_covered_and_straddle ... ok
+test remove_split_clobber_regression ... ok
+test remove_straddle_split ... ok
+test total_size_matches_sum ... ok
+test add_randomized_membership_equivalence ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/reservation_flows_oracle_dump.rs (target/debug/deps/reservation_flows_oracle_dump-4e04c54f671e292a)
+
+running 1 test
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/zone_memmap_oracle_dump.rs (target/debug/deps/zone_memmap_oracle_dump-3fcaa7a6b9e9e950)
+
+running 1 test
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/boundaries.rs (target/debug/deps/boundaries-9a09de4f69a561c2)
+
+running 6 tests
+test denied_protection_does_not_split ... ok
+test growth_requests_require_a_compatible_mapping ... ok
+test protection_stops_at_first_hole_after_changing_prefix ... ok
+test partial_unmap_releases_only_removed_locked_pages ... ok
+test remap_preserves_locked_suffix_and_counts_growth ... ok
+test split_at_capacity_keeps_the_original_mapping ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mmap_tests.rs (target/debug/deps/mmap_tests-09b9af621037f729)
+
+running 21 tests
+test do_madvise_flag_behaviors ... ok
+test do_madvise_gates_and_remove ... ok
+test do_brk_grow_extend_shrink ... ok
+test do_mlock_unlock_accounting ... ok
+test do_mprotect_split_and_may ... ok
+test do_mmap_file_legs ... ok
+test do_mmap_validation ... ok
+test do_mremap_param_gates ... ok
+test do_mremap_move_fixed_and_maymove ... ok
+test do_mremap_shrink_and_grow_in_place ... ok
+test flag_translation ... ok
+test flag_changes_remerge_adjacent_vmas ... ok
+test first_fit_and_fixed ... ok
+test do_munmap_split_trim_remove ... ok
+test hint_failure_falls_back_to_topdown ... ok
+test map_32bit_bottom_up ... ok
+test map_above4g_low_limit ... ok
+test mmap_region_merges_adjacent ... ok
+test remap_file_pages_emulation ... ok
+test vm_mmap_offset_gates ... ok
+test vma_table_exhaustion_is_enomem ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/slab_mm_tests.rs (target/debug/deps/slab_mm_tests-76dfd1a3ec1eb5b1)
+
+running 8 tests
+test record_roundtrip ... ok
+test insert_sorted_find_and_unmap_recycle ... ok
+test differential_mprotect_madvise_mlock ... ok
+test differential_remap_file_pages ... ok
+test differential_mremap_brk_madvise_remove ... ok
+test differential_locked_vm_accounting ... ok
+test differential_do_mmap_against_mmstruct ... ok
+test insert_exhaustion_is_enomem ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/f12a_net_cells.rs (target/debug/deps/f12a_net_cells-1929f4296ba5544f)
+
+running 5 tests
+test alloc_hash_branch_legs ... ok
+test inet_window_init_loops_wrote_the_live_spans ... ok
+test inet_window_prints_the_golden_nine_in_order ... ok
+test zero_flag_only_for_hash_zero_sites ... ok
+test registry_slots_and_list_orders ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/families_cells.rs (target/debug/deps/families_cells-b1036f920c0036b8)
+
+running 4 tests
+test irc_helper_registers_once ... ok
+test p9_client_init_allocates_req_cache ... ok
+test seg6_and_ioam_register_genl_families ... ok
+test xfrm_init_creates_netlink_socket_once ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/genetlink_cells.rs (target/debug/deps/genetlink_cells-f36a62648aef8e5f)
+
+running 6 tests
+test genl_init_registers_nlctrl_at_id_16 ... ok
+test duplicate_name_is_eexist ... ok
+test split_ops_same_cmd_different_capability_are_valid ... ok
+test taskstats_allocates_first_cyclic_id ... ok
+test unregister_removes_and_frees_id ... ok
+test validate_ops_rejects_bad_capability_and_duplicate_flags ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/access_tests.rs (target/debug/deps/access_tests-bb54a3b69ad157e6)
+
+running 14 tests
+test conf1_address_layout ... ok
+test conf1_guards ... ok
+test conf2_legs ... ok
+test is_mmconf_reserved_q35_happy ... ok
+test check_hostbridge_reads ... ok
+test direct_probe_type1_success ... ok
+test direct_probe_falls_through_to_zero ... ok
+test conf1_len_dispatch ... ok
+test reject_broken_frees_all ... ok
+test mmcfg_sorted_add_prints ... ok
+test parse_mcfg_failure_legs ... ok
+test arch_init_full_q35 ... ok
+test sanity_check_legs ... ok
+test is_mmconf_reserved_shrink ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/probe_tests.rs (target/debug/deps/probe_tests-3d70334808bbfa7f)
+
+running 10 tests
+test f9b2_fixup_match_matrix ... ok
+test f9b2_bus_and_class_registered ... ok
+test f9c1_host_bridge_native_bits_osc_owner ... ok
+test f9b2_window_coalesce ... ok
+test f9b2_create_root_bus_prints_and_tree ... ok
+test f9b2_create_root_bus_per_size_geometry ... ok
+test f9b2_size_cap_parent_claim ... ok
+test f9b2_rom_enable_turn_off ... ok
+test f9b2_scan_stream_and_objects ... ok
+test f9b2_survey_claims_tree ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vgaarb_tests.rs (target/debug/deps/vgaarb_tests-a9d56e9f169d2d7e)
+
+running 8 tests
+test duplicate_is_caught ... ok
+test bridge_forwarding_leg ... ok
+test iostate_strings ... ok
+test live_shape_single_legacy_vga ... ok
+test firmware_default_supersedes_everything ... ok
+test non_legacy_single_is_out_of_model ... ok
+test vga_class_filter ... ok
+test second_root_vga_keeps_default_and_loses_bridge_flag ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/percpu_embed_tests.rs (target/debug/deps/percpu_embed_tests-0858631ce8adb109)
+
+running 10 tests
+test embed_areas_size_single_group ... ok
+test embed_base_and_highest_group ... ok
+test embed_base_offsets_payload ... ok
+test embed_delta_producer ... ok
+test embed_max_distance_payload ... ok
+test setup_sanity_payload_passes ... ok
+test setup_sanity_violations ... ok
+test sizing_feeds_embed_pipeline ... ok
+test unit_tail_end_identity ... ok
+test payload_sizing ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/percpu_layout_tests.rs (target/debug/deps/percpu_layout_tests-1a67209d589f1244)
+
+running 11 tests
+test array_bound_is_nr_cpus ... ok
+test golden_pages_cpu ... ok
+test golden_sizing_anchor_unit_size ... ok
+test multi_group_back_to_back ... ok
+test offsets_consistent_invariant ... ok
+test payload_single_group_layout ... ok
+test per_cpu_access_offset ... ok
+test per_cpu_ptr_address_computation ... ok
+test roundup_matches_the_kernel_macro ... ok
+test sizing_feeds_layout_pipeline ... ok
+test sizing_payload_golden ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/pnpacpi_cells.rs (target/debug/deps/pnpacpi_cells-81d5e30cf17766c9)
+
+running 2 tests
+test ispnpi_acpi_forms ... ok
+test f10a_pnpacpi_add_chain ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/deps/printk-18f5dce5eebf68f2)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/console_cells.rs (target/debug/deps/console_cells-86cc77bc9d35483b)
+
+running 14 tests
+test add_preferred_twice_updates_preferred_only ... ok
+test bootconsole_after_real_console_is_sentinel ... ok
+test consdev_head_transfer_on_second_consent ... ok
+test console_setup_decodes_ttys0 ... ok
+test console_setup_numeric_rewrites_to_ttys ... ok
+test console_setup_options_split ... ok
+test console_setup_out_of_model_legs ... ok
+test register_console_default_enable_leg_is_out_of_model ... ok
+test register_console_enables_preferred_ttys ... ok
+test register_console_no_match_rejects ... ok
+test register_console_reregisters_same_console_fails ... ok
+test register_console_setup_error_rejects ... ok
+test user_specified_pass_order_binds_the_user_entry ... ok
+test vt_console_driver_nomatch_is_silent_noop ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ringbuffer.rs (target/debug/deps/ringbuffer-ae10eb3efce986ac)
+
+running 14 tests
+test data_less_fallback_and_reader_skip ... ok
+test formatter_byte_exact ... ok
+test layout_pins ... ok
+test resize_decisions ... ok
+test resize_copy_via_add_to_rb ... ok
+test ring_wrap_drops_oldest_and_reads_catch_up ... ok
+test upstream_prbtest_data_integrity_single_threaded ... ok
+test console_suppress_filter ... ok
+test bootstrap_invariants ... ok
+test console_prefix_uses_record_timestamp ... ok
+test console_transcript_prefix_once ... ok
+test next_reserve_seq_tracks_reservations ... ok
+test usage_stats_match_golden ... ok
+test store_read_transcript_and_order ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rbtree_oracle_dump.rs (target/debug/deps/rbtree_oracle_dump-27f6b88576834649)
+
+running 1 test
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rbtree_tests.rs (target/debug/deps/rbtree_tests-642c3a4596503b6b)
+
+running 17 tests
+test at1_single_insert_augmented ... ok
+test at2_case1_no_rotate_propagate ... ok
+test at4_erase_case2_splice ... ok
+test at3_rotate_hook_copy ... ok
+test at7_worked_example_partial_propagation ... ok
+test rt0_encoding ... ok
+test rt1_single_insert ... ok
+test rt2_two_nodes ... ok
+test rt3_case1_uncle_red ... ok
+test at6_augmented_invariant_sequences ... ok
+test rt4_case23_straight ... ok
+test rt10_invariant_sequences ... ok
+test rt5_erase_cases ... ok
+test rt6_iteration ... ok
+test rt7_replace_node ... ok
+test rt8_postorder ... ok
+test rt9_node_state ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/call_rcu_tests.rs (target/debug/deps/call_rcu_tests-1020cc50fd63d3f3)
+
+running 7 tests
+test disabled_nonempty_cblist_drops_through_without_reinit ... ok
+test first_call_inits_the_disabled_cblist_and_enqueues ... ok
+test irqs_disabled_gates_the_kick_guard ... ok
+test kick_guard_is_strict_greater_than ... ok
+test null_func_returns_without_enqueuing ... ok
+test enqueues_are_fifo_with_func_stored ... ok
+test reference_qhimark_is_unreachable_for_a_boot_corpus ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/oracle_dump.rs (target/debug/deps/oracle_dump-52d28badcc4e96cc)
+
+running 1 test
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/segcblist_tests.rs (target/debug/deps/segcblist_tests-ede483fc46156543)
+
+running 12 tests
+test accelerate_labels_and_merges ... ok
+test advance_moves_done_and_compacts ... ok
+test entrain_lands_in_the_oldest_open_segment ... ok
+test extract_insert_done_roundtrip ... ok
+test extract_insert_pend_roundtrip ... ok
+test enqueue_is_fifo_in_next ... ok
+test init_enables_and_aliases ... ok
+test layout_pins ... ok
+test merge_moves_everything_and_reinits_src ... ok
+test poll_full_semantics ... ok
+test rcu_seq_arithmetic ... ok
+test scripted_fuzz_invariants ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/adjust_tests.rs (target/debug/deps/adjust_tests-36a4bb863ebc35c4)
+
+running 5 tests
+test adjust_escapes_parent_refused ... ok
+test expand_to_fit_clean_insert ... ok
+test adjust_within_bounds ... ok
+test expand_to_fit_grows_over_conflict ... ok
+test expand_to_fit_already_linked_noop ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/adjustable_tests.rs (target/debug/deps/adjustable_tests-7e49344549fa34c0)
+
+running 4 tests
+test adjust_start_and_end ... ok
+test out_of_root_and_not_found ... ok
+test split_reparents_children ... ok
+test free_whole_entry ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/intersects_tests.rs (target/debug/deps/intersects_tests-bf04ca921edc45d9)
+
+running 4 tests
+test alignment_legs ... ok
+test disjoint_and_intersects ... ok
+test mixed_ram_and_plain ... ok
+test nested_match_covers_parent ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/merge_tests.rs (target/debug/deps/merge_tests-f18b13572c3bea43)
+
+running 5 tests
+test exclusive_system_ram ... ok
+test merge_gate_non_system_ram ... ok
+test sanity_check_legs ... ok
+test merge_requires_prior_mark ... ok
+test lookup_by_start ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/resource_tests.rs (target/debug/deps/resource_tests-b719ed04852efd91)
+
+running 17 tests
+test _release_resource_einval_legs ... ok
+test insert_absorbs_child_re_homed ... ok
+test insert_containment_descend_nests_under_child ... ok
+test insert_duplicate_insertion_event ... ok
+test insert_exact_match_break_nests ... ok
+test insert_out_of_parent_returns_parent_conflict ... ok
+test insert_partial_overlap_bad ... ok
+test release_child_resources_resets_ranges ... ok
+test release_region_exact_and_gone ... ok
+test release_resource_unlinks_subtree_plain ... ok
+test remove_resource_rehomes_children_up ... ok
+test request_out_of_root_three_legs ... ok
+test request_region_iomem_devpriv_event ... ok
+test request_region_muxed_condition_detected ... ok
+test request_region_window_descent_and_markers ... ok
+test request_sorted_insert_and_conflict ... ok
+test resource_size_unsigned_wrap ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/seqdump_tests.rs (target/debug/deps/seqdump_tests-dca51ddc6bf83929)
+
+running 4 tests
+test r_show_format_and_depth ... ok
+test r_next_matches_r_start ... ok
+test r_show_wide_root ... ok
+test r_start_walks_pre_order ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/split_tests.rs (target/debug/deps/split_tests-3ddd51ff56d951dd)
+
+running 5 tests
+test conflict_at_start_trims ... ok
+test free_range_inserts_single ... ok
+test split_around_conflict ... ok
+test out_of_root_clamped_and_aborted ... ok
+test fully_covered_reserves_nothing ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/walk_tests.rs (target/debug/deps/walk_tests-b0e416a3703964df)
+
+running 9 tests
+test find_next_clips_to_window_and_matches_flags ... ok
+test find_next_descends_only_after_overlap ... ok
+test page_is_ram_legs ... ok
+test walk_mem_includes_plain_and_reserved ... ok
+test walk_soft_reserve_matches_desc_only ... ok
+test walk_stops_on_callback_error ... ok
+test walk_system_ram_collects_in_order ... ok
+test walk_system_ram_range_pfn_legs ... ok
+test walk_system_ram_rev_reverses ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rtc_cells.rs (target/debug/deps/rtc_cells-f8e628ee64cbd084)
+
+running 11 tests
+test clamps_and_address_space ... ok
+test alarm_offset_max_selects ... ok
+test hpet_alarm_leg ... ok
+test alarm_print_byte_exact ... ok
+test ops_feature_legs ... ok
+test is_valid_irq_macro ... ok
+test fadt_length_gating_raw ... ok
+test read_alarm_decode_legs ... ok
+test rtc_core_ida_naming_and_defaults ... ok
+test wake_setup_s4_gate_and_month_workaround ... ok
+test wake_setup_live_fixture ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/keys_cells.rs (target/debug/deps/keys_cells-ccbc175ee48481e9)
+
+running 2 tests
+test dns_resolver_init_allocates_keyring_and_registers ... ok
+test register_key_type_once ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/do_shrink_tests.rs (target/debug/deps/do_shrink_tests-a298705635320497)
+
+running 4 tests
+test empty_and_zero_freeable_return_immediately ... ok
+test scans_batches_and_rearms_deferred ... ok
+test shrink_stop_aborts ... ok
+test seeks_delta_math ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/free_tests.rs (target/debug/deps/free_tests-72a918ac92305014)
+
+running 5 tests
+test free_registered_drains_and_unlinks ... ok
+test free_unregistered ... ok
+test free_waits_for_outstanding_refs ... ok
+test put_completes_at_zero ... ok
+test try_get_refuses_at_zero ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/shrinker_tests.rs (target/debug/deps/shrinker_tests-1ed23fd7fae8d8d2)
+
+running 4 tests
+test completion_swait_layouts ... ok
+test flags_constants ... ok
+test shrinker_layout ... ok
+test alloc_register_flow ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/boot_tests.rs (target/debug/deps/boot_tests-090b1428f675527b)
+
+running 8 tests
+test a1_arch_align_constants ... ok
+test a2_alignment_no_hwcache ... ok
+test a3_alignment_hwcache_ralign_loop ... ok
+test a4_alignment_hwcache_cannot_override ... ok
+test a5_boot_cache_kmalloc_align_floor ... ok
+test b1_boot_cache_kmem_cache_node ... ok
+test b2_boot_cache_kmem_cache ... ok
+test b3_boot_cache_order_failure_panics ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cache_tests.rs (target/debug/deps/cache_tests-1c928a21a92f6bca)
+
+running 4 tests
+test c1_slab_flags_reference_config ... ok
+test c2_debug_flags_mask ... ok
+test c4_cache_args_default ... ok
+test c3_align_helpers ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/create_tests.rs (target/debug/deps/create_tests-090bf3e0d2244fc8)
+
+running 8 tests
+test find_mergeable_decisions ... ok
+test find_mergeable_dma_same ... ok
+test find_mergeable_reverse_walk_order ... ok
+test kmem_cache_alias_refcount ... ok
+test masks_reference_config ... ok
+test kmem_cache_alias_object_size_grows ... ok
+test slab_args_unmergeable_gates ... ok
+test slab_unmergeable_gates ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/defer_tests.rs (target/debug/deps/defer_tests-61e8a471fd580e82)
+
+running 6 tests
+test defer_free_queues_irq_work_only_on_first_add ... ok
+test defer_free_overflow_fails_loud ... ok
+test kfree_nolock_cache_mismatch_fails_loud ... ok
+test kfree_nolock_fast_path_pushes_to_main ... ok
+test kfree_nolock_defers_under_lock_contention ... ok
+test kfree_nolock_null_and_unknown_are_noops ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/flush_tests.rs (target/debug/deps/flush_tests-1d68b4442d5e371c)
+
+running 5 tests
+test pcs_flush_all_capacity_zero_is_noop ... ok
+test pcs_flush_all_detaches_and_flushes ... ok
+test shrink_flush_overflow_retains_and_retries ... ok
+test pcs_flush_all_cpu_dead_flush ... ok
+test pcs_flush_all_failed_spare_flush_restores_slots ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/free_tests.rs (target/debug/deps/free_tests-5eb1990c1a9833b2)
+
+running 17 tests
+test discard_typesafe_last_free_queue_full_rejects_then_defers_once ... ok
+test sf7_barn_replace_full ... ok
+test discard_plain_last_free_ignores_full_queue ... ok
+test sf10_backing_through_sheaf_free ... ok
+test sf9_ksize_surface ... ok
+test smp_add_partial_overflow_via_caller_keeps_locks_balanced ... ok
+test sf12_bulk_alloc_and_try_flush_contention ... ok
+test sf1_free_to_pcs_push ... ok
+test sf2_install_empty_sheaf ... ok
+test sf6_replace_full_try_flush ... ok
+test sf4_slab_free_and_entry ... ok
+test sf11_sheaf_lock_contention_declines_fast_path ... ok
+test sf5_flush_family ... ok
+test sf7_bulk_free_family ... ok
+test smp_slab_free_add_partial_balances_list_lock_and_irq ... ok
+test sf3_replace_full_main ... ok
+test sf8_bulk_alloc_family ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/geometry_tests.rs (target/debug/deps/geometry_tests-389cf4c22e67ed58)
+
+running 10 tests
+test g10_enosys_path ... ok
+test g3_get_order ... ok
+test g2_fls64 ... ok
+test g1_fls ... ok
+test g4_order_objects ... ok
+test g5_oo_pack ... ok
+test g6_calc_slab_order ... ok
+test g7_calculate_order_boot_config ... ok
+test g8_nr_cpus_fallback ... ok
+test g9_explicit_min_objects ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/gfp_tests.rs (target/debug/deps/gfp_tests-dcafba72f449be40)
+
+running 2 tests
+test g1_gfp_bit_positions ... ok
+test g2_gfp_composites ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/init_chain_tests.rs (target/debug/deps/init_chain_tests-f5d23ddf415192b1)
+
+running 14 tests
+test ic1_early_node_alloc ... ok
+test ic3_bootstrap_case1 ... ok
+test ic2_init_kmem_cache_nodes ... ok
+test ic8_sheaf_enomem_surface ... ok
+test ic8_zalloc_oom_panic - should panic ... ok
+test ic3_bootstrap_case2 ... ok
+test ic9_sub_units ... ok
+test ic8_node_init_einval_panic - should panic ... ok
+test ic4b_desc_zalloc_cache_none_guard ... ok
+test ic4_desc_zalloc_and_tail ... ok
+test ic7_full_chain_sheaves ... ok
+test ic6_full_chain_slabs ... ok
+test ic8_banner ... ok
+test ic5_full_chain_registry ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/init_tests.rs (target/debug/deps/init_tests-da63fc4ea34c25d4)
+
+running 3 tests
+test i1_cache_line_and_tunables ... ok
+test i2_banner_reference ... ok
+test i3_banner_general ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kmalloc_api_tests.rs (target/debug/deps/kmalloc_api_tests-c05536b7597c1ca0)
+
+running 6 tests
+test kmalloc_array_overflow_is_null ... ok
+test kmalloc_and_kzalloc_zeroing ... ok
+test krealloc_preserve_grow_and_zero_size ... ok
+test kmalloc_zero_returns_sentinel ... ok
+test krealloc_large_grow_fails_loud_and_preserves ... ok
+test krealloc_null_and_unknown ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kmalloc_tests.rs (target/debug/deps/kmalloc_tests-6cb3021454c6fb14)
+
+running 12 tests
+test k1_bucket_tables ... ok
+test k1_kmalloc_constants ... ok
+test k2_roundup_large_buckets ... ok
+test k2_roundup_page_order_and_edges ... ok
+test k2_roundup_small_buckets ... ok
+test k3_sheaf_bucket_adjustment_roundups ... ok
+test k4_kmalloc_cache_types ... ok
+test k5_kmalloc_cache_names ... ok
+test k6_kmalloc_cache_type_flags_and_minalign ... ok
+test k7_kmalloc_create_index_sequence ... ok
+test k8_kmalloc_cache_geometry ... ok
+test k9_setup_kmalloc_cache_index_table_noop ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/large_tests.rs (target/debug/deps/large_tests-df829c4f2b5e22f9)
+
+running 5 tests
+test kfree_interior_address_frees_whole_range ... ok
+test double_kfree_large_is_noop ... ok
+test kfree_null_and_unknown_are_noops ... ok
+test kfree_slab_object_uses_slab_path ... ok
+test kfree_large_returns_page_and_accounting ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/lock_tests.rs (target/debug/deps/lock_tests-c8116aae7f99f6ae)
+
+running 5 tests
+test irqsave_restore_when_interrupts_were_off ... ok
+test irqsave_save_and_restore ... ok
+test lock_and_unlock_discipline ... ok
+test trylock_acquire_contend_release ... ok
+test nested_preempt_depth ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/pool_tests.rs (target/debug/deps/pool_tests-4d6d21de359d619f)
+
+running 2 tests
+test pool_alloc_write_read_recycle ... ok
+test pool_exhaustion_and_failed_new ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/rcu_tests.rs (target/debug/deps/rcu_tests-616ff4aa8ee68c92)
+
+running 8 tests
+test rcu_queue_overflow_fails_loud ... ok
+test flush_rcu_free_overflow_retry_defers_and_frees_once ... ok
+test rcu_slab_non_typesafe_frees_immediately ... ok
+test rcu_slab_deferred_until_grace_period ... ok
+test flush_rcu_free_overflow_retains_slot ... ok
+test sync_rcu_callback_failure_preserves_pending_fifo ... ok
+test sync_rcu_nested_slab_free_waits_next_gp ... ok
+test rcu_sheaf_flush_rcu_free_deferred ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sheaf_tests.rs (target/debug/deps/sheaf_tests-ce6d06231ee7cf7f)
+
+running 19 tests
+test km1_size_mul_saturation ... ok
+test sh9_min_partial ... ok
+test sh1_sheaf_pool_and_barn ... ok
+test km2_kmalloc_objs_product_decode ... ok
+test lp1_large_path_success_order2 ... ok
+test sh4_init_percpu_sheaves ... ok
+test sh6_refill_collection ... ok
+test sh5_alloc_entry_lifo ... ok
+test sh8_free_core ... ok
+test sh13_alloc_from_pcs_lock_contention ... ok
+test lp2_order_boundary_max_allowed_overflow_none ... ok
+test sh11_sheaf_flush ... ok
+test sh7_get_from_partial_node ... ok
+test lp4_guards_bugmask_node_table ... ok
+test sh10_new_slab_mask ... ok
+test sh2_kmalloc_charging_decode ... ok
+test lp3_consumer_product_vmap_init_nodes ... ok
+test sh3_charging_recursion ... ok
+test sh12_replace_unit_flows ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/shrink_tests.rs (target/debug/deps/shrink_tests-e62c98195846a2b7)
+
+running 7 tests
+test do_shrink_all_empty_returns_zero ... ok
+test kmem_cache_shrink_flushes_then_shrinks ... ok
+test do_shrink_discards_empty_and_promotes ... ok
+test kmem_cache_zalloc_zeroes_and_alloc_node ... ok
+test shrink_barn_flush_uses_the_same_typesafe_discard_gate ... ok
+test do_shrink_full_slab_on_partial_fails_loud ... ok
+test shrink_defers_typesafe_pages_and_preserves_ownership_on_queue_failure ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sizes_tests.rs (target/debug/deps/sizes_tests-eae6ca115f41dcd2)
+
+running 12 tests
+test s1_sheaf_capacity_gates ... ok
+test s2_sheaf_capacity_base_formula ... ok
+test s3_sheaf_capacity_explicit_floor ... ok
+test z2_calculate_sizes_no_sheaves ... ok
+test z1_calculate_sizes_small_object ... ok
+test z3_calculate_sizes_kmalloc_skips_sheaf ... ok
+test z4_calculate_sizes_hwcache_align ... ok
+test z5_calculate_sizes_large_object_order3 ... ok
+test z6_calculate_sizes_rcu_freeptr ... ok
+test z7_calculate_sizes_ctor_freeptr ... ok
+test z8_calculate_sizes_allocflags ... ok
+test z9_calculate_sizes_order_failure ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/slab_tests.rs (target/debug/deps/slab_tests-2f9d850c50decbf9)
+
+running 22 tests
+test a1_object_addressing ... ok
+test n1_node_lists ... ok
+test bk3_alloc_from_new_slab_preflights ... ok
+test nl1_node_list_lock_irqsave ... ok
+test f1_iter_and_freelist_build ... ok
+test f2_alloc_from_new_slab ... ok
+test r1_cache_registry ... ok
+test v1_slab_vmstat ... ok
+test s2_freelist_ops ... ok
+test s3_find_by_addr ... ok
+test bk4_backing_pool_exhaustion_and_release ... ok
+test s1_slab_table ... ok
+test fr1_free_slab ... ok
+test al3_allocate_slab_exhausted ... ok
+test bk1_write_read_and_recycle_backing ... ok
+test al1_allocate_slab_exact_order ... ok
+test al2_allocate_slab_order_fallback ... ok
+test x1_alloc_flags_and_page_branch ... ok
+test ctor_above_4k_scratch_runs_in_place ... ok
+test ctor_cannot_clobber_a_later_written_freepointer ... ok
+test ctor_runs_over_fresh_slab_objects ... ok
+test bk2_allocate_failure_unwinds ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/slub_init_oracle_dump.rs (target/debug/deps/slub_init_oracle_dump-02f50221d3657e48)
+
+running 1 test
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/pending_tests.rs (target/debug/deps/pending_tests-424355226720d3d2)
+
+running 2 tests
+test bit_positions_pin ... ok
+test raise_read_clear ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/alsa_cells.rs (target/debug/deps/alsa_cells-7920ead445eb865a)
+
+running 3 tests
+test empty_scan_reports_no_soundcards ... ok
+test occupied_and_out_of_range_rejected ... ok
+test scan_reports_cards_in_index_order ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/helper_tests.rs (target/debug/deps/helper_tests-d5e913771e7b6c1a)
+
+running 6 tests
+test clear_pending ... ok
+test clear_pending_set_locked ... ok
+test fetch_set_pending_acquire ... ok
+test set_locked ... ok
+test spin_lock_init_writes_unlocked ... ok
+test xchg_tail ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/oracle_dump.rs (target/debug/deps/oracle_dump-9e8d7f2114768591)
+
+running 1 test
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/qnode_tests.rs (target/debug/deps/qnode_tests-bbbbf6d206dac865)
+
+running 5 tests
+test decode_tail_round_trip ... ok
+test encode_tail_values ... ok
+test grab_mcs_node_offsets ... ok
+test mcs_spinlock_layout ... ok
+test qnode_layout ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/qspinlock_tests.rs (target/debug/deps/qspinlock_tests-f51d9f04d44b165e)
+
+running 6 tests
+test constants_match_the_baseline_layout ... ok
+test default_is_unlocked ... ok
+test fast_path_lock_then_unlock ... ok
+test fresh_lock_is_unlocked ... ok
+test lock_unlock_cycles ... ok
+test trylock_unlocked_then_locked ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/slowpath_tests.rs (target/debug/deps/slowpath_tests-783449049d418ea3)
+
+running 2 tests
+test contention_single_thread_fastpath ... ok
+test contention_mcs_queuing ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/tick_setup_tests.rs (target/debug/deps/tick_setup_tests-07d829246d78d937)
+
+running 2 tests
+test pure_helper_pins ... ok
+test golden_tick_era_sequence ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/jiffies64_cells.rs (target/debug/deps/jiffies64_cells-88aa4db5fbb6cc87)
+
+running 2 tests
+test clean_read_returns_value ... ok
+test retry_when_seq_moves_mid_read ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/jiffies_tests.rs (target/debug/deps/jiffies_tests-75df2d01fc2cb229)
+
+running 3 tests
+test initial_jiffies_pin ... ok
+test jiffies_state_machine ... ok
+test time_after_wrap_semantics ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/loadavg_cells.rs (target/debug/deps/loadavg_cells-09b555e35abb6911)
+
+running 5 tests
+test calc_load_decay_matches_upstream_arithmetic ... ok
+test calc_load_n_powers_the_exponent ... ok
+test gate_blocks_until_ten_ticks_past_window ... ok
+test get_avenrun_scales_and_shifts ... ok
+test nohz_delta_folds_into_tasks_and_active ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/wheel_cells.rs (target/debug/deps/wheel_cells-18310b85245fc206)
+
+running 10 tests
+test capacity_refusal ... ok
+test double_add_is_refused ... ok
+test fires_at_expiry_not_before ... ok
+test del_timer_prevents_firing ... ok
+test fires_in_expiry_order ... ok
+test rearm_from_callback_fires_again_when_due ... ok
+test mod_timer_reschedules_and_reports_pending ... ok
+test setup_preserves_flag_bits ... ok
+test wrap_safe_expiry_across_jiffies_wrap ... ok
+test del_timer_sync_matches_del ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/timekeeping_tests.rs (target/debug/deps/timekeeping_tests-473bd20df4492cd5)
+
+running 16 tests
+test accumulate_secs_rolls_and_skip_second_overflow ... ok
+test apply_adjustment_arms_and_overflow_bail ... ok
+test clock_swap_forwards_and_rebases ... ok
+test clocksource_delta_and_cycles_to_ns_arms ... ok
+test fast_latches_publish_with_the_shadow ... ok
+test jiffies_clock_boot_constants ... ok
+test logarithmic_accumulation_noop_and_ntp_error_legs ... ok
+test logarithmic_shift_clamp_and_multiinterval_accumulation ... ok
+test ntp_boot_subset_state_machine ... ok
+test ntp_drain_legs ... ok
+test ntp_leap_state_machine_full_cycle ... ok
+test suspended_core_is_honest_no_op ... ok
+test timekeeping_adjust_slow_arm_underflow_and_warn_legs ... ok
+test timekeeping_init_validation_arms ... ok
+test tick_sequence_is_exact_on_the_jiffies_clock ... ok
+test readers_consistency_after_sequence ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.98s
+
+     Running unittests src/lib.rs (target/debug/deps/tsc-fefa99c7fab78ed0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/tsc_tests.rs (target/debug/deps/tsc_tests-076ce98f39a9ea19)
+
+running 17 tests
+test bogo_and_lpj_golden_leg ... ok
+test cyc2ns_boot_init_builds_the_golden_era_table ... ok
+test fallback_pre_tick_is_zero_and_ticks_are_hz_spaced ... ok
+test cpuid_freq_legs_gates ... ok
+test pre_enable_reads_see_the_zero_table ... ok
+test frequency_sanity_block ... ok
+test rescale_is_continuous_at_the_sample_point ... ok
+test sched_clock_epoch_starts_at_enable_and_advances_in_ns ... ok
+test tsc_early_static_identity ... ok
+test max_quick_pit_iterations ... ok
+test initial_jiffies_is_the_u32_truncation_of_minus_300_hz ... ok
+test tsc_early_registration_matches_golden_l127 ... ok
+test stuck_pit_fails ... ok
+test quick_pit_recovers_the_true_frequency ... ok
+test tsc_init_decision_tables ... ok
+test mul_u64_u32_shr_matches_split_form ... ok
+test too_slow_pit_fails ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/percpu_var_tests.rs (target/debug/deps/percpu_var_tests-6218bc11aff01aab)
+
+running 4 tests
+test vfree_deferred_layout ... ok
+test vbq_loop_body_stores ... ok
+test zero_init_state ... ok
+test vmap_block_queue_layout ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/va_alloc_oracle.rs (target/debug/deps/va_alloc_oracle-71dd0927aa8c47c1)
+
+running 1 test
+test va_alloc_corpus_differential ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/va_alloc_tests.rs (target/debug/deps/va_alloc_tests-600bc5cc79009b01)
+
+running 17 tests
+test alloc_global_path_single_node ... ok
+test adjust_search_size_rule_pins ... ok
+test alloc_overflow_recovers_via_reclaim_inject ... ok
+test va_alloc_alignment_and_erange ... ok
+test fit_type_matrix ... ok
+test alloc_fresh_enomem ... ok
+test alloc_nonblock_overflow_fails_fast ... ok
+test clip_fl_unlinks_and_frees ... ok
+test lowest_match_cross_check_crafted ... ok
+test alloc_validation_and_ebusy ... ok
+test clip_ne_consumes_preload_or_allocs ... ok
+test alloc_overflow_notifier_recovers ... ok
+test alloc_pool_hit_skips_the_search ... ok
+test free_merges_adjacent_globaly ... ok
+test alloc_block_overflow_full_legs ... ok
+test clip_le_re_shift_and_recompute ... ok
+test alloc_free_fuzz_cross_check ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/va_lazy_tests.rs (target/debug/deps/va_lazy_tests-f1ef7ae749d0bfbe)
+
+running 15 tests
+test decay_merges_into_neighbors ... ok
+test decay_partial_and_full ... ok
+test decay_empty_pool_noop ... ok
+test drain_step_clears_pending ... ok
+test find_requires_initialization ... ok
+test find_node_cycle_descends_wraps ... ok
+test lazy_max_pages_pins ... ok
+test purge_empty_returns_false ... ok
+test noflush_drain_schedule_coalesces ... ok
+test noflush_routing_legs ... ok
+test noflush_warns_on_a_linked_area ... ok
+test purge_helper_budget_defers ... ok
+test purge_full_decay_skips_the_pool ... ok
+test purge_recycles_to_pool_or_global ... ok
+test lazy_purge_fuzz ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/va_oracle_dump.rs (target/debug/deps/va_oracle_dump-47e6514dc57f05a5)
+
+running 1 test
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/va_pool_tests.rs (target/debug/deps/va_pool_tests-8ff1a8f05a529d67)
+
+running 16 tests
+test codec_encode_decode_roundtrip ... ok
+test codec_invalid_legs ... ok
+test node_alloc_bounds_fallback ... ok
+test list_ops_semantics_pin ... ok
+test fail_knob_and_lifo ... ok
+test heads_index_scheme_disjoint ... ok
+test node_alloc_cpu_routing_and_encoding ... ok
+test node_alloc_single_node_fallback ... ok
+test node_geometry_pins ... ok
+test pool_add_oversized_returns_false ... ok
+test pool_add_is_head_insert_lifo ... ok
+test pool_del_alignment_miss_rotates ... ok
+test pool_del_empty_returns_none ... ok
+test pool_del_sanity_warn_legs ... ok
+test pool_idx_boundaries ... ok
+test pool_fuzz_invariants ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/vmalloc_tests.rs (target/debug/deps/vmalloc_tests-6275241c0899bdd2)
+
+running 8 tests
+test vn8_new_zero_init_pair ... ok
+test vn7_untouched_fields_static_zero ... ok
+test vn3_payload_n4 ... ok
+test vn4_pr_err_branch ... ok
+test vn5_clamp_max_128 ... ok
+test vn2_n2_expansion_boundary ... ok
+test vn6_node_mapping ... ok
+test vn1_n_gate_no_expansion ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/vmap_area_tests.rs (target/debug/deps/vmap_area_tests-1b824c3a60afc4b0)
+
+running 9 tests
+test vm1_find_va_links ... ok
+test vm3_link_va_list_order ... ok
+test vm4_forward_coalesce ... ok
+test vm7_vmap_init_free_space ... ok
+test vm2_get_va_next_sibling ... ok
+test vm5_backward_coalesce ... ok
+test vm6_both_sides_coalesce ... ok
+test vm8_augment_and_non_augment ... ok
+test vm9_warn_records ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/work_tests.rs (target/debug/deps/work_tests-a142270b59796459)
+
+running 3 tests
+test init_work_stores ... ok
+test no_pool_value ... ok
+test work_struct_layout ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/hpet_tests.rs (target/debug/deps/hpet_tests-8df7b973f9e44c6a)
+
+running 8 tests
+test counter_and_legacy_control ... ok
+test acpi_hpet_table_decode ... ok
+test legacy_clockevent_shape_force_leg ... ok
+test hpet_enable_qemu_sequence ... ok
+test hpet_enable_failure_legs ... ok
+test oneshot_shutdown_state_writes ... ok
+test periodic_program_both_cmp_writes ... ok
+test set_next_event_etime_legs ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rtc_emul_tests.rs (target/debug/deps/rtc_emul_tests-1fb3ce00de135c37)
+
+running 7 tests
+test boot_single_firing_semantics ... ok
+test cnt_ahead_wrap ... ok
+test flags_set_is_out_of_model ... ok
+test mask_set_and_disable_chain ... ok
+test set_periodic_freq_selects ... ok
+test register_slot_legs ... ok
+test timer_init_lazy_delta_and_oneshot_arm ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/entry_tests.rs (target/debug/deps/entry_tests-407da7bc5ab93e98)
+
+running 2 tests
+test enter_exit_pairing ... ok
+test entry_dispatch_legs ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/signal-2351b93d54bf6c0b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/f18b_sigframe_derivation.rs (target/debug/deps/f18b_sigframe_derivation-fae1671d6ea5da44)
+
+running 4 tests
+test fixture_path_is_golden_1440 ... ok
+test no_fpu_arm_is_out_of_model ... ok
+test round_up_edges ... ok
+test legacy_fpregs_only_fixture_variant ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rtc_tests.rs (target/debug/deps/rtc_tests-1056b53350d920e0)
+
+running 8 tests
+test bcd_and_loop_constants ... ok
+test get_time_century_leg ... ok
+test get_time_happy_bcd_decode ... ok
+test get_time_uip_retry_and_glitch_legs ... ok
+test mktime64_known_epochs ... ok
+test rtc_tm_to_time64_leg ... ok
+test mach_get_cmos_time_legs ... ok
+test get_time_timeout_and_work_probe ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/time_glue_tests.rs (target/debug/deps/time_glue_tests-374f5069f1b794a5)
+
+running 3 tests
+test global_clock_event_and_timer_interrupt ... ok
+test timer_irq_flags_pin ... ok
+test hpet_time_init_routing ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mutation_tests.rs (target/debug/deps/mutation_tests-ab828c7fd99f0475)
+
+running 17 tests
+test cmpxchg_matrix ... ok
+test cmpxchg_track_free_legs ... ok
+test insert_enomem_legs ... ok
+test erase_cascade_then_shrink_chain_to_value ... ok
+test create_range_shift0_literal_walk ... ok
+test insert_matrix ... ok
+test mutation_invariant_fuzz ... ok
+test nomem_injection_retry_recovers ... ok
+test order18_store_frees_subtree_postorder ... ok
+test order7_multi_index_pair_and_full_erase ... ok
+test store_index0_root_direct_then_erase ... ok
+test store_index64_allocates_root_and_leaf ... ok
+test store_value_head_then_high_index_expands_chain ... ok
+test track_free_zero_entries_and_mark_aggregate ... ok
+test xas_destroy_frees_without_grace_period ... ok
+test mutation_layout_pins ... ok
+test nomem_hard_fail_returns_xa_error ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/oracle_dump.rs (target/debug/deps/oracle_dump-287e280ad4ec1aa9)
+
+running 1 test
+test scenario_corpus_differential_dump ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/xarray_tests.rs (target/debug/deps/xarray_tests-97a23aaa5616edbc)
+
+running 23 tests
+test error_encoding ... ok
+test init_and_empty ... ok
+test node_encoding ... ok
+test internal_encoding ... ok
+test pointer_tagging ... ok
+test rcu_helpers ... ok
+test sibling_encoding ... ok
+test traversal_empty ... ok
+test traversal_free_functions ... ok
+test traversal_sibling ... ok
+test traversal_single_entry ... ok
+test traversal_two_level ... ok
+test value_encoding ... ok
+test xa_load_wrapper ... ok
+test xanode_struct_size ... ok
+test xarray_struct_size ... ok
+test xas_find_bounds ... ok
+test xas_find_empty ... ok
+test xas_find_first ... ok
+test xas_find_helpers ... ok
+test xas_helpers ... ok
+test xastate_struct_size ... ok
+test zero_and_retry ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests acpi_acpica
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests acpi_button
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests acpi_parse
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests apic
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests arch_x86_mm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests asymmetric_keys
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests backing_dev
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests bitmap
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests block
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests bootparam
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests buddy
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests clockevents
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests clocksource
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests decompress_gz
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests drivers_ata
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests drivers_base
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests drivers_block_loop
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests drivers_hid
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests drivers_i2c
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests drivers_md
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests drivers_net_intel
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests drivers_net_marvell
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests drivers_netconsole
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests drivers_tty
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests drivers_usb
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests e820
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests fs_binfmt_elf
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests fs_chardev
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests fs_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests i8259
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests idt
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests init
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests input
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests irq_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests irq_matrix
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests kernel_exit
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests kernel_firmware
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests kernel_syscall
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests kernel_tail
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests kobject
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests list
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests llist
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests memblock
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mmap
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests net_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pci
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests percpu
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pnp
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests printk
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rbtree
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rcu
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests resource
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rtc_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests security_keys
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests shrinker
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slub
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests softirq
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests sound_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests spinlock
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests tick
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests time_timer
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests timekeeping
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests tsc
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests vmalloc
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests workqueue
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests x86_hpet
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests x86_irq
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests signal
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests x86_time
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests xarray
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
