@@ -23710,7 +23710,7 @@ impl net_core::BootMem for F12aBootMem<'_> {
         let ac = self.model.prepare_alloc_context(gfp);
         match self
             .model
-            .get_page_from_freelist(self.zonelist, order, 0, &ac)
+            .get_page_from_freelist(gfp, self.zonelist, order, 0, &ac)
         {
             Err(err) => panic_model_buddy_obj_fail(b"f12a-hash", err),
             Ok(None) => None, // the mm_init.c:2392 halving retry / panic route
@@ -29609,10 +29609,11 @@ fn mb12_q(
     zonelist: &[usize],
     order: u32,
     flags: u32,
+    gfp: u32,
     ac: &buddy::AllocContext,
     tag: &'static [u8],
 ) -> u64 {
-    match model.get_page_from_freelist(zonelist, order, flags, ac) {
+    match model.get_page_from_freelist(gfp, zonelist, order, flags, ac) {
         Ok(Some(pfn)) => pfn,
         Ok(None) => panic_model_buddy_alloc_runtime_exhausted(tag, order),
         Err(err) => panic_model_buddy_obj_fail(tag, err),
@@ -29686,10 +29687,10 @@ fn mb12_allocator_exercise(zone_model: &Mb9ZoneModel) {
         let ac = model.prepare_alloc_context(8);
 
         // Q1/Q2: the o0 allocations (the D21 loop head).
-        let a1 = mb12_q(model, zonelist, 0, 0, &ac, b"Q1");
+        let a1 = mb12_q(model, zonelist, 0, 0, 8, &ac, b"Q1");
         sum_allocated += 1;
         mb12_conservation(model, sum_allocated, pre_total);
-        let a2 = mb12_q(model, zonelist, 0, 0, &ac, b"Q2");
+        let a2 = mb12_q(model, zonelist, 0, 0, 8, &ac, b"Q2");
         sum_allocated += 1;
         mb12_conservation(model, sum_allocated, pre_total);
 
@@ -29706,7 +29707,7 @@ fn mb12_allocator_exercise(zone_model: &Mb9ZoneModel) {
 
         // Q3/W: the o2 shape (the high-order pcp — the B6-corpus
         // resolution-3 bound: free_high state-only, the drain-1 net).
-        let c = mb12_q(model, zonelist, 2, 0, &ac, b"Q3");
+        let c = mb12_q(model, zonelist, 2, 0, 8, &ac, b"Q3");
         sum_allocated += 4;
         mb12_conservation(model, sum_allocated, pre_total);
         mb12_w(model, c, 2);
@@ -29717,7 +29718,7 @@ fn mb12_allocator_exercise(zone_model: &Mb9ZoneModel) {
         // Q4/W: the o4 shape (the DIRECT path — order > 3 bypasses
         // the pcp: split_large_buddy + the merge core; the B4-corpus
         // shape — the pcp state untouched).
-        let d = mb12_q(model, zonelist, 4, 0, &ac, b"Q4");
+        let d = mb12_q(model, zonelist, 4, 0, 8, &ac, b"Q4");
         sum_allocated += 16;
         mb12_conservation(model, sum_allocated, pre_total);
         mb12_w(model, d, 4);

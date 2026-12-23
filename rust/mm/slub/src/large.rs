@@ -67,7 +67,7 @@ pub fn kfree(
         // ZERO_OR_NULL_PTR.
         return Ok(());
     }
-    match crate::sheaf::virt_to_slab(state, object) {
+    match crate::sheaf::virt_to_slab(model, object) {
         Ok(_) => crate::free::kmem_cache_free(state, model, zonelist, cache_id, object),
         Err(SlabError::SlabNotFound(_)) => free_large_kmalloc(state, model, object),
         Err(e) => Err(e),

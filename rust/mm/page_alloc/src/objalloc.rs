@@ -85,16 +85,15 @@
 //! [`BuddyObjModel::get_page_from_freelist`] as the consumer unit.
 
 use crate::alloc::{
-    AllocContext, FallbackResult, RmqueueMode, ALLOC_NOFRAGMENT, FALLBACKS,
-    GFP_MOVABLE_MASK, GFP_MOVABLE_SHIFT, GFP_ZONEMASK,
-    PAGE_ALLOC_COSTLY_ORDER,
+    ALLOC_NOFRAGMENT, AllocContext, FALLBACKS, FallbackResult, GFP_MOVABLE_MASK, GFP_MOVABLE_SHIFT,
+    GFP_ZONEMASK, PAGE_ALLOC_COSTLY_ORDER, RmqueueMode,
 };
 use crate::free::{
-    MAX_PAGE_ORDER, MIGRATE_MOVABLE, MIGRATE_PCPTYPES, MIGRATE_RECLAIMABLE,
-    MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS, PAGEBLOCK_NR_PAGES,
-    PAGEBLOCK_ORDER, ZONE_DMA, ZONE_DMA32, ZONE_MOVABLE, ZONE_NORMAL,
+    MAX_PAGE_ORDER, MIGRATE_MOVABLE, MIGRATE_PCPTYPES, MIGRATE_RECLAIMABLE, MIGRATE_TYPES,
+    MIGRATE_UNMOVABLE, NR_PAGE_ORDERS, PAGEBLOCK_NR_PAGES, PAGEBLOCK_ORDER, ZONE_DMA, ZONE_DMA32,
+    ZONE_MOVABLE, ZONE_NORMAL,
 };
-use crate::obj::PG_LRU;
+use crate::obj::{GFP_COMP, PG_HEAD, PG_LRU, TAIL_MAPPING};
 use crate::objfree::{BuddyObjError, BuddyObjModel, Slot};
 
 impl<'a> BuddyObjModel<'a> {
@@ -202,9 +201,7 @@ impl<'a> BuddyObjModel<'a> {
         mt: u8,
     ) -> Result<Option<u64>, BuddyObjError> {
         for current_order in (order as usize)..NR_PAGE_ORDERS {
-            if let Some(page) =
-                self.get_page_from_free_area(zone, current_order, mt as usize)?
-            {
+            if let Some(page) = self.get_page_from_free_area(zone, current_order, mt as usize)? {
                 let page =
                     self.page_del_and_expand(page, zone, order as usize, current_order, mt)?;
                 return Ok(Some(page));
@@ -232,9 +229,7 @@ impl<'a> BuddyObjModel<'a> {
         if order >= (PAGEBLOCK_ORDER / 2) as usize {
             return true;
         }
-        if start_mt == MIGRATE_RECLAIMABLE as usize
-            || start_mt == MIGRATE_UNMOVABLE as usize
-        {
+        if start_mt == MIGRATE_RECLAIMABLE as usize || start_mt == MIGRATE_UNMOVABLE as usize {
             return true;
         }
         // page_group_by_mobility_disabled (the model's mobility flag).
@@ -281,17 +276,12 @@ impl<'a> BuddyObjModel<'a> {
         start_mt: u8,
     ) -> Result<Option<u64>, BuddyObjError> {
         for current_order in (order as usize)..NR_PAGE_ORDERS {
-            let (result, fallback_mt) = self.find_suitable_fallback(
-                zone,
-                current_order,
-                start_mt as usize,
-                false,
-            );
+            let (result, fallback_mt) =
+                self.find_suitable_fallback(zone, current_order, start_mt as usize, false);
             if result == FallbackResult::Empty {
                 continue;
             }
-            let fallback_mt =
-                fallback_mt.expect("Found implies a fallback migratetype");
+            let fallback_mt = fallback_mt.expect("Found implies a fallback migratetype");
             let page = self
                 .get_page_from_free_area(zone, current_order, fallback_mt)?
                 .ok_or(BuddyObjError::CorruptList {
@@ -342,24 +332,9 @@ impl<'a> BuddyObjModel<'a> {
         block_type: usize,
     ) -> Result<Option<u64>, BuddyObjError> {
         if current_order >= PAGEBLOCK_ORDER as usize {
-            self.del_page_from_free_list_accounted(
-                pfn,
-                zone,
-                current_order,
-                block_type as u8,
-            )?;
-            self.change_pageblock_range(
-                pfn,
-                current_order as u32,
-                start_type as u8,
-            )?;
-            let nr_added = self.expand(
-                zone,
-                pfn,
-                order,
-                current_order,
-                start_type as u8,
-            )?;
+            self.del_page_from_free_list_accounted(pfn, zone, current_order, block_type as u8)?;
+            self.change_pageblock_range(pfn, current_order as u32, start_type as u8)?;
+            let nr_added = self.expand(zone, pfn, order, current_order, start_type as u8)?;
             self.account_freepages(zone, nr_added as i64, start_type as u8);
             return Ok(Some(pfn));
         }
@@ -417,30 +392,17 @@ impl<'a> BuddyObjModel<'a> {
         }
         let mut current_order = MAX_PAGE_ORDER as usize;
         while current_order >= min_order {
-            let (result, fallback_mt) = self.find_suitable_fallback(
-                zone,
-                current_order,
-                start_migratetype,
-                true,
-            );
+            let (result, fallback_mt) =
+                self.find_suitable_fallback(zone, current_order, start_migratetype, true);
             match result {
                 FallbackResult::Empty => {}
                 FallbackResult::NoClaim => break,
                 FallbackResult::Found => {
-                    let fallback_mt =
-                        fallback_mt.expect("Found implies a fallback migratetype");
+                    let fallback_mt = fallback_mt.expect("Found implies a fallback migratetype");
                     let page = self
-                        .get_page_from_free_area(
-                            zone,
-                            current_order,
-                            fallback_mt,
-                        )?
+                        .get_page_from_free_area(zone, current_order, fallback_mt)?
                         .ok_or(BuddyObjError::CorruptList {
-                            addr: self.head_addr(
-                                zone,
-                                current_order,
-                                fallback_mt,
-                            ),
+                            addr: self.head_addr(zone, current_order, fallback_mt),
                         })?;
                     let claimed = self.try_to_claim_block(
                         page,
@@ -497,18 +459,17 @@ impl<'a> BuddyObjModel<'a> {
     ) -> Result<Option<(u64, i64, i64)>, BuddyObjError> {
         let start = pfn & !(PAGEBLOCK_NR_PAGES - 1); // pageblock_start_pfn
         let end = start + PAGEBLOCK_NR_PAGES; // pageblock_end_pfn
-        if !self.zone_spans_pfn(zone, start)
-            || !self.zone_spans_pfn(zone, end - 1)
-        {
+        if !self.zone_spans_pfn(zone, start) || !self.zone_spans_pfn(zone, end - 1) {
             return Ok(None);
         }
         let mut free_pages = 0i64;
         let mut movable_pages = 0i64;
         let mut p = start;
         while p < end {
-            let page = self.memmap.page(p).ok_or(BuddyObjError::PfnOutOfRange {
-                pfn: p,
-            })?;
+            let page = self
+                .memmap
+                .page(p)
+                .ok_or(BuddyObjError::PfnOutOfRange { pfn: p })?;
             if page.is_buddy() {
                 let nr = 1i64 << page.buddy_order();
                 free_pages += nr;
@@ -585,9 +546,10 @@ impl<'a> BuddyObjModel<'a> {
         let mut pfn = start_pfn;
         let mut pages_moved = 0u64;
         while pfn < end_pfn {
-            let page = self.memmap.page(pfn).ok_or(BuddyObjError::PfnOutOfRange {
-                pfn,
-            })?;
+            let page = self
+                .memmap
+                .page(pfn)
+                .ok_or(BuddyObjError::PfnOutOfRange { pfn })?;
             if !page.is_buddy() {
                 pfn += 1;
                 continue;
@@ -653,13 +615,8 @@ impl<'a> BuddyObjModel<'a> {
         alloc_flags: u32,
         migratetype: u8,
     ) -> Result<Option<u64>, BuddyObjError> {
-        let (page, _mode) = self.rmqueue_dispatch(
-            zone,
-            order,
-            migratetype,
-            alloc_flags,
-            RmqueueMode::Normal,
-        )?;
+        let (page, _mode) =
+            self.rmqueue_dispatch(zone, order, migratetype, alloc_flags, RmqueueMode::Normal)?;
         Ok(page)
     }
 
@@ -687,16 +644,9 @@ impl<'a> BuddyObjModel<'a> {
                 return Ok((page, RmqueueMode::Normal));
             }
         }
-        if mode == RmqueueMode::Normal
-            || mode == RmqueueMode::Cma
-            || mode == RmqueueMode::Claim
-        {
-            let page = self.rmqueue_claim(
-                zone,
-                order as usize,
-                migratetype as usize,
-                alloc_flags,
-            )?;
+        if mode == RmqueueMode::Normal || mode == RmqueueMode::Cma || mode == RmqueueMode::Claim {
+            let page =
+                self.rmqueue_claim(zone, order as usize, migratetype as usize, alloc_flags)?;
             if page.is_some() {
                 return Ok((page, RmqueueMode::Normal));
             }
@@ -767,8 +717,7 @@ impl<'a> BuddyObjModel<'a> {
     ) -> Result<Option<u64>, BuddyObjError> {
         let mut page = None;
         if self.pcp_allowed_order(order) {
-            page =
-                self.rmqueue_pcplist(zone, order, alloc_flags, migratetype)?;
+            page = self.rmqueue_pcplist(zone, order, alloc_flags, migratetype)?;
         }
         if page.is_none() {
             page = self.rmqueue_buddy(zone, order, alloc_flags, migratetype)?;
@@ -783,15 +732,20 @@ impl<'a> BuddyObjModel<'a> {
     /// watermark gate — boot-reduced to always-pass (watermarks 0 —
     /// recorded), `lowmem_reserve`/`node_reclaim`/`deferred` legs dead,
     /// `rmqueue(zone, order, alloc_flags, ac.migratetype)`; the first
-    /// success gets the (dead-at-boot) `prep_new_page` leg — see the
-    /// note below.
+    /// success gets `prep_new_page` (:3981, the `gfp_mask` leg below).
     ///
-    /// `prep_new_page` (:3981) is intentionally NOT modeled here
-    /// (the `check_new_pages`/guard/zeroing legs are boot-fresh no-ops
-    /// under the recorded reductions; the CONSUMERS' init intent is
-    /// the caller's, e.g. the SLUB caller's own zeroing contract).
+    /// Of `prep_new_page` (:1896-1903) the `check_new_pages`/guard/
+    /// zeroing legs stay dead (the recorded boot reductions — the
+    /// CONSUMERS' init intent is the caller's, e.g. the SLUB caller's
+    /// own zeroing contract); the `__GFP_COMP` compound leg is LIVE
+    /// (B4a: SLUB's `s->allocflags = __GFP_COMP`, slub.c:8149, feeds
+    /// the `struct slab` order/membership records —
+    /// docs/design/backing-owned-pages.md §7). The ALLOC_NO_WATERMARKS
+    /// pfmemalloc leg stays dead (the boot walk never enters it —
+    /// watermarks 0; recorded).
     pub fn get_page_from_freelist(
         &mut self,
+        gfp: u32,
         zonelist: &[usize],
         order: u32,
         alloc_flags: u32,
@@ -806,13 +760,58 @@ impl<'a> BuddyObjModel<'a> {
             // (the count-model pin alloc.rs:1908-1912; the vmstat
             // NR_FREE_PAGES the check would read IS maintained here —
             // the Memory:/MemAvailable consumers).
-            if let Some(page) =
-                self.rmqueue(zone, order, alloc_flags, ac.migratetype)?
-            {
+            if let Some(page) = self.rmqueue(zone, order, alloc_flags, ac.migratetype)? {
+                // `prep_new_page(page, order, gfp_mask, alloc_flags)`
+                // (the :3981 call site): only the compound leg acts.
+                if order > 0 && (gfp & GFP_COMP) != 0 {
+                    self.prep_compound_page(page, order)?;
+                }
                 return Ok(Some(page));
             }
         }
         Ok(None)
+    }
+
+    /// `prep_compound_page` (page_alloc.c:721-724: `__SetPageHead` +
+    /// `__prep_compound_page` :706-716) — the compound marks the
+    /// `struct slab`/folio readers consume: `PG_head` on the head
+    /// flags; the order word `folio->_flags_1 & 0xff` = the SECOND
+    /// page's flags low byte (`folio_set_order`, internal.h:766-777;
+    /// `NR_PAGES_IN_LARGE_FOLIO` derived leg dead); each tail's
+    /// `compound_info` (@ the `next` slot — the `SLAB_MATCH
+    /// (compound_info, slab_cache)` home, mm/slab.h:148) =
+    /// `GENMASK(63, order + order_base_2(sizeof(struct page))) | 1`
+    /// (`set_compound_head`, page-flags.h:257-281, the mask form the
+    /// 64-byte-power-of-2 `struct page` selects; bit 0 = PageTail).
+    /// The `prep_compound_head` mapcount/pincount/_mm_ids atomics
+    /// (internal.h:809-822) are DEAD under the reference config
+    /// reductions (PAGE_MAPCOUNT/MM_ID machinery unused in the boot
+    /// slice — recorded; `TAIL_MAPPING` on tail `mapping` is written
+    /// for shape and consumed by no live reader).
+    fn prep_compound_page(&mut self, pfn: u64, order: u32) -> Result<(), BuddyObjError> {
+        let nr = 1u64 << order;
+        // order_base_2(PAGE_OBJ_SIZE = 64) = 6.
+        let mask = (!0u64 << (order + 6)) | 1;
+        {
+            let head = self
+                .memmap
+                .page_mut(pfn)
+                .ok_or(BuddyObjError::PfnOutOfRange { pfn })?;
+            head.flags |= PG_HEAD;
+        }
+        for i in 1..nr {
+            let tail = self
+                .memmap
+                .page_mut(pfn + i)
+                .ok_or(BuddyObjError::PfnOutOfRange { pfn: pfn + i })?;
+            if i == 1 {
+                // `folio_set_order` (PG_head already set above).
+                tail.flags = (tail.flags & !0xff) | u64::from(order);
+                tail.mapping = TAIL_MAPPING;
+            }
+            tail.next = mask;
+        }
+        Ok(())
     }
 
     // ------------------------------------------------------------------
@@ -863,9 +862,7 @@ impl<'a> BuddyObjModel<'a> {
                 order: order as u32,
             });
         }
-        if !self.zone_spans_pfn(zone, pfn)
-            || !self.zone_spans_pfn(zone, pfn + blk - 1)
-        {
+        if !self.zone_spans_pfn(zone, pfn) || !self.zone_spans_pfn(zone, pfn + blk - 1) {
             return Err(BuddyObjError::BadRange { pfn, zone });
         }
         {
@@ -892,10 +889,7 @@ impl<'a> BuddyObjModel<'a> {
             .page_mut(pfn)
             .ok_or(BuddyObjError::PfnOutOfRange { pfn })?
             .set_buddy_order(order as u64)?;
-        self.list_add_tail(
-            Slot::Page(pfn),
-            Slot::Head(zone, order, mt as u8),
-        )?;
+        self.list_add_tail(Slot::Page(pfn), Slot::Head(zone, order, mt as u8))?;
         self.zones[zone].free_area[order].nr_free += 1;
         if order as u32 >= PAGEBLOCK_ORDER {
             // is_migrate_isolate unset (the frozen add's guard).

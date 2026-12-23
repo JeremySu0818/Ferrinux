@@ -27,8 +27,8 @@
 use buddy::BuddyObjModel;
 
 use crate::free::{can_free_to_pcs, free_to_pcs};
-use crate::sheaf::{__slab_free, cache_snapshot, virt_to_slab, DetachedFreelist, SlubState};
-use crate::slab::{object_index, SlabError};
+use crate::sheaf::{__slab_free, DetachedFreelist, SlubState, cache_snapshot, virt_to_slab};
+use crate::slab::{SlabError, object_index};
 
 /// The `deferred_percpu_work.objects` bound (the upstream llist
 /// is unbounded; the model fails loud past this).
@@ -129,15 +129,13 @@ pub fn run_deferred_work(
     let mut count = 0usize;
     for entry in drained.iter().take(n).flatten() {
         let (cache_id, object) = *entry;
-        let (idx, base_pfn) = virt_to_slab(state, object)?;
+        let base_pfn = virt_to_slab(model, object)?;
         let s = cache_snapshot(state, cache_id)?;
         let obj_idx = object_index(base_pfn, s.size, object)?;
         // `set_freepointer(s, x, NULL)`: the llist link must not
         // survive into the freelist (upstream: avoid false
         // "Freepointer corruption" detection).
-        state
-            .table
-            .set_freepointer(&mut model.page_data, idx, obj_idx, -1)?;
+        crate::slabmem::set_freepointer(model, base_pfn, s.size, s.offset, obj_idx, -1)?;
         let mut chain = [0u32; crate::slab::MAX_OBJS_PER_SLAB];
         chain[0] = obj_idx;
         __slab_free(
@@ -173,7 +171,7 @@ pub fn kfree_nolock(
         // ZERO_OR_NULL_PTR.
         return Ok(());
     }
-    let (idx, _base_pfn) = match virt_to_slab(state, object) {
+    let base_pfn = match virt_to_slab(model, object) {
         Ok(v) => v,
         Err(SlabError::SlabNotFound(_)) => {
             // `WARN_ONCE(1, "large_kmalloc is not supported by
@@ -183,14 +181,12 @@ pub fn kfree_nolock(
         Err(e) => return Err(e),
     };
     // The model's cache-match discipline (as `kmem_cache_free`).
-    if state.table.entry(idx)?.cache_id != cache_id {
-        return Err(SlabError::ObjectCacheMismatch(
-            object,
-            cache_id,
-            state.table.entry(idx)?.cache_id,
-        ));
+    let rec_cache = crate::slabmem::cache_id(model, base_pfn)?;
+    if rec_cache != cache_id {
+        return Err(SlabError::ObjectCacheMismatch(object, cache_id, rec_cache));
     }
-    if can_free_to_pcs(state, idx)? && free_to_pcs(state, model, zonelist, cache_id, object, false)?
+    if can_free_to_pcs(model, base_pfn)?
+        && free_to_pcs(state, model, zonelist, cache_id, object, false)?
     {
         return Ok(());
     }

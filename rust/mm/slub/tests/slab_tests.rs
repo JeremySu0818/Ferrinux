@@ -10,22 +10,33 @@
 //! `mm/slab_common.c` (the partial list ADD_TO_HEAD). The buddy
 //! interaction uses the seeded host model (the M-B.11d-d TEST_CAP 64
 //! pattern).
+//!
+//! B4a re-anchor: the side table is GONE — the record view is
+//! `slub::slabmem` reading the buddy memmap (the `struct slab`
+//! overlay, docs/design/backing-owned-pages.md §7). The record-field
+//! pins (S1-S3) run on `slabmem::init_slab` fixtures (order 0 — the
+//! compound marks belong to the buddy prep; the order>0 containment
+//! leg S3 therefore runs the real `allocate_slab` path). The
+//! side-table capacity pins (SLAB_CAP/SlabTableOverflow/tombstone
+//! slot reuse) die with the table: the membership SET is unbounded
+//! (the 129-slab witness lives in backing_tests), and the teardown
+//! is the buddy free's `page_type` reset.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA, ZONE_DMA32,
+    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
+    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, ZONE_DMA32, zone_spans,
 };
 use memblock::RegionList;
 use slub::cache::{KmemCache, SLAB_RECLAIM_ACCOUNT};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
 use slub::slab::{
+    CACHE_CAP, CacheRegistry, MAX_OBJS_PER_SLAB, NODE_LIST_CAP, NUMA_NO_NODE, NodeLists,
+    SLAB_ALLOC_DEFAULT, SLAB_ALLOC_NOLOCK, SlabAlloc, SlabError, SlabObjIter, SlabVmstat,
     alloc_flags_allow_spinning, alloc_from_new_slab, alloc_slab_page, allocate_slab,
-    build_slab_freelist, free_slab, object_address, object_index, slab_address, CacheRegistry,
-    NodeLists, SlabAlloc, SlabError, SlabObjIter, SlabTable, SlabVmstat, CACHE_CAP,
-    MAX_OBJS_PER_SLAB, NODE_LIST_CAP, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SLAB_ALLOC_NOLOCK,
-    SLAB_CAP,
+    build_slab_freelist, free_slab, object_address, object_index, slab_address,
 };
+use slub::slabmem;
 
 /// The host-test buddy instantiation (F.4d: the OBJECT model — the
 /// runtime-owner re-anchor; see the fixture below for the layout.
@@ -98,6 +109,16 @@ fn list_pfns(m: &Model, zone: usize, order: usize, mt: usize) -> Vec<u64> {
     v
 }
 
+/// The live-slab count (the memmap enumeration — B4a: the record IS
+/// the membership index; duplicated per test file, witness
+/// independence).
+fn slab_count(model: &Model) -> usize {
+    let mut n = 0usize;
+    let mut cb = |_| n += 1;
+    slabmem::for_each_slab(model, &mut cb);
+    n
+}
+
 /// The exact (order, objects) pack (the x field — oo_make derives the
 /// objects from a SIZE; the pins want exact counts).
 fn oo(order: u32, objects: u32) -> KmemCacheOrderObjects {
@@ -146,11 +167,7 @@ fn seeded_model() -> Model {
 
 /// The fixture zone of a pfn (the two-zone layout).
 fn seed_zone(pfn: u64) -> usize {
-    if pfn < 0x1000 {
-        ZONE_DMA
-    } else {
-        ZONE_DMA32
-    }
+    if pfn < 0x1000 { ZONE_DMA } else { ZONE_DMA32 }
 }
 
 /// The fixture zonelist (the populated zones DESCENDING — the payload
@@ -172,7 +189,7 @@ fn a1_object_addressing() {
     assert_eq!(object_address(0x100, 64, 0), 0x100000);
     assert_eq!(object_address(0x100, 64, 5), 0x100140); // +320
     assert_eq!(object_address(0x100, 256, 3), 0x100300); // +768
-                                                         // The inverse (object_index — the free-side conversion).
+    // The inverse (object_index — the free-side conversion).
     assert_eq!(object_index(0x100, 64, 0x100140).unwrap(), 5);
     assert_eq!(object_index(0x100, 64, 0x100000).unwrap(), 0);
     // Fail-loud: below the base / not stride-aligned.
@@ -187,97 +204,159 @@ fn a1_object_addressing() {
 }
 
 // ===========================================================================
-// S1-S3: the side table (insert/find/remove + the freelist ops + the
-// address lookup).
+// S1-S3: the memmap record (the B4a `struct slab` overlay — init +
+// membership + the freelist ops + the address lookup).
 // ===========================================================================
 
 #[test]
-fn s1_slab_table() {
-    let mut t = SlabTable::new();
-    let mut win = page_window();
-    let i0 = t.insert(&mut win, 0x100, 0, 0, 16, 64, 32).unwrap();
-    let i1 = t.insert(&mut win, 0x200, 1, 2, 8, 64, 32).unwrap();
-    assert_eq!((i0, i1), (0, 1));
-    assert_eq!(t.len(), 2);
-    assert_eq!(t.find_by_pfn(0x200).unwrap(), i1);
-    assert_eq!(t.find_by_pfn(0x300), Err(SlabError::SlabNotFound(0x300)));
-    // The duplicate-pfn invariant.
+fn s1_slab_record() {
+    let mut model = seeded_model();
+    // init_slab (the allocate_slab record init: counters 0, objects,
+    // the cache id, the PGTY_slab tag — slub.c:3482-3491).
+    slabmem::init_slab(&mut model, 0x100, 0, 0, 16, 64, 32).unwrap();
+    slabmem::init_slab(&mut model, 0x200, 1, 0, 8, 64, 32).unwrap();
+    // The membership predicate (the page_slab() gate — slab.h:177).
+    assert!(slabmem::is_slab(&model, 0x100));
+    assert!(slabmem::is_slab(&model, 0x200));
+    assert!(!slabmem::is_slab(&model, 0x300));
+    assert_eq!(slabmem::cache_id(&model, 0x200).unwrap(), 1);
+    assert_eq!(slabmem::objects(&model, 0x200).unwrap(), 8);
+    assert_eq!(slabmem::objects(&model, 0x100).unwrap(), 16);
+    // The counters word: inuse 0, frozen false (one packed write);
+    // the init @index slot is the -1 (NULL) sentinel.
+    assert_eq!(slabmem::inuse(&model, 0x100).unwrap(), 0);
+    assert!(!slabmem::frozen(&model, 0x100).unwrap());
+    assert_eq!(slabmem::freelist_head(&model, 0x100).unwrap(), -1);
+    assert!(!slabmem::on_partial(&model, 0x100).unwrap());
+    // The duplicate-claim invariant (B4a: the membership predicate IS
+    // the table's duplicate-pfn check).
     assert_eq!(
-        t.insert(&mut win, 0x100, 0, 0, 16, 64, 32),
+        slabmem::init_slab(&mut model, 0x100, 0, 0, 16, 64, 32),
         Err(SlabError::DuplicatePfn(0x100))
     );
-    // The objects bound (MAX_OBJS_PER_SLAB — fail-loud).
+    // The objects bound (MAX_OBJS_PER_SLAB — the objects:15 field's
+    // model bound — fail-loud).
     assert_eq!(
-        t.insert(&mut win, 0x300, 0, 0, MAX_OBJS_PER_SLAB as u32 + 1, 8, 0),
+        slabmem::init_slab(&mut model, 0x300, 0, 0, MAX_OBJS_PER_SLAB as u32 + 1, 8, 0),
         Err(SlabError::ObjectsOverflow(MAX_OBJS_PER_SLAB as u32 + 1))
     );
-    // The bound itself is accepted.
-    assert!(t
-        .insert(&mut win, 0x300, 0, 0, MAX_OBJS_PER_SLAB as u32, 8, 0)
-        .is_ok());
-    // remove → the tombstone; the slot is reused.
-    t.remove(i0).unwrap();
-    assert_eq!(t.len(), 2); // 0x200 + 0x300 remain
-    assert_eq!(t.slots_used(), 3); // the high-water (slots 0,1,2)
-    let i3 = t.insert(&mut win, 0x400, 0, 0, 4, 64, 32).unwrap();
-    assert_eq!(i3, i0, "the tombstone slot 0 is reused");
-    // The capacity: SLAB_CAP distinct pfns, then overflow.
-    let mut t2 = SlabTable::new();
-    let mut win = page_window();
-    for i in 0..SLAB_CAP {
-        t2.insert(&mut win, i as u64 * 0x10, 0, 0, 1, 8, 0).unwrap();
-    }
+    // The bound itself is accepted (512 x 8 == PAGE_SIZE << 0 — the
+    // geometry check included).
+    slabmem::init_slab(&mut model, 0x300, 0, 0, MAX_OBJS_PER_SLAB as u32, 8, 0).unwrap();
+    // The freepointer placement gate (offset + 8 <= stride,
+    // slub.c:558-577).
     assert_eq!(
-        t2.insert(&mut win, 0xFE0, 0, 0, 1, 8, 0),
-        Err(SlabError::SlabTableOverflow)
+        slabmem::init_slab(&mut model, 0x380, 0, 0, 16, 64, 64),
+        Err(SlabError::FreepointerOutsideObject(64, 64))
+    );
+    // The side-table capacity (SLAB_CAP/SlabTableOverflow) is GONE —
+    // the memmap needs no slot; the unbounded-membership witness is
+    // backing_tests::backing_no_slab_count_bound.
+    //
+    // The teardown legs: free_record is the __free_slab pair
+    // (SL_pfmemalloc clear + mapping NULL, slub.c:3528-3529) — the
+    // PGTY_slab tag drops only in the BUDDY free's page_type reset
+    // (the __ClearPageSlab counterpart — fr1/bk1 pin the full path).
+    slabmem::set_pfmemalloc(&mut model, 0x100).unwrap();
+    slabmem::free_record(&mut model, 0x100).unwrap();
+    assert!(!slabmem::pfmemalloc(&model, 0x100).unwrap());
+    assert!(
+        slabmem::is_slab(&model, 0x100),
+        "the tag survives free_record — the buddy free owns the drop"
+    );
+    assert_eq!(
+        slabmem::init_slab(&mut model, 0x100, 0, 0, 16, 64, 32),
+        Err(SlabError::DuplicatePfn(0x100)),
+        "the re-claim waits for the buddy free (no tombstone slot reuse)"
     );
 }
 
 #[test]
 fn s2_freelist_ops() {
-    let mut t = SlabTable::new();
-    let mut win = page_window();
-    let i = t.insert(&mut win, 0x100, 0, 0, 16, 64, 32).unwrap();
-    // set/get_freepointer (index space — the baseline writes at
-    // object + s->offset).
-    t.set_freepointer(&mut win, i, 3, 7).unwrap();
-    assert_eq!(t.get_freepointer(&win, i, 3).unwrap(), 7);
+    let mut model = seeded_model();
+    let base = 0x100u64;
+    slabmem::init_slab(&mut model, base, 0, 0, 16, 64, 32).unwrap();
+    // set/get_freepointer (index space — the baseline writes the
+    // object ADDRESS at object + s->offset).
+    slabmem::set_freepointer(&mut model, base, 64, 32, 3, 7).unwrap();
+    assert_eq!(
+        slabmem::get_freepointer(&model, base, 64, 32, 3).unwrap(),
+        7
+    );
     // The bound (obj >= objects → fail-loud).
     assert_eq!(
-        t.get_freepointer(&win, i, 16),
+        slabmem::get_freepointer(&model, base, 64, 32, 16),
         Err(SlabError::ObjectIndexOutOfRange(16))
     );
     // The head get/set.
-    t.set_freelist_head(i, 3).unwrap();
-    assert_eq!(t.freelist_head(i).unwrap(), 3);
+    slabmem::set_freelist_head(&mut model, base, 3).unwrap();
+    assert_eq!(slabmem::freelist_head(&model, base).unwrap(), 3);
     // freelist_detach (get_freelist_nofreeze — slub.c:4448: the whole
     // chain detaches; new.inuse = objects; count = objects - inuse).
-    t.set_inuse(i, 4).unwrap();
-    let (head, count) = t.freelist_detach(i).unwrap();
+    slabmem::set_inuse(&mut model, base, 4).unwrap();
+    let (head, count) = slabmem::freelist_detach(&mut model, base).unwrap();
     assert_eq!(head, 3);
     assert_eq!(count, 12, "16 - 4");
-    assert_eq!(t.freelist_head(i).unwrap(), -1, "the head NULLed");
-    assert_eq!(t.entry(i).unwrap().inuse, 16, "inuse = objects");
+    assert_eq!(
+        slabmem::freelist_head(&model, base).unwrap(),
+        -1,
+        "the head NULLed"
+    );
+    assert_eq!(slabmem::inuse(&model, base).unwrap(), 16, "inuse = objects");
 }
 
 #[test]
 fn s3_find_by_addr() {
-    let mut t = SlabTable::new();
-    let mut win = page_window();
-    // order 2 → 4 pages: pfns 0x100..0x103.
-    t.insert(&mut win, 0x100, 0, 2, 8, 64, 32).unwrap();
-    // The addresses within the range.
-    assert_eq!(t.find_by_addr(slab_address(0x100)).unwrap(), 0);
-    assert_eq!(t.find_by_addr(slab_address(0x102) + 64).unwrap(), 0);
-    assert_eq!(t.find_by_addr(slab_address(0x103) + 4095).unwrap(), 0);
-    // Outside the range.
+    let mut model = seeded_model();
+    // Order 2 through the REAL path: the __GFP_COMP buddy prep writes
+    // the compound marks the _compound_head walk reads (a direct
+    // init_slab is the order-0 record fixture — s1).
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 2, MIGRATE_UNMOVABLE as usize, 0x100)
+        .unwrap();
+    let mut vmstat = SlabVmstat::default();
+    let s = test_cache("t", 2048, 2048, 0, gfp::GFP_COMP, oo(2, 8), oo(0, 64));
+    let alloc = allocate_slab(
+        &mut model,
+        &mut vmstat,
+        0,
+        &s,
+        0,
+        gfp::GFP_ALLOWED_MASK_BOOT,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+        &[ZONE_DMA],
+    )
+    .unwrap()
+    .expect("the o2 block is seeded");
+    assert_eq!(alloc.base_pfn, 0x100);
+    assert_eq!(slabmem::order(&model, 0x100).unwrap(), 2);
+    // The addresses within the 4-page block (the compound-head walk).
+    assert_eq!(
+        slabmem::page_slab_of_addr(&model, slab_address(0x100)).unwrap(),
+        0x100
+    );
+    assert_eq!(
+        slabmem::page_slab_of_addr(&model, slab_address(0x102) + 64).unwrap(),
+        0x100
+    );
+    assert_eq!(
+        slabmem::page_slab_of_addr(&model, slab_address(0x103) + 4095).unwrap(),
+        0x100
+    );
+    assert!(slabmem::is_backed(&model, slab_address(0x103) + 4095));
+    // Outside the range (the gate error carries the base pfn).
     let outside = slab_address(0x104);
     assert_eq!(
-        t.find_by_addr(outside),
-        Err(SlabError::SlabNotFound(outside))
+        slabmem::page_slab_of_addr(&model, outside),
+        Err(SlabError::SlabNotFound(0x104))
     );
+    assert!(!slabmem::is_backed(&model, outside));
     let below = slab_address(0xFF);
-    assert_eq!(t.find_by_addr(below), Err(SlabError::SlabNotFound(below)));
+    assert_eq!(
+        slabmem::page_slab_of_addr(&model, below),
+        Err(SlabError::SlabNotFound(0xFF))
+    );
 }
 
 // ===========================================================================
@@ -393,14 +472,12 @@ fn al1_allocate_slab_exact_order() {
     model
         .oracle_seed_buddy_block(ZONE_DMA, 2, MIGRATE_UNMOVABLE as usize, 100)
         .unwrap();
-    let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     // A NORMAL-cache shape: allocflags GFP_COMP; oo (2, 8); min (0, 64).
     let s = test_cache("t", 2048, 2048, 0, gfp::GFP_COMP, oo(2, 8), oo(0, 64));
     let zonelist = [ZONE_DMA];
     let alloc = allocate_slab(
         &mut model,
-        &mut table,
         &mut vmstat,
         0, // cache_id
         &s,
@@ -425,15 +502,15 @@ fn al1_allocate_slab_exact_order() {
             objects: 8
         }
     );
-    // The side-table entry (counters = 0 → inuse 0/frozen false;
-    // objects = oo_objects(oo) = 8; the order = the oo order).
-    let e = table.entry(table.find_by_pfn(100).unwrap()).unwrap();
-    assert_eq!(e.cache_id, 0);
-    assert_eq!(e.order, 2);
-    assert_eq!(e.objects, 8);
-    assert_eq!(e.inuse, 0);
-    assert!(!e.frozen);
-    assert!(!e.on_partial);
+    // The record (counters = 0 → inuse 0/frozen false; objects =
+    // oo_objects(oo) = 8; the order = the compound mark the buddy's
+    // __GFP_COMP prep wrote).
+    assert_eq!(slabmem::cache_id(&model, 100).unwrap(), 0);
+    assert_eq!(slabmem::order(&model, 100).unwrap(), 2);
+    assert_eq!(slabmem::objects(&model, 100).unwrap(), 8);
+    assert_eq!(slabmem::inuse(&model, 100).unwrap(), 0);
+    assert!(!slabmem::frozen(&model, 100).unwrap());
+    assert!(!slabmem::on_partial(&model, 100).unwrap());
     // account_slab: unreclaimable += PAGE_SIZE << 2 = 16384.
     assert_eq!(vmstat.unreclaimable_b, 16384);
     assert_eq!(vmstat.reclaimable_b, 0);
@@ -449,7 +526,6 @@ fn al2_allocate_slab_order_fallback() {
     model
         .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 201)
         .unwrap();
-    let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     // The min is (0, 2): `oo_make(0, 2048)` — 64 objects of stride
     // 2048 cannot fit one page, so the earlier (0, 64) min was a
@@ -464,7 +540,6 @@ fn al2_allocate_slab_order_fallback() {
     // boot-time walk).
     let alloc = allocate_slab(
         &mut model,
-        &mut table,
         &mut vmstat,
         0,
         &s,
@@ -486,9 +561,8 @@ fn al2_allocate_slab_order_fallback() {
             objects: 2
         }
     );
-    let e = table.entry(table.find_by_pfn(200).unwrap()).unwrap();
-    assert_eq!(e.order, 0, "the min order");
-    assert_eq!(e.objects, 2, "the min objects");
+    assert_eq!(slabmem::order(&model, 200).unwrap(), 0, "the min order");
+    assert_eq!(slabmem::objects(&model, 200).unwrap(), 2, "the min objects");
     // account: unreclaimable += PAGE_SIZE << 0 = 4096.
     assert_eq!(vmstat.unreclaimable_b, 4096);
 }
@@ -497,13 +571,11 @@ fn al2_allocate_slab_order_fallback() {
 fn al3_allocate_slab_exhausted() {
     let mut model = seeded_model();
     // NOTHING seeded — both attempts fail.
-    let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     let s = test_cache("t", 64, 64, 0, gfp::GFP_COMP, oo(0, 64), oo(0, 64));
     let zonelist = [ZONE_DMA];
     let alloc = allocate_slab(
         &mut model,
-        &mut table,
         &mut vmstat,
         0,
         &s,
@@ -515,7 +587,7 @@ fn al3_allocate_slab_exhausted() {
     )
     .unwrap();
     assert_eq!(alloc, None, "both the oo and the min attempts fail");
-    assert_eq!(table.len(), 0);
+    assert_eq!(slab_count(&model), 0, "no record went live");
     assert_eq!(vmstat.unreclaimable_b, 0, "no account on failure");
 }
 
@@ -525,10 +597,9 @@ fn al3_allocate_slab_exhausted() {
 
 #[test]
 fn f1_iter_and_freelist_build() {
-    let mut table = SlabTable::new();
-    let mut win = page_window();
+    let mut model = seeded_model();
     let base = 0x500u64;
-    let idx = table.insert(&mut win, base, 0, 0, 16, 64, 32).unwrap(); // objects 16
+    slabmem::init_slab(&mut model, base, 0, 0, 16, 64, 32).unwrap(); // objects 16
     let stride = 64u32;
     let mut iter = SlabObjIter::new();
     // The sequential indices (next_slab_obj — pos++ * size).
@@ -542,56 +613,64 @@ fn f1_iter_and_freelist_build() {
     assert_eq!(iter.pos(), 3);
     // The build after inuse = 3 (the iterator shared — its position is
     // the inuse count after the takes): the chain 3→4→...→15→NULL.
-    table.set_inuse(idx, 3).unwrap();
-    build_slab_freelist(&mut table, &mut win, idx, &mut iter, 3, None).unwrap();
+    slabmem::set_inuse(&mut model, base, 3).unwrap();
+    build_slab_freelist(&mut model, base, &mut iter, 3, stride, 32, None).unwrap();
     assert_eq!(
-        table.freelist_head(idx).unwrap(),
+        slabmem::freelist_head(&model, base).unwrap(),
         3,
         "the first free object"
     );
     for i in 3..15 {
         assert_eq!(
-            table.get_freepointer(&win, idx, i).unwrap(),
+            slabmem::get_freepointer(&model, base, 64, 32, i).unwrap(),
             (i + 1) as i32,
             "obj {i} → obj {}",
             i + 1
         );
     }
     assert_eq!(
-        table.get_freepointer(&win, idx, 15).unwrap(),
+        slabmem::get_freepointer(&model, base, 64, 32, 15).unwrap(),
         -1,
         "the tail NULL"
     );
     // The nr == 0 shape (inuse == objects → the head NULL, no chain).
-    let idx2 = table.insert(&mut win, 0x600, 0, 0, 4, 64, 32).unwrap();
-    table.set_inuse(idx2, 4).unwrap();
+    let base2 = 0x600u64;
+    slabmem::init_slab(&mut model, base2, 0, 0, 4, 64, 32).unwrap();
+    slabmem::set_inuse(&mut model, base2, 4).unwrap();
     let mut iter2 = SlabObjIter::new();
-    build_slab_freelist(&mut table, &mut win, idx2, &mut iter2, 4, None).unwrap();
-    assert_eq!(table.freelist_head(idx2).unwrap(), -1);
+    build_slab_freelist(&mut model, base2, &mut iter2, 4, 64, 32, None).unwrap();
+    assert_eq!(slabmem::freelist_head(&model, base2).unwrap(), -1);
 }
 
 #[test]
 fn f2_alloc_from_new_slab() {
-    let mut table = SlabTable::new();
-    let mut win = page_window();
+    let mut model = seeded_model();
     let mut lists = NodeLists::new();
     let base = 0x700u64;
-    table.insert(&mut win, base, 0, 0, 16, 64, 32).unwrap();
-    let s = test_cache("t", 64, 64, 0, gfp::GFP_COMP, oo(0, 16), oo(0, 16));
+    slabmem::init_slab(&mut model, base, 0, 0, 16, 64, 32).unwrap();
+    let mut s = test_cache("t", 64, 64, 0, gfp::GFP_COMP, oo(0, 16), oo(0, 16));
+    // B4a: the freelist placement comes from the CACHE (the record
+    // stores no geometry) — the take/build legs read s.offset.
+    s.offset = 32;
 
     // count = 1 (the slow-path shape — ___slab_alloc's single object).
     let mut out = [0u64; 16];
-    let n = alloc_from_new_slab(&mut table, &mut win, &mut lists, &s, base, &mut out, 1).unwrap();
+    let n = alloc_from_new_slab(&mut model, &mut lists, &s, base, &mut out, 1).unwrap();
     assert_eq!(n, 1);
     assert_eq!(out[0], slab_address(base), "object 0 at the slab base");
-    let idx = table.find_by_pfn(base).unwrap();
-    assert_eq!(table.entry(idx).unwrap().inuse, 1);
+    assert_eq!(slabmem::inuse(&model, base).unwrap(), 1);
     // The chain 1→2→...→15→NULL.
-    assert_eq!(table.freelist_head(idx).unwrap(), 1);
-    assert_eq!(table.get_freepointer(&win, idx, 14).unwrap(), 15);
-    assert_eq!(table.get_freepointer(&win, idx, 15).unwrap(), -1);
+    assert_eq!(slabmem::freelist_head(&model, base).unwrap(), 1);
+    assert_eq!(
+        slabmem::get_freepointer(&model, base, 64, 32, 14).unwrap(),
+        15
+    );
+    assert_eq!(
+        slabmem::get_freepointer(&model, base, 64, 32, 15).unwrap(),
+        -1
+    );
     // The partial add (count < objects → needs_add_partial).
-    assert!(table.entry(idx).unwrap().on_partial);
+    assert!(slabmem::on_partial(&model, base).unwrap());
     assert_eq!(lists.partial_len(), 1);
     assert_eq!(lists.partial_at(0).unwrap(), base);
     // The counters (inc_slabs_node).
@@ -600,35 +679,38 @@ fn f2_alloc_from_new_slab() {
 
     // The FULL take (count >= objects → NOT partial; the head NULL).
     let base2 = 0x800u64;
-    table.insert(&mut win, base2, 0, 0, 16, 64, 32).unwrap();
+    slabmem::init_slab(&mut model, base2, 0, 0, 16, 64, 32).unwrap();
     let mut out2 = [0u64; 16];
-    let n2 =
-        alloc_from_new_slab(&mut table, &mut win, &mut lists, &s, base2, &mut out2, 16).unwrap();
+    let n2 = alloc_from_new_slab(&mut model, &mut lists, &s, base2, &mut out2, 16).unwrap();
     assert_eq!(n2, 16);
     assert_eq!(out2[15], object_address(base2, 64, 15));
-    let idx2 = table.find_by_pfn(base2).unwrap();
-    assert_eq!(table.entry(idx2).unwrap().inuse, 16);
-    assert_eq!(table.freelist_head(idx2).unwrap(), -1, "nr = 0 → NULL");
-    assert!(!table.entry(idx2).unwrap().on_partial, "full → not partial");
+    assert_eq!(slabmem::inuse(&model, base2).unwrap(), 16);
+    assert_eq!(
+        slabmem::freelist_head(&model, base2).unwrap(),
+        -1,
+        "nr = 0 → NULL"
+    );
+    assert!(
+        !slabmem::on_partial(&model, base2).unwrap(),
+        "full → not partial"
+    );
     assert_eq!(lists.partial_len(), 1, "only the first slab");
     assert_eq!(lists.nr_slabs, 2);
     assert_eq!(lists.total_objects, 32);
 
     // The clamp (count > objects → count = objects).
     let base3 = 0x900u64;
-    table.insert(&mut win, base3, 0, 0, 8, 64, 32).unwrap();
+    slabmem::init_slab(&mut model, base3, 0, 0, 8, 64, 32).unwrap();
     let mut out3 = [0u64; 8];
-    let n3 =
-        alloc_from_new_slab(&mut table, &mut win, &mut lists, &s, base3, &mut out3, 20).unwrap();
+    let n3 = alloc_from_new_slab(&mut model, &mut lists, &s, base3, &mut out3, 20).unwrap();
     assert_eq!(n3, 8, "clamped to objects");
-    let idx3 = table.find_by_pfn(base3).unwrap();
-    assert_eq!(table.entry(idx3).unwrap().inuse, 8);
-    assert!(!table.entry(idx3).unwrap().on_partial);
+    assert_eq!(slabmem::inuse(&model, base3).unwrap(), 8);
+    assert!(!slabmem::on_partial(&model, base3).unwrap());
 }
 
 // ===========================================================================
 // FR1: free_slab (__free_slab — the buddy return + the unaccount + the
-// entry clear; the W-convention lru_marked = false).
+// record teardown; the W-convention lru_marked = false).
 // ===========================================================================
 
 #[test]
@@ -638,7 +720,6 @@ fn fr1_free_slab() {
     model
         .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 300)
         .unwrap();
-    let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     let lists = NodeLists::new();
     let s = test_cache("t", 64, 64, 0, gfp::GFP_COMP, oo(0, 64), oo(0, 64));
@@ -647,7 +728,6 @@ fn fr1_free_slab() {
     // Allocate the slab (o0 exact).
     let alloc = allocate_slab(
         &mut model,
-        &mut table,
         &mut vmstat,
         0,
         &s,
@@ -664,7 +744,7 @@ fn fr1_free_slab() {
     assert_eq!(vmstat.unreclaimable_b, 4096, "accounted");
 
     // Free the slab (__free_slab — the buddy return).
-    free_slab(&mut model, &mut table, &mut vmstat, &s, 300).unwrap();
+    free_slab(&mut model, &mut vmstat, &s, 300).unwrap();
 
     // The block returned to the buddy (the o0 Normal mt-0 list — the
     // boot pageset drains the commit immediately — the M-B.12d
@@ -674,9 +754,10 @@ fn fr1_free_slab() {
         vec![300]
     );
     assert_eq!(model.pcp.count, 0, "the pcp drained");
-    // The side-table entry cleared (the tombstone).
-    assert_eq!(table.len(), 0);
-    assert_eq!(table.find_by_pfn(300), Err(SlabError::SlabNotFound(300)));
+    // The record's PGTY_slab tag dropped (the buddy free's page_type
+    // reset — the B4a __ClearPageSlab counterpart; no tombstone).
+    assert!(!slabmem::is_slab(&model, 300));
+    assert_eq!(slab_count(&model), 0, "the membership set is empty");
     // The vmstat net-zero (unaccounted).
     assert_eq!(vmstat.unreclaimable_b, 0);
     assert_eq!(vmstat.reclaimable_b, 0);
@@ -722,8 +803,9 @@ fn x1_alloc_flags_and_page_branch() {
 }
 
 // ===========================================================================
-// BK1-BK4: the writable backing — a real consumer writes, reads, frees
-// and reuses slab storage; failure unwinds; preflights leave state.
+// NL1: the node-list lock_irqsave. BK1-BK4: the writable backing — a
+// real consumer writes, reads, frees and reuses slab storage; failure
+// unwinds; preflights leave state.
 // ===========================================================================
 
 #[test]
@@ -767,7 +849,6 @@ fn ctor_runs_over_fresh_slab_objects() {
     model
         .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 310)
         .unwrap();
-    let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     let mut lists = NodeLists::new();
     let mut s = test_cache("ctor", 64, 64, 0, gfp::GFP_COMP, oo(0, 16), oo(0, 16));
@@ -775,7 +856,6 @@ fn ctor_runs_over_fresh_slab_objects() {
     s.ctor = Some(magic_ctor);
     let alloc = allocate_slab(
         &mut model,
-        &mut table,
         &mut vmstat,
         0,
         &s,
@@ -789,22 +869,13 @@ fn ctor_runs_over_fresh_slab_objects() {
     .expect("seeded");
     let mut out = [0u64; 2];
     assert_eq!(
-        alloc_from_new_slab(
-            &mut table,
-            &mut model.page_data,
-            &mut lists,
-            &s,
-            alloc.base_pfn,
-            &mut out,
-            2
-        )
-        .unwrap(),
+        alloc_from_new_slab(&mut model, &mut lists, &s, alloc.base_pfn, &mut out, 2).unwrap(),
         2
     );
     // The taken objects carry the ctor stamp.
     for addr in out {
         let mut buf = [0u8; 16];
-        table.read_into(&model.page_data, addr, &mut buf).unwrap();
+        slabmem::read_into(&model, addr, &mut buf).unwrap();
         assert_eq!(
             u64::from_le_bytes(buf[0..8].try_into().unwrap()),
             0xC70C_1234_5678_9ABCu64
@@ -815,16 +886,12 @@ fn ctor_runs_over_fresh_slab_objects() {
     // setup_object for them), and their freepointer at +32 is
     // still the chain link.
     let mut buf = [0u8; 8];
-    table
-        .read_into(
-            &model.page_data,
-            object_address(alloc.base_pfn, 64, 2),
-            &mut buf,
-        )
-        .unwrap();
+    slabmem::read_into(&model, object_address(alloc.base_pfn, 64, 2), &mut buf).unwrap();
     assert_eq!(u64::from_le_bytes(buf), 0xC70C_1234_5678_9ABCu64);
-    let idx = table.find_by_pfn(alloc.base_pfn).unwrap();
-    assert_eq!(table.get_freepointer(&model.page_data, idx, 2).unwrap(), 3);
+    assert_eq!(
+        slabmem::get_freepointer(&model, alloc.base_pfn, 64, 32, 2).unwrap(),
+        3
+    );
 }
 
 /// A ctor overwriting the WHOLE stride (its own freepointer slot
@@ -842,7 +909,6 @@ fn ctor_cannot_clobber_a_later_written_freepointer() {
     model
         .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 311)
         .unwrap();
-    let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     let mut lists = NodeLists::new();
     let mut s = test_cache("ctor-clob", 64, 64, 0, gfp::GFP_COMP, oo(0, 16), oo(0, 16));
@@ -851,7 +917,6 @@ fn ctor_cannot_clobber_a_later_written_freepointer() {
     s.ctor = Some(clobber_ctor);
     let alloc = allocate_slab(
         &mut model,
-        &mut table,
         &mut vmstat,
         0,
         &s,
@@ -865,42 +930,26 @@ fn ctor_cannot_clobber_a_later_written_freepointer() {
     .expect("seeded");
     let mut out = [0u64; 2];
     assert_eq!(
-        alloc_from_new_slab(
-            &mut table,
-            &mut model.page_data,
-            &mut lists,
-            &s,
-            alloc.base_pfn,
-            &mut out,
-            2
-        )
-        .unwrap(),
+        alloc_from_new_slab(&mut model, &mut lists, &s, alloc.base_pfn, &mut out, 2).unwrap(),
         2
     );
-    let idx = table.find_by_pfn(alloc.base_pfn).unwrap();
     // The chain survived every freelist object's ctor:
     // head 2 → 3 → … → 15 → NULL (slub.c:3711-3721).
-    assert_eq!(table.freelist_head(idx).unwrap(), 2);
+    assert_eq!(slabmem::freelist_head(&model, alloc.base_pfn).unwrap(), 2);
     for o in 2..15u32 {
         assert_eq!(
-            table.get_freepointer(&model.page_data, idx, o).unwrap(),
+            slabmem::get_freepointer(&model, alloc.base_pfn, 64, 8, o).unwrap(),
             (o + 1) as i32
         );
     }
     assert_eq!(
-        table.get_freepointer(&model.page_data, idx, 15).unwrap(),
+        slabmem::get_freepointer(&model, alloc.base_pfn, 64, 8, 15).unwrap(),
         -1
     );
     // The ctor really ran on the freelist objects (the pattern is
     // outside the link slot).
     let mut buf = [0u8; 8];
-    table
-        .read_into(
-            &model.page_data,
-            object_address(alloc.base_pfn, 64, 2),
-            &mut buf,
-        )
-        .unwrap();
+    slabmem::read_into(&model, object_address(alloc.base_pfn, 64, 2), &mut buf).unwrap();
     assert!(
         buf.iter().all(|&b| b == 0xA5),
         "object 2's bytes 0..8 carry the ctor pattern"
@@ -913,14 +962,12 @@ fn ctor_above_4k_scratch_runs_in_place() {
     model
         .oracle_seed_buddy_block(ZONE_DMA, 1, MIGRATE_UNMOVABLE as usize, 312)
         .unwrap();
-    let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     let mut lists = NodeLists::new();
     let mut s = test_cache("ctor-big", 4480, 4480, 0, gfp::GFP_COMP, oo(1, 1), oo(1, 1));
     s.ctor = Some(clobber_ctor);
     let alloc = allocate_slab(
         &mut model,
-        &mut table,
         &mut vmstat,
         0,
         &s,
@@ -936,21 +983,12 @@ fn ctor_above_4k_scratch_runs_in_place() {
     // Upstream `setup_object` calls `s->ctor(object)` on the object
     // directly (slub.c:2800-2803) — no size bound exists.
     assert_eq!(
-        alloc_from_new_slab(
-            &mut table,
-            &mut model.page_data,
-            &mut lists,
-            &s,
-            alloc.base_pfn,
-            &mut out,
-            1
-        )
-        .unwrap(),
+        alloc_from_new_slab(&mut model, &mut lists, &s, alloc.base_pfn, &mut out, 1).unwrap(),
         1,
         "a >4096-byte object's ctor runs"
     );
     let mut buf = [0u8; 16];
-    table.read_into(&model.page_data, out[0], &mut buf).unwrap();
+    slabmem::read_into(&model, out[0], &mut buf).unwrap();
     assert!(buf.iter().all(|&b| b == 0xA5), "the ctor ran in place");
 }
 
@@ -960,14 +998,12 @@ fn bk1_write_read_and_recycle_backing() {
     model
         .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 300)
         .unwrap();
-    let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     let mut lists = NodeLists::new();
     let mut s = test_cache("t", 64, 64, 0, gfp::GFP_COMP, oo(0, 16), oo(0, 16));
     s.offset = 32; // the calculate_sizes middle placement for a 64-byte object
     let alloc = allocate_slab(
         &mut model,
-        &mut table,
         &mut vmstat,
         0,
         &s,
@@ -980,74 +1016,59 @@ fn bk1_write_read_and_recycle_backing() {
     .unwrap()
     .expect("seeded");
     assert_eq!(alloc.base_pfn, 300);
-    assert_eq!(table.backing_len_of(0).unwrap(), 4096);
+    assert_eq!(slabmem::backing_len(&model, 300).unwrap(), 4096);
 
     let mut out = [0u64; 1];
     assert_eq!(
-        alloc_from_new_slab(
-            &mut table,
-            &mut model.page_data,
-            &mut lists,
-            &s,
-            300,
-            &mut out,
-            1
-        )
-        .unwrap(),
+        alloc_from_new_slab(&mut model, &mut lists, &s, 300, &mut out, 1).unwrap(),
         1
     );
     assert_eq!(out[0], slab_address(300));
     // The freelist chain lives in the backing at object + s->offset
     // (32): obj1's slot holds obj2's address, the tail holds NULL.
     let mut fp = [0u8; 8];
-    table
-        .read_into(&model.page_data, object_address(300, 64, 1) + 32, &mut fp)
-        .unwrap();
+    slabmem::read_into(&model, object_address(300, 64, 1) + 32, &mut fp).unwrap();
     assert_eq!(
         u64::from_le_bytes(fp),
         object_address(300, 64, 2),
         "freepointer stored as an address in object memory"
     );
-    table
-        .read_into(&model.page_data, object_address(300, 64, 15) + 32, &mut fp)
-        .unwrap();
+    slabmem::read_into(&model, object_address(300, 64, 15) + 32, &mut fp).unwrap();
     assert_eq!(u64::from_le_bytes(fp), 0, "tail NULL");
 
     // The consumer writes a full 64-byte object (including the
     // freepointer-offset area, which is payload once allocated) and
     // reads it back byte-exact.
     let pattern: Vec<u8> = (0..64u8).map(|i| 0xA0 + i).collect();
-    table
-        .write_bytes(&mut model.page_data, out[0], &pattern)
-        .unwrap();
+    slabmem::write_bytes(&mut model, out[0], &pattern).unwrap();
     let mut got = [0u8; 64];
-    table.read_into(&model.page_data, out[0], &mut got).unwrap();
+    slabmem::read_into(&model, out[0], &mut got).unwrap();
     assert_eq!(got.as_slice(), pattern.as_slice());
     // The neighbour free object was not disturbed.
-    assert_eq!(table.get_freepointer(&model.page_data, 0, 1).unwrap(), 2);
+    assert_eq!(slabmem::get_freepointer(&model, 300, 64, 32, 1).unwrap(), 2);
 
     // Out-of-range writes are atomic: the last byte is untouched.
     assert_eq!(
-        table.write_bytes(&mut model.page_data, slab_address(300) + 4095, &[1, 2]),
+        slabmem::write_bytes(&mut model, slab_address(300) + 4095, &[1, 2]),
         Err(SlabError::BackingOutOfRange(slab_address(300) + 4095, 2))
     );
     let mut last = [0u8; 1];
-    table
-        .read_into(&model.page_data, slab_address(300) + 4095, &mut last)
-        .unwrap();
+    slabmem::read_into(&model, slab_address(300) + 4095, &mut last).unwrap();
     assert_eq!(
         last[0], 0,
         "fresh backing zero; failed write changed nothing"
     );
+    // Outside every slab: the membership gate (the error carries the
+    // candidate base pfn).
     assert_eq!(
-        table.write_bytes(&mut model.page_data, slab_address(301), &[1]),
-        Err(SlabError::SlabNotFound(slab_address(301)))
+        slabmem::write_bytes(&mut model, slab_address(301), &[1]),
+        Err(SlabError::SlabNotFound(301))
     );
 
     // Free the slab: backing released, buddy page returned, vmstat net-zero.
-    free_slab(&mut model, &mut table, &mut vmstat, &s, 300).unwrap();
-    assert_eq!(table.len(), 0);
-    assert!(!table.is_backed(out[0]));
+    free_slab(&mut model, &mut vmstat, &s, 300).unwrap();
+    assert_eq!(slab_count(&model), 0);
+    assert!(!slabmem::is_backed(&model, out[0]));
     assert_eq!(vmstat.unreclaimable_b, 0);
     assert_eq!(
         list_pfns(&model, ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize),
@@ -1058,7 +1079,6 @@ fn bk1_write_read_and_recycle_backing() {
     // and the freelist is rebuilt in the fresh backing.
     let alloc2 = allocate_slab(
         &mut model,
-        &mut table,
         &mut vmstat,
         0,
         &s,
@@ -1073,47 +1093,39 @@ fn bk1_write_read_and_recycle_backing() {
     assert_eq!(alloc2.base_pfn, 300);
     let mut out2 = [0u64; 1];
     assert_eq!(
-        alloc_from_new_slab(
-            &mut table,
-            &mut model.page_data,
-            &mut lists,
-            &s,
-            300,
-            &mut out2,
-            1
-        )
-        .unwrap(),
+        alloc_from_new_slab(&mut model, &mut lists, &s, 300, &mut out2, 1).unwrap(),
         1
     );
     let pattern2: Vec<u8> = (0..64u8).map(|i| 0x50 + i).collect();
-    table
-        .write_bytes(&mut model.page_data, out2[0], &pattern2)
-        .unwrap();
+    slabmem::write_bytes(&mut model, out2[0], &pattern2).unwrap();
     let mut got2 = [0u8; 64];
-    table
-        .read_into(&model.page_data, out2[0], &mut got2)
-        .unwrap();
+    slabmem::read_into(&model, out2[0], &mut got2).unwrap();
     assert_eq!(got2.as_slice(), pattern2.as_slice());
     assert_ne!(got2[0], 0xA0, "the previous occupant's bytes are gone");
-    assert_eq!(table.get_freepointer(&model.page_data, 0, 14).unwrap(), 15);
-    assert_eq!(table.get_freepointer(&model.page_data, 0, 15).unwrap(), -1);
+    assert_eq!(
+        slabmem::get_freepointer(&model, 300, 64, 32, 14).unwrap(),
+        15
+    );
+    assert_eq!(
+        slabmem::get_freepointer(&model, 300, 64, 32, 15).unwrap(),
+        -1
+    );
 }
 
 #[test]
 fn bk2_allocate_failure_unwinds() {
-    // Geometry overflow: the buddy page is allocated, insert rejects
-    // (64 x 2048 does not fit one page), and the page is returned.
+    // Geometry overflow: the buddy page is allocated, init_slab's
+    // geometry check rejects (64 x 2048 does not fit one page), and
+    // the page is returned.
     let mut model = seeded_model();
     model
         .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 400)
         .unwrap();
-    let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     let bad = test_cache("t", 2048, 2048, 0, gfp::GFP_COMP, oo(0, 64), oo(0, 64));
     assert_eq!(
         allocate_slab(
             &mut model,
-            &mut table,
             &mut vmstat,
             0,
             &bad,
@@ -1125,7 +1137,7 @@ fn bk2_allocate_failure_unwinds() {
         ),
         Err(SlabError::BackingGeometryOverflow(0, 64, 2048))
     );
-    assert_eq!(table.len(), 0);
+    assert!(!slabmem::is_slab(&model, 400), "no record went live");
     assert_eq!(vmstat.unreclaimable_b, 0);
     assert_eq!(
         list_pfns(&model, ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize),
@@ -1134,9 +1146,9 @@ fn bk2_allocate_failure_unwinds() {
     );
 
     // Beyond the page window's managed span: the buddy allocates,
-    // insert's coverage preflight rejects, and the page is returned
-    // (the retired chunk pool enforced an order bound BEFORE the
-    // buddy; the window is address-keyed, so the miss can only be
+    // init_slab's coverage preflight rejects, and the page is
+    // returned (the retired chunk pool enforced an order bound BEFORE
+    // the buddy; the window is address-keyed, so the miss can only be
     // discovered at the block's own address — the B1 design,
     // docs/design/backing-owned-pages.md §2). The ZONE_DMA32 seed
     // at pfn 0x1000 puts the block past the 16 MiB fixture window.
@@ -1144,13 +1156,11 @@ fn bk2_allocate_failure_unwinds() {
     model
         .oracle_seed_buddy_block(ZONE_DMA32, 0, MIGRATE_UNMOVABLE as usize, 0x1000)
         .unwrap();
-    let mut table = SlabTable::new();
     let mut vmstat = SlabVmstat::default();
     let s = test_cache("t", 64, 64, 0, gfp::GFP_COMP, oo(0, 64), oo(0, 64));
     assert_eq!(
         allocate_slab(
             &mut model,
-            &mut table,
             &mut vmstat,
             0,
             &s,
@@ -1162,7 +1172,7 @@ fn bk2_allocate_failure_unwinds() {
         ),
         Err(SlabError::BackingOutOfRange(slab_address(0x1000), 4096))
     );
-    assert_eq!(table.len(), 0);
+    assert!(!slabmem::is_slab(&model, 0x1000), "no record went live");
     assert_eq!(vmstat.unreclaimable_b, 0);
     assert_eq!(
         list_pfns(&model, ZONE_DMA32, 0, MIGRATE_UNMOVABLE as usize),
@@ -1173,21 +1183,21 @@ fn bk2_allocate_failure_unwinds() {
 
 #[test]
 fn bk3_alloc_from_new_slab_preflights() {
-    let mut table = SlabTable::new();
-    let mut win = page_window();
+    let mut model = seeded_model();
     let mut lists = NodeLists::new();
     let base = 0x700u64;
-    let idx = table.insert(&mut win, base, 0, 0, 16, 64, 32).unwrap();
-    let s = test_cache("t", 64, 64, 0, gfp::GFP_COMP, oo(0, 16), oo(0, 16));
+    slabmem::init_slab(&mut model, base, 0, 0, 16, 64, 32).unwrap();
+    let mut s = test_cache("t", 64, 64, 0, gfp::GFP_COMP, oo(0, 16), oo(0, 16));
+    s.offset = 32; // the record stores no geometry — the cache does (B4a)
 
     // Short output buffer: rejected before inuse/freelist mutation.
     let mut out = [0u64; 1];
     assert_eq!(
-        alloc_from_new_slab(&mut table, &mut win, &mut lists, &s, base, &mut out, 2),
+        alloc_from_new_slab(&mut model, &mut lists, &s, base, &mut out, 2),
         Err(SlabError::OutputBufferTooSmall(1, 2))
     );
-    assert_eq!(table.entry(idx).unwrap().inuse, 0);
-    assert_eq!(table.freelist_head(idx).unwrap(), -1);
+    assert_eq!(slabmem::inuse(&model, base).unwrap(), 0);
+    assert_eq!(slabmem::freelist_head(&model, base).unwrap(), -1);
 
     // Full partial list: rejected before any mutation.
     for i in 0..NODE_LIST_CAP {
@@ -1195,40 +1205,33 @@ fn bk3_alloc_from_new_slab_preflights() {
     }
     let mut out2 = [0u64; 16];
     assert_eq!(
-        alloc_from_new_slab(&mut table, &mut win, &mut lists, &s, base, &mut out2, 1),
+        alloc_from_new_slab(&mut model, &mut lists, &s, base, &mut out2, 1),
         Err(SlabError::NodeListOverflow)
     );
-    assert_eq!(table.entry(idx).unwrap().inuse, 0);
-    assert_eq!(table.freelist_head(idx).unwrap(), -1);
-    assert!(!table.entry(idx).unwrap().on_partial);
+    assert_eq!(slabmem::inuse(&model, base).unwrap(), 0);
+    assert_eq!(slabmem::freelist_head(&model, base).unwrap(), -1);
+    assert!(!slabmem::on_partial(&model, base).unwrap());
 }
 
 #[test]
-fn bk4_window_coverage_and_slot_recycle() {
-    // The retired pin (chunk-pool exhaustion) dies with the pool:
-    // an insert is bounded by the side-table slots (s1) and the
-    // page window's coverage — there is no per-slab byte budget
-    // (the B1 design, docs/design/backing-owned-pages.md §2).
-    let mut t = SlabTable::new();
-    let mut win = page_window();
+fn bk4_window_coverage() {
+    // The retired pin (chunk-pool exhaustion) dies with the pool: an
+    // init is bounded by the page window's coverage — there is no
+    // per-slab byte budget AND no side-table slot budget (the B4a
+    // record: the memmap IS the index; the byte-recycle leg of the
+    // retired slot-reuse pin lives in bk1's same-pfn re-allocation).
+    let mut model = seeded_model();
     // 16 order-3 slabs — the old pool's full 128-chunk claim — are
     // unremarkable now.
     for i in 0..16u64 {
-        t.insert(&mut win, i * 0x10, 0, 3, 1, 8, 0).unwrap();
+        slabmem::init_slab(&mut model, i * 0x10, 0, 3, 1, 8, 0).unwrap();
     }
-    assert_eq!(t.len(), 16, "no chunk pool — the slots are the budget");
+    assert_eq!(slab_count(&model), 16, "no slot table — no budget");
     // Beyond the window's managed span (the 16 MiB fixture covers
-    // the pfns below 4096): fail loud, no entry consumed.
+    // the pfns below 4096): fail loud, no record left live.
     assert_eq!(
-        t.insert(&mut win, 0x2000, 0, 0, 1, 8, 0),
+        slabmem::init_slab(&mut model, 0x2000, 0, 0, 1, 8, 0),
         Err(SlabError::BackingOutOfRange(slab_address(0x2000), 4096))
     );
-    assert_eq!(t.len(), 16, "the refused insert left no entry");
-    // A released slot recycles for the next insert (insert
-    // zero-fills the page block's bytes — bk1 pins the recycled
-    // byte state).
-    let slot = t.find_by_pfn(0x10).unwrap();
-    t.remove(slot).unwrap();
-    let i = t.insert(&mut win, 0x10, 0, 0, 1, 8, 0).unwrap();
-    assert_eq!(i, slot, "the tombstone slot is reused");
+    assert_eq!(slab_count(&model), 16, "the refused init left no record");
 }

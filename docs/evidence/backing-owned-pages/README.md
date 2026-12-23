@@ -145,3 +145,120 @@ because insert zeroes, not because release scrubbed).
   `d67dd0c99e6a264d60aca8b43bc789afdb228a5a7e10aa8e1f860c1cea5962fb`
   (build-record-backing-b3.json). Boot matrix runs at the
   lowered host load (see PROGRESS for the result).
+  Matrix note (B4a era): `matrix-backing-b3-pin1114-attempts.txt`
+  is the first pinned-QEMU re-run of that image — two cells
+  (reg512, reg4096) ended without the completion sentinel, so
+  that run is a drift witness, not a closure. The current
+  lineage's boot gate is the B4a matrix below (image d67dd0c9
+  predates the QEMU-drift fix and was superseded; the B4a image
+  re-runs all 20 cells sentinel-complete).
+
+# B4a — the slab record in the memmap (SLAB_CAP retired)
+
+## Upstream branch (pin v7.3.9)
+
+The `struct slab` is an overlay ON the head page's memmap record
+(mm/slab.h "Reuses the bits in struct page"): membership is the
+`page_slab()` `PGTY_slab` cast, counters pack `inuse:16 |
+objects:15 | frozen` into one word, the freelist head sits in the
+page-block `@index` slot, `slab_cache` in the `@mapping`-family
+slot, and `__SetPageSlab`/`__ClearPageSlab` bracket the lifetime —
+`__ClearPageSlab` lands through the buddy free's flags/
+`page_type` handling (`free_pages_prepare`). Metadata coverage is
+the memmap's own: upstream has NO slab-count bound.
+
+## Rust mismatch (before B4a)
+
+`SlabTable` = `[SlabEntry; SLAB_CAP=128]` + tombstone slots — a
+parallel metadata universe: double ownership (memmap record vs
+side-table slot), and a 129th concurrent slab failed with
+`Err(SlabTableOverflow)` WHILE the buddy still held a seeded
+block — a failure upstream cannot produce
+(`repro-before-129th-slab.log`).
+
+## Fix (B4a)
+
+* `slub::slabmem` (new): the record accessors over the DWARF-
+  pinned head-page slots per design §7.2 — flags@0
+  (`SL_partial` bit 9, `SL_pfmemalloc` bit 8),
+  `slab_cache`@8 (registry id << 1), freelist head@16 (-1 =
+  NULL), counters@40 (`inuse:16 | objects:15 | frozen`),
+  `page_type`@48 = `PGTY_slab` (0xf5); `order` reads the buddy
+  compound mirror (PG_head gate + the second page's order byte,
+  written by the `__GFP_COMP` prep — new in objalloc's
+  `prep_compound_page`); freepointer/byte ops address the page
+  window through `page_slab_of_addr` (the `_compound_head` walk
+  + the membership gate).
+* `init_slab` = the `allocate_slab` record init (counters 0,
+  objects, cache id, the tag) behind the dup/geometry/
+  freepointer-placement/window-coverage preflights, zero-fill
+  BEFORE the tag goes live. `free_record` = the `__free_slab`
+  pair (`SL_pfmemalloc` clear + mapping NULL) and runs BEFORE
+  `model.free_page` (upstream textual order); the buddy free's
+  `page_type` reset IS the `__ClearPageSlab` counterpart — no
+  tombstone step (design §7.4).
+* DELETE `SlabTable`, `SLAB_CAP`, `SlabTableOverflow`; the
+  freelist @32-slot stores the object-INDEX encoding
+  (documented deviation — chain order identical).
+  `virt_to_slab` = `slabmem::page_slab_of_addr` with the
+  `pfn_valid`-miss mapping (`PfnUnbacked` → the
+  `SlabNotFound(addr)` carrier) — the unknown-address
+  WARN_ONCE back-offs (`kfree`, `kfree_nolock`, `krealloc`,
+  `free_large_kmalloc`) re-earned unchanged.
+* `SlubState.table` deleted; `BackedObjectPool` rewritten (owns
+  no borrow; every op takes `&mut BuddyObjModel`);
+  `SlabMmStruct`/`SlabFileTable` hold the model borrow and
+  `Parts::free_mm`/`free_table` run the buddy return inside the
+  parts.
+* Test re-anchor: per-file `SlabView`/`slab_count` helpers
+  (witness independence), `init_slab` order-0 record fixtures
+  (S1-S3 — the compound marks belong to the buddy prep, so the
+  order>0 containment leg S3 runs the real `allocate_slab`),
+  fixture caches carry the `create_cache` unconditional
+  `__GFP_COMP` leg.
+
+## Distinguishing input
+
+129 concurrent order-0 slabs over 129 seeded blocks: pre-B4a the
+129th `new_slab` returned `Err(SlabTableOverflow)` (repro log
+above); post-B4a all 129 records are live, the `for_each_slab`
+enumeration EQUALS the allocated set ascending, and every record
+carries its `cache_id` + `objects` — plus `free_slab`'s tag-drop
+leg (`is_slab` false after the buddy return) in
+`backing_release_is_byte_silent` and `fr1`.
+
+## Gates (all on this tree)
+
+* Repro-before: `repro-before-129th-slab.log` (side-table tree,
+  `Err(SlabTableOverflow)` at the 129th).
+* `cargo test -p slub` all 23 targets ok (slab_tests 22,
+  backing 4, sheaf 19, free 20, init_chain 14, …); workspace
+  (payload excluded) **1732 passed, 0 failed**.
+* Oracles: `tools/oracle/slub-init/run.sh` **DIFF-PASS 1670**
+  (`after-b4a-oracle-slub-init.log`); `buddy-alloc` **260** +
+  OBJ-DIFF-PASS 260 (`after-b4a-oracle-buddy-alloc.log`);
+  `buddy-free` **558** (`after-b4a-oracle-buddy-free.log`) —
+  byte-identical across the record move.
+* `cargo clippy --locked -p slub -p buddy -p mmap -p fs-core
+  -p vmalloc -p shrinker --all-targets --no-deps -- -D warnings`
+  clean (fixed: one `useless_conversion` in the new
+  `prep_compound_page`, two `needless_borrow` in the store
+  `free_*`, one `doc_lazy_continuation` in `free_slab`'s doc).
+* Payload `x86_64-unknown-none` check clean (slub compiles
+  warning-free in the payload path); `xtask build --milestone
+  backing-b4a --record build-record-backing-b4a.json` + verify
+  ok — image sha256
+  `3d89db942dfd44e3c0eb2baa4ac03cd70ad10892f98e47cbf1b42e7c7d282da9`.
+* Boot matrix **`backing-b4a-pin1114`: PASS 20/20** under the
+  pinned QEMU 11.1.4 (`FERRINUX_QEMU=/home/jeremy/ferrinux-ref/
+  qemu-11.1.4/usr/bin/qemu-system-x86_64`), every cell
+  reached-model
+  (`matrix-backing-b4a-pin1114.log` + attempts ledger: 6 cells
+  one-try, 2 cells pit-fail flake-retried).
+
+## Remaining (B4b, B5)
+
+B4b: the `slab_list` partial links @16/@24 — retire
+`NODE_LIST_CAP` (the >64-partial pin). B5: the payload window
+already boots (this matrix); the `backing` row closes only after
+B4b + the sentinel-complete B5 matrix at row scope.

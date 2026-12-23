@@ -20,33 +20,63 @@
 //! 2000, 2002, ..., 2010 (k512_N S1..6).
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
+    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
 };
 use memblock::RegionList;
 use slub::boot::{self, EINVAL};
 use slub::cache::{
-    calculate_min_partial, KmemCache, SLAB_CACHE_DMA, SLAB_KMALLOC, SLAB_RECLAIM_ACCOUNT,
+    KmemCache, SLAB_CACHE_DMA, SLAB_KMALLOC, SLAB_RECLAIM_ACCOUNT, calculate_min_partial,
 };
-use slub::geometry::{OrderConfig, OO_SHIFT};
+use slub::geometry::{OO_SHIFT, OrderConfig};
 use slub::init_chain::{
-    bootstrap, bootstrap_cache_sheaves, bootstrap_kmalloc_sheaves, create_kmalloc_cache,
-    desc_zalloc, do_kmem_cache_create_tail, early_kmem_cache_node_alloc, init_kmem_cache_nodes,
-    kmem_cache_init, new_kmalloc_cache, BOOT_CACHE_FLAGS, BOOT_KMEM_CACHE_SIZE, CACHE_NONE, ENOMEM,
-    KMEM_CACHE_NODE_SIZE, NODE_BARN_SIZE, NR_CPU_IDS, NR_NODE_IDS, SLAB_STATE_DOWN,
-    SLAB_STATE_FULL, SLAB_STATE_PARTIAL, SLAB_STATE_UP,
+    BOOT_CACHE_FLAGS, BOOT_KMEM_CACHE_SIZE, CACHE_NONE, ENOMEM, KMEM_CACHE_NODE_SIZE,
+    NODE_BARN_SIZE, NR_CPU_IDS, NR_NODE_IDS, SLAB_STATE_DOWN, SLAB_STATE_FULL, SLAB_STATE_PARTIAL,
+    SLAB_STATE_UP, bootstrap, bootstrap_cache_sheaves, bootstrap_kmalloc_sheaves,
+    create_kmalloc_cache, desc_zalloc, do_kmem_cache_create_tail, early_kmem_cache_node_alloc,
+    init_kmem_cache_nodes, kmem_cache_init, new_kmalloc_cache,
 };
 use slub::kmalloc::{
-    KmallocCacheType, ALL_KMALLOC_TYPES, KMALLOC_CREATE_INDEXES, KMALLOC_INFO_SIZE, KMALLOC_NAMES,
+    ALL_KMALLOC_TYPES, KMALLOC_CREATE_INDEXES, KMALLOC_INFO_SIZE, KMALLOC_NAMES, KmallocCacheType,
 };
 use slub::sheaf::{
-    init_percpu_sheaves, new_slab, SlubState, BSP_CPU, GFP_KERNEL, KMALLOC_CACHE_MISSING,
-    NR_POSSIBLE_CPUS, SHEAF_BOOTSTRAP, SHEAF_NONE,
+    BSP_CPU, GFP_KERNEL, KMALLOC_CACHE_MISSING, NR_POSSIBLE_CPUS, SHEAF_BOOTSTRAP, SHEAF_NONE,
+    SlubState, init_percpu_sheaves, new_slab,
 };
 use slub::slab::{
-    alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
+    NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError, alloc_from_new_slab, object_address,
 };
+use slub::slabmem;
 
+/// B4a: the record view (replaces the deleted side-table snapshot) —
+/// the `struct slab` mirror fields read from the buddy memmap record
+/// through `slub::slabmem` (docs/design/backing-owned-pages.md §7).
+struct SlabView {
+    inuse: u32,
+    objects: u32,
+    on_partial: bool,
+    order: u32,
+    cache_id: u32,
+}
+
+fn slab_view(model: &buddy::BuddyObjModel<'_>, pfn: u64) -> SlabView {
+    SlabView {
+        inuse: slub::slabmem::inuse(model, pfn).unwrap(),
+        objects: slub::slabmem::objects(model, pfn).unwrap(),
+        on_partial: slub::slabmem::on_partial(model, pfn).unwrap(),
+        order: slub::slabmem::order(model, pfn).unwrap(),
+        cache_id: slub::slabmem::cache_id(model, pfn).unwrap(),
+    }
+}
+
+/// The live-slab count (the memmap enumeration — the `Q` summary's
+/// slab count, the old `SlabTable::len` replacement).
+fn slab_count(model: &buddy::BuddyObjModel<'_>) -> usize {
+    let mut n = 0usize;
+    let mut cb = |_| n += 1;
+    slub::slabmem::for_each_slab(model, &mut cb);
+    n
+}
 /// The host-test buddy instantiation (F.4d: the OBJECT model — the
 /// runtime-owner re-anchor; the fixture is a 16 MiB single-zone (DMA)
 /// layout with real page objects; seeds live below pfn 4096).
@@ -234,40 +264,29 @@ fn ic1_early_node_alloc() {
 
     // The slab @ 1000: obj0 = the node struct (inuse 1; freeptr NULL);
     // the freelist = obj1..obj63 (head 1; the chain 1→2→...→63→-1).
-    let idx = state.table.find_by_pfn(1000).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let idx = 1000;
+    let kn = *state.registry.get(state.kmem_cache_node_id).unwrap();
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 1);
     assert_eq!(e.objects, 64);
     assert_eq!(e.order, 0);
     assert!(e.on_partial, "the __add_partial(ADD_TO_HEAD) — :7894");
-    assert_eq!(state.table.freelist_head(idx).unwrap(), 1);
+    assert_eq!(slabmem::freelist_head(&model, idx).unwrap(), 1);
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 0)
-            .unwrap(),
+        slabmem::get_freepointer(&model, idx, kn.size, kn.offset, 0).unwrap(),
         -1,
         "obj0's freeptr = NULL — :7877"
     );
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 1)
-            .unwrap(),
+        slabmem::get_freepointer(&model, idx, kn.size, kn.offset, 1).unwrap(),
         2
     );
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 62)
-            .unwrap(),
+        slabmem::get_freepointer(&model, idx, kn.size, kn.offset, 62).unwrap(),
         63
     );
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 63)
-            .unwrap(),
+        slabmem::get_freepointer(&model, idx, kn.size, kn.offset, 63).unwrap(),
         -1,
         "the tail NULL"
     );
@@ -310,14 +329,14 @@ fn ic2_init_kmem_cache_nodes() {
     // --- The DOWN branch (:7937-7940): the early alloc (self-hosted).
     state.slab_state = SLAB_STATE_DOWN;
     assert!(init_kmem_cache_nodes(&mut state, &mut model, &zonelist, kn_id).unwrap());
-    let idx = state.table.find_by_pfn(1000).unwrap();
-    assert_eq!(state.table.entry(idx).unwrap().inuse, 1, "the early alloc");
+    let idx = 1000;
+    assert_eq!(slabmem::inuse(&model, idx).unwrap(), 1, "the early alloc");
 
     // --- The PARTIAL branch (:7942-7948): the node struct from the
     //     kn cache (obj1 — inuse 2); the barn gate (capacity 0 → true).
     state.slab_state = SLAB_STATE_PARTIAL;
     assert!(init_kmem_cache_nodes(&mut state, &mut model, &zonelist, x).unwrap());
-    assert_eq!(state.table.entry(idx).unwrap().inuse, 2, "the obj1 take");
+    assert_eq!(slabmem::inuse(&model, idx).unwrap(), 2, "the obj1 take");
     // The node_lists[x] fresh (the init_kmem_cache_node ≡ — recorded).
     assert_eq!(state.node_lists[x as usize].partial_len(), 0);
 
@@ -338,12 +357,12 @@ fn ic2_init_kmem_cache_nodes() {
     assert!(init_kmem_cache_nodes(&mut state, &mut model, &zonelist, x).unwrap());
     assert!(state.barns[x as usize].allocated, "the barn charging");
     // The node struct (the FULL branch — obj2 — inuse 3).
-    assert_eq!(state.table.entry(idx).unwrap().inuse, 3);
+    assert_eq!(slabmem::inuse(&model, idx).unwrap(), 3);
     // The barn charging slab (the k64 new_slab @ 1001 — the charging
     // object obj0 consumed).
-    let k64_idx = state.table.find_by_pfn(1001).unwrap();
-    assert_eq!(state.table.entry(k64_idx).unwrap().inuse, 1);
-    assert_eq!(state.table.entry(k64_idx).unwrap().cache_id, k64_id);
+    let k64_idx = 1001;
+    assert_eq!(slabmem::inuse(&model, k64_idx).unwrap(), 1);
+    assert_eq!(slabmem::cache_id(&model, k64_idx).unwrap(), k64_id);
     // The node_lists[k64] (the alloc_from_new_slab — the c.1
     // discipline: the add_partial + the inc_slabs).
     assert_eq!(state.node_lists[k64_id as usize].nr_slabs, 1);
@@ -389,8 +408,8 @@ fn ic3_bootstrap_case1() {
     assert_eq!(new_desc.oo.x, static_desc.oo.x);
     // The RE-PARENT: the zalloc's slab (1000 — created during the
     // zalloc, on the static's node list) → cache_id = c.
-    let idx = state.table.find_by_pfn(1000).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let idx = 1000;
+    let e = slab_view(&model, idx);
     assert_eq!(e.cache_id, c);
     assert_eq!(e.inuse, 1, "the descriptor object (obj0)");
     // The state move: node_lists[c] = the moved list; node_lists[a]
@@ -434,8 +453,7 @@ fn ic3_bootstrap_case2() {
     let mut out = [0u64; 1];
     let b_desc = *state.registry.get(b).unwrap();
     alloc_from_new_slab(
-        &mut state.table,
-        &mut model.page_data,
+        &mut model,
         &mut state.node_lists[b as usize],
         &b_desc,
         2000,
@@ -443,14 +461,7 @@ fn ic3_bootstrap_case2() {
         1,
     )
     .unwrap();
-    assert_eq!(
-        state
-            .table
-            .entry(state.table.find_by_pfn(2000).unwrap())
-            .unwrap()
-            .inuse,
-        1
-    );
+    assert_eq!(slabmem::inuse(&model, 2000).unwrap(), 1);
     // The kmem_cache global (the descriptor cache — a DIFFERENT cache).
     let d = add_boot_cache(&mut state, "kmem_cache", BOOT_KMEM_CACHE_SIZE);
     state.kmem_cache_id = d;
@@ -460,12 +471,12 @@ fn ic3_bootstrap_case2() {
 
     let c2 = bootstrap(&mut state, &mut model, &zonelist, b).unwrap();
     // The re-parent: the static's PRE-EXISTING slab (2000) → c2.
-    let idx = state.table.find_by_pfn(2000).unwrap();
-    assert_eq!(state.table.entry(idx).unwrap().cache_id, c2);
+    let idx = 2000;
+    assert_eq!(slabmem::cache_id(&model, idx).unwrap(), c2);
     // The zalloc's slab (2001 — the kmem_cache global d's) stays d's
     // (on node_lists[d] — NOT re-parented).
-    let idx2 = state.table.find_by_pfn(2001).unwrap();
-    assert_eq!(state.table.entry(idx2).unwrap().cache_id, d);
+    let idx2 = 2001;
+    assert_eq!(slabmem::cache_id(&model, idx2).unwrap(), d);
     assert_eq!(state.node_lists[d as usize].partial_at(0).unwrap(), 2001);
     // The state move: node_lists[c2] = the static's moved list.
     assert_eq!(state.node_lists[c2 as usize].partial_at(0).unwrap(), 2000);
@@ -497,11 +508,11 @@ fn ic4_desc_zalloc_and_tail() {
     let desc = state.registry.get(d).unwrap();
     assert_eq!(desc.name, "", "the zalloc zero-init (new_zero)");
     assert_eq!(desc.size, 0);
-    let b_idx = state.table.find_by_pfn(1000).unwrap();
-    assert_eq!(state.table.entry(b_idx).unwrap().inuse, 1);
+    let b_idx = 1000;
+    assert_eq!(slabmem::inuse(&model, b_idx).unwrap(), 1);
     // A second zalloc: the partial take (obj1 — inuse 2; no new slab).
     let d2 = desc_zalloc(&mut state, &mut model, &zonelist).unwrap();
-    assert_eq!(state.table.entry(b_idx).unwrap().inuse, 2);
+    assert_eq!(slabmem::inuse(&model, b_idx).unwrap(), 2);
     assert_ne!(d, d2);
 
     // The tail: the min_partial (slub.c:8861-8862) + the node/sheaf
@@ -522,8 +533,8 @@ fn ic4_desc_zalloc_and_tail() {
     );
     assert_eq!(state.registry.get(x).unwrap().min_partial, 5);
     // The node struct (the kn new slab @ 1001 — obj0 — inuse 1).
-    let kn_idx = state.table.find_by_pfn(1001).unwrap();
-    assert_eq!(state.table.entry(kn_idx).unwrap().inuse, 1);
+    let kn_idx = 1001;
+    assert_eq!(slabmem::inuse(&model, kn_idx).unwrap(), 1);
     // The sheaf init (capacity 0 → the bootstrap sentinels ×4).
     for cpu in 0..NR_POSSIBLE_CPUS {
         assert_eq!(
@@ -726,18 +737,16 @@ fn ic6_full_chain_slabs() {
     // re-parent): the inuse 41 (obj0 the early node struct + obj1 the
     // kmem_cache node struct + the 39 kmalloc node structs); on
     // partial (41 < 64); the freelist head 41.
-    let idx = state.table.find_by_pfn(1000).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let idx = 1000;
+    let kn = *state.registry.get(state.kmem_cache_node_id).unwrap();
+    let e = slab_view(&model, idx);
     assert_eq!(e.cache_id, 3);
     assert_eq!(e.inuse, 41);
     assert_eq!(e.objects, 64);
     assert!(e.on_partial);
-    assert_eq!(state.table.freelist_head(idx).unwrap(), 41);
+    assert_eq!(slabmem::freelist_head(&model, idx).unwrap(), 41);
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 63)
-            .unwrap(),
+        slabmem::get_freepointer(&model, idx, kn.size, kn.offset, 63).unwrap(),
         -1
     );
     // The node_lists[3] (the moved static state + the counters).
@@ -747,24 +756,24 @@ fn ic6_full_chain_slabs() {
 
     // S_kc1 @ 1001 (the kmem_cache cache — id 2): FULL (16 descriptors:
     // 2 bootstraps + 14 kmalloc); off partial (the full removal).
-    let idx = state.table.find_by_pfn(1001).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let idx = 1001;
+    let e = slab_view(&model, idx);
     assert_eq!(e.cache_id, 2);
     assert_eq!(e.inuse, 16);
     assert!(!e.on_partial);
-    assert_eq!(state.table.freelist_head(idx).unwrap(), -1);
+    assert_eq!(slabmem::freelist_head(&model, idx).unwrap(), -1);
 
     // S_kc2 @ 1002: FULL (16); off partial.
-    let idx = state.table.find_by_pfn(1002).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let idx = 1002;
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 16);
     assert!(!e.on_partial);
     // S_kc3 @ 1003: 9 descriptors (inuse 9); on partial; head 9.
-    let idx = state.table.find_by_pfn(1003).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let idx = 1003;
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 9);
     assert!(e.on_partial);
-    assert_eq!(state.table.freelist_head(idx).unwrap(), 9);
+    assert_eq!(slabmem::freelist_head(&model, idx).unwrap(), 9);
     // The node_lists[2]: 3 slabs accounted; the partial = [1003].
     assert_eq!(state.node_lists[2].nr_slabs, 3);
     assert_eq!(state.node_lists[2].total_objects, 48);
@@ -773,35 +782,35 @@ fn ic6_full_chain_slabs() {
 
     // S_k64_N_1 @ 1004 (kmalloc-64 — id 9): FULL (64 — the 6 slow
     // barns + the 58 refill); off partial.
-    let idx = state.table.find_by_pfn(1004).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let idx = 1004;
+    let e = slab_view(&model, idx);
     assert_eq!(e.cache_id, 9);
     assert_eq!(e.inuse, 64);
     assert!(!e.on_partial);
     // S_k64_N_2 @ 1005: the replace-refill's new_slab take (2); on
     // partial; head 2.
-    let idx = state.table.find_by_pfn(1005).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let idx = 1005;
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 2);
     assert!(e.on_partial);
-    assert_eq!(state.table.freelist_head(idx).unwrap(), 2);
+    assert_eq!(slabmem::freelist_head(&model, idx).unwrap(), 2);
     // The node_lists[9]: 2 slabs, 128 objects, partial [1005].
     assert_eq!(state.node_lists[9].nr_slabs, 2);
     assert_eq!(state.node_lists[9].total_objects, 128);
     assert_eq!(state.node_lists[9].partial_len(), 1);
 
     // S_k256_N_1 @ 1006 (kmalloc-256 — id 11): FULL (16); off partial.
-    let idx = state.table.find_by_pfn(1006).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let idx = 1006;
+    let e = slab_view(&model, idx);
     assert_eq!(e.cache_id, 11);
     assert_eq!(e.inuse, 16);
     assert!(!e.on_partial);
     // S_k256_N_2 @ 1008: 8 (the DMA idx8-9); on partial; head 8.
-    let idx = state.table.find_by_pfn(1008).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let idx = 1008;
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 8);
     assert!(e.on_partial);
-    assert_eq!(state.table.freelist_head(idx).unwrap(), 8);
+    assert_eq!(slabmem::freelist_head(&model, idx).unwrap(), 8);
     // The node_lists[11]: 2 slabs, 32 objects, partial [1008].
     assert_eq!(state.node_lists[11].nr_slabs, 2);
     assert_eq!(state.node_lists[11].total_objects, 32);
@@ -809,12 +818,12 @@ fn ic6_full_chain_slabs() {
 
     // S_k128_N @ 1007 (kmalloc-128 — id 10): 24 of 32; on partial;
     // head 24.
-    let idx = state.table.find_by_pfn(1007).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let idx = 1007;
+    let e = slab_view(&model, idx);
     assert_eq!(e.cache_id, 10);
     assert_eq!(e.inuse, 24);
     assert!(e.on_partial);
-    assert_eq!(state.table.freelist_head(idx).unwrap(), 24);
+    assert_eq!(slabmem::freelist_head(&model, idx).unwrap(), 24);
     assert_eq!(state.node_lists[10].nr_slabs, 1);
     assert_eq!(state.node_lists[10].total_objects, 32);
 
@@ -824,23 +833,23 @@ fn ic6_full_chain_slabs() {
     let fills = [16u32, 16, 16, 16, 16, 5];
     for (i, &fill) in fills.iter().enumerate() {
         let pfn = 2000 + 2 * i as u64;
-        let idx = state.table.find_by_pfn(pfn).unwrap();
-        let e = state.table.entry(idx).unwrap();
+        let idx = pfn;
+        let e = slab_view(&model, idx);
         assert_eq!(e.cache_id, 12, "S512_{}", i + 1);
         assert_eq!(e.order, 1);
         assert_eq!(e.objects, 16);
         assert_eq!(e.inuse, fill, "S512_{}", i + 1);
         assert_eq!(e.on_partial, i == 5, "S512_{}", i + 1);
     }
-    let idx = state.table.find_by_pfn(2010).unwrap();
-    assert_eq!(state.table.freelist_head(idx).unwrap(), 5);
+    let idx = 2010;
+    assert_eq!(slabmem::freelist_head(&model, idx).unwrap(), 5);
     // The node_lists[12]: 6 slabs, 96 objects, partial [2010].
     assert_eq!(state.node_lists[12].nr_slabs, 6);
     assert_eq!(state.node_lists[12].total_objects, 96);
     assert_eq!(state.node_lists[12].partial_len(), 1);
 
     // The slab table: exactly 15 entries.
-    assert_eq!(state.table.len(), 15);
+    assert_eq!(slab_count(&model), 15);
 
     // The vmstat (the account_slab — the RECLAIM caches get NO slabs
     // in the window — the charging ≡ NORMAL): 9 × 4096 + 6 × 8192 =
@@ -1145,20 +1154,12 @@ fn ic9_sub_units() {
     assert_ne!(k64_id, KMALLOC_CACHE_MISSING);
     assert_eq!(state.registry.get(k64_id).unwrap().name, "kmalloc-64");
     assert_eq!(
-        state
-            .table
-            .entry(state.table.find_by_pfn(1000).unwrap())
-            .unwrap()
-            .inuse,
+        slabmem::inuse(&model, 1000).unwrap(),
         2,
         "the kn slab (early obj0 + the node obj1)"
     );
     assert_eq!(
-        state
-            .table
-            .entry(state.table.find_by_pfn(1001).unwrap())
-            .unwrap()
-            .inuse,
+        slabmem::inuse(&model, 1001).unwrap(),
         1,
         "the kc slab (the desc obj0)"
     );
@@ -1192,9 +1193,9 @@ fn ic9_sub_units() {
     // The side effects before the failure: the barn allocated; the
     // k64 slab barn object.
     assert!(state.barns[k64_id as usize].allocated);
-    let k64_idx = state.table.find_by_pfn(1002).unwrap();
-    assert_eq!(state.table.entry(k64_idx).unwrap().inuse, 1);
-    assert_eq!(state.table.entry(k64_idx).unwrap().cache_id, k64_id);
+    let k64_idx = 1002;
+    assert_eq!(slabmem::inuse(&model, k64_idx).unwrap(), 1);
+    assert_eq!(slabmem::cache_id(&model, k64_idx).unwrap(), k64_id);
     // The create_kmalloc_caches loop shape (the IC5 coverage — the
     // 39-cache type-major sequence).
     assert_eq!(ALL_KMALLOC_TYPES.len() * KMALLOC_CREATE_INDEXES.len(), 39);

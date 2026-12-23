@@ -4,17 +4,17 @@
 //! exhaustion, and object recycling after the last fput.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
+    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
 };
+use fs_core::MAX_FILES;
 use fs_core::dentry::DentryTable;
 use fs_core::inode::InodeTable;
 use fs_core::mount::Path;
 use fs_core::open::O_RDWR;
-use fs_core::open::{dentry_open, do_open, vfs_open, OpenOps, O_RDONLY, O_TRUNC};
-use fs_core::path_openat::{do_o_path, path_openat, OpenFlags};
-use fs_core::slab_file_table::{deserialize, serialize, SlabFileTable, FILE_RECORD_LEN};
-use fs_core::MAX_FILES;
+use fs_core::open::{O_RDONLY, O_TRUNC, OpenOps, dentry_open, do_open, vfs_open};
+use fs_core::path_openat::{OpenFlags, do_o_path, path_openat};
+use fs_core::slab_file_table::{FILE_RECORD_LEN, SlabFileTable, deserialize, serialize};
 use fs_core::{FMODE_OPENED, NIL, S_IFDIR, S_IFREG};
 use memblock::RegionList;
 use slub::cache::KmemCache;
@@ -173,9 +173,9 @@ fn alloc_get_fget_fput_recycle() {
             assert!(!table.fput(99));
 
             // Release the slab: the buddy page returns (the two-step
-            // parts release — the window borrow ends first).
-            let (parts, _window) = table.into_parts();
-            let parts = parts.free_table(&mut model).unwrap();
+            // parts release — the parts carry the model borrow).
+            let parts = table.into_parts();
+            let parts = parts.free_table().unwrap();
             assert_eq!(parts.inuse(), 0);
         })
         .unwrap()

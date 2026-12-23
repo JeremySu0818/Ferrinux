@@ -22,7 +22,10 @@ caller integration, remaining failure paths and reader limitations.
 ## Model guarantee
 
 All SLUB state mutation requires an exclusive `&mut SlubState` or
-`&mut SlabTable` borrow. Rust therefore enforces, at compile time,
+`&mut BuddyObjModel` borrow (B4a: the slab record state lives in
+the buddy memmap owned by the model — `slabmem` accessors take the
+model per call; the deleted `SlabTable`'s whole-table `&mut` is
+replaced by whole-model exclusion). Rust therefore enforces, at compile time,
 the exclusion the upstream locks provide at run time — for the
 single-threaded BSP model only. There is no second thread, no IRQ
 interleaving, and no RCU reader in the model, so no interleaving
@@ -43,5 +46,6 @@ and call_rcu reclamation), in that dependency order.
    on contention, which the single-threaded model never observes.
 
 `BackedObjectPool` takes no locks of its own: it is a single-slab,
-sleeping-only store behind `&mut self`, intended for the slow path
-after the PCS fast paths have declined.
+sleeping-only store behind `&mut self` plus a `&mut BuddyObjModel`
+argument on every object/record operation (B4a), intended for the
+slow path after the PCS fast paths have declined.

@@ -110,8 +110,7 @@ pub const SECTION_ROOT_MASK: u64 = SECTIONS_PER_ROOT - 1;
 /// mmzone.h:2048 NR_SECTION_ROOTS = DIV_ROUND_UP(NR_MEM_SECTIONS,
 /// SECTIONS_PER_ROOT) = 2048 — the root table is 16 KiB at align 64
 /// (INTERNODE_CACHE_SHIFT = L1_CACHE_SHIFT = 6, cache.h:90-91).
-pub const NR_SECTION_ROOTS: usize =
-    (NR_MEM_SECTIONS.div_ceil(SECTIONS_PER_ROOT)) as usize;
+pub const NR_SECTION_ROOTS: usize = (NR_MEM_SECTIONS.div_ceil(SECTIONS_PER_ROOT)) as usize;
 
 /// mmzone.h:2090-2116 the SECTION_* bits (the enum order with ZONE_
 /// DEVICE excluded, VMEMMAP_PREINIT present).
@@ -158,21 +157,18 @@ pub const PAGEBLOCK_MIGRATETYPE_MASK: u64 = 0b111;
 /// mmzone.h:1965 SECTION_BLOCKFLAGS_BITS = (1 << (15 - 9)) * 4 = 256
 /// → BITS_TO_LONGS = 4 words of `usage->pageblock_flags`.
 pub const SECTION_BLOCKFLAGS_LONGS: usize =
-    ((PAGES_PER_SECTION / PAGEBLOCK_NR_PAGES) * NR_PAGEBLOCK_BITS / 64)
-        as usize;
+    ((PAGES_PER_SECTION / PAGEBLOCK_NR_PAGES) * NR_PAGEBLOCK_BITS / 64) as usize;
 
 /// mem_section_usage_size (sparse.h:51-54 = struct_size_t(usage,
 /// pageblock_flags, 4)): rcu (callback_head, 16) + subsection_map[1]
 /// (SUBSECTIONS_PER_SECTION = 64 bits) + pageblock_flags[4] — pahole
 /// btf-20261218T135138Z: mem_section_usage size 24 (+ 32 flexible).
-pub const MEM_SECTION_USAGE_SIZE: u64 =
-    24 + SECTION_BLOCKFLAGS_LONGS as u64 * 8;
+pub const MEM_SECTION_USAGE_SIZE: u64 = 24 + SECTION_BLOCKFLAGS_LONGS as u64 * 8;
 
 /// `memmap_boot_pages_add(DIV_ROUND_UP(PAGES_PER_SECTION *
 /// sizeof(struct page), PAGE_SIZE))` (sparse.c:309-310) — 512 pages
 /// (2 MiB) per section.
-pub const MEMMAP_PAGES_PER_SECTION: u64 =
-    SECTION_MAP_SIZE / SPARSE_PAGE_SIZE;
+pub const MEMMAP_PAGES_PER_SECTION: u64 = SECTION_MAP_SIZE / SPARSE_PAGE_SIZE;
 
 /// sizeof(struct page) as u64 (the pointer-arithmetic scale in the
 /// `section_mem_map` coding — obj::PAGE_OBJ_SIZE is the usize form).
@@ -214,8 +210,7 @@ pub struct MemSectionUsage {
 const _: () = {
     assert!(core::mem::size_of::<MemSection>() == 16);
     assert!(core::mem::offset_of!(MemSection, usage) == 8);
-    assert!(core::mem::size_of::<MemSectionUsage>() as u64
-        == MEM_SECTION_USAGE_SIZE);
+    assert!(core::mem::size_of::<MemSectionUsage>() as u64 == MEM_SECTION_USAGE_SIZE);
     assert!(core::mem::offset_of!(MemSectionUsage, subsection_map) == 16);
     assert!(core::mem::offset_of!(MemSectionUsage, pageblock_flags) == 24);
     assert!(MEM_SECTION_USAGE_SIZE == 56);
@@ -239,8 +234,10 @@ pub struct MemmapSpan {
 
 impl MemmapSpan {
     /// The zero span (the payload registry static initializer).
-    pub const ZERO: MemmapSpan =
-        MemmapSpan { block_addr: 0, base_pfn: 0 };
+    pub const ZERO: MemmapSpan = MemmapSpan {
+        block_addr: 0,
+        base_pfn: 0,
+    };
 }
 
 /// The fail-loud errors (the C panic sites: sparse_index_alloc
@@ -387,7 +384,8 @@ impl<'a> SectionTable<'a> {
 
     /// `section_present` (mmzone.h:2131-2134: MARKED_PRESENT).
     pub fn section_present(&self, pnum: u64) -> bool {
-        self.map_of(pnum).is_some_and(|m| m & SECTION_MARKED_PRESENT != 0)
+        self.map_of(pnum)
+            .is_some_and(|m| m & SECTION_MARKED_PRESENT != 0)
     }
 
     /// `section_present` over a pfn (x86 pfn_valid's section leg).
@@ -424,8 +422,7 @@ impl<'a> SectionTable<'a> {
             // loop — the C walks sections but a NULL root means
             // nothing present lives there).
             if self.roots[(pnum >> SECTION_NR_TO_ROOT_SHIFT) as usize] == 0 {
-                pnum = ((pnum >> SECTION_NR_TO_ROOT_SHIFT) + 1)
-                    << SECTION_NR_TO_ROOT_SHIFT;
+                pnum = ((pnum >> SECTION_NR_TO_ROOT_SHIFT) + 1) << SECTION_NR_TO_ROOT_SHIFT;
             } else {
                 pnum += 1;
             }
@@ -448,8 +445,7 @@ impl<'a> SectionTable<'a> {
         if map & SECTION_HAS_MEM_MAP == 0 {
             return None;
         }
-        Some((map & SECTION_MAP_MASK)
-            .wrapping_add(pfn.wrapping_mul(PAGE_OBJ)))
+        Some((map & SECTION_MAP_MASK).wrapping_add(pfn.wrapping_mul(PAGE_OBJ)))
     }
 
     /// The registry entry containing an identity address (None = not
@@ -517,23 +513,15 @@ impl<'a> SectionTable<'a> {
         // SAFETY: as `map_of`; + 8 is the pinned `usage` offset.
         #[allow(unsafe_code)]
         let usage = unsafe { ((a + 8) as *const u64).read() };
-        if usage == 0 {
-            None
-        } else {
-            Some(usage)
-        }
+        if usage == 0 { None } else { Some(usage) }
     }
 
     /// The `pageblock_flags` word holding a pfn's pageblock bits:
     /// `pfn_to_bitidx` = (pfn & (PAGES_PER_SECTION-1)) >>
     /// pageblock_order) * NR_PAGEBLOCK_BITS, then word = bitidx / 64.
     fn pageblock_word_of(&self, usage: u64, pfn: u64) -> (u64, u32) {
-        let bit = ((pfn & (PAGES_PER_SECTION - 1)) >> PAGEBLOCK_ORDER)
-            * NR_PAGEBLOCK_BITS;
-        (
-            usage + 24 + (bit / 64) * 8,
-            (bit % 64) as u32,
-        )
+        let bit = ((pfn & (PAGES_PER_SECTION - 1)) >> PAGEBLOCK_ORDER) * NR_PAGEBLOCK_BITS;
+        (usage + 24 + (bit / 64) * 8, (bit % 64) as u32)
     }
 
     /// `get_pfnblock_migratetype` (page_alloc.c:436-453 — the
@@ -556,11 +544,7 @@ impl<'a> SectionTable<'a> {
 
     /// `__set_pfnblock_flags_mask` with the migratetype mask
     /// (page_alloc.c:455-470).
-    pub fn set_pageblock_migratetype(
-        &mut self,
-        pfn: u64,
-        mt: u8,
-    ) -> Result<(), SparseError> {
+    pub fn set_pageblock_migratetype(&mut self, pfn: u64, mt: u8) -> Result<(), SparseError> {
         let pnum = pfn >> PFN_SECTION_SHIFT;
         let usage = self.usage_addr(pnum).ok_or(SparseError::NoUsage { pnum })?;
         let (word, shift) = self.pageblock_word_of(usage, pfn);
@@ -577,18 +561,17 @@ impl<'a> SectionTable<'a> {
 
     /// `subsection_map_set` (sparse-vmemmap.c:590-597) — set the
     /// `[lo, hi]` subsection bits of a section's usemap.
-    fn set_subsection_bits(
-        &mut self,
-        pnum: u64,
-        lo: u64,
-        hi: u64,
-    ) -> Result<(), SparseError> {
+    fn set_subsection_bits(&mut self, pnum: u64, lo: u64, hi: u64) -> Result<(), SparseError> {
         debug_assert!(hi < SUBSECTIONS_PER_SECTION);
         let usage = self.usage_addr(pnum).ok_or(SparseError::NoUsage { pnum })?;
         let word = usage + 16 + (lo / 64) * 8;
         let shift = (lo % 64) as u32;
         let width = (hi - lo + 1) as u32;
-        let mask = if width >= 64 { !0u64 } else { (1u64 << width) - 1 };
+        let mask = if width >= 64 {
+            !0u64
+        } else {
+            (1u64 << width) - 1
+        };
         // SAFETY: as the usemap accessors (the subsection_map member
         // is at +16, the pahole pin).
         #[allow(unsafe_code)]
@@ -616,11 +599,7 @@ impl<'a> SectionTable<'a> {
         if self.roots[root] != 0 {
             return Ok(()); // the existing-section leg (hotplug reuse — never at boot)
         }
-        let chunk = alloc(
-            SECTIONS_PER_ROOT * MEM_SECTION_SIZE,
-            SMP_CACHE_BYTES,
-            0,
-        );
+        let chunk = alloc(SECTIONS_PER_ROOT * MEM_SECTION_SIZE, SMP_CACHE_BYTES, 0);
         if chunk == 0 {
             return Err(SparseError::IndexAllocFail { pnum });
         }
@@ -653,9 +632,7 @@ impl<'a> SectionTable<'a> {
                 // (sparse.h:42-49) + the highest tracking.
                 self.store_map(
                     pnum,
-                    (nid << SECTION_NID_SHIFT)
-                        | SECTION_IS_ONLINE
-                        | SECTION_MARKED_PRESENT,
+                    (nid << SECTION_NID_SHIFT) | SECTION_IS_ONLINE | SECTION_MARKED_PRESENT,
                 )?;
                 if pnum > self.highest_present_section_nr {
                     self.highest_present_section_nr = pnum;
@@ -704,19 +681,16 @@ impl<'a> SectionTable<'a> {
     ) -> Result<(), SparseError> {
         // coded_mem_map = mem_map - section_nr_to_pfn(pnum) — struct
         // page pointer arithmetic (PAGE_OBJ_SIZE per pfn).
-        let coded = map_addr.wrapping_sub(
-            (pnum << PFN_SECTION_SHIFT).wrapping_mul(PAGE_OBJ),
-        );
+        let coded = map_addr.wrapping_sub((pnum << PFN_SECTION_SHIFT).wrapping_mul(PAGE_OBJ));
         if coded & !SECTION_MAP_MASK != 0 {
             return Err(SparseError::CodedMapOverflow { pnum, coded });
         }
-        let cur = self.map_of(pnum).ok_or(SparseError::MissingSection { pnum })?;
+        let cur = self
+            .map_of(pnum)
+            .ok_or(SparseError::MissingSection { pnum })?;
         self.store_map(
             pnum,
-            (cur & !SECTION_MAP_MASK)
-                | coded
-                | flags
-                | SECTION_HAS_MEM_MAP,
+            (cur & !SECTION_MAP_MASK) | coded | flags | SECTION_HAS_MEM_MAP,
         )?;
         self.store_usage(pnum, usage_addr)?;
         Ok(())
@@ -760,11 +734,7 @@ impl<'a> SectionTable<'a> {
     ) -> Result<(), SparseError> {
         // sparse_usage_init (sparse.c:258-270): ONE buffer of
         // mem_section_usage_size() * map_count at SMP_CACHE_BYTES.
-        let mut usage = alloc(
-            MEM_SECTION_USAGE_SIZE * map_count,
-            SMP_CACHE_BYTES,
-            0,
-        );
+        let mut usage = alloc(MEM_SECTION_USAGE_SIZE * map_count, SMP_CACHE_BYTES, 0);
         if usage == 0 {
             return Err(SparseError::UsageAllocFail { count: map_count });
         }
@@ -777,12 +747,7 @@ impl<'a> SectionTable<'a> {
                 return Err(SparseError::MemmapAllocFail { pnum: pn });
             }
             stats.memmap_boot_pages += MEMMAP_PAGES_PER_SECTION;
-            self.sparse_init_one_section(
-                pn,
-                block,
-                usage,
-                SECTION_IS_EARLY,
-            )?;
+            self.sparse_init_one_section(pn, block, usage, SECTION_IS_EARLY)?;
             usage += MEM_SECTION_USAGE_SIZE;
             self.register_memmap(block, pn << PFN_SECTION_SHIFT)?;
             stats.map_count += 1;
@@ -795,10 +760,7 @@ impl<'a> SectionTable<'a> {
 
     /// `sparse_init_subsection_map` (sparse-vmemmap.c:614-631) +
     /// `sparse_init_subsection_map_range` (:599-612).
-    fn sparse_init_subsection_map(
-        &mut self,
-        memory: &RegionList,
-    ) -> Result<(), SparseError> {
+    fn sparse_init_subsection_map(&mut self, memory: &RegionList) -> Result<(), SparseError> {
         for r in memory.iter() {
             let start = memblock::pfn_up(r.base);
             let end = memblock::pfn_down(r.base.wrapping_add(r.size));

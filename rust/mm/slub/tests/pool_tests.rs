@@ -4,15 +4,16 @@
 //! pool release to the buddy.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
+    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
 use slub::geometry::KmemCacheOrderObjects;
 use slub::gfp;
 use slub::pool::BackedObjectPool;
-use slub::slab::{SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
+use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError};
+use slub::slabmem;
 
 type Model = BuddyObjModel<'static>;
 const ZONE_BASE: u64 = 0x3000_0000_0000;
@@ -84,9 +85,10 @@ fn pool_cache() -> KmemCache {
     c
 }
 
-fn new_pool<'w>(model: &'w mut Model) -> BackedObjectPool<'w, 'static> {
-    // Constructed in the caller via this helper; the 530 KiB
-    // SlabTable inside is moved once, not copied per call site.
+fn new_pool(model: &mut Model) -> BackedObjectPool {
+    // B4a: the pool owns no side table (the record IS the membership
+    // index), so every object op takes `&mut model` and the struct is
+    // small — no big-stack worker thread any more.
     BackedObjectPool::new(
         model,
         &[ZONE_DMA],
@@ -110,79 +112,65 @@ fn list_pfns(m: &Model, order: usize, mt: usize) -> Vec<u64> {
     v
 }
 
-/// The pool holds a 530 KiB SlabTable; run on an 8 MiB worker
-/// thread (the init_chain_tests harness precedent).
-fn run_big_stack(f: impl FnOnce() + Send + 'static) {
-    std::thread::Builder::new()
-        .stack_size(8 * 1024 * 1024)
-        .spawn(f)
-        .unwrap()
-        .join()
-        .unwrap();
-}
-
 #[test]
 fn pool_alloc_write_read_recycle() {
-    run_big_stack(pool_alloc_write_read_recycle_inner);
-}
-
-fn pool_alloc_write_read_recycle_inner() {
     let mut model = seeded_model();
     model
         .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 500)
         .unwrap();
     let mut pool = new_pool(&mut model);
     assert_eq!(pool.base_pfn, 500);
-    assert_eq!(pool.objects(), 16);
-    assert_eq!(pool.free_count(), 16);
+    assert_eq!(pool.objects(&model), 16);
+    assert_eq!(pool.free_count(&model), 16);
     assert_eq!(pool.inuse, 0);
 
-    let a = pool.alloc().unwrap();
-    let b = pool.alloc().unwrap();
-    let c = pool.alloc().unwrap();
+    let a = pool.alloc(&mut model).unwrap();
+    let b = pool.alloc(&mut model).unwrap();
+    let c = pool.alloc(&mut model).unwrap();
     assert_ne!(a, b);
     assert_ne!(b, c);
     assert_eq!(pool.inuse, 3);
-    assert!(!pool.is_free(a).unwrap());
+    assert!(!pool.is_free(&model, a).unwrap());
 
     let pat_a: Vec<u8> = (0..64u8).map(|i| 0x10 + i).collect();
     let pat_c: Vec<u8> = (0..64u8).map(|i| 0x90 + i).collect();
-    pool.write_object(a, &pat_a).unwrap();
-    pool.write_object(c, &pat_c).unwrap();
+    pool.write_object(&mut model, a, &pat_a).unwrap();
+    pool.write_object(&mut model, c, &pat_c).unwrap();
     let mut got = [0u8; 64];
-    pool.read_object(a, &mut got).unwrap();
+    pool.read_object(&model, a, &mut got).unwrap();
     assert_eq!(got.as_slice(), pat_a.as_slice());
-    pool.read_object(c, &mut got).unwrap();
+    pool.read_object(&model, c, &mut got).unwrap();
     assert_eq!(got.as_slice(), pat_c.as_slice());
 
     // Free the middle object: the next alloc takes it (LIFO head).
-    pool.free(b).unwrap();
-    assert!(pool.is_free(b).unwrap());
-    assert_eq!(pool.alloc().unwrap(), b);
+    pool.free(&mut model, b).unwrap();
+    assert!(pool.is_free(&model, b).unwrap());
+    assert_eq!(pool.alloc(&mut model).unwrap(), b);
     // Double-free detection.
-    pool.free(b).unwrap();
-    assert_eq!(pool.free(b), Err(SlabError::ObjectPoolDoubleFree(b)));
+    pool.free(&mut model, b).unwrap();
+    assert_eq!(
+        pool.free(&mut model, b),
+        Err(SlabError::ObjectPoolDoubleFree(b))
+    );
     // Foreign address.
     assert_eq!(
-        pool.free(0xDEAD_0000),
+        pool.free(&mut model, 0xDEAD_0000),
         Err(SlabError::SlabNotFound(0xDEAD_0000))
     );
 
     // Release: the buddy page returns and vmstat nets to zero (the
-    // two-step parts release — the window borrow ends first).
-    let (parts, _window) = pool.into_parts();
+    // two-step parts release — the record's tag drops with the
+    // buddy free's page_type reset, the B4a __ClearPageSlab leg).
+    let parts = pool.into_parts();
     let parts = parts.free_pool(&mut model).unwrap();
     assert_eq!(parts.inuse, 0);
     assert_eq!(parts.vmstat.unreclaimable_b, 0);
     assert_eq!(list_pfns(&model, 0, MIGRATE_UNMOVABLE as usize), vec![500]);
+    assert!(!slabmem::is_slab(&model, 500), "the record tag dropped");
 }
 
 #[test]
 fn pool_exhaustion_and_failed_new() {
-    run_big_stack(pool_exhaustion_and_failed_new_inner);
-}
-
-fn pool_exhaustion_and_failed_new_inner() {
     let mut model = seeded_model();
     model
         .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 501)
@@ -190,13 +178,13 @@ fn pool_exhaustion_and_failed_new_inner() {
     let mut pool = new_pool(&mut model);
     let mut addrs = Vec::new();
     for _ in 0..16 {
-        addrs.push(pool.alloc().unwrap());
+        addrs.push(pool.alloc(&mut model).unwrap());
     }
-    assert_eq!(pool.free_count(), 0);
-    assert_eq!(pool.alloc(), Err(SlabError::ObjectPoolExhausted));
+    assert_eq!(pool.free_count(&model), 0);
+    assert_eq!(pool.alloc(&mut model), Err(SlabError::ObjectPoolExhausted));
     // Freeing one makes room again.
-    pool.free(addrs[5]).unwrap();
-    assert_eq!(pool.alloc().unwrap(), addrs[5]);
+    pool.free(&mut model, addrs[5]).unwrap();
+    assert_eq!(pool.alloc(&mut model).unwrap(), addrs[5]);
 
     // No buddy blocks: pool creation fails with no state retained.
     let mut empty = seeded_model();

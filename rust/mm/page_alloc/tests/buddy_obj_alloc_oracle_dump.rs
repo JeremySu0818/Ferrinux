@@ -48,8 +48,8 @@
 //! object `rmqueue_pcplist`).
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MAX_NR_ZONES, MIGRATE_TYPES,
-    NR_PAGE_ORDERS, NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_MOVABLE,
+    BuddyObjModel, MAX_NR_ZONES, MIGRATE_TYPES, MemmapSpan, NR_PAGE_ORDERS, NR_SECTION_ROOTS,
+    PAGES_PER_SECTION, PageArena, SECTION_MAP_SIZE, SectionTable, ZONE_MOVABLE, zone_spans,
 };
 use memblock::RegionList;
 use std::collections::HashMap;
@@ -531,7 +531,13 @@ fn run_scenario(sc: &Scenario) -> String {
                 ));
 
                 let page = model
-                    .get_page_from_freelist(&zonelist, rq.order as u32, rq.flags as u32, &ac)
+                    .get_page_from_freelist(
+                        rq.gfp as u32,
+                        &zonelist,
+                        rq.order as u32,
+                        rq.flags as u32,
+                        &ac,
+                    )
                     .unwrap_or_else(|e| panic!("{}: rmqueue fail-loud: {e:?}", sc.name));
                 match page {
                     Some(pfn) => {

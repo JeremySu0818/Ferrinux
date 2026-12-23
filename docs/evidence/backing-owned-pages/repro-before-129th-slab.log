@@ -1,0 +1,22 @@
+   Compiling slub v0.0.0 (/home/jeremy/ferrinux/rust/mm/slub)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.61s
+     Running tests/backing_tests.rs (target/debug/deps/backing_tests-1bc707a66c5112cd)
+
+running 1 test
+test backing_no_slab_count_bound ... FAILED
+
+failures:
+
+---- backing_no_slab_count_bound stdout ----
+
+thread 'backing_no_slab_count_bound' (150165) panicked at mm/slub/tests/backing_tests.rs:420:10:
+no metadata failure exists upstream: SlabTableOverflow
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    backing_no_slab_count_bound
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test backing_tests`

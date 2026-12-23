@@ -114,15 +114,15 @@
 //! `pfn < max_pfn` bound) — the same partition the F.3b region-
 //! overlap witness computed.
 
-use crate::alloc::{PCPF_FREE_HIGH_BATCH, PCPF_PREV_FREE_HIGH_ORDER, PCP_BATCH_SCALE_MAX};
+use crate::alloc::{PCP_BATCH_SCALE_MAX, PCPF_FREE_HIGH_BATCH, PCPF_PREV_FREE_HIGH_ORDER};
 use crate::free::{
-    migratetype_is_mergeable, FreeRangeWalk, ZoneSpans, MAX_NR_ZONES, MAX_PAGE_ORDER,
-    MIGRATE_MOVABLE, MIGRATE_PCPTYPES, MIGRATE_TYPES, NR_PAGE_ORDERS, PAGEBLOCK_NR_PAGES,
-    PAGEBLOCK_ORDER, ZONE_MOVABLE,
+    FreeRangeWalk, MAX_NR_ZONES, MAX_PAGE_ORDER, MIGRATE_MOVABLE, MIGRATE_PCPTYPES, MIGRATE_TYPES,
+    NR_PAGE_ORDERS, PAGEBLOCK_NR_PAGES, PAGEBLOCK_ORDER, ZONE_MOVABLE, ZoneSpans,
+    migratetype_is_mergeable,
 };
-use crate::obj::{ObjError, PageObj, PAGE_FLAGS_CHECK_AT_PREP, PAGE_TYPE_NONE};
+use crate::obj::{ObjError, PAGE_FLAGS_CHECK_AT_PREP, PAGE_TYPE_NONE, PG_HEAD, PageObj};
 use crate::store::{PageArena, PageData};
-use memblock::{pfn_down, pfn_up, RegionList};
+use memblock::{RegionList, pfn_down, pfn_up};
 
 /// mmzone.h struct free_area (the DWARF pin at the module head).
 #[repr(C)]
@@ -396,8 +396,8 @@ impl<'a> BuddyObjModel<'a> {
     ///   memblock-RESERVED memory, never freed while the boot slice
     ///   runs).
     #[allow(unsafe_code)] // see the crate-level note (the single
-                          // reviewed exception): the raw writes here are the payload
-                          // static-slot in-place construction (boot-stack budget).
+    // reviewed exception): the raw writes here are the payload
+    // static-slot in-place construction (boot-stack budget).
     pub unsafe fn init_in_place(
         dst: *mut BuddyObjModel<'a>,
         memmap: PageArena<'a>,
@@ -845,8 +845,8 @@ impl<'a> BuddyObjModel<'a> {
             // compaction_capture: capc NULL at boot → false.
 
             buddy_pfn = pfn ^ (1u64 << order); // __find_buddy_pfn
-                                               // find_buddy_page_pfn + page_is_buddy — the arena bound is
-                                               // the validity argument's LIVE carrier.
+            // find_buddy_page_pfn + page_is_buddy — the arena bound is
+            // the validity argument's LIVE carrier.
             let buddy = self
                 .memmap
                 .page(buddy_pfn)
@@ -981,12 +981,35 @@ impl<'a> BuddyObjModel<'a> {
     /// HWPoison early-exit is dead — MEMORY_FAILURE unset).
     fn free_pages_prepare(&mut self, pfn: u64, order: u32) -> Result<bool, BuddyObjError> {
         let nr = 1u64 << order;
+        // `compound = PageCompound(page)` (the :1381 VM_BUG_ON's
+        // subject — debug-only, dead) — the head's PG_head mark
+        // (page-flags.h PG_head; set by the __GFP_COMP prep).
+        let compound = order > 0
+            && self
+                .memmap
+                .page(pfn)
+                .ok_or(BuddyObjError::PfnOutOfRange { pfn })?
+                .flags
+                & PG_HEAD
+                != 0;
         if order > 0 {
             for i in 1..nr {
                 let p = self
                     .memmap
                     .page_mut(pfn + i)
                     .ok_or(BuddyObjError::PfnOutOfRange { pfn: pfn + i })?;
+                if compound {
+                    // `free_tail_page_prepare` (page_alloc.c:
+                    // 1106-1196): the CONFIG_DEBUG_VM checks are dead
+                    // (is_check_pages_enabled false); the UNCONDITIONAL
+                    // `out:` leg — `page->mapping = NULL;
+                    // clear_compound_head(page)` (page-flags.h:283-286,
+                    // WRITE_ONCE(compound_info, 0)). Without it a stale
+                    // tail mask could mis-resolve a later block
+                    // (B4a, docs/design/backing-owned-pages.md §7).
+                    p.mapping = 0;
+                    p.next = 0;
+                }
                 p.flags &= !PAGE_FLAGS_CHECK_AT_PREP;
             }
         }
@@ -1068,9 +1091,9 @@ impl<'a> BuddyObjModel<'a> {
             for j in 0..MAX_NR_ZONES {
                 if j == ZONE_MOVABLE {
                     continue; // empty pre-userconfig (the movable_zone
-                              // leg; the payload boot slice: ZONE_MOVABLE is
-                              // never populated — spans 0 — the guard is the
-                              // populated_zone skip below, kept for clarity)
+                    // leg; the payload boot slice: ZONE_MOVABLE is
+                    // never populated — spans 0 — the guard is the
+                    // populated_zone skip below, kept for clarity)
                 }
                 if self.zones[j].present_pages == 0 {
                     continue; // populated_zone

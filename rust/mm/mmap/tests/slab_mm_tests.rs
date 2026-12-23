@@ -3,16 +3,16 @@
 //! overlap and range failures, exhaustion, and unmap recycling.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
+    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
 };
 use memblock::RegionList;
-use mmap::slab_mm::{deserialize, serialize, SlabMmStruct};
+use mmap::slab_mm::{SlabMmStruct, deserialize, serialize};
 use mmap::{
-    do_brk, do_madvise, do_mlock, do_mmap, do_mprotect, do_mremap, do_munlock, do_munmap,
-    get_unmapped_area, mmap_region, remap_file_pages, MmStruct, VmArea, VmaStore, MADV_RANDOM,
-    MADV_REMOVE, MADV_SEQUENTIAL, MAP_ANONYMOUS, MAP_FIXED, MAP_PRIVATE, MAX_VMAS, MREMAP_MAYMOVE,
-    PROT_READ, PROT_WRITE, VM_READ,
+    MADV_RANDOM, MADV_REMOVE, MADV_SEQUENTIAL, MAP_ANONYMOUS, MAP_FIXED, MAP_PRIVATE, MAX_VMAS,
+    MREMAP_MAYMOVE, MmStruct, PROT_READ, PROT_WRITE, VM_READ, VmArea, VmaStore, do_brk, do_madvise,
+    do_mlock, do_mmap, do_mprotect, do_mremap, do_munlock, do_munmap, get_unmapped_area,
+    mmap_region, remap_file_pages,
 };
 use slub::cache::KmemCache;
 use slub::geometry::KmemCacheOrderObjects;
@@ -161,9 +161,10 @@ fn insert_sorted_find_and_unmap_recycle() {
             assert_eq!(mm.map_count(), 3);
             assert!(!mm.unmap(99));
 
-            // The two-step parts release (the window borrow ends first).
-            let (parts, _window) = mm.into_parts();
-            parts.free_mm(&mut model).unwrap();
+            // The two-step parts release (the parts carry the model
+            // borrow — B4a: the buddy return runs inside free_mm).
+            let parts = mm.into_parts();
+            parts.free_mm().unwrap();
         })
         .unwrap()
         .join()

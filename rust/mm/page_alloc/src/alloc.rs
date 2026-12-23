@@ -47,10 +47,9 @@
 //! complete + unit-pinned before the next.
 
 use crate::free::{
-    MAX_NR_ZONES, MAX_PAGE_ORDER, MIGRATE_MOVABLE, MIGRATE_PCPTYPES,
-    MIGRATE_RECLAIMABLE, MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS,
-    PAGEBLOCK_MAP_CAP, PAGEBLOCK_ORDER, PAGEBLOCK_NR_PAGES, ZONE_DMA,
-    ZONE_DMA32, ZONE_MOVABLE, ZONE_NORMAL,
+    MAX_NR_ZONES, MAX_PAGE_ORDER, MIGRATE_MOVABLE, MIGRATE_PCPTYPES, MIGRATE_RECLAIMABLE,
+    MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS, PAGEBLOCK_MAP_CAP, PAGEBLOCK_NR_PAGES,
+    PAGEBLOCK_ORDER, ZONE_DMA, ZONE_DMA32, ZONE_MOVABLE, ZONE_NORMAL,
 };
 
 // ---------------------------------------------------------------------------
@@ -616,11 +615,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
     /// mobility force (mobility_disabled && mt < MIGRATE_PCPTYPES →
     /// UNMOVABLE, :526-529) + the masked write (`__set_pfnblock_flags_
     /// mask` :464-479 — the 3-bit PAGEBLOCK_MIGRATETYPE_MASK).
-    pub fn set_pageblock_migratetype(
-        &mut self,
-        pfn: u64,
-        mt: u8,
-    ) -> Result<(), AllocError> {
+    pub fn set_pageblock_migratetype(&mut self, pfn: u64, mt: u8) -> Result<(), AllocError> {
         let mut mt = mt;
         if self.mobility_disabled && (mt as usize) < MIGRATE_PCPTYPES as usize {
             mt = MIGRATE_UNMOVABLE;
@@ -887,9 +882,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         if order >= (PAGEBLOCK_ORDER / 2) as usize {
             return true;
         }
-        if start_mt == MIGRATE_RECLAIMABLE as usize
-            || start_mt == MIGRATE_UNMOVABLE as usize
-        {
+        if start_mt == MIGRATE_RECLAIMABLE as usize || start_mt == MIGRATE_UNMOVABLE as usize {
             return true;
         }
         if self.mobility_disabled {
@@ -951,10 +944,8 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
                 continue;
             }
             // claimable=false → result is Found (never NoClaim).
-            let fallback_mt =
-                fallback_mt.expect("Found implies a fallback migratetype");
-            let page =
-                self.page_del_and_expand(zone, order, current_order, fallback_mt)?;
+            let fallback_mt = fallback_mt.expect("Found implies a fallback migratetype");
+            let page = self.page_del_and_expand(zone, order, current_order, fallback_mt)?;
             return Ok(Some(page));
         }
         Ok(None)
@@ -1070,8 +1061,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         new_mt: usize,
     ) -> Result<usize, AllocError> {
         let end_pfn = start_pfn + PAGEBLOCK_NR_PAGES;
-        let (blocks, n) =
-            self.collect_blocks_in_range(zone, start_pfn, end_pfn, Some(old_mt));
+        let (blocks, n) = self.collect_blocks_in_range(zone, start_pfn, end_pfn, Some(old_mt));
         let mut pages_moved = 0usize;
         for &(pfn, order) in &blocks[..n] {
             self.move_to_free_list(zone, order, pfn, old_mt, new_mt)?;
@@ -1248,11 +1238,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
     /// outside every free block → the counter is exact. Boot-fresh
     /// (no consumer has run) → every counter is 0 → movable 0 (the
     /// M-B.11c-c corpus discipline's boot-time correctness).
-    pub fn prep_move_freepages_block(
-        &self,
-        zone: usize,
-        pfn: u64,
-    ) -> Option<(u64, usize, usize)> {
+    pub fn prep_move_freepages_block(&self, zone: usize, pfn: u64) -> Option<(u64, usize, usize)> {
         // pageblock_start_pfn (pageblock-flags.h:78 — ALIGN_DOWN) /
         // pageblock_end_pfn (:79 — ALIGN(pfn + 1) == start + 512 for
         // every pfn).
@@ -1383,11 +1369,11 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         // PARTIAL branch — the boost_watermark/ALLOC_KSWAPD branch
         // (:2348) is dead in the slice (recorded above). prep_move
         // (:2352 — zone straddle → NULL):
-        let (start_pfn, free_pages, movable_pages) =
-            match self.prep_move_freepages_block(zone, pfn) {
-                Some(v) => v,
-                None => return Ok(None),
-            };
+        let (start_pfn, free_pages, movable_pages) = match self.prep_move_freepages_block(zone, pfn)
+        {
+            Some(v) => v,
+            None => return Ok(None),
+        };
 
         // alike_pages (:2358-2371) — signed (the order-10 pageblock
         // crossing makes pageblock_nr - (free + movable) negative).
@@ -1464,8 +1450,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
                 }
                 FallbackResult::NoClaim => break,
                 FallbackResult::Found => {
-                    let fallback_mt =
-                        fallback_mt.expect("Found implies a fallback migratetype");
+                    let fallback_mt = fallback_mt.expect("Found implies a fallback migratetype");
                     // get_page_from_free_area(area, fallback_mt)
                     // (:2432 — list_first_entry_or_null, NO del;
                     // try_to_claim_block does the del/move). Found
@@ -1553,16 +1538,9 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         // unset), so Cma falls through here too. Runs for Normal
         // (fallthrough) / Cma / Claim — NOT Steal (direct entry skips
         // it).
-        if mode == RmqueueMode::Normal
-            || mode == RmqueueMode::Cma
-            || mode == RmqueueMode::Claim
-        {
-            let page = self.rmqueue_claim(
-                zone,
-                order as usize,
-                migratetype as usize,
-                alloc_flags,
-            )?;
+        if mode == RmqueueMode::Normal || mode == RmqueueMode::Cma || mode == RmqueueMode::Claim {
+            let page =
+                self.rmqueue_claim(zone, order as usize, migratetype as usize, alloc_flags)?;
             if page.is_some() {
                 // "Replenished preferred freelist, back to normal mode."
                 return Ok((page, RmqueueMode::Normal));
@@ -1635,13 +1613,8 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         migratetype: u8,
     ) -> Result<Option<u64>, AllocError> {
         // __rmqueue with the local mode = RMQUEUE_NORMAL.
-        let (page, _mode) = self.rmqueue_dispatch(
-            zone,
-            order,
-            migratetype,
-            alloc_flags,
-            RmqueueMode::Normal,
-        )?;
+        let (page, _mode) =
+            self.rmqueue_dispatch(zone, order, migratetype, alloc_flags, RmqueueMode::Normal)?;
         // if (!page) → NULL (the OOM/atomic HIGHATOMIC retry is cold —
         // D20 recorded; the do-while check_new_pages is a single
         // iteration — recorded; reserve_highatomic_pageblock skipped —
@@ -1679,8 +1652,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         let mut rmqm = RmqueueMode::Normal; // local sticky mode.
         let mut n = 0usize;
         for slot in out.iter_mut().take(count) {
-            let (page, m) =
-                self.rmqueue_dispatch(zone, order, migratetype, alloc_flags, rmqm)?;
+            let (page, m) = self.rmqueue_dispatch(zone, order, migratetype, alloc_flags, rmqm)?;
             rmqm = m; // sticky across the batch.
             match page {
                 Some(p) => {
@@ -1729,8 +1701,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         // grows it (the order_to_pindex-indexed NR_PCP_LISTS array is
         // deferred — D19).
         let mut buf = [0u64; 1];
-        let alloced =
-            self.rmqueue_bulk(zone, order, batch, migratetype, alloc_flags, &mut buf)?;
+        let alloced = self.rmqueue_bulk(zone, order, batch, migratetype, alloc_flags, &mut buf)?;
         if alloced == 0 {
             // list still empty → NULL (a pcp miss → rmqueue_buddy).
             return Ok(None);
@@ -2089,12 +2060,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
     /// LruNotMarked`] (the caller claims a mark the counter lacks) +
     /// [`AllocError::LruOnFreePage`] (the page entered the buddy while
     /// marked — impossible here: the FreeOnFreePage check precedes).
-    pub fn free_page(
-        &mut self,
-        pfn: u64,
-        order: u32,
-        lru_marked: bool,
-    ) -> Result<(), AllocError> {
+    pub fn free_page(&mut self, pfn: u64, order: u32, lru_marked: bool) -> Result<(), AllocError> {
         // ___free_pages :5610 — the single-drop refcount entry.
         if self.pfn_in_free_block(pfn) {
             return Err(AllocError::FreeOnFreePage);
@@ -2165,11 +2131,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
     /// - The VM_BUG_ON_PAGE family (PageTail :1343 / compound-order
     ///   :1380): the harness no-op precedent (DEBUG_VM unset —
     ///   recorded); the corpus discipline never violates them.
-    fn prepare_free(
-        &mut self,
-        pfn: u64,
-        lru_marked: bool,
-    ) -> Result<(), AllocError> {
+    fn prepare_free(&mut self, pfn: u64, lru_marked: bool) -> Result<(), AllocError> {
         if lru_marked {
             self.unmark_page_lru(pfn)?;
         }
@@ -2238,8 +2200,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         if order != 0 && order <= PAGE_ALLOC_COSTLY_ORDER {
             free_high = self.pcp.free_count >= (batch + self.pcp.high_min / 2)
                 && (self.pcp.flags & PCPF_PREV_FREE_HIGH_ORDER != 0)
-                && ((self.pcp.flags & PCPF_FREE_HIGH_BATCH == 0)
-                    || self.pcp.count >= batch);
+                && ((self.pcp.flags & PCPF_FREE_HIGH_BATCH == 0) || self.pcp.count >= batch);
             self.pcp.flags |= PCPF_PREV_FREE_HIGH_ORDER;
         } else if self.pcp.flags & PCPF_PREV_FREE_HIGH_ORDER != 0 {
             self.pcp.flags &= !PCPF_PREV_FREE_HIGH_ORDER;
@@ -2367,10 +2328,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
         let _ = (batch, free_high); // the reachable path reads neither.
         // :3357-3359 — high = pcp->high = clamp(pcp->high, high_min,
         // high_max) (the write-back).
-        let high = self
-            .pcp
-            .high
-            .clamp(self.pcp.high_min, self.pcp.high_max);
+        let high = self.pcp.high.clamp(self.pcp.high_min, self.pcp.high_max);
         self.pcp.high = high;
         // :3361-3362 — the boot pageset's path.
         if high == 0 {
@@ -2518,8 +2476,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
             if order >= PAGEBLOCK_ORDER {
                 buddy_mt = self.get_pfnblock_migratetype(buddy_pfn);
                 if mt != buddy_mt
-                    && !(migratetype_is_mergeable(mt)
-                        && migratetype_is_mergeable(buddy_mt))
+                    && !(migratetype_is_mergeable(mt) && migratetype_is_mergeable(buddy_mt))
                 {
                     break; // done_merging (:998-999).
                 }
@@ -2563,13 +2520,7 @@ impl<const CAP: usize> BuddyAllocModel<CAP> {
     /// the order check rides the list index; the zone check rides the
     /// per-zone scan; higher_pfn is in the merge chain's zone — the
     /// combined blocks are same-zone by the merge loop's scan).
-    fn buddy_merge_likely(
-        &self,
-        zone: usize,
-        pfn: u64,
-        buddy_pfn: u64,
-        order: u32,
-    ) -> bool {
+    fn buddy_merge_likely(&self, zone: usize, pfn: u64, buddy_pfn: u64, order: u32) -> bool {
         if order >= MAX_PAGE_ORDER - 1 {
             return false;
         }

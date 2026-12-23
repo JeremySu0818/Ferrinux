@@ -54,21 +54,36 @@ Matrix `reclaim-retention-20261223` + `backing-b3`: cmp PASS
 20/20 but NO completion sentinel (drift) — boot gates OPEN;
 re-runs under `FERRINUX_QEMU` pending; 2f0cd50's premature claim
 corrected forward in `docs/evidence/reclaim/README.md`.
+(The first pinned re-run of the B3 image is kept as a drift
+witness: `matrix-backing-b3-pin1114-attempts.txt` — two cells
+ended without the sentinel; superseded by the B4a matrix below.)
 
-Remaining gaps: sentinel-complete matrices (reclaim retention +
-backing B5); grace quiescence; the `context.py --verify` closure
-harness (smp cycle closes together); `ctor`/`pool`/`large`
-closure waits on `backing` row closure (B4-B5 remain — B4 design
-landed §7 docs/design/backing-owned-pages.md: metadata into the
-memmap `struct slab` slot map, B4a 129-slab repro, B4b
-slab_list partials).
+`backing` B4a (this commit): the slab record moved INTO the
+memmap (`slub::slabmem`, design §7.2 slot map): membership = the
+`PGTY_slab` cast, order via the buddy compound mirror
+(`prep_compound_page` writes it on `__GFP_COMP`), `init_slab` =
+the `allocate_slab` record init, `free_record` (the `__free_slab`
+pair) runs BEFORE `model.free_page` and the buddy free's
+`page_type` reset IS `__ClearPageSlab` (no tombstone).
+`SlabTable`/`SLAB_CAP`/`SlabTableOverflow` DELETE; pool +
+file-table + mm stores hold the model borrow (record ops take
+`&mut BuddyObjModel`); `virt_to_slab` maps the `pfn_valid`-miss
+to `SlabNotFound`. 129-slab record-leg pin green; 1732 workspace
+tests, oracles 1670/260/558 byte-identical, clippy 6-crate
+clean, payload image sha256 3d89db94; matrix
+`backing-b4a-pin1114` **PASS 20/20** sentinel-complete under the
+pinned QEMU (details `docs/evidence/backing-owned-pages/`).
 
-Next: B4a implement (record move + `SLAB_CAP` retire) then B4b;
-B5 boot matrix rides the committed image under the pinned QEMU
-(completion sentinel required, cmp PASS alone never closes); the
-`backing` row closes only after B4 + B5, releasing the
-`ctor`/`pool`/`large` waits. Reload full context at the new HEAD
-first. The `--verify` closure harness (oracle slub-init as the
+Remaining gaps: sentinel-complete matrix for the reclaim
+retention run; grace quiescence; the `context.py --verify`
+closure harness (smp cycle closes together); `ctor`/`pool`/
+`large` closure waits on `backing` row closure (B4b + B5 remain).
+
+Next: B4b (partial chains at `slab_list` @16/@24 — retire
+`NODE_LIST_CAP`, the >64-partial pin); then the B5 row-scope
+matrix; the `backing` row closes only after B4 + B5, releasing
+the `ctor`/`pool`/`large` waits. Reload full context at the new
+HEAD first. The `--verify` closure harness (oracle slub-init as the
 template) still required for smp-cycle closure; `irq` needs the
 nolock-alloc family + irq_work infra; `grace` stays gated on the
 scheduler/timers/softirq slice (rcu-callback-slice design §3).

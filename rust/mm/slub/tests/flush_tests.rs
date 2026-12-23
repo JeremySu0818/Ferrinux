@@ -5,18 +5,19 @@
 //! the dead-CPU flush without a lock.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
+    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
 use slub::flush::{__pcs_flush_all_cpu, pcs_flush_all, slub_cpu_dead, slub_cpu_setup};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
-use slub::rcu::{synchronize_rcu, RcuKind};
-use slub::sheaf::{new_slab, SlubState, SHEAF_NONE};
+use slub::rcu::{RcuKind, synchronize_rcu};
+use slub::sheaf::{SHEAF_NONE, SlubState, new_slab};
 use slub::shrink::kmem_cache_shrink;
-use slub::slab::{alloc_from_new_slab, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
+use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError, alloc_from_new_slab};
+use slub::slabmem;
 
 type Model = BuddyObjModel<'static>;
 const ZONE_BASE: u64 = 0x3000_0000_0000;
@@ -126,8 +127,7 @@ fn setup_slab(
     let mut out = vec![0u64; count as usize];
     let s = *state.registry.get(a).unwrap();
     alloc_from_new_slab(
-        &mut state.table,
-        &mut model.page_data,
+        &mut *model,
         &mut state.node_lists[a as usize],
         &s,
         base_pfn,
@@ -172,17 +172,14 @@ fn pcs_flush_all_detaches_and_flushes() {
     assert_eq!(state.rcu.pending_len(), 1, "rcu_free deferred");
     // 3 objects back on the slab; the rcu_free object is still
     // held by the deferred sheaf.
-    let idx = state.table.find_by_pfn(950).unwrap();
-    assert_eq!(state.table.entry(idx).unwrap().inuse, 1);
+    let idx = 950;
+    assert_eq!(slabmem::inuse(&model, idx).unwrap(), 1);
 
     // The grace period frees the rcu_free sheaf and its object.
     synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
     assert_eq!(state.rcu.pending_len(), 0);
     assert!(state.sheaf_pool.get(rcu_free).is_err());
-    assert!(
-        state.table.find_by_pfn(950).is_err(),
-        "slab discarded empty"
-    );
+    assert!(!slabmem::is_slab(&model, 950), "slab discarded empty");
 }
 
 #[test]
@@ -266,8 +263,7 @@ fn slub_cpu_dead_drains_every_cache_newest_first() {
     let mut objs_b = vec![0u64; 3];
     let sb = *state.registry.get(b).unwrap();
     alloc_from_new_slab(
-        &mut state.table,
-        &mut model.page_data,
+        &mut model,
         &mut state.node_lists[b as usize],
         &sb,
         961,
@@ -301,8 +297,8 @@ fn slub_cpu_dead_drains_every_cache_newest_first() {
         // The main+spare objects returned to the slab; the rcu_free
         // object is still held by the deferred sheaf.
         let base = if id == a { 960 } else { 961 };
-        let idx = state.table.find_by_pfn(base).unwrap();
-        assert_eq!(state.table.entry(idx).unwrap().inuse, 1);
+        let idx = base;
+        assert_eq!(slabmem::inuse(&model, idx).unwrap(), 1);
     }
     // The gate cache is untouched (no sheaves existed).
     assert_eq!(state.cache_sheaves[c as usize].percpu[1].main, SHEAF_NONE);
@@ -450,9 +446,9 @@ fn shrink_flush_overflow_retains_and_retries() {
     );
     assert_eq!(state.sheaf_pool.get(rcu_free).unwrap().size, 1);
     assert_eq!(state.rcu.pending_len(), slub::rcu::RCU_QUEUE_CAP);
-    let idx = state.table.find_by_pfn(953).unwrap();
+    let idx = 953;
     assert_eq!(
-        state.table.entry(idx).unwrap().inuse,
+        slabmem::inuse(&model, idx).unwrap(),
         3,
         "only the spare flushed"
     );
@@ -479,7 +475,7 @@ fn shrink_flush_overflow_retains_and_retries() {
         "freed exactly once"
     );
     assert!(
-        state.table.find_by_pfn(953).is_err(),
+        !slabmem::is_slab(&model, 953),
         "the last object flushed: slab discarded empty"
     );
 }
@@ -520,9 +516,9 @@ fn pcs_flush_all_failed_spare_flush_restores_slots() {
         1,
         "main untouched"
     );
-    let idx = state.table.find_by_pfn(954).unwrap();
+    let idx = 954;
     assert_eq!(
-        state.table.entry(idx).unwrap().inuse,
+        slabmem::inuse(&model, idx).unwrap(),
         3,
         "no partial effects"
     );

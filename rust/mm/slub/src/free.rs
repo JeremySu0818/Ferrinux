@@ -62,11 +62,11 @@ use buddy::BuddyObjModel;
 
 use crate::gfp;
 use crate::sheaf::{
-    __kmem_cache_free_bulk, __slab_free, alloc_empty_sheaf, build_detached_freelist,
-    cache_snapshot, sheaf_flush_unused, virt_to_slab, BarnReplaceResult, DetachedFreelist,
-    SlubState, BSP_CPU, SHEAF_BOOTSTRAP, SHEAF_CAP, SHEAF_NONE,
+    __kmem_cache_free_bulk, __slab_free, BSP_CPU, BarnReplaceResult, DetachedFreelist,
+    SHEAF_BOOTSTRAP, SHEAF_CAP, SHEAF_NONE, SlubState, alloc_empty_sheaf, build_detached_freelist,
+    cache_snapshot, sheaf_flush_unused, virt_to_slab,
 };
-use crate::slab::{object_index, SlabError, MAX_OBJS_PER_SLAB, SLAB_ALLOC_DEFAULT};
+use crate::slab::{MAX_OBJS_PER_SLAB, SLAB_ALLOC_DEFAULT, SlabError, object_index};
 
 // ---------------------------------------------------------------------------
 // The constants.
@@ -160,11 +160,10 @@ pub fn __pcs_install_empty_sheaf(
 /// node check passes (the memoryless-node branch — no memoryless nodes
 /// in the slice — recorded); the result = `!pfmemalloc` (the slab
 /// pfmemalloc state — false in the flow).
-pub fn can_free_to_pcs(state: &SlubState, slab_idx: usize) -> Result<bool, SlabError> {
+pub fn can_free_to_pcs(model: &BuddyObjModel<'_>, base_pfn: u64) -> Result<bool, SlabError> {
     // [The NUMA node check — single-node equivalence (recorded).]
-    let e = state.table.entry(slab_idx)?;
     // check_pfmemalloc.
-    Ok(!e.pfmemalloc)
+    Ok(!crate::slabmem::pfmemalloc(model, base_pfn)?)
 }
 
 // ---------------------------------------------------------------------------
@@ -541,9 +540,9 @@ pub fn slab_free(
     object: u64,
 ) -> Result<(), SlabError> {
     // 1./2. [the hooks — dead/≡true (recorded).]
-    let idx = state.table.find_by_pfn(base_pfn)?;
     // 3. the fast path.
-    if can_free_to_pcs(state, idx)? && free_to_pcs(state, model, zonelist, cache_id, object, true)?
+    if can_free_to_pcs(model, base_pfn)?
+        && free_to_pcs(state, model, zonelist, cache_id, object, true)?
     {
         return Ok(());
     }
@@ -583,12 +582,12 @@ pub fn kmem_cache_free(
     object: u64,
 ) -> Result<(), SlabError> {
     // 1. virt_to_slab.
-    let (idx, base_pfn) = virt_to_slab(state, object)?;
+    let base_pfn = virt_to_slab(model, object)?;
     // 2. [the guard — dead (recorded).] The model's cache-match
     //    discipline (fail-loud).
-    let e = state.table.entry(idx)?;
-    if e.cache_id != cache_id {
-        return Err(SlabError::ObjectCacheMismatch(object, cache_id, e.cache_id));
+    let rec_cache = crate::slabmem::cache_id(model, base_pfn)?;
+    if rec_cache != cache_id {
+        return Err(SlabError::ObjectCacheMismatch(object, cache_id, rec_cache));
     }
     // 3. [trace — dead.]
     // 4. slab_free.
@@ -701,7 +700,7 @@ fn __free_to_pcs_batch_locked(
                 // IS_ERR (-E2BIG / -ENOMEM / -EBUSY the trylock
                 //  decline) → no_empty ([stat(BARN_PUT_FAIL) — dead]).
                 BarnReplaceResult::E2Big | BarnReplaceResult::Enomem | BarnReplaceResult::Ebusy => {
-                    return Ok(0)
+                    return Ok(0);
                 }
             }
         }
@@ -771,10 +770,10 @@ pub fn free_to_pcs_bulk(
     let size = p.len();
     let mut remote_nr = 0usize;
     while i < size {
-        let (slab_idx, _base_pfn) = virt_to_slab(state, p[i])?;
+        let base_pfn = virt_to_slab(model, p[i])?;
         // [the memcg/alloc_tagging hooks — dead; slab_free_hook ≡ true
         //  (the false branch dead — recorded).]
-        if !can_free_to_pcs(state, slab_idx)? {
+        if !can_free_to_pcs(model, base_pfn)? {
             if i != remote_nr {
                 p.swap(remote_nr, i);
             }
@@ -915,7 +914,7 @@ pub fn kmem_cache_free_bulk(
     let mut size = p.len();
     loop {
         let mut df = DetachedFreelist::NONE;
-        size = build_detached_freelist(state, cache_id, p, size, &mut df)?;
+        size = build_detached_freelist(state, model, cache_id, p, size, &mut df)?;
         // [the !df.slab branch — dead (s given: the virt_to_slab
         //  fail-loud — recorded); the kfence_free(df.freelist) branch —
         //  dead (KFENCE off — recorded).]

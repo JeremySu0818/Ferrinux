@@ -19,8 +19,8 @@
 //!   - the per-scenario dumps concatenate in corpus order.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
+    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
 };
 use memblock::RegionList;
 use slub::cache::KmemCacheArgs;
@@ -29,7 +29,7 @@ use slub::free::{kmem_cache_free, kmem_cache_free_bulk};
 use slub::geometry::OrderConfig;
 use slub::init_chain::kmem_cache_init;
 use slub::ksize::ksize;
-use slub::sheaf::{kmem_cache_alloc, kmem_cache_alloc_bulk, SlubState, GFP_KERNEL};
+use slub::sheaf::{GFP_KERNEL, SlubState, kmem_cache_alloc, kmem_cache_alloc_bulk};
 use std::env;
 
 /// The host-test buddy instantiation (F.4d: the OBJECT model — the
@@ -487,7 +487,7 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                                 top_name, name,
                                 "K {name} — the stack entry is a different cache"
                             );
-                            let sz = ksize(&state, obj).unwrap();
+                            let sz = ksize(&state, &model, obj).unwrap();
                             o_lines.push(format!("Z {name} {obj} {sz}"));
                         }
                     }
@@ -551,9 +551,12 @@ fn dump(state: &SlubState, model: &Model) -> String {
     let mut d = String::new();
 
     // Q: the consumption summary (the slab count + the buddy remainders).
+    let mut slab_pfns: Vec<u64> = Vec::new();
+    let mut collect = |p: u64| slab_pfns.push(p);
+    slub::slabmem::for_each_slab(model, &mut collect);
     d.push_str(&format!(
         "Q {} {} {}\n",
-        state.table.len(),
+        slab_pfns.len(),
         list_len(model, 0, MIGRATE_UNMOVABLE as usize),
         list_len(model, 1, MIGRATE_UNMOVABLE as usize),
     ));
@@ -565,20 +568,25 @@ fn dump(state: &SlubState, model: &Model) -> String {
     ));
 
     // L: the slab rows — base_pfn ASCENDING (the harness iterates the
-    // pfn table; the mirror's slot order is insertion order, so sort).
-    let mut rows: Vec<(u64, &slub::slab::SlabEntry)> = Vec::new();
-    for slot in 0..state.table.slots_used() {
-        let e = state.table.entry(slot).unwrap();
-        if e.allocated {
-            rows.push((e.base_pfn, e));
-        }
-    }
-    rows.sort_by_key(|(pfn, _)| *pfn);
-    for (pfn, e) in &rows {
-        let name = state.registry.get(e.cache_id).unwrap().name;
+    // pfn table; the memmap walk is ascending — the sort kept for the
+    // invariant witness).
+    let mut rows: Vec<u64> = slab_pfns;
+    rows.sort_unstable();
+    for pfn in &rows {
+        let name = state
+            .registry
+            .get(slub::slabmem::cache_id(model, *pfn).unwrap())
+            .unwrap()
+            .name;
         d.push_str(&format!(
             "L {} {} {} {} {} {} {}\n",
-            pfn, e.order, e.objects, e.inuse, e.on_partial as i32, name, e.freelist_head,
+            pfn,
+            slub::slabmem::order(model, *pfn).unwrap(),
+            slub::slabmem::objects(model, *pfn).unwrap(),
+            slub::slabmem::inuse(model, *pfn).unwrap(),
+            slub::slabmem::on_partial(model, *pfn).unwrap() as i32,
+            name,
+            slub::slabmem::freelist_head(model, *pfn).unwrap(),
         ));
     }
 

@@ -38,7 +38,7 @@
 //! - [`migratetype_is_mergeable`] (mmzone.h:175-178) — the buddy-merge
 //!   guard both the object free path and the alloc model call.
 
-use memblock::{pfn_down, pfn_up, RegionList};
+use memblock::{RegionList, pfn_down, pfn_up};
 
 // ---------------------------------------------------------------------------
 // Constants (frozen cites).
@@ -280,10 +280,7 @@ impl Iterator for FreeRangeWalk<'_> {
             while self.idx_b < self.reserved.cnt() + 1 {
                 // r_start = idx_b ? r[-1].base + r[-1].size : 0 (:1311)
                 let r_start = if self.idx_b > 0 {
-                    let prev = self
-                        .reserved
-                        .get(self.idx_b - 1)
-                        .expect("idx_b - 1 < cnt");
+                    let prev = self.reserved.get(self.idx_b - 1).expect("idx_b - 1 < cnt");
                     prev.base.wrapping_add(prev.size)
                 } else {
                     0

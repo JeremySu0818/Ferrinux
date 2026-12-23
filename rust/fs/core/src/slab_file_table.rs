@@ -26,32 +26,35 @@
 //!   53     allocated: bool
 //!   54..64 padding (zero)
 
-use buddy::{BuddyObjModel, PageData};
+use buddy::BuddyObjModel;
 use slub::cache::KmemCache;
 use slub::pool::{BackedObjectPool, PoolParts};
 use slub::slab::SlabError;
 
 use super::mount::Path;
-use super::open::{fmode_from_acc_mode, File, FileStore};
+use super::open::{File, FileStore, fmode_from_acc_mode};
 use super::{ENOMEM, MAX_FILES};
 
 /// The record size in backing bytes (one pool object).
 pub const FILE_RECORD_LEN: usize = 64;
 
 /// A file table whose `File` records live in SLUB backing memory —
-/// the page window bytes of the pool's slab (M-B.22; the
-/// `'w`/`'a` lifetimes are the pool's window borrow, see
-/// [`BackedObjectPool`]).
+/// the page window bytes of the pool's slab (M-B.22; B4a: the
+/// `'w`/`'a` lifetimes are the table's borrow of the buddy model —
+/// see [`BackedObjectPool`]).
 pub struct SlabFileTable<'w, 'a: 'w> {
-    pool: BackedObjectPool<'w, 'a>,
+    /// The model borrow (the sole route to the slab records + bytes).
+    model: &'w mut BuddyObjModel<'a>,
+    pool: BackedObjectPool,
     /// Handle -> object address (the fd-table shape).
     slots: [Option<u64>; MAX_FILES],
 }
 
 /// The file table's owned parts after [`SlabFileTable::into_parts`]
-/// (the window borrow separated — [`Self::free_table`] then takes the
-/// model again).
-pub struct SlabFileTableParts {
+/// (the model borrow moves in — [`Self::free_table`] returns it
+/// through the pool's buddy return).
+pub struct SlabFileTableParts<'w, 'a: 'w> {
+    model: &'w mut BuddyObjModel<'a>,
     pool: PoolParts,
     pub slots: [Option<u64>; MAX_FILES],
 }
@@ -72,7 +75,7 @@ impl<'w, 'a: 'w> SlabFileTable<'w, 'a> {
     ) -> Result<Self, SlabError> {
         Ok(Self {
             pool: BackedObjectPool::new(
-                model,
+                &mut *model,
                 zonelist,
                 cache_id,
                 cache,
@@ -81,22 +84,20 @@ impl<'w, 'a: 'w> SlabFileTable<'w, 'a> {
                 alloc_flags,
                 node,
             )?,
+            model,
             slots: core::array::from_fn(|_| None),
         })
     }
 
-    /// Split into the owned [`SlabFileTableParts`] and the window
-    /// borrow (the pool rule: binding the window to `_` ends the
-    /// model borrow before the parts' buddy return).
-    pub fn into_parts(self) -> (SlabFileTableParts, &'w mut PageData<'a>) {
-        let (pool, pages) = self.pool.into_parts();
-        (
-            SlabFileTableParts {
-                pool,
-                slots: self.slots,
-            },
-            pages,
-        )
+    /// Split into the owned [`SlabFileTableParts`] (the model borrow
+    /// moves into the parts — the buddy return runs through
+    /// [`SlabFileTableParts::free_table`]).
+    pub fn into_parts(self) -> SlabFileTableParts<'w, 'a> {
+        SlabFileTableParts {
+            model: self.model,
+            pool: self.pool.into_parts(),
+            slots: self.slots,
+        }
     }
 
     /// The pool's in-use object count.
@@ -110,7 +111,7 @@ impl<'w, 'a: 'w> SlabFileTable<'w, 'a> {
         let Some(slot) = self.slots.iter().position(|s| s.is_none()) else {
             return Err(-ENOMEM);
         };
-        let addr = self.pool.alloc().map_err(|_| -ENOMEM)?;
+        let addr = self.pool.alloc(&mut *self.model).map_err(|_| -ENOMEM)?;
         let file = File {
             f_mode: fmode_from_acc_mode(flags),
             f_flags: flags,
@@ -120,7 +121,7 @@ impl<'w, 'a: 'w> SlabFileTable<'w, 'a> {
         };
         if self.write_record(addr, &file).is_err() {
             // Unreachable: the record fits the 64-byte object.
-            let _ = self.pool.free(addr);
+            let _ = self.pool.free(&mut *self.model, addr);
             return Err(-ENOMEM);
         }
         self.slots[slot] = Some(addr);
@@ -172,7 +173,7 @@ impl<'w, 'a: 'w> SlabFileTable<'w, 'a> {
         if file.count > 0 {
             return self.write_record(addr, &file).is_ok();
         }
-        if self.pool.free(addr).is_err() {
+        if self.pool.free(&mut *self.model, addr).is_err() {
             return false;
         }
         self.slots[handle] = None;
@@ -180,18 +181,18 @@ impl<'w, 'a: 'w> SlabFileTable<'w, 'a> {
     }
 }
 
-impl SlabFileTableParts {
+impl<'w, 'a: 'w> SlabFileTableParts<'w, 'a> {
     /// The pool's in-use object count (0 after [`Self::free_table`]).
     pub fn inuse(&self) -> u32 {
         self.pool.inuse
     }
 
-    /// Release the backing slab to the buddy (the window borrow must
-    /// have ended via [`SlabFileTable::into_parts`] — the caller's
-    /// `let (parts, _) = table.into_parts();`).
-    pub fn free_table(mut self, model: &mut BuddyObjModel<'_>) -> Result<Self, SlabError> {
-        self.pool = self.pool.free_pool(model)?;
-        Ok(self)
+    /// Release the backing slab to the buddy (the model borrow
+    /// travelled with the parts — [`SlabFileTable::into_parts`]).
+    pub fn free_table(self) -> Result<Self, SlabError> {
+        let Self { model, pool, slots } = self;
+        let pool = pool.free_pool(model)?;
+        Ok(Self { model, pool, slots })
     }
 }
 
@@ -216,12 +217,13 @@ impl FileStore for SlabFileTable<'_, '_> {
 impl SlabFileTable<'_, '_> {
     fn read_record(&self, addr: u64) -> Result<File, SlabError> {
         let mut buf = [0u8; FILE_RECORD_LEN];
-        self.pool.read_object(addr, &mut buf)?;
+        self.pool.read_object(&*self.model, addr, &mut buf)?;
         Ok(deserialize(&buf))
     }
 
     fn write_record(&mut self, addr: u64, file: &File) -> Result<(), SlabError> {
-        self.pool.write_object(addr, &serialize(file))
+        self.pool
+            .write_object(&mut *self.model, addr, &serialize(file))
     }
 }
 

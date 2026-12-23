@@ -19,22 +19,26 @@
 //!   32..40 vm_file: u64
 //!   40     allocated: bool
 
-use buddy::{BuddyObjModel, PageData};
+use buddy::BuddyObjModel;
 use slub::cache::KmemCache;
 use slub::pool::{BackedObjectPool, PoolParts};
 use slub::slab::SlabError;
 
-use super::{VmArea, VmaStore, MAX_VMAS, VM_SPECIAL};
+use super::{MAX_VMAS, VM_SPECIAL, VmArea, VmaStore};
 
 /// The record size in backing bytes (one pool object).
 pub const VMA_RECORD_LEN: usize = 64;
 
 /// A sorted VMA store whose records live in SLUB backing memory —
-/// the page window bytes of the pool's slab (M-B.22; the
-/// `'w`/`'a` lifetimes are the pool's window borrow, see
-/// [`BackedObjectPool`]).
+/// the page window bytes of the pool's slab (M-B.22; B4a: the
+/// `'w`/`'a` lifetimes are the store's borrow of the buddy model —
+/// the record model makes memmap and window one object, so the store
+/// holds the model for its lifetime and passes it to the pool per
+/// operation, see [`BackedObjectPool`]).
 pub struct SlabMmStruct<'w, 'a: 'w> {
-    pool: BackedObjectPool<'w, 'a>,
+    /// The model borrow (the sole route to the slab records + bytes).
+    model: &'w mut BuddyObjModel<'a>,
+    pool: BackedObjectPool,
     /// Sorted by `vm_start`; `None` entries only trail the live prefix.
     slots: [Option<u64>; MAX_VMAS],
     pub task_size: u64,
@@ -45,9 +49,10 @@ pub struct SlabMmStruct<'w, 'a: 'w> {
 }
 
 /// The store's owned parts after [`SlabMmStruct::into_parts`] (the
-/// window borrow separated — [`Self::free_mm`] then takes the model
-/// again).
-pub struct SlabMmStructParts {
+/// model borrow moves in — [`Self::free_mm`] returns it through the
+/// pool's buddy return).
+pub struct SlabMmStructParts<'w, 'a: 'w> {
+    model: &'w mut BuddyObjModel<'a>,
     pool: PoolParts,
     pub slots: [Option<u64>; MAX_VMAS],
     pub task_size: u64,
@@ -72,7 +77,7 @@ impl<'w, 'a: 'w> SlabMmStruct<'w, 'a> {
     ) -> Result<Self, SlabError> {
         Ok(Self {
             pool: BackedObjectPool::new(
-                model,
+                &mut *model,
                 zonelist,
                 cache_id,
                 cache,
@@ -81,6 +86,7 @@ impl<'w, 'a: 'w> SlabMmStruct<'w, 'a> {
                 alloc_flags,
                 node,
             )?,
+            model,
             slots: core::array::from_fn(|_| None),
             // The MmStruct::default values.
             task_size: 0x0000_8000_0000_0000,
@@ -91,23 +97,20 @@ impl<'w, 'a: 'w> SlabMmStruct<'w, 'a> {
         })
     }
 
-    /// Split into the owned [`SlabMmStructParts`] and the window
-    /// borrow (the pool rule: binding the window to `_` ends the
-    /// model borrow before the parts' buddy return).
-    pub fn into_parts(self) -> (SlabMmStructParts, &'w mut PageData<'a>) {
-        let (pool, pages) = self.pool.into_parts();
-        (
-            SlabMmStructParts {
-                pool,
-                slots: self.slots,
-                task_size: self.task_size,
-                locked_vm: self.locked_vm,
-                mmap_base: self.mmap_base,
-                brk: self.brk,
-                start_brk: self.start_brk,
-            },
-            pages,
-        )
+    /// Split into the owned [`SlabMmStructParts`] (the model borrow
+    /// moves into the parts — the pool rule: the buddy return runs
+    /// through [`SlabMmStructParts::free_mm`]).
+    pub fn into_parts(self) -> SlabMmStructParts<'w, 'a> {
+        SlabMmStructParts {
+            model: self.model,
+            pool: self.pool.into_parts(),
+            slots: self.slots,
+            task_size: self.task_size,
+            locked_vm: self.locked_vm,
+            mmap_base: self.mmap_base,
+            brk: self.brk,
+            start_brk: self.start_brk,
+        }
     }
 
     /// `mm->map_count`.
@@ -161,9 +164,9 @@ impl<'w, 'a: 'w> SlabMmStruct<'w, 'a> {
         if pos >= MAX_VMAS {
             return Err(-12); // -ENOMEM
         }
-        let addr = self.pool.alloc().map_err(|_| -12)?;
+        let addr = self.pool.alloc(&mut *self.model).map_err(|_| -12)?;
         if self.write_record(addr, &vma).is_err() {
-            let _ = self.pool.free(addr);
+            let _ = self.pool.free(&mut *self.model, addr);
             return Err(-12);
         }
         // Shift the sorted tail right and place the address.
@@ -202,7 +205,7 @@ impl<'w, 'a: 'w> SlabMmStruct<'w, 'a> {
         let Some(addr) = self.slots.get(slot).and_then(|s| *s) else {
             return false;
         };
-        if self.pool.free(addr).is_err() {
+        if self.pool.free(&mut *self.model, addr).is_err() {
             return false;
         }
         for j in slot..self.map_count() - 1 {
@@ -247,12 +250,13 @@ impl<'w, 'a: 'w> SlabMmStruct<'w, 'a> {
 
     fn read_record(&self, addr: u64) -> Result<VmArea, SlabError> {
         let mut buf = [0u8; VMA_RECORD_LEN];
-        self.pool.read_object(addr, &mut buf)?;
+        self.pool.read_object(&*self.model, addr, &mut buf)?;
         Ok(deserialize(&buf))
     }
 
     fn write_record(&mut self, addr: u64, vma: &VmArea) -> Result<(), SlabError> {
-        self.pool.write_object(addr, &serialize(vma))
+        self.pool
+            .write_object(&mut *self.model, addr, &serialize(vma))
     }
 }
 
@@ -279,13 +283,31 @@ pub fn deserialize(buf: &[u8; VMA_RECORD_LEN]) -> VmArea {
     }
 }
 
-impl SlabMmStructParts {
-    /// Release the backing slab to the buddy (the window borrow must
-    /// have ended via [`SlabMmStruct::into_parts`] — the caller's
-    /// `let (parts, _) = mm.into_parts();`).
-    pub fn free_mm(mut self, model: &mut BuddyObjModel<'_>) -> Result<Self, SlabError> {
-        self.pool = self.pool.free_pool(model)?;
-        Ok(self)
+impl<'w, 'a: 'w> SlabMmStructParts<'w, 'a> {
+    /// Release the backing slab to the buddy (the model borrow
+    /// travelled with the parts — [`SlabMmStruct::into_parts`]).
+    pub fn free_mm(self) -> Result<Self, SlabError> {
+        let Self {
+            model,
+            pool,
+            slots,
+            task_size,
+            locked_vm,
+            mmap_base,
+            brk,
+            start_brk,
+        } = self;
+        let pool = pool.free_pool(model)?;
+        Ok(Self {
+            model,
+            pool,
+            slots,
+            task_size,
+            locked_vm,
+            mmap_base,
+            brk,
+            start_brk,
+        })
     }
 }
 
@@ -425,7 +447,7 @@ impl VmaStore for SlabMmStruct<'_, '_> {
                     new_slots[i] = Some(addr);
                 }
                 None => {
-                    let addr = self.pool.alloc().map_err(|_| -12)?;
+                    let addr = self.pool.alloc(&mut *self.model).map_err(|_| -12)?;
                     self.write_record(addr, vma).map_err(|_| -12)?;
                     new_slots[i] = Some(addr);
                 }
@@ -433,7 +455,7 @@ impl VmaStore for SlabMmStruct<'_, '_> {
         }
         self.slots = new_slots;
         for addr in old.iter().skip(vmas.len()).flatten() {
-            let _ = self.pool.free(*addr);
+            let _ = self.pool.free(&mut *self.model, *addr);
         }
         Ok(())
     }

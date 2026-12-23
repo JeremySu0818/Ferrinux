@@ -24,8 +24,8 @@ use buddy::BuddyObjModel;
 use crate::geometry::PAGE_SIZE;
 use crate::kmalloc::KMALLOC_MAX_CACHE_SIZE;
 use crate::ksize::ZERO_SIZE_PTR;
-use crate::sheaf::{kmalloc_charge, kmalloc_large, SlubState};
-use crate::slab::{SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
+use crate::sheaf::{SlubState, kmalloc_charge, kmalloc_large};
+use crate::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError};
 use crate::{gfp, large};
 
 /// `kmalloc_node(size, flags, node)` (slab.h:1054+):
@@ -49,7 +49,7 @@ pub fn kmalloc_node(
         kmalloc_charge(state, model, zonelist, size, gfp, SLAB_ALLOC_DEFAULT, node)?
     };
     if let Some(addr) = addr {
-        zero_if_requested(state, model, addr, size, gfp)?;
+        zero_if_requested(model, addr, size, gfp)?;
     }
     Ok(addr)
 }
@@ -130,8 +130,8 @@ pub fn krealloc(
     if new_size == 0 {
         if p != 0 && p != ZERO_SIZE_PTR {
             // Resolve the owning cache for the slab branch.
-            let cache_id = match crate::sheaf::virt_to_slab(state, p) {
-                Ok((idx, _)) => state.table.entry(idx)?.cache_id,
+            let cache_id = match crate::sheaf::virt_to_slab(model, p) {
+                Ok(base_pfn) => crate::slabmem::cache_id(model, base_pfn)?,
                 Err(SlabError::SlabNotFound(_)) => 0, // the large branch
                 Err(e) => return Err(e),
             };
@@ -145,11 +145,10 @@ pub fn krealloc(
     // The capacity (ks) and the stored orig_size. Slab
     // objects: `get_orig_size` ≡ `object_size` without
     // debug tracking. Large objects: `page_size(page)`.
-    let (ks, is_slab) = match crate::sheaf::virt_to_slab(state, p) {
-        Ok((idx, _)) => {
-            let e = state.table.entry(idx)?;
+    let (ks, is_slab) = match crate::sheaf::virt_to_slab(model, p) {
+        Ok(base_pfn) => {
             // The owning cache's object_size (the bucket size).
-            let cache_id = e.cache_id;
+            let cache_id = crate::slabmem::cache_id(model, base_pfn)?;
             let object_size = state.registry.get(cache_id)?.object_size;
             (object_size, true)
         }
@@ -173,10 +172,10 @@ pub fn krealloc(
     let Some(new) = kmalloc(state, model, zonelist, new_size, gfp)? else {
         return Ok(None);
     };
-    copy_backing(state, model, p, new, core::cmp::min(new_size, ks))?;
+    copy_backing(model, p, new, core::cmp::min(new_size, ks))?;
     // The slab branch of `kfree` needs the owning cache id.
-    let (idx, _) = crate::sheaf::virt_to_slab(state, p)?;
-    let cache_id = state.table.entry(idx)?.cache_id;
+    let base_pfn = crate::sheaf::virt_to_slab(model, p)?;
+    let cache_id = crate::slabmem::cache_id(model, base_pfn)?;
     large::kfree(state, model, zonelist, cache_id, p)?;
     Ok(Some(new))
 }
@@ -184,7 +183,6 @@ pub fn krealloc(
 /// `__GFP_ZERO` zeroing of a slab-backed object (large
 /// allocations take the kasan boundary — module doc).
 fn zero_if_requested(
-    state: &mut SlubState,
     model: &mut BuddyObjModel<'_>,
     addr: u64,
     size: u32,
@@ -193,7 +191,7 @@ fn zero_if_requested(
     if gfp & gfp::GFP_ZERO == 0 {
         return Ok(());
     }
-    if crate::sheaf::virt_to_slab(state, addr).is_err() {
+    if crate::sheaf::virt_to_slab(model, addr).is_err() {
         return Ok(());
     }
     let mut remaining = size as usize;
@@ -201,9 +199,7 @@ fn zero_if_requested(
     while remaining > 0 {
         let chunk = remaining.min(256);
         let zeros = [0u8; 256];
-        state
-            .table
-            .write_bytes(&mut model.page_data, addr + off as u64, &zeros[..chunk])?;
+        crate::slabmem::write_bytes(model, addr + off as u64, &zeros[..chunk])?;
         off += chunk;
         remaining -= chunk;
     }
@@ -214,7 +210,6 @@ fn zero_if_requested(
 /// `memcpy(ret, p, min(new_size, orig_size))` of
 /// `__do_krealloc`'s alloc_new path).
 fn copy_backing(
-    state: &mut SlubState,
     model: &mut BuddyObjModel<'_>,
     src: u64,
     dst: u64,
@@ -225,12 +220,8 @@ fn copy_backing(
     while remaining > 0 {
         let chunk = remaining.min(256);
         let mut buf = [0u8; 256];
-        state
-            .table
-            .read_into(&model.page_data, src + off as u64, &mut buf[..chunk])?;
-        state
-            .table
-            .write_bytes(&mut model.page_data, dst + off as u64, &buf[..chunk])?;
+        crate::slabmem::read_into(model, src + off as u64, &mut buf[..chunk])?;
+        crate::slabmem::write_bytes(model, dst + off as u64, &buf[..chunk])?;
         off += chunk;
         remaining -= chunk;
     }

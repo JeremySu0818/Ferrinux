@@ -82,11 +82,30 @@ pub const ZONEID_MASK: u64 = 0xff;
 /// page-flags.h:903 PGTY_buddy (<<24 into page_type) and the no-type
 /// value (UINT_MAX — identical to the mapcount −1 init).
 pub const PGTY_BUDDY: u32 = 0xf0 << 24;
+/// page-flags.h:908 PGTY_slab — the `page_slab()` membership tag
+/// (mm/slab.h:172-182 checks `page_type >> 24` before the cast;
+/// the B4a slab-metadata carrier, docs/design/backing-owned-pages.md
+/// §7).
+pub const PGTY_SLAB: u32 = 0xf5 << 24;
 pub const PAGE_TYPE_NONE: u32 = u32::MAX;
+
+/// gfp_types.h ___GFP_COMP (1 << 18) — the SLUB caches'
+/// `s->allocflags` base (slub.c:8149 `s->allocflags = __GFP_COMP`;
+/// slub.c:3348 "0 /* __GFP_COMP is implied */" on the nolock leg).
+/// Duplicated from slub's [`gfp`] mirror of the same frozen enum:
+/// the BUDDY consumes the bit at the `prep_new_page` compound leg
+/// (page_alloc.c:1896-1903) and may not depend on slub.
+pub const GFP_COMP: u32 = 1 << 18;
 
 /// list.h LIST_POISON1/2 (the list_del poison values).
 pub const LIST_POISON1: u64 = 0x100;
 pub const LIST_POISON2: u64 = 0x122;
+
+/// poison.h:34 `TAIL_MAPPING` (0x400 + POISON_POINTER_DELTA; the
+/// delta is 0 under the x86-64 reference config — the LIST_POISON
+/// pins above carry the same delta). Written to tail `mapping` by
+/// `prep_compound_tail` (mm/internal.h:828).
+pub const TAIL_MAPPING: u64 = 0x400;
 
 /// The `struct page` mirror (the DWARF layout pin at the module head).
 /// The union words are named for the BUDDY usage (buddy_list next/prev,

@@ -19,10 +19,10 @@ use buddy::BuddyObjModel;
 use crate::flush::pcs_flush_all;
 use crate::gfp;
 use crate::sheaf::{
-    cache_snapshot, free_empty_sheaf, kmem_cache_alloc, sheaf_flush_unused, slab_alloc_node,
-    SlabAllocContext, SlubState,
+    SlabAllocContext, SlubState, cache_snapshot, free_empty_sheaf, kmem_cache_alloc,
+    sheaf_flush_unused, slab_alloc_node,
 };
-use crate::slab::{SlabError, SLAB_ALLOC_DEFAULT};
+use crate::slab::{SLAB_ALLOC_DEFAULT, SlabError};
 
 /// `SHRINK_PROMOTE_MAX` (slub.c:8449 — 32).
 pub const SHRINK_PROMOTE_MAX: usize = 32;
@@ -64,9 +64,7 @@ pub fn kmem_cache_zalloc(
         while remaining > 0 {
             let chunk = remaining.min(256);
             let zeros = [0u8; 256];
-            state
-                .table
-                .write_bytes(&mut model.page_data, addr + off as u64, &zeros[..chunk])?;
+            crate::slabmem::write_bytes(model, addr + off as u64, &zeros[..chunk])?;
             off += chunk;
             remaining -= chunk;
         }
@@ -132,15 +130,16 @@ pub fn __kmem_cache_do_shrink(
     let mut count = 0;
     for i in 0..lists.partial_len() {
         let pfn = lists.partial_at(i)?;
-        let entry = state.table.entry(state.table.find_by_pfn(pfn)?)?;
-        if entry.inuse >= entry.objects {
+        let inuse = crate::slabmem::inuse(model, pfn)?;
+        let objects = crate::slabmem::objects(model, pfn)?;
+        if inuse >= objects {
             return Err(SlabError::ShrinkFullSlabOnPartial(pfn));
         }
-        if entry.inuse == 0 {
+        if inuse == 0 {
             discard[count] = pfn;
             count += 1;
         } else {
-            let bucket = ((entry.objects - entry.inuse) as usize - 1).min(SHRINK_PROMOTE_MAX);
+            let bucket = ((objects - inuse) as usize - 1).min(SHRINK_PROMOTE_MAX);
             retained[kept] = (pfn, bucket);
             kept += 1;
             offsets[bucket] += 1;
@@ -165,9 +164,9 @@ pub fn __kmem_cache_do_shrink(
     let lists = &mut state.node_lists[cache_id as usize];
     lists.rebuild_partial(&rebuilt[..kept])?;
     for &pfn in &discard[..count] {
-        let idx = state.table.find_by_pfn(pfn)?;
-        state.table.set_on_partial(idx, false)?;
-        lists.dec_slabs(state.table.entry(idx)?.objects);
+        crate::slabmem::set_on_partial(model, pfn, false)?;
+        let objects = crate::slabmem::objects(model, pfn)?;
+        lists.dec_slabs(objects);
     }
     for &pfn in &discard[..count] {
         crate::rcu::free_slab_deferred(state, model, cache_id, pfn)?;

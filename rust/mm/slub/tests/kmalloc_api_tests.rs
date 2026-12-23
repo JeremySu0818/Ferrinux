@@ -5,8 +5,8 @@
 //! `krealloc` preserve / copy / free decisions.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
+    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
@@ -15,9 +15,18 @@ use slub::gfp;
 use slub::kmalloc::KmallocCacheType;
 use slub::kmalloc_api::{kcalloc, kmalloc, kmalloc_array, krealloc, kzalloc};
 use slub::ksize::ZERO_SIZE_PTR;
-use slub::sheaf::{new_slab, SlubState, GFP_KERNEL};
-use slub::slab::{alloc_from_new_slab, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
+use slub::sheaf::{GFP_KERNEL, SlubState, new_slab};
+use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError, alloc_from_new_slab};
+use slub::slabmem;
 
+/// The live-slab count (the memmap enumeration — the `Q` summary's
+/// slab count, the old `SlabTable::len` replacement).
+fn slab_count(model: &buddy::BuddyObjModel<'_>) -> usize {
+    let mut n = 0usize;
+    let mut cb = |_| n += 1;
+    slub::slabmem::for_each_slab(model, &mut cb);
+    n
+}
 type Model = BuddyObjModel<'static>;
 const ZONE_BASE: u64 = 0x3000_0000_0000;
 const PMD_ALIGN: u64 = 2 << 20;
@@ -142,8 +151,7 @@ fn setup(state: &mut SlubState, model: &mut Model) {
         let mut out = vec![0u64; count as usize];
         let s = *state.registry.get(id).unwrap();
         alloc_from_new_slab(
-            &mut state.table,
-            &mut model.page_data,
+            &mut *model,
             &mut state.node_lists[id as usize],
             &s,
             base_pfn,
@@ -165,12 +173,12 @@ fn kmalloc_zero_returns_sentinel() {
     let mut state = SlubState::new();
     setup(&mut state, &mut model);
     let zonelist = [ZONE_DMA];
-    let before = state.table.len();
+    let before = slab_count(&model);
     assert_eq!(
         kmalloc(&mut state, &mut model, &zonelist, 0, GFP_KERNEL).unwrap(),
         Some(ZERO_SIZE_PTR)
     );
-    assert_eq!(state.table.len(), before, "no slab allocated for size 0");
+    assert_eq!(slab_count(&model), before, "no slab allocated for size 0");
 }
 
 #[test]
@@ -183,15 +191,8 @@ fn kmalloc_and_kzalloc_zeroing() {
         .unwrap()
         .expect("alloc");
     // Stamp the object, free it back to the main sheaf.
-    state
-        .table
-        .write_bytes(&mut model.page_data, p, &[0xFF; 64])
-        .unwrap();
-    let cache_id = state
-        .table
-        .entry(state.table.find_by_pfn(p >> 12).unwrap())
-        .unwrap()
-        .cache_id;
+    slabmem::write_bytes(&mut model, p, &[0xFF; 64]).unwrap();
+    let cache_id = slabmem::cache_id(&model, p >> 12).unwrap();
     slub::large::kfree(&mut state, &mut model, &zonelist, cache_id, p).unwrap();
     // kzalloc re-takes the same object from the sheaf and zeroes it.
     let q = kzalloc(&mut state, &mut model, &zonelist, 64, GFP_KERNEL)
@@ -199,10 +200,7 @@ fn kmalloc_and_kzalloc_zeroing() {
         .expect("kzalloc");
     assert_eq!(q, p);
     let mut buf = [0xFFu8; 64];
-    state
-        .table
-        .read_into(&model.page_data, q, &mut buf)
-        .unwrap();
+    slabmem::read_into(&model, q, &mut buf).unwrap();
     assert!(buf.iter().all(|&b| b == 0), "kzalloc must zero the object");
 }
 
@@ -237,10 +235,7 @@ fn krealloc_preserve_grow_and_zero_size() {
     let p = kmalloc(&mut state, &mut model, &zonelist, 64, GFP_KERNEL)
         .unwrap()
         .expect("alloc");
-    state
-        .table
-        .write_bytes(&mut model.page_data, p, &[0xAB; 64])
-        .unwrap();
+    slabmem::write_bytes(&mut model, p, &[0xAB; 64]).unwrap();
     // Shrink within the bucket (object_size 128): preserved.
     assert_eq!(
         krealloc(&mut state, &mut model, &zonelist, p, 32, GFP_KERNEL).unwrap(),
@@ -252,10 +247,7 @@ fn krealloc_preserve_grow_and_zero_size() {
         .expect("grow");
     assert_ne!(q, p);
     let mut buf = [0u8; 64];
-    state
-        .table
-        .read_into(&model.page_data, q, &mut buf)
-        .unwrap();
+    slabmem::read_into(&model, q, &mut buf).unwrap();
     assert!(buf.iter().all(|&b| b == 0xAB), "the first 64 bytes move");
     // Zero size: free and return the sentinel.
     assert_eq!(

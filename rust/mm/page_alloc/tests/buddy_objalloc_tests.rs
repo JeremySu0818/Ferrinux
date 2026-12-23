@@ -14,10 +14,10 @@
 //! deltas, and the pageblock map flips.
 
 use buddy::{
-    mobility_disabled_from_present, zone_spans, BuddyObjError, BuddyObjModel, MemmapSpan,
-    PageArena, SectionTable, ALLOC_NOFRAGMENT, MAX_NR_ZONES, MIGRATE_MOVABLE, MIGRATE_RECLAIMABLE,
-    MIGRATE_TYPES, MIGRATE_UNMOVABLE, NR_PAGE_ORDERS, NR_SECTION_ROOTS, PAGES_PER_SECTION, PG_LRU,
-    SECTION_MAP_SIZE, ZONE_DMA, ZONE_DMA32,
+    ALLOC_NOFRAGMENT, BuddyObjError, BuddyObjModel, MAX_NR_ZONES, MIGRATE_MOVABLE,
+    MIGRATE_RECLAIMABLE, MIGRATE_TYPES, MIGRATE_UNMOVABLE, MemmapSpan, NR_PAGE_ORDERS,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, PG_LRU, PageArena, SECTION_MAP_SIZE, SectionTable,
+    ZONE_DMA, ZONE_DMA32, mobility_disabled_from_present, zone_spans,
 };
 
 const ZONE_BASE: u64 = 0x3000_0000_0000;
@@ -247,7 +247,7 @@ fn claim_full_order9() {
     assert_eq!(ac.migratetype, MIGRATE_UNMOVABLE);
     let p = fx
         .model
-        .get_page_from_freelist(&fx.zonelist(), 9, 0, &ac)
+        .get_page_from_freelist(0, &fx.zonelist(), 9, 0, &ac)
         .expect("chain")
         .expect("the FULL claim");
     assert_eq!(p, 0);
@@ -291,7 +291,7 @@ fn claim_partial_moves_block_and_allocs() {
     let ac = fx.model.prepare_alloc_context(0);
     let p = fx
         .model
-        .get_page_from_freelist(&fx.zonelist(), 0, 0, &ac)
+        .get_page_from_freelist(0, &fx.zonelist(), 0, 0, &ac)
         .expect("chain")
         .expect("the PARTIAL claim (512 free >= 256)");
     assert_eq!(p, 0, "the moved U list keeps the walk order (tail inserts)");
@@ -340,7 +340,7 @@ fn claim_threshold_fail_falls_to_steal() {
     assert_eq!(ac.migratetype, MIGRATE_MOVABLE);
     let p = fx
         .model
-        .get_page_from_freelist(&fx.zonelist(), 4, 0, &ac)
+        .get_page_from_freelist(8, &fx.zonelist(), 4, 0, &ac)
         .expect("chain")
         .expect("the steal after the threshold fail");
     assert_eq!(p, 1024);
@@ -368,7 +368,7 @@ fn nofragment_gate_returns_none() {
     let ac = fx.model.prepare_alloc_context(0);
     let p = fx
         .model
-        .get_page_from_freelist(&fx.zonelist(), 0, ALLOC_NOFRAGMENT, &ac)
+        .get_page_from_freelist(0, &fx.zonelist(), 0, ALLOC_NOFRAGMENT, &ac)
         .expect("chain");
     assert_eq!(p, None, "the NOFRAGMENT gate returns NULL");
     // The lists are untouched.
@@ -404,7 +404,7 @@ fn lru_pair(apply_marks: bool) -> (u64, Vec<u64>, Vec<u64>, u8) {
     let ac = fx.model.prepare_alloc_context(8); // MOVABLE.
     let p = fx
         .model
-        .get_page_from_freelist(&fx.zonelist(), 4, 0, &ac)
+        .get_page_from_freelist(8, &fx.zonelist(), 4, 0, &ac)
         .expect("chain")
         .expect("the MOVABLE order-4 alloc");
     (
@@ -451,7 +451,7 @@ fn zonelist_walk_prefers_the_highest_zone() {
     assert_eq!(ac.highest_zoneidx, ZONE_DMA32);
     let p = fx
         .model
-        .get_page_from_freelist(&fx.zonelist(), 0, 0, &ac)
+        .get_page_from_freelist(4, &fx.zonelist(), 0, 0, &ac)
         .expect("chain")
         .expect("some");
     assert_eq!(
@@ -467,7 +467,7 @@ fn zonelist_walk_prefers_the_highest_zone() {
     assert_eq!(ac.highest_zoneidx, ZONE_DMA);
     let p = fx
         .model
-        .get_page_from_freelist(&fx.zonelist(), 0, 0, &ac)
+        .get_page_from_freelist(1, &fx.zonelist(), 0, 0, &ac)
         .expect("chain")
         .expect("some");
     assert_eq!(fx.model.memmap.page(p).unwrap().zonenum(), ZONE_DMA as u64);
@@ -500,7 +500,7 @@ fn exhausted_returns_none() {
         .collect();
     let p = fx
         .model
-        .get_page_from_freelist(&zl, 0, 0, &ac)
+        .get_page_from_freelist(0, &zl, 0, 0, &ac)
         .expect("chain");
     assert_eq!(p, None);
 }

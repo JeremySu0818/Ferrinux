@@ -21,26 +21,48 @@
 //! model (the M-B.11d-d TEST_CAP 64 pattern).
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA, ZONE_DMA32,
+    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
+    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, ZONE_DMA32, zone_spans,
 };
 use memblock::RegionList;
-use slub::cache::{calculate_min_partial, KmemCache, SLAB_KMALLOC};
+use slub::cache::{KmemCache, SLAB_KMALLOC, calculate_min_partial};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
 use slub::kmalloc::KmallocCacheType;
 use slub::sheaf::{
     __alloc_empty_sheaf, __kmem_cache_free_bulk, __pcs_replace_empty_main, __slab_free,
-    __slab_try_return_freelist, alloc_from_pcs, build_detached_freelist, free_empty_sheaf,
-    get_from_partial, get_from_partial_node, init_percpu_sheaves, kmalloc_charge,
-    kmalloc_index_decode, kmalloc_objs, kmalloc_type_decode, kmem_cache_alloc, new_slab,
-    refill_sheaf, sheaf_flush_unused, size_mul, Barn, DetachedFreelist, SlubState,
-    GFP_CONSTRAINT_MASK, GFP_KERNEL, GFP_NOWAIT, GFP_RECLAIM_MASK, GFP_SLAB_BUG_MASK,
-    NR_POSSIBLE_CPUS, OBJCGS_CLEAR_MASK, SHEAF_BOOTSTRAP, SHEAF_CAP, SHEAF_NONE, SHEAF_POOL_CAP,
+    __slab_try_return_freelist, Barn, DetachedFreelist, GFP_CONSTRAINT_MASK, GFP_KERNEL,
+    GFP_NOWAIT, GFP_RECLAIM_MASK, GFP_SLAB_BUG_MASK, NR_POSSIBLE_CPUS, OBJCGS_CLEAR_MASK,
+    SHEAF_BOOTSTRAP, SHEAF_CAP, SHEAF_NONE, SHEAF_POOL_CAP, SlubState, alloc_from_pcs,
+    build_detached_freelist, free_empty_sheaf, get_from_partial, get_from_partial_node,
+    init_percpu_sheaves, kmalloc_charge, kmalloc_index_decode, kmalloc_objs, kmalloc_type_decode,
+    kmem_cache_alloc, new_slab, refill_sheaf, sheaf_flush_unused, size_mul,
 };
 use slub::slab::{
-    alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
+    NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError, alloc_from_new_slab, object_address,
 };
+use slub::slabmem;
+
+/// B4a: the record view (replaces the deleted side-table snapshot) —
+/// the `struct slab` mirror fields read from the buddy memmap record
+/// through `slub::slabmem` (docs/design/backing-owned-pages.md §7).
+struct SlabView {
+    inuse: u32,
+    objects: u32,
+    on_partial: bool,
+    cache_id: u32,
+    freelist_head: i32,
+}
+
+fn slab_view(model: &buddy::BuddyObjModel<'_>, pfn: u64) -> SlabView {
+    SlabView {
+        inuse: slub::slabmem::inuse(model, pfn).unwrap(),
+        objects: slub::slabmem::objects(model, pfn).unwrap(),
+        on_partial: slub::slabmem::on_partial(model, pfn).unwrap(),
+        cache_id: slub::slabmem::cache_id(model, pfn).unwrap(),
+        freelist_head: slub::slabmem::freelist_head(model, pfn).unwrap(),
+    }
+}
 
 /// The host-test buddy instantiation (F.4d: the OBJECT model — the
 /// runtime-owner re-anchor; see the fixture below for the layout.
@@ -164,11 +186,7 @@ fn seeded_model() -> Model {
 
 /// The fixture zone of a pfn (the two-zone layout).
 fn seed_zone(pfn: u64) -> usize {
-    if pfn < 0x1000 {
-        ZONE_DMA
-    } else {
-        ZONE_DMA32
-    }
+    if pfn < 0x1000 { ZONE_DMA } else { ZONE_DMA32 }
 }
 
 /// The fixture zonelist (the populated zones DESCENDING — the payload
@@ -226,7 +244,7 @@ fn setup_ab(state: &mut SlubState) -> (u32, u32) {
 /// plumbing — cache_id + the state's lists).
 fn take_from_slab(
     state: &mut SlubState,
-    pages: &mut buddy::PageData<'_>,
+    model: &mut buddy::BuddyObjModel<'_>,
     cache_id: u32,
     base_pfn: u64,
     out: &mut [u64],
@@ -234,8 +252,7 @@ fn take_from_slab(
 ) {
     let s = *state.registry.get(cache_id).unwrap();
     alloc_from_new_slab(
-        &mut state.table,
-        pages,
+        model,
         &mut state.node_lists[cache_id as usize],
         &s,
         base_pfn,
@@ -511,8 +528,8 @@ fn sh3_charging_recursion() {
     assert_eq!(state.sheaf_pool.get(sheaf).unwrap().cache_id, a);
     assert_eq!(state.sheaf_pool.get(sheaf).unwrap().capacity, 4);
     // B's slab state (the charging consumed object 0).
-    let b_idx = state.table.find_by_pfn(300).unwrap();
-    let e = state.table.entry(b_idx).unwrap();
+    let b_idx = 300;
+    let e = slab_view(&model, b_idx);
     assert_eq!(e.cache_id, b);
     assert_eq!(e.inuse, 1);
     assert_eq!(e.objects, 64);
@@ -535,7 +552,7 @@ fn sh3_charging_recursion() {
     .unwrap()
     .expect("the charging succeeds");
     assert_eq!(sheaf2, 1);
-    assert_eq!(state.table.entry(b_idx).unwrap().inuse, 2);
+    assert_eq!(slabmem::inuse(&model, b_idx).unwrap(), 2);
     assert_eq!(state.vmstat.unreclaimable_b, 4096, "no new slab");
 
     // The NO_RECURSE guard: A2 = the kmalloc cache with capacity 4 +
@@ -578,9 +595,9 @@ fn sh3_charging_recursion() {
     .unwrap();
     assert!(charged.is_some(), "the charging via the slow path");
     // A2's slab @301 (the charging object).
-    let a2_idx = state.table.find_by_pfn(301).unwrap();
-    assert_eq!(state.table.entry(a2_idx).unwrap().cache_id, a2);
-    assert_eq!(state.table.entry(a2_idx).unwrap().inuse, 1);
+    let a2_idx = 301;
+    assert_eq!(slabmem::cache_id(&model, a2_idx).unwrap(), a2);
+    assert_eq!(slabmem::inuse(&model, a2_idx).unwrap(), 1);
     // The pool: the outer sheaf slot (the charging address discarded —
     // the pool slot abstraction).
     let outer = charged.unwrap();
@@ -625,8 +642,8 @@ fn sh4_init_percpu_sheaves() {
     assert_ne!(m0, m3);
     // B: 1 slab, inuse 4 (the 4 charging objects), the freelist
     // 4→...→63, partial, the vmstat +4096.
-    let b_idx = state.table.find_by_pfn(300).unwrap();
-    let e = state.table.entry(b_idx).unwrap();
+    let b_idx = 300;
+    let e = slab_view(&model, b_idx);
     assert_eq!(e.cache_id, b);
     assert_eq!(e.inuse, 4);
     assert_eq!(e.freelist_head, 4);
@@ -669,8 +686,8 @@ fn sh5_alloc_entry_lifo() {
         .expect("the alloc succeeds");
     assert_eq!(obj1, object_address(301, 64, 3), "the LIFO pop (object 3)");
     // A's slab @301: inuse 4, the freelist 4→...→63, partial.
-    let a_idx = state.table.find_by_pfn(301).unwrap();
-    let e = state.table.entry(a_idx).unwrap();
+    let a_idx = 301;
+    let e = slab_view(&model, a_idx);
     assert_eq!(e.cache_id, a);
     assert_eq!(e.inuse, 4);
     assert_eq!(e.freelist_head, 4);
@@ -720,7 +737,7 @@ fn sh5_alloc_entry_lifo() {
     assert_eq!(obj5, object_address(301, 64, 7), "the LIFO pop (object 7)");
     // P301: inuse 8 (the try_return), the freelist head 8, on_partial,
     // the partial list [P301] (the try_return TAIL re-add).
-    let e = state.table.entry(a_idx).unwrap();
+    let e = slab_view(&model, a_idx);
     assert_eq!(e.inuse, 8);
     assert_eq!(e.freelist_head, 8);
     assert!(e.on_partial);
@@ -783,8 +800,8 @@ fn sh6_refill_collection() {
     assert_eq!(s401, 401);
     // The takes: P400 count 61 (3 free), P401 count 59 (5 free).
     let mut out = [0u64; 64];
-    take_from_slab(&mut state, &mut model.page_data, a, 400, &mut out, 61);
-    take_from_slab(&mut state, &mut model.page_data, a, 401, &mut out, 59);
+    take_from_slab(&mut state, &mut model, a, 400, &mut out, 61);
+    take_from_slab(&mut state, &mut model, a, 401, &mut out, 59);
     // The partial list order: [P401, P400] (the HEAD-add order).
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_len(), 2);
@@ -813,28 +830,22 @@ fn sh6_refill_collection() {
     assert_eq!(sheaf.objects[3], object_address(401, 64, 62));
     // P401: the try_return state (inuse 63, the freelist 63→NULL,
     // on_partial, partial TAIL re-add).
-    let i401 = state.table.find_by_pfn(401).unwrap();
-    let e = state.table.entry(i401).unwrap();
+    let i401 = 401;
+    let e = slab_view(&model, i401);
     assert_eq!(e.inuse, 63);
     assert_eq!(e.freelist_head, 63);
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, i401, 63)
-            .unwrap(),
+        slabmem::get_freepointer(&model, i401, 64, 0, 63).unwrap(),
         -1
     );
     assert!(e.on_partial);
     // P400: untouched (inuse 61, the freelist 61→62→63, on_partial).
-    let i400 = state.table.find_by_pfn(400).unwrap();
-    let e = state.table.entry(i400).unwrap();
+    let i400 = 400;
+    let e = slab_view(&model, i400);
     assert_eq!(e.inuse, 61);
     assert_eq!(e.freelist_head, 61);
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, i400, 61)
-            .unwrap(),
+        slabmem::get_freepointer(&model, i400, 64, 0, 61).unwrap(),
         62
     );
     assert!(e.on_partial);
@@ -866,8 +877,8 @@ fn sh6_refill_collection() {
     .expect("block 402")
     .base_pfn;
     assert_eq!(s402, 402);
-    take_from_slab(&mut state, &mut model.page_data, a, 402, &mut out, 63); // 1 free
-                                                                            // The partial: [P402, P400, P401] (the P402 add HEAD).
+    take_from_slab(&mut state, &mut model, a, 402, &mut out, 63); // 1 free
+    // The partial: [P402, P400, P401] (the P402 add HEAD).
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_at(0).unwrap(), 402);
     // The refill (min = max = 2): NOTE — the baseline's to_fill =
@@ -891,27 +902,21 @@ fn sh6_refill_collection() {
     assert_eq!(sheaf.objects[0], object_address(402, 64, 63));
     assert_eq!(sheaf.objects[1], object_address(400, 64, 61));
     // P400: the try_return (inuse 62, the freelist 62→63, 63→NULL).
-    let i400 = state.table.find_by_pfn(400).unwrap();
-    let e = state.table.entry(i400).unwrap();
+    let i400 = 400;
+    let e = slab_view(&model, i400);
     assert_eq!(e.inuse, 62);
     assert_eq!(e.freelist_head, 62);
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, i400, 62)
-            .unwrap(),
+        slabmem::get_freepointer(&model, i400, 64, 0, 62).unwrap(),
         63
     );
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, i400, 63)
-            .unwrap(),
+        slabmem::get_freepointer(&model, i400, 64, 0, 63).unwrap(),
         -1
     );
     // P402: fully consumed (inuse 64, the freelist NULL, off partial).
-    let i402 = state.table.find_by_pfn(402).unwrap();
-    let e = state.table.entry(i402).unwrap();
+    let i402 = 402;
+    let e = slab_view(&model, i402);
     assert_eq!(e.inuse, 64);
     assert_eq!(e.freelist_head, -1);
     assert!(!e.on_partial);
@@ -960,7 +965,7 @@ fn sh7_get_from_partial_node() {
     .expect("block 500");
     assert_eq!(slab.base_pfn, 500);
     let mut out = [0u64; 1];
-    take_from_slab(&mut state, &mut model.page_data, a, 500, &mut out, 1);
+    take_from_slab(&mut state, &mut model, a, 500, &mut out, 1);
     assert_eq!(out[0], object_address(500, 64, 0));
 
     // The take 1: object 1 (the freelist head), new head 2, inuse 2.
@@ -968,10 +973,10 @@ fn sh7_get_from_partial_node() {
         .unwrap()
         .expect("the take");
     assert_eq!(obj, object_address(500, 64, 1));
-    let idx = state.table.find_by_pfn(500).unwrap();
-    assert_eq!(state.table.entry(idx).unwrap().inuse, 2);
-    assert_eq!(state.table.freelist_head(idx).unwrap(), 2);
-    assert!(state.table.entry(idx).unwrap().on_partial);
+    let idx = 500;
+    assert_eq!(slabmem::inuse(&model, idx).unwrap(), 2);
+    assert_eq!(slabmem::freelist_head(&model, idx).unwrap(), 2);
+    assert!(slabmem::on_partial(&model, idx).unwrap());
 
     // The take 2: object 2 → the head 3.
     assert_eq!(
@@ -989,16 +994,16 @@ fn sh7_get_from_partial_node() {
             .expect("the take");
         assert_eq!(obj, object_address(500, 64, expect_idx));
     }
-    assert_eq!(state.table.freelist_head(idx).unwrap(), 63);
+    assert_eq!(slabmem::freelist_head(&model, idx).unwrap(), 63);
     let obj = get_from_partial(&mut state, &mut model, a, NUMA_NO_NODE, 0)
         .unwrap()
         .expect("the last take");
     assert_eq!(obj, object_address(500, 64, 63));
-    assert_eq!(state.table.freelist_head(idx).unwrap(), -1);
+    assert_eq!(slabmem::freelist_head(&model, idx).unwrap(), -1);
     // remove_partial: off the list + the on_partial clear.
-    assert!(!state.table.entry(idx).unwrap().on_partial);
+    assert!(!slabmem::on_partial(&model, idx).unwrap());
     assert_eq!(state.node_lists[a as usize].partial_len(), 0);
-    assert_eq!(state.table.entry(idx).unwrap().inuse, 64);
+    assert_eq!(slabmem::inuse(&model, idx).unwrap(), 64);
     // The empty partial → None again.
     assert_eq!(
         get_from_partial(&mut state, &mut model, a, NUMA_NO_NODE, 0).unwrap(),
@@ -1052,7 +1057,7 @@ fn sh8_free_core() {
     .expect("600");
     assert_eq!(slab.base_pfn, 600);
     let mut out = [0u64; 64];
-    take_from_slab(&mut state, &mut model.page_data, a, 600, &mut out, 64); // FULL — not on partial
+    take_from_slab(&mut state, &mut model, a, 600, &mut out, 64); // FULL — not on partial
     let slab = new_slab(
         &mut state,
         &mut model,
@@ -1065,7 +1070,7 @@ fn sh8_free_core() {
     .unwrap()
     .expect("601");
     assert_eq!(slab.base_pfn, 601);
-    take_from_slab(&mut state, &mut model.page_data, a, 601, &mut out, 30);
+    take_from_slab(&mut state, &mut model, a, 601, &mut out, 30);
     let slab = new_slab(
         &mut state,
         &mut model,
@@ -1078,7 +1083,7 @@ fn sh8_free_core() {
     .unwrap()
     .expect("602");
     assert_eq!(slab.base_pfn, 602);
-    take_from_slab(&mut state, &mut model.page_data, a, 602, &mut out, 2);
+    take_from_slab(&mut state, &mut model, a, 602, &mut out, 2);
     // The partial: [P602, P601] (the HEAD-add order; S600 full — off).
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_len(), 2);
@@ -1095,7 +1100,7 @@ fn sh8_free_core() {
         object_address(600, 64, 7),
     ];
     let mut df = DetachedFreelist::NONE;
-    let remaining = build_detached_freelist(&mut state, a, &mut p, 3, &mut df).unwrap();
+    let remaining = build_detached_freelist(&mut state, &model, a, &mut p, 3, &mut df).unwrap();
     assert_eq!(remaining, 1, "the returned region [obj3]");
     assert_eq!(df.base_pfn, 600, "the first take's slab");
     assert_eq!(df.cnt(), 2, "obj7 + obj5 (the match after the skip)");
@@ -1117,7 +1122,7 @@ fn sh8_free_core() {
         object_address(600, 64, 7),
     ];
     let mut df1b = DetachedFreelist::NONE;
-    let rem1b = build_detached_freelist(&mut state, a, &mut p1b, 4, &mut df1b).unwrap();
+    let rem1b = build_detached_freelist(&mut state, &model, a, &mut p1b, 4, &mut df1b).unwrap();
     assert_eq!(rem1b, 3, "the look-ahead break region");
     assert_eq!(df1b.cnt(), 1, "the first take only");
     assert_eq!(df1b.chain[0], 7);
@@ -1136,7 +1141,7 @@ fn sh8_free_core() {
         object_address(601, 64, 14),
     ];
     let mut df2 = DetachedFreelist::NONE;
-    let rem2 = build_detached_freelist(&mut state, a, &mut p2, 4, &mut df2).unwrap();
+    let rem2 = build_detached_freelist(&mut state, &model, a, &mut p2, 4, &mut df2).unwrap();
     assert_eq!(rem2, 2, "the returned region [obj10, obj11]");
     assert_eq!(df2.base_pfn, 601);
     assert_eq!(df2.cnt(), 2);
@@ -1153,7 +1158,7 @@ fn sh8_free_core() {
     // order — head obj5, tail obj7, cnt 2). ---
     let mut p3 = [object_address(600, 64, 5), object_address(600, 64, 7)];
     let mut df3 = DetachedFreelist::NONE;
-    let rem3 = build_detached_freelist(&mut state, a, &mut p3, 2, &mut df3).unwrap();
+    let rem3 = build_detached_freelist(&mut state, &model, a, &mut p3, 2, &mut df3).unwrap();
     assert_eq!(rem3, 0, "both kept");
     assert_eq!(df3.cnt(), 2);
     assert_eq!(df3.chain[0], 7);
@@ -1162,22 +1167,13 @@ fn sh8_free_core() {
     // head-first [5, 7]: next[5] = 7, next[7] = -1 (the old head
     // NULL); the freelist head 5; add_partial TAIL.
     __slab_free(&mut state, &mut model, df3).unwrap();
-    let i600 = state.table.find_by_pfn(600).unwrap();
-    let e = state.table.entry(i600).unwrap();
+    let i600 = 600;
+    let e = slab_view(&model, i600);
     assert_eq!(e.inuse, 62);
     assert_eq!(e.freelist_head, 5);
+    assert_eq!(slabmem::get_freepointer(&model, i600, 64, 0, 5).unwrap(), 7);
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, i600, 5)
-            .unwrap(),
-        7
-    );
-    assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, i600, 7)
-            .unwrap(),
+        slabmem::get_freepointer(&model, i600, 64, 0, 7).unwrap(),
         -1
     );
     assert!(e.on_partial);
@@ -1190,17 +1186,14 @@ fn sh8_free_core() {
     // the freelist non-NULL → no list manipulation). Free S601.obj3.
     let mut p4 = [object_address(601, 64, 3)];
     let mut df4 = DetachedFreelist::NONE;
-    build_detached_freelist(&mut state, a, &mut p4, 1, &mut df4).unwrap();
+    build_detached_freelist(&mut state, &model, a, &mut p4, 1, &mut df4).unwrap();
     __slab_free(&mut state, &mut model, df4).unwrap();
-    let i601 = state.table.find_by_pfn(601).unwrap();
-    let e = state.table.entry(i601).unwrap();
+    let i601 = 601;
+    let e = slab_view(&model, i601);
     assert_eq!(e.inuse, 29, "the inuse decrement");
     assert_eq!(e.freelist_head, 3, "the freed object = the new head");
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, i601, 3)
-            .unwrap(),
+        slabmem::get_freepointer(&model, i601, 64, 0, 3).unwrap(),
         30,
         "the chain merge onto the old head"
     );
@@ -1221,19 +1214,16 @@ fn sh8_free_core() {
     // the freelist = the chain, the partial TAIL re-add).
     let lists = &mut state.node_lists[a as usize];
     lists.remove_partial(602).unwrap();
-    state
-        .table
-        .set_on_partial(state.table.find_by_pfn(602).unwrap(), false)
-        .unwrap();
-    let i602 = state.table.find_by_pfn(602).unwrap();
-    state.table.freelist_detach(i602).unwrap();
-    assert_eq!(state.table.freelist_head(i602).unwrap(), -1);
+    slabmem::set_on_partial(&mut model, 602, false).unwrap();
+    let i602 = 602;
+    slabmem::freelist_detach(&mut model, i602).unwrap();
+    assert_eq!(slabmem::freelist_head(&model, i602).unwrap(), -1);
     let mut chain602 = [0u32; 64];
     for (i, c) in chain602.iter_mut().enumerate().take(62) {
         *c = (i + 2) as u32; // the chain 2→3→...→63
     }
     assert!(__slab_try_return_freelist(&mut state, &mut model, a, 602, &chain602[..62]).unwrap());
-    let e = state.table.entry(i602).unwrap();
+    let e = slab_view(&model, i602);
     assert_eq!(e.inuse, 2);
     assert_eq!(e.freelist_head, 2);
     assert!(e.on_partial);
@@ -1259,14 +1249,14 @@ fn sh8_free_core() {
     .unwrap()
     .expect("603");
     assert_eq!(slab.base_pfn, 603);
-    take_from_slab(&mut state, &mut model.page_data, a, 603, &mut out, 1);
+    take_from_slab(&mut state, &mut model, a, 603, &mut out, 1);
     assert_eq!(state.node_lists[a as usize].partial_len(), 4);
     let mut p5 = [object_address(603, 64, 0)];
     let mut df5 = DetachedFreelist::NONE;
-    build_detached_freelist(&mut state, a, &mut p5, 1, &mut df5).unwrap();
+    build_detached_freelist(&mut state, &model, a, &mut p5, 1, &mut df5).unwrap();
     __slab_free(&mut state, &mut model, df5).unwrap();
-    let i603 = state.table.find_by_pfn(603).unwrap();
-    let e = state.table.entry(i603).unwrap();
+    let i603 = 603;
+    let e = slab_view(&model, i603);
     assert_eq!(e.inuse, 0);
     assert!(e.on_partial, "the empty slab stays (nr_partial 4 < 5)");
     assert_eq!(state.node_lists[a as usize].partial_len(), 4);
@@ -1294,7 +1284,7 @@ fn sh8_free_core() {
     .unwrap()
     .expect("604");
     assert_eq!(slab.base_pfn, 604);
-    take_from_slab(&mut state, &mut model.page_data, a, 604, &mut out, 63); // 1 free → partial (len 5)
+    take_from_slab(&mut state, &mut model, a, 604, &mut out, 63); // 1 free → partial (len 5)
     assert_eq!(state.node_lists[a as usize].partial_len(), 5);
     let slab = new_slab(
         &mut state,
@@ -1311,7 +1301,7 @@ fn sh8_free_core() {
     // The take 0 (the inuse-0 slab → the full chain; partial HEAD —
     // the len 6). Then the partial-HEAD take (S605 is the head) →
     // object 0, inuse 1.
-    take_from_slab(&mut state, &mut model.page_data, a, 605, &mut out, 0);
+    take_from_slab(&mut state, &mut model, a, 605, &mut out, 0);
     assert_eq!(state.node_lists[a as usize].partial_len(), 6);
     let obj = get_from_partial_node(&mut state, &mut model, a)
         .unwrap()
@@ -1320,13 +1310,11 @@ fn sh8_free_core() {
     // Free obj0 → inuse 0 + the nr_partial 6 >= 5 → the discard.
     let mut p6 = [object_address(605, 64, 0)];
     let mut df6 = DetachedFreelist::NONE;
-    build_detached_freelist(&mut state, a, &mut p6, 1, &mut df6).unwrap();
+    build_detached_freelist(&mut state, &model, a, &mut p6, 1, &mut df6).unwrap();
     __slab_free(&mut state, &mut model, df6).unwrap();
-    // The entry cleared (the tombstone) + the buddy return.
-    assert_eq!(
-        state.table.find_by_pfn(605),
-        Err(SlabError::SlabNotFound(605))
-    );
+    // The record's PGTY_slab tag dropped (the buddy free's page_type
+    // reset — the B4a teardown) + the buddy return.
+    assert!(!slabmem::is_slab(&model, 605), "the slab is gone");
     assert_eq!(
         list_pfns(&model, ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize),
         vec![605],
@@ -1466,7 +1454,7 @@ fn sh11_sheaf_flush() {
     .expect("800");
     assert_eq!(slab.base_pfn, 800);
     let mut out = [0u64; 4];
-    take_from_slab(&mut state, &mut model.page_data, a, 800, &mut out, 4);
+    take_from_slab(&mut state, &mut model, a, 800, &mut out, 4);
     let sheaf_id = state.sheaf_pool.alloc(a, 4).unwrap();
     {
         let sheaf = state.sheaf_pool.get_mut(sheaf_id).unwrap();
@@ -1482,22 +1470,13 @@ fn sh11_sheaf_flush() {
     // the old head 4 (0→1→2→3→4→...→63), inuse 0.
     sheaf_flush_unused(&mut state, &mut model, a, sheaf_id).unwrap();
     assert_eq!(state.sheaf_pool.get(sheaf_id).unwrap().size, 0);
-    let idx = state.table.find_by_pfn(800).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let idx = 800;
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0, "the chain head = the last taken");
+    assert_eq!(slabmem::get_freepointer(&model, idx, 64, 0, 0).unwrap(), 1);
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 0)
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 3)
-            .unwrap(),
+        slabmem::get_freepointer(&model, idx, 64, 0, 3).unwrap(),
         4,
         "the merge onto the old freelist"
     );
@@ -1539,7 +1518,7 @@ fn sh11_sheaf_flush() {
     .expect("801");
     assert_eq!(slab2.base_pfn, 801);
     let mut out2 = [0u64; 1];
-    take_from_slab(&mut state, &mut model.page_data, a, 801, &mut out2, 1);
+    take_from_slab(&mut state, &mut model, a, 801, &mut out2, 1);
     assert_eq!(state.node_lists[a as usize].partial_len(), 2);
     // Hmm — the partial HEAD after the S801 add = P801 — but the S800
     // take above used the head... (the S800 take ran BEFORE the S801
@@ -1550,31 +1529,19 @@ fn sh11_sheaf_flush() {
     __kmem_cache_free_bulk(&mut state, &mut model, a, &mut p).unwrap();
     // S801: inuse 0, the freelist head 0, next[0] = 1 (the old head),
     // on partial (no manipulation — the nr_partial 2 < 5).
-    let i801 = state.table.find_by_pfn(801).unwrap();
-    let e = state.table.entry(i801).unwrap();
+    let i801 = 801;
+    let e = slab_view(&model, i801);
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0);
-    assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, i801, 0)
-            .unwrap(),
-        1
-    );
+    assert_eq!(slabmem::get_freepointer(&model, i801, 64, 0, 0).unwrap(), 1);
     assert!(e.on_partial);
     // S800: inuse 0, the freelist head 0, next[0] = 1 (the old head —
     // the head after the earlier take was 1), on partial.
-    let i800 = state.table.find_by_pfn(800).unwrap();
-    let e = state.table.entry(i800).unwrap();
+    let i800 = 800;
+    let e = slab_view(&model, i800);
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0);
-    assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, i800, 0)
-            .unwrap(),
-        1
-    );
+    assert_eq!(slabmem::get_freepointer(&model, i800, 64, 0, 0).unwrap(), 1);
     assert!(e.on_partial);
     // The partial list unchanged (no manipulation).
     assert_eq!(state.node_lists[a as usize].partial_len(), 2);
@@ -1823,8 +1790,8 @@ fn km2_kmalloc_objs_product_decode() {
     .unwrap()
     .expect("the alloc succeeds");
     assert_eq!(obj, object_address(300, 64, 0), "the new_slab object 0");
-    let b_idx = state.table.find_by_pfn(300).unwrap();
-    let e = state.table.entry(b_idx).unwrap();
+    let b_idx = 300;
+    let e = slab_view(&model, b_idx);
     assert_eq!(e.cache_id, b);
     assert_eq!(e.inuse, 1);
     assert!(e.on_partial);
@@ -1845,7 +1812,7 @@ fn km2_kmalloc_objs_product_decode() {
     .unwrap()
     .expect("the alloc succeeds");
     assert_eq!(obj2, object_address(300, 64, 1), "the partial take");
-    assert_eq!(state.table.entry(b_idx).unwrap().inuse, 2);
+    assert_eq!(slabmem::inuse(&model, b_idx).unwrap(), 2);
     assert_eq!(state.vmstat.unreclaimable_b, 4096, "no new slab");
 }
 
@@ -1908,10 +1875,12 @@ fn lp1_large_path_success_order2() {
     assert!(!state.large_kmalloc.contains(404));
     assert!(!state.large_kmalloc.contains(399));
     // The buddy supply consumed (the o2 list empty — conservation).
-    assert!(model
-        .rmqueue(ZONE_DMA, 2, 0, MIGRATE_UNMOVABLE)
-        .unwrap()
-        .is_none());
+    assert!(
+        model
+            .rmqueue(ZONE_DMA, 2, 0, MIGRATE_UNMOVABLE)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

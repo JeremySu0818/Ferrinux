@@ -128,8 +128,26 @@ pages, slab.rs:391) + `chunk_owner` + `find_chunk_run`
   (there is none); the pool/large rechecks re-run unchanged as
   consumers.
 - **B4**: metadata into the memmap (retire `SLAB_CAP`) — its own
-  design pass; the `backing` row stays `work` until B4's
+  design pass (§7); the `backing` row stays `work` until B4's
   outcome is either implemented or re-tracked as its own row.
+  - **B4a (landed this commit)**: the `struct slab` record
+    overlay on the DWARF-pinned head-page slots (`slabmem`):
+    flags@0 (SL_partial/SL_pfmemalloc), slab_cache@8,
+    freelist head@16 (index encoding @32-slot — documented
+    deviation), counters@40 (inuse|objects|frozen),
+    page_type@48 = PGTY_slab; order read through the buddy's
+    compound mirror (`__GFP_COMP` prep). `SlabTable`,
+    `SLAB_CAP` and `SlabTableOverflow` DELETE (membership =
+    the PGTY_slab cast; teardown = the buddy free's
+    `page_type` reset, `free_record` runs BEFORE
+    `model.free_page` in upstream textual order); the pool/
+    file-table/vma stores hold the model borrow and every
+    record op takes `&mut BuddyObjModel`. The 129-slab
+    witness (`backing_no_slab_count_bound`) now asserts the
+    full PGTY_slab record set.
+  - **B4b (open)**: the partial chains at `slab_list`
+    @16/@24 — retire `NODE_LIST_CAP` with memmap-intrusive
+    partial links (the >64-partial pin).
 - **B5**: payload window wiring (arch island) + boot matrix
   (reg/flag 2048 + compare gates; run at low host load per the
   reclaim-20261223 drift lesson).

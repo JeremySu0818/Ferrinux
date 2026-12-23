@@ -6,19 +6,28 @@
 //! remaining slabs.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
+    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
-use slub::sheaf::{new_slab, SlubState, GFP_KERNEL};
+use slub::sheaf::{GFP_KERNEL, SlubState, new_slab};
 use slub::shrink::{
     __kmem_cache_do_shrink, kmem_cache_alloc_node, kmem_cache_shrink, kmem_cache_zalloc,
 };
-use slub::slab::{alloc_from_new_slab, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
+use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError, alloc_from_new_slab};
+use slub::slabmem;
 
+/// The live-slab count (the memmap enumeration — the `Q` summary's
+/// slab count, the old `SlabTable::len` replacement).
+fn slab_count(model: &buddy::BuddyObjModel<'_>) -> usize {
+    let mut n = 0usize;
+    let mut cb = |_| n += 1;
+    slub::slabmem::for_each_slab(model, &mut cb);
+    n
+}
 type Model = BuddyObjModel<'static>;
 const ZONE_BASE: u64 = 0x3000_0000_0000;
 const PMD_ALIGN: u64 = 2 << 20;
@@ -120,8 +129,7 @@ fn make_slab(state: &mut SlubState, model: &mut Model, cache_id: u32, base_pfn: 
         let mut out = vec![0u64; take as usize];
         let s = *state.registry.get(cache_id).unwrap();
         alloc_from_new_slab(
-            &mut state.table,
-            &mut model.page_data,
+            &mut *model,
             &mut state.node_lists[cache_id as usize],
             &s,
             base_pfn,
@@ -131,8 +139,8 @@ fn make_slab(state: &mut SlubState, model: &mut Model, cache_id: u32, base_pfn: 
         .unwrap();
     } else {
         // A fresh slab: mark it partial with its accounting.
-        let idx = state.table.find_by_pfn(base_pfn).unwrap();
-        state.table.set_on_partial(idx, true).unwrap();
+        let idx = base_pfn;
+        slabmem::set_on_partial(&mut *model, idx, true).unwrap();
         state.node_lists[cache_id as usize].inc_slabs(64);
     }
 }
@@ -165,7 +173,7 @@ fn do_shrink_discards_empty_and_promotes() {
     assert_eq!(lists.partial_at(0).unwrap(), 3001);
     assert_eq!(lists.partial_at(1).unwrap(), 3002);
     assert_eq!(lists.partial_at(2).unwrap(), 3003);
-    assert!(state.table.find_by_pfn(3000).is_err(), "empty slab freed");
+    assert!(!slabmem::is_slab(&model, 3000), "empty slab freed");
     assert_eq!(lists.nr_slabs, 3);
     assert_eq!(lists.total_objects, 3 * 64);
 }
@@ -182,7 +190,7 @@ fn do_shrink_all_empty_returns_zero() {
         __kmem_cache_do_shrink(&mut state, &mut model, &zonelist, a).unwrap(),
         0
     );
-    assert!(state.table.is_empty());
+    assert!(slab_count(&model) == 0);
     assert_eq!(state.node_lists[a as usize].nr_slabs, 0);
 }
 
@@ -226,8 +234,7 @@ fn kmem_cache_zalloc_zeroes_and_alloc_node() {
     let mut out = [0u64; 1];
     let s = *state.registry.get(a).unwrap();
     alloc_from_new_slab(
-        &mut state.table,
-        &mut model.page_data,
+        &mut model,
         &mut state.node_lists[a as usize],
         &s,
         slab.base_pfn,
@@ -242,25 +249,19 @@ fn kmem_cache_zalloc_zeroes_and_alloc_node() {
     state.cache_sheaves[a as usize].percpu[0].main = main;
 
     // Stamp the object, free it, then zalloc re-takes it zeroed.
-    state
-        .table
-        .write_bytes(&mut model.page_data, out[0], &[0xFF; 64])
-        .unwrap();
+    slabmem::write_bytes(&mut model, out[0], &[0xFF; 64]).unwrap();
     slub::free::kmem_cache_free(&mut state, &mut model, &zonelist, a, out[0]).unwrap();
     let q = kmem_cache_zalloc(&mut state, &mut model, &zonelist, a, GFP_KERNEL)
         .unwrap()
         .expect("zalloc");
     assert_eq!(q, out[0]);
     let mut buf = [0xFFu8; 64];
-    state
-        .table
-        .read_into(&model.page_data, q, &mut buf)
-        .unwrap();
+    slabmem::read_into(&model, q, &mut buf).unwrap();
     assert!(buf.iter().all(|&b| b == 0));
 
     // alloc_node on the BSP node works; a bad node fails loud.
     let r = kmem_cache_alloc_node(&mut state, &mut model, &zonelist, a, GFP_KERNEL, 0);
-    assert!(r.is_ok());
+    assert!(r.unwrap().is_some(), "the alloc succeeded");
     assert_eq!(
         kmem_cache_alloc_node(&mut state, &mut model, &zonelist, a, GFP_KERNEL, 5),
         Err(SlabError::UnexpectedNode(5))
@@ -283,12 +284,12 @@ fn kmem_cache_shrink_flushes_then_shrinks() {
         kmem_cache_shrink(&mut state, &mut model, &zonelist, a).unwrap(),
         0
     );
-    assert!(state.table.is_empty());
+    assert!(slab_count(&model) == 0);
 }
 
 #[test]
 fn shrink_defers_typesafe_pages_and_preserves_ownership_on_queue_failure() {
-    use slub::rcu::{synchronize_rcu, RcuKind, RCU_QUEUE_CAP};
+    use slub::rcu::{RCU_QUEUE_CAP, RcuKind, synchronize_rcu};
     for full in [false, true] {
         let mut model = seeded_model();
         let mut state = SlubState::new();
@@ -297,7 +298,7 @@ fn shrink_defers_typesafe_pages_and_preserves_ownership_on_queue_failure() {
         let id = state.registry.insert(cache).unwrap();
         make_slab(&mut state, &mut model, id, 3050, 0);
         state.node_lists[id as usize].add_partial(3050).unwrap();
-        let idx = state.table.find_by_pfn(3050).unwrap();
+        let idx = 3050;
         let charge = state.vmstat.unreclaimable_b;
         assert_ne!(charge, 0);
         if full {
@@ -310,7 +311,7 @@ fn shrink_defers_typesafe_pages_and_preserves_ownership_on_queue_failure() {
             );
             assert_eq!(state.node_lists[id as usize].partial_at(0).unwrap(), 3050);
             assert_eq!(state.node_lists[id as usize].nr_slabs, 1);
-            assert!(state.table.entry(idx).unwrap().on_partial);
+            assert!(slabmem::on_partial(&model, idx).unwrap());
             assert_eq!(state.vmstat.unreclaimable_b, charge);
         } else {
             assert_eq!(
@@ -319,9 +320,9 @@ fn shrink_defers_typesafe_pages_and_preserves_ownership_on_queue_failure() {
             );
             assert_eq!(state.rcu.pending_len(), 1);
             assert_eq!(state.vmstat.unreclaimable_b, charge);
-            assert!(!state.table.entry(idx).unwrap().on_partial);
+            assert!(!slabmem::on_partial(&model, idx).unwrap());
             synchronize_rcu(&mut state, &mut model, &[ZONE_DMA]).unwrap();
-            assert!(state.table.is_empty());
+            assert!(slab_count(&model) == 0);
             assert_eq!(state.vmstat.unreclaimable_b, 0);
         }
     }
@@ -347,7 +348,7 @@ fn shrink_barn_flush_uses_the_same_typesafe_discard_gate() {
         Ok(0)
     );
     assert_eq!(state.rcu.pending_len(), 1);
-    assert!(state.table.find_by_pfn(3060).is_ok());
+    assert!(slabmem::is_slab(&model, 3060));
     slub::rcu::synchronize_rcu(&mut state, &mut model, &[ZONE_DMA]).unwrap();
-    assert!(state.table.is_empty());
+    assert!(slab_count(&model) == 0);
 }

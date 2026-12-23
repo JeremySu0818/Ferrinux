@@ -28,7 +28,7 @@
 //! Every item cites the frozen baseline (v7.3.9 `d88db0afbbce`).
 
 use crate::cache::{SLAB_STORE_USER, SLAB_TYPESAFE_BY_RCU};
-use crate::sheaf::{virt_to_slab, SlubState};
+use crate::sheaf::{SlubState, virt_to_slab};
 use crate::slab::SlabError;
 
 /// `ZERO_SIZE_PTR` (include/linux/slab.h:271 — `((void *)16)`).
@@ -48,9 +48,13 @@ pub const ZERO_SIZE_PTR: u64 = 16;
 /// 5. (`obj_exts_in_object(slab)` → `s->inuse` — DEAD: SLAB_OBJ_EXT
 ///    off — the per-slab bit never set (recorded)).
 /// 6. else `s->size`.
-pub fn slab_ksize(state: &SlubState, idx: usize) -> Result<u32, SlabError> {
-    let e = state.table.entry(idx)?;
-    let s = crate::sheaf::cache_snapshot(state, e.cache_id)?;
+pub fn slab_ksize(
+    state: &SlubState,
+    model: &buddy::BuddyObjModel<'_>,
+    base_pfn: u64,
+) -> Result<u32, SlabError> {
+    let cache_id = crate::slabmem::cache_id(model, base_pfn)?;
+    let s = crate::sheaf::cache_snapshot(state, cache_id)?;
     // [2./3. the debug/KASAN branches — dead (recorded).]
     // 4. the RCU/STORE_USER → inuse branch.
     if s.flags & (SLAB_TYPESAFE_BY_RCU | SLAB_STORE_USER) != 0 {
@@ -78,17 +82,21 @@ pub fn slab_ksize(state: &SlubState, idx: usize) -> Result<u32, SlabError> {
 ///    slub_debug_orig_size gate false (STORE_USER off + SLUB_DEBUG_ON
 ///    unset) (recorded)).
 /// 5. `slab_ksize(slab)`.
-pub fn __ksize(state: &SlubState, object: u64) -> Result<u32, SlabError> {
+pub fn __ksize(
+    state: &SlubState,
+    model: &buddy::BuddyObjModel<'_>,
+    object: u64,
+) -> Result<u32, SlabError> {
     // 1. the zero-size gate.
     if object == ZERO_SIZE_PTR {
         return Ok(0);
     }
     // [2. the large-kmalloc back-off — corpus-UNREACHABLE (recorded).]
     // 3. the slab lookup (the fail-loud replaces the WARN_ON fallback).
-    let (idx, _base_pfn) = virt_to_slab(state, object)?;
+    let base_pfn = virt_to_slab(model, object)?;
     // [4. skip_orig_size_check ≡ no-op (recorded).]
     // 5. the slab size.
-    slab_ksize(state, idx)
+    slab_ksize(state, model, base_pfn)
 }
 
 /// `ksize(objp)` (slub.c:6794-6815) — the public size-query entry.
@@ -100,12 +108,16 @@ pub fn __ksize(state: &SlubState, object: u64) -> Result<u32, SlabError> {
 /// 2. [`kasan_check_byte(objp)` — ≡ true (KASAN off — recorded).]
 /// 3. `kfence_ksize(objp) ?: __ksize(objp)` — kfence_ksize ≡ 0 (KFENCE
 ///    off — recorded) → `__ksize`.
-pub fn ksize(state: &SlubState, objp: u64) -> Result<u32, SlabError> {
+pub fn ksize(
+    state: &SlubState,
+    model: &buddy::BuddyObjModel<'_>,
+    objp: u64,
+) -> Result<u32, SlabError> {
     // 1. the zero-or-null gate.
     if objp <= ZERO_SIZE_PTR {
         return Ok(0);
     }
     // [2. kasan_check_byte ≡ true — recorded.]
     // [3. kfence_ksize ≡ 0 → __ksize — recorded.]
-    __ksize(state, objp)
+    __ksize(state, model, objp)
 }

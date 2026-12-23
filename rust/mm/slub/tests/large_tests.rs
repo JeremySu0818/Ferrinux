@@ -5,15 +5,15 @@
 //! free path; slab objects still go through `slab_free`.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
+    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
 };
 use memblock::RegionList;
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
 use slub::large::{free_large_kmalloc, kfree, large_kmalloc_size};
-use slub::sheaf::{kmalloc_large, new_slab, SlubState, GFP_KERNEL};
-use slub::slab::{alloc_from_new_slab, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
+use slub::sheaf::{GFP_KERNEL, SlubState, kmalloc_large, new_slab};
+use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError, alloc_from_new_slab};
 
 type Model = BuddyObjModel<'static>;
 const ZONE_BASE: u64 = 0x3000_0000_0000;
@@ -223,8 +223,7 @@ fn kfree_slab_object_uses_slab_path() {
     let mut out = [0u64; 1];
     let s = *state.registry.get(a).unwrap();
     alloc_from_new_slab(
-        &mut state.table,
-        &mut model.page_data,
+        &mut model,
         &mut state.node_lists[a as usize],
         &s,
         slab.base_pfn,

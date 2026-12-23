@@ -24,10 +24,10 @@ use buddy::BuddyObjModel;
 
 use crate::cache::{KmemCache, SLAB_TYPESAFE_BY_RCU};
 use crate::sheaf::{
-    free_empty_sheaf, sheaf_flush_unused, SlubState, MAX_EMPTY_SHEAVES, MAX_FULL_SHEAVES,
-    SHEAF_NONE,
+    MAX_EMPTY_SHEAVES, MAX_FULL_SHEAVES, SHEAF_NONE, SlubState, free_empty_sheaf,
+    sheaf_flush_unused,
 };
-use crate::slab::{free_slab, SlabError};
+use crate::slab::{SlabError, free_slab};
 
 /// The deferred reclamation work: a sheaf or a slab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,7 +161,7 @@ pub fn rcu_free_slab(
     base_pfn: u64,
 ) -> Result<(), SlabError> {
     let cache: KmemCache = *state.registry.get(cache_id)?;
-    free_slab(model, &mut state.table, &mut state.vmstat, &cache, base_pfn)
+    free_slab(model, &mut state.vmstat, &cache, base_pfn)
 }
 
 /// `free_slab` (slub.c:3554): `SLAB_TYPESAFE_BY_RCU` slabs are

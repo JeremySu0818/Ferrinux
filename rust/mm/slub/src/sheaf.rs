@@ -66,15 +66,15 @@
 use buddy::BuddyObjModel;
 
 use crate::cache::{KmemCache, SIZEOF_VOID_P, SLAB_KMALLOC, SLAB_SHEAF_OBJECTS_OFFSET};
-use crate::geometry::{fls, get_order, MAX_PAGE_ORDER, PAGE_SIZE};
+use crate::geometry::{MAX_PAGE_ORDER, PAGE_SIZE, fls, get_order};
 use crate::gfp;
 use crate::kmalloc::{
-    size_index_elem, KmallocCacheType, KMALLOC_MAX_CACHE_SIZE, KMALLOC_SIZE_INDEX, NR_KMALLOC_TYPES,
+    KMALLOC_MAX_CACHE_SIZE, KMALLOC_SIZE_INDEX, KmallocCacheType, NR_KMALLOC_TYPES, size_index_elem,
 };
 use crate::slab::{
-    alloc_flags_allow_spinning, alloc_from_new_slab, allocate_slab, object_address, object_index,
-    CacheRegistry, LargeKmallocTable, NodeLists, SlabAlloc, SlabError, SlabTable, SlabVmstat,
-    CACHE_CAP, MAX_OBJS_PER_SLAB, NODE_LIST_CAP, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
+    CACHE_CAP, CacheRegistry, LargeKmallocTable, MAX_OBJS_PER_SLAB, NODE_LIST_CAP, NUMA_NO_NODE,
+    NodeLists, SLAB_ALLOC_DEFAULT, SlabAlloc, SlabError, SlabVmstat, alloc_flags_allow_spinning,
+    alloc_from_new_slab, allocate_slab, object_address, object_index,
 };
 
 // ---------------------------------------------------------------------------
@@ -825,9 +825,11 @@ pub struct SlabAllocContext {
 // ---------------------------------------------------------------------------
 
 /// The c.2 umbrella state — the allocation-path working set: the c.1
-/// core (the side table + the registry + the vmstat) + the sheaf layer
-/// (the pool + the per-cache node lists/barns/sheaves parallel to the
-/// registry ids) + the kmalloc map + the init-window `gfp_allowed_mask`.
+/// core (the registry + the vmstat) + the sheaf layer (the pool + the
+/// per-cache node lists/barns/sheaves parallel to the registry ids) +
+/// the kmalloc map + the init-window `gfp_allowed_mask`. The slab
+/// metadata lives in the buddy memmap records (B4a —
+/// [`crate::slabmem`]); the state carries no slab table.
 ///
 /// The per-cache organization (the §3.13 refinement — the node partial
 /// lists are PER-CACHE: `s->per_node[node].node` — each cache allocates
@@ -838,8 +840,6 @@ pub struct SlabAllocContext {
 /// init-chain wiring (recorded refinement).
 #[derive(Debug)]
 pub struct SlubState {
-    /// The slab side table (c.1).
-    pub table: SlabTable,
     /// The cache registry (c.1).
     pub registry: CacheRegistry,
     /// The slab vmstat (c.1).
@@ -896,7 +896,6 @@ impl SlubState {
     /// The fresh state (the init-window defaults).
     pub const fn new() -> Self {
         Self {
-            table: SlabTable::new(),
             registry: CacheRegistry::new(),
             vmstat: SlabVmstat {
                 reclaimable_b: 0,
@@ -1258,13 +1257,20 @@ impl DetachedFreelist {
 }
 
 /// `virt_to_slab(object)` (slub.c:2098 et al. — the page→slab
-/// lookup) — the model: the side-table address lookup. Fail-loud on
-/// the missing entry. (pub — the c.3 free path's `kmem_cache_free`/
-/// `slab_free` entry.)
-pub fn virt_to_slab(state: &SlubState, addr: u64) -> Result<(usize, u64), SlabError> {
-    let idx = state.table.find_by_addr(addr)?;
-    let e = state.table.entry(idx)?;
-    Ok((idx, e.base_pfn))
+/// lookup) — the model (B4a): the `page_slab()` membership cast
+/// (mm/slab.h:172-182 — compound_head + the `PGTY_slab` gate) via
+/// [`crate::slabmem::page_slab_of_addr`]; the base pfn key IS the
+/// identity (no side-table lookup). Fail-loud on a missing slab
+/// (the `page_slab()`-miss analogue, carrier [`SlabError::SlabNotFound`]
+/// keyed by `addr`): an address whose pfn has NO struct page record
+/// is the pin's `pfn_valid` miss — never a slab — so the raw
+/// [`SlabError::PfnUnbacked`] maps to the slab-miss carrier here.
+/// (pub — the c.3 free path's `kmem_cache_free`/`slab_free` entry.)
+pub fn virt_to_slab(model: &BuddyObjModel<'_>, addr: u64) -> Result<u64, SlabError> {
+    crate::slabmem::page_slab_of_addr(model, addr).map_err(|e| match e {
+        SlabError::PfnUnbacked(_) => SlabError::SlabNotFound(addr),
+        e => e,
+    })
 }
 
 /// `build_detached_freelist(s, size, p, df)` (slub.c:7248-7310) — the
@@ -1291,6 +1297,7 @@ pub fn virt_to_slab(state: &SlubState, addr: u64) -> Result<(usize, u64), SlabEr
 /// the caller's continuation).
 pub fn build_detached_freelist(
     state: &mut SlubState,
+    model: &BuddyObjModel<'_>,
     cache_id: u32,
     p: &mut [u64],
     mut size: usize,
@@ -1302,7 +1309,7 @@ pub fn build_detached_freelist(
     // 1. the first take (from the tail).
     size -= 1;
     let object = p[size];
-    let (slab_idx, base_pfn) = virt_to_slab(state, object)?;
+    let base_pfn = virt_to_slab(model, object)?;
 
     // [The !s branch (the kfree large path — free_large_kmalloc): dead
     //  (s given — the flush/bulk callers). The is_kfence_address: dead.]
@@ -1322,8 +1329,8 @@ pub fn build_detached_freelist(
     while size != 0 {
         size -= 1;
         let object = p[size];
-        let (s_idx, b_pfn) = virt_to_slab(state, object)?;
-        if s_idx == slab_idx && b_pfn == base_pfn {
+        let b_pfn = virt_to_slab(model, object)?;
+        if b_pfn == base_pfn {
             // The kept object → the chain prepend.
             let idx = object_index(b_pfn, stride, object)?;
             if df.chain_len as usize >= MAX_OBJS_PER_SLAB {
@@ -1381,13 +1388,12 @@ pub fn __slab_free(
     df: DetachedFreelist,
 ) -> Result<(), SlabError> {
     let s = cache_snapshot(state, df.cache_id)?;
-    let idx = state.table.find_by_pfn(df.base_pfn)?;
-    let old_freelist = state.table.freelist_head(idx)?;
+    let (stride, offset) = (s.size, s.offset);
+    let base_pfn = df.base_pfn;
+    let old_freelist = crate::slabmem::freelist_head(model, base_pfn)?;
     let was_full = old_freelist == -1;
-    let (inuse, objects) = {
-        let e = state.table.entry(idx)?;
-        (e.inuse, e.objects)
-    };
+    let inuse = crate::slabmem::inuse(model, base_pfn)?;
+    let objects = crate::slabmem::objects(model, base_pfn)?;
     let new_inuse = if inuse < df.cnt() {
         return Err(SlabError::InuseUnderflow(inuse, df.cnt()));
     } else {
@@ -1397,7 +1403,7 @@ pub fn __slab_free(
     // In this exclusive model a full callback queue must reject a discard
     // before the freelist and node accounting transfer ownership.
     if new_inuse == 0
-        && (was_full || state.table.entry(idx)?.on_partial)
+        && (was_full || crate::slabmem::on_partial(model, base_pfn)?)
         && state.node_lists[df.cache_id as usize].partial_len() as u32 >= s.min_partial
         && s.flags & crate::cache::SLAB_TYPESAFE_BY_RCU != 0
         && state.rcu.pending_len() == crate::rcu::RCU_QUEUE_CAP
@@ -1410,15 +1416,11 @@ pub fn __slab_free(
     for i in 0..chain_len.saturating_sub(1) {
         let obj = df.chain[chain_len - 1 - i];
         let nxt = df.chain[chain_len - 2 - i];
-        state
-            .table
-            .set_freepointer(&mut model.page_data, idx, obj, nxt as i32)?;
+        crate::slabmem::set_freepointer(model, base_pfn, stride, offset, obj, nxt as i32)?;
     }
-    state
-        .table
-        .set_freepointer(&mut model.page_data, idx, df.tail(), old_freelist)?;
-    state.table.set_freelist_head(idx, df.head() as i32)?;
-    state.table.set_inuse(idx, new_inuse)?;
+    crate::slabmem::set_freepointer(model, base_pfn, stride, offset, df.tail(), old_freelist)?;
+    crate::slabmem::set_freelist_head(model, base_pfn, df.head() as i32)?;
+    crate::slabmem::set_inuse(model, base_pfn, new_inuse)?;
 
     // [The cmpxchg retry loop — single-threaded: direct apply
     //  (recorded). system_has_freelist_aba/__CMPXCHG_DOUBLE — the
@@ -1431,7 +1433,7 @@ pub fn __slab_free(
     if new_inuse == 0 || was_full {
         // n = get_node(s, slab_nid(slab) ≡ 0); the speculative lock;
         //  the on_node_partial read.
-        on_node_partial = state.table.entry(idx)?.on_partial;
+        on_node_partial = crate::slabmem::on_partial(model, base_pfn)?;
         took_lock = true;
     }
 
@@ -1452,7 +1454,7 @@ pub fn __slab_free(
         if !was_full {
             // remove_partial (list_del + clear_node_partial_state).
             lists.remove_partial(df.base_pfn)?;
-            state.table.set_on_partial(idx, false)?;
+            crate::slabmem::set_on_partial(model, base_pfn, false)?;
         }
         // discard_slab (slub.c:3571-3575 — dec_slabs_node + free_slab).
         lists.dec_slabs(objects);
@@ -1462,7 +1464,7 @@ pub fn __slab_free(
     if was_full {
         // The objects left in the slab; it was full → add to partial.
         lists.add_partial_tail(df.base_pfn)?;
-        state.table.set_on_partial(idx, true)?;
+        crate::slabmem::set_on_partial(model, base_pfn, true)?;
     }
     Ok(())
 }
@@ -1489,12 +1491,13 @@ pub fn __slab_try_return_freelist(
     base_pfn: u64,
     chain: &[u32],
 ) -> Result<bool, SlabError> {
-    let idx = state.table.find_by_pfn(base_pfn)?;
-    let old_freelist = state.table.freelist_head(idx)?;
+    let s = cache_snapshot(state, cache_id)?;
+    let (stride, offset) = (s.size, s.offset);
+    let old_freelist = crate::slabmem::freelist_head(model, base_pfn)?;
     if old_freelist != -1 {
         return Ok(false);
     }
-    let inuse = state.table.entry(idx)?.inuse;
+    let inuse = crate::slabmem::inuse(model, base_pfn)?;
     let cnt = chain.len() as u32;
     let new_inuse = if inuse < cnt {
         return Err(SlabError::InuseUnderflow(inuse, cnt));
@@ -1504,20 +1507,23 @@ pub fn __slab_try_return_freelist(
     // The chain write (head-first; the tail's next = the old freelist
     //  head = -1 — the gate).
     for i in 0..chain.len().saturating_sub(1) {
-        state
-            .table
-            .set_freepointer(&mut model.page_data, idx, chain[i], chain[i + 1] as i32)?;
+        crate::slabmem::set_freepointer(
+            model,
+            base_pfn,
+            stride,
+            offset,
+            chain[i],
+            chain[i + 1] as i32,
+        )?;
     }
     if let Some(&last) = chain.last() {
-        state
-            .table
-            .set_freepointer(&mut model.page_data, idx, last, -1)?;
+        crate::slabmem::set_freepointer(model, base_pfn, stride, offset, last, -1)?;
     }
-    state.table.set_freelist_head(idx, chain[0] as i32)?;
-    state.table.set_inuse(idx, new_inuse)?;
+    crate::slabmem::set_freelist_head(model, base_pfn, chain[0] as i32)?;
+    crate::slabmem::set_inuse(model, base_pfn, new_inuse)?;
     // add_partial(n, slab, ADD_TO_TAIL) + set_node_partial_state.
     state.node_lists[cache_id as usize].add_partial_tail(base_pfn)?;
-    state.table.set_on_partial(idx, true)?;
+    crate::slabmem::set_on_partial(model, base_pfn, true)?;
     Ok(true)
 }
 
@@ -1542,7 +1548,7 @@ pub fn __kmem_cache_free_bulk(
     }
     loop {
         let mut df = DetachedFreelist::NONE;
-        size = build_detached_freelist(state, cache_id, p, size, &mut df)?;
+        size = build_detached_freelist(state, model, cache_id, p, size, &mut df)?;
         // [The !df.slab / kfence_free branches — dead (s given; kfence
         //  off — recorded).]
         __slab_free(state, model, df)?;
@@ -1610,6 +1616,7 @@ impl Default for PartialBulkContext {
 /// [`NodeLists::detach_partial_prefix`].
 pub fn get_partial_node_bulk(
     state: &mut SlubState,
+    model: &mut BuddyObjModel<'_>,
     cache_id: u32,
     pc: &mut PartialBulkContext,
     min_objects: u32,
@@ -1626,11 +1633,9 @@ pub fn get_partial_node_bulk(
     let mut i = 0usize;
     while i < lists.partial_len() {
         let pfn = lists.partial_at(i)?;
-        let idx = state.table.find_by_pfn(pfn)?;
-        let e = *state.table.entry(idx)?;
         // [pfmemalloc_match ≡ true (recorded) — the mismatch flush
         //  (the first/last range resets) dead.]
-        let slab_free = e.objects - e.inuse;
+        let slab_free = crate::slabmem::objects(model, pfn)? - crate::slabmem::inuse(model, pfn)?;
         // "we have already min and this would get us over the max"
         if pc.total_free >= min_objects && pc.total_free + slab_free > max_objects {
             break;
@@ -1638,7 +1643,7 @@ pub fn get_partial_node_bulk(
         // clear_node_partial_state(n, slab) — the collection moves it
         //  off the list (the on_partial clear; the nr_partial-- = the
         //  prefix detach below).
-        state.table.set_on_partial(idx, false)?;
+        crate::slabmem::set_on_partial(model, pfn, false)?;
         pc.slabs[pc.len] = pfn;
         pc.len += 1;
         pc.total_free += slab_free;
@@ -1684,25 +1689,23 @@ pub fn get_from_partial_node(
     }
     // 2. the HEAD slab take.
     let pfn = lists.partial_at(0)?;
-    let idx = state.table.find_by_pfn(pfn)?;
-    let old_freelist = state.table.freelist_head(idx)?;
+    let old_freelist = crate::slabmem::freelist_head(model, pfn)?;
     if old_freelist == -1 {
         // The invariant: on-partial ⟹ non-NULL freelist (the flow
         //  discipline — fail-loud).
         return Err(SlabError::FreelistEmpty);
     }
-    let new_freelist = state
-        .table
-        .get_freepointer(&model.page_data, idx, old_freelist as u32)?;
-    let inuse = state.table.entry(idx)?.inuse;
+    let new_freelist =
+        crate::slabmem::get_freepointer(model, pfn, s.size, s.offset, old_freelist as u32)?;
+    let inuse = crate::slabmem::inuse(model, pfn)?;
     // [The cmpxchg retry — single-threaded: direct apply (recorded).]
-    state.table.set_inuse(idx, inuse + 1)?;
-    state.table.set_freelist_head(idx, new_freelist)?;
+    crate::slabmem::set_inuse(model, pfn, inuse + 1)?;
+    crate::slabmem::set_freelist_head(model, pfn, new_freelist)?;
     let object = object_address(pfn, s.size, old_freelist as u32);
     if new_freelist == -1 {
         // remove_partial(n, slab) — the slab became full.
         lists.remove_partial(pfn)?;
-        state.table.set_on_partial(idx, false)?;
+        crate::slabmem::set_on_partial(model, pfn, false)?;
     }
     Ok(Some(object))
 }
@@ -1830,7 +1833,7 @@ pub fn __refill_objects_node(
     let s = cache_snapshot(state, cache_id)?;
     let mut pc = PartialBulkContext::new();
     // 1. the collection.
-    if !get_partial_node_bulk(state, cache_id, &mut pc, min_objects, max_objects)? {
+    if !get_partial_node_bulk(state, model, cache_id, &mut pc, min_objects, max_objects)? {
         return Ok(0);
     }
     // 2./3./4. the collection loop.
@@ -1839,16 +1842,13 @@ pub fn __refill_objects_node(
     while i < pc.len {
         let pfn = pc.slabs[i];
         i += 1; // [list_del(&slab->slab_list) — consumed from the collection.]
-        let idx = state.table.find_by_pfn(pfn)?;
         // get_freelist_nofreeze — the whole-chain detach (c.1).
-        let (head, count) = state.table.freelist_detach(idx)?;
+        let (head, count) = crate::slabmem::freelist_detach(model, pfn)?;
         let mut head = head;
         let mut count = count;
         while count != 0 && refilled < max_objects {
             p[refilled as usize] = object_address(pfn, s.size, head as u32);
-            head = state
-                .table
-                .get_freepointer(&model.page_data, idx, head as u32)?;
+            head = crate::slabmem::get_freepointer(model, pfn, s.size, s.offset, head as u32)?;
             refilled += 1;
             count -= 1;
         }
@@ -1860,7 +1860,8 @@ pub fn __refill_objects_node(
             for (i, slot) in chain.iter_mut().enumerate().take(count as usize) {
                 *slot = cur;
                 if i + 1 < count as usize {
-                    cur = state.table.get_freepointer(&model.page_data, idx, cur)? as u32;
+                    cur =
+                        crate::slabmem::get_freepointer(model, pfn, s.size, s.offset, cur)? as u32;
                 }
             }
             // __slab_try_return_freelist(s, n, slab, head, count).
@@ -1880,9 +1881,8 @@ pub fn __refill_objects_node(
         while i < pc.len {
             let pfn = pc.slabs[i];
             i += 1;
-            let idx = state.table.find_by_pfn(pfn)?;
             // set_node_partial_state(n, slab).
-            state.table.set_on_partial(idx, true)?;
+            crate::slabmem::set_on_partial(model, pfn, true)?;
             // list_splice_tail(&pc.slabs, &n->partial) — the TAIL
             //  append in collection order.
             lists.add_partial_tail(pfn)?;
@@ -1942,8 +1942,7 @@ pub fn refill_objects(
             None => break,
             Some(slab) => {
                 let taken = alloc_from_new_slab(
-                    &mut state.table,
-                    &mut model.page_data,
+                    model,
                     &mut state.node_lists[cache_id as usize],
                     &s,
                     slab.base_pfn,
@@ -2278,7 +2277,6 @@ pub fn new_slab(
     let s = cache_snapshot(state, cache_id)?;
     allocate_slab(
         model,
-        &mut state.table,
         &mut state.vmstat,
         cache_id,
         &s,
@@ -2362,8 +2360,7 @@ pub fn ___slab_alloc(
                 // 5. the count-1 take.
                 let mut out = [0u64; 1];
                 let taken = alloc_from_new_slab(
-                    &mut state.table,
-                    &mut model.page_data,
+                    model,
                     &mut state.node_lists[cache_id as usize],
                     &s,
                     slab.base_pfn,
@@ -2771,7 +2768,7 @@ pub fn kmalloc_large(
     let flags = gfp | gfp::GFP_COMP;
     let ac = model.prepare_alloc_context(flags);
     let pfn = model
-        .get_page_from_freelist(zonelist, order as u32, 0, &ac)
+        .get_page_from_freelist(flags, zonelist, order as u32, 0, &ac)
         .map_err(SlabError::Buddy)?;
     match pfn {
         Some(pfn) => {

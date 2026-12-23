@@ -61,3 +61,4 @@ pub mod rcu;
 pub mod sheaf;
 pub mod shrink;
 pub mod slab;
+pub mod slabmem;

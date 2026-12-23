@@ -5,18 +5,19 @@
 //! object defers and only `run_deferred_work` frees it.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
+    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
-use slub::defer::{defer_free, kfree_nolock, run_deferred_work, DEFER_QUEUE_CAP};
+use slub::defer::{DEFER_QUEUE_CAP, defer_free, kfree_nolock, run_deferred_work};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
-use slub::sheaf::{new_slab, SlubState};
+use slub::sheaf::{SlubState, new_slab};
 use slub::slab::{
-    alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
+    NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError, alloc_from_new_slab, object_address,
 };
+use slub::slabmem;
 
 type Model = BuddyObjModel<'static>;
 const ZONE_BASE: u64 = 0x3000_0000_0000;
@@ -134,8 +135,7 @@ fn setup_with_objects(
     let mut out = vec![0u64; count as usize];
     let s = *state.registry.get(a).unwrap();
     alloc_from_new_slab(
-        &mut state.table,
-        &mut model.page_data,
+        &mut *model,
         &mut state.node_lists[a as usize],
         &s,
         base_pfn,
@@ -186,8 +186,8 @@ fn kfree_nolock_defers_under_lock_contention() {
     assert_eq!(state.deferred.pending_len(), 2);
     assert!(state.deferred.irq_work_queued());
     assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0);
-    let idx = state.table.find_by_pfn(902).unwrap();
-    assert_eq!(state.table.entry(idx).unwrap().inuse, 2, "not yet freed");
+    let idx = 902;
+    assert_eq!(slabmem::inuse(&model, idx).unwrap(), 2, "not yet freed");
     state.sheaf_unlock(a).unwrap();
 
     // IRQ exit: the deferred work frees both objects.
@@ -199,7 +199,7 @@ fn kfree_nolock_defers_under_lock_contention() {
     assert!(!state.deferred.irq_work_queued());
     // Both objects freed: the slab is empty and (min_partial 0)
     // discarded by __slab_free, so its table entry is gone.
-    assert!(state.table.find_by_pfn(902).is_err());
+    assert!(!slabmem::is_slab(&model, 902));
     // Draining an empty queue is a no-op.
     assert_eq!(
         run_deferred_work(&mut state, &mut model, &zonelist).unwrap(),

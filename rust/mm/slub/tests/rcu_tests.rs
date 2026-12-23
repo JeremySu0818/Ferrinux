@@ -4,16 +4,17 @@
 //! the upstream callbacks fire in FIFO order.
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
+    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
 };
 use memblock::RegionList;
 use slub::cache::{KmemCache, SLAB_TYPESAFE_BY_RCU};
 use slub::geometry::KmemCacheOrderObjects;
 use slub::gfp;
-use slub::rcu::{flush_rcu_free, free_slab_deferred, synchronize_rcu, RcuKind};
-use slub::sheaf::{new_slab, SlubState, SHEAF_NONE};
+use slub::rcu::{RcuKind, flush_rcu_free, free_slab_deferred, synchronize_rcu};
+use slub::sheaf::{SHEAF_NONE, SlubState, new_slab};
 use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
+use slub::slabmem;
 
 type Model = BuddyObjModel<'static>;
 const ZONE_BASE: u64 = 0x3000_0000_0000;
@@ -115,14 +116,14 @@ fn rcu_slab_deferred_until_grace_period() {
     // Deferred: the slab stays in the table, vmstat unchanged.
     free_slab_deferred(&mut state, &mut model, id, 800).unwrap();
     assert_eq!(state.rcu.pending_len(), 1);
-    assert!(state.table.find_by_pfn(800).is_ok());
+    assert!(slabmem::is_slab(&model, 800));
     assert_eq!(state.vmstat.unreclaimable_b, 4096);
 
     // Grace period: the callback frees it.
     synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
     assert_eq!(state.rcu.pending_len(), 0);
     assert_eq!(state.rcu.completed_gp, 1);
-    assert!(state.table.find_by_pfn(800).is_err());
+    assert!(!slabmem::is_slab(&model, 800));
     assert_eq!(state.vmstat.unreclaimable_b, 0);
 }
 
@@ -147,7 +148,7 @@ fn rcu_slab_non_typesafe_frees_immediately() {
     .unwrap();
     free_slab_deferred(&mut state, &mut model, id, 801).unwrap();
     assert_eq!(state.rcu.pending_len(), 0);
-    assert!(state.table.find_by_pfn(801).is_err());
+    assert!(!slabmem::is_slab(&model, 801));
 }
 
 #[test]
@@ -173,8 +174,7 @@ fn rcu_sheaf_flush_rcu_free_deferred() {
     .expect("slab");
     let mut out = [0u64; 1];
     slub::slab::alloc_from_new_slab(
-        &mut state.table,
-        &mut model.page_data,
+        &mut model,
         &mut state.node_lists[id as usize],
         &test_cache(0),
         slab.base_pfn,
@@ -200,14 +200,7 @@ fn rcu_sheaf_flush_rcu_free_deferred() {
     // the nobarn form: the sheaf slot is released).
     synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
     assert!(state.sheaf_pool.get(sheaf).is_err(), "sheaf freed after GP");
-    assert_eq!(
-        state
-            .table
-            .entry(state.table.find_by_pfn(slab.base_pfn).unwrap())
-            .unwrap()
-            .inuse,
-        0
-    );
+    assert_eq!(slabmem::inuse(&model, slab.base_pfn).unwrap(), 0);
 }
 
 #[test]
@@ -261,8 +254,7 @@ fn slot_sheaf_with_object(
     let mut out = [0u64; 1];
     let s = *state.registry.get(id).unwrap();
     slub::slab::alloc_from_new_slab(
-        &mut state.table,
-        &mut model.page_data,
+        &mut *model,
         &mut state.node_lists[id as usize],
         &s,
         slab.base_pfn,
@@ -323,8 +315,8 @@ fn flush_rcu_free_overflow_retry_defers_and_frees_once() {
     synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
     assert_eq!(state.rcu.pending_len(), 0);
     assert_eq!(state.sheaf_pool.get(sheaf).unwrap().size, 1);
-    let idx = state.table.find_by_pfn(base_pfn).unwrap();
-    assert_eq!(state.table.entry(idx).unwrap().inuse, 1);
+    let idx = base_pfn;
+    assert_eq!(slabmem::inuse(&model, idx).unwrap(), 1);
 
     // The single retry defers it once.
     assert!(flush_rcu_free(&mut state, id).unwrap());
@@ -340,8 +332,8 @@ fn flush_rcu_free_overflow_retry_defers_and_frees_once() {
     assert_eq!(state.rcu.pending_len(), 0);
     assert_eq!(state.rcu.completed_gp, 2);
     assert!(state.sheaf_pool.get(sheaf).is_err(), "sheaf freed once");
-    let idx = state.table.find_by_pfn(base_pfn).unwrap();
-    assert_eq!(state.table.entry(idx).unwrap().inuse, 0);
+    let idx = base_pfn;
+    assert_eq!(slabmem::inuse(&model, idx).unwrap(), 0);
 }
 
 /// Nested discard progress: a grace-period callback that empties
@@ -372,8 +364,7 @@ fn sync_rcu_nested_slab_free_waits_next_gp() {
     let mut out = [0u64; 2];
     let s = *state.registry.get(id).unwrap();
     slub::slab::alloc_from_new_slab(
-        &mut state.table,
-        &mut model.page_data,
+        &mut model,
         &mut state.node_lists[id as usize],
         &s,
         slab.base_pfn,
@@ -398,7 +389,7 @@ fn sync_rcu_nested_slab_free_waits_next_gp() {
         Some(RcuKind::Slab(slab.base_pfn, id))
     );
     assert!(
-        state.table.find_by_pfn(slab.base_pfn).is_ok(),
+        slabmem::is_slab(&model, slab.base_pfn),
         "the slab survives until the next grace period"
     );
 
@@ -406,7 +397,7 @@ fn sync_rcu_nested_slab_free_waits_next_gp() {
     synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
     assert_eq!(state.rcu.completed_gp, 2);
     assert_eq!(state.rcu.pending_len(), 0);
-    assert!(state.table.find_by_pfn(slab.base_pfn).is_err());
+    assert!(!slabmem::is_slab(&model, slab.base_pfn));
     assert_eq!(state.vmstat.unreclaimable_b, 0);
 }
 

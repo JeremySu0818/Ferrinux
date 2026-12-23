@@ -12,27 +12,46 @@
 //! M-B.11d-d TEST_CAP 64 pattern).
 
 use buddy::{
-    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
-    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
+    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
+    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
 };
 use memblock::RegionList;
-use slub::cache::{calculate_min_partial, KmemCache, SLAB_KMALLOC, SLAB_TYPESAFE_BY_RCU};
+use slub::cache::{KmemCache, SLAB_KMALLOC, SLAB_TYPESAFE_BY_RCU, calculate_min_partial};
 use slub::free::{
     __free_to_pcs_batch, __pcs_install_empty_sheaf, __pcs_replace_full_main,
-    __sheaf_flush_main_batch, can_free_to_pcs, free_to_pcs, kmem_cache_free, kmem_cache_free_bulk,
-    sheaf_flush_main, sheaf_try_flush_main, PCS_BATCH_MAX,
+    __sheaf_flush_main_batch, PCS_BATCH_MAX, can_free_to_pcs, free_to_pcs, kmem_cache_free,
+    kmem_cache_free_bulk, sheaf_flush_main, sheaf_try_flush_main,
 };
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
 use slub::kmalloc::KmallocCacheType;
-use slub::ksize::{__ksize, ksize, slab_ksize, ZERO_SIZE_PTR};
+use slub::ksize::{__ksize, ZERO_SIZE_PTR, ksize, slab_ksize};
 use slub::sheaf::{
+    Barn, BarnReplaceResult, GFP_KERNEL, SHEAF_BOOTSTRAP, SHEAF_NONE, SlubState,
     alloc_from_pcs_bulk, get_from_partial_node, init_percpu_sheaves, kmem_cache_alloc_bulk,
-    new_slab, Barn, BarnReplaceResult, SlubState, GFP_KERNEL, SHEAF_BOOTSTRAP, SHEAF_NONE,
+    new_slab,
 };
 use slub::slab::{
-    alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
+    NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError, alloc_from_new_slab, object_address,
 };
+use slub::slabmem;
+
+/// B4a: the record view (replaces the deleted side-table snapshot) —
+/// the `struct slab` mirror fields read from the buddy memmap record
+/// through `slub::slabmem` (docs/design/backing-owned-pages.md §7).
+struct SlabView {
+    inuse: u32,
+    on_partial: bool,
+    freelist_head: i32,
+}
+
+fn slab_view(model: &buddy::BuddyObjModel<'_>, pfn: u64) -> SlabView {
+    SlabView {
+        inuse: slub::slabmem::inuse(model, pfn).unwrap(),
+        on_partial: slub::slabmem::on_partial(model, pfn).unwrap(),
+        freelist_head: slub::slabmem::freelist_head(model, pfn).unwrap(),
+    }
+}
 
 /// The host-test buddy instantiation (F.4d: the OBJECT model — the
 /// runtime-owner re-anchor; the fixture is a 16 MiB single-zone (DMA)
@@ -196,7 +215,7 @@ fn setup_ab(state: &mut SlubState, model: &mut Model, zonelist: &[usize]) -> (u3
 /// plumbing).
 fn take_from_slab(
     state: &mut SlubState,
-    pages: &mut buddy::PageData<'_>,
+    model: &mut buddy::BuddyObjModel<'_>,
     cache_id: u32,
     base_pfn: u64,
     out: &mut [u64],
@@ -204,8 +223,7 @@ fn take_from_slab(
 ) {
     let s = *state.registry.get(cache_id).unwrap();
     alloc_from_new_slab(
-        &mut state.table,
-        pages,
+        model,
         &mut state.node_lists[cache_id as usize],
         &s,
         base_pfn,
@@ -250,15 +268,15 @@ fn sf1_free_to_pcs_push() {
     .unwrap()
     .expect("block 900");
     assert_eq!(slab.base_pfn, 900);
-    let idx = state.table.find_by_pfn(900).unwrap();
+    let idx = 900;
 
     // can_free_to_pcs: pfmemalloc false → true (the single-node node
     //  check ≡ passes — recorded).
-    assert!(can_free_to_pcs(&state, idx).unwrap());
+    assert!(can_free_to_pcs(&model, idx).unwrap());
     // pfmemalloc true → false.
-    state.table.entry_mut(idx).unwrap().pfmemalloc = true;
-    assert!(!can_free_to_pcs(&state, idx).unwrap());
-    state.table.entry_mut(idx).unwrap().pfmemalloc = false;
+    slabmem::set_pfmemalloc(&mut model, idx).unwrap();
+    assert!(!can_free_to_pcs(&model, idx).unwrap());
+    slabmem::clear_pfmemalloc(&mut model, idx).unwrap();
 
     // free_to_pcs: main size 0 < capacity 4 → push (objects[0], size 1)
     // — the LIFO sequence + the full gate (size 4).
@@ -268,15 +286,17 @@ fn sf1_free_to_pcs_push() {
     assert_eq!(sheaf.size, 1);
     assert_eq!(sheaf.objects[0], obj0);
     for (i, idx_obj) in (1..4).enumerate() {
-        assert!(free_to_pcs(
-            &mut state,
-            &mut model,
-            &zonelist,
-            a,
-            object_address(900, 64, idx_obj),
-            true
-        )
-        .unwrap());
+        assert!(
+            free_to_pcs(
+                &mut state,
+                &mut model,
+                &zonelist,
+                a,
+                object_address(900, 64, idx_obj),
+                true
+            )
+            .unwrap()
+        );
         assert_eq!(
             state.sheaf_pool.get(main).unwrap().size,
             idx_obj + 1,
@@ -352,7 +372,7 @@ fn sf2_install_empty_sheaf() {
     let e2 = state.sheaf_pool.alloc(a, 4).unwrap();
     state.cache_sheaves[a as usize].percpu[0].main = m2;
     state.cache_sheaves[a as usize].percpu[0].spare = e2; // (spare present)
-                                                          // main size 0 < capacity 4 → branch 2.
+    // main size 0 < capacity 4 → branch 2.
     let e2b = state.sheaf_pool.alloc(a, 4).unwrap();
     __pcs_install_empty_sheaf(&mut state, a, 0, e2b).unwrap();
     assert_eq!(
@@ -484,9 +504,9 @@ fn sf3_replace_full_main() {
     assert_eq!(pcs.spare, m3, "the install branch 1");
     // The charging consumed a B slab object (B's new slab @900 — the
     //  first block; object 0).
-    let b_idx = state.table.find_by_pfn(900).unwrap();
-    assert_eq!(state.table.entry(b_idx).unwrap().cache_id, b);
-    assert_eq!(state.table.entry(b_idx).unwrap().inuse, 1);
+    let b_idx = 900;
+    assert_eq!(slabmem::cache_id(&model, b_idx).unwrap(), b);
+    assert_eq!(slabmem::inuse(&model, b_idx).unwrap(), 1);
 
     // Flow 4: !allow_spin + the barn ENOMEM → alloc_empty → None.
     let m4 = state.sheaf_pool.alloc(a, 4).unwrap();
@@ -531,7 +551,7 @@ fn sf3_replace_full_main() {
     .expect("block 901");
     assert_eq!(slab901.base_pfn, 901);
     let mut out = [0u64; 4];
-    take_from_slab(&mut state, &mut model.page_data, a, 901, &mut out, 4);
+    take_from_slab(&mut state, &mut model, a, 901, &mut out, 4);
     state.sheaf_pool.get_mut(s5).unwrap().objects[..4].copy_from_slice(&out);
     // The barn: full at MAX (the flow-2 m2 + 9 dummies = 10 — E2BIG)
     //  + 1 empty.
@@ -556,17 +576,11 @@ fn sf3_replace_full_main() {
     // S901: the flush returned the 4 objects (inuse 4 → 0; the chain
     //  merge: the head obj0, next[3] = 4 (the old freelist head);
     //  on partial — the nr_partial 1 < 5 → stay).
-    let i901 = state.table.find_by_pfn(901).unwrap();
-    let e = state.table.entry(i901).unwrap();
+    let i901 = 901;
+    let e = slab_view(&model, i901);
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0);
-    assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, i901, 3)
-            .unwrap(),
-        4
-    );
+    assert_eq!(slabmem::get_freepointer(&model, i901, 64, 0, 3).unwrap(), 4);
     assert!(e.on_partial);
 }
 
@@ -597,10 +611,10 @@ fn sf4_slab_free_and_entry() {
     .expect("block 910");
     assert_eq!(slab.base_pfn, 910);
     let mut out = [0u64; 2];
-    take_from_slab(&mut state, &mut model.page_data, a, 910, &mut out, 2);
+    take_from_slab(&mut state, &mut model, a, 910, &mut out, 2);
     assert_eq!(out[0], object_address(910, 64, 0));
     assert_eq!(out[1], object_address(910, 64, 1));
-    let idx = state.table.find_by_pfn(910).unwrap();
+    let idx = 910;
 
     // The FAST path: kmem_cache_free(obj0) → can_free true +
     //  free_to_pcs (main size 0 < 4) → the push (the slab untouched —
@@ -610,7 +624,7 @@ fn sf4_slab_free_and_entry() {
     assert_eq!(sheaf.size, 1);
     assert_eq!(sheaf.objects[0], out[0]);
     assert_eq!(
-        state.table.entry(idx).unwrap().inuse,
+        slabmem::inuse(&model, idx).unwrap(),
         2,
         "the slab untouched"
     );
@@ -618,20 +632,17 @@ fn sf4_slab_free_and_entry() {
     // The SLOW path 1: pfmemalloc → can_free false → __slab_free
     //  (inuse 2 → 1; the chain merge: next[obj1] = the old head 2;
     //  the head obj1).
-    state.table.entry_mut(idx).unwrap().pfmemalloc = true;
+    slabmem::set_pfmemalloc(&mut model, idx).unwrap();
     kmem_cache_free(&mut state, &mut model, &zonelist, a, out[1]).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 1);
     assert_eq!(e.freelist_head, 1, "the freed object = the new head");
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 1)
-            .unwrap(),
+        slabmem::get_freepointer(&model, idx, 64, 0, 1).unwrap(),
         2,
         "the merge onto the old head"
     );
-    state.table.entry_mut(idx).unwrap().pfmemalloc = false;
+    slabmem::clear_pfmemalloc(&mut model, idx).unwrap();
 
     // A fresh object: the partial-head take (object 1 — the current
     //  head; inuse 1 → 2).
@@ -639,7 +650,7 @@ fn sf4_slab_free_and_entry() {
         .unwrap()
         .expect("the head take");
     assert_eq!(obj_x, object_address(910, 64, 1));
-    assert_eq!(state.table.entry(idx).unwrap().inuse, 2);
+    assert_eq!(slabmem::inuse(&model, idx).unwrap(), 2);
 
     // The SLOW path 2: main full + the barn NULL (the replace back-off
     //  → None) → free_to_pcs false → __slab_free (inuse 2 → 1; the
@@ -647,16 +658,10 @@ fn sf4_slab_free_and_entry() {
     state.sheaf_pool.get_mut(main).unwrap().size = 4; // full (arbitrary — the replace backs off before any flush)
     state.barns[a as usize].allocated = false;
     kmem_cache_free(&mut state, &mut model, &zonelist, a, obj_x).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 1);
     assert_eq!(e.freelist_head, 1);
-    assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 1)
-            .unwrap(),
-        2
-    );
+    assert_eq!(slabmem::get_freepointer(&model, idx, 64, 0, 1).unwrap(), 2);
     // The main unchanged (the back-off — no flush).
     assert_eq!(state.sheaf_pool.get(main).unwrap().size, 4);
 
@@ -689,7 +694,7 @@ fn sf4_slab_free_and_entry() {
 /// the next one.
 #[test]
 fn discard_typesafe_last_free_queue_full_rejects_then_defers_once() {
-    use slub::rcu::{synchronize_rcu, RcuKind, RCU_QUEUE_CAP};
+    use slub::rcu::{RCU_QUEUE_CAP, RcuKind, synchronize_rcu};
     let mut model = seeded_model();
     seed_blocks(&mut model, 955, 1);
     let mut state = SlubState::new();
@@ -719,14 +724,14 @@ fn discard_typesafe_last_free_queue_full_rejects_then_defers_once() {
     .expect("block 955");
     assert_eq!(slab.base_pfn, 955);
     let mut out = [0u64; 2];
-    take_from_slab(&mut state, &mut model.page_data, a, 955, &mut out, 2);
-    let idx = state.table.find_by_pfn(955).unwrap();
+    take_from_slab(&mut state, &mut model, a, 955, &mut out, 2);
+    let idx = 955;
     let nr_slabs = state.node_lists[a as usize].nr_slabs;
     let charge = state.vmstat.unreclaimable_b;
     assert_ne!(charge, 0);
     // The slow path (the production pfmemalloc gate): the frees
     // go straight to __slab_free.
-    state.table.entry_mut(idx).unwrap().pfmemalloc = true;
+    slabmem::set_pfmemalloc(&mut model, idx).unwrap();
     // The first free: inuse 2 → 1, the full slab joins partial.
     kmem_cache_free(&mut state, &mut model, &zonelist, a, out[0]).unwrap();
     assert_eq!(state.node_lists[a as usize].partial_len(), 1);
@@ -742,7 +747,7 @@ fn discard_typesafe_last_free_queue_full_rejects_then_defers_once() {
     );
     // Nothing moved: the object is still in use, the slab is
     // still on partial with its counters intact.
-    let e = state.table.entry(idx).unwrap();
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 1, "rejected before the freelist merge");
     assert!(e.on_partial);
     assert_eq!(state.node_lists[a as usize].partial_len(), 1);
@@ -757,11 +762,11 @@ fn discard_typesafe_last_free_queue_full_rejects_then_defers_once() {
     assert_eq!(state.rcu.pending_len(), 1, "deferred exactly once");
     assert_eq!(state.node_lists[a as usize].partial_len(), 0, "detached");
     assert_eq!(state.node_lists[a as usize].nr_slabs, 0);
-    assert!(state.table.find_by_pfn(955).is_ok(), "deferred release");
+    assert!(slabmem::is_slab(&model, 955), "deferred release");
     assert_eq!(state.vmstat.unreclaimable_b, charge, "still charged");
 
     synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
-    assert!(state.table.find_by_pfn(955).is_err(), "released once");
+    assert!(!slabmem::is_slab(&model, 955), "released once");
     assert_eq!(state.vmstat.unreclaimable_b, 0);
     assert_eq!(state.rcu.pending_len(), 0);
 
@@ -790,7 +795,7 @@ fn discard_typesafe_last_free_queue_full_rejects_then_defers_once() {
 /// immediately (upstream `free_slab` selects by flags).
 #[test]
 fn discard_plain_last_free_ignores_full_queue() {
-    use slub::rcu::{synchronize_rcu, RcuKind, RCU_QUEUE_CAP};
+    use slub::rcu::{RCU_QUEUE_CAP, RcuKind, synchronize_rcu};
     let mut model = seeded_model();
     seed_blocks(&mut model, 956, 1);
     let mut state = SlubState::new();
@@ -819,16 +824,16 @@ fn discard_plain_last_free_ignores_full_queue() {
     .unwrap()
     .expect("block 956");
     let mut out = [0u64; 2];
-    take_from_slab(&mut state, &mut model.page_data, a, 956, &mut out, 2);
-    let idx = state.table.find_by_pfn(956).unwrap();
-    state.table.entry_mut(idx).unwrap().pfmemalloc = true;
+    take_from_slab(&mut state, &mut model, a, 956, &mut out, 2);
+    let idx = 956;
+    slabmem::set_pfmemalloc(&mut model, idx).unwrap();
     kmem_cache_free(&mut state, &mut model, &zonelist, a, out[0]).unwrap();
     for _ in 0..RCU_QUEUE_CAP {
         let sheaf = state.sheaf_pool.alloc(a, 4).unwrap();
         state.rcu.call_rcu(RcuKind::SheafNoBarn(sheaf, a)).unwrap();
     }
     kmem_cache_free(&mut state, &mut model, &zonelist, a, out[1]).unwrap();
-    assert!(state.table.find_by_pfn(956).is_err(), "immediate release");
+    assert!(!slabmem::is_slab(&model, 956), "immediate release");
     assert_eq!(state.vmstat.unreclaimable_b, 0);
     assert_eq!(state.rcu.pending_len(), RCU_QUEUE_CAP, "queue untouched");
     synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
@@ -868,7 +873,7 @@ fn sf5_flush_family() {
     .expect("block 930");
     assert_eq!(slab.base_pfn, 930);
     let mut out = [0u64; 40];
-    take_from_slab(&mut state, &mut model.page_data, a, 930, &mut out, 40);
+    take_from_slab(&mut state, &mut model, a, 930, &mut out, 40);
     state.sheaf_pool.get_mut(main).unwrap().objects[..40].copy_from_slice(&out);
     state.sheaf_pool.get_mut(main).unwrap().size = 40;
 
@@ -886,23 +891,17 @@ fn sf5_flush_family() {
     //  new_inuse 8 ≠ 0 → took_lock false → no list manipulation; the
     //  chain merge head-first [8..39]: next[8] = 9 ... next[38] = 39,
     //  next[39] = the old head 40; the head obj8).
-    let idx = state.table.find_by_pfn(930).unwrap();
-    let e = state.table.entry(idx).unwrap();
+    let idx = 930;
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 8);
     assert_eq!(e.freelist_head, 8);
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 8)
-            .unwrap(),
+        slabmem::get_freepointer(&model, idx, 64, 0, 8).unwrap(),
         9,
         "the internal chain link"
     );
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 39)
-            .unwrap(),
+        slabmem::get_freepointer(&model, idx, 64, 0, 39).unwrap(),
         40,
         "the tail → the old head"
     );
@@ -914,21 +913,12 @@ fn sf5_flush_family() {
     assert!(state.sheaf_trylock(a));
     let remaining = __sheaf_flush_main_batch(&mut state, &mut model, a).unwrap();
     assert_eq!(remaining, 0);
-    let e = state.table.entry(idx).unwrap();
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0);
+    assert_eq!(slabmem::get_freepointer(&model, idx, 64, 0, 7).unwrap(), 8);
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 7)
-            .unwrap(),
-        8
-    );
-    assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 39)
-            .unwrap(),
+        slabmem::get_freepointer(&model, idx, 64, 0, 39).unwrap(),
         40,
         "the batch-1 chain intact"
     );
@@ -952,29 +942,17 @@ fn sf5_flush_family() {
         .unwrap()
         .expect("the head take");
     assert_eq!(obj1, object_address(930, 64, 1));
-    assert_eq!(state.table.entry(idx).unwrap().inuse, 2);
+    assert_eq!(slabmem::inuse(&model, idx).unwrap(), 2);
     let objs = [obj0, obj1];
     state.sheaf_pool.get_mut(main).unwrap().objects[..2].copy_from_slice(&objs);
     state.sheaf_pool.get_mut(main).unwrap().size = 2;
     assert!(sheaf_try_flush_main(&mut state, &mut model, a).unwrap());
     assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0);
-    let e = state.table.entry(idx).unwrap();
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0);
-    assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 0)
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 1)
-            .unwrap(),
-        2
-    );
+    assert_eq!(slabmem::get_freepointer(&model, idx, 64, 0, 0).unwrap(), 1);
+    assert_eq!(slabmem::get_freepointer(&model, idx, 64, 0, 1).unwrap(), 2);
 }
 
 // ===========================================================================
@@ -1006,7 +984,7 @@ fn sf6_replace_full_try_flush() {
     .expect("block 940");
     assert_eq!(slab.base_pfn, 940);
     let mut out = [0u64; 4];
-    take_from_slab(&mut state, &mut model.page_data, a, 940, &mut out, 4);
+    take_from_slab(&mut state, &mut model, a, 940, &mut out, 4);
 
     // The main M1: full (4 real objects — S940's take).
     state.sheaf_pool.get_mut(main).unwrap().objects[..4].copy_from_slice(&out);
@@ -1037,17 +1015,11 @@ fn sf6_replace_full_try_flush() {
     // S940: the flush returned the 4 objects (inuse 4 → 0; the chain
     //  merge: head obj0, next[3] = 4; on partial — the nr_partial 1
     //  < 5 → stay).
-    let i940 = state.table.find_by_pfn(940).unwrap();
-    let e = state.table.entry(i940).unwrap();
+    let i940 = 940;
+    let e = slab_view(&model, i940);
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0);
-    assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, i940, 3)
-            .unwrap(),
-        4
-    );
+    assert_eq!(slabmem::get_freepointer(&model, i940, 64, 0, 3).unwrap(), 4);
     assert!(e.on_partial);
     // The barn unchanged (the ENOMEM path — no exchange).
     assert_eq!(state.barns[a as usize].nr_full(), 1);
@@ -1134,8 +1106,8 @@ fn sf7_bulk_free_family() {
     .expect("block 920");
     assert_eq!(slab.base_pfn, 920);
     let mut objs = [0u64; 6];
-    take_from_slab(&mut state, &mut model.page_data, a, 920, &mut objs, 6);
-    let idx = state.table.find_by_pfn(920).unwrap();
+    take_from_slab(&mut state, &mut model, a, 920, &mut objs, 6);
+    let idx = 920;
 
     // FreeBulk [obj0, obj1, obj2]: main 0 < 4 → batch 3 → the push
     // (the slab untouched — the sheaf retention).
@@ -1145,7 +1117,7 @@ fn sf7_bulk_free_family() {
     assert_eq!(sheaf.size, 3);
     assert_eq!(&sheaf.objects[..3], &[objs[0], objs[1], objs[2]]);
     assert_eq!(
-        state.table.entry(idx).unwrap().inuse,
+        slabmem::inuse(&model, idx).unwrap(),
         6,
         "the sheaf retention"
     );
@@ -1157,23 +1129,11 @@ fn sf7_bulk_free_family() {
     // inuse 6-2 = 4).
     kmem_cache_free_bulk(&mut state, &mut model, a, &mut p[3..]).unwrap();
     assert_eq!(state.sheaf_pool.get(main).unwrap().size, 4);
-    let e = state.table.entry(idx).unwrap();
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 4);
     assert_eq!(e.freelist_head, 4, "the no-hook head (the last taken)");
-    assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 4)
-            .unwrap(),
-        5
-    );
-    assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx, 5)
-            .unwrap(),
-        6
-    );
+    assert_eq!(slabmem::get_freepointer(&model, idx, 64, 0, 4).unwrap(), 5);
+    assert_eq!(slabmem::get_freepointer(&model, idx, 64, 0, 5).unwrap(), 6);
 
     // The non-sheaf branch: cache B (capacity 0 — cache_has_sheaves
     // false) → the detached loop → slab_free_bulk → the hook
@@ -1196,33 +1156,24 @@ fn sf7_bulk_free_family() {
     .expect("block 922");
     assert_eq!(slab_b.base_pfn, 922);
     let mut bobjs = [0u64; 4];
-    take_from_slab(&mut state, &mut model.page_data, b, 922, &mut bobjs, 4);
-    let idx_b = state.table.find_by_pfn(922).unwrap();
+    take_from_slab(&mut state, &mut model, b, 922, &mut bobjs, 4);
+    let idx_b = 922;
 
     let mut q = [bobjs[0], bobjs[1], bobjs[2], 0];
     kmem_cache_free_bulk(&mut state, &mut model, b, &mut q[..3]).unwrap();
-    let e = state.table.entry(idx_b).unwrap();
+    let e = slab_view(&model, idx_b);
     assert_eq!(e.inuse, 1);
     assert_eq!(e.freelist_head, 2, "the hook reversal (the first taken)");
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx_b, 2)
-            .unwrap(),
+        slabmem::get_freepointer(&model, idx_b, 64, 0, 2).unwrap(),
         1
     );
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx_b, 1)
-            .unwrap(),
+        slabmem::get_freepointer(&model, idx_b, 64, 0, 1).unwrap(),
         0
     );
     assert_eq!(
-        state
-            .table
-            .get_freepointer(&model.page_data, idx_b, 0)
-            .unwrap(),
+        slabmem::get_freepointer(&model, idx_b, 64, 0, 0).unwrap(),
         4
     );
 }
@@ -1326,9 +1277,9 @@ fn sf9_ksize_surface() {
     .unwrap()
     .expect("930");
     let mut out = [0u64; 1];
-    take_from_slab(&mut state, &mut model.page_data, a, 930, &mut out, 1);
-    assert_eq!(ksize(&state, out[0]).unwrap(), 64);
-    assert_eq!(__ksize(&state, out[0]).unwrap(), 64);
+    take_from_slab(&mut state, &mut model, a, 930, &mut out, 1);
+    assert_eq!(ksize(&state, &model, out[0]).unwrap(), 64);
+    assert_eq!(__ksize(&state, &model, out[0]).unwrap(), 64);
 
     // S931 (R) + take 1 → ksize = R's inuse (64 — NOT the 72 stride:
     // the TYPESAFE_BY_RCU branch).
@@ -1343,17 +1294,21 @@ fn sf9_ksize_surface() {
     )
     .unwrap()
     .expect("931");
-    take_from_slab(&mut state, &mut model.page_data, r, 931, &mut out, 1);
-    assert_eq!(ksize(&state, out[0]).unwrap(), 64, "the inuse branch");
+    take_from_slab(&mut state, &mut model, r, 931, &mut out, 1);
+    assert_eq!(
+        ksize(&state, &model, out[0]).unwrap(),
+        64,
+        "the inuse branch"
+    );
 
     // slab_ksize via the table index (the same result).
-    let idx = state.table.find_by_pfn(931).unwrap();
-    assert_eq!(slab_ksize(&state, idx).unwrap(), 64);
+    let idx = 931;
+    assert_eq!(slab_ksize(&state, &model, idx).unwrap(), 64);
 
     // The zero-or-null gates (the corpus-dead API fidelity).
-    assert_eq!(ksize(&state, 0).unwrap(), 0);
-    assert_eq!(ksize(&state, ZERO_SIZE_PTR).unwrap(), 0);
-    assert_eq!(__ksize(&state, ZERO_SIZE_PTR).unwrap(), 0);
+    assert_eq!(ksize(&state, &model, 0).unwrap(), 0);
+    assert_eq!(ksize(&state, &model, ZERO_SIZE_PTR).unwrap(), 0);
+    assert_eq!(__ksize(&state, &model, ZERO_SIZE_PTR).unwrap(), 0);
 }
 
 // ===========================================================================
@@ -1385,7 +1340,7 @@ fn sf12_bulk_alloc_and_try_flush_contention() {
     .expect("block 960");
     assert_eq!(slab.base_pfn, 960);
     let mut out = [0u64; 4];
-    take_from_slab(&mut state, &mut model.page_data, a, 960, &mut out, 4);
+    take_from_slab(&mut state, &mut model, a, 960, &mut out, 4);
     state.sheaf_pool.get_mut(main).unwrap().objects[..4].copy_from_slice(&out);
     state.sheaf_pool.get_mut(main).unwrap().size = 4;
 
@@ -1427,7 +1382,7 @@ fn sf11_sheaf_lock_contention_declines_fast_path() {
     .unwrap()
     .expect("block 950");
     let mut out = [0u64; 1];
-    take_from_slab(&mut state, &mut model.page_data, a, 950, &mut out, 1);
+    take_from_slab(&mut state, &mut model, a, 950, &mut out, 1);
     assert_eq!(slab.base_pfn, 950);
 
     // Simulate a competing holder (another CPU / IRQ handler).
@@ -1481,35 +1436,26 @@ fn sf10_backing_through_sheaf_free() {
     .expect("block 940");
     assert_eq!(slab.base_pfn, 940);
     let mut out = [0u64; 1];
-    take_from_slab(&mut state, &mut model.page_data, a, 940, &mut out, 1);
+    take_from_slab(&mut state, &mut model, a, 940, &mut out, 1);
     let obj = out[0];
-    let idx = state.table.find_by_pfn(940).unwrap();
+    let idx = 940;
 
     let pattern: Vec<u8> = (0..64u8).map(|i| 0x30 + i).collect();
-    state
-        .table
-        .write_bytes(&mut model.page_data, obj, &pattern)
-        .unwrap();
+    slabmem::write_bytes(&mut model, obj, &pattern).unwrap();
     let mut got = [0u8; 64];
-    state
-        .table
-        .read_into(&model.page_data, obj, &mut got)
-        .unwrap();
+    slabmem::read_into(&model, obj, &mut got).unwrap();
     assert_eq!(got.as_slice(), pattern.as_slice());
 
     // Slow-path free: the __slab_free merge writes obj0's freepointer
     // (the old head, obj1) into obj0's backing bytes.
-    state.table.entry_mut(idx).unwrap().pfmemalloc = true;
+    slabmem::set_pfmemalloc(&mut model, idx).unwrap();
     kmem_cache_free(&mut state, &mut model, &zonelist, a, obj).unwrap();
-    state.table.entry_mut(idx).unwrap().pfmemalloc = false;
-    let e = state.table.entry(idx).unwrap();
+    slabmem::clear_pfmemalloc(&mut model, idx).unwrap();
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 0);
     assert_eq!(e.freelist_head, 0);
     let mut fp = [0u8; 8];
-    state
-        .table
-        .read_into(&model.page_data, obj, &mut fp)
-        .unwrap();
+    slabmem::read_into(&model, obj, &mut fp).unwrap();
     assert_eq!(
         u64::from_le_bytes(fp),
         object_address(940, 64, 1),
@@ -1522,15 +1468,9 @@ fn sf10_backing_through_sheaf_free() {
         .expect("head take");
     assert_eq!(again, obj);
     let pattern2: Vec<u8> = (0..64u8).map(|i| 0x70 + i).collect();
-    state
-        .table
-        .write_bytes(&mut model.page_data, again, &pattern2)
-        .unwrap();
+    slabmem::write_bytes(&mut model, again, &pattern2).unwrap();
     let mut got2 = [0u8; 64];
-    state
-        .table
-        .read_into(&model.page_data, again, &mut got2)
-        .unwrap();
+    slabmem::read_into(&model, again, &mut got2).unwrap();
     assert_eq!(got2.as_slice(), pattern2.as_slice());
 }
 
@@ -1570,8 +1510,8 @@ fn smp_slab_free_add_partial_balances_list_lock_and_irq() {
     .unwrap()
     .expect("block 964");
     let mut out = [0u64; 2];
-    take_from_slab(&mut state, &mut model.page_data, a, 964, &mut out, 2);
-    let idx = state.table.find_by_pfn(964).unwrap();
+    take_from_slab(&mut state, &mut model, a, 964, &mut out, 2);
+    let idx = 964;
 
     // Pre: the taken-out slab is full, off partial; the node lock is
     // free with interrupts on.
@@ -1579,18 +1519,18 @@ fn smp_slab_free_add_partial_balances_list_lock_and_irq() {
     assert_eq!(nl.partial_len(), 0, "off partial while full");
     assert!(!nl.list_lock.held);
     assert!(nl.irq_enabled);
-    assert_eq!(state.table.entry(idx).unwrap().inuse, 2, "full");
+    assert_eq!(slabmem::inuse(&model, idx).unwrap(), 2, "full");
 
     // The upstream branch: the pfmemalloc slow-path free (can_free_to_pcs
     // declines) → __slab_free was_full → add_partial ADD_TO_TAIL under
     // the speculatively acquired spin_lock_irqsave(&n->list_lock)
     // (slub.c:5850, :5886).
-    state.table.entry_mut(idx).unwrap().pfmemalloc = true;
+    slabmem::set_pfmemalloc(&mut model, idx).unwrap();
     kmem_cache_free(&mut state, &mut model, &zonelist, a, out[0]).unwrap();
 
     // The external result: the slab is on partial (the TAIL — the only
     // entry), the objects merged (inuse 2 → 1).
-    let e = state.table.entry(idx).unwrap();
+    let e = slab_view(&model, idx);
     assert_eq!(e.inuse, 1);
     assert!(e.on_partial);
     let nl = &state.node_lists[a as usize];
@@ -1637,8 +1577,8 @@ fn smp_add_partial_overflow_via_caller_keeps_locks_balanced() {
     .unwrap()
     .expect("block 968");
     let mut out = [0u64; 2];
-    take_from_slab(&mut state, &mut model.page_data, a, 968, &mut out, 2);
-    let idx = state.table.find_by_pfn(968).unwrap();
+    take_from_slab(&mut state, &mut model, a, 968, &mut out, 2);
+    let idx = 968;
 
     // The model bound (upstream's partial list is an unbounded linked
     // list — no overflow exists there): pre-fill the list to capacity.
@@ -1650,7 +1590,7 @@ fn smp_add_partial_overflow_via_caller_keeps_locks_balanced() {
 
     // The same distinguishing input as the balance test: the pfmemalloc
     // was_full slow-path free — now the ADD_TO_TAIL add fails loud.
-    state.table.entry_mut(idx).unwrap().pfmemalloc = true;
+    slabmem::set_pfmemalloc(&mut model, idx).unwrap();
     assert_eq!(
         kmem_cache_free(&mut state, &mut model, &zonelist, a, out[0]),
         Err(SlabError::NodeListOverflow)
@@ -1661,7 +1601,7 @@ fn smp_add_partial_overflow_via_caller_keeps_locks_balanced() {
     // hygiene, not upstream state).
     let nl = &state.node_lists[a as usize];
     assert_eq!(nl.partial_len(), NODE_LIST_CAP);
-    assert!(!state.table.entry(idx).unwrap().on_partial);
+    assert!(!slabmem::on_partial(&model, idx).unwrap());
     // The failure path still closed its IRQ-exclusion window: the helper
     // unlocks irqrestore BEFORE propagating the error.
     assert!(!nl.list_lock.held, "the lock not left held on failure");
@@ -1671,7 +1611,7 @@ fn smp_add_partial_overflow_via_caller_keeps_locks_balanced() {
     // The freelist merge already applied before the list operation
     // (upstream's own order: set_freepointer :5828 precedes add_partial
     // :5886) — the slab update is not rolled back by the boundary.
-    assert_eq!(state.table.entry(idx).unwrap().inuse, 1);
+    assert_eq!(slabmem::inuse(&model, idx).unwrap(), 1);
 }
 
 // ===========================================================================

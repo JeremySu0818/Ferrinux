@@ -98,21 +98,21 @@ use core::fmt::Write;
 
 use crate::boot::{self, EINVAL};
 use crate::cache::{
-    calculate_min_partial, calculate_sheaf_capacity, KmemCache, KmemCacheArgs, SlabFlags,
-    SLAB_HWCACHE_ALIGN, SLAB_NO_SHEAVES,
+    KmemCache, KmemCacheArgs, SLAB_HWCACHE_ALIGN, SLAB_NO_SHEAVES, SlabFlags,
+    calculate_min_partial, calculate_sheaf_capacity,
 };
 use crate::geometry::OrderConfig;
-use crate::init::{self, cache_line_size, SLUB_MAX_ORDER, SLUB_MIN_OBJECTS, SLUB_MIN_ORDER};
+use crate::init::{self, SLUB_MAX_ORDER, SLUB_MIN_OBJECTS, SLUB_MIN_ORDER, cache_line_size};
 use crate::kmalloc::{
-    self, KmallocCacheType, KMALLOC_CREATE_INDEXES, KMALLOC_INFO_SIZE, KMALLOC_NAMES,
-    KMALLOC_SHIFT_HIGH,
+    self, KMALLOC_CREATE_INDEXES, KMALLOC_INFO_SIZE, KMALLOC_NAMES, KMALLOC_SHIFT_HIGH,
+    KmallocCacheType,
 };
 use crate::sheaf::{
-    self, __alloc_empty_sheaf, init_percpu_sheaves, new_slab, Barn, SlabAllocContext, SlubState,
-    KMALLOC_CACHE_MISSING, NR_POSSIBLE_CPUS,
+    self, __alloc_empty_sheaf, Barn, KMALLOC_CACHE_MISSING, NR_POSSIBLE_CPUS, SlabAllocContext,
+    SlubState, init_percpu_sheaves, new_slab,
 };
 use crate::slab::{
-    build_slab_freelist, NodeLists, SlabError, SlabObjIter, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
+    NUMA_NO_NODE, NodeLists, SLAB_ALLOC_DEFAULT, SlabError, SlabObjIter, build_slab_freelist,
 };
 
 // ---------------------------------------------------------------------------
@@ -495,39 +495,29 @@ pub fn early_kmem_cache_node_alloc(
         None => panic!("BUG: early_kmem_cache_node_alloc: new_slab(kmem_cache_node) returned NULL"),
     };
     let base_pfn = alloc.base_pfn;
-    let idx = state.table.find_by_pfn(base_pfn)?;
 
     // 4. the iter + obj0 (the node struct).
     let mut iter = SlabObjIter::new();
     let _n_addr = iter.next_address(base_pfn, s.size); // obj0 — the iter advances to obj1.
-                                                       // [BUG_ON(!n) (:7876) — the iter always yields obj0 (a fresh slab)
-                                                       //  — dead.]
-                                                       // set_freepointer(kmem_cache_node, n, NULL) (:7877).
-    state
-        .table
-        .set_freepointer(&mut model.page_data, idx, 0, -1)?;
+    // [BUG_ON(!n) (:7876) — the iter always yields obj0 (a fresh slab)
+    //  — dead.]
+    // set_freepointer(kmem_cache_node, n, NULL) (:7877).
+    crate::slabmem::set_freepointer(model, base_pfn, s.size, s.offset, 0, -1)?;
 
     // 5. the inuse + the freelist build (the iter at obj1).
-    state.table.set_inuse(idx, 1)?;
-    build_slab_freelist(
-        &mut state.table,
-        &mut model.page_data,
-        idx,
-        &mut iter,
-        1,
-        None,
-    )?;
+    crate::slabmem::set_inuse(model, base_pfn, 1)?;
+    build_slab_freelist(model, base_pfn, &mut iter, 1, s.size, s.offset, None)?;
 
     // [6./7. — the recorded dead/abstracted steps.]
     // 8. the node counters (slab->objects — the full slab).
-    let objects = state.table.entry(idx)?.objects;
+    let objects = crate::slabmem::objects(model, base_pfn)?;
     state.node_lists[cache_id as usize].inc_slabs(objects);
 
     // 9. the __add_partial(ADD_TO_HEAD) (slub.c:3602-3610 — the list
     //    head + the nr_partial++ — the model: the NodeLists head push;
     //    the on_partial flag).
     state.node_lists[cache_id as usize].add_partial(base_pfn)?;
-    state.table.set_on_partial(idx, true)?;
+    crate::slabmem::set_on_partial(model, base_pfn, true)?;
 
     Ok(())
 }
@@ -606,8 +596,7 @@ pub fn bootstrap(
     let len = state.node_lists[s_id as usize].partial_len();
     for i in 0..len {
         let pfn = state.node_lists[s_id as usize].partial_at(i)?;
-        let idx = state.table.find_by_pfn(pfn)?;
-        state.table.entry_mut(idx)?.cache_id = s_id;
+        crate::slabmem::set_cache_id(model, pfn, s_id)?;
     }
 
     // [4. the list_add — the registry membership (recorded).]
