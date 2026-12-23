@@ -16,6 +16,7 @@ output in this conversation before editing. Never redirect, truncate or
 reuse a summary as proof. Follow [the review procedure](docs/engineering/context.md).
 Before editing, report the decisive Linux branch, production caller,
 mismatch and one distinguishing input. Test that input before and after.
+After staging, inspect the diff and run `python3 tools/tests/context.py --review`.
 Keep the local pre-commit check enabled. Never weaken a gate, move an
 unmet part out of scope or count model parity as Linux parity.
 Check Git status, recent commits, reference HEAD and the active evidence.
@@ -37,6 +38,15 @@ These files have no authority over engineering or resumption.
 
 ## Engineering rules
 
+- Implement the internal operation in the production path for the full
+  supported input domain. Never dispatch on a task ID, test identity or
+  expected output. An audit, adapter or recorded trace cannot replace it.
+- Match both the internal memory path and external behavior of pinned Linux.
+  Trace the real caller, allocation source, layout, address translation,
+  ownership transfers, synchronization, failure unwind, release and reuse.
+  Compare internal transitions and external observations independently on
+  identical varied inputs. Neither side can substitute for the other.
+  Keep fixture-specific answers and assertions out of production logic.
 - Preserve ABI, layouts, syscall and errno behavior, ioctl, procfs, sysfs,
   netlink, devices, modules, boot protocols, configuration, build, packaging
   and installation workflows. Preserve ordering, failure paths, lifetimes,

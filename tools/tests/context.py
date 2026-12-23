@@ -3,6 +3,8 @@
 """Print the current obligation and source excerpts, or check a staged migration."""
 import argparse
 import json
+import os
+import tempfile
 import shlex
 from pathlib import Path
 import re
@@ -36,7 +38,7 @@ def excerpt(repo, rev, spec, prefix, display=True):
     if not 1 <= first <= last <= len(lines) or last - first >= 120:
         raise ValueError(f"Invalid range (1–120 lines per excerpt): {spec}")
     if not display:
-        return
+        return "\n".join(lines[first-1:last])
     print(f"\n{rev} {spec}")
     for n in range(first, last + 1):
         print(f"{n:5} {lines[n-1]}")
@@ -68,7 +70,9 @@ def load(key, upstream, rust, test, head, receipt):
     excerpt(ROOT, head, test, "rust/")
     print("STOP before edits. State the upstream branch, Rust mismatch, owner and")
     print("one input distinguishing the two. Inspect the live diff and raw evidence.")
-    print("Before closure compare the same input on both paths, including failure and recovery.")
+    print("Implement the actual operation. Trace the implementation and its production caller.")
+    print("Compare BOTH the internal memory path and external results on the same inputs.")
+    print("Trace allocation, layout, ownership, failure, release and reuse through a real caller.")
     print("Keep this gate open for any missing behavior:", rows[key][2])
     sys.stdout.flush()
     with receipt.open("a") as out:
@@ -85,28 +89,82 @@ def loaded_ids(receipt, head, ref):
     return {row[0] for row in current}
 
 
+def observations(path):
+    """Compare typed values, without treating false, 0 and 0.0 as equal."""
+    cases = {}
+    with path.open() as source:
+        for line in source:
+            row = json.loads(line)
+            if not isinstance(row, dict) or set(row) != {"input", "internal", "external"}:
+                raise ValueError(f"{path.name}: expected input, internal and external")
+            case = json.dumps(row["input"], sort_keys=True, allow_nan=False)
+            if case in cases:
+                raise ValueError(f"{path.name}: duplicate input {case}")
+            events = row["internal"].get("path") if isinstance(row["internal"], dict) else None
+            if not isinstance(events, list) or not events or not all(isinstance(e, dict) and e for e in events):
+                raise ValueError(f"{path.name}: missing internal path events")
+            cases[case] = {}
+            for side in ("internal", "external"):
+                if not isinstance(row[side], dict) or not row[side]:
+                    raise ValueError(f"{path.name}: missing {side} state")
+                cases[case][side] = json.dumps(row[side], sort_keys=True, allow_nan=False)
+    return cases
+
+
+def compare(command, target, key, ref, head):
+    with tempfile.TemporaryDirectory() as temp, target.open("xb") as output:
+        linux, rust = (Path(temp) / side for side in ("linux", "rust"))
+        env = dict(os.environ, FERRINUX_LINUX_OBSERVATIONS=str(linux),
+                   FERRINUX_RUST_OBSERVATIONS=str(rust), FERRINUX_ID=key,
+                   FERRINUX_REFERENCE=ref, FERRINUX_REVISION=head)
+        result = subprocess.run(command, cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT)
+        output.write(f"\nExit {result.returncode}\n".encode())
+        for path in (linux, rust):
+            if path.is_file() and not path.is_symlink():
+                output.write(f"\nObservations {path.name}\n".encode())
+                output.write(path.read_bytes())
+        print(f"{target.relative_to(ROOT)} (exit {result.returncode})")
+        result.check_returncode()
+        if any(p.is_symlink() or not p.is_file() for p in (linux, rust)) or linux.samefile(rust):
+            raise ValueError("Missing separate Linux and Rust observations. See docs/engineering/context.md")
+        expected, actual = observations(linux), observations(rust)
+        if expected.keys() != actual.keys():
+            raise ValueError("Linux and Rust ran different inputs")
+        for case in expected:
+            for side in ("internal", "external"):
+                if expected[case][side] != actual[case][side]:
+                    raise ValueError(f"Linux and Rust disagree on {side} for {case}")
+        if len({tuple(result.values()) for result in expected.values()}) < 2:
+            raise ValueError("Vary inputs until at least two observable outcomes differ")
+
+
 def verify(key, log, command, head, receipt):
     ref = pin()
     if key not in loaded_ids(receipt, head, ref):
         raise ValueError(f"Load {key} before verification")
+    record = receipt.with_suffix("." + key)
+    record.unlink(missing_ok=True)
     if not log.startswith("docs/evidence/") or ".." in Path(log).parts:
         raise ValueError("Write the raw log under docs/evidence/")
     target = ROOT / log
     if not target.resolve().is_relative_to(ROOT / "docs/evidence"):
         raise ValueError("Log path escapes evidence directory")
-    if git("status", "--porcelain", "--", "rust", "tools"):
+    if git("status", "--porcelain", "--", "rust", "tools", "tests"):
         raise ValueError("Commit implementation and test tools before verification")
-    record = receipt.with_suffix("." + key)
-    record.unlink(missing_ok=True)
+    if git("status", "--porcelain", "--untracked-files=no", repo=REF):
+        raise ValueError("Reference has tracked changes")
+    program = Path(command[0])
+    if (program.parts[:1] not in (("tools",), ("tests",)) or ".." in program.parts
+            or (ROOT / program).resolve() != ROOT / program
+            or not git("ls-tree", head, "--", program.as_posix()).startswith("100755 blob ")):
+        raise ValueError("Run a committed executable under tools/ or tests/ directly")
     target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("xb") as output:
-        result = subprocess.run(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
-    print(f"{log} (exit {result.returncode})")
-    result.check_returncode()
-    if git("rev-parse", "HEAD").strip() != head or pin() != ref:
+    compare(command, target, key, ref, head)
+    if (git("rev-parse", "HEAD").strip() != head or pin() != ref
+            or git("status", "--porcelain", "--untracked-files=no", repo=REF)):
         raise ValueError("Revision changed during verification")
-    if not target.stat().st_size or git("status", "--porcelain", "--", "rust", "tools"):
-        raise ValueError("Empty output or source changed during verification")
+    if git("status", "--porcelain", "--", "rust", "tools", "tests"):
+        raise ValueError("Source changed during verification")
     fields = [f"Reference {ref}", f"Revision {head}", f"Command {shlex.join(command)}", f"Log {log}"]
     record.write_text(json.dumps([fields, git("hash-object", "--", log).strip()]))
     print("\n".join(fields))
@@ -123,7 +181,23 @@ def check_rows(old, new, loaded):
             yield key
 
 
-def check(head, receipt):
+def review_index(head, receipt, review):
+    # Bind the review to staged paths, object IDs and modes.
+    paths = ("--", ".", ":(top,exclude)prompts/**")
+    staged = git("diff", "--cached", "--raw", "--no-abbrev", "--no-renames", *paths)
+    path = receipt.with_suffix(".review")
+    if review:
+        key = handoff(head)[0]
+        print(key, parse(git("show", f"{head}:{REGISTER}"))[key][2])
+        print(git("diff", "--cached", "--stat", "--no-renames", *paths))
+        print("Check each new constant against Linux. Verify the production caller and varied inputs.")
+        sys.stdout.flush()
+        path.write_text(head + "\n" + staged)
+    elif not path.exists() or path.read_text() != head + "\n" + staged:
+        raise ValueError("Review the staged diff and run python3 tools/tests/context.py --review")
+
+
+def check(head, receipt, review=False):
     changed = set(git("diff", "--cached", "--name-only", "--no-renames", "--",
                       "rust", REGISTER, "PROGRESS.md", "docs/evidence", "docs/design").splitlines())
     if not changed:
@@ -134,7 +208,9 @@ def check(head, receipt):
         key, upstream, rust, test = handoff("")
         previous = handoff(head)[0]
         rows = parse(git("show", ":" + REGISTER), review=True)
-        if key != previous and rows.get(previous, ("",))[0] != "closed":
+        if key != previous and previous in rows and rows[previous][0] != "closed":
+            if key not in reach(rows, [previous], upstream=True) or rows[key][0] == "closed":
+                raise ValueError(f"{key} must be an unresolved prerequisite of {previous}")
             if not re.search(rf"^Blocked {previous} on {key} \S", git("show", ":PROGRESS.md"), re.M):
                 raise ValueError(f"Keep {previous} active or document Blocked {previous} on {key} <cause>")
         if key not in rows:
@@ -143,6 +219,8 @@ def check(head, receipt):
         excerpt(ROOT, "", rust, "rust/", display=False)
         excerpt(ROOT, "", test, "rust/", display=False)
     if REGISTER not in changed:
+        if any(p.startswith("rust/") for p in changed) or review:
+            review_index(head, receipt, review)
         return
     staged = git("show", ":" + REGISTER)
     old = parse(git("show", f"{head}:{REGISTER}"), review=True)
@@ -166,27 +244,48 @@ def check(head, receipt):
         for field in [*fields, "Gaps none"]:
             if field not in section.splitlines():
                 raise ValueError(f"{key}: missing {field}")
-        for field in ("Configuration", "Upstream", "Consumer", "Counterexample", "Failure", "Result"):
+        sites = {}
+        for field in ("Upstream", "Implementation", "Consumer"):
+            source = re.search(rf"^{field} (\S+) (\w+)\b", section, re.M)
+            if not source:
+                raise ValueError(f"{key}: cite {field} path:start-end symbol")
+            spec, symbol = source.groups()
+            if field == "Upstream":
+                code = excerpt(REF, ref, spec, "", display=False)
+            else:
+                path = Path(spec.rsplit(":", 1)[0])
+                if path.suffix != ".rs" or {"tests", "examples", "benches"}.intersection(path.parts):
+                    raise ValueError(f"{key}: {field} requires production Rust")
+                code = excerpt(ROOT, head, spec, "rust/", display=False)
+            if not re.search(rf"\b{re.escape(symbol)}\b", code):
+                raise ValueError(f"{key}: {symbol} absent from {field} excerpt")
+            sites[field] = (spec, symbol)
+        if sites["Implementation"] == sites["Consumer"]:
+            raise ValueError(f"{key}: identify a separate production caller")
+        for field in ("Configuration", "Counterexample", "Failure", "Internal", "External", "Constants", "Result"):
             if not re.search(rf"^{field} [^<\s]", section, re.M):
                 raise ValueError(f"{key}: missing {field}")
         log = fields[3].removeprefix("Log ")
         if log not in changed or log == proof or git("rev-parse", ":" + log).strip() != digest:
             raise ValueError(f"{key}: stage the original unmodified verification log")
-        if git("diff", "--cached", "--name-only", "--", "rust", "tools"):
+        if git("diff", "--cached", "--name-only", "--", "rust", "tools", "tests"):
             raise ValueError("Commit the tested implementation before its closure review")
+
+    review_index(head, receipt, review)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true")
+    mode.add_argument("--review", action="store_true", help="review staged changes before commit")
     mode.add_argument("--verify", nargs=2, metavar=("ID", "LOG"))
     parser.add_argument("inputs", nargs="*", help="ID upstream:start-end rust:start-end test:start-end")
     args = parser.parse_args()
     head = git("rev-parse", "HEAD").strip()
     receipt = ROOT / git("rev-parse", "--git-path", "ferrinux-context").strip()
-    if args.check:
-        check(head, receipt)
+    if args.check or args.review:
+        check(head, receipt, args.review)
     elif args.verify and args.inputs:
         verify(*args.verify, args.inputs, head, receipt)
     elif not args.verify and not args.inputs:
