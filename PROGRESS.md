@@ -5,6 +5,15 @@
 The x86-64 payload and host models cover different subsets.
 
 **Resume at `reclaim`.** Run `python3 tools/tests/dependencies.py reclaim`.
+Load the current source and test into the conversation before editing.
+
+```sh
+python3 tools/tests/context.py reclaim mm/slub.c:3048-3073 rust/mm/slub/src/rcu.rs:175-211 rust/mm/slub/tests/rcu_tests.rs:203-212
+```
+
+The previous model changes were rolled back to `5d94c08`. No gate closed.
+Check that a full queue with nested discard can make progress after
+pressure subsides and that failed spare flushes retain ownership.
 Trace callback ownership on queue overflow, drain failure and nested discard.
 Reproduce loss before fixing it. Review `ctor` next. Use the
 [register](docs/inventory/dependency-tracking.md) for the remaining edges.

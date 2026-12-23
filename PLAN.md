@@ -3,11 +3,16 @@
 ## Bounded resume
 
 1. Read only AGENTS.md, PROGRESS.md and this plan initially (combined limit
-   12 KiB). Run `git status --short`, `git log -3 --oneline` and
+   12 KiB). Run `git status --short -- . ':(top,exclude)prompts/**'`,
+   `git log -3 --oneline -- . ':(top,exclude)prompts/**'` and
    `git -C ../ferrinux-ref/linux rev-parse HEAD`. Compare with the full pin
    in docs/provenance.md before using the reference. If missing, recover the
    official pinned tree using that record and verify it before proceeding.
-2. Run `python3 tools/tests/dependencies.py` to find actionable work.
+2. Run `python3 tools/tests/context.py ID upstream:START-END rust/path:START-END rust/test:START-END`
+   with real paths and line ranges (see PROGRESS.md). Refresh stale ranges
+   by symbol. Read the caller and the failure path before proposing a fix.
+   State the upstream behavior, current mismatch, owner and falsifying test
+   in the conversation. Run `python3 tools/tests/dependencies.py` for actionable work.
    Check the active ID in PROGRESS and use [the index](docs/index.md)
    to select one obligation, its implementation mapping and nearest evidence.
    Inspect at most three supporting documents per lookup, up to 120 lines each.
