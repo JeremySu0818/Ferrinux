@@ -19,7 +19,9 @@
 //! no hotplug): this module is the per-CPU flush mechanism
 //! those drivers call. The `cache_has_sheaves` gate
 //! (`sheaf_capacity != 0`) is applied at entry, as in the
-//! upstream callers.
+//! upstream callers. A failed spare flush or a rejected
+//! `rcu_free` handoff returns the detached sheaves to their
+//! pcs slots (the retention rule, see [`crate::rcu`]).
 
 use buddy::BuddyObjModel;
 
@@ -59,14 +61,30 @@ pub fn pcs_flush_all(
     // The spare flushes to the slabs directly (skipping the
     // barn), then its memory is freed.
     if spare != SHEAF_NONE {
-        sheaf_flush_unused(state, model, cache_id, spare)?;
-        free_empty_sheaf(state, model, zonelist, spare)?;
+        let reclaimed = sheaf_flush_unused(state, model, cache_id, spare)
+            .and_then(|()| free_empty_sheaf(state, model, zonelist, spare));
+        if let Err(e) = reclaimed {
+            // Upstream has no failure branch here (the flush and
+            // the free are void). The detached sheaves were not
+            // reclaimed, so both return to their pcs slots
+            // before the error propagates — dropping them would
+            // lose the pending objects and the rcu_free deferral.
+            let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
+            pcs.spare = spare;
+            pcs.rcu_free = rcu_free;
+            return Err(e);
+        }
     }
     // The rcu_free sheaf defers through RCU (nobarn).
     if rcu_free != SHEAF_NONE {
-        state
-            .rcu
-            .call_rcu(RcuKind::SheafNoBarn(rcu_free, cache_id))?;
+        if let Err(e) = state.rcu.call_rcu(RcuKind::SheafNoBarn(rcu_free, cache_id)) {
+            // The bounded queue rejected the handoff (the spare
+            // flush can nest `free_slab_deferred` enqueues): the
+            // sheaf was never enqueued, so the slot keeps owning
+            // it (the retention rule, `rcu::flush_rcu_free`).
+            state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].rcu_free = rcu_free;
+            return Err(e);
+        }
     }
     sheaf_flush_main(state, model, cache_id)
 }

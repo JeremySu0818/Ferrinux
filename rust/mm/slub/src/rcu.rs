@@ -13,7 +13,10 @@
 //! safely: `call_rcu` enqueues a deferred callback with the
 //! current grace-period generation, and `synchronize_rcu`
 //! runs every pending callback in FIFO order after advancing
-//! the generation. A deferred sheaf/slab remains fully
+//! the generation. An entry leaves the queue only after its
+//! callback succeeds: a rejected enqueue or a failed callback
+//! keeps the deferred work and its ownership queued (upstream
+//! neither can fail). A deferred sheaf/slab remains fully
 //! present (and its objects still flushed only at callback
 //! time) until `synchronize_rcu` runs.
 
@@ -74,16 +77,23 @@ impl RcuQueue {
         self.len
     }
 
-    /// Take the pending callbacks in FIFO order (the queue is
-    /// cleared first, so callbacks enqueued during a grace
-    /// period wait for the next one).
-    fn drain(&mut self) -> [Option<RcuKind>; RCU_QUEUE_CAP] {
-        let mut out = [None; RCU_QUEUE_CAP];
-        for (i, slot) in self.pending.iter_mut().take(self.len).enumerate() {
-            out[i] = core::mem::take(slot).map(|(kind, _)| kind);
+    /// The queued callbacks front-first (FIFO order, with their
+    /// enqueue-generation tags) — the ownership audit view for
+    /// retention checks.
+    pub fn pending_slice(&self) -> &[Option<(RcuKind, u64)>] {
+        &self.pending[..self.len]
+    }
+
+    /// Remove the successfully-run entry at `index`, shifting the
+    /// entries behind it (the unrun remainder and anything the
+    /// dispatch appended during the grace period) one slot
+    /// forward.
+    fn remove_at(&mut self, index: usize) {
+        for j in index..self.len - 1 {
+            self.pending[j] = self.pending[j + 1];
         }
-        self.len = 0;
-        out
+        self.pending[self.len - 1] = None;
+        self.len -= 1;
     }
 }
 
@@ -173,40 +183,71 @@ pub fn free_slab_deferred(
 /// `pcs_flush_all`'s `rcu_free` take (slub.c:3048-3073): move
 /// `pcs->rcu_free` into the deferred queue (`call_rcu` with
 /// `rcu_free_sheaf_nobarn`). Returns whether a sheaf was deferred.
+/// On a rejected handoff (the bounded queue's
+/// [`SlabError::RcuQueueOverflow`]) the sheaf returns to its slot:
+/// upstream `call_rcu` is infallible, so the model must never be
+/// the place pending work disappears.
 pub fn flush_rcu_free(state: &mut SlubState, cache_id: u32) -> Result<bool, SlabError> {
     let rcu_free = state.cache_sheaves[cache_id as usize].percpu[0].rcu_free;
     if rcu_free == SHEAF_NONE {
         return Ok(false);
     }
     state.cache_sheaves[cache_id as usize].percpu[0].rcu_free = SHEAF_NONE;
-    state
-        .rcu
-        .call_rcu(RcuKind::SheafNoBarn(rcu_free, cache_id))?;
+    if let Err(e) = state.rcu.call_rcu(RcuKind::SheafNoBarn(rcu_free, cache_id)) {
+        // The queue rejected the handoff: the sheaf was never
+        // enqueued, so the `pcs->rcu_free` slot keeps owning it
+        // for a later flush (the retention rule — see
+        // `synchronize_rcu`).
+        state.cache_sheaves[cache_id as usize].percpu[0].rcu_free = rcu_free;
+        return Err(e);
+    }
     Ok(true)
 }
 
-/// `synchronize_rcu()`: advance one grace period and run all
-/// pending callbacks in FIFO order, dispatching each kind to
-/// its upstream callback.
+/// `synchronize_rcu()`: advance one grace period and run the
+/// callbacks queued at its start in FIFO order, dispatching each
+/// kind to its upstream callback. An entry is removed only after
+/// its callback succeeds; entries enqueued during the dispatch
+/// wait for the next grace period. On a callback failure the
+/// failed entry and the unrun remainder stay queued (upstream
+/// callbacks run from the infallible RCU core list — the model
+/// must not discard their deferred work).
 pub fn synchronize_rcu(
     state: &mut SlubState,
     model: &mut BuddyObjModel<'_>,
     zonelist: &[usize],
 ) -> Result<(), SlabError> {
-    let pending = state.rcu.drain();
+    // The grace period completes before its callbacks run.
     state.rcu.completed_gp = state.rcu.completed_gp.saturating_add(1);
-    for kind in pending.into_iter().flatten() {
-        match kind {
+    // The entries queued at the start (the queue is dense:
+    // `call_rcu` appends at `len`, the removal below shifts left;
+    // no holes below `len`).
+    let mut initial = state.rcu.len;
+    // The successfully-run entries are removed as they complete,
+    // shifting the next entry into place; `i` stays at the head
+    // of the unrun remainder.
+    let i = 0;
+    while i < initial {
+        let (kind, _gp) = match state.rcu.pending[i] {
+            Some(entry) => entry,
+            // The dense-queue invariant broken: stop without
+            // touching the queue (fail-safe — nothing is lost).
+            None => break,
+        };
+        let ran = match kind {
             RcuKind::Sheaf(sheaf_id, cache_id) => {
-                rcu_free_sheaf(state, model, zonelist, sheaf_id, cache_id)?;
+                rcu_free_sheaf(state, model, zonelist, sheaf_id, cache_id)
             }
             RcuKind::SheafNoBarn(sheaf_id, cache_id) => {
-                rcu_free_sheaf_nobarn(state, model, zonelist, sheaf_id, cache_id)?;
+                rcu_free_sheaf_nobarn(state, model, zonelist, sheaf_id, cache_id)
             }
-            RcuKind::Slab(base_pfn, cache_id) => {
-                rcu_free_slab(state, model, cache_id, base_pfn)?;
-            }
-        }
+            RcuKind::Slab(base_pfn, cache_id) => rcu_free_slab(state, model, cache_id, base_pfn),
+        };
+        // On failure the failed callback and everything behind it
+        // stay queued; the error stays loud for the next attempt.
+        ran?;
+        state.rcu.remove_at(i);
+        initial -= 1;
     }
     Ok(())
 }

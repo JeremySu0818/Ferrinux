@@ -20,20 +20,20 @@ or proof. IDs are stable. Separate prerequisites with spaces.
 |---|---|---|---|---|
 | ctor | recheck | backing | alloc_from_new_slab and sheaf refill. Remove 4096-byte scratch limit, verify constructor ordering and failure unwind before committing freelist state. | - |
 | reclaim | recheck | grace discard | RcuQueue, flush_rcu_free and sheaf callbacks. Preserve pending work and ownership on overflow, callback failure and requeue. | - |
-| discard | work | reclaim smp | __slab_free, barn flush and shrink. Retest flagged and plain caches, failed detach, page reuse and counters through actual callers. | - |
+| discard | recheck | reclaim smp | __slab_free, barn flush and shrink. Retest flagged and plain caches, failed detach, page reuse and counters through actual callers. | - |
 | grace | work | smp | kernel/rcu, SLUB and XArray. Replace injected progress with real quiescence and test a reader spanning enqueue. | - |
 | smp | work | - | SlubState, CPU sheaves, node lists and freelist. Exercise real IRQ exclusion, lock ordering, CPU migration and atomic retries. | - |
-| irq | work | smp reclaim | kfree_nolock and deferred_percpu_work. Connect irq_work delivery, drain object and RCU queues, test requeue and contention. | - |
+| irq | recheck | smp reclaim | kfree_nolock and deferred_percpu_work. Connect irq_work delivery, drain object and RCU queues, test requeue and contention. | - |
 | workers | work | smp | kernel/workqueue and delayed_vfree_work. Demonstrate queued per-CPU execution, cancellation and completion before teardown. | - |
 | offline | work | smp | CPUHP_SLUB_DEAD and slub_cpu_dead. Register lifecycle callbacks and exercise __pcs_flush_all_cpu with populated sheaves. | - |
-| flush | wait | workers offline discard irq | pcs_flush_all, kmem_cache_shrink and memory offline. Verify all online CPUs drain before node shrink, and dead CPUs are handled separately. | - |
+| flush | recheck | workers offline discard irq | pcs_flush_all, kmem_cache_shrink and memory offline. Verify all online CPUs drain before node shrink, and dead CPUs are handled separately. | - |
 | backing | work | - | Buddy and SlabTable. Replace bounded chunk and metadata pools with owned page storage. Verify mapping, fallback and release under pressure. | - |
-| large | work | backing discard | kmalloc_large, kzalloc, kcalloc, krealloc and kfree. Verify zeroing, copy, old allocation on failure and charge reversal across size classes. | - |
-| pool | work | backing ctor discard | BackedObjectPool. Audit direct free_pool release, cache flags, multi-slab growth, exhaustion and reuse. | - |
-| files | work | pool grace | SlabFileTable, FileStore, fd growth, dentry names and final fput. Exercise reference transfer, release and stale handles through VFS. | - |
-| policy | work | files | Cred and LSM callbacks in permission, open and truncate. Integrate real credentials, ACLs, fsnotify and denial cleanup. | - |
-| vmas | work | pool grace | SlabMmStruct and VmaStore. Replace fixed index and scratch arrays with Maple Tree semantics. Verify splits, failure, accounting and TLB effects. | - |
-| dispatch | wait | files policy vmas | Syscall entry, devtmpfs and process address spaces. Exercise the migrated stores from actual userspace and compare pinned outcomes. | - |
+| large | recheck | backing discard | kmalloc_large, kzalloc, kcalloc, krealloc and kfree. Verify zeroing, copy, old allocation on failure and charge reversal across size classes. | - |
+| pool | recheck | backing ctor discard | BackedObjectPool. Audit direct free_pool release, cache flags, multi-slab growth, exhaustion and reuse. | - |
+| files | recheck | pool grace | SlabFileTable, FileStore, fd growth, dentry names and final fput. Exercise reference transfer, release and stale handles through VFS. | - |
+| policy | recheck | files | Cred and LSM callbacks in permission, open and truncate. Integrate real credentials, ACLs, fsnotify and denial cleanup. | - |
+| vmas | recheck | pool grace | SlabMmStruct and VmaStore. Replace fixed index and scratch arrays with Maple Tree semantics. Verify splits, failure, accounting and TLB effects. | - |
+| dispatch | recheck | files policy vmas | Syscall entry, devtmpfs and process address spaces. Exercise the migrated stores from actual userspace and compare pinned outcomes. | - |
 
 ## Audit basis
 

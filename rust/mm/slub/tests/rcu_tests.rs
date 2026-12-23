@@ -211,6 +211,238 @@ fn rcu_queue_overflow_fails_loud() {
     );
 }
 
+/// Fill the queue to `RCU_QUEUE_CAP` with real empty sheaves of
+/// `fill_id` (a grace period releases every one of them).
+fn fill_rcu_queue(state: &mut SlubState, fill_id: u32) {
+    for _ in 0..slub::rcu::RCU_QUEUE_CAP {
+        let sheaf = state.sheaf_pool.alloc(fill_id, 4).unwrap();
+        state
+            .rcu
+            .call_rcu(RcuKind::SheafNoBarn(sheaf, fill_id))
+            .unwrap();
+    }
+    assert_eq!(state.rcu.pending_len(), slub::rcu::RCU_QUEUE_CAP);
+}
+
+/// A cache with one slab, one object in a sheaf parked in
+/// `percpu[0].rcu_free`. Returns (cache id, sheaf id, base pfn).
+fn slot_sheaf_with_object(
+    state: &mut SlubState,
+    model: &mut Model,
+    zonelist: &[usize],
+    base_pfn: u64,
+    min_partial: u32,
+) -> (u32, u32, u64) {
+    seed_blocks(model, base_pfn, 1);
+    let id = state.registry.insert(test_cache(0)).unwrap();
+    state.registry.get_mut(id).unwrap().min_partial = min_partial;
+    let slab = new_slab(
+        state,
+        model,
+        zonelist,
+        id,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("slab");
+    let mut out = [0u64; 1];
+    let s = *state.registry.get(id).unwrap();
+    slub::slab::alloc_from_new_slab(
+        &mut state.table,
+        &mut state.node_lists[id as usize],
+        &s,
+        slab.base_pfn,
+        &mut out,
+        1,
+    )
+    .unwrap();
+    let sheaf = state.sheaf_pool.alloc(id, 4).unwrap();
+    state.sheaf_pool.get_mut(sheaf).unwrap().objects[0] = out[0];
+    state.sheaf_pool.get_mut(sheaf).unwrap().size = 1;
+    state.cache_sheaves[id as usize].percpu[0].rcu_free = sheaf;
+    (id, sheaf, slab.base_pfn)
+}
+
+/// Overflow handoff retention (slub.c:3069-3070 `call_rcu` —
+/// upstream infallible; the bounded model queue must return
+/// ownership, not clear the `pcs->rcu_free` slot).
+#[test]
+fn flush_rcu_free_overflow_retains_slot() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let fill = state.registry.insert(test_cache(0)).unwrap();
+    fill_rcu_queue(&mut state, fill);
+    let (id, sheaf, _) = slot_sheaf_with_object(&mut state, &mut model, &zonelist, 803, 5);
+
+    assert_eq!(
+        flush_rcu_free(&mut state, id),
+        Err(slub::slab::SlabError::RcuQueueOverflow)
+    );
+    assert_eq!(
+        state.cache_sheaves[id as usize].percpu[0].rcu_free, sheaf,
+        "the rejected handoff returns ownership to the slot"
+    );
+    assert_eq!(state.rcu.pending_len(), slub::rcu::RCU_QUEUE_CAP);
+    assert_eq!(state.sheaf_pool.get(sheaf).unwrap().size, 1);
+}
+
+/// Overflow retention + a single successful retry: the deferred
+/// sheaf is flushed and freed exactly once.
+#[test]
+fn flush_rcu_free_overflow_retry_defers_and_frees_once() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let fill = state.registry.insert(test_cache(0)).unwrap();
+    fill_rcu_queue(&mut state, fill);
+    let (id, sheaf, base_pfn) = slot_sheaf_with_object(&mut state, &mut model, &zonelist, 804, 5);
+
+    assert_eq!(
+        flush_rcu_free(&mut state, id),
+        Err(slub::slab::SlabError::RcuQueueOverflow)
+    );
+    assert_eq!(state.cache_sheaves[id as usize].percpu[0].rcu_free, sheaf);
+
+    // The grace period drains the backlog; the retained sheaf is
+    // untouched (still held by the slot, object still in use).
+    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(state.rcu.pending_len(), 0);
+    assert_eq!(state.sheaf_pool.get(sheaf).unwrap().size, 1);
+    let idx = state.table.find_by_pfn(base_pfn).unwrap();
+    assert_eq!(state.table.entry(idx).unwrap().inuse, 1);
+
+    // The single retry defers it once.
+    assert!(flush_rcu_free(&mut state, id).unwrap());
+    assert_eq!(
+        state.cache_sheaves[id as usize].percpu[0].rcu_free,
+        SHEAF_NONE
+    );
+    assert_eq!(state.rcu.pending_len(), 1);
+
+    // The next grace period frees the sheaf and flushes its only
+    // object exactly once.
+    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(state.rcu.pending_len(), 0);
+    assert_eq!(state.rcu.completed_gp, 2);
+    assert!(state.sheaf_pool.get(sheaf).is_err(), "sheaf freed once");
+    let idx = state.table.find_by_pfn(base_pfn).unwrap();
+    assert_eq!(state.table.entry(idx).unwrap().inuse, 0);
+}
+
+/// Nested discard progress: a grace-period callback that empties
+/// a `SLAB_TYPESAFE_BY_RCU` slab nests a `free_slab_deferred`
+/// `call_rcu` (sheaf.rs slab_empty ← `__slab_free`); the nested
+/// entry waits for the NEXT grace period and then completes.
+#[test]
+fn sync_rcu_nested_slab_free_waits_next_gp() {
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 805, 1);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let mut c = test_cache(SLAB_TYPESAFE_BY_RCU);
+    c.oo = KmemCacheOrderObjects { x: 2 };
+    c.min = c.oo;
+    let id = state.registry.insert(c).unwrap();
+    let slab = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        id,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("slab");
+    let mut out = [0u64; 2];
+    let s = *state.registry.get(id).unwrap();
+    slub::slab::alloc_from_new_slab(
+        &mut state.table,
+        &mut state.node_lists[id as usize],
+        &s,
+        slab.base_pfn,
+        &mut out,
+        2,
+    )
+    .unwrap();
+    let sheaf = state.sheaf_pool.alloc(id, 4).unwrap();
+    state.sheaf_pool.get_mut(sheaf).unwrap().objects[..2].copy_from_slice(&out);
+    state.sheaf_pool.get_mut(sheaf).unwrap().size = 2;
+    state.cache_sheaves[id as usize].percpu[0].rcu_free = sheaf;
+    assert!(flush_rcu_free(&mut state, id).unwrap());
+
+    // GP1: the sheaf callback frees the sheaf; the object flush
+    // empties the slab, whose deferred free nests into the queue.
+    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(state.rcu.completed_gp, 1);
+    assert!(state.sheaf_pool.get(sheaf).is_err(), "sheaf freed in GP1");
+    assert_eq!(state.rcu.pending_len(), 1, "the nested slab free waits");
+    assert_eq!(
+        state.rcu.pending_slice()[0].map(|(kind, _)| kind),
+        Some(RcuKind::Slab(slab.base_pfn, id))
+    );
+    assert!(
+        state.table.find_by_pfn(slab.base_pfn).is_ok(),
+        "the slab survives until the next grace period"
+    );
+
+    // GP2: the nested entry runs; the slab is released.
+    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(state.rcu.completed_gp, 2);
+    assert_eq!(state.rcu.pending_len(), 0);
+    assert!(state.table.find_by_pfn(slab.base_pfn).is_err());
+    assert_eq!(state.vmstat.unreclaimable_b, 0);
+}
+
+/// Callback-failure preservation: a failing callback stops the
+/// grace-period dispatch, and the failed entry plus the unrun
+/// remainder stay queued in FIFO order (nothing is silently
+/// dropped; the failure stays loud on the next attempt).
+#[test]
+fn sync_rcu_callback_failure_preserves_pending_fifo() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let id = state.registry.insert(test_cache(0)).unwrap();
+    // A sheaf whose single object is not in any slab (fail-loud
+    // virt_to_slab) and a valid empty sheaf behind it.
+    let bad = state.sheaf_pool.alloc(id, 4).unwrap();
+    state.sheaf_pool.get_mut(bad).unwrap().objects[0] = ZONE_BASE + 900 * 4096;
+    state.sheaf_pool.get_mut(bad).unwrap().size = 1;
+    let good = state.sheaf_pool.alloc(id, 4).unwrap();
+    state.rcu.call_rcu(RcuKind::SheafNoBarn(bad, id)).unwrap();
+    state.rcu.call_rcu(RcuKind::SheafNoBarn(good, id)).unwrap();
+
+    let err = synchronize_rcu(&mut state, &mut model, &zonelist);
+    assert!(
+        matches!(err, Err(slub::slab::SlabError::SlabNotFound(_))),
+        "the flush fails loud: {err:?}"
+    );
+    assert_eq!(state.rcu.completed_gp, 1);
+    assert_eq!(
+        state.rcu.pending_slice(),
+        &[
+            Some((RcuKind::SheafNoBarn(bad, id), 0)),
+            Some((RcuKind::SheafNoBarn(good, id), 0)),
+        ],
+        "the failed entry and the unrun remainder stay queued, FIFO"
+    );
+    assert!(state.sheaf_pool.get(bad).is_ok());
+    assert!(
+        state.sheaf_pool.get(good).is_ok(),
+        "the unrun sheaf survives"
+    );
+
+    // The failure stays loud; the queue is never silently emptied.
+    let err = synchronize_rcu(&mut state, &mut model, &zonelist);
+    assert!(matches!(err, Err(slub::slab::SlabError::SlabNotFound(_))));
+    assert_eq!(state.rcu.pending_len(), 2);
+    assert!(state.sheaf_pool.get(good).is_ok());
+}
+
 fn seed_blocks(model: &mut Model, base: u64, n: usize) {
     for i in 0..n {
         model

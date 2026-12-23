@@ -1,0 +1,82 @@
+   Compiling slub v0.0.0 (/home/jeremy/ferrinux/rust/mm/slub)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+     Running tests/rcu_tests.rs (target/debug/deps/rcu_tests-616ff4aa8ee68c92)
+
+running 8 tests
+test rcu_queue_overflow_fails_loud ... ok
+test rcu_slab_deferred_until_grace_period ... ok
+test rcu_slab_non_typesafe_frees_immediately ... ok
+test flush_rcu_free_overflow_retry_defers_and_frees_once ... FAILED
+test sync_rcu_nested_slab_free_waits_next_gp ... ok
+test sync_rcu_callback_failure_preserves_pending_fifo ... FAILED
+test flush_rcu_free_overflow_retains_slot ... FAILED
+test rcu_sheaf_flush_rcu_free_deferred ... ok
+
+failures:
+
+---- flush_rcu_free_overflow_retry_defers_and_frees_once stdout ----
+
+thread 'flush_rcu_free_overflow_retry_defers_and_frees_once' (3591853) panicked at mm/slub/tests/rcu_tests.rs:308:5:
+assertion `left == right` failed
+  left: 4294967295
+ right: 32
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- sync_rcu_callback_failure_preserves_pending_fifo stdout ----
+
+thread 'sync_rcu_callback_failure_preserves_pending_fifo' (3591858) panicked at mm/slub/tests/rcu_tests.rs:423:5:
+assertion `left == right` failed: the failed entry and the unrun remainder stay queued, FIFO
+  left: []
+ right: [Some((SheafNoBarn(0, 0), 0)), Some((SheafNoBarn(1, 0), 0))]
+
+---- flush_rcu_free_overflow_retains_slot stdout ----
+
+thread 'flush_rcu_free_overflow_retains_slot' (3591852) panicked at mm/slub/tests/rcu_tests.rs:284:5:
+assertion `left == right` failed: the rejected handoff returns ownership to the slot
+  left: 4294967295
+ right: 32
+
+
+failures:
+    flush_rcu_free_overflow_retains_slot
+    flush_rcu_free_overflow_retry_defers_and_frees_once
+    sync_rcu_callback_failure_preserves_pending_fifo
+
+test result: FAILED. 5 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test rcu_tests`
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running tests/flush_tests.rs (target/debug/deps/flush_tests-1d68b4442d5e371c)
+
+running 5 tests
+test pcs_flush_all_cpu_dead_flush ... ok
+test pcs_flush_all_capacity_zero_is_noop ... ok
+test pcs_flush_all_failed_spare_flush_restores_slots ... FAILED
+test pcs_flush_all_detaches_and_flushes ... ok
+test shrink_flush_overflow_retains_and_retries ... FAILED
+
+failures:
+
+---- pcs_flush_all_failed_spare_flush_restores_slots stdout ----
+
+thread 'pcs_flush_all_failed_spare_flush_restores_slots' (3591875) panicked at mm/slub/tests/flush_tests.rs:312:5:
+assertion `left == right` failed: the failed spare returns to its slot
+  left: 4294967295
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- shrink_flush_overflow_retains_and_retries stdout ----
+
+thread 'shrink_flush_overflow_retains_and_retries' (3591876) panicked at mm/slub/tests/flush_tests.rs:255:5:
+assertion `left == right` failed: the rejected handoff returns ownership to the slot
+  left: 4294967295
+ right: 2
+
+
+failures:
+    pcs_flush_all_failed_spare_flush_restores_slots
+    shrink_flush_overflow_retains_and_retries
+
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test flush_tests`

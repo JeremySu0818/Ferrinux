@@ -13,8 +13,9 @@ use slub::cache::KmemCache;
 use slub::flush::{__pcs_flush_all_cpu, pcs_flush_all};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
-use slub::rcu::synchronize_rcu;
+use slub::rcu::{synchronize_rcu, RcuKind};
 use slub::sheaf::{new_slab, SlubState, SHEAF_NONE};
+use slub::shrink::kmem_cache_shrink;
 use slub::slab::{alloc_from_new_slab, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 
 type Model = BuddyObjModel<'static>;
@@ -211,5 +212,132 @@ fn pcs_flush_all_cpu_dead_flush() {
     assert_eq!(
         __pcs_flush_all_cpu(&mut state, &mut model, &zonelist, a, 4),
         Err(SlabError::CpuOutOfRange(4))
+    );
+}
+
+/// Overflow through the real caller: `kmem_cache_shrink` →
+/// `pcs_flush_all` with a full `RcuQueue`. Upstream `call_rcu` is
+/// infallible (slub.c:3070); the bounded model queue must return
+/// the `rcu_free` ownership to its slot on the failed handoff,
+/// and a retry after a grace period must defer + free it exactly
+/// once.
+#[test]
+fn shrink_flush_overflow_retains_and_retries() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let (a, objs) = setup_slab(&mut state, &mut model, 953, 4);
+    let main = fill_sheaf(&mut state, a, &objs[..2]);
+    let spare = fill_sheaf(&mut state, a, &objs[2..3]);
+    let rcu_free = fill_sheaf(&mut state, a, &objs[3..4]);
+    state.cache_sheaves[a as usize].percpu[0].main = main;
+    state.cache_sheaves[a as usize].percpu[0].spare = spare;
+    state.cache_sheaves[a as usize].percpu[0].rcu_free = rcu_free;
+    // Fill the queue behind the flush's handoff target.
+    let fill = state.registry.insert(test_cache("filler", 4)).unwrap();
+    for _ in 0..slub::rcu::RCU_QUEUE_CAP {
+        let sheaf = state.sheaf_pool.alloc(fill, 4).unwrap();
+        state
+            .rcu
+            .call_rcu(RcuKind::SheafNoBarn(sheaf, fill))
+            .unwrap();
+    }
+
+    // Overflow: the completed spare flush stands, but the
+    // rejected `rcu_free` handoff returns to its slot.
+    assert_eq!(
+        kmem_cache_shrink(&mut state, &mut model, &zonelist, a),
+        Err(SlabError::RcuQueueOverflow)
+    );
+    let pcs = &state.cache_sheaves[a as usize].percpu[0];
+    assert_eq!(pcs.spare, SHEAF_NONE, "the spare flush completed");
+    assert!(state.sheaf_pool.get(spare).is_err());
+    assert_eq!(
+        pcs.rcu_free, rcu_free,
+        "the rejected handoff returns ownership to the slot"
+    );
+    assert_eq!(pcs.main, main);
+    assert_eq!(
+        state.sheaf_pool.get(main).unwrap().size,
+        2,
+        "main untouched"
+    );
+    assert_eq!(state.sheaf_pool.get(rcu_free).unwrap().size, 1);
+    assert_eq!(state.rcu.pending_len(), slub::rcu::RCU_QUEUE_CAP);
+    let idx = state.table.find_by_pfn(953).unwrap();
+    assert_eq!(
+        state.table.entry(idx).unwrap().inuse,
+        3,
+        "only the spare flushed"
+    );
+
+    // The grace period drains the backlog; the single retry
+    // defers the retained sheaf once.
+    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(state.rcu.pending_len(), 0);
+    assert_eq!(
+        kmem_cache_shrink(&mut state, &mut model, &zonelist, a),
+        Ok(1)
+    );
+    let pcs = &state.cache_sheaves[a as usize].percpu[0];
+    assert_eq!(pcs.rcu_free, SHEAF_NONE);
+    assert_eq!(state.rcu.pending_len(), 1, "deferred exactly once");
+    assert!(state.sheaf_pool.get(rcu_free).is_ok());
+    assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0, "main flushed");
+
+    // The next grace period frees the sheaf and its object once.
+    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(state.rcu.pending_len(), 0);
+    assert!(
+        state.sheaf_pool.get(rcu_free).is_err(),
+        "freed exactly once"
+    );
+    assert!(
+        state.table.find_by_pfn(953).is_err(),
+        "the last object flushed: slab discarded empty"
+    );
+}
+
+/// Failed-spare-flush cleanup: the spare flush fails loud before
+/// the `rcu_free` handoff (a non-slab object); both detached
+/// sheaves must return to their pcs slots (upstream has no
+/// failure branch to drop them into).
+#[test]
+fn pcs_flush_all_failed_spare_flush_restores_slots() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let (a, objs) = setup_slab(&mut state, &mut model, 954, 3);
+    let main = fill_sheaf(&mut state, a, &objs[..1]);
+    // The spare carries one address that is not in any slab:
+    // virt_to_slab fails loud before any free is applied.
+    let spare = fill_sheaf(&mut state, a, &[ZONE_BASE + 900 * 4096]);
+    let rcu_free = fill_sheaf(&mut state, a, &objs[2..3]);
+    state.cache_sheaves[a as usize].percpu[0].main = main;
+    state.cache_sheaves[a as usize].percpu[0].spare = spare;
+    state.cache_sheaves[a as usize].percpu[0].rcu_free = rcu_free;
+
+    let err = pcs_flush_all(&mut state, &mut model, &zonelist, a);
+    assert!(
+        matches!(err, Err(SlabError::SlabNotFound(_))),
+        "the spare flush fails loud: {err:?}"
+    );
+    let pcs = &state.cache_sheaves[a as usize].percpu[0];
+    assert_eq!(pcs.spare, spare, "the failed spare returns to its slot");
+    assert_eq!(pcs.rcu_free, rcu_free, "the un-enqueued sheaf is not lost");
+    assert_eq!(pcs.main, main);
+    assert_eq!(state.rcu.pending_len(), 0, "nothing was deferred");
+    assert_eq!(state.sheaf_pool.get(spare).unwrap().size, 1);
+    assert_eq!(state.sheaf_pool.get(rcu_free).unwrap().size, 1);
+    assert_eq!(
+        state.sheaf_pool.get(main).unwrap().size,
+        1,
+        "main untouched"
+    );
+    let idx = state.table.find_by_pfn(954).unwrap();
+    assert_eq!(
+        state.table.entry(idx).unwrap().inuse,
+        3,
+        "no partial effects"
     );
 }
