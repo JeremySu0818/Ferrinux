@@ -1,0 +1,40 @@
+== mxb-offline-inc1-rerun-reg2048-20261223T095253Z.log.meta
+# qemu: QEMU emulator version 11.1.4
+# kernel: dist/ferrinux-mb1-x86_64.bin (999a20077a896343592b4c982b00f9e0192d468392c0296f4890fe04de0ee8a6)
+# initramfs: /home/jeremy/ferrinux-ref/initramfs-test.cpio.gz
+# machine=q35 cpu=qemu64 mem=2048M smp=4
+# append: console=ttyS0 panic=-1
+# marker: FERRINUX-INIT: done, requesting orderly shutdown
+# extra: 
+# qemu_exit=99 timeout=180s
+# date_utc: 2026-12-23T09:52:55+00:00
+== mxb-backing-b3-reg2048-20261223T163259Z.log.meta
+# qemu: QEMU emulator version 11.2.0
+# kernel: /home/jeremy/ferrinux/dist/ferrinux-mb1-x86_64.bin (d67dd0c99e6a264d60aca8b43bc789afdb228a5a7e10aa8e1f860c1cea5962fb)
+# initramfs: /home/jeremy/ferrinux-ref/initramfs-test.cpio.gz
+# machine=q35 cpu=qemu64 mem=2048M smp=4
+# append: console=ttyS0 panic=-1
+# marker: FERRINUX-INIT: done, requesting orderly shutdown
+# extra: 
+# qemu_exit=124 timeout=180s
+# date_utc: 2026-12-23T16:35:59+00:00
+== ctrl-c4e0-20261223T205800Z.log.meta
+# qemu: QEMU emulator version 11.2.0
+# kernel: /tmp/opencode/wt-eef/dist/ferrinux-mb1-x86_64.bin (b61e507af057766ae9df6c5567b79f603d2e57d3ee778530cc547296d5c9bd7e)
+# initramfs: /home/jeremy/ferrinux-ref/initramfs-test.cpio.gz
+# machine=q35 cpu=qemu64 mem=2048M smp=4
+# append: console=ttyS0 panic=-1
+# marker: FERRINUX-INIT: done, requesting orderly shutdown
+# extra: 
+# qemu_exit=124 timeout=180s
+# date_utc: 2026-12-23T21:01:00+00:00
+== ctrl-q1114-20261223T210552Z.log.meta
+# qemu: QEMU emulator version 11.1.4
+# kernel: /tmp/opencode/wt-eef/dist/ferrinux-mb1-x86_64.bin (b61e507af057766ae9df6c5567b79f603d2e57d3ee778530cc547296d5c9bd7e)
+# initramfs: /home/jeremy/ferrinux-ref/initramfs-test.cpio.gz
+# machine=q35 cpu=qemu64 mem=2048M smp=4
+# append: console=ttyS0 panic=-1
+# marker: FERRINUX-INIT: done, requesting orderly shutdown
+# extra: 
+# qemu_exit=99 timeout=180s
+# date_utc: 2026-12-23T21:05:54+00:00

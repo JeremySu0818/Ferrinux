@@ -58,27 +58,45 @@ through the window AFTER `free_page`). Repro-before/after in
 `docs/evidence/backing-owned-pages/` (0xA5 residue read after
 `free_slab`); pool/large consumers re-run unchanged (design §5);
 1731 workspace, oracle DIFF-PASS 1670, payload verify ok (image
-sha256 d67dd0c9, backing-b3 record). Host load fell to ~7.7 —
-the B5 boot matrix (also the drift-free reclaim re-run) goes next
-at the committed image.
+ sha256 d67dd0c9, backing-b3 record). B5 matrix at load ~9:
+20/20 cmp PASS but 8/8 `portprobe device-drift out of model
+0x2` — same signature as the reclaim matrix.
+
+BOOT-ENVIRONMENT DRIFT ROOT-CAUSED (`docs/evidence/
+qemu-atapi-identify-drift/`): the host upgraded QEMU
+11.1.4 -> 11.2.0 (pacman 2026-12-21T23:38+0800); 11.2.0's
+ATAPI IDENTIFY words 80/93 satisfy `ata_id_is_sata` ->
+`ata_dev_knobble` false -> the portprobe model guard correctly
+fail-louds on the fixture-identity change. Control pair fixes
+the payload binary (c4e0ac1-era b61e507a, the last green code)
+and varies ONLY the qemu binary: 11.2.0 drifts, pinned 11.1.4
+completes to the sentinel. The earlier "host load"
+"host load" classification was wrong; load is irrelevant
+(failed at ~9). Resolution WITHOUT host mutation: pinned 11.1.4
+extracted from the pacman cache to
+`~/ferrinux-ref/qemu-11.1.4/`; `run_kernel.sh` honors
+`FERRINUX_QEMU`; every boot gate must set it until goldens are
+deliberately recaptured under a newer QEMU from the pinned C
+reference.
 
 Matrix `reclaim-retention-20261223`: 20/20 cmp PASS but 8/8 boots
 ended `portprobe device-drift out of model 0x2` no completion
-sentinel — boot gate OPEN (cmp PASS ≠ reached-model); classified
-environment-driven (inference-stack host load); commit 2f0cd50's
-premature claim corrected forward in
-`docs/evidence/reclaim/README.md` (e896036). A drift-free re-run
-remains.
+sentinel — boot gate OPEN (cmp PASS ≠ reached-model); now
+explained by the qemu-drift finding above (environment-driven,
+not load); commit 2f0cd50's premature claim corrected forward in
+`docs/evidence/reclaim/README.md` (e896036). A re-run with
+`FERRINUX_QEMU` pinned to 11.1.4 remains.
 
 Remaining gaps: drift-free matrix completion for the retention
 payload claim; grace quiescence; the `context.py --verify`
 closure harness (smp cycle closes together); `ctor`/`pool`/
 `large` closure waits on `backing` row closure (B3-B5 remain).
 
-Next: B5 payload boot matrix (20 checks) at the lowered host
-load on the committed backing-b3 image (also the drift-free
-reclaim re-run — completion sentinel required, cmp PASS alone
-never closes); then B4 decision (memmap metadata + `SLAB_CAP`
+Next: B5 payload boot matrix (20 checks) on the committed
+backing-b3 image WITH `FERRINUX_QEMU` pinned to
+`~/ferrinux-ref/qemu-11.1.4/usr/bin/qemu-system-x86_64`
+(completion sentinel required, cmp PASS alone never closes);
+then B4 decision (memmap metadata + `SLAB_CAP`
 audit — implement or re-track as its own row; the `backing` row
 closes only after B4's outcome plus the matrix, releasing the
 `ctor`/`pool`/`large` waits). Reload full context at the new HEAD

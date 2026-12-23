@@ -42,6 +42,15 @@ MACHINE="q35"
 APPEND="console=ttyS0 panic=-1 quiet"
 MARKER="FERRINUX-INIT: done, requesting orderly shutdown"
 LOGDIR="${FERRINUX_QEMU_LOGS:-/home/jeremy/ferrinux-ref/qemu-logs}"
+# The QEMU binary (boot-environment pin, 2026-12-24): the goldens
+# capture the QEMU 11.1.4 ATAPI IDENTIFY identity; 11.2.0 changed
+# words 80/93, flipping ata_id_is_sata -> ata_dev_knobble, so the
+# portprobe model guard correctly fail-louds (docs/evidence/
+# qemu-atapi-identify-drift/). Set FERRINUX_QEMU to the pinned
+# binary (e.g. /home/jeremy/ferrinux-ref/qemu-11.1.4/usr/bin/
+# qemu-system-x86_64, extracted from the pacman cache — the host
+# package stays untouched) for any gate run.
+QEMU="${FERRINUX_QEMU:-qemu-system-x86_64}"
 EXTRA=""
 
 while [ $# -gt 0 ]; do
@@ -64,7 +73,7 @@ done
 [ -n "$KERNEL" ] || { echo "error: --kernel required" >&2; exit 1; }
 [ -f "$KERNEL" ] || { echo "error: kernel not found: $KERNEL" >&2; exit 1; }
 [ -f "$INITRAMFS" ] || { echo "error: initramfs not found: $INITRAMFS (build with tools/tests/initramfs/build_initramfs.sh)" >&2; exit 1; }
-command -v qemu-system-x86_64 >/dev/null || { echo "error: qemu-system-x86_64 missing" >&2; exit 1; }
+command -v "$QEMU" >/dev/null || { echo "error: qemu binary missing: $QEMU" >&2; exit 1; }
 
 mkdir -p "$LOGDIR"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -75,7 +84,7 @@ echo "[run_kernel] initramfs: $INITRAMFS"
 echo "[run_kernel] log:       $LOG"
 
 set +e
-timeout --signal=TERM "$TIMEOUT" qemu-system-x86_64 \
+timeout --signal=TERM "$TIMEOUT" "$QEMU" \
     -machine "$MACHINE" \
     -cpu "$CPU" \
     -m "$MEM" \
@@ -93,7 +102,7 @@ set -e
 
 # Record conditions alongside the log (reproducibility)
 {
-    echo "# qemu: $(qemu-system-x86_64 --version | head -1)"
+    echo "# qemu: $("$QEMU" --version | head -1)"
     echo "# kernel: $KERNEL ($(sha256sum "$KERNEL" | cut -d' ' -f1))"
     echo "# initramfs: $INITRAMFS"
     echo "# machine=$MACHINE cpu=$CPU mem=${MEM}M smp=$SMP"
