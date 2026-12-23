@@ -566,20 +566,15 @@ impl SlabTable {
     /// buddy, where upstream keeps stale contents — invisible through
     /// the live-slab-keyed accessors; the zeroing preserves the
     /// model's prior observable convention).
-    pub fn remove(&mut self, window: &mut PageData<'_>, idx: usize) -> Result<(), SlabError> {
-        let (start, len) = {
-            let e = self.entry(idx)?;
-            (
-                slab_address(e.base_pfn),
-                (e.num_chunks as usize) * (PAGE_SIZE as usize),
-            )
-        };
-        // A freed entry's range is by construction in the window it
-        // was inserted from; a miss is a model violation (fail loud
-        // BEFORE the tombstone, keeping the entry intact).
-        window
-            .fill_bytes(start, len, 0)
-            .ok_or(SlabError::BackingOutOfRange(start, len))?;
+    /// Drop the entry at `idx` (the tombstone). This is
+    /// `__free_slab`'s metadata leg (`__slab_clear_pfmemalloc` /
+    /// `page->mapping = NULL` / `__ClearPageSlab`,
+    /// slub.c:3528-3530): it writes NO object bytes — the page
+    /// goes to `free_frozen_pages` with its residue, which then
+    /// belongs to the next buddy owner (the B3 rule,
+    /// docs/design/backing-owned-pages.md §5; the claim-side
+    /// determinism is `insert`'s zero-fill).
+    pub fn remove(&mut self, idx: usize) -> Result<(), SlabError> {
         let e = self.entry_mut(idx)?;
         *e = SlabEntry::ZERO;
         Ok(())
@@ -1594,9 +1589,11 @@ pub fn free_slab(
     // unaccount_slab (slub.c:3432-3444).
     vmstat.unaccount(s, order);
 
-    // The side-table entry clear (the tombstone; the window zeroing
-    // of the just-freed page block — M-B.22).
-    table.remove(&mut model.page_data, idx)?;
+    // The side-table entry clear (the tombstone — __free_slab's
+    // metadata leg; NO window byte write: the page is already back
+    // with the buddy and its residue belongs to the next owner
+    // — B3, docs/design/backing-owned-pages.md §5).
+    table.remove(idx)?;
 
     Ok(())
 }

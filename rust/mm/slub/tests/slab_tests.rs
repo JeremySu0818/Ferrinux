@@ -216,7 +216,7 @@ fn s1_slab_table() {
         .insert(&mut win, 0x300, 0, 0, MAX_OBJS_PER_SLAB as u32, 8, 0)
         .is_ok());
     // remove → the tombstone; the slot is reused.
-    t.remove(&mut win, i0).unwrap();
+    t.remove(i0).unwrap();
     assert_eq!(t.len(), 2); // 0x200 + 0x300 remain
     assert_eq!(t.slots_used(), 3); // the high-water (slots 0,1,2)
     let i3 = t.insert(&mut win, 0x400, 0, 0, 4, 64, 32).unwrap();
@@ -1228,7 +1228,7 @@ fn bk4_window_coverage_and_slot_recycle() {
     // zero-fills the page block's bytes — bk1 pins the recycled
     // byte state).
     let slot = t.find_by_pfn(0x10).unwrap();
-    t.remove(&mut win, slot).unwrap();
+    t.remove(slot).unwrap();
     let i = t.insert(&mut win, 0x10, 0, 0, 1, 8, 0).unwrap();
     assert_eq!(i, slot, "the tombstone slot is reused");
 }

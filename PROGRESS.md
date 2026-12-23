@@ -49,6 +49,18 @@ clippy `--no-deps -D warnings` clean (four drifted pre-existing
 buddy-test lints fixed), payload check+build+`xtask verify` ok
 (image sha256 70de8e60); boot matrix deferred to B5 per design §6
 (`docs/evidence/backing-owned-pages/`).
+`backing` B3: release is byte-silent — `SlabTable::remove(idx)`
+dropped its window parameter and zero-fill (now the
+`__free_slab` flag-clear tombstone analogue; slub.c:3522-3537
+writes no object bytes and the page leaves to the buddy with its
+residue for the next owner; the pre-B3 code scrubbed the block
+through the window AFTER `free_page`). Repro-before/after in
+`docs/evidence/backing-owned-pages/` (0xA5 residue read after
+`free_slab`); pool/large consumers re-run unchanged (design §5);
+1731 workspace, oracle DIFF-PASS 1670, payload verify ok (image
+sha256 d67dd0c9, backing-b3 record). Host load fell to ~7.7 —
+the B5 boot matrix (also the drift-free reclaim re-run) goes next
+at the committed image.
 
 Matrix `reclaim-retention-20261223`: 20/20 cmp PASS but 8/8 boots
 ended `portprobe device-drift out of model 0x2` no completion
@@ -63,15 +75,15 @@ payload claim; grace quiescence; the `context.py --verify`
 closure harness (smp cycle closes together); `ctor`/`pool`/
 `large` closure waits on `backing` row closure (B3-B5 remain).
 
-Next: `backing` B3 (release under pressure — the design's
-increment order: `free_slab`/pool release paths under buddy
-pressure, per §5); B4 design pass (memmap metadata + `SLAB_CAP`
-audit); B5 payload boot matrix (20 checks) when host load
-permits — that matrix closes the `backing` row and releases the
-`ctor`/`pool`/`large` waits. Reload full context at the new HEAD
-first. Drift-free matrix re-run for the reclaim claim; the
-`--verify` closure harness (oracle slub-init as the template)
-still required for smp-cycle closure; `irq` needs the
+Next: B5 payload boot matrix (20 checks) at the lowered host
+load on the committed backing-b3 image (also the drift-free
+reclaim re-run — completion sentinel required, cmp PASS alone
+never closes); then B4 decision (memmap metadata + `SLAB_CAP`
+audit — implement or re-track as its own row; the `backing` row
+closes only after B4's outcome plus the matrix, releasing the
+`ctor`/`pool`/`large` waits). Reload full context at the new HEAD
+first. The `--verify` closure harness (oracle slub-init as the
+template) still required for smp-cycle closure; `irq` needs the
 nolock-alloc family + irq_work infra; `grace` stays gated on the
 scheduler/timers/softirq slice (rcu-callback-slice design §3).
 

@@ -27,7 +27,7 @@ use memblock::RegionList;
 use slub::cache::{calculate_min_partial, KmemCache};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::sheaf::{new_slab, SlubState, GFP_KERNEL};
-use slub::slab::{object_address, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
+use slub::slab::{free_slab, object_address, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 
 type Model = BuddyObjModel<'static>;
 
@@ -303,4 +303,79 @@ fn backing_freepointer_and_address_paths_share_storage() {
         probe2.iter().all(|&b| b == 0),
         "the new slab's fresh page block reads zeroed (insert zeroing), never the previous slab's bytes"
     );
+}
+
+#[test]
+fn backing_release_is_byte_silent() {
+    // B3 (docs/design/backing-owned-pages.md §5): `__free_slab`
+    // (slub.c:3522-3537) hands the page from the last freelist use
+    // straight to free_frozen_pages — the release path writes NO
+    // object byte (`__slab_clear_pfmemalloc` / `page->mapping =
+    // NULL` / `__ClearPageSlab` touch the metadata, `unaccount_slab`
+    // the vmstat). Residue therefore belongs to the NEXT buddy
+    // owner; the model's claim-side determinism is insert's
+    // zero-fill (bk1's recycle pin), not a release-side scrub.
+    let mut model = seeded_model();
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 3, MIGRATE_UNMOVABLE as usize, 0)
+        .unwrap();
+    let mut state = SlubState::new();
+    let cache_id = order3_cache(&mut state);
+    let zonelist = [ZONE_DMA];
+    let alloc = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        cache_id,
+        GFP_KERNEL,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("one order-3 slab");
+
+    // A consumer write: object 5's payload bytes (the freepointer
+    // slot is payload once allocated).
+    let pattern = [0xA5u8; 16];
+    let obj5 = object_address(alloc.base_pfn, 1024, 5);
+    state
+        .table
+        .write_bytes(&mut model.page_data, obj5, &pattern)
+        .unwrap();
+
+    let before = model.nr_free_pages();
+    let accounted = state.vmstat.unreclaimable_b;
+    assert_eq!(accounted, 8 * 4096, "the order-3 block is accounted");
+    let s = *state.registry.get(cache_id).unwrap();
+    free_slab(
+        &mut model,
+        &mut state.table,
+        &mut state.vmstat,
+        &s,
+        alloc.base_pfn,
+    )
+    .unwrap();
+
+    // External behavior: the block is BACK in the buddy at its
+    // order, the vmstat reversed, the side-table entry gone.
+    assert_eq!(model.nr_free_pages(), before + 8, "the 8 pages returned");
+    assert_eq!(state.vmstat.unreclaimable_b, 0, "the vmstat reversal");
+    assert_eq!(
+        state.table.find_by_pfn(alloc.base_pfn),
+        Err(slub::slab::SlabError::SlabNotFound(alloc.base_pfn)),
+        "the tombstone"
+    );
+
+    // Internal memory path (the pin's byte behavior): the released
+    // block's bytes are UNTOUCHED — the direct-map read a later
+    // owner performs sees the consumer residue. (Pre-B3 the
+    // tombstone zero-filled the range through the window AFTER the
+    // buddy return: this read saw zeros — a release-side write
+    // upstream cannot perform.)
+    let mut buf = [0u8; 16];
+    model
+        .page_data
+        .read_bytes(obj5, &mut buf)
+        .expect("in-window");
+    assert_eq!(buf, pattern, "the release path wrote no bytes");
 }

@@ -1,0 +1,25 @@
+   Compiling buddy v0.0.0 (/home/jeremy/ferrinux/rust/mm/page_alloc)
+   Compiling slub v0.0.0 (/home/jeremy/ferrinux/rust/mm/slub)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.93s
+     Running tests/backing_tests.rs (target/debug/deps/backing_tests-1bc707a66c5112cd)
+
+running 1 test
+test backing_release_is_byte_silent ... FAILED
+
+failures:
+
+---- backing_release_is_byte_silent stdout ----
+
+thread 'backing_release_is_byte_silent' (4007633) panicked at mm/slub/tests/backing_tests.rs:380:5:
+assertion `left == right` failed: the release path wrote no bytes
+  left: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+ right: [165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    backing_release_is_byte_silent
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test backing_tests`

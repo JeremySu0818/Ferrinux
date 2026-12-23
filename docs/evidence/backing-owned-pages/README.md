@@ -99,3 +99,49 @@ bytes and the address-path bytes must now be THE SAME bytes
 B3 release under pressure; B4 memmap metadata + `SLAB_CAP` audit;
 B5 the payload boot matrix (20 checks) at low host load. See the
 design's increments section.
+
+# B3 — release under pressure (byte-silent release)
+
+## Upstream branch (pin v7.3.9)
+
+`__free_slab` (slub.c:3522-3537): `__slab_clear_pfmemalloc`,
+`page->mapping = NULL`, `__ClearPageSlab` (struct-page metadata),
+`mm_account_reclaimed_pages` (boot no-op), `unaccount_slab`
+(vmstat minus), then `free_frozen_pages`/`_nolock` — the page
+goes from its last freelist use to the buddy with NO object-byte
+write anywhere. Residue belongs to the next owner.
+
+## Rust mismatch (before B3)
+
+`SlabTable::remove(window, idx)` zero-filled the whole page block
+through the window AND `free_slab` ran it AFTER `model.free_page`
+— writing into bytes the model had already returned to the buddy,
+and adding a release-side zeroing guarantee upstream cannot
+perform. Repro-before: `repro-before-release-zeroing.log` —
+`backing_release_is_byte_silent` stamps 0xA5 into object 5,
+`free_slab`s the slab, reads the same bytes through the window:
+got zeros, expected residue (buddy-return, vmstat-reversal and
+tombstone assertions passed).
+
+## Fix
+
+`SlabTable::remove(idx)` is the pure metadata tombstone (the
+`__free_slab` flag-clear analogue; no window parameter, no byte
+write). `free_slab` = buddy return + vmstat reversal + tombstone.
+Claim-side determinism stays `insert`'s zero-fill (bk1 recycle
+pin unchanged — the re-claim at pfn 300 still reads zeroed
+because insert zeroes, not because release scrubbed).
+
+## Gates (all on this tree)
+
+* Repro-after: `after-release-byte-silent.log` — 3/3
+  `backing_tests` pass.
+* Consumers re-run unchanged per design §5 (B3): pool_tests 2,
+  large_tests 5 pass.
+* `after-b3-workspace-tests.log`: 1731 passed, 0 failed.
+* `after-b3-oracle-slub-init.log`: DIFF-PASS 1670 lines.
+* Payload `x86_64-unknown-none` check clean; `xtask build
+  --milestone backing-b3` + verify ok — image sha256
+  `d67dd0c99e6a264d60aca8b43bc789afdb228a5a7e10aa8e1f860c1cea5962fb`
+  (build-record-backing-b3.json). Boot matrix runs at the
+  lowered host load (see PROGRESS for the result).
