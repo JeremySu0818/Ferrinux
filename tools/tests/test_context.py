@@ -36,6 +36,7 @@ class ContextTests(unittest.TestCase):
             shutil.copy(ROOT / path, self.root / path)
             git(self.root, "add", path)
         for path, body in {
+            ".gitignore": "__pycache__/\n",
             self.tracker: self.row, "docs/provenance.md": f"| Commit | `{self.pin}` |",
             "AGENTS.md": "rules", "PROGRESS.md": self.command, "PLAN.md": "plan",
             "rust/a.rs": "implementation", "rust/test.rs": "test",
@@ -53,7 +54,7 @@ class ContextTests(unittest.TestCase):
         git(self.root, "add", path)
 
     def load(self):
-        output = subprocess.check_output(self.command.split(), cwd=self.root, text=True)
+        output = subprocess.check_output(self.command.split()[:2], cwd=self.root, text=True)
         for expected in ("Expand descriptors", self.pin, self.head, "implementation", "test"):
             self.assertIn(expected, output)
 
@@ -84,24 +85,57 @@ class ContextTests(unittest.TestCase):
         self.stage("rust/a.rs", "")
         self.reject("Invalid range")
 
+    def test_switch_needs_blocker(self):
+        self.load()
+        self.stage(self.tracker, self.row + "| other | work | - | Other check | - |\n")
+        next_task = self.command.replace(" files ", " other ")
+        self.stage("PROGRESS.md", next_task)
+        self.reject("Keep files active")
+        self.stage("PROGRESS.md", next_task + "\nBlocked files on other missing producer")
+        git(self.root, "commit", "-qm", "record dependency")
+
+    def test_wrong_excerpt(self):
+        bad = self.command.replace("rust/a.rs", "rust/test.rs")
+        result = subprocess.run(bad.split(), cwd=self.root, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Wrong active excerpts", result.stderr)
+
+    def verify(self, script, log="raw.log"):
+        return subprocess.run(["python3", "tools/tests/context.py", "--verify", "files",
+                               "docs/evidence/files/" + log, "--", "python3", "-c", script],
+                              cwd=self.root, capture_output=True, text=True)
+
+    def test_failed_command_retains_log(self):
+        self.load()
+        self.assertEqual(self.verify("print('prior result')", "previous.log").returncode, 0)
+        result = self.verify("print('observed mismatch'); exit(7)")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("exit 7", result.stdout)
+        self.assertEqual((self.root / "docs/evidence/files/raw.log").read_text(),
+                         "observed mismatch\n")
+        self.assertFalse((self.root / ".git/ferrinux-context.files").exists())
+
     def test_closure(self):
         self.load()
         proof = "docs/evidence/files/README.md"
         self.stage(self.tracker, self.row.replace("work", "closed").replace("| - |\n", f"| {proof} |\n"))
         self.stage(proof, "CLOSED")
         self.reject("missing ## Acceptance")
+        result = self.verify("print('fixture result')")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = result.stdout.split("\n", 1)[1]
         self.stage(proof, f"""## Acceptance files
-Reference {self.pin}
-Revision {self.head}
+{receipt}
 Configuration fixture
 Upstream source.c
 Consumer rust/a.rs
 Failure limit
-Command run
+Counterexample limit plus one
 Result matches
-Log docs/evidence/files/raw.log
 Gaps none
 """)
-        self.reject("raw.log")
-        self.stage("docs/evidence/files/raw.log", "fixture result")
+        self.reject("original unmodified")
+        self.stage("docs/evidence/files/raw.log", "edited")
+        self.reject("original unmodified")
+        self.stage("docs/evidence/files/raw.log", "fixture result\n")
         git(self.root, "commit", "-qm", "verified")

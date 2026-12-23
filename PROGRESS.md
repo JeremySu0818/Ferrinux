@@ -5,13 +5,17 @@
 The x86-64 payload and host models cover different subsets.
 
 **Resume at `reclaim`.** Run `python3 tools/tests/dependencies.py reclaim`.
-Load the current source and test into the conversation before editing.
+Run `python3 tools/tests/context.py` without arguments. It reads the
+following selection from the committed handoff.
 
 ```sh
 python3 tools/tests/context.py reclaim mm/slub.c:3048-3073 rust/mm/slub/src/rcu.rs:175-211 rust/mm/slub/tests/rcu_tests.rs:203-212
 ```
 
-The previous model changes were rolled back to `5d94c08`. No gate closed.
+No gate closed. The workflow now checks exact context and raw test logs.
+First reproduce a rejected handoff. In a temporary host probe with the
+queue full, `flush_rcu_free` returned overflow and cleared the pending
+slot. Verify a reachable owner remains and exactly one retry succeeds.
 Check that a full queue with nested discard can make progress after
 pressure subsides and that failed spare flushes retain ownership.
 Trace callback ownership on queue overflow, drain failure and nested discard.

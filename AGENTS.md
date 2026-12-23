@@ -10,10 +10,12 @@ analysis and differential experiments. Record unresolved conflicts.
 ## Resume and authority
 
 At startup and after compaction read this file, PROGRESS.md and PLAN.md.
-For migration work, run the context command in PROGRESS.md at startup,
+For migration work, run `python3 tools/tests/context.py` at startup,
 after compaction, on each new ID and after HEAD changes. Read the full
 output in this conversation before editing. Never redirect, truncate or
 reuse a summary as proof. Follow [the review procedure](docs/engineering/context.md).
+Before editing, report the decisive Linux branch, production caller,
+mismatch and one distinguishing input. Test that input before and after.
 Keep the local pre-commit check enabled. Never weaken a gate, move an
 unmet part out of scope or count model parity as Linux parity.
 Check Git status, recent commits, reference HEAD and the active evidence.

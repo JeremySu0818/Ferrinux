@@ -8,9 +8,9 @@
    `git -C ../ferrinux-ref/linux rev-parse HEAD`. Compare with the full pin
    in docs/provenance.md before using the reference. If missing, recover the
    official pinned tree using that record and verify it before proceeding.
-2. Run `python3 tools/tests/context.py ID upstream:START-END rust/path:START-END rust/test:START-END`
-   with real paths and line ranges (see PROGRESS.md). Refresh stale ranges
-   by symbol. Read the caller and the failure path before proposing a fix.
+2. Run `python3 tools/tests/context.py` without arguments.
+   PROGRESS.md selects the excerpts. Refresh stale ranges by symbol
+   in the next handoff. Read the caller and the failure path before proposing a fix.
    State the upstream behavior, current mismatch, owner and falsifying test
    in the conversation. Run `python3 tools/tests/dependencies.py` for actionable work.
    Check the active ID in PROGRESS and use [the index](docs/index.md)
