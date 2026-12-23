@@ -48,14 +48,16 @@ payload claim; grace quiescence; the `context.py --verify`
 closure harness (smp cycle closes together); `ctor`/`pool`/
 `large` closure waits on `backing`.
 
-Next: drift-free matrix re-run when host load permits; `backing`
-(owned page storage — closes ctor too; needs a buddy-side page
-byte-window design covering host model AND payload); the
-`tools/oracle/slub-init` differential is the identified
-`--verify` closure path (byte-digest/clobber-ctor corpus + JSON
-wrapper); the `irq` leg next consumes the barn atomic-decline
-through the `kfree_nolock`-side callers; `grace` stays gated on
-the scheduler/timers/softirq slice (rcu-callback-slice design §3).
+Next: `backing` B2 per the new design
+(`docs/design/backing-owned-pages.md` — buddy-owned `PageData`
+byte window; the 17xorder-3 `BackingPoolExhausted` distinguishing
+input; retires the chunk pool; oracle DIFF-PASS gate) — closes
+`ctor`'s last wait and gates `pool`/`large`; drift-free matrix
+re-run when host load permits; the `--verify` closure harness
+(oracle slub-init as the template) still required for smp-cycle
+closure; `irq` needs the nolock-alloc family + irq_work infra;
+`grace` stays gated on the scheduler/timers/softirq slice
+(rcu-callback-slice design §3).
 
 [SLUB evidence](docs/evidence/cache-shrink/README.md) covers the earlier
 simulated queue. Grace periods, SMP and all-CPU flush remain unverified.
