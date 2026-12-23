@@ -1,0 +1,9 @@
+MATRIX reclaim-retention-20261223 pass=20 fail=0 (of 20)
+reg256 attempts=1 final=no-completion-sentinel
+flag256 attempts=1 final=no-completion-sentinel
+reg512 attempts=1 final=no-completion-sentinel
+flag512 attempts=1 final=no-completion-sentinel
+reg2048 attempts=2 final=no-completion-sentinel
+flag2048 attempts=1 final=no-completion-sentinel
+reg4096 attempts=1 final=no-completion-sentinel
+flag4096 attempts=1 final=no-completion-sentinel

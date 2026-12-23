@@ -37,10 +37,33 @@ caller `kmem_cache_shrink`),
 Results: `after-reclaim-retention-slub.log` (170 slub tests,
 incl. the 6 new), `after-reclaim-retention-workspace.log`
 (1715 workspace tests), fmt + clippy `-p slub` clean,
-`payload-verify-20261223.log` and
-`matrix-reclaim-retention-20261223.log` (image
+`payload-verify-20261223.log` — see below for the matrix, which
+is NOT a clean pass (image
 `73abbaac9520e09ed20c3147dea8388a34676fc9762fcb8efd538ff8cccfd46f`,
 build record `dist/build-record-reclaim-retention-20261223.json`).
+
+Matrix `reclaim-retention-20261223`
+(`matrix-reclaim-retention-20261223.log`): all 20 golden
+comparisons PASS, but ALL 8 boots (reg/flag × 256/512/2048/4096)
+ended `FERRINUX-PANIC-MODEL: portprobe device-drift out of model
+0x2` before the init completion marker (`attempts.txt` ledger: 8×
+`final=no-completion-sentinel`). Per the script's 2026-12-19
+hardening rule a cmp PASS is not proof of reaching the model end,
+so the boot gate stays OPEN — the retention change is host-model
+failure-path only and the protocol-line equivalence passing is
+consistent with that, but the payload was never observed booting
+to completion on this image. Classification: environment-driven,
+not a payload regression — the same pre-retention binary class
+drifted at 15:35-local and completed cleanly at 15:58-local on
+2026-12-23 (review2, 8/8 `reached-model`), and the sustained
+~20-load from the session's inference stack coincides with every
+drift window; the sentinel fires when the AHCI port-2 IDENTIFY
+predicate (`rust/arch/x86/kernel/kernel-x86-64/src/main.rs:2335-
+2343`, fixture census) sees load-shifted probe state. A
+drift-free re-run of this label (any hour of lower host load) is
+the remaining evidence; commit `2f0cd50` recorded a premature
+"20/20, exit 0, no retries" claim for a truncated 0-byte log and
+is corrected by this record (history preserved).
 
 `discard` recheck against the retained queue (`kmem_cache_free`
 caller, the pfmemalloc slow path): the TYPESAFE last-object free
