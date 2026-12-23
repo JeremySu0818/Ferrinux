@@ -42,6 +42,24 @@ incl. the 6 new), `after-reclaim-retention-workspace.log`
 `73abbaac9520e09ed20c3147dea8388a34676fc9762fcb8efd538ff8cccfd46f`,
 build record `dist/build-record-reclaim-retention-20261223.json`).
 
+`discard` recheck against the retained queue (`kmem_cache_free`
+caller, the pfmemalloc slow path): the TYPESAFE last-object free
+rejects on a full queue before the freelist merge/list detach/
+`dec_slabs` (existing `__slab_free` capacity gate), retries into
+a single deferral after a grace period, releases exactly once at
+the next, and the page is re-taken by a later `new_slab`
+(reuse); the plain-cache discard ignores queue capacity and
+releases immediately (`discard_typesafe_last_free_queue_full_
+rejects_then_defers_once`, `discard_plain_last_free_ignores_full_
+queue` in free_tests; `after-discard-recheck-*.log`, 172 slub /
+1717 workspace). The failed-detach direction is structurally
+consistent (`remove_partial` precedes `dec_slabs`, both after
+the gate; no in-consistent-state input reaches it). The barn
+flush direction reuses the same deferred release and passes
+unchanged (`shrink_barn_flush_uses_the_same_typesafe_discard_
+gate`, `shrink_defers_typesafe_pages_and_preserves_ownership_on_
+queue_failure`).
+
 Open: the acceptance harness under `context.py --verify` has not
 been run; grace periods, SMP and all-CPU flush remain unverified
 (carried from the [cache-shrink handoff](../cache-shrink/README.md));

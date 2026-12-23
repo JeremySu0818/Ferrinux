@@ -652,6 +652,157 @@ fn sf4_slab_free_and_entry() {
     );
 }
 
+/// The `discard` recheck against the retained-queue `reclaim`:
+/// the TYPESAFE last-object free through `kmem_cache_free` must
+/// reject on a full queue BEFORE the freelist/list/counter
+/// mutation (`__slab_free` capacity gate), then defer exactly
+/// once on the retry after a grace period, and release once at
+/// the next one.
+#[test]
+fn discard_typesafe_last_free_queue_full_rejects_then_defers_once() {
+    use slub::rcu::{synchronize_rcu, RcuKind, RCU_QUEUE_CAP};
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 955, 1);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let mut c = test_cache(
+        "discard-rcu",
+        64,
+        64,
+        SLAB_TYPESAFE_BY_RCU,
+        gfp::GFP_COMP,
+        oo(0, 2),
+        oo(0, 2),
+        4,
+    );
+    c.min_partial = 0;
+    let a = state.registry.insert(c).unwrap();
+    let slab = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 955");
+    assert_eq!(slab.base_pfn, 955);
+    let mut out = [0u64; 2];
+    take_from_slab(&mut state, a, 955, &mut out, 2);
+    let idx = state.table.find_by_pfn(955).unwrap();
+    let nr_slabs = state.node_lists[a as usize].nr_slabs;
+    let charge = state.vmstat.unreclaimable_b;
+    assert_ne!(charge, 0);
+    // The slow path (the production pfmemalloc gate): the frees
+    // go straight to __slab_free.
+    state.table.entry_mut(idx).unwrap().pfmemalloc = true;
+    // The first free: inuse 2 → 1, the full slab joins partial.
+    kmem_cache_free(&mut state, &mut model, &zonelist, a, out[0]).unwrap();
+    assert_eq!(state.node_lists[a as usize].partial_len(), 1);
+
+    // A full queue behind the last-object free.
+    for _ in 0..RCU_QUEUE_CAP {
+        let sheaf = state.sheaf_pool.alloc(a, 4).unwrap();
+        state.rcu.call_rcu(RcuKind::SheafNoBarn(sheaf, a)).unwrap();
+    }
+    assert_eq!(
+        kmem_cache_free(&mut state, &mut model, &zonelist, a, out[1]),
+        Err(SlabError::RcuQueueOverflow)
+    );
+    // Nothing moved: the object is still in use, the slab is
+    // still on partial with its counters intact.
+    let e = state.table.entry(idx).unwrap();
+    assert_eq!(e.inuse, 1, "rejected before the freelist merge");
+    assert!(e.on_partial);
+    assert_eq!(state.node_lists[a as usize].partial_len(), 1);
+    assert_eq!(state.node_lists[a as usize].nr_slabs, nr_slabs);
+    assert_eq!(state.vmstat.unreclaimable_b, charge);
+
+    // After a grace period the retry defers the slab once; the
+    // following period releases it.
+    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(state.rcu.pending_len(), 0);
+    kmem_cache_free(&mut state, &mut model, &zonelist, a, out[1]).unwrap();
+    assert_eq!(state.rcu.pending_len(), 1, "deferred exactly once");
+    assert_eq!(state.node_lists[a as usize].partial_len(), 0, "detached");
+    assert_eq!(state.node_lists[a as usize].nr_slabs, 0);
+    assert!(state.table.find_by_pfn(955).is_ok(), "deferred release");
+    assert_eq!(state.vmstat.unreclaimable_b, charge, "still charged");
+
+    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert!(state.table.find_by_pfn(955).is_err(), "released once");
+    assert_eq!(state.vmstat.unreclaimable_b, 0);
+    assert_eq!(state.rcu.pending_len(), 0);
+
+    // Page reuse: the released order-0 block is the only free
+    // seed, so the next `new_slab` re-takes exactly that pfn.
+    let reuse = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("reused block 955");
+    assert_eq!(reuse.base_pfn, 955, "the page returns to buddy and is reused");
+    assert_ne!(state.vmstat.unreclaimable_b, 0, "re-charged");
+}
+
+/// The plain side of the same gate: a non-TYPESAFE cache's
+/// last-object discard ignores queue capacity and releases
+/// immediately (upstream `free_slab` selects by flags).
+#[test]
+fn discard_plain_last_free_ignores_full_queue() {
+    use slub::rcu::{synchronize_rcu, RcuKind, RCU_QUEUE_CAP};
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 956, 1);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let mut c = test_cache(
+        "discard-plain",
+        64,
+        64,
+        0,
+        gfp::GFP_COMP,
+        oo(0, 2),
+        oo(0, 2),
+        4,
+    );
+    c.min_partial = 0;
+    let a = state.registry.insert(c).unwrap();
+    new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        a,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("block 956");
+    let mut out = [0u64; 2];
+    take_from_slab(&mut state, a, 956, &mut out, 2);
+    let idx = state.table.find_by_pfn(956).unwrap();
+    state.table.entry_mut(idx).unwrap().pfmemalloc = true;
+    kmem_cache_free(&mut state, &mut model, &zonelist, a, out[0]).unwrap();
+    for _ in 0..RCU_QUEUE_CAP {
+        let sheaf = state.sheaf_pool.alloc(a, 4).unwrap();
+        state.rcu.call_rcu(RcuKind::SheafNoBarn(sheaf, a)).unwrap();
+    }
+    kmem_cache_free(&mut state, &mut model, &zonelist, a, out[1]).unwrap();
+    assert!(state.table.find_by_pfn(956).is_err(), "immediate release");
+    assert_eq!(state.vmstat.unreclaimable_b, 0);
+    assert_eq!(state.rcu.pending_len(), RCU_QUEUE_CAP, "queue untouched");
+    synchronize_rcu(&mut state, &mut model, &zonelist).unwrap();
+    assert_eq!(state.rcu.pending_len(), 0);
+}
+
 // ===========================================================================
 // SF5: the flush family (the batch-32 + the order + the ret semantics).
 // ===========================================================================

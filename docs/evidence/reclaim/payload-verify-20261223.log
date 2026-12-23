@@ -1,0 +1,19 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running `target/debug/xtask verify dist/ferrinux-mb1-x86_64.bin`
+protocol:            0x020f
+setup_sects field:   7 (total 8 sectors)
+payload offset:      0x1000
+payload length:      480720
+syssize:             30045 paras (480720 bytes)
+init_size:           2957312
+code32_start:        0x100000
+kernel_alignment:    0x200000
+relocatable_kernel:  0
+min_alignment:       21
+xloadflags:          0x0001
+cmdline_size:        2047
+pref_address:        0x1000000
+vid_mode:            0xffff
+loadflags:           0x01
+type_of_loader:      0x00
+

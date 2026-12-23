@@ -310,6 +310,7 @@ Search by unit or label. Each link opens the unit notes or the artifact director
 - [proc-stop](proc-stop/README.md)
 - [proc-thermal](proc-thermal/README.md)
 - [ptc-throttle](ptc-throttle/README.md)
+- [reclaim](reclaim/README.md)
 - [reeval-tstate](reeval-tstate/README.md)
 - [res-adjust](res-adjust/README.md)
 - [res-adjustable](res-adjustable/README.md)
