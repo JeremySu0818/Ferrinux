@@ -77,8 +77,10 @@
 //!   `setup_kmalloc_cache_index_table` (:8788 — NO-OP — recorded),
 //!   `init_freelist_randomization` (:8794 — CONFIG_SLAB_FREELIST_RANDOM
 //!   unset → the stub), `cpuhp_setup_state_nocalls` (:8796-8797 — the
-//!   cpuhp registration side effect out of scope; no CPU hotplug in the
-//!   window), the sysfs/debugfs paths (`slab_state <= UP` → skipped —
+//!   model: the registration flag
+//!   [`SlubState::cpuhp_slub_dead_registered`] at step 13, the
+//!   callbacks landed in [`crate::flush`]; the cpuhp core's dispatch
+//!   has no hotplug events in the window), the sysfs/debugfs paths (`slab_state <= UP` → skipped —
 //!   :8895-8897; the FULL-state `slab_late_init` — out of slice),
 //!   `CONFIG_SLAB_BUCKETS` unset (the `kmalloc_buckets` cache — not
 //!   created), `CONFIG_KMALLOC_PARTITION_RANDOM` unset (the seed —
@@ -933,8 +935,12 @@ pub fn bootstrap_kmalloc_sheaves(
 /// 11. `create_kmalloc_caches()` (:8789 — "Now we can use the kmem_cache
 ///     to allocate kmalloc slabs" — :8787).
 /// 12. `bootstrap_kmalloc_sheaves()` (:8791).
-/// 13. [the `init_freelist_randomization` (:8794 — recorded) + the
-///     `cpuhp_setup_state_nocalls` (:8796-8797 — recorded).]
+/// 13. `init_freelist_randomization` (:8794 — CONFIG_SLAB_FREELIST_RANDOM
+///     unset → the stub — recorded) + `cpuhp_setup_state_nocalls
+///     (CPUHP_SLUB_DEAD, "slub:dead", slub_cpu_setup, slub_cpu_dead)`
+///     (:8796-8797 — the model: [`SlubState::cpuhp_slub_dead_registered`]
+///     set; the callbacks live in [`crate::flush`], the cpuhp core's
+///     dispatch is out of the window).
 /// 14. the banner `pr_info` (:8799-8802 — THE golden target line — the
 ///     model: [`init::write_slub_banner`] to `w`; the inputs:
 ///     `cache_line_size()` 64, `slub_min_order` 0, `slub_max_order` 3,
@@ -1005,7 +1011,13 @@ pub fn kmem_cache_init<W: Write>(
     create_kmalloc_caches(state, model, zonelist, order_cfg)?;
     // 12. the sheaf bootstrap.
     bootstrap_kmalloc_sheaves(state, model, zonelist)?;
-    // [13. the randomization + cpuhp — recorded.]
+    // [13a. the randomization (:8794 — CONFIG off → the stub —
+    // recorded.)]
+    // 13b. cpuhp_setup_state_nocalls(CPUHP_SLUB_DEAD, "slub:dead",
+    // slub_cpu_setup, slub_cpu_dead) (:8796-8797): the registration
+    // side effect the window keeps as a live flag — the callbacks are
+    // the crate::flush drivers.
+    state.cpuhp_slub_dead_registered = true;
 
     // 14. the banner (the golden target line). The baseline's pr_info
     //     has no failure path; the model writer's fmt error = the

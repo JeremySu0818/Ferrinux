@@ -239,6 +239,10 @@ pub enum SlabError {
     DeferredQueueOverflow,
     /// A CPU index outside `NR_POSSIBLE_CPUS`.
     CpuOutOfRange(usize),
+    /// `slub_cpu_dead` invoked before the `CPUHP_SLUB_DEAD`
+    /// registration (slub.c:8796-8797 — the cpuhp core cannot
+    /// dispatch to a callback it never registered).
+    SlubCpuhpNotRegistered,
     /// `krealloc` on an address that is neither a slab object
     /// nor a recorded large allocation.
     KreallocUnknownObject(u64),

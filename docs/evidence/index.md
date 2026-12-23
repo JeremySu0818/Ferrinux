@@ -291,6 +291,7 @@ Search by unit or label. Each link opens the unit notes or the artifact director
 - [netconsole](netconsole/README.md)
 - [node-data](node-data/README.md)
 - [notify](notify/README.md)
+- [offline-cpuhp](offline-cpuhp/README.md)
 - [pblk](pblk/README.md)
 - [percpu-embedded](percpu-embedded/README.md)
 - [perf-info](perf-info/README.md)

@@ -537,6 +537,13 @@ fn ic5_full_chain_registry() {
     assert_eq!(state.kmem_cache_node_id, 3);
     // The slab_state (the UP transition — slab_common.c:1060).
     assert_eq!(state.slab_state, SLAB_STATE_UP);
+    // The CPUHP_SLUB_DEAD registration (step 13 — slub.c:8796-8797):
+    // after the chain the cpuhp core may dispatch slub_cpu_setup /
+    // slub_cpu_dead.
+    assert!(
+        state.cpuhp_slub_dead_registered,
+        "cpuhp_setup_state_nocalls ran"
+    );
 
     // The static/real descriptors (the geometry — the M-B.13b facts).
     let kc = *state.registry.get(2).unwrap();

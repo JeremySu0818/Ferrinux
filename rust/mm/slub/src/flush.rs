@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The all-sheaves flush family (mm/slub.c:3048-3093):
-//! `pcs_flush_all` and `__pcs_flush_all_cpu`.
+//! `pcs_flush_all` and `__pcs_flush_all_cpu` — plus the
+//! `CPUHP_SLUB_DEAD` drivers `slub_cpu_setup` and
+//! `slub_cpu_dead` (mm/slub.c:4206-4266, registered at
+//! :8796-8797).
 //!
 //! `pcs_flush_all` (the `flush_cpu_sheaves` work handler,
 //! slub.c:4055-4064) takes the `cpu_sheaves` lock, detaches
@@ -14,10 +17,14 @@
 //! the spare is freed and cleared, and `rcu_free` is
 //! deferred and cleared.
 //!
-//! The workqueue/`flush_all_cpus_locked` driver and the
-//! cpu-hotplug notifier remain out of slice (no workqueue,
-//! no hotplug): this module is the per-CPU flush mechanism
-//! those drivers call. The `cache_has_sheaves` gate
+//! The workqueue/`flush_all_cpus_locked` driver remains out of
+//! slice (no workqueue): this module is the per-CPU flush
+//! mechanism it calls. The cpu-hotplug side landed:
+//! [`slub_cpu_dead`] is the `CPUHP_SLUB_DEAD` teardown callback
+//! driving `__pcs_flush_all_cpu` across the cache registry (the
+//! cpuhp core's dispatch is out of the window — init_chain step
+//! 13 models the registration as
+//! [`SlubState::cpuhp_slub_dead_registered`]). The `cache_has_sheaves` gate
 //! (`sheaf_capacity != 0`) is applied at entry, as in the
 //! upstream callers. A failed spare flush or a rejected
 //! `rcu_free` handoff returns the detached sheaves to their
@@ -124,6 +131,59 @@ pub fn __pcs_flush_all_cpu(
             .rcu
             .call_rcu(RcuKind::SheafNoBarn(rcu_free, cache_id))?;
         state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free = SHEAF_NONE;
+    }
+    Ok(())
+}
+
+/// `slub_cpu_setup(cpu)` (slub.c:4206-4253): the `CPUHP_SLUB_DEAD`
+/// STARTING callback — it installs a node barn into every sheaf
+/// cache for a booting CPU's node when that node has none yet.
+/// `cpu_to_node(cpu)` is node 0 for every CPU (the single-node
+/// convention) and the `slab_barn_nodes` mask is `{0}` (the
+/// `for_each_node_state(node, N_MEMORY)` init, slub.c:8757-8761 —
+/// the init_chain step-4 recorded mask), so upstream's
+/// `if (node_isset(nid, slab_barn_nodes)) return 0;` (:4216-4218)
+/// is the ENTIRE function in this configuration: no state, no
+/// failure. The barn-install loop behind that early return is the
+/// multi-node path (recorded out of slice with the NUMA wiring).
+pub fn slub_cpu_setup(_cpu: usize) -> Result<(), SlabError> {
+    Ok(())
+}
+
+/// `slub_cpu_dead(cpu)` (slub.c:4255-4266): the `CPUHP_SLUB_DEAD`
+/// teardown callback — drain the dead CPU's sheaves from EVERY
+/// cache. Upstream takes `slab_mutex` and
+/// `list_for_each_entry(s, &slab_caches, list)`; `list_add`
+/// head-inserts (slab_common.c:257), so the walk visits the
+/// NEWEST cache first — the registry's ids follow creation order,
+/// so the model walks them descending. The `cache_has_sheaves(s)`
+/// gate is applied at the [`__pcs_flush_all_cpu`] entry (the same
+/// gate, as the module header records). `slab_mutex` exclusion is
+/// the `&mut SlubState` discipline (every registry mutator holds
+/// it — the lock-order audit, docs/inventory/slub-locking-audit.md);
+/// the CPU is not executing, so no sheaf lock is taken (the
+/// upstream :3081 comment).
+///
+/// Upstream cannot fail (every callee is void); the model `Err`
+/// paths are the bounded queues (`RcuQueueOverflow`, the flush
+/// charging) and the out-of-range CPU (checked before any
+/// mutation at the [`__pcs_flush_all_cpu`] entry). A model
+/// failure aborts the walk: newer caches are already drained, the
+/// failing cache keeps every slot it owns (`__pcs_flush_all_cpu`
+/// clears a slot only after its handoff succeeded), and older
+/// caches are untouched — a state upstream cannot reach, recorded
+/// rather than hidden.
+pub fn slub_cpu_dead(
+    state: &mut SlubState,
+    model: &mut BuddyObjModel<'_>,
+    zonelist: &[usize],
+    cpu: usize,
+) -> Result<(), SlabError> {
+    if !state.cpuhp_slub_dead_registered {
+        return Err(SlabError::SlubCpuhpNotRegistered);
+    }
+    for id in (0..state.registry.len()).rev() {
+        __pcs_flush_all_cpu(state, model, zonelist, id as u32, cpu)?;
     }
     Ok(())
 }

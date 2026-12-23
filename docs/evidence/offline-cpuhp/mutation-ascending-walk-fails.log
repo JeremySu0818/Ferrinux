@@ -1,0 +1,25 @@
+test pcs_flush_all_failed_spare_flush_restores_slots ... ok
+test pcs_flush_all_capacity_zero_is_noop ... ok
+test slub_cpu_dead_before_registration_fails_loud ... ok
+test shrink_flush_overflow_retains_and_retries ... ok
+test pcs_flush_all_detaches_and_flushes ... ok
+test slub_cpu_dead_out_of_range_cpu_flushes_nothing ... ok
+test slub_cpu_dead_drains_every_cache_newest_first ... FAILED
+
+failures:
+
+---- slub_cpu_dead_drains_every_cache_newest_first stdout ----
+
+thread 'slub_cpu_dead_drains_every_cache_newest_first' (3756705) panicked at mm/slub/tests/flush_tests.rs:306:5:
+assertion `left == right` failed: slab_caches visit order is newest-first
+  left: [SheafNoBarn(2, 0), SheafNoBarn(5, 1)]
+ right: [SheafNoBarn(5, 1), SheafNoBarn(2, 0)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    slub_cpu_dead_drains_every_cache_newest_first
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test flush_tests`

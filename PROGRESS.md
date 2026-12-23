@@ -18,44 +18,38 @@ when the smp gate closes>. Blocked discard on smp <IRQ-exclusion
 and lock-order evidence for detach/counter claims; return when
 smp exercises these callers>.
 
-Done this session: `smp` locking audit (upstream `__slab_free`
-:5801-5905 speculative list_lock/ADD_TO_TAIL, `pcs_flush_all`
-:3048-3073 detach-then-unlock split, trylock-vs-blocking split —
-all matched; inversion structurally impossible) plus two
-caller-level list_lock/IRQ-balance pins
-(`docs/evidence/smp-locking/README.md`, commit 737c47c). `ctor`
-row work item implemented: constructors run IN PLACE inside the
-take/`build_slab_freelist` interleave (slub.c:4503-4508,
-:3702-3722), scratch bound and `CtorObjectTooLarge` removed,
-flat `SlabTable` backing + `object_bytes_mut`; repro and fix in
-`docs/evidence/ctor-scratch/` (176 slub + 1721 workspace, fmt,
-clippy).
+Done this session: `smp` locking audit + two caller-level
+list_lock/IRQ-balance pins (docs/evidence/smp-locking/, 737c47c).
+`ctor` work item: ctors run IN PLACE in the take/
+`build_slab_freelist` interleave (slub.c:4503-4508, :3702-3722),
+scratch bound + `CtorObjectTooLarge` removed, flat `SlabTable`
+backing (docs/evidence/ctor-scratch/, 0dad3d7). `offline` work
+item: `slub_cpu_dead`/`slub_cpu_setup` cpuhp callbacks landed —
+newest-first registry walk (list_add head-insert,
+slab_common.c:257), registration flag set at init_chain step 13,
+four pins incl. the list-order mutation check
+(docs/evidence/offline-cpuhp/, 180 slub + 1725 workspace, oracle
+DIFF-PASS).
 
-Matrix `reclaim-retention-20261223` (image 73abbaac…) RECORDED:
-20/20 golden comparisons PASS but 8/8 boots ended `portprobe
-device-drift out of model 0x2` with no completion sentinel — boot
-gate stays OPEN (per the script's 2026-12-19 rule cmp PASS ≠
-reached-model). Classified environment-driven: the same
-pre-retention binary class drifted 15:35-local and completed
-15:58-local on 2026-12-23; sustained inference-stack load
-coincides with every drift window. Commit 2f0cd50's premature
-"20/20 clean" claim is corrected forward in
-`docs/evidence/reclaim/README.md`. A drift-free re-run (lower
-host load) remains.
+Matrix `reclaim-retention-20261223`: 20/20 cmp PASS but 8/8 boots
+ended `portprobe device-drift out of model 0x2` no completion
+sentinel — boot gate OPEN (cmp PASS ≠ reached-model); classified
+environment-driven (inference-stack host load); commit 2f0cd50's
+premature claim corrected forward in
+`docs/evidence/reclaim/README.md` (e896036). A drift-free re-run
+remains.
 
-Remaining gaps: the matrix must complete (drift-free boots) before
-retention claims get payload evidence; grace quiescence; CPU
-migration (`offline`); the `context.py --verify` closure harness
-(cycle closes together). `ctor` closure waits on `backing`.
+Remaining gaps: drift-free matrix completion for the retention
+payload claim; grace quiescence; the `context.py --verify`
+closure harness (smp cycle closes together); `ctor`/`pool`/
+`large` closure waits on `backing`.
 
-Next: matrix record commit (this); `offline` unit (`slub_cpu_dead`
-cpuhp registration + `__pcs_flush_all_cpu` with populated sheaves);
-drift-free matrix re-run when host load permits; `backing`
-(owned page storage — also closes ctor); the existing
-`tools/oracle/slub-init` differential still DIFF-PASSes after the
-ctor fix (1670 lines) — a byte-digest/clobber-ctor corpus
-extension plus a `context.py --verify` JSON wrapper is the
-identified closure-harness path.
+Next: drift-free matrix re-run when host load permits; `backing`
+(owned page storage — closes ctor too); the
+`tools/oracle/slub-init` differential is the identified
+`--verify` closure path (byte-digest/clobber-ctor corpus + JSON
+wrapper); further smp legs (CPU migration surface beyond the
+offline walk).
 
 [SLUB evidence](docs/evidence/cache-shrink/README.md) covers the earlier
 simulated queue. Grace periods, SMP and all-CPU flush remain unverified.

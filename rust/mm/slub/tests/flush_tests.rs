@@ -10,7 +10,7 @@ use buddy::{
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
-use slub::flush::{__pcs_flush_all_cpu, pcs_flush_all};
+use slub::flush::{__pcs_flush_all_cpu, pcs_flush_all, slub_cpu_dead, slub_cpu_setup};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
 use slub::rcu::{synchronize_rcu, RcuKind};
@@ -213,6 +213,180 @@ fn pcs_flush_all_cpu_dead_flush() {
         __pcs_flush_all_cpu(&mut state, &mut model, &zonelist, a, 4),
         Err(SlabError::CpuOutOfRange(4))
     );
+}
+
+/// The `slub_cpu_dead` cpuhp driver (slub.c:4255-4266): the
+/// registry walk drains EVERY sheaf cache's dead-CPU sheaves, in
+/// the `slab_caches` LIST order — `list_add` head-inserts
+/// (slab_common.c:257) so the newest-created cache is visited
+/// first; the `cache_has_sheaves` gate skips capacity-0 caches.
+#[test]
+fn slub_cpu_dead_drains_every_cache_newest_first() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    state.cpuhp_slub_dead_registered = true;
+    let zonelist = [ZONE_DMA];
+    // Cache a (created FIRST — upstream visits it LAST).
+    let (a, objs_a) = setup_slab(&mut state, &mut model, 960, 3);
+    let a_main = fill_sheaf(&mut state, a, &objs_a[..1]);
+    let a_spare = fill_sheaf(&mut state, a, &objs_a[1..2]);
+    let a_rcu = fill_sheaf(&mut state, a, &objs_a[2..3]);
+    state.cache_sheaves[a as usize].percpu[1].main = a_main;
+    state.cache_sheaves[a as usize].percpu[1].spare = a_spare;
+    state.cache_sheaves[a as usize].percpu[1].rcu_free = a_rcu;
+    // Cache b (created SECOND — upstream visits it FIRST).
+    model
+        .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, 961)
+        .unwrap();
+    let b = state.registry.insert(test_cache("flush-b", 4)).unwrap();
+    state.barns[b as usize].allocated = true;
+    let slab_b = new_slab(
+        &mut state,
+        &mut model,
+        &zonelist,
+        b,
+        0,
+        SLAB_ALLOC_DEFAULT,
+        NUMA_NO_NODE,
+    )
+    .unwrap()
+    .expect("seeded slab");
+    assert_eq!(slab_b.base_pfn, 961);
+    let mut objs_b = vec![0u64; 3];
+    let sb = *state.registry.get(b).unwrap();
+    alloc_from_new_slab(
+        &mut state.table,
+        &mut state.node_lists[b as usize],
+        &sb,
+        961,
+        &mut objs_b,
+        3,
+    )
+    .unwrap();
+    let b_main = fill_sheaf(&mut state, b, &objs_b[..1]);
+    let b_spare = fill_sheaf(&mut state, b, &objs_b[1..2]);
+    let b_rcu = fill_sheaf(&mut state, b, &objs_b[2..3]);
+    state.cache_sheaves[b as usize].percpu[1].main = b_main;
+    state.cache_sheaves[b as usize].percpu[1].spare = b_spare;
+    state.cache_sheaves[b as usize].percpu[1].rcu_free = b_rcu;
+    // A no-sheaves cache (capacity 0 — the cache_has_sheaves gate).
+    let c = state
+        .registry
+        .insert(test_cache("flush-nosheaf", 0))
+        .unwrap();
+
+    slub_cpu_dead(&mut state, &mut model, &zonelist, 1).unwrap();
+
+    // EVERY sheaf cache drained: main id retained but empty, spare
+    // freed and cleared, rcu_free deferred and cleared.
+    for (id, main, spare) in [(a, a_main, a_spare), (b, b_main, b_spare)] {
+        let pcs = &state.cache_sheaves[id as usize].percpu[1];
+        assert_eq!(pcs.main, main, "cache {id}: main id retained");
+        assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0);
+        assert_eq!(pcs.spare, SHEAF_NONE);
+        assert_eq!(pcs.rcu_free, SHEAF_NONE);
+        assert!(state.sheaf_pool.get(spare).is_err(), "spare freed");
+        // The main+spare objects returned to the slab; the rcu_free
+        // object is still held by the deferred sheaf.
+        let base = if id == a { 960 } else { 961 };
+        let idx = state.table.find_by_pfn(base).unwrap();
+        assert_eq!(state.table.entry(idx).unwrap().inuse, 1);
+    }
+    // The gate cache is untouched (no sheaves existed).
+    assert_eq!(state.cache_sheaves[c as usize].percpu[1].main, SHEAF_NONE);
+    // The LIST ORDER pin: b's rcu_free handoff precedes a's in the
+    // RCU queue (newest-created first, per list_add head-insert).
+    let pending: Vec<RcuKind> = state
+        .rcu
+        .pending_slice()
+        .iter()
+        .flatten()
+        .map(|(kind, _)| *kind)
+        .collect();
+    assert_eq!(
+        pending,
+        vec![
+            RcuKind::SheafNoBarn(b_rcu, b),
+            RcuKind::SheafNoBarn(a_rcu, a)
+        ],
+        "slab_caches visit order is newest-first"
+    );
+    // The BSP sheaves are untouched (the dead CPU was 1).
+    assert_eq!(state.cache_sheaves[a as usize].percpu[0].main, SHEAF_NONE);
+    assert_eq!(state.cache_sheaves[b as usize].percpu[0].main, SHEAF_NONE);
+}
+
+/// The cpuhp contract: `slub_cpu_dead` can only be dispatched
+/// AFTER `cpuhp_setup_state_nocalls(CPUHP_SLUB_DEAD, ...)`
+/// (slub.c:8796-8797 — init_chain step 13). The model fails loud
+/// and touches nothing.
+#[test]
+fn slub_cpu_dead_before_registration_fails_loud() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new(); // flag unset — pre-step-13.
+    let zonelist = [ZONE_DMA];
+    let (a, objs) = setup_slab(&mut state, &mut model, 962, 3);
+    let main = fill_sheaf(&mut state, a, &objs[..1]);
+    let spare = fill_sheaf(&mut state, a, &objs[1..2]);
+    let rcu_free = fill_sheaf(&mut state, a, &objs[2..3]);
+    state.cache_sheaves[a as usize].percpu[1].main = main;
+    state.cache_sheaves[a as usize].percpu[1].spare = spare;
+    state.cache_sheaves[a as usize].percpu[1].rcu_free = rcu_free;
+
+    assert_eq!(
+        slub_cpu_dead(&mut state, &mut model, &zonelist, 1),
+        Err(SlabError::SlubCpuhpNotRegistered)
+    );
+    // Nothing drained: every slot intact, nothing deferred.
+    let pcs = &state.cache_sheaves[a as usize].percpu[1];
+    assert_eq!(pcs.main, main);
+    assert_eq!(pcs.spare, spare);
+    assert_eq!(pcs.rcu_free, rcu_free);
+    assert_eq!(state.rcu.pending_len(), 0);
+
+    // After the registration (step 13 side effect) it dispatches.
+    state.cpuhp_slub_dead_registered = true;
+    slub_cpu_dead(&mut state, &mut model, &zonelist, 1).unwrap();
+    assert_eq!(state.cache_sheaves[a as usize].percpu[1].spare, SHEAF_NONE);
+}
+
+/// A model-only abort mid-walk must not lose or half-flush
+/// anything: the CPU bounds check runs before ANY mutation at the
+/// `__pcs_flush_all_cpu` entry, so the first attempted (newest)
+/// cache aborts the whole walk with zero side effects.
+#[test]
+fn slub_cpu_dead_out_of_range_cpu_flushes_nothing() {
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    state.cpuhp_slub_dead_registered = true;
+    let zonelist = [ZONE_DMA];
+    let (a, objs_a) = setup_slab(&mut state, &mut model, 963, 2);
+    let a_main = fill_sheaf(&mut state, a, &objs_a[..1]);
+    let a_spare = fill_sheaf(&mut state, a, &objs_a[1..2]);
+    state.cache_sheaves[a as usize].percpu[1].main = a_main;
+    state.cache_sheaves[a as usize].percpu[1].spare = a_spare;
+
+    assert_eq!(
+        slub_cpu_dead(&mut state, &mut model, &zonelist, 4),
+        Err(SlabError::CpuOutOfRange(4))
+    );
+    let pcs = &state.cache_sheaves[a as usize].percpu[1];
+    assert_eq!(pcs.main, a_main);
+    assert_eq!(state.sheaf_pool.get(a_main).unwrap().size, 1);
+    assert_eq!(pcs.spare, a_spare);
+    assert_eq!(state.rcu.pending_len(), 0);
+}
+
+/// `slub_cpu_setup` (slub.c:4206-4253): the `node_isset(nid,
+/// slab_barn_nodes)` early return is the whole function in the
+/// single-node configuration (`slab_barn_nodes = {0}`,
+/// slub.c:8757-8761; `cpu_to_node` ≡ 0) — success, no state
+/// touched, for every CPU.
+#[test]
+fn slub_cpu_setup_noop_single_node() {
+    slub_cpu_setup(0).unwrap();
+    slub_cpu_setup(1).unwrap();
+    slub_cpu_setup(slub::sheaf::NR_POSSIBLE_CPUS - 1).unwrap();
 }
 
 /// Overflow through the real caller: `kmem_cache_shrink` →

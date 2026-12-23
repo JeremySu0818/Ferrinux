@@ -767,6 +767,13 @@ pub struct SlubState {
     /// The `kmem_cache_node` global (the node-struct cache — slub.c:
     /// 8748-8749 — the same c.4 wiring).
     pub kmem_cache_node_id: u32,
+    /// The `CPUHP_SLUB_DEAD` cpuhp state registration (the
+    /// `cpuhp_setup_state_nocalls(CPUHP_SLUB_DEAD, "slub:dead", ...)`
+    /// side effect — slub.c:8796-8797, init_chain step 13). Once set,
+    /// the cpuhp core may invoke the callbacks
+    /// [`slub_cpu_setup`](crate::flush::slub_cpu_setup) and
+    /// [`slub_cpu_dead`](crate::flush::slub_cpu_dead).
+    pub cpuhp_slub_dead_registered: bool,
 }
 
 impl SlubState {
@@ -797,6 +804,9 @@ impl SlubState {
             slab_state: crate::init_chain::SLAB_STATE_DOWN,
             kmem_cache_id: crate::init_chain::CACHE_NONE,
             kmem_cache_node_id: crate::init_chain::CACHE_NONE,
+            // The CPUHP_SLUB_DEAD state is registered at step 13 of
+            // the chain (slub.c:8796-8797) — unset at entry.
+            cpuhp_slub_dead_registered: false,
         }
     }
 }

@@ -29,9 +29,10 @@
 //! `pcs_flush_all` / `__pcs_flush_all_cpu` LANDED in
 //! [`crate::flush`] (the spare/rcu_free detach + flush/free
 //! plus call_rcu and main flush; the dead-CPU form without the
-//! lock). The `flush_all_cpus_locked` workqueue driver and
-//! the `slub_cpu_dead` cpuhp caller remain out of slice (no
-//! workqueue/sysfs, no cpu hotplug).
+//! lock) together with the `slub_cpu_dead` cpuhp caller (the
+//! `CPUHP_SLUB_DEAD` registry walk — the offline unit). The
+//! `flush_all_cpus_locked` workqueue driver remains out of
+//! slice (no workqueue/sysfs).
 //!
 //! DEFERRED (recorded — the consumer/out-of-slice inventory; the
 //! M-B.13f.4c line-verified reachability — design §3.16):
