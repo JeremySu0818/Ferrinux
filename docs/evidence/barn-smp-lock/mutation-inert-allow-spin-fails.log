@@ -1,0 +1,12 @@
+
+thread 'smp_barn_trylock_decline_via_pcs_replace_full_main' (3827349) panicked at mm/slub/tests/free_tests.rs:1608:81:
+called `Result::unwrap()` on an `Err` value: LocalLockContended
+
+
+failures:
+    smp_barn_ops_lock_discipline
+    smp_barn_trylock_decline_via_pcs_replace_full_main
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test free_tests`

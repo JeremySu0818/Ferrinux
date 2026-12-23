@@ -29,7 +29,11 @@ newest-first registry walk (list_add head-insert,
 slab_common.c:257), registration flag set at init_chain step 13,
 four pins incl. the list-order mutation check
 (docs/evidence/offline-cpuhp/, 180 slub + 1725 workspace, oracle
-DIFF-PASS).
+DIFF-PASS). `smp` barn leg: `barn->lock` spinlock modeled (the
+NodeLists pattern) with the `allow_spin` lock/trylock split — the
+atomic DECLINE (`None`/`-EBUSY`) reachable through
+`__pcs_replace_full_main`; 3 pins incl. mutation check
+(`docs/evidence/barn-smp-lock/`, 183 slub + 1728 workspace).
 
 Matrix `reclaim-retention-20261223`: 20/20 cmp PASS but 8/8 boots
 ended `portprobe device-drift out of model 0x2` no completion
@@ -45,11 +49,13 @@ closure harness (smp cycle closes together); `ctor`/`pool`/
 `large` closure waits on `backing`.
 
 Next: drift-free matrix re-run when host load permits; `backing`
-(owned page storage — closes ctor too); the
+(owned page storage — closes ctor too; needs a buddy-side page
+byte-window design covering host model AND payload); the
 `tools/oracle/slub-init` differential is the identified
 `--verify` closure path (byte-digest/clobber-ctor corpus + JSON
-wrapper); further smp legs (CPU migration surface beyond the
-offline walk).
+wrapper); the `irq` leg next consumes the barn atomic-decline
+through the `kfree_nolock`-side callers; `grace` stays gated on
+the scheduler/timers/softirq slice (rcu-callback-slice design §3).
 
 [SLUB evidence](docs/evidence/cache-shrink/README.md) covers the earlier
 simulated queue. Grace periods, SMP and all-CPU flush remain unverified.

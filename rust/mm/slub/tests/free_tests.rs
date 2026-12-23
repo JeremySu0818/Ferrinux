@@ -378,7 +378,9 @@ fn sf2_install_empty_sheaf() {
     assert_eq!(state.barns[a as usize].nr_full(), barn_full_before + 1);
     // The full list: the LIFO — m4 (the last push) = the head.
     assert_eq!(
-        state.barns[a as usize].replace_empty_sheaf(999).unwrap(),
+        state.barns[a as usize]
+            .replace_empty_sheaf(999, true)
+            .unwrap(),
         Some(m4)
     );
 }
@@ -1013,7 +1015,10 @@ fn sf7_barn_replace_full() {
     // The LIFO: the last full (101) = the head (the take via
     //  replace_empty).
     let empty_back = 300u32;
-    assert_eq!(barn.replace_empty_sheaf(empty_back).unwrap(), Some(101));
+    assert_eq!(
+        barn.replace_empty_sheaf(empty_back, true).unwrap(),
+        Some(101)
+    );
 
     // E2BIG: nr_full at MAX.
     let mut barn2 = Barn::new();
@@ -1562,4 +1567,164 @@ fn smp_add_partial_overflow_via_caller_keeps_locks_balanced() {
     // (upstream's own order: set_freepointer :5828 precedes add_partial
     // :5886) — the slab update is not rolled back by the boundary.
     assert_eq!(state.table.entry(idx).unwrap().inuse, 1);
+}
+
+// ===========================================================================
+// SMP (cont.): the barn->lock spinlock — slub.c's allow_spin
+// lock/trylock split (:3151-3153, :3240-3242, :3277-3279): in atomic
+// context (!allow_spin) a trylock failure DECLINES (NULL /
+// -EBUSY) and the callers fall back. The competing holder is
+// simulated by acquiring the lock first (the lock.rs convention).
+// ===========================================================================
+
+#[test]
+fn smp_barn_trylock_decline_via_pcs_replace_full_main() {
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 966, 2);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
+
+    // Both main and spare FULL (step 5 passes → step 6's replace);
+    // the barn holds one full + one empty (the gates pass to the
+    // trylock point).
+    let main = state.sheaf_pool.alloc(a, 4).unwrap();
+    let spare = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.sheaf_pool.get_mut(main).unwrap().size = 4;
+    state.sheaf_pool.get_mut(spare).unwrap().size = 4;
+    state.cache_sheaves[a as usize].percpu[0].main = main;
+    state.cache_sheaves[a as usize].percpu[0].spare = spare;
+    state.barns[a as usize].allocated = true;
+    let bf = state.sheaf_pool.alloc(a, 4).unwrap();
+    let be = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.barns[a as usize].put_full_sheaf(bf).unwrap();
+    state.barns[a as usize].put_empty_sheaf(be).unwrap();
+
+    // The simulated competing holder.
+    let saved = state.barns[a as usize].lock_irqsave().unwrap();
+
+    // ATOMIC (allow_spin=false): the trylock decline → -EBUSY (:3279)
+    // → the alloc_empty fall-through → !allow_spin → NULL
+    // (slub.c:6011-6046).
+    assert_eq!(
+        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, false).unwrap(),
+        None,
+        "the trylock decline: the caller returns NULL"
+    );
+    // Zero side effects: the barn untouched, the pcs untouched, the
+    // holder's window unbroken (the decline changes no state).
+    assert_eq!(state.barns[a as usize].nr_full(), 1);
+    assert_eq!(state.barns[a as usize].nr_empty(), 1);
+    assert_eq!(state.cache_sheaves[a as usize].percpu[0].main, main);
+    assert_eq!(state.cache_sheaves[a as usize].percpu[0].spare, spare);
+    assert!(state.barns[a as usize].lock.held, "the holder still holds");
+
+    // The BLOCKING form while held: the model cannot spin — fail loud
+    // (the NodeLists list_lock convention; upstream spin_lock would
+    // spin — and here deadlock).
+    assert_eq!(
+        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true),
+        Err(SlabError::LocalLockContended)
+    );
+    assert_eq!(state.barns[a as usize].nr_full(), 1);
+
+    // After the release the SAME atomic call takes the trylock and the
+    // exchange runs (the decline is contention-only, not a veto).
+    state.barns[a as usize].unlock_irqrestore(saved).unwrap();
+    assert_eq!(
+        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, false).unwrap(),
+        Some(()),
+        "the uncontended trylock succeeds"
+    );
+    assert_eq!(
+        state.cache_sheaves[a as usize].percpu[0].main, be,
+        "the barn empty became main"
+    );
+    assert_eq!(state.barns[a as usize].nr_full(), 2, "bf + main");
+    assert_eq!(state.barns[a as usize].nr_empty(), 0);
+    // The lock window closed: the trylock acquired AND released.
+    assert!(!state.barns[a as usize].lock.held);
+    assert!(state.barns[a as usize].irq_enabled, "interrupts restored");
+    assert_eq!(state.barns[a as usize].preempt_depth, 0);
+}
+
+#[test]
+fn smp_barn_lock_balances_through_barn_shrink() {
+    let mut model = seeded_model();
+    seed_blocks(&mut model, 967, 2);
+    let mut state = SlubState::new();
+    let zonelist = [ZONE_DMA];
+    let (a, _b) = setup_ab(&mut state, &mut model, &zonelist);
+    state.barns[a as usize].allocated = true;
+    let f = state.sheaf_pool.alloc(a, 4).unwrap();
+    state.barns[a as usize].put_full_sheaf(f).unwrap();
+
+    // barn_shrink's BLOCKING lock (slub.c:3323-3325) while held: fail
+    // loud and the detach (under the lock) never runs.
+    let saved = state.barns[a as usize].lock_irqsave().unwrap();
+    assert_eq!(
+        slub::shrink::barn_shrink(&mut state, &mut model, &zonelist, a),
+        Err(SlabError::LocalLockContended)
+    );
+    assert_eq!(
+        state.barns[a as usize].nr_full(),
+        1,
+        "the list_splice did not run"
+    );
+    state.barns[a as usize].unlock_irqrestore(saved).unwrap();
+
+    // Uncontended: the drain runs and the window closes balanced.
+    slub::shrink::barn_shrink(&mut state, &mut model, &zonelist, a).unwrap();
+    assert_eq!(state.barns[a as usize].nr_full(), 0);
+    assert_eq!(state.barns[a as usize].nr_empty(), 0);
+    assert!(!state.barns[a as usize].lock.held);
+    assert!(state.barns[a as usize].irq_enabled, "interrupts restored");
+    assert_eq!(state.barns[a as usize].preempt_depth, 0);
+}
+
+#[test]
+fn smp_barn_ops_lock_discipline() {
+    let mut barn = Barn::new();
+    barn.put_empty_sheaf(7).unwrap();
+    barn.put_full_sheaf(8).unwrap();
+    let saved = barn.lock_irqsave().unwrap();
+    assert!(barn.lock.held);
+    assert!(!barn.irq_enabled, "irqsave masked");
+    assert_eq!(barn.preempt_depth, 1);
+
+    // While held: the DECLINE branches (the gated lists are non-empty,
+    // so the gates pass to the lock point — the declines are the only
+    // reason for the empty results).
+    assert_eq!(barn.get_empty_sheaf(false).unwrap(), None, "declined");
+    assert_eq!(barn.replace_empty_sheaf(9, false).unwrap(), None);
+    assert_eq!(
+        barn.replace_full_sheaf(10, false).unwrap(),
+        BarnReplaceResult::Ebusy,
+        "ERR_PTR(-EBUSY)"
+    );
+    // The blocking forms: fail loud (no spinning in the model).
+    assert_eq!(
+        barn.get_empty_sheaf(true),
+        Err(SlabError::LocalLockContended)
+    );
+    assert_eq!(barn.put_empty_sheaf(11), Err(SlabError::LocalLockContended));
+    assert_eq!(barn.take_all(), Err(SlabError::LocalLockContended));
+
+    // State intact through every decline.
+    assert_eq!(barn.nr_full(), 1);
+    assert_eq!(barn.nr_empty(), 1);
+
+    barn.unlock_irqrestore(saved).unwrap();
+    // Released: the ATOMIC forms now take the trylock and run.
+    assert_eq!(
+        barn.replace_full_sheaf(10, false).unwrap(),
+        BarnReplaceResult::Empty(7),
+        "the trylock-acquired exchange"
+    );
+    assert_eq!(barn.nr_full(), 2, "8 + 10");
+    assert_eq!(barn.nr_empty(), 0, "the empty 7 moved out");
+    assert_eq!(barn.get_empty_sheaf(false).unwrap(), None, "empty drained");
+    assert!(!barn.lock.held);
+    assert!(barn.irq_enabled);
+    assert_eq!(barn.preempt_depth, 0);
 }

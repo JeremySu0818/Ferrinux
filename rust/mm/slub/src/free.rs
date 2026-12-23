@@ -272,8 +272,8 @@ fn free_to_pcs_locked(
 ///    - `-E2BIG && allow_spin` → `to_flush = pcs->spare`;
 ///      `pcs->spare = NULL`; unlock; `sheaf_flush_unused(to_flush)`;
 ///      `empty = to_flush`; `goto got_empty`.
-///    - else (`-E2BIG && !allow_spin` or `-ENOMEM`) → `put_fail = true`
-///      → alloc_empty.
+///    - else (`-E2BIG && !allow_spin`, `-ENOMEM` or `-EBUSY` (the
+///      trylock decline)) → `put_fail = true` → alloc_empty.
 /// 7. `alloc_empty:` — unlock; `!allow_spin` → NULL ("alloc_empty_sheaf
 ///    doesn't support !allow_spin"); `empty = alloc_empty_sheaf(s,
 ///    __GFP_NOWARN, SLAB_ALLOC_DEFAULT)` ("Don't wake up kswapd, it
@@ -318,7 +318,7 @@ pub fn __pcs_replace_full_main(
 
         if spare0 == SHEAF_NONE {
             // 4. barn_get_empty_sheaf(barn, allow_spin).
-            if let Some(empty) = state.barns[cache_id as usize].get_empty_sheaf() {
+            if let Some(empty) = state.barns[cache_id as usize].get_empty_sheaf(allow_spin)? {
                 let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[cpu_idx];
                 pcs.spare = main0;
                 pcs.main = empty;
@@ -350,9 +350,11 @@ pub fn __pcs_replace_full_main(
                     __pcs_install_empty_sheaf(state, cache_id, cpu_idx, to_flush)?;
                     return Ok(Some(()));
                 }
-                // -E2BIG && !allow_spin, or -ENOMEM → the alloc_empty
-                //  fall-through (the put_fail stat dead — recorded).
-                BarnReplaceResult::E2Big | BarnReplaceResult::Enomem => {}
+                // -E2BIG && !allow_spin, -ENOMEM or -EBUSY (the
+                //  trylock decline) → the alloc_empty fall-through
+                //  (the put_fail stat dead — recorded).
+                BarnReplaceResult::E2Big | BarnReplaceResult::Enomem | BarnReplaceResult::Ebusy => {
+                }
             }
         }
 
@@ -677,7 +679,7 @@ fn __free_to_pcs_batch_locked(
         };
         if spare0 == SHEAF_NONE {
             // 4. barn_get_empty_sheaf(barn, true).
-            match state.barns[cache_id as usize].get_empty_sheaf() {
+            match state.barns[cache_id as usize].get_empty_sheaf(true)? {
                 Some(empty) => {
                     let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
                     pcs.spare = main0;
@@ -696,8 +698,11 @@ fn __free_to_pcs_batch_locked(
                     state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main = empty;
                     // [stat(BARN_PUT) — dead.]
                 }
-                // IS_ERR → no_empty ([stat(BARN_PUT_FAIL) — dead]).
-                BarnReplaceResult::E2Big | BarnReplaceResult::Enomem => return Ok(0),
+                // IS_ERR (-E2BIG / -ENOMEM / -EBUSY the trylock
+                //  decline) → no_empty ([stat(BARN_PUT_FAIL) — dead]).
+                BarnReplaceResult::E2Big | BarnReplaceResult::Enomem | BarnReplaceResult::Ebusy => {
+                    return Ok(0)
+                }
             }
         }
     }

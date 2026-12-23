@@ -80,3 +80,8 @@ Gates: 174 `slub` + 1719 workspace tests, `cargo fmt --check`,
 - Real multi-CPU execution and CPU migration (`offline`,
   `workers`), the `context.py --verify` acceptance harness, and
   grace quiescence (`grace`) — the cycle closes together.
+
+Follow-up leg: the `barn->lock` spinlock with the `allow_spin`
+lock/trylock split and the atomic DECLINE
+([barn-smp-lock](../barn-smp-lock/README.md), incl. the
+`slub_cpu_dead` walk in [offline-cpuhp](../offline-cpuhp/README.md)).

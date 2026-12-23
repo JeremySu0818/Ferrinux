@@ -294,21 +294,29 @@ fn sh1_sheaf_pool_and_barn() {
     barn.put_empty_sheaf(10).unwrap();
     barn.put_empty_sheaf(11).unwrap();
     assert_eq!(barn.nr_empty(), 2);
-    assert_eq!(barn.get_empty_sheaf(), Some(11), "the last put first");
-    assert_eq!(barn.get_empty_sheaf(), Some(10));
-    assert_eq!(barn.get_empty_sheaf(), None, "the empty barn");
+    assert_eq!(
+        barn.get_empty_sheaf(true).unwrap(),
+        Some(11),
+        "the last put first"
+    );
+    assert_eq!(barn.get_empty_sheaf(true).unwrap(), Some(10));
+    assert_eq!(barn.get_empty_sheaf(true).unwrap(), None, "the empty barn");
     // The replace (the full take + the empty push).
-    assert_eq!(barn.replace_empty_sheaf(20).unwrap(), None, "nr_full 0");
+    assert_eq!(
+        barn.replace_empty_sheaf(20, true).unwrap(),
+        None,
+        "nr_full 0"
+    );
     barn.put_full_sheaf(30).unwrap();
     barn.put_full_sheaf(31).unwrap();
     assert_eq!(
-        barn.replace_empty_sheaf(20).unwrap(),
+        barn.replace_empty_sheaf(20, true).unwrap(),
         Some(31),
         "the LIFO full"
     );
     assert_eq!(barn.nr_full(), 1);
     assert_eq!(barn.nr_empty(), 1, "the empty sheaf pushed");
-    assert_eq!(barn.get_empty_sheaf(), Some(20));
+    assert_eq!(barn.get_empty_sheaf(true).unwrap(), Some(20));
     // The caps (the model's slice discipline — fail-loud where the
     // baseline ignores the limit; recorded).
     let mut barn2 = Barn::new();
@@ -1623,7 +1631,10 @@ fn sh12_replace_unit_flows() {
     assert_eq!(state.cache_sheaves[a as usize].percpu[0].main, barn_full);
     assert_eq!(state.barns[a as usize].nr_full(), 0);
     assert_eq!(state.barns[a as usize].nr_empty(), 1);
-    assert_eq!(state.barns[a as usize].get_empty_sheaf(), Some(main_now));
+    assert_eq!(
+        state.barns[a as usize].get_empty_sheaf(true).unwrap(),
+        Some(main_now)
+    );
 }
 
 // ===========================================================================

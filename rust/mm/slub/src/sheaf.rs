@@ -432,10 +432,21 @@ pub struct Barn {
     /// `barn->sheaf_partial` (the c.3 flush family — stays
     /// [`SHEAF_NONE`]).
     pub sheaf_partial: u32,
+    /// `barn->lock` (slub.c:3152 — `spin_lock_irqsave`): every list
+    /// operation below acquires/releases it (the NodeLists
+    /// `list_lock` pattern). The `allow_spin` callers take the
+    /// trylock and DECLINE when it is held — the atomic-context
+    /// retry semantics the smp pins exercise.
+    pub lock: crate::lock::CpuLock,
+    /// The interrupt state `spin_lock_irqsave` saves/restores.
+    pub irq_enabled: bool,
+    /// Preemption depth while `lock` is held.
+    pub preempt_depth: u32,
 }
 
 impl Barn {
-    /// The empty barn (the `barn_init` counterpart — slub.c:3296-3304).
+    /// The empty barn (the `barn_init` counterpart — slub.c:3296-3304,
+    /// including the `spin_lock_init`).
     pub const fn new() -> Self {
         Self {
             allocated: false,
@@ -444,6 +455,9 @@ impl Barn {
             empty: [SHEAF_NONE; MAX_EMPTY_SHEAVES],
             empty_len: 0,
             sheaf_partial: SHEAF_NONE,
+            lock: crate::lock::CpuLock::new(),
+            irq_enabled: true,
+            preempt_depth: 0,
         }
     }
 }
@@ -463,6 +477,47 @@ impl Barn {
     /// `barn->nr_empty` (the racy reads — single-threaded: the length).
     pub fn nr_empty(&self) -> usize {
         self.empty_len
+    }
+
+    /// `spin_lock_irqsave(&barn->lock, flags)`: acquire the barn lock,
+    /// disabling interrupts; returns the saved state. Fails loud if
+    /// already held (a spinlock would deadlock — the NodeLists
+    /// `list_lock` convention).
+    pub fn lock_irqsave(&mut self) -> Result<bool, SlabError> {
+        if self.lock.held {
+            return Err(SlabError::LocalLockContended);
+        }
+        self.lock.held = true;
+        self.preempt_depth = self.preempt_depth.saturating_add(1);
+        let saved = self.irq_enabled;
+        self.irq_enabled = false;
+        Ok(saved)
+    }
+
+    /// `spin_trylock_irqsave(&barn->lock, flags)`: acquire without
+    /// blocking; `None` = declined (the baseline's
+    /// `else if (!spin_trylock_irqsave(...))` decline — NULL /
+    /// `-EBUSY`).
+    pub fn trylock_irqsave(&mut self) -> Option<bool> {
+        if self.lock.held {
+            return None;
+        }
+        self.lock.held = true;
+        self.preempt_depth = self.preempt_depth.saturating_add(1);
+        let saved = self.irq_enabled;
+        self.irq_enabled = false;
+        Some(saved)
+    }
+
+    /// `spin_unlock_irqrestore(&barn->lock, flags)`.
+    pub fn unlock_irqrestore(&mut self, saved_enabled: bool) -> Result<(), SlabError> {
+        if !self.lock.held {
+            return Err(SlabError::LocalUnlockUnheld);
+        }
+        self.lock.held = false;
+        self.preempt_depth = self.preempt_depth.saturating_sub(1);
+        self.irq_enabled = saved_enabled;
+        Ok(())
     }
 
     /// The list HEAD push (the `list_add` counterpart — the array
@@ -504,16 +559,22 @@ impl Barn {
         }
     }
 
-    /// `list_splice_init` of both barn lists (slub.c:3316-3319 —
-    /// the `barn_shrink` detach): drain the full and empty lists
-    /// in HEAD order and reset the counts. Returns
+    /// `list_splice_init` of both barn lists (slub.c:3316-3330 — the
+    /// `barn_shrink` detach under `barn->lock`): drain the full and
+    /// empty lists in HEAD order and reset the counts. Returns
     /// `(full, empty)` sheaf ids.
     pub fn take_all(
         &mut self,
-    ) -> (
-        ([u32; MAX_FULL_SHEAVES], usize),
-        ([u32; MAX_EMPTY_SHEAVES], usize),
-    ) {
+    ) -> Result<
+        (
+            [u32; MAX_FULL_SHEAVES],
+            usize,
+            [u32; MAX_EMPTY_SHEAVES],
+            usize,
+        ),
+        SlabError,
+    > {
+        let saved = self.lock_irqsave()?;
         let mut full = [SHEAF_NONE; MAX_FULL_SHEAVES];
         let mut empty = [SHEAF_NONE; MAX_EMPTY_SHEAVES];
         full[..self.full_len].copy_from_slice(&self.full[..self.full_len]);
@@ -521,46 +582,83 @@ impl Barn {
         let counts = (self.full_len, self.empty_len);
         self.full_len = 0;
         self.empty_len = 0;
-        ((full, counts.0), (empty, counts.1))
+        self.unlock_irqrestore(saved)?;
+        Ok((full, counts.0, empty, counts.1))
     }
 
     /// `barn_get_empty_sheaf(barn, allow_spin)` (slub.c:3142-3172 — the
-    /// `nr_empty` racy gate + the HEAD take; single-threaded → no
-    /// trylock outcome difference — recorded).
-    pub fn get_empty_sheaf(&mut self) -> Option<u32> {
+    /// `nr_empty` racy gate, the `allow_spin` lock/trylock split and
+    /// the DECLINE (`None` — another CPU holds the lock in atomic
+    /// context; the caller's BARN_GET_FAIL / alloc_empty branch), the
+    /// locked recheck + the HEAD take).
+    pub fn get_empty_sheaf(&mut self, allow_spin: bool) -> Result<Option<u32>, SlabError> {
+        // The racy gate (`data_race(barn->nr_empty)`).
         if self.empty_len == 0 {
-            return None;
+            return Ok(None);
         }
-        self.pop_head(false)
+        let saved = if allow_spin {
+            self.lock_irqsave()?
+        } else {
+            match self.trylock_irqsave() {
+                Some(saved) => saved,
+                None => return Ok(None), // the decline
+            }
+        };
+        // The locked recheck (`if (likely(barn->nr_empty))`).
+        let taken = self.pop_head(false);
+        self.unlock_irqrestore(saved)?;
+        Ok(taken)
     }
 
     /// `barn_put_empty_sheaf(barn, sheaf)` (slub.c:3174-3184 — the
-    /// HEAD push; "We ignore the limit on empty sheaves as the number
-    /// of sheaves doesn't change" — the model's array bound fails loud
-    /// instead; recorded).
+    /// blocking lock + the HEAD push; "We ignore the limit on empty
+    /// sheaves as the number of sheaves doesn't change" — the model's
+    /// array bound fails loud instead; recorded).
     pub fn put_empty_sheaf(&mut self, id: u32) -> Result<(), SlabError> {
-        self.push_head(false, id)
+        let saved = self.lock_irqsave()?;
+        let pushed = self.push_head(false, id);
+        self.unlock_irqrestore(saved)?;
+        pushed
     }
 
-    /// `barn_put_full_sheaf(barn, sheaf)` (slub.c:3186-3196 — the HEAD
-    /// push).
+    /// `barn_put_full_sheaf(barn, sheaf)` (slub.c:3186-3196 — the
+    /// blocking lock + the HEAD push).
     pub fn put_full_sheaf(&mut self, id: u32) -> Result<(), SlabError> {
-        self.push_head(true, id)
+        let saved = self.lock_irqsave()?;
+        let pushed = self.push_head(true, id);
+        self.unlock_irqrestore(saved)?;
+        pushed
     }
 
     /// `barn_replace_empty_sheaf(barn, empty, allow_spin)`
-    /// (slub.c:3230-3256 — the `nr_full` racy gate; the HEAD full take
-    /// and the empty HEAD push; the counter exchange). Returns the full
-    /// sheaf or None (the barn had no full sheaf).
-    pub fn replace_empty_sheaf(&mut self, empty: u32) -> Result<Option<u32>, SlabError> {
+    /// (slub.c:3230-3256 — the `nr_full` racy gate, the `allow_spin`
+    /// lock/trylock split and the DECLINE (`None`, like a missing full
+    /// sheaf — the caller's BARN_GET_FAIL branch), the locked HEAD
+    /// full take + the empty HEAD push + the counter exchange).
+    pub fn replace_empty_sheaf(
+        &mut self,
+        empty: u32,
+        allow_spin: bool,
+    ) -> Result<Option<u32>, SlabError> {
+        // The racy gate (`data_race(barn->nr_full)`).
         if self.full_len == 0 {
             return Ok(None);
         }
-        let Some(full) = self.pop_head(true) else {
-            return Ok(None);
+        let saved = if allow_spin {
+            self.lock_irqsave()?
+        } else {
+            match self.trylock_irqsave() {
+                Some(saved) => saved,
+                None => return Ok(None), // the decline
+            }
         };
-        self.push_head(false, empty)?;
-        Ok(Some(full))
+        // The locked recheck (`if (likely(barn->nr_full))`).
+        let mut result = Ok(None);
+        if let Some(full) = self.pop_head(true) {
+            result = self.push_head(false, empty).map(|()| Some(full));
+        }
+        self.unlock_irqrestore(saved)?;
+        result
     }
 
     /// `barn_replace_full_sheaf(barn, full, allow_spin)` (slub.c:
@@ -571,9 +669,10 @@ impl Barn {
     /// The baseline flow (cited): the racy gates — `nr_full >=
     /// MAX_FULL_SHEAVES` → `-E2BIG` ("we don't repeat this check under
     /// barn->lock as it's not critical"); `!nr_empty` → `-ENOMEM`; the
-    /// trylock (outcome-inert single-threaded — recorded); the locked
-    /// recheck `nr_empty` → the HEAD empty take + the full HEAD push +
-    /// the counter exchange; the recheck failure → `-ENOMEM` (dead
+    /// `allow_spin` lock/trylock split — the trylock failure →
+    /// `ERR_PTR(-EBUSY)` (:3277-3279); the locked recheck `nr_empty` →
+    /// the HEAD empty take + the full HEAD push + the counter
+    /// exchange; the recheck failure → `-ENOMEM` (dead
     /// single-threaded).
     ///
     /// The model: the result enum ([`BarnReplaceResult`]) — the errno
@@ -582,7 +681,7 @@ impl Barn {
     pub fn replace_full_sheaf(
         &mut self,
         full: u32,
-        _allow_spin: bool,
+        allow_spin: bool,
     ) -> Result<BarnReplaceResult, SlabError> {
         // The racy gates (single-threaded — the values stable).
         if self.full_len >= MAX_FULL_SHEAVES {
@@ -591,19 +690,31 @@ impl Barn {
         if self.empty_len == 0 {
             return Ok(BarnReplaceResult::Enomem);
         }
-        // [The trylock — outcome-inert single-threaded (recorded).]
+        let saved = if allow_spin {
+            self.lock_irqsave()?
+        } else {
+            match self.trylock_irqsave() {
+                Some(saved) => saved,
+                // `ERR_PTR(-EBUSY)` (:3279).
+                None => return Ok(BarnReplaceResult::Ebusy),
+            }
+        };
         // The locked recheck (single-threaded: the values unchanged —
         //  the recheck-failure branch dead, recorded).
         if self.empty_len == 0 {
+            self.unlock_irqrestore(saved)?;
             return Ok(BarnReplaceResult::Enomem);
         }
-        let Some(empty) = self.pop_head(false) else {
-            return Ok(BarnReplaceResult::Enomem);
+        let result = match self.pop_head(false) {
+            Some(empty) => self
+                // The full push (the gate guarantees the capacity — the
+                //  model bound: fail-loud on the violation).
+                .push_head(true, full)
+                .map(|()| BarnReplaceResult::Empty(empty)),
+            None => Ok(BarnReplaceResult::Enomem),
         };
-        // The full push (the gate guarantees the capacity — the model
-        //  bound: fail-loud on the violation).
-        self.push_head(true, full)?;
-        Ok(BarnReplaceResult::Empty(empty))
+        self.unlock_irqrestore(saved)?;
+        result
     }
 }
 
@@ -619,6 +730,11 @@ pub enum BarnReplaceResult {
     E2Big,
     /// `-ENOMEM` — the barn empty list empty.
     Enomem,
+    /// `-EBUSY` — the `!allow_spin` trylock decline (slub.c:3279 —
+    /// another CPU holds `barn->lock`; the `__pcs_replace_full_main`
+    /// caller treats it exactly like `-ENOMEM` → the alloc_empty
+    /// fall-through).
+    Ebusy,
 }
 
 // ---------------------------------------------------------------------------
@@ -2021,7 +2137,7 @@ pub fn __pcs_replace_empty_main(
     let allow_spin = alloc_flags_allow_spinning(alloc_flags);
 
     // 4. barn_replace_empty_sheaf(barn, pcs->main, allow_spin).
-    let full = state.barns[cache_id as usize].replace_empty_sheaf(main0)?;
+    let full = state.barns[cache_id as usize].replace_empty_sheaf(main0, allow_spin)?;
     if let Some(full) = full {
         state.cache_sheaves[cache_id as usize].percpu[cpu_idx].main = full;
         return Ok(Some(()));
@@ -2035,7 +2151,7 @@ pub fn __pcs_replace_empty_main(
             state.cache_sheaves[cache_id as usize].percpu[cpu_idx].spare = SHEAF_NONE;
         } else {
             empty = state.barns[cache_id as usize]
-                .get_empty_sheaf()
+                .get_empty_sheaf(true)?
                 .unwrap_or(SHEAF_NONE);
         }
     }
@@ -2436,7 +2552,7 @@ fn alloc_from_pcs_bulk_batch(
                 return Ok(BulkBatch::Exhausted);
             }
             // 2d. barn_replace_empty_sheaf(barn, pcs->main, true).
-            match state.barns[cache_id as usize].replace_empty_sheaf(main0)? {
+            match state.barns[cache_id as usize].replace_empty_sheaf(main0, true)? {
                 Some(full) => {
                     state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main = full;
                     // [stat(BARN_GET) — dead.]

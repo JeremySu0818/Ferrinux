@@ -9,6 +9,7 @@ Search by unit or label. Each link opens the unit notes or the artifact director
 - [alsa](alsa/README.md)
 - [audit-2026-12-21](audit-2026-12-21/README.md)
 - [banner-prefixes](banner-prefixes/README.md)
+- [barn-smp-lock](barn-smp-lock/README.md)
 - [battery](battery/README.md)
 - [battery-fallback](battery-fallback/README.md)
 - [bdi](bdi/README.md)
