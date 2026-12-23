@@ -1,76 +1,39 @@
 # Independent audit
 
-Perform a bounded, read-only audit. Follow AGENTS.md and the bounded
-lookup protocol in PLAN.md. Leave the repository, index, reference,
-evidence and running goal unchanged. Deliver the report in this session
-and stop. Repairs require a separate instruction. Read the committed
-handoff and its source excerpts directly. Avoid context.py commands that
-write local receipts, run harnesses or update the index. Inspect the
-reviewed revision even when the current handoff names a different unit.
+Perform a bounded read-only audit under AGENTS.md and PLAN.md. Leave the
+tree, index, reference, evidence and goal unchanged. Read the startup files
+and cited excerpts directly. Avoid receipt-writing commands. Exclude
+operator-only material from searches and history. Do not repair or commit.
 
-## Fix the review scope
+## Scope and checks
 
-Record the reviewed HEAD, pin, configuration and working-tree status.
-Use the operator's specified scope or the latest five commits touching
-engineering paths. List the selected hashes. Exclude operator-only material
-from all searches and history. Distinguish local edits from committed
-behavior. If HEAD or relevant files change, state which results need
-rechecking. If a reference or tool is unavailable, report the affected
-checks and continue independent analysis.
+Record HEAD, pin, configuration and local edits. List the requested commits
+or the latest five touching engineering paths. Separate regressions, existing
+gaps and uncommitted work. Identify results invalidated by concurrent changes.
 
-## Trace and challenge the claims
+1. Compare original gates and prerequisites with current claims. Preview
+   `python3 -B tools/tests/dependencies.py ID` without reopening. Check
+   cycles, indirect and closed consumers, missing edges and unrelated switches.
+2. Read the pinned branch, Rust implementation and distinct live consumer.
+   Follow indirect dispatch, failure and teardown. Flag bypasses, artificial
+   limits, fixture-driven answers or panics, test-only paths and needless layers.
+3. Apply docs/engineering/verification.md. Compare internal memory transitions,
+   ownership and synchronization separately from ABI, errno, device effects
+   and logging. Check the harness, assertions and raw traces against the
+   tested revisions. Look for copied results, filtered failures and missing
+   variations. Name an input that exposes each suspected shortcut.
+4. Reproduce safely using isolated scratch outputs only. Skip checks requiring
+   repository changes. Continue independent analysis if tools are missing.
 
-- Start from the pinned implementation and actual configuration. Follow
-  callers through success, failure and teardown. Check ABI, errno, ordering,
-  ownership, locking, memory ordering, hardware effects and logging as
-  applicable. Identify artificial limits and what happens at each boundary.
-- Find a reachable Rust caller and inspect its state after the operation.
-  Distinguish test-only helpers, partial models, announcements and verified
-  runtime integration. Check for bypasses and superseded paths still in use.
-- Compare expected results with independent upstream evidence. Check whether
-  tests would fail on the suspected defect. Inspect assertions, fixtures,
-  failure cases and the precise scope of boot and differential results.
-  Run safe reproductions only with isolated scratch outputs. Report checks
-  that would require repository changes as unrun.
-- Preview affected consumers with `python3 -B tools/tests/dependencies.py ID`.
-  Compare the result to the call graph, including indirect and closed
-  consumers. Flag missing edges, cycles and stale closure evidence.
-  Do not run --reopen, regenerate indexes, edit PROGRESS or commit.
+## Report and stop
 
-## Challenge each completion claim
+Lead with highest impact. Assign stable finding IDs. For each give confidence,
+severity, revision/config, paths and symbols, trigger, expected and observed
+behavior, impact, reproduction or trace, dependency IDs and repair test.
+Distinguish confirmed defects, model gaps, evidence gaps and hypotheses.
+Rate corruption or immediate integrity loss critical, substantial behavior
+or lifetime defects high, bounded deviations or material evidence gaps
+medium and minor inconsistencies low.
 
-- Compare the original gate and prerequisites before the change with the
-  resulting register. Check all cycle members. Flag narrowed requirements,
-  deferred behavior counted as done and switches to unrelated work.
-- Locate the upstream branch, Rust implementation and distinct production
-  consumer. Confirm that the cited symbols execute in this configuration.
-  Trace indirect dispatch. Identify duplicate implementations, wrappers
-  without an integration need, test-only paths and fixture-driven panics.
-- Inspect the verification program and raw logs. Check that each side
-  independently exercised the same varied inputs at the claimed revisions.
-  Look for copied observations, filtered failures and constants derived
-  from a fixture. Propose an input that would expose the shortcut.
-- Report internal and external findings separately. Compare allocation,
-  mapping, layout, ownership, synchronization, failure unwind, release and
-  reuse against the pin. Check externally visible state, ABI, errors and
-  logs independently. Explain any unmeasured behavior. Matching outputs,
-  passing hooks and test counts alone cannot establish equivalence.
-
-## Return a handoff report
-
-Lead with the most consequential findings. Assign stable IDs such as A01.
-For each, give severity, confidence, affected revision and configuration,
-pinned and Rust paths and symbols, trigger, expected and observed behavior,
-impact, reproduction command or source trace, dependency IDs and the check
-that would demonstrate a repair. Distinguish confirmed defects from explicit
-model gaps, evidence gaps and unresolved hypotheses. Separate pre-existing
-issues from regressions.
-
-Rank by consequences. Critical means demonstrated corruption or immediate
-loss of integrity. High means a substantial behavioral or lifetime defect.
-Medium covers bounded deviations or material verification gaps. Low covers
-minor inconsistencies. State uncertainty independently of severity.
-
-Finish with reviewed scope, checks run and skipped, open questions and
-a dependency-ordered repair list keyed by finding ID. If no defect is
-confirmed, say so and identify remaining blind spots. Do not begin recovery.
+Finish with scope, checks run or skipped, blind spots and a dependency-ordered
+repair list. Say if no defect was confirmed. Stop before recovery.

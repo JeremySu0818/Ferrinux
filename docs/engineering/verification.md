@@ -19,6 +19,21 @@ applicable. Runtime integration additionally requires a reachable caller,
 consumer and independent state checks in the running kernel. A boot log
 cannot establish these. Maps and historical classifications are leads.
 
+## Independent observations
+
+Use identical operation sequences, normal inputs, a distinguishing variation,
+failure, retry and eventual progress where applicable. Trace behavior-changing
+constants to Linux, ABI or configuration. Keep fixture assertions in tests.
+
+- Internal observations follow live objects through allocation source, size,
+  alignment, offsets, page backing, address translation, mapping, ownership,
+  synchronization, rollback, release and reuse. Preserve identity, aliasing,
+  address relationships and lifetime even when absolute addresses vary.
+- External observations cover consumer results, ABI, errors, effects, ordering,
+  timing constraints and required logs. Neither comparison substitutes for the
+  other. Keep unobserved or deferred requirements open. Report discrepancies.
+  Never adjust expectations to fit observed output.
+
 ## Per change
 
 1. Trace pinned callers, data layouts, configuration, synchronization and

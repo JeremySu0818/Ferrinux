@@ -2,49 +2,42 @@
 
 ## Bounded resume
 
-1. Read only AGENTS.md, PROGRESS.md and this plan initially (combined limit
-   12 KiB). Run `git status --short -- . ':(top,exclude)prompts/**'`,
-   `git log -3 --oneline -- . ':(top,exclude)prompts/**'` and
-   `git -C ../ferrinux-ref/linux rev-parse HEAD`. Compare with the full pin
-   in docs/provenance.md before using the reference. If missing, recover the
-   official pinned tree using that record and verify it before proceeding.
-2. Run `python3 tools/tests/context.py` without arguments.
-   PROGRESS.md selects the excerpts. Refresh stale ranges by symbol
-   in the next handoff. Read the caller and the failure path before proposing a fix.
-   State the upstream behavior, current mismatch, owner and falsifying test
-   in the conversation. Run `python3 tools/tests/dependencies.py` for actionable work.
-   Check the active ID in PROGRESS and use [the index](docs/index.md)
-   to select one obligation, its implementation mapping and nearest evidence.
-   Inspect at most three supporting documents per lookup, up to 120 lines each.
-   Search larger files by symbol or unit first. Check actual code, tests and
-   logs against the claim. Never preload the ledger or entire inventories.
-3. Fetch further targeted sections in batches as dependencies require. Keep
-   only pin, task, invariants, evidence paths, blockers and next action in the
-   working summary. These limits govern documentation retrieval, never the
-   depth of verification or scope of implementation.
+Limit the three startup files to 12 KiB combined. Use the AGENTS.md startup
+procedure once. Check the working tree, recent commits and reference HEAD.
+
+```sh
+git status --short -- . ':(top,exclude)prompts/**'
+git log -3 --oneline -- . ':(top,exclude)prompts/**'
+git -C ../ferrinux-ref/linux rev-parse HEAD
+```
+
+Verify the full pin against docs/provenance.md before reference use. Recover
+a missing checkout from that record. Run `python3 tools/tests/dependencies.py`
+for actionable work. Use [the index](docs/index.md) for the active obligation,
+mapping and nearest evidence. Verify claims against code, tests and raw logs.
+Read up to three supporting documents per lookup, 120 lines each. Locate symbols
+first. Repeat targeted lookups as needed without preloading ledgers or inventories.
+Keep pin, task, invariants, evidence paths, blockers and next action in summaries.
+Retrieval limits never limit verification or implementation.
 
 ## Dependency closure
 
-Before selecting work and after every prerequisite change, consult the
-[register](docs/inventory/dependency-tracking.md). Record unresolved inputs
-and each affected consumer, including indirect callers and configuration
-variants. Search the pinned and Rust call graphs for missing edges.
+Before selection and after prerequisite changes check the [register](docs/inventory/dependency-tracking.md)
+against both call graphs. Record missing inputs, indirect consumers and config
+variants. For each changed, corrected or newly available input, even if closed,
+run both commands. The second invalidates the input and all affected consumers.
 
-For any changed, newly available or corrected input, run
-`python3 tools/tests/dependencies.py ID` for its full impact, even if closed.
-Run `python3 tools/tests/dependencies.py --reopen ID` to mark the input
-and every affected row `recheck`. Previous proof becomes historical. Revisit each
-consumer, integrate the real behavior, retire superseded approximations
-and reverify state, errors, side effects and logs. Prioritize newly feasible
-repairs over unrelated coverage. Keep only the active ID and next action
-in PROGRESS. Record evidence separately.
+```sh
+python3 tools/tests/dependencies.py ID
+python3 tools/tests/dependencies.py --reopen ID
+```
 
-Dependencies constrain closure, not work order inside a cycle. Implement
-the smallest necessary work on either side, including a downstream caller
-needed to exercise its prerequisite. Keep at least one viable entry active.
-Repeat impact analysis and verification until every edge is resolved.
-Close a cycle together only after testing all directions. A recorded gap,
-partial implementation or milestone never discharges an obligation.
+Treat prior proof as historical. Integrate real producers, retire approximations
+and reverify state, errors, effects and logs through each consumer. Preserve the
+original gate and inputs. Prioritize newly feasible repairs. In cycles keep a
+viable entry active and implement the minimum on either side to exercise it.
+Repeat impact checks until every edge is resolved. Close cycles together after
+testing every direction. Partial work or a recorded gap never discharges a gate.
 
 ## Dependency gates
 

@@ -61,7 +61,7 @@ def load(key, upstream, rust, test, head, receipt):
     affected = reach(rows, [key])
     for name in START:
         print((ROOT / name).read_text())
-    print("Active obligation", key, rows[key][2])
+    print("Active obligation", key)
     for name in sorted(affected | rows[key][1]):
         state, needs, gate = rows[name]
         print(name, state, "needs", sorted(needs), gate)
@@ -70,10 +70,8 @@ def load(key, upstream, rust, test, head, receipt):
     excerpt(ROOT, head, test, "rust/")
     print("STOP before edits. State the upstream branch, Rust mismatch, owner and")
     print("one input distinguishing the two. Inspect the live diff and raw evidence.")
-    print("Implement the actual operation. Trace the implementation and its production caller.")
     print("Compare BOTH the internal memory path and external results on the same inputs.")
-    print("Trace allocation, layout, ownership, failure, release and reuse through a real caller.")
-    print("Keep this gate open for any missing behavior:", rows[key][2])
+    print("Keep incomplete gates open. Follow docs/engineering/context.md.")
     sys.stdout.flush()
     with receipt.open("a") as out:
         print(head, ref, key, upstream, rust, test, file=out)

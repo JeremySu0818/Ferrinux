@@ -88,7 +88,10 @@ class ContextTests(unittest.TestCase):
 
     def load(self):
         output = subprocess.check_output(self.command.split()[:2], cwd=self.root, text=True)
-        for expected in ("Process input", self.pin, self.head, "implementation", "test"):
+        for section in ("rules", "plan", self.command):
+            self.assertEqual(output.splitlines().count(section), 1)
+        self.assertEqual(output.count("Process input"), 1)
+        for expected in (self.pin, self.head, "implementation", "test"):
             self.assertIn(expected, output)
 
     def review(self):
