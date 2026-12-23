@@ -749,7 +749,10 @@ fn discard_typesafe_last_free_queue_full_rejects_then_defers_once() {
     )
     .unwrap()
     .expect("reused block 955");
-    assert_eq!(reuse.base_pfn, 955, "the page returns to buddy and is reused");
+    assert_eq!(
+        reuse.base_pfn, 955,
+        "the page returns to buddy and is reused"
+    );
     assert_ne!(state.vmstat.unreclaimable_b, 0, "re-charged");
 }
 

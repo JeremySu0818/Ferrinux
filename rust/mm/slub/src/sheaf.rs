@@ -49,8 +49,11 @@
 //!   take-order index sequence ([`DetachedFreelist`]) — the slab's
 //!   index-space freelist reproduces the observable chain ORDER
 //!   exactly (the §3.13 point 8 decision applied to the free side).
-//! - The locks: none (single-threaded BSP — the `local_trylock`/
-//!   `spin_lock` disciplines are outcome-inert; recorded per site).
+//! - The locks: the per-cache sheaf `CpuLock`s in
+//!   [`SlubState::sheaf_locks`] ([`crate::lock`]) — the
+//!   `local_trylock` fast paths decline on contention and the
+//!   blocking form fails loud reentrant (single-threaded BSP; the
+//!   `spin_lock` disciplines stay outcome-inert; recorded per site).
 //! - `slab_nid` ≡ node 0 (single node — the memdesc nid recorded at
 //!   the buddy allocation; the summary decision).
 //! - The CPU: the BSP = cpu 0 (`this_cpu_ptr` — the slice is
@@ -360,7 +363,9 @@ impl SheafPool {
 // ---------------------------------------------------------------------------
 
 /// `struct slub_percpu_sheaves` — the per-CPU sheaf state. The
-/// `local_trylock_t lock` → no lock (single-threaded — recorded);
+/// `local_trylock_t lock` is modeled per cache in
+/// [`SlubState::sheaf_locks`] (the BSP CPU is the only holder —
+/// recorded);
 /// `main` ("never NULL when unlocked" — the init discipline: the c.4
 /// chain calls [`init_percpu_sheaves`] before the first alloc; the
 /// [`SHEAF_NONE`] default fails loud on a premature dereference);
