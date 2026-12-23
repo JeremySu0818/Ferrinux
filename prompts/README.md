@@ -1,29 +1,35 @@
 # Operator prompts
 
-Copy the body below the heading of the prompt you want. The files are
-versioned templates. Editing one leaves any active harness goal unchanged.
+Copy everything below the selected template's first heading, including
+its subsections. These versioned templates do not update a running session
+or grant access to this directory.
 
-## Development session
+## Development
 
-Set [Goal](goal.md) once for the full rewrite. Use `/goal resume` when
-the harness has that goal available. Otherwise supply Goal again.
+Use [Goal](goal.md) for the full rewrite. Set it as the persistent goal
+where supported. Resume an existing goal only if it contains the current
+instructions. Otherwise replace it with the current text. After a context
+reset the agent must reload the source even if HEAD is unchanged.
 
-## Independent review session
+The repository owns the detailed procedure in
+[context.md](../docs/engineering/context.md). On a new checkout check the
+local hook setup there before starting. Goal and Recovery both authorize
+local commits and continuing development.
 
-1. Pause the development session at a safe point. Check that no writer or
-   build is changing the reviewed tree or image.
-2. Start a fresh session without an active development goal. Paste
-   [Audit](audit.md). It reviews five engineering commits by default.
-   To change the scope, append a commit range, subsystem or dependency ID.
-3. Read the report. If repairs are warranted, paste [Recovery](recovery.md)
-   **in that same review session**. It uses the report above, rechecks the
-   evidence and continues development after repair. Keep the first session
-   paused while this one writes.
-4. If no repairs are needed, return to the development session. If the
-   review session will take over permanently, set or resume the persistent
-   goal there when appropriate. Recovery alone cannot set harness state.
+## Independent review
 
-If switching sessions between audit and recovery is unavoidable, include
-the audit snapshot, finding IDs and evidence with Recovery.
+1. Pause the writer and wait for builds to stop changing the reviewed
+   tree or image. Keep only one writer active.
+2. Start a fresh session without a development goal and paste
+   [Audit](audit.md). The default scope is five engineering commits.
+   Append a range, subsystem or dependency ID to override it.
+3. Read the report. For a read-only review, stop here. To authorize repair
+   **and continued development**, paste [Recovery](recovery.md) in that
+   review session. For repairs only, explicitly limit the scope and ask it
+   to stop after verification.
+4. Keep the previous writer paused during recovery. If switching sessions,
+   supply the audited revision, configuration, finding IDs and evidence.
+   If the review session takes over permanently, set the current Goal there.
+   Recovery alone does not change the harness goal.
 
-Git tracks this directory. Keep credentials and private data elsewhere.
+Keep credentials and private data out of these tracked files.
