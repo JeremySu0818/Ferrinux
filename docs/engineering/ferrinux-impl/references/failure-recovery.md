@@ -6,6 +6,10 @@ owner. Include early returns, short I/O, cancellation and asynchronous errors.
 Derive from Linux which effects persist and which must unwind. Check the exact
 error, caller-visible length, accounting, notifications and log order.
 
+For each effect pair its commit point with every later exit, including
+errors propagated by helpers. Derive entry state → effects already visible
+→ surviving owner → next legal action. Reconcile with caller assumptions.
+
 Inject failure before the first effect, between successful effects and at the
 last handoff. Start with nondefault state. Force cleanup failure where allowed.
 Immediately inspect identities, charges, locks, references and pending work.

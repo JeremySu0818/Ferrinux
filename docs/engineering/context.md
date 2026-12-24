@@ -16,8 +16,8 @@ run `git config --local core.hooksPath .githooks` on a fresh checkout.
 
    `python3 tools/tests/context.py --skills`
 
-   Automatic routing scans excerpts and added and removed lines under rust,
-   tools and tests. It can miss hidden contracts. Add `concurrency`,
+   Routing scans excerpts and patch lines outside Markdown, dist and evidence.
+   Inventory includes all engineering paths. Add `concurrency`,
    `rust-soundness` or `failure-recovery` after --skills as needed. Explicit
    names refresh pages. The hook checks delivery. Only actual observations
    support claims. For read-only audits use the skill pages directly.
@@ -42,7 +42,7 @@ run `git config --local core.hooksPath .githooks` on a fresh checkout.
    `python3 tools/tests/context.py --exercise docs/evidence/UNIT/RUN.log.gz`
 
 6. Inspect the full staged diff excluding operator files. Run --review for
-   the independent pass by the same agent. Read both review pages. Challenge
+   the independent pass by the same agent. Read all three review pages. Challenge
    conclusions against the gate and raw evidence before --check. Repeat after
    each staging change. Review binds staged object IDs and modes. Commit
    implementation and tests before any closure commit.
@@ -51,6 +51,27 @@ run `git config --local core.hooksPath .githooks` on a fresh checkout.
 python3 tools/tests/context.py --review
 python3 tools/tests/context.py --check
 ```
+
+## Read-only audit
+
+Read the [scope map](ferrinux-impl/references/scope.md) before selecting risks.
+Use `python3 -B tools/tests/audit.py BASE TARGET` for a commit range.
+Supply hashes and repeat with `--list GROUP` per group. Each line shows
+a path and its touching commits. History-only paths vanished from the net diff.
+Check intermediate patches and endpoint behavior. Review local edits separately.
+Use the full staged scope from --review during implementation. Apply the same
+method to non-code changes and newly affected dependencies.
+
+Keep audit writes in scratch. For independent copies append `--scratch rust`
+or list other needed top-level engineering inputs present at both revisions.
+The tool exports archives under /tmp without running their code. Check export
+completeness and build assumptions. Inspect commands before running them.
+Keep inputs identical, logs separate and build outputs disposable. Add probes
+only in scratch. For example, from the exported Rust workspace use
+`cargo test --release --locked -p NAME` for profile-dependent behavior and
+`cargo +nightly miri test --locked -p NAME --test TEST` for applicable host
+paths. Apply [verification](verification.md) across all applicable dimensions.
+Leave receipts, working trees, register and operator files untouched.
 
 ## Closure review
 

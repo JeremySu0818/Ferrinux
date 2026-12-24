@@ -15,7 +15,8 @@ Repeat as scope grows and after staging. Treat automatic matches as a floor.
 - Shared state, asynchronous effects or device interaction → [concurrency](references/concurrency.md)
 - Fallible work, resource transfer or partial results → [failure-recovery](references/failure-recovery.md)
 
-1. Reconstruct [semantics](references/linux-semantics.md) and derive a
+1. Establish the [whole review scope](references/scope.md) from the task,
+   patch and affected consumers. Reconstruct [semantics](references/linux-semantics.md) and derive a
    [counterexample](references/counterexamples.md) before coding. Predict the
    first divergent transition and a downstream observation. Reproduce safely.
 2. Change the earliest responsible operation and test through a real consumer.
@@ -26,7 +27,9 @@ Repeat as scope grows and after staging. Treat automatic matches as a floor.
    and [verification](references/verification.md). Repair, restage and repeat
    for new discrepancies. Keep the original gates and inspect the final diff.
 
-For a read-only audit read these pages directly in groups of up to three.
-Start from the specified revisions and changed paths. Apply all relevant risk
-pages and both review pages. Preserve the tree, receipts and audit stop point.
+For read-only audits start with [scope](references/scope.md). For ranges run
+`python3 -B tools/tests/audit.py BASE TARGET` with commit hashes. Inspect each
+group with `--list GROUP`. Read core, applicable risk and review pages directly
+in groups of up to three. Follow the [audit procedure](../context.md#read-only-audit).
+Preserve the tree, receipts and audit stop point.
 For recovery revalidate each finding at the live revision before changing it.

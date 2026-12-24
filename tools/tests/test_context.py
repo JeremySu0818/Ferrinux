@@ -195,6 +195,15 @@ class ContextTests(unittest.TestCase):
         self.stage("rust/src/lib.rs", "")
         self.assertIn("No passing", self.context("--exercise", "docs/evidence/empty.log", ok=False))
 
+    def test_build_only_scope(self):
+        self.load()
+        self.stage("Kconfig", "config WIDGET")
+        self.reject("Review the staged diff")
+        report = self.context("--review")
+        self.assertIn("'build': 1", report)
+        self.assertIn("--- scope ---", report)
+        git(self.root, "commit", "-qm", "build only")
+
     def test_tool_change_requires_review(self):
         self.load()
         self.stage("tools/check.py", "def poll_irq(): pass")

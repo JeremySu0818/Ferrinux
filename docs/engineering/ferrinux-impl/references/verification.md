@@ -19,3 +19,11 @@ evidence only for unchanged inputs and within its original scope. Apply
 [all project gates](../../verification.md). Record what remains unobserved,
 the affected dependencies and the next decisive test. Close only through
 the existing committed-revision proof procedure.
+
+For each materially different high-impact claim run a fresh discriminating
+experiment when feasible. Derive the observation before selecting a harness.
+Use a temporary probe if existing cases miss it. A passing suite cannot
+answer an unmeasured question. Apply the project's risk checks in audits too.
+If blocked, name the missing prerequisite, attempted alternative and exact
+unresolved outcome. Limit negative conclusions to the contract, inputs and
+configurations actually examined.

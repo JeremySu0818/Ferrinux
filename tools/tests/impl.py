@@ -13,7 +13,7 @@ from dependencies import ROOT
 
 SKILL = ROOT / "docs/engineering/ferrinux-impl"
 CORE = ("SKILL", "linux-semantics", "counterexamples")
-REVIEW = ("adversarial-review", "verification")
+REVIEW = ("scope", "adversarial-review", "verification")
 RISKS = {
     "rust-soundness": r"unsafe|\*(?:const|mut)\b|\bptr\b|_ptr\b|\bpin\b|unpin|repr\s*\(|"
                       r"cell\b|transmute|raw_parts|maybeuninit|\bunion\b|\bextern\b|"
@@ -28,8 +28,47 @@ RISKS = {
 INPUTS = ("rust", "tools", "tests")
 
 
+PATHS = ("--", ".", ":(top,exclude)prompts/**")
+# Keep generated logs out of risk matching, but always inventory them.
+RISK_PATHS = (*PATHS, ":(top,exclude)docs/evidence/**", ":(top,exclude)dist/**",
+              ":(top,exclude)docs/**/*.md", ":(top,exclude)*.md")
+
+
 def risks(source):
     return {name for name, pattern in RISKS.items() if re.search(pattern, source, re.I)}
+
+
+def area(name):
+    """Group for navigation only. Preserve unfamiliar paths and all file types."""
+    path = Path(name)
+    if name.startswith(("docs/evidence/", "dist/")):
+        return "evidence"
+    if name.startswith(("docs/inventory/", "maps/")):
+        return "contracts"
+    if name.startswith("docs/") or path.name in {"AGENTS.md", "PROGRESS.md", "PLAN.md"}:
+        return "guidance"
+    if ({"tests", "benches", "examples", "oracle"}.intersection(path.parts)
+            or path.name.endswith("_test.rs")):
+        return "validation"
+    if (path.name.startswith(("Kconfig", "Kbuild", "Makefile", "Cargo."))
+            or path.name == "build.rs" or path.suffix in {".config", ".lds", ".ld"}):
+        return "build"
+    if name.startswith("rust/"):
+        return "kernel"
+    if name.startswith(("tools/", ".githooks/")):
+        return "tooling"
+    return "other"
+
+
+def groups(names):
+    result = {}
+    for name in sorted(names):
+        result.setdefault(area(name), []).append(name)
+    return result
+
+
+def changes(patch):
+    return "\n".join(line for line in patch.splitlines() if line.startswith(("+", "-")))
 
 
 def page(name):
@@ -75,9 +114,8 @@ def skills(git, receipt, head, ref, extra=None, review=False):
     if git("diff", "--name-only", "--", SKILL.relative_to(ROOT).as_posix()):
         raise ValueError("Stage the skill version used for this review")
     patch = git("diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames",
-                "-U0", "--", *INPUTS)
-    changed = "\n".join(line for line in patch.splitlines() if line.startswith(("+", "-")))
-    required = set(state["required"]) | risks(changed)
+                "-U0", *RISK_PATHS)
+    required = set(state["required"]) | risks(changes(patch))
     loaded = set(state["loaded"])
     if extra is not None:
         required.update(extra)
@@ -107,6 +145,8 @@ def skills(git, receipt, head, ref, extra=None, review=False):
         raise ValueError("Run python3 tools/tests/context.py --skills before proceeding: "
                          + ", ".join(sorted(required - loaded)))
     if review:
+        names = git("diff", "--cached", "--name-only", "--no-renames", "-z", *PATHS)
+        print("Review scope", {k: len(v) for k, v in groups(set(names.split("\0")) - {""}).items()})
         deliver(REVIEW)
 
 

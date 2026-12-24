@@ -6,8 +6,11 @@ and cited excerpts directly. Avoid receipt-writing commands. Exclude
 operator-only material from searches and history. Do not repair or commit.
 
 Use docs/engineering/ferrinux-impl/SKILL.md in read-only mode. Read the
-core, relevant risk and review pages directly in bounded lookups. Derive
-risks from both sides of the patch and from unchanged callers.
+scope page first, then core, applicable risk and review pages in bounded
+lookups. Follow the read-only audit procedure in docs/engineering/context.md.
+For commit ranges run `python3 -B tools/tests/audit.py BASE TARGET` with
+commit hashes. Reconcile every group, including non-code changes,
+intermediate commits and affected unchanged consumers.
 
 ## Scope and checks
 
@@ -26,8 +29,9 @@ gaps and uncommitted work. Identify results invalidated by concurrent changes.
    and logging. Check the harness, assertions and raw traces against the
    tested revisions. Look for copied results, filtered failures and missing
    variations. Name an input that exposes each suspected shortcut.
-4. Reproduce safely using isolated scratch outputs only. Skip checks requiring
-   repository changes. Continue independent analysis if tools are missing.
+4. Challenge each material claim with a distinguishing observation. Run new
+   probes and applicable risk checks in isolated scratch copies. Record actual
+   blockers and alternatives. Bound conclusions to the evidence obtained.
 
 ## Report and stop
 
@@ -39,5 +43,5 @@ Rate corruption or immediate integrity loss critical, substantial behavior
 or lifetime defects high, bounded deviations or material evidence gaps
 medium and minor inconsistencies low.
 
-Finish with scope, checks run or skipped, blind spots and a dependency-ordered
-repair list. Say if no defect was confirmed. Stop before recovery.
+Finish with scope by group, checks run or skipped, unexamined paths,
+evidence limits and a dependency-ordered repair list. Say if no defect was confirmed. Stop before recovery.

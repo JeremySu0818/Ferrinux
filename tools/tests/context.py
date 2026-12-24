@@ -186,7 +186,7 @@ def review_index(head, receipt, review, ref):
     if git("diff", "--cached", "--no-renames", "--name-only", "--", "rust"):
         impl.tested(git, receipt, head, ref)
     # Bind the review to staged paths, object IDs and modes.
-    paths = ("--", ".", ":(top,exclude)prompts/**")
+    paths = impl.PATHS
     staged = git("diff", "--cached", "--raw", "--no-abbrev", "--no-renames", *paths)
     path = receipt.with_suffix(".review")
     if review:
@@ -201,8 +201,8 @@ def review_index(head, receipt, review, ref):
 
 
 def check(head, receipt, review=False):
-    names = git("diff", "--cached", "--name-only", "-z", "--no-renames", "--",
-                *impl.INPUTS, REGISTER, "PROGRESS.md", "docs/evidence", "docs/design")
+    names = git("diff", "--cached", "--name-only", "-z", "--no-renames",
+                *impl.PATHS)
     changed = set(names.split("\0")) - {""}
     if not changed:
         return
@@ -223,8 +223,7 @@ def check(head, receipt, review=False):
         excerpt(ROOT, "", rust, "rust/", display=False)
         excerpt(ROOT, "", test, "rust/", display=False)
     if REGISTER not in changed:
-        if any(p.split("/")[0] in impl.INPUTS for p in changed) or review:
-            review_index(head, receipt, review, ref)
+        review_index(head, receipt, review, ref)
         return
     staged = git("show", ":" + REGISTER)
     old = parse(git("show", f"{head}:{REGISTER}"), review=True)

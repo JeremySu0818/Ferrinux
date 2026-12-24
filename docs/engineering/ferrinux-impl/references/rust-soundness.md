@@ -6,6 +6,10 @@ Trace the proof back through constructors and callers. Include unwind, Drop,
 cancellation, zero length, packed fields and conversion through integers.
 Check layout on each claimed target. Keep required work outside debug checks.
 
+Start with the weakest input the public type admits. For each required
+property locate its enforcement before the first use. A caller convention
+alone cannot constrain a safe entry point. Use compile-only probes for
+questionable calls. Never execute a deliberately invalid memory access.
 Try breaking the proof using only safe calls. Move, swap, clone, replace,
 forget or drop a value while a pointer escapes. Examine projections and
 public fields, auto traits and generic bounds. Prove address stability from

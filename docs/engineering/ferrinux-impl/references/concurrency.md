@@ -13,6 +13,8 @@ capacity still held. For DMA and MMIO trace ownership, visibility, barriers,
 register widths and ordering against the device contract.
 
 At saturation name the actor that frees capacity and what it waits for.
+Trace what the releasing actor itself needs to finish. Draw the wait
+cycle or show a transition that breaks it. Compare successive state snapshots.
 Test a delayed participant and sustained new arrivals. Compare allowed traces
 and progress conditions under the same scheduling assumptions. Keep seeds,
 event order and timeouts. Serialized fixtures cannot establish SMP behavior.
