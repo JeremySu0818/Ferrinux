@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #![no_std]
-#![forbid(unsafe_code)]
+// The rows through M-B.22 kept the crate fully safe (the node/va-
+// tree layers are index arithmetic over owned arrays); the `workers`
+// row added ONE inherently raw module — `vfree` (the per-cpu
+// deferred-vfree leg): the pin ALIASES the area address itself as
+// the llist node (`llist_add((struct llist_node *)addr, …)`
+// vmalloc.c:3437, `vfree(llnode)` :3414), and the workqueue entries
+// take raw `Work` pointers by contract. Every reviewed site carries
+// its safety invariant at the `allow` (the page_alloc F.3b precedent);
+// the crate default stays `deny` and every other module remains
+// unsafe-free.
+#![deny(unsafe_code)]
 
 //! Ferrinux in-tree Rust vmalloc slice (design `docs/design/
 //! x86-memory-slice.md` §3.19 M-B.19 — the vmalloc_init continuation).
@@ -83,6 +93,11 @@ use spinlock::QSpinlock;
 /// The M-B.22b vmap_area heap substrate (the multi-container
 /// wrapper-family generalization — design vmap-area-allocator.md §4).
 pub mod va_heap;
+
+/// The `workers`-row consumer: the per-cpu `vfree_deferred` deferred
+/// vfree leg (vfree_atomic / delayed_vfree_work / vfree —
+/// vmalloc.c:3408-3513) over the workqueue substrate.
+pub mod vfree;
 
 /// The M-B.22 vmap_area allocator (the pool family / search+split /
 /// lazy+purge — design vmap-area-allocator.md).
