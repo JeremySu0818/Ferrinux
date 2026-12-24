@@ -106,7 +106,7 @@ def main():
             flat_ops.append((si, otoks))
 
     objects = [{"input": {"scenario": name, "family": ""},
-                "internal": {"path": []}, "external": []}
+                "internal": {"path": []}, "external": {"ops": []}}
                for name, _ in cases]
     op_idx = 0
     cur = None  # scenario index of the open block
@@ -120,7 +120,7 @@ def main():
                 raise ValueError(f"echo/corpus op drift: {ln!r} vs {otoks}")
             ret = tok[-1]
             args = otoks[1:]
-            objects[si]["external"].append({
+            objects[si]["external"]["ops"].append({
                 "op": OP_FIELDS[otoks[0]], "args": args, "ret": ret,
             })
             op_idx += 1
@@ -135,7 +135,12 @@ def main():
 
     with open(out_path, "w") as f:
         for obj in objects:
-            f.write(json.dumps(obj, sort_keys=True) + "\n")
+            if (not obj["internal"]["path"]
+                    or not obj["external"]["ops"]):
+                raise ValueError(f"scenario {obj['input']['scenario']}: "
+                                 "empty internal/external")
+            f.write(json.dumps(obj, sort_keys=True, allow_nan=False) + "\n")
+    print(f"observations: {len(objects)} scenarios -> {out_path}")
 
 
 if __name__ == "__main__":
