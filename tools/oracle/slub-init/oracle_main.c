@@ -2095,12 +2095,27 @@ static inline void set_track(struct kmem_cache *s, void *object,
 {
 	(void)s; (void)object; (void)alloc; (void)addr; (void)gfp_flags;
 }
-/* RCU — deferred (the corpus has no SLAB_TYPESAFE_BY_RCU caches;
- * free_slab's call_rcu branch never fires). */
+/* RCU — the deferred FIFO (M-B.24 offline: call_rcu is LIVE —
+ * __pcs_flush_all_cpu hands an rcu_free sheaf to
+ * rcu_free_sheaf_nobarn). No advance op ever runs a callback (the
+ * recorded dead body — the sheaf stays live, the harness_dump_R
+ * FIFO is the witness). The bound mirrors the model's
+ * RCU_QUEUE_CAP = 32 (overflow fails loud on both sides). */
+#define H_RCU_CAP 32
+static struct rcu_head *h_rcu_heads[H_RCU_CAP];
+static void (*h_rcu_funcs[H_RCU_CAP])(struct rcu_head *);
+static unsigned int h_rcu_len;
 static inline void call_rcu(struct rcu_head *head,
 			    void (*func)(struct rcu_head *))
 {
-	(void)head; (void)func;
+	if (h_rcu_len >= H_RCU_CAP) {
+		fprintf(stderr, "FATAL: call_rcu FIFO overflow (the "
+				"corpus discipline: the handoffs fit)\n");
+		abort();
+	}
+	h_rcu_heads[h_rcu_len] = head;
+	h_rcu_funcs[h_rcu_len] = func;
+	h_rcu_len++;
 }
 /* bit_spin_lock/unlock — single-threaded → outcome-inert (the
  * mirror's recorded convention). */
@@ -2510,10 +2525,21 @@ static inline int sysfs_slab_add(struct kmem_cache *s) { (void)s; return 0; }
 static inline void debugfs_slab_add(struct kmem_cache *s) { (void)s; }
 
 enum { CPUHP_SLUB_DEAD = 0 };	/* cpuhotplug.h:71 (harness-internal) */
+/* M-B.24 offline — the registration CAPTURES the callbacks (the
+ * frozen slub.c kmem_cache_init :8797 installs them); the D record
+ * invokes the captured teardown (the FROZEN slub_cpu_dead, generated
+ * below). slub_cpu_setup stays a harness stub (the single-node early
+ * return :4216-4218 — the recorded inert leg, flush.rs's model). */
 static int slub_cpu_setup(unsigned int cpu) { (void)cpu; return 0; }
-static int slub_cpu_dead(unsigned int cpu) { (void)cpu; return 0; }
+/* the FROZEN slub_cpu_dead (generated below) — forward declaration
+ * for the frozen kmem_cache_init's registration above it (the
+ * harness forward-declaration pattern). */
+static int slub_cpu_dead(unsigned int cpu);
+static int (*h_cpuhp_startup)(unsigned int);
+static int (*h_cpuhp_teardown)(unsigned int);
 #define cpuhp_setup_state_nocalls(state, name, startup, teardown) \
-	({ (void)(state); (void)(name); (void)(startup); (void)(teardown); 0; })
+	({ (void)(state); (void)(name); h_cpuhp_startup = (startup); \
+	   h_cpuhp_teardown = (teardown); 0; })
 
 /* node.h:158-173 — the MEMORY_HOTPLUG-off stub family. */
 struct notifier_block {
@@ -3558,6 +3584,47 @@ static void harness_dump_S(void)
 	}
 }
 
+/* M-B.24 offline — the pending RCU-work FIFO record (the drain-leg
+ * internal-path witness — the FIFO order IS the slub_cpu_dead
+ * registry walk order, newest-cache first):
+ *   W <cb> <cache-name> <size>   (cb = nobarn — the deferred
+ *                                 rcu_free_sheaf_nobarn sheaf, its
+ *                                 current size)
+ *   W slab  <cache-name> <pfn>   (rcu_free_slab — never fires: the
+ *                                 corpus has no SLAB_TYPESAFE_BY_RCU
+ *                                 caches; recorded).
+ * container_of on the queued rcu_head recovers the sheaf (no
+ * advance op → the callback never ran → the sheaf is live). */
+static void harness_dump_W(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < h_rcu_len; i++) {
+		if (h_rcu_funcs[i] == rcu_free_sheaf_nobarn) {
+			struct slab_sheaf *sheaf = container_of(
+				h_rcu_heads[i], struct slab_sheaf,
+				rcu_head);
+
+			fprintf(harness_dump, "W nobarn %s %u\n",
+				sheaf->cache->name ?
+					sheaf->cache->name : "?",
+				sheaf->size);
+		} else if (h_rcu_funcs[i] == rcu_free_slab) {
+			struct slab *slab = container_of(
+				h_rcu_heads[i], struct slab, rcu_head);
+
+			fprintf(harness_dump, "W slab %s %lu\n",
+				slab->slab_cache->name ?
+					slab->slab_cache->name : "?",
+				slab->h_pfn);
+		} else {
+			fprintf(stderr,
+				"FATAL: W — unknown RCU callback\n");
+			abort();
+		}
+	}
+}
+
 /* ------------------------------------------------------------------ */
 /* The A/F object-flow runner (d.2b — design §3.14 item 5):
  *   A <name> <count>  the allocation (kmem_cache_alloc_noprof ×count —
@@ -3913,6 +3980,69 @@ static void harness_run_rec(const struct harness_rec *r,
 		fprintf(harness_dump, "T %u\n", r->count);
 		break;
 
+	case 'D':
+		/* M-B.24 offline — the CPUHP_SLUB_DEAD teardown
+		 * (slub.c:4255-4266, the FROZEN slub_cpu_dead via the
+		 * captured registration): drain the dead cpu's sheaves
+		 * from EVERY sheaf cache, lock-free (the cpu is not
+		 * executing), registry order newest-first (the W FIFO
+		 * witness). The cpu range is the harness nr_cpu_ids
+		 * (the mirror's NR_POSSIBLE_CPUS). */
+		if (!h_cpuhp_teardown) {
+			fprintf(stderr, "FATAL: D before registration\n");
+			abort();
+		}
+		if (r->count >= nr_cpu_ids) {
+			fprintf(stderr, "FATAL: D cpu %u >= nr_cpu_ids %u\n",
+				r->count, nr_cpu_ids);
+			abort();
+		}
+		if (h_cpuhp_teardown(r->count) != 0) {
+			fprintf(stderr, "FATAL: D %u returned nonzero\n",
+				r->count);
+			abort();
+		}
+		harness_check_conservation(scen_name);
+		fprintf(harness_dump, "D %u\n", r->count);
+		break;
+
+	case 'R': {
+		/* M-B.24 offline — the kfree_rcu-sheaf promotion SEED
+		 * (the __kfree_rcu_sheaf transition branch,
+		 * slub.c:6216-6224: a FULL spare moves to the rcu_free
+		 * slot when rcu_free is empty; the __kfree_rcu_sheaf
+		 * family itself is the irq row's, recorded out of
+		 * slice — the seed pre-injects the state the kfree_rcu
+		 * op would leave, the P-hold precedent). Fails loud on
+		 * any other state (the corpus discipline: seed a FULL
+		 * spare — the charge legs). */
+		struct kmem_cache *s = harness_cache_by_name(r->name);
+		struct slub_percpu_sheaves *pcs;
+
+		if (!s->cpu_sheaves) {
+			fprintf(stderr, "FATAL: R %s — no cpu_sheaves\n",
+				r->name);
+			abort();
+		}
+		if (r->count >= nr_cpu_ids) {
+			fprintf(stderr, "FATAL: R cpu %u >= nr_cpu_ids %u\n",
+				r->count, nr_cpu_ids);
+			abort();
+		}
+		pcs = per_cpu_ptr(s->cpu_sheaves, r->count);
+		if (pcs->rcu_free || !pcs->spare ||
+		    pcs->spare->size != s->sheaf_capacity) {
+			fprintf(stderr,
+				"FATAL: R %s cpu %u — rcu_free busy or spare not full\n",
+				r->name, r->count);
+			abort();
+		}
+		pcs->rcu_free = pcs->spare;
+		pcs->spare = NULL;
+		fprintf(harness_dump, "R %s %u\n", r->name, r->count);
+		break;
+	}
+
 	default:
 		fprintf(stderr, "FATAL: unknown record op: %c\n", r->op);
 		abort();
@@ -4040,6 +4170,27 @@ int main(int argc, char **argv)
 			}
 			break;
 
+		case 'D':
+			/* M-B.24 offline — the cpuhp DEAD callback
+			 * (D <cpu>): the frozen slub_cpu_dead drain of
+			 * that cpu's sheaves across the registry. */
+			if (sscanf(line + 1, "%u", &r->count) != 1) {
+				fprintf(stderr, "FATAL: bad D: %s", line);
+				abort();
+			}
+			break;
+
+		case 'R':
+			/* M-B.24 offline — the kfree_rcu-sheaf
+			 * promotion seed (R <cache> <cpu>): a FULL
+			 * spare moves to the rcu_free slot. */
+			if (sscanf(line + 1, "%63s %u", r->name,
+				   &r->count) != 2) {
+				fprintf(stderr, "FATAL: bad R: %s", line);
+				abort();
+			}
+			break;
+
 		default:
 			fprintf(stderr, "FATAL: unknown record: %s", line);
 			abort();
@@ -4084,6 +4235,7 @@ int main(int argc, char **argv)
 			harness_dump_L();
 			harness_dump_N();
 			harness_dump_S();
+			harness_dump_W();
 			/* the child's stdio buffer → the shared dump fd
 			 * (_exit skips the flush — the explicit fflush;
 			 * the parent waits → the order preserved). */

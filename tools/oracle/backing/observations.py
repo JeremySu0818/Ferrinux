@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Convert a backing/smp-corpus differential DUMP (the oracle/mirror
-record stream — the O/Q/V/L/N/Z/P/U/T/S grammar, tools/oracle/
+"""Convert a differential DUMP from the slub-init oracle/mirror
+record stream (the O/Q/V/L/N/Z/S grammar + the smp additions
+P/U/T + the offline additions D/R/W — tools/oracle/
 slub-init/oracle_main.c) into the JSONL observations the context
 verifier compares (tools/tests/context.py observations(): one object
 per input, exactly {"input","internal","external"}, internal.path =
@@ -10,18 +11,24 @@ The INPUT is the scenario identity (the S record name + family from
 the corpus file); the dump blocks appear in corpus order (K Q-records
 for K S-records — the count is a fail-loud drift gate).
 
-  internal.path  — the per-scenario state records (Q/V/L/N/S) in dump
-                   order + the E (expected-NULL alloc) transitions —
-                   the allocator's internal state after the scenario,
-                   measured through the oracle/mirror dump surfaces.
+  internal.path  — the per-scenario state records (Q/V/L/N/S/W) in
+                   dump order + the E (expected-NULL alloc)
+                   transitions — the allocator's internal state after
+                   the scenario, measured through the oracle/mirror
+                   dump surfaces.
                    The S record (M-B.23 smp) carries the per-cache
                    sheaf sizes + barn queues — the lock-contention
                    route witness (a declined trylock leaves the sheaf
                    untouched while the slow path serves the op).
+                   The W record (M-B.24 offline) is the pending RCU
+                   FIFO — the drain's handoff order (the
+                   slub_cpu_dead registry walk, newest-first).
   external       — the consumer-visible op results: the O records
                    (alloc/free object identities, the -1 exhaustion
                    NULL) + the Z records (ksize answers) + the P/U/T
-                   lock pre-hold / release / cpu-switch echoes.
+                   lock pre-hold / release / cpu-switch echoes + the
+                   D (cpuhp DEAD drain) / R (rcu_free promotion)
+                   echoes.
 
 usage: observations.py <scenarios.txt> <dump.txt> <out.jsonl>
 """
@@ -67,6 +74,11 @@ def state_record(line):
         return {"rec": "S", "cache": tok[1], "sheaf_sizes": pairs,
                 "nr_full": int(toks[-3]), "nr_empty": int(toks[-2]),
                 "sheaf_partial": int(toks[-1])}
+    if kind == "W":  # <cb> <name> <size|pfn>
+        # M-B.24 offline — the pending RCU-work FIFO (the entry ORDER
+        # is the slub_cpu_dead registry walk order, newest-first —
+        # the walk-order witness; cb = nobarn|sheaf|slab).
+        return {"rec": "W", "cb": tok[1], "cache": tok[2], "val": int(tok[3])}
     raise ValueError(f"unknown state record: {line!r}")
 
 
@@ -94,6 +106,13 @@ def op_record(line):
     if tok[0] == "T":  # the current-cpu switch (smp migration leg)
         cpu = int(tok[1])
         return {"rec": "op-T", "cpu": cpu}, {"op": "T", "cpu": cpu}
+    if tok[0] == "D":  # the cpuhp DEAD callback (offline drain leg)
+        cpu = int(tok[1])
+        return {"rec": "op-D", "cpu": cpu}, {"op": "D", "cpu": cpu}
+    if tok[0] == "R":  # the rcu_free promotion seed (offline leg)
+        name, cpu = tok[1], int(tok[2])
+        return ({"rec": "op-R", "cache": name, "cpu": cpu},
+                {"op": "R", "cache": name, "cpu": cpu})
     raise ValueError(f"unknown op record: {line!r}")
 
 
@@ -103,13 +122,13 @@ def main():
     with open(dump_path) as f:
         lines = [ln.rstrip("\n") for ln in f if ln.strip()]
 
-    # the block walk: scenario k's dump = its O/Z/P/U/T lines THEN its
-    # state records (Q,V,L,N,S); a new block starts at the first op
-    # line seen after the previous block's state records.
+    # the block walk: scenario k's dump = its O/Z/P/U/T/D/R lines THEN
+    # its state records (Q,V,L,N,S,W); a new block starts at the first
+    # op line seen after the previous block's state records.
     blocks = [{"ops": [], "state": []} for _ in cases]
     k, seen_state = 0, False
     for ln in lines:
-        if ln[0] in "OZPUT":
+        if ln[0] in "OZPUTDR":
             if seen_state:
                 k += 1
                 seen_state = False
@@ -117,7 +136,7 @@ def main():
                 raise ValueError(f"dump has more scenarios than the corpus "
                                  f"({len(cases)}): {ln!r}")
             blocks[k]["ops"].append(ln)
-        elif ln[0] in "QVLNS":
+        elif ln[0] in "QVLNSW":
             blocks[k]["state"].append(ln)
             seen_state = True
         else:

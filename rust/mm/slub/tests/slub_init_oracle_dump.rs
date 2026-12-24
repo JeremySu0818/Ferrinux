@@ -25,12 +25,15 @@ use buddy::{
 use memblock::RegionList;
 use slub::cache::KmemCacheArgs;
 use slub::create::kmem_cache_create;
+use slub::flush::slub_cpu_dead;
 use slub::free::{kmem_cache_free, kmem_cache_free_bulk};
 use slub::geometry::OrderConfig;
 use slub::init_chain::kmem_cache_init;
 use slub::ksize::ksize;
+use slub::rcu::RcuKind;
 use slub::sheaf::{
-    kmem_cache_alloc, kmem_cache_alloc_bulk, SlubState, GFP_KERNEL, SHEAF_BOOTSTRAP, SHEAF_NONE,
+    kmem_cache_alloc, kmem_cache_alloc_bulk, SlubState, GFP_KERNEL, NR_POSSIBLE_CPUS,
+    SHEAF_BOOTSTRAP, SHEAF_NONE,
 };
 use std::env;
 
@@ -177,6 +180,21 @@ enum Rec {
     /// leg — subsequent ops resolve the per-cpu sheaves/locks of the
     /// new current cpu (the pin's `this_cpu_ptr` follows the task).
     SwitchTo {
+        cpu: u32,
+    },
+    /// M-B.24 offline — the `CPUHP_SLUB_DEAD` teardown (`D <cpu>`):
+    /// drain the dead cpu's sheaves from EVERY cache (the production
+    /// [`slub_cpu_dead`] — the pin's lock-free dead-cpu walk).
+    CpuDead {
+        cpu: u32,
+    },
+    /// M-B.24 offline — the kfree_rcu-sheaf promotion SEED
+    /// (`R <name> <cpu>`): the FULL spare moves to the rcu_free slot
+    /// (the pin's __kfree_rcu_sheaf transition slub.c:6216-6224 —
+    /// the family itself is the irq row's, recorded out of slice;
+    /// the seed pre-injects its state, the P-hold precedent).
+    RcuSeed {
+        name: String,
         cpu: u32,
     },
     /// M-B.13f.2b — the cache create (`C <name> <size> <flags_hex>`).
@@ -347,6 +365,54 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                     lineno + 1
                 );
                 scenarios.last_mut().unwrap().push(Rec::SwitchTo { cpu });
+            }
+            "D" => {
+                // M-B.24 offline — the cpuhp DEAD callback (D <cpu>).
+                let cpu: u32 = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("D cpu, line {}", lineno + 1))
+                    .parse()
+                    .unwrap();
+                assert!(
+                    (cpu as usize) < NR_POSSIBLE_CPUS,
+                    "D cpu {} >= NR_POSSIBLE_CPUS (line {})",
+                    cpu,
+                    lineno + 1
+                );
+                assert!(
+                    scenarios.last().is_some(),
+                    "D before any S (line {})",
+                    lineno + 1
+                );
+                scenarios.last_mut().unwrap().push(Rec::CpuDead { cpu });
+            }
+            "R" => {
+                // M-B.24 offline — the rcu_free promotion seed
+                // (R <cache> <cpu>).
+                let name = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("{op} name, line {}", lineno + 1))
+                    .to_string();
+                let cpu: u32 = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("{op} cpu, line {}", lineno + 1))
+                    .parse()
+                    .unwrap();
+                assert!(
+                    (cpu as usize) < NR_POSSIBLE_CPUS,
+                    "{op} cpu {} >= NR_POSSIBLE_CPUS (line {})",
+                    cpu,
+                    lineno + 1
+                );
+                assert!(
+                    scenarios.last().is_some(),
+                    "{op} before any S (line {})",
+                    lineno + 1
+                );
+                scenarios
+                    .last_mut()
+                    .unwrap()
+                    .push(Rec::RcuSeed { name, cpu });
             }
             "C" => {
                 let name = parts
@@ -641,6 +707,42 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         state.current_cpu = cpu as usize;
                         o_lines.push(format!("T {cpu}"));
                     }
+                    Rec::CpuDead { cpu } => {
+                        // M-B.24 offline — the CPUHP_SLUB_DEAD
+                        // teardown through the PRODUCTION caller
+                        // (registration: the init chain's step 13;
+                        // the unregistered gate stays a flush_tests
+                        // pin — every corpus scenario inits first).
+                        slub_cpu_dead(&mut state, &mut model, &zonelist, cpu as usize)
+                            .unwrap_or_else(|e| panic!("D {cpu}: {e:?}"));
+                        o_lines.push(format!("D {cpu}"));
+                    }
+                    Rec::RcuSeed { name, cpu } => {
+                        // The pin's __kfree_rcu_sheaf promotion
+                        // branch (slub.c:6216-6224): rcu_free empty +
+                        // spare FULL → spare moves to rcu_free (the
+                        // harness's identical seed transition — the
+                        // family itself is out of slice).
+                        let cache_id = cache_id_by_name(&state, &name);
+                        let capacity =
+                            state.registry.get(cache_id).unwrap().sheaf_capacity;
+                        let pcs = &mut state.cache_sheaves[cache_id as usize].percpu
+                            [cpu as usize];
+                        assert_eq!(
+                            pcs.rcu_free,
+                            SHEAF_NONE,
+                            "R {name} cpu {cpu}: rcu_free busy"
+                        );
+                        assert_ne!(pcs.spare, SHEAF_NONE, "R {name} cpu {cpu}: no spare");
+                        assert_eq!(
+                            state.sheaf_pool.get(pcs.spare).unwrap().size,
+                            capacity,
+                            "R {name} cpu {cpu}: the spare is not full"
+                        );
+                        pcs.rcu_free = pcs.spare;
+                        pcs.spare = SHEAF_NONE;
+                        o_lines.push(format!("R {name} {cpu}"));
+                    }
                     Rec::Create {
                         name,
                         size,
@@ -811,6 +913,29 @@ fn dump(state: &SlubState, model: &Model) -> String {
             d.push_str(&format!(" {}", s));
         }
         d.push_str(&format!(" {} {} {}\n", nr_full, nr_empty, partial));
+    }
+
+    // W: the pending RCU-work FIFO (M-B.24 offline — the handoff
+    // ORDER is the slub_cpu_dead registry walk order, newest-first:
+    // the walk-order witness; the harness harness_dump_W
+    // authoritative). Format: W <cb> <cache-name> <size|pfn>.
+    for (kind, _gp) in state.rcu.pending_slice().iter().flatten() {
+        match *kind {
+            RcuKind::SheafNoBarn(sheaf_id, cache_id) => {
+                let name = state.registry.get(cache_id).unwrap().name;
+                let size = state.sheaf_pool.get(sheaf_id).unwrap().size;
+                d.push_str(&format!("W nobarn {} {}\n", name, size));
+            }
+            RcuKind::Sheaf(sheaf_id, cache_id) => {
+                let name = state.registry.get(cache_id).unwrap().name;
+                let size = state.sheaf_pool.get(sheaf_id).unwrap().size;
+                d.push_str(&format!("W sheaf {} {}\n", name, size));
+            }
+            RcuKind::Slab(pfn, cache_id) => {
+                let name = state.registry.get(cache_id).unwrap().name;
+                d.push_str(&format!("W slab {} {}\n", name, pfn));
+            }
+        }
     }
 
     d

@@ -68,7 +68,9 @@ their citations:
     hardening/random (config off → the identity/random-stub), the
     hash_pointers_finalize/slab_obj_ext_has_codetag_init/
     debug_guardpage_minorder/init_freelist_randomization/
-    cpuhp_setup_state_nocalls/hotplug_node_notifier (the recorded dead
+    cpuhp_setup_state_nocalls (the registration CAPTURES the
+    teardown fn — the offline corpus's D record invokes the FROZEN
+    slub_cpu_dead)/hotplug_node_notifier (the recorded dead
     init prologue/epilogue — design §3.13/§3.12).
   - calculate_min_partial: NOT a baseline function — the min_partial
     computation is INLINE in do_kmem_cache_create (slub.c:8861-8862;
@@ -443,6 +445,28 @@ FUNCTIONS = [
      0, SLUB_C, 0),
     ("sheaf_flush_unused",
      "static void sheaf_flush_unused(struct kmem_cache *s, struct slab_sheaf *sheaf)",
+     0, SLUB_C, 0),
+    # --- the RCU deferred-sheaf family + the CPU-hotplug teardown
+    #     family (offline — register row "offline": slub_cpu_dead +
+    #     __pcs_flush_all_cpu). Dependency order: __rcu_free_sheaf_
+    #     prepare → rcu_free_sheaf_nobarn (call_rcu's callback — the
+    #     harness FIFO NEVER runs callbacks: no advance op, the
+    #     recorded dead callback body) → __pcs_flush_all_cpu
+    #     (sheaf_flush_unused/free_empty_sheaf — above) →
+    #     slub_cpu_dead (__pcs_flush_all_cpu — above; the harness
+    #     cpuhp_setup_state_nocalls stub CAPTURES the teardown fn and
+    #     the D record invokes it).
+    ("__rcu_free_sheaf_prepare",
+     "static bool __rcu_free_sheaf_prepare(struct kmem_cache *s,",
+     0, SLUB_C, 0),
+    ("rcu_free_sheaf_nobarn",
+     "static void rcu_free_sheaf_nobarn(struct rcu_head *head)",
+     0, SLUB_C, 0),
+    ("__pcs_flush_all_cpu",
+     "static void __pcs_flush_all_cpu(struct kmem_cache *s, unsigned int cpu)",
+     0, SLUB_C, 0),
+    ("slub_cpu_dead",
+     "static int slub_cpu_dead(unsigned int cpu)",
      0, SLUB_C, 0),
     ("__refill_objects_node",
      "__refill_objects_node(struct kmem_cache *s, void **p, gfp_t gfp, unsigned int min,",
