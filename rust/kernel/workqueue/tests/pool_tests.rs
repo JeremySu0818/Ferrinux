@@ -551,3 +551,36 @@ fn self_flush_cannot_publish_a_dangling_stack_barrier() {
         assert!(!st.view().irqs_off);
     }
 }
+
+#[test]
+fn worker_desc_copies_up_to_31_bytes_with_nul() {
+    let _g = lock();
+    assert_eq!(workqueue::pool::WORKER_DESC_LEN, 32);
+    assert_eq!(workqueue::pool::WQ_NAME_LEN, 32);
+
+    let st = fresh();
+    let w = work_slot(exec_a as *const () as u64);
+
+    let long_name = b"events_long_workqueue_name_31ch";
+    assert_eq!(long_name.len(), 31);
+    st.set_wq_name(long_name);
+    // SAFETY: the work slot is live and stationary through the drain.
+    assert!(unsafe { st.queue_work(w) }.unwrap());
+    assert_eq!(st.worker_run(0), Ok(1));
+    assert_eq!(&st.view().workers[0].desc[..31], long_name);
+    assert_eq!(st.view().workers[0].desc[31], 0);
+
+    let overlong_name = b"events_overlong_workqueue_name_35ch";
+    assert_eq!(overlong_name.len(), 35);
+    st.set_wq_name(overlong_name);
+    assert!(unsafe { st.queue_work(w) }.unwrap());
+    assert_eq!(st.worker_run(0), Ok(1));
+    assert_eq!(&st.view().workers[0].desc[..31], &overlong_name[..31]);
+    assert_eq!(st.view().workers[0].desc[31], 0);
+
+    st.set_wq_name(b"events\0ignored");
+    assert!(unsafe { st.queue_work(w) }.unwrap());
+    assert_eq!(st.worker_run(0), Ok(1));
+    assert_eq!(&st.view().workers[0].desc[..6], b"events");
+    assert!(st.view().workers[0].desc[6..].iter().all(|&b| b == 0));
+}

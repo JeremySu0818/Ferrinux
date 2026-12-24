@@ -32,7 +32,8 @@
 //!   migration/rebound) is the scheduler slice: each pool carries one
 //!   pre-created worker (nr_workers = nr_idle = 1 — the
 //!   `create_worker` end state, flags `WORKER_PREP | WORKER_IDLE`;
-//!   the `!may_start_working` leg fails loud instead of spawning).
+//!   the `!may_start_working` leg skips spawning and continues with
+//!   the awake worker alone (matching `manage_workers() == false`)).
 //!   `worker_thread`'s kthread shell (`set_pf_worker`, the `WORKER_DIE`
 //!   exit, `schedule()`) is modeled by [`WorkqueueState::worker_run`]:
 //!   the lock-ordered drain body (leave_idle → need_more_worker →
@@ -176,8 +177,26 @@ pub const PWQ_STAT_COMPLETED: usize = 1;
 /// `PWQ_NR_STATS` (workqueue.c:262): 9.
 pub const PWQ_NR_STATS: usize = 9;
 
-/// `WORKER_DESC_LEN` (workqueue.c — 24; the :3332 strscpy length).
-pub const WORKER_DESC_LEN: usize = 24;
+/// `WQ_NAME_LEN` (kernel/workqueue.c:130): 32.
+pub const WQ_NAME_LEN: usize = 32;
+
+/// `WORKER_DESC_LEN` (include/linux/workqueue.h:99): 32; the
+/// kernel/workqueue.c:3337 `strscpy(worker->desc, pwq->wq->name,
+/// WORKER_DESC_LEN)` length.
+pub const WORKER_DESC_LEN: usize = 32;
+
+/// `strscpy`-style NUL-terminated copy into a fixed-size C buffer.
+fn copy_cstr<const M: usize>(src: &[u8]) -> [u8; M] {
+    let mut dst = [0u8; M];
+    let limit = M.saturating_sub(1);
+    for (i, &b) in src.iter().take(limit).enumerate() {
+        if b == 0 {
+            break;
+        }
+        dst[i] = b;
+    }
+    dst
+}
 
 /// `try_to_grab_pending`'s `-EAGAIN` (workqueue.c:2231 — the
 /// transient-window return code).
@@ -314,8 +333,9 @@ unsafe fn foreach(head: u64, f: &mut dyn FnMut(u64)) {
 /// state's per-cpu array: `wq->cpu_pwq[cpu]` ≡ pwq index cpu.
 #[derive(Clone, Debug)]
 pub struct WorkqueueStruct {
-    /// `name` (the :3332 strscpy source for `worker->desc`).
-    pub name: [u8; WORKER_DESC_LEN],
+    /// `name` (workqueue.c:386 `char name[WQ_NAME_LEN]`; the :3337
+    /// strscpy source for `worker->desc`).
+    pub name: [u8; WQ_NAME_LEN],
     /// `flags` (:8244: `WQ_PERCPU`).
     pub flags: u32,
     /// `max_active` (:5964 default 1024).
@@ -332,7 +352,7 @@ impl WorkqueueStruct {
     /// The system_percpu_wq shape (workqueue.c:8244 + the
     /// `alloc_workqueue` :5964 default).
     pub const fn system_percpu() -> Self {
-        let mut name = [0u8; WORKER_DESC_LEN];
+        let mut name = [0u8; WQ_NAME_LEN];
         name[0] = b'e';
         name[1] = b'v';
         name[2] = b'e';
@@ -444,7 +464,8 @@ pub struct Worker {
     pub last_func: u64,
     /// `last_active` (`worker_enter_idle`'s `jiffies`).
     pub last_active: u64,
-    /// `desc` (:3332's strscpy target — the wq name).
+    /// `desc` (workqueue_internal.h:59; workqueue.c:3337's strscpy
+    /// target — the wq name).
     pub desc: [u8; WORKER_DESC_LEN],
     /// The kthread identity — always false in this model (the
     /// `if (worker->task)` legs of process_one_work skip exactly as
@@ -1476,6 +1497,11 @@ impl<const N: usize> WorkqueueState<N> {
         self.inner.borrow_mut().wq.max_active = limit;
     }
 
+    /// Update `wq->name` using `WQ_NAME_LEN` NUL-terminated truncation.
+    pub fn set_wq_name(&self, name: &[u8]) {
+        self.inner.borrow_mut().wq.name = copy_cstr::<WQ_NAME_LEN>(name);
+    }
+
     /// Model an existing lock window. A conflicting operation must
     /// preserve the outer lock and restore its own IRQ state.
     pub fn with_pool_lock<T>(
@@ -1564,7 +1590,8 @@ impl<const N: usize> WorkqueueState<N> {
     /// 3560): the lock-ordered drain. The kthread shell
     /// (`set_pf_worker`, the `WORKER_DIE` exit, `schedule()`) is the
     /// scheduler slice; `manage_workers` is reduced (the
-    /// `!may_start_working` leg fails loud — module header). Runs the
+    /// `!may_start_working` leg continues with the awake worker alone
+    /// — module header). Runs the
     /// pool's pending FIFO to exhaustion (the pin's `do {} while
     /// (keep_working)` :3540-3549). The executing cpu becomes the
     /// pool's cpu (the per-cpu pool's kthread is cpu-pinned — the
@@ -1680,7 +1707,7 @@ impl<const N: usize> WorkqueueState<N> {
     /// `process_one_work()` (workqueue.c:3295-3453) — the execution
     /// pipeline: the busy identity stores (:3310-3316 `hash_add` +
     /// `current_work/func/pwq/at`), the color stamp (:3331), the desc
-    /// copy (:3332), `list_del_init(&work->entry)` (:3333),
+    /// copy (:3337), `list_del_init(&work->entry)` (:3339),
     /// `kick_pool_pick` (:3336) and the CRITICAL
     /// `set_work_pool_and_clear_pending(pool->id,
     /// pool_offq_flags(pool))` (:3338) BEFORE unlocking and calling
@@ -1721,10 +1748,10 @@ impl<const N: usize> WorkqueueState<N> {
         state.workers[widx].current_start = state.jiffies;
         let work_data = work.data();
         state.workers[widx].current_color = get_work_color(work_data) as i32;
-        // :3332 `strscpy(worker->desc, pwq->wq->name,
+        // :3337 `strscpy(worker->desc, pwq->wq->name,
         // WORKER_DESC_LEN)`.
-        state.workers[widx].desc = state.wq.name;
-        // :3333 list_del_init(&work->entry).
+        state.workers[widx].desc = copy_cstr::<WORKER_DESC_LEN>(&state.wq.name);
+        // :3339 list_del_init(&work->entry).
         unsafe { list_del_init(work_addr + ENTRY_OFF) };
         // :3334-3335 `if (unlikely(pwq->wq->flags &
         // WQ_CPU_INTENSIVE)) worker_set_flags(...)` — the model wq is

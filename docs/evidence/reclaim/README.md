@@ -52,18 +52,25 @@ hardening rule a cmp PASS is not proof of reaching the model end,
 so the boot gate stays OPEN — the retention change is host-model
 failure-path only and the protocol-line equivalence passing is
 consistent with that, but the payload was never observed booting
-to completion on this image. Classification: environment-driven,
-not a payload regression — the same pre-retention binary class
-drifted at 15:35-local and completed cleanly at 15:58-local on
-2026-12-23 (review2, 8/8 `reached-model`), and the sustained
-~20-load from the session's inference stack coincides with every
-drift window; the sentinel fires when the AHCI port-2 IDENTIFY
-predicate (`rust/arch/x86/kernel/kernel-x86-64/src/main.rs:2335-
-2343`, fixture census) sees load-shifted probe state. A
-drift-free re-run of this label (any hour of lower host load) is
-the remaining evidence; commit `2f0cd50` recorded a premature
-"20/20, exit 0, no retries" claim for a truncated 0-byte log and
-is corrected by this record (history preserved).
+to completion on this image. Root cause (established in commit
+`37ab9f8`, `docs/evidence/qemu-atapi-identify-drift/README.md`):
+the host upgrade from QEMU 11.1.4 to 11.2.0 altered ATAPI IDENTIFY
+words 80/93 so `ata_id_is_sata` became true and `ata_dev_knobble`
+became false, causing the `portprobe device-drift out of model 0x2`
+guard (`rust/arch/x86/kernel/kernel-x86-64/src/main.rs:2335-2343`,
+fixture census) to fire — not a payload regression and not host
+load (the earlier `~20-load` hypothesis was disproved by the
+fixed-binary QEMU 11.2.0 vs 11.1.4 control pair). Disposition: the
+`reclaim-retention-20261223` run on image
+`73abbaac9520e09ed20c3147dea8388a34676fc9762fcb8efd538ff8cccfd46f`
+was never re-run under pinned QEMU 11.1.4 and remains formally open
+on record, while later pinned-QEMU (`FERRINUX_QEMU` 11.1.4) matrices
+on successor images carrying the retention code (including
+`review-final-8ccb9f7`, 20/20 with 8/8 completion markers and zero
+retries in `docs/evidence/review-8ccb9f7/README.md`) passed cleanly.
+Commit `2f0cd50` recorded a premature "20/20, exit 0, no retries"
+claim for a truncated 0-byte log and is corrected by this record
+(history preserved).
 
 `discard` recheck against the retained queue (`kmem_cache_free`
 caller, the pfmemalloc slow path): the TYPESAFE last-object free
