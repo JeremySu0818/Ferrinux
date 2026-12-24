@@ -1270,8 +1270,29 @@ static struct page *harness_alloc_frozen(gfp_t flags, int node,
 				"(pfn %lu order %u)\n", pfn, order);
 			abort();
 		}
-		for (i = 0; i < pages; i++)
+		for (i = 0; i < pages; i++) {
 			harness_cover_table[pfn + i] = (unsigned int)pfn;
+			/* the per-pfn page entries (B5 calibration
+			 * fix): the frozen build_detached_freelist
+			 * (bulk free + sheaf flush) resolves objects
+			 * with page_slab(virt_to_page(obj)) — the
+			 * kernel's tail pages resolve through the
+			 * compound head to the head slab's record;
+			 * the head-only table NULLed tail objects
+			 * (bk-oo's SEGV — a domain the corpus never
+			 * reached before). The tail entry carries the
+			 * HEAD pfn: page_slab keys on h_pfn, so it
+			 * lands on the head slab — the
+			 * compound_head resolution. */
+			if (i && !harness_page_table[pfn + i]) {
+				struct page *tail = calloc(1, sizeof(*tail));
+
+				tail->h_pfn = pfn;
+				tail->h_order = order;
+				tail->h_nid = (node < 0) ? 0 : node;
+				harness_page_table[pfn + i] = tail;
+			}
+		}
 	}
 	return page;
 }
@@ -1292,15 +1313,59 @@ struct page *__alloc_frozen_pages(gfp_t flags, unsigned int order, int node,
 	(void)alloc_flags;
 	return harness_alloc_frozen(flags, node, order);
 }
+/* the free push (the B5 slab-release return): the frozen __free_slab's
+ * free_frozen_pages hands the block back to buddy. The mirror's path
+ * (B5 calibration): the boot pageset drains IMMEDIATELY (pcp->count
+ * >= high = 0 → obj_free_pcppages_bulk pops the just-pushed entry and
+ * runs __free_one_page(FPI_NONE)) → add_to_free_list with
+ * to_tail = buddy_merge_likely = FALSE (the block's parent buddy is
+ * never PageBuddy in this fixture) → LIST_ADD (HEAD insertion, the
+ * slub-init seed's tail-insertion is a DIFFERENT leg — the pin's
+ * __setup_initial_free_list). No merging: the never-seeded neighbours
+ * are non-free. The harness counterpart: HEAD insertion + retiring
+ * the slab record + the page/cover entries (a later re-allocation of
+ * the pfn gets FRESH records). The seeded counter stays (the block
+ * was already seeded — conservation-3's "remaining" grows as its slab
+ * record disappears). */
+static void harness_buddy_push(enum zone_type zone, unsigned int order,
+			       enum migratetype mt, unsigned long pfn)
+{
+	struct buddy_queue *q = &harness_buddy.q[zone][order][mt];
+
+	if (q->count >= ORACLE_SEED_MAX) {
+		fprintf(stderr, "FATAL: buddy push overflow (zone %d order %u mt %d)\n",
+			(int)zone, order, mt);
+		abort();
+	}
+	q->head = (q->head + ORACLE_SEED_MAX - 1) % ORACLE_SEED_MAX;
+	q->pfns[q->head] = pfn;
+	q->count++;
+}
+
+static void harness_free_frozen(struct page *page, unsigned int order)
+{
+	unsigned long pfn = page->h_pfn;
+	unsigned int i, pages = 1u << order;
+
+	/* the record retirement (the harness leaks — the calloc'd
+	 * page/slab records are never recycled; a dangling read by a
+	 * frozen path would show as a Q/L absence + a conservation
+	 * FATAL, never a use-after-free). */
+	harness_slab_table[pfn] = NULL;
+	for (i = 0; i < pages; i++) {
+		harness_cover_table[pfn + i] = HARNESS_COVER_NONE;
+		harness_page_table[pfn + i] = NULL;
+	}
+	harness_buddy_push(ZONE_NORMAL, order, MIGRATE_UNMOVABLE, pfn);
+}
+
 void free_frozen_pages(struct page *page, unsigned int order)
 {
-	(void)page;
-	(void)order;
+	harness_free_frozen(page, order);
 }
 void free_frozen_pages_nolock(struct page *page, unsigned int order)
 {
-	(void)page;
-	(void)order;
+	harness_free_frozen(page, order);
 }
 
 /* the page metadata (alloc_slab_page/__free_slab's touch surface). */
@@ -3006,13 +3071,28 @@ void __kmem_cache_release(struct kmem_cache *s)
 
 static FILE *harness_dump;
 
-/* the slab count (the allocated pfn-table entries). */
+/* the slab count (the LIVE pfn-table entries). B5 calibration: the
+ * frozen __free_slab ends with the free_frozen_pages no-op stub, so a
+ * discarded slab's record stays in the table — but __free_slab has
+ * already run __ClearPageSlab on the head page (the real kernel hands
+ * the pages to buddy; the slab is gone). The head-page PageSlab flag
+ * is the harness counterpart of "this table entry is a live slab" —
+ * the mirror's registry removes discarded slabs, so its Q/L counts
+ * exclude them (the byte-diff alignment). */
+static int harness_slab_live(unsigned long pfn)
+{
+	struct page *page = harness_page_table[pfn];
+
+	return harness_slab_table[pfn] && page &&
+	       (page->h_flags & H_PAGE_SLAB);
+}
+
 static unsigned int harness_slab_count(void)
 {
 	unsigned int n = 0;
 
 	for (unsigned long pfn = 0; pfn < ORACLE_MAX_PFN; pfn++)
-		if (harness_slab_table[pfn])
+		if (harness_slab_live(pfn))
 			n++;
 	return n;
 }
@@ -3118,7 +3198,7 @@ static void harness_dump_L(void)
 	for (unsigned long pfn = 0; pfn < ORACLE_MAX_PFN; pfn++) {
 		struct slab *slab = harness_slab_table[pfn];
 
-		if (!slab)
+		if (!harness_slab_live(pfn))
 			continue;
 		fprintf(harness_dump, "L %lu %u %u %u %d %s %d\n",
 			pfn, slab->h_order, slab->objects, slab->inuse,
@@ -3286,6 +3366,27 @@ static void harness_run_rec(const struct harness_rec *r,
 			harness_alloc_stack[harness_alloc_stack_len++] =
 				(struct harness_alloc_rec){ s, obj };
 			harness_dump_O('A', s, obj);
+		}
+		harness_check_conservation(scen_name);
+		break;
+	}
+	case 'E': {
+		struct kmem_cache *s = harness_cache_by_name(r->name);
+		unsigned int c;
+
+		for (c = 0; c < r->count; c++) {
+			void *obj = kmem_cache_alloc_noprof(s, GFP_KERNEL);
+
+			if (obj) {
+				fprintf(stderr,
+					"FATAL: E %s returned a LIVE object (the corpus discipline: the seeds must be exhausted)\n",
+					r->name);
+				abort();
+			}
+			/* the O record with the -1 NULL sentinel (the
+			 * mirror emits the identical line). */
+			fprintf(harness_dump, "O E %s -1\n",
+				s->name ? s->name : "?");
 		}
 		harness_check_conservation(scen_name);
 		break;
@@ -3508,6 +3609,18 @@ int main(int argc, char **argv)
 		case 'A':
 			if (sscanf(line + 1, "%63s %u", r->name, &r->count) != 2) {
 				fprintf(stderr, "FATAL: bad A: %s", line);
+				abort();
+			}
+			break;
+		case 'E':
+			/* M-B.22 B5 (backing verification): count allocs,
+			 * EACH expected NULL (buddy-exhausted new_slab,
+			 * slub.c:3470-3479 both attempts failed →
+			 * ___slab_alloc NULL); the O record carries the
+			 * -1 NULL sentinel (a live object's window
+			 * offset is >= 0 — the fail-loud below). */
+			if (sscanf(line + 1, "%63s %u", r->name, &r->count) != 2) {
+				fprintf(stderr, "FATAL: bad E: %s", line);
 				abort();
 			}
 			break;

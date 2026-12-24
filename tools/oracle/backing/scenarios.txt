@@ -1,0 +1,157 @@
+# M-B.22 B5 — the BACKING verification corpus (register row
+# "backing": "Verify mapping, fallback and release under pressure").
+# Grammar: tools/oracle/slub-init/oracle_main.c main (authoritative;
+# the E op is the M-B.22 expected-failure alloc). The harness binary is
+# the slub-init oracle (frozen fragments — same compile surface); the
+# Rust mirror is slub/tests/slub_init_oracle_dump.rs driven with
+# FERRINUX_SLUBINIT_SCENARIOS (tools/oracle/backing/run.sh).
+#
+# The gate legs:
+#   bk-map      MAPPING — consumer object addresses ARE the buddy block
+#               windows (slub.c:3493 start = slab_address): the O
+#               offsets + the alloc/free identity roundtrip.
+#   bk-fallback + bk-oo  FALLBACK — bktight-500's oo geometry takes an
+#               ORDER-1 block when one exists (bk-oo: the L record is
+#               order 1); with the order-1 queue empty the s->min retry
+#               serves ORDER 0 (bk-fallback: the L record is order 0) —
+#               slub.c:3470-3477 through a FRESH cache (the kmalloc-512
+#               profile of of5 redone on the pin's own order choice).
+#   bk-release  RELEASE UNDER PRESSURE — exhaustion FAILURE (E → the
+#               NULL ___slab_alloc outcome), then the bulk free drives
+#               slabs EMPTY into the pin's discard leg (the __slab_free
+#               slab_empty :5878 → discard_slab): slab_count DOWN, the
+#               buddy queue GROWN (the blocks return through the
+#               harness free_frozen_pages), and the final alloc lands
+#               a REUSED released block (a fresh L record on the
+#               released pfn).
+#
+# bktight 500: beyond the 8-byte merge distance from kmalloc-512 — a
+# FRESH cache (the merge would alias the kmalloc geometry). The first
+# allocation of a cache allocates the sheaf pages (two o0 blocks in
+# this build) — the seed budgets count them.
+#
+# Counts are calibrated against the oracle (the pin executes; the
+# corpus pins what it produced — the mirror must byte-match).
+
+# ---- BK-MAP: the direct-map identity (the of4 profile) ----
+S bk-map mapping
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+A kmalloc-128 3
+F kmalloc-128
+F kmalloc-128
+F kmalloc-128
+
+# ---- BK-FALLBACK: the min-order retry (no order-1 block exists) ----
+S bk-fallback fallback
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3000 0 0
+B 3001 0 0
+B 3002 0 0
+C bktight 500 0 0 0 0 0
+A bktight 3
+
+# ---- BK-OO: the same cache WITH an order-1 block — the oo geometry
+# takes it (the L record order 1 — the bk-fallback pair proves the
+# order choice, not an accident). ----
+S bk-oo order-config
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3000 0 0
+B 3001 0 0
+B 4000 1 0
+C bktight 500 0 0 0 0 0
+A bktight 3
+
+# ---- BK-RELEASE: the RELEASE leg under pressure (the full circle:
+# exhaustion → release → buddy growth → REUSE). Eight order-1 seed
+# blocks (pfns 3200..3312 — inside the ZONE_DMA fixture span). A×128 fills all eight slabs (16
+# objects each); E×2 proves the exhaustion NULL. H×128 bulk-frees
+# everything: 28 objects land in the sheaf, 100 RETURN to their slabs
+# through __kmem_cache_free_bulk → __slab_free; slabs whose final
+# group empties them while n->nr_partial >= s->min_partial (= ilog2
+# of the size / 2 = 4 for 500) take the pin's slab_empty leg
+# (slub.c:5878 → 5904 discard_slab → free_slab → __free_slab →
+# free_frozen_pages — the harness pushes the block back on the buddy
+# FIFO + retires the record, the mirror's PGTY_slab tag drop): TWO
+# slabs are discarded (nr_slabs 8→6, total_objects 128→96, the V
+# reversal -2 pages, the Q order-1 queue 0→2). A×112 drains the
+# sheaf + the partial freelists; the oo refill pops a RETURNED block:
+# the L record RE-registers a released pfn (the released-block
+# reuse — the discarded pfns stay gone), nr_slabs 7, the queue drains to 1. ----
+S bk-release release-under-pressure
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3000 0 0
+B 3001 0 0
+B 3200 1 0
+B 3216 1 0
+B 3232 1 0
+B 3248 1 0
+B 3264 1 0
+B 3280 1 0
+B 3296 1 0
+B 3312 1 0
+C bkrel 500 0 0 0 0 0
+A bkrel 128
+E bkrel 2
+H bkrel 128
+A bkrel 112
+

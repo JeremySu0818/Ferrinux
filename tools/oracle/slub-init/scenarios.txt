@@ -10,6 +10,11 @@
 #   A <name> <count>    the allocation (kmem_cache_alloc_noprof ×count —
 #                       GFP_KERNEL; each result an O record + the LIFO
 #                       allocation stack)
+#   E <name> <count>    the EXPECTED-FAILURE allocation (M-B.22 B5:
+#                       each alloc must return NULL — the buddy-
+#                       exhausted ___slab_alloc NULL; the O record
+#                       "O E <name> -1" carries the NULL sentinel; a
+#                       LIVE object aborts the oracle fail-loud)
 #   F <name>            the free (kmem_cache_free — the stack TOP (LIFO;
 #                       the runner convention picks the object — the
 #                       kernel call takes the explicit pointer; the O

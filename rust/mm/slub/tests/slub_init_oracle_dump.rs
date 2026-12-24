@@ -19,8 +19,8 @@
 //!   - the per-scenario dumps concatenate in corpus order.
 
 use buddy::{
-    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
-    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
 use slub::cache::KmemCacheArgs;
@@ -29,7 +29,7 @@ use slub::free::{kmem_cache_free, kmem_cache_free_bulk};
 use slub::geometry::OrderConfig;
 use slub::init_chain::kmem_cache_init;
 use slub::ksize::ksize;
-use slub::sheaf::{GFP_KERNEL, SlubState, kmem_cache_alloc, kmem_cache_alloc_bulk};
+use slub::sheaf::{kmem_cache_alloc, kmem_cache_alloc_bulk, SlubState, GFP_KERNEL};
 use std::env;
 
 /// The host-test buddy instantiation (F.4d: the OBJECT model — the
@@ -127,6 +127,15 @@ enum Rec {
         name: String,
         count: u32,
     },
+    /// M-B.22 B5 (the backing verification): `E <name> <count>` — the
+    /// EXPECTED-FAILURE alloc (each must return NULL — the buddy-
+    /// exhausted `___slab_alloc` NULL, slub.c:3470-3479; the O record
+    /// `O E <name> -1` carries the NULL sentinel; a LIVE object panics
+    /// the mirror fail-loud — the oracle's discipline mirrored).
+    AllocFail {
+        name: String,
+        count: u32,
+    },
     Free {
         name: String,
     },
@@ -212,25 +221,26 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                 );
                 scenarios.last_mut().unwrap().push(Rec::Init);
             }
-            "A" => {
+            "A" | "E" => {
                 let name = parts
                     .next()
-                    .unwrap_or_else(|| panic!("A name, line {}", lineno + 1))
+                    .unwrap_or_else(|| panic!("{op} name, line {}", lineno + 1))
                     .to_string();
                 let count: u32 = parts
                     .next()
-                    .unwrap_or_else(|| panic!("A count, line {}", lineno + 1))
+                    .unwrap_or_else(|| panic!("{op} count, line {}", lineno + 1))
                     .parse()
                     .unwrap();
                 assert!(
                     scenarios.last().is_some(),
-                    "A before any S (line {})",
+                    "{op} before any S (line {})",
                     lineno + 1
                 );
-                scenarios
-                    .last_mut()
-                    .unwrap()
-                    .push(Rec::Alloc { name, count });
+                scenarios.last_mut().unwrap().push(if op == "E" {
+                    Rec::AllocFail { name, count }
+                } else {
+                    Rec::Alloc { name, count }
+                });
             }
             "F" => {
                 let name = parts
@@ -366,7 +376,10 @@ fn cache_id_by_name(state: &SlubState, name: &str) -> u32 {
 /// single-ZONE_DMA layout, max_low = 0x1000; the mobility gate is
 /// FALSE (present 4096 >= PAGEBLOCK_NR_PAGES * MIGRATE_TYPES = 3072
 /// — the same fold the count fixture's default encoded). The seed
-/// pfns of this file are all < 4096 (the ZONE_DMA span).
+/// pfns of this file are all < 4096 (the ZONE_DMA span — the B5
+/// backing corpus stays inside it too: MAX_DMA_PFN clamps ZONE_DMA
+/// at 4096, so a > 16 MiB fixture would split the seed blocks into
+/// ZONE_DMA32 and break the single-ZONE_DMA zonelist).
 fn seeded_model() -> Model {
     let mut memory = RegionList::new();
     memory.add(0, 16 << 20).unwrap();
@@ -423,6 +436,26 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                             );
                             o_lines.push(format!("O A {name} {obj}"));
                             stack.push((name.clone(), obj));
+                        }
+                    }
+                    Rec::AllocFail { name, count } => {
+                        // M-B.22 B5 — the harness E: each alloc MUST
+                        // return NULL (the graceful buddy-exhaustion
+                        // path: both oo and min attempts fail →
+                        // `___slab_alloc → None` — the al3 pin); the O
+                        // record carries the -1 NULL sentinel.
+                        let cache_id = cache_id_by_name(&state, &name);
+                        for _ in 0..count {
+                            match kmem_cache_alloc(
+                                &mut state, &mut model, &zonelist, cache_id, GFP_KERNEL,
+                            )
+                            .unwrap()
+                            {
+                                None => o_lines.push(format!("O E {name} -1")),
+                                Some(obj) => panic!(
+                                    "E {name} returned a LIVE object {obj} (the corpus discipline: the seeds must be exhausted)"
+                                ),
+                            }
                         }
                     }
                     Rec::Free { name } => {
@@ -632,189 +665,201 @@ fn dump(state: &SlubState, model: &Model) -> String {
 
 #[test]
 fn scenario_corpus_differential_dump() {
-    let path = concat!(
+    let default_path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../tools/oracle/slub-init/scenarios.txt"
     );
-    let scenarios = parse_scenarios(path);
+    // M-B.22 B5 (the backing verification harness — tools/oracle/
+    // backing/run.sh): a corpus override drives the SAME mirror
+    // machinery in generic mode; the golden profile below is the hand
+    // derivation of the committed slub-init corpus and applies to it
+    // only (the byte-exact oracle diff remains the authority for
+    // every corpus).
+    let path = env::var("FERRINUX_SLUBINIT_SCENARIOS").unwrap_or_else(|_| default_path.to_string());
+    let scenarios = parse_scenarios(&path);
     assert!(!scenarios.is_empty(), "empty scenario corpus");
-    assert_eq!(scenarios.len(), 22, "corpus drift: expected 22 scenarios");
+    let golden = path == default_path;
+    let n_scenarios = scenarios.len();
 
     let mut dump = String::new();
     for sc in scenarios {
         dump.push_str(&run_scenario(sc));
     }
 
-    // Sanity pins INDEPENDENT of the oracle binary (the hand
-    // derivations — the ic6 profile; the oracle dump is the authority
-    // for the byte-exact comparison; the recorded instance of the
-    // M-B.9c precedent: the cross-check caught the earlier slips).
-    let d = &dump;
-    // Q: 15 slabs consumed; both buddy queues drained (per scenario —
-    // the ic6 anchor first).
-    assert!(d.starts_with("Q 15 0 0\n"), "{d}");
-    // V: the ic6 vmstat (the golden unreclaimable 86016 — the kobject
-    // geometry fix); ×9 scenarios (ic6/of1/of2/of3/of4 + cm1 + vs1
-    // dentry + vs4 names_cache + vs6 dquot — the merges add no slab).
-    // of5 + cm2 + vs3 filp + vb1 + vk1 are 98304 (86016 + 3 o0 slabs ×
-    // 4096 — vb1/vk1: the 2 sheaf-charge kmalloc-256 + the vb1c/vk1c
-    // slab). vs2 inode / vs5 bfilp / vs7 mnt / vs8 bdev are 94208
-    // (86016 + 2 o0 slabs × 4096). of6's is 110592. M-B.13f.4a: vb2
-    // 118784 (86016 + 8 × 4096 — the 2 sheaf-charge + the 6 vb2c
-    // slabs); vb3 + M-B.13f.4b vk2 are 102400 (86016 + 4 × 4096 —
-    // vb3: the 2 sheaf-charge + the vb3c + the kmalloc-64 slab; vk2:
-    // the 3 sheaf-charge kmalloc-512 + the vk2c slab).
-    assert_eq!(d.matches("V 86016 0\n").count(), 9, "{d}");
-    assert!(d.contains("V 98304 0\n"), "{d}");
-    assert!(d.contains("V 94208 0\n"), "{d}");
-    assert!(d.contains("V 110592 0\n"), "{d}");
-    assert!(d.contains("V 118784 0\n"), "{d}");
-    assert!(d.contains("V 102400 0\n"), "{d}");
-    // L: the 15-slab profile (the ic6 derivation — sorted by pfn);
-    // the A/F flows reuse the partial slabs (no new slabs) → ×5 = 75;
-    // of5 adds 3 (18) → 93; of6 adds 6 (21) → 114; cm1 +15 (the init
-    // slabs — the merge adds none) → 129; cm2 +18 (15 init + the 3
-    // create o0 slabs) → 147; vs1 dentry +15 (merged) → 162; vs2
-    // inode +17 (15 + 2 o0) → 179; vs3 filp +18 (15 + 3 o0) → 197;
-    // vs4 names_cache +15 (merged) → 212; vs5 bfilp +17 (15 + 2 o0) →
-    // 229; vs6 dquot +15 (merged) → 244; vs7 mnt +17 (15 + 2 o0) →
-    // 261; vs8 bdev +17 (15 + 2 o0) → 278. M-B.13f.4a: vb1 +18 (15 +
-    // the 2 sheaf-charge kmalloc-256 + the vb1c slab) → 296; vb2 +23
-    // (15 + 2 + the 6 vb2c slabs) → 319; vb3 +19 (15 + 2 + the vb3c +
-    // the kmalloc-64 slab) → 338. M-B.13f.4b: vk1 +18 (15 + the 2
-    // sheaf-charge kmalloc-256 + the vk1c slab) → 356; vk2 +19 (15 +
-    // the 3 sheaf-charge kmalloc-512 + the vk2c slab) → 375.
-    assert!(d.contains("L 1000 0 64 41 1 kmem_cache_node 41\n"), "{d}");
-    assert!(d.contains("L 1003 0 16 9 1 kmem_cache 9\n"), "{d}");
-    assert!(d.contains("L 1007 0 32 24 1 kmalloc-128 24\n"), "{d}");
-    assert!(d.contains("L 2010 1 16 5 1 kmalloc-512 5\n"), "{d}");
-    assert_eq!(d.matches("\nL ").count(), 375, "{d}");
-    // of5 (the order-fallback): the kmalloc-512 order-0 fallback slabs
-    // (the oo o1 → min o0 fallback — slub.c:3470-3480).
-    assert!(d.contains("L 3000 0 8 8 0 kmalloc-512 -1\n"), "{d}");
-    assert!(d.contains("L 3002 0 8 1 1 kmalloc-512 1\n"), "{d}");
-    // of6 (the sheaf-capacity crossing): the partial slab 3005 (the
-    // free-side residue — inuse 5, partial flag, freelist head 5).
-    assert!(d.contains("L 3005 0 8 5 1 kmalloc-512 5\n"), "{d}");
-    // N: the 6 populated node_lists + 35 zero-slab caches (the name
-    // byte-order — the harness qsort/strcmp match; the 2 dead static
-    // slots excluded — the slab_caches surface); ×7 scenarios (41 each)
-    // = 287; cm1 +41 (bar merges) → 328; cm2 +42 (foo created) → 370;
-    // vs1 dentry +41 (merges) → 411; vs2 inode +42 → 453; vs3 filp
-    // +42 → 495; vs4 names_cache +41 (merges) → 536; vs5 bfilp +42 →
-    // 578; vs6 dquot +41 (merges) → 619; vs7 mnt +42 → 661; vs8 bdev
-    // +42 → 703. M-B.13f.4a: vb1 +42 (vb1c created — 300 unmergeable)
-    // → 745; vb2 +42 → 787; vb3 +42 → 829. M-B.13f.4b: vk1 +42 (vk1c
-    // created — 300 unmergeable) → 871; vk2 +42 (vk2c created —
-    // TYPESAFE_BY_RCU unmergeable) → 913.
-    assert!(d.contains("N kmalloc-256 1 2 32 1008\n"), "{d}");
-    assert!(d.contains("N kmalloc-512 1 6 96 2010\n"), "{d}");
-    assert!(d.contains("N kmem_cache 1 3 48 1003\n"), "{d}");
-    assert!(d.contains("N kmem_cache_node 1 1 64 1000\n"), "{d}");
-    assert_eq!(d.matches("\nN ").count(), 913, "{d}");
-    // M-B.13f.2b (the create path): cm1 (bar 64 merges with kmalloc-64
-    // — the reverse walk; NO "bar" in slab_caches) + cm2 (foo 100 — no
-    // merge candidate; "foo" in slab_caches, 0 slabs — no allocation).
-    assert!(!d.contains("N bar "), "{d}");
-    assert!(d.contains("N foo 0 0 0\n"), "{d}");
-    // M-B.13f.3 (the vfs_caches_init consumers — the merge observable):
-    // the MERGED consumers (NOT in slab_caches): dentry_cache (192,
-    // RECLAIM_ACCOUNT → kmalloc-rcl-192), names_cache (192, merge_same
-    // 0 → kmalloc-192), dquot (200 → align grows it to 256 →
-    // kmalloc-rcl-256). The CREATED consumers (0 slabs — no alloc):
-    // inode_cache (ctor), filp/bfilp (TYPESAFE_BY_RCU → NEVER_MERGE),
-    // mnt_cache (size 376 — no merge candidate within 8 bytes),
-    // bdev_cache (ctor).
-    assert!(!d.contains("N dentry_cache "), "{d}");
-    assert!(!d.contains("N names_cache "), "{d}");
-    assert!(!d.contains("N dquot "), "{d}");
-    assert!(d.contains("N inode_cache 0 0 0\n"), "{d}");
-    assert!(d.contains("N filp 0 0 0\n"), "{d}");
-    assert!(d.contains("N bfilp 0 0 0\n"), "{d}");
-    assert!(d.contains("N mnt_cache 0 0 0\n"), "{d}");
-    assert!(d.contains("N bdev_cache 0 0 0\n"), "{d}");
-    // O: the object-flow derivations (the hand-derived offsets:
-    // 1004 idx 8/7 stride 64 = 4112384+512/448; 1005 idx 61 =
-    // 4116480+3904; 1003 idx 9 stride 256 = 4108288+2304; 1007 idx
-    // 24/25/26 stride 128 = 4124672+3072/3200/3328). The idx-8 count:
-    // of1 ×2 (the A×4 first take + the A×2 re-alloc — the LIFO sheaf
-    // return) + of3 ×2 (the interleaved re-alloc) + vk1 ×1 (the A×3
-    // first take) = 5 (the M-B.13f.4b vk1 addition — the 4 → 5 drift
-    // caught by the differential).
-    assert_eq!(d.matches("O A kmalloc-64 4112896\n").count(), 5, "{d}");
-    assert!(d.contains("O A kmalloc-64 4120384\n"), "{d}");
-    assert!(d.contains("O F kmalloc-64 4120384\n"), "{d}");
-    assert!(d.contains("O A kmem_cache 4110592\n"), "{d}");
-    assert!(d.contains("O F kmem_cache 4110592\n"), "{d}");
-    // of4 (the kmalloc-128 flow — the d.3a-trace-2 mismatch case):
-    assert!(d.contains("O A kmalloc-128 4127744\n"), "{d}");
-    assert!(d.contains("O A kmalloc-128 4128000\n"), "{d}");
-    assert!(d.contains("O F kmalloc-128 4127744\n"), "{d}");
-    // of5 (the order-fallback): the kmalloc-512 LIFO fallback-slab pops.
-    assert!(d.contains("O A kmalloc-512 12296192\n"), "{d}");
-    assert!(d.contains("O A kmalloc-512 12290560\n"), "{d}");
-    // of6 (the sheaf-capacity crossing): the A×30 spans the o1 2010 +
-    // the o0 fallback slabs; the F×30 LIFO-returns them (the replace
-    // boundary at the 29th/30th free — pcs->main->size == cap 28).
-    assert!(d.contains("O A kmalloc-512 8235520\n"), "{d}");
-    assert!(d.contains("O F kmalloc-512 12310016\n"), "{d}");
-    // the O count: of1 (10) + of2 (2) + of3 (8) + of4 (6) + of5 (12)
-    // + of6 (60) = 98. M-B.13f.4a: vb1 (8+8+4+4 = 24) + vb2 (70+70+
-    // 10+10 = 160) + vb3 (6+6+6+2+6 = 26) = 210 → 308. M-B.13f.4b:
-    // vk1 (A 3 + G 4 + H 4 + H 3 = 14) + vk2 (G 3 + H 3 = 6) = 20 →
-    // 328.
-    assert_eq!(d.matches("\nO ").count(), 328, "{d}");
-    // M-B.13f.4a — the bulk-family anchors (the hand derivations):
-    // vb1 (the bulk cycle — the sheaf LIFO): the G×8 refill (the new
-    // vb1c slab 1102 — the idx 0-7 ascending) + the H×8 (the LIFO
-    // sheaf push — idx 7 first) + the G×4 (the sheaf tail-take —
-    // idx 3,2,1,0 — 4514704/4514400/4514096/4513792) + the H×4 (the
-    // LIFO pop — idx 0 first). The vb1c slab (13 objects — the 304
-    // stride; the inuse 8 — the sheaf retention).
-    assert!(d.contains("L 1102 0 13 8 1 vb1c 8\n"), "{d}");
-    assert!(d.contains("N vb1c 1 1 13 1102\n"), "{d}");
-    assert!(d.contains("O A vb1c 4513792\n"), "{d}");
-    assert!(d.contains("O F vb1c 4515920\n"), "{d}");
-    assert!(d.contains("O A vb1c 4514704\n"), "{d}");
-    assert!(d.contains("O F vb1c 4513792\n"), "{d}");
-    // vb2 (the bulk overflow — the sheaf/batch split): the G×70 (the
-    // 6 vb2c slabs 1102-1107) + the H×70 (the sheaf 28 — the 1107×5 +
-    // 1106×13 + 1105×10 LIFO prefix — + the __kmem_cache_free_bulk 42
-    // — the 1102/1103/1104 full-return + the 1105 partial) + the G×10
-    // (the sheaf tail-take — the 1105 idx 12-3) + the H×10 (the LIFO
-    // re-push). The vb2c N (the 5 partial slabs — the sheaf-retention
-    // span).
-    assert!(d.contains("L 1105 0 13 10 1 vb2c 2\n"), "{d}");
-    assert!(
-        d.contains("N vb2c 5 6 78 1107 1102 1103 1104 1105\n"),
-        "{d}"
-    );
-    assert!(d.contains("O A vb2c 4513792\n"), "{d}");
-    assert!(d.contains("O F vb2c 4535488\n"), "{d}");
-    // vb3 (the multi-cache bulk — the partial collect + the new slab):
-    // the G kmalloc-64×6 (the 1004 idx 6/7 + the 1005 idx 2-5 partial
-    // collect) + the G vb3c×6 (the new vb3c slab 1102) + the H vb3c×6
-    // (the LIFO sheaf) + the A kmalloc-64×2 (the new slab 1103) + the
-    // H kmalloc-64×6 (the LIFO pop — the 1103 idx 0/1 first).
-    assert!(d.contains("N kmalloc-64 1 3 192 1103\n"), "{d}");
-    assert!(d.contains("N vb3c 1 1 13 1102\n"), "{d}");
-    assert!(d.contains("O A kmalloc-64 4112768\n"), "{d}");
-    assert!(d.contains("O F kmalloc-64 4517888\n"), "{d}");
-    // M-B.13f.4b — the size-query anchors (the hand derivations):
-    // vk1 (the s->size branch): the kmalloc-64 → 64 + the vk1c 304
-    // stride → 304 (the peek order — top first: the vk1c G pushed
-    // idx 0-3 ascending → the Z idx 3-0 descending). vk2 (the
-    // TYPESAFE_BY_RCU inuse branch — the relocated freeptr: size 136,
-    // inuse 128 → ksize = 128 ≠ 136 — the branch observable).
-    assert!(d.contains("L 1102 0 13 4 1 vk1c 4\n"), "{d}");
-    assert!(d.contains("N vk1c 1 1 13 1102\n"), "{d}");
-    assert!(d.contains("Z kmalloc-64 4112768 64\n"), "{d}");
-    assert!(d.contains("Z vk1c 4514704 304\n"), "{d}");
-    assert!(d.contains("L 1103 0 30 3 1 vk2c 3\n"), "{d}");
-    assert!(d.contains("N vk2c 1 1 30 1103\n"), "{d}");
-    assert!(d.contains("Z vk2c 4518160 128\n"), "{d}");
-    // the Z count: vk1 (3 + 4) + vk2 (3) = 10.
-    assert_eq!(d.matches("\nZ ").count(), 10, "{d}");
+    if golden {
+        assert_eq!(n_scenarios, 22, "corpus drift: expected 22 scenarios");
+
+        // Sanity pins INDEPENDENT of the oracle binary (the hand
+        // derivations — the ic6 profile; the oracle dump is the authority
+        // for the byte-exact comparison; the recorded instance of the
+        // M-B.9c precedent: the cross-check caught the earlier slips).
+        let d = &dump;
+        // Q: 15 slabs consumed; both buddy queues drained (per scenario —
+        // the ic6 anchor first).
+        assert!(d.starts_with("Q 15 0 0\n"), "{d}");
+        // V: the ic6 vmstat (the golden unreclaimable 86016 — the kobject
+        // geometry fix); ×9 scenarios (ic6/of1/of2/of3/of4 + cm1 + vs1
+        // dentry + vs4 names_cache + vs6 dquot — the merges add no slab).
+        // of5 + cm2 + vs3 filp + vb1 + vk1 are 98304 (86016 + 3 o0 slabs ×
+        // 4096 — vb1/vk1: the 2 sheaf-charge kmalloc-256 + the vb1c/vk1c
+        // slab). vs2 inode / vs5 bfilp / vs7 mnt / vs8 bdev are 94208
+        // (86016 + 2 o0 slabs × 4096). of6's is 110592. M-B.13f.4a: vb2
+        // 118784 (86016 + 8 × 4096 — the 2 sheaf-charge + the 6 vb2c
+        // slabs); vb3 + M-B.13f.4b vk2 are 102400 (86016 + 4 × 4096 —
+        // vb3: the 2 sheaf-charge + the vb3c + the kmalloc-64 slab; vk2:
+        // the 3 sheaf-charge kmalloc-512 + the vk2c slab).
+        assert_eq!(d.matches("V 86016 0\n").count(), 9, "{d}");
+        assert!(d.contains("V 98304 0\n"), "{d}");
+        assert!(d.contains("V 94208 0\n"), "{d}");
+        assert!(d.contains("V 110592 0\n"), "{d}");
+        assert!(d.contains("V 118784 0\n"), "{d}");
+        assert!(d.contains("V 102400 0\n"), "{d}");
+        // L: the 15-slab profile (the ic6 derivation — sorted by pfn);
+        // the A/F flows reuse the partial slabs (no new slabs) → ×5 = 75;
+        // of5 adds 3 (18) → 93; of6 adds 6 (21) → 114; cm1 +15 (the init
+        // slabs — the merge adds none) → 129; cm2 +18 (15 init + the 3
+        // create o0 slabs) → 147; vs1 dentry +15 (merged) → 162; vs2
+        // inode +17 (15 + 2 o0) → 179; vs3 filp +18 (15 + 3 o0) → 197;
+        // vs4 names_cache +15 (merged) → 212; vs5 bfilp +17 (15 + 2 o0) →
+        // 229; vs6 dquot +15 (merged) → 244; vs7 mnt +17 (15 + 2 o0) →
+        // 261; vs8 bdev +17 (15 + 2 o0) → 278. M-B.13f.4a: vb1 +18 (15 +
+        // the 2 sheaf-charge kmalloc-256 + the vb1c slab) → 296; vb2 +23
+        // (15 + 2 + the 6 vb2c slabs) → 319; vb3 +19 (15 + 2 + the vb3c +
+        // the kmalloc-64 slab) → 338. M-B.13f.4b: vk1 +18 (15 + the 2
+        // sheaf-charge kmalloc-256 + the vk1c slab) → 356; vk2 +19 (15 +
+        // the 3 sheaf-charge kmalloc-512 + the vk2c slab) → 375.
+        assert!(d.contains("L 1000 0 64 41 1 kmem_cache_node 41\n"), "{d}");
+        assert!(d.contains("L 1003 0 16 9 1 kmem_cache 9\n"), "{d}");
+        assert!(d.contains("L 1007 0 32 24 1 kmalloc-128 24\n"), "{d}");
+        assert!(d.contains("L 2010 1 16 5 1 kmalloc-512 5\n"), "{d}");
+        assert_eq!(d.matches("\nL ").count(), 375, "{d}");
+        // of5 (the order-fallback): the kmalloc-512 order-0 fallback slabs
+        // (the oo o1 → min o0 fallback — slub.c:3470-3480).
+        assert!(d.contains("L 3000 0 8 8 0 kmalloc-512 -1\n"), "{d}");
+        assert!(d.contains("L 3002 0 8 1 1 kmalloc-512 1\n"), "{d}");
+        // of6 (the sheaf-capacity crossing): the partial slab 3005 (the
+        // free-side residue — inuse 5, partial flag, freelist head 5).
+        assert!(d.contains("L 3005 0 8 5 1 kmalloc-512 5\n"), "{d}");
+        // N: the 6 populated node_lists + 35 zero-slab caches (the name
+        // byte-order — the harness qsort/strcmp match; the 2 dead static
+        // slots excluded — the slab_caches surface); ×7 scenarios (41 each)
+        // = 287; cm1 +41 (bar merges) → 328; cm2 +42 (foo created) → 370;
+        // vs1 dentry +41 (merges) → 411; vs2 inode +42 → 453; vs3 filp
+        // +42 → 495; vs4 names_cache +41 (merges) → 536; vs5 bfilp +42 →
+        // 578; vs6 dquot +41 (merges) → 619; vs7 mnt +42 → 661; vs8 bdev
+        // +42 → 703. M-B.13f.4a: vb1 +42 (vb1c created — 300 unmergeable)
+        // → 745; vb2 +42 → 787; vb3 +42 → 829. M-B.13f.4b: vk1 +42 (vk1c
+        // created — 300 unmergeable) → 871; vk2 +42 (vk2c created —
+        // TYPESAFE_BY_RCU unmergeable) → 913.
+        assert!(d.contains("N kmalloc-256 1 2 32 1008\n"), "{d}");
+        assert!(d.contains("N kmalloc-512 1 6 96 2010\n"), "{d}");
+        assert!(d.contains("N kmem_cache 1 3 48 1003\n"), "{d}");
+        assert!(d.contains("N kmem_cache_node 1 1 64 1000\n"), "{d}");
+        assert_eq!(d.matches("\nN ").count(), 913, "{d}");
+        // M-B.13f.2b (the create path): cm1 (bar 64 merges with kmalloc-64
+        // — the reverse walk; NO "bar" in slab_caches) + cm2 (foo 100 — no
+        // merge candidate; "foo" in slab_caches, 0 slabs — no allocation).
+        assert!(!d.contains("N bar "), "{d}");
+        assert!(d.contains("N foo 0 0 0\n"), "{d}");
+        // M-B.13f.3 (the vfs_caches_init consumers — the merge observable):
+        // the MERGED consumers (NOT in slab_caches): dentry_cache (192,
+        // RECLAIM_ACCOUNT → kmalloc-rcl-192), names_cache (192, merge_same
+        // 0 → kmalloc-192), dquot (200 → align grows it to 256 →
+        // kmalloc-rcl-256). The CREATED consumers (0 slabs — no alloc):
+        // inode_cache (ctor), filp/bfilp (TYPESAFE_BY_RCU → NEVER_MERGE),
+        // mnt_cache (size 376 — no merge candidate within 8 bytes),
+        // bdev_cache (ctor).
+        assert!(!d.contains("N dentry_cache "), "{d}");
+        assert!(!d.contains("N names_cache "), "{d}");
+        assert!(!d.contains("N dquot "), "{d}");
+        assert!(d.contains("N inode_cache 0 0 0\n"), "{d}");
+        assert!(d.contains("N filp 0 0 0\n"), "{d}");
+        assert!(d.contains("N bfilp 0 0 0\n"), "{d}");
+        assert!(d.contains("N mnt_cache 0 0 0\n"), "{d}");
+        assert!(d.contains("N bdev_cache 0 0 0\n"), "{d}");
+        // O: the object-flow derivations (the hand-derived offsets:
+        // 1004 idx 8/7 stride 64 = 4112384+512/448; 1005 idx 61 =
+        // 4116480+3904; 1003 idx 9 stride 256 = 4108288+2304; 1007 idx
+        // 24/25/26 stride 128 = 4124672+3072/3200/3328). The idx-8 count:
+        // of1 ×2 (the A×4 first take + the A×2 re-alloc — the LIFO sheaf
+        // return) + of3 ×2 (the interleaved re-alloc) + vk1 ×1 (the A×3
+        // first take) = 5 (the M-B.13f.4b vk1 addition — the 4 → 5 drift
+        // caught by the differential).
+        assert_eq!(d.matches("O A kmalloc-64 4112896\n").count(), 5, "{d}");
+        assert!(d.contains("O A kmalloc-64 4120384\n"), "{d}");
+        assert!(d.contains("O F kmalloc-64 4120384\n"), "{d}");
+        assert!(d.contains("O A kmem_cache 4110592\n"), "{d}");
+        assert!(d.contains("O F kmem_cache 4110592\n"), "{d}");
+        // of4 (the kmalloc-128 flow — the d.3a-trace-2 mismatch case):
+        assert!(d.contains("O A kmalloc-128 4127744\n"), "{d}");
+        assert!(d.contains("O A kmalloc-128 4128000\n"), "{d}");
+        assert!(d.contains("O F kmalloc-128 4127744\n"), "{d}");
+        // of5 (the order-fallback): the kmalloc-512 LIFO fallback-slab pops.
+        assert!(d.contains("O A kmalloc-512 12296192\n"), "{d}");
+        assert!(d.contains("O A kmalloc-512 12290560\n"), "{d}");
+        // of6 (the sheaf-capacity crossing): the A×30 spans the o1 2010 +
+        // the o0 fallback slabs; the F×30 LIFO-returns them (the replace
+        // boundary at the 29th/30th free — pcs->main->size == cap 28).
+        assert!(d.contains("O A kmalloc-512 8235520\n"), "{d}");
+        assert!(d.contains("O F kmalloc-512 12310016\n"), "{d}");
+        // the O count: of1 (10) + of2 (2) + of3 (8) + of4 (6) + of5 (12)
+        // + of6 (60) = 98. M-B.13f.4a: vb1 (8+8+4+4 = 24) + vb2 (70+70+
+        // 10+10 = 160) + vb3 (6+6+6+2+6 = 26) = 210 → 308. M-B.13f.4b:
+        // vk1 (A 3 + G 4 + H 4 + H 3 = 14) + vk2 (G 3 + H 3 = 6) = 20 →
+        // 328.
+        assert_eq!(d.matches("\nO ").count(), 328, "{d}");
+        // M-B.13f.4a — the bulk-family anchors (the hand derivations):
+        // vb1 (the bulk cycle — the sheaf LIFO): the G×8 refill (the new
+        // vb1c slab 1102 — the idx 0-7 ascending) + the H×8 (the LIFO
+        // sheaf push — idx 7 first) + the G×4 (the sheaf tail-take —
+        // idx 3,2,1,0 — 4514704/4514400/4514096/4513792) + the H×4 (the
+        // LIFO pop — idx 0 first). The vb1c slab (13 objects — the 304
+        // stride; the inuse 8 — the sheaf retention).
+        assert!(d.contains("L 1102 0 13 8 1 vb1c 8\n"), "{d}");
+        assert!(d.contains("N vb1c 1 1 13 1102\n"), "{d}");
+        assert!(d.contains("O A vb1c 4513792\n"), "{d}");
+        assert!(d.contains("O F vb1c 4515920\n"), "{d}");
+        assert!(d.contains("O A vb1c 4514704\n"), "{d}");
+        assert!(d.contains("O F vb1c 4513792\n"), "{d}");
+        // vb2 (the bulk overflow — the sheaf/batch split): the G×70 (the
+        // 6 vb2c slabs 1102-1107) + the H×70 (the sheaf 28 — the 1107×5 +
+        // 1106×13 + 1105×10 LIFO prefix — + the __kmem_cache_free_bulk 42
+        // — the 1102/1103/1104 full-return + the 1105 partial) + the G×10
+        // (the sheaf tail-take — the 1105 idx 12-3) + the H×10 (the LIFO
+        // re-push). The vb2c N (the 5 partial slabs — the sheaf-retention
+        // span).
+        assert!(d.contains("L 1105 0 13 10 1 vb2c 2\n"), "{d}");
+        assert!(
+            d.contains("N vb2c 5 6 78 1107 1102 1103 1104 1105\n"),
+            "{d}"
+        );
+        assert!(d.contains("O A vb2c 4513792\n"), "{d}");
+        assert!(d.contains("O F vb2c 4535488\n"), "{d}");
+        // vb3 (the multi-cache bulk — the partial collect + the new slab):
+        // the G kmalloc-64×6 (the 1004 idx 6/7 + the 1005 idx 2-5 partial
+        // collect) + the G vb3c×6 (the new vb3c slab 1102) + the H vb3c×6
+        // (the LIFO sheaf) + the A kmalloc-64×2 (the new slab 1103) + the
+        // H kmalloc-64×6 (the LIFO pop — the 1103 idx 0/1 first).
+        assert!(d.contains("N kmalloc-64 1 3 192 1103\n"), "{d}");
+        assert!(d.contains("N vb3c 1 1 13 1102\n"), "{d}");
+        assert!(d.contains("O A kmalloc-64 4112768\n"), "{d}");
+        assert!(d.contains("O F kmalloc-64 4517888\n"), "{d}");
+        // M-B.13f.4b — the size-query anchors (the hand derivations):
+        // vk1 (the s->size branch): the kmalloc-64 → 64 + the vk1c 304
+        // stride → 304 (the peek order — top first: the vk1c G pushed
+        // idx 0-3 ascending → the Z idx 3-0 descending). vk2 (the
+        // TYPESAFE_BY_RCU inuse branch — the relocated freeptr: size 136,
+        // inuse 128 → ksize = 128 ≠ 136 — the branch observable).
+        assert!(d.contains("L 1102 0 13 4 1 vk1c 4\n"), "{d}");
+        assert!(d.contains("N vk1c 1 1 13 1102\n"), "{d}");
+        assert!(d.contains("Z kmalloc-64 4112768 64\n"), "{d}");
+        assert!(d.contains("Z vk1c 4514704 304\n"), "{d}");
+        assert!(d.contains("L 1103 0 30 3 1 vk2c 3\n"), "{d}");
+        assert!(d.contains("N vk2c 1 1 30 1103\n"), "{d}");
+        assert!(d.contains("Z vk2c 4518160 128\n"), "{d}");
+        // the Z count: vk1 (3 + 4) + vk2 (3) = 10.
+        assert_eq!(d.matches("\nZ ").count(), 10, "{d}");
+    }
 
     if let Ok(p) = env::var("FERRINUX_SLUBINIT_DUMP") {
         std::fs::write(&p, &dump).unwrap();
