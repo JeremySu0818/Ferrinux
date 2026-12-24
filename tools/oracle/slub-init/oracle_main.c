@@ -2097,10 +2097,16 @@ static inline void set_track(struct kmem_cache *s, void *object,
 }
 /* RCU — the deferred FIFO (M-B.24 offline: call_rcu is LIVE —
  * __pcs_flush_all_cpu hands an rcu_free sheaf to
- * rcu_free_sheaf_nobarn). No advance op ever runs a callback (the
- * recorded dead body — the sheaf stays live, the harness_dump_R
- * FIFO is the witness). The bound mirrors the model's
- * RCU_QUEUE_CAP = 32 (overflow fails loud on both sides). */
+ * rcu_free_sheaf_nobarn). M-B.25 reclaim: the X op ADVANCES the
+ * queue (the rcu_do_batch dispatch leg — see case 'X'), so the
+ * callback bodies run. The FIFO bound is harness storage — the
+ * pin's call_rcu is infallible (per-object rcu_head + the dynamic
+ * cblist); the corpus discipline keeps the live queue inside this
+ * bound (the handoffs fit — the same cap as the model's
+ * RcuQueue::call_rcu admission outside advance, so an overflow is
+ * loud on both sides; the model's linked-slab leg absorbs a
+ * dispatch-time excess the pin chains per slab — a recorded bound
+ * the corpus never crosses). */
 #define H_RCU_CAP 32
 static struct rcu_head *h_rcu_heads[H_RCU_CAP];
 static void (*h_rcu_funcs[H_RCU_CAP])(struct rcu_head *);
@@ -3586,15 +3592,19 @@ static void harness_dump_S(void)
 
 /* M-B.24 offline — the pending RCU-work FIFO record (the drain-leg
  * internal-path witness — the FIFO order IS the slub_cpu_dead
- * registry walk order, newest-cache first):
+ * registry walk order, newest-cache first; M-B.25 reclaim: with the
+ * X advance the order IS also the rcu_do_batch dispatch order, and
+ * entries behind the dispatched snapshot — the nested deferrals —
+ * are the next batch's):
  *   W <cb> <cache-name> <size>   (cb = nobarn — the deferred
  *                                 rcu_free_sheaf_nobarn sheaf, its
  *                                 current size)
- *   W slab  <cache-name> <pfn>   (rcu_free_slab — never fires: the
- *                                 corpus has no SLAB_TYPESAFE_BY_RCU
- *                                 caches; recorded).
- * container_of on the queued rcu_head recovers the sheaf (no
- * advance op → the callback never ran → the sheaf is live). */
+ *   W slab  <cache-name> <pfn>   (rcu_free_slab — fires once an X
+ *                                 dispatch flushes objects off a
+ *                                 SLAB_TYPESAFE_BY_RCU cache).
+ * container_of on the queued rcu_head recovers the sheaf (every
+ * queued entry has NOT yet had its callback run — the X op removes
+ * the entry before invoking — so the object is live). */
 static void harness_dump_W(void)
 {
 	unsigned int i;
@@ -4043,6 +4053,37 @@ static void harness_run_rec(const struct harness_rec *r,
 		break;
 	}
 
+	case 'X': {
+		/* M-B.25 reclaim — the grace-period ADVANCE: the
+		 * rcu_do_batch() dispatch leg (kernel/rcu/tree.c: the
+		 * ready batch is EXTRACTED from the cblist before the
+		 * first callback runs, so a call_rcu from a running
+		 * callback joins a LATER batch). The harness: snapshot
+		 * the FIFO length; pop the head BEFORE invoking (the
+		 * extraction); invoke. Entries appended during the
+		 * advance survive for the next X (the mirror:
+		 * synchronize_rcu's snapshot-count loop + FIFO). The
+		 * GP completion itself is the grace row's
+		 * injected-progress model — the X echo records only
+		 * the dispatched count (both sides snapshot). */
+		unsigned int n = h_rcu_len, k;
+
+		for (k = 0; k < n; k++) {
+			struct rcu_head *head = h_rcu_heads[0];
+			void (*func)(struct rcu_head *) = h_rcu_funcs[0];
+
+			h_rcu_len--;
+			memmove(&h_rcu_heads[0], &h_rcu_heads[1],
+				(size_t)h_rcu_len * sizeof(h_rcu_heads[0]));
+			memmove(&h_rcu_funcs[0], &h_rcu_funcs[1],
+				(size_t)h_rcu_len * sizeof(h_rcu_funcs[0]));
+			func(head);
+		}
+		harness_check_conservation(scen_name);
+		fprintf(harness_dump, "X %u\n", n);
+		break;
+	}
+
 	default:
 		fprintf(stderr, "FATAL: unknown record op: %c\n", r->op);
 		abort();
@@ -4189,6 +4230,12 @@ int main(int argc, char **argv)
 				fprintf(stderr, "FATAL: bad R: %s", line);
 				abort();
 			}
+			break;
+
+		case 'X':
+			/* M-B.25 reclaim — the grace-period advance
+			 * (X, no args): dispatch the snapshot FIFO
+			 * (see case 'X' in harness_run_rec). */
 			break;
 
 		default:

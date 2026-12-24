@@ -197,6 +197,13 @@ enum Rec {
         name: String,
         cpu: u32,
     },
+    /// M-B.25 reclaim — the grace-period ADVANCE (`X`): the
+    /// production [`slub::rcu::synchronize_rcu`] completes one grace
+    /// period and dispatches the queue SNAPSHOT in FIFO order (the
+    /// pin's `rcu_do_batch` extraction-then-invoke discipline);
+    /// callbacks enqueued by callbacks wait for the next `X`. The
+    /// echo `X <n>` carries the dispatched-count snapshot.
+    RcuAdvance,
     /// M-B.13f.2b — the cache create (`C <name> <size> <flags_hex>`).
     /// M-B.13f.3 — the consumer-cache args (align/ctor/use_freeptr/
     /// freeptr_offset) ride the C record's trailing fields.
@@ -413,6 +420,16 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                     .last_mut()
                     .unwrap()
                     .push(Rec::RcuSeed { name, cpu });
+            }
+            "X" => {
+                // M-B.25 reclaim — the grace-period advance (X,
+                // no args).
+                assert!(
+                    scenarios.last().is_some(),
+                    "X before any S (line {})",
+                    lineno + 1
+                );
+                scenarios.last_mut().unwrap().push(Rec::RcuAdvance);
             }
             "C" => {
                 let name = parts
@@ -742,6 +759,21 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         pcs.rcu_free = pcs.spare;
                         pcs.spare = SHEAF_NONE;
                         o_lines.push(format!("R {name} {cpu}"));
+                    }
+                    Rec::RcuAdvance => {
+                        // M-B.25 reclaim — the grace-period advance
+                        // through the PRODUCTION dispatcher: the
+                        // pin's rcu_do_batch extracts the ready batch
+                        // BEFORE the first callback runs, so the
+                        // mirror snapshots the queue count and calls
+                        // synchronize_rcu (whose loop dispatches
+                        // exactly that FIFO snapshot; callbacks
+                        // enqueued by callbacks stay for the next
+                        // X). The echo records the snapshot.
+                        let n = state.rcu.pending_len();
+                        slub::rcu::synchronize_rcu(&mut state, &mut model, &zonelist)
+                            .unwrap_or_else(|e| panic!("X: synchronize_rcu: {e:?}"));
+                        o_lines.push(format!("X {n}"));
                     }
                     Rec::Create {
                         name,

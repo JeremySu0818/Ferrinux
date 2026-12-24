@@ -1,0 +1,654 @@
+# M-B.25 — the reclaim sheaf-flush + callback-pressure corpus (register
+# row "reclaim": "RcuQueue, flush_rcu_free and sheaf callbacks. Preserve
+# pending work and ownership on overflow, callback failure and requeue.").
+#
+# Grammar: the slub-init oracle superset (tools/oracle/slub-init/
+# oracle_main.c main + the mirror rust/mm/slub/tests/
+# slub_init_oracle_dump.rs, FERRINUX_SLUBINIT_SCENARIOS) — S/B/I/A/E/F/
+# G/H/K/C/P/U/T/D/R plus the reclaim addition X (the grace-period
+# ADVANCE: the harness dispatches the FIFO snapshot in order, popping
+# each entry BEFORE invoking — the pin's rcu_do_batch extraction leg
+# (kernel/rcu/tree.c), so a call_rcu from a running callback joins a
+# LATER advance. The mirror calls the production
+# slub::rcu::synchronize_rcu, whose loop dispatches exactly the
+# snapshot of pending_len() taken at call time (the RcuQueue inline
+# FIFO + the dispatch-time linked slabs — the pin's per-slab
+# rcu_head). The echo X <n> carries the dispatched-count snapshot.
+# GP completion itself stays the grace row's injected-progress model —
+# recorded).
+#
+# Legs (rcu120 = C-created cache size 120 flags 0x200 =
+# SLAB_TYPESAFE_BY_RCU — 1 << 9 in include/linux/slab.h and
+# rust/mm/slub/src/cache.rs; the frozen calculate_sizes gives 32
+# objects per order-0 slab, capacity 60, min_partial 3):
+#   rc-advance-nobarn — the rcu_free_sheaf_nobarn CALLBACK BODY: the
+#       offline rcu-drain seed (full kmalloc-256 spare -> rcu_free via
+#       R, D 2 handoff); X runs the frozen __rcu_free_sheaf_prepare +
+#       sheaf_flush_unused + free_empty_sheaf body (objects -> their
+#       slabs, the slab discards INLINE — kmalloc is not TYPESAFE; the
+#       sheaf MEMORY kfree returns to the kmalloc-512 class — the S
+#       records). The second X (echo "X 0") proves the queue drained
+#       with the callbacks — no ownership was invented or lost.
+#   rc-bulk-defer-drain — the DIRECT deferred_slab leg: H (bulk free)
+#       saturates the main sheaf (60) and falls back to
+#       __kmem_cache_free_bulk (__free_to_pcs_batch no_empty,
+#       slub.c:6377-6437); the min_partial-gated empty slabs go
+#       discard_slab -> free_slab -> call_rcu(rcu_free_slab) OUTSIDE
+#       any advance (W = the queued slabs in __slab_free order). X
+#       runs rcu_free_slab -> __free_slab -> the buddy return (the Q
+#       + N records shrink); the second X echoes "X 0".
+#   rc-nested-advance / rc-nested-drain — the pressure cycle:
+#       H 184 first DEFERS one slab directly and stacks partials
+#       (min_partial 3); the F 66 rotation + R + D 2 hand the FULL
+#       main-sheaf rotation (60 objects) to rcu_free_sheaf_nobarn.
+#       X dispatches the snapshot of 2 (the echoed n) and the sheaf
+#       flush inside the callback retires a slab -> that deferral
+#       joins the NEXT batch — the counterexample: a drain-all
+#       dispatch ("while pending_len != 0") or a free-at-discard
+#       shortcut would leave different W/L/Q/N records (rc-nested-
+#       advance ENDS with that survivor queued — the W record IS the
+#       witness; rc-nested-drain X's again to quiescence and the
+#       final A 8 re-allocates, reusing the released blocks through
+#       the real allocator path).
+#   rc-advance-empty — the empty-queue control (echo "X 0" both sides).
+#
+# The live queue stays within the harness FIFO bound (32) — the corpus
+# discipline of the call_rcu comment (the model rejects a >32 inline
+# enqueue outside advance — loud on both sides; the pin is infallible).
+
+S rc-advance-nobarn nobarn
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+T 2
+A kmalloc-256 40
+A kmalloc-256 40
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+T 0
+D 2
+X
+X
+S rc-bulk-defer-drain bulk
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+C rcu120 120 200 0 0 0 0
+T 2
+A rcu120 250
+H rcu120 200
+X
+X
+S rc-nested-advance nested
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+C rcu120 120 200 0 0 0 0
+T 2
+A rcu120 250
+H rcu120 184
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+R rcu120 2
+T 0
+D 2
+X
+S rc-nested-drain reuse
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+C rcu120 120 200 0 0 0 0
+T 2
+A rcu120 250
+H rcu120 184
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+F rcu120
+R rcu120 2
+T 0
+D 2
+X
+X
+A rcu120 8
+S rc-advance-empty control
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+X

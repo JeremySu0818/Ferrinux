@@ -1,0 +1,36 @@
+M-B.25 reclaim callback-pressure differential — 2026-12-25
+pin d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5; HEAD before this unit: 3463125f6fca21cfbd906143d17090e1bc2a34dc
+corpus: tools/oracle/reclaim/scenarios.txt (5 scenarios; X = the grace-period advance)
+
+== C (frozen pin fragments) vs Rust (production synchronize_rcu + production alloc/free) ==
+cmp: BYTE-IDENTICAL (2193 lines; the full dump is m25-callback-dump-20261225.txt)
+determinism: oracle x8 identical, mirror x8 identical (loop cmp over reps 2..8)
+observations: 5 scenarios, JSONL pair cmp-identical (m25-observations-20261225.jsonl)
+
+== regression: pre-change oracle (git HEAD oracle_main.c) vs new oracle on the closed corpora ==
+slub-init: dumps byte-identical old-vs-new (2583 lines)
+offline: dumps byte-identical old-vs-new (1639 lines)
+backing: dumps byte-identical old-vs-new (799 lines)
+
+== counterexample mutations (scratch, reverted; production unchanged) ==
+--- drain-all (synchronize_rcu dispatches until the queue empties):
+1348,1349c1348,1349
+< Q 30 46 0
+< V 147456 0
+---
+> Q 29 47 0
+> V 143360 0
+1379d1378
+< L 3215 0 32 0 0 rcu120 0
+
+--- free-at-discard (SLAB_TYPESAFE_BY_RCU deferral skipped):
+726c726
+< X 2
+---
+> X 0
+1347,1349c1347,1349
+< X 2
+< Q 30 46 0
+< V 147456 0
+---
+> X 1

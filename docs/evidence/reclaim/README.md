@@ -97,3 +97,50 @@ the failure-model limit where a mid-bulk free error leaves
 earlier slab groups already applied (upstream corruption
 territory, recorded in the RCU row of
 [slub-locking-audit](../../inventory/slub-locking-audit.md)).
+
+## M-B.25 — live sheaf flush + callback path under pressure (2026-12-25)
+
+The differential slice PROGRESS queued as "compare the live sheaf
+flush and callback path under reclamation pressure against the pin".
+Until now the oracle's `call_rcu` (M-B.24) only ENQUEUED: no advance op
+ever ran a callback, so the frozen `rcu_free_sheaf_nobarn` /
+`rcu_free_slab` bodies — `__rcu_free_sheaf_prepare` →
+`sheaf_flush_unused` → `__kmem_cache_free_bulk` → `__slab_free` →
+`discard_slab` → deferred/inline `free_slab` → `free_empty_sheaf` —
+were a recorded dead body on the C side while the Rust model's
+`synchronize_rcu` dispatched them: never compared.
+
+This unit adds the grace-period ADVANCE (`X`) to both sides: the
+harness extracts the FIFO snapshot (pop-before-invoke, the pin's
+`rcu_do_batch` ready-batch extraction, kernel/rcu/tree.c) and invokes
+the FROZEN callbacks; a `call_rcu` from a running callback joins a
+LATER advance. The mirror drives the production
+`slub::rcu::synchronize_rcu` (snapshot-count FIFO loop + the
+dispatch-time linked slab suffix). Corpus
+`tools/oracle/reclaim/scenarios.txt` (5 scenarios, `run.sh` = the
+closure-shape driver, `observations.py` = the JSONL converter with the
+X record): the nobarn callback body (flush + slab discards + sheaf
+`kfree`), the DIRECT `rcu_free_slab` deferral leg (bulk-free fallback
+past the saturated sheaf, `__free_to_pcs_batch` no_empty,
+`__slab_free` min_partial-gated discards), and the pressure cycle
+where the dispatched sheaf flush defers ANOTHER slab mid-advance
+(echo `X 2` then `X 1` — the survivor is the next batch;
+`rc-nested-advance` ENDS with it queued, the `W slab rcu120 3215`
+witness; `rc-nested-drain` advances to quiescence and re-allocates
+through the returned blocks).
+
+Result: C vs Rust dumps BYTE-IDENTICAL (2193 lines,
+`m25-callback-dump-20261225.txt`), oracle ×8 and mirror ×8
+deterministic, observations pair identical
+(`m25-observations-20261225.jsonl`); full log
+`m25-callback-pressure-20261225.log`. Pre-change oracle vs new on the
+closed corpora (slub-init 2583, offline 1639, backing 799 lines): all
+byte-identical — the X op is additive, no closed-row behavior moved.
+Counterexamples (scratch mutations, reverted): drain-all dispatch
+prematurely frees the survivor (`Q 29`, lost `L 3215`); skipping the
+TYPESAFE deferral drops the batch (`X 0` vs `X 2`). Both detected.
+
+Still open: `--verify` closure needs the discard + grace rechecks
+(grace needs real quiescence; the injected-progress GP is unchanged
+here — X models only the dispatch leg); the 32-cap external-admission
+limit and the mid-bulk applied-groups failure-model limit stand.
