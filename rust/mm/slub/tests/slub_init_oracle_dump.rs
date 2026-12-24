@@ -29,7 +29,9 @@ use slub::free::{kmem_cache_free, kmem_cache_free_bulk};
 use slub::geometry::OrderConfig;
 use slub::init_chain::kmem_cache_init;
 use slub::ksize::ksize;
-use slub::sheaf::{kmem_cache_alloc, kmem_cache_alloc_bulk, SlubState, GFP_KERNEL};
+use slub::sheaf::{
+    kmem_cache_alloc, kmem_cache_alloc_bulk, SlubState, GFP_KERNEL, SHEAF_BOOTSTRAP, SHEAF_NONE,
+};
 use std::env;
 
 /// The host-test buddy instantiation (F.4d: the OBJECT model — the
@@ -157,6 +159,20 @@ enum Rec {
         name: String,
         count: u32,
     },
+    /// M-B.23 smp — the lock PRE-HOLD (`P <name> <lock>`, lock ∈
+    /// sheaf|barn): the mirror acquires the model lock BEFORE the op —
+    /// the simulated holder the pin's trylock fast paths decline
+    /// (harness `h_local_lock`/`h_spin_lock` counterpart; already-held
+    /// fails loud on both sides).
+    Hold {
+        name: String,
+        lock: String,
+    },
+    /// M-B.23 smp — the lock RELEASE (`U <name> <lock>`).
+    Release {
+        name: String,
+        lock: String,
+    },
     /// M-B.13f.2b — the cache create (`C <name> <size> <flags_hex>`).
     /// M-B.13f.3 — the consumer-cache args (align/ctor/use_freeptr/
     /// freeptr_offset) ride the C record's trailing fields.
@@ -277,6 +293,32 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                     _ => Rec::Ksize { name, count },
                 };
                 scenarios.last_mut().unwrap().push(rec);
+            }
+            "P" | "U" => {
+                // M-B.23 smp — the lock pre-hold / release.
+                let name = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("{op} name, line {}", lineno + 1))
+                    .to_string();
+                let lock = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("{op} lock, line {}", lineno + 1))
+                    .to_string();
+                assert!(
+                    lock == "sheaf" || lock == "barn",
+                    "{op} lock must be sheaf|barn (line {})",
+                    lineno + 1
+                );
+                assert!(
+                    scenarios.last().is_some(),
+                    "{op} before any S (line {})",
+                    lineno + 1
+                );
+                scenarios.last_mut().unwrap().push(if op == "P" {
+                    Rec::Hold { name, lock }
+                } else {
+                    Rec::Release { name, lock }
+                });
             }
             "C" => {
                 let name = parts
@@ -524,6 +566,45 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                             o_lines.push(format!("Z {name} {obj} {sz}"));
                         }
                     }
+                    Rec::Hold { name, lock } => {
+                        // M-B.23 smp — the pre-hold (the harness P
+                        // record): acquire the model lock BEFORE the op
+                        // so the production trylock fast paths decline
+                        // exactly as the pin's do under contention.
+                        // (The barn lock is self-contained — its own
+                        // held/irq/preempt fields, the harness plain
+                        // spin_lock pre-hold counterpart.)
+                        let cache_id = cache_id_by_name(&state, &name);
+                        let acquired = if lock == "sheaf" {
+                            state.sheaf_locks[cache_id as usize].trylock(&mut state.cpu)
+                        } else {
+                            let barn = &mut state.barns[cache_id as usize];
+                            let free = !barn.lock.held;
+                            barn.lock.held = true;
+                            free
+                        };
+                        assert!(
+                            acquired,
+                            "P {name} {lock}: the lock is already held (corpus discipline)"
+                        );
+                        o_lines.push(format!("P {name} {lock}"));
+                    }
+                    Rec::Release { name, lock } => {
+                        let cache_id = cache_id_by_name(&state, &name);
+                        if lock == "sheaf" {
+                            state.sheaf_locks[cache_id as usize]
+                                .unlock(&mut state.cpu)
+                                .unwrap();
+                        } else {
+                            let barn = &mut state.barns[cache_id as usize];
+                            assert!(
+                                barn.lock.held,
+                                "U {name} {lock}: the lock is not held"
+                            );
+                            barn.lock.held = false;
+                        }
+                        o_lines.push(format!("U {name} {lock}"));
+                    }
                     Rec::Create {
                         name,
                         size,
@@ -654,6 +735,46 @@ fn dump(state: &SlubState, model: &Model) -> String {
             d.push_str(&format!(" {}", p));
         }
         d.push('\n');
+    }
+
+    // S: the per-cache sheaf/barn state (M-B.23 smp — the
+    // internal-memory-path witness for the lock-contention corpus: a
+    // declined trylock leaves the sheaf untouched while the slow path
+    // consumes the node lists; the sizes + barn queues expose the
+    // route). Format (harness harness_dump_S authoritative):
+    //   S <name> (<main> <spare>)×NR_POSSIBLE_CPUS <nr_full> <nr_empty> <partial>
+    // -1 = NULL (the mirror's SHEAF_NONE; the bootstrap sheaf reads 0,
+    // its capacity-zero static counterpart). Same cache enumeration +
+    // name order as N.
+    let mut s_rows: Vec<(String, Vec<i32>, usize, usize, u8)> = Vec::new();
+    for id in 2..state.registry.len() {
+        let c = state.registry.get(id as u32).unwrap();
+        let mut slots = Vec::new();
+        for pc in state.cache_sheaves[id].percpu.iter() {
+            for sh in [pc.main, pc.spare] {
+                slots.push(match sh {
+                    SHEAF_NONE => -1,
+                    SHEAF_BOOTSTRAP => 0,
+                    i => state.sheaf_pool.get(i).unwrap().size as i32,
+                });
+            }
+        }
+        let b = &state.barns[id];
+        s_rows.push((
+            c.name.to_string(),
+            slots,
+            b.nr_full(),
+            b.nr_empty(),
+            u8::from(b.sheaf_partial != SHEAF_NONE),
+        ));
+    }
+    s_rows.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, slots, nr_full, nr_empty, partial) in &s_rows {
+        d.push_str(&format!("S {}", name));
+        for s in slots {
+            d.push_str(&format!(" {}", s));
+        }
+        d.push_str(&format!(" {} {} {}\n", nr_full, nr_empty, partial));
     }
 
     d

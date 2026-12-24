@@ -764,6 +764,7 @@ int h_spin_trylock(spinlock_t *l, int line);
 int h_spin_trylock_irqsave(spinlock_t *l, unsigned long *f, int line);
 int h_local_trylock(local_trylock_t *l, int line);
 int h_local_trylock_irqsave(local_trylock_t *l, unsigned long *f, int line);
+unsigned long h_local_lock_irqsave(local_trylock_t *l, int line);
 void h_local_lock(local_trylock_t *l, int line);
 void h_local_unlock(local_trylock_t *l, int line);
 void h_local_unlock_irqrestore(local_trylock_t *l, unsigned long f, int line);
@@ -776,12 +777,19 @@ void h_local_unlock_irqrestore(local_trylock_t *l, unsigned long f, int line);
 #define spin_unlock_irqrestore(l, f) h_spin_unlock_irqrestore((l), (f), __LINE__)
 #define spin_trylock(l)	  h_spin_trylock((l), __LINE__)
 #define spin_is_locked(l)	  (h_held_idx(l) >= 0)
-#define local_trylock(l)	  h_local_trylock((l), __LINE__)
-#define local_trylock_irqsave(l, f) h_local_trylock_irqsave((l), &(f), __LINE__)
-#define local_lock(l)		  h_local_lock((l), __LINE__)
-#define local_lock_irqsave(l, f) do { (f) = h_spin_lock_irqsave((spinlock_t *)(l), __LINE__); } while (0)
-#define local_unlock(l)	  h_local_unlock((l), __LINE__)
-#define local_unlock_irqrestore(l, f) h_local_unlock_irqrestore((l), (f), __LINE__)
+/* the sheaf lock is a per-cpu member: the kernel's local_* macros take
+ * the __percpu pointer and resolve the CURRENT cpu. Every call site
+ * passes &s->cpu_sheaves->lock (slot 0 — lock is offset 0 of struct
+ * slub_percpu_sheaves); H_PCS_LOCK shifts it to the h_cpu slot. */
+#define H_PCS_LOCK(l)                                                          \
+	((local_trylock_t *)((char *)(l) +                                     \
+			     (size_t)h_cpu * sizeof(struct slub_percpu_sheaves)))
+#define local_trylock(l)	  h_local_trylock(H_PCS_LOCK(l), __LINE__)
+#define local_trylock_irqsave(l, f) h_local_trylock_irqsave(H_PCS_LOCK(l), &(f), __LINE__)
+#define local_lock(l)		  h_local_lock(H_PCS_LOCK(l), __LINE__)
+#define local_lock_irqsave(l, f) do { (f) = h_local_lock_irqsave(H_PCS_LOCK(l), __LINE__); } while (0)
+#define local_unlock(l)	  h_local_unlock(H_PCS_LOCK(l), __LINE__)
+#define local_unlock_irqrestore(l, f) h_local_unlock_irqrestore(H_PCS_LOCK(l), (f), __LINE__)
 
 /* OO_SHIFT / OO_MASK (slub.c:309-310 — the order-objects encoding). */
 #define OO_SHIFT 16
@@ -1065,9 +1073,12 @@ static void *harness_percpu_alloc(size_t size)
 }
 #define alloc_percpu(type) ((type *)harness_percpu_alloc(sizeof(type)))
 #define free_percpu(ptr)   free(ptr)
+/* the current CPU (the smp corpus's T record switches it; the mirror's
+ * counterpart indexes every per-cpu access by SlubState::current_cpu). */
+static int h_cpu = 0;
 #define per_cpu_ptr(ptr, cpu) \
 	((typeof(ptr))((char *)(ptr) + (cpu) * sizeof(*(ptr))))
-#define this_cpu_ptr(ptr)  per_cpu_ptr(ptr, 0)
+#define this_cpu_ptr(ptr)  per_cpu_ptr(ptr, h_cpu)
 #define local_trylock_init(l) (*(l) = (local_trylock_t){ 0 })
 
 /* ------------------------------------------------------------------ */
@@ -3290,6 +3301,13 @@ void h_local_lock(local_trylock_t *l, int line)
 
 	h_lk_acquire(l, 0, &s, line);
 }
+unsigned long h_local_lock_irqsave(local_trylock_t *l, int line)
+{
+	unsigned long saved = 0;
+
+	h_lk_acquire(l, 1, &saved, line);
+	return saved;
+}
 void h_local_unlock(local_trylock_t *l, int line)
 {
 	h_lk_release(l, 0, 0, line);
@@ -3503,6 +3521,43 @@ static void harness_dump_N(void)
 	}
 }
 
+/* M-B.23 smp — the per-cache SHEAF/BARN state record (the smp corpus's
+ * internal-memory-path witness: trylock declines route ops to the slow
+ * path, which the sheaf sizes + barn queues expose):
+ *   S <name> (<main_size> <spare_size>)×NR_CPU_IDS <nr_full> <nr_empty> <partial>
+ * sizes: -1 = NULL pointer (uninitialised pcs / no spare); the capacity-0
+ * bootstrap sheaf reads 0 (the mirror's SHEAF_BOOTSTRAP convention).
+ * Cache order: the name sort shared with the N records. */
+static void harness_dump_S(void)
+{
+	struct kmem_cache *arr[ORACLE_MAX_CACHES];
+	int n = 0, i, c;
+	struct kmem_cache *s;
+
+	list_for_each_entry(s, &slab_caches, list)
+		if (n < ORACLE_MAX_CACHES)
+			arr[n++] = s;
+	qsort(arr, n, sizeof(arr[0]), harness_cache_name_cmp);
+
+	for (i = 0; i < n; i++) {
+		struct node_barn *b = arr[i]->per_node[0].barn;
+
+		fprintf(harness_dump, "S %s", arr[i]->name ? arr[i]->name : "?");
+		for (c = 0; c < (int)nr_cpu_ids; c++) {
+			struct slub_percpu_sheaves *pcs =
+				arr[i]->cpu_sheaves ?
+				per_cpu_ptr(arr[i]->cpu_sheaves, c) : NULL;
+			fprintf(harness_dump, " %d %d",
+				pcs && pcs->main ? (int)pcs->main->size : -1,
+				pcs && pcs->spare ? (int)pcs->spare->size : -1);
+		}
+		fprintf(harness_dump, " %u %u %d",
+			b ? b->nr_full : 0, b ? b->nr_empty : 0,
+			b && b->sheaf_partial ? 1 : 0);
+		fprintf(harness_dump, "\n");
+	}
+}
+
 /* ------------------------------------------------------------------ */
 /* The A/F object-flow runner (d.2b — design §3.14 item 5):
  *   A <name> <count>  the allocation (kmem_cache_alloc_noprof ×count —
@@ -3548,6 +3603,8 @@ struct harness_rec {
 	unsigned int cctor;
 	unsigned int cusefreeptr;
 	unsigned int cfreeptr;
+	/* M-B.23 smp — the P/U lock selector ("sheaf" | "barn"). */
+	char lock[16];
 	char name[ORACLE_NAME_MAX];
 };
 
@@ -3800,6 +3857,62 @@ static void harness_run_rec(const struct harness_rec *r,
 		break;
 	}
 
+	case 'P':
+	case 'U': {
+		/* M-B.23 smp — acquire (P) / release (U) the cache's sheaf
+		 * or barn lock. The PRE-HOLD is the simulated holder: the
+		 * frozen code's trylock fast paths decline exactly as the
+		 * kernel declines, routing the op to the slow path. A
+		 * pre-hold of an already-held lock fails loud (the
+		 * blocking-acquire discipline). */
+		struct kmem_cache *s = harness_cache_by_name(r->name);
+		struct node_barn *b = s->per_node[0].barn;
+
+		if (!s->cpu_sheaves) {
+			fprintf(stderr, "FATAL: %c %s — no cpu_sheaves\n",
+				r->op, r->name);
+			abort();
+		}
+		if (strcmp(r->lock, "sheaf") == 0) {
+			if (r->op == 'P')
+				h_local_lock(&this_cpu_ptr(s->cpu_sheaves)->lock,
+					     __LINE__);
+			else
+				h_local_unlock(&this_cpu_ptr(s->cpu_sheaves)->lock,
+					       __LINE__);
+		} else if (strcmp(r->lock, "barn") == 0) {
+			if (!b) {
+				fprintf(stderr,
+					"FATAL: %c %s — the cache has no barn\n",
+					r->op, r->name);
+				abort();
+			}
+			if (r->op == 'P')
+				h_spin_lock(&b->lock, __LINE__);
+			else
+				h_spin_unlock(&b->lock, __LINE__);
+		} else {
+			fprintf(stderr, "FATAL: %c lock must be sheaf|barn: %s\n",
+				r->op, r->lock);
+			abort();
+		}
+		fprintf(harness_dump, "%c %s %s\n", r->op, r->name, r->lock);
+		break;
+	}
+
+	case 'T':
+		/* the current-cpu switch (per-cpu sheaf identity — the
+		 * migration leg; the mirror indexes percpu by
+		 * SlubState::current_cpu once it grows one). */
+		if (r->count >= nr_cpu_ids) {
+			fprintf(stderr, "FATAL: T cpu %u >= nr_cpu_ids %u\n",
+				r->count, nr_cpu_ids);
+			abort();
+		}
+		h_cpu = (int)r->count;
+		fprintf(harness_dump, "T %u\n", r->count);
+		break;
+
 	default:
 		fprintf(stderr, "FATAL: unknown record op: %c\n", r->op);
 		abort();
@@ -3843,6 +3956,7 @@ int main(int argc, char **argv)
 		r->op = line[0];
 		r->count = 0;
 		r->name[0] = '\0';
+		r->lock[0] = '\0';
 		switch (r->op) {
 		case 'S':
 			if (sscanf(line + 1, "%63s", r->name) < 1) {
@@ -3907,6 +4021,25 @@ int main(int argc, char **argv)
 			}
 		break;
 
+		case 'P':
+		case 'U':
+			/* M-B.23 smp — the lock PRE-HOLD / RELEASE (the
+			 * simulated holder the pin declines; see the
+			 * grammar header). */
+			if (sscanf(line + 1, "%63s %15s", r->name, r->lock) != 2) {
+				fprintf(stderr, "FATAL: bad %c: %s", r->op, line);
+				abort();
+			}
+			break;
+
+		case 'T':
+			/* M-B.23 smp — the current-cpu switch (T <cpu>). */
+			if (sscanf(line + 1, "%u", &r->count) != 1) {
+				fprintf(stderr, "FATAL: bad T: %s", line);
+				abort();
+			}
+			break;
+
 		default:
 			fprintf(stderr, "FATAL: unknown record: %s", line);
 			abort();
@@ -3950,6 +4083,7 @@ int main(int argc, char **argv)
 			harness_dump_QV();
 			harness_dump_L();
 			harness_dump_N();
+			harness_dump_S();
 			/* the child's stdio buffer → the shared dump fd
 			 * (_exit skips the flush — the explicit fflush;
 			 * the parent waits → the order preserved). */
