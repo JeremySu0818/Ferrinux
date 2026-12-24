@@ -22,7 +22,7 @@ or proof. IDs are stable. Separate prerequisites with spaces.
 | reclaim | recheck | grace discard | RcuQueue, flush_rcu_free and sheaf callbacks. Preserve pending work and ownership on overflow, callback failure and requeue. | docs/evidence/reclaim/README.md |
 | discard | recheck | reclaim smp | __slab_free, barn flush and shrink. Retest flagged and plain caches, failed detach, page reuse and counters through actual callers. | docs/evidence/reclaim/README.md |
 | grace | work | smp | kernel/rcu, SLUB and XArray. Replace injected progress with real quiescence and test a reader spanning enqueue. | - |
-| smp | work | - | SlubState, CPU sheaves, node lists and freelist. Exercise real IRQ exclusion, lock ordering, CPU migration and atomic retries. | docs/evidence/smp-locking/README.md |
+| smp | closed | - | SlubState, CPU sheaves, node lists and freelist. Exercise real IRQ exclusion, lock ordering, CPU migration and atomic retries. | docs/evidence/smp-locking/README.md |
 | irq | recheck | smp reclaim | kfree_nolock and deferred_percpu_work. Connect irq_work delivery, drain object and RCU queues, test requeue and contention. | - |
 | workers | work | smp | kernel/workqueue and delayed_vfree_work. Demonstrate queued per-CPU execution, cancellation and completion before teardown. | - |
 | offline | work | smp | CPUHP_SLUB_DEAD and slub_cpu_dead. Register lifecycle callbacks and exercise __pcs_flush_all_cpu with populated sheaves. | docs/evidence/offline-cpuhp/README.md |

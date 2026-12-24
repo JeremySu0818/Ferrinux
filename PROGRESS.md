@@ -4,37 +4,48 @@
 `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5` in ../ferrinux-ref/linux.
 The x86-64 payload and host models cover different subsets.
 
-**Active ID `smp`** (cycle entry: SlubState, CPU sheaves, node
-lists, freelist — real IRQ exclusion, lock order, migration,
-atomic retries).
+**Active ID `offline`** (cycle entry after `smp` closed:
+CPUHP_SLUB_DEAD + slub_cpu_dead, `__pcs_flush_all_cpu` with
+populated sheaves — now rideable on the per-cpu model).
 
 ```sh
-python3 tools/tests/context.py smp mm/slub.c:448-470 rust/mm/slub/src/lock.rs:1-116 rust/mm/slub/tests/lock_tests.rs:1-80
+python3 tools/tests/context.py offline mm/slub.c:4206-4266 rust/mm/slub/src/flush.rs:104-189 rust/mm/slub/tests/flush_tests.rs:196-315
 ```
 
-Blocked reclaim on smp <cycle closure needs real IRQ exclusion,
-lock order and atomic retries exercised by these callers; return
-when the smp gate closes>. Blocked discard on smp <IRQ-exclusion
-and lock-order evidence for detach/counter claims; return when
-smp exercises these callers>.
+`workers` (workqueue) and `grace` (real quiescence) are newly
+actionable (needed only `smp`); `irq` needs `reclaim`, `discard`
+needs `reclaim`, `flush` needs `workers offline discard irq`.
+Cycle: work offline → workers → irq/discard/reclaim → flush;
+`grace` stays gated on the scheduler/timers/softirq slice
+(rcu-callback-slice design §3).
 
-Done this session: `smp` locking audit + two caller-level
-list_lock/IRQ-balance pins (docs/evidence/smp-locking/, 737c47c).
-`ctor`: ctors run IN PLACE in the take/`build_slab_freelist`
-interleave (slub.c:4503-4508, :3702-3722); scratch bound +
-`CtorObjectTooLarge` removed (docs/evidence/ctor-scratch/,
-0dad3d7). `offline`: `slub_cpu_dead`/`slub_cpu_setup` cpuhp
-callbacks, newest-first registry walk, four pins
-(docs/evidence/offline-cpuhp/, c4e0ac1). `smp` barn leg:
-`barn->lock` spinlock modeled, `allow_spin` lock/trylock split,
-DECLINE reachable through `__pcs_replace_full_main`; 3 pins
-(`docs/evidence/barn-smp-lock/`, f07e37f).
-`backing` B2 (4fb55e1): slab backing is the buddy-owned page
-window (`BuddyObjModel.page_data`); chunk pool + caps retired.
-`backing` B3 (f601258): release is byte-silent (pure tombstone).
-Details `docs/evidence/backing-owned-pages/`.
+`smp` row **CLOSED (this commit)**: the five-cycle differential.
+C1 `5d2822b` oracle REAL locks (local_trylock/spinlock + IRQ
+mirror, decline + nesting witnesses); C2 `0610e87` percpu-aware
+oracle (`h_cpu`/`this_cpu_ptr`/`H_PCS_LOCK`), P/U/T records +
+S dump records, mirror + grammar; production fix `5b6fa34`
+(the corpus FOUND a live bug: `__pcs_replace_full_main` must
+DROP the sheaf lock at the pin's `alloc_empty:`/flush points —
+the self-charging kmalloc-256 nested alloc pops main 28→27,
+install branch 2; lock contract Ok(None)=released); C3 `fe35a56`
+model grows `current_cpu`, per-(cache,cpu) `sheaf_locks` +
+`cpus` (mm/slub.c:448-453 `this_cpu_ptr` identity); C4 `f817729`
+corpus 7 distinct-state scenarios + `tools/oracle/smp/run.sh`.
+Verify log byte-identical C==Rust dumps + oracle witness
+counters; matrix `smp-closure` 20/20 sentinel-complete (image
+622f4c33, one retryable pit-fail flake). Evidence
+`docs/evidence/smp-locking/`.
 
-BOOT DRIFT ROOT-CAUSED (37ab9f8, `docs/evidence/qemu-atapi-identify-drift/`): host QEMU 11.1.4 -> 11.2.0 changed ATAPI IDENTIFY words 80/93; the portprobe guard fail-louds correctly. Host untouched: pinned binary at `~/ferrinux-ref/qemu-11.1.4/`; `run_kernel.sh` honors `FERRINUX_QEMU`; every boot gate must set it. The earlier "host load" classification was wrong (failed at load ~9).
+Earlier: `smp` locking audit (737c47c); `ctor` ctors IN PLACE
+(0dad3d7); `offline` cpuhp callbacks + 4 pins (c4e0ac1);
+`barn->lock` allow_spin split (f07e37f); `backing` B2-B4
+(4fb55e1, f601258, …). `backing` row CLOSED (B5 `a04ea45`):
+slab bytes = buddy-owned page window (`PageData`), metadata =
+memmap record (`slabmem`), partial chain on `slab_list`
+`PARTIAL_NULL` links; chunk pool/`SlabTable`/caps DELETE.
+Narrative `docs/evidence/backing-owned-pages/`.
+
+BOOT DRIFT ROOT-CAUSED (37ab9f8, `docs/evidence/qemu-atapi-identify-drift/`): host QEMU 11.1.4 -> 11.2.0 changed ATAPI IDENTIFY words 80/93; the portprobe guard fail-louds correctly. Host untouched: pinned binary at `~/ferrinux-ref/qemu-11.1.4/`; `run_kernel.sh` honors `FERRINUX_QEMU`; every boot gate must set it.
 
 Matrix `reclaim-retention-20261223` + `backing-b3`: cmp PASS
 20/20 but NO completion sentinel (drift) — boot gates OPEN;
@@ -42,32 +53,19 @@ Matrix `reclaim-retention-20261223` + `backing-b3`: cmp PASS
 `docs/evidence/reclaim/README.md`. (B3-image pinned re-run kept as
 drift witness: `matrix-backing-b3-pin1114-attempts.txt`.)
 
-`backing` row **CLOSED (this commit, B5)**: slab bytes are the
-buddy-owned page window (`PageData`; arch-island identity slice,
-wired with B2); metadata is the memmap record (`slabmem`:
-PGTY_slab cast, order via the compound mirror, `free_record`
-before `free_page`); the partial chain rides `slab_list` @16/@24
-(`PARTIAL_NULL` pfn links, `ListCorrupt`/`DetachBeyondEnd`
-catchers; set/clear_node_partial_state pairs inside add/remove;
-shrink = the pin's chain surgery). Chunk pool, `SlabTable`/
-`SLAB_CAP`, `NODE_LIST_CAP` and every capacity preflight are
-DELETE (zero live-code sweep). Mapping/fallback/release legs green
-under pressure (backing_tests, al2/al3, bk4; oracles 1670/260/
-558); matrix `backing-b5-closure` 20/20 first-attempt sentinel-
-complete (image 47c30886; b4a/b4b lineages + r1 flake witnesses
-preserved). Narrative: `docs/evidence/backing-owned-pages/`.
-
 Remaining gaps: sentinel-complete matrix for the reclaim
-retention run; grace quiescence; the `context.py --verify`
-closure harness (smp cycle closes together); `pool`/`large`
-rechecks now ride their `discard`/`ctor` legs, not `backing`.
+retention run; grace quiescence; `pool`/`large` rechecks ride
+their `discard`/`ctor` legs, not `backing`; `registry`
+(dynamic cache storage past CACHE_CAP) rides the closed
+`backing`.
 
-Next: close the smp cycle — the `--verify` closure harness
-(oracle slub-init as the template) plus real IRQ exclusion, lock
-order and atomic retries exercised by smp callers; reload full
-context at the new HEAD first. `irq` needs the nolock-alloc
-family + irq_work infra; `grace` stays gated on the
-scheduler/timers/softirq slice (rcu-callback-slice design §3).
+Next: run the offline context load above, reproduce the gate's
+distinguishing case (dead cpu with populated main/spare sheaves
++ barn queues), then extend the differential — the `__pcs_
+flush_all_cpu` lock-FREE walk of a dead cpu's pcs (pin :3075-
+3093) across the registry walk under `slab_mutex`, per-cpu
+states from the C3 model; reload full context at every HEAD
+change.
 
 [SLUB evidence](docs/evidence/cache-shrink/README.md) covers the earlier
-simulated queue. Grace periods, SMP and all-CPU flush remain unverified.
+simulated queue. Grace periods and all-CPU flush remain unverified.
