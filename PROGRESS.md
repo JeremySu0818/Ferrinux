@@ -42,40 +42,32 @@ Matrix `reclaim-retention-20261223` + `backing-b3`: cmp PASS
 `docs/evidence/reclaim/README.md`. (B3-image pinned re-run kept as
 drift witness: `matrix-backing-b3-pin1114-attempts.txt`.)
 
-`backing` B4a: slab record IN the memmap (`slub::slabmem` §7.2):
-membership = `PGTY_slab` cast, order via the buddy compound mirror,
-`free_record` BEFORE `free_page`, buddy `page_type` reset IS
-`__ClearPageSlab`. `SlabTable`/`SLAB_CAP` DELETE; stores hold the
-model borrow; image sha 3d89db94; matrix b4a-pin1114 20/20.
-
-`backing` B4b (this commit): partial chains ON the records
-(slab_list cells @16/@24, `PARTIAL_NULL` links, `resolve_list_link`
-catchers + `ListCorrupt`); `NodeLists` = boundaries + `nr_partial`
-(array, `NODE_LIST_CAP`/`NodeListOverflow`, `rebuild_partial`, the
-`alloc_from_new_slab` capacity preflight DELETE); set/clear_node_
-partial_state PAIRS inside add/remove; `bulk_move_partial_prefix` +
-`splice_partial_tail` move the links (pc = chain); shrink = the
-pin's chain surgery (bucket-0-first HEAD splice, per-bucket LIFO).
->64 pins: n1 100-chain, bk3 take@100, `__slab_free` TAIL #101.
-1732 workspace, oracles 1670/260/558, clippy 6-crate, image sha
-47c30886; matrix `backing-b4b-pin1114-r2` 20/20 sentinel-complete
-(r1 = host-load RTC flake witness). Gate detail in
-`docs/evidence/backing-owned-pages/`.
+`backing` row **CLOSED (this commit, B5)**: slab bytes are the
+buddy-owned page window (`PageData`; arch-island identity slice,
+wired with B2); metadata is the memmap record (`slabmem`:
+PGTY_slab cast, order via the compound mirror, `free_record`
+before `free_page`); the partial chain rides `slab_list` @16/@24
+(`PARTIAL_NULL` pfn links, `ListCorrupt`/`DetachBeyondEnd`
+catchers; set/clear_node_partial_state pairs inside add/remove;
+shrink = the pin's chain surgery). Chunk pool, `SlabTable`/
+`SLAB_CAP`, `NODE_LIST_CAP` and every capacity preflight are
+DELETE (zero live-code sweep). Mapping/fallback/release legs green
+under pressure (backing_tests, al2/al3, bk4; oracles 1670/260/
+558); matrix `backing-b5-closure` 20/20 first-attempt sentinel-
+complete (image 47c30886; b4a/b4b lineages + r1 flake witnesses
+preserved). Narrative: `docs/evidence/backing-owned-pages/`.
 
 Remaining gaps: sentinel-complete matrix for the reclaim
 retention run; grace quiescence; the `context.py --verify`
-closure harness (smp cycle closes together); `ctor`/`pool`/
-`large` closure waits on `backing` row closure (B5 remains).
+closure harness (smp cycle closes together); `pool`/`large`
+rechecks now ride their `discard`/`ctor` legs, not `backing`.
 
-Next: the B5 row-scope closure — the payload window already boots
-every matrix lineage since B4a; re-verify the boot gates at row
-scope (this B4b matrix counts toward it) and close the `backing`
-row, releasing the `ctor`/`pool`/`large` waits. Reload full context
-at the new HEAD first. The `--verify` closure harness (oracle
-slub-init as the template) still required for smp-cycle closure;
-`irq` needs the nolock-alloc family + irq_work infra; `grace` stays
-gated on the scheduler/timers/softirq slice (rcu-callback-slice
-design §3).
+Next: close the smp cycle — the `--verify` closure harness
+(oracle slub-init as the template) plus real IRQ exclusion, lock
+order and atomic retries exercised by smp callers; reload full
+context at the new HEAD first. `irq` needs the nolock-alloc
+family + irq_work infra; `grace` stays gated on the
+scheduler/timers/softirq slice (rcu-callback-slice design §3).
 
 [SLUB evidence](docs/evidence/cache-shrink/README.md) covers the earlier
 simulated queue. Grace periods, SMP and all-CPU flush remain unverified.

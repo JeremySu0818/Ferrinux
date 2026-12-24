@@ -375,7 +375,101 @@ the shrink tests run the surgery (discard + two buckets + survivor).
   re-run closed 20/20 (`matrix-backing-b4b-pin1114-r1-flake-attempts
   .txt` preserved; not a tree defect, and NOT counted as closure).
 
-## Remaining (B5)
+## Row closure (B5)
 
-B5: the payload window already boots; the `backing` row closes only
-after the sentinel-complete B5 matrix at row scope.
+B5 per design §5: payload window wiring (arch island) + boot
+matrix. The wiring LANDED with B2 — the arch island builds
+`buddy::PageData::new(1, slice 0x1000..(max_pfn-1)<<12)` beside
+the `PageArena` roots (`kernel-x86-64/src/main.rs` ~30496): the
+window IS the identity address space over the RAM span (upstream's
+direct map), slub itself stays `#![forbid(unsafe_code)]`.
+
+Gate-cell re-verification on THIS tree (HEAD `2fa51f4`, history
+has no authority):
+
+* Retired-storage sweep: `BACKING_PAGE_CAP`, `chunk_owner`,
+  `find_chunk_run`, `BackingPoolExhausted`, `SlabTable`,
+  `SLAB_CAP`, `SlabTableOverflow`, `NODE_LIST_CAP`,
+  `NodeListOverflow`, `BackingOrderTooLarge` — ZERO live code
+  hits (comments citing history only); the live store is
+  `model.page_data` (slabmem alloc/free/ctor/freelist sites) +
+  the memmap records + the `slab_list` chains.
+* Mapping leg: `backing_freepointer_and_address_paths_share_storage`,
+  `bk4_window_coverage` — green.
+* Fallback leg: `al2_allocate_slab_order_fallback` (the
+  `s->min` retry, slub.c:3471-3477) — green.
+* Release-under-pressure leg: `backing_release_is_byte_silent`,
+  `backing_buddy_exhaustion_is_the_only_slab_failure` (17 order-3
+  under buddy pressure), `al3_allocate_slab_exhausted` (both oo
+  and min attempts → graceful None) — green.
+* `backing_no_slab_count_bound` (129 records) — green.
+* Boot matrix **backing-b5-closure: PASS 20/20, every cell
+  `final=reached-model` on the FIRST attempt** (reg/flag
+  256/512/2048/4096 + compare gates) with the pinned QEMU 11.1.4
+  and image sha256 `47c30886…` (`matrix-backing-b5-closure.log`,
+  attempts ledger) — no sentinel gaps, no retries, under the same
+  high host load that flaked r1 of the b4b lineage.
+
+Row scope is discharged: chunk pool (B2) + metadata table (B4a) +
+partial-array cap (B4b) all replaced by the buddy-owned page
+window and the records; mapping, fallback and release verified
+under pressure through live production callers. The `backing`
+register row moves `work` → `closed`, releasing the `large` and
+`pool` rechecks (each still gated on `discard`/`ctor` legs).
+`CACHE_CAP` stays explicitly OUT of this row (design §7.4 —
+creation-path registry state, its own future row).
+
+## Acceptance backing
+
+Reference d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5
+Revision b97fe9689ab8935ab74f68ef985594427edb77d5
+Command tools/oracle/backing/run.sh
+Log docs/evidence/backing-owned-pages/verify-backing-closure.log
+Gaps none
+
+Upstream mm/slub.c:3447-3507 allocate_slab
+Implementation rust/mm/slub/src/slab.rs:1137-1206 allocate_slab
+Consumer rust/mm/slub/src/sheaf.rs:2271-2324 new_slab
+
+Configuration the backing corpus (tools/oracle/backing/
+scenarios.txt, 4 scenarios) drives BOTH sides unchanged: the frozen
+pin fragments compiled from the reference tree (generate_oracle.py)
+and the Rust production mirror — fresh caches (size 500, beyond the
+kmalloc merge distance), oo order-1/16 objects, min order-0
+fallback, min_partial ilog2/2, fixture max_low 4096 pages clamped
+by MAX_DMA_PFN.
+
+Counterexample bk-release: 128 allocations exhaust the seeded
+buddy, frees drop two slabs under min_partial — the __slab_free
+slab_empty discard (slub.c:5878-5904) frees the page block back to
+the buddy (nr_slabs 8→6, the order-1 queue 0→2 via head-inserting
+__free_one_page), and a later allocation RE-registers the released
+pfn; the retired bounded chunk pool and tail-page-less table cannot
+represent either the release or the reuse. bk-fallback vs bk-oo
+separates the min order-0 retry from the oo order-1 geometry.
+
+Failure buddy exhaustion makes ___slab_alloc return NULL through
+allocate_slab — the corpus E op asserts the NULL sentinel per call
+(the O E <name> -1 records, 2 in bk-release); a live object aborts
+the oracle fail-loud; no panic, no leaked slab record.
+
+Internal both sides emit the identical 637-line record stream —
+byte-identical cmp — and the JSONL internal.path per scenario is
+the ordered Q/V/L/N state plus the alloc-fail events (slab
+pfn/order/inuse/on_partial, partial pfns, buddy queues, vmstat).
+
+External the consumer-visible results match: every
+kmem_cache_alloc/kfree object identity (O records, address =
+base + stride·obj through the buddy-owned window) and the -1
+exhaustion NULLs, plus ksize answers, identical C vs Rust.
+
+Constants no new production constants; the harness geometry
+(size 500, seed pfns 3200..3312, sheaf capacity 28, min_partial 4)
+is fixture-only and cross-checked against the pin's oo/min/flag
+computation and the kmalloc tables.
+
+Result row closed: `context.py --verify backing` passed at
+revision b97fe96 (exit 0, log appended, observations equal), the
+corpus dump is byte-identical pin vs Rust, and boot matrix
+backing-b5-closure is 20/20 reached-model first-attempt with the
+pinned QEMU 11.1.4; the matrix and unit gates above stay green.

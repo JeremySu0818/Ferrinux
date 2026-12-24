@@ -1,0 +1,1300 @@
+== backing closure harness ==
+id:       backing
+revision: b97fe9689ab8935ab74f68ef985594427edb77d5
+reference: /home/jeremy/ferrinux-ref/linux (d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5)
+corpus:   /home/jeremy/ferrinux/tools/oracle/backing/scenarios.txt (4 scenarios)
+gcc (GCC) 16.2.1 20260810
+cargo 1.99.1 (5f94df478 2026-08-27)
+== 1/4 frozen fragments ==
+== 2/4 oracle compile ==
+== 3/4 run both sides ==
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+-- C dump (632 lines) --
+O A kmalloc-128 4127744
+O A kmalloc-128 4127872
+O A kmalloc-128 4128000
+O F kmalloc-128 4128000
+O F kmalloc-128 4127872
+O F kmalloc-128 4127744
+Q 15 0 0
+V 86016 0
+L 1000 0 64 41 1 kmem_cache_node 41
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 9 1 kmem_cache 9
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 27 1 kmalloc-128 27
+L 1008 0 16 8 1 kmalloc-256 8
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 6 1 kmalloc-512 6
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+O A bktight 12296192
+O A bktight 12296696
+O A bktight 12297200
+Q 18 0 0
+V 98304 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 16 0 kmalloc-256 -1
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+L 3000 0 16 16 0 kmalloc-256 -1
+L 3001 0 16 5 1 kmalloc-256 5
+L 3002 0 8 3 1 bktight 3
+N bktight 1 1 8 3002
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 4 64 3001
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+O A bktight 16384000
+O A bktight 16384504
+O A bktight 16385008
+Q 18 0 0
+V 102400 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 16 0 kmalloc-256 -1
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+L 3000 0 16 16 0 kmalloc-256 -1
+L 3001 0 16 5 1 kmalloc-256 5
+L 4000 1 16 3 1 bktight 3
+N bktight 1 1 16 4000
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 4 64 3001
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+O A bkrel 13178280
+O A bkrel 13177776
+O A bkrel 13177272
+O A bkrel 13176768
+O A bkrel 13176264
+O A bkrel 13175760
+O A bkrel 13175256
+O A bkrel 13174752
+O A bkrel 13174248
+O A bkrel 13173744
+O A bkrel 13173240
+O A bkrel 13172736
+O A bkrel 13114760
+O A bkrel 13114256
+O A bkrel 13113752
+O A bkrel 13113248
+O A bkrel 13112744
+O A bkrel 13112240
+O A bkrel 13111736
+O A bkrel 13111232
+O A bkrel 13110728
+O A bkrel 13110224
+O A bkrel 13109720
+O A bkrel 13109216
+O A bkrel 13108712
+O A bkrel 13108208
+O A bkrel 13107704
+O A bkrel 13107200
+O A bkrel 13307336
+O A bkrel 13306832
+O A bkrel 13306328
+O A bkrel 13305824
+O A bkrel 13305320
+O A bkrel 13304816
+O A bkrel 13304312
+O A bkrel 13303808
+O A bkrel 13245832
+O A bkrel 13245328
+O A bkrel 13244824
+O A bkrel 13244320
+O A bkrel 13243816
+O A bkrel 13243312
+O A bkrel 13242808
+O A bkrel 13242304
+O A bkrel 13241800
+O A bkrel 13241296
+O A bkrel 13240792
+O A bkrel 13240288
+O A bkrel 13239784
+O A bkrel 13239280
+O A bkrel 13238776
+O A bkrel 13238272
+O A bkrel 13180296
+O A bkrel 13179792
+O A bkrel 13179288
+O A bkrel 13178784
+O A bkrel 13436392
+O A bkrel 13435888
+O A bkrel 13435384
+O A bkrel 13434880
+O A bkrel 13376904
+O A bkrel 13376400
+O A bkrel 13375896
+O A bkrel 13375392
+O A bkrel 13374888
+O A bkrel 13374384
+O A bkrel 13373880
+O A bkrel 13373376
+O A bkrel 13372872
+O A bkrel 13372368
+O A bkrel 13371864
+O A bkrel 13371360
+O A bkrel 13370856
+O A bkrel 13370352
+O A bkrel 13369848
+O A bkrel 13369344
+O A bkrel 13311368
+O A bkrel 13310864
+O A bkrel 13310360
+O A bkrel 13309856
+O A bkrel 13309352
+O A bkrel 13308848
+O A bkrel 13308344
+O A bkrel 13307840
+O A bkrel 13507976
+O A bkrel 13507472
+O A bkrel 13506968
+O A bkrel 13506464
+O A bkrel 13505960
+O A bkrel 13505456
+O A bkrel 13504952
+O A bkrel 13504448
+O A bkrel 13503944
+O A bkrel 13503440
+O A bkrel 13502936
+O A bkrel 13502432
+O A bkrel 13501928
+O A bkrel 13501424
+O A bkrel 13500920
+O A bkrel 13500416
+O A bkrel 13442440
+O A bkrel 13441936
+O A bkrel 13441432
+O A bkrel 13440928
+O A bkrel 13440424
+O A bkrel 13439920
+O A bkrel 13439416
+O A bkrel 13438912
+O A bkrel 13438408
+O A bkrel 13437904
+O A bkrel 13437400
+O A bkrel 13436896
+O A bkrel 13565952
+O A bkrel 13566456
+O A bkrel 13566960
+O A bkrel 13567464
+O A bkrel 13567968
+O A bkrel 13568472
+O A bkrel 13568976
+O A bkrel 13569480
+O A bkrel 13569984
+O A bkrel 13570488
+O A bkrel 13570992
+O A bkrel 13571496
+O A bkrel 13572000
+O A bkrel 13572504
+O A bkrel 13573008
+O A bkrel 13573512
+O E bkrel -1
+O E bkrel -1
+O F bkrel 13573512
+O F bkrel 13573008
+O F bkrel 13572504
+O F bkrel 13572000
+O F bkrel 13571496
+O F bkrel 13570992
+O F bkrel 13570488
+O F bkrel 13569984
+O F bkrel 13569480
+O F bkrel 13568976
+O F bkrel 13568472
+O F bkrel 13567968
+O F bkrel 13567464
+O F bkrel 13566960
+O F bkrel 13566456
+O F bkrel 13565952
+O F bkrel 13436896
+O F bkrel 13437400
+O F bkrel 13437904
+O F bkrel 13438408
+O F bkrel 13438912
+O F bkrel 13439416
+O F bkrel 13439920
+O F bkrel 13440424
+O F bkrel 13440928
+O F bkrel 13441432
+O F bkrel 13441936
+O F bkrel 13442440
+O F bkrel 13500416
+O F bkrel 13500920
+O F bkrel 13501424
+O F bkrel 13501928
+O F bkrel 13502432
+O F bkrel 13502936
+O F bkrel 13503440
+O F bkrel 13503944
+O F bkrel 13504448
+O F bkrel 13504952
+O F bkrel 13505456
+O F bkrel 13505960
+O F bkrel 13506464
+O F bkrel 13506968
+O F bkrel 13507472
+O F bkrel 13507976
+O F bkrel 13307840
+O F bkrel 13308344
+O F bkrel 13308848
+O F bkrel 13309352
+O F bkrel 13309856
+O F bkrel 13310360
+O F bkrel 13310864
+O F bkrel 13311368
+O F bkrel 13369344
+O F bkrel 13369848
+O F bkrel 13370352
+O F bkrel 13370856
+O F bkrel 13371360
+O F bkrel 13371864
+O F bkrel 13372368
+O F bkrel 13372872
+O F bkrel 13373376
+O F bkrel 13373880
+O F bkrel 13374384
+O F bkrel 13374888
+O F bkrel 13375392
+O F bkrel 13375896
+O F bkrel 13376400
+O F bkrel 13376904
+O F bkrel 13434880
+O F bkrel 13435384
+O F bkrel 13435888
+O F bkrel 13436392
+O F bkrel 13178784
+O F bkrel 13179288
+O F bkrel 13179792
+O F bkrel 13180296
+O F bkrel 13238272
+O F bkrel 13238776
+O F bkrel 13239280
+O F bkrel 13239784
+O F bkrel 13240288
+O F bkrel 13240792
+O F bkrel 13241296
+O F bkrel 13241800
+O F bkrel 13242304
+O F bkrel 13242808
+O F bkrel 13243312
+O F bkrel 13243816
+O F bkrel 13244320
+O F bkrel 13244824
+O F bkrel 13245328
+O F bkrel 13245832
+O F bkrel 13303808
+O F bkrel 13304312
+O F bkrel 13304816
+O F bkrel 13305320
+O F bkrel 13305824
+O F bkrel 13306328
+O F bkrel 13306832
+O F bkrel 13307336
+O F bkrel 13107200
+O F bkrel 13107704
+O F bkrel 13108208
+O F bkrel 13108712
+O F bkrel 13109216
+O F bkrel 13109720
+O F bkrel 13110224
+O F bkrel 13110728
+O F bkrel 13111232
+O F bkrel 13111736
+O F bkrel 13112240
+O F bkrel 13112744
+O F bkrel 13113248
+O F bkrel 13113752
+O F bkrel 13114256
+O F bkrel 13114760
+O F bkrel 13172736
+O F bkrel 13173240
+O F bkrel 13173744
+O F bkrel 13174248
+O F bkrel 13174752
+O F bkrel 13175256
+O F bkrel 13175760
+O F bkrel 13176264
+O F bkrel 13176768
+O F bkrel 13177272
+O F bkrel 13177776
+O F bkrel 13178280
+O A bkrel 13442440
+O A bkrel 13441936
+O A bkrel 13441432
+O A bkrel 13440928
+O A bkrel 13440424
+O A bkrel 13439920
+O A bkrel 13439416
+O A bkrel 13438912
+O A bkrel 13438408
+O A bkrel 13437904
+O A bkrel 13437400
+O A bkrel 13436896
+O A bkrel 13565952
+O A bkrel 13566456
+O A bkrel 13566960
+O A bkrel 13567464
+O A bkrel 13567968
+O A bkrel 13568472
+O A bkrel 13568976
+O A bkrel 13569480
+O A bkrel 13569984
+O A bkrel 13570488
+O A bkrel 13570992
+O A bkrel 13571496
+O A bkrel 13572000
+O A bkrel 13572504
+O A bkrel 13573008
+O A bkrel 13573512
+O A bkrel 13112744
+O A bkrel 13112240
+O A bkrel 13111736
+O A bkrel 13111232
+O A bkrel 13110728
+O A bkrel 13110224
+O A bkrel 13109720
+O A bkrel 13109216
+O A bkrel 13108712
+O A bkrel 13108208
+O A bkrel 13107704
+O A bkrel 13107200
+O A bkrel 13178280
+O A bkrel 13177776
+O A bkrel 13177272
+O A bkrel 13176768
+O A bkrel 13176264
+O A bkrel 13175760
+O A bkrel 13175256
+O A bkrel 13174752
+O A bkrel 13174248
+O A bkrel 13173744
+O A bkrel 13173240
+O A bkrel 13172736
+O A bkrel 13180296
+O A bkrel 13179792
+O A bkrel 13179288
+O A bkrel 13178784
+O A bkrel 13503944
+O A bkrel 13503440
+O A bkrel 13502936
+O A bkrel 13502432
+O A bkrel 13501928
+O A bkrel 13501424
+O A bkrel 13500920
+O A bkrel 13500416
+O A bkrel 13436392
+O A bkrel 13435888
+O A bkrel 13435384
+O A bkrel 13434880
+O A bkrel 13245832
+O A bkrel 13245328
+O A bkrel 13244824
+O A bkrel 13244320
+O A bkrel 13243816
+O A bkrel 13243312
+O A bkrel 13242808
+O A bkrel 13242304
+O A bkrel 13241800
+O A bkrel 13241296
+O A bkrel 13240792
+O A bkrel 13240288
+O A bkrel 13239784
+O A bkrel 13239280
+O A bkrel 13238776
+O A bkrel 13238272
+O A bkrel 13311368
+O A bkrel 13310864
+O A bkrel 13310360
+O A bkrel 13309856
+O A bkrel 13309352
+O A bkrel 13308848
+O A bkrel 13308344
+O A bkrel 13307840
+O A bkrel 13307336
+O A bkrel 13306832
+O A bkrel 13306328
+O A bkrel 13305824
+O A bkrel 13305320
+O A bkrel 13304816
+O A bkrel 13304312
+O A bkrel 13303808
+O A bkrel 13507976
+O A bkrel 13507472
+O A bkrel 13506968
+O A bkrel 13506464
+O A bkrel 13505960
+O A bkrel 13505456
+O A bkrel 13504952
+O A bkrel 13504448
+O A bkrel 13114760
+O A bkrel 13114256
+O A bkrel 13113752
+O A bkrel 13113248
+Q 24 0 1
+V 151552 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 16 0 kmalloc-256 -1
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+L 3000 0 16 16 0 kmalloc-256 -1
+L 3001 0 16 5 1 kmalloc-256 5
+L 3200 1 16 16 0 bkrel -1
+L 3216 1 16 16 0 bkrel -1
+L 3232 1 16 16 0 bkrel -1
+L 3248 1 16 16 0 bkrel -1
+L 3280 1 16 16 0 bkrel -1
+L 3296 1 16 16 0 bkrel -1
+L 3312 1 16 16 0 bkrel -1
+N bkrel 0 7 112
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 4 64 3001
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+-- Rust dump (632 lines) --
+O A kmalloc-128 4127744
+O A kmalloc-128 4127872
+O A kmalloc-128 4128000
+O F kmalloc-128 4128000
+O F kmalloc-128 4127872
+O F kmalloc-128 4127744
+Q 15 0 0
+V 86016 0
+L 1000 0 64 41 1 kmem_cache_node 41
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 9 1 kmem_cache 9
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 27 1 kmalloc-128 27
+L 1008 0 16 8 1 kmalloc-256 8
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 6 1 kmalloc-512 6
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 2 32 1008
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+O A bktight 12296192
+O A bktight 12296696
+O A bktight 12297200
+Q 18 0 0
+V 98304 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 16 0 kmalloc-256 -1
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+L 3000 0 16 16 0 kmalloc-256 -1
+L 3001 0 16 5 1 kmalloc-256 5
+L 3002 0 8 3 1 bktight 3
+N bktight 1 1 8 3002
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 4 64 3001
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+O A bktight 16384000
+O A bktight 16384504
+O A bktight 16385008
+Q 18 0 0
+V 102400 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 16 0 kmalloc-256 -1
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+L 3000 0 16 16 0 kmalloc-256 -1
+L 3001 0 16 5 1 kmalloc-256 5
+L 4000 1 16 3 1 bktight 3
+N bktight 1 1 16 4000
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 4 64 3001
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+O A bkrel 13178280
+O A bkrel 13177776
+O A bkrel 13177272
+O A bkrel 13176768
+O A bkrel 13176264
+O A bkrel 13175760
+O A bkrel 13175256
+O A bkrel 13174752
+O A bkrel 13174248
+O A bkrel 13173744
+O A bkrel 13173240
+O A bkrel 13172736
+O A bkrel 13114760
+O A bkrel 13114256
+O A bkrel 13113752
+O A bkrel 13113248
+O A bkrel 13112744
+O A bkrel 13112240
+O A bkrel 13111736
+O A bkrel 13111232
+O A bkrel 13110728
+O A bkrel 13110224
+O A bkrel 13109720
+O A bkrel 13109216
+O A bkrel 13108712
+O A bkrel 13108208
+O A bkrel 13107704
+O A bkrel 13107200
+O A bkrel 13307336
+O A bkrel 13306832
+O A bkrel 13306328
+O A bkrel 13305824
+O A bkrel 13305320
+O A bkrel 13304816
+O A bkrel 13304312
+O A bkrel 13303808
+O A bkrel 13245832
+O A bkrel 13245328
+O A bkrel 13244824
+O A bkrel 13244320
+O A bkrel 13243816
+O A bkrel 13243312
+O A bkrel 13242808
+O A bkrel 13242304
+O A bkrel 13241800
+O A bkrel 13241296
+O A bkrel 13240792
+O A bkrel 13240288
+O A bkrel 13239784
+O A bkrel 13239280
+O A bkrel 13238776
+O A bkrel 13238272
+O A bkrel 13180296
+O A bkrel 13179792
+O A bkrel 13179288
+O A bkrel 13178784
+O A bkrel 13436392
+O A bkrel 13435888
+O A bkrel 13435384
+O A bkrel 13434880
+O A bkrel 13376904
+O A bkrel 13376400
+O A bkrel 13375896
+O A bkrel 13375392
+O A bkrel 13374888
+O A bkrel 13374384
+O A bkrel 13373880
+O A bkrel 13373376
+O A bkrel 13372872
+O A bkrel 13372368
+O A bkrel 13371864
+O A bkrel 13371360
+O A bkrel 13370856
+O A bkrel 13370352
+O A bkrel 13369848
+O A bkrel 13369344
+O A bkrel 13311368
+O A bkrel 13310864
+O A bkrel 13310360
+O A bkrel 13309856
+O A bkrel 13309352
+O A bkrel 13308848
+O A bkrel 13308344
+O A bkrel 13307840
+O A bkrel 13507976
+O A bkrel 13507472
+O A bkrel 13506968
+O A bkrel 13506464
+O A bkrel 13505960
+O A bkrel 13505456
+O A bkrel 13504952
+O A bkrel 13504448
+O A bkrel 13503944
+O A bkrel 13503440
+O A bkrel 13502936
+O A bkrel 13502432
+O A bkrel 13501928
+O A bkrel 13501424
+O A bkrel 13500920
+O A bkrel 13500416
+O A bkrel 13442440
+O A bkrel 13441936
+O A bkrel 13441432
+O A bkrel 13440928
+O A bkrel 13440424
+O A bkrel 13439920
+O A bkrel 13439416
+O A bkrel 13438912
+O A bkrel 13438408
+O A bkrel 13437904
+O A bkrel 13437400
+O A bkrel 13436896
+O A bkrel 13565952
+O A bkrel 13566456
+O A bkrel 13566960
+O A bkrel 13567464
+O A bkrel 13567968
+O A bkrel 13568472
+O A bkrel 13568976
+O A bkrel 13569480
+O A bkrel 13569984
+O A bkrel 13570488
+O A bkrel 13570992
+O A bkrel 13571496
+O A bkrel 13572000
+O A bkrel 13572504
+O A bkrel 13573008
+O A bkrel 13573512
+O E bkrel -1
+O E bkrel -1
+O F bkrel 13573512
+O F bkrel 13573008
+O F bkrel 13572504
+O F bkrel 13572000
+O F bkrel 13571496
+O F bkrel 13570992
+O F bkrel 13570488
+O F bkrel 13569984
+O F bkrel 13569480
+O F bkrel 13568976
+O F bkrel 13568472
+O F bkrel 13567968
+O F bkrel 13567464
+O F bkrel 13566960
+O F bkrel 13566456
+O F bkrel 13565952
+O F bkrel 13436896
+O F bkrel 13437400
+O F bkrel 13437904
+O F bkrel 13438408
+O F bkrel 13438912
+O F bkrel 13439416
+O F bkrel 13439920
+O F bkrel 13440424
+O F bkrel 13440928
+O F bkrel 13441432
+O F bkrel 13441936
+O F bkrel 13442440
+O F bkrel 13500416
+O F bkrel 13500920
+O F bkrel 13501424
+O F bkrel 13501928
+O F bkrel 13502432
+O F bkrel 13502936
+O F bkrel 13503440
+O F bkrel 13503944
+O F bkrel 13504448
+O F bkrel 13504952
+O F bkrel 13505456
+O F bkrel 13505960
+O F bkrel 13506464
+O F bkrel 13506968
+O F bkrel 13507472
+O F bkrel 13507976
+O F bkrel 13307840
+O F bkrel 13308344
+O F bkrel 13308848
+O F bkrel 13309352
+O F bkrel 13309856
+O F bkrel 13310360
+O F bkrel 13310864
+O F bkrel 13311368
+O F bkrel 13369344
+O F bkrel 13369848
+O F bkrel 13370352
+O F bkrel 13370856
+O F bkrel 13371360
+O F bkrel 13371864
+O F bkrel 13372368
+O F bkrel 13372872
+O F bkrel 13373376
+O F bkrel 13373880
+O F bkrel 13374384
+O F bkrel 13374888
+O F bkrel 13375392
+O F bkrel 13375896
+O F bkrel 13376400
+O F bkrel 13376904
+O F bkrel 13434880
+O F bkrel 13435384
+O F bkrel 13435888
+O F bkrel 13436392
+O F bkrel 13178784
+O F bkrel 13179288
+O F bkrel 13179792
+O F bkrel 13180296
+O F bkrel 13238272
+O F bkrel 13238776
+O F bkrel 13239280
+O F bkrel 13239784
+O F bkrel 13240288
+O F bkrel 13240792
+O F bkrel 13241296
+O F bkrel 13241800
+O F bkrel 13242304
+O F bkrel 13242808
+O F bkrel 13243312
+O F bkrel 13243816
+O F bkrel 13244320
+O F bkrel 13244824
+O F bkrel 13245328
+O F bkrel 13245832
+O F bkrel 13303808
+O F bkrel 13304312
+O F bkrel 13304816
+O F bkrel 13305320
+O F bkrel 13305824
+O F bkrel 13306328
+O F bkrel 13306832
+O F bkrel 13307336
+O F bkrel 13107200
+O F bkrel 13107704
+O F bkrel 13108208
+O F bkrel 13108712
+O F bkrel 13109216
+O F bkrel 13109720
+O F bkrel 13110224
+O F bkrel 13110728
+O F bkrel 13111232
+O F bkrel 13111736
+O F bkrel 13112240
+O F bkrel 13112744
+O F bkrel 13113248
+O F bkrel 13113752
+O F bkrel 13114256
+O F bkrel 13114760
+O F bkrel 13172736
+O F bkrel 13173240
+O F bkrel 13173744
+O F bkrel 13174248
+O F bkrel 13174752
+O F bkrel 13175256
+O F bkrel 13175760
+O F bkrel 13176264
+O F bkrel 13176768
+O F bkrel 13177272
+O F bkrel 13177776
+O F bkrel 13178280
+O A bkrel 13442440
+O A bkrel 13441936
+O A bkrel 13441432
+O A bkrel 13440928
+O A bkrel 13440424
+O A bkrel 13439920
+O A bkrel 13439416
+O A bkrel 13438912
+O A bkrel 13438408
+O A bkrel 13437904
+O A bkrel 13437400
+O A bkrel 13436896
+O A bkrel 13565952
+O A bkrel 13566456
+O A bkrel 13566960
+O A bkrel 13567464
+O A bkrel 13567968
+O A bkrel 13568472
+O A bkrel 13568976
+O A bkrel 13569480
+O A bkrel 13569984
+O A bkrel 13570488
+O A bkrel 13570992
+O A bkrel 13571496
+O A bkrel 13572000
+O A bkrel 13572504
+O A bkrel 13573008
+O A bkrel 13573512
+O A bkrel 13112744
+O A bkrel 13112240
+O A bkrel 13111736
+O A bkrel 13111232
+O A bkrel 13110728
+O A bkrel 13110224
+O A bkrel 13109720
+O A bkrel 13109216
+O A bkrel 13108712
+O A bkrel 13108208
+O A bkrel 13107704
+O A bkrel 13107200
+O A bkrel 13178280
+O A bkrel 13177776
+O A bkrel 13177272
+O A bkrel 13176768
+O A bkrel 13176264
+O A bkrel 13175760
+O A bkrel 13175256
+O A bkrel 13174752
+O A bkrel 13174248
+O A bkrel 13173744
+O A bkrel 13173240
+O A bkrel 13172736
+O A bkrel 13180296
+O A bkrel 13179792
+O A bkrel 13179288
+O A bkrel 13178784
+O A bkrel 13503944
+O A bkrel 13503440
+O A bkrel 13502936
+O A bkrel 13502432
+O A bkrel 13501928
+O A bkrel 13501424
+O A bkrel 13500920
+O A bkrel 13500416
+O A bkrel 13436392
+O A bkrel 13435888
+O A bkrel 13435384
+O A bkrel 13434880
+O A bkrel 13245832
+O A bkrel 13245328
+O A bkrel 13244824
+O A bkrel 13244320
+O A bkrel 13243816
+O A bkrel 13243312
+O A bkrel 13242808
+O A bkrel 13242304
+O A bkrel 13241800
+O A bkrel 13241296
+O A bkrel 13240792
+O A bkrel 13240288
+O A bkrel 13239784
+O A bkrel 13239280
+O A bkrel 13238776
+O A bkrel 13238272
+O A bkrel 13311368
+O A bkrel 13310864
+O A bkrel 13310360
+O A bkrel 13309856
+O A bkrel 13309352
+O A bkrel 13308848
+O A bkrel 13308344
+O A bkrel 13307840
+O A bkrel 13307336
+O A bkrel 13306832
+O A bkrel 13306328
+O A bkrel 13305824
+O A bkrel 13305320
+O A bkrel 13304816
+O A bkrel 13304312
+O A bkrel 13303808
+O A bkrel 13507976
+O A bkrel 13507472
+O A bkrel 13506968
+O A bkrel 13506464
+O A bkrel 13505960
+O A bkrel 13505456
+O A bkrel 13504952
+O A bkrel 13504448
+O A bkrel 13114760
+O A bkrel 13114256
+O A bkrel 13113752
+O A bkrel 13113248
+Q 24 0 1
+V 151552 0
+L 1000 0 64 42 1 kmem_cache_node 42
+L 1001 0 16 16 0 kmem_cache -1
+L 1002 0 16 16 0 kmem_cache -1
+L 1003 0 16 10 1 kmem_cache 10
+L 1004 0 64 64 0 kmalloc-64 -1
+L 1005 0 64 2 1 kmalloc-64 2
+L 1006 0 16 16 0 kmalloc-256 -1
+L 1007 0 32 24 1 kmalloc-128 24
+L 1008 0 16 16 0 kmalloc-256 -1
+L 2000 1 16 16 0 kmalloc-512 -1
+L 2002 1 16 16 0 kmalloc-512 -1
+L 2004 1 16 16 0 kmalloc-512 -1
+L 2006 1 16 16 0 kmalloc-512 -1
+L 2008 1 16 16 0 kmalloc-512 -1
+L 2010 1 16 5 1 kmalloc-512 5
+L 3000 0 16 16 0 kmalloc-256 -1
+L 3001 0 16 5 1 kmalloc-256 5
+L 3200 1 16 16 0 bkrel -1
+L 3216 1 16 16 0 bkrel -1
+L 3232 1 16 16 0 bkrel -1
+L 3248 1 16 16 0 bkrel -1
+L 3280 1 16 16 0 bkrel -1
+L 3296 1 16 16 0 bkrel -1
+L 3312 1 16 16 0 bkrel -1
+N bkrel 0 7 112
+N dma-kmalloc-128 0 0 0
+N dma-kmalloc-16 0 0 0
+N dma-kmalloc-192 0 0 0
+N dma-kmalloc-1k 0 0 0
+N dma-kmalloc-256 0 0 0
+N dma-kmalloc-2k 0 0 0
+N dma-kmalloc-32 0 0 0
+N dma-kmalloc-4k 0 0 0
+N dma-kmalloc-512 0 0 0
+N dma-kmalloc-64 0 0 0
+N dma-kmalloc-8 0 0 0
+N dma-kmalloc-8k 0 0 0
+N dma-kmalloc-96 0 0 0
+N kmalloc-128 1 1 32 1007
+N kmalloc-16 0 0 0
+N kmalloc-192 0 0 0
+N kmalloc-1k 0 0 0
+N kmalloc-256 1 4 64 3001
+N kmalloc-2k 0 0 0
+N kmalloc-32 0 0 0
+N kmalloc-4k 0 0 0
+N kmalloc-512 1 6 96 2010
+N kmalloc-64 1 2 128 1005
+N kmalloc-8 0 0 0
+N kmalloc-8k 0 0 0
+N kmalloc-96 0 0 0
+N kmalloc-rcl-128 0 0 0
+N kmalloc-rcl-16 0 0 0
+N kmalloc-rcl-192 0 0 0
+N kmalloc-rcl-1k 0 0 0
+N kmalloc-rcl-256 0 0 0
+N kmalloc-rcl-2k 0 0 0
+N kmalloc-rcl-32 0 0 0
+N kmalloc-rcl-4k 0 0 0
+N kmalloc-rcl-512 0 0 0
+N kmalloc-rcl-64 0 0 0
+N kmalloc-rcl-8 0 0 0
+N kmalloc-rcl-8k 0 0 0
+N kmalloc-rcl-96 0 0 0
+N kmem_cache 1 3 48 1003
+N kmem_cache_node 1 1 64 1000
+BYTE-IDENTICAL: the pin and the mirror agree on every record
+== 4/4 observations ==
+observations: 4 scenarios -> /tmp/tmp5qhjkwc9/linux
+observations: 4 scenarios -> /tmp/tmp5qhjkwc9/rust
+== PASS ==
+
+Exit 0
+
+Observations linux
+{"input": {"scenario": "bk-map", "family": "mapping"}, "internal": {"path": [{"rec": "op-A", "cache": "kmalloc-128", "obj": 4127744}, {"rec": "op-A", "cache": "kmalloc-128", "obj": 4127872}, {"rec": "op-A", "cache": "kmalloc-128", "obj": 4128000}, {"rec": "op-F", "cache": "kmalloc-128", "obj": 4128000}, {"rec": "op-F", "cache": "kmalloc-128", "obj": 4127872}, {"rec": "op-F", "cache": "kmalloc-128", "obj": 4127744}, {"rec": "Q", "slabs": 15, "o0_left": 0, "o1_left": 0}, {"rec": "V", "unreclaimable": 86016, "reclaimable": 0}, {"rec": "L", "pfn": 1000, "order": 0, "objects": 64, "inuse": 41, "on_partial": 1, "cache": "kmem_cache_node", "freelist_head": 41}, {"rec": "L", "pfn": 1001, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1002, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1003, "order": 0, "objects": 16, "inuse": 9, "on_partial": 1, "cache": "kmem_cache", "freelist_head": 9}, {"rec": "L", "pfn": 1004, "order": 0, "objects": 64, "inuse": 64, "on_partial": 0, "cache": "kmalloc-64", "freelist_head": -1}, {"rec": "L", "pfn": 1005, "order": 0, "objects": 64, "inuse": 2, "on_partial": 1, "cache": "kmalloc-64", "freelist_head": 2}, {"rec": "L", "pfn": 1006, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 1007, "order": 0, "objects": 32, "inuse": 27, "on_partial": 1, "cache": "kmalloc-128", "freelist_head": 27}, {"rec": "L", "pfn": 1008, "order": 0, "objects": 16, "inuse": 8, "on_partial": 1, "cache": "kmalloc-256", "freelist_head": 8}, {"rec": "L", "pfn": 2000, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2002, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2004, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2006, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2008, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2010, "order": 1, "objects": 16, "inuse": 6, "on_partial": 1, "cache": "kmalloc-512", "freelist_head": 6}, {"rec": "N", "cache": "dma-kmalloc-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-128", "nr_partial": 1, "nr_slabs": 1, "total_objects": 32, "partial_pfns": [1007]}, {"rec": "N", "cache": "kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-256", "nr_partial": 1, "nr_slabs": 2, "total_objects": 32, "partial_pfns": [1008]}, {"rec": "N", "cache": "kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-512", "nr_partial": 1, "nr_slabs": 6, "total_objects": 96, "partial_pfns": [2010]}, {"rec": "N", "cache": "kmalloc-64", "nr_partial": 1, "nr_slabs": 2, "total_objects": 128, "partial_pfns": [1005]}, {"rec": "N", "cache": "kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmem_cache", "nr_partial": 1, "nr_slabs": 3, "total_objects": 48, "partial_pfns": [1003]}, {"rec": "N", "cache": "kmem_cache_node", "nr_partial": 1, "nr_slabs": 1, "total_objects": 64, "partial_pfns": [1000]}]}, "external": {"ops": [{"op": "A", "cache": "kmalloc-128", "obj": 4127744}, {"op": "A", "cache": "kmalloc-128", "obj": 4127872}, {"op": "A", "cache": "kmalloc-128", "obj": 4128000}, {"op": "F", "cache": "kmalloc-128", "obj": 4128000}, {"op": "F", "cache": "kmalloc-128", "obj": 4127872}, {"op": "F", "cache": "kmalloc-128", "obj": 4127744}]}}
+{"input": {"scenario": "bk-fallback", "family": "fallback"}, "internal": {"path": [{"rec": "op-A", "cache": "bktight", "obj": 12296192}, {"rec": "op-A", "cache": "bktight", "obj": 12296696}, {"rec": "op-A", "cache": "bktight", "obj": 12297200}, {"rec": "Q", "slabs": 18, "o0_left": 0, "o1_left": 0}, {"rec": "V", "unreclaimable": 98304, "reclaimable": 0}, {"rec": "L", "pfn": 1000, "order": 0, "objects": 64, "inuse": 42, "on_partial": 1, "cache": "kmem_cache_node", "freelist_head": 42}, {"rec": "L", "pfn": 1001, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1002, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1003, "order": 0, "objects": 16, "inuse": 10, "on_partial": 1, "cache": "kmem_cache", "freelist_head": 10}, {"rec": "L", "pfn": 1004, "order": 0, "objects": 64, "inuse": 64, "on_partial": 0, "cache": "kmalloc-64", "freelist_head": -1}, {"rec": "L", "pfn": 1005, "order": 0, "objects": 64, "inuse": 2, "on_partial": 1, "cache": "kmalloc-64", "freelist_head": 2}, {"rec": "L", "pfn": 1006, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 1007, "order": 0, "objects": 32, "inuse": 24, "on_partial": 1, "cache": "kmalloc-128", "freelist_head": 24}, {"rec": "L", "pfn": 1008, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 2000, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2002, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2004, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2006, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2008, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2010, "order": 1, "objects": 16, "inuse": 5, "on_partial": 1, "cache": "kmalloc-512", "freelist_head": 5}, {"rec": "L", "pfn": 3000, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 3001, "order": 0, "objects": 16, "inuse": 5, "on_partial": 1, "cache": "kmalloc-256", "freelist_head": 5}, {"rec": "L", "pfn": 3002, "order": 0, "objects": 8, "inuse": 3, "on_partial": 1, "cache": "bktight", "freelist_head": 3}, {"rec": "N", "cache": "bktight", "nr_partial": 1, "nr_slabs": 1, "total_objects": 8, "partial_pfns": [3002]}, {"rec": "N", "cache": "dma-kmalloc-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-128", "nr_partial": 1, "nr_slabs": 1, "total_objects": 32, "partial_pfns": [1007]}, {"rec": "N", "cache": "kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-256", "nr_partial": 1, "nr_slabs": 4, "total_objects": 64, "partial_pfns": [3001]}, {"rec": "N", "cache": "kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-512", "nr_partial": 1, "nr_slabs": 6, "total_objects": 96, "partial_pfns": [2010]}, {"rec": "N", "cache": "kmalloc-64", "nr_partial": 1, "nr_slabs": 2, "total_objects": 128, "partial_pfns": [1005]}, {"rec": "N", "cache": "kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmem_cache", "nr_partial": 1, "nr_slabs": 3, "total_objects": 48, "partial_pfns": [1003]}, {"rec": "N", "cache": "kmem_cache_node", "nr_partial": 1, "nr_slabs": 1, "total_objects": 64, "partial_pfns": [1000]}]}, "external": {"ops": [{"op": "A", "cache": "bktight", "obj": 12296192}, {"op": "A", "cache": "bktight", "obj": 12296696}, {"op": "A", "cache": "bktight", "obj": 12297200}]}}
+{"input": {"scenario": "bk-oo", "family": "order-config"}, "internal": {"path": [{"rec": "op-A", "cache": "bktight", "obj": 16384000}, {"rec": "op-A", "cache": "bktight", "obj": 16384504}, {"rec": "op-A", "cache": "bktight", "obj": 16385008}, {"rec": "Q", "slabs": 18, "o0_left": 0, "o1_left": 0}, {"rec": "V", "unreclaimable": 102400, "reclaimable": 0}, {"rec": "L", "pfn": 1000, "order": 0, "objects": 64, "inuse": 42, "on_partial": 1, "cache": "kmem_cache_node", "freelist_head": 42}, {"rec": "L", "pfn": 1001, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1002, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1003, "order": 0, "objects": 16, "inuse": 10, "on_partial": 1, "cache": "kmem_cache", "freelist_head": 10}, {"rec": "L", "pfn": 1004, "order": 0, "objects": 64, "inuse": 64, "on_partial": 0, "cache": "kmalloc-64", "freelist_head": -1}, {"rec": "L", "pfn": 1005, "order": 0, "objects": 64, "inuse": 2, "on_partial": 1, "cache": "kmalloc-64", "freelist_head": 2}, {"rec": "L", "pfn": 1006, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 1007, "order": 0, "objects": 32, "inuse": 24, "on_partial": 1, "cache": "kmalloc-128", "freelist_head": 24}, {"rec": "L", "pfn": 1008, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 2000, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2002, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2004, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2006, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2008, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2010, "order": 1, "objects": 16, "inuse": 5, "on_partial": 1, "cache": "kmalloc-512", "freelist_head": 5}, {"rec": "L", "pfn": 3000, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 3001, "order": 0, "objects": 16, "inuse": 5, "on_partial": 1, "cache": "kmalloc-256", "freelist_head": 5}, {"rec": "L", "pfn": 4000, "order": 1, "objects": 16, "inuse": 3, "on_partial": 1, "cache": "bktight", "freelist_head": 3}, {"rec": "N", "cache": "bktight", "nr_partial": 1, "nr_slabs": 1, "total_objects": 16, "partial_pfns": [4000]}, {"rec": "N", "cache": "dma-kmalloc-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-128", "nr_partial": 1, "nr_slabs": 1, "total_objects": 32, "partial_pfns": [1007]}, {"rec": "N", "cache": "kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-256", "nr_partial": 1, "nr_slabs": 4, "total_objects": 64, "partial_pfns": [3001]}, {"rec": "N", "cache": "kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-512", "nr_partial": 1, "nr_slabs": 6, "total_objects": 96, "partial_pfns": [2010]}, {"rec": "N", "cache": "kmalloc-64", "nr_partial": 1, "nr_slabs": 2, "total_objects": 128, "partial_pfns": [1005]}, {"rec": "N", "cache": "kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmem_cache", "nr_partial": 1, "nr_slabs": 3, "total_objects": 48, "partial_pfns": [1003]}, {"rec": "N", "cache": "kmem_cache_node", "nr_partial": 1, "nr_slabs": 1, "total_objects": 64, "partial_pfns": [1000]}]}, "external": {"ops": [{"op": "A", "cache": "bktight", "obj": 16384000}, {"op": "A", "cache": "bktight", "obj": 16384504}, {"op": "A", "cache": "bktight", "obj": 16385008}]}}
+{"input": {"scenario": "bk-release", "family": "release-under-pressure"}, "internal": {"path": [{"rec": "op-A", "cache": "bkrel", "obj": 13178280}, {"rec": "op-A", "cache": "bkrel", "obj": 13177776}, {"rec": "op-A", "cache": "bkrel", "obj": 13177272}, {"rec": "op-A", "cache": "bkrel", "obj": 13176768}, {"rec": "op-A", "cache": "bkrel", "obj": 13176264}, {"rec": "op-A", "cache": "bkrel", "obj": 13175760}, {"rec": "op-A", "cache": "bkrel", "obj": 13175256}, {"rec": "op-A", "cache": "bkrel", "obj": 13174752}, {"rec": "op-A", "cache": "bkrel", "obj": 13174248}, {"rec": "op-A", "cache": "bkrel", "obj": 13173744}, {"rec": "op-A", "cache": "bkrel", "obj": 13173240}, {"rec": "op-A", "cache": "bkrel", "obj": 13172736}, {"rec": "op-A", "cache": "bkrel", "obj": 13114760}, {"rec": "op-A", "cache": "bkrel", "obj": 13114256}, {"rec": "op-A", "cache": "bkrel", "obj": 13113752}, {"rec": "op-A", "cache": "bkrel", "obj": 13113248}, {"rec": "op-A", "cache": "bkrel", "obj": 13112744}, {"rec": "op-A", "cache": "bkrel", "obj": 13112240}, {"rec": "op-A", "cache": "bkrel", "obj": 13111736}, {"rec": "op-A", "cache": "bkrel", "obj": 13111232}, {"rec": "op-A", "cache": "bkrel", "obj": 13110728}, {"rec": "op-A", "cache": "bkrel", "obj": 13110224}, {"rec": "op-A", "cache": "bkrel", "obj": 13109720}, {"rec": "op-A", "cache": "bkrel", "obj": 13109216}, {"rec": "op-A", "cache": "bkrel", "obj": 13108712}, {"rec": "op-A", "cache": "bkrel", "obj": 13108208}, {"rec": "op-A", "cache": "bkrel", "obj": 13107704}, {"rec": "op-A", "cache": "bkrel", "obj": 13107200}, {"rec": "op-A", "cache": "bkrel", "obj": 13307336}, {"rec": "op-A", "cache": "bkrel", "obj": 13306832}, {"rec": "op-A", "cache": "bkrel", "obj": 13306328}, {"rec": "op-A", "cache": "bkrel", "obj": 13305824}, {"rec": "op-A", "cache": "bkrel", "obj": 13305320}, {"rec": "op-A", "cache": "bkrel", "obj": 13304816}, {"rec": "op-A", "cache": "bkrel", "obj": 13304312}, {"rec": "op-A", "cache": "bkrel", "obj": 13303808}, {"rec": "op-A", "cache": "bkrel", "obj": 13245832}, {"rec": "op-A", "cache": "bkrel", "obj": 13245328}, {"rec": "op-A", "cache": "bkrel", "obj": 13244824}, {"rec": "op-A", "cache": "bkrel", "obj": 13244320}, {"rec": "op-A", "cache": "bkrel", "obj": 13243816}, {"rec": "op-A", "cache": "bkrel", "obj": 13243312}, {"rec": "op-A", "cache": "bkrel", "obj": 13242808}, {"rec": "op-A", "cache": "bkrel", "obj": 13242304}, {"rec": "op-A", "cache": "bkrel", "obj": 13241800}, {"rec": "op-A", "cache": "bkrel", "obj": 13241296}, {"rec": "op-A", "cache": "bkrel", "obj": 13240792}, {"rec": "op-A", "cache": "bkrel", "obj": 13240288}, {"rec": "op-A", "cache": "bkrel", "obj": 13239784}, {"rec": "op-A", "cache": "bkrel", "obj": 13239280}, {"rec": "op-A", "cache": "bkrel", "obj": 13238776}, {"rec": "op-A", "cache": "bkrel", "obj": 13238272}, {"rec": "op-A", "cache": "bkrel", "obj": 13180296}, {"rec": "op-A", "cache": "bkrel", "obj": 13179792}, {"rec": "op-A", "cache": "bkrel", "obj": 13179288}, {"rec": "op-A", "cache": "bkrel", "obj": 13178784}, {"rec": "op-A", "cache": "bkrel", "obj": 13436392}, {"rec": "op-A", "cache": "bkrel", "obj": 13435888}, {"rec": "op-A", "cache": "bkrel", "obj": 13435384}, {"rec": "op-A", "cache": "bkrel", "obj": 13434880}, {"rec": "op-A", "cache": "bkrel", "obj": 13376904}, {"rec": "op-A", "cache": "bkrel", "obj": 13376400}, {"rec": "op-A", "cache": "bkrel", "obj": 13375896}, {"rec": "op-A", "cache": "bkrel", "obj": 13375392}, {"rec": "op-A", "cache": "bkrel", "obj": 13374888}, {"rec": "op-A", "cache": "bkrel", "obj": 13374384}, {"rec": "op-A", "cache": "bkrel", "obj": 13373880}, {"rec": "op-A", "cache": "bkrel", "obj": 13373376}, {"rec": "op-A", "cache": "bkrel", "obj": 13372872}, {"rec": "op-A", "cache": "bkrel", "obj": 13372368}, {"rec": "op-A", "cache": "bkrel", "obj": 13371864}, {"rec": "op-A", "cache": "bkrel", "obj": 13371360}, {"rec": "op-A", "cache": "bkrel", "obj": 13370856}, {"rec": "op-A", "cache": "bkrel", "obj": 13370352}, {"rec": "op-A", "cache": "bkrel", "obj": 13369848}, {"rec": "op-A", "cache": "bkrel", "obj": 13369344}, {"rec": "op-A", "cache": "bkrel", "obj": 13311368}, {"rec": "op-A", "cache": "bkrel", "obj": 13310864}, {"rec": "op-A", "cache": "bkrel", "obj": 13310360}, {"rec": "op-A", "cache": "bkrel", "obj": 13309856}, {"rec": "op-A", "cache": "bkrel", "obj": 13309352}, {"rec": "op-A", "cache": "bkrel", "obj": 13308848}, {"rec": "op-A", "cache": "bkrel", "obj": 13308344}, {"rec": "op-A", "cache": "bkrel", "obj": 13307840}, {"rec": "op-A", "cache": "bkrel", "obj": 13507976}, {"rec": "op-A", "cache": "bkrel", "obj": 13507472}, {"rec": "op-A", "cache": "bkrel", "obj": 13506968}, {"rec": "op-A", "cache": "bkrel", "obj": 13506464}, {"rec": "op-A", "cache": "bkrel", "obj": 13505960}, {"rec": "op-A", "cache": "bkrel", "obj": 13505456}, {"rec": "op-A", "cache": "bkrel", "obj": 13504952}, {"rec": "op-A", "cache": "bkrel", "obj": 13504448}, {"rec": "op-A", "cache": "bkrel", "obj": 13503944}, {"rec": "op-A", "cache": "bkrel", "obj": 13503440}, {"rec": "op-A", "cache": "bkrel", "obj": 13502936}, {"rec": "op-A", "cache": "bkrel", "obj": 13502432}, {"rec": "op-A", "cache": "bkrel", "obj": 13501928}, {"rec": "op-A", "cache": "bkrel", "obj": 13501424}, {"rec": "op-A", "cache": "bkrel", "obj": 13500920}, {"rec": "op-A", "cache": "bkrel", "obj": 13500416}, {"rec": "op-A", "cache": "bkrel", "obj": 13442440}, {"rec": "op-A", "cache": "bkrel", "obj": 13441936}, {"rec": "op-A", "cache": "bkrel", "obj": 13441432}, {"rec": "op-A", "cache": "bkrel", "obj": 13440928}, {"rec": "op-A", "cache": "bkrel", "obj": 13440424}, {"rec": "op-A", "cache": "bkrel", "obj": 13439920}, {"rec": "op-A", "cache": "bkrel", "obj": 13439416}, {"rec": "op-A", "cache": "bkrel", "obj": 13438912}, {"rec": "op-A", "cache": "bkrel", "obj": 13438408}, {"rec": "op-A", "cache": "bkrel", "obj": 13437904}, {"rec": "op-A", "cache": "bkrel", "obj": 13437400}, {"rec": "op-A", "cache": "bkrel", "obj": 13436896}, {"rec": "op-A", "cache": "bkrel", "obj": 13565952}, {"rec": "op-A", "cache": "bkrel", "obj": 13566456}, {"rec": "op-A", "cache": "bkrel", "obj": 13566960}, {"rec": "op-A", "cache": "bkrel", "obj": 13567464}, {"rec": "op-A", "cache": "bkrel", "obj": 13567968}, {"rec": "op-A", "cache": "bkrel", "obj": 13568472}, {"rec": "op-A", "cache": "bkrel", "obj": 13568976}, {"rec": "op-A", "cache": "bkrel", "obj": 13569480}, {"rec": "op-A", "cache": "bkrel", "obj": 13569984}, {"rec": "op-A", "cache": "bkrel", "obj": 13570488}, {"rec": "op-A", "cache": "bkrel", "obj": 13570992}, {"rec": "op-A", "cache": "bkrel", "obj": 13571496}, {"rec": "op-A", "cache": "bkrel", "obj": 13572000}, {"rec": "op-A", "cache": "bkrel", "obj": 13572504}, {"rec": "op-A", "cache": "bkrel", "obj": 13573008}, {"rec": "op-A", "cache": "bkrel", "obj": 13573512}, {"rec": "alloc-fail", "cache": "bkrel"}, {"rec": "alloc-fail", "cache": "bkrel"}, {"rec": "op-F", "cache": "bkrel", "obj": 13573512}, {"rec": "op-F", "cache": "bkrel", "obj": 13573008}, {"rec": "op-F", "cache": "bkrel", "obj": 13572504}, {"rec": "op-F", "cache": "bkrel", "obj": 13572000}, {"rec": "op-F", "cache": "bkrel", "obj": 13571496}, {"rec": "op-F", "cache": "bkrel", "obj": 13570992}, {"rec": "op-F", "cache": "bkrel", "obj": 13570488}, {"rec": "op-F", "cache": "bkrel", "obj": 13569984}, {"rec": "op-F", "cache": "bkrel", "obj": 13569480}, {"rec": "op-F", "cache": "bkrel", "obj": 13568976}, {"rec": "op-F", "cache": "bkrel", "obj": 13568472}, {"rec": "op-F", "cache": "bkrel", "obj": 13567968}, {"rec": "op-F", "cache": "bkrel", "obj": 13567464}, {"rec": "op-F", "cache": "bkrel", "obj": 13566960}, {"rec": "op-F", "cache": "bkrel", "obj": 13566456}, {"rec": "op-F", "cache": "bkrel", "obj": 13565952}, {"rec": "op-F", "cache": "bkrel", "obj": 13436896}, {"rec": "op-F", "cache": "bkrel", "obj": 13437400}, {"rec": "op-F", "cache": "bkrel", "obj": 13437904}, {"rec": "op-F", "cache": "bkrel", "obj": 13438408}, {"rec": "op-F", "cache": "bkrel", "obj": 13438912}, {"rec": "op-F", "cache": "bkrel", "obj": 13439416}, {"rec": "op-F", "cache": "bkrel", "obj": 13439920}, {"rec": "op-F", "cache": "bkrel", "obj": 13440424}, {"rec": "op-F", "cache": "bkrel", "obj": 13440928}, {"rec": "op-F", "cache": "bkrel", "obj": 13441432}, {"rec": "op-F", "cache": "bkrel", "obj": 13441936}, {"rec": "op-F", "cache": "bkrel", "obj": 13442440}, {"rec": "op-F", "cache": "bkrel", "obj": 13500416}, {"rec": "op-F", "cache": "bkrel", "obj": 13500920}, {"rec": "op-F", "cache": "bkrel", "obj": 13501424}, {"rec": "op-F", "cache": "bkrel", "obj": 13501928}, {"rec": "op-F", "cache": "bkrel", "obj": 13502432}, {"rec": "op-F", "cache": "bkrel", "obj": 13502936}, {"rec": "op-F", "cache": "bkrel", "obj": 13503440}, {"rec": "op-F", "cache": "bkrel", "obj": 13503944}, {"rec": "op-F", "cache": "bkrel", "obj": 13504448}, {"rec": "op-F", "cache": "bkrel", "obj": 13504952}, {"rec": "op-F", "cache": "bkrel", "obj": 13505456}, {"rec": "op-F", "cache": "bkrel", "obj": 13505960}, {"rec": "op-F", "cache": "bkrel", "obj": 13506464}, {"rec": "op-F", "cache": "bkrel", "obj": 13506968}, {"rec": "op-F", "cache": "bkrel", "obj": 13507472}, {"rec": "op-F", "cache": "bkrel", "obj": 13507976}, {"rec": "op-F", "cache": "bkrel", "obj": 13307840}, {"rec": "op-F", "cache": "bkrel", "obj": 13308344}, {"rec": "op-F", "cache": "bkrel", "obj": 13308848}, {"rec": "op-F", "cache": "bkrel", "obj": 13309352}, {"rec": "op-F", "cache": "bkrel", "obj": 13309856}, {"rec": "op-F", "cache": "bkrel", "obj": 13310360}, {"rec": "op-F", "cache": "bkrel", "obj": 13310864}, {"rec": "op-F", "cache": "bkrel", "obj": 13311368}, {"rec": "op-F", "cache": "bkrel", "obj": 13369344}, {"rec": "op-F", "cache": "bkrel", "obj": 13369848}, {"rec": "op-F", "cache": "bkrel", "obj": 13370352}, {"rec": "op-F", "cache": "bkrel", "obj": 13370856}, {"rec": "op-F", "cache": "bkrel", "obj": 13371360}, {"rec": "op-F", "cache": "bkrel", "obj": 13371864}, {"rec": "op-F", "cache": "bkrel", "obj": 13372368}, {"rec": "op-F", "cache": "bkrel", "obj": 13372872}, {"rec": "op-F", "cache": "bkrel", "obj": 13373376}, {"rec": "op-F", "cache": "bkrel", "obj": 13373880}, {"rec": "op-F", "cache": "bkrel", "obj": 13374384}, {"rec": "op-F", "cache": "bkrel", "obj": 13374888}, {"rec": "op-F", "cache": "bkrel", "obj": 13375392}, {"rec": "op-F", "cache": "bkrel", "obj": 13375896}, {"rec": "op-F", "cache": "bkrel", "obj": 13376400}, {"rec": "op-F", "cache": "bkrel", "obj": 13376904}, {"rec": "op-F", "cache": "bkrel", "obj": 13434880}, {"rec": "op-F", "cache": "bkrel", "obj": 13435384}, {"rec": "op-F", "cache": "bkrel", "obj": 13435888}, {"rec": "op-F", "cache": "bkrel", "obj": 13436392}, {"rec": "op-F", "cache": "bkrel", "obj": 13178784}, {"rec": "op-F", "cache": "bkrel", "obj": 13179288}, {"rec": "op-F", "cache": "bkrel", "obj": 13179792}, {"rec": "op-F", "cache": "bkrel", "obj": 13180296}, {"rec": "op-F", "cache": "bkrel", "obj": 13238272}, {"rec": "op-F", "cache": "bkrel", "obj": 13238776}, {"rec": "op-F", "cache": "bkrel", "obj": 13239280}, {"rec": "op-F", "cache": "bkrel", "obj": 13239784}, {"rec": "op-F", "cache": "bkrel", "obj": 13240288}, {"rec": "op-F", "cache": "bkrel", "obj": 13240792}, {"rec": "op-F", "cache": "bkrel", "obj": 13241296}, {"rec": "op-F", "cache": "bkrel", "obj": 13241800}, {"rec": "op-F", "cache": "bkrel", "obj": 13242304}, {"rec": "op-F", "cache": "bkrel", "obj": 13242808}, {"rec": "op-F", "cache": "bkrel", "obj": 13243312}, {"rec": "op-F", "cache": "bkrel", "obj": 13243816}, {"rec": "op-F", "cache": "bkrel", "obj": 13244320}, {"rec": "op-F", "cache": "bkrel", "obj": 13244824}, {"rec": "op-F", "cache": "bkrel", "obj": 13245328}, {"rec": "op-F", "cache": "bkrel", "obj": 13245832}, {"rec": "op-F", "cache": "bkrel", "obj": 13303808}, {"rec": "op-F", "cache": "bkrel", "obj": 13304312}, {"rec": "op-F", "cache": "bkrel", "obj": 13304816}, {"rec": "op-F", "cache": "bkrel", "obj": 13305320}, {"rec": "op-F", "cache": "bkrel", "obj": 13305824}, {"rec": "op-F", "cache": "bkrel", "obj": 13306328}, {"rec": "op-F", "cache": "bkrel", "obj": 13306832}, {"rec": "op-F", "cache": "bkrel", "obj": 13307336}, {"rec": "op-F", "cache": "bkrel", "obj": 13107200}, {"rec": "op-F", "cache": "bkrel", "obj": 13107704}, {"rec": "op-F", "cache": "bkrel", "obj": 13108208}, {"rec": "op-F", "cache": "bkrel", "obj": 13108712}, {"rec": "op-F", "cache": "bkrel", "obj": 13109216}, {"rec": "op-F", "cache": "bkrel", "obj": 13109720}, {"rec": "op-F", "cache": "bkrel", "obj": 13110224}, {"rec": "op-F", "cache": "bkrel", "obj": 13110728}, {"rec": "op-F", "cache": "bkrel", "obj": 13111232}, {"rec": "op-F", "cache": "bkrel", "obj": 13111736}, {"rec": "op-F", "cache": "bkrel", "obj": 13112240}, {"rec": "op-F", "cache": "bkrel", "obj": 13112744}, {"rec": "op-F", "cache": "bkrel", "obj": 13113248}, {"rec": "op-F", "cache": "bkrel", "obj": 13113752}, {"rec": "op-F", "cache": "bkrel", "obj": 13114256}, {"rec": "op-F", "cache": "bkrel", "obj": 13114760}, {"rec": "op-F", "cache": "bkrel", "obj": 13172736}, {"rec": "op-F", "cache": "bkrel", "obj": 13173240}, {"rec": "op-F", "cache": "bkrel", "obj": 13173744}, {"rec": "op-F", "cache": "bkrel", "obj": 13174248}, {"rec": "op-F", "cache": "bkrel", "obj": 13174752}, {"rec": "op-F", "cache": "bkrel", "obj": 13175256}, {"rec": "op-F", "cache": "bkrel", "obj": 13175760}, {"rec": "op-F", "cache": "bkrel", "obj": 13176264}, {"rec": "op-F", "cache": "bkrel", "obj": 13176768}, {"rec": "op-F", "cache": "bkrel", "obj": 13177272}, {"rec": "op-F", "cache": "bkrel", "obj": 13177776}, {"rec": "op-F", "cache": "bkrel", "obj": 13178280}, {"rec": "op-A", "cache": "bkrel", "obj": 13442440}, {"rec": "op-A", "cache": "bkrel", "obj": 13441936}, {"rec": "op-A", "cache": "bkrel", "obj": 13441432}, {"rec": "op-A", "cache": "bkrel", "obj": 13440928}, {"rec": "op-A", "cache": "bkrel", "obj": 13440424}, {"rec": "op-A", "cache": "bkrel", "obj": 13439920}, {"rec": "op-A", "cache": "bkrel", "obj": 13439416}, {"rec": "op-A", "cache": "bkrel", "obj": 13438912}, {"rec": "op-A", "cache": "bkrel", "obj": 13438408}, {"rec": "op-A", "cache": "bkrel", "obj": 13437904}, {"rec": "op-A", "cache": "bkrel", "obj": 13437400}, {"rec": "op-A", "cache": "bkrel", "obj": 13436896}, {"rec": "op-A", "cache": "bkrel", "obj": 13565952}, {"rec": "op-A", "cache": "bkrel", "obj": 13566456}, {"rec": "op-A", "cache": "bkrel", "obj": 13566960}, {"rec": "op-A", "cache": "bkrel", "obj": 13567464}, {"rec": "op-A", "cache": "bkrel", "obj": 13567968}, {"rec": "op-A", "cache": "bkrel", "obj": 13568472}, {"rec": "op-A", "cache": "bkrel", "obj": 13568976}, {"rec": "op-A", "cache": "bkrel", "obj": 13569480}, {"rec": "op-A", "cache": "bkrel", "obj": 13569984}, {"rec": "op-A", "cache": "bkrel", "obj": 13570488}, {"rec": "op-A", "cache": "bkrel", "obj": 13570992}, {"rec": "op-A", "cache": "bkrel", "obj": 13571496}, {"rec": "op-A", "cache": "bkrel", "obj": 13572000}, {"rec": "op-A", "cache": "bkrel", "obj": 13572504}, {"rec": "op-A", "cache": "bkrel", "obj": 13573008}, {"rec": "op-A", "cache": "bkrel", "obj": 13573512}, {"rec": "op-A", "cache": "bkrel", "obj": 13112744}, {"rec": "op-A", "cache": "bkrel", "obj": 13112240}, {"rec": "op-A", "cache": "bkrel", "obj": 13111736}, {"rec": "op-A", "cache": "bkrel", "obj": 13111232}, {"rec": "op-A", "cache": "bkrel", "obj": 13110728}, {"rec": "op-A", "cache": "bkrel", "obj": 13110224}, {"rec": "op-A", "cache": "bkrel", "obj": 13109720}, {"rec": "op-A", "cache": "bkrel", "obj": 13109216}, {"rec": "op-A", "cache": "bkrel", "obj": 13108712}, {"rec": "op-A", "cache": "bkrel", "obj": 13108208}, {"rec": "op-A", "cache": "bkrel", "obj": 13107704}, {"rec": "op-A", "cache": "bkrel", "obj": 13107200}, {"rec": "op-A", "cache": "bkrel", "obj": 13178280}, {"rec": "op-A", "cache": "bkrel", "obj": 13177776}, {"rec": "op-A", "cache": "bkrel", "obj": 13177272}, {"rec": "op-A", "cache": "bkrel", "obj": 13176768}, {"rec": "op-A", "cache": "bkrel", "obj": 13176264}, {"rec": "op-A", "cache": "bkrel", "obj": 13175760}, {"rec": "op-A", "cache": "bkrel", "obj": 13175256}, {"rec": "op-A", "cache": "bkrel", "obj": 13174752}, {"rec": "op-A", "cache": "bkrel", "obj": 13174248}, {"rec": "op-A", "cache": "bkrel", "obj": 13173744}, {"rec": "op-A", "cache": "bkrel", "obj": 13173240}, {"rec": "op-A", "cache": "bkrel", "obj": 13172736}, {"rec": "op-A", "cache": "bkrel", "obj": 13180296}, {"rec": "op-A", "cache": "bkrel", "obj": 13179792}, {"rec": "op-A", "cache": "bkrel", "obj": 13179288}, {"rec": "op-A", "cache": "bkrel", "obj": 13178784}, {"rec": "op-A", "cache": "bkrel", "obj": 13503944}, {"rec": "op-A", "cache": "bkrel", "obj": 13503440}, {"rec": "op-A", "cache": "bkrel", "obj": 13502936}, {"rec": "op-A", "cache": "bkrel", "obj": 13502432}, {"rec": "op-A", "cache": "bkrel", "obj": 13501928}, {"rec": "op-A", "cache": "bkrel", "obj": 13501424}, {"rec": "op-A", "cache": "bkrel", "obj": 13500920}, {"rec": "op-A", "cache": "bkrel", "obj": 13500416}, {"rec": "op-A", "cache": "bkrel", "obj": 13436392}, {"rec": "op-A", "cache": "bkrel", "obj": 13435888}, {"rec": "op-A", "cache": "bkrel", "obj": 13435384}, {"rec": "op-A", "cache": "bkrel", "obj": 13434880}, {"rec": "op-A", "cache": "bkrel", "obj": 13245832}, {"rec": "op-A", "cache": "bkrel", "obj": 13245328}, {"rec": "op-A", "cache": "bkrel", "obj": 13244824}, {"rec": "op-A", "cache": "bkrel", "obj": 13244320}, {"rec": "op-A", "cache": "bkrel", "obj": 13243816}, {"rec": "op-A", "cache": "bkrel", "obj": 13243312}, {"rec": "op-A", "cache": "bkrel", "obj": 13242808}, {"rec": "op-A", "cache": "bkrel", "obj": 13242304}, {"rec": "op-A", "cache": "bkrel", "obj": 13241800}, {"rec": "op-A", "cache": "bkrel", "obj": 13241296}, {"rec": "op-A", "cache": "bkrel", "obj": 13240792}, {"rec": "op-A", "cache": "bkrel", "obj": 13240288}, {"rec": "op-A", "cache": "bkrel", "obj": 13239784}, {"rec": "op-A", "cache": "bkrel", "obj": 13239280}, {"rec": "op-A", "cache": "bkrel", "obj": 13238776}, {"rec": "op-A", "cache": "bkrel", "obj": 13238272}, {"rec": "op-A", "cache": "bkrel", "obj": 13311368}, {"rec": "op-A", "cache": "bkrel", "obj": 13310864}, {"rec": "op-A", "cache": "bkrel", "obj": 13310360}, {"rec": "op-A", "cache": "bkrel", "obj": 13309856}, {"rec": "op-A", "cache": "bkrel", "obj": 13309352}, {"rec": "op-A", "cache": "bkrel", "obj": 13308848}, {"rec": "op-A", "cache": "bkrel", "obj": 13308344}, {"rec": "op-A", "cache": "bkrel", "obj": 13307840}, {"rec": "op-A", "cache": "bkrel", "obj": 13307336}, {"rec": "op-A", "cache": "bkrel", "obj": 13306832}, {"rec": "op-A", "cache": "bkrel", "obj": 13306328}, {"rec": "op-A", "cache": "bkrel", "obj": 13305824}, {"rec": "op-A", "cache": "bkrel", "obj": 13305320}, {"rec": "op-A", "cache": "bkrel", "obj": 13304816}, {"rec": "op-A", "cache": "bkrel", "obj": 13304312}, {"rec": "op-A", "cache": "bkrel", "obj": 13303808}, {"rec": "op-A", "cache": "bkrel", "obj": 13507976}, {"rec": "op-A", "cache": "bkrel", "obj": 13507472}, {"rec": "op-A", "cache": "bkrel", "obj": 13506968}, {"rec": "op-A", "cache": "bkrel", "obj": 13506464}, {"rec": "op-A", "cache": "bkrel", "obj": 13505960}, {"rec": "op-A", "cache": "bkrel", "obj": 13505456}, {"rec": "op-A", "cache": "bkrel", "obj": 13504952}, {"rec": "op-A", "cache": "bkrel", "obj": 13504448}, {"rec": "op-A", "cache": "bkrel", "obj": 13114760}, {"rec": "op-A", "cache": "bkrel", "obj": 13114256}, {"rec": "op-A", "cache": "bkrel", "obj": 13113752}, {"rec": "op-A", "cache": "bkrel", "obj": 13113248}, {"rec": "Q", "slabs": 24, "o0_left": 0, "o1_left": 1}, {"rec": "V", "unreclaimable": 151552, "reclaimable": 0}, {"rec": "L", "pfn": 1000, "order": 0, "objects": 64, "inuse": 42, "on_partial": 1, "cache": "kmem_cache_node", "freelist_head": 42}, {"rec": "L", "pfn": 1001, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1002, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1003, "order": 0, "objects": 16, "inuse": 10, "on_partial": 1, "cache": "kmem_cache", "freelist_head": 10}, {"rec": "L", "pfn": 1004, "order": 0, "objects": 64, "inuse": 64, "on_partial": 0, "cache": "kmalloc-64", "freelist_head": -1}, {"rec": "L", "pfn": 1005, "order": 0, "objects": 64, "inuse": 2, "on_partial": 1, "cache": "kmalloc-64", "freelist_head": 2}, {"rec": "L", "pfn": 1006, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 1007, "order": 0, "objects": 32, "inuse": 24, "on_partial": 1, "cache": "kmalloc-128", "freelist_head": 24}, {"rec": "L", "pfn": 1008, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 2000, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2002, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2004, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2006, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2008, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2010, "order": 1, "objects": 16, "inuse": 5, "on_partial": 1, "cache": "kmalloc-512", "freelist_head": 5}, {"rec": "L", "pfn": 3000, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 3001, "order": 0, "objects": 16, "inuse": 5, "on_partial": 1, "cache": "kmalloc-256", "freelist_head": 5}, {"rec": "L", "pfn": 3200, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "bkrel", "freelist_head": -1}, {"rec": "L", "pfn": 3216, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "bkrel", "freelist_head": -1}, {"rec": "L", "pfn": 3232, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "bkrel", "freelist_head": -1}, {"rec": "L", "pfn": 3248, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "bkrel", "freelist_head": -1}, {"rec": "L", "pfn": 3280, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "bkrel", "freelist_head": -1}, {"rec": "L", "pfn": 3296, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "bkrel", "freelist_head": -1}, {"rec": "L", "pfn": 3312, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "bkrel", "freelist_head": -1}, {"rec": "N", "cache": "bkrel", "nr_partial": 0, "nr_slabs": 7, "total_objects": 112, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-128", "nr_partial": 1, "nr_slabs": 1, "total_objects": 32, "partial_pfns": [1007]}, {"rec": "N", "cache": "kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-256", "nr_partial": 1, "nr_slabs": 4, "total_objects": 64, "partial_pfns": [3001]}, {"rec": "N", "cache": "kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-512", "nr_partial": 1, "nr_slabs": 6, "total_objects": 96, "partial_pfns": [2010]}, {"rec": "N", "cache": "kmalloc-64", "nr_partial": 1, "nr_slabs": 2, "total_objects": 128, "partial_pfns": [1005]}, {"rec": "N", "cache": "kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmem_cache", "nr_partial": 1, "nr_slabs": 3, "total_objects": 48, "partial_pfns": [1003]}, {"rec": "N", "cache": "kmem_cache_node", "nr_partial": 1, "nr_slabs": 1, "total_objects": 64, "partial_pfns": [1000]}]}, "external": {"ops": [{"op": "A", "cache": "bkrel", "obj": 13178280}, {"op": "A", "cache": "bkrel", "obj": 13177776}, {"op": "A", "cache": "bkrel", "obj": 13177272}, {"op": "A", "cache": "bkrel", "obj": 13176768}, {"op": "A", "cache": "bkrel", "obj": 13176264}, {"op": "A", "cache": "bkrel", "obj": 13175760}, {"op": "A", "cache": "bkrel", "obj": 13175256}, {"op": "A", "cache": "bkrel", "obj": 13174752}, {"op": "A", "cache": "bkrel", "obj": 13174248}, {"op": "A", "cache": "bkrel", "obj": 13173744}, {"op": "A", "cache": "bkrel", "obj": 13173240}, {"op": "A", "cache": "bkrel", "obj": 13172736}, {"op": "A", "cache": "bkrel", "obj": 13114760}, {"op": "A", "cache": "bkrel", "obj": 13114256}, {"op": "A", "cache": "bkrel", "obj": 13113752}, {"op": "A", "cache": "bkrel", "obj": 13113248}, {"op": "A", "cache": "bkrel", "obj": 13112744}, {"op": "A", "cache": "bkrel", "obj": 13112240}, {"op": "A", "cache": "bkrel", "obj": 13111736}, {"op": "A", "cache": "bkrel", "obj": 13111232}, {"op": "A", "cache": "bkrel", "obj": 13110728}, {"op": "A", "cache": "bkrel", "obj": 13110224}, {"op": "A", "cache": "bkrel", "obj": 13109720}, {"op": "A", "cache": "bkrel", "obj": 13109216}, {"op": "A", "cache": "bkrel", "obj": 13108712}, {"op": "A", "cache": "bkrel", "obj": 13108208}, {"op": "A", "cache": "bkrel", "obj": 13107704}, {"op": "A", "cache": "bkrel", "obj": 13107200}, {"op": "A", "cache": "bkrel", "obj": 13307336}, {"op": "A", "cache": "bkrel", "obj": 13306832}, {"op": "A", "cache": "bkrel", "obj": 13306328}, {"op": "A", "cache": "bkrel", "obj": 13305824}, {"op": "A", "cache": "bkrel", "obj": 13305320}, {"op": "A", "cache": "bkrel", "obj": 13304816}, {"op": "A", "cache": "bkrel", "obj": 13304312}, {"op": "A", "cache": "bkrel", "obj": 13303808}, {"op": "A", "cache": "bkrel", "obj": 13245832}, {"op": "A", "cache": "bkrel", "obj": 13245328}, {"op": "A", "cache": "bkrel", "obj": 13244824}, {"op": "A", "cache": "bkrel", "obj": 13244320}, {"op": "A", "cache": "bkrel", "obj": 13243816}, {"op": "A", "cache": "bkrel", "obj": 13243312}, {"op": "A", "cache": "bkrel", "obj": 13242808}, {"op": "A", "cache": "bkrel", "obj": 13242304}, {"op": "A", "cache": "bkrel", "obj": 13241800}, {"op": "A", "cache": "bkrel", "obj": 13241296}, {"op": "A", "cache": "bkrel", "obj": 13240792}, {"op": "A", "cache": "bkrel", "obj": 13240288}, {"op": "A", "cache": "bkrel", "obj": 13239784}, {"op": "A", "cache": "bkrel", "obj": 13239280}, {"op": "A", "cache": "bkrel", "obj": 13238776}, {"op": "A", "cache": "bkrel", "obj": 13238272}, {"op": "A", "cache": "bkrel", "obj": 13180296}, {"op": "A", "cache": "bkrel", "obj": 13179792}, {"op": "A", "cache": "bkrel", "obj": 13179288}, {"op": "A", "cache": "bkrel", "obj": 13178784}, {"op": "A", "cache": "bkrel", "obj": 13436392}, {"op": "A", "cache": "bkrel", "obj": 13435888}, {"op": "A", "cache": "bkrel", "obj": 13435384}, {"op": "A", "cache": "bkrel", "obj": 13434880}, {"op": "A", "cache": "bkrel", "obj": 13376904}, {"op": "A", "cache": "bkrel", "obj": 13376400}, {"op": "A", "cache": "bkrel", "obj": 13375896}, {"op": "A", "cache": "bkrel", "obj": 13375392}, {"op": "A", "cache": "bkrel", "obj": 13374888}, {"op": "A", "cache": "bkrel", "obj": 13374384}, {"op": "A", "cache": "bkrel", "obj": 13373880}, {"op": "A", "cache": "bkrel", "obj": 13373376}, {"op": "A", "cache": "bkrel", "obj": 13372872}, {"op": "A", "cache": "bkrel", "obj": 13372368}, {"op": "A", "cache": "bkrel", "obj": 13371864}, {"op": "A", "cache": "bkrel", "obj": 13371360}, {"op": "A", "cache": "bkrel", "obj": 13370856}, {"op": "A", "cache": "bkrel", "obj": 13370352}, {"op": "A", "cache": "bkrel", "obj": 13369848}, {"op": "A", "cache": "bkrel", "obj": 13369344}, {"op": "A", "cache": "bkrel", "obj": 13311368}, {"op": "A", "cache": "bkrel", "obj": 13310864}, {"op": "A", "cache": "bkrel", "obj": 13310360}, {"op": "A", "cache": "bkrel", "obj": 13309856}, {"op": "A", "cache": "bkrel", "obj": 13309352}, {"op": "A", "cache": "bkrel", "obj": 13308848}, {"op": "A", "cache": "bkrel", "obj": 13308344}, {"op": "A", "cache": "bkrel", "obj": 13307840}, {"op": "A", "cache": "bkrel", "obj": 13507976}, {"op": "A", "cache": "bkrel", "obj": 13507472}, {"op": "A", "cache": "bkrel", "obj": 13506968}, {"op": "A", "cache": "bkrel", "obj": 13506464}, {"op": "A", "cache": "bkrel", "obj": 13505960}, {"op": "A", "cache": "bkrel", "obj": 13505456}, {"op": "A", "cache": "bkrel", "obj": 13504952}, {"op": "A", "cache": "bkrel", "obj": 13504448}, {"op": "A", "cache": "bkrel", "obj": 13503944}, {"op": "A", "cache": "bkrel", "obj": 13503440}, {"op": "A", "cache": "bkrel", "obj": 13502936}, {"op": "A", "cache": "bkrel", "obj": 13502432}, {"op": "A", "cache": "bkrel", "obj": 13501928}, {"op": "A", "cache": "bkrel", "obj": 13501424}, {"op": "A", "cache": "bkrel", "obj": 13500920}, {"op": "A", "cache": "bkrel", "obj": 13500416}, {"op": "A", "cache": "bkrel", "obj": 13442440}, {"op": "A", "cache": "bkrel", "obj": 13441936}, {"op": "A", "cache": "bkrel", "obj": 13441432}, {"op": "A", "cache": "bkrel", "obj": 13440928}, {"op": "A", "cache": "bkrel", "obj": 13440424}, {"op": "A", "cache": "bkrel", "obj": 13439920}, {"op": "A", "cache": "bkrel", "obj": 13439416}, {"op": "A", "cache": "bkrel", "obj": 13438912}, {"op": "A", "cache": "bkrel", "obj": 13438408}, {"op": "A", "cache": "bkrel", "obj": 13437904}, {"op": "A", "cache": "bkrel", "obj": 13437400}, {"op": "A", "cache": "bkrel", "obj": 13436896}, {"op": "A", "cache": "bkrel", "obj": 13565952}, {"op": "A", "cache": "bkrel", "obj": 13566456}, {"op": "A", "cache": "bkrel", "obj": 13566960}, {"op": "A", "cache": "bkrel", "obj": 13567464}, {"op": "A", "cache": "bkrel", "obj": 13567968}, {"op": "A", "cache": "bkrel", "obj": 13568472}, {"op": "A", "cache": "bkrel", "obj": 13568976}, {"op": "A", "cache": "bkrel", "obj": 13569480}, {"op": "A", "cache": "bkrel", "obj": 13569984}, {"op": "A", "cache": "bkrel", "obj": 13570488}, {"op": "A", "cache": "bkrel", "obj": 13570992}, {"op": "A", "cache": "bkrel", "obj": 13571496}, {"op": "A", "cache": "bkrel", "obj": 13572000}, {"op": "A", "cache": "bkrel", "obj": 13572504}, {"op": "A", "cache": "bkrel", "obj": 13573008}, {"op": "A", "cache": "bkrel", "obj": 13573512}, {"op": "E", "cache": "bkrel", "obj": -1}, {"op": "E", "cache": "bkrel", "obj": -1}, {"op": "F", "cache": "bkrel", "obj": 13573512}, {"op": "F", "cache": "bkrel", "obj": 13573008}, {"op": "F", "cache": "bkrel", "obj": 13572504}, {"op": "F", "cache": "bkrel", "obj": 13572000}, {"op": "F", "cache": "bkrel", "obj": 13571496}, {"op": "F", "cache": "bkrel", "obj": 13570992}, {"op": "F", "cache": "bkrel", "obj": 13570488}, {"op": "F", "cache": "bkrel", "obj": 13569984}, {"op": "F", "cache": "bkrel", "obj": 13569480}, {"op": "F", "cache": "bkrel", "obj": 13568976}, {"op": "F", "cache": "bkrel", "obj": 13568472}, {"op": "F", "cache": "bkrel", "obj": 13567968}, {"op": "F", "cache": "bkrel", "obj": 13567464}, {"op": "F", "cache": "bkrel", "obj": 13566960}, {"op": "F", "cache": "bkrel", "obj": 13566456}, {"op": "F", "cache": "bkrel", "obj": 13565952}, {"op": "F", "cache": "bkrel", "obj": 13436896}, {"op": "F", "cache": "bkrel", "obj": 13437400}, {"op": "F", "cache": "bkrel", "obj": 13437904}, {"op": "F", "cache": "bkrel", "obj": 13438408}, {"op": "F", "cache": "bkrel", "obj": 13438912}, {"op": "F", "cache": "bkrel", "obj": 13439416}, {"op": "F", "cache": "bkrel", "obj": 13439920}, {"op": "F", "cache": "bkrel", "obj": 13440424}, {"op": "F", "cache": "bkrel", "obj": 13440928}, {"op": "F", "cache": "bkrel", "obj": 13441432}, {"op": "F", "cache": "bkrel", "obj": 13441936}, {"op": "F", "cache": "bkrel", "obj": 13442440}, {"op": "F", "cache": "bkrel", "obj": 13500416}, {"op": "F", "cache": "bkrel", "obj": 13500920}, {"op": "F", "cache": "bkrel", "obj": 13501424}, {"op": "F", "cache": "bkrel", "obj": 13501928}, {"op": "F", "cache": "bkrel", "obj": 13502432}, {"op": "F", "cache": "bkrel", "obj": 13502936}, {"op": "F", "cache": "bkrel", "obj": 13503440}, {"op": "F", "cache": "bkrel", "obj": 13503944}, {"op": "F", "cache": "bkrel", "obj": 13504448}, {"op": "F", "cache": "bkrel", "obj": 13504952}, {"op": "F", "cache": "bkrel", "obj": 13505456}, {"op": "F", "cache": "bkrel", "obj": 13505960}, {"op": "F", "cache": "bkrel", "obj": 13506464}, {"op": "F", "cache": "bkrel", "obj": 13506968}, {"op": "F", "cache": "bkrel", "obj": 13507472}, {"op": "F", "cache": "bkrel", "obj": 13507976}, {"op": "F", "cache": "bkrel", "obj": 13307840}, {"op": "F", "cache": "bkrel", "obj": 13308344}, {"op": "F", "cache": "bkrel", "obj": 13308848}, {"op": "F", "cache": "bkrel", "obj": 13309352}, {"op": "F", "cache": "bkrel", "obj": 13309856}, {"op": "F", "cache": "bkrel", "obj": 13310360}, {"op": "F", "cache": "bkrel", "obj": 13310864}, {"op": "F", "cache": "bkrel", "obj": 13311368}, {"op": "F", "cache": "bkrel", "obj": 13369344}, {"op": "F", "cache": "bkrel", "obj": 13369848}, {"op": "F", "cache": "bkrel", "obj": 13370352}, {"op": "F", "cache": "bkrel", "obj": 13370856}, {"op": "F", "cache": "bkrel", "obj": 13371360}, {"op": "F", "cache": "bkrel", "obj": 13371864}, {"op": "F", "cache": "bkrel", "obj": 13372368}, {"op": "F", "cache": "bkrel", "obj": 13372872}, {"op": "F", "cache": "bkrel", "obj": 13373376}, {"op": "F", "cache": "bkrel", "obj": 13373880}, {"op": "F", "cache": "bkrel", "obj": 13374384}, {"op": "F", "cache": "bkrel", "obj": 13374888}, {"op": "F", "cache": "bkrel", "obj": 13375392}, {"op": "F", "cache": "bkrel", "obj": 13375896}, {"op": "F", "cache": "bkrel", "obj": 13376400}, {"op": "F", "cache": "bkrel", "obj": 13376904}, {"op": "F", "cache": "bkrel", "obj": 13434880}, {"op": "F", "cache": "bkrel", "obj": 13435384}, {"op": "F", "cache": "bkrel", "obj": 13435888}, {"op": "F", "cache": "bkrel", "obj": 13436392}, {"op": "F", "cache": "bkrel", "obj": 13178784}, {"op": "F", "cache": "bkrel", "obj": 13179288}, {"op": "F", "cache": "bkrel", "obj": 13179792}, {"op": "F", "cache": "bkrel", "obj": 13180296}, {"op": "F", "cache": "bkrel", "obj": 13238272}, {"op": "F", "cache": "bkrel", "obj": 13238776}, {"op": "F", "cache": "bkrel", "obj": 13239280}, {"op": "F", "cache": "bkrel", "obj": 13239784}, {"op": "F", "cache": "bkrel", "obj": 13240288}, {"op": "F", "cache": "bkrel", "obj": 13240792}, {"op": "F", "cache": "bkrel", "obj": 13241296}, {"op": "F", "cache": "bkrel", "obj": 13241800}, {"op": "F", "cache": "bkrel", "obj": 13242304}, {"op": "F", "cache": "bkrel", "obj": 13242808}, {"op": "F", "cache": "bkrel", "obj": 13243312}, {"op": "F", "cache": "bkrel", "obj": 13243816}, {"op": "F", "cache": "bkrel", "obj": 13244320}, {"op": "F", "cache": "bkrel", "obj": 13244824}, {"op": "F", "cache": "bkrel", "obj": 13245328}, {"op": "F", "cache": "bkrel", "obj": 13245832}, {"op": "F", "cache": "bkrel", "obj": 13303808}, {"op": "F", "cache": "bkrel", "obj": 13304312}, {"op": "F", "cache": "bkrel", "obj": 13304816}, {"op": "F", "cache": "bkrel", "obj": 13305320}, {"op": "F", "cache": "bkrel", "obj": 13305824}, {"op": "F", "cache": "bkrel", "obj": 13306328}, {"op": "F", "cache": "bkrel", "obj": 13306832}, {"op": "F", "cache": "bkrel", "obj": 13307336}, {"op": "F", "cache": "bkrel", "obj": 13107200}, {"op": "F", "cache": "bkrel", "obj": 13107704}, {"op": "F", "cache": "bkrel", "obj": 13108208}, {"op": "F", "cache": "bkrel", "obj": 13108712}, {"op": "F", "cache": "bkrel", "obj": 13109216}, {"op": "F", "cache": "bkrel", "obj": 13109720}, {"op": "F", "cache": "bkrel", "obj": 13110224}, {"op": "F", "cache": "bkrel", "obj": 13110728}, {"op": "F", "cache": "bkrel", "obj": 13111232}, {"op": "F", "cache": "bkrel", "obj": 13111736}, {"op": "F", "cache": "bkrel", "obj": 13112240}, {"op": "F", "cache": "bkrel", "obj": 13112744}, {"op": "F", "cache": "bkrel", "obj": 13113248}, {"op": "F", "cache": "bkrel", "obj": 13113752}, {"op": "F", "cache": "bkrel", "obj": 13114256}, {"op": "F", "cache": "bkrel", "obj": 13114760}, {"op": "F", "cache": "bkrel", "obj": 13172736}, {"op": "F", "cache": "bkrel", "obj": 13173240}, {"op": "F", "cache": "bkrel", "obj": 13173744}, {"op": "F", "cache": "bkrel", "obj": 13174248}, {"op": "F", "cache": "bkrel", "obj": 13174752}, {"op": "F", "cache": "bkrel", "obj": 13175256}, {"op": "F", "cache": "bkrel", "obj": 13175760}, {"op": "F", "cache": "bkrel", "obj": 13176264}, {"op": "F", "cache": "bkrel", "obj": 13176768}, {"op": "F", "cache": "bkrel", "obj": 13177272}, {"op": "F", "cache": "bkrel", "obj": 13177776}, {"op": "F", "cache": "bkrel", "obj": 13178280}, {"op": "A", "cache": "bkrel", "obj": 13442440}, {"op": "A", "cache": "bkrel", "obj": 13441936}, {"op": "A", "cache": "bkrel", "obj": 13441432}, {"op": "A", "cache": "bkrel", "obj": 13440928}, {"op": "A", "cache": "bkrel", "obj": 13440424}, {"op": "A", "cache": "bkrel", "obj": 13439920}, {"op": "A", "cache": "bkrel", "obj": 13439416}, {"op": "A", "cache": "bkrel", "obj": 13438912}, {"op": "A", "cache": "bkrel", "obj": 13438408}, {"op": "A", "cache": "bkrel", "obj": 13437904}, {"op": "A", "cache": "bkrel", "obj": 13437400}, {"op": "A", "cache": "bkrel", "obj": 13436896}, {"op": "A", "cache": "bkrel", "obj": 13565952}, {"op": "A", "cache": "bkrel", "obj": 13566456}, {"op": "A", "cache": "bkrel", "obj": 13566960}, {"op": "A", "cache": "bkrel", "obj": 13567464}, {"op": "A", "cache": "bkrel", "obj": 13567968}, {"op": "A", "cache": "bkrel", "obj": 13568472}, {"op": "A", "cache": "bkrel", "obj": 13568976}, {"op": "A", "cache": "bkrel", "obj": 13569480}, {"op": "A", "cache": "bkrel", "obj": 13569984}, {"op": "A", "cache": "bkrel", "obj": 13570488}, {"op": "A", "cache": "bkrel", "obj": 13570992}, {"op": "A", "cache": "bkrel", "obj": 13571496}, {"op": "A", "cache": "bkrel", "obj": 13572000}, {"op": "A", "cache": "bkrel", "obj": 13572504}, {"op": "A", "cache": "bkrel", "obj": 13573008}, {"op": "A", "cache": "bkrel", "obj": 13573512}, {"op": "A", "cache": "bkrel", "obj": 13112744}, {"op": "A", "cache": "bkrel", "obj": 13112240}, {"op": "A", "cache": "bkrel", "obj": 13111736}, {"op": "A", "cache": "bkrel", "obj": 13111232}, {"op": "A", "cache": "bkrel", "obj": 13110728}, {"op": "A", "cache": "bkrel", "obj": 13110224}, {"op": "A", "cache": "bkrel", "obj": 13109720}, {"op": "A", "cache": "bkrel", "obj": 13109216}, {"op": "A", "cache": "bkrel", "obj": 13108712}, {"op": "A", "cache": "bkrel", "obj": 13108208}, {"op": "A", "cache": "bkrel", "obj": 13107704}, {"op": "A", "cache": "bkrel", "obj": 13107200}, {"op": "A", "cache": "bkrel", "obj": 13178280}, {"op": "A", "cache": "bkrel", "obj": 13177776}, {"op": "A", "cache": "bkrel", "obj": 13177272}, {"op": "A", "cache": "bkrel", "obj": 13176768}, {"op": "A", "cache": "bkrel", "obj": 13176264}, {"op": "A", "cache": "bkrel", "obj": 13175760}, {"op": "A", "cache": "bkrel", "obj": 13175256}, {"op": "A", "cache": "bkrel", "obj": 13174752}, {"op": "A", "cache": "bkrel", "obj": 13174248}, {"op": "A", "cache": "bkrel", "obj": 13173744}, {"op": "A", "cache": "bkrel", "obj": 13173240}, {"op": "A", "cache": "bkrel", "obj": 13172736}, {"op": "A", "cache": "bkrel", "obj": 13180296}, {"op": "A", "cache": "bkrel", "obj": 13179792}, {"op": "A", "cache": "bkrel", "obj": 13179288}, {"op": "A", "cache": "bkrel", "obj": 13178784}, {"op": "A", "cache": "bkrel", "obj": 13503944}, {"op": "A", "cache": "bkrel", "obj": 13503440}, {"op": "A", "cache": "bkrel", "obj": 13502936}, {"op": "A", "cache": "bkrel", "obj": 13502432}, {"op": "A", "cache": "bkrel", "obj": 13501928}, {"op": "A", "cache": "bkrel", "obj": 13501424}, {"op": "A", "cache": "bkrel", "obj": 13500920}, {"op": "A", "cache": "bkrel", "obj": 13500416}, {"op": "A", "cache": "bkrel", "obj": 13436392}, {"op": "A", "cache": "bkrel", "obj": 13435888}, {"op": "A", "cache": "bkrel", "obj": 13435384}, {"op": "A", "cache": "bkrel", "obj": 13434880}, {"op": "A", "cache": "bkrel", "obj": 13245832}, {"op": "A", "cache": "bkrel", "obj": 13245328}, {"op": "A", "cache": "bkrel", "obj": 13244824}, {"op": "A", "cache": "bkrel", "obj": 13244320}, {"op": "A", "cache": "bkrel", "obj": 13243816}, {"op": "A", "cache": "bkrel", "obj": 13243312}, {"op": "A", "cache": "bkrel", "obj": 13242808}, {"op": "A", "cache": "bkrel", "obj": 13242304}, {"op": "A", "cache": "bkrel", "obj": 13241800}, {"op": "A", "cache": "bkrel", "obj": 13241296}, {"op": "A", "cache": "bkrel", "obj": 13240792}, {"op": "A", "cache": "bkrel", "obj": 13240288}, {"op": "A", "cache": "bkrel", "obj": 13239784}, {"op": "A", "cache": "bkrel", "obj": 13239280}, {"op": "A", "cache": "bkrel", "obj": 13238776}, {"op": "A", "cache": "bkrel", "obj": 13238272}, {"op": "A", "cache": "bkrel", "obj": 13311368}, {"op": "A", "cache": "bkrel", "obj": 13310864}, {"op": "A", "cache": "bkrel", "obj": 13310360}, {"op": "A", "cache": "bkrel", "obj": 13309856}, {"op": "A", "cache": "bkrel", "obj": 13309352}, {"op": "A", "cache": "bkrel", "obj": 13308848}, {"op": "A", "cache": "bkrel", "obj": 13308344}, {"op": "A", "cache": "bkrel", "obj": 13307840}, {"op": "A", "cache": "bkrel", "obj": 13307336}, {"op": "A", "cache": "bkrel", "obj": 13306832}, {"op": "A", "cache": "bkrel", "obj": 13306328}, {"op": "A", "cache": "bkrel", "obj": 13305824}, {"op": "A", "cache": "bkrel", "obj": 13305320}, {"op": "A", "cache": "bkrel", "obj": 13304816}, {"op": "A", "cache": "bkrel", "obj": 13304312}, {"op": "A", "cache": "bkrel", "obj": 13303808}, {"op": "A", "cache": "bkrel", "obj": 13507976}, {"op": "A", "cache": "bkrel", "obj": 13507472}, {"op": "A", "cache": "bkrel", "obj": 13506968}, {"op": "A", "cache": "bkrel", "obj": 13506464}, {"op": "A", "cache": "bkrel", "obj": 13505960}, {"op": "A", "cache": "bkrel", "obj": 13505456}, {"op": "A", "cache": "bkrel", "obj": 13504952}, {"op": "A", "cache": "bkrel", "obj": 13504448}, {"op": "A", "cache": "bkrel", "obj": 13114760}, {"op": "A", "cache": "bkrel", "obj": 13114256}, {"op": "A", "cache": "bkrel", "obj": 13113752}, {"op": "A", "cache": "bkrel", "obj": 13113248}]}}
+
+Observations rust
+{"input": {"scenario": "bk-map", "family": "mapping"}, "internal": {"path": [{"rec": "op-A", "cache": "kmalloc-128", "obj": 4127744}, {"rec": "op-A", "cache": "kmalloc-128", "obj": 4127872}, {"rec": "op-A", "cache": "kmalloc-128", "obj": 4128000}, {"rec": "op-F", "cache": "kmalloc-128", "obj": 4128000}, {"rec": "op-F", "cache": "kmalloc-128", "obj": 4127872}, {"rec": "op-F", "cache": "kmalloc-128", "obj": 4127744}, {"rec": "Q", "slabs": 15, "o0_left": 0, "o1_left": 0}, {"rec": "V", "unreclaimable": 86016, "reclaimable": 0}, {"rec": "L", "pfn": 1000, "order": 0, "objects": 64, "inuse": 41, "on_partial": 1, "cache": "kmem_cache_node", "freelist_head": 41}, {"rec": "L", "pfn": 1001, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1002, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1003, "order": 0, "objects": 16, "inuse": 9, "on_partial": 1, "cache": "kmem_cache", "freelist_head": 9}, {"rec": "L", "pfn": 1004, "order": 0, "objects": 64, "inuse": 64, "on_partial": 0, "cache": "kmalloc-64", "freelist_head": -1}, {"rec": "L", "pfn": 1005, "order": 0, "objects": 64, "inuse": 2, "on_partial": 1, "cache": "kmalloc-64", "freelist_head": 2}, {"rec": "L", "pfn": 1006, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 1007, "order": 0, "objects": 32, "inuse": 27, "on_partial": 1, "cache": "kmalloc-128", "freelist_head": 27}, {"rec": "L", "pfn": 1008, "order": 0, "objects": 16, "inuse": 8, "on_partial": 1, "cache": "kmalloc-256", "freelist_head": 8}, {"rec": "L", "pfn": 2000, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2002, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2004, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2006, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2008, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2010, "order": 1, "objects": 16, "inuse": 6, "on_partial": 1, "cache": "kmalloc-512", "freelist_head": 6}, {"rec": "N", "cache": "dma-kmalloc-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-128", "nr_partial": 1, "nr_slabs": 1, "total_objects": 32, "partial_pfns": [1007]}, {"rec": "N", "cache": "kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-256", "nr_partial": 1, "nr_slabs": 2, "total_objects": 32, "partial_pfns": [1008]}, {"rec": "N", "cache": "kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-512", "nr_partial": 1, "nr_slabs": 6, "total_objects": 96, "partial_pfns": [2010]}, {"rec": "N", "cache": "kmalloc-64", "nr_partial": 1, "nr_slabs": 2, "total_objects": 128, "partial_pfns": [1005]}, {"rec": "N", "cache": "kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmem_cache", "nr_partial": 1, "nr_slabs": 3, "total_objects": 48, "partial_pfns": [1003]}, {"rec": "N", "cache": "kmem_cache_node", "nr_partial": 1, "nr_slabs": 1, "total_objects": 64, "partial_pfns": [1000]}]}, "external": {"ops": [{"op": "A", "cache": "kmalloc-128", "obj": 4127744}, {"op": "A", "cache": "kmalloc-128", "obj": 4127872}, {"op": "A", "cache": "kmalloc-128", "obj": 4128000}, {"op": "F", "cache": "kmalloc-128", "obj": 4128000}, {"op": "F", "cache": "kmalloc-128", "obj": 4127872}, {"op": "F", "cache": "kmalloc-128", "obj": 4127744}]}}
+{"input": {"scenario": "bk-fallback", "family": "fallback"}, "internal": {"path": [{"rec": "op-A", "cache": "bktight", "obj": 12296192}, {"rec": "op-A", "cache": "bktight", "obj": 12296696}, {"rec": "op-A", "cache": "bktight", "obj": 12297200}, {"rec": "Q", "slabs": 18, "o0_left": 0, "o1_left": 0}, {"rec": "V", "unreclaimable": 98304, "reclaimable": 0}, {"rec": "L", "pfn": 1000, "order": 0, "objects": 64, "inuse": 42, "on_partial": 1, "cache": "kmem_cache_node", "freelist_head": 42}, {"rec": "L", "pfn": 1001, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1002, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1003, "order": 0, "objects": 16, "inuse": 10, "on_partial": 1, "cache": "kmem_cache", "freelist_head": 10}, {"rec": "L", "pfn": 1004, "order": 0, "objects": 64, "inuse": 64, "on_partial": 0, "cache": "kmalloc-64", "freelist_head": -1}, {"rec": "L", "pfn": 1005, "order": 0, "objects": 64, "inuse": 2, "on_partial": 1, "cache": "kmalloc-64", "freelist_head": 2}, {"rec": "L", "pfn": 1006, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 1007, "order": 0, "objects": 32, "inuse": 24, "on_partial": 1, "cache": "kmalloc-128", "freelist_head": 24}, {"rec": "L", "pfn": 1008, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 2000, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2002, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2004, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2006, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2008, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2010, "order": 1, "objects": 16, "inuse": 5, "on_partial": 1, "cache": "kmalloc-512", "freelist_head": 5}, {"rec": "L", "pfn": 3000, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 3001, "order": 0, "objects": 16, "inuse": 5, "on_partial": 1, "cache": "kmalloc-256", "freelist_head": 5}, {"rec": "L", "pfn": 3002, "order": 0, "objects": 8, "inuse": 3, "on_partial": 1, "cache": "bktight", "freelist_head": 3}, {"rec": "N", "cache": "bktight", "nr_partial": 1, "nr_slabs": 1, "total_objects": 8, "partial_pfns": [3002]}, {"rec": "N", "cache": "dma-kmalloc-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-128", "nr_partial": 1, "nr_slabs": 1, "total_objects": 32, "partial_pfns": [1007]}, {"rec": "N", "cache": "kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-256", "nr_partial": 1, "nr_slabs": 4, "total_objects": 64, "partial_pfns": [3001]}, {"rec": "N", "cache": "kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-512", "nr_partial": 1, "nr_slabs": 6, "total_objects": 96, "partial_pfns": [2010]}, {"rec": "N", "cache": "kmalloc-64", "nr_partial": 1, "nr_slabs": 2, "total_objects": 128, "partial_pfns": [1005]}, {"rec": "N", "cache": "kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmem_cache", "nr_partial": 1, "nr_slabs": 3, "total_objects": 48, "partial_pfns": [1003]}, {"rec": "N", "cache": "kmem_cache_node", "nr_partial": 1, "nr_slabs": 1, "total_objects": 64, "partial_pfns": [1000]}]}, "external": {"ops": [{"op": "A", "cache": "bktight", "obj": 12296192}, {"op": "A", "cache": "bktight", "obj": 12296696}, {"op": "A", "cache": "bktight", "obj": 12297200}]}}
+{"input": {"scenario": "bk-oo", "family": "order-config"}, "internal": {"path": [{"rec": "op-A", "cache": "bktight", "obj": 16384000}, {"rec": "op-A", "cache": "bktight", "obj": 16384504}, {"rec": "op-A", "cache": "bktight", "obj": 16385008}, {"rec": "Q", "slabs": 18, "o0_left": 0, "o1_left": 0}, {"rec": "V", "unreclaimable": 102400, "reclaimable": 0}, {"rec": "L", "pfn": 1000, "order": 0, "objects": 64, "inuse": 42, "on_partial": 1, "cache": "kmem_cache_node", "freelist_head": 42}, {"rec": "L", "pfn": 1001, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1002, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1003, "order": 0, "objects": 16, "inuse": 10, "on_partial": 1, "cache": "kmem_cache", "freelist_head": 10}, {"rec": "L", "pfn": 1004, "order": 0, "objects": 64, "inuse": 64, "on_partial": 0, "cache": "kmalloc-64", "freelist_head": -1}, {"rec": "L", "pfn": 1005, "order": 0, "objects": 64, "inuse": 2, "on_partial": 1, "cache": "kmalloc-64", "freelist_head": 2}, {"rec": "L", "pfn": 1006, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 1007, "order": 0, "objects": 32, "inuse": 24, "on_partial": 1, "cache": "kmalloc-128", "freelist_head": 24}, {"rec": "L", "pfn": 1008, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 2000, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2002, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2004, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2006, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2008, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2010, "order": 1, "objects": 16, "inuse": 5, "on_partial": 1, "cache": "kmalloc-512", "freelist_head": 5}, {"rec": "L", "pfn": 3000, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 3001, "order": 0, "objects": 16, "inuse": 5, "on_partial": 1, "cache": "kmalloc-256", "freelist_head": 5}, {"rec": "L", "pfn": 4000, "order": 1, "objects": 16, "inuse": 3, "on_partial": 1, "cache": "bktight", "freelist_head": 3}, {"rec": "N", "cache": "bktight", "nr_partial": 1, "nr_slabs": 1, "total_objects": 16, "partial_pfns": [4000]}, {"rec": "N", "cache": "dma-kmalloc-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-128", "nr_partial": 1, "nr_slabs": 1, "total_objects": 32, "partial_pfns": [1007]}, {"rec": "N", "cache": "kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-256", "nr_partial": 1, "nr_slabs": 4, "total_objects": 64, "partial_pfns": [3001]}, {"rec": "N", "cache": "kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-512", "nr_partial": 1, "nr_slabs": 6, "total_objects": 96, "partial_pfns": [2010]}, {"rec": "N", "cache": "kmalloc-64", "nr_partial": 1, "nr_slabs": 2, "total_objects": 128, "partial_pfns": [1005]}, {"rec": "N", "cache": "kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmem_cache", "nr_partial": 1, "nr_slabs": 3, "total_objects": 48, "partial_pfns": [1003]}, {"rec": "N", "cache": "kmem_cache_node", "nr_partial": 1, "nr_slabs": 1, "total_objects": 64, "partial_pfns": [1000]}]}, "external": {"ops": [{"op": "A", "cache": "bktight", "obj": 16384000}, {"op": "A", "cache": "bktight", "obj": 16384504}, {"op": "A", "cache": "bktight", "obj": 16385008}]}}
+{"input": {"scenario": "bk-release", "family": "release-under-pressure"}, "internal": {"path": [{"rec": "op-A", "cache": "bkrel", "obj": 13178280}, {"rec": "op-A", "cache": "bkrel", "obj": 13177776}, {"rec": "op-A", "cache": "bkrel", "obj": 13177272}, {"rec": "op-A", "cache": "bkrel", "obj": 13176768}, {"rec": "op-A", "cache": "bkrel", "obj": 13176264}, {"rec": "op-A", "cache": "bkrel", "obj": 13175760}, {"rec": "op-A", "cache": "bkrel", "obj": 13175256}, {"rec": "op-A", "cache": "bkrel", "obj": 13174752}, {"rec": "op-A", "cache": "bkrel", "obj": 13174248}, {"rec": "op-A", "cache": "bkrel", "obj": 13173744}, {"rec": "op-A", "cache": "bkrel", "obj": 13173240}, {"rec": "op-A", "cache": "bkrel", "obj": 13172736}, {"rec": "op-A", "cache": "bkrel", "obj": 13114760}, {"rec": "op-A", "cache": "bkrel", "obj": 13114256}, {"rec": "op-A", "cache": "bkrel", "obj": 13113752}, {"rec": "op-A", "cache": "bkrel", "obj": 13113248}, {"rec": "op-A", "cache": "bkrel", "obj": 13112744}, {"rec": "op-A", "cache": "bkrel", "obj": 13112240}, {"rec": "op-A", "cache": "bkrel", "obj": 13111736}, {"rec": "op-A", "cache": "bkrel", "obj": 13111232}, {"rec": "op-A", "cache": "bkrel", "obj": 13110728}, {"rec": "op-A", "cache": "bkrel", "obj": 13110224}, {"rec": "op-A", "cache": "bkrel", "obj": 13109720}, {"rec": "op-A", "cache": "bkrel", "obj": 13109216}, {"rec": "op-A", "cache": "bkrel", "obj": 13108712}, {"rec": "op-A", "cache": "bkrel", "obj": 13108208}, {"rec": "op-A", "cache": "bkrel", "obj": 13107704}, {"rec": "op-A", "cache": "bkrel", "obj": 13107200}, {"rec": "op-A", "cache": "bkrel", "obj": 13307336}, {"rec": "op-A", "cache": "bkrel", "obj": 13306832}, {"rec": "op-A", "cache": "bkrel", "obj": 13306328}, {"rec": "op-A", "cache": "bkrel", "obj": 13305824}, {"rec": "op-A", "cache": "bkrel", "obj": 13305320}, {"rec": "op-A", "cache": "bkrel", "obj": 13304816}, {"rec": "op-A", "cache": "bkrel", "obj": 13304312}, {"rec": "op-A", "cache": "bkrel", "obj": 13303808}, {"rec": "op-A", "cache": "bkrel", "obj": 13245832}, {"rec": "op-A", "cache": "bkrel", "obj": 13245328}, {"rec": "op-A", "cache": "bkrel", "obj": 13244824}, {"rec": "op-A", "cache": "bkrel", "obj": 13244320}, {"rec": "op-A", "cache": "bkrel", "obj": 13243816}, {"rec": "op-A", "cache": "bkrel", "obj": 13243312}, {"rec": "op-A", "cache": "bkrel", "obj": 13242808}, {"rec": "op-A", "cache": "bkrel", "obj": 13242304}, {"rec": "op-A", "cache": "bkrel", "obj": 13241800}, {"rec": "op-A", "cache": "bkrel", "obj": 13241296}, {"rec": "op-A", "cache": "bkrel", "obj": 13240792}, {"rec": "op-A", "cache": "bkrel", "obj": 13240288}, {"rec": "op-A", "cache": "bkrel", "obj": 13239784}, {"rec": "op-A", "cache": "bkrel", "obj": 13239280}, {"rec": "op-A", "cache": "bkrel", "obj": 13238776}, {"rec": "op-A", "cache": "bkrel", "obj": 13238272}, {"rec": "op-A", "cache": "bkrel", "obj": 13180296}, {"rec": "op-A", "cache": "bkrel", "obj": 13179792}, {"rec": "op-A", "cache": "bkrel", "obj": 13179288}, {"rec": "op-A", "cache": "bkrel", "obj": 13178784}, {"rec": "op-A", "cache": "bkrel", "obj": 13436392}, {"rec": "op-A", "cache": "bkrel", "obj": 13435888}, {"rec": "op-A", "cache": "bkrel", "obj": 13435384}, {"rec": "op-A", "cache": "bkrel", "obj": 13434880}, {"rec": "op-A", "cache": "bkrel", "obj": 13376904}, {"rec": "op-A", "cache": "bkrel", "obj": 13376400}, {"rec": "op-A", "cache": "bkrel", "obj": 13375896}, {"rec": "op-A", "cache": "bkrel", "obj": 13375392}, {"rec": "op-A", "cache": "bkrel", "obj": 13374888}, {"rec": "op-A", "cache": "bkrel", "obj": 13374384}, {"rec": "op-A", "cache": "bkrel", "obj": 13373880}, {"rec": "op-A", "cache": "bkrel", "obj": 13373376}, {"rec": "op-A", "cache": "bkrel", "obj": 13372872}, {"rec": "op-A", "cache": "bkrel", "obj": 13372368}, {"rec": "op-A", "cache": "bkrel", "obj": 13371864}, {"rec": "op-A", "cache": "bkrel", "obj": 13371360}, {"rec": "op-A", "cache": "bkrel", "obj": 13370856}, {"rec": "op-A", "cache": "bkrel", "obj": 13370352}, {"rec": "op-A", "cache": "bkrel", "obj": 13369848}, {"rec": "op-A", "cache": "bkrel", "obj": 13369344}, {"rec": "op-A", "cache": "bkrel", "obj": 13311368}, {"rec": "op-A", "cache": "bkrel", "obj": 13310864}, {"rec": "op-A", "cache": "bkrel", "obj": 13310360}, {"rec": "op-A", "cache": "bkrel", "obj": 13309856}, {"rec": "op-A", "cache": "bkrel", "obj": 13309352}, {"rec": "op-A", "cache": "bkrel", "obj": 13308848}, {"rec": "op-A", "cache": "bkrel", "obj": 13308344}, {"rec": "op-A", "cache": "bkrel", "obj": 13307840}, {"rec": "op-A", "cache": "bkrel", "obj": 13507976}, {"rec": "op-A", "cache": "bkrel", "obj": 13507472}, {"rec": "op-A", "cache": "bkrel", "obj": 13506968}, {"rec": "op-A", "cache": "bkrel", "obj": 13506464}, {"rec": "op-A", "cache": "bkrel", "obj": 13505960}, {"rec": "op-A", "cache": "bkrel", "obj": 13505456}, {"rec": "op-A", "cache": "bkrel", "obj": 13504952}, {"rec": "op-A", "cache": "bkrel", "obj": 13504448}, {"rec": "op-A", "cache": "bkrel", "obj": 13503944}, {"rec": "op-A", "cache": "bkrel", "obj": 13503440}, {"rec": "op-A", "cache": "bkrel", "obj": 13502936}, {"rec": "op-A", "cache": "bkrel", "obj": 13502432}, {"rec": "op-A", "cache": "bkrel", "obj": 13501928}, {"rec": "op-A", "cache": "bkrel", "obj": 13501424}, {"rec": "op-A", "cache": "bkrel", "obj": 13500920}, {"rec": "op-A", "cache": "bkrel", "obj": 13500416}, {"rec": "op-A", "cache": "bkrel", "obj": 13442440}, {"rec": "op-A", "cache": "bkrel", "obj": 13441936}, {"rec": "op-A", "cache": "bkrel", "obj": 13441432}, {"rec": "op-A", "cache": "bkrel", "obj": 13440928}, {"rec": "op-A", "cache": "bkrel", "obj": 13440424}, {"rec": "op-A", "cache": "bkrel", "obj": 13439920}, {"rec": "op-A", "cache": "bkrel", "obj": 13439416}, {"rec": "op-A", "cache": "bkrel", "obj": 13438912}, {"rec": "op-A", "cache": "bkrel", "obj": 13438408}, {"rec": "op-A", "cache": "bkrel", "obj": 13437904}, {"rec": "op-A", "cache": "bkrel", "obj": 13437400}, {"rec": "op-A", "cache": "bkrel", "obj": 13436896}, {"rec": "op-A", "cache": "bkrel", "obj": 13565952}, {"rec": "op-A", "cache": "bkrel", "obj": 13566456}, {"rec": "op-A", "cache": "bkrel", "obj": 13566960}, {"rec": "op-A", "cache": "bkrel", "obj": 13567464}, {"rec": "op-A", "cache": "bkrel", "obj": 13567968}, {"rec": "op-A", "cache": "bkrel", "obj": 13568472}, {"rec": "op-A", "cache": "bkrel", "obj": 13568976}, {"rec": "op-A", "cache": "bkrel", "obj": 13569480}, {"rec": "op-A", "cache": "bkrel", "obj": 13569984}, {"rec": "op-A", "cache": "bkrel", "obj": 13570488}, {"rec": "op-A", "cache": "bkrel", "obj": 13570992}, {"rec": "op-A", "cache": "bkrel", "obj": 13571496}, {"rec": "op-A", "cache": "bkrel", "obj": 13572000}, {"rec": "op-A", "cache": "bkrel", "obj": 13572504}, {"rec": "op-A", "cache": "bkrel", "obj": 13573008}, {"rec": "op-A", "cache": "bkrel", "obj": 13573512}, {"rec": "alloc-fail", "cache": "bkrel"}, {"rec": "alloc-fail", "cache": "bkrel"}, {"rec": "op-F", "cache": "bkrel", "obj": 13573512}, {"rec": "op-F", "cache": "bkrel", "obj": 13573008}, {"rec": "op-F", "cache": "bkrel", "obj": 13572504}, {"rec": "op-F", "cache": "bkrel", "obj": 13572000}, {"rec": "op-F", "cache": "bkrel", "obj": 13571496}, {"rec": "op-F", "cache": "bkrel", "obj": 13570992}, {"rec": "op-F", "cache": "bkrel", "obj": 13570488}, {"rec": "op-F", "cache": "bkrel", "obj": 13569984}, {"rec": "op-F", "cache": "bkrel", "obj": 13569480}, {"rec": "op-F", "cache": "bkrel", "obj": 13568976}, {"rec": "op-F", "cache": "bkrel", "obj": 13568472}, {"rec": "op-F", "cache": "bkrel", "obj": 13567968}, {"rec": "op-F", "cache": "bkrel", "obj": 13567464}, {"rec": "op-F", "cache": "bkrel", "obj": 13566960}, {"rec": "op-F", "cache": "bkrel", "obj": 13566456}, {"rec": "op-F", "cache": "bkrel", "obj": 13565952}, {"rec": "op-F", "cache": "bkrel", "obj": 13436896}, {"rec": "op-F", "cache": "bkrel", "obj": 13437400}, {"rec": "op-F", "cache": "bkrel", "obj": 13437904}, {"rec": "op-F", "cache": "bkrel", "obj": 13438408}, {"rec": "op-F", "cache": "bkrel", "obj": 13438912}, {"rec": "op-F", "cache": "bkrel", "obj": 13439416}, {"rec": "op-F", "cache": "bkrel", "obj": 13439920}, {"rec": "op-F", "cache": "bkrel", "obj": 13440424}, {"rec": "op-F", "cache": "bkrel", "obj": 13440928}, {"rec": "op-F", "cache": "bkrel", "obj": 13441432}, {"rec": "op-F", "cache": "bkrel", "obj": 13441936}, {"rec": "op-F", "cache": "bkrel", "obj": 13442440}, {"rec": "op-F", "cache": "bkrel", "obj": 13500416}, {"rec": "op-F", "cache": "bkrel", "obj": 13500920}, {"rec": "op-F", "cache": "bkrel", "obj": 13501424}, {"rec": "op-F", "cache": "bkrel", "obj": 13501928}, {"rec": "op-F", "cache": "bkrel", "obj": 13502432}, {"rec": "op-F", "cache": "bkrel", "obj": 13502936}, {"rec": "op-F", "cache": "bkrel", "obj": 13503440}, {"rec": "op-F", "cache": "bkrel", "obj": 13503944}, {"rec": "op-F", "cache": "bkrel", "obj": 13504448}, {"rec": "op-F", "cache": "bkrel", "obj": 13504952}, {"rec": "op-F", "cache": "bkrel", "obj": 13505456}, {"rec": "op-F", "cache": "bkrel", "obj": 13505960}, {"rec": "op-F", "cache": "bkrel", "obj": 13506464}, {"rec": "op-F", "cache": "bkrel", "obj": 13506968}, {"rec": "op-F", "cache": "bkrel", "obj": 13507472}, {"rec": "op-F", "cache": "bkrel", "obj": 13507976}, {"rec": "op-F", "cache": "bkrel", "obj": 13307840}, {"rec": "op-F", "cache": "bkrel", "obj": 13308344}, {"rec": "op-F", "cache": "bkrel", "obj": 13308848}, {"rec": "op-F", "cache": "bkrel", "obj": 13309352}, {"rec": "op-F", "cache": "bkrel", "obj": 13309856}, {"rec": "op-F", "cache": "bkrel", "obj": 13310360}, {"rec": "op-F", "cache": "bkrel", "obj": 13310864}, {"rec": "op-F", "cache": "bkrel", "obj": 13311368}, {"rec": "op-F", "cache": "bkrel", "obj": 13369344}, {"rec": "op-F", "cache": "bkrel", "obj": 13369848}, {"rec": "op-F", "cache": "bkrel", "obj": 13370352}, {"rec": "op-F", "cache": "bkrel", "obj": 13370856}, {"rec": "op-F", "cache": "bkrel", "obj": 13371360}, {"rec": "op-F", "cache": "bkrel", "obj": 13371864}, {"rec": "op-F", "cache": "bkrel", "obj": 13372368}, {"rec": "op-F", "cache": "bkrel", "obj": 13372872}, {"rec": "op-F", "cache": "bkrel", "obj": 13373376}, {"rec": "op-F", "cache": "bkrel", "obj": 13373880}, {"rec": "op-F", "cache": "bkrel", "obj": 13374384}, {"rec": "op-F", "cache": "bkrel", "obj": 13374888}, {"rec": "op-F", "cache": "bkrel", "obj": 13375392}, {"rec": "op-F", "cache": "bkrel", "obj": 13375896}, {"rec": "op-F", "cache": "bkrel", "obj": 13376400}, {"rec": "op-F", "cache": "bkrel", "obj": 13376904}, {"rec": "op-F", "cache": "bkrel", "obj": 13434880}, {"rec": "op-F", "cache": "bkrel", "obj": 13435384}, {"rec": "op-F", "cache": "bkrel", "obj": 13435888}, {"rec": "op-F", "cache": "bkrel", "obj": 13436392}, {"rec": "op-F", "cache": "bkrel", "obj": 13178784}, {"rec": "op-F", "cache": "bkrel", "obj": 13179288}, {"rec": "op-F", "cache": "bkrel", "obj": 13179792}, {"rec": "op-F", "cache": "bkrel", "obj": 13180296}, {"rec": "op-F", "cache": "bkrel", "obj": 13238272}, {"rec": "op-F", "cache": "bkrel", "obj": 13238776}, {"rec": "op-F", "cache": "bkrel", "obj": 13239280}, {"rec": "op-F", "cache": "bkrel", "obj": 13239784}, {"rec": "op-F", "cache": "bkrel", "obj": 13240288}, {"rec": "op-F", "cache": "bkrel", "obj": 13240792}, {"rec": "op-F", "cache": "bkrel", "obj": 13241296}, {"rec": "op-F", "cache": "bkrel", "obj": 13241800}, {"rec": "op-F", "cache": "bkrel", "obj": 13242304}, {"rec": "op-F", "cache": "bkrel", "obj": 13242808}, {"rec": "op-F", "cache": "bkrel", "obj": 13243312}, {"rec": "op-F", "cache": "bkrel", "obj": 13243816}, {"rec": "op-F", "cache": "bkrel", "obj": 13244320}, {"rec": "op-F", "cache": "bkrel", "obj": 13244824}, {"rec": "op-F", "cache": "bkrel", "obj": 13245328}, {"rec": "op-F", "cache": "bkrel", "obj": 13245832}, {"rec": "op-F", "cache": "bkrel", "obj": 13303808}, {"rec": "op-F", "cache": "bkrel", "obj": 13304312}, {"rec": "op-F", "cache": "bkrel", "obj": 13304816}, {"rec": "op-F", "cache": "bkrel", "obj": 13305320}, {"rec": "op-F", "cache": "bkrel", "obj": 13305824}, {"rec": "op-F", "cache": "bkrel", "obj": 13306328}, {"rec": "op-F", "cache": "bkrel", "obj": 13306832}, {"rec": "op-F", "cache": "bkrel", "obj": 13307336}, {"rec": "op-F", "cache": "bkrel", "obj": 13107200}, {"rec": "op-F", "cache": "bkrel", "obj": 13107704}, {"rec": "op-F", "cache": "bkrel", "obj": 13108208}, {"rec": "op-F", "cache": "bkrel", "obj": 13108712}, {"rec": "op-F", "cache": "bkrel", "obj": 13109216}, {"rec": "op-F", "cache": "bkrel", "obj": 13109720}, {"rec": "op-F", "cache": "bkrel", "obj": 13110224}, {"rec": "op-F", "cache": "bkrel", "obj": 13110728}, {"rec": "op-F", "cache": "bkrel", "obj": 13111232}, {"rec": "op-F", "cache": "bkrel", "obj": 13111736}, {"rec": "op-F", "cache": "bkrel", "obj": 13112240}, {"rec": "op-F", "cache": "bkrel", "obj": 13112744}, {"rec": "op-F", "cache": "bkrel", "obj": 13113248}, {"rec": "op-F", "cache": "bkrel", "obj": 13113752}, {"rec": "op-F", "cache": "bkrel", "obj": 13114256}, {"rec": "op-F", "cache": "bkrel", "obj": 13114760}, {"rec": "op-F", "cache": "bkrel", "obj": 13172736}, {"rec": "op-F", "cache": "bkrel", "obj": 13173240}, {"rec": "op-F", "cache": "bkrel", "obj": 13173744}, {"rec": "op-F", "cache": "bkrel", "obj": 13174248}, {"rec": "op-F", "cache": "bkrel", "obj": 13174752}, {"rec": "op-F", "cache": "bkrel", "obj": 13175256}, {"rec": "op-F", "cache": "bkrel", "obj": 13175760}, {"rec": "op-F", "cache": "bkrel", "obj": 13176264}, {"rec": "op-F", "cache": "bkrel", "obj": 13176768}, {"rec": "op-F", "cache": "bkrel", "obj": 13177272}, {"rec": "op-F", "cache": "bkrel", "obj": 13177776}, {"rec": "op-F", "cache": "bkrel", "obj": 13178280}, {"rec": "op-A", "cache": "bkrel", "obj": 13442440}, {"rec": "op-A", "cache": "bkrel", "obj": 13441936}, {"rec": "op-A", "cache": "bkrel", "obj": 13441432}, {"rec": "op-A", "cache": "bkrel", "obj": 13440928}, {"rec": "op-A", "cache": "bkrel", "obj": 13440424}, {"rec": "op-A", "cache": "bkrel", "obj": 13439920}, {"rec": "op-A", "cache": "bkrel", "obj": 13439416}, {"rec": "op-A", "cache": "bkrel", "obj": 13438912}, {"rec": "op-A", "cache": "bkrel", "obj": 13438408}, {"rec": "op-A", "cache": "bkrel", "obj": 13437904}, {"rec": "op-A", "cache": "bkrel", "obj": 13437400}, {"rec": "op-A", "cache": "bkrel", "obj": 13436896}, {"rec": "op-A", "cache": "bkrel", "obj": 13565952}, {"rec": "op-A", "cache": "bkrel", "obj": 13566456}, {"rec": "op-A", "cache": "bkrel", "obj": 13566960}, {"rec": "op-A", "cache": "bkrel", "obj": 13567464}, {"rec": "op-A", "cache": "bkrel", "obj": 13567968}, {"rec": "op-A", "cache": "bkrel", "obj": 13568472}, {"rec": "op-A", "cache": "bkrel", "obj": 13568976}, {"rec": "op-A", "cache": "bkrel", "obj": 13569480}, {"rec": "op-A", "cache": "bkrel", "obj": 13569984}, {"rec": "op-A", "cache": "bkrel", "obj": 13570488}, {"rec": "op-A", "cache": "bkrel", "obj": 13570992}, {"rec": "op-A", "cache": "bkrel", "obj": 13571496}, {"rec": "op-A", "cache": "bkrel", "obj": 13572000}, {"rec": "op-A", "cache": "bkrel", "obj": 13572504}, {"rec": "op-A", "cache": "bkrel", "obj": 13573008}, {"rec": "op-A", "cache": "bkrel", "obj": 13573512}, {"rec": "op-A", "cache": "bkrel", "obj": 13112744}, {"rec": "op-A", "cache": "bkrel", "obj": 13112240}, {"rec": "op-A", "cache": "bkrel", "obj": 13111736}, {"rec": "op-A", "cache": "bkrel", "obj": 13111232}, {"rec": "op-A", "cache": "bkrel", "obj": 13110728}, {"rec": "op-A", "cache": "bkrel", "obj": 13110224}, {"rec": "op-A", "cache": "bkrel", "obj": 13109720}, {"rec": "op-A", "cache": "bkrel", "obj": 13109216}, {"rec": "op-A", "cache": "bkrel", "obj": 13108712}, {"rec": "op-A", "cache": "bkrel", "obj": 13108208}, {"rec": "op-A", "cache": "bkrel", "obj": 13107704}, {"rec": "op-A", "cache": "bkrel", "obj": 13107200}, {"rec": "op-A", "cache": "bkrel", "obj": 13178280}, {"rec": "op-A", "cache": "bkrel", "obj": 13177776}, {"rec": "op-A", "cache": "bkrel", "obj": 13177272}, {"rec": "op-A", "cache": "bkrel", "obj": 13176768}, {"rec": "op-A", "cache": "bkrel", "obj": 13176264}, {"rec": "op-A", "cache": "bkrel", "obj": 13175760}, {"rec": "op-A", "cache": "bkrel", "obj": 13175256}, {"rec": "op-A", "cache": "bkrel", "obj": 13174752}, {"rec": "op-A", "cache": "bkrel", "obj": 13174248}, {"rec": "op-A", "cache": "bkrel", "obj": 13173744}, {"rec": "op-A", "cache": "bkrel", "obj": 13173240}, {"rec": "op-A", "cache": "bkrel", "obj": 13172736}, {"rec": "op-A", "cache": "bkrel", "obj": 13180296}, {"rec": "op-A", "cache": "bkrel", "obj": 13179792}, {"rec": "op-A", "cache": "bkrel", "obj": 13179288}, {"rec": "op-A", "cache": "bkrel", "obj": 13178784}, {"rec": "op-A", "cache": "bkrel", "obj": 13503944}, {"rec": "op-A", "cache": "bkrel", "obj": 13503440}, {"rec": "op-A", "cache": "bkrel", "obj": 13502936}, {"rec": "op-A", "cache": "bkrel", "obj": 13502432}, {"rec": "op-A", "cache": "bkrel", "obj": 13501928}, {"rec": "op-A", "cache": "bkrel", "obj": 13501424}, {"rec": "op-A", "cache": "bkrel", "obj": 13500920}, {"rec": "op-A", "cache": "bkrel", "obj": 13500416}, {"rec": "op-A", "cache": "bkrel", "obj": 13436392}, {"rec": "op-A", "cache": "bkrel", "obj": 13435888}, {"rec": "op-A", "cache": "bkrel", "obj": 13435384}, {"rec": "op-A", "cache": "bkrel", "obj": 13434880}, {"rec": "op-A", "cache": "bkrel", "obj": 13245832}, {"rec": "op-A", "cache": "bkrel", "obj": 13245328}, {"rec": "op-A", "cache": "bkrel", "obj": 13244824}, {"rec": "op-A", "cache": "bkrel", "obj": 13244320}, {"rec": "op-A", "cache": "bkrel", "obj": 13243816}, {"rec": "op-A", "cache": "bkrel", "obj": 13243312}, {"rec": "op-A", "cache": "bkrel", "obj": 13242808}, {"rec": "op-A", "cache": "bkrel", "obj": 13242304}, {"rec": "op-A", "cache": "bkrel", "obj": 13241800}, {"rec": "op-A", "cache": "bkrel", "obj": 13241296}, {"rec": "op-A", "cache": "bkrel", "obj": 13240792}, {"rec": "op-A", "cache": "bkrel", "obj": 13240288}, {"rec": "op-A", "cache": "bkrel", "obj": 13239784}, {"rec": "op-A", "cache": "bkrel", "obj": 13239280}, {"rec": "op-A", "cache": "bkrel", "obj": 13238776}, {"rec": "op-A", "cache": "bkrel", "obj": 13238272}, {"rec": "op-A", "cache": "bkrel", "obj": 13311368}, {"rec": "op-A", "cache": "bkrel", "obj": 13310864}, {"rec": "op-A", "cache": "bkrel", "obj": 13310360}, {"rec": "op-A", "cache": "bkrel", "obj": 13309856}, {"rec": "op-A", "cache": "bkrel", "obj": 13309352}, {"rec": "op-A", "cache": "bkrel", "obj": 13308848}, {"rec": "op-A", "cache": "bkrel", "obj": 13308344}, {"rec": "op-A", "cache": "bkrel", "obj": 13307840}, {"rec": "op-A", "cache": "bkrel", "obj": 13307336}, {"rec": "op-A", "cache": "bkrel", "obj": 13306832}, {"rec": "op-A", "cache": "bkrel", "obj": 13306328}, {"rec": "op-A", "cache": "bkrel", "obj": 13305824}, {"rec": "op-A", "cache": "bkrel", "obj": 13305320}, {"rec": "op-A", "cache": "bkrel", "obj": 13304816}, {"rec": "op-A", "cache": "bkrel", "obj": 13304312}, {"rec": "op-A", "cache": "bkrel", "obj": 13303808}, {"rec": "op-A", "cache": "bkrel", "obj": 13507976}, {"rec": "op-A", "cache": "bkrel", "obj": 13507472}, {"rec": "op-A", "cache": "bkrel", "obj": 13506968}, {"rec": "op-A", "cache": "bkrel", "obj": 13506464}, {"rec": "op-A", "cache": "bkrel", "obj": 13505960}, {"rec": "op-A", "cache": "bkrel", "obj": 13505456}, {"rec": "op-A", "cache": "bkrel", "obj": 13504952}, {"rec": "op-A", "cache": "bkrel", "obj": 13504448}, {"rec": "op-A", "cache": "bkrel", "obj": 13114760}, {"rec": "op-A", "cache": "bkrel", "obj": 13114256}, {"rec": "op-A", "cache": "bkrel", "obj": 13113752}, {"rec": "op-A", "cache": "bkrel", "obj": 13113248}, {"rec": "Q", "slabs": 24, "o0_left": 0, "o1_left": 1}, {"rec": "V", "unreclaimable": 151552, "reclaimable": 0}, {"rec": "L", "pfn": 1000, "order": 0, "objects": 64, "inuse": 42, "on_partial": 1, "cache": "kmem_cache_node", "freelist_head": 42}, {"rec": "L", "pfn": 1001, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1002, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmem_cache", "freelist_head": -1}, {"rec": "L", "pfn": 1003, "order": 0, "objects": 16, "inuse": 10, "on_partial": 1, "cache": "kmem_cache", "freelist_head": 10}, {"rec": "L", "pfn": 1004, "order": 0, "objects": 64, "inuse": 64, "on_partial": 0, "cache": "kmalloc-64", "freelist_head": -1}, {"rec": "L", "pfn": 1005, "order": 0, "objects": 64, "inuse": 2, "on_partial": 1, "cache": "kmalloc-64", "freelist_head": 2}, {"rec": "L", "pfn": 1006, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 1007, "order": 0, "objects": 32, "inuse": 24, "on_partial": 1, "cache": "kmalloc-128", "freelist_head": 24}, {"rec": "L", "pfn": 1008, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 2000, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2002, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2004, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2006, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2008, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-512", "freelist_head": -1}, {"rec": "L", "pfn": 2010, "order": 1, "objects": 16, "inuse": 5, "on_partial": 1, "cache": "kmalloc-512", "freelist_head": 5}, {"rec": "L", "pfn": 3000, "order": 0, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "kmalloc-256", "freelist_head": -1}, {"rec": "L", "pfn": 3001, "order": 0, "objects": 16, "inuse": 5, "on_partial": 1, "cache": "kmalloc-256", "freelist_head": 5}, {"rec": "L", "pfn": 3200, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "bkrel", "freelist_head": -1}, {"rec": "L", "pfn": 3216, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "bkrel", "freelist_head": -1}, {"rec": "L", "pfn": 3232, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "bkrel", "freelist_head": -1}, {"rec": "L", "pfn": 3248, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "bkrel", "freelist_head": -1}, {"rec": "L", "pfn": 3280, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "bkrel", "freelist_head": -1}, {"rec": "L", "pfn": 3296, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "bkrel", "freelist_head": -1}, {"rec": "L", "pfn": 3312, "order": 1, "objects": 16, "inuse": 16, "on_partial": 0, "cache": "bkrel", "freelist_head": -1}, {"rec": "N", "cache": "bkrel", "nr_partial": 0, "nr_slabs": 7, "total_objects": 112, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "dma-kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-128", "nr_partial": 1, "nr_slabs": 1, "total_objects": 32, "partial_pfns": [1007]}, {"rec": "N", "cache": "kmalloc-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-256", "nr_partial": 1, "nr_slabs": 4, "total_objects": 64, "partial_pfns": [3001]}, {"rec": "N", "cache": "kmalloc-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-512", "nr_partial": 1, "nr_slabs": 6, "total_objects": 96, "partial_pfns": [2010]}, {"rec": "N", "cache": "kmalloc-64", "nr_partial": 1, "nr_slabs": 2, "total_objects": 128, "partial_pfns": [1005]}, {"rec": "N", "cache": "kmalloc-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-128", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-16", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-192", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-1k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-256", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-2k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-32", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-4k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-512", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-64", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-8k", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmalloc-rcl-96", "nr_partial": 0, "nr_slabs": 0, "total_objects": 0, "partial_pfns": []}, {"rec": "N", "cache": "kmem_cache", "nr_partial": 1, "nr_slabs": 3, "total_objects": 48, "partial_pfns": [1003]}, {"rec": "N", "cache": "kmem_cache_node", "nr_partial": 1, "nr_slabs": 1, "total_objects": 64, "partial_pfns": [1000]}]}, "external": {"ops": [{"op": "A", "cache": "bkrel", "obj": 13178280}, {"op": "A", "cache": "bkrel", "obj": 13177776}, {"op": "A", "cache": "bkrel", "obj": 13177272}, {"op": "A", "cache": "bkrel", "obj": 13176768}, {"op": "A", "cache": "bkrel", "obj": 13176264}, {"op": "A", "cache": "bkrel", "obj": 13175760}, {"op": "A", "cache": "bkrel", "obj": 13175256}, {"op": "A", "cache": "bkrel", "obj": 13174752}, {"op": "A", "cache": "bkrel", "obj": 13174248}, {"op": "A", "cache": "bkrel", "obj": 13173744}, {"op": "A", "cache": "bkrel", "obj": 13173240}, {"op": "A", "cache": "bkrel", "obj": 13172736}, {"op": "A", "cache": "bkrel", "obj": 13114760}, {"op": "A", "cache": "bkrel", "obj": 13114256}, {"op": "A", "cache": "bkrel", "obj": 13113752}, {"op": "A", "cache": "bkrel", "obj": 13113248}, {"op": "A", "cache": "bkrel", "obj": 13112744}, {"op": "A", "cache": "bkrel", "obj": 13112240}, {"op": "A", "cache": "bkrel", "obj": 13111736}, {"op": "A", "cache": "bkrel", "obj": 13111232}, {"op": "A", "cache": "bkrel", "obj": 13110728}, {"op": "A", "cache": "bkrel", "obj": 13110224}, {"op": "A", "cache": "bkrel", "obj": 13109720}, {"op": "A", "cache": "bkrel", "obj": 13109216}, {"op": "A", "cache": "bkrel", "obj": 13108712}, {"op": "A", "cache": "bkrel", "obj": 13108208}, {"op": "A", "cache": "bkrel", "obj": 13107704}, {"op": "A", "cache": "bkrel", "obj": 13107200}, {"op": "A", "cache": "bkrel", "obj": 13307336}, {"op": "A", "cache": "bkrel", "obj": 13306832}, {"op": "A", "cache": "bkrel", "obj": 13306328}, {"op": "A", "cache": "bkrel", "obj": 13305824}, {"op": "A", "cache": "bkrel", "obj": 13305320}, {"op": "A", "cache": "bkrel", "obj": 13304816}, {"op": "A", "cache": "bkrel", "obj": 13304312}, {"op": "A", "cache": "bkrel", "obj": 13303808}, {"op": "A", "cache": "bkrel", "obj": 13245832}, {"op": "A", "cache": "bkrel", "obj": 13245328}, {"op": "A", "cache": "bkrel", "obj": 13244824}, {"op": "A", "cache": "bkrel", "obj": 13244320}, {"op": "A", "cache": "bkrel", "obj": 13243816}, {"op": "A", "cache": "bkrel", "obj": 13243312}, {"op": "A", "cache": "bkrel", "obj": 13242808}, {"op": "A", "cache": "bkrel", "obj": 13242304}, {"op": "A", "cache": "bkrel", "obj": 13241800}, {"op": "A", "cache": "bkrel", "obj": 13241296}, {"op": "A", "cache": "bkrel", "obj": 13240792}, {"op": "A", "cache": "bkrel", "obj": 13240288}, {"op": "A", "cache": "bkrel", "obj": 13239784}, {"op": "A", "cache": "bkrel", "obj": 13239280}, {"op": "A", "cache": "bkrel", "obj": 13238776}, {"op": "A", "cache": "bkrel", "obj": 13238272}, {"op": "A", "cache": "bkrel", "obj": 13180296}, {"op": "A", "cache": "bkrel", "obj": 13179792}, {"op": "A", "cache": "bkrel", "obj": 13179288}, {"op": "A", "cache": "bkrel", "obj": 13178784}, {"op": "A", "cache": "bkrel", "obj": 13436392}, {"op": "A", "cache": "bkrel", "obj": 13435888}, {"op": "A", "cache": "bkrel", "obj": 13435384}, {"op": "A", "cache": "bkrel", "obj": 13434880}, {"op": "A", "cache": "bkrel", "obj": 13376904}, {"op": "A", "cache": "bkrel", "obj": 13376400}, {"op": "A", "cache": "bkrel", "obj": 13375896}, {"op": "A", "cache": "bkrel", "obj": 13375392}, {"op": "A", "cache": "bkrel", "obj": 13374888}, {"op": "A", "cache": "bkrel", "obj": 13374384}, {"op": "A", "cache": "bkrel", "obj": 13373880}, {"op": "A", "cache": "bkrel", "obj": 13373376}, {"op": "A", "cache": "bkrel", "obj": 13372872}, {"op": "A", "cache": "bkrel", "obj": 13372368}, {"op": "A", "cache": "bkrel", "obj": 13371864}, {"op": "A", "cache": "bkrel", "obj": 13371360}, {"op": "A", "cache": "bkrel", "obj": 13370856}, {"op": "A", "cache": "bkrel", "obj": 13370352}, {"op": "A", "cache": "bkrel", "obj": 13369848}, {"op": "A", "cache": "bkrel", "obj": 13369344}, {"op": "A", "cache": "bkrel", "obj": 13311368}, {"op": "A", "cache": "bkrel", "obj": 13310864}, {"op": "A", "cache": "bkrel", "obj": 13310360}, {"op": "A", "cache": "bkrel", "obj": 13309856}, {"op": "A", "cache": "bkrel", "obj": 13309352}, {"op": "A", "cache": "bkrel", "obj": 13308848}, {"op": "A", "cache": "bkrel", "obj": 13308344}, {"op": "A", "cache": "bkrel", "obj": 13307840}, {"op": "A", "cache": "bkrel", "obj": 13507976}, {"op": "A", "cache": "bkrel", "obj": 13507472}, {"op": "A", "cache": "bkrel", "obj": 13506968}, {"op": "A", "cache": "bkrel", "obj": 13506464}, {"op": "A", "cache": "bkrel", "obj": 13505960}, {"op": "A", "cache": "bkrel", "obj": 13505456}, {"op": "A", "cache": "bkrel", "obj": 13504952}, {"op": "A", "cache": "bkrel", "obj": 13504448}, {"op": "A", "cache": "bkrel", "obj": 13503944}, {"op": "A", "cache": "bkrel", "obj": 13503440}, {"op": "A", "cache": "bkrel", "obj": 13502936}, {"op": "A", "cache": "bkrel", "obj": 13502432}, {"op": "A", "cache": "bkrel", "obj": 13501928}, {"op": "A", "cache": "bkrel", "obj": 13501424}, {"op": "A", "cache": "bkrel", "obj": 13500920}, {"op": "A", "cache": "bkrel", "obj": 13500416}, {"op": "A", "cache": "bkrel", "obj": 13442440}, {"op": "A", "cache": "bkrel", "obj": 13441936}, {"op": "A", "cache": "bkrel", "obj": 13441432}, {"op": "A", "cache": "bkrel", "obj": 13440928}, {"op": "A", "cache": "bkrel", "obj": 13440424}, {"op": "A", "cache": "bkrel", "obj": 13439920}, {"op": "A", "cache": "bkrel", "obj": 13439416}, {"op": "A", "cache": "bkrel", "obj": 13438912}, {"op": "A", "cache": "bkrel", "obj": 13438408}, {"op": "A", "cache": "bkrel", "obj": 13437904}, {"op": "A", "cache": "bkrel", "obj": 13437400}, {"op": "A", "cache": "bkrel", "obj": 13436896}, {"op": "A", "cache": "bkrel", "obj": 13565952}, {"op": "A", "cache": "bkrel", "obj": 13566456}, {"op": "A", "cache": "bkrel", "obj": 13566960}, {"op": "A", "cache": "bkrel", "obj": 13567464}, {"op": "A", "cache": "bkrel", "obj": 13567968}, {"op": "A", "cache": "bkrel", "obj": 13568472}, {"op": "A", "cache": "bkrel", "obj": 13568976}, {"op": "A", "cache": "bkrel", "obj": 13569480}, {"op": "A", "cache": "bkrel", "obj": 13569984}, {"op": "A", "cache": "bkrel", "obj": 13570488}, {"op": "A", "cache": "bkrel", "obj": 13570992}, {"op": "A", "cache": "bkrel", "obj": 13571496}, {"op": "A", "cache": "bkrel", "obj": 13572000}, {"op": "A", "cache": "bkrel", "obj": 13572504}, {"op": "A", "cache": "bkrel", "obj": 13573008}, {"op": "A", "cache": "bkrel", "obj": 13573512}, {"op": "E", "cache": "bkrel", "obj": -1}, {"op": "E", "cache": "bkrel", "obj": -1}, {"op": "F", "cache": "bkrel", "obj": 13573512}, {"op": "F", "cache": "bkrel", "obj": 13573008}, {"op": "F", "cache": "bkrel", "obj": 13572504}, {"op": "F", "cache": "bkrel", "obj": 13572000}, {"op": "F", "cache": "bkrel", "obj": 13571496}, {"op": "F", "cache": "bkrel", "obj": 13570992}, {"op": "F", "cache": "bkrel", "obj": 13570488}, {"op": "F", "cache": "bkrel", "obj": 13569984}, {"op": "F", "cache": "bkrel", "obj": 13569480}, {"op": "F", "cache": "bkrel", "obj": 13568976}, {"op": "F", "cache": "bkrel", "obj": 13568472}, {"op": "F", "cache": "bkrel", "obj": 13567968}, {"op": "F", "cache": "bkrel", "obj": 13567464}, {"op": "F", "cache": "bkrel", "obj": 13566960}, {"op": "F", "cache": "bkrel", "obj": 13566456}, {"op": "F", "cache": "bkrel", "obj": 13565952}, {"op": "F", "cache": "bkrel", "obj": 13436896}, {"op": "F", "cache": "bkrel", "obj": 13437400}, {"op": "F", "cache": "bkrel", "obj": 13437904}, {"op": "F", "cache": "bkrel", "obj": 13438408}, {"op": "F", "cache": "bkrel", "obj": 13438912}, {"op": "F", "cache": "bkrel", "obj": 13439416}, {"op": "F", "cache": "bkrel", "obj": 13439920}, {"op": "F", "cache": "bkrel", "obj": 13440424}, {"op": "F", "cache": "bkrel", "obj": 13440928}, {"op": "F", "cache": "bkrel", "obj": 13441432}, {"op": "F", "cache": "bkrel", "obj": 13441936}, {"op": "F", "cache": "bkrel", "obj": 13442440}, {"op": "F", "cache": "bkrel", "obj": 13500416}, {"op": "F", "cache": "bkrel", "obj": 13500920}, {"op": "F", "cache": "bkrel", "obj": 13501424}, {"op": "F", "cache": "bkrel", "obj": 13501928}, {"op": "F", "cache": "bkrel", "obj": 13502432}, {"op": "F", "cache": "bkrel", "obj": 13502936}, {"op": "F", "cache": "bkrel", "obj": 13503440}, {"op": "F", "cache": "bkrel", "obj": 13503944}, {"op": "F", "cache": "bkrel", "obj": 13504448}, {"op": "F", "cache": "bkrel", "obj": 13504952}, {"op": "F", "cache": "bkrel", "obj": 13505456}, {"op": "F", "cache": "bkrel", "obj": 13505960}, {"op": "F", "cache": "bkrel", "obj": 13506464}, {"op": "F", "cache": "bkrel", "obj": 13506968}, {"op": "F", "cache": "bkrel", "obj": 13507472}, {"op": "F", "cache": "bkrel", "obj": 13507976}, {"op": "F", "cache": "bkrel", "obj": 13307840}, {"op": "F", "cache": "bkrel", "obj": 13308344}, {"op": "F", "cache": "bkrel", "obj": 13308848}, {"op": "F", "cache": "bkrel", "obj": 13309352}, {"op": "F", "cache": "bkrel", "obj": 13309856}, {"op": "F", "cache": "bkrel", "obj": 13310360}, {"op": "F", "cache": "bkrel", "obj": 13310864}, {"op": "F", "cache": "bkrel", "obj": 13311368}, {"op": "F", "cache": "bkrel", "obj": 13369344}, {"op": "F", "cache": "bkrel", "obj": 13369848}, {"op": "F", "cache": "bkrel", "obj": 13370352}, {"op": "F", "cache": "bkrel", "obj": 13370856}, {"op": "F", "cache": "bkrel", "obj": 13371360}, {"op": "F", "cache": "bkrel", "obj": 13371864}, {"op": "F", "cache": "bkrel", "obj": 13372368}, {"op": "F", "cache": "bkrel", "obj": 13372872}, {"op": "F", "cache": "bkrel", "obj": 13373376}, {"op": "F", "cache": "bkrel", "obj": 13373880}, {"op": "F", "cache": "bkrel", "obj": 13374384}, {"op": "F", "cache": "bkrel", "obj": 13374888}, {"op": "F", "cache": "bkrel", "obj": 13375392}, {"op": "F", "cache": "bkrel", "obj": 13375896}, {"op": "F", "cache": "bkrel", "obj": 13376400}, {"op": "F", "cache": "bkrel", "obj": 13376904}, {"op": "F", "cache": "bkrel", "obj": 13434880}, {"op": "F", "cache": "bkrel", "obj": 13435384}, {"op": "F", "cache": "bkrel", "obj": 13435888}, {"op": "F", "cache": "bkrel", "obj": 13436392}, {"op": "F", "cache": "bkrel", "obj": 13178784}, {"op": "F", "cache": "bkrel", "obj": 13179288}, {"op": "F", "cache": "bkrel", "obj": 13179792}, {"op": "F", "cache": "bkrel", "obj": 13180296}, {"op": "F", "cache": "bkrel", "obj": 13238272}, {"op": "F", "cache": "bkrel", "obj": 13238776}, {"op": "F", "cache": "bkrel", "obj": 13239280}, {"op": "F", "cache": "bkrel", "obj": 13239784}, {"op": "F", "cache": "bkrel", "obj": 13240288}, {"op": "F", "cache": "bkrel", "obj": 13240792}, {"op": "F", "cache": "bkrel", "obj": 13241296}, {"op": "F", "cache": "bkrel", "obj": 13241800}, {"op": "F", "cache": "bkrel", "obj": 13242304}, {"op": "F", "cache": "bkrel", "obj": 13242808}, {"op": "F", "cache": "bkrel", "obj": 13243312}, {"op": "F", "cache": "bkrel", "obj": 13243816}, {"op": "F", "cache": "bkrel", "obj": 13244320}, {"op": "F", "cache": "bkrel", "obj": 13244824}, {"op": "F", "cache": "bkrel", "obj": 13245328}, {"op": "F", "cache": "bkrel", "obj": 13245832}, {"op": "F", "cache": "bkrel", "obj": 13303808}, {"op": "F", "cache": "bkrel", "obj": 13304312}, {"op": "F", "cache": "bkrel", "obj": 13304816}, {"op": "F", "cache": "bkrel", "obj": 13305320}, {"op": "F", "cache": "bkrel", "obj": 13305824}, {"op": "F", "cache": "bkrel", "obj": 13306328}, {"op": "F", "cache": "bkrel", "obj": 13306832}, {"op": "F", "cache": "bkrel", "obj": 13307336}, {"op": "F", "cache": "bkrel", "obj": 13107200}, {"op": "F", "cache": "bkrel", "obj": 13107704}, {"op": "F", "cache": "bkrel", "obj": 13108208}, {"op": "F", "cache": "bkrel", "obj": 13108712}, {"op": "F", "cache": "bkrel", "obj": 13109216}, {"op": "F", "cache": "bkrel", "obj": 13109720}, {"op": "F", "cache": "bkrel", "obj": 13110224}, {"op": "F", "cache": "bkrel", "obj": 13110728}, {"op": "F", "cache": "bkrel", "obj": 13111232}, {"op": "F", "cache": "bkrel", "obj": 13111736}, {"op": "F", "cache": "bkrel", "obj": 13112240}, {"op": "F", "cache": "bkrel", "obj": 13112744}, {"op": "F", "cache": "bkrel", "obj": 13113248}, {"op": "F", "cache": "bkrel", "obj": 13113752}, {"op": "F", "cache": "bkrel", "obj": 13114256}, {"op": "F", "cache": "bkrel", "obj": 13114760}, {"op": "F", "cache": "bkrel", "obj": 13172736}, {"op": "F", "cache": "bkrel", "obj": 13173240}, {"op": "F", "cache": "bkrel", "obj": 13173744}, {"op": "F", "cache": "bkrel", "obj": 13174248}, {"op": "F", "cache": "bkrel", "obj": 13174752}, {"op": "F", "cache": "bkrel", "obj": 13175256}, {"op": "F", "cache": "bkrel", "obj": 13175760}, {"op": "F", "cache": "bkrel", "obj": 13176264}, {"op": "F", "cache": "bkrel", "obj": 13176768}, {"op": "F", "cache": "bkrel", "obj": 13177272}, {"op": "F", "cache": "bkrel", "obj": 13177776}, {"op": "F", "cache": "bkrel", "obj": 13178280}, {"op": "A", "cache": "bkrel", "obj": 13442440}, {"op": "A", "cache": "bkrel", "obj": 13441936}, {"op": "A", "cache": "bkrel", "obj": 13441432}, {"op": "A", "cache": "bkrel", "obj": 13440928}, {"op": "A", "cache": "bkrel", "obj": 13440424}, {"op": "A", "cache": "bkrel", "obj": 13439920}, {"op": "A", "cache": "bkrel", "obj": 13439416}, {"op": "A", "cache": "bkrel", "obj": 13438912}, {"op": "A", "cache": "bkrel", "obj": 13438408}, {"op": "A", "cache": "bkrel", "obj": 13437904}, {"op": "A", "cache": "bkrel", "obj": 13437400}, {"op": "A", "cache": "bkrel", "obj": 13436896}, {"op": "A", "cache": "bkrel", "obj": 13565952}, {"op": "A", "cache": "bkrel", "obj": 13566456}, {"op": "A", "cache": "bkrel", "obj": 13566960}, {"op": "A", "cache": "bkrel", "obj": 13567464}, {"op": "A", "cache": "bkrel", "obj": 13567968}, {"op": "A", "cache": "bkrel", "obj": 13568472}, {"op": "A", "cache": "bkrel", "obj": 13568976}, {"op": "A", "cache": "bkrel", "obj": 13569480}, {"op": "A", "cache": "bkrel", "obj": 13569984}, {"op": "A", "cache": "bkrel", "obj": 13570488}, {"op": "A", "cache": "bkrel", "obj": 13570992}, {"op": "A", "cache": "bkrel", "obj": 13571496}, {"op": "A", "cache": "bkrel", "obj": 13572000}, {"op": "A", "cache": "bkrel", "obj": 13572504}, {"op": "A", "cache": "bkrel", "obj": 13573008}, {"op": "A", "cache": "bkrel", "obj": 13573512}, {"op": "A", "cache": "bkrel", "obj": 13112744}, {"op": "A", "cache": "bkrel", "obj": 13112240}, {"op": "A", "cache": "bkrel", "obj": 13111736}, {"op": "A", "cache": "bkrel", "obj": 13111232}, {"op": "A", "cache": "bkrel", "obj": 13110728}, {"op": "A", "cache": "bkrel", "obj": 13110224}, {"op": "A", "cache": "bkrel", "obj": 13109720}, {"op": "A", "cache": "bkrel", "obj": 13109216}, {"op": "A", "cache": "bkrel", "obj": 13108712}, {"op": "A", "cache": "bkrel", "obj": 13108208}, {"op": "A", "cache": "bkrel", "obj": 13107704}, {"op": "A", "cache": "bkrel", "obj": 13107200}, {"op": "A", "cache": "bkrel", "obj": 13178280}, {"op": "A", "cache": "bkrel", "obj": 13177776}, {"op": "A", "cache": "bkrel", "obj": 13177272}, {"op": "A", "cache": "bkrel", "obj": 13176768}, {"op": "A", "cache": "bkrel", "obj": 13176264}, {"op": "A", "cache": "bkrel", "obj": 13175760}, {"op": "A", "cache": "bkrel", "obj": 13175256}, {"op": "A", "cache": "bkrel", "obj": 13174752}, {"op": "A", "cache": "bkrel", "obj": 13174248}, {"op": "A", "cache": "bkrel", "obj": 13173744}, {"op": "A", "cache": "bkrel", "obj": 13173240}, {"op": "A", "cache": "bkrel", "obj": 13172736}, {"op": "A", "cache": "bkrel", "obj": 13180296}, {"op": "A", "cache": "bkrel", "obj": 13179792}, {"op": "A", "cache": "bkrel", "obj": 13179288}, {"op": "A", "cache": "bkrel", "obj": 13178784}, {"op": "A", "cache": "bkrel", "obj": 13503944}, {"op": "A", "cache": "bkrel", "obj": 13503440}, {"op": "A", "cache": "bkrel", "obj": 13502936}, {"op": "A", "cache": "bkrel", "obj": 13502432}, {"op": "A", "cache": "bkrel", "obj": 13501928}, {"op": "A", "cache": "bkrel", "obj": 13501424}, {"op": "A", "cache": "bkrel", "obj": 13500920}, {"op": "A", "cache": "bkrel", "obj": 13500416}, {"op": "A", "cache": "bkrel", "obj": 13436392}, {"op": "A", "cache": "bkrel", "obj": 13435888}, {"op": "A", "cache": "bkrel", "obj": 13435384}, {"op": "A", "cache": "bkrel", "obj": 13434880}, {"op": "A", "cache": "bkrel", "obj": 13245832}, {"op": "A", "cache": "bkrel", "obj": 13245328}, {"op": "A", "cache": "bkrel", "obj": 13244824}, {"op": "A", "cache": "bkrel", "obj": 13244320}, {"op": "A", "cache": "bkrel", "obj": 13243816}, {"op": "A", "cache": "bkrel", "obj": 13243312}, {"op": "A", "cache": "bkrel", "obj": 13242808}, {"op": "A", "cache": "bkrel", "obj": 13242304}, {"op": "A", "cache": "bkrel", "obj": 13241800}, {"op": "A", "cache": "bkrel", "obj": 13241296}, {"op": "A", "cache": "bkrel", "obj": 13240792}, {"op": "A", "cache": "bkrel", "obj": 13240288}, {"op": "A", "cache": "bkrel", "obj": 13239784}, {"op": "A", "cache": "bkrel", "obj": 13239280}, {"op": "A", "cache": "bkrel", "obj": 13238776}, {"op": "A", "cache": "bkrel", "obj": 13238272}, {"op": "A", "cache": "bkrel", "obj": 13311368}, {"op": "A", "cache": "bkrel", "obj": 13310864}, {"op": "A", "cache": "bkrel", "obj": 13310360}, {"op": "A", "cache": "bkrel", "obj": 13309856}, {"op": "A", "cache": "bkrel", "obj": 13309352}, {"op": "A", "cache": "bkrel", "obj": 13308848}, {"op": "A", "cache": "bkrel", "obj": 13308344}, {"op": "A", "cache": "bkrel", "obj": 13307840}, {"op": "A", "cache": "bkrel", "obj": 13307336}, {"op": "A", "cache": "bkrel", "obj": 13306832}, {"op": "A", "cache": "bkrel", "obj": 13306328}, {"op": "A", "cache": "bkrel", "obj": 13305824}, {"op": "A", "cache": "bkrel", "obj": 13305320}, {"op": "A", "cache": "bkrel", "obj": 13304816}, {"op": "A", "cache": "bkrel", "obj": 13304312}, {"op": "A", "cache": "bkrel", "obj": 13303808}, {"op": "A", "cache": "bkrel", "obj": 13507976}, {"op": "A", "cache": "bkrel", "obj": 13507472}, {"op": "A", "cache": "bkrel", "obj": 13506968}, {"op": "A", "cache": "bkrel", "obj": 13506464}, {"op": "A", "cache": "bkrel", "obj": 13505960}, {"op": "A", "cache": "bkrel", "obj": 13505456}, {"op": "A", "cache": "bkrel", "obj": 13504952}, {"op": "A", "cache": "bkrel", "obj": 13504448}, {"op": "A", "cache": "bkrel", "obj": 13114760}, {"op": "A", "cache": "bkrel", "obj": 13114256}, {"op": "A", "cache": "bkrel", "obj": 13113752}, {"op": "A", "cache": "bkrel", "obj": 13113248}]}}

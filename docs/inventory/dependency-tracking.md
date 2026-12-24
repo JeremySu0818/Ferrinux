@@ -27,7 +27,8 @@ or proof. IDs are stable. Separate prerequisites with spaces.
 | workers | work | smp | kernel/workqueue and delayed_vfree_work. Demonstrate queued per-CPU execution, cancellation and completion before teardown. | - |
 | offline | work | smp | CPUHP_SLUB_DEAD and slub_cpu_dead. Register lifecycle callbacks and exercise __pcs_flush_all_cpu with populated sheaves. | docs/evidence/offline-cpuhp/README.md |
 | flush | recheck | workers offline discard irq | pcs_flush_all, kmem_cache_shrink and memory offline. Verify all online CPUs drain before node shrink, and dead CPUs are handled separately. | - |
-| backing | work | - | Buddy and SlabTable. Replace bounded chunk and metadata pools with owned page storage. Verify mapping, fallback and release under pressure. | docs/design/backing-owned-pages.md, docs/evidence/backing-owned-pages/README.md |
+| backing | closed | - | Buddy and SlabTable. Replace bounded chunk and metadata pools with owned page storage. Verify mapping, fallback and release under pressure. | docs/evidence/backing-owned-pages/README.md |
+| registry | work | backing | kmem_cache, the all-slabs/cache lists and kmem_cache_create. Replace the bounded CACHE_CAP registry array with dynamic cache storage. Verify creation, iteration, destruction and counts beyond the cap. | docs/design/backing-owned-pages.md |
 | large | recheck | backing discard | kmalloc_large, kzalloc, kcalloc, krealloc and kfree. Verify zeroing, copy, old allocation on failure and charge reversal across size classes. | - |
 | pool | recheck | backing ctor discard | BackedObjectPool. Audit direct free_pool release, cache flags, multi-slab growth, exhaustion and reuse. | - |
 | files | recheck | pool grace | SlabFileTable, FileStore, fd growth, dentry names and final fput. Exercise reference transfer, release and stale handles through VFS. | - |

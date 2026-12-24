@@ -164,9 +164,15 @@ pages, slab.rs:391) + `chunk_owner` + `find_chunk_run`
     preflight DELETE (the >64-partial pins: n1's 100-record chain,
     bk3's take-with-100-members, the `__slab_free` TAIL-add past
     the retired bound).
-- **B5**: payload window wiring (arch island) + boot matrix
-  (reg/flag 2048 + compare gates; run at low host load per the
-  reclaim-20261223 drift lesson).
+- **B5 (landed — wiring with B2, matrix lineage b4a/b4b and the
+  closure run)**: payload window wiring in the arch island
+  (`PageData::new` over the identity RAM span beside the
+  `PageArena` roots, kernel-x86-64 main.rs) + boot matrix
+  (`backing-b5-closure`: 20/20, every cell first-attempt
+  reached-model with the completion sentinel, pinned QEMU 11.1.4;
+  see `docs/evidence/backing-owned-pages/README.md` "Row
+  closure"). The `backing` register row CLOSES with this
+  increment.
 
 ## 6. Verification protocol (per increment)
 
