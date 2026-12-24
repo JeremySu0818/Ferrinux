@@ -28,6 +28,7 @@
 /// `struct list_head` (include/linux/types.h:206-208) — 16 bytes (the
 /// next + prev pointers). NULL = 0 (the C's NULL).
 #[repr(C)]
+#[derive(Clone, Copy, Debug)]
 pub struct ListHead {
     /// `next` (types.h:207).
     pub next: u64,
