@@ -470,7 +470,7 @@ fn sf3_replace_full_main() {
     let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
     // The Some contract: the helper kept the lock held.
     assert_eq!(r, Some(()), "flow 1: the barn empty became main");
-    assert!(state.sheaf_locks[a as usize].held, "the Some leg keeps the lock");
+    assert!(state.sheaf_locks[a as usize][0].held, "the Some leg keeps the lock");
     state.sheaf_unlock(a).unwrap();
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_eq!(pcs.main, e1);
@@ -491,7 +491,7 @@ fn sf3_replace_full_main() {
     let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
     // The Some contract: the helper kept the lock held.
     assert_eq!(r, Some(()), "flow 2: the barn exchange");
-    assert!(state.sheaf_locks[a as usize].held, "the Some leg keeps the lock");
+    assert!(state.sheaf_locks[a as usize][0].held, "the Some leg keeps the lock");
     state.sheaf_unlock(a).unwrap();
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_eq!(pcs.main, e2, "the barn empty");
@@ -508,7 +508,7 @@ fn sf3_replace_full_main() {
     let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
     // The Some contract: the helper kept the lock held.
     assert_eq!(r, Some(()), "flow 3: the charged sheaf installed");
-    assert!(state.sheaf_locks[a as usize].held, "the Some leg keeps the lock");
+    assert!(state.sheaf_locks[a as usize][0].held, "the Some leg keeps the lock");
     state.sheaf_unlock(a).unwrap();
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_ne!(pcs.main, m3);
@@ -578,7 +578,7 @@ fn sf3_replace_full_main() {
     let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
     // The Some contract: the helper kept the lock held.
     assert_eq!(r, Some(()), "flow 5: the E2BIG spare flush");
-    assert!(state.sheaf_locks[a as usize].held, "the Some leg keeps the lock");
+    assert!(state.sheaf_locks[a as usize][0].held, "the Some leg keeps the lock");
     state.sheaf_unlock(a).unwrap();
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_eq!(pcs.main, s5, "the flushed spare became the main");
@@ -899,7 +899,7 @@ fn sf5_flush_family() {
     // releases it before the bulk free.
     assert!(state.sheaf_trylock(a));
     let remaining = __sheaf_flush_main_batch(&mut state, &mut model, a).unwrap();
-    assert!(!state.sheaf_locks[a as usize].held);
+    assert!(!state.sheaf_locks[a as usize][0].held);
     assert_eq!(remaining, (40 - PCS_BATCH_MAX) as u32);
     assert_eq!(state.sheaf_pool.get(main).unwrap().size, 8);
     // S930 after batch 1: the 32 objects returned (inuse 40 → 8;
@@ -1021,7 +1021,7 @@ fn sf6_replace_full_try_flush() {
     let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
     // The Some contract: the helper kept the lock held.
     assert_eq!(r, Some(()), "sf6: the try-flush recovery");
-    assert!(state.sheaf_locks[a as usize].held, "the Some leg keeps the lock");
+    assert!(state.sheaf_locks[a as usize][0].held, "the Some leg keeps the lock");
     state.sheaf_unlock(a).unwrap();
     // The main: M1 (flushed in place — size 0).
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
@@ -1377,7 +1377,7 @@ fn sf12_bulk_alloc_and_try_flush_contention() {
     assert_eq!(p, [out[2], out[3]]);
     assert!(sheaf_try_flush_main(&mut state, &mut model, a).unwrap());
     assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0);
-    assert_eq!(state.cpu.preempt_depth, 0);
+    assert_eq!(state.cpus[0].preempt_depth, 0);
 }
 
 #[test]
@@ -1405,7 +1405,7 @@ fn sf11_sheaf_lock_contention_declines_fast_path() {
 
     // Simulate a competing holder (another CPU / IRQ handler).
     assert!(state.sheaf_trylock(a));
-    assert_eq!(state.cpu.preempt_depth, 1);
+    assert_eq!(state.cpus[0].preempt_depth, 1);
     // free_to_pcs declines without pushing; the lock stays held.
     assert_eq!(
         free_to_pcs(&mut state, &mut model, &zonelist, a, out[0], true),
@@ -1419,14 +1419,14 @@ fn sf11_sheaf_lock_contention_declines_fast_path() {
 
     // Release: the fast path works again and the lock is balanced.
     state.sheaf_unlock(a).unwrap();
-    assert_eq!(state.cpu.preempt_depth, 0);
+    assert_eq!(state.cpus[0].preempt_depth, 0);
     assert_eq!(
         free_to_pcs(&mut state, &mut model, &zonelist, a, out[0], true),
         Ok(true)
     );
     assert_eq!(state.sheaf_pool.get(main).unwrap().size, 1);
     assert_eq!(
-        state.cpu.preempt_depth, 0,
+        state.cpus[0].preempt_depth, 0,
         "the unlock ran on the success path"
     );
 }
@@ -1564,8 +1564,8 @@ fn smp_slab_free_add_partial_balances_list_lock_and_irq() {
     // list operation, and the sheaf trylock/unlock balanced.
     assert!(!nl.list_lock.held, "the list lock released by the add");
     assert!(nl.irq_enabled, "interrupts restored on the unlock");
-    assert!(!state.sheaf_locks[a as usize].held, "the trylock balanced");
-    assert_eq!(state.cpu.preempt_depth, 0, "preemption back to base");
+    assert!(!state.sheaf_locks[a as usize][0].held, "the trylock balanced");
+    assert_eq!(state.cpus[0].preempt_depth, 0, "preemption back to base");
 }
 
 #[test]
@@ -1634,8 +1634,8 @@ fn smp_slab_free_partial_add_beyond_old_cap_keeps_locks_balanced() {
     // overflow pin carried).
     assert!(!nl.list_lock.held, "the lock released");
     assert!(nl.irq_enabled, "interrupts restored");
-    assert!(!state.sheaf_locks[a as usize].held, "the trylock balanced");
-    assert_eq!(state.cpu.preempt_depth, 0);
+    assert!(!state.sheaf_locks[a as usize][0].held, "the trylock balanced");
+    assert_eq!(state.cpus[0].preempt_depth, 0);
     // The freelist merge applied in upstream's own order
     // (set_freepointer :5828 precedes add_partial :5886).
     assert_eq!(slabmem::inuse(&model, idx).unwrap(), 1);
@@ -1709,7 +1709,7 @@ fn smp_barn_trylock_decline_via_pcs_replace_full_main() {
     assert!(state.sheaf_trylock(a), "the entry lock");
     let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, false).unwrap();
     assert_eq!(r, Some(()), "the uncontended trylock succeeds");
-    assert!(state.sheaf_locks[a as usize].held, "the Some leg keeps the lock");
+    assert!(state.sheaf_locks[a as usize][0].held, "the Some leg keeps the lock");
     state.sheaf_unlock(a).unwrap();
     assert_eq!(
         state.cache_sheaves[a as usize].percpu[0].main, be,

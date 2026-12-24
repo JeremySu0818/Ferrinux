@@ -105,13 +105,14 @@ impl Default for DeferredWork {
 /// `defer_free(s, head)` (slub.c:6557-6568): link the object
 /// onto `deferred_percpu_work.objects` and queue the irq_work
 /// on the first add. The `guard(preempt)()` bracket is modeled
-/// on the BSP preemption depth. Returns whether the irq_work
-/// was queued.
+/// on the CURRENT cpu's preemption depth. Returns whether the
+/// irq_work was queued.
 pub fn defer_free(state: &mut SlubState, cache_id: u32, object: u64) -> Result<bool, SlabError> {
     // `guard(preempt)()`: preemption disabled across the llist_add.
-    state.cpu.preempt_depth = state.cpu.preempt_depth.saturating_add(1);
+    let cpu = state.current_cpu;
+    state.cpus[cpu].preempt_depth = state.cpus[cpu].preempt_depth.saturating_add(1);
     let queued = state.deferred.llist_add(cache_id, object);
-    state.cpu.preempt_depth = state.cpu.preempt_depth.saturating_sub(1);
+    state.cpus[cpu].preempt_depth = state.cpus[cpu].preempt_depth.saturating_sub(1);
     queued
 }
 

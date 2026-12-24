@@ -1599,7 +1599,7 @@ fn sh12_replace_unit_flows() {
         "the cache_has_sheaves gate"
     );
     assert!(
-        !state.sheaf_locks[a2 as usize].held,
+        !state.sheaf_locks[a2 as usize][0].held,
         "helper unlocked on back off"
     );
 
@@ -1623,7 +1623,7 @@ fn sh12_replace_unit_flows() {
         "the barn NULL back off"
     );
     assert!(
-        !state.sheaf_locks[a as usize].held,
+        !state.sheaf_locks[a as usize][0].held,
         "helper unlocked on back off"
     );
     state.barns[a as usize].allocated = true;
@@ -1653,7 +1653,7 @@ fn sh12_replace_unit_flows() {
         "the spare swap"
     );
     assert!(
-        state.sheaf_locks[a as usize].held,
+        state.sheaf_locks[a as usize][0].held,
         "Some keeps the lock held"
     );
     state.sheaf_unlock(a).unwrap();
@@ -2056,7 +2056,7 @@ fn sh13_alloc_from_pcs_lock_contention() {
         None
     );
     assert_eq!(state.sheaf_pool.get(main).unwrap().size, 1);
-    assert!(state.sheaf_locks[a as usize].held);
+    assert!(state.sheaf_locks[a as usize][0].held);
 
     // Released: the pop proceeds and the lock is balanced.
     state.sheaf_unlock(a).unwrap();
@@ -2074,6 +2074,6 @@ fn sh13_alloc_from_pcs_lock_contention() {
         Some(0xBEEF)
     );
     assert_eq!(state.sheaf_pool.get(main).unwrap().size, 0);
-    assert_eq!(state.cpu.preempt_depth, 0);
-    assert!(!state.sheaf_locks[a as usize].held);
+    assert_eq!(state.cpus[0].preempt_depth, 0);
+    assert!(!state.sheaf_locks[a as usize][0].held);
 }

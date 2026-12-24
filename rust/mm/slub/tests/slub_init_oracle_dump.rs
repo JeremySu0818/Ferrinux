@@ -173,6 +173,12 @@ enum Rec {
         name: String,
         lock: String,
     },
+    /// M-B.23 smp — the current-cpu switch (`T <cpu>`): the migration
+    /// leg — subsequent ops resolve the per-cpu sheaves/locks of the
+    /// new current cpu (the pin's `this_cpu_ptr` follows the task).
+    SwitchTo {
+        cpu: u32,
+    },
     /// M-B.13f.2b — the cache create (`C <name> <size> <flags_hex>`).
     /// M-B.13f.3 — the consumer-cache args (align/ctor/use_freeptr/
     /// freeptr_offset) ride the C record's trailing fields.
@@ -319,6 +325,28 @@ fn parse_scenarios(path: &str) -> Vec<Vec<Rec>> {
                 } else {
                     Rec::Release { name, lock }
                 });
+            }
+            "T" => {
+                // M-B.23 smp — the current-cpu switch (the harness
+                // validates against nr_cpu_ids = 4 = the model's
+                // NR_POSSIBLE_CPUS).
+                let cpu: u32 = parts
+                    .next()
+                    .unwrap_or_else(|| panic!("T cpu, line {}", lineno + 1))
+                    .parse()
+                    .unwrap();
+                assert!(
+                    (cpu as usize) < slub::sheaf::NR_POSSIBLE_CPUS,
+                    "T cpu {} >= NR_POSSIBLE_CPUS (line {})",
+                    cpu,
+                    lineno + 1
+                );
+                assert!(
+                    scenarios.last().is_some(),
+                    "T before any S (line {})",
+                    lineno + 1
+                );
+                scenarios.last_mut().unwrap().push(Rec::SwitchTo { cpu });
             }
             "C" => {
                 let name = parts
@@ -576,7 +604,8 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                         // spin_lock pre-hold counterpart.)
                         let cache_id = cache_id_by_name(&state, &name);
                         let acquired = if lock == "sheaf" {
-                            state.sheaf_locks[cache_id as usize].trylock(&mut state.cpu)
+                            state.sheaf_locks[cache_id as usize][state.current_cpu]
+                                .trylock(&mut state.cpus[state.current_cpu])
                         } else {
                             let barn = &mut state.barns[cache_id as usize];
                             let free = !barn.lock.held;
@@ -592,8 +621,8 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                     Rec::Release { name, lock } => {
                         let cache_id = cache_id_by_name(&state, &name);
                         if lock == "sheaf" {
-                            state.sheaf_locks[cache_id as usize]
-                                .unlock(&mut state.cpu)
+                            state.sheaf_locks[cache_id as usize][state.current_cpu]
+                                .unlock(&mut state.cpus[state.current_cpu])
                                 .unwrap();
                         } else {
                             let barn = &mut state.barns[cache_id as usize];
@@ -604,6 +633,13 @@ fn run_scenario(recs: Vec<Rec>) -> String {
                             barn.lock.held = false;
                         }
                         o_lines.push(format!("U {name} {lock}"));
+                    }
+                    Rec::SwitchTo { cpu } => {
+                        // The migration leg (the harness T record —
+                        // the frozen code's this_cpu_ptr follows it;
+                        // production SlubState::current_cpu).
+                        state.current_cpu = cpu as usize;
+                        o_lines.push(format!("T {cpu}"));
                     }
                     Rec::Create {
                         name,

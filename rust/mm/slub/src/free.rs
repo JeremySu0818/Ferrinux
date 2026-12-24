@@ -66,7 +66,7 @@ use buddy::BuddyObjModel;
 
 use crate::gfp;
 use crate::sheaf::{
-    __kmem_cache_free_bulk, __slab_free, BSP_CPU, BarnReplaceResult, DetachedFreelist,
+    __kmem_cache_free_bulk, __slab_free, BarnReplaceResult, DetachedFreelist,
     SHEAF_BOOTSTRAP, SHEAF_CAP, SHEAF_NONE, SlubState, alloc_empty_sheaf, build_detached_freelist,
     cache_snapshot, sheaf_flush_unused, virt_to_slab,
 };
@@ -233,7 +233,7 @@ fn free_to_pcs_locked(
     allow_spin: bool,
 ) -> Result<bool, SlabError> {
     // 2. the BSP pcs.
-    let main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+    let main = state.cache_sheaves[cache_id as usize].percpu[state.current_cpu].main;
     if main == SHEAF_NONE {
         // The init discipline guard (the c.2 convention — fail-loud).
         return Err(SlabError::SheafIdInvalid(SHEAF_NONE));
@@ -245,13 +245,14 @@ fn free_to_pcs_locked(
     } else {
         state.sheaf_pool.get(main)?.size
     };
+    let cpu = state.current_cpu;
     if main_size == capacity
-        && __pcs_replace_full_main(state, model, zonelist, cache_id, BSP_CPU, allow_spin)?.is_none()
+        && __pcs_replace_full_main(state, model, zonelist, cache_id, cpu, allow_spin)?.is_none()
     {
         return Ok(false);
     }
     // 4. the LIFO push (the main RE-READ — the replace may have swapped).
-    let main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+    let main = state.cache_sheaves[cache_id as usize].percpu[state.current_cpu].main;
     {
         let sheaf = state.sheaf_pool.get_mut(main)?;
         if sheaf.size >= SHEAF_CAP as u32 {
@@ -474,7 +475,7 @@ pub fn __sheaf_flush_main_batch(
     model: &mut BuddyObjModel<'_>,
     cache_id: u32,
 ) -> Result<u32, SlabError> {
-    let main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+    let main = state.cache_sheaves[cache_id as usize].percpu[state.current_cpu].main;
     if main == SHEAF_NONE {
         return Err(SlabError::SheafIdInvalid(SHEAF_NONE));
     }
@@ -703,7 +704,7 @@ fn __free_to_pcs_batch_locked(
     let size = p.len() as u32;
 
     // 1. [the trylock — taken by the caller] the BSP pcs.
-    let gate_main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+    let gate_main = state.cache_sheaves[cache_id as usize].percpu[state.current_cpu].main;
     if gate_main == SHEAF_NONE {
         return Err(SlabError::SheafIdInvalid(SHEAF_NONE));
     }
@@ -722,14 +723,14 @@ fn __free_to_pcs_batch_locked(
             return Ok(0);
         }
         let (main0, spare0) = {
-            let pcs = &state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
+            let pcs = &state.cache_sheaves[cache_id as usize].percpu[state.current_cpu];
             (pcs.main, pcs.spare)
         };
         if spare0 == SHEAF_NONE {
             // 4. barn_get_empty_sheaf(barn, true).
             match state.barns[cache_id as usize].get_empty_sheaf(true)? {
                 Some(empty) => {
-                    let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
+                    let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[state.current_cpu];
                     pcs.spare = main0;
                     pcs.main = empty;
                 }
@@ -737,13 +738,13 @@ fn __free_to_pcs_batch_locked(
             }
         } else if state.sheaf_pool.get(spare0)?.size < capacity {
             // 5. the spare-size gate → swap.
-            let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
+            let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[state.current_cpu];
             core::mem::swap(&mut pcs.main, &mut pcs.spare);
         } else {
             // 6. barn_replace_full_sheaf(barn, pcs->main, true).
             match state.barns[cache_id as usize].replace_full_sheaf(main0, true)? {
                 BarnReplaceResult::Empty(empty) => {
-                    state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main = empty;
+                    state.cache_sheaves[cache_id as usize].percpu[state.current_cpu].main = empty;
                     // [stat(BARN_PUT) — dead.]
                 }
                 // IS_ERR (-E2BIG / -ENOMEM / -EBUSY the trylock
@@ -757,7 +758,7 @@ fn __free_to_pcs_batch_locked(
 
     // 7. do_free: the batch push (the main RE-READ — the dance may have
     //    swapped/replaced).
-    let main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+    let main = state.cache_sheaves[cache_id as usize].percpu[state.current_cpu].main;
     if main == SHEAF_BOOTSTRAP {
         // The sentinel — no pool slot; the recorded unreachability.
         return Err(SlabError::SheafIdInvalid(SHEAF_BOOTSTRAP));

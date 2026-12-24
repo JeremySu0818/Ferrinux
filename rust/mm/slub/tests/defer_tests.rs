@@ -215,7 +215,7 @@ fn defer_free_queues_irq_work_only_on_first_add() {
     assert_eq!(state.deferred.pending_len(), 2);
     assert!(state.deferred.irq_work_queued());
     // The preempt guard is balanced.
-    assert_eq!(state.cpu.preempt_depth, 0);
+    assert_eq!(state.cpus[0].preempt_depth, 0);
 }
 
 #[test]

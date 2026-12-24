@@ -862,10 +862,18 @@ pub struct SlubState {
     pub barns: [Barn; CACHE_CAP],
     /// The per-cache sheaf states (the `s->cpu_sheaves` counterparts).
     pub cache_sheaves: [CacheSheaves; CACHE_CAP],
-    /// The per-cache sheaf locks (`s->cpu_sheaves->lock`).
-    pub sheaf_locks: [crate::lock::CpuLock; CACHE_CAP],
-    /// The BSP interrupt/preemption state the locks manipulate.
-    pub cpu: crate::lock::CpuState,
+    /// The per-cache, per-CPU sheaf locks (the `s->cpu_sheaves->lock`
+    /// members — the `local_*` macros resolve the CURRENT cpu, so the
+    /// lock identity is per-(cache,cpu), not per-cache).
+    pub sheaf_locks: [[crate::lock::CpuLock; NR_POSSIBLE_CPUS]; CACHE_CAP],
+    /// The per-CPU interrupt/preemption state the locks manipulate
+    /// (`local_*` act on the CURRENT cpu's accounting).
+    pub cpus: [crate::lock::CpuState; NR_POSSIBLE_CPUS],
+    /// The CURRENT cpu (the `get_cpu`/migration context the frozen
+    /// `this_cpu_ptr` resolves against). Production runs single-CPU
+    /// at boot (BSP_CPU); the smp differential corpus switches it
+    /// (the T record) to exercise the per-cpu sheaf identity.
+    pub current_cpu: usize,
     /// The deferred RCU callback queue (grace periods).
     pub rcu: crate::rcu::RcuQueue,
     /// The BSP `deferred_percpu_work` (kfree_nolock deferral).
@@ -908,8 +916,9 @@ impl SlubState {
             node_lists: [NodeLists::new(); CACHE_CAP],
             barns: [Barn::new(); CACHE_CAP],
             cache_sheaves: [CacheSheaves::ZERO; CACHE_CAP],
-            sheaf_locks: [crate::lock::CpuLock::new(); CACHE_CAP],
-            cpu: crate::lock::CpuState::new(),
+            sheaf_locks: [[crate::lock::CpuLock::new(); NR_POSSIBLE_CPUS]; CACHE_CAP],
+            cpus: [crate::lock::CpuState::new(); NR_POSSIBLE_CPUS],
+            current_cpu: BSP_CPU,
             rcu: crate::rcu::RcuQueue::new(),
             deferred: crate::defer::DeferredWork::new(),
             // The c.4 init-window defaults (the baseline's globals at
@@ -948,34 +957,40 @@ pub fn cache_snapshot(state: &SlubState, cache_id: u32) -> Result<KmemCache, Sla
 }
 
 impl SlubState {
-    /// `local_lock` on the cache's sheaf lock (blocking upstream;
-    /// the model fails loud if already held).
+    /// `local_lock` on the CURRENT cpu's sheaf lock of the cache
+    /// (blocking upstream; the model fails loud if already held).
     pub fn sheaf_lock(&mut self, cache_id: u32) -> Result<(), SlabError> {
-        self.sheaf_locks[cache_id as usize].lock(&mut self.cpu)
+        let cpu = self.current_cpu;
+        self.sheaf_locks[cache_id as usize][cpu].lock(&mut self.cpus[cpu])
     }
 
-    /// `local_trylock` on the cache's sheaf lock (the BSP).
+    /// `local_trylock` on the CURRENT cpu's sheaf lock of the cache.
     pub fn sheaf_trylock(&mut self, cache_id: u32) -> bool {
-        self.sheaf_locks[cache_id as usize].trylock(&mut self.cpu)
+        let cpu = self.current_cpu;
+        self.sheaf_locks[cache_id as usize][cpu].trylock(&mut self.cpus[cpu])
     }
 
-    /// `local_unlock` on the cache's sheaf lock.
+    /// `local_unlock` on the CURRENT cpu's sheaf lock of the cache.
     pub fn sheaf_unlock(&mut self, cache_id: u32) -> Result<(), SlabError> {
-        self.sheaf_locks[cache_id as usize].unlock(&mut self.cpu)
+        let cpu = self.current_cpu;
+        self.sheaf_locks[cache_id as usize][cpu].unlock(&mut self.cpus[cpu])
     }
 
-    /// `local_trylock_irqsave` on the cache's sheaf lock.
+    /// `local_trylock_irqsave` on the CURRENT cpu's sheaf lock.
     pub fn sheaf_trylock_irqsave(&mut self, cache_id: u32) -> Option<bool> {
-        self.sheaf_locks[cache_id as usize].trylock_irqsave(&mut self.cpu)
+        let cpu = self.current_cpu;
+        self.sheaf_locks[cache_id as usize][cpu].trylock_irqsave(&mut self.cpus[cpu])
     }
 
-    /// `local_unlock_irqrestore` on the cache's sheaf lock.
+    /// `local_unlock_irqrestore` on the CURRENT cpu's sheaf lock.
     pub fn sheaf_unlock_irqrestore(
         &mut self,
         cache_id: u32,
         saved_enabled: bool,
     ) -> Result<(), SlabError> {
-        self.sheaf_locks[cache_id as usize].unlock_irqrestore(&mut self.cpu, saved_enabled)
+        let cpu = self.current_cpu;
+        self.sheaf_locks[cache_id as usize][cpu]
+            .unlock_irqrestore(&mut self.cpus[cpu], saved_enabled)
     }
 }
 
@@ -2041,8 +2056,8 @@ fn alloc_from_pcs_locked(
     gfp: u32,
     alloc_flags: u32,
 ) -> Result<Option<u64>, SlabError> {
-    // 2./3. the main-sheaf gate + the replace.
-    let main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+    // 2./3. the main-sheaf gate + the replace (the CURRENT cpu).
+    let main = state.cache_sheaves[cache_id as usize].percpu[state.current_cpu].main;
     if main == SHEAF_NONE {
         // The init discipline guard (the c.4 chain calls
         //  init_percpu_sheaves before the first alloc — fail-loud).
@@ -2057,13 +2072,14 @@ fn alloc_from_pcs_locked(
     } else {
         state.sheaf_pool.get(main)?.size
     };
+    let cpu = state.current_cpu;
     if main_size == 0
         && __pcs_replace_empty_main(
             state,
             model,
             zonelist,
             cache_id,
-            BSP_CPU as u32,
+            cpu as u32,
             gfp,
             alloc_flags,
         )?
@@ -2073,7 +2089,7 @@ fn alloc_from_pcs_locked(
     }
     // 4. the LIFO pop (the main RE-READ — the replace may have swapped
     //    pcs->main).
-    let main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+    let main = state.cache_sheaves[cache_id as usize].percpu[state.current_cpu].main;
     let object = {
         let sheaf = state.sheaf_pool.get(main)?;
         if sheaf.size == 0 {
@@ -2549,8 +2565,8 @@ fn alloc_from_pcs_bulk_batch(
     remaining: &mut usize,
 ) -> Result<BulkBatch, SlabError> {
     let s = cache_snapshot(state, cache_id)?;
-    // 1. the BSP pcs.
-    let main0 = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+    // 1. the current-cpu pcs.
+    let main0 = state.cache_sheaves[cache_id as usize].percpu[state.current_cpu].main;
     if main0 == SHEAF_NONE {
         return Err(SlabError::SheafIdInvalid(SHEAF_NONE));
     }
@@ -2566,9 +2582,9 @@ fn alloc_from_pcs_bulk_batch(
             return Ok(BulkBatch::Exhausted);
         }
         // 2b. the spare swap.
-        let spare0 = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].spare;
+        let spare0 = state.cache_sheaves[cache_id as usize].percpu[state.current_cpu].spare;
         if spare0 != SHEAF_NONE && state.sheaf_pool.get(spare0)?.size > 0 {
-            let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
+            let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[state.current_cpu];
             core::mem::swap(&mut pcs.main, &mut pcs.spare);
             // goto do_alloc.
         } else {
@@ -2579,7 +2595,7 @@ fn alloc_from_pcs_bulk_batch(
             // 2d. barn_replace_empty_sheaf(barn, pcs->main, true).
             match state.barns[cache_id as usize].replace_empty_sheaf(main0, true)? {
                 Some(full) => {
-                    state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main = full;
+                    state.cache_sheaves[cache_id as usize].percpu[state.current_cpu].main = full;
                     // [stat(BARN_GET) — dead.]
                 }
                 None => {
@@ -2592,7 +2608,7 @@ fn alloc_from_pcs_bulk_batch(
 
     // 3. do_alloc: the batch take (the main RE-READ — the swap may
     //    have changed pcs->main).
-    let main = state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].main;
+    let main = state.cache_sheaves[cache_id as usize].percpu[state.current_cpu].main;
     if main == SHEAF_BOOTSTRAP {
         // The sentinel — no pool slot; the baseline's bootstrap
         // sheaf is zero-size (batch 0 → next_batch → the replace

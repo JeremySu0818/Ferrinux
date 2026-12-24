@@ -35,13 +35,13 @@ use buddy::BuddyObjModel;
 use crate::free::sheaf_flush_main;
 use crate::rcu::RcuKind;
 use crate::sheaf::{
-    cache_snapshot, free_empty_sheaf, sheaf_flush_unused, SlubState, BSP_CPU, NR_POSSIBLE_CPUS,
+    cache_snapshot, free_empty_sheaf, sheaf_flush_unused, SlubState, NR_POSSIBLE_CPUS,
     SHEAF_NONE,
 };
 use crate::slab::SlabError;
 
 /// `pcs_flush_all(s)` (slub.c:3048-3073): detach and flush
-/// every sheaf of the current (BSP) CPU for the cache.
+/// every sheaf of the CURRENT cpu for the cache.
 /// Returns `Ok(())` without work for a capacity-0 cache
 /// (`!cache_has_sheaves`).
 pub fn pcs_flush_all(
@@ -57,7 +57,7 @@ pub fn pcs_flush_all(
     // `local_lock` + the spare/rcu_free detach.
     state.sheaf_lock(cache_id)?;
     let (spare, rcu_free) = {
-        let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
+        let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[state.current_cpu];
         let spare = pcs.spare;
         let rcu_free = pcs.rcu_free;
         pcs.spare = SHEAF_NONE;
@@ -76,7 +76,7 @@ pub fn pcs_flush_all(
             // reclaimed, so both return to their pcs slots
             // before the error propagates — dropping them would
             // lose the pending objects and the rcu_free deferral.
-            let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[BSP_CPU];
+            let pcs = &mut state.cache_sheaves[cache_id as usize].percpu[state.current_cpu];
             pcs.spare = spare;
             pcs.rcu_free = rcu_free;
             return Err(e);
@@ -89,7 +89,7 @@ pub fn pcs_flush_all(
             // flush can nest `free_slab_deferred` enqueues): the
             // sheaf was never enqueued, so the slot keeps owning
             // it (the retention rule, `rcu::flush_rcu_free`).
-            state.cache_sheaves[cache_id as usize].percpu[BSP_CPU].rcu_free = rcu_free;
+            state.cache_sheaves[cache_id as usize].percpu[state.current_cpu].rcu_free = rcu_free;
             return Err(e);
         }
     }
