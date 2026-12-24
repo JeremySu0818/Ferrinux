@@ -148,8 +148,13 @@
 #define put_cpu_var(var)        do { } while (0)
 #define preempt_disable()       do { } while (0)
 #define preempt_enable()        do { } while (0)
-#define local_irq_save(x)       do { (x) = 0; } while (0)
-#define local_irq_restore(x)    do { (void)(x); } while (0)
+/* Real IRQ mirror (the smp-closure locks): the harness CPU's
+ * interrupts_enabled, masked/restored ONLY by the irqsave/irq lock
+ * discipline (see the lock block). h_lk_* count the lock events. */
+static int h_irqs_on = 1;
+static unsigned long long h_lk_acquires, h_lk_declines, h_lk_irqwins;
+#define local_irq_save(x)       do { (x) = (unsigned long)h_irqs_on; h_irqs_on = 0; } while (0)
+#define local_irq_restore(x)    do { h_irqs_on = (int)(x); } while (0)
 #define local_bh_disable()      do { } while (0)
 #define local_bh_enable()       do { } while (0)
 
@@ -729,8 +734,18 @@ typedef unsigned int __bitwise gfp_t;
 #define SLUB_RED_ACTIVE		0xcc
 
 /* ------------------------------------------------------------------ */
-/* Locks (single-threaded → outcome-inert; the trylock-success returns */
-/* make the trylock-failure branches dead — recorded, design §3.14).   */
+/* Locks — REAL single-thread semantics (smp closure; supersedes the   */
+/* no-op shims of design §3.14, which made the trylock-decline         */
+/* branches dead). A trylock on a held lock returns 0 exactly as the   */
+/* kernel does — the held state arises only through the harness's pre- */
+/* hold ops (P/U), which simulate the holder the kernel declines. A    */
+/* blocking acquire of a HELD lock, or an unlock of a not-held /       */
+/* non-top lock, is a self-deadlock or discipline violation → fail     */
+/* loud. The irqsave/irq forms mask the h_irqs_on mirror;              */
+/* irqrestore restores the saved value. Locks classify per cache       */
+/* (sheaf/barn/list); the per-scenario acquire/decline/nesting witness */
+/* prints to stderr at child exit (the LOG evidence — never the dump,  */
+/* which the Rust mirror must reproduce byte-for-byte).                */
 /* ------------------------------------------------------------------ */
 
 #define __percpu
@@ -739,19 +754,34 @@ typedef struct spinlock     { int h_locked; } spinlock_t;
 typedef struct local_trylock { int h_locked; } local_trylock_t;
 
 #define spin_lock_init(l)	  (*(l) = (spinlock_t){ 0 })
-#define spin_lock(l)		  do { } while (0)
-#define spin_unlock(l)	  do { } while (0)
-#define spin_lock_irq(l)	  do { } while (0)
-#define spin_unlock_irq(l)	  do { } while (0)
-#define spin_lock_irqsave(l, f)  do { (void)(f); } while (0)
-#define spin_unlock_irqrestore(l, f) do { (void)(f); } while (0)
-#define spin_trylock(l)	  (1)
-#define spin_is_locked(l)	  (0)
-#define local_trylock(l)	  (1)
-#define local_lock(l)		  do { } while (0)
-#define local_unlock(l)	  do { } while (0)
-#define local_lock_irqsave(l, f) do { (void)(f); } while (0)
-#define local_unlock_irqrestore(l, f) do { (void)(f); } while (0)
+void h_spin_lock(spinlock_t *l, int line);
+void h_spin_unlock(spinlock_t *l, int line);
+void h_spin_lock_irq(spinlock_t *l, int line);
+void h_spin_unlock_irq(spinlock_t *l, int line);
+unsigned long h_spin_lock_irqsave(spinlock_t *l, int line);
+void h_spin_unlock_irqrestore(spinlock_t *l, unsigned long f, int line);
+int h_spin_trylock(spinlock_t *l, int line);
+int h_spin_trylock_irqsave(spinlock_t *l, unsigned long *f, int line);
+int h_local_trylock(local_trylock_t *l, int line);
+int h_local_trylock_irqsave(local_trylock_t *l, unsigned long *f, int line);
+void h_local_lock(local_trylock_t *l, int line);
+void h_local_unlock(local_trylock_t *l, int line);
+void h_local_unlock_irqrestore(local_trylock_t *l, unsigned long f, int line);
+
+#define spin_lock(l)		  h_spin_lock((l), __LINE__)
+#define spin_unlock(l)	  h_spin_unlock((l), __LINE__)
+#define spin_lock_irq(l)	  h_spin_lock_irq((l), __LINE__)
+#define spin_unlock_irq(l)	  h_spin_unlock_irq((l), __LINE__)
+#define spin_lock_irqsave(l, f)  do { (f) = h_spin_lock_irqsave((l), __LINE__); } while (0)
+#define spin_unlock_irqrestore(l, f) h_spin_unlock_irqrestore((l), (f), __LINE__)
+#define spin_trylock(l)	  h_spin_trylock((l), __LINE__)
+#define spin_is_locked(l)	  (h_held_idx(l) >= 0)
+#define local_trylock(l)	  h_local_trylock((l), __LINE__)
+#define local_trylock_irqsave(l, f) h_local_trylock_irqsave((l), &(f), __LINE__)
+#define local_lock(l)		  h_local_lock((l), __LINE__)
+#define local_lock_irqsave(l, f) do { (f) = h_spin_lock_irqsave((spinlock_t *)(l), __LINE__); } while (0)
+#define local_unlock(l)	  h_local_unlock((l), __LINE__)
+#define local_unlock_irqrestore(l, f) h_local_unlock_irqrestore((l), (f), __LINE__)
 
 /* OO_SHIFT / OO_MASK (slub.c:309-310 — the order-objects encoding). */
 #define OO_SHIFT 16
@@ -2330,7 +2360,7 @@ static inline unsigned int harness_ilog2(unsigned long n)
 }
 #define ilog2(n) harness_ilog2(n)
 
-#define spin_trylock_irqsave(l, f) ((void)(f), 1)
+#define spin_trylock_irqsave(l, f) h_spin_trylock_irqsave((l), &(f), __LINE__)
 
 /* setup_object (slub.c:2796 — setup_object_debug/kasan are config-off
  * no-ops/identity; the harness models the ctor call). */
@@ -3048,6 +3078,227 @@ void __kmem_cache_release(struct kmem_cache *s)
 /* ------------------------------------------------------------------ */
 /* The frozen fragments (unmodified — generate_oracle.py extracts them) */
 /* ------------------------------------------------------------------ */
+/* ------------------------------------------------------------------ */
+/* The real lock machinery (the shim contract at the lock block).      */
+/* ------------------------------------------------------------------ */
+
+enum { H_LK_SHEAF, H_LK_BARN, H_LK_LIST, H_LK_UNKNOWN, H_LK_NR };
+static const char *const h_lk_cls[H_LK_NR] = { "sheaf", "barn", "list", "?" };
+
+struct h_lk_site {
+	const void *l;
+	int cls;
+	char name[64];
+};
+static struct h_lk_site h_lk_sites[64];
+static struct h_lk_site h_lk_scratch = { NULL, H_LK_UNKNOWN, "?" };
+
+/* The lock's class + cache name (the sheaf lock — the cpu-0 pcs slot,
+ * this_cpu_ptr's target single-threaded; the node list_lock; the barn
+ * lock — the single node). Classified sites are cached; an unknown site
+ * returns the "?" scratch site UNcached (the caches fill their
+ * cpu_sheaves/per_node fields during the init chain while their locks
+ * are already taken — re-classify at every acquire until it lands; the
+ * "?" witness count is the leak detector for a never-classifying lock). */
+static struct h_lk_site *h_lk_site(const void *l)
+{
+	unsigned int i;
+	struct kmem_cache *s;
+
+	for (i = 0; i < ARRAY_SIZE(h_lk_sites); i++) {
+		if (h_lk_sites[i].l == l)
+			return &h_lk_sites[i];
+		if (h_lk_sites[i].l)
+			continue;
+		list_for_each_entry(s, &slab_caches, list) {
+			int cls;
+
+			if (s->cpu_sheaves &&
+			    &s->cpu_sheaves->lock == (local_trylock_t *)l)
+				cls = H_LK_SHEAF;
+			else if (s->per_node[0].node &&
+				 &s->per_node[0].node->list_lock == l)
+				cls = H_LK_LIST;
+			else if (s->per_node[0].barn &&
+				 &s->per_node[0].barn->lock == l)
+				cls = H_LK_BARN;
+			else
+				continue;
+			h_lk_sites[i].l = l;
+			h_lk_sites[i].cls = cls;
+			snprintf(h_lk_sites[i].name,
+				 sizeof(h_lk_sites[i].name), "%s", s->name);
+			return &h_lk_sites[i];
+		}
+		/* still unknown: a scratch site, NOT cached (the site is
+		 * re-classified at every acquire — caches fill their
+		 * per_node fields during the init chain); the "?" count
+		 * in the witness is the leak detector. */
+		h_lk_scratch.cls = H_LK_UNKNOWN;
+		return &h_lk_scratch;
+	}
+	fprintf(stderr, "FATAL: the lock-site table overflowed\n");
+	abort();
+}
+
+#define H_LK_STACK 32
+static struct {
+	const void *l;
+	int cls;
+} h_helds[H_LK_STACK];
+static unsigned int h_nh;
+static unsigned long long h_nest[H_LK_NR][H_LK_NR];
+static unsigned long long h_cls_acq[H_LK_NR];
+
+static int h_held_idx(const void *l)
+{
+	unsigned int i;
+
+	for (i = 0; i < h_nh; i++)
+		if (h_helds[i].l == l)
+			return (int)i;
+	return -1;
+}
+
+static void h_lk_fail(const char *what, const struct h_lk_site *site,
+		      int line)
+{
+	fprintf(stderr,
+		"FATAL: lock discipline: %s on the %s lock of cache %s (oracle_main line %d)\n",
+		what, h_lk_cls[site->cls], site->name, line);
+	abort();
+}
+
+static void h_lk_push(const void *l, const struct h_lk_site *site)
+{
+	if (h_nh >= H_LK_STACK) {
+		fprintf(stderr,
+			"FATAL: lock discipline: the held stack overflowed\n");
+		abort();
+	}
+	if (h_nh)
+		h_nest[h_helds[h_nh - 1].cls][site->cls]++;
+	h_helds[h_nh].l = l;
+	h_helds[h_nh].cls = site->cls;
+	h_nh++;
+	h_lk_acquires++;
+	h_cls_acq[site->cls]++;
+}
+
+/* The blocking acquire (a held lock here is a self-deadlock — the
+ * single-threaded model can never block); irqsave masks the mirror. */
+static void h_lk_acquire(const void *l, int irqsave, unsigned long *saved,
+			 int line)
+{
+	const struct h_lk_site *site = h_lk_site(l);
+
+	if (h_held_idx(l) >= 0)
+		h_lk_fail("blocking acquire while held", site, line);
+	h_lk_push(l, site);
+	if (irqsave) {
+		*saved = (unsigned long)h_irqs_on;
+		h_irqs_on = 0;
+		h_lk_irqwins++;
+	}
+}
+
+/* The trylock: declined while held EXACTLY as the kernel declines (the
+ * flags stay untouched — the frozen decline paths never read them). */
+static int h_lk_try(const void *l, int irqsave, unsigned long *saved,
+		    int line)
+{
+	const struct h_lk_site *site = h_lk_site(l);
+
+	(void)line;
+	if (h_held_idx(l) >= 0) {
+		h_lk_declines++;
+		return 0;
+	}
+	h_lk_push(l, site);
+	if (irqsave) {
+		*saved = (unsigned long)h_irqs_on;
+		h_irqs_on = 0;
+		h_lk_irqwins++;
+	}
+	return 1;
+}
+
+/* The release (the held-stack top — any other order is a discipline
+ * violation); the irqrestore form restores the saved IRQ value. */
+static void h_lk_release(const void *l, int irqrestore, unsigned long saved,
+			 int line)
+{
+	const struct h_lk_site *site = h_lk_site(l);
+	int idx = h_held_idx(l);
+
+	if (idx < 0)
+		h_lk_fail("unlock while not held", site, line);
+	if ((unsigned int)idx != h_nh - 1)
+		h_lk_fail("out-of-order unlock", site, line);
+	h_nh--;
+	if (irqrestore)
+		h_irqs_on = (int)saved;
+}
+
+void h_spin_lock(spinlock_t *l, int line)
+{
+	unsigned long s = 0;
+
+	h_lk_acquire(l, 0, &s, line);
+}
+void h_spin_unlock(spinlock_t *l, int line) { h_lk_release(l, 0, 0, line); }
+void h_spin_lock_irq(spinlock_t *l, int line)
+{
+	unsigned long s = 0;
+
+	h_lk_acquire(l, 0, &s, line);
+	h_irqs_on = 0;
+	h_lk_irqwins++;
+}
+void h_spin_unlock_irq(spinlock_t *l, int line)
+{
+	h_lk_release(l, 0, 0, line);
+	h_irqs_on = 1;
+}
+unsigned long h_spin_lock_irqsave(spinlock_t *l, int line)
+{
+	unsigned long saved = 0;
+
+	h_lk_acquire(l, 1, &saved, line);
+	return saved;
+}
+void h_spin_unlock_irqrestore(spinlock_t *l, unsigned long f, int line)
+{
+	h_lk_release(l, 1, f, line);
+}
+int h_spin_trylock(spinlock_t *l, int line) { return h_lk_try(l, 0, NULL, line); }
+int h_spin_trylock_irqsave(spinlock_t *l, unsigned long *f, int line)
+{
+	return h_lk_try(l, 1, f, line);
+}
+int h_local_trylock(local_trylock_t *l, int line)
+{
+	return h_lk_try(l, 0, NULL, line);
+}
+int h_local_trylock_irqsave(local_trylock_t *l, unsigned long *f, int line)
+{
+	return h_lk_try(l, 1, f, line);
+}
+void h_local_lock(local_trylock_t *l, int line)
+{
+	unsigned long s = 0;
+
+	h_lk_acquire(l, 0, &s, line);
+}
+void h_local_unlock(local_trylock_t *l, int line)
+{
+	h_lk_release(l, 0, 0, line);
+}
+void h_local_unlock_irqrestore(local_trylock_t *l, unsigned long f, int line)
+{
+	h_lk_release(l, 1, f, line);
+}
+
 #include "oracle_generated.c"
 
 /* ------------------------------------------------------------------ */
@@ -3703,6 +3954,31 @@ int main(int argc, char **argv)
 			 * (_exit skips the flush — the explicit fflush;
 			 * the parent waits → the order preserved). */
 			fflush(harness_dump);
+			/* the lock-discipline witness (the LOG evidence,
+			 * never the dump): the real trylock declines and
+			 * the observed nesting pairs (outer<-inner). */
+			{
+				int a, b;
+
+				fprintf(stderr,
+					"[%s] locks: acquires=%llu declines=%llu irq_windows=%llu",
+					recs[i].name, h_lk_acquires,
+					h_lk_declines, h_lk_irqwins);
+				for (a = 0; a < H_LK_NR; a++)
+					if (h_cls_acq[a])
+						fprintf(stderr, " acq:%s=%llu",
+							h_lk_cls[a],
+							h_cls_acq[a]);
+				for (a = 0; a < H_LK_NR; a++)
+					for (b = 0; b < H_LK_NR; b++)
+						if (h_nest[a][b])
+							fprintf(stderr,
+								" %s<-%s x%llu",
+								h_lk_cls[a],
+								h_lk_cls[b],
+								h_nest[a][b]);
+				fputc('\n', stderr);
+			}
 			_exit(0);
 		}
 		if (waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) ||
