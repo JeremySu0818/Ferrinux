@@ -47,8 +47,12 @@
 //!  M-B.13f.4b — [`crate::ksize`].)
 //!
 //! The recorded single-threaded reductions (the c.2 conventions):
-//! the `local_trylock`/`local_lock` disciplines outcome-inert (the
-//! failure branches dead); the stats (SLUB_STATS off) dead; the
+//! the `local_trylock`/`local_lock` DECLINE branches dead (nothing
+//! contends — but the acquire/release WINDOWS are modeled wherever the
+//! baseline unlocks around nested work: a sheaf allocation can re-enter
+//! the same cache's own kmalloc bucket, whose `alloc_from_pcs`/
+//! `free_to_pcs` observe the lock — the smp bs37 differential); the
+//! stats (SLUB_STATS off) dead; the
 //! memcg/alloc_tagging/kasan/kfence/kcsan/rcu-debug hooks dead;
 //! `slab_free_hook` ≡ true (slub.c:2668+ — the kfence/kasan/rcu-debug
 //! branches dead; `init` = `slab_want_init_on_free` = false —
@@ -201,9 +205,23 @@ pub fn free_to_pcs(
     if !state.sheaf_trylock(cache_id) {
         return Ok(false);
     }
+    // Convention (the alloc_from_pcs twin): the locked body returns
+    // `Ok(false)` only when `__pcs_replace_full_main` released the
+    // lock (the pin's contract — `free_to_pcs` returns false WITHOUT
+    // unlocking when the replace returns NULL); `Ok(true)` and `Err`
+    // leave it held for the caller to release.
     let result = free_to_pcs_locked(state, model, zonelist, cache_id, object, allow_spin);
-    state.sheaf_unlock(cache_id)?;
-    result
+    match result {
+        Ok(true) => {
+            state.sheaf_unlock(cache_id)?;
+            Ok(true)
+        }
+        Ok(false) => Ok(false),
+        Err(e) => {
+            let _ = state.sheaf_unlock(cache_id);
+            Err(e)
+        }
+    }
 }
 
 fn free_to_pcs_locked(
@@ -255,9 +273,15 @@ fn free_to_pcs_locked(
 /// `__pcs_replace_full_main(s, pcs, allow_spin)` (slub.c:5965-6089) —
 /// the full-main replacement.
 ///
-/// The baseline flow (cited — the `restart:` loop; the lock discipline:
-/// the caller holds the `cpu_sheaves` lock; the unlock/relock points
-/// outcome-inert single-threaded — recorded per site):
+/// The baseline flow (cited — the `restart:` loop; the lock discipline
+/// (MEASURED by the smp bs37 differential — the caller holds the sheaf
+/// lock on entry; `Ok(Some(()))` keeps it held, `Ok(None)` ALWAYS
+/// returns with the lock released (every NULL leg unlocks first — the
+/// pin's `free_to_pcs` returns false WITHOUT unlocking). The unlocked
+/// legs are NOT outcome-inert: `alloc_empty_sheaf`/the flush legs can
+/// re-enter this cache's own kmalloc bucket (a capacity-28 sheaf is
+/// 256 bytes — kmalloc-256's own sheaf allocation), and the nested
+/// `alloc_from_pcs`/`free_to_pcs` observe the lock):
 /// 1. `restart:` — `!cache_has_sheaves(s)` → unlock + NULL.
 /// 2. `barn = get_barn(s)`; `!barn` → unlock + NULL.
 /// 3. `put_fail = false`.
@@ -283,7 +307,7 @@ fn free_to_pcs_locked(
 ///    preemption/migration guard — dead single-threaded: the try-flush
 ///    emptied main) + return pcs.
 /// 8. `got_empty:` — the relock (false → `barn_put_empty_sheaf(barn,
-///    empty)` + NULL — dead single-threaded, recorded);
+///    empty)` + NULL);
 ///    `__pcs_install_empty_sheaf(s, pcs, empty, barn)`; return pcs.
 pub fn __pcs_replace_full_main(
     state: &mut SlubState,
@@ -297,12 +321,15 @@ pub fn __pcs_replace_full_main(
     let cpu_idx = cpu;
 
     'restart: loop {
-        // 1. the bootstrap/debug back off.
+        // 1. the bootstrap/debug back off: unlock + NULL (the pin's
+        //    contract — the caller does NOT unlock again on None).
         if s.sheaf_capacity == 0 {
+            state.sheaf_unlock(cache_id)?;
             return Ok(None);
         }
-        // 2. the barn NULL back off.
+        // 2. the barn NULL back off: unlock + NULL.
         if !state.barns[cache_id as usize].allocated {
+            state.sheaf_unlock(cache_id)?;
             return Ok(None);
         }
         let capacity = s.sheaf_capacity;
@@ -339,13 +366,19 @@ pub fn __pcs_replace_full_main(
                     return Ok(Some(()));
                 }
                 BarnReplaceResult::E2Big if allow_spin => {
-                    // The spare flush path: to_flush = spare; spare =
-                    //  NULL; [unlock]; sheaf_flush_unused; empty =
-                    //  to_flush; goto got_empty.
+                    // The spare flush path (pin: unlock before the
+                    //  flush — the flushed objects re-enter this
+                    //  cache's sheaves through the nested free).
                     let to_flush = spare0;
                     state.cache_sheaves[cache_id as usize].percpu[cpu_idx].spare = SHEAF_NONE;
+                    state.sheaf_unlock(cache_id)?;
                     sheaf_flush_unused(state, model, cache_id, to_flush)?;
-                    // got_empty: [the relock — dead] the install.
+                    // got_empty: the relock (failure → the (now empty)
+                    //  sheaf to the barn + NULL, the lock NOT held).
+                    if !state.sheaf_trylock(cache_id) {
+                        state.barns[cache_id as usize].put_empty_sheaf(to_flush)?;
+                        return Ok(None);
+                    }
                     __pcs_install_empty_sheaf(state, cache_id, cpu_idx, to_flush)?;
                     return Ok(Some(()));
                 }
@@ -357,7 +390,11 @@ pub fn __pcs_replace_full_main(
             }
         }
 
-        // 7. alloc_empty: [unlock] !allow_spin → NULL.
+        // 7. alloc_empty: the unlock (the sheaf allocation and the
+        //  flush legs run WITHOUT the lock — the nested kmalloc of a
+        //  self-charging bucket sees the lock FREE, exactly like the
+        //  pin). !allow_spin → NULL (the lock already released).
+        state.sheaf_unlock(cache_id)?;
         if !allow_spin {
             return Ok(None);
         }
@@ -370,19 +407,31 @@ pub fn __pcs_replace_full_main(
             SLAB_ALLOC_DEFAULT,
         )? {
             Some(empty) => {
-                // 8. got_empty: [the relock — dead] the install.
+                // 8. got_empty: the relock (failure → the empty sheaf
+                //  to the barn + NULL, the lock NOT held).
+                if !state.sheaf_trylock(cache_id) {
+                    state.barns[cache_id as usize].put_empty_sheaf(empty)?;
+                    return Ok(None);
+                }
                 __pcs_install_empty_sheaf(state, cache_id, cpu_idx, empty)?;
                 return Ok(Some(()));
             }
             None => {
                 // [if (put_fail) stat(BARN_PUT_FAIL) — dead.]
+                // The try-flush takes the lock itself and returns
+                //  with it RELEASED (the batch discipline); false →
+                //  the decline — NULL with the lock NOT held.
                 if !sheaf_try_flush_main(state, model, cache_id)? {
                     return Ok(None);
                 }
-                // [the relock — dead single-threaded.]
+                // The relock (false → NULL, the lock NOT held).
+                if !state.sheaf_trylock(cache_id) {
+                    return Ok(None);
+                }
                 // The restart guard: main->size == capacity (the
-                //  preemption/migration re-check — dead single-threaded:
-                //  the try-flush emptied main; the loop shape modeled).
+                //  preemption/migration re-check — the loop shape
+                //  modeled; with the flush's nested frees this is a
+                //  live re-check, not a formality).
                 let main = state.cache_sheaves[cache_id as usize].percpu[cpu_idx].main;
                 let main_size = if main == SHEAF_BOOTSTRAP {
                     0

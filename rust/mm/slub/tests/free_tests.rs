@@ -444,29 +444,34 @@ fn sf3_replace_full_main() {
         ))
         .unwrap();
     state.cache_sheaves[a2 as usize].percpu[0].main = SHEAF_BOOTSTRAP;
-    assert_eq!(
-        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a2, 0, true).unwrap(),
-        None,
-        "the cache_has_sheaves gate"
-    );
+    // The pin calling discipline: the caller holds the sheaf lock.
+    assert!(state.sheaf_trylock(a2), "the entry lock");
+    let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a2, 0, true).unwrap();
+    // The None contract: the helper returned with the lock RELEASED.
+    assert!(state.sheaf_unlock(a2).is_err(), "the None leg unlocks");
+    assert_eq!(r, None, "the cache_has_sheaves gate");
 
     // Gate 2: barn NULL → None.
     let main = setup_main(&mut state, a);
     state.barns[a as usize].allocated = false;
-    assert_eq!(
-        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap(),
-        None,
-        "the barn NULL gate"
-    );
+    // The pin calling discipline: the caller holds the sheaf lock.
+    assert!(state.sheaf_trylock(a), "the entry lock");
+    let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
+    // The None contract: the helper returned with the lock RELEASED.
+    assert!(state.sheaf_unlock(a).is_err(), "the None leg unlocks");
+    assert_eq!(r, None, "the barn NULL gate");
     state.barns[a as usize].allocated = true;
 
     // Flow 1: spare NONE + barn empty → spare = main; main = empty.
     let e1 = state.sheaf_pool.alloc(a, 4).unwrap();
     state.barns[a as usize].put_empty_sheaf(e1).unwrap();
-    assert_eq!(
-        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap(),
-        Some(())
-    );
+    // The pin calling discipline: the caller holds the sheaf lock.
+    assert!(state.sheaf_trylock(a), "the entry lock");
+    let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
+    // The Some contract: the helper kept the lock held.
+    assert_eq!(r, Some(()), "flow 1: the barn empty became main");
+    assert!(state.sheaf_locks[a as usize].held, "the Some leg keeps the lock");
+    state.sheaf_unlock(a).unwrap();
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_eq!(pcs.main, e1);
     assert_eq!(pcs.spare, main);
@@ -481,10 +486,13 @@ fn sf3_replace_full_main() {
     state.sheaf_pool.get_mut(main).unwrap().size = 4; // the spare full
     let e2 = state.sheaf_pool.alloc(a, 4).unwrap();
     state.barns[a as usize].put_empty_sheaf(e2).unwrap();
-    assert_eq!(
-        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap(),
-        Some(())
-    );
+    // The pin calling discipline: the caller holds the sheaf lock.
+    assert!(state.sheaf_trylock(a), "the entry lock");
+    let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
+    // The Some contract: the helper kept the lock held.
+    assert_eq!(r, Some(()), "flow 2: the barn exchange");
+    assert!(state.sheaf_locks[a as usize].held, "the Some leg keeps the lock");
+    state.sheaf_unlock(a).unwrap();
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_eq!(pcs.main, e2, "the barn empty");
     assert_eq!(state.barns[a as usize].nr_full(), 1, "main0 → barn full");
@@ -495,10 +503,13 @@ fn sf3_replace_full_main() {
     let m3 = state.sheaf_pool.alloc(a, 4).unwrap();
     state.cache_sheaves[a as usize].percpu[0].main = m3;
     state.cache_sheaves[a as usize].percpu[0].spare = SHEAF_NONE;
-    assert_eq!(
-        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap(),
-        Some(())
-    );
+    // The pin calling discipline: the caller holds the sheaf lock.
+    assert!(state.sheaf_trylock(a), "the entry lock");
+    let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
+    // The Some contract: the helper kept the lock held.
+    assert_eq!(r, Some(()), "flow 3: the charged sheaf installed");
+    assert!(state.sheaf_locks[a as usize].held, "the Some leg keeps the lock");
+    state.sheaf_unlock(a).unwrap();
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_ne!(pcs.main, m3);
     assert_eq!(pcs.spare, m3, "the install branch 1");
@@ -518,11 +529,12 @@ fn sf3_replace_full_main() {
     // The barn: nr_full 1 (< MAX) + nr_empty 0 → ENOMEM → alloc_empty
     //  → !allow_spin → None ("alloc_empty_sheaf doesn't support
     //  !allow_spin").
-    assert_eq!(
-        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, false).unwrap(),
-        None,
-        "the !allow_spin back-off"
-    );
+    // The pin calling discipline: the caller holds the sheaf lock.
+    assert!(state.sheaf_trylock(a), "the entry lock");
+    let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, false).unwrap();
+    // The None contract: the helper returned with the lock RELEASED.
+    assert!(state.sheaf_unlock(a).is_err(), "the None leg unlocks");
+    assert_eq!(r, None, "the !allow_spin back-off");
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_eq!(pcs.main, m4, "the pcs unchanged");
     assert_eq!(pcs.spare, s4);
@@ -561,10 +573,13 @@ fn sf3_replace_full_main() {
     }
     let e5 = state.sheaf_pool.alloc(a, 4).unwrap();
     state.barns[a as usize].put_empty_sheaf(e5).unwrap();
-    assert_eq!(
-        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap(),
-        Some(())
-    );
+    // The pin calling discipline: the caller holds the sheaf lock.
+    assert!(state.sheaf_trylock(a), "the entry lock");
+    let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
+    // The Some contract: the helper kept the lock held.
+    assert_eq!(r, Some(()), "flow 5: the E2BIG spare flush");
+    assert!(state.sheaf_locks[a as usize].held, "the Some leg keeps the lock");
+    state.sheaf_unlock(a).unwrap();
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_eq!(pcs.main, s5, "the flushed spare became the main");
     assert_eq!(pcs.spare, m5, "the install branch 1 (main0 → spare)");
@@ -1001,10 +1016,13 @@ fn sf6_replace_full_try_flush() {
     //  (main size 0 ≠ 4) → Some.
     let d1 = state.sheaf_pool.alloc(a, 4).unwrap();
     state.barns[a as usize].put_full_sheaf(d1).unwrap();
-    assert_eq!(
-        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap(),
-        Some(())
-    );
+    // The pin calling discipline: the caller holds the sheaf lock.
+    assert!(state.sheaf_trylock(a), "the entry lock");
+    let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
+    // The Some contract: the helper kept the lock held.
+    assert_eq!(r, Some(()), "sf6: the try-flush recovery");
+    assert!(state.sheaf_locks[a as usize].held, "the Some leg keeps the lock");
+    state.sheaf_unlock(a).unwrap();
     // The main: M1 (flushed in place — size 0).
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_eq!(pcs.main, main);
@@ -1660,11 +1678,12 @@ fn smp_barn_trylock_decline_via_pcs_replace_full_main() {
     // ATOMIC (allow_spin=false): the trylock decline → -EBUSY (:3279)
     // → the alloc_empty fall-through → !allow_spin → NULL
     // (slub.c:6011-6046).
-    assert_eq!(
-        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, false).unwrap(),
-        None,
-        "the trylock decline: the caller returns NULL"
-    );
+    // The pin calling discipline: the caller holds the sheaf lock.
+    assert!(state.sheaf_trylock(a), "the entry lock");
+    let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, false).unwrap();
+    // The None contract: the helper returned with the lock RELEASED.
+    assert!(state.sheaf_unlock(a).is_err(), "the None leg unlocks");
+    assert_eq!(r, None, "the trylock decline: the caller returns NULL");
     // Zero side effects: the barn untouched, the pcs untouched, the
     // holder's window unbroken (the decline changes no state).
     assert_eq!(state.barns[a as usize].nr_full(), 1);
@@ -1676,20 +1695,22 @@ fn smp_barn_trylock_decline_via_pcs_replace_full_main() {
     // The BLOCKING form while held: the model cannot spin — fail loud
     // (the NodeLists list_lock convention; upstream spin_lock would
     // spin — and here deadlock).
-    assert_eq!(
-        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true),
-        Err(SlabError::LocalLockContended)
-    );
+    assert!(state.sheaf_trylock(a), "the entry lock");
+    let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true);
+    assert_eq!(r, Err(SlabError::LocalLockContended));
+    // The fail-loud leaves the SHEAF lock held (the caller unwinds it
+    //  — the alloc_from_pcs convention).
+    state.sheaf_unlock(a).unwrap();
     assert_eq!(state.barns[a as usize].nr_full(), 1);
 
     // After the release the SAME atomic call takes the trylock and the
     // exchange runs (the decline is contention-only, not a veto).
     state.barns[a as usize].unlock_irqrestore(saved).unwrap();
-    assert_eq!(
-        __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, false).unwrap(),
-        Some(()),
-        "the uncontended trylock succeeds"
-    );
+    assert!(state.sheaf_trylock(a), "the entry lock");
+    let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, false).unwrap();
+    assert_eq!(r, Some(()), "the uncontended trylock succeeds");
+    assert!(state.sheaf_locks[a as usize].held, "the Some leg keeps the lock");
+    state.sheaf_unlock(a).unwrap();
     assert_eq!(
         state.cache_sheaves[a as usize].percpu[0].main, be,
         "the barn empty became main"
