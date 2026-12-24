@@ -1,0 +1,596 @@
+# M-B.23 smp — the smp row closure corpus (register row "smp":
+# "SlubState, CPU sheaves, node lists and freelist. Exercise real IRQ
+# exclusion, lock ordering, CPU migration and atomic retries.").
+#
+# Grammar (tools/oracle/slub-init/oracle_main.c + the mirror
+# rust/mm/slub/tests/slub_init_oracle_dump.rs): S/B/I/A/E/F/G/H/K/C
+# plus the smp additions — P/U <cache> sheaf|barn (the lock
+# PRE-HOLD/RELEASE: the frozen code's trylock fast paths DECLINE the
+# held lock exactly as they decline under contention, routing the op
+# to the slow path — the atomic-retry leg) and T <cpu> (the
+# current-cpu switch: every per-cpu access — pcs slot, sheaf lock,
+# IRQ/preempt state — resolves against it; the migration leg). The
+# dump's S records (per-cache (main spare) per cpu + the barn
+# queues) witness the internal memory path of each route.
+#
+# Each scenario: the pinned kmem_cache_init chain (bk-map family) +
+# order-0 seeds. All init-chain seeds ride the bk-map block; the
+# extra B lines feed the scenario's kmalloc-256 ops (order-0: the
+# cache's oo is order-0) and the sheaf chargings (a 28-slot sheaf
+# is 256 bytes — kmalloc-256 charges ITSELF: the alloc_empty leg
+# observes the sheaf lock UNLOCKED — the pin's discipline).
+S smp-decl-alloc decline
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+A kmalloc-256 10
+P kmalloc-256 sheaf
+A kmalloc-256 2
+U kmalloc-256 sheaf
+A kmalloc-256 2
+S smp-decl-free decline
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+A kmalloc-256 10
+P kmalloc-256 sheaf
+F kmalloc-256
+F kmalloc-256
+U kmalloc-256 sheaf
+F kmalloc-256
+S smp-decl-bulk decline
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+A kmalloc-256 30
+P kmalloc-256 sheaf
+G kmalloc-256 8
+U kmalloc-256 sheaf
+P kmalloc-256 sheaf
+H kmalloc-256 8
+U kmalloc-256 sheaf
+S smp-charge-install charge
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+A kmalloc-256 40
+A kmalloc-256 40
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+S smp-charge-barn charge
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+A kmalloc-256 40
+A kmalloc-256 40
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+S smp-migrate migrate
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+A kmalloc-256 40
+T 2
+A kmalloc-256 10
+T 0
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+T 2
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+S smp-migrate-decline migrate
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+A kmalloc-256 10
+P kmalloc-256 sheaf
+A kmalloc-256 2
+T 2
+A kmalloc-256 5
+T 0
+U kmalloc-256 sheaf
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+T 2
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
