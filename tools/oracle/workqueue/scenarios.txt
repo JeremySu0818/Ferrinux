@@ -1,0 +1,227 @@
+# Ferrinux workers-row shared corpus.
+#
+# One file drives BOTH oracle sides:
+#   - the frozen-baseline C oracle (tools/oracle/workqueue/oracle_main.c)
+#   - the Rust mirror dump test (rust/mm/vmalloc/tests/workqueue_oracle_dump.rs)
+# The two dumps must be byte-identical (run.sh diffs them).
+#
+# Grammar (see oracle_main.c's header for the record shapes):
+#   S <name> scenario start (FULL model reset both sides)
+#   M <work> declare a modelled work item (funcs: RE re-queues NX
+#            once when armed; all others plain)
+#   A <area> <nr_pages> declare a vm area (registered, live)
+#   N <name> declare a named buffer NOT in the release table
+#   X <cpu>  set current cpu | Q <work> queue_work | V <area> vfree_atomic
+#   W <cpu>  worker_run | C <work> cancel_work_sync | F <work> flush_work
+#   D <work> disable_work | E <work> enable_work | R re-arm RE->NX
+#   Work operands may also be the deferred chain works vq0..vq3.
+#
+# Corpus authoring contract: the pinned llist ALIASING means an
+# address is chain-owned until drained — never V the same address
+# twice before a W that drains it (the pin's own llist_add treats the
+# repeat as "already linked" both sides).
+
+# The queue/coalesce/drain basics (pin :2396 PENDING coalescing;
+# pool FIFO; assign -> pool id; PWQ_STAT_COMPLETED count).
+S queue-coalesce-drain
+M W1
+X 1
+Q W1
+Q W1
+W 1
+
+# Per-cpu routing: the per-cpu wq binds a queue to the CURRENT cpu's
+# pool (queue_work_on WORK_CPU_UNBOUND -> raw_smp_processor_id());
+# each drain only serves its own pool.
+S percpu-routing
+M W1
+M W2
+X 0
+Q W1
+X 2
+Q W2
+W 0
+W 2
+
+# Pool FIFO order (insert_work list_add_tail) and one drain running
+# the whole worklist (keep_working).
+S fifo-three
+M A1
+M A2
+M A3
+X 3
+Q A1
+Q A2
+Q A3
+W 3
+
+# cancel_work_sync on a QUEUED (never-executed) work: grabbed,
+# PENDING cleared, returns true; a second cancel is false.
+S cancel-queued
+M W1
+X 1
+Q W1
+C W1
+C W1
+
+# cancel_work_sync AFTER execution (off-queue, pool id set): false.
+S cancel-after-exec
+M W1
+X 1
+Q W1
+W 1
+C W1
+
+# The WORK_OFFQ_DISABLE gate: disable an idle work (no grab), a
+# queue attempt is refused, enable restores queueing.
+S disable-gate-queue
+M W1
+X 1
+D W1
+Q W1
+E W1
+Q W1
+W 1
+
+# disable on a QUEUED work: try_to_grab_pending removes it from the
+# pool (Q line empties), the disabled flag lands on the off-queue
+# word; cancel reports it.
+S disable-queued
+M W1
+X 1
+Q W1
+D W1
+C W1
+
+# flush_work of an already-executed (idle) work: start_flush_work
+# finds nothing -> false, no barrier.
+S flush-idle
+M W1
+X 1
+Q W1
+W 1
+F W1
+
+# flush_work of a QUEUED work: the wq_barrier + completion
+# rendezvous drives the pool to run W1 AND the barrier (worker count
+# 2); flush returns true.
+S flush-queued
+M W1
+X 1
+Q W1
+F W1
+F W1
+
+# flush of a cancelled work: nothing to wait for -> false.
+S flush-after-cancel
+M W1
+X 1
+Q W1
+C W1
+F W1
+
+# re-queue from INSIDE the execution (process_one_work clears
+# PENDING at :3338 BEFORE :3360): the fresh queue lands while the
+# same worker drain is alive -> keep_working serves it in the SAME
+# W (return 2).
+S requeue-in-exec
+M RE
+M NX
+R
+X 1
+Q RE
+W 1
+W 1
+
+# Same func NOT armed: no re-queue, plain single exec.
+S requeue-not-armed
+M RE
+M NX
+X 1
+Q RE
+W 1
+
+# The deferred chain: two adds (llist_add first=false on the second,
+# one schedule_work), LIFO newest-first chain, one drain frees both
+# (LIFO walk of llist_del_all) with the page accounting.
+S vfree-drain
+X 1
+A AR1 2
+A AR2 1
+V AR1
+V AR2
+W 1
+
+# Re-arm after a full drain: the chain was emptied, so the next add
+# returns first=true and re-queues vq (the coalesce gate is
+# ADD-TIME !first, not sticky).
+S vfree-rearm
+X 1
+A AR1 2
+V AR1
+W 1
+A AR2 1
+V AR2
+W 1
+
+# Cancel the queued chain work while its chain is non-empty: the
+# next add CANNOT re-queue (the list is still non-empty: llist_add
+# false) and the drain runs nothing -> the chain is stuck until a
+# drain empties it (which only a live chain work could do).
+S vfree-cancel-stuck
+X 0
+A A1 1
+V A1
+C vq0
+A A2 1
+V A2
+W 0
+
+# vfree of an address the area table never knew (the remove_vm_area
+# miss): WARN counter per release attempt, chain node still unlinked.
+S vfree-nonexistent
+X 2
+N R1
+V R1
+W 2
+V R1
+W 2
+
+# Chain isolation: cpu0's and cpu1's vfree_deferred drain only their
+# own chains (vfree_atomic targets raw_cpu_ptr; each vq work drains
+# its own cpu's list).
+S vfree-crosscpu
+X 0
+A B1 1
+X 1
+A B2 1
+X 0
+V B1
+X 1
+V B2
+W 1
+W 0
+
+# Flush the chain work while it is queued: the barrier rendezvous
+# drains the chain (vq exec) and the barrier; the B line accounts
+# both frees.
+S flush-chainwork
+X 1
+A AR1 2
+A AR2 1
+V AR1
+V AR2
+F vq1
+F vq1
+
+# Disable the chain work while queued: the grab removes it (chain
+# intact); queue of a subsequent vfree cannot re-queue (stuck); the
+# disable flag survives on the off-queue word.
+S disable-chainwork
+X 0
+A A1 1
+V A1
+D vq0
+A A2 1
+V A2
+W 0
