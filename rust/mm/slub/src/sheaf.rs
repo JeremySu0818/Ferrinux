@@ -72,8 +72,8 @@ use crate::kmalloc::{
     KMALLOC_MAX_CACHE_SIZE, KMALLOC_SIZE_INDEX, KmallocCacheType, NR_KMALLOC_TYPES, size_index_elem,
 };
 use crate::slab::{
-    CACHE_CAP, CacheRegistry, LargeKmallocTable, MAX_OBJS_PER_SLAB, NODE_LIST_CAP, NUMA_NO_NODE,
-    NodeLists, SLAB_ALLOC_DEFAULT, SlabAlloc, SlabError, SlabVmstat, alloc_flags_allow_spinning,
+    CACHE_CAP, CacheRegistry, LargeKmallocTable, MAX_OBJS_PER_SLAB, NUMA_NO_NODE, NodeLists,
+    SLAB_ALLOC_DEFAULT, SlabAlloc, SlabError, SlabVmstat, alloc_flags_allow_spinning,
     alloc_from_new_slab, allocate_slab, object_address, object_index,
 };
 
@@ -1452,9 +1452,9 @@ pub fn __slab_free(
     if new_inuse == 0 && lists.partial_len() as u32 >= s.min_partial {
         // slab_empty:
         if !was_full {
-            // remove_partial (list_del + clear_node_partial_state).
-            lists.remove_partial(df.base_pfn)?;
-            crate::slabmem::set_on_partial(model, base_pfn, false)?;
+            // remove_partial (list_del + clear_node_partial_state —
+            // the pair rides inside, B4b).
+            lists.remove_partial(model, df.base_pfn)?;
         }
         // discard_slab (slub.c:3571-3575 — dec_slabs_node + free_slab).
         lists.dec_slabs(objects);
@@ -1462,9 +1462,9 @@ pub fn __slab_free(
         return Ok(());
     }
     if was_full {
-        // The objects left in the slab; it was full → add to partial.
-        lists.add_partial_tail(df.base_pfn)?;
-        crate::slabmem::set_on_partial(model, base_pfn, true)?;
+        // The objects left in the slab; it was full → add to partial
+        // (set_node_partial_state rides inside).
+        lists.add_partial_tail(model, df.base_pfn)?;
     }
     Ok(())
 }
@@ -1521,9 +1521,9 @@ pub fn __slab_try_return_freelist(
     }
     crate::slabmem::set_freelist_head(model, base_pfn, chain[0] as i32)?;
     crate::slabmem::set_inuse(model, base_pfn, new_inuse)?;
-    // add_partial(n, slab, ADD_TO_TAIL) + set_node_partial_state.
-    state.node_lists[cache_id as usize].add_partial_tail(base_pfn)?;
-    crate::slabmem::set_on_partial(model, base_pfn, true)?;
+    // add_partial(n, slab, ADD_TO_TAIL) + set_node_partial_state (the
+    // pair rides inside, B4b).
+    state.node_lists[cache_id as usize].add_partial_tail(model, base_pfn)?;
     Ok(true)
 }
 
@@ -1565,12 +1565,18 @@ pub fn __kmem_cache_free_bulk(
 
 /// `struct partial_bulk_context` (slub.c:231-236) — the collection
 /// context. The model: the `flags` field (the pfmemalloc_match input —
-/// dead: pfmemalloc always matches) dropped; the `slabs` list → the
-/// pfn array (the collection order = the partial-list HEAD order).
+/// dead: pfmemalloc always matches) dropped; the `slabs` LIST (B4b):
+/// the collection chain hangs on the SAME `slab_list` record cells as
+/// the partial chain (the pin's `list_bulk_move_tail` moves the links,
+/// never copies them — `NodeLists::bulk_move_partial_prefix`), keyed by
+/// the two boundary links with the [`crate::slabmem::PARTIAL_NULL`]
+/// encoding. No capacity.
 #[derive(Clone, Copy, Debug)]
 pub struct PartialBulkContext {
-    /// The collected base pfns (the list order).
-    pub slabs: [u64; NODE_LIST_CAP],
+    /// `pc->slabs.next` — first collected slab (PARTIAL_NULL = empty).
+    pub first: u64,
+    /// `pc->slabs.prev` — last collected slab.
+    pub last: u64,
     /// The collected count.
     pub len: usize,
     /// The collected free-object total (`total_free`).
@@ -1578,10 +1584,11 @@ pub struct PartialBulkContext {
 }
 
 impl PartialBulkContext {
-    /// The empty context.
+    /// `INIT_LIST_HEAD(&pc->slabs)` (slub.c:3834 — the empty chain).
     pub const fn new() -> Self {
         Self {
-            slabs: [0; NODE_LIST_CAP],
+            first: crate::slabmem::PARTIAL_NULL,
+            last: crate::slabmem::PARTIAL_NULL,
             len: 0,
             total_free: 0,
         }
@@ -1612,8 +1619,9 @@ impl Default for PartialBulkContext {
 ///    &last->slab_list)` (the visited range moves off `n->partial`).
 ///
 /// The model: the visited range = the list PREFIX (HEAD-order scan —
-/// the mismatch flush dead → no range resets); the prefix detach =
-/// [`NodeLists::detach_partial_prefix`].
+/// the mismatch flush dead → no range resets); the prefix moves onto
+/// the `pc` chain whole in [`NodeLists::bulk_move_partial_prefix`]
+/// (the `list_bulk_move_tail` counterpart — the links travel).
 pub fn get_partial_node_bulk(
     state: &mut SlubState,
     model: &mut BuddyObjModel<'_>,
@@ -1629,10 +1637,14 @@ pub fn get_partial_node_bulk(
         pc.total_free = 0;
         return Ok(false);
     }
-    // 2./3. the scan + the collection.
-    let mut i = 0usize;
-    while i < lists.partial_len() {
-        let pfn = lists.partial_at(i)?;
+    // 2./3. the scan (`list_for_each_entry_safe` over the chain).
+    pc.first = crate::slabmem::PARTIAL_NULL;
+    pc.last = crate::slabmem::PARTIAL_NULL;
+    pc.len = 0;
+    pc.total_free = 0;
+    let mut visits = 0usize;
+    let mut cur = lists.partial_head();
+    while let Some(pfn) = crate::slabmem::resolve_list_link(model, cur)? {
         // [pfmemalloc_match ≡ true (recorded) — the mismatch flush
         //  (the first/last range resets) dead.]
         let slab_free = crate::slabmem::objects(model, pfn)? - crate::slabmem::inuse(model, pfn)?;
@@ -1641,22 +1653,21 @@ pub fn get_partial_node_bulk(
             break;
         }
         // clear_node_partial_state(n, slab) — the collection moves it
-        //  off the list (the on_partial clear; the nr_partial-- = the
-        //  prefix detach below).
+        //  off the list (the FLAG leg here, per the pin's scan line;
+        //  the nr_partial-- leg rides the bulk move below).
         crate::slabmem::set_on_partial(model, pfn, false)?;
-        pc.slabs[pc.len] = pfn;
-        pc.len += 1;
+        visits += 1;
         pc.total_free += slab_free;
-        i += 1;
+        cur = crate::slabmem::list_next(model, pfn)?;
         if pc.total_free >= max_objects {
             break;
         }
     }
-    // 4. the list_bulk_move_tail — the visited prefix detach.
-    if pc.len > 0 {
-        let _moved = lists.detach_partial_prefix(pc.len)?;
+    // 4. the list_bulk_move_tail — the visited prefix onto `pc`.
+    if visits > 0 {
+        lists.bulk_move_partial_prefix(model, pc, visits)?;
     }
-    Ok(true)
+    Ok(pc.total_free > 0)
 }
 
 /// `get_from_partial_node(s, n, gfp_flags, ac)` (slub.c:3890-3949) —
@@ -1688,7 +1699,7 @@ pub fn get_from_partial_node(
         return Ok(None);
     }
     // 2. the HEAD slab take.
-    let pfn = lists.partial_at(0)?;
+    let pfn = lists.partial_at(&*model, 0)?;
     let old_freelist = crate::slabmem::freelist_head(model, pfn)?;
     if old_freelist == -1 {
         // The invariant: on-partial ⟹ non-NULL freelist (the flow
@@ -1703,9 +1714,9 @@ pub fn get_from_partial_node(
     crate::slabmem::set_freelist_head(model, pfn, new_freelist)?;
     let object = object_address(pfn, s.size, old_freelist as u32);
     if new_freelist == -1 {
-        // remove_partial(n, slab) — the slab became full.
-        lists.remove_partial(pfn)?;
-        crate::slabmem::set_on_partial(model, pfn, false)?;
+        // remove_partial(n, slab) — the slab became full (the
+        // clear_node_partial_state pair rides inside).
+        lists.remove_partial(model, pfn)?;
     }
     Ok(Some(object))
 }
@@ -1836,12 +1847,21 @@ pub fn __refill_objects_node(
     if !get_partial_node_bulk(state, model, cache_id, &mut pc, min_objects, max_objects)? {
         return Ok(0);
     }
-    // 2./3./4. the collection loop.
+    // 2./3./4. the collection loop (`list_for_each_entry_safe` over
+    //    the `pc` chain — B4b: the links travel, the cursor steps
+    //    before the pin's `list_del` poison lands).
     let mut refilled = 0u32;
-    let mut i = 0usize;
-    while i < pc.len {
-        let pfn = pc.slabs[i];
-        i += 1; // [list_del(&slab->slab_list) — consumed from the collection.]
+    let mut cur = pc.first;
+    while let Some(pfn) = crate::slabmem::resolve_list_link(model, cur)? {
+        let next = crate::slabmem::list_next(model, pfn)?;
+        cur = next;
+        pc.first = next;
+        pc.len -= 1;
+        // list_del(&slab->slab_list) — consumed from the collection
+        // (the list.h poison; a re-add through
+        // __slab_try_return_freelist writes FRESH links over it).
+        crate::slabmem::set_list_next(model, pfn, buddy::LIST_POISON1)?;
+        crate::slabmem::set_list_prev(model, pfn, buddy::LIST_POISON2)?;
         // get_freelist_nofreeze — the whole-chain detach (c.1).
         let (head, count) = crate::slabmem::freelist_detach(model, pfn)?;
         let mut head = head;
@@ -1875,19 +1895,11 @@ pub fn __refill_objects_node(
             break;
         }
     }
-    // 5. the splice tail.
-    if i < pc.len {
-        let lists = &mut state.node_lists[cache_id as usize];
-        while i < pc.len {
-            let pfn = pc.slabs[i];
-            i += 1;
-            // set_node_partial_state(n, slab).
-            crate::slabmem::set_on_partial(model, pfn, true)?;
-            // list_splice_tail(&pc.slabs, &n->partial) — the TAIL
-            //  append in collection order.
-            lists.add_partial_tail(pfn)?;
-        }
-    }
+    // 5. the splice tail: the remaining collection chain back on the
+    //    partial TAIL (set_node_partial_state per slab + the
+    //    list_splice_tail boundary relink — one lock hold inside).
+    let lists = &mut state.node_lists[cache_id as usize];
+    lists.splice_partial_tail(model, &mut pc)?;
     Ok(refilled)
 }
 

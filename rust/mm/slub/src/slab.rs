@@ -51,9 +51,6 @@ pub const MAX_OBJS_PER_SLAB: usize = 512;
 /// the consumer caches — fail-loud at the bound).
 pub const CACHE_CAP: usize = 64;
 
-/// `NODE_LIST_CAP` — the node partial-list capacity (fail-loud).
-pub const NODE_LIST_CAP: usize = 64;
-
 // ---------------------------------------------------------------------------
 // The constants (mm/slab.h + mm/slub.c).
 // ---------------------------------------------------------------------------
@@ -94,8 +91,15 @@ pub enum SlabError {
     CacheRegistryOverflow,
     /// A cache id outside the registry (the `get`/`get_mut` bound).
     CacheIdOutOfRange(u32),
-    /// The node partial list reached [`NODE_LIST_CAP`].
-    NodeListOverflow,
+    /// A partial-chain link value is neither a member nor NULL — the
+    /// `list_del` poison pair or a stray non-slab identity (B4b; the
+    /// `__list_del_entry_valid` / `page_slab()` catcher family,
+    /// [`crate::slabmem::resolve_list_link`]).
+    ListCorrupt(u64),
+    /// The bulk partial move requested more slabs than `n->partial`
+    /// holds (`count`, `nr_partial`) — the model's list-invariant
+    /// gate on [`NodeLists::bulk_move_partial_prefix`].
+    DetachBeyondEnd(usize, usize),
     /// `objects` exceeds [`MAX_OBJS_PER_SLAB`] (the bound violation —
     /// the geometry re-verification point, M-B.13f).
     ObjectsOverflow(u32),
@@ -346,15 +350,27 @@ impl CacheRegistry {
 // ---------------------------------------------------------------------------
 
 /// The node slab lists + the counters (the `kmem_cache_node` state —
-/// slub.c:458-468: `nr_partial` + the `partial` list; the
+/// slub.c:458-468: `nr_partial` + the `partial` list head; the
 /// `inc_slabs_node`/`dec_slabs_node` counters slub.c:1711-1722 — the
 /// SLUB_DEBUG=y COMPILED variant: `n->nr_slabs++` / `n->total_objects
-/// += objects`). The list entries: the STABLE base pfns (the side-table
-/// slots are tombstone-reused). Single node → one NodeLists (node 0).
+/// += objects`). B4b: the partial list is the `struct slab`
+/// `slab_list` chain IN THE MEMMAP RECORDS (design §7.3: the
+/// `slabmem::list_next`/`list_prev` cells @16/@24 with the
+/// [`crate::slabmem::PARTIAL_NULL`] link encoding) — the head holds
+/// only the boundary links and the `n->nr_partial` counter. There is
+/// no array and no capacity: coverage is the memmap's
+/// (`__add_partial`/`remove_partial` slub.c:3603-3630; the pin cannot
+/// fail a partial add). Single node → one NodeLists (node 0).
 #[derive(Clone, Copy, Debug)]
 pub struct NodeLists {
-    partial: [u64; NODE_LIST_CAP],
-    partial_len: usize,
+    /// The `n->partial` head's forward boundary (first member;
+    /// [`crate::slabmem::PARTIAL_NULL`] = `list_empty`).
+    partial_first: u64,
+    /// The head's backward boundary (last member).
+    partial_last: u64,
+    /// `n->nr_partial` (`set_node_partial_state`/
+    /// `clear_node_partial_state`, slub.c:3596-3610, :3616-3624).
+    nr_partial: usize,
     /// `n->nr_slabs` (inc_slabs_node).
     pub nr_slabs: u64,
     /// `n->total_objects` (inc_slabs_node).
@@ -373,8 +389,9 @@ impl NodeLists {
     /// The empty node state.
     pub const fn new() -> Self {
         Self {
-            partial: [0; NODE_LIST_CAP],
-            partial_len: 0,
+            partial_first: crate::slabmem::PARTIAL_NULL,
+            partial_last: crate::slabmem::PARTIAL_NULL,
+            nr_partial: 0,
             nr_slabs: 0,
             total_objects: 0,
             list_lock: crate::lock::CpuLock::new(),
@@ -416,123 +433,334 @@ impl Default for NodeLists {
 }
 
 impl NodeLists {
-    /// `add_partial(n, slab, ADD_TO_HEAD)` (slub.c:3612+ — the list
-    /// head insertion under `n->list_lock` IRQ-save).
-    pub fn add_partial(&mut self, base_pfn: u64) -> Result<(), SlabError> {
-        let saved = self.lock_irqsave()?;
-        let result = (|| {
-            if self.partial_len >= NODE_LIST_CAP {
-                return Err(SlabError::NodeListOverflow);
-            }
-            for i in (0..self.partial_len).rev() {
-                self.partial[i + 1] = self.partial[i];
-            }
-            self.partial[0] = base_pfn;
-            self.partial_len += 1;
-            Ok(())
-        })();
-        self.unlock_irqrestore(saved)?;
-        result
-    }
-
-    /// `add_partial(n, slab, ADD_TO_TAIL)` (slub.c:3602-3610 — the
-    /// `__add_partial` TAIL mode; the `__slab_free`/`__slab_try_return_
-    /// freelist` re-add + the `__refill_objects_node` splice tail —
-    /// c.2), under `n->list_lock` IRQ-save.
-    pub fn add_partial_tail(&mut self, base_pfn: u64) -> Result<(), SlabError> {
-        let saved = self.lock_irqsave()?;
-        let result = (|| {
-            if self.partial_len >= NODE_LIST_CAP {
-                return Err(SlabError::NodeListOverflow);
-            }
-            self.partial[self.partial_len] = base_pfn;
-            self.partial_len += 1;
-            Ok(())
-        })();
-        self.unlock_irqrestore(saved)?;
-        result
-    }
-
-    /// The partial-list HEAD-prefix removal (the `list_bulk_move_tail`
-    /// collection move — `get_partial_node_bulk` slub.c:3820-3887 moves
-    /// the visited `[first..last]` range off `n->partial` onto
-    /// `pc->slabs`; the scan is HEAD-order, so the visited range is the
-    /// list prefix). The removed entries are returned in list order.
-    /// c.2.
-    pub fn detach_partial_prefix(
+    /// `list_add(&slab->slab_list, &n->partial)` (list.h) — the entry
+    /// links written, the neighbor boundary rewired, `n->partial.next`
+    /// updated. The entry's `prev`/`next` neighbor side carries the
+    /// head-adjacency [`crate::slabmem::PARTIAL_NULL`].
+    fn list_add(
         &mut self,
-        count: usize,
-    ) -> Result<[u64; NODE_LIST_CAP], SlabError> {
+        model: &mut BuddyObjModel<'_>,
+        base_pfn: u64,
+        at_head: bool,
+    ) -> Result<(), SlabError> {
+        use crate::slabmem;
+        // The pin's callers hold a live slab; the gate is the catcher.
+        if !slabmem::is_slab(model, base_pfn) {
+            return Err(SlabError::SlabNotFound(base_pfn));
+        }
+        // Validate the current boundaries BEFORE the first write (the
+        // `__list_add` neighbor resolution family — corruption lands
+        // here, not in a half-joined chain).
+        if self.partial_first != slabmem::PARTIAL_NULL {
+            slabmem::resolve_list_link(model, self.partial_first)?;
+        }
+        if self.partial_last != slabmem::PARTIAL_NULL {
+            slabmem::resolve_list_link(model, self.partial_last)?;
+        }
+        if at_head {
+            let old_first = self.partial_first;
+            slabmem::set_list_next(model, base_pfn, old_first)?;
+            slabmem::set_list_prev(model, base_pfn, slabmem::PARTIAL_NULL)?;
+            if old_first != slabmem::PARTIAL_NULL {
+                slabmem::set_list_prev(model, old_first, base_pfn)?;
+            }
+            self.partial_first = base_pfn;
+            if old_first == slabmem::PARTIAL_NULL {
+                self.partial_last = base_pfn;
+            }
+        } else {
+            let old_last = self.partial_last;
+            slabmem::set_list_prev(model, base_pfn, old_last)?;
+            slabmem::set_list_next(model, base_pfn, slabmem::PARTIAL_NULL)?;
+            if old_last != slabmem::PARTIAL_NULL {
+                slabmem::set_list_next(model, old_last, base_pfn)?;
+            }
+            self.partial_last = base_pfn;
+            if old_last == slabmem::PARTIAL_NULL {
+                self.partial_first = base_pfn;
+            }
+        }
+        Ok(())
+    }
+
+    /// `list_del(&slab->slab_list)` (list.h — the neighbor relink + the
+    /// `LIST_POISON1/2` entry writes; `list_move` callers overwrite the
+    /// poison through the following `list_add`).
+    fn list_del(
+        &mut self,
+        model: &mut BuddyObjModel<'_>,
+        prev: u64,
+        entry: u64,
+    ) -> Result<(), SlabError> {
+        use crate::slabmem;
+        let next = slabmem::list_next(model, entry)?;
+        if prev == slabmem::PARTIAL_NULL {
+            self.partial_first = next;
+        } else {
+            slabmem::set_list_next(model, prev, next)?;
+        }
+        if next == slabmem::PARTIAL_NULL {
+            self.partial_last = prev;
+        } else {
+            slabmem::set_list_prev(model, next, prev)?;
+        }
+        slabmem::set_list_next(model, entry, buddy::LIST_POISON1)?;
+        slabmem::set_list_prev(model, entry, buddy::LIST_POISON2)?;
+        Ok(())
+    }
+
+    /// `add_partial(n, slab, ADD_TO_HEAD)` (`__add_partial`,
+    /// slub.c:3603-3610 — `list_add(&slab->slab_list, &n->partial)`
+    /// together with `set_node_partial_state` at :3596-3600 — the
+    /// SL_partial bit and the `nr_partial++` are ONE pair here, in the
+    /// pin and here), under `n->list_lock` IRQ-save. No capacity: the
+    /// chain lives in the records (design §7.3/B4b).
+    pub fn add_partial(
+        &mut self,
+        model: &mut BuddyObjModel<'_>,
+        base_pfn: u64,
+    ) -> Result<(), SlabError> {
         let saved = self.lock_irqsave()?;
         let result = (|| {
-            if count > self.partial_len {
-                return Err(SlabError::NodeListOverflow);
-            }
-            let mut out = [0u64; NODE_LIST_CAP];
-            out[..count].copy_from_slice(&self.partial[..count]);
-            for i in count..self.partial_len {
-                self.partial[i - count] = self.partial[i];
-            }
-            self.partial_len -= count;
-            Ok(out)
+            self.list_add(model, base_pfn, true)?;
+            crate::slabmem::set_on_partial(model, base_pfn, true)?;
+            self.nr_partial += 1;
+            Ok(())
         })();
         self.unlock_irqrestore(saved)?;
         result
     }
 
-    /// `list_del(&slab->slab_list)` — the partial removal (the
-    /// get_from_partial/refill detach — c.2/c.3), under
-    /// `n->list_lock` IRQ-save.
-    pub fn remove_partial(&mut self, base_pfn: u64) -> Result<(), SlabError> {
+    /// `add_partial(n, slab, ADD_TO_TAIL)` (the `__add_partial` TAIL
+    /// mode, slub.c:3604-3605; the `__slab_free`/`__slab_try_return_
+    /// freelist` re-add + the `__refill_objects_node` splice tail —
+    /// c.2) + `set_node_partial_state`, under `n->list_lock` IRQ-save.
+    pub fn add_partial_tail(
+        &mut self,
+        model: &mut BuddyObjModel<'_>,
+        base_pfn: u64,
+    ) -> Result<(), SlabError> {
         let saved = self.lock_irqsave()?;
         let result = (|| {
-            let mut pos = None;
-            for i in 0..self.partial_len {
-                if self.partial[i] == base_pfn {
-                    pos = Some(i);
-                    break;
+            self.list_add(model, base_pfn, false)?;
+            crate::slabmem::set_on_partial(model, base_pfn, true)?;
+            self.nr_partial += 1;
+            Ok(())
+        })();
+        self.unlock_irqrestore(saved)?;
+        result
+    }
+
+    /// `remove_partial(n, slab)` (slub.c:3622-3630 — `list_del` +
+    /// `clear_node_partial_state`) — the partial removal (the
+    /// get_from_partial/refill detach — c.2/c.3), under
+    /// `n->list_lock` IRQ-save. The entry not being on the chain is
+    /// the model's fail-loud `SlabNotFound` (the pin's `list_del` on
+    /// an unlinked slab is memory corruption — the
+    /// `__list_del_entry_valid` domain).
+    pub fn remove_partial(
+        &mut self,
+        model: &mut BuddyObjModel<'_>,
+        base_pfn: u64,
+    ) -> Result<(), SlabError> {
+        let saved = self.lock_irqsave()?;
+        let result = (|| {
+            let mut prev = crate::slabmem::PARTIAL_NULL;
+            let mut cur = self.partial_first;
+            loop {
+                match crate::slabmem::resolve_list_link(model, cur)? {
+                    None => return Err(SlabError::SlabNotFound(base_pfn)),
+                    Some(p) if p == base_pfn => break,
+                    Some(p) => {
+                        prev = p;
+                        cur = crate::slabmem::list_next(model, p)?;
+                    }
                 }
             }
-            let p = pos.ok_or(SlabError::SlabNotFound(base_pfn))?;
-            for i in p..self.partial_len - 1 {
-                self.partial[i] = self.partial[i + 1];
-            }
-            self.partial_len -= 1;
+            self.list_del(model, prev, base_pfn)?;
+            crate::slabmem::set_on_partial(model, base_pfn, false)?;
+            self.nr_partial -= 1;
             Ok(())
         })();
         self.unlock_irqrestore(saved)?;
         result
     }
 
-    /// Replace the whole partial list (the
-    /// `__kmem_cache_do_shrink` splice rebuild — one lock hold).
-    pub fn rebuild_partial(&mut self, new_list: &[u64]) -> Result<(), SlabError> {
+    /// The bulk collection move: `list_bulk_move_tail(&pc->slabs,
+    /// &first->slab_list, &last->slab_list)` (slub.c:3879-3881) applied
+    /// to the `get_partial_node_bulk` scan's visited PREFIX (HEAD-order
+    /// scan → the visited range IS the prefix). The first `count`
+    /// members move onto the tail of `pc`'s chain with their links
+    /// INTACT (the bulk move touches only the four boundary links);
+    /// `n->nr_partial` decreases here (the pin does it at the scan's
+    /// `clear_node_partial_state`, slub.c:3868 — net-identical within
+    /// the single lock hold; the model's per-operation holds are
+    /// RECORDED). The SL_partial clears belong to the scan leg (the
+    /// pin's line). c.2.
+    pub fn bulk_move_partial_prefix(
+        &mut self,
+        model: &mut BuddyObjModel<'_>,
+        pc: &mut crate::sheaf::PartialBulkContext,
+        count: usize,
+    ) -> Result<(), SlabError> {
         let saved = self.lock_irqsave()?;
         let result = (|| {
-            if new_list.len() > NODE_LIST_CAP {
-                return Err(SlabError::NodeListOverflow);
+            if count > self.nr_partial {
+                return Err(SlabError::DetachBeyondEnd(count, self.nr_partial));
             }
-            self.partial[..new_list.len()].copy_from_slice(new_list);
-            self.partial_len = new_list.len();
+            if count == 0 {
+                return Ok(());
+            }
+            // Walk to the range's LAST member (count-th from the head).
+            let first = match crate::slabmem::resolve_list_link(model, self.partial_first)? {
+                Some(p) => p,
+                None => return Err(SlabError::DetachBeyondEnd(count, 0)),
+            };
+            let mut last = first;
+            for _ in 1..count {
+                let nxt = crate::slabmem::list_next(model, last)?;
+                last = match crate::slabmem::resolve_list_link(model, nxt)? {
+                    Some(p) => p,
+                    None => return Err(SlabError::ListCorrupt(nxt)),
+                };
+            }
+            let after = crate::slabmem::list_next(model, last)?;
+            // The four boundary links (`list_bulk_move_tail`): the
+            // partial head past the range, the pc tail into the range.
+            if after == crate::slabmem::PARTIAL_NULL {
+                self.partial_first = crate::slabmem::PARTIAL_NULL;
+                self.partial_last = crate::slabmem::PARTIAL_NULL;
+            } else {
+                self.partial_first = after;
+                crate::slabmem::set_list_prev(model, after, crate::slabmem::PARTIAL_NULL)?;
+            }
+            if pc.first == crate::slabmem::PARTIAL_NULL {
+                pc.first = first;
+            } else {
+                crate::slabmem::set_list_next(model, pc.last, first)?;
+                crate::slabmem::set_list_prev(model, first, pc.last)?;
+            }
+            pc.last = last;
+            crate::slabmem::set_list_next(model, last, crate::slabmem::PARTIAL_NULL)?;
+            pc.len += count;
+            self.nr_partial -= count;
             Ok(())
         })();
         self.unlock_irqrestore(saved)?;
         result
     }
 
-    /// The partial-list length (`n->nr_partial` counterpart — the
-    /// baseline's nr_partial tracks the list length).
+    /// `list_splice_tail(&pc->slabs, &n->partial)` + the
+    /// `set_node_partial_state` walk (slub.c:7419-7427) — the remaining
+    /// collection back on the partial TAIL, one `n->list_lock` hold.
+    /// Empties `pc`.
+    pub fn splice_partial_tail(
+        &mut self,
+        model: &mut BuddyObjModel<'_>,
+        pc: &mut crate::sheaf::PartialBulkContext,
+    ) -> Result<(), SlabError> {
+        let saved = self.lock_irqsave()?;
+        let result = (|| {
+            if pc.first == crate::slabmem::PARTIAL_NULL {
+                pc.len = 0;
+                return Ok(());
+            }
+            // set_node_partial_state for each spliced slab.
+            let mut cur = pc.first;
+            let mut moved = 0usize;
+            while let Some(p) = crate::slabmem::resolve_list_link(model, cur)? {
+                crate::slabmem::set_on_partial(model, p, true)?;
+                moved += 1;
+                cur = crate::slabmem::list_next(model, p)?;
+            }
+            // The splice.
+            if self.partial_first == crate::slabmem::PARTIAL_NULL {
+                self.partial_first = pc.first;
+                crate::slabmem::set_list_prev(model, pc.first, crate::slabmem::PARTIAL_NULL)?;
+            } else {
+                crate::slabmem::set_list_next(model, self.partial_last, pc.first)?;
+                crate::slabmem::set_list_prev(model, pc.first, self.partial_last)?;
+            }
+            self.partial_last = pc.last;
+            self.nr_partial += moved;
+            pc.first = crate::slabmem::PARTIAL_NULL;
+            pc.last = crate::slabmem::PARTIAL_NULL;
+            pc.len = 0;
+            Ok(())
+        })();
+        self.unlock_irqrestore(saved)?;
+        result
+    }
+
+    /// The partial-list length — `n->nr_partial` (the counter the pin
+    /// maintains through set/clear_node_partial_state; the chain
+    /// itself is unbounded — the memmap's coverage).
     pub fn partial_len(&self) -> usize {
-        self.partial_len
+        self.nr_partial
+    }
+
+    /// The head boundary (`n->partial.next`) — first member, or
+    /// [`crate::slabmem::PARTIAL_NULL`] (the `list_empty()` gate).
+    pub fn partial_head(&self) -> u64 {
+        self.partial_first
     }
 
     /// The partial-list entry at `i` (0 = the HEAD — the ADD_TO_HEAD
-    /// order).
-    pub fn partial_at(&self, i: usize) -> Result<u64, SlabError> {
-        if i >= self.partial_len {
+    /// order), resolved through the chain (the per-hop validity gates,
+    /// [`crate::slabmem::resolve_list_link`]).
+    pub fn partial_at(&self, model: &BuddyObjModel<'_>, i: usize) -> Result<u64, SlabError> {
+        if i >= self.nr_partial {
             return Err(SlabError::SlabNotFound(0));
         }
-        Ok(self.partial[i])
+        let mut cur = match crate::slabmem::resolve_list_link(model, self.partial_first)? {
+            Some(p) => p,
+            None => return Err(SlabError::ListCorrupt(self.partial_first)),
+        };
+        for _ in 0..i {
+            let nxt = crate::slabmem::list_next(model, cur)?;
+            cur = match crate::slabmem::resolve_list_link(model, nxt)? {
+                Some(p) => p,
+                None => return Err(SlabError::ListCorrupt(nxt)),
+            };
+        }
+        Ok(cur)
+    }
+
+    /// A member unlink for the `__kmem_cache_do_shrink` walk (the
+    /// `list_move`'s DEL leg): the caller holds the entry's CHAIN
+    /// PREDECESSOR (the `list_for_each_entry_safe` cursor pair) — no
+    /// re-scan. The SL_partial/`nr_partial` legs follow explicitly (the
+    /// pin's clear_node_partial_state at the discard branch; the
+    /// promote branch keeps both through its splice-back).
+    pub(crate) fn unlink_partial_with_prev(
+        &mut self,
+        model: &mut BuddyObjModel<'_>,
+        prev: u64,
+        entry: u64,
+    ) -> Result<(), SlabError> {
+        let saved = self.lock_irqsave()?;
+        let result = self.list_del(model, prev, entry);
+        self.unlock_irqrestore(saved)?;
+        result
+    }
+
+    /// A member add for the shrink promote splice (the
+    /// `list_splice(promote + i, &n->partial)` HEAD mode, slub.c:
+    /// 8511-8512 — one entry at a time; the chain order reproduces the
+    /// pin's group splice: per-bucket LIFO (the `list_move` HEAD legs),
+    /// buckets 0..MAX from the head). The links land FRESH (the
+    /// `list_add` leg — no re-scan, no state toggle: the pin keeps the
+    /// SL_partial bit and the `nr_partial` count through the whole
+    /// surgery).
+    pub(crate) fn splice_partial_head_member(
+        &mut self,
+        model: &mut BuddyObjModel<'_>,
+        base_pfn: u64,
+    ) -> Result<(), SlabError> {
+        let saved = self.lock_irqsave()?;
+        let result = self.list_add(model, base_pfn, true);
+        self.unlock_irqrestore(saved)?;
+        result
     }
 
     /// `inc_slabs_node(s, node, objects)` (slub.c:1711-1717).
@@ -1002,7 +1230,7 @@ pub fn allocate_slab(
 /// 5. `inc_slabs_node(s, slab_nid(slab), slab->objects)` (:4526).
 ///
 /// The model: `out` = the address buffer (the baseline's `p[]`); the
-/// partial list = the [`NodeLists`] (the stable base pfns).
+/// partial list = the [`NodeLists`] `slab_list` chain (B4b).
 pub fn alloc_from_new_slab(
     model: &mut BuddyObjModel<'_>,
     lists: &mut NodeLists,
@@ -1013,18 +1241,17 @@ pub fn alloc_from_new_slab(
 ) -> Result<u32, SlabError> {
     let objects = crate::slabmem::objects(model, base_pfn)?;
 
-    // Preflight (failure unwind): validate the `out` capacity and the
-    // partial-list capacity BEFORE mutating inuse / the freelist, so
-    // a rejected take leaves the fresh slab exactly as allocated
-    // (upstream discards the slab on the lock-failure path; the model
-    // has no buddy handle here, so it rejects before any mutation).
+    // Preflight (failure unwind): validate the `out` capacity BEFORE
+    // mutating inuse / the freelist, so a rejected take leaves the
+    // fresh slab exactly as allocated (upstream discards the slab on
+    // the lock-failure path; the model has no buddy handle here, so
+    // it rejects before any mutation). B4b: the partial-list capacity
+    // preflight is GONE — the chain lives in the records and the pin's
+    // `add_partial` cannot fail (slub.c:3603-3610).
     let mut count = count;
     let clamped = if count >= objects { objects } else { count };
     if clamped as usize > out.len() {
         return Err(SlabError::OutputBufferTooSmall(out.len(), clamped));
-    }
-    if clamped < objects && lists.partial_len() >= NODE_LIST_CAP {
-        return Err(SlabError::NodeListOverflow);
     }
 
     // 1. the partial-list decision.
@@ -1064,10 +1291,10 @@ pub fn alloc_from_new_slab(
     crate::slabmem::set_inuse(model, base_pfn, count)?;
     build_slab_freelist(model, base_pfn, &mut iter, count, s.size, s.offset, s.ctor)?;
 
-    // 4. the partial-list add (the lock/discard path recorded dead).
+    // 4. the partial-list add (the lock/discard path recorded dead;
+    //    the set_node_partial_state pair rides inside add_partial).
     if needs_add_partial {
-        lists.add_partial(base_pfn)?;
-        crate::slabmem::set_on_partial(model, base_pfn, true)?;
+        lists.add_partial(model, base_pfn)?;
     }
 
     // 5. the node counters.

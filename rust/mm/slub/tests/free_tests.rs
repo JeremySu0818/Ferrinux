@@ -1535,7 +1535,11 @@ fn smp_slab_free_add_partial_balances_list_lock_and_irq() {
     assert!(e.on_partial);
     let nl = &state.node_lists[a as usize];
     assert_eq!(nl.partial_len(), 1);
-    assert_eq!(nl.partial_at(0).unwrap(), 964, "the ADD_TO_TAIL entry");
+    assert_eq!(
+        nl.partial_at(&model, 0).unwrap(),
+        964,
+        "the ADD_TO_TAIL entry"
+    );
 
     // The internal path: the IRQ-exclusion window closed — the list lock
     // released and the saved interrupt state restored by the free's own
@@ -1547,8 +1551,13 @@ fn smp_slab_free_add_partial_balances_list_lock_and_irq() {
 }
 
 #[test]
-fn smp_add_partial_overflow_via_caller_keeps_locks_balanced() {
-    use slub::slab::NODE_LIST_CAP;
+fn smp_slab_free_partial_add_beyond_old_cap_keeps_locks_balanced() {
+    // B4b: the invented `NodeListOverflow` is GONE — the pin's partial
+    // chain is the records' `slab_list` (slub.c:3603-3610) with no
+    // capacity. 100 pre-existing partial slabs (past the retired
+    // NODE_LIST_CAP = 64) leave the production `__slab_free`
+    // ADD_TO_TAIL leg unaffected: the slab joins the chain TAIL and
+    // the lock/IRQ windows stay balanced.
     let mut model = seeded_model();
     seed_blocks(&mut model, 968, 1);
     let mut state = SlubState::new();
@@ -1580,37 +1589,37 @@ fn smp_add_partial_overflow_via_caller_keeps_locks_balanced() {
     take_from_slab(&mut state, &mut model, a, 968, &mut out, 2);
     let idx = 968;
 
-    // The model bound (upstream's partial list is an unbounded linked
-    // list — no overflow exists there): pre-fill the list to capacity.
-    for i in 0..NODE_LIST_CAP {
+    // 100 records chained onto partial (the chain's unbounded reach —
+    // the retired bound lived at 64).
+    for i in 0..100u64 {
+        let b = 0x50 + i;
+        slabmem::init_slab(&mut model, b, 0, 0, 8, 64, 32).unwrap();
         state.node_lists[a as usize]
-            .add_partial_tail(0xA000 + i as u64)
+            .add_partial_tail(&mut model, b)
             .unwrap();
     }
 
     // The same distinguishing input as the balance test: the pfmemalloc
-    // was_full slow-path free — now the ADD_TO_TAIL add fails loud.
+    // was_full slow-path free — the ADD_TO_TAIL add now SUCCEEDS.
     slabmem::set_pfmemalloc(&mut model, idx).unwrap();
-    assert_eq!(
-        kmem_cache_free(&mut state, &mut model, &zonelist, a, out[0]),
-        Err(SlabError::NodeListOverflow)
-    );
+    kmem_cache_free(&mut state, &mut model, &zonelist, a, out[0]).unwrap();
 
-    // The list rejected before insertion: CAP entries, none of them the
-    // slab (upstream has no such failure — this pins the boundary's
-    // hygiene, not upstream state).
     let nl = &state.node_lists[a as usize];
-    assert_eq!(nl.partial_len(), NODE_LIST_CAP);
-    assert!(!slabmem::on_partial(&model, idx).unwrap());
-    // The failure path still closed its IRQ-exclusion window: the helper
-    // unlocks irqrestore BEFORE propagating the error.
-    assert!(!nl.list_lock.held, "the lock not left held on failure");
-    assert!(nl.irq_enabled, "interrupts restored even on the overflow");
+    assert_eq!(nl.partial_len(), 101);
+    assert_eq!(
+        nl.partial_at(&model, 100).unwrap(),
+        idx,
+        "the TAIL entry past the retired bound"
+    );
+    assert!(slabmem::on_partial(&model, idx).unwrap());
+    // The lock/IRQ windows balanced (the smp discipline the old
+    // overflow pin carried).
+    assert!(!nl.list_lock.held, "the lock released");
+    assert!(nl.irq_enabled, "interrupts restored");
     assert!(!state.sheaf_locks[a as usize].held, "the trylock balanced");
     assert_eq!(state.cpu.preempt_depth, 0);
-    // The freelist merge already applied before the list operation
-    // (upstream's own order: set_freepointer :5828 precedes add_partial
-    // :5886) — the slab update is not rolled back by the boundary.
+    // The freelist merge applied in upstream's own order
+    // (set_freepointer :5828 precedes add_partial :5886).
     assert_eq!(slabmem::inuse(&model, idx).unwrap(), 1);
 }
 

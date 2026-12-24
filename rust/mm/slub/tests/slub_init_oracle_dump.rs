@@ -604,7 +604,7 @@ fn dump(state: &SlubState, model: &Model) -> String {
         let c = state.registry.get(id as u32).unwrap();
         let lists = &state.node_lists[id];
         let pfns: Vec<u64> = (0..lists.partial_len())
-            .map(|i| lists.partial_at(i).unwrap())
+            .map(|i| lists.partial_at(&*model, i).unwrap())
             .collect();
         n_rows.push((
             c.name.to_string(),

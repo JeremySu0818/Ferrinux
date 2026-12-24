@@ -256,9 +256,126 @@ leg (`is_slab` false after the buddy return) in
   (`matrix-backing-b4a-pin1114.log` + attempts ledger: 6 cells
   one-try, 2 cells pit-fail flake-retried).
 
-## Remaining (B4b, B5)
+# B4b — the partial chains at `slab_list` @16/@24 (NODE_LIST_CAP retired)
 
-B4b: the `slab_list` partial links @16/@24 — retire
-`NODE_LIST_CAP` (the >64-partial pin). B5: the payload window
-already boots (this matrix); the `backing` row closes only after
-B4b + the sentinel-complete B5 matrix at row scope.
+## Upstream branch (pin v7.3.9)
+
+The partial list is not a node-owned array: `__add_partial` is
+`list_add`/`list_add_tail(&slab->slab_list, &n->partial)` +
+`set_node_partial_state` (slub.c:3603-3616), `remove_partial` is
+`list_del` + `clear_node_partial_state` (:3622-3630) — the chain
+cells ARE the `struct slab` records (the `slab_list` @16/@24,
+§7.3), the head is the `kmem_cache_node` sentinel, and `nr_partial`
+is a separate counter. Bulk: `get_partial_node_bulk` scans HEAD-order
+and `list_bulk_move_tail`s the visited range onto `pc->slabs`
+(:3820-3887) — the links TRAVEL; `__refill_objects_node` consumes the
+`pc` chain with `list_del` + `list_splice_tail` back at the TAIL
+(:7361-7430). `__kmem_cache_do_shrink` (:8460-8527) is chain surgery:
+`list_move` onto stack-local `discard`/`promote[32]` chains
+(`list_move` = head insert ⟹ per-bucket LIFO), empties also take
+`clear_node_partial_state` + `dec_slabs_node`, untouched slabs STAY
+linked (`else if` :8506), buckets splice back HEAD `i = MAX-1..0`
+⟹ bucket 0 (filled-up-most) at the head. No capacity anywhere.
+
+## Rust mismatch (before B4b)
+
+`NodeLists` was `[u64; NODE_LIST_CAP=64]` + `partial_len` (a parallel
+array universe: head-shift insert, scan-remove, `rebuild_partial`
+whole-list replacement) and the invented `NodeListOverflow`, raised at
+the 65th add AND through the PRODUCTION caller `alloc_from_new_slab`
+(the capacity preflight); `PartialBulkContext.slabs` and the shrink
+bucket arrays were the same cap. `repro-before-65th-partial.rs`
+(+ `.log`): the 65th `add_partial` and a 65th fresh-slab take both
+fail with the metadata error WHILE the buddy holds blocks — upstream
+cannot produce either.
+
+## Fix (B4b)
+
+* `slabmem` (design §7.3): the `slab_list` cells (`list_next`/
+  `list_prev` @16/@24 + setters, gated like every record accessor)
+  with the `PARTIAL_NULL` (u64::MAX) link encoding — links hold the
+  neighbour's head PFN, `resolve_list_link` = the catcher family
+  (NULL ⟹ end; `LIST_POISON1/2` ⟹ NEW `SlabError::ListCorrupt` —
+  the `__list_del_entry_valid` analogue; unbacked ⟹ `PfnUnbacked`
+  (`pfn_valid`); non-slab ⟹ `SlabNotFound` (`page_slab` cast)).
+  Recorded reduction (same family as the B4a freelist INDEX
+  encoding): the pin's links hold `&list_head` addresses; raw link
+  values are observable only inside the list macros under
+  `n->list_lock`, exactly the operations modeled here.
+* `NodeLists` = the head boundaries + `n->nr_partial` counter (the
+  array and `NODE_LIST_CAP`/`NodeListOverflow`/`detach_partial_
+  prefix`/`rebuild_partial` DELETE). `add_partial`/`add_partial_tail`
+  = `__list_add` + `set_node_partial_state` (the PIN PAIR — the
+  manual `set_on_partial` call-sites at `alloc_from_new_slab`,
+  `__slab_try_return_freelist`, `__slab_free`, `init_chain` step 9
+  and the refill splice become redundant and are removed);
+  `remove_partial` = walk (per-hop resolve) + `list_del` (poison) +
+  `clear_node_partial_state`.
+* `bulk_move_partial_prefix` (the `list_bulk_move_tail` leg: four
+  boundary writes, the visited prefix moves onto the
+  `PartialBulkContext` CHAIN — first/last boundary links, links
+  intact) + `splice_partial_tail` (the refill step 5: the
+  `set_node_partial_state` walk + `list_splice_tail`). `get_
+  partial_node_bulk` scans the chain and returns `total_free > 0`
+  (the pin's exact return, :3885). `__refill_objects_node` consumes
+  the pc chain (safe cursor before the `list_del` poison).
+* `__kmem_cache_do_shrink` becomes the pin's surgery: read-only
+  pre-pass (the full-slab catcher `BUG_ON(free<=0)` analogue + the
+  RCU-queue headroom, both BEFORE list mutation), the walk with the
+  `list_move` legs (discard: `remove_partial` + `dec_slabs`;
+  promote: links-only `unlink_partial_with_prev` — the bit and the
+  count survive the splice, per the pin), the bucket splice-back
+  (per-entry HEAD adds, buckets MAX-1..0 ⟹ bucket 0 first, each
+  bucket in pin LIFO). The retired array bucket sort's
+  STABLE-within-bucket order is replaced by the pin's LIFO — an
+  order correction INSIDE this unit (both single-bucket-order tests
+  unchanged; the mechanism is cited above).
+* Lock discipline: each chain operation keeps the model's
+  per-operation `list_lock`/IRQ-save hold (existing recorded
+  structure); the pin's wider speculative holds stay recorded.
+
+## Distinguishing input
+
+100 concurrent partial slabs (past the retired cap 64): n1 chains
+100 records in ONE chain (head order across the boundary, poison
+after `remove_partial`, mid-unlink at index 50); bk3's
+`alloc_from_new_slab` take PROCEEDS with 100 members on the chain
+(the invented preflight gone) and lands the slab at the HEAD;
+free_tests drives the production `kmem_cache_free` was-full slow
+path against the 100-member chain → TAIL entry #101, locks balanced;
+the shrink tests run the surgery (discard + two buckets + survivor).
+
+## Gates (all on this tree)
+
+* Repro-before: `repro-before-65th-partial.rs` + `.log` (the
+  invented overflow raised by the 65th add + production take).
+* `cargo test -p slub` all 23 targets ok; workspace (payload
+  excluded) **1732 passed, 0 failed**.
+* Oracles: slub-init **DIFF-PASS 1670** — the boot partial-list
+  rows (chain order via HEAD-insert) byte-identical across the
+  storage move (`after-b4b-oracle-slub-init.log`); buddy-alloc
+  **260 + OBJ 260**, buddy-free **558** untouched
+  (`after-b4b-oracle-buddy-{alloc,free}.log`).
+* `cargo clippy --locked -p slub -p buddy -p mmap -p fs-core
+  -p vmalloc -p shrinker --all-targets --no-deps -- -D warnings`
+  clean.
+* Payload `x86_64-unknown-none` check clean (no slub warnings);
+  `xtask build --milestone backing-b4b` + verify ok — image sha256
+  `47c30886a2ee0a553e7534bde6ff0a2cab14098324f80bdcf92b199cc17c0e60`
+  (build-record-backing-b4b.json).
+* Boot matrix **backing-b4b-pin1114-r2: PASS 20/20**, every cell
+  reached-model with the completion sentinel (1 pit-flake retry on
+  reg2048) under the pinned QEMU 11.1.4
+  (`matrix-backing-b4b-pin1114.log` + attempts ledger).
+  Host-load flake witness: the first run (r1, host load ~24/24 with
+  an unrelated inference server) PANICKED the RTC self-probe's
+  `lost_ints_total == 0` assert on reg256/reg4096 (host jitter lost
+  a 64 Hz tick in the probe window) — same image, same load: direct
+  re-probes of both cells booted sentinel-complete, and the full r2
+  re-run closed 20/20 (`matrix-backing-b4b-pin1114-r1-flake-attempts
+  .txt` preserved; not a tree defect, and NOT counted as closure).
+
+## Remaining (B5)
+
+B5: the payload window already boots; the `backing` row closes only
+after the sentinel-complete B5 matrix at row scope.

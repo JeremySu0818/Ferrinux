@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running tests/slab_tests.rs (target/debug/deps/slab_tests-2f9d850c50decbf9)
+
+running 2 tests
+test repro_b4b_65th_partial_overflow ... ok
+test repro_b4b_65th_take_through_alloc_from_new_slab ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.00s
+

@@ -145,9 +145,25 @@ pages, slab.rs:391) + `chunk_owner` + `find_chunk_run`
     record op takes `&mut BuddyObjModel`. The 129-slab
     witness (`backing_no_slab_count_bound`) now asserts the
     full PGTY_slab record set.
-  - **B4b (open)**: the partial chains at `slab_list`
-    @16/@24 — retire `NODE_LIST_CAP` with memmap-intrusive
-    partial links (the >64-partial pin).
+  - **B4b (landed this commit)**: the `slab_list` partial chains
+    at the @16/@24 record slots (`slabmem::list_next`/`list_prev`
+    cells, `PARTIAL_NULL` link encoding — pfn identities, the head
+    sentinel as the model NULL; the pin stores `&list_head`
+    addresses, a RECORDED reduction of the same family as the B4a
+    freelist index encoding). `NodeLists` shrinks to the head
+    boundaries + `n->nr_partial`; `add_partial`/`remove_partial`
+    carry the pin's `set`/`clear_node_partial_state` PAIR;
+    `bulk_move_partial_prefix` (the `list_bulk_move_tail` leg —
+    links TRAVEL to the `PartialBulkContext` chain) and
+    `splice_partial_tail` (the `list_splice_tail` leg) replace the
+    array detach; `__kmem_cache_do_shrink` becomes the pin's chain
+    surgery (discard/promote local chains, bucket-0-first HEAD
+    splice, per-bucket LIFO — replacing the array bucket sort's
+    stable-within-bucket order). `NODE_LIST_CAP`,
+    `NodeListOverflow` and the `alloc_from_new_slab` capacity
+    preflight DELETE (the >64-partial pins: n1's 100-record chain,
+    bk3's take-with-100-members, the `__slab_free` TAIL-add past
+    the retired bound).
 - **B5**: payload window wiring (arch island) + boot matrix
   (reg/flag 2048 + compare gates; run at low host load per the
   reclaim-20261223 drift lesson).
@@ -233,7 +249,7 @@ upstream derives from `slab->slab_cache` at use.
 |---|---|---|
 | `flags` @0 (SL_partial 1<<9, SL_pfmemalloc 1<<8, SL_locked 1<<0) | `flags` @0 | the SAME bits (pin positions; `on_partial`/`pfmemalloc` bools retire into them) |
 | `slab_cache` @8 | `next` @8 | the cache-registry ID (u64) — the pointer-substitution reduction the entry already documents |
-| `slab_list` next/prev @16/@24 | `prev`/`mapping` @16/@24 | (B4b) the partial-list chain — identity-address links, the buddy `buddy_list` convention |
+| `slab_list` next/prev @16/@24 | `prev`/`mapping` @16/@24 | (B4b) the partial-list chain — the neighbour head PFN as the link value, `PARTIAL_NULL` (u64::MAX) for the head sentinel/ends (recorded reduction from the C `&list_head` addresses — chain order, membership and the corruption catches identical) |
 | `freelist` @32 | `index` @32 | the freelist head as the model's object-index encoding (-1 = NULL) — the chain links are already index-based in the object bytes |
 | `counters` {inuse:16, objects:15, frozen:1} @40 | `private` @40 | the same LE packing `inuse | objects << 16 | frozen << 31` (slub.c:3483 `counters = 0`) |
 | `__page_type` @48 | `page_type` @48 | PGTY_SLAB = 0xf5 << 24 (add to obj.rs beside PGTY_BUDDY — the pin's page-flags.h enum home) |

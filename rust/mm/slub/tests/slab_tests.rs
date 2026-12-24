@@ -31,7 +31,7 @@ use slub::cache::{KmemCache, SLAB_RECLAIM_ACCOUNT};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
 use slub::slab::{
-    CACHE_CAP, CacheRegistry, MAX_OBJS_PER_SLAB, NODE_LIST_CAP, NUMA_NO_NODE, NodeLists,
+    CACHE_CAP, CacheRegistry, MAX_OBJS_PER_SLAB, NUMA_NO_NODE, NodeLists,
     SLAB_ALLOC_DEFAULT, SLAB_ALLOC_NOLOCK, SlabAlloc, SlabError, SlabObjIter, SlabVmstat,
     alloc_flags_allow_spinning, alloc_from_new_slab, alloc_slab_page, allocate_slab,
     build_slab_freelist, free_slab, object_address, object_index, slab_address,
@@ -396,25 +396,46 @@ fn r1_cache_registry() {
 
 #[test]
 fn n1_node_lists() {
+    // B4b: the partial chain IS the records' `slab_list` chain — the
+    // fixture is REAL records on the seeded model (no side array).
+    let mut model = seeded_model();
     let mut lists = NodeLists::new();
-    // ADD_TO_HEAD (slub_common.c add_partial — the head insertion).
-    lists.add_partial(10).unwrap();
-    lists.add_partial(20).unwrap();
-    lists.add_partial(30).unwrap();
+    for b in [10u64, 20, 30] {
+        slabmem::init_slab(&mut model, b, 0, 0, 8, 64, 32).unwrap();
+    }
+    // ADD_TO_HEAD (`__add_partial` — slub.c:3603-3610).
+    for b in [10u64, 20, 30] {
+        lists.add_partial(&mut model, b).unwrap();
+    }
     assert_eq!(lists.partial_len(), 3);
     assert_eq!(
-        lists.partial_at(0).unwrap(),
+        lists.partial_at(&model, 0).unwrap(),
         30,
         "the head = the most recent"
     );
-    assert_eq!(lists.partial_at(1).unwrap(), 20);
-    assert_eq!(lists.partial_at(2).unwrap(), 10);
-    // The removal (list_del).
-    lists.remove_partial(20).unwrap();
+    assert_eq!(lists.partial_at(&model, 1).unwrap(), 20);
+    assert_eq!(lists.partial_at(&model, 2).unwrap(), 10);
+    // set_node_partial_state pairs the bit with the count
+    // (slub.c:3596-3600).
+    for b in [10u64, 20, 30] {
+        assert!(slabmem::on_partial(&model, b).unwrap());
+    }
+    // The removal (remove_partial = list_del + clear_node_partial_state
+    // — slub.c:3622-3630).
+    lists.remove_partial(&mut model, 20).unwrap();
     assert_eq!(lists.partial_len(), 2);
-    assert_eq!(lists.partial_at(0).unwrap(), 30);
-    assert_eq!(lists.partial_at(1).unwrap(), 10);
-    assert_eq!(lists.remove_partial(99), Err(SlabError::SlabNotFound(99)));
+    assert_eq!(lists.partial_at(&model, 0).unwrap(), 30);
+    assert_eq!(lists.partial_at(&model, 1).unwrap(), 10);
+    assert!(!slabmem::on_partial(&model, 20).unwrap(), "the bit cleared");
+    assert_eq!(
+        slabmem::list_next(&model, 20).unwrap(),
+        buddy::LIST_POISON1,
+        "list_del poisons the entry's links (list.h)"
+    );
+    assert_eq!(
+        lists.remove_partial(&mut model, 99),
+        Err(SlabError::SlabNotFound(99))
+    );
     // The counters (inc_slabs_node — slub.c:1711).
     lists.inc_slabs(16);
     lists.inc_slabs(8);
@@ -423,14 +444,30 @@ fn n1_node_lists() {
     lists.dec_slabs(8);
     assert_eq!(lists.nr_slabs, 1);
     assert_eq!(lists.total_objects, 16);
-    // The capacity.
+    // NO capacity (the retired capacity pin): the pin's chain is the
+    // memmap's coverage (slub.c:3603-3610 cannot fail) — 100 records,
+    // past the deleted NODE_LIST_CAP = 64, all live in ONE chain, the
+    // head order intact across the old boundary, and a member past it
+    // unlinks from the middle.
     let mut l2 = NodeLists::new();
-    for i in 0..NODE_LIST_CAP {
-        l2.add_partial(i as u64).unwrap();
+    let bases: Vec<u64> = (0..100u64).map(|i| 0x200 + i).collect();
+    for &b in &bases {
+        slabmem::init_slab(&mut model, b, 0, 0, 8, 64, 32).unwrap();
+        l2.add_partial(&mut model, b).unwrap();
     }
+    assert_eq!(l2.partial_len(), 100);
+    for i in 0..100usize {
+        assert_eq!(l2.partial_at(&model, i).unwrap(), bases[99 - i]);
+    }
+    l2.remove_partial(&mut model, bases[50]).unwrap();
+    assert_eq!(l2.partial_len(), 99);
+    assert_eq!(l2.partial_at(&model, 49).unwrap(), bases[49]);
+    assert_eq!(l2.partial_at(&model, 50).unwrap(), bases[48]);
+    // The add gate: a pfn with no PGTY_slab record cannot join
+    // (the pin's callers always hold a live slab — the catcher).
     assert_eq!(
-        l2.add_partial(NODE_LIST_CAP as u64),
-        Err(SlabError::NodeListOverflow)
+        l2.add_partial(&mut model, 0x1000),
+        Err(SlabError::SlabNotFound(0x1000))
     );
 }
 
@@ -672,7 +709,7 @@ fn f2_alloc_from_new_slab() {
     // The partial add (count < objects → needs_add_partial).
     assert!(slabmem::on_partial(&model, base).unwrap());
     assert_eq!(lists.partial_len(), 1);
-    assert_eq!(lists.partial_at(0).unwrap(), base);
+    assert_eq!(lists.partial_at(&model, 0).unwrap(), base);
     // The counters (inc_slabs_node).
     assert_eq!(lists.nr_slabs, 1);
     assert_eq!(lists.total_objects, 16);
@@ -810,9 +847,13 @@ fn x1_alloc_flags_and_page_branch() {
 
 #[test]
 fn nl1_node_list_lock_irqsave() {
+    let mut model = seeded_model();
+    for b in [10u64, 20] {
+        slabmem::init_slab(&mut model, b, 0, 0, 8, 64, 32).unwrap();
+    }
     let mut lists = NodeLists::new();
     // Normal mutation acquires/releases the list lock.
-    lists.add_partial(10).unwrap();
+    lists.add_partial(&mut model, 10).unwrap();
     assert!(!lists.list_lock.held);
     assert!(lists.irq_enabled);
     assert_eq!(lists.partial_len(), 1);
@@ -820,14 +861,20 @@ fn nl1_node_list_lock_irqsave() {
     let saved = lists.lock_irqsave().unwrap();
     assert!(saved);
     assert!(!lists.irq_enabled, "interrupts disabled");
-    assert_eq!(lists.add_partial(20), Err(SlabError::LocalLockContended));
+    assert_eq!(
+        lists.add_partial(&mut model, 20),
+        Err(SlabError::LocalLockContended)
+    );
     assert_eq!(lists.partial_len(), 1);
-    assert_eq!(lists.remove_partial(10), Err(SlabError::LocalLockContended));
+    assert_eq!(
+        lists.remove_partial(&mut model, 10),
+        Err(SlabError::LocalLockContended)
+    );
     lists.unlock_irqrestore(saved).unwrap();
     assert!(lists.irq_enabled);
     assert_eq!(lists.preempt_depth, 0);
     // After release, mutation proceeds.
-    lists.remove_partial(10).unwrap();
+    lists.remove_partial(&mut model, 10).unwrap();
     assert_eq!(lists.partial_len(), 0);
     // Unlocking an unheld lock fails loud.
     assert_eq!(
@@ -1199,18 +1246,24 @@ fn bk3_alloc_from_new_slab_preflights() {
     assert_eq!(slabmem::inuse(&model, base).unwrap(), 0);
     assert_eq!(slabmem::freelist_head(&model, base).unwrap(), -1);
 
-    // Full partial list: rejected before any mutation.
-    for i in 0..NODE_LIST_CAP {
-        lists.add_partial(0x9000 + i as u64).unwrap();
+    // B4b: NO partial-capacity preflight (it was invented) — with 100
+    // members on the chain, far past the retired NODE_LIST_CAP = 64,
+    // the take PROCEEDS and the slab joins the head
+    // (`alloc_from_new_slab` step 4 — the pin's add cannot fail).
+    for i in 0..100u64 {
+        let b = 0x500 + i;
+        slabmem::init_slab(&mut model, b, 0, 0, 8, 64, 32).unwrap();
+        lists.add_partial(&mut model, b).unwrap();
     }
     let mut out2 = [0u64; 16];
     assert_eq!(
-        alloc_from_new_slab(&mut model, &mut lists, &s, base, &mut out2, 1),
-        Err(SlabError::NodeListOverflow)
+        alloc_from_new_slab(&mut model, &mut lists, &s, base, &mut out2, 1).unwrap(),
+        1
     );
-    assert_eq!(slabmem::inuse(&model, base).unwrap(), 0);
-    assert_eq!(slabmem::freelist_head(&model, base).unwrap(), -1);
-    assert!(!slabmem::on_partial(&model, base).unwrap());
+    assert_eq!(slabmem::inuse(&model, base).unwrap(), 1);
+    assert!(slabmem::on_partial(&model, base).unwrap());
+    assert_eq!(lists.partial_len(), 101);
+    assert_eq!(lists.partial_at(&model, 0).unwrap(), base, "ADD_TO_HEAD");
 }
 
 #[test]

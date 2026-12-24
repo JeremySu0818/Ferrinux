@@ -514,10 +514,10 @@ pub fn early_kmem_cache_node_alloc(
     state.node_lists[cache_id as usize].inc_slabs(objects);
 
     // 9. the __add_partial(ADD_TO_HEAD) (slub.c:3602-3610 — the list
-    //    head + the nr_partial++ — the model: the NodeLists head push;
-    //    the on_partial flag).
-    state.node_lists[cache_id as usize].add_partial(base_pfn)?;
-    crate::slabmem::set_on_partial(model, base_pfn, true)?;
+    //    head + the set_node_partial_state pair — B4b: the chain link
+    //    writes, the SL_partial bit and the nr_partial++ all ride
+    //    inside add_partial).
+    state.node_lists[cache_id as usize].add_partial(model, base_pfn)?;
 
     Ok(())
 }
@@ -595,7 +595,7 @@ pub fn bootstrap(
     // slot — the same list contents.)
     let len = state.node_lists[s_id as usize].partial_len();
     for i in 0..len {
-        let pfn = state.node_lists[s_id as usize].partial_at(i)?;
+        let pfn = state.node_lists[s_id as usize].partial_at(&*model, i)?;
         crate::slabmem::set_cache_id(model, pfn, s_id)?;
     }
 

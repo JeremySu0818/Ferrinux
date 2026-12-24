@@ -105,11 +105,63 @@ pub fn barn_shrink(
     Ok(())
 }
 
+/// A shrink-local chain (the pin's `struct list_head discard` +
+/// `promote[SHRINK_PROMOTE_MAX]` stack heads — slub.c:8466-8467): the
+/// chain cells are the SAME `slab_list` record slots (the
+/// `list_move`/`list_splice` legs), keyed by boundary links in the
+/// [`crate::slabmem::PARTIAL_NULL`] encoding. No capacity.
+#[derive(Clone, Copy, Debug)]
+struct LocalChain {
+    first: u64,
+    last: u64,
+}
+
+impl LocalChain {
+    const fn new() -> Self {
+        Self {
+            first: crate::slabmem::PARTIAL_NULL,
+            last: crate::slabmem::PARTIAL_NULL,
+        }
+    }
+}
+
+/// The `list_move`'s ADD leg onto a local chain (TAIL append — the
+/// chain order is the walk order; the splice-back's per-entry HEAD
+/// adds reproduce the pin's `list_move` LIFO, see
+/// [`__kmem_cache_do_shrink`]).
+fn chain_push_tail(
+    model: &mut BuddyObjModel<'_>,
+    chain: &mut LocalChain,
+    pfn: u64,
+) -> Result<(), SlabError> {
+    let null = crate::slabmem::PARTIAL_NULL;
+    if chain.first == null {
+        crate::slabmem::set_list_next(model, pfn, null)?;
+        crate::slabmem::set_list_prev(model, pfn, null)?;
+        chain.first = pfn;
+        chain.last = pfn;
+    } else {
+        crate::slabmem::set_list_next(model, chain.last, pfn)?;
+        crate::slabmem::set_list_prev(model, pfn, chain.last)?;
+        crate::slabmem::set_list_next(model, pfn, null)?;
+        chain.last = pfn;
+    }
+    Ok(())
+}
+
 /// `__kmem_cache_do_shrink(s)` (slub.c:8460-8527), single
-/// node: shrink the barn, then rebuild the partial list —
-/// empty slabs are discarded, slabs with
-/// `free <= SHRINK_PROMOTE_MAX` are promoted to the head
-/// (most-full first), the rest keep their order. Returns
+/// node: shrink the barn, then the partial-list SURGERY (B4b — the
+/// chain ops, no arrays): empty slabs `list_move` onto the discard
+/// chain (+ `clear_node_partial_state` + `dec_slabs_node`) and are
+/// freed; slabs with `free <= SHRINK_PROMOTE_MAX` `list_move` onto
+/// their promote bucket (the bit and the count stay — the pin clears
+/// neither); `free > SHRINK_PROMOTE_MAX` slabs are UNTOUCHED on the
+/// list (:8506 `else if`). The buckets splice back at the HEAD
+/// (`list_splice`, i = MAX-1..0 — bucket 0 nearest the head =
+/// "filled up most"), the per-entry HEAD adds reversing each bucket's
+/// walk order exactly like the pin's `list_move`-to-head LIFO chains.
+/// The B4a array bucket sort's stable-within-bucket order is replaced
+/// by the pin's LIFO (recorded here and in the evidence). Returns
 /// 1 while slabs remain, 0 when the cache is empty.
 pub fn __kmem_cache_do_shrink(
     state: &mut SlubState,
@@ -120,56 +172,83 @@ pub fn __kmem_cache_do_shrink(
     let s = cache_snapshot(state, cache_id)?;
     barn_shrink(state, model, zonelist, cache_id)?;
 
-    // Count by free slots, preserving the original order within each
-    // bucket. Keep one PFN per slab instead of a full array per bucket.
-    let lists = &state.node_lists[cache_id as usize];
-    let mut offsets = [0usize; SHRINK_PROMOTE_MAX + 1];
-    let mut retained = [(0u64, 0usize); crate::slab::NODE_LIST_CAP];
-    let mut kept = 0;
-    let mut discard = [0u64; crate::slab::NODE_LIST_CAP];
-    let mut count = 0;
-    for i in 0..lists.partial_len() {
-        let pfn = lists.partial_at(i)?;
-        let inuse = crate::slabmem::inuse(model, pfn)?;
-        let objects = crate::slabmem::objects(model, pfn)?;
-        if inuse >= objects {
-            return Err(SlabError::ShrinkFullSlabOnPartial(pfn));
-        }
-        if inuse == 0 {
-            discard[count] = pfn;
-            count += 1;
-        } else {
-            let bucket = ((objects - inuse) as usize - 1).min(SHRINK_PROMOTE_MAX);
-            retained[kept] = (pfn, bucket);
-            kept += 1;
-            offsets[bucket] += 1;
+    // The read-only pre-pass (the committed gates, BEFORE any list
+    // mutation): the full-slab catcher (the pin's BUG_ON :8500 — the
+    // model rejects unchanged) and the RCU-queue headroom.
+    let mut empties = 0usize;
+    {
+        let lists = &state.node_lists[cache_id as usize];
+        let mut cur = lists.partial_head();
+        while let Some(pfn) = crate::slabmem::resolve_list_link(model, cur)? {
+            let inuse = crate::slabmem::inuse(model, pfn)?;
+            if inuse >= crate::slabmem::objects(model, pfn)? {
+                return Err(SlabError::ShrinkFullSlabOnPartial(pfn));
+            }
+            if inuse == 0 {
+                empties += 1;
+            }
+            cur = crate::slabmem::list_next(model, pfn)?;
         }
     }
     if s.flags & crate::cache::SLAB_TYPESAFE_BY_RCU != 0
-        && count > crate::rcu::RCU_QUEUE_CAP - state.rcu.pending_len()
+        && empties > crate::rcu::RCU_QUEUE_CAP - state.rcu.pending_len()
     {
         return Err(SlabError::RcuQueueOverflow);
     }
-    let mut start = 0;
-    for offset in &mut offsets {
-        let len = *offset;
-        *offset = start;
-        start += len;
-    }
-    let mut rebuilt = [0u64; crate::slab::NODE_LIST_CAP];
-    for &(pfn, bucket) in &retained[..kept] {
-        rebuilt[offsets[bucket]] = pfn;
-        offsets[bucket] += 1;
-    }
+
+    // The surgery walk (`list_for_each_entry_safe` over the chain).
+    let mut discard = LocalChain::new();
+    let mut promote = [LocalChain::new(); SHRINK_PROMOTE_MAX];
     let lists = &mut state.node_lists[cache_id as usize];
-    lists.rebuild_partial(&rebuilt[..kept])?;
-    for &pfn in &discard[..count] {
-        crate::slabmem::set_on_partial(model, pfn, false)?;
+    let mut cur = lists.partial_head();
+    let mut prev = crate::slabmem::PARTIAL_NULL;
+    while let Some(pfn) = crate::slabmem::resolve_list_link(model, cur)? {
+        let next = crate::slabmem::list_next(model, pfn)?;
+        let inuse = crate::slabmem::inuse(model, pfn)?;
         let objects = crate::slabmem::objects(model, pfn)?;
-        lists.dec_slabs(objects);
+        let free = objects - inuse;
+        if free == objects {
+            // list_move → discard + clear_node_partial_state +
+            // dec_slabs_node (slub.c:8501-8505). remove_partial is
+            // the full list_move DEL leg (links, bit, count).
+            lists.remove_partial(model, pfn)?;
+            lists.dec_slabs(objects);
+            chain_push_tail(model, &mut discard, pfn)?;
+        } else if free as usize <= SHRINK_PROMOTE_MAX {
+            // list_move → promote + free - 1 (:8506): the DEL leg
+            // (links only — the bit and nr_partial live on through
+            // the splice), then the bucket append.
+            lists.unlink_partial_with_prev(model, prev, pfn)?;
+            chain_push_tail(model, &mut promote[free as usize - 1], pfn)?;
+            // prev UNCHANGED (the entry left the chain).
+        } else {
+            prev = pfn; // the untouched member stays linked (:8506 else-none).
+        }
+        cur = next;
     }
-    for &pfn in &discard[..count] {
+
+    // The promote splice (slub.c:8510-8512 `for (i = MAX - 1; i >= 0;
+    // i--) list_splice(promote + i, &n->partial)`): per-entry HEAD
+    // adds, buckets MAX-1..0 — final head order bucket 0 first, each
+    // bucket in pin LIFO.
+    for bucket in (0..SHRINK_PROMOTE_MAX).rev() {
+        let mut cur = promote[bucket].first;
+        while let Some(pfn) = crate::slabmem::resolve_list_link(model, cur)? {
+            let next = crate::slabmem::list_next(model, pfn)?;
+            lists.splice_partial_head_member(model, pfn)?;
+            cur = next;
+        }
+    }
+
+    // Release empty slabs (slub.c:8515-8517 `list_for_each_entry_safe
+    // (slab, t, &discard, slab_list) free_slab(s, slab)` — the
+    // deferred counterpart; the safe cursor steps BEFORE the record
+    // goes away).
+    let mut cur = discard.first;
+    while let Some(pfn) = crate::slabmem::resolve_list_link(model, cur)? {
+        let next = crate::slabmem::list_next(model, pfn)?;
         crate::rcu::free_slab_deferred(state, model, cache_id, pfn)?;
+        cur = next;
     }
     Ok(if state.node_lists[cache_id as usize].nr_slabs != 0 {
         1

@@ -21,7 +21,8 @@
 //! next @8       `slab_cache` — the model stores the registry id
 //!               LEFT-SHIFTED 1 so bit 0 stays clear ("Ensure bit 0
 //!               is clear", mm/slab.h:148 — bit 0 marks a PageTail)
-//! prev @16      `slab_list.next`  (B4b — the partial chain)
+//! prev @16      `slab_list.next`  (B4b — the partial chain; the
+//!               [`PARTIAL_NULL`] link encoding, see below)
 //! mapping @24   `slab_list.prev`  (B4b; `page->mapping = NULL` on
 //!               free, slub.c:3529)
 //! index @32     `freelist` — the model's INDEX encoding (the chain
@@ -250,6 +251,79 @@ pub fn freelist_detach(
 pub fn on_partial(model: &BuddyObjModel<'_>, base_pfn: u64) -> Result<bool, SlabError> {
     gate(model, base_pfn)?;
     Ok(head(model, base_pfn)?.flags & SL_PARTIAL != 0)
+}
+
+// ---------------------------------------------------------------------------
+// B4b: the `slab_list` partial chain cells (@16/@24 slots, §7.3).
+// ---------------------------------------------------------------------------
+
+/// The partial-chain link value for the `n->partial` head sentinel /
+/// the chain ends. Recorded pin reduction (docs/design/
+/// backing-owned-pages.md §7.3, same family as the B4a freelist INDEX
+/// encoding): the pin stores `struct list_head` links holding the C
+/// `&list_head` identity addresses (the buddy `buddy_list` convention,
+/// buddy `obj.rs` header); the model's links hold the neighbour's
+/// head-page PFN — the record identity — and the `n->partial`
+/// sentinel / NULL is [`PARTIAL_NULL`] (no memmap-backed pfn can be
+/// `u64::MAX`). Chain ORDER, membership (the SL_partial bit) and the
+/// list-corruption catches are identical; a raw link value is only
+/// observable to the list macros under `n->list_lock` — exactly the
+/// operations modeled here.
+pub const PARTIAL_NULL: u64 = u64::MAX;
+
+/// `slab->slab_list.next` — the `prev` union slot @16 (§7.3).
+pub fn list_next(model: &BuddyObjModel<'_>, base_pfn: u64) -> Result<u64, SlabError> {
+    gate(model, base_pfn)?;
+    Ok(head(model, base_pfn)?.prev)
+}
+
+/// `slab->slab_list.prev` — the `mapping` union slot @24 (§7.3).
+pub fn list_prev(model: &BuddyObjModel<'_>, base_pfn: u64) -> Result<u64, SlabError> {
+    gate(model, base_pfn)?;
+    Ok(head(model, base_pfn)?.mapping)
+}
+
+/// The `slab_list.next` write (`__list_add`/`list_del` legs).
+pub fn set_list_next(
+    model: &mut BuddyObjModel<'_>,
+    base_pfn: u64,
+    link: u64,
+) -> Result<(), SlabError> {
+    gate(model, base_pfn)?;
+    head_mut(model, base_pfn)?.prev = link;
+    Ok(())
+}
+
+/// The `slab_list.prev` write.
+pub fn set_list_prev(
+    model: &mut BuddyObjModel<'_>,
+    base_pfn: u64,
+    link: u64,
+) -> Result<(), SlabError> {
+    gate(model, base_pfn)?;
+    head_mut(model, base_pfn)?.mapping = link;
+    Ok(())
+}
+
+/// Resolve a stored `slab_list` link value into the next member:
+/// [`PARTIAL_NULL`] → `None` (the chain end / the head sentinel);
+/// the `list_del` poison pair → [`SlabError::ListCorrupt`] (the
+/// `__list_del_entry_valid` family); a pfn with no memmap record →
+/// `PfnUnbacked` (the `pfn_valid` catcher); a record without
+/// `PGTY_slab` → `SlabNotFound` (the `page_slab()` cast gate on the
+/// link).
+pub fn resolve_list_link(model: &BuddyObjModel<'_>, link: u64) -> Result<Option<u64>, SlabError> {
+    if link == PARTIAL_NULL {
+        return Ok(None);
+    }
+    if link == buddy::LIST_POISON1 || link == buddy::LIST_POISON2 {
+        return Err(SlabError::ListCorrupt(link));
+    }
+    if model.memmap.page(link).is_none() {
+        return Err(SlabError::PfnUnbacked(link));
+    }
+    gate(model, link)?;
+    Ok(Some(link))
 }
 
 /// `slab_set_node_partial` / `slab_clear_node_partial`

@@ -297,7 +297,7 @@ fn ic1_early_node_alloc() {
     // model: ACTIVE — the c.1 convention).
     let lists = &state.node_lists[kn_id as usize];
     assert_eq!(lists.partial_len(), 1);
-    assert_eq!(lists.partial_at(0).unwrap(), 1000);
+    assert_eq!(lists.partial_at(&model, 0).unwrap(), 1000);
     assert_eq!(lists.nr_slabs, 1);
     assert_eq!(lists.total_objects, 64);
 
@@ -415,7 +415,10 @@ fn ic3_bootstrap_case1() {
     // The state move: node_lists[c] = the moved list; node_lists[a]
     // reset (the dead static slot — recorded).
     assert_eq!(state.node_lists[c as usize].partial_len(), 1);
-    assert_eq!(state.node_lists[c as usize].partial_at(0).unwrap(), 1000);
+    assert_eq!(
+        state.node_lists[c as usize].partial_at(&model, 0).unwrap(),
+        1000
+    );
     assert_eq!(state.node_lists[a as usize].partial_len(), 0);
     // The cache_sheaves move.
     assert_eq!(
@@ -477,9 +480,15 @@ fn ic3_bootstrap_case2() {
     // (on node_lists[d] — NOT re-parented).
     let idx2 = 2001;
     assert_eq!(slabmem::cache_id(&model, idx2).unwrap(), d);
-    assert_eq!(state.node_lists[d as usize].partial_at(0).unwrap(), 2001);
+    assert_eq!(
+        state.node_lists[d as usize].partial_at(&model, 0).unwrap(),
+        2001
+    );
     // The state move: node_lists[c2] = the static's moved list.
-    assert_eq!(state.node_lists[c2 as usize].partial_at(0).unwrap(), 2000);
+    assert_eq!(
+        state.node_lists[c2 as usize].partial_at(&model, 0).unwrap(),
+        2000
+    );
     assert_eq!(state.node_lists[b as usize].partial_len(), 0);
 }
 
@@ -778,7 +787,7 @@ fn ic6_full_chain_slabs() {
     assert_eq!(state.node_lists[2].nr_slabs, 3);
     assert_eq!(state.node_lists[2].total_objects, 48);
     assert_eq!(state.node_lists[2].partial_len(), 1);
-    assert_eq!(state.node_lists[2].partial_at(0).unwrap(), 1003);
+    assert_eq!(state.node_lists[2].partial_at(&model, 0).unwrap(), 1003);
 
     // S_k64_N_1 @ 1004 (kmalloc-64 — id 9): FULL (64 — the 6 slow
     // barns + the 58 refill); off partial.

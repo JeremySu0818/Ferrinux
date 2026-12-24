@@ -805,8 +805,12 @@ fn sh6_refill_collection() {
     // The partial list order: [P401, P400] (the HEAD-add order).
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_len(), 2);
-    assert_eq!(lists.partial_at(0).unwrap(), 401, "the last add = the head");
-    assert_eq!(lists.partial_at(1).unwrap(), 400);
+    assert_eq!(
+        lists.partial_at(&model, 0).unwrap(),
+        401,
+        "the last add = the head"
+    );
+    assert_eq!(lists.partial_at(&model, 1).unwrap(), 400);
 
     // The refill (min = max = 4): the collection scan (HEAD order):
     // P401 first (5 free): total 0 >= 4? no → collect (total 5 >= 4 →
@@ -853,8 +857,12 @@ fn sh6_refill_collection() {
     // prefix [P401] → [P400]; the try_return re-added P401 TAIL).
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_len(), 2);
-    assert_eq!(lists.partial_at(0).unwrap(), 400);
-    assert_eq!(lists.partial_at(1).unwrap(), 401, "the try_return TAIL");
+    assert_eq!(lists.partial_at(&model, 0).unwrap(), 400);
+    assert_eq!(
+        lists.partial_at(&model, 1).unwrap(),
+        401,
+        "the try_return TAIL"
+    );
 
     // NOTE: the first-break condition (total >= min && total +
     // slab_free > max) is UNREACHABLE with min == max (the collection
@@ -880,7 +888,7 @@ fn sh6_refill_collection() {
     take_from_slab(&mut state, &mut model, a, 402, &mut out, 63); // 1 free
     // The partial: [P402, P400, P401] (the P402 add HEAD).
     let lists = &state.node_lists[a as usize];
-    assert_eq!(lists.partial_at(0).unwrap(), 402);
+    assert_eq!(lists.partial_at(&model, 0).unwrap(), 402);
     // The refill (min = max = 2): NOTE — the baseline's to_fill =
     // s->sheaf_capacity (the CACHE capacity — 4 from setup_ab) — the
     // test lowers it to 2 (the per-cache capacity is fixed in the
@@ -924,8 +932,8 @@ fn sh6_refill_collection() {
     // earlier state; P400 try_return TAIL).
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_len(), 2);
-    assert_eq!(lists.partial_at(0).unwrap(), 401);
-    assert_eq!(lists.partial_at(1).unwrap(), 400);
+    assert_eq!(lists.partial_at(&model, 0).unwrap(), 401);
+    assert_eq!(lists.partial_at(&model, 1).unwrap(), 400);
 }
 
 // ===========================================================================
@@ -1180,7 +1188,7 @@ fn sh8_free_core() {
     // The partial: [P602, P601, P600] (the TAIL add).
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_len(), 3);
-    assert_eq!(lists.partial_at(2).unwrap(), 600, "the TAIL add");
+    assert_eq!(lists.partial_at(&model, 2).unwrap(), 600, "the TAIL add");
 
     // --- __slab_free: the partial non-empty free (S601 on partial,
     // the freelist non-NULL → no list manipulation). Free S601.obj3.
@@ -1213,8 +1221,8 @@ fn sh8_free_core() {
     // the try_return (the chain [2..63] — 62 nodes: inuse 64-62 = 2,
     // the freelist = the chain, the partial TAIL re-add).
     let lists = &mut state.node_lists[a as usize];
-    lists.remove_partial(602).unwrap();
-    slabmem::set_on_partial(&mut model, 602, false).unwrap();
+    // remove_partial carries the clear_node_partial_state pair (B4b).
+    lists.remove_partial(&mut model, 602).unwrap();
     let i602 = 602;
     slabmem::freelist_detach(&mut model, i602).unwrap();
     assert_eq!(slabmem::freelist_head(&model, i602).unwrap(), -1);
@@ -1230,7 +1238,7 @@ fn sh8_free_core() {
     // The partial: [P601, P600, P602] (P602 TAIL re-add).
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_len(), 3);
-    assert_eq!(lists.partial_at(2).unwrap(), 602);
+    assert_eq!(lists.partial_at(&model, 2).unwrap(), 602);
 
     // --- the slab_empty STAYS case (nr_partial < min_partial): S603
     // take 1 (inuse 1, partial len 4) → free obj0 → inuse 0; the
@@ -1329,8 +1337,8 @@ fn sh8_free_core() {
     // The partial: [P604, P603, P601, P600, P602] (P605 removed; len 5).
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_len(), 5);
-    assert_eq!(lists.partial_at(0).unwrap(), 604);
-    assert_eq!(lists.partial_at(4).unwrap(), 602);
+    assert_eq!(lists.partial_at(&model, 0).unwrap(), 604);
+    assert_eq!(lists.partial_at(&model, 4).unwrap(), 602);
 }
 
 // ===========================================================================

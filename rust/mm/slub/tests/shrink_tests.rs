@@ -156,8 +156,11 @@ fn do_shrink_discards_empty_and_promotes() {
     make_slab(&mut state, &mut model, a, 3001, 63);
     make_slab(&mut state, &mut model, a, 3002, 60);
     make_slab(&mut state, &mut model, a, 3003, 10);
+    // The chain after the takes: [3003, 3002, 3001] (each
+    // alloc_from_new_slab's own ADD_TO_HEAD); the empty A joins at the
+    // TAIL (the retired rebuild_partial is gone — B4b).
     state.node_lists[a as usize]
-        .rebuild_partial(&[3003, 3002, 3000, 3001])
+        .add_partial_tail(&mut model, 3000)
         .unwrap();
     assert_eq!(state.node_lists[a as usize].nr_slabs, 4);
 
@@ -170,9 +173,9 @@ fn do_shrink_discards_empty_and_promotes() {
     // to the head, most-full first; D keeps its place.
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_len(), 3);
-    assert_eq!(lists.partial_at(0).unwrap(), 3001);
-    assert_eq!(lists.partial_at(1).unwrap(), 3002);
-    assert_eq!(lists.partial_at(2).unwrap(), 3003);
+    assert_eq!(lists.partial_at(&model, 0).unwrap(), 3001);
+    assert_eq!(lists.partial_at(&model, 1).unwrap(), 3002);
+    assert_eq!(lists.partial_at(&model, 2).unwrap(), 3003);
     assert!(!slabmem::is_slab(&model, 3000), "empty slab freed");
     assert_eq!(lists.nr_slabs, 3);
     assert_eq!(lists.total_objects, 3 * 64);
@@ -184,7 +187,9 @@ fn do_shrink_all_empty_returns_zero() {
     let mut state = SlubState::new();
     let a = state.registry.insert(test_cache("shrink-empty")).unwrap();
     make_slab(&mut state, &mut model, a, 3010, 0);
-    state.node_lists[a as usize].add_partial(3010).unwrap();
+    state.node_lists[a as usize]
+        .add_partial(&mut model, 3010)
+        .unwrap();
     let zonelist = [ZONE_DMA];
     assert_eq!(
         __kmem_cache_do_shrink(&mut state, &mut model, &zonelist, a).unwrap(),
@@ -201,7 +206,9 @@ fn do_shrink_full_slab_on_partial_fails_loud() {
     let a = state.registry.insert(test_cache("shrink-full")).unwrap();
     // Take every object: free == 0 on the partial list.
     make_slab(&mut state, &mut model, a, 3020, 64);
-    state.node_lists[a as usize].add_partial(3020).unwrap();
+    state.node_lists[a as usize]
+        .add_partial(&mut model, 3020)
+        .unwrap();
     let zonelist = [ZONE_DMA];
     assert_eq!(
         __kmem_cache_do_shrink(&mut state, &mut model, &zonelist, a),
@@ -278,7 +285,9 @@ fn kmem_cache_shrink_flushes_then_shrinks() {
     let main = state.sheaf_pool.alloc(a, 4).unwrap();
     state.cache_sheaves[a as usize].percpu[0].main = main;
     make_slab(&mut state, &mut model, a, 3040, 0);
-    state.node_lists[a as usize].add_partial(3040).unwrap();
+    state.node_lists[a as usize]
+        .add_partial(&mut model, 3040)
+        .unwrap();
     let zonelist = [ZONE_DMA];
     assert_eq!(
         kmem_cache_shrink(&mut state, &mut model, &zonelist, a).unwrap(),
@@ -297,7 +306,9 @@ fn shrink_defers_typesafe_pages_and_preserves_ownership_on_queue_failure() {
         cache.flags |= slub::cache::SLAB_TYPESAFE_BY_RCU;
         let id = state.registry.insert(cache).unwrap();
         make_slab(&mut state, &mut model, id, 3050, 0);
-        state.node_lists[id as usize].add_partial(3050).unwrap();
+        state.node_lists[id as usize]
+            .add_partial(&mut model, 3050)
+            .unwrap();
         let idx = 3050;
         let charge = state.vmstat.unreclaimable_b;
         assert_ne!(charge, 0);
@@ -309,7 +320,10 @@ fn shrink_defers_typesafe_pages_and_preserves_ownership_on_queue_failure() {
                 __kmem_cache_do_shrink(&mut state, &mut model, &[ZONE_DMA], id),
                 Err(SlabError::RcuQueueOverflow)
             );
-            assert_eq!(state.node_lists[id as usize].partial_at(0).unwrap(), 3050);
+            assert_eq!(
+                state.node_lists[id as usize].partial_at(&model, 0).unwrap(),
+                3050
+            );
             assert_eq!(state.node_lists[id as usize].nr_slabs, 1);
             assert!(slabmem::on_partial(&model, idx).unwrap());
             assert_eq!(state.vmstat.unreclaimable_b, charge);
