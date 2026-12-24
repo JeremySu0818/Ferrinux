@@ -4,48 +4,47 @@
 `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5` in ../ferrinux-ref/linux.
 The x86-64 payload and host models cover different subsets.
 
-**Active ID `offline`** (cycle entry after `smp` closed:
-CPUHP_SLUB_DEAD + slub_cpu_dead, `__pcs_flush_all_cpu` with
-populated sheaves — now rideable on the per-cpu model).
+**Active ID `workers`** (cycle entry after `offline` closed:
+kernel/workqueue + delayed_vfree_work — the queued per-CPU
+execution, cancellation and completion the smp/offline closures
+unblocked; the `vfree_deferred` wq is the landed consumer).
 
 ```sh
-python3 tools/tests/context.py offline mm/slub.c:4206-4266 rust/mm/slub/src/flush.rs:104-189 rust/mm/slub/tests/flush_tests.rs:196-315
+python3 tools/tests/context.py workers mm/vmalloc.c:3408-3445 rust/kernel/workqueue/src/lib.rs:1-119 rust/kernel/workqueue/tests/work_tests.rs:1-52
 ```
 
-`workers` (workqueue) and `grace` (real quiescence) are newly
-actionable (needed only `smp`); `irq` needs `reclaim`, `discard`
-needs `reclaim`, `flush` needs `workers offline discard irq`.
-Cycle: work offline → workers → irq/discard/reclaim → flush;
-`grace` stays gated on the scheduler/timers/softirq slice
-(rcu-callback-slice design §3).
+Cycle state: `grace` (needs smp ✓) is actionable but gated on the
+scheduler/timers/softirq slice (rcu-callback-slice design §3);
+`irq` needs `reclaim`; `discard` needs `reclaim`; `flush` needs
+`workers offline(done) discard irq`. `registry` (needs
+backing ✓) stays queued.
 
-`smp` row **CLOSED (this commit)**: the five-cycle differential.
-C1 `5d2822b` oracle REAL locks (local_trylock/spinlock + IRQ
-mirror, decline + nesting witnesses); C2 `0610e87` percpu-aware
-oracle (`h_cpu`/`this_cpu_ptr`/`H_PCS_LOCK`), P/U/T records +
-S dump records, mirror + grammar; production fix `5b6fa34`
-(the corpus FOUND a live bug: `__pcs_replace_full_main` must
-DROP the sheaf lock at the pin's `alloc_empty:`/flush points —
-the self-charging kmalloc-256 nested alloc pops main 28→27,
-install branch 2; lock contract Ok(None)=released); C3 `fe35a56`
-model grows `current_cpu`, per-(cache,cpu) `sheaf_locks` +
-`cpus` (mm/slub.c:448-453 `this_cpu_ptr` identity); C4 `f817729`
-corpus 7 distinct-state scenarios + `tools/oracle/smp/run.sh`.
-Verify log byte-identical C==Rust dumps + oracle witness
-counters; matrix `smp-closure` 20/20 sentinel-complete (image
-622f4c33, one retryable pit-fail flake). Evidence
-`docs/evidence/smp-locking/`.
+`offline` row **CLOSED (this commit)**: differential on the FROZEN
+`slub_cpu_dead`/`__pcs_flush_all_cpu` (C1 `4dd8f2e` oracle: cpuhp
+fragment family, CAPTURED cpuhp registration, LIVE call_rcu FIFO +
+W-FIFO record, D/R corpus ops; C2 `522fc4e` corpus 6 distinct-state
+legs + `tools/oracle/offline/run.sh`). Drain legs: populated
+main/spare flush-retain + flush-free, rcu_free call_rcu handoff,
+per-cpu isolation, idempotence, newest-first W walk order; the
+drain executes on the UNPLUGGING cpu (a drafting probe proved the
+current-cpu fast path re-enters the dead cpu's sheaf otherwise).
+`--verify offline` green at 522fc4e; production src UNCHANGED
+since the `smp-closure` matrix image (622f4c33, 20/20) — lineage
+carries. No production bug: the model matched the pin first try.
+Evidence `docs/evidence/offline-cpuhp/`.
 
-Earlier: `smp` locking audit (737c47c); `ctor` ctors IN PLACE
-(0dad3d7); `offline` cpuhp callbacks + 4 pins (c4e0ac1);
-`barn->lock` allow_spin split (f07e37f); `backing` B2-B4
-(4fb55e1, f601258, …). `backing` row CLOSED (B5 `a04ea45`):
-slab bytes = buddy-owned page window (`PageData`), metadata =
-memmap record (`slabmem`), partial chain on `slab_list`
-`PARTIAL_NULL` links; chunk pool/`SlabTable`/caps DELETE.
-Narrative `docs/evidence/backing-owned-pages/`.
+`smp` row **CLOSED** (`92e231d`): real IRQ exclusion, lock order,
+migration and atomic retries accepted by differential; the corpus
+FOUND the bs37 lock-window production bug (fixed `5b6fa34`);
+per-(cache,cpu) sheaf locks (C3 `fe35a56`); oracle REAL locks
+(`5d2822b`) + percpu grammar (`0610e87`); matrix `smp-closure`
+20/20. Evidence `docs/evidence/smp-locking/`.
 
-BOOT DRIFT ROOT-CAUSED (37ab9f8, `docs/evidence/qemu-atapi-identify-drift/`): host QEMU 11.1.4 -> 11.2.0 changed ATAPI IDENTIFY words 80/93; the portprobe guard fail-louds correctly. Host untouched: pinned binary at `~/ferrinux-ref/qemu-11.1.4/`; `run_kernel.sh` honors `FERRINUX_QEMU`; every boot gate must set it.
+Earlier: `backing` CLOSED (`a04ea45`, buddy-owned backing, pool/
+caps DELETE); `ctor` in-place (`0dad3d7`); cpuhp callbacks
+(c4e0ac1); `barn->lock` (`f07e37f`). BOOT DRIFT root-caused
+(37ab9f8): pinned QEMU at `~/ferrinux-ref/qemu-11.1.4/`, every
+boot gate sets `FERRINUX_QEMU`.
 
 Matrix `reclaim-retention-20261223` + `backing-b3`: cmp PASS
 20/20 but NO completion sentinel (drift) — boot gates OPEN;
@@ -56,16 +55,20 @@ drift witness: `matrix-backing-b3-pin1114-attempts.txt`.)
 Remaining gaps: sentinel-complete matrix for the reclaim
 retention run; grace quiescence; `pool`/`large` rechecks ride
 their `discard`/`ctor` legs, not `backing`; `registry`
-(dynamic cache storage past CACHE_CAP) rides the closed
-`backing`.
+(dynamic cache storage past CACHE_CAP) rides closed `backing`.
 
-Next: run the offline context load above, reproduce the gate's
-distinguishing case (dead cpu with populated main/spare sheaves
-+ barn queues), then extend the differential — the `__pcs_
-flush_all_cpu` lock-FREE walk of a dead cpu's pcs (pin :3075-
-3093) across the registry walk under `slab_mutex`, per-cpu
-states from the C3 model; reload full context at every HEAD
-change.
+Next: run the workers context load above; the mismatch is recorded
+in workqueue/src/lib.rs SCOPE — ONLY the INIT_WORK init subset
+lands; the queue_work/worker-pool machinery (kernel/workqueue.c)
+never ran a work item. Reproduce the distinguishing case: the
+first schedule_work caller — the vfree_atomic leg
+(mm/vmalloc.c:3408-3445, `vfree_deferred` llist_add +
+`queue_work` on the per-cpu wq) then worker execution draining
+`delayed_vfree_work` into vfree, cancel_work/flush leg, teardown
+completion (KEV/workqueue teardown — flush_workqueue semantics).
+Check the landed substrates first (rust/lib/llist, the
+vfree_deferred struct in mm/vmalloc, defer.rs llist discipline);
+reload full context at every HEAD change.
 
 [SLUB evidence](docs/evidence/cache-shrink/README.md) covers the earlier
 simulated queue. Grace periods and all-CPU flush remain unverified.
