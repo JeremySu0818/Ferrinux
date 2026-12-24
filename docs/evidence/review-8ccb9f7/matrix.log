@@ -1,0 +1,9 @@
+MATRIX review-8ccb9f7 pass=20 fail=0 (of 20)
+reg256 attempts=1 final=reached-model
+flag256 attempts=1 final=reached-model
+reg512 attempts=1 final=reached-model
+flag512 attempts=1 final=reached-model
+reg2048 attempts=1 final=reached-model
+flag2048 attempts=1 final=reached-model
+reg4096 attempts=1 final=reached-model
+flag4096 attempts=2 final=reached-model

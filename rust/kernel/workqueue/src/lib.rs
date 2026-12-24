@@ -46,26 +46,28 @@ pub use pool::{PoolWorkQueue, Worker, WorkerPool, WorkqueueState, WorkqueueStruc
 /// list is the scheduler slice — the model's wait leg is the
 /// pool-worker rendezvous documented on
 /// [`pool::WorkqueueState::flush_work`]).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Completion {
     /// `struct completion.done` (the `u32` done count).
-    pub done: u32,
+    done: core::cell::Cell<u32>,
 }
 
 impl Completion {
     /// `DECLARE_COMPLETION_ONSTACK`/`init_completion` zero state.
     pub const fn new() -> Self {
-        Self { done: 0 }
+        Self {
+            done: core::cell::Cell::new(0),
+        }
     }
     /// `complete()` (kernel/locking/completion.c): `++done` + the
     /// (scheduler-slice) wakeup leg.
-    pub fn complete(&mut self) {
-        self.done += 1;
+    pub fn complete(&self) {
+        self.done.set(self.done.get() + 1);
     }
     /// `completion_done()`-style predicate (the
     /// `try_wait_for_completion` test leg).
     pub fn done(&self) -> bool {
-        self.done > 0
+        self.done.get() > 0
     }
 }
 
@@ -295,11 +297,16 @@ pub struct Work {
     pub data: AtomicU64,
     /// `entry` (workqueue_types.h:18) — the queue linkage
     /// (INIT_LIST_HEAD: the self-link).
-    pub entry: list::ListHead,
+    pub entry: core::cell::UnsafeCell<list::ListHead>,
     /// `func` (workqueue_types.h:19 via work_func_t :14) — the work
     /// handler pointer (the C `void (*)(struct work_struct *)`).
     pub func: u64,
 }
+
+// SAFETY: shared safe operations only access atomic data and immutable
+// func. The raw entry is dereferenced exclusively under the queue lock
+// or during exclusive initialization. Static per-CPU templates require Sync.
+unsafe impl Sync for Work {}
 
 impl Work {
     /// The zero state (the C's empty DEFINE_PER_CPU initializer — zero
@@ -307,7 +314,7 @@ impl Work {
     pub const fn new() -> Self {
         Self {
             data: AtomicU64::new(0),
-            entry: list::ListHead::new(),
+            entry: core::cell::UnsafeCell::new(list::ListHead::new()),
             func: 0,
         }
     }
@@ -325,7 +332,7 @@ impl Work {
     pub fn init_work(&mut self, func: u64) {
         // __init_work((_work), 0) — the no-op leg (workqueue.h:270).
         self.data.store(WORK_DATA_INIT, Ordering::Relaxed);
-        self.entry.init();
+        self.entry.get_mut().init();
         self.func = func;
     }
 

@@ -42,9 +42,12 @@ fn init_work_stores() {
     let mut w = Work::new();
     let entry_addr = core::ptr::addr_of_mut!(w.entry) as u64;
     w.init_work(0xDEAD_BEEF);
-    assert_eq!(w.data.load(core::sync::atomic::Ordering::Relaxed), WORK_DATA_INIT);
-    assert_eq!(w.entry.next, entry_addr);
-    assert_eq!(w.entry.prev, entry_addr);
+    assert_eq!(
+        w.data.load(core::sync::atomic::Ordering::Relaxed),
+        WORK_DATA_INIT
+    );
+    assert_eq!(w.entry.get_mut().next, entry_addr);
+    assert_eq!(w.entry.get_mut().prev, entry_addr);
     assert_eq!(w.func, 0xDEAD_BEEF);
     // The nested address identity (the INIT_LIST_HEAD leg stores the
     // ENTRY address, not the Work address).

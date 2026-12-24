@@ -49,6 +49,7 @@
 //!   `DEFINE_PER_CPU` region; a foreign `w` fails loud — the pin
 //!   cannot express that corruption case).
 
+use core::cell::Cell;
 use core::sync::atomic::Ordering;
 
 use crate::VfreeDeferred;
@@ -80,15 +81,15 @@ pub struct VfreeDeferredState<const N: usize, const A: usize> {
     pub percpu: [VfreeDeferred; N],
     /// The modeled `vmap_area`/`vm_struct` table (the
     /// `remove_vm_area` domain — module reductions).
-    pub areas: [VmAreaModel; A],
+    areas: [Cell<VmAreaModel>; A],
     /// Areas released by `vfree` (the `kfree(vm)` leg's witness).
-    pub freed_areas: u64,
+    pub freed_areas: Cell<u64>,
     /// Pages released (the `free_pages_bulk` leg's witness — the
     /// buddy hand-off reduction).
-    pub freed_pages: u64,
+    pub freed_pages: Cell<u64>,
     /// The `vfree` :3504-3507 `WARN(1, "Trying to vfree()
     /// nonexistent vm area (%p)")` counter.
-    pub nonexistent_warn: u64,
+    pub nonexistent_warn: Cell<u64>,
     /// The vbq loop (:5549-5551) ran (the `init_llist_head` +
     /// `INIT_WORK` stores).
     pub vbq_inited: bool,
@@ -105,10 +106,10 @@ impl<const N: usize, const A: usize> VfreeDeferredState<N, A> {
         };
         Self {
             percpu: [const { VfreeDeferred::new() }; N],
-            areas: [ZERO_AREA; A],
-            freed_areas: 0,
-            freed_pages: 0,
-            nonexistent_warn: 0,
+            areas: [const { Cell::new(ZERO_AREA) }; A],
+            freed_areas: Cell::new(0),
+            freed_pages: Cell::new(0),
+            nonexistent_warn: Cell::new(0),
             vbq_inited: false,
         }
     }
@@ -130,23 +131,31 @@ impl<const N: usize, const A: usize> VfreeDeferredState<N, A> {
     /// producer stands in: `addr` is the writable region base — the
     /// pin's aliasing node). Panics on a full table (the pin's
     /// `kmem_cache_zalloc(vmap_area)` failure leg has no model).
-    pub fn add_area(&mut self, addr: u64, nr_pages: u64) {
+    pub fn add_area(&self, addr: u64, nr_pages: u64) {
         let slot = self
             .areas
-            .iter_mut()
-            .find(|a| !a.live)
+            .iter()
+            .find(|a| !a.get().live)
             .expect("area table full");
-        slot.addr = addr;
-        slot.nr_pages = nr_pages;
-        slot.live = true;
+        slot.set(VmAreaModel {
+            addr,
+            nr_pages,
+            live: true,
+        });
     }
 
     /// The `remove_vm_area(addr)` domain: the table lookup (module
     /// reductions).
-    fn remove_vm_area(&mut self, addr: u64) -> Option<VmAreaModel> {
-        let slot = self.areas.iter_mut().find(|a| a.live && a.addr == addr)?;
-        let taken = *slot;
-        slot.live = false;
+    fn remove_vm_area(&self, addr: u64) -> Option<VmAreaModel> {
+        let slot = self
+            .areas
+            .iter()
+            .find(|a| a.get().live && a.get().addr == addr)?;
+        let taken = slot.get();
+        slot.set(VmAreaModel {
+            live: false,
+            ..taken
+        });
         Some(taken)
     }
 
@@ -158,20 +167,32 @@ impl<const N: usize, const A: usize> VfreeDeferredState<N, A> {
     /// `schedule_work` (workqueue.h:759-761 →
     /// `queue_work(system_percpu_wq, …)`), so any number of frees
     /// before the worker runs coalesce into ONE queued work item.
-    /// Returns whether the work was scheduled (the pin's
-    /// `schedule_work` return, itself the `llist_add` first-adder).
-    #[allow(unsafe_code)] // crate-level note: the two reviewed raw
-                          // legs below (the :3437 aliasing node + the embedded-Work
-                          // queueing) are the pin's own pointer contract.
-    pub fn vfree_atomic(
-        &mut self,
-        st: &mut WorkqueueState<N>,
+    /// Returns whether this add made the first scheduling attempt,
+    /// including when the work was disabled or already pending.
+    ///
+    /// # Safety
+    /// A nonzero address must be an aligned writable mapping for at
+    /// least one LlistNode, exclusively transferred once and kept live
+    /// through the drain, including cancellation or a disabled work.
+    /// The per-CPU array must be initialized at a fixed address with a
+    /// valid extern C handler and stay there through completion. The
+    /// caller must serialize access to the model and its callback.
+    ///
+    /// ```compile_fail
+    /// let vf = vmalloc::vfree::VfreeDeferredState::<1,1>::new();
+    /// let q = workqueue::WorkqueueState::<1>::new_system_percpu();
+    /// vf.vfree_atomic(&q, 1).unwrap();
+    /// ```
+    #[allow(unsafe_code)]
+    pub unsafe fn vfree_atomic(
+        &self,
+        st: &WorkqueueState<N>,
         addr: u64,
     ) -> Result<bool, WorkqueueError> {
         // :3426 `struct vfree_deferred *p = raw_cpu_ptr(
         // &vfree_deferred);` — the CURRENT cpu (legality: the
         // llist_add is lockless, :3432-3436).
-        let cpu = st.current_cpu;
+        let cpu = st.view().current_cpu;
         if cpu >= N {
             return Err(WorkqueueError::CpuOutOfRange);
         }
@@ -194,7 +215,14 @@ impl<const N: usize, const A: usize> VfreeDeferredState<N, A> {
             // outlives the queue — the C's static per-cpu storage;
             // `WorkqueueState`'s pinning contract covers the
             // addresses IT stores).
-            unsafe { st.queue_work(core::ptr::addr_of_mut!(self.percpu[cpu].wq)) }?;
+            if let Err(err) =
+                unsafe { st.queue_work(core::ptr::from_ref(&self.percpu[cpu].wq).cast_mut()) }
+            {
+                // The first add owned the entire list. No other producer
+                // can interleave in the serialized model.
+                self.percpu[cpu].list.del_all();
+                return Err(err);
+            }
             return Ok(true);
         }
         Ok(false)
@@ -211,10 +239,14 @@ impl<const N: usize, const A: usize> VfreeDeferredState<N, A> {
     /// dispatch (`process_one_work` :3360) via the caller's stored
     /// trampoline (the func pointer cannot carry the state handle —
     /// the payload binds this body to its static instances).
+    ///
+    /// # Safety
+    /// Every node in the selected chain must still satisfy the exclusive
+    /// mapping and lifetime contract of vfree_atomic.
     #[allow(unsafe_code)] // crate-level note: the chain-walk deref
                           // below is the pin's aliasing contract (each popped node is the
                           // live area's own first word until its vfree).
-    pub fn delayed_vfree_work(&mut self, w: *const Work) {
+    pub unsafe fn delayed_vfree_work(&self, w: *const Work) {
         // :3410 container_of — the membership identity (a foreign w
         // is memory corruption; fail loud).
         let cpu = (0..N)
@@ -243,7 +275,7 @@ impl<const N: usize, const A: usize> VfreeDeferredState<N, A> {
     /// `WARN` leg (:3504-3508); the release legs (module reductions:
     /// the `vm_reset_perms` flag check is false, the page/kvfree/
     /// kfree legs are accounted and retired).
-    pub fn vfree(&mut self, addr: u64) {
+    pub fn vfree(&self, addr: u64) {
         // :3486-3489 in_interrupt() routing — the model's atomic
         // callers use `vfree_atomic` directly (module header).
         if addr == 0 {
@@ -254,7 +286,7 @@ impl<const N: usize, const A: usize> VfreeDeferredState<N, A> {
             None => {
                 // :3504-3508 `WARN(1, KERN_ERR "Trying to vfree()
                 // nonexistent vm area (%p)\n", addr); return;`
-                self.nonexistent_warn += 1;
+                self.nonexistent_warn.set(self.nonexistent_warn.get() + 1);
                 return;
             }
         };
@@ -263,8 +295,8 @@ impl<const N: usize, const A: usize> VfreeDeferredState<N, A> {
         // :3512 `vm_area_free_pages(vm, 0, vm->nr_pages);` +
         // :3513 `kvfree(vm->pages); kfree(vm);` — the accounted
         // release (module reductions).
-        self.freed_pages += vm.nr_pages;
-        self.freed_areas += 1;
+        self.freed_pages.set(self.freed_pages.get() + vm.nr_pages);
+        self.freed_areas.set(self.freed_areas.get() + 1);
     }
 
     /// The per-cpu deferred list's contents (newest first — the

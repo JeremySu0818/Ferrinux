@@ -22,7 +22,7 @@
 //! embedded `list_head` pointing at a head struct ≡ the ref).
 
 use crate::{VaLinks, VmapArea, VmapAugment};
-use rbtree::{NODE_NONE, RbTree};
+use rbtree::{RbTree, NODE_NONE};
 
 /// The head-ref tag (bit 31). Area ids are `< CAP ≪ HEAD_BIT`; the
 /// crate's `LIST_HEAD` sentinel decodes to index `0x7FFFFFFF` — only
@@ -229,7 +229,10 @@ impl<const NN: usize> VaHeads<NN> {
         } else if idx as u32 == Self::local_idx() {
             &self.local
         } else {
-            assert!(idx as u32 == Self::tmp_idx(), "head index {idx} out of range");
+            assert!(
+                idx as u32 == Self::tmp_idx(),
+                "head index {idx} out of range"
+            );
             &self.tmp
         }
     }
@@ -251,7 +254,10 @@ impl<const NN: usize> VaHeads<NN> {
         } else if idx as u32 == Self::local_idx() {
             6
         } else {
-            assert!(idx as u32 == Self::tmp_idx(), "head index {idx} out of range");
+            assert!(
+                idx as u32 == Self::tmp_idx(),
+                "head index {idx} out of range"
+            );
             7
         };
         match st {
@@ -327,12 +333,7 @@ pub fn init_head<HT: HeadTable + ?Sized>(ht: &mut HT, href: u32) {
 /// (:189-193/:165-176 — the write order: `next->prev`, `new->next`,
 /// `new->prev`, `prev->next`). `head` is a head ref OR an entry id
 /// (the `__link_va` :1300 adds after an ENTRY).
-pub fn list_add<HT: HeadTable + ?Sized>(
-    areas: &mut [VmapArea],
-    ht: &mut HT,
-    new: u32,
-    head: u32,
-) {
+pub fn list_add<HT: HeadTable + ?Sized>(areas: &mut [VmapArea], ht: &mut HT, new: u32, head: u32) {
     let next = link_next(areas, ht, head);
     set_prev(areas, ht, next, new); // next->prev = new
     areas[new as usize].list_next = next; // new->next = next
@@ -358,11 +359,7 @@ pub fn list_add_tail<HT: HeadTable + ?Sized>(
 /// `__list_del_entry` (:259-267 — no self-init: the C leaves the
 /// entry's own pointers stale until the next add — never read in
 /// between; the faithful stale window).
-pub fn list_del_entry<HT: HeadTable + ?Sized>(
-    areas: &mut [VmapArea],
-    ht: &mut HT,
-    entry: u32,
-) {
+pub fn list_del_entry<HT: HeadTable + ?Sized>(areas: &mut [VmapArea], ht: &mut HT, entry: u32) {
     let prev = areas[entry as usize].list_prev;
     let next = areas[entry as usize].list_next;
     set_next(areas, ht, prev, next); // prev->next = next
@@ -370,11 +367,7 @@ pub fn list_del_entry<HT: HeadTable + ?Sized>(
 }
 
 /// `list_del_init` (:331-335 — `__list_del_entry` + the self-link).
-pub fn list_del_init<HT: HeadTable + ?Sized>(
-    areas: &mut [VmapArea],
-    ht: &mut HT,
-    entry: u32,
-) {
+pub fn list_del_init<HT: HeadTable + ?Sized>(areas: &mut [VmapArea], ht: &mut HT, entry: u32) {
     list_del_entry(areas, ht, entry);
     areas[entry as usize].list_next = entry; // INIT_LIST_HEAD(entry)
     areas[entry as usize].list_prev = entry;

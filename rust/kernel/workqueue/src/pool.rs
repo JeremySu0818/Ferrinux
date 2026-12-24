@@ -49,7 +49,7 @@
 //!   spinning. `flush_workqueue`/`destroy_workqueue` (the
 //!   `first_flusher`/`flush_color` barrier sweep :4160+) stay out of
 //!   slice (the `flush` row) — `pwq->flush_color` therefore never
-//!   leaves −1 and [`WorkqueueState::pwq_dec_nr_in_flight`] fails
+//!   leaves −1 and [`PoolState::pwq_dec_nr_in_flight`] fails
 //!   loud on a hypothetical arming.
 //! - delayed work (`timer_delete` family, `WORK_CANCEL_DELAYED`
 //!   :2145) is the timers slice — fail loud, never constructed.
@@ -64,8 +64,8 @@
 //!   post-func `in_atomic` leak audit :3372, `cond_resched` :3385)
 //!   are skipped exactly as the pin skips them for a taskless worker.
 //! - The pool lock is the single-thread model discipline: the
-//!   lock/irq witness ([`WorkqueueState::locked_pool`]/
-//!   [`WorkqueueState::irqs_off`]) tracks the pin's
+//!   lock/irq witness ([`PoolState::locked_pool`]/
+//!   [`PoolState::irqs_off`]) tracks the pin's
 //!   `raw_spin_lock(_irq[save/restore])`/`local_irq_save/restore`
 //!   windows — a discipline violation fails loud (`LockDiscipline`),
 //!   matching the smp row's window model; `jiffies` is the model op
@@ -98,6 +98,11 @@
 use crate::{
     get_work_color, work_color_to_flags, work_offqd_disable, work_offqd_enable,
     work_offqd_pack_flags, work_offqd_unpack, Completion, Work, WorkqueueError, WqBarrier,
+};
+use core::{
+    cell::{Cell, Ref, RefCell},
+    marker::PhantomPinned,
+    pin::Pin,
 };
 use list::ListHead;
 
@@ -349,8 +354,8 @@ impl WorkqueueStruct {
 /// destroy/`alloc_workqueue` machinery, out of slice). The
 /// `__aligned(1 << WORK_STRUCT_PWQ_SHIFT)` (:314) alignment is
 /// load-bearing: the work data word packs the pwq ADDRESS, whose low
-/// PWQ_SHIFT bits are the flag field — [`WorkqueueState::pwq_addr`]
-/// and [`WorkqueueState::pwq_idx_of`] en/decode through it.
+/// PWQ_SHIFT bits are the flag field — [`PoolState::pwq_addr`]
+/// and [`PoolState::pwq_idx_of`] en/decode through it.
 #[repr(C, align(256))]
 #[derive(Clone, Debug)]
 pub struct PoolWorkQueue {
@@ -374,7 +379,7 @@ pub struct PoolWorkQueue {
     /// `nr_active` (:302 — the per-cpu max_active throttle).
     pub nr_active: i32,
     /// `inactive_works` (:303) — the throttle list head.
-    pub inactive_works: ListHead,
+    inactive_works: u64,
     /// `stats[PWQ_NR_STATS]` (:304).
     pub stats: [u64; PWQ_NR_STATS],
 }
@@ -399,7 +404,7 @@ pub struct WorkerPool {
     /// `nr_running` (:214).
     pub nr_running: i32,
     /// `worklist` (:216) — the pending-works FIFO.
-    pub worklist: ListHead,
+    worklist: u64,
     /// `nr_workers` (:218).
     pub nr_workers: i32,
     /// `nr_idle` (:219).
@@ -424,7 +429,7 @@ pub struct Worker {
     /// `pool` index.
     pub pool: usize,
     /// `scheduled` (the per-worker assigned list head).
-    pub scheduled: ListHead,
+    scheduled: u64,
     /// `current_work` (:3311; None when not executing).
     pub current_work: Option<u64>,
     /// `current_func` (:3312).
@@ -450,11 +455,49 @@ pub struct Worker {
     pub wake_pending: bool,
 }
 
+struct QueueHeads {
+    worklist: Cell<ListHead>,
+    inactive_works: Cell<ListHead>,
+    scheduled: Cell<ListHead>,
+}
+
+impl QueueHeads {
+    fn new() -> Self {
+        Self {
+            worklist: Cell::new(ListHead::new()),
+            inactive_works: Cell::new(ListHead::new()),
+            scheduled: Cell::new(ListHead::new()),
+        }
+    }
+    fn init(head: &Cell<ListHead>) -> u64 {
+        let addr = head.as_ptr() as u64;
+        head.set(ListHead::list_head_init_self(addr));
+        addr
+    }
+}
+
 /// The workqueue substrate: the system_percpu_wq + its per-cpu pwqs +
 /// the nr-cpu per-cpu pools + one worker per pool. `N` is
 /// `nr_cpu_ids` (the payload's 4 — the slub `NR_CPU_IDS` precedent).
-#[derive(Clone, Debug)]
+/// Initialization requires a stable address. Pool links remain private
+/// behind a single-threaded borrow, released across worker callbacks.
+///
+/// ```compile_fail
+/// let mut q = Box::pin(workqueue::WorkqueueState::<1>::new_system_percpu());
+/// q.as_ref().init_pinned();
+/// let moved = core::pin::Pin::into_inner(q);
+/// ```
 pub struct WorkqueueState<const N: usize> {
+    // Keep the intrusive heads outside the accounting borrow. Links
+    // survive repeated exclusive borrows of the counters and worker state.
+    heads: [QueueHeads; N],
+    inner: RefCell<PoolState<N>>,
+    _pin: PhantomPinned,
+}
+
+/// Read-only pool observations. Mutation is confined to the pinned owner.
+#[derive(Debug)]
+pub struct PoolState<const N: usize> {
     /// The wq (system_percpu_wq).
     pub wq: WorkqueueStruct,
     /// `wq->cpu_pwq[cpu]` — pwq index ≡ cpu (the per-cpu wq's
@@ -475,9 +518,9 @@ pub struct WorkqueueState<const N: usize> {
     /// `wq_online` (`__flush_work` :4415's `WARN_ON(!wq_online)` —
     /// true once the substrate is built).
     pub wq_online: bool,
-    /// The self-link/pinned-address contract (module header); set by
+    /// Initialization marker for the pinned heads, set by
     /// [`WorkqueueState::init_pinned`].
-    pub pinned: bool,
+    pinned: bool,
     /// The lock witness: the currently locked pool (usize::MAX =
     /// none).
     pub locked_pool: usize,
@@ -489,14 +532,14 @@ pub struct WorkqueueState<const N: usize> {
     pub deprecated_warn_once: bool,
 }
 
-impl<const N: usize> WorkqueueState<N> {
+impl<const N: usize> PoolState<N> {
     /// The un-pinned substrate at the system_percpu_wq end state:
     /// per pool (each cpu's dedicated pool at `create_worker`'s end
     /// state) + its pwq (`alloc_workqueue`'s per-cpu pwq end state:
     /// refcnt 1, flush_color −1, work_color 0). Call
     /// [`WorkqueueState::init_pinned`] at the final address before
     /// use (module header).
-    pub fn new_system_percpu() -> Self {
+    fn new_system_percpu() -> Self {
         let pwqs = core::array::from_fn(|i| PoolWorkQueue {
             pool: i,
             work_color: 0,
@@ -505,7 +548,7 @@ impl<const N: usize> WorkqueueState<N> {
             nr_in_flight: [0; crate::WORK_NR_COLORS],
             plugged: false,
             nr_active: 0,
-            inactive_works: ListHead::new(),
+            inactive_works: 0,
             stats: [0; PWQ_NR_STATS],
         });
         let pools = core::array::from_fn(|i| WorkerPool {
@@ -514,7 +557,7 @@ impl<const N: usize> WorkqueueState<N> {
             flags: 0,
             last_progress_ts: 0,
             nr_running: 0,
-            worklist: ListHead::new(),
+            worklist: 0,
             nr_workers: 1,
             nr_idle: 1,
             last_woken_worker: usize::MAX,
@@ -523,7 +566,7 @@ impl<const N: usize> WorkqueueState<N> {
             id: i as u32,
             flags: WORKER_PREP | WORKER_IDLE,
             pool: i,
-            scheduled: ListHead::new(),
+            scheduled: 0,
             current_work: None,
             current_func: 0,
             current_pwq: usize::MAX,
@@ -555,25 +598,16 @@ impl<const N: usize> WorkqueueState<N> {
     /// `inactive_works` and each worker's `scheduled` head link to
     /// themselves (INIT_LIST_HEAD legs of `init_worker_pool`/
     /// `init_pwq`/`create_worker`).
-    pub fn init_pinned(&mut self) {
-        for i in 0..N {
-            self.pools[i].worklist = ListHead {
-                next: core::ptr::addr_of!(self.pools[i].worklist) as u64,
-                prev: core::ptr::addr_of!(self.pools[i].worklist) as u64,
-            };
-            self.pwqs[i].inactive_works = ListHead {
-                next: core::ptr::addr_of!(self.pwqs[i].inactive_works) as u64,
-                prev: core::ptr::addr_of!(self.pwqs[i].inactive_works) as u64,
-            };
-            self.workers[i].scheduled = ListHead {
-                next: core::ptr::addr_of!(self.workers[i].scheduled) as u64,
-                prev: core::ptr::addr_of!(self.workers[i].scheduled) as u64,
-            };
+    fn init_pinned(&mut self, heads: &[QueueHeads; N]) {
+        for (i, h) in heads.iter().enumerate() {
+            self.pools[i].worklist = QueueHeads::init(&h.worklist);
+            self.pwqs[i].inactive_works = QueueHeads::init(&h.inactive_works);
+            self.workers[i].scheduled = QueueHeads::init(&h.scheduled);
         }
         self.pinned = true;
     }
 
-    /// The pinning witness for every public entry.
+    /// Only the pinned owner may initialize the queue heads.
     fn assert_pinned(&self) -> Result<(), WorkqueueError> {
         if self.pinned {
             Ok(())
@@ -692,57 +726,6 @@ impl<const N: usize> WorkqueueState<N> {
     // The queue side
     // -----------------------------------------------------------------------
 
-    /// `queue_work(wq, work)` (workqueue.h:697-701 →
-    /// `queue_work_on(WORK_CPU_UNBOUND, wq, work)`) — and hence the
-    /// `schedule_work(work)` leg (workqueue.h:759-761:
-    /// `queue_work(system_percpu_wq, work)`) for the vfree_deferred
-    /// consumer (mm/vmalloc.c:3438).
-    ///
-    /// # Safety
-    /// `work` must be a live, properly-aligned `struct work_struct`
-    /// address owned by the caller for the duration of the pin's
-    /// ownership discipline (the C's raw-pointer API; the pin's
-    /// callers pass embedded work addresses such as
-    /// `&per_cpu(vfree_deferred, cpu).wq`).
-    pub unsafe fn queue_work(&mut self, work: *mut Work) -> Result<bool, WorkqueueError> {
-        self.queue_work_on(crate::WORK_CPU_UNBOUND, work)
-    }
-
-    /// `queue_work_on()` (workqueue.c:2501-2518): `local_irq_save`;
-    /// the `!test_and_set_bit(PENDING) && !clear_pending_if_disabled`
-    /// once-queue gate → `__queue_work`; `local_irq_restore`; `ret`.
-    ///
-    /// # Safety
-    /// `work` must be a live, properly-aligned `struct work_struct`
-    /// address owned by the caller for the duration of the pin's
-    /// ownership discipline (the C's raw-pointer API; the pin's
-    /// callers pass embedded work addresses such as
-    /// `&per_cpu(vfree_deferred, cpu).wq`).
-    pub unsafe fn queue_work_on(
-        &mut self,
-        cpu: usize,
-        work: *mut Work,
-    ) -> Result<bool, WorkqueueError> {
-        self.assert_pinned()?;
-        // SAFETY: the pin's pointer model — `work` is a caller-owned
-        // valid `struct work_struct *` (the raw_cpu_ptr'd `&p->wq`
-        // for the vfree consumer).
-        let work = unsafe { &*work };
-        self.irq_save()?; // :2506 local_irq_save
-        let ret = if !work.test_and_set_pending() {
-            if !self.clear_pending_if_disabled(work)? {
-                self.__queue_work(cpu, work)?;
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        self.irq_restore()?; // :2515 local_irq_restore
-        Ok(ret)
-    }
-
     /// `clear_pending_if_disabled()` (workqueue.c:2472-2489): a
     /// DISABLED (off-queue, disable_cnt > 0) item's just-set PENDING
     /// is rolled back — true (the queue_work_on gate suppresses the
@@ -818,7 +801,15 @@ impl<const N: usize> WorkqueueState<N> {
             }
         }
         self.pool_lock(pool_idx)?; // :2375/:2383/:2386 raw_spin_lock
-        if self.pwqs[pwq_idx].refcnt == 0 {
+        if self.pools[pool_idx].flags & POOL_BH != 0 {
+            self.pool_unlock(pool_idx)?;
+            return Err(WorkqueueError::BhPoolUnsupported);
+        }
+        if !self.is_percpu_pool(pool_idx) {
+            self.pool_unlock(pool_idx)?;
+            return Err(WorkqueueError::UnboundUnsupported);
+        }
+        if self.pwqs[pwq_idx].refcnt <= 0 {
             // :2391-2401: the unbound retry leg; a per-cpu pwq with
             // 0 refcnt is the `WARN_ONCE` (never: static pwqs keep
             // refcnt ≥ 1).
@@ -830,7 +821,7 @@ impl<const N: usize> WorkqueueState<N> {
         // loud on a violation.
         // SAFETY: `work->entry` is a self-linked or linked ListHead
         // (the pin's ownership model).
-        if unsafe { !list_empty((work as *const Work as u64) + ENTRY_OFF) } {
+        if unsafe { !list_empty(work.entry.get() as u64) } {
             self.pool_unlock(pool_idx)?;
             return Err(WorkqueueError::AlreadyLinked);
         }
@@ -841,10 +832,9 @@ impl<const N: usize> WorkqueueState<N> {
         let work_flags = work_color_to_flags(color);
         // :2414 `list_empty(&pwq->inactive_works) &&
         // pwq_tryinc_nr_active(pwq, false)`.
-        let inactive_empty =
-            unsafe { list_empty(core::ptr::addr_of!(self.pwqs[pwq_idx].inactive_works) as u64) };
+        let inactive_empty = unsafe { list_empty(self.pwqs[pwq_idx].inactive_works) };
         if inactive_empty && self.pwq_tryinc_nr_active(pwq_idx, false)? {
-            let wl_addr = core::ptr::addr_of!(self.pools[pool_idx].worklist) as u64;
+            let wl_addr = self.pools[pool_idx].worklist;
             // :2416-2417: first activation refreshes the watchdog.
             if unsafe { list_empty(wl_addr) } {
                 self.pools[pool_idx].last_progress_ts = self.jiffies;
@@ -856,7 +846,7 @@ impl<const N: usize> WorkqueueState<N> {
             self.kick_pool(pool_idx)?;
         } else {
             // :2425-2427 the throttled leg.
-            let iw_addr = core::ptr::addr_of!(self.pwqs[pwq_idx].inactive_works) as u64;
+            let iw_addr = self.pwqs[pwq_idx].inactive_works;
             self.insert_work(
                 pwq_idx,
                 work,
@@ -878,9 +868,11 @@ impl<const N: usize> WorkqueueState<N> {
         extra_flags: u64,
     ) -> Result<(), WorkqueueError> {
         let pwq_addr = self.pwq_addr(pwq_idx);
+        // The intrusive container lookup needs provenance for the whole Work.
+        let _ = core::ptr::from_ref(work).expose_provenance();
         work.set_work_pwq(pwq_addr, extra_flags)?;
         // SAFETY: the work's entry + the (self-linked) list head.
-        unsafe { list_add_tail((work as *const Work as u64) + ENTRY_OFF, head_addr) };
+        unsafe { list_add_tail(work.entry.get() as u64, head_addr) };
         self.get_pwq(pwq_idx)?;
         Ok(())
     }
@@ -975,7 +967,7 @@ impl<const N: usize> WorkqueueState<N> {
     /// `need_more_worker()` (workqueue.c:952-954): work queued and
     /// no one running.
     fn need_more_worker(&self, pool_idx: usize) -> bool {
-        let wl = core::ptr::addr_of!(self.pools[pool_idx].worklist) as u64;
+        let wl = self.pools[pool_idx].worklist;
         (!unsafe { list_empty(wl) }) && self.pools[pool_idx].nr_running == 0
     }
 
@@ -987,7 +979,7 @@ impl<const N: usize> WorkqueueState<N> {
     /// `keep_working()` (workqueue.c:964-967): work remains and at
     /// most one worker runs.
     fn keep_working(&self, pool_idx: usize) -> bool {
-        let wl = core::ptr::addr_of!(self.pools[pool_idx].worklist) as u64;
+        let wl = self.pools[pool_idx].worklist;
         (!unsafe { list_empty(wl) }) && self.pools[pool_idx].nr_running <= 1
     }
 
@@ -1012,92 +1004,6 @@ impl<const N: usize> WorkqueueState<N> {
                     && self.workers[i].current_func == work.func
             })
             .ok_or(WorkqueueError::NotBusy)
-    }
-
-    /// The modeled `worker_thread` kthread body (workqueue.c:3515-
-    /// 3560): the lock-ordered drain. The kthread shell
-    /// (`set_pf_worker`, the `WORKER_DIE` exit, `schedule()`) is the
-    /// scheduler slice; `manage_workers` is reduced (the
-    /// `!may_start_working` leg fails loud — module header). Runs the
-    /// pool's pending FIFO to exhaustion (the pin's `do {} while
-    /// (keep_working)` :3540-3549). The executing cpu becomes the
-    /// pool's cpu (the per-cpu pool's kthread is cpu-pinned — the
-    /// `process_one_work` :3317-3318 WARN leg checks exactly that).
-    pub fn worker_run(&mut self, pool_idx: usize) -> Result<usize, WorkqueueError> {
-        self.assert_pinned()?;
-        if pool_idx >= N {
-            return Err(WorkqueueError::CpuOutOfRange);
-        }
-        let saved_cpu = core::mem::replace(&mut self.current_cpu, pool_idx);
-        let widx = pool_idx; // the nr_workers=1 identity
-        let mut total = 0usize;
-        let res = self.worker_run_inner(pool_idx, widx, &mut total);
-        self.current_cpu = saved_cpu;
-        res?;
-        Ok(total)
-    }
-
-    /// The `worker_thread` :3520-3557 body (the raw_spin_lock_irq
-    /// window; the error paths restore the witness like the pin's
-    /// unlock legs).
-    fn worker_run_inner(
-        &mut self,
-        pool_idx: usize,
-        widx: usize,
-        total: &mut usize,
-    ) -> Result<(), WorkqueueError> {
-        self.pool_lock(pool_idx)?; // :3520 raw_spin_lock_irq
-        self.irq_save()?;
-        if self.workers[widx].flags & WORKER_DIE != 0 {
-            // :3522-3528 the DIE exit (worker lifecycle reduction).
-            self.pool_unlock(pool_idx)?;
-            self.irq_restore()?;
-            return Err(WorkqueueError::WorkerDying);
-        }
-        self.worker_leave_idle(widx)?; // :3531
-                                       // :3533 `recheck: if (!need_more_worker(pool)) goto sleep;`
-        if !self.need_more_worker(pool_idx) {
-            self.worker_enter_idle(widx)?; // :3551
-            self.pool_unlock(pool_idx)?; // :3556
-            self.irq_restore()?;
-            return Ok(());
-        }
-        // :3536 `if (unlikely(!may_start_working(pool)) &&
-        // manage_workers(worker)) goto recheck;` — manage_workers is
-        // worker CREATION (the scheduler slice): the model skips the
-        // spawn and the recheck (the pin's manage_workers()==false
-        // continuation) — the awake worker serves the pool alone,
-        // the normal system_percpu_wq case after it left idle.
-        let _ = self.may_start_working(pool_idx);
-        // :3538 `WARN_ON_ONCE(!list_empty(&worker->scheduled))`.
-        let sched = core::ptr::addr_of!(self.workers[widx].scheduled) as u64;
-        if unsafe { !list_empty(sched) } {
-            self.pool_unlock(pool_idx)?;
-            self.irq_restore()?;
-            return Err(WorkqueueError::ScheduledNotEmpty);
-        }
-        self.worker_clr_flags(widx, WORKER_PREP | WORKER_REBOUND); // :3539
-        loop {
-            // :3541-3542 the worklist head (the loop invariant keeps
-            // it non-empty).
-            let wl = core::ptr::addr_of!(self.pools[pool_idx].worklist) as u64;
-            let work_addr = unsafe { list_first_entry(wl) };
-            if self.assign_work(work_addr, widx, None)? {
-                *total += self.process_scheduled_works(widx)?;
-            }
-            if !self.keep_working(pool_idx) {
-                break;
-            }
-        }
-        self.worker_set_flags(widx, WORKER_PREP); // :3550
-                                                  // :3551-3557 `sleep: worker_enter_idle(worker);
-                                                  // __set_current_state(TASK_IDLE); raw_spin_unlock_irq;
-                                                  // schedule()` — the model's worker returns to idle.
-        self.worker_enter_idle(widx)?;
-        self.pool_unlock(pool_idx)?;
-        self.irq_restore()?;
-        self.workers[widx].wake_pending = false;
-        Ok(())
     }
 
     /// `worker_leave_idle()` (workqueue.c:1085-1094): the
@@ -1174,11 +1080,11 @@ impl<const N: usize> WorkqueueState<N> {
         }
         let pool_idx = self.workers[widx].pool;
         if let Ok(collision) = self.find_worker_executing_work(pool_idx, work) {
-            let sched = core::ptr::addr_of!(self.workers[collision].scheduled) as u64;
+            let sched = self.workers[collision].scheduled;
             self.move_linked_works(work_addr, sched, nextp)?;
             return Ok(false);
         }
-        let sched = core::ptr::addr_of!(self.workers[widx].scheduled) as u64;
+        let sched = self.workers[widx].scheduled;
         self.move_linked_works(work_addr, sched, nextp)?;
         Ok(true)
     }
@@ -1212,126 +1118,6 @@ impl<const N: usize> WorkqueueState<N> {
             }
             work = work_of_entry(next);
         }
-    }
-
-    /// `process_scheduled_works()` (workqueue.c:3478-3491): drain
-    /// `worker->scheduled` (the first exec refreshes the watchdog ts)
-    /// via `process_one_work`.
-    fn process_scheduled_works(&mut self, widx: usize) -> Result<usize, WorkqueueError> {
-        let mut n = 0usize;
-        let mut first = true;
-        loop {
-            let sched = core::ptr::addr_of!(self.workers[widx].scheduled) as u64;
-            let work_addr = match unsafe { list_first_entry_or_null(sched) } {
-                Some(a) => a,
-                None => break,
-            };
-            if first {
-                let p = self.workers[widx].pool;
-                self.pools[p].last_progress_ts = self.jiffies;
-                first = false;
-            }
-            self.process_one_work(widx, work_addr)?;
-            n += 1;
-        }
-        Ok(n)
-    }
-
-    /// `process_one_work()` (workqueue.c:3295-3453) — the execution
-    /// pipeline: the busy identity stores (:3310-3316 `hash_add` +
-    /// `current_work/func/pwq/at`), the color stamp (:3331), the desc
-    /// copy (:3332), `list_del_init(&work->entry)` (:3333),
-    /// `kick_pool_pick` (:3336) and the CRITICAL
-    /// `set_work_pool_and_clear_pending(pool->id,
-    /// pool_offq_flags(pool))` (:3338) BEFORE unlocking and calling
-    /// `worker->current_func(work)` (:3360) — the
-    /// re-queue-during-exec discipline. Post-func:
-    /// `stats[PWQ_STAT_COMPLETED]` (:3363), the current_* clears +
-    /// `hash_del` (:3446-3451), `pwq_dec_nr_in_flight` (:3452).
-    ///
-    /// The lock window mirrors the pin's `__releases(&pool->lock)`
-    /// `__acquires(&pool->lock)`: `raw_spin_unlock_irq` (:3342)
-    /// around the call, `raw_spin_lock_irq` (:3362) after.
-    fn process_one_work(&mut self, widx: usize, work_addr: u64) -> Result<(), WorkqueueError> {
-        // SAFETY: the assigned work stays alive (PENDING keeps the
-        // owner committed — the C's ownership model).
-        let work = unsafe { work_ref(work_addr) };
-        let pool_idx = self.workers[widx].pool;
-        self.assert_pool_held(pool_idx)?;
-        // :3317-3318 `WARN_ON_ONCE(!(pool->flags &
-        // POOL_DISASSOCIATED) && raw_smp_processor_id() !=
-        // pool->cpu)`.
-        if self.pools[pool_idx].flags & POOL_DISASSOCIATED == 0
-            && self.current_cpu != self.pools[pool_idx].cpu
-        {
-            return Err(WorkqueueError::CpuMismatch);
-        }
-        // debug_work_deactivate (DEBUG_OBJECTS_WORK off — no-op).
-        // :3299 `struct pool_workqueue *pwq = get_work_pwq(work)` (a
-        // queued assignment always has one — :3279's assign).
-        let pwq_addr = work.get_work_pwq_addr().ok_or(WorkqueueError::PwqNone)?;
-        let pwq_idx = self.pwq_idx_of(pwq_addr)?;
-        // :3310-3316 the busy identity (the busy-scan model — module
-        // header).
-        self.workers[widx].current_work = Some(work_addr);
-        self.workers[widx].current_func = work.func;
-        self.workers[widx].current_pwq = pwq_idx;
-        // :3317 `if (worker->task) current_at = ...` — no task.
-        self.workers[widx].current_start = self.jiffies;
-        let work_data = work.data();
-        self.workers[widx].current_color = get_work_color(work_data) as i32;
-        // :3332 `strscpy(worker->desc, pwq->wq->name,
-        // WORKER_DESC_LEN)`.
-        self.workers[widx].desc = self.wq.name;
-        // :3333 list_del_init(&work->entry).
-        unsafe { list_del_init(work_addr + ENTRY_OFF) };
-        // :3334-3335 `if (unlikely(pwq->wq->flags &
-        // WQ_CPU_INTENSIVE)) worker_set_flags(...)` — the model wq is
-        // not CPU_INTENSIVE (the check, not the leg).
-        // :3336 kick_pool_pick(pool, &wake_task) — the deferred wake
-        // marks the worker (the kthread rendezvous).
-        self.kick_pool_pick(pool_idx)?;
-        // :3338 — the PENDING clear BEFORE the func runs (a re-queue
-        // from inside the call lands as a fresh queue).
-        let pool_offq = self.pool_offq_flags(pool_idx);
-        work.set_work_pool_and_clear_pending(self.pools[pool_idx].id, pool_offq)?;
-        self.pwqs[pwq_idx].stats[PWQ_STAT_STARTED] += 1;
-        // :3342 raw_spin_unlock_irq(&pool->lock) + the wake_task leg.
-        self.pool_unlock(pool_idx)?;
-        self.irq_restore()?;
-        // :3343-3344 `if (wake_task) wake_up_process(wake_task)` —
-        // marked (module header).
-        // :3360 `worker->current_func(work)` — the pin's indirect
-        // call. SAFETY: the func operand is the caller's
-        // `work_func_t` installed by INIT_WORK (the vfree deferred
-        // leg; the barrier's [`crate::pool::wq_barrier_func`]); a
-        // callee may re-enter the queue legs (PENDING was just
-        // cleared — the pin's design); no reference into state or
-        // caller memory is held across the call.
-        let func = self.workers[widx].current_func;
-        unsafe {
-            let func: extern "C" fn(*mut Work) = core::mem::transmute(func);
-            func(work_addr as usize as *mut Work);
-        }
-        // :3362 raw_spin_lock_irq(&pool->lock).
-        self.pool_lock(pool_idx)?;
-        self.irq_save()?;
-        self.pwqs[pwq_idx].stats[PWQ_STAT_COMPLETED] += 1;
-        // :3446 `worker_clr_flags(worker, WORKER_CPU_INTENSIVE)` —
-        // never set; the call is faithful.
-        self.worker_clr_flags(widx, WORKER_CPU_INTENSIVE);
-        self.workers[widx].last_func = func;
-        // :3448 hash_del(&worker->hentry) + the current_* clears
-        // (:3449-3451).
-        self.workers[widx].current_work = None;
-        self.workers[widx].current_func = 0;
-        self.workers[widx].current_pwq = usize::MAX;
-        self.workers[widx].current_color = i32::MAX;
-        // :3452 pwq_dec_nr_in_flight(pwq, work_data) — the pwq
-        // captured at :3299 (the data word lost the pwq at :3338;
-        // the pin's local variable).
-        self.pwq_dec_nr_in_flight(pwq_idx, work_data)?;
-        Ok(())
     }
 
     // -----------------------------------------------------------------------
@@ -1384,7 +1170,7 @@ impl<const N: usize> WorkqueueState<N> {
         pwq_idx: usize,
         fill: bool,
     ) -> Result<bool, WorkqueueError> {
-        let iw = core::ptr::addr_of!(self.pwqs[pwq_idx].inactive_works) as u64;
+        let iw = self.pwqs[pwq_idx].inactive_works;
         if let Some(work_addr) = unsafe { list_first_entry_or_null(iw) } {
             if self.pwq_tryinc_nr_active(pwq_idx, fill)? {
                 self.__pwq_activate_work(pwq_idx, work_addr)?;
@@ -1411,7 +1197,7 @@ impl<const N: usize> WorkqueueState<N> {
         if work.data() & crate::WORK_STRUCT_INACTIVE == 0 {
             return Err(WorkqueueError::InactiveMissing);
         }
-        let wl = core::ptr::addr_of!(self.pools[pool_idx].worklist) as u64;
+        let wl = self.pools[pool_idx].worklist;
         if unsafe { list_empty(wl) } {
             self.pools[pool_idx].last_progress_ts = self.jiffies;
         }
@@ -1467,7 +1253,7 @@ impl<const N: usize> WorkqueueState<N> {
                         // &pwq->pool->worklist, NULL)` (an INACTIVE
                         // steal re-queues the chain onto the pool
                         // list).
-                        let wl = core::ptr::addr_of!(self.pools[pool_idx].worklist) as u64;
+                        let wl = self.pools[pool_idx].worklist;
                         self.move_linked_works(work_addr, wl, None)?;
                     }
                     // :2192 list_del_init(&work->entry).
@@ -1529,102 +1315,6 @@ impl<const N: usize> WorkqueueState<N> {
         Ok(ret != 0)
     }
 
-    /// `cancel_work()` (workqueue.c:4589-4592): `__cancel_work(work,
-    /// 0)`.
-    ///
-    /// # Safety
-    /// `work` must be a live, properly-aligned `struct work_struct`
-    /// address owned by the caller for the duration of the pin's
-    /// ownership discipline (the C's raw-pointer API; the pin's
-    /// callers pass embedded work addresses such as
-    /// `&per_cpu(vfree_deferred, cpu).wq`).
-    pub unsafe fn cancel_work(&mut self, work: *mut Work) -> Result<bool, WorkqueueError> {
-        self.assert_pinned()?;
-        // SAFETY: the pin's pointer model (caller-owned Work).
-        let work = unsafe { &*work };
-        self.__cancel_work(work, 0)
-    }
-
-    /// `__cancel_work_sync()` (workqueue.c:4562-4577):
-    /// `__cancel_work(work, cflags | WORK_CANCEL_DISABLE)`; the BH
-    /// leg (`data & WORK_OFFQ_BH` → `in_hardirq()` check — no BH
-    /// pools, fails loud); `if (wq_online) __flush_work(work, true)`
-    /// (after the grab, the work is off every queue: the pin's own
-    /// `already_gone`/not-executing answer is "no wait"); the
-    /// `enable_work` leg unless the caller asked for DISABLE.
-    fn __cancel_work_sync(&mut self, work: &Work, cflags: u32) -> Result<bool, WorkqueueError> {
-        let ret = self.__cancel_work(work, cflags | WORK_CANCEL_DISABLE)?;
-        if work.data() & crate::WORK_OFFQ_BH != 0 {
-            return Err(WorkqueueError::BhPoolUnsupported); // :4566-4567
-        }
-        if self.wq_online {
-            self.__flush_work(work, true)?;
-        }
-        if cflags & WORK_CANCEL_DISABLE == 0 {
-            // SAFETY: the same caller-owned work address this fn was
-            // entered with (the `unsafe fn` contract carries over).
-            unsafe { self.enable_work(work as *const Work as *mut Work) }?;
-        }
-        Ok(ret)
-    }
-
-    /// `cancel_work_sync()` (workqueue.c:4613-4616): `true` = the
-    /// work was pending when cancelled (the pin's return semantics).
-    ///
-    /// # Safety
-    /// `work` must be a live, properly-aligned `struct work_struct`
-    /// address owned by the caller for the duration of the pin's
-    /// ownership discipline (the C's raw-pointer API; the pin's
-    /// callers pass embedded work addresses such as
-    /// `&per_cpu(vfree_deferred, cpu).wq`).
-    pub unsafe fn cancel_work_sync(&mut self, work: *mut Work) -> Result<bool, WorkqueueError> {
-        self.assert_pinned()?;
-        // SAFETY: the pin's pointer model.
-        let work = unsafe { &*work };
-        self.__cancel_work_sync(work, 0)
-    }
-
-    /// `disable_work()` (workqueue.c:4647-4651):
-    /// `__cancel_work(work, WORK_CANCEL_DISABLE)`.
-    ///
-    /// # Safety
-    /// `work` must be a live, properly-aligned `struct work_struct`
-    /// address owned by the caller for the duration of the pin's
-    /// ownership discipline (the C's raw-pointer API; the pin's
-    /// callers pass embedded work addresses such as
-    /// `&per_cpu(vfree_deferred, cpu).wq`).
-    pub unsafe fn disable_work(&mut self, work: *mut Work) -> Result<bool, WorkqueueError> {
-        self.assert_pinned()?;
-        // SAFETY: the pin's pointer model.
-        let work = unsafe { &*work };
-        self.__cancel_work(work, WORK_CANCEL_DISABLE)
-    }
-
-    /// `enable_work()` (workqueue.c:4703-4716): grab (the ret is
-    /// discarded); unpack; `work_offqd_enable`;
-    /// `set_work_pool_and_clear_pending`; restore; `!offqd.disable`.
-    ///
-    /// # Safety
-    /// `work` must be a live, properly-aligned `struct work_struct`
-    /// address owned by the caller for the duration of the pin's
-    /// ownership discipline (the C's raw-pointer API; the pin's
-    /// callers pass embedded work addresses such as
-    /// `&per_cpu(vfree_deferred, cpu).wq`).
-    pub unsafe fn enable_work(&mut self, work: *mut Work) -> Result<bool, WorkqueueError> {
-        self.assert_pinned()?;
-        // SAFETY: the pin's pointer model.
-        let work = unsafe { &*work };
-        self.work_grab_pending(work, 0)?;
-        let mut offqd = work_offqd_unpack(work.data())?;
-        if !work_offqd_enable(&mut offqd) {
-            self.irq_restore()?; // :4712 (the WARN_ONCE leg still restores)
-            return Err(WorkqueueError::DisableUnderflow);
-        }
-        work.set_work_pool_and_clear_pending(offqd.pool_id, work_offqd_pack_flags(&offqd))?;
-        self.irq_restore()?; // :4712
-        Ok(offqd.disable == 0)
-    }
-
     // -----------------------------------------------------------------------
     // The completion family (flush_work + the wq_barrier)
     // -----------------------------------------------------------------------
@@ -1676,6 +1366,13 @@ impl<const N: usize> WorkqueueState<N> {
                 }
             }
         };
+        // A synchronous drain cannot wait for its own worker. Reject
+        // before publishing a stack barrier that could outlive this call.
+        if self.workers[pool_idx].current_work.is_some() {
+            self.pool_unlock(pool_idx)?;
+            self.irq_restore()?;
+            return Err(WorkqueueError::FlushStuck);
+        }
         let _ = from_cancel; // :4384 check_flush_dependency's legs (module header)
                              // :4385 insert_wq_barrier(pwq, barr, work, worker).
         self.insert_wq_barrier(pwq_idx, barr, work as *const Work as u64, worker_opt)?;
@@ -1718,7 +1415,8 @@ impl<const N: usize> WorkqueueState<N> {
                 // :3989-3992: right after the target on the running
                 // worker's scheduled list.
                 (
-                    self.workers[w].scheduled.next,
+                    // SAFETY: pinned scheduled head, accessed under pool lock.
+                    unsafe { (*(self.workers[w].scheduled as *const ListHead)).next },
                     self.workers[w].current_color.max(0) as usize,
                 )
             }
@@ -1739,8 +1437,446 @@ impl<const N: usize> WorkqueueState<N> {
         };
         self.pwqs[pwq_idx].nr_in_flight[work_color] += 1; // :4021
         work_flags |= work_color_to_flags(work_color); // :4022
+
+        // The completion callback recovers the entire barrier via
+        // container_of. Expose the shared parent, including done's Cell.
+        let _ = core::ptr::from_ref(&*barr).expose_provenance();
         self.insert_work(pwq_idx, &barr.work, head_addr, work_flags)?; // :4023
         Ok(())
+    }
+}
+
+impl<const N: usize> WorkqueueState<N> {
+    pub fn new_system_percpu() -> Self {
+        Self {
+            heads: core::array::from_fn(|_| QueueHeads::new()),
+            inner: RefCell::new(PoolState::new_system_percpu()),
+            _pin: PhantomPinned,
+        }
+    }
+
+    /// Initialize the intrusive heads exactly once at their final address.
+    pub fn init_pinned(self: Pin<&Self>) {
+        let mut state = self.inner.borrow_mut();
+        if !state.pinned {
+            state.init_pinned(&self.heads);
+        }
+    }
+
+    pub fn view(&self) -> Ref<'_, PoolState<N>> {
+        self.inner.borrow()
+    }
+
+    pub fn set_current_cpu(&self, cpu: usize) {
+        self.inner.borrow_mut().current_cpu = cpu;
+    }
+
+    pub fn set_max_active(&self, limit: i32) {
+        assert!(limit > 0);
+        self.inner.borrow_mut().wq.max_active = limit;
+    }
+
+    /// Model an existing lock window. A conflicting operation must
+    /// preserve the outer lock and restore its own IRQ state.
+    pub fn with_pool_lock<T>(
+        &self,
+        pool: usize,
+        run: impl FnOnce() -> T,
+    ) -> Result<T, WorkqueueError> {
+        if pool >= N {
+            return Err(WorkqueueError::CpuOutOfRange);
+        }
+        self.inner.borrow_mut().pool_lock(pool)?;
+        let result = run();
+        self.inner.borrow_mut().pool_unlock(pool)?;
+        Ok(result)
+    }
+
+    /// `queue_work(wq, work)` (workqueue.h:697-701 →
+    /// `queue_work_on(WORK_CPU_UNBOUND, wq, work)`) — and hence the
+    /// `schedule_work(work)` leg (workqueue.h:759-761:
+    /// `queue_work(system_percpu_wq, work)`) for the vfree_deferred
+    /// consumer (mm/vmalloc.c:3438).
+    ///
+    /// # Safety
+    /// Initialize in place with a valid extern C worker. Keep work and
+    /// its callback storage stationary, live and exclusively owned by
+    /// this queue through cancellation or completion, including requeues.
+    /// Do not mutate the data word or links outside the queue protocol.
+    pub unsafe fn queue_work(&self, work: *mut Work) -> Result<bool, WorkqueueError> {
+        self.queue_work_on(crate::WORK_CPU_UNBOUND, work)
+    }
+
+    /// `queue_work_on()` (workqueue.c:2501-2518): `local_irq_save`;
+    /// the `!test_and_set_bit(PENDING) && !clear_pending_if_disabled`
+    /// once-queue gate → `__queue_work`; `local_irq_restore`; `ret`.
+    ///
+    /// # Safety
+    /// Initialize in place with a valid extern C worker. Keep work and
+    /// its callback storage stationary, live and exclusively owned by
+    /// this queue through cancellation or completion, including requeues.
+    /// Do not mutate the data word or links outside the queue protocol.
+    pub unsafe fn queue_work_on(
+        &self,
+        cpu: usize,
+        work: *mut Work,
+    ) -> Result<bool, WorkqueueError> {
+        let mut state = self.inner.borrow_mut();
+        state.assert_pinned()?;
+        let target = if cpu == crate::WORK_CPU_UNBOUND {
+            state.current_cpu
+        } else {
+            cpu
+        };
+        if target >= N {
+            return Err(WorkqueueError::CpuOutOfRange);
+        }
+        // SAFETY: the caller owns the stationary, initialized work.
+        let work = unsafe { &*work };
+        state.irq_save()?;
+        let saved_lock = state.locked_pool;
+        let ret = if work.test_and_set_pending() {
+            Ok(false)
+        } else {
+            let result = state.clear_pending_if_disabled(work).and_then(|disabled| {
+                if disabled {
+                    Ok(false)
+                } else {
+                    state.__queue_work(cpu, work).map(|()| true)
+                }
+            });
+            if result.is_err() {
+                // All rejecting gates precede publication. Undo only the
+                // bit claimed by this attempt, preserving off-queue flags.
+                work.data.fetch_and(
+                    !crate::WORK_STRUCT_PENDING,
+                    core::sync::atomic::Ordering::SeqCst,
+                );
+                state.locked_pool = saved_lock;
+            }
+            result
+        };
+        state.irq_restore()?;
+        ret
+    }
+
+    /// The modeled `worker_thread` kthread body (workqueue.c:3515-
+    /// 3560): the lock-ordered drain. The kthread shell
+    /// (`set_pf_worker`, the `WORKER_DIE` exit, `schedule()`) is the
+    /// scheduler slice; `manage_workers` is reduced (the
+    /// `!may_start_working` leg fails loud — module header). Runs the
+    /// pool's pending FIFO to exhaustion (the pin's `do {} while
+    /// (keep_working)` :3540-3549). The executing cpu becomes the
+    /// pool's cpu (the per-cpu pool's kthread is cpu-pinned — the
+    /// `process_one_work` :3317-3318 WARN leg checks exactly that).
+    pub fn worker_run(&self, pool_idx: usize) -> Result<usize, WorkqueueError> {
+        let mut state = self.inner.borrow_mut();
+        state.assert_pinned()?;
+        if pool_idx >= N {
+            return Err(WorkqueueError::CpuOutOfRange);
+        }
+        let saved_cpu = core::mem::replace(&mut state.current_cpu, pool_idx);
+        let widx = pool_idx; // the nr_workers=1 identity
+        let mut total = 0usize;
+        drop(state);
+        let res = self.worker_run_inner(pool_idx, widx, &mut total);
+        self.inner.borrow_mut().current_cpu = saved_cpu;
+        res?;
+        Ok(total)
+    }
+
+    /// The `worker_thread` :3520-3557 body (the raw_spin_lock_irq
+    /// window; the error paths restore the witness like the pin's
+    /// unlock legs).
+    fn worker_run_inner(
+        &self,
+        pool_idx: usize,
+        widx: usize,
+        total: &mut usize,
+    ) -> Result<(), WorkqueueError> {
+        let mut state = self.inner.borrow_mut();
+        state.pool_lock(pool_idx)?; // :3520 raw_spin_lock_irq
+        state.irq_save()?;
+        if state.workers[widx].flags & WORKER_DIE != 0 {
+            // :3522-3528 the DIE exit (worker lifecycle reduction).
+            state.pool_unlock(pool_idx)?;
+            state.irq_restore()?;
+            return Err(WorkqueueError::WorkerDying);
+        }
+        state.worker_leave_idle(widx)?; // :3531
+                                        // :3533 `recheck: if (!need_more_worker(pool)) goto sleep;`
+        if !state.need_more_worker(pool_idx) {
+            state.worker_enter_idle(widx)?; // :3551
+            state.pool_unlock(pool_idx)?; // :3556
+            state.irq_restore()?;
+            return Ok(());
+        }
+        // :3536 `if (unlikely(!may_start_working(pool)) &&
+        // manage_workers(worker)) goto recheck;` — manage_workers is
+        // worker CREATION (the scheduler slice): the model skips the
+        // spawn and the recheck (the pin's manage_workers()==false
+        // continuation) — the awake worker serves the pool alone,
+        // the normal system_percpu_wq case after it left idle.
+        let _ = state.may_start_working(pool_idx);
+        // :3538 `WARN_ON_ONCE(!list_empty(&worker->scheduled))`.
+        let sched = state.workers[widx].scheduled;
+        if unsafe { !list_empty(sched) } {
+            state.pool_unlock(pool_idx)?;
+            state.irq_restore()?;
+            return Err(WorkqueueError::ScheduledNotEmpty);
+        }
+        state.worker_clr_flags(widx, WORKER_PREP | WORKER_REBOUND); // :3539
+        loop {
+            // :3541-3542 the worklist head (the loop invariant keeps
+            // it non-empty).
+            let wl = state.pools[pool_idx].worklist;
+            let work_addr = unsafe { list_first_entry(wl) };
+            if state.assign_work(work_addr, widx, None)? {
+                drop(state);
+                *total += self.process_scheduled_works(widx)?;
+                state = self.inner.borrow_mut();
+            }
+            if !state.keep_working(pool_idx) {
+                break;
+            }
+        }
+        state.worker_set_flags(widx, WORKER_PREP); // :3550
+                                                   // :3551-3557 `sleep: worker_enter_idle(worker);
+                                                   // __set_current_state(TASK_IDLE); raw_spin_unlock_irq;
+                                                   // schedule()` — the model's worker returns to idle.
+        state.worker_enter_idle(widx)?;
+        state.pool_unlock(pool_idx)?;
+        state.irq_restore()?;
+        state.workers[widx].wake_pending = false;
+        Ok(())
+    }
+
+    /// `process_scheduled_works()` (workqueue.c:3478-3491): drain
+    /// `worker->scheduled` (the first exec refreshes the watchdog ts)
+    /// via `process_one_work`.
+    fn process_scheduled_works(&self, widx: usize) -> Result<usize, WorkqueueError> {
+        let mut n = 0usize;
+        let mut first = true;
+        loop {
+            let mut state = self.inner.borrow_mut();
+            let sched = state.workers[widx].scheduled;
+            let work_addr = match unsafe { list_first_entry_or_null(sched) } {
+                Some(a) => a,
+                None => break,
+            };
+            if first {
+                let p = state.workers[widx].pool;
+                let now = state.jiffies;
+                state.pools[p].last_progress_ts = now;
+                first = false;
+            }
+            drop(state);
+            self.process_one_work(widx, work_addr)?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    /// `process_one_work()` (workqueue.c:3295-3453) — the execution
+    /// pipeline: the busy identity stores (:3310-3316 `hash_add` +
+    /// `current_work/func/pwq/at`), the color stamp (:3331), the desc
+    /// copy (:3332), `list_del_init(&work->entry)` (:3333),
+    /// `kick_pool_pick` (:3336) and the CRITICAL
+    /// `set_work_pool_and_clear_pending(pool->id,
+    /// pool_offq_flags(pool))` (:3338) BEFORE unlocking and calling
+    /// `worker->current_func(work)` (:3360) — the
+    /// re-queue-during-exec discipline. Post-func:
+    /// `stats[PWQ_STAT_COMPLETED]` (:3363), the current_* clears +
+    /// `hash_del` (:3446-3451), `pwq_dec_nr_in_flight` (:3452).
+    ///
+    /// The lock window mirrors the pin's `__releases(&pool->lock)`
+    /// `__acquires(&pool->lock)`: `raw_spin_unlock_irq` (:3342)
+    /// around the call, `raw_spin_lock_irq` (:3362) after.
+    fn process_one_work(&self, widx: usize, work_addr: u64) -> Result<(), WorkqueueError> {
+        // SAFETY: the assigned work stays alive (PENDING keeps the
+        // owner committed — the C's ownership model).
+        let work = unsafe { work_ref(work_addr) };
+        let mut state = self.inner.borrow_mut();
+        let pool_idx = state.workers[widx].pool;
+        state.assert_pool_held(pool_idx)?;
+        // :3317-3318 `WARN_ON_ONCE(!(pool->flags &
+        // POOL_DISASSOCIATED) && raw_smp_processor_id() !=
+        // pool->cpu)`.
+        if state.pools[pool_idx].flags & POOL_DISASSOCIATED == 0
+            && state.current_cpu != state.pools[pool_idx].cpu
+        {
+            return Err(WorkqueueError::CpuMismatch);
+        }
+        // debug_work_deactivate (DEBUG_OBJECTS_WORK off — no-op).
+        // :3299 `struct pool_workqueue *pwq = get_work_pwq(work)` (a
+        // queued assignment always has one — :3279's assign).
+        let pwq_addr = work.get_work_pwq_addr().ok_or(WorkqueueError::PwqNone)?;
+        let pwq_idx = state.pwq_idx_of(pwq_addr)?;
+        // :3310-3316 the busy identity (the busy-scan model — module
+        // header).
+        state.workers[widx].current_work = Some(work_addr);
+        state.workers[widx].current_func = work.func;
+        state.workers[widx].current_pwq = pwq_idx;
+        // :3317 `if (worker->task) current_at = ...` — no task.
+        state.workers[widx].current_start = state.jiffies;
+        let work_data = work.data();
+        state.workers[widx].current_color = get_work_color(work_data) as i32;
+        // :3332 `strscpy(worker->desc, pwq->wq->name,
+        // WORKER_DESC_LEN)`.
+        state.workers[widx].desc = state.wq.name;
+        // :3333 list_del_init(&work->entry).
+        unsafe { list_del_init(work_addr + ENTRY_OFF) };
+        // :3334-3335 `if (unlikely(pwq->wq->flags &
+        // WQ_CPU_INTENSIVE)) worker_set_flags(...)` — the model wq is
+        // not CPU_INTENSIVE (the check, not the leg).
+        // :3336 kick_pool_pick(pool, &wake_task) — the deferred wake
+        // marks the worker (the kthread rendezvous).
+        state.kick_pool_pick(pool_idx)?;
+        // :3338 — the PENDING clear BEFORE the func runs (a re-queue
+        // from inside the call lands as a fresh queue).
+        let pool_offq = state.pool_offq_flags(pool_idx);
+        work.set_work_pool_and_clear_pending(state.pools[pool_idx].id, pool_offq)?;
+        state.pwqs[pwq_idx].stats[PWQ_STAT_STARTED] += 1;
+        // :3342 raw_spin_unlock_irq(&pool->lock) + the wake_task leg.
+        state.pool_unlock(pool_idx)?;
+        state.irq_restore()?;
+        // :3343-3344 `if (wake_task) wake_up_process(wake_task)` —
+        // marked (module header).
+        // :3360 `worker->current_func(work)` — the pin's indirect
+        // call. SAFETY: the func operand is the caller's
+        // `work_func_t` installed by INIT_WORK (the vfree deferred
+        // leg; the barrier's [`crate::pool::wq_barrier_func`]); a
+        // callee may re-enter the queue legs (PENDING was just
+        // cleared — the pin's design); no reference into state or
+        // caller memory is held across the call.
+        let func = state.workers[widx].current_func;
+        drop(state);
+        unsafe {
+            let func: unsafe extern "C" fn(*mut Work) = core::mem::transmute(func as *const ());
+            func(work_addr as usize as *mut Work);
+        }
+        let mut state = self.inner.borrow_mut();
+        // :3362 raw_spin_lock_irq(&pool->lock).
+        state.pool_lock(pool_idx)?;
+        state.irq_save()?;
+        state.pwqs[pwq_idx].stats[PWQ_STAT_COMPLETED] += 1;
+        // :3446 `worker_clr_flags(worker, WORKER_CPU_INTENSIVE)` —
+        // never set; the call is faithful.
+        state.worker_clr_flags(widx, WORKER_CPU_INTENSIVE);
+        state.workers[widx].last_func = func;
+        // :3448 hash_del(&worker->hentry) + the current_* clears
+        // (:3449-3451).
+        state.workers[widx].current_work = None;
+        state.workers[widx].current_func = 0;
+        state.workers[widx].current_pwq = usize::MAX;
+        state.workers[widx].current_color = i32::MAX;
+        // :3452 pwq_dec_nr_in_flight(pwq, work_data) — the pwq
+        // captured at :3299 (the data word lost the pwq at :3338;
+        // the pin's local variable).
+        state.pwq_dec_nr_in_flight(pwq_idx, work_data)?;
+        Ok(())
+    }
+
+    /// `cancel_work()` (workqueue.c:4589-4592): `__cancel_work(work,
+    /// 0)`.
+    ///
+    /// # Safety
+    /// `work` must be a live, properly-aligned `struct work_struct`
+    /// address owned by the caller for the duration of the pin's
+    /// ownership discipline (the C's raw-pointer API; the pin's
+    /// callers pass embedded work addresses such as
+    /// `&per_cpu(vfree_deferred, cpu).wq`).
+    pub unsafe fn cancel_work(&self, work: *mut Work) -> Result<bool, WorkqueueError> {
+        self.view().assert_pinned()?;
+        // SAFETY: the pin's pointer model (caller-owned Work).
+        let work = unsafe { &*work };
+        self.inner.borrow_mut().__cancel_work(work, 0)
+    }
+
+    /// `__cancel_work_sync()` (workqueue.c:4562-4577):
+    /// `__cancel_work(work, cflags | WORK_CANCEL_DISABLE)`; the BH
+    /// leg (`data & WORK_OFFQ_BH` → `in_hardirq()` check — no BH
+    /// pools, fails loud); `if (wq_online) __flush_work(work, true)`
+    /// (after the grab, the work is off every queue: the pin's own
+    /// `already_gone`/not-executing answer is "no wait"); the
+    /// `enable_work` leg unless the caller asked for DISABLE.
+    fn __cancel_work_sync(&self, work: &Work, cflags: u32) -> Result<bool, WorkqueueError> {
+        let ret = self
+            .inner
+            .borrow_mut()
+            .__cancel_work(work, cflags | WORK_CANCEL_DISABLE)?;
+        if work.data() & crate::WORK_OFFQ_BH != 0 {
+            return Err(WorkqueueError::BhPoolUnsupported); // :4566-4567
+        }
+        if self.view().wq_online {
+            self.__flush_work(work, true)?;
+        }
+        if cflags & WORK_CANCEL_DISABLE == 0 {
+            // SAFETY: the same caller-owned work address this fn was
+            // entered with (the `unsafe fn` contract carries over).
+            unsafe { self.enable_work(work as *const Work as *mut Work) }?;
+        }
+        Ok(ret)
+    }
+
+    /// `cancel_work_sync()` (workqueue.c:4613-4616): `true` = the
+    /// work was pending when cancelled (the pin's return semantics).
+    ///
+    /// # Safety
+    /// `work` must be a live, properly-aligned `struct work_struct`
+    /// address owned by the caller for the duration of the pin's
+    /// ownership discipline (the C's raw-pointer API; the pin's
+    /// callers pass embedded work addresses such as
+    /// `&per_cpu(vfree_deferred, cpu).wq`).
+    pub unsafe fn cancel_work_sync(&self, work: *mut Work) -> Result<bool, WorkqueueError> {
+        self.view().assert_pinned()?;
+        // SAFETY: the pin's pointer model.
+        let work = unsafe { &*work };
+        self.__cancel_work_sync(work, 0)
+    }
+
+    /// `disable_work()` (workqueue.c:4647-4651):
+    /// `__cancel_work(work, WORK_CANCEL_DISABLE)`.
+    ///
+    /// # Safety
+    /// `work` must be a live, properly-aligned `struct work_struct`
+    /// address owned by the caller for the duration of the pin's
+    /// ownership discipline (the C's raw-pointer API; the pin's
+    /// callers pass embedded work addresses such as
+    /// `&per_cpu(vfree_deferred, cpu).wq`).
+    pub unsafe fn disable_work(&self, work: *mut Work) -> Result<bool, WorkqueueError> {
+        self.view().assert_pinned()?;
+        // SAFETY: the pin's pointer model.
+        let work = unsafe { &*work };
+        self.inner
+            .borrow_mut()
+            .__cancel_work(work, WORK_CANCEL_DISABLE)
+    }
+
+    /// `enable_work()` (workqueue.c:4703-4716): grab (the ret is
+    /// discarded); unpack; `work_offqd_enable`;
+    /// `set_work_pool_and_clear_pending`; restore; `!offqd.disable`.
+    ///
+    /// # Safety
+    /// `work` must be a live, properly-aligned `struct work_struct`
+    /// address owned by the caller for the duration of the pin's
+    /// ownership discipline (the C's raw-pointer API; the pin's
+    /// callers pass embedded work addresses such as
+    /// `&per_cpu(vfree_deferred, cpu).wq`).
+    pub unsafe fn enable_work(&self, work: *mut Work) -> Result<bool, WorkqueueError> {
+        self.view().assert_pinned()?;
+        // SAFETY: the pin's pointer model.
+        let work = unsafe { &*work };
+        let mut state = self.inner.borrow_mut();
+        state.work_grab_pending(work, 0)?;
+        let mut offqd = work_offqd_unpack(work.data())?;
+        if !work_offqd_enable(&mut offqd) {
+            state.irq_restore()?; // :4712 (the WARN_ONCE leg still restores)
+            return Err(WorkqueueError::DisableUnderflow);
+        }
+        work.set_work_pool_and_clear_pending(offqd.pool_id, work_offqd_pack_flags(&offqd))?;
+        state.irq_restore()?; // :4712
+        Ok(offqd.disable == 0)
     }
 
     /// `__flush_work()` (workqueue.c:4412-4447): the `wq_online` +
@@ -1751,15 +1887,19 @@ impl<const N: usize> WorkqueueState<N> {
     /// rendezvous, module header: drive the target's pool worker
     /// until the barrier completes itself); `destroy_work_on_stack`
     /// (:4445) is the DEBUG-off no-op. `true` = a flush was done.
-    fn __flush_work(&mut self, work: &Work, from_cancel: bool) -> Result<bool, WorkqueueError> {
-        if !self.wq_online {
+    fn __flush_work(&self, work: &Work, from_cancel: bool) -> Result<bool, WorkqueueError> {
+        if !self.view().wq_online {
             return Ok(false); // :4415 WARN_ON(!wq_online)
         }
         if work.func == 0 {
             return Ok(false); // :4417 WARN_ON(!work->func)
         }
         let mut barr = WqBarrier::new();
-        if !self.start_flush_work(work, &mut barr, from_cancel)? {
+        if !self
+            .inner
+            .borrow_mut()
+            .start_flush_work(work, &mut barr, from_cancel)?
+        {
             return Ok(false);
         }
         if from_cancel {
@@ -1776,6 +1916,7 @@ impl<const N: usize> WorkqueueState<N> {
         // body makes progress until the barrier's
         // `wq_barrier_func` completes it.
         let pool_idx = self
+            .view()
             .get_work_pool(work)?
             .ok_or(WorkqueueError::FlushStuck)?;
         while !barr.done.done() {
@@ -1799,8 +1940,8 @@ impl<const N: usize> WorkqueueState<N> {
     /// ownership discipline (the C's raw-pointer API; the pin's
     /// callers pass embedded work addresses such as
     /// `&per_cpu(vfree_deferred, cpu).wq`).
-    pub unsafe fn flush_work(&mut self, work: *mut Work) -> Result<bool, WorkqueueError> {
-        self.assert_pinned()?;
+    pub unsafe fn flush_work(&self, work: *mut Work) -> Result<bool, WorkqueueError> {
+        self.view().assert_pinned()?;
         // SAFETY: the pin's pointer model.
         let work = unsafe { &*work };
         self.__flush_work(work, false)
@@ -1812,21 +1953,26 @@ impl<const N: usize> WorkqueueState<N> {
 
     /// Advance the model clock (the corpus driver per op — the
     /// `jiffies` model; only watchdog timestamps consume it).
-    pub fn tick(&mut self) {
-        self.jiffies = self.jiffies.wrapping_add(1);
+    pub fn tick(&self) {
+        let mut state = self.inner.borrow_mut();
+        state.jiffies = state.jiffies.wrapping_add(1);
     }
 
     /// The pool's pending FIFO (work addresses, list order) — the
     /// differential-dump observation leg.
     pub fn foreach_worklist(&self, pool_idx: usize, f: &mut dyn FnMut(u64)) {
-        let head = core::ptr::addr_of!(self.pools[pool_idx].worklist) as u64;
+        let state = self.view();
+        assert!(state.pinned, "workqueue must be pinned before iteration");
+        let head = state.pools[pool_idx].worklist;
         // SAFETY: a consistent list of live queued works.
         unsafe { foreach(head, f) };
     }
 
     /// The pwq's `inactive_works` — the differential-dump leg.
     pub fn foreach_inactive(&self, pwq_idx: usize, f: &mut dyn FnMut(u64)) {
-        let head = core::ptr::addr_of!(self.pwqs[pwq_idx].inactive_works) as u64;
+        let state = self.view();
+        assert!(state.pinned, "workqueue must be pinned before iteration");
+        let head = state.pwqs[pwq_idx].inactive_works;
         // SAFETY: as above.
         unsafe { foreach(head, f) };
     }
@@ -1865,7 +2011,7 @@ pub fn mayday_cursor_func_addr() -> u64 {
 /// the barrier must be live (its owner's `flush_work` frame waits on
 /// it — the pin's stack `struct wq_barrier`).
 pub unsafe extern "C" fn wq_barrier_func(w: *mut Work) {
-    let barr = &mut *(w as *mut WqBarrier);
+    let barr = &*(w as *const WqBarrier);
     barr.done.complete();
 }
 

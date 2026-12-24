@@ -8,7 +8,7 @@
 //! matrix, the adjust rule and the overflow/notifier legs.
 
 use vmalloc::vmap_alloc::{
-    align_up, FitType, EBUSY, EINVAL, ENOENT, ENOMEM, ERANGE, GFP_KERNEL, GFP_NOWAIT, VmapAlloc,
+    align_up, FitType, VmapAlloc, EBUSY, EINVAL, ENOENT, ENOMEM, ERANGE, GFP_KERNEL, GFP_NOWAIT,
     PAGE_SIZE, VMALLOC_SIZE_L4, VMALLOC_START_L4,
 };
 
@@ -31,7 +31,9 @@ fn init4() -> A {
 
 fn free_ids(a: &A) -> Vec<(u64, u64)> {
     let mut v = Vec::new();
-    a.walk_free_tree(&mut |id| v.push((a.areas[id as usize].va_start, a.areas[id as usize].va_end)));
+    a.walk_free_tree(&mut |id| {
+        v.push((a.areas[id as usize].va_start, a.areas[id as usize].va_end))
+    });
     v
 }
 
@@ -212,17 +214,12 @@ fn va_alloc_alignment_and_erange() {
     // A fresh instance for the -ERANGE leg.
     let mut a = fresh();
     let id = a.seed_free_area(VMS, VMS + 4 * P);
-    assert_eq!(
-        a.va_alloc(0, id, 4 * P, P, VMS, VMS + 3 * P),
-        Err(ERANGE)
-    );
+    assert_eq!(a.va_alloc(0, id, 4 * P, P, VMS, VMS + 3 * P), Err(ERANGE));
     // vstart ahead of va_start: the ALIGN comes from VSTART (the C
     // :1831-1834 branch).
     let mut a = fresh();
     let id = a.seed_free_area(VMS, VMS + 8 * P);
-    let nva = a
-        .va_alloc(0, id, P, 2 * P, VMS + P, VME)
-        .unwrap();
+    let nva = a.va_alloc(0, id, P, 2 * P, VMS + P, VME).unwrap();
     assert_eq!(nva, align_up(VMS + P, 2 * P));
 }
 
@@ -288,7 +285,11 @@ fn lowest_match_cross_check_crafted() {
             // fit WHEN the adjust is irrelevant (align == P) or
             // consistent (adjusted: brute filtered by length).
             if !adjust {
-                assert_eq!(got.map(|i| (i, placement(&a, i, size, align, vstart))), want, "size {size} align {align} vstart {vstart}");
+                assert_eq!(
+                    got.map(|i| (i, placement(&a, i, size, align, vstart))),
+                    want,
+                    "size {size} align {align} vstart {vstart}"
+                );
             }
         }
     }
@@ -301,7 +302,10 @@ fn placement(a: &A, id: u32, size: u64, align: u64, vstart: u64) -> u64 {
     } else {
         align_up(vstart, align)
     };
-    assert!(nva.wrapping_add(size) <= ar.va_end, "placement does not fit {id}");
+    assert!(
+        nva.wrapping_add(size) <= ar.va_end,
+        "placement does not fit {id}"
+    );
     nva
 }
 
@@ -311,11 +315,23 @@ fn placement(a: &A, id: u32, size: u64, align: u64, vstart: u64) -> u64 {
 fn alloc_validation_and_ebusy() {
     let mut a = fresh();
     // :2060-2062 — size 0, non-page size, non-power align.
-    assert_eq!(a.alloc_vmap_area(0, 0, P, VMS, VME, GFP_KERNEL, 0), Err(EINVAL));
-    assert_eq!(a.alloc_vmap_area(0, 5000, P, VMS, VME, GFP_KERNEL, 0), Err(EINVAL));
-    assert_eq!(a.alloc_vmap_area(0, P, 3, VMS, VME, GFP_KERNEL, 0), Err(EINVAL));
+    assert_eq!(
+        a.alloc_vmap_area(0, 0, P, VMS, VME, GFP_KERNEL, 0),
+        Err(EINVAL)
+    );
+    assert_eq!(
+        a.alloc_vmap_area(0, 5000, P, VMS, VME, GFP_KERNEL, 0),
+        Err(EINVAL)
+    );
+    assert_eq!(
+        a.alloc_vmap_area(0, P, 3, VMS, VME, GFP_KERNEL, 0),
+        Err(EINVAL)
+    );
     // :2064 — !vmap_initialized (a is not init'ed).
-    assert_eq!(a.alloc_vmap_area(0, P, P, VMS, VME, GFP_KERNEL, 0), Err(EBUSY));
+    assert_eq!(
+        a.alloc_vmap_area(0, P, P, VMS, VME, GFP_KERNEL, 0),
+        Err(EBUSY)
+    );
     assert_eq!(a.cache.n_alloc, 0, "the validation precedes any alloc");
 }
 
@@ -364,7 +380,11 @@ fn alloc_pool_hit_skips_the_search() {
         .alloc_vmap_area(5, P, P, VMS, VME, GFP_KERNEL, 0x10)
         .unwrap();
     assert_eq!(obj, id, "the pool area IS the object");
-    assert_eq!(a.areas[obj as usize].flags, 0x10 | (2 << 8), "va_flags|encoded vn");
+    assert_eq!(
+        a.areas[obj as usize].flags,
+        0x10 | (2 << 8),
+        "va_flags|encoded vn"
+    );
     assert_eq!(a.cache.n_alloc, n0, "NO fresh alloc, NO preload");
     assert_eq!(a.free_tree.root(), f0, "the global tree untouched");
     let n = a.addr_to_node(addr);
@@ -402,7 +422,10 @@ fn alloc_block_overflow_full_legs() {
     let mut a = init4();
     // Empty heap, GFP_KERNEL: retry → overflow (seam) → retry →
     // notifier (0) → pr_warn → EBUSY.
-    assert_eq!(a.alloc_vmap_area(0, P, P, VMS, VME, GFP_KERNEL, 0), Err(EBUSY));
+    assert_eq!(
+        a.alloc_vmap_area(0, P, P, VMS, VME, GFP_KERNEL, 0),
+        Err(EBUSY)
+    );
     assert_eq!(a.reclaim_seam_count, 1);
     assert_eq!(a.notifier_count, 1);
     assert_eq!(a.pr_warn_count, 1, "GFP_KERNEL has no NOWARN");
@@ -414,9 +437,7 @@ fn alloc_block_overflow_full_legs() {
 fn alloc_overflow_recovers_via_reclaim_inject() {
     let mut a = init4();
     a.seam_inject = Some((VMS + P, VMS + 3 * P)); // the purge "freed" a hole
-    let obj = a
-        .alloc_vmap_area(0, P, P, VMS, VME, GFP_KERNEL, 0)
-        .unwrap();
+    let obj = a.alloc_vmap_area(0, P, P, VMS, VME, GFP_KERNEL, 0).unwrap();
     // The inject landed on the FIRST overflow; the retry searched the
     // injected [VMS+P, VMS+3P) → the placement is VMS+P.
     assert_eq!(a.areas[obj as usize].va_start, VMS + P);
@@ -433,9 +454,7 @@ fn alloc_overflow_notifier_recovers() {
     a.notifier_freed = 1;
     a.seam_inject_at = 2;
     a.seam_inject = Some((VMS + 8 * P, VMS + 9 * P));
-    let obj = a
-        .alloc_vmap_area(0, P, P, VMS, VME, GFP_KERNEL, 0)
-        .unwrap();
+    let obj = a.alloc_vmap_area(0, P, P, VMS, VME, GFP_KERNEL, 0).unwrap();
     assert_eq!(a.areas[obj as usize].va_start, VMS + 8 * P);
     assert_eq!(a.reclaim_seam_count, 2);
     assert_eq!(a.notifier_count, 1, "consumed on the first overflow pass");
@@ -520,7 +539,11 @@ fn alloc_free_fuzz_cross_check() {
                 }
             }
             let cpu = (rng() % 4) as usize;
-            let gfp = if rng() % 4 == 0 { GFP_NOWAIT } else { GFP_KERNEL };
+            let gfp = if rng() % 4 == 0 {
+                GFP_NOWAIT
+            } else {
+                GFP_KERNEL
+            };
             // ENOMEM (knob never set here) / EBUSY (overflow-empty)
             // are possible shapes.
             if let Ok(obj) = a.alloc_vmap_area(cpu, size, align, VMS, VME, gfp, 0x10) {

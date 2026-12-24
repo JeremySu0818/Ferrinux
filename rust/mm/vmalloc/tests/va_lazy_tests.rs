@@ -8,7 +8,9 @@
 //! purge pages, the transients empty, the subtree consistency, the
 //! cross-container uniqueness) run in EVERY fuzz state.
 
-use vmalloc::vmap_alloc::{fls64, GFP_KERNEL, PAGE_SIZE, VmapAlloc, VMALLOC_SIZE_L4, VMALLOC_START_L4};
+use vmalloc::vmap_alloc::{
+    fls64, VmapAlloc, GFP_KERNEL, PAGE_SIZE, VMALLOC_SIZE_L4, VMALLOC_START_L4,
+};
 
 const VMS: u64 = VMALLOC_START_L4;
 const VME: u64 = VMS + VMALLOC_SIZE_L4;
@@ -42,10 +44,14 @@ fn alloc_then_unlink(a: &mut A, cpu: usize, size: u64) -> u32 {
 fn lazy_pages(a: &A) -> i64 {
     let mut sum = 0i64;
     for n in 0..a.nr_vmap_nodes as usize {
-        a.walk_lazy_tree(n, &mut |id| sum += (a.areas[id as usize].va_end - a.areas[id as usize].va_start) as i64);
+        a.walk_lazy_tree(n, &mut |id| {
+            sum += (a.areas[id as usize].va_end - a.areas[id as usize].va_start) as i64
+        });
     }
     for n in 0..a.nr_vmap_nodes as usize {
-        a.walk_purge_list(n, &mut |id| sum += (a.areas[id as usize].va_end - a.areas[id as usize].va_start) as i64);
+        a.walk_purge_list(n, &mut |id| {
+            sum += (a.areas[id as usize].va_end - a.areas[id as usize].va_start) as i64
+        });
     }
     sum >> 12
 }
@@ -99,7 +105,10 @@ fn check_invariants(a: &A, where_: &str) {
     // pointers stale (the local head then goes out of scope); the
     // model re-inits them at the next entry, so their content is
     // NOT a steady-state observable.
-    assert!(a.list_len_head(A::tmp_head()) == 0, "tmp transient: {where_}");
+    assert!(
+        a.list_len_head(A::tmp_head()) == 0,
+        "tmp transient: {where_}"
+    );
     // pool_len ≡ walk.
     for n in 0..nr {
         for i in 0..vmalloc::MAX_VA_SIZE_PAGES {
@@ -139,9 +148,7 @@ fn lazy_max_pages_pins() {
 fn noflush_warns_on_a_linked_area() {
     let mut a = init4();
     a.seed_free_area(VMS, VMS + 4 * P);
-    let obj = a
-        .alloc_vmap_area(0, P, P, VMS, VME, GFP_KERNEL, 0)
-        .unwrap();
+    let obj = a.alloc_vmap_area(0, P, P, VMS, VME, GFP_KERNEL, 0).unwrap();
     // The area is STILL on the busy list (:2471 WARN + early return).
     a.free_vmap_area_noflush(obj);
     assert_eq!(a.warn_lazy_busy.count, 1);
@@ -193,9 +200,7 @@ fn noflush_routing_legs() {
     // path (vend ≠ VME is not allowed by validation; use nr = 1:
     // node_alloc fallback → vn_id 0 → flags 0).
     a.set_node_layer(1, Z);
-    let obj = a
-        .alloc_vmap_area(0, P, P, VMS, VME, GFP_KERNEL, 0)
-        .unwrap();
+    let obj = a.alloc_vmap_area(0, P, P, VMS, VME, GFP_KERNEL, 0).unwrap();
     assert_eq!(a.areas[obj as usize].flags, 0);
     assert_eq!(a.find_unlink_vmap_area(VMS), Some(obj));
     a.set_node_layer(4, Z);
@@ -277,7 +282,9 @@ fn fill_pool(a: &mut A, n: usize, k: usize, addr0: u64, step: u64, size: u64) ->
     let mut v = Vec::new();
     for j in 0..k {
         let j = j as u64;
-        let id = a.alloc_va(addr0 + j * step, addr0 + j * step + size).unwrap();
+        let id = a
+            .alloc_va(addr0 + j * step, addr0 + j * step + size)
+            .unwrap();
         assert!(a.node_pool_add_va(n, id));
         v.push(id);
     }
@@ -316,7 +323,9 @@ fn decay_merges_into_neighbors() {
     a.seed_free_area(VMS + 3 * P, VMS + 5 * P);
     a.decay_va_pool_node(0, true);
     let mut ranges = Vec::new();
-    a.walk_free_tree(&mut |x| ranges.push((a.areas[x as usize].va_start, a.areas[x as usize].va_end)));
+    a.walk_free_tree(&mut |x| {
+        ranges.push((a.areas[x as usize].va_start, a.areas[x as usize].va_end))
+    });
     assert_eq!(ranges, vec![(VMS + 2 * P, VMS + 5 * P)]);
     // The decayed object survived the merge (sibling-kept C shape):
     // kmem_cache freed the FRESH side… here id is the IN-TREE one.
@@ -485,4 +494,3 @@ fn lazy_purge_fuzz() {
     assert_eq!(a.warn_lazy_busy.count, 0);
     assert_eq!(a.warn_encode.count, 0);
 }
-

@@ -6190,8 +6190,8 @@ fn mb18f4_vbq_init() {
                 || (*vbq).free.prev != free_addr
                 || (*p).list.first.load(ord) != 0
                 || (*p).wq.data.load(ord) != workqueue::WORK_DATA_INIT
-                || (*p).wq.entry.next != entry_addr
-                || (*p).wq.entry.prev != entry_addr
+                || (*(*p).wq.entry.get()).next != entry_addr
+                || (*(*p).wq.entry.get()).prev != entry_addr
                 || (*p).wq.func != func
                 || (*vbq).vmap_blocks.xa_lock.read() != 0
                 || (*vbq).vmap_blocks.xa_flags.load(ord) != 0
@@ -30495,10 +30495,7 @@ fn mb5c_memory_accounting(zp: usize) {
         // island's head already covers this raw slice.)
         let page_data = buddy::PageData::new(
             1,
-            core::slice::from_raw_parts_mut(
-                0x1000usize as *mut u8,
-                ((max_pfn - 1) << 12) as usize,
-            ),
+            core::slice::from_raw_parts_mut(0x1000usize as *mut u8, ((max_pfn - 1) << 12) as usize),
         );
         let obj_model = {
             let obj_ptr =

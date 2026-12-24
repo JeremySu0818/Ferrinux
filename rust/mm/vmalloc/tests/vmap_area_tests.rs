@@ -14,7 +14,7 @@
 //! absorbs everything (the upper unlinked+freed, the fresh freed).
 
 use rbtree::{NODE_NONE, RB_BLACK, RB_RED};
-use vmalloc::{LIST_HEAD, VaLinks, VmapAreaState};
+use vmalloc::{VaLinks, VmapAreaState, LIST_HEAD};
 
 const CAP: usize = 32;
 type S = VmapAreaState<CAP>;
@@ -41,7 +41,11 @@ fn walk(s: &S) -> Vec<u32> {
 #[test]
 fn vm1_find_va_links() {
     let mut s = S::new();
-    assert_eq!(s.find_va_links(0, NODE_NONE), VaLinks::Root, "the empty root");
+    assert_eq!(
+        s.find_va_links(0, NODE_NONE),
+        VaLinks::Root,
+        "the empty root"
+    );
     let a = s.alloc_va(10, 20);
     s.insert_vmap_area_augment(a, NODE_NONE);
     let b = s.alloc_va(5, 8);
@@ -57,7 +61,11 @@ fn vm1_find_va_links() {
         "25 >= 20 → right"
     );
     let d = s.alloc_va(12, 15);
-    assert_eq!(s.find_va_links(d, NODE_NONE), VaLinks::Overlap, "the overlap");
+    assert_eq!(
+        s.find_va_links(d, NODE_NONE),
+        VaLinks::Overlap,
+        "the overlap"
+    );
     // The boundaries: [20,25] vs [10,20] — va_start 20 >= va_end 20 →
     // right (adjacency is NOT the overlap); [5,10] — va_end 10 <=
     // va_start 10 → left.
@@ -135,7 +143,10 @@ fn vm4_forward_coalesce() {
     let c = s.alloc_va(15, 20);
     let r = s.merge_or_add_vmap_area_augment(c).expect("no overlap");
     assert_eq!(r, b, "the merged upper sibling");
-    assert_eq!((s.areas[b as usize].va_start, s.areas[b as usize].va_end), (15, 30));
+    assert_eq!(
+        (s.areas[b as usize].va_start, s.areas[b as usize].va_end),
+        (15, 30)
+    );
     assert_eq!(walk(&s), vec![a, b]);
     assert_eq!(s.store.scalar[b as usize], 15, "the scalar mirror sync");
     // The subtree consistency (the DEBUG-check shape): propagate_from(b)
@@ -165,7 +176,10 @@ fn vm5_backward_coalesce() {
     let c = s.alloc_va(15, 18);
     let r = s.merge_or_add_vmap_area_augment(c).expect("no overlap");
     assert_eq!(r, a, "the merged lower sibling");
-    assert_eq!((s.areas[a as usize].va_start, s.areas[a as usize].va_end), (10, 18));
+    assert_eq!(
+        (s.areas[a as usize].va_start, s.areas[a as usize].va_end),
+        (10, 18)
+    );
     assert_eq!(walk(&s), vec![a, b]);
     assert_eq!(s.store.scalar[a as usize], 8, "18-10");
     // The tree structure unchanged (the merge = the payload fields only).
@@ -195,7 +209,10 @@ fn vm6_both_sides_coalesce() {
     let d = s.alloc_va(20, 25);
     let r = s.merge_or_add_vmap_area_augment(d).expect("no overlap");
     assert_eq!(r, b, "the lower sibling absorbed everything");
-    assert_eq!((s.areas[b as usize].va_start, s.areas[b as usize].va_end), (10, 30));
+    assert_eq!(
+        (s.areas[b as usize].va_start, s.areas[b as usize].va_end),
+        (10, 30)
+    );
     assert_eq!(walk(&s), vec![a, b]);
     // The unlinked node c: self-linked (INIT_LIST_HEAD) + rb-cleared
     // (__unlink_va :1331-1332); the fresh d freed.
@@ -225,7 +242,13 @@ fn vm7_vmap_init_free_space() {
     s.vmap_init_free_space(&[]);
     assert_eq!(s.cache.used, 1, "the single zalloc");
     let root = s.tree.root();
-    assert_eq!((s.areas[root as usize].va_start, s.areas[root as usize].va_end), (1, u64::MAX));
+    assert_eq!(
+        (
+            s.areas[root as usize].va_start,
+            s.areas[root as usize].va_end
+        ),
+        (1, u64::MAX)
+    );
     assert_eq!(s.store.scalar[root as usize], u64::MAX - 1, "va_size");
     assert_eq!(s.store.subtree[root as usize], u64::MAX - 1);
     assert_eq!(s.tree.color(root), RB_BLACK, "the root case");
@@ -237,8 +260,20 @@ fn vm7_vmap_init_free_space() {
     s2.vmap_init_free_space(&[(0x1000, 0x2000)]);
     let ids = walk(&s2);
     assert_eq!(ids.len(), 2, "the two gaps");
-    assert_eq!((s2.areas[ids[0] as usize].va_start, s2.areas[ids[0] as usize].va_end), (1, 0x1000));
-    assert_eq!((s2.areas[ids[1] as usize].va_start, s2.areas[ids[1] as usize].va_end), (0x3000, u64::MAX));
+    assert_eq!(
+        (
+            s2.areas[ids[0] as usize].va_start,
+            s2.areas[ids[0] as usize].va_end
+        ),
+        (1, 0x1000)
+    );
+    assert_eq!(
+        (
+            s2.areas[ids[1] as usize].va_start,
+            s2.areas[ids[1] as usize].va_end
+        ),
+        (0x3000, u64::MAX)
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -264,13 +299,22 @@ fn vm8_augment_and_non_augment() {
     let c = s.alloc_va(10, 20);
     s.insert_vmap_area_augment(c, NODE_NONE);
     assert_eq!(s.store.subtree[b as usize], 10, "max(5, 10)");
-    assert_eq!(s.store.subtree[a as usize], 4, "the leaf value (a has no children)");
+    assert_eq!(
+        s.store.subtree[a as usize], 4,
+        "the leaf value (a has no children)"
+    );
     let d = s.alloc_va(0, 1);
     let r = s.merge_or_add_vmap_area_augment(d).expect("no overlap");
     assert_eq!(r, a);
-    assert_eq!((s.areas[a as usize].va_start, s.areas[a as usize].va_end), (0, 5));
+    assert_eq!(
+        (s.areas[a as usize].va_start, s.areas[a as usize].va_end),
+        (0, 5)
+    );
     assert_eq!(walk(&s), vec![a, b, c], "the ascending list");
-    assert_eq!(s.store.subtree[a as usize], 5, "the write (4 → 5); b STABILIZES at 10");
+    assert_eq!(
+        s.store.subtree[a as usize], 5,
+        "the write (4 → 5); b STABILIZES at 10"
+    );
 
     // The non-augmented: the store untouched; the tree balanced.
     let mut s2 = S::new();
@@ -285,7 +329,10 @@ fn vm8_augment_and_non_augment() {
     let z = s2.alloc_va(0, 1);
     let r = s2.merge_or_add_vmap_area(z).expect("no overlap");
     assert_eq!(r, x, "the forward merge (non-augmented)");
-    assert_eq!((s2.areas[x as usize].va_start, s2.areas[x as usize].va_end), (0, 5));
+    assert_eq!(
+        (s2.areas[x as usize].va_start, s2.areas[x as usize].va_end),
+        (0, 5)
+    );
     assert_eq!(s2.store.subtree[x as usize], 0, "the store still untouched");
 }
 
@@ -300,7 +347,11 @@ fn vm9_warn_records() {
     let a = s.alloc_va(10, 20);
     s.insert_vmap_area_augment(a, NODE_NONE);
     let o = s.alloc_va(12, 15);
-    assert_eq!(s.merge_or_add_vmap_area_augment(o), None, "the overlap → NULL");
+    assert_eq!(
+        s.merge_or_add_vmap_area_augment(o),
+        None,
+        "the overlap → NULL"
+    );
     assert_eq!(s.warn_overlap, 1, "the WARN record (:1234)");
     // The insert path: the overlap → skip + the record.
     s.insert_vmap_area_augment(o, NODE_NONE);

@@ -66,8 +66,8 @@ static RE_ARMED: AtomicBool = AtomicBool::new(false);
 extern "C" fn delayed_vfree_work(w: *mut Work) {
     // SAFETY: the single-threaded test discipline; the leaked Boxes
     // are live for the whole run.
-    let vf = unsafe { &mut *VF.load(Ordering::SeqCst) };
-    vf.delayed_vfree_work(w);
+    let vf = unsafe { &*VF.load(Ordering::SeqCst) };
+    unsafe { vf.delayed_vfree_work(w) };
 }
 
 /// The plain exec echo (stderr-free: the dumps are state only).
@@ -92,8 +92,8 @@ static REQUEUE_RET: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// One scenario run over the fresh substrate + instance.
 struct Scenario {
-    st: &'static mut WorkqueueState<N>,
-    vf: &'static mut VfreeDeferredState<N, A>,
+    st: &'static WorkqueueState<N>,
+    vf: &'static VfreeDeferredState<N, A>,
     /// (symbol, pinned work address) in declaration order.
     works: Vec<(String, *mut Work)>,
     /// (symbol, buffer address) in declaration order (areas and raw
@@ -105,12 +105,16 @@ impl Scenario {
     /// Fresh boot (the oracle's harness_reset + boot_workqueues):
     /// new substrate (init_pinned) + new vbq_init'd instance.
     fn fresh() -> Self {
-        let st = Box::leak(Box::new(WorkqueueState::<N>::new_system_percpu()));
-        st.init_pinned();
+        let owner = Box::leak(Box::new(Box::pin(WorkqueueState::<N>::new_system_percpu())));
+        owner.as_ref().init_pinned();
+        let st = owner.as_ref().get_ref();
         let vf = Box::leak(Box::new(VfreeDeferredState::<N, A>::new()));
         vf.vbq_init(delayed_vfree_work as *const () as u64);
-        WQ.store(st as *mut WorkqueueState<N>, Ordering::SeqCst);
-        VF.store(vf as *mut VfreeDeferredState<N, A>, Ordering::SeqCst);
+        WQ.store(st as *const _ as *mut WorkqueueState<N>, Ordering::SeqCst);
+        VF.store(
+            vf as *const _ as *mut VfreeDeferredState<N, A>,
+            Ordering::SeqCst,
+        );
         NX.store(core::ptr::null_mut(), Ordering::SeqCst);
         RE_ARMED.store(false, Ordering::SeqCst);
         Self {
@@ -126,7 +130,7 @@ impl Scenario {
         if let Some(c) = name.strip_prefix("vq") {
             let c: usize = c.parse().expect("vq index");
             assert!(c < N, "vq index out of range");
-            return &raw mut self.vf.percpu[c].wq;
+            return core::ptr::from_ref(&self.vf.percpu[c].wq).cast_mut();
         }
         self.works
             .iter()
@@ -210,7 +214,7 @@ impl Scenario {
             if d & WORK_STRUCT_PWQ != 0 {
                 let addr = d & WORK_STRUCT_PWQ_MASK;
                 let color = (d >> WORK_STRUCT_COLOR_SHIFT) & ((1 << WORK_STRUCT_COLOR_BITS) - 1);
-                let base = self.st.pwqs.as_ptr() as u64;
+                let base = self.st.view().pwqs.as_ptr() as u64;
                 let stride = core::mem::size_of::<PoolWorkQueue>() as u64;
                 assert_eq!((addr - base) % stride, 0, "a pwq word alignment");
                 let idx = (addr - base) / stride;
@@ -239,7 +243,7 @@ impl Scenario {
         }
         // P: the pwq accounting.
         for p in 0..N {
-            let pwq = &self.st.pwqs[p];
+            let pwq = &self.st.view().pwqs[p];
             writeln!(
                 out,
                 "P {p} {} {} {} {} {}",
@@ -249,8 +253,8 @@ impl Scenario {
         }
         // S: pool/worker bookkeeping (the model's single worker).
         for p in 0..N {
-            let pool = &self.st.pools[p];
-            let w = &self.st.workers[p];
+            let pool = &self.st.view().pools[p];
+            let w = &self.st.view().workers[p];
             writeln!(
                 out,
                 "S {p} {} {} {} {:x}",
@@ -282,7 +286,9 @@ impl Scenario {
         writeln!(
             out,
             "B {} {} {}",
-            self.vf.freed_areas, self.vf.freed_pages, self.vf.nonexistent_warn
+            self.vf.freed_areas.get(),
+            self.vf.freed_pages.get(),
+            self.vf.nonexistent_warn.get()
         )
         .unwrap();
     }
@@ -344,7 +350,7 @@ fn scenario_corpus_differential_dump() {
             }
             "X" => {
                 let cpu: usize = arg1().parse().expect("cpu");
-                sc.st.current_cpu = cpu;
+                sc.st.set_current_cpu(cpu);
                 use std::fmt::Write;
                 writeln!(dump, "O X {cpu} -").unwrap();
                 sc.dump_state(&mut dump);
@@ -362,7 +368,7 @@ fn scenario_corpus_differential_dump() {
                 let addr = sc.addr_of(name);
                 let first_add = {
                     use std::fmt::Write;
-                    let added = sc.vf.vfree_atomic(sc.st, addr).expect("vfree_atomic");
+                    let added = unsafe { sc.vf.vfree_atomic(sc.st, addr) }.expect("vfree_atomic");
                     writeln!(dump, "O V {name} {}", added as u32).unwrap();
                     added
                 };

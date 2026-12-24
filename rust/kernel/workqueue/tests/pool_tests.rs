@@ -18,9 +18,10 @@ use workqueue::*;
 const N: usize = 4; // nr_cpu_ids (the golden -smp 4)
 
 /// A heap (PINNED) substrate — the module's pinning contract.
-fn fresh() -> &'static mut WorkqueueState<N> {
-    let st = Box::leak(Box::new(WorkqueueState::<N>::new_system_percpu()));
-    st.init_pinned();
+fn fresh() -> &'static WorkqueueState<N> {
+    let owner = Box::leak(Box::new(Box::pin(WorkqueueState::<N>::new_system_percpu())));
+    owner.as_ref().init_pinned();
+    let st = owner.as_ref().get_ref();
     st
 }
 
@@ -101,7 +102,7 @@ fn log_tags() -> Vec<(u64, u64)> {
 /// The pwq address of pwq `i` (the data-word operand, derived through
 /// the state's array — mirrors the crate's `pwq_addr`).
 fn pwq_addr(st: &WorkqueueState<N>, i: usize) -> u64 {
-    st.pwqs.as_ptr() as u64 + (i as u64) * std::mem::size_of::<PoolWorkQueue>() as u64
+    st.view().pwqs.as_ptr() as u64 + (i as u64) * std::mem::size_of::<PoolWorkQueue>() as u64
 }
 
 /// The once-queue gate + the data word + the pool/pwq bookkeeping
@@ -111,7 +112,7 @@ fn pwq_addr(st: &WorkqueueState<N>, i: usize) -> u64 {
 fn queue_once_pends_links_and_kicks() {
     let _g = lock();
     let st = fresh();
-    let w = work_slot(0xA001);
+    let w = work_slot(exec_a as *const () as u64);
     let wa = w as *mut Work as u64;
     // SAFETY: `w` is a leaked live Work (the test contract).
     let q = unsafe { st.queue_work(w) }.unwrap();
@@ -125,24 +126,27 @@ fn queue_once_pends_links_and_kicks() {
     assert_eq!(worklist(st, 0), vec![wa]);
     assert_eq!(worklist(st, 1), vec![]);
     // pwq: nr_active 1, nr_in_flight[0] 1, refcnt 1+1 (get_pwq).
-    assert_eq!(st.pwqs[0].nr_active, 1);
-    assert_eq!(st.pwqs[0].nr_in_flight[0], 1);
-    assert_eq!(st.pwqs[0].refcnt, 2);
-    assert_eq!(st.pwqs[0].nr_in_flight.iter().skip(1).sum::<i32>(), 0);
+    assert_eq!(st.view().pwqs[0].nr_active, 1);
+    assert_eq!(st.view().pwqs[0].nr_in_flight[0], 1);
+    assert_eq!(st.view().pwqs[0].refcnt, 2);
+    assert_eq!(
+        st.view().pwqs[0].nr_in_flight.iter().skip(1).sum::<i32>(),
+        0
+    );
     // kick_pool_pick :1275-1301: need_more_worker && the idle worker
     // → last_woken + (model) wake_pending.
-    assert_eq!(st.pools[0].last_woken_worker, 0);
-    assert!(st.workers[0].wake_pending);
+    assert_eq!(st.view().pools[0].last_woken_worker, 0);
+    assert!(st.view().workers[0].wake_pending);
     // WORK_CPU_UNBOUND resolved to current_cpu 0 (the cpu_pwq leg).
-    assert_eq!(st.current_cpu, 0);
+    assert_eq!(st.view().current_cpu, 0);
 
     // The second queue: test_and_set_bit(PENDING) :2508 → true →
     // NO queue (ret false), no double-link.
     let q2 = unsafe { st.queue_work(w) }.unwrap();
     assert!(!q2, "a pending work is not re-queued");
     assert_eq!(worklist(st, 0), vec![wa]);
-    assert_eq!(st.pwqs[0].nr_in_flight[0], 1);
-    assert_eq!(st.pwqs[0].refcnt, 2);
+    assert_eq!(st.view().pwqs[0].nr_in_flight[0], 1);
+    assert_eq!(st.view().pwqs[0].refcnt, 2);
 }
 
 /// The FIFO drain: both queued works run in queue order; the data
@@ -172,16 +176,16 @@ fn worker_run_executes_fifo_and_unwinds() {
     assert_eq!(worklist(st, 0), Vec::<u64>::new());
     // The accounting unwound: nr_active/nr_in_flight to 0, refcnt to
     // its persistent 1, stats 2/2.
-    assert_eq!(st.pwqs[0].nr_active, 0);
-    assert_eq!(st.pwqs[0].nr_in_flight[0], 0);
-    assert_eq!(st.pwqs[0].refcnt, 1);
-    assert_eq!(st.pwqs[0].stats[PWQ_STAT_STARTED], 2);
-    assert_eq!(st.pwqs[0].stats[PWQ_STAT_COMPLETED], 2);
+    assert_eq!(st.view().pwqs[0].nr_active, 0);
+    assert_eq!(st.view().pwqs[0].nr_in_flight[0], 0);
+    assert_eq!(st.view().pwqs[0].refcnt, 1);
+    assert_eq!(st.view().pwqs[0].stats[PWQ_STAT_STARTED], 2);
+    assert_eq!(st.view().pwqs[0].stats[PWQ_STAT_COMPLETED], 2);
     // The worker is back idle (worker_thread :3551).
-    assert!(st.workers[0].flags & WORKER_IDLE != 0);
-    assert_eq!(st.pools[0].nr_idle, 1);
-    assert_eq!(st.pools[0].nr_running, 0);
-    assert!(!st.workers[0].wake_pending);
+    assert!(st.view().workers[0].flags & WORKER_IDLE != 0);
+    assert_eq!(st.view().pools[0].nr_idle, 1);
+    assert_eq!(st.view().pools[0].nr_running, 0);
+    assert!(!st.view().workers[0].wake_pending);
     // An empty pool drains 0.
     assert_eq!(st.worker_run(0).unwrap(), 0);
 }
@@ -194,7 +198,7 @@ fn requeue_during_exec_is_accepted() {
     let _g = lock();
     let st = fresh();
     clear_log();
-    STATE.store(st as *mut WorkqueueState<N>, Ordering::SeqCst);
+    STATE.store(st as *const _ as *mut WorkqueueState<N>, Ordering::SeqCst);
     REQUEUE_ARMED.store(1, Ordering::SeqCst);
     REQUEUE_RET.store(u64::MAX, Ordering::SeqCst);
     let w = work_slot(exec_requeue as *const () as u64);
@@ -211,8 +215,8 @@ fn requeue_during_exec_is_accepted() {
     assert_eq!(log_tags().len(), 2);
     assert_eq!(worklist(st, 0), Vec::<u64>::new());
     assert_eq!(data_of(w), 0);
-    assert_eq!(st.pwqs[0].nr_active, 0);
-    assert_eq!(st.pwqs[0].refcnt, 1);
+    assert_eq!(st.view().pwqs[0].nr_active, 0);
+    assert_eq!(st.view().pwqs[0].refcnt, 1);
 }
 
 /// cancel_work on a PENDING work: the steal legs (try_to_grab_pending
@@ -232,10 +236,11 @@ fn cancel_work_dequeues_returns_and_reopens() {
     assert_eq!(worklist(st, 0), Vec::<u64>::new());
     assert_eq!(data_of(w), 0, "offq pool id 0, PENDING cleared");
     assert!(!w.work_pending());
-    assert_eq!(st.pwqs[0].nr_active, 0);
-    assert_eq!(st.pwqs[0].nr_in_flight[0], 0);
+    assert_eq!(st.view().pwqs[0].nr_active, 0);
+    assert_eq!(st.view().pwqs[0].nr_in_flight[0], 0);
     assert_eq!(
-        st.pwqs[0].refcnt, 1,
+        st.view().pwqs[0].refcnt,
+        1,
         "the steal leg put the queue's pwq ref"
     );
     // The entry was del_INIT'd (self-linked) — re-queue works.
@@ -345,9 +350,9 @@ fn flush_work_barrier_completion() {
     // Accounting unwound (the barrier's own in_flight++/-- leg
     // balanced through pwq_dec_nr_in_flight :2080 for the INACTIVE
     // barrier — no nr_active touch).
-    assert_eq!(st.pwqs[0].nr_active, 0);
-    assert_eq!(st.pwqs[0].nr_in_flight[0], 0);
-    assert_eq!(st.pwqs[0].refcnt, 1);
+    assert_eq!(st.view().pwqs[0].nr_active, 0);
+    assert_eq!(st.view().pwqs[0].nr_in_flight[0], 0);
+    assert_eq!(st.view().pwqs[0].refcnt, 1);
 }
 
 /// max_active throttling (system_percpu_wq: WQ_DFL_ACTIVE 1024 —
@@ -360,7 +365,7 @@ fn max_active_throttle_and_activate() {
     let _g = lock();
     let st = fresh();
     clear_log();
-    st.wq.max_active = 1;
+    st.set_max_active(1);
     let wa = work_slot(exec_a as *const () as u64);
     let wb = work_slot(exec_b as *const () as u64);
     let addrb = wb as *mut Work as u64;
@@ -371,7 +376,7 @@ fn max_active_throttle_and_activate() {
     assert_eq!(data_of(wb) & WORK_STRUCT_PWQ, WORK_STRUCT_PWQ);
     assert_eq!(inactive(st, 0), vec![addrb]);
     assert_eq!(worklist(st, 0).len(), 1);
-    assert_eq!(st.pwqs[0].nr_active, 1);
+    assert_eq!(st.view().pwqs[0].nr_active, 1);
     // drain: a runs; its completion activates b; keep_working runs
     // b in the same worker_run.
     let n = st.worker_run(0).unwrap();
@@ -383,7 +388,7 @@ fn max_active_throttle_and_activate() {
         0,
         "the activate leg cleared it"
     );
-    assert_eq!(st.pwqs[0].nr_active, 0);
+    assert_eq!(st.view().pwqs[0].nr_active, 0);
 }
 
 /// WORK_CPU_UNBOUND resolves to the CURRENT cpu (the per-cpu wq leg
@@ -393,7 +398,7 @@ fn current_cpu_routes_the_pool() {
     let _g = lock();
     let st = fresh();
     clear_log();
-    st.current_cpu = 2;
+    st.set_current_cpu(2);
     let w = work_slot(exec_a as *const () as u64);
     let wa = w as *mut Work as u64;
     unsafe { st.queue_work(w) }.unwrap();
@@ -404,7 +409,7 @@ fn current_cpu_routes_the_pool() {
     // The pool-2 worker executes it (worker_run pins the executing
     // cpu to the pool — the :3317-3318 WARN-leg identity).
     assert_eq!(st.worker_run(2).unwrap(), 1);
-    assert_eq!(st.current_cpu, 2, "the saved cpu (2) restored");
+    assert_eq!(st.view().current_cpu, 2, "the saved cpu (2) restored");
     assert_eq!(log_tags(), vec![(TAG_A, wa)]);
 }
 
@@ -416,7 +421,7 @@ fn requeue_after_exec_to_other_cpu() {
     let st = fresh();
     clear_log();
     let w = work_slot(exec_a as *const () as u64);
-    st.current_cpu = 0;
+    st.set_current_cpu(0);
     unsafe { st.queue_work(w) }.unwrap();
     st.worker_run(0).unwrap();
     unsafe { st.queue_work_on(1, w) }.unwrap();
@@ -435,15 +440,14 @@ fn lock_witness_fails_loud() {
     let st = fresh();
     let w = work_slot(exec_a as *const () as u64);
     // A foreign pool lock held across queue_work_on:
-    st.locked_pool = 3; // model a held pool 3
-    let r = unsafe { st.queue_work(w) };
+    let r = st
+        .with_pool_lock(3, || unsafe { st.queue_work(w) })
+        .unwrap();
     assert_eq!(r.unwrap_err(), WorkqueueError::LockDiscipline);
-    // A model-fail-loud abort leaves the witness dirty (the pin has
-    // no such abort leg) — the fresh substrate proves the normal
-    // path:
-    let st2 = fresh();
-    let w2 = work_slot(exec_b as *const () as u64);
-    assert!(unsafe { st2.queue_work(w2) }.unwrap());
+    assert!(!st.view().irqs_off);
+    assert!(!w.work_pending());
+    assert!(unsafe { st.queue_work(w) }.unwrap());
+    assert_eq!(st.worker_run(0), Ok(1));
 }
 
 /// The data-word family in isolation: the NotPending guard, the
@@ -506,4 +510,44 @@ fn data_word_family() {
         flags: 0,
     };
     assert!(!work_offqd_enable(&mut e), "the underflow WARN leg");
+}
+
+#[test]
+fn rejected_cpu_leaves_work_and_irq_reusable() {
+    let _g = lock();
+    let st = fresh();
+    let w = work_slot(exec_a as *const () as u64);
+    let original = w.data();
+    // SAFETY: the work slot is live and stationary through the drain.
+    assert_eq!(
+        unsafe { st.queue_work_on(N, w) },
+        Err(WorkqueueError::CpuOutOfRange)
+    );
+    assert!(!st.view().irqs_off);
+    assert_eq!(w.data(), original);
+    assert!(unsafe { st.queue_work_on(0, w) }.unwrap());
+    assert_eq!(st.worker_run(0), Ok(1));
+}
+
+#[test]
+fn self_flush_cannot_publish_a_dangling_stack_barrier() {
+    extern "C" fn flush_self(work: *mut Work) {
+        // SAFETY: STATE points to the pinned owner executing this work.
+        let owner = unsafe { &*STATE.load(Ordering::SeqCst) };
+        assert_eq!(
+            unsafe { owner.flush_work(work) },
+            Err(WorkqueueError::FlushStuck)
+        );
+    }
+    let _g = lock();
+    let st = fresh();
+    STATE.store(core::ptr::from_ref(st).cast_mut(), Ordering::SeqCst);
+    let w = work_slot(flush_self as *const () as u64);
+    // SAFETY: the work and callback state are pinned for both runs.
+    for _ in 0..2 {
+        assert!(unsafe { st.queue_work(w) }.unwrap());
+        assert_eq!(st.worker_run(0), Ok(1));
+        assert_eq!(st.view().pwqs[0].nr_in_flight[0], 0);
+        assert!(!st.view().irqs_off);
+    }
 }

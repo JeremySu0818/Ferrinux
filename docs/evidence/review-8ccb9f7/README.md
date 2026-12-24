@@ -37,3 +37,82 @@ The combined review also runs the original backing, smp and offline
 differentials. Their existing corpus covers adjacent consumers.
 The new failure cases are Rust regressions against source-derived
 expectations. Actual reader quiescence and all-CPU flushing remain open.
+
+## Workqueue and deferred vfree
+
+Linux kernel/workqueue.c 2501–2518 restores local IRQ flags after
+the pending-bit gate. On the old model a rejected CPU left IRQs off
+and PENDING set, blocking retry. Admission now validates CPU first,
+preserves the incoming pool lock and restores the claimed bit on
+failure. The first vfree add unwinds its list on scheduling error.
+Disabled and cancelled work retain the pin's distinct chain behavior.
+
+The workqueue owner requires Pin and has no Clone or public mutable
+pool state. Its Cell list heads stay in the pinned allocation outside
+the RefCell used for counters. A worker drops that borrow around the
+indirect call so a callback can queue work again. The embedded Work
+retains the 32-byte layout. Its UnsafeCell link can only be written
+through raw pointers under serialized queue access or exclusive
+initialization. Sync permits immutable per-CPU templates. Safe shared
+methods access atomic data and immutable fields. A barrier exposes
+the whole parent for container_of and uses Cell for completion.
+A self-flush cannot progress on the single worker, so it fails before
+linking a stack barrier.
+
+mm/vmalloc.c 3424–3439 overwrites the first word of the supplied area.
+The raw entry and drain now require unsafe callers. They must keep
+the aligned mapping and embedded work alive at fixed addresses and
+serialize callbacks. Area accounting uses cells to avoid borrowing
+the whole owner exclusively while an embedded work is linked.
+Compile-fail tests check pinning and the unsafe call boundary.
+The handler test compares against the actual INIT_WORK argument
+because distinct casts of the same function can yield different addresses.
+
+## Verification of the combined working tree
+
+Logs with .gz retain the original output via gzip -n. The tests include
+the paired changes atop 8ccb9f7. The standalone harness revision
+headers identify the checkout before the two implementation commits.
+The repository format gate also reformatted older files in these crates.
+
+From rust, with the locked dependencies and the existing fixtures:
+
+- cargo test --workspace --locked passed 1762 tests (workspace.log.gz).
+- cargo test --release --locked -p slub -p vmalloc -p workqueue
+  passed 291 tests (release-final.log.gz). release.log.gz and
+  release-all.log.gz preserve the earlier large-free failures.
+- cargo fmt --check -p workqueue -p vmalloc -p slub -p kernel-x86-64
+  passed. cargo clippy --locked -p workqueue -p vmalloc -p slub
+  --all-targets passed cleanly. For kernel-x86-64 use --all-targets
+  --target x86_64-unknown-none. The host target lacks no_std panic
+  support. The target's 25 payload warnings match the original rust
+  archive with the same generated build_info_gen.rs. Compare sorted
+  diagnostic headings in base-lint.txt and payload-lint.txt.
+- MIRIFLAGS="-Zmiri-ignore-leaks" cargo +nightly miri test --locked
+  -p workqueue -p vmalloc --test pool_tests --test work_tests
+  --test vfree_tests --test percpu_var_tests passed 31 tests.
+  Fixtures intentionally leak boxes for static lifetime. Miri caught
+  stale pool pointer permissions, callback provenance and aliased
+  mutable references during development. The passing logs retain its
+  integer-to-pointer warnings. Exposed provenance limits detection.
+- The same Miri run with --test workqueue_oracle_dump, file access
+  enabled via -Zmiri-disable-isolation, FERRINUX_WORKQUEUE_SCENARIOS
+  set to tools/oracle/workqueue/scenarios.txt and FERRINUX_WORKQUEUE_DUMP
+  set to a temporary file also passed. Comparing with the pinned C
+  oracle gave 1931 identical lines, SHA256
+  aef2440e4db612081cc6c95f93c52077f3cde0bb5973dd7a81fcc763c309112e.
+
+From the root, tools/oracle/{backing,smp,offline,workqueue}/run.sh
+passed 4, 7, 6 and 19 scenarios respectively with identical dumps.
+The worker model remains serialized. Scheduler-driven concurrency,
+unbound pools, BH and rescuer execution remain outside these tests.
+
+For each label review-8ccb9f7 and review-final-8ccb9f7, ran
+cargo run --locked -p xtask -- build --milestone "$label"
+--record "build-record-$label.json", then cargo run --locked -p xtask
+-- verify dist/ferrinux-mb1-x86_64.bin and bash tools/tests/run_matrix.sh
+"$label" with FERRINUX_QEMU set to the pinned 11.1.4 binary.
+Both matrices passed 20/20 with all eight completion markers. The first
+image needed one PIT retry on flag4096. The final image includes the
+release removal and self-flush guard and passed without retries.
+See dist build records, build logs, matrix ledgers and flag4096.try1.log.gz.

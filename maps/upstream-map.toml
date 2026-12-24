@@ -98,10 +98,10 @@ evidence = ["tools/oracle/slub-init/", "docs/design/x86-memory-slice.md §3.14-3
 [[unit]]
 id = "crate-vmalloc"
 upstream = ["mm/vmalloc.c"]
-symbols = ["vmap_area_list", "vmap_area_lock rbtree", "va_color allocation family", "percpu_var setup"]
+symbols = ["vmap_area_list", "vmap_area_lock rbtree", "va_color allocation family", "percpu_var setup", "vfree_atomic", "delayed_vfree_work"]
 rust = ["rust/mm/vmalloc/src/"]
 status = "partial-model"
-evidence = ["tools/oracle/va-alloc/", "tools/oracle/va-wrapper/", "docs/design/vmap-area-allocator.md"]
+evidence = ["tools/oracle/va-alloc/", "tools/oracle/va-wrapper/", "docs/design/vmap-area-allocator.md", "docs/evidence/review-8ccb9f7/"]
 
 [[unit]]
 id = "crate-percpu"
@@ -148,10 +148,11 @@ evidence = ["tools/oracle/rcu/", "docs/design/rcu-callback-slice.md"]
 [[unit]]
 id = "crate-workqueue"
 upstream = ["kernel/workqueue.c"]
-symbols = ["pwq/ pool_workqueue accounting subset", "apply_workqueue_attrs (boot-visible)"]
+symbols = ["queue_work_on", "insert_work", "process_one_work", "cancel_work_sync", "flush_work"]
 rust = ["rust/kernel/workqueue/src/"]
 status = "partial-model"
-evidence = ["docs/design/concurrency-slice.md"]
+deviations = ["Pinned per-CPU queues with one synchronous worker per pool. Worker creation and scheduler dispatch remain open."]
+evidence = ["docs/design/concurrency-slice.md", "docs/evidence/workqueue-oracle/", "docs/evidence/review-8ccb9f7/"]
 
 [[unit]]
 id = "crate-spinlock"

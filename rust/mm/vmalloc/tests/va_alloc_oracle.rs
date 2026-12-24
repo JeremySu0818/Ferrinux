@@ -13,7 +13,7 @@
 //! both sides), the result formats and the dump line formats are the
 //! shared contract (tools/oracle/va-alloc/README.md).
 
-use rbtree::{NODE_NONE, RbTree};
+use rbtree::{RbTree, NODE_NONE};
 use std::env;
 use std::fs;
 use vmalloc::va_heap;
@@ -228,8 +228,12 @@ fn dump(m: &M, out: &mut String) {
     out.push('\n');
     out.push_str(&format!(
         "CA {} {} {} {} {} {}\n",
-        m.cache.used, m.cache.free_len, m.cache.n_alloc, m.cache.n_free,
-        m.cache.n_fail, m.cache.fail_knob
+        m.cache.used,
+        m.cache.free_len,
+        m.cache.n_alloc,
+        m.cache.n_free,
+        m.cache.n_fail,
+        m.cache.fail_knob
     ));
     out.push_str("NE");
     for k in 0..NC {
@@ -358,15 +362,15 @@ impl Runner {
                     }
                 }
             }
-            'A' => match m.alloc_vmap_area(
-                v[0] as usize, v[1], v[2], v[3], v[4], v[5] as u32, v[6],
-            ) {
-                Ok(id) => {
-                    *last = id as i64;
-                    res.push_str(&format!("= OK {id}\n"));
+            'A' => {
+                match m.alloc_vmap_area(v[0] as usize, v[1], v[2], v[3], v[4], v[5] as u32, v[6]) {
+                    Ok(id) => {
+                        *last = id as i64;
+                        res.push_str(&format!("= OK {id}\n"));
+                    }
+                    Err(e) => res.push_str(&format!("= ERR {e}\n")),
                 }
-                Err(e) => res.push_str(&format!("= ERR {e}\n")),
-            },
+            }
             'W' | 'w' => {
                 let id = if op == 'w' { *last } else { id_of(v[0]) };
                 if id < 0 {
@@ -382,9 +386,7 @@ impl Runner {
                 let id = if op == 'z' { *last } else { id_of(v[0]) };
                 if id < 0 {
                     dash!();
-                } else if obj_state(m, id) != 5
-                    || m.areas[id as usize].list_next != id as u32
-                {
+                } else if obj_state(m, id) != 5 || m.areas[id as usize].list_next != id as u32 {
                     skip!();
                 } else {
                     m.free_vmap_area_noflush(id as u32);
@@ -454,7 +456,11 @@ impl Runner {
                 ok!();
             }
             'B' => {
-                let id = if v[1] == LAST_SENTINEL { *last } else { id_of(v[1]) };
+                let id = if v[1] == LAST_SENTINEL {
+                    *last
+                } else {
+                    id_of(v[1])
+                };
                 if id < 0 {
                     dash!();
                 } else if obj_state(m, id) != 5 {
@@ -464,15 +470,13 @@ impl Runner {
                     res.push_str(&format!("= {}\n", if r { 1 } else { 0 }));
                 }
             }
-            'H' => match m
-                .node_pool_del_va(v[0] as usize, v[1], v[2], v[3], v[4])
-            {
+            'H' => match m.node_pool_del_va(v[0] as usize, v[1], v[2], v[3], v[4]) {
                 Some(id) => {
                     *last = id as i64;
                     res.push_str(&format!("= {id}\n"));
                 }
                 None => dash!(),
-            }
+            },
             'R' => {
                 // oracle_init(): a fully fresh model (new() defaults
                 // match: NN nodes, VMAP_ZONE_SIZE, online 0xff,
@@ -490,7 +494,11 @@ impl Runner {
                     m.ne_fit_preload[v[0] as usize] = None;
                     ok!();
                 } else {
-                    let id = if v[1] == LAST_SENTINEL { *last } else { id_of(v[1]) };
+                    let id = if v[1] == LAST_SENTINEL {
+                        *last
+                    } else {
+                        id_of(v[1])
+                    };
                     if id < 0 || obj_state(m, id) != 5 {
                         skip!();
                     } else {

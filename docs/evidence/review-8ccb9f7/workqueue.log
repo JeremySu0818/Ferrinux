@@ -1,0 +1,20 @@
+== workers closure harness ==
+id:       workers
+revision: 8ccb9f7f22b06df62818052eea2e744d11a67044
+reference: /home/jeremy/ferrinux-ref/linux (d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5)
+corpus:   /home/jeremy/ferrinux/tools/oracle/workqueue/scenarios.txt (19 scenarios)
+gcc (GCC) 16.2.1 20260810
+cargo 1.99.1 (5f94df478 2026-08-27)
+== 1/4 frozen fragments ==
+== 2/4 oracle compile ==
+== 3/4 run both sides ==
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+BYTE-IDENTICAL: the pin and the mirror agree on every record
+== 4/4 observations ==
+observations: 19 scenarios -> /tmp/ferrinux-workqueue.MYLYZydg/linux-observations.jsonl
+observations: 19 scenarios -> /tmp/ferrinux-workqueue.MYLYZydg/rust-observations.jsonl
+== PASS ==

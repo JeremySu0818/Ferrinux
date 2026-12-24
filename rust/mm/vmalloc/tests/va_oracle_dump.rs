@@ -15,8 +15,8 @@
 //! Rust side panics).
 
 use rbtree::NODE_NONE;
-use vmalloc::{LIST_HEAD, VmapAreaState};
 use std::env;
+use vmalloc::{VmapAreaState, LIST_HEAD};
 
 const CAP: usize = 32;
 type S = VmapAreaState<CAP>;
@@ -61,7 +61,11 @@ impl Runner {
         // shape as the vmap_area_tests' invariants).
         let root = self.s.tree.root();
         if root != NODE_NONE {
-            assert_eq!(self.s.tree.color(root), rbtree::RB_BLACK, "the root is black");
+            assert_eq!(
+                self.s.tree.color(root),
+                rbtree::RB_BLACK,
+                "the root is black"
+            );
             assert_eq!(self.s.tree.parent(root), NODE_NONE, "the root's parent");
         }
         let mut prev: Option<u64> = None;
@@ -187,8 +191,7 @@ fn scenario_corpus_differential_dump() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../../tools/oracle/va-wrapper/scenarios.txt"
     );
-    let text = std::fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("read {path}: {e}"));
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
 
     let mut dump = String::new();
     let mut r = Runner::new();
@@ -259,11 +262,13 @@ fn scenario_corpus_differential_dump() {
             other => panic!("unknown tag {other}: {line}"),
         }
     }
-    assert!(n_scenarios >= 10, "the corpus must carry the H + LCG families");
+    assert!(
+        n_scenarios >= 10,
+        "the corpus must carry the H + LCG families"
+    );
 
     if let Ok(p) = env::var("FERRINUX_VA_DUMP") {
-        std::fs::write(&p, &dump)
-            .unwrap_or_else(|e| panic!("write {p}: {e}"));
+        std::fs::write(&p, &dump).unwrap_or_else(|e| panic!("write {p}: {e}"));
         eprintln!("wrote {} dump bytes to {p}", dump.len());
     }
 }

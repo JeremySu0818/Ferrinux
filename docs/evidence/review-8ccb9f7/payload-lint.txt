@@ -1,0 +1,36 @@
+warning: `bootparam` (lib) generated 1 warning
+warning: `decompress-gz` (lib) generated 7 warnings (run `cargo clippy --fix --lib -p decompress-gz -- ` to apply 1 suggestion)
+warning: `kernel-x86-64` (bin "ferrinux-x86-64") generated 25 warnings (run `cargo clippy --fix --bin "ferrinux-x86-64" -p kernel-x86-64 -- ` to apply 5 suggestions)
+warning: avoid using `.att_syntax`, prefer using `options(att_syntax)` instead
+warning: creating a mutable reference to mutable static
+warning: creating a mutable reference to mutable static
+warning: creating a mutable reference to mutable static
+warning: creating a mutable reference to mutable static
+warning: creating a shared reference to mutable static
+warning: creating a shared reference to mutable static
+warning: creating a shared reference to mutable static
+warning: creating a shared reference to mutable static
+warning: direct cast of function item into an integer
+warning: doc list item without indentation
+warning: doc list item without indentation
+warning: function `flush_tlb_one` is never used
+warning: function `get_gdtr` is never used
+warning: manual `!RangeInclusive::contains` implementation
+warning: manual `!RangeInclusive::contains` implementation
+warning: manual `!RangeInclusive::contains` implementation
+warning: manual saturating arithmetic
+warning: sub-expression diverges
+warning: the loop variable `i` is only used to index `l`
+warning: the loop variable `i` is only used to index `l`
+warning: the loop variable `i` is only used to index `l`
+warning: the loop variable `i` is only used to index `l`
+warning: the loop variable `i` is only used to index `table`
+warning: the loop variable `i` is used to index `bp`
+warning: the loop variable `i` is used to index `zone_movable_pfn`
+warning: the loop variable `l` is only used to index `counts`
+warning: the variable `src` is used as a loop counter
+warning: this operation has no effect
+warning: unnecessary `unsafe` block
+warning: unreachable expression
+warning: unreachable expression
+warning: unsafe function's docs are missing a `# Safety` section

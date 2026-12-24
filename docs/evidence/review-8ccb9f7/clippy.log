@@ -1,0 +1,4 @@
+    Checking slub v0.0.0 (/home/jeremy/ferrinux/rust/mm/slub)
+    Checking workqueue v0.0.0 (/home/jeremy/ferrinux/rust/kernel/workqueue)
+    Checking vmalloc v0.0.0 (/home/jeremy/ferrinux/rust/mm/vmalloc)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.31s

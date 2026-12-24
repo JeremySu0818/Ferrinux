@@ -29,7 +29,7 @@
 
 use crate::va_heap::{self, VaCache, VaHeads};
 use crate::{VmapArea, VmapAugment};
-use rbtree::{NODE_NONE, RbTree};
+use rbtree::{RbTree, NODE_NONE};
 
 /// `PAGE_SIZE` (the allocator's unit).
 pub const PAGE_SIZE: u64 = 4096;
@@ -426,9 +426,14 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
             None => return false, // :1949-1951
         };
         // :1953 spin_lock(&n->pool_lock) — the no-op seam.
-        va_heap::list_add(&mut self.areas[..], &mut self.heads, va, Self::pool_head(n, i));
+        va_heap::list_add(
+            &mut self.areas[..],
+            &mut self.heads,
+            va,
+            Self::pool_head(n, i),
+        );
         self.pool_len[n][i] += 1; // :1955 WRITE_ONCE
-                                   // :1956 spin_unlock
+                                  // :1956 spin_unlock
         true
     }
 
@@ -782,12 +787,7 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
             // :1826-1829.
             va_heap::augment_tree_propagate_from(&mut self.free_tree, &mut self.store, va);
             if let Some(l) = lva {
-                va_heap::insert_vmap_area_augment(
-                    &mut self.heap_free(),
-                    l,
-                    va,
-                    Self::free_head(),
-                );
+                va_heap::insert_vmap_area_augment(&mut self.heap_free(), l, va, Self::free_head());
             }
         }
         Ok(())
@@ -922,7 +922,7 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
             if addr.is_none() {
                 self.preload_this_cpu_lock(cpu, gfp); // :2093
                 addr = self.__alloc_vmap_area(cpu, size, align, vstart, vend).ok(); // :2094-2095
-                // :2095 spin_unlock — the no-op seam.
+                                                                                    // :2095 spin_unlock — the no-op seam.
                 if allow_block {
                     self.cond_resched_count += 1; // :2102-2103
                 }
@@ -940,7 +940,7 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
                 // free-path merge insert was the fuzz-cought reader).
                 va_heap::sync_scalar(&self.areas[..], &mut self.store, obj);
                 let n = self.addr_to_node(a); // :2135
-                // :2137-2139 — the busy insert (the spin no-op).
+                                              // :2137-2139 — the busy insert (the spin no-op).
                 va_heap::insert_vmap_area(&mut self.heap_busy(n), obj, Self::busy_head(n));
                 // :2141-2143 — the BUG_ON trio (fail-loud panics: a
                 // model violation — the corpus must never fire one).
@@ -992,7 +992,7 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
             }
             if gfp & __GFP_NOWARN == 0 {
                 self.pr_warn_count += 1; // :2160-2162 (the ratelimit
-                                          // assumed true — the default)
+                                         // assumed true — the default)
             }
             self.free_va(obj); // out_free_va :2170
             return Err(EBUSY); // :2171
@@ -1006,11 +1006,10 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
     /// IN-TREE sibling's fields, so the propagate is the restore).
     pub fn free_vmap_area(&mut self, id: u32) {
         let n = self.addr_to_node(self.areas[id as usize].va_start); // :1894
-        // :1899-1901 — the busy unlink.
+                                                                     // :1899-1901 — the busy unlink.
         va_heap::unlink_va_impl(&mut self.heap_busy(n), id, false);
         // :1905-1907 — the global merge.
-        if let Some(v) = va_heap::merge_or_add(&mut self.heap_free(), id, Self::free_head(), true)
-        {
+        if let Some(v) = va_heap::merge_or_add(&mut self.heap_free(), id, Self::free_head(), true) {
             va_heap::augment_tree_propagate_from(&mut self.free_tree, &mut self.store, v);
         }
     }
@@ -1318,8 +1317,8 @@ impl<const CAP: usize, const NN: usize, const NC: usize> VmapAlloc<CAP, NN, NC> 
         let mut nr_purged_areas = 0u64;
         if nr_purge_nodes > 0 {
             self.tlb_flush_count += 1; // :2399 flush_tlb_kernel_range
-            // :2402-2403 — the helper count: clamp(lazy_nr / lmp,
-            // 1, nr_purge_nodes) - 1.
+                                       // :2402-2403 — the helper count: clamp(lazy_nr / lmp,
+                                       // 1, nr_purge_nodes) - 1.
             let helpers = (self.vmap_lazy_nr as u64) / lmp;
             let mut helpers = helpers.max(1).min(nr_purge_nodes) - 1;
             let mut deferred = 0u64;

@@ -55,20 +55,22 @@ fn zero_init_state() {
     assert_eq!(q.vmap_blocks.xa_lock.read(), 0);
     assert_eq!(
         (
-            q.vmap_blocks.xa_flags
+            q.vmap_blocks
+                .xa_flags
                 .load(core::sync::atomic::Ordering::Relaxed),
-            q.vmap_blocks.xa_head
+            q.vmap_blocks
+                .xa_head
                 .load(core::sync::atomic::Ordering::Relaxed)
         ),
         (0, 0)
     );
-    let d = VfreeDeferred::new();
+    let mut d = VfreeDeferred::new();
     assert_eq!(
         (
             d.list.first.load(core::sync::atomic::Ordering::Relaxed),
             d.wq.data.load(core::sync::atomic::Ordering::Relaxed),
-            d.wq.entry.next,
-            d.wq.entry.prev,
+            d.wq.entry.get_mut().next,
+            d.wq.entry.get_mut().prev,
             d.wq.func
         ),
         (0, 0, 0, 0, 0)
@@ -99,23 +101,25 @@ fn vbq_loop_body_stores() {
     let free_addr = core::ptr::addr_of_mut!(q.free) as u64;
     assert_eq!(q.lock.read(), 0);
     assert_eq!((q.free.next, q.free.prev), (free_addr, free_addr));
-    assert_eq!(
-        d.list.first.load(core::sync::atomic::Ordering::Relaxed),
-        0
-    );
+    assert_eq!(d.list.first.load(core::sync::atomic::Ordering::Relaxed), 0);
     assert_eq!(
         d.wq.data.load(core::sync::atomic::Ordering::Relaxed),
         workqueue::WORK_DATA_INIT
     );
     let entry_addr = core::ptr::addr_of_mut!(d.wq.entry) as u64;
-    assert_eq!((d.wq.entry.next, d.wq.entry.prev), (entry_addr, entry_addr));
+    assert_eq!(
+        (d.wq.entry.get_mut().next, d.wq.entry.get_mut().prev),
+        (entry_addr, entry_addr)
+    );
     assert_eq!(d.wq.func, 0xCAFE_F00D);
     assert_eq!(q.vmap_blocks.xa_lock.read(), 0);
     assert_eq!(
         (
-            q.vmap_blocks.xa_flags
+            q.vmap_blocks
+                .xa_flags
                 .load(core::sync::atomic::Ordering::Relaxed),
-            q.vmap_blocks.xa_head
+            q.vmap_blocks
+                .xa_head
                 .load(core::sync::atomic::Ordering::Relaxed)
         ),
         (0, 0)

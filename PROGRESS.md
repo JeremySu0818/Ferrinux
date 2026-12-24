@@ -6,9 +6,12 @@ The x86-64 payload and host models cover different subsets.
 
 **Active ID `reclaim`**. Review of 11a9ce1..8ccb9f7 reproduced
 nested callback starvation, partial bulk retry, CPU selection and
-discard order errors. See docs/evidence/review-8ccb9f7/. RCU, shrink and release
-large-free regressions pass. Next verify the paired workers lifetime
-and IRQ repairs and record the combined image and test results.
+discard order errors. See docs/evidence/review-8ccb9f7/. SLUB repairs
+6a1e49f and paired workqueue pinning, aliasing and IRQ fixes pass
+1762 workspace tests, 291 release tests, Miri, 36 oracle scenarios
+and review-final-8ccb9f7 (20/20, no retry). Next verify workers
+on committed sources. Reclaim still needs real grace progress and
+differential tests for the live flush path.
 
 ```sh
 python3 tools/tests/context.py reclaim mm/slub.c:3024-3037 rust/mm/slub/src/rcu.rs:277-302 rust/mm/slub/tests/rcu_tests.rs:492-503

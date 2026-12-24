@@ -124,8 +124,7 @@ pub const SIZEOF_VMAP_NODE: u32 = 6272;
 pub const VMAP_ZONE_SIZE: u64 = 65536;
 
 /// The `pr_err` failure message (:5478 — verbatim).
-pub const PR_ERR_ALLOC_ARRAY: &str =
-    "Failed to allocate an array. Disable a node layer\n";
+pub const PR_ERR_ALLOC_ARRAY: &str = "Failed to allocate an array. Disable a node layer\n";
 
 /// `struct vmap_pool` (:949-952 — the size-segregated storage entry:
 /// the list head + the length). The model: the `head_init` sentinel
@@ -476,7 +475,7 @@ pub fn vmap_init_nodes(
 //   overlap → NULL; the unlink-empty → early return).
 // =============================================================================
 
-use rbtree::{NODE_NONE, RbAugment, RbTree};
+use rbtree::{RbAugment, RbTree, NODE_NONE};
 
 /// The head-sentinel identity (the model's `struct list_head *` head
 /// — distinct from every area id; the C's `next != head` comparisons

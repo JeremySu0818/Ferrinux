@@ -4,7 +4,7 @@
 //! and the list-op semantics (list.h). Hand-derived pins from the
 //! frozen baseline (every assertion cites the C line it mirrors).
 
-use vmalloc::vmap_alloc::{VmapAlloc, PAGE_SIZE, VMALLOC_START_L4, VMALLOC_SIZE_L4};
+use vmalloc::vmap_alloc::{VmapAlloc, PAGE_SIZE, VMALLOC_SIZE_L4, VMALLOC_START_L4};
 
 const VMS: u64 = VMALLOC_START_L4;
 const VME: u64 = VMS + VMALLOC_SIZE_L4;
@@ -64,7 +64,7 @@ fn pool_idx_boundaries() {
     assert_eq!(a.size_to_pool_idx(2 * PAGE_SIZE), Some(1));
     assert_eq!(a.size_to_pool_idx(256 * PAGE_SIZE), Some(255)); // (1048575)/4096
     assert_eq!(a.size_to_pool_idx(257 * PAGE_SIZE), None); // 256 >= MAX
-    // The size-0 underflow leg ((0 - 1)/4096 = ULONG_MAX/4096) → None.
+                                                           // The size-0 underflow leg ((0 - 1)/4096 = ULONG_MAX/4096) → None.
     assert_eq!(a.size_to_pool_idx(0), None);
 }
 
@@ -77,9 +77,7 @@ fn mk(a: &mut A, start: u64, size: u64) -> u32 {
 #[test]
 fn pool_add_is_head_insert_lifo() {
     let mut a = new4();
-    let ids: Vec<u32> = (0..3)
-        .map(|i| mk(&mut a, VMS + i * 4096, 4096))
-        .collect();
+    let ids: Vec<u32> = (0..3).map(|i| mk(&mut a, VMS + i * 4096, 4096)).collect();
     for id in &ids {
         assert!(a.node_pool_add_va(0, *id));
     }
@@ -89,16 +87,11 @@ fn pool_add_is_head_insert_lifo() {
     assert_eq!(walk, vec![ids[2], ids[1], ids[0]]);
     assert_eq!(a.pool_len[0][0], 3);
     // del pops the FIRST entry (list_first_entry :1976) + len-1.
-    let got = a
-        .node_pool_del_va(0, 4096, 4096, VMS, VME)
-        .expect("hit");
+    let got = a.node_pool_del_va(0, 4096, 4096, VMS, VME).expect("hit");
     assert_eq!(got, ids[2]);
     assert_eq!(a.pool_len[0][0], 2);
     // A fresh del pops the next head.
-    assert_eq!(
-        a.node_pool_del_va(0, 4096, 4096, VMS, VME),
-        Some(ids[1])
-    );
+    assert_eq!(a.node_pool_del_va(0, 4096, 4096, VMS, VME), Some(ids[1]));
     assert_eq!(a.pool_len[0][0], 1);
     assert_eq!(a.warn_pool_sanity.count, 0);
 }
@@ -135,12 +128,21 @@ fn pool_del_alignment_miss_rotates() {
     };
     assert_eq!(order(&a), vec![ids[2], ids[1], ids[0]]);
     // The misaligned head ROTATES to the tail (:1990) — None.
-    assert_eq!(a.node_pool_del_va(0, PAGE_SIZE, 2 * PAGE_SIZE, VMS, VME), None);
+    assert_eq!(
+        a.node_pool_del_va(0, PAGE_SIZE, 2 * PAGE_SIZE, VMS, VME),
+        None
+    );
     assert_eq!(order(&a), vec![ids[1], ids[0], ids[2]]);
     assert_eq!(a.pool_len[0][0], 3, "rotation does not change len");
-    assert_eq!(a.node_pool_del_va(0, PAGE_SIZE, 2 * PAGE_SIZE, VMS, VME), None);
+    assert_eq!(
+        a.node_pool_del_va(0, PAGE_SIZE, 2 * PAGE_SIZE, VMS, VME),
+        None
+    );
     assert_eq!(order(&a), vec![ids[0], ids[2], ids[1]]);
-    assert_eq!(a.node_pool_del_va(0, PAGE_SIZE, 2 * PAGE_SIZE, VMS, VME), None);
+    assert_eq!(
+        a.node_pool_del_va(0, PAGE_SIZE, 2 * PAGE_SIZE, VMS, VME),
+        None
+    );
     assert_eq!(order(&a), vec![ids[2], ids[1], ids[0]], "full cycle");
     assert_eq!(a.warn_pool_sanity.count, 0);
 }
@@ -166,10 +168,7 @@ fn pool_del_sanity_warn_legs() {
     let _ = a.node_pool_del_va(0, 4096, PAGE_SIZE, VMS, VMS + 2048);
     assert_eq!(a.warn_pool_sanity.count, 3);
     // The entry survives all three legs.
-    assert_eq!(
-        a.node_pool_del_va(0, 4096, PAGE_SIZE, VMS, VME),
-        Some(id)
-    );
+    assert_eq!(a.node_pool_del_va(0, 4096, PAGE_SIZE, VMS, VME), Some(id));
     assert_eq!(a.pool_len[0][0], 0);
 }
 
@@ -202,15 +201,9 @@ fn node_alloc_bounds_fallback() {
     let id = mk(&mut a, VMS, 4096);
     a.node_pool_add_va(0, id);
     // vstart != VMALLOC_START → fallback (:2016).
-    assert_eq!(
-        a.node_alloc(0, 4096, 4096, VMS + PAGE_SIZE, VME),
-        (None, 0)
-    );
+    assert_eq!(a.node_alloc(0, 4096, 4096, VMS + PAGE_SIZE, VME), (None, 0));
     // vend != VMALLOC_END → fallback.
-    assert_eq!(
-        a.node_alloc(0, 4096, 4096, VMS, VME - PAGE_SIZE),
-        (None, 0)
-    );
+    assert_eq!(a.node_alloc(0, 4096, 4096, VMS, VME - PAGE_SIZE), (None, 0));
     assert_eq!(a.pool_len[0][0], 1);
 }
 
@@ -239,7 +232,7 @@ fn node_alloc_cpu_routing_and_encoding() {
 #[test]
 fn node_geometry_pins() {
     let a = new4(); // nr 4, zone 65536
-                   // addr_to_node_id (:993-996).
+                    // addr_to_node_id (:993-996).
     let base = ((VMS / 65536) % 4) as usize;
     assert_eq!(a.addr_to_node_id(VMS), base);
     assert_eq!(a.addr_to_node_id(VMS + 65536), (base + 1) % 4);
@@ -267,9 +260,18 @@ fn heads_index_scheme_disjoint() {
     }
     for n in 0..4usize {
         for (href, tag) in [
-            (vmalloc::vmap_alloc::VmapAlloc::<4, 4, 1>::busy_head(n), "busy"),
-            (vmalloc::vmap_alloc::VmapAlloc::<4, 4, 1>::lazy_head(n), "lazy"),
-            (vmalloc::vmap_alloc::VmapAlloc::<4, 4, 1>::purge_head(n), "purge"),
+            (
+                vmalloc::vmap_alloc::VmapAlloc::<4, 4, 1>::busy_head(n),
+                "busy",
+            ),
+            (
+                vmalloc::vmap_alloc::VmapAlloc::<4, 4, 1>::lazy_head(n),
+                "lazy",
+            ),
+            (
+                vmalloc::vmap_alloc::VmapAlloc::<4, 4, 1>::purge_head(n),
+                "purge",
+            ),
         ] {
             let (a, b) = h.head_of(href);
             assert_eq!((a, b), (href, href), "{tag}[{n}]");
