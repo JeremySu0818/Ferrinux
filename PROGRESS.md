@@ -9,15 +9,17 @@ nested callback starvation, partial bulk retry, CPU selection and
 discard order errors. See docs/evidence/review-8ccb9f7/. SLUB repairs
 6a1e49f and paired workqueue pinning, aliasing and IRQ fixes pass
 1762 workspace tests, 291 release tests, Miri, 36 oracle scenarios
-and review-final-8ccb9f7 (20/20, no retry). Next verify workers
-on committed sources. Reclaim still needs real grace progress and
-differential tests for the live flush path.
+and review-final-8ccb9f7 (20/20, no retry). Workers reverified
+at cd9c032 (19 cases, verify-workers.log). Next compare the live
+sheaf flush and callback path under reclamation pressure against
+the pin. External admission remains bounded at 32. Nested slab
+overflow now uses detached slab links.
 
 ```sh
 python3 tools/tests/context.py reclaim mm/slub.c:3024-3037 rust/mm/slub/src/rcu.rs:277-302 rust/mm/slub/tests/rcu_tests.rs:492-503
 ```
 
-Keep reclaim, discard, workers and downstream gates open. Grace
+Keep reclaim, discard and downstream gates open. Grace
 needs scheduler/timers/softirq. IRQ depends on reclaim and flush
 needs workers, offline, discard and IRQ. Earlier evidence for smp
 (92e231d), offline (8e21dfe), backing (a04ea45), workers (8ccb9f7)
