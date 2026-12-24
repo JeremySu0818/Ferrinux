@@ -4,15 +4,15 @@
 //! the upstream callbacks fire in FIFO order.
 
 use buddy::{
-    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
-    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
 use slub::cache::{KmemCache, SLAB_TYPESAFE_BY_RCU};
 use slub::geometry::KmemCacheOrderObjects;
 use slub::gfp;
-use slub::rcu::{RcuKind, flush_rcu_free, free_slab_deferred, synchronize_rcu};
-use slub::sheaf::{SHEAF_NONE, SlubState, new_slab};
+use slub::rcu::{flush_rcu_free, free_slab_deferred, synchronize_rcu, RcuKind};
+use slub::sheaf::{new_slab, SlubState, SHEAF_NONE};
 use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 use slub::slabmem;
 
@@ -452,5 +452,118 @@ fn seed_blocks(model: &mut Model, base: u64, n: usize) {
         model
             .oracle_seed_buddy_block(ZONE_DMA, 0, MIGRATE_UNMOVABLE as usize, base + i as u64)
             .unwrap();
+    }
+}
+
+#[test]
+fn current_cpu_flush_locks_and_restores_its_own_slot() {
+    let mut st = SlubState::new();
+    let id = st.registry.insert(test_cache(0)).unwrap();
+    let a = st.sheaf_pool.alloc(id, 4).unwrap();
+    let b = st.sheaf_pool.alloc(id, 4).unwrap();
+    st.cache_sheaves[id as usize].percpu[0].rcu_free = a;
+    st.cache_sheaves[id as usize].percpu[1].rcu_free = b;
+    st.current_cpu = 1;
+    st.sheaf_lock(id).unwrap();
+    assert!(flush_rcu_free(&mut st, id).is_err());
+    st.sheaf_unlock(id).unwrap();
+    assert!(flush_rcu_free(&mut st, id).unwrap());
+    assert_eq!(
+        st.rcu.pending_slice()[0],
+        Some((RcuKind::SheafNoBarn(b, id), 0))
+    );
+    assert_eq!(st.cache_sheaves[id as usize].percpu[0].rcu_free, a);
+    assert!(!flush_rcu_free(&mut st, id).unwrap());
+    st.cache_sheaves[id as usize].percpu[1].rcu_free = st.sheaf_pool.alloc(id, 4).unwrap();
+    let saved = st.cache_sheaves[id as usize].percpu[1].rcu_free;
+    for _ in 1..slub::rcu::RCU_QUEUE_CAP {
+        let x = st.sheaf_pool.alloc(id, 4).unwrap();
+        st.rcu.call_rcu(RcuKind::SheafNoBarn(x, id)).unwrap();
+    }
+    assert_eq!(
+        flush_rcu_free(&mut st, id),
+        Err(slub::slab::SlabError::RcuQueueOverflow)
+    );
+    assert_eq!(st.cache_sheaves[id as usize].percpu[1].rcu_free, saved);
+    assert_eq!(st.cpus[1].preempt_depth, 0);
+}
+
+#[test]
+fn nested_slab_callbacks_progress_at_capacity() {
+    for (initial, count, direct) in [
+        (31, 2, false),
+        (32, 2, false),
+        (32, 40, false),
+        (31, 2, true),
+    ] {
+        let mut m = seeded_model();
+        seed_blocks(&mut m, 805, count);
+        let mut st = SlubState::new();
+        let mut c = test_cache(SLAB_TYPESAFE_BY_RCU);
+        c.oo.x = 1;
+        c.min = c.oo;
+        let id = st.registry.insert(c).unwrap();
+        let sh = st.sheaf_pool.alloc(id, count as u32).unwrap();
+        let mut pfns = Vec::new();
+        for i in 0..count {
+            let s = new_slab(
+                &mut st,
+                &mut m,
+                &[ZONE_DMA],
+                id,
+                0,
+                SLAB_ALLOC_DEFAULT,
+                NUMA_NO_NODE,
+            )
+            .unwrap()
+            .unwrap();
+            pfns.push(s.base_pfn);
+            let mut out = [0];
+            slub::slab::alloc_from_new_slab(
+                &mut m,
+                &mut st.node_lists[id as usize],
+                &c,
+                s.base_pfn,
+                &mut out,
+                1,
+            )
+            .unwrap();
+            st.sheaf_pool.get_mut(sh).unwrap().objects[i] = out[0];
+        }
+        st.sheaf_pool.get_mut(sh).unwrap().size = count as u32;
+        if !direct {
+            st.rcu.call_rcu(RcuKind::SheafNoBarn(sh, id)).unwrap();
+        }
+        for _ in usize::from(!direct)..initial {
+            let x = st.sheaf_pool.alloc(id, 4).unwrap();
+            st.rcu.call_rcu(RcuKind::SheafNoBarn(x, id)).unwrap();
+        }
+        if direct {
+            // Outside callback dispatch the original capacity gate holds.
+            let result = slub::sheaf::sheaf_flush_unused(&mut st, &mut m, id, sh);
+            assert_eq!(result, Err(slub::slab::SlabError::RcuQueueOverflow));
+            assert_eq!(st.sheaf_pool.get(sh).unwrap().size, 1);
+            assert_eq!(slabmem::inuse(&m, pfns[0]).unwrap(), 1);
+            assert_eq!(slabmem::inuse(&m, pfns[1]).unwrap(), 0);
+            synchronize_rcu(&mut st, &mut m, &[ZONE_DMA]).unwrap();
+            assert!(!slabmem::is_slab(&m, pfns.pop().unwrap()));
+            slub::rcu::rcu_free_sheaf_nobarn(&mut st, &mut m, &[ZONE_DMA], sh, id).unwrap();
+        } else {
+            synchronize_rcu(&mut st, &mut m, &[ZONE_DMA]).unwrap();
+        }
+        let expected: Vec<_> = pfns
+            .iter()
+            .rev()
+            .map(|&pfn| (RcuKind::Slab(pfn, id), 1))
+            .collect();
+        assert_eq!(st.rcu.pending_len(), expected.len());
+        assert_eq!(
+            st.rcu.pending(&m).collect::<Result<Vec<_>, _>>().unwrap(),
+            expected
+        );
+        assert!(st.sheaf_pool.get(sh).is_err());
+        synchronize_rcu(&mut st, &mut m, &[ZONE_DMA]).unwrap();
+        assert_eq!(st.rcu.pending_len(), 0);
+        assert_eq!(st.vmstat.unreclaimable_b, 0);
     }
 }

@@ -28,7 +28,7 @@
 //! Every item cites the frozen baseline (v7.3.9 `d88db0afbbce`).
 
 use crate::cache::{SLAB_STORE_USER, SLAB_TYPESAFE_BY_RCU};
-use crate::sheaf::{SlubState, virt_to_slab};
+use crate::sheaf::{virt_to_slab, SlubState};
 use crate::slab::SlabError;
 
 /// `ZERO_SIZE_PTR` (include/linux/slab.h:271 — `((void *)16)`).

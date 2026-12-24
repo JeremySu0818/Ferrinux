@@ -40,8 +40,8 @@
 //! (page_alloc.c:1901-1902; [`crate::slab`] `alloc_slab_page`).
 
 use crate::geometry::{PAGE_SHIFT, PAGE_SIZE};
-use crate::slab::{MAX_OBJS_PER_SLAB, SlabError, object_address, object_index};
-use buddy::{BuddyObjModel, PGTY_SLAB, PageData, PageObj};
+use crate::slab::{object_address, object_index, SlabError, MAX_OBJS_PER_SLAB};
+use buddy::{BuddyObjModel, PageData, PageObj, PGTY_SLAB};
 
 /// slub.c:197 `SL_partial = PG_workingset` — the node-partial-list
 /// membership flag (set_pair `set_node_partial_state`, slub.c:3596-3600).

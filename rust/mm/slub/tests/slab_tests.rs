@@ -23,18 +23,18 @@
 //! is the buddy free's `page_type` reset.
 
 use buddy::{
-    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
-    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, ZONE_DMA32, zone_spans,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA, ZONE_DMA32,
 };
 use memblock::RegionList;
 use slub::cache::{KmemCache, SLAB_RECLAIM_ACCOUNT};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
 use slub::slab::{
-    CACHE_CAP, CacheRegistry, MAX_OBJS_PER_SLAB, NUMA_NO_NODE, NodeLists,
-    SLAB_ALLOC_DEFAULT, SLAB_ALLOC_NOLOCK, SlabAlloc, SlabError, SlabObjIter, SlabVmstat,
     alloc_flags_allow_spinning, alloc_from_new_slab, alloc_slab_page, allocate_slab,
-    build_slab_freelist, free_slab, object_address, object_index, slab_address,
+    build_slab_freelist, free_slab, object_address, object_index, slab_address, CacheRegistry,
+    NodeLists, SlabAlloc, SlabError, SlabObjIter, SlabVmstat, CACHE_CAP, MAX_OBJS_PER_SLAB,
+    NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SLAB_ALLOC_NOLOCK,
 };
 use slub::slabmem;
 
@@ -167,7 +167,11 @@ fn seeded_model() -> Model {
 
 /// The fixture zone of a pfn (the two-zone layout).
 fn seed_zone(pfn: u64) -> usize {
-    if pfn < 0x1000 { ZONE_DMA } else { ZONE_DMA32 }
+    if pfn < 0x1000 {
+        ZONE_DMA
+    } else {
+        ZONE_DMA32
+    }
 }
 
 /// The fixture zonelist (the populated zones DESCENDING — the payload
@@ -189,7 +193,7 @@ fn a1_object_addressing() {
     assert_eq!(object_address(0x100, 64, 0), 0x100000);
     assert_eq!(object_address(0x100, 64, 5), 0x100140); // +320
     assert_eq!(object_address(0x100, 256, 3), 0x100300); // +768
-    // The inverse (object_index — the free-side conversion).
+                                                         // The inverse (object_index — the free-side conversion).
     assert_eq!(object_index(0x100, 64, 0x100140).unwrap(), 5);
     assert_eq!(object_index(0x100, 64, 0x100000).unwrap(), 0);
     // Fail-loud: below the base / not stride-aligned.

@@ -193,6 +193,7 @@
         "docs/evidence/vma-boundaries/",
         "docs/evidence/cache-shrink/",
         "docs/evidence/reclaim/",
+        "docs/evidence/review-8ccb9f7/",
         "docs/evidence/mb5c-memblock-20261217/",
         "tests/golden/ferrinux-mb5c-reg.log",
         "tests/golden/ferrinux-mb5c-reg.meta",

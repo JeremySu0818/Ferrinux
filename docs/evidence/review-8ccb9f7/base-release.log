@@ -1,0 +1,41 @@
+   Compiling e820 v0.0.0 (/tmp/ferrinux-review.FuBgpk/base/rust/arch/x86/kernel/e820)
+   Compiling memblock v0.0.0 (/tmp/ferrinux-review.FuBgpk/base/rust/mm/memblock)
+   Compiling buddy v0.0.0 (/tmp/ferrinux-review.FuBgpk/base/rust/mm/page_alloc)
+   Compiling slub v0.0.0 (/tmp/ferrinux-review.FuBgpk/base/rust/mm/slub)
+    Finished `release` profile [optimized] target(s) in 3.66s
+     Running tests/large_tests.rs (target/release/deps/large_tests-c5ff6110c5aa531c)
+
+running 5 tests
+test kfree_interior_address_frees_whole_range ... FAILED
+test double_kfree_large_is_noop ... FAILED
+test kfree_null_and_unknown_are_noops ... ok
+test kfree_slab_object_uses_slab_path ... ok
+test kfree_large_returns_page_and_accounting ... FAILED
+
+failures:
+
+---- kfree_interior_address_frees_whole_range stdout ----
+
+thread 'kfree_interior_address_frees_whole_range' (525) panicked at mm/slub/tests/large_tests.rs:149:5:
+assertion failed: state.large_kmalloc.is_empty()
+
+---- double_kfree_large_is_noop stdout ----
+
+thread 'double_kfree_large_is_noop' (524) panicked at mm/slub/tests/large_tests.rs:187:55:
+called `Result::unwrap()` on an `Err` value: Buddy(FreeOnFreePage { pfn: 1004 })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- kfree_large_returns_page_and_accounting stdout ----
+
+thread 'kfree_large_returns_page_and_accounting' (526) panicked at mm/slub/tests/large_tests.rs:112:5:
+assertion failed: state.large_kmalloc.is_empty()
+
+
+failures:
+    double_kfree_large_is_noop
+    kfree_interior_address_frees_whole_range
+    kfree_large_returns_page_and_accounting
+
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test large_tests`

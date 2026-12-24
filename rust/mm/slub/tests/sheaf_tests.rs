@@ -21,25 +21,25 @@
 //! model (the M-B.11d-d TEST_CAP 64 pattern).
 
 use buddy::{
-    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
-    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, ZONE_DMA32, zone_spans,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA, ZONE_DMA32,
 };
 use memblock::RegionList;
-use slub::cache::{KmemCache, SLAB_KMALLOC, calculate_min_partial};
+use slub::cache::{calculate_min_partial, KmemCache, SLAB_KMALLOC};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
 use slub::kmalloc::KmallocCacheType;
 use slub::sheaf::{
     __alloc_empty_sheaf, __kmem_cache_free_bulk, __pcs_replace_empty_main, __slab_free,
-    __slab_try_return_freelist, Barn, DetachedFreelist, GFP_CONSTRAINT_MASK, GFP_KERNEL,
-    GFP_NOWAIT, GFP_RECLAIM_MASK, GFP_SLAB_BUG_MASK, NR_POSSIBLE_CPUS, OBJCGS_CLEAR_MASK,
-    SHEAF_BOOTSTRAP, SHEAF_CAP, SHEAF_NONE, SHEAF_POOL_CAP, SlubState, alloc_from_pcs,
-    build_detached_freelist, free_empty_sheaf, get_from_partial, get_from_partial_node,
-    init_percpu_sheaves, kmalloc_charge, kmalloc_index_decode, kmalloc_objs, kmalloc_type_decode,
-    kmem_cache_alloc, new_slab, refill_sheaf, sheaf_flush_unused, size_mul,
+    __slab_try_return_freelist, alloc_from_pcs, build_detached_freelist, free_empty_sheaf,
+    get_from_partial, get_from_partial_node, init_percpu_sheaves, kmalloc_charge,
+    kmalloc_index_decode, kmalloc_objs, kmalloc_type_decode, kmem_cache_alloc, new_slab,
+    refill_sheaf, sheaf_flush_unused, size_mul, Barn, DetachedFreelist, SlubState,
+    GFP_CONSTRAINT_MASK, GFP_KERNEL, GFP_NOWAIT, GFP_RECLAIM_MASK, GFP_SLAB_BUG_MASK,
+    NR_POSSIBLE_CPUS, OBJCGS_CLEAR_MASK, SHEAF_BOOTSTRAP, SHEAF_CAP, SHEAF_NONE, SHEAF_POOL_CAP,
 };
 use slub::slab::{
-    NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError, alloc_from_new_slab, object_address,
+    alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
 };
 use slub::slabmem;
 
@@ -186,7 +186,11 @@ fn seeded_model() -> Model {
 
 /// The fixture zone of a pfn (the two-zone layout).
 fn seed_zone(pfn: u64) -> usize {
-    if pfn < 0x1000 { ZONE_DMA } else { ZONE_DMA32 }
+    if pfn < 0x1000 {
+        ZONE_DMA
+    } else {
+        ZONE_DMA32
+    }
 }
 
 /// The fixture zonelist (the populated zones DESCENDING — the payload
@@ -886,7 +890,7 @@ fn sh6_refill_collection() {
     .base_pfn;
     assert_eq!(s402, 402);
     take_from_slab(&mut state, &mut model, a, 402, &mut out, 63); // 1 free
-    // The partial: [P402, P400, P401] (the P402 add HEAD).
+                                                                  // The partial: [P402, P400, P401] (the P402 add HEAD).
     let lists = &state.node_lists[a as usize];
     assert_eq!(lists.partial_at(&model, 0).unwrap(), 402);
     // The refill (min = max = 2): NOTE — the baseline's to_fill =
@@ -1883,12 +1887,10 @@ fn lp1_large_path_success_order2() {
     assert!(!state.large_kmalloc.contains(404));
     assert!(!state.large_kmalloc.contains(399));
     // The buddy supply consumed (the o2 list empty — conservation).
-    assert!(
-        model
-            .rmqueue(ZONE_DMA, 2, 0, MIGRATE_UNMOVABLE)
-            .unwrap()
-            .is_none()
-    );
+    assert!(model
+        .rmqueue(ZONE_DMA, 2, 0, MIGRATE_UNMOVABLE)
+        .unwrap()
+        .is_none());
 }
 
 #[test]

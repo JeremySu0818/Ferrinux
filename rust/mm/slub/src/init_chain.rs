@@ -98,21 +98,21 @@ use core::fmt::Write;
 
 use crate::boot::{self, EINVAL};
 use crate::cache::{
-    KmemCache, KmemCacheArgs, SLAB_HWCACHE_ALIGN, SLAB_NO_SHEAVES, SlabFlags,
-    calculate_min_partial, calculate_sheaf_capacity,
+    calculate_min_partial, calculate_sheaf_capacity, KmemCache, KmemCacheArgs, SlabFlags,
+    SLAB_HWCACHE_ALIGN, SLAB_NO_SHEAVES,
 };
 use crate::geometry::OrderConfig;
-use crate::init::{self, SLUB_MAX_ORDER, SLUB_MIN_OBJECTS, SLUB_MIN_ORDER, cache_line_size};
+use crate::init::{self, cache_line_size, SLUB_MAX_ORDER, SLUB_MIN_OBJECTS, SLUB_MIN_ORDER};
 use crate::kmalloc::{
-    self, KMALLOC_CREATE_INDEXES, KMALLOC_INFO_SIZE, KMALLOC_NAMES, KMALLOC_SHIFT_HIGH,
-    KmallocCacheType,
+    self, KmallocCacheType, KMALLOC_CREATE_INDEXES, KMALLOC_INFO_SIZE, KMALLOC_NAMES,
+    KMALLOC_SHIFT_HIGH,
 };
 use crate::sheaf::{
-    self, __alloc_empty_sheaf, Barn, KMALLOC_CACHE_MISSING, NR_POSSIBLE_CPUS, SlabAllocContext,
-    SlubState, init_percpu_sheaves, new_slab,
+    self, __alloc_empty_sheaf, init_percpu_sheaves, new_slab, Barn, SlabAllocContext, SlubState,
+    KMALLOC_CACHE_MISSING, NR_POSSIBLE_CPUS,
 };
 use crate::slab::{
-    NUMA_NO_NODE, NodeLists, SLAB_ALLOC_DEFAULT, SlabError, SlabObjIter, build_slab_freelist,
+    build_slab_freelist, NodeLists, SlabError, SlabObjIter, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
 };
 
 // ---------------------------------------------------------------------------
@@ -499,9 +499,9 @@ pub fn early_kmem_cache_node_alloc(
     // 4. the iter + obj0 (the node struct).
     let mut iter = SlabObjIter::new();
     let _n_addr = iter.next_address(base_pfn, s.size); // obj0 — the iter advances to obj1.
-    // [BUG_ON(!n) (:7876) — the iter always yields obj0 (a fresh slab)
-    //  — dead.]
-    // set_freepointer(kmem_cache_node, n, NULL) (:7877).
+                                                       // [BUG_ON(!n) (:7876) — the iter always yields obj0 (a fresh slab)
+                                                       //  — dead.]
+                                                       // set_freepointer(kmem_cache_node, n, NULL) (:7877).
     crate::slabmem::set_freepointer(model, base_pfn, s.size, s.offset, 0, -1)?;
 
     // 5. the inuse + the freelist build (the iter at obj1).

@@ -916,15 +916,15 @@ symbols = ["kmem_cache_alloc_node", "kmem_cache_zalloc", "kmem_cache_shrink", "_
 rust = ["rust/mm/slub/src/shrink.rs", "rust/mm/slub/src/sheaf.rs", "rust/mm/slub/src/slab.rs", "rust/mm/slub/src/rcu.rs"]
 kconfig = ["CONFIG_SLUB", "CONFIG_SMP", "CONFIG_TREE_RCU"]
 status = "partial-model"
-deviations = ["Single node and BSP flush, bounded queue, no reader-side grace periods or runtime hotplug"]
-evidence = ["rust/mm/slub/tests/shrink_tests.rs", "docs/evidence/cache-shrink/"]
+deviations = ["Single node and current CPU flush, bounded external queue, no reader-side grace periods or runtime hotplug"]
+evidence = ["rust/mm/slub/tests/shrink_tests.rs", "docs/evidence/cache-shrink/", "docs/evidence/review-8ccb9f7/"]
 
 [[unit]]
 id = "reclaim-retention"
 upstream = ["mm/slub.c"]
-symbols = ["pcs_flush_all", "__pcs_flush_all_cpu", "rcu_free_sheaf_nobarn"]
-rust = ["rust/mm/slub/src/rcu.rs", "rust/mm/slub/src/flush.rs"]
+symbols = ["pcs_flush_all", "__pcs_flush_all_cpu", "flush_rcu_sheaf", "rcu_free_sheaf_nobarn", "free_slab", "free_large_kmalloc"]
+rust = ["rust/mm/slub/src/rcu.rs", "rust/mm/slub/src/flush.rs", "rust/mm/slub/src/sheaf.rs", "rust/mm/slub/src/large.rs"]
 kconfig = ["CONFIG_SLUB", "CONFIG_SMP", "CONFIG_TREE_RCU"]
 status = "partial-model"
-deviations = ["Bounded fail-loud callback queue with ownership retention on overflow, callback failure and failed spare flushes (upstream RCU enqueue and callbacks are infallible); single-node BSP flush, no reader-side grace periods"]
-evidence = ["rust/mm/slub/tests/rcu_tests.rs", "rust/mm/slub/tests/flush_tests.rs", "docs/evidence/reclaim/"]
+deviations = ["External enqueue remains bounded. Nested overflow uses detached slab links. Current CPU flush and simulated grace periods only. Large frees retain the model buddy-first error path."]
+evidence = ["rust/mm/slub/tests/rcu_tests.rs", "rust/mm/slub/tests/flush_tests.rs", "docs/evidence/reclaim/", "docs/evidence/review-8ccb9f7/"]

@@ -66,15 +66,15 @@
 use buddy::BuddyObjModel;
 
 use crate::cache::{KmemCache, SIZEOF_VOID_P, SLAB_KMALLOC, SLAB_SHEAF_OBJECTS_OFFSET};
-use crate::geometry::{MAX_PAGE_ORDER, PAGE_SIZE, fls, get_order};
+use crate::geometry::{fls, get_order, MAX_PAGE_ORDER, PAGE_SIZE};
 use crate::gfp;
 use crate::kmalloc::{
-    KMALLOC_MAX_CACHE_SIZE, KMALLOC_SIZE_INDEX, KmallocCacheType, NR_KMALLOC_TYPES, size_index_elem,
+    size_index_elem, KmallocCacheType, KMALLOC_MAX_CACHE_SIZE, KMALLOC_SIZE_INDEX, NR_KMALLOC_TYPES,
 };
 use crate::slab::{
-    CACHE_CAP, CacheRegistry, LargeKmallocTable, MAX_OBJS_PER_SLAB, NUMA_NO_NODE, NodeLists,
-    SLAB_ALLOC_DEFAULT, SlabAlloc, SlabError, SlabVmstat, alloc_flags_allow_spinning,
-    alloc_from_new_slab, allocate_slab, object_address, object_index,
+    alloc_flags_allow_spinning, alloc_from_new_slab, allocate_slab, object_address, object_index,
+    CacheRegistry, LargeKmallocTable, NodeLists, SlabAlloc, SlabError, SlabVmstat, CACHE_CAP,
+    MAX_OBJS_PER_SLAB, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
 };
 
 // ---------------------------------------------------------------------------
@@ -1216,8 +1216,16 @@ pub fn sheaf_flush_unused(
     }
     let mut buf = [0u64; SHEAF_CAP];
     buf[..size as usize].copy_from_slice(&state.sheaf_pool.get(sheaf_id)?.objects[..size as usize]);
-    __kmem_cache_free_bulk(state, model, cache_id, &mut buf[..size as usize])?;
-    state.sheaf_pool.get_mut(sheaf_id)?.size = 0;
+    // Each detached group commits independently. On error only the
+    // compacted, uncommitted prefix may still be owned by the sheaf.
+    let mut remaining = size as usize;
+    while remaining != 0 {
+        let next = free_bulk_group(state, model, cache_id, &mut buf, remaining)?;
+        let sheaf = state.sheaf_pool.get_mut(sheaf_id)?;
+        sheaf.objects[..next].copy_from_slice(&buf[..next]);
+        sheaf.size = next as u32;
+        remaining = next;
+    }
     Ok(())
 }
 
@@ -1421,7 +1429,7 @@ pub fn __slab_free(
         && (was_full || crate::slabmem::on_partial(model, base_pfn)?)
         && state.node_lists[df.cache_id as usize].partial_len() as u32 >= s.min_partial
         && s.flags & crate::cache::SLAB_TYPESAFE_BY_RCU != 0
-        && state.rcu.pending_len() == crate::rcu::RCU_QUEUE_CAP
+        && !state.rcu.can_defer_slab()
     {
         return Err(SlabError::RcuQueueOverflow);
     }
@@ -1558,20 +1566,23 @@ pub fn __kmem_cache_free_bulk(
     p: &mut [u64],
 ) -> Result<(), SlabError> {
     let mut size = p.len();
-    if size == 0 {
-        return Ok(());
-    }
-    loop {
-        let mut df = DetachedFreelist::NONE;
-        size = build_detached_freelist(state, model, cache_id, p, size, &mut df)?;
-        // [The !df.slab / kfence_free branches — dead (s given; kfence
-        //  off — recorded).]
-        __slab_free(state, model, df)?;
-        if size == 0 {
-            break;
-        }
+    while size != 0 {
+        size = free_bulk_group(state, model, cache_id, p, size)?;
     }
     Ok(())
+}
+
+fn free_bulk_group(
+    state: &mut SlubState,
+    model: &mut BuddyObjModel<'_>,
+    cache_id: u32,
+    p: &mut [u64],
+    size: usize,
+) -> Result<usize, SlabError> {
+    let mut df = DetachedFreelist::NONE;
+    let remaining = build_detached_freelist(state, model, cache_id, p, size, &mut df)?;
+    __slab_free(state, model, df)?;
+    Ok(remaining)
 }
 
 // ---------------------------------------------------------------------------

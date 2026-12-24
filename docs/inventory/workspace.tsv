@@ -63,8 +63,8 @@ tick	rust/kernel/time/tick/Cargo.toml	yes	1
 time-timer	rust/kernel/time/timer/Cargo.toml	yes	4
 timekeeping	rust/kernel/time/timekeeping/Cargo.toml	yes	1
 tsc	rust/arch/x86/kernel/tsc/Cargo.toml	yes	1
-vmalloc	rust/mm/vmalloc/Cargo.toml	yes	8
-workqueue	rust/kernel/workqueue/Cargo.toml	yes	1
+vmalloc	rust/mm/vmalloc/Cargo.toml	yes	10
+workqueue	rust/kernel/workqueue/Cargo.toml	yes	2
 x86-hpet	rust/arch/x86/kernel/hpet/Cargo.toml	yes	2
 x86-irq	rust/arch/x86/kernel/irq/Cargo.toml	yes	1
 x86-signal	rust/arch/x86/kernel/signal/Cargo.toml	yes	1

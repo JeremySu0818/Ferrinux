@@ -20,15 +20,15 @@
 //! attempts fail (slub.c:3470-3479).
 
 use buddy::{
-    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
-    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
-use slub::cache::{KmemCache, calculate_min_partial};
+use slub::cache::{calculate_min_partial, KmemCache};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
-use slub::sheaf::{GFP_KERNEL, SlubState, new_slab};
-use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, free_slab, object_address};
+use slub::sheaf::{new_slab, SlubState, GFP_KERNEL};
+use slub::slab::{free_slab, object_address, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 use slub::slabmem;
 
 type Model = BuddyObjModel<'static>;

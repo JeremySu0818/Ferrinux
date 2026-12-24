@@ -27,8 +27,8 @@
 use buddy::BuddyObjModel;
 
 use crate::free::{can_free_to_pcs, free_to_pcs};
-use crate::sheaf::{__slab_free, DetachedFreelist, SlubState, cache_snapshot, virt_to_slab};
-use crate::slab::{SlabError, object_index};
+use crate::sheaf::{__slab_free, cache_snapshot, virt_to_slab, DetachedFreelist, SlubState};
+use crate::slab::{object_index, SlabError};
 
 /// The `deferred_percpu_work.objects` bound (the upstream llist
 /// is unbounded; the model fails loud past this).

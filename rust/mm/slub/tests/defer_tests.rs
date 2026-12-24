@@ -5,17 +5,17 @@
 //! object defers and only `run_deferred_work` frees it.
 
 use buddy::{
-    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
-    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
-use slub::defer::{DEFER_QUEUE_CAP, defer_free, kfree_nolock, run_deferred_work};
+use slub::defer::{defer_free, kfree_nolock, run_deferred_work, DEFER_QUEUE_CAP};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
-use slub::sheaf::{SlubState, new_slab};
+use slub::sheaf::{new_slab, SlubState};
 use slub::slab::{
-    NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError, alloc_from_new_slab, object_address,
+    alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
 };
 use slub::slabmem;
 

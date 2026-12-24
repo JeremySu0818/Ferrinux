@@ -324,6 +324,7 @@ Search by unit or label. Each link opens the unit notes or the artifact director
 - [res-seqdump](res-seqdump/README.md)
 - [res-split](res-split/README.md)
 - [res-walk](res-walk/README.md)
+- [review-8ccb9f7](review-8ccb9f7/README.md)
 - [selection](selection/README.md)
 - [selection-entry](selection-entry/README.md)
 - [shrinker-free](shrinker-free/README.md)
@@ -351,3 +352,4 @@ Search by unit or label. Each link opens the unit notes or the artifact director
 - [vfs-range](vfs-range/README.md)
 - [vma-boundaries](vma-boundaries/README.md)
 - [walk-range](walk-range/README.md)
+- [workqueue-oracle](workqueue-oracle/README.md)

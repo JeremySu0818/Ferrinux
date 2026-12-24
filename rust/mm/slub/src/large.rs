@@ -47,7 +47,8 @@ pub fn free_large_kmalloc(
     //  -(PAGE_SIZE << order))` + `__ClearPageLargeKmalloc`.
     let bytes = (PAGE_SIZE as u64) << order;
     state.vmstat.unreclaimable_b = state.vmstat.unreclaimable_b.saturating_sub(bytes);
-    debug_assert!(state.large_kmalloc.remove(base_pfn));
+    let removed = state.large_kmalloc.remove(base_pfn);
+    debug_assert!(removed);
     Ok(())
 }
 

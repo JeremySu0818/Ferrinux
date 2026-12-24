@@ -24,10 +24,11 @@ use buddy::BuddyObjModel;
 
 use crate::cache::{KmemCache, SLAB_TYPESAFE_BY_RCU};
 use crate::sheaf::{
-    MAX_EMPTY_SHEAVES, MAX_FULL_SHEAVES, SHEAF_NONE, SlubState, free_empty_sheaf,
-    sheaf_flush_unused,
+    free_empty_sheaf, sheaf_flush_unused, SlubState, MAX_EMPTY_SHEAVES, MAX_FULL_SHEAVES,
+    SHEAF_NONE,
 };
-use crate::slab::{SlabError, free_slab};
+use crate::slab::{free_slab, SlabError};
+use crate::slabmem::{self, PARTIAL_NULL};
 
 /// The deferred reclamation work: a sheaf or a slab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +49,12 @@ pub const RCU_QUEUE_CAP: usize = 32;
 pub struct RcuQueue {
     pending: [Option<(RcuKind, u64)>; RCU_QUEUE_CAP],
     len: usize,
+    // A running sheaf can retire many slabs even when the FIFO is full.
+    // Like slab->rcu_head, each detached slab owns its own continuation.
+    dispatching: bool,
+    first: u64,
+    last: u64,
+    linked: usize,
     /// The number of completed grace periods.
     pub completed_gp: u64,
 }
@@ -58,13 +65,17 @@ impl RcuQueue {
         Self {
             pending: [None; RCU_QUEUE_CAP],
             len: 0,
+            dispatching: false,
+            first: PARTIAL_NULL,
+            last: PARTIAL_NULL,
+            linked: 0,
             completed_gp: 0,
         }
     }
 
     /// `call_rcu()`: defer `kind` until the next grace period.
     pub fn call_rcu(&mut self, kind: RcuKind) -> Result<(), SlabError> {
-        if self.len >= RCU_QUEUE_CAP {
+        if self.pending_len() >= RCU_QUEUE_CAP {
             return Err(SlabError::RcuQueueOverflow);
         }
         self.pending[self.len] = Some((kind, self.completed_gp));
@@ -74,26 +85,81 @@ impl RcuQueue {
 
     /// The number of deferred callbacks awaiting a grace period.
     pub fn pending_len(&self) -> usize {
-        self.len
+        self.len + self.linked
     }
 
-    /// The queued callbacks front-first (FIFO order, with their
+    pub(crate) fn can_defer_slab(&self) -> bool {
+        self.dispatching || self.pending_len() < RCU_QUEUE_CAP
+    }
+
+    fn defer_slab(
+        &mut self,
+        model: &mut BuddyObjModel<'_>,
+        pfn: u64,
+        cache: u32,
+    ) -> Result<(), SlabError> {
+        if self.len < RCU_QUEUE_CAP || !self.dispatching {
+            return self.call_rcu(RcuKind::Slab(pfn, cache));
+        }
+        // The slab is off the partial list. Its two link words now store
+        // the next PFN and enqueue generation until promoted to the FIFO.
+        slabmem::set_list_next(model, pfn, PARTIAL_NULL)?;
+        slabmem::set_list_prev(model, pfn, self.completed_gp)?;
+        if self.linked == 0 {
+            self.first = pfn;
+        } else {
+            slabmem::set_list_next(model, self.last, pfn)?;
+        }
+        self.last = pfn;
+        self.linked += 1;
+        Ok(())
+    }
+
+    /// The inline prefix of the queued callbacks (FIFO order, with their
     /// enqueue-generation tags) — the ownership audit view for
     /// retention checks.
     pub fn pending_slice(&self) -> &[Option<(RcuKind, u64)>] {
         &self.pending[..self.len]
     }
 
-    /// Remove the successfully-run entry at `index`, shifting the
-    /// entries behind it (the unrun remainder and anything the
-    /// dispatch appended during the grace period) one slot
-    /// forward.
-    fn remove_at(&mut self, index: usize) {
-        for j in index..self.len - 1 {
-            self.pending[j] = self.pending[j + 1];
-        }
-        self.pending[self.len - 1] = None;
+    /// Include the slab-owned suffix in the ownership audit.
+    pub fn pending<'a>(
+        &'a self,
+        model: &'a BuddyObjModel<'_>,
+    ) -> impl Iterator<Item = Result<(RcuKind, u64), SlabError>> + 'a {
+        let mut pfn = self.first;
+        self.pending_slice()
+            .iter()
+            .flatten()
+            .copied()
+            .map(Ok)
+            .chain((0..self.linked).map(move |_| {
+                let item = (
+                    RcuKind::Slab(pfn, slabmem::cache_id(model, pfn)?),
+                    slabmem::list_prev(model, pfn)?,
+                );
+                pfn = slabmem::list_next(model, pfn)?;
+                Ok(item)
+            }))
+    }
+
+    fn pop_completed(&mut self, model: &BuddyObjModel<'_>) -> Result<(), SlabError> {
+        self.pending.copy_within(1..self.len, 0);
         self.len -= 1;
+        self.pending[self.len] = None;
+        if self.linked != 0 {
+            let pfn = self.first;
+            let cache = slabmem::cache_id(model, pfn)?;
+            let gp = slabmem::list_prev(model, pfn)?;
+            self.first = slabmem::list_next(model, pfn)?;
+            self.linked -= 1;
+            if self.linked == 0 {
+                self.last = PARTIAL_NULL;
+            }
+            self.pending[self.len] = Some((RcuKind::Slab(pfn, cache), gp));
+            self.len += 1;
+        }
+        Ok(())
     }
 }
 
@@ -174,31 +240,27 @@ pub fn free_slab_deferred(
 ) -> Result<(), SlabError> {
     let flags = state.registry.get(cache_id)?.flags;
     if flags & SLAB_TYPESAFE_BY_RCU != 0 {
-        state.rcu.call_rcu(RcuKind::Slab(base_pfn, cache_id))
+        state.rcu.defer_slab(model, base_pfn, cache_id)
     } else {
         rcu_free_slab(state, model, cache_id, base_pfn)
     }
 }
 
-/// `pcs_flush_all`'s `rcu_free` take (slub.c:3048-3073): move
-/// `pcs->rcu_free` into the deferred queue (`call_rcu` with
-/// `rcu_free_sheaf_nobarn`). Returns whether a sheaf was deferred.
-/// On a rejected handoff (the bounded queue's
-/// [`SlabError::RcuQueueOverflow`]) the sheaf returns to its slot:
-/// upstream `call_rcu` is infallible, so the model must never be
-/// the place pending work disappears.
+/// flush_rcu_sheaf (mm/slub.c:4130-4149). Detach under the local
+/// lock and enqueue after unlocking. A rejected enqueue retains ownership.
 pub fn flush_rcu_free(state: &mut SlubState, cache_id: u32) -> Result<bool, SlabError> {
-    let rcu_free = state.cache_sheaves[cache_id as usize].percpu[0].rcu_free;
-    if rcu_free == SHEAF_NONE {
+    let cpu = state.current_cpu;
+    state.sheaf_lock(cache_id)?;
+    let slot = &mut state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free;
+    let sheaf = core::mem::replace(slot, SHEAF_NONE);
+    state.sheaf_unlock(cache_id)?;
+    if sheaf == SHEAF_NONE {
         return Ok(false);
     }
-    state.cache_sheaves[cache_id as usize].percpu[0].rcu_free = SHEAF_NONE;
-    if let Err(e) = state.rcu.call_rcu(RcuKind::SheafNoBarn(rcu_free, cache_id)) {
-        // The queue rejected the handoff: the sheaf was never
-        // enqueued, so the `pcs->rcu_free` slot keeps owning it
-        // for a later flush (the retention rule — see
-        // `synchronize_rcu`).
-        state.cache_sheaves[cache_id as usize].percpu[0].rcu_free = rcu_free;
+    if let Err(e) = state.rcu.call_rcu(RcuKind::SheafNoBarn(sheaf, cache_id)) {
+        state.sheaf_lock(cache_id)?;
+        state.cache_sheaves[cache_id as usize].percpu[cpu].rcu_free = sheaf;
+        state.sheaf_unlock(cache_id)?;
         return Err(e);
     }
     Ok(true)
@@ -219,21 +281,10 @@ pub fn synchronize_rcu(
 ) -> Result<(), SlabError> {
     // The grace period completes before its callbacks run.
     state.rcu.completed_gp = state.rcu.completed_gp.saturating_add(1);
-    // The entries queued at the start (the queue is dense:
-    // `call_rcu` appends at `len`, the removal below shifts left;
-    // no holes below `len`).
-    let mut initial = state.rcu.len;
-    // The successfully-run entries are removed as they complete,
-    // shifting the next entry into place; `i` stays at the head
-    // of the unrun remainder.
-    let i = 0;
-    while i < initial {
-        let (kind, _gp) = match state.rcu.pending[i] {
-            Some(entry) => entry,
-            // The dense-queue invariant broken: stop without
-            // touching the queue (fail-safe — nothing is lost).
-            None => break,
-        };
+    // Snapshot only the count. Nested callbacks belong to the next GP.
+    for _ in 0..state.rcu.pending_len() {
+        let (kind, _) = state.rcu.pending[0].expect("dense RCU queue");
+        state.rcu.dispatching = true;
         let ran = match kind {
             RcuKind::Sheaf(sheaf_id, cache_id) => {
                 rcu_free_sheaf(state, model, zonelist, sheaf_id, cache_id)
@@ -245,9 +296,9 @@ pub fn synchronize_rcu(
         };
         // On failure the failed callback and everything behind it
         // stay queued; the error stays loud for the next attempt.
+        state.rcu.dispatching = false;
         ran?;
-        state.rcu.remove_at(i);
-        initial -= 1;
+        state.rcu.pop_completed(model)?;
     }
     Ok(())
 }

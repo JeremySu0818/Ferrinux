@@ -919,8 +919,9 @@ fn dump(state: &SlubState, model: &Model) -> String {
     // ORDER is the slub_cpu_dead registry walk order, newest-first:
     // the walk-order witness; the harness harness_dump_W
     // authoritative). Format: W <cb> <cache-name> <size|pfn>.
-    for (kind, _gp) in state.rcu.pending_slice().iter().flatten() {
-        match *kind {
+    for item in state.rcu.pending(model) {
+        let (kind, _gp) = item.unwrap();
+        match kind {
             RcuKind::SheafNoBarn(sheaf_id, cache_id) => {
                 let name = state.registry.get(cache_id).unwrap().name;
                 let size = state.sheaf_pool.get(sheaf_id).unwrap().size;

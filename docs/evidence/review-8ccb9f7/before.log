@@ -1,0 +1,164 @@
+   Compiling slub v0.0.0 (/home/jeremy/ferrinux/rust/mm/slub)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.14s
+     Running tests/rcu_tests.rs (target/debug/deps/rcu_tests-616ff4aa8ee68c92)
+
+running 10 tests
+test current_cpu_flush_locks_and_restores_its_own_slot ... FAILED
+test rcu_queue_overflow_fails_loud ... ok
+test flush_rcu_free_overflow_retry_defers_and_frees_once ... ok
+test flush_rcu_free_overflow_retains_slot ... ok
+test rcu_sheaf_flush_rcu_free_deferred ... ok
+test sync_rcu_callback_failure_preserves_pending_fifo ... ok
+test nested_slab_callbacks_progress_at_capacity ... FAILED
+test sync_rcu_nested_slab_free_waits_next_gp ... ok
+test rcu_slab_deferred_until_grace_period ... ok
+test rcu_slab_non_typesafe_frees_immediately ... ok
+
+failures:
+
+---- current_cpu_flush_locks_and_restores_its_own_slot stdout ----
+
+thread 'current_cpu_flush_locks_and_restores_its_own_slot' (191) panicked at mm/slub/tests/rcu_tests.rs:468:5:
+assertion failed: flush_rcu_free(&mut st, id).is_err()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- nested_slab_callbacks_progress_at_capacity stdout ----
+
+thread 'nested_slab_callbacks_progress_at_capacity' (194) panicked at mm/slub/tests/rcu_tests.rs:510:53:
+called `Result::unwrap()` on an `Err` value: RcuQueueOverflow
+
+
+failures:
+    current_cpu_flush_locks_and_restores_its_own_slot
+    nested_slab_callbacks_progress_at_capacity
+
+test result: FAILED. 8 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test rcu_tests`
+     Running tests/shrink_tests.rs (target/debug/deps/shrink_tests-e62c98195846a2b7)
+
+running 8 tests
+test kmem_cache_zalloc_zeroes_and_alloc_node ... ok
+test do_shrink_discards_empty_and_promotes ... ok
+test do_shrink_full_slab_on_partial_fails_loud ... ok
+test shrink_discard_reverses_the_partial_walk ... FAILED
+test do_shrink_all_empty_returns_zero ... ok
+test shrink_barn_flush_uses_the_same_typesafe_discard_gate ... ok
+test kmem_cache_shrink_flushes_then_shrinks ... ok
+test shrink_defers_typesafe_pages_and_preserves_ownership_on_queue_failure ... ok
+
+failures:
+
+---- shrink_discard_reverses_the_partial_walk stdout ----
+
+thread 'shrink_discard_reverses_the_partial_walk' (209) panicked at mm/slub/tests/shrink_tests.rs:383:61:
+called `Result::unwrap()` on an `Err` value: SheafIdInvalid(4294967295)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    shrink_discard_reverses_the_partial_walk
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test shrink_tests`
+error: 2 targets failed:
+    `-p slub --test rcu_tests`
+    `-p slub --test shrink_tests`
+   Compiling slub v0.0.0 (/home/jeremy/ferrinux/rust/mm/slub)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running tests/rcu_tests.rs (target/debug/deps/rcu_tests-616ff4aa8ee68c92)
+
+running 10 tests
+test current_cpu_flush_locks_and_restores_its_own_slot ... FAILED
+test rcu_queue_overflow_fails_loud ... ok
+test flush_rcu_free_overflow_retains_slot ... ok
+test sync_rcu_nested_slab_free_waits_next_gp ... ok
+test rcu_slab_non_typesafe_frees_immediately ... ok
+test sync_rcu_callback_failure_preserves_pending_fifo ... ok
+test flush_rcu_free_overflow_retry_defers_and_frees_once ... ok
+test nested_slab_callbacks_progress_at_capacity ... FAILED
+test rcu_sheaf_flush_rcu_free_deferred ... ok
+test rcu_slab_deferred_until_grace_period ... ok
+
+failures:
+
+---- current_cpu_flush_locks_and_restores_its_own_slot stdout ----
+
+thread 'current_cpu_flush_locks_and_restores_its_own_slot' (102) panicked at mm/slub/tests/rcu_tests.rs:468:5:
+assertion failed: flush_rcu_free(&mut st, id).is_err()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- nested_slab_callbacks_progress_at_capacity stdout ----
+
+thread 'nested_slab_callbacks_progress_at_capacity' (105) panicked at mm/slub/tests/rcu_tests.rs:510:53:
+called `Result::unwrap()` on an `Err` value: RcuQueueOverflow
+
+
+failures:
+    current_cpu_flush_locks_and_restores_its_own_slot
+    nested_slab_callbacks_progress_at_capacity
+
+test result: FAILED. 8 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test rcu_tests`
+     Running tests/shrink_tests.rs (target/debug/deps/shrink_tests-e62c98195846a2b7)
+
+running 8 tests
+test do_shrink_discards_empty_and_promotes ... ok
+test do_shrink_full_slab_on_partial_fails_loud ... ok
+test shrink_discard_reverses_the_partial_walk ... FAILED
+test kmem_cache_zalloc_zeroes_and_alloc_node ... ok
+test do_shrink_all_empty_returns_zero ... ok
+test shrink_barn_flush_uses_the_same_typesafe_discard_gate ... ok
+test kmem_cache_shrink_flushes_then_shrinks ... ok
+test shrink_defers_typesafe_pages_and_preserves_ownership_on_queue_failure ... ok
+
+failures:
+
+---- shrink_discard_reverses_the_partial_walk stdout ----
+
+thread 'shrink_discard_reverses_the_partial_walk' (120) panicked at mm/slub/tests/shrink_tests.rs:385:5:
+assertion `left == right` failed
+  left: [Some((Slab(3051, 0), 0)), Some((Slab(3050, 0), 0))]
+ right: [Some((Slab(3050, 0), 0)), Some((Slab(3051, 0), 0))]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    shrink_discard_reverses_the_partial_walk
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slub --test shrink_tests`
+error: 2 targets failed:
+    `-p slub --test rcu_tests`
+    `-p slub --test shrink_tests`
+   Compiling workqueue v0.0.0 (/home/jeremy/ferrinux/rust/kernel/workqueue)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.15s
+     Running unittests src/lib.rs (target/debug/deps/workqueue-be52cdac1298e5af)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/pool_tests.rs (target/debug/deps/pool_tests-a0c5f1b9123a76c3)
+
+running 1 test
+test rejected_cpu_leaves_work_and_irq_reusable ... FAILED
+
+failures:
+
+---- rejected_cpu_leaves_work_and_irq_reusable stdout ----
+
+thread 'rejected_cpu_leaves_work_and_irq_reusable' (139) panicked at kernel/workqueue/tests/pool_tests.rs:519:5:
+assertion failed: !st.irqs_off
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rejected_cpu_leaves_work_and_irq_reusable
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p workqueue --test pool_tests`

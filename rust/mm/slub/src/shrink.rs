@@ -19,10 +19,10 @@ use buddy::BuddyObjModel;
 use crate::flush::pcs_flush_all;
 use crate::gfp;
 use crate::sheaf::{
-    SlabAllocContext, SlubState, cache_snapshot, free_empty_sheaf, kmem_cache_alloc,
-    sheaf_flush_unused, slab_alloc_node,
+    cache_snapshot, free_empty_sheaf, kmem_cache_alloc, sheaf_flush_unused, slab_alloc_node,
+    SlabAllocContext, SlubState,
 };
-use crate::slab::{SLAB_ALLOC_DEFAULT, SlabError};
+use crate::slab::{SlabError, SLAB_ALLOC_DEFAULT};
 
 /// `SHRINK_PROMOTE_MAX` (slub.c:8449 — 32).
 pub const SHRINK_PROMOTE_MAX: usize = 32;
@@ -191,13 +191,13 @@ pub fn __kmem_cache_do_shrink(
         }
     }
     if s.flags & crate::cache::SLAB_TYPESAFE_BY_RCU != 0
-        && empties > crate::rcu::RCU_QUEUE_CAP - state.rcu.pending_len()
+        && empties > crate::rcu::RCU_QUEUE_CAP.saturating_sub(state.rcu.pending_len())
     {
         return Err(SlabError::RcuQueueOverflow);
     }
 
     // The surgery walk (`list_for_each_entry_safe` over the chain).
-    let mut discard = LocalChain::new();
+    let mut discard = crate::slabmem::PARTIAL_NULL;
     let mut promote = [LocalChain::new(); SHRINK_PROMOTE_MAX];
     let lists = &mut state.node_lists[cache_id as usize];
     let mut cur = lists.partial_head();
@@ -213,7 +213,14 @@ pub fn __kmem_cache_do_shrink(
             // the full list_move DEL leg (links, bit, count).
             lists.remove_partial(model, pfn)?;
             lists.dec_slabs(objects);
-            chain_push_tail(model, &mut discard, pfn)?;
+            // list_move inserts at the head. Unlike promote, discard
+            // has no later splice that would reverse the walk.
+            crate::slabmem::set_list_next(model, pfn, discard)?;
+            crate::slabmem::set_list_prev(model, pfn, crate::slabmem::PARTIAL_NULL)?;
+            if discard != crate::slabmem::PARTIAL_NULL {
+                crate::slabmem::set_list_prev(model, discard, pfn)?;
+            }
+            discard = pfn;
         } else if free as usize <= SHRINK_PROMOTE_MAX {
             // list_move → promote + free - 1 (:8506): the DEL leg
             // (links only — the bit and nr_partial live on through
@@ -244,7 +251,7 @@ pub fn __kmem_cache_do_shrink(
     // (slab, t, &discard, slab_list) free_slab(s, slab)` — the
     // deferred counterpart; the safe cursor steps BEFORE the record
     // goes away).
-    let mut cur = discard.first;
+    let mut cur = discard;
     while let Some(pfn) = crate::slabmem::resolve_list_link(model, cur)? {
         let next = crate::slabmem::list_next(model, pfn)?;
         crate::rcu::free_slab_deferred(state, model, cache_id, pfn)?;

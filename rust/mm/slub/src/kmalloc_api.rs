@@ -24,8 +24,8 @@ use buddy::BuddyObjModel;
 use crate::geometry::PAGE_SIZE;
 use crate::kmalloc::KMALLOC_MAX_CACHE_SIZE;
 use crate::ksize::ZERO_SIZE_PTR;
-use crate::sheaf::{SlubState, kmalloc_charge, kmalloc_large};
-use crate::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError};
+use crate::sheaf::{kmalloc_charge, kmalloc_large, SlubState};
+use crate::slab::{SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 use crate::{gfp, large};
 
 /// `kmalloc_node(size, flags, node)` (slab.h:1054+):

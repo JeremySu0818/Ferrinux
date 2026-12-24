@@ -29,8 +29,8 @@ use buddy::BuddyObjModel;
 
 use crate::cache::KmemCache;
 use crate::slab::{
-    SlabError, SlabObjIter, SlabVmstat, allocate_slab, build_slab_freelist, free_slab,
-    object_address, object_index,
+    allocate_slab, build_slab_freelist, free_slab, object_address, object_index, SlabError,
+    SlabObjIter, SlabVmstat,
 };
 
 /// One slab of backed objects with a freelist in object memory. The

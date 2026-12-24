@@ -35,8 +35,7 @@ use buddy::BuddyObjModel;
 use crate::free::sheaf_flush_main;
 use crate::rcu::RcuKind;
 use crate::sheaf::{
-    cache_snapshot, free_empty_sheaf, sheaf_flush_unused, SlubState, NR_POSSIBLE_CPUS,
-    SHEAF_NONE,
+    cache_snapshot, free_empty_sheaf, sheaf_flush_unused, SlubState, NR_POSSIBLE_CPUS, SHEAF_NONE,
 };
 use crate::slab::SlabError;
 

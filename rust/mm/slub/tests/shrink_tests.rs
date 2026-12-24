@@ -6,18 +6,18 @@
 //! remaining slabs.
 
 use buddy::{
-    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
-    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
-use slub::sheaf::{GFP_KERNEL, SlubState, new_slab};
+use slub::sheaf::{new_slab, SlubState, GFP_KERNEL};
 use slub::shrink::{
     __kmem_cache_do_shrink, kmem_cache_alloc_node, kmem_cache_shrink, kmem_cache_zalloc,
 };
-use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError, alloc_from_new_slab};
+use slub::slab::{alloc_from_new_slab, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 use slub::slabmem;
 
 /// The live-slab count (the memmap enumeration — the `Q` summary's
@@ -298,7 +298,7 @@ fn kmem_cache_shrink_flushes_then_shrinks() {
 
 #[test]
 fn shrink_defers_typesafe_pages_and_preserves_ownership_on_queue_failure() {
-    use slub::rcu::{RCU_QUEUE_CAP, RcuKind, synchronize_rcu};
+    use slub::rcu::{synchronize_rcu, RcuKind, RCU_QUEUE_CAP};
     for full in [false, true] {
         let mut model = seeded_model();
         let mut state = SlubState::new();
@@ -365,4 +365,30 @@ fn shrink_barn_flush_uses_the_same_typesafe_discard_gate() {
     assert!(slabmem::is_slab(&model, 3060));
     slub::rcu::synchronize_rcu(&mut state, &mut model, &[ZONE_DMA]).unwrap();
     assert!(slab_count(&model) == 0);
+}
+
+#[test]
+fn shrink_discard_reverses_the_partial_walk() {
+    use slub::rcu::RcuKind;
+    let mut model = seeded_model();
+    let mut state = SlubState::new();
+    let mut cache = test_cache("discard-order");
+    cache.sheaf_capacity = 0;
+    cache.flags |= slub::cache::SLAB_TYPESAFE_BY_RCU;
+    let id = state.registry.insert(cache).unwrap();
+    for pfn in [3050, 3051] {
+        make_slab(&mut state, &mut model, id, pfn, 0);
+        state.node_lists[id as usize]
+            .add_partial(&mut model, pfn)
+            .unwrap();
+    }
+    assert_eq!(state.node_lists[id as usize].partial_head(), 3051);
+    kmem_cache_shrink(&mut state, &mut model, &[ZONE_DMA], id).unwrap();
+    assert_eq!(
+        state.rcu.pending_slice(),
+        &[
+            Some((RcuKind::Slab(3050, id), 0)),
+            Some((RcuKind::Slab(3051, id), 0))
+        ]
+    );
 }

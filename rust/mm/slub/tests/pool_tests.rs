@@ -4,15 +4,15 @@
 //! pool release to the buddy.
 
 use buddy::{
-    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
-    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
 use slub::geometry::KmemCacheOrderObjects;
 use slub::gfp;
 use slub::pool::BackedObjectPool;
-use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError};
+use slub::slab::{SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 use slub::slabmem;
 
 type Model = BuddyObjModel<'static>;

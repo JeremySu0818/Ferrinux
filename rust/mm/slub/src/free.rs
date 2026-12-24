@@ -66,11 +66,11 @@ use buddy::BuddyObjModel;
 
 use crate::gfp;
 use crate::sheaf::{
-    __kmem_cache_free_bulk, __slab_free, BarnReplaceResult, DetachedFreelist,
-    SHEAF_BOOTSTRAP, SHEAF_CAP, SHEAF_NONE, SlubState, alloc_empty_sheaf, build_detached_freelist,
-    cache_snapshot, sheaf_flush_unused, virt_to_slab,
+    __kmem_cache_free_bulk, __slab_free, alloc_empty_sheaf, build_detached_freelist,
+    cache_snapshot, sheaf_flush_unused, virt_to_slab, BarnReplaceResult, DetachedFreelist,
+    SlubState, SHEAF_BOOTSTRAP, SHEAF_CAP, SHEAF_NONE,
 };
-use crate::slab::{MAX_OBJS_PER_SLAB, SLAB_ALLOC_DEFAULT, SlabError, object_index};
+use crate::slab::{object_index, SlabError, MAX_OBJS_PER_SLAB, SLAB_ALLOC_DEFAULT};
 
 // ---------------------------------------------------------------------------
 // The constants.

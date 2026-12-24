@@ -5,18 +5,18 @@
 //! the dead-CPU flush without a lock.
 
 use buddy::{
-    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
-    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
 use slub::cache::KmemCache;
 use slub::flush::{__pcs_flush_all_cpu, pcs_flush_all, slub_cpu_dead, slub_cpu_setup};
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
-use slub::rcu::{RcuKind, synchronize_rcu};
-use slub::sheaf::{SHEAF_NONE, SlubState, new_slab};
+use slub::rcu::{synchronize_rcu, RcuKind};
+use slub::sheaf::{new_slab, SlubState, SHEAF_NONE};
 use slub::shrink::kmem_cache_shrink;
-use slub::slab::{NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError, alloc_from_new_slab};
+use slub::slab::{alloc_from_new_slab, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT};
 use slub::slabmem;
 
 type Model = BuddyObjModel<'static>;

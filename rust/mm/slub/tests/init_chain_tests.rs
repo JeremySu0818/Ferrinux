@@ -20,31 +20,31 @@
 //! 2000, 2002, ..., 2010 (k512_N S1..6).
 
 use buddy::{
-    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
-    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
 use slub::boot::{self, EINVAL};
 use slub::cache::{
-    KmemCache, SLAB_CACHE_DMA, SLAB_KMALLOC, SLAB_RECLAIM_ACCOUNT, calculate_min_partial,
+    calculate_min_partial, KmemCache, SLAB_CACHE_DMA, SLAB_KMALLOC, SLAB_RECLAIM_ACCOUNT,
 };
-use slub::geometry::{OO_SHIFT, OrderConfig};
+use slub::geometry::{OrderConfig, OO_SHIFT};
 use slub::init_chain::{
-    BOOT_CACHE_FLAGS, BOOT_KMEM_CACHE_SIZE, CACHE_NONE, ENOMEM, KMEM_CACHE_NODE_SIZE,
-    NODE_BARN_SIZE, NR_CPU_IDS, NR_NODE_IDS, SLAB_STATE_DOWN, SLAB_STATE_FULL, SLAB_STATE_PARTIAL,
-    SLAB_STATE_UP, bootstrap, bootstrap_cache_sheaves, bootstrap_kmalloc_sheaves,
-    create_kmalloc_cache, desc_zalloc, do_kmem_cache_create_tail, early_kmem_cache_node_alloc,
-    init_kmem_cache_nodes, kmem_cache_init, new_kmalloc_cache,
+    bootstrap, bootstrap_cache_sheaves, bootstrap_kmalloc_sheaves, create_kmalloc_cache,
+    desc_zalloc, do_kmem_cache_create_tail, early_kmem_cache_node_alloc, init_kmem_cache_nodes,
+    kmem_cache_init, new_kmalloc_cache, BOOT_CACHE_FLAGS, BOOT_KMEM_CACHE_SIZE, CACHE_NONE, ENOMEM,
+    KMEM_CACHE_NODE_SIZE, NODE_BARN_SIZE, NR_CPU_IDS, NR_NODE_IDS, SLAB_STATE_DOWN,
+    SLAB_STATE_FULL, SLAB_STATE_PARTIAL, SLAB_STATE_UP,
 };
 use slub::kmalloc::{
-    ALL_KMALLOC_TYPES, KMALLOC_CREATE_INDEXES, KMALLOC_INFO_SIZE, KMALLOC_NAMES, KmallocCacheType,
+    KmallocCacheType, ALL_KMALLOC_TYPES, KMALLOC_CREATE_INDEXES, KMALLOC_INFO_SIZE, KMALLOC_NAMES,
 };
 use slub::sheaf::{
-    BSP_CPU, GFP_KERNEL, KMALLOC_CACHE_MISSING, NR_POSSIBLE_CPUS, SHEAF_BOOTSTRAP, SHEAF_NONE,
-    SlubState, init_percpu_sheaves, new_slab,
+    init_percpu_sheaves, new_slab, SlubState, BSP_CPU, GFP_KERNEL, KMALLOC_CACHE_MISSING,
+    NR_POSSIBLE_CPUS, SHEAF_BOOTSTRAP, SHEAF_NONE,
 };
 use slub::slab::{
-    NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError, alloc_from_new_slab, object_address,
+    alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
 };
 use slub::slabmem;
 

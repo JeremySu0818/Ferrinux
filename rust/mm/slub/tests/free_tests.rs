@@ -12,27 +12,26 @@
 //! M-B.11d-d TEST_CAP 64 pattern).
 
 use buddy::{
-    BuddyObjModel, MIGRATE_UNMOVABLE, MemmapSpan, NR_SECTION_ROOTS, PAGES_PER_SECTION, PageArena,
-    SECTION_MAP_SIZE, SectionTable, ZONE_DMA, zone_spans,
+    zone_spans, BuddyObjModel, MemmapSpan, PageArena, SectionTable, MIGRATE_UNMOVABLE,
+    NR_SECTION_ROOTS, PAGES_PER_SECTION, SECTION_MAP_SIZE, ZONE_DMA,
 };
 use memblock::RegionList;
-use slub::cache::{KmemCache, SLAB_KMALLOC, SLAB_TYPESAFE_BY_RCU, calculate_min_partial};
+use slub::cache::{calculate_min_partial, KmemCache, SLAB_KMALLOC, SLAB_TYPESAFE_BY_RCU};
 use slub::free::{
     __free_to_pcs_batch, __pcs_install_empty_sheaf, __pcs_replace_full_main,
-    __sheaf_flush_main_batch, PCS_BATCH_MAX, can_free_to_pcs, free_to_pcs, kmem_cache_free,
-    kmem_cache_free_bulk, sheaf_flush_main, sheaf_try_flush_main,
+    __sheaf_flush_main_batch, can_free_to_pcs, free_to_pcs, kmem_cache_free, kmem_cache_free_bulk,
+    sheaf_flush_main, sheaf_try_flush_main, PCS_BATCH_MAX,
 };
 use slub::geometry::{KmemCacheOrderObjects, OO_SHIFT};
 use slub::gfp;
 use slub::kmalloc::KmallocCacheType;
-use slub::ksize::{__ksize, ZERO_SIZE_PTR, ksize, slab_ksize};
+use slub::ksize::{__ksize, ksize, slab_ksize, ZERO_SIZE_PTR};
 use slub::sheaf::{
-    Barn, BarnReplaceResult, GFP_KERNEL, SHEAF_BOOTSTRAP, SHEAF_NONE, SlubState,
     alloc_from_pcs_bulk, get_from_partial_node, init_percpu_sheaves, kmem_cache_alloc_bulk,
-    new_slab,
+    new_slab, Barn, BarnReplaceResult, SlubState, GFP_KERNEL, SHEAF_BOOTSTRAP, SHEAF_NONE,
 };
 use slub::slab::{
-    NUMA_NO_NODE, SLAB_ALLOC_DEFAULT, SlabError, alloc_from_new_slab, object_address,
+    alloc_from_new_slab, object_address, SlabError, NUMA_NO_NODE, SLAB_ALLOC_DEFAULT,
 };
 use slub::slabmem;
 
@@ -286,17 +285,15 @@ fn sf1_free_to_pcs_push() {
     assert_eq!(sheaf.size, 1);
     assert_eq!(sheaf.objects[0], obj0);
     for (i, idx_obj) in (1..4).enumerate() {
-        assert!(
-            free_to_pcs(
-                &mut state,
-                &mut model,
-                &zonelist,
-                a,
-                object_address(900, 64, idx_obj),
-                true
-            )
-            .unwrap()
-        );
+        assert!(free_to_pcs(
+            &mut state,
+            &mut model,
+            &zonelist,
+            a,
+            object_address(900, 64, idx_obj),
+            true
+        )
+        .unwrap());
         assert_eq!(
             state.sheaf_pool.get(main).unwrap().size,
             idx_obj + 1,
@@ -372,7 +369,7 @@ fn sf2_install_empty_sheaf() {
     let e2 = state.sheaf_pool.alloc(a, 4).unwrap();
     state.cache_sheaves[a as usize].percpu[0].main = m2;
     state.cache_sheaves[a as usize].percpu[0].spare = e2; // (spare present)
-    // main size 0 < capacity 4 → branch 2.
+                                                          // main size 0 < capacity 4 → branch 2.
     let e2b = state.sheaf_pool.alloc(a, 4).unwrap();
     __pcs_install_empty_sheaf(&mut state, a, 0, e2b).unwrap();
     assert_eq!(
@@ -470,7 +467,10 @@ fn sf3_replace_full_main() {
     let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
     // The Some contract: the helper kept the lock held.
     assert_eq!(r, Some(()), "flow 1: the barn empty became main");
-    assert!(state.sheaf_locks[a as usize][0].held, "the Some leg keeps the lock");
+    assert!(
+        state.sheaf_locks[a as usize][0].held,
+        "the Some leg keeps the lock"
+    );
     state.sheaf_unlock(a).unwrap();
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_eq!(pcs.main, e1);
@@ -491,7 +491,10 @@ fn sf3_replace_full_main() {
     let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
     // The Some contract: the helper kept the lock held.
     assert_eq!(r, Some(()), "flow 2: the barn exchange");
-    assert!(state.sheaf_locks[a as usize][0].held, "the Some leg keeps the lock");
+    assert!(
+        state.sheaf_locks[a as usize][0].held,
+        "the Some leg keeps the lock"
+    );
     state.sheaf_unlock(a).unwrap();
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_eq!(pcs.main, e2, "the barn empty");
@@ -508,7 +511,10 @@ fn sf3_replace_full_main() {
     let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
     // The Some contract: the helper kept the lock held.
     assert_eq!(r, Some(()), "flow 3: the charged sheaf installed");
-    assert!(state.sheaf_locks[a as usize][0].held, "the Some leg keeps the lock");
+    assert!(
+        state.sheaf_locks[a as usize][0].held,
+        "the Some leg keeps the lock"
+    );
     state.sheaf_unlock(a).unwrap();
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_ne!(pcs.main, m3);
@@ -578,7 +584,10 @@ fn sf3_replace_full_main() {
     let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
     // The Some contract: the helper kept the lock held.
     assert_eq!(r, Some(()), "flow 5: the E2BIG spare flush");
-    assert!(state.sheaf_locks[a as usize][0].held, "the Some leg keeps the lock");
+    assert!(
+        state.sheaf_locks[a as usize][0].held,
+        "the Some leg keeps the lock"
+    );
     state.sheaf_unlock(a).unwrap();
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
     assert_eq!(pcs.main, s5, "the flushed spare became the main");
@@ -709,7 +718,7 @@ fn sf4_slab_free_and_entry() {
 /// the next one.
 #[test]
 fn discard_typesafe_last_free_queue_full_rejects_then_defers_once() {
-    use slub::rcu::{RCU_QUEUE_CAP, RcuKind, synchronize_rcu};
+    use slub::rcu::{synchronize_rcu, RcuKind, RCU_QUEUE_CAP};
     let mut model = seeded_model();
     seed_blocks(&mut model, 955, 1);
     let mut state = SlubState::new();
@@ -810,7 +819,7 @@ fn discard_typesafe_last_free_queue_full_rejects_then_defers_once() {
 /// immediately (upstream `free_slab` selects by flags).
 #[test]
 fn discard_plain_last_free_ignores_full_queue() {
-    use slub::rcu::{RCU_QUEUE_CAP, RcuKind, synchronize_rcu};
+    use slub::rcu::{synchronize_rcu, RcuKind, RCU_QUEUE_CAP};
     let mut model = seeded_model();
     seed_blocks(&mut model, 956, 1);
     let mut state = SlubState::new();
@@ -1021,7 +1030,10 @@ fn sf6_replace_full_try_flush() {
     let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, true).unwrap();
     // The Some contract: the helper kept the lock held.
     assert_eq!(r, Some(()), "sf6: the try-flush recovery");
-    assert!(state.sheaf_locks[a as usize][0].held, "the Some leg keeps the lock");
+    assert!(
+        state.sheaf_locks[a as usize][0].held,
+        "the Some leg keeps the lock"
+    );
     state.sheaf_unlock(a).unwrap();
     // The main: M1 (flushed in place — size 0).
     let pcs = &state.cache_sheaves[a as usize].percpu[0];
@@ -1564,7 +1576,10 @@ fn smp_slab_free_add_partial_balances_list_lock_and_irq() {
     // list operation, and the sheaf trylock/unlock balanced.
     assert!(!nl.list_lock.held, "the list lock released by the add");
     assert!(nl.irq_enabled, "interrupts restored on the unlock");
-    assert!(!state.sheaf_locks[a as usize][0].held, "the trylock balanced");
+    assert!(
+        !state.sheaf_locks[a as usize][0].held,
+        "the trylock balanced"
+    );
     assert_eq!(state.cpus[0].preempt_depth, 0, "preemption back to base");
 }
 
@@ -1634,7 +1649,10 @@ fn smp_slab_free_partial_add_beyond_old_cap_keeps_locks_balanced() {
     // overflow pin carried).
     assert!(!nl.list_lock.held, "the lock released");
     assert!(nl.irq_enabled, "interrupts restored");
-    assert!(!state.sheaf_locks[a as usize][0].held, "the trylock balanced");
+    assert!(
+        !state.sheaf_locks[a as usize][0].held,
+        "the trylock balanced"
+    );
     assert_eq!(state.cpus[0].preempt_depth, 0);
     // The freelist merge applied in upstream's own order
     // (set_freepointer :5828 precedes add_partial :5886).
@@ -1709,7 +1727,10 @@ fn smp_barn_trylock_decline_via_pcs_replace_full_main() {
     assert!(state.sheaf_trylock(a), "the entry lock");
     let r = __pcs_replace_full_main(&mut state, &mut model, &zonelist, a, 0, false).unwrap();
     assert_eq!(r, Some(()), "the uncontended trylock succeeds");
-    assert!(state.sheaf_locks[a as usize][0].held, "the Some leg keeps the lock");
+    assert!(
+        state.sheaf_locks[a as usize][0].held,
+        "the Some leg keeps the lock"
+    );
     state.sheaf_unlock(a).unwrap();
     assert_eq!(
         state.cache_sheaves[a as usize].percpu[0].main, be,
