@@ -119,17 +119,17 @@ See dist build records, build logs, matrix ledgers and flag4096.try1.log.gz.
 
 ## Acceptance workers
 Reference d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5
-Revision cd9c0326e7dfa1ceda64cf0ad8296006231482d3
+Revision 7e91a2fbb23ea70d99c6e66d9fd6282cda01139a
 Configuration x86-64 four CPU system_percpu_wq model, frozen workqueue corpus, serialized worker dispatch with the scope described above
 Upstream kernel/workqueue.c:2501-2518 queue_work_on saves IRQ state and claims PENDING before enqueue
-Implementation rust/kernel/workqueue/src/pool.rs:1519-1563 queue_work_on owns admission and IRQ recovery while the pinned owner retains the heads
+Implementation rust/kernel/workqueue/src/pool.rs:1545-1589 queue_work_on owns admission and IRQ recovery while the pinned owner retains the heads
 Consumer rust/mm/vmalloc/src/vfree.rs:187-231 vfree_atomic schedules its embedded work on the first add to the local chain
-Counterexample Two areas on CPU 1 predict one pending work and a reverse chain. Both observations for flush-chainwork show returns 1 then 0 and one queued vq1. See verify-workers.log observations and miri-dump.txt.gz lines 1734–1769.
+Counterexample Two areas on CPU 1 predict one pending work and a reverse chain. Both observations for flush-chainwork show returns 1 then 0 and one queued vq1. See verify-workers-desc.log observations and miri-dump.txt.gz lines 1734–1769.
 Failure In vfree-cancel-stuck, cancel removes the work and the second add leaves both nodes pending with zero executions. Explicit rescheduling drains them in cancel_work_sync_leaves_areas_pending. The model-only invalid CPU error preserves the original data word and allows retry in rejected_cpu_leaves_work_and_irq_reusable.
 Command tools/oracle/workqueue/run.sh
 Internal Q, P and R records for flush-chainwork show CPU 1 refcount 2 and AR2 before AR1, then refcount 1 and an empty chain after completion. See miri-dump.txt.gz lines 1752–1787 and both JSON paths.
 External Flush returns 1 with two areas and three pages released, then 0. The per-CPU routing, cancellation and in-exec requeue cases agree on both sides.
-Constants No new behavioral constants.
-Result All 19 Linux observations match the 19 Rust observations including queued per-CPU execution, cancellation and completion before teardown. The scheduler and all-CPU SLUB flush retain separate obligations.
-Log docs/evidence/review-8ccb9f7/verify-workers.log
+Constants WORKER_DESC_LEN = 32 (include/linux/workqueue.h:99) and WQ_NAME_LEN = 32 (kernel/workqueue.c:130)
+Result All 19 Linux observations match the 19 Rust observations including queued per-CPU execution, cancellation and completion before teardown. After updating WORKER_DESC_LEN and WQ_NAME_LEN to 32 (strscpy NUL-terminated copy in copy_cstr) and syncing stale worker_run comments, 1763 workspace tests (workspace-desc-fix.log.gz), 292 release tests (workqueue/vmalloc/slub), 32 Miri tests and the 19-scenario oracle all pass. The scheduler and all-CPU SLUB flush retain separate obligations.
+Log docs/evidence/review-8ccb9f7/verify-workers-desc.log
 Gaps none
