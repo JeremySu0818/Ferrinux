@@ -32,7 +32,14 @@ fn trim_bios_range_golden_page0() {
     // QEMU -m 2048 low+high RAM (the two RAM entries; reserved entries do
     // not affect the RAM extraction). e820 (addr, size): low RAM covers
     // page 0.
-    let mut entries = vec![E820Entry { addr: 0, size: 0, r#type: 0 }; E820_MAX_ENTRIES];
+    let mut entries = vec![
+        E820Entry {
+            addr: 0,
+            size: 0,
+            r#type: 0
+        };
+        E820_MAX_ENTRIES
+    ];
     let mut nr = 0u32;
     range_add(&mut entries, &mut nr, 0x0, 0x9fc00, E820_TYPE_RAM);
     range_add(&mut entries, &mut nr, 0x100000, 0x7FEDF000, E820_TYPE_RAM);
@@ -46,7 +53,11 @@ fn trim_bios_range_golden_page0() {
     assert_eq!(ram, vec![(0x1000, 0x9ec00), (0x100000, 0x7FEDF000)]);
     // The reserved page-0 entry exists.
     let res = entries_of_type(&entries, nr, E820_TYPE_RESERVED);
-    assert!(res.contains(&(0x0, 0x1000)), "page-0 RESERVED missing: {:?}", res);
+    assert!(
+        res.contains(&(0x0, 0x1000)),
+        "page-0 RESERVED missing: {:?}",
+        res
+    );
 
     // Downstream memblock ingestion of these RAM regions => 524157 pages.
     // (Cross-check with the memblock crate's golden test.)
@@ -62,7 +73,14 @@ fn trim_bios_range_no_page0_ram_is_identity() {
     // If page 0 is NOT RAM (already trimmed by the loader/map), the update
     // finds no RAM to retype; the map is unchanged by trim (modulo the
     // BIOS-range removal, also a no-op here).
-    let mut entries = vec![E820Entry { addr: 0, size: 0, r#type: 0 }; E820_MAX_ENTRIES];
+    let mut entries = vec![
+        E820Entry {
+            addr: 0,
+            size: 0,
+            r#type: 0
+        };
+        E820_MAX_ENTRIES
+    ];
     let mut nr = 0u32;
     range_add(&mut entries, &mut nr, 0x1000, 0x9ec00, E820_TYPE_RAM);
     range_add(&mut entries, &mut nr, 0x100000, 0x7FEDF000, E820_TYPE_RAM);
@@ -75,10 +93,24 @@ fn trim_bios_range_no_page0_ram_is_identity() {
 #[test]
 fn range_update_fully_covered() {
     // [0x1000, 0x2000) RAM entirely inside the update range -> retyped.
-    let mut entries = vec![E820Entry { addr: 0, size: 0, r#type: 0 }; 16];
+    let mut entries = vec![
+        E820Entry {
+            addr: 0,
+            size: 0,
+            r#type: 0
+        };
+        16
+    ];
     let mut nr = 0u32;
     range_add(&mut entries, &mut nr, 0x1000, 0x1000, E820_TYPE_RAM);
-    let updated = range_update(&mut entries, &mut nr, 0x0, 0x4000, E820_TYPE_RAM, E820_TYPE_RESERVED);
+    let updated = range_update(
+        &mut entries,
+        &mut nr,
+        0x0,
+        0x4000,
+        E820_TYPE_RAM,
+        E820_TYPE_RESERVED,
+    );
     assert_eq!(updated, 0x1000);
     assert_eq!(f(entries[0]), (0x1000, 0x1000, E820_TYPE_RESERVED));
 }
@@ -88,16 +120,34 @@ fn range_update_straddle() {
     // Entry [0, 0x2000) RAM straddles update range [0x1000, 0x1800):
     // middle [0x1000,0x1800) -> new_type, tail [0x1800,0x2000) stays
     // old_type, head kept by shrinking the original.
-    let mut entries = vec![E820Entry { addr: 0, size: 0, r#type: 0 }; 16];
+    let mut entries = vec![
+        E820Entry {
+            addr: 0,
+            size: 0,
+            r#type: 0
+        };
+        16
+    ];
     let mut nr = 0u32;
     range_add(&mut entries, &mut nr, 0x0, 0x2000, E820_TYPE_RAM);
-    let updated = range_update(&mut entries, &mut nr, 0x1000, 0x800, E820_TYPE_RAM, E820_TYPE_RESERVED);
+    let updated = range_update(
+        &mut entries,
+        &mut nr,
+        0x1000,
+        0x800,
+        E820_TYPE_RAM,
+        E820_TYPE_RESERVED,
+    );
     assert_eq!(updated, 0x800);
     // original shrunk to head [0, 0x1000)
     assert_eq!(f(entries[0]), (0x0, 0x1000, E820_TYPE_RAM));
     // appended middle [0x1000, 0x800) RESERVED + tail [0x1800, 0x800) RAM
     let all: Vec<(u64, u64, u32)> = entries[..nr as usize].iter().map(|&e| f(e)).collect();
-    assert!(all.contains(&(0x1000, 0x800, E820_TYPE_RESERVED)), "{:?}", all);
+    assert!(
+        all.contains(&(0x1000, 0x800, E820_TYPE_RESERVED)),
+        "{:?}",
+        all
+    );
     assert!(all.contains(&(0x1800, 0x800, E820_TYPE_RAM)), "{:?}", all);
 }
 
@@ -106,18 +156,43 @@ fn range_update_partial_head() {
     // Entry [0, 0x2000) RAM, update range [0x1000, 0x3000): partial
     // (entry ends inside the range). Overlap [0x1000, 0x2000) -> new_type;
     // entry keeps head [0, 0x1000).
-    let mut entries = vec![E820Entry { addr: 0, size: 0, r#type: 0 }; 16];
+    let mut entries = vec![
+        E820Entry {
+            addr: 0,
+            size: 0,
+            r#type: 0
+        };
+        16
+    ];
     let mut nr = 0u32;
     range_add(&mut entries, &mut nr, 0x0, 0x2000, E820_TYPE_RAM);
-    range_update(&mut entries, &mut nr, 0x1000, 0x2000, E820_TYPE_RAM, E820_TYPE_RESERVED);
+    range_update(
+        &mut entries,
+        &mut nr,
+        0x1000,
+        0x2000,
+        E820_TYPE_RAM,
+        E820_TYPE_RESERVED,
+    );
     assert_eq!(f(entries[0]), (0x0, 0x1000, E820_TYPE_RAM));
     let all: Vec<(u64, u64, u32)> = entries[..nr as usize].iter().map(|&e| f(e)).collect();
-    assert!(all.contains(&(0x1000, 0x1000, E820_TYPE_RESERVED)), "{:?}", all);
+    assert!(
+        all.contains(&(0x1000, 0x1000, E820_TYPE_RESERVED)),
+        "{:?}",
+        all
+    );
 }
 
 #[test]
 fn range_remove_fully_covered_zeroes() {
-    let mut entries = vec![E820Entry { addr: 0, size: 0, r#type: 0 }; 16];
+    let mut entries = vec![
+        E820Entry {
+            addr: 0,
+            size: 0,
+            r#type: 0
+        };
+        16
+    ];
     let mut nr = 0u32;
     range_add(&mut entries, &mut nr, 0x1000, 0x1000, E820_TYPE_RAM);
     range_remove(&mut entries, &mut nr, 0x0, 0x4000, E820_TYPE_RAM);
@@ -128,7 +203,14 @@ fn range_remove_fully_covered_zeroes() {
 #[test]
 fn range_remove_filter_respects_type() {
     // A RESERVED entry inside the remove range is untouched (filter = RAM).
-    let mut entries = vec![E820Entry { addr: 0, size: 0, r#type: 0 }; 16];
+    let mut entries = vec![
+        E820Entry {
+            addr: 0,
+            size: 0,
+            r#type: 0
+        };
+        16
+    ];
     let mut nr = 0u32;
     range_add(&mut entries, &mut nr, 0x1000, 0x1000, E820_TYPE_RESERVED);
     range_remove(&mut entries, &mut nr, 0x0, 0x4000, E820_TYPE_RAM);
@@ -137,13 +219,23 @@ fn range_remove_filter_respects_type() {
 
 #[test]
 fn range_remove_straddle_keeps_head_appends_tail() {
-    let mut entries = vec![E820Entry { addr: 0, size: 0, r#type: 0 }; 16];
+    let mut entries = vec![
+        E820Entry {
+            addr: 0,
+            size: 0,
+            r#type: 0
+        };
+        16
+    ];
     let mut nr = 0u32;
     range_add(&mut entries, &mut nr, 0x0, 0x2000, E820_TYPE_RAM);
     range_remove(&mut entries, &mut nr, 0x1000, 0x800, E820_TYPE_RAM);
     // original shrunk to head [0, 0x1000)
     assert_eq!(f(entries[0]).0, 0x0);
     assert_eq!(f(entries[0]).1, 0x1000);
-    let all: Vec<(u64, u64)> = entries[..nr as usize].iter().map(|e| (e.addr, e.size)).collect();
+    let all: Vec<(u64, u64)> = entries[..nr as usize]
+        .iter()
+        .map(|e| (e.addr, e.size))
+        .collect();
     assert!(all.contains(&(0x1800, 0x800)), "{:?}", all); // tail appended
 }

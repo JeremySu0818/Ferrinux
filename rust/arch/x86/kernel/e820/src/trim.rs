@@ -139,7 +139,11 @@ pub fn range_remove(
         let entry_end = e.addr.wrapping_add(e.size);
         // e820.c:579-583: completely covered -> zero the entry.
         if e.addr >= start && entry_end <= end {
-            entries[idx] = E820Entry { addr: 0, size: 0, r#type: 0 };
+            entries[idx] = E820Entry {
+                addr: 0,
+                size: 0,
+                r#type: 0,
+            };
             idx += 1;
             continue;
         }
@@ -185,20 +189,15 @@ pub fn range_remove(
 ///
 /// Caller invariant: single-threaded early boot; `entries` is the kernel
 /// e820 table, `scratch` the update sweep scratch.
-pub fn trim_bios_range(
-    entries: &mut [E820Entry],
-    nr: &mut u32,
-    scratch: &mut UpdateScratch,
-) {
-    let _updated = range_update(
+pub fn trim_bios_range(entries: &mut [E820Entry], nr: &mut u32, scratch: &mut UpdateScratch) {
+    let _updated = range_update(entries, nr, 0, PAGE_SIZE, E820_TYPE_RAM, E820_TYPE_RESERVED);
+    range_remove(
         entries,
         nr,
-        0,
-        PAGE_SIZE,
+        BIOS_BEGIN,
+        BIOS_END - BIOS_BEGIN,
         E820_TYPE_RAM,
-        E820_TYPE_RESERVED,
     );
-    range_remove(entries, nr, BIOS_BEGIN, BIOS_END - BIOS_BEGIN, E820_TYPE_RAM);
     if let UpdateOutcome::Done { new_nr } = update_table(entries, *nr, scratch) {
         *nr = new_nr;
     }
