@@ -193,6 +193,7 @@ Search by unit or label. Each link opens the unit notes or the artifact director
 - [hotadd](hotadd/README.md)
 - [hotplug](hotplug/README.md)
 - [ids-walk](ids-walk/README.md)
+- [impl-workflow](impl-workflow/README.md)
 - [init](init/README.md)
 - [initmem](initmem/README.md)
 - [input-repeat](input-repeat/README.md)

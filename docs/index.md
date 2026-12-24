@@ -6,6 +6,7 @@ Use [bounded resume](../PLAN.md) first. Read one relevant row at a time.
 |---|---|
 | Which Linux and environment? | [Pin](provenance.md), [reference builds](reference-builds.md), [exceptions](exceptions.md) |
 | Which contracts? | [Architecture](engineering/architecture.md), [verification](engineering/verification.md) |
+| How do I implement, audit or repair a unit? | [Workflow](engineering/context.md), [risk-driven skill](engineering/ferrinux-impl/SKILL.md) |
 | What does upstream contain? | [Overview](inventory/00-overview.md), [architectures](inventory/01-architectures.md), [subsystems](inventory/02-subsystems.md), [Kconfig](inventory/03-kconfig.md), [syscalls](inventory/04-syscalls.md), [tests](inventory/05-tests.md), [artifacts](inventory/06-build-artifacts.md) |
 | What exists in Rust? | [Area status](inventory/status-map.json), [Cargo membership](inventory/workspace.tsv), [unit mapping](../maps/upstream-map.toml). Search for the symbol or path. Mapping remains incomplete. |
 | Which dependency is missing? | [Live register](inventory/dependency-tracking.md), [Foundations](inventory/foundations.md), [subsystem records](inventory/08-functional-obligations.md), [integration notes](inventory/10-integration-classification.md) |

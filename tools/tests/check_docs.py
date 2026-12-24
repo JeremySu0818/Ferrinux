@@ -91,6 +91,7 @@ def main():
                        DOCS / "evidence/index.md", INVENTORY / "08-functional-obligations.md",
                        INVENTORY / "foundations.md", INVENTORY / "10-integration-classification.md"]
     pages.extend(sorted((DOCS / "engineering").glob("*.md")))
+    pages.extend(sorted((DOCS / "engineering/ferrinux-impl").rglob("*.md")))
     pages.extend(INVENTORY / n for n in ("07-implementation-classification.md",
                                          "09-audit-2026-12-21.md",
                                          "09-recurrence-audit-f24-f27.md"))

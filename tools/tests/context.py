@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 
+import impl
 from dependencies import ROOT, TRACKER, parse, reach
 
 REF = ROOT.parent / "ferrinux-ref/linux"
@@ -37,11 +38,11 @@ def excerpt(repo, rev, spec, prefix, display=True):
     lines = git("show", f"{rev}:{path}", repo=repo).splitlines()
     if not 1 <= first <= last <= len(lines) or last - first >= 120:
         raise ValueError(f"Invalid range (1–120 lines per excerpt): {spec}")
-    if not display:
-        return "\n".join(lines[first-1:last])
-    print(f"\n{rev} {spec}")
-    for n in range(first, last + 1):
-        print(f"{n:5} {lines[n-1]}")
+    if display:
+        print(f"\n{rev} {spec}")
+        for n in range(first, last + 1):
+            print(f"{n:5} {lines[n-1]}")
+    return "\n".join(lines[first-1:last])
 
 
 def handoff(rev):
@@ -65,9 +66,9 @@ def load(key, upstream, rust, test, head, receipt):
     for name in sorted(affected | rows[key][1]):
         state, needs, gate = rows[name]
         print(name, state, "needs", sorted(needs), gate)
-    excerpt(REF, ref, upstream, "")
-    excerpt(ROOT, head, rust, "rust/")
-    excerpt(ROOT, head, test, "rust/")
+    source = [excerpt(REF, ref, upstream, ""), excerpt(ROOT, head, rust, "rust/"),
+              excerpt(ROOT, head, test, "rust/")]
+    impl.start(receipt, head, ref, "\n".join(source))
     print("STOP before edits. State the upstream branch, Rust mismatch, owner and")
     print("one input distinguishing the two. Inspect the live diff and raw evidence.")
     print("Compare BOTH the internal memory path and external results on the same inputs.")
@@ -142,6 +143,7 @@ def verify(key, log, command, head, receipt):
         raise ValueError(f"Load {key} before verification")
     record = receipt.with_suffix("." + key)
     record.unlink(missing_ok=True)
+    impl.skills(git, receipt, head, ref, review=True)
     if not log.startswith("docs/evidence/") or ".." in Path(log).parts:
         raise ValueError("Write the raw log under docs/evidence/")
     target = ROOT / log
@@ -179,7 +181,10 @@ def check_rows(old, new, loaded):
             yield key
 
 
-def review_index(head, receipt, review):
+def review_index(head, receipt, review, ref):
+    impl.skills(git, receipt, head, ref, review=review)
+    if git("diff", "--cached", "--no-renames", "--name-only", "--", "rust"):
+        impl.tested(git, receipt, head, ref)
     # Bind the review to staged paths, object IDs and modes.
     paths = ("--", ".", ":(top,exclude)prompts/**")
     staged = git("diff", "--cached", "--raw", "--no-abbrev", "--no-renames", *paths)
@@ -196,8 +201,9 @@ def review_index(head, receipt, review):
 
 
 def check(head, receipt, review=False):
-    changed = set(git("diff", "--cached", "--name-only", "--no-renames", "--",
-                      "rust", REGISTER, "PROGRESS.md", "docs/evidence", "docs/design").splitlines())
+    names = git("diff", "--cached", "--name-only", "-z", "--no-renames", "--",
+                *impl.INPUTS, REGISTER, "PROGRESS.md", "docs/evidence", "docs/design")
+    changed = set(names.split("\0")) - {""}
     if not changed:
         return
     ref = pin()
@@ -217,8 +223,8 @@ def check(head, receipt, review=False):
         excerpt(ROOT, "", rust, "rust/", display=False)
         excerpt(ROOT, "", test, "rust/", display=False)
     if REGISTER not in changed:
-        if any(p.startswith("rust/") for p in changed) or review:
-            review_index(head, receipt, review)
+        if any(p.split("/")[0] in impl.INPUTS for p in changed) or review:
+            review_index(head, receipt, review, ref)
         return
     staged = git("show", ":" + REGISTER)
     old = parse(git("show", f"{head}:{REGISTER}"), review=True)
@@ -269,12 +275,14 @@ def check(head, receipt, review=False):
         if git("diff", "--cached", "--name-only", "--", "rust", "tools", "tests"):
             raise ValueError("Commit the tested implementation before its closure review")
 
-    review_index(head, receipt, review)
+    review_index(head, receipt, review, ref)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--skills", action="store_true", help="load required risk pages plus optional names")
+    mode.add_argument("--exercise", metavar="LOG", help="run workspace tests against staged inputs")
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--review", action="store_true", help="review staged changes before commit")
     mode.add_argument("--verify", nargs=2, metavar=("ID", "LOG"))
@@ -282,7 +290,17 @@ def main():
     args = parser.parse_args()
     head = git("rev-parse", "HEAD").strip()
     receipt = ROOT / git("rev-parse", "--git-path", "ferrinux-context").strip()
-    if args.check or args.review:
+    if args.skills or args.exercise:
+        ref = pin()
+        loaded_ids(receipt, head, ref)
+        if args.skills:
+            impl.skills(git, receipt, head, ref, extra=args.inputs)
+        elif args.inputs:
+            parser.error("--exercise takes one log path")
+        else:
+            impl.skills(git, receipt, head, ref)
+            impl.exercise(git, receipt, head, ref, args.exercise)
+    elif args.check or args.review:
         check(head, receipt, args.review)
     elif args.verify and args.inputs:
         verify(*args.verify, args.inputs, head, receipt)

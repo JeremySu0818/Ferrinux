@@ -5,6 +5,10 @@ tree, index, reference, evidence and goal unchanged. Read the startup files
 and cited excerpts directly. Avoid receipt-writing commands. Exclude
 operator-only material from searches and history. Do not repair or commit.
 
+Use docs/engineering/ferrinux-impl/SKILL.md in read-only mode. Read the
+core, relevant risk and review pages directly in bounded lookups. Derive
+risks from both sides of the patch and from unchanged callers.
+
 ## Scope and checks
 
 Record HEAD, pin, configuration and local edits. List the requested commits

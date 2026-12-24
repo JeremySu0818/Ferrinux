@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Exercise the installed check against disposable repositories and real indexes."""
+import gzip
 import shutil
 import subprocess
 import tempfile
@@ -61,17 +62,24 @@ class ContextTests(unittest.TestCase):
         self.tracker = "docs/inventory/dependency-tracking.md"
         self.row = "| unit | work | - | Process input | - |\n"
         self.command = "python3 tools/tests/context.py unit source.c:1-1 rust/a.rs:1-1 rust/test.rs:1-1"
-        for path in ("tools/tests/context.py", "tools/tests/dependencies.py"):
+        skill = "docs/engineering/ferrinux-impl"
+        shutil.copytree(ROOT / skill, self.root / skill)
+        git(self.root, "add", skill)
+        for path in ("tools/tests/context.py", "tools/tests/dependencies.py", "tools/tests/impl.py"):
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / path, self.root / path)
             git(self.root, "add", path)
         for path, body in {
-            ".gitignore": "__pycache__/\n",
+            ".gitignore": "__pycache__/\ntarget/\n",
+            "rust/Cargo.toml": '[package]\nname="probe"\nversion="0.1.0"\nedition="2021"\n',
+            "rust/src/lib.rs": '#[test] fn doubles() { assert_eq!(2 * 3, 6) }',
             self.tracker: self.row, "docs/provenance.md": f"| Commit | `{self.pin}` |",
             "AGENTS.md": "rules", "PROGRESS.md": self.command, "PLAN.md": "plan",
             "rust/a.rs": "fn implementation() {}\nfn caller() { implementation() }", "rust/test.rs": "test",
         }.items():
             self.stage(path, body)
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=self.root / "rust", check=True)
+        git(self.root, "add", "rust/Cargo.lock")
         self.stage("tools/probe", HARNESS)
         (self.root / "tools/probe").chmod(0o755)
         git(self.root, "add", "tools/probe")
@@ -86,13 +94,30 @@ class ContextTests(unittest.TestCase):
         file.write_text(body)
         git(self.root, "add", path)
 
-    def load(self):
+    def context(self, *args, ok=True):
+        run = subprocess.run(["python3", "tools/tests/context.py", *args], cwd=self.root,
+                             text=True, capture_output=True)
+        self.assertEqual(run.returncode == 0, ok, run.stdout + run.stderr)
+        return run.stdout if ok else run.stderr
+
+    def exercise(self, name):
+        log = "docs/evidence/unit/" + name
+        self.context("--exercise", log)
+        git(self.root, "add", log)
+        return log
+
+    def load(self, assess=True):
         output = subprocess.check_output(self.command.split()[:2], cwd=self.root, text=True)
         for section in ("rules", "plan", self.command):
             self.assertEqual(output.splitlines().count(section), 1)
         self.assertEqual(output.count("Process input"), 1)
         for expected in (self.pin, self.head, "implementation", "test"):
             self.assertIn(expected, output)
+
+        self.assertIn("--- linux-semantics ---", output)
+        self.assertNotIn("--- concurrency ---", output)
+        if assess:
+            self.context("--skills")
 
     def review(self):
         subprocess.check_output(["python3", "tools/tests/context.py", "--review"], cwd=self.root)
@@ -107,14 +132,94 @@ class ContextTests(unittest.TestCase):
         self.stage("rust/a.rs", "changed")
         self.reject("Missing current context")
         self.load()
+        self.reject("Run context.py --exercise")
+        self.exercise("first.log")
         self.reject("Review the staged diff")
         self.review()
         self.stage("rust/a.rs", "revised")
+        self.reject("Tested inputs changed")
+        log = self.exercise("second.log.gz")
+        with gzip.open(self.root / log, "rt") as stream:
+            self.assertIn("1 passed", stream.read())
         self.reject("Review the staged diff")
         self.review()
         git(self.root, "commit", "-qm", "implementation")
         self.stage("rust/a.rs", "next")
         self.reject("Missing current context")
+
+    def test_risk_delivery(self):
+        self.load(assess=False)
+        self.stage("rust/device.rs", "fn publish() {}")
+        self.reject("--skills")
+        self.assertNotIn("--- concurrency ---", self.context("--skills"))
+        self.stage("rust/device.rs", "unsafe fn start_dma() { transfer()? }")
+        self.assertIn("--skills", self.context("--review", ok=False))
+        output = self.context("--skills")
+        for name in ("rust-soundness", "concurrency", "failure-recovery"):
+            self.assertIn(f"--- {name} ---", output)
+            self.assertNotIn(f"--- {name} ---", self.context("--skills"))
+        self.assertIn("Unknown risk", self.context("--skills", "unknown", ok=False))
+        self.assertIn("--- concurrency ---", self.context("--skills", "concurrency"))
+        self.load(assess=False)
+        self.assertIn("--skills", self.context("--exercise", "docs/evidence/a.log", ok=False))
+        self.context("--skills")
+        self.stage("docs/engineering/ferrinux-impl/references/concurrency.md", "new material")
+        self.assertIn("Reload", self.context("--review", ok=False))
+
+    def test_removed_risk_and_manual_addition(self):
+        self.load()
+        self.stage("rust/src/lib.rs", "#[test] fn doubles() {}")
+        self.assertIn("failure-recovery", self.context("--review", ok=False))
+        output = self.context("--skills", "rust-soundness")
+        self.assertIn("--- rust-soundness ---", output)
+        self.assertIn("--- failure-recovery ---", output)
+        self.assertNotIn("--- concurrency ---", output)
+
+    def test_failed_or_empty_run_invalidates_success(self):
+        self.load()
+        self.stage("rust/src/lib.rs", "#[test] fn sum() { assert_eq!(1+1, 2) }")
+        self.context("--skills")
+        log = self.exercise("pass.log")
+        self.assertIn("--- adversarial-review ---", self.context("--review"))
+        original = (self.root / log).read_text()
+        self.stage(log, "fake")
+        self.reject("original workspace log")
+        self.stage(log, original)
+        (self.root / "rust/src/lib.rs").write_text("unstaged")
+        self.reject("Stage all tested")
+        self.stage("rust/src/lib.rs", "#[test] fn sum() { assert_eq!(1+1, 3) }")
+        self.context("--exercise", "docs/evidence/fail.log", ok=False)
+        self.assertIn("FAILED", (self.root / "docs/evidence/fail.log").read_text())
+        self.stage("rust/src/lib.rs", "#[test] fn sum() { assert_eq!(1+1, 2) }")
+        self.reject("Run context.py --exercise")
+        self.stage("rust/src/lib.rs", "")
+        self.assertIn("No passing", self.context("--exercise", "docs/evidence/empty.log", ok=False))
+
+    def test_tool_change_requires_review(self):
+        self.load()
+        self.stage("tools/check.py", "def poll_irq(): pass")
+        self.reject("--skills")
+        self.assertIn("--- concurrency ---", self.context("--skills"))
+        self.reject("Review the staged diff")
+        self.review()
+        self.load()
+        self.reject("Review the staged diff")
+        self.review()
+        git(self.root, "commit", "-qm", "reviewed tool")
+
+    def test_operator_isolation_and_profile_hint(self):
+        self.load()
+        self.stage("prompts/private.md", "unsafe async fn hidden_irq() {}")
+        self.stage("rust/資料.rs", "debug_assert!(size_of::<T>() > 0)")
+        self.reject("--skills")
+        output = self.context("--skills")
+        self.assertNotIn("--- concurrency ---", output)
+        self.assertIn("release and debug", output)
+        self.assertIn("target layout", output)
+        self.exercise("run.log.gz")
+        review = self.context("--review")
+        self.assertNotIn("private.md", review)
+        git(self.root, "commit", "-qm", "profile change")
 
     def test_gate_and_handoff(self):
         self.load()
@@ -199,7 +304,7 @@ class ContextTests(unittest.TestCase):
         self.reject("missing ## Acceptance")
         result = self.verify("ok")
         self.assertEqual(result.returncode, 0, result.stderr)
-        receipt = result.stdout.split("\n", 1)[1]
+        receipt = "\n".join(result.stdout.splitlines()[-4:])
         self.stage(proof, f"""## Acceptance unit
 {receipt}
 Configuration fixture

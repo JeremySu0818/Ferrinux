@@ -1,0 +1,24 @@
+test_closure (test_context.ContextTests.test_closure) ... ok
+test_deleted_range_requires_new_handoff (test_context.ContextTests.test_deleted_range_requires_new_handoff) ... ok
+test_differential_failures (test_context.ContextTests.test_differential_failures) ... ok
+test_dirty_reference (test_context.ContextTests.test_dirty_reference) ... ok
+test_failed_command_retains_log (test_context.ContextTests.test_failed_command_retains_log) ... ok
+test_failed_or_empty_run_invalidates_success (test_context.ContextTests.test_failed_or_empty_run_invalidates_success) ... ok
+test_gate_and_handoff (test_context.ContextTests.test_gate_and_handoff) ... ok
+test_no_inline_success (test_context.ContextTests.test_no_inline_success) ... ok
+test_operator_isolation_and_profile_hint (test_context.ContextTests.test_operator_isolation_and_profile_hint) ... ok
+test_refresh_after_commit (test_context.ContextTests.test_refresh_after_commit) ... ok
+test_removed_risk_and_manual_addition (test_context.ContextTests.test_removed_risk_and_manual_addition) ... ok
+test_risk_delivery (test_context.ContextTests.test_risk_delivery) ... ok
+test_switch_needs_blocker (test_context.ContextTests.test_switch_needs_blocker) ... ok
+test_tool_change_requires_review (test_context.ContextTests.test_tool_change_requires_review) ... ok
+test_wrong_excerpt (test_context.ContextTests.test_wrong_excerpt) ... ok
+test_closed_cycle_reopens_together (test_dependencies.DependencyTests.test_closed_cycle_reopens_together) ... ok
+test_cycle_with_exit_and_diamond (test_dependencies.DependencyTests.test_cycle_with_exit_and_diamond) ... ok
+test_reject_lost_or_stalled_work (test_dependencies.DependencyTests.test_reject_lost_or_stalled_work) ... ok
+test_reopen_preserves_proof_and_unaffected_rows (test_dependencies.DependencyTests.test_reopen_preserves_proof_and_unaffected_rows) ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 6.036s
+
+OK

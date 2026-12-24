@@ -4,6 +4,10 @@
 `d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5` in ../ferrinux-ref/linux.
 The x86-64 payload and host models cover different subsets.
 
+The implementation skill now loads through context.py. Run
+`python3 tools/tests/context.py --skills` before editing and after staging.
+See docs/engineering/context.md for the workspace log and review gates.
+
 **Active ID `reclaim`**. Review of 11a9ce1..8ccb9f7 reproduced
 nested callback starvation, partial bulk retry, CPU selection and
 discard order errors. See docs/evidence/review-8ccb9f7/. SLUB repairs

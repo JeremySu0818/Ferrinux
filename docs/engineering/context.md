@@ -9,6 +9,18 @@ run `git config --local core.hooksPath .githooks` on a fresh checkout.
    PROGRESS.md ranges. For additional IDs use its explicit form with ranges
    found by symbol. Read any missing output, live edits and raw evidence.
    Git cannot detect compaction. Reload even at unchanged HEAD.
+   The [implementation skill](ferrinux-impl/SKILL.md) and two core pages
+   arrive with the excerpts. Before editing run the command below. Add
+   applicable names for indirect or planned risks. Read all emitted pages.
+   Repeat after scope changes, staging and each context reload.
+
+   `python3 tools/tests/context.py --skills`
+
+   Automatic routing scans excerpts and added and removed lines under rust,
+   tools and tests. It can miss hidden contracts. Add `concurrency`,
+   `rust-soundness` or `failure-recovery` after --skills as needed. Explicit
+   names refresh pages. The hook checks delivery. Only actual observations
+   support claims. For read-only audits use the skill pages directly.
 2. Read the decisive branch, failure cleanup and real callers in both trees,
    including indirect dispatch. Before editing, report symbols, current owner,
    mismatch and one distinguishing input. Predict both outcomes, reproduce
@@ -23,9 +35,17 @@ run `git config --local core.hooksPath .githooks` on a fresh checkout.
 
    `Blocked OLD_ID on NEW_ID <missing input and return condition>`
 
-5. Stage explicit paths. Inspect the diff against the gate. Run both commands
-   below after each staging change. Review binds staged object IDs and modes.
-   Commit implementation and tests before any closure commit.
+5. Stage explicit inputs. Recheck risks with --skills. For Rust changes run
+   the workspace gate below once per tested source snapshot. Use a unique log.
+   Inspect and stage the log. Retain failed attempts. Complete all other gates.
+
+   `python3 tools/tests/context.py --exercise docs/evidence/UNIT/RUN.log.gz`
+
+6. Inspect the full staged diff excluding operator files. Run --review for
+   the independent pass by the same agent. Read both review pages. Challenge
+   conclusions against the gate and raw evidence before --check. Repeat after
+   each staging change. Review binds staged object IDs and modes. Commit
+   implementation and tests before any closure commit.
 
 ```sh
 python3 tools/tests/context.py --review
@@ -57,7 +77,7 @@ the harness, call graph and log including both streams, exit status and traces.
 Failure invalidates prior success. Retain attempts and invariant derivations.
 Use the four printed fields in fresh proof. Cite unqualified symbols within
 their ranges and a distinct production consumer. Stage proof, log and register
-together and repeat step 5. Use `Gaps none` only after full demonstration.
+together and repeat steps 5 and 6. Use `Gaps none` only after full demonstration.
 
 ```text
 ## Acceptance <id>

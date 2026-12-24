@@ -7,6 +7,9 @@ limits scope. Work alone. Do not change harness settings, push or deploy.
 Run `python3 tools/tests/context.py` and read its entire output here.
 Repeat after compaction, on each new ID and whenever HEAD changes.
 Follow AGENTS.md, PLAN.md and docs/engineering/context.md throughout.
+Read the delivered ferrinux-impl skill. Run `python3 tools/tests/context.py --skills`
+before edits and after staging, adding risks from the findings and callers.
+Use the workspace gate for Rust. Re-derive the contract during staged review.
 
 1. Recheck the reviewed HEAD, pin, config and local edits. Preserve unrelated
    work. Reconstruct missing findings from source, history and evidence.

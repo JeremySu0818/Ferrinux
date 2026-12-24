@@ -40,7 +40,12 @@ constants to Linux, ABI or configuration. Keep fixture assertions in tests.
    cleanup. Reproduce the mismatch. Derive independent expectations from
    upstream, including negative cases and exact errors. Preserve original
    upstream tests. Document any correction to local tests.
-2. In rust/ run `cargo test --workspace --locked`, plus `cargo fmt --check -p NAME`
+2. Run `cargo test --workspace --locked` in rust/ through the
+   [workspace gate](context.md) for staged Rust changes. The gate checks
+   exit status, a nonzero passing test count and original log against HEAD,
+   pin and staged rust, tools and tests. Keep those inputs free of unstaged
+   and untracked changes. A new run invalidates the previous receipt.
+   In rust/ also run `cargo fmt --check -p NAME`
    and `cargo clippy --locked -p NAME --all-targets` for each touched crate.
    Require clean touched crates. For existing payload lint debt compare
    actual diagnostics with the pre-change baseline and allow no regressions.
@@ -71,6 +76,22 @@ bash tools/tests/run_matrix.sh "$label"
 6. Update maps/upstream-map.toml, the relevant inventory and status-map.json,
    evidence under docs/evidence/ and current state. Run
    `python3 tools/tests/check_docs.py` from the root. Preserve previous records.
+
+## Additional checks by risk
+
+Apply every relevant row. Tie each choice to a specific operation, predicted
+difference and observed result. Document unsupported environments, alternative
+evidence and the remaining gap. A delivered page or green suite alone cannot
+establish coverage.
+
+| Trigger | Probe and observation |
+|---|---|
+| Arithmetic, assertions, cfg or optimization-sensitive effects | Run affected crates with `cargo test --release --locked -p NAME`. Compare boundary results and state across profiles and relevant configurations. |
+| Unsafe, layout or address stability | Run reachable host paths under Miri, compile-fail misuse and valid controls. Check actual target layout and caller lifetimes separately. |
+| Ownership, partial effects or fallible transfer | Inject failure around publication. Observe rollback, identity, retry, teardown and reuse. |
+| Shared state, callbacks or device activity | Force adverse schedules and pressure. Check permitted orders, restoration, eventual progress and hardware effects. |
+| Interface or configuration | Vary representation, permissions, feature selection and error precedence through a real consumer. |
+| Oracle or runner changes | Feed a known divergence, missing case and failed process. Verify rejection and retention of diagnostics. |
 
 ## Full acceptance
 
