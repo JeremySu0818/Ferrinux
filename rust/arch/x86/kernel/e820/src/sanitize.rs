@@ -73,10 +73,23 @@ impl UpdateScratch {
     /// Zeroed scratch (baseline statics are __initdata = zero at boot).
     pub const fn new() -> Self {
         Self {
-            cps: [Cp { addr: 0, entry_idx: 0 }; 2 * E820_MAX_ENTRIES],
+            cps: [Cp {
+                addr: 0,
+                entry_idx: 0,
+            }; 2 * E820_MAX_ENTRIES],
             overlap: [0; E820_MAX_ENTRIES],
-            new_entries: [E820Entry { addr: 0, size: 0, r#type: 0 }; E820_MAX_ENTRIES],
+            new_entries: [E820Entry {
+                addr: 0,
+                size: 0,
+                r#type: 0,
+            }; E820_MAX_ENTRIES],
         }
+    }
+}
+
+impl Default for UpdateScratch {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -152,8 +165,7 @@ pub fn update_table(
 
     // e820.c:358-362: bail out on unreasonable addresses (wrapping u64
     // addition — baseline kernel arithmetic wraps).
-    for i in 0..nr as usize {
-        let e = entries[i];
+    for e in &entries[..nr as usize] {
         if e.addr.wrapping_add(e.size) < e.addr {
             return UpdateOutcome::Skipped;
         }
@@ -163,8 +175,7 @@ pub fn update_table(
     // (Baseline: change_point[chg_idx]->addr = X; change_point[chg_idx++]->entry = Y;
     //  — consecutive slots, each cp referencing its entry.)
     let mut chg_idx = 0usize;
-    for i in 0..nr as usize {
-        let e = entries[i];
+    for (i, e) in entries.iter().enumerate().take(nr as usize) {
         if e.size != 0 {
             scratch.cps[chg_idx] = Cp {
                 addr: e.addr,
@@ -185,10 +196,10 @@ pub fn update_table(
     let mut i = 1usize;
     while i < chg_nr {
         let mut j = i;
-        while j > 0 && cp_cmp(scratch.cps[j - 1], scratch.cps[j], entries) == core::cmp::Ordering::Greater {
-            let tmp = scratch.cps[j - 1];
-            scratch.cps[j - 1] = scratch.cps[j];
-            scratch.cps[j] = tmp;
+        while j > 0
+            && cp_cmp(scratch.cps[j - 1], scratch.cps[j], entries) == core::cmp::Ordering::Greater
+        {
+            scratch.cps.swap(j - 1, j);
             j -= 1;
         }
         i += 1;

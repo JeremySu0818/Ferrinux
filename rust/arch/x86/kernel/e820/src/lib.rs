@@ -8,17 +8,16 @@
 //! `arch/x86/kernel/e820.c` from the pinned reference tree
 //! (Linux stable v7.3.9, commit `d88db0afbbce`):
 //!
-//! - [`append`]      — `__e820__range_add` / `e820__range_add` (e820.c:165-188)
-//!                     and `append_e820_table` (e820.c:449-473)
-//! - [`sanitize`]    — `e820__update_table` (e820.c:344-446) with
-//!                     `cpcompare` (e820.c:309-325) and
-//!                     `e820_type_mergeable` (e820.c:329-342)
-//! - [`fallback`]    — the no-e820 fallback map of
-//!                     `e820__memory_setup_default` (e820.c:1244-1259)
-//! - [`setup`]       — the `e820__memory_setup_default` composition
-//!                     (e820.c:1234-1265), minus the kexec/firmware table
-//!                     copies and the print (the payload's protocol layer
-//!                     prints; see docs/design/x86-memory-slice.md §3.2).
+//! - [`append`] — `__e820__range_add` / `e820__range_add` (e820.c:165-188)
+//!   and `append_e820_table` (e820.c:449-473)
+//! - [`sanitize`] — `e820__update_table` (e820.c:344-446) with `cpcompare`
+//!   (e820.c:309-325) and `e820_type_mergeable` (e820.c:329-342)
+//! - [`fallback`] — the no-e820 fallback map of
+//!   `e820__memory_setup_default` (e820.c:1244-1259)
+//! - [`setup`] — the `e820__memory_setup_default` composition
+//!   (e820.c:1234-1265), minus the kexec/firmware table copies and the
+//!   print (the payload's protocol layer prints; see
+//!   docs/design/x86-memory-slice.md §3.2).
 //!
 //! Design note: `docs/design/x86-memory-slice.md` (M-B.5a). Every mirror
 //! decision carries its baseline citation in-line. Differential

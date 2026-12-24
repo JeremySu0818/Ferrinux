@@ -130,9 +130,19 @@ fn parse_scenarios(path: &str) -> Vec<Scenario> {
                 let t1 = parse_num(it.next().expect("t1"));
                 if kw == "U" {
                     let t2 = parse_num(it.next().expect("new_type"));
-                    sc.ops.push(TrimOp { start, size, t1, t2 });
+                    sc.ops.push(TrimOp {
+                        start,
+                        size,
+                        t1,
+                        t2,
+                    });
                 } else {
-                    sc.ops.push(TrimOp { start, size, t1, t2: 0 });
+                    sc.ops.push(TrimOp {
+                        start,
+                        size,
+                        t1,
+                        t2: 0,
+                    });
                 }
                 assert!(it.next().is_none(), "line {}: trailing tokens", lineno + 1);
             }
@@ -176,12 +186,10 @@ fn hexbytes(data: &[u8]) -> String {
 /// e820.c:465-466. Used to reconstruct dropped ranges exactly on the
 /// Err(Overflow) path (the processed prefix is 0..this index).
 fn overflow_index(boot: &[Entry], boot_nr: u32) -> Option<usize> {
-    boot.iter()
-        .take(boot_nr as usize)
-        .position(|e| {
-            let end = e.addr.wrapping_add(e.size).wrapping_sub(1);
-            e.addr > end && e.size != 0
-        })
+    boot.iter().take(boot_nr as usize).position(|e| {
+        let end = e.addr.wrapping_add(e.size).wrapping_sub(1);
+        e.addr > end && e.size != 0
+    })
 }
 
 fn format_msgs(ranges: &[(u64, u64)]) -> Vec<u8> {
@@ -196,7 +204,11 @@ fn format_msgs(ranges: &[(u64, u64)]) -> Vec<u8> {
 
 fn run_scenario(sc: &Scenario, scratch: &mut UpdateScratch) -> String {
     let mut out = format!("S {}\n", sc.name);
-    let mut table = [E820Entry { addr: 0, size: 0, r#type: 0 }; TABLE_CAP];
+    let mut table = [E820Entry {
+        addr: 0,
+        size: 0,
+        r#type: 0,
+    }; TABLE_CAP];
     let mut nr: u32 = 0;
 
     match sc.kind {
@@ -205,7 +217,11 @@ fn run_scenario(sc: &Scenario, scratch: &mut UpdateScratch) -> String {
             let boot: Vec<E820Entry> = sc
                 .entries
                 .iter()
-                .map(|e| E820Entry { addr: e.addr, size: e.size, r#type: e.r#type })
+                .map(|e| E820Entry {
+                    addr: e.addr,
+                    size: e.size,
+                    r#type: e.r#type,
+                })
                 .collect();
             let res = append_e820_table(&mut table, &mut nr, &boot, boot_nr);
             let (token, msgs) = match res {
@@ -227,12 +243,14 @@ fn run_scenario(sc: &Scenario, scratch: &mut UpdateScratch) -> String {
                     let bootv: Vec<E820Entry> = sc
                         .entries
                         .iter()
-                        .map(|e| E820Entry { addr: e.addr, size: e.size, r#type: e.r#type })
+                        .map(|e| E820Entry {
+                            addr: e.addr,
+                            size: e.size,
+                            r#type: e.r#type,
+                        })
                         .collect();
-                    let dropped: Vec<(u64, u64)> = bootv[added..i]
-                        .iter()
-                        .map(|e| (e.addr, e.size))
-                        .collect();
+                    let dropped: Vec<(u64, u64)> =
+                        bootv[added..i].iter().map(|e| (e.addr, e.size)).collect();
                     ("einval".to_string(), format_msgs(&dropped))
                 }
             };
@@ -244,7 +262,11 @@ fn run_scenario(sc: &Scenario, scratch: &mut UpdateScratch) -> String {
         Kind::Update => {
             let input_nr = sc.nr_override.unwrap_or(sc.entries.len() as u32);
             for (i, e) in sc.entries.iter().enumerate() {
-                table[i] = E820Entry { addr: e.addr, size: e.size, r#type: e.r#type };
+                table[i] = E820Entry {
+                    addr: e.addr,
+                    size: e.size,
+                    r#type: e.r#type,
+                };
             }
             let outcome = update_table(&mut table, input_nr, scratch);
             let token = match outcome {
@@ -265,7 +287,11 @@ fn run_scenario(sc: &Scenario, scratch: &mut UpdateScratch) -> String {
             let boot: Vec<E820Entry> = sc
                 .entries
                 .iter()
-                .map(|e| E820Entry { addr: e.addr, size: e.size, r#type: e.r#type })
+                .map(|e| E820Entry {
+                    addr: e.addr,
+                    size: e.size,
+                    r#type: e.r#type,
+                })
                 .collect();
             let who = memory_setup_default(
                 &mut table,
@@ -282,7 +308,11 @@ fn run_scenario(sc: &Scenario, scratch: &mut UpdateScratch) -> String {
         Kind::RangeAdd => {
             let mut msgs = Vec::new();
             for a in &sc.adds {
-                let e = E820Entry { addr: a.addr, size: a.size, r#type: a.r#type };
+                let e = E820Entry {
+                    addr: a.addr,
+                    size: a.size,
+                    r#type: a.r#type,
+                };
                 if !range_add(&mut table, &mut nr, e.addr, e.size, e.r#type) {
                     let mut m = [0u8; TABLE_FULL_MSG_MAX];
                     let n = format_table_full(e.addr, e.size, &mut m);
@@ -302,7 +332,11 @@ fn run_scenario(sc: &Scenario, scratch: &mut UpdateScratch) -> String {
         Kind::UpdateRange | Kind::RemoveRange | Kind::Trim => {
             let input_nr = sc.nr_override.unwrap_or(sc.entries.len() as u32);
             for (i, e) in sc.entries.iter().enumerate() {
-                table[i] = E820Entry { addr: e.addr, size: e.size, r#type: e.r#type };
+                table[i] = E820Entry {
+                    addr: e.addr,
+                    size: e.size,
+                    r#type: e.r#type,
+                };
             }
             nr = input_nr;
             match sc.kind {
@@ -337,8 +371,7 @@ fn run_scenario(sc: &Scenario, scratch: &mut UpdateScratch) -> String {
     }
 
     out.push_str(&format!("N {}\n", nr));
-    for i in 0..nr as usize {
-        let e = table[i];
+    for e in table.iter().copied().take(nr as usize) {
         // Value-read the fields into locals: format! would otherwise
         // take REFERENCES to packed-struct fields (E0793 — packed
         // locals may be unaligned; value reads are fine).
@@ -429,11 +462,19 @@ fn qemu_map_sanitize_identity() {
         (0xfffc0000, 0x40000, 2),
         (0xfd00000000, 0x300000000, 2),
     ];
-    let mut table = [E820Entry { addr: 0, size: 0, r#type: 0 }; E820_MAX_ENTRIES];
+    let mut table = [E820Entry {
+        addr: 0,
+        size: 0,
+        r#type: 0,
+    }; E820_MAX_ENTRIES];
     let mut nr = 0u32;
     let boot: Vec<E820Entry> = raw
         .iter()
-        .map(|&(a, s, t)| E820Entry { addr: a, size: s, r#type: t })
+        .map(|&(a, s, t)| E820Entry {
+            addr: a,
+            size: s,
+            r#type: t,
+        })
         .collect();
     append_e820_table(&mut table, &mut nr, &boot, raw.len() as u32).unwrap();
     assert_eq!(nr, 9);
@@ -445,7 +486,11 @@ fn qemu_map_sanitize_identity() {
     for (i, &(a, s, t)) in raw.iter().enumerate() {
         assert_eq!(
             table[i],
-            E820Entry { addr: a, size: s, r#type: t },
+            E820Entry {
+                addr: a,
+                size: s,
+                r#type: t
+            },
             "entry {} changed by sanitize",
             i
         );
@@ -498,25 +543,58 @@ fn packed_entry_layout() {
 
 #[test]
 fn update_skips_single_entry_untouched() {
-    let mut table = [E820Entry { addr: 0, size: 0, r#type: 0 }; E820_MAX_ENTRIES];
-    table[0] = E820Entry { addr: 0x100000, size: 0x100000, r#type: 1 };
+    let mut table = [E820Entry {
+        addr: 0,
+        size: 0,
+        r#type: 0,
+    }; E820_MAX_ENTRIES];
+    table[0] = E820Entry {
+        addr: 0x100000,
+        size: 0x100000,
+        r#type: 1,
+    };
     let mut scratch = UpdateScratch::new();
-    assert_eq!(update_table(&mut table, 1, &mut scratch), UpdateOutcome::Skipped);
+    assert_eq!(
+        update_table(&mut table, 1, &mut scratch),
+        UpdateOutcome::Skipped
+    );
     // nr < 2 → table untouched.
-    assert_eq!(table[0], E820Entry { addr: 0x100000, size: 0x100000, r#type: 1 });
+    assert_eq!(
+        table[0],
+        E820Entry {
+            addr: 0x100000,
+            size: 0x100000,
+            r#type: 1
+        }
+    );
 }
 
 #[test]
 fn fallback_map_values() {
-    let mut table = [E820Entry { addr: 0, size: 0, r#type: 0 }; E820_MAX_ENTRIES];
+    let mut table = [E820Entry {
+        addr: 0,
+        size: 0,
+        r#type: 0,
+    }; E820_MAX_ENTRIES];
     let mut nr = 5u32; // nonzero on entry: fallback must reset (e820.c:1253)
     let who = build_fallback_map(&mut table, &mut nr, 512, 640);
     assert_eq!(who, "BIOS-88"); // alt < ext → ext_mem_k wins
     assert_eq!(nr, 2);
-    assert_eq!(table[0], E820Entry { addr: 0, size: 0x9f000, r#type: 1 });
+    assert_eq!(
+        table[0],
+        E820Entry {
+            addr: 0,
+            size: 0x9f000,
+            r#type: 1
+        }
+    );
     assert_eq!(
         table[1],
-        E820Entry { addr: 0x100000, size: 640u64 << 10, r#type: 1 }
+        E820Entry {
+            addr: 0x100000,
+            size: 640u64 << 10,
+            r#type: 1
+        }
     );
 
     let who = build_fallback_map(&mut table, &mut nr, 640, 512);
@@ -532,17 +610,39 @@ fn fallback_map_values() {
 
 #[test]
 fn append_error_classes() {
-    let mut table = [E820Entry { addr: 0, size: 0, r#type: 0 }; E820_MAX_ENTRIES];
+    let mut table = [E820Entry {
+        addr: 0,
+        size: 0,
+        r#type: 0,
+    }; E820_MAX_ENTRIES];
     let mut nr = 0u32;
     // nr == 0 → -ENOENT mirror.
-    assert_eq!(append_e820_table(&mut table, &mut nr, &[], 0), Err(AppendError::NoEntries));
+    assert_eq!(
+        append_e820_table(&mut table, &mut nr, &[], 0),
+        Err(AppendError::NoEntries)
+    );
     // Overflow entry → -EINVAL, remaining ignored (e820.c:465-466).
     let boot = [
-        E820Entry { addr: 0x100000, size: 0x1000, r#type: 1 },
-        E820Entry { addr: u64::MAX - 1, size: 4, r#type: 2 }, // wraps
-        E820Entry { addr: 0x300000, size: 0x1000, r#type: 1 },
+        E820Entry {
+            addr: 0x100000,
+            size: 0x1000,
+            r#type: 1,
+        },
+        E820Entry {
+            addr: u64::MAX - 1,
+            size: 4,
+            r#type: 2,
+        }, // wraps
+        E820Entry {
+            addr: 0x300000,
+            size: 0x1000,
+            r#type: 1,
+        },
     ];
-    assert_eq!(append_e820_table(&mut table, &mut nr, &boot, 3), Err(AppendError::Overflow));
+    assert_eq!(
+        append_e820_table(&mut table, &mut nr, &boot, 3),
+        Err(AppendError::Overflow)
+    );
     assert_eq!(nr, 1); // only the pre-overflow entry landed
     assert_eq!(table[0], boot[0]);
 }
