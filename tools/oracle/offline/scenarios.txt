@@ -1,0 +1,777 @@
+# M-B.24 — the offline row closure corpus (register row "offline":
+# "CPUHP_SLUB_DEAD and slub_cpu_dead. Register lifecycle callbacks and
+# exercise __pcs_flush_all_cpu with populated sheaves.").
+#
+# Grammar (tools/oracle/slub-init/oracle_main.c + the mirror
+# rust/mm/slub/tests/slub_init_oracle_dump.rs): S/B/I/A/E/F/G/H/K/C
+# plus the smp additions P/U/T (lock pre-hold/release, current-cpu
+# switch) and the offline additions — D <cpu> (the CPUHP_SLUB_DEAD
+# teardown: the harness invokes the CAPTURED registration teardown —
+# the FROZEN slub_cpu_dead :4255-4266 — walking the registry
+# newest-first and draining the dead cpu's slots (main flush-retain,
+# spare flush-free, rcu_free call_rcu handoff) WITHOUT locking the
+# dead cpu's pcs (the pin's dead-cpu discipline :3080); R <cache>
+# <cpu> (the kfree_rcu-sheaf promotion seed: the pin's
+# __kfree_rcu_sheaf branch slub.c:6216-6224 moves a FULL spare into
+# the rcu_free slot — the family itself is the irq row's, recorded
+# out of slice; the seed pre-injects its state, the P-hold
+# precedent). The dump's W records are the pending RCU FIFO — the
+# handoff order IS the slub_cpu_dead registry walk order
+# (newest-first, the list_add head-insert; mirror id-descending).
+#
+# Each scenario: the pinned kmem_cache_init chain (bk-map family —
+# incl. the step-13 cpuhp_setup_state_nocalls(CPUHP_SLUB_DEAD) the
+# harness CAPTURES) + order-0 seeds. The kmalloc-256/512 charge
+# pattern (T to the dead cpu, 3 x 40 allocs, 40 frees) leaves that
+# cpu's main PARTIAL and its spare FULL — the R-eligible state (the
+# bs-grid geometry). The drain then runs with T 0 restored: real
+# teardown executes on the UNPLUGGING cpu (cpu0), never the dead one
+# — the flush frees (sheaf_flush_unused → __kmem_cache_free_bulk)
+# ride the EXECUTING cpu0's sheaf fast paths while the dead cpu2's
+# slots drain (the per-cpu identity of the drain).
+S offline-dead-empty dead
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+D 1
+S offline-dead-populated dead
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+T 2
+A kmalloc-256 40
+A kmalloc-256 40
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+T 0
+D 2
+S offline-rcu-drain rcu
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+T 2
+A kmalloc-256 40
+A kmalloc-256 40
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-256 2
+T 0
+D 2
+S offline-dead-othercpu dead
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+T 2
+A kmalloc-256 40
+A kmalloc-256 40
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+T 0
+D 1
+S offline-dead-redead dead
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+T 2
+A kmalloc-256 40
+A kmalloc-256 40
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+T 0
+D 2
+D 2
+S offline-walk-order walk
+B 1000 0 0
+B 1001 0 0
+B 1002 0 0
+B 1003 0 0
+B 1004 0 0
+B 1005 0 0
+B 1006 0 0
+B 1007 0 0
+B 1008 0 0
+B 2000 1 0
+B 2002 1 0
+B 2004 1 0
+B 2006 1 0
+B 2008 1 0
+B 2010 1 0
+I
+B 3200 0 0
+B 3201 0 0
+B 3202 0 0
+B 3203 0 0
+B 3204 0 0
+B 3205 0 0
+B 3206 0 0
+B 3207 0 0
+B 3208 0 0
+B 3209 0 0
+B 3210 0 0
+B 3211 0 0
+B 3212 0 0
+B 3213 0 0
+B 3214 0 0
+B 3215 0 0
+B 3216 0 0
+B 3217 0 0
+B 3218 0 0
+B 3219 0 0
+B 3220 0 0
+B 3221 0 0
+B 3222 0 0
+B 3223 0 0
+B 3224 0 0
+B 3225 0 0
+B 3226 0 0
+B 3227 0 0
+B 3228 0 0
+B 3229 0 0
+B 3230 0 0
+B 3231 0 0
+B 3232 0 0
+B 3233 0 0
+B 3234 0 0
+B 3235 0 0
+B 3236 0 0
+B 3237 0 0
+B 3238 0 0
+B 3239 0 0
+B 3240 0 0
+B 3241 0 0
+B 3242 0 0
+B 3243 0 0
+B 3244 0 0
+B 3245 0 0
+B 3246 0 0
+B 3247 0 0
+B 3248 0 0
+B 3249 0 0
+B 3250 0 0
+B 3251 0 0
+B 3252 0 0
+B 3253 0 0
+B 3254 0 0
+B 3255 0 0
+B 3256 0 0
+B 3257 0 0
+B 3258 0 0
+B 3259 0 0
+B 3260 0 0
+B 3261 0 0
+B 3262 0 0
+B 3263 0 0
+B 3264 0 0
+B 3265 0 0
+B 3266 0 0
+B 3267 0 0
+B 3268 0 0
+B 3269 0 0
+B 3270 0 0
+B 3271 0 0
+B 3272 0 0
+B 3273 0 0
+B 3274 0 0
+B 3275 0 0
+B 3276 0 0
+B 3277 0 0
+B 3278 0 0
+B 3279 0 0
+B 3280 0 0
+B 3281 0 0
+B 3282 0 0
+B 3283 0 0
+B 3284 0 0
+B 3285 0 0
+B 3286 0 0
+B 3287 0 0
+B 3288 0 0
+B 3289 0 0
+B 3290 0 0
+B 3291 0 0
+B 3292 0 0
+B 3293 0 0
+B 3294 0 0
+B 3295 0 0
+B 3296 0 0
+B 3297 0 0
+B 3298 0 0
+B 3299 0 0
+B 3300 0 0
+B 3301 0 0
+B 3302 0 0
+B 3303 0 0
+B 3304 0 0
+B 3305 0 0
+B 3306 0 0
+B 3307 0 0
+B 3308 0 0
+B 3309 0 0
+B 3310 0 0
+T 2
+A kmalloc-512 40
+A kmalloc-512 40
+A kmalloc-512 40
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+F kmalloc-512
+A kmalloc-256 40
+A kmalloc-256 40
+A kmalloc-256 40
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+F kmalloc-256
+R kmalloc-512 2
+R kmalloc-256 2
+T 0
+D 2
