@@ -177,11 +177,15 @@ the recorded observable of the seam replacement) and gain P records.
 - G-2: the reader machinery — PREEMPT_RCU per-task nesting,
   `note_blockers`/`rcu_preempt_toggle_reader`, `gp_connection`,
   `rcu_read_unlock_special`/deferred QS → prerequisites: per-task
-  state (scheduler slice).
+  state (scheduler slice). [SUPERSEDED 2026-12-25: this pin has
+  none of those names — the machinery is rcu_preempt_ctxt_queue
+  + the gp_tasks/exp_tasks pointers; and the per-task state
+  landed (M-B.31). See docs/design/rcu-reader-block.md.]
 - G-3: READER SPANNING ENQUEUE (the row's test): a reader blocks
   GP completion via `gp_tasks`; a callback enqueued inside the reader
   joins the NEXT GP; `rcu_preempt_check_blocked_tasks` +
-  `wait_blkd_tasks` transitions.
+  `wait_blkd_tasks` transitions. [Scope + predictions:
+  docs/design/rcu-reader-block.md.]
 - G-4a (M-B.27): the FQS forcing scan — frozen
   `rcu_gp_fqs`/`force_qs_rnp`/`rcu_watching_snap_save`/
   `rcu_watching_snap_recheck`/`rcu_watching_snap_in_eqs`/

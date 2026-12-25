@@ -61,7 +61,14 @@ fail-loud seam BOTH sides (g_special_calls/exit-3, reader panic).
 Probes clamp-at-0 / union swap_bytes / d-ignores-target detected
 (saturating_sub found VACUOUS — i32 saturates at MIN, §5 R-2),
 reverted byte-identical. corpus-task 162 x8 identical; rcu host 42
-+ task 5 units (Miri clean), workspace 1790. M-B.29 (G-4c) landed the tick,
++ task 5 units (Miri clean), workspace 1790. M-B.32 (the grace
+row's G-2/G-3 blocked-reader machinery) STARTED: scope + pinned
+contract (rcu_preempt_ctxt_queue decision table,
+rcu_read_unlock_special/deferred_qs_irqrestore/report_unblock_qs_rnp
+replacing the special+dqs+boost seams; grace-slice §7's G-2
+sketch names do NOT exist in this pin — superseded) + corpus
+grammar extension (c op, R blknode column, K record, E op) +
+predictions P1-P5: docs/design/rcu-reader-block.md. M-B.29 (G-4c) landed the tick,
 raise sources and the stall witness (rcu_sched_clock_irq,
 rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
 S <cpu> <user>; the P tick column; LEG D pinned by a construction
