@@ -8,8 +8,11 @@
 //! rcu_seq_start/end/endval/started/completed_gp/new_gp + the
 //! tree_stall.h record_gp_stall_check_time/zero_cpu_stall_ticks +
 //! the CONFIG_PREEMPT_RCU tree_plugin.h helpers over the
-//! always-empty blkd_tasks + the tree_nocb.h #else stubs). The C
-//! counterparts are the frozen fragments of tools/oracle/rcu
+//! always-empty blkd_tasks + the tree_nocb.h #else stubs + M-B.29's
+//! tick (tree.c rcu_sched_clock_irq/rcu_pending + tree_plugin.h
+//! rcu_flavor_sched_clock_irq + tree_stall.h check_cpu_stall/
+//! rcu_stall_kick_kthreads). The C counterparts are the frozen
+//! fragments of tools/oracle/rcu
 //! (out/frag_gp_init.h & friends); the oracle corpus
 //! (out/corpus-gp.txt) drives BOTH sides and run.sh diffs the byte
 //! dumps. Design: docs/design/rcu-grace-slice.md.
@@ -47,9 +50,13 @@
 //! first early return, rcu_sr_normal_gp_cleanup its first); no
 //! expedited GP (expedited_sequence only ever read); the poll_
 //! gp_seq_start/end lockdep legs skip (rcu_scheduler_active ≡
-//! INACTIVE); kstat_softirqs_cpu ≡ 0; the rcu_force_quiescent_state
-//! / start_poll_synchronize_rcu / invoke_rcu_core / dump_blkd_tasks
-//! OUT-OF-SLICE seams are the fail-loud counters ([`SeamCounters`]
+//! INACTIVE); kstat_softirqs_cpu ≡ 0; invoke_rcu_core is the
+//! RCU_SOFTIRQ RAISE BIT model (G-4b: si_pending, the P `sw`
+//! column — only its invoke_rcu_core_kthread else-leg stays
+//! fail-loud); the rcu_force_quiescent_state /
+//! start_poll_synchronize_rcu / dump_blkd_tasks /
+//! print_cpu_stall(±other)/-rcu_stall_kick_kthreads-wake OUT-OF-
+//! SLICE seams are the fail-loud counters ([`SeamCounters`]
 //! — the C harness exits BAD if any is nonzero, and run.sh
 //! propagates that; the remaining C-side stub counters (nocb,
 //! sr-complete/put, queue_work, exp-report) have NO call site in
@@ -240,6 +247,10 @@ pub struct RcuState {
     pub jiffies_stall: u64,
     /// `nr_fqs_jiffies_stall` (tree.h:405).
     pub nr_fqs_jiffies_stall: i32,
+    /// `jiffies_kick_kthreads` (tree.h:404 — the frozen
+    /// rcu_stall_kick_kthreads read; the rcu_kick_kthreads env
+    /// gate is false in this config, G-4c).
+    pub jiffies_kick_kthreads: u64,
     /// `jiffies_resched` (tree.h:409).
     pub jiffies_resched: u64,
     /// `n_force_qs_gpstart` (tree.h:410).
@@ -273,6 +284,7 @@ impl RcuState {
             gp_req_activity: 0,
             jiffies_stall: 0,
             nr_fqs_jiffies_stall: 0,
+            jiffies_kick_kthreads: 0,
             jiffies_resched: 0,
             n_force_qs_gpstart: 0,
             cbovld: false,
@@ -309,6 +321,11 @@ pub struct SeamCounters {
     /// `rcu_check_gp_start_stall`'s tail; gated behind
     /// CONFIG_PROVE_RCU (config-off) in the caller's first condition).
     pub show_stalls: i64,
+    /// G-4c: `print_cpu_stall`/`print_other_cpu_stall` — the frozen
+    /// check_cpu_stall's stall branch needs jiffies >=
+    /// jiffies_stall (gp_start + 21s), impossible with jiffies == 0;
+    /// any sighting diverges from the frozen witness.
+    pub stall_print: i64,
     /// `dump_blkd_tasks` (tree_stall diagnostics — unreachable with
     /// the empty blkd list).
     pub dump_blkd: i64,
@@ -336,6 +353,7 @@ impl SeamCounters {
         kthread: 0,
         dqs: 0,
         show_stalls: 0,
+        stall_print: 0,
         dump_blkd: 0,
         resched: 0,
         irq_work: 0,
@@ -450,6 +468,12 @@ pub struct Machine {
 const JIFFIES: u64 = 0;
 /// `rcu_jiffies_till_stall_check()` — the env constant.
 const TILL_STALL: u64 = 21;
+/// `HZ` (the harness's `#define HZ 1000`, CONFIG_HZ=1000 — proven
+/// from the reference .config and the golden boot log at F7c).
+const HZ: u64 = 1000;
+/// `RCU_STALL_RAT_DELAY` (tree_stall.h) — `3 * HZ`, the
+/// `check_cpu_stall` other-CPU leg's grace window.
+const RCU_STALL_RAT_DELAY: u64 = 3 * HZ;
 /// `PER_RCU_NODE_PERIOD` (tree.c:213).
 const PER_RCU_NODE_PERIOD: i64 = 3;
 /// `NSEC_PER_MSEC` / `NSEC_PER_SEC` / `HZ` (env: CONFIG_HZ=1000) —
@@ -1724,6 +1748,218 @@ impl Machine {
         // :2926-2932 do_nocb_deferred_wakeup ≡ the !NOCB no-op; the
         // CONFIG_RCU_STRICT_GRACE_PERIOD queue_work leg is config-0
         // (strict_work is never touched).
+    }
+
+    // ---- G-4c: the tick and its raise sources ----
+
+    /// `rcu_stall_kick_kthreads` (tree_stall.h:227-242) — G-4c.
+    /// The gate `!rcu_kick_kthreads` is env-true (the flag is only
+    /// ever armed by the stall-time irq_work, which needs the stall
+    /// path — unreachable with jiffies ≡ 0): the frozen body
+    /// returns at the gate. The kick leg additionally needs
+    /// `rcu_state.gp_kthread` — NULL here (no kthreads exist).
+    fn stall_kick_kthreads(&mut self) {
+        const RCU_KICK_KTHREADS: bool = false; // tree_stall.h env
+        if !RCU_KICK_KTHREADS {
+            return;
+        }
+        // The kick needs time_after(jiffies, jiffies_kick_kthreads)
+        // (0 vs gp_start + 21 s: false) and a gp_kthread (env
+        // false). The show_stalls seam witnesses any sighting of
+        // the WARN/ftrace/wake block.
+        let gp_kthread = false; // rcu_state.gp_kthread env (NULL)
+        if Self::time_after(JIFFIES, self.state.jiffies_kick_kthreads)
+            && gp_kthread
+            && (self.gp_in_progress() || self.state.gp_flags != 0)
+        {
+            self.seams.show_stalls += 1; // WARN_ONCE + ftrace + wake
+            self.state.jiffies_kick_kthreads = self.state.jiffies_kick_kthreads.wrapping_add(HZ);
+            // `j + HZ` from the frozen fragment.
+        }
+    }
+
+    /// `check_cpu_stall` (tree_stall.h:776-871) — G-4c. With
+    /// jiffies ≡ 0 and record_gp_stall_check_time's `jiffies_stall
+    /// = gp_start + 21·HZ`, the compound guard's
+    /// `ULONG_CMP_LT(j, js)` leg is always true: the witness is
+    /// INERT corpus-wide, and the printers (the `stall_print`
+    /// fail-loud legs) never run. The sysctl env
+    /// (rcu_stall_is_suppressed, rcu_cpu_stall_ftrace_dump,
+    /// csd_lock_suppress_rcu_stall) is all false (config 0).
+    fn check_cpu_stall(&mut self, rdp: &RcuData) {
+        // :787-790: (suppressed && !kick) || !gp_in_progress.
+        if !self.gp_in_progress() {
+            return;
+        }
+        // :791 the kthread kick (gate-returned above).
+        self.stall_kick_kthreads();
+        // :797-803: no stale-jiffies refresh request was posted.
+        if self.state.nr_fqs_jiffies_stall > 0 {
+            return;
+        }
+        // :825-832 the seq/stall snapshots (single-threaded: the
+        // repeated state reads are the same value; the smp_rmb
+        // pairs are model no-ops).
+        let j = JIFFIES;
+        let gs1 = self.state.gp_seq;
+        let js = self.state.jiffies_stall;
+        let gps = self.state.gp_start;
+        let gs2 = self.state.gp_seq;
+        if gs1 != gs2
+            || (j.wrapping_sub(js) as i64) < 0
+            || (gps.wrapping_sub(js) as i64) >= 0
+            || rcu_seq_state(gs2) == 0
+        {
+            return; // "No stall or GP completed since entering."
+        }
+        // :834 `jn = jiffies + ULONG_MAX / 2` — the arm value of the
+        // js->jn cmpxchg (the pin marks the stall as claimed there).
+        let jn = j.wrapping_add(u64::MAX / 2);
+        // :835 self_detected = `rnp->qsmask & rdp->grpmask` (the
+        // single root node IS rdp->mynode in this geometry).
+        let self_detected = (self.node.qsmask & rdp.grpmask) != 0;
+        // :836-840 the compound guard, kept in the pin's evaluation
+        // order with SHORT-CIRCUIT: the cmpxchg must not run unless
+        // the first two conjuncts pass; single-threaded, js is still
+        // the value read above, so it succeeds and stores jn.
+        if !self.gp_in_progress() {
+            return;
+        }
+        if !(self_detected || (j.wrapping_sub(js.wrapping_add(RCU_STALL_RAT_DELAY)) as i64) >= 0) {
+            return;
+        }
+        if self.state.jiffies_stall != js {
+            return; // cmpxchg failure: no store.
+        }
+        self.state.jiffies_stall = jn;
+        // :847-849 kvm_check_and_clear_guest_paused() ≡ false (no
+        // early return); :851-853 `++rcu_stall_count` sits under
+        // `#ifdef CONFIG_SYSFS`, undefined in the harness (the
+        // statement does not compile and the counter reaches no
+        // dump); :855 the stall notifier is the harness no-op;
+        // :856-858 the csd-suppression conjuncts
+        // (csd_lock_suppress_rcu_stall, csd_lock_is_stuck) are
+        // env-false. :859-864 `self_detected ? print_cpu_stall
+        // : print_other_cpu_stall` — both printers are the FAIL-LOUD
+        // `stall_print` seam: UNREACHABLE (the guard above returns on
+        // j < js ≡ 0 < 21) and any sighting diverges from the frozen
+        // witness.
+        self.seams.stall_print += 1;
+        // :865-866 the rcu_cpu_stall_ftrace_dump leg is env-false.
+        // :867-870 the re-arm: the cmpxchg stored jn just above, so
+        // the `READ_ONCE(rcu_state.jiffies_stall) == jn` holds.
+        if self.state.jiffies_stall == jn {
+            self.state.jiffies_stall = j.wrapping_add(3 * TILL_STALL + 3);
+        }
+    }
+
+    /// `rcu_pending` (tree.c:3734-3792) — G-4c: the tick's RAISE
+    /// decision, frozen leg-for-leg. True ⇒ the caller runs
+    /// invoke_rcu_core (the sw bit).
+    fn pending(&mut self, rdp: &RcuData, user: bool) -> bool {
+        // :3743 the stall witness (inert, documented above).
+        self.check_cpu_stall(rdp);
+        // :3746-3748 the NOCB deferred-wakeup query:
+        // rcu_rdp_is_offloaded ≡ false — plain false (a QUERY:
+        // never the g_nocb witness).
+        // :3751-3757 the nohz_full patience gate:
+        // rcu_nohz_full_cpu ≡ false (CONFIG_NO_HZ_FULL unset).
+        // `user` feeds ONLY that gate's condition here.
+        let _ = user;
+        let gp_in_progress = self.gp_in_progress();
+        // :3760-3762 "Is the RCU core waiting for a quiescent
+        // state from this CPU?"
+        if rdp.core_needs_qs && !rdp.cpu_no_qs_norm && gp_in_progress {
+            return true;
+        }
+        // :3766-3768 "Does this CPU have callbacks ready to
+        // invoke?"
+        if rdp.cblist.ready_cbs() {
+            return true;
+        }
+        // :3776-3778 the GP-completed hint for pending callbacks:
+        // the UNORDERED poll — identical reads in this
+        // single-threaded model (the ordering is the C's
+        // fast-path trade, the re-check lives in rcu_core).
+        if let Some(gs) = rdp.cblist.nextgp() {
+            if self.poll_state().poll_full_unordered(&gs) {
+                return true;
+            }
+        }
+        // :3784-3787 "Has RCU gone idle with this CPU needing
+        // another grace period?" — fires on callbacks queued
+        // BEYOND the NEXT_READY tail (restempty is `!*tails[seg]`,
+        // a tail deref — not a seglen test). UNREACHABLE in the
+        // corpus: __call_rcu_common's own accelerate drains every
+        // enqueued cb out of NEXT before any later op (the d2
+        // probe's O records show no unaccelerated NEXT residue),
+        // and no other NEXT writer runs without the core (which
+        // consumes the raise anyway). The frozen fragment's leg is
+        // carried and pinned by a construction-level unit test
+        // (gp_tests pending_leg_d_watches_callbacks_beyond_next_
+        // ready).
+        if !gp_in_progress && rdp.cblist.is_enabled() && !rdp.cblist.restempty(RCU_NEXT_READY_TAIL)
+        {
+            return true;
+        }
+        // :3784-3787 "Have RCU grace period completed or started?"
+        // — rcu_seq_current (rcu.h:145-148 in this pin) returns the
+        // RAW counter (no state-bit mask — the mask lives in the
+        // rcu_seq_state USERS); gpwrap outside the lock.
+        if self.node.gp_seq != rdp.gp_seq || rdp.gpwrap {
+            return true;
+        }
+        // :3794 "nothing to do".
+        false
+    }
+
+    /// `rcu_flavor_sched_clock_irq` (tree_plugin.h:836-861 — the
+    /// CONFIG_PREEMPT_RCU=y variant the pinned config selects) —
+    /// G-4c. Under the env constants (rcu_preempt_depth ≡ 0 and
+    /// preempt_count ≡ 0 kill the first gate's two legs;
+    /// need_deferred_qs ≡ false kills the second) the IMMEDIATE-QS
+    /// branch runs on EVERY tick: the CPU reports quiescence for
+    /// the acting cpu. The `WARN_ON_ONCE(rcu_preempt_depth())`
+    /// guard is env-inert, and the tail need_qs assist block
+    /// (depth > 0) is unreachable.
+    fn flavor_sched_clock_irq(&mut self, rdp: &mut RcuData) {
+        if Self::preempt_need_deferred_qs() {
+            self.seams.dqs += 1; // rcu_preempt_deferred_qs (G-2/G-3)
+            return; // "Report deferred QS."
+        }
+        self.rcu_qs(rdp); // "Report immediate QS."
+    }
+
+    /// `rcu_sched_clock_irq` (tree.c:2729-2756) — G-4c. The
+    /// interpreter's `S` op runs ONE scheduler tick for the acting
+    /// cpu's rdp. The PROVE_RCU last_sched_clock leg is config-0
+    /// (harness IS_ENABLED ≡ 0); the rcu_urgent_qs leg needs the
+    /// FQS urgency writer (rcu_implicit_dynticks_qs's jiffies-aged
+    /// legs — unreachable with jiffies ≡ 0, and
+    /// disable_urgency_upon_qs clears the flag), so it is an env-
+    /// false leg whose set_need_resched_current is the dqs seam.
+    pub fn rcu_sched_clock_irq(&mut self, rdp: &mut RcuData, user: bool) {
+        // :2742 "raw_cpu_inc(rcu_data.ticks_this_gp)" — the stall
+        // tick bookkeeping (the P `tick` column; zeroed per rdp
+        // ONLY in the note's NEW-GP leg, zero_cpu_stall_ticks).
+        rdp.ticks_this_gp += 1;
+        // :2744-2750 the urgent-QS leg (env: rcu_urgent_qs false).
+        if rdp.rcu_urgent_qs {
+            self.seams.dqs += 1; // set_need_resched_current
+            rdp.rcu_urgent_qs = false;
+        }
+        // :2751 the flavor hook (env: reports QS for the cpu).
+        self.flavor_sched_clock_irq(rdp);
+        // :2752-2753 the RAISE decision (frozen rcu_pending).
+        if self.pending(rdp, user) {
+            self.invoke_rcu_core();
+        }
+        // :2754-2757 rcu_note_voluntary_context_switch(current) for
+        // user/idle ticks: the CONFIG_TASKS_RCU rcu_tasks_classic_qs
+        // macro — `if (t->rcu_tasks_holdout) clear` — and the
+        // harness task NEVER holds out (only the RCU-tasks flavor
+        // sets it: a separate subsystem, tracked as an obligation,
+        // never started here) → env no-op.
     }
 }
 

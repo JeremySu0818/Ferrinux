@@ -4,8 +4,9 @@
 //! (paths via FERRINUX_RCU_CORPUS / FERRINUX_RCU_DUMP), drives the
 //! rust/kernel/rcu mirror (SegCbList + the grace-period Machine)
 //! through the identical op sequence, and emits the identical O/K/V
-//! (+ GP-scenario P, with the G-4b `sw blimit invk qlen` tail) dump
-//! grammar. run.sh diffs the two dumps (×8 repeats).
+//! (+ GP-scenario P, with the G-4b `sw blimit invk qlen` tail and
+//! the G-4c `tick` column) dump grammar. run.sh diffs the two dumps
+//! (×8 repeats).
 //!
 //! The environment-model correspondences (the C harness's citations
 //! in oracle_main.c): this_cpu_ptr ≡ the SELECTED RcuData (the C's
@@ -341,7 +342,7 @@ impl Runner {
             ));
         }
         self.out.push_str(&format!(
-            " {} {} {} {} {} {} {}\n",
+            " {} {} {} {} {} {} {} {}\n",
             st.n_force_qs,
             self.gp.seams.poll_new,
             self.warn_count(),
@@ -352,6 +353,8 @@ impl Runner {
             self.rdp[0].blimit,
             self.rdp[0].n_cbs_invoked,
             self.rdp[0].qlen_last_fqs_check,
+            // G-4c: cpu0's stall tick counter (zeroed per note leg).
+            self.rdp[0].ticks_this_gp,
         ));
     }
 
@@ -467,6 +470,18 @@ impl Runner {
                 self.gp.gp_fqs(self.first_fqs, &mut self.rdp, &self.ct);
                 self.first_fqs = false;
             }
+            "S" => {
+                // ONE scheduler tick on cpu a (G-4c; `S`, NOT `T` —
+                // T is the legacy entrain op above): the frozen
+                // rcu_sched_clock_irq with user flag b — the flavor
+                // hook's QS report for that cpu, rcu_pending's
+                // RAISE decision (sets sw; the R op's dispatch
+                // consumes), the inert stall witness.
+                let cpu = a as usize;
+                assert!(cpu < NUM_CPUS, "T cpu out of range");
+                let user = b != 0;
+                self.gp.rcu_sched_clock_irq(&mut self.rdp[cpu], user);
+            }
             "D" => {
                 let cpu = a as usize;
                 assert!(cpu < NUM_CPUS, "D cpu out of range");
@@ -512,6 +527,7 @@ impl Runner {
         assert_eq!(s.kthread, 0, "invoke_rcu_core_kthread fired");
         assert_eq!(s.dqs, 0, "the deferred-QS legs fired");
         assert_eq!(s.show_stalls, 0, "show_rcu_gp_kthreads fired");
+        assert_eq!(s.stall_print, 0, "a stall printer fired");
         assert_eq!(s.dump_blkd, 0, "dump_blkd_tasks fired");
         assert_eq!(s.resched, 0, "resched_cpu fired");
         assert_eq!(s.irq_work, 0, "irq_work_queue_on fired");

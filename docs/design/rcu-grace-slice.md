@@ -327,9 +327,89 @@ the recorded observable of the seam replacement) and gain P records.
   M2 stop leg dropped, M3 rcu_core re-raise dropped, M4 qlen reset
   dropped, M5 recovery bound >= -> >, M6 the !watching raise
   dropped, M7 invoke order reversed (V diverges).
-- G-4c (remaining): `rcu_pending` + the tick (`-
-  rcu_sched_clock_irq`) and check_cpu_stall integration; the
-  rcuo/boost kthread legs stay config-inert.
+- G-4c (M-B.29): the tick and its raise sources — frozen
+  `rcu_sched_clock_irq` (tree.c:2729-2756), `rcu_pending`
+  (tree.c:3734-3792, occurrence 1 — the forward declaration
+  skipped), `rcu_flavor_sched_clock_irq` (tree_plugin.h:836-861,
+  the PREEMPT_RCU=y variant the config selects), `check_cpu_stall`
+  (tree_stall.h:776-871) and `rcu_stall_kick_kthreads`
+  (tree_stall.h:227-242); 91 fragments total. New op `S <cpu>
+  <user>` (`S`, NOT `T` — T is the legacy entrain op; the first
+  draft collided and the C dump validator died with "chain
+  cycle"): ONE scheduler tick on that cpu's rdp. P tail gains the
+  9th column `tick` (cpu0's ticks_this_gp). Env:
+  rcu_is_cpu_rrupt_from_idle=false (kernel acting context; the
+  urgent leg's set_need_resched_current is env-dead — dqs seam),
+  rcu_urgent_qs=false, NO_HZ_FULL unset ⇒ rcu_nohz_full_cpu()
+  (ZERO args in this pin) false and `user` feeds ONLY that dead
+  gate, rcu_kick_kthreads/rcu_cpu_stall_ftrace_dump/csd/
+  rcu_stall_is_suppressed/rcu_tasks_holdout=false (the task
+  stub; rcu_note_voluntary_context_switch = the frozen
+  rcu_tasks_classic_qs macro over that field — the RCU-tasks
+  FLAVOR (kernel/rcu/tasks.h) is a separate subsystem, never
+  started here: obligation carried),
+  rcu_nocb_need_deferred_wakeup is a QUERY (false, NOT the g_nocb
+  witness — it runs every tick). Harness: this_cpu_ptr/raw_cpu_ptr
+  became IDENTITY macros (the frozen tick reads FULL member paths
+  `this_cpu_ptr(&rcu_data.rcu_urgent_qs)`); raw_cpu_inc; the
+  print_cpu_stall/print_other_cpu_stall pair = the new fail-loud
+  seam `stall_print`. RESULTS (confirmed against the frozen C,
+  2026-12-25): the pin's `rcu_seq_current` (rcu.h:145-148)
+  returns the RAW counter — NO state-bit mask; the first mirror
+  masked it and the corpus caught BOTH directions on the first
+  run (cpu0 didn't raise, cpu1 did, mirror exactly flipped) —
+  the organic counterexample for LEG E (`rnp->gp_seq !=
+  rdp->gp_seq`). The flavor hook ALWAYS takes the immediate-
+  rcu_qs branch (env rcu_preempt_depth≡0, preempt_count≡0,
+  rcu_preempt_need_deferred_qs≡false): EVERY S tick reports QS
+  for the acting cpu, user or not; rcu_qs (tree_plugin.h:298-309)
+  clears ONLY cpu_no_qs.b.norm. gp_init notes cpu0's rdp IN
+  PLACE (P at G: gp_seq 1, norm/core_needs_qs 0 — qsmask bit0 is
+  gone BEFORE the new-GP note → need_qs FALSE) and
+  zero_cpu_stall_ticks runs THERE — the new-GP leg is the ONLY
+  zeroing site (gp-tick-raise's boot tick → G shows it: P tick
+  2→0 at G; the cleanup's note is the COMPLETED leg: stamps rdp
+  gp_seq, advances AND re-accelerates cbs, NO tick zeroing, ticks
+  keep counting). LEGS: A fires ALONE once a note armed the cpu
+  (qsmix, with an R dispatch between raised ticks so each raise
+  is an observable 0→1 — an early draft let one sw=1 cascade and
+  blinded the transitions); B alone after the cleanup advanced
+  cb0 to DONE (tick-raise S#3, tick-ready — LEG E is EQUAL there
+  because gp_init AND the cleanup both noted cpu0); C never
+  co-witnesses alone (nextgp reads gp_seq[WAIT_TAIL]; a
+  completed stamp makes B true too); D: `restempty(seg)` is the
+  TAIL DEREF `!*tails[seg]` — the leg watches callbacks BEYOND
+  NEXT_READY (i.e. unaccelerated NEXT), and __call_rcu_common's
+  own accelerate drains NEXT before any op can tick (d2 probe:
+  with no older non-empty segment the pin's
+  rcu_segcblist_accelerate merges NEXT into WAIT — the
+  gp-tick-raise post-W/E tick is SILENT, the pre-run "raises via
+  D" prediction WRONG, corrected; a mid-GP enqueue with an older
+  WAIT lands NEXT_READY and the cleanup's note merges it back to
+  WAIT) — no scenario staging reaches D, so it is pinned by the
+  construction-level gp_tests unit instead. check_cpu_stall is
+  INERT corpus-wide (jiffies 0 < jiffies_stall = gp_start+21:
+  the ULONG_CMP_LT leg always returns) — the stall_print pair is
+  the fail-loud witness; rcu_stall_kick_kthreads returns at its
+  !rcu_kick_kthreads gate; the WARN_ON_ONCE(rcu_preempt_depth())
+  and PROVE_RCU last_sched_clock legs are env-inert. Scenarios
+  gp-tick-quiet/gp-tick-raise/gp-tick-ready/gp-tick-qsmix
+  (20 markers). Byte-identical x8: 8724 legacy + 1386 GP lines.
+  Probes (Rust side; every one DETECTED, reverted
+  byte-identical): P1 the tick's pending→invoke leg dropped
+  (tick-raise S#3: sw 1→0); P2 pending always-raises
+  (tick-quiet op0: sw 0→1); P3 the flavor hook's rcu_qs dropped
+  (op0: cpu0 boot norm stays 1); P4 raw_cpu_inc dropped (op0:
+  tick 1→0); P5 check_cpu_stall's jiffies-age guard opened
+  (stall_print seam PANICS the interpreter — the fail-loud
+  witness class, not a corpus diff); P6 the raise decision
+  reordered BEFORE the flavor QS report (qsmix loses the A-leg
+  raise — the intra-tick order QS→raise is OBSERVABLE); P7
+  zero_cpu_stall_ticks dropped (tick-raise's G row: tick 0→2);
+  P8 LEG D dropped — BOTH corpora PASS (the inert-in-corpus
+  analysis confirmed live) while the construction test FAILS:
+  the unit is its observation device. 5 new tests (4 scenario
+  replays + the D-leg pin): 40 rcu host tests, workspace 1783.
 - G-4d (remaining): the consumer rechecks (slub
   RcuQueue on top of the machine — the reclaim/discard cycle closure
   reviews that binding), xarray `call_rcu` end-to-end with the real

@@ -440,3 +440,156 @@ Q 3
 C
 R
 # end
+
+# GRAMMAR additions (G-4c, design §7):
+#   S <cpu> <user>  ONE scheduler tick on that cpu: the FROZEN
+#      rcu_sched_clock_irq(user) — raw_cpu_inc(ticks_this_gp), the
+#      env-inert urgent leg, the PREEMPT_RCU flavor hook (env depth
+#      0 -> the IMMEDIATE rcu_qs() on every tick, user or not), the
+#      frozen rcu_pending RAISE decision (sets sw; the R op's
+#      dispatch consumes it) and the inert check_cpu_stall witness.
+#      The P `tick` column is cpu0's ticks_this_gp (zeroed per rdp
+#      ONLY in the note's new-GP leg, zero_cpu_stall_ticks).
+
+# scenario-gp gp-tick-quiet
+# Idle boot: no GP, no callbacks, nothing noted. PREDICTIONS: S 0 0
+# #1 ticks 0->1, the flavor hook's rcu_qs clears cpu0's BOOT norm
+# bit (noqs 1->0); rcu_pending finds EVERYTHING false — no GP
+# (legs A/D off), no cbs (legs B/C off), rnp->gp_seq == rdp->gp_seq
+# == 0 (leg E off) — sw STAYS 0. S 0 0 #2: ticks 1->2, rcu_qs
+# INERT (norm already false), still no raise (the control against a
+# raise-on-every-tick impl). S 2 1 (user tick): the nohz_full gate
+# is config-off, so the user flag changes NOTHING here: cpu2 noqs
+# 1->0, sw 0. No seam may fire (stall printers, dqs all silent).
+S 0 0
+S 0 0
+S 2 1
+# end
+
+# scenario-gp gp-tick-raise
+# The tick LEGS against cpu0 across a whole GP, plus the new-GP
+# note's zero_cpu_stall_ticks (the corpus's ONLY sighting).
+# FIRST-RUN CONFLICTS + RESOLUTIONS (recorded after the runs):
+# (1) predicted "the first mid-GP S raises via LEG E (1 != 0)" and
+# "the R op notes rdp0 + zeroes the tick column" and "S #3 raises
+# via LEG E (4 != 1)" - ALL WRONG: gp_init ALREADY notes rdp0 (P at
+# G shows cpu0 gp_seq 1, norm 0 - the kthread's own cpu reports
+# inside gp_init; qsmask bit0 gone -> need_qs armed FALSE); the R
+# op's note is a NO-OP; the cleanup's note is the COMPLETED leg
+# (stamps rdp0 4, advances cb0 DONE, NO tick zeroing) so S #3's
+# raise is LEG B with E EQUAL. (2) predicted "S #1 (GP REQUESTED,
+# not started) raises via LEG D" - WRONG, sw stays 0: the kick
+# guard's accelerate MERGED cb0 into WAIT (O seglens 0 1 0 0 - the
+# pin's rcu_segcblist_accelerate lands on i=WAIT when no older
+# non-empty segment exists), so restempty(NEXT_READY) is TRUE (D
+# false) and nextgp(WAIT@4)+poll_unordered(4 at state 0) is false
+# (C false). LEG D's reachability: it fires on callbacks queued
+# BEYOND the NEXT_READY tail (restempty is `!*tails[seg]`, a tail
+# deref — not a seglen test), and __call_rcu_common's own
+# accelerate drains NEXT before any later op can tick (d2 probe:
+# no unaccelerated NEXT residue in the O records), so "GP idle &&
+# !restempty(NEXT_READY)" NEVER holds in this corpus (frozen
+# fragment carried; pinned by the gp_tests construction-level unit
+# test, not a scenario; design §7).
+# PREDICTIONS: boot S #0: tick 1, rcu_qs clears the BOOT norm bit
+# (P cpu0 noqs 1->0), no raise (every leg false at boot). S #1:
+# tick 2, silent (per (2)); R consumes nothing. G: the kthread
+# note's NEW GP leg runs zero_cpu_stall_ticks -> the P tick column
+# reads 0 at G (drop that call and G reads 2). The mid-GP S ops
+# STAY sw 0 (leg E equal at 1 == 1, no DONE cbs, GP running kills
+# D - the control vs a mid-GP-always-raise impl) while ticks climb
+# 1, 1, 2. Q-pairs 1-3, C cleans (gp_seq->4, cb0 -> DONE, ticks
+# stay 2). S #3: LEG B raises sw 0->1, ticks 3; R: invoke cb0
+# (invk 1), no re-raise. S(user=1): every leg false, DONE drained
+# - no raise, ticks 4 (the user flag is inert: NO_HZ_FULL unset).
+S 0 0
+W -10000
+E 0
+S 0 0
+R
+G
+S 0 0
+R
+S 0 0
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+S 0 0
+R
+S 0 1
+# end
+
+# scenario-gp gp-tick-ready
+# The tick's CALLBACK legs with no later R until after the tick.
+# Kick-boot GP1 + cb0, Q-pairs, C. FIRST-RUN CONFLICT +
+# RESOLUTION: the prediction had rdp0 "STAYS at gp_seq 0 (no R, no
+# Q on cpu0)" - WRONG, gp_init notes cpu0 AND cleanup re-notes it
+# (P at C shows cpu0 gp_seq 4), so leg E is EQUAL at the S op.
+# Corrected predictions: S raises sw 0->1 via LEGS B/C ALONE
+# (ready_cbs DONE + poll_full_unordered of the completed stamp -
+# an E-only impl diverges HERE); cpu0's tick column is still 0 (no
+# tick ran, and the cleanup's note is the COMPLETED leg - no tick
+# zeroing); R: dispatch, note no-op, batch INVOKES cb0
+# (invk 1), no re-raise; S #2: every leg false, tick 2, no raise.
+W -10000
+E 0
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+S 0 0
+R
+S 0 0
+# end
+
+# scenario-gp gp-tick-qsmix
+# LEG-BY-LEG raise witnesses on cpu1/cpu2 with an R DISPATCH
+# BETWEEN EVERY RAISED TICK (a draft without those consumes let one
+# sw=1 cascade and could not see the 0->1 transitions). Kick-boot
+# GP1 + cb0, G (cpu0 noted inside gp_init). S 1 0: LEG E (raw
+# rnp->gp_seq 1 != rdp1 gp_seq 0) raises 0->1; R consumes. S 1 1
+# (user): LEG E raises 0->1 again - the user flag feeds ONLY the
+# config-off nohz gate. R consumes. Q 1: the note arms rdp1
+# (gp_seq->1, qsmask bit1 set -> norm AND core_needs_qs TRUE, no
+# report - the guard sees norm). S 1 0: LEG A ALONE (E is equal at
+# 1 == 1 now): rcu_qs clears norm, core_needs_qs && !norm &&
+# gp_in_progress raises 0->1. R consumes. Q 1: the pair REPORTS
+# (qsmask 1110->1100, core_needs_qs cleared). S 1 0: control - A
+# false after the report, E equal - NO raise. Q 2 arms cpu2;
+# S 2 0: LEG A again 0->1 (on cpu2); R consumes; Q 2 STILL reports
+# (1100->1000) - a tick between note and report neither reports
+# itself (qsmask would show it) nor breaks the pairing. Q 3 pair
+# -> qsmask 0; S 3 0: control, no raise. C cleans (gp_seq->4,
+# cb0 DONE, cpu0 re-noted at 4). S 0 0: LEG B/C raise 0->1 (E
+# equal at 4 == 4). R: invk 1, consume.
+W -10000
+E 0
+G
+S 1 0
+R
+S 1 1
+R
+Q 1
+S 1 0
+R
+Q 1
+S 1 0
+Q 2
+S 2 0
+R
+Q 2
+Q 3
+Q 3
+S 3 0
+C
+S 0 0
+R
+# end

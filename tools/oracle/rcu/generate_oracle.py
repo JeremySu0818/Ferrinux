@@ -319,6 +319,24 @@ FRAGMENTS = [
     ("preempt_deferred_qs", "func",
      "notrace void rcu_preempt_deferred_qs(struct task_struct *t)", 0,
      TREEP_H, None, "rcu_preempt_deferred_qs_irqrestore"),
+    # --- G-4c tick/raise sources (design rcu-grace-slice.md §7):
+    #     the scheduler tick entry, its pending test (the RAISE
+    #     decision), the PREEMPT_RCU flavor hook (immediate QS under
+    #     the env constants) and the jiffies-frozen stall witness.
+    ("sched_clock_irq", "func",
+     "void rcu_sched_clock_irq(int user)", 0, TREE_C, None,
+     "rcu_flavor_sched_clock_irq(user)"),
+    ("pending", "func", "static int rcu_pending(int user)", 1, TREE_C,
+     None, "core_needs_qs && !rdp->cpu_no_qs.b.norm"),
+    ("flavor_sched_clock_irq", "func",
+     "static void rcu_flavor_sched_clock_irq(int user)", 0, TREEP_H,
+     None, "Report immediate QS"),
+    ("check_cpu_stall", "func",
+     "static void check_cpu_stall(struct rcu_data *rdp)", 0,
+     TREE_STALL_H, None, "self_detected = READ_ONCE(rnp->qsmask)"),
+    ("stall_kick_kthreads", "func",
+     "static void rcu_stall_kick_kthreads(void)", 0, TREE_STALL_H,
+     None, "jiffies_kick_kthreads"),
     # --- tree_stall.h (CONFIG_RCU_STALL_COMMON=y — real bookkeeping).
     ("stall_check_time", "func",
      "static void record_gp_stall_check_time(void)", 0, TREE_STALL_H,

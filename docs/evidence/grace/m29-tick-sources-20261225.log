@@ -1,0 +1,135 @@
+== generate (frozen fragments + corpora from the pinned tree) ==
+generated 91 fragments, 23 scenarios, 2892 ops -> /home/jeremy/ferrinux/tools/oracle/rcu/out
+  occurrence selection (anchor matched >1 line): debug_rcu_head_queue: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): check_cb_ovld_locked: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): init_new_rnp: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): cleanup_dead_rnp: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): report_rnp: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): report_rdp: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): force_qs_rnp: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): invoke_rcu_core: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): preempt_need_deferred_qs: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): preempt_deferred_qs: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): pending: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): flavor_sched_clock_irq: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): rcu_qs: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): blocked_readers_cgp: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): preempt_has_tasks: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): preempt_check_blocked: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): preempt_boost_start_gp: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): nocb_gp_cleanup_off: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): nocb_gp_get_off: 2 hits, selected #1
+== compile (frozen fragments + harness) ==
+NOTE: gcc warnings (recorded in gcc-warnings.txt):
+In file included from /home/jeremy/ferrinux/tools/oracle/rcu/oracle_main.c:1084:
+/home/jeremy/ferrinux/tools/oracle/rcu/out/frag_preempt_check_blocked.h: In function ‘rcu_preempt_check_blocked_tasks’:
+/home/jeremy/ferrinux/tools/oracle/rcu/out/frag_preempt_check_blocked.h:4:29: warning: variable ‘t’ set but not used [-Wunused-but-set-variable=]
+    4 |         struct task_struct *t;
+      |                             ^
+In file included from /home/jeremy/ferrinux/tools/oracle/rcu/oracle_main.c:1104:
+/home/jeremy/ferrinux/tools/oracle/rcu/out/frag_poll_seq_start.h: In function ‘rcu_poll_gp_seq_start’:
+/home/jeremy/ferrinux/tools/oracle/rcu/out/frag_poll_seq_start.h:4:26: warning: unused variable ‘rnp’ [-Wunused-variable]
+    4 |         struct rcu_node *rnp = rcu_get_root();
+      |                          ^~~
+In file included from /home/jeremy/ferrinux/tools/oracle/rcu/oracle_main.c:1105:
+/home/jeremy/ferrinux/tools/oracle/rcu/out/frag_poll_seq_end.h: In function ‘rcu_poll_gp_seq_end’:
+/home/jeremy/ferrinux/tools/oracle/rcu/out/frag_poll_seq_end.h:4:26: warning: unused variable ‘rnp’ [-Wunused-variable]
+    4 |         struct rcu_node *rnp = rcu_get_root();
+      |                          ^~~
+/home/jeremy/ferrinux/tools/oracle/rcu/oracle_main.c: At top level:
+/home/jeremy/ferrinux/tools/oracle/rcu/oracle_main.c:1031:13: warning: ‘rcu_report_exp_rdp’ defined but not used [-Wunused-function]
+ 1031 | static void rcu_report_exp_rdp(struct rcu_data *rdp)
+      |             ^~~~~~~~~~~~~~~~~~
+/home/jeremy/ferrinux/tools/oracle/rcu/oracle_main.c:422:14: warning: ‘rcu_stall_count’ defined but not used [-Wunused-variable]
+  422 | static ulong rcu_stall_count;           /* CONFIG_SYSFS counter */
+      |              ^~~~~~~~~~~~~~~
+== corpus: run oracle ==
+== corpus: run Rust side ==
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+== corpus: repeat determinism check (oracle x8 + rust x8) ==
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+== corpus: diff ==
+DIFF-PASS[corpus]: 8724 dump lines identical (x8 repeats)
+== corpus-gp: run oracle ==
+== corpus-gp: run Rust side ==
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== corpus-gp: repeat determinism check (oracle x8 + rust x8) ==
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== corpus-gp: diff ==
+DIFF-PASS[corpus-gp]: 1386 dump lines identical (x8 repeats)

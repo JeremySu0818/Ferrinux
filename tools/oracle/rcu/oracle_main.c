@@ -66,6 +66,16 @@
  *    early-boot branch's !watching WARN stays inert corpus-wide
  *    because legacy scenarios never run D (ct stays 1) and GP
  *    scenarios boot an ENABLED cblist (the branch is never entered).
+ *  - G-4c tick/stall env: rcu_is_cpu_rrupt_from_idle=false (kernel
+ *    acting context; `user` comes from the S op), the task stub's
+ *    rcu_tasks_holdout=false (the RCU-tasks flavor never starts a GP
+ *    here — separate subsystem, obligation tracked),
+ *    rcu_kick_kthreads/rcu_cpu_stall_ftrace_dump/csd env all false,
+ *    rcu_stall_is_suppressed=false (sysctls 0); jiffies 0 keeps
+ *    check_cpu_stall's witness inert (print_cpu_stall/
+ *    print_other_cpu_stall are the g_stall_print fail-loud legs);
+ *    set_need_resched_current stays the g_dqs seam — every G-4c
+ *    call site (flavor first branch, urgent leg) is env-unreachable.
  *  - cpu_is_offline: false; smp_processor_id: g_this_cpu.
  *  - rcu_async_should_hurry/enable_rcu_lazy: the FROZEN !RCU_LAZY
  *    definitions.
@@ -364,6 +374,15 @@ static int rcu_callback_map;   /* !PROVE_LOCKING map object */
 				* below selects the deferred-QS leg's
 				* outcome; see the header note) */
 #define PREEMPT_MASK 0xff
+/* G-4c flavor-hook masks (linux/sched.h values; preempt_count()==0
+ * makes both masks inert, they only need to exist to compile the
+ * frozen rcu_flavor_sched_clock_irq). */
+#define SOFTIRQ_MASK 0xff00
+/* rcu_is_cpu_rrupt_from_idle (tree.h): the acting-context env. The
+ * harness's tick op carries `user` explicitly; the acting task is a
+ * kernel thread context, never the idle loop (design §5). */
+static inline bool rcu_is_cpu_rrupt_from_idle(void) { return false; }
+static int rcu_pending(int user); /* frozen below (tree.c forward) */
 static inline int rcu_preempt_depth(void) { return 0; } /* the
 	* acting task holds no read-side crit sect (the G-2/G-3
 	* per-task state is env 0 here) */
@@ -374,6 +393,64 @@ static inline int rcu_preempt_depth(void) { return 0; } /* the
 			exit(3);                                             \
 		}                                                            \
 	} while (0)
+/* G-4c compile stubs for the frozen stall witness: WARN_ONCE shares
+ * the WARN_ON_ONCE one-shot counting (all call sites are in the
+ * UNREACHABLE stall branch under jiffies == 0 — the fail-loud
+ * g_stall_print seam witnesses any sighting of the printers). */
+#define WARN_ONCE(c, ...) ((void)WARN_ON_ONCE(c))
+#define cmpxchg(p, o, n)                                                   \
+	({                                                                 \
+		__typeof__(*(p)) __r = *(p);                               \
+		if (__r == (o))                                            \
+			*(p) = (n);                                        \
+		__r;                                                       \
+	})
+static inline int wake_up_process(struct task_struct *t)
+{
+	(void)t;
+	return 0;
+}
+#define DUMP_ALL 0
+static inline void rcu_ftrace_dump(int order) { (void)order; }
+static inline bool kvm_check_and_clear_guest_paused(void) { return false; }
+static bool csd_lock_suppress_rcu_stall; /* lib/llist.c env: no CSD */
+static inline bool csd_lock_is_stuck(void) { return false; }
+#define RCU_STALL_NOTIFY_NORM 0
+#define rcu_stall_notifier_call_chain(v, d) ((void)0)
+static bool rcu_cpu_stall_ftrace_dump;  /* sysctl env: 0 */
+static bool rcu_kick_kthreads;          /* tree_stall.h env: 0 */
+static ulong rcu_stall_count;           /* CONFIG_SYSFS counter */
+#define raw_cpu_inc(x) ((x)++)   /* the tick bookkeeping (single
+	* "cpu": activation already picks the rdp) */
+static int nohz_full_patience_delay_jiffies; /* sysctl env 0 (the
+	* frozen rcu_pending patience leg; nohz-full is config-off) */
+static inline bool rcu_nohz_full_cpu(void) { /* kernel/sched/tick-*
+	* env: NO_HZ_FULL unset — same premise as tick_nohz_full_cpu */
+	return false;
+}
+static bool rcu_stall_is_suppressed(void) /* tree_stall.h: the sysctl
+	* env (rcu_cpu_stall_suppress & co all 0 in this config) */
+{
+	return false;
+}
+/* G-4c rcu_pending legs: NOCB deferred wakeup (rcu_rdp_is_offloaded
+ * ≡ false makes the real body false; the query must NOT hit the g_nocb
+ * fail-loud witness — it runs on EVERY tick) and the nohz-full
+ * patience knob (tick_nohz_full_cpu ≡ false already short-circuits;
+ * the constant just needs to exist for the frozen expression). */
+#define RCU_NOCB_WAKE 1
+struct rcu_data; /* file-scope tag for the stub below */
+static inline bool rcu_nocb_need_deferred_wakeup(struct rcu_data *rdp,
+						 int limit)
+{
+	(void)rdp;
+	(void)limit;
+	return false;
+}
+#define lockdep_assert_irqs_disabled() ((void)0)
+#define smp_rmb() ((void)0)
+#define RCU_STALL_RAT_DELAY (3 * HZ) /* tree_stall.h (the ratelimit
+	* delay; unreachable: the stall branch needs aged jiffies) */
 #define preempt_disable() ((void)0)
 #define preempt_enable() ((void)0)
 #define noinline /* linux/compiler.h model (attributes are
@@ -483,9 +560,26 @@ struct task_struct {
 	struct list_head rcu_node_entry; /* tree.h task member */
 	int pid;
 	union rcu_special rcu_read_unlock_special; /* sched.h:952 */
+	bool rcu_tasks_holdout;          /* RCU-tasks flavor env
+					  * (rcupdate.h): never held
+					  * out — no tasks-RCU GP
+					  * ever starts here (separate
+					  * flavor, obligation
+					  * tracked) */
 };
 static struct task_struct g_current_task; /* the acting context */
 #define current (&g_current_task)
+/* rcu_note_voluntary_context_switch (include/linux/rcupdate.h:204,
+ * CONFIG_TASKS_RCU=y): the classic_qs macro VERBATIM (rcupdate.h:
+ * 183-190 with preempt=false). Under this env rcu_tasks_holdout is
+ * NEVER set (only the RCU-tasks flavor sets it — a separate
+ * subsystem, out of this slice; recorded obligation), so the macro
+ * reads-and-skips on every call. */
+#define rcu_note_voluntary_context_switch(t)                             \
+	do {                                                             \
+		if (READ_ONCE((t)->rcu_tasks_holdout))                   \
+			WRITE_ONCE((t)->rcu_tasks_holdout, false);       \
+	} while (0)
 static unsigned long find_next_bit_env(const unsigned long *addr,
 				       unsigned long size,
 				       unsigned long offset)
@@ -647,6 +741,10 @@ static struct rcu_state_env {
 	unsigned long gp_activity;        /* :399 */
 	unsigned long gp_req_activity;    /* :401 */
 	unsigned long jiffies_stall;      /* :403 */
+	unsigned long jiffies_kick_kthreads; /* :404 (the frozen
+	                                      * rcu_stall_kick_kthreads
+	                                      * read; rcu_kick_kthreads
+	                                      * env-false gates it) */
 	int nr_fqs_jiffies_stall;         /* :405 */
 	unsigned long jiffies_resched;    /* :409 */
 	unsigned long n_force_qs_gpstart; /* :410 */
@@ -745,8 +843,11 @@ struct rcu_data {
 static struct rcu_data rcu_data; /* the ACTIVE cpu's copy */
 static struct rcu_data g_rcu_cpus[NUM_CPUS]; /* canonical storage */
 static int g_this_cpu; /* the acting CPU (the this_cpu_* seam) */
-#define this_cpu_ptr(p) (&rcu_data)
-#define raw_cpu_ptr(p) (&rcu_data)
+#define this_cpu_ptr(p) (p) /* identity (G-4c: the tick reads the
+	* FULL member path this_cpu_ptr(&rcu_data.rcu_urgent_qs);
+	* whole-struct callers like raw_cpu_ptr(&rcu_data) are
+	* unchanged — the active object IS this cpu's rdp) */
+#define raw_cpu_ptr(p) (p)
 /* The frozen fragments pass the FULL per-cpu member path
  * (this_cpu_read(rcu_data.cpu_no_qs.b.norm)), so the macros are the
  * identity: they resolve directly against the active object, whose
@@ -804,7 +905,7 @@ static int g_resched, g_irq_work, g_boost;
  * per-task machinery is G-2/G-3), the rcuc-kthread raise alternative
  * (use_softirq=true at boot) and show_rcu_gp_kthreads (the dead
  * !CONFIG_PROVE_RCU stall path's tail). */
-static int g_dqs, g_kthread, g_show_stalls;
+static int g_dqs, g_kthread, g_show_stalls, g_stall_print;
 static void set_need_resched_current(void) { g_dqs++; } /* frozen
 	* rcu_core's dead else-leg (need_deferred_qs is env-false) */
 static void rcu_defer_qs_clear(struct rcu_data *rdp)
@@ -822,6 +923,22 @@ static void rcu_preempt_deferred_qs_irqrestore(struct task_struct *t,
 }
 static void invoke_rcu_core_kthread(void) { g_kthread++; } /* dead:
 	* use_softirq=true (no RCU_BOOST) */
+/* G-4c stall printers (tree_stall.h): FAIL-LOUD witnesses — frozen
+ * check_cpu_stall's stall branch needs jiffies >= jiffies_stall,
+ * impossible with jiffies == 0 and record_gp_stall_check_time's
+ * +21 s window; any sighting is a divergence. */
+static void print_cpu_stall(unsigned long gs, unsigned long gps)
+{
+	(void)gs;
+	(void)gps;
+	g_stall_print++;
+}
+static void print_other_cpu_stall(unsigned long gs, unsigned long gps)
+{
+	(void)gs;
+	(void)gps;
+	g_stall_print++;
+}
 static void show_rcu_gp_kthreads(void) { g_show_stalls++; } /* dead:
 	* CONFIG_PROVE_RCU unset short-circuits its caller's first
 	* condition */
@@ -957,6 +1074,10 @@ static void debug_rcu_head_callback(struct rcu_head *rhp) { (void)rhp; }
 
 #include "frag_stall_check_time.h"
 #include "frag_zero_stall_ticks.h"
+#include "frag_stall_kick_kthreads.h" /* G-4c: rcu_kick_kthreads env
+	* false → the frozen body early-returns (gp_kthread NULL). */
+#include "frag_check_cpu_stall.h"     /* G-4c: jiffies == 0 <
+	* jiffies_stall → witness inert (printers are fail-loud). */
 #include "frag_disable_urgency_upon_qs.h"
 #include "frag_blocked_readers_cgp.h"
 #include "frag_preempt_has_tasks.h"
@@ -965,6 +1086,9 @@ static void debug_rcu_head_callback(struct rcu_head *rhp) { (void)rhp; }
 #include "frag_nocb_gp_cleanup_off.h"
 #include "frag_nocb_gp_get_off.h"
 #include "frag_rcu_qs.h"
+#include "frag_flavor_sched_clock_irq.h" /* G-4c: the PREEMPT_RCU=y
+	* tick flavor hook (immediate rcu_qs under env depth 0) —
+	* after frag_rcu_qs.h, its callee. */
 #include "frag_get_state_full.h"
 #include "frag_future_gp_cleanup.h"
 #include "frag_start_this_gp.h"
@@ -1021,6 +1145,11 @@ static void note_gp_changes(struct rcu_data *rdp)
  * poll_full, do_batch and invoke_rcu_core — its callees). */
 #include "frag_core.h"
 
+/* G-4c's tick path (pending after check_cpu_stall/poll_unordered —
+ * its callees; sched_clock_irq after pending + the flavor hook). */
+#include "frag_pending.h"
+#include "frag_sched_clock_irq.h"
+
 #include "frag_rcutree_enqueue.h"
 #include "frag_call_rcu_core.h"
 #include "frag_call_rcu_common.h"
@@ -1054,7 +1183,7 @@ static void zero_machines(void)
 	g_note_gp = g_nocb = 0;
 	g_poll_new = g_sr_complete = g_sr_put = g_queue_work = 0;
 	g_exp_report = g_dump_blkd = g_resched = g_irq_work = g_boost = 0;
-	g_dqs = g_kthread = g_show_stalls = 0;
+	g_dqs = g_kthread = g_show_stalls = g_stall_print = 0;
 	g_si_pending = 0;
 	g_iv_n = 0;
 	for (int c = 0; c < NUM_CPUS; c++) /* watching-kernel premise */
@@ -1249,12 +1378,15 @@ static void dump_machine(void)
 		       g_rcu_cpus[c].core_needs_qs ? 1 : 0,
 		       (int)g_rcu_cpus[c].cpu_no_qs.s,
 		       g_rcu_cpus[c].watching_snap, g_ct_watching[c]);
-	printf(" %llu %d %d %d %ld %lu %ld\n",
+	printf(" %llu %d %d %d %ld %lu %ld %lu\n",
 	       (unsigned long long)rcu_state.n_force_qs, g_poll_new,
 	       g_warn_count, g_si_pending,
 	       (long)g_rcu_cpus[0].blimit,
 	       g_rcu_cpus[0].n_cbs_invoked,
-	       (long)g_rcu_cpus[0].qlen_last_fqs_check);
+	       (long)g_rcu_cpus[0].qlen_last_fqs_check,
+	       g_rcu_cpus[0].ticks_this_gp); /* G-4c: cpu0's stall
+		                              * tick counter (zeroed
+		                              * per note leg) */
 }
 
 int main(int argc, char **argv)
@@ -1411,6 +1543,21 @@ int main(int argc, char **argv)
 			g_si_pending = 0;
 			rcu_core();
 			sync_back();
+		} else if (strcmp(op, "S") == 0) {
+			/* ONE scheduler tick on cpu a (G-4c; `S`,
+			 * NOT `T` — T is the legacy entrain op): the
+			 * frozen rcu_sched_clock_irq(user=bb) — the
+			 * flavor hook's immediate QS report, the
+			 * frozen rcu_pending's RAISE decision (the
+			 * sw bit SETS here; consumption stays the R
+			 * op's dispatch) and the inert stall witness */
+			if (a < 0 || a >= NUM_CPUS) {
+				fprintf(stderr, "S cpu out of range\n");
+				return 1;
+			}
+			activate_cpu((int)a);
+			rcu_sched_clock_irq((int)bb);
+			sync_back();
 		} else if (strcmp(op, "Q") == 0) {
 			/* the tick + core quiescence leg (design §4) */
 			if (a < 0 || a >= NUM_CPUS) {
@@ -1441,14 +1588,14 @@ int main(int argc, char **argv)
 	if (g_poll_new || g_sr_complete || g_sr_put ||
 	    g_queue_work || g_exp_report || g_dump_blkd ||
 	    g_resched || g_irq_work || g_boost || g_dqs || g_kthread ||
-	    g_show_stalls ||
+	    g_show_stalls || g_stall_print ||
 	    rcu_state.gp_wake_seq) {
 		fprintf(stderr,
-			"BAD: out-of-slice seams fired: poll=%d sr=%d/%d wq=%d exp=%d blkd=%d rsd=%d irqw=%d boost=%d dqs=%d kth=%d stalls=%d wakeseq=%llu\n",
+			"BAD: out-of-slice seams fired: poll=%d sr=%d/%d wq=%d exp=%d blkd=%d rsd=%d irqw=%d boost=%d dqs=%d kth=%d stalls=%d print=%d wakeseq=%llu\n",
 			g_poll_new, g_sr_complete, g_sr_put,
 			g_queue_work, g_exp_report, g_dump_blkd,
 			g_resched, g_irq_work, g_boost, g_dqs,
-			g_kthread, g_show_stalls,
+			g_kthread, g_show_stalls, g_stall_print,
 			(unsigned long long)rcu_state.gp_wake_seq);
 		return 3;
 	}

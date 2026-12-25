@@ -604,3 +604,240 @@ fn do_batch_kick_raises_blimit_and_recovers() {
     assert_eq!(b.rdp[0].qlen_last_fqs_check, 2);
     assert!(!b.gp.si_pending);
 }
+
+// ---- G-4c: the tick and its raise sources (design §7) ----
+
+/// One corpus `S <cpu> <user>` op: ONE FROZEN rcu_sched_clock_irq
+/// tick on that cpu (the flavor hook's QS report, the frozen
+/// rcu_pending raise decision, the stall witness, the tick count).
+fn s_op(b: &mut Boot, cpu: usize, user: bool) {
+    b.gp.rcu_sched_clock_irq(&mut b.rdp[cpu], user);
+}
+
+#[test]
+fn tick_idle_boot_reports_qs_without_raise() {
+    // gp-tick-quiet: at boot (no GP, no cbs, seq 0 == 0) the tick's
+    // ONLY effect is the flavor hook's rcu_qs clearing the boot
+    // norm bit plus the stall tick count. A raise-on-every-tick
+    // impl or a no-QS-report impl diverges here.
+    let mut b = boot();
+    assert!(b.rdp[0].cpu_no_qs_norm); // the boot arm
+    s_op(&mut b, 0, false);
+    assert_eq!(b.rdp[0].ticks_this_gp, 1);
+    assert!(!b.rdp[0].cpu_no_qs_norm, "rcu_qs cleared the boot bit");
+    assert!(!b.gp.si_pending);
+    assert!(b.rdp[1].cpu_no_qs_norm, "cpu1 untouched");
+    s_op(&mut b, 0, false); // INERT repeat (norm already false)
+    assert_eq!(b.rdp[0].ticks_this_gp, 2);
+    assert!(!b.gp.si_pending);
+    s_op(&mut b, 2, true); // the user flag is inert (NO_HZ_FULL off)
+    assert!(!b.rdp[2].cpu_no_qs_norm);
+    assert_eq!(b.rdp[0].ticks_this_gp, 2, "cpu2 ticks its own rdp");
+    assert_eq!(b.rdp[2].ticks_this_gp, 1);
+    assert!(!b.gp.si_pending);
+    assert_eq!(b.gp.seams.dqs, 0);
+    assert_eq!(b.gp.seams.stall_print, 0);
+}
+
+#[test]
+fn tick_raise_legs_across_a_whole_gp() {
+    // gp-tick-raise: the FIRST-RUN ground truth — gp_init notes
+    // cpu0 (tick zeroing lives THERE), the mid-GP ticks are silent,
+    // the post-C tick raises through LEG B alone, ticks keep
+    // counting through the cleanup's COMPLETED note leg.
+    let mut b = boot();
+    let mut h0 = head();
+    let p0 = &mut *h0 as *mut RcuHead;
+    s_op(&mut b, 0, false); // boot tick: norm cleared, tick 1
+    assert_eq!(b.rdp[0].ticks_this_gp, 1);
+    assert!(!b.rdp[0].cpu_no_qs_norm);
+    assert!(!b.gp.si_pending);
+    b.rdp[0].qlen_last_fqs_check = -DEFAULT_RCU_QHIMARK;
+    unsafe {
+        call_rcu(&mut b.rdp[0], p0, Some(cb_log), false, true, &mut b.gp);
+    }
+    assert_eq!(b.rdp[0].cblist.get_seglen(RCU_WAIT_TAIL), 1); // MERGED
+    s_op(&mut b, 0, false); // LEG D FALSE (NEXT_READY empty)
+    assert_eq!(b.rdp[0].ticks_this_gp, 2);
+    assert!(!b.gp.si_pending);
+    r_op(&mut b); // consumes nothing
+    assert!(!b.gp.si_pending);
+    assert!(b.gp.gp_init(&mut b.rdp[0]));
+    assert_eq!(b.rdp[0].gp_seq, 1); // cpu0 NOTED inside gp_init
+    assert_eq!(b.rdp[0].ticks_this_gp, 0, "the new-GP leg zeroes");
+    s_op(&mut b, 0, false);
+    assert_eq!(b.rdp[0].ticks_this_gp, 1);
+    assert!(!b.gp.si_pending, "E equal at 1 == 1: the control");
+    r_op(&mut b);
+    s_op(&mut b, 0, false);
+    assert_eq!(b.rdp[0].ticks_this_gp, 2);
+    assert!(!b.gp.si_pending);
+    for c in 1..NUM_CPUS {
+        q(&mut b.gp, &mut b.rdp[c]);
+        q(&mut b.gp, &mut b.rdp[c]);
+    }
+    assert!(bare_c(&mut b.gp, &mut b.rdp[0]));
+    assert_eq!(b.rdp[0].gp_seq, 4, "the cleanup stamps cpu0");
+    assert_eq!(b.rdp[0].ticks_this_gp, 2, "COMPLETED leg: NO zeroing");
+    s_op(&mut b, 0, false);
+    assert!(b.gp.si_pending, "LEG B: cb0 is DONE, E is equal");
+    take_invoked();
+    r_op(&mut b);
+    assert_eq!(take_invoked(), vec![p0]);
+    assert!(!b.gp.si_pending);
+    assert_eq!(b.rdp[0].ticks_this_gp, 3);
+    s_op(&mut b, 0, true);
+    assert!(!b.gp.si_pending, "drained + equal: silent");
+    assert_eq!(b.rdp[0].ticks_this_gp, 4);
+    assert_eq!(b.gp.seams.dqs, 0);
+    assert_eq!(b.gp.seams.stall_print, 0);
+}
+
+#[test]
+fn tick_after_gp_raises_on_callbacks_alone() {
+    // gp-tick-ready: cleanup noted cpu0 to 4, so at the tick LEG E
+    // is EQUAL and the raise is LEGS B/C (an E-only impl diverges).
+    let mut b = boot();
+    let mut h0 = head();
+    let p0 = &mut *h0 as *mut RcuHead;
+    b.rdp[0].qlen_last_fqs_check = -DEFAULT_RCU_QHIMARK;
+    unsafe {
+        call_rcu(&mut b.rdp[0], p0, Some(cb_log), false, true, &mut b.gp);
+    }
+    assert!(b.gp.gp_init(&mut b.rdp[0]));
+    for c in 1..NUM_CPUS {
+        q(&mut b.gp, &mut b.rdp[c]);
+        q(&mut b.gp, &mut b.rdp[c]);
+    }
+    assert!(bare_c(&mut b.gp, &mut b.rdp[0]));
+    assert_eq!(b.rdp[0].gp_seq, 4); // E EQUAL
+    assert_eq!(b.rdp[0].cblist.get_seglen(RCU_DONE_TAIL), 1);
+    s_op(&mut b, 0, false);
+    assert!(b.gp.si_pending, "LEGS B/C alone");
+    assert_eq!(b.rdp[0].ticks_this_gp, 1);
+    take_invoked();
+    r_op(&mut b);
+    assert_eq!(take_invoked(), vec![p0]);
+    assert!(!b.gp.si_pending);
+    s_op(&mut b, 0, false);
+    assert!(!b.gp.si_pending);
+    assert_eq!(b.rdp[0].ticks_this_gp, 2);
+}
+
+#[test]
+fn tick_raise_legs_a_and_e_per_cpu_with_consumes() {
+    // gp-tick-qsmix: E-leg raises on a NOT-YET-NOTED cpu (the raw
+    // rcu_seq_current comparison — NO state-bit mask: rcu.h
+    // :145-148), the user flag changes nothing, LEG A fires ALONE
+    // once the cpu's note armed it and the tick's rcu_qs cleared
+    // norm, and the pairing (note then report through Q) survives a
+    // tick between the two — the tick never touches rnp->qsmask.
+    let mut b = boot();
+    let mut h0 = head();
+    request(&mut b, &mut h0);
+    assert!(b.gp.gp_init(&mut b.rdp[0]));
+    s_op(&mut b, 1, false);
+    assert!(b.gp.si_pending, "LEG E raw: node 1 != rdp1 0");
+    assert_eq!(b.rdp[1].ticks_this_gp, 1);
+    assert!(!b.rdp[1].cpu_no_qs_norm);
+    r_op(&mut b);
+    assert!(!b.gp.si_pending);
+    assert_eq!(b.rdp[1].gp_seq, 0, "cpu0-side ops never note cpu1");
+    s_op(&mut b, 1, true);
+    assert!(b.gp.si_pending, "user flag inert");
+    r_op(&mut b);
+    q(&mut b.gp, &mut b.rdp[1]); // note: arms from qsmask bit1
+    assert_eq!(b.rdp[1].gp_seq, 1);
+    assert!(b.rdp[1].cpu_no_qs_norm && b.rdp[1].core_needs_qs);
+    s_op(&mut b, 1, false);
+    assert!(b.gp.si_pending, "LEG A ALONE (E equal at 1 == 1)");
+    assert!(!b.rdp[1].cpu_no_qs_norm);
+    r_op(&mut b);
+    assert!(b.rdp[1].core_needs_qs, "cpu0's rcu_core leaves cpu1 armed");
+    q(&mut b.gp, &mut b.rdp[1]); // the pair reports
+    assert_eq!(b.gp.node.qsmask, 0b1100);
+    assert!(!b.rdp[1].core_needs_qs);
+    s_op(&mut b, 1, false);
+    assert!(!b.gp.si_pending, "post-report control");
+    q(&mut b.gp, &mut b.rdp[2]);
+    s_op(&mut b, 2, false);
+    assert!(b.gp.si_pending, "LEG A on cpu2");
+    r_op(&mut b);
+    q(&mut b.gp, &mut b.rdp[2]); // STILL reports despite the tick
+    assert_eq!(b.gp.node.qsmask, 0b1000);
+    q(&mut b.gp, &mut b.rdp[3]);
+    q(&mut b.gp, &mut b.rdp[3]);
+    assert_eq!(b.gp.node.qsmask, 0);
+    s_op(&mut b, 3, false);
+    assert!(!b.gp.si_pending, "post-pair control");
+    assert!(bare_c(&mut b.gp, &mut b.rdp[0]));
+    s_op(&mut b, 0, false);
+    assert!(b.gp.si_pending, "LEG B/C: cb0 DONE, E equal");
+    r_op(&mut b);
+    assert_eq!(b.rdp[0].n_cbs_invoked, 1);
+    assert!(!b.gp.si_pending);
+    assert_eq!(b.gp.seams.dqs, 0);
+    assert_eq!(b.gp.seams.stall_print, 0);
+}
+
+#[test]
+fn pending_leg_d_watches_callbacks_beyond_next_ready() {
+    // The frozen rcu_pending's LEG D ("has RCU gone idle with this
+    // CPU needing another GP?") fires on callbacks queued BEYOND
+    // the NEXT_READY tail: restempty is `!*tails[seg]` (the pin's
+    // tail deref, NOT a seglen scan). It is unreachable in the
+    // corpus — __call_rcu_common's own accelerate drains NEXT
+    // before any tick can see it (the d2 probe's O records) — so
+    // this construction-level test pins the leg (dropping it fails
+    // HERE) and the restempty semantics (NEXT_READY-full, NEXT-empty
+    // must NOT raise).
+    let mut b = boot();
+    let mut h0 = head();
+    let mut h1 = head();
+    let mut h2 = head();
+    let p0 = &mut *h0 as *mut RcuHead;
+    let p1 = &mut *h1 as *mut RcuHead;
+    let p2 = &mut *h2 as *mut RcuHead;
+    // A GP that already ENDED at seq 4 (idle now), rdp0 noted at 4.
+    b.gp.state.gp_seq = 4;
+    b.gp.node.gp_seq = 4;
+    b.rdp[0].gp_seq = 4;
+    b.rdp[0].cpu_no_qs_norm = false;
+    // boot() leaves the cblist un-init'd (the call_rcu early-boot
+    // leg normally establishes it in place); this test bypasses
+    // call_rcu, so run the pin's rcu_segcblist_init here.
+    b.rdp[0].cblist.init();
+    // Control 1: one cb, accelerated to WAIT@8 — its GP is NOT
+    // over at state 4, so every leg is false (WAIT@4 would make
+    // LEG C's poll TRUE — that GP completed at seq 4). The exp
+    // stamp is NOT_TRACKED exactly as the corpus call path stamps
+    // it.
+    unsafe { b.rdp[0].cblist.enqueue(p0) };
+    assert!(b.rdp[0].cblist.accelerate(&RcuGpSeq {
+        norm: 8,
+        exp: RCU_GET_STATE_NOT_TRACKED
+    }));
+    s_op(&mut b, 0, false);
+    assert!(!b.gp.si_pending, "pending WAIT alone: no leg fires");
+    // Accelerate a second cb with a LATER stamp into NEXT_READY
+    // (the pin's oldest-segment scan): still NOTHING beyond the
+    // NEXT_READY tail — an impl testing seglen[NEXT_READY] would
+    // raise here.
+    unsafe { b.rdp[0].cblist.enqueue(p1) };
+    assert!(b.rdp[0].cblist.accelerate(&RcuGpSeq {
+        norm: 12,
+        exp: RCU_GET_STATE_NOT_TRACKED
+    }));
+    assert_eq!(b.rdp[0].cblist.get_seglen(RCU_NEXT_READY_TAIL), 1);
+    s_op(&mut b, 0, false);
+    assert!(!b.gp.si_pending, "NEXT_READY full, NEXT empty: no D");
+    // A THIRD callback left UNACCELERATED (queued, GP idle): LEG D.
+    unsafe { b.rdp[0].cblist.enqueue(p2) };
+    s_op(&mut b, 0, false);
+    assert!(b.gp.si_pending, "LEG D: GP idle && !restempty(NEXT_READY)");
+    assert_eq!(b.rdp[0].ticks_this_gp, 3);
+    r_op(&mut b); // dispatch consumes; no DONE segment -> no batch
+    assert!(!b.gp.si_pending);
+    assert_eq!(b.rdp[0].cblist.n_cbs(), 3);
+    assert_eq!(b.rdp[0].n_cbs_invoked, 0);
+}
