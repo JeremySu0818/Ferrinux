@@ -115,6 +115,15 @@
 #       list empty): the first W takes the
 #       alloc_empty_sheaf(__GFP_NOWARN) bootstrap leg (the sheaf
 #       memory's kmalloc slab moves the Q/N lines); X 0 control.
+#
+# M-B.38 (the flush row recheck) — the SHRINK/FLUSH ops land on the
+# C harness (tools/oracle/slub-init/oracle_main.c: ops s =
+# kmem_cache_shrink (echo "s <name> <ret> <drained-online-cpus>"),
+# r = flush_all_rcu_sheaves (echo "r <rcu-dispatched>" + D record),
+# o = slab_mem_going_offline_callback (echo "o <ret>"); the D op now
+# also marks the cpu OFFLINE for the for_each_online_cpu legs). The
+# tools/oracle/slub-init/scenarios.txt header is authoritative; the
+# `flush`-tagged scenarios ride the NEXT unit commit.
 
 S rc-advance-nobarn nobarn
 B 1000 0 0

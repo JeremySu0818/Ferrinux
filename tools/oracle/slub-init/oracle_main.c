@@ -95,6 +95,10 @@
 		}                                                              \
 	} while (0)
 
+/* include/linux/compiler.h — the compiler barrier (the frozen
+ * __kmem_cache_do_shrink's "Do not reread slab->inuse" leg). */
+#define barrier()                  __asm__ __volatile__("" ::: "memory")
+
 /* DEBUG_VM unset (reference .config) — the VM_* assertions are inert. */
 #define VM_BUG_ON(x)               do { } while (0)
 #define VM_BUG_ON_PAGE(c, p)       do { } while (0)
@@ -1128,6 +1132,17 @@ unsigned int nr_cpu_ids = NR_CPU_IDS;
 static inline unsigned int num_possible_cpus(void) { return NR_CPU_IDS; }
 #define for_each_possible_cpu(cpu) \
 	for ((cpu) = 0; (cpu) < (int)nr_cpu_ids; (cpu)++)
+/* M-B.38 (flush row): the ONLINE cpu set (the pin's
+ * for_each_online_cpu). All possible cpus boot online; the D op
+ * clears the dead one (the pin runs the CPUHP_SLUB_DEAD teardown on
+ * an already-offline cpu — flush/drain work must never be routed
+ * there: the register's "dead CPUs are handled SEPARATELY"). T <cpu>
+ * stays permissive (the corpus's per-cpu sheaf-identity switch — the
+ * reclaim rc-* scenarios T a cpu they D'd; not an execution claim). */
+static unsigned long h_cpu_online_mask = (1UL << NR_CPU_IDS) - 1;
+#define for_each_online_cpu(cpu) \
+	for ((cpu) = 0; (cpu) < nr_cpu_ids; (cpu)++) \
+		if (h_cpu_online_mask & (1UL << (cpu)))
 
 /* per-cpu areas: the harness models them as contiguous arrays (the
  * real kernel's per-cpu offsets are not observable single-threaded). */
@@ -1140,8 +1155,29 @@ static void *harness_percpu_alloc(size_t size)
 /* the current CPU (the smp corpus's T record switches it; the mirror's
  * counterpart indexes every per-cpu access by SlubState::current_cpu). */
 static int h_cpu = 0;
-#define per_cpu_ptr(ptr, cpu) \
-	((typeof(ptr))((char *)(ptr) + (cpu) * sizeof(*(ptr))))
+/* M-B.38 (flush row): the kernel's per_cpu(var, cpu) variable accessor
+ * (percpu-defs.h) over the harness slot arrays — the frozen
+ * flush_all_cpus_locked/flush_rcu_sheaves_on_cache take
+ * &per_cpu(slub_flush, cpu). */
+static inline void *h_percpu_slot(void *base, size_t esz, unsigned int cpu)
+{
+	return (char *)base + (size_t)cpu * esz;
+}
+#define per_cpu(var, cpu) \
+	(*(typeof(&var[0]))h_percpu_slot(&(var), sizeof(var[0]), (cpu)))
+/* M-B.38: the DEFINE_PER_CPU ARRAY instances get this_cpu_ptr's
+ * _Generic pattern — the frozen deferred_work_barrier calls
+ * per_cpu_ptr(&deferred_percpu_work, cpu). The h_dpw_slot helper
+ * (defined at the array) keeps every pre-array per_cpu_ptr use site
+ * compiling (C11 type-checks the unselected _Generic arms). */
+struct deferred_percpu_work;	/* the tag DEFINED below (env) */
+static struct deferred_percpu_work *h_dpw_slot(unsigned int cpu);
+#define per_cpu_ptr(ptr, cpu)                                       \
+	_Generic((ptr),                                             \
+		 struct deferred_percpu_work (*)[NR_CPU_IDS]:       \
+			h_dpw_slot(cpu),                            \
+		 default: ((typeof(ptr))                            \
+			   ((char *)(ptr) + (cpu) * sizeof(*(ptr)))))
 /* M-B.37 (irq row): the kernel's per-cpu VARIABLE accessor
  * (slub.c's DEFINE_PER_CPU instance deferred_percpu_work —
  * this_cpu_ptr(&deferred_percpu_work) receives the SLOT ARRAY, not
@@ -2219,6 +2255,69 @@ static inline void call_rcu(struct rcu_head *head,
 	h_rcu_stamp[h_rcu_len] = h_open_gp();
 	h_rcu_len++;
 }
+/* M-B.38 (flush row) — ONE grace-period ADVANCE batch step: the
+ * case 'X' handler's machine-faithful leg (M-B.33,
+ * docs/design/slub-rcuqueue-machine.md — the code moved verbatim,
+ * behaviour unchanged) factored out so the rcu_barrier quiescence
+ * loop below can repeat it. Returns the dispatched count. */
+static unsigned int h_rcu_dispatch_batch(void)
+{
+	unsigned long long gen;
+	unsigned int done = 0, n = 0, k;
+	unsigned long bl;
+
+	if (h_gp_open_valid) {
+		gen = h_gp_open;
+		h_gp_open_valid = 0;
+	} else {
+		gen = h_completed_gp + 1;
+	}
+	h_completed_gp = gen;
+	while (done < h_rcu_len && h_rcu_stamp[done] <= gen)
+		done++;
+	bl = 10; /* tree.c:417 DEFAULT_RCU_BLIMIT */
+	if ((unsigned long)done >> 7 > bl)
+		bl = (unsigned long)done >> 7;
+	n = done < (unsigned int)bl ? done : (unsigned int)bl;
+	for (k = 0; k < n; k++) {
+		struct rcu_head *head = h_rcu_heads[0];
+		void (*func)(struct rcu_head *) = h_rcu_funcs[0];
+
+		h_rcu_len--;
+		memmove(&h_rcu_heads[0], &h_rcu_heads[1],
+			(size_t)h_rcu_len * sizeof(h_rcu_heads[0]));
+		memmove(&h_rcu_funcs[0], &h_rcu_funcs[1],
+			(size_t)h_rcu_len * sizeof(h_rcu_funcs[0]));
+		memmove(&h_rcu_stamp[0], &h_rcu_stamp[1],
+			(size_t)h_rcu_len * sizeof(h_rcu_stamp[0]));
+		func(head);
+	}
+	return n;
+}
+/* rcu_barrier (include/linux/rcupdate.h contract; the pin's IPI
+ * round, kernel/rcu/tree.c, is out of slice — flush-recheck.md §5):
+ * wait for ALL pending callbacks (incl. ones their bodies re-arm —
+ * the real barrier waits) = advance GPs until the FIFO empties. A
+ * non-quiescing loop fails loud (no corpus scenario re-arms
+ * forever). h_rcu_barrier_total is the 'r' echo observer (the real
+ * rcu_barrier returns int; the frozen caller ignores it). */
+static int h_rcu_barrier_total;		/* -1 = not run (sentinel) */
+static int rcu_barrier(void)
+{
+	unsigned int total = 0, rounds = 0;
+
+	h_rcu_barrier_total = -1;
+	while (h_rcu_len) {
+		total += h_rcu_dispatch_batch();
+		if (++rounds > 1000) {
+			fprintf(stderr,
+				"FATAL: rcu_barrier never quiesced (re-arming callbacks are out of corpus)\n");
+			abort();
+		}
+	}
+	h_rcu_barrier_total = (int)total;
+	return 0;
+}
 /* bit_spin_lock/unlock — single-threaded → outcome-inert (the
  * mirror's recorded convention). */
 static inline void bit_spin_lock(int nr, unsigned long *addr)
@@ -2316,6 +2415,13 @@ struct deferred_percpu_work {
  * the kernel's accessor is compiler-builtin machinery; same effect). */
 static struct deferred_percpu_work deferred_percpu_work[NR_CPU_IDS];
 
+/* the per_cpu_ptr _Generic arm (declared at the macro — the C11
+ * unselected-arm rule allows the late definition here). */
+static struct deferred_percpu_work *h_dpw_slot(unsigned int cpu)
+{
+	return &deferred_percpu_work[cpu];
+}
+
 static inline struct deferred_percpu_work *h_dpw(void)
 {
 	return this_cpu_ptr(&deferred_percpu_work);
@@ -2337,6 +2443,26 @@ static unsigned int h_llist_len(struct llist_head *h)
 static inline bool llist_empty(struct llist_head *h)
 {
 	return !h->first;
+}
+
+/* the frozen deferred_percpu_work_fn forward declaration (the
+ * extraction lands after the harness env, in oracle_generated.c —
+ * the slub_cpu_dead forward-decl precedent): the M delivery handler
+ * AND the irq_work_sync below call it. */
+static void deferred_percpu_work_fn(struct irq_work *work);
+
+/* M-B.38 (flush row) — irq_work_sync (kernel/work_irq.c): wait for a
+ * queued work's completion. Single-threaded: the SYNC performs the
+ * delivery, gated exactly like the M leg (the queued flag pre-clears
+ * before the body). Its only caller is the frozen
+ * deferred_work_barrier's for_each_possible_cpu leg (the M op runs
+ * its own scripted irq exit). */
+static inline void irq_work_sync(struct irq_work *work)
+{
+	if (work->pending) {
+		work->pending = false;	/* the raise pre-clears */
+		deferred_percpu_work_fn(work);
+	}
 }
 
 /* include/linux/types.h:261-263 (CONFIG_KVFREE_RCU_BATCHED = y —
@@ -2477,6 +2603,30 @@ static inline void list_splice_tail(struct list_head *list,
 {
 	if (!list_empty(list))
 		__list_splice(list, head->prev, head);
+}
+/* M-B.38 (flush row) — the splice/move legs the frozen
+ * __kmem_cache_do_shrink/barn_shrink need (include/linux/list.h
+ * copies, same discipline as __list_splice/list_splice_tail above;
+ * list_move uses the harness's simplified list_del — the poison
+ * comment at the block head). */
+static inline void list_splice(const struct list_head *list,
+		struct list_head *head)
+{
+	if (!list_empty(list))
+		__list_splice(list, head, head->next);
+}
+static inline void list_splice_init(struct list_head *list,
+		struct list_head *head)
+{
+	if (!list_empty(list)) {
+		__list_splice(list, head, head->next);
+		INIT_LIST_HEAD(list);
+	}
+}
+static inline void list_move(struct list_head *list, struct list_head *head)
+{
+	list_del(list);
+	list_add(list, head);
 }
 static inline void list_bulk_move_tail(struct list_head *head,
 		struct list_head *first, struct list_head *last)
@@ -3391,7 +3541,12 @@ struct h_lk_site {
 	int cls;
 	char name[64];
 };
-static struct h_lk_site h_lk_sites[64];
+static struct h_lk_site h_lk_sites[256];
+/* M-B.38: 64 -> 256 — the s/o ops sweep the WHOLE registry, so the
+ * flush/shrink family classifies every boot cache's sheaf/list/barn
+ * locks (the per-scenario fork keeps the table fresh per scenario;
+ * the stderr witness prints only the class counters, not the table).
+ */
 static struct h_lk_site h_lk_scratch = { NULL, H_LK_UNKNOWN, "?" };
 
 /* The lock's class + cache name (the sheaf lock — the cpu-0 pcs slot,
@@ -3606,6 +3761,64 @@ void h_local_unlock_irqrestore(local_trylock_t *l, unsigned long f, int line)
 {
 	h_lk_release(l, 1, f, line);
 }
+
+/* ------------------------------------------------------------------ */
+/* M-B.38 (flush row): the flush/shrink family env (design             */
+/* flush-recheck.md §3/§5). The workqueue is FLATTENED (the harness is */
+/* single-threaded): queue_work_on runs the handler immediately ON the */
+/* target cpu (save/switch/restore h_cpu — the handler's this_cpu_ptr  */
+/* and local_lock legs then land on the right per-cpu slot, and the    */
+/* pin's queue-loop-then-flush-loop reduces to run-in-cpu-order);      */
+/* flush_work is a no-op (the work already ran). flush_lock,           */
+/* cpus_read_lock/lockdep legs: single-threaded no-ops (the mutex and  */
+/* spinlock stub precedents above).                                   */
+/* ------------------------------------------------------------------ */
+struct work_struct {
+	void (*func)(struct work_struct *work);
+};
+#define INIT_WORK(_work, _func) do { (_work)->func = (_func); } while (0)
+
+struct workqueue_struct;		/* opaque — flushwq is never read */
+static struct workqueue_struct *flushwq;
+
+static inline bool queue_work_on(int cpu, struct workqueue_struct *wq,
+				 struct work_struct *work)
+{
+	int prev = h_cpu;
+
+	(void)wq;
+	h_cpu = cpu;		/* the work runs ON cpu (the flatten) */
+	work->func(work);
+	h_cpu = prev;
+	return true;
+}
+
+static inline bool flush_work(struct work_struct *work)
+{
+	(void)work;		/* it ran at queue time (the flatten) */
+	return true;
+}
+
+/* slub.c:514-521 — struct slub_flush_work (fields verbatim), the
+ * flush_lock mutex and the slub_flush per-cpu area (harness slot
+ * array, the deferred_percpu_work precedent). */
+struct slub_flush_work {
+	struct work_struct work;
+	struct kmem_cache *s;
+	bool skip;
+};
+static struct mutex flush_lock;
+static struct slub_flush_work slub_flush[NR_CPU_IDS];
+
+/* slub.c:8451 — the frozen __kmem_cache_do_shrink's bucket count
+ * (verbatim constant). */
+#define SHRINK_PROMOTE_MAX 32
+
+/* the pin's lockdep + hotplug-read legs: no-ops (the slice's
+ * convention). */
+#define lockdep_assert_cpus_held() do { } while (0)
+static inline void cpus_read_lock(void) { }
+static inline void cpus_read_unlock(void) { }
 
 #include "oracle_generated.c"
 
@@ -4290,6 +4503,11 @@ static void harness_run_rec(const struct harness_rec *r,
 				r->count);
 			abort();
 		}
+		/* M-B.38: the dead cpu LEAVES the online set (the pin
+		 * runs this teardown on an already-offline cpu — the
+		 * flush_all_cpus_locked/flush_rcu_sheaves_on_cache
+		 * iterations must never route work to it). */
+		h_cpu_online_mask &= ~(1UL << r->count);
 		harness_check_conservation(scen_name);
 		fprintf(harness_dump, "D %u\n", r->count);
 		break;
@@ -4351,36 +4569,8 @@ static void harness_run_rec(const struct harness_rec *r,
 		 * running callback stamps a fresh GP and joins a
 		 * LATER batch. The X echo records the dispatched
 		 * count. */
-		unsigned long long gen;
-		unsigned int done = 0, n = 0, k;
-		unsigned long bl;
+		unsigned int n = h_rcu_dispatch_batch();
 
-		if (h_gp_open_valid) {
-			gen = h_gp_open;
-			h_gp_open_valid = 0;
-		} else {
-			gen = h_completed_gp + 1;
-		}
-		h_completed_gp = gen;
-		while (done < h_rcu_len && h_rcu_stamp[done] <= gen)
-			done++;
-		bl = 10; /* tree.c:417 DEFAULT_RCU_BLIMIT */
-		if ((unsigned long)done >> 7 > bl)
-			bl = (unsigned long)done >> 7;
-		n = done < (unsigned int)bl ? done : (unsigned int)bl;
-		for (k = 0; k < n; k++) {
-			struct rcu_head *head = h_rcu_heads[0];
-			void (*func)(struct rcu_head *) = h_rcu_funcs[0];
-
-			h_rcu_len--;
-			memmove(&h_rcu_heads[0], &h_rcu_heads[1],
-				(size_t)h_rcu_len * sizeof(h_rcu_heads[0]));
-			memmove(&h_rcu_funcs[0], &h_rcu_funcs[1],
-				(size_t)h_rcu_len * sizeof(h_rcu_funcs[0]));
-			memmove(&h_rcu_stamp[0], &h_rcu_stamp[1],
-				(size_t)h_rcu_len * sizeof(h_rcu_stamp[0]));
-			func(head);
-		}
 		harness_check_conservation(scen_name);
 		fprintf(harness_dump, "X %u\n", n);
 		break;
@@ -4515,6 +4705,74 @@ static void harness_run_rec(const struct harness_rec *r,
 		harness_check_conservation(scen_name);
 		fprintf(harness_dump, "M %u %u\n", objs, sheaves);
 		harness_dump_D();
+		break;
+	}
+
+	case 's': {
+		/* M-B.38 (flush row) — kmem_cache_shrink: the frozen
+		 * __kmem_cache_shrink body = the flattened flush_all
+		 * drain over the ONLINE cpus (the has_pcs_used gate;
+		 * the skip decisions are observable ONLY through the
+		 * drained-cpu echo — design §4 P3) THEN the
+		 * __kmem_cache_do_shrink node sweep (barn_shrink,
+		 * the empty-slab discard, the MOST-FILLED-FIRST
+		 * promote splice — the register's ORDER claim, P1).
+		 * ret is the pin's "a node still holds slabs" leg. */
+		struct kmem_cache *s = harness_cache_by_name(r->name);
+		unsigned int cpu, drained = 0;
+		int ret;
+
+		ret = __kmem_cache_shrink(s);
+		for_each_online_cpu(cpu)
+			if (!per_cpu(slub_flush, cpu).skip)
+				drained++;
+		harness_check_conservation(scen_name);
+		fprintf(harness_dump, "s %s %d %u\n", r->name, ret, drained);
+		break;
+	}
+
+	case 'r': {
+		/* M-B.38 (flush row) — flush_all_rcu_sheaves
+		 * (slub.c:4185-4202, the kvfree_rcu barrier driver):
+		 * the deferred_work_barrier FIRST (the frozen
+		 * for_each_possible_cpu irq_work_sync legs — the
+		 * M-B.37 dpw deliveries land HERE, the P5 order
+		 * claim), then the UNCONDITIONAL per-online-cpu
+		 * flush_rcu_sheaf leg per sheaves cache, then the
+		 * rcu_barrier model (advance to quiescence; the
+		 * dispatched total is the P6 echo witness). The D
+		 * record shows the acting cpu's dpw drained by the
+		 * barrier. */
+		int dispatched;
+
+		flush_all_rcu_sheaves();
+		if (h_rcu_barrier_total < 0) {
+			/* fail loud: the frozen body must reach the
+			 * barrier leg */
+			fprintf(stderr,
+				"FATAL: r — rcu_barrier did not run\n");
+			abort();
+		}
+		dispatched = h_rcu_barrier_total;
+		harness_check_conservation(scen_name);
+		fprintf(harness_dump, "r %d\n", dispatched);
+		harness_dump_D();
+		break;
+	}
+
+	case 'o': {
+		/* M-B.38 (flush row) — slab_mem_going_offline_callback
+		 * (slub.c:8535-8547): EVERY registry cache gets
+		 * flush_all_cpus_locked + __kmem_cache_do_shrink (no
+		 * cache_has_sheaves gate on the CALL — the
+		 * has_pcs_used gate inside makes a sheaves-less cache
+		 * contribute 0 drained cpus; the P7-predicted
+		 * VACUOUS leg). The callback's own ret is the pin's
+		 * constant 0. */
+		int ret = slab_mem_going_offline_callback();
+
+		harness_check_conservation(scen_name);
+		fprintf(harness_dump, "o %d\n", ret);
 		break;
 	}
 
@@ -4697,6 +4955,22 @@ int main(int argc, char **argv)
 			/* M-B.25 reclaim — the grace-period advance
 			 * (X, no args): dispatch the snapshot FIFO
 			 * (see case 'X' in harness_run_rec). */
+			break;
+
+		case 's':
+			/* M-B.38 flush — the kmem_cache_shrink driver
+			 * (s <cache>). */
+			if (sscanf(line + 1, "%63s", r->name) < 1) {
+				fprintf(stderr, "FATAL: bad s: %s", line);
+				abort();
+			}
+			break;
+
+		case 'r':
+		case 'o':
+			/* M-B.38 flush — the flush_all_rcu_sheaves
+			 * barrier and the mem-offline sweep (no
+			 * fields). */
 			break;
 
 		default:

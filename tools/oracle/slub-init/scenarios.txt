@@ -57,6 +57,40 @@
 #                       (The D OP "D <cpu>" above is the offline
 #                       teardown — the letter-sharing follows the S
 #                       marker/record precedent.)
+#   s <name>            M-B.38 flush — the kmem_cache_shrink driver
+#                       (the FROZEN __kmem_cache_shrink: the flattened
+#                       flush_all drain over the ONLINE cpus with the
+#                       has_pcs_used gate, THEN __kmem_cache_do_shrink
+#                       — barn_shrink, empty-slab discard, the MOST-
+#                       FILLED-FIRST promote splice). The echo
+#                       "s <name> <ret> <drained>": ret is the pin's
+#                       "a node still holds slabs" leg; drained counts
+#                       the ONLINE cpus NOT gated off by
+#                       has_pcs_used (the sole witness of the skip
+#                       decisions — flush-recheck.md §4 P3).
+#   r                   M-B.38 flush — flush_all_rcu_sheaves (the
+#                       frozen kvfree_rcu barrier driver: the
+#                       deferred_work_barrier FIRST — per-possible-cpu
+#                       irq_work_sync = the gated dpw delivery — then
+#                       the UNCONDITIONAL per-online-cpu flush_rcu_sheaf
+#                       leg per sheaves cache, then the rcu_barrier
+#                       model (GP advances until the callback FIFO
+#                       empties). The echo "r <rcu-dispatched>" + the
+#                       D record (the acting cpu's dpw after the
+#                       barrier leg).
+#   o                   M-B.38 flush — slab_mem_going_offline_callback
+#                       (EVERY registry cache gets flush_all_cpus_locked
+#                       + __kmem_cache_do_shrink — no cache_has_sheaves
+#                       gate on the call; the has_pcs_used gate inside
+#                       makes a sheaves-less cache drain 0 cpus). The
+#                       echo "o <ret>" (the callback's constant 0).
+#                       NOTE: the D op also marks <cpu> OFFLINE — the
+#                       for_each_online_cpu legs (s/o) never route work
+#                       there (the register's "dead CPUs handled
+#                       SEPARATELY"); T <cpu> stays permissive (the
+#                       sheaf-identity switch precedent). Lowercase
+#                       ops follow the M-B.38 letter audit: every
+#                       uppercase letter is consumed.
 #
 # The ic6 seed layout (the c.4 chronological allocation order): 9 o0
 # blocks @ 1000..1008 + 6 o1 blocks @ 2000,2002,...,2010 (the mirror's

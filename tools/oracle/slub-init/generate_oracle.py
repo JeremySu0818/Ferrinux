@@ -554,6 +554,68 @@ FUNCTIONS = [
     ("sheaf_try_flush_main",
      "static bool sheaf_try_flush_main(struct kmem_cache *s)",
      0, SLUB_C, 0),
+    # --- M-B.38 (flush row recheck): the shrink/flush family (design
+    #     flush-recheck.md §3/§6 — the s/r/o ops). Dependency order:
+    #     pcs_flush_all (the sheaf_flush_main/free_empty_sheaf above +
+    #     the harness call_rcu) → has_pcs_used → flush_cpu_sheaves
+    #     (pcs_flush_all) → flush_all_cpus_locked (flush_cpu_sheaves;
+    #     the harness FLATTENED queue_work_on/flush_work + the
+    #     online-cpu mask + the slub_flush per-cpu array) → flush_all →
+    #     flush_rcu_sheaf → flush_rcu_sheaves_on_cache →
+    #     deferred_work_barrier (the harness irq_work_sync over the
+    #     frozen deferred_percpu_work array) → flush_all_rcu_sheaves
+    #     (deferred_work_barrier + the harness rcu_barrier stub) →
+    #     node_nr_slabs (occurrence 0: SLUB_DEBUG=y the ACTIVE body
+    #     :1706 — the #else zero-stub :2066 does NOT compile, the same
+    #     rule as inc/dec_slabs_node above) → barn_shrink
+    #     (sheaf_flush_unused/free_empty_sheaf above) →
+    #     __kmem_cache_do_shrink (barn_shrink + node_nr_slabs +
+    #     clear_node_partial_state/dec_slabs_node/free_slab above) →
+    #     __kmem_cache_shrink (flush_all + __kmem_cache_do_shrink) →
+    #     slab_mem_going_offline_callback (flush_all_cpus_locked +
+    #     __kmem_cache_do_shrink).
+    ("pcs_flush_all",
+     "static void pcs_flush_all(struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("has_pcs_used",
+     "static bool has_pcs_used(int cpu, struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("flush_cpu_sheaves",
+     "static void flush_cpu_sheaves(struct work_struct *w)",
+     0, SLUB_C, 0),
+    ("flush_all_cpus_locked",
+     "static void flush_all_cpus_locked(struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("flush_all",
+     "static void flush_all(struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("flush_rcu_sheaf",
+     "static void flush_rcu_sheaf(struct work_struct *w)",
+     0, SLUB_C, 0),
+    ("flush_rcu_sheaves_on_cache",
+     "void flush_rcu_sheaves_on_cache(struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("deferred_work_barrier",
+     "void deferred_work_barrier(void)",
+     0, SLUB_C, 0),
+    ("flush_all_rcu_sheaves",
+     "void flush_all_rcu_sheaves(void)",
+     0, SLUB_C, 0),
+    ("node_nr_slabs",
+     "static inline unsigned long node_nr_slabs(struct kmem_cache_node *n)",
+     0, SLUB_C, 0),
+    ("barn_shrink",
+     "static void barn_shrink(struct kmem_cache *s, struct node_barn *barn)",
+     0, SLUB_C, 0),
+    ("__kmem_cache_do_shrink",
+     "static int __kmem_cache_do_shrink(struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("__kmem_cache_shrink",
+     "int __kmem_cache_shrink(struct kmem_cache *s)",
+     0, SLUB_C, 0),
+    ("slab_mem_going_offline_callback",
+     "static int slab_mem_going_offline_callback(void)",
+     0, SLUB_C, 0),
     ("__pcs_install_empty_sheaf",
      "static void __pcs_install_empty_sheaf(struct kmem_cache *s,",
      0, SLUB_C, 0),
