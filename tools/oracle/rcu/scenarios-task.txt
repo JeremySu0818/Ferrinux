@@ -6,20 +6,29 @@
 # d <id> <nesting> = the frozen rcu_preempt_depth_set run with the
 # target swapped into current; p <id> <word> = script the union
 # rcu_special.s (DECIMAL - the C parses %lld). Records per op: the
-# R roster (id, nesting, 0x-word, the four u8 views, is-current)
-# + the P machine line (the rest witness, prediction P5).
-# Seam discipline (P4): NEVER u down to nesting 0 while that
-# task's word is non-zero - rcu_read_unlock_special is the G-3
-# fail-loud seam on BOTH sides (C g_special_calls/exit 3, Rust
-# panic); no pinned writer of a special bit exists at this phase.
-# Pre-run predictions (recorded at 89875b6, checked on first run):
+# R roster (id, nesting, 0x-word, the four u8 views, is-current,
+# and from M-B.32 the blknode column: n<slot> when
+# rcu_blocked_node is set, - when NULL) + the P machine line.
+# M-B.32 (docs/design/rcu-reader-block.md) extends the grammar:
+# c <id> <preempt> <cpu> = the FROZEN rcu_note_context_switch for
+# task a with cpu activated (cpu defaults to 0); the shared machine
+# verbs (W E G Q S F C R) drive the real GP machine under this
+# marker; after P comes the K record (the cpu0 cblist chain, legacy
+# pool-id format) and the V record (invoked callbacks - only the R
+# op invokes). u with a non-zero special word now runs the REAL
+# rcu_read_unlock_special + deferred-QS family (the M-B.31
+# fail-loud seam is retired); the machine verbs' p-script rules
+# from the pre-M-B.32 scenarios below still hold for those.
+# Pre-run predictions (recorded at 89875b6 + the M-B.32 probe
+# corrections in rcu-reader-block.md section 3, checked on run):
 # P1 nesting-balance + nesting-unbalanced: the exit decrement is
 #    UNCONDITIONAL - depth 1, u u goes 0 THEN -1, never clamps.
 # P2 cross-task: state is per-task (d 1 7 lands on task 1 while
 #    current is task 0; j carries no state).
 # P3 union-views: 67305985 = 0x04030201 prints blocked=1 need_qs=
 #    2 exp_hint=3 need_mb=4 (little-endian byte views of the u32).
-# P5 rest: every scenario's P lines are constant after the boot.
+# P5 rest: every pre-M-B.32 scenario's P lines are constant after
+#    the boot (the new scenarios move the machine by design).
 
 # scenario-task nesting-balance
 B 2
@@ -69,3 +78,126 @@ v
 u
 u
 j 0
+
+# M-B.32 (G-2/G-3, docs/design/rcu-reader-block.md section 3) - the
+# blocked-reader cases. Pre-run predictions (P6..P10, recorded with
+# the probe corrections BEFORE the first run of this file):
+# P6 task-block-basic: at c (cpu0, no GP): blocked bit + s byte 0x1,
+#    blknode n0, HEAD add (no GP -> P gp_tasks stays 0); cpu0's
+#    no_qs.s clears (the note's rcu_qs, P-visible); u u runs the
+#    special + irqrestore blocked leg: s -> 0, blocked -> 0,
+#    blknode -> -, empty_norm was TRUE so NO unblock/rsp leg (flags
+#    stay 0), warn 0.
+# P7 task-block-spans-gp: c on cpu1 (qsmask bit 1 set): TAIL add +
+#    gp_tasks arms (P 0->1); E 1's cb joins the chain (K " 0:0
+#    1:1"); R during GP1 invokes NOTHING (V -); F walks the boost
+#    leg (frozen !BOOST stub: only n_force_qs++ observable, old
+#    seam exit-3 now exit 0); C gated (gp_seq stays 1); u u:
+#    gp_tasks 1->0 + report_unblock_qs_rnp -> report_qs_rsp ->
+#    gp_flags |= FQS (0->2); the NEXT C completes GP1 and the
+#    follow-up R invokes 0:0 only; after a full GP2 (E 2, G, the
+#    three Q pairs, C) the R invokes 1:1 and 2:0 - the callback
+#    enqueued inside the blocked reader joined the NEXT GP.
+# P8 task-switch-no-block: p 256 (need_qs byte) then c (non-reader,
+#    depth 0): the ELSE-branch deferred_qs leg runs for real
+#    (need = s != 0 && depth == 0), irqrestore clears s (R:
+#    0x100 -> 0) and the need_qs leg's rcu_qs clears cpu0's norm
+#    (P); the second c (s now 0) is the need-false no-op (no
+#    set_need_resched_current - that witness stays silent).
+# P9 task-block-twice: the second c takes the ELSE branch (blocked
+#    already set -> deferred_qs, need false while depth 2): R and
+#    P are UNCHANGED by the second c (no double-queue; the list
+#    single-entried - u u then clears everything).
+# P10 task-block-qsed-cpu: c on cpu0 DURING a GP (its qsmask bit
+#    was cleared at GP init by the kthread model): blkd_state 0 ->
+#    head add, gp_tasks NOT armed; u u's blocked leg sees
+#    empty_norm TRUE -> plain unlock, no rsp, gp_seq stays 1.
+
+# scenario-task task-block-basic
+B 2
+v
+v
+c 0 1 0
+u
+u
+
+# scenario-task task-block-spans-gp
+B 2
+W -10000
+E 0
+G
+v
+v
+S 1 0
+c 0 1 1
+E 1
+R
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+F
+C
+u
+u
+C
+R
+E 2
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
+
+# scenario-task task-switch-no-block
+B 2
+p 0 256
+c 0 1 0
+c 0 0 0
+
+# scenario-task task-block-twice
+B 2
+v
+v
+c 0 1 1
+c 0 1 1
+u
+u
+
+# scenario-task task-block-qsed-cpu
+B 2
+W -10000
+E 0
+G
+v
+v
+c 0 1 0
+u
+u
+
+# scenario-task task-block-order
+B 3
+W -10000
+E 0
+G
+v
+c 0 1 0
+j 1
+v
+c 1 1 1
+u
+j 0
+u
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C

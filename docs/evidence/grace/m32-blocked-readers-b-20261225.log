@@ -1,0 +1,42 @@
+M-B.32 Commit B — blocked-reader Rust mirror + grammar extension — evidence 2026-12-25
+HEAD base: 2662baa; four-corpus byte-identity + grammar extension gates
+
+=== run.sh FINAL (4 corpora x8, C-vs-Rust diff) ===
+DIFF-PASS[corpus]: 8724 dump lines identical (x8 repeats)
+DIFF-PASS[corpus-gp]: 1386 dump lines identical (x8 repeats)
+DIFF-PASS[corpus-xa]: 740 dump lines identical (x8 repeats)
+DIFF-PASS[corpus-task]: 692 dump lines identical (x8 repeats)
+RUNSH_EXIT=0
+
+=== C-dump session integrity ===
+corpus/corpus-gp/corpus-xa C dumps: IDENTICAL vs /tmp/opencode/m29/b32-*.txt (Commit-A-era)
+corpus-task C dump 692 lines; first 577 lines byte-PRESERVED vs newtask-B.txt (head-cmp)
+
+=== workspace / xarray standalone ===
+cargo test --workspace: 1791 passed, 0 failed
+DIFF-PASS: 21410 dump lines identical (x8 repeats)
+
+=== Miri ===
+cargo +nightly miri test --locked -p task: 6/6 ok, no UB
+Miri -p rcu --test oracle_dump_task/-xa with -Zmiri-disable-isolation: Stacked-Borrows Unique-retag invalidation on the harness-model globals — PRE-EXISTING (identical failure at the committed M-B.30 oracle_dump_xa E->call_rcu->enqueue); recorded in rcu-reader-block.md §5 as a future raw-provenance obligation
+
+=== probes (gp.rs md5 e1e5f770e4e6a351e68771e90136dd67 all reverts) ===
+P-1 first run: VACUOUS (0 diff) -> task-block-order scenario + P11 added -> re-run:
+P-1b diff lines: 8 DETECTED
+< P 1 1 4 14 15 15 0 0 4 1 0 0 1 4 0 0 0 1 0 0 0 0 0 1 0 0 0
+> P 1 1 4 14 15 15 1 0 4 1 0 0 1 4 0 0 0 1 0 0 0 0 0 1 0 0 0
+P-2 (gp_tasks arm dropped): 56 diff lines DETECTED
+P-3 (blocked-bit ignored):  12 diff lines DETECTED
+402c402
+< P 1 1 4 0 15 15 1 0 6 1 0 0 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 1 0 0 0 10000 0 2 0
+---
+> P 4 4 8 0 15 15 1 1 0 4 0 0 4 8 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 1 4 0 0 0 1 1 0 0 0 10000 0 2 0
+
+=== recovery incident ===
+git-checkout revert destroyed uncommitted gp.rs; rebuilt by replaying 38 completed edit-tool parts from opencode session storage onto HEAD; pre-probe md5 MATCHED e1e5f770e4e6a351e68771e90136dd67 EXACTLY; all gates re-run post-recovery (this log)
+
+=== profile gates ===
+corpus: debug==release (8724 lines); release==C ground truth
+corpus-gp: debug==release (1386 lines); release==C ground truth
+corpus-xa: debug==release (740 lines); release==C ground truth
+corpus-task: debug==release (692 lines); release==C ground truth

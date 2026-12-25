@@ -75,7 +75,10 @@ fn q(gp: &mut Machine, rdp: &mut RcuData) {
 /// (consuming the raise bit) then the frozen `rcu_core` for cpu 0.
 fn r_op(b: &mut Boot) {
     b.gp.si_pending = false;
-    b.gp.rcu_core(&mut b.rdp[0]);
+    // The legacy unit tests carry no task pool: the C harness's
+    // zeroed current — the M-B.32 deferred-QS leg never fires with
+    // defer_qs_pending IDLE, the task argument is inert.
+    b.gp.rcu_core(&mut b.rdp[0], &mut task::Task::new());
 }
 
 // G-4b invoke-order model: the corpus V record's unit-level stand-in
@@ -443,7 +446,7 @@ fn invoke_rcu_core_sets_the_raise_bit() {
     // The R op's dispatch consumes the bit before serving (the
     // interpreter clears it, then runs rcu_core).
     b.gp.si_pending = false;
-    b.gp.rcu_core(&mut b.rdp[0]); // no callbacks: every leg inert
+    b.gp.rcu_core(&mut b.rdp[0], &mut task::Task::new()); // no callbacks: every leg inert
     assert!(!b.gp.si_pending);
     assert_eq!(b.rdp[0].n_cbs_invoked, 0);
 }
@@ -611,7 +614,8 @@ fn do_batch_kick_raises_blimit_and_recovers() {
 /// tick on that cpu (the flavor hook's QS report, the frozen
 /// rcu_pending raise decision, the stall witness, the tick count).
 fn s_op(b: &mut Boot, cpu: usize, user: bool) {
-    b.gp.rcu_sched_clock_irq(&mut b.rdp[cpu], user);
+    b.gp
+        .rcu_sched_clock_irq(&mut b.rdp[cpu], user, &mut task::Task::new());
 }
 
 #[test]

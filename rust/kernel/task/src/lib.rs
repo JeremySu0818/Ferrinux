@@ -12,17 +12,19 @@
 //! The frozen READER FUNCTIONS live in `rcu::reader` (where the pin
 //! puts them — kernel/rcu/tree_plugin.h); this crate owns the
 //! STORAGE and the `current` slot, and implements the
-//! `rcu::reader::RcuTaskState` contract. The dependency is the
-//! one-way `task -> rcu` edge (rcu_blocked_node is the gp.rs
-//! RcuNode; rcu names only its own trait — no cycle).
+//! `rcu::reader::RcuTaskState` and `rcu::gp::RcuBlockedTask`
+//! contracts (M-B.32, `docs/design/rcu-reader-block.md` — the
+//! blocked-node link legs; the one-way `task -> rcu` edge: rcu
+//! names only its own traits — no cycle).
 //!
-//! What this slice does NOT carry (tracked obligations): the
-//! block-inside-read-side path that list-adds `rcu_node_entry` and
-//! sets `rcu_blocked_node` (G-2), `rcu_read_unlock_special` (G-3 —
-//! the `rcu::reader` fail-loud seam), scheduler identity beyond the
-//! corpus-observed `pid`, and the remaining task_struct fields.
-//! The `rcu_node_entry` is INIT_LIST_HEAD'd at boot (the real task
-//! init's outcome) and never list-linked here.
+//! M-B.32 LIVE-ened this slice's block legs: `rcu_note_context_switch`
+//! sets `blocked`/`rcu_blocked_node` and list-adds `rcu_node_entry`
+//! into the machine's blkd_tasks (the `RcuBlockedTask` entry
+//! contract — the static pool's addresses are the links), and
+//! `rcu_read_unlock_special`'s family clears them. What the task
+//! row still does NOT carry (tracked obligations): scheduler
+//! identity beyond the corpus-observed `pid` and the remaining
+//! task_struct fields.
 //!
 //! The global pool + current slot mirror the oracle harness's
 //! `g_task_pool[]`/`g_cur_task` (tools/oracle/rcu/oracle_main.c):
@@ -34,7 +36,6 @@
 
 use core::cell::UnsafeCell;
 use list::ListHead;
-use rcu::gp::RcuNode;
 use rcu::reader;
 
 /// The harness geometry (the C oracle's NUM_TASKS): the corpus
@@ -81,12 +82,23 @@ pub struct Task {
     /// `rcu_read_unlock_special` (sched.h:952).
     pub rcu_read_unlock_special: RcuSpecial,
     /// `rcu_node_entry` (sched.h:953): the blkd_tasks link —
-    /// INIT_LIST_HEAD'd at boot, list-added only by the G-2 block
-    /// path (never here).
+    /// INIT_LIST_HEAD'd at boot, list-added/del-init'd by the
+    /// M-B.32 block path through the `rcu::gp::RcuBlockedTask`
+    /// entry contract (the static pool's addresses ARE the links).
     pub rcu_node_entry: ListHead,
-    /// `rcu_blocked_node` (sched.h:954): NULL until G-2 (the pin's
-    /// only writers set it in `__schedule`'s block path).
-    pub rcu_blocked_node: *mut RcuNode,
+    /// `rcu_blocked_node` (sched.h:954): the rcu_node the task is
+    /// queued on — modeled as the node SLOT INDEX (the C's
+    /// `&rcu_state.node[0]` = `Some(0)`, the R record's `n0`
+    /// column; NULL = None), per the trait's recorded pointer
+    /// model: the harness node lives in a movable harness machine,
+    /// raw addresses there are meaningless to the corpus.
+    pub rcu_blocked_node: Option<usize>,
+    /// `rcu_tasks_holdout` (sched.h:959, CONFIG_TASKS_RCU=y): the
+    /// RCU-tasks flavor env field — NEVER SET in this environment
+    /// (the flavor never starts a GP here: a separate subsystem,
+    /// tracked obligation), read by the rcupdate.h:183-era holdout
+    /// macros the M-B.32 legs run faithfully.
+    pub rcu_tasks_holdout: u8,
     /// `pid` — the identity the corpus roster observes (the full
     /// task_struct carries much more; tracked by the row's later
     /// slices).
@@ -102,7 +114,8 @@ impl Task {
             rcu_read_lock_nesting: 0,
             rcu_read_unlock_special: RcuSpecial { s: 0 },
             rcu_node_entry: ListHead::new(),
-            rcu_blocked_node: core::ptr::null_mut(),
+            rcu_blocked_node: None,
+            rcu_tasks_holdout: 0,
             pid: 0,
         }
     }
@@ -150,6 +163,102 @@ impl reader::RcuTaskState for Task {
     fn special_s(&self) -> u32 {
         Task::special_s(self)
     }
+}
+
+impl rcu::gp::RcuBlockedTask for Task {
+    fn blocked_get(&self) -> u8 {
+        self.special_bits().blocked
+    }
+
+    /// The C's `t->rcu_read_unlock_special.b.blocked = true`: a
+    /// byte-view store — mirrored as the b-view read-modify-write
+    /// (the union punning of `special_bits`; writing the `b` view
+    /// with the read-back bytes leaves the other three untouched).
+    fn blocked_set(&mut self, v: u8) {
+        let mut b = self.special_bits();
+        b.blocked = v;
+        self.rcu_read_unlock_special = RcuSpecial { b };
+    }
+
+    fn need_qs_get(&self) -> u8 {
+        self.special_bits().need_qs
+    }
+
+    fn special_set(&mut self, v: u32) {
+        Task::special_set(self, v);
+    }
+
+    fn blocked_node(&self) -> Option<usize> {
+        self.rcu_blocked_node
+    }
+
+    fn blocked_node_set(&mut self, slot: Option<usize>) {
+        self.rcu_blocked_node = slot;
+    }
+
+    fn holdout_get(&self) -> bool {
+        self.rcu_tasks_holdout != 0
+    }
+
+    fn holdout_set(&mut self, v: bool) {
+        self.rcu_tasks_holdout = v as u8;
+    }
+
+    fn entry_addr(&self) -> u64 {
+        // The entry's address: the static-pool slot of `self` —
+        // `&t->rcu_node_entry` (first field, so == `&entry.next`,
+        // the `ListHead::init` self-link value; the pool is a
+        // static array: stable addresses).
+        core::ptr::addr_of!(self.rcu_node_entry) as *const list::ListHead as u64
+    }
+
+    fn entry_next(&self) -> u64 {
+        self.rcu_node_entry.next
+    }
+
+    fn entry_prev(&self) -> u64 {
+        self.rcu_node_entry.prev
+    }
+
+    fn entry_set(&mut self, next: u64, prev: u64) {
+        self.rcu_node_entry.next = next;
+        self.rcu_node_entry.prev = prev;
+    }
+
+    fn by_entry_ref(addr: u64) -> &'static Self {
+        // The C's list_entry dereference over the task pool: scan
+        // for the slot whose entry sits at `addr`. Sequential
+        // transient borrows of the (UnsafeCell-guarded) slots —
+        // single-threaded discipline as `task_mut`.
+        for i in 0..NUM_TASKS {
+            let t = task_ref(i);
+            if t.entry_addr() == addr {
+                return t;
+            }
+        }
+        panic!("blkd_tasks link 0x{addr:x} resolves outside the task pool");
+    }
+
+    fn by_entry_mut(addr: u64) -> &'static mut Self {
+        for i in 0..NUM_TASKS {
+            let t = task_mut(i);
+            if t.entry_addr() == addr {
+                return t;
+            }
+        }
+        panic!("blkd_tasks link 0x{addr:x} resolves outside the task pool");
+    }
+}
+
+/// The read-side pool view (`task_mut`'s twin for the contract's
+/// read-only resolution leg).
+///
+/// # Safety
+///
+/// As [`task_mut`].
+fn task_ref(id: usize) -> &'static Task {
+    assert!(id < NUM_TASKS, "task id out of range");
+    unsafe { &*G_TASK_POOL[id].0.get() }
 }
 
 struct TaskCell(UnsafeCell<Task>);

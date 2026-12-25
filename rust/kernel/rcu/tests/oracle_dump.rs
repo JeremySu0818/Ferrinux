@@ -320,7 +320,7 @@ impl Runner {
             n.qsmask,
             n.qsmaskinit,
             n.qsmaskinitnext,
-            n.gp_tasks as i32,
+            n.gp_tasks.is_some() as i32,
             st.gp_flags,
             st.gp_state,
             st.gp_seq_polled,
@@ -480,7 +480,13 @@ impl Runner {
                 let cpu = a as usize;
                 assert!(cpu < NUM_CPUS, "T cpu out of range");
                 let user = b != 0;
-                self.gp.rcu_sched_clock_irq(&mut self.rdp[cpu], user);
+                // The legacy grammar never boots the task pool and
+                // never touches the special family: the current
+                // task (the C harness's constant zeroed
+                // g_task_pool[0]) is inert here — M-B.32's flavor
+                // hook reads only its (zero) nesting.
+                self.gp
+                    .rcu_sched_clock_irq(&mut self.rdp[cpu], user, task::task_mut(0));
             }
             "D" => {
                 let cpu = a as usize;
@@ -494,7 +500,7 @@ impl Runner {
                 // rdp — the canonical copy (no activation switch,
                 // as G/F/C).
                 self.gp.si_pending = false;
-                self.gp.rcu_core(&mut self.rdp[0]);
+                self.gp.rcu_core(&mut self.rdp[0], task::task_mut(0));
             }
             "Q" => {
                 let cpu = a as usize;
@@ -531,7 +537,8 @@ impl Runner {
         assert_eq!(s.dump_blkd, 0, "dump_blkd_tasks fired");
         assert_eq!(s.resched, 0, "resched_cpu fired");
         assert_eq!(s.irq_work, 0, "irq_work_queue_on fired");
-        assert_eq!(s.boost, 0, "rcu_initiate_boost fired");
+        // M-B.32 retired the `boost` check: the frozen !RCU_BOOST
+        // initiate_boost stub (unlock-only) is the live body.
         assert_eq!(
             self.gp.state.gp_wake_seq, 0,
             "gp_wake_seq moved (no kthread exists to wake)"

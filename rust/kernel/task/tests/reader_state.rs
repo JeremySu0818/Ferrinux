@@ -60,14 +60,48 @@ fn union_views_are_little_endian_bytes() {
     assert_eq!(t.special_s(), 0);
 }
 
-/// P4 (the seam): the OUTERMOST unlock (exit == 0) with the special
-/// word non-zero reaches rcu_read_unlock_special — the G-3
-/// fail-loud sentinel (the C harness's g_special_calls/exit-3
-/// mirror). A model that SILENTLY dropped the leg would pass every
-/// dump gate; this test pins that ours does not.
+/// P4's live successor (M-B.32 retired the seam): the OUTERMOST
+/// unlock with a non-zero special word runs the REAL family —
+/// `rcu_preempt_deferred_qs_irqrestore` (tree_plugin.h:477) under
+/// the env constants (irqs enabled → the if-branch is inert). The
+/// pin's `if (!special.s && !rdp->cpu_no_qs.b.exp) return` EARLY-
+/// OUT (word stays, no QS reported — witness: cpu_no_qs_norm kept)
+/// versus the LIVE legs: the :511 word clear + the need_qs byte's
+/// `rcu_qs()` (witness: cpu_no_qs_norm dropped). A model that
+/// silently dropped either leg fails one half.
 #[test]
-#[should_panic(expected = "seam: rcu_read_unlock_special")]
-fn outermost_unlock_with_special_word_is_the_g3_seam() {
+fn outermost_unlock_runs_the_live_irqrestore_legs() {
+    let mut t = Task::new();
+    // (a) word ZERO: reached but early-out (the guard is the pin's
+    // `if (.s)` — NOT every outermost unlock).
+    reader::rcu_read_lock(&mut t);
+    rcu::gp::rcu_data_this_cpu().cpu_no_qs_norm = true; // preset
+    reader::rcu_read_unlock(&mut t);
+    assert!(
+        rcu::gp::rcu_data_this_cpu().cpu_no_qs_norm,
+        "the zero word must EARLY-OUT before any QS leg"
+    );
+    // (b) the need_qs byte set (this pin's byte 1), blocked CLEAR:
+    // the :511 word clear + the rcu_qs() leg fire on the cpu-0
+    // rdp (the composition's this_cpu singleton).
+    reader::rcu_read_lock(&mut t);
+    t.special_set(0x0000_0200);
+    reader::rcu_read_unlock(&mut t);
+    assert_eq!(t.special_s(), 0, "the :511 clear");
+    assert!(
+        !rcu::gp::rcu_data_this_cpu().cpu_no_qs_norm,
+        "the need_qs leg's rcu_qs() must run"
+    );
+}
+
+/// The corpus coherence rule (oracle_main.c's `p` case): a blocked
+/// bit implies the block path set rcu_blocked_node. The pinned
+/// `rnp = t->rcu_blocked_node; raw_spin_lock_rcu_node(rnp)`
+/// dereferences the NULL otherwise (a kernel oops); the mirror
+/// fails loud on the geometry violation instead.
+#[test]
+#[should_panic(expected = "blocked bit with NULL rcu_blocked_node")]
+fn blocked_bit_without_blocked_node_fails_loud() {
     let mut t = Task::new();
     reader::rcu_read_lock(&mut t);
     t.special_set(1);
@@ -104,7 +138,7 @@ fn global_pool_boot_and_current_reader() {
             "INIT_LIST_HEAD self-link"
         );
         assert_ne!(t0.rcu_node_entry.next, 0);
-        assert!(t0.rcu_blocked_node.is_null()); // G-2 territory
+        assert!(t0.rcu_blocked_node.is_none()); // boot: not blocked
     }
     task::rcu_read_lock(); // the production entry over current
     assert_eq!(task::current().rcu_read_lock_nesting, 1);

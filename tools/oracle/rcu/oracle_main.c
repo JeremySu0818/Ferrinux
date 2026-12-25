@@ -1763,6 +1763,28 @@ static void bounds(int out[4])
 	memcpy(out, found, sizeof(found));
 }
 
+/* The K record body (M-B.32: shared with the task grammar's cblist
+ * observation — the blocked-reader-spanning-enqueue record; the
+ * legacy dump_state emits the identical walk through this helper).
+ * The caller has already printf'd the "K" token. */
+static void dump_cblist_chain(struct rcu_segcblist *s)
+{
+	struct rcu_head *p = s->head;
+
+	if (!p) {
+		printf(" -");
+	} else {
+		for (p = s->head; p; p = p->next) {
+			int id = head_identity(p);
+
+			printf(id >= POOL ? " n%d:%d" : " %d:%d",
+			       id >= POOL ? id - POOL : id,
+			       p->func == cb_a ? 0 : (p->func == cb_b ? 1 : 2));
+		}
+	}
+	printf("\n");
+}
+
 static void dump_state(int i, const char *op, long long ret)
 {
 	struct rcu_segcblist *s = lst();
@@ -1781,19 +1803,7 @@ static void dump_state(int i, const char *op, long long ret)
 	       (unsigned long long)s->gp_seq[2].norm,
 	       ret, g_note_gp, g_warn_count);
 	printf("K");
-	struct rcu_head *p = s->head;
-	if (!p) {
-		printf(" -");
-	} else {
-		for (p = s->head; p; p = p->next) {
-			int id = head_identity(p);
-
-			printf(id >= POOL ? " n%d:%d" : " %d:%d",
-			       id >= POOL ? id - POOL : id,
-			       p->func == cb_a ? 0 : (p->func == cb_b ? 1 : 2));
-		}
-	}
-	printf("\n");
+	dump_cblist_chain(s);
 	/* G-4b invoke record (the trace_rcu_invoke_callback position):
 	 * one line per op listing the callbacks the op INVOKED, in
 	 * invocation order (the harness's cb funcs log; rcu_do_batch
@@ -2013,17 +2023,27 @@ static void reset_scenario_task(int n_tasks)
 /* The per-op roster record (roster order, one line per task): id,
  * nesting, the union's .s word and its four u8 views (the sched.h
  * :790-798 layout on this host — the little-endian byte split the
- * corpus P3 prediction pins), plus the acting-task flag. */
+ * corpus P3 prediction pins), the acting-task flag, and from
+ * M-B.32 on the blocked-node column (`n<slot>` when
+ * rcu_blocked_node is set — the pointer fact the gp_tasks column
+ * cannot show per-task, `-` when NULL). */
 static void dump_tasks(void)
 {
 	for (int i = 0; i < g_nr_tasks; i++) {
 		struct task_struct *t = &g_task_pool[i];
 		union rcu_special s = t->rcu_read_unlock_special;
 
-		printf("R %d %d 0x%08x %d %d %d %d %d\n", i,
+		printf("R %d %d 0x%08x %d %d %d %d %d", i,
 		       t->rcu_read_lock_nesting, s.s,
 		       s.b.blocked, s.b.need_qs, s.b.exp_hint,
 		       s.b.need_mb, current == t ? 1 : 0);
+		if (t->rcu_blocked_node)
+			printf(" n%ld",
+			       (long)(t->rcu_blocked_node -
+				      &rcu_state.node[0]));
+		else
+			printf(" -");
+		printf("\n");
 	}
 }
 
@@ -2376,6 +2396,30 @@ int main(int argc, char **argv)
 		if (g_task_scenario) {
 			dump_tasks();
 			dump_machine();
+			/* M-B.32: the cpu0 cblist chain after the P
+			 * record (the post-op sync already
+			 * re-activated cpu0 — the E op always
+			 * enqueues there; the blocked reader's
+			 * spanning-enqueue observation surface).
+			 * No V record: the task grammar drives no
+			 * invoking op (R). */
+			printf("K");
+			dump_cblist_chain(&rcu_data.cblist);
+			/* M-B.32: the V record (the R op's
+			 * invocations — the callback-completion
+			 * half of the spanning-enqueue test; the
+			 * legacy dump_state's block, drained per
+			 * op). */
+			printf("V");
+			if (g_iv_n == 0) {
+				printf(" -");
+			} else {
+				for (int k = 0; k < g_iv_n; k++)
+					printf(" %d:%d", g_iv[k],
+					       g_iv_fn[k]);
+			}
+			printf("\n");
+			g_iv_n = 0;
 		} else if (g_xa_scenario) {
 			xa_dump_state(op_i, op, ret, ret_entry);
 			dump_machine();

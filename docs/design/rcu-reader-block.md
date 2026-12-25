@@ -161,6 +161,12 @@ recorded because they change predictions):
   scenario now exits 0.
 
 Scenarios:
+
+Prediction renumber at implementation: this section's P1 (basic) ->
+file P6, P2 (spans-gp) -> file P7 (P3 boost folded in), P4
+(switch-no-block) -> file P8, P5 (twice) -> file P9; P10
+(block-on-a-QSed-cpu, head-add contrast) is new at implementation.
+ALL VERIFIED on the C first run (§5).
 - task-block-basic: B 2; v v; c 0 1 → blocked=1 blknode=n0,
   nesting stays 2, list has 1 entry, gp_tasks 0 (no GP),
   cpu0 no_qs.norm cleared by the note's rcu_qs (P visible);
@@ -197,6 +203,33 @@ Scenarios:
   set → ELSE-branch deferred_qs → depth>0 → the REAL
   rcu_defer_qs_clear no-op (env 0 → stays 0) — PREDICTION P5:
   no double-queue (the roster/list unchanged after the 2nd c).
+- task-block-order (ADDED POST-HOC from a VACUOUS Rust probe —
+  see §5): B 3; W -10000; E 0 (the GP kick — M-B.30 R-1: a G
+  with no producer is the pin's Spurious-wakeup bail); G
+  (qsmask 1110); v; c 0 1 0 (T0 blocks on
+  QS-ed cpu0: blkd_state 0 → HEAD add, gp_tasks NOT armed);
+  j 1; v; c 1 1 1 (T1 blocks on cpu1 still ON qsmask:
+  blkd_state GP_BLKD → TAIL add behind T0, gp_tasks := T1's
+  entry — P f7 0→1); u (T1's blocked unlock: np =
+  rcu_next_node_entry = the head sentinel → gp_tasks → NULL,
+  P f7 back to 0 while T0 STAYS on the list (blknode n0));
+  j 0; u (T0 delins, list empty); Q 1 Q 1; Q 2 Q 2;
+  Q 3 Q 3 (the two-Q discipline — §3 BOOT-MODEL FACT (
+  quiescence for the remaining cpus — design rcu-grace-slice
+  §4; an `F` here would only arm the forced tick: FQS forcing
+  needs a still-blocked reader — qsmask 14→14→12→12→8→8→0); C (exit
+  gate open → gp cleanup; the gp_seq pair advances 1→4 (the
+  pre-existing O-1 completion jump), qsmask 0).
+  PREDICTION P11: the f7 sequence is 0 (T0's c), 1 (T1's c),
+  0 (T1's u), then 0 throughout; the Q ops take qsmask 14→12→8→0 and C advances the gp_seq pair 1→4 via the O-1 +3 completion jump (all VERIFIED on the run). This is the ONLY observation that
+  separates the decision table's HEAD and TAIL groups — list
+  ORDER is otherwise invisible (R shows per-task slot only,
+  K/V are the cblist): with one task blocking, an empty list
+  makes head == tail (the P6-P10 scenarios leave a HEAD/TAIL
+  swap BEHAVIORALLY EQUIVALENT — probe-detected vacuity, §5),
+  and only a non-blocker ahead of a GP-blocker distinguishes
+  np = NULL (pin) from np = T0's entry (head-placement
+  mutation → f7 would stay 1 after T1's u).
 
 Rust mirror: gp.rs gains the frozen-leg mirrors over a blocked-
 task CONTRACT (the RcuTaskState extension: entry identity (the
@@ -214,14 +247,94 @@ via lib/list semantics on u64 addresses.
 
 ## 4. Byte-identity gates
 
-corpus 8724 / corpus-gp 1386 / corpus-xa 740 unchanged (blkd
-list stays empty there; the E/`u` behavior unchanged — the
-g_boost/dqs seam SWAPS must be re-gated: the gp corpora fire
-NEITHER (blocked readers stay empty there) — the frozen !BOOST
-stub and the real defer_qs_clear stay unreached there; corpus-
-task's OWN dumps legitimately change (grammar extension: the R
-column + K record) — recorded, regenerated, re-frozen x8.
+corpus 8724 / corpus-gp 1386 / corpus-xa 740 unchanged ×8 AND
+byte-identical vs the Commit-A-era C dumps (blkd list stays
+empty there; the g_boost/dqs seam SWAPS re-gated: the gp corpora
+fire NEITHER — the frozen !BOOST stub and the real
+defer_qs_clear stay unreached there). corpus-task legitimately
+grows 162 → 577 (grammar extension: the R column + K/V records +
+five new scenarios) → 692 (task-block-order, P11 — §5 probe
+P-1); recorded, regenerated, re-frozen ×8, the first 577 lines
+byte-PRESERVED (head-cmp vs newtask-B.txt).
 
 ## 5. First-run conflicts & resolutions
 
-(TBD — filled after the first corpus runs.)
+C-side first run (this commit): predictions P6-P10 (scenarios-task
+header) VERIFIED, with three recorded observations:
+
+- O-1 (pre-existing, not attributed): the gp_seq jump at a C
+  completion is +3 (1->4, 5->8) — identical shape in the gp
+  corpus baselines (gp-two-gen dumps show 1->4). The frozen
+  cleanup/future-cleanup arithmetic; scenarios record it.
+- O-2 (pre-existing): E during a GP sets gp_flags |= FQS (the
+  frozen __call_rcu_common urgency leg) — also visible in
+  corpus-gp baselines.
+- O-3: the spans-gp E 2 cb (the GP2 requester, stamped when
+  gp_seq was already 4) is STILL on the chain at the final R
+  (invoked: only 1:1 — the blocked-reader cb). Consequence of the
+  +3 jump (O-1) vs the segcblist advance arithmetic: the E 2
+  request's GP (gps 5->8) completes one counter-jump short of the
+  stamp it waited for. Existing frozen legs (call_rcu/segcblist/
+  gp_cleanup), exercised for the first time in this
+  request-while-even pattern; the corpus records the fact; no
+  M-B.32 code participates.
+- S 1 0 raises the sw bit via rcu_pending (P si column 0->1,
+  consumed by the scenario's first R) — pre-existing G-4c leg.
+
+Rust-side first run (Commit B): FIRST-RUN DIFF ZERO on all four
+corpora (8724/1386/740/577, ×8; the Rust task dump == the C's
+newtask-B.txt). Then:
+
+- Probe P-1 (move the single `RCU_GP_BLKD` value TAIL_CASES ->
+  HEAD_CASES in the decision table): FIRST RUN PASSED —
+  VACUOUS. The P6-P10 scenarios queue at most ONE blocker per
+  list and the blkd_tasks ORDER has no effect except through
+  the gp_tasks pointer column and the blocked_readers non-empty
+  test (R/K/V print per-task slots and the cblist, never the
+  list walk) — with a single-element list head == tail. The
+  missing observation: a mixed list (non-blocker queued at the
+  HEAD, then a first GP-blocker at the TAIL) whose blocker
+  unblocks FIRST — gp_tasks advances to NULL (pin) vs the
+  non-blocker's entry (mutation). Added scenario
+  task-block-order with prediction P11 recorded FIRST (§3):
+  re-gate ZERO diff at 692 lines; probe again → DETECTED
+  (4 P lines: the f7 column stays 1 after T1's unlock — the
+  recorded counterexample now lives in the corpus).
+- Probe P-2 (drop the `gp_tasks` arm in preempt_ctxt_queue):
+  DETECTED (56 diff lines — the f7 column + the C-gate timing
+  downstream).
+- Probe P-3 (`rcu_preempt_blocked_readers_cgp` → false: the
+  blocked clause ignored in the C verb / fqs_check_wake /
+  check_blocked_tasks): DETECTED (12 diff lines — the gp_seq
+  pair advances at the C op while a reader still blocks).
+  All probes reverted byte-identical (md5
+  e1e5f770e4e6a351e68771e90136dd67; cp-back + md5sum -c
+  protocol).
+- INCIDENT (recorded): the FIRST P-1 revert used
+  `git checkout -- gp.rs` on the DIRTY file — that restores
+  the HEAD version and destroyed the uncommitted Commit-B gp.rs
+  (protocol: revert a probe by inverse edit or a recorded
+  copy-back + md5 check, NEVER checkout a dirty file). The work
+  was recovered BYTE-IDENTICAL by replaying the 38 completed
+  edit-tool operations recorded in the session storage onto the
+  HEAD version; the reconstructed pre-probe md5 matched the
+  probe-baseline md5 exactly; every gate above re-ran on the
+  recovered file.
+- Miri / Stacked Borrows: `cargo +nightly miri test -p task`
+  CLEAN (6/6 — the task-pool entry links are u64 addresses,
+  provenance-clean through int-casts). Miri over the corpus
+  interpreters flags the harness-model GLOBAL accessors
+  (gp::gp_state()/rcu_data_this_cpu()/rcu_data_cpus() return
+  `&'static mut`; a Unique retag on a later accessor call
+  invalidates pointers stored earlier INSIDE the RcuData
+  global — the cblist tails' self-aliasing): PRE-EXISTING at
+  the committed M-B.30 corpus-xa interpreter (the same
+  E→call_rcu→enqueue chain fails identically there), a
+  single-threaded C-sound model. The grace-line precedent keeps
+  Miri on the crate unit tests; the interpreters are gated by
+  the byte-diff corpora. A raw-provenance pass (UnsafeCell
+  raw_get roots, or u64-addressed tails) is recorded as a
+  FUTURE hardening obligation, not closed here.
+- Profile gates: debug == release dump-identical for all four
+  corpora (the PREEMPT_COUNT const is profile-relevant), and
+  the RELEASE dumps are byte-identical to the C.

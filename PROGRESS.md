@@ -83,9 +83,32 @@ x8+diff-PASS); C-only probes recorded in rcu-reader-block.md §3
 (GP boot model QSes cpu0 at init — the reader blocks a GP only on
 cpu1..3; gp_tasks arms 0->1, C gated, unblock -> report_qs_rsp
 gp_flags |= FQS; boost leg old-exit3/new-exit0). Probe sensitivity
-verified (activation-removal DETECTED, reverted). Commit B = the
-grammar extension (R blknode col, K record, E op, new scenarios) +
-the Rust mirror TOGETHER. M-B.29 (G-4c) landed the tick,
+verified (activation-removal DETECTED, reverted). Commit B landed
+(this commit): the corpus grammar extension (R blknode column,
+K/V records, E op, SIX scenarios) + the full Rust mirror
+together (gp.rs frozen blocked-family legs — ctxt_queue
+decision table, note_context_switch, deferred_qs_irqrestore,
+read_unlock_special, report_unblock_qs_rnp, the blkd list ops —
+over the RCU-crate globals + the RcuBlockedTask contract; task
+crate storage + impl + trait views; reader.rs special/dqs/boost
+seam retirements; CONFIG_PREEMPT_COUNT const flip;
+RcuData.defer_qs_pending; xarray globals re-exported;
+oracle_dump_task interpreter rewritten). FIRST-RUN Rust-vs-C
+diff ZERO; corpus-task 162→577→692 lines (prefix
+byte-preserved, sixth scenario task-block-order added to close a
+probe DETECTED-vacuity — P11 pins the decision-table HEAD/TAIL
+arms); legacy trio byte-identical vs the Commit-A-era C dumps;
+workspace 1791; task Miri clean; debug==release all four
+corpora. Probes P-1 (HEAD/TAIL swap: VACUOUS first → scenario
+added → DETECTED), P-2 (gp_tasks arm dropped: DETECTED 56),
+P-3 (blocked-bit ignored: DETECTED 12) all reverted
+byte-identical; a git-checkout probe-revert incident destroyed
+and BYTE-IDENTICALLY RECOVERED gp.rs (session-storage edit
+replay; md5 e1e5f770); the interpreters' Stacked-Borrows
+global-accessor gap is PRE-EXISTING (M-B.30) and recorded as a
+future raw-provenance hardening obligation. Full record:
+docs/design/rcu-reader-block.md §5,
+docs/evidence/grace/m32-blocked-readers-b-20261225.log. M-B.29 (G-4c) landed the tick,
 raise sources and the stall witness (rcu_sched_clock_irq,
 rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
 S <cpu> <user>; the P tick column; LEG D pinned by a construction
@@ -103,12 +126,13 @@ python3 tools/tests/context.py grace kernel/rcu/tree_plugin.h:169-288 rust/kerne
 
 Keep reclaim, discard and downstream gates open.
 Blocked reclaim on grace <grace recheck is reclaim's closure input: its RcuQueue drains now run under the real G-1 machine with G-4a FQS forcing, G-4b callback-invoke machinery, G-4c rcu_pending/tick raise sources and the G-4d(i) xarray call_rcu end-to-end live, but the reader-spanning-enqueue retest needs G-2/G-3 PREEMPT_RCU reader machinery (the M-B.31 task row's per-task state landed underneath it); return when grace closes and the reclaim oracle reruns under it>. Grace closure
-needs G-2/G-3 (the block-inside-read-side path and
-rcu_read_unlock_special — the `task` row landed the per-task
-nesting/special storage they operate on, M-B.31) and the
-remaining G-4d consumer rechecks
-(the slub RcuQueue binding; G-4c tick/raise sources and the
-G-4d(i) xarray end-to-end landed). IRQ depends on reclaim and flush
+needs the remaining G-4d consumer rechecks (the slub RcuQueue
+binding) — G-2/G-3 (the block-inside-read-side path +
+rcu_read_unlock_special) LANDED M-B.32 on the `task` row's
+storage (M-B.31); G-4c tick/raise and G-4d(i) xarray end-to-end
+landed; the reader-spanning-enqueue observation now runs inside
+corpus-task (task-block-spans-gp: blocked reader across E
+enqueue + R invoke). IRQ depends on reclaim and flush
 needs workers, offline, discard and IRQ. Earlier evidence for smp
 (92e231d), offline (8e21dfe), backing (a04ea45), workers (8ccb9f7)
 and reclaim retention is historical. Use QEMU 11.1.4 via FERRINUX_QEMU

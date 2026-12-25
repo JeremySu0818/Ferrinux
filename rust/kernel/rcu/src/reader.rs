@@ -97,8 +97,11 @@ pub fn rcu_read_lock(t: &mut impl RcuTaskState) {
 /// result is ZERO (the outermost unlock) and the special word is
 /// non-zero, invoke `rcu_read_unlock_special`. NO `!= 1` branch,
 /// NO INT_MIN window (this pin's shape); the PROVE_LOCKING warn
-/// after the block is compile-out.
-pub fn rcu_read_unlock(t: &mut impl RcuTaskState) {
+/// after the block is compile-out. Since M-B.32 the callee is the
+/// LIVE blocked-family entry — the contract widens from
+/// [`RcuTaskState`] to [`crate::gp::RcuBlockedTask`] (the special
+/// word's bit views it reads and clears).
+pub fn rcu_read_unlock(t: &mut impl crate::gp::RcuBlockedTask) {
     fence(Ordering::SeqCst); // barrier(): critical section before exit code
     if rcu_preempt_read_exit(t) == 0 {
         fence(Ordering::SeqCst); // critical-section exit before .s check
@@ -113,19 +116,15 @@ pub fn rcu_read_unlock(t: &mut impl RcuTaskState) {
 }
 
 /// `rcu_read_unlock_special` (tree_plugin.h:751) — the
-/// rnp->blkd_tasks / priority-boost / wake-up half: the GRACE
-/// row's G-3 obligation (docs/design/task-rcu-state.md §1,
-/// dependency-tracking `task` row). FAIL-LOUD SEAM on both sides
-/// of the corpus (the C harness's `g_special_calls` / exit-3
-/// mirror): NO pinned writer of a special bit exists at this
-/// phase (the writers are the G-2/G-3 block path), so no real
-/// caller reaches it; a model that silently DROPPED the rnp/boost/
-/// wake legs would pass every other gate — the panic keeps the
-/// leg observable until G-3 lands it.
-fn rcu_read_unlock_special(t: &mut impl RcuTaskState) -> ! {
-    let _ = t;
-    panic!(
-        "seam: rcu_read_unlock_special (G-3, tree_plugin.h:751) reached — \
-         special word non-zero at the outermost rcu_read_unlock"
-    );
+/// rnp->blkd_tasks / deferred-QS half: LIVE since M-B.32
+/// (docs/design/rcu-reader-block.md) — the M-B.31 fail-loud seam
+/// (the C harness's `g_special_calls`/exit-3 mirror) retired with
+/// the frozen block machinery's arrival. The pinned body reaches
+/// `this_cpu_ptr(&rcu_data)` and the root rnp as SINGLETONS,
+/// parameter-free — mirrored at the composition (the crate
+/// globals, gp.rs) exactly like the C's implicit reach; gp.rs
+/// carries the frozen legs (the env-inert if-branch documented
+/// there).
+fn rcu_read_unlock_special(t: &mut impl crate::gp::RcuBlockedTask) {
+    crate::gp::gp_state().read_unlock_special(t, crate::gp::rcu_data_this_cpu())
 }

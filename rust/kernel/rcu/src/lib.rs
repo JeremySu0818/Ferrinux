@@ -260,6 +260,13 @@ pub struct RcuData {
     pub mynode_is_root: bool,
     /// `grpmask` (tree.h:196) — `1UL << cpu`.
     pub grpmask: u64,
+    /// `defer_qs_pending` (tree.h:206 region, the deferred-QS
+    /// mechanism states — the frozen `DEFER_QS_IDLE`/
+    /// `DEFER_QS_PENDING` consts, the LIVE field since M-B.32: the
+    /// `rcu_defer_qs_clear` CLEAR legs are real, the SET legs live
+    /// in rcu_read_unlock_special's env-inert if-branch, so the
+    /// corpus keeps the IDLE (0) value).
+    pub defer_qs_pending: i32,
     /// `rcu_iw_gp_seq` (tree.h:271 region — the deferred_qs irq_work's
     /// GP stamp; boot value `gp_seq - 1`, tree.c:4349).
     pub iw_gp_seq: u64,
@@ -312,6 +319,7 @@ impl RcuData {
             gpwrap_count: 0,
             mynode_is_root: false,
             grpmask: 0,
+            defer_qs_pending: 0,
             iw_gp_seq: 0,
             iw_pending: false,
             watching_snap: 0,
