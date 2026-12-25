@@ -10,11 +10,31 @@
 # -> byte-diff the dumps. The C binary's fail-loud seam checks (exit
 # 3) and the Rust interpreter's assert_seams_quiet run inside every
 # invocation.
+#
+# M-B.35 cycle closure: the context-verifier contract (like the
+# reclaim/smp/offline runners) — accepts FERRINUX_ID=grace,
+# cross-checks FERRINUX_REFERENCE against the reference tree, and
+# converts every corpus dump pair through observations.py into the
+# JSONL files $FERRINUX_LINUX_OBSERVATIONS / $FERRINUX_RUST_-
+# OBSERVATIONS (internal = the per-op O/K/V/P/E/R records, external =
+# the consumer-visible O echoes and the task-grammar R rosters).
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/out"
 REF="${FERRINUX_REF:-/home/jeremy/ferrinux-ref/linux}"
+
+if [ -n "${FERRINUX_ID:-}" ] && [ "$FERRINUX_ID" != "grace" ]; then
+	echo "FATAL: this harness verifies the 'grace' row (got $FERRINUX_ID)" >&2
+	exit 1
+fi
+if [ -n "${FERRINUX_REFERENCE:-}" ]; then
+	REF_HEAD="$(git -C "$REF" rev-parse HEAD)"
+	if [ "$REF_HEAD" != "$FERRINUX_REFERENCE" ]; then
+		echo "FATAL: reference HEAD $REF_HEAD != FERRINUX_REFERENCE $FERRINUX_REFERENCE" >&2
+		exit 1
+	fi
+fi
 CONFIG="${FERRINUX_CONFIG:-/home/jeremy/ferrinux-ref/builds/defconfig-20261217T021654Z/.config}"
 RUST_DIR="$(cd "$HERE/../../../rust" && pwd)"
 
@@ -49,6 +69,12 @@ fi
 # interpreter (rust/kernel/rcu/tests/oracle_dump_xa.rs), corpus-task
 # (M-B.31) through the reader-state one (oracle_dump_task.rs); the
 # legacy grammars keep the machine interpreter.
+echo "id:       ${FERRINUX_ID:-grace}"
+echo "revision: ${FERRINUX_REVISION:-$(git -C "$HERE/../../.." rev-parse HEAD)}"
+OBS_L="${FERRINUX_LINUX_OBSERVATIONS:-$OUT/linux-observations.jsonl}"
+OBS_R="${FERRINUX_RUST_OBSERVATIONS:-$OUT/rust-observations.jsonl}"
+: > "$OBS_L"
+: > "$OBS_R"
 for CORPUS in corpus corpus-gp corpus-xa corpus-task; do
 	case "$CORPUS" in
 	corpus-xa) RUST_TEST=oracle_dump_xa ;;
@@ -89,4 +115,11 @@ for CORPUS in corpus corpus-gp corpus-xa corpus-task; do
 		echo "DIFF-FAIL[$CORPUS] — see $OUT/diff-$CORPUS.txt"
 		exit 1
 	fi
+
+	echo "== $CORPUS: observations =="
+	python3 "$HERE/observations.py" "$CORPUS" "$OUT/$CORPUS.txt" \
+		"$OUT/oracle-dump.txt" "$OBS_L"
+	python3 "$HERE/observations.py" "$CORPUS" "$OUT/$CORPUS.txt" \
+		"$OUT/rust-dump.txt" "$OBS_R"
 done
+echo "== PASS =="

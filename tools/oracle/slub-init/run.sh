@@ -33,6 +33,23 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REF="${FERRINUX_REF_LINUX:-/home/jeremy/ferrinux-ref/linux}"
+
+# M-B.35 cycle closure: this corpus drives the DISCARD row's claim
+# (__slab_free/barn-flush free legs through the A/F/H callers over
+# plain AND TYPESAFE_BY_RCU caches — filp/bfilp/vk2 — with the Q/N
+# page-reuse and V counter witnesses). The verifier contract of the
+# reclaim/smp/offline runners.
+if [ -n "${FERRINUX_ID:-}" ] && [ "$FERRINUX_ID" != "discard" ]; then
+  echo "FATAL: this harness verifies the 'discard' row (got $FERRINUX_ID)" >&2
+  exit 1
+fi
+if [ -n "${FERRINUX_REFERENCE:-}" ]; then
+  REF_HEAD="$(git -C "$REF" rev-parse HEAD)"
+  if [ "$REF_HEAD" != "$FERRINUX_REFERENCE" ]; then
+    echo "FATAL: reference HEAD $REF_HEAD != FERRINUX_REFERENCE $FERRINUX_REFERENCE" >&2
+    exit 1
+  fi
+fi
 OUT="${1:-$HERE/out}"
 mkdir -p "$OUT"
 # Absolute path: the Rust side receives it via FERRINUX_SLUBINIT_DUMP
@@ -90,3 +107,17 @@ else
   head -40 "$OUT/diff.txt"
   exit 1
 fi
+
+echo "== observations =="
+# The slub-init grammar converter (Q-anchored blocks — the dump has
+# no scenario markers; create-leg scenarios externalise through the
+# N registry walk, see the converter docstring).
+echo "id:       ${FERRINUX_ID:-discard}"
+echo "revision: ${FERRINUX_REVISION:-$(git -C "$HERE/../../.." rev-parse HEAD)}"
+python3 "$HERE/observations.py" "$HERE/scenarios.txt" \
+	"$OUT/oracle-dump.txt" \
+	"${FERRINUX_LINUX_OBSERVATIONS:-$OUT/linux-observations.jsonl}"
+python3 "$HERE/observations.py" "$HERE/scenarios.txt" \
+	"$OUT/rust-dump.txt" \
+	"${FERRINUX_RUST_OBSERVATIONS:-$OUT/rust-observations.jsonl}"
+echo "== PASS =="
