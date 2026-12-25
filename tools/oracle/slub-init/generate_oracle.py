@@ -598,6 +598,34 @@ FUNCTIONS = [
     ("kfree",
      "void kfree(const void *object)",
      0, SLUB_C, 0),
+    # --- M-B.37 irq row (docs/design/irq-recheck.md): the
+    #     deferred_percpu_work family + the __kfree_rcu_sheaf NOLOCK
+    #     family. The kfree_nolock extraction REPLACES the harness's
+    #     M-B.13-era dead-branch stub (the corpus now grows J/W/Y/M
+    #     ops reaching the legs). Dependency order: rcu_free_sheaf
+    #     (needs __rcu_free_sheaf_prepare/get_barn_node/barn_put_*
+    #     above) → __kfree_rcu_sheaf (needs rcu_free_sheaf at the
+    #     call_rcu/llist fork + barn_get_empty_sheaf/
+    #     alloc_empty_sheaf above + the harness's __free_empty_sheaf)
+    #     → defer_free → deferred_percpu_work_fn (needs
+    #     rcu_free_sheaf + __slab_free above + the harness
+    #     llist/irq_work/kvfree-stub environment) → kfree_nolock
+    #     (needs defer_free + free_to_pcs + can_free_to_pcs above).
+    ("rcu_free_sheaf",
+     "static void rcu_free_sheaf(struct rcu_head *head)",
+     0, SLUB_C, 0),
+    ("__kfree_rcu_sheaf",
+     "bool __kfree_rcu_sheaf(struct kmem_cache *s, void *obj,",
+     0, SLUB_C, 0),
+    ("defer_free",
+     "static void defer_free(struct kmem_cache *s, void *head)",
+     0, SLUB_C, 0),
+    ("deferred_percpu_work_fn",
+     "static void deferred_percpu_work_fn(struct irq_work *work)",
+     0, SLUB_C, 1),
+    ("kfree_nolock",
+     "void kfree_nolock(const void *object)",
+     0, SLUB_C, 0),
     # --- the size-query family (M-B.13f.4b — design §3.16): slab_ksize
     #     → __ksize → ksize (dependency order; the anchors unique). The
     #     harness's obj_exts_in_object (slab.h:742 verbatim)/

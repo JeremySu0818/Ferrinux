@@ -105,6 +105,11 @@
 /* Expression form — pcs_destroy uses `if (!WARN_ON(cond))` (slub.c:3127). */
 #define WARN_ON(x)                 ({ int __ret_warn = !!(x); __ret_warn; })
 #define WARN_ON_ONCE(x)            do { } while (0)
+/* WARN_ONCE (the frozen kfree_nolock large_kmalloc leg, M-B.37): the
+ * leg is corpus-unreachable (the J op frees only stack objects, which
+ * are slab-backed); the print is a recorded reduction — the pin's
+ * control flow (WARN_ONCE(...) THEN return) is the frozen body. */
+#define WARN_ONCE(c, ...)          ({ int __w_once = !!(c); __w_once; })
 #define lockdep_assert_held(x)     do { } while (0)
 #define slab_lockdep_assert_held(x) do { } while (0)
 
@@ -148,6 +153,15 @@
 #define put_cpu_var(var)        do { } while (0)
 #define preempt_disable()       do { } while (0)
 #define preempt_enable()        do { } while (0)
+/* guard(preempt)() (defer_free/defer_kfree_rcu, M-B.37): the scoped
+ * preempt_disable/enable pair; the harness preempt bracket is a no-op
+ * (the no-op preempt_disable/enable above; the Rust mirror models the
+ * pair on cpus[].preempt_depth). glibc guard-name collision guarded
+ * (the buddy-oracle lesson, header note). */
+#ifndef guard
+#define guard(x)                h_guard_noop
+#endif
+static inline void h_guard_noop(void) { }
 /* Real IRQ mirror (the smp-closure locks): the harness CPU's
  * interrupts_enabled, masked/restored ONLY by the irqsave/irq lock
  * discipline (see the lock block). h_lk_* count the lock events. */
@@ -156,6 +170,11 @@ static unsigned long long h_lk_acquires, h_lk_declines, h_lk_irqwins;
 #define local_irq_save(x)       do { (x) = (unsigned long)h_irqs_on; h_irqs_on = 0; } while (0)
 #define local_irq_restore(x)    do { h_irqs_on = (int)(x); } while (0)
 #define local_bh_disable()      do { } while (0)
+/* irqs_disabled() (the __kfree_rcu_sheaf rcu_sheaves defer arm's gate,
+ * slub.c:6293 — M-B.37): reads the same h_irqs_on the irqsave lock
+ * discipline masks; the Y op scripts it at an op boundary (no
+ * lock-internal masking straddles it). */
+#define irqs_disabled()         (!h_irqs_on)
 #define local_bh_enable()       do { } while (0)
 
 /* Single-threaded: the atomics reduce to plain ops (recorded — the
@@ -543,6 +562,51 @@ struct rcu_head {
 struct llist_node {
 	struct llist_node *next;
 };
+
+/* M-B.37 (irq row): the lib/llist.h lockless discipline for the
+ * deferred_percpu_work queues. llist_add PREPENDS and returns whether
+ * the list WAS EMPTY (the pin's sole irq_work_queue gate,
+ * slub.c:6566); llist_del_all DETACHES the whole list (the walk order
+ * is most-recent-first — the pin's drain order). Single-threaded
+ * harness: the kernel's lockless cmpxchg loops degenerate to plain
+ * stores (the atomic_long_t model's precedent). */
+struct llist_head {
+	struct llist_node *first;
+};
+
+static inline bool llist_add(struct llist_node *new, struct llist_head *head)
+{
+	struct llist_node *first = head->first;
+
+	new->next = first;
+	head->first = new;
+	return first == NULL;
+}
+
+static inline struct llist_node *llist_del_all(struct llist_head *head)
+{
+	struct llist_node *first = head->first;
+
+	head->first = NULL;
+	return first;
+}
+
+/* lib/llist.h — verbatim read side. */
+#define llist_entry(ptr, type, member) container_of(ptr, type, member)
+
+#define llist_for_each_safe(pos, n, first)			\
+	for (pos = (first); pos && ({ n = pos->next; 1; }); pos = n)
+
+/* include/linux/llist.h:126-127 — verbatim. */
+#define member_address_is_nonnull(ptr, member)	\
+	((uintptr_t)(ptr) + offsetof(typeof(*(ptr)), member) != 0)
+
+/* include/linux/llist.h:202-206 — verbatim. */
+#define llist_for_each_entry_safe(pos, n, node, member)			       \
+	for (pos = llist_entry((node), typeof(*pos), member);		       \
+	     member_address_is_nonnull(pos, member) &&			       \
+	        (n = llist_entry(pos->member.next, typeof(*n), member), true); \
+	     pos = n)
 
 /* struct slab (mm/slab.h:116 — verbatim frozen fields + the harness
  * pfn-table additions h_pfn/h_order/h_nid — design
@@ -1078,7 +1142,18 @@ static void *harness_percpu_alloc(size_t size)
 static int h_cpu = 0;
 #define per_cpu_ptr(ptr, cpu) \
 	((typeof(ptr))((char *)(ptr) + (cpu) * sizeof(*(ptr))))
-#define this_cpu_ptr(ptr)  per_cpu_ptr(ptr, h_cpu)
+/* M-B.37 (irq row): the kernel's per-cpu VARIABLE accessor
+ * (slub.c's DEFINE_PER_CPU instance deferred_percpu_work —
+ * this_cpu_ptr(&deferred_percpu_work) receives the SLOT ARRAY, not
+ * an alloc_percpu base). The kernel resolves this with compiler
+ * builtin machinery; the harness dispatches by type: the array-symbol
+ * form yields the acting cpu's slot directly, alloc_percpu pointers
+ * keep the per_cpu_ptr arithmetic. */
+#define this_cpu_ptr(ptr)                                     \
+	_Generic((ptr),                                       \
+		 struct deferred_percpu_work (*)[NR_CPU_IDS]: \
+			&deferred_percpu_work[h_cpu],         \
+		 default: per_cpu_ptr(ptr, h_cpu))
 #define local_trylock_init(l) (*(l) = (local_trylock_t){ 0 })
 
 /* ------------------------------------------------------------------ */
@@ -1640,6 +1715,12 @@ static inline void init_object(struct kmem_cache *s, void *object, u8 val)
 #define kasan_cache_create(s, psize, pflags) do { } while (0)
 #define kasan_slab_alloc(s, x, flags, zero) (x)
 #define kasan_has_integrated_init() false
+/* M-B.37 (the frozen kfree_nolock/__kfree_rcu_sheaf bodies): KASAN off
+ * → the pre-free checks are false and the poison legs no-ops (the
+ * no-quarantine NOLOCK discipline never enters quarantine). */
+#define kasan_slab_pre_free(s, x, later) false
+#define kasan_slab_free(s, x, a, b, q)   do { } while (0)
+#define kasan_mark_rcu_free_pending(obj)  do { } while (0)
 #define kmsan_current() false
 
 /* ------------------------------------------------------------------ */
@@ -1902,6 +1983,11 @@ static inline void kmsan_slab_alloc(struct kmem_cache *s, void *p,
 				    gfp_t flags)
 {
 	(void)s; (void)p; (void)flags;
+}
+/* M-B.37: the frozen kfree_nolock's kmsan leg (KMSAN off → no-op). */
+static inline void kmsan_slab_free(struct kmem_cache *s, void *p)
+{
+	(void)s; (void)p;
 }
 static inline void alloc_tagging_slab_alloc_hook(struct kmem_cache *s,
 		void *p, gfp_t flags, unsigned int alloc_flags)
@@ -2196,9 +2282,115 @@ static inline struct page *slab_page(const struct slab *slab)
 #define MAX_FULL_SHEAVES 10
 #define MAX_EMPTY_SHEAVES 10
 
+/* ---- M-B.37 (irq row): the irq_work + deferred_percpu_work
+   environment (slub.c:4114-4127; docs/design/irq-recheck.md). ---- */
+
+/* struct irq_work (kernel/work_types.h:46-65 — harness copy, the
+ * delivery model): the pending flag; the M op runs the work function
+ * at the scripted irq exit. The pin's raise clears the queued state
+ * BEFORE the function runs — mirrored in the M handler. */
+struct irq_work {
+	bool pending;
+};
+
+#define IRQ_WORK_INIT(fn) { .pending = false }
+
+/* irq_work_queue (kernel/work_irq.c:1198+): queueing an ALREADY
+ * PENDING work is a no-op returning false (unreachable through the
+ * pin's llist_add-was-empty gate — the queued-on-first-add leg keeps
+ * its unit pin, irq-recheck.md §4 P3). */
+static bool irq_work_queue(struct irq_work *work)
+{
+	if (work->pending)
+		return false;
+	work->pending = true;
+	return true;
+}
+
+/* struct deferred_percpu_work (slub.c:4114-4119 — fields verbatim). */
+struct deferred_percpu_work {
+	struct llist_head objects;
+	struct llist_head objects_by_rcu;
+	struct llist_head rcu_sheaves;
+	struct irq_work work;
+};
+
+/* DEFINE_PER_CPU copy (slub.c:4123-4127): the kernel's per-CPU
+ * instance (zero init == the three LLIST_HEAD_INITs +
+ * IRQ_WORK_INIT — the harness irq_work carries no fn; the M handler
+ * runs the extracted deferred_percpu_work_fn). Harness model: a
+ * plain NR_CPU_IDS array; the accessor resolves the acting cpu's
+ * slot by TYPE (this_cpu_ptr dispatches the bare per-cpu symbol —
+ * the kernel's accessor is compiler-builtin machinery; same effect). */
+static struct deferred_percpu_work deferred_percpu_work[NR_CPU_IDS];
+
+static inline struct deferred_percpu_work *h_dpw(void)
+{
+	return this_cpu_ptr(&deferred_percpu_work);
+}
+
+/* the D record's queue walks (harness OBSERVERS — the pin keeps no
+ * llist lengths): walk the pin's llist order. */
+static unsigned int h_llist_len(struct llist_head *h)
+{
+	struct llist_node *pos;
+	unsigned int n = 0;
+
+	for (pos = h->first; pos; pos = pos->next)
+		n++;
+	return n;
+}
+
+/* lib/llist.h — llist_empty (verbatim read side). */
+static inline bool llist_empty(struct llist_head *h)
+{
+	return !h->first;
+}
+
+/* include/linux/types.h:261-263 (CONFIG_KVFREE_RCU_BATCHED = y —
+ * mm/Kconfig:168 def_bool y; the harness config selects the BATCHED
+ * variant). */
+struct kvfree_rcu_head {
+	struct kvfree_rcu_head *next;
+};
+
+/* The deferred_percpu_work_fn objs_by_rcu leg hands each entry to
+ * kvfree_call_rcu = the batched kvfree_rcu subsystem
+ * (slab_common.c:2022 — kfree_rcu_cpu, the page-cache workers, the
+ * monitor: not an implemented input; irq-recheck.md §5) and the queue's
+ * only producer (kfree_call_rcu_nolock's fallback) is no corpus op —
+ * the W op's fail: fallback is FATAL. Dead-branch fail-loud discipline
+ * (the free_new_slab_nolock precedent): reaching either is a modeling
+ * gap, not a silent drop. */
+static void *kvmalloc_obj_start_addr(void *x)
+{
+	(void)x;
+	fprintf(stderr, "FATAL: kvmalloc_obj_start_addr reached "
+			"(the objs_by_rcu drain leg is dead — irq-recheck.md §5)\n");
+	abort();
+}
+
+static void kvfree_call_rcu(struct kvfree_rcu_head *head, void *ptr)
+{
+	(void)head;
+	(void)ptr;
+	fprintf(stderr, "FATAL: kvfree_call_rcu reached (the batched "
+			"kvfree_rcu subsystem is out of slice — irq-recheck.md §5)\n");
+	abort();
+}
+
+/* the __kfree_rcu_sheaf lockdep legs (DEFINE_WAIT_OVERRIDE_MAP
+ * kfree_rcu_sheaf_map, slub.c:6188 — LOCKDEP off: the map and the
+ * acquire/release are inert). */
+static int kfree_rcu_sheaf_map;
+#define lock_map_acquire_try(m) do { (void)(m); } while (0)
+#define lock_map_release(m)     do { (void)(m); } while (0)
+
 /* _RET_IP_ — the caller address (debug-only — set_track dead; the
  * harness model: 0). */
 #define _RET_IP_ 0ul
+#define _THIS_IP_ 0ul	/* the frozen deferred_percpu_work_fn __slab_free
+			 * leg (debug-only — the same model, M-B.37) */
 
 /* ---- the token/param macros (slab.h:527-538 + 940-955 — the
  * PARTITION_CACHES/SLAB_BUCKETS-off forms) ---- */
@@ -2398,6 +2590,24 @@ static inline unsigned int arch_slab_minalign(void)
 static inline bool alloc_flags_allow_spinning(const unsigned int alloc_flags)
 {
 	return !(alloc_flags & SLAB_ALLOC_NOLOCK);
+}
+
+/* to_alloc_flags (slab.h:30-37 — verbatim; the __kfree_rcu_sheaf
+ * bootstrap's alloc_empty_sheaf flags, M-B.37). SLAB_FREE_NOLOCK (the
+ * 0x1 define above) maps to SLAB_ALLOC_NOLOCK (also 0x1). */
+static inline unsigned int to_alloc_flags(unsigned int free_flags)
+{
+	if (free_flags & SLAB_FREE_NOLOCK)
+		return SLAB_ALLOC_NOLOCK;
+	else
+		return SLAB_ALLOC_DEFAULT;
+}
+
+/* free_flags_allow_spinning (slab.h:43-46 — verbatim; the
+ * __kfree_rcu_sheaf allow_spin source, M-B.37). */
+static inline bool free_flags_allow_spinning(const unsigned int free_flags)
+{
+	return !(free_flags & SLAB_FREE_NOLOCK);
 }
 
 /* ilog2 (floor log2 — the harness model). */
@@ -2923,17 +3133,14 @@ struct track {
 	unsigned long when;	/* When did the operation occur */
 };
 
-/* slub.c:6903-6960 — the real body frees via the virt_to_slab/pcs/
- * deferred paths; the d.1 corpus never passes SLAB_FREE_NOLOCK
- * (free_empty_sheaf, gen :489, passes SLAB_FREE_DEFAULT) → fail-loud
- * if ever reached (a reach would be a modeling gap). */
-static inline void kfree_nolock(const void *object)
-{
-	(void)object;
-	fprintf(stderr,
-		"FATAL: kfree_nolock reached (SLAB_FREE_NOLOCK in the corpus?)\n");
-	abort();
-}
+/* slub.c:6903-6960 — LIVE from M-B.37 (the irq row): the FROZEN body
+ * is now EXTRACTED into the generated fragments (the kfree_nolock
+ * extraction) — the J op reaches it: the free_to_pcs(false) fast path
+ * and the defer_free fallback (docs/design/irq-recheck.md). The
+ * M-B.13-era dead-branch stub is retired. The prototype precedes the
+ * __free_empty_sheaf NOLOCK arm (whose post-alloc_trylock decline is
+ * itself single-threaded-dead — frozen verbatim both sides). */
+void kfree_nolock(const void *object);
 
 /* ---- sheaf free + the dead-branch fail-louds ---- */
 
@@ -3510,6 +3717,22 @@ static void harness_dump_QV(void)
 	fprintf(harness_dump, "V %ld %ld\n",
 		harness_vmstat_slab_unreclaimable,
 		harness_vmstat_slab_reclaimable);
+}
+
+/* M-B.37 (irq row) — the deferred_percpu_work state record D:
+ * <objects_llist_len> <irq_work_pending> <rcu_sheaves_llist_len> on
+ * the acting cpu (the current h_cpu slot). The lengths are pin-llist
+ * WALKS (observers — the pin stores no counters); pending is the pin's
+ * own queued flag, set only by the llist_add-was-empty gate and cleared
+ * at the M delivery. Emitted after every J/W/M (docs/design/
+ * irq-recheck.md §3). */
+static void harness_dump_D(void)
+{
+	struct deferred_percpu_work *dpw = h_dpw();
+
+	fprintf(harness_dump, "D %u %u %u\n", h_llist_len(&dpw->objects),
+		(unsigned int)dpw->work.pending,
+		h_llist_len(&dpw->rcu_sheaves));
 }
 
 static void harness_dump_L(void)
@@ -4130,6 +4353,138 @@ static void harness_run_rec(const struct harness_rec *r,
 		break;
 	}
 
+	case 'J': {
+		/* M-B.37 (irq row) — the NOLOCK free: kfree_nolock on
+		 * the stack TOP count objects (the H/F LIFO
+		 * discipline). The O echo is the per-object free audit
+		 * (the F shape); the D record follows EACH object (the
+		 * fast-vs-deferred transition is per object — e.g. the
+		 * first J fills the last sheaf slot and the second
+		 * defers). Cache mismatch fails loud inside the frozen
+		 * body's caller discipline below (the top.cache audit,
+		 * as F). */
+		struct kmem_cache *s = harness_cache_by_name(r->name);
+		unsigned int k;
+
+		if (r->count == 0 ||
+		    (unsigned int)harness_alloc_stack_len < r->count) {
+			fprintf(stderr,
+				"FATAL: J %s — the stack holds fewer objects\n",
+				r->name);
+			abort();
+		}
+		for (k = 0; k < r->count; k++) {
+			struct harness_alloc_rec top =
+				harness_alloc_stack[--harness_alloc_stack_len];
+
+			if (top.cache != s) {
+				fprintf(stderr,
+					"FATAL: J %s — the stack top is a different cache\n",
+					r->name);
+				abort();
+			}
+			harness_dump_O('J', s, top.obj);
+			kfree_nolock(top.obj);
+			harness_check_conservation(scen_name);
+			harness_dump_D();
+		}
+		break;
+	}
+
+	case 'W': {
+		/* M-B.37 (irq row) — the kfree_rcu sheaf-batching free:
+		 * __kfree_rcu_sheaf(s, obj, SLAB_FREE_NOLOCK), the
+		 * kfree_call_rcu_nolock caller (slab_common.c:1325)
+		 * minus the vmalloc/no-slab/cross-NUMA gates (the
+		 * harness domain is always slab-local node 0). The
+		 * fail: return routes to the pin's defer_kfree_rcu
+		 * fallback — the batched-kvfree dead leg
+		 * (irq-recheck.md §5): corpus discipline scripts W
+		 * only on non-declining states; a decline fails loud. */
+		struct kmem_cache *s = harness_cache_by_name(r->name);
+		unsigned int k;
+
+		if (r->count == 0 ||
+		    (unsigned int)harness_alloc_stack_len < r->count) {
+			fprintf(stderr,
+				"FATAL: W %s — the stack holds fewer objects\n",
+				r->name);
+			abort();
+		}
+		for (k = 0; k < r->count; k++) {
+			struct harness_alloc_rec top =
+				harness_alloc_stack[--harness_alloc_stack_len];
+
+			if (top.cache != s) {
+				fprintf(stderr,
+					"FATAL: W %s — the stack top is a different cache\n",
+					r->name);
+				abort();
+			}
+			harness_dump_O('W', s, top.obj);
+			if (!__kfree_rcu_sheaf(s, top.obj,
+					       SLAB_FREE_NOLOCK)) {
+				fprintf(stderr,
+					"FATAL: W %s — __kfree_rcu_sheaf declined (the defer_kfree_rcu fallback is a dead leg)\n",
+					r->name);
+				abort();
+			}
+			harness_check_conservation(scen_name);
+			harness_dump_D();
+		}
+		break;
+	}
+
+	case 'Y':
+		/* M-B.37 (irq row) — script the acting cpu's interrupt
+		 * state (the irqs_disabled() source of the
+		 * __kfree_rcu_sheaf rcu_sheaves defer arm,
+		 * slub.c:6293): the op boundary holds no straddling
+		 * irqsave section (the harness's lock-internal masking
+		 * stays frozen code's own). */
+		if (r->count > 1) {
+			fprintf(stderr, "FATAL: bad Y (needs 0|1): %lu\n",
+				r->count);
+			abort();
+		}
+		h_irqs_on = (int)r->count;
+		fprintf(harness_dump, "Y %lu\n", r->count);
+		break;
+
+	case 'M': {
+		/* M-B.37 (irq row) — the irq_work DELIVERY (the
+		 * scripted irq exit): run the frozen
+		 * deferred_percpu_work_fn only if the work is
+		 * pending (the queued/nonempty invariant: llist_add
+		 * queues on empty, the delivery clears). The echo is
+		 * the pin-queue drain counts WALKED BEFORE the body
+		 * runs (the observer; the body itself is frozen). A
+		 * nonempty objs_by_rcu is the dead leg (§5) — fail
+		 * loud. Mid-drain call_rcu enqueues (the rcu_sheaves
+		 * arm, the TYPESAFE __slab_free discards) join the rcu
+		 * FIFO exactly as the pin's real call_rcu does. */
+		struct deferred_percpu_work *dpw = h_dpw();
+		unsigned int objs = h_llist_len(&dpw->objects);
+		unsigned int sheaves = h_llist_len(&dpw->rcu_sheaves);
+
+		if (!llist_empty(&dpw->objects_by_rcu)) {
+			fprintf(stderr,
+				"FATAL: M — objs_by_rcu is a dead leg (irq-recheck.md §5)\n");
+			abort();
+		}
+		if (dpw->work.pending) {
+			dpw->work.pending = false;	/* the raise
+							 * pre-clears
+							 * the queued
+							 * state */
+			deferred_percpu_work_fn(&dpw->work);
+		}
+		harness_check_conservation(scen_name);
+		fprintf(harness_dump, "M %u %u\n", objs, sheaves);
+		harness_dump_D();
+		break;
+	}
+
 	default:
 		fprintf(stderr, "FATAL: unknown record op: %c\n", r->op);
 		abort();
@@ -4255,6 +4610,33 @@ int main(int argc, char **argv)
 				fprintf(stderr, "FATAL: bad T: %s", line);
 				abort();
 			}
+			break;
+
+		case 'J':
+		case 'W':
+			/* M-B.37 irq — the NOLOCK free / the rcu-sheaf
+			 * NOLOCK free (name + count, the H LIFO
+			 * discipline). */
+			if (sscanf(line + 1, "%63s %u", r->name,
+				   &r->count) != 2) {
+				fprintf(stderr, "FATAL: bad %c: %s", r->op,
+					line);
+				abort();
+			}
+			break;
+
+		case 'Y':
+			/* M-B.37 irq — the scripted irq state (Y <0|1>). */
+			if (sscanf(line + 1, "%lu", &r->count) != 1 ||
+			    r->count > 1) {
+				fprintf(stderr, "FATAL: bad Y: %s", line);
+				abort();
+			}
+			break;
+
+		case 'M':
+			/* M-B.37 irq — the irq_work delivery (no
+			 * fields). */
 			break;
 
 		case 'D':

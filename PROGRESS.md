@@ -210,7 +210,16 @@ defer arm, and irq_work delivery; grammar ops J (kfree_nolock) W
 (__kfree_rcu_sheaf NOLOCK) Y (irq state) M (delivery) + the D dpw
 state record; six reclaim scenarios; the objs_by_rcu → batched
 kvfree_call_rcu drain leg and deferred_work_barrier recorded out of
-slice (obligations; the flush row owns the barrier). M-B.29 (G-4c) landed the tick,
+slice (obligations; the flush row owns the barrier). Commit A (C
+oracle) LANDED (this commit): 5 frozen extractions (rcu_free_sheaf,
+__kfree_rcu_sheaf, defer_free, deferred_percpu_work_fn — the
+forward-decl occurrence 1 — kfree_nolock REPLACING the dead stub) +
+the llist/irq_work/dpw/kvfree-dead-leg/to_alloc_flags/
+free_flags_allow_spinning/guard/WARN_ONCE/_THIS_IP_/kasan-kmsan
+environment (the this_cpu_ptr _Generic dispatches the DEFINE_PER_CPU
+array symbol); ops J/W/Y/M + the D record + the grammar header;
+HEAD-built-vs-new dumps BYTE-IDENTICAL (slub-init 2583, reclaim
+7178) and both runners PASS. M-B.29 (G-4c) landed the tick,
 raise sources and the stall witness (rcu_sched_clock_irq,
 rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
 S <cpu> <user>; the P tick column; LEG D pinned by a construction

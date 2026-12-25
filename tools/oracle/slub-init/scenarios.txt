@@ -31,6 +31,32 @@
 #                       TOP count objects — PEEK, no stack mutation;
 #                       the cache-match audit as H; the Z record:
 #                       "Z <name> <offset> <size>" in peek order))
+#   J <name> <count>    M-B.37 irq — the NOLOCK free (kfree_nolock on
+#                       the stack TOP count objects, the H/F LIFO
+#                       discipline; the O echo per object as F; the D
+#                       record after EACH object — the fast-vs-deferred
+#                       transition is per object)
+#   W <name> <count>    M-B.37 irq — the kfree_rcu sheaf-batching free
+#                       (__kfree_rcu_sheaf(s, obj, SLAB_FREE_NOLOCK),
+#                       the kfree_call_rcu_nolock caller minus the
+#                       vmalloc/no-slab/NUMA gates; a decline is FATAL
+#                       (the defer_kfree_rcu fallback is the dead
+#                       batched-kvfree leg — irq-recheck.md §5))
+#   Y <0|1>             M-B.37 irq — script the acting cpu's interrupt
+#                       state (the irqs_disabled() source of the
+#                       __kfree_rcu_sheaf rcu_sheaves defer arm)
+#   M                   M-B.37 irq — the irq_work DELIVERY (run the
+#                       frozen deferred_percpu_work_fn when pending —
+#                       the scripted irq exit; the echo "M <objs>
+#                       <sheaves>" carries the pin-queue drain counts
+#                       walked before the body; then the D record)
+#   D <objs> <pend> <sheaves>  (RECORD, emitted by J/W/M) — the
+#                       acting cpu's deferred_percpu_work state: the
+#                       objects llist WALK length, the irq_work
+#                       pending flag, the rcu_sheaves llist walk.
+#                       (The D OP "D <cpu>" above is the offline
+#                       teardown — the letter-sharing follows the S
+#                       marker/record precedent.)
 #
 # The ic6 seed layout (the c.4 chronological allocation order): 9 o0
 # blocks @ 1000..1008 + 6 o1 blocks @ 2000,2002,...,2010 (the mirror's
