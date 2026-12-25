@@ -1223,14 +1223,51 @@ static XA_NODE_CACHE: CacheCell = CacheCell(UnsafeCell::new(XaNodeCache {
     n_fail: 0,
 }));
 
-struct RcuCell(UnsafeCell<RcuData>);
-/// SAFETY: as CacheCell (the C harness's g_rcu_data global).
+struct RcuCell(UnsafeCell<[RcuData; RCU_MODEL_CPUS]>);
+/// SAFETY: as CacheCell (the C harness's g_rcu_data + g_rcu_cpus[]
+/// globals — cpu 0 is the acting/this_cpu object every xa call_rcu
+/// enqueues into; the other slots are the canonical per-cpu copies
+/// the F/Q/S machine verbs address, exactly the C harness's
+/// g_rcu_cpus[] geometry).
 unsafe impl Sync for RcuCell {}
+
+/// The model's CPU count (the oracle harness geometry — the C
+/// harness's `g_rcu_cpus[NUM_CPUS]` with NUM_CPUS 4, design
+/// rcu-grace-slice.md §1).
+pub const RCU_MODEL_CPUS: usize = 4;
+
+/// The per-cpu rcu_data globals (the C harness's g_rcu_data (cpu 0,
+/// active) + g_rcu_cpus[NUM_CPUS]).
+static XA_RCU_DATA: RcuCell = RcuCell(UnsafeCell::new([
+    RcuData::zeroed(),
+    RcuData::zeroed(),
+    RcuData::zeroed(),
+    RcuData::zeroed(),
+]));
 
 /// The this_cpu_read(rcu_data) global (the tree.h per-cpu rcu_data —
 /// the 21c oracle harness's g_rcu_data model, shared via the rcu
-/// crate's RcuData).
-static XA_RCU_DATA: RcuCell = RcuCell(UnsafeCell::new(RcuData::zeroed()));
+/// crate's RcuData). The acting cpu 0 slot (the same object as
+/// `rcu_data_cpus()[0]` — one canonical storage, mirroring the C
+/// harness's cpu-0-always-active discipline).
+///
+/// # Safety
+///
+/// Single-threaded access discipline (see RcuCell).
+pub fn rcu_data_this_cpu() -> &'static mut RcuData {
+    unsafe { &mut (*XA_RCU_DATA.0.get())[0] }
+}
+
+/// The per-cpu rcu_data array (the C harness's g_rcu_cpus[] — the
+/// canonical storage the multi-cpu machine verbs (gp_fqs's scan, the
+/// Q/S witnesses) address as one slice).
+///
+/// # Safety
+///
+/// Single-threaded access discipline (see RcuCell).
+pub fn rcu_data_cpus() -> &'static mut [RcuData; RCU_MODEL_CPUS] {
+    unsafe { &mut *XA_RCU_DATA.0.get() }
+}
 
 struct GpCell(UnsafeCell<Machine>);
 /// SAFETY: as RcuCell (the C harness's global rcu_state model).
@@ -1249,15 +1286,6 @@ static XA_GP_STATE: GpCell = GpCell(UnsafeCell::new(Machine::new()));
 /// Single-threaded access discipline (see CacheCell).
 pub fn node_cache() -> &'static mut XaNodeCache {
     unsafe { &mut *XA_NODE_CACHE.0.get() }
-}
-
-/// The per-cpu rcu_data global (the this_cpu_read(rcu_data) model).
-///
-/// # Safety
-///
-/// Single-threaded access discipline (see RcuCell).
-pub fn rcu_data_this_cpu() -> &'static mut RcuData {
-    unsafe { &mut *XA_RCU_DATA.0.get() }
 }
 
 /// The grace-period machine global (the `rcu_state` model).

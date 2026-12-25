@@ -171,7 +171,12 @@ typedef uint32_t u32; /* linux/types.h (union rcu_special) */
 #define typecheck(a, b) 1
 #define ULONG_CMP_LT(a, b) ((long)((a) - (b)) < 0)
 #define ULONG_CMP_GE(a, b) ((long)((a) - (b)) >= 0)
-#define IS_ENABLED(cfg) 0
+#define IS_ENABLED(cfg) config_enabled(cfg)
+#define config_enabled(cfg) _config_enabled(cfg)
+#define _config_enabled(value) __config_enabled(__ARG_PLACEHOLDER_##value)
+#define __ARG_PLACEHOLDER_1 0,
+#define __config_enabled(arg1_or_junk) ___config_enabled(arg1_or_junk 1, 0)
+#define ___config_enabled(__ignored, val, ...) val
 #define TPS(x) x
 #define container_of(ptr, type, member)                                      \
 	((type *)((char *)(ptr)-offsetof(type, member)))
@@ -592,6 +597,172 @@ static unsigned long find_next_bit_env(const unsigned long *addr,
 
 /* ---- the frozen fragments (generate_oracle.py) — first the layout
  * types (the environment structs below name them) ---- */
+
+/* ---- M-B.30 (G-4d(i)) xarray-under-test env (the blocks are the
+ * tools/oracle/xarray/oracle_main.c model, section-for-section, minus
+ * what this harness already carries (list_head, preempt, the raw-spin
+ * macros); the gfp layout/arith, the single-word bitops, the no-op
+ * spinlock/RCU-read maps and the slab-cache model globals the frozen
+ * xarray fragments compile against ---- */
+
+#define __rcu
+typedef unsigned int gfp_t; /* gfp_types.h (the plain-unsigned model) */
+typedef unsigned long u64;  /* the xarray-harness types block (the
+                             * kernel's long on the 64-bit host) */
+#ifndef __always_inline
+#define __always_inline inline
+#endif
+#define __weak
+#define __percpu
+#define __must_hold(x)
+#define __stringify_1(x) #x
+typedef unsigned int uint;
+#define smp_wmb() __atomic_thread_fence(__ATOMIC_RELEASE)
+#define min(a, b) ((a) < (b) ? (a) : (b))
+#define min_t(type, a, b) ((type)min((type)(a), (type)(b)))
+#define max_t(type, a, b) ((type)max((type)(a), (type)(b)))
+#define __kernel
+#define __force
+#define __bitwise
+#define __user
+#define __must_check
+#define __aligned(x)
+#define MAX_ERRNO 4095 /* include/linux/err.h (xa_is_err/xa_err) */
+#include <errno.h> /* the host ENOMEM/EBUSY/EEXIST/ERANGE == the kernel's */
+#define EXPORT_SYMBOL(x)
+#define EXPORT_SYMBOL_GPL(x)
+#define EXPORT_SYMBOL_NS_GPL(x, y)
+#ifndef BITS_TO_LONGS
+#define BITS_TO_LONGS(n) (((n) + BITS_PER_LONG - 1) / BITS_PER_LONG)
+#endif
+#define might_alloc(gfp)                                                     \
+	do {                                                                   \
+		(void)(gfp);                                                   \
+	} while (0)
+
+typedef struct { int s; } spinlock_t;
+#define spin_lock_init(l)                                                    \
+	do {                                                                   \
+		(void)(l);                                                     \
+	} while (0)
+#define spin_lock(l)                                                         \
+	do {                                                                   \
+		(void)(l);                                                     \
+	} while (0)
+#define spin_unlock(l)                                                       \
+	do {                                                                   \
+		(void)(l);                                                     \
+	} while (0)
+#define spin_lock_irq(l)                                                     \
+	do {                                                                   \
+		(void)(l);                                                     \
+	} while (0)
+#define spin_unlock_irq(l)                                                   \
+	do {                                                                   \
+		(void)(l);                                                     \
+	} while (0)
+#define spin_lock_bh(l)                                                      \
+	do {                                                                   \
+		(void)(l);                                                     \
+	} while (0)
+#define spin_unlock_bh(l)                                                    \
+	do {                                                                   \
+		(void)(l);                                                     \
+	} while (0)
+#define spin_lock_irqsave(l, f)                                              \
+	do {                                                                   \
+		(void)(l);                                                     \
+		(f) = 0;                                                       \
+	} while (0)
+#define spin_unlock_irqrestore(l, f)                                         \
+	do {                                                                   \
+		(void)(l);                                                     \
+		(void)(f);                                                     \
+	} while (0)
+#define rcu_dereference(p) READ_ONCE(p)
+#define rcu_dereference_check(p, c) READ_ONCE(p)
+#define rcu_dereference_raw(p) READ_ONCE(p)
+#define rcu_dereference_protected(p, c) READ_ONCE(p)
+#define lockdep_is_held(l) (0)
+#define rcu_access_pointer(p) READ_ONCE(p)
+#define RCU_INIT_POINTER(p, v)                                               \
+	do {                                                                   \
+		WRITE_ONCE(p, v);                                              \
+	} while (0)
+#define rcu_assign_pointer(p, v)                                             \
+	do {                                                                   \
+		WRITE_ONCE(p, v);                                              \
+	} while (0)
+
+/* the single-word bitops (XA_MARK_LONGS == 1, asserted in
+ * xa_env_asserts) */
+static inline bool test_bit(unsigned b, const unsigned long *w)
+{
+	return !!((*w >> b) & 1UL);
+}
+static inline void __set_bit(unsigned b, unsigned long *w)
+{
+	*w |= 1UL << b;
+}
+static inline void __clear_bit(unsigned b, unsigned long *w)
+{
+	*w &= ~(1UL << b);
+}
+static inline bool __test_and_set_bit(unsigned b, unsigned long *w)
+{
+	unsigned long m = 1UL << b, o = *w;
+	*w = o | m;
+	return !!(o & m);
+}
+static inline bool __test_and_clear_bit(unsigned b, unsigned long *w)
+{
+	unsigned long m = 1UL << b, o = *w;
+	*w = o & ~m;
+	return !!(o & m);
+}
+static inline void bitmap_fill(unsigned long *w, unsigned int nbits)
+{
+	(void)nbits;
+	*w = ~0UL;
+}
+static inline void bitmap_clear(unsigned long *w, unsigned int start,
+				unsigned int len)
+{
+	for (unsigned int i = 0; i < len && start + i < BITS_PER_LONG; i++)
+		*w &= ~(1UL << (start + i));
+}
+static inline unsigned long xa_find_next_bit(const unsigned long *w,
+					     unsigned long nbits,
+					     unsigned long offset)
+{
+	/* single-word model (XARRAY mark longs == 1 — asserted) */
+	for (; offset < nbits; offset++)
+		if ((*w >> offset) & 1UL)
+			return offset;
+	return nbits;
+}
+#define find_next_bit xa_find_next_bit
+static inline unsigned long __ffs(unsigned long x)
+{
+	return (unsigned long)__builtin_ctzl(x);
+}
+static inline unsigned long hweight64(u64 x)
+{
+	return (unsigned long)__builtin_popcountll(x);
+}
+static inline bool bitmap_empty(const unsigned long *w, unsigned int nbits)
+{
+	(void)nbits;
+	return *w == 0;
+}
+
+/* the slab-cache model globals (declared early; the pool needs
+ * struct xa_node, so the pool array + alloc bodies come after the
+ * xarray.h fragment) */
+struct kmem_cache { int s; };
+static struct kmem_cache g_xa_cachep;
+#define radix_tree_node_cachep (&g_xa_cachep)
+struct list_lru; /* forward (xas->xa_lru; the model ignores it) */
 
 #include "frag_callback_head.h"
 #include "frag_rcu_gp_seq.h"
@@ -1155,6 +1326,86 @@ static void note_gp_changes(struct rcu_data *rdp)
 #include "frag_call_rcu_common.h"
 #include "frag_call_rcu.h"
 
+/* ---- M-B.30 (G-4d(i)): the frozen gfp arithmetic + the xarray
+ * layout, then the node slab model, then the mutation core. The
+ * scripted gp_step of the standalone xarray harness is NOT ported —
+ * the machine's G/Q/C/F ops + the R dispatch drive the xa_node_free
+ * batches for real (the header's retired-collapse citation) ---- */
+
+#include "frag_gfp_enum.h"
+#include "frag_gfp_bits.h"
+#include "frag_gfp_defs.h"
+#include "frag_gfp_bits_shift.h"
+#include "frag_gfp_kernel.h"
+#include "frag_gfp_nowait.h"
+#include "frag_gfp_allow_blocking.h"
+
+#include "frag_xarray_h.h"
+
+static void xa_env_asserts(void)
+{
+	BUILD_BUG_ON(XA_CHUNK_SHIFT != 6);   /* BASE_SMALL unset */
+	BUILD_BUG_ON(XA_MARK_LONGS != 1);    /* single-word mark fakes */
+}
+
+/* ---- the node slab model (needs struct xa_node): the exact mirror
+ * of the Rust XaNodeCache (pool LIFO, fail knob, counters) — the
+ * tools/oracle/xarray/oracle_main.c block verbatim ---- */
+
+#define XA_POOL 128
+static struct xa_node g_xa_pool[XA_POOL];
+static int g_cap;
+static int g_free_stack[XA_POOL];
+static int g_nfree;
+static int g_fail_next;
+static unsigned long long g_n_alloc, g_n_free, g_n_fail;
+
+static void cache_rebuild(int cap)
+{
+	if (cap > XA_POOL)
+		cap = XA_POOL;
+	memset(g_xa_pool, 0, sizeof(g_xa_pool));
+	g_cap = cap;
+	g_nfree = cap;
+	for (int i = 0; i < cap; i++)
+		g_free_stack[i] = cap - 1 - i; /* head = id 0 first */
+	g_fail_next = 0;
+	g_n_alloc = g_n_free = g_n_fail = 0;
+}
+
+static void *kmem_cache_alloc_lru(struct kmem_cache *c, struct list_lru *l,
+				  gfp_t gfp)
+{
+	(void)c; (void)l; (void)gfp;
+	if (g_fail_next > 0) {
+		g_fail_next--;
+		g_n_fail++;
+		return NULL;
+	}
+	if (g_nfree == 0) {
+		g_n_fail++;
+		return NULL;
+	}
+	g_nfree--;
+	g_n_alloc++;
+	return &g_xa_pool[g_free_stack[g_nfree]];
+}
+
+static void kmem_cache_free(struct kmem_cache *c, void *p)
+{
+	int id = (int)((struct xa_node *)p - g_xa_pool);
+	(void)c;
+	g_free_stack[g_nfree++] = id;
+	g_n_free++;
+}
+
+#include "frag_rt_node_alias.h"
+#include "frag_rt_node_rcu_free.h"
+#include "frag_xa_core.h"
+#include "frag_xa_wrappers.h"
+#include "frag_xa_cmpxchg_insert.h"
+
+
 /* ---- the corpus driver + the dump emitter ---- */
 
 #define POOL 512
@@ -1283,6 +1534,27 @@ static void cb_b(struct rcu_head *h)
  * list, the enqueue slice's model). */
 static struct rcu_segcblist *lst(void) { return &rcu_data.cblist; }
 
+/* A callback head's chain identity: the callback pool keeps its
+ * legacy 0..POOL-1 index; an xa_node-embedded head (the container_of
+ * of the frozen radix_tree_node_rcu_free leg) maps to
+ * POOL + node_id, so bounds()/K can tell them apart WITHOUT ever
+ * touching a foreign-pool pointer difference (the legacy corpora see
+ * pool heads ONLY — their bytes are unchanged). */
+static int head_identity(struct rcu_head *h)
+{
+	if (h >= pool && h < pool + POOL)
+		return (int)(h - pool);
+	{
+		struct xa_node *n = (struct xa_node *)
+			((char *)h - offsetof(struct xa_node, rcu_head));
+		int id = (int)(n - g_xa_pool);
+
+		if (n >= g_xa_pool && n < g_xa_pool + XA_POOL)
+			return POOL + id;
+	}
+	return -1; /* outside both pools (never happens) */
+}
+
 /* The segment boundaries along the chain (the same walk the Rust
  * interpreter performs): position 0 = the &head slot; k+1 = the
  * &pool[k].next slot. */
@@ -1296,7 +1568,7 @@ static void bounds(int out[4])
 		if (s->tails[i] == &s->head)
 			found[i] = 0;
 	for (p = s->head; p; p = p->next) {
-		int id = (int)(p - pool);
+		int id = head_identity(p);
 		for (int i = 0; i < 4; i++)
 			if (found[i] < 0 && s->tails[i] == &p->next)
 				found[i] = id + 1;
@@ -1306,13 +1578,13 @@ static void bounds(int out[4])
 	memcpy(out, found, sizeof(found));
 }
 
-static void dump_state(int i, const char *op, int ret)
+static void dump_state(int i, const char *op, long long ret)
 {
 	struct rcu_segcblist *s = lst();
 	int b[4];
 
 	bounds(b);
-	printf("O %d %c %lld %lld %lld %lld %lld %d %d %d %d %d %llu %llu %d %d %d\n",
+	printf("O %d %c %lld %lld %lld %lld %lld %d %d %d %d %d %llu %llu %lld %d %d\n",
 	       i, op[0], (ll_t)rcu_segcblist_n_cbs(s),
 	       (ll_t)rcu_segcblist_get_seglen(s, 0),
 	       (ll_t)rcu_segcblist_get_seglen(s, 1),
@@ -1328,9 +1600,13 @@ static void dump_state(int i, const char *op, int ret)
 	if (!p) {
 		printf(" -");
 	} else {
-		for (; p; p = p->next)
-			printf(" %d:%d", (int)(p - pool),
+		for (p = s->head; p; p = p->next) {
+			int id = head_identity(p);
+
+			printf(id >= POOL ? " n%d:%d" : " %d:%d",
+			       id >= POOL ? id - POOL : id,
 			       p->func == cb_a ? 0 : (p->func == cb_b ? 1 : 2));
+		}
 	}
 	printf("\n");
 	/* G-4b invoke record (the trace_rcu_invoke_callback position):
@@ -1389,6 +1665,147 @@ static void dump_machine(void)
 		                              * per note leg) */
 }
 
+
+/* ---- M-B.30 (G-4d(i)): the xarray-under-test state, the shared
+ * entry/tree encoders (the tools/oracle/xarray/oracle_main.c
+ * token contract), the corpus-xa records and the boot reset. ---- */
+
+static struct xarray g_xa;
+static bool g_xa_scenario; /* the scenario is `# scenario-xa` */
+
+/* Pool identity: a node ENTRY (xa_mk_node: addr|2) or a PLAIN node
+ * pointer (node->parent) both map to the stable pool id; -1 outside
+ * the pool (the xarray-harness encoder verbatim). */
+static int node_id(const void *entry)
+{
+	const char *p = xa_is_node(entry) ? (const char *)xa_to_node(entry)
+					  : (const char *)entry;
+
+	if (p < (const char *)g_xa_pool ||
+	    p >= (const char *)(g_xa_pool + XA_POOL))
+		return -1;
+	return (int)(((const struct xa_node *)p - g_xa_pool));
+}
+
+static char g_tok[32];
+
+static const char *entry_tok(const void *e)
+{
+	int id;
+
+	if (!e)
+		return ".";
+	if (xa_is_value(e)) {
+		snprintf(g_tok, sizeof(g_tok), "V%lu", xa_to_value(e));
+		return g_tok;
+	}
+	if (xa_is_zero(e))
+		return "Z";
+	if (xa_is_retry(e))
+		return "R";
+	if (xa_is_sibling(e)) {
+		snprintf(g_tok, sizeof(g_tok), "S%lu",
+			 (unsigned long)xa_to_sibling(e));
+		return g_tok;
+	}
+	id = node_id(e);
+	if (id >= 0) {
+		snprintf(g_tok, sizeof(g_tok), "N%d", id);
+		return g_tok;
+	}
+	if (xa_is_internal(e)) {
+		snprintf(g_tok, sizeof(g_tok), "I%lu", xa_to_internal(e));
+		return g_tok;
+	}
+	snprintf(g_tok, sizeof(g_tok), "0x%lx", (unsigned long)e);
+	return g_tok;
+}
+
+static void print_entry(const void *e)
+{
+	printf(" %s", entry_tok(e));
+}
+
+static void dump_node(const struct xa_node *node)
+{
+	printf(" T %d %u %u %u %u", node_id(node), node->shift,
+	       node->count, node->nr_values, node->offset);
+	print_entry(node->parent);
+	printf(" %lx %lx %lx", node->tags[0][0], node->tags[1][0],
+	       node->tags[2][0]);
+	for (int i = 0; i < XA_CHUNK_SIZE; i++)
+		print_entry(xa_entry(NULL, node, i));
+	printf("\n");
+	for (int i = 0; i < XA_CHUNK_SIZE; i++) {
+		void *e = xa_entry(NULL, node, i);
+
+		if (xa_is_node(e))
+			dump_node(xa_to_node(e));
+	}
+}
+
+/* The corpus-xa per-op record: the O LINE keeps the xarray-harness
+ * shape (op, ret-or-entry token, tree head, cache counters, the cpu-0
+ * batch n_cbs + the WAIT/NEXT_READY stamps, warn count) with TWO
+ * extensions this corpus needs: the sw raise bit and the gp_seq of
+ * rcu_state + the root rnp (the retired collapse made observable —
+ * design rcu-grace-slice.md §7 G-4d(i) prediction 3). T lines: the
+ * full tree walk. The K chain prints head_identity(): callback-pool
+ * heads as the legacy index (never in a scenario that also runs the
+ * machine? BOTH can appear — an xa head prints n<id>), then E. */
+static void xa_dump_state(int i, const char *op, long long ret,
+			  int ret_entry)
+{
+	struct rcu_segcblist *s = &rcu_data.cblist;
+
+	printf("O %d %s ret", i, op);
+	if (ret_entry)
+		printf(" %s", entry_tok((void *)(unsigned long)ret));
+	else
+		printf(" %llx", (unsigned long long)ret);
+	printf(" head");
+	printf(" %s", entry_tok(g_xa.xa_head));
+	printf(" flags %lx c %llu %llu %llu %d %d r %lld %llx %llx w %d sw %d gp %llu %llu\n",
+	       (unsigned long)g_xa.xa_flags, g_n_alloc, g_n_free, g_n_fail,
+	       g_fail_next, g_nfree, (long long)rcu_segcblist_n_cbs(s),
+	       (unsigned long long)s->gp_seq[1].norm,
+	       (unsigned long long)s->gp_seq[2].norm, g_warn_count,
+	       g_si_pending,
+	       (unsigned long long)rcu_state.gp_seq,
+	       (unsigned long long)rcu_get_root()->gp_seq);
+	if (xa_is_node(g_xa.xa_head))
+		dump_node(xa_to_node(g_xa.xa_head));
+	printf(" K");
+	{
+		struct rcu_head *p = s->head;
+
+		if (!p)
+			printf(" -");
+		for (; p; p = p->next) {
+			int id = head_identity(p);
+
+			if (id >= POOL)
+				printf(" n%d", id - POOL);
+			else
+				printf(" %d", id);
+		}
+	}
+	printf("\n E\n");
+}
+
+/* The corpus-xa boot (op `B <cap>`): the GP boot model
+ * (reset_scenario_gp) + the node cache rebuild + a zeroed xarray —
+ * the xarray harness's reset_scenario(cap) and the GP boot model
+ * fused (the cap sizes the node pool; xa_flags stay 0 until an `x`
+ * op). */
+static void reset_scenario_xa(int cap)
+{
+	reset_scenario_gp();
+	cache_rebuild(cap);
+	memset(&g_xa, 0, sizeof(g_xa));
+	spin_lock_init(&g_xa.xa_lock);
+}
+
 int main(int argc, char **argv)
 {
 	FILE *f;
@@ -1399,6 +1816,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: %s CORPUS\n", argv[0]);
 		return 1;
 	}
+	xa_env_asserts();
 	f = fopen(argv[1], "r");
 	if (!f) {
 	 perror("corpus");
@@ -1431,10 +1849,19 @@ int main(int argc, char **argv)
 				   &extra) == 1) {
 				reset_scenario_gp();
 				g_gp_scenario = true;
+				g_xa_scenario = false;
 			} else if (sscanf(line, "# scenario %127s %c", nm,
 				     &extra) == 1) {
 				reset_scenario();
 				g_gp_scenario = false;
+				g_xa_scenario = false;
+			} else if (sscanf(line, "# scenario-xa %127s %c", nm,
+				     &extra) == 1) {
+				/* G-4d(i): the boot is the `B <cap>` op
+				 * (the node-pool cap is per-scenario);
+				 * the marker only arms the grammar. */
+				g_gp_scenario = false;
+				g_xa_scenario = true;
 			} else {
 				continue;
 			}
@@ -1443,7 +1870,8 @@ int main(int argc, char **argv)
 			continue;
 		}
 		nf = sscanf(line, "%15s %lld %lld %lld", op, &a, &bb, &c);
-		int ret = -1;
+		long long ret = -1;
+		int ret_entry = 0;
 
 		prev_note = g_note_gp;
 
@@ -1567,6 +1995,56 @@ int main(int argc, char **argv)
 			activate_cpu((int)a);
 			rcu_qs();
 			rcu_check_quiescent_state(&rcu_data);
+		} else if (strcmp(op, "B") == 0) {
+			/* G-4d(i) corpus-xa boot (GP boot model + node
+			 * cache rebuild + a zeroed xarray) */
+			reset_scenario_xa((int)a);
+		} else if (strcmp(op, "x") == 0) {
+			g_xa.xa_flags = (gfp_t)a;
+		} else if (strcmp(op, "s") == 0) {
+			void *e = (bb == -1) ? NULL : xa_mk_value(
+					(unsigned long)bb);
+			ret = (long long)(unsigned long)
+				xa_store(&g_xa, (unsigned long)a, e,
+					 GFP_KERNEL);
+			ret_entry = 1;
+		} else if (strcmp(op, "r") == 0) {
+			ret = (long long)(unsigned long)
+				xa_erase(&g_xa, (unsigned long)a);
+			ret_entry = 1;
+		} else if (strcmp(op, "l") == 0) {
+			ret = (long long)(unsigned long)
+				xa_load(&g_xa, (unsigned long)a);
+			ret_entry = 1;
+		} else if (strcmp(op, "i") == 0) {
+			void *e = (bb == -1) ? NULL : xa_mk_value(
+					(unsigned long)bb);
+			ret = (long long)xa_insert(&g_xa,
+					(unsigned long)a, e, GFP_KERNEL);
+		} else if (strcmp(op, "m") == 0) {
+			void *o = (bb == -1) ? NULL : xa_mk_value(
+					(unsigned long)bb);
+			void *e = (c == -1) ? NULL : xa_mk_value(
+					(unsigned long)c);
+			ret = (long long)(unsigned long)
+				xa_cmpxchg(&g_xa, (unsigned long)a, o, e,
+					   GFP_KERNEL);
+			ret_entry = 1;
+		} else if (strcmp(op, "c") == 0) {
+			XA_STATE(xas, &g_xa, (unsigned long)a);
+
+			xas.xa_sibs = (unsigned char)bb;
+			xas_create_range(&xas);
+			ret = xas_error(&xas);
+		} else if (strcmp(op, "o") == 0) {
+			XA_STATE_ORDER(xas, &g_xa, (unsigned long)a,
+				       (unsigned int)bb);
+			ret = (long long)(unsigned long)
+				xas_store(&xas, xa_mk_value(
+					(unsigned long)c));
+			ret_entry = 1;
+		} else if (strcmp(op, "f") == 0) {
+			g_fail_next = (int)a;
 		} else {
 			fprintf(stderr, "unknown op: %s\n", op);
 			return 1;
@@ -1575,9 +2053,14 @@ int main(int argc, char **argv)
 		activate_cpu(0);
 		if (g_note_gp > prev_note)
 			g_machine_touched = true;
-		dump_state(op_i, op, ret);
-		if (g_gp_scenario || g_machine_touched)
+		if (g_xa_scenario) {
+			xa_dump_state(op_i, op, ret, ret_entry);
 			dump_machine();
+		} else {
+			dump_state(op_i, op, ret);
+			if (g_gp_scenario || g_machine_touched)
+				dump_machine();
+		}
 		op_i++;
 	}
 	fclose(f);

@@ -11,31 +11,38 @@ See docs/engineering/context.md for the workspace log and review gates.
 Range audits now use tools/tests/audit.py and the whole review scope in
 docs/engineering/ferrinux-impl/references/scope.md.
 
-**Active ID `grace`**. M-B.29 (G-4c of
-docs/design/rcu-grace-slice.md) landed the tick and its raise
-sources: the C harness runs the frozen rcu_sched_clock_irq,
-rcu_pending, rcu_flavor_sched_clock_irq (PREEMPT_RCU=y variant),
-check_cpu_stall and rcu_stall_kick_kthreads (5 fragments, 91
-total); the new op S <cpu> <user> is ONE scheduler tick on that
-cpu (S, not T — T is the legacy entrain op); the P tail gained the
-9th column tick (cpu0's ticks_this_gp — zeroed ONLY by the note's
-new-GP leg; gp_init notes cpu0's rdp in place with need_qs FALSE).
-The pin's rcu_seq_current (rcu.h:145-148) is RAW (no state-bit
-mask — the first masked mirror was caught BOTH directions by the
-corpus); the flavor hook always reports an immediate rcu_qs under
-env depth 0 (user flag inert); pending legs A/B/E are observed
-with R consumes between raised ticks (each raise an observable
-0→1); LEG D's restempty is a tail deref (watches unaccelerated
-NEXT) — __call_rcu's own accelerate drains NEXT so no scenario
-staging reaches it — pinned by a construction-level unit test;
-check_cpu_stall is inert at jiffies 0 and the printers are the
-fail-loud stall_print seam. Probes P1-P8 all detected (P5 via the
-seam panic, P8 via the unit — the two documented observation
-classes), reverted byte-identical. 4 new scenarios (20 markers)
-and 5 tests; dual corpora byte-identical x8: 8724 legacy + 1386 GP
-lines; 40 rcu host tests, workspace 1783; fmt/clippy clean for
-rcu+xarray. M-B.28 G-4b invoke machinery, M-B.27 G-4a FQS forcing
-and the M-B.26 G-1 grace machine underlie it; evidence at
+**Active ID `grace`**. M-B.30 (G-4d(i) of
+docs/design/rcu-grace-slice.md §7) landed the xarray `call_rcu`
+END-TO-END over the real GP machine: the xarray-under-test merged
+INTO tools/oracle/rcu (13 fragments + gfp enumspan + FRAGMENT_PADS +
+5 config pins + `-DCONFIG_XARRAY_MULTI=1`); the corpus-xa grammar is
+lowercase xarray ops + `B <cap>` boot over the machine verbs; the K
+record EXTENDS (xa_node heads print n<id>, pool heads unchanged) and
+the O line carries the sw raise bit plus the rcu_state/rnp gp_seq
+PAIR (the scripted collapse is retired IN THIS CORPUS — the
+standalone tools/oracle/xarray/ oracle stays untouched, its 21410
+lines re-verified byte-identical after the xarray-crate rcu_data
+env grew to the g_rcu_cpus[] geometry). Rust mirror
+rust/kernel/rcu/tests/oracle_dump_xa.rs drives the PRODUCTION xarray
+over the machine globals (rcu crate + xarray crate dev-dep cycle).
+Predictions verified: quantum R#1=10/R#2=3 of 13 frees with sw
+0→1→0; the mid-GP erase is NOT DONE at its own GP's C (stamp 8 >
+endval 4, first R frees only the pre-GP gen) and the mid-GP kick's
+force_qs is skipped by the frozen first_pend_cb==head guard; G with
+no producer is the pin's Spurious-wakeup bail (the drafted scenarios
+carried that bug — scenarios-xa.txt records the FIRST-RUN CONFLICTS
+& RESOLUTIONS R-1..R-4; the gp_seq pair never diverges at op
+boundaries under the cpu0-kthread model). FIRST-RUN Rust-vs-C diff:
+ZERO lines. Probes P-A cache-LIFO, P-B kick-guard off-by-one, P-C
+K container_of all detected, reverted byte-identical (md5). Three
+corpora byte-identical x8: 8724 legacy + 1386 GP + 740 corpus-xa;
+41 rcu host tests, workspace 1784. M-B.29 (G-4c) landed the tick,
+raise sources and the stall witness (rcu_sched_clock_irq,
+rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
+S <cpu> <user>; the P tick column; LEG D pinned by a construction
+test; probes P1-P8). M-B.28 G-4b invoke machinery, M-B.27 G-4a FQS
+forcing and the M-B.26 G-1 grace machine underlie it; evidence at
+docs/evidence/grace/m30-corpus-xa-20261225.log,
 docs/evidence/grace/m29-tick-sources-20261225.log,
 docs/evidence/grace/m28-invoke-machinery-20261225.log,
 docs/evidence/grace/m27-fqs-forcing-20261225.log and
@@ -46,10 +53,11 @@ python3 tools/tests/context.py grace kernel/rcu/tree.c:2729-2756 rust/kernel/rcu
 ```
 
 Keep reclaim, discard and downstream gates open.
-Blocked reclaim on grace <grace recheck is reclaim's closure input: its RcuQueue drains now run under the real G-1 machine with G-4a FQS forcing, G-4b callback-invoke machinery and G-4c rcu_pending/tick raise sources live, but the reader-spanning-enqueue retest needs G-2/G-3 PREEMPT_RCU per-task nesting; return when grace closes and the reclaim oracle reruns under it>. Grace closure
+Blocked reclaim on grace <grace recheck is reclaim's closure input: its RcuQueue drains now run under the real G-1 machine with G-4a FQS forcing, G-4b callback-invoke machinery, G-4c rcu_pending/tick raise sources and the G-4d(i) xarray call_rcu end-to-end live, but the reader-spanning-enqueue retest needs G-2/G-3 PREEMPT_RCU per-task nesting; return when grace closes and the reclaim oracle reruns under it>. Grace closure
 needs G-2/G-3 (PREEMPT_RCU per-task nesting — the newly
-registered `task` row) and the G-4d consumer rechecks (the G-4c
-tick/raise sources landed). IRQ depends on reclaim and flush
+registered `task` row) and the remaining G-4d consumer rechecks
+(the slub RcuQueue binding; G-4c tick/raise sources and the
+G-4d(i) xarray end-to-end landed). IRQ depends on reclaim and flush
 needs workers, offline, discard and IRQ. Earlier evidence for smp
 (92e231d), offline (8e21dfe), backing (a04ea45), workers (8ccb9f7)
 and reclaim retention is historical. Use QEMU 11.1.4 via FERRINUX_QEMU

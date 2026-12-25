@@ -68,6 +68,14 @@ KERN_SCBL_C = "kernel/rcu/rcu_segcblist.c"
 TREE_C = "kernel/rcu/tree.c"
 TREEP_H = "kernel/rcu/tree_plugin.h"
 TREE_STALL_H = "kernel/rcu/tree_stall.h"
+# M-B.30 (G-4d(i)) xarray-under-test sources (the SAME anchors as
+# tools/oracle/xarray/generate_oracle.py — one machine, one harness).
+XA_H = "include/linux/xarray.h"
+XA_C = "lib/xarray.c"
+RT_C = "lib/radix-tree.c"
+RT_H = "include/linux/radix-tree.h"
+GFP_T = "include/linux/gfp_types.h"
+GFP_H = "include/linux/gfp.h"
 TREE_NOCB_H = "kernel/rcu/tree_nocb.h"
 
 # The reference-config pins (design rcu-callback-slice.md §1; the GP
@@ -87,6 +95,12 @@ CONFIG_PINS = {
     "CONFIG_RCU_STALL_COMMON": 1,  # the stall recorders are REAL
     "CONFIG_NO_HZ_FULL": 0,
     "CONFIG_HOTPLUG_CPU": 1,
+    # M-B.30 xarray-under-test pins (the xarray-oracle set):
+    "CONFIG_XARRAY_MULTI": 1,
+    "CONFIG_BASE_SMALL": 0,
+    "CONFIG_XARRAY_DEBUG": 0,
+    "CONFIG_LOCKDEP": 0,
+    "CONFIG_KASAN_HW_TAGS": 0,
 }
 
 # (label, mode, anchor, occurrence, source, end_anchor, must_contain)
@@ -374,7 +388,61 @@ FRAGMENTS = [
     ("gp_slow_suppressed", "func",
      "static bool rcu_gp_slow_is_suppressed(void)", 0, TREE_C, None,
      None),
+    # ================= M-B.30 (G-4d(i)): the xarray-under-test =======
+    # (the SAME anchor specs as tools/oracle/xarray/generate_oracle.py;
+    # the gfp set feeds the frozen xas_alloc GFP_NOWAIT/__xas_nomem
+    # legs, the xarray set is the mutation core + wrappers + the
+    # node-free leg; the shared 21c RCU seam fragments ALREADY in this
+    # list are the SAME frozen code both harnesses compiled.)
+    ("gfp_enum", "enumspan", "___GFP_DMA_BIT,", 0, GFP_T,
+     "___GFP_LAST_BIT", None),
+    ("gfp_bits", "span", "#define ___GFP_DMA", 0, GFP_T,
+     "#define ___GFP_NOLOCKDEP", None),
+    ("gfp_defs", "span", "#define __GFP_DMA\t", 0, GFP_T,
+     "#define __GFP_NOLOCKDEP", "__GFP_DIRECT_RECLAIM"),
+    ("gfp_bits_shift", "line", "#define __GFP_BITS_SHIFT", 0, GFP_T,
+     None, None),
+    ("gfp_kernel", "line", "#define GFP_KERNEL\t", 0, GFP_T, None, None),
+    ("gfp_nowait", "line", "#define GFP_NOWAIT", 0, GFP_T, None, None),
+    ("gfp_allow_blocking", "func",
+     "static inline bool gfpflags_allow_blocking(const gfp_t gfp_flags)", 0,
+     GFP_H, None, None),
+    ("xarray_h", "wholefile", None, 0, XA_H, None, "struct xa_node {"),
+    ("rt_node_alias", "line", "#define radix_tree_node", 0, RT_H, None,
+     "xa_node"),
+    ("rt_node_rcu_free", "func",
+     "void radix_tree_node_rcu_free(struct rcu_head *head)", 0, RT_C, None,
+     "kmem_cache_free(radix_tree_node_cachep"),
+    # the mutation core: xa_lock_type -> xas_init_marks (xarray.c:33-
+    # 961: the marks, xas_start/descend/load, the ENOMEM legs, the
+    # allocs, the MULTI-gated size/max, expand/create/create_range,
+    # shrink/delete/free_nodes, update_node, xas_store, the mark ops).
+    ("xa_core", "span",
+     "static inline unsigned int xa_lock_type(const struct xarray *xa)", 0,
+     XA_C, "EXPORT_SYMBOL_GPL(xas_init_marks);", "xas_free_nodes"),
+    # the wrappers: xa_load/xas_result/__xa_erase/xa_erase/
+    # __xa_store/xa_store (xarray.c:1617-1746).
+    ("xa_wrappers", "span",
+     "void *xa_load(struct xarray *xa, unsigned long index)", 0,
+     XA_C, "EXPORT_SYMBOL(xa_store);", "__xa_store"),
+    # the cmpxchg/insert family (xarray.c:1746-1826 — the forward
+    # decl, __xa_cmpxchg, the __xa_cmpxchg_raw DEFINITION inside the
+    # span, __xa_insert). The xa_cmpxchg/xa_insert callers are the
+    # frozen xarray.h inlines (wholefile).
+    ("xa_cmpxchg_insert", "span",
+     "static inline void *__xa_cmpxchg_raw(struct xarray *xa, unsigned long index,",
+     0, XA_C, "EXPORT_SYMBOL(__xa_insert);", "__xa_insert"),
 ]
+
+# Synthetic completions for span fragments cut inside a conditional
+# block (the frozen text is NOT edited — the pad is recorded in
+# provenance.json): the gfp_bits span ends at the #ifdef CONFIG_LOCKDEP
+# branch's #define (the pinned config leaves LOCKDEP unset -> gcc
+# takes the #else), so the block's #else/#endif are added verbatim in
+# shape. (The tools/oracle/xarray/generate_oracle.py pad, ported.)
+FRAGMENT_PADS = {
+    "gfp_bits": "#else\n#define ___GFP_NOLOCKDEP\t0\n#endif\n",
+}
 
 
 def find_nth(lines, anchor, what, occurrence):
@@ -546,6 +614,15 @@ def main():
                 if eidx < idx:
                     sys.exit(f"FATAL: {label}: end anchor before start")
                 start, end = idx, eidx
+            elif mode == "enumspan":
+                if lines[idx - 1].strip() != "enum {":
+                    sys.exit(f"FATAL: {label}: expected 'enum {{' before "
+                             f"the anchor")
+                start = idx - 1
+                eidx, _ = find_nth(lines, end_anchor,
+                                   label + " (end anchor)", 0)
+                end = next(i for i in range(eidx, len(lines))
+                           if lines[i].strip() == "};")
             else:
                 sys.exit(f"FATAL: unknown mode {mode}")
         it = extract(src_lines, start, end, label, anchor_t, source)
@@ -555,6 +632,9 @@ def main():
         if n_hits > 1 and mode != "wholefile":
             it["note"] = f"{n_hits} hits, selected #{occurrence}"
         it["mode"] = mode
+        pad = FRAGMENT_PADS.get(label)
+        if pad:
+            it["pad"] = pad.strip()
         items.append(it)
         with open(os.path.join(args.out, f"frag_{label}.h"), "w",
                   encoding="utf-8") as f:
@@ -562,6 +642,8 @@ def main():
                     f"{it['end_line']} ({label}) — sha256 "
                     f"{it['sha256']} — DO NOT EDIT */\n")
             f.write(it["text"])
+            if pad:
+                f.write(pad)
 
     # --- the corpus: scenarios.txt (hand-written) + the fuzz expand.
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -600,6 +682,20 @@ def main():
     with open(os.path.join(args.out, "corpus-gp.txt"), "w",
               encoding="utf-8") as f:
         f.write("\n".join(corpus_gp) + "\n")
+
+    # M-B.30 (G-4d(i)) xarray slice: hand-written end-to-end scenarios
+    # (xarray ops + the machine G/Q/C/F + R dispatch — the scripted
+    # schedule model of corpus-gp extended with the lowercase xarray
+    # verbs; no fuzz expander at this phase, same rationale as
+    # corpus-gp).
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "scenarios-xa.txt"),
+              encoding="utf-8") as f:
+        corpus_xa = [l for l in f.read().splitlines() if l.strip()]
+
+    with open(os.path.join(args.out, "corpus-xa.txt"), "w",
+              encoding="utf-8") as f:
+        f.write("\n".join(corpus_xa) + "\n")
 
     prov = {
         "generated_utc": datetime.now(timezone.utc).isoformat(),

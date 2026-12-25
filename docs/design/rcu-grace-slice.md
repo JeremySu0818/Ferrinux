@@ -415,6 +415,91 @@ the recorded observable of the seam replacement) and gain P records.
   reviews that binding), xarray `call_rcu` end-to-end with the real
   GP machine driving xa_node_free batches, and the `grace` row
   closes with its cycle partners (`reclaim`, `discard`).
+- G-4d(i) (M-B.30, COMPLETE 2026-12-25 — scope, predictions and
+  results): xarray `call_rcu` end-to-end over the REAL machine.
+  DECISION: merge the xarray-under-test INTO the rcu machine
+  harness (tools/oracle/rcu/), NOT the machine into
+  tools/oracle/xarray/ — the rcu harness owns the 92-fragment
+  machine + env model the claim needs; porting 53 machine
+  fragments backwards duplicates it. The xarray harness's scripted
+  `gp_step` (the header's "tree.c:3497-3501 rcu_state-vs-root-rnp
+  distinction COLLAPSED at this phase — recorded") is exactly what
+  this unit retires IN THE MERGED CORPUS; the standalone
+  tools/oracle/xarray/ oracle + its 17-scenario corpus stay
+  UNTOUCHED as the historical gate (never narrowed).
+  Port: the 43 xarray fragments (xarray.c + xas wrappers + struct
+  xa_node + radix_tree_node_rcu_free + the gfp enumspan +
+  CONFIG_XARRAY_MULTI=1 -D pin) join generate_oracle.py; the
+  node-slab pool model (128-object LIFO + fail_next + zeroing
+  invariants) and entry-token encoder join oracle_main.c; the
+  node-cache mirror is the PRODUCTION rust/lib/xarray
+  (XaNodeCache) — the rcu test binary gains a path dev-dependency.
+  GRAMMAR: the xarray ops collide with the rcu grammar on C F G I
+  M N R S X — xarray ops become LOWERCASE (l=load, s=store,
+  e=erase, …) so the legacy rcu corpora parse unchanged; the K
+  record identity EXTENDS (never mutates): callback heads living
+  in the xa_node pool print `n<node_id>` (the node_id() encoder),
+  the callback pool keeps the current form.
+  PREDICTIONS (recorded before the first corpus run): (1) the
+  QUANTUM discriminator — 20 range-erase node frees complete in
+  ONE scripted G today; on the machine ONE R dispatch invokes
+  bl = max(10, 20>>7) = 10 frees, RE-QUEUES 10 DONE and RE-RAISES
+  (sw 0->1), and the SECOND R drains the rest — a merged harness
+  still draining all 20 in one dispatch is the bug; (2) an
+  erase-between-G-and-C stamps the batch via `rcu_seq_snap` of
+  the LIVE gp_seq: that stamp is BEYOND the in-progress GP's
+  endval (what snap guarantees), so THIS GP's C does NOT advance
+  it — DONE only at a later C (the exact GP count follows the
+  snap/endval arithmetic FIRST-RUN, settled not assumed); a
+  mid-GP advance (the scripted step advances unconditionally at
+  each G) is the bug; (3) the retired collapse: a mid-GP second
+  `request` walks rcu_start_this_gp on the ROOT rnp — the P record
+ 's rdp gp_seq vs the node column can now DIVERGE (the note's
+  __note_gp_changes copies node->gp_seq; rcu_state.gp_seq carries
+  the STATE bits) — an implementation mirroring one counter as the
+  other cannot reproduce the divergent P columns; (4) control: a
+  store/load/erase with NO GP run stays byte-identical to the
+  xarray corpus semantics (same tree-shape tokens, same node ids).
+  RESULTS (against the frozen C; scenarios-xa.txt carries the
+  FIRST-RUN CONFLICTS & RESOLUTIONS block): the merged harness
+  landed — 13 xarray fragments + gfp enumspan + the FRAGMENT_PADS
+  port + 5 config pins join generate_oracle.py; oracle_main.c gains
+  the xarray env blocks (spinlocks/rcu-pointer maps/bitops/slab
+  pool/errno), the node-slab pool model, the shared entry-token
+  encoder, `head_identity` (pool heads keep the legacy K form;
+  xa_node heads print `n<id>`), `xa_dump_state` (O + sw + the
+  rcu_state/rnp gp_seq PAIR, T, K, E — no V: the frozen
+  radix_tree_node_rcu_free invocations are observed via n_free,
+  LIFO id-reuse and the P `n_cbs_invoked` column instead) and the
+  `B <cap>` boot; run.sh loops THREE corpora with the per-corpus
+  Rust interpreter and the `-DCONFIG_XARRAY_MULTI=1` pin. The Rust
+  mirror (rust/kernel/rcu/tests/oracle_dump_xa.rs) drives the
+  PRODUCTION xarray over the machine globals; the xarray crate's
+  rcu_data env grew to the C harness's g_rcu_cpus[] geometry
+  (rcu_data_cpus(); cpu0's slot is one canonical object — the
+  standalone 21410-line xarray gate RE-VERIFIED byte-identical).
+  (1) CONFIRMED with the count refinement R-2: 13 frees (root +
+  12 children), R#1 = exactly 10 + sw 1, R#2 = 3 + sw 0. (2)
+  CONFIRMED: mid-GP gen2 stamp 8 > GP1 endval 4 — GP1's R invokes
+  ONLY gen1; the mid-GP kick's force_qs leg is SKIPPED by the
+  frozen `first_pend_cb == head` guard (R-3; the seam stays quiet);
+  GP2's producer is the gp-two-gen W + fresh-erase pattern (R-1:
+  G without a producer is the pin's Spurious-wakeup bail, ret 0 —
+  the drafted scenarios had that bug, the C did not). (3') the
+  gp_seq pair is EQUAL at every op boundary in this grammar (the
+  note legs run inside the frozen gp_init between observations) —
+  the columns stay separate (the collapse stays retired),
+  divergence is unreachable at op granularity under the
+  cpu0-kthread model. (4) CONFIRMED plus the xas_nomem retry-leg
+  observation (the armed fail is retried to completion under
+  GFP_KERNEL). FIRST-RUN Rust-vs-C diff: ZERO lines (738; the
+  corpus grew to 740 with the reconciliation comments) — the
+  mirror shares the C's contract exactly. Probes: P-A node-cache
+  LIFO direction, P-B the kick-guard off-by-one (GP never
+  requested), P-C the K-line container_of offset (fail-loud panic)
+  — all DETECTED, all reverted byte-identical (md5). Corpora
+  8724/1386/740 byte-identical ×8 both sides; rcu host 41 (new
+  oracle_dump_xa), workspace 1784.
 
 ## 8. Rust mirror placement
 

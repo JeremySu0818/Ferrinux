@@ -1,11 +1,14 @@
 #!/bin/sh
-# M-B.21c + M-B.26 RCU oracle: generate (frozen fragments + the two
-# concrete corpora — the legacy enqueue grammar and the grace-period
-# grammar) -> compile the frozen C against the harness -> run the
-# oracle on BOTH corpora -> run the Rust mirror interpreter on both ->
-# assert determinism (x8 both sides, both corpora) -> byte-diff the
-# dumps. The C binary's fail-loud seam checks (exit 3) and the Rust
-# interpreter's assert_seams_quiet run inside every invocation.
+# M-B.21c + M-B.26 + M-B.30 RCU oracle: generate (frozen fragments +
+# the three concrete corpora — the legacy enqueue grammar, the
+# grace-period grammar and the xarray-under-test end-to-end grammar)
+# -> compile the frozen C against the harness -> run the
+# oracle on ALL corpora -> run the Rust mirror interpreter on each
+# (the machine interpreter for the legacy grammars, the xarray one
+# for corpus-xa) -> assert determinism (x8 both sides, each corpus)
+# -> byte-diff the dumps. The C binary's fail-loud seam checks (exit
+# 3) and the Rust interpreter's assert_seams_quiet run inside every
+# invocation.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -22,21 +25,33 @@ python3 "$HERE/generate_oracle.py" --ref "$REF" --config "$CONFIG" \
 	--out "$OUT"
 
 echo "== compile (frozen fragments + harness) =="
-gcc -std=gnu11 -O1 -g -Wall -o "$OUT/oracle_bin" \
-	-I "$OUT" "$HERE/oracle_main.c" 2> "$OUT/gcc-warnings.txt"
+# CONFIG_XARRAY_MULTI matches the pinned defconfig (the xarray
+# fragments under corpus-xa branch on it; the legacy corpora never
+# read the multi-slot legs, so the flag is inert for them — the
+# M-B.30 legacy byte-identity check proves it).
+gcc -std=gnu11 -O1 -g -Wall -DCONFIG_XARRAY_MULTI=1 \
+	-o "$OUT/oracle_bin" -I "$OUT" "$HERE/oracle_main.c" \
+	2> "$OUT/gcc-warnings.txt"
 if [ -s "$OUT/gcc-warnings.txt" ]; then
 	echo "NOTE: gcc warnings (recorded in gcc-warnings.txt):"
 	cat "$OUT/gcc-warnings.txt"
 fi
 
-for CORPUS in corpus corpus-gp; do
+# corpus-xa (M-B.30, G-4d(i)) mirrors through the xarray-under-test
+# interpreter (rust/kernel/rcu/tests/oracle_dump_xa.rs); the legacy
+# grammars keep the machine interpreter.
+for CORPUS in corpus corpus-gp corpus-xa; do
+	case "$CORPUS" in
+	corpus-xa) RUST_TEST=oracle_dump_xa ;;
+	*) RUST_TEST=oracle_dump ;;
+	esac
 	echo "== $CORPUS: run oracle =="
 	"$OUT/oracle_bin" "$OUT/$CORPUS.txt" > "$OUT/oracle-dump.txt"
 
 	echo "== $CORPUS: run Rust side =="
 	( cd "$RUST_DIR" && FERRINUX_RCU_CORPUS="$OUT/$CORPUS.txt" \
 		FERRINUX_RCU_DUMP="$OUT/rust-dump.txt" \
-		cargo test -q -p rcu --test oracle_dump )
+		cargo test -q -p rcu --test "$RUST_TEST" )
 
 	echo "== $CORPUS: repeat determinism check (oracle x8 + rust x8) =="
 	for rep in 2 3 4 5 6 7 8; do
@@ -48,7 +63,7 @@ for CORPUS in corpus corpus-gp; do
 		fi
 		( cd "$RUST_DIR" && FERRINUX_RCU_CORPUS="$OUT/$CORPUS.txt" \
 			FERRINUX_RCU_DUMP="$OUT/rust-dump-$rep.txt" \
-			cargo test -q -p rcu --test oracle_dump )
+			cargo test -q -p rcu --test "$RUST_TEST" )
 		if ! cmp -s "$OUT/rust-dump.txt" "$OUT/rust-dump-$rep.txt"; then
 			echo "FATAL: $CORPUS rust dump not deterministic (repeat $rep)"
 			exit 4

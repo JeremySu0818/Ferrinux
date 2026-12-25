@@ -1,0 +1,220 @@
+# M-B.30 (G-4d(i)) — xarray call_rcu end-to-end over the REAL machine.
+# Grammar (this corpus only): LOWERCASE verbs are the xarray-under-test
+# ops (uppercase stay the machine's, design rcu-grace-slice.md §7):
+#   B <cap>            boot: the GP boot model (reset_scenario_gp) +
+#                      node-cache rebuild(cap) + zeroed xarray. MUST be
+#                      the first op of every scenario-xa.
+#   x <flags>          xa->xa_flags (the frozen xa_init flags field)
+#   s <idx> <val|-1>   xa_store(idx, val; -1 = NULL)   ret = entry
+#   r <idx>            xa_erase(idx)                   ret = entry
+#   l <idx>            xa_load(idx)                    ret = entry
+#   i <idx> <val|-1>   xa_insert(idx, val)             ret = errno
+#   m <idx> <old|-1> <new|-1>  xa_cmpxchg              ret = entry
+#   c <idx> <sibs>     xas_create_range (xa_sibs=sibs)  ret = errno
+#   o <idx> <order> <val>  xas_store(xa_mk_value) XA_STATE_ORDER
+#   f <n>              fail_next countdown (the ENOMEM knob)
+# Machine verbs: G (gp_init), Q <cpu> x2 (QS reports), C (gp_cleanup),
+# F (fqs), R (one softirq dispatch + the frozen rcu_core on cpu0),
+# S <cpu> <user> (one tick), W <qlen>.
+# The GP PRODUCER discipline (gp-spurious is the pin's proof): G is
+# the kthread wake and rcu_gp_init BAILS (ret 0) unless a frozen
+# producer set gp_flags. For callbacks that producer is
+# call_rcu_core's kick: n_cbs > qlen_last_fqs_check + qhimark (boot
+# 10000) -> note_gp_changes + rcu_accelerate_cbs_unlocked ->
+# rcu_start_this_gp raises RCU_GP_FLAG_INIT. The corpora arm it with
+# the W op (the fqs backlog), exactly as scenarios-gp does (W -10000
+# before the first enqueue). A mid-GP kick takes the in-progress
+# else-leg instead (blimit raise + qlen := n_cbs, NO request) — so a
+# second generation needs its own W + fresh call_rcu (gp-two-gen's
+# pattern).
+# Records per op: O (the xarray-harness O-line + the sw raise bit +
+# gp_seq of rcu_state AND the root rnp — the retired collapse made
+# observable), T (tree walk, one line per node), K (the callback
+# chain: callback-pool heads as legacy indices, xa_node-embedded
+# heads as n<node-id>), E (end), then P (the machine record).
+#
+# PREDICTIONS (recorded BEFORE the first corpus run — §7 G-4d(i)):
+#  (1) xa-quantum: 13 frees (idx 64..768 step 64 -> a shift-12 root
+#      + 12 leaf children; the 12 erases free the children, the last
+#      empties and frees the root). One W-armed kick at the FIRST
+#      erase requests the GP. After C advances the batch DONE, R#1
+#      invokes bl = max(10, 13>>7) = 10 (n_free +10, sw SETS via the
+#      rcu_do_batch re-raise leg), R#2 drains the remaining 3 (sw
+#      clears). A harness still draining all 13 in one dispatch would
+#      be the scripted-step bug.
+#  (2) xa-midgp: the erase lands WHILE GP1 runs (after G): its kick
+#      takes the in-progress ELSE-leg (blimit := DEFAULT_MAX_RCU_BLIMIT,
+#      qlen := n_cbs, NO request); the stamp is beyond this GP's
+#      endval (rcu_seq_snap), so GP1's C does NOT make it DONE — the
+#      first R invokes NOTHING (n_free 0). The second generation needs
+#      its own producer: W -10000 + a fresh erase (gp-two-gen's
+#      pattern); its GP then delivers BOTH frees in one batch (blimit
+#      already at the max).
+#  (3) the retired collapse: the O line's two gp_seq columns
+#      (rcu_state vs root rnp) can DIVERGE mid-GP (the rnp notes lag
+#      the state until the note legs run); the P record's node/rdp
+#      columns pin the same distinction.
+#  (4) control: a no-GP store/erase/load sequence keeps the xarray
+#      oracle's tree-token semantics (same head/T/K shapes); the
+#      `f 1` arm shows the cache-fail leg (n_fail, ENOMEM paths)
+#      WITHOUT any machine movement (P rows unchanged, all cbs 0).
+#
+# FIRST-RUN CONFLICTS & RESOLUTIONS (C run of the drafted corpus):
+#  (R-1) PREDICTION (4)-era drafts started G with no producer: G is
+#      the kthread wake and the frozen rcu_gp_init BAILS on gp_flags
+#      == 0 (tree.c "Spurious wakeup" — corpus gp-spurious is the
+#      pin's proof). Call_rcu requests the GP ONLY through
+#      call_rcu_core's kick guard (n_cbs > qlen_last_fqs_check +
+#      qhimark). RESOLUTION: every generation gets a W-armed erase
+#      producer (the scenarios-gp discipline, incl. gp-two-gen's
+#      fresh W + fresh call_rcu per later generation). Harness bug:
+#      none — the drafts were wrong; C (the pin) was right.
+#  (R-2) the drafted "one node per expand" was wrong: storing idx 64
+#      beside a head-direct V7 builds THREE nodes (head-value->node
+#      conversion at shift 0, the new shift-6 root, the shift-0 leaf)
+#      and erasing the last entry cascades THREE frees (leaf, root,
+#      head-node shrink). RESOLUTION: predictions (1)'s 13 = 12
+#      children + root stands for the all->=64 quantum store set;
+#      xa-gp-basic's expectations restated to 3/3 above.
+#  (R-3) the mid-GP kick's force_qs leg: predicted risk of tripping
+#      the resched seam; the FIRST pending cb being the new head
+#      (fresh gen2, gen1 already promoted) makes the frozen guard
+#      skip rcu_force_quiescent_state — the else-leg runs clean
+#      (EXIT 0). The P tail's blimit shows MAX-raise then the G-4b
+#      recovery decay (10), not a permanent MAX.
+#  (4') observation: the f-arm of nogp-control ran the xas_nomem
+#      retry leg, NOT a failed store: the armed allocation failed
+#      once (fail_next consumed, n_fail 1) and GFP_KERNEL retried to
+#      completion (V8 stored, +2 nodes). No cb reached the machine
+#      anywhere in the scenario (batch empty, K '-' throughout).
+#  (3') observation: rcu_state.gp_seq and the root rnp's gp_seq are
+#      EQUAL at every op boundary in this grammar (the rnp note legs
+#      run INSIDE the frozen gp_init/note bodies between observations)
+#      — the columns stay SEPARATE (the retired collapse stays
+#      retired) but no divergence is reachable at op granularity with
+#      the cpu0-kthread model. The O line keeps both columns.
+
+# scenario-xa xa-gp-basic
+# Store V7 (head-direct) then V11 at idx 64: the expand is a THREE-
+# node creation (head-value -> node conversion, new shift-6 root, the
+# shift-0 leaf) — ids pop 0,1,2 with the root (N1) as head. The erase
+# of 64 cascades the full shrink (leaf, root, head-node) = 3 cbs,
+# requested at that call_rcu by the W-armed kick. One full GP + R:
+# all 3 frees complete; the next store re-pops the LIFO head (root
+# again N1). PREDICT: n_free 0->3 only at the R; head returns to V7
+# (single entry); batch empties (K -).
+B 32
+x 0
+W -10000
+s 0 7
+s 64 11
+r 64
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
+s 64 12
+l 64
+
+# scenario-xa xa-quantum
+# PREDICTION 1: 13 frees into ONE batch; C advances them all to DONE;
+# R#1 = 10 frees + sw 1; R#2 = the rest + sw 0.
+B 32
+x 0
+W -10000
+s 64 1
+s 128 2
+s 192 3
+s 256 4
+s 320 5
+s 384 6
+s 448 7
+s 512 8
+s 576 9
+s 640 10
+s 704 11
+s 768 12
+r 64
+r 128
+r 192
+r 256
+r 320
+r 384
+r 448
+r 512
+r 576
+r 640
+r 704
+r 768
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
+R
+
+# scenario-xa xa-midgp
+# PREDICTION 2: gen1's erase (W-armed kick) REQUESTS GP1; gen2's
+# erase lands WHILE GP1 runs — its kick takes the in-progress
+# else-leg (blimit raise; force_qs SKIPPED because the first pending
+# cb IS the new head) and its stamp (rcu_seq_snap mid-GP) is beyond
+# GP1's endval, so GP1's C leaves it NEXT_READY and GP1's R invokes
+# ONLY gen1 (n_free +1). GP2's producer is W -10000 + gen3's erase
+# (gp-two-gen's pattern); GP2's R drains the rest in one dispatch.
+B 32
+x 0
+W -10000
+s 0 1
+s 64 2
+s 128 3
+s 192 4
+r 64
+G
+r 128
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
+W -10000
+r 192
+G
+Q 1
+Q 1
+Q 2
+Q 2
+Q 3
+Q 3
+C
+R
+
+# scenario-xa xa-nogp-control
+# PREDICTION 4: pure xarray ops, no machine verbs, no frees. Tree
+# shapes/tokens/ids must match the xarray-oracle semantics exactly;
+# the batch stays empty; the machine stays at rest (P rows at boot
+# geometry); the f-armed store takes the xas_nomem retry leg (n_fail
+# +1, fail_next consumed, the store COMPLETES on the retry).
+B 8
+x 0
+s 0 5
+s 1 6
+i 2 7
+m 0 -1 9
+l 1
+r 0
+l 0
+f 1
+s 128 8
+l 128

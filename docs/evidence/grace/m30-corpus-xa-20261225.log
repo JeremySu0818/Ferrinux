@@ -1,0 +1,178 @@
+== M-B.30 (G-4d(i)) corpus-xa evidence (2026-12-25) ==
+
+$ sh tools/oracle/rcu/run.sh
+== generate (frozen fragments + corpora from the pinned tree) ==
+generated 104 fragments, 23 scenarios, 2892 ops -> /home/jeremy/ferrinux/tools/oracle/rcu/out
+  occurrence selection (anchor matched >1 line): debug_rcu_head_queue: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): check_cb_ovld_locked: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): init_new_rnp: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): cleanup_dead_rnp: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): report_rnp: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): report_rdp: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): force_qs_rnp: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): invoke_rcu_core: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): preempt_need_deferred_qs: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): preempt_deferred_qs: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): pending: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): flavor_sched_clock_irq: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): rcu_qs: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): blocked_readers_cgp: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): preempt_has_tasks: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): preempt_check_blocked: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): preempt_boost_start_gp: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): nocb_gp_cleanup_off: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): nocb_gp_get_off: 2 hits, selected #1
+  occurrence selection (anchor matched >1 line): gfp_bits: 2 hits, selected #0
+  occurrence selection (anchor matched >1 line): xa_cmpxchg_insert: 2 hits, selected #0
+== compile (frozen fragments + harness) ==
+NOTE: gcc warnings (recorded in gcc-warnings.txt):
+In file included from /home/jeremy/ferrinux/tools/oracle/rcu/oracle_main.c:1255:
+/home/jeremy/ferrinux/tools/oracle/rcu/out/frag_preempt_check_blocked.h: In function ‘rcu_preempt_check_blocked_tasks’:
+/home/jeremy/ferrinux/tools/oracle/rcu/out/frag_preempt_check_blocked.h:4:29: warning: variable ‘t’ set but not used [-Wunused-but-set-variable=]
+    4 |         struct task_struct *t;
+      |                             ^
+In file included from /home/jeremy/ferrinux/tools/oracle/rcu/oracle_main.c:1275:
+/home/jeremy/ferrinux/tools/oracle/rcu/out/frag_poll_seq_start.h: In function ‘rcu_poll_gp_seq_start’:
+/home/jeremy/ferrinux/tools/oracle/rcu/out/frag_poll_seq_start.h:4:26: warning: unused variable ‘rnp’ [-Wunused-variable]
+    4 |         struct rcu_node *rnp = rcu_get_root();
+      |                          ^~~
+In file included from /home/jeremy/ferrinux/tools/oracle/rcu/oracle_main.c:1276:
+/home/jeremy/ferrinux/tools/oracle/rcu/out/frag_poll_seq_end.h: In function ‘rcu_poll_gp_seq_end’:
+/home/jeremy/ferrinux/tools/oracle/rcu/out/frag_poll_seq_end.h:4:26: warning: unused variable ‘rnp’ [-Wunused-variable]
+    4 |         struct rcu_node *rnp = rcu_get_root();
+      |                          ^~~
+In file included from /home/jeremy/ferrinux/tools/oracle/rcu/oracle_main.c:1404:
+/home/jeremy/ferrinux/tools/oracle/rcu/out/frag_xa_core.h: At top level:
+/home/jeremy/ferrinux/tools/oracle/rcu/out/frag_xa_core.h:132:13: warning: ‘xas_next_offset’ defined but not used [-Wunused-function]
+  132 | static void xas_next_offset(struct xa_state *xas)
+      |             ^~~~~~~~~~~~~~~
+/home/jeremy/ferrinux/tools/oracle/rcu/oracle_main.c:1202:13: warning: ‘rcu_report_exp_rdp’ defined but not used [-Wunused-function]
+ 1202 | static void rcu_report_exp_rdp(struct rcu_data *rdp)
+      |             ^~~~~~~~~~~~~~~~~~
+/home/jeremy/ferrinux/tools/oracle/rcu/oracle_main.c:427:14: warning: ‘rcu_stall_count’ defined but not used [-Wunused-variable]
+  427 | static ulong rcu_stall_count;           /* CONFIG_SYSFS counter */
+      |              ^~~~~~~~~~~~~~~
+== corpus: run oracle ==
+== corpus: run Rust side ==
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+== corpus: repeat determinism check (oracle x8 + rust x8) ==
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+== corpus: diff ==
+DIFF-PASS[corpus]: 8724 dump lines identical (x8 repeats)
+== corpus-gp: run oracle ==
+== corpus-gp: run Rust side ==
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== corpus-gp: repeat determinism check (oracle x8 + rust x8) ==
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== corpus-gp: diff ==
+DIFF-PASS[corpus-gp]: 1386 dump lines identical (x8 repeats)
+== corpus-xa: run oracle ==
+== corpus-xa: run Rust side ==
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== corpus-xa: repeat determinism check (oracle x8 + rust x8) ==
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== corpus-xa: diff ==
+DIFF-PASS[corpus-xa]: 740 dump lines identical (x8 repeats)
+
+$ wc -l tools/oracle/rcu/out/oracle-dump.txt (final corpus-xa iteration)
+740 tools/oracle/rcu/out/oracle-dump.txt
+
+== Mutation probes (fresh re-runs 2026-12-25; each: sed-mutate -> Rust corpus-xa -> cmp vs frozen C dump -> revert -> md5 vs baseline) ==
+Baseline hashes:
+eaefbbeb36d15ce4e517c253914e8307  rust/lib/xarray/src/lib.rs
+9ce73ed1ee6fe76b9f5e71823c06ef99  rust/kernel/rcu/src/gp.rs
+318117612cbb9f48967af67839163299  rust/kernel/rcu/tests/oracle_dump_xa.rs
+
+--- A
+mutated: rust/lib/xarray/src/lib.rs
+test-exit=0
+RESULT: DETECTED
+eaefbbeb36d15ce4e517c253914e8307  rust/lib/xarray/src/lib.rs
+
+--- B
+mutated: rust/kernel/rcu/src/gp.rs
+test-exit=0
+RESULT: DETECTED
+9ce73ed1ee6fe76b9f5e71823c06ef99  rust/kernel/rcu/src/gp.rs
+
+--- C
+mutated: rust/kernel/rcu/tests/oracle_dump_xa.rs
+test-exit=101
+RESULT: DETECTED
+318117612cbb9f48967af67839163299  rust/kernel/rcu/tests/oracle_dump_xa.rs
+
+== Host tests ==
+$ cargo test -q -p rcu | passed-total
+41
+$ cargo test -q | passed-total (workspace)
+1784
+
+== Standalone xarray gate (21410 lines) after the rcu_data env geometry change ==
+cmp tools/oracle/xarray C vs Rust dumps: BYTE-IDENTICAL (see run 2026-12-25: XARRAY-LEGACY-PASS)
+cmp /tmp/opencode/m29/xa-legacy-after-c.txt /tmp/opencode/m29/xa-legacy-after-r.txt -> IDENTICAL, 21410 lines

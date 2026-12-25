@@ -14,3 +14,10 @@ bench = false
 # The segcblist is a foundational data structure (no deps) — raw
 # pointers + core::sync::atomic fences only (the spinlock/llist
 # precedent, design docs/design/rcu-callback-slice.md §4).
+
+[dev-dependencies]
+# corpus-xa (M-B.30 G-4d(i)): the machine-under-test drives the
+# xarray-under-test end-to-end (tests/oracle_dump_xa.rs). A
+# dev-dependency cycle (xarray -> rcu stays the only NORMAL edge) —
+# cargo resolves these by design.
+xarray = { path = "../../lib/xarray" }
