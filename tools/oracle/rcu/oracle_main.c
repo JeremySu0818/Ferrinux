@@ -134,10 +134,23 @@
  *    crit sect until the reader increment, design §7 G-2/G-3); the
  *    FROZEN rcu_preempt_has_tasks/blocked_readers_cgp/
  *    check_blocked_tasks run real code over it.
+ *  - M-B.31 (the task row, docs/design/task-rcu-state.md): the
+ *    corpus-task grammar adds the per-task reader state — the
+ *    task_struct sched.h:951-954 field block over a 4-task pool
+ *    (slot 0 IS the old single acting task — the legacy grammars
+ *    never move current), ops v/u (the FROZEN __rcu_read_lock/
+ *    __rcu_read_unlock pair), j (switch current), d (frozen
+ *    rcu_preempt_depth_set on the swapped-in current), p (script
+ *    the union word), B <n> boot; the R roster record + the P
+ *    machine record after every op. Fail-loud: g_special_calls
+ *    (rcu_read_unlock_special, the G-3 machinery — no pinned
+ *    special-bit writer exists yet, so it stays unreachable).
  */
 
 #include <stdint.h>
 #include <stddef.h>
+#include <limits.h> /* INT_MAX (RCU_NEST_PMAX — typechecked in the
+	             * compile-out PROVE_LOCKING warns, M-B.31) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -150,7 +163,10 @@ typedef unsigned char u8; /* linux/types.h (the segcblist flags field) */
 typedef uint16_t u16; /* linux/types.h (union rcu_noqs) */
 typedef uint32_t u32; /* linux/types.h (union rcu_special) */
 
+#ifndef ULONG_MAX /* <limits.h> (included for INT_MAX/RCU_NEST_PMAX)
+		   * may already provide it */
 #define ULONG_MAX (~0UL)
+#endif
 #define BITS_PER_LONG 64
 #define WRITE_ONCE(x, val)                                                   \
 	({ *(volatile __typeof__(x) *)&(x) = (val); })
@@ -388,9 +404,14 @@ static int rcu_callback_map;   /* !PROVE_LOCKING map object */
  * kernel thread context, never the idle loop (design §5). */
 static inline bool rcu_is_cpu_rrupt_from_idle(void) { return false; }
 static int rcu_pending(int user); /* frozen below (tree.c forward) */
-static inline int rcu_preempt_depth(void) { return 0; } /* the
-	* acting task holds no read-side crit sect (the G-2/G-3
-	* per-task state is env 0 here) */
+/* M-B.31: the PINNED rcu_preempt_depth() (rcupdate.h:100 — the
+ * PREEMPT_RCU=y definition, a frag below this point) replaces the
+ * old env-0 stub: the macros expand at USE time (current is the
+ * pool pointer defined later; every caller is a fragment included
+ * after it). Legacy/gp grammars never write ->rcu_read_lock_nesting
+ * (the v/u ops are corpus-task only), so there it still reads 0 —
+ * the corpora byte identity is the gate. */
+#include "frag_rcu_preempt_depth_macro.h"
 #define WARN_ON(cond)                                                        \
 	do {                                                                 \
 		if (cond) {                                                  \
@@ -564,7 +585,13 @@ union rcu_special {
 struct task_struct {
 	struct list_head rcu_node_entry; /* tree.h task member */
 	int pid;
+	int rcu_read_lock_nesting;	/* sched.h:951 (M-B.31) */
 	union rcu_special rcu_read_unlock_special; /* sched.h:952 */
+	struct rcu_node *rcu_blocked_node; /* sched.h:954 (M-B.31):
+					    * set only by the
+					    * block-inside-read-side
+					    * path (G-2) — carried
+					    * NULL at this phase */
 	bool rcu_tasks_holdout;          /* RCU-tasks flavor env
 					  * (rcupdate.h): never held
 					  * out — no tasks-RCU GP
@@ -572,8 +599,19 @@ struct task_struct {
 					  * flavor, obligation
 					  * tracked) */
 };
-static struct task_struct g_current_task; /* the acting context */
-#define current (&g_current_task)
+/* M-B.31 (task row): the pool model — the `j <id>` op switches the
+ * ACTING context, so the reader pair's per-task state is what the
+ * corpus observes. LEGACY IDENTITY: slot 0 is the old single
+ * g_current_task (statically the initial current; the legacy
+ * grammars never boot the pool and never move current, and their
+ * fields persist across scenarios exactly as g_current_task's did —
+ * the 8724/1386/740 byte identity is the gate). */
+#define NUM_TASKS 4
+static struct task_struct g_task_pool[NUM_TASKS];
+static struct task_struct *g_cur_task = &g_task_pool[0];
+#define current (g_cur_task)
+static int g_nr_tasks; /* the task-grammar `B <n>` boot size (0
+			* pre-boot: the roster prints nothing) */
 /* rcu_note_voluntary_context_switch (include/linux/rcupdate.h:204,
  * CONFIG_TASKS_RCU=y): the classic_qs macro VERBATIM (rcupdate.h:
  * 183-190 with preempt=false). Under this env rcu_tasks_holdout is
@@ -1072,6 +1110,23 @@ static int g_sr_put, g_queue_work, g_exp_report, g_dump_blkd;
  * env constants (tick_nohz_full_cpu=false, cbovld=false, jiffies 0,
  * ffmask=0, empty blkd_tasks). */
 static int g_resched, g_irq_work, g_boost;
+/* M-B.31 (task row) fail-loud leg: rcu_read_unlock_special
+ * (tree_plugin.h:751 — the rnp->blkd_tasks / boost / wake half: the
+ * GRACE row's G-3 obligation, docs/design/task-rcu-state.md §1).
+ * Unreachable under the corpus-task discipline: NO pinned writer of
+ * a special bit exists before the G-2/G-3 blocking machinery (the
+ * only in-line setter is the compile-out RCU_STRICT leg), so the
+ * frozen __rcu_read_unlock's `s != 0` call guard never holds; the
+ * `p` op scripts the word for the UNION-VIEW records only, never
+ * with an unlock-to-0 while non-zero. Any sighting exits 3 — the
+ * alternative (silently dropping the rnp/boost/wake legs) is the
+ * forbidden failure. */
+static int g_special_calls;
+static void rcu_read_unlock_special(struct task_struct *t)
+{
+	(void)t;
+	g_special_calls++;
+}
 /* G-4b fail-loud legs: the PREEMPT_RCU deferred-QS inner body (the
  * per-task machinery is G-2/G-3), the rcuc-kthread raise alternative
  * (use_softirq=true at boot) and show_rcu_gp_kthreads (the dead
@@ -1405,6 +1460,16 @@ static void kmem_cache_free(struct kmem_cache *c, void *p)
 #include "frag_xa_wrappers.h"
 #include "frag_xa_cmpxchg_insert.h"
 
+/* M-B.31 (task row): the frozen PREEMPT_RCU reader pair over the
+ * pool (tree_plugin.h:386-449; the current/rcu_state/WARN_ON_ONCE
+ * macro env and the g_special_calls seam are all defined above). */
+#include "frag_rcu_nest_pmax.h"
+#include "frag_preempt_read_enter.h"
+#include "frag_preempt_read_exit.h"
+#include "frag_preempt_depth_set.h"
+#include "frag_rcu_read_lock_frozen.h"
+#include "frag_rcu_read_unlock_frozen.h"
+
 
 /* ---- the corpus driver + the dump emitter ---- */
 
@@ -1503,6 +1568,9 @@ static void reset_scenario_gp(void)
 }
 
 static bool g_gp_scenario;    /* the scenario is `# scenario-gp` */
+static bool g_task_scenario;  /* the scenario is `# scenario-task`
+			       * (M-B.31 — the roster dump + the
+			       * `B` task boot) */
 static bool g_machine_touched; /* a legacy scenario fired the kick guard */
 
 static void cb_a(struct rcu_head *h)
@@ -1806,6 +1874,42 @@ static void reset_scenario_xa(int cap)
 	spin_lock_init(&g_xa.xa_lock);
 }
 
+/* ---- M-B.31 (task row): the per-task reader state. ---- */
+
+/* The corpus-task boot (op `B <n>`): the GP boot model + the n-task
+ * pool in its cold state (zeroed fields, INIT_LIST_HEAD'd
+ * rcu_node_entry — the real task init's outcome — and pid = id) +
+ * current := task 0. rcu_blocked_node and the special word stay
+ * zero (their only pinned writers are the G-2/G-3 block path). */
+static void reset_scenario_task(int n_tasks)
+{
+	reset_scenario_gp();
+	g_nr_tasks = n_tasks;
+	memset(g_task_pool, 0, sizeof(g_task_pool));
+	for (int i = 0; i < n_tasks; i++) {
+		INIT_LIST_HEAD(&g_task_pool[i].rcu_node_entry);
+		g_task_pool[i].pid = i;
+	}
+	g_cur_task = &g_task_pool[0];
+}
+
+/* The per-op roster record (roster order, one line per task): id,
+ * nesting, the union's .s word and its four u8 views (the sched.h
+ * :790-798 layout on this host — the little-endian byte split the
+ * corpus P3 prediction pins), plus the acting-task flag. */
+static void dump_tasks(void)
+{
+	for (int i = 0; i < g_nr_tasks; i++) {
+		struct task_struct *t = &g_task_pool[i];
+		union rcu_special s = t->rcu_read_unlock_special;
+
+		printf("R %d %d 0x%08x %d %d %d %d %d\n", i,
+		       t->rcu_read_lock_nesting, s.s,
+		       s.b.blocked, s.b.need_qs, s.b.exp_hint,
+		       s.b.need_mb, current == t ? 1 : 0);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	FILE *f;
@@ -1850,11 +1954,13 @@ int main(int argc, char **argv)
 				reset_scenario_gp();
 				g_gp_scenario = true;
 				g_xa_scenario = false;
+				g_task_scenario = false;
 			} else if (sscanf(line, "# scenario %127s %c", nm,
 				     &extra) == 1) {
 				reset_scenario();
 				g_gp_scenario = false;
 				g_xa_scenario = false;
+				g_task_scenario = false;
 			} else if (sscanf(line, "# scenario-xa %127s %c", nm,
 				     &extra) == 1) {
 				/* G-4d(i): the boot is the `B <cap>` op
@@ -1862,6 +1968,19 @@ int main(int argc, char **argv)
 				 * the marker only arms the grammar. */
 				g_gp_scenario = false;
 				g_xa_scenario = true;
+				g_task_scenario = false;
+			} else if (sscanf(line, "# scenario-task %127s %c",
+					 nm, &extra) == 1) {
+				/* M-B.31: the boot is the `B <n>` op
+				 * (the pool size is per-scenario, the
+				 * corpus-xa precedent); the marker
+				 * only arms the grammar. (The generic
+				 * "# scenario %127s %c" probe above
+				 * reads "-task" as the name + one
+				 * probe char — returns 2, never 1.) */
+				g_gp_scenario = false;
+				g_xa_scenario = false;
+				g_task_scenario = true;
 			} else {
 				continue;
 			}
@@ -1996,9 +2115,68 @@ int main(int argc, char **argv)
 			rcu_qs();
 			rcu_check_quiescent_state(&rcu_data);
 		} else if (strcmp(op, "B") == 0) {
-			/* G-4d(i) corpus-xa boot (GP boot model + node
-			 * cache rebuild + a zeroed xarray) */
-			reset_scenario_xa((int)a);
+			/* the per-grammar boot (M-B.31 task pool vs
+			 * G-4d(i) xa boot — the same verb, mutually
+			 * exclusive grammars) */
+			if (g_task_scenario) {
+				if (a < 1 || a > NUM_TASKS) {
+					fprintf(stderr,
+						"B task count out of range\n");
+					return 1;
+				}
+				reset_scenario_task((int)a);
+			} else {
+				/* G-4d(i) corpus-xa boot (GP boot
+				 * model + node cache rebuild + a
+				 * zeroed xarray) */
+				reset_scenario_xa((int)a);
+			}
+		} else if (strcmp(op, "v") == 0) {
+			/* rcu_read_lock() on the ACTING task (the
+			 * frozen __rcu_read_lock, tree_plugin.h:412) */
+			__rcu_read_lock();
+		} else if (strcmp(op, "u") == 0) {
+			/* rcu_read_unlock() — the frozen
+			 * __rcu_read_unlock (tree_plugin.h:431); its
+			 * rcu_read_unlock_special call leg is the
+			 * g_special_calls seam (never reached under
+			 * the corpus discipline) */
+			__rcu_read_unlock();
+		} else if (strcmp(op, "j") == 0) {
+			/* the context-switch model: current := task a */
+			if (a < 0 || a >= g_nr_tasks) {
+				fprintf(stderr, "j task out of range\n");
+				return 1;
+			}
+			g_cur_task = &g_task_pool[(int)a];
+		} else if (strcmp(op, "d") == 0) {
+			/* scripted rcu_preempt_depth_set on task a —
+			 * the pinned function reads/writes ONLY
+			 * current, so the model swaps current in,
+			 * runs the FROZEN setter, and restores */
+			if (a < 0 || a >= g_nr_tasks) {
+				fprintf(stderr, "d task out of range\n");
+				return 1;
+			}
+			struct task_struct *save = g_cur_task;
+
+			g_cur_task = &g_task_pool[(int)a];
+			rcu_preempt_depth_set((int)bb);
+			g_cur_task = save;
+		} else if (strcmp(op, "p") == 0) {
+			/* env scripting of the union word (NO pinned
+			 * writer of a special bit exists at this
+			 * phase — the writers are the G-2/G-3 block
+			 * path; the corpus sets/clears ONLY for the
+			 * union-view records, never unlocking to 0
+			 * with the word non-zero (the seam
+			 * discipline)) */
+			if (a < 0 || a >= g_nr_tasks) {
+				fprintf(stderr, "p task out of range\n");
+				return 1;
+			}
+			g_task_pool[(int)a].rcu_read_unlock_special.s =
+				(u32)bb;
 		} else if (strcmp(op, "x") == 0) {
 			g_xa.xa_flags = (gfp_t)a;
 		} else if (strcmp(op, "s") == 0) {
@@ -2053,7 +2231,10 @@ int main(int argc, char **argv)
 		activate_cpu(0);
 		if (g_note_gp > prev_note)
 			g_machine_touched = true;
-		if (g_xa_scenario) {
+		if (g_task_scenario) {
+			dump_tasks();
+			dump_machine();
+		} else if (g_xa_scenario) {
 			xa_dump_state(op_i, op, ret, ret_entry);
 			dump_machine();
 		} else {
@@ -2064,6 +2245,13 @@ int main(int argc, char **argv)
 		op_i++;
 	}
 	fclose(f);
+	if (g_special_calls) {
+		/* M-B.31: the rcu_read_unlock_special seam (G-3) was
+		 * reached — see its counter's comment. */
+		fprintf(stderr, "BAD: rcu_read_unlock_special seam=%d\n",
+			g_special_calls);
+		return 3;
+	}
 	if (g_nocb) {
 		fprintf(stderr, "BAD: nocb=%d\n", g_nocb);
 		return 3;

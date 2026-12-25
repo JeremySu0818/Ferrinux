@@ -1,8 +1,9 @@
 #!/bin/sh
-# M-B.21c + M-B.26 + M-B.30 RCU oracle: generate (frozen fragments +
-# the three concrete corpora — the legacy enqueue grammar, the
-# grace-period grammar and the xarray-under-test end-to-end grammar)
-# -> compile the frozen C against the harness -> run the
+# M-B.21c + M-B.26 + M-B.30 + M-B.31 RCU oracle: generate (frozen
+# fragments + the four concrete corpora — the legacy enqueue grammar,
+# the grace-period grammar, the xarray-under-test end-to-end grammar
+# and the per-task reader-state grammar) -> compile the frozen C
+# against the harness -> run the
 # oracle on ALL corpora -> run the Rust mirror interpreter on each
 # (the machine interpreter for the legacy grammars, the xarray one
 # for corpus-xa) -> assert determinism (x8 both sides, each corpus)
@@ -38,11 +39,13 @@ if [ -s "$OUT/gcc-warnings.txt" ]; then
 fi
 
 # corpus-xa (M-B.30, G-4d(i)) mirrors through the xarray-under-test
-# interpreter (rust/kernel/rcu/tests/oracle_dump_xa.rs); the legacy
-# grammars keep the machine interpreter.
-for CORPUS in corpus corpus-gp corpus-xa; do
+# interpreter (rust/kernel/rcu/tests/oracle_dump_xa.rs), corpus-task
+# (M-B.31) through the reader-state one (oracle_dump_task.rs); the
+# legacy grammars keep the machine interpreter.
+for CORPUS in corpus corpus-gp corpus-xa corpus-task; do
 	case "$CORPUS" in
 	corpus-xa) RUST_TEST=oracle_dump_xa ;;
+	corpus-task) RUST_TEST=oracle_dump_task ;;
 	*) RUST_TEST=oracle_dump ;;
 	esac
 	echo "== $CORPUS: run oracle =="

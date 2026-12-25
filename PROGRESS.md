@@ -37,12 +37,31 @@ ZERO lines. Probes P-A cache-LIFO, P-B kick-guard off-by-one, P-C
 K container_of all detected, reverted byte-identical (md5). Three
 corpora byte-identical x8: 8724 legacy + 1386 GP + 740 corpus-xa;
 41 rcu host tests, workspace 1784. M-B.31 (the `task`
-row) STARTED: per-task RCU reader state — the sched.h PREEMPT_RCU
-field block (this pin's 4-u8 union rcu_special), the frozen
-tree_plugin.h reader pair, rust/kernel/task + rcu::reader over a
-RcuTaskState trait, corpus-task grammar in tools/oracle/rcu
-(scope + pre-run predictions P1-P5: docs/design/task-rcu-state.md).
-M-B.29 (G-4c) landed the tick,
+row) landed the per-task PREEMPT_RCU reader state END-TO-END: the
+C harness runs the frozen tree_plugin.h reader pair
+(rcu_preempt_read_enter/exit/depth_set + __rcu_read_lock/
+__rcu_read_unlock + the rcupdate.h:100 rcu_preempt_depth macro
+REPLACING the old env-0 stub) over a 4-task pool
+(`current` := g_task_pool slot 0 — legacy identity preserved, the
+rcu_preempt_depth stub swap gated by the 8724/1386/740 byte
+identity vs a HEAD-built binary); the corpus-task grammar is the
+fourth in the same harness (B <n> task boot; v/u; j switch; d
+frozen-setter-on-swapped-current; p union-word script; the R
+roster + P rest-witness per op); the Rust mirror
+rust/kernel/rcu/tests/oracle_dump_task.rs drives the task crate's
+production entries through rcu::reader (RcuTaskState trait, the
+M-B.26 precedent; union rcu_special is THIS pin's 4-u8 form).
+Predictions P1-P5 verified (unclamped negative nesting; per-task
+isolation incl. the non-current d swap; the 0x04030201 byte views
+1/2/3/4; the seam stayed unreachable; every P line constant).
+FIRST-RUN C-vs-Rust diff ZERO (162 lines; the one conflict was the
+`# scenarios` comment tripping the strict interpreter marker —
+R-1..R-3 in design §5). rcu_read_unlock_special (G-3) is a
+fail-loud seam BOTH sides (g_special_calls/exit-3, reader panic).
+Probes clamp-at-0 / union swap_bytes / d-ignores-target detected
+(saturating_sub found VACUOUS — i32 saturates at MIN, §5 R-2),
+reverted byte-identical. corpus-task 162 x8 identical; rcu host 42
++ task 5 units (Miri clean), workspace 1790. M-B.29 (G-4c) landed the tick,
 raise sources and the stall witness (rcu_sched_clock_irq,
 rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
 S <cpu> <user>; the P tick column; LEG D pinned by a construction
@@ -59,9 +78,11 @@ python3 tools/tests/context.py grace kernel/rcu/tree.c:3059-3100 rust/lib/xarray
 ```
 
 Keep reclaim, discard and downstream gates open.
-Blocked reclaim on grace <grace recheck is reclaim's closure input: its RcuQueue drains now run under the real G-1 machine with G-4a FQS forcing, G-4b callback-invoke machinery, G-4c rcu_pending/tick raise sources and the G-4d(i) xarray call_rcu end-to-end live, but the reader-spanning-enqueue retest needs G-2/G-3 PREEMPT_RCU per-task nesting; return when grace closes and the reclaim oracle reruns under it>. Grace closure
-needs G-2/G-3 (PREEMPT_RCU per-task nesting — the newly
-registered `task` row) and the remaining G-4d consumer rechecks
+Blocked reclaim on grace <grace recheck is reclaim's closure input: its RcuQueue drains now run under the real G-1 machine with G-4a FQS forcing, G-4b callback-invoke machinery, G-4c rcu_pending/tick raise sources and the G-4d(i) xarray call_rcu end-to-end live, but the reader-spanning-enqueue retest needs G-2/G-3 PREEMPT_RCU reader machinery (the M-B.31 task row's per-task state landed underneath it); return when grace closes and the reclaim oracle reruns under it>. Grace closure
+needs G-2/G-3 (the block-inside-read-side path and
+rcu_read_unlock_special — the `task` row landed the per-task
+nesting/special storage they operate on, M-B.31) and the
+remaining G-4d consumer rechecks
 (the slub RcuQueue binding; G-4c tick/raise sources and the
 G-4d(i) xarray end-to-end landed). IRQ depends on reclaim and flush
 needs workers, offline, discard and IRQ. Earlier evidence for smp

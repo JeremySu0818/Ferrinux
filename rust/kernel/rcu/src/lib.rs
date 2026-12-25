@@ -51,6 +51,7 @@
 use core::sync::atomic::{fence, Ordering};
 
 pub mod gp;
+pub mod reader;
 
 /// `RCU_DONE_TAIL` (include/linux/rcu_segcblist.h:62) — segment index
 /// 0 (callbacks whose grace period elapsed — ready to invoke; also the

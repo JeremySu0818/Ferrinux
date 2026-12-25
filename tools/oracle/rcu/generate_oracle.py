@@ -101,6 +101,11 @@ CONFIG_PINS = {
     "CONFIG_XARRAY_DEBUG": 0,
     "CONFIG_LOCKDEP": 0,
     "CONFIG_KASAN_HW_TAGS": 0,
+    # M-B.31 (task row): the reader pair's compile-out gates (the
+    # __rcu_read_lock/:416 warn + :419 need_qs leg and the
+    # __rcu_read_unlock/:442 warn are all INERT under these).
+    "CONFIG_PROVE_LOCKING": 0,
+    "CONFIG_RCU_STRICT_GRACE_PERIOD": 0,
 }
 
 # (label, mode, anchor, occurrence, source, end_anchor, must_contain)
@@ -432,6 +437,33 @@ FRAGMENTS = [
     ("xa_cmpxchg_insert", "span",
      "static inline void *__xa_cmpxchg_raw(struct xarray *xa, unsigned long index,",
      0, XA_C, "EXPORT_SYMBOL(__xa_insert);", "__xa_insert"),
+    # ============ M-B.31 (task row): the PREEMPT_RCU reader pair ====
+    # (the include/linux/sched.h:951-954 per-task state accessed
+    # through these frozen tree_plugin.h legs; the PROVE_LOCKING
+    # warns and the RCU_STRICT_GRACE_PERIOD need_qs leg are
+    # compile-time OUT per the config pins but STILL typechecked —
+    # hence RCU_NEST_PMAX and the harness's rcu_state.gp_kthread
+    # field are load-bearing for the dead code).
+    ("rcu_nest_pmax", "line", "#define RCU_NEST_PMAX", 0, TREEP_H,
+     None, None),
+    ("preempt_read_enter", "func",
+     "static void rcu_preempt_read_enter(void)", 0, TREEP_H, None,
+     "rcu_read_lock_nesting"),
+    ("preempt_read_exit", "func",
+     "static int rcu_preempt_read_exit(void)", 0, TREEP_H, None,
+     "rcu_read_lock_nesting"),
+    ("preempt_depth_set", "func",
+     "static void rcu_preempt_depth_set(int val)", 0, TREEP_H, None,
+     None),
+    ("rcu_read_lock_frozen", "func", "void __rcu_read_lock(void)", 0,
+     TREEP_H, None, "rcu_preempt_read_enter"),
+    ("rcu_read_unlock_frozen", "func", "void __rcu_read_unlock(void)",
+     0, TREEP_H, None, "rcu_read_unlock_special"),
+    # the rcupdate.h:100 accessor (replaces the harness's old
+    # env-0 stub — it still reads 0 in every grammar that never
+    # runs the reader pair, so the legacy corpora are unchanged).
+    ("rcu_preempt_depth_macro", "line", "#define rcu_preempt_depth()",
+     0, RUPDATE_H, None, "rcu_read_lock_nesting"),
 ]
 
 # Synthetic completions for span fragments cut inside a conditional
@@ -696,6 +728,20 @@ def main():
     with open(os.path.join(args.out, "corpus-xa.txt"), "w",
               encoding="utf-8") as f:
         f.write("\n".join(corpus_xa) + "\n")
+
+    # M-B.31 (task row): the per-task PREEMPT_RCU reader-state
+    # scenarios (v/u run the frozen reader pair over the task pool;
+    # j/d/p are the current-switch and env-scripting verbs; the `B`
+    # boot is the task-pool boot — hand-written, concrete, the same
+    # no-fuzz rationale as corpus-gp/corpus-xa).
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "scenarios-task.txt"),
+              encoding="utf-8") as f:
+        corpus_task = [l for l in f.read().splitlines() if l.strip()]
+
+    with open(os.path.join(args.out, "corpus-task.txt"), "w",
+              encoding="utf-8") as f:
+        f.write("\n".join(corpus_task) + "\n")
 
     prov = {
         "generated_utc": datetime.now(timezone.utc).isoformat(),

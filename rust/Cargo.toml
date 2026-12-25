@@ -73,6 +73,7 @@ members = [
     "mm/mmap",
     "kernel/time/clocksource",
     "kernel/rcu",
+    "kernel/task",
     "kernel/workqueue",
     "kernel/locking/spinlock",
     "kernel/printk",

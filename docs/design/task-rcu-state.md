@@ -112,4 +112,26 @@ no interpreter-side arithmetic).
 
 ## 5. First-run conflicts & resolutions
 
-(TBD — filled after the first corpus runs.)
+- R-1 (data-side, the G-4b trap AGAIN): the scenarios header's
+  second line read `# scenarios ...` — the PLURAL starts with
+  `# scenario`, so the C marker probes matched zero legs (echoed,
+  harmless) while the Rust interpreter's strict `starts_with
+  ("# scenario")` panic (the corpus-xa interpreter pattern) FIRED.
+  Resolution: the wording became `# cases ...` (data fix — the
+  strict interpreter is the hardened gate, the scenarios stay
+  clear). Both sides agree on the fixed corpus: the FIRST-RUN
+  C-vs-Rust dump diff after the fix was ZERO lines (162).
+- R-2 (probe-side, recorded not data): the first clamp probe used
+  `saturating_sub(1)` — for i32 that saturates at i32::MIN, not 0,
+  so it is pin-equivalent over the whole corpus and the probe
+  correctly reported NOT DETECTED (a VACUOUS mutation, not a gate
+  hole). The real trap is clamp-at-zero: `(x - 1).max(0)` was
+  DETECTED at exactly the predicted line (`R 0 -1` -> `R 0 0`,
+  nesting-unbalanced). The `!= 1`/INT_MIN-generation shape cannot
+  be separated by a corpus-visible probe until a special bit is
+  ever set (the seam discipline) — the union-view probe (the
+  wrong-generation mirror) covers that trap class instead.
+- R-3 (coverage, data-side): the drafted `d 1 7` initially sat
+  while current WAS task 1 — the d-op's swap-in leg (the pinned
+  setter only ever touches current) was not exercised against a
+  NON-current target. The scenario moved `d 1 7` after `j 0`.

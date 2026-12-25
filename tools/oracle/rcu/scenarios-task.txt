@@ -1,0 +1,71 @@
+# M-B.31 (task row) - the per-task PREEMPT_RCU reader-state
+# cases (docs/design/task-rcu-state.md sections 3-4).
+# Grammar: B <n> = task boot (GP boot model + n-task pool +
+# current = task 0); v/u = the FROZEN __rcu_read_lock/
+# __rcu_read_unlock on the acting task; j <id> = switch current;
+# d <id> <nesting> = the frozen rcu_preempt_depth_set run with the
+# target swapped into current; p <id> <word> = script the union
+# rcu_special.s (DECIMAL - the C parses %lld). Records per op: the
+# R roster (id, nesting, 0x-word, the four u8 views, is-current)
+# + the P machine line (the rest witness, prediction P5).
+# Seam discipline (P4): NEVER u down to nesting 0 while that
+# task's word is non-zero - rcu_read_unlock_special is the G-3
+# fail-loud seam on BOTH sides (C g_special_calls/exit 3, Rust
+# panic); no pinned writer of a special bit exists at this phase.
+# Pre-run predictions (recorded at 89875b6, checked on first run):
+# P1 nesting-balance + nesting-unbalanced: the exit decrement is
+#    UNCONDITIONAL - depth 1, u u goes 0 THEN -1, never clamps.
+# P2 cross-task: state is per-task (d 1 7 lands on task 1 while
+#    current is task 0; j carries no state).
+# P3 union-views: 67305985 = 0x04030201 prints blocked=1 need_qs=
+#    2 exp_hint=3 need_mb=4 (little-endian byte views of the u32).
+# P5 rest: every scenario's P lines are constant after the boot.
+
+# scenario-task nesting-balance
+B 2
+v
+v
+u
+u
+j 1
+v
+u
+
+# scenario-task nesting-unbalanced
+B 2
+d 0 1
+u
+u
+d 0 -5
+v
+
+# scenario-task cross-task
+B 2
+v
+v
+j 1
+v
+u
+j 0
+d 1 7
+u
+u
+
+# scenario-task union-views
+B 2
+p 0 67305985
+p 1 256
+p 0 1
+p 0 0
+p 1 0
+
+# scenario-task rest
+B 4
+v
+u
+j 1
+v
+v
+u
+u
+j 0

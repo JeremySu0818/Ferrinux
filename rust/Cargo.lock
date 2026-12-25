@@ -363,6 +363,7 @@ version = "0.0.0"
 name = "rcu"
 version = "0.0.0"
 dependencies = [
+ "task",
  "xarray",
 ]
 
@@ -412,6 +413,14 @@ version = "0.0.0"
 [[package]]
 name = "spinlock"
 version = "0.0.0"
+
+[[package]]
+name = "task"
+version = "0.0.0"
+dependencies = [
+ "list",
+ "rcu",
+]
 
 [[package]]
 name = "tick"

@@ -1,0 +1,24 @@
+[package]
+name = "task"
+version = "0.0.0"
+edition = "2021"
+description = "Ferrinux task_struct storage and current-task model — the per-task RCU reader state slice (M-B.31; baseline-semantics mirror of include/linux/sched.h:790-798,951-954 + the current slot; the frozen reader pair lives in rcu::reader)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+
+[dependencies]
+# The field block is the sched.h PREEMPT_RCU slice: the list_head
+# member uses the crate's list mirror; the reader FUNCTIONS live in
+# rcu (the one-way task -> rcu edge — rcu names only its own
+# RcuTaskState trait, no cycle).
+list = { path = "../../lib/list" }
+rcu = { path = "../rcu" }
+
+[dev-dependencies]
+# The unit tests drive rcu::reader's legs DIRECTLY (the production
+# entry chain task -> rcu::reader -> Task).
+rcu = { path = "../rcu" }

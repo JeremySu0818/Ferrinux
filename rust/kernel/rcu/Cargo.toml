@@ -21,3 +21,7 @@ bench = false
 # dev-dependency cycle (xarray -> rcu stays the only NORMAL edge) —
 # cargo resolves these by design.
 xarray = { path = "../../lib/xarray" }
+# corpus-task (M-B.31): the reader-state mirror drives the task
+# crate's production entries (tests/oracle_dump_task.rs). Same
+# dev-cycle pattern (task -> rcu is the only NORMAL edge).
+task = { path = "../task" }
