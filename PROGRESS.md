@@ -163,7 +163,21 @@ lines) — all reverted byte-identical. burst unit test asserts the
 returned 10-then-1; all register-obligation legs keep their pins;
 three slub gates + rcu regression (4 corpora x8) PASS; debug==
 release==C x3; workspace 1793 (no new tests — the strengthened
-burst pin). M-B.29 (G-4c) landed the tick,
+burst pin). M-B.35 (the discard row recheck)
+SCOPE LANDED (this commit): docs/design/discard-recheck.md — the
+historical discard gates (free/shrink units + the rc-bulk-defer-
+drain W/X leg) re-pass under the upgraded queue; the audit gap is
+that NO corpus shape crossed the quantum with MIXED RcuKind
+entries (the model dispatches through a match on kind, the pin
+carries rhp->func per entry — homogeneous scenarios + the burst
+unit cannot catch a wrong-arm bug). Scenario rc-quantum-mixed: 10
+proven sheaf rounds THEN the rc-bulk-defer-drain A250/H200 last
+(exactly 2 Slab deferrals; D 2 drains predate rcu120 = zero
+uncontrolled entries). Predictions P1-P5 RECORDED: pending 12,
+X 10/X 2/X 0 (full-drain reading: X 12+X 0), wrong-arm -> Q/V
+divergence. Probes planned: P-A wrong-arm, P-B tail-first batch.
+Shrink call legs stay unit-pinned (no shrink op in the grammar —
+recorded slice boundary). M-B.29 (G-4c) landed the tick,
 raise sources and the stall witness (rcu_sched_clock_irq,
 rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
 S <cpu> <user>; the P tick column; LEG D pinned by a construction
