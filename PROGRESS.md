@@ -121,7 +121,7 @@ docs/evidence/grace/m27-fqs-forcing-20261225.log and
 docs/evidence/grace/m26-grace-machine-20261225.log.
 
 ```sh
-python3 tools/tests/context.py grace kernel/rcu/tree_plugin.h:169-288 rust/kernel/task/src/lib.rs:206-223 rust/kernel/rcu/tests/oracle_dump_task.rs:153-182
+python3 tools/tests/context.py grace kernel/rcu/tree_plugin.h:751-799 rust/kernel/rcu/src/gp.rs:2025-2058 rust/kernel/rcu/tests/oracle_dump_task.rs:318-345
 ```
 
 Keep reclaim, discard and downstream gates open.
