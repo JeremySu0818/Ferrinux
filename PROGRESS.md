@@ -11,8 +11,8 @@ See docs/engineering/context.md for the workspace log and review gates.
 Range audits now use tools/tests/audit.py and the whole review scope in
 docs/engineering/ferrinux-impl/references/scope.md.
 
-**Active ID `grace`** (grace-cycle entry; the reclaim/discard
-rechecks run while it closes). M-B.30 (G-4d(i) of
+**Active ID `irq`** (M-B.37 — the irq row recheck; the
+grace/reclaim/discard/task cycle CLOSED behind it). M-B.30 (G-4d(i) of
 docs/design/rcu-grace-slice.md §7) landed the xarray `call_rcu`
 END-TO-END over the real GP machine: the xarray-under-test merged
 INTO tools/oracle/rcu (13 fragments + gfp enumspan + FRAGMENT_PADS +
@@ -199,7 +199,18 @@ verify logs). dependencies.py --reopen discard: no register change
 (all consumers are themselves open rechecks). The anchor line keeps
 the (now closed) grace key until the next unit re-anchors; movement
 off a CLOSED row is unconstrained. Fully unblocked next: large
-(backing+discard) and irq (reclaim+smp). M-B.29 (G-4c) landed the tick,
+(backing+discard) and irq (reclaim+smp). M-B.37 (the irq row recheck)
+STARTED: contract + scope + predictions P1-P8 in
+docs/design/irq-recheck.md — the pin's deferred_percpu_work (three
+llist queues, queued-on-first-add, the newest-first drain),
+kfree_nolock (free_to_pcs(false) → defer_free), the full
+__kfree_rcu_sheaf family (the harness R op explicitly handed it to
+this row) with its `!allow_spin && irqs_disabled()` rcu_sheaves
+defer arm, and irq_work delivery; grammar ops J (kfree_nolock) W
+(__kfree_rcu_sheaf NOLOCK) Y (irq state) M (delivery) + the D dpw
+state record; six reclaim scenarios; the objs_by_rcu → batched
+kvfree_call_rcu drain leg and deferred_work_barrier recorded out of
+slice (obligations; the flush row owns the barrier). M-B.29 (G-4c) landed the tick,
 raise sources and the stall witness (rcu_sched_clock_irq,
 rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
 S <cpu> <user>; the P tick column; LEG D pinned by a construction
@@ -212,23 +223,14 @@ docs/evidence/grace/m27-fqs-forcing-20261225.log and
 docs/evidence/grace/m26-grace-machine-20261225.log.
 
 ```sh
-python3 tools/tests/context.py grace mm/slub.c:5801-5830 rust/mm/slub/src/rcu.rs:293-382 rust/mm/slub/tests/rcu_tests.rs:130-198
+python3 tools/tests/context.py irq mm/slub.c:6557-6587 rust/mm/slub/src/defer.rs:96-197 rust/mm/slub/tests/defer_tests.rs:160-245
 ```
 
 The grace/reclaim/discard cycle is CLOSED; keep the irq,
 flush, large, pool, files, policy, vmas and dispatch rechecks open.
-Blocked reclaim on grace <ALL grace inputs are now live: the real G-1
-machine with G-4a FQS forcing, G-4b callback-invoke machinery,
-G-4c tick/raise sources, G-4d(i) xarray end-to-end, the G-2/G-3
-blocked-reader machinery (M-B.32) and the G-4d(ii) slub RcuQueue
-machine binding (M-B.33); the reader-spanning-enqueue observation
-ran in corpus-task slub-reader-gated-slab. The reclaim row's
-recheck LANDED M-B.34 (quantum leg now corpus-pinned from the
-reclaim side; snapshot-echo drift fixed). The DISCARD row's recheck
-(__slab_free, barn flush and shrink retested through actual callers)
-is the NEXT unit; then the dependencies.py impact rechecks run and
-the grace/reclaim/discard cycle closes together.>. IRQ depends on reclaim and flush
-needs workers, offline, discard and IRQ. Earlier evidence for smp
+No blockers. The irq row's recheck is the active unit (all inputs
+reclaim + smp CLOSED); it is also the last missing input of flush.
+Earlier evidence for smp
 (92e231d), offline (8e21dfe), backing (a04ea45), workers (8ccb9f7)
 and reclaim retention is historical. Use QEMU 11.1.4 via FERRINUX_QEMU
 for boot verification (37ab9f8). The original reclaim-retention and
