@@ -139,7 +139,18 @@ both reverted byte-identical. Unit tests +2 LEG-D-style
 constructions, 6 adapted to quantum-carry drains + awaited stamps
 (retention/overflow pins intact); debug==release==C x7 corpora;
 workspace 1793; zero unsafe (escalation to an opaque-token rcu API
-NOT needed). M-B.29 (G-4c) landed the tick,
+NOT needed). M-B.34 (the reclaim row recheck — its inputs are all
+live; the row closes in the grace/reclaim/discard cycle) SCOPE
+LANDED (this commit): docs/design/reclaim-quantum-recheck.md — the
+M-B.33 machine binding left two drifts: F-1 the mirror's X echo is a
+retired pending_len SNAPSHOT (wrong once a pass crosses the quantum;
+fix: synchronize_rcu RETURNS the dispatched count — the rcu_do_batch
+return leg tree.c:2684) and F-2 the reclaim grammar header still
+describes the injected-progress X. Scenarios rc-quantum-carry (13
+nobarn rounds) + rc-quantum-edge (11): predictions P1-P5 RECORDED —
+carry X 10/X 3/X 0, edge X 10/X 1/X 0 (the retired reading predicts
+X 13+X 0); probes P-A quantum-ignored, P-B stamp-gate-strict, P-C
+echo-snapshot (scenario-gated). M-B.29 (G-4c) landed the tick,
 raise sources and the stall witness (rcu_sched_clock_irq,
 rcu_pending, the flavor hook, check_cpu_stall, kick_kthreads; op
 S <cpu> <user>; the P tick column; LEG D pinned by a construction
