@@ -12,7 +12,8 @@
 # invocation.
 #
 # M-B.35 cycle closure: the context-verifier contract (like the
-# reclaim/smp/offline runners) — accepts FERRINUX_ID=grace,
+# reclaim/smp/offline runners) — accepts FERRINUX_ID=grace or task
+# (corpus-task is the task row's corpus),
 # cross-checks FERRINUX_REFERENCE against the reference tree, and
 # converts every corpus dump pair through observations.py into the
 # JSONL files $FERRINUX_LINUX_OBSERVATIONS / $FERRINUX_RUST_-
@@ -24,8 +25,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/out"
 REF="${FERRINUX_REF:-/home/jeremy/ferrinux-ref/linux}"
 
-if [ -n "${FERRINUX_ID:-}" ] && [ "$FERRINUX_ID" != "grace" ]; then
-	echo "FATAL: this harness verifies the 'grace' row (got $FERRINUX_ID)" >&2
+if [ -n "${FERRINUX_ID:-}" ] && [ "$FERRINUX_ID" != "grace" ] \
+	&& [ "$FERRINUX_ID" != "task" ]; then
+	echo "FATAL: this harness verifies the 'grace'/'task' rows (got $FERRINUX_ID)" >&2
 	exit 1
 fi
 if [ -n "${FERRINUX_REFERENCE:-}" ]; then
